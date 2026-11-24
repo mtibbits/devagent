@@ -54,7 +54,7 @@ PULL_USAGE="usage: pull.sh <project> <issue-num> [--origin|--fork]"
 #   7. staging_render from that structured input, with the canonical key;
 #   8. the verdict on "$STAGE_MD" (verbatim: the floor picks the spans
 #      sidecar by that exact path);
-#   9. the sow_hash shape check, then staging_promote.
+#   9. the sow_hash shape check (sow_hash_check), then staging_promote.
 # A failed post-fetch read (4, 5) never stops pull: SOW_READ says so, the
 # render prints no comment, the human PASS is 0, and main prints the line
 # after PASS. No ticket byte is printed here: the backend's stderr is
@@ -112,31 +112,13 @@ _pull_staged() {
     0:PASS) ;;
     *) die "no quarantine verdict for ${repo}#${num} (exit $rc); nothing was written" ;;
   esac
+  # The sow_hash shape check stays FIRST after the verdict: it dies with
+  # nothing written, so no write (#719's claim below) may come before it.
+  sow_hash_check "$issue_dir"
   # #719's claim write and verify go here, between the verdict and the promote.
-  _pull_sow_hash_shape "$issue_dir"
   rc=0
   staging_promote "$issue_dir" || rc=$?
   [[ "$rc" -eq 0 ]] || die "could not write issue.md for ${repo}#${num} (exit $rc); nothing was written"
-}
-
-# _pull_sow_hash_shape <issue_dir>: dies (exit 1) when <issue_dir>/sow_hash
-# exists and is not one line of 64 lowercase hex digits (its LF optional).
-# Called before staging_promote, so a bad file stops pull with nothing
-# written, whatever the issue's state (#953; sow.sh's sow_baseline owns the
-# file's rules).
-_pull_sow_hash_shape() {
-  local f="$1/sow_hash" n line=""
-  [[ -e "$f" || -L "$f" ]] || return 0
-  if [[ -f "$f" && -r "$f" ]]; then
-    n="$(wc -c < "$f" | tr -d ' ')"
-    IFS= read -r line < "$f" || true
-    # read drops a NUL, so grep -x (one whole line, NUL-free) checks the bytes.
-    if [[ ( "$n" == 64 || "$n" == 65 ) && "$line" =~ ^[0-9a-f]{64}$ ]] \
-       && LC_ALL=C grep -qxE '[0-9a-f]{64}' "$f"; then
-      return 0
-    fi
-  fi
-  die "sow_hash is not one line of 64 lowercase hex digits: $f; fix it, or delete it to accept the pulled text as the baseline"
 }
 
 # _pull_read_failed_note: the line a failed post-fetch read leaves (SOW_READ
@@ -599,6 +581,15 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
   # warning via "context preserved" + a resume pointer.
   if [[ -n "$displaced" ]]; then
     warn "displaced in-flight issue ${displaced}: its context (branch, step, MR) was preserved, not discarded — return to it with /devagent:resume ${project} ${displaced} (or /devagent:switch)"
+  fi
+
+  # #953: the statement-of-work baseline and the in-work release (sow.sh's
+  # rules 0 to 6). After the promote block and its parked-flag cleanup: a
+  # fresh-start promote resets the state's revision, which rules 4 and 5
+  # reconcile, and revise.sh reads it. A failed revise.sh or stuck.sh exits
+  # 10 here, the text promoted and sow_hash unchanged. SETTER-GLOBAL SOW_RULE.
+  if [[ "${TRUST_IN_SCOPE:-0}" == 1 ]]; then
+    sow_baseline "$project" "$issue_id" "$issue_dir" "$STAGE_SOW"
   fi
 
   info "pulled ${repo}#${num} into ${issue_dir}"

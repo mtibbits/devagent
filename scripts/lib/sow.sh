@@ -14,6 +14,9 @@
 # and judges them:
 #   sow_unedited_since  the "unedited since" fold (sow.py fold) at an anchor
 #   sow_human_pass      the human PASS (D19) → QUARANTINE_HUMAN_PASS
+# and, after pull's promote, keeps the plan baseline <issue-dir>/sow_hash:
+#   sow_hash_check      the file's one shape rule (dies before the promote)
+#   sow_baseline        rules 0 to 6: the baseline and the in-work release
 # Every reader starts with the scope test and returns 3 out of scope, before
 # any call or write. All are SETTER-GLOBAL where they set anything: call them
 # bare, never in $(…). No ticket byte goes through $(…), argv or the
@@ -42,6 +45,17 @@ declare -F transition_backend_sh >/dev/null || source "$_SOW_LIB_DIR/transition.
 # shellcheck source=/dev/null
 { declare -F quarantine_state && declare -F _quarantine_state_fields; } >/dev/null \
   || source "$_SOW_LIB_DIR/quarantine.sh"
+# sow_baseline's libraries (paths.sh and io.sh are loaded by then).
+# shellcheck source=/dev/null
+{ declare -F checklist_current_step && declare -F checklist_active_step_state_by_name \
+    && declare -F checklist_revision_number; } >/dev/null \
+  || source "$_SOW_LIB_DIR/checklist.sh"
+# shellcheck source=/dev/null
+declare -F log_append >/dev/null || source "$_SOW_LIB_DIR/log.sh"
+# shellcheck source=/dev/null
+declare -F state_issue_get >/dev/null || source "$_SOW_LIB_DIR/state.sh"
+# shellcheck source=/dev/null
+declare -F state_ctx_set_many >/dev/null || source "$_SOW_LIB_DIR/active.sh"
 
 # The form comments.json takes when the read failed: nothing is trusted and
 # the comment count is unknown.
@@ -229,4 +243,158 @@ sow_human_pass() {
   [ "$QF_STATE" = released ] && [ "$QF_RTIME" != "?" ] || return 0
   sow_unedited_since "$QF_RTIME" || return 0
   QUARANTINE_HUMAN_PASS=1
+}
+
+# sow_hash_check <issue_dir>: dies (exit 1) when <issue_dir>/sow_hash exists
+# and is not one line of 64 lowercase hex digits (its LF optional); 0 when it
+# is, or is absent. The file's one shape rule: pull runs it before
+# staging_promote, so a bad file stops pull with nothing written, whatever
+# the issue's state, and sow_baseline runs it before it reads the file.
+sow_hash_check() {
+  local f="$1/sow_hash" n line=""
+  [ -e "$f" ] || [ -L "$f" ] || return 0
+  if [ -f "$f" ] && [ -r "$f" ]; then
+    n="$(wc -c < "$f" | tr -d ' ')"
+    IFS= read -r line < "$f" || true
+    # read drops a NUL, so grep -x (one whole line, NUL-free) checks the bytes.
+    if { [ "$n" = 64 ] || [ "$n" = 65 ]; } && [[ "$line" =~ ^[0-9a-f]{64}$ ]] \
+       && LC_ALL=C grep -qxE '[0-9a-f]{64}' "$f"; then
+      return 0
+    fi
+  fi
+  die "sow_hash is not one line of 64 lowercase hex digits: $f; fix it, or delete it to accept the pulled text as the baseline"
+}
+
+# _sow_try_later <message>: the in-work release could not finish after the
+# promote. <message> on stderr, then exit 10 (try later): the text was
+# promoted, sow_hash is unchanged, and the next pull retries.
+_sow_try_later() {
+  printf '%s: %s\n' "$(basename "$0")" "$1" >&2
+  exit 10
+}
+
+# _sow_hash_write <issue_dir> <hash> <issue_id>: <hash> as sow_hash's one
+# line, by temp file and mv. Exit 10 when it cannot be written.
+_sow_hash_write() {
+  local f="$1/sow_hash"
+  if printf '%s\n' "$2" > "$f.tmp" && mv -f "$f.tmp" "$f"; then return 0; fi
+  rm -f "$f.tmp"
+  _sow_try_later "in-work release: could not write $f for $3; the next pull retries"
+}
+
+# _sow_change_append <file> <line>: append <line> to <file>, creating it and
+# its dir when absent, after a newline when the file's last byte is not one.
+# Never replaces the file (fetched MR comments stay above), and appends
+# nothing when a line equal to <line> is already there (a retry). Exit 10
+# when it cannot be written.
+_sow_change_append() {
+  local f="$1" line="$2" issue_id="$3"
+  if [ -f "$f" ] && grep -qxF -- "$line" "$f"; then return 0; fi
+  {
+    mkdir -p "$(dirname "$f")" \
+      && if [ -s "$f" ] && [ "$(tail -c 1 "$f" | wc -l | tr -d ' ')" = 0 ]; then printf '\n' >> "$f"; fi \
+      && printf '%s\n' "$line" >> "$f"
+  } || _sow_try_later "in-work release: could not append the change line to $f for $issue_id; sow_hash is unchanged and the next pull retries"
+}
+
+# sow_baseline <project> <issue_id> <issue_dir> <hash>: the statement-of-work
+# baseline and the in-work release (#953; spec §8.2), after pull's promote
+# block and its parked-flag cleanup. <hash> is H', this pull's STAGE_SOW;
+# sow_hash holds H, the hash the current plan was built from. N is the
+# current revision (checklist_revision_number); the anchor row is the active
+# block's `draft` row, else its `implement` row. The first rule that matches
+# applies:
+#   0 SOW_READ is not ok (the post-fetch read failed, so H' lacks the trusted
+#     comments): no rule runs, sow_hash is left alone; logs and prints so.
+#   1 no current step (checklist_current_step prints `done`): sow_hash left
+#     alone; when H' differs, the change is logged (<old> `none` when absent).
+#   2 no sow_hash: H' written.
+#   3 H' equals H: nothing.
+#   4 anchor draft [ ] or [~], or anchor implement [ ]: state `revision` set
+#     to N; when revisions/r<N-1>/comments.md holds this change line and
+#     pending_comments_file is unset (revise.sh appended its block and
+#     failed before its state write), pending_comments_file set to that file;
+#     then H' written.
+#   5 anchor draft [x]: state `revision` set to N; the change line appended
+#     to revisions/r<N>/comments.md (once); revise.sh <project> <issue_id>
+#     --no-chain (its stdout to stderr: pull's stdout stays `pulled <id>`);
+#     then H' written.
+#   6 anything else (draft [-] [!] [?] [P], implement not [ ], neither row):
+#     stuck.sh pinned to <issue_id> with the change line as the reason;
+#     sow_hash kept.
+# The change line is `statement of work changed since the plan (sow_hash
+# <old> -> <new>)`: hashes only. When revise.sh or stuck.sh fails, or a
+# write does, it exits 10 naming the in-work release, sow_hash unchanged:
+# the next pull retries. A malformed sow_hash dies (sow_hash_check).
+# SETTER-GLOBAL SOW_RULE (0 to 6) — call it bare. Returns 0; 3 out of scope.
+# shellcheck disable=SC2034  # setter-global
+sow_baseline() {
+  local project="$1" issue_id="$2" dir="$3" new="$4" old="" cl="$3/checklist.md" msg
+  local root="${PLUGIN_ROOT:-$(cd "$_SOW_LIB_DIR/../.." && pwd)}"
+  local n anchor glyph rule rc=0 cur pending prev
+  local -a upd=()
+  SOW_RULE=""
+  [ "${TRUST_IN_SCOPE:-0}" = 1 ] || return 3
+  [[ "$new" =~ ^[0-9a-f]{64}$ ]] || die "sow_baseline: no statement-of-work hash for $issue_id"
+  if [ "${SOW_READ:-}" != ok ]; then
+    SOW_RULE=0
+    msg="trust: sow_hash was not checked: the post-fetch read failed; the next pull with a working read checks it"
+    log_append "$dir" pull "$msg"
+    info "$msg"
+    return 0
+  fi
+  sow_hash_check "$dir"
+  if [ -f "$dir/sow_hash" ]; then IFS= read -r old < "$dir/sow_hash" || true; fi
+  if [ "$(checklist_current_step "$cl")" = "done" ]; then
+    SOW_RULE=1
+    if [ "$old" != "$new" ]; then
+      msg="statement of work changed after the work finished (sow_hash ${old:-none} -> $new); not reopened"
+      log_append "$dir" pull "$msg"
+      info "$msg"
+    fi
+    return 0
+  fi
+  if [ -z "$old" ]; then SOW_RULE=2; _sow_hash_write "$dir" "$new" "$issue_id"; return 0; fi
+  if [ "$old" = "$new" ]; then SOW_RULE=3; return 0; fi
+  msg="statement of work changed since the plan (sow_hash $old -> $new)"
+  n="$(checklist_revision_number "$cl")"
+  if glyph="$(checklist_active_step_state_by_name "$cl" draft)"; then
+    anchor=draft
+  elif glyph="$(checklist_active_step_state_by_name "$cl" implement)"; then
+    anchor=implement
+  else
+    anchor="" glyph=""
+  fi
+  case "$anchor:$glyph" in
+    "draft: "|"draft:~"|"implement: ") rule=4 ;;
+    "draft:x") rule=5 ;;
+    *) rule=6 ;;
+  esac
+  if [ "$rule" = 6 ]; then
+    DEVAGENT_ACTIVE_ISSUE="$issue_id" "$root/scripts/stuck.sh" "$project" "$msg" >&2 || rc=$?
+    [ "$rc" -eq 0 ] \
+      || _sow_try_later "in-work release: stuck.sh failed (exit $rc) for $issue_id; sow_hash is unchanged and the next pull retries"
+    SOW_RULE=6
+    return 0
+  fi
+  # Rules 4 and 5 reconcile the state's revision to N first: an
+  # operator-parked re-pull's promote reset it to 1, and revise.sh reads it.
+  cur="$(state_issue_get "$project" "$issue_id" revision)" || cur=""
+  [ "$cur" = "$n" ] || upd+=(int revision "$n")
+  if [ "$rule" = 4 ] && [ "$n" -gt 1 ]; then
+    prev="$dir/revisions/r$((n - 1))/comments.md"
+    pending="$(state_issue_get "$project" "$issue_id" pending_comments_file)" || pending=""
+    if [ -z "$pending" ] && [ -f "$prev" ] && grep -qxF -- "$msg" "$prev"; then
+      upd+=(str pending_comments_file "$prev")
+    fi
+  fi
+  [ "${#upd[@]}" -eq 0 ] || state_ctx_set_many "$project" "$issue_id" "${upd[@]}"
+  if [ "$rule" = 5 ]; then
+    _sow_change_append "$dir/revisions/r$n/comments.md" "$msg" "$issue_id"
+    "$root/scripts/revise.sh" "$project" "$issue_id" --no-chain >&2 || rc=$?
+    [ "$rc" -eq 0 ] \
+      || _sow_try_later "in-work release: revise.sh failed (exit $rc) for $issue_id; sow_hash is unchanged and the next pull retries"
+  fi
+  SOW_RULE="$rule"
+  _sow_hash_write "$dir" "$new" "$issue_id"
 }
