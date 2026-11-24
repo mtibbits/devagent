@@ -579,13 +579,22 @@ quarantine_verdict_split() {
 # scope only. In scope the candidate is required: a missing or unreadable one
 # could not be checked, so it is no verdict (never a silent PASS). floor.sh is
 # sourced here on first use, never at this file's load, so the guard points
-# that source quarantine.sh load nothing new.
+# that source quarantine.sh load nothing new. Pull's staged candidate
+# ($STAGE_MD, staging.sh) is scanned by its render's spans sidecar
+# ("$3.spans.json", #953), which is then required: a staged candidate without
+# it is no verdict, so production never falls back to the layout parse. Any
+# other candidate (a hand-written one) is scanned by its layout.
 _quarantine_src_floor() {
   [ "${TRUST_IN_SCOPE:-0}" = 1 ] || return 0
   [ -n "${3:-}" ] && [ -f "$3" ] && [ -r "$3" ] || return 3
   # shellcheck source=/dev/null
   declare -F floor_run >/dev/null || source "$_QUARANTINE_LIB_DIR/floor.sh"
-  floor_run "$3"
+  if [ "$3" = "${STAGE_MD:-}" ]; then
+    [ -f "$3.spans.json" ] && [ -r "$3.spans.json" ] || return 3
+    floor_run "$3" "$3.spans.json"
+  else
+    floor_run "$3"
+  fi
 }
 
 # _quarantine_src_seam: #714's policy-gated test seam. DEVAGENT_TEST_QUARANTINE

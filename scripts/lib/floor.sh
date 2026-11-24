@@ -29,13 +29,18 @@
 #             When `chars` is the token, floor_run's stdout gains a second line,
 #             `detail: <first hit>[ (+N more)]` (refusals.sh's
 #             QUARANTINE_DETAIL_RE), which quarantine_verdict carries to the
-#             marker.
+#             marker. Given the render's spans sidecar (#953:
+#             `<candidate>.spans.json`, staging_render.py) it scans exactly
+#             those byte ranges, trusted comment bodies (`comment:<id>`)
+#             included; without one it parses the layout (a hand-written
+#             candidate). Pull's staged candidate always has its spans
+#             (quarantine.sh _quarantine_src_floor).
 #
 # Diagnostics name a key of flags_known_keys, a body line number, a label's
 # index, a field, line and code point, or a count — never a ticket byte. Each
 # ends with remedy lines addressed to the operator, never to the worker session.
 #
-# Reads only the candidate it is handed and TRUST_VAL; reads no config, writes
+# Reads only the candidate (and spans) it is handed and TRUST_VAL; reads no config, writes
 # nothing, never dies. Source-only file: do not execute directly.
 
 _FLOOR_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -66,21 +71,23 @@ _floor_say() {
   info "floor: $1" 2>&3
 }
 
-# floor_run <candidate>: the first failing check's token on stdout, or nothing.
-# rc 0 whenever a check failed or all passed; rc 3, no token, when no check
-# failed and one could not run.
-floor_run() { _floor_run "$1" 3>&2; }
+# floor_run <candidate> [<spans>]: the first failing check's token on stdout,
+# or nothing. rc 0 whenever a check failed or all passed; rc 3, no token, when
+# no check failed and one could not run. <spans>, when given (non-empty), is
+# the candidate's spans sidecar: `chars` scans by it, and a missing or
+# malformed one is could-not-run.
+floor_run() { _floor_run "$1" "${2:-}" 3>&2; }
 
-# _floor_run <candidate>: floor_run's body. Each check runs with its stderr on
+# _floor_run <candidate> <spans|"">: floor_run's body. Each check runs with its stderr on
 # /dev/null, so a tool's own line (gawk's "Invalid multibyte data" warning on a
 # non-UTF-8 byte under a UTF-8 locale) is never printed before PASS; a check
 # speaks only through _floor_say and reports a failed read by its status.
 _floor_run() {
-  local cand="$1" check rc more token="" detail="" cannot=0
+  local cand="$1" spans="$2" check rc more token="" detail="" cannot=0
   _FLOOR_CLASS_LISTABLE=0 _FLOOR_CLASS_UNLISTABLE=0 _FLOOR_CLASS_SIZE=0 _FLOOR_CLASS_CHARS=0
   for check in "${FLOOR_CHECKS[@]}"; do
     rc=0 _FLOOR_SAID=0 _FLOOR_DETAIL=""
-    "_floor_$check" "$cand" 2>/dev/null || rc=$?
+    "_floor_$check" "$cand" "$spans" 2>/dev/null || rc=$?
     if [ "$_FLOOR_SAID" -gt "$FLOOR_SAY_MAX" ]; then
       more=$((_FLOOR_SAID - FLOOR_SAY_MAX)) _FLOOR_SAID=0
       _floor_say "$check: $more more not shown"
@@ -222,19 +229,25 @@ _floor_size() {
   return 0
 }
 
-# _floor_chars <candidate>: 0 pass, 1 fail, 3 could not run. chars.py scans the
-# candidate's five fields with the empty allowlist (the render already escaped
+# _floor_chars <candidate> <spans|"">: 0 pass, 1 fail, 3 could not run.
+# chars.py scans the candidate's spans when <spans> is given (every field the
+# render wrote, trusted comments included), else its layout's five fields,
+# with the empty allowlist (the render already escaped
 # the allowlisted characters) and prints `hits <total>` and the first
 # min(total, FLOOR_SAY_MAX) hits. Its output is ASCII by contract and is
 # accepted only whole: exit 0, a bounded count, exactly that many lines, each
 # in refusals.sh's grammar pieces — anything else is could-not-run, never a
 # pass and never a hit. SETTER-GLOBAL _FLOOR_DETAIL, _FLOOR_CLASS_CHARS.
 _floor_chars() {
-  local cand="$1" out rc=0 total want i re LC_ALL=C
-  local -a rows=()
+  local cand="$1" spans="${2:-}" out rc=0 total want i re LC_ALL=C
+  local -a rows=() by=()
   [ -n "${QUARANTINE_DETAIL_RE:-}" ] && [ -n "${QUARANTINE_DETAIL_FIELD_RE:-}" ] || return 3
   [ -f "$cand" ] && [ -r "$cand" ] || return 3
-  out="$(python3 -I -X utf8 "$_FLOOR_LIB_DIR/chars.py" scan --candidate "$cand" --max "$FLOOR_SAY_MAX")" || rc=$?
+  if [ -n "$spans" ]; then
+    [ -f "$spans" ] && [ -r "$spans" ] || return 3
+    by=(--spans "$spans")
+  fi
+  out="$(python3 -I -X utf8 "$_FLOOR_LIB_DIR/chars.py" scan --candidate "$cand" "${by[@]}" --max "$FLOOR_SAY_MAX")" || rc=$?
   [ "$rc" -eq 0 ] || return 3
   mapfile -t rows <<<"$out"
   [[ "${rows[0]:-}" =~ ^hits\ ([0-9]{1,9})$ ]] || return 3

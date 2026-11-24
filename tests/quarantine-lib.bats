@@ -354,6 +354,56 @@ _v_setup() {
   [ "$output" = PASS ]
 }
 
+# _v_staged <body-json> <total|null>: staging_render.py into a staging-shaped
+# $STAGE_MD (with its sidecars), as pull's staged candidate.
+_v_staged() {
+  local d="$BATS_TEST_TMPDIR/stage"
+  mkdir -p "$d"
+  STAGE_MD="$d/issue.md"
+  printf '{"title":"t","body":%s,"state":"open","author":"@a","labels":["bug"],"url":"u","createdAt":"2026-11-20"}' \
+    "$1" > "$d/fields.json"
+  printf '{"total":%s,"granted":[],"trusted":[],"meta":[]}' "$2" > "$d/comments.json"
+  python3 -I -X utf8 "$PLUGIN_ROOT/scripts/lib/staging_render.py" "$d/fields.json" "$d/comments.json" "$STAGE_MD" \
+    acme/widgets 7 "github:github.com/acme/widgets#7" > /dev/null
+}
+
+@test "verdict: a staged candidate without its spans is no verdict (#953)" {
+  _v_setup
+  # A failed post-fetch read: the layout parse cannot read `## Comments (?)`.
+  _v_staged '"Plain body."' null
+  run --separate-stderr quarantine_verdict wid "$D" "$STAGE_MD"
+  [ "$status" -eq 0 ]
+  [ "$output" = PASS ]
+  rm "$STAGE_MD.spans.json"
+  run --separate-stderr quarantine_verdict wid "$D" "$STAGE_MD"
+  [ "$status" -eq 3 ]
+  [ "$output" = "" ]
+  # The staged scan reads the spans: a hit after the body's own trailer.
+  _v_staged '"one\n\n---\n\n## Comments (0)\n\ntail\u202e"' 0
+  run --separate-stderr quarantine_verdict wid "$D" "$STAGE_MD"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'QUARANTINE chars\ndetail: body line 7 U+202E')" ]
+}
+
+@test "verdict: a hand-written candidate still scans by layout (#953)" {
+  _v_setup
+  local hit="$BATS_TEST_TMPDIR/hit.md"
+  printf '# acme/widgets#7 \xe2\x80\x94 t\n\n- State: open\n- Author: @a\n- Labels: bug\n- URL: u\n\n---\n\nok\nb\xe2\x80\xae\n\n---\n\n## Comments (0)\n' > "$hit"
+  [ ! -e "$hit.spans.json" ]
+  unset STAGE_MD
+  run --separate-stderr quarantine_verdict wid "$D" "$hit"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'QUARANTINE chars\ndetail: body line 2 U+202E')" ]
+  # Also while pull's STAGE_MD names another file.
+  _v_staged '"Plain body."' 0
+  run --separate-stderr quarantine_verdict wid "$D" "$hit"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'QUARANTINE chars\ndetail: body line 2 U+202E')" ]
+  run --separate-stderr quarantine_verdict wid "$D" "$BENIGN"
+  [ "$status" -eq 0 ]
+  [ "$output" = PASS ]
+}
+
 # ---- #923: the detail line ----------------------------------------------------
 
 QKEY="github:github.com/acme/widgets#7"

@@ -492,3 +492,53 @@ detail: title line 1 U+202E (+3 more)" ]
   [[ "$output$stderr" != *SENTINEL* ]]
   _forms
 }
+
+# _staged <body-json> <total|null> [<trusted-comment-json>…]: staging_render.py
+# on a fixed header, that body and that trusted set, into $C with its sidecars.
+_staged() {
+  local body="$1" total="$2" d="$BATS_TEST_TMPDIR"
+  shift 2
+  printf '{"title":"Demo","body":%s,"state":"open","author":"@alice","labels":[],"url":"u","createdAt":"2026-11-20"}' \
+    "$body" > "$d/fields.json"
+  jq -nc --argjson t "$total" '{total: $t, granted: [], trusted: [$ARGS.positional[] | fromjson], meta: []}' \
+    --args "$@" > "$d/comments.json"
+  python3 -I -X utf8 "$PLUGIN_ROOT/scripts/lib/staging_render.py" "$d/fields.json" "$d/comments.json" "$C" \
+    acme/widgets 7 "github:github.com/acme/widgets#7" > /dev/null
+}
+
+@test "floor: chars uses the spans sidecar when floor_run is given one" {
+  # A hit after the body's own full trailer, and one in a trusted comment.
+  _staged '"one\n\n---\n\n## Comments (0)\n\ntail‮"' 1 \
+    '{"id":"c1","author":"bob","created":"2026-11-20T10:00:00Z","body":"x‮"}'
+  run --separate-stderr floor_run "$C" "$C.spans.json"
+  [ "$status" -eq 0 ]
+  [ "$output" = "chars
+detail: body line 7 U+202E (+1 more)" ]
+  [ "$(_diag)" = "chars: body line 7 U+202E
+chars: comment:c1 line 1 U+202E
+$REMEDY_CHARS
+$REMEDY_CHARS_LAST" ]
+  # Without the sidecar the layout parse cuts the body at its own trailer and
+  # never reads the comment: the hits are missed (why pull passes the spans).
+  run --separate-stderr floor_run "$C"
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  # A sidecar that is named but missing or malformed could not run.
+  run --separate-stderr floor_run "$C" "$BATS_TEST_TMPDIR/missing.json"
+  [ "$status" -eq 3 ]
+  [ "$output" = "" ]
+  printf '[["body",0,1]]\n' > "$BATS_TEST_TMPDIR/bad.json"
+  run --separate-stderr floor_run "$C" "$BATS_TEST_TMPDIR/bad.json"
+  [ "$status" -eq 3 ]
+  [ "$output" = "" ]
+  # A failed post-fetch read (`## Comments (?)`): the layout cannot read it,
+  # the spans can.
+  _staged '"Body."' null
+  run --separate-stderr floor_run "$C" "$C.spans.json"
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  [ "$stderr" = "" ]
+  run --separate-stderr floor_run "$C"
+  [ "$status" -eq 3 ]
+  [ "$output" = "" ]
+}
