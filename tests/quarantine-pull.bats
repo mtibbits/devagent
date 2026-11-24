@@ -46,13 +46,13 @@ _guard() {
   qf_policy separate 'test_seams = true'
   local st
   st="$(_sha "$STATE")"
-  DEVAGENT_TEST_QUARANTINE=screen run --separate-stderr "$PULL" wid origin 9
+  DEVAGENT_TEST_QUARANTINE=operator run --separate-stderr "$PULL" wid origin 9
   [ "$status" -eq 6 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
   [ "$(ls -A "$DEVDOC/Issue-9")" = QUARANTINE ]
   [ "$(_sha "$STATE")" = "$st" ]
   [ "$(_seq)" = "whoami state-exists events fetch events events comment-records transition events " ]
   [ "$(sed -n 2,4p "$DEVDOC/Issue-9/QUARANTINE")" = "key github:github.com/acme/widgets#9
-reason screen
+reason operator
 event 2026-11-02T10:00:00Z 1" ]
   [ "$output" = "" ]
   [ "$stderr" = "$(bash -c 'source "$PLUGIN_ROOT/scripts/lib/refusals.sh"; quarantine_message github:github.com/acme/widgets#9')" ]
@@ -64,7 +64,7 @@ event 2026-11-02T10:00:00Z 1" ]
   # Under a policy the comment is a comment record (#953).
   qf_crec 501 SENTINEL-TITLE-7f3a 2026-05-12T00:00:00Z "" SENTINEL-BODY-9c1e
   qf_crecs_probe "$BATS_TEST_TMPDIR/crecs.probe"
-  DEVAGENT_TEST_QUARANTINE=screen run --separate-stderr "$QF_P2/scripts/pull.sh" wid origin 9
+  DEVAGENT_TEST_QUARANTINE=operator run --separate-stderr "$QF_P2/scripts/pull.sh" wid origin 9
   [ "$status" -eq 6 ]
   # Non-vacuity: the comment reached the staged records.
   grep -q 'SENTINEL-BODY-9c1e' "$BATS_TEST_TMPDIR/crecs.probe"
@@ -133,21 +133,21 @@ event 2026-11-02T10:00:00Z 5" ]
 @test "pull: read-back miss → event <write time> ?; next pull re-applies, rc 7" {
   qf_policy separate 'test_seams = true'
   touch "$QB_DIR/transition.silent"
-  DEVAGENT_TEST_QUARANTINE=screen run --separate-stderr "$PULL" wid origin 9
+  DEVAGENT_TEST_QUARANTINE=operator run --separate-stderr "$PULL" wid origin 9
   [ "$status" -eq 6 ]
   [[ "$(sed -n 4p "$DEVDOC/Issue-9/QUARANTINE")" =~ ^event\ [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\ \?$ ]]
   rm -f "$QB_DIR/transition.silent"
   run --separate-stderr "$PULL" wid origin 9
   [ "$status" -eq 7 ]
   [ "$(grep -c '^transition ' "$QB_DIR/calls")" -eq 2 ]
-  [ "$(sed -n 3,4p "$DEVDOC/Issue-9/QUARANTINE")" = "reason screen
+  [ "$(sed -n 3,4p "$DEVDOC/Issue-9/QUARANTINE")" = "reason operator
 event 2026-11-02T10:00:00Z 1" ]
 }
 
 @test "pull: a release after a missed read-back is honoured, not re-applied (final review #3)" {
   qf_policy separate 'test_seams = true'
   touch "$QB_DIR/transition.silent"
-  DEVAGENT_TEST_QUARANTINE=screen run --separate-stderr "$PULL" wid origin 9
+  DEVAGENT_TEST_QUARANTINE=operator run --separate-stderr "$PULL" wid origin 9
   [ "$status" -eq 6 ]
   # the write landed; the tracker shows it only now, then the approver's removal
   local now later
@@ -168,7 +168,7 @@ event 2026-11-02T10:00:00Z 1" ]
   qf_ev 2026-01-01T10:00:00Z 3 1001 user labeled
   qf_ev 2026-01-01T11:00:00Z 4 2002 user unlabeled
   touch "$QB_DIR/transition.silent"
-  DEVAGENT_TEST_QUARANTINE=screen run --separate-stderr "$PULL" wid origin 9
+  DEVAGENT_TEST_QUARANTINE=operator run --separate-stderr "$PULL" wid origin 9
   [ "$status" -eq 6 ]
   rm -f "$QB_DIR/transition.silent"
   run --separate-stderr "$PULL" wid origin 9
@@ -225,7 +225,7 @@ event 2026-11-02T10:00:00Z 1" ]
 
 @test "pull: re-entry end to end — held: guard rc 11; approver removes the label; pull rc 0 (release branch); guard proceeds" {
   qf_policy separate 'test_seams = true'
-  DEVAGENT_TEST_QUARANTINE=screen run --separate-stderr "$PULL" wid origin 9
+  DEVAGENT_TEST_QUARANTINE=operator run --separate-stderr "$PULL" wid origin 9
   [ "$status" -eq 6 ]
   run --separate-stderr "$PULL" wid origin 9
   [ "$status" -eq 7 ]
@@ -240,11 +240,11 @@ event 2026-11-02T10:00:00Z 1" ]
 
 @test "pull: test seam ignored without test_seams and with trust off" {
   qf_policy separate
-  DEVAGENT_TEST_QUARANTINE=screen run --separate-stderr "$PULL" wid origin 9
+  DEVAGENT_TEST_QUARANTINE=operator run --separate-stderr "$PULL" wid origin 9
   [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
   [ ! -e "$DEVDOC/Issue-9/QUARANTINE" ]
   rm -rf "$HOME/.config/devagent/trust" "$DEVDOC/Issue-9"
-  DEVAGENT_TEST_QUARANTINE=screen run --separate-stderr "$PULL" wid origin 9
+  DEVAGENT_TEST_QUARANTINE=operator run --separate-stderr "$PULL" wid origin 9
   [ "$status" -eq 0 ]
   [ ! -e "$DEVDOC/Issue-9/QUARANTINE" ]
 }

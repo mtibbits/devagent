@@ -607,9 +607,13 @@ _quarantine_src_floor() {
 
 # _quarantine_src_seam: #714's policy-gated test seam. DEVAGENT_TEST_QUARANTINE
 # =<token> is honoured only in scope, with test_seams = true, and a token in
-# QUARANTINE_REASONS; anything else prints nothing.
+# QUARANTINE_REASONS; anything else prints nothing. Under the human PASS
+# (#953: QUARANTINE_HUMAN_PASS exactly 1) the token `screen` prints nothing,
+# as #717's screen will: a release by a trusted approver approves the text it
+# screened. Every other token (operator, provenance…) is unchanged.
 _quarantine_src_seam() {
   local t="${DEVAGENT_TEST_QUARANTINE:-}" r
+  [ "$t" != screen ] || [ "${QUARANTINE_HUMAN_PASS:-0}" != 1 ] || return 0
   if [ -n "$t" ] && [ "${TRUST_IN_SCOPE:-0}" = 1 ] && [ "${TRUST_VAL[test_seams]:-false}" = true ]; then
     for r in "${QUARANTINE_REASONS[@]}"; do
       if [ "$r" = "$t" ]; then echo "$t"; return 0; fi

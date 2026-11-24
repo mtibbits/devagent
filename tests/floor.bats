@@ -43,7 +43,7 @@ _diag() {
 REMEDY_LISTABLE="for the operator: remove the flag or label from the ticket, or list the entry in the trust policy's allowed_steering; a trusted approver then releases the quarantine"
 REMEDY_UNLISTABLE="for the operator: remove the flag or label from the ticket (it cannot be listed in allowed_steering); a trusted approver then releases the quarantine"
 REMEDY_SIZE="for the operator: shorten the ticket, or raise size_cap in the trust policy; a trusted approver then releases the quarantine"
-REMEDY_LAST="for the operator: a release without one of these fixes quarantines again on the next pull (until #953)"
+REMEDY_LAST="for the operator: a release by a trusted approver holds until the title, the body or a trusted comment changes"
 
 @test "floor: a benign candidate → no token, empty stderr, rc 0" {
   _cand $'Plain prose.\n\n## Workflow notes\ntier: not a flags block' 'bug, performance'
@@ -277,6 +277,7 @@ _forms() {
   re+="|size: [0-9]+ bytes staged, size_cap is [0-9]+"
   re+="|chars: (title|body|label|state|author|comment:[A-Za-z0-9_.-]{1,64}) line [1-9][0-9]* (U\\+[0-9A-F]{4,6}|0x[0-9A-F]{2})"
   re+="|(steering|size|chars): [0-9]+ more not shown"
+  re+="|(steering|size): waived: released by a trusted approver and unchanged since \\(human PASS\\)"
   re+="|for the operator: .*)$"
   local diag
   diag="$(_diag)" || return 1   # an unprefixed line (a tool's own) fails here
@@ -541,4 +542,55 @@ $REMEDY_CHARS_LAST" ]
   run --separate-stderr floor_run "$C"
   [ "$status" -eq 3 ]
   [ "$output" = "" ]
+}
+
+# ---- #953: the human PASS ------------------------------------------------------
+
+WAIVED="waived: released by a trusted approver and unchanged since (human PASS)"
+
+@test "floor: under the human PASS a steering failure and a size failure print the waived line and no token" {
+  _cand $'## Workflow flags\ntier: oneshot\nzz-unknown: 1' 'tier:check-haiku'
+  TRUST_VAL[size_cap]=10
+  # Without the PASS both fail: steering wins the token, every class speaks.
+  run --separate-stderr floor_run "$C"
+  [ "$output" = steering ]
+  [[ "$stderr" == *"$REMEDY_SIZE"* ]]
+  QUARANTINE_HUMAN_PASS=1
+  run --separate-stderr floor_run "$C"
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  [ "$(_diag)" = "steering: $WAIVED
+size: $WAIVED" ]
+  _forms
+  # The waived checks leave their remedy classes clear.
+  floor_run "$C" 2>/dev/null
+  [ "$_FLOOR_CLASS_LISTABLE$_FLOOR_CLASS_UNLISTABLE$_FLOOR_CLASS_SIZE$_FLOOR_CLASS_CHARS" = 0000 ]
+  # A check that passes says nothing under the PASS either.
+  _cand 'Plain prose.'
+  TRUST_VAL[size_cap]=65536
+  run --separate-stderr floor_run "$C"
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  [ "$stderr" = "" ]
+  # Only the exact value 1 is the PASS.
+  _cand $'## Workflow flags\ntier: oneshot'
+  QUARANTINE_HUMAN_PASS=yes
+  run --separate-stderr floor_run "$C"
+  [ "$output" = steering ]
+}
+
+@test "floor: under the human PASS chars still quarantines, with no steering remedy line" {
+  _cand "$(_pt '## Workflow flags\ntier: oneshot\n\nx\xe2\x80\xae')"
+  QUARANTINE_HUMAN_PASS=1
+  run --separate-stderr floor_run "$C"
+  [ "$status" -eq 0 ]
+  [ "$output" = "chars
+detail: body line 4 U+202E" ]
+  [ "$(_diag)" = "steering: $WAIVED
+chars: body line 4 U+202E
+$REMEDY_CHARS
+$REMEDY_CHARS_LAST" ]
+  _forms
+  floor_run "$C" >/dev/null 2>&1
+  [ "$_FLOOR_CLASS_LISTABLE$_FLOOR_CLASS_UNLISTABLE$_FLOOR_CLASS_SIZE$_FLOOR_CLASS_CHARS" = 0001 ]
 }

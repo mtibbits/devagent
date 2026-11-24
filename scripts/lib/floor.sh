@@ -36,11 +36,20 @@
 #             candidate). Pull's staged candidate always has its spans
 #             (quarantine.sh _quarantine_src_floor).
 #
+# The human PASS (#953, D19): when QUARANTINE_HUMAN_PASS is exactly 1 (set
+# by sow.sh's sow_human_pass before the verdict: a trusted approver released
+# the quarantine and the statement of work is unchanged since), a failing
+# check of FLOOR_PASS_CHECKS is waived: it sets no token and no remedy class,
+# and prints only `<check>: waived: …` in place of its diagnostics. `chars`
+# is never in that list: a chars hit quarantines under the PASS too. A waived
+# check that could not run is still could-not-run.
+#
 # Diagnostics name a key of flags_known_keys, a body line number, a label's
 # index, a field, line and code point, or a count — never a ticket byte. Each
 # ends with remedy lines addressed to the operator, never to the worker session.
 #
-# Reads only the candidate (and spans) it is handed and TRUST_VAL; reads no config, writes
+# Reads only the candidate (and spans) it is handed, TRUST_VAL and
+# QUARANTINE_HUMAN_PASS; reads no config, writes
 # nothing, never dies. Source-only file: do not execute directly.
 
 _FLOOR_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -59,6 +68,10 @@ declare -F info >/dev/null || source "$_FLOOR_LIB_DIR/io.sh"
 
 FLOOR_CHECKS=(steering size chars)
 
+# The checks the human PASS waives (#953). Never chars: an invisible or
+# unassigned character is not a judgment a release can approve.
+FLOOR_PASS_CHECKS=(steering size)
+
 # A check prints at most FLOOR_SAY_MAX diagnostics, then `<check>: <n> more not
 # shown`: the ticket's author must not set how much the worker session reads.
 FLOOR_SAY_MAX=20
@@ -67,6 +80,7 @@ FLOOR_SAY_MAX=20
 # stderr), unless this check has already said FLOOR_SAY_MAX (it counts them).
 _floor_say() {
   _FLOOR_SAID=$((_FLOOR_SAID + 1))
+  [ "${_FLOOR_QUIET:-0}" = 0 ] || return 0
   [ "$_FLOOR_SAID" -le "$FLOOR_SAY_MAX" ] || return 0
   info "floor: $1" 2>&3
 }
@@ -83,11 +97,28 @@ floor_run() { _floor_run "$1" "${2:-}" 3>&2; }
 # non-UTF-8 byte under a UTF-8 locale) is never printed before PASS; a check
 # speaks only through _floor_say and reports a failed read by its status.
 _floor_run() {
-  local cand="$1" spans="$2" check rc more token="" detail="" cannot=0
+  local cand="$1" spans="$2" check rc more token="" detail="" cannot=0 waive classes
   _FLOOR_CLASS_LISTABLE=0 _FLOOR_CLASS_UNLISTABLE=0 _FLOOR_CLASS_SIZE=0 _FLOOR_CLASS_CHARS=0
   for check in "${FLOOR_CHECKS[@]}"; do
-    rc=0 _FLOOR_SAID=0 _FLOOR_DETAIL=""
+    rc=0 _FLOOR_SAID=0 _FLOOR_DETAIL="" waive=0
+    if [ "${QUARANTINE_HUMAN_PASS:-0}" = 1 ] && _floor_listed "$check" "${FLOOR_PASS_CHECKS[@]}"; then
+      waive=1
+      classes="$_FLOOR_CLASS_LISTABLE $_FLOOR_CLASS_UNLISTABLE $_FLOOR_CLASS_SIZE $_FLOOR_CLASS_CHARS"
+    fi
+    _FLOOR_QUIET="$waive"
     "_floor_$check" "$cand" "$spans" 2>/dev/null || rc=$?
+    _FLOOR_QUIET=0
+    if [ "$waive" = 1 ]; then
+      # The waived check's classes are put back as they were before it ran.
+      read -r _FLOOR_CLASS_LISTABLE _FLOOR_CLASS_UNLISTABLE _FLOOR_CLASS_SIZE _FLOOR_CLASS_CHARS <<<"$classes"
+      case "$rc" in
+        0) ;;
+        1) _FLOOR_SAID=0
+           _floor_say "$check: waived: released by a trusted approver and unchanged since (human PASS)" ;;
+        *) cannot=1 ;;
+      esac
+      continue
+    fi
     if [ "$_FLOOR_SAID" -gt "$FLOOR_SAY_MAX" ]; then
       more=$((_FLOOR_SAID - FLOOR_SAY_MAX)) _FLOOR_SAID=0
       _floor_say "$check: $more more not shown"
@@ -109,10 +140,10 @@ _floor_run() {
     if [ "$_FLOOR_CLASS_SIZE" = 1 ]; then
       _floor_say "for the operator: shorten the ticket, or raise size_cap in the trust policy; a trusted approver then releases the quarantine"
     fi
-    # #953's human PASS can lift these classes; it never overrides chars, which
-    # has its own last line.
+    # #953's human PASS lifts these classes (FLOOR_PASS_CHECKS); it never
+    # lifts chars, which has its own last line.
     if [ "$_FLOOR_CLASS_LISTABLE" = 1 ] || [ "$_FLOOR_CLASS_UNLISTABLE" = 1 ] || [ "$_FLOOR_CLASS_SIZE" = 1 ]; then
-      _floor_say "for the operator: a release without one of these fixes quarantines again on the next pull (until #953)"
+      _floor_say "for the operator: a release by a trusted approver holds until the title, the body or a trusted comment changes"
     fi
     if [ "$_FLOOR_CLASS_CHARS" = 1 ]; then
       _floor_say "for the operator: edit the text, remove the label that holds the character, or add the character to the trust policy's allowed_chars (a run longer than two, or invalid UTF-8, can only be edited out); a trusted approver then releases the quarantine"

@@ -53,7 +53,7 @@ _fresh_tracker() { rm -f "$QB_DIR/events.tsv" "$QB_DIR/seq"; }
 
 _floor() { printf 'pull.sh: floor: %s\n' "$@"; }
 LISTABLE="for the operator: remove the flag or label from the ticket, or list the entry in the trust policy's allowed_steering; a trusted approver then releases the quarantine"
-LAST="for the operator: a release without one of these fixes quarantines again on the next pull (until #953)"
+LAST="for the operator: a release by a trusted approver holds until the title, the body or a trusted comment changes"
 
 @test "AC hostile: steering, exit 6, marker only" {
   qf_policy separate
