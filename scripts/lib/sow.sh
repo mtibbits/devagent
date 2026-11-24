@@ -313,7 +313,9 @@ _sow_change_append() {
 #   4 anchor draft [ ] or [~], or anchor implement [ ]: state `revision` set
 #     to N; when revisions/r<N-1>/comments.md holds this change line and
 #     pending_comments_file is unset (revise.sh appended its block and
-#     failed before its state write), pending_comments_file set to that file;
+#     failed before its state write), the rest of that write: pending_comments_file
+#     set to that file, and last_step, last_step_name, verified_head,
+#     preship_pin_head and verified_by reset as revise.sh resets them;
 #     then H' written.
 #   5 anchor draft [x]: state `revision` set to N; the change line appended
 #     to revisions/r<N>/comments.md (once); revise.sh <project> <issue_id>
@@ -385,7 +387,10 @@ sow_baseline() {
     prev="$dir/revisions/r$((n - 1))/comments.md"
     pending="$(state_issue_get "$project" "$issue_id" pending_comments_file)" || pending=""
     if [ -z "$pending" ] && [ -f "$prev" ] && grep -qxF -- "$msg" "$prev"; then
-      upd+=(str pending_comments_file "$prev")
+      # revise.sh's own state write, which was lost: the same keys (#414's
+      # step pointer, #885's verified head and pin, #1125's verified_by).
+      upd+=(str pending_comments_file "$prev" int last_step 0 str last_step_name "" \
+        str verified_head "" str preship_pin_head "" str verified_by "")
     fi
   fi
   [ "${#upd[@]}" -eq 0 ] || state_ctx_set_many "$project" "$issue_id" "${upd[@]}"

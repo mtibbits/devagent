@@ -230,6 +230,11 @@ WRAP
   [ "$(_revs 2)" = 1 ]
   [ "$(_state Issue-7 revision)" = 1 ]
   [ -z "$(_state Issue-7 pending_comments_file)" ]
+  # Revision 1's step pointer and verified head, which revise.sh's lost
+  # state write would have reset.
+  _lib 'state_ctx_set_many wid Issue-7 int last_step 9 str last_step_name implement \
+    str verified_head abc123 str preship_pin_head def456 str verified_by forward'
+  [ "$(_state Issue-7 verified_head)" = abc123 ]
   # The next pull finds the new block's draft [ ]: rule 4 reconciles.
   rm "$QB_DIR/revise.half"
   _pull
@@ -238,6 +243,12 @@ WRAP
   [ "$(_revs 3)" = 0 ]
   [ "$(_state Issue-7 revision)" = 2 ]
   [ "$(_state Issue-7 pending_comments_file)" = "$I7/revisions/r1/comments.md" ]
+  # ...and resets what revise.sh's state write resets.
+  [ "$(_state Issue-7 last_step)" = 0 ]
+  local k
+  for k in last_step_name verified_head preship_pin_head verified_by; do
+    [ -z "$(_state Issue-7 "$k")" ] || { echo "$k=$(_state Issue-7 "$k")" >&2; return 1; }
+  done
   [ "$(_count "$(_line "$h" "$h2")" "$I7/revisions/r1/comments.md")" = 1 ]
   [ "$(_hash)" = "$h2" ]
 }
