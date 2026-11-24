@@ -131,3 +131,19 @@ Release is a tracker action by a trusted approver. Wait for the operator." ]
   [ "${QUARANTINE_REASONS[*]}" = "steering size chars provenance screen screen-failed operator tracker paths destination secrets drift actions diff-size signature" ]
   [ "${#QUARANTINE_REASONS[@]}" -eq 15 ]
 }
+
+# #953: exit 10 also covers an in-work release that failed after the promote
+# (scripts/lib/sow.sh _sow_try_later): the text is promoted, sow_hash is
+# unchanged and the next pull retries.
+@test "registry: row 10 and its action cover a failed in-work release (#953)" {
+  # shellcheck source=/dev/null
+  source "$REFUSALS"
+  local row action
+  row="$(trust_exit_table | _exit_rows | grep -E '^10[|]')"
+  [[ "$row" == *"an in-work release step failed after the promote"* ]] || { echo "$row" >&2; false; }
+  action="$(grep -E '^- `10` → ' "$PLUGIN_ROOT/commands/pull.md")"
+  for want in 'in-work release' 'already promoted' '`sow_hash` is unchanged' 'the retry is safe'; do
+    [[ "$action" == *"$want"* ]] || { echo "pull.md's exit-10 action lacks: $want" >&2; false; }
+  done
+  grep -qF 'exit 10' "$PLUGIN_ROOT/scripts/lib/sow.sh"
+}

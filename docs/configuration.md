@@ -611,7 +611,7 @@ Backends are plain scripts; four issue backends ship out of the box
 GitHub and GitLab plus a `custom` stub (JIRA hosts issues only). Every
 **issue backend** implements `fetch`, `create`, `transition`, `state` and
 `comment-list`, and may implement `state-list`, `issue-list`,
-`state-exists`, `state-class`, `events`, `comment-records` and `whoami`:
+`state-exists`, `state-class`, `events`, `comment-records`, `whoami` and `issue-fields`:
 
 | Verb | Args | Output / exit |
 |------|------|---------------|
@@ -627,6 +627,7 @@ GitHub and GitLab plus a `custom` stub (JIRA hosts issues only). Every
 | `events` | `<repo> <num>`, or `--kinds <repo>` | one six-field record per change, or one `<kind>` TAB `<coverage>` line per kind (optional) |
 | `comment-records` | `<repo> <num>` | one six-field record per comment (optional) |
 | `whoami` | `<repo>` | the credential's account id on the repo's host (optional) |
+| `issue-fields` | `<repo> <num>` | one JSON object of the issue's title, body and header values (optional) |
 
 `transition` writes the tracker state the stage maps to: the
 `issue_workflow` value, unless a `github_labels` / `gitlab_labels` table
@@ -661,9 +662,13 @@ reads to build a new `WBS.md` from the tracker history, and what
 `wbs init --merge` reads to add the issues an existing one lacks; without
 it those commands stop. `events`, `comment-records` and `whoami` are
 read-only records of who changed an issue and when, its comments with
-stable ids, and the configured credential's own account; GitHub implements
-them, GitLab and JIRA answer exit 2 until #900, and nothing reads them yet.
-See spec §9.1 and §9.3.1.
+stable ids, and the configured credential's own account; `issue-fields` is
+the issue's raw title and body with its header values, as one JSON object.
+GitHub implements them, and GitLab and JIRA answer exit 2 until #900. Only a
+trust policy's checks read them: every trust entry point reads `whoami`, the
+quarantine guard reads `events`, and `pull` reads `issue-fields` in place of
+`fetch`, then `events` and `comment-records` for the trusted comments and the
+human PASS. See spec §8.2, §9.1 and §9.3.1.
 
 Every **code backend** implements `push-branch`, `create-mr`, `mr-state`,
 `mr-comments` and `merge-mr`, and may implement `issue-mrs`, `mr-checks`

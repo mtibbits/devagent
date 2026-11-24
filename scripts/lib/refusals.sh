@@ -14,7 +14,7 @@ trust_exit_table() {
 | 7 | `pull-quarantined` | pull refused: quarantined and not released | #714 |
 | 8 | `held` | held elsewhere — reserved until #719 | #719 |
 | 9 | `host` | host-level refusal: identity, policy or environment | #713 |
-| 10 | `try-later` | a check could not run (`whoami` or `events` could-not-run) | #713 |
+| 10 | `try-later` | a check could not run (`whoami` or `events` could-not-run), or an in-work release step failed after the promote | #713, #953 |
 | 11 | `quarantine-refused` | refused on quarantine, every entry point but pull | #714 |
 EOF
 }

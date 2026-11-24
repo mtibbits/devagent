@@ -90,54 +90,77 @@ line in the body or in a tracker comment never steers. Scaffold-only, like
 existing marker is never stomped, and the post-scaffold path is hand-editing it
 (`--retier` stays template-only).
 
-## Under a trust policy (#715, #923)
+## Under a trust policy (#715, #923, #953)
 
 With a trust policy in scope (spec §3.8), pull checks the ticket before it
 writes or prints any of it:
 
-1. **Staging.** It fetches into a staging dir under devAgent's state
+1. **Staging.** It reads into a staging dir under devAgent's state
    directory, `<devagent_home>/state/staging/<project>.<id>.XXXXXX/` (mode
    0700, never inside this project's `devdoc_dir`; spec §3.3). The backend's
    stderr is discarded, never shown. Every exit but KILL removes the dir; a
-   fetch or render child still running at TERM can leave a file there until
+   read or render child still running at TERM can leave a file there until
    the next trusted pull's 60-minute sweep.
-2. **The render.** It writes the candidate `issue.md` there in the fetch
-   layout: title, header and body as fetched, and the comments reduced to one
-   line, `Comments not rendered under trust: N`. An invisible character the
-   policy's `allowed_chars` lists (see `chars` below) becomes `<U+XXXX>` (four
-   to six upper-case hex digits) in the title, the `State`, `Author` and
-   `Labels` values and the body, when its run of such characters is at most
-   two long. Then a control byte (0x00-0x1F, 0x7F) left in the title or a
-   header value becomes #715's `<U+00HH>`, so a C0 control or DEL in a header
-   is made visible and does not quarantine; in the body it is a `chars` hit.
-   The render also writes the mixed-script record beside the candidate,
-   `issue.md.mixed.json`, removed with it. A body that itself holds the comments
-   trailer (blank, `---`, blank, `## Comments (n)`) is cut there, so the
-   workflow reads less than the tracker shows, never more (until #953).
-3. **The floor.** Three checks run on the candidate, before anything reads it:
+2. **The reads.** Pull never calls `fetch` here. It reads the title, the
+   body and the header values with the backend's `issue-fields` verb (spec
+   §9.1), so a body that holds its own `---` rule is read whole. Then it
+   takes its own post-fetch read: `events`, `events --kinds` and
+   `comment-records`. `issue-fields` exiting 1 stops pull with nothing
+   written, as a failed fetch does; a backend without the verb (exit 2 or
+   78) is refused, exit 9 (`fields-unsupported`). A failed post-fetch read
+   does not stop pull (see below).
+3. **The render.** It writes the candidate `issue.md` there in the fetch
+   layout: the title, the header (`State`, `Author`, `Labels`, `URL`,
+   `Created`) and the body, then `## Comments (<n>)`, where n counts every
+   comment. Each **trusted comment** (below) follows, in record order, under
+   `### @<author id> · <date> · comment <id>`. Then, when k comments were not
+   rendered, one count line:
+   `<k> comments not rendered (untrusted, edited, widening or signature)`.
+   An invisible character the policy's `allowed_chars` lists (see `chars`
+   below) becomes `<U+XXXX>` (four to six upper-case hex digits) in the
+   title, the `State`, `Author` and `Labels` values, the body and each
+   trusted comment, when its run of such characters is at most two long.
+   Then a control byte (0x00-0x1F, 0x7F) left in the title or a header value
+   becomes #715's `<U+00HH>`, so a C0 control or DEL in a header is made
+   visible and does not quarantine; in the body or a comment it is a `chars`
+   hit. The render also writes the mixed-script record beside the candidate,
+   `issue.md.mixed.json`, and the byte bounds of each checked field,
+   `issue.md.spans.json`; both are removed with it.
+4. **The floor.** Three checks run on the candidate, before anything reads it:
    - `steering`: every key line of a body `## Workflow flags` block (fenced and
      commented blocks do not count) and every `tier:*` label must be listed in
      the policy's `allowed_steering`. An unknown key, an empty value or an
-     unrecognised `tier:*` label can never be listed.
+     unrecognised `tier:*` label can never be listed. A flags block inside a
+     trusted comment sits below `## Comments (` and never counts or steers.
    - `size`: the candidate's length in bytes must not exceed `size_cap`
-     (default 65536, at most 2147483647). Title, header and body all count,
-     each `<U+XXXX>` escape at its escaped length.
-   - `chars` (#923): the title, the body and the `Labels`, `State` and
-     `Author` values must hold no character of the invisible set, pinned to
+     (default 65536, at most 2147483647). Title, header, body and trusted
+     comments all count, each `<U+XXXX>` escape at its escaped length.
+   - `chars` (#923): the title, the body, each trusted comment and the
+     `Labels`, `State` and `Author` values must hold no character of the
+     invisible set, pinned to
      Unicode 16.0.0 (`scripts/lib/ucd/`): Bidi_Control,
      Default_Ignorable_Code_Point, and general category Cf, Cn (unassigned) and
      Cs, and Cc other than TAB, LF and CR. Private-use characters (Co) are
      outside it. Invalid UTF-8 is a hit too. The render has already escaped
      what `allowed_chars` lets through, so any raw set character left is a
      hit. `- URL:` and `- Created:` are tracker-generated and not checked.
-4. **The verdict.** A failing check quarantines the ticket (exit 6, the first
-   failing check's token in the marker). A `chars` quarantine also writes the
+5. **The verdict.** A failing check quarantines the ticket (exit 6, the first
+   failing check's token in the marker), unless the human PASS (below)
+   waives it. A `chars` quarantine also writes the
    marker line `detail: <field> line <n> <U+XXXX|0xHH>[ (+N more)]` naming
-   the first hit, which `quarantine_print` shows after `Reason:`. The staging dir is removed first, so
+   the first hit, which `quarantine_print` shows after `Reason:`; a hit in a
+   trusted comment names the field `comment:<id>`. The staging dir is removed first, so
    a first pull leaves only the `QUARANTINE` marker, and a re-pull of an issue
    in work leaves its old `issue.md` byte-identical. On PASS the candidate
    becomes `issue.md`, the pull's first devdoc write, and the scaffold reads
-   that file.
+   that file. After the promote, pull checks the statement of work against
+   `sow_hash` (below).
+
+Two dies come before any write, with nothing written (exit 1): a guard that
+left no canonical key (`no canonical key for <repo>#<num>; nothing was written`),
+and a `sow_hash` file of the wrong shape, checked once the verdict passes
+and before the promote, whatever the issue's state
+(`sow_hash is not one line of 64 lowercase hex digits: <path>; fix it, or delete it to accept the pulled text as the baseline`).
 
 `allowed_steering` takes exact strings from a closed set (`<tier>` is one of
 `tier_allowlist`, `<model>` one of `model_token_allowlist`, both in
@@ -187,11 +210,12 @@ The three fixes for a `chars` quarantine: edit the text, remove the label
 that holds the character, or add the character to `allowed_chars` (a run
 longer than two, or invalid UTF-8, can only be edited out). A trusted
 approver then releases the quarantine. A `chars` quarantine released without
-one of those fixes quarantines again on every pull: #953's approved text
-does not lift it.
+one of those fixes quarantines again on every pull: the human PASS (below)
+never lifts it.
 
 **The mixed-script record.** `issue.md.mixed.json` beside the candidate holds
-one entry per mixed-script word of the title and body, for the screen (#717):
+one entry per mixed-script word of the title, the body and each trusted
+comment, for the screen (#717):
 `[{"field":"title","line":1,"word_scripts":["Cyrillic","Latin"]}]`, or `[]`.
 A word is a run of letters and marks; it is mixed when its characters share
 no script (UTS #39 section 5.1, Common and Inherited ignored), so a Latin word
@@ -206,8 +230,107 @@ prints at most 20 of them, then `<check>: <n> more not shown`. The remedy
 for `steering` is to drop the flag or label from the ticket, or to list the
 entry; for `size`, to shorten the ticket or raise `size_cap`; for `chars`,
 the three fixes above. Either way a trusted approver then releases the
-quarantine. A `steering` or `size` release without one of those fixes
-quarantines again on the next pull, until #953 records the approved text.
+quarantine. The last remedy line of `steering` and `size` is
+`for the operator: a release by a trusted approver holds until the title, the body or a trusted comment changes`:
+a release holds through the human PASS (below), with no fix needed.
+
+**Trusted comments.** The rendered comments, and the ones hashed, are the
+trusted comments of pull's own post-fetch read (spec §8.2). A comment is
+trusted only when the read succeeded; it is not a widening comment (its
+first non-empty line starts `devagent-scope:`) or a signature statement
+comment (a ```` ``` ```` or `{noformat}` line, then `devagent-sig v1` or
+`devagent-release v1`), whoever wrote it; its author is in the policy's
+`trusted_approvers` (`trust_grants`); and it was never edited, or the
+backend's `edited-comment` coverage is `full` and every editor is a trusted
+approver too. On GitLab and JIRA only never-edited comments can be trusted.
+Every other comment is counted, never rendered.
+
+- **Trusted comments are part of the statement of work.** An approver's
+  comment posted after the active block's `draft` row is `[x]` opens a
+  revision on the next re-pull (the in-work release below), and one posted
+  after a release voids that release, so the next pull's checks apply in
+  full again. Approvers should comment before releasing.
+- **The hash follows the policy.** Adding or removing an approver changes
+  which comments are trusted, so it can change the statement-of-work hash
+  of an in-work issue that holds that account's comments. The next pull then
+  revises the issue or marks it STUCK, as for any other change.
+
+**The human PASS.** A release by a trusted approver holds across pulls and
+hosts while nothing in the statement of work (the title, the body, a
+trusted comment) changed at or after the release (spec §8.2): an edit
+stamped in the same second as the release counts as after. Pull judges it
+on every pull from its own post-fetch read, with nothing stored locally, so
+it holds on a host that never saw the quarantine. While it holds it waives
+only the floor's `steering` and `size` checks, and the screen (the test
+seam's `screen` token until #717). A waived check prints, in place of its
+diagnostics,
+`floor: <check>: waived: released by a trusted approver and unchanged since (human PASS)`.
+`chars` and `provenance` are never waived: a `chars` quarantine released
+without a fix quarantines again on every pull. There is no human PASS when
+the post-fetch read failed, when `events --kinds` lists no `edited-title` or
+`edited-body`, or when any of these comes at or after the release: a title
+or body edit; an edit to, a new, or a deleted comment by a trusted approver;
+or a deleted comment whose author is unknown (`?`). On GitLab and JIRA (no deletion kind),
+and possibly for an author's own deletion on GitHub (unmeasured), a deleted
+trusted comment is not seen; the hash below still catches it.
+
+**Unlisted steering is never applied.** A released `steering` quarantine
+lets the ticket through, not its steering: under a trust policy the
+scaffold applies a body key or a `tier:*` label only when `allowed_steering`
+lists it, so a released `tier: oneshot` still scaffolds the standard
+checklist. Each value it drops prints, and logs to the checklist, one of:
+
+- `trust: steering key '<key>' is not listed in allowed_steering; not applied`
+- `trust: steering label <i> of <n> is not listed in allowed_steering; not applied`
+
+**The statement of work and the in-work release.** `<issue-dir>/sow_hash`
+(spec §3.5) holds the hash the current plan was built from. After every
+trusted pull that passed, pull compares this pull's hash with it (spec §8.2
+has the rules in full):
+
+- no current step (every row of the active block is `[x]` or `[-]`): it is
+  left alone, and a change is only logged. Finished work is not reopened;
+- no `sow_hash` yet, or the active block's `draft` row at `[ ]` or `[~]`
+  (oneshot: `implement` at `[ ]`): the new hash is written, nothing else;
+- the hash is unchanged: nothing happens;
+- `draft` at `[x]`, the **in-work release**: pull appends
+  `statement of work changed since the plan (sow_hash <old> -> <new>)` to
+  `revisions/r<N>/comments.md` (N the current revision; MR comments already
+  there stay above it), runs `revise.sh <project> <issue> --no-chain`, which
+  opens `## Revision N+1` with that file as its pending comments, and then
+  writes the new hash. Draft reads the change line as reviewer feedback.
+  `revise.sh` counts only the `### @` reviewer entries of that file, so a
+  release on a file with no MR comments logs
+  `revision <N+1> started, 0 comments to address`: the change line is there
+  all the same;
+- any other anchor row (`draft` at `[-]`, `[!]`, `[?]` or `[P]`, or
+  oneshot's `implement` past `[ ]`): pull marks the issue STUCK, with the
+  change line as the reason. It does not revise, and `sow_hash` is kept.
+
+**Clearing the in-work STUCK.** The STUCK file names the change line, and
+`sow_hash` still holds the old hash. `/devagent:unstuck <project>` alone
+only clears the step: the next pull compares the same two hashes and marks
+the issue STUCK again. So, after `/devagent:unstuck`, either start a fresh
+plan with `/devagent:revise <project> --retier standard` (its new block's
+`draft` row is `[ ]`, so the next pull writes the new hash) or
+delete `sow_hash` to accept the pulled text as the baseline (the next pull
+writes it). Either way the old hash was kept until then.
+
+**After a failed post-fetch read.** When `events`, `events --kinds` or
+`comment-records` fails, pull still passes or quarantines the title and
+body, but renders no comment (`## Comments (?)`, then
+`comments not rendered (the events or comment-records read failed)`),
+honours no release, and leaves `sow_hash` alone, so a transient failure can
+neither open a revision nor mark the issue STUCK. After PASS it prints and
+logs:
+
+- `trust: the post-fetch read failed (<verb> exit <rc>); no comment is rendered and no release is honoured`,
+  where `<verb>` is `events`, `events-kinds` or `comment-records`; when the
+  verb exited 0 but its output did not parse, the parenthesis reads
+  `(<verb> output malformed)`;
+- `trust: sow_hash was not checked: the post-fetch read failed; the next pull with a working read checks it`.
+
+Re-pull once the backend reads again.
 
 ## Exit codes
 
@@ -222,7 +345,7 @@ equal to it.
 | 7 | `pull-quarantined` | pull refused: quarantined and not released | #714 |
 | 8 | `held` | held elsewhere — reserved until #719 | #719 |
 | 9 | `host` | host-level refusal: identity, policy or environment | #713 |
-| 10 | `try-later` | a check could not run (`whoami` or `events` could-not-run) | #713 |
+| 10 | `try-later` | a check could not run (`whoami` or `events` could-not-run), or an in-work release step failed after the promote | #713, #953 |
 | 11 | `quarantine-refused` | refused on quarantine, every entry point but pull | #714 |
 
 Consumer action per code:
@@ -231,15 +354,18 @@ Consumer action per code:
 - `7` → skip the ticket.
 - `8` → reserved; will mean "skip the ticket".
 - `9` → stop polling: the host needs fixing, and a retry will refuse again.
-- `10` → retry later: a check could not run (network, rate limit, 5xx). Under trust a missing or inaccessible issue also reads 10 (the `events` read cannot tell a 404 from an outage; its detail carries the backend's message), so bound the retries per ticket.
+- `10` → retry later: a check could not run (network, rate limit, 5xx). Under trust a missing or inaccessible issue also reads 10 (the `events` read cannot tell a 404 from an outage; its detail carries the backend's message), so bound the retries per ticket. It also means an in-work release failed after the promote: `revise.sh` or `stuck.sh` failed, or the change line or `sow_hash` could not be written (the message names the in-work release). The text was already promoted and `sow_hash` is unchanged, so the retry is safe: the next pull repeats the release and appends the change line once.
 - `11` → skip the ticket; a human must release it.
-- `1` under a trust policy, with nothing written (the staging dir could not
-  be created, the fetch failed, the fetched text is not in the fetch layout,
-  there was no quarantine verdict, or `issue.md` could not be written) → skip
+- `1` under a trust policy, with nothing written (no canonical key, the
+  staging dir could not be created, the `issue-fields` read failed or is
+  malformed, the post-fetch read, the trusted-comment staging or the human
+  PASS could not run, the text could not be rendered, there was no quarantine verdict,
+  `sow_hash` is malformed, or `issue.md` could not be written) → skip
   the ticket and surface it to the operator; do not retry in a loop. The
-  fetch-failure message gives the backend script's path and a command that
-  re-runs its `fetch` by hand with stdout discarded, so the operator sees its
-  stderr and no ticket text.
+  `issue-fields` failure message gives the backend script's path and a
+  command that re-runs it by hand with stdout discarded, so the operator
+  sees its stderr and no ticket text. A malformed `sow_hash` is fixed, or
+  deleted to accept the pulled text as the baseline.
 
 With no trust policy on the host and no quarantine marker in the issue dir, none of these codes is emitted.
 
