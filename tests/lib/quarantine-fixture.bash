@@ -124,6 +124,24 @@ qf_kinds() {
   done
 }
 
+# qf_crecs_probe <out>: a tmp copy of the plugin's scripts/ and templates/ in
+# QF_P2 whose staging_render first copies the staged crecs.jsonl to <out>
+# (nothing when there is none), so a test proves its comment records reached
+# pull's trust path before it asserts they never leak or steer (#953). Run
+# "$QF_P2/scripts/pull.sh". Keep <out> outside DEVDOC and DA_HOME.
+qf_crecs_probe() {
+  QF_P2="$BATS_TEST_TMPDIR/plugin-crecs"
+  mkdir -p "$QF_P2"
+  cp -r "$PLUGIN_ROOT/scripts" "$PLUGIN_ROOT/templates" "$QF_P2/"
+  {
+    printf '\n'
+    # shellcheck disable=SC2016  # shell text appended to the copy
+    printf '%s\n' 'eval "_qf_staging_render_orig() $(declare -f staging_render | tail -n +2)"'
+    # shellcheck disable=SC2016
+    printf 'staging_render() { cp "$STAGE_DIR/crecs.jsonl" %q 2>/dev/null || true; _qf_staging_render_orig "$@"; }\n' "$1"
+  } >> "$QF_P2/scripts/lib/staging.sh"
+}
+
 # qf_calls: the stub's call log, verbs only (gh-stub lines keep their argv).
 qf_calls() { cut -d' ' -f1 "$QB_DIR/calls"; }
 

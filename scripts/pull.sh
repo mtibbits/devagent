@@ -36,34 +36,70 @@ source "$PLUGIN_ROOT/scripts/lib/quarantine.sh"
 source "$PLUGIN_ROOT/scripts/lib/issue-source.sh"
 # shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/staging.sh"
+# shellcheck source=/dev/null
+source "$PLUGIN_ROOT/scripts/lib/sow.sh"
 
 PULL_USAGE="usage: pull.sh <project> <issue-num> [--origin|--fork]"
 
 # _pull_staged <project> <issue_id> <issue_dir> <devdoc> <backend> <repo> <num>
-# — the fetch under a trust policy in scope (#715; spec §9.3; the flow is
-# scripts/lib/staging.sh's). No ticket byte is printed here: the backend's
-# stderr is discarded, and every exit but PASS and QUARANTINE dies with a fixed
-# message and nothing written. `trap staging_discard EXIT` is pull's only EXIT
-# trap. Each status is captured with `|| rc=$?`, so `set -euo pipefail` cannot
-# exit before the fixed message (Issue-589).
-# SETTER-GLOBAL (via staging_render): STAGE_TRAILERS. Call it bare.
+# — the read under a trust policy in scope (#715, #953; spec §9.3; the flow is
+# scripts/lib/staging.sh's, the reads scripts/lib/sow.sh's). In this order:
+#   1. the canonical key the guard left in QK_KEY (none: die, before staging);
+#   2. staging_open;
+#   3. sow_read_fields: `issue-fields` through pull's own backend script, as
+#      fetch's was; never `fetch` (2 or 78 refuses fields-unsupported);
+#   4. sow_read_records: `events`, `events --kinds`, `comment-records`;
+#   5. sow_classify trusted_approvers: the trusted comments;
+#   6. sow_human_pass, before the render (which deletes events.tsv);
+#   7. staging_render from that structured input, with the canonical key;
+#   8. the verdict on "$STAGE_MD" (verbatim: the floor picks the spans
+#      sidecar by that exact path);
+#   9. the sow_hash shape check, then staging_promote.
+# A failed post-fetch read (4, 5) never stops pull: SOW_READ says so, the
+# render prints no comment, the human PASS is 0, and main prints the line
+# after PASS. No ticket byte is printed here: the backend's stderr is
+# discarded, and every exit but PASS and QUARANTINE dies (or refuses) with a
+# fixed message and nothing written. `trap staging_discard EXIT` is pull's
+# only EXIT trap. Each status is captured with `|| rc=$?`, so `set -euo
+# pipefail` cannot exit before the fixed message (Issue-589).
+# SETTER-GLOBAL (via sow.sh and staging.sh): SOW_READ, QUARANTINE_HUMAN_PASS,
+# STAGE_SOW. Call it bare.
 _pull_staged() {
   local project="$1" issue_id="$2" issue_dir="$3" devdoc="$4" backend="$5" repo="$6" num="$7"
-  local backend_script="$PLUGIN_ROOT/scripts/issue/${backend}.sh" verdict rc
+  local backend_script="$PLUGIN_ROOT/scripts/issue/${backend}.sh" verdict rc fv=issue-fields
   [[ -x "$backend_script" ]] || die "backend script not executable: $backend_script"
+  # quarantine_key's fallback is `<project>/<issue_id>` (trust_key failed);
+  # the statement-of-work hash covers the canonical key, so there is none.
+  [[ -n "${QK_KEY:-}" && "$QK_KEY" != "$project/$issue_id" ]] \
+    || die "no canonical key for ${repo}#${num}; nothing was written"
   rc=0
   staging_open "$project" "$issue_id" "$devdoc" || rc=$?
   [[ "$rc" -eq 0 ]] || die "could not create the staging dir for ${repo}#${num} (exit $rc); nothing was written"
   trap staging_discard EXIT
   rc=0
-  "$backend_script" fetch "$repo" "$num" > "$STAGE_RAW" 2>/dev/null || rc=$?
-  [[ "$rc" -eq 0 ]] \
-    || die "${backend}.sh fetch failed for ${repo}#${num} (exit $rc); its stderr is not shown under a trust policy: the operator can re-run '${backend_script} fetch ${repo} ${num} >/dev/null' by hand to see it"
+  # The read is sow.sh's: pull.sh itself calls no issue-fields, events or
+  # comment-records (tests/events-trust-off.bats); $fv only names the verb in
+  # the hint below.
+  sow_read_fields "$backend_script" "$repo" "$num" || rc=$?
+  case "$rc" in
+    0) ;;
+    2|78) refuse fields-unsupported "$backend" "$rc" ;;
+    *) die "${backend}.sh ${fv} failed for ${repo}#${num} (exit $rc); its stderr is not shown under a trust policy: the operator can re-run '${backend_script} ${fv} ${repo} ${num} >/dev/null' by hand to see it" ;;
+  esac
   rc=0
-  staging_render "$repo" "$num" || rc=$?
+  sow_read_records "$backend" "$repo" "$num" || rc=$?
+  [[ "$rc" -eq 0 ]] || die "the post-fetch read of ${repo}#${num} could not run (exit $rc); nothing was written"
+  rc=0
+  sow_classify trusted_approvers || rc=$?
+  [[ "$rc" -eq 0 ]] || die "the trusted comments of ${repo}#${num} could not be staged (exit $rc); nothing was written"
+  rc=0
+  sow_human_pass || rc=$?
+  [[ "$rc" -eq 0 ]] || die "the human PASS of ${repo}#${num} could not run (exit $rc); nothing was written"
+  rc=0
+  staging_render "$repo" "$num" "$QK_KEY" || rc=$?
   if [[ "$rc" -ne 0 ]]; then
-    [[ -z "$STAGE_REASON" ]] \
-      || die "the fetched text of ${repo}#${num} is not in the fetch layout (${STAGE_REASON}); nothing was written"
+    [[ "$rc" -ne 3 || -z "$STAGE_REASON" ]] \
+      || die "the structured read of ${repo}#${num} is malformed (${STAGE_REASON}); nothing was written"
     die "the fetched text of ${repo}#${num} could not be rendered (exit $rc); nothing was written"
   fi
   rc=0
@@ -77,9 +113,42 @@ _pull_staged() {
     *) die "no quarantine verdict for ${repo}#${num} (exit $rc); nothing was written" ;;
   esac
   # #719's claim write and verify go here, between the verdict and the promote.
+  _pull_sow_hash_shape "$issue_dir"
   rc=0
   staging_promote "$issue_dir" || rc=$?
   [[ "$rc" -eq 0 ]] || die "could not write issue.md for ${repo}#${num} (exit $rc); nothing was written"
+}
+
+# _pull_sow_hash_shape <issue_dir>: dies (exit 1) when <issue_dir>/sow_hash
+# exists and is not one line of 64 lowercase hex digits (its LF optional).
+# Called before staging_promote, so a bad file stops pull with nothing
+# written, whatever the issue's state (#953; sow.sh's sow_baseline owns the
+# file's rules).
+_pull_sow_hash_shape() {
+  local f="$1/sow_hash" n line=""
+  [[ -e "$f" || -L "$f" ]] || return 0
+  if [[ -f "$f" && -r "$f" ]]; then
+    n="$(wc -c < "$f" | tr -d ' ')"
+    IFS= read -r line < "$f" || true
+    # read drops a NUL, so grep -x (one whole line, NUL-free) checks the bytes.
+    if [[ ( "$n" == 64 || "$n" == 65 ) && "$line" =~ ^[0-9a-f]{64}$ ]] \
+       && LC_ALL=C grep -qxE '[0-9a-f]{64}' "$f"; then
+      return 0
+    fi
+  fi
+  die "sow_hash is not one line of 64 lowercase hex digits: $f; fix it, or delete it to accept the pulled text as the baseline"
+}
+
+# _pull_read_failed_note: the line a failed post-fetch read leaves (SOW_READ
+# `failed <verb> <rc>`, <rc> an exit code or `malformed`), on stdout.
+_pull_read_failed_note() {
+  local what="the read did not run"
+  if [[ "${SOW_READ:-}" =~ ^failed\ ([a-z-]+)\ ([0-9]+)$ ]]; then
+    what="${BASH_REMATCH[1]} exit ${BASH_REMATCH[2]}"
+  elif [[ "${SOW_READ:-}" =~ ^failed\ ([a-z-]+)\ malformed$ ]]; then
+    what="${BASH_REMATCH[1]} output malformed"
+  fi
+  printf 'trust: the post-fetch read failed (%s); no comment is rendered and no release is honoured\n' "$what"
 }
 
 main() {
@@ -138,7 +207,6 @@ main() {
   local issue_dir="${devdoc%/}/${issue_id}"
 trust_entry_check "pull" "$project" "$source"
 quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
-  STAGE_TRAILERS=""
   if [[ "${TRUST_IN_SCOPE:-0}" == 1 ]]; then
     # #715: staged, rendered and checked before anything reads or prints it;
     # issue.md is written only on PASS (or this exits 6, or dies).
@@ -380,12 +448,13 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
     trust_rec="$(trust_run_record "$backend" "$repo" "$num")"
     log_append "$issue_dir" "pull" "$trust_rec"
     info "$trust_rec"
-    # #715: a second trailer-shaped heading (a body or comment imitating the
-    # fetch layout) means the body was cut at the first one (spec §9.3).
-    if [[ "${STAGE_TRAILERS:-0}" =~ ^[0-9]+$ ]] && (( 10#$STAGE_TRAILERS > 1 )); then
-      local trailers_note="trust: the fetched text holds ${STAGE_TRAILERS} comments headings; the body was read up to the first (spec §9.3)"
-      log_append "$issue_dir" "pull" "$trailers_note"
-      info "$trailers_note"
+    # #953: a failed post-fetch read (events, events --kinds or
+    # comment-records) did not stop the pull; say what it cost.
+    if [[ "${SOW_READ:-}" != ok ]]; then
+      local read_note
+      read_note="$(_pull_read_failed_note)"
+      log_append "$issue_dir" "pull" "$read_note"
+      info "$read_note"
     fi
   fi
 

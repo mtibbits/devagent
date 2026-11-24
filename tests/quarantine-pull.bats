@@ -42,7 +42,7 @@ _guard() {
     echo PROCEED'
 }
 
-@test "pull AC1: pre-work → only QUARANTINE on disk, rc 6, state sha unchanged, stub call log exactly: whoami, state-exists, events, fetch, transition, events" {
+@test "pull AC1: pre-work → only QUARANTINE on disk, rc 6, state sha unchanged, stub call log exactly: whoami, state-exists, events, fetch, events, events, comment-records, transition, events" {
   qf_policy separate 'test_seams = true'
   local st
   st="$(_sha "$STATE")"
@@ -50,7 +50,7 @@ _guard() {
   [ "$status" -eq 6 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
   [ "$(ls -A "$DEVDOC/Issue-9")" = QUARANTINE ]
   [ "$(_sha "$STATE")" = "$st" ]
-  [ "$(_seq)" = "whoami state-exists events fetch transition events " ]
+  [ "$(_seq)" = "whoami state-exists events fetch events events comment-records transition events " ]
   [ "$(sed -n 2,4p "$DEVDOC/Issue-9/QUARANTINE")" = "key github:github.com/acme/widgets#9
 reason screen
 event 2026-11-02T10:00:00Z 1" ]
@@ -61,9 +61,13 @@ event 2026-11-02T10:00:00Z 1" ]
 @test "pull AC1: no sentinel in marker, stdout or stderr" {
   qf_policy separate 'test_seams = true'
   export GH_STUB_BODY_JSON='"SENTINEL-TITLE-7f3a\n\nSENTINEL-BODY-9c1e"'
-  export GH_STUB_COMMENTS_JSON='[{"author":{"login":"SENTINEL-TITLE-7f3a"},"body":"SENTINEL-BODY-9c1e","createdAt":"2026-05-12T00:00:00Z"}]'
-  DEVAGENT_TEST_QUARANTINE=screen run --separate-stderr "$PULL" wid origin 9
+  # Under a policy the comment is a comment record (#953).
+  qf_crec 501 SENTINEL-TITLE-7f3a 2026-05-12T00:00:00Z "" SENTINEL-BODY-9c1e
+  qf_crecs_probe "$BATS_TEST_TMPDIR/crecs.probe"
+  DEVAGENT_TEST_QUARANTINE=screen run --separate-stderr "$QF_P2/scripts/pull.sh" wid origin 9
   [ "$status" -eq 6 ]
+  # Non-vacuity: the comment reached the staged records.
+  grep -q 'SENTINEL-BODY-9c1e' "$BATS_TEST_TMPDIR/crecs.probe"
   [[ "$output$stderr" != *SENTINEL* ]]
   run grep -rl SENTINEL "$DEVDOC" "$DA_HOME"
   [ "$status" -eq 1 ]

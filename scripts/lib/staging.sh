@@ -51,8 +51,10 @@ _staging_canon() {
 # the staging root resolves inside <devdoc_dir> (checked before anything is
 # created), so staged text never sits under this project's devdoc tree. Returns
 # non-zero, with no staging dir made, when the root or the dir cannot be made.
-# STAGE_RAW (fetch.raw) is the file pull.sh fetches into until #953 Task 8
-# moves its trust path to the structured reads; staging_render deletes it.
+# STAGE_RAW (fetch.raw) is no longer written: since #953 pull's trust path
+# reads `issue-fields` and the records (sow.sh) instead of `fetch`. It stays
+# set, and staging_render still deletes a fetch.raw, so a raw fetch can never
+# outlive the render.
 # shellcheck disable=SC2034  # setter-globals
 staging_open() {
   local project="$1" id="$2" devdoc="$3" root croot cdev

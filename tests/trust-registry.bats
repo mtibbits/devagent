@@ -79,10 +79,10 @@ _exit_rows() {
             trusted-worker hardening-unmet gh-host-bare transition-off scope-unresolved \
             scope-unkeyable yes-refused user-ignored quarantine-unmapped \
             quarantine-label-missing events-unsupported events-unavailable disk-backend \
-            local-backend; do
+            local-backend fields-unsupported; do
     [ -n "${TRUST_REFUSAL_DETAIL[$id]:-}" ] || { echo "no detail for $id" >&2; false; }
   done
-  [ "${#TRUST_REFUSAL_DETAIL[@]}" -eq 19 ]
+  [ "${#TRUST_REFUSAL_DETAIL[@]}" -eq 20 ]
   for id in "${!TRUST_REFUSAL_DETAIL[@]}"; do
     want=9
     case "$id" in whoami-unavailable|events-unavailable) want=10 ;; esac
