@@ -152,6 +152,10 @@ _has() {
   done
 }
 
+# _flat: stdin with every run of spaces and newlines made one space, so a
+# pinned phrase does not depend on where the prose wraps.
+_flat() { tr -s ' \n' '  '; }
+
 # _lacks <name> <text> <unwanted>…: no <unwanted> is a substring of <text>.
 _lacks() {
   local name="$1" text="$2" bad
@@ -220,6 +224,16 @@ _lacks() {
   # The statement of work holds trusted comments, and the domain follows the policy.
   _has "spec §8.2" "$s82" 'comment before releasing' 'voids that release' \
     'Adding or removing an approver'
+  # Unsticking clears the STUCK for good only when the anchor row itself was
+  # the stuck row (it then matches rule 4); otherwise the next pull re-marks it.
+  local f82
+  f82="$(_flat <<<"$s82")"
+  _has "spec §8.2" "$f82" \
+    'marks the issue STUCK again unless the anchor row now matches rule 4' \
+    'when the stuck row was the anchor row itself' '`--pending`'
+  _lacks "spec §8.2" "$f82" 'alone changes only the current step, so the next pull marks the issue STUCK again.'
+  # The fold's deletion row tests the deleted comment's author.
+  _has "spec §8.2" "$f82" 'every deletion counts whose deleted author passes the predicate, is `?`'
   # The human PASS and the baseline rules.
   _has "spec §8.2" "$s82" 'human PASS' '`steering` and `size`' '`screen`' '`chars`' '`provenance`' \
     'sow_hash' 'statement of work changed since the plan (sow_hash <old> -> <new>)' \
@@ -266,6 +280,15 @@ _lacks() {
     'statement of work changed since the plan (sow_hash <old> -> <new>)' \
     'revisions/r<N>/comments.md' '## Revision N+1' '/devagent:unstuck' \
     '/devagent:revise <project> --retier standard' 'delete `sow_hash`' 'kept'
+  # Unsticking alone re-marks STUCK unless the anchor row was the stuck row.
+  local fsec
+  fsec="$(_flat <<<"$sec")"
+  _has "pull.md trust section" "$fsec" \
+    'marks the issue STUCK again unless the anchor row is now `draft` at `[ ]` or `[~]`' \
+    'when the stuck row was the anchor row itself' '`--pending`' \
+    'a deleted comment whose author is a trusted approver (or unknown, `?`)'
+  _lacks "pull.md trust section" "$fsec" 'only clears the step: the next pull compares the same two hashes and marks the issue STUCK again.' \
+    'a deleted comment by a trusted approver'
   # The read-failed skip: the read's line, and rule 0's.
   _has "pull.md trust section" "$sec" \
     'trust: the post-fetch read failed (<verb> exit <rc>); no comment is rendered and no release is honoured' \

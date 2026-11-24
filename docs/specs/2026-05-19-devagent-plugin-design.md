@@ -3197,13 +3197,21 @@ and before the next-step hint: the promote can reset the state's
    (`DEVAGENT_ACTIVE_ISSUE=<issue>`), with the change line as the reason. It
    does not revise, and `sow_hash` is kept. A skipped or blocked draft must
    not quietly rebase the baseline that #718 compares against, and oneshot's
-   implement acts on the issue body directly. To clear it, the operator
-   runs `/devagent:unstuck`, then either starts a fresh plan
+   implement acts on the issue body directly. `stuck.sh` marks the
+   current step `[!]`, and `/devagent:unstuck` flips that step back to
+   `[~]`, or to `[ ]` with `--pending`; it changes only the current step.
+   So the next pull marks the issue STUCK again unless the anchor row now
+   matches rule 4 (`draft` at `[ ]` or `[~]`, or oneshot's `implement` at
+   `[ ]`), and then it takes rule 4 and accepts the new text as the
+   baseline. That is so when the stuck row was the anchor row itself: a
+   `draft` that was the current step at `[!]`, `[?]` or `[P]`, cleared
+   to `[~]` or `[ ]`, or oneshot's `implement` at `[~]`, cleared with
+   `--pending` to `[ ]`. Otherwise (`draft` at `[-]`, or oneshot's
+   `implement` at `[x]`, where the stuck row is a later step) the operator,
+   after `/devagent:unstuck`, either starts a fresh plan
    (`/devagent:revise <project> --retier standard`, whose new block's
    `draft` row is `[ ]`, so the next pull takes rule 4) or deletes
-   `sow_hash` to accept the new text as the baseline (rule 2). Unsticking
-   alone changes only the current step, so the next pull marks the issue
-   STUCK again.
+   `sow_hash` to accept the new text as the baseline (rule 2).
 
 When a step after the promote fails (`revise.sh` or `stuck.sh` exits
 non-zero, or the change line or `sow_hash` cannot be written), pull

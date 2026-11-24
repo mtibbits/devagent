@@ -269,8 +269,8 @@ diagnostics,
 without a fix quarantines again on every pull. There is no human PASS when
 the post-fetch read failed, when `events --kinds` lists no `edited-title` or
 `edited-body`, or when any of these comes at or after the release: a title
-or body edit; an edit to, a new, or a deleted comment by a trusted approver;
-or a deleted comment whose author is unknown (`?`). On GitLab and JIRA (no deletion kind),
+or body edit; an edit to, or a new, comment by a trusted approver; or
+a deleted comment whose author is a trusted approver (or unknown, `?`). On GitLab and JIRA (no deletion kind),
 and possibly for an author's own deletion on GitHub (unmeasured), a deleted
 trusted comment is not seen; the hash below still catches it.
 
@@ -308,13 +308,20 @@ has the rules in full):
   change line as the reason. It does not revise, and `sow_hash` is kept.
 
 **Clearing the in-work STUCK.** The STUCK file names the change line, and
-`sow_hash` still holds the old hash. `/devagent:unstuck <project>` alone
-only clears the step: the next pull compares the same two hashes and marks
-the issue STUCK again. So, after `/devagent:unstuck`, either start a fresh
-plan with `/devagent:revise <project> --retier standard` (its new block's
-`draft` row is `[ ]`, so the next pull writes the new hash) or
-delete `sow_hash` to accept the pulled text as the baseline (the next pull
-writes it). Either way the old hash was kept until then.
+`sow_hash` still holds the old hash. `stuck.sh` marked the current step
+`[!]`, and `/devagent:unstuck <project>` flips only that step back, to
+`[~]` or, with `--pending`, to `[ ]`. The next pull compares the same two
+hashes, so it marks the issue STUCK again unless the anchor row is now
+`draft` at `[ ]` or `[~]` (oneshot: `implement` at `[ ]`); then it writes
+the new hash instead. That is so when the stuck row was the anchor row
+itself: a `draft` that was the current step at `[!]`, `[?]` or `[P]`, or
+oneshot's `implement` at `[~]` cleared with `--pending`. Otherwise (`draft`
+at `[-]`, or oneshot's `implement` at `[x]`, where a later step was marked),
+after `/devagent:unstuck` either start a fresh plan with
+`/devagent:revise <project> --retier standard` (its new block's `draft`
+row is `[ ]`, so the next pull writes the new hash) or delete `sow_hash`
+to accept the pulled text as the baseline (the next pull writes it).
+Either way the old hash was kept until then.
 
 **After a failed post-fetch read.** When `events`, `events --kinds` or
 `comment-records` fails, pull still passes or quarantines the title and
