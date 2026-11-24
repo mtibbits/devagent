@@ -2,23 +2,29 @@
 # scripts/lib/staging.sh — where pull keeps a fetched ticket under a trust
 # policy until its floor passes (#715; spec §3.3, §9.3).
 #
-# Under a policy in scope, pull fetches into a staging dir under devAgent's
-# state directory (never inside this project's devdoc_dir), renders the
-# candidate issue.md there (staging_render.py, comments reduced to a count),
-# runs the quarantine verdict on that candidate, and only on PASS installs it
-# (staging_promote) — the pull's first devdoc write. Every other exit removes
-# the dir: QUARANTINE discards it before the label write, and pull's
-# `trap staging_discard EXIT` covers die, refuse, try_later, INT and TERM.
-# A dir a KILL or power loss left behind, or a file a fetch or render child
-# still running at TERM wrote after the trap, is swept by the next staging_open
-# (older than 60 minutes, judged by age: a recorded PID can be reused).
+# Under a policy in scope, pull reads the ticket into a staging dir under
+# devAgent's state directory (never inside this project's devdoc_dir),
+# renders the candidate issue.md there (staging_render.py, from the structured
+# reads: the fields and the trusted comments), runs the quarantine verdict on
+# that candidate, and only on PASS installs it (staging_promote) — the pull's
+# first devdoc write. Every other exit removes the dir: QUARANTINE discards it
+# before the label write, and pull's `trap staging_discard EXIT` covers die,
+# refuse, try_later, INT and TERM. A dir a KILL or power loss left behind, or
+# a file a read or render child still running at TERM wrote after the trap, is
+# swept by the next staging_open (older than 60 minutes, judged by age: a
+# recorded PID can be reused).
 #
 # Layout: $(devagent_home)/state/staging/<project>.<issue_id>.XXXXXX/ (0700),
-# holding fetch.raw and allow.json (the policy's allowed_chars; both deleted by
-# staging_render, so comment text is on disk only while the render runs),
-# issue.md (the candidate) and issue.md.mixed.json (#923's mixed-script record,
-# read by later verdict sources as "<candidate>.mixed.json"; it lives and dies
-# with the candidate: promote copies only issue.md, then removes the dir).
+# holding the post-fetch reads (sow.sh: fields.json, events.tsv, events.jsonl,
+# kinds.tsv, crecs.jsonl, granted, comments.json) and allow.json (the policy's
+# allowed_chars); staging_render deletes the raw inputs (fields.json,
+# comments.json, crecs.jsonl, events.tsv, allow.json, and a fetch.raw a
+# pre-#953 pull fetched into), so ticket text is on disk outside the candidate
+# only while the render runs. Then issue.md (the candidate),
+# issue.md.mixed.json (#923's mixed-script record) and issue.md.spans.json (the
+# byte bounds of each scanned field, #953), read by later verdict sources as
+# "<candidate>.mixed.json" and "<candidate>.spans.json"; they live and die
+# with the candidate: promote copies only issue.md, then removes the dir.
 #
 # Source-only file: do not execute directly. Uses the caller's die().
 
@@ -45,6 +51,9 @@ _staging_canon() {
 # the staging root resolves inside <devdoc_dir> (checked before anything is
 # created), so staged text never sits under this project's devdoc tree. Returns
 # non-zero, with no staging dir made, when the root or the dir cannot be made.
+# STAGE_RAW (fetch.raw) is the file pull.sh fetches into until #953 Task 8
+# moves its trust path to the structured reads; staging_render deletes it.
+# shellcheck disable=SC2034  # setter-globals
 staging_open() {
   local project="$1" id="$2" devdoc="$3" root croot cdev
   root="$(devagent_home)/state/staging"
@@ -70,41 +79,45 @@ staging_discard() {
   return 0
 }
 
-# staging_render <repo> <num>: render STAGE_RAW into STAGE_MD and
-# STAGE_MD.mixed.json (staging_render.py), with the policy's allowed_chars
+# staging_render <repo> <num> <key>: compose STAGE_MD from the post-fetch
+# reads sow.sh staged ($STAGE_DIR/fields.json, `issue-fields`' object, and
+# $STAGE_DIR/comments.json, the trusted set) with staging_render.py, which
+# writes STAGE_MD.mixed.json and STAGE_MD.spans.json beside it. <key> is the
+# canonical key the statement-of-work hash covers. The policy's allowed_chars
 # (TRUST_VAL[allowed_chars] when TRUST_VAL is an associative array holding the
-# key, else `[]`) in allow.json — never in argv or the environment — then
-# delete STAGE_RAW and allow.json. SETTER-GLOBAL STAGE_TRAILERS (the script's
-# `trailers <k>`, accepted only as 1-9 digits) and STAGE_REASON (the script's
-# stderr, kept only when it is exactly one of its six fixed layout reasons, else
-# empty: anything else could carry ticket bytes). Returns the script's exit (4:
-# a malformed allowed_chars, or chars.py cannot load), or 3 when it exits 0
-# without a well-formed token or without the record, or allow.json cannot be
-# written.
+# key, else `[]`) goes in allow.json — never in argv or the environment.
+# On every return the raw inputs are deleted: fields.json, comments.json,
+# crecs.jsonl, events.tsv, allow.json (and a fetch.raw), so ticket text is on
+# disk outside the candidate only while the render runs.
+# SETTER-GLOBAL STAGE_SOW (the script's `sow <64 lowercase hex>`, the hex only)
+# and STAGE_REASON (the script's stderr, kept only when it is exactly `fields`
+# or `comments`, else empty: anything else could carry ticket bytes). Returns
+# the script's exit (2 usage, 3 malformed input, 4 a malformed allowed_chars
+# or a module that cannot load), or 3 when it exits 0 without a well-formed
+# token or without either sidecar, or allow.json cannot be written.
 # shellcheck disable=SC2034  # setter-globals
 staging_render() {
-  local repo="$1" num="$2" rc=0 out reason="" err="$STAGE_DIR/render.err" allow="$STAGE_DIR/allow.json"
-  local chars='[]'
-  local reasons='^(line [12]|header line [0-9]{1,9}|header keys|no header rule|no comments heading)$'
-  STAGE_TRAILERS="" STAGE_REASON=""
+  local repo="$1" num="$2" key="${3:-}" rc=0 out reason="" err="$STAGE_DIR/render.err" allow="$STAGE_DIR/allow.json"
+  local chars='[]' d="$STAGE_DIR"
+  STAGE_SOW="" STAGE_REASON=""
   # Under `set -u` an undeclared TRUST_VAL, and a declared one without the key,
   # are both unbound-variable errors unless guarded so.
   if [[ "$(declare -p TRUST_VAL 2>/dev/null)" == "declare -A"* ]]; then chars="${TRUST_VAL[allowed_chars]:-[]}"; fi
-  if ! printf '%s' "$chars" > "$allow"; then
-    rm -f "$STAGE_RAW" "$allow"
-    return 3
+  if printf '%s' "$chars" > "$allow"; then
+    out="$(python3 -I -X utf8 "$_STAGING_LIB_DIR/staging_render.py" "$d/fields.json" "$d/comments.json" \
+      "$STAGE_MD" "$repo" "$num" "$key" "$allow" 2> "$err")" || rc=$?
+    [ "$rc" -eq 0 ] || reason="$(head -c 32 "$err")"
+  else
+    rc=3
   fi
-  out="$(python3 -I -X utf8 "$_STAGING_LIB_DIR/staging_render.py" "$STAGE_RAW" "$STAGE_MD" "$repo" "$num" "$allow" \
-    2> "$err")" || rc=$?
-  [ "$rc" -eq 0 ] || reason="$(head -c 32 "$err")"
-  rm -f "$STAGE_RAW" "$err" "$allow"
+  rm -f "$d/fields.json" "$d/comments.json" "$d/crecs.jsonl" "$d/events.tsv" "$allow" "$err" "$d/fetch.raw"
   if [ "$rc" -ne 0 ]; then
-    if [[ "$reason" =~ $reasons ]]; then STAGE_REASON="$reason"; fi
+    if [[ "$reason" =~ ^(fields|comments)$ ]]; then STAGE_REASON="$reason"; fi
     return "$rc"
   fi
-  [[ "$out" =~ ^trailers\ ([0-9]{1,9})$ ]] || return 3
-  [ -f "$STAGE_MD.mixed.json" ] || return 3
-  STAGE_TRAILERS="${BASH_REMATCH[1]}"
+  [[ "$out" =~ ^sow\ ([0-9a-f]{64})$ ]] || return 3
+  [ -f "$STAGE_MD.mixed.json" ] && [ -f "$STAGE_MD.spans.json" ] || return 3
+  STAGE_SOW="${BASH_REMATCH[1]}"
 }
 
 # staging_promote <issue_dir>: install the candidate as <issue_dir>/issue.md —

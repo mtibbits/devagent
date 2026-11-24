@@ -120,12 +120,23 @@ _cand() {
   local lib="$T/lib"
   cp -r "$PLUGIN_ROOT/scripts/lib" "$lib"
   rm "$lib/chars_table.py"
-  printf '# acme/widgets#7 \xe2\x80\x94 T\n' > "$T/raw"
+  printf '{"title":"T","body":"B","state":"open","author":"@a","labels":[],"url":"u","createdAt":""}' > "$T/fields.json"
+  printf '{"total":0,"granted":[],"trusted":[],"meta":[]}' > "$T/comments.json"
   run --separate-stderr python3 -I -X utf8 "$lib/chars.py" scan body "$T/clean"
   [ "$status" -eq 3 ]
   [ -z "$output" ]
-  run --separate-stderr python3 -I -X utf8 "$lib/staging_render.py" "$T/raw" "$T/out" acme/widgets 7
+  run --separate-stderr python3 -I -X utf8 "$lib/staging_render.py" "$T/fields.json" "$T/comments.json" "$T/out" \
+    acme/widgets 7 "github:github.com/acme/widgets#7"
   [ "$status" -eq 4 ]
+  [ -z "$output" ]
   [ ! -e "$T/out" ]
   [ ! -e "$T/out.mixed.json" ]
+  [ ! -e "$T/out.spans.json" ]
+  # So is a sow.py that cannot load: the token is its hash.
+  cp "$PLUGIN_ROOT/scripts/lib/chars_table.py" "$lib/chars_table.py"
+  rm "$lib/sow.py"
+  run --separate-stderr python3 -I -X utf8 "$lib/staging_render.py" "$T/fields.json" "$T/comments.json" "$T/out" \
+    acme/widgets 7 "github:github.com/acme/widgets#7"
+  [ "$status" -eq 4 ]
+  [ ! -e "$T/out" ]
 }

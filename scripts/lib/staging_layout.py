@@ -1,9 +1,11 @@
-"""staging_layout.py -- fetch's issue.md layout, read once for the trust
-render and the character check (#715, #923).
+"""staging_layout.py -- fetch's issue.md layout, read back for the character
+check (#715, #923).
 
-A leaf module: it loads no sibling. staging_render.py (the render) and
-chars.py (the candidate scan) both load it by absolute path, so the render and
-the floor read the same layout (spec section 9.3). Bytes only.
+A leaf module: it loads no sibling. chars.py (the candidate scan) loads it by
+absolute path. Since #953 the trust render (staging_render.py) composes this
+layout from structured input and parses none of it; it also writes a spans
+sidecar with each field's exact bounds, which the floor prefers (Task 7).
+This parse remains for a candidate scanned without spans. Bytes only.
 
     # <repo>#<num> -- <title>          (the separator is U+2014, spaced)
     <blank>
@@ -17,8 +19,15 @@ the floor read the same layout (spec section 9.3). Bytes only.
     <blank>
     ## Comments (N)
 
-See staging_render.py for the rules; layout() is the header walk and the
-first-trailer search taken out of its render().
+Rules: a layout line is matched without its trailing CRs. Line 2 is blank;
+then `- State:`, `- Author:`, `- Labels:`, `- URL:` and optionally
+`- Created:`, in that order and nothing else; then blank, `---`, blank. The
+body ends at the FIRST trailer: a line that is exactly `## Comments (<1-9
+digits>)` whose three predecessors are blank, `---`, blank, all at or after
+the first body line (so the header's own rule is never one). A body that
+holds the full trailer is therefore cut there by this parse; the spans are
+not. A rendered `## Comments (?)` (a failed post-fetch read) is not a
+trailer here: such a candidate is scanned by its spans only.
 """
 
 import re
