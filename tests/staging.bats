@@ -124,18 +124,26 @@ _count() { LC_ALL=C grep -o -F -- "$(printf '%b' "$2")" "$1" | wc -l | tr -d ' '
 
 @test "render: trusted comments follow the heading in record order" {
   _fields '"Body."'
-  # Record order 20 then 100 (not id order); ids and authors pass chars.py's
-  # id filter: a byte outside [A-Za-z0-9_.-] becomes _.
-  _comments 3 "$(_tc 20 bob '"First comment.\nTwo lines."')" \
-    "$(_tc 'IC/1' 'car;ol' '"Second comment."' 2026-11-21T23:59:59Z)"
+  # Record order 20, 100, IC/1; string-id order would be 100, 20, IC/1, so
+  # a render sorted by id puts comment 100 first. Ids and authors pass
+  # chars.py's id filter: a byte outside [A-Za-z0-9_.-] becomes _.
+  _comments 4 "$(_tc 20 bob '"First comment.\nTwo lines."')" \
+    "$(_tc 100 dave '"Second comment."')" \
+    "$(_tc 'IC/1' 'car;ol' '"Third comment."' 2026-11-21T23:59:59Z)"
   _render
   [ "$status" -eq 0 ] || { echo "rc=$status $stderr" >&2; return 1; }
-  cmp <(_tail_from_heading "$OUT") <(printf '%s\n' '## Comments (3)' '' \
+  cmp <(_tail_from_heading "$OUT") <(printf '%s\n' '## Comments (4)' '' \
     '### @bob · 2026-11-20 · comment 20' '' 'First comment.' 'Two lines.' '' \
-    '### @car_ol · 2026-11-21 · comment IC_1' '' 'Second comment.' '' \
+    '### @dave · 2026-11-20 · comment 100' '' 'Second comment.' '' \
+    '### @car_ol · 2026-11-21 · comment IC_1' '' 'Third comment.' '' \
     '1 comments not rendered (untrusted, edited, widening or signature)')
+  # Each comment's byte offset follows record order, not id order.
+  python3 -I -c 'import sys
+b = open(sys.argv[1], "rb").read()
+at = [b.index(b"comment " + i + b"\n") for i in (b"20", b"100", b"IC_1")]
+assert at == sorted(at), at' "$OUT"
   # The body ends at its own rule, before the heading.
-  cmp <(sed -n '/^---$/,/^## Comments/p' "$OUT") <(printf '%s\n' '---' '' 'Body.' '' '---' '' '## Comments (3)')
+  cmp <(sed -n '/^---$/,/^## Comments/p' "$OUT") <(printf '%s\n' '---' '' 'Body.' '' '---' '' '## Comments (4)')
 }
 
 @test "render: the count line prints for k > 0 only" {
