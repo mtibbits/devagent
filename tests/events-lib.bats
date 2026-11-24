@@ -134,6 +134,30 @@ _rec() { _jq -nr --argjson r "$1" "$BC_EVENTS_JQ"' $r | bc_rec_check | bc_rec'; 
   [ "$output" = "true" ]
 }
 
+@test "bc_crec_parse: six fields to one object, body unescaped, an empty last-edited kept" {
+  local real stub rows
+  # The real collector's lines: bc_crec over checked objects (github.sh).
+  real=$(_jq -nr "$BC_EVENTS_JQ"'
+    {id:6387235597,author:"894144",atype:"user",created:"2026-10-01T10:00:00Z",last_edited:null,body:"a\tb\r\nc\\d"},
+    {id:6387235598,author:"41898282",atype:"bot",created:"2026-10-01T10:05:00Z",last_edited:"2026-10-01T10:06:00Z",body:""}
+    | bc_crec_check | bc_crec')
+  # The stub's line: qf_crec (tests/lib/quarantine-fixture.bash) into its own dir.
+  load 'lib/quarantine-fixture'
+  QB_DIR="$BATS_TEST_TMPDIR/qb"
+  mkdir -p "$QB_DIR"
+  qf_crec 501 2002 2026-11-01T09:00:00Z "" $'one\nline\ttwo \\ end\r'
+  stub=$(cat "$QB_DIR/crecs.tsv")
+  rows=$(printf '%s\n%s\n' "$real" "$stub" | bc_crec_parse)
+  [ "$(printf '%s\n' "$rows" | wc -l)" -eq 3 ]
+  [ "$(sed -n 1p <<< "$rows")" = '{"id":"6387235597","author":"894144","atype":"user","created":"2026-10-01T10:00:00Z","last_edited":"","body":"a\tb\r\nc\\d"}' ]
+  [ "$(sed -n 2p <<< "$rows")" = '{"id":"6387235598","author":"41898282","atype":"bot","created":"2026-10-01T10:05:00Z","last_edited":"2026-10-01T10:06:00Z","body":""}' ]
+  [ "$(sed -n 3p <<< "$rows")" = '{"id":"501","author":"2002","atype":"user","created":"2026-11-01T09:00:00Z","last_edited":"","body":"one\nline\ttwo \\ end\r"}' ]
+  # A line without six fields is dropped; an unknown escape fails the parse.
+  [ -z "$(printf 'a\tb\n' | bc_crec_parse)" ]
+  run bc_crec_parse <<< "$(printf '1\t2\tuser\t2026-10-01T10:00:00Z\t\tbad \\q')"
+  [ "$status" -eq 5 ]
+}
+
 @test "bc_events_coverage: a partial custom backend reports an omitted kind unsupported" {
   run bc_events_coverage "$EVC/partial.sh" o/r edited-body
   [ "$status" -eq 0 ]
