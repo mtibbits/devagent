@@ -168,7 +168,8 @@ quarantine_print() {
 
 # quarantine_state <label> <set> <backend>: bc_rec lines (an `events` read
 # from <backend>) on stdin →
-# `<none|held|released> <label-present 0|1> <qtime> <qseq>` on stdout.
+# `<none|held|released> <label-present 0|1> <qtime> <qseq> <rtime>` on stdout;
+# <rtime> is the time of the earliest granted removal after Q, else `?`.
 # Q is the latest `labeled` record for <label> (name matched
 # case-insensitively). A removal counts only when it is strictly later than Q
 # by time: a same-second removal is never after Q, whatever its seq (#714 U2,
@@ -176,7 +177,7 @@ quarantine_print() {
 # one removal after Q; there is no second predicate (D20). Needs a loaded
 # policy (TRUST_ID/TRUST_VAL). Never dies; a parse failure returns 1.
 quarantine_state() {
-  local label="$1" set="$2" backend="$3" recs line kind actor atype qt="?" qs="?" present=0 state=none
+  local label="$1" set="$2" backend="$3" recs line kind actor atype t qt="?" qs="?" present=0 state=none rt="?"
   recs="$(bc_rec_parse | jq -rs --arg l "$label" '
     [ .[] | select((.kind == "labeled" or .kind == "unlabeled")
                    and ((.rest // "") | ascii_downcase) == ($l | ascii_downcase)) ] as $r
@@ -185,19 +186,32 @@ quarantine_state() {
        | last) as $q
     | if $q == null then "none"
       else "Q \($q.time) \($q.seq)",
-        ($r[] | select(.kind == "unlabeled" and .time > $q.time)
-         | "U \(if (.actor | test("^[A-Za-z0-9:._-]+$")) then .actor else "?" end) \(if (.atype | test("^[a-z?]+$")) then .atype else "?" end)")
+        ([ $r[] | select(.kind == "unlabeled" and .time > $q.time)
+         | [.time, "U \(if (.actor | test("^[A-Za-z0-9:._-]+$")) then .actor else "?" end) \(if (.atype | test("^[a-z?]+$")) then .atype else "?" end) \(.time)"] ]
+         | sort_by(.[0]) | .[][1])
       end' | tr -d '\r')" || return 1
   while IFS= read -r line; do
     kind="${line%% *}"
     case "$kind" in
       Q) line="${line#Q }"; qt="${line%% *}" qs="${line#* }"; state=held present=1 ;;
-      U) line="${line#U }"; actor="${line%% *}" atype="${line#* }"
+      U) line="${line#U }"; actor="${line%% *}" line="${line#* }" atype="${line%% *}" t="${line#* }"
          present=0
-         if trust_grants "$set" "$backend" "$actor" "$atype"; then state=released; fi ;;
+         if trust_grants "$set" "$backend" "$actor" "$atype"; then
+           state=released
+           [ "$rt" != "?" ] || rt="$t"
+         fi ;;
     esac
   done <<<"$recs"
-  printf '%s %s %s %s\n' "$state" "$present" "$qt" "$qs"
+  printf '%s %s %s %s %s\n' "$state" "$present" "$qt" "$qs" "$rt"
+}
+
+# _quarantine_state_fields <line>: the one parser of quarantine_state's output.
+# SETTER-GLOBAL QF_STATE QF_PRESENT QF_TIME QF_SEQ QF_RTIME; call bare. A
+# fifth field that is not a YYYY-MM-DDThh:mm:ssZ time reads `?`.
+_quarantine_state_fields() {
+  QF_STATE="" QF_PRESENT="" QF_TIME="" QF_SEQ="" QF_RTIME=""
+  read -r QF_STATE QF_PRESENT QF_TIME QF_SEQ QF_RTIME <<<"$1"
+  [[ "$QF_RTIME" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || QF_RTIME="?"
 }
 
 # _quarantine_source <project> <issue_id>: SETTER-GLOBAL QK_SOURCE (origin|fork,
@@ -291,12 +305,14 @@ _quarantine_clear_slot() {
 }
 
 # _quarantine_read_state <label>: quarantine_state over the memoised events.
-# SETTER-GLOBAL QS_STATE QS_PRESENT QS_TIME QS_SEQ; returns 1 when the records
+# SETTER-GLOBAL QS_STATE QS_PRESENT QS_TIME QS_SEQ QS_RTIME; returns 1 when the records
 # do not parse.
 _quarantine_read_state() {
   local out
   out="$(printf '%s\n' "$QE_OUT" | quarantine_state "$1" trusted_approvers "$QK_BACKEND")" || return 1
-  read -r QS_STATE QS_PRESENT QS_TIME QS_SEQ <<<"$out"
+  _quarantine_state_fields "$out"
+  # shellcheck disable=SC2034  # setter-global, read by the callers
+  QS_STATE="$QF_STATE" QS_PRESENT="$QF_PRESENT" QS_TIME="$QF_TIME" QS_SEQ="$QF_SEQ" QS_RTIME="$QF_RTIME"
 }
 
 # _quarantine_apply <project> <label> <verb>: one quarantine label write on

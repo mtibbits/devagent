@@ -94,27 +94,27 @@ event 2026-11-02T10:00:00Z 41" ]
 
 @test "state: none/held/released" {
   _state separate
-  [ "$status" -eq 0 ] && [ "$output" = "none 0 ? ?" ]
+  [ "$status" -eq 0 ] && [ "$output" = "none 0 ? ? ?" ]
   qf_ev 2026-11-02T10:00:00Z 5 1001 user labeled
   _state separate
-  [ "$output" = "held 1 2026-11-02T10:00:00Z 5" ]
+  [ "$output" = "held 1 2026-11-02T10:00:00Z 5 ?" ]
   qf_ev 2026-11-02T11:00:00Z 9 2002 user unlabeled
   _state separate
-  [ "$output" = "released 0 2026-11-02T10:00:00Z 5" ]
+  [ "$output" = "released 0 2026-11-02T10:00:00Z 5 2026-11-02T11:00:00Z" ]
 }
 
 @test "state: another label's records are ignored; the name is case-folded" {
   qf_ev 2026-11-02T10:00:00Z 5 1001 user labeled DevAgent:Quarantine
   qf_ev 2026-11-02T11:00:00Z 9 2002 user unlabeled bug
   _state separate
-  [ "$output" = "held 1 2026-11-02T10:00:00Z 5" ]
+  [ "$output" = "held 1 2026-11-02T10:00:00Z 5 ?" ]
 }
 
 @test "state[separate]: removal by whoami is held" {
   qf_ev 2026-11-02T10:00:00Z 5 2002 user labeled
   qf_ev 2026-11-02T11:00:00Z 9 1001 user unlabeled
   _state separate
-  [ "$output" = "held 0 2026-11-02T10:00:00Z 5" ]
+  [ "$output" = "held 0 2026-11-02T10:00:00Z 5 ?" ]
 }
 
 @test "state[separate]: by another listed worker is held" {
@@ -140,7 +140,7 @@ event 2026-11-02T10:00:00Z 41" ]
   qf_ev 2026-11-02T10:00:00Z 5 1001 user labeled
   for shape in separate single hardened; do
     _state "$shape"
-    [ "$output" = "held 1 2026-11-02T10:00:00Z 5" ] || { echo "$shape: $output" >&2; return 1; }
+    [ "$output" = "held 1 2026-11-02T10:00:00Z 5 ?" ] || { echo "$shape: $output" >&2; return 1; }
   done
 }
 
@@ -170,7 +170,7 @@ event 2026-11-02T10:00:00Z 41" ]
   qf_ev 2026-11-02T11:00:00Z 9 2002 user unlabeled
   for shape in separate single hardened; do
     _state "$shape"
-    [ "$output" = "released 0 2026-11-02T10:00:00Z 5" ] || { echo "$shape: $output" >&2; return 1; }
+    [ "$output" = "released 0 2026-11-02T10:00:00Z 5 2026-11-02T11:00:00Z" ] || { echo "$shape: $output" >&2; return 1; }
   done
 }
 
@@ -188,14 +188,14 @@ event 2026-11-02T10:00:00Z 41" ]
   qf_ev 2026-11-02T10:00:00Z 5 2002 user labeled
   qf_ev 2026-11-02T11:00:00Z 9 1001 user unlabeled
   _state single
-  [ "$output" = "released 0 2026-11-02T10:00:00Z 5" ]
+  [ "$output" = "released 0 2026-11-02T10:00:00Z 5 2026-11-02T11:00:00Z" ]
 }
 
 @test "state[hardened]: by whoami is held" {
   qf_ev 2026-11-02T10:00:00Z 5 2002 user labeled
   qf_ev 2026-11-02T11:00:00Z 9 1001 user unlabeled
   _state hardened
-  [ "$output" = "held 0 2026-11-02T10:00:00Z 5" ]
+  [ "$output" = "held 0 2026-11-02T10:00:00Z 5 ?" ]
 }
 
 @test "state: re-quarantine after release is held" {
@@ -203,14 +203,50 @@ event 2026-11-02T10:00:00Z 41" ]
   qf_ev 2026-11-02T11:00:00Z 9 2002 user unlabeled
   qf_ev 2026-11-02T12:00:00Z 12 1001 user labeled
   _state separate
-  [ "$output" = "held 1 2026-11-02T12:00:00Z 12" ]
+  [ "$output" = "held 1 2026-11-02T12:00:00Z 12 ?" ]
 }
 
 @test "state: an unknown actor never grants" {
   qf_ev 2026-11-02T10:00:00Z 5 1001 user labeled
   qf_ev 2026-11-02T11:00:00Z 9 '?' user unlabeled
   _state separate
-  [ "$output" = "held 0 2026-11-02T10:00:00Z 5" ]
+  [ "$output" = "held 0 2026-11-02T10:00:00Z 5 ?" ]
+}
+
+@test "state: the fifth field is the earliest granted removal after Q" {
+  qf_ev 2026-11-02T10:00:00Z 5 1001 user labeled
+  qf_ev 2026-11-02T10:30:00Z 8 4004 bot unlabeled
+  qf_ev 2026-11-02T12:00:00Z 12 2002 user unlabeled
+  qf_ev 2026-11-02T11:00:00Z 9 2002 user unlabeled
+  _state separate
+  [ "$output" = "released 0 2026-11-02T10:00:00Z 5 2026-11-02T11:00:00Z" ]
+}
+
+@test "state: a same-second approver removal stays held with ?" {
+  qf_ev 2026-11-02T10:00:00Z 5 1001 user labeled
+  qf_ev 2026-11-02T10:00:00Z 6 2002 user unlabeled
+  _state separate
+  [ "$output" = "held 1 2026-11-02T10:00:00Z 5 ?" ]
+}
+
+
+@test "read_state: released with ? is kept" {
+  _lib
+  quarantine_state() { echo "released 0 2026-11-02T10:00:00Z 5 ?"; }
+  QK_BACKEND=github QE_OUT=""
+  _quarantine_read_state x
+  [ "$QS_STATE" = released ] && [ "$QS_RTIME" = "?" ] && [ "$QS_SEQ" = 5 ]
+}
+
+@test "read_state: a malformed fifth field reads ?" {
+  _lib
+  quarantine_state() { echo "released 0 2026-11-02T10:00:00Z 5 notatime"; }
+  QK_BACKEND=github QE_OUT=""
+  _quarantine_read_state x
+  [ "$QS_STATE" = released ] && [ "$QS_RTIME" = "?" ]
+  quarantine_state() { echo "released 0 2026-11-02T10:00:00Z 5 2026-11-02T11:00:00Z"; }
+  _quarantine_read_state x
+  [ "$QS_RTIME" = 2026-11-02T11:00:00Z ]
 }
 
 @test "key: longest dir_prefix wins" {
