@@ -7,7 +7,7 @@
 # pre-check and doctor's tracker check share (#710), state-class
 # (`<class>\t<reason>` for one issue) that the merge step reads (#885), and
 # the read-only events, events --kinds, comment-records and whoami (#712; no
-# caller yet). Output shape conforms to spec §9.3 and §9.3.1.
+# caller yet) and issue-fields (#953; the structured header read). Output shape conforms to spec §9.3 and §9.3.1.
 
 set -euo pipefail
 
@@ -84,6 +84,29 @@ cmd_fetch() {
     + "## Comments (" + ((.comments | length) | tostring) + ")\n"
     + (if (.comments | length) > 0 then "\n" + comment_block + "\n" else "" end)
   '
+}
+
+# cmd_issue_fields <repo> <num> (#953): ONE JSON line of display-ready header
+# fields plus the body, from one issue view. The five header keys carry the
+# values cmd_fetch prints (`open`, `@alice`, `YYYY-MM-DD`), so a caller formats
+# nothing per backend. The title is raw (a multi-line title stays multi-line):
+# the composer, not this read, decides how to render it.
+cmd_issue_fields() {
+  local repo="${1:?repo required}"
+  local num="${2:?issue number required}"
+  _need gh
+  _need jq
+  local json
+  json="$(_gh_view "$repo" "$num" 'title,state,author,labels,url,body,createdAt')" || return 1
+  printf '%s' "$json" | jq -c '{
+    title: (.title // ""),
+    body: (.body // ""),
+    state: ((.state // "unknown") | ascii_downcase),
+    author: ("@" + (.author.login // "unknown")),
+    labels: [.labels[]?.name],
+    url: (.url // ""),
+    createdAt: (((.createdAt // "") | split("T")[0]) // "")
+  }'
 }
 
 cmd_state() {
@@ -840,6 +863,7 @@ main() {
   shift
   case "$verb" in
     fetch)         cmd_fetch        "$@" ;;
+    issue-fields)  cmd_issue_fields "$@" ;;
     state)         cmd_state        "$@" ;;
     comment-list)  cmd_comment_list "$@" ;;
     create)        cmd_create       "$@" ;;

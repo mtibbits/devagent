@@ -12,6 +12,8 @@
 #   GH_STUB_COMMENTS_JSON if set, issue-view comments — a JSON array (#537)
 #   GH_STUB_LABELS_JSON   if set, issue-view labels — a JSON array (#561)
 #   GH_STUB_TITLE_JSON    if set, issue-view title — a JSON-encoded STRING (#715)
+#   GH_STUB_CREATED_AT    if set, issue-view createdAt, e.g. 2026-11-09T10:11:12Z;
+#                         unset, the key is absent (issue-fields, #953)
 #   GH_STUB_VIEW_SLEEP=<n>  `gh issue view` sleeps <n> seconds before it
 #                         answers (#715; the GH_STUB_PR_CHECKS_SLEEP shape). With
 #                         GH_STUB_VIEW_PROBE_DIR and GH_STUB_VIEW_PROBE_OUT set,
@@ -187,8 +189,11 @@ _issue_json() {
   local reason=null number=676
   [ -n "${GH_STUB_STATE_REASON:-}" ] && reason="\"$GH_STUB_STATE_REASON\""
   [[ "${1:-}" =~ ^[0-9]+$ ]] && number="$1"
+  local created=""
+  [ -n "${GH_STUB_CREATED_AT:-}" ] && created="\"createdAt\": \"$GH_STUB_CREATED_AT\","
   cat <<JSON
 {
+  $created
   "number": $number,
   "title": $title,
   "state": "${GH_STUB_ISSUE_STATE:-OPEN}",
