@@ -99,6 +99,31 @@ qf_ev() {
   printf '%s\t%s\t%s\t%s\t%s\tLA_x %s\n' "$1" "$2" "$3" "$4" "$5" "${6:-$QF_LABEL}" >> "$QB_DIR/events.tsv"
 }
 
+# qf_rec <time> <seq> <actor> <atype> <kind> [<detail>]: append one bc_rec
+# line of any kind to the stub's events (detail defaults to empty) (#953).
+qf_rec() {
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5" "${6:-}" >> "$QB_DIR/events.tsv"
+}
+
+# qf_crec <id> <author> <created> <last-edited|""> <body> [<atype>]: append one
+# bc_crec line (id, author, atype, created, last-edited, body) to the stub's
+# comment-records, TSV-escaped as jq's @tsv does; atype defaults to user (#953).
+qf_crec() {
+  jq -nr --arg id "$1" --arg au "$2" --arg cr "$3" --arg le "$4" --arg b "$5" --arg at "${6:-user}" \
+    '[$id, $au, $at, $cr, $le, $b] | @tsv' | tr -d '\r' >> "$QB_DIR/crecs.tsv"
+}
+
+# qf_kinds <kind> <coverage>…: write the stub's `events --kinds` table as
+# exactly these pairs, in the order given, replacing the GitHub default (#953).
+qf_kinds() {
+  if [ $(( $# % 2 )) -ne 0 ]; then echo "qf_kinds: want <kind> <coverage> pairs" >&2; return 1; fi
+  : > "$QB_DIR/kinds.tsv"
+  while [ $# -gt 0 ]; do
+    printf '%s\t%s\n' "$1" "$2" >> "$QB_DIR/kinds.tsv"
+    shift 2
+  done
+}
+
 # qf_calls: the stub's call log, verbs only (gh-stub lines keep their argv).
 qf_calls() { cut -d' ' -f1 "$QB_DIR/calls"; }
 
