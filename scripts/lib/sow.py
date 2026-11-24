@@ -13,6 +13,7 @@ Callables (str in; the `_bytes` and `canonical` forms give bytes):
   comment_kind(body) -> "widening" | "signature" | "plain"
   canonical(key, title, body, comments) -> bytes
   sow_hash(key, title, body, comments) -> 64 lowercase hex
+  classify(comments, records, kinds, granted) -> dict (the trusted set)
 
 Normalization (phase-2 signatures, #720 and #939, reuse it):
 - one leading U+FEFF is dropped;
@@ -65,23 +66,32 @@ CLI (bytes; run as `python3 -I -X utf8 sow.py ...`):
                                       the canonical bytes, no LF added
   sow.py hash  <key> <fields.json> <comments.json>
                                       the sha256 as 64 lowercase hex, LF
+  sow.py classify <crecs.jsonl> <events.jsonl> <kinds.tsv> <granted>
+                                      comments.json (see classify()), one
+                                      line of UTF-8 JSON, LF
 
 <file> is raw UTF-8 text. <fields.json> is one JSON object holding string
 `title` and `body` (issue-fields' output; other keys are ignored).
 <comments.json> is one JSON object whose `trusted` array holds objects with
 string `id` and `body` (Task 5's classify output; other keys are ignored).
 Both are read strictly: invalid UTF-8, a repeated object key, a wrong type
-or a lone surrogate is malformed. The comment text never travels in argv or
-the environment.
+or a lone surrogate is malformed. classify's inputs are sow.sh's staged
+files: <crecs.jsonl> bc_crec_parse's objects and <events.jsonl>
+bc_rec_parse's, one per LF-terminated line; <kinds.tsv> the `events --kinds`
+table; <granted> one granted account id per line. Each is read as strictly;
+an empty line, a repeated comment id or a malformed time is malformed. The
+comment text never travels in argv or the environment.
 
 Exit 0 ran - 2 usage - 3 could not run (an unreadable file, invalid UTF-8,
-malformed JSON, a lone surrogate, a repeated comment id). Never 1 on purpose:
-that is a traceback's code.
+malformed JSON or records, a lone surrogate, a repeated comment id). Never 1
+on purpose: that is a traceback's code.
 """
 
 import hashlib
 import json
+import re
 import sys
+from collections.abc import Mapping
 
 _BOM = "\ufeff"
 _WIDENING = "devagent-scope:"
@@ -140,7 +150,9 @@ def _comment_entries(comments):
     repeated id."""
     out = {}
     for c in comments:
-        cid, body = c["id"], c["body"]
+        if not isinstance(c, Mapping):
+            raise ValueError("a comment must be a mapping")
+        cid, body = c.get("id"), c.get("body")
         if not isinstance(cid, str) or not isinstance(body, str):
             raise ValueError("comment id and body must be strings")
         if cid in out:
@@ -171,6 +183,95 @@ def canonical(key, title, body, comments):
 def sow_hash(key, title, body, comments):
     """sha256 of canonical(...), lowercase hex."""
     return hashlib.sha256(canonical(key, title, body, comments)).hexdigest()
+
+
+# ---- classify: the trusted set ----------------------------------------------------
+
+_TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+_ID = re.compile(r"[^ \t\r\n]+")
+
+
+def _str(obj, key, pattern=None, empty_ok=False):
+    """obj[key] as a str, checked; ValueError otherwise."""
+    v = obj.get(key) if isinstance(obj, Mapping) else None
+    if not isinstance(v, str):
+        raise ValueError("%s must be a string" % key)
+    if not (empty_ok and v == "") and pattern is not None and not pattern.fullmatch(v):
+        raise ValueError("%s is malformed" % key)
+    return v
+
+
+def classify(comments, records, kinds, granted):
+    """The trusted set of one post-fetch read (#953; spec section 8.2).
+
+    comments  the comment records, in record order: mappings with string id,
+              author, atype, created, last_edited ("" when never edited) and
+              body (bc_crec_parse's objects);
+    records   the event records (bc_rec_parse's objects); only edited-comment
+              records are read: their id (the comment id), actor and time;
+    kinds     {kind: coverage} from `events --kinds`;
+    granted   the account ids the trust predicate granted (sow_classify asks
+              trust_grants once per author, editor and deleted author).
+
+    A comment is trusted iff, in this order: its kind is plain (widening and
+    signature statement comments are outside the statement of work); its
+    author is granted; and either its last-edited is empty, or ALL of
+      - edited-comment coverage is `full`,
+      - at least one edited-comment record names the comment, and every such
+        record's actor is granted,
+      - its last-edited is not later than the newest such record's time.
+    U3, disposed of by design: comment-records and events are two separate
+    reads, so last-edited is not required to EQUAL the newest record's time.
+    The GitHub collector refuses a comment whose lastEditedAt is later than
+    its newest edit (scripts/issue/github.sh:634 at 831352c, the `cross`
+    check), so an earlier last-edited keeps the comment (an edit recorded by
+    the later read), and a later one -- an edit no record shows, so no editor
+    was checked -- drops it. That fails closed in the one direction that
+    matters, with no live probe.
+
+    Returns {"total", "granted", "trusted", "meta"} (that key order): total
+    the number of comments; granted the sorted granted ids; trusted
+    [{"id", "author", "created", "body"}] in record order; meta one
+    {"id", "granted", "created", "last_edited", "kind", "trusted"} per
+    comment in record order (granted: the author's). ValueError on malformed
+    input, a repeated comment id included, so every id out is a unique
+    string.
+    """
+    granted = set(granted)
+    for g in granted:
+        if not isinstance(g, str) or not _ID.fullmatch(g):
+            raise ValueError("granted ids must be strings")
+    if not isinstance(kinds, Mapping):
+        raise ValueError("kinds must be a mapping")
+    edits = {}
+    for r in records:
+        if _str(r, "kind") != "edited-comment":
+            continue
+        edits.setdefault(_str(r, "id"), []).append((_str(r, "time", _TIME), _str(r, "actor")))
+    full = kinds.get("edited-comment") == "full"
+    seen = set()
+    trusted, meta = [], []
+    for c in comments:
+        cid = _str(c, "id", _ID)
+        author = _str(c, "author", _ID)
+        _str(c, "atype")
+        created = _str(c, "created", _TIME)
+        last = _str(c, "last_edited", _TIME, empty_ok=True)
+        body = _str(c, "body")
+        if cid in seen:
+            raise ValueError("repeated comment id")
+        seen.add(cid)
+        kind = comment_kind(body)
+        ok = kind == "plain" and author in granted
+        if ok and last:
+            recs = edits.get(cid, [])
+            ok = (full and bool(recs) and all(actor in granted for _, actor in recs)
+                  and last <= max(t for t, _ in recs))
+        if ok:
+            trusted.append({"id": cid, "author": author, "created": created, "body": body})
+        meta.append({"id": cid, "granted": author in granted, "created": created,
+                     "last_edited": last, "kind": kind, "trusted": ok})
+    return {"total": len(meta), "granted": sorted(granted), "trusted": trusted, "meta": meta}
 
 
 # ---- the CLI ----------------------------------------------------------------------
@@ -222,6 +323,53 @@ def _trusted(path):
     return trusted
 
 
+def _lines(raw):
+    """The LF-terminated lines of raw bytes, decoded; ValueError on an empty
+    line or a missing final LF (never str.splitlines: U+2028 is not a line
+    end here)."""
+    if not raw:
+        return []
+    if not raw.endswith(b"\n"):
+        raise ValueError("missing final LF")
+    lines = _decode(raw).split("\n")[:-1]
+    if any(line == "" for line in lines):
+        raise ValueError("an empty line")
+    return lines
+
+
+def _jsonl(path):
+    """One JSON object per line, read strictly."""
+    out = []
+    for line in _lines(_read(path)):
+        obj = json.loads(line, object_pairs_hook=_no_repeats)
+        if not isinstance(obj, dict):
+            raise ValueError("not a JSON object")
+        out.append(obj)
+    return out
+
+
+def _kinds(path):
+    """{kind: coverage} of an `events --kinds` table (the backend's own
+    bytes: its last line may lack the LF); a repeated kind or a line that is
+    not two TAB-separated fields is malformed."""
+    raw = _read(path)
+    if raw and not raw.endswith(b"\n"):
+        raw += b"\n"
+    out = {}
+    for line in _lines(raw):
+        parts = line.split("\t")
+        if len(parts) != 2 or parts[0] in out:
+            raise ValueError("malformed --kinds line")
+        out[parts[0]] = parts[1]
+    return out
+
+
+def _classify_args(args):
+    crecs, events, kinds, granted = args
+    doc = classify(_jsonl(crecs), _jsonl(events), _kinds(kinds), _lines(_read(granted)))
+    return _encode(json.dumps(doc, ensure_ascii=False, separators=(",", ":"))) + b"\n"
+
+
 def _canon_args(args):
     key, fields, comments = args
     title, body = _fields(fields)
@@ -261,13 +409,20 @@ def _parse_hash(args):
     return lambda: _out(hashlib.sha256(_canon_args(args)).hexdigest().encode("ascii") + b"\n")
 
 
+def _parse_classify(args):
+    if len(args) != 4:
+        raise _Usage()
+    return lambda: _out(_classify_args(args))
+
+
 # verb -> parser(args) -> a no-argument runner; a parser raises _Usage. Later
-# verbs (classify, Task 5; fold, Task 9) add an entry here.
+# verbs (fold, Task 9) add an entry here.
 VERBS = {
     "normalize": _parse_normalize,
     "kind": _parse_kind,
     "canon": _parse_canon,
     "hash": _parse_hash,
+    "classify": _parse_classify,
 }
 
 

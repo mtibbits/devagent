@@ -300,3 +300,158 @@ def test_cli_could_not_run_is_exit_3(tmp_path):
         c = _write(tmp_path / ("bc%d" % n), data)
         r = _cli("hash", "k", good_f, c)
         assert (r.returncode, r.stdout) == (3, b""), data
+
+
+def test_canonical_malformed_comment_entry_is_value_error(sow):
+    # In-process callers get ValueError, never KeyError or TypeError (the
+    # CLI's exit 3 catches ValueError only).
+    for comments in ([{"id": "1"}], [{"body": "b"}], ["not a mapping"], [None], [["1", "b"]]):
+        with pytest.raises(ValueError):
+            sow.canonical(KAT_KEY, "T", "B", comments)
+
+
+# ---- classify: the trusted set (Task 5) ----------------------------------------
+
+G = "2002"   # a granted account
+T0 = "2026-11-01T09:00:00Z"
+
+
+def _crec(cid, author=G, created=T0, last_edited="", body="hello", atype="user"):
+    return {"id": cid, "author": author, "atype": atype, "created": created,
+            "last_edited": last_edited, "body": body}
+
+
+def _edit(cid, time, actor=G):
+    """A bc_rec_parse object for an edited-comment record."""
+    return {"time": time, "seq": "?", "actor": actor, "atype": "user", "kind": "edited-comment",
+            "detail": cid, "id": cid, "rest": None}
+
+
+FULL = {"edited-comment": "full"}
+
+
+def _trusted_ids(doc):
+    return [c["id"] for c in doc["trusted"]]
+
+
+def test_classify_shape(sow):
+    doc = sow.classify([_crec("501", body="a\r\n"), _crec("502", author="3003")], [], FULL, {G})
+    assert list(doc) == ["total", "granted", "trusted", "meta"]
+    assert doc["total"] == 2
+    assert doc["granted"] == [G]
+    assert doc["trusted"] == [{"id": "501", "author": G, "created": T0, "body": "a\r\n"}]
+    assert doc["meta"] == [
+        {"id": "501", "granted": True, "created": T0, "last_edited": "", "kind": "plain", "trusted": True},
+        {"id": "502", "granted": False, "created": T0, "last_edited": "", "kind": "plain", "trusted": False},
+    ]
+
+
+def test_classify_kind_then_author(sow):
+    doc = sow.classify([_crec("1", body="devagent-scope: x"),
+                        _crec("2", body="```\ndevagent-release v1 y\n```"),
+                        _crec("3", author="3003"), _crec("4", author="?"), _crec("5")],
+                       [], FULL, {G})
+    assert _trusted_ids(doc) == ["5"]
+    assert [m["kind"] for m in doc["meta"]] == ["widening", "signature", "plain", "plain", "plain"]
+
+
+@pytest.mark.parametrize("last, edits, kinds, trusted", [
+    ("", [], {}, True),                                                    # never edited
+    ("2026-11-01T10:00:00Z", [_edit("1", "2026-11-01T10:00:00Z")], FULL, True),     # equal
+    ("2026-11-01T10:05:00Z", [_edit("1", "2026-11-01T10:00:00Z"),
+                              _edit("1", "2026-11-01T10:10:00Z")], FULL, True),     # earlier
+    ("2026-11-01T10:05:00Z", [_edit("1", "2026-11-01T10:00:00Z")], FULL, False),    # later
+    ("2026-11-01T10:00:00Z", [], FULL, False),                                      # no record
+    ("2026-11-01T10:00:00Z", [_edit("2", "2026-11-01T10:00:00Z")], FULL, False),    # another id's
+    ("2026-11-01T10:00:00Z", [_edit("1", "2026-11-01T10:00:00Z")],
+     {"edited-comment": "last-edit-only"}, False),                                  # partial
+    ("2026-11-01T10:00:00Z", [_edit("1", "2026-11-01T10:00:00Z")], {}, False),      # unsupported
+    ("2026-11-01T10:00:00Z", [_edit("1", "2026-11-01T09:30:00Z", actor="3003"),
+                              _edit("1", "2026-11-01T10:00:00Z")], FULL, False),    # an outsider edit
+    ("2026-11-01T10:00:00Z", [_edit("1", "2026-11-01T10:00:00Z", actor="?")], FULL, False),
+])
+def test_classify_last_edited_rule(sow, last, edits, kinds, trusted):
+    doc = sow.classify([_crec("1", last_edited=last)], edits, kinds, {G})
+    assert doc["meta"][0]["trusted"] is trusted
+    assert _trusted_ids(doc) == (["1"] if trusted else [])
+
+
+def _jsonl(objs):
+    return b"".join(json.dumps(o).encode() + b"\n" for o in objs)
+
+
+def _classify_files(tmp_path, crecs=b"", events=b"", kinds=b"edited-comment\tfull\n", granted=b"2002\n"):
+    paths = []
+    for name, data in (("crecs.jsonl", crecs), ("events.jsonl", events), ("kinds.tsv", kinds),
+                       ("granted", granted)):
+        paths.append(_write(tmp_path / name, data))
+    return paths
+
+
+def test_cli_classify(tmp_path):
+    crecs = _jsonl([_crec("501", body="caf" + chr(0xE9) + "\n"), _crec("502", author="3003")])
+    events = _jsonl([_edit("9", "2026-11-01T10:00:00Z"),
+                     {"time": T0, "seq": "11", "actor": G, "atype": "user", "kind": "commented",
+                      "detail": "501", "id": "501", "rest": None}])
+    r = _cli("classify", *_classify_files(tmp_path, crecs, events))
+    assert (r.returncode, r.stderr) == (0, b"")
+    assert r.stdout.endswith(b"}\n") and b"caf\xc3\xa9" in r.stdout
+    doc = json.loads(r.stdout)
+    assert _trusted_ids(doc) == ["501"] and doc["total"] == 2 and doc["granted"] == [G]
+    # The output feeds canonical as is: unique string ids.
+    c = _write(tmp_path / "comments.json", r.stdout)
+    f = _write(tmp_path / "fields.json", b'{"title":"T","body":"B"}')
+    assert _cli("hash", "k", f, c).returncode == 0
+    # Empty inputs: no comments at all.
+    r = _cli("classify", *_classify_files(tmp_path / "..", b"", b"", b"edited-comment\tfull\n", b""))
+    assert r.returncode == 0
+    assert json.loads(r.stdout) == {"total": 0, "granted": [], "trusted": [], "meta": []}
+
+
+def test_cli_classify_usage_is_exit_2(tmp_path):
+    f = _write(tmp_path / "f", b"")
+    for args in (("classify",), ("classify", f, f, f), ("classify", f, f, f, f, f)):
+        r = _cli(*args)
+        assert (r.returncode, r.stdout) == (2, b""), args
+
+
+def test_cli_classify_malformed_is_exit_3(tmp_path):
+    good = _crec("1")
+    bad_crecs = (
+        b"not json\n", b"[]\n", b"\n", _jsonl([good]) + b"\n" + _jsonl([_crec("2")]),
+        _jsonl([good, good]),                                   # repeated id
+        _jsonl([dict(good, id=1)]), _jsonl([dict(good, id="")]), _jsonl([dict(good, id="a b")]),
+        _jsonl([{k: v for k, v in good.items() if k != "body"}]),
+        _jsonl([dict(good, author=None)]), _jsonl([dict(good, created="yesterday")]),
+        _jsonl([dict(good, last_edited=None)]), _jsonl([dict(good, last_edited="2026-11-01")]),
+        _jsonl([dict(good, body=5)]), b'{"id":"1","id":"2"}\n', b"\xff\n",
+        b'{"id":"1","author":"2002","atype":"user","created":"' + T0.encode()
+        + b'","last_edited":"","body":"\\ud800"}\n',          # a lone surrogate
+        b"[" * 100000 + b"\n",
+    )
+    for n, data in enumerate(bad_crecs):
+        d = tmp_path / ("c%d" % n)
+        d.mkdir()
+        r = _cli("classify", *_classify_files(d, crecs=data))
+        assert (r.returncode, r.stdout, r.stderr) == (3, b"", b"sow: could not run\n"), data[:80]
+    edit = _edit("1", "2026-11-01T10:00:00Z")
+    bad_events = (b"x\n", b"1\n", _jsonl([{"kind": 5}]), _jsonl([dict(edit, time="soon")]),
+                  _jsonl([dict(edit, actor=None)]), _jsonl([{k: v for k, v in edit.items() if k != "id"}]))
+    for n, data in enumerate(bad_events):
+        d = tmp_path / ("e%d" % n)
+        d.mkdir()
+        r = _cli("classify", *_classify_files(d, crecs=_jsonl([good]), events=data))
+        assert (r.returncode, r.stdout) == (3, b""), data
+    bad_kinds = (b"edited-comment full\n", b"edited-comment\tfull\nedited-comment\tfull\n",
+                 b"edited-comment\tfull\textra\n", b"\n")
+    for n, data in enumerate(bad_kinds):
+        d = tmp_path / ("k%d" % n)
+        d.mkdir()
+        r = _cli("classify", *_classify_files(d, crecs=_jsonl([good]), kinds=data))
+        assert (r.returncode, r.stdout) == (3, b""), data
+    d = tmp_path / "g"
+    d.mkdir()
+    r = _cli("classify", *_classify_files(d, crecs=_jsonl([good]), granted=b"2002\n\n"))
+    assert (r.returncode, r.stdout) == (3, b"")
+    r = _cli("classify", tmp_path / "missing", *_classify_files(tmp_path / "g")[1:])
+    assert r.returncode == 3
