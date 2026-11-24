@@ -151,6 +151,38 @@ _pull_read_failed_note() {
   printf 'trust: the post-fetch read failed (%s); no comment is rendered and no release is honoured\n' "$what"
 }
 
+# The scaffold under a trust policy in scope applies only listed steering
+# (#953): once a trusted approver's release waives the floor's `steering`
+# check, a value the policy does not list must still never steer. Each value
+# is judged by floor.sh's floor_steering_listed, the floor's own judgment, so
+# the check and the scaffold cannot part. A dropped value is never read further
+# or printed: its fixed line names the key, or the `tier:*` label's index.
+# Out of scope nothing here runs.
+_PULL_STEER_SKIPS=()
+
+# _pull_steer_skip <line>: say <line> on stderr now, and keep it for the
+# checklist log (_pull_steer_log), which does not exist before checklist_init.
+_pull_steer_skip() {
+  info "$1"
+  _PULL_STEER_SKIPS+=("$1")
+}
+
+# _pull_steer_body <key> <var>: under trust, empty <var> (it holds <key>'s
+# flags_get value) unless `<key>: <value>` is listed in allowed_steering.
+_pull_steer_body() {
+  [[ "${TRUST_IN_SCOPE:-0}" == 1 && -n "${!2}" ]] || return 0
+  floor_steering_listed body "$1: ${!2}" && return 0
+  printf -v "$2" '%s' ""
+  _pull_steer_skip "trust: steering key '$1' is not listed in allowed_steering; not applied"
+}
+
+# _pull_steer_log <issue_dir>: append the kept skip lines to the checklist log.
+_pull_steer_log() {
+  local l
+  for l in "${_PULL_STEER_SKIPS[@]}"; do log_append "$1" pull "$l"; done
+  _PULL_STEER_SKIPS=()
+}
+
 main() {
   local project="${1:-}"
   local source="" num=""
@@ -253,7 +285,15 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
     template="$(config_get_project_field "$project" "checklist_template" 2>/dev/null || true)"
     [[ -n "$template" ]] || template="$(config_get_default checklist_template 2>/dev/null || echo standard)"
     [[ -n "$template" ]] || template="standard"
+    # #953: under trust only listed steering is applied; floor.sh is sourced
+    # here on first use (the verdict ran it in a subshell). The guard names
+    # every floor.sh function this branch calls.
+    if [[ "${TRUST_IN_SCOPE:-0}" == 1 ]]; then
+      # shellcheck source=/dev/null
+      declare -F floor_steering_listed >/dev/null || source "$PLUGIN_ROOT/scripts/lib/floor.sh"
+    fi
     tier="$(flags_get "$issue_dir/issue.md" tier || true)"
+    _pull_steer_body tier tier
     local _shim_checking=""
     if [[ -n "$tier" ]]; then
       # #561 COMPAT SHIM: `tier: <model>-checking` is a MODEL annotation from a
@@ -293,6 +333,8 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
     # but note the asymmetry: `checking-model: bogus` dies (#561 review F2).
     _body_thinking="$(flags_get "$issue_dir/issue.md" implementation-model || true)"
     _body_checking="$(flags_get "$issue_dir/issue.md" checking-model || true)"
+    _pull_steer_body implementation-model _body_thinking
+    _pull_steer_body checking-model _body_checking
     if [[ -n "$_body_thinking" ]]; then
       model_token_require_legal "$_body_thinking" " in ## Workflow flags (implementation-model)"
     fi
@@ -334,13 +376,27 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
     # Keyed by class, so the conflict check and its message exist ONCE rather than
     # once per class. `_src` keeps the operator's LITERAL label text, which is not
     # derivable from the model (three spellings map to one class).
-    local _lbl _lmodel _lclass
+    local _lbl _lmodel _lclass _lbl_i=0 _lbl_n=0
     local -A _lbl_want=() _lbl_src=()
+    # #953: under trust an unlisted `tier:*` label is dropped before any use
+    # below, named by its index among the `tier:*` labels, as the floor names it.
+    if [[ "${TRUST_IN_SCOPE:-0}" == 1 ]]; then
+      while IFS= read -r _lbl; do
+        if [[ "$_lbl" == tier:* ]]; then _lbl_n=$((_lbl_n + 1)); fi
+      done < <(issue_labels "$issue_dir/issue.md")
+    fi
     while IFS= read -r _lbl; do
       [[ -n "$_lbl" ]] || continue
       # Not our namespace at all: silently ignored, no warning. Ordinary labels
       # like `bug` are the common case and must stay quiet.
       [[ "$_lbl" == tier:* ]] || continue
+      if [[ "${TRUST_IN_SCOPE:-0}" == 1 ]]; then
+        _lbl_i=$((_lbl_i + 1))
+        if ! floor_steering_listed label "$_lbl"; then
+          _pull_steer_skip "trust: steering label $_lbl_i of $_lbl_n is not listed in allowed_steering; not applied"
+          continue
+        fi
+      fi
       _lmodel=""; _lclass=""
       # FIXED match order; the first shape a label matches wins.
       if [[ "$_lbl" == tier:impl-* ]]; then
@@ -391,6 +447,7 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
     fi
 
     ISSUE_ID="$issue_id" checklist_init "$issue_dir" "$template" "$project"
+    _pull_steer_log "$issue_dir"
 
     # #561: write the per-issue marker from the resolved per-class steering.
     # Scaffold-branch only, like `tier:` — a key added after first scaffold is
@@ -424,6 +481,8 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
     for _entry in "${_flag_rows[@]}"; do
       IFS=: read -r _fl _trig _row <<<"$_entry"
       _val="$(flags_get "$issue_dir/issue.md" "$_fl" || true)"
+      _pull_steer_body "$_fl" _val
+      _pull_steer_log "$issue_dir"
       if [[ -n "$_val" && "$_val" != "$_trig" ]]; then
         printf "pull.sh: warn: '%s: %s' is not a recognized value for flag '%s' (expected '%s') — ignored\n" \
           "$_fl" "$_val" "$_fl" "$_trig" >&2

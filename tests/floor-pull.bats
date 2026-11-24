@@ -335,16 +335,18 @@ _plugin_copy() {
   _empty_staging
 }
 
-@test "pull: a released steering quarantine quarantines again (accepted until #953)" {
+@test "pull: a released unlisted steering entry passes and is not applied (#953)" {
   qf_policy separate
   qf_ticket '"## Workflow flags\ntier: oneshot"'
   run --separate-stderr "$PULL" wid origin 9
   [ "$status" -eq 6 ]
   _release
   run --separate-stderr "$PULL" wid origin 9
-  [ "$status" -eq 6 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
-  [ "$(sed -n 3,4p "$DEVDOC/Issue-9/QUARANTINE")" = "reason steering
-event 2026-11-02T12:00:00Z 3" ]
+  [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
+  [ ! -e "$DEVDOC/Issue-9/QUARANTINE" ]
+  grep -qx 'tier: oneshot' "$DEVDOC/Issue-9/issue.md"
+  grep -qx 'Template: standard' "$DEVDOC/Issue-9/checklist.md"
+  grep -qxF "pull.sh: trust: steering key 'tier' is not listed in allowed_steering; not applied" <<<"$stderr"
 }
 
 @test "pull: a released steering quarantine passes once the policy lists the value" {

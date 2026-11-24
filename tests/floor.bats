@@ -225,6 +225,42 @@ $REMEDY_LAST" ]
   [ "$output" = steering ]
 }
 
+@test "floor: floor_steering_listed matches by equality, body entries against body entries and labels against labels" {
+  _allow 'tier: oneshot' 'tier:check-fable' 'tier:impl-*' 'research: required'
+  floor_steering_listed body 'tier: oneshot'
+  floor_steering_listed body 'research: required'
+  floor_steering_listed label 'tier:check-fable'
+  # Shapes never cross: a label spelled as the body entry is not it, and back.
+  run floor_steering_listed label 'tier: oneshot'
+  [ "$status" -eq 1 ]
+  run floor_steering_listed body 'tier:check-fable'
+  [ "$status" -eq 1 ]
+  # Equality only: `*` is a literal, never a pattern, on either side.
+  floor_steering_listed label 'tier:impl-*'
+  run floor_steering_listed label 'tier:impl-fable'
+  [ "$status" -eq 1 ]
+  run floor_steering_listed body 'tier: one*'
+  [ "$status" -eq 1 ]
+  run floor_steering_listed body 'tier: oneshot '
+  [ "$status" -eq 1 ]
+  run floor_steering_listed body ''
+  [ "$status" -eq 1 ]
+  # An empty policy lists nothing.
+  _allow
+  run floor_steering_listed body 'tier: oneshot'
+  [ "$status" -eq 1 ]
+  # The check consults it, so the check and pull's scaffold cannot part.
+  _cand $'## Workflow flags\ntier: oneshot' 'tier:check-fable'
+  # shellcheck disable=SC2317  # invoked by floor_run
+  floor_steering_listed() { return 0; }
+  run --separate-stderr floor_run "$C"
+  [ "$output" = "" ]
+  floor_steering_listed() { return 1; }
+  run --separate-stderr floor_run "$C"
+  [ "$output" = steering ]
+  [ "$(grep -c 'is not listed in allowed_steering' <<<"$stderr")" -eq 2 ]
+}
+
 @test "floor: cannot run → rc 3, no token" {
   run --separate-stderr floor_run "$BATS_TEST_TMPDIR/missing.md"
   [ "$status" -eq 3 ]

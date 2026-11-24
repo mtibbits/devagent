@@ -166,6 +166,26 @@ _floor_listed() {
   return 1
 }
 
+# floor_steering_listed <body|label> <entry>: 0 iff <entry> equals an
+# allowed_steering entry of that shape, else 1 (#953). An entry holding ": " is
+# body-shaped (`<key>: <value>`), any other is label-shaped; shapes never
+# cross. String equality only: `*`, `?` and `[` are literals. The one listing
+# judgment for both the floor's `steering` check and pull's scaffold, which
+# under trust applies only what this lists, so the two cannot part.
+floor_steering_listed() {
+  local shape="$1" want="$2" e
+  while IFS= read -r e; do
+    [ -n "$e" ] || continue
+    if [[ "$e" == *": "* ]]; then
+      [ "$shape" = body ] || continue
+    else
+      [ "$shape" = label ] || continue
+    fi
+    [ "$e" = "$want" ] && return 0
+  done < <(_trust_list "${TRUST_VAL[allowed_steering]:-[]}")
+  return 1
+}
+
 # _floor_body_listable <key> <value>: 0 iff `<key>: <value>` is a value the
 # scaffold would apply, so a policy could list it (flags.sh's own predicates).
 _floor_body_listable() {
@@ -197,13 +217,9 @@ _floor_label_listable() {
 # the locale ([[:space:]] matches U+3000 under UTF-8, not under C), so never pin
 # LC_ALL for the floor's reads alone: checked and applied steering would part.
 _floor_steering() {
-  local cand="$1" e rule row n key val line known lbl i=0 total=0 fail=0
+  local cand="$1" rule row n key val line known lbl i=0 total=0 fail=0
   [ -f "$cand" ] && [ -r "$cand" ] || return 3
-  local -a body_ok=() label_ok=() labels=()
-  while IFS= read -r e; do
-    [ -n "$e" ] || continue
-    if [[ "$e" == *": "* ]]; then body_ok+=("$e"); else label_ok+=("$e"); fi
-  done < <(_trust_list "${TRUST_VAL[allowed_steering]:-[]}")
+  local -a labels=()
   # The header ends at issue_labels' own `^---` rule; fetch puts one blank
   # line after it, so body line 1 is the ticket body's first line.
   rule="$(awk '/^---[[:space:]]*$/ { print NR; exit }' "$cand")" || return 3
@@ -216,7 +232,7 @@ _floor_steering() {
   # then strip the TAB beside it that flags_get keeps (review I1).
   while IFS= LC_ALL=C read -r row; do
     n="${row%%$'\t'*}"; row="${row#*$'\t'}"; key="${row%%$'\t'*}"; val="${row#*$'\t'}"
-    _floor_listed "$key: $val" "${body_ok[@]}" && continue
+    floor_steering_listed body "$key: $val" && continue
     fail=1 line=$((n - rule - 1))
     if [[ "$known" == *" $key "* ]]; then
       _floor_say "steering: '## Workflow flags' key '$key' on body line $line is not listed in allowed_steering"
@@ -236,7 +252,7 @@ _floor_steering() {
   total="${#labels[@]}"
   for lbl in "${labels[@]}"; do
     i=$((i + 1))
-    _floor_listed "$lbl" "${label_ok[@]}" && continue
+    floor_steering_listed label "$lbl" && continue
     fail=1
     _floor_say "steering: 'tier:' label $i of $total is not listed in allowed_steering"
     if _floor_label_listable "$lbl"; then _FLOOR_CLASS_LISTABLE=1; else _FLOOR_CLASS_UNLISTABLE=1; fi

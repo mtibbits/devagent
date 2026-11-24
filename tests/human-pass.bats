@@ -5,8 +5,8 @@
 # and `size` floor checks and the `screen` source on the next pull; `chars` and
 # `provenance` are never waived. The real pull.sh, on #714's quarantine project
 # (qf_project: in-work Issue-7, active) and the stub's records (qf_rec,
-# qf_crec, qf_kinds). The steering legs re-pull in-work Issue-7, so no test
-# here scaffolds from released unlisted steering (#953 Task 11's filter).
+# qf_crec, qf_kinds). The `human-pass:` tests scaffold pre-work Issue-9 from a
+# released steering quarantine: only steering the policy lists is applied.
 # shellcheck disable=SC2154  # $stderr is set by `run --separate-stderr` (bats idiom)
 # shellcheck disable=SC2030,SC2031  # host B's DEVDOC is reassigned inside its own test
 bats_require_minimum_version 1.5.0   # run --separate-stderr
@@ -325,4 +325,105 @@ _passed() {
   _waived size
   [ "$(_reason 9)" = "reason provenance" ]
   [ "$(sed -n 4p "$DEVDOC/Issue-9/QUARANTINE")" = "event 2026-11-02T12:00:00Z 3" ]
+}
+
+# ---- human-pass: the scaffold applies only listed steering (Task 11) ------------
+
+# _held_steering <body-json> [<labels-json>] [<policy line>…]: a fresh tracker
+# and Issue-9 dir; pre-work Issue-9 served that ticket, quarantined with
+# `steering`, then released. The policy lines are appended to the separate
+# shape on both pulls.
+_held_steering() {
+  local body="$1" labels="${2:-}"
+  shift 2
+  rm -f "$QB_DIR/events.tsv" "$QB_DIR/seq" "$QB_DIR/clock" "$QB_DIR/events.n" "$QB_DIR/crecs.tsv"
+  rm -rf "$DEVDOC/Issue-9"
+  qf_policy separate "$@"
+  qf_ticket "$body" "$labels"
+  run --separate-stderr "$PULL" wid origin 9
+  _rc 6
+  [ "$(_reason 9)" = "reason steering" ]
+  _release
+}
+
+# _skipped <line>…: each line is on the last run's stderr (pull.sh-prefixed)
+# and in Issue-9's checklist log, once.
+_skipped() {
+  local l
+  for l in "$@"; do
+    [ "$(grep -cxF "pull.sh: $l" <<<"$stderr")" -eq 1 ] || { echo "stderr lacks: $l" >&2; return 1; }
+    [ "$(grep -cE "^- .*  pull: $(sed 's/[][\\.*^$/]/\\&/g' <<<"$l")\$" "$DEVDOC/Issue-9/checklist.md")" -eq 1 ] \
+      || { echo "log lacks: $l" >&2; return 1; }
+  done
+}
+
+_key_skip() { printf "trust: steering key '%s' is not listed in allowed_steering; not applied" "$1"; }
+_label_skip() { printf 'trust: steering label %s of %s is not listed in allowed_steering; not applied' "$1" "$2"; }
+
+@test "human-pass: a released tier: oneshot passes and scaffolds the default template" {
+  _held_steering '"## Workflow flags\ntier: oneshot"' ''
+  run --separate-stderr "$PULL" wid origin 9
+  _rc 0
+  _waived steering
+  [ ! -e "$DEVDOC/Issue-9/QUARANTINE" ]
+  grep -qx 'tier: oneshot' "$DEVDOC/Issue-9/issue.md"
+  grep -qx 'Template: standard' "$DEVDOC/Issue-9/checklist.md"
+  grep -qE '^- \[ \] +2\. draft$' "$DEVDOC/Issue-9/checklist.md"
+  _skipped "$(_key_skip tier)"
+  [ ! -e "$DEVDOC/Issue-9/.devagent-step-models" ]
+}
+
+@test "human-pass: released unlisted model keys and a tier:check-* label write no marker" {
+  _held_steering '"## Workflow flags\nimplementation-model: fable\nchecking-model: opus\ntier: fable-checking"' \
+    '[{"name": "bug"}, {"name": "tier:check-fable"}, {"name": "tier:impl-opus"}, {"name": "docs"}]'
+  run --separate-stderr "$PULL" wid origin 9
+  _rc 0
+  _waived steering
+  grep -qx 'Template: standard' "$DEVDOC/Issue-9/checklist.md"
+  [ ! -e "$DEVDOC/Issue-9/.devagent-step-models" ]
+  _skipped "$(_key_skip tier)" "$(_key_skip implementation-model)" "$(_key_skip checking-model)" \
+    "$(_label_skip 1 2)" "$(_label_skip 2 2)"
+  [[ "$stderr" != *"model annotation"* ]]
+  [[ "$stderr" != *"beats"* ]]
+  run grep -c 'devagent-step-models' "$DEVDOC/Issue-9/checklist.md"
+  [ "$output" = 0 ]
+}
+
+@test "human-pass: a released research: required leaves its row skipped" {
+  _held_steering '"## Workflow flags\nresearch: required\nspike: required"' ''
+  run --separate-stderr "$PULL" wid origin 9
+  _rc 0
+  _waived steering
+  grep -qE '^- \[-\] +1\. research$' "$DEVDOC/Issue-9/checklist.md"
+  grep -qE '^- \[-\] +3\. spike$' "$DEVDOC/Issue-9/checklist.md"
+  _skipped "$(_key_skip research)" "$(_key_skip spike)"
+}
+
+@test "human-pass: a released illegal value is skipped, never died on or printed" {
+  _held_steering '"## Workflow flags\ntier: SENTINEL\nimplementation-model: SENTINEL\nchecking-model: SENTINEL\nresearch: SENTINEL\nspike: SENTINEL"' \
+    '[{"name": "tier:impl-SENTINEL"}, {"name": "tier:check-fable"}, {"name": "tier:check-opus"}, {"name": "tier:SENTINEL"}]'
+  run --separate-stderr "$PULL" wid origin 9
+  _rc 0
+  _waived steering
+  [[ "$stderr" != *SENTINEL* ]] || { echo "printed: $stderr" >&2; return 1; }
+  grep -q SENTINEL "$DEVDOC/Issue-9/issue.md"
+  grep -qx 'Template: standard' "$DEVDOC/Issue-9/checklist.md"
+  [ ! -e "$DEVDOC/Issue-9/.devagent-step-models" ]
+  _skipped "$(_key_skip tier)" "$(_key_skip implementation-model)" "$(_key_skip checking-model)" \
+    "$(_key_skip research)" "$(_key_skip spike)" \
+    "$(_label_skip 1 4)" "$(_label_skip 2 4)" "$(_label_skip 3 4)" "$(_label_skip 4 4)"
+  run grep -c SENTINEL "$DEVDOC/Issue-9/checklist.md"
+  [ "$output" = 0 ]
+}
+
+@test "human-pass: listed steering beside unlisted steering is still applied" {
+  _held_steering '"## Workflow flags\ntier: oneshot"' '[{"name": "tier:check-fable"}]' \
+    'allowed_steering = ["tier:check-fable"]'
+  run --separate-stderr "$PULL" wid origin 9
+  _rc 0
+  _waived steering
+  grep -qx 'Template: standard' "$DEVDOC/Issue-9/checklist.md"
+  [ "$(cat "$DEVDOC/Issue-9/.devagent-step-models")" = "checking: fable" ]
+  _skipped "$(_key_skip tier)"
+  [[ "$stderr" != *"steering label"* ]]
 }
