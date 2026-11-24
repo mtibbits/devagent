@@ -11,15 +11,20 @@
 #                       `events --kinds`  → kinds.tsv
 #                       `comment-records` → crecs.jsonl
 #   sow_classify      the trusted comments              → granted, comments.json
+# and judges them:
+#   sow_unedited_since  the "unedited since" fold (sow.py fold) at an anchor
+#   sow_human_pass      the human PASS (D19) → QUARANTINE_HUMAN_PASS
 # Every reader starts with the scope test and returns 3 out of scope, before
 # any call or write. All are SETTER-GLOBAL where they set anything: call them
 # bare, never in $(…). No ticket byte goes through $(…), argv or the
 # environment: the reads go to files and the parses read files.
 #
-# Needs a loaded policy (TRUST_ID/TRUST_VAL) for sow_classify. Sources
-# paths.sh, issue-events.sh, transition.sh and trust.sh when their functions
-# are not loaded; each guard names every function this file calls from that
-# library (devagent Issue-1050: a guard keyed on one function).
+# Needs a loaded policy (TRUST_ID/TRUST_VAL) for sow_classify and
+# sow_human_pass. Sources paths.sh, issue-events.sh, transition.sh, trust.sh
+# and quarantine.sh when their functions are not loaded; each guard names
+# every function this file calls from that library (devagent Issue-1050: a
+# guard keyed on one function). quarantine.sh wants paths.sh, io.sh and
+# config.sh loaded first, as every caller of sow.sh has.
 #
 # shellcheck shell=bash
 
@@ -32,7 +37,11 @@ declare -F plugin_root >/dev/null || source "$_SOW_LIB_DIR/paths.sh"
 # shellcheck source=/dev/null
 declare -F transition_backend_sh >/dev/null || source "$_SOW_LIB_DIR/transition.sh"
 # shellcheck source=/dev/null
-declare -F trust_grants >/dev/null || source "$_SOW_LIB_DIR/trust.sh"
+{ declare -F trust_grants && declare -F trust_quarantine_label; } >/dev/null \
+  || source "$_SOW_LIB_DIR/trust.sh"
+# shellcheck source=/dev/null
+{ declare -F quarantine_state && declare -F _quarantine_state_fields; } >/dev/null \
+  || source "$_SOW_LIB_DIR/quarantine.sh"
 
 # The form comments.json takes when the read failed: nothing is trusted and
 # the comment count is unknown.
@@ -158,4 +167,66 @@ sow_classify() {
     SOW_READ="failed comment-records malformed"
   fi
   printf '%s\n' "$_SOW_FAILED_JSON" > "$d/comments.json" || return 1
+}
+
+# sow_unedited_since <anchor> [<comment-anchor>]: the "unedited since" fold
+# (sow.py fold, whose docstring has the rows) over the last sow_read_records
+# and sow_classify — did the statement of work change at or after <anchor>?
+# A same-second change counts as after. The comment rows (edit, new,
+# deletion) start at <comment-anchor>, by default <anchor>. The anchors are
+# its only inputs: it reads no QS_* or QF_*, so #716 (approval) and #977 (a
+# statement's time; H for the comment rows) substitute their own.
+# SETTER-GLOBAL SOW_FOLD_ROW — call it bare: the voiding row (kinds, title,
+# body, comment-edit, comment-new, comment-deleted) on rc 1, else empty.
+# Returns 0 holds, 1 void, 3 could not run: out of scope, SOW_READ not ok
+# (read it after sow_classify), a wrong argument count, or the fold exits
+# non-zero (an anchor that is not a YYYY-MM-DDThh:mm:ssZ time, malformed
+# staged input).
+# shellcheck disable=SC2034  # setter-global
+sow_unedited_since() {
+  local d="$STAGE_DIR" out args
+  SOW_FOLD_ROW=""
+  [ "${TRUST_IN_SCOPE:-0}" = 1 ] || return 3
+  [ "${SOW_READ:-}" = ok ] && [ "$#" -ge 1 ] && [ "$#" -le 2 ] || return 3
+  args=(--anchor "$1")
+  [ "$#" -lt 2 ] || args+=(--comment-anchor "$2")
+  out="$(python3 -I -X utf8 "$_SOW_LIB_DIR/sow.py" fold "${args[@]}" \
+    "$d/events.jsonl" "$d/kinds.tsv" "$d/comments.json" 2>/dev/null)" || return 3
+  out="${out//$'\r'/}"
+  case "$out" in
+    holds) return 0 ;;
+    "void kinds"|"void title"|"void body"|"void comment-edit"|"void comment-new"|"void comment-deleted")
+      SOW_FOLD_ROW="${out#void }"
+      return 1 ;;
+  esac
+  return 3
+}
+
+# sow_human_pass: the human PASS (D19) of this pull, from the last
+# sow_read_records and sow_classify. Run it after sow_classify and before
+# staging_render, which deletes events.tsv.
+# SETTER-GLOBAL QUARANTINE_HUMAN_PASS (declared in quarantine.sh) — call it
+# bare. 1 only when all of:
+#   - SOW_READ is ok;
+#   - quarantine_state over this pull's OWN events ($STAGE_DIR/events.tsv,
+#     never the guard's memo _quarantine_events) reads `released` with a
+#     release time in the fifth field (`?` is no PASS);
+#   - the fold holds at that time (sow_unedited_since; on a void it leaves
+#     the row in SOW_FOLD_ROW).
+# Else 0. Its QF_* parse is local: the caller's QF_* are left alone.
+# Returns 0; 3 out of scope (no read, QUARANTINE_HUMAN_PASS 0).
+# shellcheck disable=SC2034  # setter-global; the local QF_* are set by _quarantine_state_fields
+sow_human_pass() {
+  local label out QF_STATE QF_PRESENT QF_TIME QF_SEQ QF_RTIME
+  QUARANTINE_HUMAN_PASS=0
+  [ "${TRUST_IN_SCOPE:-0}" = 1 ] || return 3
+  [ "${SOW_READ:-}" = ok ] && [ -f "$STAGE_DIR/events.tsv" ] || return 0
+  label="$(trust_quarantine_label)"
+  [ -n "$label" ] || return 0
+  out="$(quarantine_state "$label" trusted_approvers "$SOW_BACKEND" < "$STAGE_DIR/events.tsv")" \
+    || return 0
+  _quarantine_state_fields "$out"
+  [ "$QF_STATE" = released ] && [ "$QF_RTIME" != "?" ] || return 0
+  sow_unedited_since "$QF_RTIME" || return 0
+  QUARANTINE_HUMAN_PASS=1
 }

@@ -19,6 +19,14 @@ declare -F state_get >/dev/null || source "$_QUARANTINE_LIB_DIR/state.sh"
 # shellcheck source=/dev/null
 declare -F trust_key >/dev/null || source "$_QUARANTINE_LIB_DIR/trust.sh"
 
+# The human PASS of this pull (#953, D19): 1 when a trusted approver's release
+# holds over this pull's own post-fetch read and the statement of work is
+# unchanged since; else 0. Only sow.sh's sow_human_pass sets it; the checks
+# that consult the PASS only read it. Reset when this file is sourced, so an
+# inherited value never waives a check.
+# shellcheck disable=SC2034  # read by the checks that consult the human PASS
+QUARANTINE_HUMAN_PASS=0
+
 # Every script that calls a quarantine guard, by its path under scripts/
 # minus .sh — the #714 census. tests/quarantine-entry.bats holds it equal to
 # the scripts carrying a column-0 guard call, both directions. Step-boundary

@@ -438,3 +438,161 @@ JSON
   [ "$SOW_READ" = "failed comment-records malformed" ]
   [ "$(cat "$C")" = '{"total":null,"granted":[],"trusted":[],"meta":[]}' ]
 }
+
+# ---- Task 9: the fold and the human PASS (scripts/lib/sow.sh) ----------------
+
+# The quarantine (worker 1001 at Q) and its release (approver 2002 at R).
+Q=2026-11-02T09:00:00Z
+R=2026-11-02T10:00:00Z
+
+_released() {
+  qf_ev "$Q" 21 1001 user labeled
+  qf_ev "$R" 22 2002 user unlabeled
+}
+
+# _pass: the post-fetch read, the trusted set, then the human PASS.
+_pass() {
+  sow_read_records github acme/widgets 7
+  sow_classify trusted_approvers
+  sow_human_pass
+}
+
+@test "unedited since: rc 0 holds, rc 1 names the row, rc 3 when it cannot run" {
+  _sow
+  qf_rec 2026-11-02T09:30:00Z 31 2002 user edited-body
+  qf_crec 501 2002 2026-11-02T10:30:00Z "" hello
+  _classify
+  # The anchor is the one input: QS_* and QF_* are not read.
+  QS_RTIME=2026-11-01T00:00:00Z QF_RTIME=2026-11-01T00:00:00Z
+  SOW_FOLD_ROW=stale
+  run sow_unedited_since 2026-11-02T11:00:00Z
+  [ "$status" -eq 0 ] && [ -z "$output" ]
+  sow_unedited_since 2026-11-02T11:00:00Z
+  [ -z "$SOW_FOLD_ROW" ]
+  sow_unedited_since 2026-11-02T10:30:00Z || rc=$?
+  [ "${rc:-0}" -eq 1 ] && [ "$SOW_FOLD_ROW" = comment-new ]
+  rc=0
+  sow_unedited_since 2026-11-02T09:30:00Z || rc=$?
+  [ "$rc" -eq 1 ] && [ "$SOW_FOLD_ROW" = body ]
+  # An anchor that is not a time, no anchor, a failed read, out of scope: 3.
+  rc=0; sow_unedited_since '?' || rc=$?
+  [ "$rc" -eq 3 ] && [ -z "$SOW_FOLD_ROW" ]
+  run sow_unedited_since
+  [ "$status" -eq 3 ]
+  SOW_READ="failed events 1" run sow_unedited_since 2026-11-02T11:00:00Z
+  [ "$status" -eq 3 ]
+  TRUST_IN_SCOPE=0 run sow_unedited_since 2026-11-02T11:00:00Z
+  [ "$status" -eq 3 ]
+}
+
+@test "fold: comment rows use --comment-anchor when given" {
+  _sow
+  qf_rec 2026-11-02T09:30:00Z 31 2002 user edited-title
+  qf_crec 501 2002 2026-11-02T09:30:00Z "" hello
+  _classify
+  sow_unedited_since 2026-11-02T10:00:00Z
+  rc=0; sow_unedited_since 2026-11-02T10:00:00Z 2026-11-02T09:00:00Z || rc=$?
+  [ "$rc" -eq 1 ] && [ "$SOW_FOLD_ROW" = comment-new ]
+  # The title row keeps the anchor.
+  rc=0; sow_unedited_since 2026-11-02T09:00:00Z 2026-11-02T11:00:00Z || rc=$?
+  [ "$rc" -eq 1 ] && [ "$SOW_FOLD_ROW" = title ]
+  rc=0; sow_unedited_since 2026-11-02T10:00:00Z soon || rc=$?
+  [ "$rc" -eq 3 ]
+}
+
+@test "human pass: released with a time and a holding fold sets 1" {
+  _sow
+  _released
+  # Before the release: a body edit (the anchor is the release, not Q), an
+  # approver's comment; after it, an outsider's comment and its deletion.
+  qf_rec 2026-11-02T09:30:00Z 23 1001 user edited-body
+  qf_crec 501 2002 2026-11-02T09:40:00Z "" before
+  qf_crec 502 3003 2026-11-02T10:30:00Z "" outsider
+  qf_rec 2026-11-02T10:40:00Z 24 3003 user deleted-comment '? 3003'
+  QUARANTINE_HUMAN_PASS=0 QF_STATE=caller QF_RTIME=caller
+  _pass
+  [ "$SOW_READ" = ok ]
+  [ "$QUARANTINE_HUMAN_PASS" = 1 ]
+  # Its quarantine_state parse is its own: the caller's QF_* are untouched.
+  [ "$QF_STATE" = caller ] && [ "$QF_RTIME" = caller ]
+  # The read went to the backend once more after the guard (no memo used).
+  [ "$(grep -c '^events acme/widgets 7$' "$QB_DIR/calls")" -eq 1 ]
+}
+
+@test "human pass: held, none, released with ?, a failed read and a void fold each set 0" {
+  _sow
+  # none: no quarantine on record.
+  QUARANTINE_HUMAN_PASS=1
+  _pass
+  [ "$SOW_READ" = ok ] && [ "$QUARANTINE_HUMAN_PASS" = 0 ]
+  # held: quarantined, never released (an outsider's removal is no release).
+  qf_ev "$Q" 21 1001 user labeled
+  qf_ev "$R" 22 3003 user unlabeled
+  QUARANTINE_HUMAN_PASS=1
+  _pass
+  [ "$SOW_READ" = ok ] && [ "$QUARANTINE_HUMAN_PASS" = 0 ]
+  # released with ?: #977's state (a release with no anchor) is no PASS.
+  : > "$QB_DIR/events.tsv"
+  _released
+  (
+    quarantine_state() { cat > /dev/null; echo "released 0 $Q 21 ?"; }
+    QUARANTINE_HUMAN_PASS=1
+    _pass
+    [ "$SOW_READ" = ok ] && [ "$QUARANTINE_HUMAN_PASS" = 0 ]
+  )
+  # The same records release with a time: the control.
+  _pass
+  [ "$QUARANTINE_HUMAN_PASS" = 1 ]
+  # a failed read: events, then comment-records, then a malformed record.
+  echo 0 > "$QB_DIR/events.n"
+  echo 1 > "$QB_DIR/events.1.rc"
+  _pass
+  [ "$SOW_READ" = "failed events 1" ] && [ "$QUARANTINE_HUMAN_PASS" = 0 ]
+  echo 1 > "$QB_DIR/crecs.rc"
+  _pass
+  [ "$SOW_READ" = "failed comment-records 1" ] && [ "$QUARANTINE_HUMAN_PASS" = 0 ]
+  rm "$QB_DIR/crecs.rc"
+  printf '2026-11-02T10:01:00Z\t25\t2002\tuser\tcommented\n' >> "$QB_DIR/events.tsv"
+  _pass
+  [ "$SOW_READ" = "failed events malformed" ] && [ "$QUARANTINE_HUMAN_PASS" = 0 ]
+  # a void fold: a body edit in the release's own second.
+  : > "$QB_DIR/events.tsv"
+  _released
+  qf_rec "$R" 23 1001 user edited-body
+  _pass
+  [ "$SOW_READ" = ok ] && [ "$QUARANTINE_HUMAN_PASS" = 0 ]
+  # out of scope: 0, and no call.
+  : > "$QB_DIR/calls"
+  QUARANTINE_HUMAN_PASS=1 TRUST_IN_SCOPE=0
+  rc=0; sow_human_pass || rc=$?
+  [ "$rc" -eq 3 ] && [ "$QUARANTINE_HUMAN_PASS" = 0 ]
+  [ ! -s "$QB_DIR/calls" ]
+}
+
+@test "human pass: its events are its own read" {
+  _sow
+  source "$PLUGIN_ROOT/scripts/lib/state.sh"
+  source "$PLUGIN_ROOT/scripts/lib/quarantine.sh"
+  # The guard's read (call 1) shows a release; this pull's own read (call 2)
+  # shows the quarantine alone: no PASS.
+  qf_ev "$Q" 21 1001 user labeled
+  cp "$QB_DIR/events.tsv" "$QB_DIR/events.2.tsv"
+  qf_ev "$R" 22 2002 user unlabeled
+  QK_BACKEND=github
+  _quarantine_events github acme/widgets 7
+  _quarantine_read_state "$QF_LABEL"
+  [ "$QS_STATE" = released ] && [ "$QS_RTIME" = "$R" ]
+  _pass
+  [ "$SOW_READ" = ok ] && [ "$QUARANTINE_HUMAN_PASS" = 0 ]
+  # The other way: the guard's memo holds no release, this read does.
+  echo 0 > "$QB_DIR/events.n"
+  rm "$QB_DIR/events.2.tsv"
+  : > "$QB_DIR/events.1.tsv"
+  QE_FOR=""
+  _quarantine_events github acme/widgets 7
+  [ -z "$QE_OUT" ]
+  _pass
+  [ "$SOW_READ" = ok ] && [ "$QUARANTINE_HUMAN_PASS" = 1 ]
+  # The guard's memo is left as it was.
+  [ "$QE_FOR" = "github acme/widgets 7" ] && [ -z "$QE_OUT" ]
+}

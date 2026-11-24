@@ -455,3 +455,244 @@ def test_cli_classify_malformed_is_exit_3(tmp_path):
     assert (r.returncode, r.stdout) == (3, b"")
     r = _cli("classify", tmp_path / "missing", *_classify_files(tmp_path / "g")[1:])
     assert r.returncode == 3
+
+
+# ---- fold: unedited since the anchor (Task 9) ------------------------------------
+
+A = "2026-11-02T10:00:00Z"        # the anchor: the release's time
+BEFORE = "2026-11-02T09:59:59Z"
+AFTER = "2026-11-02T10:00:01Z"
+OUT = "3003"                      # an account the predicate does not grant
+
+# The GitHub `events --kinds` table (scripts/issue/github.sh).
+GH_KINDS = {"created": "full", "edited-title": "full", "edited-body": "full",
+            "edited-comment": "full", "deleted-comment": "detail-unknown", "labeled": "full",
+            "unlabeled": "full", "transitioned": "full", "assigned": "full",
+            "unassigned": "full", "commented": "full"}
+
+
+def _rec(kind, time, actor=G, detail=""):
+    """A bc_rec_parse object."""
+    parts = detail.split(" ")
+    return {"time": time, "seq": "?", "actor": actor, "atype": "user", "kind": kind,
+            "detail": detail, "id": parts[0],
+            "rest": " ".join(parts[1:]) if len(parts) > 1 else None}
+
+
+def _deleted(time, author):
+    return _rec("deleted-comment", time, actor="6006", detail="? " + author)
+
+
+def _meta(cid, granted=True, created=T0, last_edited="", kind="plain"):
+    return {"id": cid, "granted": granted, "created": created, "last_edited": last_edited,
+            "kind": kind, "trusted": granted and kind == "plain" and not last_edited}
+
+
+def _cdoc(meta=(), granted=(G,)):
+    """A comments.json document (classify's shape) holding these meta rows."""
+    return {"total": len(meta), "granted": sorted(granted), "trusted": [], "meta": list(meta)}
+
+
+def _fold(sow, records=(), kinds=None, meta=(), granted=(G,), anchor=A, comment_anchor=None):
+    return sow.fold(list(records), GH_KINDS if kinds is None else kinds, _cdoc(meta, granted),
+                    anchor, comment_anchor)
+
+
+def test_fold_holds_with_nothing_after_the_anchor(sow):
+    recs = [_rec("edited-title", BEFORE), _rec("edited-body", BEFORE), _deleted(BEFORE, G),
+            _rec("labeled", AFTER, detail="LA_x devagent:quarantine"), _rec("commented", AFTER)]
+    assert _fold(sow, recs, meta=[_meta("1", last_edited=BEFORE)]) is None
+
+
+def test_fold_title_edit(sow):
+    assert _fold(sow, [_rec("edited-title", AFTER)]) == "title"
+    assert _fold(sow, [_rec("edited-title", AFTER, actor=OUT)]) == "title"   # no editor is needed
+    assert _fold(sow, [_rec("edited-title", BEFORE)]) is None
+
+
+def test_fold_body_edit(sow):
+    assert _fold(sow, [_rec("edited-body", AFTER)]) == "body"
+    assert _fold(sow, [_rec("edited-body", BEFORE)]) is None
+
+
+def test_fold_same_second_body_edit_voids(sow):
+    assert _fold(sow, [_rec("edited-body", A)]) == "body"
+    assert _fold(sow, [_rec("edited-title", A)]) == "title"
+
+
+def test_fold_granted_comment_edit(sow):
+    assert _fold(sow, meta=[_meta("1", last_edited=A)]) == "comment-edit"
+    assert _fold(sow, meta=[_meta("1", last_edited=AFTER)]) == "comment-edit"
+    assert _fold(sow, meta=[_meta("1", last_edited=BEFORE)]) is None
+    # An outsider's comment is outside the statement of work.
+    assert _fold(sow, meta=[_meta("1", granted=False, last_edited=AFTER)]) is None
+
+
+def test_fold_granted_new_comment(sow):
+    assert _fold(sow, meta=[_meta("1", created=A)]) == "comment-new"
+    assert _fold(sow, meta=[_meta("1", created=AFTER)]) == "comment-new"
+    assert _fold(sow, meta=[_meta("1", granted=False, created=AFTER)]) is None
+
+
+def test_fold_deletion_by_a_granted_author(sow):
+    assert _fold(sow, [_deleted(A, G)]) == "comment-deleted"
+    assert _fold(sow, [_deleted(BEFORE, G)]) is None
+
+
+def test_fold_deletion_by_unknown_author(sow):
+    assert _fold(sow, [_deleted(AFTER, "?")]) == "comment-deleted"
+    # A deletion record that names no deleted author fails closed as `?`.
+    assert _fold(sow, [_rec("deleted-comment", AFTER, detail="?")]) == "comment-deleted"
+    assert _fold(sow, [_rec("deleted-comment", AFTER, detail="? ")]) == "comment-deleted"
+
+
+def test_fold_deletion_by_an_outsider_holds(sow):
+    assert _fold(sow, [_deleted(AFTER, OUT)]) is None
+
+
+def test_fold_deletion_record_without_deleted_comment_in_kinds_holds(sow):
+    kinds = {k: v for k, v in GH_KINDS.items() if k != "deleted-comment"}
+    assert _fold(sow, [_deleted(AFTER, G), _deleted(AFTER, "?")], kinds=kinds) is None
+
+
+def test_fold_widening_and_signature_comments_skipped_in_edit_and_new_rows(sow):
+    for kind in ("widening", "signature"):
+        assert _fold(sow, meta=[_meta("1", created=AFTER, kind=kind)]) is None
+        assert _fold(sow, meta=[_meta("1", last_edited=AFTER, kind=kind)]) is None
+    # The deletion row still counts: a deletion record names no comment.
+    assert _fold(sow, [_deleted(AFTER, G)], meta=[_meta("1", kind="widening")]) == "comment-deleted"
+
+
+def test_fold_kinds_without_edited_title_or_edited_body_voids(sow):
+    for missing in ("edited-title", "edited-body"):
+        kinds = {k: v for k, v in GH_KINDS.items() if k != missing}
+        assert _fold(sow, kinds=kinds) == "kinds", missing
+    assert _fold(sow, kinds={}) == "kinds"
+
+
+@pytest.mark.parametrize("coverage", ["actor-unknown", "last-edit-only", "detail-unknown"])
+def test_fold_partial_coverage_holds(sow, coverage):
+    kinds = dict(GH_KINDS, **{"edited-title": coverage, "edited-body": coverage,
+                              "edited-comment": coverage})
+    assert _fold(sow, kinds=kinds) is None
+    # JIRA-shaped: no deletion kind, last-edit-only comment coverage.
+    jira = {"created": "full", "edited-title": "full", "edited-body": coverage,
+            "edited-comment": "last-edit-only", "commented": "full"}
+    assert _fold(sow, kinds=jira, meta=[_meta("1", last_edited=BEFORE)]) is None
+    assert _fold(sow, [_rec("edited-body", AFTER, actor="?")], kinds=jira) == "body"
+
+
+def test_fold_rows_in_table_order(sow):
+    recs = [_rec("edited-title", AFTER), _rec("edited-body", AFTER), _deleted(AFTER, G)]
+    meta = [_meta("1", created=AFTER, last_edited=AFTER)]
+    kinds = {k: v for k, v in GH_KINDS.items() if k != "edited-body"}
+    assert _fold(sow, recs, kinds=kinds, meta=meta) == "kinds"
+    assert _fold(sow, recs, meta=meta) == "title"
+    assert _fold(sow, recs[1:], meta=meta) == "body"
+    assert _fold(sow, recs[2:], meta=meta) == "comment-edit"
+    assert _fold(sow, recs[2:], meta=[_meta("1", created=AFTER)]) == "comment-new"
+    assert _fold(sow, recs[2:]) == "comment-deleted"
+
+
+def test_fold_comment_rows_use_comment_anchor_when_given(sow):
+    """fold: comment rows use --comment-anchor when given."""
+    h = "2026-11-02T09:00:00Z"
+    mid = "2026-11-02T09:30:00Z"
+    for meta, recs, row in (([_meta("1", created=mid)], [], "comment-new"),
+                            ([_meta("1", last_edited=mid)], [], "comment-edit"),
+                            ([], [_deleted(mid, G)], "comment-deleted")):
+        assert _fold(sow, recs, meta=meta) is None
+        assert _fold(sow, recs, meta=meta, comment_anchor=h) == row
+    # The title and body rows keep --anchor.
+    assert _fold(sow, [_rec("edited-title", mid), _rec("edited-body", mid)], comment_anchor=h) is None
+    # A later comment anchor narrows the comment rows only.
+    assert _fold(sow, meta=[_meta("1", created=AFTER)], comment_anchor="2026-11-02T11:00:00Z") is None
+    assert _fold(sow, [_rec("edited-body", AFTER)], comment_anchor="2026-11-02T11:00:00Z") == "body"
+
+
+def _fold_files(tmp_path, events=b"", kinds=None, comments=None):
+    if kinds is None:
+        kinds = b"".join(("%s\t%s\n" % kv).encode() for kv in GH_KINDS.items())
+    if comments is None:
+        comments = json.dumps(_cdoc()).encode() + b"\n"
+    return [_write(tmp_path / "events.jsonl", events), _write(tmp_path / "kinds.tsv", kinds),
+            _write(tmp_path / "comments.json", comments)]
+
+
+def test_cli_fold(tmp_path):
+    f = _fold_files(tmp_path)
+    r = _cli("fold", "--anchor", A, *f)
+    assert (r.returncode, r.stdout, r.stderr) == (0, b"holds\n", b"")
+    f = _fold_files(tmp_path, events=_jsonl([_rec("edited-body", A)]))
+    r = _cli("fold", "--anchor", A, *f)
+    assert (r.returncode, r.stdout, r.stderr) == (0, b"void body\n", b"")
+    # classify's own output is fold's comments.json.
+    crecs = _jsonl([_crec("501", created=AFTER)])
+    (tmp_path / "c").mkdir()
+    c = _cli("classify", *_classify_files(tmp_path / "c", crecs, b"", b"edited-comment\tfull\n"))
+    assert c.returncode == 0
+    f = _fold_files(tmp_path, comments=c.stdout)
+    assert _cli("fold", "--anchor", A, *f).stdout == b"void comment-new\n"
+    # --comment-anchor, before or after the positionals' first.
+    f = _fold_files(tmp_path, events=_jsonl([_deleted("2026-11-02T09:30:00Z", G)]))
+    assert _cli("fold", "--anchor", A, *f).stdout == b"holds\n"
+    r = _cli("fold", "--comment-anchor", "2026-11-02T09:00:00Z", "--anchor", A, *f)
+    assert (r.returncode, r.stdout) == (0, b"void comment-deleted\n")
+
+
+def test_cli_fold_usage_is_exit_2(tmp_path):
+    f = _fold_files(tmp_path)
+    for args in (("fold",), ("fold", *f), ("fold", "--anchor", A, *f[:2]),
+                 ("fold", "--anchor", A, *f, f[0]), ("fold", "--anchor", *f),
+                 ("fold", "--anchor", A, "--anchor", A, *f),
+                 ("fold", "--anchor", A, "--comment-anchor", A, "--comment-anchor", A, *f),
+                 ("fold", "--anchor", A, "--bogus", *f), ("fold", *f, "--anchor")):
+        r = _cli(*args)
+        assert (r.returncode, r.stdout) == (2, b""), args
+
+
+def test_cli_fold_malformed_is_exit_3(tmp_path):
+    good_meta = _meta("1")
+    bad = [
+        dict(anchor="?"), dict(anchor="2026-11-02 10:00:00Z"), dict(comment_anchor="soon"),
+        dict(events=b"x\n"), dict(events=_jsonl([{"kind": 5}])),
+        dict(events=_jsonl([dict(_rec("edited-body", A), time="soon")])),
+        dict(events=_jsonl([dict(_deleted(A, G), rest=5)])),
+        dict(events=_jsonl([_rec("edited-body", A)]) + b"\n"),
+        dict(kinds=b"edited-body full\n"), dict(kinds=b"\n"),
+        dict(comments=b"not json"), dict(comments=b"[]"),
+        dict(comments=json.dumps({"total": None, "granted": [], "trusted": [], "meta": []}).encode()),
+        dict(comments=json.dumps(dict(_cdoc([good_meta]), total=2)).encode()),
+        dict(comments=json.dumps({"total": 0, "trusted": [], "meta": []}).encode()),
+        dict(comments=json.dumps({"total": 0, "granted": "2002", "trusted": [], "meta": []}).encode()),
+        dict(comments=json.dumps({"total": 0, "granted": [5], "trusted": [], "meta": []}).encode()),
+        dict(comments=json.dumps({"total": 1, "granted": [], "trusted": [], "meta": ["x"]}).encode()),
+        dict(comments=json.dumps(_cdoc([dict(good_meta, granted="yes")])).encode()),
+        dict(comments=json.dumps(_cdoc([dict(good_meta, created="soon")])).encode()),
+        dict(comments=json.dumps(_cdoc([dict(good_meta, last_edited=None)])).encode()),
+        dict(comments=json.dumps(_cdoc([dict(good_meta, kind="other")])).encode()),
+        dict(comments=json.dumps(_cdoc([{k: v for k, v in good_meta.items() if k != "kind"}])).encode()),
+        dict(comments=b'{"total":0,"total":0,"granted":[],"trusted":[],"meta":[]}'),
+        dict(comments=b"[" * 100000),
+    ]
+    for n, case in enumerate(bad):
+        d = tmp_path / ("b%d" % n)
+        d.mkdir()
+        files = _fold_files(d, **{k: v for k, v in case.items() if k in ("events", "kinds", "comments")})
+        args = ["fold", "--anchor", case.get("anchor", A)]
+        if "comment_anchor" in case:
+            args += ["--comment-anchor", case["comment_anchor"]]
+        r = _cli(*args, *files)
+        assert (r.returncode, r.stdout, r.stderr) == (3, b"", b"sow: could not run\n"), case
+    r = _cli("fold", "--anchor", A, tmp_path / "missing", *_fold_files(tmp_path)[1:])
+    assert r.returncode == 3
+
+
+def test_fold_malformed_is_value_error(sow):
+    """In-process callers get ValueError, never KeyError or TypeError."""
+    for args in (([None], GH_KINDS, _cdoc(), A), ([], None, _cdoc(), A), ([], GH_KINDS, None, A),
+                 ([], GH_KINDS, _cdoc(), None), ([], GH_KINDS, {"meta": None}, A),
+                 ([], GH_KINDS, dict(_cdoc(), meta=[None], total=1), A),
+                 ([], GH_KINDS, _cdoc(), A, 5)):
+        with pytest.raises(ValueError):
+            sow.fold(*args)

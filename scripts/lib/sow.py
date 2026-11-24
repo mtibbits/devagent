@@ -14,6 +14,8 @@ Callables (str in; the `_bytes` and `canonical` forms give bytes):
   canonical(key, title, body, comments) -> bytes
   sow_hash(key, title, body, comments) -> 64 lowercase hex
   classify(comments, records, kinds, granted) -> dict (the trusted set)
+  fold(records, kinds, comments, anchor, comment_anchor=None)
+                                      -> None (holds) or the voiding row
 
 Normalization (phase-2 signatures, #720 and #939, reuse it):
 - one leading U+FEFF is dropped;
@@ -69,6 +71,11 @@ CLI (bytes; run as `python3 -I -X utf8 sow.py ...`):
   sow.py classify <crecs.jsonl> <events.jsonl> <kinds.tsv> <granted>
                                       comments.json (see classify()), one
                                       line of UTF-8 JSON, LF
+  sow.py fold --anchor <time> [--comment-anchor <time>]
+              <events.jsonl> <kinds.tsv> <comments.json>
+                                      `holds` or `void <row>`, LF (see
+                                      fold()); the options may come in
+                                      either order, before the files
 
 <file> is raw UTF-8 text. <fields.json> is one JSON object holding string
 `title` and `body` (issue-fields' output; other keys are ignored).
@@ -79,7 +86,9 @@ or a lone surrogate is malformed. classify's inputs are sow.sh's staged
 files: <crecs.jsonl> bc_crec_parse's objects and <events.jsonl>
 bc_rec_parse's, one per LF-terminated line; <kinds.tsv> the `events --kinds`
 table; <granted> one granted account id per line. Each is read as strictly;
-an empty line, a repeated comment id or a malformed time is malformed. The
+an empty line, a repeated comment id or a malformed time is malformed.
+fold's <comments.json> is classify's output, read as strictly (a failed
+read's form, `"total":null`, is malformed: no fold runs on it). The
 comment text never travels in argv or the environment.
 
 Exit 0 ran - 2 usage - 3 could not run (an unreadable file, invalid UTF-8,
@@ -274,6 +283,116 @@ def classify(comments, records, kinds, granted):
     return {"total": len(meta), "granted": sorted(granted), "trusted": trusted, "meta": meta}
 
 
+# ---- fold: unedited since the anchor ----------------------------------------------
+
+_KINDS = ("plain", "widening", "signature")
+# The rows of the fold, in the order they are judged (the first that shows a
+# change names the void).
+FOLD_ROWS = ("kinds", "title", "body", "comment-edit", "comment-new", "comment-deleted")
+
+
+def _time(v, what):
+    if not isinstance(v, str) or not _TIME.fullmatch(v):
+        raise ValueError("%s must be a YYYY-MM-DDThh:mm:ssZ time" % what)
+    return v
+
+
+def _fold_meta(comments):
+    """(granted ids, meta rows) of a comments.json document, checked;
+    ValueError otherwise, the failed read's `"total": null` form included."""
+    if not isinstance(comments, Mapping):
+        raise ValueError("comments must be a mapping")
+    granted, meta, total = comments.get("granted"), comments.get("meta"), comments.get("total")
+    if not isinstance(granted, list) or not all(isinstance(g, str) for g in granted):
+        raise ValueError("granted must be an array of strings")
+    if not isinstance(meta, list):
+        raise ValueError("meta must be an array")
+    if isinstance(total, bool) or not isinstance(total, int) or total != len(meta):
+        raise ValueError("total must count meta (a failed read has no fold)")
+    rows = []
+    for m in meta:
+        _str(m, "id", _ID)
+        if not isinstance(m.get("granted"), bool):
+            raise ValueError("meta granted must be a boolean")
+        kind = _str(m, "kind")
+        if kind not in _KINDS:
+            raise ValueError("meta kind is malformed")
+        rows.append((m["granted"], kind, _str(m, "created", _TIME),
+                     _str(m, "last_edited", _TIME, empty_ok=True)))
+    return set(granted), rows
+
+
+def fold(records, kinds, comments, anchor, comment_anchor=None):
+    """The "unedited since" fold of one post-fetch read (#953; #716 reuses it).
+
+    records   the event records (bc_rec_parse's objects);
+    kinds     {kind: coverage} from `events --kinds`;
+    comments  classify's document over the same read ("granted", "meta");
+    anchor    the time the title and body rows start at (the release's);
+    comment_anchor
+              the time the comment rows start at; None means anchor. It is
+              a separate input so #977 can start the comment rows earlier
+              without a signature change.
+
+    A change AT or after its row's anchor voids (a same-second change counts
+    as after): times are fixed-width UTC, compared as strings. The rows, in
+    this order; the first that shows a change is returned:
+      kinds            `events --kinds` lists no edited-title or no
+                       edited-body (any coverage is enough: every record
+                       carries its time, and no editor is needed);
+      title, body      an edited-title / edited-body record;
+      comment-edit     a meta row whose author is granted, of kind plain,
+                       with a last-edited;
+      comment-new      such a row (author granted, plain) created;
+      comment-deleted  only when `events --kinds` lists deleted-comment: a
+                       deleted-comment record whose deleted author (its
+                       detail's second part) is granted, is `?`, or is
+                       missing or empty. A deletion record names no comment, so no
+                       kind is skipped here.
+    Widening and signature statement comments are outside the statement of
+    work: skipped in the edit and new rows. Returns None when every row
+    holds, else the row's name. ValueError on malformed input, never
+    KeyError or TypeError.
+    """
+    anchor = _time(anchor, "anchor")
+    canchor = anchor if comment_anchor is None else _time(comment_anchor, "comment anchor")
+    if not isinstance(kinds, Mapping):
+        raise ValueError("kinds must be a mapping")
+    if not isinstance(records, list):
+        raise ValueError("records must be a list")
+    granted, meta = _fold_meta(comments)
+    title = body = deleted = False
+    for r in records:
+        kind = _str(r, "kind")
+        if kind not in ("edited-title", "edited-body", "deleted-comment"):
+            continue
+        t = _str(r, "time", _TIME)
+        if kind == "edited-title":
+            title = title or t >= anchor
+        elif kind == "edited-body":
+            body = body or t >= anchor
+        else:
+            who = r.get("rest")
+            if who is not None and not isinstance(who, str):
+                raise ValueError("a deleted-comment detail must be a string")
+            if t >= canchor and (not who or who == "?" or who in granted):
+                deleted = True
+    if "edited-title" not in kinds or "edited-body" not in kinds:
+        return "kinds"
+    if title:
+        return "title"
+    if body:
+        return "body"
+    plain = [(created, last) for g, k, created, last in meta if g and k == "plain"]
+    if any(last and last >= canchor for _, last in plain):
+        return "comment-edit"
+    if any(created >= canchor for created, _ in plain):
+        return "comment-new"
+    if deleted and "deleted-comment" in kinds:
+        return "comment-deleted"
+    return None
+
+
 # ---- the CLI ----------------------------------------------------------------------
 
 class _Usage(Exception):
@@ -370,6 +489,16 @@ def _classify_args(args):
     return _encode(json.dumps(doc, ensure_ascii=False, separators=(",", ":"))) + b"\n"
 
 
+def _fold_args(opts, files):
+    events, kinds, comments = files
+    try:
+        row = fold(_jsonl(events), _kinds(kinds), _load_object(comments),
+                   opts["--anchor"], opts.get("--comment-anchor"))
+    except (KeyError, TypeError) as e:   # never a traceback's exit 1
+        raise ValueError("malformed fold input") from e
+    return b"holds\n" if row is None else b"void " + row.encode("ascii") + b"\n"
+
+
 def _canon_args(args):
     key, fields, comments = args
     title, body = _fields(fields)
@@ -415,14 +544,33 @@ def _parse_classify(args):
     return lambda: _out(_classify_args(args))
 
 
-# verb -> parser(args) -> a no-argument runner; a parser raises _Usage. Later
-# verbs (fold, Task 9) add an entry here.
+def _parse_fold(args):
+    opts, files, i = {}, [], 0
+    while i < len(args):
+        a = args[i]
+        if a in ("--anchor", "--comment-anchor"):
+            if files or a in opts or i + 1 >= len(args):
+                raise _Usage()
+            opts[a] = args[i + 1]
+            i += 2
+        elif a.startswith("--"):
+            raise _Usage()
+        else:
+            files.append(a)
+            i += 1
+    if "--anchor" not in opts or len(files) != 3:
+        raise _Usage()
+    return lambda: _out(_fold_args(opts, files))
+
+
+# verb -> parser(args) -> a no-argument runner; a parser raises _Usage.
 VERBS = {
     "normalize": _parse_normalize,
     "kind": _parse_kind,
     "canon": _parse_canon,
     "hash": _parse_hash,
     "classify": _parse_classify,
+    "fold": _parse_fold,
 }
 
 
