@@ -152,7 +152,8 @@ devAgent/
 │   │   cost-report.sh (#730), archive-transcripts.sh (#731; lib/archive-transcripts.py),
 │   │   milestones.sh (#734; lib/milestones.py) — read-only milestone rows and spans,
 │   │   actuals.sh (#735; lib/actuals.py) — the per-issue actuals document the portfolio reads,
-│   │   plan-estimate.sh (#738; lib/plan-estimate.py) — the plan's structured estimate, read-only, ...
+│   │   plan-estimate.sh (#738; lib/plan-estimate.py) — the plan's structured estimate, read-only,
+│   │   wbs-estimate.sh (#754; lib/wbs-estimate.py) — the step-7 copy onto the WBS leaf (§13.8), ...
 │   ├── analyze-static.sh    # wraps existing static_analysis_diff.py
 │   ├── analyze-sanitizers.sh
 │   └── checklist-{init,advance,mark,log,stuck,unstuck}.sh
@@ -495,7 +496,8 @@ per repository (`scripts/lib/devdoc-repo.sh`):
   `flock` in Git Bash).
 - **Outside git.** With no `.git` entry at `devdoc_dir` or any ancestor, the
   side lock `<devdoc_dir>/.devagent-wbs.lock/` is used (it still guards
-  `WBS.md` writes). A `.git` entry whose `rev-parse` fails is NOT treated as
+  `WBS.md` writes and those of its estimate ownership record,
+  `WBS-ownership.jsonl`, §13.8). A `.git` entry whose `rev-parse` fails is NOT treated as
   outside git: the caller refuses with "cannot determine the devdoc lock",
   naming the fix (git on PATH, `safe.directory`).
 - **Holder record.** `holder` inside the lock dir, six lines: `token=<pid>.<epoch
@@ -4407,8 +4409,9 @@ actuals ledger (#729), never in `WBS.md`.
 
 Legacy values: nothing in `WBS.md` dates a value, and the classifier returns no
 legacy marker, so the reader decides. The one provenance signal is `est_src`
-(the portfolio's `est.src`, which #754 writes): a value without it was typed by
-the operator and may predate this contract. Calibration pairs (#739) come from
+(the portfolio's `est.src`) and its token twin `tok_src`, which the estimate
+write path writes (§13.8): a value without one was typed by the operator and
+may predate this contract. Calibration pairs (#739) come from
 plan estimates (#738), not from `WBS.md` values.
 
 `classify_estimate(key, value)` (`scripts/lib/wbs-parser.py`) is the one
@@ -4421,8 +4424,10 @@ CR first; unquoted `WBS.md` values arrive stripped, and a quoted value keeps
 its inner whitespace. Nothing is checked at parse: `est` and `tok` stay in
 `meta` as parsed (a string, or a list for `[a, b]`) and draw no parse warning, and the portfolio
 reports a bad value as `est_unparseable` or `tok_unparseable`. No value on disk
-is rewritten, and `wbs update` still writes `est: ?w` for a newly added leaf
-(`scripts/wbs-update.sh`).
+is rewritten except by the estimate write path (§13.8), which replaces only a
+value devagent wrote and nobody has touched since; `wbs update` writes
+`est: ?w` for a newly added leaf unless the issue's plan has a confirmed
+estimate (`scripts/wbs-update.sh`).
 
 `wbs update` writes
 `status_src` (`tracker`, `checklist` or `mr`): where a leaf's glyph came
@@ -4456,7 +4461,8 @@ LF or CRLF line endings, the presence or absence of a final newline) is
 written back byte-for-byte by `wbs update` and by `wbs-parser.py render`
 of a `parse` tree. `wbs update` changes only the glyph character and
 the `status_src` and `mr` meta of a leaf whose state it resolved (#703,
-#704; set, replaced or removed in place), adds new nodes as whole
+#704; set, replaced or removed in place) and a stale `est_src`/`tok_src`
+(§13.8; removed in place), adds new nodes as whole
 lines in the file's line-ending style (#701), and then, by default, moves
 whole sibling blocks by the ordering rule below (#803), with every line's
 bytes kept byte-for-byte.
@@ -5102,6 +5108,121 @@ measured, and any exit other than 0, 1 or 3, or empty stdout, records
 
 A `/devagent:revise` revision appends the standard-shaped block whatever the
 tier, so it has all three steps. The reader keys on no tier: it reads the plan.
+
+### 13.8 Estimates on WBS leaves (#754)
+
+From the tighten step (7) on, an in-flight issue's `WBS.md` leaf carries the
+step-7 confirmed estimate (§13.7). One write path, `write_estimates` in
+`scripts/lib/wbs-estimate.py`, writes `est` and `tok`; it never replaces a
+value the operator owns. Its callers: the step-7 entry point
+`scripts/wbs-estimate.sh`, `wbs update`'s auto-add (through the same
+`apply`), and the approval flow (#741).
+
+**Provenance keys.** Each estimate key has one: `est_src` for `est`,
+`tok_src` for `tok` (`wbs-parser.py` `PROVENANCE_KEYS`; both are recognized
+keys, §13.1). The values devagent writes are `confirmed` (the plan's
+confirmed estimate) and `derived` (an approved derivation, #741).
+`estimate_provenance(meta, key)` is the one reading; the portfolio's
+`est.src` calls it. An absent provenance key means the value is
+operator-owned.
+
+**Ownership record.** `<devdoc_dir>/WBS-ownership.jsonl`, beside `WBS.md`
+(beside a symlinked `WBS.md`'s link), committed with it by cleanup (step 24)
+through the owned pathspecs. UTF-8, LF, final newline; line 1 is the header,
+each later line one entry, written by `json.dumps(obj, ensure_ascii=False)`
+with its keys in this order, issue entries sorted by (issue, key), then path
+entries by (path, key):
+
+```text
+{"devagent_wbs_ownership": 1}
+{"issue": "Issue-754", "key": "est", "value": "4-6h", "src": "confirmed"}
+{"path": ["Performance overhaul", "Write docs"], "key": "tok", "value": "1-3M", "src": "derived"}
+```
+
+The empty record is the header alone; a missing file reads as empty, and the
+first write creates it. The record is **unreadable** when it is not UTF-8, a
+non-blank line is not one JSON object (duplicate keys, conflict markers and a
+truncated line included), line 1 is not exactly the header, an entry's keys
+are not exactly `issue` or `path` plus `key`, `value`, `src`, a value has the
+wrong shape (`key` not `est`/`tok`, `src` not `confirmed`/`derived`, an empty
+string or list), two entries share a leaf and key, or the file cannot be
+read for any reason but its absence. An unreadable record stops everything:
+no estimate key is written or reconciled, its bytes stay, and one line names
+the remedy (tracked: `git -C <devdoc> checkout -- WBS-ownership.jsonl`;
+untracked: delete it, after which every devagent-written key reads as an
+orphan until reset to `?w`).
+
+**Leaf identity.** A node with an `issue` key is identified by that value as
+written (a group too); a childless node without one by its ancestors' texts
+and its own. An identity naming no node, or more than one, matches none.
+Writes target childless nodes only; reconcile reads every node with a
+provenance key or an entry. The leaf's value is the parsed meta value, and
+it matches an entry when the strings are equal: re-quoting is not an edit, a
+respelling with equal bounds is one.
+
+**Reconcile** (K is `est` or `tok`, P its provenance key, E the record entry
+for the leaf and K). Re-keying runs first: a path entry whose path names
+exactly one node that now carries an `issue` key moves to that issue, unless
+the issue already has an entry for K. Then:
+
+| # | State of K on the leaf | Action | Line |
+|---|---|---|---|
+| 1 | E, no P | drop E | `marker-removed` |
+| 2 | E, P is not E's `src` | drop E; P stays (an orphan from then on) | `src-changed` |
+| 3 | E, P is E's `src`, value differs (deleted included) | remove P in place, keep the value, drop E | `hand-edit` |
+| 4 | E, P is E's `src`, value matches | devagent-owned | none |
+| 5 | no E, P is `confirmed` or `derived` | orphan; nothing changes | `orphan` (at most 20 per run) |
+| 6 | no E, P holds another value | nothing changes | `unrecognised` |
+| 7 | no E, no P | operator-owned or empty | none |
+
+A removal the metadata-local edit cannot express is undone and reported
+`uneditable`, and its entry is kept. `wbs update` also drops every entry
+whose identity matches no node.
+
+**Write rules** for a value V from source S (`confirmed`, `derived` or
+`edited`), after reconcile:
+
+| K on the leaf | S | Result |
+|---|---|---|
+| absent or placeholder (`?`, `?w`) | `confirmed`, `derived` | V written, P = S, E = (V, S) |
+| absent or placeholder | `edited` | V written, P removed, no E |
+| devagent-owned (row 4) | `confirmed` | V replaces the value, P = `confirmed`, E updated; the same V again is a no-op |
+| anything else | any | kept: one `kept` line when V differs |
+
+So resetting a value to `?w` hands the key back, and an approval (`derived`,
+`edited`) never replaces a value.
+
+**The write path.** `write_estimates(wbs_path, target, values, source, *,
+sources=(), project=None, devdoc_dir=None, add_missing=False)` returns
+`Result(rc, lines, wrote)`. `target` is `{"issue": id}`, found by
+`same_issue` over `sources` (the config-built source table), or
+`{"path": [...]}`; `source` has no default. The caller holds the devDoc
+repository lock (§3.3) around the call: it parses `WBS.md` and loads the
+record itself, reconciles the target leaf, applies the write rules, checks
+that the edit is metadata-local, writes `WBS.md` through `write_markdown`
+(one line changed, every other byte kept; or whole lines inserted for an
+added leaf), then the record through `write_document`. Two rows naming the
+issue, or an issue row with children, write nothing (rc 0); no row is rc 1
+unless `add_missing`, which adds the leaf under `Unassigned` (not when a
+`wbs-exclude` line names it). A record save that fails after the `WBS.md`
+write is rc 1 with a line naming the remedy.
+
+**The step-7 entry point.** `scripts/wbs-estimate.sh confirm [project]
+[issue-id]`, run by `commands/tighten.md`: resolve the project, the scope
+guard, the trust check, the quarantine marker guard, the issue dir; exit 0
+when there is no `WBS.md`; read the plan's confirmed estimate unlocked; then
+under the lock re-read it and call `write_estimates(..., "confirmed",
+add_missing=True)`. Messages go to stderr (`wbs estimate: …`) and to the
+issue's checklist log (`wbs_estimate: …`). Exit codes: 0 done (written,
+nothing to copy, or values kept); 1 nothing written (the lock, an unreadable
+`WBS.md` or record, a refused or failed write, a malformed estimate line that
+is not the confirmed line), logged as `skipped (<cause>); re-run: …`; 2
+usage, unknown project, unset `devdoc_dir`, no issue; 3 the confirmed line
+itself is malformed. Trust and quarantine refusals keep their codes.
+
+**Commit window.** Only cleanup commits the devDoc, so `WBS.md` and the
+record stay uncommitted from step 7 until the project's next cleanup; a
+devDoc sync meanwhile can be refused `in-the-way` (§13.2 `update`).
 
 ## 14. Status reports
 

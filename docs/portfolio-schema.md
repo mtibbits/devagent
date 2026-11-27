@@ -541,5 +541,7 @@ they do not know. A project's status is not repeated in the report.
 
 - **Token estimates.** The key is `tok` (#737); `classify_estimate("tok", …)`
   classifies the value a node's `meta` carries, and the producer reports an
-  unparseable one as `tok_unparseable`. A typed field and a `tok_src`
-  provenance key arrive in a later minor bump (owner #941).
+  unparseable one as `tok_unparseable`. Leaves now carry the `tok_src`
+  provenance key (#754; read by `wbs-parser.py`'s `estimate_provenance`, and
+  shown as written in `meta`); the typed field arrives in a later minor bump
+  (owner #941).

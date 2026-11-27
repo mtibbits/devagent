@@ -677,3 +677,22 @@ def test_sources_find_the_leaf_by_the_shared_rule(tmp_path):
     # the entry is keyed by the leaf's issue value as written
     assert we.load_record(tmp_path / we.RECORD_NAME).get(("issue", "Issue-PROJ-12"), "est") == (
         "4-6h", "confirmed")
+
+
+# --- Task 10: documentation ------------------------------------------------------
+
+def test_spec_and_command_doc_name_the_estimate_write_path():
+    spec = (REPO / "docs" / "specs" / "2026-05-19-devagent-plugin-design.md").read_text(encoding="utf-8")
+    s138 = spec[spec.index("### 13.8 "):spec.index("## 14. ")]
+    wbs_md = (REPO / "commands" / "wbs.md").read_text(encoding="utf-8")
+    template = (REPO / "templates" / "wbs_template.md").read_text(encoding="utf-8")
+    for doc, name in ((s138, "spec 13.8"), (wbs_md, "commands/wbs.md")):
+        for term in ("WBS-ownership.jsonl", "est_src", "tok_src", "wbs-estimate.sh"):
+            assert term in doc, (name, term)
+    # the record's example and its empty form are in 13.8, byte for byte
+    assert EXAMPLE.rstrip("\n") in s138
+    assert '{"devagent_wbs_ownership": 1}' in s138
+    # the "only ..." claim of `wbs update` names the stale provenance key
+    assert "stale" in wbs_md[wbs_md.index("- `update [--offline]`"):wbs_md.index("- `order [--dry-run]`")]
+    assert "est_src" in template and "operator-owned" in template
+    assert "wbs-estimate.sh (#754; lib/wbs-estimate.py)" in spec

@@ -19,10 +19,14 @@
 > Only time and tokens count as estimates. On a parent node, est or tok is the operator's own roll-up: leaf
 > readers ignore it, and it is never summed.
 > cost: operator-defined and uninterpreted. It is not an actual; actuals belong in the planned actuals ledger (#729), never in WBS.md.
+> est_src, tok_src: who wrote est and tok: `confirmed` (the plan's confirmed estimate, copied at the tighten step) or
+> `derived` (an approved derivation), each with an entry in WBS-ownership.jsonl beside this file. An absent provenance
+> key means the value is operator-owned: devagent writes est, tok and these two keys only, never replaces a value it
+> does not own, and an edited value loses its provenance key at the next `wbs update`. Reset a value to ?w to hand it back.
 > Unrecognized keys are preserved verbatim.
 > `wbs update` sets a leaf's glyph from its issue's tracker state, linked MRs, else its
 > checklist, records which in `status_src`, and writes `mr` (open, draft or merged) for an
-> open issue an MR closes. It changes only that glyph and those values, adds newly
+> open issue an MR closes. It changes only that glyph, those values and a stale est_src/tok_src, adds newly
 > active issues, then sorts each parent's children by depends_on, then priority (P0-P4),
 > moving whole lines; every line, this note included, keeps its bytes byte-for-byte.
 > `/devagent:wbs init --from-tracker` builds a new file from the tracker's issue history instead.
