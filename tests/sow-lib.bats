@@ -519,18 +519,18 @@ _pass() {
   [ "$(grep -c '^events acme/widgets 7$' "$QB_DIR/calls")" -eq 1 ]
 }
 
-@test "human pass: held, none, released with ?, a failed read and a void fold each set 0" {
+@test "human pass: held, none, released with ?, a failed read and a void fold each set 0, with their reason" {
   _sow
-  # none: no quarantine on record.
-  QUARANTINE_HUMAN_PASS=1
+  # none: no quarantine on record. No release stands, so no reason either.
+  QUARANTINE_HUMAN_PASS=1 SOW_PASS_WHY=stale
   _pass
-  [ "$SOW_READ" = ok ] && [ "$QUARANTINE_HUMAN_PASS" = 0 ]
+  [ "$SOW_READ" = ok ] && [ "$QUARANTINE_HUMAN_PASS" = 0 ] && [ -z "$SOW_PASS_WHY" ]
   # held: quarantined, never released (an outsider's removal is no release).
   qf_ev "$Q" 21 1001 user labeled
   qf_ev "$R" 22 3003 user unlabeled
   QUARANTINE_HUMAN_PASS=1
   _pass
-  [ "$SOW_READ" = ok ] && [ "$QUARANTINE_HUMAN_PASS" = 0 ]
+  [ "$SOW_READ" = ok ] && [ "$QUARANTINE_HUMAN_PASS" = 0 ] && [ -z "$SOW_PASS_WHY" ]
   # released with ?: #977's state (a release with no anchor) is no PASS.
   : > "$QB_DIR/events.tsv"
   _released
@@ -538,34 +538,51 @@ _pass() {
     quarantine_state() { cat > /dev/null; echo "released 0 $Q 21 ?"; }
     QUARANTINE_HUMAN_PASS=1
     _pass
-    [ "$SOW_READ" = ok ] && [ "$QUARANTINE_HUMAN_PASS" = 0 ]
+    [ "$SOW_READ" = ok ] && [ "$QUARANTINE_HUMAN_PASS" = 0 ] && [ "$SOW_PASS_WHY" = undated ]
   )
   # The same records release with a time: the control.
   _pass
-  [ "$QUARANTINE_HUMAN_PASS" = 1 ]
+  [ "$QUARANTINE_HUMAN_PASS" = 1 ] && [ -z "$SOW_PASS_WHY" ]
   # a failed read: events, then comment-records, then a malformed record.
   echo 0 > "$QB_DIR/events.n"
   echo 1 > "$QB_DIR/events.1.rc"
   _pass
   [ "$SOW_READ" = "failed events 1" ] && [ "$QUARANTINE_HUMAN_PASS" = 0 ]
+  # With no events of its own, only the guard's release gives a reason.
+  [ -z "$SOW_PASS_WHY" ]
+  echo 0 > "$QB_DIR/events.n"
+  QS_STATE=released _pass
+  [ "$SOW_READ" = "failed events 1" ] && [ "$SOW_PASS_WHY" = read ]
   echo 1 > "$QB_DIR/crecs.rc"
   _pass
   [ "$SOW_READ" = "failed comment-records 1" ] && [ "$QUARANTINE_HUMAN_PASS" = 0 ]
+  # The events read held the release: its own reason, the guard unread.
+  [ "$SOW_PASS_WHY" = read ]
   rm "$QB_DIR/crecs.rc"
   printf '2026-11-02T10:01:00Z\t25\t2002\tuser\tcommented\n' >> "$QB_DIR/events.tsv"
   _pass
   [ "$SOW_READ" = "failed events malformed" ] && [ "$QUARANTINE_HUMAN_PASS" = 0 ]
+  [ -z "$SOW_PASS_WHY" ]
+  QS_STATE=released _pass
+  [ "$SOW_READ" = "failed events malformed" ] && [ "$SOW_PASS_WHY" = read ]
   # a void fold: a body edit in the release's own second.
   : > "$QB_DIR/events.tsv"
   _released
   qf_rec "$R" 23 1001 user edited-body
   _pass
   [ "$SOW_READ" = ok ] && [ "$QUARANTINE_HUMAN_PASS" = 0 ]
+  [ "$SOW_PASS_WHY" = "void body" ] && [ "$SOW_FOLD_ROW" = body ]
+  # a fold that cannot run, under a release that stands: unchecked.
+  (
+    sow_unedited_since() { return 3; }
+    _pass
+    [ "$QUARANTINE_HUMAN_PASS" = 0 ] && [ "$SOW_PASS_WHY" = unchecked ]
+  )
   # out of scope: 0, and no call.
   : > "$QB_DIR/calls"
-  QUARANTINE_HUMAN_PASS=1 TRUST_IN_SCOPE=0
+  QUARANTINE_HUMAN_PASS=1 TRUST_IN_SCOPE=0 SOW_PASS_WHY=stale
   rc=0; sow_human_pass || rc=$?
-  [ "$rc" -eq 3 ] && [ "$QUARANTINE_HUMAN_PASS" = 0 ]
+  [ "$rc" -eq 3 ] && [ "$QUARANTINE_HUMAN_PASS" = 0 ] && [ -z "$SOW_PASS_WHY" ]
   [ ! -s "$QB_DIR/calls" ]
 }
 

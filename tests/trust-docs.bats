@@ -238,6 +238,7 @@ _lacks() {
   _has "spec §8.2" "$s82" 'human PASS' '`steering` and `size`' '`screen`' '`chars`' '`provenance`' \
     'sow_hash' 'statement of work changed since the plan (sow_hash <old> -> <new>)' \
     '--no-chain' 'stuck.sh' 'exit 10'
+  _has "spec §8.2" "$s82" '`SOW_PASS_WHY`' 'trust: a release by a trusted approver is not honoured: <reason>'
   # The known answer, equal to tests/test_sow.py's and to its own bytes.
   want_sha="$(sed -n 's/^KAT_SHA = "\([0-9a-f]\{64\}\)"$/\1/p' "$PLUGIN_ROOT/tests/test_sow.py")"
   [ "${#want_sha}" -eq 64 ]
@@ -294,6 +295,8 @@ _lacks() {
     'trust: the post-fetch read failed (<verb> exit <rc>); no comment is rendered and no release is honoured' \
     '(<verb> output malformed)' '`events`, `events-kinds` or `comment-records`' \
     'trust: sow_hash was not checked: the post-fetch read failed; the next pull with a working read checks it'
+  # The not-honoured line a re-quarantine of a release prints.
+  _has "pull.md trust section" "$fsec" 'trust: a release by a trusted approver is not honoured: <reason>'
   # The unlisted-steering lines.
   _has "pull.md trust section" "$sec" \
     "trust: steering key '<key>' is not listed in allowed_steering; not applied" \
@@ -311,6 +314,7 @@ _lacks() {
   grep -qF 'trust: the post-fetch read failed (%s); no comment is rendered and no release is honoured' \
     "$PLUGIN_ROOT/scripts/pull.sh"
   grep -qF 'waived: released by a trusted approver and unchanged since (human PASS)' "$PLUGIN_ROOT/scripts/lib/floor.sh"
+  grep -qF 'trust: a release by a trusted approver is not honoured: %s' "$PLUGIN_ROOT/scripts/pull.sh"
   grep -qF 'for the operator: a release by a trusted approver holds until the title, the body or a trusted comment changes' \
     "$PLUGIN_ROOT/scripts/lib/floor.sh"
   grep -qF "is not listed in allowed_steering; not applied" "$PLUGIN_ROOT/scripts/pull.sh"

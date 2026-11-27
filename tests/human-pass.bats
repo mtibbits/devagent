@@ -68,10 +68,23 @@ _requarantined() {
   ! _waived size || { echo "$1: waived" >&2; return 1; }
 }
 
+# _why <leg> <reason>: the last run's stderr says the release was not
+# honoured, for <reason> (pull.sh's _pull_pass_why_note).
+_why() {
+  grep -qxF "pull.sh: trust: a release by a trusted approver is not honoured: $2" <<<"$stderr" \
+    || { echo "$1: no not-honoured line for '$2': $stderr" >&2; return 1; }
+}
+
+# _no_why <leg>: the last run's stderr has no not-honoured line.
+_no_why() {
+  ! grep -qF 'not honoured: ' <<<"$stderr" || { echo "$1: not-honoured line: $stderr" >&2; return 1; }
+}
+
 # _passed <leg>: the last pull passed Issue-9 through the waived size check.
 _passed() {
   [ "$status" -eq 0 ] || { echo "$1: rc=$status stderr=$stderr" >&2; return 1; }
   _waived size || { echo "$1: no waived line: $stderr" >&2; return 1; }
+  _no_why "$1"
   [ ! -e "$DEVDOC/Issue-9/QUARANTINE" ]
   [ -f "$DEVDOC/Issue-9/issue.md" ]
 }
@@ -201,20 +214,25 @@ _passed() {
 # ---- void ----------------------------------------------------------------------
 
 @test "void: a body edit, a title rename, a trusted-comment edit and a new trusted comment" {
-  local leg
+  local leg why
   for leg in body title comment-edit comment-new; do
     _held_size
     case "$leg" in
-      body)  qf_rec 2026-11-02T11:30:00Z '?' 2002 user edited-body ;;
-      title) qf_rec 2026-11-02T11:30:00Z '?' 3003 user edited-title ;;
+      body)  qf_rec 2026-11-02T11:30:00Z '?' 2002 user edited-body
+             why="the body changed at or after the release" ;;
+      title) qf_rec 2026-11-02T11:30:00Z '?' 3003 user edited-title
+             why="the title changed at or after the release" ;;
       comment-edit)
         qf_crec 501 2002 2026-11-02T09:00:00Z 2026-11-02T11:30:00Z 'Approver words, edited.'
-        qf_rec 2026-11-02T11:30:00Z '?' 2002 user edited-comment 501 ;;
+        qf_rec 2026-11-02T11:30:00Z '?' 2002 user edited-comment 501
+        why="a trusted approver's comment was edited at or after the release" ;;
       comment-new)
-        qf_crec 501 2002 2026-11-02T11:30:00Z "" 'A new approver comment.' ;;
+        qf_crec 501 2002 2026-11-02T11:30:00Z "" 'A new approver comment.'
+        why="a trusted approver commented at or after the release" ;;
     esac
     run --separate-stderr "$PULL" wid origin 9
     _requarantined "$leg"
+    _why "$leg" "$why"
   done
   # Control: the same comment, never edited and posted before the release, holds.
   _held_size
@@ -228,6 +246,7 @@ _passed() {
   qf_rec 2026-11-02T11:00:00Z '?' 3003 user edited-body
   run --separate-stderr "$PULL" wid origin 9
   _requarantined "same second"
+  _why "same second" "the body changed at or after the release"
   # Control: one second earlier holds.
   _held_size
   qf_rec 2026-11-02T10:59:59Z '?' 3003 user edited-body
@@ -242,6 +261,7 @@ _passed() {
     qf_rec 2026-11-02T11:30:00Z '?' '?' '?' deleted-comment "? $who"
     run --separate-stderr "$PULL" wid origin 9
     _requarantined "deleted by $who"
+    _why "deleted by $who" "a comment by a trusted approver (or by an unknown author) was deleted at or after the release"
   done
   _held_size
   qf_rec 2026-11-02T11:30:00Z '?' '?' '?' deleted-comment '? 3003'
@@ -258,6 +278,7 @@ _passed() {
   printf '2026-11-02T11:30:00Z\t?\t3003\tuser\tedited-body\t\n' >> "$QB_DIR/events.2.tsv"
   run --separate-stderr "$PULL" wid origin 9
   _requarantined "edit between the reads"
+  _why "edit between the reads" "the body changed at or after the release"
   [ "$(cat "$QB_DIR/events.n")" = 3 ]
   # Control: the same two reads without the edit hold.
   _held_size
@@ -268,18 +289,22 @@ _passed() {
 }
 
 @test "void: failing events, failing comment-records, kinds without edited-body" {
-  local leg
+  local leg why
   for leg in events comment-records kinds; do
     _held_size
     rm -f "$QB_DIR/events.n"
     case "$leg" in
-      events) echo 1 > "$QB_DIR/events.2.rc" ;;
-      comment-records) echo 1 > "$QB_DIR/crecs.rc" ;;
+      events) echo 1 > "$QB_DIR/events.2.rc"
+              why="the post-fetch read failed (events exit 1)" ;;
+      comment-records) echo 1 > "$QB_DIR/crecs.rc"
+              why="the post-fetch read failed (comment-records exit 1)" ;;
       kinds) qf_kinds created full edited-title full edited-comment full \
-               deleted-comment detail-unknown labeled full unlabeled full commented full ;;
+               deleted-comment detail-unknown labeled full unlabeled full commented full
+              why="events --kinds lists no edited-title or no edited-body" ;;
     esac
     run --separate-stderr "$PULL" wid origin 9
     _requarantined "$leg"
+    _why "$leg" "$why"
     rm -f "$QB_DIR/events.2.rc" "$QB_DIR/crecs.rc" "$QB_DIR/kinds.tsv"
   done
   # Control: the same release, every read good, holds.
@@ -302,6 +327,8 @@ _passed() {
   _rc 6
   _waived size
   if _waived chars; then echo "chars waived" >&2; return 1; fi
+  # The PASS held (size waived): no release went unhonoured.
+  _no_why "chars"
   [ "$(_reason 9)" = "reason chars" ]
   [ "$(sed -n 4p "$DEVDOC/Issue-9/QUARANTINE")" = "event 2026-11-02T12:00:00Z 3" ]
   # Released again; host B (a fresh DA_HOME and devdoc) never quarantined.

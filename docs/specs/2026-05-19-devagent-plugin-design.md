@@ -3115,6 +3115,12 @@ There is no human PASS when the post-fetch read failed, when
 `events --kinds` lists no `edited-title` or no `edited-body` (any listed
 coverage is enough, because every record carries its time), or when any row
 shows a change at or after the anchor.
+When a release stands that the PASS does not honour, `sow_human_pass`
+leaves the reason in `SOW_PASS_WHY` (`read`, `undated`, `void <row>`,
+`unchecked`), and on a QUARANTINE verdict pull prints
+`trust: a release by a trusted approver is not honoured: <reason>` in fixed words before
+the quarantine refusal, so a released issue that quarantines again says
+why.
 
 **How it applies.** #714's verdict seam still lets no source turn another
 source's QUARANTINE into PASS. Instead, the checks that consult the human

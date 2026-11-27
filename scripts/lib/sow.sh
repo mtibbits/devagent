@@ -219,30 +219,54 @@ sow_unedited_since() {
 # sow_human_pass: the human PASS (D19) of this pull, from the last
 # sow_read_records and sow_classify. Run it after sow_classify and before
 # staging_render, which deletes events.tsv.
-# SETTER-GLOBAL QUARANTINE_HUMAN_PASS (declared in quarantine.sh) — call it
-# bare. 1 only when all of:
+# SETTER-GLOBAL QUARANTINE_HUMAN_PASS (declared in quarantine.sh) and
+# SOW_PASS_WHY — call it bare. QUARANTINE_HUMAN_PASS is 1 only when all of:
 #   - SOW_READ is ok;
 #   - quarantine_state over this pull's OWN events ($STAGE_DIR/events.tsv,
 #     never the guard's memo _quarantine_events) reads `released` with a
 #     release time in the fifth field (`?` is no PASS);
 #   - the fold holds at that time (sow_unedited_since; on a void it leaves
 #     the row in SOW_FOLD_ROW).
-# Else 0. Its QF_* parse is local: the caller's QF_* are left alone.
-# Returns 0; 3 out of scope (no read, QUARANTINE_HUMAN_PASS 0).
+# Else 0. SOW_PASS_WHY says why a release that stands was not honoured, as a
+# fixed token for pull's line: `read` (SOW_READ not ok), `undated` (the
+# release time is `?`), `void <row>` (the fold's row), `unchecked` (this
+# read's events do not parse, or the fold could not run); empty when the
+# PASS is 1 or no release stands. Whether a release stands comes from this
+# read's events; only when the `events` verb failed, or its records do not
+# parse, is the guard's QS_STATE consulted, and then only for SOW_PASS_WHY,
+# never for the PASS. Its QF_* parse is local: the caller's QF_* are left
+# alone. Returns 0; 3 out of scope (no read, QUARANTINE_HUMAN_PASS 0).
 # shellcheck disable=SC2034  # setter-global; the local QF_* are set by _quarantine_state_fields
 sow_human_pass() {
-  local label out QF_STATE QF_PRESENT QF_TIME QF_SEQ QF_RTIME
-  QUARANTINE_HUMAN_PASS=0
+  local label out have=0 rc=0 QF_STATE QF_PRESENT QF_TIME QF_SEQ QF_RTIME
+  QUARANTINE_HUMAN_PASS=0 SOW_PASS_WHY="" SOW_FOLD_ROW=""
   [ "${TRUST_IN_SCOPE:-0}" = 1 ] || return 3
-  [ "${SOW_READ:-}" = ok ] && [ -f "$STAGE_DIR/events.tsv" ] || return 0
   label="$(trust_quarantine_label)"
   [ -n "$label" ] || return 0
-  out="$(quarantine_state "$label" trusted_approvers "$SOW_BACKEND" < "$STAGE_DIR/events.tsv")" \
-    || return 0
-  _quarantine_state_fields "$out"
-  [ "$QF_STATE" = released ] && [ "$QF_RTIME" != "?" ] || return 0
-  sow_unedited_since "$QF_RTIME" || return 0
-  QUARANTINE_HUMAN_PASS=1
+  # A failed `events` verb leaves events.tsv partial or empty: not this
+  # read's events.
+  if [[ "${SOW_READ:-}" != "failed events "* ]] && [ -f "$STAGE_DIR/events.tsv" ] \
+     && out="$(quarantine_state "$label" trusted_approvers "$SOW_BACKEND" < "$STAGE_DIR/events.tsv")"; then
+    _quarantine_state_fields "$out"
+    have=1
+  fi
+  if [ "$have" = 0 ]; then
+    # No events of this read to judge by: the PASS is 0. Say why only when
+    # the guard's own read saw a release.
+    [ "${QS_STATE:-}" = released ] || return 0
+    if [ "${SOW_READ:-}" = ok ]; then SOW_PASS_WHY="unchecked"; else SOW_PASS_WHY="read"; fi
+    return 0
+  fi
+  [ "$QF_STATE" = released ] || return 0
+  if [ "${SOW_READ:-}" != ok ]; then SOW_PASS_WHY="read"; return 0; fi
+  if [ "$QF_RTIME" = "?" ]; then SOW_PASS_WHY="undated"; return 0; fi
+  sow_unedited_since "$QF_RTIME" || rc=$?
+  case "$rc" in
+    0) QUARANTINE_HUMAN_PASS=1 ;;
+    1) SOW_PASS_WHY="void $SOW_FOLD_ROW" ;;
+    *) SOW_PASS_WHY="unchecked" ;;
+  esac
+  return 0
 }
 
 # sow_hash_check <issue_dir>: dies (exit 1) when <issue_dir>/sow_hash exists

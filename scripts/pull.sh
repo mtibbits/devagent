@@ -62,8 +62,10 @@ PULL_USAGE="usage: pull.sh <project> <issue-num> [--origin|--fork]"
 # fixed message and nothing written. `trap staging_discard EXIT` is pull's
 # only EXIT trap. Each status is captured with `|| rc=$?`, so `set -euo
 # pipefail` cannot exit before the fixed message (Issue-589).
+# On QUARANTINE it prints _pull_pass_why_note's line first when a release
+# stands that the human PASS did not honour.
 # SETTER-GLOBAL (via sow.sh and staging.sh): SOW_READ, QUARANTINE_HUMAN_PASS,
-# STAGE_SOW. Call it bare.
+# SOW_PASS_WHY, STAGE_SOW. Call it bare.
 _pull_staged() {
   local project="$1" issue_id="$2" issue_dir="$3" devdoc="$4" backend="$5" repo="$6" num="$7"
   local backend_script="$PLUGIN_ROOT/scripts/issue/${backend}.sh" verdict rc fv=issue-fields
@@ -107,6 +109,7 @@ _pull_staged() {
   case "$rc:$verdict" in
     "0:QUARANTINE "*)
       staging_discard
+      [[ -z "${SOW_PASS_WHY:-}" ]] || info "$(_pull_pass_why_note)"
       quarantine_verdict_split "$verdict"
       quarantine_pull_quarantine "$project" "$issue_id" "$issue_dir" "$QV_TOKEN" "$QV_DETAIL" ;;
     0:PASS) ;;
@@ -121,16 +124,44 @@ _pull_staged() {
   [[ "$rc" -eq 0 ]] || die "could not write issue.md for ${repo}#${num} (exit $rc); nothing was written"
 }
 
-# _pull_read_failed_note: the line a failed post-fetch read leaves (SOW_READ
+# _pull_read_failed_what: what failed in the post-fetch read (SOW_READ
 # `failed <verb> <rc>`, <rc> an exit code or `malformed`), on stdout.
-_pull_read_failed_note() {
+_pull_read_failed_what() {
   local what="the read did not run"
   if [[ "${SOW_READ:-}" =~ ^failed\ ([a-z-]+)\ ([0-9]+)$ ]]; then
     what="${BASH_REMATCH[1]} exit ${BASH_REMATCH[2]}"
   elif [[ "${SOW_READ:-}" =~ ^failed\ ([a-z-]+)\ malformed$ ]]; then
     what="${BASH_REMATCH[1]} output malformed"
   fi
-  printf 'trust: the post-fetch read failed (%s); no comment is rendered and no release is honoured\n' "$what"
+  printf '%s\n' "$what"
+}
+
+# _pull_read_failed_note: the line a failed post-fetch read leaves, on stdout.
+_pull_read_failed_note() {
+  printf 'trust: the post-fetch read failed (%s); no comment is rendered and no release is honoured\n' \
+    "$(_pull_read_failed_what)"
+}
+
+# _pull_pass_why_note: on a QUARANTINE verdict, the line that says why a
+# release by a trusted approver was not honoured (sow_human_pass's
+# SOW_PASS_WHY), on stdout; nothing when SOW_PASS_WHY is empty. Fixed words
+# only: no ticket byte.
+_pull_pass_why_note() {
+  local why
+  case "${SOW_PASS_WHY:-}" in
+    "") return 0 ;;
+    read) why="the post-fetch read failed ($(_pull_read_failed_what))" ;;
+    undated) why="this pull's events give the release no time" ;;
+    unchecked) why="the unchanged-since check could not run" ;;
+    "void kinds") why="events --kinds lists no edited-title or no edited-body" ;;
+    "void title") why="the title changed at or after the release" ;;
+    "void body") why="the body changed at or after the release" ;;
+    "void comment-edit") why="a trusted approver's comment was edited at or after the release" ;;
+    "void comment-new") why="a trusted approver commented at or after the release" ;;
+    "void comment-deleted") why="a comment by a trusted approver (or by an unknown author) was deleted at or after the release" ;;
+    *) why="the unchanged-since check could not run" ;;
+  esac
+  printf 'trust: a release by a trusted approver is not honoured: %s\n' "$why"
 }
 
 # The scaffold under a trust policy in scope applies only listed steering

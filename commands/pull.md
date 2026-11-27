@@ -274,6 +274,15 @@ a deleted comment whose author is a trusted approver (or unknown, `?`). On GitLa
 and possibly for an author's own deletion on GitHub (unmeasured), a deleted
 trusted comment is not seen; the hash below still catches it.
 
+When a release stands but the human PASS does not hold, and the pull
+quarantines, pull first prints
+`trust: a release by a trusted approver is not honoured: <reason>`, with fixed words
+for `<reason>`: the post-fetch read failed (and what failed), the release
+has no time, `events --kinds` lists no `edited-title` or no `edited-body`,
+which part of the statement of work changed at or after the release, or
+the unchanged-since check could not run. A pull that passes prints no such
+line.
+
 **Unlisted steering is never applied.** A released `steering` quarantine
 lets the ticket through, not its steering: under a trust policy the
 scaffold applies a body key or a `tier:*` label only when `allowed_steering`
