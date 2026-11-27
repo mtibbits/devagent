@@ -30,7 +30,10 @@ After prune, the plan is minimal. Tighten makes it executable:
 - Writes: modifies `<issue-dir>/imPlan.md` in place; may append a
   `## Definition of done` section; writes the
   `- Estimate (confirmed): {…}` line directly below the scope estimate
-  line (#738).
+  line (#738). After this skill, `commands/tighten.md` copies that line's
+  values onto the issue's `WBS.md` leaf with `scripts/wbs-estimate.sh
+  confirm` (#754), so the line must be exactly in the form below: a
+  malformed confirmed line stops the copy (exit 3) until it is fixed.
 
 ## Checklist
 
@@ -96,7 +99,11 @@ Never auto-skip. If the plan is already tight (ordering, paths, tests
 all present), surface "plan is already tight; mark step `[-]`
 skipped?" for operator confirmation.
 A skipped tighten leaves the estimate unconfirmed, and the impact step
-reports it as `estimate not confirmed`.
+reports it as `estimate not confirmed`. A skipped or hand-marked tighten
+also copies nothing onto the `WBS.md` leaf: its checklist log shows no
+`wbs_estimate` line, and the leaf keeps `?w` until a later copy. A copy that
+exits 1 logs `wbs_estimate: skipped (<cause>); re-run: …`; the step
+proceeds, and the re-run is by hand.
 
 ## Logging
 

@@ -25,6 +25,32 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
 3. Invoke `core-tighten` with `$ISSUE_DIR` and `$NOTE`.
 4. The skill rewrites `imPlan.md` and logs via
    `scripts/checklist-log.sh`.
+5. **Copy the confirmed estimate onto the WBS leaf (#754).** `$ISSUE_ID` is
+   the issue directory's name (e.g. `Issue-754`). Run this line with the
+   longest Bash tool timeout (600000 ms), since it can wait on the devDoc
+   lock:
+
+   ```bash
+   bash "${CLAUDE_PLUGIN_ROOT}/scripts/wbs-estimate.sh" confirm "$project" "$ISSUE_ID"
+   ```
+
+   <!-- editor note: tests/wbs-estimate.bats ("tighten.md's copy line runs
+   as written") extracts and runs the line above; keep it alone on its
+   line. -->
+
+   It writes the plan's `Estimate (confirmed)` values onto the issue's
+   `WBS.md` leaf with `est_src`/`tok_src: confirmed`, and never replaces a
+   value the operator owns (one `kept` line instead). Exit 0 continues
+   (written, nothing to copy, or values kept). On exit 1 (an environmental
+   failure such as the devDoc lock or an unreadable ownership record, or a
+   malformed estimate line that is not the confirmed line), print its
+   stderr verbatim; the step proceeds, because the script has logged
+   `wbs_estimate: skipped (…); re-run: …` to the checklist. On exit 3, the
+   confirmed line itself is malformed: fix it as core-tighten's confirm
+   item prescribes and run the line once more. Exit 2, a second 3, or a
+   trust or quarantine code (9, 10, 11): print stderr verbatim and STOP
+   without marking the step done. A step marked done by hand copies
+   nothing, and its checklist log then shows no `wbs_estimate` line.
 
 ## Halt and ask if
 

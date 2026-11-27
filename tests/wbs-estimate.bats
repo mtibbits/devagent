@@ -343,3 +343,43 @@ print(n['est']['src'], n['est']['raw'], n['meta_unknown_keys'])"
   grep -qF '"issue": "Issue-PROJ-12"' "$R"
 }
 
+# --- Task 7: tighten runs the copy -------------------------------------------------
+
+LINE='   bash "${CLAUDE_PLUGIN_ROOT}/scripts/wbs-estimate.sh" confirm "$project" "$ISSUE_ID"'
+
+@test "tighten.md invokes the step-7 entry point, after item 4 and before Completion handoff (#754)" {
+  local f="$REPO/commands/tighten.md" at item4 handoff
+  [ "$(grep -cxF "$LINE" "$f")" -eq 1 ]
+  at="$(grep -nxF "$LINE" "$f" | cut -d: -f1)"
+  item4="$(grep -n '^4\. ' "$f" | head -n 1 | cut -d: -f1)"
+  handoff="$(grep -n '^## Completion handoff' "$f" | cut -d: -f1)"
+  [ "$item4" -lt "$at" ] && [ "$at" -lt "$handoff" ]
+}
+
+@test "tighten.md's copy line runs as written (#754)" {
+  printf '# testproj WBS\n\nprose {not: meta}\n\n- [ ] Epic {est: 2w}\n  - [ ] Seven {issue: Issue-7,est:?w ,  owner: @me}\n' > "$W"
+  printf '# testproj WBS\n\nprose {not: meta}\n\n- [ ] Epic {est: 2w}\n  - [ ] Seven {issue: Issue-7,est:8h ,  owner: @me, est_src: confirmed, tok: 0.5M, tok_src: confirmed}\n' > "$TMPROOT/expected"
+  local line
+  line="$(grep -xF "$LINE" "$REPO/commands/tighten.md")"
+  CLAUDE_PLUGIN_ROOT="$REPO" project=testproj ISSUE_ID=Issue-7 run bash -c "$line"
+  [ "$status" -eq 0 ]
+  cmp "$W" "$TMPROOT/expected"
+}
+
+@test "tighten.md maps the entry point's exits (#754)" {
+  local item
+  item="$(sed -n '/^5\. /,/^## /p' "$REPO/commands/tighten.md" | tr -s ' \n' '  ')"
+  [[ "$item" == *"600000"* ]]
+  [[ "$item" == *"Exit 0 continues"* ]]
+  [[ "$item" == *"exit 1"*"proceeds"* ]]
+  [[ "$item" == *"exit 3"* ]]
+  [[ "$item" == *"Exit 2, a second 3, or a trust or quarantine code"*"STOP"* ]]
+  [[ "$item" == *"tests/wbs-estimate.bats"* ]]
+}
+
+@test "core-tighten names the copy and what a skipped step leaves (#754)" {
+  local f="$REPO/skills/core-tighten/SKILL.md"
+  grep -qF 'wbs-estimate.sh' "$f"
+  grep -qF 'WBS.md' "$f"
+  sed -n '/^## Skipping policy/,/^## /p' "$f" | tr -s ' \n' '  ' | grep -qF 'no `wbs_estimate` line'
+}
