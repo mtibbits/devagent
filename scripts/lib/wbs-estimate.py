@@ -45,9 +45,11 @@ def record_path(wbs_path) -> str:
     return os.path.join(os.path.dirname(str(wbs_path)), RECORD_NAME)
 
 
-def _identity_sort_key(item):
-    (kind, ident), key = item
-    return (0 if kind == "issue" else 1, ident if kind == "issue" else tuple(ident), key)
+def _entry_sort_key(k):
+    """Sort key of an entry key `(identity, key)`: issue entries by (issue,
+    key), then path entries by (path, key)."""
+    (kind, ident), key = k
+    return (0, (ident,), key) if kind == "issue" else (1, tuple(ident), key)
 
 
 class Record:
@@ -76,7 +78,7 @@ class Record:
 
     def text(self) -> str:
         lines = [HEADER_LINE]
-        for (identity, key), (value, src) in sorted(self.entries.items(), key=_identity_sort_key):
+        for (identity, key), (value, src) in sorted(self.entries.items(), key=lambda kv: _entry_sort_key(kv[0])):
             kind, ident = identity
             obj = {kind: ident if kind == "issue" else list(ident),
                    "key": key, "value": value, "src": src}
@@ -176,3 +178,261 @@ def load_record(path) -> Record:
     except ValueError as e:
         return Record(path, "unreadable", str(e))
     return Record(path, "ok", None, entries)
+
+
+# --- leaf identity ------------------------------------------------------------
+
+def leaf_identity(node: dict, ancestors) -> tuple | None:
+    """`("issue", id)` for a node with an `issue` key (a group too), else
+    `("path", (ancestor texts…, text))` for a childless node, else None."""
+    issue = node.get("meta", {}).get("issue")
+    if isinstance(issue, str) and issue:
+        return ("issue", issue)
+    if not node.get("children"):
+        return ("path", tuple(a["text"] for a in ancestors) + (node["text"],))
+    return None
+
+
+def _walk(tree: dict):
+    """(node, ancestors) for every node, in document order."""
+    stack = [(c, ()) for c in reversed(tree.get("children", []))]
+    while stack:
+        node, anc = stack.pop()
+        yield node, list(anc)
+        stack.extend((c, anc + (node,)) for c in reversed(node.get("children", [])))
+
+
+def index_leaves(tree: dict) -> dict:
+    """identity -> [node, …] for every node that has one."""
+    out: dict = {}
+    for node, anc in _walk(tree):
+        ident = leaf_identity(node, anc)
+        if ident is not None:
+            out.setdefault(ident, []).append(node)
+    return out
+
+
+# --- messages -----------------------------------------------------------------
+
+ORPHAN_CAP = 20
+
+
+def _label(identity) -> str:
+    kind, ident = identity
+    return ident if kind == "issue" else f"'{ident[-1]}'"
+
+
+def _node_label(node: dict, identity) -> str:
+    return _label(identity) if identity is not None else f"'{node['text']}'"
+
+
+def _show(v) -> str:
+    if isinstance(v, list):
+        return "[" + ", ".join(str(x) for x in v) + "]"
+    return str(v)
+
+
+def unreadable_line(record: Record) -> str:
+    """The one `record-unreadable` line, its remedy chosen by git tracking."""
+    import subprocess
+    devdoc = os.path.dirname(record.path) or "."
+    name = os.path.basename(record.path)
+    try:
+        tracked = subprocess.run(
+            ["git", "-C", devdoc, "ls-files", "--error-unmatch", "--", name],
+            capture_output=True, timeout=30).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        tracked = False
+    if tracked:
+        remedy = f"restore it with: git -C {devdoc} checkout -- {name}"
+    else:
+        remedy = ("delete it; every devagent-written estimate key then reads as "
+                  "operator-owned (orphan) until reset to ?w")
+    return (f"ownership record {record.path} is unreadable ({record.why}): "
+            f"no estimate key written or reconciled; {remedy}")
+
+
+# --- reconcile ----------------------------------------------------------------
+
+def _line_body(tree: dict, node: dict) -> tuple[int, str] | None:
+    line = node.get("source_line")
+    src = tree.get("source_text")
+    if not isinstance(line, int) or src is None:
+        return None
+    lines = src.splitlines(keepends=True)
+    if not 1 <= line <= len(lines):
+        return None
+    return line, wbs_parser._body(lines[line - 1])
+
+
+def _removable(tree: dict, node: dict) -> tuple[bool, int | None]:
+    """Whether node's current meta can be spliced onto its source line."""
+    at = _line_body(tree, node)
+    if at is None:
+        return True, None
+    line, body = at
+    return wbs_parser.splice_node_line(body, node.get("meta", {})) is not None, line
+
+
+def _rekey(tree: dict, record: Record, only: set | None) -> list[str]:
+    by_path: dict = {}
+    for node, anc in _walk(tree):
+        by_path.setdefault(tuple(a["text"] for a in anc) + (node["text"],), []).append(node)
+    out = []
+    for (identity, key) in sorted(record.entries, key=_entry_sort_key):
+        kind, ident = identity
+        if kind != "path":
+            continue
+        nodes = by_path.get(ident, [])
+        if len(nodes) != 1:
+            continue
+        node = nodes[0]
+        if only is not None and id(node) not in only:
+            continue
+        issue = node.get("meta", {}).get("issue")
+        if not (isinstance(issue, str) and issue):
+            continue
+        target = ("issue", issue)
+        if record.get(target, key) is not None:
+            continue
+        value = record.get(identity, key)
+        record.drop(identity, key)
+        record.set(target, key, *value)
+        out.append(f"{issue}: {key} record entry re-keyed from path '{' > '.join(ident)}'")
+    return out
+
+
+def reconcile(tree: dict, record: Record, *, nodes=None, prune: bool = False) -> list[str]:
+    """Re-key, then rows 1-7 of the reconcile table, then (with `prune`) drop
+    entries that match no single node. Changes a node's meta only by removing
+    a provenance key; an unreadable record changes nothing (one line)."""
+    if record.status == "unreadable":
+        return [unreadable_line(record)]
+    only = None if nodes is None else {id(n) for n in nodes}
+    out = _rekey(tree, record, only)
+    index = index_leaves(tree)
+    orphans: list[str] = []
+    for node, anc in _walk(tree):
+        if only is not None and id(node) not in only:
+            continue
+        identity = leaf_identity(node, anc)
+        unique = identity is not None and len(index.get(identity, [])) == 1
+        meta = node.setdefault("meta", {})
+        label = _node_label(node, identity)
+        for key in wbs_parser.ESTIMATE_KEYS:
+            pkey = wbs_parser.PROVENANCE_KEYS[key]
+            entry = record.get(identity, key) if unique else None
+            has_p = pkey in meta
+            pv = meta.get(pkey)
+            if entry is not None:
+                value, src = entry
+                if not has_p:
+                    record.drop(identity, key)
+                    out.append(f"{label}: {pkey} removed by hand; {key} '{_show(meta.get(key))}' "
+                               "is operator-owned (record entry dropped)")
+                elif pv != src:
+                    record.drop(identity, key)
+                    out.append(f"{label}: {pkey} changed to '{_show(pv)}' (recorded {src}); "
+                               f"{key} is operator-owned (record entry dropped)")
+                elif meta.get(key) != value:
+                    saved = dict(meta)
+                    del meta[pkey]
+                    ok, line = _removable(tree, node)
+                    if not ok:
+                        meta.clear()
+                        meta.update(saved)
+                        out.append(f"{label}: {pkey} cannot be removed in place on line {line}; "
+                                   "left as is (record entry kept)")
+                        continue
+                    record.drop(identity, key)
+                    cur = meta.get(key)
+                    found = "no value" if cur is None else f"'{_show(cur)}'"
+                    out.append(f"{label}: {key} edited by hand (recorded '{value}', found {found}); "
+                               f"{pkey} removed, value kept")
+                continue
+            if not has_p:
+                continue
+            prov, invalid = wbs_parser.estimate_provenance(meta, key)
+            if not invalid:
+                orphans.append(f"{label}: {pkey}: {prov} has no record entry; {key} is operator-owned "
+                               f"(remove {pkey}, or reset {key} to ?w to hand it back)")
+            else:
+                out.append(f"{label}: {pkey}: '{_show(pv)}' is not confirmed or derived; "
+                           f"{key} is operator-owned (nothing changed)")
+    out.extend(orphans[:ORPHAN_CAP])
+    if len(orphans) > ORPHAN_CAP:
+        out.append(f"{len(orphans) - ORPHAN_CAP} more orphans not shown")
+    if prune:
+        for (identity, key) in sorted(record.entries, key=_entry_sort_key):
+            if len(index.get(identity, [])) != 1:
+                record.drop(identity, key)
+                out.append(f"{_label(identity)}: {key} record entry dropped (no single node matches it)")
+    return out
+
+
+# --- write rules --------------------------------------------------------------
+
+_WRITE_CLASS = {"est": "time", "tok": "tokens"}
+
+
+def _check_values(values: dict, source: str) -> None:
+    if source not in SOURCES:
+        raise ValueError(f"source '{source}' is not one of {', '.join(SOURCES)}")
+    if not values:
+        raise ValueError("no estimate value to write")
+    for key, v in values.items():
+        if key not in wbs_parser.ESTIMATE_KEYS:
+            raise ValueError(f"key '{key}' is not est or tok")
+        c = wbs_parser.classify_estimate(key, v)
+        if c["class"] != _WRITE_CLASS[key]:
+            raise ValueError(f"{key} value '{_show(v)}' is not a {_WRITE_CLASS[key]} estimate")
+
+
+def apply(node: dict, record: Record, identity, values: dict, source: str) -> list[str]:
+    """Rules a-c for each key in `values` (after `reconcile`): fill an absent
+    or placeholder key; replace a devagent-owned key with a confirmed value;
+    else keep it. Raises ValueError for a bad value or source before any
+    change, RuntimeError on an unreadable record."""
+    _check_values(values, source)
+    if record.status == "unreadable":
+        raise RuntimeError(f"ownership record {record.path} is unreadable ({record.why})")
+    meta = node.setdefault("meta", {})
+    label = _label(identity)
+    out = []
+    for key in wbs_parser.ESTIMATE_KEYS:
+        if key not in values:
+            continue
+        v = values[key]
+        pkey = wbs_parser.PROVENANCE_KEYS[key]
+        cur = meta.get(key)
+        cls = wbs_parser.classify_estimate(key, cur)["class"]
+        entry = record.get(identity, key)
+        owned = entry is not None and meta.get(pkey) == entry[1] and cur == entry[0]
+        if cls in ("absent", "placeholder"):
+            meta[key] = v
+            if source == "edited":
+                meta.pop(pkey, None)
+                record.drop(identity, key)
+            else:
+                meta[pkey] = source
+                record.set(identity, key, v, source)
+            out.append(f"{label}: {key} set to '{v}' ({source})")
+        elif owned and source == "confirmed":
+            if cur == v and meta.get(pkey) == "confirmed":
+                continue
+            meta[key] = v
+            meta[pkey] = "confirmed"
+            record.set(identity, key, v, "confirmed")
+            out.append(f"{label}: {key} replaced '{_show(cur)}' with '{v}' (confirmed)")
+        elif cur != v:
+            if owned:
+                why = "approvals fill only absent or placeholder keys"
+            elif pkey not in meta:
+                why = f"no {pkey}"
+            elif wbs_parser.estimate_provenance(meta, key)[1]:
+                why = f"{pkey} is not confirmed or derived"
+            else:
+                why = f"{pkey} has no record entry"
+            out.append(f"{label}: {key} kept '{_show(cur)}' (operator-owned: {why}); "
+                       f"not replaced by '{v}'")
+    return out
