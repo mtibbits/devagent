@@ -1157,7 +1157,10 @@ def render_document(tree: dict, *, allow_removals: bool = False) -> str:
 
     A node owns the line its `source_line` names when that line is a node
     line no earlier node claimed; a node that owns none is new. Owned lines
-    are kept verbatim, glyph-patched, or regenerated (text/meta change).
+    are kept verbatim, glyph-patched, spliced (a change to SPLICED_META_KEYS
+    alone: `status_src`, `mr`, and since #754 the estimate keys `est`, `tok`
+    and their provenance keys `est_src`, `tok_src`, each set, replaced or
+    removed in place), or regenerated (any other text/meta change).
     Every other line is kept verbatim. A new node goes after its preceding
     sibling's owned subtree; with no preceding sibling, just before the
     parent's first existing child, or after the block of a parent that has
@@ -1725,11 +1728,14 @@ def _canon(kinds, bodies, terms) -> tuple:
 
 # Meta keys `wbs update` writes; a change to them alone is spliced in place.
 OWNED_META_KEYS = ("status_src", "mr")
+# Every key a change to which is spliced in place: the owned keys plus the
+# estimate keys and their provenance keys, which wbs-estimate.py writes (#754).
+SPLICED_META_KEYS = OWNED_META_KEYS + ("est", "est_src", "tok", "tok_src")
 
 
 _OWNED_RES = {
     k: re.compile(rf"(?P<lead>^|,)(?P<pad>\s*){k}\s*:\s*(?P<val>[^,}}]*?)\s*(?=,|$)")
-    for k in OWNED_META_KEYS
+    for k in SPLICED_META_KEYS
 }
 
 
@@ -1749,46 +1755,70 @@ def _node_body(node: dict, m: re.Match, body: str) -> str:
     return body[:g] + glyph + body[g + 1 :]
 
 
+def splice_node_line(body: str, new_meta: dict) -> str | None:
+    """A node line `body` (no terminator) with its meta changed to `new_meta`
+    in place, or None when that cannot be done without regenerating the line
+    (#754). `_node_body` runs the same splice, so a string here means a render
+    of that change keeps every other byte of the line."""
+    m = _BULLET_RE.match(body)
+    if m is None:
+        return None
+    text, meta = _split_text_and_meta(m.group("rest").rstrip())
+    if meta == new_meta:
+        return body
+    return _splice_owned(new_meta, m, body, text)
+
+
 def _splice_owned(
     new_meta: dict, m: re.Match, body: str, text: str
 ) -> str | None:
-    """`body` with only the owned meta keys changed, or None (#703, #704).
+    """`body` with only the spliced meta keys changed, or None (#703, #704, #754).
 
-    An existing value is replaced in place. A removed key goes from its
-    preceding comma through the end of its value; a first key goes through
-    the comma and spaces after it. A missing key is appended just before
-    the block's `}` as `, key: value` (no comma in an empty block), in
-    `new_meta` order. The result is re-parsed and must give the line's
-    `text` and `new_meta`, so it applies only when the text is unchanged
-    and the metas differ in owned keys alone; else None and the caller
-    regenerates the line.
+    A key in SPLICED_META_KEYS is touched only when its value differs
+    between the line's meta and `new_meta`. An existing value is replaced in
+    place. A removed key goes from its preceding comma through the end of
+    its value; a first key goes through the comma and spaces after it. A
+    missing key is appended just before the block's `}` as `, key: value`
+    (no comma in an empty block), in `new_meta` order; a line with no block
+    gains ` {key: value, ...}` after its last non-blank character. The
+    result is re-parsed and must give the line's `text` and `new_meta`, so
+    it applies only when the text is unchanged and the metas differ in
+    spliced keys alone; else None and the caller regenerates the line.
     """
-    if any(not isinstance(new_meta[k], str) or not new_meta[k]
-           for k in OWNED_META_KEYS if k in new_meta):
-        return None
     rest = m.group("rest").rstrip()
     block = _META_BLOCK_RE.search(rest)
-    if block is None:
+    old_meta = _parse_meta(block.group("body")) if block else {}
+    changed = [k for k in SPLICED_META_KEYS if old_meta.get(k) != new_meta.get(k)]
+    if any(not isinstance(new_meta[k], str) or not new_meta[k]
+           for k in changed if k in new_meta):
         return None
-    off = m.start("rest") + block.start("body")
-    inner = block.group("body")
-    for key in OWNED_META_KEYS:
-        old = _OWNED_RES[key].search(inner)
-        if old is None:
-            continue
-        if key in new_meta:
-            inner = inner[: old.start("val")] + new_meta[key] + inner[old.end("val") :]
-        elif old.group("lead"):
-            inner = inner[: old.start()] + inner[old.end("val") :]
-        else:
-            tail = re.match(r"\s*,\s*", inner[old.end("val") :])
-            end = old.end("val") + (tail.end() if tail else 0)
-            inner = inner[: old.start() + len(old.group("pad"))] + inner[end:]
-    for key in new_meta:
-        if key in OWNED_META_KEYS and _OWNED_RES[key].search(inner) is None:
-            sep = ", " if inner.strip() else ""
-            inner = inner + f"{sep}{key}: {new_meta[key]}"
-    out = body[:off] + inner + body[off + len(block.group("body")) :]
+    if block is None:
+        add = [k for k in new_meta if k in changed]
+        if not add:
+            return None
+        end = m.start("rest") + len(rest)
+        pairs = ", ".join(f"{k}: {new_meta[k]}" for k in add)
+        out = body[:end] + " {" + pairs + "}" + body[end:]
+    else:
+        off = m.start("rest") + block.start("body")
+        inner = block.group("body")
+        for key in changed:
+            old = _OWNED_RES[key].search(inner)
+            if old is None:
+                continue
+            if key in new_meta:
+                inner = inner[: old.start("val")] + new_meta[key] + inner[old.end("val") :]
+            elif old.group("lead"):
+                inner = inner[: old.start()] + inner[old.end("val") :]
+            else:
+                tail = re.match(r"\s*,\s*", inner[old.end("val") :])
+                end = old.end("val") + (tail.end() if tail else 0)
+                inner = inner[: old.start() + len(old.group("pad"))] + inner[end:]
+        for key in new_meta:
+            if key in changed and _OWNED_RES[key].search(inner) is None:
+                sep = ", " if inner.strip() else ""
+                inner = inner + f"{sep}{key}: {new_meta[key]}"
+        out = body[:off] + inner + body[off + len(block.group("body")) :]
     check = _BULLET_RE.match(out)
     if check is None:
         return None
