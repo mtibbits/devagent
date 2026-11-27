@@ -91,12 +91,11 @@ if [[ -z "$devdoc_dir" ]]; then
 fi
 
 wbs_sources_env "$project" WBS_EXCL   # lib/config.sh, shared with wbs-estimate.sh (#754)
-src_env=("${WBS_SOURCES_ENV[@]}")
 
 entry="$SCRIPT_DIR/lib/wbs-exclude.py"
 # Ids travel NUL-terminated on stdin: a command line splits an id holding a
 # newline, and stdin keeps every byte.
-printf '%s\0' "${ids[@]}" | env "${src_env[@]}" python3 "$entry" validate
+printf '%s\0' "${ids[@]}" | env "${WBS_SOURCES_ENV[@]}" python3 "$entry" validate
 
 wbs="$devdoc_dir/WBS.md"
 [[ -f "$wbs" ]] || die "wbs exclude: $wbs missing; run /devagent:wbs init first"
@@ -104,4 +103,4 @@ wbs="$devdoc_dir/WBS.md"
 trap devdoc_lock_release EXIT
 devdoc_lock_acquire "$devdoc_dir" - "/devagent:wbs exclude $project ${ids[*]}" || exit 1
 
-printf '%s\0' "${ids[@]}" | env "${src_env[@]}" WBS_PATH="$wbs" python3 "$entry" write
+printf '%s\0' "${ids[@]}" | env "${WBS_SOURCES_ENV[@]}" WBS_PATH="$wbs" python3 "$entry" write

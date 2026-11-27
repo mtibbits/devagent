@@ -17,6 +17,7 @@ key is reconciled or written while it stays so.
 """
 from __future__ import annotations
 
+import functools
 import importlib.util
 import json
 import os
@@ -25,26 +26,16 @@ import sys
 from pathlib import Path
 
 
-def _load_parser():
-    path = Path(__file__).resolve().parent / "wbs-parser.py"
-    spec = importlib.util.spec_from_file_location("_wbs_estimate_wbs_parser", path)
+def _load(name: str, filename: str):
+    path = Path(__file__).resolve().parent / filename
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-wbs_parser = _load_parser()
-
-
-def _load_tracker():
-    path = Path(__file__).resolve().parent / "wbs-tracker.py"
-    spec = importlib.util.spec_from_file_location("_wbs_estimate_wbs_tracker", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-trk = _load_tracker()
+wbs_parser = _load("_wbs_estimate_wbs_parser", "wbs-parser.py")
+trk = _load("_wbs_estimate_wbs_tracker", "wbs-tracker.py")
 PLUGIN_ROOT = str(Path(__file__).resolve().parent.parent.parent)
 
 RECORD_NAME = "WBS-ownership.jsonl"
@@ -196,6 +187,10 @@ def load_record(path) -> Record:
 
 # --- leaf identity ------------------------------------------------------------
 
+def _node_path(node: dict, ancestors) -> tuple:
+    return tuple(a["text"] for a in ancestors) + (node["text"],)
+
+
 def leaf_identity(node: dict, ancestors) -> tuple | None:
     """`("issue", id)` for a node with an `issue` key (a group too), else
     `("path", (ancestor texts…, text))` for a childless node, else None."""
@@ -203,7 +198,7 @@ def leaf_identity(node: dict, ancestors) -> tuple | None:
     if isinstance(issue, str) and issue:
         return ("issue", issue)
     if not node.get("children"):
-        return ("path", tuple(a["text"] for a in ancestors) + (node["text"],))
+        return ("path", _node_path(node, ancestors))
     return None
 
 
@@ -269,16 +264,17 @@ def unreadable_line(record: Record) -> str:
         remedy = delete
     else:
         unmerged = git("ls-files", "-u", "--", name)
-        head = git("show", f"HEAD:./{name}")
         if unmerged is not None and unmerged.stdout.strip():
             remedy = ("it has a merge conflict: resolve it by keeping one header line and "
                       "every entry line from both sides (one JSON object per line, no "
                       f"conflict markers), then: git -C {q_dir} add {q_name}")
-        elif head is not None and head.returncode == 0 and _readable(head.stdout):
-            remedy = f"restore it with: git -C {q_dir} checkout -- {q_name}"
         else:
-            remedy = ("the committed copy is unreadable too: fix it by hand (one header line, "
-                      f"one entry per line) or {delete}; then commit it")
+            head = git("show", f"HEAD:./{name}")
+            if head is not None and head.returncode == 0 and _readable(head.stdout):
+                remedy = f"restore it with: git -C {q_dir} checkout -- {q_name}"
+            else:
+                remedy = ("the committed copy is unreadable too: fix it by hand (one header line, "
+                          f"one entry per line) or {delete}; then commit it")
     return (f"ownership record {record.path} is unreadable ({record.why}): "
             f"no estimate key written or reconciled; {remedy}")
 
@@ -304,19 +300,19 @@ def _line_body(tree: dict, node: dict) -> tuple[int, str] | None:
     return line, wbs_parser._body(lines[line - 1])
 
 
-def _removable(tree: dict, node: dict) -> tuple[bool, int | None]:
-    """Whether node's current meta can be spliced onto its source line."""
+def _removable(tree: dict, node: dict, meta: dict) -> tuple[bool, int | None]:
+    """Whether `meta` can be spliced onto node's source line."""
     at = _line_body(tree, node)
     if at is None:
         return True, None
     line, body = at
-    return wbs_parser.splice_node_line(body, node.get("meta", {})) is not None, line
+    return wbs_parser.splice_node_line(body, meta) is not None, line
 
 
 def _rekey(tree: dict, record: Record, only: set | None) -> list[str]:
     by_path: dict = {}
     for node, anc in _walk(tree):
-        by_path.setdefault(tuple(a["text"] for a in anc) + (node["text"],), []).append(node)
+        by_path.setdefault(_node_path(node, anc), []).append(node)
     out = []
     for (identity, key) in sorted(record.entries, key=_entry_sort_key):
         kind, ident = identity
@@ -374,15 +370,12 @@ def reconcile(tree: dict, record: Record, *, nodes=None, prune: bool = False) ->
                     out.append(f"{label}: {pkey} changed to '{_show(pv)}' (recorded {src}); "
                                f"{key} is operator-owned (record entry dropped)")
                 elif meta.get(key) != value:
-                    saved = dict(meta)
-                    del meta[pkey]
-                    ok, line = _removable(tree, node)
+                    ok, line = _removable(tree, node, {k: v for k, v in meta.items() if k != pkey})
                     if not ok:
-                        meta.clear()
-                        meta.update(saved)
                         out.append(f"{label}: {pkey} cannot be removed in place on line {line}; "
                                    "left as is (record entry kept)")
                         continue
+                    del meta[pkey]
                     record.drop(identity, key)
                     cur = meta.get(key)
                     found = "no value" if cur is None else f"'{_show(cur)}'"
@@ -490,18 +483,15 @@ class Result:
         return f"Result(rc={self.rc}, wrote={self.wrote}, lines={self.lines!r})"
 
 
-def add_unassigned_leaf(tree: dict, issue: str, meta: dict, glyph: str,
-                        status_src: str | None) -> dict:
+def add_unassigned_leaf(tree: dict, issue: str, meta: dict, glyph: str) -> dict:
     """A new leaf for `issue` under the top-level `Unassigned` node (created
     at the end when missing), as `wbs update`'s auto-add builds it. `meta`
-    is used as given; `status_src` is appended when not None."""
+    is used as given."""
     unassigned = next((n for n in tree["children"] if n["text"] == "Unassigned"), None)
     if unassigned is None:
         unassigned = {"text": "Unassigned", "state": "pending", "glyph": " ", "depth": 1,
                       "meta": {}, "meta_unknown_keys": [], "children": [], "source_line": 0}
         tree["children"].append(unassigned)
-    if status_src is not None:
-        meta["status_src"] = status_src
     node = {"text": issue, "state": wbs_parser.STATE_GLYPHS.get(glyph, "pending"),
             "glyph": glyph, "depth": unassigned.get("depth", 1) + 1, "meta": meta,
             "meta_unknown_keys": [], "children": [], "source_line": 0}
@@ -509,19 +499,23 @@ def add_unassigned_leaf(tree: dict, issue: str, meta: dict, glyph: str,
     return node
 
 
-def _locate(tree: dict, target: dict, sources) -> tuple[list, list]:
+def _resolver(sources):
+    """`same_issue`'s `resolve`, memoised: each id is read once."""
+    return functools.lru_cache(maxsize=None)(lambda iid: trk.parse_leaf(sources, iid))
+
+
+def _locate(tree: dict, target: dict, sources, look) -> tuple[list, list]:
     """The nodes the target names, each as (node, ancestors)."""
     hits = []
     if "issue" in target:
         want = target["issue"]
-        look = lambda iid: trk.parse_leaf(sources, iid)  # noqa: E731
         for node, anc in _walk(tree):
             if trk.same_issue(sources, node.get("meta", {}).get("issue"), want, resolve=look):
                 hits.append((node, anc))
     else:
         want = tuple(target["path"])
         for node, anc in _walk(tree):
-            if tuple(a["text"] for a in anc) + (node["text"],) == want:
+            if _node_path(node, anc) == want:
                 hits.append((node, anc))
     return hits
 
@@ -574,9 +568,9 @@ def write_estimates(wbs_path, target, values, source, *, sources=(), project=Non
     record = load_record(record_path(wbs_path))
     if record.status == "unreadable":
         return Result(1, [unreadable_line(record)])
-    hits = _locate(tree, target, sources)
+    look = _resolver(sources)
+    hits = _locate(tree, target, sources, look)
     lines: list[str] = []
-    added = False
     if len(hits) > 1:
         at = ", ".join(str(n.get("source_line")) for n, _a in hits)
         return Result(0, [f"{label}: {len(hits)} rows name this issue (lines {at}); "
@@ -589,7 +583,6 @@ def write_estimates(wbs_path, target, values, source, *, sources=(), project=Non
         if not (add_missing and "issue" in target):
             return Result(1, [f"{label}: no WBS.md row names this issue; no estimate key written"])
         issue = target["issue"]
-        look = lambda iid: trk.parse_leaf(sources, iid)  # noqa: E731
         excluded_at = next((ln for ln, x in tree.get("exclusions", [])
                             if trk.same_issue(sources, x, issue, resolve=look)), None)
         if excluded_at is not None:
@@ -597,12 +590,11 @@ def write_estimates(wbs_path, target, values, source, *, sources=(), project=Non
         local = trk.checklist_state(Path(devdoc_dir), issue) if devdoc_dir else None
         got = trk.resolve(" ", "none", local, None, mr_hold=False)
         glyph, status_src = got if got is not None else (" ", None)
-        node = add_unassigned_leaf(tree, issue, {"issue": issue, "est": "?w"}, glyph, None)
+        node = add_unassigned_leaf(tree, issue, {"issue": issue, "est": "?w"}, glyph)
         identity = ("issue", issue)
         lines += apply(node, record, identity, values, source)
         if status_src is not None:
             node["meta"]["status_src"] = status_src
-        added = True
         check = wbs_parser.inserted_only
     else:
         node, anc = hits[0]
@@ -616,8 +608,7 @@ def write_estimates(wbs_path, target, values, source, *, sources=(), project=Non
                               f"(lines {at}); no estimate key written"])
         lines += reconcile(tree, record, nodes=[node])
         lines += apply(node, record, identity, values, source)
-        at = _line_body(tree, node)
-        line_no, body = at
+        line_no, body = _line_body(tree, node)
         spliced = wbs_parser.splice_node_line(body, node["meta"])
         if spliced is None:
             return Result(1, lines + [f"{_label(identity)}: line {line_no} cannot be edited in place; "
@@ -638,7 +629,7 @@ def write_estimates(wbs_path, target, values, source, *, sources=(), project=Non
             f"WBS.md was written but {record.path} was not ({e}); the keys just written have no "
             "record entry and are operator-owned; fix the cause, reset them to ?w, and re-run: "
             f"bash {PLUGIN_ROOT}/scripts/wbs-estimate.sh confirm {project or '<project>'} {who}"], True)
-    return Result(0, lines, wrote or record_dirty or added)
+    return Result(0, lines, wrote or record_dirty or not hits)
 
 
 # --- the step-7 entry point's engine (wbs-estimate.sh) --------------------------
@@ -656,17 +647,11 @@ def write_estimates(wbs_path, target, values, source, *, sources=(), project=Non
 # confirmed estimate is there to copy.
 
 EXIT_COPY = 5
-_plan_lib = None
 
 
+@functools.cache
 def _plan_estimate():
-    global _plan_lib
-    if _plan_lib is None:
-        path = Path(__file__).resolve().parent / "plan-estimate.py"
-        spec = importlib.util.spec_from_file_location("_wbs_estimate_plan_estimate", path)
-        _plan_lib = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(_plan_lib)
-    return _plan_lib
+    return _load("_wbs_estimate_plan_estimate", "plan-estimate.py")
 
 
 def _confirmed_label(text: str) -> bool:
@@ -695,13 +680,12 @@ def decide_plan(plan_path, issue: str) -> tuple[int, dict, list[str]]:
 
     if r["status"] == "absent":
         return 0, {}, [f"{issue}: no confirmed estimate in imPlan.md (no estimate line); nothing to copy"]
+    on_line = [p["message"] for p in r["problems"] if p["line"] == r["line"]]
     if r["status"] == "unreadable":
-        msgs = [p["message"] for p in r["problems"] if p["line"] == r["line"]]
-        return bad(msgs[0] if msgs else "unreadable")
+        return bad(on_line[0] if on_line else "unreadable")
     if r["source"] != "confirmed":
         return 0, {}, [f"{issue}: no confirmed estimate in imPlan.md "
                        "(the deciding line is a scope estimate); nothing to copy"]
-    on_line = [p["message"] for p in r["problems"] if p["line"] == r["line"]]
     if on_line:
         return bad(on_line[0])
     values = {}

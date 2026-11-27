@@ -69,7 +69,7 @@ fi
 active_guard_scope "wbs estimate"
 trust_entry_check "wbs-estimate" "$project"
 quarantine_guard_marker "wbs-estimate" "$project" "$issue_arg"
-devdoc_dir="$(expand_tilde "$(config_get_project_field "$project" devdoc_dir 2>/dev/null || true)")"
+devdoc_dir="$(config_get_project_field "$project" devdoc_dir 2>/dev/null || true)"
 if [[ -z "$devdoc_dir" ]]; then
   printf 'wbs estimate: devdoc_dir not configured for %s\n' "$project" >&2
   exit 2
@@ -91,7 +91,6 @@ lines_file="$(mktemp)"
 # ONE EXIT trap: the #749 lock (held only around the write) and the temp file.
 trap 'devdoc_lock_release; rm -f "$lines_file"' EXIT
 wbs_sources_env "$project" WBS_EST
-src_env=("${WBS_SOURCES_ENV[@]}")
 
 # _log_messages: append each message line to the issue's checklist log. Every
 # failure (no checklist, no `## Log`, a bad line) is one warning, never fatal.
@@ -117,17 +116,21 @@ _skipped() {
   printf 'wbs estimate: skipped (%s); re-run: %s\n' "$1" "$rerun" >&2
 }
 
+# _finish <rc>: log and exit; 0 and 3 pass through, anything else is a skip
+# whose cause is the engine's last line.
+_finish() {
+  case "$1" in
+    0|3) _log_messages; exit "$1" ;;
+  esac
+  _skipped "$(tail -n 1 "$lines_file" 2>/dev/null | tr -d '\r' || true)"
+  _log_messages
+  exit 1
+}
+
 rc=0
-env "${src_env[@]}" DEVDOC_DIR="$devdoc_dir" \
+env "${WBS_SOURCES_ENV[@]}" DEVDOC_DIR="$devdoc_dir" \
   python3 "$engine" plan "$plan" "$issue" >>"$lines_file" || rc=$?
-case "$rc" in
-  5) ;;                 # a confirmed estimate to copy
-  0|3) _log_messages; exit "$rc" ;;
-  *)
-    _skipped "$(tail -n 1 "$lines_file" 2>/dev/null | tr -d '\r' || true)"
-    _log_messages
-    exit 1 ;;
-esac
+[[ "$rc" -eq 5 ]] || _finish "$rc"   # 5: a confirmed estimate to copy
 
 if ! devdoc_lock_acquire "$devdoc_dir" "$issue" "$rerun"; then
   _skipped "devdoc lock not taken"
@@ -135,13 +138,7 @@ if ! devdoc_lock_acquire "$devdoc_dir" "$issue" "$rerun"; then
   exit 1
 fi
 rc=0
-env "${src_env[@]}" DEVDOC_DIR="$devdoc_dir" \
+env "${WBS_SOURCES_ENV[@]}" DEVDOC_DIR="$devdoc_dir" \
   python3 "$engine" confirm "$plan" "$wbs" "$issue" >>"$lines_file" || rc=$?
 devdoc_lock_release
-case "$rc" in
-  0|3) _log_messages; exit "$rc" ;;
-  *)
-    _skipped "$(tail -n 1 "$lines_file" 2>/dev/null | tr -d '\r' || true)"
-    _log_messages
-    exit 1 ;;
-esac
+_finish "$rc"

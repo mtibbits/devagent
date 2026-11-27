@@ -612,17 +612,13 @@ if active_issue:
         say(f"wbs update: {active_issue} is listed in a wbs-exclude line (line {excluded_at}); "
             "not added. Remove it from every wbs-exclude line that lists it to track it in the WBS.")
     elif found is None:
-        unassigned = next(
-            (n for n in tree["children"] if n["text"] == "Unassigned"),
-            None,
-        )
         cls = "none" if aborted else leaf_class(active_issue)
         got = resolve_leaf(active_issue, cls, " ", None)
         # A new leaf has no prior glyph to keep, so no signal means pending
         # (render would also fall back to `[ ]`).
         new_glyph, new_src = (" ", None) if got is None else got
         added = est_lib.add_unassigned_leaf(
-            tree, active_issue, {"issue": active_issue, "est": "?w"}, new_glyph, None)
+            tree, active_issue, {"issue": active_issue, "est": "?w"}, new_glyph)
         if mode == "apply":
             copy_confirmed(added)
         if new_src is not None:
