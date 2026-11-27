@@ -17,9 +17,8 @@
 # Layout: $(devagent_home)/state/staging/<project>.<issue_id>.XXXXXX/ (0700),
 # holding the post-fetch reads (sow.sh: fields.json, events.tsv, events.jsonl,
 # kinds.tsv, crecs.jsonl, granted, comments.json) and allow.json (the policy's
-# allowed_chars); staging_render deletes the raw inputs (fields.json,
-# comments.json, crecs.jsonl, events.tsv, allow.json, and a fetch.raw a
-# pre-#953 pull fetched into), so ticket text is on disk outside the candidate
+# allowed_chars); staging_render deletes every one of them (all but the
+# candidate and its sidecars), so ticket text is on disk outside the candidate
 # only while the render runs. Then issue.md (the candidate),
 # issue.md.mixed.json (#923's mixed-script record) and issue.md.spans.json (the
 # byte bounds of each scanned field, #953), read by later verdict sources as
@@ -47,14 +46,10 @@ _staging_canon() {
 }
 
 # staging_open <project> <issue_id> <devdoc_dir>: make this pull's staging dir.
-# SETTER-GLOBAL STAGE_DIR STAGE_RAW STAGE_MD — call it bare. Dies when
+# SETTER-GLOBAL STAGE_DIR STAGE_MD — call it bare. Dies when
 # the staging root resolves inside <devdoc_dir> (checked before anything is
 # created), so staged text never sits under this project's devdoc tree. Returns
 # non-zero, with no staging dir made, when the root or the dir cannot be made.
-# STAGE_RAW (fetch.raw) is no longer written: since #953 pull's trust path
-# reads `issue-fields` and the records (sow.sh) instead of `fetch`. It stays
-# set, and staging_render still deletes a fetch.raw, so a raw fetch can never
-# outlive the render.
 # shellcheck disable=SC2034  # setter-globals
 staging_open() {
   local project="$1" id="$2" devdoc="$3" root croot cdev
@@ -69,7 +64,6 @@ staging_open() {
   mkdir -p "$root" && chmod 700 "$root" && root="$(cd "$root" && pwd -P)" || return
   find "$root" -mindepth 1 -maxdepth 1 -type d -mmin +60 -exec rm -rf {} + 2>/dev/null || true
   STAGE_DIR="$(mktemp -d "$root/$project.$id.XXXXXX")" || return
-  STAGE_RAW="$STAGE_DIR/fetch.raw"
   STAGE_MD="$STAGE_DIR/issue.md"
 }
 
@@ -88,9 +82,9 @@ staging_discard() {
 # canonical key the statement-of-work hash covers. The policy's allowed_chars
 # (TRUST_VAL[allowed_chars] when TRUST_VAL is an associative array holding the
 # key, else `[]`) goes in allow.json — never in argv or the environment.
-# On every return the raw inputs are deleted: fields.json, comments.json,
-# crecs.jsonl, events.tsv, allow.json (and a fetch.raw), so ticket text is on
-# disk outside the candidate only while the render runs.
+# On every return everything in $STAGE_DIR but STAGE_MD and its two sidecars
+# is deleted (the post-fetch reads, allow.json, the render's stderr), so ticket
+# text is on disk outside the candidate only while the render runs.
 # SETTER-GLOBAL STAGE_SOW (the script's `sow <64 lowercase hex>`, the hex only)
 # and STAGE_REASON (the script's stderr, kept only when it is exactly `fields`
 # or `comments`, else empty: anything else could carry ticket bytes). Returns
@@ -100,7 +94,7 @@ staging_discard() {
 # shellcheck disable=SC2034  # setter-globals
 staging_render() {
   local repo="$1" num="$2" key="${3:-}" rc=0 out reason="" err="$STAGE_DIR/render.err" allow="$STAGE_DIR/allow.json"
-  local chars='[]' d="$STAGE_DIR"
+  local chars='[]' d="$STAGE_DIR" keep
   STAGE_SOW="" STAGE_REASON=""
   # Under `set -u` an undeclared TRUST_VAL, and a declared one without the key,
   # are both unbound-variable errors unless guarded so.
@@ -112,7 +106,9 @@ staging_render() {
   else
     rc=3
   fi
-  rm -f "$d/fields.json" "$d/comments.json" "$d/crecs.jsonl" "$d/events.tsv" "$allow" "$err" "$d/fetch.raw"
+  keep="${STAGE_MD##*/}"
+  find "$d" -mindepth 1 -maxdepth 1 ! -name "$keep" ! -name "$keep.mixed.json" ! -name "$keep.spans.json" \
+    -exec rm -rf {} + 2>/dev/null || true
   if [ "$rc" -ne 0 ]; then
     if [[ "$reason" =~ ^(fields|comments)$ ]]; then STAGE_REASON="$reason"; fi
     return "$rc"

@@ -406,13 +406,10 @@ def candidate_scan(cand, allowlist):
     return hits
 
 
-_SPAN_FIELDS = ("title", "body", "label", "state", "author")
-
-
 def load_spans(raw, size):
     """[(field, start, end)] from a spans sidecar's bytes, in file order, for a
     candidate of `size` bytes. Raises ValueError unless it is a JSON array of
-    [name, start, end] with each of _SPAN_FIELDS once, any number of
+    [name, start, end] with each of FIELDS once, any number of
     `comment:<id>` names already in _field's form, integer bounds within
     0..size, start <= end, and no two spans overlapping. Never keyed by name:
     two comment ids can filter to one name, and both are scanned."""
@@ -430,11 +427,11 @@ def load_spans(raw, size):
         name, start, end = item
         if not 0 <= start <= end <= size:
             raise ValueError("spans")
-        if name not in _SPAN_FIELDS and (not name.startswith("comment:") or _field(name) != name):
+        if name not in FIELDS and (not name.startswith("comment:") or _field(name) != name):
             raise ValueError("spans")
         out.append((name, start, end))
     names = [n for n, _s, _e in out]
-    if any(names.count(f) != 1 for f in _SPAN_FIELDS):
+    if any(names.count(f) != 1 for f in FIELDS):
         raise ValueError("spans")
     prev = 0
     for _n, start, end in sorted(out, key=lambda t: (t[1], t[2])):

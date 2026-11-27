@@ -70,9 +70,9 @@ _pull_staged() {
   local project="$1" issue_id="$2" issue_dir="$3" devdoc="$4" backend="$5" repo="$6" num="$7"
   local backend_script="$PLUGIN_ROOT/scripts/issue/${backend}.sh" verdict rc fv=issue-fields
   [[ -x "$backend_script" ]] || die "backend script not executable: $backend_script"
-  # quarantine_key's fallback is `<project>/<issue_id>` (trust_key failed);
-  # the statement-of-work hash covers the canonical key, so there is none.
-  [[ -n "${QK_KEY:-}" && "$QK_KEY" != "$project/$issue_id" ]] \
+  # The statement-of-work hash covers the canonical key: without one
+  # (quarantine_key fell back) there is none.
+  [[ "${QK_CANON:-0}" == 1 ]] \
     || die "no canonical key for ${repo}#${num}; nothing was written"
   rc=0
   staging_open "$project" "$issue_id" "$devdoc" || rc=$?
@@ -144,22 +144,20 @@ _pull_read_failed_note() {
 
 # _pull_pass_why_note: on a QUARANTINE verdict, the line that says why a
 # release by a trusted approver was not honoured (sow_human_pass's
-# SOW_PASS_WHY), on stdout; nothing when SOW_PASS_WHY is empty. Fixed words
-# only: no ticket byte.
+# SOW_PASS_WHY, non-empty: the caller checks), on stdout. Fixed words only:
+# no ticket byte.
 _pull_pass_why_note() {
   local why
   case "${SOW_PASS_WHY:-}" in
-    "") return 0 ;;
     read) why="the post-fetch read failed ($(_pull_read_failed_what))" ;;
     undated) why="this pull's events give the release no time" ;;
-    unchecked) why="the unchanged-since check could not run" ;;
     "void kinds") why="events --kinds lists no edited-title or no edited-body" ;;
     "void title") why="the title changed at or after the release" ;;
     "void body") why="the body changed at or after the release" ;;
     "void comment-edit") why="a trusted approver's comment was edited at or after the release" ;;
     "void comment-new") why="a trusted approver commented at or after the release" ;;
     "void comment-deleted") why="a comment by a trusted approver (or by an unknown author) was deleted at or after the release" ;;
-    *) why="the unchanged-since check could not run" ;;
+    *) why="the unchanged-since check could not run" ;;   # unchecked
   esac
   printf 'trust: a release by a trusted approver is not honoured: %s\n' "$why"
 }
@@ -383,22 +381,25 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
     # it verbatim (§9.3; under trust it writes the trust render, whose header is
     # the fetch's, control bytes escaped), so the markdown IS the payload here.
     #
-    # The loop is fed by process substitution, NOT a pipe: the body must run in
-    # THIS shell so `die` below actually exits the script instead of a subshell
-    # (register: Issue-314 — a pipe hides a non-zero exit as "found nothing").
+    # The labels are read by process substitution into an array, NOT a pipe
+    # into the loop: the body must run in THIS shell so `die` below actually
+    # exits the script instead of a subshell (register: Issue-314 — a pipe
+    # hides a non-zero exit as "found nothing").
     # Keyed by class, so the conflict check and its message exist ONCE rather than
     # once per class. `_src` keeps the operator's LITERAL label text, which is not
     # derivable from the model (three spellings map to one class).
     local _lbl _lmodel _lclass _lbl_i=0 _lbl_n=0
+    local -a _lbls=()
     local -A _lbl_want=() _lbl_src=()
+    mapfile -t _lbls < <(issue_labels "$issue_dir/issue.md")
     # #953: under trust an unlisted `tier:*` label is dropped before any use
     # below, named by its index among the `tier:*` labels, as the floor names it.
     if [[ "${TRUST_IN_SCOPE:-0}" == 1 ]]; then
-      while IFS= read -r _lbl; do
+      for _lbl in "${_lbls[@]}"; do
         if [[ "$_lbl" == tier:* ]]; then _lbl_n=$((_lbl_n + 1)); fi
-      done < <(issue_labels "$issue_dir/issue.md")
+      done
     fi
-    while IFS= read -r _lbl; do
+    for _lbl in "${_lbls[@]}"; do
       [[ -n "$_lbl" ]] || continue
       # Not our namespace at all: silently ignored, no warning. Ordinary labels
       # like `bug` are the common case and must stay quiet.
@@ -439,7 +440,7 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
         die "conflicting ${_lclass}-class labels: '${_lbl_src[$_lclass]}' and '$_lbl' steer the same class to different models — remove one"
       fi
       _lbl_want[$_lclass]="$_lmodel"; _lbl_src[$_lclass]="$_lbl"
-    done < <(issue_labels "$issue_dir/issue.md")
+    done
     local _lbl_thinking="${_lbl_want[thinking]:-}" _lbl_checking="${_lbl_want[checking]:-}"
     local _lbl_thinking_src="${_lbl_src[thinking]:-}" _lbl_checking_src="${_lbl_src[checking]:-}"
 

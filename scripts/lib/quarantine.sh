@@ -245,10 +245,11 @@ _quarantine_source() {
 # QK_SOURCE (origin|fork, empty when no source maps the id) and QK_KEY — the
 # trust key of the issue, from the source whose dir_prefix is the longest one
 # that <issue_id> carries followed by digits; `<project>/<issue_id>` when no
-# source maps it or the key cannot be built.
+# source maps it or the key cannot be built. QK_CANON is 1 when QK_KEY is the
+# canonical trust key, else 0 (the fallback).
 quarantine_key() {
   local project="$1" id="$2" k
-  QK_BACKEND="" QK_REPO=""
+  QK_BACKEND="" QK_REPO="" QK_CANON=0
   _quarantine_source "$project" "$id"
   if [ -n "$QK_SOURCE" ]; then
     QK_BACKEND="$(config_get_project_field "$project" "$QK_SECTION.backend" 2>/dev/null || true)"
@@ -260,7 +261,7 @@ quarantine_key() {
   if [ -n "$QK_SOURCE" ] && [ -n "$QK_BACKEND" ] && [ -n "$QK_REPO" ]; then
     declare -p TRUST_VAL >/dev/null 2>&1 || declare -gA TRUST_VAL=()
     if k="$(trust_key "$QK_BACKEND" "$QK_REPO" "$QK_NUM" 2>/dev/null)" && [ -n "$k" ]; then
-      QK_KEY="${k//$'\r'/}"
+      QK_KEY="${k//$'\r'/}" QK_CANON=1
     fi
   fi
   return 0

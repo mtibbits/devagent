@@ -96,29 +96,29 @@ _sow_parsed() {
 # shellcheck disable=SC2034  # setter-globals
 sow_read_records() {
   [ "${TRUST_IN_SCOPE:-0}" = 1 ] || return 3
-  local sh rc=0 d="$STAGE_DIR"
+  local sh d="$STAGE_DIR"
   SOW_BACKEND="$1" SOW_READ=""
   # A new read voids every file an earlier one (and its classify) left.
   rm -f "$d/events.tsv" "$d/events.jsonl" "$d/kinds.tsv" "$d/crecs.tsv" "$d/crecs.jsonl" \
     "$d/granted" "$d/comments.json"
   sh="$(transition_backend_sh "$1")"
-  "$sh" events "$2" "$3" > "$d/events.tsv" 2>/dev/null || rc=$?
-  if [ "$rc" -ne 0 ]; then SOW_READ="failed events $rc"; return 0; fi
+  "$sh" events "$2" "$3" > "$d/events.tsv" 2>/dev/null \
+    || { SOW_READ="failed events $?"; return 0; }
   _sow_parsed bc_rec_parse "$d/events.tsv" "$d/events.jsonl" \
     || { SOW_READ="failed events malformed"; return 0; }
-  "$sh" events --kinds "$2" > "$d/kinds.tsv" 2>/dev/null || rc=$?
-  if [ "$rc" -ne 0 ]; then SOW_READ="failed events-kinds $rc"; return 0; fi
+  "$sh" events --kinds "$2" > "$d/kinds.tsv" 2>/dev/null \
+    || { SOW_READ="failed events-kinds $?"; return 0; }
   # An empty table is a failed read, not "nothing supported": fail closed.
   if [ ! -s "$d/kinds.tsv" ] || ! bc_kinds_check sow_read_records < "$d/kinds.tsv" 2>/dev/null; then
     SOW_READ="failed events-kinds malformed"
     return 0
   fi
-  "$sh" comment-records "$2" "$3" > "$d/crecs.tsv" 2>/dev/null || rc=$?
-  if [ "$rc" -ne 0 ]; then rm -f "$d/crecs.tsv"; SOW_READ="failed comment-records $rc"; return 0; fi
-  _sow_parsed bc_crec_parse "$d/crecs.tsv" "$d/crecs.jsonl" || rc=1
+  "$sh" comment-records "$2" "$3" > "$d/crecs.tsv" 2>/dev/null \
+    || SOW_READ="failed comment-records $?"
+  [ -n "$SOW_READ" ] || _sow_parsed bc_crec_parse "$d/crecs.tsv" "$d/crecs.jsonl" \
+    || SOW_READ="failed comment-records malformed"
   rm -f "$d/crecs.tsv"
-  if [ "$rc" -ne 0 ]; then SOW_READ="failed comment-records malformed"; return 0; fi
-  SOW_READ=ok
+  [ -n "$SOW_READ" ] || SOW_READ=ok
 }
 
 # _sow_accounts <crecs.jsonl> <events.jsonl>: one `<id> TAB <atype>` line per
@@ -128,13 +128,13 @@ sow_read_records() {
 # left out: it is never asked, so never granted. Exit non-zero when jq fails.
 _sow_accounts() (
   set -o pipefail
-  jq -nr --slurpfile c "$1" --slurpfile e "$2" '
+  jq -nr --slurpfile c "$1" --slurpfile e "$2" "$BC_EVENTS_JQ"'
     [ ($c[] | {id: .author, atype}),
       ($e[] | select(.kind == "edited-comment") | {id: .actor, atype}),
       ($e[] | select(.kind == "deleted-comment") | {id: .rest, atype: "?"}) ]
-    | map(select((.id | type) == "string" and (.id | test("\\A[A-Za-z0-9:._-]+\\z"))))
+    | map(select((.id | type) == "string" and .id != "?" and (.id | bc_is_actor)))
     | unique_by(.id) | .[]
-    | "\(.id)\t\(if (.atype | type) == "string" and (.atype | test("\\A[a-z?]+\\z")) then .atype else "?" end)"' \
+    | "\(.id)\t\(if (.atype as $a | bc_atypes | index([$a])) != null then .atype else "?" end)"' \
     | tr -d '\r'
 )
 
@@ -156,7 +156,7 @@ _sow_accounts() (
 # written, 1 when it cannot be, 3 out of scope (no call, no write).
 sow_classify() {
   [ "${TRUST_IN_SCOPE:-0}" = 1 ] || return 3
-  local set="$1" d="$STAGE_DIR" id atype rc=0
+  local set="$1" d="$STAGE_DIR" id atype
   if [ "${SOW_READ:-}" = ok ]; then
     : > "$d/granted" || return 1
     if _sow_accounts "$d/crecs.jsonl" "$d/events.jsonl" > "$d/accounts.tsv"; then
@@ -165,19 +165,14 @@ sow_classify() {
           printf '%s\n' "$id" >> "$d/granted" || return 1
         fi
       done < "$d/accounts.tsv"
-    else
-      rc=1
+      if python3 -I -X utf8 "$_SOW_LIB_DIR/sow.py" classify "$d/crecs.jsonl" "$d/events.jsonl" \
+           "$d/kinds.tsv" "$d/granted" > "$d/comments.json.tmp" 2>/dev/null; then
+        rm -f "$d/accounts.tsv"
+        mv -f "$d/comments.json.tmp" "$d/comments.json" || return 1
+        return 0
+      fi
     fi
-    rm -f "$d/accounts.tsv"
-    if [ "$rc" -eq 0 ]; then
-      python3 -I -X utf8 "$_SOW_LIB_DIR/sow.py" classify "$d/crecs.jsonl" "$d/events.jsonl" \
-        "$d/kinds.tsv" "$d/granted" > "$d/comments.json.tmp" 2>/dev/null || rc=$?
-    fi
-    if [ "$rc" -eq 0 ]; then
-      mv -f "$d/comments.json.tmp" "$d/comments.json" || return 1
-      return 0
-    fi
-    rm -f "$d/comments.json.tmp"
+    rm -f "$d/accounts.tsv" "$d/comments.json.tmp"
     SOW_READ="failed comment-records malformed"
   fi
   printf '%s\n' "$_SOW_FAILED_JSON" > "$d/comments.json" || return 1

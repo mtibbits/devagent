@@ -248,7 +248,7 @@ def render(fields: dict, total, trusted: list, repo: bytes, num: bytes, allow=fr
     elif total > len(comments):
         put(b"\n%d" % (total - len(comments)) + NOT_RENDERED + b"\n")
 
-    spans = [at[n] for n in ("title", "body", "label", "state", "author")]
+    spans = [at[n] for n in _chars.FIELDS]
     spans += [[_chars._field(n)] + at[n][1:] for n in sorted(k for k in at if k.startswith("comment:"))]
     record = _chars.mixed_record_bytes("title", title) + _chars.mixed_record_bytes("body", body)
     for c, raw in comments:

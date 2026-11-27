@@ -402,7 +402,7 @@ PY
   [ -d "$STAGE_DIR" ]
   [ "$(dirname "$STAGE_DIR")" = "$(cd "$DA_HOME/state/staging" && pwd -P)" ]
   [[ "$(basename "$STAGE_DIR")" == wid.Issue-7.* ]]
-  [ "$STAGE_RAW" = "$STAGE_DIR/fetch.raw" ] && [ "$STAGE_MD" = "$STAGE_DIR/issue.md" ]
+  [ "$STAGE_MD" = "$STAGE_DIR/issue.md" ]
   if ! is_git_bash; then   # Git Bash: chmod is a no-op on NTFS
     [ "$(stat -c '%a' "$STAGE_DIR")" = 700 ]
     [ "$(stat -c '%a' "$DA_HOME/state/staging")" = 700 ]
@@ -454,15 +454,19 @@ PY
   [ ! -e "$BATS_TEST_TMPDIR/devDoc" ]
 }
 
-# _stage_inputs: the raw inputs a post-fetch read leaves in $STAGE_DIR, from
-# $FIELDS and $COMMENTS (sow.sh: fields.json, events.tsv, crecs.jsonl,
-# comments.json), plus a fetch.raw.
+# _stage_inputs: the files a post-fetch read and its classify leave in
+# $STAGE_DIR, from $FIELDS and $COMMENTS (sow.sh: fields.json, events.tsv,
+# events.jsonl, kinds.tsv, crecs.jsonl, granted, comments.json), plus a
+# stray fetch.raw.
 _stage_inputs() {
   cp "$FIELDS" "$STAGE_DIR/fields.json"
   cp "$COMMENTS" "$STAGE_DIR/comments.json"
   printf 'SENTINEL crec\n' > "$STAGE_DIR/crecs.jsonl"
   printf 'SENTINEL event\n' > "$STAGE_DIR/events.tsv"
-  printf 'SENTINEL fetch\n' > "$STAGE_RAW"
+  printf 'SENTINEL event\n' > "$STAGE_DIR/events.jsonl"
+  printf 'SENTINEL kinds\n' > "$STAGE_DIR/kinds.tsv"
+  printf 'SENTINEL grant\n' > "$STAGE_DIR/granted"
+  printf 'SENTINEL fetch\n' > "$STAGE_DIR/fetch.raw"
 }
 
 @test "staging: render sets STAGE_SOW and STAGE_REASON" {
@@ -563,7 +567,7 @@ _stage_inputs() {
       allow) [ "$rc" -eq 4 ] ;;
       crash) [ "$rc" -eq 1 ] ;;
     esac || { echo "$leg: rc $rc" >&2; return 1; }
-    for f in fields.json crecs.jsonl comments.json allow.json events.tsv fetch.raw render.err; do
+    for f in fields.json crecs.jsonl comments.json allow.json events.tsv events.jsonl kinds.tsv granted fetch.raw render.err; do
       [ ! -e "$STAGE_DIR/$f" ] || { echo "$leg: $f left" >&2; return 1; }
     done
     # Only the candidate and its sidecars can remain (none on a failure).

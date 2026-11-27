@@ -552,8 +552,8 @@ holds the post-fetch reads (#953, `scripts/lib/sow.sh`): `fields.json`
 `kinds.tsv` (`events --kinds`), `crecs.jsonl` (`comment-records`, parsed),
 `granted` (the account ids `trust_grants` granted) and `comments.json` (the
 trusted set); and `allow.json` (the policy's `allowed_chars`, #923). The
-render deletes `fields.json`, `comments.json`, `crecs.jsonl`, `events.tsv`
-and `allow.json`, so the title, body and comment text are on disk outside the
+render deletes every one of them (all but the candidate and its two
+sidecars), so the title, body and comment text are on disk outside the
 candidate only while it runs. Then the candidate `issue.md`;
 `issue.md.mixed.json`, the mixed-script record (#923) that a later verdict
 source (#717's screen) reads as `<candidate>.mixed.json`; and

@@ -286,9 +286,6 @@ def classify(comments, records, kinds, granted):
 # ---- fold: unedited since the anchor ----------------------------------------------
 
 _KINDS = ("plain", "widening", "signature")
-# The rows of the fold, in the order they are judged (the first that shows a
-# change names the void).
-FOLD_ROWS = ("kinds", "title", "body", "comment-edit", "comment-new", "comment-deleted")
 
 
 def _time(v, what):
@@ -520,28 +517,14 @@ def _parse_normalize(args):
     return lambda: _out(normalize_bytes(_read(pos[0]), title))
 
 
-def _parse_kind(args):
-    if len(args) != 1:
-        raise _Usage()
-    return lambda: _out(comment_kind(_decode(_read(args[0]))).encode("ascii") + b"\n")
-
-
-def _parse_canon(args):
-    if len(args) != 3:
-        raise _Usage()
-    return lambda: _out(_canon_args(args))
-
-
-def _parse_hash(args):
-    if len(args) != 3:
-        raise _Usage()
-    return lambda: _out(hashlib.sha256(_canon_args(args)).hexdigest().encode("ascii") + b"\n")
-
-
-def _parse_classify(args):
-    if len(args) != 4:
-        raise _Usage()
-    return lambda: _out(_classify_args(args))
+def _fixed(n, run):
+    """A parser for a verb of exactly n positional arguments: run(args) gives
+    the bytes the verb writes."""
+    def parse(args):
+        if len(args) != n:
+            raise _Usage()
+        return lambda: _out(run(args))
+    return parse
 
 
 def _parse_fold(args):
@@ -566,10 +549,10 @@ def _parse_fold(args):
 # verb -> parser(args) -> a no-argument runner; a parser raises _Usage.
 VERBS = {
     "normalize": _parse_normalize,
-    "kind": _parse_kind,
-    "canon": _parse_canon,
-    "hash": _parse_hash,
-    "classify": _parse_classify,
+    "kind": _fixed(1, lambda a: comment_kind(_decode(_read(a[0]))).encode("ascii") + b"\n"),
+    "canon": _fixed(3, _canon_args),
+    "hash": _fixed(3, lambda a: hashlib.sha256(_canon_args(a)).hexdigest().encode("ascii") + b"\n"),
+    "classify": _fixed(4, _classify_args),
     "fold": _parse_fold,
 }
 

@@ -51,6 +51,14 @@ _gh_view() { _gh_json issue view "$2" --repo "$1" --json "$3"; }
 # or LF in it becomes a space (#715), since a multi-line title could otherwise
 # forge the header lines below it — `- Labels:` is read from the header by
 # issue_labels, under a trust policy by the floor too.
+# The header values cmd_fetch prints and cmd_issue_fields returns (#953): one
+# definition, so the two verbs cannot drift. Prepended to both jq programs.
+_GH_HEADER_JQ='
+  def gh_state: (.state // "unknown") | ascii_downcase;
+  def gh_author: "@" + (.author.login // "unknown");
+  def gh_date: (.createdAt // "") | split("T")[0];
+'
+
 cmd_fetch() {
   local repo="${1:?repo required}"
   local num="${2:?issue number required}"
@@ -60,7 +68,7 @@ cmd_fetch() {
   local json
   json="$(_gh_view "$repo" "$num" 'title,state,author,labels,url,body,comments,createdAt')" || return 1
 
-  printf '%s' "$json" | jq -r --arg repo "$repo" --arg num "$num" '
+  printf '%s' "$json" | jq -r --arg repo "$repo" --arg num "$num" "$_GH_HEADER_JQ"'
     def label_csv:
       if (.labels|length) == 0 then "" else
         (.labels | map(.name) | join(", "))
@@ -73,11 +81,11 @@ cmd_fetch() {
       ) | join("\n\n");
 
     "# " + $repo + "#" + $num + " — " + ((.title // "(no title)") | gsub("[\r\n]"; " ")) + "\n\n"
-    + "- State: " + ((.state // "unknown") | ascii_downcase) + "\n"
-    + "- Author: @" + (.author.login // "unknown") + "\n"
+    + "- State: " + gh_state + "\n"
+    + "- Author: " + gh_author + "\n"
     + "- Labels: " + label_csv + "\n"
     + "- URL: " + (.url // "") + "\n"
-    + "- Created: " + ((.createdAt // "") | split("T")[0]) + "\n\n"
+    + "- Created: " + gh_date + "\n\n"
     + "---\n\n"
     + (.body // "") + "\n\n"
     + "---\n\n"
@@ -98,14 +106,14 @@ cmd_issue_fields() {
   _need jq
   local json
   json="$(_gh_view "$repo" "$num" 'title,state,author,labels,url,body,createdAt')" || return 1
-  printf '%s' "$json" | jq -c '{
+  printf '%s' "$json" | jq -c "$_GH_HEADER_JQ"'{
     title: (.title // ""),
     body: (.body // ""),
-    state: ((.state // "unknown") | ascii_downcase),
-    author: ("@" + (.author.login // "unknown")),
+    state: gh_state,
+    author: gh_author,
     labels: [.labels[]?.name],
     url: (.url // ""),
-    createdAt: (((.createdAt // "") | split("T")[0]) // "")
+    createdAt: (gh_date // "")
   }'
 }
 
