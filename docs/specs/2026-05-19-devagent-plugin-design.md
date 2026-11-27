@@ -5148,9 +5148,12 @@ wrong shape (`key` not `est`/`tok`, `src` not `confirmed`/`derived`, an empty
 string or list), two entries share a leaf and key, or the file cannot be
 read for any reason but its absence. An unreadable record stops everything:
 no estimate key is written or reconciled, its bytes stay, and one line names
-the remedy (tracked: `git -C <devdoc> checkout -- WBS-ownership.jsonl`;
-untracked: delete it, after which every devagent-written key reads as an
-orphan until reset to `?w`).
+the remedy: mid-merge (the path is unmerged), keep one header and every entry
+line from both sides, then `git -C <devdoc> add WBS-ownership.jsonl`; tracked
+with a readable committed copy, `git -C <devdoc> checkout -- WBS-ownership.jsonl`;
+otherwise (untracked, or the committed copy is unreadable too) fix it by hand
+or delete it, after which every devagent-written key reads as an orphan until
+reset to `?w`.
 
 **Leaf identity.** A node with an `issue` key is identified by that value as
 written (a group too); a childless node without one by its ancestors' texts
@@ -5219,6 +5222,12 @@ nothing to copy, or values kept); 1 nothing written (the lock, an unreadable
 is not the confirmed line), logged as `skipped (<cause>); re-run: …`; 2
 usage, unknown project, unset `devdoc_dir`, no issue; 3 the confirmed line
 itself is malformed. Trust and quarantine refusals keep their codes.
+
+**`wbs update`'s record save.** The record is saved after `WBS.md`, in the
+same hold. A failed save exits 4 when `WBS.md` was written (for keys the
+auto-add just wrote, the line names the step-7 entry point's re-run after a
+reset to `?w`; cleanup warns and points at that line) and 1 when `WBS.md`
+is unchanged (a plain re-run).
 
 **Commit window.** Only cleanup commits the devDoc, so `WBS.md` and the
 record stay uncommitted from step 7 until the project's next cleanup; a

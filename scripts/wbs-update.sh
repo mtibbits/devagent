@@ -573,6 +573,9 @@ def find_issue_node(node, issue):
     return None
 
 
+copied = []  # the issue whose auto-added leaf took estimate keys this run
+
+
 def copy_confirmed(node) -> None:
     """#754: the auto-added leaf carries the plan's confirmed estimate, by the
     write rules (`apply`). It keeps `est: ?w` and gets no record entry when
@@ -592,6 +595,7 @@ def copy_confirmed(node) -> None:
         return
     for line in est_lib.apply(node, record, ("issue", active_issue), values, "confirmed"):
         say(f"wbs update: {line}")
+    copied.append(active_issue)
 
 
 if active_issue:
@@ -752,16 +756,29 @@ except OSError as e:
     sys.exit(1)
 for line in report:
     say(f"wbs update: {line}")
-# #754: the record second, inside the same hold. A failed save after the
-# WBS.md write exits 4: WBS.md was written and the record was not.
+# #754: the record second, inside the same hold. A failed save says what
+# happened: WBS.md written (exit 4; for keys the auto-add just wrote, the
+# step-7 entry point re-writes them once reset to ?w) or unchanged (exit 1).
 try:
     if record.status != "unreadable":
         record.save()
 except Exception as e:  # noqa: BLE001
-    say(f"wbs update: WBS.md was written but {record.path} was not ({e}); the keys just "
-        "written have no record entry and are operator-owned; fix the cause, reset them to ?w, "
-        f"and re-run: /devagent:wbs update {os.environ['WBS_PROJECT']}")
-    sys.exit(4)
+    try:
+        wrote = Path(wbs_path).read_bytes().decode("utf-8") != tree["source_text"]
+    except (OSError, UnicodeDecodeError):
+        wrote = True
+    if wrote and copied:
+        say(f"wbs update: WBS.md was written but {record.path} was not ({e}); the estimate keys "
+            f"just written for {copied[0]} have no record entry and are operator-owned; fix the "
+            f"cause, reset them to ?w, and re-run: bash {est_lib.PLUGIN_ROOT}/scripts/"
+            f"wbs-estimate.sh confirm {os.environ['WBS_PROJECT']} {copied[0]}")
+    elif wrote:
+        say(f"wbs update: WBS.md was written but {record.path} was not ({e}); "
+            f"fix the cause and re-run: /devagent:wbs update {os.environ['WBS_PROJECT']}")
+    else:
+        say(f"wbs update: cannot save {record.path} ({e}); WBS.md is unchanged; "
+            f"fix the cause and re-run: /devagent:wbs update {os.environ['WBS_PROJECT']}")
+    sys.exit(4 if wrote else 1)
 PY
 }
 

@@ -696,3 +696,83 @@ def test_spec_and_command_doc_name_the_estimate_write_path():
     assert "stale" in wbs_md[wbs_md.index("- `update [--offline]`"):wbs_md.index("- `order [--dry-run]`")]
     assert "est_src" in template and "operator-owned" in template
     assert "wbs-estimate.sh (#754; lib/wbs-estimate.py)" in spec
+
+
+# --- final-review fixes -----------------------------------------------------------
+
+import subprocess  # noqa: E402
+
+
+def _git(d, *args):
+    return subprocess.run(["git", "-C", str(d), *args], capture_output=True, text=True)
+
+
+def _repo(tmp_path):
+    for a in (("init", "-q", "-b", "main"), ("config", "user.email", "t@example.com"),
+              ("config", "user.name", "T")):
+        assert _git(tmp_path, *a).returncode == 0
+
+
+def test_conflicted_record_remedy_resolves_a_real_merge(tmp_path):
+    _repo(tmp_path)
+    p = _wbs(tmp_path, "# t\n\n- [ ] A {issue: Issue-1, est: ?w}\n- [ ] B {issue: Issue-2, est: ?w}\n"
+                       "- [ ] C {issue: Issue-3, est: ?w}\n")
+    rp = tmp_path / we.RECORD_NAME
+    rp.write_text(HEADER, encoding="utf-8")
+    _git(tmp_path, "add", "-A"); _git(tmp_path, "commit", "-q", "-m", "seed")
+    _git(tmp_path, "checkout", "-q", "-b", "side")
+    rp.write_text(HEADER + '{"issue": "Issue-2", "key": "est", "value": "2h", "src": "confirmed"}\n')
+    _git(tmp_path, "commit", "-q", "-am", "side")
+    _git(tmp_path, "checkout", "-q", "main")
+    rp.write_text(HEADER + '{"issue": "Issue-1", "key": "est", "value": "1h", "src": "confirmed"}\n')
+    _git(tmp_path, "commit", "-q", "-am", "main")
+    assert _git(tmp_path, "merge", "-q", "side").returncode != 0
+    res = we.write_estimates(p, {"issue": "Issue-3"}, {"est": "3h"}, "confirmed")
+    assert res.rc == 1
+    line = res.lines[0]
+    assert "has a merge conflict" in line and "checkout --" not in line
+    assert f"git -C {tmp_path} add {we.RECORD_NAME}" in line
+    # the remedy as printed: keep both sides' entry lines, then git add
+    rp.write_text(HEADER + '{"issue": "Issue-1", "key": "est", "value": "1h", "src": "confirmed"}\n'
+                  '{"issue": "Issue-2", "key": "est", "value": "2h", "src": "confirmed"}\n')
+    assert _git(tmp_path, "add", we.RECORD_NAME).returncode == 0
+    res = we.write_estimates(p, {"issue": "Issue-3"}, {"est": "3h"}, "confirmed")
+    assert res.rc == 0
+    assert we.load_record(rp).get(("issue", "Issue-3"), "est") == ("3h", "confirmed")
+
+
+def test_committed_unreadable_record_remedy_is_not_a_checkout(tmp_path):
+    _repo(tmp_path)
+    p = _wbs(tmp_path, "# t\n\n- [ ] A {issue: Issue-1, est: ?w}\n")
+    rp = tmp_path / we.RECORD_NAME
+    rp.write_text("<<<<<<< HEAD\n", encoding="utf-8")
+    _git(tmp_path, "add", "-A"); _git(tmp_path, "commit", "-q", "-m", "markers committed")
+    res = we.write_estimates(p, {"issue": "Issue-1"}, {"est": "1h"}, "confirmed")
+    line = res.lines[0]
+    assert res.rc == 1 and "checkout --" not in line
+    assert "the committed copy is unreadable too" in line
+    # the remedy: delete it (every key then an orphan until reset), and confirm writes
+    rp.unlink()
+    assert we.write_estimates(p, {"issue": "Issue-1"}, {"est": "1h"}, "confirmed").rc == 0
+
+
+def test_path_target_on_a_duplicated_identity_writes_nothing(tmp_path):
+    text = ("# t\n\n- [ ] G\n  - [ ] one {issue: Issue-5, est: 4h, est_src: confirmed}\n"
+            "  - [ ] two {issue: Issue-5, est: 4h, est_src: confirmed}\n")
+    p = _wbs(tmp_path, text)
+    (tmp_path / we.RECORD_NAME).write_text(
+        HEADER + '{"issue": "Issue-5", "key": "est", "value": "4h", "src": "confirmed"}\n')
+    res = we.write_estimates(p, {"path": ["G", "two"]}, {"est": "9h"}, "confirmed")
+    assert (res.rc, res.wrote) == (0, False)
+    assert res.lines == ["'two': its identity Issue-5 names 2 rows (lines 4, 5); no estimate key written"]
+    assert p.read_bytes() == text.encode()
+
+
+def test_sources_generator_keeps_the_shared_exclusion_rule(tmp_path):
+    text = "# t\n\n<!-- wbs-exclude: Issue-PROJ-12 -->\n- [ ] A {issue: Issue-1}\n"
+    p = _wbs(tmp_path, text)
+    gen = (s for s in [{"prefix": "Issue-", "backend": "jira", "keyprefix": "PROJ"}])
+    res = we.write_estimates(p, {"issue": "Issue-12"}, {"est": "1h"}, "confirmed",
+                             sources=gen, add_missing=True)
+    assert res.lines == ["Issue-12 is listed in a wbs-exclude line (line 3); not added"]
+    assert p.read_bytes() == text.encode()

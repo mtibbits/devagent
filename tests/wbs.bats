@@ -1656,13 +1656,40 @@ _seed754() {
   _seed754
   _active754
   _plan754 Issue-7 'est: 4-6h'
-  mkdir "$TMPDEV/.devagent-wbs-tmp.WBS-ownership.jsonl"   # the record's temp cannot be replaced
-  touch "$TMPDEV/.devagent-wbs-tmp.WBS-ownership.jsonl/x"
+  local blocker="$TMPDEV/.devagent-wbs-tmp.WBS-ownership.jsonl"
+  mkdir "$blocker"; touch "$blocker/x"   # the record's temp cannot be replaced
   run bash "$REPO/scripts/wbs.sh" update testproj
   [ "$status" -eq 4 ]
   grep -qF 'Issue-7 {issue: Issue-7, est: 4-6h, est_src: confirmed}' "$TMPDEV/WBS.md"
+  local remedy="bash $REPO/scripts/wbs-estimate.sh confirm testproj Issue-7"
   [[ "$output" == *"WBS.md was written but $TMPDEV/WBS-ownership.jsonl was not ("* ]]
+  [[ "$output" == *"fix the cause, reset them to ?w, and re-run: $remedy"* ]]
+  # the printed remedy: fix the cause, reset to ?w, run the line; the key is then owned
+  rm -rf "$blocker"
+  sed -i 's/est: 4-6h, est_src: confirmed/est: ?w, est_src: confirmed/' "$TMPDEV/WBS.md"
+  run $remedy
+  [ "$status" -eq 0 ]
+  grep -qF 'Issue-7 {issue: Issue-7, est: 4-6h, est_src: confirmed}' "$TMPDEV/WBS.md"
+  grep -qxF '{"issue": "Issue-7", "key": "est", "value": "4-6h", "src": "confirmed"}' "$TMPDEV/WBS-ownership.jsonl"
   # cleanup maps exit 4 to its own warning
   run grep -c 'WBS.md was updated but its ownership record was not saved' "$REPO/scripts/cleanup.sh"
   [ "$output" -ge 1 ]
+}
+
+@test "wbs update record save failure with WBS.md unchanged exits 1 and names a plain re-run (#754)" {
+  printf '%s\n' '# testproj WBS' '' '- [ ] One {issue: Issue-1, est: 1w}' > "$TMPDEV/WBS.md"
+  cp "$TMPDEV/WBS.md" "$TMPROOT/before"
+  printf '%s\n%s\n' "$HDR754" '{"issue": "Issue-99", "key": "est", "value": "1h", "src": "confirmed"}' > "$TMPDEV/WBS-ownership.jsonl"
+  local blocker="$TMPDEV/.devagent-wbs-tmp.WBS-ownership.jsonl"
+  mkdir "$blocker"; touch "$blocker/x"
+  run bash "$REPO/scripts/wbs.sh" update testproj
+  [ "$status" -eq 1 ]
+  cmp "$TMPDEV/WBS.md" "$TMPROOT/before"
+  [[ "$output" != *"WBS.md was written"* ]]
+  [[ "$output" == *"cannot save $TMPDEV/WBS-ownership.jsonl ("*"); WBS.md is unchanged; fix the cause and re-run: /devagent:wbs update testproj"* ]]
+  # the printed remedy
+  rm -rf "$blocker"
+  run bash "$REPO/scripts/wbs.sh" update testproj
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TMPDEV/WBS-ownership.jsonl")" = "$HDR754" ]
 }

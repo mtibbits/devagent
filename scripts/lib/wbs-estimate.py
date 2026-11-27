@@ -247,23 +247,48 @@ def _show(v) -> str:
 
 
 def unreadable_line(record: Record) -> str:
-    """The one `record-unreadable` line, its remedy chosen by git tracking."""
+    """The one `record-unreadable` line, its remedy chosen by git: an unmerged
+    record is resolved by hand and added; a tracked record whose committed
+    copy reads is restored; anything else is deleted (or fixed by hand)."""
+    import shlex
     import subprocess
     devdoc = os.path.dirname(record.path) or "."
     name = os.path.basename(record.path)
-    try:
-        tracked = subprocess.run(
-            ["git", "-C", devdoc, "ls-files", "--error-unmatch", "--", name],
-            capture_output=True, timeout=30).returncode == 0
-    except (OSError, subprocess.SubprocessError):
-        tracked = False
-    if tracked:
-        remedy = f"restore it with: git -C {devdoc} checkout -- {name}"
+
+    def git(*args) -> subprocess.CompletedProcess | None:
+        try:
+            return subprocess.run(["git", "-C", devdoc, *args], capture_output=True, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            return None
+
+    q_dir, q_name = shlex.quote(devdoc), shlex.quote(name)
+    delete = ("delete it; every devagent-written estimate key then reads as "
+              "operator-owned (orphan) until reset to ?w")
+    tracked = git("ls-files", "--error-unmatch", "--", name)
+    if tracked is None or tracked.returncode != 0:
+        remedy = delete
     else:
-        remedy = ("delete it; every devagent-written estimate key then reads as "
-                  "operator-owned (orphan) until reset to ?w")
+        unmerged = git("ls-files", "-u", "--", name)
+        head = git("show", f"HEAD:./{name}")
+        if unmerged is not None and unmerged.stdout.strip():
+            remedy = ("it has a merge conflict: resolve it by keeping one header line and "
+                      "every entry line from both sides (one JSON object per line, no "
+                      f"conflict markers), then: git -C {q_dir} add {q_name}")
+        elif head is not None and head.returncode == 0 and _readable(head.stdout):
+            remedy = f"restore it with: git -C {q_dir} checkout -- {q_name}"
+        else:
+            remedy = ("the committed copy is unreadable too: fix it by hand (one header line, "
+                      f"one entry per line) or {delete}; then commit it")
     return (f"ownership record {record.path} is unreadable ({record.why}): "
             f"no estimate key written or reconciled; {remedy}")
+
+
+def _readable(data: bytes) -> bool:
+    try:
+        _parse(data)
+    except ValueError:
+        return False
+    return True
 
 
 # --- reconcile ----------------------------------------------------------------
@@ -539,6 +564,7 @@ def write_estimates(wbs_path, target, values, source, *, sources=(), project=Non
     source; every other failure is `rc` 1 with a line.
     """
     _check_values(values, source)
+    sources = list(sources)  # consumed more than once below
     wbs_path = str(wbs_path)
     label = target["issue"] if "issue" in target else f"'{target['path'][-1]}'"
     try:
@@ -548,7 +574,7 @@ def write_estimates(wbs_path, target, values, source, *, sources=(), project=Non
     record = load_record(record_path(wbs_path))
     if record.status == "unreadable":
         return Result(1, [unreadable_line(record)])
-    hits = _locate(tree, target, list(sources))
+    hits = _locate(tree, target, sources)
     lines: list[str] = []
     added = False
     if len(hits) > 1:
@@ -563,9 +589,9 @@ def write_estimates(wbs_path, target, values, source, *, sources=(), project=Non
         if not (add_missing and "issue" in target):
             return Result(1, [f"{label}: no WBS.md row names this issue; no estimate key written"])
         issue = target["issue"]
-        look = lambda iid: trk.parse_leaf(list(sources), iid)  # noqa: E731
+        look = lambda iid: trk.parse_leaf(sources, iid)  # noqa: E731
         excluded_at = next((ln for ln, x in tree.get("exclusions", [])
-                            if trk.same_issue(list(sources), x, issue, resolve=look)), None)
+                            if trk.same_issue(sources, x, issue, resolve=look)), None)
         if excluded_at is not None:
             return Result(0, [f"{issue} is listed in a wbs-exclude line (line {excluded_at}); not added"])
         local = trk.checklist_state(Path(devdoc_dir), issue) if devdoc_dir else None
@@ -581,6 +607,13 @@ def write_estimates(wbs_path, target, values, source, *, sources=(), project=Non
     else:
         node, anc = hits[0]
         identity = leaf_identity(node, anc)
+        same = index_leaves(tree).get(identity, [])
+        if len(same) != 1:
+            # Its record identity names more rows than the one located (a path
+            # target on a duplicated issue): no entry is this leaf's alone.
+            at = ", ".join(str(n.get("source_line")) for n in same)
+            return Result(0, [f"{label}: its identity {_label(identity)} names {len(same)} rows "
+                              f"(lines {at}); no estimate key written"])
         lines += reconcile(tree, record, nodes=[node])
         lines += apply(node, record, identity, values, source)
         at = _line_body(tree, node)
