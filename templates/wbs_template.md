@@ -4,7 +4,7 @@
 > `/devagent:wbs update`. Each `- [ ]` bullet outside a code fence is a
 > WBS node; inline `{key: value, ...}` block carries metadata.
 >
-> Recognized keys (v1): issue, est, tok, cost, owner, milestone, start, due, depends_on, status_src, mr, priority, satisfies, objective, h, thinking, checking
+> Recognized keys (v1): issue, est, tok, cost, owner, milestone, start, due, depends_on, status_src, mr, priority, satisfies, objective, h, thinking, checking, est_src, tok_src
 > satisfies, objective: `<namespace>:<id>` or a [list] of them; h: 0-4 (operator attention); wbs show warns on other shapes.
 > depends_on: an issue here, or <project>:<issue> for another configured project's issue (orders nothing here); wbs show warns on a malformed prefix.
 > thinking, checking: one model token (model_token_allowlist in scripts/lib/flags.sh); a plan, not a setting; wbs show warns on other values.

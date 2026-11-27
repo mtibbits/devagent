@@ -74,6 +74,12 @@ with its bounds. The parser never classifies at parse: `est` and `tok` stay
 in `meta` as parsed (a string, or a list for `[a, b]`), and no value draws a
 parse warning.
 
+Each estimate key has a provenance key (#754): `est_src` for `est`, `tok_src`
+for `tok` (PROVENANCE_KEYS). `confirmed` or `derived` there, with a matching
+entry in the ownership record beside WBS.md, means devagent wrote the value;
+an absent key means the value is operator-owned. `estimate_provenance` reads
+the key; wbs-estimate.py owns the record and the write rules.
+
 Every WBS.md write goes through `write_document` (an atomic temp + replace
 with a bounded retry on a sharing violation, #749): `write_markdown` is
 `prepare_write` (render plus an optional `check(old, new)` veto, writing
@@ -103,7 +109,9 @@ also reads `_dep_ids`, `h_value` and `as_list`, #888, `split_dep`, #887, and
 `classify_estimate` with `ESTIMATE_KEYS`, `HOUR_FACTORS`, `TOKEN_FACTORS`,
 `EST_CLASSES`, `TOK_CLASSES`, `est_num`, `ESTIMATE_PLACEHOLDER_RE`,
 `ESTIMATE_VALUE_RE` and `ESTIMATE_KEY_ERROR` (#737; portfolio.py calls
-`classify_estimate` and `est_num`; plan-estimate.py reads `_FENCE_RE`,
+`classify_estimate` and `est_num`), `estimate_provenance` with
+`PROVENANCE_KEYS` and `PROVENANCE_VALUES` (#754; portfolio.py's `est_src` and
+wbs-estimate.py call it; plan-estimate.py reads `_FENCE_RE`,
 `_parse_meta_walk` and `classify_estimate` for the plan's estimate line, #738),
 and for the order pass
 (#803) `order_text`, `permuted_only`, `write_update`, `order_file` and
@@ -144,6 +152,7 @@ KNOWN_META_KEYS: frozenset[str] = frozenset(
         "issue", "est", "tok", "cost", "owner", "milestone", "start", "due",
         "depends_on", "status_src", "mr", "priority",
         "satisfies", "objective", "h", "thinking", "checking",
+        "est_src", "tok_src",
     }
 )
 
@@ -308,6 +317,31 @@ def classify_estimate(key: str, value) -> dict:
     if key == "est" and m.group("hi") is None:
         out.update({"class": "non-time", "quantity": est_num(lo), "unit": unit})
     return out
+
+
+# #754: each estimate key's provenance key, and the values devagent writes
+# there. `estimate_provenance` is the one reading; portfolio.py's `est_src`
+# calls it, and wbs-estimate.py writes these keys.
+PROVENANCE_KEYS: dict[str, str] = {"est": "est_src", "tok": "tok_src"}
+PROVENANCE_VALUES: tuple[str, ...] = ("confirmed", "derived")
+
+
+def estimate_provenance(meta: dict, key: str) -> tuple[str | None, bool]:
+    """(provenance, invalid) of estimate key `key` (`est` or `tok`) (#754).
+
+    `(value, False)` when `meta[PROVENANCE_KEYS[key]]` is a string in
+    PROVENANCE_VALUES; `(None, False)` when that key is absent; `(None, True)`
+    for any other value, a non-string included. Reads neither the estimate
+    value nor the ownership record. Another `key` raises ValueError."""
+    if key not in PROVENANCE_KEYS:
+        raise ValueError(ESTIMATE_KEY_ERROR.format(key))
+    pkey = PROVENANCE_KEYS[key]
+    if pkey not in meta:
+        return None, False
+    v = meta[pkey]
+    if isinstance(v, str) and v in PROVENANCE_VALUES:
+        return v, False
+    return None, True
 
 
 def as_list(v) -> list:

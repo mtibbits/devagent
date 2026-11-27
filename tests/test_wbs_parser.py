@@ -924,7 +924,7 @@ def test_documented_key_lists_match_known_meta_keys():
     template = TEMPLATE.read_text(encoding="utf-8")
     spec = SPEC.read_text(encoding="utf-8")
     t_keys, s_keys = _template_keys(template), _spec_keys(spec)
-    assert len(t_keys) == len(s_keys) == 17
+    assert len(t_keys) == len(s_keys) == 19
     assert "tok" in t_keys
     assert t_keys == wbs_parser.KNOWN_META_KEYS
     assert s_keys == wbs_parser.KNOWN_META_KEYS
@@ -1984,3 +1984,49 @@ def test_estimate_rule_has_one_home():
             hits[p.name] = counts
     assert hits == {"wbs-parser.py": {**{n: 1 for n in ESTIMATE_RULE_NAMES},
                                       "classify_estimate": 1}}
+
+
+# --- #754: the estimate provenance keys -----------------------------------------
+
+def test_provenance_keys_are_known_meta_keys(tmp_path):
+    src = "# t\n\n- [ ] A {issue: Issue-1, est: 1w, est_src: confirmed, tok: 1M, tok_src: derived}\n"
+    leaf = wbs_parser.parse_text(src)["children"][0]
+    assert leaf["meta_unknown_keys"] == []
+    p = tmp_path / "WBS.md"
+    p.write_bytes(src.encode("utf-8"))
+    res = subprocess.run([sys.executable, PARSER, "parse", str(p)], capture_output=True,
+                         text=True, check=True)
+    assert json.loads(res.stdout)["children"][0]["meta_unknown_keys"] == []
+
+
+@pytest.mark.parametrize("key", ["est", "tok"])
+@pytest.mark.parametrize("src,want", [
+    (None, (None, False)),
+    ("confirmed", ("confirmed", False)),
+    ("derived", ("derived", False)),
+    ("guessed", (None, True)),
+    ("", (None, True)),
+    (["derived"], (None, True)),
+])
+def test_estimate_provenance(key, src, want):
+    pkey = wbs_parser.PROVENANCE_KEYS[key]
+    meta = {} if src is None else {pkey: src}
+    assert wbs_parser.estimate_provenance(meta, key) == want
+
+
+def test_estimate_provenance_mixed_leaf_and_bad_key():
+    assert wbs_parser.PROVENANCE_KEYS == {"est": "est_src", "tok": "tok_src"}
+    assert wbs_parser.PROVENANCE_VALUES == ("confirmed", "derived")
+    meta = {"est": "1w", "tok": "1M", "tok_src": "confirmed"}
+    assert wbs_parser.estimate_provenance(meta, "est") == (None, False)
+    assert wbs_parser.estimate_provenance(meta, "tok") == ("confirmed", False)
+    with pytest.raises(ValueError, match="key 'cost' is not est or tok"):
+        wbs_parser.estimate_provenance(meta, "cost")
+
+
+@pytest.mark.parametrize("pkey", ["est_src", "tok_src"])
+def test_swallowed_provenance_key_is_diagnosed(pkey):
+    text = f"- [ ] A {{issue: Issue-1, owner: @me {pkey}:confirmed}}\n"
+    problems = wbs_parser.diagnose_text(text)["meta_problems"]
+    assert problems == [(1, wbs_parser.META_UNREADABLE,
+                         wbs_parser.SWALLOWED_NOSPACE.format("owner", pkey))]
