@@ -108,7 +108,7 @@ _passed() {
   # The released pull is Issue-7's first PASS under trust: the in-work
   # release's rule 2 records the baseline and does not revise (its draft is [x]).
   grep -qxE '[0-9a-f]{64}' "$DEVDOC/Issue-7/sow_hash"
-  ! grep -q '^## Revision 2' "$DEVDOC/Issue-7/checklist.md"
+  ! grep -q '^## Revision 2' "$DEVDOC/Issue-7/checklist.md" || false
   [ ! -e "$DEVDOC/Issue-7/revisions" ]
   [ ! -e "$DEVDOC/Issue-7/STUCK" ]
   [ "$output" = "pulled Issue-7" ]

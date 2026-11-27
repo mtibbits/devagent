@@ -19,7 +19,6 @@ setup() {
   qf_project
   PULL="$PLUGIN_ROOT/scripts/pull.sh"
   STAGING="$DA_HOME/state/staging"
-  POLICY="$HOME/.config/devagent/trust/policy.toml"
   unset DEVAGENT_TEST_QUARANTINE GH_STUB_BODY_JSON GH_STUB_LABELS_JSON GH_STUB_COMMENTS_JSON \
     GH_STUB_TITLE_JSON GH_STUB_CREATED_AT
 }
