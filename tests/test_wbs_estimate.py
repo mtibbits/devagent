@@ -472,3 +472,208 @@ def test_record_sorts_issue_entries_then_path_entries(tmp_path):
     assert keys == ['{"issue": "Issue-10", "key": "est"', '{"issue": "Issue-2", "key": "est"',
                     '{"issue": "Issue-2", "key": "tok"', '{"path": ["a", "z"], "key": "tok"',
                     '{"path": ["b"], "key": "est"']
+
+
+# --- Task 5: write_estimates, the write path that #741 calls ---------------------
+
+def _wbs(tmp_path, text, name="WBS.md"):
+    p = tmp_path / name
+    p.write_bytes(text.encode("utf-8"))
+    return p
+
+
+def _record_bytes(tmp_path):
+    rp = tmp_path / we.RECORD_NAME
+    return rp.read_bytes() if rp.exists() else None
+
+
+def test_unedited_approval_then_confirmed(tmp_path):
+    p = _wbs(tmp_path, "# t\n\n- [ ] One {issue: Issue-1, est: ?w, tok: ?M}\n")
+    res = we.write_estimates(p, {"issue": "Issue-1"}, {"est": "4-6h", "tok": "1-3M"}, "derived")
+    assert (res.rc, res.wrote) == (0, True)
+    assert res.lines == ["Issue-1: est set to '4-6h' (derived)", "Issue-1: tok set to '1-3M' (derived)"]
+    assert p.read_text() == ("# t\n\n- [ ] One {issue: Issue-1, est: 4-6h, tok: 1-3M, "
+                             "est_src: derived, tok_src: derived}\n")
+    res = we.write_estimates(p, {"issue": "Issue-1"}, {"est": "8-10h", "tok": "2-4M"}, "confirmed")
+    assert res.rc == 0
+    assert p.read_text() == ("# t\n\n- [ ] One {issue: Issue-1, est: 8-10h, tok: 2-4M, "
+                             "est_src: confirmed, tok_src: confirmed}\n")
+    assert _record_bytes(tmp_path).decode() == (
+        HEADER + '{"issue": "Issue-1", "key": "est", "value": "8-10h", "src": "confirmed"}\n'
+        '{"issue": "Issue-1", "key": "tok", "value": "2-4M", "src": "confirmed"}\n')
+
+
+def test_edited_approval_then_confirmed(tmp_path):
+    p = _wbs(tmp_path, "# t\n\n- [ ] One {issue: Issue-1, est: ?w}\n")
+    res = we.write_estimates(p, {"issue": "Issue-1"}, {"est": "4-6h"}, "edited")
+    assert res.rc == 0
+    after = p.read_bytes()
+    assert after == b"# t\n\n- [ ] One {issue: Issue-1, est: 4-6h}\n"
+    assert _record_bytes(tmp_path) is None
+    res = we.write_estimates(p, {"issue": "Issue-1"}, {"est": "8-10h"}, "confirmed")
+    assert (res.rc, res.wrote) == (0, False)
+    assert res.lines == ["Issue-1: est kept '4-6h' (operator-owned: no est_src); not replaced by '8-10h'"]
+    assert p.read_bytes() == after
+
+
+@pytest.mark.parametrize("eol", ["\n", "\r\n"])
+def test_write_changes_one_line(tmp_path, eol):
+    text = eol.join([
+        "#  odd  WBS", "", "Some prose {not: meta}.", "",
+        "- [ ] Epic {est: 2w}",
+        '  - [ ] Leaf {issue: Issue-1,est:"?w" ,  owner: @me}',
+        "  - [x] Other {issue: Issue-2, est: 1w}", ""])
+    p = _wbs(tmp_path, text)
+    exp = tmp_path / "expected.md"
+    assert wbs_bytes.set_keys(str(p), str(exp), "Leaf {", [
+        ("est", "4-6h"), ("est_src", "confirmed"), ("tok", "1-3M"), ("tok_src", "confirmed")]) == 0
+    res = we.write_estimates(p, {"issue": "Issue-1"}, {"est": "4-6h", "tok": "1-3M"}, "confirmed")
+    assert res.rc == 0
+    assert p.read_bytes() == exp.read_bytes()
+
+
+def test_wbs_is_written_before_the_record(tmp_path, monkeypatch):
+    p = _wbs(tmp_path, "# t\n\n- [ ] One {issue: Issue-1, est: ?w}\n")
+    real = we.wbs_parser.write_document
+    order = []
+    monkeypatch.setattr(we.wbs_parser, "write_document",
+                        lambda path, text, **kw: (order.append(os.path.basename(str(path))),
+                                                  real(path, text, **kw)))
+    assert we.write_estimates(p, {"issue": "Issue-1"}, {"est": "4-6h"}, "confirmed").rc == 0
+    assert order == ["WBS.md", we.RECORD_NAME]
+
+
+def test_record_failure_after_wbs_write(tmp_path, monkeypatch):
+    p = _wbs(tmp_path, "# t\n\n- [ ] One {issue: Issue-1, est: ?w}\n")
+
+    def boom(self):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(we.Record, "save", boom)
+    res = we.write_estimates(p, {"issue": "Issue-1"}, {"est": "4-6h"}, "confirmed", project="proj")
+    rp = tmp_path / we.RECORD_NAME
+    assert res.rc == 1
+    assert res.lines[-1] == (
+        f"WBS.md was written but {rp} was not ([Errno 28] No space left on device); the keys just "
+        "written have no record entry and are operator-owned; fix the cause, reset them to ?w, "
+        f"and re-run: bash {we.PLUGIN_ROOT}/scripts/wbs-estimate.sh confirm proj Issue-1")
+    assert p.read_text() == "# t\n\n- [ ] One {issue: Issue-1, est: 4-6h, est_src: confirmed}\n"
+    monkeypatch.undo()
+    # the next run never replaces that key
+    res = we.write_estimates(p, {"issue": "Issue-1"}, {"est": "8-10h"}, "confirmed")
+    assert res.lines == ["Issue-1: est_src: confirmed has no record entry; est is operator-owned "
+                         "(remove est_src, or reset est to ?w to hand it back)",
+                         "Issue-1: est kept '4-6h' (operator-owned: est_src has no record entry); "
+                         "not replaced by '8-10h'"]
+    # the printed remedy: reset to ?w, re-run; the key is written with its entry
+    p.write_text(p.read_text().replace("est: 4-6h", "est: ?w"))
+    res = we.write_estimates(p, {"issue": "Issue-1"}, {"est": "4-6h"}, "confirmed")
+    assert res.rc == 0
+    assert p.read_text() == "# t\n\n- [ ] One {issue: Issue-1, est: 4-6h, est_src: confirmed}\n"
+    assert we.load_record(rp).get(("issue", "Issue-1"), "est") == ("4-6h", "confirmed")
+
+
+def test_check_vetoes_a_regenerated_line(tmp_path, monkeypatch):
+    text = "# t\n\n- [ ] One {issue: Issue-1, est: ?w, est: ?w}\n"
+    p = _wbs(tmp_path, text)
+    monkeypatch.setattr(we.wbs_parser, "splice_node_line", lambda body, meta: body)
+    res = we.write_estimates(p, {"issue": "Issue-1"}, {"est": "4-6h"}, "confirmed")
+    assert res.rc == 1 and not res.wrote
+    assert res.lines[-1].startswith(f"cannot write {p}: ")
+    assert p.read_bytes() == text.encode() and _record_bytes(tmp_path) is None
+
+
+def test_uneditable_line_writes_nothing(tmp_path):
+    text = "# t\n\n- [ ] One {issue: Issue-1, est: ?w, est: ?w}\n"
+    p = _wbs(tmp_path, text)
+    res = we.write_estimates(p, {"issue": "Issue-1"}, {"est": "4-6h"}, "confirmed")
+    assert res.rc == 1
+    assert res.lines[-1] == "Issue-1: line 3 cannot be edited in place; nothing written"
+    assert p.read_bytes() == text.encode() and _record_bytes(tmp_path) is None
+
+
+def test_unreadable_record_writes_nothing(tmp_path):
+    text = "# t\n\n- [ ] One {issue: Issue-1, est: ?w}\n"
+    p = _wbs(tmp_path, text)
+    rp = tmp_path / we.RECORD_NAME
+    rp.write_bytes(b"<<<<<<< HEAD\n")
+    res = we.write_estimates(p, {"issue": "Issue-1"}, {"est": "4-6h"}, "confirmed")
+    assert res.rc == 1 and len(res.lines) == 1
+    assert res.lines[0].startswith(f"ownership record {rp} is unreadable (")
+    assert p.read_bytes() == text.encode() and rp.read_bytes() == b"<<<<<<< HEAD\n"
+
+
+def test_path_target_on_a_bare_issueless_leaf(tmp_path):
+    p = _wbs(tmp_path, "# t\n\n- [ ] Epic\n  - [ ] Write docs\n")
+    res = we.write_estimates(p, {"path": ["Epic", "Write docs"]}, {"tok": "1-3M"}, "derived")
+    assert res.rc == 0 and res.lines == ["'Write docs': tok set to '1-3M' (derived)"]
+    assert p.read_text() == "# t\n\n- [ ] Epic\n  - [ ] Write docs {tok: 1-3M, tok_src: derived}\n"
+    assert _record_bytes(tmp_path).decode() == (
+        HEADER + '{"path": ["Epic", "Write docs"], "key": "tok", "value": "1-3M", "src": "derived"}\n')
+
+
+def test_duplicate_rows_write_nothing(tmp_path):
+    text = "# t\n\n- [ ] A {issue: Issue-1, est: ?w}\n- [ ] B {issue: Issue-1, est: ?w}\n"
+    p = _wbs(tmp_path, text)
+    res = we.write_estimates(p, {"issue": "Issue-1"}, {"est": "4-6h"}, "confirmed")
+    assert (res.rc, res.wrote) == (0, False)
+    assert res.lines == ["Issue-1: 2 rows name this issue (lines 3, 4); no estimate key written"]
+    assert p.read_bytes() == text.encode()
+
+
+def test_issue_node_with_children_writes_nothing(tmp_path):
+    text = "# t\n\n- [ ] A {issue: Issue-1, est: ?w}\n  - [ ] sub\n"
+    p = _wbs(tmp_path, text)
+    res = we.write_estimates(p, {"issue": "Issue-1"}, {"est": "4-6h"}, "confirmed")
+    assert (res.rc, res.lines) == (0, ["Issue-1: the issue's row (line 3) has children; "
+                                       "no estimate key written"])
+    assert p.read_bytes() == text.encode()
+
+
+def test_no_leaf_without_add_missing(tmp_path):
+    text = "# t\n\n- [ ] A {issue: Issue-1}\n"
+    p = _wbs(tmp_path, text)
+    res = we.write_estimates(p, {"issue": "Issue-7"}, {"est": "4-6h"}, "confirmed")
+    assert (res.rc, res.lines) == (1, ["Issue-7: no WBS.md row names this issue; no estimate key written"])
+    assert p.read_bytes() == text.encode()
+
+
+def test_added_leaf_under_unassigned(tmp_path):
+    devdoc = tmp_path
+    (devdoc / "Issue-7").mkdir()
+    (devdoc / "Issue-7" / "checklist.md").write_text(
+        "## Revision 1\n\n- [x]  0. pull\n- [ ]  1. research\n", encoding="utf-8")
+    text = "# t\n\n- [ ] A {issue: Issue-1}\n"
+    p = _wbs(tmp_path, text)
+    res = we.write_estimates(p, {"issue": "Issue-7"}, {"est": "4-6h", "tok": "1-3M"}, "confirmed",
+                             devdoc_dir=devdoc, add_missing=True)
+    assert res.rc == 0
+    assert p.read_text() == text + (
+        "- [ ] Unassigned\n"
+        "  - [~] Issue-7 {issue: Issue-7, est: 4-6h, est_src: confirmed, tok: 1-3M, "
+        "tok_src: confirmed, status_src: checklist}\n")
+    # no checklist: pending, no status_src; an existing Unassigned is reused
+    res = we.write_estimates(p, {"issue": "Issue-8"}, {"est": "1h"}, "confirmed",
+                             devdoc_dir=devdoc, add_missing=True)
+    assert res.rc == 0
+    assert p.read_text().endswith("  - [ ] Issue-8 {issue: Issue-8, est: 1h, est_src: confirmed}\n")
+
+
+def test_excluded_issue_is_not_added(tmp_path):
+    text = "# t\n\n<!-- wbs-exclude: Issue-7 -->\n- [ ] A {issue: Issue-1}\n"
+    p = _wbs(tmp_path, text)
+    res = we.write_estimates(p, {"issue": "Issue-7"}, {"est": "4-6h"}, "confirmed", add_missing=True)
+    assert (res.rc, res.wrote) == (0, False)
+    assert res.lines == ["Issue-7 is listed in a wbs-exclude line (line 3); not added"]
+    assert p.read_bytes() == text.encode()
+
+
+def test_sources_find_the_leaf_by_the_shared_rule(tmp_path):
+    p = _wbs(tmp_path, "# t\n\n- [ ] Twelve {issue: Issue-PROJ-12, est: ?w}\n")
+    sources = [{"prefix": "Issue-", "backend": "jira", "keyprefix": "PROJ"}]
+    res = we.write_estimates(p, {"issue": "Issue-12"}, {"est": "4-6h"}, "confirmed",
+                             sources=sources, add_missing=True)
+    assert res.rc == 0
+    assert p.read_text() == "# t\n\n- [ ] Twelve {issue: Issue-PROJ-12, est: 4-6h, est_src: confirmed}\n"
+    # the entry is keyed by the leaf's issue value as written
+    assert we.load_record(tmp_path / we.RECORD_NAME).get(("issue", "Issue-PROJ-12"), "est") == (
+        "4-6h", "confirmed")

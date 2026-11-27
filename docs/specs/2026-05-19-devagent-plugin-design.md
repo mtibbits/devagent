@@ -4488,7 +4488,9 @@ exhausted, nothing is written and `wbs update`/`wbs exclude`/`wbs init` exit `1`
 naming the file. Any new
 `WBS.md` writer must write through `write_markdown` or `write_document`.
 A test guards this over `wbs-import.py`, `wbs-init.sh`, `wbs-update.sh`,
-`wbs-order.sh`, `wbs-exclude.sh` and `lib/wbs-exclude.py` (#761), and over `wbs-parser.py`'s own writers (`write_update`
+`wbs-order.sh`, `wbs-exclude.sh` and `lib/wbs-exclude.py` (#761), `lib/wbs-estimate.py`
+(#754; `WBS.md` through `write_markdown`, its ownership record through
+`write_document`), and over `wbs-parser.py`'s own writers (`write_update`
 for `wbs update` and `order_file` for `wbs order`, #803), whose only direct
 write is `write_document`; a new writer file must join that list. Plain `wbs init`
 now runs `python3`, like `show` and `update`. The `source_text` field

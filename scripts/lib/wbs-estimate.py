@@ -33,6 +33,18 @@ def _load_parser():
 
 wbs_parser = _load_parser()
 
+
+def _load_tracker():
+    path = Path(__file__).resolve().parent / "wbs-tracker.py"
+    spec = importlib.util.spec_from_file_location("_wbs_estimate_wbs_tracker", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+trk = _load_tracker()
+PLUGIN_ROOT = str(Path(__file__).resolve().parent.parent.parent)
+
 RECORD_NAME = "WBS-ownership.jsonl"
 HEADER_LINE = '{"devagent_wbs_ownership": 1}'
 SOURCES = ("confirmed", "derived", "edited")
@@ -436,3 +448,159 @@ def apply(node: dict, record: Record, identity, values: dict, source: str) -> li
             out.append(f"{label}: {key} kept '{_show(cur)}' (operator-owned: {why}); "
                        f"not replaced by '{v}'")
     return out
+
+
+# --- the write path -------------------------------------------------------------
+
+class Result:
+    """`write_estimates`' outcome: `rc` (0 done or nothing to do, 1 nothing
+    written or a partial write), `lines` (unprefixed), `wrote`."""
+
+    def __init__(self, rc: int, lines: list[str], wrote: bool = False):
+        self.rc, self.lines, self.wrote = rc, lines, wrote
+
+    def __repr__(self) -> str:
+        return f"Result(rc={self.rc}, wrote={self.wrote}, lines={self.lines!r})"
+
+
+def add_unassigned_leaf(tree: dict, issue: str, meta: dict, glyph: str,
+                        status_src: str | None) -> dict:
+    """A new leaf for `issue` under the top-level `Unassigned` node (created
+    at the end when missing), as `wbs update`'s auto-add builds it. `meta`
+    is used as given; `status_src` is appended when not None."""
+    unassigned = next((n for n in tree["children"] if n["text"] == "Unassigned"), None)
+    if unassigned is None:
+        unassigned = {"text": "Unassigned", "state": "pending", "glyph": " ", "depth": 1,
+                      "meta": {}, "meta_unknown_keys": [], "children": [], "source_line": 0}
+        tree["children"].append(unassigned)
+    if status_src is not None:
+        meta["status_src"] = status_src
+    node = {"text": issue, "state": wbs_parser.STATE_GLYPHS.get(glyph, "pending"),
+            "glyph": glyph, "depth": unassigned.get("depth", 1) + 1, "meta": meta,
+            "meta_unknown_keys": [], "children": [], "source_line": 0}
+    unassigned["children"].append(node)
+    return node
+
+
+def _locate(tree: dict, target: dict, sources) -> tuple[list, list]:
+    """The nodes the target names, each as (node, ancestors)."""
+    hits = []
+    if "issue" in target:
+        want = target["issue"]
+        look = lambda iid: trk.parse_leaf(sources, iid)  # noqa: E731
+        for node, anc in _walk(tree):
+            if trk.same_issue(sources, node.get("meta", {}).get("issue"), want, resolve=look):
+                hits.append((node, anc))
+    else:
+        want = tuple(target["path"])
+        for node, anc in _walk(tree):
+            if tuple(a["text"] for a in anc) + (node["text"],) == want:
+                hits.append((node, anc))
+    return hits
+
+
+def _one_line_check(line_index: int, spliced: str):
+    """check(old, new): the same line count, every line but the target's
+    byte-identical, and the target's body the pre-flight's splice."""
+    def check(old: str, new: str) -> bool:
+        a, b = old.splitlines(keepends=True), new.splitlines(keepends=True)
+        if len(a) != len(b):
+            return False
+        for i, (x, y) in enumerate(zip(a, b)):
+            if i != line_index:
+                if x != y:
+                    return False
+                continue
+            bx, by = wbs_parser._body(x), wbs_parser._body(y)
+            if by != spliced or x[len(bx):] != y[len(by):]:
+                return False
+        return True
+    return check
+
+
+def write_estimates(wbs_path, target, values, source, *, sources=(), project=None,
+                    devdoc_dir=None, add_missing=False) -> Result:
+    """Write estimate values onto one WBS.md leaf by the reconcile and write
+    rules (#754; spec §13.8), the one write path for `est` and `tok`.
+
+    `target` is `{"issue": id}` (found by `same_issue` over `sources`, the
+    config-built source table `wbs update` uses) or `{"path": [ancestor
+    texts…, leaf text]}`; `values` holds `est`, `tok` or both, each a time or
+    token estimate; `source` (no default) is `confirmed`, `derived` or
+    `edited`. `add_missing` (step 7 only) adds a missing issue under
+    `Unassigned`, unless a wbs-exclude line names it.
+
+    The caller holds the devDoc lock (#749) around the call: this parses
+    WBS.md and loads the record itself, writes WBS.md through
+    `write_markdown` (one line changed, or whole lines inserted), then the
+    record through `write_document`. Raises ValueError for a bad value or
+    source; every other failure is `rc` 1 with a line.
+    """
+    _check_values(values, source)
+    wbs_path = str(wbs_path)
+    label = target["issue"] if "issue" in target else f"'{target['path'][-1]}'"
+    try:
+        tree = wbs_parser.parse_file(wbs_path, project=project)
+    except (OSError, UnicodeDecodeError) as e:
+        return Result(1, [f"cannot read {wbs_path}: {e}; no estimate key written"])
+    record = load_record(record_path(wbs_path))
+    if record.status == "unreadable":
+        return Result(1, [unreadable_line(record)])
+    hits = _locate(tree, target, list(sources))
+    lines: list[str] = []
+    added = False
+    if len(hits) > 1:
+        at = ", ".join(str(n.get("source_line")) for n, _a in hits)
+        return Result(0, [f"{label}: {len(hits)} rows name this issue (lines {at}); "
+                          "no estimate key written"])
+    if hits and hits[0][0].get("children"):
+        node = hits[0][0]
+        return Result(0, [f"{label}: the issue's row (line {node.get('source_line')}) has children; "
+                          "no estimate key written"])
+    if not hits:
+        if not (add_missing and "issue" in target):
+            return Result(1, [f"{label}: no WBS.md row names this issue; no estimate key written"])
+        issue = target["issue"]
+        look = lambda iid: trk.parse_leaf(list(sources), iid)  # noqa: E731
+        excluded_at = next((ln for ln, x in tree.get("exclusions", [])
+                            if trk.same_issue(list(sources), x, issue, resolve=look)), None)
+        if excluded_at is not None:
+            return Result(0, [f"{issue} is listed in a wbs-exclude line (line {excluded_at}); not added"])
+        local = trk.checklist_state(Path(devdoc_dir), issue) if devdoc_dir else None
+        got = trk.resolve(" ", "none", local, None, mr_hold=False)
+        glyph, status_src = got if got is not None else (" ", None)
+        node = add_unassigned_leaf(tree, issue, {"issue": issue, "est": "?w"}, glyph, None)
+        identity = ("issue", issue)
+        lines += apply(node, record, identity, values, source)
+        if status_src is not None:
+            node["meta"]["status_src"] = status_src
+        added = True
+        check = wbs_parser.inserted_only
+    else:
+        node, anc = hits[0]
+        identity = leaf_identity(node, anc)
+        lines += reconcile(tree, record, nodes=[node])
+        lines += apply(node, record, identity, values, source)
+        at = _line_body(tree, node)
+        line_no, body = at
+        spliced = wbs_parser.splice_node_line(body, node["meta"])
+        if spliced is None:
+            return Result(1, lines + [f"{_label(identity)}: line {line_no} cannot be edited in place; "
+                                      "nothing written"])
+        check = _one_line_check(line_no - 1, spliced)
+    try:
+        wrote = wbs_parser.write_markdown(wbs_path, tree, check)
+    except (ValueError, OSError) as e:
+        return Result(1, lines + [f"cannot write {wbs_path}: {e}; nothing written"])
+    try:
+        record_dirty = record.dirty
+        record.save()
+    except Exception as e:  # noqa: BLE001 — any save failure is reported, never raised
+        if not wrote:
+            return Result(1, lines + [f"cannot write {record.path}: {e}; nothing written"])
+        who = target["issue"] if "issue" in target else "<issue>"
+        return Result(1, lines + [
+            f"WBS.md was written but {record.path} was not ({e}); the keys just written have no "
+            "record entry and are operator-owned; fix the cause, reset them to ?w, and re-run: "
+            f"bash {PLUGIN_ROOT}/scripts/wbs-estimate.sh confirm {project or '<project>'} {who}"], True)
+    return Result(0, lines, wrote or record_dirty or added)
