@@ -590,8 +590,13 @@ def copy_confirmed(node) -> None:
     rc, values, lines = est_lib.decide_plan(plan, active_issue)
     if rc != est_lib.EXIT_COPY:
         if rc != 0:
+            # The auto-add never fills an existing leaf, so a re-run of wbs
+            # update would not copy: the remedy is the step-7 entry point.
+            rerun = (f"bash {est_lib.PLUGIN_ROOT}/scripts/wbs-estimate.sh confirm "
+                     f"{os.environ['WBS_PROJECT']} {active_issue}")
             for line in lines:
-                say(f"wbs update: {line}; the new leaf keeps est: ?w")
+                say(f"wbs update: {line.removesuffix(' and re-run')}; the new leaf keeps est: ?w; "
+                    f"once the line reads, copy it with: {rerun}")
         return
     for line in est_lib.apply(node, record, ("issue", active_issue), values, "confirmed"):
         say(f"wbs update: {line}")

@@ -1542,6 +1542,24 @@ _seed754() {
   done
 }
 
+@test "wbs update's remedy for a malformed confirmed line on a new leaf runs the step-7 entry point (#754)" {
+  _seed754
+  _active754
+  _plan754 Issue-7 'est: 3 days'
+  run bash "$REPO/scripts/wbs.sh" update testproj
+  [ "$status" -eq 0 ]
+  grep -qxF -- '  - [ ] Issue-7 {issue: Issue-7, est: ?w}' "$TMPDEV/WBS.md"
+  local remedy="bash $REPO/scripts/wbs-estimate.sh confirm testproj Issue-7"
+  [[ "$output" == *"; the new leaf keeps est: ?w; once the line reads, copy it with: $remedy"* ]]
+  [[ "$output" != *"and re-run"* ]]
+  # the printed remedy: fix the line, run the printed command; the leaf is filled and owned
+  _plan754 Issue-7 'est: 4-6h'
+  run $remedy
+  [ "$status" -eq 0 ]
+  grep -qF 'Issue-7 {issue: Issue-7, est: 4-6h, est_src: confirmed}' "$TMPDEV/WBS.md"
+  grep -qF '{"issue": "Issue-7", "key": "est", "value": "4-6h", "src": "confirmed"}' "$TMPDEV/WBS-ownership.jsonl"
+}
+
 @test "wbs update auto-adds ?w with no issue dir and with an unreadable imPlan.md (#754)" {
   _seed754
   _active754

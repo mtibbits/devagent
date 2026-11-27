@@ -599,6 +599,10 @@ def write_estimates(wbs_path, target, values, source, *, sources=(), project=Non
     else:
         node, anc = hits[0]
         identity = leaf_identity(node, anc)
+        if identity[0] == "path" and not all(identity[1]):
+            # The record's reader refuses an empty path component (`_entry`).
+            return Result(1, [f"{label}: a path with an empty row text has no record identity; "
+                              "no estimate key written"])
         same = index_leaves(tree).get(identity, [])
         if len(same) != 1:
             # Its record identity names more rows than the one located (a path

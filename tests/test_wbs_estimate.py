@@ -776,3 +776,29 @@ def test_sources_generator_keeps_the_shared_exclusion_rule(tmp_path):
                              sources=gen, add_missing=True)
     assert res.lines == ["Issue-12 is listed in a wbs-exclude line (line 3); not added"]
     assert p.read_bytes() == text.encode()
+
+
+def test_path_identity_with_an_empty_text_writes_nothing(tmp_path):
+    # The record's reader refuses an empty path component, so the writer must
+    # never save one: a leaf or an ancestor with no text has no path identity.
+    for text, path in (("# t\n\n- [ ] Epic\n  - [ ] {est: ?w}\n", ["Epic", ""]),
+                       ("# t\n\n- [ ] {est: ?w}\n  - [ ] leaf {est: ?w}\n", ["", "leaf"])):
+        p = _wbs(tmp_path, text)
+        res = we.write_estimates(p, {"path": path}, {"est": "4h"}, "confirmed")
+        assert (res.rc, res.wrote) == (1, False)
+        assert res.lines == [f"'{path[-1]}': a path with an empty row text has no record identity; "
+                             "no estimate key written"]
+        assert p.read_bytes() == text.encode()
+        assert not (tmp_path / we.RECORD_NAME).exists()
+
+
+def test_a_saved_record_loads_ok(tmp_path):
+    # Anything Record.save writes, load_record reads back as `ok`, unchanged.
+    path = tmp_path / we.RECORD_NAME
+    rec = we.Record(path, "absent")
+    rec.set(("issue", "Issue-1"), "est", "4-6h", "confirmed")
+    rec.set(("issue", "Issue-1"), "tok", "1M", "derived")
+    rec.set(("path", ("Epic", "leaf é")), "est", "2h", "derived")
+    rec.save()
+    back = we.load_record(path)
+    assert (back.status, back.entries) == ("ok", rec.entries)
