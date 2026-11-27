@@ -627,9 +627,9 @@ CHARS_PY="$PLUGIN_ROOT/scripts/lib/chars.py"
 _allowf() { ALLOW="$BATS_TEST_TMPDIR/allow.json"; printf '%s' "$1" > "$ALLOW"; }
 
 @test "render: an allowlisted U+200F is escaped in the title, a label and the body" {
-  _allowf '["‏"]'
-  GH_STUB_LABELS_JSON='[{"name": "bug"}, {"name": "x‏y"}]' \
-    _fields '"Body a‏b."' '"T‏T"'
+  _allowf '["\u200f"]'
+  GH_STUB_LABELS_JSON='[{"name": "bug"}, {"name": "x\u200fy"}]' \
+    _fields '"Body a\u200fb."' '"T\u200fT"'
   _render
   [ "$status" -eq 0 ] || { echo "rc=$status $stderr" >&2; return 1; }
   [ "$(head -n 1 "$OUT")" = '# acme/widgets#7 '$'\xe2\x80\x94'' T<U+200F>T' ]
@@ -639,8 +639,8 @@ _allowf() { ALLOW="$BATS_TEST_TMPDIR/allow.json"; printf '%s' "$1" > "$ALLOW"; }
 }
 
 @test "render: three allowlisted in a row stay raw" {
-  _allowf '["‏"]'
-  _fields '"a‏‏‏b"'
+  _allowf '["\u200f"]'
+  _fields '"a\u200f\u200f\u200fb"'
   _render
   [ "$status" -eq 0 ]
   [ "$(_count "$OUT" 'a\xe2\x80\x8f\xe2\x80\x8f\xe2\x80\x8fb')" -eq 1 ]
@@ -649,8 +649,8 @@ _allowf() { ALLOW="$BATS_TEST_TMPDIR/allow.json"; printf '%s' "$1" > "$ALLOW"; }
 
 @test "render: [] escapes nothing" {
   _allowf '[]'
-  GH_STUB_LABELS_JSON='[{"name": "x‏y"}]' _fields '"a‏b ‮ c"' '"T​"'
-  _comments 1 "$(_tc c1 bob '"d‏e"')"
+  GH_STUB_LABELS_JSON='[{"name": "x\u200fy"}]' _fields '"a\u200fb \u202e c"' '"T\u200b"'
+  _comments 1 "$(_tc c1 bob '"d\u200fe"')"
   _render
   [ "$status" -eq 0 ]
   cp "$OUT" "$BATS_TEST_TMPDIR/five"
@@ -665,13 +665,13 @@ _allowf() { ALLOW="$BATS_TEST_TMPDIR/allow.json"; printf '%s' "$1" > "$ALLOW"; }
 }
 
 @test "render: the chars escape comes before the control-byte escape" {
-  _allowf '["‏"]'
-  GH_STUB_LABELS_JSON='[{"name": "a‏\tb"}]' _fields '"Body."' '"x\u0007y"'
+  _allowf '["\u200f"]'
+  GH_STUB_LABELS_JSON='[{"name": "a\u200f\tb"}]' _fields '"Body."' '"x\u0007y"'
   _render
   [ "$status" -eq 0 ]
   grep -qx -- '- Labels: a<U+200F><U+0009>b' "$OUT"
   [[ "$(head -n 1 "$OUT")" == *' x<U+0007>y' ]]
-  _allowf '["‏", "\u0007"]'
+  _allowf '["\u200f", "\u0007"]'
   _render
   [ "$status" -eq 0 ]
   [[ "$(head -n 1 "$OUT")" == *' x<U+0007>y' ]]
@@ -679,8 +679,8 @@ _allowf() { ALLOW="$BATS_TEST_TMPDIR/allow.json"; printf '%s' "$1" > "$ALLOW"; }
 
 @test "render: a control byte inside an allowlisted run keeps the run raw (chars escape first)" {
   # Escaped first, BEL would split the run into two passable singles.
-  _allowf '["‏"]'
-  GH_STUB_LABELS_JSON='[{"name": "a‏\u0007‏b"}]' _fields '"Body."'
+  _allowf '["\u200f"]'
+  GH_STUB_LABELS_JSON='[{"name": "a\u200f\u0007\u200fb"}]' _fields '"Body."'
   _render
   [ "$status" -eq 0 ]
   [ "$(_count "$OUT" 'a\xe2\x80\x8f<U+0007>\xe2\x80\x8fb')" -eq 1 ]
@@ -692,9 +692,9 @@ label line 1 U+200F" ]
 }
 
 @test "render: an allowlisted U+200F is escaped in State and Author" {
-  _allowf '["‏"]'
+  _allowf '["\u200f"]'
   _fields '"Body."'
-  _fset '.state = "op‏en" | .author = "@ali‏ce"'
+  _fset '.state = "op\u200fen" | .author = "@ali\u200fce"'
   _render
   [ "$status" -eq 0 ]
   grep -qx -- '- State: op<U+200F>en' "$OUT"
@@ -706,7 +706,7 @@ label line 1 U+200F" ]
 @test "render then scan: CRLF body" {
   _allowf '[]'
   # CR CR LF, then CRLF: the body's line ends are kept byte for byte.
-  _fields '"one\r\r\ntwo\r\nthree ‮"'
+  _fields '"one\r\r\ntwo\r\nthree \u202e"'
   _render
   [ "$status" -eq 0 ]
   python3 -I -c 'import sys; assert b"one\r\r\ntwo\r\nthree " in open(sys.argv[1], "rb").read()' "$OUT"
@@ -717,13 +717,13 @@ body line 3 U+202E" ]
 }
 
 @test "render then scan" {
-  _allowf '["‏"]'
-  GH_STUB_LABELS_JSON='[{"name": "x‏"}]' _fields '"a‏b ‏‏c"' '"T‏"'
+  _allowf '["\u200f"]'
+  GH_STUB_LABELS_JSON='[{"name": "x\u200f"}]' _fields '"a\u200fb \u200f\u200fc"' '"T\u200f"'
   _render
   [ "$status" -eq 0 ]
   run --separate-stderr python3 -I -X utf8 "$CHARS_PY" scan --candidate "$OUT"
   [ "$output" = "hits 0" ]
-  _fields '"a‏‏‏b"'
+  _fields '"a\u200f\u200f\u200fb"'
   _render
   run --separate-stderr python3 -I -X utf8 "$CHARS_PY" scan --candidate "$OUT"
   [ "${lines[0]}" = "hits 3" ]
@@ -772,7 +772,7 @@ body line 3 U+202E" ]
 }
 
 @test "staging: render passes TRUST_VAL[allowed_chars]" {
-  _fields '"a‏b"'
+  _fields '"a\u200fb"'
   local leg
   for leg in with-key without-key undeclared; do
     run --separate-stderr bash -c '

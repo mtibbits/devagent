@@ -545,8 +545,8 @@ _staged() {
 
 @test "floor: chars uses the spans sidecar when floor_run is given one" {
   # A hit after the body's own full trailer, and one in a trusted comment.
-  _staged '"one\n\n---\n\n## Comments (0)\n\ntail‮"' 1 \
-    '{"id":"c1","author":"bob","created":"2026-11-20T10:00:00Z","body":"x‮"}'
+  _staged '"one\n\n---\n\n## Comments (0)\n\ntail\u202e"' 1 \
+    '{"id":"c1","author":"bob","created":"2026-11-20T10:00:00Z","body":"x\u202e"}'
   run --separate-stderr floor_run "$C" "$C.spans.json"
   [ "$status" -eq 0 ]
   [ "$output" = "chars

@@ -293,7 +293,7 @@ _passed() {
 @test "never: a released chars quarantine quarantines again on host A and on host B" {
   # The ticket also exceeds size_cap: the waived size line proves the PASS.
   qf_policy separate 'size_cap = 100'
-  qf_ticket '"Body ‮, long enough to exceed the size cap of this policy."'
+  qf_ticket '"Body \u202e, long enough to exceed the size cap of this policy."'
   run --separate-stderr "$PULL" wid origin 9
   _rc 6
   [ "$(_reason 9)" = "reason size" ]
