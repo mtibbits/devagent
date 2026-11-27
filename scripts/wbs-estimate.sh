@@ -118,8 +118,8 @@ _skipped() {
 }
 
 rc=0
-env "${src_env[@]}" WBS_EST_LINES="$lines_file" DEVDOC_DIR="$devdoc_dir" \
-  python3 "$engine" plan "$plan" "$issue" || rc=$?
+env "${src_env[@]}" DEVDOC_DIR="$devdoc_dir" \
+  python3 "$engine" plan "$plan" "$issue" >>"$lines_file" || rc=$?
 case "$rc" in
   5) ;;                 # a confirmed estimate to copy
   0|3) _log_messages; exit "$rc" ;;
@@ -135,8 +135,8 @@ if ! devdoc_lock_acquire "$devdoc_dir" "$issue" "$rerun"; then
   exit 1
 fi
 rc=0
-env "${src_env[@]}" WBS_EST_LINES="$lines_file" DEVDOC_DIR="$devdoc_dir" \
-  python3 "$engine" confirm "$plan" "$wbs" "$issue" || rc=$?
+env "${src_env[@]}" DEVDOC_DIR="$devdoc_dir" \
+  python3 "$engine" confirm "$plan" "$wbs" "$issue" >>"$lines_file" || rc=$?
 devdoc_lock_release
 case "$rc" in
   0|3) _log_messages; exit "$rc" ;;

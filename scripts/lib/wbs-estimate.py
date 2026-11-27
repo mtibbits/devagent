@@ -614,9 +614,10 @@ def write_estimates(wbs_path, target, values, source, *, sources=(), project=Non
 #   wbs-estimate.py confirm <imPlan.md> <WBS.md> <issue>
 #
 # Env: WBS_EST_PROJECT and WBS_EST_{ORIGIN,FORK}_{BACKEND,REPO,PREFIX} (config.sh
-# `wbs_sources_env`), DEVDOC_DIR, WBS_EST_LINES (a file that receives every
-# message, unprefixed, UTF-8, LF). Each message also goes to stderr as
-# `wbs estimate: <line>`, ASCII-escaped.
+# `wbs_sources_env`) and DEVDOC_DIR. Every message goes to stdout unprefixed
+# (bytes, UTF-8, LF: the wrapper appends stdout to its lines file and logs
+# each line) and to stderr as `wbs estimate: <line>`, ASCII-escaped. The
+# library opens no file for writing (the write guard, tests/test_wbs_import.py).
 # Exit codes: 0 done (or nothing to copy); 1 nothing written; 3 the confirmed
 # line is malformed (plan-bad on the line tighten writes); 5 (`plan` only) a
 # confirmed estimate is there to copy.
@@ -685,21 +686,20 @@ def decide_plan(plan_path, issue: str) -> tuple[int, dict, list[str]]:
 
 
 def _emit(lines: list[str]) -> None:
-    """Each line to stderr (ASCII-escaped, prefixed) and to WBS_EST_LINES
-    (unprefixed, UTF-8, LF). A print error never changes the exit code."""
-    dest = os.environ.get("WBS_EST_LINES")
+    """Each line to stderr (ASCII-escaped, prefixed) and to stdout (unprefixed,
+    UTF-8 bytes, LF). A print error never changes the exit code."""
     for line in lines:
         try:
-            sys.stderr.write("wbs estimate: " + line.encode("ascii", "backslashreplace").decode("ascii") + "\n")
+            sys.stderr.write("wbs estimate: "
+                             + line.encode("ascii", "backslashreplace").decode("ascii") + "\n")
             sys.stderr.flush()
         except Exception:  # noqa: BLE001
             pass
-        if dest:
-            try:
-                with open(dest, "ab") as f:
-                    f.write(line.replace("\r", " ").replace("\n", " ").encode("utf-8") + b"\n")
-            except OSError:
-                pass
+        try:
+            sys.stdout.buffer.write(line.replace("\r", " ").replace("\n", " ").encode("utf-8") + b"\n")
+            sys.stdout.buffer.flush()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 USAGE = ("usage: wbs-estimate.py plan <imPlan.md> <issue> | "
