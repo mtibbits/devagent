@@ -240,8 +240,14 @@ log_append "$issue_dir" cleanup "tree restored; devdoc commit and state GC follo
 # resolves the auto-add candidate as the close always has: an explicit pin
 # still wins, the slot rung is skipped (#749). Unheld: wbs-update.sh takes
 # the lock for its own write, after its tracker calls.
-"$DEVAGENT_ROOT/scripts/wbs-update.sh" --if-exists --skip-state-slot "$project" || \
+# Exit 4 (#754): WBS.md was written but its ownership record was not.
+wbs_rc=0
+"$DEVAGENT_ROOT/scripts/wbs-update.sh" --if-exists --skip-state-slot "$project" || wbs_rc=$?
+if [ "$wbs_rc" -eq 4 ]; then
+    warn "cleanup: WBS.md was updated but its ownership record was not saved (non-fatal) - the estimate keys it just wrote read as operator-owned; fix the cause, then re-run /devagent:wbs update $project"
+elif [ "$wbs_rc" -ne 0 ]; then
     warn "cleanup: wbs reconcile failed (non-fatal) - the WBS leaf for $issue_arg was NOT updated; after the close, re-run /devagent:wbs update $project"
+fi
 
 # Commit devdoc if permitted (#749 hold 2: lookup, report, commit and GC).
 if [ "$commit_devdoc" = "true" ]; then
