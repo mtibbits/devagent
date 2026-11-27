@@ -17,7 +17,8 @@
 # `wbs_estimate: <line>`; a log failure is one warning and never fails the copy.
 #
 # Exit codes: 0 done (written, nothing to copy, or values kept; also no
-# WBS.md); 1 nothing written (the lock, an unreadable WBS.md or record, a
+# WBS.md); 1 not completed: nothing written, or a partial write its line
+# names (the lock, an unreadable WBS.md or record, a
 # refused or failed write, a malformed estimate line that is not the confirmed
 # line) — logged as `wbs_estimate: skipped (<cause>); re-run: …`; 2 usage,
 # unknown project, unset devdoc_dir, no issue; 3 the confirmed line itself is

@@ -5148,9 +5148,10 @@ wrong shape (`key` not `est`/`tok`, `src` not `confirmed`/`derived`, an empty
 string or list), two entries share a leaf and key, or the file cannot be
 read for any reason but its absence. An unreadable record stops everything:
 no estimate key is written or reconciled, its bytes stay, and one line names
-the remedy: mid-merge (the path is unmerged), keep one header and every entry
-line from both sides, then `git -C <devdoc> add WBS-ownership.jsonl`; tracked
-with a readable committed copy, `git -C <devdoc> checkout -- WBS-ownership.jsonl`;
+the remedy: mid-merge (the path is unmerged), keep one header and one entry
+line per leaf and key from both sides, then `git -C <devdoc> add WBS-ownership.jsonl`; tracked
+with a readable committed copy, `git -C <devdoc> checkout -- WBS-ownership.jsonl`
+(entries written since the last devDoc commit are lost; their keys read as orphans);
 otherwise (untracked, or the committed copy is unreadable too) fix it by hand
 or delete it, after which every devagent-written key reads as an orphan until
 reset to `?w`.
@@ -5217,7 +5218,8 @@ when there is no `WBS.md`; read the plan's confirmed estimate unlocked; then
 under the lock re-read it and call `write_estimates(..., "confirmed",
 add_missing=True)`. Messages go to stderr (`wbs estimate: …`) and to the
 issue's checklist log (`wbs_estimate: …`). Exit codes: 0 done (written,
-nothing to copy, or values kept); 1 nothing written (the lock, an unreadable
+nothing to copy, or values kept); 1 not completed: nothing written, or a
+partial write its line names (the lock, an unreadable
 `WBS.md` or record, a refused or failed write, a malformed estimate line that
 is not the confirmed line), logged as `skipped (<cause>); re-run: …`; 2
 usage, unknown project, unset `devdoc_dir`, no issue; 3 the confirmed line
@@ -5229,8 +5231,8 @@ auto-add just wrote, the line names the step-7 entry point's re-run after a
 reset to `?w`; cleanup warns and points at that line) and 1 when `WBS.md`
 is unchanged (a plain re-run).
 
-**Commit window.** Only cleanup commits the devDoc, so `WBS.md` and the
-record stay uncommitted from step 7 until the project's next cleanup; a
+**Commit window.** Only cleanup commits `WBS.md` and its ownership record,
+so the two stay uncommitted from step 7 until the project's next cleanup; a
 devDoc sync meanwhile can be refused `in-the-way` (§13.2 `update`).
 
 ## 14. Status reports

@@ -257,7 +257,7 @@ print(p.estimate_provenance(m,'est'), p.estimate_provenance(m,'tok'))"
   _confirm
   [ "$status" -eq 1 ]
   local remedy="restore it with: git -C $TMPDEV checkout -- WBS-ownership.jsonl"
-  [[ "$stderr" == *"$remedy"* ]]
+  [[ "$stderr" == *"$remedy (entries written since the last devDoc commit are lost; their keys read as orphans until reset to ?w)"* ]]
   git -C "$TMPDEV" checkout -- WBS-ownership.jsonl
   [ "$(cat "$R")" = "$HDR" ]
   _confirm

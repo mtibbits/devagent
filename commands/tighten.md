@@ -42,8 +42,9 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    `WBS.md` leaf with `est_src`/`tok_src: confirmed`, and never replaces a
    value the operator owns (one `kept` line instead). Exit 0 continues
    (written, nothing to copy, or values kept). On exit 1 (an environmental
-   failure such as the devDoc lock or an unreadable ownership record, or a
-   malformed estimate line that is not the confirmed line), print its
+   failure such as the devDoc lock or an unreadable ownership record, a
+   partial write its line names, or a malformed estimate line that is not
+   the confirmed line), print its
    stderr verbatim; the step proceeds, because the script has logged
    `wbs_estimate: skipped (…); re-run: …` to the checklist. On exit 3, the
    confirmed line itself is malformed: fix it as core-tighten's confirm

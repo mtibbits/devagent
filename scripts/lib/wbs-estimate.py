@@ -250,9 +250,13 @@ def unreadable_line(record: Record) -> str:
     devdoc = os.path.dirname(record.path) or "."
     name = os.path.basename(record.path)
 
+    env = dict(os.environ, GIT_OPTIONAL_LOCKS="0")
+    git_bin = os.environ.get("DEVAGENT_GIT") or "git"
+
     def git(*args) -> subprocess.CompletedProcess | None:
         try:
-            return subprocess.run(["git", "-C", devdoc, *args], capture_output=True, timeout=30)
+            return subprocess.run([git_bin, "-C", devdoc, *args], capture_output=True,
+                                  stdin=subprocess.DEVNULL, env=env, timeout=10)
         except (OSError, subprocess.SubprocessError):
             return None
 
@@ -266,12 +270,14 @@ def unreadable_line(record: Record) -> str:
         unmerged = git("ls-files", "-u", "--", name)
         if unmerged is not None and unmerged.stdout.strip():
             remedy = ("it has a merge conflict: resolve it by keeping one header line and "
-                      "every entry line from both sides (one JSON object per line, no "
+                      "one entry line per leaf and key from both sides (one JSON object per line, no "
                       f"conflict markers), then: git -C {q_dir} add {q_name}")
         else:
             head = git("show", f"HEAD:./{name}")
             if head is not None and head.returncode == 0 and _readable(head.stdout):
-                remedy = f"restore it with: git -C {q_dir} checkout -- {q_name}"
+                remedy = (f"restore it with: git -C {q_dir} checkout -- {q_name} (entries written "
+                          "since the last devDoc commit are lost; their keys read as orphans until "
+                          "reset to ?w)")
             else:
                 remedy = ("the committed copy is unreadable too: fix it by hand (one header line, "
                           f"one entry per line) or {delete}; then commit it")
@@ -384,6 +390,8 @@ def reconcile(tree: dict, record: Record, *, nodes=None, prune: bool = False) ->
                 continue
             if not has_p:
                 continue
+            if wbs_parser.classify_estimate(key, meta.get(key))["class"] in ("absent", "placeholder"):
+                continue  # handed back: the next write fills it, so it is nobody's to report
             prov, invalid = wbs_parser.estimate_provenance(meta, key)
             if not invalid:
                 orphans.append(f"{label}: {pkey}: {prov} has no record entry; {key} is operator-owned "
@@ -646,7 +654,8 @@ def write_estimates(wbs_path, target, values, source, *, sources=(), project=Non
 # (bytes, UTF-8, LF: the wrapper appends stdout to its lines file and logs
 # each line) and to stderr as `wbs estimate: <line>`, ASCII-escaped. The
 # library opens no file for writing (the write guard, tests/test_wbs_import.py).
-# Exit codes: 0 done (or nothing to copy); 1 nothing written; 3 the confirmed
+# Exit codes: 0 done (or nothing to copy); 1 not completed (nothing written,
+# or a partial write its line names); 3 the confirmed
 # line is malformed (plan-bad on the line tighten writes); 5 (`plan` only) a
 # confirmed estimate is there to copy.
 

@@ -802,3 +802,16 @@ def test_a_saved_record_loads_ok(tmp_path):
     rec.save()
     back = we.load_record(path)
     assert (back.status, back.entries) == ("ok", rec.entries)
+
+
+def test_orphan_reset_to_placeholder_end_to_end_reports_no_orphan(tmp_path):
+    # r4 R1 for an orphan, through write_estimates (reconcile, then apply):
+    # a handed-back key is written with one line, never called operator-owned.
+    for meta in ("est: ?w, est_src: confirmed", "est_src: mine"):
+        p = _wbs(tmp_path, f"# t\n\n- [ ] A {{issue: Issue-1, {meta}}}\n")
+        rp = tmp_path / we.RECORD_NAME
+        if rp.exists():
+            rp.unlink()
+        res = we.write_estimates(p, {"issue": "Issue-1"}, {"est": "2h"}, "confirmed")
+        assert (res.rc, res.lines) == (0, ["Issue-1: est set to '2h' (confirmed)"])
+        assert we.load_record(rp).get(("issue", "Issue-1"), "est") == ("2h", "confirmed")
