@@ -1382,3 +1382,39 @@ _stamp() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["gene
     [ "$status" -eq 0 ]
     [[ "$output" != *"actuals"* ]]
 }
+
+# --- #754: the estimate ownership record is owned like WBS.md -------------------
+
+@test "#754: cleanup's commit carries the ownership record with WBS.md" {
+    printf '%s\n' "# $TEST_PROJECT WBS" '' '- [ ] Plan {est: 1w}' '  - [~] Working leaf {issue: Issue-1, est: ?w}' > "$DEVDOC_DIR/WBS.md"
+    printf '# p\n\n### Size estimate\n\n- Estimate (confirmed): {est: 4-6h, tok: 1M}\n' > "$DEVDOC_DIR/Issue-1/imPlan.md"
+    ( cd "$DEVDOC_DIR" && git add -A && git commit -q -m "seed wbs" )
+    _stub_backends
+    run bash "$DEVAGENT_ROOT/scripts/wbs-estimate.sh" confirm "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    [ -f "$DEVDOC_DIR/WBS-ownership.jsonl" ]
+    run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    [[ "$output" != *"unowned"* ]]
+    run git -C "$DEVDOC_DIR" show --name-only --format= HEAD
+    [[ "$output" == *"WBS.md"* ]]
+    [[ "$output" == *"WBS-ownership.jsonl"* ]]
+    run git -C "$DEVDOC_DIR" show HEAD:WBS-ownership.jsonl
+    [[ "$output" == *'{"issue": "Issue-1", "key": "est", "value": "4-6h", "src": "confirmed"}'* ]]
+    [ -z "$(git -C "$DEVDOC_DIR" status --porcelain -- WBS.md WBS-ownership.jsonl)" ]
+}
+
+@test "#754: an unchanged record is not owned; a changed one is never reported unowned" {
+    printf '{"devagent_wbs_ownership": 1}\n' > "$DEVDOC_DIR/WBS-ownership.jsonl"
+    ( cd "$DEVDOC_DIR" && git add -A && git commit -q -m "record" )
+    . "$DEVAGENT_ROOT/scripts/lib/devdoc-repo.sh"
+    devdoc_owned_pathspecs "$DEVDOC_DIR" "$DEVDOC_DIR/Issue-1"
+    [[ " ${DEVDOC_OWNED[*]} " != *"WBS-ownership.jsonl"* ]]
+    printf '{"issue": "Issue-1", "key": "est", "value": "1h", "src": "confirmed"}\n' >> "$DEVDOC_DIR/WBS-ownership.jsonl"
+    devdoc_owned_pathspecs "$DEVDOC_DIR" "$DEVDOC_DIR/Issue-1"
+    [[ " ${DEVDOC_OWNED[*]} " == *":(top,literal)WBS-ownership.jsonl "* ]]
+    run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"unowned"* ]]
+    [ -z "$(git -C "$DEVDOC_DIR" status --porcelain -- WBS-ownership.jsonl)" ]
+}

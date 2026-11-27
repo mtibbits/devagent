@@ -52,23 +52,27 @@ _devdoc_rel() {
 # devdoc_owned_pathspecs <devdoc_dir> <issue_dir> — fill DEVDOC_OWNED=() with
 # the paths a cleanup of <issue_dir> owns, as `:(top,literal)<repo-rel>`
 # pathspecs (cwd-independent, no glob magic): the issue dir, plus
-# <devdoc_dir>/WBS.md when it has changes (the reconcile's output, and any hand
-# edit riding with it). THE ONE DEFINITION OF THE OWNED SET — a new owned path
-# (#754's record file) joins here. rc 1 outside a repo; rc 2 when the issue dir
-# is outside the repo holding devdoc_dir.
+# <devdoc_dir>/WBS.md and <devdoc_dir>/WBS-ownership.jsonl (#754's estimate
+# ownership record) each when it has changes, an untracked file included (the
+# reconcile's and the step-7 copy's output, and any hand edit riding with
+# them). THE ONE DEFINITION OF THE OWNED SET — a new owned path joins here.
+# rc 1 outside a repo; rc 2 when the issue dir is outside the repo holding
+# devdoc_dir.
 devdoc_owned_pathspecs() {
-    local devdoc_dir="$1" issue_dir="$2" top rel wbs
+    local devdoc_dir="$1" issue_dir="$2" top rel spec name
     DEVDOC_OWNED=()
     top="$(devdoc_repo_top "$devdoc_dir")" || return 1
     rel="$(_devdoc_rel "$top" "$issue_dir")" || return 2
     [ "$rel" != . ] || return 2        # the issue dir IS the repo: no narrower scope exists
     DEVDOC_OWNED+=(":(top,literal)$rel")
-    if rel="$(_devdoc_rel "$top" "$devdoc_dir/WBS.md")"; then
-        wbs=":(top,literal)$rel"
-        if [ -n "$(devdoc_git_ro -C "$top" status --porcelain -- "$wbs")" ]; then
-            DEVDOC_OWNED+=("$wbs")
+    for name in WBS.md WBS-ownership.jsonl; do
+        if rel="$(_devdoc_rel "$top" "$devdoc_dir/$name")"; then
+            spec=":(top,literal)$rel"
+            if [ -n "$(devdoc_git_ro -C "$top" status --porcelain -- "$spec")" ]; then
+                DEVDOC_OWNED+=("$spec")
+            fi
         fi
-    fi
+    done
 }
 
 # DEVDOC_UNOWNED_WARN_DAYS — a unit with no file newer than this many days,
