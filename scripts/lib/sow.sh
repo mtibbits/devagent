@@ -316,6 +316,13 @@ _sow_change_append() {
   } || _sow_try_later "in-work release: could not append the change line to $f for $issue_id; sow_hash is unchanged and the next pull retries"
 }
 
+# _sow_note <issue_dir> <line>: print <line>, and log it unless the checklist
+# already holds it (a later pull meeting the same two hashes logs nothing new).
+_sow_note() {
+  info "$2"
+  grep -qF -- "pull: $2" "$1/checklist.md" 2>/dev/null || log_append "$1" pull "$2"
+}
+
 # sow_baseline <project> <issue_id> <issue_dir> <hash>: the statement-of-work
 # baseline and the in-work release (#953; spec §8.2), after pull's promote
 # block and its parked-flag cleanup. <hash> is H', this pull's STAGE_SOW;
@@ -343,6 +350,10 @@ _sow_change_append() {
 #   6 anything else (draft [-] [!] [?] [P], implement not [ ], neither row):
 #     stuck.sh pinned to <issue_id> with the change line as the reason;
 #     sow_hash kept.
+# A STUCK file that already stands (the operator's, or rule 6's own) holds
+# rules 5 and 6: no revision opens through it and stuck.sh is not re-run;
+# sow_hash is kept and the hold is logged once (SOW_RULE 6). The first pull
+# after /devagent:unstuck applies the change.
 # The change line is `statement of work changed since the plan (sow_hash
 # <old> -> <new>)`: hashes only. When revise.sh or stuck.sh fails, or a
 # write does, it exits 10 naming the in-work release, sow_hash unchanged:
@@ -369,9 +380,7 @@ sow_baseline() {
   if [ "$(checklist_current_step "$cl")" = "done" ]; then
     SOW_RULE=1
     if [ "$old" != "$new" ]; then
-      msg="statement of work changed after the work finished (sow_hash ${old:-none} -> $new); not reopened"
-      log_append "$dir" pull "$msg"
-      info "$msg"
+      _sow_note "$dir" "statement of work changed after the work finished (sow_hash ${old:-none} -> $new); not reopened"
     fi
     return 0
   fi
@@ -391,6 +400,11 @@ sow_baseline() {
     "draft:x") rule=5 ;;
     *) rule=6 ;;
   esac
+  if [ "$rule" != 4 ] && { [ -e "$dir/STUCK" ] || [ -L "$dir/STUCK" ]; }; then
+    _sow_note "$dir" "$msg; not applied while the issue is STUCK: the first pull after /devagent:unstuck applies it"
+    SOW_RULE=6
+    return 0
+  fi
   if [ "$rule" = 6 ]; then
     DEVAGENT_ACTIVE_ISSUE="$issue_id" "$root/scripts/stuck.sh" "$project" "$msg" >&2 || rc=$?
     [ "$rc" -eq 0 ] \
@@ -412,7 +426,9 @@ sow_baseline() {
         str verified_head "" str preship_pin_head "" str verified_by "")
     fi
   fi
-  [ "${#upd[@]}" -eq 0 ] || state_ctx_set_many "$project" "$issue_id" "${upd[@]}"
+  # In a subshell: state.sh dies on a failed write, and this one must exit 10.
+  [ "${#upd[@]}" -eq 0 ] || ( state_ctx_set_many "$project" "$issue_id" "${upd[@]}" ) \
+    || _sow_try_later "in-work release: could not write the state of $issue_id; sow_hash is unchanged and the next pull retries"
   if [ "$rule" = 5 ]; then
     _sow_change_append "$dir/revisions/r$n/comments.md" "$msg" "$issue_id"
     "$root/scripts/revise.sh" "$project" "$issue_id" --no-chain >&2 || rc=$?

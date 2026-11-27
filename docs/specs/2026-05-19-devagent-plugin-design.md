@@ -2958,10 +2958,10 @@ rendered, there is no human PASS, and the `sow_hash` rules below do not run.
    or all of: `edited-comment` coverage is `full`; at least one
    `edited-comment` record names it; every such record's actor is granted;
    and its last-edited time is not later than the newest such record's.
-   The two are separate reads, so the times need not be equal: an earlier
-   last-edited (an edit the later `events` read recorded) keeps the
-   comment, and a later one (an edit no record shows, whose editor was never
-   checked) drops it. GitHub's collector itself refuses a comment whose
+   The two are separate reads (`events` first), so the times need not be
+   equal: an earlier last-edited keeps the comment (every recorded edit's
+   actor was checked), and a later one (an edit made after the `events`
+   read, or one no record shows, whose editor was never checked) drops it. GitHub's collector itself refuses a comment whose
    `lastEditedAt` is later than its newest edit.
 
 Absence is not evidence. With `edited-comment` coverage other than `full`,
@@ -3173,7 +3173,9 @@ and before the next-step hint: the promote can reset the state's
 1. **No current step.** Every row of the active block is `[x]` or `[-]`.
    `sow_hash` is left alone. When H' differs, pull logs
    `statement of work changed after the work finished (sow_hash <old> -> <new>); not reopened`
-   (`<old>` is `none` when there is no file). Finished work is not reopened.
+   (`<old>` is `none` when there is no file), once: a later pull that meets
+   the same two hashes prints the line but logs nothing new. Finished work
+   is not reopened.
 2. **No baseline yet.** `sow_hash` is absent, as on every issue pulled
    before #953: pull writes H' and does nothing else.
 3. **Unchanged.** H' equals H: nothing happens.
@@ -3219,8 +3221,18 @@ and before the next-step hint: the promote can reset the state's
    `draft` row is `[ ]`, so the next pull takes rule 4) or deletes
    `sow_hash` to accept the new text as the baseline (rule 2).
 
+**A STUCK that already stands holds rules 5 and 6.** When `<issue-dir>/STUCK`
+exists (the operator's own, or rule 6's from an earlier pull), a change that
+would take rule 5 or 6 opens no revision and does not run `stuck.sh` again:
+`sow_hash` is kept, the STUCK file and its reason are left as they are, and
+pull prints
+`statement of work changed since the plan (sow_hash <old> -> <new>); not applied while the issue is STUCK: the first pull after /devagent:unstuck applies it`,
+logging it once. A STUCK is the operator's stop sign, and a revision's new
+block would carry no `[!]` row, so rule 5 would otherwise let `next` walk
+past it. Rule 4 still applies: no plan exists yet to protect.
+
 When a step after the promote fails (`revise.sh` or `stuck.sh` exits
-non-zero, or the change line or `sow_hash` cannot be written), pull
+non-zero, or the change line, the state or `sow_hash` cannot be written), pull
 stops with exit 10 (try later), naming the in-work release. The text is already promoted,
 `sow_hash` is unchanged, and the next pull retries; every step is safe to
 repeat. A `sow_hash` that is not one line of 64 lowercase hex digits is

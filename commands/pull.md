@@ -298,7 +298,8 @@ trusted pull that passed, pull compares this pull's hash with it (spec §8.2
 has the rules in full):
 
 - no current step (every row of the active block is `[x]` or `[-]`): it is
-  left alone, and a change is only logged. Finished work is not reopened;
+  left alone, and a change is only logged, once per pair of hashes.
+  Finished work is not reopened;
 - no `sow_hash` yet, or the active block's `draft` row at `[ ]` or `[~]`
   (oneshot: `implement` at `[ ]`): the new hash is written, nothing else;
 - the hash is unchanged: nothing happens;
@@ -315,6 +316,12 @@ has the rules in full):
 - any other anchor row (`draft` at `[-]`, `[!]`, `[?]` or `[P]`, or
   oneshot's `implement` past `[ ]`): pull marks the issue STUCK, with the
   change line as the reason. It does not revise, and `sow_hash` is kept.
+
+A STUCK that already stands (the operator's, or this rule's from an earlier
+pull) holds the last two cases: pull opens no revision, does not run
+`stuck.sh` again, keeps `sow_hash` and the STUCK reason, and prints (and logs
+once) the change line followed by
+`; not applied while the issue is STUCK: the first pull after /devagent:unstuck applies it`.
 
 **Clearing the in-work STUCK.** The STUCK file names the change line, and
 `sow_hash` still holds the old hash. `stuck.sh` marked the current step
@@ -370,7 +377,7 @@ Consumer action per code:
 - `7` → skip the ticket.
 - `8` → reserved; will mean "skip the ticket".
 - `9` → stop polling: the host needs fixing, and a retry will refuse again.
-- `10` → retry later: a check could not run (network, rate limit, 5xx). Under trust a missing or inaccessible issue also reads 10 (the `events` read cannot tell a 404 from an outage; its detail carries the backend's message), so bound the retries per ticket. It also means an in-work release failed after the promote: `revise.sh` or `stuck.sh` failed, or the change line or `sow_hash` could not be written (the message names the in-work release). The text was already promoted and `sow_hash` is unchanged, so the retry is safe: the next pull repeats the release and appends the change line once.
+- `10` → retry later: a check could not run (network, rate limit, 5xx). Under trust a missing or inaccessible issue also reads 10 (the `events` read cannot tell a 404 from an outage; its detail carries the backend's message), so bound the retries per ticket. It also means an in-work release failed after the promote: `revise.sh` or `stuck.sh` failed, or the change line, the state or `sow_hash` could not be written (the message names the in-work release). The text was already promoted and `sow_hash` is unchanged, so the retry is safe: the next pull repeats the release and appends the change line once.
 - `11` → skip the ticket; a human must release it.
 - `1` under a trust policy, with nothing written (no canonical key, the
   staging dir could not be created, the `issue-fields` read failed or is

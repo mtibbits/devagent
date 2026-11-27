@@ -4,7 +4,7 @@ check (#715, #923).
 A leaf module: it loads no sibling. chars.py (the candidate scan) loads it by
 absolute path. Since #953 the trust render (staging_render.py) composes this
 layout from structured input and parses none of it; it also writes a spans
-sidecar with each field's exact bounds, which the floor prefers (Task 7).
+sidecar with each field's exact bounds, which the floor prefers (#953).
 This parse remains for a candidate scanned without spans. Bytes only.
 
     # <repo>#<num> -- <title>          (the separator is U+2014, spaced)

@@ -385,6 +385,11 @@ _rev3() {
   _ok
   [ ! -e "$I7/sow_hash" ]
   grep -qF "pull: statement of work changed after the work finished (sow_hash none -> $h2); not reopened" "$I7/checklist.md"
+  # A later pull meeting the same two hashes prints the line but logs nothing new.
+  _pull
+  _ok
+  [[ "$stderr" == *"statement of work changed after the work finished (sow_hash none -> $h2)"* ]]
+  [ "$(grep -cF "pull: statement of work changed after the work finished (sow_hash none -> $h2)" "$I7/checklist.md")" = 1 ]
 }
 
 @test "baseline: posting a statement comment leaves sow_hash equal" {
@@ -466,6 +471,61 @@ _rev3() {
   [ "$(_revs 2)" = 0 ]
   [ ! -e "$I7/revisions" ]
   grep -qxF -- '- [!]  4. scope' "$I7/checklist.md"
+}
+
+@test "stuck: an operator STUCK holds the in-work release until unstuck; then the next pull revises" {
+  _cl7 x ' '
+  _baseline
+  local h h2 hold
+  h="$(_hash)"
+  # The operator stops the issue at scope, after draft.
+  _mark 7 scope '!'
+  printf 'Reason:      operator: wait for legal\n' > "$I7/STUCK"
+  _body 'The statement of work, changed.'
+  _pull
+  _ok
+  h2="$(_last_sow)"
+  hold="$(_line "$h" "$h2"); not applied while the issue is STUCK: the first pull after /devagent:unstuck applies it"
+  [[ "$stderr" == *"$hold"* ]]
+  [ "$(_revs 2)" = 0 ]
+  [ ! -e "$I7/revisions" ]
+  [ "$(_hash)" = "$h" ]
+  [ "$(cat "$I7/STUCK")" = "Reason:      operator: wait for legal" ]
+  grep -qxF -- '- [!]  4. scope' "$I7/checklist.md"
+  # Held again on the next pull: logged once, still no block.
+  _pull
+  _ok
+  [ "$(grep -cF "pull: $hold" "$I7/checklist.md")" = 1 ]
+  [ "$(_revs 2)" = 0 ]
+  # Unstuck: the next pull applies the change (rule 5).
+  rm "$I7/STUCK"
+  _mark 7 scope ' '
+  _pull
+  _ok
+  [ "$(_revs 2)" = 1 ]
+  [ "$(_count "$(_line "$h" "$h2")" "$I7/revisions/r1/comments.md")" = 1 ]
+  [ "$(_hash)" = "$h2" ]
+}
+
+@test "stuck: a STUCK that stands is not rewritten by the next pull's rule 6" {
+  _cl7 - x
+  _baseline
+  local h h2
+  h="$(_hash)"
+  _body 'The statement of work, changed.'
+  _pull
+  _ok
+  h2="$(_last_sow)"
+  grep -qxF "Reason:      $(_line "$h" "$h2")" "$I7/STUCK"
+  # The operator adds to the reason; the next pull leaves the file alone.
+  printf 'Note:        operator: looking into it\n' >> "$I7/STUCK"
+  cp "$I7/STUCK" "$BATS_TEST_TMPDIR/stuck.before"
+  _pull
+  _ok
+  cmp "$I7/STUCK" "$BATS_TEST_TMPDIR/stuck.before"
+  [[ "$stderr" == *"not applied while the issue is STUCK"* ]]
+  [ "$(_hash)" = "$h" ]
+  [ "$(_revs 2)" = 0 ]
 }
 
 @test "stuck: stuck.sh failing exits 10 with sow_hash kept" {

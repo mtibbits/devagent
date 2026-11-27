@@ -85,7 +85,7 @@ Sidecars, compact ASCII JSON plus LF, written after <out>:
   ["author",s,e],["comment:<id>",s,e]...]`, byte offsets into <out> such that
   <out>[s:e] is that field's escaped bytes (label: the whole Labels value);
   the comments ordered by id compared as strings (code point order). The
-  floor's `chars` check scans by these bounds (#953 Task 7).
+  floor's `chars` check scans by these bounds (#953).
 Both live and die with the candidate (staging.sh).
 
 Stdout: `sow <64 lowercase hex>`, sow.py's sow_hash over <key>, the RAW title

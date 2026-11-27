@@ -37,7 +37,7 @@ decision; #718 and #720 own what follows the prefix):
   or `devagent-release v1`;
 - else plain. Normalization makes a line of only SP and TAB empty, so
   "non-empty" here is the issue's "non-blank".
-Widening and signature comments are never rendered or hashed (Task 5's
+Widening and signature comments are never rendered or hashed (#953's
 classify keeps them out of the trusted set); canonical() hashes what it is
 given.
 
@@ -56,7 +56,7 @@ The canonical document, UTF-8, no insignificant whitespace, keys sorted:
   point below U+0020 as \\u00xx, lowercase hex; everything else, `/`, U+007F
   and all non-ASCII included, as its literal UTF-8 bytes. This is exactly
   json.dumps(ensure_ascii=False, separators=(",", ":"), sort_keys=True) for
-  this document (plan unknown U2; the known-answer test in tests/test_sow.py
+  this document (#953 plan unknown U2; the known-answer test in tests/test_sow.py
   is the probe on any other Python).
 - a lone surrogate cannot be UTF-8 encoded: ValueError.
 
@@ -80,7 +80,7 @@ CLI (bytes; run as `python3 -I -X utf8 sow.py ...`):
 <file> is raw UTF-8 text. <fields.json> is one JSON object holding string
 `title` and `body` (issue-fields' output; other keys are ignored).
 <comments.json> is one JSON object whose `trusted` array holds objects with
-string `id` and `body` (Task 5's classify output; other keys are ignored).
+string `id` and `body` (classify's output; other keys are ignored).
 Both are read strictly: invalid UTF-8, a repeated object key, a wrong type
 or a lone surrogate is malformed. classify's inputs are sow.sh's staged
 files: <crecs.jsonl> bc_crec_parse's objects and <events.jsonl>
@@ -229,13 +229,13 @@ def classify(comments, records, kinds, granted):
       - at least one edited-comment record names the comment, and every such
         record's actor is granted,
       - its last-edited is not later than the newest such record's time.
-    U3, disposed of by design: comment-records and events are two separate
+    #953 U3, disposed of by design: comment-records and events are two separate
     reads, so last-edited is not required to EQUAL the newest record's time.
     The GitHub collector refuses a comment whose lastEditedAt is later than
     its newest edit (scripts/issue/github.sh:634 at 831352c, the `cross`
-    check), so an earlier last-edited keeps the comment (an edit recorded by
-    the later read), and a later one -- an edit no record shows, so no editor
-    was checked -- drops it. That fails closed in the one direction that
+    check), so an earlier last-edited keeps the comment (every edit the records
+    show had its actor checked), and a later one -- an edit made after the
+    events read, or one no record shows, so no editor was checked -- drops it. That fails closed in the one direction that
     matters, with no live probe.
 
     Returns {"total", "granted", "trusted", "meta"} (that key order): total
