@@ -66,19 +66,9 @@ def _say(msg: str) -> None:
 
 
 def config_sources(env: Mapping[str, str]) -> list[dict]:
-    """The configured sources, origin first, as wbs-tracker.py's codec reads
-    them. A source counts only when its backend, repo and dir_prefix are all
-    set, as `wbs update` requires. On Jira, `keyprefix` follows the backend's
-    key-prefix rule (wbs-tracker.py `jira_keyprefix`) over `env`."""
-    out = []
-    for s in ("ORIGIN", "FORK"):
-        backend, repo, prefix = (env.get(f"WBS_EXCL_{s}_{k}", "")
-                                 for k in ("BACKEND", "REPO", "PREFIX"))
-        if not (backend and repo and prefix):
-            continue
-        keyprefix = trk.jira_keyprefix(env, repo) if backend == "jira" else ""
-        out.append({"prefix": prefix, "backend": backend, "keyprefix": keyprefix})
-    return out
+    """The configured sources from WBS_EXCL_* (wbs-tracker.py `config_sources`,
+    the rule wbs-estimate.py shares, #754)."""
+    return trk.config_sources(env, "WBS_EXCL")
 
 
 def read_ids(data: bytes) -> list[str]:

@@ -639,3 +639,19 @@ required_checks_resolve() {
     die "required_checks_paths is set but required_checks is not (the paths are watched only where a check is required); set required_checks or remove required_checks_paths; fix [project.$p] required_checks_paths"
   fi
 }
+
+# wbs_sources_env <project> <PREFIX> — set WBS_SOURCES_ENV, the env words that
+# hand an entry point the project's configured tracker sources (#761, #754):
+# <PREFIX>_PROJECT, then <PREFIX>_{ORIGIN,FORK}_{BACKEND,REPO,PREFIX} from
+# issue_source and issue_source_fork (an unset field is empty). wbs-tracker.py's
+# `config_sources(env, prefix)` reads them back. Setter-global: never $( … ).
+wbs_sources_env() {
+  local project="$1" pre="$2" pair S table key
+  WBS_SOURCES_ENV=("${pre}_PROJECT=$project")
+  for pair in ORIGIN:issue_source FORK:issue_source_fork; do
+    S="${pair%%:*}" table="${pair#*:}"
+    for key in BACKEND:backend REPO:repo PREFIX:dir_prefix; do
+      WBS_SOURCES_ENV+=("${pre}_${S}_${key%%:*}=$(config_get_project_field "$project" "$table.${key#*:}" 2>/dev/null || true)")
+    done
+  done
+}

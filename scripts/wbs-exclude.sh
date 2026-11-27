@@ -90,13 +90,8 @@ if [[ -z "$devdoc_dir" ]]; then
   exit 2
 fi
 
-src_env=("WBS_EXCL_PROJECT=$project")
-for pair in ORIGIN:issue_source FORK:issue_source_fork; do
-  S="${pair%%:*}" table="${pair#*:}"
-  for key in BACKEND:backend REPO:repo PREFIX:dir_prefix; do
-    src_env+=("WBS_EXCL_${S}_${key%%:*}=$(config_get_project_field "$project" "$table.${key#*:}" 2>/dev/null || true)")
-  done
-done
+wbs_sources_env "$project" WBS_EXCL   # lib/config.sh, shared with wbs-estimate.sh (#754)
+src_env=("${WBS_SOURCES_ENV[@]}")
 
 entry="$SCRIPT_DIR/lib/wbs-exclude.py"
 # Ids travel NUL-terminated on stdin: a command line splits an id holding a

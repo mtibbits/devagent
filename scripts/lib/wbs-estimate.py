@@ -20,6 +20,8 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
+import sys
 from pathlib import Path
 
 
@@ -604,3 +606,130 @@ def write_estimates(wbs_path, target, values, source, *, sources=(), project=Non
             "record entry and are operator-owned; fix the cause, reset them to ?w, and re-run: "
             f"bash {PLUGIN_ROOT}/scripts/wbs-estimate.sh confirm {project or '<project>'} {who}"], True)
     return Result(0, lines, wrote or record_dirty or added)
+
+
+# --- the step-7 entry point's engine (wbs-estimate.sh) --------------------------
+#
+#   wbs-estimate.py plan <imPlan.md> <issue>
+#   wbs-estimate.py confirm <imPlan.md> <WBS.md> <issue>
+#
+# Env: WBS_EST_PROJECT and WBS_EST_{ORIGIN,FORK}_{BACKEND,REPO,PREFIX} (config.sh
+# `wbs_sources_env`), DEVDOC_DIR, WBS_EST_LINES (a file that receives every
+# message, unprefixed, UTF-8, LF). Each message also goes to stderr as
+# `wbs estimate: <line>`, ASCII-escaped.
+# Exit codes: 0 done (or nothing to copy); 1 nothing written; 3 the confirmed
+# line is malformed (plan-bad on the line tighten writes); 5 (`plan` only) a
+# confirmed estimate is there to copy.
+
+EXIT_COPY = 5
+_plan_lib = None
+
+
+def _plan_estimate():
+    global _plan_lib
+    if _plan_lib is None:
+        path = Path(__file__).resolve().parent / "plan-estimate.py"
+        spec = importlib.util.spec_from_file_location("_wbs_estimate_plan_estimate", path)
+        _plan_lib = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_plan_lib)
+    return _plan_lib
+
+
+def _confirmed_label(text: str) -> bool:
+    pe = _plan_estimate()
+    return bool(pe.ESTIMATE_NEAR_MISS_RE.match(text or "")
+                and re.search(r"Estimate[ \t]*\([ \t]*confirmed\b", text, re.I))
+
+
+def decide_plan(plan_path, issue: str) -> tuple[int, dict, list[str]]:
+    """The plan's confirmed estimate: `(EXIT_COPY, values, [])`, or
+    `(0, {}, [no-confirmed line])`, or `(3 | 1, {}, [plan-bad line])`."""
+    pe = _plan_estimate()
+    try:
+        r = pe.read_file(plan_path)
+    except FileNotFoundError:
+        return 0, {}, [f"{issue}: no imPlan.md; nothing to copy"]
+    except OSError as e:
+        return 1, {}, [f"{issue}: cannot read {plan_path}: {e.strerror or e}; nothing copied"]
+
+    def bad(why: str) -> tuple[int, dict, list[str]]:
+        rc = 3 if _confirmed_label(r.get("text")) else 1
+        fix = ("; fix it to `- Estimate (confirmed): {est: <time>, tok: <tokens>}` and re-run"
+               if rc == 3 else "")
+        return rc, {}, [f"{issue}: imPlan.md line {r.get('line')} is not a readable estimate line "
+                        f"({why}); nothing copied{fix}"]
+
+    if r["status"] == "absent":
+        return 0, {}, [f"{issue}: no confirmed estimate in imPlan.md (no estimate line); nothing to copy"]
+    if r["status"] == "unreadable":
+        msgs = [p["message"] for p in r["problems"] if p["line"] == r["line"]]
+        return bad(msgs[0] if msgs else "unreadable")
+    if r["source"] != "confirmed":
+        return 0, {}, [f"{issue}: no confirmed estimate in imPlan.md "
+                       "(the deciding line is a scope estimate); nothing to copy"]
+    on_line = [p["message"] for p in r["problems"] if p["line"] == r["line"]]
+    if on_line:
+        return bad(on_line[0])
+    values = {}
+    for key in wbs_parser.ESTIMATE_KEYS:
+        c = r[key]
+        if c["class"] in ("absent", "placeholder"):
+            continue
+        if c["class"] != _WRITE_CLASS[key]:
+            return bad(f"{key} '{_show(c['raw'])}' is not a {_WRITE_CLASS[key]} estimate")
+        values[key] = c["raw"]
+    if not values:
+        return 0, {}, [f"{issue}: no confirmed estimate in imPlan.md "
+                       "(no est or tok value on the confirmed line); nothing to copy"]
+    return EXIT_COPY, values, []
+
+
+def _emit(lines: list[str]) -> None:
+    """Each line to stderr (ASCII-escaped, prefixed) and to WBS_EST_LINES
+    (unprefixed, UTF-8, LF). A print error never changes the exit code."""
+    dest = os.environ.get("WBS_EST_LINES")
+    for line in lines:
+        try:
+            sys.stderr.write("wbs estimate: " + line.encode("ascii", "backslashreplace").decode("ascii") + "\n")
+            sys.stderr.flush()
+        except Exception:  # noqa: BLE001
+            pass
+        if dest:
+            try:
+                with open(dest, "ab") as f:
+                    f.write(line.replace("\r", " ").replace("\n", " ").encode("utf-8") + b"\n")
+            except OSError:
+                pass
+
+
+USAGE = ("usage: wbs-estimate.py plan <imPlan.md> <issue> | "
+         "wbs-estimate.py confirm <imPlan.md> <WBS.md> <issue>")
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) == 4 and argv[1] == "plan":
+        rc, _values, lines = decide_plan(argv[2], argv[3])
+        _emit(lines)
+        return rc
+    if len(argv) == 5 and argv[1] == "confirm":
+        plan, wbs, issue = argv[2], argv[3], argv[4]
+        rc, values, lines = decide_plan(plan, issue)
+        if rc != EXIT_COPY:
+            _emit(lines)
+            return rc
+        res = write_estimates(
+            wbs, {"issue": issue}, values, "confirmed",
+            sources=trk.config_sources(os.environ, "WBS_EST"),
+            project=os.environ.get("WBS_EST_PROJECT") or None,
+            devdoc_dir=os.environ.get("DEVDOC_DIR") or None, add_missing=True)
+        _emit(res.lines)
+        return res.rc
+    try:
+        sys.stderr.write(USAGE + "\n")
+    except Exception:  # noqa: BLE001
+        pass
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
