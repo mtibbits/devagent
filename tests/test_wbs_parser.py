@@ -454,12 +454,13 @@ def test_status_src_replace_value(tmp_path):
 
 
 def test_other_meta_change_still_regenerates():
-    src = "# t\n\n- [ ] A {issue: Issue-1,est:1w}\n"
+    # #754: `est` is spliced now, so a key outside SPLICED_META_KEYS pins this.
+    src = "# t\n\n- [ ] A {issue: Issue-1,owner:@me}\n"
     tree = wbs_parser.parse_text(src)
-    tree["children"][0]["meta"]["est"] = "2w"
+    tree["children"][0]["meta"]["owner"] = "@you"
     tree["children"][0]["meta"]["status_src"] = "tracker"
     out = wbs_parser.render_markdown(tree)
-    assert out == "# t\n\n- [ ] A {issue: Issue-1, est: 2w, status_src: tracker}\n"
+    assert out == "# t\n\n- [ ] A {issue: Issue-1, owner: @you, status_src: tracker}\n"
 
 
 # #704 — `mr` is a second owned key: set, replaced or removed in place
@@ -924,7 +925,7 @@ def test_documented_key_lists_match_known_meta_keys():
     template = TEMPLATE.read_text(encoding="utf-8")
     spec = SPEC.read_text(encoding="utf-8")
     t_keys, s_keys = _template_keys(template), _spec_keys(spec)
-    assert len(t_keys) == len(s_keys) == 17
+    assert len(t_keys) == len(s_keys) == 19
     assert "tok" in t_keys
     assert t_keys == wbs_parser.KNOWN_META_KEYS
     assert s_keys == wbs_parser.KNOWN_META_KEYS
@@ -991,9 +992,9 @@ def test_mr_and_status_src_removed_together():
 
 
 def test_owned_change_with_other_meta_change_regenerates():
-    src = "# t\n\n- [ ] A {issue: Issue-1,est:1w,mr:open}\n"
-    out = _one(src, lambda m: (m.pop("mr"), m.update(est="2w")))
-    assert out == "# t\n\n- [ ] A {issue: Issue-1, est: 2w}\n"
+    src = "# t\n\n- [ ] A {issue: Issue-1,owner:@me,mr:open}\n"
+    out = _one(src, lambda m: (m.pop("mr"), m.update(owner="@you")))
+    assert out == "# t\n\n- [ ] A {issue: Issue-1, owner: @you}\n"
 
 
 # #789: quote-led meta values round-trip
@@ -1984,3 +1985,127 @@ def test_estimate_rule_has_one_home():
             hits[p.name] = counts
     assert hits == {"wbs-parser.py": {**{n: 1 for n in ESTIMATE_RULE_NAMES},
                                       "classify_estimate": 1}}
+
+
+# --- #754: the estimate provenance keys -----------------------------------------
+
+def test_provenance_keys_are_known_meta_keys(tmp_path):
+    src = "# t\n\n- [ ] A {issue: Issue-1, est: 1w, est_src: confirmed, tok: 1M, tok_src: derived}\n"
+    leaf = wbs_parser.parse_text(src)["children"][0]
+    assert leaf["meta_unknown_keys"] == []
+    p = tmp_path / "WBS.md"
+    p.write_bytes(src.encode("utf-8"))
+    res = subprocess.run([sys.executable, PARSER, "parse", str(p)], capture_output=True,
+                         text=True, check=True)
+    assert json.loads(res.stdout)["children"][0]["meta_unknown_keys"] == []
+
+
+@pytest.mark.parametrize("key", ["est", "tok"])
+@pytest.mark.parametrize("src,want", [
+    (None, (None, False)),
+    ("confirmed", ("confirmed", False)),
+    ("derived", ("derived", False)),
+    ("guessed", (None, True)),
+    ("", (None, True)),
+    (["derived"], (None, True)),
+])
+def test_estimate_provenance(key, src, want):
+    pkey = wbs_parser.PROVENANCE_KEYS[key]
+    meta = {} if src is None else {pkey: src}
+    assert wbs_parser.estimate_provenance(meta, key) == want
+
+
+def test_estimate_provenance_mixed_leaf_and_bad_key():
+    assert wbs_parser.PROVENANCE_KEYS == {"est": "est_src", "tok": "tok_src"}
+    assert wbs_parser.PROVENANCE_VALUES == ("confirmed", "derived")
+    meta = {"est": "1w", "tok": "1M", "tok_src": "confirmed"}
+    assert wbs_parser.estimate_provenance(meta, "est") == (None, False)
+    assert wbs_parser.estimate_provenance(meta, "tok") == ("confirmed", False)
+    with pytest.raises(ValueError, match="key 'cost' is not est or tok"):
+        wbs_parser.estimate_provenance(meta, "cost")
+
+
+@pytest.mark.parametrize("pkey", ["est_src", "tok_src"])
+def test_swallowed_provenance_key_is_diagnosed(pkey):
+    text = f"- [ ] A {{issue: Issue-1, owner: @me {pkey}:confirmed}}\n"
+    problems = wbs_parser.diagnose_text(text)["meta_problems"]
+    assert problems == [(1, wbs_parser.META_UNREADABLE,
+                         wbs_parser.SWALLOWED_NOSPACE.format("owner", pkey))]
+
+
+# --- #754: the metadata-local edit of est, est_src, tok, tok_src ---------------
+
+FOUR = [("est", "4-6h"), ("est_src", "confirmed"), ("tok", "1-3M"), ("tok_src", "confirmed")]
+
+
+def test_estimate_splice_keeps_bytes(variants, tmp_path):
+    for kind, p in variants.items():
+        for text in META_NODES:
+            tree = wbs_parser.parse_file(p)
+            node = _find(tree, text)
+            node["meta"].update(dict(FOUR))
+            exp = tmp_path / "expected.md"
+            assert wbs_bytes.set_keys(str(p), str(exp), text, FOUR) == 0
+            assert wbs_parser.render_markdown(tree).encode("utf-8") == exp.read_bytes(), (kind, text)
+
+
+def test_estimate_splice_replaces_glued_and_quoted_values():
+    body = "- [ ] A {issue: Issue-1,est:1w ,  owner: @me}"
+    meta = {"issue": "Issue-1", "est": "4-6h", "owner": "@me", "est_src": "confirmed"}
+    assert wbs_parser.splice_node_line(body, meta) == (
+        "- [ ] A {issue: Issue-1,est:4-6h ,  owner: @me, est_src: confirmed}")
+    body = '- [ ] B {issue: Issue-2, est: "?w", note: "a, b"}'
+    meta = {"issue": "Issue-2", "est": "2-3h", "note": "a, b"}
+    assert wbs_parser.splice_node_line(body, meta) == '- [ ] B {issue: Issue-2, est: 2-3h, note: "a, b"}'
+
+
+@pytest.mark.parametrize("body,want", [
+    ("- [ ] A {est_src: confirmed, est: 1w}", "- [ ] A {est: 1w}"),
+    ("- [ ] A {est: 1w, est_src: confirmed, owner: @me}", "- [ ] A {est: 1w, owner: @me}"),
+    ("- [ ] A {est: 1w,est_src:confirmed}", "- [ ] A {est: 1w}"),
+    ("- [ ] A {est_src: confirmed}", "- [ ] A {}"),
+])
+def test_provenance_key_removed_in_place(body, want):
+    meta = wbs_parser.parse_text(body + "\n")["children"][0]["meta"]
+    meta.pop("est_src")
+    assert wbs_parser.splice_node_line(body, meta) == want
+
+
+@pytest.mark.parametrize("eol", ["\n", "\r\n"])
+@pytest.mark.parametrize("trail", ["", "   "])
+def test_splice_adds_a_block_to_a_bare_leaf(eol, trail):
+    src = f"# t{eol}{eol}- [ ] Write docs{trail}{eol}"
+    tree = wbs_parser.parse_text(src)
+    tree["children"][0]["meta"].update({"est": "4-6h", "est_src": "derived"})
+    out = wbs_parser.render_markdown(tree)
+    assert out == f"# t{eol}{eol}- [ ] Write docs {{est: 4-6h, est_src: derived}}{trail}{eol}"
+
+
+def test_splice_refuses_what_it_cannot_express():
+    assert wbs_parser.splice_node_line("- [ ] A {est: 1w, est: 2w}", {"est": "4h"}) is None
+    body = '- [ ] A {note: "x, est: 3", est: 1w}'
+    assert wbs_parser.splice_node_line(body, {"note": "x, est: 3", "est": "4h"}) is None
+    # and the render regenerates such a line rather than mis-editing it
+    tree = wbs_parser.parse_text(body + "\n")
+    tree["children"][0]["meta"]["est"] = "4h"
+    assert wbs_parser.render_markdown(tree) == '- [ ] A {note: "x, est: 3", est: 4h}\n'
+
+
+def test_estimate_and_status_src_change_in_one_render():
+    src = "# t\n\n- [ ] A {issue: Issue-1, est: 1-2h, est_src: confirmed,status_src:checklist}\n"
+    tree = wbs_parser.parse_text(src)
+    node = tree["children"][0]
+    node["glyph"], node["state"] = "x", "done"
+    node["meta"]["status_src"] = "tracker"
+    node["meta"].pop("est_src")
+    assert wbs_parser.render_markdown(tree) == (
+        "# t\n\n- [x] A {issue: Issue-1, est: 1-2h,status_src:tracker}\n")
+
+
+def test_status_src_splice_ignores_an_unchanged_list_estimate():
+    # Preservation (green at HEAD): an unchanged list-valued est is never
+    # touched. Mutant: splice every SPLICED_META_KEYS key present.
+    src = "# t\n\n- [ ] A {issue: Issue-1, est: [1w, 2w],status_src: checklist}\n"
+    tree = wbs_parser.parse_text(src)
+    tree["children"][0]["meta"]["status_src"] = "tracker"
+    assert wbs_parser.render_markdown(tree) == src.replace("checklist", "tracker")

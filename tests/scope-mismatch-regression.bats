@@ -133,7 +133,7 @@ _from_a() {
     bash $*"
 }
 
-@test "#572 AC2 leg 1: all 16 PROTECTED sites complete bare against populated B at HEAD (override)" {
+@test "#572 AC2 leg 1: all 17 PROTECTED sites complete bare against populated B at HEAD (override)" {
   # 1. checklist-init — scaffolds a checklist via B's template registry
   mkdir -p "$DOC_B/Issue-9x"
   _from_a override "'$REPO/scripts/checklist-init.sh' '$DOC_B/Issue-9x'"
@@ -153,6 +153,11 @@ _from_a() {
   _from_a override "'$REPO/scripts/wbs-exclude.sh' Issue-12"
   [ "$status" -eq 0 ] || { echo "wbs-exclude.sh failed rc=$status: $output"; false; }
   run grep -cxF '<!-- wbs-exclude: Issue-12 -->' "$DOC_B/WBS.md"; [ "$output" -eq 1 ]
+  # 3d. wbs-estimate (#754) — copies Issue-9's confirmed estimate onto B's leaf
+  printf '# p\n\n### Size estimate\n\n- Estimate (confirmed): {est: 4-6h, tok: 1M}\n' > "$ISSUE_B/imPlan.md"
+  _from_a override "'$REPO/scripts/wbs-estimate.sh' confirm"
+  [ "$status" -eq 0 ] || { echo "wbs-estimate.sh failed rc=$status: $output"; false; }
+  run grep -c 'issue: Issue-9, est: 4-6h, .*est_src: confirmed' "$DOC_B/WBS.md"; [ "$output" -eq 1 ]
   # 4. born-red — B has no new tests: writes the NO-NEW-TESTS artifact
   _from_a override "'$REPO/scripts/born-red.sh'"
   [ "$status" -eq 0 ]
@@ -198,7 +203,7 @@ _from_a() {
   run bash -c "ls '$DOC_B/StatusReports/'*.md"; [ "$status" -eq 0 ]
 }
 
-@test "#572 AC2 leg 2: all 16 bare invocations refuse, naming both projects, both issues, and the source" {
+@test "#572 AC2 leg 2: all 17 bare invocations refuse, naming both projects, both issues, and the source" {
   local checked=0 cmd
   mkdir -p "$DOC_B/Issue-9x"
   for cmd in \
@@ -218,6 +223,7 @@ _from_a() {
     "'$REPO/scripts/wbs-update.sh'" \
     "'$REPO/scripts/wbs-order.sh'" \
     "'$REPO/scripts/wbs-exclude.sh' Issue-12" \
+    "'$REPO/scripts/wbs-estimate.sh' confirm" \
   ; do
     # #659: pin run-suite's ISSUE so only the SCOPE guard can stop it. Unpinned, the
     # issue refusal alone would keep B unchanged even with no scope guard (leg 3 vacuous).
@@ -235,7 +241,7 @@ _from_a() {
     checked=$((checked + 1))
   done
   # floor: every PROTECTED row was exercised (register: Issue-151)
-  [ "$checked" -eq 16 ]
+  [ "$checked" -eq 17 ]
   # and nothing was fired at the stub tracker/backend by any refused run
   devagent_refute_logged "issue/github"
   devagent_refute_logged "code "
@@ -255,6 +261,7 @@ _from_a() {
     "'$REPO/scripts/wbs-update.sh'" \
     "'$REPO/scripts/wbs-order.sh'" \
     "'$REPO/scripts/wbs-exclude.sh' Issue-12" \
+    "'$REPO/scripts/wbs-estimate.sh' confirm" \
     "'$REPO/scripts/statusreport.sh'" \
     "'$REPO/scripts/revise.sh'" \
     "'$REPO/scripts/comments.sh'" \
