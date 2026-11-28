@@ -7,6 +7,7 @@
 convention `tests/lib_<topic>.bats` (e.g. `tests/lib_depends.bats`).
 Anything under `tests/lib/` is for sourcing (helpers, the fixture
 server, etc.), not direct discovery.
+`tests/bench/` holds hand-run benchmarks and is not discovered.
 
 ## Helpers
 
