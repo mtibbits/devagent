@@ -78,6 +78,15 @@ _checklist_active_start() {
   awk '/^## Revision / { last = NR } END { print last + 0 }' "$1"
 }
 
+# checklist_revision_number <file>: N, the number of the last `## Revision N`
+# heading (anything after the number allowed: a suffix, a CR), or 1 when the
+# file has none (#953: the current revision of the in-work release, which
+# the state's `revision` key cannot be: an operator-parked re-pull resets it).
+checklist_revision_number() {
+  awk '/^## Revision [0-9]+([^0-9]|$)/ { n = $3; sub(/[^0-9].*$/, "", n); last = n + 0 }
+       END { print (last > 0 ? last : 1) }' "$1"
+}
+
 # _checklist_scope_start: the active-block start line IF the target step NUMBER
 # appears in that block, else 0 (whole file). Resolution is membership-based:
 # step 0 (pull) is unique to revision 1 and resolves file-wide, while the

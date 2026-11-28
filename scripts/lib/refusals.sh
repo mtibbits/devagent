@@ -18,7 +18,7 @@ trust_exit_table() {
 | 7 | `pull-quarantined` | pull refused: quarantined and not released | #714 |
 | 8 | `held` | held elsewhere — reserved until #719 | #719 |
 | 9 | `host` | host-level refusal: identity, policy or environment | #713 |
-| 10 | `try-later` | a check could not run (`whoami` or `events` could-not-run) | #713 |
+| 10 | `try-later` | a check could not run (`whoami` or `events` could-not-run), or an in-work release step failed after the promote | #713, #953 |
 | 11 | `quarantine-refused` | refused on quarantine, every entry point but pull | #714 |
 | 12 | `operator-question` | held on an operator question; nothing further is run | #962 |
 | 13 | `leak-held` | refused by the leak gate: nothing was posted | #966 |
@@ -61,6 +61,7 @@ declare -gA TRUST_REFUSAL_DETAIL=(
   [quarantine-label-missing]='the quarantine label %s is not on %s; a deleted or renamed label stops the queue'
   [events-unsupported]='the %s backend has no events verb (exit %s)'
   [events-unavailable]='events for %s could not run (exit %s)'
+  [fields-unsupported]='the %s backend has no issue-fields verb (exit %s)'
   [disk-backend]='disk issue backend is not supported under a trust policy'
   [local-backend]='local code backend is not supported under a trust policy'
 )

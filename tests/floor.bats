@@ -43,7 +43,7 @@ _diag() {
 REMEDY_LISTABLE="for the operator: remove the flag or label from the ticket, or list the entry in the trust policy's allowed_steering; a trusted approver then releases the quarantine"
 REMEDY_UNLISTABLE="for the operator: remove the flag or label from the ticket (it cannot be listed in allowed_steering); a trusted approver then releases the quarantine"
 REMEDY_SIZE="for the operator: shorten the ticket, or raise size_cap in the trust policy; a trusted approver then releases the quarantine"
-REMEDY_LAST="for the operator: a release without one of these fixes quarantines again on the next pull (until #953)"
+REMEDY_LAST="for the operator: a release by a trusted approver holds until the title, the body or a trusted comment changes"
 
 @test "floor: a benign candidate → no token, empty stderr, rc 0" {
   _cand $'Plain prose.\n\n## Workflow notes\ntier: not a flags block' 'bug, performance'
@@ -225,6 +225,42 @@ $REMEDY_LAST" ]
   [ "$output" = steering ]
 }
 
+@test "floor: floor_steering_listed matches by equality, body entries against body entries and labels against labels" {
+  _allow 'tier: oneshot' 'tier:check-fable' 'tier:impl-*' 'research: required'
+  floor_steering_listed body 'tier: oneshot'
+  floor_steering_listed body 'research: required'
+  floor_steering_listed label 'tier:check-fable'
+  # Shapes never cross: a label spelled as the body entry is not it, and back.
+  run floor_steering_listed label 'tier: oneshot'
+  [ "$status" -eq 1 ]
+  run floor_steering_listed body 'tier:check-fable'
+  [ "$status" -eq 1 ]
+  # Equality only: `*` is a literal, never a pattern, on either side.
+  floor_steering_listed label 'tier:impl-*'
+  run floor_steering_listed label 'tier:impl-fable'
+  [ "$status" -eq 1 ]
+  run floor_steering_listed body 'tier: one*'
+  [ "$status" -eq 1 ]
+  run floor_steering_listed body 'tier: oneshot '
+  [ "$status" -eq 1 ]
+  run floor_steering_listed body ''
+  [ "$status" -eq 1 ]
+  # An empty policy lists nothing.
+  _allow
+  run floor_steering_listed body 'tier: oneshot'
+  [ "$status" -eq 1 ]
+  # The check consults it, so the check and pull's scaffold cannot part.
+  _cand $'## Workflow flags\ntier: oneshot' 'tier:check-fable'
+  # shellcheck disable=SC2317  # invoked by floor_run
+  floor_steering_listed() { return 0; }
+  run --separate-stderr floor_run "$C"
+  [ "$output" = "" ]
+  floor_steering_listed() { return 1; }
+  run --separate-stderr floor_run "$C"
+  [ "$output" = steering ]
+  [ "$(grep -c 'is not listed in allowed_steering' <<<"$stderr")" -eq 2 ]
+}
+
 @test "floor: cannot run → rc 3, no token" {
   run --separate-stderr floor_run "$BATS_TEST_TMPDIR/missing.md"
   [ "$status" -eq 3 ]
@@ -277,6 +313,7 @@ _forms() {
   re+="|size: [0-9]+ bytes staged, size_cap is [0-9]+"
   re+="|chars: (title|body|label|state|author|comment:[A-Za-z0-9_.-]{1,64}) line [1-9][0-9]* (U\\+[0-9A-F]{4,6}|0x[0-9A-F]{2})"
   re+="|(steering|size|chars): [0-9]+ more not shown"
+  re+="|(steering|size): waived: released by a trusted approver and unchanged since \\(human PASS\\)"
   re+="|for the operator: .*)$"
   local diag
   diag="$(_diag)" || return 1   # an unprefixed line (a tool's own) fails here
@@ -491,4 +528,105 @@ $REMEDY_CHARS_LAST" ]
 detail: title line 1 U+202E (+3 more)" ]
   [[ "$output$stderr" != *SENTINEL* ]]
   _forms
+}
+
+# _staged <body-json> <total|null> [<trusted-comment-json>…]: staging_render.py
+# on a fixed header, that body and that trusted set, into $C with its sidecars.
+_staged() {
+  local body="$1" total="$2" d="$BATS_TEST_TMPDIR"
+  shift 2
+  printf '{"title":"Demo","body":%s,"state":"open","author":"@alice","labels":[],"url":"u","createdAt":"2026-11-20"}' \
+    "$body" > "$d/fields.json"
+  jq -nc --argjson t "$total" '{total: $t, granted: [], trusted: [$ARGS.positional[] | fromjson], meta: []}' \
+    --args "$@" > "$d/comments.json"
+  python3 -I -X utf8 "$PLUGIN_ROOT/scripts/lib/staging_render.py" "$d/fields.json" "$d/comments.json" "$C" \
+    acme/widgets 7 "github:github.com/acme/widgets#7" > /dev/null
+}
+
+@test "floor: chars uses the spans sidecar when floor_run is given one" {
+  # A hit after the body's own full trailer, and one in a trusted comment.
+  _staged '"one\n\n---\n\n## Comments (0)\n\ntail\u202e"' 1 \
+    '{"id":"c1","author":"bob","created":"2026-11-20T10:00:00Z","body":"x\u202e"}'
+  run --separate-stderr floor_run "$C" "$C.spans.json"
+  [ "$status" -eq 0 ]
+  [ "$output" = "chars
+detail: body line 7 U+202E (+1 more)" ]
+  [ "$(_diag)" = "chars: body line 7 U+202E
+chars: comment:c1 line 1 U+202E
+$REMEDY_CHARS
+$REMEDY_CHARS_LAST" ]
+  # Without the sidecar the layout parse cuts the body at its own trailer and
+  # never reads the comment: the hits are missed (why pull passes the spans).
+  run --separate-stderr floor_run "$C"
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  # A sidecar that is named but missing or malformed could not run.
+  run --separate-stderr floor_run "$C" "$BATS_TEST_TMPDIR/missing.json"
+  [ "$status" -eq 3 ]
+  [ "$output" = "" ]
+  printf '[["body",0,1]]\n' > "$BATS_TEST_TMPDIR/bad.json"
+  run --separate-stderr floor_run "$C" "$BATS_TEST_TMPDIR/bad.json"
+  [ "$status" -eq 3 ]
+  [ "$output" = "" ]
+  # A failed post-fetch read (`## Comments (?)`): the layout cannot read it,
+  # the spans can.
+  _staged '"Body."' null
+  run --separate-stderr floor_run "$C" "$C.spans.json"
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  [ "$stderr" = "" ]
+  run --separate-stderr floor_run "$C"
+  [ "$status" -eq 3 ]
+  [ "$output" = "" ]
+}
+
+# ---- #953: the human PASS ------------------------------------------------------
+
+WAIVED="waived: released by a trusted approver and unchanged since (human PASS)"
+
+@test "floor: under the human PASS a steering failure and a size failure print the waived line and no token" {
+  _cand $'## Workflow flags\ntier: oneshot\nzz-unknown: 1' 'tier:check-haiku'
+  TRUST_VAL[size_cap]=10
+  # Without the PASS both fail: steering wins the token, every class speaks.
+  run --separate-stderr floor_run "$C"
+  [ "$output" = steering ]
+  [[ "$stderr" == *"$REMEDY_SIZE"* ]]
+  QUARANTINE_HUMAN_PASS=1
+  run --separate-stderr floor_run "$C"
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  [ "$(_diag)" = "steering: $WAIVED
+size: $WAIVED" ]
+  _forms
+  # The waived checks leave their remedy classes clear.
+  floor_run "$C" 2>/dev/null
+  [ "$_FLOOR_CLASS_LISTABLE$_FLOOR_CLASS_UNLISTABLE$_FLOOR_CLASS_SIZE$_FLOOR_CLASS_CHARS" = 0000 ]
+  # A check that passes says nothing under the PASS either.
+  _cand 'Plain prose.'
+  TRUST_VAL[size_cap]=65536
+  run --separate-stderr floor_run "$C"
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  [ "$stderr" = "" ]
+  # Only the exact value 1 is the PASS.
+  _cand $'## Workflow flags\ntier: oneshot'
+  QUARANTINE_HUMAN_PASS=yes
+  run --separate-stderr floor_run "$C"
+  [ "$output" = steering ]
+}
+
+@test "floor: under the human PASS chars still quarantines, with no steering remedy line" {
+  _cand "$(_pt '## Workflow flags\ntier: oneshot\n\nx\xe2\x80\xae')"
+  QUARANTINE_HUMAN_PASS=1
+  run --separate-stderr floor_run "$C"
+  [ "$status" -eq 0 ]
+  [ "$output" = "chars
+detail: body line 4 U+202E" ]
+  [ "$(_diag)" = "steering: $WAIVED
+chars: body line 4 U+202E
+$REMEDY_CHARS
+$REMEDY_CHARS_LAST" ]
+  _forms
+  floor_run "$C" >/dev/null 2>&1
+  [ "$_FLOOR_CLASS_LISTABLE$_FLOOR_CLASS_UNLISTABLE$_FLOOR_CLASS_SIZE$_FLOOR_CLASS_CHARS" = 0001 ]
 }

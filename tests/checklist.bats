@@ -309,6 +309,44 @@ EOF
   [ "$want_st" -eq 1 ]          # the absent name really was absent
 }
 
+@test "revision number: the last ## Revision heading, a suffix allowed, 1 with none" {
+  local f="$ISSUE_DIR/checklist.md"
+  printf -- '- [x]  0. pull\n- [ ]  2. draft\n' > "$f"
+  run checklist_revision_number "$f"
+  [ "$status" -eq 0 ]
+  [ "$output" = 1 ]
+  cat > "$f" <<'EOF'
+Active revision: 1
+
+## Revision 1
+
+- [x]  0. pull
+- [x]  2. draft
+
+## Revision 2 (retier: oneshot)
+
+- [x]  9. implement
+
+## Revision 12
+
+- [ ]  2. draft
+
+## Log
+- ## Revision 99 is only a log line
+EOF
+  run checklist_revision_number "$f"
+  [ "$status" -eq 0 ]
+  [ "$output" = 12 ]
+  # A suffix right after the number (CRLF included); the number alone counts.
+  printf '## Revision 1\n\n- [x]  0. pull\n\n## Revision 3\r\n\n- [ ]  2. draft\n' > "$f"
+  run checklist_revision_number "$f"
+  [ "$output" = 3 ]
+  # A heading with no number is not a revision heading here.
+  printf '## Revision 2\n\n- [ ]  2. draft\n\n## Revisions\n' > "$f"
+  run checklist_revision_number "$f"
+  [ "$output" = 2 ]
+}
+
 # --- #76: by-name gate helpers scope to the ACTIVE revision block -----------
 # revision_block.md now reuses the closeout names 19-24 (#76/#558/#885), so the #149/#242
 # gates must read the active revision's copy, not revision 1's stale glyph.

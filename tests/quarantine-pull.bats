@@ -19,9 +19,9 @@ teardown() { teardown_tmp_devagent_home; }
 
 _sha() { sha256sum "$1" | cut -d' ' -f1; }
 
-# _seq: the call log as verbs, the gh-stub's issue view read as `fetch`.
+# _seq: the call log as verbs, the gh-stub's issue view (pull's issue-fields read) as `issue-fields`.
 _seq() {
-  sed -E 's/^\[issue\] \[view\].*/fetch/' "$QB_DIR/calls" | cut -d' ' -f1 | tr '\n' ' '
+  sed -E 's/^\[issue\] \[view\].*/issue-fields/' "$QB_DIR/calls" | cut -d' ' -f1 | tr '\n' ' '
 }
 
 # _mark <dir> <time> <seq>: a marker as an earlier quarantine wrote it.
@@ -42,17 +42,17 @@ _guard() {
     echo PROCEED'
 }
 
-@test "pull AC1: pre-work → only QUARANTINE on disk, rc 6, state sha unchanged, stub call log exactly: whoami, state-exists, events, fetch, transition, events" {
+@test "pull AC1: pre-work → only QUARANTINE on disk, rc 6, state sha unchanged, stub call log exactly: whoami, state-exists, events, issue-fields, events, events, comment-records, transition, events" {
   qf_policy separate 'test_seams = true'
   local st
   st="$(_sha "$STATE")"
-  DEVAGENT_TEST_QUARANTINE=screen run --separate-stderr "$PULL" wid origin 9
+  DEVAGENT_TEST_QUARANTINE=operator run --separate-stderr "$PULL" wid origin 9
   [ "$status" -eq 6 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
   [ "$(ls -A "$DEVDOC/Issue-9")" = QUARANTINE ]
   [ "$(_sha "$STATE")" = "$st" ]
-  [ "$(_seq)" = "whoami state-exists events fetch transition events " ]
+  [ "$(_seq)" = "whoami state-exists events issue-fields events events comment-records transition events " ]
   [ "$(sed -n 2,4p "$DEVDOC/Issue-9/QUARANTINE")" = "key github:github.com/acme/widgets#9
-reason screen
+reason operator
 event 2026-11-02T10:00:00Z 1" ]
   [ "$output" = "" ]
   [ "$stderr" = "$(bash -c 'source "$PLUGIN_ROOT/scripts/lib/refusals.sh"; quarantine_message github:github.com/acme/widgets#9')" ]
@@ -61,9 +61,13 @@ event 2026-11-02T10:00:00Z 1" ]
 @test "pull AC1: no sentinel in marker, stdout or stderr" {
   qf_policy separate 'test_seams = true'
   export GH_STUB_BODY_JSON='"SENTINEL-TITLE-7f3a\n\nSENTINEL-BODY-9c1e"'
-  export GH_STUB_COMMENTS_JSON='[{"author":{"login":"SENTINEL-TITLE-7f3a"},"body":"SENTINEL-BODY-9c1e","createdAt":"2026-05-12T00:00:00Z"}]'
-  DEVAGENT_TEST_QUARANTINE=screen run --separate-stderr "$PULL" wid origin 9
+  # Under a policy the comment is a comment record (#953).
+  qf_crec 501 SENTINEL-TITLE-7f3a 2026-05-12T00:00:00Z "" SENTINEL-BODY-9c1e
+  qf_crecs_probe "$BATS_TEST_TMPDIR/crecs.probe"
+  DEVAGENT_TEST_QUARANTINE=operator run --separate-stderr "$QF_P2/scripts/pull.sh" wid origin 9
   [ "$status" -eq 6 ]
+  # Non-vacuity: the comment reached the staged records.
+  grep -q 'SENTINEL-BODY-9c1e' "$BATS_TEST_TMPDIR/crecs.probe"
   [[ "$output$stderr" != *SENTINEL* ]]
   run grep -rl SENTINEL "$DEVDOC" "$DA_HOME"
   [ "$status" -eq 1 ]
@@ -129,21 +133,21 @@ event 2026-11-02T10:00:00Z 5" ]
 @test "pull: read-back miss → event <write time> ?; next pull re-applies, rc 7" {
   qf_policy separate 'test_seams = true'
   touch "$QB_DIR/transition.silent"
-  DEVAGENT_TEST_QUARANTINE=screen run --separate-stderr "$PULL" wid origin 9
+  DEVAGENT_TEST_QUARANTINE=operator run --separate-stderr "$PULL" wid origin 9
   [ "$status" -eq 6 ]
   [[ "$(sed -n 4p "$DEVDOC/Issue-9/QUARANTINE")" =~ ^event\ [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\ \?$ ]]
   rm -f "$QB_DIR/transition.silent"
   run --separate-stderr "$PULL" wid origin 9
   [ "$status" -eq 7 ]
   [ "$(grep -c '^transition ' "$QB_DIR/calls")" -eq 2 ]
-  [ "$(sed -n 3,4p "$DEVDOC/Issue-9/QUARANTINE")" = "reason screen
+  [ "$(sed -n 3,4p "$DEVDOC/Issue-9/QUARANTINE")" = "reason operator
 event 2026-11-02T10:00:00Z 1" ]
 }
 
 @test "pull: a release after a missed read-back is honoured, not re-applied (final review #3)" {
   qf_policy separate 'test_seams = true'
   touch "$QB_DIR/transition.silent"
-  DEVAGENT_TEST_QUARANTINE=screen run --separate-stderr "$PULL" wid origin 9
+  DEVAGENT_TEST_QUARANTINE=operator run --separate-stderr "$PULL" wid origin 9
   [ "$status" -eq 6 ]
   # the write landed; the tracker shows it only now, then the approver's removal
   local now later
@@ -164,7 +168,7 @@ event 2026-11-02T10:00:00Z 1" ]
   qf_ev 2026-01-01T10:00:00Z 3 1001 user labeled
   qf_ev 2026-01-01T11:00:00Z 4 2002 user unlabeled
   touch "$QB_DIR/transition.silent"
-  DEVAGENT_TEST_QUARANTINE=screen run --separate-stderr "$PULL" wid origin 9
+  DEVAGENT_TEST_QUARANTINE=operator run --separate-stderr "$PULL" wid origin 9
   [ "$status" -eq 6 ]
   rm -f "$QB_DIR/transition.silent"
   run --separate-stderr "$PULL" wid origin 9
@@ -221,7 +225,7 @@ event 2026-11-02T10:00:00Z 1" ]
 
 @test "pull: re-entry end to end — held: guard rc 11; approver removes the label; pull rc 0 (release branch); guard proceeds" {
   qf_policy separate 'test_seams = true'
-  DEVAGENT_TEST_QUARANTINE=screen run --separate-stderr "$PULL" wid origin 9
+  DEVAGENT_TEST_QUARANTINE=operator run --separate-stderr "$PULL" wid origin 9
   [ "$status" -eq 6 ]
   run --separate-stderr "$PULL" wid origin 9
   [ "$status" -eq 7 ]
@@ -236,11 +240,11 @@ event 2026-11-02T10:00:00Z 1" ]
 
 @test "pull: test seam ignored without test_seams and with trust off" {
   qf_policy separate
-  DEVAGENT_TEST_QUARANTINE=screen run --separate-stderr "$PULL" wid origin 9
+  DEVAGENT_TEST_QUARANTINE=operator run --separate-stderr "$PULL" wid origin 9
   [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
   [ ! -e "$DEVDOC/Issue-9/QUARANTINE" ]
   rm -rf "$HOME/.config/devagent/trust" "$DEVDOC/Issue-9"
-  DEVAGENT_TEST_QUARANTINE=screen run --separate-stderr "$PULL" wid origin 9
+  DEVAGENT_TEST_QUARANTINE=operator run --separate-stderr "$PULL" wid origin 9
   [ "$status" -eq 0 ]
   [ ! -e "$DEVDOC/Issue-9/QUARANTINE" ]
 }

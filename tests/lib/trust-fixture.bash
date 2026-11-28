@@ -40,13 +40,19 @@ TRUST_FIXTURE_QUARANTINE='quarantine = "devagent:quarantine"'
 
 # trust_fixture_quarantine_shim: a backend dir whose github.sh answers the
 # #714 quarantine reads itself (events: no records; state-exists: the label
-# is there) and hands every other verb to the real backend, so a success-path
-# test under a policy keeps its gh-stub argv log as it was.
+# is there) and the #953 reads (comment-records: none) and hands every other
+# verb to the real backend, so a success-path test under a policy keeps its
+# gh-stub argv log as it was. `events --kinds` goes to the real backend, which
+# prints the GitHub table without calling gh.
 trust_fixture_quarantine_shim() {
   local d="$BATS_TEST_TMPDIR/qshim"
   mkdir -p "$d"
+  # shellcheck disable=SC2016  # the shim's own lines, expanded when it runs
   printf '%s\n' '#!/usr/bin/env bash' \
-    'case "${1:-}" in events|state-exists) exit 0 ;; esac' \
+    'case "${1:-}" in' \
+    '  events) [ "${2:-}" = --kinds ] || exit 0 ;;' \
+    '  comment-records|state-exists) exit 0 ;;' \
+    'esac' \
     "exec \"$PLUGIN_ROOT/scripts/issue/github.sh\" \"\$@\"" > "$d/github.sh"
   chmod +x "$d/github.sh"
   export DEVAGENT_ISSUE_BACKEND_DIR="$d"
