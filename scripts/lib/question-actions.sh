@@ -397,9 +397,10 @@ question_list() {
 # the highest number. If <issue-dir>/checklist.md holds that number's acted-on
 # entry it prints nothing: the newest answer hides every older one, acted on
 # or not. Returns 0; 2, printing nothing, unless it is given two arguments or
-# two and one of the flags; 1 when the list fails.
+# two and one of the flags; 1, printing nothing, when the list fails, or when
+# checklist.md is there and cannot be read (a missing one holds no entry).
 answer_for_step() {
-  local d="${1:-}" step="${2:-}" want="" list state nn st kind path best="" bestn="" opt
+  local d="${1:-}" step="${2:-}" want="" list state nn st kind path best="" bestn="" opt rc=0
   (( $# == 2 || $# == 3 )) || return 2
   case "${3-}" in
     --blocking) want=blocking ;;
@@ -416,8 +417,13 @@ answer_for_step() {
   [[ -n "$best" ]] || return 0
   # The entry is keyed on the number as the file name pads it and on the `(`
   # after it: `2` is not `02`, and neither is `020`.
-  if grep -Eq "$QUESTION_ACTED_ENTRY_RE $bestn \\(" "$d/checklist.md" 2>/dev/null; then
-    return 0
+  grep -Eq "$QUESTION_ACTED_ENTRY_RE $bestn \\(" "$d/checklist.md" 2>/dev/null || rc=$?
+  # grep's 0: acted on. Its 1: not acted on. Its 2 or more: it could not read
+  # the log, which is "not acted on" only when there is no checklist.md; one
+  # that is there and unreadable is "cannot tell", never an answer to act on.
+  (( rc != 0 )) || return 0
+  if (( rc > 1 )) && [[ -e "$d/checklist.md" ]]; then
+    return 1
   fi
   opt="$(question_answer_value "$best" Option)"
   printf '%s\t%s\n' "$best" "${opt:-(none)}"

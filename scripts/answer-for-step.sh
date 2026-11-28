@@ -15,7 +15,8 @@
 #
 # Exits: 0 with the line or with nothing; 2 a usage error (the usage line on
 # stderr, nothing on stdout); 1 it cannot tell (the project's devdoc directory
-# does not resolve, or the questions cannot be listed): stop and report.
+# does not resolve, the questions cannot be listed, or the issue's
+# checklist.md is there and cannot be read): stop and report.
 
 set -euo pipefail
 
@@ -52,6 +53,9 @@ while (( $# )); do
 done
 (( ${#_pos[@]} == 3 )) || _usage
 project="${_pos[0]}" issue="${_pos[1]}" step="${_pos[2]}"
+# An empty step names no step: no record's step is empty, so it would read as
+# "no answer" where the call is wrong.
+[[ -n "$step" ]] || _usage
 # The issue id shape hold.sh checks: one path component, so the directory read
 # is the named issue's own.
 [[ "$issue" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || _usage
@@ -68,5 +72,5 @@ issue_dir="$(issue_dir_for "$project" "$issue")" || exit 1
 
 rc=0
 line="$(answer_for_step "$issue_dir" "$step" ${flag:+"$flag"})" || rc=$?
-(( rc == 0 )) || die "cannot list the questions in $issue_dir"
+(( rc == 0 )) || die "cannot list the questions in $issue_dir, or cannot read its checklist.md"
 [[ -z "$line" ]] || printf '%s\n' "$line"

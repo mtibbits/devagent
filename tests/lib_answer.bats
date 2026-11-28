@@ -465,6 +465,26 @@ _answered() {
   [ "$output" = "" ]
 }
 
+@test "read: a checklist log that cannot be read returns 1 and prints nothing, and a missing one holds no entry" {
+  local want="$D/questions/01-improve.md${TAB}a"
+  _answered improve 01 a
+  run answer_for_step "$D" improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
+  # No checklist.md: no entry is logged, so the answer is not acted on.
+  rm "$CK"
+  [ ! -e "$CK" ]
+  run answer_for_step "$D" improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
+  # A directory in its place: the log is there and cannot be read. "Cannot
+  # tell" is never "not acted on".
+  mkdir "$CK"
+  run answer_for_step "$D" improve
+  [ "$status" -eq 1 ]
+  [ "$output" = "" ]
+}
+
 @test "read: --blocking skips a notify-only record and --notify-only returns only those" {
   _answered improve 01 a
   _answered improve 02 b notify
@@ -667,7 +687,9 @@ _usage_error() {
   # An issue with no directory.
   [ ! -e "$DEVDOC/Issue-9" ]
   _usage_error toy Issue-9 improve
-  [ "$LEGS" -eq 7 ]
+  # An empty step: three words, the third of them empty.
+  _usage_error toy Issue-7 ""
+  [ "$LEGS" -eq 8 ]
 }
 
 @test "door: a project whose devdoc_dir is empty exits 1 with an empty stdout" {
@@ -709,7 +731,26 @@ _usage_error() {
   [ "$status" -eq 1 ]
   [ "$output" = "" ]
   [ "${#stderr_lines[@]}" -eq 1 ]
-  [ "${stderr_lines[0]}" = "answer-for-step.sh: cannot list the questions in $D" ]
+  [ "${stderr_lines[0]}" = "answer-for-step.sh: cannot list the questions in $D, or cannot read its checklist.md" ]
+  [ "$(_snap)" = "$before" ]
+}
+
+@test "door: a checklist log that cannot be read exits 1 with an empty stdout" {
+  local before
+  _answered improve 01 a
+  run --separate-stderr "$DOOR" toy Issue-7 improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "$D/questions/01-improve.md${TAB}a" ]
+  # A directory in checklist.md's place: the door cannot tell whether the
+  # answer was acted on, so it prints no answer.
+  rm "$CK"
+  mkdir "$CK"
+  before="$(_snap)"
+  run --separate-stderr "$DOOR" toy Issue-7 improve
+  [ "$status" -eq 1 ]
+  [ "$output" = "" ]
+  [ "${#stderr_lines[@]}" -eq 1 ]
+  [ "${stderr_lines[0]}" = "answer-for-step.sh: cannot list the questions in $D, or cannot read its checklist.md" ]
   [ "$(_snap)" = "$before" ]
 }
 

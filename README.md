@@ -260,7 +260,8 @@ bash scripts/answer-for-step.sh <project> <issue> <step> [--blocking | --notify-
 ```
 
 which prints the record's path and the chosen option, or nothing, and writes
-nothing; exit 1 means it could not tell, and exit 2 a wrong call. Until #964
+nothing; exit 1 means it could not tell (for example, the questions cannot be
+listed or the checklist log cannot be read), and exit 2 a wrong call. Until #964
 adds the answer command, an answer exists only where one was written by hand;
 the hand remedies are in `skills/next/references/operator-questions.md`.
 

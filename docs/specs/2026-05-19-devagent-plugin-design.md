@@ -3041,7 +3041,9 @@ with `(none)` for an answer that names no option (a text-only answer). It
 prints nothing when there is no such record, or when the checklist log holds
 that record's acted-on line. The newest done answer supersedes every older one
 for the step: an older answer is never returned, acted on or not. It returns
-0; 2, printing nothing, for a wrong call; 1 when the list fails.
+0; 2, printing nothing, for a wrong call; 1, printing nothing, when the list
+fails or when `checklist.md` is there and cannot be read. A log it cannot read
+is "cannot tell", never "not acted on"; a missing `checklist.md` holds no line.
 
 A step that has acted on its answer logs it through `checklist-log.sh`, which
 writes
@@ -3070,12 +3072,13 @@ issue. It writes nothing, takes no lock, makes no trust or quarantine check,
 and answers the same with the unattended marker set.
 
 - `0`: the line, or nothing when the step has no answer to act on.
-- `1`: it cannot tell: the project's devdoc directory does not resolve, or the
-  questions cannot be listed. A message is on stderr and nothing on stdout.
-  The caller stops and reports, and never takes this for "no answer".
-- `2`: a usage error: not exactly three words beside the flag, an unknown flag
-  or a second one, an issue id that is not one path component, an unknown
-  project, an issue with no directory. The line
+- `1`: it cannot tell: the project's devdoc directory does not resolve, the
+  questions cannot be listed, or the checklist log (`checklist.md`) is there
+  and cannot be read. A message is on stderr and nothing on stdout. The caller
+  stops and reports, and never takes this for "no answer".
+- `2`: a usage error: not exactly three words beside the flag, an empty step,
+  an unknown flag or a second one, an issue id that is not one path component,
+  an unknown project, an issue with no directory. The line
   `answer-for-step.sh: usage: answer-for-step.sh <project> <issue> <step> [--blocking | --notify-only]`
   is on stderr and nothing on stdout.
 
