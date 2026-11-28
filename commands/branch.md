@@ -63,9 +63,10 @@ on that record:
 
 A `git checkout` that git refuses (for example, uncommitted changes it would
 overwrite, or an ignored file the branch tracks: see below) fails with git's
-own message and exit code; nothing is written or marked. If git cannot tell whether the recorded branch exists, the step dies
-saying so instead of guessing. Under `/devagent:next --auto`, any of these dies
-stops the chain with a non-zero exit and no `CHAIN:` line.
+own message and exit code; nothing is written or marked. If git cannot tell
+whether the recorded branch exists, the step dies saying so instead of
+guessing. Under `/devagent:next --auto`, any of these dies stops the chain with
+a non-zero exit and no `CHAIN:` line.
 
 The reuse path does not apply `.devagent-baseline`, `.devagent-type` or
 `.devagent-title`. It warns when `.devagent-baseline` is present, or when

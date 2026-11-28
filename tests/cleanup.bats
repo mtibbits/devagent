@@ -1446,15 +1446,9 @@ _stamp() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["gene
 # ---- #1075 the tree restore refuses, not overwrites, an ignored file the base branch tracks ----
 
 @test "#1075 cleanup refuses to overwrite an ignored file the base branch tracks, leaves the close unrecorded, and a re-run after moving it aside closes" {
-    ( cd "$SOURCE_DIR" \
-      && git checkout -q main \
-      && echo TRACKED > local.cfg && git add local.cfg && git commit -q -m "track local.cfg" \
-      && git checkout -q feat/1-x )
-    echo local.cfg >> "$SOURCE_DIR/.git/info/exclude"
-    echo OPERATOR > "$SOURCE_DIR/local.cfg"
-    # Fixture control: ignored, not merely untracked (git refuses the latter already).
-    git -C "$SOURCE_DIR" check-ignore -q local.cfg
-    local cl="$DEVDOC_DIR/Issue-1/checklist.md" st="$HOME/.claude/devagent/state/$TEST_PROJECT.toml" dd0
+    track_and_ignore_local_cfg main feat/1-x
+    local cl="$DEVDOC_DIR/Issue-1/checklist.md" st dd0
+    st="$(_state_file)"
     dd0="$(git -C "$DEVDOC_DIR" rev-parse HEAD)"
     cp "$st" "$DEVAGENT_TMP/state.before"
     run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1

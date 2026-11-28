@@ -143,9 +143,9 @@ if [ -f "$issue_dir/potholes-promotion.md" ] || grep -q 'lessonslearned:' "$issu
         || die "pothole-promotion check failed (#586) — see above"
 fi
 
-# Restore source tree to base branch. --no-overwrite-ignore (#1075): git
-# refuses, naming the file, rather than overwrite an ignored file the base branch
-# tracks; under set -e that exits here, before the EXIT trap and the row mark.
+# Restore source tree to base branch. --no-overwrite-ignore (#1075): refuse,
+# never overwrite, an ignored file the base branch tracks; set -e exits here,
+# before the row mark.
 ( cd "$source_dir" && "$DEVAGENT_GIT" checkout --no-overwrite-ignore "$base_branch" )
 
 # #749: the close, in order — the devDoc repository lock in TWO holds, never

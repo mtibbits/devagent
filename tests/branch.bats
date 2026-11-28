@@ -608,22 +608,9 @@ _brn() {
 
 # ---- #1075 an ignored file the checked-out commit tracks is refused, not overwritten ----
 
-# _ignored_local_cfg: an operator's ignored, untracked local.cfg in the source
-# tree. The check-ignore line is the fixture control: an untracked file that is
-# NOT ignored is refused by git already, so without it the tests would go green
-# on unfixed code.
-_ignored_local_cfg() {
-    echo local.cfg >> "$SOURCE_DIR/.git/info/exclude"
-    echo OPERATOR > "$SOURCE_DIR/local.cfg"
-    git -C "$SOURCE_DIR" check-ignore -q local.cfg
-}
-
 @test "#1075 branch refuses to overwrite an ignored file the baseline tracks, and a re-run after moving it aside cuts the branch" {
-    ( cd "$SOURCE_DIR" \
-      && git checkout -q -b withcfg \
-      && echo TRACKED > local.cfg && git add local.cfg && git commit -q -m "track local.cfg" \
-      && git checkout -q main )
-    _ignored_local_cfg
+    git -C "$SOURCE_DIR" branch withcfg
+    track_and_ignore_local_cfg withcfg main
     echo "feature" > "$DEVDOC_DIR/Issue-1/.devagent-type"
     echo "make widgets faster" > "$DEVDOC_DIR/Issue-1/.devagent-title"
     echo "withcfg" > "$DEVDOC_DIR/Issue-1/.devagent-baseline"
@@ -650,11 +637,7 @@ _ignored_local_cfg() {
 
 @test "#1075 branch re-run refuses to overwrite an ignored file the recorded branch tracks, and moving it aside lets the re-run reuse it" {
     _first_run
-    ( cd "$SOURCE_DIR" \
-      && git checkout -q feat/1-make-widgets-faster \
-      && echo TRACKED > local.cfg && git add local.cfg && git commit -q -m "track local.cfg" \
-      && git checkout -q main )
-    _ignored_local_cfg
+    track_and_ignore_local_cfg feat/1-make-widgets-faster main
     local cl="$DEVDOC_DIR/Issue-1/checklist.md" LS0
     LS0="$(_ctx last_step)"
     cp "$(_STATE)" "$DEVAGENT_TMP/state.before"

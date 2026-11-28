@@ -59,8 +59,7 @@ self_num="$(checklist_step_num_by_name "$issue_dir/checklist.md" branch)" || die
 
 # #1076: a revision re-runs this step; check out the issue's recorded branch
 # instead of cutting a new one. Non-worktree path only: a recorded worktree_path
-# or use_worktree = true falls through unchanged (#944). This `git checkout`
-# site, like the first run's `checkout -b`, passes --no-overwrite-ignore (#1075).
+# or use_worktree = true falls through unchanged (#944).
 reuse=false
 recorded_branch="$(state_ctx_get "$project" branch "$issue_arg")" \
     || die "cannot read [context.$issue_arg].branch (or worktree_path) from $(state_path "$project")"
