@@ -59,8 +59,8 @@ self_num="$(checklist_step_num_by_name "$issue_dir/checklist.md" branch)" || die
 
 # #1076: a revision re-runs this step; check out the issue's recorded branch
 # instead of cutting a new one. Non-worktree path only: a recorded worktree_path
-# or use_worktree = true falls through unchanged (#944). A second `git checkout`
-# site: #1075's --no-overwrite-ignore must cover it too.
+# or use_worktree = true falls through unchanged (#944). This `git checkout`
+# site, like the first run's `checkout -b`, passes --no-overwrite-ignore (#1075).
 reuse=false
 recorded_branch="$(state_ctx_get "$project" branch "$issue_arg")" \
     || die "cannot read [context.$issue_arg].branch (or worktree_path) from $(state_path "$project")"
@@ -100,8 +100,9 @@ if [ "$reuse" = true ]; then
     # Unguarded: under set -e a refusal exits with git's code before anything
     # is written or marked. --no-guess: never DWIM-recreate a vanished branch
     # from <remote>/<b>; --: a same-named path is not a pathspec; >&2: stdout
-    # stays the bare branch name.
-    "$DEVAGENT_GIT" checkout --no-guess "$recorded_branch" -- >&2
+    # stays the bare branch name. --no-overwrite-ignore: refuse, never overwrite,
+    # an ignored file the branch tracks (#1075).
+    "$DEVAGENT_GIT" checkout --no-overwrite-ignore --no-guess "$recorded_branch" -- >&2
     state_ctx_set_many "$project" "$issue_arg" \
       str last_step      "$self_num" \
       str last_step_name "branch"
@@ -160,7 +161,8 @@ if [ "$use_worktree" = "true" ]; then
     worktree_dir="$worktree_root/$(printf '%s' "$issue_arg" | tr '[:upper:]' '[:lower:]')"
     "$DEVAGENT_GIT" worktree add -b "$branch" "$worktree_dir" "$baseline_sha"
 else
-    "$DEVAGENT_GIT" checkout -b "$branch" "$baseline_sha"
+    # --no-overwrite-ignore (#1075): refuse, never overwrite, an ignored file the baseline tracks.
+    "$DEVAGENT_GIT" checkout --no-overwrite-ignore -b "$branch" "$baseline_sha"
 fi
 
 # #96: one atomic transaction — a concurrent session can no longer observe

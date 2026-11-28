@@ -605,3 +605,72 @@ _brn() {
     [[ "$output" == *"$DEVDOC_DIR/Issue-1/.devagent-baseline is empty (no baseline ref)"* ]]
     [ ! -e "$DEVAGENT_TMP/git.log" ]
 }
+
+# ---- #1075 an ignored file the checked-out commit tracks is refused, not overwritten ----
+
+# _ignored_local_cfg: an operator's ignored, untracked local.cfg in the source
+# tree. The check-ignore line is the fixture control: an untracked file that is
+# NOT ignored is refused by git already, so without it the tests would go green
+# on unfixed code.
+_ignored_local_cfg() {
+    echo local.cfg >> "$SOURCE_DIR/.git/info/exclude"
+    echo OPERATOR > "$SOURCE_DIR/local.cfg"
+    git -C "$SOURCE_DIR" check-ignore -q local.cfg
+}
+
+@test "#1075 branch refuses to overwrite an ignored file the baseline tracks, and a re-run after moving it aside cuts the branch" {
+    ( cd "$SOURCE_DIR" \
+      && git checkout -q -b withcfg \
+      && echo TRACKED > local.cfg && git add local.cfg && git commit -q -m "track local.cfg" \
+      && git checkout -q main )
+    _ignored_local_cfg
+    echo "feature" > "$DEVDOC_DIR/Issue-1/.devagent-type"
+    echo "make widgets faster" > "$DEVDOC_DIR/Issue-1/.devagent-title"
+    echo "withcfg" > "$DEVDOC_DIR/Issue-1/.devagent-baseline"
+    export NOTE=""
+    local cl="$DEVDOC_DIR/Issue-1/checklist.md" h0
+    h0="$(git -C "$SOURCE_DIR" rev-parse HEAD)"
+    cp "$(_STATE)" "$DEVAGENT_TMP/state.before"
+    run "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
+    [ "$(cat "$SOURCE_DIR/local.cfg")" = OPERATOR ]
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"would be overwritten"*"local.cfg"* ]]
+    [ "$(git -C "$SOURCE_DIR" rev-parse HEAD)" = "$h0" ]
+    [ -z "$(git -C "$SOURCE_DIR" status --porcelain)" ]
+    [ -z "$(git -C "$SOURCE_DIR" branch --list 'feat/1-*')" ]
+    assert_step "$cl" 8 ' ' branch
+    ! grep -q 'branch: created' "$cl"
+    cmp "$DEVAGENT_TMP/state.before" "$(_STATE)"
+    # Leg 2: the operator's remedy — move the file out of the tree, re-run.
+    mv "$SOURCE_DIR/local.cfg" "$DEVAGENT_TMP/local.cfg"
+    run "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    [ "$(_head)" = "feat/1-make-widgets-faster" ]
+}
+
+@test "#1075 branch re-run refuses to overwrite an ignored file the recorded branch tracks, and moving it aside lets the re-run reuse it" {
+    _first_run
+    ( cd "$SOURCE_DIR" \
+      && git checkout -q feat/1-make-widgets-faster \
+      && echo TRACKED > local.cfg && git add local.cfg && git commit -q -m "track local.cfg" \
+      && git checkout -q main )
+    _ignored_local_cfg
+    local cl="$DEVDOC_DIR/Issue-1/checklist.md" LS0
+    LS0="$(_ctx last_step)"
+    cp "$(_STATE)" "$DEVAGENT_TMP/state.before"
+    run "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
+    [ "$(cat "$SOURCE_DIR/local.cfg")" = OPERATOR ]
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"would be overwritten"*"local.cfg"* ]]
+    [ "$(_head)" = "main" ]
+    [ -z "$(git -C "$SOURCE_DIR" status --porcelain)" ]
+    assert_step "$cl" 8 ' ' branch
+    [ "$(_ctx last_step)" = "$LS0" ]
+    [ "$(_reused_count)" -eq 0 ]
+    cmp "$DEVAGENT_TMP/state.before" "$(_STATE)"
+    # Leg 2: the operator's remedy — move the file out of the tree, re-run.
+    mv "$SOURCE_DIR/local.cfg" "$DEVAGENT_TMP/local.cfg"
+    run "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    [ "$(_reused_count)" -eq 1 ]
+}
