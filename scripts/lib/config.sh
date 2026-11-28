@@ -34,12 +34,50 @@ _config_field_is_path() {
   esac
 }
 
+# ---- #664: the source_dir hand-forward (C3) ----------------------------------
+# active_guard_scope reads the resolved project's source_dir on its fast path;
+# seven PROTECTED scripts then read the same value again (born-red, record-scope,
+# run-suite and claims-check directly; rederive, preship-evidence, evidence-stamp,
+# run-suite and claims-check through active_tree_resolve). The guard hands its
+# value forward IN THIS SHELL so those reads cost no spawn:
+#   _CONFIG_SRC_HANDOFF_KEY  <project> US ${DA_HOME:-} US ${HOME:-}, taken at set
+#                            time (US = $'\x1f'), so a later read for another
+#                            project, or under another config home, misses
+#   _CONFIG_SRC_HANDOFF_DIR  that read's stdout, as $( … ) captured it (rc 0 only)
+# NEVER exported: an inherited value would cross into children that resolve a
+# different project (register Issue-570, the #570 stale-env class). The read
+# side therefore ignores a pair carrying the export attribute, and a child
+# process never sees one. Writers: active_guard_scope only, which clears the
+# pair on entry. Staleness sits in one place: config.toml edited between the
+# guard and a later read in the SAME process (no script writes source_dir).
+config_src_handoff_set() {
+  unset _CONFIG_SRC_HANDOFF_KEY _CONFIG_SRC_HANDOFF_DIR
+  _CONFIG_SRC_HANDOFF_KEY="$1"$'\x1f'"${DA_HOME:-}"$'\x1f'"${HOME:-}"
+  _CONFIG_SRC_HANDOFF_DIR="$2"
+}
+config_src_handoff_clear() {
+  unset _CONFIG_SRC_HANDOFF_KEY _CONFIG_SRC_HANDOFF_DIR
+}
+# _config_src_handoff_hit <project> — rc 0 when the pair is set, not exported,
+# and keyed on <project> under the current DA_HOME and HOME
+_config_src_handoff_hit() {
+  # ${v+set} first: ${v@a} on an unset v is fatal under set -u
+  [ -n "${_CONFIG_SRC_HANDOFF_KEY+set}" ] && [ -n "${_CONFIG_SRC_HANDOFF_DIR+set}" ] || return 1
+  case "${_CONFIG_SRC_HANDOFF_KEY@a}${_CONFIG_SRC_HANDOFF_DIR@a}" in *x*) return 1 ;; esac
+  [ "$_CONFIG_SRC_HANDOFF_KEY" = "$1"$'\x1f'"${DA_HOME:-}"$'\x1f'"${HOME:-}" ]
+}
+
 config_get_project_field() {
   local project="$1" field="$2"
   [[ -n "$project" && -n "$field" ]] || {
     echo "config_get_project_field: project and field required" >&2
     return 2
   }
+  # #664: the scope guard's source_dir, handed forward in this shell (C3)
+  if [ "$field" = source_dir ] && _config_src_handoff_hit "$project"; then
+    printf '%s\n' "$_CONFIG_SRC_HANDOFF_DIR"
+    return 0
+  fi
   local val
   # Preserve config_get's exit code so callers' `|| true` / `|| echo <fallback>`
   # still fire on a missing field (#82).

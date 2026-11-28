@@ -195,9 +195,19 @@ active_context_project() {
 # Deliberately truth-valued, not presence-valued: an empty or 0/false/no value
 # does NOT disable the guard, because an inherited-but-empty export is exactly
 # the contamination shape this issue exists to stop (#458).
+#
+# #664 hand-forward (config.sh C3): the guard's first statement clears it, so no
+# early return (no project, FROM=arg, override) can leave an earlier call's value
+# behind; when the fast path's source_dir read succeeds (rc 0, on every leg that
+# reaches it, undecidable and mismatch included) the value is handed forward,
+# keyed on the project, DA_HOME and HOME, and is never exported. Later
+# config_get_project_field <project> source_dir reads in this shell answer from
+# it without a spawn. Staleness now sits in one place: config.toml edited between
+# this guard and such a read in the same process.
 ACTIVE_SCOPE_MISMATCH_TAG="SCOPE MISMATCH"
 
 active_guard_scope() {
+  config_src_handoff_clear
   local label="${1:-devagent}"
   local project="${ACTIVE_RESOLVED_PROJECT:-}" from="${ACTIVE_RESOLVED_FROM:-}"
   [ -n "$project" ] || return 0
@@ -218,8 +228,11 @@ active_guard_scope() {
   # ancestor walk for the OUTER resolved project and is allowed, where the
   # full innermost-first derivation would call it a mismatch. No configured
   # projects nest today; if they ever do, drop this fast path.
-  local res_src _dir _parent
-  res_src="$(config_get_project_field "$project" source_dir 2>/dev/null || true)"
+  local res_src="" _rc=0 _dir _parent
+  res_src="$(config_get_project_field "$project" source_dir 2>/dev/null)" || _rc=$?
+  if [ "$_rc" -eq 0 ]; then
+    config_src_handoff_set "$project" "$res_src"
+  fi
   if [ -n "$res_src" ] && [ -d "$res_src" ]; then
     _dir="$PWD"
     while :; do
