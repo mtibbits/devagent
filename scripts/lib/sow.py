@@ -232,8 +232,8 @@ def classify(comments, records, kinds, granted):
     #953 U3, disposed of by design: comment-records and events are two separate
     reads, so last-edited is not required to EQUAL the newest record's time.
     The GitHub collector refuses a comment whose lastEditedAt is later than
-    its newest edit (scripts/issue/github.sh:634 at 831352c, the `cross`
-    check), so an earlier last-edited keeps the comment (every edit the records
+    its newest edit (scripts/issue/github.sh, the jq `cross` def in the
+    events collector), so an earlier last-edited keeps the comment (every edit the records
     show had its actor checked), and a later one -- an edit made after the
     events read, or one no record shows, so no editor was checked -- drops it. That fails closed in the one direction that
     matters, with no live probe.

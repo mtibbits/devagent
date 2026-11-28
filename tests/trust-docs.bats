@@ -189,6 +189,16 @@ _lacks() {
   _has docs/configuration.md "$conf" '`comment-records`, `whoami` and `issue-fields`'
 }
 
+@test "docs: requirements FR-1, FR-99, FR-101 and FR-102 state #953's trusted comments, release and baseline (#953 redmr)" {
+  local req
+  req="$(tr '\n' ' ' < "$PLUGIN_ROOT/docs/requirements.md" | tr -s ' ')"
+  _has requirements.md "$req" 'only the trusted comments, and the rest as their count: FR-102' \
+    'waives the size and steering checks, never the character check' \
+    'unchanged since it' 'the title, the body and trusted comments, and no session' \
+    'opens a revision of the plan, or marks the issue stuck'
+  _lacks requirements.md "$req" 'the comments only as their count' '(planned) trusted comments'
+}
+
 @test "docs: §9.3 carries the composed layout and the count line" {
   local s93
   s93="$(_spec_sec '^### 9\.3 ' '^### 9\.3\.1 ')"

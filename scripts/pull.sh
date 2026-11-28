@@ -537,13 +537,15 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
     trust_rec="$(trust_run_record "$backend" "$repo" "$num")"
     log_append "$issue_dir" "pull" "$trust_rec"
     info "$trust_rec"
-    # #953: a failed post-fetch read (events, events --kinds or
-    # comment-records) did not stop the pull; say what it cost.
+    # #953 redmr: a body that imitates the comments section is the author's
+    # text; say so (spec §9.3).
     if [[ "${STAGE_IMITATES:-0}" == 1 ]]; then
       local imitates_note="trust: the issue body holds a heading shaped like the comments section or a trusted comment; it is the issue author's text, not a trusted comment (spec §9.3)"
       log_append "$issue_dir" "pull" "$imitates_note"
       info "$imitates_note"
     fi
+    # #953: a failed post-fetch read (events, events --kinds or
+    # comment-records) did not stop the pull; say what it cost.
     if [[ "${SOW_READ:-}" != ok ]]; then
       local read_note
       read_note="$(_pull_read_failed_note)"

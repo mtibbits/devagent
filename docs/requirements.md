@@ -230,7 +230,7 @@ tracker.
 
 - FR-1: devagent's pull fetches a tracker issue and its comments from the
   origin or the fork into the issue dir's `issue.md` (under a trust policy,
-  the comments only as their count: FR-102), scaffolds the issue dir and its
+  only the trusted comments, and the rest as their count: FR-102), scaffolds the issue dir and its
   checklist, and makes the issue the project's active issue. A re-pull keeps
   the existing checklist. {refines: SR-1}
 - FR-2: devagent picks the steps an issue runs from a named tier: the issue
@@ -700,8 +700,11 @@ Partly delivered. A requirement here that is not built yet starts with
   quarantines. {refines: SR-13}
 - FR-99: The deterministic floor quarantines a ticket that is over the size
   limit, holds invisible or bidirectional control characters, or
-  carries a steering key or label outside the policy's allowlist; (planned)
-  the model screen can add a quarantine but never remove one. {refines: SR-13}
+  carries a steering key or label outside the policy's allowlist; a release
+  that still holds (FR-101) waives the size and steering checks, never the
+  character check, and steering outside the allowlist is still never
+  applied; (planned) the model screen can add a quarantine but never remove
+  one. {refines: SR-13}
 - FR-100: devagent marks a quarantined ticket with a tracker label; pull
   refuses it on every machine, every entry point refuses it with one fixed
   message, and devagent re-reads quarantine state at every step and before
@@ -709,10 +712,15 @@ Partly delivered. A requirement here that is not built yet starts with
 - FR-101: devagent counts a release only from a trusted approver who is not
   a worker identity, and (planned) counts an approval or a widening of bounds
   the same way, or from a countersignature made with a security key that
-  needs a human touch. {refines: SR-13}
+  needs a human touch. A release holds across pulls and machines while the
+  title, the body and the trusted comments are unchanged since it.
+  {refines: SR-13}
 - FR-102: devagent builds the statement of work only from the title, the body
-  and (planned) trusted comments, and no session that holds tools reads an
-  untrusted issue comment ((planned) or merge-request comment).
+  and trusted comments, and no session that holds tools reads an untrusted
+  issue comment ((planned) or merge-request comment). devagent keeps the
+  statement of work's hash as the baseline the plan was built from; when the
+  statement changes after the plan is approved, it opens a revision of the
+  plan, or marks the issue stuck when the work cannot be revised.
   {refines: SR-13}
 - FR-103: (Planned.) devagent checks its own outward writes (pushes, MRs, claims,
   comments, devdoc pushes, local merges) against the ticket's bounds for
