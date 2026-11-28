@@ -210,12 +210,14 @@ Release is a tracker action by a trusted approver. Wait for the operator." ]
   for want in 'in-work release' 'already promoted' '`sow_hash` is unchanged' 'the retry is safe'; do
     [[ "$action" == *"$want"* ]] || { echo "pull.md's exit-10 action lacks: $want" >&2; false; }
   done
-  # The code's exit: the statement itself inside _sow_try_later's body
-  # (comments that merely mention exit 10 do not count), and the message
-  # prefix every in-work failure passes it.
+  # The code's exit: the statement itself inside _sow_try_later's body, by
+  # registry id and never the number (comments do not count), and the message
+  # prefix every in-work failure passes it. sow-release.bats' _rc10 legs see 10.
   local body
   body="$(awk '/^_sow_try_later\(\) \{$/ { on = 1; next } on && /^\}$/ { exit } on' "$PLUGIN_ROOT/scripts/lib/sow.sh")"
   [ -n "$body" ] || { echo "no _sow_try_later in sow.sh" >&2; false; }
-  grep -Eq '^[[:space:]]*exit 10[[:space:]]*$' <<<"$body" || { echo "_sow_try_later does not exit 10" >&2; false; }
+  grep -Eq '^[[:space:]]*exit "\$\(trust_exit_code try-later\)"[[:space:]]*$' <<<"$body" \
+    || { echo "_sow_try_later does not exit try-later by id" >&2; false; }
+  if grep -Eq '^[[:space:]]*exit 10\b' <<<"$body"; then echo "_sow_try_later writes the number" >&2; false; fi
   [ "$(grep -c '_sow_try_later "in-work release: ' "$PLUGIN_ROOT/scripts/lib/sow.sh")" -ge 4 ]
 }

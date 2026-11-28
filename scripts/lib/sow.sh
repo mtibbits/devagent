@@ -125,14 +125,15 @@ sow_read_records() {
 # distinct account the trusted set depends on — every comment author, every
 # edited-comment actor, every deleted-comment deleted author (its detail's
 # second part; atype `?`). An id outside the actor charset (`?` included) is
-# left out: it is never asked, so never granted. Exit non-zero when jq fails.
+# left out: it is never asked, so never granted. So is the literal `whoami`,
+# which trust_grants reads as this session's own account (#953 redmr). Exit non-zero when jq fails.
 _sow_accounts() (
   set -o pipefail
   jq -nr --slurpfile c "$1" --slurpfile e "$2" "$BC_EVENTS_JQ"'
     [ ($c[] | {id: .author, atype}),
       ($e[] | select(.kind == "edited-comment") | {id: .actor, atype}),
       ($e[] | select(.kind == "deleted-comment") | {id: .rest, atype: "?"}) ]
-    | map(select((.id | type) == "string" and .id != "?" and (.id | bc_is_actor)))
+    | map(select((.id | type) == "string" and .id != "?" and .id != "whoami" and (.id | bc_is_actor)))
     | unique_by(.id) | .[]
     | "\(.id)\t\(if (.atype as $a | bc_atypes | index([$a])) != null then .atype else "?" end)"' \
     | tr -d '\r'
@@ -285,11 +286,13 @@ sow_hash_check() {
 }
 
 # _sow_try_later <message>: the in-work release could not finish after the
-# promote. <message> on stderr, then exit 10 (try later): the text was
-# promoted, sow_hash is unchanged, and the next pull retries.
+# promote. <message> on stderr, then the `try-later` row's exit (10), read by
+# id from refusals.sh: the text was promoted, sow_hash is unchanged, and the
+# next pull retries. A child that fails for a standing reason fails the same
+# way on each retry; the message names the child and its exit for the operator.
 _sow_try_later() {
   printf '%s: %s\n' "$(basename "$0")" "$1" >&2
-  exit 10
+  exit "$(trust_exit_code try-later)"
 }
 
 # _sow_hash_write <issue_dir> <hash> <issue_id>: <hash> as sow_hash's one
@@ -323,7 +326,7 @@ _sow_note() {
   grep -qF -- "pull: $2" "$1/checklist.md" 2>/dev/null || log_append "$1" pull "$2"
 }
 
-# sow_baseline <project> <issue_id> <issue_dir> <hash>: the statement-of-work
+# sow_baseline <project> <issue_id> <issue_dir> <hash> [scaffolded]: the statement-of-work
 # baseline and the in-work release (#953; spec §8.2), after pull's promote
 # block and its parked-flag cleanup. <hash> is H', this pull's STAGE_SOW;
 # sow_hash holds H, the hash the current plan was built from. N is the
@@ -331,7 +334,10 @@ _sow_note() {
 # block's `draft` row, else its `implement` row. The first rule that matches
 # applies:
 #   0 SOW_READ is not ok (the post-fetch read failed, so H' lacks the trusted
-#     comments): no rule runs, sow_hash is left alone; logs and prints so.
+#     comments): no other rule runs. When sow_hash is absent and <scaffolded>
+#     is `scaffolded` (this pull created checklist.md, so the plan will be
+#     built from exactly the text it promoted), H' is written as the
+#     baseline; otherwise sow_hash is left alone. Logs and prints which.
 #   1 no current step (checklist_current_step prints `done`): sow_hash left
 #     alone; when H' differs, the change is logged (<old> `none` when absent).
 #   2 no sow_hash: H' written.
@@ -361,7 +367,7 @@ _sow_note() {
 # SETTER-GLOBAL SOW_RULE (0 to 6) — call it bare. Returns 0; 3 out of scope.
 # shellcheck disable=SC2034  # setter-global
 sow_baseline() {
-  local project="$1" issue_id="$2" dir="$3" new="$4" old="" cl="$3/checklist.md" msg
+  local project="$1" issue_id="$2" dir="$3" new="$4" scaffolded="${5:-}" old="" cl="$3/checklist.md" msg
   local root="${PLUGIN_ROOT:-$(cd "$_SOW_LIB_DIR/../.." && pwd)}"
   local n anchor glyph rule rc=0 cur pending prev
   local -a upd=()
@@ -370,7 +376,17 @@ sow_baseline() {
   [[ "$new" =~ ^[0-9a-f]{64}$ ]] || die "sow_baseline: no statement-of-work hash for $issue_id"
   if [ "${SOW_READ:-}" != ok ]; then
     SOW_RULE=0
-    msg="trust: sow_hash was not checked: the post-fetch read failed; the next pull with a working read checks it"
+    if [ -f "$dir/sow_hash" ]; then
+      msg="trust: sow_hash was not checked: the post-fetch read failed; the next pull with a working read checks it"
+    elif [ "$scaffolded" = scaffolded ]; then
+      # The first pull: the plan is built from the text promoted here, with no
+      # trusted comment, so that text is the baseline. Without it the next
+      # working pull would take rule 2 and record comments the plan never saw.
+      _sow_hash_write "$dir" "$new" "$issue_id"
+      msg="trust: the post-fetch read failed; sow_hash records the text this pull passed, with no trusted comment, as the plan baseline"
+    else
+      msg="trust: sow_hash was not written: the post-fetch read failed; the next pull with a working read writes it"
+    fi
     log_append "$dir" pull "$msg"
     info "$msg"
     return 0

@@ -416,6 +416,46 @@ JSON
   [ "$(_trusted)" = 503 ]
 }
 
+@test "classify: a literal whoami author is never asked, so never trusted (#953 redmr)" {
+  _sow single
+  trust_grants() { printf '%s\n' "$3" >> "$BATS_TEST_TMPDIR/asked"; return 0; }
+  qf_crec 501 whoami 2026-11-01T09:00:00Z "" 'not the session'
+  qf_crec 502 2002 2026-11-01T09:01:00Z "" approver
+  _classify
+  [ "$(cat "$BATS_TEST_TMPDIR/asked")" = 2002 ]
+  [ "$(_trusted)" = 502 ]
+  [ "$(jq -c .total "$C" | tr -d '\r')" = 2 ]
+}
+
+@test "classify: under single_identity the worker's own plain comment is trusted, under hardening its unsigned one is not (#953 redmr)" {
+  _sow single
+  qf_crec 501 1001 2026-11-01T09:00:00Z "" worker
+  qf_crec 502 2002 2026-11-01T09:01:00Z "" approver
+  qf_crec 503 3003 2026-11-01T09:02:00Z "" outsider
+  _classify
+  [ "$(_trusted)" = "501 502" ]
+  [ "$(jq -c '.granted | sort' "$C" | tr -d '\r')" = '["1001","2002"]' ]
+  # hardened: signatures required, and nothing is signed: the worker's grant
+  # goes (trust_grants), the approver's, who is no worker, stays.
+  _sow hardened
+  _classify
+  [ "$(_trusted)" = 502 ]
+  [ "$(jq -c .granted "$C" | tr -d '\r')" = '["2002"]' ]
+}
+
+@test "human pass: under single_identity the worker's own removal releases, under hardening it does not (#953 redmr)" {
+  _sow single
+  qf_ev "$Q" 21 1001 user labeled
+  qf_ev "$R" 22 1001 user unlabeled
+  QUARANTINE_HUMAN_PASS=0
+  _pass
+  [ "$SOW_READ" = ok ] && [ "$QUARANTINE_HUMAN_PASS" = 1 ]
+  _sow hardened
+  QUARANTINE_HUMAN_PASS=1
+  _pass
+  [ "$SOW_READ" = ok ] && [ "$QUARANTINE_HUMAN_PASS" = 0 ]
+}
+
 @test "classify: a failed read writes the empty form" {
   _sow
   qf_crec 501 2002 2026-11-01T09:00:00Z "" hello

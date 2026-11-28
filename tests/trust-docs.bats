@@ -202,7 +202,7 @@ _lacks() {
   _lacks "spec" "$(cat "$SPEC")" 'Comments not rendered under trust' 'until #953'
 }
 
-@test "docs: §8.2 carries the hash domain, the escaping, both recognizers, the per-backend table and both residuals" {
+@test "docs: §8.2 carries the hash domain, the escaping, both recognizers, the per-backend table and the residuals" {
   local s82 kat want_sha line
   s82="$(_spec_sec '^### 8\.2 ' '^## 9\. ')"
   # The hash domain and its encoding.
@@ -219,9 +219,12 @@ _lacks() {
   _has "spec §8.2" "$s82" '`trusted_approvers`' '`edited-comment`' \
     '| change at or after the anchor | evidence | GitHub | GitLab, JIRA |' \
     'no deletion kind: residual' 'same-second'
-  # Both residuals of the issue, and the fold's own.
+  # Both residuals of the issue, the fold's own, and the render's (#953 redmr).
   _has "spec §8.2" "$s82" 'self-deletion' 'unmeasured' 'GitLab and JIRA' \
-    'widening or signature form' 'the hash still catches'
+    'widening or signature form' 'the hash still catches' \
+    'The body can imitate a trusted comment' 'prints and logs a fixed-words note after PASS'
+  # Rule 0 with no baseline: the scaffolding pull writes H'.
+  _has "spec §8.2" "$s82" "the pull that scaffolded the checklist writes H'"
   # The statement of work holds trusted comments, and the domain follows the policy.
   _has "spec §8.2" "$s82" 'comment before releasing' 'voids that release' \
     'Adding or removing an approver'
@@ -295,7 +298,12 @@ _lacks() {
   _has "pull.md trust section" "$sec" \
     'trust: the post-fetch read failed (<verb> exit <rc>); no comment is rendered and no release is honoured' \
     '(<verb> output malformed)' '`events`, `events-kinds` or `comment-records`' \
-    'trust: sow_hash was not checked: the post-fetch read failed; the next pull with a working read checks it'
+    'trust: sow_hash was not checked: the post-fetch read failed; the next pull with a working read checks it' \
+    'trust: the post-fetch read failed; sow_hash records the text this pull passed, with no trusted comment, as the plan baseline' \
+    'trust: sow_hash was not written: the post-fetch read failed; the next pull with a working read writes it'
+  # The body-imitation note (#953 redmr).
+  _has "pull.md trust section" "$sec" \
+    "trust: the issue body holds a heading shaped like the comments section or a trusted comment; it is the issue author's text, not a trusted comment (spec §9.3)"
   # The not-honoured line a re-quarantine of a release prints.
   _has "pull.md trust section" "$fsec" 'trust: a release by a trusted approver is not honoured: <reason>'
   # The unlisted-steering lines.
@@ -312,6 +320,12 @@ _lacks() {
   # The lines quoted above are the code's own.
   grep -qF 'trust: sow_hash was not checked: the post-fetch read failed; the next pull with a working read checks it' \
     "$PLUGIN_ROOT/scripts/lib/sow.sh"
+  grep -qF 'trust: the post-fetch read failed; sow_hash records the text this pull passed, with no trusted comment, as the plan baseline' \
+    "$PLUGIN_ROOT/scripts/lib/sow.sh"
+  grep -qF 'trust: sow_hash was not written: the post-fetch read failed; the next pull with a working read writes it' \
+    "$PLUGIN_ROOT/scripts/lib/sow.sh"
+  grep -qF "trust: the issue body holds a heading shaped like the comments section or a trusted comment; it is the issue author's text, not a trusted comment (spec §9.3)" \
+    "$PLUGIN_ROOT/scripts/pull.sh"
   grep -qF 'trust: the post-fetch read failed (%s); no comment is rendered and no release is honoured' \
     "$PLUGIN_ROOT/scripts/pull.sh"
   grep -qF 'waived: released by a trusted approver and unchanged since (human PASS)' "$PLUGIN_ROOT/scripts/lib/floor.sh"

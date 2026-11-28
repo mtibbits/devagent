@@ -19,9 +19,9 @@ teardown() { teardown_tmp_devagent_home; }
 
 _sha() { sha256sum "$1" | cut -d' ' -f1; }
 
-# _seq: the call log as verbs, the gh-stub's issue view read as `fetch`.
+# _seq: the call log as verbs, the gh-stub's issue view (pull's issue-fields read) as `issue-fields`.
 _seq() {
-  sed -E 's/^\[issue\] \[view\].*/fetch/' "$QB_DIR/calls" | cut -d' ' -f1 | tr '\n' ' '
+  sed -E 's/^\[issue\] \[view\].*/issue-fields/' "$QB_DIR/calls" | cut -d' ' -f1 | tr '\n' ' '
 }
 
 # _mark <dir> <time> <seq>: a marker as an earlier quarantine wrote it.
@@ -42,7 +42,7 @@ _guard() {
     echo PROCEED'
 }
 
-@test "pull AC1: pre-work → only QUARANTINE on disk, rc 6, state sha unchanged, stub call log exactly: whoami, state-exists, events, fetch, events, events, comment-records, transition, events" {
+@test "pull AC1: pre-work → only QUARANTINE on disk, rc 6, state sha unchanged, stub call log exactly: whoami, state-exists, events, issue-fields, events, events, comment-records, transition, events" {
   qf_policy separate 'test_seams = true'
   local st
   st="$(_sha "$STATE")"
@@ -50,7 +50,7 @@ _guard() {
   [ "$status" -eq 6 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
   [ "$(ls -A "$DEVDOC/Issue-9")" = QUARANTINE ]
   [ "$(_sha "$STATE")" = "$st" ]
-  [ "$(_seq)" = "whoami state-exists events fetch events events comment-records transition events " ]
+  [ "$(_seq)" = "whoami state-exists events issue-fields events events comment-records transition events " ]
   [ "$(sed -n 2,4p "$DEVDOC/Issue-9/QUARANTINE")" = "key github:github.com/acme/widgets#9
 reason operator
 event 2026-11-02T10:00:00Z 1" ]

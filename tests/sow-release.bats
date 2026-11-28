@@ -3,7 +3,8 @@
 # (<issue-dir>/sow_hash) and the in-work release. Under a trust policy in
 # scope, every pull that reaches PASS hands its hash H' (STAGE_SOW) to
 # sow_baseline (scripts/lib/sow.sh), which applies rules 0 to 6 in order:
-#   0 the post-fetch read failed: no rule runs, sow_hash is left alone;
+#   0 the post-fetch read failed: no other rule runs; sow_hash is written
+#     only when absent on the pull that scaffolded the checklist;
 #   1 no current step: sow_hash left alone, a changed hash logged;
 #   2 no sow_hash: H' written;
 #   3 H' equals sow_hash: nothing;
@@ -44,6 +45,8 @@ setup() {
 teardown() { teardown_tmp_devagent_home; }
 
 R0="trust: sow_hash was not checked: the post-fetch read failed; the next pull with a working read checks it"
+R0S="trust: the post-fetch read failed; sow_hash records the text this pull passed, with no trusted comment, as the plan baseline"
+R0W="trust: sow_hash was not written: the post-fetch read failed; the next pull with a working read writes it"
 
 # _body <text>: the ticket body every pull serves from now on.
 _body() { qf_ticket "$(jq -n --arg b "$1" '$b')"; }
@@ -452,6 +455,60 @@ _rev3() {
   [ ! -e "$I7/STUCK" ]
   [ ! -e "$I7/revisions" ]
   [[ "$stderr" != *"sow_hash was not checked"* ]]
+}
+
+@test "baseline: a failed read on the first pull records the passed text, so the comment the plan never saw revises it (#953 redmr)" {
+  qf_crec 501 2002 2026-11-01T09:00:00Z "" 'Approver words in the statement of work.'
+  echo 1 > "$QB_DIR/crecs.rc"
+  [ ! -e "$DEVDOC/Issue-9" ]
+  _pull 9
+  _ok 9
+  # The scaffolding pull writes H' (no comment) as the baseline.
+  [ "$(_hash 9)" = "$(_last_sow)" ]
+  grep -qxF "pull.sh: $R0S" <<<"$stderr"
+  grep -qF "pull: $R0S" "$DEVDOC/Issue-9/checklist.md"
+  [[ "$stderr" != *"$R0"* ]]
+  local h
+  h="$(_hash 9)"
+  # The plan is built from that text; then the read works and the comment arrives.
+  _mark 9 draft x
+  rm "$QB_DIR/crecs.rc"
+  _pull 9
+  _ok 9
+  [ "$(_last_sow)" != "$h" ]
+  [ "$(_hash 9)" = "$(_last_sow)" ]
+  [ "$(_revs 2 9)" = 1 ]
+  grep -qxF "$(_line "$h" "$(_last_sow)")" "$DEVDOC/Issue-9/revisions/r1/comments.md"
+}
+
+@test "baseline: a failed read with no sow_hash on an existing issue writes none, and says so (#953 redmr)" {
+  qf_crec 501 2002 2026-11-01T09:00:00Z "" 'Approver words in the statement of work.'
+  [ ! -e "$I7/sow_hash" ]
+  echo 1 > "$QB_DIR/crecs.rc"
+  _pull
+  _ok
+  [ ! -e "$I7/sow_hash" ]
+  grep -qxF "pull.sh: $R0W" <<<"$stderr"
+  [[ "$stderr" != *"$R0"* && "$stderr" != *"$R0S"* ]]
+  # The read working again: rule 2 writes H', the comment in it.
+  rm "$QB_DIR/crecs.rc"
+  _pull
+  _ok
+  [ "$(_hash)" = "$(_last_sow)" ]
+  [ ! -e "$I7/revisions" ]
+}
+
+@test "recovery: rule 4's lost-write keys are revise.sh's comment-revision keys (#953 redmr)" {
+  # The two writes must reset the same keys: a key revise.sh gains (as #1125
+  # added verified_by) must reach rule 4's recovery too.
+  local rk sk
+  rk="$(grep -A1 'state_ctx_set_many "$PROJECT" "$ISSUE" int revision "$n_new" str pending_comments_file' \
+    "$PLUGIN_ROOT/scripts/revise.sh" | grep -oE '(int|str) [a-z_]+' | awk '$2 != "revision" {print $2}' | sort)"
+  sk="$(grep -A1 'upd+=(str pending_comments_file' "$PLUGIN_ROOT/scripts/lib/sow.sh" \
+    | grep -oE '(int|str) [a-z_]+' | awk '{print $2}' | sort)"
+  [ -n "$rk" ] && [ -n "$sk" ]
+  [ "$rk" = "$sk" ] || { printf 'revise.sh: %s\nsow.sh: %s\n' "$rk" "$sk" >&2; return 1; }
+  [[ "$sk" == *verified_by* ]]
 }
 
 # ---- stuck ----------------------------------------------------------------------

@@ -65,7 +65,8 @@ PULL_USAGE="usage: pull.sh <project> <issue-num> [--origin|--fork]"
 # On QUARANTINE it prints _pull_pass_why_note's line first when a release
 # stands that the human PASS did not honour.
 # SETTER-GLOBAL (via sow.sh and staging.sh): SOW_READ, QUARANTINE_HUMAN_PASS,
-# SOW_PASS_WHY, STAGE_SOW. Call it bare.
+# SOW_PASS_WHY, STAGE_SOW; and STAGE_IMITATES (1 when the body imitates the
+# comments section). Call it bare.
 _pull_staged() {
   local project="$1" issue_id="$2" issue_dir="$3" devdoc="$4" backend="$5" repo="$6" num="$7"
   local backend_script="$PLUGIN_ROOT/scripts/issue/${backend}.sh" verdict rc fv=issue-fields
@@ -88,6 +89,15 @@ _pull_staged() {
     2|78) refuse fields-unsupported "$backend" "$rc" ;;
     *) die "${backend}.sh ${fv} failed for ${repo}#${num} (exit $rc); its stderr is not shown under a trust policy: the operator can re-run '${backend_script} ${fv} ${repo} ${num} >/dev/null' by hand to see it" ;;
   esac
+  # A body line shaped like the trusted-comments section (`## Comments (` or a
+  # `### @` comment heading, up to three spaces in) is the issue author's
+  # text, rendered whole; main says so after PASS (#953 redmr; spec §9.3).
+  # Fixed words only: no ticket byte reaches the note.
+  STAGE_IMITATES=0
+  if jq -e '.body | type == "string" and test("(^|[\r\n])[ ]{0,3}(## Comments \\(|### @)")' \
+       "$STAGE_DIR/fields.json" >/dev/null 2>&1; then
+    STAGE_IMITATES=1
+  fi
   rc=0
   sow_read_records "$backend" "$repo" "$num" || rc=$?
   [[ "$rc" -eq 0 ]] || die "the post-fetch read of ${repo}#${num} could not run (exit $rc); nothing was written"
@@ -295,7 +305,9 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
   # validated against the allowlist BEFORE the remote-content value
   # touches any path; a tier key added after first scaffold is inert
   # (revise.sh --retier is the sole post-scaffold path).
+  local scaffolded=""
   if [[ ! -f "$issue_dir/checklist.md" ]]; then
+    scaffolded=scaffolded
     local template tier
     template="$(config_get_project_field "$project" "checklist_template" 2>/dev/null || true)"
     [[ -n "$template" ]] || template="$(config_get_default checklist_template 2>/dev/null || echo standard)"
@@ -527,6 +539,11 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
     info "$trust_rec"
     # #953: a failed post-fetch read (events, events --kinds or
     # comment-records) did not stop the pull; say what it cost.
+    if [[ "${STAGE_IMITATES:-0}" == 1 ]]; then
+      local imitates_note="trust: the issue body holds a heading shaped like the comments section or a trusted comment; it is the issue author's text, not a trusted comment (spec §9.3)"
+      log_append "$issue_dir" "pull" "$imitates_note"
+      info "$imitates_note"
+    fi
     if [[ "${SOW_READ:-}" != ok ]]; then
       local read_note
       read_note="$(_pull_read_failed_note)"
@@ -625,7 +642,7 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
   # reconcile, and revise.sh reads it. A failed revise.sh or stuck.sh exits
   # 10 here, the text promoted and sow_hash unchanged. SETTER-GLOBAL SOW_RULE.
   if [[ "${TRUST_IN_SCOPE:-0}" == 1 ]]; then
-    sow_baseline "$project" "$issue_id" "$issue_dir" "$STAGE_SOW"
+    sow_baseline "$project" "$issue_id" "$issue_dir" "$STAGE_SOW" "$scaffolded"
   fi
 
   info "pulled ${repo}#${num} into ${issue_dir}"

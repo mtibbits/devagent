@@ -349,11 +349,20 @@ row is `[ ]`, so the next pull writes the new hash) or delete `sow_hash`
 to accept the pulled text as the baseline (the next pull writes it).
 Either way the old hash was kept until then.
 
+**A body that imitates the comments section.** The body is rendered whole,
+so an issue author can write a `## Comments (` trailer or a `### @<id> · …`
+heading into it, and `issue.md` shows a block shaped like an approver's
+trusted comment. It is not one: the hash and the human PASS read the comment
+records, never `issue.md`. When a body line has that shape (up to three
+spaces in), pull prints and logs after PASS:
+
+- `trust: the issue body holds a heading shaped like the comments section or a trusted comment; it is the issue author's text, not a trusted comment (spec §9.3)`.
+
 **After a failed post-fetch read.** When `events`, `events --kinds` or
 `comment-records` fails, pull still passes or quarantines the title and
 body, but renders no comment (`## Comments (?)`, then
 `comments not rendered (the events or comment-records read failed)`),
-honours no release, and leaves `sow_hash` alone, so a transient failure can
+honours no release, and leaves an existing `sow_hash` alone, so a transient failure can
 neither open a revision nor mark the issue STUCK. After PASS it prints and
 logs:
 
@@ -361,7 +370,12 @@ logs:
   where `<verb>` is `events`, `events-kinds` or `comment-records`; when the
   verb exited 0 but its output did not parse, the parenthesis reads
   `(<verb> output malformed)`;
-- `trust: sow_hash was not checked: the post-fetch read failed; the next pull with a working read checks it`.
+- `trust: sow_hash was not checked: the post-fetch read failed; the next pull with a working read checks it`,
+  when `sow_hash` exists. With none, the pull that scaffolded the checklist
+  writes this pull's hash, since the plan is built from the text it passed:
+  `trust: the post-fetch read failed; sow_hash records the text this pull passed, with no trusted comment, as the plan baseline`.
+  Any other pull writes none:
+  `trust: sow_hash was not written: the post-fetch read failed; the next pull with a working read writes it`.
 
 Re-pull once the backend reads again.
 

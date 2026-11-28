@@ -26,9 +26,9 @@ teardown() { teardown_tmp_devagent_home; }
 
 _sha() { sha256sum "$1" | cut -d' ' -f1; }
 
-# _seq: the call log as verbs, the gh-stub's issue view read as `fetch`.
+# _seq: the call log as verbs, the gh-stub's issue view (pull's issue-fields read) as `issue-fields`.
 _seq() {
-  sed -E 's/^\[issue\] \[view\].*/fetch/' "$QB_DIR/calls" | cut -d' ' -f1 | tr '\n' ' '
+  sed -E 's/^\[issue\] \[view\].*/issue-fields/' "$QB_DIR/calls" | cut -d' ' -f1 | tr '\n' ' '
 }
 
 # _empty_staging: the staging root holds nothing (or was never made).
@@ -67,7 +67,7 @@ LAST="for the operator: a release by a trusted approver holds until the title, t
   [ "$(sed -n 3p "$DEVDOC/Issue-9/QUARANTINE")" = "reason steering" ]
   [ "$(_sha "$STATE")" = "$st" ]
   _empty_staging
-  [ "$(_seq)" = "whoami state-exists events fetch events events comment-records transition events " ]
+  [ "$(_seq)" = "whoami state-exists events issue-fields events events comment-records transition events " ]
   [ ! -e "$QB_DIR/claude.calls" ]
   [ "$output" = "" ]
   local want

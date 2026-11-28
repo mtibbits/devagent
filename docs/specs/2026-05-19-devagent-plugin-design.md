@@ -679,10 +679,15 @@ state, so park, resume, displacement and re-pull leave it alone. Only pull
 writes it, under a trust policy in scope, after its promote block, by
 §8.2's rules; with trust off nothing reads or writes it. A pull whose
 post-fetch read failed (`events`, `events --kinds` or `comment-records`)
-runs none of the rules and leaves the file alone: its hash lacks the trusted
-comments, so a transient failure can neither open a revision nor mark the
-issue STUCK. It logs
+runs none of the other rules: its hash lacks the trusted comments, so a
+transient failure can neither open a revision nor mark the issue STUCK. It
+leaves an existing file alone and logs
 `trust: sow_hash was not checked: the post-fetch read failed; the next pull with a working read checks it`.
+With no file, the pull that scaffolded the checklist writes its hash, since
+the plan is built from exactly the text it promoted, and logs
+`trust: the post-fetch read failed; sow_hash records the text this pull passed, with no trusted comment, as the plan baseline`;
+any other pull writes none and logs
+`trust: sow_hash was not written: the post-fetch read failed; the next pull with a working read writes it`.
 A file that is not one line of 64 lowercase hex digits stops the next
 trusted pull before its promote, with nothing written (exit 1): fix it, or
 delete it to accept the pulled text as the baseline.
@@ -3346,7 +3351,7 @@ lands the screen is emulated by `quarantine_verdict`'s test seam: the token
 unlisted steering is still never applied, so a released `tier: oneshot`
 passes pull and scaffolds the standard checklist (§9.3).
 
-**Residuals.** The issue states two, and the fold has a third.
+**Residuals.** The issue states two, the fold has a third, and the render a fourth.
 
 - On GitLab and JIRA, which have no deletion kind, a trusted comment
   deleted after the release is not seen by the human PASS.
@@ -3362,6 +3367,15 @@ passes pull and scaffolds the standard checklist (§9.3).
   from its current text, and skips that kind in its edit row. The edit
   removes text from the statement of work rather than adding any, and for an
   issue in work the hash moves, so the in-work release below catches it.
+- The body can imitate a trusted comment: an issue author can write the
+  `## Comments (` trailer and a `### @<approver id> · <date> · comment <id>`
+  heading into the body, and `issue.md` then shows a block no approver wrote,
+  byte for byte the shape of a genuine one. The hash and the human PASS are
+  not fooled (they read the comment records, not `issue.md`), and the body
+  is gated as body text. What remains is a reader of `issue.md` taking the
+  block for an approver's. Pull flags it: a body line shaped like the section
+  prints and logs a fixed-words note after PASS (§9.3), so the checklist log
+  records it for the steps that read `issue.md`.
 
 **The baseline and the in-work release.** `<issue-dir>/sow_hash` (§3.5)
 holds H, the hash the current plan was built from. H' is the hash of the
@@ -3381,8 +3395,20 @@ and before the next-step hint: the promote can reset the state's
 `revision`, which `revise.sh` reads. The first rule that matches applies:
 
 0. **The read failed.** The post-fetch read failed, so H' lacks the trusted
-   comments. No rule runs and `sow_hash` is left alone; pull logs and prints
+   comments. No other rule runs. An existing `sow_hash` is left alone; pull
+   logs and prints
    `trust: sow_hash was not checked: the post-fetch read failed; the next pull with a working read checks it`.
+   With no `sow_hash`, the pull that scaffolded the checklist writes H': the
+   plan will be built from the text it promoted, so a comment that a later
+   working pull adds revises that plan (rules 4 to 6) instead of entering the
+   baseline unseen. It logs and prints
+   `trust: the post-fetch read failed; sow_hash records the text this pull passed, with no trusted comment, as the plan baseline`.
+   Any other pull with no `sow_hash` (an issue pulled before #953, or one
+   whose file was deleted) writes none, and logs and prints
+   `trust: sow_hash was not written: the post-fetch read failed; the next pull with a working read writes it`;
+   that next pull takes rule 2. This departs from the issue's "every pull
+   that reaches PASS runs these steps": a transient read failure must not
+   reopen work (operator decision in the plan).
 1. **No current step.** Every row of the active block is `[x]` or `[-]`.
    `sow_hash` is left alone. When H' differs, pull logs
    `statement of work changed after the work finished (sow_hash <old> -> <new>); not reopened`
@@ -4421,7 +4447,12 @@ layout, so `flags_get`, `issue_labels` and `catchup` read it unchanged:
   title, body, Labels, State and Author values and each trusted comment body
   (`comment:<id>`, ordered by id), so the floor's `chars` check scans exactly
   those fields. A body that holds the comments trailer is rendered whole and
-  gated as body text: the spans, not the layout, say where it ends.
+  gated as body text: the spans, not the layout, say where it ends. A reader
+  of `issue.md` cannot see the spans, so when a body line is shaped like the
+  section (`## Comments (`, or a `### @` comment heading, up to three spaces
+  in), pull prints and logs after PASS, in fixed words,
+  `trust: the issue body holds a heading shaped like the comments section or a trusted comment; it is the issue author's text, not a trusted comment (spec §9.3)`
+  (§8.2 "Residuals").
 - It prints the statement-of-work hash (§8.2) over the canonical key and the
   raw title, body and trusted comment bodies; pull keeps it for its
   `sow_hash` rules.
