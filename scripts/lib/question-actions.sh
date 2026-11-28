@@ -4,14 +4,14 @@
 # the question-file grammar, the renderer that writes both the open record and
 # the question STUCK, the number, the open-record finder, the hold-line reader,
 # the questions/.lock, the no-clobber publish, and the option-tag registry.
-# #1244 adds the read side of an answer: a question's state, a key of its
-# `## Answer` block, the list of an issue's questions, and the answer a step
-# has yet to act on.
+# #1244 adds the read side of an answer (a question's state, a key of its
+# `## Answer` block, the list of an issue's questions, the answer a step has
+# yet to act on) and the perform for a caller that holds the lock.
 #
 # Sourced only. Sourcing prints nothing and sets no shell option. Every
 # function returns a status and never exits. Requires paths.sh, io.sh and
-# checklist.sh (stuck_header_value, stuck_kind); question_action_perform also
-# needs config.sh (issue_dir_for).
+# checklist.sh (stuck_header_value, stuck_kind); question_action_perform and
+# question_action_perform_held also need config.sh (issue_dir_for).
 #
 # Question file (spec §5.3): CR stripped; the only `## ` headings are
 # `## Question`, `## Impediment`, `## Options`, `## Evidence`, each once, in that
@@ -454,7 +454,8 @@ question_line_logged() {
 # (a `set -C` create holding this process's pid), polling every 0.1 s until
 # the wait (default 10 s) has passed. On timeout prints the lock-busy line and
 # returns 1. Never breaks a lock. Not re-entrant: a holder must not call it
-# again, nor question_action_perform.
+# again, nor question_action_perform; a holder performs an option's action
+# through question_action_perform_held.
 question_lock() {
   local lock="$1/questions/.lock" wait="${2:-10}" me="$BASHPID" start="$SECONDS"
   while :; do
@@ -531,28 +532,40 @@ question_action_check() {
   "${_QA_CHECK[$1]}" "$2" || return 1
 }
 
-# question_action_perform <tag> <value> <project> <issue> <NN>: once per
-# question. Under question_lock it returns 0 at once when
+# question_action_perform_held <tag> <value> <project> <issue> <NN>: the
+# perform, once per question, for a caller that holds the question lock; it
+# takes no lock and releases none. It returns 0 at once when
 # questions/.performed-<NN>-<tag> exists; else it checks the value (1 refused),
-# performs, and writes that marker when the perform succeeded. 2 unregistered.
-question_action_perform() {
+# performs, and writes that marker when the perform succeeded, returning the
+# perform's status. 2 unregistered; 1 also for a <NN> that is not two to four
+# digits or an issue directory that does not resolve.
+question_action_perform_held() {
   local tag="$1" value="$2" project="$3" issue="$4" nn="$5" d marker rc=0
   [[ -n "${_QA_CHECK[$tag]+set}" ]] || return 2
   [[ "$nn" =~ ^[0-9]{2,4}$ ]] || return 1
   nn="$(printf '%02d' "$((10#$nn))")"
   d="$(issue_dir_for "$project" "$issue" 2>/dev/null)" || return 1
-  question_lock "$d" || return 1
   marker="$d/questions/.performed-$nn-$tag"
-  if [[ -e "$marker" ]]; then
-    question_unlock
-    return 0
-  fi
-  if ! "${_QA_CHECK[$tag]}" "$value"; then
-    question_unlock
-    return 1
-  fi
+  [[ ! -e "$marker" ]] || return 0
+  "${_QA_CHECK[$tag]}" "$value" || return 1
   "${_QA_PERFORM[$tag]}" "$value" "$project" "$issue" "$nn" || rc=$?
   (( rc != 0 )) || : > "$marker"
+  return "$rc"
+}
+
+# question_action_perform <tag> <value> <project> <issue> <NN>: the same
+# perform for a caller that does not hold the lock: question_lock,
+# question_action_perform_held, question_unlock, and the held perform's
+# status. The checks that need no lock (registered, the number's shape, the
+# directory) run first, so a call that fails one takes no lock. 1 also when
+# the lock times out.
+question_action_perform() {
+  local tag="$1" nn="$5" d rc=0
+  [[ -n "${_QA_CHECK[$tag]+set}" ]] || return 2
+  [[ "$nn" =~ ^[0-9]{2,4}$ ]] || return 1
+  d="$(issue_dir_for "$3" "$4" 2>/dev/null)" || return 1
+  question_lock "$d" || return 1
+  question_action_perform_held "$@" || rc=$?
   question_unlock
   return "$rc"
 }

@@ -5,7 +5,8 @@
 # scripts/lib/question-actions.sh: a question's state (open, unfinished,
 # done), a key of its `## Answer` block, the list of an issue's questions, the
 # reader a step finds its answer through (answer_for_step), and that reader's
-# script door, scripts/answer-for-step.sh.
+# script door, scripts/answer-for-step.sh. Also the option-tag perform for a
+# caller that already holds the question lock (question_action_perform_held).
 # Every answer here is a block written by hand (_block); no test runs
 # answer.sh, which is #964's.
 bats_require_minimum_version 1.5.0
@@ -710,4 +711,132 @@ _usage_error() {
   [ "${#stderr_lines[@]}" -eq 1 ]
   [ "${stderr_lines[0]}" = "answer-for-step.sh: cannot list the questions in $D" ]
   [ "$(_snap)" = "$before" ]
+}
+
+# ---- question_action_perform_held: the perform under a caller's lock ---------------
+
+# _tags: the test-only `probe` tag (its perform appends one line to $PROBE_LOG
+# on every call) and a second tag, `witness`. Its check accepts any value; its
+# perform appends `lock` or `no lock` to $WITNESS_LOG, as questions/.lock
+# exists or not while it runs, and returns $WITNESS_RC (0 unless a test sets it).
+_tags() {
+  _lib
+  # shellcheck source=/dev/null
+  source "$PLUGIN_ROOT/tests/fixtures/hold/test-tag.sh"
+  export PROBE_LOG="$BATS_TEST_TMPDIR/probe.log"
+  export WITNESS_LOG="$BATS_TEST_TMPDIR/witness.log"
+  _witness_check() { return 0; }
+  _witness_perform() {
+    if [ -e "$D/questions/.lock" ]; then echo lock; else echo "no lock"; fi >> "$WITNESS_LOG"
+    return "${WITNESS_RC:-0}"
+  }
+  question_action_register witness _witness_check _witness_perform
+}
+
+@test "registry: the held perform runs under a caller's lock, once per question" {
+  _tags
+  [ "$(type -t question_action_perform_held)" = function ]
+  question_lock "$D"
+  [ -f "$D/questions/.lock" ]
+  # Twice for question 01: one perform, its marker, and no wait on the lock.
+  run --separate-stderr question_action_perform_held probe ok toy Issue-7 01
+  [ "$status" -eq 0 ]
+  [[ "$stderr" != *"lock busy"* ]]
+  run --separate-stderr question_action_perform_held probe ok toy Issue-7 01
+  [ "$status" -eq 0 ]
+  [[ "$stderr" != *"lock busy"* ]]
+  [ "$(wc -l < "$PROBE_LOG")" -eq 1 ]
+  [ "$(cat "$PROBE_LOG")" = "ok toy Issue-7 01" ]
+  [ -e "$D/questions/.performed-01-probe" ]
+  # Question 02 is another question: a second perform.
+  run --separate-stderr question_action_perform_held probe ok toy Issue-7 02
+  [ "$status" -eq 0 ]
+  [[ "$stderr" != *"lock busy"* ]]
+  [ "$(wc -l < "$PROBE_LOG")" -eq 2 ]
+  [ -e "$D/questions/.performed-02-probe" ]
+  # The lock is still the caller's to release.
+  [ -f "$D/questions/.lock" ]
+  question_unlock
+  [ ! -e "$D/questions/.lock" ]
+  # Called with no lock held, it takes none: the action runs with none.
+  run question_action_perform_held witness x toy Issue-7 03
+  [ "$status" -eq 0 ]
+  [ "$(cat "$WITNESS_LOG")" = "no lock" ]
+}
+
+@test "registry: the held perform keeps the perform's statuses and shares its marker with the locking entry" {
+  _tags
+  question_lock "$D"
+  # An unregistered tag is 2; a number that is not two to four digits is 1.
+  run question_action_perform_held grant x toy Issue-7 01
+  [ "$status" -eq 2 ]
+  run question_action_perform_held probe ok toy Issue-7 1
+  [ "$status" -eq 1 ]
+  # A value the tag's check refuses is 1: no perform and no marker.
+  run question_action_perform_held probe no toy Issue-7 01
+  [ "$status" -eq 1 ]
+  [ ! -e "$PROBE_LOG" ]
+  [ ! -e "$D/questions/.performed-01-probe" ]
+  # A perform that fails returns its status and leaves no marker.
+  WITNESS_RC=7 run question_action_perform_held witness x toy Issue-7 01
+  [ "$status" -eq 7 ]
+  [ "$(cat "$WITNESS_LOG")" = lock ]
+  [ ! -e "$D/questions/.performed-01-witness" ]
+  # The number is padded to two digits for the perform and the marker.
+  run question_action_perform_held probe ok toy Issue-7 003
+  [ "$status" -eq 0 ]
+  [ "$(cat "$PROBE_LOG")" = "ok toy Issue-7 03" ]
+  [ -e "$D/questions/.performed-03-probe" ]
+  [ -f "$D/questions/.lock" ]
+  question_unlock
+  # The locking entry finds the held entry's marker, and the held entry the
+  # locking entry's: neither performs a second time.
+  run question_action_perform probe ok toy Issue-7 03
+  [ "$status" -eq 0 ]
+  [ "$(wc -l < "$PROBE_LOG")" -eq 1 ]
+  run question_action_perform probe ok toy Issue-7 04
+  [ "$status" -eq 0 ]
+  [ "$(wc -l < "$PROBE_LOG")" -eq 2 ]
+  question_lock "$D"
+  run --separate-stderr question_action_perform_held probe ok toy Issue-7 04
+  [ "$status" -eq 0 ]
+  [ "$(wc -l < "$PROBE_LOG")" -eq 2 ]
+  question_unlock
+}
+
+@test "registry: the locking perform holds the lock for the action, returns its status, and takes no lock when a check fails" {
+  _tags
+  # A failing action through the locking entry: it ran under the lock, its
+  # status comes back, no marker is written and the lock is released.
+  WITNESS_RC=7 run question_action_perform witness x toy Issue-7 01
+  [ "$status" -eq 7 ]
+  [ "$(cat "$WITNESS_LOG")" = lock ]
+  [ ! -e "$D/questions/.performed-01-witness" ]
+  [ ! -e "$D/questions/.lock" ]
+  # Succeeding, it writes the marker and releases the lock.
+  run question_action_perform witness x toy Issue-7 01
+  [ "$status" -eq 0 ]
+  [ "$(cat "$WITNESS_LOG")" = "lock"$'\n'"lock" ]
+  [ -e "$D/questions/.performed-01-witness" ]
+  [ ! -e "$D/questions/.lock" ]
+  # With the lock held by this shell, a call that fails one of the three
+  # checks ahead of the lock returns at once and silently: it never asks for
+  # the lock.
+  question_lock "$D"
+  # The tag is not registered.
+  run --separate-stderr question_action_perform grant x toy Issue-7 02
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "" ]
+  # The number is not two to four digits.
+  run --separate-stderr question_action_perform probe ok toy Issue-7 2
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "" ]
+  # The issue directory does not resolve (no issue is named).
+  run --separate-stderr question_action_perform probe ok toy "" 02
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "" ]
+  [ ! -e "$PROBE_LOG" ]
+  [ "$(cat "$D/questions/.lock")" = "$_QUESTION_LOCK_PID" ]
+  question_unlock
+  [ ! -e "$D/questions/.lock" ]
 }
