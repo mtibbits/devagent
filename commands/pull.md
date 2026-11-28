@@ -38,6 +38,16 @@ Implements workflow step 0 per spec §6.3.
 - Existing `checklist.md` is preserved; `issue.md` is overwritten on refetch
   (under a trust policy, only after the floor passes: see below)
 
+## A held issue (#963)
+
+While the issue's `STUCK` is an operator question (`Kind: question`, written
+by a hold, #962), pull refuses to re-pull it. The check runs after the trust and quarantine
+checks, so their codes win, and before anything is fetched or written, so
+`issue.md` and a parked issue's saved context survive. It changes nothing, prints the `STUCK` path and its
+answer line on stderr, and exits `operator-question` (the code is in
+`scripts/lib/refusals.sh`).
+On that exit, stop: the issue is held. Report the `STUCK` path and the answer line to the operator; do not retry, unstick, resume or re-pull the issue. Any other `STUCK` is handled as before.
+
 ## Per-issue tier (#537)
 
 A `tier: <name>` key in the issue body's `## Workflow flags` block selects
@@ -370,6 +380,13 @@ equal to it.
 | 9 | `host` | host-level refusal: identity, policy or environment | #713 |
 | 10 | `try-later` | a check could not run (`whoami` or `events` could-not-run), or an in-work release step failed after the promote | #713, #953 |
 | 11 | `quarantine-refused` | refused on quarantine, every entry point but pull | #714 |
+| 12 | `operator-question` | held on an operator question; nothing further is run | #962 |
+| 13 | `leak-held` | refused by the leak gate: nothing was posted | #966 |
+
+Pull never emits `13`. It is the exit of the leak gate
+(`scripts/lib/post-gate.sh`) and of the `post-comment` verb of
+`scripts/issue/github.sh`, which emit it with or without a trust policy on the
+host; it is listed here because this table is the registry's one rendered copy.
 
 Consumer action per code:
 
@@ -379,6 +396,8 @@ Consumer action per code:
 - `9` → stop polling: the host needs fixing, and a retry will refuse again.
 - `10` → retry later: a check could not run (network, rate limit, 5xx). Under trust a missing or inaccessible issue also reads 10 (the `events` read cannot tell a 404 from an outage; its detail carries the backend's message), so bound the retries per ticket. It also means an in-work release failed after the promote: `revise.sh` or `stuck.sh` failed, or the change line, the state or `sow_hash` could not be written (the message names the in-work release). The text was already promoted and `sow_hash` is unchanged, so the retry is safe: the next pull repeats the release and appends the change line once.
 - `11` → skip the ticket; a human must release it.
+- `12` → skip the ticket and tell the operator; watch the notifications file for `answered`. From `/devagent:next` it can follow a step that ran and then held; from pull the issue is held and nothing was fetched (#963).
+- `13` → held by the leak gate: read the cause token; do not retry until it is fixed.
 - `1` under a trust policy, with nothing written (no canonical key, the
   staging dir could not be created, the `issue-fields` read failed or is
   malformed, the post-fetch read, the trusted-comment staging or the human
@@ -390,7 +409,7 @@ Consumer action per code:
   sees its stderr and no ticket text. A malformed `sow_hash` is fixed, or
   deleted to accept the pulled text as the baseline.
 
-With no trust policy on the host and no quarantine marker in the issue dir, none of these codes is emitted.
+With no trust policy on the host and no quarantine marker in the issue dir, the only one of these codes pull emits is `operator-question`, for an issue held on an operator question (#963). `/devagent:next` also exits `operator-question` while the issue is held, and the leak gate exits `leak-held`.
 
 ## Run the script
 

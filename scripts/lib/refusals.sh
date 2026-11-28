@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# scripts/lib/refusals.sh — the trust exit table and message registry (#713).
+# scripts/lib/refusals.sh — the exit table and the trust message registry (#713).
 # No dependencies, safe to source multiple times. Siblings (#714, #719, #902)
 # add rows HERE only; commands/pull.md carries the same exit table and
-# tests/trust-registry.bats holds the two in step.
+# tests/trust-registry.bats holds the two in step. One row is not a trust
+# refusal: `leak-held` (#966) is emitted by scripts/lib/post-gate.sh and
+# `scripts/issue/github.sh post-comment`, also with no trust policy on the
+# host, and never by pull. Callers read a row's code through trust_exit_code,
+# by id; no script writes the number.
 
 # trust_exit_table: the exit codes a polling consumer keys on, as markdown rows
 # (the shape commands/pull.md carries, read by one parser on both sides).
@@ -16,7 +20,24 @@ trust_exit_table() {
 | 9 | `host` | host-level refusal: identity, policy or environment | #713 |
 | 10 | `try-later` | a check could not run (`whoami` or `events` could-not-run), or an in-work release step failed after the promote | #713, #953 |
 | 11 | `quarantine-refused` | refused on quarantine, every entry point but pull | #714 |
+| 12 | `operator-question` | held on an operator question; nothing further is run | #962 |
+| 13 | `leak-held` | refused by the leak gate: nothing was posted | #966 |
 EOF
+}
+
+# trust_exit_code <id> (#962): the code of that id's row, on stdout; returns 1
+# with no output for an id the table does not carry. Scripts and tests read a
+# code by id here, never as a literal, so a renumber moves no caller.
+trust_exit_code() {
+  local id="$1" code
+  code="$(trust_exit_table | awk -F'|' -v id="$id" '
+    NR > 2 {
+      c = $2; i = $3
+      gsub(/^ +| +$/, "", c); gsub(/^ +| +$|`/, "", i)
+      if (i == id) { print c; exit }
+    }')"
+  [[ -n "$code" ]] || return 1
+  printf '%s\n' "$code"
 }
 
 # The printf detail of each refusal id. Every id exits 9 except the ones in

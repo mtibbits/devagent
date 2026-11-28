@@ -387,7 +387,8 @@ tracker.
   differ from the ones rebuilt from the newest record. {refines: SR-18}
 - FR-40: The ship step refuses while preship is unfinished or tracked files
   are modified; otherwise it pushes the branch and opens the MR against the
-  upstream or the fork, as a draft when the project or the issue asks.
+  upstream or the fork, as a draft when the project or the issue asks, and,
+  when permitted, commits the issue's devDoc folder alone.
   {refines: SR-1}
 - FR-41: devagent resolves each step's model from the per-issue marker, then
   a per-step override, then the step class's tier, then the default tier,
@@ -525,7 +526,9 @@ tracker.
   changes nothing in its phase, warns once and exits zero. It writes under
   the devDoc repository lock, after every lookup, replaces the file
   atomically, and exits non-zero when the lock is held past its bound or the
-  write fails. {refines: SR-9}
+  write fails. Run as step 21 (`wbs.sh update`), it first brings the devDoc
+  repository's origin branch in without pushing, unless offline (#1149).
+  {refines: SR-9}
 - FR-67: devagent sorts each parent's children by dependency, then
   inherited priority, then fan-out, moving whole blocks and never top-level
   nodes; it writes only a pure permutation, otherwise leaves the order and
@@ -606,7 +609,8 @@ tracker.
 - FR-80: devagent's file creates the tracker issue on the origin or the fork,
   records its number and URL in the capture, asks first when the draft has no
   red-team record, stops before any tracker write while the filing gate is
-  closed, and never files one capture twice. {refines: SR-7}
+  closed, never files one capture twice, and, when permitted, commits the
+  capture's folder alone. {refines: SR-7}
 - FR-81: devagent's one-pass capture command runs capture, scaffold,
   red-team, bounded revision and filing for one topic without asking in
   between. It halts before filing when a finding challenges the capture's
@@ -751,9 +755,9 @@ Partly delivered. A requirement here that is not built yet starts with
   value as absent, placeholder, tokens or unparseable, and defines an
   agent-time estimate, a token estimate and a range form.
   {refines: SR-19}
-- FR-114: (Planned.) devagent records a structured estimate at the scope step, confirms
-  it at the tighten step, copies it onto the issue's leaf, and compares it
-  with the actuals at the impact step. {refines: SR-19}
+- FR-114: devagent records a structured estimate at the scope step, confirms it at
+  the tighten step, and compares it with the actuals at the impact step;
+  (planned) it copies the estimate onto the issue's leaf. {refines: SR-19}
 - FR-115: (Planned.) devagent publishes each project's calibration pairs (actual over
   estimate, for agent time and tokens) with their sample count, and reports
   open leaves without a usable estimate. {refines: SR-19}
@@ -1020,16 +1024,16 @@ Partly delivered. A requirement here that is not built yet starts with
   time, and copies them into the configured archive at cleanup.
 - EI-19: Session pins: devagent reads a per-session active-project pin and
   active-issue pin that take precedence over the shared pointer.
-- EI-20: Refusal exit codes: devagent's trust and quarantine refusals use
-  stable exit codes that a polling caller keys on.
+- EI-20: Refusal exit codes: devagent's trust, quarantine and leak-gate
+  refusals use stable exit codes that a polling caller keys on.
 - EI-21: Issue-body workflow flags and labels: devagent reads the tier,
   research, spike and model-steering keys from an issue body's
   `## Workflow flags` block, and model steering from the issue's labels.
 - EI-22: The launcher notifications file and unattended marker: devagent
   delivers the version-1 line format, its one locked appender, the rotation
   under that lock, and the function that reads the marker a launcher sets;
-  and (planned) the writers append `hold`, `notify`, `answered` and `stuck`
-  lines for the launcher to read.
+  the hold (#962) appends `hold` lines; and (planned) the other writers
+  append `notify`, `answered` and `stuck` lines for the launcher to read.
 - EI-23: The ticket screen and signing keys (planned): devagent passes staged
   ticket text to an isolated model process and parses its verdict against a
   strict grammar, and verifies security-key signatures posted on the tracker.
@@ -1037,8 +1041,11 @@ Partly delivered. A requirement here that is not built yet starts with
   per-issue cost, time and milestones (the actuals document), and, planned,
   per-project calibration pairs and forecasts with their inputs, for the
   portfolio and other tools to read.
-- EI-25: The operator's private name list (planned): devagent reads it by
-  path only, to scan tracker posts for private names before they are sent.
+- EI-25: The operator's private name list: devagent's leak gate reads it by
+  path only, from the user-level config, records the path it first read, and
+  scans a tracker comment for private names before the gated comment verb
+  posts it; and (planned) the same scan covers issue-body edits and capture
+  filings, and the health check reports the list's status.
 - EI-26: The public documentation site: devagent's onboarding pages,
   published from the repository.
 
@@ -1069,8 +1076,10 @@ From the design spec's permission gates and gates under trust:
   gate; only an edit to the config changes one.
 - CON-9: The gates are `push_mr` (ship and file), `merge_mr` (mergemr),
   `merge_to_all_prs` (mergetoall), `commit_devdoc` (the devdoc commits of
-  cleanup and the status report, and, with an `origin`, cleanup's devDoc sync:
-  fetch, merge, push) and `transition_issue` (every tracker
+  cleanup and the status report, the filing and ship commits of their own
+  folders, and, with an `origin`, cleanup's devDoc sync:
+  fetch, merge, push, and step 21's fetch and merge before the WBS reconcile)
+  and `transition_issue` (every tracker
   transition). The spec also lists `cleanup_on_merge`, for a cleanup after
   sync, which no step performs. `/devagent:file` to a disk folder asks no
   `push_mr`: nothing leaves the machine.

@@ -83,7 +83,8 @@ devAgent/
 │                            #   .github/workflows/publish-docs-site.yml (#465; deploy gated off)
 ├── .github/workflows/       # CI: test.yml, shellcheck*.yml, publish-docs-site.yml (#465),
 │                            #   gitbash.yml (#1096: the gitbash-tagged bats files under Git Bash
-│                            #   on a pinned Windows runner; check name `Git Bash tagged files`)
+│                            #   in shard jobs on pinned Windows runners (#1197); one check,
+│                            #   `Git Bash tagged files`)
 ├── commands/                # one .md file per command-form slash command (59)
 ├── skills/                  # core-* internal skills (`user-invocable: false`), PLUS the
 │                            #   user-invocable slash-command skills next/capture/ship
@@ -107,12 +108,15 @@ devAgent/
 │   │                        #   portfolio-schema.json + portfolio-check.py — #725,
 │   │                        #   portfolio.py — #726 portfolio producer,
 │   │                        #   milestones.py — #734 milestone rows,
-│   │                        #   devdoc-repo.sh — #749 devDoc owned-path commits + repository lock + #1148 sync with origin,
+│   │                        #   devdoc-repo.sh — #749 devDoc owned-path commits + repository lock + #1148 sync with origin + #1055 best-effort folder commit,
 │   │                        #   disk-issue.py — #1008 disk issue file reader/writer,
 │   │                        #   issue-source.sh — #1099 --origin/--fork flag parse + default issue source,
+│   │                        #   prereqs.sh — #986 doctor's dependency-free prerequisite rows (bash 3.2-safe),
 │   │                        #   merge-forward.sh — #1125 merge_forward config, git's merge, driver scan, list/gate/insertion predicates,
 │   │                        #   merge-forward-hunks.py — #1125 append-only keep-both hunk checker,
 │   │                        #   notify.sh + _notify.py — #961 launcher notifications appender,
+│   │                        #   question-actions.sh — #962 operator-question format: grammar, renderer,
+│   │                        #     number, open-record finder, questions/.lock, no-clobber publish, option tags,
 │   │                        #   heartbeat.sh — #932 per-session progress files (the one reader of the session id),
 │   │                        #   watchdog-limits.sh — #932 the watchdog's limits, the --silent window grammar, the --since time,
 │   │                        #   _longrun_pump.py — #932 the byte pump libexec/long-run.sh runs,
@@ -122,7 +126,9 @@ devAgent/
 │   │                        #   staging_render.py — #715/#953 the trust render: the candidate issue.md from issue-fields and the trusted comments,
 │   │                        #   sow.py — #953 the statement of work: normalization, the two comment recognizers, the canonical hash, the trusted set, the fold,
 │   │                        #   sow.sh — #953 pull's post-fetch reads, the human PASS and the sow_hash baseline (the in-work release),
-│   │                        #   ucd/ — #923 the vendored Unicode 16.0.0 UCD files, LICENSE and SHA256SUMS)
+│   │                        #   ucd/ — #923 the vendored Unicode 16.0.0 UCD files, LICENSE and SHA256SUMS,
+│   │                        #   post-gate.sh — #966 pre-post leak gate: run, check, hash, record-denylist,
+│   │                        #     denylist-status (§9.1 "Leak gate"))
 │   ├── issue/               # tracker backends: github.sh, gitlab.sh, jira.sh, custom.sh
 │   ├── code/                # forge backends: github.sh, gitlab.sh, custom.sh;
 │   │                        #   local.sh — #1016 git only, no forge (§9.2)
@@ -131,8 +137,10 @@ devAgent/
 │   │                        #   fetch-policy scanner check-fetches.py (#1030); #996: the family files in
 │   │                        #   static/ (family.css, family.js, top bar and footer partials) and the
 │   │                        #   placeholder filler fill-placeholders.py
-│   ├── ci/                  # #1096: gitbash-tagged.sh — selection, run loop and TAP rules
-│   │                        #   behind .github/workflows/gitbash.yml
+│   ├── ci/                  # #1096: gitbash-tagged.sh — selection, the shard split (#1197),
+│   │                        #   run loop, TAP rules and the gate behind
+│   │                        #   .github/workflows/gitbash.yml; gitbash-times.txt holds the
+│   │                        #   per-file weights (#1197)
 │   ├── pull.sh, branch.sh, commit.sh, ship.sh, mergetoall.sh,
 │   │   cleanup.sh, sync.sh, statusreport.sh, portfolio.sh, doctor.sh,
 │   │   migrate-checklist-numbering.sh (#558/#885 in-flight upgrade),
@@ -146,7 +154,8 @@ devAgent/
 │   │   watchdog.sh (#932) — the no-progress watchdog: `check` for a launcher, `heartbeat` for a session (§7.3),
 │   │   cost-report.sh (#730), archive-transcripts.sh (#731; lib/archive-transcripts.py),
 │   │   milestones.sh (#734; lib/milestones.py) — read-only milestone rows and spans,
-│   │   actuals.sh (#735; lib/actuals.py) — the per-issue actuals document the portfolio reads, ...
+│   │   actuals.sh (#735; lib/actuals.py) — the per-issue actuals document the portfolio reads,
+│   │   plan-estimate.sh (#738; lib/plan-estimate.py) — the plan's structured estimate, read-only, ...
 │   ├── analyze-static.sh    # wraps existing static_analysis_diff.py
 │   ├── analyze-sanitizers.sh
 │   └── checklist-{init,advance,mark,log,stuck,unstuck}.sh
@@ -174,6 +183,12 @@ devAgent/
 One file, all projects. Predictable location mirrors `~/.claude/settings.json`.
 
 ```toml
+# auto_post_owners = ["github:<login>"]  # #966: TOP-LEVEL key — it must stay above the first table header and is
+                                         #   ignored under any table, a [project.<name>] block included. The
+                                         #   trackers the leak gate (§9.1) passes without an owner lookup:
+                                         #   "github:<login>", "gitlab:<namespace>" or "jira:<KEY>". An entry
+                                         #   names an owner on every host of its backend. Default: none.
+
 [defaults]
 checklist_template = "standard"          # project default; a per-issue `tier:` key overrides — legal names live in the §6.3 tier table
 ship_as_draft      = false               # default; overridable per-project and per-invocation
@@ -182,8 +197,11 @@ ship_as_draft      = false               # default; overridable per-project and 
                                          #   dirty tree. Default off. A [project.<name>] git_guard
                                          #   value overrides this for the active project (#433).
 
-[paths]                                  # #611: GLOBAL top-level table (every project) — today one key
+[paths]                                  # #611: GLOBAL top-level table (every project) — two keys
 potholes_workflow = "~/src/devDoc/templates/potholes.md"   # shared WORKFLOW pothole register; absolute after ~ expansion; default none
+denylist_path = "~/.config/denylist.txt"   # #966: the leak gate's private-names list (§9.1); absolute after ~ expansion;
+                                           #   this value is the default. Read ONLY from this table, never from a
+                                           #   [project.<name>.paths] table.
 # [project.<name>.paths] may override potholes_workflow, and may add
 # potholes_domain_nouns = ["matter", "docket"]   # words that mark a line as domain content (the workflow layer refuses them)
 
@@ -351,10 +369,12 @@ Mutable. Out of git. One active issue per project.
 The directory `$(devagent_home)/state/` holds, per project, `<project>.toml`
 (this section), reap's `<project>.reaped.toml` and `/devagent:depends`'
 `<project>.depends.toml`; the global pointer `_active.toml`; each TOML file's
-`.lock` sidecar (`<name>.toml.lock`); and the launcher notifications file
+`.lock` sidecar (`<name>.toml.lock`); the launcher notifications file
 `notifications.jsonl`, its `notifications.jsonl.lock`, and any name a launcher
-rotated it to (§7.3, #961). Reap and depends follow `DEVAGENT_STATE_DIR` when it
-is set; everything else here follows `devagent_home`.
+rotated it to (§7.3, #961); and `post-gate-denylist-path`, one line holding the
+resolved path of the denylist the leak gate first read (§9.1, #966). Reap and
+depends follow `DEVAGENT_STATE_DIR` when it is set; everything else here
+follows `devagent_home`.
 
 ```toml
 active_issue   = "Issue-676"             # or "Issue-Fork-42"; null when idle
@@ -524,7 +544,44 @@ per repository (`scripts/lib/devdoc-repo.sh`):
   case the knob plus 5 s (whole seconds under bash < 5). A close's bounded parts
   then stay inside its 120 s command timeout: 60 s of lock waits plus 35 s of
   sync, leaving 25 s for the WBS reconcile's tracker calls, which are not
-  bounded. This variable is defined here and in `commands/cleanup.md`.
+  bounded. This variable is defined here and in `commands/cleanup.md`; it also
+  bounds step 21's sync, as a budget of its own (`commands/updatewbs.md`).
+- **Step-21 sync (#1149).** `wbs update` (step 21, and a hand-run
+  `/devagent:wbs update`; never cleanup's own reconcile) runs the same
+  `devdoc_sync` in its `no-push` mode before its tracker calls, under cleanup's
+  gate plus `--offline`. It fetches unlocked and moves under one short hold,
+  but its acquire is one attempt (`DEVAGENT_DEVDOC_LOCK_TIMEOUT=0` for that
+  acquire only): a busy lock skips the sync, and the reconcile's write that
+  follows keeps its full bound. No network call runs under either hold. The
+  budget is the same `DEVAGENT_DEVDOC_SYNC_SECS`. It never pushes: a diverged
+  run leaves one `devagent` merge commit, `devdoc: merge origin/<branch> into
+  <branch> (<issue> wbs update)`, for the next cleanup to push. A refusal or
+  skip prints one `info` line ending "This step uses this machine's copy; the
+  next cleanup syncs again." and the exit is unchanged.
+- **Per-step commits (#1055).** Each devDoc path is committed by the step
+  after which it stops changing often:
+  - filing (`capture/file.sh`): `Captures/<slug>/`, after `filed.toml` is
+    written and the URL is on stdout, subject `devdoc: file <slug> as
+    <repo>#<issue_num>`;
+  - ship (`ship.sh`): the issue folder, after its row, its log line and the
+    URL, and on the zero-diff skip too, subject `devdoc: <issue> ship`;
+  - cleanup: the issue folder again, plus a changed `WBS.md`;
+  - statusreport: its report;
+  - the register drain: the pothole register layers.
+
+  Every commit runs under this lock and is pathspec-scoped to its own paths,
+  so another session's staged or dirty paths stay as they were. Filing and
+  ship commit as `devagent <devagent@local>` with no sign-off, through
+  `devdoc_commit_dir`, under cleanup's gate (`commit_devdoc = true`, read
+  through `permission_value`, and the devDoc in git; outside git is a silent
+  skip). They are best effort: the lock wait is bounded at 10 s unless
+  `DEVAGENT_DEVDOC_LOCK_TIMEOUT` is set; it refuses mid-merge, mid-rebase,
+  mid-cherry-pick, mid-revert and on a detached HEAD; any failure prints one
+  `devdoc commit of <dir> skipped - <reason>; <remedy>` warning, where the
+  remedy is the hand commit when it is safe to print, and the step's exit is
+  unchanged. A capture edited after filing is not re-committed and shows in
+  cleanup's unowned report. These commits stay local until the next cleanup's
+  sync pushes them.
 
 `WBS.md` itself is replaced atomically under the lock (`write_document`,
 §13.2), and its replace retries a `PermissionError` for about 8 s (20
@@ -610,7 +667,8 @@ Issue-676/
 ├── evidence/                            # #1097: <YYYY-MM-DD>-gitbash-<stem>-<sha>.txt, a hand-run Git Bash transcript (line 1 the pinned head), the fallback preship rule 1a accepts
 ├── revisions/                           # populated by /devagent:revise
 │   └── r2/comments.md
-├── STUCK                                # sentinel; present iff a step is [!]
+├── questions/                           # #962: open in-session question records (<NN>-<step>.md) and .lock
+├── STUCK                                # sentinel; present iff a step is [!] or the issue is held on an operator question (§5.3)
 └── QUARANTINE                           # #714: cache of a tracker-anchored hold (scripts/lib/quarantine.sh)
 ```
 
@@ -850,8 +908,16 @@ doctor lists `separate_identity`, `signatures` and `system_policy
 
 **Exit codes.** 9 is a host-level refusal (stop and fix the host; never retry
 or work around it), 10 asks for a retry; 6, 7 and 11 are emitted by #714's
-quarantine, and 8 is reserved for #719. The registry is `scripts/lib/refusals.sh`; `commands/pull.md`
-carries the table and each code's consumer action.
+quarantine, 8 is reserved for #719, and `operator-question` (#962) is
+`/devagent:next`'s exit while the issue is held on an operator question, and
+(#963) the exit of the commands that would undo the hold (§5.3 "Guards"). The
+registry is `scripts/lib/refusals.sh`; `commands/pull.md` carries the table and
+each code's consumer action. Two rows are emitted with no trust policy and no
+quarantine marker: `operator-question`, and `leak-held` (#966), the leak gate's
+hold (§9.1), emitted by `post-gate.sh` and `post-comment` and never by pull.
+`leak-held` is not a trust refusal. Each row took the next free code when it
+landed; callers read a row's code by its id (`trust_exit_code <id>`) and never
+write the number.
 
 **doctor.** With a policy on the host, doctor's first global block reports the
 policy and digest, empty or shadowed locations, `whoami` per scope, the
@@ -912,7 +978,7 @@ issue number. A template that writes `#{{issue}}` produces
 | `[-]` | skipped (deliberately not applicable) |
 | `[!]` | stuck (needs human; STUCK file exists) |
 | `[~]` | in-progress (started, not finished) |
-| `[?]` | blocked-on-external (waiting on CI, reviewer, upstream) |
+| `[?]` | blocked-on-external (waiting on CI, reviewer, upstream), or held on an operator question when a `Kind: question` STUCK exists (#962) |
 | `[P]` | parked (deliberately set aside for another issue) |
 
 `where` and `next` treat states as follows:
@@ -921,7 +987,9 @@ issue number. A template that writes `#{{issue}}` produces
 - `[?]` — current step is waiting on external; `next` offers to park
   the issue and surface other projects' actionable work (since most
   workflow steps depend on prior steps, advancing past `[?]` is
-  rarely meaningful)
+  rarely meaningful). `[?]` also marks a step waiting on an operator question (#962): with a
+  `Kind: question` STUCK present, `next` exits `operator-question` (§3.8)
+  instead, before it reads the row
 - `[!]` — halt until cleared via `/devagent:unstuck`
 - `[-]`, `[x]` — already disposed; `next` advances past
 - `[P]` — only meaningful at the issue level (issue is parked);
@@ -977,7 +1045,8 @@ parse it.
 
 ### 5.3 STUCK file
 
-Present iff any step is `[!]`. Format:
+Present iff a step is `[!]` or the issue is held on an operator question
+(#962; its step is `[?]`). Format of a `[!]` STUCK:
 
 ```
 Step:        16 redmr
@@ -995,6 +1064,89 @@ by line rather than by step number, because closeout numbers are reused
 across revision blocks; STUCK is removed only after that row has taken the
 new glyph (#587). `/devagent:checklist-unstuck` applies the same rule to an
 explicit issue directory.
+
+**A stall in any revision block (#880).** `next` and `where` treat a regular
+STUCK file of any `Kind:` but `question` plus a `[!]` row in ANY revision block as a stall —
+the exact case `/devagent:unstuck` clears (`checklist_sentinel_stall`). `next`
+halts before dispatching (and before a complete `--through` target or a done
+active block can return 0), naming the row's step, line and block (the current
+step keeps gate (a)'s `step N (name)` text); `where`
+prints its `STUCK:` section for it. `next` warns once, without halting, on the
+two shapes unstuck cannot clear: a `[!]` row with no regular STUCK file, and a
+STUCK file with no `[!]` row. `revise` (and `--retier`) refuses to append a
+block while the stall stands and changes nothing; unstuck first.
+
+**`Kind:` (#962).** The header (the lines before the first blank line or
+`## ` heading) may carry `Kind: <value>`. `stuck_kind` in
+`scripts/lib/checklist.sh` is its one reader: no STUCK reads `none`; a STUCK
+with no `Kind:` line (every STUCK written before #962), an empty value, or a
+STUCK it cannot read reads `stuck`; any other value prints as written
+(`question`, `watchdog`, ...).
+
+**Guards (#963).** While `stuck_kind` reads `question`, the commands that
+could undo the hold refuse it through one guard, `hold_guard` (which calls
+`hold_refuse`) in `scripts/lib/checklist.sh`: pull (after its trust and quarantine checks,
+before any fetch), switch (a held target, before the park), resume, revise
+(with or without `--retier`), unstuck and checklist-unstuck (even with a `[!]`
+in an older revision block), stuck and checklist-stuck. Each changes nothing,
+prints the STUCK path and its answer line (for an unfinished answer, the
+answer line ending `--finish`), and exits `operator-question` (§3.8). sync
+leaves the closeout row the STUCK's `Step:` names at `[?]` (no readable
+`Step:`: no closeout row is flipped), and reap emits no candidate for it.
+stuck and checklist-stuck make the check and the STUCK write under the
+question lock hold.sh holds while it creates STUCK, taken only when
+`questions/` exists; a lock wait that runs out falls back to an unlocked read,
+so a real stop is never lost. Every other kind keeps its old handling. These
+rules keep a model from undoing a hold by accident or through a devagent
+command; they are not a security boundary.
+
+**Question STUCK (#962).** `scripts/hold.sh` writes it, through the one
+renderer in `scripts/lib/question-actions.sh`:
+
+```
+Kind:        question
+Step:        5 improve
+Reason:      improve: 14 bugs after round 3 of 3
+Last good:   4 scope
+Created:     2026-11-20T10:31:00-05:00
+
+## Question
+...
+## Impediment
+...
+## Options
+
+- `a` (recommended) Run round 4.
+- `b` Stop and prune.
+
+## Evidence
+...
+
+## How to answer
+
+/devagent:answer devagent Issue-5 03 a
+Other options: b
+```
+
+`Last good:` is `(none)` when no earlier row is `[x]`; with one option the
+last line is `Other options: (none)`. The four sections come from the step's
+question file: CR stripped, only those four `## ` headings, once each and in
+that order, each with a non-blank line; every non-blank `## Options` line is
+an option (`` - `<id>` ``, at most one `(recommended)` and exactly one in all,
+an optional registered `[<tag>: <value>]`, the text). `NN` is the question's
+number: one more than the highest among `questions/` names, the STUCK's answer
+line and the checklist log's `question NN` entries, so a removed STUCK never
+frees its number. The answer line is read only after `## How to answer`. A
+question STUCK is answered when it has a `## Answer` line (#964 writes it).
+
+**Open record (#962).** An interactive ask writes the same text to
+`questions/<NN>-<step>.md`; it is open while it has no `Blocking: no` header
+line and no `## Answer` line. A hold takes over the step's open record: the
+STUCK keeps its number and the record is removed.
+
+**One stop at a time.** hold.sh refuses (exit 2, `one-stop`) on any STUCK but
+an unanswered question STUCK for the same step, which it treats as a re-entry
+that finishes an interrupted hold.
 
 ## 6. Commands
 
@@ -1204,12 +1356,12 @@ omits.
 | `/devagent:use <project>` | Deliberately switches the global active-project pointer (`state/_active.toml`), then prints the resolved state (#349). The one arg-driven pointer writer; warns when a `DEVAGENT_ACTIVE_PROJECT` env pin shadows the change (env beats the pointer for this session, #434) |
 | `/devagent:status [project\|--all]` | Multi-project dashboard: active, stuck, parked, idle; then one line per devDoc repository with commits not on origin (#1148, below) |
 | `/devagent:catchup [issue]` | Synthesizes issue.md + imPlan + actualWork + last comments + last 5 log entries into one-screen rehydration |
-| `/devagent:park [issue]` | Marks `[P]`, saves state, clears `active_issue` |
+| `/devagent:park [issue] [--reason "<text>"]` | Marks `[P]`, saves state, clears `active_issue`. `--reason` (#962) is appended to the park's log entry, which also records the marked row and its earlier mark: `park: issue parked (row 5 improve was [~]): <reason>`. An issue held on an operator question keeps its `[?]` row (no `[P]`) |
 | `/devagent:resume <issue>` | Reactivates a parked issue as `active_issue` |
 | `/devagent:switch <issue>` | Sugar: park current + resume target in one call |
 | `/devagent:stuck "reason"` | Marks `[!]`, writes STUCK file |
 | `/devagent:unstuck` | Removes STUCK, flips `[!]` to operator's choice of `[~]` or `[ ]` |
-| `/devagent:doctor [project]` | Validates `config.toml`, backend auth, reachability; reports issues without changing state |
+| `/devagent:doctor [project]` | Validates prerequisites (bash, git, python3, jq), `config.toml`, backend auth, reachability; reports issues without changing state |
 | `/devagent:depends <A> on <B>` | Records `Issue-A depends on Issue-B`; `where`/`next` warns if shipping with open deps |
 | `/devagent:depends list [project]` | Prints dependency graph |
 | `/devagent:grep <pattern> [project]` | Greps across all issue dirs (issue.md, imPlan, actualWork, mr, checklist) |
@@ -1271,7 +1423,14 @@ Next up: step 10 (quality). Continue? [Y/n/skip/stuck]
 - Bypass permission gates. If `permissions.push_mr=false`, `ship`
   still halts and prompts `y/N` (the local code backend excepted: it
   pushes nothing, so `push_mr` is not asked, #1016).
-- Continue past a step that exits `[!]`. STUCK halts the chain.
+- Continue past a step that exits `[!]`. STUCK halts the chain — a `STUCK`
+  file with a `[!]` row in any revision block, not only the current step (#880).
+- Continue past an operator question (#962). A held issue (a `Kind:
+  question` STUCK) makes every `next` exit `operator-question` before it
+  dispatches anything; a step whose `hold.sh` exits 0 is held, and the
+  session relays the question path and never follows `CHAIN:`. An `ASK:` block
+  (an interactive ask by a script-backed step) also ends the call, with exit 0:
+  the session asks, records the reply, then runs the printed continue line.
 - Continue past a step whose script exits non-zero.
 - Override `$NOTE`. `$NOTE` is preserved across the chain and passed
   to each step verbatim.
@@ -1381,10 +1540,10 @@ An external launcher (an auto-launcher such as blazeAhead) may start sessions
 with no person at the keyboard and decide what runs next when one stops. It
 reads two things devagent owns: the notifications file, and the unattended
 marker. Both are contracts with code outside devagent, so each has one owner.
-The writers of the file arrive with #962 (the hold), #964 (the answer), #965
-(notify-only questions, notices and grants), #966 (the leak gate's audit lines)
-and #972 (the watchdog's kill record); until they land, nothing in devagent
-writes a line.
+The hold (#962) writes `hold` lines. The other writers arrive with #964 (the
+answer), #965 (notify-only questions, notices and grants), #966 (the leak
+gate's audit lines) and #972 (the watchdog's kill record); until they land,
+`hold` is the only event devagent writes.
 
 **The notifications file.** `$(devagent_home)/state/notifications.jsonl`
 (`devagent_home` respects `DA_HOME`; the file does not follow reap's
@@ -1417,10 +1576,23 @@ for any other issue it only tells the operator.
 
 | Event | Meaning | `question` | Written by | Launcher action |
 |---|---|---|---|---|
-| `hold` | an issue is held and parked on a question | the STUCK path | the hold (#962) | stop running the issue; tell the operator |
+| `hold` | an issue is held on a question; `detail` says whether it was parked | the STUCK path | the hold (#962) | stop running the issue; tell the operator |
 | `notify` | the operator is told something; nothing was parked | a question record or capture STUCK path, or null for a notice or an audit line | notify-only questions and notices (#965); the leak gate (#966), whose audit lines are written in interactive sessions too | tell the operator. A notice whose `detail` is `waiting on #<N>` (#938) means the issue may be resumed once it has no open dependency |
 | `answered` | the operator answered | the answered record's path | the answer (#964) | when `detail` ends in `; resume`, resume the issue and, if the resume succeeds, run it; when it ends in `; no resume` or in anything else, only tell the operator |
 | `stuck` | the watchdog recorded a killed step | null; `detail` names the STUCK path | `watchdog.sh fire` (#972) | defined by #972 |
+
+**The `hold` line (#962).** `scripts/hold.sh` appends it with `step` and
+`question` (the question STUCK) set, and `detail` in one of three forms:
+`operator question <NN> at <step>; parked` (this hold parked the issue),
+`…; already parked` (the issue was parked before the hold), or
+`…; park refused (exit <code>)` (STUCK and `[?]` are written, but the issue is
+not parked and may still be the shared active issue). So a `hold` line can
+describe an issue that is not parked. The hold proves its line by a checklist
+log entry, `<step>: hold line written for question <NN>`; a hold that could not
+append (hold.sh exits 1, or park's code when the park was refused too) logs nothing, and the next `hold.sh … --no-ask` for
+the step, or a pinned `/devagent:next`, writes it. A crash between the append
+and its log entry can give a second line for the same question, which is its
+own event like any other.
 
 Only `answered` lines are merged: the answer delivers each at least once, and a
 launcher treats two `answered` lines with the same project, the same issue or
@@ -1516,9 +1688,11 @@ only there. An interactive session never sets it, even one the operator started
 by hand with `--auto`. Any non-empty value means unattended; devagent does not
 read the value, and never sets the variable itself. Every reader asks
 `devagent_unattended` (`scripts/lib/paths.sh`), never its own test of the
-variable. The readers arrive with later issues: the hold helper asks in the
-session when the marker is unset and holds the issue when it is set (#962); the
-watchdog watches only marked sessions (#932); the answer command (#964), grants
+variable. The hold helper (#962) reads it: it asks in the session when the
+marker is unset and holds the issue when it is set, and `/devagent:next` holds
+an open record for the current step instead of printing `ASK:` when it is set.
+The other readers arrive with later issues: the watchdog watches only marked
+sessions (#932); the answer command (#964), grants
 (#965) and the leak gate's re-record command (#966) refuse to run in a marked
 session. Whether a line is written does not depend on the marker unless a
 writer says so: the hold writes a `hold` line in an unattended session, and in
@@ -1577,10 +1751,10 @@ session's progress) and `libexec/long-run.sh` (its start is not progress; the
 command's output is), so a devagent script run as the wrapped command still
 counts its own entry (`tests/watchdog-check.bats`: `check and heartbeat do not
 move script, and check writes nothing`; `tests/long-run.bats`: `long-run.sh
-does not move script`). Seven top-level scripts never reach `paths.sh` and so
+does not move script`). Eight top-level scripts never reach `paths.sh` and so
 never move the file: `archive-transcripts.sh`, `build-docs-site.sh`,
 `cost-report.sh`, `install-git-hooks.sh`, `lessons-lint.sh`,
-`lessons-lint-corpus.sh` and `wbs.sh`. Their return still grows the session's
+`lessons-lint-corpus.sh`, `plan-estimate.sh` and `wbs.sh`. Their return still grows the session's
 transcript, which is a progress source of its own.
 
 #### The no-progress watchdog (#932)
@@ -2723,6 +2897,45 @@ ephemeral or linked worktree. bats has no
 `(error)` state, because a run with no `1..N` plan line dies in `run-suite.sh` before an
 artifact exists.
 
+### 7.6 Standing answers
+
+Several halts recur on every issue that reaches them: a third improve round
+that is still not clean, a split with no seam, a held post. Each gets a
+standing answer — a dated rule that decides the common case without the
+operator — and every standing answer ends, once its limit is reached, in a
+question for the operator. This section is where the epic's children
+(#925) record their dated answers; each names its step, its limit and the
+question it asks at that limit.
+
+**Asking (#962, operator ruling of 2026-11-09).** A step asks its question
+through `scripts/hold.sh`, which decides by the unattended marker
+(`devagent_unattended`, §7.3): with the marker unset, an interactive session,
+it writes the open record and the session asks there and then
+(AskUserQuestion); with the marker set, a launcher-started session, it holds —
+the question STUCK (§5.3), the step `[?]`, the issue parked, one `hold` line —
+and the chain stops without blocking on the reply. An ask that cannot be shown
+or gets no answer (refused, timed out, dismissed) records nothing and falls
+back to the hold with `--no-ask`. `/devagent:next` then exits
+`operator-question` until the answer is recorded (#964). The session-side rules
+are `skills/next/references/operator-questions.md`.
+
+**The helper's contract.** Callers branch on `hold.sh`'s exit, so it is fixed
+here:
+
+    hold.sh <project> <issue> --step <step-name> --reason <one line> --question-file <path>
+    hold.sh <project> <issue> --step <step-name> --no-ask [--reason <one line> --question-file <path>]
+
+- `0`: held. The STUCK is in place and its path is on stdout. A re-entry that
+  completed an earlier hold also exits 0.
+- `3`: ask. The open record's path is on stdout; nothing else was written.
+- `2`: refused (`hold.sh: refused (<id>): <rule>` on stderr); nothing written.
+- Anything else stops the step: `1` for a lock timeout, a failed write or an
+  unappended `hold` line, a trust or quarantine code, or park's code after a
+  refused park (a park exit of 2 or 3 is reported as 1).
+
+An option that performs an action records `questions/.performed-<NN>-<tag>`
+once it has run, so a repeated answer never performs it twice.
+
 ## 8. Permission gates
 
 Defined per project in `[project.<name>.permissions]`. Each gate:
@@ -2759,7 +2972,7 @@ Gate set:
 | `push_mr` | `ship.sh` (not asked on the local code backend, #1016: nothing leaves the machine) |
 | `merge_mr` | `mergemr.sh` (#885; read directly, see above) |
 | `merge_to_all_prs` | `mergetoall.sh` (#885 retired its `merge_mr` fallback) |
-| `commit_devdoc` | `cleanup.sh`, `statusreport.sh` |
+| `commit_devdoc` | `cleanup.sh`, `statusreport.sh`, `ship.sh` (#1055), `capture/file.sh` (#1055), `wbs-update.sh`, `status.sh`, `promote-potholes.sh` |
 | `transition_issue` | every tracker transition: `on_draft_start` (`transition-draft-start.sh`, #325), `on_ship` (`ship.sh`, #710) and `on_merge` (`sync.sh`, #219; `mergemr.sh`, #885, through the shared `lib/merge-marker.sh`). |
 | `cleanup_on_merge` | `sync.sh` (opt-in to auto-cleanup post-merge) |
 
@@ -3266,13 +3479,21 @@ events       <repo> <num> | --kinds <repo>                 → records, or "<kin
 comment-records <repo> <num>                               → one record per comment (MAY)
 whoami       <repo>                                        → the credential's account id (MAY)
 issue-fields <repo> <num>                                  → one JSON object of the issue's fields (MAY)
+repo-owner   <repo>                                        → "<owner-id>\t<owner-login>" (MAY; #966)
+post-comment <repo> <num> --project <name> (--issue <issue-dir-name> | --capture <slug>) --file <post> --review <record>
+                                                           → the new comment's URL (MAY; #966, GitHub only)
 ```
 
 `events`, `comment-records` and `whoami` (#712) are optional and read-only:
 who changed an issue and when, its comments with ids that match the event
 records, and the configured credential's own account on the repository's
-host. Their record shapes are §9.3.1. With trust off no caller invokes them
-(a census test guards this). A caller reads exit 78 or 2 as "unsupported";
+host. Their record shapes are §9.3.1. With trust off the only caller is the
+leak gate (`scripts/lib/post-gate.sh`, #966), whose tracker check asks
+`whoami` to compare a repository owner's id with the account's before a post;
+its `whoami` call is on the allow-list of `tests/events-trust-off.bats`, the
+census test that keeps every other caller out. `repo-owner` and
+`post-comment` are that gate's two verbs, under "Leak gate" at the end of
+this section. A caller reads exit 78 or 2 as "unsupported";
 a backend that implements them never answers 2, and exits:
 
 | exit | meaning |
@@ -3502,6 +3723,352 @@ caller reads 2 as "no such verb"; a folder fault is always 1):
 | `state-exists` | the status exists | folder fault | wrong arguments | never | |
 
 `events`, `comment-records`, `whoami` and `issue-fields` exit 78.
+
+#### Leak gate (`scripts/lib/post-gate.sh`) and the gated comment verb — #966
+
+devagent writes a tracker comment only through `post-comment`, and
+`post-comment` writes only after the leak gate passes. The gate is a library
+and an executable in one file. `post.sh` (#927), the `edit-body` verb (#967)
+and the `file.sh` gate and `doctor` (#968) call it; this section is the
+contract they build on. Nothing in #966 calls `post-comment`: #927 makes the
+first post.
+
+```
+post-gate.sh run   <common> --repo <repo> --backend <name> --backend-script <path> --record <record> [--draft] [--names-file <records>] [--no-record]
+post-gate.sh check <permission|tracker|names|review> <common> [--repo <repo> --backend <name> --backend-script <path>] [--record <record> [--draft]] [--no-record]
+post-gate.sh hash [--draft] <file>
+post-gate.sh record-denylist --project <name> (--issue <issue-dir-name> | --capture <slug>) [--expect <path>]
+post-gate.sh denylist-status
+<common> = --project <name> (--issue <issue-dir-name> | --capture <slug>) --file <text>
+```
+
+**Grammar.** `--flag value` only (no `=` spelling), each flag at most once,
+no empty value. Anything else is usage: exit 2, with no `post-gate:` line.
+`check permission` needs `--repo` and `--backend`, `check tracker` also
+`--backend-script`, `check review` needs `--record`; `--draft` needs
+`--record`; `--names-file` belongs to `run` alone. `--project` and `--issue`
+or `--capture` name the caller's work item and are checked on every call by
+the notifications file's own rules (`notify_check`, §7.3): the project must be
+configured and the issue name or capture slug well-formed. A refusal there is
+usage too.
+
+**Lines.** `run` runs the four checks in the order `permission`, `tracker`,
+`names`, `review` and stops at the first that does not pass. Each check that
+ran prints one line on stderr, and nothing follows the first hold:
+
+```
+post-gate: <check> pass
+post-gate: <check> hold <cause>[ <detail>]
+```
+
+A run that holds at the second check, and three more holds as they render:
+
+```
+post-gate: permission pass
+post-gate: tracker hold unowned
+```
+
+```
+post-gate: names pass
+post-gate: names hold names-hit hits=2 lines=3,7
+post-gate: names hold denylist-empty roster-empty
+post-gate: permission hold push-mr project=<name>
+```
+
+Every line matches
+
+```
+^post-gate: (permission|tracker|names|review) (pass|hold (trust|push-mr|unowned|tracker-unavailable|names-hit|denylist-missing-unrecorded|denylist-missing|denylist-empty|denylist-moved|no-utf8-locale|review-missing|review-stale|review-blocking|gate-error)( .+)?)$
+```
+
+Callers key on `<check>` and `<cause>`; `<detail>` is for the log. No detail
+holds a denylist entry, text from `--file`, or a remedy a session could run.
+The 14 causes are the array `POST_GATE_CAUSES`:
+
+| Check | Cause | Detail | Meaning |
+|---|---|---|---|
+| `permission` | `trust` | | a trust policy is on the host and the project, or the target repository, is in its scope |
+| | `push-mr` | `project=<name>` | that project's `permissions.push_mr` is not true |
+| `tracker` | `unowned` | | the tracker's owner is neither listed nor the authenticated account |
+| | `tracker-unavailable` | | the owner or account lookup could not run |
+| `names` | `names-hit` | `hits=<n> lines=<l,…>` | `<n>` lines hold a private name; their numbers, ascending |
+| | `denylist-missing-unrecorded` | | no readable list, and no path was ever recorded |
+| | `denylist-missing` | | no readable list at the recorded path |
+| | `denylist-empty` | none, or `roster-empty` | the list has no entry, or none is left after the subtraction below |
+| | `denylist-moved` | | the configured path no longer names the recorded list |
+| | `no-utf8-locale` | | no UTF-8 locale is available for the scan |
+| `review` | `review-missing` | | no record, or one that does not parse |
+| | `review-stale` | | the text changed after its review |
+| | `review-blocking` | | the record counts a blocking finding |
+| any | `gate-error` | one token, below | the check could not run |
+
+`gate-error` carries one fixed detail per class (`POST_GATE_ERROR_DETAILS`),
+so the log says which thing to fix:
+
+| Detail | Raised by | Class |
+|---|---|---|
+| `config-unreadable` | any | `config.toml` cannot be read or parsed |
+| `repo-unkeyable` | `permission`, `tracker` | `<repo>` has no canonical key for the backend |
+| `owners-malformed` | `tracker` | `auto_post_owners` is not an array of well-formed entries |
+| `path-not-string` | `names` | `denylist_path` is a table or an array |
+| `path-not-absolute` | `names` | `denylist_path` is not absolute after `~` expansion (any other non-string value reads this way too) |
+| `record-malformed` | `names` | the recorded-path file is not one line holding an absolute path |
+| `file-unreadable` | `names`, `review` | `--file` or `--names-file` is not a readable regular file |
+| `names-file-malformed` | `names` | a `--names-file` record has no TAB or a number outside `^[1-9][0-9]{0,9}$` |
+| `invalid-utf8` | `names` | the list or the scanned text is not valid UTF-8 |
+| `notify-failed` | `names`, `record-denylist` | the audit line could not be written; nothing was recorded |
+| `record-failed` | `names`, `record-denylist` | the recorded-path file could not be replaced |
+| `scan-failed` | `names` | grep, the shared predicate or a list parser could not run |
+| `scan-disagree` | `names` | the predicate's verdict disagrees with the line finder |
+| `review-unreadable` | `review` | the record path exists and is not a readable regular file |
+| `list-missing` | `record-denylist` | no readable list to record |
+| `list-empty` | `record-denylist` | the list has no entry |
+
+`record-denylist` has one more line of its own, for a refusal that is not a
+gate check:
+
+```
+post-gate: record-denylist refused (unattended|expect-mismatch)
+```
+
+**Exits.** A hold exits the `leak-held` row of the exit table (§3.8), which
+every script reads by id (`trust_exit_code leak-held`).
+
+| Command | 0 | 1 | 2 | 5 | 9 | `leak-held` |
+|---|---|---|---|---|---|---|
+| `run`, `check` | pass | | usage | | a #713 refusal: a policy that fails to load, a scope that cannot be keyed | a hold |
+| `hash` | digest printed | the file cannot be read | usage | | | |
+| `record-denylist` | recorded | unattended, or `--expect` mismatch | usage | | | `names hold gate-error` |
+| `denylist-status` | one token printed | cannot tell | usage | | | |
+| `post-comment` | posted, URL printed | the POST failed after the gate passed | usage, a wrong-host repo, or `gh`/`jq` not on PATH | `gh` exited 0 with no `html_url` | as `run` | a hold, an unreadable `--file` among them |
+| `repo-owner` | printed | bad arguments, a wrong-host repo, or a failed call | never | no numeric `owner.id` | | |
+
+Sourced, the script sets no shell option and prints nothing. Its public
+functions (`post_gate_run`, `post_gate_check`, `post_gate_hash`,
+`post_gate_record_denylist`, `post_gate_denylist_status`) turn xtrace off before any file content enters a
+variable, run the same under `set -euo pipefail`, and never set a trap: temp
+files go through `pg_tmp` onto one list that the entry point removes
+(`trap pg_cleanup EXIT`).
+
+**`post-comment`.** `scripts/issue/github.sh post-comment <repo> <num>
+--project <name> (--issue <issue-dir-name> | --capture <slug>) --file <post>
+--review <record>`, with `<num>` matching `^[1-9][0-9]{0,9}$`. The gate runs
+inside the verb, before any write, so a direct call meets the same gate as
+`post.sh`. In order: the grammar; the host (`<repo>` is `[HOST/]OWNER/REPO`,
+as for the read verbs above) and `gh` and `jq` on PATH, each exit 2; a private
+snapshot of `--file`, removed on every exit; the full gate on the snapshot (a
+`--file` that cannot be copied goes to the gate as given, which holds
+`names gate-error file-unreadable`), with `--backend github` and the script's
+own path as `--backend-script`; then one
+`gh api --hostname <host> --method POST repos/<owner>/<repo>/issues/<num>/comments -F body=@-`
+with the snapshot on stdin and `GH_HOST` unset; then the answer's `html_url`,
+which must start `https://`, on stdout. The bytes gated are the bytes posted:
+a change to `--file` after the call starts reaches neither.
+
+What a caller may conclude from the exit:
+
+| Exit | The comment |
+|---|---|
+| 0 | was posted |
+| `leak-held` | was not posted; read the cause, and do not retry until it is fixed |
+| 9, 2 | was not posted |
+| 1 | is unknown: `gh` failed after the gate passed, and it can fail after the tracker took the comment. Every fault before the write exits `leak-held` or 2 |
+| 5 | was probably posted; never retry without looking at the issue |
+
+GitLab, JIRA, the custom stub and the disk backend have no `post-comment`:
+their unknown-verb exit 2 is, for the caller, a check that cannot run.
+
+**`repo-owner`.** `github.sh repo-owner <repo>` prints
+`<owner-id>\t<owner-login>` from one `repos/<owner>/<repo>` call on the
+repository's host, with `GH_HOST` unset. The id is a positive integer and the
+login matches `^[A-Za-z0-9][A-Za-z0-9_-]*$`, or the verb exits 5.
+
+**The `permission` check.** With a trust policy on the host (§3.8) it holds
+`trust` when the named project is in scope, or when any key the target
+repository can reach is one of the policy's `scopes`: the screened hash
+(#953) covers the issue body and every trusted comment, so a post there would
+read as drift (#718). A policy that fails to load refuses with exit 9, as at
+every entry point. With no policy, or with project and target both out of
+scope, the named project's `permissions.push_mr` decides, read through
+`permission_value` and never from the environment (`DA_YES` and the like open
+nothing). Any other configured project whose `issue_source` or
+`issue_source_fork` reaches a key the target reaches must have `push_mr` true
+as well, so one project's permission cannot open another's tracker. Keys are
+compared as `_trust_candidate_keys` builds them, never as raw strings: case, a
+host-qualified form or a URL do not hide a shared tracker. The check scopes
+the trust setters' globals to itself and restores the caller's
+`TRUST_IN_SCOPE`, the flag `permission_value` reads, so a sourced caller's
+gates read as they did before. One exception: loading a policy re-declares
+two globals (`trust_load`), so under a policy `TRUST_ID` and `TRUST_VAL` hold
+the host's policy afterwards, which is what a caller's own
+`trust_entry_check` puts there; with no policy on the host neither changes.
+
+**The `tracker` check.** `auto_post_owners` is read only from the top level
+of the user config (§3.2), never from a `[project.<name>]` block, and every
+entry is checked first, for every backend:
+`^(github:[A-Za-z0-9][A-Za-z0-9_-]*|gitlab:[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*|jira:[A-Z][A-Z0-9_]*)$`.
+An entry names an owner on every host of its backend: the grammar has no host
+part, so `github:acme` also covers `ghe.example/acme/…`.
+
+- **GitHub.** The owner is the second path part of the repository's canonical
+  key. An entry `github:<owner>` (compared case-insensitively) passes with no
+  network call. Otherwise the owner's numeric id (`repo-owner`) must equal the
+  authenticated account's (`whoami`), both asked through the backend script
+  the caller names, the one it will write through, so both answer for the
+  host the write goes to. A non-zero exit or a malformed answer from either is
+  `tracker-unavailable`.
+- **GitLab.** The namespace (the canonical key's path minus the project) must
+  be listed as `gitlab:<namespace>`, compared lower-cased. A parent group does
+  not cover a subgroup.
+- **JIRA.** `<repo>`, the project key, must be listed as `jira:<KEY>`,
+  compared exactly.
+- **Any other backend** is `unowned`.
+
+Neither GitLab nor JIRA has `whoami` until #900, and neither makes a backend
+call here.
+
+**The `names` check.** The list is the file named by `[paths] denylist_path`
+in the user config (never a project block), default `~/.config/denylist.txt`.
+Line 1 is first stripped of a UTF-8 BOM, then every line of a trailing CR
+and of leading and trailing whitespace. A blank line and a `#` line are not entries. A
+`# public: <name> <name>…` line lists names that are allowed on a tracker; it
+is split on whitespace (as `doctor` and the seed canary read the same
+grammar), so a public name cannot hold a space. Any other line is one entry.
+The first row that applies decides:
+
+1. the config cannot be read, `denylist_path` is not an absolute string, or
+   the recorded-path file is not one line: `gate-error`;
+2. a path is recorded and the configured one no longer names it:
+   `denylist-moved`. When both files exist they are compared by identity
+   (`-ef`), so a second spelling of one file (a `/./` segment, a symlinked
+   directory, on Windows another letter case or `C:/…` for `/c/…`) is not a
+   move; otherwise by resolved spelling (`<physical directory>/<name>`);
+3. the list is missing or cannot be read (a directory at the path included):
+   `denylist-missing` with a recorded path, else
+   `denylist-missing-unrecorded`. Moved comes first, so a config repointed to
+   a file that is not there reads as the move it is;
+4. the list has no entry: `denylist-empty`;
+5. none of `C.UTF-8`, `C.utf8`, `en_US.UTF-8`, `en_US.utf8` behaves as a
+   UTF-8 locale (the candidates are fixed; the ambient locale is never read):
+   `no-utf8-locale`;
+6. the list or the scanned text is not valid UTF-8: `gate-error`;
+7. no path is recorded yet: record it (below), unless `--no-record`;
+8. the scan.
+
+*The recorded path.* The first run on a machine that reaches row 7 writes the
+list's resolved path to `$(devagent_home)/state/post-gate-denylist-path`. It
+first runs `notify_check`, then appends a `notify` line through
+`notify_append` (§7.3) with the call's project and issue or capture, a null
+`step`, a null `question` and the detail `denylist path recorded`, and only
+then writes the record (a temp file and `mv`). If the line or the record
+cannot be written, nothing is recorded and the check holds `gate-error`.
+After that the gate never records again, so a re-recording after the record
+was deleted shows in the notifications file. The line is an audit record: it
+is written in interactive sessions too. Two first runs that race write two
+audit lines and one record. On Windows a `mv` onto a file another process
+holds open fails; that is a transient `gate-error record-failed`, and the
+next run records.
+
+*Re-recording.* `record-denylist` records the current resolved path and
+writes the same audit line, replacing the record whatever it holds (so a
+malformed record has a way out). It refuses with `gate-error` when the list
+is missing, unreadable or has no entry; with exit 1 in a session marked
+unattended (`devagent_unattended`); and with exit 1, recording nothing, when
+`--expect <path>` does not name the current list (the same identity rule; a
+path whose directory is missing matches nothing). #927 registers it as the
+action of the operator's `rerecord` answer.
+
+*Status.* `denylist-status` prints one token and never records anything:
+`absent` (`denylist-missing-unrecorded`), `missing` (`denylist-missing`),
+`moved` (`denylist-moved`), `empty` (`denylist-empty`, either form),
+`unrecorded` (a readable list with entries and no recorded path) or
+`present`. It exits 1 when row 1 cannot be told.
+
+*The roster* is the entries, minus the names of the projects in devagent's
+config (the operator allowed private project names on trackers on
+2026-10-17), minus every name on a `# public:` line; both subtractions
+compare whole lines, literally and case-insensitively. A roster left empty
+holds `denylist-empty roster-empty`: the gate never scans with nothing to
+look for.
+
+*The scan* uses the two matches of `potholes_private_name_hits`
+(`scripts/lib/potholes.sh`), both literal and case-insensitive, under the
+resolved UTF-8 locale: the citation form `(<name> Issue-` and the whole-word
+form. The verdict is that predicate's, read through its `--names-fd` mode, so
+no entry is ever in an argv; its output, which names entries, is discarded.
+The gate finds the hit lines itself with the same two matches and reports
+only `names-hit hits=<n> lines=<l,…>`: `<n>` distinct lines, their numbers
+ascending. A verdict that disagrees with the line finder is `gate-error`.
+With `--names-file <records>` (the full run only) the check scans the records
+in place of `--file`: one `<n><TAB><text>` record per line, `<n>` being the
+text's line number in `--file`, and hits are reported at those numbers.
+`edit-body` passes the lines its edit adds. No entry reaches stderr, a log, an
+artifact or the tracker, also under `bash -x`.
+
+**The `review` check.** The record is a Markdown file with one
+`Reviewed-sha256:` line and one `### Blocking (N)` heading, the shape
+`core-redissue` writes (a capture's `redteam.md` gains the hash line with
+#968):
+
+```
+# Red-team — <slug>
+
+Run: 2026-11-24 10:00
+
+Reviewed-sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+
+### Blocking (0)
+```
+
+The parse is strict. Lines are read with one trailing CR removed. Exactly one
+line starts `Reviewed-sha256:` and it matches
+`^Reviewed-sha256: ([0-9a-f]{64})$`; exactly one line starts `### Blocking (`
+and it matches `^### Blocking \((0|[1-9][0-9]{0,8})\)$`; anything else is
+`review-missing`, as is no file. A path that exists and is not a readable
+regular file is `gate-error`. A hash that differs from the text's is
+`review-stale` (any edit after the review); a count other than `0` is
+`review-blocking`. The script checks the record, not the review's claims.
+
+`post-gate.sh hash <file>` prints the value the check compares, so a reviewer
+writes exactly what the gate reads: `sha256sum` of the file's bytes,
+lower-case hex. `hash --draft` first removes the match of
+` \(https?://[^ ()]+\)$` from the first line outside a code fence that starts
+`Parent epic: ` (the fence rule is the WBS parser's, the one that reads parent
+lines), because crrf appends that URL after the review; a trailing CR counts
+as part of the line's end, and every other byte, the final newline or its
+absence included, is hashed unchanged. The check takes the same `--draft`.
+
+**Residuals (accepted).**
+
+- `auto_post_owners`, `denylist_path`, `push_mr` and the project list live in
+  config the model can write. A `[project.<name>]` table added for a
+  denylisted name removes that name from the roster. A record deleted and a
+  config repointed shows through the audit line. In an interactive session
+  nothing technically stops a model running `record-denylist`; the standing
+  answer (#927) forbids it and the audit line shows it. Preventing these is
+  the trust policy's job.
+- With trust off, a bare `gh` post typed by the model, or a direct call to a
+  backend verb that has no gate, bypasses the gate. #927 writes the rule that
+  forbids it.
+- The gate checks private names only. Secrets in an outward write are #936's,
+  under trust.
+- The scan is line-based and whole-word. It does not see an entry split
+  across a line wrap, or written with two spaces or a non-breaking space
+  between its words. `_` and digits are word constituents, so an entry `acme`
+  does not match `acme_api` or `acme2`. Whitespace is not normalised.
+  A letter-suffixed form is a different word (`acme` does not match
+  `acmes` or `acmeco`); an entry that starts or ends with punctuation
+  (`@acme`) needs a non-word character beside it (`x@acme` is missed); and
+  Unicode is not normalised, so an NFD spelling of an NFC entry is missed.
+  List each form that must be held.
+- A multi-word entry cannot be made public, because a `# public:` line is
+  split on spaces.
+- A denylist that is a symbolic link is identified through the link: swapping
+  the link's target is not `denylist-moved`.
+- `denylist-status` says `present` or `unrecorded` for a list that row 5 or 6
+  would still hold on (no UTF-8 locale, invalid UTF-8); `check names` reports
+  those (#968's `doctor` may run both).
+- An `auto_post_owners` entry is host-blind, as above.
 
 ### 9.2 Code backend contract (`scripts/code/<backend>.sh`)
 
@@ -4582,7 +5149,8 @@ exposes `scopes` (`[[line, value-or-null], ...]`).
   the checklist, except that an all-done checklist gives `[~]` until the
   issue closes. An id the tracker does not list keeps its glyph. A failed
   lookup changes no glyph, prints one warning and exits 0. `--offline`
-  (or `DEVAGENT_WBS_OFFLINE=1`) skips the tracker (#703).
+  (or `DEVAGENT_WBS_OFFLINE=1`) skips the tracker (#703) and the step-21 devDoc
+  sync (#1149).
   Then an MR phase (#704) reads linked-MR state through the code backend's
   `issue-mrs` (§9.2), once per issue source with open leaves whose backend
   is the project's `code_source.backend`. A leaf whose issue is open takes
@@ -4600,9 +5168,11 @@ exposes `scopes` (`[[line, value-or-null], ...]`).
   Last, it sorts each non-root node's children by the §13.1 ordering rule
   (#803) on every run, `--offline` and an aborted lookup included, unless
   `[project.<p>.wbs] order_on_update = false`. One write carries the
-  glyphs, the MR phase's values and the moves. That write alone runs under
-  the devDoc repository lock (§3.3, #749), after every tracker and MR call;
-  a lock held past its bound exits `1` with nothing written.
+  glyphs, the MR phase's values and the moves. The write runs under the
+  devDoc repository lock (§3.3, #749), after every tracker and MR call; a
+  lock held past its bound exits `1` with nothing written. Before the
+  tracker calls, the step-21 sync (§3.3, #1149) takes one short hold of its
+  own.
 - `/devagent:wbs order [--dry-run]` (#803) — sort each non-root node's
   children by the §13.1 ordering rule and write the result; `wbs update`
   runs the same pass by default. It honours `completed_last`, and ignores
@@ -4691,9 +5261,16 @@ Since schema 1.2 (#890) the document also publishes each leaf's planned
 Since schema 1.3 (#735) it also carries actuals: each IssueEntry's `actuals`
 slot, an optional project `actuals` field and a top-level `actuals`, copied
 from `<devagent_home>/actuals.json` (§13.6).
+Since schema 1.4 (#963) the producer also reads each project's state file,
+`<devagent_home>/state/<project>.toml` (never writing it), for its `[parked]`
+keys: each IssueEntry carries `parked` (null when the file cannot be read,
+with one `state_unreadable` report entry) and `stuck.kind`, the STUCK header's
+kind by `stuck_kind`'s rule.
 
 #727 fills the readiness fields (`ready`, `ready_via_parent_row`,
-`depends_on[].resolved`) by the rule in `commands/portfolio.md`, and
+`depends_on[].resolved`) by the rule in `commands/portfolio.md`, whose rule 1
+since 1.4 leaves out a leaf whose issue is held, has a STUCK, is parked, or
+belongs to a project whose state could not be read (#963), and
 `/devagent:portfolio --ready` prints every project's ready leaves as TSV lines
 instead of writing the document; the view writes nothing.
 
@@ -4872,6 +5449,120 @@ run's log is kept as `actuals-rebuild.log.1`), `actuals-rebuild.pid` and
 `actuals-rebuild.status` (its exit status). Estimates (#736) and
 forecasts (#742) read the same file. The command doc is `commands/actuals.md`;
 the slot shapes are `docs/portfolio-schema.md`, "Actuals".
+
+### 13.7 Plan estimates (#738)
+
+The scope step writes one structured estimate line into the plan, the tighten
+step confirms it with a second, and the impact step sets the estimate beside
+the actuals it records (§13.6's cost-report figures) in one interim
+comparison line. The skills are `skills/core-scope`, `skills/core-tighten`
+and `skills/core-impact`; the reader is `scripts/plan-estimate.sh` (core
+`scripts/lib/plan-estimate.py`).
+
+**The lines.** Under the plan's `### Size estimate` heading:
+
+```text
+### Size estimate
+- ~XXX LOC across N files; ~Y hours.
+- Estimate (scope): {est: 3-5h, tok: 8-12M}
+- Estimate (confirmed): {est: 4-6h, tok: 10-14M}
+```
+
+Scope writes the `Estimate (scope)` line; tighten writes the
+`Estimate (confirmed)` line directly below the scope line it confirms, always,
+with the same values when the estimate stands. Nothing follows the closing
+`}`. The block is a WBS metadata block and `est` and `tok` take §13.1's values
+(#737): one number or a `low-high` range with one trailing unit, `est` in `h`,
+`d` (8 agent hours) or `w` (40), `tok` in `k` or `M`, `?` when no estimate can
+be given. `est` is agent wall time as `cost-report.sh --time` reports it and
+`tok` price-weighted input-token equivalents; both cover the whole issue,
+pull to cleanup, and on a revision what is already spent plus what remains.
+Other keys are legal and kept. A revision that appends a scope evaluation
+carries its own size section and lines; a re-draft that overwrites the plan
+overwrites an earlier revision's estimate, which then survives only in the
+devdoc's git history.
+
+**Reading rules**, in order:
+
+1. Lines are the `\n`-separated lines of the text, one trailing `\r` dropped,
+   numbered from 1. Fenced lines are skipped, headings inside them included:
+   one linear pass over wbs-parser's `_FENCE_RE`, where an opener with no
+   closer runs to the end of the file.
+2. A heading whose text starts with `Size estimate` opens the section; any
+   other heading closes it.
+3. Inside the section, a line that fullmatches `ESTIMATE_LINE_RE` (a `-`, `*`
+   or `+` bullet; `**` and backtick wrappers allowed) is an estimate line, and
+   its block goes through wbs-parser's `_parse_meta_walk`, whose problems are
+   reported. Any other line matching `ESTIMATE_NEAR_MISS_RE` (the label in any
+   case, as a bullet, numbered item, blockquote or bare text), or holding a
+   `{…}` block with an `est` or `tok` key under another label, is a near-miss.
+4. The last estimate-shaped line in a section decides: an estimate line gives
+   `present` with `source` its kind, a near-miss gives `unreadable`. With none,
+   a near-miss match anywhere else outside a fence gives `unreadable`, and so
+   does one inside a fence that never closes (a problem names the opener's
+   line); with none at all the status is `absent`.
+5. `est` and `tok` come from the deciding line only (no per-key fallback);
+   string values are stripped, then classified by `classify_estimate`.
+6. For a confirmed line, `changed` compares the class and bounds of `est` and
+   of `tok` with the nearest earlier scope line; null when there is none.
+
+| What happened | In the plan | Reader |
+|---|---|---|
+| tighten ran, estimate stands | confirmed line, same bounds | `confirmed`, `changed` false |
+| tighten ran, estimate moved | confirmed line, new values; scope line untouched | `confirmed`, `changed` true |
+| tighten skipped, not yet run, or not on the tier | no confirmed line after the last scope line | `scope` |
+| scope wrote no line (older plan; tier without scope) | none | `absent` |
+
+**The reader.** `read_estimate(text)`, `read_file(path)` and
+`impact_line(result)`. A result has exactly eleven keys: `schema` (1),
+`status` (`present`, `absent` or `unreadable`), `source` (`confirmed`, `scope`
+or null), `changed` (bool or null), `line` (the deciding line's number or
+null), `text` (its text or null), `est` and `tok` (`classify_estimate` dicts
+or null), `meta` (the deciding block, every key, or null), `scope` (`line`,
+`est` and `tok` of the scope line a confirmed line superseded, or null) and
+`problems` (`line` and `message` for each near-miss, out-of-section line and
+block problem). The CLI is `plan-estimate.sh [--json | --impact-line]
+<imPlan.md>`, `--json` the default; it takes one path and resolves no
+project, issue or state. Exit 0 `present`, 1 `absent` and 3 `unreadable` each
+print one LF-terminated line on stdout and nothing on stderr; exit 2 is a
+usage error or a file that cannot be read, and exit 4 an internal error, both
+with stdout empty and a `plan-estimate: ` line on stderr.
+
+**The comparison line**, in `impact.md` under Quantifiable after the Workflow
+lines. `--impact-line` prints one of:
+
+```text
+- Estimate vs actual (interim): agent time est 4-6h vs actual <agent wall>; tokens est 10-14M vs actual <cost> [estimate confirmed, changed from scope; interim: actuals stop at the impact step and count only the transcripts cost-report read]
+- Estimate vs actual (interim): no structured estimate
+- Estimate vs actual (interim): not measured (estimate line unreadable at plan line 12)
+```
+
+An estimate value prints raw when its class is `time` or `tokens`, else
+`not measured (<reason>)`: `no est value`, `est is a placeholder`,
+`est is not in h, d or w`, `est is unparseable`, or
+`est block problem at plan line N` when the block walk reported a problem on
+that line (for `tok` the same, less the unit reason). The mark is
+`estimate confirmed, unchanged`, `estimate confirmed, changed from scope`,
+`estimate confirmed, no scope line` or `estimate not confirmed`. The impact
+skill replaces `<agent wall>` with the `agent wall N.NNh` figure of its
+`- Workflow time:` line and `<cost>` with the `N.NM input-token equivalents`
+figure of its `- Workflow cost:` line, never the unattributed pair's, and
+computes no ratio. It writes two forms itself: a slot becomes
+`not measured (Workflow time not measured)` or
+`not measured (Workflow cost not measured)` when that side was recorded as not
+measured, and any exit other than 0, 1 or 3, or empty stdout, records
+`- Estimate vs actual (interim): not measured (plan-estimate failed: exit <N>)`.
+
+**Tiers** (`templates/checklist-*.md`, the `## Revision 1` block):
+
+| Tier | scope | tighten | impact | What the issue's record holds |
+|---|---|---|---|---|
+| standard, perf | yes | yes | yes | estimate, confirmation, comparison line |
+| research | yes | no | no | estimate, never confirmed, no comparison |
+| starter, docs-only, oneshot | no | no | no | no estimate, no comparison |
+
+A `/devagent:revise` revision appends the standard-shaped block whatever the
+tier, so it has all three steps. The reader keys on no tier: it reads the plan.
 
 ## 14. Status reports
 

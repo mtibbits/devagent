@@ -42,13 +42,78 @@ _exit_rows() {
   done
 }
 
-@test "registry: codes are unique and in 6..11" {
+# _codes_contiguous: stdin one code per line -> 0 iff they are unique and, sorted,
+# equal 6, 7, ... with no gap (#966: the range grows by one per registered row).
+_codes_contiguous() {
+  local codes n
+  codes="$(cat)"
+  n="$(grep -c . <<<"$codes")" || return 1
+  [ "$(sort <<<"$codes" | uniq -d)" = "" ] || return 1
+  [ "$(sort -n <<<"$codes" | tr '\n' ' ')" = "$(seq 6 $((5 + n)) | tr '\n' ' ')" ]
+}
+
+@test "registry: codes are unique and contiguous from 6" {
   # shellcheck source=/dev/null
   source "$REFUSALS"
-  local codes
-  codes="$(trust_exit_table | _exit_rows | cut -d'|' -f1)"
-  [ "$(sort <<<"$codes" | uniq -d)" = "" ]
-  [ "$(sort -n <<<"$codes" | tr '\n' ' ')" = "6 7 8 9 10 11 " ]
+  trust_exit_table | _exit_rows | cut -d'|' -f1 | _codes_contiguous
+  # the checker can fail: a gap, and a duplicate.
+  run _codes_contiguous <<<$'6\n7\n9'
+  [ "$status" -ne 0 ]
+  run _codes_contiguous <<<$'6\n7\n7'
+  [ "$status" -ne 0 ]
+  run _codes_contiguous <<<$'6\n7\n8'
+  [ "$status" -eq 0 ]
+}
+
+@test "registry: the leak-held row" {
+  # shellcheck source=/dev/null
+  source "$REFUSALS"
+  local code row
+  code="$(trust_exit_code leak-held)"
+  [[ "$code" =~ ^[0-9]+$ ]]
+  [ "$code" -ge 12 ]
+  row="$(trust_exit_table | _exit_rows | grep -E '^[0-9]+[|]leak-held[|]')"
+  [ "$row" = "$code|leak-held|refused by the leak gate: nothing was posted|#966" ] || { echo "$row" >&2; false; }
+}
+
+@test "registry: trust_exit_code maps an id to its code" {
+  # shellcheck source=/dev/null
+  source "$REFUSALS"
+  run trust_exit_code host
+  [ "$status" -eq 0 ]
+  [ "$output" = 9 ]
+  run trust_exit_code quarantine-refused
+  [ "$status" -eq 0 ]
+  [ "$output" = 11 ]
+  run trust_exit_code no-such-id
+  [ "$status" -eq 1 ]
+  [ "$output" = "" ]
+}
+
+# #962: operator-question is a row with a consumer action, read by id.
+@test "registry: operator-question is a row with a consumer action" {
+  # shellcheck source=/dev/null
+  source "$REFUSALS"
+  local code
+  code="$(trust_exit_code operator-question)"
+  [[ "$code" =~ ^[0-9]+$ ]]
+  [ "$code" != 8 ]
+  grep -Eq "^- \`$code\` → " "$PLUGIN_ROOT/commands/pull.md"
+  [ "$(trust_exit_code held)" = 8 ]
+  run trust_exit_code no-such-id
+  [ "$status" -eq 1 ]
+  [ "$output" = "" ]
+}
+
+# #962: exit 8 is #719's reserved `held`; nothing #962 adds may emit it.
+@test "registry: no script of #962 exits 8" {
+  local f n=0
+  for f in scripts/hold.sh scripts/park.sh scripts/next.sh scripts/lib/question-actions.sh; do
+    [ -f "$PLUGIN_ROOT/$f" ]
+    [ "$(grep -cE '(exit|return) +8\b' "$PLUGIN_ROOT/$f" || true)" = 0 ] || { echo "$f exits 8" >&2; return 1; }
+    n=$((n + 1))
+  done
+  [ "$n" -eq 4 ]
 }
 
 @test "registry: refuse prints the exact template and exits 9" {

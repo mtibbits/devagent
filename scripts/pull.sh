@@ -250,6 +250,10 @@ main() {
   local issue_dir="${devdoc%/}/${issue_id}"
 trust_entry_check "pull" "$project" "$source"
 quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
+  # #963: a held issue is never re-pulled (the fetch would rewrite issue.md
+  # and drop its saved context); after the trust and quarantine checks, so
+  # their codes win.
+  hold_guard pull "$issue_dir"
   if [[ "${TRUST_IN_SCOPE:-0}" == 1 ]]; then
     # #715: staged, rendered and checked before anything reads or prints it;
     # issue.md is written only on PASS (or this exits 6, or dies).

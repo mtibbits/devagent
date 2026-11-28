@@ -62,12 +62,18 @@ namerefs), `python3` ≥ 3.11 (or 3.8–3.10 plus `tomli`), `jq`, and `git`. Whe
 `run-suite.sh` measures a tree that has an `origin`, it also needs coreutils `timeout`
 on PATH and `git` ≥ 2.29, for its bounded freshness check (#660). Cleanup's devDoc
 sync needs `timeout` too: without it every close skips the sync (`no-timeout`) and the
-devDoc is no longer pushed (#1148). A project with
+devDoc is no longer pushed (#1148); step 21's sync before the WBS reconcile skips
+the same way (#1149). A project with
 `analyze = "shellcheck"` also needs `shellcheck` on PATH (step 13 stops without it);
 devAgent is tested against `shellcheck` 0.9.0 or newer, and nothing checks the version
 at run time — `commands/analyze.md` says where it is recorded. The backend and auth
 scripts additionally call `gh` (GitHub), `glab` or `curl` (GitLab), or `curl` (JIRA),
 as appropriate for your backend.
+`/devagent:doctor` checks `bash`, `git`, `python3` and `jq` and prints a remedy for
+each one it finds missing (or, for `bash` and `python3`, too old) (#986). `jq` is needed by the GitHub, GitLab and
+Jira issue backends, the GitHub and GitLab code backends, the `git_guard` hook and a
+trust policy's `trackers` key; a project on the disk, local or custom backends with
+`git_guard` off runs without it.
 On native Windows: Git for Windows. Claude Code's
 [setup page](https://code.claude.com/docs/en/setup) lists it as optional, but
 devAgent needs the Git Bash it provides. If Claude Code cannot find Git Bash, set
@@ -160,7 +166,7 @@ All commands live under the `/devagent:` namespace.
 | `status` | Multi-project dashboard of active issues, STUCK, and parked |
 | `history` / `grep` | Chronological log / search across per-issue artifacts |
 | `depends` | Record or list issue dependencies |
-| `park` / `resume` / `switch` | Park, reactivate, or swap the active issue in one step |
+| `park` / `resume` / `switch` | Park, reactivate, or swap the active issue in one step; `park --reason "<text>"` logs why |
 | `use` | Deliberately switch the active project (the one arg-driven pointer writer) |
 | `sync` | Async merge detection — fires `on_merge` for issues merged outside this session |
 | `stuck` / `unstuck` | Mark the current step stuck (with a reason) / clear it and resume |
@@ -228,6 +234,18 @@ bash scripts/lib/notify.sh --rotate <new-name>
 which renames it under the appender's lock. The line format, the events, the
 exit codes and the reader rules are the launcher contract in spec §7.3.
 
+**Operator questions (#962).** A step that needs the operator calls
+`scripts/hold.sh`. With the marker unset it writes an open question record and
+the session asks it; with the marker set it holds the issue — a question
+STUCK, the step `[?]`, the issue parked, one `hold` line — and
+`/devagent:next` then exits `operator-question` (see `commands/pull.md`'s exit
+table) until the answer is recorded. Rules for the session:
+`skills/next/references/operator-questions.md`. While an issue is held, the
+commands that could undo the hold (pull, switch, resume, revise, unstuck,
+checklist-unstuck, stuck, checklist-stuck) refuse it with the same exit, sync
+leaves its held row `[?]`, reap skips it, and `/devagent:portfolio --ready`
+leaves it out (#963). No step calls `hold.sh` until #964 lands.
+
 A launcher can also ask whether a session it started is still making progress
 (#932):
 
@@ -246,6 +264,41 @@ no devagent command or skill grants it, and a launcher sets
 keys (`docs/configuration.md`, "Watchdog limits"); the progress sources, the
 transcript recipe, the state layout and the permission rule are in spec §7.3,
 "The no-progress watchdog".
+
+## Posting to a tracker: the leak gate
+
+devagent writes a tracker comment only through
+`scripts/issue/github.sh post-comment`, and that verb posts only after the
+leak gate (`scripts/lib/post-gate.sh`) passes inside it. The gate runs four
+checks in order and stops at the first that does not pass: `permission` (the
+project's `push_mr`, and under a trust policy a hold on anything in scope),
+`tracker` (the tracker's owner is the authenticated account, or is listed in
+`auto_post_owners`), `names` (no line of the post holds a name from the
+operator's private list), and `review` (a red-team record whose
+`Reviewed-sha256:` line matches the exact text and whose `### Blocking (N)`
+count is 0). Each check prints `post-gate: <check> pass` or
+`post-gate: <check> hold <cause>` on stderr, and a hold exits the registered
+`leak-held` code with nothing posted. It fails closed: a check that cannot
+run holds.
+
+Two keys, read only from the top level of `~/.claude/devagent/config.toml`
+and never from a `[project.<name>]` block, configure it:
+
+```toml
+auto_post_owners = ["github:<login>"]   # above the first table; also gitlab:<namespace>, jira:<KEY>
+
+[paths]
+denylist_path = "~/.config/denylist.txt"   # the default
+```
+
+The private list holds one name per line (`#` comments; a
+`# public: <name> <name>` line lists names that may appear). The gate records
+the list's path the first time it reads it, and holds if the path later
+changes until the operator re-records it with
+`post-gate.sh record-denylist`. No entry of the list is ever printed, logged
+or put in a command line. `post-gate.sh hash <file>` prints the value a review
+record must carry. The full contract (the grammar, every cause token, the
+exits and the accepted residuals) is spec §9.1, "Leak gate".
 
 ## Trust policy
 
@@ -364,8 +417,8 @@ To add a new backend:
 
 Every issue backend MUST implement `fetch`, `create`, `transition`, `state`
 and `comment-list`, and MAY implement `state-list`, `issue-list`,
-`state-exists`, `state-class`, `events`, `comment-records`, `whoami` and `issue-fields`
-(spec §9.1):
+`state-exists`, `state-class`, `events`, `comment-records`, `whoami` and `issue-fields`,
+and the leak gate's `repo-owner` and `post-comment` (spec §9.1):
 
 | Verb           | Args                                            | Output / exit       |
 |----------------|-------------------------------------------------|---------------------|
@@ -380,8 +433,10 @@ and `comment-list`, and MAY implement `state-list`, `issue-list`,
 | `state-class`  | `<repo> <num>`                                  | one `<class>\t<reason>` line (optional; read by `mergemr` for a dependency; absent = exit 78, or 2) |
 | `events`       | `<repo> <num>`, or `--kinds <repo>`             | one six-field record per change, or one `<kind>\t<coverage>` line per kind (optional; read under a trust policy by the quarantine guard and `pull`; absent = exit 78, or 2; spec §9.3.1) |
 | `comment-records` | `<repo> <num>`                               | one six-field record per comment (optional; read by `pull` under a trust policy; absent = exit 78, or 2) |
-| `whoami`       | `<repo>`                                        | the credential's account id on the repo's host (optional; read by every trust entry point; absent = exit 78, or 2) |
+| `whoami`       | `<repo>`                                        | the credential's account id on the repo's host (optional; read by every trust entry point under a trust policy, and by the leak gate with trust off; absent = exit 78, or 2) |
 | `issue-fields` | `<repo> <num>`                                  | one JSON object: the raw title and body, and the header's state, author, labels, URL and created date (optional; read by `pull` under a trust policy in place of `fetch`; 1 = a failed read; absent = exit 78, or 2) |
+| `repo-owner`   | `<repo>`                                        | `<owner-id>\t<owner-login>` from one repository call (optional; read by the leak gate's tracker check; GitHub only; absent = exit 78, or 2) |
+| `post-comment` | `<repo> <num> --project <name> (--issue <issue-dir-name> \| --capture <slug>) --file <post> --review <record>` | the new comment's URL, after the leak gate passes inside the verb (optional; GitHub only; a hold exits the `leak-held` code; the other backends answer 2) |
 
 Every code backend MUST implement `push-branch`, `create-mr`, `mr-state`,
 `mr-comments` and `merge-mr`, and MAY implement `issue-mrs`, `mr-checks` and
@@ -699,16 +754,27 @@ LC_ALL=C.UTF-8 bats --jobs 4 --no-parallelize-within-files tests/
 **The `gitbash` tag (#1096).** A test file that also runs under Git Bash on Windows
 carries the literal column-0 line `# bats file_tags=gitbash`, directly after its
 shebang; other tags may sit before or after `gitbash` on that line, comma-separated.
-The `Git Bash tagged files` job in `.github/workflows/gitbash.yml` runs every tagged
-file on a pinned Windows runner, one bats invocation per file. Add the tag when a test
+The `Git Bash tagged files` check in `.github/workflows/gitbash.yml` passes only when
+every tagged file passed, across the workflow's shard jobs (`Git Bash shard <i> of <K>`)
+on pinned Windows runners, one bats invocation per file; the files are split by their
+recorded times in `scripts/ci/gitbash-times.txt`. To retry a red check, re-run failed
+jobs: re-running a single shard leaves `Git Bash tagged files` at its old verdict
+(mergemr still sees the shard's own red check, but a branch-protection rule that
+requires only `Git Bash tagged files` does not), so after one, re-run the gate job too. Tagging a file that runs for minutes should add its row
+there (the recipe is in its header); a missing row only weighs the file at 60 s, so a
+well-formed refresh changes the balance, never which files run (a malformed row fails
+every shard). Add the tag when a test
 exercises behaviour that differs under Git Bash (drive-letter paths, MSYS path
 rewriting, a native Windows `python3`, CRLF), and only when the whole file passes in
-that job. A tagged file keeps skipping, each with a reason, the tests that cannot run
+that check. A tagged file keeps skipping, each with a reason, the tests that cannot run
 there: POSIX file modes (the `is_git_bash` pattern in `tests/backend-disk.bats`), real
-symlinks, or a tool the runner lacks. The job fails on a skip without a reason, on a
+symlinks, or a tool the runner lacks. The check fails on a skip without a reason, on a
 file whose every test skipped, and on any other spelling of `gitbash` on a `file_tags`
 comment line (an indented line, `#bats`, a different case, `gitbash2`), so such a
-misspelling cannot silently drop a file from the run. On Linux the line is inert: `test.yml`
+misspelling cannot silently drop a file from the run. A red check with no failing file
+has other causes: one is a shard with no files (the tagged list dropped below the shard
+count); others are a malformed `gitbash-times.txt` row, a shard that never started or
+ran past its bound, and a setup step that failed. On Linux the line is inert: `test.yml`
 passes no `--filter-tags`.
 
 ### Writing a new test file

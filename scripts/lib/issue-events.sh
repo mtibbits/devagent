@@ -2,8 +2,8 @@
 # issue-events.sh — the #712 record contract for the optional read-only
 # issue-backend verbs `events`, `events --kinds` and `comment-records`
 # (spec §9.3.1). Source-only; do not execute. Sourced by the backends that
-# implement the verbs (scripts/issue/github.sh) and by tests; no caller reads
-# it yet.
+# implement the verbs (scripts/issue/github.sh), by the readers quarantine.sh
+# and sow.sh, and by tests.
 #
 # BC_EVENTS_JQ holds jq defs, prepended to a backend's jq program:
 #   bc_rec_check  validate one record object, else error (jq exits 5)
