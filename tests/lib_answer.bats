@@ -1,0 +1,328 @@
+#!/usr/bin/env bats
+# Not gitbash-tagged: tagging this file is #1188's (#1197's sharding has
+# landed). Its Windows evidence is the hand-run file in the issue directory.
+# tests/lib_answer.bats — #1244: the read side of an operator answer in
+# scripts/lib/question-actions.sh: a question's state (open, unfinished,
+# done), a key of its `## Answer` block, and the list of an issue's questions.
+# Every answer here is a block written by hand (_block); no test runs
+# answer.sh, which is #964's.
+bats_require_minimum_version 1.5.0
+
+load 'lib/bats-helpers'
+load 'lib/hold-fixture'
+
+setup() {
+  setup_tmp_devagent_home
+  _toy
+}
+teardown() { teardown_tmp_devagent_home; }
+
+S="$PLUGIN_ROOT/scripts"
+TAB=$'\t'
+
+# _rec <issue-dir> <step> <NN> [notify]: a rendered record at
+# questions/<NN>-<step>.md; with a fourth argument it is notify-only.
+_rec() {
+  local d="$1" step="$2" nn="$3" num
+  _lib
+  _q "$BATS_TEST_TMPDIR/q.md"
+  mkdir -p "$d/questions"
+  num="$(sed -nE "s/^- \[.\] +([0-9]+)\. $step\$/\1/p" "$CK")"
+  if [ -n "${4:-}" ]; then
+    question_render "$BATS_TEST_TMPDIR/q.md" toy Issue-7 "$step" "${num:-9}" r "4 scope" "$nn" t | sed '1a Blocking:    no' > "$d/questions/$nn-$step.md"
+  else
+    question_render "$BATS_TEST_TMPDIR/q.md" toy Issue-7 "$step" "${num:-9}" r "4 scope" "$nn" t > "$d/questions/$nn-$step.md"
+  fi
+}
+
+# _block <file> <option> <text> [done]: append the `## Answer` block by hand.
+# The format is #964's; label plus padding is 13 columns. Without a fourth
+# argument the block has no `Done:` line.
+_block() {
+  printf '\n## Answer\n\nOption:      %s\nText:        %s\n' "$2" "$3" >> "$1"
+  [ -z "${4:-}" ] || printf 'Done:        %s\n' "$4" >> "$1"
+}
+
+# _crlf <lf-file> <crlf-file>: a CRLF twin, built with printf and checked with
+# od -c: Git Bash's grep can strip a CR from a text file before matching.
+_crlf() {
+  local l
+  while IFS= read -r l; do printf '%s\r\n' "$l"; done < "$1" > "$2"
+  [ "$(od -An -v -c "$2" | tr -s ' \n' '\n\n' | grep -c '^\\r$')" -eq "$(wc -l < "$1")" ]
+}
+
+# The nine readable fixtures as <name>=<state>. _fixtures builds each as
+# $FX/<name>, a rendered record for improve (question 01).
+FIX=(open=open unfinished=unfinished "done=done"
+  open-crlf=open unfinished-crlf=unfinished done-crlf=done
+  evidence-done=open text-done=unfinished answers=open)
+_fixtures() {
+  local n
+  _lib
+  _q "$BATS_TEST_TMPDIR/q.md"
+  FX="$BATS_TEST_TMPDIR/fx"
+  mkdir -p "$FX"
+  question_render "$BATS_TEST_TMPDIR/q.md" toy Issue-7 improve 5 r "4 scope" 01 t > "$FX/open"
+  cp "$FX/open" "$FX/unfinished"
+  _block "$FX/unfinished" a "(none)"
+  cp "$FX/open" "$FX/done"
+  _block "$FX/done" a "(none)" t
+  for n in open unfinished "done"; do _crlf "$FX/$n" "$FX/$n-crlf"; done
+  # A Done: line in ## Evidence, and no block.
+  sed '/^analysis\/2026-11-20-improve\.md$/a Done:        x' "$FX/open" > "$FX/evidence-done"
+  [ "$(grep -c '^Done:        x$' "$FX/evidence-done")" -eq 1 ]
+  # A block whose Text: value is a Done: line.
+  cp "$FX/open" "$FX/text-done"
+  _block "$FX/text-done" a "Done:        x"
+  # A whole block, Done: included, under a `## Answers` heading.
+  cp "$FX/open" "$FX/answers"
+  printf '\n## Answers\n\nOption:      a\nText:        (none)\nDone:        t\n' >> "$FX/answers"
+}
+
+# _fresh: a new _toy, so a leg never sees what the leg before it wrote.
+_fresh() {
+  rm -rf "$DEVDOC" "$DA_HOME/state"/*
+  _toy
+}
+
+# ---- Task 1: question_state --------------------------------------------------
+
+@test "state: open, unfinished and done are read from the Answer block" {
+  _fixtures
+  run question_state "$FX/open"
+  [ "$status" -eq 0 ]
+  [ "$output" = open ]
+  run question_state "$FX/unfinished"
+  [ "$status" -eq 0 ]
+  [ "$output" = unfinished ]
+  run question_state "$FX/done"
+  [ "$status" -eq 0 ]
+  [ "$output" = "done" ]
+  run question_state "$FX/open-crlf"
+  [ "$status" -eq 0 ]
+  [ "$output" = open ]
+  run question_state "$FX/unfinished-crlf"
+  [ "$status" -eq 0 ]
+  [ "$output" = unfinished ]
+  run question_state "$FX/done-crlf"
+  [ "$status" -eq 0 ]
+  [ "$output" = "done" ]
+}
+
+@test "state: a Done: line outside the block or inside Text finishes nothing, and ## Answers is not an answer" {
+  _fixtures
+  run question_state "$FX/evidence-done"
+  [ "$status" -eq 0 ]
+  [ "$output" = open ]
+  run question_state "$FX/text-done"
+  [ "$status" -eq 0 ]
+  [ "$output" = unfinished ]
+  run question_state "$FX/answers"
+  [ "$status" -eq 0 ]
+  [ "$output" = open ]
+}
+
+@test "state: an unreadable file returns 1 and prints nothing" {
+  _lib
+  [ "$(type -t question_state)" = function ]
+  mkdir -p "$D/questions/01-improve.md"
+  run question_state "$D/questions/01-improve.md"
+  [ "$status" -eq 1 ]
+  [ "$output" = "" ]
+  [ ! -e "$D/questions/02-improve.md" ]
+  run question_state "$D/questions/02-improve.md"
+  [ "$status" -eq 1 ]
+  [ "$output" = "" ]
+  # "Cannot tell" is never "open": the wrapper counts it as answered.
+  run question_answered "$D/questions/01-improve.md"
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+}
+
+@test "state: hold.sh, question_open_record and hold_refuse agree with question_state on each readable fixture" {
+  _fixtures
+  [ "${#FIX[@]}" -ge 9 ]
+  local row name want exp got st before legs=0 bad=""
+  for row in "${FIX[@]}"; do
+    name="${row%%=*}" want="${row#*=}"
+    [ -f "$FX/$name" ]
+    if [ "$want" = open ]; then exp=open; else exp=answered; fi
+    # question_state's own reading is the one the three readers must share.
+    st="$(question_state "$FX/$name" 2>/dev/null)" || true
+    [ "$st" = "$want" ] || bad+=" $name:question_state=${st:-(nothing)}"
+
+    # As questions/01-improve.md: the finder prints it iff it is open.
+    _fresh
+    mkdir -p "$D/questions"
+    cp "$FX/$name" "$D/questions/01-improve.md"
+    run question_open_record "$D" improve
+    case "$output" in
+      "$D/questions/01-improve.md") got=open ;;
+      "") got=answered ;;
+      *) got="?" ;;
+    esac
+    [ "$got" = "$exp" ] || bad+=" $name:question_open_record=$got"
+    legs=$((legs + 1))
+
+    # As STUCK: hold_refuse's third line ends --finish iff it is not open.
+    _fresh
+    cp "$FX/$name" "$D/STUCK"
+    run --separate-stderr bash -c '
+      for l in paths io checklist; do source "$PLUGIN_ROOT/scripts/lib/$l.sh"; done
+      hold_refuse resume "$1"' _ "$D"
+    case "${stderr_lines[2]:-}" in
+      "  Answer:   /devagent:answer toy Issue-7 01 a") got=open ;;
+      "  Answer:   /devagent:answer toy Issue-7 01 --finish") got=answered ;;
+      *) got="?" ;;
+    esac
+    [ "$got" = "$exp" ] || bad+=" $name:hold_refuse=$got"
+    legs=$((legs + 1))
+
+    # As STUCK: hold.sh is refused one-stop (exit 2, nothing written) iff it
+    # is not open; an open one is a re-entry, which it completes.
+    _fresh
+    cp "$FX/$name" "$D/STUCK"
+    before="$(_snap)"
+    run --separate-stderr "$S/hold.sh" toy Issue-7 --step improve --no-ask
+    if [ "$status" -eq 2 ] && [[ "$stderr" == "hold.sh: refused (one-stop): "* ]] && [ "$(_snap)" = "$before" ]; then
+      got=answered
+    elif [ "$status" -eq 0 ] && [[ "$stderr" != *one-stop* ]]; then
+      got=open
+    else
+      got="?(rc=$status)"
+    fi
+    [ "$got" = "$exp" ] || bad+=" $name:hold.sh=$got"
+    legs=$((legs + 1))
+  done
+  [ "$legs" -eq $((3 * ${#FIX[@]})) ]
+  [ -z "$bad" ] || { echo "legs that disagree:$bad" >&2; false; }
+}
+
+# ---- Task 1: question_answer_value ---------------------------------------------
+
+@test "value: Option, Text and Done read back, and an absent key prints nothing" {
+  local f="$D/questions/01-improve.md" g="$D/questions/02-improve.md"
+  _rec "$D" improve 01
+  # Before the block is written no key reads back.
+  run question_answer_value "$f" Option
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  _block "$f" a "Run round 4, then stop." 2026-11-28T10:00:00-05:00
+  run question_answer_value "$f" Option
+  [ "$status" -eq 0 ]
+  [ "$output" = a ]
+  run question_answer_value "$f" Text
+  [ "$status" -eq 0 ]
+  [ "$output" = "Run round 4, then stop." ]
+  run question_answer_value "$f" Done
+  [ "$status" -eq 0 ]
+  [ "$output" = 2026-11-28T10:00:00-05:00 ]
+  # An absent key, and a header key that exists only before the block.
+  run question_answer_value "$f" Answered
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  [ "$(question_reason "$f")" = r ]
+  run question_answer_value "$f" Reason
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  # The first match wins.
+  printf 'Option:      b\n' >> "$f"
+  run question_answer_value "$f" Option
+  [ "$output" = a ]
+  # A text-only answer, whose text quotes another key: a key counts only at
+  # the start of its line.
+  _rec "$D" improve 02
+  _block "$g" "(none)" "Done:        never" t
+  run question_answer_value "$g" Option
+  [ "$status" -eq 0 ]
+  [ "$output" = "(none)" ]
+  run question_answer_value "$g" Text
+  [ "$output" = "Done:        never" ]
+  run question_answer_value "$g" Done
+  [ "$output" = t ]
+}
+
+# ---- Task 1: question_list -----------------------------------------------------
+
+@test "list: the STUCK and the records in number order with state, step and blocking" {
+  _rec "$D" draft 01
+  _block "$D/questions/01-draft.md" a "(none)" t
+  _rec "$D" commit 02 notify
+  question_render "$BATS_TEST_TMPDIR/q.md" toy Issue-7 improve 5 r "4 scope" 03 t > "$D/STUCK"
+  run question_list "$D"
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 3 ]
+  [ "${lines[0]}" = "done${TAB}01${TAB}draft${TAB}blocking${TAB}$D/questions/01-draft.md" ]
+  [ "${lines[1]}" = "open${TAB}02${TAB}commit${TAB}notify-only${TAB}$D/questions/02-commit.md" ]
+  [ "${lines[2]}" = "open${TAB}03${TAB}improve${TAB}blocking${TAB}$D/STUCK" ]
+}
+
+@test "list: a leftover record with the STUCK's number is not listed, and a plain STUCK with no questions/ prints nothing" {
+  _rec "$D" improve 02
+  _rec "$D" improve 03
+  question_render "$BATS_TEST_TMPDIR/q.md" toy Issue-7 improve 5 r "4 scope" 03 t > "$D/STUCK"
+  run question_list "$D"
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 2 ]
+  [ "${lines[0]}" = "open${TAB}02${TAB}improve${TAB}blocking${TAB}$D/questions/02-improve.md" ]
+  [ "${lines[1]}" = "open${TAB}03${TAB}improve${TAB}blocking${TAB}$D/STUCK" ]
+  # The same record once it is answered is no leftover: it is listed, after
+  # the STUCK that shares its number.
+  _block "$D/questions/03-improve.md" a "(none)"
+  run question_list "$D"
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 3 ]
+  [ "${lines[0]}" = "open${TAB}02${TAB}improve${TAB}blocking${TAB}$D/questions/02-improve.md" ]
+  [ "${lines[1]}" = "open${TAB}03${TAB}improve${TAB}blocking${TAB}$D/STUCK" ]
+  [ "${lines[2]}" = "unfinished${TAB}03${TAB}improve${TAB}blocking${TAB}$D/questions/03-improve.md" ]
+  # A plain STUCK is no question, and there is no questions/ directory.
+  _fresh
+  printf 'Step:        5 improve\nReason:      x\n' > "$D/STUCK"
+  [ ! -e "$D/questions" ]
+  run question_list "$D"
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  # Not a directory: 1, and nothing printed.
+  run question_list "$D/no-such-issue"
+  [ "$status" -eq 1 ]
+  [ "$output" = "" ]
+}
+
+@test "list: records 99 and 100 sort by number, and a record with no Step: header takes its name's step" {
+  _rec "$D" improve 100
+  _rec "$D" draft 99
+  # No Step: header line; and a directory in a record's place, whose state
+  # cannot be read and so is unfinished.
+  _rec "$D" prune 07
+  sed -i '/^Step:/d' "$D/questions/07-prune.md"
+  run ! grep -q '^Step:' "$D/questions/07-prune.md"
+  mkdir "$D/questions/08-scope.md"
+  # A header that names another step than the file name: the header decides.
+  _rec "$D" improve 50
+  mv "$D/questions/50-improve.md" "$D/questions/50-scope.md"
+  # Not records: no number, a one-digit number, a five-digit number, no .md.
+  : > "$D/questions/notes.md"
+  : > "$D/questions/1-improve.md"
+  : > "$D/questions/12345-improve.md"
+  : > "$D/questions/05-improve.txt"
+  run question_list "$D"
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 5 ]
+  [ "${lines[0]}" = "open${TAB}07${TAB}prune${TAB}blocking${TAB}$D/questions/07-prune.md" ]
+  [ "${lines[1]}" = "unfinished${TAB}08${TAB}scope${TAB}blocking${TAB}$D/questions/08-scope.md" ]
+  [ "${lines[2]}" = "open${TAB}50${TAB}improve${TAB}blocking${TAB}$D/questions/50-scope.md" ]
+  [ "${lines[3]}" = "open${TAB}99${TAB}draft${TAB}blocking${TAB}$D/questions/99-draft.md" ]
+  [ "${lines[4]}" = "open${TAB}100${TAB}improve${TAB}blocking${TAB}$D/questions/100-improve.md" ]
+}
+
+@test "list: a question STUCK with no answer line and no Step: header lists - for each, before every record" {
+  _rec "$D" draft 01
+  question_render "$BATS_TEST_TMPDIR/q.md" toy Issue-7 improve 5 r "4 scope" 03 t \
+    | sed -e '/^Step:/d' -e '/^## How to answer$/,$d' > "$D/STUCK"
+  [ "$(stuck_kind "$D")" = question ]
+  run question_list "$D"
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 2 ]
+  [ "${lines[0]}" = "open${TAB}-${TAB}-${TAB}blocking${TAB}$D/STUCK" ]
+  [ "${lines[1]}" = "open${TAB}01${TAB}draft${TAB}blocking${TAB}$D/questions/01-draft.md" ]
+}

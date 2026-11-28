@@ -4,11 +4,13 @@
 # the question-file grammar, the renderer that writes both the open record and
 # the question STUCK, the number, the open-record finder, the hold-line reader,
 # the questions/.lock, the no-clobber publish, and the option-tag registry.
+# #1244 adds the read side of an answer: a question's state, a key of its
+# `## Answer` block, and the list of an issue's questions.
 #
 # Sourced only. Sourcing prints nothing and sets no shell option. Every
 # function returns a status and never exits. Requires paths.sh, io.sh and
-# checklist.sh (stuck_header_value); question_action_perform also needs
-# config.sh (issue_dir_for).
+# checklist.sh (stuck_header_value, stuck_kind); question_action_perform also
+# needs config.sh (issue_dir_for).
 #
 # Question file (spec §5.3): CR stripped; the only `## ` headings are
 # `## Question`, `## Impediment`, `## Options`, `## Evidence`, each once, in that
@@ -31,6 +33,11 @@ QUESTION_HOLD_LOGGED='hold line written for question'
 QUESTION_PARK_Q_RE="${QUESTION_PARK_ENTRY_RE}"'( \(row [0-9]+ [^ ]+ was \[.\]\))?: operator question'
 # A step's hold-line entry, anchored at the log's `<step>: ` field.
 QUESTION_HOLD_ENTRY_RE="^- [0-9-]+ [0-9:]+  [^ :]+: $QUESTION_HOLD_LOGGED"
+# #1244: the log wording of a step that acted on its answer
+# (`<step>: acted on question <NN> (<option id>|text)`), and that entry up to
+# the phrase, anchored as the hold line's is. A reader appends ` <NN> \(`.
+QUESTION_ACTED_LOGGED='acted on question'
+QUESTION_ACTED_ENTRY_RE="^- [0-9-]+ [0-9:]+  [^ :]+: $QUESTION_ACTED_LOGGED"
 
 # ---- parsing --------------------------------------------------------------
 
@@ -236,12 +243,69 @@ question_number() {
   printf '%s\n' "${BASH_REMATCH[1]}"
 }
 
-# question_answered <file>: 0 iff the file has a `## Answer` line.
-question_answered() { grep -q '^## Answer' "$1" 2>/dev/null; }
+# ---- the answer block (#1244) ----------------------------------------------
+# The block's format is #964's. These readers use three of its keys, `Option:`,
+# `Text:` and `Done:`, each written `<Key>:` and padded to 13 columns.
+
+# _question_scan <file> [<Key>]: the ONE reader of a `## Answer` block. CR is
+# stripped; the block is every line after the first line equal to `## Answer`,
+# and `^<Key>:[ ]+(.+)$` is matched only there. Sets _QS_STATE — `open`: no
+# such line; `unfinished`: the line and no `Done:` match; `done`: a `Done:`
+# match — and _QS_VALUE, the first <Key> match (empty when there is none or no
+# <Key> was given). Returns 1, both empty, for a file it cannot read (missing,
+# a directory, no permission). The globals belong to the shell that called it:
+# never read them across a `$( ... )`.
+_question_scan() {
+  local LC_ALL=C key="${2:-}" line on=0 fin=0
+  local val_re='^[ ]+(.+)$' done_re='^Done:[ ]+.+$'
+  local -a body=()
+  _QS_STATE="" _QS_VALUE=""
+  [[ -f "$1" && -r "$1" ]] || return 1
+  mapfile -t body 2>/dev/null < "$1" || return 1
+  for line in "${body[@]}"; do
+    line="${line//$'\r'/}"
+    if (( ! on )); then
+      [[ "$line" != "## Answer" ]] || on=1
+      continue
+    fi
+    [[ ! "$line" =~ $done_re ]] || fin=1
+    if [[ -n "$key" && -z "$_QS_VALUE" && "$line" == "$key:"* && "${line#"$key:"}" =~ $val_re ]]; then
+      _QS_VALUE="${BASH_REMATCH[1]}"
+    fi
+  done
+  if (( ! on )); then
+    _QS_STATE=open
+  elif (( fin )); then
+    _QS_STATE="done"
+  else
+    _QS_STATE=unfinished
+  fi
+  return 0
+}
+
+# question_state <file>: `open`, `unfinished` or `done`, as _question_scan
+# reads it. For a file it cannot read it prints nothing and returns 1; a caller
+# treats that as unfinished, never as open.
+question_state() {
+  _question_scan "$1" || return 1
+  printf '%s\n' "$_QS_STATE"
+}
+
+# question_answer_value <file> <Key>: the first `<Key>:` value after the
+# `## Answer` line, or nothing. Always returns 0.
+question_answer_value() {
+  _question_scan "$1" "${2:-}" || return 0
+  [[ -z "$_QS_VALUE" ]] || printf '%s\n' "$_QS_VALUE"
+}
+
+# question_answered <file>: 0 iff the question's state is not `open`. An exact
+# `## Answer` line decides (question_state), and a file whose state cannot be
+# read counts as answered: "cannot tell" is never "open".
+question_answered() { [[ "$(question_state "$1" || true)" != open ]]; }
 
 # question_open_record <issue-dir> <step>: the path of the highest-numbered open
 # in-session record for <step> — named `NN-<step>.md`, no `Blocking: no` header
-# line, no `## Answer` line — or nothing.
+# line, state `open` (question_state) — or nothing.
 question_open_record() {
   local dir="$1/questions" step="$2" f name nn best="" bestn=-1
   [[ -d "$dir" ]] || return 0
@@ -255,6 +319,58 @@ question_open_record() {
     if (( 10#$nn > bestn )); then bestn=$((10#$nn)); best="$f"; fi
   done
   [[ -z "$best" ]] || printf '%s\n' "$best"
+}
+
+# question_list <issue-dir>: one line per question, sorted by number as an
+# integer (equal numbers: the STUCK, then the records in name order):
+#   <state><TAB><NN><TAB><step><TAB>blocking|notify-only<TAB><path>
+# It lists the question STUCK (stuck_kind reads `question`) and every
+# questions/<NN>-*.md whose <NN> is two to four digits, and leaves out an open
+# record with the STUCK's number (the hold's takeover leftover). <state> is
+# question_state's, or `unfinished` for a file it cannot read. <NN> is a
+# record's file-name number and the STUCK's question_number, else `-` (sorted
+# first). <step> is the `Step:` header's name; for a record with no readable
+# header, its file name's; else `-`. `notify-only` iff the header has
+# `Blocking: no`. No field is empty. 1 when <issue-dir> is not a directory.
+question_list() {
+  local d="$1" f name nn snn="" state step kind key i j word='^[^[:space:]]+$'
+  local -a files=() nums=() names=() keys=() rows=()
+  [[ -d "$d" ]] || return 1
+  if [[ -e "$d/STUCK" || -L "$d/STUCK" ]] && [[ "$(stuck_kind "$d")" == question ]]; then
+    snn="$(question_number "$d/STUCK")" || snn=""
+    files+=("$d/STUCK") nums+=("${snn:--}") names+=("")
+  fi
+  for f in "$d/questions"/*.md; do
+    [[ -e "$f" || -L "$f" ]] || continue
+    name="${f##*/}" nn="${name%%-*}"
+    [[ "$nn" =~ ^[0-9]{2,4}$ && "$name" == "$nn-"*.md ]] || continue
+    name="${name#"$nn-"}"
+    files+=("$f") nums+=("$nn") names+=("${name%.md}")
+  done
+  for i in "${!files[@]}"; do
+    f="${files[$i]}" nn="${nums[$i]}"
+    if _question_scan "$f"; then state="$_QS_STATE"; else state=unfinished; fi
+    # The takeover leftover: an open record with the STUCK's number.
+    if [[ "$f" != "$d/STUCK" && "$state" == open && -n "$snn" ]] && (( 10#$nn == 10#$snn )); then
+      continue
+    fi
+    step="$(question_step "$f" 2>/dev/null)" || step=""
+    [[ "$step" =~ $word ]] || step="${names[$i]}"
+    [[ "$step" =~ $word ]] || step=-
+    kind=blocking
+    [[ "$(stuck_header_value "$f" Blocking)" != no ]] || kind=notify-only
+    key=-1
+    [[ "$nn" == - ]] || key=$((10#$nn))
+    # A stable insertion: no sort(1), and equal numbers keep their order.
+    j=${#keys[@]}
+    while (( j > 0 && keys[j - 1] > key )); do
+      keys[j]="${keys[j - 1]}" rows[j]="${rows[j - 1]}"
+      j=$((j - 1))
+    done
+    keys[j]="$key" rows[j]="$state"$'\t'"$nn"$'\t'"$step"$'\t'"$kind"$'\t'"$f"
+  done
+  (( ${#rows[@]} == 0 )) || printf '%s\n' "${rows[@]}"
+  return 0
 }
 
 # question_next_number <issue-dir>: one more than the highest number among the
