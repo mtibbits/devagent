@@ -33,7 +33,7 @@ Rows in execution order.
 | 5  | `improve` | Plan | Fresh-context check for latent bugs, side effects, and ambiguities | A fresh reader with none of the author's assumptions looks for bugs in the plan, where they are cheapest to fix. |
 | 6  | `prune` | Plan | Move non-load-bearing items to the future-enhancements file | Moving the nice-to-haves out of the plan keeps the change small enough to review well. |
 | 7  | `tighten` | Plan | Final pre-implementation review: lock ordering, paths, and test plan | Locking the order, the files and the tests means the build follows a fixed plan, not a moving one. |
-| 8  | `branch` | Build | Create the issue branch from the configured baseline | Its own branch keeps each issue's change apart from everything else. |
+| 8  | `branch` | Build | Create the issue branch from the configured baseline (without a worktree, a revision's re-run checks out the recorded branch) | Its own branch keeps each issue's change apart from everything else. |
 | 9  | `implement` | Build | Execute the plan task-by-task | The plan is carried out one task at a time, each with its own test plan run before the next, so each piece is checked as it lands. |
 | 10 | `quality` | Build | Review and tighten code quality on the branch | A second pass over working code catches the mess that passing tests let through. |
 | 11 | `document` | Build | Record what was actually built versus planned | Writing down what was built, and where it differs from the plan, keeps the record honest. |

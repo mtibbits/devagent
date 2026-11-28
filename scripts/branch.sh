@@ -57,6 +57,61 @@ issue_dir="$(issue_context_dir "$project" "$issue_arg" 2>/dev/null || true)"
 # resolved before any work so a checklist without the row dies with nothing done.
 self_num="$(checklist_step_num_by_name "$issue_dir/checklist.md" branch)" || die "no step named 'branch' in $issue_dir/checklist.md"
 
+# #1076: a revision re-runs this step; check out the issue's recorded branch
+# instead of cutting a new one. Non-worktree path only: a recorded worktree_path
+# or use_worktree = true falls through unchanged (#944). A second `git checkout`
+# site: #1075's --no-overwrite-ignore must cover it too.
+reuse=false
+recorded_branch="$(state_ctx_get "$project" branch "$issue_arg")" \
+    || die "cannot read [context.$issue_arg].branch (or worktree_path) from $(state_path "$project")"
+case "$recorded_branch" in null|'""') recorded_branch="" ;; esac
+if [ -n "$recorded_branch" ]; then
+    recorded_wt="$(state_ctx_get "$project" worktree_path "$issue_arg")" \
+        || die "cannot read [context.$issue_arg].branch (or worktree_path) from $(state_path "$project")"
+    case "$recorded_wt" in null|'""') recorded_wt="" ;; esac
+    reuse_use_worktree="$(config_get_project_field "$project" use_worktree 2>/dev/null || echo false)"
+    if [ -z "$recorded_wt" ] && [ "$reuse_use_worktree" != "true" ]; then reuse=true; fi
+fi
+if [ "$reuse" = true ]; then
+    source_dir="$(config_get_project_field "$project" source_dir)"
+    [ -n "$source_dir" ] || die "no source_dir configured for '$project'"
+    cd "$source_dir" || die "cannot enter source_dir '$source_dir'"
+    # Three outcomes: 0 present, 1 absent, anything else = cannot tell.
+    rc=0
+    "$DEVAGENT_GIT" rev-parse --verify --quiet "refs/heads/$recorded_branch^{commit}" >/dev/null || rc=$?
+    if [ "$rc" -eq 1 ]; then
+        die "recorded branch '$recorded_branch' for $issue_arg does not exist in $source_dir; refusing to cut a new branch from the baseline (the issue's commits, and any open PR's, are on '$recorded_branch') — restore it with: git branch $recorded_branch <remote>/$recorded_branch (after a git fetch of the remote that carries it); or, to abandon those commits and cut a fresh branch from the baseline, set [context.$issue_arg].branch = \"\" in $(state_path "$project") (set it to \"\", do not delete it: a missing key reads the top-level branch while $issue_arg is the active issue)"
+    elif [ "$rc" -ne 0 ]; then
+        die "could not check whether recorded branch '$recorded_branch' exists in $source_dir (git rev-parse exited $rc); refusing to guess — fix the repository and re-run"
+    fi
+    # The recorded branch is authoritative (the open PR lives on it): per-issue
+    # markers that would have changed a first run are warned about, not applied.
+    if [ -r "$issue_dir/.devagent-baseline" ]; then
+        marker_ref="$(tr -d '\n' < "$issue_dir/.devagent-baseline")"
+        warn ".devagent-baseline ('$marker_ref') is not applied on a re-run: keeping recorded branch '$recorded_branch' and its recorded baseline_sha (to re-cut from the marker, delete the branch and set [context.$issue_arg].branch = \"\" in $(state_path "$project"))"
+    fi
+    if [ -r "$issue_dir/.devagent-type" ]; then
+        marker_type="$(tr -d '\n' < "$issue_dir/.devagent-type")"
+        marker_prefix="$(config_get_project_field "$project" "branch_prefix_map.$marker_type" 2>/dev/null || true)"
+        if [ -n "$marker_prefix" ] && [ "$marker_prefix" != "${recorded_branch%%/*}" ]; then
+            warn ".devagent-type '$marker_type' maps to prefix '$marker_prefix', but the recorded branch '$recorded_branch' keeps its name"
+        fi
+    fi
+    # Unguarded: under set -e a refusal exits with git's code before anything
+    # is written or marked. --no-guess: never DWIM-recreate a vanished branch
+    # from <remote>/<b>; --: a same-named path is not a pathspec; >&2: stdout
+    # stays the bare branch name.
+    "$DEVAGENT_GIT" checkout --no-guess "$recorded_branch" -- >&2
+    state_ctx_set_many "$project" "$issue_arg" \
+      str last_step      "$self_num" \
+      str last_step_name "branch"
+    checklist_mark_by_name "$issue_dir/checklist.md" branch x
+    log_append "$issue_dir" branch "reused $recorded_branch (recorded)${NOTE:+ — $NOTE}"
+    echo "$recorded_branch"
+    checklist_print_next_hint "$issue_dir/checklist.md"
+    exit 0
+fi
+
 # Read issue type and title from marker files (written by /devagent:draft, step 2).
 type_file="$issue_dir/.devagent-type"
 title_file="$issue_dir/.devagent-title"
