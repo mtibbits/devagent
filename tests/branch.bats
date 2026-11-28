@@ -639,7 +639,7 @@ _ignored_local_cfg() {
     [ -z "$(git -C "$SOURCE_DIR" status --porcelain)" ]
     [ -z "$(git -C "$SOURCE_DIR" branch --list 'feat/1-*')" ]
     assert_step "$cl" 8 ' ' branch
-    ! grep -q 'branch: created' "$cl"
+    ! grep -q 'branch: created' "$cl" || false
     cmp "$DEVAGENT_TMP/state.before" "$(_STATE)"
     # Leg 2: the operator's remedy — move the file out of the tree, re-run.
     mv "$SOURCE_DIR/local.cfg" "$DEVAGENT_TMP/local.cfg"

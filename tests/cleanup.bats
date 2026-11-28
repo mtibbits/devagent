@@ -1464,7 +1464,7 @@ _stamp() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["gene
     [ "$(git -C "$SOURCE_DIR" rev-parse --abbrev-ref HEAD)" = "feat/1-x" ]
     [ -z "$(git -C "$SOURCE_DIR" status --porcelain)" ]
     assert_step "$cl" 23 ' ' cleanup
-    ! grep -q 'cleanup_open' "$cl"
+    ! grep -q 'cleanup_open' "$cl" || false
     [ "$(git -C "$DEVDOC_DIR" rev-parse HEAD)" = "$dd0" ]
     cmp "$DEVAGENT_TMP/state.before" "$st"
     # Leg 2: the operator's remedy — move the file out of the tree, re-run.
