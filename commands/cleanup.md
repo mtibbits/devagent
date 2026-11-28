@@ -144,6 +144,22 @@ remedy that names the tier, since the base branch cannot be checked out there;
 and a checklist with no `Template:` header (pre-#537) reads as not-oneshot, so
 the gate does not run — fail-open by decision, for backward compatibility.
 
+## The tree restore refuses to overwrite an ignored file (#1075)
+
+After the gates, cleanup checks out the base branch in `source_dir` with
+`git checkout --no-overwrite-ignore`. The base branch is the last `/` segment
+of `default_baseline`, for example `origin/master` → `master`. When the base
+branch tracks a path that is an ignored, untracked file in the tree (for
+example a `.env` that the issue stopped tracking and the operator recreated),
+git refuses instead of overwriting it, even when the contents match, and names
+the file. The close is not recorded: the tree stays where it was, the cleanup
+row is not marked, and there is no devdoc commit and no state change.
+
+The file is the operator's: an agent must not move, delete or overwrite it,
+but reports the path and stops. The operator moves it out of the tree and
+re-runs `/devagent:cleanup`. The base branch tracks that path, so keep the
+operator's copy elsewhere or under another name rather than putting it back.
+
 ## The devdoc commit (#749)
 
 With `permissions.commit_devdoc = true`, cleanup commits ONLY the paths it
