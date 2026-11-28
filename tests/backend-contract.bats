@@ -70,6 +70,21 @@ run_backend_suite() {
   [ "$n" -eq 5 ]
 }
 
+@test "contract: every issue backend answers issue-fields without args as its status allows (#953)" {
+  local f n=0 b
+  for f in "${BATS_DIR}/../scripts/issue/"*.sh; do
+    n=$((n + 1))
+    b="$(basename "$f")"
+    run "$f" issue-fields
+    case "$b" in
+      github.sh) [ "$status" -eq 1 ] ;;
+      custom.sh|disk.sh) [ "$status" -eq 78 ] ;;
+      *) [ "$status" -eq 2 ] || [ "$status" -eq 78 ] ;;
+    esac || { echo "$b issue-fields without args: status $status" >&2; false; }
+  done
+  [ "$n" -eq 5 ]
+}
+
 @test "contract: every issue backend's events --kinds is 78, 2 or D-g-well-formed (#712)" {
   local f n=0 b want re kinds order
   want="$(printf '%s\t%s\n' created full edited-title full edited-body full \

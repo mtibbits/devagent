@@ -6,6 +6,13 @@
 #   events.tsv   the bc_rec lines `events` prints; transition appends to it
 #   events.rc    `events` exit code (default 0)
 #   events.err   what a failing `events` prints on stderr
+#   events.n     how many `events <repo> <num>` calls were made (#953); call k
+#                uses events.<k>.rc and events.<k>.tsv when present, else
+#                events.rc / events.tsv
+#   kinds.rc, kinds.tsv   `events --kinds` (not counted): its exit code, then
+#                its table; with no kinds.tsv, the real GitHub backend's table
+#   crecs.rc, crecs.tsv   `comment-records`: its exit code, then the bc_crec
+#                lines it prints (none when absent)
 #   transition.rc, label.rc   `transition` / `state-exists` exit codes (0)
 #   transition.err   what a failing `transition` prints on stderr
 #   clock        the time a transition's labeled record carries
@@ -23,12 +30,28 @@ case "${1:-}" in
   whoami)
     echo "${QB_WHOAMI:-1001}" ;;
   events)
-    rc="$(_rc events.rc)"
+    if [ "${2:-}" = --kinds ]; then
+      rc="$(_rc kinds.rc)"
+      [ "$rc" = 0 ] || exit "$rc"
+      [ ! -f "$d/kinds.tsv" ] || { cat "$d/kinds.tsv"; exit 0; }
+      # The default is the real backend's own table, so the two cannot drift.
+      exec "$(dirname "${BASH_SOURCE[0]}")/../../../scripts/issue/github.sh" "$@"
+    fi
+    n=$(( $(_rc events.n) + 1 ))
+    echo "$n" > "$d/events.n"
+    rcf=events.rc tsv=events.tsv
+    [ ! -f "$d/events.$n.rc" ] || rcf="events.$n.rc"
+    [ ! -f "$d/events.$n.tsv" ] || tsv="events.$n.tsv"
+    rc="$(_rc "$rcf")"
     if [ "$rc" != 0 ]; then
       [ ! -f "$d/events.err" ] || cat "$d/events.err" >&2
       exit "$rc"
     fi
-    [ ! -f "$d/events.tsv" ] || cat "$d/events.tsv" ;;
+    [ ! -f "$d/$tsv" ] || cat "$d/$tsv" ;;
+  comment-records)
+    rc="$(_rc crecs.rc)"
+    [ "$rc" = 0 ] || exit "$rc"
+    [ ! -f "$d/crecs.tsv" ] || cat "$d/crecs.tsv" ;;
   transition)
     if [ -n "${QB_PROBE_DIR:-}" ]; then ls -A "$QB_PROBE_DIR" > "$d/probe" 2>&1; fi
     rc="$(_rc transition.rc)"

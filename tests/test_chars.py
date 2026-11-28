@@ -367,6 +367,48 @@ def test_header_keys_scanned_or_exempt():
     assert {h[0] for h in c.candidate_scan(cand, set())} == set(scanned.values())
 
 
+def test_spans_scan_iterates_the_list():
+    """#953 Task 7: span names are not unique (two raw comment ids can filter
+    to one name), so every span is scanned, in list order, never keyed."""
+    c = _chars()
+    hit = _u(0x202E)
+    cand = b"aa" + hit + b"|b" + hit + b"|c\n" + hit + b"|"
+    one = 2 + len(hit)
+    spans = c.load_spans(
+        b'[["title",0,0],["body",0,%d],["label",%d,%d],["state",%d,%d],["author",%d,%d],'
+        b'["comment:a_1",%d,%d],["comment:a_1",%d,%d]]\n'
+        % (one, one, one, one, one, one, one, one + 1, 2 * one, 2 * one + 1, len(cand) - 1), len(cand))
+    assert [s[0] for s in spans] == ["title", "body", "label", "state", "author", "comment:a_1", "comment:a_1"]
+    assert c.spans_scan(cand, spans, set()) == [
+        ("body", 1, "U+202E"), ("comment:a_1", 1, "U+202E"), ("comment:a_1", 2, "U+202E")]
+
+
+def test_load_spans_refuses():
+    c = _chars()
+    base = [["title", 0, 1], ["body", 1, 2], ["label", 2, 2], ["state", 2, 3], ["author", 3, 4]]
+    good = __import__("json").dumps(base).encode("ascii")
+    assert c.load_spans(good, 4) == [tuple(x) for x in base]
+    bad = [
+        b"", b"[", b"\xff", b"null", b"{}", b"[]",
+        good.replace(b'"body", 1', b'"body", 0'),           # overlap
+        good.replace(b'"author", 3, 4', b'"author", 3, 5'),  # past the end
+        good.replace(b'"body", 1, 2', b'"body", 2, 1'),      # end before start
+        good.replace(b'"body", 1', b'"body", -1'),
+        good.replace(b'"body", 1', b'"body", 1.0'),
+        good.replace(b'"body", 1', b'"body", true'),
+        good.replace(b'"body", 1', b'"body", "1"'),
+        good.replace(b'"label"', b'"body"'),                 # body twice, no label
+        good.replace(b'"title"', b'"nofield"'),
+        good.replace(b'"title", 0, 1]', b'"title", 0, 1, 0]'),
+        good[:-1] + b', ["comment:a b", 4, 4]]',
+        good[:-1] + b', ["comment:", 4, 4]]',
+        good[:-1] + b', "comment:x"]',
+    ]
+    for b in bad:
+        with pytest.raises(ValueError):
+            c.load_spans(b, 4)
+
+
 def test_modules_load_acyclic():
     for path in (CHARS, LAYOUT, RENDER):
         code = ("import importlib.util,sys\n"

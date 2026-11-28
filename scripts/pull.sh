@@ -36,34 +36,82 @@ source "$PLUGIN_ROOT/scripts/lib/quarantine.sh"
 source "$PLUGIN_ROOT/scripts/lib/issue-source.sh"
 # shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/staging.sh"
+# shellcheck source=/dev/null
+source "$PLUGIN_ROOT/scripts/lib/sow.sh"
 
 PULL_USAGE="usage: pull.sh <project> <issue-num> [--origin|--fork]"
 
 # _pull_staged <project> <issue_id> <issue_dir> <devdoc> <backend> <repo> <num>
-# — the fetch under a trust policy in scope (#715; spec §9.3; the flow is
-# scripts/lib/staging.sh's). No ticket byte is printed here: the backend's
-# stderr is discarded, and every exit but PASS and QUARANTINE dies with a fixed
-# message and nothing written. `trap staging_discard EXIT` is pull's only EXIT
-# trap. Each status is captured with `|| rc=$?`, so `set -euo pipefail` cannot
-# exit before the fixed message (Issue-589).
-# SETTER-GLOBAL (via staging_render): STAGE_TRAILERS. Call it bare.
+# — the read under a trust policy in scope (#715, #953; spec §9.3; the flow is
+# scripts/lib/staging.sh's, the reads scripts/lib/sow.sh's). In this order:
+#   1. the canonical key the guard left in QK_KEY (none: die, before staging);
+#   2. staging_open;
+#   3. sow_read_fields: `issue-fields` through pull's own backend script, as
+#      fetch's was; never `fetch` (2 or 78 refuses fields-unsupported);
+#   4. sow_read_records: `events`, `events --kinds`, `comment-records`;
+#   5. sow_classify trusted_approvers: the trusted comments;
+#   6. sow_human_pass, before the render (which deletes events.tsv);
+#   7. staging_render from that structured input, with the canonical key;
+#   8. the verdict on "$STAGE_MD" (verbatim: the floor picks the spans
+#      sidecar by that exact path);
+#   9. the sow_hash shape check (sow_hash_check), then staging_promote.
+# A failed post-fetch read (4, 5) never stops pull: SOW_READ says so, the
+# render prints no comment, the human PASS is 0, and main prints the line
+# after PASS. No ticket byte is printed here: the backend's stderr is
+# discarded, and every exit but PASS and QUARANTINE dies (or refuses) with a
+# fixed message and nothing written. `trap staging_discard EXIT` is pull's
+# only EXIT trap. Each status is captured with `|| rc=$?`, so `set -euo
+# pipefail` cannot exit before the fixed message (Issue-589).
+# On QUARANTINE it prints _pull_pass_why_note's line first when a release
+# stands that the human PASS did not honour.
+# SETTER-GLOBAL (via sow.sh and staging.sh): SOW_READ, QUARANTINE_HUMAN_PASS,
+# SOW_PASS_WHY, STAGE_SOW; and STAGE_IMITATES (1 when the body imitates the
+# comments section). Call it bare.
 _pull_staged() {
   local project="$1" issue_id="$2" issue_dir="$3" devdoc="$4" backend="$5" repo="$6" num="$7"
-  local backend_script="$PLUGIN_ROOT/scripts/issue/${backend}.sh" verdict rc
+  local backend_script="$PLUGIN_ROOT/scripts/issue/${backend}.sh" verdict rc fv=issue-fields
   [[ -x "$backend_script" ]] || die "backend script not executable: $backend_script"
+  # The statement-of-work hash covers the canonical key: without one
+  # (quarantine_key fell back) there is none.
+  [[ "${QK_CANON:-0}" == 1 ]] \
+    || die "no canonical key for ${repo}#${num}; nothing was written"
   rc=0
   staging_open "$project" "$issue_id" "$devdoc" || rc=$?
   [[ "$rc" -eq 0 ]] || die "could not create the staging dir for ${repo}#${num} (exit $rc); nothing was written"
   trap staging_discard EXIT
   rc=0
-  "$backend_script" fetch "$repo" "$num" > "$STAGE_RAW" 2>/dev/null || rc=$?
-  [[ "$rc" -eq 0 ]] \
-    || die "${backend}.sh fetch failed for ${repo}#${num} (exit $rc); its stderr is not shown under a trust policy: the operator can re-run '${backend_script} fetch ${repo} ${num} >/dev/null' by hand to see it"
+  # The read is sow.sh's: pull.sh itself calls no issue-fields, events or
+  # comment-records (tests/events-trust-off.bats); $fv only names the verb in
+  # the hint below.
+  sow_read_fields "$backend_script" "$repo" "$num" || rc=$?
+  case "$rc" in
+    0) ;;
+    2|78) refuse fields-unsupported "$backend" "$rc" ;;
+    *) die "${backend}.sh ${fv} failed for ${repo}#${num} (exit $rc); its stderr is not shown under a trust policy: the operator can re-run '${backend_script} ${fv} ${repo} ${num} >/dev/null' by hand to see it" ;;
+  esac
+  # A body line shaped like the trusted-comments section (`## Comments (` or a
+  # `### @` comment heading, up to three spaces in) is the issue author's
+  # text, rendered whole; main says so after PASS (#953 redmr; spec §9.3).
+  # Fixed words only: no ticket byte reaches the note.
+  STAGE_IMITATES=0
+  if jq -e '.body | type == "string" and test("(^|[\r\n])[ ]{0,3}(## Comments \\(|### @)")' \
+       "$STAGE_DIR/fields.json" >/dev/null 2>&1; then
+    STAGE_IMITATES=1
+  fi
   rc=0
-  staging_render "$repo" "$num" || rc=$?
+  sow_read_records "$backend" "$repo" "$num" || rc=$?
+  [[ "$rc" -eq 0 ]] || die "the post-fetch read of ${repo}#${num} could not run (exit $rc); nothing was written"
+  rc=0
+  sow_classify trusted_approvers || rc=$?
+  [[ "$rc" -eq 0 ]] || die "the trusted comments of ${repo}#${num} could not be staged (exit $rc); nothing was written"
+  rc=0
+  sow_human_pass || rc=$?
+  [[ "$rc" -eq 0 ]] || die "the human PASS of ${repo}#${num} could not run (exit $rc); nothing was written"
+  rc=0
+  staging_render "$repo" "$num" "$QK_KEY" || rc=$?
   if [[ "$rc" -ne 0 ]]; then
-    [[ -z "$STAGE_REASON" ]] \
-      || die "the fetched text of ${repo}#${num} is not in the fetch layout (${STAGE_REASON}); nothing was written"
+    [[ "$rc" -ne 3 || -z "$STAGE_REASON" ]] \
+      || die "the structured read of ${repo}#${num} is malformed (${STAGE_REASON}); nothing was written"
     die "the fetched text of ${repo}#${num} could not be rendered (exit $rc); nothing was written"
   fi
   rc=0
@@ -71,15 +119,89 @@ _pull_staged() {
   case "$rc:$verdict" in
     "0:QUARANTINE "*)
       staging_discard
+      [[ -z "${SOW_PASS_WHY:-}" ]] || info "$(_pull_pass_why_note)"
       quarantine_verdict_split "$verdict"
       quarantine_pull_quarantine "$project" "$issue_id" "$issue_dir" "$QV_TOKEN" "$QV_DETAIL" ;;
     0:PASS) ;;
     *) die "no quarantine verdict for ${repo}#${num} (exit $rc); nothing was written" ;;
   esac
+  # The sow_hash shape check stays FIRST after the verdict: it dies with
+  # nothing written, so no write (#719's claim below) may come before it.
+  sow_hash_check "$issue_dir"
   # #719's claim write and verify go here, between the verdict and the promote.
   rc=0
   staging_promote "$issue_dir" || rc=$?
   [[ "$rc" -eq 0 ]] || die "could not write issue.md for ${repo}#${num} (exit $rc); nothing was written"
+}
+
+# _pull_read_failed_what: what failed in the post-fetch read (SOW_READ
+# `failed <verb> <rc>`, <rc> an exit code or `malformed`), on stdout.
+_pull_read_failed_what() {
+  local what="the read did not run"
+  if [[ "${SOW_READ:-}" =~ ^failed\ ([a-z-]+)\ ([0-9]+)$ ]]; then
+    what="${BASH_REMATCH[1]} exit ${BASH_REMATCH[2]}"
+  elif [[ "${SOW_READ:-}" =~ ^failed\ ([a-z-]+)\ malformed$ ]]; then
+    what="${BASH_REMATCH[1]} output malformed"
+  fi
+  printf '%s\n' "$what"
+}
+
+# _pull_read_failed_note: the line a failed post-fetch read leaves, on stdout.
+_pull_read_failed_note() {
+  printf 'trust: the post-fetch read failed (%s); no comment is rendered and no release is honoured\n' \
+    "$(_pull_read_failed_what)"
+}
+
+# _pull_pass_why_note: on a QUARANTINE verdict, the line that says why a
+# release by a trusted approver was not honoured (sow_human_pass's
+# SOW_PASS_WHY, non-empty: the caller checks), on stdout. Fixed words only:
+# no ticket byte.
+_pull_pass_why_note() {
+  local why
+  case "${SOW_PASS_WHY:-}" in
+    read) why="the post-fetch read failed ($(_pull_read_failed_what))" ;;
+    undated) why="this pull's events give the release no time" ;;
+    "void kinds") why="events --kinds lists no edited-title or no edited-body" ;;
+    "void title") why="the title changed at or after the release" ;;
+    "void body") why="the body changed at or after the release" ;;
+    "void comment-edit") why="a trusted approver's comment was edited at or after the release" ;;
+    "void comment-new") why="a trusted approver commented at or after the release" ;;
+    "void comment-deleted") why="a comment by a trusted approver (or by an unknown author) was deleted at or after the release" ;;
+    *) why="the unchanged-since check could not run" ;;   # unchecked
+  esac
+  printf 'trust: a release by a trusted approver is not honoured: %s\n' "$why"
+}
+
+# The scaffold under a trust policy in scope applies only listed steering
+# (#953): once a trusted approver's release waives the floor's `steering`
+# check, a value the policy does not list must still never steer. Each value
+# is judged by floor.sh's floor_steering_listed, the floor's own judgment, so
+# the check and the scaffold cannot part. A dropped value is never read further
+# or printed: its fixed line names the key, or the `tier:*` label's index.
+# Out of scope nothing here runs.
+_PULL_STEER_SKIPS=()
+
+# _pull_steer_skip <line>: say <line> on stderr now, and keep it for the
+# checklist log (_pull_steer_log), which does not exist before checklist_init.
+_pull_steer_skip() {
+  info "$1"
+  _PULL_STEER_SKIPS+=("$1")
+}
+
+# _pull_steer_body <key> <var>: under trust, empty <var> (it holds <key>'s
+# flags_get value) unless `<key>: <value>` is listed in allowed_steering.
+_pull_steer_body() {
+  [[ "${TRUST_IN_SCOPE:-0}" == 1 && -n "${!2}" ]] || return 0
+  floor_steering_listed body "$1: ${!2}" && return 0
+  printf -v "$2" '%s' ""
+  _pull_steer_skip "trust: steering key '$1' is not listed in allowed_steering; not applied"
+}
+
+# _pull_steer_log <issue_dir>: append the kept skip lines to the checklist log.
+_pull_steer_log() {
+  local l
+  for l in "${_PULL_STEER_SKIPS[@]}"; do log_append "$1" pull "$l"; done
+  _PULL_STEER_SKIPS=()
 }
 
 main() {
@@ -142,7 +264,6 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
   # and drop its saved context); after the trust and quarantine checks, so
   # their codes win.
   hold_guard pull "$issue_dir"
-  STAGE_TRAILERS=""
   if [[ "${TRUST_IN_SCOPE:-0}" == 1 ]]; then
     # #715: staged, rendered and checked before anything reads or prints it;
     # issue.md is written only on PASS (or this exits 6, or dies).
@@ -184,12 +305,22 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
   # validated against the allowlist BEFORE the remote-content value
   # touches any path; a tier key added after first scaffold is inert
   # (revise.sh --retier is the sole post-scaffold path).
+  local scaffolded=""
   if [[ ! -f "$issue_dir/checklist.md" ]]; then
+    scaffolded=scaffolded
     local template tier
     template="$(config_get_project_field "$project" "checklist_template" 2>/dev/null || true)"
     [[ -n "$template" ]] || template="$(config_get_default checklist_template 2>/dev/null || echo standard)"
     [[ -n "$template" ]] || template="standard"
+    # #953: under trust only listed steering is applied; floor.sh is sourced
+    # here on first use (the verdict ran it in a subshell). The guard names
+    # every floor.sh function this branch calls.
+    if [[ "${TRUST_IN_SCOPE:-0}" == 1 ]]; then
+      # shellcheck source=/dev/null
+      declare -F floor_steering_listed >/dev/null || source "$PLUGIN_ROOT/scripts/lib/floor.sh"
+    fi
     tier="$(flags_get "$issue_dir/issue.md" tier || true)"
+    _pull_steer_body tier tier
     local _shim_checking=""
     if [[ -n "$tier" ]]; then
       # #561 COMPAT SHIM: `tier: <model>-checking` is a MODEL annotation from a
@@ -229,6 +360,8 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
     # but note the asymmetry: `checking-model: bogus` dies (#561 review F2).
     _body_thinking="$(flags_get "$issue_dir/issue.md" implementation-model || true)"
     _body_checking="$(flags_get "$issue_dir/issue.md" checking-model || true)"
+    _pull_steer_body implementation-model _body_thinking
+    _pull_steer_body checking-model _body_checking
     if [[ -n "$_body_thinking" ]]; then
       model_token_require_legal "$_body_thinking" " in ## Workflow flags (implementation-model)"
     fi
@@ -264,19 +397,36 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
     # it verbatim (§9.3; under trust it writes the trust render, whose header is
     # the fetch's, control bytes escaped), so the markdown IS the payload here.
     #
-    # The loop is fed by process substitution, NOT a pipe: the body must run in
-    # THIS shell so `die` below actually exits the script instead of a subshell
-    # (register: Issue-314 — a pipe hides a non-zero exit as "found nothing").
+    # The labels are read by process substitution into an array, NOT a pipe
+    # into the loop: the body must run in THIS shell so `die` below actually
+    # exits the script instead of a subshell (register: Issue-314 — a pipe
+    # hides a non-zero exit as "found nothing").
     # Keyed by class, so the conflict check and its message exist ONCE rather than
     # once per class. `_src` keeps the operator's LITERAL label text, which is not
     # derivable from the model (three spellings map to one class).
-    local _lbl _lmodel _lclass
+    local _lbl _lmodel _lclass _lbl_i=0 _lbl_n=0
+    local -a _lbls=()
     local -A _lbl_want=() _lbl_src=()
-    while IFS= read -r _lbl; do
+    mapfile -t _lbls < <(issue_labels "$issue_dir/issue.md")
+    # #953: under trust an unlisted `tier:*` label is dropped before any use
+    # below, named by its index among the `tier:*` labels, as the floor names it.
+    if [[ "${TRUST_IN_SCOPE:-0}" == 1 ]]; then
+      for _lbl in "${_lbls[@]}"; do
+        if [[ "$_lbl" == tier:* ]]; then _lbl_n=$((_lbl_n + 1)); fi
+      done
+    fi
+    for _lbl in "${_lbls[@]}"; do
       [[ -n "$_lbl" ]] || continue
       # Not our namespace at all: silently ignored, no warning. Ordinary labels
       # like `bug` are the common case and must stay quiet.
       [[ "$_lbl" == tier:* ]] || continue
+      if [[ "${TRUST_IN_SCOPE:-0}" == 1 ]]; then
+        _lbl_i=$((_lbl_i + 1))
+        if ! floor_steering_listed label "$_lbl"; then
+          _pull_steer_skip "trust: steering label $_lbl_i of $_lbl_n is not listed in allowed_steering; not applied"
+          continue
+        fi
+      fi
       _lmodel=""; _lclass=""
       # FIXED match order; the first shape a label matches wins.
       if [[ "$_lbl" == tier:impl-* ]]; then
@@ -306,7 +456,7 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
         die "conflicting ${_lclass}-class labels: '${_lbl_src[$_lclass]}' and '$_lbl' steer the same class to different models — remove one"
       fi
       _lbl_want[$_lclass]="$_lmodel"; _lbl_src[$_lclass]="$_lbl"
-    done < <(issue_labels "$issue_dir/issue.md")
+    done
     local _lbl_thinking="${_lbl_want[thinking]:-}" _lbl_checking="${_lbl_want[checking]:-}"
     local _lbl_thinking_src="${_lbl_src[thinking]:-}" _lbl_checking_src="${_lbl_src[checking]:-}"
 
@@ -327,6 +477,7 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
     fi
 
     ISSUE_ID="$issue_id" checklist_init "$issue_dir" "$template" "$project"
+    _pull_steer_log "$issue_dir"
 
     # #561: write the per-issue marker from the resolved per-class steering.
     # Scaffold-branch only, like `tier:` — a key added after first scaffold is
@@ -360,6 +511,8 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
     for _entry in "${_flag_rows[@]}"; do
       IFS=: read -r _fl _trig _row <<<"$_entry"
       _val="$(flags_get "$issue_dir/issue.md" "$_fl" || true)"
+      _pull_steer_body "$_fl" _val
+      _pull_steer_log "$issue_dir"
       if [[ -n "$_val" && "$_val" != "$_trig" ]]; then
         printf "pull.sh: warn: '%s: %s' is not a recognized value for flag '%s' (expected '%s') — ignored\n" \
           "$_fl" "$_val" "$_fl" "$_trig" >&2
@@ -384,12 +537,20 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
     trust_rec="$(trust_run_record "$backend" "$repo" "$num")"
     log_append "$issue_dir" "pull" "$trust_rec"
     info "$trust_rec"
-    # #715: a second trailer-shaped heading (a body or comment imitating the
-    # fetch layout) means the body was cut at the first one (spec §9.3).
-    if [[ "${STAGE_TRAILERS:-0}" =~ ^[0-9]+$ ]] && (( 10#$STAGE_TRAILERS > 1 )); then
-      local trailers_note="trust: the fetched text holds ${STAGE_TRAILERS} comments headings; the body was read up to the first (spec §9.3)"
-      log_append "$issue_dir" "pull" "$trailers_note"
-      info "$trailers_note"
+    # #953 redmr: a body that imitates the comments section is the author's
+    # text; say so (spec §9.3).
+    if [[ "${STAGE_IMITATES:-0}" == 1 ]]; then
+      local imitates_note="trust: the issue body holds a heading shaped like the comments section or a trusted comment; it is the issue author's text, not a trusted comment (spec §9.3)"
+      log_append "$issue_dir" "pull" "$imitates_note"
+      info "$imitates_note"
+    fi
+    # #953: a failed post-fetch read (events, events --kinds or
+    # comment-records) did not stop the pull; say what it cost.
+    if [[ "${SOW_READ:-}" != ok ]]; then
+      local read_note
+      read_note="$(_pull_read_failed_note)"
+      log_append "$issue_dir" "pull" "$read_note"
+      info "$read_note"
     fi
   fi
 
@@ -475,6 +636,15 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
   # warning via "context preserved" + a resume pointer.
   if [[ -n "$displaced" ]]; then
     warn "displaced in-flight issue ${displaced}: its context (branch, step, MR) was preserved, not discarded — return to it with /devagent:resume ${project} ${displaced} (or /devagent:switch)"
+  fi
+
+  # #953: the statement-of-work baseline and the in-work release (sow.sh's
+  # rules 0 to 6). After the promote block and its parked-flag cleanup: a
+  # fresh-start promote resets the state's revision, which rules 4 and 5
+  # reconcile, and revise.sh reads it. A failed revise.sh or stuck.sh exits
+  # 10 here, the text promoted and sow_hash unchanged. SETTER-GLOBAL SOW_RULE.
+  if [[ "${TRUST_IN_SCOPE:-0}" == 1 ]]; then
+    sow_baseline "$project" "$issue_id" "$issue_dir" "$STAGE_SOW" "$scaffolded"
   fi
 
   info "pulled ${repo}#${num} into ${issue_dir}"

@@ -68,10 +68,9 @@ USAGE = "usage: portfolio.py build --out PATH | portfolio.py ready"
 
 # --- per-node derivations ------------------------------------------------------
 
-EST_SRC_VALUES = ("confirmed", "derived")
-# Keys this producer consumes. `satisfies` and `h` are parser-known keys
-# (#888), so they never reach `meta_unknown_keys`; `est_src` is not, and the
-# unknown-key report skips it.
+# Keys this producer consumes. Every one is parser-known (#888; `est_src`
+# since #754), so none reaches `meta_unknown_keys` and the unknown-key report's
+# skip of them is unreachable; its removal is a separate change.
 PRODUCER_KEYS: frozenset[str] = frozenset({"est_src", "satisfies", "h", "thinking", "checking"})
 
 
@@ -84,13 +83,9 @@ def est_fields(raw) -> dict:
 
 
 def est_src(meta: dict) -> tuple[str | None, bool]:
-    """(`est.src`, invalid): a value other than confirmed/derived reads as null."""
-    if "est_src" not in meta:
-        return None, False
-    v = meta["est_src"]
-    if isinstance(v, str) and v in EST_SRC_VALUES:
-        return v, False
-    return None, True
+    """(`est.src`, invalid): a value other than confirmed/derived reads as null.
+    The parser's `estimate_provenance` is the one rule (#754)."""
+    return wbs_parser.estimate_provenance(meta, "est")
 
 
 def read_h(meta: dict) -> tuple[int | None, bool]:

@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # #712 trust-off guard: the new read-only verbs (events, comment-records,
-# whoami) are added with no caller. Two standing guards:
+# whoami; #953's issue-fields) are added with no caller outside a trust
+# policy. Two standing guards:
 #   - a call-shape census over the caller surface, with a positive control
 #     (a known caller verb, state-class) and a planted negative control;
 #   - the gh-stub tripwire: a new-verb REST path exits 3 unless a test sets
@@ -23,15 +24,19 @@ load 'lib/bats-helpers'
 #   scripts/lib/quarantine.sh — #714 reads events (and sources the record
 #   library) only for an in-scope issue (TRUST_IN_SCOPE=1); out of scope the
 #   guard checks the marker alone (pinned by tests/trust-golden.bats).
+#   scripts/lib/sow.sh — #953's post-fetch reads (issue-fields, events,
+#   events --kinds, comment-records) run only when TRUST_IN_SCOPE=1: every
+#   reader returns 3 before any call out of scope (pinned by
+#   tests/trust-golden.bats).
 #   scripts/lib/post-gate.sh — #966: the leak gate's tracker check asks
 #   whoami with trust OFF, to compare the repo owner's id with the account's
 #   before a post (spec §9.1 names this caller). It runs only inside a gate
 #   run, for a GitHub tracker whose owner is not in auto_post_owners.
 # Not seen: a verb after an unquoted backend ($be events "$repo") and a
 # Python subprocess call; the gh-stub tripwire covers a test that reaches one.
-_TRUST_OFF_EXTRA_EXCLUDES=(':!scripts/lib/trust.sh' ':!scripts/lib/quarantine.sh' ':!scripts/lib/post-gate.sh')
+_TRUST_OFF_EXTRA_EXCLUDES=(':!scripts/lib/trust.sh' ':!scripts/lib/quarantine.sh' ':!scripts/lib/sow.sh' ':!scripts/lib/post-gate.sh')
 _trust_off_hits() {
-  local root="$1" verbs="${2:-events|comment-records|whoami}" re rc1=0 rc2=0
+  local root="$1" verbs="${2:-events|comment-records|whoami|issue-fields}" re rc1=0 rc2=0
   re='(["'"'"')}]|\.sh)[[:space:]]+('"$verbs"')[[:space:]]+(["$]|--kinds)'
   # cd, not git -C: MSYS_NO_PATHCONV would also stop a /c/… root translating.
   cd "$root" || return 2
@@ -100,9 +105,9 @@ _stub_setup() {
   # The census excludes these paths; an exclusion that names nothing (a
   # rename) would silently widen nothing and hide a typo (W266).
   local home
-  for home in scripts/issue scripts/lib/issue-events.sh scripts/lib/trust.sh scripts/lib/post-gate.sh; do
+  for home in scripts/issue scripts/lib/issue-events.sh scripts/lib/trust.sh scripts/lib/sow.sh scripts/lib/post-gate.sh; do
     [ -e "$PLUGIN_ROOT/$home" ]
-    run grep -rlwE 'events|comment-records|whoami' "$PLUGIN_ROOT/$home"
+    run grep -rlwE 'events|comment-records|whoami|issue-fields' "$PLUGIN_ROOT/$home"
     [ "$status" -eq 0 ]
   done
 }
@@ -116,10 +121,24 @@ _stub_setup() {
   [[ "$output" == *"scripts/lib/trust.sh:"*"whoami"* ]]
 }
 
+@test "trust-off: the census finds sow.sh's calls without its exclusion" {
+  # positive control for the #953 allow-list entry: sow.sh's issue-fields,
+  # events and comment-records calls are real hits that only its exclusion hides.
+  _TRUST_OFF_EXTRA_EXCLUDES=(':!scripts/lib/trust.sh' ':!scripts/lib/quarantine.sh' ':!scripts/lib/post-gate.sh')
+  run _trust_off_hits "$PLUGIN_ROOT"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"scripts/lib/sow.sh:"*"issue-fields"* ]]
+  [[ "$output" == *"scripts/lib/sow.sh:"*"comment-records"* ]]
+  [[ "$output" == *"scripts/lib/sow.sh:"*" events "* ]]
+  # Every hit is sow.sh's: pull.sh itself calls none of these verbs.
+  [[ "$output" != *"scripts/pull.sh"* ]]
+  [ -z "$(printf '%s\n' "$output" | grep -v '^scripts/lib/sow.sh:')" ]
+}
+
 @test "trust-off: the census finds post-gate.sh's whoami call without its exclusion" {
   # positive control for the #966 allow-list entry, the twin of the trust.sh
   # test above: the exclusion hides a real hit.
-  _TRUST_OFF_EXTRA_EXCLUDES=(':!scripts/lib/trust.sh' ':!scripts/lib/quarantine.sh')
+  _TRUST_OFF_EXTRA_EXCLUDES=(':!scripts/lib/trust.sh' ':!scripts/lib/quarantine.sh' ':!scripts/lib/sow.sh')
   run _trust_off_hits "$PLUGIN_ROOT" whoami
   [ "$status" -eq 0 ]
   [[ "$output" == *"scripts/lib/post-gate.sh:"*"whoami"* ]]

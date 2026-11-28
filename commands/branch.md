@@ -39,6 +39,46 @@ Rules:
   `## Checkout vs baseline` heading but never reads it: its behind-count is
   against `default_baseline`. Only `branch.sh` parses the ref.
 
+## Re-running step 8 on a recorded branch (#1076)
+
+A revision (`/devagent:revise`) appends a block with a pending `branch` row,
+while the issue already has a branch recorded as `[context.<issue>].branch` in
+the project's state file. When no `worktree_path` is recorded for the issue
+and `use_worktree` is not `true` (the `git checkout` path), `branch.sh` acts
+on that record:
+
+- **The recorded branch exists locally:** it is checked out. It is not renamed
+  after a changed `.devagent-title`, and no new baseline is resolved: `branch`
+  and `baseline_sha` stay as recorded. The active block's `branch` row is
+  marked `[x]` and the log line is `branch: reused <branch> (recorded)`.
+- **The recorded branch is missing locally:** the step dies naming the branch
+  and creates nothing; the row stays `[ ]`. The message names two remedies:
+  - restore it with `git branch <branch> <remote>/<branch>` (after fetching
+    the remote that carries the PR) and re-run;
+  - or abandon the branch's commits and cut a fresh branch from the baseline: set
+    `[context.<issue>].branch = ""` in the state file and re-run. Set it to
+    `""`; do not delete the key, because a missing key reads the top-level
+    `branch` while the issue is the active issue.
+- **No branch recorded:** the first-run behaviour is unchanged.
+
+A `git checkout` that git refuses (for example, uncommitted changes it would
+overwrite) fails with git's own message and exit code; nothing is written or
+marked. If git cannot tell whether the recorded branch exists, the step dies
+saying so instead of guessing. Under `/devagent:next --auto`, any of these dies
+stops the chain with a non-zero exit and no `CHAIN:` line.
+
+The reuse path does not apply `.devagent-baseline`, `.devagent-type` or
+`.devagent-title`. It warns when `.devagent-baseline` is present, or when
+`.devagent-type` maps to a prefix other than the recorded branch's.
+To re-cut from a `.devagent-baseline` marker, delete the branch and set
+`[context.<issue>].branch = ""`, as for a missing branch.
+
+An unparseable state file now makes the step die before any branch is created
+(previously it died after `git checkout -b`, at the state write).
+
+Issues with a recorded `worktree_path`, and projects with `use_worktree = true`,
+keep today's behaviour on a re-run (#944).
+
 !`bash "${CLAUDE_PLUGIN_ROOT}/scripts/branch.sh" $ARGUMENTS`
 
 ## No commit happens here

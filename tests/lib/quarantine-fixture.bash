@@ -99,6 +99,49 @@ qf_ev() {
   printf '%s\t%s\t%s\t%s\t%s\tLA_x %s\n' "$1" "$2" "$3" "$4" "$5" "${6:-$QF_LABEL}" >> "$QB_DIR/events.tsv"
 }
 
+# qf_rec <time> <seq> <actor> <atype> <kind> [<detail>]: append one bc_rec
+# line of any kind to the stub's events (detail defaults to empty) (#953).
+qf_rec() {
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5" "${6:-}" >> "$QB_DIR/events.tsv"
+}
+
+# qf_crec <id> <author> <created> <last-edited|""> <body> [<atype>]: append one
+# bc_crec line (id, author, atype, created, last-edited, body) to the stub's
+# comment-records, TSV-escaped as jq's @tsv does; atype defaults to user (#953).
+qf_crec() {
+  jq -nr --arg id "$1" --arg au "$2" --arg cr "$3" --arg le "$4" --arg b "$5" --arg at "${6:-user}" \
+    '[$id, $au, $at, $cr, $le, $b] | @tsv' | tr -d '\r' >> "$QB_DIR/crecs.tsv"
+}
+
+# qf_kinds <kind> <coverage>…: write the stub's `events --kinds` table as
+# exactly these pairs, in the order given, replacing the GitHub default (#953).
+qf_kinds() {
+  if [ $(( $# % 2 )) -ne 0 ]; then echo "qf_kinds: want <kind> <coverage> pairs" >&2; return 1; fi
+  : > "$QB_DIR/kinds.tsv"
+  while [ $# -gt 0 ]; do
+    printf '%s\t%s\n' "$1" "$2" >> "$QB_DIR/kinds.tsv"
+    shift 2
+  done
+}
+
+# qf_crecs_probe <out>: a tmp copy of the plugin's scripts/ and templates/ in
+# QF_P2 whose staging_render first copies the staged crecs.jsonl to <out>
+# (nothing when there is none), so a test proves its comment records reached
+# pull's trust path before it asserts they never leak or steer (#953). Run
+# "$QF_P2/scripts/pull.sh". Keep <out> outside DEVDOC and DA_HOME.
+qf_crecs_probe() {
+  QF_P2="$BATS_TEST_TMPDIR/plugin-crecs"
+  mkdir -p "$QF_P2"
+  cp -r "$PLUGIN_ROOT/scripts" "$PLUGIN_ROOT/templates" "$QF_P2/"
+  {
+    printf '\n'
+    # shellcheck disable=SC2016  # shell text appended to the copy
+    printf '%s\n' 'eval "_qf_staging_render_orig() $(declare -f staging_render | tail -n +2)"'
+    # shellcheck disable=SC2016
+    printf 'staging_render() { cp "$STAGE_DIR/crecs.jsonl" %q 2>/dev/null || true; _qf_staging_render_orig "$@"; }\n' "$1"
+  } >> "$QF_P2/scripts/lib/staging.sh"
+}
+
 # qf_calls: the stub's call log, verbs only (gh-stub lines keep their argv).
 qf_calls() { cut -d' ' -f1 "$QB_DIR/calls"; }
 

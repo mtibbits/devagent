@@ -80,6 +80,11 @@ assert_not_implemented() {
   assert_not_implemented "$status" "$output"
 }
 
+@test "issue/custom.sh issue-fields exits 78 (#953)" {
+  run "$ISSUE" issue-fields foo/bar 1
+  assert_not_implemented "$status" "$output"
+}
+
 @test "code/custom.sh push-branch exits 78" {
   run "$CODE" push-branch origin feat/x
   assert_not_implemented "$status" "$output"

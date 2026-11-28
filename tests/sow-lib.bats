@@ -1,0 +1,655 @@
+#!/usr/bin/env bats
+# #953: the statement of work (scripts/lib/sow.sh) and the fixtures its tests
+# share. Task 1: the quarantine backend stub answers the reads pull makes
+# under trust — `events` per call, `events --kinds`, `comment-records` — and
+# the trust shim answers them for the trust-identity and trust-doctor pulls.
+
+bats_require_minimum_version 1.5.0   # run --separate-stderr
+load 'lib/bats-helpers'
+load 'lib/trust-fixture'
+load 'lib/quarantine-fixture'
+
+setup() {
+  qf_project
+  STUB="$DEVAGENT_ISSUE_BACKEND_DIR/github.sh"
+  REAL="$PLUGIN_ROOT/scripts/issue/github.sh"
+}
+
+teardown() { teardown_tmp_devagent_home; }
+
+@test "fixture: events answers per call" {
+  qf_rec 2026-11-01T09:00:00Z 11 2002 user commented 501
+  printf 'one\n' > "$QB_DIR/events.2.tsv"
+  echo 0 > "$QB_DIR/events.2.rc"
+  printf 'three\n' > "$QB_DIR/events.3.tsv"
+  echo 5 > "$QB_DIR/events.3.rc"
+  run --separate-stderr "$STUB" events acme/widgets 7
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf '2026-11-01T09:00:00Z\t11\t2002\tuser\tcommented\t501')" ]
+  run --separate-stderr "$STUB" events acme/widgets 7
+  [ "$status" -eq 0 ]
+  [ "$output" = one ]
+  run --separate-stderr "$STUB" events acme/widgets 7
+  [ "$status" -eq 5 ]
+  [ -z "$output" ]
+  # call 4 has no override: the defaults again.
+  run --separate-stderr "$STUB" events acme/widgets 7
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(cat "$QB_DIR/events.tsv")" ]
+  [ "$(cat "$QB_DIR/events.n")" = 4 ]
+  # --kinds is not counted, and the log line is the whole argv.
+  run --separate-stderr "$STUB" events --kinds acme/widgets
+  [ "$(cat "$QB_DIR/events.n")" = 4 ]
+  [ "$(tail -n 1 "$QB_DIR/calls")" = "events --kinds acme/widgets" ]
+  [ "$(grep -c '^events acme/widgets 7$' "$QB_DIR/calls")" -eq 4 ]
+}
+
+@test "fixture: events falls back to events.rc per call" {
+  echo 3 > "$QB_DIR/events.rc"
+  echo 'boom' > "$QB_DIR/events.err"
+  printf 'two\n' > "$QB_DIR/events.2.tsv"
+  echo 0 > "$QB_DIR/events.2.rc"
+  run --separate-stderr "$STUB" events acme/widgets 7
+  [ "$status" -eq 3 ]
+  [ "$stderr" = boom ]
+  run --separate-stderr "$STUB" events acme/widgets 7
+  [ "$status" -eq 0 ]
+  [ "$output" = two ]
+}
+
+@test "fixture: --kinds defaults to the GitHub table and takes kinds.tsv" {
+  run --separate-stderr "$STUB" events --kinds acme/widgets
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 11 ]
+  [ "${lines[4]}" = "$(printf 'deleted-comment\tdetail-unknown')" ]
+  [ "$output" = "$("$REAL" events --kinds acme/widgets)" ]
+  qf_kinds created full edited-body actor-unknown commented full
+  run --separate-stderr "$STUB" events --kinds acme/widgets
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'created\tfull\nedited-body\tactor-unknown\ncommented\tfull')" ]
+  echo 78 > "$QB_DIR/kinds.rc"
+  run --separate-stderr "$STUB" events --kinds acme/widgets
+  [ "$status" -eq 78 ]
+  [ -z "$output" ]
+}
+
+@test "fixture: comment-records prints crecs.tsv and honours crecs.rc" {
+  run --separate-stderr "$STUB" comment-records acme/widgets 7
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  qf_crec 501 2002 2026-11-01T09:00:00Z "" $'line one\nline\ttwo \\ end\r'
+  qf_crec 502 3003 2026-11-01T09:05:00Z 2026-11-01T09:06:00Z 'by a bot' bot
+  run --separate-stderr "$STUB" comment-records acme/widgets 7
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 2 ]
+  [ "${lines[0]}" = "$(printf '501\t2002\tuser\t2026-11-01T09:00:00Z\t\tline one\\nline\\ttwo \\\\ end\\r')" ]
+  [ "${lines[1]}" = "$(printf '502\t3003\tbot\t2026-11-01T09:05:00Z\t2026-11-01T09:06:00Z\tby a bot')" ]
+  # the line is bc_crec's: its body unescapes to the bytes given.
+  body="$(head -n 1 "$QB_DIR/crecs.tsv" | cut -f6 \
+    | jq -jR "$(. "$PLUGIN_ROOT/scripts/lib/issue-events.sh"; printf '%s' "$BC_EVENTS_JQ") bc_tsv_unescape"; echo x)"
+  [ "${body%x}" = $'line one\nline\ttwo \\ end\r' ]
+  echo 4 > "$QB_DIR/crecs.rc"
+  run --separate-stderr "$STUB" comment-records acme/widgets 7
+  [ "$status" -eq 4 ]
+  [ -z "$output" ]
+  [ "$(tail -n 1 "$QB_DIR/calls")" = "comment-records acme/widgets 7" ]
+}
+
+@test "fixture: the trust shim answers --kinds with the GitHub table and comment-records with nothing" {
+  trust_fixture_quarantine_shim
+  run --separate-stderr "$DEVAGENT_ISSUE_BACKEND_DIR/github.sh" events --kinds acme/widgets
+  [ "$status" -eq 0 ]
+  [ "$output" = "$("$REAL" events --kinds acme/widgets)" ]
+  run --separate-stderr "$DEVAGENT_ISSUE_BACKEND_DIR/github.sh" comment-records acme/widgets 7
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ -z "$stderr" ]
+  run --separate-stderr "$DEVAGENT_ISSUE_BACKEND_DIR/github.sh" events acme/widgets 7
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+# ---- Task 5: the reads and the trusted set (scripts/lib/sow.sh) -------------
+
+# _sow [<shape>]: the policy of <shape> (default separate: worker 1001,
+# approver 2002) loaded and in scope, sow.sh sourced after trust.sh only (its
+# own guards load issue-events.sh), and an empty staging dir.
+_sow() {
+  qf_policy "${1:-separate}"
+  source "$PLUGIN_ROOT/scripts/lib/paths.sh"
+  source "$PLUGIN_ROOT/scripts/lib/io.sh"
+  source "$PLUGIN_ROOT/scripts/lib/config.sh"
+  source "$PLUGIN_ROOT/scripts/lib/trust.sh"
+  source "$PLUGIN_ROOT/scripts/lib/sow.sh"
+  trust_locate_host
+  trust_load
+  TRUST_WHOAMI=github:1001 TRUST_IN_SCOPE=1
+  STAGE_DIR="$BATS_TEST_TMPDIR/stage"
+  mkdir -p "$STAGE_DIR"
+}
+
+# _classify: the records read, then the trusted set of trusted_approvers.
+_classify() {
+  sow_read_records github acme/widgets 7
+  sow_classify trusted_approvers
+  C="$STAGE_DIR/comments.json"
+}
+
+# _trusted: the trusted ids, space-separated, in record order.
+_trusted() { jq -r '[.trusted[].id] | join(" ")' "$C" | tr -d '\r'; }
+
+_calls() { cat "$QB_DIR/calls"; }
+
+@test "reads: order is events, events --kinds, comment-records, and the first failure stops them" {
+  _sow
+  qf_rec 2026-11-01T09:00:00Z 11 2002 user commented 501
+  qf_crec 501 2002 2026-11-01T09:00:00Z "" hello
+  sow_read_records github acme/widgets 7
+  [ "$SOW_READ" = ok ]
+  [ "$(_calls)" = "$(printf '%s\n' 'events acme/widgets 7' 'events --kinds acme/widgets' 'comment-records acme/widgets 7')" ]
+  # The staged files: the raw events kept for quarantine_state, the parses,
+  # the table; the raw comment lines are not left behind.
+  [ "$(cat "$STAGE_DIR/events.tsv")" = "$(cat "$QB_DIR/events.tsv")" ]
+  [ "$(jq -r '.kind + " " + .id' "$STAGE_DIR/events.jsonl" | tr -d '\r')" = "commented 501" ]
+  [ "$(cat "$STAGE_DIR/kinds.tsv")" = "$("$PLUGIN_ROOT/scripts/issue/github.sh" events --kinds acme/widgets)" ]
+  [ "$(jq -r '.id + " " + .body' "$STAGE_DIR/crecs.jsonl" | tr -d '\r')" = "501 hello" ]
+  [ "$(cd "$STAGE_DIR" && printf '%s ' *)" = "crecs.jsonl events.jsonl events.tsv kinds.tsv " ]
+  : > "$QB_DIR/calls"
+  echo 4 > "$QB_DIR/events.2.rc"
+  sow_read_records github acme/widgets 7
+  [ "$SOW_READ" = "failed events 4" ]
+  [ "$(_calls)" = "events acme/widgets 7" ]
+  : > "$QB_DIR/calls"
+  echo 78 > "$QB_DIR/kinds.rc"
+  sow_read_records github acme/widgets 7
+  [ "$SOW_READ" = "failed events-kinds 78" ]
+  [ "$(_calls)" = "$(printf '%s\n' 'events acme/widgets 7' 'events --kinds acme/widgets')" ]
+  : > "$QB_DIR/calls"
+  rm "$QB_DIR/kinds.rc"
+  echo 1 > "$QB_DIR/crecs.rc"
+  sow_read_records github acme/widgets 7
+  [ "$SOW_READ" = "failed comment-records 1" ]
+  [ "$(_calls | wc -l)" -eq 3 ]
+  # a failed re-read leaves no file of the earlier, good read
+  [ ! -e "$STAGE_DIR/crecs.jsonl" ]
+}
+
+@test "reads: events is its own read, never the guard's memo" {
+  _sow
+  source "$PLUGIN_ROOT/scripts/lib/state.sh"
+  source "$PLUGIN_ROOT/scripts/lib/quarantine.sh"
+  # The guard's read (call 1) is memoised with no records; this read is call 2.
+  : > "$QB_DIR/events.1.tsv"
+  qf_rec 2026-11-01T09:00:00Z 11 2002 user commented 501
+  _quarantine_events github acme/widgets 7
+  [ "$QE_FOR" = "github acme/widgets 7" ] && [ -z "$QE_OUT" ]
+  sow_read_records github acme/widgets 7
+  [ "$SOW_READ" = ok ]
+  [ "$(grep -c '^events acme/widgets 7$' "$QB_DIR/calls")" -eq 2 ]
+  [ "$(wc -l < "$STAGE_DIR/events.jsonl")" -eq 1 ]
+}
+
+@test "reads: a malformed --kinds line is a failed read" {
+  _sow
+  qf_kinds created full edited-comment fully commented full
+  sow_read_records github acme/widgets 7
+  [ "$SOW_READ" = "failed events-kinds malformed" ]
+  [ "$(_calls | tail -n 1)" = "events --kinds acme/widgets" ]
+  qf_kinds commented full created full
+  sow_read_records github acme/widgets 7
+  [ "$SOW_READ" = "failed events-kinds malformed" ]
+  qf_kinds created full created full
+  sow_read_records github acme/widgets 7
+  [ "$SOW_READ" = "failed events-kinds malformed" ]
+  run ! grep -q comment-records "$QB_DIR/calls"
+}
+
+@test "reads: an empty --kinds is a failed read" {
+  _sow
+  : > "$QB_DIR/kinds.tsv"
+  sow_read_records github acme/widgets 7
+  [ "$SOW_READ" = "failed events-kinds malformed" ]
+  run ! grep -q comment-records "$QB_DIR/calls"
+}
+
+@test "reads: a --kinds table without a final LF is read whole" {
+  _sow
+  printf 'created\tfull\ngarbage' > "$QB_DIR/kinds.tsv"
+  sow_read_records github acme/widgets 7
+  [ "$SOW_READ" = "failed events-kinds malformed" ]
+  qf_rec 2026-11-01T10:00:00Z '?' 2002 user edited-comment 501
+  qf_crec 501 2002 2026-11-01T09:00:00Z 2026-11-01T10:00:00Z edited
+  printf 'created\tfull\nedited-comment\tfull' > "$QB_DIR/kinds.tsv"
+  _classify
+  [ "$SOW_READ" = ok ]
+  [ "$(_trusted)" = 501 ]
+}
+
+@test "reads: a malformed events line is a failed read" {
+  _sow
+  qf_rec 2026-11-01T09:00:00Z 11 2002 user commented 501
+  printf '2026-11-01T09:01:00Z\t12\t2002\tuser\tcommented\n' >> "$QB_DIR/events.tsv"
+  sow_read_records github acme/widgets 7
+  [ "$SOW_READ" = "failed events malformed" ]
+  [ "$(_calls)" = "events acme/widgets 7" ]
+  # an unknown escape fails the parse itself
+  qf_rec 2026-11-01T09:00:00Z 11 2002 user commented 501
+  qf_rec 2026-11-01T09:02:00Z 13 2002 user labeled 'LA_x bad\q'
+  echo 0 > "$QB_DIR/events.n"
+  printf '%s\n' "$(tail -n 2 "$QB_DIR/events.tsv")" > "$QB_DIR/events.1.tsv"
+  sow_read_records github acme/widgets 7
+  [ "$SOW_READ" = "failed events malformed" ]
+  # a blank line is a dropped line too
+  printf '%s\n\n' "$(sed -n 3p "$QB_DIR/events.tsv")" > "$QB_DIR/events.1.tsv"
+  echo 0 > "$QB_DIR/events.n"
+  sow_read_records github acme/widgets 7
+  [ "$SOW_READ" = "failed events malformed" ]
+}
+
+@test "reads: a malformed comment-records line is a failed read" {
+  _sow
+  qf_crec 501 2002 2026-11-01T09:00:00Z "" hello
+  printf '502\t2002\tuser\t2026-11-01T09:00:00Z\tfive fields\n' >> "$QB_DIR/crecs.tsv"
+  sow_read_records github acme/widgets 7
+  [ "$SOW_READ" = "failed comment-records malformed" ]
+  [ "$(_calls | wc -l)" -eq 3 ]
+}
+
+@test "reads: sow_read_fields writes the verb's stdout and returns its exit" {
+  _sow
+  local be="$BATS_TEST_TMPDIR/fields.sh"
+  cat > "$be" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$QB_DIR/calls"
+printf '{"title":"t"}\n'
+echo noise >&2
+exit "${FIELDS_RC:-0}"
+SH
+  chmod +x "$be"
+  run --separate-stderr sow_read_fields "$be" acme/widgets 7
+  [ "$status" -eq 0 ]
+  [ -z "$output" ] && [ -z "$stderr" ]
+  [ "$(cat "$STAGE_DIR/fields.json")" = '{"title":"t"}' ]
+  [ "$(_calls)" = "issue-fields acme/widgets 7" ]
+  FIELDS_RC=78 run --separate-stderr sow_read_fields "$be" acme/widgets 7
+  [ "$status" -eq 78 ]
+  [ -z "$stderr" ]
+}
+
+@test "reads: every sow.sh reader returns 3 out of scope and makes no call" {
+  _sow
+  qf_crec 501 2002 2026-11-01T09:00:00Z "" hello
+  local v
+  for v in 0 unset; do
+    if [ "$v" = unset ]; then unset TRUST_IN_SCOPE; else TRUST_IN_SCOPE=0; fi
+    run sow_read_fields "$DEVAGENT_ISSUE_BACKEND_DIR/github.sh" acme/widgets 7
+    [ "$status" -eq 3 ]
+    run sow_read_records github acme/widgets 7
+    [ "$status" -eq 3 ]
+    run sow_classify trusted_approvers
+    [ "$status" -eq 3 ]
+  done
+  [ ! -s "$QB_DIR/calls" ]
+  [ -z "$(ls -A "$STAGE_DIR")" ]
+}
+
+@test "classify: a granted author's never-edited plain comment is trusted" {
+  _sow
+  qf_crec 501 2002 2026-11-01T09:00:00Z "" $'hello\r\n'
+  qf_crec 502 3003 2026-11-01T09:01:00Z "" outsider
+  _classify
+  [ "$SOW_READ" = ok ]
+  [ "$(jq -S -c . "$C" | tr -d '\r')" = "$(jq -S -c . <<'JSON'
+{"total": 2, "granted": ["2002"],
+ "trusted": [{"id": "501", "author": "2002", "created": "2026-11-01T09:00:00Z", "body": "hello\r\n"}],
+ "meta": [{"id": "501", "granted": true, "created": "2026-11-01T09:00:00Z", "last_edited": "", "kind": "plain", "trusted": true},
+          {"id": "502", "granted": false, "created": "2026-11-01T09:01:00Z", "last_edited": "", "kind": "plain", "trusted": false}]}
+JSON
+)" ]
+  [ "$(cat "$STAGE_DIR/granted")" = 2002 ]
+}
+
+@test "classify: trusted comments keep record order" {
+  _sow
+  qf_crec 900 2002 2026-11-01T09:00:00Z "" first
+  qf_crec 1000 3003 2026-11-01T09:01:00Z "" outsider
+  qf_crec 80 2002 2026-11-01T09:02:00Z "" third
+  _classify
+  [ "$(_trusted)" = "900 80" ]
+  [ "$(jq -r '[.meta[].id] | join(" ")' "$C" | tr -d '\r')" = "900 1000 80" ]
+}
+
+@test "classify: a widening or signature comment is untrusted" {
+  _sow
+  qf_crec 501 2002 2026-11-01T09:00:00Z "" $'\ndevagent-scope: widen it'
+  qf_crec 502 2002 2026-11-01T09:01:00Z "" $'```\ndevagent-sig v1 abc\n```'
+  qf_crec 503 2002 2026-11-01T09:02:00Z "" 'plain words'
+  _classify
+  [ "$(_trusted)" = 503 ]
+  [ "$(jq -r '[.meta[].kind] | join(" ")' "$C" | tr -d '\r')" = "widening signature plain" ]
+  [ "$(jq -r '[.meta[].granted] | join(" ")' "$C" | tr -d '\r')" = "true true true" ]
+}
+
+@test "classify: an ungranted author's comment is untrusted" {
+  _sow
+  qf_crec 501 3003 2026-11-01T09:00:00Z "" outsider
+  qf_crec 502 1001 2026-11-01T09:01:00Z "" worker
+  qf_crec 503 '?' 2026-11-01T09:02:00Z "" unknown
+  qf_crec 504 2002 2026-11-01T09:03:00Z "" approver
+  _classify
+  [ "$(_trusted)" = 504 ]
+  [ "$(jq -c .granted "$C" | tr -d '\r')" = '["2002"]' ]
+}
+
+@test "classify: an edited comment is untrusted unless edited-comment coverage is full" {
+  _sow
+  qf_rec 2026-11-01T10:00:00Z '?' 2002 user edited-comment 501
+  qf_crec 501 2002 2026-11-01T09:00:00Z 2026-11-01T10:00:00Z edited
+  qf_kinds created full edited-comment last-edit-only commented full
+  _classify
+  [ "$SOW_READ" = ok ]
+  [ "$(_trusted)" = "" ]
+  [ "$(jq -r '.meta[0].last_edited' "$C" | tr -d '\r')" = 2026-11-01T10:00:00Z ]
+  qf_kinds created full edited-comment full commented full
+  _classify
+  [ "$(_trusted)" = 501 ]
+}
+
+@test "classify: an edited comment with no edit record is untrusted" {
+  _sow
+  qf_rec 2026-11-01T10:00:00Z '?' 2002 user edited-comment 999
+  qf_crec 501 2002 2026-11-01T09:00:00Z 2026-11-01T10:00:00Z edited
+  _classify
+  [ "$SOW_READ" = ok ]
+  [ "$(_trusted)" = "" ]
+}
+
+@test "classify: an edit record by an ungranted editor makes the comment untrusted" {
+  _sow
+  qf_rec 2026-11-01T09:30:00Z '?' 3003 user edited-comment 501
+  qf_rec 2026-11-01T10:00:00Z '?' 2002 user edited-comment 501
+  qf_rec 2026-11-01T10:00:00Z '?' '?' '?' edited-comment 502
+  qf_rec 2026-11-01T10:00:00Z '?' 2002 user edited-comment 503
+  qf_crec 501 2002 2026-11-01T09:00:00Z 2026-11-01T10:00:00Z 'outsider edit'
+  qf_crec 502 2002 2026-11-01T09:00:00Z 2026-11-01T10:00:00Z 'unknown editor'
+  qf_crec 503 2002 2026-11-01T09:00:00Z 2026-11-01T10:00:00Z 'approver edit'
+  _classify
+  [ "$(_trusted)" = 503 ]
+}
+
+@test "classify: an edit newer than the newest edit record is untrusted" {
+  _sow
+  qf_rec 2026-11-01T10:00:00Z '?' 2002 user edited-comment 501
+  qf_crec 501 2002 2026-11-01T09:00:00Z 2026-11-01T10:05:00Z 'edited again, unrecorded'
+  _classify
+  [ "$SOW_READ" = ok ]
+  [ "$(_trusted)" = "" ]
+}
+
+@test "classify: last-edited earlier than the newest granted edit record is trusted" {
+  _sow
+  qf_rec 2026-11-01T10:00:00Z '?' 2002 user edited-comment 501
+  qf_rec 2026-11-01T10:10:00Z '?' 2002 user edited-comment 501
+  qf_rec 2026-11-01T10:10:00Z '?' 2002 user edited-comment 502
+  qf_crec 501 2002 2026-11-01T09:00:00Z 2026-11-01T10:05:00Z earlier
+  qf_crec 502 2002 2026-11-01T09:00:00Z 2026-11-01T10:10:00Z equal
+  _classify
+  [ "$(_trusted)" = "501 502" ]
+}
+
+@test "classify: trust_grants is asked once per distinct author, editor and deleted author" {
+  _sow
+  trust_grants() { printf '%s %s %s %s\n' "$@" >> "$BATS_TEST_TMPDIR/asked"; [ "$3" = 2002 ]; }
+  qf_rec 2026-11-01T10:00:00Z '?' 2002 user edited-comment 501
+  qf_rec 2026-11-01T10:01:00Z '?' 4004 user edited-comment 501
+  qf_rec 2026-11-01T10:02:00Z '?' 4004 user edited-comment 502
+  qf_rec 2026-11-01T10:03:00Z '?' 6006 user deleted-comment '? 5005'
+  qf_rec 2026-11-01T10:04:00Z '?' 6006 user deleted-comment '? ?'
+  qf_rec 2026-11-01T10:05:00Z '?' 2002 user deleted-comment '? 2002'
+  qf_crec 501 2002 2026-11-01T09:00:00Z 2026-11-01T10:01:00Z one
+  qf_crec 502 3003 2026-11-01T09:01:00Z 2026-11-01T10:02:00Z two
+  qf_crec 503 2002 2026-11-01T09:02:00Z "" three
+  _classify
+  [ "$(cut -d' ' -f3 "$BATS_TEST_TMPDIR/asked" | sort | tr '\n' ' ')" = "2002 3003 4004 5005 " ]
+  [ "$(cut -d' ' -f1-2 "$BATS_TEST_TMPDIR/asked" | sort -u)" = "trusted_approvers github" ]
+  [ "$(jq -c .granted "$C" | tr -d '\r')" = '["2002"]' ]
+  [ "$(_trusted)" = 503 ]
+}
+
+@test "classify: a literal whoami author is never asked, so never trusted (#953 redmr)" {
+  _sow single
+  trust_grants() { printf '%s\n' "$3" >> "$BATS_TEST_TMPDIR/asked"; return 0; }
+  qf_crec 501 whoami 2026-11-01T09:00:00Z "" 'not the session'
+  qf_crec 502 2002 2026-11-01T09:01:00Z "" approver
+  _classify
+  [ "$(cat "$BATS_TEST_TMPDIR/asked")" = 2002 ]
+  [ "$(_trusted)" = 502 ]
+  [ "$(jq -c .total "$C" | tr -d '\r')" = 2 ]
+}
+
+@test "classify: under single_identity the worker's own plain comment is trusted, under hardening its unsigned one is not (#953 redmr)" {
+  _sow single
+  qf_crec 501 1001 2026-11-01T09:00:00Z "" worker
+  qf_crec 502 2002 2026-11-01T09:01:00Z "" approver
+  qf_crec 503 3003 2026-11-01T09:02:00Z "" outsider
+  _classify
+  [ "$(_trusted)" = "501 502" ]
+  [ "$(jq -c '.granted | sort' "$C" | tr -d '\r')" = '["1001","2002"]' ]
+  # hardened: signatures required, and nothing is signed: the worker's grant
+  # goes (trust_grants), the approver's, who is no worker, stays.
+  _sow hardened
+  _classify
+  [ "$(_trusted)" = 502 ]
+  [ "$(jq -c .granted "$C" | tr -d '\r')" = '["2002"]' ]
+}
+
+@test "human pass: under single_identity the worker's own removal releases, under hardening it does not (#953 redmr)" {
+  _sow single
+  qf_ev "$Q" 21 1001 user labeled
+  qf_ev "$R" 22 1001 user unlabeled
+  QUARANTINE_HUMAN_PASS=0
+  _pass
+  [ "$SOW_READ" = ok ] && [ "$QUARANTINE_HUMAN_PASS" = 1 ]
+  _sow hardened
+  QUARANTINE_HUMAN_PASS=1
+  _pass
+  [ "$SOW_READ" = ok ] && [ "$QUARANTINE_HUMAN_PASS" = 0 ]
+}
+
+@test "classify: a failed read writes the empty form" {
+  _sow
+  qf_crec 501 2002 2026-11-01T09:00:00Z "" hello
+  echo 1 > "$QB_DIR/crecs.rc"
+  _classify
+  [ "$SOW_READ" = "failed comment-records 1" ]
+  [ "$(cat "$C")" = '{"total":null,"granted":[],"trusted":[],"meta":[]}' ]
+}
+
+@test "classify: malformed records are a failed read" {
+  _sow
+  qf_crec 501 2002 2026-11-01T09:00:00Z "" one
+  qf_crec 501 2002 2026-11-01T09:01:00Z "" 'the same id'
+  _classify
+  [ "$SOW_READ" = "failed comment-records malformed" ]
+  [ "$(cat "$C")" = '{"total":null,"granted":[],"trusted":[],"meta":[]}' ]
+  : > "$QB_DIR/crecs.tsv"
+  qf_crec 501 2002 yesterday "" one
+  _classify
+  [ "$SOW_READ" = "failed comment-records malformed" ]
+  [ "$(cat "$C")" = '{"total":null,"granted":[],"trusted":[],"meta":[]}' ]
+}
+
+# ---- Task 9: the fold and the human PASS (scripts/lib/sow.sh) ----------------
+
+# The quarantine (worker 1001 at Q) and its release (approver 2002 at R).
+Q=2026-11-02T09:00:00Z
+R=2026-11-02T10:00:00Z
+
+_released() {
+  qf_ev "$Q" 21 1001 user labeled
+  qf_ev "$R" 22 2002 user unlabeled
+}
+
+# _pass: the post-fetch read, the trusted set, then the human PASS.
+_pass() {
+  sow_read_records github acme/widgets 7
+  sow_classify trusted_approvers
+  sow_human_pass
+}
+
+@test "unedited since: rc 0 holds, rc 1 names the row, rc 3 when it cannot run" {
+  _sow
+  qf_rec 2026-11-02T09:30:00Z 31 2002 user edited-body
+  qf_crec 501 2002 2026-11-02T10:30:00Z "" hello
+  _classify
+  # The anchor is the one input: QS_* and QF_* are not read.
+  QS_RTIME=2026-11-01T00:00:00Z QF_RTIME=2026-11-01T00:00:00Z
+  SOW_FOLD_ROW=stale
+  run sow_unedited_since 2026-11-02T11:00:00Z
+  [ "$status" -eq 0 ] && [ -z "$output" ]
+  sow_unedited_since 2026-11-02T11:00:00Z
+  [ -z "$SOW_FOLD_ROW" ]
+  sow_unedited_since 2026-11-02T10:30:00Z || rc=$?
+  [ "${rc:-0}" -eq 1 ] && [ "$SOW_FOLD_ROW" = comment-new ]
+  rc=0
+  sow_unedited_since 2026-11-02T09:30:00Z || rc=$?
+  [ "$rc" -eq 1 ] && [ "$SOW_FOLD_ROW" = body ]
+  # An anchor that is not a time, no anchor, a failed read, out of scope: 3.
+  rc=0; sow_unedited_since '?' || rc=$?
+  [ "$rc" -eq 3 ] && [ -z "$SOW_FOLD_ROW" ]
+  run sow_unedited_since
+  [ "$status" -eq 3 ]
+  SOW_READ="failed events 1" run sow_unedited_since 2026-11-02T11:00:00Z
+  [ "$status" -eq 3 ]
+  TRUST_IN_SCOPE=0 run sow_unedited_since 2026-11-02T11:00:00Z
+  [ "$status" -eq 3 ]
+}
+
+@test "fold: comment rows use --comment-anchor when given" {
+  _sow
+  qf_rec 2026-11-02T09:30:00Z 31 2002 user edited-title
+  qf_crec 501 2002 2026-11-02T09:30:00Z "" hello
+  _classify
+  sow_unedited_since 2026-11-02T10:00:00Z
+  rc=0; sow_unedited_since 2026-11-02T10:00:00Z 2026-11-02T09:00:00Z || rc=$?
+  [ "$rc" -eq 1 ] && [ "$SOW_FOLD_ROW" = comment-new ]
+  # The title row keeps the anchor.
+  rc=0; sow_unedited_since 2026-11-02T09:00:00Z 2026-11-02T11:00:00Z || rc=$?
+  [ "$rc" -eq 1 ] && [ "$SOW_FOLD_ROW" = title ]
+  rc=0; sow_unedited_since 2026-11-02T10:00:00Z soon || rc=$?
+  [ "$rc" -eq 3 ]
+}
+
+@test "human pass: released with a time and a holding fold sets 1" {
+  _sow
+  _released
+  # Before the release: a body edit (the anchor is the release, not Q), an
+  # approver's comment; after it, an outsider's comment and its deletion.
+  qf_rec 2026-11-02T09:30:00Z 23 1001 user edited-body
+  qf_crec 501 2002 2026-11-02T09:40:00Z "" before
+  qf_crec 502 3003 2026-11-02T10:30:00Z "" outsider
+  qf_rec 2026-11-02T10:40:00Z 24 3003 user deleted-comment '? 3003'
+  QUARANTINE_HUMAN_PASS=0 QF_STATE=caller QF_RTIME=caller
+  _pass
+  [ "$SOW_READ" = ok ]
+  [ "$QUARANTINE_HUMAN_PASS" = 1 ]
+  # Its quarantine_state parse is its own: the caller's QF_* are untouched.
+  [ "$QF_STATE" = caller ] && [ "$QF_RTIME" = caller ]
+  # The read went to the backend once more after the guard (no memo used).
+  [ "$(grep -c '^events acme/widgets 7$' "$QB_DIR/calls")" -eq 1 ]
+}
+
+@test "human pass: held, none, released with ?, a failed read and a void fold each set 0, with their reason" {
+  _sow
+  # none: no quarantine on record. No release stands, so no reason either.
+  QUARANTINE_HUMAN_PASS=1 SOW_PASS_WHY=stale
+  _pass
+  [ "$SOW_READ" = ok ] && [ "$QUARANTINE_HUMAN_PASS" = 0 ] && [ -z "$SOW_PASS_WHY" ]
+  # held: quarantined, never released (an outsider's removal is no release).
+  qf_ev "$Q" 21 1001 user labeled
+  qf_ev "$R" 22 3003 user unlabeled
+  QUARANTINE_HUMAN_PASS=1
+  _pass
+  [ "$SOW_READ" = ok ] && [ "$QUARANTINE_HUMAN_PASS" = 0 ] && [ -z "$SOW_PASS_WHY" ]
+  # released with ?: #977's state (a release with no anchor) is no PASS.
+  : > "$QB_DIR/events.tsv"
+  _released
+  (
+    quarantine_state() { cat > /dev/null; echo "released 0 $Q 21 ?"; }
+    QUARANTINE_HUMAN_PASS=1
+    _pass
+    [ "$SOW_READ" = ok ] && [ "$QUARANTINE_HUMAN_PASS" = 0 ] && [ "$SOW_PASS_WHY" = undated ]
+  )
+  # The same records release with a time: the control.
+  _pass
+  [ "$QUARANTINE_HUMAN_PASS" = 1 ] && [ -z "$SOW_PASS_WHY" ]
+  # a failed read: events, then comment-records, then a malformed record.
+  echo 0 > "$QB_DIR/events.n"
+  echo 1 > "$QB_DIR/events.1.rc"
+  _pass
+  [ "$SOW_READ" = "failed events 1" ] && [ "$QUARANTINE_HUMAN_PASS" = 0 ]
+  # With no events of its own, only the guard's release gives a reason.
+  [ -z "$SOW_PASS_WHY" ]
+  echo 0 > "$QB_DIR/events.n"
+  QS_STATE=released _pass
+  [ "$SOW_READ" = "failed events 1" ] && [ "$SOW_PASS_WHY" = read ]
+  echo 1 > "$QB_DIR/crecs.rc"
+  _pass
+  [ "$SOW_READ" = "failed comment-records 1" ] && [ "$QUARANTINE_HUMAN_PASS" = 0 ]
+  # The events read held the release: its own reason, the guard unread.
+  [ "$SOW_PASS_WHY" = read ]
+  rm "$QB_DIR/crecs.rc"
+  printf '2026-11-02T10:01:00Z\t25\t2002\tuser\tcommented\n' >> "$QB_DIR/events.tsv"
+  _pass
+  [ "$SOW_READ" = "failed events malformed" ] && [ "$QUARANTINE_HUMAN_PASS" = 0 ]
+  [ -z "$SOW_PASS_WHY" ]
+  QS_STATE=released _pass
+  [ "$SOW_READ" = "failed events malformed" ] && [ "$SOW_PASS_WHY" = read ]
+  # a void fold: a body edit in the release's own second.
+  : > "$QB_DIR/events.tsv"
+  _released
+  qf_rec "$R" 23 1001 user edited-body
+  _pass
+  [ "$SOW_READ" = ok ] && [ "$QUARANTINE_HUMAN_PASS" = 0 ]
+  [ "$SOW_PASS_WHY" = "void body" ] && [ "$SOW_FOLD_ROW" = body ]
+  # a fold that cannot run, under a release that stands: unchecked.
+  (
+    sow_unedited_since() { return 3; }
+    _pass
+    [ "$QUARANTINE_HUMAN_PASS" = 0 ] && [ "$SOW_PASS_WHY" = unchecked ]
+  )
+  # out of scope: 0, and no call.
+  : > "$QB_DIR/calls"
+  QUARANTINE_HUMAN_PASS=1 TRUST_IN_SCOPE=0 SOW_PASS_WHY=stale
+  rc=0; sow_human_pass || rc=$?
+  [ "$rc" -eq 3 ] && [ "$QUARANTINE_HUMAN_PASS" = 0 ] && [ -z "$SOW_PASS_WHY" ]
+  [ ! -s "$QB_DIR/calls" ]
+}
+
+@test "human pass: its events are its own read" {
+  _sow
+  source "$PLUGIN_ROOT/scripts/lib/state.sh"
+  source "$PLUGIN_ROOT/scripts/lib/quarantine.sh"
+  # The guard's read (call 1) shows a release; this pull's own read (call 2)
+  # shows the quarantine alone: no PASS.
+  qf_ev "$Q" 21 1001 user labeled
+  cp "$QB_DIR/events.tsv" "$QB_DIR/events.2.tsv"
+  qf_ev "$R" 22 2002 user unlabeled
+  QK_BACKEND=github
+  _quarantine_events github acme/widgets 7
+  _quarantine_read_state "$QF_LABEL"
+  [ "$QS_STATE" = released ] && [ "$QS_RTIME" = "$R" ]
+  _pass
+  [ "$SOW_READ" = ok ] && [ "$QUARANTINE_HUMAN_PASS" = 0 ]
+  # The other way: the guard's memo holds no release, this read does.
+  echo 0 > "$QB_DIR/events.n"
+  rm "$QB_DIR/events.2.tsv"
+  : > "$QB_DIR/events.1.tsv"
+  QE_FOR=""
+  _quarantine_events github acme/widgets 7
+  [ -z "$QE_OUT" ]
+  _pass
+  [ "$SOW_READ" = ok ] && [ "$QUARANTINE_HUMAN_PASS" = 1 ]
+  # The guard's memo is left as it was.
+  [ "$QE_FOR" = "github acme/widgets 7" ] && [ -z "$QE_OUT" ]
+}

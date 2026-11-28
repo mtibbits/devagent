@@ -115,6 +115,7 @@ _argv_for() {
     spike)                       ARGS=(create wid) ;;
     promote-potholes)            ARGS=(wid "$DEVDOC/Issue-7" --check) ;;
     wbs-init)                    ARGS=(wid --from-tracker --all) ;;
+    wbs-estimate)                ARGS=(confirm wid Issue-7) ;;
     checklist-advance|migrate-checklist-numbering)
                                  ARGS=("$DEVDOC/Issue-7") ;;
     checklist-init)              ARGS=(--project wid "$DEVDOC/Issue-7") ;;

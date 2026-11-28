@@ -160,7 +160,7 @@ _run_at() {
 # run a script bare from projA's tree; $1 = mode (override|guarded), rest = cmd
 _from_a() { _run_at "$SOURCE_DIR" "$@"; }
 
-# _complete_all <cwd> <mode> — leg 1's 16 PROTECTED sites, run from <cwd>, each
+# _complete_all <cwd> <mode> — leg 1's 17 PROTECTED sites, run from <cwd>, each
 # asserting the effect it has on B (the same trees and files whatever the cwd).
 _complete_all() {
   local cwd="$1" mode="$2"
@@ -183,6 +183,11 @@ _complete_all() {
   _run_at "$cwd" "$mode" "'$REPO/scripts/wbs-exclude.sh' Issue-12"
   [ "$status" -eq 0 ] || { echo "wbs-exclude.sh failed rc=$status: $output"; false; }
   run grep -cxF '<!-- wbs-exclude: Issue-12 -->' "$DOC_B/WBS.md"; [ "$output" -eq 1 ]
+  # 3d. wbs-estimate (#754) — copies Issue-9's confirmed estimate onto B's leaf
+  printf '# p\n\n### Size estimate\n\n- Estimate (confirmed): {est: 4-6h, tok: 1M}\n' > "$ISSUE_B/imPlan.md"
+  _run_at "$cwd" "$mode" "'$REPO/scripts/wbs-estimate.sh' confirm"
+  [ "$status" -eq 0 ] || { echo "wbs-estimate.sh failed rc=$status: $output"; false; }
+  run grep -c 'issue: Issue-9, est: 4-6h, .*est_src: confirmed' "$DOC_B/WBS.md"; [ "$output" -eq 1 ]
   # 4. born-red — B has no new tests: writes the NO-NEW-TESTS artifact
   _run_at "$cwd" "$mode" "'$REPO/scripts/born-red.sh'"
   [ "$status" -eq 0 ]
@@ -255,7 +260,7 @@ _newcomers() {
 }
 
 # _protected_cmds — one invocation per PROTECTED script the triage doc lists:
-# leg 1's 16 forms (`depends.sh Issue-9 on Issue-8`, not `list`), then the three
+# leg 1's 17 forms (`depends.sh Issue-9 on Issue-8`, not `list`), then the three
 # newer scripts. Pinned to the doc's rows by the set-equality test below.
 _protected_cmds() {
   printf '%s\n' \
@@ -264,6 +269,7 @@ _protected_cmds() {
     "'$REPO/scripts/wbs-update.sh'" \
     "'$REPO/scripts/wbs-order.sh'" \
     "'$REPO/scripts/wbs-exclude.sh' Issue-12" \
+    "'$REPO/scripts/wbs-estimate.sh' confirm" \
     "'$REPO/scripts/born-red.sh'" \
     "'$REPO/scripts/record-scope.sh'" \
     "'$REPO/scripts/rederive.sh'" \
@@ -296,7 +302,7 @@ _doc_protected() {
   diff <(printf '%s\n' "$doc") <(printf '%s\n' "$cmds")
 }
 
-@test "#572 AC2 leg 1: all 16 PROTECTED sites complete bare against populated B at HEAD (override)" {
+@test "#572 AC2 leg 1: all 17 PROTECTED sites complete bare against populated B at HEAD (override)" {
   _complete_all "$SOURCE_DIR" override
 }
 
@@ -340,6 +346,7 @@ _doc_protected() {
     "'$REPO/scripts/wbs-update.sh'" \
     "'$REPO/scripts/wbs-order.sh'" \
     "'$REPO/scripts/wbs-exclude.sh' Issue-12" \
+    "'$REPO/scripts/wbs-estimate.sh' confirm" \
     "'$REPO/scripts/statusreport.sh'" \
     "'$REPO/scripts/revise.sh'" \
     "'$REPO/scripts/comments.sh'" \

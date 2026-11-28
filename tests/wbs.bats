@@ -1494,3 +1494,220 @@ _wbs_progress_leaf() {
   [ -f "$TMPDEV/WBS.md" ]
   [ ! -e "$TMPDEV/.devagent-wbs.lock" ]
 }
+
+# --- #754: reconcile every run; the auto-add carries a confirmed estimate ---------
+
+HDR754='{"devagent_wbs_ownership": 1}'
+
+# _plan754 <issue> <confirmed body>: an issue dir whose imPlan.md confirms an estimate.
+_plan754() {
+  mkdir -p "$TMPDEV/$1"
+  printf '# p\n\n## Scope evaluation\n\n### Size estimate\n\n- Estimate (scope): {est: 1h}\n- Estimate (confirmed): {%s}\n' "$2" \
+    > "$TMPDEV/$1/imPlan.md"
+}
+
+_active754() { _init_state; _state_set active_issue "${1:-Issue-7}"; }
+
+_seed754() {
+  printf '%s\n' '# testproj WBS' '' '- [ ] Existing milestone {est: 2w}' '  - [x] Old leaf {issue: Issue-1, est: 1w}' > "$TMPDEV/WBS.md"
+}
+
+@test "wbs update auto-adds a confirmed estimate with provenance keys and record entries (#754)" {
+  _seed754
+  _active754
+  _plan754 Issue-7 'est: 4-6h, tok: 1M'
+  _update_expecting '$a- [ ] Unassigned\n  - [ ] Issue-7 {issue: Issue-7, est: 4-6h, est_src: confirmed, tok: 1M, tok_src: confirmed}'
+  [ "$(cat "$TMPDEV/WBS-ownership.jsonl")" = "$HDR754
+{\"issue\": \"Issue-7\", \"key\": \"est\", \"value\": \"4-6h\", \"src\": \"confirmed\"}
+{\"issue\": \"Issue-7\", \"key\": \"tok\", \"value\": \"1M\", \"src\": \"confirmed\"}" ]
+}
+
+@test "wbs update auto-adds ?w for a scope-only plan, an unreadable estimate line and a QUARANTINE marker (#754)" {
+  _active754
+  local kind
+  for kind in scope unreadable quarantine; do
+    _seed754
+    rm -rf "$TMPDEV/Issue-7" "$TMPDEV/WBS-ownership.jsonl"
+    _plan754 Issue-7 'est: 4-6h'
+    case "$kind" in
+      scope) printf '# p\n\n### Size estimate\n\n- Estimate (scope): {est: 4-6h}\n' > "$TMPDEV/Issue-7/imPlan.md" ;;
+      unreadable) printf '# p\n\n### Size estimate\n\n- Estimate (confirmed): est 4-6h\n' > "$TMPDEV/Issue-7/imPlan.md" ;;
+      quarantine) printf 'devagent-quarantine 1\nkey github:github.com/acme/testproj#7\nreason screen\nevent ? ?\n' > "$TMPDEV/Issue-7/QUARANTINE" ;;
+    esac
+    _update_expecting '$a- [ ] Unassigned\n  - [ ] Issue-7 {issue: Issue-7, est: ?w}'
+    [ ! -e "$TMPDEV/WBS-ownership.jsonl" ] || { echo "$kind wrote a record"; false; }
+    if [ "$kind" = unreadable ]; then
+      [ "$(grep -c 'imPlan.md line 5 is not a readable estimate line' <<< "$output")" -eq 1 ]
+    fi
+  done
+}
+
+@test "wbs update's remedy for a malformed confirmed line on a new leaf runs the step-7 entry point (#754)" {
+  _seed754
+  _active754
+  _plan754 Issue-7 'est: 3 days'
+  run bash "$REPO/scripts/wbs.sh" update testproj
+  [ "$status" -eq 0 ]
+  grep -qxF -- '  - [ ] Issue-7 {issue: Issue-7, est: ?w}' "$TMPDEV/WBS.md"
+  local remedy="bash $REPO/scripts/wbs-estimate.sh confirm testproj Issue-7"
+  [[ "$output" == *"; the new leaf keeps est: ?w; once the line reads, copy it with: $remedy"* ]]
+  [[ "$output" != *"and re-run"* ]]
+  # the printed remedy: fix the line, run the printed command; the leaf is filled and owned
+  _plan754 Issue-7 'est: 4-6h'
+  run $remedy
+  [ "$status" -eq 0 ]
+  grep -qF 'Issue-7 {issue: Issue-7, est: 4-6h, est_src: confirmed}' "$TMPDEV/WBS.md"
+  grep -qF '{"issue": "Issue-7", "key": "est", "value": "4-6h", "src": "confirmed"}' "$TMPDEV/WBS-ownership.jsonl"
+}
+
+@test "wbs update auto-adds ?w with no issue dir and with an unreadable imPlan.md (#754)" {
+  _seed754
+  _active754
+  _update_expecting '$a- [ ] Unassigned\n  - [ ] Issue-7 {issue: Issue-7, est: ?w}'
+  _seed754
+  mkdir -p "$TMPDEV/Issue-7/imPlan.md"   # a directory: read_file raises OSError
+  _update_expecting '$a- [ ] Unassigned\n  - [ ] Issue-7 {issue: Issue-7, est: ?w}'
+  [ ! -e "$TMPDEV/WBS-ownership.jsonl" ]
+}
+
+@test "wbs update leaves an existing ?w leaf alone (#754)" {
+  printf '%s\n' '# testproj WBS' '' '- [ ] Seven {issue: Issue-7, est: ?w}' > "$TMPDEV/WBS.md"
+  _active754
+  _plan754 Issue-7 'est: 4-6h'
+  _update_expecting ''
+  [ ! -e "$TMPDEV/WBS-ownership.jsonl" ]
+}
+
+@test "wbs update reconciles a hand-edited derived value on an issue-less leaf (#754)" {
+  printf '%s\n' '# testproj WBS' '' '- [ ] Epic' '  - [ ] Write docs {est: 9h, est_src: derived, owner: @me}' > "$TMPDEV/WBS.md"
+  printf '%s\n%s\n' "$HDR754" '{"path": ["Epic", "Write docs"], "key": "est", "value": "4-6h", "src": "derived"}' > "$TMPDEV/WBS-ownership.jsonl"
+  printf '%s\n' '# testproj WBS' '' '- [ ] Epic' '  - [ ] Write docs {est: 9h, owner: @me}' > "$TMPROOT/expected"
+  run bash "$REPO/scripts/wbs.sh" update testproj
+  [ "$status" -eq 0 ]
+  cmp "$TMPDEV/WBS.md" "$TMPROOT/expected"
+  [ "$(cat "$TMPDEV/WBS-ownership.jsonl")" = "$HDR754" ]
+  [[ "$output" == *"wbs update: 'Write docs': est edited by hand (recorded '4-6h', found '9h'); est_src removed, value kept"* ]]
+}
+
+@test "wbs update reports an orphan once and leaves it (#754)" {
+  printf '%s\n' '# testproj WBS' '' '- [ ] Three {issue: Issue-3, est: 1w, est_src: confirmed}' > "$TMPDEV/WBS.md"
+  cp "$TMPDEV/WBS.md" "$TMPROOT/before"
+  run bash "$REPO/scripts/wbs.sh" update testproj
+  [ "$status" -eq 0 ]
+  cmp "$TMPDEV/WBS.md" "$TMPROOT/before"
+  [ "$(grep -c 'est_src: confirmed has no record entry' <<< "$output")" -eq 1 ]
+}
+
+@test "wbs update keeps an issue-less leaf's entry under an inserted line, and drops it after a rename (#754)" {
+  printf '%s\n' '# testproj WBS' '' '- [ ] Epic' '  - [ ] Write docs {est: 4-6h, est_src: derived}' > "$TMPDEV/WBS.md"
+  local entry='{"path": ["Epic", "Write docs"], "key": "est", "value": "4-6h", "src": "derived"}'
+  printf '%s\n%s\n' "$HDR754" "$entry" > "$TMPDEV/WBS-ownership.jsonl"
+  sed -i '3i Some prose above the epic.' "$TMPDEV/WBS.md"
+  run bash "$REPO/scripts/wbs.sh" update testproj
+  [ "$status" -eq 0 ]
+  grep -qxF "$entry" "$TMPDEV/WBS-ownership.jsonl"
+  sed -i 's/Write docs/Write the docs/' "$TMPDEV/WBS.md"
+  run bash "$REPO/scripts/wbs.sh" update testproj
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"'Write docs': est record entry dropped (no single node matches it)"* ]]
+  [ "$(cat "$TMPDEV/WBS-ownership.jsonl")" = "$HDR754" ]
+  grep -qxF '  - [ ] Write the docs {est: 4-6h, est_src: derived}' "$TMPDEV/WBS.md"
+}
+
+@test "wbs update --offline reconciles (#754)" {
+  printf '%s\n' '# testproj WBS' '' '- [ ] Three {issue: Issue-3, est: 4-6h}' > "$TMPDEV/WBS.md"
+  printf '%s\n%s\n' "$HDR754" '{"issue": "Issue-3", "key": "est", "value": "4-6h", "src": "confirmed"}' > "$TMPDEV/WBS-ownership.jsonl"
+  run bash "$REPO/scripts/wbs.sh" update testproj --offline
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Issue-3: est_src removed by hand; est '4-6h' is operator-owned (record entry dropped)"* ]]
+  [ "$(cat "$TMPDEV/WBS-ownership.jsonl")" = "$HDR754" ]
+}
+
+@test "wbs update re-keys a path entry when its leaf gains an issue (#754)" {
+  printf '%s\n' '# testproj WBS' '' '- [ ] Epic' '  - [ ] Write docs {issue: Issue-5, est: 4-6h, est_src: derived}' > "$TMPDEV/WBS.md"
+  printf '%s\n%s\n' "$HDR754" '{"path": ["Epic", "Write docs"], "key": "est", "value": "4-6h", "src": "derived"}' > "$TMPDEV/WBS-ownership.jsonl"
+  run bash "$REPO/scripts/wbs.sh" update testproj
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Issue-5: est record entry re-keyed from path 'Epic > Write docs'"* ]]
+  [[ "$output" != *"no record entry"* ]]
+  [ "$(sed -n 2p "$TMPDEV/WBS-ownership.jsonl")" = '{"issue": "Issue-5", "key": "est", "value": "4-6h", "src": "derived"}' ]
+}
+
+@test "wbs update with an unreadable record reconciles nothing, keeps its bytes, exits 0 (#754)" {
+  printf '%s\n' '# testproj WBS' '' '- [ ] Three {issue: Issue-3, est: 9h, est_src: confirmed}' > "$TMPDEV/WBS.md"
+  cp "$TMPDEV/WBS.md" "$TMPROOT/before"
+  printf '<<<<<<< HEAD\n' > "$TMPDEV/WBS-ownership.jsonl"
+  run bash "$REPO/scripts/wbs.sh" update testproj
+  [ "$status" -eq 0 ]
+  cmp "$TMPDEV/WBS.md" "$TMPROOT/before"
+  [ "$(cat "$TMPDEV/WBS-ownership.jsonl")" = "<<<<<<< HEAD" ]
+  [ "$(grep -c 'ownership record .* is unreadable' <<< "$output")" -eq 1 ]
+}
+
+@test "wbs update reconciles under cleanup's call shape and after an aborted tracker phase (#754)" {
+  local entry='{"issue": "Issue-3", "key": "est", "value": "4-6h", "src": "confirmed"}'
+  printf '%s\n' '# testproj WBS' '' '- [ ] Three {issue: Issue-3, est: 4-6h}' > "$TMPDEV/WBS.md"
+  printf '%s\n%s\n' "$HDR754" "$entry" > "$TMPDEV/WBS-ownership.jsonl"
+  run bash "$REPO/scripts/wbs-update.sh" --if-exists --skip-state-slot testproj
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TMPDEV/WBS-ownership.jsonl")" = "$HDR754" ]
+  printf '%s\n%s\n' "$HDR754" "$entry" > "$TMPDEV/WBS-ownership.jsonl"
+  _with_dir_prefix
+  printf '' > "$TMPROOT/state-list.github.acme_testproj"
+  printf '1\n' > "$TMPROOT/state-list.github.acme_testproj.rc"
+  printf 'HTTP 401\n' > "$TMPROOT/state-list.github.acme_testproj.err"
+  run bash "$REPO/scripts/wbs.sh" update testproj
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"tracker lookup failed"* ]]
+  [ "$(cat "$TMPDEV/WBS-ownership.jsonl")" = "$HDR754" ]
+}
+
+@test "wbs update reconciles a stale key on a leaf that became a group (#754)" {
+  printf '%s\n' '# testproj WBS' '' '- [ ] Seven {issue: Issue-7, est: 9h, est_src: confirmed}' '  - [ ] child' > "$TMPDEV/WBS.md"
+  printf '%s\n%s\n' "$HDR754" '{"issue": "Issue-7", "key": "est", "value": "4-6h", "src": "confirmed"}' > "$TMPDEV/WBS-ownership.jsonl"
+  run bash "$REPO/scripts/wbs.sh" update testproj
+  [ "$status" -eq 0 ]
+  grep -qxF -- '- [ ] Seven {issue: Issue-7, est: 9h}' "$TMPDEV/WBS.md"
+}
+
+@test "wbs update record save failure exits 4 and cleanup warns that the record was not saved (#754)" {
+  _seed754
+  _active754
+  _plan754 Issue-7 'est: 4-6h'
+  local blocker="$TMPDEV/.devagent-wbs-tmp.WBS-ownership.jsonl"
+  mkdir "$blocker"; touch "$blocker/x"   # the record's temp cannot be replaced
+  run bash "$REPO/scripts/wbs.sh" update testproj
+  [ "$status" -eq 4 ]
+  grep -qF 'Issue-7 {issue: Issue-7, est: 4-6h, est_src: confirmed}' "$TMPDEV/WBS.md"
+  local remedy="bash $REPO/scripts/wbs-estimate.sh confirm testproj Issue-7"
+  [[ "$output" == *"WBS.md was written but $TMPDEV/WBS-ownership.jsonl was not ("* ]]
+  [[ "$output" == *"fix the cause, reset them to ?w, and re-run: $remedy"* ]]
+  # the printed remedy: fix the cause, reset to ?w, run the line; the key is then owned
+  rm -rf "$blocker"
+  sed -i 's/est: 4-6h, est_src: confirmed/est: ?w, est_src: confirmed/' "$TMPDEV/WBS.md"
+  run $remedy
+  [ "$status" -eq 0 ]
+  grep -qF 'Issue-7 {issue: Issue-7, est: 4-6h, est_src: confirmed}' "$TMPDEV/WBS.md"
+  grep -qxF '{"issue": "Issue-7", "key": "est", "value": "4-6h", "src": "confirmed"}' "$TMPDEV/WBS-ownership.jsonl"
+  # cleanup maps exit 4 to its own warning
+  run grep -c 'WBS.md was updated but its ownership record was not saved' "$REPO/scripts/cleanup.sh"
+  [ "$output" -ge 1 ]
+}
+
+@test "wbs update record save failure with WBS.md unchanged exits 1 and names a plain re-run (#754)" {
+  printf '%s\n' '# testproj WBS' '' '- [ ] One {issue: Issue-1, est: 1w}' > "$TMPDEV/WBS.md"
+  cp "$TMPDEV/WBS.md" "$TMPROOT/before"
+  printf '%s\n%s\n' "$HDR754" '{"issue": "Issue-99", "key": "est", "value": "1h", "src": "confirmed"}' > "$TMPDEV/WBS-ownership.jsonl"
+  local blocker="$TMPDEV/.devagent-wbs-tmp.WBS-ownership.jsonl"
+  mkdir "$blocker"; touch "$blocker/x"
+  run bash "$REPO/scripts/wbs.sh" update testproj
+  [ "$status" -eq 1 ]
+  cmp "$TMPDEV/WBS.md" "$TMPROOT/before"
+  [[ "$output" != *"WBS.md was written"* ]]
+  [[ "$output" == *"cannot save $TMPDEV/WBS-ownership.jsonl ("*"); WBS.md is unchanged; fix the cause and re-run: /devagent:wbs update testproj"* ]]
+  # the printed remedy
+  rm -rf "$blocker"
+  run bash "$REPO/scripts/wbs.sh" update testproj
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TMPDEV/WBS-ownership.jsonl")" = "$HDR754" ]
+}

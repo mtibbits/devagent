@@ -36,7 +36,8 @@ step goes on, with the same exit:
 
 **A non-zero exit is not done (#749).** `wbs.sh update` exits 1 when it could
 not write `WBS.md` — for example the devDoc repository lock was held past
-its bound (spec §3.3). Then print its stderr verbatim and STOP: do not mark
+its bound (spec §3.3) — and 4 when it wrote `WBS.md` but could not save the
+estimate ownership record beside it (#754; its stderr names the remedy). Then print its stderr verbatim and STOP: do not mark
 the step `x` and do not run the completion handoff. Mark it stuck instead,
 which ends an `--auto` chain:
 
