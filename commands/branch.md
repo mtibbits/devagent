@@ -55,7 +55,7 @@ on that record:
   and creates nothing; the row stays `[ ]`. The message names two remedies:
   - restore it with `git branch <branch> <remote>/<branch>` (after fetching
     the remote that carries the PR) and re-run;
-  - or abandon the PR's commits and cut a fresh branch from the baseline: set
+  - or abandon the branch's commits and cut a fresh branch from the baseline: set
     `[context.<issue>].branch = ""` in the state file and re-run. Set it to
     `""`; do not delete the key, because a missing key reads the top-level
     `branch` while the issue is the active issue.
@@ -70,6 +70,8 @@ stops the chain with a non-zero exit and no `CHAIN:` line.
 The reuse path does not apply `.devagent-baseline`, `.devagent-type` or
 `.devagent-title`. It warns when `.devagent-baseline` is present, or when
 `.devagent-type` maps to a prefix other than the recorded branch's.
+To re-cut from a `.devagent-baseline` marker, delete the branch and set
+`[context.<issue>].branch = ""`, as for a missing branch.
 
 An unparseable state file now makes the step die before any branch is created
 (previously it died after `git checkout -b`, at the state write).

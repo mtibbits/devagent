@@ -80,7 +80,7 @@ if [ "$reuse" = true ]; then
     rc=0
     "$DEVAGENT_GIT" rev-parse --verify --quiet "refs/heads/$recorded_branch^{commit}" >/dev/null || rc=$?
     if [ "$rc" -eq 1 ]; then
-        die "recorded branch '$recorded_branch' for $issue_arg does not exist in $source_dir; refusing to cut a new branch from the baseline (the open PR's commits are on '$recorded_branch') — restore it with: git branch $recorded_branch <remote>/$recorded_branch (after a git fetch of the remote that carries the PR); or, to abandon the PR's commits and cut a fresh branch from the baseline, set [context.$issue_arg].branch = \"\" in $(state_path "$project") (set it to \"\", do not delete it: a missing key reads the top-level branch while $issue_arg is the active issue)"
+        die "recorded branch '$recorded_branch' for $issue_arg does not exist in $source_dir; refusing to cut a new branch from the baseline (the issue's commits, and any open PR's, are on '$recorded_branch') — restore it with: git branch $recorded_branch <remote>/$recorded_branch (after a git fetch of the remote that carries it); or, to abandon those commits and cut a fresh branch from the baseline, set [context.$issue_arg].branch = \"\" in $(state_path "$project") (set it to \"\", do not delete it: a missing key reads the top-level branch while $issue_arg is the active issue)"
     elif [ "$rc" -ne 0 ]; then
         die "could not check whether recorded branch '$recorded_branch' exists in $source_dir (git rev-parse exited $rc); refusing to guess — fix the repository and re-run"
     fi
@@ -88,7 +88,7 @@ if [ "$reuse" = true ]; then
     # markers that would have changed a first run are warned about, not applied.
     if [ -r "$issue_dir/.devagent-baseline" ]; then
         marker_ref="$(tr -d '\n' < "$issue_dir/.devagent-baseline")"
-        warn ".devagent-baseline ('$marker_ref') is not applied on a re-run: keeping recorded branch '$recorded_branch' and its recorded baseline_sha"
+        warn ".devagent-baseline ('$marker_ref') is not applied on a re-run: keeping recorded branch '$recorded_branch' and its recorded baseline_sha (to re-cut from the marker, delete the branch and set [context.$issue_arg].branch = \"\" in $(state_path "$project"))"
     fi
     if [ -r "$issue_dir/.devagent-type" ]; then
         marker_type="$(tr -d '\n' < "$issue_dir/.devagent-type")"

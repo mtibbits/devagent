@@ -468,6 +468,18 @@ EOF
     [ "$(_reused_count)" -eq 1 ]
 }
 
+@test "#1076 branch on an unparseable state file dies before any branch is created (D0)" {
+    echo "feature" > "$DEVDOC_DIR/Issue-1/.devagent-type"
+    echo "make widgets faster" > "$DEVDOC_DIR/Issue-1/.devagent-title"
+    printf 'this is = not = valid toml\n' >> "$(_STATE)"
+    run "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 1 ]
+    [[ "$output" == *'cannot read [context.Issue-1].branch (or worktree_path) from '* ]]
+    [ "$(git -C "$SOURCE_DIR" for-each-ref --format='%(refname:short)' refs/heads | sort | tr '\n' ' ')" = "main " ]
+    [ "$(_head)" = "main" ]
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 8 ' ' branch
+}
+
 @test "#1076 branch re-run warns that a per-issue baseline or type marker is not applied" {
     _first_run
     echo main > "$DEVDOC_DIR/Issue-1/.devagent-baseline"
