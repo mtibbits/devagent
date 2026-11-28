@@ -302,8 +302,10 @@ _doc_protected() {
   diff <(printf '%s\n' "$doc") <(printf '%s\n' "$cmds")
 }
 
-@test "#572 AC2 leg 1: all 17 PROTECTED sites complete bare against populated B at HEAD (override)" {
+@test "#572 AC2 leg 1: every PROTECTED site completes bare against populated B at HEAD (override)" {
   _complete_all "$SOURCE_DIR" override
+  _newcomers "$SOURCE_DIR" override
+  _runs_cover_doc
 }
 
 @test "#572 AC2 leg 2: every PROTECTED site refuses bare, naming both projects, both issues, and the source (#664 leg M)" {
@@ -341,26 +343,10 @@ _doc_protected() {
   local before after
   mkdir -p "$DOC_B/Issue-9x"
   before="$(_snap)"
-  local cmd
-  for cmd in \
-    "'$REPO/scripts/wbs-update.sh'" \
-    "'$REPO/scripts/wbs-order.sh'" \
-    "'$REPO/scripts/wbs-exclude.sh' Issue-12" \
-    "'$REPO/scripts/wbs-estimate.sh' confirm" \
-    "'$REPO/scripts/statusreport.sh'" \
-    "'$REPO/scripts/revise.sh'" \
-    "'$REPO/scripts/comments.sh'" \
-    "'$REPO/scripts/record-scope.sh'" \
-    "'$REPO/scripts/rederive.sh'" \
-    "'$REPO/scripts/born-red.sh'" \
-    "'$REPO/scripts/checklist-init.sh' '$DOC_B/Issue-9x'" \
-    "'$REPO/scripts/wbs-init.sh'" \
-    "'$REPO/scripts/run-suite.sh'" \
-    "'$REPO/scripts/depends.sh' Issue-9 on Issue-8" \
-    "'$REPO/scripts/next.sh'" \
-    "'$REPO/scripts/preship-evidence.sh'" \
-    "'$REPO/scripts/transition-draft-start.sh'" \
-  ; do
+  local cmd n=0
+  # every PROTECTED site, the newcomers included: the guard refuses before any
+  # effect, so they need no fixture of their own here
+  while IFS= read -r cmd; do
     # #659: pin run-suite's ISSUE so only the SCOPE guard can stop it. Unpinned, the
     # issue refusal alone would keep B unchanged even with no scope guard (leg 3 vacuous).
     case "$cmd" in
@@ -368,7 +354,10 @@ _doc_protected() {
       *)              _from_a guarded "$cmd" ;;
     esac
     [ "$status" -ne 0 ]
-  done
+    n=$((n + 1))
+  done < <(_protected_cmds)
+  # floor: every PROTECTED row of the doc ran (register: Issue-151)
+  [ "$n" -eq "$(_doc_protected | grep -c .)" ]
   after="$(_snap)"
   [ "$before" = "$after" ]
   # mutation 1: an APPEND to a tracked file must redden the check (the exact

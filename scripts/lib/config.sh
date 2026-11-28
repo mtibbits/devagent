@@ -43,6 +43,8 @@ _config_field_is_path() {
 #                            time (US = $'\x1f'), so a later read for another
 #                            project, or under another config home, misses
 #   _CONFIG_SRC_HANDOFF_DIR  that read's stdout, as $( … ) captured it (rc 0 only)
+# A relative DA_HOME or HOME hands nothing forward: config_path resolves it
+# against $PWD, so after a cd the same key string would name another config.
 # NEVER exported: an inherited value would cross into children that resolve a
 # different project (register Issue-570, the #570 stale-env class). The read
 # side therefore ignores a pair carrying the export attribute, and a child
@@ -51,6 +53,10 @@ _config_field_is_path() {
 # guard and a later read in the SAME process (no script writes source_dir).
 config_src_handoff_set() {
   unset _CONFIG_SRC_HANDOFF_KEY _CONFIG_SRC_HANDOFF_DIR
+  local v
+  for v in "${DA_HOME:-/}" "${HOME:-/}"; do
+    case "$v" in /*|[A-Za-z]:[/\\]*) ;; *) return 0 ;; esac
+  done
   _CONFIG_SRC_HANDOFF_KEY="$1"$'\x1f'"${DA_HOME:-}"$'\x1f'"${HOME:-}"
   _CONFIG_SRC_HANDOFF_DIR="$2"
 }

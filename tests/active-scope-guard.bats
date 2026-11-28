@@ -286,6 +286,22 @@ config_get_project_field projB devdoc_dir"
   _read_spawned "$DOC_B"
 }
 
+@test "handoff: a relative DA_HOME hands nothing forward; the read spawns once (#664)" {
+  local rel
+  rel="$(realpath --relative-to="$SRC_B" "$HOME/.claude/devagent")"
+  case "$rel" in /*|[A-Za-z]:*) false ;; esac   # the fixture must yield a relative path
+  _hrun "$SRC_B" "export DA_HOME='$rel'
+active_resolve_project_try ''
+active_guard_scope demo
+echo \"key=[\${_CONFIG_SRC_HANDOFF_KEY+set}]\"
+_mark
+config_get_project_field projB source_dir"
+  [ "$status" -eq 0 ] || { echo "rc=$status: $output"; false; }
+  [ "${lines[0]}" = "key=[]" ]
+  [ "${lines[1]}" = "$SRC_B" ]
+  [ "$(_spawns_after_mark)" -eq 1 ]
+}
+
 @test "handoff: a read for ANOTHER project still spawns (#664)" {
   _hrun "$SRC_B" "active_resolve_project_try ''
 active_guard_scope demo
