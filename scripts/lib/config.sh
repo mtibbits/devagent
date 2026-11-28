@@ -107,9 +107,11 @@ config_get_project_field() {
 # per name; 2+N spawns). get-each's stderr is discarded: on its rc 2 (an
 # unreadable config) the fallback is silent, because the reference path reports
 # the same failure in CONFIG_EACH_ERR; on any other rc, or a record not framed
-# `^[01]<TAB>`, it warns once, then falls back. Records are split into lines by
-# mapfile and into fields by parameter expansion, never an IFS read (register
-# Issue-782: a TAB-delimited read collapses an empty field).
+# `^[01]<TAB>`, it warns once, then falls back. On the guard's undecidable leg
+# that warning is a second stderr line beside the spec §7.5 one; it fires only
+# on a config get-each cannot frame. Records are split into lines by mapfile and
+# into fields by parameter expansion, never an IFS read (register Issue-782: a
+# TAB-delimited read collapses an empty field).
 config_get_project_field_each() {
   local field="${1:-}" out="" rc=0 line rest name val code ok=1 is_path=1
   local -a recs=()

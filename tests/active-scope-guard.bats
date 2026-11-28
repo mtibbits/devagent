@@ -278,6 +278,14 @@ config_get_project_field projB source_dir"
   _read_spawned "$SRC_B"
 }
 
+@test "handoff: a read of another FIELD of the resolved project still spawns (#664)" {
+  _hrun "$SRC_B" "active_resolve_project_try ''
+active_guard_scope demo
+_mark
+config_get_project_field projB devdoc_dir"
+  _read_spawned "$DOC_B"
+}
+
 @test "handoff: a read for ANOTHER project still spawns (#664)" {
   _hrun "$SRC_B" "active_resolve_project_try ''
 active_guard_scope demo

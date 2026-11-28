@@ -2540,7 +2540,7 @@ bare while the pointer names a different project acts on the pointer's
 project — both Issue-553 misfires (`wbs.sh update` writing another project's
 WBS; `preship-evidence.sh` resolving another project's issue) were this shape.
 Since #572, every PROTECTED resolving script (triage: the normative
-`docs/resolver-scope-triage.md`, 19 PROTECTED / 4 EXEMPT of the 23-member
+`docs/resolver-scope-triage.md`, 20 PROTECTED / 5 EXEMPT of the 25-member
 universe, pinned by `tests/resolver-scope-triage.bats`) calls
 `active_guard_scope` after its own validation and before any read, write, cd,
 or network call. The guard is tri-state:
@@ -2559,6 +2559,14 @@ or network call. The guard is tri-state:
   enumeration itself failed — the two causes are distinguished) → allow with
   ONE stderr warning that names the resolved project and its resolution
   source; that warning is a contract, not diagnostics.
+
+Since #664 the guard also hands the resolved project's `source_dir` forward to
+the rest of the same shell. When its fast-path read exits 0, the value is kept in
+a never-exported shell-variable pair keyed on the project, `DA_HOME` and `HOME`,
+cleared on every guard entry, and a later `config_get_project_field <project>
+source_dir` in that shell answers from it without a spawn (contract: the C3
+comment in `scripts/lib/config.sh`). The one staleness window is `config.toml`
+edited between the guard and such a read in the same process.
 
 Per-call opt-out: `DEVAGENT_SCOPE_GUARD_OVERRIDE=1` — truth-valued, not
 presence-valued (empty/`0`/`false` do not disable), per-call, and NOT a

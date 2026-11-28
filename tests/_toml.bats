@@ -585,7 +585,7 @@ EOF
   [ -z "$output" ]
 }
 
-@test "get-each refuses rc 3 with empty stdout: TAB in a name, LF in a name, CR in a value, LF in a value (#664)" {
+@test "get-each refuses rc 3 with empty stdout: TAB in a name, LF in a name, CR in a value, LF in a value, LF in any table path (#664)" {
   local f="$DA_HOME/e.toml"
   # leg 1: TAB in a name
   printf '[project.ok]\nsource_dir = "/ok"\n[project."a\\tb"]\nsource_dir = "/t"\n' > "$f"
@@ -607,4 +607,16 @@ EOF
   run --separate-stderr python3 "$TOML" get-each "$f" project source_dir
   [ "$status" -eq 3 ]; [ -z "$output" ]
   [[ "$stderr" == *"'project.l' cannot be printed on one line"* ]]
+  # leg 5: LF in a dotted name, which the prefix filter would skip while
+  # config_list_projects yields its phantom `a`
+  printf '[project.ok]\nsource_dir = "/ok"\n[project."a\\nb.c"]\nsource_dir = "/x"\n' > "$f"
+  run --separate-stderr python3 "$TOML" get-each "$f" project source_dir
+  [ "$status" -eq 3 ]; [ -z "$output" ]
+  [[ "$stderr" == *"cannot be printed on one line"* ]]
+  # leg 6: LF in a top-level path outside <table>, which config_list_projects
+  # still reads as project.evil
+  printf '[project.ok]\nsource_dir = "/ok"\n["zz\\nproject.evil"]\nsource_dir = "/e"\n' > "$f"
+  run --separate-stderr python3 "$TOML" get-each "$f" project source_dir
+  [ "$status" -eq 3 ]; [ -z "$output" ]
+  [[ "$stderr" == *"cannot be printed on one line"* ]]
 }

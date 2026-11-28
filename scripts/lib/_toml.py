@@ -469,15 +469,18 @@ def main(argv: list[str]) -> int:
         #                             <value> is exactly the text it prints (_get_text)
         #   1<TAB><name><TAB>         that `get` would exit 1: the key is absent, its
         #                             value is a table, or it is a value get cannot print
-        # The names are exactly those config_list_projects yields for <table> =
-        # project, in its order: list-tables' paths, kept where `awk -F. '$1==<table>
+        # On rc 0 the names are exactly those config_list_projects yields for
+        # <table> = project, in its order: list-tables' paths, kept where `awk -F. '$1==<table>
         # && NF==2'` keeps them, so an empty name and a name holding "." are skipped.
         # A quoted top-level ["project.x"] is such a path, so its phantom x is a 1
         # record (its `get` walks project -> x and misses). <key> is walked with
         # _walk, as get does, so a dotted key (paths.x) works.
         # rc 0  printed; no records when <table> is absent or not a table
         # rc 2  usage (fewer than 3 args), or <file> missing/unparseable (as get)
-        # rc 3  a name holds TAB, CR or LF, or a 0 record's value holds CR or LF:
+        # rc 3  any table path holds CR or LF (config_list_projects' line-based awk
+        #       would split it into names no record matches: a dotted
+        #       [project."a\nb.c"] or a top-level ["zz\nproject.x"]), a name holds
+        #       TAB, or a 0 record's value holds CR or LF:
         #       nothing on stdout (the get-list #654 precedent: a record that cannot
         #       be framed on one line is refused at the source)
         if len(rest) < 2:
@@ -491,7 +494,12 @@ def main(argv: list[str]) -> int:
             return 2
         prefix = table + "."
         records = []
-        for t in _list_tables(data):
+        tables = _list_tables(data)
+        for t in tables:
+            if "\n" in t or "\r" in t:
+                print(f"_toml: table path {t!r} cannot be printed on one line", file=sys.stderr)
+                return 3
+        for t in tables:
             if not t.startswith(prefix):
                 continue
             name = t[len(prefix):]

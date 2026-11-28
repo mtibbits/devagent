@@ -69,6 +69,7 @@ IFS=',' read -r -a NS <<< "$PROJECTS"
 for n in "${NS[@]}"; do
   [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -ge 2 ] || _env_die "--projects: each N must be a whole number >= 2 (got '$n')"
 done
+for n in "${!NS[@]}"; do NS[$n]=$((10#${NS[$n]})); done   # "08" is eight, not an octal error
 [ -n "${EPOCHREALTIME:-}" ] || _env_die "needs bash >= 5 for EPOCHREALTIME (this is bash ${BASH_VERSION})"
 [ -d "$TREE" ] || _env_die "--tree '$TREE' is not a directory"
 TREE="$(cd "$TREE" && pwd)"

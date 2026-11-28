@@ -263,7 +263,7 @@ EOF
   [ "$(grep -c . "$BATS_TEST_TMPDIR/each.err")" -eq 1 ]
 }
 
-@test "each: TAB-in-name and LF-in-value configs take the reference path and still equal the reference (#664)" {
+@test "each: TAB-in-name, LF-in-value and line-break table path configs take the reference path and still equal the reference (#664)" {
   type config_get_project_field_each
   printf '[project.ok]\nsource_dir = "/ok"\n[project."a\\tb"]\nsource_dir = "/t"\n' > "$DA_HOME/config.toml"
   _each_shim
@@ -273,6 +273,12 @@ EOF
   printf '[project.ok]\nsource_dir = "/ok"\n[project.l]\nsource_dir = "a\\nb"\n' > "$DA_HOME/config.toml"
   _each_eq source_dir
   grep -q $'^py\t[^\t]*\tlist-tables\t' "$BATS_TEST_TMPDIR/py.log"
+  # a dotted name holding LF: config_list_projects yields the phantom `a`, and so
+  # must the arrays (get-each refuses the path, so the reference path answers)
+  printf '[project.ok]\nsource_dir = "/ok"\n[project."a\\nb.c"]\nsource_dir = "/x"\n' > "$DA_HOME/config.toml"
+  _each_eq source_dir
+  grep -q $'^py\t[^\t]*\tlist-tables\t' "$BATS_TEST_TMPDIR/py.log"
+  grep -qx $'1\ta\t' "$BATS_TEST_TMPDIR/each.out"
 }
 
 @test "each: unparseable and missing config return 2 with the _toml message in CONFIG_EACH_ERR (#664)" {

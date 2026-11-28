@@ -15,9 +15,12 @@ BENCH="$REPO/tests/bench/scope-guard-bench.sh"
 setup_file() {
   # one --count-only run at N=2 and N=6 serves both ledger tests
   BENCH_OUT="$BATS_FILE_TMPDIR/bench.out"
+  # errexit is on here: capture the rc, or a failing bench aborts setup_file and
+  # the ledger tests never print bench.err
+  local rc=0
   bash "$BENCH" --count-only --projects 2,6 \
-    > "$BENCH_OUT" 2> "$BATS_FILE_TMPDIR/bench.err"
-  echo "$?" > "$BATS_FILE_TMPDIR/bench.rc"
+    > "$BENCH_OUT" 2> "$BATS_FILE_TMPDIR/bench.err" || rc=$?
+  echo "$rc" > "$BATS_FILE_TMPDIR/bench.rc"
   export BENCH_OUT
 }
 
@@ -89,6 +92,12 @@ _ledger() {
 
 @test "bench: script_spawns fast=2 undecidable=4 mismatch=5 arg=1 at N=2 and N=6 (#664)" {
   _ledger script_spawns fast:2 undecidable:4 mismatch:5 arg:1
+}
+
+@test "bench: a zero-padded N (08) counts as eight, not an octal error (#664)" {
+  run bash "$BENCH" --count-only --projects 08
+  [ "$status" -eq 0 ] || { echo "rc=$status: $output"; false; }
+  [[ "$output" == *"projects=8 leg=fast "* ]]
 }
 
 @test "bench: refuses --reps 4 without --count-only, rc 2 (#664 AC1 reps >= 5)" {
