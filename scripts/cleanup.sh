@@ -143,8 +143,10 @@ if [ -f "$issue_dir/potholes-promotion.md" ] || grep -q 'lessonslearned:' "$issu
         || die "pothole-promotion check failed (#586) — see above"
 fi
 
-# Restore source tree to base branch.
-( cd "$source_dir" && "$DEVAGENT_GIT" checkout "$base_branch" )
+# Restore source tree to base branch. --no-overwrite-ignore (#1075): git
+# refuses, naming the file, rather than overwrite an ignored file the base branch
+# tracks; under set -e that exits here, before the EXIT trap and the row mark.
+( cd "$source_dir" && "$DEVAGENT_GIT" checkout --no-overwrite-ignore "$base_branch" )
 
 # #749: the close, in order — the devDoc repository lock in TWO holds, never
 # across a network call (spec §3.3; commands/cleanup.md has the narrative):
