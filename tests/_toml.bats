@@ -420,3 +420,191 @@ PY
   [ "$status" -eq 2 ]
   [[ "$stderr" != *Traceback* ]]
 }
+
+# ---- #664: get-each <file> <table> <key> ------------------------------------
+# The reference get-each must equal, record for record: the names list-tables
+# plus config_list_projects' awk rule yields (empty names dropped), each with
+# the rc and bytes of one `get <file> <table>.<name>.<key>`.
+_ge_ref() {
+  local f="$1" t="$2" k="$3" name val rc
+  python3 "$TOML" list-tables "$f" | awk -F. -v t="$t" '$1 == t && NF == 2 { print $2 }' |
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    rc=0; val="$(python3 "$TOML" get "$f" "$t.$name.$k" 2>/dev/null)" || rc=$?
+    if [ "$rc" -eq 0 ]; then printf '0\t%s\t%s\n' "$name" "$val"; else printf '1\t%s\t\n' "$name"; fi
+  done
+}
+# _ge_cmp <file> [table] [key] — get-each's stdout equals _ge_ref byte for byte
+_ge_cmp() {
+  local f="$1" t="${2:-project}" k="${3:-source_dir}"
+  python3 "$TOML" get-each "$f" "$t" "$k" > "$BATS_TEST_TMPDIR/each" || return 1
+  _ge_ref "$f" "$t" "$k" > "$BATS_TEST_TMPDIR/ref"
+  cmp "$BATS_TEST_TMPDIR/each" "$BATS_TEST_TMPDIR/ref" \
+    || { echo "--- get-each"; cat -A "$BATS_TEST_TMPDIR/each"; echo "--- reference"; cat -A "$BATS_TEST_TMPDIR/ref"; false; }
+}
+
+@test "get-each prints one 0/1 record per project sub-table in document order (#664)" {
+  local f="$DA_HOME/e.toml"
+  cat > "$f" <<'EOF'
+[project.b]
+source_dir = "/b"
+
+[project.a]
+devdoc_dir = "/x"
+
+[project.c]
+source_dir = "/c"
+EOF
+  run --separate-stderr python3 "$TOML" get-each "$f" project source_dir
+  [ "$status" -eq 0 ]
+  [ "$output" = $'0\tb\t/b\n1\ta\t\n0\tc\t/c' ]
+  _ge_cmp "$f"
+}
+
+@test "get-each value equals get's output for every project: string, empty string, int, bool, list, non-ASCII, backslash path (#664)" {
+  local f="$DA_HOME/e.toml"
+  cat > "$f" <<'EOF'
+[project.s]
+source_dir = "/srv/x y"
+[project.e]
+source_dir = ""
+[project.i]
+source_dir = 5
+[project.t]
+source_dir = true
+[project.l]
+source_dir = ["a", "b"]
+[project.u]
+source_dir = "/srv/ünï/ß"
+[project.w]
+source_dir = 'C:\src\x'
+EOF
+  _ge_cmp "$f"
+  [ "$(grep -c . "$BATS_TEST_TMPDIR/each")" -eq 7 ]
+  grep -q $'^0\tw\tC:\\\\src\\\\x$' "$BATS_TEST_TMPDIR/each"
+}
+
+@test "get-each: a table-valued key is a 1 record, as get exits 1 (#664)" {
+  local f="$DA_HOME/e.toml"
+  printf '[project.x.source_dir]\na = 1\n[project.y]\nsource_dir = "/y"\n' > "$f"
+  run python3 "$TOML" get "$f" project.x.source_dir
+  [ "$status" -eq 1 ]
+  run --separate-stderr python3 "$TOML" get-each "$f" project source_dir
+  [ "$status" -eq 0 ]
+  [ "$output" = $'1\tx\t\n0\ty\t/y' ]
+  _ge_cmp "$f"
+}
+
+@test "get-each: a value get cannot print ([{a=1}]) is a 1 record with rc 0 while get keeps rc 1; a float and a datetime equal get's bytes (#664)" {
+  local f="$DA_HOME/e.toml"
+  printf '[project.q]\nsource_dir = [{a = 1}]\n[project.f]\nsource_dir = 1.5\n[project.d]\nsource_dir = 1979-05-27T07:32:00Z\n' > "$f"
+  run python3 "$TOML" get "$f" project.q.source_dir
+  [ "$status" -eq 1 ]
+  run --separate-stderr python3 "$TOML" get-each "$f" project source_dir
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = $'1\tq\t' ]
+  _ge_cmp "$f"
+  grep -q $'^0\tf\t1.5$' "$BATS_TEST_TMPDIR/each"
+}
+
+@test "get-each walks a dotted key (paths.x) as get does (#664)" {
+  local f="$DA_HOME/e.toml"
+  printf '[project.a.paths]\nx = "/p"\n[project.b]\nsource_dir = "/b"\n' > "$f"
+  run --separate-stderr python3 "$TOML" get-each "$f" project paths.x
+  [ "$status" -eq 0 ]
+  [ "$output" = $'0\ta\t/p\n1\tb\t' ]
+  _ge_cmp "$f" project paths.x
+}
+
+@test "get-each prints a quoted top-level [\"project.x\"] as a 1 record, matching config_list_projects (#664)" {
+  local f="$DA_HOME/e.toml"
+  printf '["project.x"]\nsource_dir = "/phantom"\n[project.a]\nsource_dir = "/a"\n' > "$f"
+  # config_list_projects' own rule yields the phantom x
+  run bash -c "python3 '$TOML' list-tables '$f' | awk -F. '\$1==\"project\" && NF==2 { print \$2 }'"
+  [ "$output" = $'x\na' ]
+  run --separate-stderr python3 "$TOML" get-each "$f" project source_dir
+  [ "$status" -eq 0 ]
+  [ "$output" = $'1\tx\t\n0\ta\t/a' ]
+  _ge_cmp "$f"
+}
+
+@test "get-each ends every record, the last included, in LF (#664)" {
+  local f="$DA_HOME/e.toml"
+  printf '[project.a]\nsource_dir = "/a"\n[project.b]\ndevdoc_dir = "/d"\n' > "$f"
+  python3 "$TOML" get-each "$f" project source_dir > "$BATS_TEST_TMPDIR/each"
+  [ "$(wc -l < "$BATS_TEST_TMPDIR/each" | tr -d ' ')" -eq 2 ]
+  [ "$(tail -c 1 "$BATS_TEST_TMPDIR/each" | od -An -tx1 | tr -d ' ')" = "0a" ]
+  # no CR anywhere (main()'s #294 reconfigure)
+  ! grep -q $'\r' "$BATS_TEST_TMPDIR/each"
+}
+
+@test "get-each skips an empty name, a dotted quoted name and non-table values, as config_list_projects does (#664)" {
+  local f="$DA_HOME/e.toml"
+  cat > "$f" <<'EOF'
+[project]
+foo = 1
+
+[project.""]
+source_dir = "/empty"
+
+[project."a.b"]
+source_dir = "/dotted"
+
+[project.ok]
+source_dir = "/ok"
+EOF
+  run --separate-stderr python3 "$TOML" get-each "$f" project source_dir
+  [ "$status" -eq 0 ]
+  [ "$output" = $'0\tok\t/ok' ]
+  _ge_cmp "$f"
+}
+
+@test "get-each: no [project], project = \"x\", and [[project]] all print nothing, rc 0 (#664)" {
+  local f="$DA_HOME/e.toml" body
+  for body in '[defaults]\nx = 1\n' 'project = "x"\n' '[[project]]\nsource_dir = "/a"\n'; do
+    printf "$body" > "$f"
+    run --separate-stderr python3 "$TOML" get-each "$f" project source_dir
+    [ "$status" -eq 0 ] || { echo "body=$body rc=$status" >&2; return 1; }
+    [ -z "$output" ] || { echo "body=$body printed: $output" >&2; return 1; }
+  done
+}
+
+@test "get-each on an unparseable or missing file exits 2; with two args exits 2 (#664)" {
+  local f="$DA_HOME/e.toml"
+  printf 'x = [\n' > "$f"
+  run --separate-stderr python3 "$TOML" get-each "$f" project source_dir
+  [ "$status" -eq 2 ]
+  [[ "$stderr" == "_toml: "*"e.toml: "* ]]   # the path as python prints it (Windows form on Git Bash)
+  [ -z "$output" ]
+  run --separate-stderr python3 "$TOML" get-each "$DA_HOME/absent.toml" project source_dir
+  [ "$status" -eq 2 ]
+  [[ "$stderr" == "_toml: "*"absent.toml: "* ]]
+  printf '[project.a]\nsource_dir = "/a"\n' > "$f"
+  run --separate-stderr python3 "$TOML" get-each "$f" project
+  [ "$status" -eq 2 ]
+  [ -z "$output" ]
+}
+
+@test "get-each refuses rc 3 with empty stdout: TAB in a name, LF in a name, CR in a value, LF in a value (#664)" {
+  local f="$DA_HOME/e.toml"
+  # leg 1: TAB in a name
+  printf '[project.ok]\nsource_dir = "/ok"\n[project."a\\tb"]\nsource_dir = "/t"\n' > "$f"
+  run --separate-stderr python3 "$TOML" get-each "$f" project source_dir
+  [ "$status" -eq 3 ]; [ -z "$output" ]
+  [[ "$stderr" == *"cannot be printed on one line"* ]]
+  # leg 2: LF in a name
+  printf '[project.ok]\nsource_dir = "/ok"\n[project."a\\nb"]\nsource_dir = "/n"\n' > "$f"
+  run --separate-stderr python3 "$TOML" get-each "$f" project source_dir
+  [ "$status" -eq 3 ]; [ -z "$output" ]
+  [[ "$stderr" == *"cannot be printed on one line"* ]]
+  # leg 3: CR in a value
+  printf '[project.ok]\nsource_dir = "/ok"\n[project.c]\nsource_dir = "a\\rb"\n' > "$f"
+  run --separate-stderr python3 "$TOML" get-each "$f" project source_dir
+  [ "$status" -eq 3 ]; [ -z "$output" ]
+  [[ "$stderr" == *"'project.c' cannot be printed on one line"* ]]
+  # leg 4: LF in a value
+  printf '[project.ok]\nsource_dir = "/ok"\n[project.l]\nsource_dir = "a\\nb"\n' > "$f"
+  run --separate-stderr python3 "$TOML" get-each "$f" project source_dir
+  [ "$status" -eq 3 ]; [ -z "$output" ]
+  [[ "$stderr" == *"'project.l' cannot be printed on one line"* ]]
+}

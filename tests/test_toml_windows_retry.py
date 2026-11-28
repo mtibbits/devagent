@@ -151,6 +151,8 @@ def test_load_retry_wiring():
                 assert seen == [True], f"get must _load(retry=True); saw {seen}"
                 seen.clear(); toml.main(["list-keys", str(f)])
                 assert seen == [True], f"list-keys must _load(retry=True); saw {seen}"
+                seen.clear(); toml.main(["get-each", str(f), "project", "source_dir"])
+                assert seen == [True], f"get-each must _load(retry=True) once; saw {seen}"
                 seen.clear(); toml.main(["set", str(f), "k2", '"w"'])
                 assert seen == [False], f"locked mutation must _load(retry=False); saw {seen}"
         finally:
