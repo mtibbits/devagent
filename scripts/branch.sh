@@ -57,13 +57,11 @@ issue_dir="$(issue_context_dir "$project" "$issue_arg" 2>/dev/null || true)"
 # resolved before any work so a checklist without the row dies with nothing done.
 self_num="$(checklist_step_num_by_name "$issue_dir/checklist.md" branch)" || die "no step named 'branch' in $issue_dir/checklist.md"
 
-# #1076: a revision re-runs this step. When the issue already has a recorded
-# branch, check THAT branch out instead of computing a name and creating it
-# (which died "already exists", or after a title change cut a second branch from
-# the baseline). Non-worktree path only: a recorded worktree_path or
-# use_worktree = true falls through unchanged (#944 owns that path). This is a
-# second `git checkout` site beside the create path's, so #1075's
-# --no-overwrite-ignore must cover both, whichever lands second.
+# #1076: a revision re-runs this step; check out the issue's recorded branch
+# instead of cutting a new one. Non-worktree path only: a recorded worktree_path
+# or use_worktree = true falls through unchanged (#944). A second `git checkout`
+# site: #1075's --no-overwrite-ignore must cover it too.
+reuse=false
 recorded_branch="$(state_ctx_get "$project" branch "$issue_arg")" \
     || die "cannot read [context.$issue_arg].branch (or worktree_path) from $(state_path "$project")"
 case "$recorded_branch" in null|'""') recorded_branch="" ;; esac
@@ -72,9 +70,10 @@ if [ -n "$recorded_branch" ]; then
         || die "cannot read [context.$issue_arg].branch (or worktree_path) from $(state_path "$project")"
     case "$recorded_wt" in null|'""') recorded_wt="" ;; esac
     reuse_use_worktree="$(config_get_project_field "$project" use_worktree 2>/dev/null || echo false)"
+    if [ -z "$recorded_wt" ] && [ "$reuse_use_worktree" != "true" ]; then reuse=true; fi
 fi
-if [ -n "$recorded_branch" ] && [ -z "$recorded_wt" ] && [ "$reuse_use_worktree" != "true" ]; then
-    source_dir="$(config_get_project_field "$project" source_dir 2>/dev/null || true)"
+if [ "$reuse" = true ]; then
+    source_dir="$(config_get_project_field "$project" source_dir)"
     [ -n "$source_dir" ] || die "no source_dir configured for '$project'"
     cd "$source_dir" || die "cannot enter source_dir '$source_dir'"
     # Three outcomes: 0 present, 1 absent, anything else = cannot tell.

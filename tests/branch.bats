@@ -294,14 +294,8 @@ PY
 _STATE() { printf '%s\n' "$HOME/.claude/devagent/state/$TEST_PROJECT.toml"; }
 
 # _ctx <key> / _top <key>: the issue-table / top-level value of <key>.
-_ctx() {
-    local st; st="$(_STATE)"
-    python3 "$DEVAGENT_ROOT/scripts/lib/_toml.py" get "$st" "context.Issue-1.$1"
-}
-_top() {
-    local st; st="$(_STATE)"
-    python3 "$DEVAGENT_ROOT/scripts/lib/_toml.py" get "$st" "$1"
-}
+_ctx() { _devagent_toml get "$(_STATE)" "context.Issue-1.$1"; }
+_top() { _devagent_toml get "$(_STATE)" "$1"; }
 
 # _rev2: append a Revision 2 block with the REAL producer (revise.sh's call).
 _rev2() {
@@ -331,8 +325,7 @@ _first_run() {
     git -C "$SOURCE_DIR" checkout -q main
     git -C "$SOURCE_DIR" commit -q --allow-empty -m "main moves"
     _rev2
-    local st; st="$(_STATE)"
-    python3 "$DEVAGENT_ROOT/scripts/lib/_toml.py" set-many "$st" \
+    _devagent_toml set-many "$(_STATE)" \
         int context.Issue-1.last_step 0 str context.Issue-1.last_step_name ""
 }
 
@@ -395,13 +388,12 @@ _reused_count() {
 
 @test "#1076 branch re-run after the recorded branch is set to \"\" cuts a fresh branch by the existing path" {
     _first_run
-    local cl="$DEVDOC_DIR/Issue-1/checklist.md" st
+    local cl="$DEVDOC_DIR/Issue-1/checklist.md"
     git -C "$SOURCE_DIR" branch -q -D feat/1-make-widgets-faster
     run "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
     [ "$status" -eq 1 ]
     # The "" remedy, in the shape the message names (set it, do not delete it).
-    st="$(_STATE)"
-    python3 "$DEVAGENT_ROOT/scripts/lib/_toml.py" set "$st" context.Issue-1.branch '""'
+    _devagent_toml set "$(_STATE)" context.Issue-1.branch '""'
     run "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
     [ "$status" -eq 0 ]
     [ "$(_head)" = "feat/1-make-widgets-faster" ]
@@ -444,14 +436,8 @@ EOF
 
 @test "#1076 branch re-run never takes the reuse path with use_worktree=true (#944 owns it)" {
     _first_run
-    python3 - "$HOME/.claude/devagent/config.toml" "$TEST_PROJECT" "$DEVAGENT_TMP/wtroot" <<'PY'
-import sys, re
-path, proj, root = sys.argv[1:]
-text = open(path).read()
-insert = f'use_worktree   = true\nworktree_root  = "{root}"\n'
-text = re.sub(rf'(\[project\.{re.escape(proj)}\]\n)', r'\1' + insert, text, count=1)
-open(path, 'w').write(text)
-PY
+    devagent_config_set_bool "$HOME/.claude/devagent/config.toml" "project.$TEST_PROJECT.use_worktree" true
+    devagent_config_set "$HOME/.claude/devagent/config.toml" "project.$TEST_PROJECT.worktree_root" "$DEVAGENT_TMP/wtroot"
     run "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
     [[ "$output" != *"reused"* ]]
     [ "$(_reused_count)" -eq 0 ]
@@ -460,8 +446,7 @@ PY
 
 @test "#1076 branch re-run never takes the reuse path with a recorded worktree_path (#944 owns it)" {
     _first_run
-    local st; st="$(_STATE)"
-    python3 "$DEVAGENT_ROOT/scripts/lib/_toml.py" set "$st" context.Issue-1.worktree_path "\"$DEVAGENT_TMP/handmade\""
+    devagent_state_set "$(_STATE)" context.Issue-1.worktree_path "$DEVAGENT_TMP/handmade"
     run "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
     [[ "$output" != *"reused"* ]]
     [ "$(_reused_count)" -eq 0 ]
