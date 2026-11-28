@@ -14,7 +14,7 @@
 # cannot be read as `unreadable question:`; they write nothing.
 # Every refusal asserts the exact code, the refusal line and a byte-identical
 # `_snap`. Every answer here is a block written by hand (_block); no test runs
-# answer.sh, which is #964's.
+# #964's answer script.
 bats_require_minimum_version 1.5.0
 
 load 'lib/bats-helpers'
