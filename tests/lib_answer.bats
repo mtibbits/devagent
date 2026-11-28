@@ -3,7 +3,8 @@
 # landed). Its Windows evidence is the hand-run file in the issue directory.
 # tests/lib_answer.bats — #1244: the read side of an operator answer in
 # scripts/lib/question-actions.sh: a question's state (open, unfinished,
-# done), a key of its `## Answer` block, and the list of an issue's questions.
+# done), a key of its `## Answer` block, the list of an issue's questions, and
+# the reader a step finds its answer through (answer_for_step).
 # Every answer here is a block written by hand (_block); no test runs
 # answer.sh, which is #964's.
 bats_require_minimum_version 1.5.0
@@ -325,4 +326,181 @@ _fresh() {
   [ "${#lines[@]}" -eq 2 ]
   [ "${lines[0]}" = "open${TAB}-${TAB}-${TAB}blocking${TAB}$D/STUCK" ]
   [ "${lines[1]}" = "open${TAB}01${TAB}draft${TAB}blocking${TAB}$D/questions/01-draft.md" ]
+}
+
+# ---- answer_for_step -----------------------------------------------------------
+
+# _answered <step> <NN> <option> [notify]: a record in $D whose answer is done.
+# The option `(none)` makes it a text-only answer.
+_answered() {
+  local text="(none)"
+  [ "$3" != "(none)" ] || text="Run round 4, then stop."
+  _rec "$D" "$1" "$2" "${4:-}"
+  _block "$D/questions/$2-$1.md" "$3" "$text" 2026-11-28T10:00:00-05:00
+}
+
+@test "read: the newest done answer for the step, as path TAB option" {
+  _lib
+  [ "$(type -t answer_for_step)" = function ]
+  # No questions/ directory, then one open record: no answer yet.
+  [ ! -e "$D/questions" ]
+  run answer_for_step "$D" improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  _rec "$D" improve 01
+  run answer_for_step "$D" improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  _block "$D/questions/01-improve.md" a "(none)" 2026-11-28T10:00:00-05:00
+  run answer_for_step "$D" improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "$D/questions/01-improve.md${TAB}a" ]
+  # A newer done answer supersedes it; a text-only answer prints (none).
+  _answered improve 02 "(none)"
+  run answer_for_step "$D" improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "$D/questions/02-improve.md${TAB}(none)" ]
+  # An unfinished newer record changes nothing.
+  _rec "$D" improve 03
+  _block "$D/questions/03-improve.md" b "(none)"
+  [ "$(question_state "$D/questions/03-improve.md")" = unfinished ]
+  run answer_for_step "$D" improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "$D/questions/02-improve.md${TAB}(none)" ]
+  # The Step: header decides, not the file name: a record named for commit
+  # whose header names improve is improve's answer and not commit's.
+  _answered improve 04 b
+  mv "$D/questions/04-improve.md" "$D/questions/04-commit.md"
+  [ "$(question_step "$D/questions/04-commit.md")" = improve ]
+  run answer_for_step "$D" improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "$D/questions/04-commit.md${TAB}b" ]
+  run answer_for_step "$D" commit
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  # A done block with no Option: line at all, written by hand: the second
+  # field is (none), never empty.
+  _rec "$D" improve 05
+  printf '\n## Answer\n\nText:        Stop here.\nDone:        t\n' >> "$D/questions/05-improve.md"
+  run ! grep -q '^Option:' "$D/questions/05-improve.md"
+  run answer_for_step "$D" improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "$D/questions/05-improve.md${TAB}(none)" ]
+}
+
+@test "read: the STUCK is never returned, numbers compare as integers, and a missing issue directory returns 1" {
+  _answered improve 99 a
+  _answered improve 100 b
+  run answer_for_step "$D" improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "$D/questions/100-improve.md${TAB}b" ]
+  # A question STUCK for the step whose answer is done, with a higher number:
+  # the list has it, and the reader still returns the record.
+  question_render "$BATS_TEST_TMPDIR/q.md" toy Issue-7 improve 5 r "4 scope" 101 t > "$D/STUCK"
+  _block "$D/STUCK" a "(none)" 2026-11-28T10:00:00-05:00
+  run question_list "$D"
+  [ "${#lines[@]}" -eq 3 ]
+  [ "${lines[2]}" = "done${TAB}101${TAB}improve${TAB}blocking${TAB}$D/STUCK" ]
+  run answer_for_step "$D" improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "$D/questions/100-improve.md${TAB}b" ]
+  # With the records gone the done STUCK alone is no answer.
+  rm "$D/questions/99-improve.md" "$D/questions/100-improve.md"
+  run answer_for_step "$D" improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  # The list fails for a path that is no directory: 1, and nothing printed.
+  [ ! -e "$D/no-such-issue" ]
+  run answer_for_step "$D/no-such-issue" improve
+  [ "$status" -eq 1 ]
+  [ "$output" = "" ]
+}
+
+@test "read: an acted-on answer is not returned and an older one stays hidden" {
+  local want="$D/questions/02-improve.md${TAB}(none)"
+  _answered improve 01 a
+  _answered improve 02 "(none)"
+  run answer_for_step "$D" improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
+  # Once question 02's line is logged nothing is returned: question 01's
+  # answer, done and never acted on, stays hidden behind it.
+  "$S/checklist-log.sh" "$D" improve "acted on question 02 (text)"
+  [ "$(grep -cE '^- [0-9-]+ [0-9:]+  improve: acted on question 02 \(text\)$' "$CK")" -eq 1 ]
+  run answer_for_step "$D" improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+
+  # Four lines that are not question 02's entry: each leaves 02 returned.
+  _fresh
+  _answered improve 01 a
+  _answered improve 02 "(none)"
+  # Another question's entry.
+  "$S/checklist-log.sh" "$D" improve "acted on question 01 (a)"
+  run answer_for_step "$D" improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
+  # A message that quotes the phrase later in its text.
+  "$S/checklist-log.sh" "$D" improve "note: acted on question 02 (text) is not logged yet"
+  run answer_for_step "$D" improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
+  # The number unpadded.
+  "$S/checklist-log.sh" "$D" improve "acted on question 2 (text)"
+  run answer_for_step "$D" improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
+  # A longer number that starts with this one.
+  "$S/checklist-log.sh" "$D" improve "acted on question 020 (text)"
+  run answer_for_step "$D" improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
+  [ "$(grep -c 'acted on question' "$CK")" -eq 4 ]
+  # And then the entry itself.
+  "$S/checklist-log.sh" "$D" improve "acted on question 02 (text)"
+  run answer_for_step "$D" improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+}
+
+@test "read: --blocking skips a notify-only record and --notify-only returns only those" {
+  _answered improve 01 a
+  _answered improve 02 b notify
+  [ "$(stuck_header_value "$D/questions/02-improve.md" Blocking)" = no ]
+  run answer_for_step "$D" improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "$D/questions/02-improve.md${TAB}b" ]
+  run answer_for_step "$D" improve --blocking
+  [ "$status" -eq 0 ]
+  [ "$output" = "$D/questions/01-improve.md${TAB}a" ]
+  run answer_for_step "$D" improve --notify-only
+  [ "$status" -eq 0 ]
+  [ "$output" = "$D/questions/02-improve.md${TAB}b" ]
+  # A second flag, and an unknown one: 2, and nothing printed.
+  run answer_for_step "$D" improve --blocking --notify-only
+  [ "$status" -eq 2 ]
+  [ "$output" = "" ]
+  run answer_for_step "$D" improve --x
+  [ "$status" -eq 2 ]
+  [ "$output" = "" ]
+  # The flag filters before the newest is taken and before the acted-on line
+  # is looked for: with 02 acted on, --blocking still returns 01.
+  "$S/checklist-log.sh" "$D" improve "acted on question 02 (b)"
+  run answer_for_step "$D" improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  run answer_for_step "$D" improve --notify-only
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  run answer_for_step "$D" improve --blocking
+  [ "$status" -eq 0 ]
+  [ "$output" = "$D/questions/01-improve.md${TAB}a" ]
+  # With the notify-only record removed --notify-only has nothing to return.
+  rm "$D/questions/02-improve.md"
+  run answer_for_step "$D" improve --notify-only
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  run answer_for_step "$D" improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "$D/questions/01-improve.md${TAB}a" ]
 }

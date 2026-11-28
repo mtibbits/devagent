@@ -5,7 +5,8 @@
 # the question STUCK, the number, the open-record finder, the hold-line reader,
 # the questions/.lock, the no-clobber publish, and the option-tag registry.
 # #1244 adds the read side of an answer: a question's state, a key of its
-# `## Answer` block, and the list of an issue's questions.
+# `## Answer` block, the list of an issue's questions, and the answer a step
+# has yet to act on.
 #
 # Sourced only. Sourcing prints nothing and sets no shell option. Every
 # function returns a status and never exits. Requires paths.sh, io.sh and
@@ -371,6 +372,40 @@ question_list() {
   done
   (( ${#rows[@]} == 0 )) || printf '%s\n' "${rows[@]}"
   return 0
+}
+
+# answer_for_step <issue-dir> <step> [--blocking | --notify-only]: the answer
+# <step> has yet to act on, as `<record path><TAB><option id>`, with `(none)`
+# for an answer that names no option. Of question_list's records (never the
+# STUCK) whose step is <step> and whose state is `done` — with --blocking only
+# the blocking ones, with --notify-only only the notify-only ones — it takes
+# the highest number. If <issue-dir>/checklist.md holds that number's acted-on
+# entry it prints nothing: the newest answer hides every older one, acted on
+# or not. Returns 0; 2, printing nothing, unless it is given two arguments or
+# two and one of the flags; 1 when the list fails.
+answer_for_step() {
+  local d="${1:-}" step="${2:-}" want="" list state nn st kind path best="" bestn="" opt
+  (( $# == 2 || $# == 3 )) || return 2
+  case "${3-}" in
+    --blocking) want=blocking ;;
+    --notify-only) want=notify-only ;;
+    *) (( $# == 2 )) || return 2 ;;
+  esac
+  list="$(question_list "$d")" || return 1
+  # The list is in number order, so the last match is the highest number.
+  while IFS=$'\t' read -r state nn st kind path; do
+    [[ "$state" == "done" && "$st" == "$step" && "${path##*/}" != STUCK ]] || continue
+    [[ -z "$want" || "$kind" == "$want" ]] || continue
+    best="$path" bestn="$nn"
+  done <<< "$list"
+  [[ -n "$best" ]] || return 0
+  # The entry is keyed on the number as the file name pads it and on the `(`
+  # after it: `2` is not `02`, and neither is `020`.
+  if grep -Eq "$QUESTION_ACTED_ENTRY_RE $bestn \\(" "$d/checklist.md" 2>/dev/null; then
+    return 0
+  fi
+  opt="$(question_answer_value "$best" Option)"
+  printf '%s\t%s\n' "$best" "${opt:-(none)}"
 }
 
 # question_next_number <issue-dir>: one more than the highest number among the
