@@ -127,6 +127,196 @@ teardown() { teardown_tmp_devagent_home; }
   [ "$output" = "origin/main" ]             # git ref, untouched
 }
 
+# --- #664: config_get_project_field_each (C2) --------------------------------
+# Every array C2 sets must equal what config_get_project_field yields per
+# project, in config_list_projects' order (empty names dropped), computed in a
+# SEPARATE process. Both sides print records `rc<TAB>name<TAB>value`, the value
+# as `$( … )` captures it ("" unless rc 0), after an `rc=<n>` line.
+_each_drivers() {
+  local libs=". '$PLUGIN_ROOT/scripts/lib/paths.sh'; . '$PLUGIN_ROOT/scripts/lib/io.sh'; . '$PLUGIN_ROOT/scripts/lib/config.sh'"
+  cat > "$BATS_TEST_TMPDIR/each.sh" <<EOF
+$libs
+type config_get_project_field_each >/dev/null 2>&1 || { echo "config_get_project_field_each is not defined" >&2; exit 99; }
+config_get_project_field_each "\$1"; rc=\$?
+printf 'rc=%s\n' "\$rc"
+for i in "\${!CONFIG_EACH_NAMES[@]}"; do
+  printf '%s\t%s\t%s\n' "\${CONFIG_EACH_RCS[\$i]}" "\${CONFIG_EACH_NAMES[\$i]}" "\${CONFIG_EACH_VALUES[\$i]}"
+done
+[ "\$rc" -eq 0 ] || printf 'err=%s\n' "\$CONFIG_EACH_ERR"
+EOF
+  cat > "$BATS_TEST_TMPDIR/ref.sh" <<EOF
+$libs
+printf 'rc=0\n'
+config_list_projects | while IFS= read -r p; do
+  [ -n "\$p" ] || continue
+  rc=0; v="\$(config_get_project_field "\$p" "\$1" 2>/dev/null)" || rc=\$?
+  [ "\$rc" -eq 0 ] || v=""
+  printf '%s\t%s\t%s\n' "\$rc" "\$p" "\$v"
+done
+EOF
+}
+# _each_eq <field> — C2's dump (python3 spawn log first on PATH) equals the reference
+_each_eq() {
+  _each_drivers
+  : > "$BATS_TEST_TMPDIR/py.log"
+  PATH="$BATS_TEST_TMPDIR/shim:$PATH" bash "$BATS_TEST_TMPDIR/each.sh" "$1" \
+    > "$BATS_TEST_TMPDIR/each.out" 2> "$BATS_TEST_TMPDIR/each.err"
+  bash "$BATS_TEST_TMPDIR/ref.sh" "$1" > "$BATS_TEST_TMPDIR/ref.out"
+  cmp "$BATS_TEST_TMPDIR/each.out" "$BATS_TEST_TMPDIR/ref.out" \
+    || { echo "--- each"; cat -A "$BATS_TEST_TMPDIR/each.out"; cat "$BATS_TEST_TMPDIR/each.err"; echo "--- reference"; cat -A "$BATS_TEST_TMPDIR/ref.out"; false; }
+}
+_each_shim() {
+  . "$PLUGIN_ROOT/tests/lib/python3-spawn-log.bash"
+  python3_spawn_log_install "$BATS_TEST_TMPDIR/shim" "$BATS_TEST_TMPDIR/py.log"
+}
+# _each_one_get_each — the C2 call made exactly one python3 spawn, a get-each
+_each_one_get_each() {
+  [ "$(grep -c '^py' "$BATS_TEST_TMPDIR/py.log")" -eq 1 ] || { cat "$BATS_TEST_TMPDIR/py.log"; false; }
+  [ "$(awk -F'\t' '$1 == "py" {print $3}' "$BATS_TEST_TMPDIR/py.log")" = get-each ]
+}
+
+@test "each: arrays equal per-project config_get_project_field reads on the edge fixture: names, order, rc, bytes (#664)" {
+  type config_get_project_field_each
+  cat > "$DA_HOME/config.toml" <<'EOF'
+["project.x"]
+source_dir = "/phantom"
+
+[project.abs]
+source_dir = "/abs/path"
+[project.drive]
+source_dir = "c:/src/drive"
+[project.space]
+source_dir = "/a b/c"
+[project.uni]
+source_dir = "/srv/ünï/ß"
+[project.bs]
+source_dir = 'C:\src\bs'
+[project.tilde]
+source_dir = "~"
+[project.tildex]
+source_dir = "~/x"
+[project.tildeu]
+source_dir = "~nosuchuser664/x"
+[project.empty]
+source_dir = ""
+[project.missing]
+devdoc_dir = "/d"
+[project.int]
+source_dir = 5
+[project.bool]
+source_dir = true
+[project.tv.source_dir]
+a = 1
+[project.share1]
+source_dir = "/shared"
+[project.share2]
+source_dir = "/shared"
+[project.subonly.permissions]
+x = true
+[project."a.b"]
+source_dir = "/dotted"
+[project.""]
+source_dir = "/empty-name"
+EOF
+  _each_shim
+  _each_eq source_dir
+  _each_one_get_each
+  # the fixture's rows are all there, the phantom x first (document order)
+  [ "$(sed -n 2p "$BATS_TEST_TMPDIR/each.out")" = $'1\tx\t' ]
+  [ "$(grep -c $'\t' "$BATS_TEST_TMPDIR/each.out")" -eq 17 ]
+  grep -qx $'0\ttildex\t'"$HOME"'/x' "$BATS_TEST_TMPDIR/each.out"
+}
+
+@test "each: a dotted field (paths.x) equals per-project config_get_project_field reads (#664)" {
+  type config_get_project_field_each
+  printf '[project.a.paths]\nx = "~/p"\n[project.b]\nsource_dir = "/b"\n' > "$DA_HOME/config.toml"
+  _each_shim
+  _each_eq paths.x
+  _each_one_get_each
+  grep -qx $'0\ta\t'"$HOME"'/p' "$BATS_TEST_TMPDIR/each.out"
+  grep -qx $'1\tb\t' "$BATS_TEST_TMPDIR/each.out"
+}
+
+@test "each: one python3 spawn on a valid config (#664)" {
+  type config_get_project_field_each
+  _each_shim
+  _each_eq source_dir
+  _each_one_get_each
+  [ "$(grep -c $'\t' "$BATS_TEST_TMPDIR/each.out")" -eq 2 ]
+}
+
+@test "each: a get-each failure other than rc 2 warns the fallback line once and still equals the reference (#664)" {
+  type config_get_project_field_each
+  local real
+  real="$(command -v python3)"
+  mkdir -p "$BATS_TEST_TMPDIR/shim"
+  # a python3 that fails get-each (rc 1) and runs every other verb for real
+  cat > "$BATS_TEST_TMPDIR/shim/python3" <<EOF
+#!/usr/bin/env bash
+[ "\${2:-}" = get-each ] && exit 1
+exec '$real' "\$@"
+EOF
+  chmod +x "$BATS_TEST_TMPDIR/shim/python3"
+  _each_eq source_dir
+  run grep -c 'WARNING: config_get_project_field_each: get-each failed (rc 1); falling back to per-project reads$' "$BATS_TEST_TMPDIR/each.err"
+  [ "$output" -eq 1 ]
+  [ "$(grep -c . "$BATS_TEST_TMPDIR/each.err")" -eq 1 ]
+}
+
+@test "each: TAB-in-name and LF-in-value configs take the reference path and still equal the reference (#664)" {
+  type config_get_project_field_each
+  printf '[project.ok]\nsource_dir = "/ok"\n[project."a\\tb"]\nsource_dir = "/t"\n' > "$DA_HOME/config.toml"
+  _each_shim
+  _each_eq source_dir
+  grep -q $'^py\t[^\t]*\tlist-tables\t' "$BATS_TEST_TMPDIR/py.log"   # the reference path ran
+  grep -q 'get-each failed (rc 3)' "$BATS_TEST_TMPDIR/each.err"
+  printf '[project.ok]\nsource_dir = "/ok"\n[project.l]\nsource_dir = "a\\nb"\n' > "$DA_HOME/config.toml"
+  _each_eq source_dir
+  grep -q $'^py\t[^\t]*\tlist-tables\t' "$BATS_TEST_TMPDIR/py.log"
+}
+
+@test "each: unparseable and missing config return 2 with the _toml message in CONFIG_EACH_ERR (#664)" {
+  type config_get_project_field_each
+  _each_drivers
+  printf 'x = [\n' > "$DA_HOME/config.toml"
+  run bash "$BATS_TEST_TMPDIR/each.sh" source_dir
+  [[ "$output" == *"rc=2"* ]]
+  [[ "$output" == *"err=_toml: "*"config.toml: "* ]]
+  # the rc-2 fallback is silent: the only _toml line is the reference path's, in err=
+  [ "$(printf '%s\n' "$output" | grep -c '_toml:')" -eq 1 ]
+  [[ "$output" != *"get-each failed"* ]]
+  rm "$DA_HOME/config.toml"
+  run bash "$BATS_TEST_TMPDIR/each.sh" source_dir
+  [[ "$output" == *"rc=2"* ]]
+  [[ "$output" == *"err=_toml: "*"config.toml: "* ]]
+}
+
+@test "each: no [project] or a non-table project gives rc 0 and empty arrays (#664)" {
+  type config_get_project_field_each
+  _each_drivers
+  local body
+  for body in '[defaults]\nx = 1\n' 'project = "x"\n'; do
+    printf "$body" > "$DA_HOME/config.toml"
+    run bash "$BATS_TEST_TMPDIR/each.sh" source_dir
+    [ "$status" -eq 0 ]
+    [ "$output" = "rc=0" ] || { echo "body=$body: $output"; false; }
+  done
+}
+
+@test "each: devdoc_dir is tilde-expanded and a non-path field is not, through _config_field_is_path (#664)" {
+  type config_get_project_field_each
+  type _config_field_is_path
+  _config_field_is_path devdoc_dir
+  _config_field_is_path paths.anything
+  ! _config_field_is_path default_baseline
+  printf '[project.a]\ndevdoc_dir = "~/d"\ndefault_baseline = "~/not-a-path"\n' > "$DA_HOME/config.toml"
+  _each_shim
+  _each_eq devdoc_dir
+  grep -qx $'0\ta\t'"$HOME"'/d' "$BATS_TEST_TMPDIR/each.out"
+  _each_eq default_baseline
+  grep -qx $'0\ta\t~/not-a-path' "$BATS_TEST_TMPDIR/each.out"
+}
+
 # --- #246: public project_devdoc_dir resolver (moved here from depends.sh) ---
 # Sourcing ONLY the config trio (paths/io/config, per setup) proves the resolver
 # genuinely lives in config.sh — not depends.sh. Preserves the #78 fail-loud +

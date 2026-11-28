@@ -22,6 +22,18 @@ config_get_default() {
   config_get "defaults.$1"
 }
 
+# _config_field_is_path <field> — #82: path-typed project fields are
+# tilde-expanded at the source, so every consumer gets a usable path (previously
+# left literal at 21 call sites). This whitelist is the single source of truth
+# for which project fields are filesystem paths; config_get_project_field and
+# config_get_project_field_each (#664) both ask it.
+_config_field_is_path() {
+  case "$1" in
+    source_dir|devdoc_dir|worktree_root|build_dir|paths.*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 config_get_project_field() {
   local project="$1" field="$2"
   [[ -n "$project" && -n "$field" ]] || {
@@ -32,15 +44,85 @@ config_get_project_field() {
   # Preserve config_get's exit code so callers' `|| true` / `|| echo <fallback>`
   # still fire on a missing field (#82).
   val="$(config_get "project.${project}.${field}")" || return $?
-  # #82: path-typed fields are tilde-expanded at the source, so every consumer
-  # gets a usable path (previously left literal at 21 call sites). This whitelist
-  # is the single source of truth for which project fields are filesystem paths.
-  case "$field" in
-    source_dir|devdoc_dir|worktree_root|build_dir|paths.*)
-      expand_tilde "$val" ;;
-    *)
-      printf '%s\n' "$val" ;;
-  esac
+  if _config_field_is_path "$field"; then
+    expand_tilde "$val"
+  else
+    printf '%s\n' "$val"
+  fi
+}
+
+# config_get_project_field_each <field> — #664: what config_get_project_field
+# <name> <field> yields for EVERY configured project, in one python3 spawn
+# (_toml.py get-each) where today's loop made one per project. SETTER-GLOBALS:
+# call it bare, never inside $( … ) (register Issue-282/120). It resets, then
+# sets, parallel arrays in config_list_projects' order:
+#   CONFIG_EACH_NAMES[i]   the project name (empty names dropped, as callers drop
+#                          them; a quoted top-level ["project.x"] yields its
+#                          phantom x, as config_list_projects does)
+#   CONFIG_EACH_RCS[i]     the rc of config_get_project_field <name> <field>: 0, 1, 2
+#   CONFIG_EACH_VALUES[i]  its stdout as $( … ) captures it ("" unless rc 0);
+#                          path fields tilde-expanded (_config_field_is_path)
+#   CONFIG_EACH_ERR        rc 2 only: the enumeration's captured output
+# rc 0 arrays set (possibly empty); rc 2 the enumeration failed (arrays empty) —
+# distinct from "no projects" (register Issue-314).
+# Any get-each failure falls back to the REFERENCE path, today's loop
+# (`set -o pipefail; config_list_projects 2>&1`, then one config_get_project_field
+# per name; 2+N spawns). get-each's stderr is discarded: on its rc 2 (an
+# unreadable config) the fallback is silent, because the reference path reports
+# the same failure in CONFIG_EACH_ERR; on any other rc, or a record not framed
+# `^[01]<TAB>`, it warns once, then falls back. Records are parsed by parameter
+# expansion, never an IFS read (register Issue-782: a TAB-delimited read
+# collapses an empty field).
+config_get_project_field_each() {
+  local field="${1:-}" out="" rc=0 line rest name val code ok=1
+  CONFIG_EACH_NAMES=() CONFIG_EACH_RCS=() CONFIG_EACH_VALUES=() CONFIG_EACH_ERR=""
+  if [ -z "$field" ]; then
+    CONFIG_EACH_ERR="config_get_project_field_each: field required"
+    echo "$CONFIG_EACH_ERR" >&2
+    return 2
+  fi
+  out="$(_config_toml get-each "$(config_path)" project "$field" 2>/dev/null)" || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    # every record ends in LF; $( … ) stripped only the last one
+    while [ -n "$out" ]; do
+      line="${out%%$'\n'*}"
+      if [ "$line" = "$out" ]; then out=""; else out="${out#*$'\n'}"; fi
+      code="${line%%$'\t'*}"
+      rest="${line#*$'\t'}"
+      # framing: <code><TAB><name><TAB>[value]; anything else is malformed
+      if [ "$code" = "$line" ] || [[ "$rest" != *$'\t'* ]]; then
+        ok=0; break
+      fi
+      name="${rest%%$'\t'*}"
+      val="${rest#*$'\t'}"
+      case "$code" in
+        0) if [ "${val:0:1}" = "~" ] && _config_field_is_path "$field"; then
+             val="$(expand_tilde "$val")"
+           fi ;;
+        1) [ -z "$val" ] || { ok=0; break; } ;;
+        *) ok=0; break ;;
+      esac
+      [ -n "$name" ] || continue
+      CONFIG_EACH_NAMES+=("$name"); CONFIG_EACH_RCS+=("$code"); CONFIG_EACH_VALUES+=("$val")
+    done
+    [ "$ok" -eq 1 ] && return 0
+  fi
+  CONFIG_EACH_NAMES=() CONFIG_EACH_RCS=() CONFIG_EACH_VALUES=()
+  [ "$rc" -eq 2 ] || warn "config_get_project_field_each: get-each failed (rc $rc); falling back to per-project reads"
+  local projects p prc
+  # explicit pipefail: config_list_projects pipes _config_toml through awk, so
+  # without it a parser failure exits 0 and reads as "no projects configured"
+  projects="$(set -o pipefail; config_list_projects 2>&1)" || {
+    CONFIG_EACH_ERR="$projects"
+    return 2
+  }
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    prc=0; val="$(config_get_project_field "$p" "$field" 2>/dev/null)" || prc=$?
+    [ "$prc" -eq 0 ] || val=""
+    CONFIG_EACH_NAMES+=("$p"); CONFIG_EACH_RCS+=("$prc"); CONFIG_EACH_VALUES+=("$val")
+  done <<< "$projects"
+  return 0
 }
 
 # worktree_root_rule <worktree_root> <source_dir> — #1050: trust's worktree-root
