@@ -210,13 +210,12 @@ EOF
 # ---- #664: the source_dir hand-forward (C3) ----------------------------------
 # _hrun <cwd> <body> — run <body> in a fresh bash from <cwd>, the libs sourced and
 # the python3 spawn log first on PATH. The body calls `_mark` once the guard has
-# returned; _spawns_after_mark counts the python3 spawns after it.
-_hshim() {
-  . "$BATS_TEST_DIRNAME/lib/python3-spawn-log.bash"
-  python3_spawn_log_install "$BATS_TEST_TMPDIR/shim" "$BATS_TEST_TMPDIR/py.log"
-}
+# returned; _spawns_after_mark counts the python3 spawns after it. The install is
+# safe per call: this bats process's own PATH never leads to the shim.
 _hrun() {
   local cwd="$1" body="$2"
+  . "$BATS_TEST_DIRNAME/lib/python3-spawn-log.bash"
+  python3_spawn_log_install "$BATS_TEST_TMPDIR/shim" "$BATS_TEST_TMPDIR/py.log"
   cat > "$BATS_TEST_TMPDIR/h.sh" <<EOF
 cd '$cwd' || exit 98
 PATH='$BATS_TEST_TMPDIR/shim':"\$PATH"
@@ -232,9 +231,15 @@ _spawns_after_mark() {
 }
 # a fresh read in its own process, no handoff possible
 _fresh_read() { bash -c "$(_src); config_get_project_field '$1' source_dir"; }
+# _read_spawned <want> — the _hrun body succeeded, printed <want>, and its read
+# after the mark went to config (exactly one spawn): nothing was handed forward
+_read_spawned() {
+  [ "$status" -eq 0 ] || { echo "rc=$status: $output"; return 1; }
+  [ "$output" = "$1" ] || { echo "output=[$output], want [$1]"; return 1; }
+  [ "$(_spawns_after_mark)" -eq 1 ] || { echo "spawns after mark: $(_spawns_after_mark), want 1"; return 1; }
+}
 
 @test "handoff: after the agreeing fast path the resolved source_dir read spawns nothing and prints the bytes a fresh read prints (#664)" {
-  _hshim
   _hrun "$SRC_B" "active_resolve_project_try ''
 active_guard_scope demo
 _mark
@@ -247,7 +252,6 @@ config_get_project_field projB source_dir > '$BATS_TEST_TMPDIR/handed.out'; echo
 }
 
 @test "handoff: the undecidable leg hands forward too (#664)" {
-  _hshim
   _hrun "$DEVAGENT_TMP" "active_resolve_project_try ''
 active_guard_scope demo 2>/dev/null
 _mark
@@ -259,52 +263,40 @@ config_get_project_field projB source_dir > '$BATS_TEST_TMPDIR/handed.out'"
 }
 
 @test "handoff: FROM=arg and the override hand nothing forward; the read spawns once (#664 control)" {
-  _hshim
   # FROM=arg
   _hrun "$SRC_B" "active_resolve_project_try projB
 active_guard_scope demo
 _mark
 config_get_project_field projB source_dir"
-  [ "$status" -eq 0 ]
-  [ "$output" = "$SRC_B" ]
-  [ "$(_spawns_after_mark)" -eq 1 ]
+  _read_spawned "$SRC_B"
   # the override leg
   _hrun "$SRC_B" "export DEVAGENT_SCOPE_GUARD_OVERRIDE=1
 active_resolve_project_try ''
 active_guard_scope demo
 _mark
 config_get_project_field projB source_dir"
-  [ "$status" -eq 0 ]
-  [ "$output" = "$SRC_B" ]
-  [ "$(_spawns_after_mark)" -eq 1 ]
+  _read_spawned "$SRC_B"
 }
 
 @test "handoff: a read for ANOTHER project still spawns (#664)" {
-  _hshim
   _hrun "$SRC_B" "active_resolve_project_try ''
 active_guard_scope demo
 _mark
 config_get_project_field $TEST_PROJECT source_dir"
-  [ "$status" -eq 0 ]
-  [ "$output" = "$SOURCE_DIR" ]
-  [ "$(_spawns_after_mark)" -eq 1 ]
+  _read_spawned "$SOURCE_DIR"
 }
 
 @test "handoff: a later guard call with FROM=arg clears the earlier value (#664)" {
-  _hshim
   _hrun "$SRC_B" "active_resolve_project_try ''
 active_guard_scope demo
 active_resolve_project_try projB
 active_guard_scope demo
 _mark
 config_get_project_field projB source_dir"
-  [ "$status" -eq 0 ]
-  [ "$output" = "$SRC_B" ]
-  [ "$(_spawns_after_mark)" -eq 1 ]
+  _read_spawned "$SRC_B"
 }
 
 @test "handoff: changing DA_HOME or HOME after the guard sends the read to config (#664)" {
-  _hshim
   # DA_HOME was unset when the guard handed forward; setting it (to the same
   # config) changes the key
   _hrun "$SRC_B" "active_resolve_project_try ''
@@ -312,9 +304,7 @@ active_guard_scope demo
 export DA_HOME=\"\$HOME/.claude/devagent\"
 _mark
 config_get_project_field projB source_dir"
-  [ "$status" -eq 0 ]
-  [ "$output" = "$SRC_B" ]
-  [ "$(_spawns_after_mark)" -eq 1 ]
+  _read_spawned "$SRC_B"
   # HOME changes after the guard; DA_HOME keeps the config reachable
   _hrun "$SRC_B" "export DA_HOME=\"\$HOME/.claude/devagent\"
 active_resolve_project_try ''
@@ -322,13 +312,10 @@ active_guard_scope demo
 export HOME='$DEVAGENT_TMP/otherhome'
 _mark
 config_get_project_field projB source_dir"
-  [ "$status" -eq 0 ]
-  [ "$output" = "$SRC_B" ]
-  [ "$(_spawns_after_mark)" -eq 1 ]
+  _read_spawned "$SRC_B"
 }
 
 @test "handoff: a child shell sees neither variable; an inherited exported handoff naming a bogus dir is ignored (#664)" {
-  _hshim
   # the guard hands forward in THIS shell (non-vacuous), and no child sees it
   _hrun "$SRC_B" "active_resolve_project_try ''
 active_guard_scope demo
@@ -343,13 +330,10 @@ bash -c 'echo \"child=[\${_CONFIG_SRC_HANDOFF_KEY-unset}][\${_CONFIG_SRC_HANDOFF
 export _CONFIG_SRC_HANDOFF_DIR='$DEVAGENT_TMP/bogus'
 _mark
 config_get_project_field projB source_dir"
-  [ "$status" -eq 0 ]
-  [ "$output" = "$SRC_B" ]
-  [ "$(_spawns_after_mark)" -eq 1 ]
+  _read_spawned "$SRC_B"
 }
 
 @test "handoff: a resolved project without source_dir hands nothing forward; the read keeps rc 1 (#664)" {
-  _hshim
   cat >> "$HOME/.claude/devagent/config.toml" <<EOF
 
 [project.nosrc]
@@ -360,7 +344,5 @@ active_resolve_project_try ''
 active_guard_scope demo 2>/dev/null
 _mark
 config_get_project_field nosrc source_dir; echo \"rc=\$?\""
-  [ "$status" -eq 0 ]
-  [ "$output" = "rc=1" ]
-  [ "$(_spawns_after_mark)" -eq 1 ]
+  _read_spawned "rc=1"
 }

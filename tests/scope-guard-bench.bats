@@ -15,7 +15,7 @@ BENCH="$REPO/tests/bench/scope-guard-bench.sh"
 setup_file() {
   # one --count-only run at N=2 and N=6 serves both ledger tests
   BENCH_OUT="$BATS_FILE_TMPDIR/bench.out"
-  bash "$REPO/tests/bench/scope-guard-bench.sh" --count-only --projects 2,6 \
+  bash "$BENCH" --count-only --projects 2,6 \
     > "$BENCH_OUT" 2> "$BATS_FILE_TMPDIR/bench.err"
   echo "$?" > "$BATS_FILE_TMPDIR/bench.rc"
   export BENCH_OUT
@@ -35,6 +35,22 @@ _row() {
   rows="$(grep -E "^projects=$1 leg=$2 " "$BENCH_OUT")"
   [ "$(printf '%s\n' "$rows" | grep -c .)" -eq 1 ] || { echo "want 1 row for N=$1 leg=$2, got: $rows" >&2; return 1; }
   printf '%s\n' "$rows"
+}
+
+# _ledger <field> <leg:want>... — the bench ran clean, and <field> is <want> on
+# each leg at N=2 and at N=6
+_ledger() {
+  [ "$(cat "$BATS_FILE_TMPDIR/bench.rc")" -eq 0 ] || { cat "$BATS_FILE_TMPDIR/bench.err"; return 1; }
+  local field="$1" n pair leg want row got
+  shift
+  for n in 2 6; do
+    for pair in "$@"; do
+      want="${pair#*:}"; leg="${pair%%:*}"
+      row="$(_row "$n" "$leg")" || return 1
+      got="$(_field "$row" "$field")"
+      [ "$got" = "$want" ] || { echo "N=$n $leg $field=$got, want $want: $row"; return 1; }
+    done
+  done
 }
 
 @test "spawn log: one config_get_project_field logs exactly one py line, one config_list_projects one (#664 U2 control)" {
@@ -68,29 +84,11 @@ _row() {
 }
 
 @test "bench: guard_spawns fast=1 undecidable=3 mismatch=4 arg=0 at N=2 and N=6 (#664)" {
-  [ "$(cat "$BATS_FILE_TMPDIR/bench.rc")" -eq 0 ] || { cat "$BATS_FILE_TMPDIR/bench.err"; false; }
-  local n leg want row got
-  for n in 2 6; do
-    for leg in fast:1 undecidable:3 mismatch:4 arg:0; do
-      want="${leg#*:}"; leg="${leg%%:*}"
-      row="$(_row "$n" "$leg")"
-      got="$(_field "$row" guard_spawns)"
-      [ "$got" = "$want" ] || { echo "N=$n $leg guard_spawns=$got, want $want: $row"; false; }
-    done
-  done
+  _ledger guard_spawns fast:1 undecidable:3 mismatch:4 arg:0
 }
 
 @test "bench: script_spawns fast=2 undecidable=4 mismatch=5 arg=1 at N=2 and N=6 (#664)" {
-  [ "$(cat "$BATS_FILE_TMPDIR/bench.rc")" -eq 0 ] || { cat "$BATS_FILE_TMPDIR/bench.err"; false; }
-  local n leg want row got
-  for n in 2 6; do
-    for leg in fast:2 undecidable:4 mismatch:5 arg:1; do
-      want="${leg#*:}"; leg="${leg%%:*}"
-      row="$(_row "$n" "$leg")"
-      got="$(_field "$row" script_spawns)"
-      [ "$got" = "$want" ] || { echo "N=$n $leg script_spawns=$got, want $want: $row"; false; }
-    done
-  done
+  _ledger script_spawns fast:2 undecidable:4 mismatch:5 arg:1
 }
 
 @test "bench: refuses --reps 4 without --count-only, rc 2 (#664 AC1 reps >= 5)" {

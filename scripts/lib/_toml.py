@@ -198,11 +198,15 @@ def _emit_value(v) -> str:
     raise TypeError(f"cannot emit type {type(v).__name__}")
 
 
-def _get_text(v) -> str:
-    """The text `get` prints for a non-table value: a string verbatim, any other
-    type as its TOML literal. #664: `get` and `get-each` both print through this,
-    so the two cannot drift. Raises TypeError for a value _emit_value cannot emit
-    (an array holding an inline table), which `get` lets escape (rc 1)."""
+def _get_text(data: dict, dotted: str):
+    """`get`'s lookup of <dotted>: the text it prints (a string verbatim, any other
+    type as its TOML literal), or None when the value is a table. Raises KeyError
+    when <dotted> is absent, and TypeError for a value _emit_value cannot emit (an
+    array holding an inline table), which `get` lets escape (rc 1). #664: `get`
+    and `get-each` both look up through this, so the two cannot drift."""
+    v = _walk(data, dotted)
+    if isinstance(v, dict):
+        return None
     return v if isinstance(v, str) else _emit_value(v)
 
 
@@ -409,13 +413,13 @@ def main(argv: list[str]) -> int:
             print(f"_toml: {file}: {e}", file=sys.stderr)
             return 2
         try:
-            v = _walk(data, rest[0])
+            text = _get_text(data, rest[0])
         except KeyError:
             return 1
-        if isinstance(v, dict):
+        if text is None:
             print(f"_toml: '{rest[0]}' is a table, not a value", file=sys.stderr)
             return 1
-        print(_get_text(v))
+        print(text)
         return 0
 
     if verb == "get-list":
@@ -493,21 +497,15 @@ def main(argv: list[str]) -> int:
             name = t[len(prefix):]
             if not name or "." in name:
                 continue
-            if any(c in name for c in "\t\r\n"):
-                print(f"_toml: '{table}.{name}' cannot be printed on one line", file=sys.stderr)
-                return 3
             try:
-                v = _walk(data, f"{table}.{name}.{key}")
-                if isinstance(v, dict):
-                    raise KeyError(key)
-                text = _get_text(v)
+                text = _get_text(data, f"{table}.{name}.{key}")
             except (KeyError, TypeError):
-                records.append(f"1\t{name}\t")
-                continue
-            if "\r" in text or "\n" in text:
+                text = None
+            rec = f"1\t{name}\t" if text is None else f"0\t{name}\t{text}"
+            if "\t" in name or "\r" in rec or "\n" in rec:
                 print(f"_toml: '{table}.{name}' cannot be printed on one line", file=sys.stderr)
                 return 3
-            records.append(f"0\t{name}\t{text}")
+            records.append(rec)
         for r in records:
             print(r)
         return 0

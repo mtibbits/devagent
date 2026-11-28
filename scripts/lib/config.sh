@@ -35,11 +35,10 @@ _config_field_is_path() {
 }
 
 # ---- #664: the source_dir hand-forward (C3) ----------------------------------
-# active_guard_scope reads the resolved project's source_dir on its fast path;
-# seven PROTECTED scripts then read the same value again (born-red, record-scope,
-# run-suite and claims-check directly; rederive, preship-evidence, evidence-stamp,
-# run-suite and claims-check through active_tree_resolve). The guard hands its
-# value forward IN THIS SHELL so those reads cost no spawn:
+# active_guard_scope reads the resolved project's source_dir on its fast path and
+# hands that value forward IN THIS SHELL, so any later config_get_project_field
+# <that project> source_dir in the same shell (a PROTECTED script's own read, or
+# active_tree_resolve's) costs no spawn:
 #   _CONFIG_SRC_HANDOFF_KEY  <project> US ${DA_HOME:-} US ${HOME:-}, taken at set
 #                            time (US = $'\x1f'), so a later read for another
 #                            project, or under another config home, misses
@@ -108,11 +107,12 @@ config_get_project_field() {
 # per name; 2+N spawns). get-each's stderr is discarded: on its rc 2 (an
 # unreadable config) the fallback is silent, because the reference path reports
 # the same failure in CONFIG_EACH_ERR; on any other rc, or a record not framed
-# `^[01]<TAB>`, it warns once, then falls back. Records are parsed by parameter
-# expansion, never an IFS read (register Issue-782: a TAB-delimited read
-# collapses an empty field).
+# `^[01]<TAB>`, it warns once, then falls back. Records are split into lines by
+# mapfile and into fields by parameter expansion, never an IFS read (register
+# Issue-782: a TAB-delimited read collapses an empty field).
 config_get_project_field_each() {
-  local field="${1:-}" out="" rc=0 line rest name val code ok=1
+  local field="${1:-}" out="" rc=0 line rest name val code ok=1 is_path=1
+  local -a recs=()
   CONFIG_EACH_NAMES=() CONFIG_EACH_RCS=() CONFIG_EACH_VALUES=() CONFIG_EACH_ERR=""
   if [ -z "$field" ]; then
     CONFIG_EACH_ERR="config_get_project_field_each: field required"
@@ -121,10 +121,10 @@ config_get_project_field_each() {
   fi
   out="$(_config_toml get-each "$(config_path)" project "$field" 2>/dev/null)" || rc=$?
   if [ "$rc" -eq 0 ]; then
-    # every record ends in LF; $( … ) stripped only the last one
-    while [ -n "$out" ]; do
-      line="${out%%$'\n'*}"
-      if [ "$line" = "$out" ]; then out=""; else out="${out#*$'\n'}"; fi
+    _config_field_is_path "$field" || is_path=0
+    # no records prints nothing; a here-string of "" would read as one empty line
+    [ -z "$out" ] || mapfile -t recs <<< "$out"
+    for line in "${recs[@]}"; do
       code="${line%%$'\t'*}"
       rest="${line#*$'\t'}"
       # framing: <code><TAB><name><TAB>[value]; anything else is malformed
@@ -134,7 +134,7 @@ config_get_project_field_each() {
       name="${rest%%$'\t'*}"
       val="${rest#*$'\t'}"
       case "$code" in
-        0) if [ "${val:0:1}" = "~" ] && _config_field_is_path "$field"; then
+        0) if [ "$is_path" -eq 1 ] && [ "${val:0:1}" = "~" ]; then
              val="$(expand_tilde "$val")"
            fi ;;
         1) [ -z "$val" ] || { ok=0; break; } ;;
