@@ -3,8 +3,9 @@
 # landed). Its Windows evidence is the hand-run file in the issue directory.
 # tests/lib_answer.bats — #1244: the read side of an operator answer in
 # scripts/lib/question-actions.sh: a question's state (open, unfinished,
-# done), a key of its `## Answer` block, the list of an issue's questions, and
-# the reader a step finds its answer through (answer_for_step).
+# done), a key of its `## Answer` block, the list of an issue's questions, the
+# reader a step finds its answer through (answer_for_step), and that reader's
+# script door, scripts/answer-for-step.sh.
 # Every answer here is a block written by hand (_block); no test runs
 # answer.sh, which is #964's.
 bats_require_minimum_version 1.5.0
@@ -503,4 +504,210 @@ _answered() {
   run answer_for_step "$D" improve
   [ "$status" -eq 0 ]
   [ "$output" = "$D/questions/01-improve.md${TAB}a" ]
+}
+
+# ---- scripts/answer-for-step.sh: the reader's door --------------------------------
+
+DOOR="$S/answer-for-step.sh"
+USAGE='answer-for-step.sh: usage: answer-for-step.sh <project> <issue> <step> [--blocking | --notify-only]'
+
+@test "door: answer-for-step.sh is tracked 100755" {
+  run git -C "$PLUGIN_ROOT" ls-files -s scripts/answer-for-step.sh
+  [ "$status" -eq 0 ]
+  [[ "$output" == 100755\ * ]]
+}
+
+@test "door: each flag prints its literal line" {
+  _answered improve 01 a
+  _answered improve 02 b notify
+  run --separate-stderr "$DOOR" toy Issue-7 improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "$D/questions/02-improve.md${TAB}b" ]
+  [ "$stderr" = "" ]
+  [ "$("$DOOR" toy Issue-7 improve | wc -l)" -eq 1 ]
+  run --separate-stderr "$DOOR" toy Issue-7 improve --blocking
+  [ "$status" -eq 0 ]
+  [ "$output" = "$D/questions/01-improve.md${TAB}a" ]
+  [ "$stderr" = "" ]
+  run --separate-stderr "$DOOR" toy Issue-7 improve --notify-only
+  [ "$status" -eq 0 ]
+  [ "$output" = "$D/questions/02-improve.md${TAB}b" ]
+  [ "$stderr" = "" ]
+  # A flag ahead of the positionals reads the same.
+  run --separate-stderr "$DOOR" --blocking toy Issue-7 improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "$D/questions/01-improve.md${TAB}a" ]
+  [ "$stderr" = "" ]
+}
+
+@test "door: the issue and the step come from argv, not from the active issue" {
+  local d8="$DEVDOC/Issue-8"
+  _answered improve 01 a
+  _rec "$d8" improve 01
+  _block "$d8/questions/01-improve.md" b "(none)" 2026-11-28T10:00:00-05:00
+  grep -q '^active_issue = "Issue-7"$' "$DA_HOME/state/toy.toml"
+  run --separate-stderr "$DOOR" toy Issue-8 improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "$d8/questions/01-improve.md${TAB}b" ]
+  [ "$stderr" = "" ]
+  # A session pinned to Issue-7 still reads the issue it names.
+  DEVAGENT_ACTIVE_PROJECT=toy DEVAGENT_ACTIVE_ISSUE=Issue-7 run --separate-stderr "$DOOR" toy Issue-8 improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "$d8/questions/01-improve.md${TAB}b" ]
+  # Another step of the same issue has no answer.
+  run --separate-stderr "$DOOR" toy Issue-8 prune
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  [ "$stderr" = "" ]
+}
+
+@test "door: no answer and an acted-on answer print nothing and exit 0" {
+  # No questions/ directory: not one byte on stdout, and none is made.
+  [ ! -e "$D/questions" ]
+  run --separate-stderr "$DOOR" toy Issue-7 improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  [ "$stderr" = "" ]
+  [ "$("$DOOR" toy Issue-7 improve | wc -c)" -eq 0 ]
+  [ ! -e "$D/questions" ]
+  # An open record.
+  _rec "$D" improve 01
+  run --separate-stderr "$DOOR" toy Issue-7 improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  [ "$stderr" = "" ]
+  # An unfinished answer.
+  _block "$D/questions/01-improve.md" a "(none)"
+  run --separate-stderr "$DOOR" toy Issue-7 improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  [ "$stderr" = "" ]
+  # Finished, it is the line; once it is acted on, nothing again.
+  printf 'Done:        2026-11-28T10:00:00-05:00\n' >> "$D/questions/01-improve.md"
+  run --separate-stderr "$DOOR" toy Issue-7 improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "$D/questions/01-improve.md${TAB}a" ]
+  "$S/checklist-log.sh" "$D" improve "acted on question 01 (a)"
+  run --separate-stderr "$DOOR" toy Issue-7 improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  [ "$stderr" = "" ]
+}
+
+@test "door: it answers with the marker set and on a quarantined issue, and writes nothing" {
+  local want="$D/questions/01-improve.md${TAB}a" before refused
+  _answered improve 01 a
+  before="$(_snap)"
+  run --separate-stderr "$DOOR" toy Issue-7 improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
+  [ "$(_snap)" = "$before" ]
+  # The unattended marker set (the marker's one reader agrees it is).
+  DEVAGENT_UNATTENDED=1 run bash -c 'source "$PLUGIN_ROOT/scripts/lib/paths.sh"; devagent_unattended'
+  [ "$status" -eq 0 ]
+  DEVAGENT_UNATTENDED=1 run --separate-stderr "$DOOR" toy Issue-7 improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
+  [ "$stderr" = "" ]
+  [ "$(_snap)" = "$before" ]
+  # A quarantined issue: a guarded script refuses it, and the door answers.
+  printf 'devagent-quarantine 1\nkey github:github.com/acme/widgets#7\nreason screen\nevent ? ?\n' > "$D/QUARANTINE"
+  refused="$(bash -c 'source "$1"; trust_exit_code quarantine-refused' _ "$S/lib/refusals.sh")"
+  [[ "$refused" =~ ^[0-9]+$ ]]
+  run "$S/checklist-log.sh" "$D" improve "a guarded script is refused"
+  [ "$status" -eq "$refused" ]
+  before="$(_snap)"
+  run --separate-stderr "$DOOR" toy Issue-7 improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
+  [ "$stderr" = "" ]
+  [ "$(_snap)" = "$before" ]
+  DEVAGENT_UNATTENDED=1 run --separate-stderr "$DOOR" toy Issue-7 improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
+  [ "$stderr" = "" ]
+  [ "$(_snap)" = "$before" ]
+}
+
+# _usage_error <args...>: the door run with <args> exits 2 with the usage line
+# alone on stderr, an empty stdout and nothing written; counts the leg.
+_usage_error() {
+  run --separate-stderr "$DOOR" "$@"
+  [ "$status" -eq 2 ]
+  [ "$output" = "" ]
+  [ "${#stderr_lines[@]}" -eq 1 ]
+  [ "${stderr_lines[0]}" = "$USAGE" ]
+  [ "$(_snap)" = "$BEFORE" ]
+  LEGS=$((LEGS + 1))
+}
+
+@test "door: each usage error exits 2 with an empty stdout" {
+  _answered improve 01 a
+  # The well-formed call answers; each call below differs from it in one way.
+  run --separate-stderr "$DOOR" toy Issue-7 improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "$D/questions/01-improve.md${TAB}a" ]
+  BEFORE="$(_snap)"
+  LEGS=0
+  # Two positionals.
+  _usage_error toy Issue-7
+  # Four positionals.
+  _usage_error toy Issue-7 improve prune
+  # An unknown flag. In the step's place it leaves three words, so only the
+  # rule against an unknown flag can refuse it.
+  _usage_error toy Issue-7 --x
+  # Both flags.
+  _usage_error toy Issue-7 improve --blocking --notify-only
+  # An issue id holding `/` (one that would resolve to the same directory).
+  [ -d "$DEVDOC/../devdoc/Issue-7" ]
+  _usage_error toy ../devdoc/Issue-7 improve
+  # An unknown project.
+  _usage_error nope Issue-7 improve
+  # An issue with no directory.
+  [ ! -e "$DEVDOC/Issue-9" ]
+  _usage_error toy Issue-9 improve
+  [ "$LEGS" -eq 7 ]
+}
+
+@test "door: a project whose devdoc_dir is empty exits 1 with an empty stdout" {
+  local before
+  _answered improve 01 a
+  run --separate-stderr "$DOOR" toy Issue-7 improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "$D/questions/01-improve.md${TAB}a" ]
+  # devdoc_dir is the empty string.
+  printf '[project.toy]\nsource_dir = "%s"\ndevdoc_dir = ""\n' "$SRC" > "$DA_HOME/config.toml"
+  before="$(_snap)"
+  run --separate-stderr "$DOOR" toy Issue-7 improve
+  [ "$status" -eq 1 ]
+  [ "$output" = "" ]
+  [ "${#stderr_lines[@]}" -eq 1 ]
+  [[ "${stderr_lines[0]}" == "answer-for-step.sh: devdoc_dir for project 'toy' resolved empty"* ]]
+  [ "$(_snap)" = "$before" ]
+  # The project has no devdoc_dir key at all.
+  printf '[project.toy]\nsource_dir = "%s"\n' "$SRC" > "$DA_HOME/config.toml"
+  run --separate-stderr "$DOOR" toy Issue-7 improve
+  [ "$status" -eq 1 ]
+  [ "$output" = "" ]
+  [ "${#stderr_lines[@]}" -eq 1 ]
+  [[ "${stderr_lines[0]}" == "answer-for-step.sh: cannot resolve devdoc_dir for project 'toy'"* ]]
+  [ "$(_snap)" = "$before" ]
+}
+
+@test "door: a list that fails exits 1 with an empty stdout" {
+  local before
+  _answered improve 01 a
+  # A copied tree answers as the real one does; then its list is made to fail.
+  _tree
+  run --separate-stderr "$TREE/scripts/answer-for-step.sh" toy Issue-7 improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "$D/questions/01-improve.md${TAB}a" ]
+  printf '\nquestion_list() { return 1; }\n' >> "$TREE/scripts/lib/question-actions.sh"
+  before="$(_snap)"
+  run --separate-stderr "$TREE/scripts/answer-for-step.sh" toy Issue-7 improve
+  [ "$status" -eq 1 ]
+  [ "$output" = "" ]
+  [ "${#stderr_lines[@]}" -eq 1 ]
+  [ "${stderr_lines[0]}" = "answer-for-step.sh: cannot list the questions in $D" ]
+  [ "$(_snap)" = "$before" ]
 }
