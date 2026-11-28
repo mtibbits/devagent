@@ -246,6 +246,24 @@ checklist-unstuck, stuck, checklist-stuck) refuse it with the same exit, sync
 leaves its held row `[?]`, reap skips it, and `/devagent:portfolio --ready`
 leaves it out (#963). No step calls `hold.sh` until #964 lands.
 
+**What waits on the operator (#1244).** `/devagent:where` and
+`/devagent:status` list it for the active issue and for each parked one:
+`held:` for an issue held on a question (its STUCK path, the reason and the
+answer line), `open question:` for a question record not yet answered, and
+`unfinished answer:` for an answer that was started and not finished. An
+unfinished answer is never asked again: `hold.sh` refuses the step
+(`unfinished`), and `/devagent:next` stops with `UNFINISHED ANSWER:` and the
+line that finishes it. A step reads the answer it has yet to act on with
+
+```sh
+bash scripts/answer-for-step.sh <project> <issue> <step> [--blocking | --notify-only]
+```
+
+which prints the record's path and the chosen option, or nothing, and writes
+nothing; exit 1 means it could not tell, and exit 2 a wrong call. Until #964
+adds the answer command, an answer exists only where one was written by hand;
+the hand remedies are in `skills/next/references/operator-questions.md`.
+
 A launcher can also ask whether a session it started is still making progress
 (#932):
 

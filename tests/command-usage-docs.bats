@@ -4,6 +4,7 @@
 # the docs can't drift back.
 
 . "${BATS_TEST_DIRNAME}/lib/hermetic-env.bash"
+. "${BATS_TEST_DIRNAME}/lib/changelog-text.bash"
 
 REPO="${BATS_TEST_DIRNAME}/.."
 C="$REPO/commands"
@@ -96,6 +97,14 @@ C="$REPO/commands"
   grep -qF -- '--no-ask' "$R"
 }
 
+# --- #1244: an unfinished answer and an unreadable record are stops too, on the ASK: line --
+@test "#1244 next skill names UNFINISHED ANSWER: and UNREADABLE QUESTION: beside ASK:" {
+  F="$REPO/skills/next/SKILL.md"
+  local line
+  line="$(awk '/^---$/{c++; next} c>=2{print}' "$F" | grep -F '`ASK: <path>`')"
+  grep -qF '`UNFINISHED ANSWER:` / `UNREADABLE QUESTION:` mean held: relay the path and stop; never run the printed `Finish:` line yourself.' <<< "$line"
+}
+
 # --- #962: the question STUCK, its answer line and Standing answers are documented --
 @test "#962 docs state the question STUCK, the answer line and Standing answers" {
   S="$REPO/docs/specs/2026-05-19-devagent-plugin-design.md"
@@ -122,4 +131,83 @@ C="$REPO/commands"
   local O="$REPO/skills/next/references/operator-questions.md"
   grep -qF 'scripts/checklist-log.sh" <issue-dir> <step>' "$O"
   grep -qF "scripts/checklist-mark.sh\" <issue-dir> <N> ' ' <step>" "$O"
+}
+
+# --- #1244: the read side of an operator answer, in each of its homes ----------------
+# _spec_sec <N.M>: the spec's section <N.M>, from its heading to the next numbered
+# heading. A `## Question` line inside one of the section's code blocks is not one.
+_spec_sec() {
+  awk -v h="### $1 " '
+    index($0, h) == 1 { on = 1; print; next }
+    on && /^##+ [0-9]+\./ { exit }
+    on' "$REPO/docs/specs/2026-05-19-devagent-plugin-design.md"
+}
+
+@test "docs: the spec, the reference and the command pages state the three states, the door, the acted-on line and the UNFINISHED ANSWER stop" {
+  local R="$REPO/skills/next/references/operator-questions.md"
+  # The door's grammar, after the script's name: a model runs it as written.
+  local gram='<project> <issue> <step> [--blocking | --notify-only]'
+  # The acted-on log line, as a step runs it.
+  local acted='bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" "<issue-dir>" <step> "acted on question <NN> (<option>)"'
+  local s35 s53 s65 s72 s76 cl c
+  s35="$(_spec_sec 3.5)"
+  s53="$(_spec_sec 5.3)"
+  s65="$(_spec_sec 6.5)"
+  s72="$(_spec_sec 7.2)"
+  s76="$(_spec_sec 7.6)"
+
+  # The door's own usage line is the grammar every home repeats.
+  run bash "$REPO/scripts/answer-for-step.sh"
+  [ "$status" -eq 2 ]
+  [ "$output" = "answer-for-step.sh: usage: answer-for-step.sh $gram" ]
+
+  # §3.5: what questions/ holds.
+  grep -qF '.performed-<NN>-<tag>' <<< "$s35"
+  # §5.3: the three states, their one reader and its rule, and the two refusals.
+  grep -qF 'question_state' <<< "$s53"
+  grep -qF '`open`' <<< "$s53"
+  grep -qF '`unfinished`' <<< "$s53"
+  grep -qF '`done`' <<< "$s53"
+  grep -qF '^<Key>:[ ]+(.+)$' <<< "$s53"
+  grep -qF '`unreadable`' <<< "$s53"
+  # §6.5: the report lines where and status share.
+  grep -qF 'held: <issue> question <NN> at <step> [<row mark>]: <STUCK path>' <<< "$s65"
+  grep -qF 'open question: <issue> <NN> at <step>[ (notify-only)]: <record path>' <<< "$s65"
+  grep -qF 'unfinished answer: <issue> <NN> at <step>: <path>' <<< "$s65"
+  grep -qF 'unreadable question: <issue> <NN>: <path>' <<< "$s65"
+  # §7.2: the stop.
+  grep -qF 'UNFINISHED ANSWER: <path>' <<< "$s72"
+  grep -qF 'UNREADABLE QUESTION: <path>' <<< "$s72"
+  # §7.6: the held perform, the step reader, its door, the acted-on line and its reader.
+  grep -qF 'question_action_perform_held' <<< "$s76"
+  grep -qF 'answer_for_step' <<< "$s76"
+  grep -qF "answer-for-step.sh $gram" <<< "$s76"
+  grep -qF '<record path><TAB><option id | (none)>' <<< "$s76"
+  grep -qF -- '- <ts>  <step>: acted on question <NN> (<option id>|text)' <<< "$s76"
+  grep -qF '^- [0-9-]+ [0-9:]+  [^ :]+: acted on question <NN> \(' <<< "$s76"
+
+  # The reference: the door and the log line as a step runs them, the stop, the remedy.
+  grep -qF "bash \"\${CLAUDE_PLUGIN_ROOT}/scripts/answer-for-step.sh\" $gram" "$R"
+  grep -qF '<record path><TAB><option id | (none)>' "$R"
+  grep -qF -- "$acted" "$R"
+  grep -qF 'UNFINISHED ANSWER: <path>' "$R"
+  grep -qF 'UNREADABLE QUESTION: <path>' "$R"
+  grep -qF '`unfinished`' "$R"
+  # The hand remedy tests/question-state.bats runs: the block, to the end of the file.
+  grep -qF 'from the `## Answer` line to the end of the' "$R"
+
+  # The command pages: the report's four line kinds.
+  for c in where status; do
+    grep -qF '`held:`' "$C/$c.md" || { echo "commands/$c.md: held:" >&2; return 1; }
+    grep -qF '`open question:`' "$C/$c.md" || { echo "commands/$c.md: open question:" >&2; return 1; }
+    grep -qF '`unfinished answer:`' "$C/$c.md" || { echo "commands/$c.md: unfinished answer:" >&2; return 1; }
+    grep -qF '`unreadable question:`' "$C/$c.md" || { echo "commands/$c.md: unreadable question:" >&2; return 1; }
+  done
+
+  # README and the changelog entry (read through changelog_text: a release moves it).
+  grep -qF 'scripts/answer-for-step.sh' "$REPO/README.md"
+  grep -qF 'unfinished answer' "$REPO/README.md"
+  cl="$(changelog_text "$REPO")"
+  grep -qF '(#1244)' <<< "$cl"
+  grep -qF 'answer-for-step.sh' <<< "$cl"
 }

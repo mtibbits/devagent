@@ -2,8 +2,8 @@ Operator questions — the rules behind the skill's `ASK:` line (#962)
 
 The operative line lives in `../SKILL.md`. This file carries the rules a step
 and the session follow when a step needs the operator to decide. The question
-format, the STUCK it becomes and the exit table are in the spec (§5.3, §7.3,
-§7.6) and `commands/pull.md`.
+format, the STUCK it becomes, the stops and the exit table are in the spec
+(§5.3, §7.2, §7.3, §7.6) and `commands/pull.md`.
 
 ## Two modes
 
@@ -92,6 +92,68 @@ stop. Sync leaves the held row `[?]`, reap skips the question STUCK, and
 
 One stop at a time: an issue with any other STUCK (a `[!]` stop, a watchdog,
 an answered question, another step's question) refuses a new hold with exit 2.
+So does a step with an unfinished answer (#1244): in either mode hold.sh
+refuses `unfinished` while the step has a blocking record with `## Answer` and
+no `Done:` line, and `unreadable` for a record it cannot read; it exits 2 and
+writes nothing. Do not ask again or retry: relay the refusal and stop, as for
+`UNFINISHED ANSWER:` below. A notify-only record causes neither refusal.
+
+## Reading the answer (#1244)
+
+Before it asks, a step reads the answer it has yet to act on, through the
+door:
+
+    bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer-for-step.sh" <project> <issue> <step> [--blocking | --notify-only]
+
+It prints one line, `<record path><TAB><option id | (none)>`, or nothing. The
+line is the step's newest finished answer, unless a step has logged that it
+acted on it. `--blocking` reads only blocking records and `--notify-only` only
+notify-only ones (`Blocking: no`); with neither flag it reads both. `(none)`
+is an answer that names no option (a text-only answer). The door writes
+nothing and takes no lock. Branch on its exit:
+
+- `0` with the line: act on that answer, then log it (below).
+- `0` with nothing: there is no answer to act on.
+- `1`: it could not tell, and stderr says why. Stop and report; do not act
+  and do not ask.
+- `2`: a wrong call; the usage line is on stderr.
+
+After acting, log it, so that the answer is not returned again:
+
+    bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" "<issue-dir>" <step> "acted on question <NN> (<option>)"
+
+`<issue-dir>` is the record path without its `/questions/<NN>-<step>.md` end.
+Copy `<NN>` from that file name as it stands: it is already zero-padded, and a
+shortened number does not count. `<option>` is the door's second field, with
+`(none)` written `text`. Only the newest finished answer is ever returned: an
+older one is superseded, acted on or not.
+
+Until #964 lands, a finished answer exists only where one was written by hand.
+The door takes the record as it finds it; it is not a security boundary.
+
+## An unfinished answer (#1244)
+
+An answer that was started and not finished (`## Answer` with no `Done:` line)
+is never asked again. `/devagent:next` stops on it and prints
+
+    UNFINISHED ANSWER: <path>
+      Finish:   /devagent:answer <project> <issue> <NN> --finish
+
+or, for a record it cannot read, the one line `UNREADABLE QUESTION: <path>`.
+Relay the path and stop: never follow a `CHAIN:` line (none is printed), do
+not re-run the step, and never run the `Finish:` line yourself. The finish
+command arrives with #964.
+
+`<path>` is the STUCK of a held issue whose question has an answer (exit
+`operator-question`, as for any held issue), or the current step's blocking
+record `questions/<NN>-<step>.md` (exit 0 in an interactive session,
+`operator-question` in an unattended one; a script step that failed keeps its
+own exit). Whatever the exit, the block is a stop. A notify-only record never
+stops `/devagent:next`. The cases are in spec §7.2 and the states in §5.3.
+
+`/devagent:where` and `/devagent:status` list what waits on the operator:
+`held:`, `open question:`, `unfinished answer:` and `unreadable question:`
+lines (spec §6.5).
 
 ## Clearing a hold by hand (until #964)
 
@@ -110,6 +172,19 @@ conversation; never unattended, and never on a CHAIN: line or a guess. With
    issue active, and there is nothing to resume.
 
 `/devagent:next` then runs `<step>` again.
+
+## An unfinished answer, by hand (until #964)
+
+Until #964 lands nothing finishes an answer. The rule for a hold applies: only
+the operator, or the session on the operator's own stated instruction in this
+conversation; never unattended.
+
+- `UNFINISHED ANSWER:` naming a record `questions/<NN>-<step>.md`: delete the
+  record's `## Answer` block, from the `## Answer` line to the end of the
+  file. The record is open again, and the step asks again (`ASK:`).
+- `UNFINISHED ANSWER:` naming the STUCK: clear the hold by hand, as above.
+- `UNREADABLE QUESTION:`: make the file readable, then run `/devagent:next`
+  again.
 
 ## A stuck lock
 

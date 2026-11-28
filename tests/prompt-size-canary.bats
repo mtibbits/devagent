@@ -3,7 +3,7 @@
 # (agents/*.md), the checking-command wrappers (commands/{preship,redmr,improve}),
 # and the converted user-facing skills (skills/{capture,ship}). Sibling of
 # tests/skill-next-size-canary.bats, which guards skills/next/SKILL.md on the SAME
-# frontmatter-stripped-body measure — that canary's 2,580/800 pins (#962) are NOT touched
+# frontmatter-stripped-body measure — that canary's 2,709/800 pins (#1244) are NOT touched
 # here (they carry next.md's proven-doubler history; see that file).
 #
 # Measure: frontmatter-stripped body chars, the EXACT next-canary idiom
@@ -13,7 +13,7 @@
 #
 # Ceilings ≈ current + ~25% headroom; floors ≈ half of current (anti-hollowing).
 # The headroom is deliberately LOOSER than the next canary's tight ~1-2% (2176 on
-# a 2151 body, #782; 2580 on 2540, #962): next.md is the proven-doubler with a
+# a 2151 body, #782; 2580 on 2540, #962; 2709 on 2669, #1244): next.md is the proven-doubler with a
 # known regrowth driver, so it earns a tight pin; these are stabler prompt bodies where a ~25% ceiling still
 # catches doubling without flapping on ordinary edits. Numbers documented per
 # file below (measured at baseline 090d1a5; tests-only, so identical at HEAD).
