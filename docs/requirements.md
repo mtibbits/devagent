@@ -320,7 +320,10 @@ tracker.
 
 - FR-24: The branch step cuts the issue branch from the project's baseline,
   or from a per-issue baseline override, with a prefix from the issue's
-  type, and fails without a branch when an override does not resolve.
+  type, and fails without a branch when an override does not resolve. On a
+  re-run with a recorded branch and no recorded worktree, it checks that
+  branch out unchanged, and fails without a branch when the recorded branch
+  is missing locally.
   {refines: SR-3}
 - FR-25: The implement step executes the plan task by task, with one
   signed-off commit per task, and leaves no uncommitted work.
