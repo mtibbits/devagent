@@ -6,7 +6,8 @@
 # the questions/.lock, the no-clobber publish, and the option-tag registry.
 # #1244 adds the read side of an answer (a question's state, a key of its
 # `## Answer` block, the list of an issue's questions, the answer a step has
-# yet to act on) and the perform for a caller that holds the lock.
+# yet to act on, the line that finishes an answer) and the perform for a caller
+# that holds the lock.
 #
 # Sourced only. Sourcing prints nothing and sets no shell option. Every
 # function returns a status and never exits. Requires paths.sh, io.sh and
@@ -303,6 +304,18 @@ question_answer_value() {
 # `## Answer` line decides (question_state), and a file whose state cannot be
 # read counts as answered: "cannot tell" is never "open".
 question_answered() { [[ "$(question_state "$1" || true)" != open ]]; }
+
+# question_finish_line <project> <issue> <NN>: the ONE spelling of the line
+# that finishes an answer, `/devagent:answer <project> <issue> <NN> --finish`.
+# With no <NN> (a STUCK with no answer line) it prints a pointer to the STUCK's
+# `## How to answer` section instead and returns 1.
+question_finish_line() {
+  if [[ -z "${3:-}" ]]; then
+    printf '%s\n' "(no answer line; read the STUCK's ## How to answer section)"
+    return 1
+  fi
+  printf '/devagent:answer %s %s %s --finish\n' "$1" "$2" "$3"
+}
 
 # question_open_record <issue-dir> <step>: the path of the highest-numbered open
 # in-session record for <step> — named `NN-<step>.md`, no `Blocking: no` header

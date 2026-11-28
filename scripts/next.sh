@@ -164,24 +164,50 @@ through_target_state() {
   die "$flag: that step is only in an older revision block of $file, not the active one. Run /devagent:$step $proj directly, or choose a --through step from the active revision."
 }
 
-# question_stop <step-name-or-empty> (#962): the operator-question stop. Reads
-# main's project, active, issue_dir and resume_flags (dynamic scope).
-# Rule 1, a question STUCK: when its hold line is not logged, one
-# `hold.sh --no-ask` finishes the hold (a failure only warns); then print the
-# three hold lines and exit `operator-question`. Nothing is dispatched.
-# Rule 2, <step> has an open in-session record: interactive, print the ASK block
-# and return 1 (main returns 0); unattended, hold it with `--no-ask`, then rule
-# 1, or exit with the hold's failing status.
+# _oq_code: set the caller's `code` to the `operator-question` exit code.
+_oq_code() {
+  code="$(trust_exit_code operator-question || true)"
+  [[ "$code" =~ ^[0-9]+$ ]] || die "the exit table has no numeric operator-question code"
+}
+
+# unfinished_answer <path> <NN-or-empty> (#1244): the two lines that stop on an
+# answer the operator has not finished. Reads main's project and active.
+unfinished_answer() {
+  echo "UNFINISHED ANSWER: $1"
+  echo "  Finish:   $(question_finish_line "$project" "$active" "$2" || true)"
+}
+
+# question_stop <step-name-or-empty> [<step-status>] (#962, #1244): the
+# operator-question stop. Reads main's project, active, issue_dir and
+# resume_flags (dynamic scope). <step-status> is the status of the script step
+# that has just run (0 when none has).
+# Rule 1, a question STUCK. Answered (question_answered): print the UNFINISHED
+# ANSWER lines for it and exit `operator-question`; no hold is run. Otherwise:
+# when its hold line is not logged, one `hold.sh --no-ask` finishes the hold (a
+# failure only warns); then print the three hold lines and exit
+# `operator-question`. Nothing is dispatched.
+# Rule 2, <step>'s blocking in-session records, named `<NN>-<step>.md`. The
+# lowest-numbered one that cannot be read, or whose answer is unfinished, is
+# never asked again: print `UNREADABLE QUESTION: <path>` or the UNFINISHED
+# ANSWER lines; then exit <step-status> when it is not 0, exit
+# `operator-question` in an unattended session, else return 1 (main returns 0).
+# With none, an open record: interactive, print the ASK block and return 1
+# (main returns 0); unattended, hold it with `--no-ask`, then rule 1, or exit
+# with the hold's failing status.
 question_stop() {
-  local step="$1" code row qstep nn rc err rec stuck="$issue_dir/STUCK"
+  local step="$1" after="${2:-0}" code row qstep nn rc err rec list state blocking path
+  local stuck="$issue_dir/STUCK"
   # Runs on every dispatch: with no STUCK and no questions/ to read, no forks.
   [[ -e "$stuck" || -L "$stuck" ]] || [[ -n "$step" && -d "$issue_dir/questions" ]] || return 0
   if [[ "$(stuck_kind "$issue_dir")" == question ]]; then
-    code="$(trust_exit_code operator-question || true)"
-    [[ "$code" =~ ^[0-9]+$ ]] || die "the exit table has no numeric operator-question code"
+    _oq_code
     row="$(question_step_row "$stuck" || true)"
     qstep="${row##* }"
     nn="$(question_number "$stuck" || true)"
+    if question_answered "$stuck"; then
+      unfinished_answer "$stuck" "$nn"
+      exit "$code"
+    fi
     if [[ -n "$qstep" ]] && ! question_line_logged "$issue_dir" "$qstep" "${nn:-none}"; then
       rc=0
       err="$("$PLUGIN_ROOT/scripts/hold.sh" "$project" "$active" --step "$qstep" --no-ask 2>&1 >/dev/null)" || rc=$?
@@ -196,6 +222,21 @@ question_stop() {
     exit "$code"
   fi
   [[ -n "$step" ]] || return 0
+  list="$(question_list "$issue_dir")" || die "cannot list the questions of $issue_dir"
+  while IFS=$'\t' read -r state nn _ blocking path; do
+    [[ "$state" == unfinished && "$blocking" == blocking && "${path##*/}" == "$nn-$step.md" ]] || continue
+    # The list reports a record it cannot read as unfinished too.
+    if question_state "$path" > /dev/null; then
+      unfinished_answer "$path" "$nn"
+    else
+      echo "UNREADABLE QUESTION: $path"
+    fi
+    # A script step that failed keeps its own status.
+    (( after == 0 )) || exit "$after"
+    devagent_unattended || return 1
+    _oq_code
+    exit "$code"
+  done <<< "$list"
   rec="$(question_open_record "$issue_dir" "$step")"
   [[ -n "$rec" ]] || return 0
   if ! devagent_unattended; then
@@ -386,7 +427,8 @@ quarantine_guard "next" "$project"
       return 1
     fi
     # #962 rule 2: an open in-session question for this step is asked (or, in
-    # an unattended session, held) before anything is dispatched.
+    # an unattended session, held) before anything is dispatched. #1244: an
+    # unfinished answer or an unreadable record for it stops the call instead.
     question_stop "$name" || return 0
     # #885: a [?] mergemr row is a wait on the PR, resumed by re-running the step
     # (it re-reads and marks itself); every other [?] keeps the park hint.
@@ -509,14 +551,15 @@ quarantine_guard "next" "$project"
       # token regardless of spaces; empty when no note (downstream-safe).
       # #962: the step's status is captured, not left to set -e, so a step that
       # asked or held stops here first; a failing step otherwise still returns
-      # its own status, as before.
+      # its own status, as before. #1244: it also keeps that status when the
+      # stop is for an unfinished answer or an unreadable record.
       local step_rc=0
       if (( chain_intends_continue == 1 )); then
         DEVAGENT_CHAIN_ACTIVE=1 NOTE="$note" "$script_path" "$project" || step_rc=$?
       else
         NOTE="$note" "$script_path" "$project" || step_rc=$?
       fi
-      question_stop "$name" || return 0
+      question_stop "$name" "$step_rc" || return 0
       (( step_rc == 0 )) || return "$step_rc"
       # #782 (D1): a mergetoall that merged ([x]) passed its own CI gate, which read
       # and printed the line; an auto-skip ([-]) read nothing, so the next step reads.
