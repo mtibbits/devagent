@@ -132,27 +132,29 @@ active_resolve_project_try() {
 # (register Issue-566: measure a guard's cost — the walk itself spawns no
 # further processes), and the enumeration's own failure is DISTINGUISHED from
 # "cwd under no project" (register Issue-314: `|| true` on a config-layer
-# failure must not read as an empty list).
+# failure must not read as an empty list). #664: the enumeration is ONE python3
+# spawn whatever the project count (config_get_project_field_each → _toml.py
+# get-each), falling back to the per-project reads (2+N spawns) when get-each
+# fails; tests/bench/scope-guard-bench.sh measures it.
 # Prints the project (rc 0); prints nothing and returns 1 when $PWD is under no
 # configured source_dir; warns and returns 2 when the config enumeration itself
 # failed. Both nonzero legs mean "CANNOT DECIDE" — never "no mismatch".
 active_context_project() {
-  local projects p src dir parent i
-  # explicit pipefail: config_list_projects pipes _config_toml through awk, so
-  # without it a parser failure exits 0 and reads as "no projects configured" —
-  # the exact Issue-314 shape this branch exists to distinguish
-  projects="$(set -o pipefail; config_list_projects 2>&1)" || {
-    warn "active_context_project: project enumeration failed (cannot cross-check scope): $projects"
+  local src dir parent i
+  # setter-globals, called bare: this function already runs inside the guard's
+  # ctx="$( … )", and the arrays are consumed here, in that same subshell
+  config_get_project_field_each source_dir || {
+    warn "active_context_project: project enumeration failed (cannot cross-check scope): $CONFIG_EACH_ERR"
     return 2
   }
   local -a _names=() _srcs=()
-  while IFS= read -r p; do
-    [ -n "$p" ] || continue
-    src="$(config_get_project_field "$p" source_dir 2>/dev/null || true)"
+  for i in "${!CONFIG_EACH_NAMES[@]}"; do
+    [ "${CONFIG_EACH_RCS[$i]}" = 0 ] || continue
+    src="${CONFIG_EACH_VALUES[$i]}"
     [ -n "$src" ] || continue
     [ -d "$src" ] || continue
-    _names+=("$p"); _srcs+=("$src")
-  done <<< "$projects"
+    _names+=("${CONFIG_EACH_NAMES[$i]}"); _srcs+=("$src")
+  done
   [ "${#_names[@]}" -gt 0 ] || return 1
   dir="$PWD"
   while :; do
