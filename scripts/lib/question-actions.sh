@@ -6,13 +6,15 @@
 # the questions/.lock, the no-clobber publish, and the option-tag registry.
 # #1244 adds the read side of an answer (a question's state, a key of its
 # `## Answer` block, the list of an issue's questions, the answer a step has
-# yet to act on, the line that finishes an answer) and the perform for a caller
+# yet to act on, the line that finishes an answer), the report of what waits on
+# the operator that `where` and `status` print, and the perform for a caller
 # that holds the lock.
 #
 # Sourced only. Sourcing prints nothing and sets no shell option. Every
 # function returns a status and never exits. Requires paths.sh, io.sh and
 # checklist.sh (stuck_header_value, stuck_kind); question_action_perform and
-# question_action_perform_held also need config.sh (issue_dir_for).
+# question_action_perform_held also need config.sh (issue_dir_for), and
+# question_report_parked needs it for project_devdoc_dir.
 #
 # Question file (spec §5.3): CR stripped; the only `## ` headings are
 # `## Question`, `## Impediment`, `## Options`, `## Evidence`, each once, in that
@@ -419,6 +421,100 @@ answer_for_step() {
   fi
   opt="$(question_answer_value "$best" Option)"
   printf '%s\t%s\n' "$best" "${opt:-(none)}"
+}
+
+# ---- what waits on the operator (#1244) ------------------------------------
+
+# question_present <issue-dir>: 0 iff the directory has a STUCK (of any shape,
+# a dangling link included) or a questions/ directory: something question_list
+# could list. Bash file tests only, so a display calls it before anything that
+# forks.
+question_present() {
+  [[ -e "$1/STUCK" || -L "$1/STUCK" || -d "$1/questions" ]]
+}
+
+# question_report <project> <issue> <issue-dir> <indent>: what waits on the
+# operator in one issue, from question_list and in its order. Every line
+# starts with <indent>, and a detail line takes two more spaces:
+#   held: <issue> question <NN> at <step> [<row mark>]: <STUCK path>
+#     Reason: <the Reason: value | (no reason)>
+#     Answer: <the `## How to answer` line | (no answer line)>
+#   open question: <issue> <NN> at <step>[ (notify-only)]: <record path>
+#   unfinished answer: <issue> <NN> at <step>: <path>
+#     Finish: <question_finish_line>
+#   unreadable question: <issue> <NN>: <path>
+# The question STUCK is `held:` in every state; once it is answered its
+# `Finish:` line stands in place of `Answer:`. <row mark> is the glyph of the
+# row its `Step:` names in the active revision block, or `no row`. A record
+# that is done has no line, and neither has a STUCK of another kind. The list
+# calls a file it cannot read unfinished, so each unfinished entry is probed
+# (question_state), and one that cannot be read is `unreadable question:`.
+# <NN> and <step> are the list's fields, `-` where it has none. Writes
+# nothing. Returns 0; 1, printing nothing, when the list fails.
+question_report() {
+  local project="$1" issue="$2" d="$3" ind="$4" list state nn step kind path mark reason note
+  list="$(question_list "$d")" || return 1
+  [[ -n "$list" ]] || return 0
+  while IFS=$'\t' read -r state nn step kind path; do
+    if [[ "$state" == unfinished ]] && ! question_state "$path" > /dev/null; then
+      printf '%sunreadable question: %s %s: %s\n' "$ind" "$issue" "$nn" "$path"
+    elif [[ "${path##*/}" == STUCK ]]; then
+      mark="no row"
+      if [[ -f "$d/checklist.md" ]]; then
+        mark="$(checklist_active_step_state_by_name "$d/checklist.md" "$step" 2>/dev/null)" || mark="no row"
+      fi
+      reason="$(question_reason "$path" || true)"
+      printf '%sheld: %s question %s at %s [%s]: %s\n' "$ind" "$issue" "$nn" "$step" "$mark" "$path"
+      printf '%s  Reason: %s\n' "$ind" "${reason:-(no reason)}"
+      if [[ "$state" == open ]]; then
+        printf '%s  Answer: ' "$ind"
+        question_answer_line "$path" || printf '(no answer line)\n'
+      else
+        # The list's `-` is no number: the builder then prints its pointer.
+        [[ "$nn" != - ]] || nn=""
+        printf '%s  Finish: ' "$ind"
+        question_finish_line "$project" "$issue" "$nn" || true
+      fi
+    elif [[ "$state" == open ]]; then
+      note=""
+      [[ "$kind" == blocking ]] || note=" ($kind)"
+      printf '%sopen question: %s %s at %s%s: %s\n' "$ind" "$issue" "$nn" "$step" "$note" "$path"
+    elif [[ "$state" == unfinished ]]; then
+      printf '%sunfinished answer: %s %s at %s: %s\n' "$ind" "$issue" "$nn" "$step" "$path"
+      printf '%s  Finish: ' "$ind"
+      question_finish_line "$project" "$issue" "$nn" || true
+    fi
+  done <<< "$list"
+  return 0
+}
+
+# question_report_parked [--devdoc <dir>] <project> <indent> <issue>...:
+# question_report for each parked <issue> that has something to list
+# (question_present), in the order given. With no issue it returns at once.
+# Otherwise the project's devdoc directory is read once for them all
+# (project_devdoc_dir, a python3 run; its message is dropped, and when it
+# fails nothing is printed), and an issue's directory is <devdoc>/<issue>, as
+# issue_dir_for derives it. A caller that already holds that directory gives
+# it with --devdoc, and no read is made. Returns 0; 1 when a report failed (the
+# others are still printed).
+question_report_parked() {
+  local devdoc="" project ind issue d rc=0
+  if [[ "${1-}" == --devdoc ]]; then
+    devdoc="${2-}"
+    shift 2 || return 0
+  fi
+  (( $# > 2 )) || return 0
+  project="$1" ind="$2"
+  shift 2
+  if [[ -z "$devdoc" ]]; then
+    devdoc="$(project_devdoc_dir "$project" 2>/dev/null)" || return 0
+  fi
+  for issue in "$@"; do
+    d="${devdoc%/}/$issue"
+    question_present "$d" || continue
+    question_report "$project" "$issue" "$d" "$ind" || rc=1
+  done
+  return "$rc"
 }
 
 # question_next_number <issue-dir>: one more than the highest number among the
