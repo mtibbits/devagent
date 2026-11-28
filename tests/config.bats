@@ -308,7 +308,8 @@ EOF
   type _config_field_is_path
   _config_field_is_path devdoc_dir
   _config_field_is_path paths.anything
-  ! _config_field_is_path default_baseline
+  run _config_field_is_path default_baseline
+  [ "$status" -eq 1 ]
   printf '[project.a]\ndevdoc_dir = "~/d"\ndefault_baseline = "~/not-a-path"\n' > "$DA_HOME/config.toml"
   _each_shim
   _each_eq devdoc_dir
