@@ -84,11 +84,11 @@ _fixtures() {
 
 # _fresh: a new _toy, so a leg never sees what the leg before it wrote.
 _fresh() {
-  rm -rf "$DEVDOC" "$DA_HOME/state"/*
+  rm -rf "${DEVDOC:?}" "${DA_HOME:?}/state"/*
   _toy
 }
 
-# ---- Task 1: question_state --------------------------------------------------
+# ---- question_state: a question's state, read from its Answer block -----------
 
 @test "state: open, unfinished and done are read from the Answer block" {
   _fixtures
@@ -201,7 +201,7 @@ _fresh() {
   [ -z "$bad" ] || { echo "legs that disagree:$bad" >&2; false; }
 }
 
-# ---- Task 1: question_answer_value ---------------------------------------------
+# ---- question_answer_value: one key of the Answer block ------------------------
 
 @test "value: Option, Text and Done read back, and an absent key prints nothing" {
   local f="$D/questions/01-improve.md" g="$D/questions/02-improve.md"
@@ -245,7 +245,7 @@ _fresh() {
   [ "$output" = t ]
 }
 
-# ---- Task 1: question_list -----------------------------------------------------
+# ---- question_list: an issue's questions, in number order ----------------------
 
 @test "list: the STUCK and the records in number order with state, step and blocking" {
   _rec "$D" draft 01
