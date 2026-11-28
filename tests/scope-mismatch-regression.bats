@@ -14,14 +14,27 @@
 # Leg 4 (AC6): an EXEMPT site (wbs-show.sh) is demonstrably unaffected.
 # Leg 5 (AC6/Q3): guard ON fires; the env opt-out restores baseline-captured
 #   behavior on wbs-update.sh — the observed-misfire site — and does not leak.
+#
+# #664 legs (AC3: the batched read and the source_dir hand-forward change no
+# verdict and no tree), over EVERY script docs/resolver-scope-triage.md lists as
+# PROTECTED — a set-equality test pins _protected_cmds to the doc's rows:
+#   leg M  = leg 2 (projA's tree, pointer on B): every site refuses on scope.
+#   leg U  ($PWD under no source_dir): every site warns naming projB and pointer,
+#          none refuses, and every effect lands in B as in leg 1.
+#   leg F  (B's own tree): every site passes silently, its effects land in B, and
+#          each run reads projB's source_dir exactly ONCE (the guard's fast-path
+#          read; every later in-process read is the hand-forward).
+#   Each leg is one pass: its token checks run over the outputs _run_at recorded.
 
 load 'helpers/common'
+. "$BATS_TEST_DIRNAME/lib/python3-spawn-log.bash"
 
 REPO="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
 BASELINE_SHA="86efe8c"   # pre-#572 master; leg 5 skips its diff half if absent
 
 setup() {
   devagent_test_setup    # projA = testproj; $SOURCE_DIR is its git repo
+  RUN_CMDS=() RUN_OUTS=() RUN_READS=()   # _run_at's per-test record
 
   # projB core (pointer on B, env pins unset) + a second commit so the
   # baseline..HEAD diff is exactly one file (mr.md's `files: 1 changed`)
@@ -118,107 +131,179 @@ EOF
 }
 teardown() { devagent_test_teardown; }
 
-# run a script bare from projA's tree; $1 = mode (override|guarded), rest = cmd
+# _run_at <cwd> <mode> <cmd…> — run a script bare from <cwd>; mode = override|guarded.
 # PYTHONUTF8=1 pins the embedded-python stdout encoding: a locale-empty Git
 # Bash shell otherwise inherits cp1252 and statusreport's '→' dies mid-write
 # (register Issue-559 — pin the harness locale; WSL provides UTF-8 natively)
-_from_a() {
-  local mode="$1"; shift
-  local ov=""
+# Every run is recorded (RUN_CMDS / RUN_OUTS), so a leg checks its tokens on the
+# outputs of the runs it already made and no site runs twice (#664). With
+# SPAWN_LOG set, the python3 spawn log (SPAWN_BIN) is first on PATH and RUN_READS
+# records that run's count of `get … project.projB.source_dir` spawns.
+_run_at() {
+  local cwd="$1" mode="$2"; shift 2
+  local ov="" pathpre=""
   [ "$mode" = override ] && ov="DEVAGENT_SCOPE_GUARD_OVERRIDE=1"
-  run bash -c "cd '$SOURCE_DIR' && env $ov \
+  if [ -n "${SPAWN_LOG:-}" ]; then
+    : > "$SPAWN_LOG"
+    pathpre="PATH='$SPAWN_BIN':\"\$PATH\""
+  fi
+  run bash -c "cd '$cwd' && env $ov $pathpre \
     PYTHONUTF8=1 \
     DEVAGENT_ISSUE_BACKEND_DIR='$STUB_BACKENDS' \
     DEVAGENT_CODE_BACKEND_CMD='$CODE_STUB' \
     bash $*"
+  RUN_CMDS+=("$*"); RUN_OUTS+=("$output")
+  if [ -n "${SPAWN_LOG:-}" ]; then
+    RUN_READS+=("$(awk -F'\t' '$1 == "py" && $3 == "get" && $5 == "project.projB.source_dir" {c++} END {print c + 0}' "$SPAWN_LOG")")
+  fi
 }
+# run a script bare from projA's tree; $1 = mode (override|guarded), rest = cmd
+_from_a() { _run_at "$SOURCE_DIR" "$@"; }
 
-@test "#572 AC2 leg 1: all 16 PROTECTED sites complete bare against populated B at HEAD (override)" {
+# _complete_all <cwd> <mode> — leg 1's 16 PROTECTED sites, run from <cwd>, each
+# asserting the effect it has on B (the same trees and files whatever the cwd).
+_complete_all() {
+  local cwd="$1" mode="$2"
   # 1. checklist-init — scaffolds a checklist via B's template registry
   mkdir -p "$DOC_B/Issue-9x"
-  _from_a override "'$REPO/scripts/checklist-init.sh' '$DOC_B/Issue-9x'"
+  _run_at "$cwd" "$mode" "'$REPO/scripts/checklist-init.sh' '$DOC_B/Issue-9x'"
   [ "$status" -eq 0 ]; [ -f "$DOC_B/Issue-9x/checklist.md" ]
   # 2. wbs-init — creates B's WBS.md
-  _from_a override "'$REPO/scripts/wbs-init.sh'"
+  _run_at "$cwd" "$mode" "'$REPO/scripts/wbs-init.sh'"
   [ "$status" -eq 0 ]; [ -f "$DOC_B/WBS.md" ]
   # 3. wbs-update — reconciles Issue-9 into B's WBS (the observed misfire)
-  _from_a override "'$REPO/scripts/wbs-update.sh'"
+  _run_at "$cwd" "$mode" "'$REPO/scripts/wbs-update.sh'"
   [ "$status" -eq 0 ]
   run grep -c 'Issue-9' "$DOC_B/WBS.md"; [ "$output" -ge 1 ]
   # 3b. wbs-order (#803) — orders B's WBS (already in order: nothing to move)
-  _from_a override "'$REPO/scripts/wbs-order.sh'"
+  _run_at "$cwd" "$mode" "'$REPO/scripts/wbs-order.sh'"
   [ "$status" -eq 0 ]
   [[ "$output" == *"wbs order: already in order"* ]]
   # 3c. wbs-exclude (#761) — adds an exclusion line to B's WBS
-  _from_a override "'$REPO/scripts/wbs-exclude.sh' Issue-12"
+  _run_at "$cwd" "$mode" "'$REPO/scripts/wbs-exclude.sh' Issue-12"
   [ "$status" -eq 0 ] || { echo "wbs-exclude.sh failed rc=$status: $output"; false; }
   run grep -cxF '<!-- wbs-exclude: Issue-12 -->' "$DOC_B/WBS.md"; [ "$output" -eq 1 ]
   # 4. born-red — B has no new tests: writes the NO-NEW-TESTS artifact
-  _from_a override "'$REPO/scripts/born-red.sh'"
+  _run_at "$cwd" "$mode" "'$REPO/scripts/born-red.sh'"
   [ "$status" -eq 0 ]
   run bash -c "ls '$ISSUE_B/analysis/'*-born-red.txt"; [ "$status" -eq 0 ]
   # 5. record-scope — writes B's autostage manifest
-  _from_a override "'$REPO/scripts/record-scope.sh'"
+  _run_at "$cwd" "$mode" "'$REPO/scripts/record-scope.sh'"
   [ "$status" -eq 0 ]; [ -f "$ISSUE_B/.devagent-scope" ]
   # 6. rederive — writes B's rederive artifact
-  _from_a override "'$REPO/scripts/rederive.sh'"
+  _run_at "$cwd" "$mode" "'$REPO/scripts/rederive.sh'"
   [ "$status" -eq 0 ]
   run bash -c "ls '$ISSUE_B/analysis/'*-rederive.txt"; [ "$status" -eq 0 ]
   # 7. run-suite — pinned to Issue-9 (#659: an unpinned bare issue refuses); the PROJECT stays bare, which is what this leg exercises
-  DEVAGENT_ACTIVE_ISSUE=Issue-9 _from_a override "'$REPO/scripts/run-suite.sh'"
+  DEVAGENT_ACTIVE_ISSUE=Issue-9 _run_at "$cwd" "$mode" "'$REPO/scripts/run-suite.sh'"
   [ "$status" -eq 0 ]
   run bash -c "ls '$ISSUE_B/analysis/'*-suite-count.txt"; [ "$status" -eq 0 ]
   # 8. preship-evidence — PASS about B's mr.md (consumes step 7's artifact)
-  _from_a override "'$REPO/scripts/preship-evidence.sh'"
+  _run_at "$cwd" "$mode" "'$REPO/scripts/preship-evidence.sh'"
   [ "$status" -eq 0 ]
   [[ "$output" == *"preship-evidence: PASS"* ]]
   # 9. next — reports B's next actionable (skill-backed) step
-  _from_a override "'$REPO/scripts/next.sh'"
+  _run_at "$cwd" "$mode" "'$REPO/scripts/next.sh'"
   [ "$status" -eq 0 ]
   [[ "$output" == *"/devagent:scope"* ]]
   # 10. transition-draft-start — fires B's transition on the stub tracker
-  _from_a override "'$REPO/scripts/transition-draft-start.sh'"
+  _run_at "$cwd" "$mode" "'$REPO/scripts/transition-draft-start.sh'"
   [ "$status" -eq 0 ]
   devagent_assert_logged "issue/github transition acme/projB 9 on_draft_start"
   # 11. depends — records into B's dependency graph
-  _from_a override "'$REPO/scripts/depends.sh' Issue-9 on Issue-8"
+  _run_at "$cwd" "$mode" "'$REPO/scripts/depends.sh' Issue-9 on Issue-8"
   [ "$status" -eq 0 ]
   # 12. comments — fetches via the stub code backend into B's revisions/
-  _from_a override "'$REPO/scripts/comments.sh'"
+  _run_at "$cwd" "$mode" "'$REPO/scripts/comments.sh'"
   [ "$status" -eq 0 ] || { echo "comments.sh failed rc=$status: $output"; false; }
   run grep -c 'stub comment' "$ISSUE_B/revisions/r1/comments.md"
   [ "$output" -ge 1 ]
   # 13. revise — appends Revision 2 to B's checklist
-  _from_a override "'$REPO/scripts/revise.sh'"
+  _run_at "$cwd" "$mode" "'$REPO/scripts/revise.sh'"
   [ "$status" -eq 0 ] || { echo "revise.sh failed rc=$status: $output"; false; }
   run grep -c '^## Revision 2' "$ISSUE_B/checklist.md"; [ "$output" -eq 1 ]
   # 14. statusreport — writes and commits B's status report
-  _from_a override "'$REPO/scripts/statusreport.sh'"
+  _run_at "$cwd" "$mode" "'$REPO/scripts/statusreport.sh'"
   [ "$status" -eq 0 ] || { echo "statusreport.sh failed rc=$status: $output"; false; }
   run bash -c "ls '$DOC_B/StatusReports/'*.md"; [ "$status" -eq 0 ]
 }
 
-@test "#572 AC2 leg 2: all 16 bare invocations refuse, naming both projects, both issues, and the source" {
-  local checked=0 cmd
-  mkdir -p "$DOC_B/Issue-9x"
-  for cmd in \
-    "'$REPO/scripts/born-red.sh'" \
+# _newcomers <cwd> <mode> — the three PROTECTED scripts leg 1 predates (#664),
+# each asserting the tree it acts on, or its verdict alone where it reads none.
+# Run after _complete_all: evidence-stamp consumes run-suite's artifact.
+_newcomers() {
+  local cwd="$1" mode="$2"
+  # claims-check (#1122) compares mr.md's `files: 1 changed` with git diff
+  # <B_BASE>..HEAD in the tree it resolved — a commit only B's repo has — so a
+  # checked files-count with nothing mismatched means it measured B's tree. The
+  # claim sits above ## Evidence: claims-check reads nothing inside that block.
+  sed -i 's/^# fixture MR$/# fixture MR\n\n- 1 file changed/' "$ISSUE_B/mr.md"
+  _run_at "$cwd" "$mode" "'$REPO/scripts/claims-check.sh' '' Issue-9"
+  [ "$status" -eq 0 ] || { echo "claims-check.sh failed rc=$status: $output"; false; }
+  [[ "$output" == *"files-count 1"* ]] || { echo "claims-check.sh checked no files-count: $output"; false; }
+  [[ "$output" == *"; 0 mismatched;"* ]] || { echo "claims-check.sh mismatched: $output"; false; }
+  # evidence-stamp (#894) rewrites the Evidence block of B's mr.md from B's newest
+  # suite-count artifact (run-suite's) and git in B's tree
+  _run_at "$cwd" "$mode" "'$REPO/scripts/evidence-stamp.sh' '' Issue-9"
+  [ "$status" -eq 0 ] || { echo "evidence-stamp.sh failed rc=$status: $output"; false; }
+  grep -q '^platform: ' "$ISSUE_B/mr.md"
+  grep -q "^suite: .* @ $B_HEAD\$" "$ISSUE_B/mr.md"
+  # quarantine-check (#714): verdict only. It reads no source_dir and no tree —
+  # `grep -n` shows active_guard_scope is its last statement (quarantine-check.sh:42)
+  _run_at "$cwd" "$mode" "'$REPO/scripts/quarantine-check.sh'"
+  [ "$status" -eq 0 ] || { echo "quarantine-check.sh failed rc=$status: $output"; false; }
+}
+
+# _protected_cmds — one invocation per PROTECTED script the triage doc lists:
+# leg 1's 16 forms (`depends.sh Issue-9 on Issue-8`, not `list`), then the three
+# newer scripts. Pinned to the doc's rows by the set-equality test below.
+_protected_cmds() {
+  printf '%s\n' \
     "'$REPO/scripts/checklist-init.sh' '$DOC_B/Issue-9x'" \
-    "'$REPO/scripts/comments.sh'" \
-    "'$REPO/scripts/depends.sh' list" \
-    "'$REPO/scripts/next.sh'" \
-    "'$REPO/scripts/preship-evidence.sh'" \
-    "'$REPO/scripts/record-scope.sh'" \
-    "'$REPO/scripts/rederive.sh'" \
-    "'$REPO/scripts/revise.sh'" \
-    "'$REPO/scripts/run-suite.sh'" \
-    "'$REPO/scripts/statusreport.sh'" \
-    "'$REPO/scripts/transition-draft-start.sh'" \
     "'$REPO/scripts/wbs-init.sh'" \
     "'$REPO/scripts/wbs-update.sh'" \
     "'$REPO/scripts/wbs-order.sh'" \
     "'$REPO/scripts/wbs-exclude.sh' Issue-12" \
-  ; do
+    "'$REPO/scripts/born-red.sh'" \
+    "'$REPO/scripts/record-scope.sh'" \
+    "'$REPO/scripts/rederive.sh'" \
+    "'$REPO/scripts/run-suite.sh'" \
+    "'$REPO/scripts/preship-evidence.sh'" \
+    "'$REPO/scripts/next.sh'" \
+    "'$REPO/scripts/transition-draft-start.sh'" \
+    "'$REPO/scripts/depends.sh' Issue-9 on Issue-8" \
+    "'$REPO/scripts/comments.sh'" \
+    "'$REPO/scripts/revise.sh'" \
+    "'$REPO/scripts/statusreport.sh'" \
+    "'$REPO/scripts/claims-check.sh' '' Issue-9" \
+    "'$REPO/scripts/evidence-stamp.sh' '' Issue-9" \
+    "'$REPO/scripts/quarantine-check.sh'"
+}
+# _cmd_script <cmd> — the script basename an invocation runs
+_cmd_script() { printf '%s\n' "$1" | sed -n "s|^'[^']*/scripts/\([a-z0-9-]*\.sh\)'.*|\1|p"; }
+# _doc_protected — the doc's PROTECTED rows (the _rows sed of
+# tests/resolver-scope-triage.bats, filtered on the class column)
+_doc_protected() {
+  sed -n 's/^| *`\([a-z0-9-]*\.sh\)` *| *PROTECTED *|.*/\1/p' "$REPO/docs/resolver-scope-triage.md" | sort
+}
+
+@test "#664: _protected_cmds covers exactly the triage doc's PROTECTED rows" {
+  local doc cmds cmd
+  doc="$(_doc_protected)"
+  [ "$(printf '%s\n' "$doc" | grep -c .)" -gt 0 ]
+  cmds="$(_protected_cmds | while IFS= read -r cmd; do _cmd_script "$cmd"; done | sort)"
+  [ "$(printf '%s\n' "$cmds" | grep -c .)" -eq "$(_protected_cmds | grep -c .)" ]
+  diff <(printf '%s\n' "$doc") <(printf '%s\n' "$cmds")
+}
+
+@test "#572 AC2 leg 1: all 16 PROTECTED sites complete bare against populated B at HEAD (override)" {
+  _complete_all "$SOURCE_DIR" override
+}
+
+@test "#572 AC2 leg 2: every PROTECTED site refuses bare, naming both projects, both issues, and the source (#664 leg M)" {
+  local checked=0 cmd
+  mkdir -p "$DOC_B/Issue-9x"
+  while IFS= read -r cmd; do
     # #659: pin run-suite's ISSUE so only the SCOPE guard can stop it. Unpinned, the
     # issue refusal alone would keep B unchanged even with no scope guard (leg 3 vacuous).
     case "$cmd" in
@@ -233,9 +318,9 @@ _from_a() {
     [[ "$output" == *"Issue-1"*  ]]
     [[ "$output" == *"pointer"*  ]]
     checked=$((checked + 1))
-  done
-  # floor: every PROTECTED row was exercised (register: Issue-151)
-  [ "$checked" -eq 16 ]
+  done < <(_protected_cmds)
+  # floor: every PROTECTED row of the doc was exercised (register: Issue-151)
+  [ "$checked" -eq "$(_doc_protected | grep -c .)" ]
   # and nothing was fired at the stub tracker/backend by any refused run
   devagent_refute_logged "issue/github"
   devagent_refute_logged "code "
@@ -355,4 +440,50 @@ _from_a() {
   _from_a guarded "'$REPO/scripts/wbs-update.sh'"
   [ "$status" -ne 0 ]
   [[ "$output" == *"SCOPE MISMATCH"* ]]
+}
+
+# _runs_cover_doc — the runs this test recorded are exactly the doc's PROTECTED
+# set, one run each (no site ran twice, none was skipped)
+_runs_cover_doc() {
+  local c
+  diff <(_doc_protected) <(for c in "${RUN_CMDS[@]}"; do _cmd_script "$c"; done | sort)
+}
+
+@test "#664 leg U: from outside every source_dir every PROTECTED site warns naming projB and pointer and none refuses on scope" {
+  local cwd="$DEVAGENT_TMP" d s i bad=""
+  # the cwd is under no fixture source_dir and inside no git repo
+  d="$cwd"
+  while :; do
+    for s in "$SOURCE_DIR" "$SRC_B"; do [ ! "$d" -ef "$s" ]; done
+    [ "$(dirname "$d")" = "$d" ] && break
+    d="$(dirname "$d")"
+  done
+  run git -C "$cwd" rev-parse --is-inside-work-tree
+  [ "$status" -ne 0 ]
+  _complete_all "$cwd" guarded
+  _newcomers "$cwd" guarded
+  _runs_cover_doc
+  for i in "${!RUN_OUTS[@]}"; do
+    case "${RUN_OUTS[$i]}" in *"SCOPE MISMATCH"*) bad+="refused: ${RUN_CMDS[$i]}"$'\n' ;; esac
+    case "${RUN_OUTS[$i]}" in *"could NOT be cross-checked"*) : ;; *) bad+="no undecidable warning: ${RUN_CMDS[$i]}"$'\n' ;; esac
+    case "${RUN_OUTS[$i]}" in *"'projB' (resolved from pointer)"*) : ;; *) bad+="warning does not name projB and pointer: ${RUN_CMDS[$i]}"$'\n' ;; esac
+  done
+  [ -z "$bad" ] || { printf '%s' "$bad"; false; }
+}
+
+@test "#664 leg F: from projB's own tree every PROTECTED site passes silently and reads projB's source_dir exactly once" {
+  local i bad=""
+  SPAWN_BIN="$DEVAGENT_TMP/spawnbin" SPAWN_LOG="$DEVAGENT_TMP/spawn.log"
+  python3_spawn_log_install "$SPAWN_BIN" "$SPAWN_LOG"
+  _complete_all "$SRC_B" guarded
+  _newcomers "$SRC_B" guarded
+  _runs_cover_doc
+  [ "${#RUN_READS[@]}" -eq "${#RUN_CMDS[@]}" ]
+  for i in "${!RUN_OUTS[@]}"; do
+    case "${RUN_OUTS[$i]}" in *"SCOPE MISMATCH"*|*"could NOT be cross-checked"*) bad+="not silent: ${RUN_CMDS[$i]}"$'\n' ;; esac
+    # at least one read proves the guard ran its fast path; exactly one means
+    # every later in-process read came from the hand-forward
+    [ "${RUN_READS[$i]}" -eq 1 ] || bad+="reads=${RUN_READS[$i]}: $(_cmd_script "${RUN_CMDS[$i]}")"$'\n'
+  done
+  [ -z "$bad" ] || { printf '%s' "$bad"; false; }
 }
