@@ -160,7 +160,7 @@ _run_at() {
 # run a script bare from projA's tree; $1 = mode (override|guarded), rest = cmd
 _from_a() { _run_at "$SOURCE_DIR" "$@"; }
 
-# _complete_all <cwd> <mode> — leg 1's 17 PROTECTED sites, run from <cwd>, each
+# _complete_all <cwd> <mode> — the 17 PROTECTED sites before _newcomers, run from <cwd>, each
 # asserting the effect it has on B (the same trees and files whatever the cwd).
 _complete_all() {
   local cwd="$1" mode="$2"
@@ -342,10 +342,17 @@ _doc_protected() {
   }
   local before after
   mkdir -p "$DOC_B/Issue-9x"
+  # a suite-count artifact for Issue-9, made from B's own tree (the fast path
+  # allows it): evidence-stamp's mr.md rewrite is then reachable, so without
+  # its guard it runs to completion and this leg goes red (mutant-checked,
+  # #664 red-team round 3)
+  DEVAGENT_ACTIVE_ISSUE=Issue-9 _run_at "$SRC_B" guarded "'$REPO/scripts/run-suite.sh'"
+  [ "$status" -eq 0 ] || { echo "run-suite.sh from B's tree failed rc=$status: $output"; false; }
+  run bash -c "ls '$ISSUE_B/analysis/'*-suite-count.txt"; [ "$status" -eq 0 ]
   before="$(_snap)"
   local cmd n=0
-  # every PROTECTED site, the newcomers included: the guard refuses before any
-  # effect, so they need no fixture of their own here
+  # every PROTECTED site, the newcomers included. claims-check and
+  # quarantine-check write nothing, so for them leg M's refusal is the proof
   while IFS= read -r cmd; do
     # #659: pin run-suite's ISSUE so only the SCOPE guard can stop it. Unpinned, the
     # issue refusal alone would keep B unchanged even with no scope guard (leg 3 vacuous).

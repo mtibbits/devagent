@@ -2558,7 +2558,10 @@ or network call. The guard is tri-state:
 - Undecidable (`$PWD` under no configured `source_dir`, or the project
   enumeration itself failed — the two causes are distinguished) → allow with
   ONE stderr warning that names the resolved project and its resolution
-  source; that warning is a contract, not diagnostics.
+  source; that warning is a contract, not diagnostics. (Since #664, a config
+  `get-each` cannot frame, such as a project name holding a TAB, adds one
+  more beside it: `config_get_project_field_each`'s fallback warning, see the
+  C2 comment in `scripts/lib/config.sh`.)
 
 Since #664 the guard also hands the resolved project's `source_dir` forward to
 the rest of the same shell. When its fast-path read exits 0, the value is kept in
