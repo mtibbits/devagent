@@ -645,3 +645,19 @@ _prov_rules() {
   [ -n "$sec" ]
   _has "README's Trust policy section" "$sec" '`approval`' 'provenance' '`commands/pull.md`' '§8.2'
 }
+
+@test "docs: the changelog names #716" {
+  local cl entry
+  cl="$(changelog_text "$PLUGIN_ROOT")"
+  # The entry whose head names #716, wherever a release has moved it: from
+  # its `- **` line up to the next entry or heading.
+  entry="$(awk '/^- \*\*/ { on = 0 } /^## / { on = 0 } /^- \*\*Changed \(breaking\): / && /#716/ { on = 1 } on' <<<"$cl")"
+  [ -n "$entry" ] || { echo "no 'Changed (breaking)' entry names #716" >&2; return 1; }
+  # The Break is the required key: a policy without it is refused everywhere.
+  _has "the #716 changelog entry" "$(_flat <<<"$entry")" \
+    'Breaking: a trust policy with no `approval` is refused at every entry point (exit 9) and fails `/devagent:doctor`' \
+    'approval = { kind = "label", id = "<tracker id>" }' 'gh label list -R <repo> --json id,name' \
+    '`provenance`' 'provenance = "optional"'
+  run python3 "$PLUGIN_ROOT/scripts/changelog.py" check
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+}
