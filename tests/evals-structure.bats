@@ -146,6 +146,34 @@ PY
   [ -f "$dir/preship-verifier.md" ] || { echo "missing broken agent fixture" >&2; return 1; }
 }
 
+@test "#1220 disallowed-tools-enforced targets the allowlist as well as the deny line" {
+  run python3 - "$SMOKE" <<'PY'
+import json, sys
+rungs = {r["id"]: r for r in json.load(open(sys.argv[1]))["rungs"]}
+r = rungs.get("disallowed-tools-enforced")
+errs = []
+if r is None:
+    errs.append("rung disallowed-tools-enforced absent")
+else:
+    for want in ("tools:", "disallowedTools"):
+        if want not in r["target"]:
+            errs.append(f"target lacks {want!r}: {r['target']}")
+    if "api-request-shape" not in r["procedure"]:
+        errs.append("procedure does not read the api-request-shape record")
+if errs:
+    sys.stderr.write("\n".join(errs) + "\n"); sys.exit(1)
+PY
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+}
+
+@test "#1220 the broken-binding fixture stays broken: no tools: and no disallowedTools line" {
+  # Born green on purpose: this guards a must-stay-broken fixture by exact path.
+  # Stripping only one of the two lines would leave Write/Edit denied, and the
+  # negative control would silently stop being negative.
+  run grep -cE '^(tools|disallowedTools):' "$REPO/evals/smoke/fixtures/broken-binding/preship-verifier.md"
+  [ "$output" -eq 0 ]
+}
+
 @test "#1122: the four preship-preflight cases exist, each with scenario, mr and checklist, bound to commands/preship.md" {
   run python3 - "$EVALS" "$REPO" <<'PY'
 import json, os, sys

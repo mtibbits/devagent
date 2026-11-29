@@ -91,8 +91,8 @@ devAgent/
 │                            #   (SKILL.md + references/, #452) — 59 + 3 = the 62 slash commands
 ├── agents/                  # #458/#527: dedicated checker agents auto-discovered from this root
 │                            #   (preship-verifier, redteam-reviewer, plan-improver): pinned
-│                            #   effort (deliberately NO model pin — §7.4 rung 5) +
-│                            #   disallowedTools, bound by the core-preship/core-redmr/
+│                            #   effort (deliberately NO model pin — §7.4 rung 5) + a
+│                            #   `tools:` allowlist and disallowedTools (#1220), bound by the core-preship/core-redmr/
 │                            #   core-improve skills' `context: fork` + `agent:`. NB plugin.json
 │                            #   must NOT gain an "agents" key — it REPLACES this default scan
 │                            #   rather than adding.
@@ -2442,7 +2442,8 @@ is the SKILL.md spelling), produces byte-identical validator output. **The live
 smoke test on the installed version is the gate**, not the validator: dispatch
 the agent, attempt a Write, and confirm the Write/Edit TOOLS are absent from the
 fork's schema (a structural refusal — measured as tool-denial, not "cannot
-write", since Bash is retained per the #529 residual below). This gate is
+write", since Bash is retained per the #529 residual below), and that its
+resolved tool list is the agent's `tools:` allowlist (#1220). This gate is
 MECHANIZED as the `evals/smoke/` rungs (#530: `binding-honoured` +
 `disallowed-tools-enforced` + `model-routing-observable`, run every CC
 upgrade/plugin reinstall); the rung `measured` fields are the normative

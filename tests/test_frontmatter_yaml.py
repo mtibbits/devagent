@@ -436,7 +436,7 @@ def test_slash_command_has_argument_hint(path):
 # `_GRANT_BEARING_FILES` = commands/*.md + skills/*/SKILL.md — one-level globs) is guarded by
 # NOTHING against a carrier that lives OUTSIDE those globs: a nested
 # `skills/*/*/SKILL.md`, or a future `allowed-tools` carrier in a new top-level
-# dir (agents/ carry only disallowedTools today). Enumerate carriers via an
+# dir (agents/ carry `tools:` + `disallowedTools`, never `allowed-tools`). Enumerate carriers via an
 # oracle INDEPENDENT of the sweep's globs (a recursive walk that PARSES the
 # frontmatter — a string grep would count prose mentions in docs/CHANGELOG/README)
 # and assert every carrier is in the swept set. Reusing `_FILES`' globs as the
