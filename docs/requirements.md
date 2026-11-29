@@ -323,7 +323,9 @@ tracker.
   type, and fails without a branch when an override does not resolve. On a
   re-run with a recorded branch and no recorded worktree, it checks that
   branch out unchanged, and fails without a branch when the recorded branch
-  is missing locally.
+  is missing locally. Without a worktree, either checkout fails, with nothing
+  written or marked, rather than overwrite an ignored file that the commit
+  being checked out tracks (#1075).
   {refines: SR-3}
 - FR-25: The implement step executes the plan task by task, with one
   signed-off commit per task, and leaves no uncommitted work.
@@ -442,7 +444,9 @@ tracker.
   is not done or skipped (naming every one), while the lessons file does not
   lint clean, or while the log claims a register promotion no register layer
   carries. On a oneshot-tier issue it refuses while the tree carries
-  unpublished change or cannot be measured. {refines: SR-1}
+  unpublished change or cannot be measured. It refuses, with the close not
+  recorded, when restoring the source tree would overwrite an ignored file
+  that the base branch tracks (#1075). {refines: SR-1}
 - FR-51: The cleanup step restores the source tree, applies staged register
   changes with one path-scoped commit per register file, commits the devdoc
   when permitted (or defers with a stated reason), archives session

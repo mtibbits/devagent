@@ -605,3 +605,58 @@ _brn() {
     [[ "$output" == *"$DEVDOC_DIR/Issue-1/.devagent-baseline is empty (no baseline ref)"* ]]
     [ ! -e "$DEVAGENT_TMP/git.log" ]
 }
+
+# ---- #1075 an ignored file the checked-out commit tracks is refused, not overwritten ----
+
+@test "#1075 branch refuses to overwrite an ignored file the baseline tracks, and a re-run after moving it aside cuts the branch" {
+    git -C "$SOURCE_DIR" branch withcfg
+    track_and_ignore_local_cfg withcfg main
+    echo "feature" > "$DEVDOC_DIR/Issue-1/.devagent-type"
+    echo "make widgets faster" > "$DEVDOC_DIR/Issue-1/.devagent-title"
+    echo "withcfg" > "$DEVDOC_DIR/Issue-1/.devagent-baseline"
+    export NOTE=""
+    local cl="$DEVDOC_DIR/Issue-1/checklist.md" h0
+    h0="$(git -C "$SOURCE_DIR" rev-parse HEAD)"
+    cp "$(_STATE)" "$DEVAGENT_TMP/state.before"
+    run "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
+    [ "$(cat "$SOURCE_DIR/local.cfg")" = OPERATOR ]
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"would be overwritten"*"local.cfg"* ]]
+    [[ "$output" == *"local.cfg"*"is the operator's: do not move, delete or overwrite it"* ]]
+    [ "$(git -C "$SOURCE_DIR" rev-parse HEAD)" = "$h0" ]
+    [ -z "$(git -C "$SOURCE_DIR" status --porcelain)" ]
+    [ -z "$(git -C "$SOURCE_DIR" branch --list 'feat/1-*')" ]
+    assert_step "$cl" 8 ' ' branch
+    ! grep -q 'branch: created' "$cl" || false
+    cmp "$DEVAGENT_TMP/state.before" "$(_STATE)"
+    # Leg 2: the operator's remedy — move the file out of the tree, re-run.
+    mv "$SOURCE_DIR/local.cfg" "$DEVAGENT_TMP/local.cfg"
+    run "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    [ "$(_head)" = "feat/1-make-widgets-faster" ]
+}
+
+@test "#1075 branch re-run refuses to overwrite an ignored file the recorded branch tracks, and moving it aside lets the re-run reuse it" {
+    _first_run
+    track_and_ignore_local_cfg feat/1-make-widgets-faster main
+    local cl="$DEVDOC_DIR/Issue-1/checklist.md" LS0
+    LS0="$(_ctx last_step)"
+    cp "$(_STATE)" "$DEVAGENT_TMP/state.before"
+    run "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
+    [ "$(cat "$SOURCE_DIR/local.cfg")" = OPERATOR ]
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"would be overwritten"*"local.cfg"* ]]
+    [[ "$output" == *"local.cfg"*"is the operator's: do not move, delete or overwrite it"* ]]
+    [ "$(_head)" = "main" ]
+    [ -z "$(git -C "$SOURCE_DIR" status --porcelain)" ]
+    assert_step "$cl" 8 ' ' branch
+    [ "$(_ctx last_step)" = "$LS0" ]
+    [ "$(_reused_count)" -eq 0 ]
+    cmp "$DEVAGENT_TMP/state.before" "$(_STATE)"
+    # Leg 2: the operator's remedy — move the file out of the tree, re-run.
+    mv "$SOURCE_DIR/local.cfg" "$DEVAGENT_TMP/local.cfg"
+    run "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    [ "$(_reused_count)" -eq 1 ]
+    [ "$(_head)" = "feat/1-make-widgets-faster" ]
+}

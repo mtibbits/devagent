@@ -62,10 +62,11 @@ on that record:
 - **No branch recorded:** the first-run behaviour is unchanged.
 
 A `git checkout` that git refuses (for example, uncommitted changes it would
-overwrite) fails with git's own message and exit code; nothing is written or
-marked. If git cannot tell whether the recorded branch exists, the step dies
-saying so instead of guessing. Under `/devagent:next --auto`, any of these dies
-stops the chain with a non-zero exit and no `CHAIN:` line.
+overwrite, or an ignored file the branch tracks: see below) fails with git's
+own message and exit code; nothing is written or marked. If git cannot tell
+whether the recorded branch exists, the step dies saying so instead of
+guessing. Under `/devagent:next --auto`, any of these dies stops the chain with
+a non-zero exit and no `CHAIN:` line.
 
 The reuse path does not apply `.devagent-baseline`, `.devagent-type` or
 `.devagent-title`. It warns when `.devagent-baseline` is present, or when
@@ -78,6 +79,28 @@ An unparseable state file now makes the step die before any branch is created
 
 Issues with a recorded `worktree_path`, and projects with `use_worktree = true`,
 keep today's behaviour on a re-run (#944).
+
+## An ignored file in the way (#1075)
+
+Without a worktree, step 8 switches `source_dir` with
+`git checkout --no-overwrite-ignore`, both when it cuts the branch
+(`checkout -b`) and when a re-run checks out the recorded branch. When the
+commit being checked out tracks a path that is an ignored, untracked file in
+the tree (a local `.env` or config, for example), git refuses instead of
+overwriting it, even when the contents match, and names the file. HEAD, the
+index, the branches, the state file and the checklist are unchanged, and the
+row stays `[ ]`. The baseline fetch may already have updated remote-tracking
+refs.
+
+The file is the operator's, and the step prints that rule after git's message
+(git's own text says "move or remove them"): an agent must not move, delete or
+overwrite it, but reports the path and stops, and under `/devagent:next --auto`
+the chain stops here. The operator moves the file out of the tree and re-runs.
+Once the branch is checked out it tracks that path, so keep the operator's
+copy elsewhere or under another name rather than putting it back.
+
+With `use_worktree = true` the step is unchanged: a new worktree holds no
+ignored files.
 
 !`bash "${CLAUDE_PLUGIN_ROOT}/scripts/branch.sh" $ARGUMENTS`
 

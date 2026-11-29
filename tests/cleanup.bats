@@ -1442,3 +1442,30 @@ _stamp() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["gene
     [[ "$output" != *"unowned"* ]]
     [ -z "$(git -C "$DEVDOC_DIR" status --porcelain -- WBS-ownership.jsonl)" ]
 }
+
+# ---- #1075 the tree restore refuses, not overwrites, an ignored file the base branch tracks ----
+
+@test "#1075 cleanup refuses to overwrite an ignored file the base branch tracks, leaves the close unrecorded, and a re-run after moving it aside closes" {
+    track_and_ignore_local_cfg main feat/1-x
+    local cl="$DEVDOC_DIR/Issue-1/checklist.md" st dd0
+    st="$(_state_file)"
+    dd0="$(git -C "$DEVDOC_DIR" rev-parse HEAD)"
+    cp "$st" "$DEVAGENT_TMP/state.before"
+    run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1
+    [ "$(cat "$SOURCE_DIR/local.cfg")" = OPERATOR ]
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"would be overwritten"*"local.cfg"* ]]
+    [[ "$output" == *"local.cfg"*"is the operator's: do not move, delete or overwrite it"* ]]
+    [ "$(git -C "$SOURCE_DIR" rev-parse --abbrev-ref HEAD)" = "feat/1-x" ]
+    [ -z "$(git -C "$SOURCE_DIR" status --porcelain)" ]
+    assert_step "$cl" 23 ' ' cleanup
+    ! grep -q 'cleanup_open' "$cl" || false
+    [ "$(git -C "$DEVDOC_DIR" rev-parse HEAD)" = "$dd0" ]
+    cmp "$DEVAGENT_TMP/state.before" "$st"
+    # Leg 2: the operator's remedy — move the file out of the tree, re-run.
+    mv "$SOURCE_DIR/local.cfg" "$DEVAGENT_TMP/local.cfg"
+    run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    [ "$(git -C "$SOURCE_DIR" rev-parse --abbrev-ref HEAD)" = "main" ]
+    assert_step "$cl" 23 x cleanup
+}
