@@ -500,3 +500,96 @@ _aged_leg() {
   run bash "$BATS_TEST_TMPDIR/nolib/git-guard.sh" <<<"$(_input git-guard)"
   [ "$status" -eq 0 ]
 }
+
+# --- per-pin ----------------------------------------------------------------------
+
+@test "per-pin: two pins alternating keep their own stamps (#1234)" {
+  _safety_fixture
+  local h i pin
+  for h in "${HOOKS[@]}"; do
+    _reset_hook; _cfg; _backdate_inputs
+    for i in 1 2 3; do
+      for pin in acme beta; do
+        DEVAGENT_ACTIVE_PROJECT=$pin _hook "$h"
+        [ "$status" -eq 0 ] || { echo "$h/$pin: exited $status" >&2; false; }
+      done
+    done
+    [ "$(_slow)" -eq 2 ] || { echo "$h: $(_slow) slow paths for 6 alternating calls, want 2" >&2; false; }
+    [ -f "$STAMPS/$(_key "$h").acme" ] && [ -f "$STAMPS/$(_key "$h").beta" ]
+  done
+}
+
+@test "per-pin: a case-variant pin never reads the other's answer (#1234)" {
+  _safety_fixture
+  printf 'active_issue = "Issue-1"\n' > "$DA/state/Devagent.toml"
+  local h k a lo up
+  for h in "${HOOKS[@]}"; do
+    _reset_hook; k=$(_key "$h")
+    printf '[defaults]\n[project.devagent]\nsource_dir = "%s"\n[project.Devagent]\nsource_dir = "%s"\n' "$SRC" "$SRC" > "$DA/config.toml"
+    _backdate_inputs
+    DEVAGENT_ACTIVE_PROJECT=devagent _assert_fresh_off "$h"
+    lo="$STAMPS/$k.devagent"; up="$STAMPS/$k.Devagent"
+    # A case-insensitive filesystem (NTFS under Git Bash) already shares the file.
+    [ "$lo" -ef "$up" ] || cp -p "$lo" "$up"
+    # Enable the guard for Devagent only, in a config dated BEFORE the stamp, so the
+    # mtime rule passes and only the content check (pin field) can protect the call.
+    printf '[defaults]\n[project.devagent]\nsource_dir = "%s"\n[project.Devagent]\nsource_dir = "%s"\n%s = true\n' "$SRC" "$SRC" "$k" > "$DA/config.toml"
+    _backdate "$DA/config.toml"
+    a=$(_slow)
+    DEVAGENT_ACTIVE_PROJECT=Devagent _assert_denies "$h"
+    [ "$(_slow)" -eq $((a + 1)) ] || { echo "$h: case-variant call did not take the slow path" >&2; false; }
+  done
+}
+
+# --- no process -------------------------------------------------------------------
+
+@test "no process: a fresh off stamp → the PATH shim records no program start (#1234)" {
+  _safety_fixture
+  export DEVAGENT_ACTIVE_PROJECT=acme
+  local shim="$BATS_TEST_TMPDIR/pshim" name real h
+  mkdir -p "$shim"
+  for name in awk cat python3 jq grep sed git dirname mkdir mv touch rm md5sum date stat env timeout; do
+    real=$(command -v "$name") || continue
+    printf '#!%s\nprintf "%%s\\n" "${0##*/}" >> "%s"\nexec "%s" "$@"\n' "$BASH" "$shim/log" "$real" > "$shim/$name"
+    chmod +x "$shim/$name"
+  done
+  _pshim_run() {   # PATH narrowed to the shims for the hook only
+    ( command_not_found_handle() { printf 'missing:%s\n' "$1" >> "$shim/log"; return 127; }
+      export -f command_not_found_handle
+      PATH="$shim" "$BASH" "$REPO/hooks/$1.sh" <<<"$(_input "$1")" >/dev/null 2>&1 )
+  }
+  for h in "${HOOKS[@]}"; do
+    _reset_hook; _cfg; _backdate_inputs
+    _assert_fresh_off "$h"
+    rm -f "$shim/log"
+    _pshim_run "$h" || true
+    [ ! -s "$shim/log" ] || { echo "$h: fast path started: $(tr '\n' ' ' < "$shim/log")" >&2; false; }
+    # Control: with the stamps deleted, the same run starts at least one program.
+    rm -rf "$STAMPS"; rm -f "$shim/log"
+    _pshim_run "$h" || true
+    [ -s "$shim/log" ] || { echo "$h: control logged no program — the shim cannot see starts" >&2; false; }
+  done
+}
+
+@test "no process: strace sees one execve and zero forks on the fast path (#1234)" {
+  [ "$(uname -s)" = Linux ] || skip "strace leg is Linux-only"
+  command -v strace >/dev/null || skip "strace not installed"
+  strace -qq -e trace=execve -o /dev/null true 2>/dev/null || skip "strace cannot trace here"
+  _safety_fixture
+  export DEVAGENT_ACTIVE_PROJECT=acme
+  local h log="$BATS_TEST_TMPDIR/strace.log" ex fk
+  _trace() {
+    strace -f -qq -e trace=execve,clone,clone3,fork,vfork -o "$log" "$BASH" "$REPO/hooks/$1.sh" <<<"$(_input "$1")" >/dev/null 2>&1 || true
+    ex=$(grep -cE 'execve\(.*\) = 0' "$log" || true)
+    fk=$(grep -cE '(^|[[:space:]])(clone|clone3|fork|vfork)\(' "$log" || true)
+  }
+  for h in "${HOOKS[@]}"; do
+    _reset_hook; _cfg; _backdate_inputs
+    _assert_fresh_off "$h"
+    _trace "$h"
+    [ "$ex" -eq 1 ] && [ "$fk" -eq 0 ] || { echo "$h: execve=$ex forks=$fk"; cat "$log"; false; } >&2
+    rm -rf "$STAMPS"              # control: the slow path forks
+    _trace "$h"
+    [ "$fk" -ge 1 ] || { echo "$h: control saw no fork"; cat "$log"; false; } >&2
+  done
+}
