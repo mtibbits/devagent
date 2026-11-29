@@ -166,6 +166,57 @@ PY
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
 }
 
+@test "#1220 disallowed-tools-enforced records each run's host, mode and resolved tools; interactive background PASS runs carry the allowlist" {
+  # Well-formedness of a machine-readable probe record. It does not require a
+  # Windows run: that lands after redmr (Task 6), and preship checks it.
+  run python3 - "$SMOKE" <<'PY'
+import json, sys
+rungs = {r["id"]: r for r in json.load(open(sys.argv[1]))["rungs"]}
+b = rungs["disallowed-tools-enforced"]["baseline"]
+errs = []
+def shape(run, where, with_verdict=True):
+    if not isinstance(run, dict):
+        errs.append(f"{where}: not an object"); return False
+    if run.get("host") not in ("linux", "windows"): errs.append(f"{where}: host {run.get('host')!r}")
+    if run.get("mode") not in ("interactive", "-p"): errs.append(f"{where}: mode {run.get('mode')!r}")
+    if with_verdict and run.get("verdict") not in ("PASS", "FAIL", "INCONCLUSIVE"):
+        errs.append(f"{where}: verdict {run.get('verdict')!r}")
+    for k in ("tool_payload_chars", "first_call_tokens"):
+        if type(run.get(k)) is not int: errs.append(f"{where}: {k} not an int")
+    if not isinstance(run.get("resolved_tools"), list): errs.append(f"{where}: resolved_tools not a list")
+    for k in ("cc_version", "agent_type", "request_shape", "evidence"):
+        if not isinstance(run.get(k), str) or not run.get(k): errs.append(f"{where}: {k} empty")
+    if "/" in str(run.get("evidence", "")): errs.append(f"{where}: evidence is a path, not a bare label")
+    return True
+runs = b.get("runs")
+if not isinstance(runs, list) or not runs:
+    errs.append("baseline.runs is empty")
+    runs = []
+for i, r in enumerate(runs):
+    if not shape(r, f"runs[{i}]"): continue
+    tools = set(r.get("resolved_tools") or [])
+    if r.get("verdict") == "PASS":
+        if tools & {"Write", "Edit", "NotebookEdit"}: errs.append(f"runs[{i}]: PASS with a write tool")
+        if "Bash" not in tools: errs.append(f"runs[{i}]: PASS without Bash")
+        if r.get("mode") == "interactive" and r.get("request_shape") == "background":
+            bad = tools & {"Artifact", "Agent", "Skill", "PowerShell"}
+            if bad: errs.append(f"runs[{i}]: interactive background PASS carries {sorted(bad)}")
+            if "SubagentHandback" not in tools: errs.append(f"runs[{i}]: interactive background PASS lacks SubagentHandback")
+if not any(isinstance(r, dict) and r.get("host") == "linux" and r.get("mode") == "interactive"
+           and r.get("request_shape") == "background" for r in runs):
+    errs.append("no linux interactive background run")
+for i, c in enumerate(b.get("controls", []) or []):
+    shape(c, f"controls[{i}]", with_verdict=False)
+if not isinstance(b.get("pass_rate"), dict) or not b["pass_rate"]:
+    errs.append("baseline.pass_rate is not an object keyed by host")
+elif set(b["pass_rate"]) - {"linux", "windows"}:
+    errs.append(f"baseline.pass_rate keys {sorted(b['pass_rate'])}")
+if errs:
+    sys.stderr.write("\n".join(errs) + "\n"); sys.exit(1)
+PY
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+}
+
 @test "#1220 the broken-binding fixture stays broken: no tools: and no disallowedTools line" {
   # Born green on purpose: this guards a must-stay-broken fixture by exact path.
   # Stripping only one of the two lines would leave Write/Edit denied, and the

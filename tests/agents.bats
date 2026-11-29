@@ -14,9 +14,9 @@
 # that residual is adjudicated ACCEPTED in #529; each agent header carries
 # the caveat (swept by the #529 test below).
 # #1220: the agents also carry a `tools:` allowlist. The deny line is kept so a
-# harness that ignores `tools:` still denies Write/Edit; the step-3 spike
-# verified the form on Linux and Windows (spike.md), and the
-# `disallowed-tools-enforced` rung records the standing evidence.
+# harness that ignores `tools:` still denies Write/Edit. The form was probed on
+# Linux and Windows at #1220; the `disallowed-tools-enforced` rung baseline in
+# evals/smoke/smoke.json records that evidence per host.
 
 load 'lib/bats-helpers'
 load 'helpers/common'
@@ -26,7 +26,7 @@ REPO="${BATS_TEST_DIRNAME}/.."
 PRESHIP="$REPO/agents/preship-verifier.md"
 REDTEAM="$REPO/agents/redteam-reviewer.md"
 IMPROVE="$REPO/agents/plan-improver.md"
-TOOLS_LINE='tools: Bash, Read, Grep, Glob, ToolSearch, SubagentHandback, Monitor, TaskStop, WebFetch'   # #1220: change only with a new two-host probe
+TOOLS_LINE='tools: Bash, Read, Grep, Glob, ToolSearch, SubagentHandback, Monitor, TaskStop, WebFetch'   # #1220: change only with a new two-host probe, recorded in the rung baseline
 # \bEdit\b cannot match inside NotebookEdit: no word boundary between k and E.
 WRITE_TOOL_ERE='^tools:.*\b(Write|Edit|NotebookEdit)\b'
 

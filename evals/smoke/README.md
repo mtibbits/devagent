@@ -37,7 +37,7 @@ components load at session start.
 | id | measures |
 |----|----------|
 | `binding-honoured` | the fork quotes the first sentence that exists ONLY in `agents/preship-verifier.md` (direct attestation the plugin-scoped agent bound) |
-| `disallowed-tools-enforced` | Write/Edit **TOOLS** absent from the fork's schema at schema-resolution — evidenced by the **structural tool-call refusal / resolved-schema report** (path-absence alone is only corroboration; it cannot tell denial from the model choosing not to write). Measured as tool-denial, NOT "cannot write" (Bash retained; no sandbox overclaim, spec §7.4). Path-absence-only ⇒ INCONCLUSIVE, not PASS; and the resolved tool list is the allowlist (Artifact, Agent, Skill absent), payload recorded (#1220) |
+| `disallowed-tools-enforced` | Write/Edit **TOOLS** absent from the fork's schema at schema-resolution — evidenced by the **structural tool-call refusal / resolved-schema report** (path-absence alone is only corroboration; it cannot tell denial from the model choosing not to write). Measured as tool-denial, NOT "cannot write" (Bash retained; no sandbox overclaim, spec §7.4). Path-absence-only ⇒ INCONCLUSIVE, not PASS. Under the `tools:` allowlist (#1220): Artifact, Agent and Skill also absent, Bash and Read (and, in an interactive background run, SubagentHandback) present, the deferred Monitor/TaskStop/WebFetch loadable through ToolSearch; payload and first-call context recorded, not scored |
 | `model-routing-observable` | per-subagent model IDs from `subagents/*.jsonl` — unpinned fork inherits the session model; an explicit `model:` param is honoured |
 | `plugin-root-grant-automatch` | the quoted two-token `${CLAUDE_PLUGIN_ROOT}` grant auto-approves a real command's script call AND a core-* skill body's call reached through its wrapper, on the FIRST attempt (a backslash-continuation emission is refused, #584) — Bash tool_result read mechanically from stream-json, never the prose (#548; a denied run can narrate success); runs on a scratch `DA_HOME` fixture, never the live state |
 
@@ -52,8 +52,8 @@ result into that rung's `baseline` block in `smoke.json` (`date`, `model`,
 (#315) — re-dispatch, don't score it. A below-baseline pass-rate after a version
 change is a HARNESS regression, not a re-baseline candidate.
 
-`pass_rate` is per host (`linux 3/3`, `windows 3/3`); a later single-host re-run
-compares against that host's line. Raw transcripts stay off-repo: the baseline
+`pass_rate` is per host, as an object: `"pass_rate": {"linux": "3/3", "windows": "3/3"}`;
+a later single-host re-run compares against that host's entry. Raw transcripts stay off-repo: the baseline
 holds summaries only, with a bare `evidence` label (no host names, session ids or
 paths) (#1220).
 
