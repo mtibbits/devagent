@@ -53,8 +53,10 @@ malformed `priority` (`priority_rank`, the one rule the order pass also
 ranks by), each `satisfies` then `objective` entry that is not
 `<namespace>:<id>` (once per distinct entry), a malformed `h` (`h_value`; #888),
 then a `thinking` then `checking` value that is not one `MODEL_TOKENS` token
-(`model_value`; #890), then each `depends_on` entry holding `:` that is not
-`<project>:<issue>` (once per distinct entry; #887).
+(`model_value`; #890), then a `platform` value that is not `windows`, `linux`
+or `macos` or a `[list]` of distinct ones (`platform_value`; #1146), then each
+`depends_on` entry holding `:` that is not `<project>:<issue>` (once per
+distinct entry; #887).
 The parser never prints them; `wbs show` does, once each. Nodes built by
 hand (wbs update, wbs import) lack the field, so readers use `.get`.
 
@@ -105,6 +107,8 @@ The Python API (used by tests and by sibling scripts via importlib) is
 `NEAR_MISS_RE`, `META_UNREADABLE` and `META_DUPLICATE_KEY`; #726; portfolio.py
 also reads `_dep_ids`, `h_value` and `as_list`, #888, `split_dep`, #887, and
 `model_value`, `MODEL_TOKENS` and `MODEL_KEYS`, #890), `read_model_tokens` (#890),
+`platform_value` and `PLATFORM_VALUES` (#1146; the rule readers of
+`meta.platform` copy),
 `priority_rank` and `collect_parse_warnings` (#865), `H_RE` (#888),
 `classify_estimate` with `ESTIMATE_KEYS`, `HOUR_FACTORS`, `TOKEN_FACTORS`,
 `EST_CLASSES`, `TOK_CLASSES`, `est_num`, `ESTIMATE_PLACEHOLDER_RE`,
@@ -152,7 +156,7 @@ KNOWN_META_KEYS: frozenset[str] = frozenset(
         "issue", "est", "tok", "cost", "owner", "milestone", "start", "due",
         "depends_on", "status_src", "mr", "priority",
         "satisfies", "objective", "h", "thinking", "checking",
-        "est_src", "tok_src",
+        "est_src", "tok_src", "platform",
     }
 )
 
@@ -204,6 +208,16 @@ MODEL_TOKENS = read_model_tokens(FLAGS_SH.read_text(encoding="utf-8"))
 MODEL_TOKEN_TEXT = " ".join(MODEL_TOKENS)
 
 
+# The one platform rule (#1146; spec §13.1): `platform` names the operating
+# system an issue's runs must happen on, one of PLATFORM_VALUES or a list of
+# distinct ones. devagent acts on nothing; a reader of `meta.platform` (a worker
+# queue) calls `platform_value` and never spells the rule again. The warning is
+# a literal, not built from PLATFORM_VALUES: the text is the contract.
+PLATFORM_VALUES: tuple[str, ...] = ("windows", "linux", "macos")
+PLATFORM_WARNING = ("platform '{}' is not windows, linux or macos, "
+                    "or a [list] of distinct ones")
+
+
 def _shown(v) -> str:
     """A meta value as a warning shows it: `[a, b]` for a list, else as written."""
     return f"[{', '.join(v)}]" if isinstance(v, list) else v
@@ -242,6 +256,25 @@ def model_value(meta: dict, key: str) -> tuple[str | None, str | None]:
     if isinstance(v, str) and v in MODEL_TOKENS:
         return v, None
     return None, MODEL_WARNING.format(key, _shown(v), MODEL_TOKEN_TEXT)
+
+
+def platform_value(meta: dict) -> tuple[list[str] | None, str | None]:
+    """(platforms, None) for a legal `platform`, a fresh list: `[v]` for a
+    bare value, the list as written for a `[list]`; (None, None) when absent;
+    (None, PLATFORM_WARNING.format(shown)) otherwise, shown as `_shown` shows
+    it with each entry stringified. Legal means a non-empty list of distinct
+    PLATFORM_VALUES entries. Case-sensitive, as written (#1146). Pure; never
+    raises on any value."""
+    if "platform" not in meta:
+        return None, None
+    v = meta["platform"]
+    candidate = as_list(v)
+    if (candidate
+            and all(isinstance(e, str) and e in PLATFORM_VALUES for e in candidate)
+            and len(set(candidate)) == len(candidate)):
+        return list(candidate), None
+    shown = [str(e) for e in v] if isinstance(v, list) else str(v)
+    return None, PLATFORM_WARNING.format(_shown(shown))
 
 
 # The one estimate rule (#737; spec §13.1): `est` is agent time and `tok` the
@@ -379,9 +412,9 @@ def split_dep(raw: str, project: str | None = None) -> dict:
 def _node_warnings(meta: dict) -> list[str]:
     """A node's parse warnings, unprefixed, in a fixed check order.
 
-    The one producer: #888 (satisfies/objective/h), #890 (thinking/checking) and #887
-    (<project>:<issue>) add their checks here (and any parameters they
-    need). The `h` rule (`h_value`), the `depends_on` classifier
+    The one producer: #888 (satisfies/objective/h), #890 (thinking/checking),
+    #1146 (platform) and #887 (<project>:<issue>) add their checks here (and
+    any parameters they need). The `h` rule (`h_value`), the `depends_on` classifier
     (`split_dep`) and the list-or-scalar reader (`as_list`) live in
     this module, and portfolio.py calls them; neither file re-spells them.
     The order pass calls `priority_rank` alone, so a check added here
@@ -403,6 +436,9 @@ def _node_warnings(meta: dict) -> list[str]:
         _model, problem = model_value(meta, key)
         if problem is not None:
             out.append(problem)
+    _platforms, problem = platform_value(meta)
+    if problem is not None:
+        out.append(problem)
     for entry in dict.fromkeys(_dep_ids(meta)):
         if ":" in entry and split_namespaced(entry) is None:
             out.append(DEP_PREFIX_WARNING.format(entry))

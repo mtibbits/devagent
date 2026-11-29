@@ -769,6 +769,134 @@ def test_model_value(meta, key, want):
     assert wbs_parser.model_value(meta, key) == want
 
 
+# --- #1146: the `platform` key ------------------------------------------------
+
+_PLATFORM_TAIL = "is not windows, linux or macos, or a [list] of distinct ones"
+
+
+def _platform_warning(shown):
+    return f"platform '{shown}' {_PLATFORM_TAIL}"
+
+
+@pytest.mark.parametrize("meta,want", [
+    ({}, (None, None)),
+    ({"platform": "windows"}, (["windows"], None)),
+    ({"platform": "linux"}, (["linux"], None)),
+    ({"platform": "macos"}, (["macos"], None)),
+    ({"platform": ["linux"]}, (["linux"], None)),
+    ({"platform": ["windows", "linux"]}, (["windows", "linux"], None)),
+    ({"platform": ["macos", "windows", "linux"]}, (["macos", "windows", "linux"], None)),
+    ({"platform": "Linux"}, (None, _platform_warning("Linux"))),
+    ({"platform": "ubuntu"}, (None, _platform_warning("ubuntu"))),
+    ({"platform": []}, (None, _platform_warning("[]"))),
+    ({"platform": ["linux", "linux"]}, (None, _platform_warning("[linux, linux]"))),
+    ({"platform": ["windows", "ubuntu"]}, (None, _platform_warning("[windows, ubuntu]"))),
+    ({"platform": ""}, (None, _platform_warning(""))),
+    # the unclosed-bracket shape (`[windows, linux`), not the unbracketed one
+    ({"platform": "windows, linux"}, (None, _platform_warning("windows, linux"))),
+])
+def test_platform_value(meta, want):
+    # #1146: the one platform rule; a reader of meta.platform copies it.
+    assert wbs_parser.platform_value(meta) == want
+
+
+@pytest.mark.parametrize("v", [3, None, {"a": 1}, ["linux", 3], [["linux"]]])
+def test_platform_value_hostile_types_warn_and_never_raise(v):
+    got, warning = wbs_parser.platform_value({"platform": v})
+    assert got is None
+    assert warning.startswith("platform '")
+    assert warning.endswith(_PLATFORM_TAIL)
+
+
+def test_platform_value_returns_a_fresh_list():
+    for v in ("linux", ["windows", "linux"]):
+        meta = {"platform": v}
+        got, _ = wbs_parser.platform_value(meta)
+        got.append("macos")
+        assert meta == {"platform": v}
+
+
+def test_platform_values_and_warning_pinned():
+    assert wbs_parser.PLATFORM_VALUES == ("windows", "linux", "macos")
+    assert wbs_parser.PLATFORM_WARNING == (
+        "platform '{}' is not windows, linux or macos, or a [list] of distinct ones")
+
+
+@pytest.mark.parametrize("body,value,want", [
+    # AC1: legal (only meta_unknown_keys is red at HEAD)
+    ("platform: windows", "windows", []),
+    ("platform: linux", "linux", []),
+    ("platform: macos", "macos", []),
+    ("platform: [linux]", ["linux"], []),
+    ("platform: [windows, linux]", ["windows", "linux"], []),
+    ('platform: "linux"', "linux", []),
+    # AC2: malformed
+    ("platform: Linux", "Linux", ["line 1: " + _platform_warning("Linux")]),
+    ("platform: ubuntu", "ubuntu", ["line 1: " + _platform_warning("ubuntu")]),
+    ("platform: []", [], ["line 1: " + _platform_warning("[]")]),
+    ("platform: [linux, linux]", ["linux", "linux"],
+     ["line 1: " + _platform_warning("[linux, linux]")]),
+    ("platform: [windows, ubuntu]", ["windows", "ubuntu"],
+     ["line 1: " + _platform_warning("[windows, ubuntu]")]),
+    ("platform: ", "", ["line 1: " + _platform_warning("")]),
+])
+def test_platform_parse_warnings(body, value, want):
+    node = wbs_parser.parse_text(f"- [ ] a {{issue: I-1, {body}}}\n")["children"][0]
+    assert node["parse_warnings"] == want
+    assert node["meta"]["platform"] == value
+    assert node["meta_unknown_keys"] == []
+
+
+def test_platform_on_a_parent_row_warns_and_is_not_inherited():
+    # AC3: the key describes its own row; a child inherits nothing.
+    tree = wbs_parser.parse_text("- [ ] Root {platform: Linux}\n  - [ ] c {issue: I-1}\n")
+    root = tree["children"][0]
+    child = root["children"][0]
+    assert root["parse_warnings"] == ["line 1: " + _platform_warning("Linux")]
+    assert child["parse_warnings"] == []
+    assert "platform" not in child["meta"]
+    assert wbs_parser.platform_value(child["meta"]) == (None, None)
+
+
+def test_platform_round_trips_byte_for_byte():
+    text = (
+        "- [ ] Root {platform: macos}\n"
+        "  - [ ] a {issue: I-1, platform: [windows, linux]}\n"
+        "  - [ ] b {issue: I-2, platform: Linux}\n"
+    )
+    assert wbs_parser.render_markdown(wbs_parser.parse_text(text)) == text
+
+
+def test_swallowed_platform_key_is_diagnosed():
+    # AC6, parser leg: must-trip, then the must-not-trip control.
+    assert wbs_parser.diagnose_text("- [ ] A {h: 2 platform:linux}\n")["meta_problems"] == [
+        (1, wbs_parser.META_UNREADABLE,
+         "'h' value holds 'platform:'; a ',' may be missing and the next pair "
+         "read as its value")]
+    assert wbs_parser.diagnose_text("- [ ] A {h: 2, platform: linux}\n")["meta_problems"] == []
+
+
+def test_unbracketed_platform_list_reads_as_its_first_value():
+    # Spec §13.1: an unbracketed `windows, linux` reads as `windows`, with no
+    # parse warning; only diagnose_text (the portfolio) reports the dropped value.
+    text = "- [ ] a {issue: I-1, platform: windows, linux}\n"
+    node = wbs_parser.parse_text(text)["children"][0]
+    assert node["meta"]["platform"] == "windows"
+    assert node["parse_warnings"] == []
+    assert wbs_parser.diagnose_text(text)["meta_problems"] == [
+        (1, wbs_parser.META_UNREADABLE, "'linux' has no ':' and is dropped")]
+
+
+def test_module_docstring_names_platform_api():
+    doc = " ".join(wbs_parser.__doc__.split())
+    assert "`platform_value`" in doc
+    assert "`PLATFORM_VALUES`" in doc
+    model = doc.index("(`model_value`; #890)")
+    platform = doc.index("(`platform_value`; #1146)")
+    dep = doc.index("`depends_on` entry holding")
+    assert model < platform < dep
+
+
 def test_satisfies_objective_h_are_known_meta_keys():
     # #888: known keys, values as written, byte-for-byte round trip.
     text = (
@@ -878,10 +1006,10 @@ def test_dep_prefix_warnings(body, warned, project):
 
 def test_parse_warning_check_order(capsys):
     # The check order is fixed (priority, satisfies, objective, h,
-    # thinking, checking; #890; depends_on, #887) whatever
+    # thinking, checking; #890; platform, #1146; depends_on, #887) whatever
     # the key order on the line.
     node = wbs_parser.parse_text(
-        "- [ ] a {h: 9, objective: [x], satisfies: [y, gantry:FR-1, z], "
+        "- [ ] a {platform: ubuntu, h: 9, objective: [x], satisfies: [y, gantry:FR-1, z], "
         "depends_on: [x:y:z], checking: y, thinking: x, priority: high}\n"
     )["children"][0]
     assert node["parse_warnings"] == [
@@ -892,6 +1020,7 @@ def test_parse_warning_check_order(capsys):
         "line 1: h '9' is not an integer from 0 to 4",
         _model_warning("thinking", "x"),
         _model_warning("checking", "y"),
+        "line 1: " + _platform_warning("ubuntu"),
         _dep_warning("x:y:z"),
     ]
     assert capsys.readouterr() == ("", "")
@@ -925,8 +1054,9 @@ def test_documented_key_lists_match_known_meta_keys():
     template = TEMPLATE.read_text(encoding="utf-8")
     spec = SPEC.read_text(encoding="utf-8")
     t_keys, s_keys = _template_keys(template), _spec_keys(spec)
-    assert len(t_keys) == len(s_keys) == 19
+    assert len(t_keys) == len(s_keys) == 20
     assert "tok" in t_keys
+    assert "platform" in t_keys and "platform" in s_keys
     assert t_keys == wbs_parser.KNOWN_META_KEYS
     assert s_keys == wbs_parser.KNOWN_META_KEYS
     # planted control: the same extractor sees a missing key

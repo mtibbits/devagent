@@ -1106,6 +1106,99 @@ _wbs865_show() {
   done
 }
 
+# #1146: the platform key. wbs show warns on a malformed value on any row;
+# wbs update and wbs order neither check nor print it, and keep its bytes.
+WBS1146_TAIL="is not windows, linux or macos, or a [list] of distinct ones"
+
+@test "wbs show prints a malformed platform warning once per line (#1146)" {
+  local v
+  printf '%s\n' '# T' '' '- [ ] Root' \
+    '  - [ ] a {issue: Issue-1, platform: Linux}' \
+    '  - [ ] b {issue: Issue-2, platform: ubuntu}' \
+    '  - [ ] c {issue: Issue-3, platform: []}' \
+    '  - [ ] d {issue: Issue-4, platform: [linux, linux]}' \
+    '  - [ ] e {issue: Issue-5, platform: [windows, ubuntu]}' \
+    '  - [ ] f {issue: Issue-6, platform: }' \
+    '  - [ ] g {issue: Issue-7, platform: [windows, linux]}' \
+    '  - [ ] h {issue: Issue-8, platform: macos}' > "$TMPDEV/WBS.md"
+  bash "$REPO/scripts/wbs.sh" show testproj > "$TMPROOT/out" 2> "$TMPROOT/err"
+  cmp "$TMPROOT/out" "$TMPDEV/WBS.md"
+  # exactly lines 4-9, once each; the legal lines 10-11 print nothing
+  local n=4
+  for v in Linux ubuntu '[]' '[linux, linux]' '[windows, ubuntu]' ''; do
+    printf "wbs show: line %d: platform '%s' %s\n" "$n" "$v" "$WBS1146_TAIL"
+    n=$((n + 1))
+  done > "$TMPROOT/want"
+  cmp "$TMPROOT/want" "$TMPROOT/err"
+}
+
+@test "wbs show warns on a malformed platform on a parent row (#1146)" {
+  local want
+  want="wbs show: line 3: platform 'ubuntu' $WBS1146_TAIL"
+  printf '%s\n' '# T' '' '- [ ] Root {platform: ubuntu}' \
+    '  - [ ] c {issue: Issue-1, platform: linux}' > "$TMPDEV/WBS.md"
+  bash "$REPO/scripts/wbs.sh" show testproj > "$TMPROOT/out" 2> "$TMPROOT/err"
+  [ "$(wc -l < "$TMPROOT/err")" -eq 1 ]
+  grep -Fxq "$want" "$TMPROOT/err"
+  run --separate-stderr bash "$REPO/scripts/wbs.sh" show testproj --depth 1
+  [ "$status" -eq 0 ]
+  # shellcheck disable=SC2154  # $stderr is set by `run --separate-stderr` (bats idiom)
+  [ "$stderr" = "$want" ]
+}
+
+# #1146 writer pins (green at HEAD by design): each asserts its path really ran.
+@test "wbs update keeps platform bytes on a reconciled and an untouched leaf (#1146)" {
+  printf '%s\n' '# testproj WBS' '' '- [ ] E' \
+    '  - [ ] Leaf A {issue: Issue-1, platform: linux}' \
+    '  - [ ] Leaf B {issue: Issue-2, platform: [windows, linux]}' \
+    > "$TMPDEV/WBS.md"
+  _wbs701_progress
+  cp "$TMPDEV/WBS.md" "$TMPDEV/WBS.input"
+  run bash "$REPO/scripts/wbs.sh" update testproj
+  [ "$status" -eq 0 ]
+  python3 "$REPO/tests/helpers/wbs_bytes.py" patch-leaf \
+    "$TMPDEV/WBS.input" "$TMPDEV/expected" "Leaf A" "~" checklist
+  cmp "$TMPDEV/expected" "$TMPDEV/WBS.md"
+  # the reconcile really happened (not a vacuous byte-identical pass)
+  run cmp -s "$TMPDEV/WBS.input" "$TMPDEV/WBS.md"
+  [ "$status" -eq 1 ]
+}
+
+@test "wbs order moves a leaf carrying platform with its bytes kept (#1146)" {
+  local s t
+  s='  - [ ] S {issue: Issue-1, platform: [windows, linux]}'
+  t='  - [ ] T {issue: Issue-2, priority: P1, platform: macos}'
+  printf '%s\n' '# testproj WBS' '' '- [ ] E' "$s" "$t" > "$TMPDEV/WBS.md"
+  printf '%s\n' '# testproj WBS' '' '- [ ] E' "$t" "$s" > "$TMPDEV/expected"
+  run cmp -s "$TMPDEV/expected" "$TMPDEV/WBS.md"
+  [ "$status" -eq 1 ]
+  run bash "$REPO/scripts/wbs.sh" order testproj
+  [ "$status" -eq 0 ]
+  cmp "$TMPDEV/expected" "$TMPDEV/WBS.md"
+}
+
+@test "wbs order and wbs update print no platform warning and keep a malformed line's bytes (#1146)" {
+  local cmd
+  local -a bad=(
+    '  - [ ] M1 {platform: Linux}'
+    '  - [ ] M2 {platform: ubuntu}'
+    '  - [ ] M3 {platform: []}'
+    '  - [ ] M4 {platform: [linux, linux]}'
+    '  - [ ] M5 {platform: [windows, ubuntu]}'
+    '  - [ ] M6 {platform: }'
+  )
+  for cmd in order "update --offline"; do
+    # Rebuilt each pass: the first command may reorder the file.
+    _wbs865_order
+    printf '%s\n' "${bad[@]}" >> "$TMPDEV/WBS.md"
+    # shellcheck disable=SC2086
+    bash "$REPO/scripts/wbs.sh" $cmd testproj > /dev/null 2> "$TMPROOT/err"
+    [ "$(grep -cF "wbs ${cmd%% *}: line 4: priority 'high' is not P0, P1, P2, P3 or P4; ignored" "$TMPROOT/err")" -eq 1 ]
+    [ "$(grep -c "platform '" "$TMPROOT/err")" -eq 0 ]
+    [ "$(grep -Fxc -f <(printf '%s\n' "${bad[@]}") "$TMPDEV/WBS.md")" -eq "${#bad[@]}" ]
+  done
+}
+
 # #887: a `<project>:<issue>` depends_on entry. wbs show warns on a malformed
 # one; the order pass reads an own-project prefix as the bare id and a
 # foreign entry as absent; the writers keep foreign entries' bytes.
@@ -1255,6 +1348,30 @@ _wbs865_order() {
   grep -qF "is not \`<project>:<issue>\`" "$REPO/commands/wbs.md"
   # [Unreleased] to the end, so a release cut keeps this green.
   awk '/^## \[Unreleased\]/{f=1;next} f' "$REPO/CHANGELOG.md" | grep -qF '<project>:<issue>'
+}
+
+@test "WBS docs document the platform key (#1146)" {
+  local spec131 tmpl cmd a
+  # Whitespace-normalised so a reflow cannot split an anchor; each home is
+  # scoped to its own section: spec §13.1, the template's leading `>` header,
+  # and commands/wbs.md's Subcommands list.
+  spec131="$(sed -n '/^### 13.1 /,/^### 13.2 /p' "$REPO/docs/specs/2026-05-19-devagent-plugin-design.md" | tr -s ' \n' '  ')"
+  tmpl="$(awk 'NR>1 && /^>/{print; f=1; next} f{exit}' "$REPO/templates/wbs_template.md" | tr -s ' \n' '  ')"
+  cmd="$(sed -n '/^Subcommands:$/,/^Positional /p' "$REPO/commands/wbs.md" | tr -s ' \n' '  ')"
+  for a in "$WBS1146_TAIL" \
+           '`platform` (#1146)' 'WSL' 'not inherited' 'any platform' \
+           'every platform listed' 'in brackets' 'every issue source' \
+           'Darwin' 'MINGW'; do
+    [[ "$spec131" == *"$a"* ]] || { echo "spec §13.1 lacks: $a"; return 1; }
+  done
+  for a in 'platform: one of windows' 'macos' 'WSL' 'every platform listed' \
+           'in brackets' 'not inherited' 'any platform'; do
+    [[ "$tmpl" == *"$a"* ]] || { echo "template header lacks: $a"; return 1; }
+  done
+  for a in '`platform` (#1146' 'macos' 'WSL' 'every platform listed' \
+           'not inherited' 'any platform' 'a `platform` value'; do
+    [[ "$cmd" == *"$a"* ]] || { echo "commands/wbs.md Subcommands lacks: $a"; return 1; }
+  done
 }
 
 @test "WBS docs state the P0 to P4 priority scale (#889)" {

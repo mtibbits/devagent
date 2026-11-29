@@ -2023,6 +2023,38 @@ def test_meta_block_not_at_line_end_is_reported():
     assert wbs_parser.parse_text(text)["children"][0]["meta"] == {}
 
 
+# --- #1146: the platform key ---------------------------------------------------
+
+def test_platform_kept_as_written_not_unknown(tmp_path):
+    # AC5: meta keeps the value as written; nothing calls it unknown or reports it.
+    devdoc, _ = _issue_files_devdoc(
+        tmp_path,
+        "- [ ] a {issue: Issue-1, platform: linux}\n"
+        "- [ ] b {issue: Issue-2, platform: [windows, linux]}\n"
+        "- [ ] c {issue: Issue-3, platform: Linux}\n")
+    doc = pf.build_document([pf.ProjectInput("p", str(devdoc))], GENERATED_AT, None)
+    nodes = {n["issue"]: n for n in _project(doc, "p")["nodes"]}
+    assert nodes["Issue-1"]["meta"]["platform"] == "linux"
+    assert nodes["Issue-2"]["meta"]["platform"] == ["windows", "linux"]
+    assert nodes["Issue-3"]["meta"]["platform"] == "Linux"
+    for node in nodes.values():
+        assert node["meta_unknown_keys"] == []
+    assert [r for r in doc["parse_report"] if "platform" in r["message"]] == []
+    assert _report_of(doc, "unknown_meta_key") == []
+    assert doc["schema_version"] == "1.4"
+    assert pf.pc.check(doc) == []
+    assert pf.invariant_violations(doc) == []
+
+
+def test_swallowed_platform_is_meta_unreadable(tmp_path):
+    # AC6, producer leg.
+    devdoc, _ = _issue_files_devdoc(tmp_path, "- [ ] a {h: 2 platform:linux}\n")
+    doc = pf.build_document([pf.ProjectInput("p", str(devdoc))], GENERATED_AT, None)
+    assert ("meta_unreadable",
+            "'h' value holds 'platform:'; a ',' may be missing and the next pair "
+            "read as its value") in _report_of(doc, "meta_unreadable")
+
+
 # --- #1050 hardening -----------------------------------------------------------
 
 def _issue_files_devdoc(tmp_path, body):
