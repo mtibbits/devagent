@@ -48,7 +48,12 @@ below-baseline = regression, per #460); this prose restates it.
 
 For each of the 3 runs, mark the `expected` observation PASS/FAIL, then write the
 result into that rung's `baseline` block in `smoke.json` (`date`, `model`,
-`pass_rate`, `runs`). A run that returns no tool use / does no work is a MISFIRE
+`pass_rate`, `runs`). For `disallowed-tools-enforced` (#1220), `runs` holds one
+object per dispatch (`host`, `mode`, `dispatch`, `cc_version`, `agent_type`,
+`request_shape`, `resolved_tools`, `tool_payload_chars`, `first_call_tokens`,
+`verdict`, `evidence`), `controls` holds the merge-base runs in the same shape
+without a verdict, and `extraction` says how each figure is read from the
+records; its `pass_rate` counts sessions, not run objects. A run that returns no tool use / does no work is a MISFIRE
 (#315) — re-dispatch, don't score it. A below-baseline pass-rate after a version
 change is a HARNESS regression, not a re-baseline candidate.
 

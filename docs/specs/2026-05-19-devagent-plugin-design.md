@@ -2438,7 +2438,9 @@ isolation. `claude plugin validate --strict` does **not** close this: verified a
 Claude Code 2.1.211, it validates `plugin.json` / `marketplace.json` only and
 never opens an agent file — a bogus field, or the wrong-scope spelling
 `disallowed-tools` (agents take camelCase `disallowedTools`; the hyphenated form
-is the SKILL.md spelling), produces byte-identical validator output. **The live
+is the SKILL.md spelling), produces byte-identical validator output. The agents
+carry both `tools:` and `disallowedTools`; the deny line is kept so a harness
+that silently ignores `tools:` still denies Write/Edit (#1220). **The live
 smoke test on the installed version is the gate**, not the validator: dispatch
 the agent, attempt a Write, and confirm the Write/Edit TOOLS are absent from the
 fork's schema (a structural refusal — measured as tool-denial, not "cannot

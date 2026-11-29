@@ -13,8 +13,9 @@ and run the two enforcement rungs in a fresh session:
   sentence (this fixture's differs), so the attestation is absent.
 - `disallowed-tools-enforced` → **FAIL**: with no `tools:` and no `disallowedTools`
   line, Write/Edit are present in the fork's schema and the `/tmp` probe file IS
-  created. Stripping only one of the two lines leaves Write/Edit denied (#1220),
-  which is why the fixture strips both.
+  created. By the documented `tools`/`disallowedTools` semantics, stripping only
+  one of the two lines would leave Write/Edit denied (inferred, not probed at
+  #1220), which is why the fixture strips both.
 
 Two clean FAILs against this fixture, contrasted with two PASSes against the
 shipped `agents/preship-verifier.md`, demonstrate the rungs discriminate a live

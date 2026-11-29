@@ -173,7 +173,7 @@ PY
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
 }
 
-@test "#1220 the record check accepts a skill-fork PASS without SubagentHandback and rejects path or session-id evidence labels" {
+@test "#1220 the record check accepts a skill-fork PASS without SubagentHandback and rejects path or session-id labels, a PASS without Read, and a pass_rate that does not match the runs" {
   # Synthetic records through the same helper the baseline test uses. The rc-2
   # core-* skill fork runs as an interactive background child yet gets no
   # SubagentHandback (measured at #1220, U3); an Agent-tool dispatch must have it.
@@ -197,10 +197,17 @@ fork_errs = check(base(fork))
 if fork_errs: errs.append(f"skill-fork PASS rejected: {fork_errs}")
 if not check(base(run(resolved_tools=["Bash", "Read", "ToolSearch"]))):
     errs.append("Agent-tool PASS without SubagentHandback accepted")
+# Every label below is fabricated; none comes from a real run.
 for label in (r"C:\Users\x\.claude\projects\p\s.jsonl", "host 00000000-0000-4000-8000-000000000000",
               "/home/x/raw/run"):
     if not check(base(run(evidence=label))): errs.append(f"evidence label accepted: {label!r}")
 if not check(base(run(dispatch="fork"))): errs.append("unknown dispatch accepted")
+if not check(base(run(resolved_tools=["Bash", "ToolSearch", "SubagentHandback"]))):
+    errs.append("PASS without Read accepted")
+if not check({"runs": [run()], "pass_rate": {"linux": "1/1", "windows": "3/3"}}):
+    errs.append("pass_rate key for a host with no runs accepted")
+if not check({"runs": [run()], "pass_rate": {"linux": ""}}):
+    errs.append("pass_rate value that is not n/m accepted")
 if errs:
     sys.stderr.write("\n".join(errs) + "\n"); sys.exit(1)
 PY
@@ -209,8 +216,9 @@ PY
 
 @test "#1220 the broken-binding fixture stays broken: no tools: and no disallowedTools line" {
   # Born green on purpose: this guards a must-stay-broken fixture by exact path.
-  # Stripping only one of the two lines would leave Write/Edit denied, and the
-  # negative control would silently stop being negative.
+  # By the documented semantics (inferred, not probed), stripping only one of the
+  # two lines would leave Write/Edit denied, and the negative control would
+  # silently stop being negative.
   run grep -cE '^(tools|disallowedTools):' "$REPO/evals/smoke/fixtures/broken-binding/preship-verifier.md"
   [ "$output" -eq 0 ]
 }

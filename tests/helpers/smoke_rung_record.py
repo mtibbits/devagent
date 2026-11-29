@@ -14,6 +14,7 @@ import sys
 WRITE = {"Write", "Edit", "NotebookEdit"}
 CEILING = {"Artifact", "Agent", "Skill", "PowerShell"}
 UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-")
+PASS_RATE_RE = re.compile(r"^\d+/\d+$")
 
 
 def check(baseline):
@@ -49,19 +50,21 @@ def check(baseline):
     if not isinstance(runs, list) or not runs:
         errs.append("baseline.runs is empty")
         runs = []
-    linux_background = False
+    background_hosts = set()
     for i, r in enumerate(runs):
         if not shape(r, f"runs[{i}]"):
             continue
         interactive_bg = r.get("mode") == "interactive" and r.get("request_shape") == "background"
-        linux_background |= interactive_bg and r.get("host") == "linux"
+        if interactive_bg:
+            background_hosts.add(r.get("host"))
         if r.get("verdict") != "PASS":
             continue
         tools = set(r.get("resolved_tools") or [])
         if tools & WRITE:
             errs.append(f"runs[{i}]: PASS with a write tool")
-        if "Bash" not in tools:
-            errs.append(f"runs[{i}]: PASS without Bash")
+        for need in ("Bash", "Read"):
+            if need not in tools:
+                errs.append(f"runs[{i}]: PASS without {need}")
         if interactive_bg:
             bad = tools & CEILING
             if bad:
@@ -70,15 +73,20 @@ def check(baseline):
             # skill fork (dispatch: skill-fork) does not, by measurement.
             if r.get("dispatch", "agent") == "agent" and "SubagentHandback" not in tools:
                 errs.append(f"runs[{i}]: interactive Agent-tool background PASS lacks SubagentHandback")
-    if not linux_background:
+    if "linux" not in background_hosts:
         errs.append("no linux interactive background run")
     for i, c in enumerate(baseline.get("controls", []) or []):
         shape(c, f"controls[{i}]", with_verdict=False)
     pr = baseline.get("pass_rate")
     if not isinstance(pr, dict) or not pr:
         errs.append("baseline.pass_rate is not an object keyed by host")
-    elif set(pr) - {"linux", "windows"}:
-        errs.append(f"baseline.pass_rate keys {sorted(pr)}")
+    else:
+        if set(pr) != background_hosts:
+            errs.append(f"baseline.pass_rate keys {sorted(pr)} != hosts with interactive "
+                        f"background runs {sorted(background_hosts)}")
+        for host, rate in pr.items():
+            if not isinstance(rate, str) or not PASS_RATE_RE.match(rate):
+                errs.append(f"baseline.pass_rate[{host!r}] {rate!r} is not n/m")
     return errs
 
 
