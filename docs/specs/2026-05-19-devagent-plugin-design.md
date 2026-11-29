@@ -372,8 +372,10 @@ The directory `$(devagent_home)/state/` holds, per project, `<project>.toml`
 `<project>.depends.toml`; the global pointer `_active.toml`; each TOML file's
 `.lock` sidecar (`<name>.toml.lock`); the launcher notifications file
 `notifications.jsonl`, its `notifications.jsonl.lock`, and any name a launcher
-rotated it to (§7.3, #961); and `post-gate-denylist-path`, one line holding the
-resolved path of the denylist the leak gate first read (§9.1, #966). Reap and
+rotated it to (§7.3, #961); `post-gate-denylist-path`, one line holding the
+resolved path of the denylist the leak gate first read (§9.1, #966); and
+`hook-stamps/`, the guard hooks' per-guard-and-pin stamps, which doctor clears
+(§8.1, #1234). Reap and
 depends follow `DEVAGENT_STATE_DIR` when it is set; everything else here
 follows `devagent_home`.
 
@@ -3011,7 +3013,10 @@ behavior, enforce with a hook*). Adding a hook EXTENDS `hooks.json`, never repla
 - **Opt-in, default-off.** Gated by a `[defaults].<key>` / `[project.<active>].<key>`
   config bool (`hook_enabled`, env-pin > pointer per #433, anchored-strict per #432);
   absent/unreadable ⇒ disabled. Enabling one never changes behavior for a
-  non-opted-in session. git-guard.sh's `git_guard` is the reference gate.
+  non-opted-in session. git-guard.sh's `git_guard` is the reference gate. The four
+  guards ask through a per-guard-and-pin stamp first (`hook_gate`, #1234; see the
+  latency paragraph below): an input put in place with an old mtime can stay hidden
+  for up to 600 s, and `/devagent:doctor` clears the stamps.
 - **Per-call override.** A single tool call bypasses a hook via its override env
   (e.g. `DEVAGENT_GIT_GUARD_OVERRIDE=1`).
 - **String-match only.** Hooks match the raw command string; `git -C`, aliases,
@@ -3125,9 +3130,27 @@ provenance be on record; a live probe rides the #533/#530 smoke family).
 
 **Latency / noise budget:** every registered PreToolUse Bash hook spawns one process
 on EVERY Bash tool call (≤5s each); Write/Edit calls now also spawn the pointer guard.
-Even a DISABLED hook is not free: the gate runs one `awk` over `config.toml` per call
-(plus a second `awk` over `_active.toml` when the `DEVAGENT_ACTIVE_PROJECT` env pin is
-unset) — only the no-`config.toml` case is subprocess-free. Keep the stack small
+A DISABLED guard exits from a stamp (#1234), with builtins only, before it parses
+`config.toml` and before it reads stdin. Each of the four guards keeps one stamp per
+guard and pin at `$(devagent_home)/state/hook-stamps/<key>.<pin>` (`<pin>` is the
+`DEVAGENT_ACTIVE_PROJECT` pin, else `_pointer` or `_nopointer` by whether
+`state/_active.toml` exists), holding the one line `<key> <pin> <on|off>
+<write-epoch>`. A stamp answers only when it is strictly newer (`-nt`, so equal mtimes
+fail) than both `config.toml` and `state/_active.toml`, its content names this guard
+and pin byte for byte (so two pins that differ only in case, sharing one file on
+NTFS, never cross-read), and its write time is neither in the future nor 600 s old or
+more. "Off" exits at once; "on" (only while `config.toml` exists) runs the hook's body
+without rewriting the stamp. Anything else takes the full path, which records its
+start time before reading anything, decides exactly as before, writes the stamp to a
+temp file, sets its mtime to the start minus 2 s and renames it into place, so an
+edit made during the rebuild leaves the input newer than the stamp. The known gap: an
+input put in place with an old mtime (`mv` of a prepared file, `cp -p`, `rsync -t`,
+`tar x`, a sync tool), a clock stepped back, or clock skew over 2 s between the
+filesystem and this host (network or synced homes) stays hidden for up to 600 s.
+`/devagent:doctor` clears every stamp, which forces a rebuild. Tests reach the slow
+path through the `DEVAGENT_TEST_HOOK_STAMP_SEAM` seam. A stale stamp costs the write's
+two program starts (`touch`, `mv`) once per guard and pin per input edit or age bound.
+Keep the stack small
 (today: git-guard + active-pointer-guard + commit-guard on Bash; #457 may add more)
 and each hook's MATCH path allocation-light (short-circuit before any
 per-command subprocess like `git status`).
