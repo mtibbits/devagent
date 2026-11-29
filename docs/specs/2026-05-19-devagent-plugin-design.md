@@ -3252,12 +3252,20 @@ deletion coverage, because a deleted comment is not returned. Every other
 comment is counted, not rendered (§9.3).
 
 **Trusted comments are part of the statement of work.** This is the design,
-not a side effect. An approver's comment posted after the active block's
-`draft` row is `[x]` changes the hash, so the next re-pull opens a revision
-(the in-work release below). An approver's comment posted after a release is
-a change at or after the anchor, so it voids that release (the fold below):
-the next pull's checks apply in full again, and a check that fails
-quarantines. Approvers should comment before releasing.
+not a side effect. An approver's comment posted after the approval is a
+change at or after the effective approval, so the next pull fails the
+provenance rule `unedited` (`fail:comment-new`, the provenance decision
+below) and quarantines, an issue in work included. An approver then
+approves again: by releasing that quarantine, which is an approval at its
+own time, or, before a pull has quarantined the issue, by removing and
+re-applying the approval label. The first pull that passes after the new
+approval opens a revision when the active block's `draft` row is `[x]`,
+because the comment changed the hash (the in-work release below). An
+approver's comment posted after a release is a change at or after the
+anchor, so it voids that release (the fold below): the human PASS no
+longer holds, so the floor's checks apply in full again, and the release,
+as an approval, fails `unedited` in the same way. Approvers should comment
+before approving.
 
 **The hash domain depends on the trust policy.** Which comments are trusted
 depends on `trusted_approvers` and on the backend's `edited-comment`

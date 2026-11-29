@@ -272,10 +272,16 @@ approver too. On GitLab and JIRA only never-edited comments can be trusted.
 Every other comment is counted, never rendered.
 
 - **Trusted comments are part of the statement of work.** An approver's
-  comment posted after the active block's `draft` row is `[x]` opens a
-  revision on the next re-pull (the in-work release below), and one posted
-  after a release voids that release, so the next pull's checks apply in
-  full again. Approvers should comment before releasing.
+  comment posted after the approval changes the approved text, so the next
+  pull fails the provenance rule `unedited` and quarantines, an issue in
+  work included ("Provenance" below). An approver then approves again: by
+  releasing that quarantine, or, before a pull has quarantined the issue,
+  by removing and re-applying the approval label. The first pull that
+  passes after the new approval opens a revision when the active block's
+  `draft` row is `[x]` (the in-work release below). An approver's comment
+  posted after a release voids that release too: the human PASS (below) no
+  longer holds, and the release, which is itself an approval, fails
+  `unedited` in the same way. Approvers should comment before approving.
 - **The hash follows the policy.** Adding or removing an approver changes
   which comments are trusted, so it can change the statement-of-work hash
   of an in-work issue that holds that account's comments. The next pull then

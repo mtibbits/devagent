@@ -274,8 +274,9 @@ _lacks() {
     'The body can imitate a trusted comment' 'prints and logs a fixed-words note after PASS'
   # Rule 0 with no baseline: the scaffolding pull writes H'.
   _has "spec §8.2" "$s82" "the pull that scaffolded the checklist writes H'"
-  # The statement of work holds trusted comments, and the domain follows the policy.
-  _has "spec §8.2" "$s82" 'comment before releasing' 'voids that release' \
+  # The statement of work holds trusted comments, and the domain follows the
+  # policy (wherever the prose wraps).
+  _has "spec §8.2" "$(_flat <<<"$s82")" 'comment before approving' 'voids that release' \
     'Adding or removing an approver'
   # Unsticking clears the STUCK for good only when the anchor row itself was
   # the stuck row (it then matches rule 4); otherwise the next pull re-marks it.
@@ -323,7 +324,7 @@ _lacks() {
   _has "pull.md trust section" "$sec" 'trusted comment' '`issue-fields`' '`comment-records`' \
     '<k> comments not rendered (untrusted, edited, widening or signature)' \
     'comments not rendered (the events or comment-records read failed)' \
-    'comment before releasing' 'Adding or removing an approver'
+    'comment before approving' 'Adding or removing an approver'
   # The human PASS: what it waives and what it never does.
   _has "pull.md trust section" "$sec" 'human PASS' \
     'floor: <check>: waived: released by a trusted approver and unchanged since (human PASS)' \
@@ -620,6 +621,30 @@ _prov_rules() {
     '`trusted_reporters`' 'the provenance of <repo>#<num> could not be decided (exit <rc>); nothing was written'
   [[ 'provenance unknown approval read' =~ $QUARANTINE_DETAIL_RE ]]
   [[ 'provenance unknown unedited read' =~ $QUARANTINE_DETAIL_RE ]]
+}
+
+@test "docs: every home says an approver comment after approval quarantines until an approver approves again" {
+  local home name text cl
+  cl="$(changelog_text "$PLUGIN_ROOT")"
+  # What #953 shipped is gone: such a comment does not open a revision on
+  # the next pull, and releasing is not the moment to comment before.
+  _lacks "pull.md" "$(_flat < "$PULL_MD")" 'opens a revision on the next re-pull' 'comment before releasing'
+  _lacks "spec" "$(_flat < "$SPEC")" 'so the next re-pull opens a revision' 'comment before releasing'
+  _lacks "the changelog" "$(_flat <<<"$cl")" 'comment after the plan opens a revision' 'comment before releasing'
+  # Every home gives the path: the `unedited` quarantine first, then a new
+  # approval by either route, then the revision.
+  for home in \
+    "pull.md trusted comments|$(_para "$PULL_MD" '**Trusted comments are part of the statement of work.**')" \
+    "spec §8.2 trusted comments|$(_para "$SPEC" '**Trusted comments are part of the statement of work.**')" \
+    "the #953 changelog entry|$(_cl_entry '(#953)' 'Operator notes' <<<"$cl")"; do
+    name="${home%%|*}" text="${home#*|}"
+    [ -n "$text" ] || { echo "$name: not found" >&2; return 1; }
+    _has "$name" "$(_flat <<<"$text")" 'comment posted after the approval' '`unedited`' 'quarantines' \
+      'approves again' 'releasing that quarantine' \
+      'before a pull has quarantined the issue, by removing and re-applying the approval label' \
+      'The first pull that passes after the new approval opens a revision' 'voids that release' \
+      'comment before approving'
+  done
 }
 
 @test "docs: §3.3, §3.8, §6.3 and §9.3 name the provenance decision (#716)" {
