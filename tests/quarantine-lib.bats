@@ -94,27 +94,27 @@ event 2026-11-02T10:00:00Z 41" ]
 
 @test "state: none/held/released" {
   _state separate
-  [ "$status" -eq 0 ] && [ "$output" = "none 0 ? ? ?" ]
+  [ "$status" -eq 0 ] && [ "$output" = "none 0 ? ? ? ?" ]
   qf_ev 2026-11-02T10:00:00Z 5 1001 user labeled
   _state separate
-  [ "$output" = "held 1 2026-11-02T10:00:00Z 5 ?" ]
+  [ "$output" = "held 1 2026-11-02T10:00:00Z 5 ? ?" ]
   qf_ev 2026-11-02T11:00:00Z 9 2002 user unlabeled
   _state separate
-  [ "$output" = "released 0 2026-11-02T10:00:00Z 5 2026-11-02T11:00:00Z" ]
+  [ "$output" = "released 0 2026-11-02T10:00:00Z 5 2026-11-02T11:00:00Z 2002" ]
 }
 
 @test "state: another label's records are ignored; the name is case-folded" {
   qf_ev 2026-11-02T10:00:00Z 5 1001 user labeled DevAgent:Quarantine
   qf_ev 2026-11-02T11:00:00Z 9 2002 user unlabeled bug
   _state separate
-  [ "$output" = "held 1 2026-11-02T10:00:00Z 5 ?" ]
+  [ "$output" = "held 1 2026-11-02T10:00:00Z 5 ? ?" ]
 }
 
 @test "state[separate]: removal by whoami is held" {
   qf_ev 2026-11-02T10:00:00Z 5 2002 user labeled
   qf_ev 2026-11-02T11:00:00Z 9 1001 user unlabeled
   _state separate
-  [ "$output" = "held 0 2026-11-02T10:00:00Z 5 ?" ]
+  [ "$output" = "held 0 2026-11-02T10:00:00Z 5 ? ?" ]
 }
 
 @test "state[separate]: by another listed worker is held" {
@@ -140,7 +140,7 @@ event 2026-11-02T10:00:00Z 41" ]
   qf_ev 2026-11-02T10:00:00Z 5 1001 user labeled
   for shape in separate single hardened; do
     _state "$shape"
-    [ "$output" = "held 1 2026-11-02T10:00:00Z 5 ?" ] || { echo "$shape: $output" >&2; return 1; }
+    [ "$output" = "held 1 2026-11-02T10:00:00Z 5 ? ?" ] || { echo "$shape: $output" >&2; return 1; }
   done
 }
 
@@ -170,7 +170,7 @@ event 2026-11-02T10:00:00Z 41" ]
   qf_ev 2026-11-02T11:00:00Z 9 2002 user unlabeled
   for shape in separate single hardened; do
     _state "$shape"
-    [ "$output" = "released 0 2026-11-02T10:00:00Z 5 2026-11-02T11:00:00Z" ] || { echo "$shape: $output" >&2; return 1; }
+    [ "$output" = "released 0 2026-11-02T10:00:00Z 5 2026-11-02T11:00:00Z 2002" ] || { echo "$shape: $output" >&2; return 1; }
   done
 }
 
@@ -188,14 +188,14 @@ event 2026-11-02T10:00:00Z 41" ]
   qf_ev 2026-11-02T10:00:00Z 5 2002 user labeled
   qf_ev 2026-11-02T11:00:00Z 9 1001 user unlabeled
   _state single
-  [ "$output" = "released 0 2026-11-02T10:00:00Z 5 2026-11-02T11:00:00Z" ]
+  [ "$output" = "released 0 2026-11-02T10:00:00Z 5 2026-11-02T11:00:00Z 1001" ]
 }
 
 @test "state[hardened]: by whoami is held" {
   qf_ev 2026-11-02T10:00:00Z 5 2002 user labeled
   qf_ev 2026-11-02T11:00:00Z 9 1001 user unlabeled
   _state hardened
-  [ "$output" = "held 0 2026-11-02T10:00:00Z 5 ?" ]
+  [ "$output" = "held 0 2026-11-02T10:00:00Z 5 ? ?" ]
 }
 
 @test "state: re-quarantine after release is held" {
@@ -203,14 +203,14 @@ event 2026-11-02T10:00:00Z 41" ]
   qf_ev 2026-11-02T11:00:00Z 9 2002 user unlabeled
   qf_ev 2026-11-02T12:00:00Z 12 1001 user labeled
   _state separate
-  [ "$output" = "held 1 2026-11-02T12:00:00Z 12 ?" ]
+  [ "$output" = "held 1 2026-11-02T12:00:00Z 12 ? ?" ]
 }
 
 @test "state: an unknown actor never grants" {
   qf_ev 2026-11-02T10:00:00Z 5 1001 user labeled
   qf_ev 2026-11-02T11:00:00Z 9 '?' user unlabeled
   _state separate
-  [ "$output" = "held 0 2026-11-02T10:00:00Z 5 ?" ]
+  [ "$output" = "held 0 2026-11-02T10:00:00Z 5 ? ?" ]
 }
 
 @test "state: the fifth field is the earliest granted removal after Q" {
@@ -219,14 +219,47 @@ event 2026-11-02T10:00:00Z 41" ]
   qf_ev 2026-11-02T12:00:00Z 12 2002 user unlabeled
   qf_ev 2026-11-02T11:00:00Z 9 2002 user unlabeled
   _state separate
-  [ "$output" = "released 0 2026-11-02T10:00:00Z 5 2026-11-02T11:00:00Z" ]
+  [ "$output" = "released 0 2026-11-02T10:00:00Z 5 2026-11-02T11:00:00Z 2002" ]
 }
 
 @test "state: a same-second approver removal stays held with ?" {
   qf_ev 2026-11-02T10:00:00Z 5 1001 user labeled
   qf_ev 2026-11-02T10:00:00Z 6 2002 user unlabeled
   _state separate
-  [ "$output" = "held 1 2026-11-02T10:00:00Z 5 ?" ]
+  [ "$output" = "held 1 2026-11-02T10:00:00Z 5 ? ?" ]
+}
+
+@test "state: the sixth field is the actor of the earliest granted removal" {
+  # An ungranted removal (an unlisted bot), then two granted ones, written
+  # out of time order: under `single` both 2002 and the worker 1001 release.
+  qf_ev 2026-11-02T10:00:00Z 5 1001 user labeled
+  qf_ev 2026-11-02T10:30:00Z 8 4004 bot unlabeled
+  qf_ev 2026-11-02T12:00:00Z 12 2002 user unlabeled
+  qf_ev 2026-11-02T11:00:00Z 9 1001 user unlabeled
+  _state single
+  [ "$output" = "released 0 2026-11-02T10:00:00Z 5 2026-11-02T11:00:00Z 1001" ]
+  # The two granted actors swapped: the earliest one again, not a fixed id.
+  : > "$QB_DIR/events.tsv"
+  qf_ev 2026-11-02T10:00:00Z 5 1001 user labeled
+  qf_ev 2026-11-02T10:30:00Z 8 4004 bot unlabeled
+  qf_ev 2026-11-02T12:00:00Z 12 1001 user unlabeled
+  qf_ev 2026-11-02T11:00:00Z 9 2002 user unlabeled
+  _state single
+  [ "$output" = "released 0 2026-11-02T10:00:00Z 5 2026-11-02T11:00:00Z 2002" ]
+  # The approved base history (#716) rides in every `events` read: another
+  # label, applied by an approver and dated last. It is neither Q nor a
+  # removal, so the line is the same; with the ungranted removal alone the
+  # state is held and the field is ?.
+  trust_fixture_history >> "$QB_DIR/events.tsv"
+  grep -q 'LA_ready' "$QB_DIR/events.tsv"
+  _state single
+  [ "$output" = "released 0 2026-11-02T10:00:00Z 5 2026-11-02T11:00:00Z 2002" ]
+  : > "$QB_DIR/events.tsv"
+  qf_ev 2026-11-02T10:00:00Z 5 1001 user labeled
+  qf_ev 2026-11-02T10:30:00Z 8 4004 bot unlabeled
+  trust_fixture_history >> "$QB_DIR/events.tsv"
+  _state single
+  [ "$output" = "held 0 2026-11-02T10:00:00Z 5 ? ?" ]
 }
 
 
@@ -247,6 +280,51 @@ event 2026-11-02T10:00:00Z 41" ]
   quarantine_state() { echo "released 0 2026-11-02T10:00:00Z 5 2026-11-02T11:00:00Z"; }
   _quarantine_read_state x
   [ "$QS_RTIME" = 2026-11-02T11:00:00Z ]
+}
+
+@test "fields: a five-field line reads QF_RACTOR ?" {
+  _lib
+  # _f <line> <rtime> <ractor>: the parse of <line> reads these two fields.
+  # One test per line: a failing link of an && chain would not fail the test.
+  _f() {
+    QF_RTIME=stale QF_RACTOR=stale
+    _quarantine_state_fields "$1"
+    [ "$QF_RTIME" = "$2" ] || { echo "rtime of '$1': $QF_RTIME" >&2; return 1; }
+    [ "$QF_RACTOR" = "$3" ] || { echo "ractor of '$1': $QF_RACTOR" >&2; return 1; }
+  }
+  # Five fields (the line before #716, and the stubs above): no actor.
+  _f "released 0 2026-11-02T10:00:00Z 5 2026-11-02T11:00:00Z" 2026-11-02T11:00:00Z "?"
+  [ "$QF_STATE" = released ]
+  _f "released 0 2026-11-02T10:00:00Z 5 ?" "?" "?"
+  _f "released 0 2026-11-02T10:00:00Z 5 notatime" "?" "?"
+  # Six fields: the actor, when it is an id; the first four as before.
+  _f "released 0 2026-11-02T10:00:00Z 5 2026-11-02T11:00:00Z 2002" 2026-11-02T11:00:00Z 2002
+  [ "$QF_STATE" = released ]
+  [ "$QF_PRESENT" = 0 ]
+  [ "$QF_TIME" = 2026-11-02T10:00:00Z ]
+  [ "$QF_SEQ" = 5 ]
+  _f "released 0 2026-11-02T10:00:00Z 5 2026-11-02T11:00:00Z 712020:ab-12_c.d" 2026-11-02T11:00:00Z "712020:ab-12_c.d"
+  _f "released 0 2026-11-02T10:00:00Z 5 2026-11-02T11:00:00Z a/b" 2026-11-02T11:00:00Z "?"
+  _f "held 1 2026-11-02T10:00:00Z 5 ? ?" "?" "?"
+  [ "$QF_STATE" = held ]
+  _f "none 0 ? ? ? ?" "?" "?"
+  # More than six: as before #716, a time followed by anything is no anchor,
+  # and no word of the line is taken for the actor.
+  _f "released 0 2026-11-02T10:00:00Z 5 2026-11-02T11:00:00Z 2002 3003" "?" "?"
+  [ "$QF_STATE" = released ]
+  _f "released 0 2026-11-02T10:00:00Z 5 6 2026-11-02T11:00:00Z 2002" "?" "?"
+  # _quarantine_read_state hands the same field on as QS_RACTOR.
+  QK_BACKEND=github QE_OUT=""
+  quarantine_state() { echo "released 0 2026-11-02T10:00:00Z 5 2026-11-02T11:00:00Z 2002"; }
+  QS_RACTOR=stale
+  _quarantine_read_state x
+  [ "$QS_STATE" = released ]
+  [ "$QS_RTIME" = 2026-11-02T11:00:00Z ]
+  [ "$QS_RACTOR" = 2002 ]
+  quarantine_state() { echo "released 0 2026-11-02T10:00:00Z 5 2026-11-02T11:00:00Z"; }
+  _quarantine_read_state x
+  [ "$QS_RTIME" = 2026-11-02T11:00:00Z ]
+  [ "$QS_RACTOR" = "?" ]
 }
 
 @test "key: longest dir_prefix wins" {

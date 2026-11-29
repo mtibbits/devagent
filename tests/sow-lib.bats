@@ -773,6 +773,100 @@ _pass() {
   [ ! -s "$QB_DIR/calls" ]
 }
 
+@test "human pass: the release time and actor are published" {
+  _sow
+  # _rel <time> <actor>: what the last sow_human_pass published. One test per
+  # line: a failing link of an && chain would not fail the test.
+  _rel() {
+    [ "$SOW_RELEASE_TIME" = "$1" ] || { echo "release time '$SOW_RELEASE_TIME', want '$1'" >&2; return 1; }
+    [ "$SOW_RELEASE_ACTOR" = "$2" ] || { echo "release actor '$SOW_RELEASE_ACTOR', want '$2'" >&2; return 1; }
+  }
+  # none: no quarantine on record. A stale pair never survives a call.
+  SOW_RELEASE_TIME=stale SOW_RELEASE_ACTOR=stale
+  _pass
+  [ "$SOW_READ" = ok ]
+  _rel "" ""
+  # held: quarantined, and an outsider's removal is no release.
+  qf_ev "$Q" 21 1001 user labeled
+  qf_ev "$R" 22 3003 user unlabeled
+  SOW_RELEASE_TIME=stale SOW_RELEASE_ACTOR=stale
+  _pass
+  [ "$SOW_READ" = ok ]
+  _rel "" ""
+  # released with a time, and the fold holds: the removal's time and actor.
+  # The base history's approval (by 2002, dated 2099) is in the same read and
+  # is not the release: the time is R.
+  : > "$QB_DIR/events.tsv"
+  _released
+  QF_RTIME=caller QF_RACTOR=caller
+  _pass
+  [ "$SOW_READ" = ok ]
+  [ "$QUARANTINE_HUMAN_PASS" = 1 ]
+  _rel "$R" 2002
+  # Its quarantine_state parse is its own: the caller's QF_* are untouched.
+  [ "$QF_RTIME" = caller ]
+  [ "$QF_RACTOR" = caller ]
+  # Whether or not the fold holds: a body edit in the release's own second.
+  qf_rec "$R" 23 1001 user edited-body
+  _pass
+  [ "$QUARANTINE_HUMAN_PASS" = 0 ]
+  [ "$SOW_PASS_WHY" = "void body" ]
+  _rel "$R" 2002
+  # And when a later read failed: the events are still this read's own.
+  echo 1 > "$QB_DIR/crecs.rc"
+  _pass
+  [ "$SOW_READ" = "failed comment-records 1" ]
+  [ "$QUARANTINE_HUMAN_PASS" = 0 ]
+  _rel "$R" 2002
+  rm "$QB_DIR/crecs.rc"
+  # An undated release (#977's state) publishes nothing, actor or no actor.
+  (
+    quarantine_state() { cat > /dev/null; echo "released 0 $Q 21 ? 2002"; }
+    _pass
+    [ "$SOW_PASS_WHY" = undated ]
+    _rel "" ""
+  )
+  # Nor does a time with no actor (a five-field line): a pair, or neither.
+  (
+    quarantine_state() { cat > /dev/null; echo "released 0 $Q 21 $R"; }
+    _pass
+    _rel "" ""
+  )
+  # A failed `events`: nothing, and never the guard's own read of a release.
+  echo 0 > "$QB_DIR/events.n"
+  echo 1 > "$QB_DIR/events.1.rc"
+  SOW_RELEASE_TIME=stale SOW_RELEASE_ACTOR=stale
+  QS_STATE=released QS_RTIME="$R" QS_RACTOR=2002 _pass
+  [ "$SOW_READ" = "failed events 1" ]
+  [ "$SOW_PASS_WHY" = read ]
+  _rel "" ""
+  # Records that do not parse are a failed `events` too.
+  rm "$QB_DIR/events.1.rc"
+  printf '2026-11-02T10:01:00Z\t25\t2002\tuser\tcommented\n' >> "$QB_DIR/events.tsv"
+  SOW_RELEASE_TIME=stale SOW_RELEASE_ACTOR=stale
+  _pass
+  [ "$SOW_READ" = "failed events malformed" ]
+  _rel "" ""
+  # The actor is the remover, whoever approved: under single_identity the
+  # worker's own removal releases (D20's residual), and 1001 is published,
+  # not the base history's approver.
+  _sow single
+  : > "$QB_DIR/events.tsv"
+  qf_ev "$Q" 21 1001 user labeled
+  qf_ev "$R" 22 1001 user unlabeled
+  _pass
+  [ "$SOW_READ" = ok ]
+  [ "$QUARANTINE_HUMAN_PASS" = 1 ]
+  _rel "$R" 1001
+  # Out of scope: emptied, and no call.
+  : > "$QB_DIR/calls"
+  SOW_RELEASE_TIME=stale SOW_RELEASE_ACTOR=stale
+  rc=0; TRUST_IN_SCOPE=0 sow_human_pass || rc=$?
+  [ "$rc" -eq 3 ]
+  _rel "" ""
+  [ ! -s "$QB_DIR/calls" ]
+}
+
 @test "human pass: its events are its own read" {
   qf_history none   # the second half asserts an empty guard memo
   _sow
