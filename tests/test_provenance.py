@@ -337,6 +337,9 @@ ROWS = [
     row("tier label in the approval's second", [labeled("2002"), tier(A)],
         want("QUARANTINE fail", steering="fail")),
     row("tier label before approval", [tier(t(5)), labeled("2002")], want()),
+    # Only a tier label applied after the approval steers; its removal does not.
+    row("tier label removed after approval",
+        [tier(t(5)), labeled("2002"), unlabeled("4004", t(20), "LA_tier tier:check-haiku")], want()),
     row("a later label that is no tier label",
         [labeled("2002"), labeled("4004", t(20), "LA_x not tier:check-haiku"),
          labeled("4004", t(20), "tier:x priority:P1")], want()),

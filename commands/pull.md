@@ -338,7 +338,11 @@ The **effective approval** is the latest approval that still stands:
   claim's status in `revoking`: every claimed issue would then quarantine.
 - A release of a quarantine by a trusted approver is an approval too, at
   the release's own time, whichever check quarantined the issue (a floor
-  quarantine included). It is revoked like any other approval.
+  quarantine included). It is revoked like any other approval. The
+  release is found by the quarantine label's name, not its id, so an
+  account that can rename labels on the repo could make an approver's
+  earlier removal of some other label read as a release (spec §8.2,
+  Residuals): keep label-edit rights to accounts the approvers trust.
 
 Five rules are judged against it, and the record names every one:
 

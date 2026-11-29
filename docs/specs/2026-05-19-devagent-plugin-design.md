@@ -3754,6 +3754,16 @@ must change first.
   can rename a label already on the issue to a `tier:*` name, and no
   record shows it. `allowed_steering` bounds it: the floor and the scaffold
   still pass and apply only listed values.
+- **A release is matched by label name.** The approval is compared by
+  id, but a release is a removal of the quarantine label, which
+  `quarantine_state` finds by its name. If GitHub reports a label's
+  current name rather than its name at event time (unverified, §9.3.1), an
+  account with write access to the repo can rename the real quarantine
+  label away, then rename a label an approver once removed from the issue
+  to the quarantine label's name; that removal then reads as a release,
+  and so as an approval of the text as it stood. Nothing like
+  `allowed_steering` bounds this: until the release path matches the label
+  by id, keep label-edit rights to accounts the approvers trust.
 - **Clock skew.** On GitHub the label, status and title records come from
   the REST API, and the `created` record and the body and comment edits
   from GraphQL (§9.3.1). The fold compares their times as given. A same-second
