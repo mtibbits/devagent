@@ -10,11 +10,9 @@ import json
 import re
 import sys
 
+# Keep in step with WRITE_TOOL_ERE in tests/agents.bats.
 WRITE = {"Write", "Edit", "NotebookEdit"}
-# An interactive Agent-tool background dispatch gets the session's hand-back
-# tool; the rc-2 skill fork (dispatch: skill-fork) does not, by measurement.
 CEILING = {"Artifact", "Agent", "Skill", "PowerShell"}
-# A bare label: no path separator, drive colon or session id (#1220 privacy).
 UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-")
 
 
@@ -41,6 +39,7 @@ def check(baseline):
         for k in ("cc_version", "agent_type", "request_shape", "evidence"):
             if not isinstance(run.get(k), str) or not run.get(k):
                 errs.append(f"{where}: {k} empty")
+        # A bare label: no path separator, drive colon or session id (#1220 privacy).
         ev = str(run.get("evidence", ""))
         if any(c in ev for c in "/\\:") or UUID_RE.search(ev):
             errs.append(f"{where}: evidence is a path or session id, not a bare label")
@@ -50,24 +49,28 @@ def check(baseline):
     if not isinstance(runs, list) or not runs:
         errs.append("baseline.runs is empty")
         runs = []
+    linux_background = False
     for i, r in enumerate(runs):
         if not shape(r, f"runs[{i}]"):
             continue
-        tools = set(r.get("resolved_tools") or [])
+        interactive_bg = r.get("mode") == "interactive" and r.get("request_shape") == "background"
+        linux_background |= interactive_bg and r.get("host") == "linux"
         if r.get("verdict") != "PASS":
             continue
+        tools = set(r.get("resolved_tools") or [])
         if tools & WRITE:
             errs.append(f"runs[{i}]: PASS with a write tool")
         if "Bash" not in tools:
             errs.append(f"runs[{i}]: PASS without Bash")
-        if r.get("mode") == "interactive" and r.get("request_shape") == "background":
+        if interactive_bg:
             bad = tools & CEILING
             if bad:
                 errs.append(f"runs[{i}]: interactive background PASS carries {sorted(bad)}")
+            # An Agent-tool dispatch gets the session's hand-back tool; the rc-2
+            # skill fork (dispatch: skill-fork) does not, by measurement.
             if r.get("dispatch", "agent") == "agent" and "SubagentHandback" not in tools:
                 errs.append(f"runs[{i}]: interactive Agent-tool background PASS lacks SubagentHandback")
-    if not any(isinstance(r, dict) and r.get("host") == "linux" and r.get("mode") == "interactive"
-               and r.get("request_shape") == "background" for r in runs):
+    if not linux_background:
         errs.append("no linux interactive background run")
     for i, c in enumerate(baseline.get("controls", []) or []):
         shape(c, f"controls[{i}]", with_verdict=False)

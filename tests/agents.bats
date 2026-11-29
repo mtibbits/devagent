@@ -28,6 +28,7 @@ REDTEAM="$REPO/agents/redteam-reviewer.md"
 IMPROVE="$REPO/agents/plan-improver.md"
 TOOLS_LINE='tools: Bash, Read, Grep, Glob, ToolSearch, SubagentHandback, Monitor, TaskStop, WebFetch'   # #1220: change only with a new two-host probe, recorded in the rung baseline
 # \bEdit\b cannot match inside NotebookEdit: no word boundary between k and E.
+# Keep in step with WRITE in tests/helpers/smoke_rung_record.py.
 WRITE_TOOL_ERE='^tools:.*\b(Write|Edit|NotebookEdit)\b'
 
 # Read each frontmatter ONCE per test rather than re-awking per assertion.

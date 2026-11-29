@@ -193,7 +193,8 @@ def base(*runs):
     return {"runs": [run()] + list(runs), "pass_rate": {"linux": "1/1"}}
 fork = run(dispatch="skill-fork", resolved_tools=["Bash", "Read", "ToolSearch"])
 errs = []
-if check(base(fork)): errs.append(f"skill-fork PASS rejected: {check(base(fork))}")
+fork_errs = check(base(fork))
+if fork_errs: errs.append(f"skill-fork PASS rejected: {fork_errs}")
 if not check(base(run(resolved_tools=["Bash", "Read", "ToolSearch"]))):
     errs.append("Agent-tool PASS without SubagentHandback accepted")
 for label in (r"C:\Users\x\.claude\projects\p\s.jsonl", "host 00000000-0000-4000-8000-000000000000",

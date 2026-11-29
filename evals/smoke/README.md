@@ -53,7 +53,8 @@ result into that rung's `baseline` block in `smoke.json` (`date`, `model`,
 change is a HARNESS regression, not a re-baseline candidate.
 
 `pass_rate` is per host, as an object: `"pass_rate": {"linux": "3/3", "windows": "3/3"}`;
-a later single-host re-run compares against that host's entry. Raw transcripts stay off-repo: the baseline
+a later single-host re-run compares against that host's entry (a baseline
+recorded before #1220 keeps its bare string until it is re-run). Raw transcripts stay off-repo: the baseline
 holds summaries only, with a bare `evidence` label (no host names, session ids or
 paths) (#1220).
 
