@@ -160,6 +160,32 @@ _active() { printf 'active_project = "%s"\n' "$1" > "$DA/state/_active.toml"; }
   done
 }
 
+@test "hook_enabled: no subshell under a pin (#1234)" {
+  [ "$(uname -s)" = Linux ] || skip "strace leg is Linux-only"
+  command -v strace >/dev/null || skip "strace not installed"
+  strace -qq -e trace=execve -o /dev/null true 2>/dev/null || skip "strace cannot trace here"
+  _cfg $'[defaults]\n[project.acme]\ngit_guard = true'
+  local log="$BATS_TEST_TMPDIR/he.strace" forks awks
+  DEVAGENT_ACTIVE_PROJECT=acme strace -f -qq -e trace=execve,clone,clone3,fork,vfork -o "$log" \
+    bash -c 'source "$1"; hook_enabled git_guard' _ "$LIB" || true
+  forks=$(grep -cE '(^|[[:space:]])(clone|clone3|fork|vfork)\(' "$log" || true)
+  awks=$(grep -cE 'execve\("[^"]*/awk".*\) = 0' "$log" || true)
+  [ "$forks" -eq 1 ] && [ "$awks" -eq 1 ] || { echo "forks=$forks awk-execs=$awks"; cat "$log"; false; } >&2
+}
+
+@test "hook_active_project: output unchanged pinned, unpinned and with no pointer (#1234)" {
+  export DEVAGENT_ACTIVE_PROJECT=acme
+  _active beta
+  run hook_active_project
+  [ "$status" -eq 0 ] && [ "$output" = acme ]
+  unset DEVAGENT_ACTIVE_PROJECT
+  run hook_active_project
+  [ "$status" -eq 0 ] && [ "$output" = beta ]
+  rm -f "$DA/state/_active.toml"
+  run hook_active_project
+  [ "$status" -eq 0 ] && [ -z "$output" ]
+}
+
 # --- #950: path containment (spec 8.1 "Path containment") ---
 
 # _norm_is <input> <expected> - one pin of the string normalizer's output.

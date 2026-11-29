@@ -47,16 +47,24 @@
 # hook_home — the devAgent state/config home (mirrors git-guard.sh's DA_HOME).
 hook_home() { printf '%s\n' "${DA_HOME:-$HOME/.claude/devagent}"; }
 
-# hook_active_project — resolve the active project the #433 way: the
+# _hook_active_project_set — resolve the active project the #433 way: the
 # DEVAGENT_ACTIVE_PROJECT env pin FIRST (the box may pin it via settings.local.json),
-# then the state/_active.toml pointer. Empty (unset) ⇒ defaults-only.
-hook_active_project() {
+# then the state/_active.toml pointer. Empty (unset) ⇒ defaults-only. Leaves it in
+# HOOK_ACTIVE_PROJECT: no subshell under a pin, one (the pointer awk, captured the way
+# hook_active_project always captured it) when unpinned (#1234).
+_hook_active_project_set() {
   if [ -n "${DEVAGENT_ACTIVE_PROJECT:-}" ]; then
-    printf '%s\n' "${DEVAGENT_ACTIVE_PROJECT}"
+    HOOK_ACTIVE_PROJECT=$DEVAGENT_ACTIVE_PROJECT
     return 0
   fi
-  awk -F'"' '/^active_project[[:space:]]*=/{print $2; exit}' \
-    "$(hook_home)/state/_active.toml" 2>/dev/null || true
+  HOOK_ACTIVE_PROJECT="$(awk -F'"' '/^active_project[[:space:]]*=/{print $2; exit}' \
+    "${DA_HOME:-$HOME/.claude/devagent}/state/_active.toml" 2>/dev/null || true)"
+}
+
+# hook_active_project — print the active project (see _hook_active_project_set).
+hook_active_project() {
+  _hook_active_project_set
+  printf '%s\n' "$HOOK_ACTIVE_PROJECT"
 }
 
 # hook_enabled <config-key> — 0 (enabled) iff the opt-in gate is ON for the active
@@ -68,9 +76,9 @@ hook_active_project() {
 # git_guard == git-guard.sh's inline gate so the two never diverge.
 hook_enabled() {
   local key="$1" cfg proj
-  cfg="$(hook_home)/config.toml"
+  cfg="${DA_HOME:-$HOME/.claude/devagent}/config.toml"   # builtin: no subshell (#1234)
   [ -f "$cfg" ] || return 1
-  proj="$(hook_active_project)"
+  _hook_active_project_set; proj=$HOOK_ACTIVE_PROJECT
   # LITERAL key match (not a dynamic regex): split each line on its first `=` and
   # string-compare the trimmed LHS to the key, so a key containing a regex
   # metacharacter (`.`/`*`/`?`) cannot over-match a different line (the divergence
