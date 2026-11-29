@@ -17,7 +17,18 @@ setup() {
 
 teardown() { teardown_tmp_devagent_home; }
 
+# _base: the base history qf_project gives every issue (#716), written out
+# here and not taken from the fixture: created by the outsider 3003, then the
+# approval label (LA_ready) applied by approver 2002, dated after every
+# fixture time.
+_base() {
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
+    2026-01-01T00:00:00Z '?' 3003 user created '' \
+    2099-01-01T00:00:00Z 990001 2002 user labeled 'LA_ready ready'
+}
+
 @test "fixture: events answers per call" {
+  qf_history none   # each call's own file and nothing else; the base has its own test
   qf_rec 2026-11-01T09:00:00Z 11 2002 user commented 501
   printf 'one\n' > "$QB_DIR/events.2.tsv"
   echo 0 > "$QB_DIR/events.2.rc"
@@ -45,6 +56,7 @@ teardown() { teardown_tmp_devagent_home; }
 }
 
 @test "fixture: events falls back to events.rc per call" {
+  qf_history none   # the raw output is call 2's own file
   echo 3 > "$QB_DIR/events.rc"
   echo 'boom' > "$QB_DIR/events.err"
   printf 'two\n' > "$QB_DIR/events.2.tsv"
@@ -95,7 +107,7 @@ teardown() { teardown_tmp_devagent_home; }
   [ "$(tail -n 1 "$QB_DIR/calls")" = "comment-records acme/widgets 7" ]
 }
 
-@test "fixture: the trust shim answers --kinds with the GitHub table and comment-records with nothing" {
+@test "fixture: the trust shim answers events with the base history, --kinds with the GitHub table and comment-records with nothing" {
   trust_fixture_quarantine_shim
   run --separate-stderr "$DEVAGENT_ISSUE_BACKEND_DIR/github.sh" events --kinds acme/widgets
   [ "$status" -eq 0 ]
@@ -104,12 +116,89 @@ teardown() { teardown_tmp_devagent_home; }
   [ "$status" -eq 0 ]
   [ -z "$output" ]
   [ -z "$stderr" ]
+  # events: the same two base lines the stub starts with (#716), and no
+  # quarantine record. The shim's own copy: QB_DIR's is not read.
+  qf_history none
+  run --separate-stderr "$DEVAGENT_ISSUE_BACKEND_DIR/github.sh" events acme/widgets 7
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(_base)" ]
+  [ -z "$stderr" ]
+  # Without its base file the shim's events prints nothing, as before #716.
+  rm "$DEVAGENT_ISSUE_BACKEND_DIR/events.base.tsv"
   run --separate-stderr "$DEVAGENT_ISSUE_BACKEND_DIR/github.sh" events acme/widgets 7
   [ "$status" -eq 0 ]
   [ -z "$output" ]
+  [ -z "$stderr" ]
 }
 
 # ---- #716: the default approval and the approved base history ---------------
+
+@test "fixture: events prints the base history before each call's records" {
+  local base
+  base="$(_base)"
+  # qf_project wrote it: those two lines, each a well-formed record.
+  _base | cmp - "$QB_DIR/events.base.tsv"
+  [ "$(. "$PLUGIN_ROOT/scripts/lib/issue-events.sh"
+       bc_rec_parse < "$QB_DIR/events.base.tsv" | jq -r '[.kind, .actor, .seq, .detail] | join("|")' | tr -d '\r')" \
+    = "$(printf '%s\n' 'created|3003|?|' 'labeled|2002|990001|LA_ready ready')" ]
+  qf_rec 2026-11-01T09:00:00Z 11 2002 user commented 501
+  printf 'two\n' > "$QB_DIR/events.2.tsv"
+  echo 5 > "$QB_DIR/events.3.rc"
+  # call 1: the base, then events.tsv.
+  run --separate-stderr "$STUB" events acme/widgets 7
+  [ "$status" -eq 0 ]
+  [ "$output" = "$base"$'\n'"$(cat "$QB_DIR/events.tsv")" ]
+  # call 2: the base, then events.2.tsv.
+  run --separate-stderr "$STUB" events acme/widgets 7
+  [ "$status" -eq 0 ]
+  [ "$output" = "$base"$'\n'two ]
+  # call 3 fails: it prints nothing, the base included.
+  run --separate-stderr "$STUB" events acme/widgets 7
+  [ "$status" -eq 5 ]
+  [ -z "$output" ]
+  # With no record of its own, a call prints the base alone.
+  rm "$QB_DIR/events.tsv"
+  run --separate-stderr "$STUB" events acme/widgets 7
+  [ "$status" -eq 0 ]
+  [ "$output" = "$base" ]
+  # --kinds is a table, not a history: the base is not in it.
+  run --separate-stderr "$STUB" events --kinds acme/widgets
+  [ "$status" -eq 0 ]
+  [ "$output" = "$("$REAL" events --kinds acme/widgets)" ]
+}
+
+@test "fixture: qf_history none removes the base" {
+  qf_rec 2026-11-01T09:00:00Z 11 2002 user commented 501
+  qf_history none
+  [ ! -e "$QB_DIR/events.base.tsv" ]
+  run --separate-stderr "$STUB" events acme/widgets 7
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(cat "$QB_DIR/events.tsv")" ]
+  # Asked twice it is still gone, and no error.
+  qf_history none
+  # approved writes it again, over whatever is there.
+  echo junk > "$QB_DIR/events.base.tsv"
+  qf_history approved
+  _base | cmp - "$QB_DIR/events.base.tsv"
+  run --separate-stderr "$STUB" events acme/widgets 7
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(_base)"$'\n'"$(cat "$QB_DIR/events.tsv")" ]
+  # Any other word is an error, and the base stays as it was.
+  run qf_history later
+  [ "$status" -ne 0 ]
+  _base | cmp - "$QB_DIR/events.base.tsv"
+}
+
+@test "fixture: QF_OPTIONAL lines load on a policy" {
+  # The lines of a test whose history is unknown by design.
+  qf_policy separate "${QF_OPTIONAL[@]}"
+  run trust_py get "$HOME/.config/devagent/trust" provenance
+  [ "$status" -eq 0 ]
+  [ "$output" = '"optional"' ]
+  run trust_py get "$HOME/.config/devagent/trust" trusted_reporters
+  [ "$status" -eq 0 ]
+  [ "$output" = '["github:3003"]' ]
+}
 
 @test "fixture: trust_fixture_policy adds the default approval once" {
   local d="$BATS_TEST_TMPDIR/pol"
@@ -196,6 +285,7 @@ _trusted() { jq -r '[.trusted[].id] | join(" ")' "$C" | tr -d '\r'; }
 _calls() { cat "$QB_DIR/calls"; }
 
 @test "reads: order is events, events --kinds, comment-records, and the first failure stops them" {
+  qf_history none   # the staged events are compared with this test's own record
   _sow
   qf_rec 2026-11-01T09:00:00Z 11 2002 user commented 501
   qf_crec 501 2002 2026-11-01T09:00:00Z "" hello
@@ -230,6 +320,7 @@ _calls() { cat "$QB_DIR/calls"; }
 }
 
 @test "reads: events is its own read, never the guard's memo" {
+  qf_history none   # the guard's memo is told from this read by being empty
   _sow
   source "$PLUGIN_ROOT/scripts/lib/state.sh"
   source "$PLUGIN_ROOT/scripts/lib/quarantine.sh"
@@ -281,6 +372,7 @@ _calls() { cat "$QB_DIR/calls"; }
 }
 
 @test "reads: a malformed events line is a failed read" {
+  qf_history none   # events.1.tsv is built from this test's own lines
   _sow
   qf_rec 2026-11-01T09:00:00Z 11 2002 user commented 501
   printf '2026-11-01T09:01:00Z\t12\t2002\tuser\tcommented\n' >> "$QB_DIR/events.tsv"
@@ -682,6 +774,7 @@ _pass() {
 }
 
 @test "human pass: its events are its own read" {
+  qf_history none   # the second half asserts an empty guard memo
   _sow
   source "$PLUGIN_ROOT/scripts/lib/state.sh"
   source "$PLUGIN_ROOT/scripts/lib/quarantine.sh"

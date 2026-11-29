@@ -9,6 +9,9 @@
 #   events.n     how many `events <repo> <num>` calls were made (#953); call k
 #                uses events.<k>.rc and events.<k>.tsv when present, else
 #                events.rc / events.tsv
+#   events.base.tsv   the base history (#716): bc_rec lines every `events
+#                <repo> <num>` call that exits 0 prints first, before its own
+#                file; nothing when absent. A failing call prints none of it.
 #   kinds.rc, kinds.tsv   `events --kinds` (not counted): its exit code, then
 #                its table; with no kinds.tsv, the real GitHub backend's table
 #   crecs.rc, crecs.tsv   `comment-records`: its exit code, then the bc_crec
@@ -47,6 +50,7 @@ case "${1:-}" in
       [ ! -f "$d/events.err" ] || cat "$d/events.err" >&2
       exit "$rc"
     fi
+    [ ! -f "$d/events.base.tsv" ] || cat "$d/events.base.tsv"
     [ ! -f "$d/$tsv" ] || cat "$d/$tsv" ;;
   comment-records)
     rc="$(_rc crecs.rc)"

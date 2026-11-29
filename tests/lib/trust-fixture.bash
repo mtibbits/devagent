@@ -38,6 +38,17 @@ trust_fixture_policy() {
   } > "$dir/policy.toml"
 }
 
+# trust_fixture_history: the approved history a fixture issue starts from
+# (#716), as two bc_rec lines: created by an outsider (3003), then the approval
+# label of TRUST_FIXTURE_APPROVAL applied by approver 2002. The approval is
+# dated after every fixture time, the `date -u`-relative ones included, so
+# every edit, comment and release a test records precedes it.
+trust_fixture_history() {
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
+    2026-01-01T00:00:00Z '?' 3003 user created '' \
+    2099-01-01T00:00:00Z 990001 2002 user labeled 'LA_ready ready'
+}
+
 # trust_fixture_home: point HOME at a fresh tmp dir, so the user-level policy
 # location ($HOME/.config/devagent/trust) is the test's own.
 trust_fixture_home() {
@@ -56,18 +67,22 @@ trust_py() {
 TRUST_FIXTURE_QUARANTINE='quarantine = "devagent:quarantine"'
 
 # trust_fixture_quarantine_shim: a backend dir whose github.sh answers the
-# #714 quarantine reads itself (events: no records; state-exists: the label
-# is there) and the #953 reads (comment-records: none) and hands every other
-# verb to the real backend, so a success-path test under a policy keeps its
-# gh-stub argv log as it was. `events --kinds` goes to the real backend, which
-# prints the GitHub table without calling gh.
+# #714 quarantine reads itself (events: trust_fixture_history, so no
+# quarantine record; state-exists: the label is there) and the #953 reads
+# (comment-records: none) and hands every other verb to the real backend, so a
+# success-path test under a policy keeps its gh-stub argv log as it was.
+# `events --kinds` goes to the real backend, which prints the GitHub table
+# without calling gh. The history is the shim's own events.base.tsv, beside
+# its github.sh; without that file `events` prints nothing.
 trust_fixture_quarantine_shim() {
   local d="$BATS_TEST_TMPDIR/qshim"
   mkdir -p "$d"
+  trust_fixture_history > "$d/events.base.tsv"
   # shellcheck disable=SC2016  # the shim's own lines, expanded when it runs
   printf '%s\n' '#!/usr/bin/env bash' \
+    'base="${BASH_SOURCE[0]%/*}/events.base.tsv"' \
     'case "${1:-}" in' \
-    '  events) [ "${2:-}" = --kinds ] || exit 0 ;;' \
+    '  events) [ "${2:-}" = --kinds ] || { [ ! -f "$base" ] || cat "$base"; exit 0; } ;;' \
     '  comment-records|state-exists) exit 0 ;;' \
     'esac' \
     "exec \"$PLUGIN_ROOT/scripts/issue/github.sh\" \"\$@\"" > "$d/github.sh"
