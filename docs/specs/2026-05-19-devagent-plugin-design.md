@@ -3685,6 +3685,12 @@ fold opens only what was read:
 | `events --kinds` | what the events show: the effective approval is named, every fail a record shows is a fail, and `reporter` is judged with no coverage check. `approval`, and whatever else needs coverage, is unknown | QUARANTINE | the fallback decides (PASS when `reporter=pass`), unless a rule fails |
 | `comment-records` | everything but the comment rows of `unedited`, which are unknown | QUARANTINE | the fallback decides, unless a rule fails |
 
+Two things follow under `optional`. After a failed `comment-records` read
+a deleted comment that `events` shows is unknown, not a fail, because the
+comment rows are not judged. After a failed `events --kinds` read the
+creator passes `reporter` without the check that `created` is reported in
+full.
+
 So a failed `events` read quarantines in both modes, and #953's "a failed
 post-fetch read does not stop pull" now holds only under `optional`, with
 `events` read and a creator in `trusted_reporters`. A pull that quarantines
@@ -3754,6 +3760,11 @@ must change first.
   can rename a label already on the issue to a `tier:*` name, and no
   record shows it. `allowed_steering` bounds it: the floor and the scaffold
   still pass and apply only listed values.
+- **A removed steering label.** `steering` fails a `tier:*` label applied
+  at or after the approval, not one removed then. An account that can
+  unlabel can strip an approver's `tier:*` choice after approval, and no
+  rule shows it. The bound is that of `allowed_steering`: the issue then
+  takes the operator's configured default.
 - **A release is matched by label name.** The approval is compared by
   id, but a release is a removal of the quarantine label, which
   `quarantine_state` finds by its name. If GitHub reports a label's

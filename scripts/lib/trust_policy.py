@@ -330,6 +330,11 @@ def _approval_rules(pol: dict) -> None:
     if kind == "status" and github:
         raise Defect(f'approval kind "status" is not available on GitHub (scope {github[0]}): '
                      'use kind = "label"')
+    # A GitHub label id is its node id; a label name loads as a string but
+    # matches no record, so every pull would quarantine `fail approval`.
+    if kind == "label" and github and not ident.startswith("LA_"):
+        raise Defect(f"approval id '{ident}' is not a GitHub label node id (LA_...): "
+                     f"read it with gh label list -R <repo> --json id,name")
     for e in revoking:
         if not _tracker_id(e):
             raise Defect(f"revoking entry '{e}' is not a status id")

@@ -478,6 +478,18 @@ JIRA_REST=('worker_identities = ["jira:5b10ac8d82e05b22cc7d4ef5"]'
   _defect 'approval kind "status" is not available on GitHub (scope github:github.com/acme/widgets): use kind = "label"'
 }
 
+@test "policy: a github label approval must be a label node id" {
+  # A label name (the pre-#716 loader's own message asked for one) matches no
+  # record, so it is refused rather than quarantining every pull.
+  trust_fixture_policy "$P" "${TRUST_FIXTURE_MIN[@]}" 'approval = { kind = "label", id = "ready" }'
+  _defect "approval id 'ready' is not a GitHub label node id (LA_...): read it with gh label list -R <repo> --json id,name"
+  # control: a node id loads, and off GitHub a label id has no such shape.
+  trust_fixture_policy "$P" "${TRUST_FIXTURE_MIN[@]}" 'approval = { kind = "label", id = "LA_kwDOexample" }'
+  _loads
+  trust_fixture_policy "$P" "$JIRA_SCOPE" "${JIRA_REST[@]:0:2}" 'approval = { kind = "label", id = "ready" }'
+  _loads
+}
+
 @test "policy: a label approval with two scopes is a defect" {
   # A label id belongs to one repo, and one approval governs every scope.
   trust_fixture_policy "$P" 'scopes = ["github:github.com/acme/widgets", "github:github.com/acme/gadgets"]' \

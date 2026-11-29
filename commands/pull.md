@@ -438,9 +438,14 @@ log when the issue is in work.
 **Upgrading to #716.** A policy with no `approval` is refused at every
 entry point (exit 9) and fails `/devagent:doctor`. Add
 `approval = { kind = "label", id = "<tracker id>" }`, with the id that
-`gh label list -R <repo> --json id,name` prints for the label. A label
+`gh label list -R <repo> --json id,name` prints for the label. A policy
+whose `approval` already holds a label name must take the id instead: on
+GitHub the loader refuses an id that does not start `LA_`. A label
 approval takes exactly one scope, and GitHub has no status ids, so a policy
-that lists a GitHub repo lists only that one (spec §3.8). Then have an
+that lists a GitHub repo lists only that one (spec §3.8). A repo removed
+from `scopes` to meet that is worked with no trust gate at all (no floor,
+no quarantine guard, no provenance check): keep it off this host until a
+per-scope form exists. Then have an
 approver apply the label to each issue the worker should take: an issue in
 scope that no trusted approver approved quarantines on its next pull, an
 issue already in work included. Where the approvers also write the issues,
@@ -524,7 +529,11 @@ provenance decision, never a pass. What each one costs:
   comment records. Under
   `optional` pull falls back to the reporter rule: it passes only when the
   issue's creator is in `trusted_reporters` and no rule fails on what was
-  read, and its record ends `fallback=reporter`.
+  read, and its record ends `fallback=reporter`. Two rows are not judged
+  then: after a failed `comment-records` read a deleted comment that
+  `events` shows is `unknown`, not a fail, and after a failed `events --kinds`
+  read `reporter` does not check that `created` is reported in full (spec
+  §8.2).
 
 A pull that quarantines this way prints, after its record, the first line
 below, which names the read that failed. An approver's release ends that
