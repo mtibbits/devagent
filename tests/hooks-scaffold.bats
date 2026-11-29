@@ -136,6 +136,30 @@ _active() { printf 'active_project = "%s"\n' "$1" > "$DA/state/_active.toml"; }
   done
 }
 
+@test "gate parity: hook_gate tracks hook_enabled across config edits (#1234)" {
+  # A cold call (no stamp: the slow path writes one) and a warm call (the fresh stamp
+  # answers) must both equal hook_enabled. The config is backdated so the warm call
+  # really reads the stamp; the stamps are cleared per fixture because a backdated
+  # config is exactly the documented old-mtime gap the age bound covers.
+  local fixture he c1 c2
+  for fixture in \
+    '[defaults]' \
+    $'[defaults]\ngit_guard = true' \
+    $'[defaults]\ngit_guard = true  # note' \
+    $'[defaults]\ngit_guard = true\n[project.acme]\ngit_guard = false'; do
+    rm -rf "$DA/state/hook-stamps"
+    printf '%s\n' "$fixture" > "$DA/config.toml"
+    _active acme
+    touch -d "@$(( $(date +%s) - 120 ))" "$DA/config.toml" "$DA/state/_active.toml"
+    if hook_enabled git_guard; then he=0; else he=1; fi
+    if hook_gate git_guard;    then c1=0; else c1=1; fi
+    [ -f "$DA/state/hook-stamps/git_guard._pointer" ] || { echo "cold call wrote no stamp for <<<$fixture>>>" >&2; return 1; }
+    if hook_gate git_guard;    then c2=0; else c2=1; fi
+    [ "$he" -eq "$c1" ] && [ "$he" -eq "$c2" ] \
+      || { echo "fixture <<<$fixture>>>: hook_enabled=$he cold=$c1 warm=$c2" >&2; return 1; }
+  done
+}
+
 # --- #950: path containment (spec 8.1 "Path containment") ---
 
 # _norm_is <input> <expected> - one pin of the string normalizer's output.

@@ -1,0 +1,233 @@
+#!/usr/bin/env bats
+# bats file_tags=gitbash
+# #1234: the per-guard-and-pin hook stamp (hooks/lib/hook-common.sh). When a guard
+# is off, each of the four opt-in guard hooks exits from a fresh stamp with
+# builtins only; the stamp must never hide a guard the operator enabled.
+#
+# Sections: "helpers" calls the library functions directly; "safety", "fast",
+# "per-pin" and "no process" drive the real hooks.
+#
+# Hook calls leave stamps under $DA_HOME/state/hook-stamps. A test that restores a
+# config with an OLD mtime (the documented gap) must `rm -rf` that directory first.
+
+. "${BATS_TEST_DIRNAME}/lib/hermetic-env.bash"
+
+REPO="$(cd "${BATS_TEST_DIRNAME}/.." && pwd)"
+LIB="$REPO/hooks/lib/hook-common.sh"
+
+setup() {
+  DA="$BATS_TEST_TMPDIR/da"
+  mkdir -p "$DA/state"
+  export DA_HOME="$DA"
+  unset DEVAGENT_ACTIVE_PROJECT DEVAGENT_TEST_HOOK_STAMP_SEAM
+  STAMPS="$DA/state/hook-stamps"
+}
+
+_now() { local n; printf -v n '%(%s)T' -1; printf '%s\n' "$n"; }
+
+# _backdate <file…> — set each existing file's mtime to now-120, so a stamp written
+# now (mtime now-2) is strictly newer and the -2 s rule cannot flake.
+_backdate() {
+  local f n; n=$(_now)
+  for f in "$@"; do [ -e "$f" ] && touch -d "@$((n - 120))" -- "$f"; done
+  return 0
+}
+
+# _put <content> — write a raw git_guard.acme stamp, mtime now-2 (fresh by mtime).
+_put() {
+  mkdir -p "$STAMPS"
+  printf '%b' "$1" > "$STAMPS/git_guard.acme"
+  touch -d "@$(( $(_now) - 2 ))" -- "$STAMPS/git_guard.acme"
+}
+
+# --- helpers ---------------------------------------------------------------------
+
+_helper_fixture() {
+  printf '[defaults]\n' > "$DA/config.toml"
+  printf 'active_project = "acme"\n' > "$DA/state/_active.toml"
+  _backdate "$DA/config.toml" "$DA/state/_active.toml"
+  export DEVAGENT_ACTIVE_PROJECT=acme
+  # shellcheck source=/dev/null
+  source "$LIB"
+}
+
+@test "stamp: slow path writes the four-field line, mtime start-2 (#1234)" {
+  _helper_fixture
+  run hook_gate git_guard
+  [ "$status" -eq 1 ]                                  # off
+  local st="$STAMPS/git_guard.acme" line recorded m
+  [ -f "$st" ]
+  IFS= read -r line < "$st"
+  [[ $line =~ ^git_guard\ acme\ off\ [1-9][0-9]*$ ]] || { echo "bad line: $line" >&2; false; }
+  recorded=${line##* }
+  m=$(stat -c %Y "$st")
+  (( m <= recorded - 2 )) || { echo "mtime $m not <= recorded-2 ($recorded)" >&2; false; }
+  (( recorded - m <= 5 )) || { echo "mtime $m too far below recorded $recorded" >&2; false; }
+}
+
+@test "stamp: fresh off → rc 0; fresh on → rc 1 (#1234)" {
+  _helper_fixture
+  hook_stamp_write git_guard off "$(_now)"
+  run hook_stamp_check git_guard
+  [ "$status" -eq 0 ]
+  hook_stamp_write git_guard on "$(_now)"
+  run hook_stamp_check git_guard
+  [ "$status" -eq 1 ]
+}
+
+@test "stamp: each freshness condition routes to a miss (rc 2) (#1234)" {
+  _helper_fixture
+  local n fails=0
+  # _reset <name> — a fresh off stamp (the positive control); the caller then mutates.
+  _reset() {
+    rm -rf "$STAMPS"
+    printf '[defaults]\n' > "$DA/config.toml"
+    printf 'active_project = "acme"\n' > "$DA/state/_active.toml"
+    _backdate "$DA/config.toml" "$DA/state/_active.toml"
+    hook_stamp_write git_guard off "$(_now)"
+    hook_stamp_check git_guard || { echo "control failed before row $1" >&2; fails=$((fails + 1)); return 1; }
+  }
+  _miss() { local rc=0; hook_stamp_check git_guard || rc=$?; [ "$rc" -eq 2 ] || { echo "row '$1': rc $rc, want 2" >&2; fails=$((fails + 1)); }; }
+  n=$(_now)
+  _reset missing;      rm -f "$STAMPS/git_guard.acme";                           _miss missing
+  _reset equal;        touch -r "$STAMPS/git_guard.acme" "$DA/config.toml";      _miss "equal mtimes (touch -r)"
+  _reset cfgnewer;     touch "$DA/config.toml";                                  _miss "config newer"
+  _reset actnewer;     touch "$DA/state/_active.toml";                           _miss "_active.toml newer"
+  _reset guard;        _put "commit_guard acme off $n\n";                        _miss "guard field differs"
+  _reset pin;          _put "git_guard beta off $n\n";                           _miss "pin field differs"
+  _reset fifth;        _put "git_guard acme off $n extra\n";                     _miss "fifth field"
+  _reset crlf;         _put "git_guard acme off $n\r\n";                         _miss "CRLF line ending"
+  _reset nolf;         _put "git_guard acme off $n";                             _miss "no trailing LF"
+  _reset octal;        _put "git_guard acme off 0123\n";                         _miss "epoch 0123"
+  _reset digits13;     _put "git_guard acme off 1234567890123\n";                _miss "13-digit epoch"
+  _reset future;       _put "git_guard acme off $((n + 3600))\n";                _miss "epoch now+3600"
+  _reset age600;       _put "git_guard acme off $((n - 600))\n";                 _miss "age exactly 600"
+  _reset age601;       _put "git_guard acme off $((n - 601))\n";                 _miss "age 601"
+  _reset maybe;        _put "git_guard acme maybe $n\n";                         _miss "answer maybe"
+  _reset dir;          rm -f "$STAMPS/git_guard.acme"; mkdir "$STAMPS/git_guard.acme"; _miss "stamp is a directory"
+  [ "$fails" -eq 0 ]
+}
+
+@test "stamp: age 599 and t == now stay fresh (#1234)" {
+  _helper_fixture
+  # Spin to the start of a second so the 599 row cannot cross a boundary mid-test.
+  local s n; s=$(_now); n=$s
+  while [ "$n" = "$s" ]; do printf -v n '%(%s)T' -1; done
+  _put "git_guard acme off $((n - 599))\n"
+  run hook_stamp_check git_guard
+  [ "$status" -eq 0 ] || { echo "age 599: rc $status" >&2; false; }
+  _put "git_guard acme off $(_now)\n"
+  run hook_stamp_check git_guard
+  [ "$status" -eq 0 ] || { echo "t == now: rc $status" >&2; false; }
+}
+
+@test "stamp: an on stamp with config.toml absent is a miss; an off stamp stays fresh (#1234)" {
+  _helper_fixture
+  hook_stamp_write git_guard on "$(_now)"
+  rm -f "$DA/config.toml"
+  run hook_stamp_check git_guard
+  [ "$status" -eq 2 ]
+  printf '[defaults]\n' > "$DA/config.toml"; _backdate "$DA/config.toml"
+  hook_stamp_write git_guard off "$(_now)"
+  rm -f "$DA/config.toml"
+  run hook_stamp_check git_guard
+  [ "$status" -eq 0 ]
+}
+
+@test "stamp: invalid pins never read or write a stamp (#1234)" {
+  _helper_fixture
+  printf '[defaults]\ngit_guard = true\n' > "$DA/config.toml"; _backdate "$DA/config.toml"
+  # Decoys a traversal or a placeholder collision would read: each says "off".
+  mkdir -p "$STAMPS/git_guard.a"
+  local n; n=$(_now)
+  printf 'git_guard _pointer off %s\n' "$n" > "$STAMPS/git_guard._pointer"
+  printf 'git_guard a/b off %s\n' "$n" > "$STAMPS/git_guard.a/b"
+  touch -d "@$((n - 2))" -- "$STAMPS/git_guard._pointer" "$STAMPS/git_guard.a/b"
+  local before after p he hg long
+  long=$(printf 'a%.0s' {1..65})
+  before=$(cd "$STAMPS" && find . | LC_ALL=C sort)
+  for p in 'a/b' '_pointer' '.x' 'a b' "$long"; do
+    export DEVAGENT_ACTIVE_PROJECT="$p"
+    if hook_enabled git_guard; then he=0; else he=1; fi
+    if hook_gate git_guard; then hg=0; else hg=1; fi
+    [ "$he" -eq "$hg" ] || { echo "pin '$p': hook_gate=$hg hook_enabled=$he" >&2; false; }
+    [ "$hg" -eq 0 ] || { echo "pin '$p': a decoy stamp hid the enabled guard" >&2; false; }
+  done
+  after=$(cd "$STAMPS" && find . | LC_ALL=C sort)
+  [ "$before" = "$after" ] || { echo "stamps changed:"$'\n'"$after" >&2; false; }
+}
+
+@test "stamp: no state dir → nothing written, decision unchanged (#1234)" {
+  _helper_fixture
+  rm -rf "$DA/state"
+  local he hg cfg
+  for cfg in '[defaults]' $'[defaults]\ngit_guard = true'; do
+    printf '%s\n' "$cfg" > "$DA/config.toml"
+    if hook_enabled git_guard; then he=0; else he=1; fi
+    if hook_gate git_guard; then hg=0; else hg=1; fi
+    [ "$he" -eq "$hg" ]
+  done
+  [ ! -e "$DA/state" ]
+}
+
+_shims() {   # _shims <dir> <rc> <name…> — argv-logging shims; rc 0 execs the real tool
+  local d="$1" rc="$2" name real; shift 2
+  mkdir -p "$d"
+  for name in "$@"; do
+    real=$(command -v "$name")
+    if [ "$rc" -eq 0 ]; then
+      printf '#!%s\nprintf "%%s\\n" "${0##*/} $*" >> "%s"\nexec "%s" "$@"\n' "$BASH" "$d/log" "$real" > "$d/$name"
+    else
+      printf '#!%s\nprintf "%%s\\n" "${0##*/} $*" >> "%s"\nexit %s\n' "$BASH" "$d/log" "$rc" > "$d/$name"
+    fi
+    chmod +x "$d/$name"
+  done
+}
+
+@test "stamp: written by rename (shim traffic) (#1234)" {
+  _helper_fixture
+  mkdir -p "$STAMPS"
+  _shims "$BATS_TEST_TMPDIR/shim" 0 touch mv
+  local start; start=$(_now)
+  PATH="$BATS_TEST_TMPDIR/shim:$PATH" hook_stamp_write git_guard off "$start"
+  local log; log=$(cat "$BATS_TEST_TMPDIR/shim/log")
+  local re_t="^touch -d @$((start - 2)) -- $STAMPS/\\.git_guard\\.acme\\.[0-9]+\\.tmp$"
+  local l1 l2; l1=$(sed -n 1p <<<"$log"); l2=$(sed -n 2p <<<"$log")
+  [[ $l1 =~ $re_t ]] || { echo "first: $l1" >&2; false; }
+  local tmp=${l1##* }
+  [ "$l2" = "mv -fT -- $tmp $STAMPS/git_guard.acme" ] || { echo "second: $l2" >&2; false; }
+  [ -f "$STAMPS/git_guard.acme" ]
+  [ ! -e "$tmp" ]
+}
+
+@test "stamp: touch failure / mv failure leave no stamp and no temp (#1234)" {
+  _helper_fixture
+  mkdir -p "$STAMPS"
+  local tool he hg cfg
+  for tool in touch mv; do
+    rm -rf "$BATS_TEST_TMPDIR/shim"; _shims "$BATS_TEST_TMPDIR/shim" 1 "$tool"
+    for cfg in '[defaults]' $'[defaults]\ngit_guard = true'; do
+      rm -rf "$STAMPS"; mkdir -p "$STAMPS"
+      printf '%s\n' "$cfg" > "$DA/config.toml"; _backdate "$DA/config.toml"
+      if hook_enabled git_guard; then he=0; else he=1; fi
+      if PATH="$BATS_TEST_TMPDIR/shim:$PATH" hook_gate git_guard; then hg=0; else hg=1; fi
+      [ "$he" -eq "$hg" ] || { echo "$tool failure changed the decision" >&2; false; }
+      [ -z "$(ls -A "$STAMPS")" ] || { echo "$tool failure left: $(ls -A "$STAMPS")" >&2; false; }
+    done
+  done
+}
+
+@test "stamp: a directory at the stamp path leaves no temp file (#1234)" {
+  _helper_fixture
+  mkdir -p "$STAMPS/git_guard.acme"
+  hook_stamp_write git_guard off "$(_now)"
+  [ -d "$STAMPS/git_guard.acme" ]
+  [ -z "$(ls -A "$STAMPS/git_guard.acme")" ]
+  [ "$(ls -A "$STAMPS")" = git_guard.acme ]
+}
+
+@test "stamp: HOOK_STAMP_MAX_AGE is 600 and ignores the environment (#1234)" {
+  run env HOOK_STAMP_MAX_AGE=5 bash -c 'source "$1"; printf "%s" "$HOOK_STAMP_MAX_AGE"' _ "$LIB"
+  [ "$status" -eq 0 ]
+  [ "$output" = 600 ]
+}

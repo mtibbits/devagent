@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # hooks/lib/hook-common.sh — shared conventions for devAgent PreToolUse /
 # SessionStart hooks (#453 scaffold). New hook scripts under hooks/ source this to
-# inherit the #352 git-guard contract; git-guard.sh itself stays standalone (the
-# reference implementation) and does NOT source this file.
+# inherit the #352 git-guard contract. git-guard.sh sources this file only for the
+# stamp helpers (#1234); its gate stays inline (the doctor canary pins its awk).
 #
 # CONTRACT (every hook honors it):
 #   - FAIL-OPEN. A PreToolUse hook exits 0 = allow, exit 2 = deny (stderr shown to
@@ -15,7 +15,9 @@
 #   - OPT-IN, DEFAULT-OFF. Each hook is gated by a `[defaults].<key>` /
 #     `[project.<active>].<key>` config bool (see hook_enabled); absent/unreadable
 #     ⇒ disabled. Enabling a hook never changes behavior for a session that has not
-#     opted in.
+#     opted in. The four guards decide through a per-guard-and-pin stamp (hook_gate,
+#     #1234); an input put in place with an old mtime can stay hidden for up to
+#     HOOK_STAMP_MAX_AGE (600 s), and /devagent:doctor clears the stamps.
 #   - PER-CALL OVERRIDE. A single tool call bypasses a hook by setting its override
 #     env (see hook_overridden), e.g. DEVAGENT_GIT_GUARD_OVERRIDE=1.
 #   - STRING-MATCH ONLY. Hooks match the raw command string; `git -C <dir> …`,
@@ -28,6 +30,19 @@
 # EVERY Bash tool call (bounded by the 5s timeout each). Keep the stack small and
 # each hook's fast path allocation-free (config-miss / non-match should return
 # before any subprocess). See the spec "Hooks surface" section.
+#   THE STAMP RULE (#1234). A guard that is off exits from a stamp, builtins only,
+#   before parsing config.toml and before reading stdin. The stamp is
+#   $DA_HOME/state/hook-stamps/<key>.<pin> (<pin> = the DEVAGENT_ACTIVE_PROJECT pin,
+#   else _pointer / _nopointer by whether state/_active.toml exists), one line
+#   "<key> <pin> <on|off> <write-epoch>". It answers only when it is strictly newer
+#   (-nt) than config.toml and state/_active.toml, its content names this key and
+#   pin byte for byte, and its write time is neither in the future nor 600 s old or
+#   more. Any doubt is a miss: today's full path runs and rewrites the stamp, written
+#   to a temp file, backdated to the decision's start minus 2 s, and renamed in. The
+#   gap: an input put in place with an old mtime (mv, cp -p, rsync -t, tar x, a sync
+#   tool), a clock step, or clock skew over 2 s between the filesystem and this host
+#   stays hidden for up to 600 s; /devagent:doctor clears the stamps. The test seam
+#   DEVAGENT_TEST_HOOK_STAMP_SEAM runs on every slow path, before the write.
 
 # hook_home — the devAgent state/config home (mirrors git-guard.sh's DA_HOME).
 hook_home() { printf '%s\n' "${DA_HOME:-$HOME/.claude/devagent}"; }
@@ -84,6 +99,101 @@ hook_enabled() {
     }
     END { exit((ps ? pv : dv) ? 0 : 1) }
   ' "$cfg" 2>/dev/null || return 1
+}
+
+# --- Hook stamps (#1234) -----------------------------------------------------------
+# The rule is in the LATENCY/NOISE BUDGET paragraph above and in the spec, section
+# 8.1. Assigned unconditionally: the age bound is a constant, not an environment knob.
+HOOK_STAMP_MAX_AGE=600
+_HOOK_PIN_RE='^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
+_HOOK_EPOCH_RE='^[1-9][0-9]{0,11}$'
+
+# _hook_stamp_path_set <key> — leave the stamp's pin field in HOOK_STAMP_PIN and its
+# path in HOOK_STAMP_PATH. rc 1 (both empty) when no stamp may be used: a key or pin
+# outside the pin charset (traversal, and the _-led placeholders stay collision-free).
+# Builtins only.
+_hook_stamp_path_set() {
+  local key="${1:-}" home="${DA_HOME:-$HOME/.claude/devagent}" pin="${DEVAGENT_ACTIVE_PROJECT:-}"
+  HOOK_STAMP_PIN='' HOOK_STAMP_PATH=''
+  [[ $key =~ $_HOOK_PIN_RE ]] || return 1
+  if [ -z "$pin" ]; then
+    if [ -f "$home/state/_active.toml" ]; then pin=_pointer; else pin=_nopointer; fi
+  else
+    [[ $pin =~ $_HOOK_PIN_RE ]] || return 1
+  fi
+  HOOK_STAMP_PIN=$pin
+  HOOK_STAMP_PATH=$home/state/hook-stamps/$key.$pin
+}
+
+# hook_stamp_check <key> — the fast path. Builtins only (no $(...), no pipe, no
+# here-string) and never reads stdin. rc 0 = fresh "off"; rc 1 = fresh "on" (counts
+# only while config.toml exists); rc 2 = no usable stamp (missing, corrupt, foreign,
+# stale, future, or a newer input).
+hook_stamp_check() {
+  local key="${1:-}" home="${DA_HOME:-$HOME/.claude/devagent}" st g p a t x now
+  _hook_stamp_path_set "$key" || return 2
+  st=$HOOK_STAMP_PATH
+  [ -f "$st" ] || return 2
+  { [ "$st" -nt "$home/config.toml" ] && [ "$st" -nt "$home/state/_active.toml" ]; } || return 2
+  IFS=' ' read -r g p a t x < "$st" 2>/dev/null || return 2
+  { [ "$g" = "$key" ] && [ "$p" = "$HOOK_STAMP_PIN" ] && [ -z "$x" ] && [[ $t =~ $_HOOK_EPOCH_RE ]]; } || return 2
+  printf -v now '%(%s)T' -1 2>/dev/null || return 2
+  [[ $now =~ $_HOOK_EPOCH_RE ]] || return 2
+  (( t <= now && now - t < HOOK_STAMP_MAX_AGE )) || return 2
+  case $a in
+    off) return 0 ;;
+    on)  [ -f "$home/config.toml" ] && return 1 ;;
+  esac
+  return 2
+}
+
+# hook_stamp_write <key> <on|off> <start-epoch> [<pin>] — the slow-path writer; may
+# fork. Always rc 0, never writes to stdout or stderr, and on any failure leaves no
+# stamp and no temp file. <start-epoch> is when the decision began (before any read);
+# the stamp's mtime is start-2. <pin>, when given, is the pin field computed at that
+# start: if the pointer appeared or vanished since, the name differs and nothing is
+# written. Writes only under an existing $DA_HOME/state.
+hook_stamp_write() {
+  local key="${1:-}" ans="${2:-}" start="${3:-}" want="${4:-}"
+  local home="${DA_HOME:-$HOME/.claude/devagent}" dir st tmp now
+  if [ -n "${DEVAGENT_TEST_HOOK_STAMP_SEAM:-}" ]; then
+    "$DEVAGENT_TEST_HOOK_STAMP_SEAM" "$key" </dev/null >/dev/null 2>&1
+  fi
+  _hook_stamp_path_set "$key" || return 0
+  [ -z "$want" ] || [ "$want" = "$HOOK_STAMP_PIN" ] || return 0
+  [[ $start =~ $_HOOK_EPOCH_RE ]] || return 0
+  case $ans in on|off) ;; *) return 0 ;; esac
+  [ -d "$home/state" ] || return 0
+  dir=$home/state/hook-stamps
+  st=$HOOK_STAMP_PATH
+  [ -d "$st" ] && return 0
+  [ -d "$dir" ] || mkdir -p -- "$dir" 2>/dev/null || return 0
+  tmp=$dir/.$key.$HOOK_STAMP_PIN.$$.tmp
+  printf -v now '%(%s)T' -1 2>/dev/null || return 0
+  if ! { printf '%s %s %s %s\n' "$key" "$HOOK_STAMP_PIN" "$ans" "$now" > "$tmp"; } 2>/dev/null \
+     || ! touch -d "@$((start - 2))" -- "$tmp" 2>/dev/null \
+     || ! mv -fT -- "$tmp" "$st" 2>/dev/null; then
+    rm -f -- "$tmp" 2>/dev/null
+  fi
+  return 0
+}
+
+# hook_gate <key> — the guards' gate: rc 0 = ON (run the body), rc 1 = OFF; the same
+# polarity and answers as hook_enabled. A fresh stamp answers first; on a miss the
+# start time is taken, hook_enabled decides exactly as before, and the stamp is
+# rewritten.
+hook_gate() {
+  local key="${1:-}" start='' pin='' rc
+  hook_stamp_check "$key"; rc=$?
+  case $rc in 0) return 1 ;; 1) return 0 ;; esac
+  printf -v start '%(%s)T' -1 2>/dev/null || start=''
+  _hook_stamp_path_set "$key" && pin=$HOOK_STAMP_PIN
+  if hook_enabled "$key"; then
+    hook_stamp_write "$key" on "$start" "$pin"
+    return 0
+  fi
+  hook_stamp_write "$key" off "$start" "$pin"
+  return 1
 }
 
 # hook_overridden <env-var-name> — 0 iff the named per-call override env is set to a
