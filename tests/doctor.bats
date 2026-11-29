@@ -219,8 +219,9 @@ _gg() {
 }
 _slowcount() { if [ -f "$BATS_TEST_TMPDIR/slow.log" ]; then grep -c . "$BATS_TEST_TMPDIR/slow.log" || true; else echo 0; fi; }
 _gg_line() {   # _gg_line <line|""> — set the [defaults] git_guard line in the seeded config
-  sed -i '/git_guard/d' "$DA_HOME/config.toml"
-  [ -z "$1" ] || sed -i "s|^checklist_template = \"standard\"\$|&\n$1|" "$DA_HOME/config.toml"
+  # awk + mv, not `sed -i` (the #429 state-TOML canary), as the #432 leg above does.
+  awk -v line="$1" '/git_guard/ {next} {print} /^\[defaults\]/ && line != "" {print line}' \
+    "$DA_HOME/config.toml" > "$DA_HOME/config.toml.tmp" && mv "$DA_HOME/config.toml.tmp" "$DA_HOME/config.toml"
 }
 _backdate_cfg() { touch -d "@$(( $(date +%s) - 120 ))" "$DA_HOME/config.toml"; }
 
