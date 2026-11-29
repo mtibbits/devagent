@@ -118,7 +118,8 @@ _provenance_fold() {
 # provenance_decide: the provenance decision of this pull, from the last
 # sow_read_records, sow_classify and sow_human_pass. Run it after
 # sow_human_pass and before staging_render, which deletes the staged reads.
-# SETTER-GLOBAL QUARANTINE_PROVENANCE, QUARANTINE_PROVENANCE_DETAIL and
+# SETTER-GLOBAL QUARANTINE_PROVENANCE, QUARANTINE_PROVENANCE_DETAIL (both
+# declared in quarantine.sh, which resets them when it is sourced) and
 # PROV_RECORD — call it bare. All three are emptied on entry; when it decides:
 #   PROV_RECORD                   the fold's record line, whole
 #   QUARANTINE_PROVENANCE         the line's first word, PASS or QUARANTINE.

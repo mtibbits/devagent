@@ -27,6 +27,15 @@ declare -F trust_key >/dev/null || source "$_QUARANTINE_LIB_DIR/trust.sh"
 # shellcheck disable=SC2034  # read by the checks that consult the human PASS
 QUARANTINE_HUMAN_PASS=0
 
+# The provenance decision of this pull (#716): QUARANTINE_PROVENANCE is `PASS`
+# or `QUARANTINE` once provenance.sh's provenance_decide has decided, else
+# empty; QUARANTINE_PROVENANCE_DETAIL is the detail of a QUARANTINE
+# (refusals.sh's QUARANTINE_DETAIL_PROV_RE), else empty. Only provenance_decide
+# sets them; _quarantine_src_provenance only reads them. Reset when this file
+# is sourced, so an inherited value never passes a pull.
+QUARANTINE_PROVENANCE=""
+QUARANTINE_PROVENANCE_DETAIL=""
+
 # Every script that calls a quarantine guard, by its path under scripts/
 # minus .sh — the #714 census. tests/quarantine-entry.bats holds it equal to
 # the scripts carrying a column-0 guard call, both directions. Step-boundary
@@ -63,8 +72,10 @@ declare -gA QUARANTINE_UNGUARDED=(
 #   event <time> <seq>          (the tracker record; `<time> ?`: a landed
 #                               write not yet read back, at this machine's
 #                               write time; `? ?`: no write is known to land)
-#   [detail: <detail>]          (#923: optional; the first `chars` hit, in
-#                               refusals.sh's QUARANTINE_DETAIL_RE grammar)
+#   [detail: <detail>]          (optional, in refusals.sh's
+#                               QUARANTINE_DETAIL_RE grammar. #923: the first
+#                               `chars` hit; #716: the first deciding rule of
+#                               a provenance quarantine)
 #   <blank>
 #   <the five quarantine_message lines>
 # Only lines 1-5 are ever read back, each field against its rule; the message
@@ -611,6 +622,32 @@ _quarantine_src_floor() {
     floor_run "$3" "$3.spans.json"
   else
     floor_run "$3"
+  fi
+}
+
+# _quarantine_src_provenance: #716's provenance decision, as provenance.sh's
+# provenance_decide left it in QUARANTINE_PROVENANCE; in scope only. `PASS`
+# prints nothing. `QUARANTINE` prints `provenance` and, when the whole of
+# QUARANTINE_PROVENANCE_DETAIL matches QUARANTINE_DETAIL_PROV_RE (in the C
+# locale; an unset or empty regex accepts nothing), the line
+# `detail: <detail>`. Any other detail is left out and the token stands alone,
+# so what this prints is fixed words whatever the two globals hold. Anything
+# but those two words is undecided (empty, unset or another word) and is no
+# verdict (3), never a silent PASS. It never reads QUARANTINE_HUMAN_PASS: a
+# release waives no provenance rule (the fold has already weighed it, as a
+# candidate approval). In a source list its place is directly after the
+# floor: the seam and every appended source come after it.
+_quarantine_src_provenance() {
+  local LC_ALL=C re="^${QUARANTINE_DETAIL_PROV_RE:-}\$"
+  [ "${TRUST_IN_SCOPE:-0}" = 1 ] || return 0
+  case "${QUARANTINE_PROVENANCE:-}" in
+    PASS) return 0 ;;
+    QUARANTINE) ;;
+    *) return 3 ;;
+  esac
+  echo provenance
+  if [ -n "${QUARANTINE_DETAIL_PROV_RE:-}" ] && [[ "${QUARANTINE_PROVENANCE_DETAIL:-}" =~ $re ]]; then
+    printf 'detail: %s\n' "$QUARANTINE_PROVENANCE_DETAIL"
   fi
 }
 

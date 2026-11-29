@@ -628,3 +628,226 @@ _drive_guard() {
   [ "$(sed -n 4p "$D/QUARANTINE")" = "event 2026-11-02T11:00:00Z 9" ]
   [ "$(sed -n 5p "$D/QUARANTINE")" = "detail: body line 3 U+202E" ]
 }
+
+# ---- #716: the provenance detail and the provenance source --------------------
+
+# _prov_details: every detail provenance.sh's provenance_decide can leave, one
+# per line: `fail` names a rule and no cause; `unknown` names a rule and
+# either no cause or one of the five.
+_prov_details() {
+  local rule cause
+  for rule in approval unedited independence reporter steering; do
+    printf 'provenance fail %s\n' "$rule"
+    printf 'provenance unknown %s\n' "$rule"
+    for cause in read coverage actor history created; do
+      printf 'provenance unknown %s %s\n' "$rule" "$cause"
+    done
+  done
+}
+
+@test "marker: every provenance detail round-trips and a near miss does not (#716)" {
+  _lib
+  local d
+  local -a details=()
+  mapfile -t details < <(_prov_details)
+  [ "${#details[@]}" -eq 35 ]
+  for d in "${details[@]}"; do
+    quarantine_marker_write "$D" "$QKEY" provenance 2026-11-02T10:00:00Z 41 "$d"
+    [ "$(sed -n 5p "$D/QUARANTINE")" = "detail: $d" ] || { echo "detail '$d' not on line 5" >&2; return 1; }
+    [ "$(sed -n 6p "$D/QUARANTINE")" = "" ]
+    [ "$(tail -n +7 "$D/QUARANTINE")" = "$(quarantine_message "$QKEY")" ]
+    quarantine_marker_read "$D"
+    [ "$QM_DETAIL" = "$d" ] || { echo "detail '$d' read back as '$QM_DETAIL'" >&2; return 1; }
+    [ "$QM_REASON" = provenance ]
+    run --separate-stderr quarantine_print "$D"
+    [ "$status" -eq 0 ]
+    [ "${lines[-2]}" = "Reason: provenance" ] || { echo "detail '$d': '${lines[-2]}' before the detail" >&2; return 1; }
+    [ "${lines[-1]}" = "detail: $d" ] || { echo "detail '$d' printed as '${lines[-1]}'" >&2; return 1; }
+  done
+  # A near miss is dropped by each carrier: the write leaves #714's bytes, and
+  # a marker that carries one by hand reads and prints no detail.
+  { printf 'devagent-quarantine 1\nkey %s\nreason provenance\nevent 2026-11-02T10:00:00Z 41\n\n' "$QKEY"
+    quarantine_message "$QKEY"; } > "$BATS_TEST_TMPDIR/want"
+  for d in 'provenance pass approval' 'provenance fail approval extra' 'provenance unknown approval read extra' \
+           'provenance unknown approval read coverage' \
+           'provenance fail' 'provenance fail tier' 'provenance unknown approval outage' \
+           'provenance fail approval ' ' provenance fail approval' 'x provenance fail approval' \
+           'Provenance fail approval' 'provenance  fail approval'; do
+    quarantine_marker_write "$D" "$QKEY" provenance 2026-11-02T10:00:00Z 41 "$d"
+    cmp "$D/QUARANTINE" "$BATS_TEST_TMPDIR/want" || { echo "near miss '$d' was written" >&2; return 1; }
+    printf 'devagent-quarantine 1\nkey %s\nreason provenance\nevent ? ?\ndetail: %s\n\n' "$QKEY" "$d" > "$D/QUARANTINE"
+    quarantine_marker_read "$D"
+    [ "$QM_DETAIL" = "" ] || { echo "near miss '$d' was read back" >&2; return 1; }
+    [ "$QM_REASON" = provenance ]
+    run --separate-stderr quarantine_print "$D"
+    [ "$status" -eq 0 ]
+    [ "${lines[-1]}" = "Reason: provenance" ] || { echo "near miss '$d' printed '${lines[-1]}'" >&2; return 1; }
+  done
+}
+
+@test "quarantine.sh resets QUARANTINE_PROVENANCE when sourced (#716)" {
+  # A decision inherited from the environment must never pass a pull: both
+  # globals read empty once the file is sourced. The `before` line is the
+  # control: the exported values do reach the shell that sources it.
+  export QUARANTINE_PROVENANCE=PASS QUARANTINE_PROVENANCE_DETAIL='provenance fail approval'
+  run --separate-stderr bash -c '
+    printf "before [%s] [%s]\n" "$QUARANTINE_PROVENANCE" "$QUARANTINE_PROVENANCE_DETAIL"
+    for l in paths io config state active trust quarantine; do source "$PLUGIN_ROOT/scripts/lib/$l.sh"; done
+    printf "after [%s] [%s]\n" "$QUARANTINE_PROVENANCE" "$QUARANTINE_PROVENANCE_DETAIL"'
+  [ "$status" -eq 0 ]
+  [ "$output" = "before [PASS] [provenance fail approval]
+after [] []" ]
+}
+
+# _v_prov: _v_setup, with the provenance source listed in its place: after the
+# floor, before the seam. The list is explicit: the default QUARANTINE_SOURCES
+# does not carry the source. Each test sets the decision it is about.
+_v_prov() {
+  _v_setup
+  QUARANTINE_SOURCES=(_quarantine_src_floor _quarantine_src_provenance _quarantine_src_seam)
+}
+
+# The verdict of a provenance QUARANTINE with this detail.
+PROV_Q="$(printf 'QUARANTINE provenance\ndetail: provenance fail approval')"
+
+@test "verdict: a provenance QUARANTINE returns before any later source runs (#716)" {
+  _v_prov
+  QUARANTINE_SOURCES+=(_rec_src)
+  QUARANTINE_PROVENANCE=QUARANTINE QUARANTINE_PROVENANCE_DETAIL='provenance fail approval'
+  run --separate-stderr quarantine_verdict wid "$D" "$BENIGN"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$PROV_Q" ]
+  [ ! -e "$BATS_TEST_TMPDIR/rec.log" ]
+  # What pull hands the marker: the token and the detail.
+  quarantine_verdict_split "$output"
+  [ "$QV_TOKEN" = provenance ]
+  [ "$QV_DETAIL" = "provenance fail approval" ]
+  # The human PASS waives no provenance quarantine.
+  QUARANTINE_HUMAN_PASS=1
+  run --separate-stderr quarantine_verdict wid "$D" "$BENIGN"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$PROV_Q" ]
+  [ ! -e "$BATS_TEST_TMPDIR/rec.log" ]
+  QUARANTINE_HUMAN_PASS=0
+  # Under PASS the later source runs, once; a stale detail says nothing.
+  QUARANTINE_PROVENANCE=PASS
+  run --separate-stderr quarantine_verdict wid "$D" "$BENIGN"
+  [ "$status" -eq 0 ]
+  [ "$output" = PASS ]
+  [ "$(cat "$BATS_TEST_TMPDIR/rec.log")" = called ]
+}
+
+@test "verdict: the provenance source prints only a provenance detail (#716)" {
+  _v_prov
+  local d how
+  QUARANTINE_PROVENANCE=QUARANTINE
+  # Control: a detail of the provenance grammar is carried, its cause included.
+  QUARANTINE_PROVENANCE_DETAIL='provenance unknown independence coverage'
+  run --separate-stderr quarantine_verdict wid "$D" "$BENIGN"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'QUARANTINE provenance\ndetail: provenance unknown independence coverage')" ]
+  # Anything else is left out, and the quarantine stands on the token alone:
+  # no detail, the #923 form (a detail, but not this source's), a near miss,
+  # and a second line behind a good first one.
+  for d in '' 'body line 3 U+202E' 'provenance pass approval' 'provenance fail approval extra' \
+           'x provenance fail approval' $'provenance fail approval\ndetail: body line 3 U+202E'; do
+    QUARANTINE_PROVENANCE_DETAIL="$d"
+    run --separate-stderr quarantine_verdict wid "$D" "$BENIGN"
+    [ "$status" -eq 0 ] || { echo "detail '$d': rc $status" >&2; return 1; }
+    [ "$output" = "QUARANTINE provenance" ] || { echo "detail '$d': $output" >&2; return 1; }
+  done
+  unset QUARANTINE_PROVENANCE_DETAIL
+  run --separate-stderr quarantine_verdict wid "$D" "$BENIGN"
+  [ "$status" -eq 0 ]
+  [ "$output" = "QUARANTINE provenance" ]
+  # An unset or empty QUARANTINE_DETAIL_PROV_RE accepts no detail, the empty
+  # one included: an empty regex would match it.
+  for how in unset empty; do
+    if [ "$how" = unset ]; then unset QUARANTINE_DETAIL_PROV_RE; else QUARANTINE_DETAIL_PROV_RE=''; fi
+    for d in '' 'SENTINEL x' 'provenance fail approval'; do
+      QUARANTINE_PROVENANCE_DETAIL="$d"
+      run --separate-stderr quarantine_verdict wid "$D" "$BENIGN"
+      [ "$status" -eq 0 ] || { echo "$how, detail '$d': rc $status" >&2; return 1; }
+      [ "$output" = "QUARANTINE provenance" ] || { echo "$how, detail '$d': $output" >&2; return 1; }
+    done
+  done
+}
+
+@test "verdict: an undecided provenance in scope is no verdict (#716)" {
+  _v_prov
+  QUARANTINE_SOURCES+=(_rec_src)
+  local word
+  # Control: once decided, the same call is a verdict and the later source runs.
+  QUARANTINE_PROVENANCE=PASS
+  run --separate-stderr quarantine_verdict wid "$D" "$BENIGN"
+  [ "$status" -eq 0 ]
+  [ "$output" = PASS ]
+  [ "$(cat "$BATS_TEST_TMPDIR/rec.log")" = called ]
+  rm "$BATS_TEST_TMPDIR/rec.log"
+  unset QUARANTINE_PROVENANCE
+  run --separate-stderr quarantine_verdict wid "$D" "$BENIGN"
+  [ "$status" -eq 3 ]
+  [ "$output" = "" ]
+  for word in '' pass quarantine provenance 'PASS ' ' PASS' PASSED 'QUARANTINE provenance' 0 1; do
+    QUARANTINE_PROVENANCE="$word"
+    run --separate-stderr quarantine_verdict wid "$D" "$BENIGN"
+    [ "$status" -eq 3 ] || { echo "word '$word': rc $status out $output" >&2; return 1; }
+    [ "$output" = "" ] || { echo "word '$word': $output" >&2; return 1; }
+  done
+  # No verdict, so no later source ran on any of them.
+  [ ! -e "$BATS_TEST_TMPDIR/rec.log" ]
+}
+
+@test "verdict: out of scope the provenance source prints nothing (#716)" {
+  _v_prov
+  QUARANTINE_PROVENANCE=QUARANTINE QUARANTINE_PROVENANCE_DETAIL='provenance fail approval'
+  # Control: in scope this decision is a quarantine.
+  run --separate-stderr quarantine_verdict wid "$D" "$BENIGN"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$PROV_Q" ]
+  TRUST_IN_SCOPE=0
+  run --separate-stderr _quarantine_src_provenance wid "$D" "$BENIGN"
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  run --separate-stderr quarantine_verdict wid "$D" "$BENIGN"
+  [ "$status" -eq 0 ]
+  [ "$output" = PASS ]
+  # Undecided is no failure either: out of scope nothing decides, and pull's
+  # no-policy path calls the verdict under `set -e`.
+  unset QUARANTINE_PROVENANCE QUARANTINE_PROVENANCE_DETAIL
+  run --separate-stderr _quarantine_src_provenance wid "$D" "$BENIGN"
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  run --separate-stderr quarantine_verdict wid "$D" "$BENIGN"
+  [ "$status" -eq 0 ]
+  [ "$output" = PASS ]
+}
+
+@test "verdict: the floor still comes first (#716)" {
+  _v_prov
+  QUARANTINE_PROVENANCE=QUARANTINE QUARANTINE_PROVENANCE_DETAIL='provenance fail approval'
+  # An unlisted `tier: oneshot` and a provenance QUARANTINE: the floor's token,
+  # and no line of the provenance source.
+  run --separate-stderr quarantine_verdict wid "$D" "$HOSTILE"
+  [ "$status" -eq 0 ]
+  [ "$output" = "QUARANTINE steering" ]
+  # Control: on a candidate the floor passes, the same decision is the verdict.
+  run --separate-stderr quarantine_verdict wid "$D" "$BENIGN"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$PROV_Q" ]
+}
+
+@test "verdict: the seam comes after provenance (#716)" {
+  _v_prov
+  TRUST_VAL[test_seams]=true
+  export DEVAGENT_TEST_QUARANTINE=operator
+  QUARANTINE_PROVENANCE=QUARANTINE QUARANTINE_PROVENANCE_DETAIL='provenance fail approval'
+  run --separate-stderr quarantine_verdict wid "$D" "$BENIGN"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$PROV_Q" ]
+  # Control: the seam is live, and speaks once provenance passes.
+  QUARANTINE_PROVENANCE=PASS
+  run --separate-stderr quarantine_verdict wid "$D" "$BENIGN"
+  [ "$status" -eq 0 ]
+  [ "$output" = "QUARANTINE operator" ]
+}
