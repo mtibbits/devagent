@@ -1106,6 +1106,100 @@ _wbs865_show() {
   done
 }
 
+# #1146: the platform key. wbs show warns on a malformed value on any row;
+# wbs update and wbs order neither check nor print it, and keep its bytes.
+@test "wbs show prints a malformed platform warning once per line (#1146)" {
+  local tail
+  tail="is not windows, linux or macos, or a [list] of distinct ones"
+  printf '%s\n' '# T' '' '- [ ] Root' \
+    '  - [ ] a {issue: Issue-1, platform: Linux}' \
+    '  - [ ] b {issue: Issue-2, platform: ubuntu}' \
+    '  - [ ] c {issue: Issue-3, platform: []}' \
+    '  - [ ] d {issue: Issue-4, platform: [linux, linux]}' \
+    '  - [ ] e {issue: Issue-5, platform: [windows, ubuntu]}' \
+    '  - [ ] f {issue: Issue-6, platform: }' \
+    '  - [ ] g {issue: Issue-7, platform: [windows, linux]}' \
+    '  - [ ] h {issue: Issue-8, platform: macos}' > "$TMPDEV/WBS.md"
+  bash "$REPO/scripts/wbs.sh" show testproj > "$TMPROOT/out" 2> "$TMPROOT/err"
+  cmp "$TMPROOT/out" "$TMPDEV/WBS.md"
+  [ "$(wc -l < "$TMPROOT/err")" -eq 6 ]
+  grep -Fxq "wbs show: line 4: platform 'Linux' $tail" "$TMPROOT/err"
+  grep -Fxq "wbs show: line 5: platform 'ubuntu' $tail" "$TMPROOT/err"
+  grep -Fxq "wbs show: line 6: platform '[]' $tail" "$TMPROOT/err"
+  grep -Fxq "wbs show: line 7: platform '[linux, linux]' $tail" "$TMPROOT/err"
+  grep -Fxq "wbs show: line 8: platform '[windows, ubuntu]' $tail" "$TMPROOT/err"
+  grep -Fxq "wbs show: line 9: platform '' $tail" "$TMPROOT/err"
+  [ "$(grep -c 'line 1[01]:' "$TMPROOT/err")" -eq 0 ]
+}
+
+@test "wbs show warns on a malformed platform on a parent row (#1146)" {
+  local want
+  want="wbs show: line 3: platform 'ubuntu' is not windows, linux or macos, or a [list] of distinct ones"
+  printf '%s\n' '# T' '' '- [ ] Root {platform: ubuntu}' \
+    '  - [ ] c {issue: Issue-1, platform: linux}' > "$TMPDEV/WBS.md"
+  bash "$REPO/scripts/wbs.sh" show testproj > "$TMPROOT/out" 2> "$TMPROOT/err"
+  [ "$(wc -l < "$TMPROOT/err")" -eq 1 ]
+  grep -Fxq "$want" "$TMPROOT/err"
+  run --separate-stderr bash "$REPO/scripts/wbs.sh" show testproj --depth 1
+  [ "$status" -eq 0 ]
+  [ "$stderr" = "$want" ]
+}
+
+# #1146 writer pins (green at HEAD by design): each asserts its path really ran.
+@test "wbs update keeps platform bytes on a reconciled and an untouched leaf (#1146)" {
+  printf '%s\n' '# testproj WBS' '' '- [ ] E' \
+    '  - [ ] Leaf A {issue: Issue-1, platform: linux}' \
+    '  - [ ] Leaf B {issue: Issue-2, platform: [windows, linux]}' \
+    > "$TMPDEV/WBS.md"
+  _wbs701_progress
+  cp "$TMPDEV/WBS.md" "$TMPDEV/WBS.input"
+  run bash "$REPO/scripts/wbs.sh" update testproj
+  [ "$status" -eq 0 ]
+  python3 "$REPO/tests/helpers/wbs_bytes.py" patch-leaf \
+    "$TMPDEV/WBS.input" "$TMPDEV/expected" "Leaf A" "~" checklist
+  cmp "$TMPDEV/expected" "$TMPDEV/WBS.md"
+  # the reconcile really happened (not a vacuous byte-identical pass)
+  run cmp -s "$TMPDEV/WBS.input" "$TMPDEV/WBS.md"
+  [ "$status" -eq 1 ]
+}
+
+@test "wbs order moves a leaf carrying platform with its bytes kept (#1146)" {
+  local s t
+  s='  - [ ] S {issue: Issue-1, platform: [windows, linux]}'
+  t='  - [ ] T {issue: Issue-2, priority: P1, platform: macos}'
+  printf '%s\n' '# testproj WBS' '' '- [ ] E' "$s" "$t" > "$TMPDEV/WBS.md"
+  printf '%s\n' '# testproj WBS' '' '- [ ] E' "$t" "$s" > "$TMPDEV/expected"
+  run cmp -s "$TMPDEV/expected" "$TMPDEV/WBS.md"
+  [ "$status" -eq 1 ]
+  run bash "$REPO/scripts/wbs.sh" order testproj
+  [ "$status" -eq 0 ]
+  cmp "$TMPDEV/expected" "$TMPDEV/WBS.md"
+}
+
+@test "wbs order and wbs update print no platform warning and keep a malformed line's bytes (#1146)" {
+  local cmd line
+  local -a bad=(
+    '  - [ ] M1 {platform: Linux}'
+    '  - [ ] M2 {platform: ubuntu}'
+    '  - [ ] M3 {platform: []}'
+    '  - [ ] M4 {platform: [linux, linux]}'
+    '  - [ ] M5 {platform: [windows, ubuntu]}'
+    '  - [ ] M6 {platform: }'
+  )
+  for cmd in order "update --offline"; do
+    # Rebuilt each pass: the first command may reorder the file.
+    printf '%s\n' '# testproj WBS' '' '- [ ] E' \
+      '  - [ ] S {issue: Issue-1, priority: high}' "${bad[@]}" > "$TMPDEV/WBS.md"
+    # shellcheck disable=SC2086
+    bash "$REPO/scripts/wbs.sh" $cmd testproj > /dev/null 2> "$TMPROOT/err"
+    [ "$(grep -cF "wbs ${cmd%% *}: line 4: priority 'high' is not P0, P1, P2, P3 or P4; ignored" "$TMPROOT/err")" -eq 1 ]
+    [ "$(grep -c "platform '" "$TMPROOT/err")" -eq 0 ]
+    for line in "${bad[@]}"; do
+      grep -Fxq -- "$line" "$TMPDEV/WBS.md"
+    done
+  done
+}
+
 # #887: a `<project>:<issue>` depends_on entry. wbs show warns on a malformed
 # one; the order pass reads an own-project prefix as the bare id and a
 # foreign entry as absent; the writers keep foreign entries' bytes.
