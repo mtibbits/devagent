@@ -534,8 +534,9 @@ EOF
   python3 "$TOML" get-each "$f" project source_dir > "$BATS_TEST_TMPDIR/each"
   [ "$(wc -l < "$BATS_TEST_TMPDIR/each" | tr -d ' ')" -eq 2 ]
   [ "$(tail -c 1 "$BATS_TEST_TMPDIR/each" | od -An -tx1 | tr -d ' ')" = "0a" ]
-  # no CR anywhere (main()'s #294 reconfigure)
-  ! grep -q $'\r' "$BATS_TEST_TMPDIR/each"
+  # no CR anywhere (main()'s #294 reconfigure): grep exits 1, finding none
+  run grep -q $'\r' "$BATS_TEST_TMPDIR/each"
+  [ "$status" -eq 1 ]
 }
 
 @test "get-each skips an empty name, a dotted quoted name and non-table values, as config_list_projects does (#664)" {
