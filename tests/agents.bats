@@ -13,6 +13,10 @@
 # The Write/Edit denial is tool-level isolation, not a filesystem sandbox —
 # that residual is adjudicated ACCEPTED in #529; each agent header carries
 # the caveat (swept by the #529 test below).
+# #1220: the agents also carry a `tools:` allowlist. The deny line is kept so a
+# harness that ignores `tools:` still denies Write/Edit; the step-3 spike
+# verified the form on Linux and Windows (spike.md), and the
+# `disallowed-tools-enforced` rung records the standing evidence.
 
 load 'lib/bats-helpers'
 load 'helpers/common'
@@ -22,6 +26,9 @@ REPO="${BATS_TEST_DIRNAME}/.."
 PRESHIP="$REPO/agents/preship-verifier.md"
 REDTEAM="$REPO/agents/redteam-reviewer.md"
 IMPROVE="$REPO/agents/plan-improver.md"
+TOOLS_LINE='tools: Bash, Read, Grep, Glob, ToolSearch, SubagentHandback, Monitor, TaskStop, WebFetch'   # #1220: change only with a new two-host probe
+# \bEdit\b cannot match inside NotebookEdit: no word boundary between k and E.
+WRITE_TOOL_ERE='^tools:.*\b(Write|Edit|NotebookEdit)\b'
 
 # Read each frontmatter ONCE per test rather than re-awking per assertion.
 setup() {
@@ -70,6 +77,34 @@ teardown() { [ -z "${DEVAGENT_TMP:-}" ] || devagent_test_teardown; }
     # failure mode this issue exists to close.
     run grep -c '^disallowed-tools:' <<<"$fm"
     [ "$output" -eq 0 ] || { echo "uses the SKILL spelling (silently ignored on agents)" >&2; false; }
+  done
+}
+
+@test "#1220 every checker agent carries the probe-verified tools: allowlist beside its deny line" {
+  local fm
+  for fm in "$FM_PRESHIP" "$FM_REDTEAM" "$FM_IMPROVE"; do
+    run grep -c '^tools:' <<<"$fm"
+    [ "$output" -eq 1 ] || { echo "want exactly one tools: line in: $fm" >&2; false; }
+    [ "$(grep '^tools:' <<<"$fm")" = "$TOOLS_LINE" ] || { echo "tools: line drifted from the probe-verified form in: $fm" >&2; false; }
+    # A skill spelling is silently ignored on an agent, and allowed-tools would
+    # also enrol the file as a #531 carrier.
+    run grep -cE '^(allowed-tools|allowedTools|allowed_tools):' <<<"$fm"
+    [ "$output" -eq 0 ] || { echo "skill-style allowlist spelling in: $fm" >&2; false; }
+  done
+}
+
+@test "#1220 the allowlist names no write tool and keeps Bash and Read (#529)" {
+  # Self-check: the predicate catches a write tool, including NotebookEdit.
+  grep -qE "$WRITE_TOOL_ERE" <<<'tools: Bash, Edit'
+  grep -qE "$WRITE_TOOL_ERE" <<<"$TOOLS_LINE, NotebookEdit"
+  run grep -E "$WRITE_TOOL_ERE" <<<"$TOOLS_LINE"
+  [ "$status" -eq 1 ]
+  # Belt-and-braces over the equality pin: these legs guard the constant
+  # itself, and keep the #529 caveat ("you keep Bash") true.
+  local fm
+  for fm in "$FM_PRESHIP" "$FM_REDTEAM" "$FM_IMPROVE"; do
+    grep -qE '^tools:.*\bBash\b' <<<"$fm" || { echo "no Bash in tools: of: $fm" >&2; false; }
+    grep -qE '^tools:.*\bRead\b' <<<"$fm" || { echo "no Read in tools: of: $fm" >&2; false; }
   done
 }
 

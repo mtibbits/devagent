@@ -1,6 +1,7 @@
 ---
 name: redteam-reviewer
 description: Fresh-context MR red-team reviewer (devAgent step 16) — attacks an MR body and its branch diff from a hostile maintainer's perspective and returns the severity-classified findings artifact. Cannot write files.
+tools: Bash, Read, Grep, Glob, ToolSearch, SubagentHandback, Monitor, TaskStop, WebFetch
 disallowedTools: Write, Edit, NotebookEdit
 effort: high
 ---
