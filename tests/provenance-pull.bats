@@ -380,6 +380,64 @@ _plugin_probe() {
   _logged 9 "$(_pass "$REL" release)"
 }
 
+@test "pull: an approver comment after approval quarantines until an approver releases" {
+  qf_policy separate
+  local rec md old new again=2026-11-02T09:22:00Z
+  # Issue-7 is in work and its plan is drafted (`draft` at [x]); approved at A.
+  _approved
+  _pull 7
+  _rc 0
+  _printed "$(_pass "$A")"
+  md="$(_sha "$DEVDOC/Issue-7/issue.md")"
+  old="$(cat "$DEVDOC/Issue-7/sow_hash")"
+  # The approver (2002) comments after the approval: the statement of work
+  # is no longer the one approved.
+  qf_crec 501 2002 "$T20" "" 'Approver clarification.'
+  _pull 7
+  _rc quarantined-by-pull
+  _held 7 "provenance fail unedited"
+  rec="QUARANTINE fail approval=pass unedited=fail:comment-new independence=pass reporter=off steering=pass via=label at=$A by=2002 cause=- mode=required"
+  _printed "$rec"
+  # No revision yet: the text, the baseline and the checklist's one block stay.
+  [ "$(_sha "$DEVDOC/Issue-7/issue.md")" = "$md" ]
+  [ "$(cat "$DEVDOC/Issue-7/sow_hash")" = "$old" ]
+  [ "$(grep -c '^## Revision ' "$DEVDOC/Issue-7/checklist.md")" = 1 ]
+  [ ! -e "$DEVDOC/Issue-7/revisions" ]
+  # The approver releases: an approval, at its own time, of the text as it
+  # now reads. That pull passes and runs the in-work release.
+  _release
+  _pull 7
+  _rc 0
+  [ "$output" = "pulled Issue-7" ]
+  [ ! -e "$DEVDOC/Issue-7/QUARANTINE" ]
+  _printed "$(_pass "$REL" release)"
+  _logged 7 "$(_pass "$A")" "$rec" "$(_pass "$REL" release)"
+  grep -qxF 'revise: advanced to revision 2 (0 comments pending)' <<<"$stderr"
+  [ "$(grep -c '^## Revision 2$' "$DEVDOC/Issue-7/checklist.md")" = 1 ]
+  new="$(cat "$DEVDOC/Issue-7/sow_hash")"
+  [ "$new" != "$old" ]
+  [ "$(cat "$DEVDOC/Issue-7/revisions/r1/comments.md")" = "statement of work changed since the plan (sow_hash $old -> $new)" ]
+  grep -qxF 'Approver clarification.' "$DEVDOC/Issue-7/issue.md"
+  # Control: the same comment on Issue-8 (parked, `draft` at [x]), whose
+  # approver takes the approval label off and puts it back before the next
+  # pull. The comment now comes before the approval: no quarantine, and
+  # that pull opens the revision.
+  _approved
+  _pull 8
+  _rc 0
+  _printed "$(_pass "$A")"
+  qf_crec 501 2002 "$T20" "" 'Approver clarification.'
+  qf_rec 2026-11-02T09:21:00Z 8 2002 user unlabeled 'LA_ready ready'
+  qf_rec "$again" 9 2002 user labeled 'LA_ready ready'
+  _pull 8
+  _rc 0
+  [ ! -e "$DEVDOC/Issue-8/QUARANTINE" ]
+  _printed "$(_pass "$again")"
+  _logged 8 "$(_pass "$A")" "$(_pass "$again")"
+  grep -qxF 'revise: advanced to revision 2 (0 comments pending)' <<<"$stderr"
+  [ "$(grep -c '^## Revision 2$' "$DEVDOC/Issue-8/checklist.md")" = 1 ]
+}
+
 @test "pull: the human PASS never waives provenance" {
   qf_policy separate
   qf_ticket '"## Workflow flags\ntier: oneshot"'
