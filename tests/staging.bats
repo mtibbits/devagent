@@ -454,10 +454,11 @@ PY
   [ ! -e "$BATS_TEST_TMPDIR/devDoc" ]
 }
 
-# _stage_inputs: the files a post-fetch read and its classify leave in
-# $STAGE_DIR, from $FIELDS and $COMMENTS (sow.sh: fields.json, events.tsv,
-# events.jsonl, kinds.tsv, crecs.jsonl, granted, comments.json), plus a
-# stray fetch.raw.
+# _stage_inputs: the files a post-fetch read, its classify and the provenance
+# decision leave in $STAGE_DIR, from $FIELDS and $COMMENTS (sow.sh:
+# fields.json, events.tsv, events.jsonl, kinds.tsv, crecs.jsonl, granted,
+# comments.json; provenance.sh, #716: params.json, actors.tsv, approvers,
+# reporters, provenance.record), plus a stray fetch.raw.
 _stage_inputs() {
   cp "$FIELDS" "$STAGE_DIR/fields.json"
   cp "$COMMENTS" "$STAGE_DIR/comments.json"
@@ -466,6 +467,11 @@ _stage_inputs() {
   printf 'SENTINEL event\n' > "$STAGE_DIR/events.jsonl"
   printf 'SENTINEL kinds\n' > "$STAGE_DIR/kinds.tsv"
   printf 'SENTINEL grant\n' > "$STAGE_DIR/granted"
+  printf 'SENTINEL params\n' > "$STAGE_DIR/params.json"
+  printf 'SENTINEL actor\n' > "$STAGE_DIR/actors.tsv"
+  printf 'SENTINEL approver\n' > "$STAGE_DIR/approvers"
+  printf 'SENTINEL reporter\n' > "$STAGE_DIR/reporters"
+  printf 'SENTINEL record\n' > "$STAGE_DIR/provenance.record"
   printf 'SENTINEL fetch\n' > "$STAGE_DIR/fetch.raw"
 }
 
@@ -567,7 +573,8 @@ _stage_inputs() {
       allow) [ "$rc" -eq 4 ] ;;
       crash) [ "$rc" -eq 1 ] ;;
     esac || { echo "$leg: rc $rc" >&2; return 1; }
-    for f in fields.json crecs.jsonl comments.json allow.json events.tsv events.jsonl kinds.tsv granted fetch.raw render.err; do
+    for f in fields.json crecs.jsonl comments.json allow.json events.tsv events.jsonl kinds.tsv granted \
+             params.json actors.tsv approvers reporters provenance.record fetch.raw render.err; do
       [ ! -e "$STAGE_DIR/$f" ] || { echo "$leg: $f left" >&2; return 1; }
     done
     # Only the candidate and its sidecars can remain (none on a failure).
