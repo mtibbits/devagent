@@ -1142,6 +1142,7 @@ WBS1146_TAIL="is not windows, linux or macos, or a [list] of distinct ones"
   grep -Fxq "$want" "$TMPROOT/err"
   run --separate-stderr bash "$REPO/scripts/wbs.sh" show testproj --depth 1
   [ "$status" -eq 0 ]
+  # shellcheck disable=SC2154  # $stderr is set by `run --separate-stderr` (bats idiom)
   [ "$stderr" = "$want" ]
 }
 
