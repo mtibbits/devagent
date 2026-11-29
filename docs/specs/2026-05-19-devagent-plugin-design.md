@@ -3334,6 +3334,19 @@ quarantine, whose actor passes `trust_grants` for `trusted_approvers`; `?`
 when the state is not `released`. The anchor is that removal's time, never
 the quarantine's. `quarantine_state` reads pull's own post-fetch `events`.
 
+`quarantine_state`'s sixth field is the same removal's actor id, the
+releaser (#716); `?` when the state is not `released`. The human PASS does
+not read it: the anchor is still the fifth field, and no decision of the
+guard or of the PASS depends on the sixth. `sow_human_pass` publishes the
+two fields as `SOW_RELEASE_TIME` and `SOW_RELEASE_ACTOR`, for a reader that
+counts the release as an approval. Both are set when this pull's own
+`events` show `released` with a time and an actor id, whether or not the
+fold below holds and even when a later post-fetch read failed. Both are
+empty when the state is `held` or `none`, when the release has no time, and
+when the `events` read failed. The pair is what `quarantine_state` printed
+for this read: it is never the guard's earlier read, and no reader derives
+the release a second time.
+
 The human PASS holds when the post-fetch read succeeded, the state is
 `released` with a time in the fifth field, and the **fold** holds: nothing
 in the statement of work changed at or after the anchor. A same-second
