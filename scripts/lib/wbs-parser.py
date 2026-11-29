@@ -262,8 +262,9 @@ def platform_value(meta: dict) -> tuple[list[str] | None, str | None]:
     """(platforms, None) for a legal `platform`, a fresh list: `[v]` for a
     bare value, the list as written for a `[list]`; (None, None) when absent;
     (None, PLATFORM_WARNING.format(shown)) otherwise, shown as `_shown` shows
-    it with each entry stringified. Legal means a non-empty list of distinct PLATFORM_VALUES entries.
-    Case-sensitive, as written (#1146). Pure; never raises on any value."""
+    it with each entry stringified. Legal means a non-empty list of distinct
+    PLATFORM_VALUES entries. Case-sensitive, as written (#1146). Pure; never
+    raises on any value."""
     if "platform" not in meta:
         return None, None
     v = meta["platform"]

@@ -792,6 +792,7 @@ def _platform_warning(shown):
     ({"platform": ["linux", "linux"]}, (None, _platform_warning("[linux, linux]"))),
     ({"platform": ["windows", "ubuntu"]}, (None, _platform_warning("[windows, ubuntu]"))),
     ({"platform": ""}, (None, _platform_warning(""))),
+    # the unclosed-bracket shape (`[windows, linux`), not the unbracketed one
     ({"platform": "windows, linux"}, (None, _platform_warning("windows, linux"))),
 ])
 def test_platform_value(meta, want):
@@ -873,6 +874,17 @@ def test_swallowed_platform_key_is_diagnosed():
          "'h' value holds 'platform:'; a ',' may be missing and the next pair "
          "read as its value")]
     assert wbs_parser.diagnose_text("- [ ] A {h: 2, platform: linux}\n")["meta_problems"] == []
+
+
+def test_unbracketed_platform_list_reads_as_its_first_value():
+    # Spec §13.1: an unbracketed `windows, linux` reads as `windows`, with no
+    # parse warning; only diagnose_text (the portfolio) reports the dropped value.
+    text = "- [ ] a {issue: I-1, platform: windows, linux}\n"
+    node = wbs_parser.parse_text(text)["children"][0]
+    assert node["meta"]["platform"] == "windows"
+    assert node["parse_warnings"] == []
+    assert wbs_parser.diagnose_text(text)["meta_problems"] == [
+        (1, wbs_parser.META_UNREADABLE, "'linux' has no ':' and is dropped")]
 
 
 def test_module_docstring_names_platform_api():
