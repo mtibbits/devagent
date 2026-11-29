@@ -21,7 +21,7 @@
 # scratch config, replacing any existing value):
 #   off        every guard off, fresh stamps, a small PreToolUse Bash input (ls -la)
 #   on         every guard on, fresh stamps, the same non-matching input
-#   stale      as off, with the stamps deleted before every call
+#   stale      as off, with the stamp files deleted before every call (the directory stays)
 #   large-off  as off, with 100 KB inputs (Write for active-pointer-guard, Bash for
 #              git-guard and commit-guard, PostToolUse for preship-dirty-tree)
 #   large-on   as on, with the 100 KB inputs
@@ -157,7 +157,9 @@ now_us() { local t=${EPOCHREALTIME/[.,]/}; NOW_US=$((10#$t)); }
 # time_one <exe> <input> <stale:0|1> — leaves the µs in T_US.
 time_one() {
   local s
-  [ "$3" -eq 1 ] && rm -rf -- "$DA_HOME/state/hook-stamps"
+  # stale: the stamp files go, the directory stays (a real stale call never pays the
+  # first-ever mkdir).
+  [ "$3" -eq 1 ] && rm -f -- "$DA_HOME/state/hook-stamps/"*
   now_us; s=$NOW_US
   "$1" < "$2" >/dev/null 2>&1
   now_us; T_US=$((NOW_US - s))
