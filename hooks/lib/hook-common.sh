@@ -51,14 +51,25 @@ hook_home() { printf '%s\n' "${DA_HOME:-$HOME/.claude/devagent}"; }
 # DEVAGENT_ACTIVE_PROJECT env pin FIRST (the box may pin it via settings.local.json),
 # then the state/_active.toml pointer. Empty (unset) ⇒ defaults-only. Leaves it in
 # HOOK_ACTIVE_PROJECT: no subshell under a pin, one (the pointer awk, captured the way
-# hook_active_project always captured it) when unpinned (#1234).
+# hook_active_project always captured it) when unpinned (#1234). Trailing newlines in
+# the pin and in DA_HOME are stripped, as the $(...) captures this replaced did.
 _hook_active_project_set() {
-  if [ -n "${DEVAGENT_ACTIVE_PROJECT:-}" ]; then
-    HOOK_ACTIVE_PROJECT=$DEVAGENT_ACTIVE_PROJECT
+  local p="${DEVAGENT_ACTIVE_PROJECT:-}"
+  while [[ $p == *$'\n' ]]; do p=${p%$'\n'}; done
+  if [ -n "$p" ]; then
+    HOOK_ACTIVE_PROJECT=$p
     return 0
   fi
+  _hook_home_set
   HOOK_ACTIVE_PROJECT="$(awk -F'"' '/^active_project[[:space:]]*=/{print $2; exit}' \
-    "${DA_HOME:-$HOME/.claude/devagent}/state/_active.toml" 2>/dev/null || true)"
+    "$HOOK_HOME/state/_active.toml" 2>/dev/null || true)"
+}
+
+# _hook_home_set — hook_home's value in HOOK_HOME, without a subshell; trailing
+# newlines stripped as $(hook_home) strips them (#1234).
+_hook_home_set() {
+  HOOK_HOME="${DA_HOME:-$HOME/.claude/devagent}"
+  while [[ $HOOK_HOME == *$'\n' ]]; do HOOK_HOME=${HOOK_HOME%$'\n'}; done
 }
 
 # hook_active_project — print the active project (see _hook_active_project_set).
@@ -76,7 +87,7 @@ hook_active_project() {
 # git_guard == git-guard.sh's inline gate so the two never diverge.
 hook_enabled() {
   local key="$1" cfg proj
-  cfg="${DA_HOME:-$HOME/.claude/devagent}/config.toml"   # builtin: no subshell (#1234)
+  _hook_home_set; cfg="$HOOK_HOME/config.toml"   # builtin: no subshell (#1234)
   [ -f "$cfg" ] || return 1
   _hook_active_project_set; proj=$HOOK_ACTIVE_PROJECT
   # LITERAL key match (not a dynamic regex): split each line on its first `=` and
@@ -160,15 +171,18 @@ hook_stamp_check() {
 # stamp and no temp file. <start-epoch> is when the decision began (before any read);
 # the stamp's mtime is start-2. <pin>, when given, is the pin field computed at that
 # start: if the pointer appeared or vanished since, the name differs and nothing is
-# written. Writes only under an existing $DA_HOME/state.
+# written. <project>, when given, is the project the decision resolved: a _nopointer
+# stamp is never written for a decision that read a project (a pointer that appeared
+# and vanished within the decision). Writes only under an existing $DA_HOME/state.
 hook_stamp_write() {
-  local key="${1:-}" ans="${2:-}" start="${3:-}" want="${4:-}"
+  local key="${1:-}" ans="${2:-}" start="${3:-}" want="${4:-}" resolved="${5:-}"
   local home="${DA_HOME:-$HOME/.claude/devagent}" dir st tmp now
   if [ -n "${DEVAGENT_TEST_HOOK_STAMP_SEAM:-}" ]; then
     "$DEVAGENT_TEST_HOOK_STAMP_SEAM" "$key" </dev/null >/dev/null 2>&1
   fi
   _hook_stamp_path_set "$key" || return 0
   [ -z "$want" ] || [ "$want" = "$HOOK_STAMP_PIN" ] || return 0
+  [ "$HOOK_STAMP_PIN" = _nopointer ] && [ -n "$resolved" ] && return 0
   [[ $start =~ $_HOOK_EPOCH_RE ]] || return 0
   case $ans in on|off) ;; *) return 0 ;; esac
   [ -d "$home/state" ] || return 0
@@ -196,11 +210,12 @@ hook_gate() {
   case $rc in 0) return 1 ;; 1) return 0 ;; esac
   printf -v start '%(%s)T' -1 2>/dev/null || start=''
   _hook_stamp_path_set "$key" && pin=$HOOK_STAMP_PIN
+  HOOK_ACTIVE_PROJECT=''
   if hook_enabled "$key"; then
-    hook_stamp_write "$key" on "$start" "$pin"
+    hook_stamp_write "$key" on "$start" "$pin" "$HOOK_ACTIVE_PROJECT"
     return 0
   fi
-  hook_stamp_write "$key" off "$start" "$pin"
+  hook_stamp_write "$key" off "$start" "$pin" "$HOOK_ACTIVE_PROJECT"
   return 1
 }
 

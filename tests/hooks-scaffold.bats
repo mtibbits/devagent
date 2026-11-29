@@ -186,6 +186,20 @@ _active() { printf 'active_project = "%s"\n' "$1" > "$DA/state/_active.toml"; }
   [ "$status" -eq 0 ] && [ -z "$output" ]
 }
 
+@test "hook_enabled: trailing newlines in the pin and DA_HOME are stripped, as \$(...) did (#1234)" {
+  _cfg $'[defaults]\n[project.acme]\nmyguard = true'
+  export DEVAGENT_ACTIVE_PROJECT=$'acme\n\n'
+  run hook_enabled myguard
+  [ "$status" -eq 0 ] || { echo "a pin with trailing newlines lost its [project.acme] override" >&2; false; }
+  run hook_active_project
+  [ "$output" = acme ]
+  unset DEVAGENT_ACTIVE_PROJECT
+  _cfg $'[defaults]\nmyguard = true'
+  export DA_HOME="$DA"$'\n'
+  run hook_enabled myguard
+  [ "$status" -eq 0 ] || { echo "a DA_HOME with a trailing newline lost the config" >&2; false; }
+}
+
 # --- #950: path containment (spec 8.1 "Path containment") ---
 
 # _norm_is <input> <expected> - one pin of the string normalizer's output.

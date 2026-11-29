@@ -593,3 +593,37 @@ _aged_leg() {
     [ "$fk" -ge 1 ] || { echo "$h: control saw no fork"; cat "$log"; false; } >&2
   done
 }
+
+# --- final-review fixes -----------------------------------------------------------
+
+@test "fail-open: an inherited errexit (SHELLOPTS) never turns a stamp answer into a deny (#1234)" {
+  _safety_fixture
+  export DEVAGENT_ACTIVE_PROJECT=acme
+  local h
+  for h in "${HOOKS[@]}"; do
+    _reset_hook; _cfg; _backdate_inputs
+    run env SHELLOPTS=errexit bash "$REPO/hooks/$h.sh" <<<"$(_input "$h")"     # cold: no stamp
+    [ "$status" -eq 0 ] || { echo "$h cold under errexit: $status" >&2; false; }
+    run env SHELLOPTS=errexit bash "$REPO/hooks/$h.sh" <<<"$(_input "$h")"     # warm: fresh off
+    [ "$status" -eq 0 ] || { echo "$h warm under errexit: $status" >&2; false; }
+  done
+  # A fresh "on" stamp with a non-matching command still allows.
+  _reset_hook; _cfg git_guard; _backdate_inputs
+  local ls_in; ls_in=$(printf '{"tool_input":{"command":"ls -la"},"cwd":"%s"}' "$SRC")
+  run env SHELLOPTS=errexit bash "$REPO/hooks/git-guard.sh" <<<"$ls_in"
+  [ "$status" -eq 0 ] || { echo "git-guard cold-on under errexit: $status" >&2; false; }
+  run env SHELLOPTS=errexit bash "$REPO/hooks/git-guard.sh" <<<"$ls_in"
+  [ "$status" -eq 0 ] || { echo "git-guard warm-on under errexit: $status" >&2; false; }
+}
+
+@test "stamp: an unpinned decision that resolved a project never writes a _nopointer stamp (#1234)" {
+  _helper_fixture
+  unset DEVAGENT_ACTIVE_PROJECT
+  rm -f "$DA/state/_active.toml"                     # no pointer at write time → _nopointer
+  # The pointer appeared and vanished within the decision: the decision read project acme.
+  hook_stamp_write git_guard off "$(_now)" _nopointer acme
+  [ ! -e "$STAMPS/git_guard._nopointer" ]
+  # Control: a decision that resolved no project writes the stamp.
+  hook_stamp_write git_guard off "$(_now)" _nopointer ''
+  [ -f "$STAMPS/git_guard._nopointer" ]
+}

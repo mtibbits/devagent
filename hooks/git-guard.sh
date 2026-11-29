@@ -41,7 +41,11 @@
 case ${BASH_SOURCE[0]} in */*) _hc_dir=${BASH_SOURCE[0]%/*} ;; *) _hc_dir=. ;; esac
 gg_stamp=2
 # shellcheck source=/dev/null
-if source "$_hc_dir/lib/hook-common.sh" 2>/dev/null; then hook_stamp_check git_guard; gg_stamp=$?; fi
+# The if/else capture keeps an inherited errexit (SHELLOPTS, BASH_ENV) from turning
+# rc 1 or 2 into the hook's exit status: fail-open.
+if source "$_hc_dir/lib/hook-common.sh" 2>/dev/null; then
+  if hook_stamp_check git_guard; then gg_stamp=0; else gg_stamp=$?; fi
+fi
 [ "$gg_stamp" -eq 0 ] && exit 0
 if [ "$gg_stamp" -ne 1 ]; then
   printf -v gg_start '%(%s)T' -1 2>/dev/null || gg_start=''
@@ -70,7 +74,7 @@ if [ "$gg_stamp" -ne 1 ]; then
       END { exit((ps ? pv : dv) ? 0 : 1) }
     ' "$cfg" 2>/dev/null; then gg_on=on; fi
   fi
-  declare -F hook_stamp_write >/dev/null && hook_stamp_write git_guard "$gg_on" "$gg_start" "$gg_pin"
+  declare -F hook_stamp_write >/dev/null && hook_stamp_write git_guard "$gg_on" "$gg_start" "$gg_pin" "${guard_proj:-}"
   [ "$gg_on" = on ] || exit 0
 fi
 
