@@ -8,7 +8,7 @@
 # tests/provenance-lib.bats's. These are pull's: the decision's place in the
 # verdict (after the floor, before the seam), the marker's detail, the line
 # `trust: provenance <record>` on stderr and in the checklist log, and what a
-# failed post-fetch read costs now (D13). Fixtures: #714's quarantine project
+# failed post-fetch read costs now. Fixtures: #714's quarantine project
 # (qf_project: project wid, scope acme/widgets, worker 1001, approver 2002,
 # in-work Issue-7) and the stub's records. Every issue starts created by 3003
 # and approved by 2002 at BASE, unless the test writes a history of its own.
@@ -473,7 +473,7 @@ _plugin_probe() {
   done
 }
 
-# ---- unknown, and a failed post-fetch read (D13) -----------------------------------
+# ---- unknown, and a failed post-fetch read ------------------------------------------
 
 @test "pull: kinds without a full edited-body is unknown and quarantines" {
   qf_policy separate
@@ -522,8 +522,8 @@ _plugin_probe() {
   _rc quarantined-by-pull
   _held 9 "provenance unknown approval read"
   _printed "QUARANTINE unknown approval=unknown unedited=na independence=na reporter=unknown steering=na via=- at=- by=- cause=read mode=optional fallback=reporter"
-  # #953's continue path stays (D13): with `events` read and a trusted
-  # reporter, a failed comment read passes, and main says what it cost, once.
+  # #953's continue path stays: with `events` read and a trusted reporter, a
+  # failed comment read passes, and main says what it cost, once.
   _fresh
   qf_crec 501 2002 2026-11-01T09:00:00Z "" 'SENTINEL-approver'
   echo 3 > "$QB_DIR/crecs.rc"
@@ -657,9 +657,10 @@ _plugin_probe() {
   _pull 9
   _rc 0
   [ "$output" = "pulled Issue-9" ]
-  # The shim is live (pull ran python), and saw no call of the fold.
+  # The shim is live (pull ran python), and saw no call of the fold. The
+  # script's name, not the bare word: a checkout path may hold that.
   [ -s "$QB_DIR/python.calls" ]
-  run grep -c 'provenance' "$QB_DIR/python.calls"
+  run grep -c 'provenance\.py' "$QB_DIR/python.calls"
   [ "$output" = 0 ]
   _unprinted
   _logged 9

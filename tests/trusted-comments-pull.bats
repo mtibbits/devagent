@@ -140,10 +140,12 @@ _heading() { printf '### @%s \xc2\xb7 %s \xc2\xb7 comment %s' "$1" "$2" "$3"; }
   # The guard's read is the stub's first plain events call; pull's own is the second.
   # Without this pull's events nobody can say the issue was approved: it is
   # quarantined with `provenance`, in either mode, and nothing is rendered
-  # (#716, D13; tests/provenance-pull.bats has the optional leg).
+  # (#716; tests/provenance-pull.bats has the optional leg).
   echo 1 > "$QB_DIR/events.2.rc"
+  local q
+  q="$(bash -c 'source "$1"; trust_exit_code quarantined-by-pull' _ "$PLUGIN_ROOT/scripts/lib/refusals.sh")"
   run --separate-stderr "$PULL" wid origin 9
-  [ "$status" -eq 6 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
+  [ "$status" -eq "$q" ] || { echo "rc=$status (want $q) stderr=$stderr" >&2; return 1; }
   local note
   note="trust: the post-fetch read failed (events exit 1); no comment is rendered and no release is honoured"
   [[ "$stderr" == *"pull.sh: $note"* ]]

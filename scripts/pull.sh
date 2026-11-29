@@ -64,7 +64,7 @@ PULL_USAGE="usage: pull.sh <project> <issue-num> [--origin|--fork]"
 #  10. the sow_hash shape check (sow_hash_check), then staging_promote.
 # A failed post-fetch read (4, 5) does not stop pull by itself: SOW_READ says
 # so, the render prints no comment and the human PASS is 0. The provenance
-# decision counts it as `unknown`, which quarantines (#716, D13), unless the
+# decision counts it as `unknown`, which quarantines (#716), unless the
 # policy says `provenance = "optional"`, `events` was read and its reporter
 # fallback passes: then main prints the line after PASS.
 # No ticket byte is printed here: the backend's stderr is discarded, and
@@ -591,7 +591,7 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
     fi
     # #953: a failed post-fetch read (events --kinds or comment-records)
     # did not stop the pull: the provenance decision passed it on the
-    # reporter fallback (#716, D13). Say what it cost.
+    # reporter fallback (#716). Say what it cost.
     if [[ "${SOW_READ:-}" != ok ]]; then
       local read_note
       read_note="$(_pull_read_failed_note)"

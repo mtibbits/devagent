@@ -340,7 +340,8 @@ event 2026-11-02T10:00:00Z 41" ]
   [ "$QK_SOURCE" = "" ] && [ "$QK_KEY" = "wid/Notes-3" ]
 }
 
-# --- #715: the verdict's sources (floor first, then the #714 test seam)
+# --- #715: the verdict's sources (floor first, then #716's provenance
+# decision, then the #714 test seam)
 
 # _v_setup: in scope, the libraries loaded, TRUST_VAL by hand, and two
 # candidates: $BENIGN (no steering) and $HOSTILE (an unlisted `tier: oneshot`).
