@@ -476,6 +476,13 @@ _prov_rules() {
     done < <(grep -oE '`[^`]+`' <<<"$cell" | tr -d '`')
   done < <(_first_col 'Marker detail' <<<"$sec")
   [ "$n" -ge 9 ]
+  # The coverage row: the fallback's reporter rule needs `created` too, and
+  # only its own key turns the reporter rule off.
+  cell="$(grep -F '| `provenance unknown <rule> coverage` |' <<<"$sec")"
+  [ "$(grep -c . <<<"$cell")" -eq 1 ]
+  _has "pull.md's coverage row" "$cell" 'unless the kind is `created`' \
+    'for `independence`, `approver_not_author = false`' \
+    'for `reporter`, `require_trusted_reporter = false`'
   # The die that writes nothing: the doc's words are the code's, and the
   # exit-1 list names it.
   _has "pull.md trust section" "$fsec" \
