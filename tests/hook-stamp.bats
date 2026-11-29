@@ -307,11 +307,11 @@ _stamp_path() {
 # _assert_fresh_off <hook> — prime, then: the stamp exists and says off, and a second
 # call exits 0 from the fast path (no slow.log line).
 _assert_fresh_off() {
-  local h=$1 st a b g p ans t
+  local h=$1 st a b p ans
   _hook "$h"
   st=$(_stamp_path "$h")
   [ -f "$st" ] || { echo "$h: no stamp at $st after priming" >&2; return 1; }
-  read -r g p ans t < "$st"
+  read -r _ p ans _ < "$st"
   [ "$ans" = off ] || { echo "$h: stamp says '$ans', want off" >&2; return 1; }
   a=$(_slow)
   _hook "$h"
@@ -361,7 +361,7 @@ _reset_hook() { rm -rf "$STAMPS" "$BATS_TEST_TMPDIR/slow.log"; _rm_nag; }
 @test "safety: an edit during a rebuild (seam) → next call denies (#1234)" {
   _safety_fixture
   export DEVAGENT_ACTIVE_PROJECT=acme
-  local h st n g p a t
+  local h st n p a
   for h in "${HOOKS[@]}"; do
     _reset_hook; _cfg; _backdate_inputs
     _assert_fresh_off "$h"
@@ -374,7 +374,7 @@ _reset_hook() { rm -rf "$STAMPS" "$BATS_TEST_TMPDIR/slow.log"; _rm_nag; }
     chmod +x "$BATS_TEST_TMPDIR/enabler"
     SEAM="$BATS_TEST_TMPDIR/enabler" _hook "$h"
     [ "$status" -eq 0 ] || { echo "$h: the rebuilding call should still allow, got $status" >&2; false; }
-    read -r g p a t < "$st"; [ "$a" = off ] || { echo "$h: rebuilt stamp says $a" >&2; false; }
+    read -r _ p a _ < "$st"; [ "$a" = off ] || { echo "$h: rebuilt stamp says $a" >&2; false; }
     SEAM="$BATS_TEST_TMPDIR/logger"
     _assert_denies "$h"
   done
@@ -459,12 +459,12 @@ _aged_leg() {
 @test "fast: a fresh on stamp skips the gate and runs the body (#1234)" {
   _safety_fixture
   export DEVAGENT_ACTIVE_PROJECT=acme
-  local h a st g p ans t
+  local h a st p ans
   for h in "${HOOKS[@]}"; do
     _reset_hook; _cfg "$(_key "$h")"; _backdate_inputs
     # Prime with the override (preship's nag marker would silence a second fire).
     DEVAGENT_PRESHIP_DIRTY_TREE_OVERRIDE=1 _hook "$h"
-    st=$(_stamp_path "$h"); read -r g p ans t < "$st"
+    st=$(_stamp_path "$h"); read -r _ p ans _ < "$st"
     [ "$ans" = on ] || { echo "$h: primed stamp says $ans" >&2; false; }
     a=$(_slow); _rm_nag
     _assert_denies "$h"
@@ -505,10 +505,10 @@ _aged_leg() {
 
 @test "per-pin: two pins alternating keep their own stamps (#1234)" {
   _safety_fixture
-  local h i pin
+  local h pin
   for h in "${HOOKS[@]}"; do
     _reset_hook; _cfg; _backdate_inputs
-    for i in 1 2 3; do
+    for _ in 1 2 3; do
       for pin in acme beta; do
         DEVAGENT_ACTIVE_PROJECT=$pin _hook "$h"
         [ "$status" -eq 0 ] || { echo "$h/$pin: exited $status" >&2; false; }
