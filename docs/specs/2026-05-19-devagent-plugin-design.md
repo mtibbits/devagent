@@ -883,7 +883,13 @@ doctor lists `separate_identity`, `signatures` and `system_policy
 or work around it), 10 asks for a retry; 6, 7 and 11 are emitted by #714's
 quarantine, 8 is reserved for #719, and `operator-question` (#962) is
 `/devagent:next`'s exit while the issue is held on an operator question, and
-(#963) the exit of the commands that would undo the hold (§5.3 "Guards"). The
+(#963) the exit of the commands that would undo the hold (§5.3 "Guards"). One
+`operator-question` exit holds nothing (#1244): an unattended `/devagent:next`
+that stops on the current step's unfinished or unreadable blocking record
+writes no STUCK and no `hold` line and parks nothing, so a launcher reads the
+stop's first line on stdout, `UNFINISHED ANSWER: <path>` or
+`UNREADABLE QUESTION: <path>`, and does not look for a STUCK or a `hold` line
+(§7.2). The
 registry is `scripts/lib/refusals.sh`; `commands/pull.md` carries the table and
 each code's consumer action. Two rows are emitted with no trust policy and no
 quarantine marker: `operator-question`, and `leak-held` (#966), the leak gate's
@@ -1409,9 +1415,11 @@ for an issue, `question_report` in `scripts/lib/question-actions.sh`, from
       Finish: /devagent:answer <project> <issue> <NN> --finish
     unreadable question: <issue> <NN>: <path>
 
-A question STUCK is `held:` in every state, because it stops every command
-while it exists; once it is answered (§5.3), a `Finish:` line stands in place
-of its `Answer:` line. `<row mark>` is the mark, in its brackets, of the row
+A question STUCK is `held:` in every state, because while it exists it stops
+`next` and the guarded commands that would undo the hold (§5.3 "Guards");
+`where`, `status` and `checklist-log` still run. Once it is answered (§5.3), a
+`Finish:` line stands in place of its `Answer:` line. `<row mark>` is the
+mark, in its brackets, of the row
 the STUCK's `Step:` names in the active revision block (`[?]` after a hold), or
 `[no row]`. A STUCK with no answer line has `-` for `<NN>`; once it is
 answered, its `Finish:` line is the pointer `question_finish_line` prints
@@ -1491,8 +1499,8 @@ Next up: step 10 (quality). Continue? [Y/n/skip/stuck]
   (an interactive ask by a script-backed step) also ends the call, with exit 0:
   the session asks, records the reply, then runs the printed continue line.
 - Continue past an answer the operator has not finished (#1244). In two
-  cases `next` dispatches nothing, prints no `CHAIN:`, and prints this block,
-  whose finish line is `question_finish_line`'s (§5.3):
+  cases `next` dispatches nothing further, prints no `CHAIN:`, and prints this
+  block, whose finish line is `question_finish_line`'s (§5.3):
 
       UNFINISHED ANSWER: <path>
         Finish:   /devagent:answer <project> <issue> <NN> --finish
@@ -1776,6 +1784,10 @@ read the value, and never sets the variable itself. Every reader asks
 variable. The hold helper (#962) reads it: it asks in the session when the
 marker is unset and holds the issue when it is set, and `/devagent:next` holds
 an open record for the current step instead of printing `ASK:` when it is set.
+With it set, `/devagent:next` also exits `operator-question` on the current
+step's unfinished or unreadable blocking record (#1244); that exit holds
+nothing (no STUCK, no park, no `hold` line), and the launcher reads the stop's
+first line on stdout instead of looking for a STUCK or a `hold` line (§7.2).
 The other readers arrive with later issues: the watchdog watches only marked
 sessions (#932); the answer command (#964), grants
 (#965) and the leak gate's re-record command (#966) refuse to run in a marked

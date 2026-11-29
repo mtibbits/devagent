@@ -70,10 +70,16 @@ line.
 ## After a hold, stop
 
 `/devagent:next` exiting `operator-question`, or a step's `hold.sh` exiting 0,
-means the issue is held. Relay the question path (the STUCK, which both print;
-an `ASK:` record path is gone once the hold has taken it over) and stop: never
-follow a `CHAIN:` line, and do not unstick, resume or re-run the step. The
-issue stays held until the answer is recorded (#964):
+means the issue is held, with one exception (#1244): an unattended
+`/devagent:next` also exits `operator-question` when the current step has an
+unfinished or unreadable blocking record. Nothing is held then (no STUCK, no
+park, no `hold` line): the launcher reads the stop's first line on stdout,
+`UNFINISHED ANSWER: <path>` or `UNREADABLE QUESTION: <path>`, rather than
+looking for a STUCK or a `hold` line, and the session follows "An unfinished
+answer" below (spec §7.2). For a hold, relay the question path (the STUCK,
+which both print; an `ASK:` record path is gone once the hold has taken it
+over) and stop: never follow a `CHAIN:` line, and do not unstick, resume or
+re-run the step. The issue stays held until the answer is recorded (#964):
 
 - Pinned session: every later `/devagent:next` for the issue exits
   `operator-question` and prints the STUCK path and its answer line.
@@ -109,8 +115,9 @@ It prints one line, `<record path><TAB><option id | (none)>`, or nothing. The
 line is the step's newest finished answer, unless a step has logged that it
 acted on it. `--blocking` reads only blocking records and `--notify-only` only
 notify-only ones (`Blocking: no`); with neither flag it reads both. `(none)`
-is an answer that names no option (a text-only answer). The door writes
-nothing and takes no lock. Branch on its exit:
+is an answer that names no option (a text-only answer); the operator's text is
+then the record's `Text:` line under `## Answer`. The door writes nothing and
+takes no lock. Branch on its exit:
 
 - `0` with the line: act on that answer, then log it (below).
 - `0` with nothing: there is no answer to act on.
