@@ -27,6 +27,38 @@ _key_rows() {
   [ "$spec" = "$code" ] || { diff <(echo "$spec") <(echo "$code"); false; }
 }
 
+# _default_cell <key>: the Default cell of <key>'s row in the spec key table,
+# as written (backticks kept); nothing when the table has no such row.
+_default_cell() {
+  awk -F'|' -v want="$1" '
+    /^\| *Key *\| *Type *\| *Default *\|/ { on = 1; next }
+    on && /^\|[- |]+\|$/ { next }
+    on && /^\|/ { k = $2; d = $4; gsub(/^ +| +$|`/, "", k); gsub(/^ +| +$/, "", d); if (k == want) print d; next }
+    on { exit }' "$SPEC"
+}
+
+@test "docs: §3.8 states the approval and provenance defaults" {
+  local pol="$BATS_TEST_TMPDIR/p" row key want sec
+  # positive control: the parser reads a row that was there before #716.
+  [ "$(_default_cell size_cap)" = '`65536`' ]
+  # approval has no default: every policy sets it.
+  [ "$(_default_cell approval)" = required ] || { echo "approval: $(_default_cell approval)" >&2; return 1; }
+  # The other three cells are the loader's defaults, as `get` prints them.
+  trust_fixture_policy "$pol"
+  for row in 'provenance|"required"' 'approver_not_author|true' 'require_trusted_reporter|false'; do
+    key="${row%%|*}" want="${row#*|}"
+    [ "$(_default_cell "$key")" = "\`$want\`" ] || { echo "$key: $(_default_cell "$key")" >&2; return 1; }
+    run trust_py get "$pol" "$key"
+    [ "$status" -eq 0 ]
+    [ "$output" = "$want" ]
+  done
+  # The prose names the shape the loader's two approval messages print.
+  sec="$(awk '/^### 3.8 Trust policy/ { on = 1 } /^## 4\./ { on = 0 } on' "$SPEC")"
+  [[ "$sec" == *'{kind = "label"|"status", id = "<tracker id>"}'* ]]
+  grep -qF "APPROVAL_SHAPE = '{kind = \"label\"|\"status\", id = \"<tracker id>\"}'" \
+    "$PLUGIN_ROOT/scripts/lib/trust_policy.py"
+}
+
 @test "docs: §3.8 and §8 cover the trust policy" {
   grep -q '^### 3.8 Trust policy' "$SPEC"
   grep -q '^### 8.2 Gates under trust' "$SPEC"
@@ -87,7 +119,14 @@ _key_rows() {
   # The toml sample in pull.md's trust section.
   sample="$(awk '/^## Under a trust policy/ { on = 1 } on && /^```toml/ { f = 1; next } f && /^```/ { exit } f' "$PLUGIN_ROOT/commands/pull.md")"
   [[ "$sample" == *allowed_steering* ]]
+  # #716: the sample carries its own approval, so it loads without the
+  # fixture's default; it is github-only, so it lists no revoking status.
+  grep -qxF 'approval = { kind = "label", id = "LA_kwDOexample" }' <<<"$sample"
+  [ "$(grep -c revoking <<<"$sample")" -eq 0 ]
+  grep -qxF 'provenance = "required"' <<<"$sample"
+  grep -qxF 'approver_not_author = true' <<<"$sample"
   trust_fixture_policy "$BATS_TEST_TMPDIR/a" "${TRUST_FIXTURE_MIN[@]}" "$sample"
+  [ "$(grep -c '^approval' "$BATS_TEST_TMPDIR/a/policy.toml")" -eq 1 ]
   run trust_py load "$BATS_TEST_TMPDIR/a"
   [ "$status" -eq 0 ] || { echo "pull.md sample: $output" >&2; return 1; }
   # The six entries the changelog says this queue uses.

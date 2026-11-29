@@ -815,13 +815,16 @@ refusal).
 **Validation.** Fail closed: an unknown key, a wrong type, an identity entry
 that is not an immutable id (`github:`/`gitlab:` numeric user ids, `jira:`
 account ids; never a login or display name), an empty `worker_identities` or
-`scopes`, or an id in both `worker_identities` and a trusted set (or in
-`code_host_workers` and `trusted_reviewers`) without `single_identity = true`
-refuses. `keyring` is checked as a string only; #720 owns its format. Types:
+`scopes`, a policy with no `approval` or with an `approval` or `revoking` its
+scopes cannot use (#716, below), or an id in both `worker_identities` and a
+trusted set (or in `code_host_workers` and `trusted_reviewers`) without
+`single_identity = true` refuses. `keyring` is checked as a string only; #720
+owns its format. Types:
 `idlist` `["<backend>:<id>", …]`, `repolist` repo keys, `str`, `strlist`,
 `charlist` single code points, `steering` a list drawn from a closed set (#715,
 below), `bool`, `int` (non-negative, at most 2147483647), `provenance`
-`required`|`optional`, `approval` `{kind = "label"|"status", id}`,
+`required`|`optional`, `approval`
+`{kind = "label"|"status", id = "<tracker id>"}`,
 `size_classes` a table of non-negative ints, `trackers` `github.host`,
 `gitlab.api_url`, `jira.base_url`, `jira.project_key`, `hardening` a subset of
 `signatures`, `separate_identity`, `system_policy`. The key list is
@@ -845,7 +848,7 @@ below), `bool`, `int` (non-negative, at most 2147483647), `provenance`
 | `screen_model` | `str` | — |
 | `keyring` | `str` | — (#720) |
 | `ssh_keygen` | `str` | — |
-| `provenance` | `provenance` | — |
+| `provenance` | `provenance` | `"required"` |
 | `later_stages` | `strlist` | — |
 | `revoking` | `strlist` | `[]` |
 | `allowed_steering` | `steering` | `[]` |
@@ -855,11 +858,11 @@ below), `bool`, `int` (non-negative, at most 2147483647), `provenance`
 | `outward_actions` | `strlist` | — |
 | `attested_keys` | `strlist` | — |
 | `allowed_chars` | `charlist` | — |
-| `approval` | `approval` | — |
+| `approval` | `approval` | required |
 | `size_classes` | `size_classes` | — |
 | `size_cap` | `int` | `65536` |
-| `approver_not_author` | `bool` | — |
-| `require_trusted_reporter` | `bool` | — |
+| `approver_not_author` | `bool` | `true` |
+| `require_trusted_reporter` | `bool` | `false` |
 | `require_user_verification` | `bool` | `true` |
 | `test_seams` | `bool` | `false` |
 | `single_identity` | `bool` | `false` |
@@ -886,6 +889,27 @@ writes each listed character as `<U+XXXX>` when its run of set characters is
 at most two long; a longer run, an unlisted character and invalid UTF-8 still
 quarantine. The default (absent) is the empty list: nothing passes. Its type,
 validation and default are #713's; the render reads it from `TRUST_VAL`.
+
+**`approval`, `revoking` and the provenance defaults (#716).** `approval`
+names the tracker action that approves an issue for work. It has no default:
+a policy without it refuses (exit 3 from the loader, so exit 9 at every entry
+point and a `fail` row in doctor). `id` is the tracker's own id for that label
+or status, never its name: on GitHub the label's node id (`LA_…`, read with
+`gh label list -R <repo> --json id,name`). It is non-empty, holds no space,
+tab, CR or LF, and is never `?`. One `approval` governs every scope, so each
+rule below is judged on the scopes as a whole and fails closed:
+
+- `kind = "label"` takes exactly one scope: a label id belongs to one repo.
+- `kind = "status"` refuses when any scope is `github:`, which has no status
+  ids.
+- Each `revoking` member is a status id of the same shape, and never the
+  approval status.
+- A non-empty `revoking` refuses when every scope is `github:`: GitHub's
+  transitions carry no status id, so nothing could match.
+
+`revoking` defaults to `[]`, `provenance` to `"required"`,
+`approver_not_author` to `true` and `require_trusted_reporter` to `false`. The
+defaults enter the digest, so every policy's digest moved when #716 landed.
 
 **Digest.** `sha256:` of the normalised policy (defaults applied, lists sorted
 and de-duplicated, keys sorted, compact JSON, UTF-8), so key order, whitespace
