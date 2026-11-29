@@ -33,27 +33,46 @@
 #    The gate awk is byte-identical to doctor's (drift-pinned by a bats canary) so the
 #    two parsers never disagree — the #432 divergence class. Still requires a LITERALLY
 #    BARE line (anchored $), so a `git_guard = true  # note` does not enable.
-cfg="${DA_HOME:-$HOME/.claude/devagent}/config.toml"
-[ -f "$cfg" ] || exit 0
-# Resolve the active project via devAgent's canonical chain: DEVAGENT_ACTIVE_PROJECT
-# env pin FIRST (the box may env-pin it via settings.local.json; the pointer's
-# write-half is a known-stale gap), then the state/_active.toml pointer. Empty →
-# defaults-only. Honoring the env tier is load-bearing: otherwise an env-pinned
-# `[project.<X>] git_guard = true` would be silently ignored (a security guard
-# failing OPEN on config the operator explicitly enabled).
-guard_proj="${DEVAGENT_ACTIVE_PROJECT:-}"
-[ -n "$guard_proj" ] || guard_proj="$(awk -F'"' '/^active_project[[:space:]]*=/{print $2; exit}' \
-  "${DA_HOME:-$HOME/.claude/devagent}/state/_active.toml" 2>/dev/null || true)"
-awk -v proj="$guard_proj" '
-  /^\[/ {
-    in_def  = ($0 == "[defaults]")
-    in_proj = (proj != "" && $0 == "[project." proj "]")
-  }
-  in_proj && /^[[:space:]]*git_guard[[:space:]]*=[[:space:]]*true[[:space:]]*$/  { pv = 1; ps = 1 }
-  in_proj && /^[[:space:]]*git_guard[[:space:]]*=[[:space:]]*false[[:space:]]*$/ { pv = 0; ps = 1 }
-  in_def  && /^[[:space:]]*git_guard[[:space:]]*=[[:space:]]*true[[:space:]]*$/  { dv = 1 }
-  END { exit((ps ? pv : dv) ? 0 : 1) }
-' "$cfg" 2>/dev/null || exit 0
+#    #1234: a fresh per-guard-and-pin stamp (hooks/lib/hook-common.sh, sourced ONLY
+#    for the stamp helpers) answers first, builtins only: "off" exits here, "on" skips
+#    the awk. Any other answer runs the gate below unchanged and rewrites the stamp. If
+#    the library cannot load, the stamp is skipped and today's gate decides, so a
+#    missing library can never switch an enabled guard off.
+case ${BASH_SOURCE[0]} in */*) _hc_dir=${BASH_SOURCE[0]%/*} ;; *) _hc_dir=. ;; esac
+gg_stamp=2
+# shellcheck source=/dev/null
+if source "$_hc_dir/lib/hook-common.sh" 2>/dev/null; then hook_stamp_check git_guard; gg_stamp=$?; fi
+[ "$gg_stamp" -eq 0 ] && exit 0
+if [ "$gg_stamp" -ne 1 ]; then
+  printf -v gg_start '%(%s)T' -1 2>/dev/null || gg_start=''
+  gg_pin=''
+  declare -F _hook_stamp_path_set >/dev/null && _hook_stamp_path_set git_guard && gg_pin=$HOOK_STAMP_PIN
+  gg_on=off
+  cfg="${DA_HOME:-$HOME/.claude/devagent}/config.toml"
+  if [ -f "$cfg" ]; then
+    # Resolve the active project via devAgent's canonical chain: DEVAGENT_ACTIVE_PROJECT
+    # env pin FIRST (the box may env-pin it via settings.local.json; the pointer's
+    # write-half is a known-stale gap), then the state/_active.toml pointer. Empty →
+    # defaults-only. Honoring the env tier is load-bearing: otherwise an env-pinned
+    # `[project.<X>] git_guard = true` would be silently ignored (a security guard
+    # failing OPEN on config the operator explicitly enabled).
+    guard_proj="${DEVAGENT_ACTIVE_PROJECT:-}"
+    [ -n "$guard_proj" ] || guard_proj="$(awk -F'"' '/^active_project[[:space:]]*=/{print $2; exit}' \
+      "${DA_HOME:-$HOME/.claude/devagent}/state/_active.toml" 2>/dev/null || true)"
+    if awk -v proj="$guard_proj" '
+      /^\[/ {
+        in_def  = ($0 == "[defaults]")
+        in_proj = (proj != "" && $0 == "[project." proj "]")
+      }
+      in_proj && /^[[:space:]]*git_guard[[:space:]]*=[[:space:]]*true[[:space:]]*$/  { pv = 1; ps = 1 }
+      in_proj && /^[[:space:]]*git_guard[[:space:]]*=[[:space:]]*false[[:space:]]*$/ { pv = 0; ps = 1 }
+      in_def  && /^[[:space:]]*git_guard[[:space:]]*=[[:space:]]*true[[:space:]]*$/  { dv = 1 }
+      END { exit((ps ? pv : dv) ? 0 : 1) }
+    ' "$cfg" 2>/dev/null; then gg_on=on; fi
+  fi
+  declare -F hook_stamp_write >/dev/null && hook_stamp_write git_guard "$gg_on" "$gg_start" "$gg_pin"
+  [ "$gg_on" = on ] || exit 0
+fi
 
 # 2. Parse the tool call. Any parse failure → allow (fail-open; jq exits nonzero on
 #    empty/garbage, and nonzero-but-not-2 must not deny).

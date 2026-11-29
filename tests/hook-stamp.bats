@@ -231,3 +231,272 @@ _shims() {   # _shims <dir> <rc> <name…> — argv-logging shims; rc 0 execs th
   [ "$status" -eq 0 ]
   [ "$output" = 600 ]
 }
+
+# --- safety / fast: the real hooks ------------------------------------------------
+#
+# One git repo SRC (a dirty tracked file and an untracked file), [project.acme] and
+# [project.beta] both pointing at it, and state/<p>.toml with an active issue, so
+# every hook can deny: git-guard on `git stash`, active-pointer-guard on a Write to
+# the pointer (pinned only), commit-guard on an unsigned `git commit`, and
+# preship-dirty-tree (PostToolUse, exit 2 = surface) on a ship.sh run.
+
+HOOKS=(git-guard active-pointer-guard commit-guard preship-dirty-tree)
+
+_key() { local h="${1//-/_}"; printf '%s\n' "$h"; }
+
+_safety_fixture() {
+  SRC="$BATS_TEST_TMPDIR/src"
+  mkdir -p "$SRC"
+  git -C "$SRC" init -q
+  ( cd "$SRC" && echo base > f && git add f \
+      && git -c user.email=t@t -c user.name=t commit -q -m base && echo dirty >> f && echo n > new.txt )
+  printf 'active_issue = "Issue-1"\n' > "$DA/state/acme.toml"
+  printf 'active_issue = "Issue-1"\n' > "$DA/state/beta.toml"
+  printf '#!%s\nprintf "%%s\\n" "$1" >> "%s"\n' "$BASH" "$BATS_TEST_TMPDIR/slow.log" > "$BATS_TEST_TMPDIR/logger"
+  chmod +x "$BATS_TEST_TMPDIR/logger"
+  SEAM="$BATS_TEST_TMPDIR/logger"
+  _cfg
+}
+
+# _cfg [--proj <name>] [--def-off <name>] <key…> — rewrite config.toml (never backdates).
+# Keys go in [defaults], or under [project.<name>] with --proj; --def-off <name>
+# writes `<key> = false` under [project.<name>] for every key.
+_cfg() {
+  local proj='' off='' k
+  while [ $# -gt 0 ]; do
+    case $1 in --proj) proj=$2; shift 2 ;; --def-off) off=$2; shift 2 ;; *) break ;; esac
+  done
+  {
+    printf '[defaults]\n'
+    [ -n "$proj" ] || for k in "$@"; do printf '%s = true\n' "$k"; done
+    for p in acme beta; do
+      printf '[project.%s]\nsource_dir = "%s"\n' "$p" "$SRC"
+      [ "$proj" = "$p" ] && for k in "$@"; do printf '%s = true\n' "$k"; done
+      [ "$off" = "$p" ] && for k in "$@"; do printf '%s = false\n' "$k"; done
+    done
+  } > "$DA/config.toml"
+  return 0
+}
+
+_input() {
+  case $1 in
+    git-guard)            printf '{"tool_name":"Bash","tool_input":{"command":"git stash"},"cwd":"%s"}' "$SRC" ;;
+    active-pointer-guard) printf '{"tool_name":"Write","tool_input":{"file_path":"%s/state/_active.toml","content":"x"},"cwd":"%s"}' "$DA" "$SRC" ;;
+    commit-guard)         printf '{"tool_name":"Bash","tool_input":{"command":"git commit -m x"},"cwd":"%s"}' "$SRC" ;;
+    preship-dirty-tree)   printf '{"tool_name":"Bash","tool_input":{"command":"bash scripts/ship.sh x"},"cwd":"%s"}' "$SRC" ;;
+  esac
+}
+
+# _hook <name> — run the real hook with its input; the seam is set per invocation.
+_hook() {
+  local h=$1
+  run env DEVAGENT_TEST_HOOK_STAMP_SEAM="$SEAM" bash "$REPO/hooks/$h.sh" <<<"$(_input "$h")"
+}
+
+_slow() { if [ -f "$BATS_TEST_TMPDIR/slow.log" ]; then grep -c . "$BATS_TEST_TMPDIR/slow.log" || true; else echo 0; fi; }
+
+_rm_nag() { rm -f "$SRC/.git/devagent-preship-nag"; }
+
+# _stamp_path <hook> — the stamp this session's pin names.
+_stamp_path() {
+  local pin="${DEVAGENT_ACTIVE_PROJECT:-}"
+  [ -n "$pin" ] || { [ -f "$DA/state/_active.toml" ] && pin=_pointer || pin=_nopointer; }
+  printf '%s\n' "$STAMPS/$(_key "$1").$pin"
+}
+
+# _assert_fresh_off <hook> — prime, then: the stamp exists and says off, and a second
+# call exits 0 from the fast path (no slow.log line).
+_assert_fresh_off() {
+  local h=$1 st a b g p ans t
+  _hook "$h"
+  st=$(_stamp_path "$h")
+  [ -f "$st" ] || { echo "$h: no stamp at $st after priming" >&2; return 1; }
+  read -r g p ans t < "$st"
+  [ "$ans" = off ] || { echo "$h: stamp says '$ans', want off" >&2; return 1; }
+  a=$(_slow)
+  _hook "$h"
+  b=$(_slow)
+  [ "$status" -eq 0 ] || { echo "$h: fresh-off call exited $status" >&2; return 1; }
+  [ "$a" = "$b" ] || { echo "$h: fresh-off call took the slow path" >&2; return 1; }
+}
+
+_assert_denies() {
+  local h=$1
+  _hook "$h"
+  [ "$status" -eq 2 ] || { echo "$h: want deny (2), got $status: $output" >&2; return 1; }
+  if [ "$h" = preship-dirty-tree ]; then
+    [[ $output == *new.txt* ]] || { echo "$h: deny without the file list: $output" >&2; return 1; }
+  fi
+}
+
+_backdate_inputs() { _backdate "$DA/config.toml" "$DA/state/_active.toml"; }
+
+_reset_hook() { rm -rf "$STAMPS" "$BATS_TEST_TMPDIR/slow.log"; _rm_nag; }
+
+@test "safety: an edit enabling the guard → next call denies (#1234)" {
+  _safety_fixture
+  export DEVAGENT_ACTIVE_PROJECT=acme
+  local h
+  for h in "${HOOKS[@]}"; do
+    _reset_hook; _cfg; _backdate_inputs
+    _assert_fresh_off "$h"
+    _cfg "$(_key "$h")"
+    _assert_denies "$h"
+  done
+}
+
+@test "safety: an edit with mtime equal to the stamp's (touch -r) → next call denies (#1234)" {
+  _safety_fixture
+  export DEVAGENT_ACTIVE_PROJECT=acme
+  local h
+  for h in "${HOOKS[@]}"; do
+    _reset_hook; _cfg; _backdate_inputs
+    _assert_fresh_off "$h"
+    _cfg "$(_key "$h")"
+    touch -r "$(_stamp_path "$h")" "$DA/config.toml"
+    _assert_denies "$h"
+  done
+}
+
+@test "safety: an edit during a rebuild (seam) → next call denies (#1234)" {
+  _safety_fixture
+  export DEVAGENT_ACTIVE_PROJECT=acme
+  local h st n g p a t
+  for h in "${HOOKS[@]}"; do
+    _reset_hook; _cfg; _backdate_inputs
+    _assert_fresh_off "$h"
+    # Age the stamp (content epoch past the bound, mtime still fresh) to force a rebuild.
+    st=$(_stamp_path "$h"); n=$(_now)
+    printf '%s acme off %s\n' "$(_key "$h")" "$((n - 700))" > "$st"; touch -d "@$((n - 2))" "$st"
+    # The seam enables the guard mid-rebuild: after the decision, before the rename.
+    _cfg "$(_key "$h")"; cp "$DA/config.toml" "$BATS_TEST_TMPDIR/cfg.on"; _cfg; _backdate_inputs
+    printf '#!%s\ncp "%s" "%s"\n' "$BASH" "$BATS_TEST_TMPDIR/cfg.on" "$DA/config.toml" > "$BATS_TEST_TMPDIR/enabler"
+    chmod +x "$BATS_TEST_TMPDIR/enabler"
+    SEAM="$BATS_TEST_TMPDIR/enabler" _hook "$h"
+    [ "$status" -eq 0 ] || { echo "$h: the rebuilding call should still allow, got $status" >&2; false; }
+    read -r g p a t < "$st"; [ "$a" = off ] || { echo "$h: rebuilt stamp says $a" >&2; false; }
+    SEAM="$BATS_TEST_TMPDIR/logger"
+    _assert_denies "$h"
+  done
+}
+
+@test "safety: a changed env pin → next call denies (#1234)" {
+  _safety_fixture
+  local h
+  for h in "${HOOKS[@]}"; do
+    _reset_hook; _cfg --proj beta "$(_key "$h")"; _backdate_inputs
+    export DEVAGENT_ACTIVE_PROJECT=acme
+    _assert_fresh_off "$h"
+    export DEVAGENT_ACTIVE_PROJECT=beta
+    _assert_denies "$h"
+  done
+}
+
+@test "safety: a changed _active.toml → next call denies (#1234)" {
+  _safety_fixture
+  unset DEVAGENT_ACTIVE_PROJECT
+  local h
+  # active-pointer-guard fires only under an env pin, so an unpinned leg cannot deny.
+  for h in git-guard commit-guard preship-dirty-tree; do
+    _reset_hook; _cfg --proj beta "$(_key "$h")"
+    printf 'active_project = "acme"\n' > "$DA/state/_active.toml"; _backdate_inputs
+    _assert_fresh_off "$h"
+    printf 'active_project = "beta"\n' > "$DA/state/_active.toml"
+    _assert_denies "$h"
+  done
+}
+
+@test "safety: deleting _active.toml → next call denies (#1234)" {
+  _safety_fixture
+  unset DEVAGENT_ACTIVE_PROJECT
+  local h
+  # Unpinned with no pointer, active-pointer-guard (pin only) and commit-guard (needs
+  # an active project) cannot deny at all; the two hooks that can are covered.
+  for h in git-guard preship-dirty-tree; do
+    _reset_hook; _cfg --def-off acme "$(_key "$h")"
+    printf 'active_project = "acme"\n' > "$DA/state/_active.toml"; _backdate_inputs
+    _assert_fresh_off "$h"
+    rm -f "$DA/state/_active.toml"
+    _assert_denies "$h"
+  done
+}
+
+# _aged_leg <hook> <offset> — guard ON in a config backdated before an "off" stamp
+# whose recorded time is now+<offset>.
+_aged_leg() {
+  local h=$1 off=$2 n st
+  _reset_hook; _cfg "$(_key "$h")"; _backdate_inputs
+  n=$(_now); st=$(_stamp_path "$h"); mkdir -p "$STAMPS"
+  printf '%s acme off %s\n' "$(_key "$h")" "$((n + off))" > "$st"; touch -d "@$((n - 2))" "$st"
+}
+
+@test "safety: a stamp older than the bound → next call denies (#1234)" {
+  _safety_fixture
+  export DEVAGENT_ACTIVE_PROJECT=acme
+  local h a
+  for h in "${HOOKS[@]}"; do
+    _aged_leg "$h" -601
+    _assert_denies "$h"
+    _aged_leg "$h" -30        # control: inside the bound, the same stamp answers
+    a=$(_slow); _hook "$h"
+    [ "$status" -eq 0 ] && [ "$(_slow)" = "$a" ] || { echo "$h: control (age 30) did not allow from the fast path" >&2; false; }
+  done
+}
+
+@test "safety: a stamp dated in the future → next call denies (#1234)" {
+  _safety_fixture
+  export DEVAGENT_ACTIVE_PROJECT=acme
+  local h a
+  for h in "${HOOKS[@]}"; do
+    _aged_leg "$h" 3600
+    _assert_denies "$h"
+    _aged_leg "$h" -30
+    a=$(_slow); _hook "$h"
+    [ "$status" -eq 0 ] && [ "$(_slow)" = "$a" ] || { echo "$h: control (age 30) did not allow from the fast path" >&2; false; }
+  done
+}
+
+@test "fast: a fresh on stamp skips the gate and runs the body (#1234)" {
+  _safety_fixture
+  export DEVAGENT_ACTIVE_PROJECT=acme
+  local h a st g p ans t
+  for h in "${HOOKS[@]}"; do
+    _reset_hook; _cfg "$(_key "$h")"; _backdate_inputs
+    # Prime with the override (preship's nag marker would silence a second fire).
+    DEVAGENT_PRESHIP_DIRTY_TREE_OVERRIDE=1 _hook "$h"
+    st=$(_stamp_path "$h"); read -r g p ans t < "$st"
+    [ "$ans" = on ] || { echo "$h: primed stamp says $ans" >&2; false; }
+    a=$(_slow); _rm_nag
+    _assert_denies "$h"
+    [ "$(_slow)" = "$a" ] || { echo "$h: a fresh on stamp took the slow path" >&2; false; }
+  done
+}
+
+@test "fast: a fresh off stamp exits 0 without reading stdin (#1234)" {
+  [ "$(uname -s)" = Linux ] || skip "FIFO hold is Linux-only"
+  _safety_fixture
+  export DEVAGENT_ACTIVE_PROJECT=acme
+  local h fifo="$BATS_TEST_TMPDIR/in.fifo"
+  mkfifo "$fifo"
+  exec 7<>"$fifo"                       # held open read-write (fd 7: bats owns fd 3)
+  for h in "${HOOKS[@]}"; do
+    _reset_hook; _cfg; _backdate_inputs
+    _assert_fresh_off "$h"
+    run timeout 5 bash "$REPO/hooks/$h.sh" < "$fifo"
+    [ "$status" -eq 0 ] || { echo "$h: exited $status (124 = blocked on stdin)" >&2; exec 7>&-; false; }
+  done
+  exec 7>&-
+}
+
+@test "git-guard: unloadable lib → today's gate still denies (#1234)" {
+  _safety_fixture
+  export DEVAGENT_ACTIVE_PROJECT=acme
+  mkdir -p "$BATS_TEST_TMPDIR/nolib"
+  cp "$REPO/hooks/git-guard.sh" "$BATS_TEST_TMPDIR/nolib/"
+  _cfg git_guard
+  run bash "$BATS_TEST_TMPDIR/nolib/git-guard.sh" <<<"$(_input git-guard)"
+  [ "$status" -eq 2 ]
+  _cfg
+  run bash "$BATS_TEST_TMPDIR/nolib/git-guard.sh" <<<"$(_input git-guard)"
+  [ "$status" -eq 0 ]
+}
