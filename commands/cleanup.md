@@ -155,10 +155,12 @@ git refuses instead of overwriting it, even when the contents match, and names
 the file. The close is not recorded: the tree stays where it was, the cleanup
 row is not marked, and there is no devdoc commit and no state change.
 
-The file is the operator's: an agent must not move, delete or overwrite it,
-but reports the path and stops. The operator moves it out of the tree and
-re-runs `/devagent:cleanup`. The base branch tracks that path, so keep the
-operator's copy elsewhere or under another name rather than putting it back.
+The file is the operator's, and the step prints that rule after git's message
+(git's own text says "move or remove them"): an agent must not move, delete or
+overwrite it, but reports the path and stops. The operator moves it out of the
+tree and re-runs `/devagent:cleanup`. The base branch tracks that path, so keep
+the operator's copy elsewhere or under another name rather than putting it
+back.
 
 ## The devdoc commit (#749)
 

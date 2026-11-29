@@ -92,11 +92,12 @@ index, the branches, the state file and the checklist are unchanged, and the
 row stays `[ ]`. The baseline fetch may already have updated remote-tracking
 refs.
 
-The file is the operator's: an agent must not move, delete or overwrite it,
-but reports the path and stops, and under `/devagent:next --auto` the chain
-stops here. The operator moves the file out of the tree and re-runs. Once the
-branch is checked out it tracks that path, so keep the operator's copy
-elsewhere or under another name rather than putting it back.
+The file is the operator's, and the step prints that rule after git's message
+(git's own text says "move or remove them"): an agent must not move, delete or
+overwrite it, but reports the path and stops, and under `/devagent:next --auto`
+the chain stops here. The operator moves the file out of the tree and re-runs.
+Once the branch is checked out it tracks that path, so keep the operator's
+copy elsewhere or under another name rather than putting it back.
 
 With `use_worktree = true` the step is unchanged: a new worktree holds no
 ignored files.

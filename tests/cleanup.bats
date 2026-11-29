@@ -1455,6 +1455,7 @@ _stamp() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["gene
     [ "$(cat "$SOURCE_DIR/local.cfg")" = OPERATOR ]
     [ "$status" -ne 0 ]
     [[ "$output" == *"would be overwritten"*"local.cfg"* ]]
+    [[ "$output" == *"local.cfg"*"is the operator's: do not move, delete or overwrite it"* ]]
     [ "$(git -C "$SOURCE_DIR" rev-parse --abbrev-ref HEAD)" = "feat/1-x" ]
     [ -z "$(git -C "$SOURCE_DIR" status --porcelain)" ]
     assert_step "$cl" 23 ' ' cleanup

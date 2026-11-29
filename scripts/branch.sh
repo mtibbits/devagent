@@ -96,12 +96,13 @@ if [ "$reuse" = true ]; then
             warn ".devagent-type '$marker_type' maps to prefix '$marker_prefix', but the recorded branch '$recorded_branch' keeps its name"
         fi
     fi
-    # Unguarded: under set -e a refusal exits with git's code before anything
-    # is written or marked. --no-guess: never DWIM-recreate a vanished branch
+    # A refusal exits with git's code, via checkout_refused (#1075), before
+    # anything is written or marked. --no-guess: never DWIM-recreate a vanished branch
     # from <remote>/<b>; --: a same-named path is not a pathspec; >&2: stdout
     # stays the bare branch name. --no-overwrite-ignore: refuse, never overwrite,
     # an ignored file the branch tracks (#1075).
-    "$DEVAGENT_GIT" checkout --no-overwrite-ignore --no-guess "$recorded_branch" -- >&2
+    "$DEVAGENT_GIT" checkout --no-overwrite-ignore --no-guess "$recorded_branch" -- >&2 \
+        || checkout_refused $?
     state_ctx_set_many "$project" "$issue_arg" \
       str last_step      "$self_num" \
       str last_step_name "branch"
@@ -161,7 +162,8 @@ if [ "$use_worktree" = "true" ]; then
     "$DEVAGENT_GIT" worktree add -b "$branch" "$worktree_dir" "$baseline_sha"
 else
     # --no-overwrite-ignore (#1075): refuse, never overwrite, an ignored file the baseline tracks.
-    "$DEVAGENT_GIT" checkout --no-overwrite-ignore -b "$branch" "$baseline_sha"
+    "$DEVAGENT_GIT" checkout --no-overwrite-ignore -b "$branch" "$baseline_sha" \
+        || checkout_refused $?
 fi
 
 # #96: one atomic transaction — a concurrent session can no longer observe

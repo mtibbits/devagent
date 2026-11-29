@@ -622,6 +622,7 @@ _brn() {
     [ "$(cat "$SOURCE_DIR/local.cfg")" = OPERATOR ]
     [ "$status" -ne 0 ]
     [[ "$output" == *"would be overwritten"*"local.cfg"* ]]
+    [[ "$output" == *"local.cfg"*"is the operator's: do not move, delete or overwrite it"* ]]
     [ "$(git -C "$SOURCE_DIR" rev-parse HEAD)" = "$h0" ]
     [ -z "$(git -C "$SOURCE_DIR" status --porcelain)" ]
     [ -z "$(git -C "$SOURCE_DIR" branch --list 'feat/1-*')" ]
@@ -645,6 +646,7 @@ _brn() {
     [ "$(cat "$SOURCE_DIR/local.cfg")" = OPERATOR ]
     [ "$status" -ne 0 ]
     [[ "$output" == *"would be overwritten"*"local.cfg"* ]]
+    [[ "$output" == *"local.cfg"*"is the operator's: do not move, delete or overwrite it"* ]]
     [ "$(_head)" = "main" ]
     [ -z "$(git -C "$SOURCE_DIR" status --porcelain)" ]
     assert_step "$cl" 8 ' ' branch
