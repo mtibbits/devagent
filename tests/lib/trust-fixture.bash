@@ -11,14 +11,31 @@ TRUST_FIXTURE_MIN=(
   'worker_identities = ["github:1001"]'
 )
 
+# The approval every fixture policy carries unless it assigns its own (#716):
+# the label a trusted approver applies, named by its tracker id.
+TRUST_FIXTURE_APPROVAL='approval = { kind = "label", id = "LA_ready" }'
+
 # trust_fixture_policy <dir> [toml-lines…]: write <dir>/policy.toml from the
-# given lines (TRUST_FIXTURE_MIN when none are given).
+# given lines (TRUST_FIXTURE_MIN when none are given). TRUST_FIXTURE_APPROVAL
+# is written as the first line (a later line may open a table), unless a
+# given line assigns `approval` itself or TRUST_FIXTURE_NO_APPROVAL=1. An
+# argument may hold several lines (a sample read from a doc): each is split on
+# LF, and every line is tested on its own.
 trust_fixture_policy() {
-  local dir="$1"
+  local dir="$1" arg line skip=0
   shift
   [ $# -gt 0 ] || set -- "${TRUST_FIXTURE_MIN[@]}"
   mkdir -p "$dir"
-  printf '%s\n' "$@" > "$dir/policy.toml"
+  [ "${TRUST_FIXTURE_NO_APPROVAL:-}" != 1 ] || skip=1
+  for arg in "$@"; do
+    while IFS= read -r line || [ -n "$line" ]; do
+      [[ ! "$line" =~ ^[[:space:]]*approval[[:space:]]*= ]] || skip=1
+    done <<<"$arg"
+  done
+  {
+    [ "$skip" = 1 ] || printf '%s\n' "$TRUST_FIXTURE_APPROVAL"
+    printf '%s\n' "$@"
+  } > "$dir/policy.toml"
 }
 
 # trust_fixture_home: point HOME at a fresh tmp dir, so the user-level policy

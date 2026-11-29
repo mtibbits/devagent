@@ -109,6 +109,61 @@ teardown() { teardown_tmp_devagent_home; }
   [ -z "$output" ]
 }
 
+# ---- #716: the default approval and the approved base history ---------------
+
+@test "fixture: trust_fixture_policy adds the default approval once" {
+  local d="$BATS_TEST_TMPDIR/pol"
+  [ "$TRUST_FIXTURE_APPROVAL" = 'approval = { kind = "label", id = "LA_ready" }' ]
+  # No lines given: the approval first, then TRUST_FIXTURE_MIN as it was.
+  [ "${#TRUST_FIXTURE_MIN[@]}" -eq 2 ]
+  trust_fixture_policy "$d/min"
+  [ "$(cat "$d/min/policy.toml")" = "$(printf '%s\n' "$TRUST_FIXTURE_APPROVAL" "${TRUST_FIXTURE_MIN[@]}")" ]
+  run trust_py get "$d/min" approval
+  [ "$status" -eq 0 ]
+  [ "$output" = '{"id":"LA_ready","kind":"label"}' ]
+  # Lines given: still the first line, so a later line may open a table.
+  trust_fixture_policy "$d/table" "${TRUST_FIXTURE_MIN[@]}" '[trackers.github]' 'host = "github.com"'
+  [ "$(head -n 1 "$d/table/policy.toml")" = "$TRUST_FIXTURE_APPROVAL" ]
+  [ "$(grep -c approval "$d/table/policy.toml")" -eq 1 ]
+  run trust_py load "$d/table"
+  [ "$status" -eq 0 ]
+  # A line that only mentions the key assigns nothing: the default is added.
+  trust_fixture_policy "$d/comment" "${TRUST_FIXTURE_MIN[@]}" '# approval = set below'
+  [ "$(head -n 1 "$d/comment/policy.toml")" = "$TRUST_FIXTURE_APPROVAL" ]
+  # A given line assigns approval: the policy's own stands alone.
+  trust_fixture_policy "$d/own" "${TRUST_FIXTURE_MIN[@]}" '  approval = { kind = "label", id = "LA_own" }'
+  [ "$(grep -c approval "$d/own/policy.toml")" -eq 1 ]
+  run trust_py get "$d/own" approval
+  [ "$status" -eq 0 ]
+  [ "$output" = '{"id":"LA_own","kind":"label"}' ]
+  # TRUST_FIXTURE_NO_APPROVAL=1: the given lines and nothing else.
+  TRUST_FIXTURE_NO_APPROVAL=1 trust_fixture_policy "$d/none"
+  [ "$(cat "$d/none/policy.toml")" = "$(printf '%s\n' "${TRUST_FIXTURE_MIN[@]}")" ]
+  # qf_policy writes through the same helper.
+  qf_policy separate
+  run trust_py get "$HOME/.config/devagent/trust" approval
+  [ "$status" -eq 0 ]
+  [ "$output" = '{"id":"LA_ready","kind":"label"}' ]
+}
+
+@test "fixture: a multi-line argument holding approval is not given a second one" {
+  local d="$BATS_TEST_TMPDIR/pol" sample
+  # One argument of several lines, as a sample read from a doc is (trust-docs.bats):
+  # the assignment is found on its own line, not only at the argument's start.
+  sample=$'allowed_steering = []\napproval = { kind = "label", id = "LA_sample" }\nsize_cap = 100'
+  trust_fixture_policy "$d" "${TRUST_FIXTURE_MIN[@]}" "$sample"
+  [ "$(grep -c approval "$d/policy.toml")" -eq 1 ]
+  run trust_py load "$d"
+  [ "$status" -eq 0 ] || { echo "load: $output" >&2; return 1; }
+  run trust_py get "$d" approval
+  [ "$status" -eq 0 ]
+  [ "$output" = '{"id":"LA_sample","kind":"label"}' ]
+  # A line that only ends with the key's name is no assignment of it.
+  sample=$'allowed_steering = []\n# see approval\nsize_cap = 100'
+  trust_fixture_policy "$d" "${TRUST_FIXTURE_MIN[@]}" "$sample"
+  [ "$(head -n 1 "$d/policy.toml")" = "$TRUST_FIXTURE_APPROVAL" ]
+}
+
 # ---- Task 5: the reads and the trusted set (scripts/lib/sow.sh) -------------
 
 # _sow [<shape>]: the policy of <shape> (default separate: worker 1001,
