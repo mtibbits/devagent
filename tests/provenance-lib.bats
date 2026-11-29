@@ -7,6 +7,8 @@
 # Lib level, as tests/sow-lib.bats: a fixture policy loaded and in scope, the
 # quarantine backend stub behind DEVAGENT_ISSUE_BACKEND_DIR, then pull's own
 # order: sow_read_records, sow_classify, sow_human_pass, provenance_decide.
+# The `replay:` test alone puts the real GitHub backend behind that seam, over
+# two recorded histories.
 # shellcheck disable=SC2154  # $stderr is set by `run --separate-stderr` (bats idiom)
 # shellcheck disable=SC2030,SC2031  # each @test is its own subshell: a global it sets is its own
 
@@ -854,4 +856,70 @@ SHIM
   [ "$status" -eq 3 ]
   [ -z "$output" ]
   [ -z "$stderr" ]
+}
+
+# ---- the live captures ---------------------------------------------------------------
+
+@test "replay: #66 and #122 fail unedited since" {
+  # Two histories recorded from GitHub (tests/events-github.bats's header has
+  # how), read by the real backend while the gh-stub answers as GitHub did.
+  # In both, account 894144 opened the issue and applied priority-medium,
+  # then changed the text: #66's body, #122's title.
+  local ev="$PLUGIN_ROOT/tests/fixtures/issue-github/ev" rb="$BATS_TEST_TMPDIR/real-backend" lid
+  # The real backend behind the seam. `events` and `comment-records` make the
+  # same calls, so each verb starts the stub's GraphQL count again, as
+  # events-github.bats's _ev does for each run.
+  mkdir -p "$rb"
+  # shellcheck disable=SC2016  # the shim's own line, expanded when it runs
+  printf '%s\n' '#!/usr/bin/env bash' 'rm -f "$GH_STUB_GRAPHQL_COUNT"' \
+    "exec \"$PLUGIN_ROOT/scripts/issue/github.sh\" \"\$@\"" > "$rb/github.sh"
+  chmod +x "$rb/github.sh"
+  export DEVAGENT_ISSUE_BACKEND_DIR="$rb" GH_STUB_GRAPHQL_COUNT="$BATS_TEST_TMPDIR/gql-count"
+  _capture() { export GH_STUB_EVENTS_DIR="$ev/$1" GH_STUB_GRAPHQL_DIR="$ev/$1/gql"; }
+  # The approval label is priority-medium. The policy names it by its node id
+  # (D1), read here from the `labeled` record the backend makes of the capture.
+  _capture 66
+  run --separate-stderr "$rb/github.sh" events mtibbits/devagent 66
+  [ "$status" -eq 0 ]
+  lid="$(printf '%s\n' "$output" \
+    | awk -F'\t' '$5 == "labeled" && $6 ~ / priority-medium$/ { sub(/ .*/, "", $6); print $6 }')"
+  [ "$lid" = LA_kwDOSoThfM8AAAACmuRIqw ]
+  # _replay_policy [<toml-line>…]: the captures' actor is the one approver.
+  _replay_policy() {
+    trust_fixture_policy "$HOME/.config/devagent/trust" 'scopes = ["github:github.com/mtibbits/devagent"]' \
+      'worker_identities = ["github:1001"]' 'trusted_approvers = ["github:894144"]' \
+      "quarantine = \"$QF_LABEL\"" "approval = { kind = \"label\", id = \"$lid\" }" "$@"
+    _load github:1001
+  }
+  # _replay <n>: pull's order over the capture of #<n>. Every read must
+  # succeed: a failed comment-records read would leave the same record line.
+  _replay() {
+    _capture "$1"
+    _decide github mtibbits/devagent "$1"
+    [ "$SOW_READ" = ok ] || { echo "#$1: SOW_READ=$SOW_READ" >&2; return 1; }
+  }
+
+  # #66 was labeled at 2026-06-09T22:11:16Z and its body edited the next day;
+  # #122 was labeled at 2026-06-09T22:12:04Z and renamed on 2026-07-02. The
+  # approver is the author, so by default independence fails beside unedited
+  # (D4: every rule is judged and named), and the detail names the first.
+  _replay_policy
+  _replay 66
+  _is "#66" QUARANTINE \
+    'QUARANTINE fail approval=pass unedited=fail:body independence=fail reporter=off steering=pass via=label at=2026-06-09T22:11:16Z by=894144 cause=- mode=required' \
+    "provenance fail unedited"
+  _replay 122
+  _is "#122" QUARANTINE \
+    'QUARANTINE fail approval=pass unedited=fail:title independence=fail reporter=off steering=pass via=label at=2026-06-09T22:12:04Z by=894144 cause=- mode=required' \
+    "provenance fail unedited"
+  # With that rule off, unedited is the only rule that fails.
+  _replay_policy 'approver_not_author = false'
+  _replay 66
+  _is "#66, independence off" QUARANTINE \
+    'QUARANTINE fail approval=pass unedited=fail:body independence=off reporter=off steering=pass via=label at=2026-06-09T22:11:16Z by=894144 cause=- mode=required' \
+    "provenance fail unedited"
+  _replay 122
+  _is "#122, independence off" QUARANTINE \
+    'QUARANTINE fail approval=pass unedited=fail:title independence=off reporter=off steering=pass via=label at=2026-06-09T22:12:04Z by=894144 cause=- mode=required' \
+    "provenance fail unedited"
 }
