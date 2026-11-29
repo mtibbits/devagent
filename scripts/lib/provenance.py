@@ -53,8 +53,11 @@ open:
   partial       the comment records failed: <comments.json> is not opened,
                 and the comment rows of `unedited` are unknown
   kinds-failed  the kinds table failed: <kinds.tsv> and <comments.json> are
-                not opened; the effective approval is still named, and
-                every rule that is on is unknown
+                not opened. What the events show is still judged: the
+                effective approval is named, every fail a record shows is
+                a fail, and the reporter rule runs with no coverage check.
+                Whatever needs coverage is unknown: `approval` always, and
+                the three rules that start at it where no record fails them
   none          the events failed: only <params.json> is opened; `approval`
                 is unknown, `reporter` is unknown when it is on, and the
                 three rules that start at an approval are `na`
@@ -82,21 +85,25 @@ The rules, in the order the record names them:
   unedited      sow.py's fold at `at`: no row is pass, its `kinds` row is
                 unknown, any other row is fail:<row>. Under `partial` the
                 fold runs with no comments: `title` and `body` still fail,
-                `kinds` is unknown, and anything else is unknown.
+                `kinds` is unknown, and anything else is unknown. Under
+                `kinds-failed` it also runs with a stand-in kinds table
+                that lists only the two edit kinds, to the same effect.
   independence  off unless `approver_not_author`. fail when `by` is the
                 actor of a `created` record or of an `edited-title` or
                 `edited-body` record before `at`. Else unknown when the
                 history has no `created` record, when `created`,
                 `edited-title` or `edited-body` is not `full`, or when a
-                creator or such an editor is `?`. Else pass.
+                creator or such an editor is `?`. Else pass. Under
+                `kinds-failed` whatever does not fail is unknown.
   reporter      off unless `require_trusted_reporter`, or the fallback
                 below runs. unknown when the history has no `created`
                 record, `created` is not `full`, or a creator is `?`. Else
                 pass when every `created` actor is in <reporters>, else
-                fail.
+                fail. Under `kinds-failed` the `full` check is left out:
+                the rule is judged from the events alone.
   steering      fail when a `labeled` record at or after `at` has a name
-                starting `tier:`. Else unknown when `labeled` is not `full`.
-                Else pass.
+                starting `tier:`. Else unknown when `labeled` is not `full`
+                (under `kinds-failed`: always). Else pass.
 
 unedited, independence and steering are `na` without an effective approval
 and under `read` `none`; an independence that is off stays `off`.
@@ -112,8 +119,9 @@ rescued.
 first rule, in the order above, whose value is unknown. Within one rule the
 first of these that applies:
 
-  read      a post-fetch read failed: `read` is `none` or `kinds-failed`,
-            or, for the comment rows of `unedited`, `partial`
+  read      a post-fetch read failed: `read` is `none`; or it is
+            `kinds-failed` and the rule needs coverage; or, for the comment
+            rows of `unedited`, it is `partial`
   history   the history holds no record
   created   the history holds records, but no `created` one
   coverage  a kind the rule needs is missing from the kinds table, or is
@@ -171,6 +179,10 @@ _STEERING = "tier:"
 # The fold's input when the comment records could not be read: its kinds,
 # title and body rows still run.
 _NO_COMMENTS = {"total": 0, "granted": [], "meta": []}
+# The fold's input when the kinds table could not be read: with both edit
+# kinds listed, no deletion kind and no comments, only its title and body
+# rows can answer.
+_NO_KINDS = dict.fromkeys(_EDITS, "unread")
 
 _Params = collections.namedtuple("_Params", "kind id revoking not_author reporter mode read release")
 # One event record; the field order is the sort order (n: its place in the file).
@@ -312,8 +324,9 @@ def _effective(p, recs, approvers):
 def _gap(p, recs, creators, kinds, need):
     """Why a rule cannot be judged before any record is weighed, or None: a
     failed read, an empty history, no `created` record, then a kind of
-    `need` that the kinds table does not list as `full`."""
-    if p.read in ("none", "kinds-failed"):
+    `need` that the kinds table does not list as `full`. A failed kinds
+    read is a failed read only for a rule that needs a kind."""
+    if p.read == "none" or (need and p.read == "kinds-failed"):
         return "read"
     if not recs:
         return "history"
@@ -341,9 +354,8 @@ def _approval(p, recs, creators, kinds, eff, unknown):
 def _unedited(p, records, kinds, comments, eff):
     if eff is None:
         return "na", None
-    if p.read == "kinds-failed":
-        return "unknown", "read"
-    row = _sow.fold(records, kinds, comments if p.read == "ok" else _NO_COMMENTS, eff.time)
+    row = _sow.fold(records, _NO_KINDS if p.read == "kinds-failed" else kinds,
+                    comments if p.read == "ok" else _NO_COMMENTS, eff.time)
     if row == "kinds":
         return "unknown", "coverage"
     if row in ("title", "body"):
@@ -360,8 +372,6 @@ def _independence(p, recs, creators, kinds, eff):
         return "off", None
     if eff is None:
         return "na", None
-    if p.read == "kinds-failed":
-        return "unknown", "read"
     editors = [r.actor for r in recs if r.kind in _EDITS and r.time < eff.time]
     if eff.actor in creators or eff.actor in editors:
         return "fail", None
@@ -374,7 +384,8 @@ def _independence(p, recs, creators, kinds, eff):
 
 
 def _reporter(p, recs, creators, kinds, reporters):
-    gap = _gap(p, recs, creators, kinds, ("created",))
+    # Without a kinds table the creator is judged from the events alone.
+    gap = _gap(p, recs, creators, kinds, () if p.read == "kinds-failed" else ("created",))
     if gap:
         return "unknown", gap
     if "?" in creators:
@@ -385,11 +396,11 @@ def _reporter(p, recs, creators, kinds, reporters):
 def _steering(p, recs, kinds, eff):
     if eff is None:
         return "na", None
-    if p.read == "kinds-failed":
-        return "unknown", "read"
     if any(r.kind == "labeled" and r.time >= eff.time and (r.rest or "").startswith(_STEERING)
            for r in recs):
         return "fail", None
+    if p.read == "kinds-failed":
+        return "unknown", "read"
     if kinds.get("labeled") != "full":
         return "unknown", "coverage"
     return "pass", None
