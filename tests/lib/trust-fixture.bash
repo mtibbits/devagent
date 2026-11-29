@@ -19,19 +19,14 @@ TRUST_FIXTURE_APPROVAL='approval = { kind = "label", id = "LA_ready" }'
 # given lines (TRUST_FIXTURE_MIN when none are given). TRUST_FIXTURE_APPROVAL
 # is written as the first line (a later line may open a table), unless a
 # given line assigns `approval` itself or TRUST_FIXTURE_NO_APPROVAL=1. An
-# argument may hold several lines (a sample read from a doc): each is split on
-# LF, and every line is tested on its own.
+# argument may hold several lines (a sample read from a doc).
 trust_fixture_policy() {
-  local dir="$1" arg line skip=0
+  local dir="$1" skip=0
   shift
   [ $# -gt 0 ] || set -- "${TRUST_FIXTURE_MIN[@]}"
   mkdir -p "$dir"
   [ "${TRUST_FIXTURE_NO_APPROVAL:-}" != 1 ] || skip=1
-  for arg in "$@"; do
-    while IFS= read -r line || [ -n "$line" ]; do
-      [[ ! "$line" =~ ^[[:space:]]*approval[[:space:]]*= ]] || skip=1
-    done <<<"$arg"
-  done
+  ! printf '%s\n' "$@" | grep -qE '^[[:space:]]*approval[[:space:]]*=' || skip=1
   {
     [ "$skip" = 1 ] || printf '%s\n' "$TRUST_FIXTURE_APPROVAL"
     printf '%s\n' "$@"

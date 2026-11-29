@@ -217,9 +217,9 @@ def _params(params):
     if not isinstance(not_author, bool) or not isinstance(reporter, bool):
         raise ValueError("approver_not_author and require_trusted_reporter must be booleans")
     mode, read = params.get("mode"), params.get("read")
-    if not isinstance(mode, str) or mode not in ("required", "optional"):
+    if mode not in ("required", "optional"):
         raise ValueError("mode must be required or optional")
-    if not isinstance(read, str) or read not in ("ok", "partial", "kinds-failed", "none"):
+    if read not in ("ok", "partial", "kinds-failed", "none"):
         raise ValueError("read must be ok, partial, kinds-failed or none")
     if "release" not in params:
         raise ValueError("release must be null or a mapping")
@@ -364,7 +364,7 @@ def _unedited(p, records, kinds, comments, eff):
         return "unknown", "read"
     if row is None:
         return "pass", None
-    return "fail:%s" % (row,), None
+    return "fail:" + row, None
 
 
 def _independence(p, recs, creators, kinds, eff):

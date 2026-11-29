@@ -146,9 +146,11 @@ _pull_staged() {
       # (log_append dies) must not stop the quarantine. Then what a failed
       # read was, since the record's `cause=read` does not name the verb.
       if [[ "${QUARANTINE_PROVENANCE:-}" == QUARANTINE ]]; then
-        info "$(_pull_provenance_note)"
+        local prov_note
+        prov_note="$(_pull_provenance_note)"
+        info "$prov_note"
         [[ ! -f "$issue_dir/checklist.md" ]] \
-          || ( log_append "$issue_dir" pull "$(_pull_provenance_note)" ) || true
+          || ( log_append "$issue_dir" pull "$prov_note" ) || true
         [[ "${SOW_READ:-}" == ok ]] || info "$(_pull_read_failed_note)"
       fi
       quarantine_verdict_split "$verdict"
@@ -579,8 +581,10 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
     # recorded it. A quarantine never comes here: _pull_staged printed its
     # record before it exited.
     if [[ -n "${PROV_RECORD:-}" ]]; then
-      log_append "$issue_dir" "pull" "$(_pull_provenance_note)"
-      info "$(_pull_provenance_note)"
+      local prov_note
+      prov_note="$(_pull_provenance_note)"
+      log_append "$issue_dir" "pull" "$prov_note"
+      info "$prov_note"
     fi
     # #953 redmr: a body that imitates the comments section is the author's
     # text; say so (spec §9.3).
