@@ -132,27 +132,29 @@ active_resolve_project_try() {
 # (register Issue-566: measure a guard's cost — the walk itself spawns no
 # further processes), and the enumeration's own failure is DISTINGUISHED from
 # "cwd under no project" (register Issue-314: `|| true` on a config-layer
-# failure must not read as an empty list).
+# failure must not read as an empty list). #664: the enumeration is ONE python3
+# spawn whatever the project count (config_get_project_field_each → _toml.py
+# get-each), falling back to the per-project reads (2+N spawns) when get-each
+# fails; tests/bench/scope-guard-bench.sh measures it.
 # Prints the project (rc 0); prints nothing and returns 1 when $PWD is under no
 # configured source_dir; warns and returns 2 when the config enumeration itself
 # failed. Both nonzero legs mean "CANNOT DECIDE" — never "no mismatch".
 active_context_project() {
-  local projects p src dir parent i
-  # explicit pipefail: config_list_projects pipes _config_toml through awk, so
-  # without it a parser failure exits 0 and reads as "no projects configured" —
-  # the exact Issue-314 shape this branch exists to distinguish
-  projects="$(set -o pipefail; config_list_projects 2>&1)" || {
-    warn "active_context_project: project enumeration failed (cannot cross-check scope): $projects"
+  local src dir parent i
+  # setter-globals, called bare: this function already runs inside the guard's
+  # ctx="$( … )", and the arrays are consumed here, in that same subshell
+  config_get_project_field_each source_dir || {
+    warn "active_context_project: project enumeration failed (cannot cross-check scope): $CONFIG_EACH_ERR"
     return 2
   }
   local -a _names=() _srcs=()
-  while IFS= read -r p; do
-    [ -n "$p" ] || continue
-    src="$(config_get_project_field "$p" source_dir 2>/dev/null || true)"
+  for i in "${!CONFIG_EACH_NAMES[@]}"; do
+    [ "${CONFIG_EACH_RCS[$i]}" = 0 ] || continue
+    src="${CONFIG_EACH_VALUES[$i]}"
     [ -n "$src" ] || continue
     [ -d "$src" ] || continue
-    _names+=("$p"); _srcs+=("$src")
-  done <<< "$projects"
+    _names+=("${CONFIG_EACH_NAMES[$i]}"); _srcs+=("$src")
+  done
   [ "${#_names[@]}" -gt 0 ] || return 1
   dir="$PWD"
   while :; do
@@ -193,9 +195,15 @@ active_context_project() {
 # Deliberately truth-valued, not presence-valued: an empty or 0/false/no value
 # does NOT disable the guard, because an inherited-but-empty export is exactly
 # the contamination shape this issue exists to stop (#458).
+#
+# #664 hand-forward (contract: config.sh C3): the guard's first statement clears
+# it, so no early return (no project, FROM=arg, override) can leave an earlier
+# call's value behind; the fast path's source_dir read sets it on rc 0, on every
+# leg that reaches it (undecidable and mismatch included).
 ACTIVE_SCOPE_MISMATCH_TAG="SCOPE MISMATCH"
 
 active_guard_scope() {
+  config_src_handoff_clear
   local label="${1:-devagent}"
   local project="${ACTIVE_RESOLVED_PROJECT:-}" from="${ACTIVE_RESOLVED_FROM:-}"
   [ -n "$project" ] || return 0
@@ -216,8 +224,10 @@ active_guard_scope() {
   # ancestor walk for the OUTER resolved project and is allowed, where the
   # full innermost-first derivation would call it a mismatch. No configured
   # projects nest today; if they ever do, drop this fast path.
-  local res_src _dir _parent
-  res_src="$(config_get_project_field "$project" source_dir 2>/dev/null || true)"
+  local res_src="" _dir _parent
+  if res_src="$(config_get_project_field "$project" source_dir 2>/dev/null)"; then
+    config_src_handoff_set "$project" "$res_src"
+  fi
   if [ -n "$res_src" ] && [ -d "$res_src" ]; then
     _dir="$PWD"
     while :; do
