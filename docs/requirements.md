@@ -697,10 +697,10 @@ Partly delivered. A requirement here that is not built yet starts with
 "(Planned.)", and a part not built yet is marked "(planned)".
 
 - FR-98: At pull, devagent acts on no ticket text, workflow flag or label
-  until the ticket has passed a deterministic floor, (planned) a provenance
-  check from tracker history, and (planned) a screen by an isolated model
-  session that holds no tools; (planned) missing history counts as unknown and
-  quarantines. {refines: SR-13}
+  until the ticket has passed a deterministic floor, a provenance check
+  from tracker history, and (planned) a screen by an isolated model session
+  that holds no tools; missing history counts as unknown and quarantines.
+  {refines: SR-13}
 - FR-99: The deterministic floor quarantines a ticket that is over the size
   limit, holds invisible or bidirectional control characters, or
   carries a steering key or label outside the policy's allowlist; a release
@@ -712,10 +712,10 @@ Partly delivered. A requirement here that is not built yet starts with
   refuses it on every machine, every entry point refuses it with one fixed
   message, and devagent re-reads quarantine state at every step and before
   every outward write. {refines: SR-13}
-- FR-101: devagent counts a release only from a trusted approver who is not
-  a worker identity, and (planned) counts an approval or a widening of bounds
-  the same way, or from a countersignature made with a security key that
-  needs a human touch. A release holds across pulls and machines while the
+- FR-101: devagent counts a release or an approval only from a trusted
+  approver who is not a worker identity, and (planned) counts a widening of
+  bounds the same way, or from a countersignature made with a security key
+  that needs a human touch. A release holds across pulls and machines while the
   title, the body and the trusted comments are unchanged since it.
   {refines: SR-13}
 - FR-102: devagent builds the statement of work only from the title, the body

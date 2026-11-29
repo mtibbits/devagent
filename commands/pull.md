@@ -36,7 +36,8 @@ Implements workflow step 0 per spec §6.3.
   `pull.sh: pulled <repo>#<n> into <dir>`, goes to stderr. A failed or
   refused pull prints nothing on stdout.
 - Existing `checklist.md` is preserved; `issue.md` is overwritten on refetch
-  (under a trust policy, only after the floor passes: see below)
+  (under a trust policy, only after the floor and the provenance decision
+  pass: see below)
 
 ## A held issue (#963)
 
@@ -100,7 +101,7 @@ line in the body or in a tracker comment never steers. Scaffold-only, like
 existing marker is never stomped, and the post-scaffold path is hand-editing it
 (`--retier` stays template-only).
 
-## Under a trust policy (#715, #923, #953)
+## Under a trust policy (#715, #923, #953, #716)
 
 With a trust policy in scope (spec §3.8), pull checks the ticket before it
 writes or prints any of it:
@@ -118,8 +119,16 @@ writes or prints any of it:
    `comment-records`. `issue-fields` exiting 1 stops pull with nothing
    written, as a failed fetch does; a backend without the verb (exit 2 or
    78) is refused, exit 9 (`fields-unsupported`). A failed post-fetch read
-   does not stop pull (see below).
-3. **The render.** It writes the candidate `issue.md` there in the fetch
+   does not stop pull by itself, but the provenance decision counts it as
+   `unknown`: it quarantines, unless the policy says
+   `provenance = "optional"` and the reporter fallback passes (see "After a
+   failed post-fetch read" below).
+3. **Provenance (#716).** From that read alone, with no model and no
+   further tracker call, pull decides whether a trusted approver approved
+   the statement of work it just read ("Provenance" below). It decides on
+   every pull, before the render and whatever the floor will say, and
+   leaves one record line.
+4. **The render.** It writes the candidate `issue.md` there in the fetch
    layout: the title, the header (`State`, `Author`, `Labels`, `URL`,
    `Created`) and the body, then `## Comments (<n>)`, where n counts every
    comment. Each **trusted comment** (below) follows, in record order, under
@@ -136,7 +145,7 @@ writes or prints any of it:
    hit. The render also writes the mixed-script record beside the candidate,
    `issue.md.mixed.json`, and the byte bounds of each checked field,
    `issue.md.spans.json`; both are removed with it.
-4. **The floor.** Three checks run on the candidate, before anything reads it:
+5. **The floor.** Three checks run on the candidate, before anything reads it:
    - `steering`: every key line of a body `## Workflow flags` block (fenced and
      commented blocks do not count) and every `tier:*` label must be listed in
      the policy's `allowed_steering`. An unknown key, an empty value or an
@@ -154,12 +163,16 @@ writes or prints any of it:
      outside it. Invalid UTF-8 is a hit too. The render has already escaped
      what `allowed_chars` lets through, so any raw set character left is a
      hit. `- URL:` and `- Created:` are tracker-generated and not checked.
-5. **The verdict.** A failing check quarantines the ticket (exit 6, the first
-   failing check's token in the marker), unless the human PASS (below)
-   waives it. A `chars` quarantine also writes the
+6. **The verdict.** The floor comes first: a failing check quarantines the
+   ticket (exit 6, the first failing check's token in the marker), unless
+   the human PASS (below) waives it. Then the provenance decision, made
+   before the render: when it is QUARANTINE, the ticket is quarantined with
+   the token `provenance`, which no human PASS waives. A `chars` quarantine also writes the
    marker line `detail: <field> line <n> <U+XXXX|0xHH>[ (+N more)]` naming
    the first hit, which `quarantine_print` shows after `Reason:`; a hit in a
-   trusted comment names the field `comment:<id>`. The staging dir is removed first, so
+   trusted comment names the field `comment:<id>`. A provenance quarantine
+   writes `detail: provenance <fail|unknown> <rule>[ <cause>]`, naming the
+   first deciding rule. The staging dir is removed first, so
    a first pull leaves only the `QUARANTINE` marker, and a re-pull of an issue
    in work leaves its old `issue.md` byte-identical. On PASS the candidate
    becomes `issue.md`, the pull's first devdoc write, and the scaffold reads
@@ -279,7 +292,8 @@ seam's `screen` token until #717). A waived check prints, in place of its
 diagnostics,
 `floor: <check>: waived: released by a trusted approver and unchanged since (human PASS)`.
 `chars` and `provenance` are never waived: a `chars` quarantine released
-without a fix quarantines again on every pull. There is no human PASS when
+without a fix quarantines again on every pull, and the provenance decision
+weighs the release itself, as an approval ("Provenance" below). There is no human PASS when
 the post-fetch read failed, when `events --kinds` lists no `edited-title` or
 `edited-body`, or when any of these comes at or after the release: a title
 or body edit; an edit to, or a new, comment by a trusted approver; or
@@ -295,6 +309,121 @@ has no time, `events --kinds` lists no `edited-title` or no `edited-body`,
 which part of the statement of work changed at or after the release, or
 the unchanged-since check could not run. A pull that passes prints no such
 line.
+
+**Provenance (#716).** Before the render, pull decides from the tracker's
+history whether a trusted approver approved the statement of work it just
+read. The rules are fixed (spec §8.2): no model runs, and pull makes no
+tracker call beyond its own post-fetch read. The policy's `approval` names
+the approving action by the tracker's own id, never by its name: on GitHub
+a label's node id (`LA_…`, read with
+`gh label list -R <repo> --json id,name`), elsewhere a status id.
+
+The **effective approval** is the latest approval that still stands:
+
+- An approval is the approval label applied, or the issue moved into the
+  approval status, by an account in `trusted_approvers`. A worker account
+  never approves, with one exception: under
+  `single_identity = true` with an empty `required_hardening`, a worker
+  that `trusted_approvers` also lists can approve, as its release already
+  counts.
+- It is revoked when anyone later removes the approval label, or later
+  moves the issue into a status the policy's `revoking` lists. The worker's own move out of
+  the approval status (the claim) revokes nothing, so never list the
+  claim's status in `revoking`: every claimed issue would then quarantine.
+- A release of a quarantine by a trusted approver is an approval too, at
+  the release's own time, whichever check quarantined the issue (a floor
+  quarantine included). It is revoked like any other approval.
+
+Five rules are judged against it, and the record names every one:
+
+| Rule | Passes when |
+|---|---|
+| `approval` | there is an effective approval |
+| `unedited` | the statement of work is unchanged since the approval: no title or body edit, no edit to or new comment by a trusted approver, and no deleted comment whose author is a trusted approver (or unknown, `?`) |
+| `independence` | the approver neither created the issue nor edited its title or body before approving. On by default; `approver_not_author = false` turns it off |
+| `reporter` | the issue's creator is in `trusted_reporters`. Off by default; `require_trusted_reporter = true` turns it on |
+| `steering` | no `tier:*` label was applied after the approval |
+
+- **A tie counts against the approval.** An edit, a removal of the approval
+  label, a move into a `revoking` status or a `tier:*` label stamped in the
+  same second as the approval counts as after it. So apply steering labels
+  before the approval label, not in the same action, and never give the
+  approval label a name that starts `tier:`: it would fail `steering`
+  against itself.
+- **An approver who edited the text cannot approve it.** Under
+  `approver_not_author`, an approver who created the issue, or edited its
+  title or body before approving or releasing it, fails `independence`: a
+  second approver is needed.
+- **Unknown is never a pass.** A rule that cannot be judged is `unknown`: a
+  post-fetch read failed, the history is empty or holds no `created`
+  record, the backend's `events --kinds` does not list a kind the rule
+  needs as `full`, or a record the rule turns on has an unknown actor
+  (`?`).
+
+Any failing rule quarantines, whatever the mode. An `unknown`
+quarantines under `provenance = "required"`, the default. Under
+`provenance = "optional"` pull falls back to the reporter rule, whatever
+`require_trusted_reporter` says: it passes only when the creator is in
+`trusted_reporters`, and the record ends `fallback=reporter`.
+
+**The provenance record.** Pull prints the decision on stderr as
+`trust: provenance` followed by one record line, and logs it to the checklist: after PASS,
+directly after the policy record; on a provenance QUARANTINE, before the
+refusal, and in the log too when the issue is in work. It holds only fixed
+words, a tracker time and an account id, never ticket text. For example:
+
+- `trust: provenance PASS pass approval=pass unedited=pass independence=pass reporter=off steering=pass via=label at=2026-11-02T09:10:00Z by=2002 cause=- mode=required`
+- `trust: provenance PASS pass approval=pass unedited=pass independence=pass reporter=off steering=pass via=release at=2026-11-02T11:00:00Z by=2002 cause=- mode=required`
+- `trust: provenance QUARANTINE fail approval=fail unedited=na independence=na reporter=off steering=na via=- at=- by=- cause=- mode=required`
+- `trust: provenance QUARANTINE fail approval=pass unedited=fail:body independence=pass reporter=off steering=pass via=label at=2026-11-02T09:10:00Z by=2002 cause=- mode=required`
+- `trust: provenance PASS unknown approval=pass unedited=unknown independence=pass reporter=pass steering=pass via=label at=2026-11-02T09:10:00Z by=2002 cause=read mode=optional fallback=reporter`
+
+The first word is the verdict and the second the result: `pass`, `fail` or
+`unknown`. Then each rule's value: `pass`, `fail` (`unedited` says what
+changed: `fail:title`, `fail:body`, `fail:comment-edit`, `fail:comment-new`
+or `fail:comment-deleted`), `unknown`, `off` or `na`. A rule the policy
+turns off prints `off` however far the read got, except that the
+`optional` fallback always runs `reporter`. `na` means there is no
+effective approval to judge the rule against. `via`, `at` and `by` name
+the effective approval: `label`, `status` or `release`, its time, and the
+approver's account id. `cause` says why the first unknown rule is unknown:
+`read`, `history`, `created`, `coverage` or `actor`.
+
+**A provenance quarantine.** The marker's reason is `provenance`, and its
+`detail:` line names the first rule that decided, with the cause of an
+unknown. The human PASS never waives it. Like every quarantine it stays
+until a trusted approver releases it, and that release is itself a new
+approval, at its own time. So for each detail the question is whether the
+release alone is enough:
+
+| Marker detail | Does a trusted approver's release end it? | When it does not: what must change first |
+|---|---|---|
+| `provenance fail approval` | Yes: the release is the approval. | Only when the issue's latest move was into a `revoking` status: move it out. |
+| `provenance fail unedited` | Yes: the release approves the text as it now reads. An edit in the release's second or later fails again. | |
+| `provenance fail steering` | Yes: the labels applied before the release now come before the approval. | |
+| `provenance fail independence` | Only when the releaser neither created the issue nor edited its title or body before releasing. | Another approver releases it, or the policy sets `approver_not_author = false`. |
+| `provenance fail reporter` | No. | The creator joins `trusted_reporters`, or the policy sets `require_trusted_reporter = false`. |
+| `provenance unknown <rule> read` | Yes, on the first pull whose read works. | Nothing. Under `provenance = "optional"`, a failed `events --kinds` or `comment-records` read falls back to the reporter rule instead of quarantining; a failed `events` read never does. |
+| `provenance unknown <rule> coverage` | No: the backend does not report a kind the rule needs in full. | A backend that does; or `provenance = "optional"` with the creator in `trusted_reporters`; or, for `independence`, `approver_not_author = false`. |
+| `provenance unknown approval actor` | Yes: the release is an approval by a known account. | |
+| `provenance unknown independence actor`, `provenance unknown reporter actor` | No: the creator, or an earlier editor, is unknown. | The policy turns the rule off; or, when only an editor is unknown, `provenance = "optional"` with the creator in `trusted_reporters`. |
+| `provenance unknown approval history`, `provenance unknown approval created` | No: the backend gave no history, or none with a `created` record. | A backend fix. `optional` does not help: the reporter rule needs the creator. |
+
+The floor comes first. When a floor check quarantines the ticket, the
+marker carries the floor's token and no provenance detail: a provenance
+QUARANTINE of the same pull is then on stderr only, and in the checklist
+log when the issue is in work.
+
+**Upgrading to #716.** A policy with no `approval` is refused at every
+entry point (exit 9) and fails `/devagent:doctor`. Add
+`approval = { kind = "label", id = "<tracker id>" }`, with the id that
+`gh label list -R <repo> --json id,name` prints for the label. A label
+approval takes exactly one scope, and GitHub has no status ids, so a policy
+that lists a GitHub repo lists only that one (spec §3.8). Then have an
+approver apply the label to each issue the worker should take: an issue in
+scope that no trusted approver approved quarantines on its next pull, an
+issue already in work included. Where the approvers also write the issues,
+set `approver_not_author = false`, or each issue needs a second approver.
 
 **Unlisted steering is never applied.** A released `steering` quarantine
 lets the ticket through, not its steering: under a trust policy the
@@ -361,11 +490,29 @@ spaces in), pull prints and logs after PASS:
 
 - `trust: the issue body holds a heading shaped like the comments section or a trusted comment; it is the issue author's text, not a trusted comment (spec §9.3)`.
 
-**After a failed post-fetch read.** When `events`, `events --kinds` or
-`comment-records` fails, pull still passes or quarantines the title and
-body, but renders no comment (`## Comments (?)`, then
+**After a failed post-fetch read.** A read that failed is `unknown` to the
+provenance decision, never a pass. What each one costs:
+
+- `events`: a failed `events` read quarantines in both modes, under
+  `provenance = "required"` and `provenance = "optional"` alike
+  (`provenance unknown approval read`). Nothing of the history can be
+  judged, the reporter included, so no fallback passes.
+- `events --kinds` or `comment-records`: under `required` it quarantines.
+  With no rule failing, the detail is `provenance unknown approval read`
+  for the kinds table and `provenance unknown unedited read` for the
+  comment records. Under
+  `optional` pull falls back to the reporter rule: it passes only when the
+  issue's creator is in `trusted_reporters` and no rule fails on what was
+  read, and its record ends `fallback=reporter`.
+
+A pull that quarantines this way prints, after its record, the first line
+below, which names the read that failed. An approver's release ends that
+quarantine on the first pull whose read works.
+
+A pull that passes on the fallback renders no comment (`## Comments (?)`, then
 `comments not rendered (the events or comment-records read failed)`),
-honours no release, and leaves an existing `sow_hash` alone, so a transient failure can
+has no human PASS, so the floor's checks apply in full, and leaves an
+existing `sow_hash` alone, so a transient failure can
 neither open a revision nor mark the issue STUCK. After PASS it prints and
 logs:
 
@@ -381,6 +528,12 @@ logs:
   `trust: sow_hash was not written: the post-fetch read failed; the next pull with a working read writes it`.
 
 Re-pull once the backend reads again.
+
+When the decision cannot be made at all (`jq` or `python3` fails, a file
+cannot be written, or the rules refuse a staged read as malformed), pull
+does not guess: it dies with
+`the provenance of <repo>#<num> could not be decided (exit <rc>); nothing was written`
+(exit 1).
 
 ## Exit codes
 
@@ -418,7 +571,8 @@ Consumer action per code:
 - `1` under a trust policy, with nothing written (no canonical key, the
   staging dir could not be created, the `issue-fields` read failed or is
   malformed, the post-fetch read, the trusted-comment staging or the human
-  PASS could not run, the text could not be rendered, there was no quarantine verdict,
+  PASS could not run, the provenance could not be decided, the text could
+  not be rendered, there was no quarantine verdict,
   `sow_hash` is malformed, or `issue.md` could not be written) → skip
   the ticket and surface it to the operator; do not retry in a loop. The
   `issue-fields` failure message gives the backend script's path and a
