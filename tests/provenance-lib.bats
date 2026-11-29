@@ -673,7 +673,12 @@ SHIM
   [ "$(grep -c "provenance.py actors $STAGE_DIR/events.jsonl\$" "$QB_DIR/python.calls")" -eq 1 ]
   [ "$(grep -c "provenance.py decide $STAGE_DIR/params.json " "$QB_DIR/python.calls")" -eq 1 ]
   # … its five, beside what the reads staged.
-  [ "$(ls -A "$STAGE_DIR" | grep -vxF -e "$before" | tr '\n' ' ')" = "actors.tsv approvers params.json provenance.record reporters " ]
+  local f added=""
+  for f in "$STAGE_DIR"/* "$STAGE_DIR"/.[!.]*; do
+    [ -e "$f" ] || continue
+    grep -qxF -e "${f##*/}" <<<"$before" || added+="${f##*/} "
+  done
+  [ "$added" = "actors.tsv approvers params.json provenance.record reporters " ]
 }
 
 @test "decide: staging_render sweeps the decider's files with the staged reads" {
