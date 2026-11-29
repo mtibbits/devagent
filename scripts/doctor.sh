@@ -597,6 +597,11 @@ doctor_prereq_block() {
 # ---- main ----------------------------------------------------------------
 
 echo "home: $(devagent_home)"
+# #1234: clear the hook stamps (state/hook-stamps/, hooks/lib/hook-common.sh) so every
+# guard's next call re-reads config.toml: the remedy for the stamp's documented gap
+# (an input put in place with an old mtime). Before any block that can exit early;
+# silent; the only state doctor changes (FR-85).
+rm -rf -- "$(devagent_home)/state/hook-stamps" 2>/dev/null || true
 echo
 trust_doctor_block "doctor"
 doctor_prereq_block

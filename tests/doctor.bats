@@ -202,6 +202,69 @@ CL
   [ "$hook_gate" = "$doctor_gate" ] || { echo "gate DRIFT:"; diff <(echo "$hook_gate") <(echo "$doctor_gate"); false; }
 }
 
+# --- #1234: doctor clears the hook stamps ----------------------------------------
+
+_gg_repo() {   # a dirty repo for git-guard's deny shape
+  GGR="$BATS_TEST_TMPDIR/ggr"; mkdir -p "$GGR"; git -C "$GGR" init -q
+  ( cd "$GGR" && echo base > f && git add f \
+      && git -c user.email=t@t -c user.name=t commit -q -m base && echo dirty >> f )
+  printf '#!%s\nprintf "%%s\\n" "$1" >> "%s"\n' "$BASH" "$BATS_TEST_TMPDIR/slow.log" > "$BATS_TEST_TMPDIR/logger"
+  chmod +x "$BATS_TEST_TMPDIR/logger"
+}
+# _gg — rc 0 iff git-guard denies `git stash` on the dirty repo (seam logs slow paths).
+_gg() {
+  printf '{"tool_input":{"command":"git stash"},"cwd":"%s"}' "$GGR" \
+    | DEVAGENT_TEST_HOOK_STAMP_SEAM="$BATS_TEST_TMPDIR/logger" bash "$PLUGIN_ROOT/hooks/git-guard.sh" 2>/dev/null
+  [ "$?" -eq 2 ]
+}
+_slowcount() { if [ -f "$BATS_TEST_TMPDIR/slow.log" ]; then grep -c . "$BATS_TEST_TMPDIR/slow.log" || true; else echo 0; fi; }
+_gg_line() {   # _gg_line <line|""> — set the [defaults] git_guard line in the seeded config
+  sed -i '/git_guard/d' "$DA_HOME/config.toml"
+  [ -z "$1" ] || sed -i "s|^checklist_template = \"standard\"\$|&\n$1|" "$DA_HOME/config.toml"
+}
+_backdate_cfg() { touch -d "@$(( $(date +%s) - 120 ))" "$DA_HOME/config.toml"; }
+
+@test "doctor removes the hook stamps when it runs (#1234)" {
+  mkdir -p "$DA_HOME/state/hook-stamps"
+  printf 'git_guard _pointer off 1795000000\n' > "$DA_HOME/state/hook-stamps/git_guard._pointer"
+  run "$PLUGIN_ROOT/scripts/doctor.sh" volk
+  [ ! -e "$DA_HOME/state/hook-stamps" ]
+  [[ "$output" != *hook-stamps* ]]          # silent
+}
+
+@test "doctor's git_guard report agrees with git-guard's decision through a stamp (#1234)" {
+  _gg_repo
+  export DEVAGENT_ACTIVE_PROJECT=volk
+  local line on gg a
+  for line in '' 'git_guard = true' 'git_guard = true  # note'; do
+    rm -rf "$DA_HOME/state/hook-stamps"
+    _gg_line "$line"; _backdate_cfg
+    _gg || true                               # prime the stamp
+    run "$PLUGIN_ROOT/scripts/doctor.sh" volk
+    if [[ "$output" == *"git-reflex guard: ON"* ]]; then on=1; else on=0; fi
+    if _gg; then gg=1; else gg=0; fi          # rebuilds: doctor cleared the stamp
+    [ "$on" -eq "$gg" ] || { echo "line <<<$line>>>: doctor ON=$on git-guard deny=$gg" >&2; false; }
+    a=$(_slowcount)
+    if _gg; then gg=1; else gg=0; fi          # the rebuilt stamp answers
+    [ "$on" -eq "$gg" ] || { echo "line <<<$line>>>: warm call deny=$gg, doctor ON=$on" >&2; false; }
+    [ "$(_slowcount)" = "$a" ] || { echo "line <<<$line>>>: warm call took the slow path" >&2; false; }
+  done
+}
+
+@test "doctor forces a rebuild past the known gap (#1234)" {
+  _gg_repo
+  export DEVAGENT_ACTIVE_PROJECT=volk
+  _gg_line ''; _backdate_cfg
+  run _gg; [ "$status" -ne 0 ]                       # fresh off stamp for volk
+  [ -f "$DA_HOME/state/hook-stamps/git_guard.volk" ]
+  # Enable the guard with an mtime OLDER than the stamp (mv of a prepared file).
+  _gg_line 'git_guard = true'; _backdate_cfg
+  run _gg; [ "$status" -ne 0 ]                       # the documented gap: still allows
+  run "$PLUGIN_ROOT/scripts/doctor.sh" volk
+  [[ "$output" == *"git-reflex guard: ON"* ]]
+  run _gg; [ "$status" -eq 0 ]                       # denies after doctor's clear
+}
+
 # --- #611: seed canary + fixture coverage rows -------------------------------
 
 @test "doctor: seed canary row is OK for a public-only config (#611)" {
