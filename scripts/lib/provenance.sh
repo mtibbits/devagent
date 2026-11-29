@@ -12,12 +12,15 @@
 #                       record line → QUARANTINE_PROVENANCE,
 #                       QUARANTINE_PROVENANCE_DETAIL, PROV_RECORD
 # It makes no tracker call and parses no record: the staged reads are opened
-# only by provenance.py. Nothing here prints. No ticket byte goes through
+# only by provenance.py. Nothing here prints. No ticket text goes through
 # $(…), argv or the environment: the fold reads files and writes files. What
 # a shell variable holds of the tracker's is an account id of the actor
 # charset (each line of the `actors` list; the release's actor), the
 # release's time, and the one line kept of the fold's output, which is of
-# PROV_RECORD_RE: fixed words, a tracker time and such an id.
+# PROV_RECORD_RE: fixed words, a tracker time and such an id. Two of those
+# do reach an argv: the release's time and actor go to `jq` as `--arg`, both
+# checked against their charsets first (quarantine.sh's
+# _quarantine_state_fields).
 #
 # Needs a loaded policy (TRUST_ID/TRUST_VAL) and, run before it in this order,
 # sow.sh's sow_read_records, sow_classify and sow_human_pass. Sources trust.sh
