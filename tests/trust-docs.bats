@@ -419,6 +419,24 @@ _first_col() {
     on { exit }'
 }
 
+# _cl_entry <want>…: stdin changelog text → every entry (from its `- **` line
+# up to the next entry or heading) that holds each <want>, a fixed string,
+# wherever the entry wraps.
+_cl_entry() {
+  _CW="$(printf '%s\n' "$@")" awk '
+    function flush(   flat, i, n, w, ok) {
+      if (block == "") return
+      flat = block; gsub(/[ \n]+/, " ", flat)
+      n = split(ENVIRON["_CW"], w, "\n"); ok = 1
+      for (i = 1; i <= n; i++) if (w[i] != "" && !index(flat, w[i])) ok = 0
+      if (ok) printf "%s", block
+      block = ""
+    }
+    /^- \*\*/ || /^## / { flush(); on = /^- \*\*/ }
+    on { block = block $0 "\n" }
+    END { flush() }'
+}
+
 # _prov_rules: the five rule names, one per line, in the order the detail
 # grammar (refusals.sh, sourced by the caller) names them.
 _prov_rules() {
@@ -568,12 +586,14 @@ _prov_rules() {
 }
 
 @test "docs: the failed-read sentences name the optional fallback" {
-  local home name text f
+  local home name text f cl
   # shellcheck source=/dev/null
   source "$PLUGIN_ROOT/scripts/lib/refusals.sh"
+  cl="$(changelog_text "$PLUGIN_ROOT")"
   # The sentences #953 shipped are gone.
   _lacks "pull.md" "$(_flat < "$PULL_MD")" 'A failed post-fetch read does not stop pull (see below)'
   _lacks "spec" "$(_flat < "$SPEC")" 'A failed read never stops pull' 'Pull still continues'
+  _lacks "the changelog" "$(_flat <<<"$cl")" 'A failed `events` or `comment-records` read renders no comment'
   # Every home of the claim names the mode that lets a failed read pass.
   for home in \
     "pull.md step 2|$(_doc_sec "$PULL_MD" '^2\. \*\*The reads\.\*\*' '^3\. \*\*')" \
@@ -581,7 +601,8 @@ _prov_rules() {
     "spec §8.2 its own read|$(_para "$SPEC" '**Its own read.**')" \
     "spec §8.2 rule 0|$(_doc_sec "$SPEC" '^0\. \*\*The read failed\.\*\*' '^1\. \*\*No current step\.\*\*')" \
     "spec §9.3 failed-read bullet|$(_doc_sec "$SPEC" '^- After a failed post-fetch read' '^- The header values')" \
-    "spec §3.5 sow_hash|$(_para "$SPEC" 'A pull whose post-fetch read failed')"; do
+    "spec §3.5 sow_hash|$(_para "$SPEC" 'A pull whose post-fetch read failed')" \
+    "the #953 changelog entry|$(_cl_entry '(#953)' 'renders no comment' <<<"$cl")"; do
     name="${home%%|*}" text="${home#*|}"
     [ -n "$text" ] || { echo "$name: not found" >&2; return 1; }
     _has "$name" "$(_flat <<<"$text")" 'provenance = "optional"'
