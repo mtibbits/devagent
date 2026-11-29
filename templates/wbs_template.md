@@ -7,6 +7,7 @@
 > Recognized keys (v1): issue, est, tok, cost, owner, milestone, start, due, depends_on, status_src, mr, priority, satisfies, objective, h, thinking, checking, est_src, tok_src, platform
 > satisfies, objective: `<namespace>:<id>` or a [list] of them; h: 0-4 (operator attention); wbs show warns on other shapes.
 > depends_on: an issue here, or <project>:<issue> for another configured project's issue (orders nothing here); wbs show warns on a malformed prefix.
+> platform: one of windows, linux (any Linux, WSL included) or macos, or a [list] such as [windows, linux] needing a run on every platform listed (done by hand); write a list in brackets; absent means any platform; a parent's value is not inherited; wbs show warns on other values.
 > thinking, checking: one model token (model_token_allowlist in scripts/lib/flags.sh); a plan, not a setting; wbs show warns on other values.
 > est: agent time, the agent wall time cost-report (scripts/lib/cost-report.py) reports for the issue, not operator
 > or calendar time. Units match exactly: `h` = 1, `d` = 8, `w` = 40 agent hours (fixed multiples, not calendar days).

@@ -4855,6 +4855,39 @@ warning that `wbs show` prints once:
 The rule (`model_value`) is also the portfolio's, which publishes each leaf's
 planned `models` (§13.4).
 
+`platform` (#1146) names the operating system an issue's runs must happen
+on: `windows` (devagent runs there under Git Bash), `linux` (any Linux
+environment, WSL included) or `macos`. An absent key means any platform can
+finish the issue. A `[list]` of distinct values means the issue needs a run
+on every platform listed, so no single worker can finish it and it is done
+by hand; a one-entry list means the same as the bare value. Write a list in
+brackets: an unbracketed `windows, linux` reads as `windows`, and the
+portfolio reports the dropped `linux` as `meta_unreadable`. Values match
+exactly, as written (`Linux` and `ubuntu` are malformed), and name an
+operating system only, never a distribution, version, desktop session or
+machine: an issue that needs one of those carries its OS here and is left
+to the operator through `h` or by hand. The key describes the row it is on:
+a child row's value is not inherited from its parent, though `wbs show`
+checks the key's shape on any row. `platform` is WBS-owned on every issue
+source: `WBS.md` is its only home, and a hand-written value is never a
+stray copy of an issue field. The values are not the evidence stamp's
+`uname -s` values (`platform: os=...`, `scripts/lib/platform.sh`): the
+stamp records where a suite ran and this key where an issue must run, and
+`os=Linux` maps to `linux`, `os=Darwin` to `macos`, and `os=MINGW*`,
+`MSYS*` or `CYGWIN*` to `windows`. devagent never acts on the value:
+`meta` keeps it as written, the portfolio publishes it there and reports
+nothing for a malformed one, and a reader such as a worker queue decides
+its use. A value that is not one of the three, or a list that is empty,
+repeats a value or holds another value, is a node parse warning that
+`wbs show` prints once (`wbs update` and `wbs order` neither check nor
+print it):
+
+- `line N: platform '<v>' is not windows, linux or macos, or a [list] of distinct ones`
+
+The rule (`platform_value`) has one home, `scripts/lib/wbs-parser.py`. A
+missing comma before `platform:` is a `meta_unreadable` problem, as for
+every recognized key.
+
 `depends_on` (#887) is a scalar or a `[list]` of entries. An entry is an
 issue id in this project, or `<project>:<issue>` for an issue in another
 configured project (the `split_namespaced` rule: one `:`, both halves an

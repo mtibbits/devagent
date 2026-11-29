@@ -1351,6 +1351,30 @@ _wbs865_order() {
   awk '/^## \[Unreleased\]/{f=1;next} f' "$REPO/CHANGELOG.md" | grep -qF '<project>:<issue>'
 }
 
+@test "WBS docs document the platform key (#1146)" {
+  local spec131 tmpl cmd a
+  # Whitespace-normalised so a reflow cannot split an anchor; each home is
+  # scoped to its own section: spec §13.1, the template's leading `>` header,
+  # and commands/wbs.md's Subcommands list.
+  spec131="$(sed -n '/^### 13.1 /,/^### 13.2 /p' "$REPO/docs/specs/2026-05-19-devagent-plugin-design.md" | tr -s ' \n' '  ')"
+  tmpl="$(awk 'NR>1 && /^>/{print; f=1; next} f{exit}' "$REPO/templates/wbs_template.md" | tr -s ' \n' '  ')"
+  cmd="$(sed -n '/^Subcommands:$/,/^Positional /p' "$REPO/commands/wbs.md" | tr -s ' \n' '  ')"
+  for a in 'is not windows, linux or macos, or a [list] of distinct ones' \
+           '`platform` (#1146)' 'WSL' 'not inherited' 'any platform' \
+           'every platform listed' 'in brackets' 'every issue source' \
+           'Darwin' 'MINGW'; do
+    [[ "$spec131" == *"$a"* ]] || { echo "spec §13.1 lacks: $a"; return 1; }
+  done
+  for a in 'platform: one of windows' 'macos' 'WSL' 'every platform listed' \
+           'in brackets' 'not inherited' 'any platform'; do
+    [[ "$tmpl" == *"$a"* ]] || { echo "template header lacks: $a"; return 1; }
+  done
+  for a in '`platform` (#1146' 'macos' 'WSL' 'every platform listed' \
+           'not inherited' 'any platform' 'a `platform` value'; do
+    [[ "$cmd" == *"$a"* ]] || { echo "commands/wbs.md Subcommands lacks: $a"; return 1; }
+  done
+}
+
 @test "WBS docs state the P0 to P4 priority scale (#889)" {
   local spec131
   # Whitespace-normalised so a reflow cannot split a literal.
