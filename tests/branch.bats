@@ -656,4 +656,5 @@ _brn() {
     run "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
     [ "$status" -eq 0 ]
     [ "$(_reused_count)" -eq 1 ]
+    [ "$(_head)" = "feat/1-make-widgets-faster" ]
 }
