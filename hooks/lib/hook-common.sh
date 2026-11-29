@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # hooks/lib/hook-common.sh — shared conventions for devAgent PreToolUse /
 # SessionStart hooks (#453 scaffold). New hook scripts under hooks/ source this to
-# inherit the #352 git-guard contract. git-guard.sh sources this file only for the
-# stamp helpers (#1234); its gate stays inline (the doctor canary pins its awk).
+# inherit the #352 git-guard contract. git-guard.sh sources this file for hook_gate
+# only, passing its own inline decider (#1234; the doctor canary pins its awk).
 #
 # CONTRACT (every hook honors it):
 #   - FAIL-OPEN. A PreToolUse hook exits 0 = allow, exit 2 = deny (stderr shown to
@@ -15,9 +15,8 @@
 #   - OPT-IN, DEFAULT-OFF. Each hook is gated by a `[defaults].<key>` /
 #     `[project.<active>].<key>` config bool (see hook_enabled); absent/unreadable
 #     ⇒ disabled. Enabling a hook never changes behavior for a session that has not
-#     opted in. The four guards decide through a per-guard-and-pin stamp (hook_gate,
-#     #1234); an input put in place with an old mtime can stay hidden for up to
-#     HOOK_STAMP_MAX_AGE (600 s), and /devagent:doctor clears the stamps.
+#     opted in. The four guards decide through hook_gate's stamp (THE STAMP RULE
+#     below, #1234).
 #   - PER-CALL OVERRIDE. A single tool call bypasses a hook by setting its override
 #     env (see hook_overridden), e.g. DEVAGENT_GIT_GUARD_OVERRIDE=1.
 #   - STRING-MATCH ONLY. Hooks match the raw command string; `git -C <dir> …`,
@@ -124,24 +123,30 @@ hook_enabled() {
 # The rule is in the LATENCY/NOISE BUDGET paragraph above and in the spec, section
 # 8.1. Assigned unconditionally: the age bound is a constant, not an environment knob.
 HOOK_STAMP_MAX_AGE=600
-_HOOK_PIN_RE='^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
-_HOOK_EPOCH_RE='^[1-9][0-9]{0,11}$'
 
-# _hook_stamp_path_set <key> — leave the stamp's pin field in HOOK_STAMP_PIN and its
-# path in HOOK_STAMP_PATH. rc 1 (both empty) when no stamp may be used: a key or pin
-# outside the pin charset (traversal, and the _-led placeholders stay collision-free).
-# Builtins only.
+# _hook_name_ok / _hook_epoch_ok — builtin glob tests, not =~: bash recompiles a regex
+# on every evaluation, about 150 us for the bounded pin regex under a UTF-8 locale.
+# A name is 1-64 of [A-Za-z0-9._-], alphanumeric first (no traversal, and the _-led
+# placeholders stay collision-free); an epoch is 1-12 digits, nonzero first.
+_hook_name_ok()  { [[ ${#1} -le 64 && $1 == [A-Za-z0-9]* && $1 != *[!A-Za-z0-9._-]* ]]; }
+_hook_epoch_ok() { [[ ${#1} -le 12 && $1 == [1-9]* && $1 != *[!0-9]* ]]; }
+
+# _hook_stamp_path_set <key> — set HOOK_HOME, and leave the stamp's pin field in
+# HOOK_STAMP_PIN, its directory in HOOK_STAMP_DIR and its path in HOOK_STAMP_PATH.
+# rc 1 (pin and path empty) when no stamp may be used: a key or pin that fails
+# _hook_name_ok. Builtins only.
 _hook_stamp_path_set() {
-  local key="${1:-}" home="${DA_HOME:-$HOME/.claude/devagent}" pin="${DEVAGENT_ACTIVE_PROJECT:-}"
-  HOOK_STAMP_PIN='' HOOK_STAMP_PATH=''
-  [[ $key =~ $_HOOK_PIN_RE ]] || return 1
+  local key="${1:-}" pin="${DEVAGENT_ACTIVE_PROJECT:-}"
+  _hook_home_set
+  HOOK_STAMP_PIN='' HOOK_STAMP_PATH='' HOOK_STAMP_DIR=$HOOK_HOME/state/hook-stamps
+  _hook_name_ok "$key" || return 1
   if [ -z "$pin" ]; then
-    if [ -f "$home/state/_active.toml" ]; then pin=_pointer; else pin=_nopointer; fi
+    if [ -f "$HOOK_HOME/state/_active.toml" ]; then pin=_pointer; else pin=_nopointer; fi
   else
-    [[ $pin =~ $_HOOK_PIN_RE ]] || return 1
+    _hook_name_ok "$pin" || return 1
   fi
   HOOK_STAMP_PIN=$pin
-  HOOK_STAMP_PATH=$home/state/hook-stamps/$key.$pin
+  HOOK_STAMP_PATH=$HOOK_STAMP_DIR/$key.$pin
 }
 
 # hook_stamp_check <key> — the fast path. Builtins only (no $(...), no pipe, no
@@ -149,48 +154,44 @@ _hook_stamp_path_set() {
 # only while config.toml exists); rc 2 = no usable stamp (missing, corrupt, foreign,
 # stale, future, or a newer input).
 hook_stamp_check() {
-  local key="${1:-}" home="${DA_HOME:-$HOME/.claude/devagent}" st g p a t x now
+  local key="${1:-}" st g p a t x now
   _hook_stamp_path_set "$key" || return 2
   st=$HOOK_STAMP_PATH
   [ -f "$st" ] || return 2
-  { [ "$st" -nt "$home/config.toml" ] && [ "$st" -nt "$home/state/_active.toml" ]; } || return 2
+  { [ "$st" -nt "$HOOK_HOME/config.toml" ] && [ "$st" -nt "$HOOK_HOME/state/_active.toml" ]; } || return 2
   IFS=' ' read -r g p a t x < "$st" 2>/dev/null || return 2
-  { [ "$g" = "$key" ] && [ "$p" = "$HOOK_STAMP_PIN" ] && [ -z "$x" ] && [[ $t =~ $_HOOK_EPOCH_RE ]]; } || return 2
+  { [ "$g" = "$key" ] && [ "$p" = "$HOOK_STAMP_PIN" ] && [ -z "$x" ] && _hook_epoch_ok "$t"; } || return 2
   printf -v now '%(%s)T' -1 2>/dev/null || return 2
-  [[ $now =~ $_HOOK_EPOCH_RE ]] || return 2
   (( t <= now && now - t < HOOK_STAMP_MAX_AGE )) || return 2
   case $a in
     off) return 0 ;;
-    on)  [ -f "$home/config.toml" ] && return 1 ;;
+    on)  [ -f "$HOOK_HOME/config.toml" ] && return 1 ;;
   esac
   return 2
 }
 
-# hook_stamp_write <key> <on|off> <start-epoch> [<pin>] — the slow-path writer; may
-# fork. Always rc 0, never writes to stdout or stderr, and on any failure leaves no
-# stamp and no temp file. <start-epoch> is when the decision began (before any read);
-# the stamp's mtime is start-2. <pin>, when given, is the pin field computed at that
-# start: if the pointer appeared or vanished since, the name differs and nothing is
-# written. <project>, when given, is the project the decision resolved: a _nopointer
-# stamp is never written for a decision that read a project (a pointer that appeared
-# and vanished within the decision). Writes only under an existing $DA_HOME/state.
+# hook_stamp_write <key> <on|off> <start-epoch> [<pin> [<project>]] — the slow-path
+# writer; may fork. Always rc 0, never writes to stdout or stderr, and on any failure
+# leaves no stamp and no temp file. <start-epoch> is when the decision began; the
+# stamp's mtime is start-2. Nothing is written when <pin> (the pin field at start)
+# differs from the pin now, or when the pin is _nopointer but the decision resolved a
+# <project>. Writes only under an existing $DA_HOME/state.
 hook_stamp_write() {
   local key="${1:-}" ans="${2:-}" start="${3:-}" want="${4:-}" resolved="${5:-}"
-  local home="${DA_HOME:-$HOME/.claude/devagent}" dir st tmp now
+  local st tmp now
   if [ -n "${DEVAGENT_TEST_HOOK_STAMP_SEAM:-}" ]; then
     "$DEVAGENT_TEST_HOOK_STAMP_SEAM" "$key" </dev/null >/dev/null 2>&1
   fi
   _hook_stamp_path_set "$key" || return 0
   [ -z "$want" ] || [ "$want" = "$HOOK_STAMP_PIN" ] || return 0
   [ "$HOOK_STAMP_PIN" = _nopointer ] && [ -n "$resolved" ] && return 0
-  [[ $start =~ $_HOOK_EPOCH_RE ]] || return 0
+  _hook_epoch_ok "$start" || return 0
   case $ans in on|off) ;; *) return 0 ;; esac
-  [ -d "$home/state" ] || return 0
-  dir=$home/state/hook-stamps
+  [ -d "$HOOK_HOME/state" ] || return 0
   st=$HOOK_STAMP_PATH
   [ -d "$st" ] && return 0
-  [ -d "$dir" ] || mkdir -p -- "$dir" 2>/dev/null || return 0
-  tmp=$dir/.$key.$HOOK_STAMP_PIN.$$.tmp
+  [ -d "$HOOK_STAMP_DIR" ] || mkdir -p -- "$HOOK_STAMP_DIR" 2>/dev/null || return 0
+  tmp=$HOOK_STAMP_DIR/.$key.$HOOK_STAMP_PIN.$$.tmp
   printf -v now '%(%s)T' -1 2>/dev/null || return 0
   if ! { printf '%s %s %s %s\n' "$key" "$HOOK_STAMP_PIN" "$ans" "$now" > "$tmp"; } 2>/dev/null \
      || ! touch -d "@$((start - 2))" -- "$tmp" 2>/dev/null \
@@ -200,23 +201,21 @@ hook_stamp_write() {
   return 0
 }
 
-# hook_gate <key> — the guards' gate: rc 0 = ON (run the body), rc 1 = OFF; the same
-# polarity and answers as hook_enabled. A fresh stamp answers first; on a miss the
-# start time is taken, hook_enabled decides exactly as before, and the stamp is
-# rewritten.
+# hook_gate <key> [<decider>] — the guards' gate: rc 0 = ON (run the body), rc 1 =
+# OFF. A fresh stamp answers first. On a miss the start time and pin are taken, then
+# `<decider> <key>` decides (default hook_enabled; rc 0 = on), and the stamp is
+# rewritten. A decider leaves the project it resolved in HOOK_ACTIVE_PROJECT (empty
+# when it read none), for hook_stamp_write's _nopointer rule.
 hook_gate() {
-  local key="${1:-}" start='' pin='' rc
-  hook_stamp_check "$key"; rc=$?
-  case $rc in 0) return 1 ;; 1) return 0 ;; esac
+  local key="${1:-}" decide="${2:-hook_enabled}" start='' pin='' ans=off
+  hook_stamp_check "$key"
+  case $? in 0) return 1 ;; 1) return 0 ;; esac
   printf -v start '%(%s)T' -1 2>/dev/null || start=''
   _hook_stamp_path_set "$key" && pin=$HOOK_STAMP_PIN
   HOOK_ACTIVE_PROJECT=''
-  if hook_enabled "$key"; then
-    hook_stamp_write "$key" on "$start" "$pin" "$HOOK_ACTIVE_PROJECT"
-    return 0
-  fi
-  hook_stamp_write "$key" off "$start" "$pin" "$HOOK_ACTIVE_PROJECT"
-  return 1
+  "$decide" "$key" && ans=on
+  hook_stamp_write "$key" "$ans" "$start" "$pin" "$HOOK_ACTIVE_PROJECT"
+  [ "$ans" = on ]
 }
 
 # hook_overridden <env-var-name> — 0 iff the named per-call override env is set to a

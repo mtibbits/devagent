@@ -59,7 +59,6 @@ done
 [[ $runs =~ ^[1-9][0-9]{0,2}$ ]] || usage "--runs must be a positive integer <= 999"
 [[ $pin =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || usage "--pin must match ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\$"
 IFS=, read -r -a case_list <<<"$cases"
-[ "${#case_list[@]}" -gt 0 ] || usage "--cases is empty"
 for c in "${case_list[@]}"; do
   case $c in off|on|stale|large-off|large-on) ;; *) usage "unknown case: $c" ;; esac
 done
