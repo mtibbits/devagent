@@ -168,8 +168,9 @@ EOF
 }
 
 @test "pull: run record carries digest, hardenings and user-ignored" {
+  # github:2002 approved the shim's history (trust_fixture_history, #716).
   trust_fixture_policy "$POL" 'scopes = ["github:github.com/acme/widgets"]' 'worker_identities = ["github:1001"]' \
-    'trusted_approvers = ["github:1001"]' 'single_identity = true' "$TRUST_FIXTURE_QUARANTINE"
+    'trusted_approvers = ["github:1001", "github:2002"]' 'single_identity = true' "$TRUST_FIXTURE_QUARANTINE"
   trust_fixture_quarantine_shim
   _wid_pull
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; false; }
@@ -194,8 +195,9 @@ EOF
 }
 
 @test "pull: argv log never holds auth status" {
+  # github:2002 approved the shim's history (trust_fixture_history, #716).
   trust_fixture_policy "$POL" 'scopes = ["github:github.com/acme/widgets"]' 'worker_identities = ["github:1001"]' \
-    "$TRUST_FIXTURE_QUARANTINE"
+    'trusted_approvers = ["github:2002"]' "$TRUST_FIXTURE_QUARANTINE"
   trust_fixture_quarantine_shim
   echo 2 > "$GH_STUB_EVENTS_DIR/accounts"
   _wid_pull

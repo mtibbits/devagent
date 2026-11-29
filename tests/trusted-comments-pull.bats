@@ -116,6 +116,10 @@ _heading() { printf '### @%s \xc2\xb7 %s \xc2\xb7 comment %s' "$1" "$2" "$3"; }
   for shape in GITHUB GITLAB JIRA; do
     local -n kinds="${shape}_KINDS"
     qf_kinds "${kinds[@]}"
+    # The JIRA-shaped table lists no labeled or unlabeled kind and no full
+    # edited-title or edited-body: unknown to provenance (#716), which under
+    # QF_OPTIONAL falls back to the trusted reporter and passes.
+    [ "$shape" != JIRA ] || qf_policy separate "${QF_OPTIONAL[@]}"
     run --separate-stderr "$PULL" wid origin "$n"
     _ok
     md="$DEVDOC/Issue-$n/issue.md"
@@ -146,6 +150,9 @@ _heading() { printf '### @%s \xc2\xb7 %s \xc2\xb7 comment %s' "$1" "$2" "$3"; }
   run grep -c 'SENTINEL' "$DEVDOC/Issue-9/issue.md"
   [ "$output" = 0 ]
   rm -f "$QB_DIR/events.2.rc" "$QB_DIR/events.n"
+  # A failed comment read is unknown to provenance (#716): under QF_OPTIONAL
+  # it falls back to the trusted reporter and passes.
+  qf_policy separate "${QF_OPTIONAL[@]}"
   echo 1 > "$QB_DIR/crecs.rc"
   run --separate-stderr "$PULL" wid origin 10
   _ok
@@ -159,7 +166,9 @@ _heading() { printf '### @%s \xc2\xb7 %s \xc2\xb7 comment %s' "$1" "$2" "$3"; }
 }
 
 @test "comments: a malformed comment-records read is reported as malformed" {
-  qf_policy separate
+  # Unknown to provenance (#716): QF_OPTIONAL lets the pull pass, so the
+  # read-failed line is main's.
+  qf_policy separate "${QF_OPTIONAL[@]}"
   printf 'not\ta\trecord\n' > "$QB_DIR/crecs.tsv"
   run --separate-stderr "$PULL" wid origin 9
   _ok

@@ -303,8 +303,9 @@ EOF
 
 @test "baseline: a user-level single_identity policy with the operator id as worker and approver turns trust on" {
   _wid
+  # github:2002 approved the shim's history (trust_fixture_history, #716).
   trust_fixture_policy "$POL" "$SCOPE" 'worker_identities = ["github:1001"]' \
-    'trusted_approvers = ["github:1001"]' 'single_identity = true' "$TRUST_FIXTURE_QUARANTINE"
+    'trusted_approvers = ["github:1001", "github:2002"]' 'single_identity = true' "$TRUST_FIXTURE_QUARANTINE"
   trust_fixture_quarantine_shim
   _pull
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; false; }
