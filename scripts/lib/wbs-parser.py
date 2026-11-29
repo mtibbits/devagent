@@ -55,8 +55,8 @@ ranks by), each `satisfies` then `objective` entry that is not
 then a `thinking` then `checking` value that is not one `MODEL_TOKENS` token
 (`model_value`; #890), then a `platform` value that is not `windows`, `linux`
 or `macos` or a `[list]` of distinct ones (`platform_value`; #1146), then each
-`depends_on` entry holding `:` that is not
-`<project>:<issue>` (once per distinct entry; #887).
+`depends_on` entry holding `:` that is not `<project>:<issue>` (once per
+distinct entry; #887).
 The parser never prints them; `wbs show` does, once each. Nodes built by
 hand (wbs update, wbs import) lack the field, so readers use `.get`.
 
@@ -267,17 +267,13 @@ def platform_value(meta: dict) -> tuple[list[str] | None, str | None]:
     if "platform" not in meta:
         return None, None
     v = meta["platform"]
-    if isinstance(v, str):
-        candidate = [v]
-    elif isinstance(v, list) and all(isinstance(e, str) for e in v):
-        candidate = list(v)
-    else:
-        shown = [str(e) for e in v] if isinstance(v, list) else str(v)
-        return None, PLATFORM_WARNING.format(_shown(shown))
-    if (candidate and all(e in PLATFORM_VALUES for e in candidate)
+    candidate = as_list(v)
+    if (candidate
+            and all(isinstance(e, str) and e in PLATFORM_VALUES for e in candidate)
             and len(set(candidate)) == len(candidate)):
-        return candidate, None
-    return None, PLATFORM_WARNING.format(_shown(v))
+        return list(candidate), None
+    shown = [str(e) for e in v] if isinstance(v, list) else str(v)
+    return None, PLATFORM_WARNING.format(_shown(shown))
 
 
 # The one estimate rule (#737; spec §13.1): `est` is agent time and `tok` the
@@ -416,8 +412,8 @@ def _node_warnings(meta: dict) -> list[str]:
     """A node's parse warnings, unprefixed, in a fixed check order.
 
     The one producer: #888 (satisfies/objective/h), #890 (thinking/checking),
-    #1146 (platform) and #887 (<project>:<issue>) add their checks here (and any parameters they
-    need). The `h` rule (`h_value`), the `depends_on` classifier
+    #1146 (platform) and #887 (<project>:<issue>) add their checks here (and
+    any parameters they need). The `h` rule (`h_value`), the `depends_on` classifier
     (`split_dep`) and the list-or-scalar reader (`as_list`) live in
     this module, and portfolio.py calls them; neither file re-spells them.
     The order pass calls `priority_rank` alone, so a check added here

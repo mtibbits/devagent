@@ -1108,9 +1108,10 @@ _wbs865_show() {
 
 # #1146: the platform key. wbs show warns on a malformed value on any row;
 # wbs update and wbs order neither check nor print it, and keep its bytes.
+WBS1146_TAIL="is not windows, linux or macos, or a [list] of distinct ones"
+
 @test "wbs show prints a malformed platform warning once per line (#1146)" {
-  local tail
-  tail="is not windows, linux or macos, or a [list] of distinct ones"
+  local v
   printf '%s\n' '# T' '' '- [ ] Root' \
     '  - [ ] a {issue: Issue-1, platform: Linux}' \
     '  - [ ] b {issue: Issue-2, platform: ubuntu}' \
@@ -1122,19 +1123,18 @@ _wbs865_show() {
     '  - [ ] h {issue: Issue-8, platform: macos}' > "$TMPDEV/WBS.md"
   bash "$REPO/scripts/wbs.sh" show testproj > "$TMPROOT/out" 2> "$TMPROOT/err"
   cmp "$TMPROOT/out" "$TMPDEV/WBS.md"
-  [ "$(wc -l < "$TMPROOT/err")" -eq 6 ]
-  grep -Fxq "wbs show: line 4: platform 'Linux' $tail" "$TMPROOT/err"
-  grep -Fxq "wbs show: line 5: platform 'ubuntu' $tail" "$TMPROOT/err"
-  grep -Fxq "wbs show: line 6: platform '[]' $tail" "$TMPROOT/err"
-  grep -Fxq "wbs show: line 7: platform '[linux, linux]' $tail" "$TMPROOT/err"
-  grep -Fxq "wbs show: line 8: platform '[windows, ubuntu]' $tail" "$TMPROOT/err"
-  grep -Fxq "wbs show: line 9: platform '' $tail" "$TMPROOT/err"
-  [ "$(grep -c 'line 1[01]:' "$TMPROOT/err")" -eq 0 ]
+  # exactly lines 4-9, once each; the legal lines 10-11 print nothing
+  local n=4
+  for v in Linux ubuntu '[]' '[linux, linux]' '[windows, ubuntu]' ''; do
+    printf "wbs show: line %d: platform '%s' %s\n" "$n" "$v" "$WBS1146_TAIL"
+    n=$((n + 1))
+  done > "$TMPROOT/want"
+  cmp "$TMPROOT/want" "$TMPROOT/err"
 }
 
 @test "wbs show warns on a malformed platform on a parent row (#1146)" {
   local want
-  want="wbs show: line 3: platform 'ubuntu' is not windows, linux or macos, or a [list] of distinct ones"
+  want="wbs show: line 3: platform 'ubuntu' $WBS1146_TAIL"
   printf '%s\n' '# T' '' '- [ ] Root {platform: ubuntu}' \
     '  - [ ] c {issue: Issue-1, platform: linux}' > "$TMPDEV/WBS.md"
   bash "$REPO/scripts/wbs.sh" show testproj > "$TMPROOT/out" 2> "$TMPROOT/err"
@@ -1177,7 +1177,7 @@ _wbs865_show() {
 }
 
 @test "wbs order and wbs update print no platform warning and keep a malformed line's bytes (#1146)" {
-  local cmd line
+  local cmd
   local -a bad=(
     '  - [ ] M1 {platform: Linux}'
     '  - [ ] M2 {platform: ubuntu}'
@@ -1188,15 +1188,13 @@ _wbs865_show() {
   )
   for cmd in order "update --offline"; do
     # Rebuilt each pass: the first command may reorder the file.
-    printf '%s\n' '# testproj WBS' '' '- [ ] E' \
-      '  - [ ] S {issue: Issue-1, priority: high}' "${bad[@]}" > "$TMPDEV/WBS.md"
+    _wbs865_order
+    printf '%s\n' "${bad[@]}" >> "$TMPDEV/WBS.md"
     # shellcheck disable=SC2086
     bash "$REPO/scripts/wbs.sh" $cmd testproj > /dev/null 2> "$TMPROOT/err"
     [ "$(grep -cF "wbs ${cmd%% *}: line 4: priority 'high' is not P0, P1, P2, P3 or P4; ignored" "$TMPROOT/err")" -eq 1 ]
     [ "$(grep -c "platform '" "$TMPROOT/err")" -eq 0 ]
-    for line in "${bad[@]}"; do
-      grep -Fxq -- "$line" "$TMPDEV/WBS.md"
-    done
+    [ "$(grep -Fxc -f <(printf '%s\n' "${bad[@]}") "$TMPDEV/WBS.md")" -eq "${#bad[@]}" ]
   done
 }
 
@@ -1359,7 +1357,7 @@ _wbs865_order() {
   spec131="$(sed -n '/^### 13.1 /,/^### 13.2 /p' "$REPO/docs/specs/2026-05-19-devagent-plugin-design.md" | tr -s ' \n' '  ')"
   tmpl="$(awk 'NR>1 && /^>/{print; f=1; next} f{exit}' "$REPO/templates/wbs_template.md" | tr -s ' \n' '  ')"
   cmd="$(sed -n '/^Subcommands:$/,/^Positional /p' "$REPO/commands/wbs.md" | tr -s ' \n' '  ')"
-  for a in 'is not windows, linux or macos, or a [list] of distinct ones' \
+  for a in "$WBS1146_TAIL" \
            '`platform` (#1146)' 'WSL' 'not inherited' 'any platform' \
            'every platform listed' 'in brackets' 'every issue source' \
            'Darwin' 'MINGW'; do
