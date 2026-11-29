@@ -565,7 +565,10 @@ quarantine_pull_guard() {
 # exact word PASS as no verdict). Out of scope a source prints nothing and
 # returns 0: pull's no-policy path calls quarantine_verdict without capturing
 # its status, under `set -e`. Append a source; never reorder the floor.
-QUARANTINE_SOURCES=(_quarantine_src_floor _quarantine_src_seam)
+# The provenance source (#716) reads a decision pull made before the verdict
+# (provenance.sh's provenance_decide, in _pull_staged): an in-scope caller
+# that has not decided gets no verdict, never a PASS.
+QUARANTINE_SOURCES=(_quarantine_src_floor _quarantine_src_provenance _quarantine_src_seam)
 
 quarantine_verdict() {
   local src out r tok detail

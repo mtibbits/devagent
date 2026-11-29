@@ -348,6 +348,9 @@ _v_setup() {
   _lib
   TRUST_IN_SCOPE=1
   declare -gA TRUST_VAL=([allowed_steering]='[]' [size_cap]=65536 [test_seams]=false)
+  # In scope pull decides the provenance before it asks for the verdict
+  # (#716): here it passed. A test about that source sets its own decision.
+  QUARANTINE_PROVENANCE=PASS
   BENIGN="$BATS_TEST_TMPDIR/benign.md"
   HOSTILE="$BATS_TEST_TMPDIR/hostile.md"
   printf '# acme/widgets#7 — t\n\n- State: open\n- Author: @a\n- Labels: bug\n- URL: u\n\n---\n\nPlain body.\n\n---\n\n## Comments (0)\n' > "$BENIGN"
@@ -699,12 +702,11 @@ _prov_details() {
 after [] []" ]
 }
 
-# _v_prov: _v_setup, with the provenance source listed in its place: after the
-# floor, before the seam. The list is explicit: the default QUARANTINE_SOURCES
-# does not carry the source. Each test sets the decision it is about.
+# _v_prov: _v_setup, for a test about the provenance source. The list it walks
+# is the production default, where the source has its place: after the floor,
+# before the seam. Each test sets the decision it is about.
 _v_prov() {
   _v_setup
-  QUARANTINE_SOURCES=(_quarantine_src_floor _quarantine_src_provenance _quarantine_src_seam)
 }
 
 # The verdict of a provenance QUARANTINE with this detail.

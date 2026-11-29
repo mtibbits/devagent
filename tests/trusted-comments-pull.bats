@@ -134,22 +134,26 @@ _heading() { printf '### @%s \xc2\xb7 %s \xc2\xb7 comment %s' "$1" "$2" "$3"; }
   done
 }
 
-@test "comments: a failing events renders none, and so does a failing comment-records" {
+@test "comments: a failing events quarantines, and a failing comment-records renders none" {
   qf_policy separate
   qf_crec 501 2002 2026-11-01T09:00:00Z "" 'SENTINEL-approver'
   # The guard's read is the stub's first plain events call; pull's own is the second.
+  # Without this pull's events nobody can say the issue was approved: it is
+  # quarantined with `provenance`, in either mode, and nothing is rendered
+  # (#716, D13; tests/provenance-pull.bats has the optional leg).
   echo 1 > "$QB_DIR/events.2.rc"
   run --separate-stderr "$PULL" wid origin 9
-  _ok
+  [ "$status" -eq 6 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
   local note
   note="trust: the post-fetch read failed (events exit 1); no comment is rendered and no release is honoured"
   [[ "$stderr" == *"pull.sh: $note"* ]]
-  grep -qF "$note" "$DEVDOC/Issue-9/checklist.md"
-  grep -qx '## Comments (?)' "$DEVDOC/Issue-9/issue.md"
-  grep -qxF "$FAILED_LINE" "$DEVDOC/Issue-9/issue.md"
-  run grep -c 'SENTINEL' "$DEVDOC/Issue-9/issue.md"
-  [ "$output" = 0 ]
+  [ "$(ls -A "$DEVDOC/Issue-9")" = QUARANTINE ]
+  [ "$(sed -n 3p "$DEVDOC/Issue-9/QUARANTINE")" = "reason provenance" ]
+  [ "$(sed -n 5p "$DEVDOC/Issue-9/QUARANTINE")" = "detail: provenance unknown approval read" ]
+  run grep -rl 'SENTINEL' "$DEVDOC" "$DA_HOME"
+  [ "$status" -eq 1 ]
   rm -f "$QB_DIR/events.2.rc" "$QB_DIR/events.n"
+  _fresh_tracker
   # A failed comment read is unknown to provenance (#716): under QF_OPTIONAL
   # it falls back to the trusted reporter and passes.
   qf_policy separate "${QF_OPTIONAL[@]}"

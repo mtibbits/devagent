@@ -92,8 +92,9 @@ _sow_parsed() {
 # comment-records and <rc> the verb's exit, or `malformed` when it exited 0
 # with output that does not parse: a dropped or unescapable line, an empty
 # kinds table, or a kinds line that is not `<kind> TAB <coverage>` in table
-# order. Returns 0 either way (a failed read never stops pull), 3 out of
-# scope (no call, SOW_READ untouched).
+# order. Returns 0 either way (the read itself never stops pull: #716's
+# provenance decision judges a failed one), 3 out of scope (no call, SOW_READ
+# untouched).
 # shellcheck disable=SC2034  # setter-globals
 sow_read_records() {
   [ "${TRUST_IN_SCOPE:-0}" = 1 ] || return 3

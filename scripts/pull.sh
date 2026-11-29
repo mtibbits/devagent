@@ -38,6 +38,8 @@ source "$PLUGIN_ROOT/scripts/lib/issue-source.sh"
 source "$PLUGIN_ROOT/scripts/lib/staging.sh"
 # shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/sow.sh"
+# shellcheck source=/dev/null
+source "$PLUGIN_ROOT/scripts/lib/provenance.sh"
 
 PULL_USAGE="usage: pull.sh <project> <issue-num> [--origin|--fork]"
 
@@ -51,22 +53,36 @@ PULL_USAGE="usage: pull.sh <project> <issue-num> [--origin|--fork]"
 #   4. sow_read_records: `events`, `events --kinds`, `comment-records`;
 #   5. sow_classify trusted_approvers: the trusted comments;
 #   6. sow_human_pass, before the render (which deletes events.tsv);
-#   7. staging_render from that structured input, with the canonical key;
-#   8. the verdict on "$STAGE_MD" (verbatim: the floor picks the spans
-#      sidecar by that exact path);
-#   9. the sow_hash shape check (sow_hash_check), then staging_promote.
-# A failed post-fetch read (4, 5) never stops pull: SOW_READ says so, the
-# render prints no comment, the human PASS is 0, and main prints the line
-# after PASS. No ticket byte is printed here: the backend's stderr is
-# discarded, and every exit but PASS and QUARANTINE dies (or refuses) with a
-# fixed message and nothing written. `trap staging_discard EXIT` is pull's
-# only EXIT trap. Each status is captured with `|| rc=$?`, so `set -euo
-# pipefail` cannot exit before the fixed message (Issue-589).
-# On QUARANTINE it prints _pull_pass_why_note's line first when a release
-# stands that the human PASS did not honour.
-# SETTER-GLOBAL (via sow.sh and staging.sh): SOW_READ, QUARANTINE_HUMAN_PASS,
-# SOW_PASS_WHY, STAGE_SOW; and STAGE_IMITATES (1 when the body imitates the
-# comments section). Call it bare.
+#   7. provenance_decide (#716; scripts/lib/provenance.sh): did a trusted
+#      approver approve this statement of work? Before the render too, which
+#      deletes the staged reads its fold opens, and on every pull, whatever
+#      the floor will say;
+#   8. staging_render from that structured input, with the canonical key;
+#   9. the verdict on "$STAGE_MD" (verbatim: the floor picks the spans
+#      sidecar by that exact path): the floor, then the decision of 7, then
+#      the seam;
+#  10. the sow_hash shape check (sow_hash_check), then staging_promote.
+# A failed post-fetch read (4, 5) does not stop pull by itself: SOW_READ says
+# so, the render prints no comment and the human PASS is 0. The provenance
+# decision counts it as `unknown`, which quarantines (#716, D13), unless the
+# policy says `provenance = "optional"`, `events` was read and its reporter
+# fallback passes: then main prints the line after PASS.
+# No ticket byte is printed here: the backend's stderr is discarded, and
+# every exit but PASS and QUARANTINE dies (or refuses) with a fixed message
+# and nothing written. `trap staging_discard EXIT` is pull's only EXIT trap.
+# Each status is captured with `|| rc=$?`, so `set -euo pipefail` cannot exit
+# before the fixed message (Issue-589).
+# On QUARANTINE it prints, in this order: _pull_pass_why_note's line, when a
+# release stands that the human PASS did not honour; then, when the
+# provenance decision is itself QUARANTINE, its record
+# (_pull_provenance_note; in work, appended to the checklist log too) and,
+# after a failed read, _pull_read_failed_note's line. A quarantine the
+# decision passed (the floor's, the seam's) prints no provenance line.
+# SETTER-GLOBAL (via sow.sh, provenance.sh and staging.sh): SOW_READ,
+# QUARANTINE_HUMAN_PASS, SOW_PASS_WHY, SOW_RELEASE_TIME, SOW_RELEASE_ACTOR,
+# QUARANTINE_PROVENANCE, QUARANTINE_PROVENANCE_DETAIL, PROV_RECORD, STAGE_SOW;
+# and STAGE_IMITATES (1 when the body imitates the comments section). Call it
+# bare.
 _pull_staged() {
   local project="$1" issue_id="$2" issue_dir="$3" devdoc="$4" backend="$5" repo="$6" num="$7"
   local backend_script="$PLUGIN_ROOT/scripts/issue/${backend}.sh" verdict rc fv=issue-fields
@@ -108,6 +124,9 @@ _pull_staged() {
   sow_human_pass || rc=$?
   [[ "$rc" -eq 0 ]] || die "the human PASS of ${repo}#${num} could not run (exit $rc); nothing was written"
   rc=0
+  provenance_decide || rc=$?
+  [[ "$rc" -eq 0 ]] || die "the provenance of ${repo}#${num} could not be decided (exit $rc); nothing was written"
+  rc=0
   staging_render "$repo" "$num" "$QK_KEY" || rc=$?
   if [[ "$rc" -ne 0 ]]; then
     [[ "$rc" -ne 3 || -z "$STAGE_REASON" ]] \
@@ -120,6 +139,18 @@ _pull_staged() {
     "0:QUARANTINE "*)
       staging_discard
       [[ -z "${SOW_PASS_WHY:-}" ]] || info "$(_pull_pass_why_note)"
+      # #716: the decider's record, keyed on its own verdict and never on the
+      # token: the floor's token may stand before a provenance QUARANTINE, and
+      # the seam's `provenance` beside a provenance PASS. In work it goes to
+      # the checklist log too, in a subshell: a log that cannot be written
+      # (log_append dies) must not stop the quarantine. Then what a failed
+      # read was, since the record's `cause=read` does not name the verb.
+      if [[ "${QUARANTINE_PROVENANCE:-}" == QUARANTINE ]]; then
+        info "$(_pull_provenance_note)"
+        [[ ! -f "$issue_dir/checklist.md" ]] \
+          || ( log_append "$issue_dir" pull "$(_pull_provenance_note)" ) || true
+        [[ "${SOW_READ:-}" == ok ]] || info "$(_pull_read_failed_note)"
+      fi
       quarantine_verdict_split "$verdict"
       quarantine_pull_quarantine "$project" "$issue_id" "$issue_dir" "$QV_TOKEN" "$QV_DETAIL" ;;
     0:PASS) ;;
@@ -150,6 +181,13 @@ _pull_read_failed_what() {
 _pull_read_failed_note() {
   printf 'trust: the post-fetch read failed (%s); no comment is rendered and no release is honoured\n' \
     "$(_pull_read_failed_what)"
+}
+
+# _pull_provenance_note: the provenance decision's record as pull prints and
+# logs it (#716), on stdout. PROV_RECORD is provenance_decide's: one line of
+# PROV_RECORD_RE, so fixed words, a tracker time and an account id.
+_pull_provenance_note() {
+  printf 'trust: provenance %s\n' "$PROV_RECORD"
 }
 
 # _pull_pass_why_note: on a QUARANTINE verdict, the line that says why a
@@ -537,6 +575,13 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
     trust_rec="$(trust_run_record "$backend" "$repo" "$num")"
     log_append "$issue_dir" "pull" "$trust_rec"
     info "$trust_rec"
+    # #716: the provenance decision this pull passed on, as the decider
+    # recorded it. A quarantine never comes here: _pull_staged printed its
+    # record before it exited.
+    if [[ -n "${PROV_RECORD:-}" ]]; then
+      log_append "$issue_dir" "pull" "$(_pull_provenance_note)"
+      info "$(_pull_provenance_note)"
+    fi
     # #953 redmr: a body that imitates the comments section is the author's
     # text; say so (spec §9.3).
     if [[ "${STAGE_IMITATES:-0}" == 1 ]]; then
@@ -544,8 +589,9 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
       log_append "$issue_dir" "pull" "$imitates_note"
       info "$imitates_note"
     fi
-    # #953: a failed post-fetch read (events, events --kinds or
-    # comment-records) did not stop the pull; say what it cost.
+    # #953: a failed post-fetch read (events --kinds or comment-records)
+    # did not stop the pull: the provenance decision passed it on the
+    # reporter fallback (#716, D13). Say what it cost.
     if [[ "${SOW_READ:-}" != ok ]]; then
       local read_note
       read_note="$(_pull_read_failed_note)"
