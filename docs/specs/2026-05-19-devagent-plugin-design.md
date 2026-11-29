@@ -3648,8 +3648,10 @@ so steering labels go on first; and an approval label with a name that
 starts `tier:` fails `steering` against itself.
 
 **Absence is not evidence.** A rule that cannot be judged is `unknown`,
-never `pass`. The record's `cause` says why, for the first unknown rule in
-the order above:
+never `pass`. The record's `cause` is `-` unless the result is `unknown`:
+a `fail` result prints `cause=-` even when another rule printed `unknown`.
+When the result is `unknown`, `cause` says why, for the first unknown rule
+in the order above:
 
 | Cause | The rule is unknown because |
 |---|---|

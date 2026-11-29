@@ -392,8 +392,10 @@ turns off prints `off` however far the read got, except that the
 `optional` fallback always runs `reporter`. `na` means there is no
 effective approval to judge the rule against. `via`, `at` and `by` name
 the effective approval: `label`, `status` or `release`, its time, and the
-approver's account id. `cause` says why the first unknown rule is unknown:
-`read`, `history`, `created`, `coverage` or `actor`.
+approver's account id. `cause` is `-` unless the result is `unknown`; then
+it says why the first unknown rule is unknown: `read`, `history`,
+`created`, `coverage` or `actor`. A `fail` result prints `cause=-` even
+when another rule printed `unknown`.
 
 **A provenance quarantine.** The marker's reason is `provenance`, and its
 `detail:` line names the first rule that decided, with the cause of an
@@ -409,11 +411,20 @@ release alone is enough:
 | `provenance fail steering` | Yes: the labels applied before the release now come before the approval. | |
 | `provenance fail independence` | Only when the releaser neither created the issue nor edited its title or body before releasing. | Another approver releases it, or the policy sets `approver_not_author = false`. |
 | `provenance fail reporter` | No. | The creator joins `trusted_reporters`, or the policy sets `require_trusted_reporter = false`. |
-| `provenance unknown <rule> read` | Yes, on the first pull whose read works. | Nothing. Under `provenance = "optional"`, a failed `events --kinds` or `comment-records` read falls back to the reporter rule instead of quarantining; a failed `events` read never does. |
+| `provenance unknown <rule> read` | Yes, on the first pull whose read works. | Nothing. Under `provenance = "optional"`, a failed `events --kinds` or `comment-records` read falls back to the reporter rule, which passes only when the creator is in `trusted_reporters`; a failed `events` read quarantines in both modes. |
 | `provenance unknown <rule> coverage` | No: the backend does not report a kind the rule needs in full. | A backend that does; or `provenance = "optional"` with the creator in `trusted_reporters`, unless the kind is `created`, which the fallback's reporter rule needs in full too; or, for `independence`, `approver_not_author = false`; or, for `reporter`, `require_trusted_reporter = false`. |
 | `provenance unknown approval actor` | Yes: the release is an approval by a known account. | |
 | `provenance unknown independence actor`, `provenance unknown reporter actor` | No: the creator, or an earlier editor, is unknown. | The policy turns the rule off; or, when only an editor is unknown, `provenance = "optional"` with the creator in `trusted_reporters`. |
 | `provenance unknown approval history`, `provenance unknown approval created` | No: the backend gave no history, or none with a `created` record. | A backend fix. `optional` does not help: the reporter rule needs the creator. |
+
+A release is judged by every rule, like any other approval, so it can end
+one detail and surface the next. A release by the approver who edited the
+body, or by the issue's creator, ends `provenance fail unedited` and then
+fails `independence`. And the release becomes the effective approval, so
+a release by the creator fails `independence` even when another
+approver's label approval had passed until then (the creator releasing a
+floor quarantine, for example). In each case another approver releases
+the new quarantine, or the policy sets `approver_not_author = false`.
 
 The floor comes first. When a floor check quarantines the ticket, the
 marker carries the floor's token and no provenance detail: a provenance

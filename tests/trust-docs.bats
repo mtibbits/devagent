@@ -502,6 +502,17 @@ _prov_rules() {
   _has "pull.md's coverage row" "$cell" 'unless the kind is `created`' \
     'for `independence`, `approver_not_author = false`' \
     'for `reporter`, `require_trusted_reporter = false`'
+  # The read row: the fallback is no pass of its own.
+  cell="$(grep -F '| `provenance unknown <rule> read` |' <<<"$sec")"
+  [ "$(grep -c . <<<"$cell")" -eq 1 ]
+  _has "pull.md's read row" "$cell" 'passes only when the creator is in `trusted_reporters`'
+  _lacks "pull.md's read row" "$cell" 'instead of quarantining'
+  # A release is one more approval: it can end one detail and meet the next.
+  _has "pull.md trust section" "$fsec" 'A release is judged by every rule, like any other approval' \
+    'it can end one detail and surface the next' \
+    'ends `provenance fail unedited` and then fails `independence`'
+  # `cause` belongs to an unknown result only.
+  _has "pull.md trust section" "$fsec" '`cause` is `-` unless the result is `unknown`'
   # The die that writes nothing: the doc's words are the code's, and the
   # exit-1 list names it.
   _has "pull.md trust section" "$fsec" \
@@ -578,6 +589,8 @@ _prov_rules() {
     '`fallback=reporter`' 'a failed `events` read quarantines in both modes' \
     'the provenance of <repo>#<num> could not be decided (exit <rc>); nothing was written' \
     'prints `off`'
+  # `cause` belongs to an unknown result only.
+  _has "spec §8.2 provenance" "$f82" '`cause` is `-` unless the result is `unknown`'
   # The residuals: a renamed label, clock skew, the deletion kinds and
   # GitHub's self-deletion.
   _has "spec §8.2 provenance" "$f82" 'rename a label already on the issue to a `tier:*` name' \
