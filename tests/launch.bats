@@ -679,3 +679,61 @@ _plant_install() {
   [ -z "$output" ]
   [[ "$stderr" == *"devagent's launch.sh not found"* ]]
 }
+
+# --- Task 6: docs ---
+
+# _hosts_section — docs/configuration.md from "## Hosts" to the next "## " heading.
+_hosts_section() {
+  awk '/^## Hosts$/ { on = 1; print; next } on && /^## / { exit } on { print }' \
+    "$PLUGIN_ROOT/docs/configuration.md"
+}
+
+@test "docs: configuration.md documents [hosts] and [launch]" {
+  local section opt
+  section="$(_hosts_section)"
+  [ -n "$section" ]
+  for opt in BatchMode=yes StrictHostKeyChecking=yes UpdateHostKeys=no CheckHostIP=no \
+             ConnectTimeout=5 ssh_program '[hosts.<name>]' 'Permission denied (publickey)' \
+             default_host_id 'Unknown keys' "launch: config: [hosts.<n>] has no hostname"; do
+    grep -qF -- "$opt" <<<"$section" || { echo "missing: $opt" >&2; return 1; }
+  done
+  # The anatomy excerpt carries the commented tables.
+  grep -qE '^# \[hosts\.' "$PLUGIN_ROOT/docs/configuration.md"
+}
+
+@test "docs: the skeleton carries the commented tables and still parses" {
+  local skel="$PLUGIN_ROOT/templates/config.toml.skel" rendered="$BATS_TEST_TMPDIR/skel.toml"
+  grep -qE '^# \[hosts\.' "$skel"
+  grep -qE '^# ssh_program' "$skel"
+  grep -qF 'the same table can be copied to every machine' "$skel"
+  sed 's/{{[A-Z_]*}}/p/g' "$skel" > "$rendered"
+  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" validate "$rendered"
+  run python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" list-tables "$rendered"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"project.p"* ]]        # positive control: the tables are listed
+  ! grep -qE '^(hosts|launch)' <<<"$output"
+}
+
+@test "docs: FR-144 names the table" {
+  run grep -A6 -E '^- FR-144:' "$PLUGIN_ROOT/docs/requirements.md"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"one table"* ]]
+  [[ "$output" == *"host-key checking"* ]]
+  [[ "$output" == *"{refines: SR-12}"* ]]
+  [ "$(grep -c '^- FR-144:' "$PLUGIN_ROOT/docs/requirements.md")" -eq 1 ]
+}
+
+@test "docs: the spec carries the tables, the command row and the helpers" {
+  local spec="$PLUGIN_ROOT/docs/specs/2026-05-19-devagent-plugin-design.md"
+  grep -qE '^# \[hosts\.' "$spec"
+  grep -qF '`[hosts.<name>]` (#1152)' "$spec"
+  grep -qF '| `/devagent:launch --list` |' "$spec"
+  grep -qF 'hosts.py + hosts.sh' "$spec"
+  grep -qF 'launch_table.py' "$spec"
+}
+
+@test "docs: the changelog fragment names the command" {
+  grep -qF '/devagent:launch' "$PLUGIN_ROOT/changelog.d/1152.md"
+  # The bold title may wrap, as other fragments' do.
+  tr '\n' ' ' < "$PLUGIN_ROOT/changelog.d/1152.md" | grep -qE '^- \*\*Added: [^*]*\(#1152\)\.\*\*'
+}

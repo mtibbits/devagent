@@ -129,6 +129,18 @@ ship_as_draft = false
 # windows_per_week = 10                 # example: windows used a week
 # operator_hours_per_agent_hour = 0.25  # example: optional; your hours per agent hour
 
+# Other machines for /devagent:launch (#1152), optional: one table of every Claude
+# session on this machine and these. Each machine finds its own entry by hostname,
+# so the same table can be copied to every machine. An entry without ssh is
+# listed only on its own machine (a Windows laptop). See docs/configuration.md "Hosts".
+# [hosts.laptop]
+# hostname = "LAPTOP-1"
+# [hosts.nuc]
+# hostname = "nuc"
+# ssh = "nuc"                     # an ssh destination; host key already known, no prompt
+# [launch]
+# ssh_program = "C:/Windows/System32/OpenSSH/ssh.exe"   # optional; this is the Windows default
+
 [project.{{PROJECT}}]
 source_dir       = "{{SOURCE_DIR}}"
 devdoc_dir       = "{{DEVDOC_DIR}}"

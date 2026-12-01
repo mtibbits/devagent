@@ -108,6 +108,8 @@ devAgent/
 │   │                        #   portfolio-schema.json + portfolio-check.py — #725,
 │   │                        #   portfolio.py — #726 portfolio producer,
 │   │                        #   milestones.py — #734 milestone rows,
+│   │                        #   hosts.py + hosts.sh — #1152 the [hosts]/[launch] reader and the hardened ssh call,
+│   │                        #   launch_table.py — #1152 the /devagent:launch table renderer,
 │   │                        #   devdoc-repo.sh — #749 devDoc owned-path commits + repository lock + #1148 sync with origin + #1055 best-effort folder commit,
 │   │                        #   disk-issue.py — #1008 disk issue file reader/writer,
 │   │                        #   issue-source.sh — #1099 --origin/--fork flag parse + default issue source,
@@ -226,6 +228,15 @@ actuals_max_age_hours = 24               # #735: cleanup rebuilds <devagent_home
 # tokens_per_window = 60000000          # example
 # windows_per_week = 10                 # example
 # operator_hours_per_agent_hour = 0.25  # example (the one optional key)
+
+# #1152: other machines for /devagent:launch, optional; the same tables on every machine.
+# [hosts.laptop]
+# hostname = "LAPTOP-1"                 # no ssh: listed only on its own machine
+# [hosts.nuc]
+# hostname = "nuc"
+# ssh = "nuc"
+# [launch]
+# ssh_program = "C:/Windows/System32/OpenSSH/ssh.exe"
 
 [project.volk]
 source_dir       = "~/src/volk"
@@ -365,6 +376,15 @@ ties go to the project holding fewer lanes, then by name;
 tokens and operator hours beyond the reservations are shared by weight 1/priority.
 The types, ranges, rule strings and document are pinned in `docs/configuration.md`
 "Capacity"; #957 reproduces the rule strings.
+
+`[hosts.<name>]` (#1152) names the other machines `/devagent:launch --list` reads: a
+`hostname` (this machine is the entry whose hostname matches its own, ignoring case) and an
+optional `ssh` destination; `[launch] ssh_program` overrides the ssh program (default:
+Windows OpenSSH under Git Bash when present, else `ssh`). `scripts/lib/hosts.py` refuses an
+invalid table before anything runs (exit 3, one `launch: config: …` line per violation); a
+missing config is no table. Each machine is asked once, in parallel, over one ssh call with
+host-key checking enforced and one fixed remote command. The keys, rules and lines are
+pinned in `docs/configuration.md` "Hosts".
 
 ### 3.3 Per-project state (`~/.claude/devagent/state/<project>.toml`)
 
