@@ -63,9 +63,10 @@ gg_decide() {
 }
 case ${BASH_SOURCE[0]} in */*) _hc_dir=${BASH_SOURCE[0]%/*} ;; *) _hc_dir=. ;; esac
 # The `||` context keeps an inherited errexit (SHELLOPTS, BASH_ENV) from turning an
-# off answer into the hook's exit status: fail-open.
+# off answer into the hook's exit status: fail-open. A library that sources but lacks
+# hook_gate (a partial install) takes the inline gate too: rc 127 must not read as off.
 # shellcheck source=/dev/null
-if source "$_hc_dir/lib/hook-common.sh" 2>/dev/null; then
+if source "$_hc_dir/lib/hook-common.sh" 2>/dev/null && declare -F hook_gate >/dev/null; then
   hook_gate git_guard gg_decide || exit 0
 else
   gg_decide || exit 0

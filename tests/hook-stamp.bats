@@ -501,6 +501,20 @@ _aged_leg() {
   [ "$status" -eq 0 ]
 }
 
+@test "git-guard: a lib that loads without hook_gate → today's gate still denies (#1234)" {
+  _safety_fixture
+  export DEVAGENT_ACTIVE_PROJECT=acme
+  mkdir -p "$BATS_TEST_TMPDIR/partlib/lib"
+  cp "$REPO/hooks/git-guard.sh" "$BATS_TEST_TMPDIR/partlib/"
+  printf '# a partial install: sources fine, defines no hook_gate\n' > "$BATS_TEST_TMPDIR/partlib/lib/hook-common.sh"
+  _cfg git_guard
+  run bash "$BATS_TEST_TMPDIR/partlib/git-guard.sh" <<<"$(_input git-guard)"
+  [ "$status" -eq 2 ]
+  _cfg
+  run bash "$BATS_TEST_TMPDIR/partlib/git-guard.sh" <<<"$(_input git-guard)"
+  [ "$status" -eq 0 ]
+}
+
 # --- per-pin ----------------------------------------------------------------------
 
 @test "per-pin: two pins alternating keep their own stamps (#1234)" {

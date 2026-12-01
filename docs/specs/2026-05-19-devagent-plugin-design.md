@@ -3149,7 +3149,9 @@ input put in place with an old mtime (`mv` of a prepared file, `cp -p`, `rsync -
 filesystem and this host (network or synced homes) stays hidden for up to 600 s.
 `/devagent:doctor` clears every stamp, which forces a rebuild. Tests reach the slow
 path through the `DEVAGENT_TEST_HOOK_STAMP_SEAM` seam. A stale stamp costs the write's
-two program starts (`touch`, `mv`) once per guard and pin per input edit or age bound.
+two program starts (`touch`, `mv`) on each call within about 3 s of an input edit (the
+rebuilt stamp's mtime, start − 2, is not yet newer than the edit), then once per guard
+and pin per age bound.
 Keep the stack small
 (today: git-guard + active-pointer-guard + commit-guard on Bash; #457 may add more)
 and each hook's MATCH path allocation-light (short-circuit before any

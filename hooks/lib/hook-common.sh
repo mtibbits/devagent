@@ -183,6 +183,9 @@ hook_stamp_write() {
     "$DEVAGENT_TEST_HOOK_STAMP_SEAM" "$key" </dev/null >/dev/null 2>&1
   fi
   _hook_stamp_path_set "$key" || return 0
+  # Defence in depth: the _nopointer+project rule below (pointer vanished) and the -nt
+  # check against _active.toml (pointer appeared) already keep such a stamp from being
+  # trusted. Do not lean on this line alone, and do not drop either of those for it.
   [ -z "$want" ] || [ "$want" = "$HOOK_STAMP_PIN" ] || return 0
   [ "$HOOK_STAMP_PIN" = _nopointer ] && [ -n "$resolved" ] && return 0
   _hook_epoch_ok "$start" || return 0
