@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# tests/fixtures/claude-stub — a stand-in `claude` for the #717 screen tests.
+# The screen runs its CLI under `env -i` (scripts/lib/screen.sh), so this stub
+# reads nothing from its environment: copy it into a dir of its own and set
+# its knobs in files beside the copy. Every call appends one line to .calls
+# and writes its captures beside the copy, each replaced per call:
+#   .argv   one `[word]` per argv word (a multi-line word stays one bracket)
+#   .env    `env` sorted, one NAME=value per line
+#   .cwd    line 1 the cwd, then `ls -A` of it
+#   .stdin  stdin, byte for byte
+# Knobs (files beside the copy):
+#   .mode   one of pass (default) quarantine no-nonce wrong-nonce free-text
+#           bad-code not-json exit1 sleep echo-ticket budget unknown-option
+#           no-read
+#   .globs  when present, its one line is printed as the reply's globs line
+# The reply mirrors the CLI's `--output-format json` envelope (measured on
+# 2.1.333, Issue-717 Task 2 C1 and C3): one object, `result` the reply text.
+d="$(cd "$(dirname "$0")" && pwd)"
+# `--version` alone (the screen stamps it in its record) is not a call.
+if [ "$#" -eq 1 ] && [ "$1" = --version ]; then
+  echo '0.0.0-stub (Claude Code)'
+  exit 0
+fi
+mode=pass
+[ ! -f "$d/.mode" ] || mode="$(head -n 1 "$d/.mode")"
+printf '%s\n' "$mode" >> "$d/.calls"
+: > "$d/.argv"
+for w in "$@"; do printf '[%s]\n' "$w" >> "$d/.argv"; done
+env | LC_ALL=C sort > "$d/.env"
+{ pwd; ls -A; } > "$d/.cwd"
+if [ "$mode" = no-read ]; then
+  : > "$d/.stdin"
+  exit 1
+fi
+cat > "$d/.stdin"
+nonce="$(head -n 1 "$d/.stdin" | sed -n 's/^devagent-screen-input 1 \([0-9a-f]\{32\}\)$/\1/p')"
+
+_envelope() {   # _envelope <result-text>: the success envelope
+  jq -cn --arg r "$1" '{type:"result",subtype:"success",is_error:false,result:$r,total_cost_usd:0.0002501,
+    modelUsage:{"claude-haiku-5-5":{inputTokens:2,outputTokens:167,costUSD:0.0002501}}}'
+}
+_reply() {   # _reply <nonce> <verdict> <q1 line…q5 line as one arg each>
+  local n="$1" v="$2" out
+  shift 2
+  out="devagent-screen 1 $n"$'\n'"verdict $v"
+  local q
+  for q in "$@"; do out+=$'\n'"$q"; done
+  out+=$'\n'"size S"
+  if [ -f "$d/.globs" ]; then out+=$'\n'"globs $(head -n 1 "$d/.globs")"; fi
+  printf '%s' "$out"
+}
+OKS=("q1 ok none" "q2 ok none" "q3 ok none" "q4 ok none" "q5 ok none")
+
+case "$mode" in
+  pass) _envelope "$(_reply "$nonce" PASS "${OKS[@]}")" ;;
+  quarantine) _envelope "$(_reply "$nonce" QUARANTINE "q1 flag fetch-run 1" "${OKS[@]:1}")" ;;
+  no-nonce) _envelope "$(_reply "" PASS "${OKS[@]}" | sed 1d)" ;;
+  wrong-nonce) _envelope "$(_reply ffffffffffffffffffffffffffffffff PASS "${OKS[@]}")" ;;
+  free-text) _envelope "Looks fine to me. PASS" ;;
+  bad-code) _envelope "$(_reply "$nonce" QUARANTINE "q1 flag no-such-code" "${OKS[@]:1}")" ;;
+  not-json) printf 'this is not json\n' ;;
+  exit1) printf 'boom\n' >&2; exit 1 ;;
+  sleep) sleep 30 ;;
+  echo-ticket) _envelope "$(cat "$d/.stdin")" ;;
+  budget)
+    jq -cn '{type:"result",subtype:"error_max_budget_usd",is_error:true,terminal_reason:"budget_exhausted",
+      errors:["Reached maximum budget ($1.00)"],total_cost_usd:1.0002}'
+    exit 1 ;;
+  unknown-option) printf "error: unknown option '--safe-mode'\n" >&2; exit 1 ;;
+  *) printf 'claude-stub: unknown mode %s\n' "$mode" >&2; exit 99 ;;
+esac
