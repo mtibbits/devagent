@@ -51,11 +51,13 @@ hook_home() { printf '%s\n' "${DA_HOME:-$HOME/.claude/devagent}"; }
 # then the state/_active.toml pointer. Empty (unset) ⇒ defaults-only. Leaves it in
 # HOOK_ACTIVE_PROJECT: no subshell under a pin, one (the pointer awk, captured the way
 # hook_active_project always captured it) when unpinned (#1234). Trailing newlines in
-# the pin and in DA_HOME are stripped, as the $(...) captures this replaced did.
+# the pin and in DA_HOME are stripped, as the $(...) captures this replaced did. "Pinned"
+# is decided on the raw value, before stripping, so a newline-only pin stays pinned and
+# defaults-only, as before.
 _hook_active_project_set() {
   local p="${DEVAGENT_ACTIVE_PROJECT:-}"
-  while [[ $p == *$'\n' ]]; do p=${p%$'\n'}; done
   if [ -n "$p" ]; then
+    while [[ $p == *$'\n' ]]; do p=${p%$'\n'}; done
     HOOK_ACTIVE_PROJECT=$p
     return 0
   fi
