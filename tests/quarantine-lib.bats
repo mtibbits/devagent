@@ -689,6 +689,33 @@ _prov_details() {
   done
 }
 
+@test "marker: every screen detail round-trips and a near miss does not (#717)" {
+  _lib
+  local d tok
+  local -a details=()
+  # Every parser code (screen_parse.py codes, the single source) and every cause.
+  mapfile -t details < <(python3 -I "$PLUGIN_ROOT/scripts/lib/screen_parse.py" codes | sed 's/^/screen /')
+  [ "${#details[@]}" -eq 12 ]
+  for d in platform cli-absent managed timeout exit budget cli-version envelope nonce grammar; do
+    details+=("screen-failed $d")
+  done
+  for d in "${details[@]}"; do
+    tok="${d%% *}"
+    quarantine_marker_write "$D" "$QKEY" "$tok" 2026-11-02T10:00:00Z 41 "$d"
+    [ "$(sed -n 5p "$D/QUARANTINE")" = "detail: $d" ] || { echo "detail '$d' not on line 5" >&2; return 1; }
+    quarantine_marker_read "$D"
+    [ "$QM_DETAIL" = "$d" ] || { echo "detail '$d' read back as '$QM_DETAIL'" >&2; return 1; }
+    [ "$QM_REASON" = "$tok" ]
+  done
+  # Near misses, through the anchored standalone form and the marker.
+  for d in 'screen q1 xl' 'screen-failed' 'screen' 'screen q6 xl' 'screen q2 fetch-run' 'screen q1 fetch-run ' \
+           'screen-failed nope' ' screen q5 xl' 'screen q1 fetch-run 3' 'screen-failed timeout x'; do
+    [[ ! "$d" =~ ^${QUARANTINE_DETAIL_SCREEN_RE}$ ]] || { echo "near miss '$d' matches the screen form" >&2; return 1; }
+    quarantine_marker_write "$D" "$QKEY" screen 2026-11-02T10:00:00Z 41 "$d"
+    [ "$(sed -n 5p "$D/QUARANTINE")" = "" ] || { echo "near miss '$d' was written" >&2; return 1; }
+  done
+}
+
 @test "quarantine.sh resets QUARANTINE_PROVENANCE when sourced (#716)" {
   # A decision inherited from the environment must never pass a pull: both
   # globals read empty once the file is sourced. The `before` line is the
