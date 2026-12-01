@@ -63,12 +63,9 @@ DEVAGENT_TEMPLATE_KEYS=(
 #   _TEMPLATE_BATCH_VAL[k]      dotted key -> its stdout as $( ) captures it (assoc)
 #   _TEMPLATE_BATCH_DEVDOC      template_devdoc_dir <project>, computed at load
 #   _TEMPLATE_BATCH_PLUGIN_DIR  template_plugin_dir, computed at load
-# Only template_list loads it, and it clears it on every return path. Declared
-# here with -g, so a lib sourced inside a function (the bats legs) still makes
-# them global; an assoc array cannot be exported, and the scalars are reset
-# here, so an inherited value is never consulted (register Issue-570).
-declare -gA _TEMPLATE_BATCH_RC=() _TEMPLATE_BATCH_VAL=()
-declare -g _TEMPLATE_BATCH_PROJECT="" _TEMPLATE_BATCH_DEVDOC="" _TEMPLATE_BATCH_PLUGIN_DIR=""
+# Only template_list loads it, and it clears it on every return path. The
+# globals are declared at the END of this file, after potholes.sh's bash-version
+# gate (see there).
 
 _template_batch_clear() {
   _TEMPLATE_BATCH_RC=() _TEMPLATE_BATCH_VAL=()
@@ -308,3 +305,12 @@ template_show() {
 # #611: layer helpers for the potholes register (need the functions above).
 # shellcheck source=/dev/null
 source "$DEVAGENT_ROOT/scripts/lib/potholes.sh"
+
+# #795: template_list's batch globals. Declared only here, AFTER potholes.sh's
+# bash >= 4.4 gate, so an old bash meets that gate's named message rather than
+# `declare: -g: invalid option`. -g keeps them global when this lib is sourced
+# inside a function (the bats legs). An assoc array cannot be exported, and the
+# scalars are reset here, so an inherited value is never consulted (register
+# Issue-570).
+declare -gA _TEMPLATE_BATCH_RC=() _TEMPLATE_BATCH_VAL=()
+declare -g _TEMPLATE_BATCH_PROJECT="" _TEMPLATE_BATCH_DEVDOC="" _TEMPLATE_BATCH_PLUGIN_DIR=""

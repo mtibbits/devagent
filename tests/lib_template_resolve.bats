@@ -122,3 +122,14 @@ EOF
   [ "$(declare -p _TEMPLATE_BATCH_RC)" = 'declare -A _TEMPLATE_BATCH_RC=()' ]
   [ -z "${_TEMPLATE_BATCH_PROJECT}" ]
 }
+
+@test "template_resolve.sh runs no declare before potholes.sh's bash-version gate (#795)" {
+  # potholes.sh (sourced at the resolver's end) names the bash >= 4.4 floor so an
+  # old bash fails with that cause, not `declare: -g: invalid option`. A
+  # top-level declare (bash >= 4.2 for -g, 4.0 for -A) above that source line
+  # would run first and pre-empt the named message under set -e.
+  local f="${DEVAGENT_LIB}/template_resolve.sh" early
+  grep -qE '^source .*/scripts/lib/potholes\.sh"?$' "$f"
+  early="$(awk '/^source .*\/scripts\/lib\/potholes\.sh/ {exit} /^(declare|typeset) / {print FNR ": " $0}' "$f")"
+  [ -z "$early" ] || { echo "top-level declare before the potholes.sh gate:"; echo "$early"; false; }
+}
