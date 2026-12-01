@@ -213,3 +213,386 @@ EOF
   [ "$(ssh_calls)" -eq 2 ]
   [ "$(ssh_calls winssh)" -eq 0 ]
 }
+
+# --- Task 4: launch.sh ---
+
+NO_OTHERS='launch: no other machines are configured; add [hosts.<name>] tables to config.toml (see docs/configuration.md, "Hosts")'
+
+# _answer <dest|local> — that machine's claude answers one interactive session named
+# on-<dest>, so each machine's row can be found by name.
+_answer() {
+  printf '[{"kind":"interactive","status":"busy","name":"on-%s","cwd":"/w/p","startedAt":0,"pid":1}]\n' \
+    "$1" > "$FIX/$1.out"
+}
+
+# _stubs <this-hostname> — the usual stubs: hostname, Linux uname, ssh and claude.
+_stubs() {
+  stub_hostname "$1"
+  stub_uname Linux
+  stub_ssh_at "$STUBBIN/ssh"
+  stub_claude
+}
+
+# _row <host> — the table row whose HOST cell is <host>.
+_row() {
+  printf '%s\n' "$output" | grep -E "^(  |! )$1 " | head -n 1
+}
+
+@test "list: three machines print one table" {
+  _three_entries
+  _stubs lap
+  _answer local; _answer nuc; _answer me@desk
+  run --separate-stderr "$LAUNCH" --list 3>&-
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+  [[ "${lines[0]}" == "  HOST  KIND"* ]]
+  [[ "$(_row lap)" == *"on-local"* ]]
+  [[ "$(_row nuc)" == *"on-nuc"* ]]
+  [[ "$(_row desk)" == *"on-me@desk"* ]]
+  [ "${#lines[@]}" -eq 4 ]
+  [ "$(claude_calls)" -eq 1 ]
+  [ "$(ssh_calls)" -eq 2 ]
+  # The local query asks for every session, as the remote command does.
+  [ "$(tr '\0' ' ' < "$(ls "$LOG"/claude.*)")" = "agents --json --all " ]
+}
+
+@test "list: this machine is queried without ssh" {
+  write_cfg <<'EOF'
+[hosts.nuc]
+hostname = "nuc"
+ssh = "nuc"
+EOF
+  _stubs NUC
+  _answer local
+  run --separate-stderr "$LAUNCH" --list 3>&-
+  [ "$status" -eq 0 ]
+  [ "$(ssh_calls)" -eq 0 ]
+  [ "$(claude_calls)" -eq 1 ]
+  [[ "$(_row nuc)" == *"on-local"* ]]
+  [ "${lines[-1]}" = "$NO_OTHERS" ]
+}
+
+@test "list: no matching entry labels this machine local" {
+  write_cfg <<'EOF'
+[hosts.nuc]
+hostname = "nuc"
+ssh = "nuc"
+EOF
+  _stubs lap
+  _answer local; _answer nuc
+  run --separate-stderr "$LAUNCH" --list 3>&-
+  [ "$status" -eq 0 ]
+  [[ "$(_row local)" == *"on-local"* ]]
+  [[ "$(_row nuc)" == *"on-nuc"* ]]
+  [ "$(ssh_calls)" -eq 1 ]
+}
+
+@test "list: an entry without ssh is local on its own machine and a note elsewhere" {
+  write_cfg <<'EOF'
+[hosts.lap]
+hostname = "lap"
+[hosts.nuc]
+hostname = "nuc"
+ssh = "nuc"
+EOF
+  _stubs lap
+  _answer local; _answer nuc
+  run --separate-stderr "$LAUNCH" --list 3>&-
+  [ "$status" -eq 0 ]
+  [[ "$(_row lap)" == *"on-local"* ]]
+  [ "$(ssh_calls)" -eq 1 ]
+  rm -f "${LOG:?}"/ssh.* "${LOG:?}"/claude.*
+  stub_hostname nuc
+  run --separate-stderr "$LAUNCH" --list 3>&-
+  [ "$status" -eq 0 ]
+  [[ "$(_row nuc)" == *"on-local"* ]]
+  [ "${lines[-1]}" = "lap: not reachable from here (its [hosts] entry has no ssh)" ]
+  [ "$(ssh_calls)" -eq 0 ]
+  [ "$(claude_calls)" -eq 1 ]
+}
+
+@test "list: a failing ssh names the machine, exit status and last line; others print; exit 0" {
+  _three_entries
+  _stubs lap
+  _answer local; _answer me@desk
+  echo 255 > "$FIX/nuc.rc"
+  printf 'warn\nssh: connect to host nuc port 22: Connection refused\n' > "$FIX/nuc.err"
+  run --separate-stderr "$LAUNCH" --list 3>&-
+  [ "$status" -eq 0 ]
+  [[ "$(_row lap)" == *"on-local"* ]]
+  [[ "$(_row desk)" == *"on-me@desk"* ]]
+  [ "${lines[-1]}" = "nuc: ssh exit 255: ssh: connect to host nuc port 22: Connection refused" ]
+}
+
+@test "list: a machine that never answers is cut off at the query bound" {
+  _three_entries
+  _stubs lap
+  _answer local; _answer me@desk
+  touch "$FIX/nuc.hang"
+  local t0=$SECONDS
+  DEVAGENT_LAUNCH_QUERY_SECS=1 run --separate-stderr "$LAUNCH" --list 3>&-
+  [ "$status" -eq 0 ]
+  (( SECONDS - t0 < 10 ))
+  [ "${lines[-1]}" = "nuc: no answer within 1 s" ]
+  [[ "$(_row lap)" == *"on-local"* ]]
+  [[ "$(_row desk)" == *"on-me@desk"* ]]
+  [ -s "$LOG/hang.pid" ]
+  ! kill -0 "$(cat "$LOG/hang.pid")" 2>/dev/null
+}
+
+@test "list: unparseable output becomes the machine's note" {
+  _three_entries
+  _stubs lap
+  _answer local; _answer me@desk
+  echo 'not json' > "$FIX/nuc.out"
+  run --separate-stderr "$LAUNCH" --list 3>&-
+  [ "$status" -eq 0 ]
+  [ "${lines[-1]}" = "nuc: unreadable output" ]
+}
+
+@test "list: no [hosts] table says no other machines are configured" {
+  printf '[defaults]\nx = 1\n' | write_cfg
+  _stubs lap
+  _answer local
+  run --separate-stderr "$LAUNCH" --list 3>&-
+  [ "$status" -eq 0 ]
+  [[ "$(_row local)" == *"on-local"* ]]
+  [ "${lines[-1]}" = "$NO_OTHERS" ]
+  [ "$(ssh_calls)" -eq 0 ]
+}
+
+@test "list: no config file lists this machine alone" {
+  _stubs lap
+  _answer local
+  [ ! -e "$DA_HOME/config.toml" ]
+  run --separate-stderr "$LAUNCH" --list 3>&-
+  [ "$status" -eq 0 ]
+  [[ "$(_row local)" == *"on-local"* ]]
+  [ "${lines[-1]}" = "$NO_OTHERS" ]
+}
+
+@test "list: an invalid config exits 4" {
+  printf '[hosts\n' | write_cfg
+  _stubs lap
+  run --separate-stderr "$LAUNCH" --list 3>&-
+  [ "$status" -eq 4 ]
+  [ -z "$output" ]
+  [ "$stderr" = "launch: config is not valid TOML: $DA_HOME/config.toml" ]
+  [ "$(claude_calls)" -eq 0 ]
+}
+
+@test "list: a machine with no sessions gets its line" {
+  _three_entries
+  _stubs lap
+  _answer local; _answer me@desk
+  echo '[]' > "$FIX/nuc.out"
+  run --separate-stderr "$LAUNCH" --list 3>&-
+  [ "$status" -eq 0 ]
+  [ "${lines[-1]}" = "nuc: no sessions" ]
+}
+
+@test "list: no temporary files remain" {
+  _three_entries
+  _stubs lap
+  _answer local; _answer nuc; _answer me@desk
+  run --separate-stderr "$LAUNCH" --list 3>&-
+  [ "$status" -eq 0 ]
+  [ -z "$(ls -A "$TMPDIR")" ]
+  run timeout -s INT 2 "$LAUNCH" --watch 1 3>&-
+  [ -z "$(ls -A "$TMPDIR")" ]
+}
+
+# _refuse <stderr line>... — status 3, nothing on stdout, exactly those stderr lines,
+# and no query ran.
+_refuse() {
+  _stubs lap
+  run --separate-stderr "$LAUNCH" --list 3>&-
+  [ "$status" -eq 3 ]
+  [ -z "$output" ]
+  [ "$stderr" = "$(printf '%s\n' "$@")" ]
+  [ "$(ssh_calls)" -eq 0 ]
+  [ "$(claude_calls)" -eq 0 ]
+}
+
+@test "refuse: an entry without hostname" {
+  printf '[hosts.nuc]\nssh = "nuc"\n' | write_cfg
+  _refuse "launch: config: [hosts.nuc] has no hostname"
+}
+
+@test "refuse: two entries with the same hostname" {
+  printf '[hosts.a]\nhostname = "NUC"\n[hosts.b]\nhostname = "nuc"\n' | write_cfg
+  _refuse "launch: config: [hosts.a] and [hosts.b] have the same hostname 'NUC'"
+}
+
+@test "refuse: a name of local" {
+  printf '[hosts.local]\nhostname = "x"\nssh = "x"\n' | write_cfg
+  _refuse "launch: config: [hosts.local]: 'local' is reserved for this machine's rows when no entry matches it"
+}
+
+@test "refuse: a name outside the allowed characters" {
+  printf '[hosts."a b"]\nhostname = "x"\nssh = "x"\n' | write_cfg
+  _refuse "launch: config: [hosts.a b]: the name must match [A-Za-z0-9][A-Za-z0-9._-]{0,63}"
+}
+
+@test "refuse: an ssh value outside the allowed characters" {
+  printf '[hosts.nuc]\nhostname = "x"\nssh = "nuc;id"\n' | write_cfg
+  _refuse "launch: config: [hosts.nuc]: ssh may hold only letters, digits, '.', '_', '-' and '@' (1 to 255)"
+}
+
+@test "refuse: an ssh value starting with -" {
+  printf '[hosts.nuc]\nhostname = "x"\nssh = "-oProxyCommand=x"\n' | write_cfg
+  _refuse "launch: config: [hosts.nuc]: ssh must not start with '-'"
+}
+
+@test "refuse: a --watch SECS that is not a whole number from 1 up" {
+  _stubs lap
+  local v
+  for v in 0 -3 1.5 abc '' 01; do
+    run --separate-stderr "$LAUNCH" --watch "$v" 3>&-
+    [ "$status" -eq 2 ]
+    [ -z "$output" ]
+    [ "$stderr" = "launch: --watch SECS must be a whole number from 1 up (got '$v')" ]
+  done
+  run --separate-stderr "$LAUNCH" --watch= 3>&-
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "launch: --watch SECS must be a whole number from 1 up (got '')" ]
+  [ "$(claude_calls)" -eq 0 ]
+}
+
+USAGE_BLOCK='usage: launch.sh --list | --watch [SECS]
+  --list          print one table of the Claude sessions on this machine and every [hosts] machine
+  --watch [SECS]  print it again every SECS seconds (a whole number from 1 up; default 30) until Ctrl+C'
+
+@test "usage: no arguments, a host name and --frobnicate print usage and exit 2" {
+  _stubs lap
+  run --separate-stderr "$LAUNCH" 3>&-
+  [ "$status" -eq 2 ]
+  [ -z "$output" ]
+  [ "$stderr" = "$USAGE_BLOCK" ]
+  local a
+  for a in nuc --frobnicate; do
+    run --separate-stderr "$LAUNCH" "$a" 3>&-
+    [ "$status" -eq 2 ]
+    [ -z "$output" ]
+    [ "$stderr" = "launch: unexpected argument '$a'
+$USAGE_BLOCK" ]
+  done
+  run --separate-stderr "$LAUNCH" --list extra 3>&-
+  [ "$status" -eq 2 ]
+  [ "${stderr%%$'\n'*}" = "launch: unexpected argument 'extra'" ]
+  [ "$(claude_calls)" -eq 0 ]
+}
+
+@test "usage: --help exits 0 with the usage block on stdout" {
+  local a
+  for a in --help -h; do
+    run --separate-stderr "$LAUNCH" "$a" 3>&-
+    [ "$status" -eq 0 ]
+    [ "$output" = "$USAGE_BLOCK" ]
+    [ -z "$stderr" ]
+  done
+}
+
+@test "query bound: DEVAGENT_LAUNCH_QUERY_SECS of 0, 601, 1e3 and x is a usage error" {
+  _stubs lap
+  local v
+  for v in 0 601 1e3 x 0600; do
+    DEVAGENT_LAUNCH_QUERY_SECS="$v" run --separate-stderr "$LAUNCH" --list 3>&-
+    [ "$status" -eq 2 ]
+    [ -z "$output" ]
+    [ "$stderr" = "launch: DEVAGENT_LAUNCH_QUERY_SECS must be a whole number from 1 to 600 (got '$v')
+$USAGE_BLOCK" ]
+  done
+  [ "$(claude_calls)" -eq 0 ]
+  _answer local
+  DEVAGENT_LAUNCH_QUERY_SECS=600 run --separate-stderr "$LAUNCH" --list 3>&-
+  [ "$status" -eq 0 ]
+}
+
+@test "prereq: no timeout on PATH exits 5" {
+  _stubs lap
+  local nobin="$BATS_TEST_TMPDIR/nobin" d f
+  mkdir -p "$nobin"
+  for d in ${PATH//:/ }; do
+    for f in "$d"/*; do
+      [[ -x "$f" && ! -d "$f" ]] || continue
+      [[ "${f##*/}" == timeout || -e "$nobin/${f##*/}" ]] && continue
+      ln -s "$f" "$nobin/${f##*/}"
+    done
+  done
+  PATH="$nobin" run --separate-stderr "$LAUNCH" --list 3>&-
+  [ "$status" -eq 5 ]
+  [ -z "$output" ]
+  [ "$stderr" = "launch: timeout not found on PATH" ]
+  [ "$(claude_calls)" -eq 0 ]
+}
+
+@test "watch: --watch 1 draws the table at least twice in about three seconds" {
+  if [[ "$IS_GIT_BASH" == 1 ]]; then
+    skip "fork cost under Git Bash; the AC is measured on Linux CI"
+  fi
+  _three_entries
+  _stubs lap
+  _answer local; _answer nuc; _answer me@desk
+  run timeout -s INT 3 "$LAUNCH" --watch 1 3>&-
+  [ "$(printf '%s\n' "$output" | grep -c '^  HOST')" -ge 2 ]
+  [ "$(printf '%s\n' "$output" | grep -cE '^launch: [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:]{8}, every 1 s \(Ctrl\+C stops\)$')" -ge 2 ]
+}
+
+@test "watch: an interrupt kills the queries, removes the draw and exits 130 or 143" {
+  _three_entries
+  _stubs lap
+  _answer local; _answer me@desk
+  touch "$FIX/nuc.hang"
+  DEVAGENT_LAUNCH_QUERY_SECS=60 run timeout --preserve-status -s INT 2 "$LAUNCH" --watch 5 3>&-
+  [ "$status" -eq 130 ]
+  [ -s "$LOG/hang.pid" ]
+  ! kill -0 "$(cat "$LOG/hang.pid")" 2>/dev/null
+  [ -z "$(ls -A "$TMPDIR")" ]
+  rm -f "${LOG:?}/hang.pid"
+  DEVAGENT_LAUNCH_QUERY_SECS=60 run timeout --preserve-status -s TERM 2 "$LAUNCH" --list 3>&-
+  [ "$status" -eq 143 ]
+  [ -s "$LOG/hang.pid" ]
+  ! kill -0 "$(cat "$LOG/hang.pid")" 2>/dev/null
+  [ -z "$(ls -A "$TMPDIR")" ]
+}
+
+@test "watch: --slash refuses --watch and names the installed script" {
+  _stubs lap
+  _answer local
+  local want="launch: --watch redraws until interrupted, which a slash command cannot do; in a terminal run: bash \"$PLUGIN_ROOT/scripts/launch.sh\" --watch [SECS]"
+  local argv
+  for argv in "--slash --watch" "--watch --slash" "--slash --watch abc" "--slash --watch=5"; do
+    # shellcheck disable=SC2086  # word splitting is the point
+    run --separate-stderr "$LAUNCH" $argv 3>&-
+    [ "$status" -eq 2 ]
+    [ -z "$output" ]
+    [ "$stderr" = "$want" ]
+  done
+  run --separate-stderr "$LAUNCH" --slash --list 3>&-
+  [ "$status" -eq 0 ]
+  [[ "$(_row local)" == *"on-local"* ]]
+}
+
+@test "hermetic: DEVAGENT_LAUNCH_QUERY_SECS is in every scrub list" {
+  grep -qE '^unset .*\bDEVAGENT_LAUNCH_QUERY_SECS\b' "$PLUGIN_ROOT/tests/lib/hermetic-env.bash"
+  grep -q 'DEVAGENT_LAUNCH_QUERY_SECS' "$PLUGIN_ROOT/tests/README.md"
+  # Positive control, then absent from the suite-child list (one-run knob, not a pin).
+  grep -q 'SUITE_CHILD_UNSET=' "$PLUGIN_ROOT/scripts/lib/config.sh"
+  ! sed -n '/^SUITE_CHILD_UNSET=/,/)/p' "$PLUGIN_ROOT/scripts/lib/config.sh" | grep -q DEVAGENT_LAUNCH_QUERY_SECS
+}
+
+@test "heartbeat: an unattended --list writes no entry beat" {
+  _stubs lap
+  _answer local
+  local id=0f8fad5b-d9cb-469f-a165-70867728950e
+  # Positive control: sourcing paths.sh unattended does beat.
+  DEVAGENT_UNATTENDED=1 CLAUDE_CODE_SESSION_ID="$id" \
+    bash -c 'source "$1/scripts/lib/paths.sh"' _ "$PLUGIN_ROOT"
+  [ -e "$DA_HOME/state/watchdog/$id/script" ]
+  rm -rf "${DA_HOME:?}/state/watchdog"
+  DEVAGENT_UNATTENDED=1 CLAUDE_CODE_SESSION_ID="$id" \
+    run --separate-stderr "$LAUNCH" --list 3>&-
+  [ "$status" -eq 0 ]
+  [ ! -e "$DA_HOME/state/watchdog/$id" ]
+}

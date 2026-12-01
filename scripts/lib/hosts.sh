@@ -8,6 +8,8 @@
 #                                            HOSTS_SSH_PROGRAM_CFG; returns hosts.py's rc
 #   hosts_ssh_program_resolve                setter: HOSTS_SSH_PROGRAM
 #   hosts_ssh <secs> <dest> <remote-cmd>     returns the bounded ssh call's rc
+#   hosts_ssh_start <secs> <dest> <cmd> <out> <err>   the same call in the background;
+#                                            setter: HOSTS_SSH_PID (timeout's own pid)
 #
 # Setters are called bare, never in $( … ), so the globals they set survive. No other
 # code builds an ssh argv, and callers pass only constants as <remote-cmd>.
@@ -68,10 +70,25 @@ hosts_ssh_program_resolve() {
   HOSTS_SSH_PROGRAM=ssh
 }
 
+# _hosts_ssh_argv <secs> <dest> <remote-cmd> — setter: HOSTS_SSH_ARGV, the one ssh
+# argv (timeout-bounded). Returns 2 for an empty or dash-led <dest>: a second
+# defence (hosts.py already refuses these), so ssh is never handed an option.
+_hosts_ssh_argv() {
+  [[ -n "$2" && "$2" != -* ]] || return 2
+  HOSTS_SSH_ARGV=(timeout -k 2 "$1" "$HOSTS_SSH_PROGRAM" "${HOSTS_SSH_OPTS[@]}" "$2" "$3")
+}
+
 hosts_ssh() {
-  local secs="$1" dest="$2" remote_cmd="$3"
-  # Second defence (hosts.py already refuses these): never hand ssh an option.
-  [[ -n "$dest" && "$dest" != -* ]] || return 2
-  MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' timeout -k 2 "$secs" \
-    "$HOSTS_SSH_PROGRAM" "${HOSTS_SSH_OPTS[@]}" "$dest" "$remote_cmd" </dev/null
+  _hosts_ssh_argv "$1" "$2" "$3" || return 2
+  MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "${HOSTS_SSH_ARGV[@]}" </dev/null
+}
+
+# hosts_ssh_start <secs> <dest> <remote-cmd> <out-file> <err-file> — the same call in
+# the background. Setter: HOSTS_SSH_PID, the pid of timeout itself (not a subshell),
+# so a caller's interrupt handler can stop it; timeout passes the signal on to ssh.
+hosts_ssh_start() {
+  _hosts_ssh_argv "$1" "$2" "$3" || return 2
+  MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "${HOSTS_SSH_ARGV[@]}" </dev/null >"$4" 2>"$5" &
+  # shellcheck disable=SC2034  # read by launch.sh
+  HOSTS_SSH_PID=$!
 }
