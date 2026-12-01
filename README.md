@@ -308,10 +308,15 @@ approve, report or review. It lives at a fixed location outside anything the
 agent writes — `/etc/devagent/trust/` or `/c/ProgramData/devagent/trust/`
 (system, wins) or `$HOME/.config/devagent/trust/` (user, the baseline). In
 scope, every entry point checks the worker's identity before it fetches or
-writes, and the policy alone decides the permission gates. A refusal exits 9
+writes, and the policy alone decides the permission gates. Every policy
+names its `approval`: the label or status, by the tracker's own id, that a
+trusted approver applies to approve an issue for work (#716). Pull then
+checks each issue's provenance against the tracker's history, and
+quarantines one that no trusted approver approved as it now reads
+(`commands/pull.md`). A refusal exits 9
 (fix the host) or 10 (retry later). With no policy nothing changes.
 `/devagent:doctor` reports the policy, its digest and which hardenings are met.
-Spec §3.8 (policy) and §8.2 (gates under trust).
+Spec §3.8 (policy) and §8.2 (gates under trust, the provenance decision).
 
 ## Auth subsystem
 

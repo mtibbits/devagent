@@ -13,7 +13,8 @@
 #   sow_classify      the trusted comments              → granted, comments.json
 # and judges them:
 #   sow_unedited_since  the "unedited since" fold (sow.py fold) at an anchor
-#   sow_human_pass      the human PASS (D19) → QUARANTINE_HUMAN_PASS
+#   sow_human_pass      the human PASS (D19) → QUARANTINE_HUMAN_PASS, and
+#                       the release it read → SOW_RELEASE_TIME, SOW_RELEASE_ACTOR
 # and, after pull's promote, keeps the plan baseline <issue-dir>/sow_hash:
 #   sow_hash_check      the file's one shape rule (dies before the promote)
 #   sow_baseline        rules 0 to 6: the baseline and the in-work release
@@ -91,8 +92,9 @@ _sow_parsed() {
 # comment-records and <rc> the verb's exit, or `malformed` when it exited 0
 # with output that does not parse: a dropped or unescapable line, an empty
 # kinds table, or a kinds line that is not `<kind> TAB <coverage>` in table
-# order. Returns 0 either way (a failed read never stops pull), 3 out of
-# scope (no call, SOW_READ untouched).
+# order. Returns 0 either way (the read itself never stops pull: #716's
+# provenance decision judges a failed one), 3 out of scope (no call, SOW_READ
+# untouched).
 # shellcheck disable=SC2034  # setter-globals
 sow_read_records() {
   [ "${TRUST_IN_SCOPE:-0}" = 1 ] || return 3
@@ -232,10 +234,17 @@ sow_unedited_since() {
 # parse, is the guard's QS_STATE consulted, and then only for SOW_PASS_WHY,
 # never for the PASS. Its QF_* parse is local: the caller's QF_* are left
 # alone. Returns 0; 3 out of scope (no read, QUARANTINE_HUMAN_PASS 0).
+# SETTER-GLOBAL SOW_RELEASE_TIME and SOW_RELEASE_ACTOR too (#716): the
+# release as this read's quarantine_state gave it, its fifth and sixth
+# fields, for a reader that counts the release as an approval. Both are set
+# when this read's own events show `released` with a time and an actor id,
+# whether or not the fold holds and whatever a later read did; else both are
+# empty (held, none, an undated release, a failed `events`, out of scope).
+# Never the guard's QS_*, and never derived a second time.
 # shellcheck disable=SC2034  # setter-global; the local QF_* are set by _quarantine_state_fields
 sow_human_pass() {
-  local label out have=0 rc=0 QF_STATE QF_PRESENT QF_TIME QF_SEQ QF_RTIME
-  QUARANTINE_HUMAN_PASS=0 SOW_PASS_WHY="" SOW_FOLD_ROW=""
+  local label out have=0 rc=0 QF_STATE QF_PRESENT QF_TIME QF_SEQ QF_RTIME QF_RACTOR
+  QUARANTINE_HUMAN_PASS=0 SOW_PASS_WHY="" SOW_FOLD_ROW="" SOW_RELEASE_TIME="" SOW_RELEASE_ACTOR=""
   [ "${TRUST_IN_SCOPE:-0}" = 1 ] || return 3
   label="$(trust_quarantine_label)"
   [ -n "$label" ] || return 0
@@ -254,6 +263,9 @@ sow_human_pass() {
     return 0
   fi
   [ "$QF_STATE" = released ] || return 0
+  if [ "$QF_RTIME" != "?" ] && [ "$QF_RACTOR" != "?" ]; then
+    SOW_RELEASE_TIME="$QF_RTIME" SOW_RELEASE_ACTOR="$QF_RACTOR"
+  fi
   if [ "${SOW_READ:-}" != ok ]; then SOW_PASS_WHY="read"; return 0; fi
   if [ "$QF_RTIME" = "?" ]; then SOW_PASS_WHY="undated"; return 0; fi
   sow_unedited_since "$QF_RTIME" || rc=$?

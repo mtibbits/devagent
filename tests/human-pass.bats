@@ -48,12 +48,16 @@ _release() {
   echo "${3:-2026-11-02T12:00:00Z}" > "$QB_DIR/clock"
 }
 
-# _held_size: a fresh tracker and Issue-9 dir, a size_cap the ticket exceeds,
-# and a pull that quarantines Issue-9 with `size`, then the release.
+# _held_size [<policy line>…]: a fresh tracker and Issue-9 dir, a size_cap
+# the ticket exceeds, and a pull that quarantines Issue-9 with `size`, then
+# the release. The policy lines are appended to the separate shape: a test
+# whose history is `unknown` to provenance by design (#716) passes
+# "${QF_OPTIONAL[@]}", so the pull after the release turns on the human PASS
+# alone.
 _held_size() {
   rm -f "$QB_DIR/events.tsv" "$QB_DIR/seq" "$QB_DIR/clock" "$QB_DIR/events.n" "$QB_DIR/crecs.tsv"
   rm -rf "$DEVDOC/Issue-9"
-  qf_policy separate 'size_cap = 100'
+  qf_policy separate 'size_cap = 100' "$@"
   run --separate-stderr "$PULL" wid origin 9
   _rc 6
   [ "$(_reason 9)" = "reason size" ]
@@ -157,8 +161,10 @@ _passed() {
   qf_policy separate 'size_cap = 100'
   run --separate-stderr "$PULL" wid origin 9
   _rc 6
-  qf_rec 2026-11-02T10:30:00Z '?' 2002 user edited-body
-  qf_rec 2026-11-02T10:40:00Z '?' 2002 user edited-title
+  # The reporter (3003) edits, the approver releases: an approver who edited
+  # the text would not be independent of it (#716).
+  qf_rec 2026-11-02T10:30:00Z '?' 3003 user edited-body
+  qf_rec 2026-11-02T10:40:00Z '?' 3003 user edited-title
   _release
   run --separate-stderr "$PULL" wid origin 9
   _passed "edit before the release"
@@ -167,7 +173,7 @@ _passed() {
 @test "holds: edited-body coverage actor-unknown" {
   qf_kinds created full edited-title full edited-body actor-unknown edited-comment full \
     deleted-comment detail-unknown labeled full unlabeled full commented full
-  _held_size
+  _held_size "${QF_OPTIONAL[@]}"
   qf_rec 2026-11-02T10:30:00Z '?' '?' '?' edited-body
   run --separate-stderr "$PULL" wid origin 9
   _passed actor-unknown
@@ -175,7 +181,7 @@ _passed() {
 
 @test "holds: JIRA-shaped kinds with nothing after the release" {
   qf_kinds "${JIRA_KINDS[@]}"
-  _held_size
+  _held_size "${QF_OPTIONAL[@]}"
   # An approver's comment from before the release is trusted and unchanged.
   qf_crec 501 2002 2026-11-02T09:00:00Z "" 'Approver words.'
   run --separate-stderr "$PULL" wid origin 9
@@ -290,8 +296,14 @@ _passed() {
 
 @test "void: failing events, failing comment-records, kinds without edited-body" {
   local leg why
+  local -a opt
   for leg in events comment-records kinds; do
-    _held_size
+    # A failed comment read and a kinds table without edited-body are unknown
+    # to provenance (#716): under QF_OPTIONAL it passes, so the quarantine
+    # below is the floor's own. A failed events read quarantines either way.
+    opt=()
+    [ "$leg" = events ] || opt=("${QF_OPTIONAL[@]}")
+    _held_size "${opt[@]}"
     rm -f "$QB_DIR/events.n"
     case "$leg" in
       events) echo 1 > "$QB_DIR/events.2.rc"

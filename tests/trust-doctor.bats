@@ -120,6 +120,24 @@ _doctor() { run --separate-stderr "$PLUGIN_ROOT/scripts/doctor.sh" volk; }
   [ "$t" -lt "$p" ] && [ "$p" -lt "$c" ]
 }
 
+@test "doctor: a policy with no approval is a policy defect" {
+  # #716: validation is the loader's, so doctor reports it through trust_load
+  # as every entry point does. Beside "doctor: reports digest and whoami",
+  # whose policy differs by the approval line alone.
+  TRUST_FIXTURE_NO_APPROVAL=1 trust_fixture_policy "$POL" "$VOLK" 'worker_identities = ["github:1001"]'
+  local host
+  host="$(bash -c 'source "$1"; trust_exit_code host' _ "$PLUGIN_ROOT/scripts/lib/refusals.sh")"
+  _doctor
+  [ "$status" -eq "$host" ] || { echo "$output $stderr" >&2; false; }
+  local msg='approval must be set ({kind = "label"|"status", id = "<tracker id>"})'
+  [[ "$output" == *"FAIL trust policy — $msg"* ]]
+  [[ "$stderr" == *"doctor.sh: trust: policy $POL/policy.toml: $msg — host-level refusal"* ]]
+  # The block stops at the defect: no identity check ran, and no project check.
+  [[ "$output" != *"trust whoami"* ]]
+  [[ "$output" != *"[project: volk]"* ]]
+  [ ! -s "$GH_STUB_ARGV_LOG" ]
+}
+
 @test "doctor: no policy prints no trust block" {
   _doctor
   [ "$status" -eq 0 ]
@@ -150,8 +168,9 @@ EOF
 }
 
 @test "pull: run record carries digest, hardenings and user-ignored" {
+  # github:2002 approved the shim's history (trust_fixture_history, #716).
   trust_fixture_policy "$POL" 'scopes = ["github:github.com/acme/widgets"]' 'worker_identities = ["github:1001"]' \
-    'trusted_approvers = ["github:1001"]' 'single_identity = true' "$TRUST_FIXTURE_QUARANTINE"
+    'trusted_approvers = ["github:1001", "github:2002"]' 'single_identity = true' "$TRUST_FIXTURE_QUARANTINE"
   trust_fixture_quarantine_shim
   _wid_pull
   [ "$status" -eq 0 ] || { echo "$stderr" >&2; false; }
@@ -176,8 +195,9 @@ EOF
 }
 
 @test "pull: argv log never holds auth status" {
+  # github:2002 approved the shim's history (trust_fixture_history, #716).
   trust_fixture_policy "$POL" 'scopes = ["github:github.com/acme/widgets"]' 'worker_identities = ["github:1001"]' \
-    "$TRUST_FIXTURE_QUARANTINE"
+    'trusted_approvers = ["github:2002"]' "$TRUST_FIXTURE_QUARANTINE"
   trust_fixture_quarantine_shim
   echo 2 > "$GH_STUB_EVENTS_DIR/accounts"
   _wid_pull

@@ -672,7 +672,8 @@ the issue's raw title and body with its header values, as one JSON object.
 GitHub implements them, and GitLab and JIRA answer exit 2 until #900. Under a
 trust policy every trust entry point reads `whoami`, the quarantine guard
 reads `events`, and `pull` reads `issue-fields` in place of `fetch`, then
-`events` and `comment-records` for the trusted comments and the human PASS.
+`events` and `comment-records` for the trusted comments, the human PASS and
+the provenance decision (#716).
 With trust off none of them is read, except that the leak gate asks `whoami`
 with trust off. `repo-owner` is the read verb beside it, and `post-comment` is the
 one write that goes through the leak gate (see "The leak gate" below). Only

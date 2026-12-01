@@ -27,6 +27,38 @@ _key_rows() {
   [ "$spec" = "$code" ] || { diff <(echo "$spec") <(echo "$code"); false; }
 }
 
+# _default_cell <key>: the Default cell of <key>'s row in the spec key table,
+# as written (backticks kept); nothing when the table has no such row.
+_default_cell() {
+  awk -F'|' -v want="$1" '
+    /^\| *Key *\| *Type *\| *Default *\|/ { on = 1; next }
+    on && /^\|[- |]+\|$/ { next }
+    on && /^\|/ { k = $2; d = $4; gsub(/^ +| +$|`/, "", k); gsub(/^ +| +$/, "", d); if (k == want) print d; next }
+    on { exit }' "$SPEC"
+}
+
+@test "docs: §3.8 states the approval and provenance defaults" {
+  local pol="$BATS_TEST_TMPDIR/p" row key want sec
+  # positive control: the parser reads a row that was there before #716.
+  [ "$(_default_cell size_cap)" = '`65536`' ]
+  # approval has no default: every policy sets it.
+  [ "$(_default_cell approval)" = required ] || { echo "approval: $(_default_cell approval)" >&2; return 1; }
+  # The other three cells are the loader's defaults, as `get` prints them.
+  trust_fixture_policy "$pol"
+  for row in 'provenance|"required"' 'approver_not_author|true' 'require_trusted_reporter|false'; do
+    key="${row%%|*}" want="${row#*|}"
+    [ "$(_default_cell "$key")" = "\`$want\`" ] || { echo "$key: $(_default_cell "$key")" >&2; return 1; }
+    run trust_py get "$pol" "$key"
+    [ "$status" -eq 0 ]
+    [ "$output" = "$want" ]
+  done
+  # The prose names the shape the loader's two approval messages print.
+  sec="$(awk '/^### 3.8 Trust policy/ { on = 1 } /^## 4\./ { on = 0 } on' "$SPEC")"
+  [[ "$sec" == *'{kind = "label"|"status", id = "<tracker id>"}'* ]]
+  grep -qF "APPROVAL_SHAPE = '{kind = \"label\"|\"status\", id = \"<tracker id>\"}'" \
+    "$PLUGIN_ROOT/scripts/lib/trust_policy.py"
+}
+
 @test "docs: §3.8 and §8 cover the trust policy" {
   grep -q '^### 3.8 Trust policy' "$SPEC"
   grep -q '^### 8.2 Gates under trust' "$SPEC"
@@ -87,7 +119,14 @@ _key_rows() {
   # The toml sample in pull.md's trust section.
   sample="$(awk '/^## Under a trust policy/ { on = 1 } on && /^```toml/ { f = 1; next } f && /^```/ { exit } f' "$PLUGIN_ROOT/commands/pull.md")"
   [[ "$sample" == *allowed_steering* ]]
+  # #716: the sample carries its own approval, so it loads without the
+  # fixture's default; it is github-only, so it lists no revoking status.
+  grep -qxF 'approval = { kind = "label", id = "LA_kwDOexample" }' <<<"$sample"
+  [ "$(grep -c revoking <<<"$sample")" -eq 0 ]
+  grep -qxF 'provenance = "required"' <<<"$sample"
+  grep -qxF 'approver_not_author = true' <<<"$sample"
   trust_fixture_policy "$BATS_TEST_TMPDIR/a" "${TRUST_FIXTURE_MIN[@]}" "$sample"
+  [ "$(grep -c '^approval' "$BATS_TEST_TMPDIR/a/policy.toml")" -eq 1 ]
   run trust_py load "$BATS_TEST_TMPDIR/a"
   [ "$status" -eq 0 ] || { echo "pull.md sample: $output" >&2; return 1; }
   # The six entries the changelog says this queue uses.
@@ -235,8 +274,9 @@ _lacks() {
     'The body can imitate a trusted comment' 'prints and logs a fixed-words note after PASS'
   # Rule 0 with no baseline: the scaffolding pull writes H'.
   _has "spec §8.2" "$s82" "the pull that scaffolded the checklist writes H'"
-  # The statement of work holds trusted comments, and the domain follows the policy.
-  _has "spec §8.2" "$s82" 'comment before releasing' 'voids that release' \
+  # The statement of work holds trusted comments, and the domain follows the
+  # policy (wherever the prose wraps).
+  _has "spec §8.2" "$(_flat <<<"$s82")" 'comment before approving' 'voids that release' \
     'Adding or removing an approver'
   # Unsticking clears the STUCK for good only when the anchor row itself was
   # the stuck row (it then matches rule 4); otherwise the next pull re-marks it.
@@ -284,7 +324,7 @@ _lacks() {
   _has "pull.md trust section" "$sec" 'trusted comment' '`issue-fields`' '`comment-records`' \
     '<k> comments not rendered (untrusted, edited, widening or signature)' \
     'comments not rendered (the events or comment-records read failed)' \
-    'comment before releasing' 'Adding or removing an approver'
+    'comment before approving' 'Adding or removing an approver'
   # The human PASS: what it waives and what it never does.
   _has "pull.md trust section" "$sec" 'human PASS' \
     'floor: <check>: waived: released by a trusted approver and unchanged since (human PASS)' \
@@ -351,4 +391,339 @@ _lacks() {
   cl="$(changelog_text "$PLUGIN_ROOT")"
   [[ "$cl" == *"#953"* ]]
   [ -f "$PLUGIN_ROOT/changelog.d/953.md" ]
+}
+
+# --- #716: the provenance decision
+
+README_MD="$PLUGIN_ROOT/README.md"
+
+# _doc_sec <file> <start-re> <stop-re>: <file>'s lines from the first one
+# matching <start-re> up to, not including, the next one matching <stop-re>.
+# The patterns go through the environment, as _spec_sec's do.
+_doc_sec() {
+  _SA="$2" _SB="$3" awk '!on && $0 ~ ENVIRON["_SA"] { on = 1; print; next } on && $0 ~ ENVIRON["_SB"] { exit } on' "$1"
+}
+
+# _para <file> <text>: every paragraph of <file> (blank-line separated) that
+# holds <text>, a fixed string, wherever the paragraph wraps.
+_para() {
+  _ST="$2" awk -v RS= '{ flat = $0; gsub(/[ \n]+/, " ", flat) } index(flat, ENVIRON["_ST"]) { print; print "" }' "$1"
+}
+
+# _first_col <header-cell>: stdin markdown → the first cell of each row of the
+# table whose header row starts with <header-cell>, backticks kept.
+_first_col() {
+  awk -F'|' -v h="$1" '
+    !on && /^\|/ { c = $2; gsub(/^ +| +$/, "", c); if (c == h) on = 1; next }
+    on && /^\|[- |]+\|$/ { next }
+    on && /^\|/ { c = $2; gsub(/^ +| +$/, "", c); print c; next }
+    on { exit }'
+}
+
+# _cl_entry <want>…: stdin changelog text → every entry (from its `- **` line
+# up to the next entry or heading) that holds each <want>, a fixed string,
+# wherever the entry wraps.
+_cl_entry() {
+  _CW="$(printf '%s\n' "$@")" awk '
+    function flush(   flat, i, n, w, ok) {
+      if (block == "") return
+      flat = block; gsub(/[ \n]+/, " ", flat)
+      n = split(ENVIRON["_CW"], w, "\n"); ok = 1
+      for (i = 1; i <= n; i++) if (w[i] != "" && !index(flat, w[i])) ok = 0
+      if (ok) printf "%s", block
+      block = ""
+    }
+    /^- \*\*/ || /^## / { flush(); on = /^- \*\*/ }
+    on { block = block $0 "\n" }
+    END { flush() }'
+}
+
+# _prov_rules: the five rule names, one per line, in the order the detail
+# grammar (refusals.sh, sourced by the caller) names them.
+_prov_rules() {
+  sed -E 's/^provenance \(fail\|unknown\) \(([a-z|]+)\).*$/\1/' <<<"$QUARANTINE_DETAIL_PROV_RE" | tr '|' '\n'
+}
+
+@test "docs: pull.md covers provenance (#716)" {
+  local sec fsec all rules sample cell d n=0 one
+  # shellcheck source=/dev/null
+  source "$PLUGIN_ROOT/scripts/lib/refusals.sh"
+  sec="$(awk '/^## Under a trust policy/ { on = 1; next } /^## / { on = 0 } on' "$PULL_MD")"
+  fsec="$(_flat <<<"$sec")"
+  all="$(_flat < "$PULL_MD")"
+  # The step sits between the reads and the render.
+  grep -Eq '^2\. \*\*The reads\.\*\*' <<<"$sec"
+  grep -Eq '^3\. \*\*Provenance \(#716\)\.\*\*' <<<"$sec"
+  grep -Eq '^4\. \*\*The render\.\*\*' <<<"$sec"
+  # The rule table names the five rules, in the code's order.
+  rules="$(_prov_rules)"
+  [ "$(grep -c . <<<"$rules")" -eq 5 ]
+  [ "$(_first_col Rule <<<"$sec" | tr -d '`')" = "$rules" ] \
+    || { echo "pull.md's rule table: $(_first_col Rule <<<"$sec" | tr '\n' ' ')" >&2; return 1; }
+  # The keys, the fallback, the marker's detail and the id lookup.
+  _has "pull.md trust section" "$fsec" 'effective approval' '`trusted_approvers`' '`revoking`' \
+    'approver_not_author' 'require_trusted_reporter' '`trusted_reporters`' \
+    'provenance = "required"' 'provenance = "optional"' 'fallback=reporter' \
+    'detail: provenance <fail|unknown> <rule>[ <cause>]' \
+    'gh label list -R <repo> --json id,name'
+  # The upgrade line is prose: the toml sample the suite loads never holds
+  # the placeholder.
+  _has "pull.md trust section" "$fsec" 'approval = { kind = "label", id = "<tracker id>" }'
+  sample="$(awk '/^## Under a trust policy/ { on = 1 } on && /^```toml/ { f = 1; next } f && /^```/ { exit } f' "$PULL_MD")"
+  [ -n "$sample" ]
+  _lacks "pull.md's toml sample" "$sample" '<tracker id>'
+  # What an operator must know: ties, the label's own name, the second
+  # approver, single identity, the claim, and what a release is.
+  _has "pull.md trust section" "$fsec" \
+    'apply steering labels before the approval label, not in the same action' \
+    'a name that starts `tier:`' 'a second approver is needed' \
+    '`single_identity = true` with an empty `required_hardening`' \
+    "never list the claim's status in \`revoking\`" \
+    'a floor quarantine included' "the marker carries the floor's token" \
+    'prints `off`'
+  # The release-exit table: a row for each rule's fail, and every detail it
+  # names is one the marker grammar takes (`<rule>` standing for a rule).
+  for one in $rules; do
+    grep -qxF "\`provenance fail $one\`" < <(_first_col 'Marker detail' <<<"$sec") \
+      || { echo "pull.md's release table lacks: provenance fail $one" >&2; return 1; }
+  done
+  while IFS= read -r cell; do
+    while IFS= read -r d; do
+      d="${d//<rule>/approval}"
+      [[ "$d" =~ $QUARANTINE_DETAIL_RE ]] || { echo "not a marker detail: $d" >&2; return 1; }
+      n=$((n + 1))
+    done < <(grep -oE '`[^`]+`' <<<"$cell" | tr -d '`')
+  done < <(_first_col 'Marker detail' <<<"$sec")
+  [ "$n" -ge 9 ]
+  # The coverage row: the fallback's reporter rule needs `created` too, and
+  # only its own key turns the reporter rule off.
+  cell="$(grep -F '| `provenance unknown <rule> coverage` |' <<<"$sec")"
+  [ "$(grep -c . <<<"$cell")" -eq 1 ]
+  _has "pull.md's coverage row" "$cell" 'unless the kind is `created`' \
+    'for `independence`, `approver_not_author = false`' \
+    'for `reporter`, `require_trusted_reporter = false`'
+  # The read row: the fallback is no pass of its own.
+  cell="$(grep -F '| `provenance unknown <rule> read` |' <<<"$sec")"
+  [ "$(grep -c . <<<"$cell")" -eq 1 ]
+  _has "pull.md's read row" "$cell" 'passes only when the creator is in `trusted_reporters`'
+  _lacks "pull.md's read row" "$cell" 'instead of quarantining'
+  # A release is one more approval: it can end one detail and meet the next.
+  _has "pull.md trust section" "$fsec" 'A release is judged by every rule, like any other approval' \
+    'it can end one detail and surface the next' \
+    'ends `provenance fail unedited` and then fails `independence`'
+  # `cause` belongs to an unknown result only.
+  _has "pull.md trust section" "$fsec" '`cause` is `-` unless the result is `unknown`'
+  # The die that writes nothing: the doc's words are the code's, and the
+  # exit-1 list names it.
+  _has "pull.md trust section" "$fsec" \
+    'the provenance of <repo>#<num> could not be decided (exit <rc>); nothing was written'
+  grep -qF 'die "the provenance of ${repo}#${num} could not be decided (exit $rc); nothing was written"' \
+    "$PLUGIN_ROOT/scripts/pull.sh"
+  _has "pull.md's exit-1 list" "$(_para "$PULL_MD" '- `1` under a trust policy, with nothing written' | _flat)" \
+    'the provenance could not be decided'
+  # The record line pull prints is the code's.
+  grep -qF "printf 'trust: provenance %s\n' \"\$PROV_RECORD\"" "$PLUGIN_ROOT/scripts/pull.sh"
+}
+
+@test "docs: every provenance example line matches PROV_RECORD_RE" {
+  local LC_ALL=C f line n
+  source "$PLUGIN_ROOT/scripts/lib/paths.sh"
+  source "$PLUGIN_ROOT/scripts/lib/io.sh"
+  source "$PLUGIN_ROOT/scripts/lib/config.sh"
+  source "$PLUGIN_ROOT/scripts/lib/trust.sh"
+  source "$PLUGIN_ROOT/scripts/lib/provenance.sh"
+  [ -n "${PROV_RECORD_RE:-}" ]
+  # Controls: the matcher takes a record the suite pins (tests/provenance-pull.bats's
+  # NO_APPROVAL), and refuses it with one field dropped.
+  line='QUARANTINE fail approval=fail unedited=na independence=na reporter=off steering=na via=- at=- by=- cause=- mode=required'
+  grep -qF "NO_APPROVAL='$line'" "$PLUGIN_ROOT/tests/provenance-pull.bats"
+  [[ "$line" =~ $PROV_RECORD_RE ]]
+  line="${line/ cause=-/}"
+  [[ ! "$line" =~ $PROV_RECORD_RE ]]
+  # Every `trust: provenance …` in the two docs, up to its closing backtick
+  # or the end of its line, is a record.
+  for f in "$PULL_MD" "$SPEC"; do
+    n=0
+    while IFS= read -r line; do
+      line="${line#trust: provenance }"
+      [[ "$line" =~ $PROV_RECORD_RE ]] || { echo "${f##*/}: not a record: $line" >&2; return 1; }
+      n=$((n + 1))
+    done < <(grep -oE 'trust: provenance [^`]*' "$f")
+    [ "$n" -ge 2 ] || { echo "${f##*/}: $n example lines" >&2; return 1; }
+  done
+}
+
+@test "docs: §8.2 carries the rules, the tie rule and the residuals" {
+  local s82 f82 rules causes
+  # shellcheck source=/dev/null
+  source "$PLUGIN_ROOT/scripts/lib/refusals.sh"
+  s82="$(_spec_sec '^#### The provenance decision \(#716\)' '^## 9\. ')"
+  [ -n "$s82" ]
+  # It is inside §8.2.
+  [[ "$(_spec_sec '^### 8\.2 ' '^## 9\. ')" == *'#### The provenance decision (#716)'* ]]
+  f82="$(_flat <<<"$s82")"
+  # The five rules, in the code's order, and the causes of an unknown.
+  rules="$(_prov_rules)"
+  [ "$(grep -c . <<<"$rules")" -eq 5 ]
+  [ "$(_first_col Rule <<<"$s82" | tr -d '`')" = "$rules" ] \
+    || { echo "§8.2's rule table: $(_first_col Rule <<<"$s82" | tr '\n' ' ')" >&2; return 1; }
+  causes="$(sed -E 's/^.*\( \(([a-z|]+)\)\)\?$/\1/' <<<"$QUARANTINE_DETAIL_PROV_RE" | tr '|' '\n' | sort)"
+  [ "$(grep -c . <<<"$causes")" -eq 5 ]
+  [ "$(_first_col Cause <<<"$s82" | tr -d '`' | sort)" = "$causes" ] \
+    || { echo "§8.2's cause table: $(_first_col Cause <<<"$s82" | tr '\n' ' ')" >&2; return 1; }
+  # The effective approval, the release and the files that hold the rules.
+  _has "spec §8.2 provenance" "$f82" 'provenance.py' 'provenance.sh' '`provenance_decide`' \
+    'effective approval' 'Ids are compared, never names' \
+    "\`quarantine_state\`'s, sixth field included" 'a floor quarantine included' \
+    '`RECORD_RE`' '`PROV_RECORD_RE`' '`provenance <fail|unknown> <rule>[ <cause>]`' \
+    '`_quarantine_src_provenance`' "the marker carries the floor's token"
+  # The tie rule.
+  _has "spec §8.2 provenance" "$f82" 'Ties resolve against authority' "in the approval's own second" \
+    'whatever their seq' 'a name that starts `tier:`' 'in the same action'
+  # Who approves under a single identity; the claim.
+  _has "spec §8.2 provenance" "$f82" '`single_identity = true` and an empty `required_hardening`' \
+    'a worker that `trusted_approvers` also lists' \
+    "the claim's status must not be listed in \`revoking\`" 'a second approver is needed'
+  # The mode, and a failed read.
+  _has "spec §8.2 provenance" "$f82" 'provenance = "required"' 'provenance = "optional"' \
+    '`fallback=reporter`' 'a failed `events` read quarantines in both modes' \
+    'the provenance of <repo>#<num> could not be decided (exit <rc>); nothing was written' \
+    'prints `off`'
+  # `cause` belongs to an unknown result only.
+  _has "spec §8.2 provenance" "$f82" '`cause` is `-` unless the result is `unknown`'
+  # The residuals: a renamed label, clock skew, the deletion kinds and
+  # GitHub's self-deletion.
+  _has "spec §8.2 provenance" "$f82" 'rename a label already on the issue to a `tier:*` name' \
+    '`allowed_steering` bounds it' 'Clock skew' 'REST' 'GraphQL' \
+    'no deletion kind' 'deleted before the first pull' "#718's ship-time drift check" \
+    "own deletion on GitHub stays #953's unmeasured residual"
+}
+
+@test "docs: the failed-read sentences name the optional fallback" {
+  local home name text f cl
+  # shellcheck source=/dev/null
+  source "$PLUGIN_ROOT/scripts/lib/refusals.sh"
+  cl="$(changelog_text "$PLUGIN_ROOT")"
+  # The sentences #953 shipped are gone.
+  _lacks "pull.md" "$(_flat < "$PULL_MD")" 'A failed post-fetch read does not stop pull (see below)'
+  _lacks "spec" "$(_flat < "$SPEC")" 'A failed read never stops pull' 'Pull still continues'
+  _lacks "the changelog" "$(_flat <<<"$cl")" 'A failed `events` or `comment-records` read renders no comment'
+  # Every home of the claim names the mode that lets a failed read pass.
+  for home in \
+    "pull.md step 2|$(_doc_sec "$PULL_MD" '^2\. \*\*The reads\.\*\*' '^3\. \*\*')" \
+    "pull.md failed-read block|$(_doc_sec "$PULL_MD" '^\*\*After a failed post-fetch read\.\*\*' '^## Exit codes')" \
+    "spec §8.2 its own read|$(_para "$SPEC" '**Its own read.**')" \
+    "spec §8.2 rule 0|$(_doc_sec "$SPEC" '^0\. \*\*The read failed\.\*\*' '^1\. \*\*No current step\.\*\*')" \
+    "spec §9.3 failed-read bullet|$(_doc_sec "$SPEC" '^- After a failed post-fetch read' '^- The header values')" \
+    "spec §3.5 sow_hash|$(_para "$SPEC" 'A pull whose post-fetch read failed')" \
+    "the #953 changelog entry|$(_cl_entry '(#953)' 'renders no comment' <<<"$cl")"; do
+    name="${home%%|*}" text="${home#*|}"
+    [ -n "$text" ] || { echo "$name: not found" >&2; return 1; }
+    _has "$name" "$(_flat <<<"$text")" 'provenance = "optional"'
+  done
+  # A failed `events` read quarantines whatever the mode.
+  for f in "$(_doc_sec "$PULL_MD" '^\*\*After a failed post-fetch read\.\*\*' '^## Exit codes' | _flat)" \
+           "$(_para "$SPEC" '**Its own read.**' | _flat)" \
+           "$(_doc_sec "$SPEC" '^0\. \*\*The read failed\.\*\*' '^1\. \*\*No current step\.\*\*' | _flat)"; do
+    _has "a failed-read home" "$f" 'a failed `events` read quarantines in both modes'
+  done
+  # pull.md says what each failed read costs, in the decider's own words.
+  text="$(_doc_sec "$PULL_MD" '^\*\*After a failed post-fetch read\.\*\*' '^## Exit codes' | _flat)"
+  _has "pull.md failed-read block" "$text" '`provenance unknown approval read`' \
+    '`provenance unknown unedited read`' 'falls back to the reporter rule' '`fallback=reporter`' \
+    '`trusted_reporters`' 'the provenance of <repo>#<num> could not be decided (exit <rc>); nothing was written'
+  [[ 'provenance unknown approval read' =~ $QUARANTINE_DETAIL_RE ]]
+  [[ 'provenance unknown unedited read' =~ $QUARANTINE_DETAIL_RE ]]
+}
+
+@test "docs: every home says an approver comment after approval quarantines until an approver approves again" {
+  local home name text cl
+  cl="$(changelog_text "$PLUGIN_ROOT")"
+  # What #953 shipped is gone: such a comment does not open a revision on
+  # the next pull, and releasing is not the moment to comment before.
+  _lacks "pull.md" "$(_flat < "$PULL_MD")" 'opens a revision on the next re-pull' 'comment before releasing'
+  _lacks "spec" "$(_flat < "$SPEC")" 'so the next re-pull opens a revision' 'comment before releasing'
+  _lacks "the changelog" "$(_flat <<<"$cl")" 'comment after the plan opens a revision' 'comment before releasing'
+  # Every home gives the path: the `unedited` quarantine first, then a new
+  # approval by either route, then the revision.
+  for home in \
+    "pull.md trusted comments|$(_para "$PULL_MD" '**Trusted comments are part of the statement of work.**')" \
+    "spec §8.2 trusted comments|$(_para "$SPEC" '**Trusted comments are part of the statement of work.**')" \
+    "the #953 changelog entry|$(_cl_entry '(#953)' 'Operator notes' <<<"$cl")"; do
+    name="${home%%|*}" text="${home#*|}"
+    [ -n "$text" ] || { echo "$name: not found" >&2; return 1; }
+    _has "$name" "$(_flat <<<"$text")" 'comment posted after the approval' '`unedited`' 'quarantines' \
+      'approves again' 'releasing that quarantine' \
+      'before a pull has quarantined the issue, by removing and re-applying the approval label' \
+      'The first pull that passes after the new approval opens a revision' 'voids that release' \
+      'comment before approving'
+  done
+}
+
+@test "docs: §3.3, §3.8, §6.3 and §9.3 name the provenance decision (#716)" {
+  local s33 s38 row0 s93 f
+  # §3.3: the five files the decider stages, which are the five it clears.
+  s33="$(_spec_sec '^### 3\.3 ' '^### 3\.4 ' | _flat)"
+  _has "spec §3.3" "$s33" '`params.json`' '`actors.tsv`' '`approvers`' '`reporters`' '`provenance.record`'
+  grep -qF 'rm -f "$d/params.json" "$d/actors.tsv" "$d/approvers" "$d/reporters" "$d/provenance.record"' \
+    "$PLUGIN_ROOT/scripts/lib/provenance.sh"
+  # §3.8: one label approval, for one scope, and what the keys drive.
+  s38="$(awk '/^### 3.8 Trust policy/ { on = 1 } /^## 4\./ { on = 0 } on' "$SPEC" | _flat)"
+  _has "spec §3.8" "$s38" 'a policy that lists a GitHub repo lists no other scope' \
+    'A per-scope form of `approval` is future work' "the status the worker's claim moves an issue into" \
+    'gh label list -R <repo> --json id,name'
+  # The lookup is stated once there: the paragraph was extended, not repeated.
+  [ "$(grep -o 'gh label list' <<<"$s38" | grep -c .)" -eq 1 ]
+  grep -qF "approval kind \"label\" takes one scope; this policy has" "$PLUGIN_ROOT/scripts/lib/trust_policy.py"
+  # §6.3 row 0.
+  row0="$(grep -E '^\| 0 \| `/devagent:pull` \|' "$SPEC")"
+  _has "spec §6.3 row 0" "$row0" "decides the issue's provenance" '`provenance`' '#716'
+  # §9.3: the detail grammar has two forms, and the verdict a second source.
+  s93="$(_spec_sec '^### 9\.3 ' '^### 9\.3\.1 ' | _flat)"
+  _has "spec §9.3" "$s93" '`provenance <fail|unknown> <rule>[ <cause>]`' 'which has two forms' \
+    'The second source is the provenance decision'
+  # The form the docs give is the grammar's: a rule's fail, an unknown with
+  # its cause, and nothing else.
+  # shellcheck source=/dev/null
+  source "$PLUGIN_ROOT/scripts/lib/refusals.sh"
+  for f in 'provenance fail steering' 'provenance unknown independence coverage'; do
+    [[ "$f" =~ $QUARANTINE_DETAIL_RE ]] || { echo "not a marker detail: $f" >&2; return 1; }
+  done
+  for f in 'provenance pass approval' 'provenance unknown screen read' 'provenance unknown approval outage'; do
+    [[ ! "$f" =~ $QUARANTINE_DETAIL_RE ]] || { echo "taken as a marker detail: $f" >&2; return 1; }
+  done
+}
+
+@test "docs: requirements FR-98 and FR-101 count the provenance check and approvals as delivered (#716)" {
+  local req
+  req="$(tr '\n' ' ' < "$PLUGIN_ROOT/docs/requirements.md" | tr -s ' ')"
+  _has requirements.md "$req" 'a deterministic floor, a provenance check from tracker history, and (planned) a screen' \
+    'that holds no tools; missing history counts as unknown and quarantines.' \
+    'counts a release or an approval only from a trusted approver who is not a worker identity' \
+    '(planned) counts a widening of bounds the same way'
+  _lacks requirements.md "$req" '(planned) a provenance check' '(planned) missing history' \
+    '(planned) counts an approval'
+}
+
+@test "docs: README names approval and provenance" {
+  local sec
+  sec="$(awk '/^## Trust policy/ { on = 1; next } /^## / { on = 0 } on' "$README_MD" | _flat)"
+  [ -n "$sec" ]
+  _has "README's Trust policy section" "$sec" '`approval`' 'provenance' '`commands/pull.md`' '§8.2'
+}
+
+@test "docs: the changelog names #716" {
+  local cl entry
+  cl="$(changelog_text "$PLUGIN_ROOT")"
+  # The entry whose head names #716, wherever a release has moved it: from
+  # its `- **` line up to the next entry or heading.
+  entry="$(awk '/^- \*\*/ { on = 0 } /^## / { on = 0 } /^- \*\*Changed \(breaking\): / && /#716/ { on = 1 } on' <<<"$cl")"
+  [ -n "$entry" ] || { echo "no 'Changed (breaking)' entry names #716" >&2; return 1; }
+  # The Break is the required key: a policy without it is refused everywhere.
+  _has "the #716 changelog entry" "$(_flat <<<"$entry")" \
+    'Breaking: a trust policy with no `approval` is refused at every entry point (exit 9) and fails `/devagent:doctor`' \
+    'approval = { kind = "label", id = "<tracker id>" }' 'gh label list -R <repo> --json id,name' \
+    '`provenance`' 'provenance = "optional"'
+  run python3 "$PLUGIN_ROOT/scripts/changelog.py" check
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
 }

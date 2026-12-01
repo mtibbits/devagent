@@ -16,10 +16,12 @@
 #
 # Layout: $(devagent_home)/state/staging/<project>.<issue_id>.XXXXXX/ (0700),
 # holding the post-fetch reads (sow.sh: fields.json, events.tsv, events.jsonl,
-# kinds.tsv, crecs.jsonl, granted, comments.json) and allow.json (the policy's
-# allowed_chars); staging_render deletes every one of them (all but the
-# candidate and its sidecars), so ticket text is on disk outside the candidate
-# only while the render runs. Then issue.md (the candidate),
+# kinds.tsv, crecs.jsonl, granted, comments.json), the provenance decision's
+# files (provenance.sh, #716: params.json, actors.tsv, approvers, reporters,
+# provenance.record) and allow.json (the policy's allowed_chars);
+# staging_render deletes every one of them (all but the candidate and its
+# sidecars), so ticket text is on disk outside the candidate only while the
+# render runs. Then issue.md (the candidate),
 # issue.md.mixed.json (#923's mixed-script record) and issue.md.spans.json (the
 # byte bounds of each scanned field, #953), read by later verdict sources as
 # "<candidate>.mixed.json" and "<candidate>.spans.json"; they live and die

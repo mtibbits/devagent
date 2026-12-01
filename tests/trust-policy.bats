@@ -163,8 +163,12 @@ _digest() { trust_py load "$1" | awk -F'\t' '$1 == "digest" { print $3 }'; }
 
 @test "digest: key order, whitespace and explicit defaults leave it unchanged" {
   trust_fixture_policy "$P/a" 'scopes = ["github:github.com/acme/widgets"]' 'worker_identities = ["github:1001", "github:1002"]'
+  # /b spells out what /a leaves to the fixture and the defaults (#716: the
+  # approval with its keys the other way round, and the three provenance keys).
   trust_fixture_policy "$P/b" '  worker_identities   =   [ "github:1002" , "github:1001", "github:1001" ]' '' \
-    'single_identity = false' 'push_mr = false' 'revoking = []' 'scopes = ["github:github.com/acme/widgets"]'
+    'single_identity = false' 'push_mr = false' 'revoking = []' 'scopes = ["github:github.com/acme/widgets"]' \
+    'approval = {id="LA_ready",   kind="label"}' 'provenance = "required"' 'approver_not_author = true' \
+    'require_trusted_reporter = false'
   local a
   a="$(_digest "$P/a")"
   [[ "$a" == sha256:* ]]
@@ -385,4 +389,169 @@ PY
     _refuses "key 'allowed_steering' must be a list of strings"
     [ "$stderr" = "key 'allowed_steering' must be a list of strings" ]
   done
+}
+
+# --- #716: approval, revoking and the provenance defaults
+
+# _defect <message> [load args…]: load must exit 3 with exactly <message> on
+# stderr and nothing on stdout.
+_defect() {
+  local want="$1"
+  shift
+  run --separate-stderr trust_py load "$P" "$@"
+  [ "$status" -eq 3 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
+  [ "$stderr" = "$want" ] || { echo "stderr: $stderr" >&2; return 1; }
+  [ "$output" = "" ]
+}
+
+# _loads: the control beside a defect — the policy at $P loads.
+_loads() {
+  run --separate-stderr trust_py load "$P"
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+}
+
+# Preservation pin: green before #716 touched the loader. It reddens when
+# `optional` is dropped from _type_check's provenance tuple.
+@test "policy: provenance takes only required or optional" {
+  local v
+  for v in required optional; do
+    trust_fixture_policy "$P" "${TRUST_FIXTURE_MIN[@]}" "provenance = \"$v\""
+    _loads
+    [ "$(_val provenance)" = "\"$v\"" ]
+  done
+  trust_fixture_policy "$P" "${TRUST_FIXTURE_MIN[@]}" 'provenance = "off"'
+  _defect "key 'provenance' must be 'required' or 'optional'"
+  # A misspelt key is never read as the real one.
+  trust_fixture_policy "$P" "${TRUST_FIXTURE_MIN[@]}" 'provenence = "optional"'
+  _defect "unknown key 'provenence'"
+}
+
+@test "policy: no approval key is a defect" {
+  TRUST_FIXTURE_NO_APPROVAL=1 trust_fixture_policy "$P" "${TRUST_FIXTURE_MIN[@]}"
+  [ "$(grep -c approval "$P/policy.toml")" -eq 0 ]
+  _defect 'approval must be set ({kind = "label"|"status", id = "<tracker id>"})'
+  # control: the same two lines plus the approval line load.
+  trust_fixture_policy "$P" "${TRUST_FIXTURE_MIN[@]}"
+  [ "$(grep -c . "$P/policy.toml")" -eq 3 ]
+  _loads
+  [ "$(_val approval)" = '{"id":"LA_ready","kind":"label"}' ]
+}
+
+@test "policy: approval id must be a tracker id" {
+  local v msg="key 'approval' must be {kind = \"label\"|\"status\", id = \"<tracker id>\"}"
+  # The id is one run of non-blank characters and never `?`. The \t, \r and
+  # \n are TOML escapes, so the loader sees the real characters.
+  for v in '""' '"a b"' '"?"' '"a\tb"' '"a\rb"' '"a\nb"' '" LA_ready"' '"LA_ready "'; do
+    trust_fixture_policy "$P" "${TRUST_FIXTURE_MIN[@]}" "approval = { kind = \"label\", id = $v }"
+    _defect "$msg" || { echo "id = $v" >&2; return 1; }
+  done
+  # A wrong type or shape takes the same message.
+  for v in '"LA_ready"' '{ kind = "label" }' '{ kind = "label", id = 7 }' '{ kind = "milestone", id = "LA_ready" }' \
+           '{ kind = "label", id = "LA_ready", repo = "acme/widgets" }'; do
+    trust_fixture_policy "$P" "${TRUST_FIXTURE_MIN[@]}" "approval = $v"
+    _defect "$msg" || { echo "approval = $v" >&2; return 1; }
+  done
+  # control: a node id loads, and so does `?` inside a longer id.
+  for v in LA_kwDOexample 'LA_?'; do
+    trust_fixture_policy "$P" "${TRUST_FIXTURE_MIN[@]}" "approval = { kind = \"label\", id = \"$v\" }"
+    _loads
+    [ "$(_val approval)" = "{\"id\":\"$v\",\"kind\":\"label\"}" ]
+  done
+}
+
+# A jira-only policy whose approval is a status: its scopes line, then the rest.
+JIRA_SCOPE='scopes = ["jira:corp.atlassian.net/PROJ"]'
+JIRA_REST=('worker_identities = ["jira:5b10ac8d82e05b22cc7d4ef5"]'
+           'trackers = { jira = { base_url = "https://corp.atlassian.net" } }'
+           'approval = { kind = "status", id = "10001" }')
+
+@test "policy: approval kind status is refused with a github scope" {
+  # control: on a jira-only policy a status approval loads.
+  trust_fixture_policy "$P" "$JIRA_SCOPE" "${JIRA_REST[@]}"
+  _loads
+  [ "$(_val approval)" = '{"id":"10001","kind":"status"}' ]
+  # One key governs every scope: scoping a github repo too names that scope.
+  trust_fixture_policy "$P" 'scopes = ["jira:corp.atlassian.net/PROJ", "github:GitHub.com/Acme/Widgets"]' "${JIRA_REST[@]}"
+  _defect 'approval kind "status" is not available on GitHub (scope github:github.com/acme/widgets): use kind = "label"'
+  # A github-only policy is refused the same way.
+  trust_fixture_policy "$P" "${TRUST_FIXTURE_MIN[@]}" 'approval = { kind = "status", id = "10001" }'
+  _defect 'approval kind "status" is not available on GitHub (scope github:github.com/acme/widgets): use kind = "label"'
+}
+
+@test "policy: a github label approval must be a label node id" {
+  # A label name (the pre-#716 loader's own message asked for one) matches no
+  # record, so it is refused rather than quarantining every pull.
+  trust_fixture_policy "$P" "${TRUST_FIXTURE_MIN[@]}" 'approval = { kind = "label", id = "ready" }'
+  _defect "approval id 'ready' is not a GitHub label node id (LA_...): read it with gh label list -R <repo> --json id,name"
+  # control: a node id loads, and off GitHub a label id has no such shape.
+  trust_fixture_policy "$P" "${TRUST_FIXTURE_MIN[@]}" 'approval = { kind = "label", id = "LA_kwDOexample" }'
+  _loads
+  trust_fixture_policy "$P" "$JIRA_SCOPE" "${JIRA_REST[@]:0:2}" 'approval = { kind = "label", id = "ready" }'
+  _loads
+}
+
+@test "policy: a label approval with two scopes is a defect" {
+  # A label id belongs to one repo, and one approval governs every scope.
+  trust_fixture_policy "$P" 'scopes = ["github:github.com/acme/widgets", "github:github.com/acme/gadgets"]' \
+    'worker_identities = ["github:1001"]'
+  _defect 'approval kind "label" takes one scope; this policy has 2'
+  # control: with one scope the same policy loads.
+  trust_fixture_policy "$P" 'scopes = ["github:github.com/acme/widgets"]' 'worker_identities = ["github:1001"]'
+  _loads
+  # One repo spelt twice is one scope: the count is of canonical keys.
+  trust_fixture_policy "$P" 'scopes = ["github:github.com/acme/widgets", "github:GitHub.com/Acme/Widgets.git"]' \
+    'worker_identities = ["github:1001"]'
+  _loads
+  # No tracker is exempt: two jira projects under a label approval refuse too.
+  trust_fixture_policy "$P" 'scopes = ["jira:corp.atlassian.net/PROJ", "jira:corp.atlassian.net/OPS", "jira:corp.atlassian.net/WEB"]' \
+    "${JIRA_REST[@]:0:2}" 'approval = { kind = "label", id = "10001" }'
+  _defect 'approval kind "label" takes one scope; this policy has 3'
+}
+
+@test "policy: revoking is checked" {
+  # control: a legal jira list loads, sorted.
+  trust_fixture_policy "$P" "$JIRA_SCOPE" "${JIRA_REST[@]}" 'revoking = ["10003", "10002"]'
+  _loads
+  [ "$(_val revoking)" = '["10002","10003"]' ]
+  # A member must be a status id: never `?`, never blank inside.
+  trust_fixture_policy "$P" "$JIRA_SCOPE" "${JIRA_REST[@]}" 'revoking = ["10003", "?"]'
+  _defect "revoking entry '?' is not a status id"
+  trust_fixture_policy "$P" "$JIRA_SCOPE" "${JIRA_REST[@]}" 'revoking = ["10003", "In Review"]'
+  _defect "revoking entry 'In Review' is not a status id"
+  trust_fixture_policy "$P" "$JIRA_SCOPE" "${JIRA_REST[@]}" 'revoking = ["10003", ""]'
+  _defect "revoking entry '' is not a status id"
+  # The approval status cannot also revoke.
+  trust_fixture_policy "$P" "$JIRA_SCOPE" "${JIRA_REST[@]}" 'revoking = ["10003", "10001"]'
+  _defect "revoking lists the approval status '10001'"
+  # A label approval names no status, so a status with the label's id may revoke.
+  trust_fixture_policy "$P" "$JIRA_SCOPE" "${JIRA_REST[@]:0:2}" 'approval = { kind = "label", id = "10001" }' \
+    'revoking = ["10003", "10001"]'
+  _loads
+  # On a github-only policy no transition carries a status id, so a
+  # non-empty list could never match.
+  trust_fixture_policy "$P" "${TRUST_FIXTURE_MIN[@]}" 'revoking = ["10003"]'
+  _defect 'revoking needs a tracker with status ids; every scope is github'
+  # control: the same policy with the list empty loads.
+  trust_fixture_policy "$P" "${TRUST_FIXTURE_MIN[@]}" 'revoking = []'
+  _loads
+}
+
+# _gets <key> <json>: `get <key>` on the policy at $P prints exactly <json>.
+_gets() {
+  run --separate-stderr trust_py get "$P" "$1"
+  [ "$status" -eq 0 ] || { echo "get $1: rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$2" ] || { echo "get $1: $output, want $2" >&2; return 1; }
+}
+
+@test "policy: the three provenance defaults" {
+  trust_fixture_policy "$P"
+  _gets provenance '"required"'
+  _gets approver_not_author true
+  _gets require_trusted_reporter false
+  # An explicit value wins over each default.
+  trust_fixture_policy "$P" "${TRUST_FIXTURE_MIN[@]}" 'provenance = "optional"' \
+    'approver_not_author = false' 'require_trusted_reporter = true'
+  _gets provenance '"optional"'
+  _gets approver_not_author false
+  _gets require_trusted_reporter true
 }

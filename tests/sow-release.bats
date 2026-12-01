@@ -425,6 +425,9 @@ _rev3() {
 }
 
 @test "baseline: a failed post-fetch read skips the rules" {
+  # A failed comment read is unknown to provenance (#716): under QF_OPTIONAL
+  # it falls back to the trusted reporter, so the pull passes and rule 0 runs.
+  qf_policy separate "${QF_OPTIONAL[@]}"
   qf_crec 501 2002 2026-11-01T09:00:00Z "" 'Approver words in the statement of work.'
   _baseline
   cp "$I7/sow_hash" "$BATS_TEST_TMPDIR/h"
@@ -458,6 +461,9 @@ _rev3() {
 }
 
 @test "baseline: a failed read on the first pull records the passed text, so the comment the plan never saw revises it (#953 redmr)" {
+  # A failed comment read is unknown to provenance (#716): under QF_OPTIONAL
+  # it falls back to the trusted reporter, so the pull passes and rule 0 runs.
+  qf_policy separate "${QF_OPTIONAL[@]}"
   qf_crec 501 2002 2026-11-01T09:00:00Z "" 'Approver words in the statement of work.'
   echo 1 > "$QB_DIR/crecs.rc"
   [ ! -e "$DEVDOC/Issue-9" ]
@@ -482,6 +488,9 @@ _rev3() {
 }
 
 @test "baseline: a failed read with no sow_hash on an existing issue writes none, and says so (#953 redmr)" {
+  # A failed comment read is unknown to provenance (#716): under QF_OPTIONAL
+  # it falls back to the trusted reporter, so the pull passes and rule 0 runs.
+  qf_policy separate "${QF_OPTIONAL[@]}"
   qf_crec 501 2002 2026-11-01T09:00:00Z "" 'Approver words in the statement of work.'
   [ ! -e "$I7/sow_hash" ]
   echo 1 > "$QB_DIR/crecs.rc"
