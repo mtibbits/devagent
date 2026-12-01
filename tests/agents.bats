@@ -289,6 +289,36 @@ _body_banned_line() { grep -E '^([0-9]+\. |## )' <<<"$1"; }
   done
 }
 
+# _bound_agents <file> - the devagent agent names a file binds with subagent_type:.
+# One predicate for the planted self-check and the real check (register Issue-585).
+_bound_agents() { grep -oE 'subagent_type: devagent:[A-Za-z0-9_-]+' "$1" | sed 's/^subagent_type: devagent://' | sort -u; }
+
+@test "#1221 the draft contract binds every planner dispatch to the agent whose name: it carries" {
+  local fm name planted para
+  fm="$(skill_frontmatter "$DRAFTER")"
+  name="$(sed -n 's/^name: //p' <<<"$fm")"
+  [ -n "$name" ]
+  # Self-check: a typo'd binding is read back as written, so it cannot equal the
+  # name. A mistyped binding silently falls back to general-purpose.
+  planted="$BATS_TEST_TMPDIR/planted.md"
+  printf '%s\n' 'use `subagent_type: devagent:plan-draftr` here' >"$planted"
+  [ "$(_bound_agents "$planted")" = "plan-draftr" ]
+  [ "$(_bound_agents "$planted")" != "$name" ]
+  # Real: the contract binds exactly this agent, says so once, and it exists.
+  [ "$(_bound_agents "$DRAFT_CONTRACT")" = "$name" ]
+  run grep -c 'subagent_type: devagent:' "$DRAFT_CONTRACT"
+  [ "$output" -eq 1 ]
+  [ -s "$REPO/agents/$name.md" ]
+  # The claim, not one phrasing (register Issue-561): the binding paragraph covers
+  # the three dispatch shapes.
+  para="$(awk -v RS= '/subagent_type: devagent:/' "$DRAFT_CONTRACT" | tr -s '[:space:]' ' ')"
+  grep -qi 'every planner dispatch' <<<"$para"
+  grep -qi 'operator' <<<"$para"
+  grep -qi 'retry' <<<"$para"
+  # Documented home: the draft command names the agent.
+  grep -qF "devagent:$name" "$REPO/commands/draft.md"
+}
+
 # ---- #1097: rule 1a, an acceptance criterion that a required CI check meets -----------
 # agents/preship-verifier.md is a doc an agent EXECUTES (register Issue-461/583). The
 # first test pins the tokens the rule turns on, each in the script's own spelling; the
