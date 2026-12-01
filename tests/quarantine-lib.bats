@@ -348,7 +348,7 @@ event 2026-11-02T10:00:00Z 41" ]
 _v_setup() {
   _lib
   TRUST_IN_SCOPE=1
-  declare -gA TRUST_VAL=([allowed_steering]='[]' [size_cap]=65536 [test_seams]=false)
+  declare -gA TRUST_VAL=([allowed_steering]='[]' [size_cap]=65536 [test_seams]=false [screen_model]='"off"')
   # In scope pull decides the provenance before it asks for the verdict
   # (#716): here it passed. A test about that source sets its own decision.
   QUARANTINE_PROVENANCE=PASS

@@ -1495,7 +1495,7 @@ STUB
     # (exit 0, no records) reads as not quarantined.
     printf '%s\n' 'scopes = ["github:github.com/acme/testproj"]' 'worker_identities = ["github:1001"]' \
         'quarantine = "devagent:quarantine"' \
-        'approval = { kind = "label", id = "LA_ready" }' > "$pol/policy.toml"
+        'approval = { kind = "label", id = "LA_ready" }' 'screen_model = "off"' > "$pol/policy.toml"
     run "$MM" "$TEST_PROJECT" Issue-1
     [ "$status" -eq 0 ] || { echo "$output" >&2; false; }
     [ ! -s "$MERGE_LOG" ]

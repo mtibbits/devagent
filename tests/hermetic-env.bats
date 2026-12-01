@@ -58,3 +58,11 @@ REPO="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   [ "$DA_HOME" = "$BATS_TEST_TMPDIR/da" ]
   [ "$CLAUDE_CONFIG_DIR" = "$BATS_TEST_TMPDIR/claude" ]
 }
+
+@test "every source of hermetic-env unsets the screen seams (#717)" {
+  export DEVAGENT_TEST_SCREEN_CLI=/x/claude DEVAGENT_TEST_SCREEN_TIMEOUT=1 DEVAGENT_TEST_SCREEN_MANAGED=/x/managed
+  . "$REPO/tests/lib/hermetic-env.bash"
+  [ -z "${DEVAGENT_TEST_SCREEN_CLI+set}" ]
+  [ -z "${DEVAGENT_TEST_SCREEN_TIMEOUT+set}" ]
+  [ -z "${DEVAGENT_TEST_SCREEN_MANAGED+set}" ]
+}

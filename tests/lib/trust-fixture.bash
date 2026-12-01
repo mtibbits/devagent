@@ -15,20 +15,29 @@ TRUST_FIXTURE_MIN=(
 # the label a trusted approver applies, named by its tracker id.
 TRUST_FIXTURE_APPROVAL='approval = { kind = "label", id = "LA_ready" }'
 
+# The screen every fixture policy carries unless it assigns its own (#717):
+# off, so no fixture pull reaches a screener CLI. A test about the screen
+# assigns `screen_model` itself.
+TRUST_FIXTURE_SCREEN='screen_model = "off"'
+
 # trust_fixture_policy <dir> [toml-lines…]: write <dir>/policy.toml from the
 # given lines (TRUST_FIXTURE_MIN when none are given). TRUST_FIXTURE_APPROVAL
-# is written as the first line (a later line may open a table), unless a
-# given line assigns `approval` itself or TRUST_FIXTURE_NO_APPROVAL=1. An
-# argument may hold several lines (a sample read from a doc).
+# is written as the first line and TRUST_FIXTURE_SCREEN as the next (a later
+# line may open a table), each unless a given line assigns that key itself,
+# or TRUST_FIXTURE_NO_APPROVAL=1 / TRUST_FIXTURE_NO_SCREEN=1. An argument may
+# hold several lines (a sample read from a doc): every line is scanned.
 trust_fixture_policy() {
-  local dir="$1" skip=0
+  local dir="$1" skip=0 noscreen=0
   shift
   [ $# -gt 0 ] || set -- "${TRUST_FIXTURE_MIN[@]}"
   mkdir -p "$dir"
   [ "${TRUST_FIXTURE_NO_APPROVAL:-}" != 1 ] || skip=1
   ! printf '%s\n' "$@" | grep -qE '^[[:space:]]*approval[[:space:]]*=' || skip=1
+  [ "${TRUST_FIXTURE_NO_SCREEN:-}" != 1 ] || noscreen=1
+  ! printf '%s\n' "$@" | grep -qE '^[[:space:]]*screen_model[[:space:]]*=' || noscreen=1
   {
     [ "$skip" = 1 ] || printf '%s\n' "$TRUST_FIXTURE_APPROVAL"
+    [ "$noscreen" = 1 ] || printf '%s\n' "$TRUST_FIXTURE_SCREEN"
     printf '%s\n' "$@"
   } > "$dir/policy.toml"
 }
