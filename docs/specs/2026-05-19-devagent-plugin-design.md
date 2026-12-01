@@ -853,7 +853,7 @@ below), `bool`, `int` (non-negative, at most 2147483647), `provenance`
 | `claim` | `str` | — |
 | `quarantine` | `str` | — |
 | `devdoc_remote` | `str` | — |
-| `screen_model` | `str` | — |
+| `screen_model` | `str` | required |
 | `keyring` | `str` | — (#720) |
 | `ssh_keygen` | `str` | — |
 | `provenance` | `provenance` | `"required"` |
@@ -890,6 +890,17 @@ label shapes `tier:impl-<M>`, `tier:check-<M>`, `tier:<M>-checking` (38 entries
 today). Any other entry refuses (exit 3 from the loader, so exit 9 at every
 entry point); the default `[]` allows nothing. `size_cap` is in bytes of the
 staged `issue.md`, default 65536, at most 2147483647.
+
+**`screen_model` (#717).** The model pull's screen runs on (§9.3).
+`screen_model = "off"` turns the screen off, and pull says so on every run.
+The key has no default: a policy without it refuses with
+`screen_model must be set (a model name, or "off")` (exit 3 from the loader,
+so exit 9 at every entry point), as a policy without `approval` does, which is
+reported first. A value is a full match of
+`[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,63}` (`haiku`, `claude-x-1`,
+`sonnet[1m]`); anything else refuses with
+`screen_model '<v>' is not a model name`. The screen's model comes from this
+key alone, never from the ticket or a `.devagent-step-models` marker (§7.4).
 
 **`allowed_chars` (#923).** Single characters of the floor's `chars` set
 (§9.3) a ticket may carry, written as TOML escapes (`["\u200f"]`). The render

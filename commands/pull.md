@@ -202,6 +202,7 @@ one, so a label named `tier: oneshot` never matches the body entry. A sample:
 
 ```toml
 approval = { kind = "label", id = "LA_kwDOexample" }
+screen_model = "sonnet"
 provenance = "required"
 approver_not_author = true
 allowed_steering = [

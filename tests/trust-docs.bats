@@ -727,3 +727,15 @@ _prov_rules() {
   run python3 "$PLUGIN_ROOT/scripts/changelog.py" check
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
 }
+
+@test "docs: §3.8 states screen_model's rule (#717)" {
+  [ "$(_default_cell screen_model)" = required ] || { echo "screen_model: $(_default_cell screen_model)" >&2; return 1; }
+  local sec want
+  sec="$(awk '/^### 3.8 Trust policy/ { on = 1 } /^## 4\./ { on = 0 } on' "$SPEC")"
+  for want in '**`screen_model` (#717).**' 'screen_model = "off"' '[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,63}' \
+              'screen_model must be set (a model name, or "off")' "is not a model name"; do
+    [[ "$sec" == *"$want"* ]] || { echo "§3.8 lacks: $want" >&2; return 1; }
+  done
+  # The shape in the spec is the loader's.
+  grep -qF 'SCREEN_MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,63}")' "$PLUGIN_ROOT/scripts/lib/trust_policy.py"
+}

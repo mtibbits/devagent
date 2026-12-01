@@ -123,6 +123,9 @@ JIRA_KEY = re.compile(r"[A-Z][A-Z0-9_]*")
 # `revoking` member hold it: one run of non-blank characters, and never `?`,
 # which the event records write for a value the tracker did not give.
 TRACKER_ID = re.compile(r"[^ \t\r\n]+")
+# #717: the screen's model, a model name (`haiku`, `claude-x-1`, `sonnet[1m]`)
+# or the literal `off`. A full match; scripts/lib/screen.sh re-checks it.
+SCREEN_MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,63}")
 # The one spelling of `approval`'s shape, for both of its messages.
 APPROVAL_SHAPE = '{kind = "label"|"status", id = "<tracker id>"}'
 
@@ -383,6 +386,12 @@ def normalise(raw: dict) -> dict:
             raise Defect(f"{e} is in code_host_workers and trusted_reviewers; "
                          "set single_identity = true only if one account is both")
     _approval_rules(pol)
+    # #717: the screen's model has no default (`"off"` is the stated opt-out),
+    # reported after approval so a policy missing both names approval first.
+    if "screen_model" not in pol:
+        raise Defect('screen_model must be set (a model name, or "off")')
+    if not SCREEN_MODEL_RE.fullmatch(pol["screen_model"]):
+        raise Defect(f"screen_model '{pol['screen_model']}' is not a model name")
     return pol
 
 
