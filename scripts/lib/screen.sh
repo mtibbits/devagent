@@ -163,10 +163,12 @@ screen_cli_run() {
   local model="$1" rub="$2" in="$3" out="$4" secs="$SCREEN_TIMEOUT_SECS" rc=0 n
   local seam_t="${DEVAGENT_TEST_SCREEN_TIMEOUT:-}"
   local -a envv
+  # The platform first: a host the screen has not measured (stock macOS has
+  # no GNU timeout) is `platform`, never a plugin fault.
+  if _screen_platform_refused; then return 25; fi
   [ -f "$in" ] && [ -r "$in" ] || return 3
   command -v timeout >/dev/null 2>&1 || return 3
   screen_cli_argv "$model" "$rub" || return 3
-  if _screen_platform_refused; then return 25; fi
   if screen_managed_present; then return 21; fi
   screen_cli_resolve || return 20
   if _screen_cli_path_refused "$SCREEN_CLI"; then return 25; fi
@@ -186,7 +188,19 @@ screen_cli_run() {
   # trap cannot see SCREEN_PID: the run file beside <out-file> tells
   # screen_cleanup <dir> (staging_discard) what to stop and remove.
   printf '%s\n%s\n' "$SCREEN_PID" "$SCREEN_TMP" > "$out.run" 2>/dev/null || true
+  # The terminal's SIGINT reaches the caller's process group, not timeout's:
+  # a trapped signal interrupts this `wait`, stops the CLI's group, removes its
+  # cwd, then re-raises the signal so the callers die of it (a command
+  # substitution inherits no trap, so it is set here). The caller's own traps
+  # are put back after.
+  local saved_traps
+  saved_traps="$(trap -p INT TERM HUP)"
+  trap '_screen_on_signal INT "$out"' INT
+  trap '_screen_on_signal TERM "$out"' TERM
+  trap '_screen_on_signal HUP "$out"' HUP
   wait "$SCREEN_PID" || rc=$?
+  trap - INT TERM HUP
+  eval "$saved_traps"
   rm -f "$out.run"
   SCREEN_PID=""
   rm -rf "$SCREEN_TMP"
@@ -198,6 +212,17 @@ screen_cli_run() {
   esac
   rm -f "$out.err"
   return "$rc"
+}
+
+# _screen_on_signal <sig> <out-file>: screen_cli_run's signal handler: stop
+# the running CLI's group, remove its cwd and run file, then die of <sig>.
+_screen_on_signal() {
+  if [ -n "${SCREEN_PID:-}" ]; then kill -TERM -- "-$SCREEN_PID" 2>/dev/null || true; fi
+  if [ -n "${SCREEN_TMP:-}" ]; then rm -rf "$SCREEN_TMP"; fi
+  rm -f "$2.run" "$2.err"
+  SCREEN_PID="" SCREEN_TMP=""
+  trap - "$1"
+  kill -s "$1" "$BASHPID"
 }
 
 # screen_cleanup [<dir>]: stop a running screen's process group and remove
@@ -278,13 +303,19 @@ _screen_model() {
 # _screen_md_pass <screen.md> <candidate-sha256>: 0 iff the issue's own
 # record parses as a PASS of exactly these candidate bytes (the unchanged
 # skip; improve S5: the candidate's bytes already hold labels, state and
-# author, which the statement-of-work hash does not).
+# author, which the statement-of-work hash does not), under this policy
+# digest, this rubric version and this model: a change of any of them
+# screens again.
 _screen_md_pass() {
   [ -f "$1" ] && [ -r "$1" ] || return 1
-  awk -v h="$2" 'NR == 1 && $0 != "devagent-screen-record 1" { bad = 1 }
-                 NR == 2 && $0 != "result PASS" { bad = 1 }
-                 NR == 5 && $0 != "candidate_sha256 " h { bad = 1 }
-                 END { exit (bad || NR < 5) }' "$1"
+  awk -v h="$2" -v p="$TRUST_DIGEST" -v r="$SCREEN_RUBRIC_VERSION" -v m="$SCREEN_MODEL" '
+    NR == 1 && $0 != "devagent-screen-record 1" { bad = 1 }
+    NR == 2 && $0 != "result PASS" { bad = 1 }
+    NR == 5 && $0 != "candidate_sha256 " h { bad = 1 }
+    NR == 6 && $0 != "policy " p { bad = 1 }
+    NR == 7 && $0 != "rubric " r { bad = 1 }
+    NR == 8 && $0 != "model " m { bad = 1 }
+    END { exit (bad || NR < 8) }' "$1"
 }
 
 # _screen_cli_version: SETTER-GLOBAL SCREEN_CLI_VERSION — the version word of
@@ -356,6 +387,11 @@ screen_decide() {
   fi
   if [ "${QUARANTINE_HUMAN_PASS:-0}" = 1 ]; then
     _screen_record "$cand" SKIPPED human-pass - - - "$csha" || return 3
+    return 0
+  fi
+  if _screen_platform_refused; then
+    _screen_record "$cand" FAILED "screen-failed platform" "$SCREEN_RUBRIC_VERSION" "$SCREEN_MODEL" - "$csha" || return 3
+    printf 'screen-failed\ndetail: screen-failed platform\n'
     return 0
   fi
   [ -f "$cand.mixed.json" ] && [ -r "$cand.mixed.json" ] && [ -f "$cand.spans.json" ] && [ -r "$cand.spans.json" ] \

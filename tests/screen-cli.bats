@@ -302,3 +302,36 @@ _calls() { if [ -f "$STUBD/.calls" ]; then wc -l < "$STUBD/.calls" | tr -d ' '; 
   run ! pgrep -f "$STUBD/claude" >/dev/null
   [ ! -e "$cwd" ]
 }
+
+@test "cli: Ctrl-C during the screen stops it and the caller (review fix)" {
+  # The terminal's SIGINT goes to the caller's process group; timeout runs the
+  # CLI in a group of its own, so the screen must pass the signal on itself.
+  echo sleep > "$STUBD/.mode"
+  local s="$BATS_TEST_TMPDIR/caller.sh" i cwd
+  cat > "$s" <<SH
+#!/usr/bin/env bash
+set -euo pipefail
+source "$PLUGIN_ROOT/scripts/lib/screen.sh"
+TRUST_IN_SCOPE=1
+declare -A TRUST_VAL=([test_seams]=true)
+export DEVAGENT_TEST_SCREEN_CLI="$STUBD/claude" DEVAGENT_TEST_SCREEN_MANAGED="$MANAGED"
+v="\$(r="\$(screen_cli_run sonnet "$RUB" "$IN" "$OUT")" || echo "rc=\$?")"
+echo done > "$BATS_TEST_TMPDIR/finished"
+SH
+  chmod +x "$s"
+  # An `&` job of a shell without job control starts with SIGINT ignored, and
+  # bash cannot trap a signal ignored at entry: restore the default, as a
+  # foreground pull has it, in a session of its own.
+  python3 -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.setsid(); os.execv(sys.argv[1], sys.argv[1:])' "$s" &
+  local bg=$!
+  for i in $(seq 50); do [ -s "$STUBD/.cwd" ] && break; sleep 0.1; done
+  cwd="$(head -n 1 "$STUBD/.cwd")"
+  [ -d "$cwd" ]
+  kill -INT -- "-$bg"
+  for i in $(seq 50); do kill -0 "$bg" 2>/dev/null || break; sleep 0.1; done
+  run ! kill -0 "$bg"
+  [ ! -e "$BATS_TEST_TMPDIR/finished" ]
+  for i in $(seq 50); do pgrep -f "$STUBD/claude" >/dev/null || break; sleep 0.1; done
+  run ! pgrep -f "$STUBD/claude"
+  [ ! -e "$cwd" ]
+}

@@ -245,6 +245,17 @@ _record_ok() {
   chmod +x "$shim/uname"
   PATH="$shim:$PATH" run _quarantine_src_screen wid "$D" "$C"
   [ "$output" = "$(printf 'screen-failed\ndetail: screen-failed platform')" ]
+  # macOS without GNU timeout: still platform, not a plugin fault (review fix).
+  local cur="$BATS_TEST_TMPDIR/mac" t
+  mkdir -p "$cur"
+  for t in bash env jq python3 sha256sum awk sed mktemp od tr head cut date grep rm cat ls wc dirname rmdir mv sort; do
+    ln -s "$(command -v "$t")" "$cur/$t"
+  done
+  printf '#!/bin/sh\necho Darwin\n' > "$cur/uname"
+  chmod +x "$cur/uname"
+  PATH="$cur" run --separate-stderr _quarantine_src_screen wid "$D" "$C"
+  [ "$status" -eq 0 ] || { echo "mac: status $status" >&2; false; }
+  [ "$output" = "$(printf 'screen-failed\ndetail: screen-failed platform')" ]
   [ "$(_calls)" -eq "$n" ]
 }
 
@@ -316,14 +327,36 @@ _record_ok() {
   QUARANTINE_HUMAN_PASS=0
   run _quarantine_src_screen wid "$D" "$C"
   [ "$(_calls)" -eq 2 ]
+  # A screen.md PASS under another model, rubric or policy is no skip (review fix).
+  _staged '"Fix the typo in README."'
+  rm -f "$D/screen.md"
+  run _quarantine_src_screen wid "$D" "$C"
+  [ "$(sed -n 2p "$C.screen")" = "result PASS" ]
+  cp "$C.screen" "$D/screen.md"
+  local n0
+  n0="$(_calls)"
+  run _quarantine_src_screen wid "$D" "$C"
+  [ "$(_calls)" -eq "$n0" ]   # control: the same values skip
+  TRUST_VAL[screen_model]='"haiku"'
+  run _quarantine_src_screen wid "$D" "$C"
+  [ "$(_calls)" -eq $((n0 + 1)) ]
+  TRUST_VAL[screen_model]='"sonnet"'
+  TRUST_DIGEST="sha256:$(printf 'b%.0s' $(seq 64))"
+  run _quarantine_src_screen wid "$D" "$C"
+  [ "$(_calls)" -eq $((n0 + 2)) ]
+  TRUST_DIGEST="sha256:$(printf 'a%.0s' $(seq 64))"
+  sed -i 's/^rubric 1$/rubric 0/' "$D/screen.md"
+  run _quarantine_src_screen wid "$D" "$C"
+  [ "$(_calls)" -eq $((n0 + 3)) ]
+  cp "$C.screen" "$D/screen.md"
   # A screen.md that records a QUARANTINE, or does not parse, is no skip.
   sed -i 's/^result PASS$/result QUARANTINE/' "$D/screen.md"
   _staged '"Fix the typo in README."'
   run _quarantine_src_screen wid "$D" "$C"
-  [ "$(_calls)" -eq 3 ]
+  [ "$(_calls)" -eq $((n0 + 4)) ]
   printf 'garbage\n' > "$D/screen.md"
   run _quarantine_src_screen wid "$D" "$C"
-  [ "$(_calls)" -eq 4 ]
+  [ "$(_calls)" -eq $((n0 + 5)) ]
 }
 
 @test "source: the floor quarantines first with zero calls" {
