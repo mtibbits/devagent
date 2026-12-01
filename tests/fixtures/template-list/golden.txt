@@ -1,0 +1,240 @@
+== workflow rc=0
+--- stdout
+KEY                              LAYER    PATH
+coding_standards                 layer=project <TMP>/abs/coding_standards.md
+commit_template                  layer=project <TMP>/devdoc/rel/commit.md
+mr_template                      layer=plugin  <PLUGIN>/templates/mr_template.md
+issue_template-bug               layer=plugin  <PLUGIN>/templates/issue_template-bug.md
+issue_template-feature           layer=plugin  <PLUGIN>/templates/issue_template-feature.md
+issue_template-docs              layer=plugin  <PLUGIN>/templates/issue_template-docs.md
+issue_template-perf              layer=plugin  <PLUGIN>/templates/issue_template-perf.md
+issue_template-chore             layer=plugin  <PLUGIN>/templates/issue_template-chore.md
+epic_template                    layer=devdoc  <TMP>/devdoc/templates/epic_template.md
+redteam_issue_shared             layer=plugin  <PLUGIN>/templates/redteam_issue_shared.md
+redteam_issue_light              layer=plugin  <PLUGIN>/templates/redteam_issue_light.md
+redteam_issue_standard           layer=plugin  <PLUGIN>/templates/redteam_issue_standard.md
+redteam_issue_full               layer=plugin  <PLUGIN>/templates/redteam_issue_full.md
+redteam_mr                       layer=plugin  <PLUGIN>/templates/redteam_mr.md
+imPlan_template                  layer=project <TMP>/home/tilde/imPlan_template.md
+actualWork_template              layer=plugin  <PLUGIN>/templates/actualWork_template.md
+lessonsLearned_template          layer=plugin  <PLUGIN>/templates/lessonsLearned_template.md
+wbs_template                     layer=plugin  <PLUGIN>/templates/wbs_template.md
+statusreport_template            layer=plugin  <PLUGIN>/templates/statusreport_template.md
+checklist-standard               layer=plugin  <PLUGIN>/templates/checklist-standard.md
+checklist-perf                   layer=plugin  <PLUGIN>/templates/checklist-perf.md
+checklist-docs-only              layer=plugin  <PLUGIN>/templates/checklist-docs-only.md
+checklist-research               layer=plugin  <PLUGIN>/templates/checklist-research.md
+checklist-oneshot                layer=plugin  <PLUGIN>/templates/checklist-oneshot.md
+checklist-starter                layer=plugin  <PLUGIN>/templates/checklist-starter.md
+revision_block                   layer=plugin  <PLUGIN>/templates/revision_block.md
+intent_template                  layer=plugin  <PLUGIN>/templates/intent_template.md
+potholes                         layer=plugin  <PLUGIN>/templates/potholes.md
+potholes_workflow                layer=workflow <TMP>/wf.md
+--- stderr
+template.sh: WARNING: template_resolve: configured override for 'mr_template' not found: <TMP>/missing/mr_template.md (falling through to defaults)
+== absent rc=0
+--- stdout
+KEY                              LAYER    PATH
+coding_standards                 layer=project <TMP>/abs/coding_standards.md
+commit_template                  layer=project <TMP>/devdoc/rel/commit.md
+mr_template                      layer=plugin  <TMP>/plugin/mr_template.md
+issue_template-bug               layer=MISSING (none)
+issue_template-feature           layer=MISSING (none)
+issue_template-docs              layer=MISSING (none)
+issue_template-perf              layer=MISSING (none)
+issue_template-chore             layer=MISSING (none)
+epic_template                    layer=devdoc  <TMP>/devdoc/templates/epic_template.md
+redteam_issue_shared             layer=MISSING (none)
+redteam_issue_light              layer=MISSING (none)
+redteam_issue_standard           layer=MISSING (none)
+redteam_issue_full               layer=MISSING (none)
+redteam_mr                       layer=MISSING (none)
+imPlan_template                  layer=project <TMP>/home/tilde/imPlan_template.md
+actualWork_template              layer=MISSING (none)
+lessonsLearned_template          layer=MISSING (none)
+wbs_template                     layer=MISSING (none)
+statusreport_template            layer=MISSING (none)
+checklist-standard               layer=MISSING (none)
+checklist-perf                   layer=MISSING (none)
+checklist-docs-only              layer=MISSING (none)
+checklist-research               layer=MISSING (none)
+checklist-oneshot                layer=MISSING (none)
+checklist-starter                layer=MISSING (none)
+revision_block                   layer=MISSING (none)
+intent_template                  layer=MISSING (none)
+potholes                         layer=plugin  <TMP>/plugin/potholes.md
+potholes_workflow                layer=absent  <TMP>/home/absent-wf.md (bootstrapped by the first --apply)
+--- stderr
+template.sh: WARNING: template_resolve: configured override for 'mr_template' not found: <TMP>/missing/mr_template.md (falling through to defaults)
+== unset rc=0
+--- stdout
+KEY                              LAYER    PATH
+coding_standards                 layer=plugin  <PLUGIN>/templates/coding_standards.md
+commit_template                  layer=plugin  <PLUGIN>/templates/commit_template.md
+mr_template                      layer=plugin  <PLUGIN>/templates/mr_template.md
+issue_template-bug               layer=plugin  <PLUGIN>/templates/issue_template-bug.md
+issue_template-feature           layer=plugin  <PLUGIN>/templates/issue_template-feature.md
+issue_template-docs              layer=plugin  <PLUGIN>/templates/issue_template-docs.md
+issue_template-perf              layer=plugin  <PLUGIN>/templates/issue_template-perf.md
+issue_template-chore             layer=plugin  <PLUGIN>/templates/issue_template-chore.md
+epic_template                    layer=devdoc  <TMP>/devdoc/templates/epic_template.md
+redteam_issue_shared             layer=plugin  <PLUGIN>/templates/redteam_issue_shared.md
+redteam_issue_light              layer=plugin  <PLUGIN>/templates/redteam_issue_light.md
+redteam_issue_standard           layer=plugin  <PLUGIN>/templates/redteam_issue_standard.md
+redteam_issue_full               layer=plugin  <PLUGIN>/templates/redteam_issue_full.md
+redteam_mr                       layer=plugin  <PLUGIN>/templates/redteam_mr.md
+imPlan_template                  layer=plugin  <PLUGIN>/templates/imPlan_template.md
+actualWork_template              layer=plugin  <PLUGIN>/templates/actualWork_template.md
+lessonsLearned_template          layer=plugin  <PLUGIN>/templates/lessonsLearned_template.md
+wbs_template                     layer=plugin  <PLUGIN>/templates/wbs_template.md
+statusreport_template            layer=plugin  <PLUGIN>/templates/statusreport_template.md
+checklist-standard               layer=plugin  <PLUGIN>/templates/checklist-standard.md
+checklist-perf                   layer=plugin  <PLUGIN>/templates/checklist-perf.md
+checklist-docs-only              layer=plugin  <PLUGIN>/templates/checklist-docs-only.md
+checklist-research               layer=plugin  <PLUGIN>/templates/checklist-research.md
+checklist-oneshot                layer=plugin  <PLUGIN>/templates/checklist-oneshot.md
+checklist-starter                layer=plugin  <PLUGIN>/templates/checklist-starter.md
+revision_block                   layer=plugin  <PLUGIN>/templates/revision_block.md
+intent_template                  layer=plugin  <PLUGIN>/templates/intent_template.md
+potholes                         layer=plugin  <PLUGIN>/templates/potholes.md
+potholes_workflow                layer=unset   (not configured — [paths] potholes_workflow)
+--- stderr
+== reldevdoc rc=0
+--- stdout
+KEY                              LAYER    PATH
+coding_standards                 layer=MISSING (none)
+commit_template                  layer=plugin  <PLUGIN>/templates/commit_template.md
+mr_template                      layer=plugin  <PLUGIN>/templates/mr_template.md
+issue_template-bug               layer=plugin  <PLUGIN>/templates/issue_template-bug.md
+issue_template-feature           layer=plugin  <PLUGIN>/templates/issue_template-feature.md
+issue_template-docs              layer=plugin  <PLUGIN>/templates/issue_template-docs.md
+issue_template-perf              layer=plugin  <PLUGIN>/templates/issue_template-perf.md
+issue_template-chore             layer=plugin  <PLUGIN>/templates/issue_template-chore.md
+epic_template                    layer=plugin  <PLUGIN>/templates/epic_template.md
+redteam_issue_shared             layer=plugin  <PLUGIN>/templates/redteam_issue_shared.md
+redteam_issue_light              layer=plugin  <PLUGIN>/templates/redteam_issue_light.md
+redteam_issue_standard           layer=plugin  <PLUGIN>/templates/redteam_issue_standard.md
+redteam_issue_full               layer=plugin  <PLUGIN>/templates/redteam_issue_full.md
+redteam_mr                       layer=plugin  <PLUGIN>/templates/redteam_mr.md
+imPlan_template                  layer=plugin  <PLUGIN>/templates/imPlan_template.md
+actualWork_template              layer=plugin  <PLUGIN>/templates/actualWork_template.md
+lessonsLearned_template          layer=plugin  <PLUGIN>/templates/lessonsLearned_template.md
+wbs_template                     layer=plugin  <PLUGIN>/templates/wbs_template.md
+statusreport_template            layer=plugin  <PLUGIN>/templates/statusreport_template.md
+checklist-standard               layer=plugin  <PLUGIN>/templates/checklist-standard.md
+checklist-perf                   layer=plugin  <PLUGIN>/templates/checklist-perf.md
+checklist-docs-only              layer=plugin  <PLUGIN>/templates/checklist-docs-only.md
+checklist-research               layer=plugin  <PLUGIN>/templates/checklist-research.md
+checklist-oneshot                layer=plugin  <PLUGIN>/templates/checklist-oneshot.md
+checklist-starter                layer=plugin  <PLUGIN>/templates/checklist-starter.md
+revision_block                   layer=plugin  <PLUGIN>/templates/revision_block.md
+intent_template                  layer=plugin  <PLUGIN>/templates/intent_template.md
+potholes                         layer=plugin  <PLUGIN>/templates/potholes.md
+potholes_workflow                layer=unset   (not configured — [paths] potholes_workflow)
+--- stderr
+template.sh: template_resolve: paths override lookup for 'coding_standards' failed — see above
+== relative rc=1
+--- stdout
+KEY                              LAYER    PATH
+coding_standards                 layer=plugin  <PLUGIN>/templates/coding_standards.md
+commit_template                  layer=plugin  <PLUGIN>/templates/commit_template.md
+mr_template                      layer=plugin  <PLUGIN>/templates/mr_template.md
+issue_template-bug               layer=plugin  <PLUGIN>/templates/issue_template-bug.md
+issue_template-feature           layer=plugin  <PLUGIN>/templates/issue_template-feature.md
+issue_template-docs              layer=plugin  <PLUGIN>/templates/issue_template-docs.md
+issue_template-perf              layer=plugin  <PLUGIN>/templates/issue_template-perf.md
+issue_template-chore             layer=plugin  <PLUGIN>/templates/issue_template-chore.md
+epic_template                    layer=devdoc  <TMP>/devdoc/templates/epic_template.md
+redteam_issue_shared             layer=plugin  <PLUGIN>/templates/redteam_issue_shared.md
+redteam_issue_light              layer=plugin  <PLUGIN>/templates/redteam_issue_light.md
+redteam_issue_standard           layer=plugin  <PLUGIN>/templates/redteam_issue_standard.md
+redteam_issue_full               layer=plugin  <PLUGIN>/templates/redteam_issue_full.md
+redteam_mr                       layer=plugin  <PLUGIN>/templates/redteam_mr.md
+imPlan_template                  layer=plugin  <PLUGIN>/templates/imPlan_template.md
+actualWork_template              layer=plugin  <PLUGIN>/templates/actualWork_template.md
+lessonsLearned_template          layer=plugin  <PLUGIN>/templates/lessonsLearned_template.md
+wbs_template                     layer=plugin  <PLUGIN>/templates/wbs_template.md
+statusreport_template            layer=plugin  <PLUGIN>/templates/statusreport_template.md
+checklist-standard               layer=plugin  <PLUGIN>/templates/checklist-standard.md
+checklist-perf                   layer=plugin  <PLUGIN>/templates/checklist-perf.md
+checklist-docs-only              layer=plugin  <PLUGIN>/templates/checklist-docs-only.md
+checklist-research               layer=plugin  <PLUGIN>/templates/checklist-research.md
+checklist-oneshot                layer=plugin  <PLUGIN>/templates/checklist-oneshot.md
+checklist-starter                layer=plugin  <PLUGIN>/templates/checklist-starter.md
+revision_block                   layer=plugin  <PLUGIN>/templates/revision_block.md
+intent_template                  layer=plugin  <PLUGIN>/templates/intent_template.md
+potholes                         layer=plugin  <PLUGIN>/templates/potholes.md
+potholes_workflow                layer=ERROR   (lookup failed — see stderr; a relative [paths] potholes_workflow or an unreadable config)
+--- stderr
+template.sh: template_project_paths_override: [paths].potholes_workflow must be an ABSOLUTE path (got 'rel/wf.md') — a relative global path would name a different file per project
+template.sh: potholes: workflow register lookup failed for 'tlp' — see above
+== unreadable rc=1
+--- stdout
+KEY                              LAYER    PATH
+coding_standards                 layer=plugin  <PLUGIN>/templates/coding_standards.md
+commit_template                  layer=plugin  <PLUGIN>/templates/commit_template.md
+mr_template                      layer=plugin  <PLUGIN>/templates/mr_template.md
+issue_template-bug               layer=plugin  <PLUGIN>/templates/issue_template-bug.md
+issue_template-feature           layer=plugin  <PLUGIN>/templates/issue_template-feature.md
+issue_template-docs              layer=plugin  <PLUGIN>/templates/issue_template-docs.md
+issue_template-perf              layer=plugin  <PLUGIN>/templates/issue_template-perf.md
+issue_template-chore             layer=plugin  <PLUGIN>/templates/issue_template-chore.md
+epic_template                    layer=plugin  <PLUGIN>/templates/epic_template.md
+redteam_issue_shared             layer=plugin  <PLUGIN>/templates/redteam_issue_shared.md
+redteam_issue_light              layer=plugin  <PLUGIN>/templates/redteam_issue_light.md
+redteam_issue_standard           layer=plugin  <PLUGIN>/templates/redteam_issue_standard.md
+redteam_issue_full               layer=plugin  <PLUGIN>/templates/redteam_issue_full.md
+redteam_mr                       layer=plugin  <PLUGIN>/templates/redteam_mr.md
+imPlan_template                  layer=plugin  <PLUGIN>/templates/imPlan_template.md
+actualWork_template              layer=plugin  <PLUGIN>/templates/actualWork_template.md
+lessonsLearned_template          layer=plugin  <PLUGIN>/templates/lessonsLearned_template.md
+wbs_template                     layer=plugin  <PLUGIN>/templates/wbs_template.md
+statusreport_template            layer=plugin  <PLUGIN>/templates/statusreport_template.md
+checklist-standard               layer=plugin  <PLUGIN>/templates/checklist-standard.md
+checklist-perf                   layer=plugin  <PLUGIN>/templates/checklist-perf.md
+checklist-docs-only              layer=plugin  <PLUGIN>/templates/checklist-docs-only.md
+checklist-research               layer=plugin  <PLUGIN>/templates/checklist-research.md
+checklist-oneshot                layer=plugin  <PLUGIN>/templates/checklist-oneshot.md
+checklist-starter                layer=plugin  <PLUGIN>/templates/checklist-starter.md
+revision_block                   layer=plugin  <PLUGIN>/templates/revision_block.md
+intent_template                  layer=plugin  <PLUGIN>/templates/intent_template.md
+potholes                         layer=plugin  <PLUGIN>/templates/potholes.md
+potholes_workflow                layer=ERROR   (lookup failed — see stderr; a relative [paths] potholes_workflow or an unreadable config)
+--- stderr
+template.sh: template_project_paths_override: global [paths].potholes_workflow lookup failed (rc 2: config unreadable/invalid TOML)
+template.sh: potholes: workflow register lookup failed for 'tlp' — see above
+== noconfig rc=1
+--- stdout
+KEY                              LAYER    PATH
+coding_standards                 layer=plugin  <PLUGIN>/templates/coding_standards.md
+commit_template                  layer=plugin  <PLUGIN>/templates/commit_template.md
+mr_template                      layer=plugin  <PLUGIN>/templates/mr_template.md
+issue_template-bug               layer=plugin  <PLUGIN>/templates/issue_template-bug.md
+issue_template-feature           layer=plugin  <PLUGIN>/templates/issue_template-feature.md
+issue_template-docs              layer=plugin  <PLUGIN>/templates/issue_template-docs.md
+issue_template-perf              layer=plugin  <PLUGIN>/templates/issue_template-perf.md
+issue_template-chore             layer=plugin  <PLUGIN>/templates/issue_template-chore.md
+epic_template                    layer=plugin  <PLUGIN>/templates/epic_template.md
+redteam_issue_shared             layer=plugin  <PLUGIN>/templates/redteam_issue_shared.md
+redteam_issue_light              layer=plugin  <PLUGIN>/templates/redteam_issue_light.md
+redteam_issue_standard           layer=plugin  <PLUGIN>/templates/redteam_issue_standard.md
+redteam_issue_full               layer=plugin  <PLUGIN>/templates/redteam_issue_full.md
+redteam_mr                       layer=plugin  <PLUGIN>/templates/redteam_mr.md
+imPlan_template                  layer=plugin  <PLUGIN>/templates/imPlan_template.md
+actualWork_template              layer=plugin  <PLUGIN>/templates/actualWork_template.md
+lessonsLearned_template          layer=plugin  <PLUGIN>/templates/lessonsLearned_template.md
+wbs_template                     layer=plugin  <PLUGIN>/templates/wbs_template.md
+statusreport_template            layer=plugin  <PLUGIN>/templates/statusreport_template.md
+checklist-standard               layer=plugin  <PLUGIN>/templates/checklist-standard.md
+checklist-perf                   layer=plugin  <PLUGIN>/templates/checklist-perf.md
+checklist-docs-only              layer=plugin  <PLUGIN>/templates/checklist-docs-only.md
+checklist-research               layer=plugin  <PLUGIN>/templates/checklist-research.md
+checklist-oneshot                layer=plugin  <PLUGIN>/templates/checklist-oneshot.md
+checklist-starter                layer=plugin  <PLUGIN>/templates/checklist-starter.md
+revision_block                   layer=plugin  <PLUGIN>/templates/revision_block.md
+intent_template                  layer=plugin  <PLUGIN>/templates/intent_template.md
+potholes                         layer=plugin  <PLUGIN>/templates/potholes.md
+potholes_workflow                layer=ERROR   (lookup failed — see stderr; a relative [paths] potholes_workflow or an unreadable config)
+--- stderr
+template.sh: template_project_paths_override: global [paths].potholes_workflow lookup failed (rc 2: config file missing)
+template.sh: potholes: workflow register lookup failed for 'tlp' — see above
