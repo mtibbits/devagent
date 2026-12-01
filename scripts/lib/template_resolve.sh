@@ -57,30 +57,26 @@ DEVAGENT_TEMPLATE_KEYS=(
 # _template_cfg_global_path, and only while it is loaded: _potholes_memo reaches
 # it through those same two readers, unchanged. The reads sit BELOW the test
 # seams (TEMPLATE_PATHS_OVERRIDE_<key>, DEVAGENT_TEST_DEVDOC), which keep their
-# precedence.
+# precedence. The batch is config_get_many's CONFIG_MANY_RCS/CONFIG_MANY_VALUES
+# as the load left them (nothing on the list path calls it again), plus:
 #   _TEMPLATE_BATCH_PROJECT     the project it is loaded for; "" = no batch
-#   _TEMPLATE_BATCH_RC[k]       dotted key -> the delegate's rc (assoc)
-#   _TEMPLATE_BATCH_VAL[k]      dotted key -> its stdout as $( ) captures it (assoc)
 #   _TEMPLATE_BATCH_DEVDOC      template_devdoc_dir <project>, computed at load
 #   _TEMPLATE_BATCH_PLUGIN_DIR  template_plugin_dir, computed at load
-# Only template_list loads it, and it clears it on every return path. The
-# globals are declared at the END of this file, after potholes.sh's bash-version
-# gate (see there).
+# Only template_list loads it, and it clears it on every return path. Sourcing
+# this file clears it too, so an inherited value is never consulted (register
+# Issue-570).
 
 _template_batch_clear() {
-  _TEMPLATE_BATCH_RC=() _TEMPLATE_BATCH_VAL=()
   _TEMPLATE_BATCH_PROJECT="" _TEMPLATE_BATCH_DEVDOC="" _TEMPLATE_BATCH_PLUGIN_DIR=""
 }
+_template_batch_clear
 
 # _template_batch_load <project> — SETTER: call it bare, never inside $( … )
 # (register Issue-282/120). Clears the batch; with a project, loads every key
 # template_list reads: devdoc_dir, paths.<key> for each DEVAGENT_TEMPLATE_KEYS
 # entry, paths.potholes_workflow, and the global [paths].potholes_workflow.
-# Values are tilde-expanded where the delegate expands them: every project
-# field config_get_project_field expands (_config_field_is_path), and the
-# global path, which config_get_global_path always expands.
 _template_batch_load() {
-  local p="$1" k v
+  local p="$1" k
   local -a keys=()
   _template_batch_clear
   [ -n "${p}" ] || return 0
@@ -88,17 +84,6 @@ _template_batch_load() {
   for k in "${DEVAGENT_TEMPLATE_KEYS[@]}"; do keys+=("project.${p}.paths.${k}"); done
   keys+=("project.${p}.paths.potholes_workflow" "paths.potholes_workflow")
   config_get_many "${keys[@]}"
-  for k in "${keys[@]}"; do
-    _TEMPLATE_BATCH_RC["$k"]="${CONFIG_MANY_RCS["$k"]}"
-    v="${CONFIG_MANY_VALUES["$k"]}"
-    if [ "${v:0:1}" = "~" ]; then
-      case "$k" in
-        "project.${p}."*) _config_field_is_path "${k#"project.${p}."}" && v="$(expand_tilde "$v")" ;;
-        *) v="$(expand_tilde "$v")" ;;
-      esac
-    fi
-    _TEMPLATE_BATCH_VAL["$k"]="$v"
-  done
   _TEMPLATE_BATCH_PROJECT="${p}"
   _TEMPLATE_BATCH_DEVDOC="$(template_devdoc_dir "${p}")"
   _TEMPLATE_BATCH_PLUGIN_DIR="$(template_plugin_dir)"
@@ -106,13 +91,19 @@ _template_batch_load() {
 
 # _template_cfg_field <project> <field> — config_get_project_field <project>
 # <field>: its rc and stdout, replayed from the batch when it is loaded for
-# <project> and holds the key; any miss calls the delegate itself.
+# <project> and holds the key, ending as that function ends (its tilde step);
+# any miss calls the delegate itself. The batch test comes first: before any
+# load, CONFIG_MANY_RCS is undeclared and a dotted subscript would not parse.
 _template_cfg_field() {
   local k="project.$1.$2"
   if [ -n "${_TEMPLATE_BATCH_PROJECT}" ] && [ "${_TEMPLATE_BATCH_PROJECT}" = "$1" ] \
-     && [ -n "${_TEMPLATE_BATCH_RC["$k"]+set}" ]; then
-    [ "${_TEMPLATE_BATCH_RC["$k"]}" -eq 0 ] || return "${_TEMPLATE_BATCH_RC["$k"]}"
-    printf '%s\n' "${_TEMPLATE_BATCH_VAL["$k"]}"
+     && [ -n "${CONFIG_MANY_RCS["$k"]+set}" ]; then
+    [ "${CONFIG_MANY_RCS["$k"]}" -eq 0 ] || return "${CONFIG_MANY_RCS["$k"]}"
+    if _config_field_is_path "$2"; then
+      expand_tilde "${CONFIG_MANY_VALUES["$k"]}"
+    else
+      printf '%s\n' "${CONFIG_MANY_VALUES["$k"]}"
+    fi
     return 0
   fi
   config_get_project_field "$1" "$2"
@@ -120,12 +111,13 @@ _template_cfg_field() {
 
 # _template_cfg_global_path <key> — config_get_global_path <key>, replayed from
 # the batch when one is loaded and holds paths.<key> (the global table is the
-# same for every project); any miss calls the delegate itself.
+# same for every project), always tilde-expanded as that function does; any miss
+# calls the delegate itself.
 _template_cfg_global_path() {
   local k="paths.$1"
-  if [ -n "${_TEMPLATE_BATCH_PROJECT}" ] && [ -n "${_TEMPLATE_BATCH_RC["$k"]+set}" ]; then
-    [ "${_TEMPLATE_BATCH_RC["$k"]}" -eq 0 ] || return "${_TEMPLATE_BATCH_RC["$k"]}"
-    printf '%s\n' "${_TEMPLATE_BATCH_VAL["$k"]}"
+  if [ -n "${_TEMPLATE_BATCH_PROJECT}" ] && [ -n "${CONFIG_MANY_RCS["$k"]+set}" ]; then
+    [ "${CONFIG_MANY_RCS["$k"]}" -eq 0 ] || return "${CONFIG_MANY_RCS["$k"]}"
+    expand_tilde "${CONFIG_MANY_VALUES["$k"]}"
     return 0
   fi
   config_get_global_path "$1"
@@ -208,12 +200,10 @@ template_resolve() {
   # #795: while template_list's batch is loaded for this project, the devdoc
   # and plugin dirs were computed once at load, through these same two
   # functions (so DEVAGENT_TEST_DEVDOC and DEVAGENT_PLUGIN_TEMPLATES still
-  # win); each costs a subshell per key otherwise.
-  local devdoc plugin_dir batch=0
+  # win); each costs a subshell per key otherwise. The plugin dir is the same
+  # for every project, so only devdoc checks the batch's project.
+  local devdoc
   if [ -n "${_TEMPLATE_BATCH_PROJECT}" ] && [ "${_TEMPLATE_BATCH_PROJECT}" = "${project}" ]; then
-    batch=1
-  fi
-  if [ "${batch}" -eq 1 ]; then
     devdoc="${_TEMPLATE_BATCH_DEVDOC}"
   else
     devdoc="$(template_devdoc_dir "${project}")"
@@ -226,12 +216,7 @@ template_resolve() {
     fi
   fi
 
-  if [ "${batch}" -eq 1 ]; then
-    plugin_dir="${_TEMPLATE_BATCH_PLUGIN_DIR}"
-  else
-    plugin_dir="$(template_plugin_dir)"
-  fi
-  path="${plugin_dir}/${key}.md"
+  path="${_TEMPLATE_BATCH_PLUGIN_DIR:-$(template_plugin_dir)}/${key}.md"
   if [ -f "${path}" ]; then
     printf 'path=%s\nlayer=plugin\n' "${path}"
     return 0
@@ -305,12 +290,3 @@ template_show() {
 # #611: layer helpers for the potholes register (need the functions above).
 # shellcheck source=/dev/null
 source "$DEVAGENT_ROOT/scripts/lib/potholes.sh"
-
-# #795: template_list's batch globals. Declared only here, AFTER potholes.sh's
-# bash >= 4.4 gate, so an old bash meets that gate's named message rather than
-# `declare: -g: invalid option`. -g keeps them global when this lib is sourced
-# inside a function (the bats legs). An assoc array cannot be exported, and the
-# scalars are reset here, so an inherited value is never consulted (register
-# Issue-570).
-declare -gA _TEMPLATE_BATCH_RC=() _TEMPLATE_BATCH_VAL=()
-declare -g _TEMPLATE_BATCH_PROJECT="" _TEMPLATE_BATCH_DEVDOC="" _TEMPLATE_BATCH_PLUGIN_DIR=""

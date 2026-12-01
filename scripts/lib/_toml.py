@@ -550,14 +550,13 @@ def main(argv: list[str]) -> int:
                 text = _get_text(data, dotted)
             except (KeyError, TypeError):
                 text = None
-            records.append((dotted, text))
-        for dotted, text in records:
-            if any(c in dotted for c in "\t\r\n") or (
-                    text is not None and ("\r" in text or "\n" in text)):
+            rec = f"1\t{dotted}\t" if text is None else f"0\t{dotted}\t{text}"
+            if "\t" in dotted or "\r" in rec or "\n" in rec:
                 print(f"_toml: {dotted!r} cannot be printed on one line", file=sys.stderr)
                 return 3
-        for dotted, text in records:
-            print(f"1\t{dotted}\t" if text is None else f"0\t{dotted}\t{text}")
+            records.append(rec)
+        for r in records:
+            print(r)
         return 0
 
     if verb == "list-keys":

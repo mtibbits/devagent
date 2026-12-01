@@ -658,10 +658,6 @@ _many_eq() {
   cmp "$BATS_TEST_TMPDIR/many.out" "$BATS_TEST_TMPDIR/mref.out" \
     || { echo "--- many"; cat -A "$BATS_TEST_TMPDIR/many.out"; cat "$BATS_TEST_TMPDIR/many.err"; echo "--- reference"; cat -A "$BATS_TEST_TMPDIR/mref.out"; false; }
 }
-_many_shim() {
-  . "$PLUGIN_ROOT/tests/lib/python3-spawn-log.bash"
-  python3_spawn_log_install "$BATS_TEST_TMPDIR/shim" "$BATS_TEST_TMPDIR/py.log"
-}
 # _many_no_warning — config_get_many's run wrote no WARNING line
 _many_no_warning() {
   ! grep -q 'WARNING' "$BATS_TEST_TMPDIR/many.err" || { cat "$BATS_TEST_TMPDIR/many.err"; false; }
@@ -680,7 +676,7 @@ tab = "a\tb"
 [project.p.tbl]
 x = 1
 EOF
-  _many_shim
+  _each_shim
   _many_eq project.p.s project.p.empty project.p.i project.p.t project.p.tbl \
     project.p.absent project.nope.paths.x project.p.tab
   [ "$(grep -c '^py' "$BATS_TEST_TMPDIR/py.log")" -eq 1 ] || { cat "$BATS_TEST_TMPDIR/py.log"; false; }
@@ -746,7 +742,7 @@ EOF
 @test "many: a non-ASCII project name round-trips under LC_ALL=C (#795)" {
   type config_get_many
   printf '[project."\303\261ame"]\ndevdoc_dir = "/d/\303\274"\n' > "$DA_HOME/config.toml"
-  _many_shim
+  _each_shim
   LC_ALL=C _many_eq "project.$(printf '\303\261')ame.devdoc_dir" "project.$(printf '\303\261')ame.absent"
   _many_no_warning
   [ "$(grep -c '^py' "$BATS_TEST_TMPDIR/py.log")" -eq 1 ]

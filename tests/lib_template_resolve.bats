@@ -119,7 +119,6 @@ EOF
   run template_resolve testproj coding_standards
   [ "$status" -eq 0 ]
   [[ "$output" == *"path=$b"* ]] || { echo "$output"; false; }
-  [ "$(declare -p _TEMPLATE_BATCH_RC)" = 'declare -A _TEMPLATE_BATCH_RC=()' ]
   [ -z "${_TEMPLATE_BATCH_PROJECT}" ]
 }
 

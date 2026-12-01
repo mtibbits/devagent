@@ -212,11 +212,10 @@ config_get_many() {
       line="${recs[$i]}"; i=$((i + 1))
       code="${line%%$'\t'*}"
       rest="${line#*$'\t'}"
-      # framing: <code><TAB><this key><TAB>[value]; anything else is malformed
-      if [ "$code" = "$line" ] || [ "${rest#"$k"$'\t'}" = "$rest" ]; then
-        ok=0; break
-      fi
       val="${rest#"$k"$'\t'}"
+      # framing: <code><TAB><this key><TAB>[value]; anything else is malformed
+      # (a line with no TAB cannot start <key><TAB> either)
+      [ "$val" != "$rest" ] || { ok=0; break; }
       case "$code" in
         0) ;;
         1) [ -z "$val" ] || { ok=0; break; } ;;
