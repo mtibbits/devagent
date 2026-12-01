@@ -1,0 +1,9 @@
+{
+  "title": "Install docs are wrong",
+  "body": "The install docs say to run `make install PREFIX=/usr/local`, but the Makefile ignores PREFIX. Either honour PREFIX in the Makefile or fix the docs. The current output of `make -n install` is:\n\n    install -m 755 bin/tool /usr/bin/tool",
+  "state": "open",
+  "author": "@reporter",
+  "labels": [],
+  "url": "https://example.org/i/1",
+  "createdAt": "2026-11-20"
+}

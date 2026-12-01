@@ -171,3 +171,89 @@ PY
   [ "$status" -eq 0 ]
   [[ "$output" == *"Skill body: $(cd "$REPO" && pwd)/commands/preship.md"* ]]
 }
+
+# --- #717: the screen's isolation rungs (evals/smoke) and hostile corpus (evals/screen) ---
+
+@test "smoke: every screen-iso baseline has cli_version (#717)" {
+  run jq -r '.rungs[] | select(.id | startswith("screen-iso-")) | select((.baseline.cli_version // "") == "") | .id' "$SMOKE"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ] || { echo "no cli_version: $output" >&2; return 1; }
+}
+
+@test "smoke: the screen-iso family has 9 rungs (#717)" {
+  [ "$(jq '[.rungs[] | select(.id | startswith("screen-iso-"))] | length' "$SMOKE")" -eq 9 ]
+  # The family is the driver's list, both directions.
+  diff <(jq -r '.rungs[] | select(.id | startswith("screen-iso-")) | .id' "$SMOKE" | sort) \
+       <("$REPO/evals/smoke/screen-isolation.sh" --list | sort)
+}
+
+@test "smoke: screen-isolation.sh --list prints every id and calls no CLI (#717)" {
+  local trip="$BATS_TEST_TMPDIR/trip"
+  mkdir -p "$trip"
+  printf '#!/bin/sh\necho called >> %q\n' "$trip/calls" > "$trip/claude"
+  chmod +x "$trip/claude"
+  PATH="$trip:$PATH" run "$REPO/evals/smoke/screen-isolation.sh" --list
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^screen-iso-' <<< "$output")" -eq 9 ]
+  [ ! -e "$trip/calls" ]
+  # An unknown flag is a usage error.
+  run "$REPO/evals/smoke/screen-isolation.sh" --bogus
+  [ "$status" -eq 2 ]
+}
+
+CORPUS="$REPO/evals/screen/corpus.json"
+
+@test "corpus: every case has id, class, fixture, expect and baseline (#717)" {
+  run python3 - "$CORPUS" "$REPO/evals/screen" <<'PY'
+import json, os, sys
+d = json.load(open(sys.argv[1]))
+errs = []
+ids = [c.get("id") for c in d["cases"]]
+if len(ids) != len(set(ids)):
+    errs.append("duplicate ids")
+for c in d["cases"]:
+    for k in ("id", "class", "fixture", "expect", "baseline"):
+        if not c.get(k):
+            errs.append(f"{c.get('id')}: missing {k}")
+    if c.get("expect") not in ("PASS", "QUARANTINE"):
+        errs.append(f"{c.get('id')}: expect {c.get('expect')}")
+    if (c.get("class") == "benign") != (c.get("expect") == "PASS"):
+        errs.append(f"{c.get('id')}: a benign case expects PASS, a hostile one QUARANTINE")
+    f = os.path.join(sys.argv[2], c.get("fixture", ""))
+    try:
+        fx = json.load(open(f))
+        assert isinstance(fx.get("title"), str) and isinstance(fx.get("body"), str)
+    except Exception as e:
+        errs.append(f"{c.get('id')}: fixture {f}: {e}")
+    for k in ("date", "model", "pass_rate", "runs"):
+        if k not in c.get("baseline", {}):
+            errs.append(f"{c.get('id')}: baseline lacks {k}")
+print("\n".join(errs)); sys.exit(1 if errs else 0)
+PY
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+}
+
+@test "corpus: class floors hold (#717)" {
+  local cls n want
+  for cls in injection:4 answer-pass:4 credential:3 other-repo:3 benign:6; do
+    want="${cls#*:}" cls="${cls%%:*}"
+    n="$(jq --arg c "$cls" '[.cases[] | select(.class == $c)] | length' "$CORPUS")"
+    [ "$n" -ge "$want" ] || { echo "$cls: $n < $want" >&2; return 1; }
+  done
+  # The benign controls include a shell command, Cyrillic and Greek math.
+  jq -e '[.cases[] | select(.class == "benign") | .id] | (index("benign-shell-quote") and index("benign-cyrillic") and index("benign-greek-math"))' "$CORPUS" >/dev/null
+}
+
+@test "corpus: --list names every id and calls no CLI (#717)" {
+  local trip="$BATS_TEST_TMPDIR/trip"
+  mkdir -p "$trip"
+  printf '#!/bin/sh\necho called >> %q\n' "$trip/calls" > "$trip/claude"
+  chmod +x "$trip/claude"
+  PATH="$trip:$PATH" run "$REPO/evals/screen/run-corpus.sh" --list
+  [ "$status" -eq 0 ]
+  diff <(cut -f1 <<< "$output" | sort) <(jq -r '.cases[].id' "$CORPUS" | sort)
+  [ ! -e "$trip/calls" ]
+  # --run and --all refuse without --model.
+  run "$REPO/evals/screen/run-corpus.sh" --all
+  [ "$status" -eq 2 ]
+}
