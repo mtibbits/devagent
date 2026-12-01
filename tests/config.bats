@@ -710,6 +710,22 @@ EOF
   grep -q $'^0\tproject.p.lf\ta$' "$BATS_TEST_TMPDIR/many.out"          # the LF value, as $( ) captured it
 }
 
+@test "many: a NUL in a value adds no stderr line, from get-many or the fallback (#795)" {
+  type config_get_many
+  # TOML's \u0000 escape: bash drops the NUL from a $( ) capture with a warning.
+  # Per-key reads ran inside a stderr-discarded $( ), so they never showed it;
+  # config_get_many must not show it either.
+  printf '[project.p]\nn = "a\u0000b"\n' > "$DA_HOME/config.toml"
+  _many_eq project.p.n
+  [ ! -s "$BATS_TEST_TMPDIR/many.err" ] || { cat -A "$BATS_TEST_TMPDIR/many.err"; false; }
+  grep -q $'^0\tproject.p.n\tab$' "$BATS_TEST_TMPDIR/many.out"
+  # a value get-many cannot frame forces the per-key fallback: one warning, no more
+  printf 'lf = "x\ny"\n' >> "$DA_HOME/config.toml"
+  _many_eq project.p.n project.p.lf
+  ! grep -q 'null byte' "$BATS_TEST_TMPDIR/many.err" || { cat -A "$BATS_TEST_TMPDIR/many.err"; false; }
+  [ "$(grep -c . "$BATS_TEST_TMPDIR/many.err")" -eq 1 ]
+}
+
 @test "many: a malformed get-many record warns once and falls back (#795)" {
   type config_get_many
   local real

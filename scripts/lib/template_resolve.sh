@@ -75,6 +75,8 @@ _template_batch_clear
 # (register Issue-282/120). Clears the batch; with a project, loads every key
 # template_list reads: devdoc_dir, paths.<key> for each DEVAGENT_TEMPLATE_KEYS
 # entry, paths.potholes_workflow, and the global [paths].potholes_workflow.
+# Should config_get_many fail (it returns 0 whenever it set its arrays), the
+# batch stays unloaded and every read goes to its delegate.
 _template_batch_load() {
   local p="$1" k
   local -a keys=()
@@ -83,7 +85,7 @@ _template_batch_load() {
   keys=("project.${p}.devdoc_dir")
   for k in "${DEVAGENT_TEMPLATE_KEYS[@]}"; do keys+=("project.${p}.paths.${k}"); done
   keys+=("project.${p}.paths.potholes_workflow" "paths.potholes_workflow")
-  config_get_many "${keys[@]}"
+  config_get_many "${keys[@]}" || return 0
   _TEMPLATE_BATCH_PROJECT="${p}"
   _TEMPLATE_BATCH_DEVDOC="$(template_devdoc_dir "${p}")"
   _TEMPLATE_BATCH_PLUGIN_DIR="$(template_plugin_dir)"

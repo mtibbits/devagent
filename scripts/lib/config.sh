@@ -185,14 +185,15 @@ config_get_project_field_each() {
 # ^[01]<TAB><that key><TAB> (a 1 record with an empty value), it falls back to
 # the REFERENCE path: one config_get per key, stderr discarded, rc and value
 # recorded. Silent on get-many rc 2 (each key's config_get reports the same
-# failure as its own rc: an unreadable config keeps today's per-key rc, its
-# missing-versus-unreadable diagnostics and _toml.py's Windows read retry, at
-# one spawn per key, off the hot path); any other outcome warns once, then
-# falls back:
+# failure as its own rc: an unreadable or missing config keeps today's per-key
+# rc and gets _toml.py's Windows read retry again, at one spawn per key, off
+# the hot path); any other outcome warns once, then falls back:
 #   config_get_many: get-many failed (rc <N>); falling back to per-key reads
 # Records are split by mapfile + parameter expansion, never an IFS read
 # (register Issue-782), a deliberate twin of config_get_project_field_each's
-# loop above.
+# loop above. Each capture's own stderr is discarded too ({ …; } 2>/dev/null):
+# a NUL in a value draws bash's "ignored null byte" warning, which the per-key
+# reads this replaces never showed (they ran inside a stderr-discarded $( )).
 # shellcheck disable=SC2034  # setter-globals: read by callers (template_resolve.sh), not here
 config_get_many() {
   local out="" rc=0 line rest code val k i=0 ok=1
@@ -202,7 +203,7 @@ config_get_many() {
     echo "config_get_many: at least one key required" >&2
     return 2
   fi
-  out="$(_config_toml get-many "$(config_path)" "$@" 2>/dev/null)" || rc=$?
+  { out="$(_config_toml get-many "$(config_path)" "$@" 2>/dev/null)"; } 2>/dev/null || rc=$?
   if [ "$rc" -eq 0 ]; then
     # no records prints nothing; a here-string of "" would read as one empty line
     [ -z "$out" ] || mapfile -t recs <<< "$out"
@@ -228,7 +229,7 @@ config_get_many() {
   CONFIG_MANY_RCS=() CONFIG_MANY_VALUES=()
   [ "$rc" -eq 2 ] || warn "config_get_many: get-many failed (rc $rc); falling back to per-key reads"
   for k in "$@"; do
-    rc=0; val="$(config_get "$k" 2>/dev/null)" || rc=$?
+    rc=0; { val="$(config_get "$k" 2>/dev/null)"; } 2>/dev/null || rc=$?
     [ "$rc" -eq 0 ] || val=""
     CONFIG_MANY_RCS["$k"]="$rc"; CONFIG_MANY_VALUES["$k"]="$val"
   done
