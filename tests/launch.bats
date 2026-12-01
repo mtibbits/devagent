@@ -596,3 +596,86 @@ $USAGE_BLOCK" ]
   [ "$status" -eq 0 ]
   [ ! -e "$DA_HOME/state/watchdog/$id" ]
 }
+
+# --- Task 5: command doc ---
+
+DOC_LAUNCH="$BATS_TEST_DIRNAME/../commands/launch.md"
+
+# _fenced_block <pattern> — the body of the one ```bash block whose lines match
+# <pattern> (fails unless exactly one block does).
+_fenced_block() {
+  python3 - "$DOC_LAUNCH" "$1" <<'PY'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+blocks = re.findall(r"^```bash\n(.*?)^```$", text, flags=re.S | re.M)
+hits = [b for b in blocks if re.search(sys.argv[2], b)]
+if len(hits) != 1:
+    sys.exit("expected one block matching %r, found %d" % (sys.argv[2], len(hits)))
+sys.stdout.write(hits[0])
+PY
+}
+
+@test "command doc: the fenced line passes --slash and refuses --watch when run" {
+  [ "$(grep -c 'scripts/launch.sh"' "$DOC_LAUNCH")" -eq 1 ]
+  local line
+  line="$(_fenced_block 'scripts/launch.sh"')"
+  [ "$line" = 'bash "${CLAUDE_PLUGIN_ROOT}/scripts/launch.sh" --slash $ARGUMENTS
+' ] || [ "$line" = 'bash "${CLAUDE_PLUGIN_ROOT}/scripts/launch.sh" --slash $ARGUMENTS' ]
+  _stubs lap
+  _answer local
+  CLAUDE_PLUGIN_ROOT="$PLUGIN_ROOT" ARGUMENTS=--watch run --separate-stderr bash -c "$line" 3>&-
+  [ "$status" -eq 2 ]
+  [ -z "$output" ]
+  [ "$stderr" = "launch: --watch redraws until interrupted, which a slash command cannot do; in a terminal run: bash \"$PLUGIN_ROOT/scripts/launch.sh\" --watch [SECS]" ]
+  CLAUDE_PLUGIN_ROOT="$PLUGIN_ROOT" ARGUMENTS=--list run --separate-stderr bash -c "$line" 3>&-
+  [ "$status" -eq 0 ]
+  [[ "$(_row local)" == *"on-local"* ]]
+}
+
+@test "command doc: names the terminal recipe, the bound and the never-run rule" {
+  grep -qF '## Watching in a terminal' "$DOC_LAUNCH"
+  grep -qF 'installed_plugins.json' "$DOC_LAUNCH"
+  grep -qF 'CLAUDE_CONFIG_DIR' "$DOC_LAUNCH"
+  grep -qF 'DEVAGENT_LAUNCH_QUERY_SECS' "$DOC_LAUNCH"
+  grep -qF 'Print these lines for the operator; never run them.' "$DOC_LAUNCH"
+  grep -qF -- '--watch 30' "$DOC_LAUNCH"
+  grep -qF 'description: List every Claude session on this machine and the machines in [hosts], waiting ones first' "$DOC_LAUNCH"
+  grep -qF 'argument-hint: "--list"' "$DOC_LAUNCH"
+}
+
+# _plant_install <config-dir> <json> — installed_plugins.json under <config-dir> and a
+# launch.sh stand-in under <config-dir>/inst/scripts that echoes its argv.
+_plant_install() {
+  mkdir -p "$1/plugins" "$1/inst/scripts"
+  printf '%s\n' "$2" > "$1/plugins/installed_plugins.json"
+  printf '#!/usr/bin/env bash\necho "planted $*"\n' > "$1/inst/scripts/launch.sh"
+}
+
+@test "command doc: the terminal recipe runs the installPath's launch.sh" {
+  local recipe cfg="$BATS_TEST_TMPDIR/cfg"
+  recipe="$(_fenced_block 'installed_plugins.json')"
+  _plant_install "$cfg" "{\"version\": 2, \"plugins\": {\"other@x\": [{\"installPath\": \"$BATS_TEST_TMPDIR/nope\"}], \"devagent@devagent\": [{\"scope\": \"user\", \"installPath\": \"$cfg/inst\"}]}}"
+  CLAUDE_CONFIG_DIR="$cfg" run --separate-stderr bash -c "$recipe"
+  [ "$status" -eq 0 ]
+  [ "$output" = "planted --watch 30" ]
+  # HOME/.claude is the default when CLAUDE_CONFIG_DIR is unset.
+  local home="$BATS_TEST_TMPDIR/home"
+  _plant_install "$home/.claude" "{\"plugins\": {\"devagent@m\": [{\"installPath\": \"$home/.claude/inst\"}]}}"
+  HOME="$home" run --separate-stderr env -u CLAUDE_CONFIG_DIR bash -c "$recipe"
+  [ "$status" -eq 0 ]
+  [ "$output" = "planted --watch 30" ]
+}
+
+@test "command doc: the terminal recipe fails with a message when nothing matches" {
+  local recipe cfg="$BATS_TEST_TMPDIR/cfg"
+  recipe="$(_fenced_block 'installed_plugins.json')"
+  _plant_install "$cfg" "{\"plugins\": {\"devagentx@m\": [{\"installPath\": \"$cfg/inst\"}]}}"
+  CLAUDE_CONFIG_DIR="$cfg" run --separate-stderr bash -c "$recipe"
+  [ "$status" -ne 0 ]
+  [ -z "$output" ]
+  [[ "$stderr" == *"devagent's launch.sh not found"* ]]
+  CLAUDE_CONFIG_DIR="$BATS_TEST_TMPDIR/empty" run --separate-stderr bash -c "$recipe"
+  [ "$status" -ne 0 ]
+  [ -z "$output" ]
+  [[ "$stderr" == *"devagent's launch.sh not found"* ]]
+}
