@@ -33,6 +33,8 @@ source "$PLUGIN_ROOT/scripts/lib/trust.sh"
 # shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/quarantine.sh"
 # shellcheck source=/dev/null
+source "$PLUGIN_ROOT/scripts/lib/screen.sh"   # #717: the screen's record and note
+# shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/issue-source.sh"
 # shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/staging.sh"
@@ -135,6 +137,8 @@ _pull_staged() {
   fi
   rc=0
   verdict="$(quarantine_verdict "$project" "$issue_dir" "$STAGE_MD")" || rc=$?
+  # #717: the screen's record, from beside the candidate, before any discard.
+  screen_record_take
   case "$rc:$verdict" in
     "0:QUARANTINE "*)
       staging_discard
@@ -153,6 +157,18 @@ _pull_staged() {
           || ( log_append "$issue_dir" pull "$prov_note" ) || true
         [[ "${SOW_READ:-}" == ok ]] || info "$(_pull_read_failed_note)"
       fi
+      # #717: the screen's line and screen.md, when the screen ran (a floor,
+      # provenance or seam quarantine leaves no record and prints nothing).
+      # In work the line goes to the checklist log too, in a subshell; a
+      # screen.md that cannot be written must not stop the quarantine.
+      if [[ -n "$SCREEN_RECORD" ]]; then
+        local screen_line
+        screen_line="$(screen_note)"
+        info "$screen_line"
+        [[ ! -f "$issue_dir/checklist.md" ]] \
+          || ( log_append "$issue_dir" pull "$screen_line" ) || true
+        screen_record_persist "$issue_dir" || true
+      fi
       quarantine_verdict_split "$verdict"
       quarantine_pull_quarantine "$project" "$issue_id" "$issue_dir" "$QV_TOKEN" "$QV_DETAIL" ;;
     0:PASS) ;;
@@ -165,6 +181,11 @@ _pull_staged() {
   rc=0
   staging_promote "$issue_dir" || rc=$?
   [[ "$rc" -eq 0 ]] || die "could not write issue.md for ${repo}#${num} (exit $rc); nothing was written"
+  # #717: screen.md beside issue.md. sow_baseline has not run, so a pull that
+  # dies here screens again next time.
+  rc=0
+  screen_record_persist "$issue_dir" || rc=$?
+  [[ "$rc" -eq 0 ]] || die "could not write screen.md for ${repo}#${num} (exit $rc); issue.md was written"
 }
 
 # _pull_read_failed_what: what failed in the post-fetch read (SOW_READ
@@ -585,6 +606,14 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
       prov_note="$(_pull_provenance_note)"
       log_append "$issue_dir" "pull" "$prov_note"
       info "$prov_note"
+    fi
+    # #717: the screen's line, after the provenance record; with no record
+    # and `screen_model = "off"`, the off line.
+    local screen_line
+    screen_line="$(screen_note)"
+    if [[ -n "$screen_line" ]]; then
+      log_append "$issue_dir" "pull" "$screen_line"
+      info "$screen_line"
     fi
     # #953 redmr: a body that imitates the comments section is the author's
     # text; say so (spec §9.3).

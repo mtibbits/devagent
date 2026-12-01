@@ -282,3 +282,23 @@ _calls() { if [ -f "$STUBD/.calls" ]; then wc -l < "$STUBD/.calls" | tr -d ' '; 
   ! pgrep -f "$STUBD/claude" >/dev/null
   [ ! -e "$cwd" ]
 }
+
+@test "cli: screen_cleanup <dir> stops a screen running in a command substitution" {
+  # pull's verdict runs the screen inside $( ), where pull's EXIT trap cannot
+  # see SCREEN_PID: the run file beside the out file names it.
+  echo sleep > "$STUBD/.mode"
+  local stage="$BATS_TEST_TMPDIR/stage" w i cwd
+  w="$stage/.screen.abcdef"
+  mkdir -p "$w"
+  ( : "$(screen_cli_run sonnet "$RUB" "$IN" "$w/out")" ) &
+  local bg=$!
+  for i in $(seq 50); do [ -s "$STUBD/.cwd" ] && [ -f "$w/out.run" ] && break; sleep 0.1; done
+  cwd="$(head -n 1 "$STUBD/.cwd")"
+  [ -d "$cwd" ]
+  [ "$(sed -n 2p "$w/out.run")" = "$cwd" ]
+  screen_cleanup "$stage"
+  wait "$bg" || true
+  for i in $(seq 50); do pgrep -f "$STUBD/claude" >/dev/null || break; sleep 0.1; done
+  ! pgrep -f "$STUBD/claude" >/dev/null
+  [ ! -e "$cwd" ]
+}

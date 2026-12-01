@@ -73,6 +73,9 @@ staging_open() {
 # STAGE_DIR is unset or empty; always returns 0 (it runs from an EXIT trap and
 # as a statement under `set -e`).
 staging_discard() {
+  # #717: a screen still running for this pull is stopped first (its run file
+  # sits in the staging dir) and its cwd removed.
+  if declare -F screen_cleanup >/dev/null; then screen_cleanup "${STAGE_DIR:-}"; fi
   if [ -n "${STAGE_DIR:-}" ]; then rm -rf "$STAGE_DIR"; fi
   return 0
 }

@@ -182,7 +182,12 @@ screen_cli_run() {
   ( cd "$SCREEN_TMP" && exec timeout -k 5 "$secs" env -i "${envv[@]}" "$SCREEN_CLI" "${SCREEN_ARGV[@]}" \
       < "$in" > "$out" 2> "$out.err" ) &
   SCREEN_PID=$!
+  # The verdict runs this inside a command substitution, where pull's EXIT
+  # trap cannot see SCREEN_PID: the run file beside <out-file> tells
+  # screen_cleanup <dir> (staging_discard) what to stop and remove.
+  printf '%s\n%s\n' "$SCREEN_PID" "$SCREEN_TMP" > "$out.run" 2>/dev/null || true
   wait "$SCREEN_PID" || rc=$?
+  rm -f "$out.run"
   SCREEN_PID=""
   rm -rf "$SCREEN_TMP"
   SCREEN_TMP=""
@@ -195,16 +200,27 @@ screen_cli_run() {
   return "$rc"
 }
 
-# screen_cleanup: stop a running screen's process group and remove its cwd.
-# Idempotent; always returns 0. pull's EXIT trap reaches it through
-# staging_discard (its only EXIT trap).
+# screen_cleanup [<dir>]: stop a running screen's process group and remove
+# its cwd: this shell's own (SCREEN_PID, SCREEN_TMP), and with <dir> each one
+# a run file under <dir>/.screen.*/ names (a screen running in a command
+# substitution). Idempotent; always returns 0. pull's EXIT trap reaches it
+# through staging_discard (its only EXIT trap), with the staging dir.
 screen_cleanup() {
+  local f pid cwd
   if [ -n "${SCREEN_PID:-}" ]; then
     kill -TERM -- "-$SCREEN_PID" 2>/dev/null || kill -TERM "$SCREEN_PID" 2>/dev/null || true
     wait "$SCREEN_PID" 2>/dev/null || true
     SCREEN_PID=""
   fi
   if [ -n "${SCREEN_TMP:-}" ]; then rm -rf "$SCREEN_TMP"; SCREEN_TMP=""; fi
+  if [ -n "${1:-}" ]; then
+    for f in "$1"/.screen.*/out.run; do
+      [ -f "$f" ] || continue
+      { read -r pid; read -r cwd; } < "$f" || continue
+      if [[ "$pid" =~ ^[1-9][0-9]{0,9}$ ]]; then kill -TERM -- "-$pid" 2>/dev/null || true; fi
+      if [[ "$cwd" == /*/devagent-screen.?????? ]]; then rm -rf "$cwd"; fi
+    done
+  fi
   return 0
 }
 
@@ -400,4 +416,61 @@ screen_decide() {
     || { rm -rf "$work"; return 3; }
   rm -rf "$work"
   return 0
+}
+
+# ---- pull's side (Task 7) --------------------------------------------------------
+
+SCREEN_RECORD=""
+
+# screen_record_take: SETTER-GLOBAL SCREEN_RECORD — the record the verdict's
+# screen left beside pull's candidate ($STAGE_MD.screen), when its first line
+# is the record's; else empty (no screen ran: out of scope, off, or another
+# source quarantined first). Call bare, before staging_discard.
+screen_record_take() {
+  SCREEN_RECORD=""
+  local f="${STAGE_MD:-}.screen"
+  [ -n "${STAGE_MD:-}" ] && [ -f "$f" ] || return 0
+  [ "$(head -n 1 "$f")" = "devagent-screen-record 1" ] || return 0
+  SCREEN_RECORD="$(head -c 8192 "$f")"
+}
+
+# _screen_rec <field>: the value of one record line.
+_screen_rec() { sed -n "s/^$1 //p" <<< "$SCREEN_RECORD" | head -n 1; }
+
+# screen_note: the one line pull prints and logs for the screen, on stdout:
+# fixed words and the record's own grammar-checked values. With no record,
+# the `off` line when the policy says so, else nothing.
+screen_note() {
+  local res det LC_ALL=C
+  if [ -z "$SCREEN_RECORD" ]; then
+    if _screen_model 2>/dev/null && [ "$SCREEN_MODEL" = off ]; then
+      printf '%s\n' 'trust: screen off (screen_model = "off")'
+    fi
+    return 0
+  fi
+  res="$(_screen_rec result)" det="$(_screen_rec detail)"
+  case "$res:$det" in
+    PASS:-)
+      local size
+      size="$(_screen_rec size)"
+      [[ "$size" =~ ^(S|M|L)$ ]] || size="?"
+      printf 'trust: screen PASS rubric=%s model=%s size=%s\n' "$(_screen_rec rubric)" "$(_screen_rec model)" "$size" ;;
+    QUARANTINE:screen\ q[1-5]\ *) printf 'trust: screen QUARANTINE %s\n' "${det#screen }" ;;
+    FAILED:screen-failed\ *) printf 'trust: %s\n' "$det" ;;
+    SKIPPED:human-pass) printf '%s\n' 'trust: screen skipped (human PASS: released by a trusted approver and unchanged since)' ;;
+    SKIPPED:unchanged) printf '%s\n' 'trust: screen skipped (unchanged since the PASS screen.md records)' ;;
+  esac
+}
+
+# screen_record_persist <issue_dir>: keep the record as <issue_dir>/screen.md
+# (a plain redirect to a tmp file, then mv, creating the dir). An `unchanged`
+# skip is noted, not persisted: screen.md keeps the PASS it matched. Returns
+# non-zero when it cannot write; nothing to keep is 0.
+screen_record_persist() {
+  local dir="$1"
+  [ -n "$SCREEN_RECORD" ] || return 0
+  [ "$(_screen_rec detail)" != unchanged ] || return 0
+  mkdir -p "$dir" || return
+  { printf '%s\n' "$SCREEN_RECORD" > "$dir/screen.md.tmp"; } 2>/dev/null \
+    && mv -f "$dir/screen.md.tmp" "$dir/screen.md" || { rm -f "$dir/screen.md.tmp"; return 1; }
 }
