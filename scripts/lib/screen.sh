@@ -124,13 +124,20 @@ screen_managed_present() {
 }
 
 # _screen_env: SETTER-GLOBAL SCREEN_ENVV — the child's `env -i` words (D9):
-# HOME, PATH's absolute entries, LANG, LC_ALL when set, SCREEN_ENV_PASS's
-# names when set. Every CLI spawn uses it.
+# HOME, PATH's absolute entries, LANG, the caller's LC_ALL when set,
+# SCREEN_ENV_PASS's names when set. Every CLI spawn uses it. screen_decide
+# matches under its own `LC_ALL=C`, so it hands the caller's LC_ALL down in
+# _screen_lc_set/_screen_lc (dynamic scope); a direct caller's LC_ALL is read
+# as it stands.
 SCREEN_ENVV=()
 _screen_env() {
   local n
   SCREEN_ENVV=(HOME="$HOME" PATH="$(_screen_abs_path)" LANG="${LANG:-C.UTF-8}")
-  if [ -n "${LC_ALL+x}" ]; then SCREEN_ENVV+=(LC_ALL="$LC_ALL"); fi
+  if [ -n "${_screen_lc_set+y}" ]; then
+    if [ -n "$_screen_lc_set" ]; then SCREEN_ENVV+=(LC_ALL="$_screen_lc"); fi
+  elif [ -n "${LC_ALL+x}" ]; then
+    SCREEN_ENVV+=(LC_ALL="$LC_ALL")
+  fi
   for n in "${SCREEN_ENV_PASS[@]}"; do
     if [ -n "${!n+x}" ]; then SCREEN_ENVV+=("$n=${!n}"); fi
   done
@@ -382,6 +389,7 @@ _screen_record() {
 # reply and the allow list live in a 0700 work dir beside the candidate,
 # removed on every return.
 screen_decide() {
+  local _screen_lc_set="${LC_ALL+x}" _screen_lc="${LC_ALL-}"
   local dir="$1" cand="$2" work="" rc=0 prc=0 nonce n csha cause="" q det allow_json LC_ALL=C
   _screen_model || return 3
   [ "$SCREEN_MODEL" != off ] || return 0

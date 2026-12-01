@@ -133,12 +133,14 @@ def _read_envelope():
 # ---- the reply -----------------------------------------------------------------
 
 def _allow(path):
+    """The allow entries as the screener's stdin shows them (_path_entry):
+    a reply names a glob by the form it was shown."""
     try:
         with open(path, "rb") as fh:
             data = fh.read()
-    except OSError:
+        return {_path_entry(ln.decode("utf-8")).decode("ascii") for ln in data.split(b"\n") if ln}
+    except (OSError, UnicodeDecodeError):
         raise Fail(2) from None
-    return {ln.decode("ascii", "replace") for ln in data.split(b"\n") if ln}
 
 
 def _lines(nums, n):

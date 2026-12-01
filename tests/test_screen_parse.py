@@ -42,7 +42,7 @@ def reply(verdict="PASS", qs=None, size="S", globs=None, nonce=NONCE):
 def allow(tmp_path):
     def make(*entries):
         p = tmp_path / "allow.txt"
-        p.write_bytes(b"".join(e.encode("ascii") + b"\n" for e in entries))
+        p.write_bytes(b"".join(e.encode("utf-8") + b"\n" for e in entries))
         return str(p)
     return make
 
@@ -145,6 +145,11 @@ def test_rule_rows(allow):
     assert parse(reply(globs="docs/**"), allow("scripts/*")).returncode == 4
     assert parse(reply(globs="docs/**"), allow()).returncode == 4
     assert parse(reply(globs="docs/** docs/**"), allow("docs/**")).returncode == 0
+    # An entry with a space or a non-ASCII character is named as the input
+    # showed it (`path` lines), never raw.
+    esc = allow("my dir/**", "caf\u00e9/*")
+    assert parse(reply(globs="my<U+0020>dir/** caf<U+00E9>/*"), esc).returncode == 0
+    assert parse(reply(globs="my dir/**"), esc).returncode == 4
     # A glob of 129 characters, and seventeen globs.
     g = "a" * 129
     assert parse(reply(globs=g), allow(g)).returncode == 4

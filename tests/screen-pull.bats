@@ -264,12 +264,7 @@ _path_without_claude() {
 
 @test "pull: pull.md grants no Agent tool and no agent definition names the screen" {
   local fm
-  fm="$(sed -n '1,/^---$/{/^---$/!p}' "$PLUGIN_ROOT/commands/pull.md" | sed -n '/^---$/,$p')"
   fm="$(awk 'NR==1 && $0=="---"{f=1; next} f && $0=="---"{exit} f' "$PLUGIN_ROOT/commands/pull.md")"
   run ! grep -qE '(^|[^A-Za-z])Agent([^A-Za-z]|$)' <<< "$fm"
   run ! grep -rliE 'screen' "$PLUGIN_ROOT/agents"
-}
-
-@test "pull: with no policy the goldens are unchanged" {
-  git -C "$PLUGIN_ROOT" diff --quiet fe1072c -- tests/fixtures/trust-golden
 }

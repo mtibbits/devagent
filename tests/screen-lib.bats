@@ -385,6 +385,16 @@ _record_ok() {
   grep -qx 'model sonnet' "$C.screen"
 }
 
+@test "source: the child gets the caller's LC_ALL, not the C the screen matches in" {
+  _s_setup
+  ( export LC_ALL=C.UTF-8; _quarantine_src_screen wid "$D" "$C" > /dev/null )
+  [ "$(_calls)" -eq 1 ]
+  grep -qx 'LC_ALL=C.UTF-8' "$STUBD/.env"
+  ( unset LC_ALL; _quarantine_src_screen wid "$D" "$C" > /dev/null )
+  [ "$(_calls)" -eq 2 ]
+  run ! grep -q '^LC_ALL=' "$STUBD/.env"
+}
+
 @test "source: the rubric is the plugin's, whatever a devdoc template says" {
   _s_setup
   mkdir -p "$D/../templates"
