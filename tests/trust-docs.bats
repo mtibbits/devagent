@@ -678,9 +678,9 @@ _prov_rules() {
   # §6.3 row 0.
   row0="$(grep -E '^\| 0 \| `/devagent:pull` \|' "$SPEC")"
   _has "spec §6.3 row 0" "$row0" "decides the issue's provenance" '`provenance`' '#716'
-  # §9.3: the detail grammar has two forms, and the verdict a second source.
+  # §9.3: the detail grammar's provenance form, and the verdict a second source.
   s93="$(_spec_sec '^### 9\.3 ' '^### 9\.3\.1 ' | _flat)"
-  _has "spec §9.3" "$s93" '`provenance <fail|unknown> <rule>[ <cause>]`' 'which has two forms' \
+  _has "spec §9.3" "$s93" '`provenance <fail|unknown> <rule>[ <cause>]`' \
     'The second source is the provenance decision'
   # The form the docs give is the grammar's: a rule's fail, an unknown with
   # its cause, and nothing else.
@@ -697,7 +697,7 @@ _prov_rules() {
 @test "docs: requirements FR-98 and FR-101 count the provenance check and approvals as delivered (#716)" {
   local req
   req="$(tr '\n' ' ' < "$PLUGIN_ROOT/docs/requirements.md" | tr -s ' ')"
-  _has requirements.md "$req" 'a deterministic floor, a provenance check from tracker history, and (planned) a screen' \
+  _has requirements.md "$req" 'a deterministic floor, a provenance check from tracker history, and a screen' \
     'that holds no tools; missing history counts as unknown and quarantines.' \
     'counts a release or an approval only from a trusted approver who is not a worker identity' \
     '(planned) counts a widening of bounds the same way'
@@ -738,4 +738,90 @@ _prov_rules() {
   done
   # The shape in the spec is the loader's.
   grep -qF 'SCREEN_MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,63}")' "$PLUGIN_ROOT/scripts/lib/trust_policy.py"
+}
+
+# ---- #717: the screen ------------------------------------------------------------
+
+@test "docs: pull.md covers the screen (#717)" {
+  local pm
+  pm="$(_flat < "$PLUGIN_ROOT/commands/pull.md")"
+  _has pull.md "$pm" '**The screen (#717).**' 'The floor and the provenance decision are the protection that stays' \
+    'a screener the ticket persuades can print a well-formed PASS' 'measured closed on CLI 2.1.333' \
+    're-measured by hand on every CLI upgrade' 'Accepted residuals' 'built-in plugins' 'messaging socket' \
+    'managed settings delivered by a server' 'unchanged-candidate skip' 'Git Bash, macOS' \
+    'user settings are measured from the debug log only' 'screen-failed managed' \
+    'host faults label tickets too' 'Two tokens, both exit 6' 'a trusted approver removes the label' \
+    'GNU `timeout`, `od`' 'The 75 s limit bounds the screen only' 'A raised `size_cap`' \
+    '**Upgrading to #717.**' 'screen_model = "off"' "#718's egress check is not yet in place"
+  _lacks pull.md "$pm" 'enforced by the flags' 'egress preflight still holds'
+}
+
+@test "docs: no egress claim before #718 (#717)" {
+  local f
+  for f in commands/pull.md README.md; do
+    ! grep -qiE 'egress (preflight|check)s? (still )?hold' "$PLUGIN_ROOT/$f" || { echo "$f claims an egress check" >&2; return 1; }
+  done
+}
+
+@test "docs: §9.3 has three detail forms and the screen source (#717)" {
+  local s93
+  s93="$(_spec_sec '^### 9\.3 ' '^### 9\.3\.1 ' | _flat)"
+  _has "spec §9.3" "$s93" 'which has three forms' '`screen q<n> <code>` or `screen-failed <cause>`' \
+    '**The screen (#717).** The fourth verdict source, `_quarantine_src_screen`' \
+    '(floor, provenance, seam, screen)' 'SKIPPED unchanged' 'SKIPPED human-pass' 'An `unchanged` skip is not persisted'
+  _lacks "spec §9.3" "$s93" 'which has two forms'
+  # Every code the spec lists is the parser's.
+  local q c
+  while read -r q c; do
+    [[ "$s93" == *"\`$c\`"* ]] || { echo "§9.3 lacks code $c" >&2; return 1; }
+  done < <(python3 -I "$PLUGIN_ROOT/scripts/lib/screen_parse.py" codes)
+}
+
+@test "docs: §8.2 no longer says the seam emulates the screen (#717)" {
+  run ! grep -q 'Until #717' "$SPEC"
+  run ! grep -q 'the screen is emulated by' "$SPEC"
+  grep -qF 'makes no call and records `SKIPPED human-pass`' "$SPEC"
+}
+
+@test "docs: §3.5 lists screen.md, §3.3 the .screen sidecar, §7.4 the policy's model (#717)" {
+  grep -qE '^├── screen\.md +# #717' "$SPEC"
+  local s33 s74
+  s33="$(_spec_sec '^### 3\.3 ' '^### 3\.4 ' | _flat)"
+  _has "spec §3.3" "$s33" '`issue.md.screen`' 'plus `screen.md` when the screen ran (#717)'
+  s74="$(_spec_sec '^### 7\.4 ' '^### 7\.5 ' | _flat)"
+  _has "spec §7.4" "$s74" "its model is the trust policy's \`screen_model\` alone"
+  grep -qE '^\| 0 \| `/devagent:pull` \|.*the screen \(#717\)' "$SPEC"
+}
+
+@test "docs: requirements count the screen as delivered (#717)" {
+  local req
+  req="$(tr '\n' ' ' < "$PLUGIN_ROOT/docs/requirements.md" | tr -s ' ')"
+  _has requirements.md "$req" 'and a screen by an isolated model session that holds no tools' \
+    'the model screen can add a quarantine but never remove one.'
+  _lacks requirements.md "$req" '(planned) a screen' '(planned) the model screen'
+}
+
+@test "docs: every screen example line matches its regex (#717)" {
+  local ex="$BATS_TEST_TMPDIR/example.md" prov
+  awk '/^\*\*The screen \(#717\)\.\*\* The fourth verdict source/ { on = 1 } on && /^```$/ { n++; next } on && n == 1 { print } n == 2 { exit }' \
+    "$SPEC" > "$ex"
+  [ "$(head -n 1 "$ex")" = "devagent-screen-record 1" ]
+  prov="$(sed -n 's/^provenance //p' "$ex")"
+  # shellcheck source=/dev/null
+  source "$PLUGIN_ROOT/scripts/lib/provenance.sh"
+  [[ "$prov" =~ $PROV_RECORD_RE ]]
+  python3 "$PLUGIN_ROOT/tests/fixtures/screen-record-check.py" "$ex" "$prov"
+  # The lines pull.md says pull prints are screen.sh's.
+  local l
+  for l in 'trust: screen PASS rubric=%s model=%s size=%s' 'trust: screen QUARANTINE %s' \
+           'trust: screen skipped (human PASS: released by a trusted approver and unchanged since)' \
+           'trust: screen skipped (unchanged since the PASS screen.md records)' 'trust: screen off (screen_model = "off")'; do
+    grep -qF "$l" "$PLUGIN_ROOT/scripts/lib/screen.sh" || { echo "screen.sh lacks: $l" >&2; return 1; }
+  done
+}
+
+@test "docs: the changelog names #717 and its break (#717)" {
+  local c="$PLUGIN_ROOT/changelog.d/717.md"
+  grep -q '(#717)' "$c"
+  grep -q 'Breaking: a trust policy with no `screen_model` is refused' "$c"
 }

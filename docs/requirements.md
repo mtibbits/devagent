@@ -705,16 +705,16 @@ Partly delivered. A requirement here that is not built yet starts with
 
 - FR-98: At pull, devagent acts on no ticket text, workflow flag or label
   until the ticket has passed a deterministic floor, a provenance check
-  from tracker history, and (planned) a screen by an isolated model session
-  that holds no tools; missing history counts as unknown and quarantines.
+  from tracker history, and a screen by an isolated model session that
+  holds no tools; missing history counts as unknown and quarantines.
   {refines: SR-13}
 - FR-99: The deterministic floor quarantines a ticket that is over the size
   limit, holds invisible or bidirectional control characters, or
   carries a steering key or label outside the policy's allowlist; a release
   that still holds (FR-101) waives the size and steering checks, never the
   character check, and steering outside the allowlist is still never
-  applied; (planned) the model screen can add a quarantine but never remove
-  one. {refines: SR-13}
+  applied; the model screen can add a quarantine but never remove one.
+  {refines: SR-13}
 - FR-100: devagent marks a quarantined ticket with a tracker label; pull
   refuses it on every machine, every entry point refuses it with one fixed
   message, and devagent re-reads quarantine state at every step and before
