@@ -256,7 +256,7 @@ _base() {
   [ "$(sed -n 2p "$d/comment/policy.toml")" = "$TRUST_FIXTURE_SCREEN" ]
   # TRUST_FIXTURE_NO_SCREEN=1: no default line.
   TRUST_FIXTURE_NO_SCREEN=1 trust_fixture_policy "$d/none"
-  ! grep -q screen_model "$d/none/policy.toml"
+  run ! grep -q screen_model "$d/none/policy.toml"
 }
 
 @test "fixture: qf_project puts a claude tripwire first on PATH that logs under env -i (#717)" {

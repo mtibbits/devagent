@@ -578,7 +578,7 @@ _gets() {
 
 @test "policy: a policy without screen_model refuses" {
   TRUST_FIXTURE_NO_SCREEN=1 trust_fixture_policy "$P" "${TRUST_FIXTURE_MIN[@]}"
-  ! grep -q screen_model "$P/policy.toml"
+  run ! grep -q screen_model "$P/policy.toml"
   _defect 'screen_model must be set (a model name, or "off")'
   # A missing approval still reports first.
   TRUST_FIXTURE_NO_SCREEN=1 TRUST_FIXTURE_NO_APPROVAL=1 trust_fixture_policy "$P" "${TRUST_FIXTURE_MIN[@]}"

@@ -132,7 +132,7 @@ _path_without_claude() {
   [ "$(_calls)" -eq 0 ]
   [ ! -e "$QB_DIR/claude.calls" ]
   # No record: no screen line, and the marker alone.
-  ! grep -q 'trust: screen' <<< "$stderr"
+  run ! grep -q 'trust: screen' <<< "$stderr"
   [ "$(ls -A "$DEVDOC/Issue-9")" = QUARANTINE ]
 }
 
@@ -214,14 +214,14 @@ _path_without_claude() {
   _rc 6
   # Control: the stub received it.
   grep -q SENTINEL7Q4 "$STUBD/.stdin"
-  ! grep -q SENTINEL7Q4 <<< "$output$stderr"
-  ! grep -rq SENTINEL7Q4 "$DEVDOC" "$DA_HOME"
+  run ! grep -q SENTINEL7Q4 <<< "$output$stderr"
+  run ! grep -rq SENTINEL7Q4 "$DEVDOC" "$DA_HOME"
   # In work, the log too (the stub keeps one events log for every number).
   rm -f "$QB_DIR/events.tsv" "$QB_DIR/seq" "$QB_DIR/clock"
   _mode echo-ticket
   run --separate-stderr "$PULL" wid origin 7
   _rc 6
-  ! grep -q SENTINEL7Q4 "$DEVDOC/Issue-7/checklist.md"
+  run ! grep -q SENTINEL7Q4 "$DEVDOC/Issue-7/checklist.md"
   grep -q 'trust: screen-failed grammar' "$DEVDOC/Issue-7/checklist.md"
 }
 
@@ -254,7 +254,7 @@ _path_without_claude() {
   _rc 0
   [ "$(_calls)" -eq 2 ]
   [ "$(grep -A1 -x '\[--model\]' "$STUBD/.argv" | tail -n 1)" = "[sonnet]" ]
-  ! grep -q fallback-model "$STUBD/.argv"
+  run ! grep -q fallback-model "$STUBD/.argv"
 }
 
 @test "pull: screen_model = \"off\" says so and calls nothing" {
@@ -271,8 +271,8 @@ _path_without_claude() {
   local fm
   fm="$(sed -n '1,/^---$/{/^---$/!p}' "$PLUGIN_ROOT/commands/pull.md" | sed -n '/^---$/,$p')"
   fm="$(awk 'NR==1 && $0=="---"{f=1; next} f && $0=="---"{exit} f' "$PLUGIN_ROOT/commands/pull.md")"
-  ! grep -qE '(^|[^A-Za-z])Agent([^A-Za-z]|$)' <<< "$fm"
-  ! grep -rliE 'screen' "$PLUGIN_ROOT/agents"
+  run ! grep -qE '(^|[^A-Za-z])Agent([^A-Za-z]|$)' <<< "$fm"
+  run ! grep -rliE 'screen' "$PLUGIN_ROOT/agents"
 }
 
 @test "pull: with no policy the goldens are unchanged" {

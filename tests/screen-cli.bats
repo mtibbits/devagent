@@ -44,7 +44,7 @@ _calls() { if [ -f "$STUBD/.calls" ]; then wc -l < "$STUBD/.calls" | tr -d ' '; 
   [ "$(cat "$STUBD/.argv")" = "$want" ]
   # Both empty words are there, and --fallback-model never is.
   [ "$(grep -c '^\[\]$' "$STUBD/.argv")" -eq 2 ]
-  ! grep -q fallback "$STUBD/.argv"
+  run ! grep -q fallback "$STUBD/.argv"
   # screen_cli_argv is the argv's only source: the same words, in order.
   screen_cli_argv sonnet "$RUB"
   [ "$(printf '[%s]\n' "${SCREEN_ARGV[@]}")" = "$want" ]
@@ -88,7 +88,7 @@ _calls() { if [ -f "$STUBD/.calls" ]; then wc -l < "$STUBD/.calls" | tr -d ' '; 
   run screen_cli_run sonnet "$RUB" "$IN" "$OUT"
   [ "$status" -eq 0 ]
   [[ "$(head -n 1 "$STUBD/.cwd")" == "$TMPDIR"/devagent-screen.* ]]
-  ! grep -q '^TMPDIR=' "$STUBD/.env"
+  run ! grep -q '^TMPDIR=' "$STUBD/.env"
 }
 
 @test "cli: a relative PATH entry and a planted ./bin/claude are not used" {
@@ -279,7 +279,7 @@ _calls() { if [ -f "$STUBD/.calls" ]; then wc -l < "$STUBD/.calls" | tr -d ' '; 
   kill -TERM "$bg"
   wait "$bg" || true
   for i in $(seq 50); do pgrep -f "$STUBD/claude" >/dev/null || break; sleep 0.1; done
-  ! pgrep -f "$STUBD/claude" >/dev/null
+  run ! pgrep -f "$STUBD/claude" >/dev/null
   [ ! -e "$cwd" ]
 }
 
@@ -299,6 +299,6 @@ _calls() { if [ -f "$STUBD/.calls" ]; then wc -l < "$STUBD/.calls" | tr -d ' '; 
   screen_cleanup "$stage"
   wait "$bg" || true
   for i in $(seq 50); do pgrep -f "$STUBD/claude" >/dev/null || break; sleep 0.1; done
-  ! pgrep -f "$STUBD/claude" >/dev/null
+  run ! pgrep -f "$STUBD/claude" >/dev/null
   [ ! -e "$cwd" ]
 }

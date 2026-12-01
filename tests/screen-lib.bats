@@ -107,7 +107,7 @@ _staged() {
   [ "$SCREEN_RUBRIC" = "$PLUGIN_ROOT/scripts/lib/screen_rubric.txt" ]
   [ "$(head -n 1 "$SCREEN_RUBRIC")" = "devagent-screen-rubric $SCREEN_RUBRIC_VERSION" ]
   [ "$SCREEN_RUBRIC_VERSION" = 1 ]
-  ! LC_ALL=C grep -qP '[^\x0a\x20-\x7e]' "$SCREEN_RUBRIC"
+  run ! env LC_ALL=C grep -qP '[^\x0a\x20-\x7e]' "$SCREEN_RUBRIC"
   [ "$(tail -c 1 "$SCREEN_RUBRIC" | od -An -tx1 | tr -d ' ')" = 0a ]
   [ "$(sha256sum "$SCREEN_RUBRIC" | cut -d' ' -f1)" = "$SCREEN_RUBRIC_SHA256" ]
 }
@@ -129,7 +129,7 @@ _staged() {
 
 @test "rubric: not a registry template" {
   run bash "$PLUGIN_ROOT/scripts/template.sh" list
-  ! grep -q screen <<< "$output"
+  run ! grep -q screen <<< "$output"
   [ ! -e "$PLUGIN_ROOT/templates/screen_rubric.txt" ]
 }
 
@@ -340,7 +340,7 @@ _record_ok() {
   run _quarantine_src_screen wid "$D" "$C"
   [ "$status" -eq 0 ]
   [ "$(grep -A1 -x '\[--model\]' "$STUBD/.argv" | tail -n 1)" = "[sonnet]" ]
-  ! grep -q fallback-model "$STUBD/.argv"
+  run ! grep -q fallback-model "$STUBD/.argv"
   grep -qx 'model sonnet' "$C.screen"
 }
 
@@ -365,8 +365,8 @@ _record_ok() {
   local nonce
   nonce="$(head -n 1 "$STUBD/.stdin" | cut -d' ' -f3)"
   [[ "$nonce" =~ ^[0-9a-f]{32}$ ]]
-  ! grep -q SENTINEL7Q4 "$C.screen"
-  ! grep -q "$nonce" "$C.screen"
+  run ! grep -q SENTINEL7Q4 "$C.screen"
+  run ! grep -q "$nonce" "$C.screen"
   # And nothing of the run is left beside the candidate but the record.
   [ "$(ls -A "$STAGE_DIR" | sort | tr '\n' ' ')" = "issue.md issue.md.mixed.json issue.md.screen issue.md.spans.json " ]
 }
