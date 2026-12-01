@@ -3,6 +3,7 @@
 # test_seams = true). The stub runs under `env -i`, so its knobs and captures
 # sit beside its copy in $STUBD.
 # shellcheck shell=bash
+. "$(dirname "${BASH_SOURCE[0]}")/hermetic-env.bash"   # idempotent (#322, #338)
 
 # screen_stub: copy the stub to $STUBD/claude and point the CLI seam at it;
 # point the managed-settings seam at an empty dir, $BATS_TEST_TMPDIR/managed.
