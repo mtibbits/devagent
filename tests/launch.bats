@@ -34,8 +34,9 @@ _hosts_lib() {
   source "$PLUGIN_ROOT/scripts/lib/hosts.sh"
 }
 
-# _query_ssh_entries <this-hostname> — resolve the config, pick the program and make
-# one hosts_ssh call per ssh-mode entry, the way launch.sh's fan-out does.
+# _query_ssh_entries <this-hostname> — resolve the config, pick the program and start
+# one hosts_ssh_start job per ssh-mode entry, then wait for each, as launch.sh's fan-out
+# does (hosts_ssh, the foreground form, has its own legs below).
 _query_ssh_entries() {
   local i rc
   _hosts_lib
@@ -43,8 +44,10 @@ _query_ssh_entries() {
   hosts_ssh_program_resolve
   for i in "${!HOSTS_MODES[@]}"; do
     [[ "${HOSTS_MODES[$i]}" == ssh ]] || continue
+    hosts_ssh_start 10 "${HOSTS_DESTS[$i]}" "$HOSTS_REMOTE_LIST_CMD" \
+      "$BATS_TEST_TMPDIR/$i.out" "$BATS_TEST_TMPDIR/$i.err"
     rc=0
-    hosts_ssh 10 "${HOSTS_DESTS[$i]}" "$HOSTS_REMOTE_LIST_CMD" >/dev/null 2>&1 || rc=$?
+    wait "$HOSTS_SSH_PID" || rc=$?
   done
 }
 
@@ -117,6 +120,30 @@ EOF
     hosts_ssh 5 "$d" "$HOSTS_REMOTE_LIST_CMD" || rc=$?
     [ "$rc" -eq 2 ]
   done
+  [ "$(ssh_calls)" -eq 0 ]
+}
+
+@test "ssh: the foreground hosts_ssh passes the same hardened argv" {
+  stub_ssh_at "$STUBBIN/ssh"
+  stub_uname Linux
+  _hosts_lib
+  hosts_ssh_program_resolve
+  hosts_ssh 5 nuc "$HOSTS_REMOTE_LIST_CMD" >/dev/null
+  [ "$(ssh_calls)" -eq 1 ]
+  cmp -s <(_want_argv nuc) "$LOG"/ssh.*
+}
+
+@test "ssh: hosts_ssh_start refuses an empty or dash-led destination" {
+  stub_ssh_at "$STUBBIN/ssh"
+  stub_uname Linux
+  _hosts_lib
+  hosts_ssh_program_resolve
+  local rc=0
+  hosts_ssh_start 5 -x "$HOSTS_REMOTE_LIST_CMD" /dev/null /dev/null || rc=$?
+  [ "$rc" -eq 2 ]
+  rc=0
+  hosts_ssh_start 5 "" "$HOSTS_REMOTE_LIST_CMD" /dev/null /dev/null || rc=$?
+  [ "$rc" -eq 2 ]
   [ "$(ssh_calls)" -eq 0 ]
 }
 
@@ -252,6 +279,15 @@ _row() {
   [ "${#lines[@]}" -eq 4 ]
   [ "$(claude_calls)" -eq 1 ]
   [ "$(ssh_calls)" -eq 2 ]
+  # Each ssh call launch.sh made is exactly the hardened argv (the AC's option check,
+  # end to end).
+  local f matched=0
+  for f in "$LOG"/ssh.*; do
+    if cmp -s <(_want_argv nuc) "$f" || cmp -s <(_want_argv me@desk) "$f"; then
+      matched=$((matched + 1))
+    fi
+  done
+  [ "$matched" -eq 2 ]
   # The local query asks for every session, as the remote command does.
   [ "$(tr '\0' ' ' < "$(ls "$LOG"/claude.*)")" = "agents --json --all " ]
 }
@@ -694,7 +730,8 @@ _hosts_section() {
   [ -n "$section" ]
   for opt in BatchMode=yes StrictHostKeyChecking=yes UpdateHostKeys=no CheckHostIP=no \
              ConnectTimeout=5 ssh_program '[hosts.<name>]' 'Permission denied (publickey)' \
-             default_host_id 'Unknown keys' "launch: config: [hosts.<n>] has no hostname"; do
+             default_host_id 'Unknown keys' "launch: config: [hosts.<n>] has no hostname" \
+             '`[launch]` is per machine'; do
     grep -qF -- "$opt" <<<"$section" || { echo "missing: $opt" >&2; return 1; }
   done
   # The anatomy excerpt carries the commented tables.
@@ -706,6 +743,9 @@ _hosts_section() {
   grep -qE '^# \[hosts\.' "$skel"
   grep -qE '^# ssh_program' "$skel"
   grep -qF 'the same table can be copied to every machine' "$skel"
+  grep -qF '[launch] is per machine' "$skel"
+  # The sample program value is not offered for copying to every machine.
+  ! grep -qE '^# ssh_program = "C:/' "$skel"
   sed 's/{{[A-Z_]*}}/p/g' "$skel" > "$rendered"
   python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" validate "$rendered"
   run python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" list-tables "$rendered"

@@ -207,6 +207,32 @@ def test_command_lines_need_a_plain_id():
     ]
 
 
+def test_dash_led_id_never_reaches_a_command():
+    text = render(LAP, [ok(bg("--all", "failed"), bg("-h", "blocked"))])
+    assert "claude rm --all" not in text
+    assert "claude attach -h" not in text
+    assert after(text)[:2] == [
+        "to remove a session on lap: (id not shown: unexpected characters)",
+        "to resume a session on lap: (id not shown: unexpected characters)",
+    ]
+
+
+def test_lone_surrogate_is_replaced():
+    rec = bg("b1", "working", name="\ud83d trunc", pid=1, waitingFor="x\udc00")
+    text = render(LAP, [ok(rec)])
+    assert "? trunc" in text and "working: x?" in text
+    text.encode("utf-8")  # no lone surrogate survives
+
+
+def test_render_cli_lone_surrogate_prints(tmp_path):
+    out = b'[{"kind":"interactive","status":"busy","name":"\\ud83d trunc","cwd":"/w/p","startedAt":0}]'
+    _write_dir(tmp_path / "draw", "P\t\nH\tlap\tlocal\t-\n", {"0.out": out, "0.rc": b"0\n"})
+    proc = subprocess.run([sys.executable, str(TABLE), "render", "draw", "20", str(NOW)],
+                          cwd=str(tmp_path), capture_output=True)
+    assert proc.returncode == 0, proc.stderr
+    assert "? trunc" in proc.stdout.decode("utf-8")
+
+
 def test_id_class_bounds():
     assert "claude attach " + "a" * 128 in render(LAP, [ok(bg("a" * 128, "blocked"))])
     assert "(id not shown" in render(LAP, [ok(bg("a" * 129, "blocked"))])

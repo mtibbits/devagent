@@ -65,7 +65,7 @@ After the table come:
 - with no `[hosts]` machines, a line saying none are configured.
 
 Print these lines for the operator; never run them. An id outside letters,
-digits, `.`, `_` and `-` is never put in a command line: the line says
+digits, `.`, `_` and `-`, or starting with `-`, is never put in a command line: the line says
 `(id not shown: unexpected characters)` instead.
 
 ## What a remote machine needs

@@ -229,14 +229,14 @@ actuals_max_age_hours = 24               # #735: cleanup rebuilds <devagent_home
 # windows_per_week = 10                 # example
 # operator_hours_per_agent_hour = 0.25  # example (the one optional key)
 
-# #1152: other machines for /devagent:launch, optional; the same tables on every machine.
+# #1152: other machines for /devagent:launch, optional; the same [hosts] tables on every machine.
 # [hosts.laptop]
 # hostname = "LAPTOP-1"                 # no ssh: listed only on its own machine
 # [hosts.nuc]
 # hostname = "nuc"
 # ssh = "nuc"
-# [launch]
-# ssh_program = "C:/Windows/System32/OpenSSH/ssh.exe"
+# [launch]                             # per machine, only where the default ssh is wrong
+# ssh_program = "/path/to/ssh"
 
 [project.volk]
 source_dir       = "~/src/volk"

@@ -279,7 +279,7 @@ def test_utf8_lf_output_under_a_legacy_codec(tmp_path):
 
 @pytest.mark.parametrize("ch", ["\x00", "\t", "\n", "\r", "\x1b", "\x1f", "\x7f", "\x80",
                                 "\x9f", "\u061c", "\u200e", "\u200f", "\u202a", "\u202e",
-                                "\u2066", "\u2069"])
+                                "\u2066", "\u2069", "\ud800", "\udbff", "\udc00", "\udfff"])
 def test_sanitize_replaces_the_class(ch):
     assert _module().sanitize("a" + ch + "b") == "a?b"
 

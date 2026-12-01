@@ -31,8 +31,9 @@ COLUMNS = ("HOST", "KIND", "STATE", "NAME", "FOLDER", "AGE", "ID")
 KINDS = ("interactive", "background")
 HIDDEN_STATES = ("done", "stopped")
 FLAG_STATES = ("blocked", "failed")
-# An id reaches a printed command line only when it matches this.
-ID_RE = r"[A-Za-z0-9._-]{1,128}"
+# An id reaches a printed command line only when it matches this: never a
+# leading '-', so a pasted line cannot carry an option.
+ID_RE = r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}"
 NO_ID = "(id not shown: unexpected characters)"
 HOUR_NOTE = ("Claude Code stops an idle background session after about an hour; the "
              "session still waits for you, and claude attach <id> resumes it.")

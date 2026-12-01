@@ -30,10 +30,13 @@ USAGE = "usage: hosts.py resolve <config> <this-hostname>"
 NAME_RE = r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}"
 SSH_RE = r"[A-Za-z0-9._@-]{1,255}"
 
-# D3: C0 (TAB, LF and CR included), DEL, C1 and the bidi controls. Deliberately
+# D3: C0 (TAB, LF and CR included), DEL, C1, the bidi controls, and lone UTF-16
+# surrogates (a JSON "\ud83d" escape decodes to one, and it cannot be written as
+# UTF-8). Spelled with escapes so this file holds no raw bidi control. Deliberately
 # not chars.py: that module judges pulled text and can fail to load, while a
 # table must always print.
-_CONTROL = re.compile("[\x00-\x1f\x7f-\x9f؜‎‏‪-‮⁦-⁩]")
+_CONTROL = re.compile(
+    r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ud800-\udfff]")
 
 # _toml.py imports tomllib (or tomli) at load: a missing parser is exit 5, not
 # a crash.

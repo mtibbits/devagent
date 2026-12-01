@@ -138,8 +138,10 @@ ship_as_draft = false
 # [hosts.nuc]
 # hostname = "nuc"
 # ssh = "nuc"                     # an ssh destination; host key already known, no prompt
+# [launch] is per machine: set it only on a machine whose default ssh program
+# (Windows OpenSSH under Git Bash when present, else ssh) is the wrong one.
 # [launch]
-# ssh_program = "C:/Windows/System32/OpenSSH/ssh.exe"   # optional; this is the Windows default
+# ssh_program = "/path/to/ssh"
 
 [project.{{PROJECT}}]
 source_dir       = "{{SOURCE_DIR}}"

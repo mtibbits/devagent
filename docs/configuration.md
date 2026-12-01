@@ -59,8 +59,8 @@ merge_checks = "required"   # the default: step 20 merges only on green CI and s
 # [hosts.nuc]
 # hostname = "nuc"
 # ssh = "nuc"
-# [launch]
-# ssh_program = "C:/Windows/System32/OpenSSH/ssh.exe"
+# [launch]                     # per machine, only where the default ssh is wrong
+# ssh_program = "/path/to/ssh"
 
 [project.myproj]
 source_dir       = "/home/you/src/myproj"      # the code checkout
@@ -540,8 +540,10 @@ checks and prints a `[capacity]` header, then:
 this machine and on every machine named in a `[hosts.<name>]` table. Both
 tables are optional; with no `[hosts]` table (or no `config.toml` at all) the
 command lists this machine alone and says no other machines are configured. No
-other command reads them. The same tables can be copied to every machine: each
-machine finds its own entry by its hostname.
+other command reads them. The same `[hosts]` tables can be copied to every
+machine: each machine finds its own entry by its hostname.
+`[launch]` is per machine: set it only where the default ssh program below is
+the wrong one.
 
 ### Keys
 
