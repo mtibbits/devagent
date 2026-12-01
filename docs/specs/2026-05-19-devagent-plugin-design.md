@@ -91,9 +91,9 @@ devAgent/
 │                            #   (SKILL.md + references/, #452) — 59 + 3 = the 62 slash commands
 ├── agents/                  # #458/#527: dedicated checker agents auto-discovered from this root
 │                            #   (preship-verifier, redteam-reviewer, plan-improver): pinned
-│                            #   effort (deliberately NO model pin — §7.4 rung 5) +
-│                            #   disallowedTools, bound by the core-preship/core-redmr/
-│                            #   core-improve skills' `context: fork` + `agent:`. NB plugin.json
+│                            #   effort (deliberately NO model pin — §7.4 rung 5) + `tools:`
+│                            #   allowlist (#1220) + disallowedTools, bound by the core-preship/
+│                            #   core-redmr/core-improve skills' `context: fork` + `agent:`. NB plugin.json
 │                            #   must NOT gain an "agents" key — it REPLACES this default scan
 │                            #   rather than adding.
 ├── hooks/                   # PreToolUse hooks: git-guard.sh (opt-in git-reflex guard, #352); hooks.json
@@ -2483,11 +2483,15 @@ isolation. `claude plugin validate --strict` does **not** close this: verified a
 Claude Code 2.1.211, it validates `plugin.json` / `marketplace.json` only and
 never opens an agent file — a bogus field, or the wrong-scope spelling
 `disallowed-tools` (agents take camelCase `disallowedTools`; the hyphenated form
-is the SKILL.md spelling), produces byte-identical validator output. **The live
+is the SKILL.md spelling), produces byte-identical validator output. The agents
+carry both `tools:` and `disallowedTools`; the deny line is kept so a harness
+that silently ignores `tools:` still denies Write/Edit (#1220). **The live
 smoke test on the installed version is the gate**, not the validator: dispatch
 the agent, attempt a Write, and confirm the Write/Edit TOOLS are absent from the
 fork's schema (a structural refusal — measured as tool-denial, not "cannot
-write", since Bash is retained per the #529 residual below). This gate is
+write", since Bash is retained per the #529 residual below), and that under
+the agent's `tools:` allowlist (#1220) Artifact, Agent and Skill are absent too
+while Bash and Read remain. This gate is
 MECHANIZED as the `evals/smoke/` rungs (#530: `binding-honoured` +
 `disallowed-tools-enforced` + `model-routing-observable`, run every CC
 upgrade/plugin reinstall); the rung `measured` fields are the normative
