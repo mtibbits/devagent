@@ -193,6 +193,7 @@ config_get_project_field_each() {
 # Records are split by mapfile + parameter expansion, never an IFS read
 # (register Issue-782), a deliberate twin of config_get_project_field_each's
 # loop above.
+# shellcheck disable=SC2034  # setter-globals: read by callers (template_resolve.sh), not here
 config_get_many() {
   local out="" rc=0 line rest code val k i=0 ok=1
   local -a recs=()
