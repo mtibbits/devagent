@@ -288,3 +288,43 @@ seed_layers() {   # workflow + project layer files with a shared heading and one
   run awk -F'\t' '$1 == "py" {print $3 " " $5}' "$T/py.log"
   [ "$output" = $'get project.tlp.paths.coding_standards\nget project.tlp.devdoc_dir' ] || { cat "$T/py.log"; false; }
 }
+
+@test "template.sh list makes one python3 spawn, a get-many (#795)" {
+  . "${BATS_TEST_DIRNAME}/lib/template-list-golden.bash"
+  . "${BATS_TEST_DIRNAME}/lib/python3-spawn-log.bash"
+  local T="${BATS_TEST_TMPDIR}/spawn" n
+  _tlg_fixture "$T" absent           # every config read: project paths, devdoc_dir, the global
+  python3_spawn_log_install "$T/shim" "$T/py.log"
+  run env -u DEVAGENT_ROOT -u DEVAGENT_TEST_DEVDOC -u DEVAGENT_REPO_ROOT -u DEVAGENT_ACTIVE_PROJECT \
+    PATH="$T/shim:$PATH" DA_HOME="$T" HOME="$T/home" DEVAGENT_PLUGIN_TEMPLATES="$T/plugin" \
+    bash "${DEVAGENT_REPO_ROOT}/scripts/template.sh" --project tlp list
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"potholes_workflow"*"layer=absent  $T/home/absent-wf.md"* ]]   # the global was read
+  n="$(grep -c '^py' "$T/py.log")" || true
+  [ "$n" -eq 1 ] || { echo "python3 spawns: $n"; cut -f3,5 "$T/py.log"; false; }
+  [ "$(awk -F'\t' '$1 == "py" {print $3}' "$T/py.log")" = get-many ]
+}
+
+@test "template list: a value get-many cannot frame warns once; stdout and rc unchanged (#795)" {
+  . "${BATS_TEST_DIRNAME}/lib/template-list-golden.bash"
+  local T="${BATS_TEST_TMPDIR}/cr" rc=0 want got
+  _tlg_fixture "$T" unset
+  printf '\n[project.tlp.paths]\nmr_template = "%s/x\\ry"\n' "$T" >> "$T/config.toml"
+  env -u DEVAGENT_ROOT -u DEVAGENT_TEST_DEVDOC -u DEVAGENT_REPO_ROOT -u DEVAGENT_ACTIVE_PROJECT -u DEVAGENT_PLUGIN_TEMPLATES \
+    DA_HOME="$T" HOME="$T/home" \
+    bash "${DEVAGENT_REPO_ROOT}/scripts/template.sh" --project tlp list > "$T.out" 2> "$T.err" || rc=$?
+  [ "$rc" -eq 0 ]
+  # stdout is the base tree's: a dead mr_template override falls through to the
+  # plugin row, so the rows are the golden's `unset` block, captured at the base
+  want="$(awk '/^== unset rc=0$/ {on=1; next} on && /^--- stdout$/ {s=1; next} s && /^--- stderr$/ {exit} s {print}' \
+    "${BATS_TEST_DIRNAME}/fixtures/template-list/golden.txt")"
+  got="$(_tlg_subst "$T.out" "$T" "$(cd "${DEVAGENT_REPO_ROOT}" && pwd)")"
+  [ -n "$want" ]
+  [ "$got" = "$want" ] || { diff <(printf '%s\n' "$want") <(printf '%s\n' "$got"); false; }
+  # stderr is the base tree's one dead-override line, plus exactly one warning
+  {
+    printf 'template.sh: WARNING: config_get_many: get-many failed (rc 3); falling back to per-key reads\n'
+    printf "template.sh: WARNING: template_resolve: configured override for 'mr_template' not found: %s/x\\ry (falling through to defaults)\\n" "$T"
+  } > "$T.want-err"
+  cmp "$T.want-err" "$T.err" || { cat -A "$T.err"; false; }
+}

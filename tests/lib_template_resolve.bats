@@ -105,3 +105,20 @@ EOF
   echo "$output" | grep -q "layer=project"
   echo "$output" | grep -q "cfg_standards.md"
 }
+
+# --- #795: template_list's config batch never outlives the list ---
+
+@test "template_list leaves no batch behind: a later template_resolve reads the config again (#795)" {
+  local a="${TEST_TMP}/a.md" b="${TEST_TMP}/b.md"
+  printf '# A\n' > "$a"
+  printf '# B\n' > "$b"
+  printf '[project.testproj]\ndevdoc_dir = "%s/devdoc"\n\n[project.testproj.paths]\ncoding_standards = "%s"\n' "${TEST_TMP}" "$a" > "${TEST_TMP}/config.toml"
+  source "${DEVAGENT_LIB}/template_resolve.sh"
+  template_list testproj > /dev/null
+  printf '[project.testproj]\ndevdoc_dir = "%s/devdoc"\n\n[project.testproj.paths]\ncoding_standards = "%s"\n' "${TEST_TMP}" "$b" > "${TEST_TMP}/config.toml"
+  run template_resolve testproj coding_standards
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"path=$b"* ]] || { echo "$output"; false; }
+  [ "$(declare -p _TEMPLATE_BATCH_RC)" = 'declare -A _TEMPLATE_BATCH_RC=()' ]
+  [ -z "${_TEMPLATE_BATCH_PROJECT}" ]
+}

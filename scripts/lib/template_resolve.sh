@@ -49,6 +49,91 @@ DEVAGENT_TEMPLATE_KEYS=(
   potholes
 )
 
+# ---- #795: template_list's config batch --------------------------------------
+# template_list loads ONE batch of config values for its project, read by one
+# config_get_many (one python3 spawn) where each key used to cost two config
+# reads. The two config readers below, template_project_paths_override and
+# template_devdoc_dir, replay from it through _template_cfg_field and
+# _template_cfg_global_path, and only while it is loaded: _potholes_memo reaches
+# it through those same two readers, unchanged. The reads sit BELOW the test
+# seams (TEMPLATE_PATHS_OVERRIDE_<key>, DEVAGENT_TEST_DEVDOC), which keep their
+# precedence.
+#   _TEMPLATE_BATCH_PROJECT     the project it is loaded for; "" = no batch
+#   _TEMPLATE_BATCH_RC[k]       dotted key -> the delegate's rc (assoc)
+#   _TEMPLATE_BATCH_VAL[k]      dotted key -> its stdout as $( ) captures it (assoc)
+#   _TEMPLATE_BATCH_DEVDOC      template_devdoc_dir <project>, computed at load
+#   _TEMPLATE_BATCH_PLUGIN_DIR  template_plugin_dir, computed at load
+# Only template_list loads it, and it clears it on every return path. Declared
+# here with -g, so a lib sourced inside a function (the bats legs) still makes
+# them global; an assoc array cannot be exported, and the scalars are reset
+# here, so an inherited value is never consulted (register Issue-570).
+declare -gA _TEMPLATE_BATCH_RC=() _TEMPLATE_BATCH_VAL=()
+declare -g _TEMPLATE_BATCH_PROJECT="" _TEMPLATE_BATCH_DEVDOC="" _TEMPLATE_BATCH_PLUGIN_DIR=""
+
+_template_batch_clear() {
+  _TEMPLATE_BATCH_RC=() _TEMPLATE_BATCH_VAL=()
+  _TEMPLATE_BATCH_PROJECT="" _TEMPLATE_BATCH_DEVDOC="" _TEMPLATE_BATCH_PLUGIN_DIR=""
+}
+
+# _template_batch_load <project> — SETTER: call it bare, never inside $( … )
+# (register Issue-282/120). Clears the batch; with a project, loads every key
+# template_list reads: devdoc_dir, paths.<key> for each DEVAGENT_TEMPLATE_KEYS
+# entry, paths.potholes_workflow, and the global [paths].potholes_workflow.
+# Values are tilde-expanded where the delegate expands them: every project
+# field config_get_project_field expands (_config_field_is_path), and the
+# global path, which config_get_global_path always expands.
+_template_batch_load() {
+  local p="$1" k v
+  local -a keys=()
+  _template_batch_clear
+  [ -n "${p}" ] || return 0
+  keys=("project.${p}.devdoc_dir")
+  for k in "${DEVAGENT_TEMPLATE_KEYS[@]}"; do keys+=("project.${p}.paths.${k}"); done
+  keys+=("project.${p}.paths.potholes_workflow" "paths.potholes_workflow")
+  config_get_many "${keys[@]}"
+  for k in "${keys[@]}"; do
+    _TEMPLATE_BATCH_RC["$k"]="${CONFIG_MANY_RCS["$k"]}"
+    v="${CONFIG_MANY_VALUES["$k"]}"
+    if [ "${v:0:1}" = "~" ]; then
+      case "$k" in
+        "project.${p}."*) _config_field_is_path "${k#"project.${p}."}" && v="$(expand_tilde "$v")" ;;
+        *) v="$(expand_tilde "$v")" ;;
+      esac
+    fi
+    _TEMPLATE_BATCH_VAL["$k"]="$v"
+  done
+  _TEMPLATE_BATCH_PROJECT="${p}"
+  _TEMPLATE_BATCH_DEVDOC="$(template_devdoc_dir "${p}")"
+  _TEMPLATE_BATCH_PLUGIN_DIR="$(template_plugin_dir)"
+}
+
+# _template_cfg_field <project> <field> — config_get_project_field <project>
+# <field>: its rc and stdout, replayed from the batch when it is loaded for
+# <project> and holds the key; any miss calls the delegate itself.
+_template_cfg_field() {
+  local k="project.$1.$2"
+  if [ -n "${_TEMPLATE_BATCH_PROJECT}" ] && [ "${_TEMPLATE_BATCH_PROJECT}" = "$1" ] \
+     && [ -n "${_TEMPLATE_BATCH_RC["$k"]+set}" ]; then
+    [ "${_TEMPLATE_BATCH_RC["$k"]}" -eq 0 ] || return "${_TEMPLATE_BATCH_RC["$k"]}"
+    printf '%s\n' "${_TEMPLATE_BATCH_VAL["$k"]}"
+    return 0
+  fi
+  config_get_project_field "$1" "$2"
+}
+
+# _template_cfg_global_path <key> — config_get_global_path <key>, replayed from
+# the batch when one is loaded and holds paths.<key> (the global table is the
+# same for every project); any miss calls the delegate itself.
+_template_cfg_global_path() {
+  local k="paths.$1"
+  if [ -n "${_TEMPLATE_BATCH_PROJECT}" ] && [ -n "${_TEMPLATE_BATCH_RC["$k"]+set}" ]; then
+    [ "${_TEMPLATE_BATCH_RC["$k"]}" -eq 0 ] || return "${_TEMPLATE_BATCH_RC["$k"]}"
+    printf '%s\n' "${_TEMPLATE_BATCH_VAL["$k"]}"
+    return 0
+  fi
+  config_get_global_path "$1"
+}
+
 # template_project_paths_override <project> <key>
 # Returns the path from [project.<P>.paths].<key>, or empty. Absolute paths are
 # used directly; relative paths are taken under the project's devdoc_dir (mirrors
@@ -61,7 +146,7 @@ template_project_paths_override() {
     return 0
   fi
   local override
-  override="$(config_get_project_field "${project}" "paths.${key}" 2>/dev/null || true)"
+  override="$(_template_cfg_field "${project}" "paths.${key}" 2>/dev/null || true)"
   # #611: the global [paths] table is a fallback for potholes_workflow ONLY
   # (gating keeps the other keys off a second python3 spawn per resolve —
   # measured 0.027 s each). rc is DISCRIMINATED, never `|| true`: 1 = absent
@@ -69,7 +154,7 @@ template_project_paths_override() {
   # TOML) dies rather than silently dropping the rung (register Issue-316).
   if [ -z "${override}" ] && [ "${key}" = potholes_workflow ]; then
     local _grc=0
-    override="$(config_get_global_path "${key}" 2>/dev/null)" || _grc=$?
+    override="$(_template_cfg_global_path "${key}" 2>/dev/null)" || _grc=$?
     [ "${_grc}" -le 1 ] || die "template_project_paths_override: global [paths].${key} lookup failed (rc ${_grc}: $([ -f "$(config_path)" ] && echo 'config unreadable/invalid TOML' || echo 'config file missing'))"
     if [ -n "${override}" ] && [ "${override#/}" = "${override}" ]; then
       die "template_project_paths_override: [paths].${key} must be an ABSOLUTE path (got '${override}') — a relative global path would name a different file per project"
@@ -90,7 +175,7 @@ template_devdoc_dir() {
   if [ -n "${DEVAGENT_TEST_DEVDOC:-}" ]; then
     printf '%s\n' "${DEVAGENT_TEST_DEVDOC}"; return 0
   fi
-  config_get_project_field "${project}" "devdoc_dir" 2>/dev/null || true
+  _template_cfg_field "${project}" "devdoc_dir" 2>/dev/null || true
 }
 
 # template_plugin_dir — plugin template dir. #81: derive from plugin_root
@@ -142,8 +227,18 @@ template_resolve() {
   return 1
 }
 
-# template_list <project> — table of all known keys + resolved layer.
+# template_list <project> — table of all known keys + resolved layer. #795:
+# every config read the rows make is answered from one batch (one python3
+# spawn), cleared on every return path, the ERROR row's included.
 template_list() {
+  _template_batch_load "$1"
+  local rc=0
+  _template_list_rows "$1" || rc=$?
+  _template_batch_clear
+  return "$rc"
+}
+
+_template_list_rows() {
   local project="$1"
   local key out
   printf '%-32s %-8s %s\n' "KEY" "LAYER" "PATH"
