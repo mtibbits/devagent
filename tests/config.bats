@@ -621,3 +621,134 @@ ROWS
   [ "$status" -eq 0 ]
   [ "$output" = "$HOME/.config/denylist.txt" ]
 }
+
+# --- #795: config_get_many ----------------------------------------------------
+# Every entry config_get_many sets must equal what `config_get <key>` yields,
+# computed in a SEPARATE process. Both sides print `rc=<n>`, then one record per
+# key, `rc<TAB>key<TAB>value`, the value as `$( … )` captures it ("" unless rc 0).
+_many_drivers() {
+  local libs=". '$PLUGIN_ROOT/scripts/lib/paths.sh'; . '$PLUGIN_ROOT/scripts/lib/io.sh'; . '$PLUGIN_ROOT/scripts/lib/config.sh'"
+  cat > "$BATS_TEST_TMPDIR/many.sh" <<EOF
+$libs
+type config_get_many >/dev/null 2>&1 || { echo "config_get_many is not defined" >&2; exit 99; }
+config_get_many "\$@"; rc=\$?
+printf 'rc=%s\n' "\$rc"
+for k in "\$@"; do
+  printf '%s\t%s\t%s\n' "\${CONFIG_MANY_RCS["\$k"]-unset}" "\$k" "\${CONFIG_MANY_VALUES["\$k"]-unset}"
+done
+EOF
+  cat > "$BATS_TEST_TMPDIR/mref.sh" <<EOF
+$libs
+printf 'rc=0\n'
+for k in "\$@"; do
+  rc=0; v="\$(config_get "\$k" 2>/dev/null)" || rc=\$?
+  [ "\$rc" -eq 0 ] || v=""
+  printf '%s\t%s\t%s\n' "\$rc" "\$k" "\$v"
+done
+EOF
+}
+# _many_eq <key>... — config_get_many's dump (python3 spawn log first on PATH)
+# equals the per-key reference
+_many_eq() {
+  _many_drivers
+  : > "$BATS_TEST_TMPDIR/py.log"
+  PATH="$BATS_TEST_TMPDIR/shim:$PATH" bash "$BATS_TEST_TMPDIR/many.sh" "$@" \
+    > "$BATS_TEST_TMPDIR/many.out" 2> "$BATS_TEST_TMPDIR/many.err"
+  bash "$BATS_TEST_TMPDIR/mref.sh" "$@" > "$BATS_TEST_TMPDIR/mref.out"
+  cmp "$BATS_TEST_TMPDIR/many.out" "$BATS_TEST_TMPDIR/mref.out" \
+    || { echo "--- many"; cat -A "$BATS_TEST_TMPDIR/many.out"; cat "$BATS_TEST_TMPDIR/many.err"; echo "--- reference"; cat -A "$BATS_TEST_TMPDIR/mref.out"; false; }
+}
+_many_shim() {
+  . "$PLUGIN_ROOT/tests/lib/python3-spawn-log.bash"
+  python3_spawn_log_install "$BATS_TEST_TMPDIR/shim" "$BATS_TEST_TMPDIR/py.log"
+}
+# _many_no_warning — config_get_many's run wrote no WARNING line
+_many_no_warning() {
+  ! grep -q 'WARNING' "$BATS_TEST_TMPDIR/many.err" || { cat "$BATS_TEST_TMPDIR/many.err"; false; }
+}
+
+@test "many: rc and stdout equal config_get per key in one get-many spawn (#795)" {
+  type config_get_many
+  cat > "$DA_HOME/config.toml" <<'EOF'
+[project.p]
+s = "plain"
+empty = ""
+i = 7
+t = "~/x"
+tab = "a\tb"
+
+[project.p.tbl]
+x = 1
+EOF
+  _many_shim
+  _many_eq project.p.s project.p.empty project.p.i project.p.t project.p.tbl \
+    project.p.absent project.nope.paths.x project.p.tab
+  [ "$(grep -c '^py' "$BATS_TEST_TMPDIR/py.log")" -eq 1 ] || { cat "$BATS_TEST_TMPDIR/py.log"; false; }
+  [ "$(awk -F'\t' '$1 == "py" {print $3}' "$BATS_TEST_TMPDIR/py.log")" = get-many ]
+  grep -qx $'0\tproject.p.t\t~/x' "$BATS_TEST_TMPDIR/many.out"        # NOT tilde-expanded
+  grep -qx $'0\tproject.p.tab\ta\tb' "$BATS_TEST_TMPDIR/many.out"
+  grep -qx $'1\tproject.nope.paths.x\t' "$BATS_TEST_TMPDIR/many.out"
+  _many_no_warning
+}
+
+@test "many: an unreadable config gives every key config_get's rc 2, with no warning (#795)" {
+  type config_get_many
+  printf 'x = [\n' > "$DA_HOME/config.toml"
+  _many_eq project.p.s paths.potholes_workflow
+  [ "$(sed -n 1p "$BATS_TEST_TMPDIR/many.out")" = rc=0 ]
+  [ "$(grep -c $'^2\t[^\t]*\t$' "$BATS_TEST_TMPDIR/many.out")" -eq 2 ]
+  _many_no_warning
+  rm "$DA_HOME/config.toml"                                            # missing: the same
+  _many_eq project.p.s paths.potholes_workflow
+  [ "$(grep -c $'^2\t[^\t]*\t$' "$BATS_TEST_TMPDIR/many.out")" -eq 2 ]
+  _many_no_warning
+}
+
+@test "many: a value get-many cannot frame warns once and still equals config_get (#795)" {
+  type config_get_many
+  printf '[project.p]\nok = "fine"\nlf = "a\\nb"\n' > "$DA_HOME/config.toml"
+  _many_eq project.p.ok project.p.lf
+  run grep -c 'WARNING: config_get_many: get-many failed (rc 3); falling back to per-key reads$' "$BATS_TEST_TMPDIR/many.err"
+  [ "$output" -eq 1 ]
+  [ "$(grep -c . "$BATS_TEST_TMPDIR/many.err")" -eq 1 ]
+  grep -q $'^0\tproject.p.lf\ta$' "$BATS_TEST_TMPDIR/many.out"          # the LF value, as $( ) captured it
+}
+
+@test "many: a malformed get-many record warns once and falls back (#795)" {
+  type config_get_many
+  local real
+  real="$(command -v python3)"
+  mkdir -p "$BATS_TEST_TMPDIR/shim"
+  # a python3 that answers get-many with a record for the wrong key (rc 0) and
+  # runs every other verb for real
+  cat > "$BATS_TEST_TMPDIR/shim/python3" <<EOF
+#!/usr/bin/env bash
+if [ "\${2:-}" = get-many ]; then printf '0\twrong.key\tx\n'; exit 0; fi
+exec '$real' "\$@"
+EOF
+  chmod +x "$BATS_TEST_TMPDIR/shim/python3"
+  printf '[project.p]\ns = "v"\n' > "$DA_HOME/config.toml"
+  _many_eq project.p.s
+  run grep -c 'WARNING: config_get_many: get-many failed (rc 0); falling back to per-key reads$' "$BATS_TEST_TMPDIR/many.err"
+  [ "$output" -eq 1 ]
+  [ "$(grep -c . "$BATS_TEST_TMPDIR/many.err")" -eq 1 ]
+  grep -qx $'0\tproject.p.s\tv' "$BATS_TEST_TMPDIR/many.out"
+}
+
+@test "many: no key is a usage error (#795)" {
+  type config_get_many
+  run config_get_many
+  [ "$status" -eq 2 ]
+  [ "$(printf '%s\n' "$output" | grep -c .)" -eq 1 ]
+  [[ "$output" == *"config_get_many"* ]]
+}
+
+@test "many: a non-ASCII project name round-trips under LC_ALL=C (#795)" {
+  type config_get_many
+  printf '[project."\303\261ame"]\ndevdoc_dir = "/d/\303\274"\n' > "$DA_HOME/config.toml"
+  _many_shim
+  LC_ALL=C _many_eq "project.$(printf '\303\261')ame.devdoc_dir" "project.$(printf '\303\261')ame.absent"
+  _many_no_warning
+  [ "$(grep -c '^py' "$BATS_TEST_TMPDIR/py.log")" -eq 1 ]
+  grep -q "^0"$'\t'"project.$(printf '\303\261')ame.devdoc_dir"$'\t'"/d/$(printf '\303\274')\$" "$BATS_TEST_TMPDIR/many.out"
+}

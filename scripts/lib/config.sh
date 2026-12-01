@@ -118,6 +118,8 @@ config_get_project_field() {
 # on a config get-each cannot frame. Records are split into lines by mapfile and
 # into fields by parameter expansion, never an IFS read (register Issue-782: a
 # TAB-delimited read collapses an empty field).
+# config_get_many (#795, below) splits get-many's records the same way, a
+# deliberate twin.
 config_get_project_field_each() {
   local field="${1:-}" out="" rc=0 line rest name val code ok=1 is_path=1
   local -a recs=()
@@ -168,6 +170,68 @@ config_get_project_field_each() {
     [ "$prc" -eq 0 ] || val=""
     CONFIG_EACH_NAMES+=("$p"); CONFIG_EACH_RCS+=("$prc"); CONFIG_EACH_VALUES+=("$val")
   done <<< "$projects"
+  return 0
+}
+
+# config_get_many <dotted>... — #795: what `config_get <dotted>` yields for EACH
+# key, in one python3 spawn (_toml.py get-many). SETTER-GLOBALS: call it bare,
+# never inside $( … ) (register Issue-282/120). It resets (declare -gA), then
+# sets, keyed by <dotted>:
+#   CONFIG_MANY_RCS[k]     config_get's rc for k: 0, 1, 2, …
+#   CONFIG_MANY_VALUES[k]  config_get's stdout as $( … ) captures it ("" unless
+#                          rc 0); NOT tilde-expanded
+# rc 0 arrays set; rc 2 no key given (usage, one stderr line).
+# Unless get-many exits 0 with exactly one record per key, in order, each framed
+# ^[01]<TAB><that key><TAB> (a 1 record with an empty value), it falls back to
+# the REFERENCE path: one config_get per key, stderr discarded, rc and value
+# recorded. Silent on get-many rc 2 (each key's config_get reports the same
+# failure as its own rc: an unreadable config keeps today's per-key rc, its
+# missing-versus-unreadable diagnostics and _toml.py's Windows read retry, at
+# one spawn per key, off the hot path); any other outcome warns once, then
+# falls back:
+#   config_get_many: get-many failed (rc <N>); falling back to per-key reads
+# Records are split by mapfile + parameter expansion, never an IFS read
+# (register Issue-782), a deliberate twin of config_get_project_field_each's
+# loop above.
+config_get_many() {
+  local out="" rc=0 line rest code val k i=0 ok=1
+  local -a recs=()
+  declare -gA CONFIG_MANY_RCS=() CONFIG_MANY_VALUES=()
+  if [ "$#" -eq 0 ]; then
+    echo "config_get_many: at least one key required" >&2
+    return 2
+  fi
+  out="$(_config_toml get-many "$(config_path)" "$@" 2>/dev/null)" || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    # no records prints nothing; a here-string of "" would read as one empty line
+    [ -z "$out" ] || mapfile -t recs <<< "$out"
+    [ "${#recs[@]}" -eq "$#" ] || ok=0
+    for k in "$@"; do
+      [ "$ok" -eq 1 ] || break
+      line="${recs[$i]}"; i=$((i + 1))
+      code="${line%%$'\t'*}"
+      rest="${line#*$'\t'}"
+      # framing: <code><TAB><this key><TAB>[value]; anything else is malformed
+      if [ "$code" = "$line" ] || [ "${rest#"$k"$'\t'}" = "$rest" ]; then
+        ok=0; break
+      fi
+      val="${rest#"$k"$'\t'}"
+      case "$code" in
+        0) ;;
+        1) [ -z "$val" ] || { ok=0; break; } ;;
+        *) ok=0; break ;;
+      esac
+      CONFIG_MANY_RCS["$k"]="$code"; CONFIG_MANY_VALUES["$k"]="$val"
+    done
+    [ "$ok" -eq 1 ] && return 0
+  fi
+  CONFIG_MANY_RCS=() CONFIG_MANY_VALUES=()
+  [ "$rc" -eq 2 ] || warn "config_get_many: get-many failed (rc $rc); falling back to per-key reads"
+  for k in "$@"; do
+    rc=0; val="$(config_get "$k" 2>/dev/null)" || rc=$?
+    [ "$rc" -eq 0 ] || val=""
+    CONFIG_MANY_RCS["$k"]="$rc"; CONFIG_MANY_VALUES["$k"]="$val"
+  done
   return 0
 }
 
