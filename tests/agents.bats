@@ -17,6 +17,10 @@
 # harness that ignores `tools:` still denies Write/Edit. The form was probed on
 # Linux and Windows at #1220; the `disallowed-tools-enforced` rung baseline in
 # evals/smoke/smoke.json records that evidence per host.
+# #1221: agents/plan-drafter.md is the step-2 planner the draft dispatch
+# contract binds, and a WRITING agent. It is kept out of the checker loops on
+# purpose: each of those names its three files. It is also outside the #529
+# sweep, which selects its files by the string `disallowedTools`.
 
 load 'lib/bats-helpers'
 load 'helpers/common'
@@ -30,6 +34,11 @@ TOOLS_LINE='tools: Bash, Read, Grep, Glob, ToolSearch, SubagentHandback, Monitor
 # \bEdit\b cannot match inside NotebookEdit: no word boundary between k and E.
 # Keep in step with WRITE in tests/helpers/smoke_rung_record.py.
 WRITE_TOOL_ERE='^tools:.*\b(Write|Edit|NotebookEdit)\b'
+DRAFTER="$REPO/agents/plan-drafter.md"
+DRAFT_CONTRACT="$REPO/docs/draft-dispatch-contract.md"
+# #1221: one predicate for the self-check and the real check (register Issue-585).
+# \bAgent\b cannot match inside SubagentHandback: its `agent` is lowercase.
+DRAFTER_BANNED_ERE='^tools:.*\b(NotebookEdit|Agent)\b'
 
 # Read each frontmatter ONCE per test rather than re-awking per assertion.
 setup() {
@@ -201,6 +210,83 @@ teardown() { [ -z "${DEVAGENT_TMP:-}" ] || devagent_test_teardown; }
   [ "$status" -eq 1 ]
   grep -qi 'checking with less' "$IMPROVE"
   grep -qi 'once per layer' "$IMPROVE"
+}
+
+# ---- #1221: plan-drafter, the step-2 planner (a writing agent) -----------------------
+# Each test reads the frontmatter itself rather than in setup(): a missing file then
+# fails only these tests, not the checker tests above.
+
+# _drafter_body - the agent's body below its frontmatter (the size canary's idiom).
+_drafter_body() { awk '/^---$/{c++; next} c>=2{print}' "$DRAFTER"; }
+# _body_banned_line <body> - the body's lines that a pointer must not carry: a
+# numbered rule list or a heading of its own.
+_body_banned_line() { grep -E '^([0-9]+\. |## )' <<<"$1"; }
+
+@test "#1221 plan-drafter exists at agents/ and takes its identity from name: frontmatter" {
+  [ -s "$DRAFTER" ]
+  local fm; fm="$(skill_frontmatter "$DRAFTER")"
+  run grep -c '^name: plan-drafter$' <<<"$fm"
+  [ "$output" -eq 1 ]
+}
+
+@test "#1221 plan-drafter's tools: line is the checkers' probe-verified form plus Write and Edit" {
+  # Self-check: the shared predicate catches Agent and NotebookEdit, and does not
+  # match the wanted line (SubagentHandback is not Agent).
+  grep -qE "$DRAFTER_BANNED_ERE" <<<'tools: Bash, Agent'
+  grep -qE "$DRAFTER_BANNED_ERE" <<<'tools: Bash, NotebookEdit'
+  run grep -E "$DRAFTER_BANNED_ERE" <<<"$TOOLS_LINE, Write, Edit"
+  [ "$status" -eq 1 ]
+  local fm; fm="$(skill_frontmatter "$DRAFTER")"
+  run grep -c '^tools:' <<<"$fm"
+  [ "$output" -eq 1 ]
+  # Derived from the #1220 constant, so a re-probed checker line moves both.
+  [ "$(grep '^tools:' <<<"$fm")" = "$TOOLS_LINE, Write, Edit" ]
+  grep -qE '^tools:.*\bWrite\b' <<<"$fm"
+  grep -qE '^tools:.*\bEdit\b' <<<"$fm"
+  run grep -E "$DRAFTER_BANNED_ERE" <<<"$fm"
+  [ "$status" -eq 1 ]
+  run grep -cE '^(allowed-tools|allowedTools|allowed_tools):' <<<"$fm"
+  [ "$output" -eq 0 ]
+}
+
+@test "#1221 plan-drafter pins no model or effort and stays outside the #529 disallowedTools sweep" {
+  local fm; fm="$(skill_frontmatter "$DRAFTER")"
+  # A model pin makes the contract's `inherit` records unreachable (see the
+  # checker model-pin test above); planning keeps the session's effort.
+  run grep -c '^model:' <<<"$fm"
+  [ "$output" -eq 0 ]
+  run grep -c '^effort:' <<<"$fm"
+  [ "$output" -eq 0 ]
+  # The #529 sweep greps the whole file, prose included.
+  run grep -c 'disallowedTools' "$DRAFTER"
+  [ "$output" -eq 0 ]
+  run grep -c '^disallowed-tools:' <<<"$fm"
+  [ "$output" -eq 0 ]
+}
+
+@test "#1221 plan-drafter's body points at the draft contract and restates none of its rules" {
+  # Self-check: the line predicate catches a numbered rule and a heading.
+  _body_banned_line $'text\n1. step'
+  _body_banned_line $'text\n## Rules'
+  run _body_banned_line $'text\nrule 1. here'
+  [ "$status" -eq 1 ]
+  local body flat
+  body="$(_drafter_body)"
+  [ -n "$body" ]
+  # The ^-anchored negatives run on the UNFLATTENED body.
+  run _body_banned_line "$body"
+  [ "$status" -eq 1 ] || { echo "pointer body carries rule lines or headings: $output" >&2; false; }
+  flat="$(tr -s '[:space:]' ' ' <<<"$body")"
+  [[ "$flat" == *'docs/draft-dispatch-contract.md'* ]]
+  [[ "$flat" == *'dispatch prompt'* ]]
+  # It names which rules bind the planner and which are the main session's.
+  grep -qiE 'rules 3 and 5' <<<"$flat"
+  grep -qiE 'rules 2, 4 and 6' <<<"$flat"
+  grep -qi 'intent.md' <<<"$flat"
+  local t
+  for t in 'context: subagent' 'Open questions' 'Plan budget'; do
+    [[ "$flat" != *"$t"* ]] || { echo "body restates a contract duty: $t" >&2; false; }
+  done
 }
 
 # ---- #1097: rule 1a, an acceptance criterion that a required CI check meets -----------
