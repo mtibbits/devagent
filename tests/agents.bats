@@ -319,6 +319,19 @@ _bound_agents() { grep -oE 'subagent_type: devagent:[A-Za-z0-9_-]+' "$1" | sed '
   grep -qF "devagent:$name" "$REPO/commands/draft.md"
 }
 
+@test "#1221 the spec names the planner agent in its layout tree, step table and thinking-steps bullet" {
+  local spec="$REPO/docs/specs/2026-05-19-devagent-plugin-design.md" fm name
+  fm="$(skill_frontmatter "$DRAFTER")"
+  name="$(sed -n 's/^name: //p' <<<"$fm")"
+  [ -n "$name" ]
+  # Register Issue-458/461: a diff that adds a surface updates the layout tree.
+  awk '/^├── agents\//{f=1;print;next} f && /^├── /{exit} f' "$spec" | grep -qF "$name"
+  grep -E '^\| 2 \| `/devagent:draft` ' "$spec" | grep -qF "devagent:$name"
+  # The step table and the thinking-steps bullet.
+  run grep -c "devagent:$name" "$spec"
+  [ "$output" -ge 2 ]
+}
+
 # ---- #1097: rule 1a, an acceptance criterion that a required CI check meets -----------
 # agents/preship-verifier.md is a doc an agent EXECUTES (register Issue-461/583). The
 # first test pins the tokens the rule turns on, each in the script's own spelling; the
