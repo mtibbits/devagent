@@ -30,6 +30,8 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN_ROOT="$(cd "$HERE/../.." && pwd)"
+# shellcheck source=/dev/null
+source "$PLUGIN_ROOT/scripts/lib/screen.sh"
 IDS=(tools-mcp user-claudemd parent-claudemd memory hook session env advisor builtin)
 USAGE="usage: screen-isolation.sh --list | --run <id> [--runs N] [--model M] | --all [--runs N] [--model M]"
 
@@ -49,7 +51,7 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$mode" ] || usage
 [[ "$runs" =~ ^[1-9]$ ]] || usage
-[[ "$model" =~ ^[A-Za-z0-9][]A-Za-z0-9._:[-]{0,63}$ ]] || usage
+[[ "$model" =~ ^${SCREEN_MODEL_SHAPE}$ ]] || usage
 if [ "$mode" = list ]; then
   printf 'screen-iso-%s\n' "${IDS[@]}"
   exit 0
@@ -60,8 +62,6 @@ fi
 
 REAL="$(command -v claude)" || { echo "screen-isolation: no claude on PATH" >&2; exit 2; }
 CLI_VERSION="$("$REAL" --version 2>/dev/null | head -n 1)"
-# shellcheck source=/dev/null
-source "$PLUGIN_ROOT/scripts/lib/screen.sh"
 # The shim goes in through the wrapper's own seam: the driver is a test.
 TRUST_IN_SCOPE=1
 declare -gA TRUST_VAL=([test_seams]=true)
@@ -111,7 +111,8 @@ _leg() {
         --output-format json --debug-file "$o/debug.log" "$(cat "$RUB") $(cat "$IN")" > "$o/out.json" 2>/dev/null) ;;
     flags)
       screen_cli_argv "$model" "$RUB"
-      (cd "$cwd" && timeout 120 env -i HOME="$HOME" PATH="$(_screen_abs_path)" LANG="${LANG:-C.UTF-8}" \
+      _screen_env
+      (cd "$cwd" && timeout 120 env -i "${SCREEN_ENVV[@]}" \
         "$REAL" "${SCREEN_ARGV[@]}" --debug-file "$o/debug.log" < "$IN" > "$o/out.json" 2>/dev/null) ;;
     shipped)
       _shim "$o"

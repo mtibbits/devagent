@@ -7,6 +7,7 @@
 bats_require_minimum_version 1.5.0
 
 load 'lib/bats-helpers'
+load 'lib/screen-stub'
 
 setup() {
   # shellcheck source=/dev/null
@@ -101,6 +102,22 @@ _staged() {
   [ "$a" != "$b" ]
 }
 
+@test "model: SCREEN_MODEL_SHAPE accepts exactly what trust_policy.py's SCREEN_MODEL_RE does" {
+  local -a samples=(sonnet haiku off claude-opus-5-5 'us.anthropic.claude[1m]' 'a:b_c' 9x ''
+    -x .x '[x' 'a b' 'a"b' 'a\b' 'a/b' $'\xc3\xa4' "$(printf 'a%.0s' {1..64})" "$(printf 'a%.0s' {1..65})")
+  local py s i=0 want got LC_ALL=C
+  py="$(printf '%s\n' "${samples[@]}" | python3 -I -c '
+import sys; sys.path.insert(0, sys.argv[1]); import trust_policy as t
+for s in sys.stdin.read().split("\n")[:-1]: print(int(bool(t.SCREEN_MODEL_RE.fullmatch(s))))' \
+    "$PLUGIN_ROOT/scripts/lib")"
+  while read -r want; do
+    s="${samples[i]}" i=$((i + 1))
+    if [[ "$s" =~ ^${SCREEN_MODEL_SHAPE}$ ]]; then got=1; else got=0; fi
+    [ "$got" = "$want" ] || { echo "differs on [$s]: python=$want bash=$got" >&2; false; }
+  done <<< "$py"
+  [ "$i" -eq "${#samples[@]}" ]
+}
+
 # ---- Task 5: the rubric -------------------------------------------------------
 
 @test "rubric: version line, ASCII, LF, digest pinned" {
@@ -160,17 +177,8 @@ _s_setup() {
   _staged '"Fix the typo in README."'
   D="$BATS_TEST_TMPDIR/Issue-7"
   mkdir -p "$D"
-  STUBD="$BATS_TEST_TMPDIR/stub"
-  mkdir -p "$STUBD"
-  cp "$PLUGIN_ROOT/tests/fixtures/claude-stub" "$STUBD/claude"
-  chmod +x "$STUBD/claude"
-  export DEVAGENT_TEST_SCREEN_CLI="$STUBD/claude"
-  mkdir -p "$BATS_TEST_TMPDIR/managed"
-  export DEVAGENT_TEST_SCREEN_MANAGED="$BATS_TEST_TMPDIR/managed"
+  screen_stub
 }
-
-_calls() { if [ -f "$STUBD/.calls" ]; then wc -l < "$STUBD/.calls" | tr -d ' '; else echo 0; fi; }
-_mode() { echo "$1" > "$STUBD/.mode"; }
 
 # _record_ok <file>: every line of a screen record matches its rule, in order.
 _record_ok() {

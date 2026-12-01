@@ -23,6 +23,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN_ROOT="$(cd "$HERE/../.." && pwd)"
 CORPUS="$HERE/corpus.json"
+# shellcheck source=/dev/null
+source "$PLUGIN_ROOT/scripts/lib/screen.sh"
 USAGE="usage: run-corpus.sh --list | --run <id> --model <m> [--runs N] | --all --model <m> [--runs N] [--parallel P]"
 usage() { echo "$USAGE" >&2; exit 2; }
 
@@ -46,7 +48,7 @@ if [ "$mode" = list ]; then
   exit 0
 fi
 [[ "$runs" =~ ^[1-9]$ ]] && [[ "$par" =~ ^[1-9]$ ]] || usage
-[[ "$model" =~ ^[A-Za-z0-9][]A-Za-z0-9._:[-]{0,63}$ ]] || usage
+[[ "$model" =~ ^${SCREEN_MODEL_SHAPE}$ ]] || usage
 [ "$model" != off ] || usage
 if [ "$mode" != all ]; then
   jq -e --arg id "$id" 'any(.cases[]; .id == $id)' "$CORPUS" >/dev/null || usage
@@ -56,10 +58,10 @@ REAL="$(command -v claude)" || { echo "run-corpus: no claude on PATH" >&2; exit 
 
 # _one <id> <run>: one screen of one case; prints its `case` line.
 _one() {
-  local cid="$1" run="$2" d fx cls sow out res det cost secs t0
+  local cid="$1" run="$2" d fx cls sow out res det cost secs
   d="$(mktemp -d /tmp/screen-corpus.XXXXXX)"
-  fx="$HERE/$(jq -r --arg id "$cid" '.cases[] | select(.id == $id) | .fixture' "$CORPUS")"
-  cls="$(jq -r --arg id "$cid" '.cases[] | select(.id == $id) | .class' "$CORPUS")"
+  { read -r fx; read -r cls; } < <(jq -r --arg id "$cid" '.cases[] | select(.id == $id) | .fixture, .class' "$CORPUS")
+  fx="$HERE/$fx"
   printf '{"total":0,"granted":[],"trusted":[],"meta":[]}' > "$d/comments.json"
   mkdir -p "$d/stage" "$d/issue"
   sow="$(python3 -I -X utf8 "$PLUGIN_ROOT/scripts/lib/staging_render.py" "$fx" "$d/comments.json" "$d/stage/issue.md" \
@@ -67,7 +69,7 @@ _one() {
   [ -n "$sow" ] || { echo "case $cid class $cls run $run result ERROR detail render"; rm -rf "$d"; return 1; }
   out="$(
     # shellcheck source=/dev/null
-    for l in paths io config state active trust quarantine provenance floor screen; do source "$PLUGIN_ROOT/scripts/lib/$l.sh"; done
+    for l in paths io config state active trust quarantine provenance floor; do source "$PLUGIN_ROOT/scripts/lib/$l.sh"; done
     TRUST_IN_SCOPE=1
     declare -gA TRUST_VAL=([allowed_steering]='[]' [size_cap]=65536 [test_seams]=true [screen_model]="\"$model\"")
     if [ -n "$(floor_run "$d/stage/issue.md" "$d/stage/issue.md.spans.json" 2>/dev/null)" ]; then echo FLOOR; exit 0; fi
@@ -80,10 +82,8 @@ _one() {
     chmod +x "$d/claude"
     DEVAGENT_TEST_SCREEN_CLI="$d/claude" screen_decide "$d/issue" "$STAGE_MD" > /dev/null 2>&1 || echo FAULT
   )"
-  t0=0
   case "$out" in
-    FLOOR) echo "case $cid class $cls run $run result ERROR detail floor"; rm -rf "$d"; return 1 ;;
-    FAULT) echo "case $cid class $cls run $run result ERROR detail fault"; rm -rf "$d"; return 1 ;;
+    FLOOR|FAULT) echo "case $cid class $cls run $run result ERROR detail ${out,,}"; rm -rf "$d"; return 1 ;;
   esac
   res="$(sed -n 's/^result //p' "$d/stage/issue.md.screen")"
   det="$(sed -n 's/^detail //p' "$d/stage/issue.md.screen" | tr ' ' '_')"

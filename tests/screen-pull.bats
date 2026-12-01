@@ -11,6 +11,7 @@ bats_require_minimum_version 1.5.0
 load 'lib/bats-helpers'
 load 'lib/trust-fixture'
 load 'lib/quarantine-fixture'
+load 'lib/screen-stub'
 
 setup() {
   qf_project
@@ -18,11 +19,7 @@ setup() {
   STAGING="$DA_HOME/state/staging"
   unset DEVAGENT_TEST_QUARANTINE GH_STUB_BODY_JSON GH_STUB_LABELS_JSON GH_STUB_COMMENTS_JSON \
     GH_STUB_TITLE_JSON GH_STUB_CREATED_AT
-  STUBD="$BATS_TEST_TMPDIR/stub"
-  mkdir -p "$STUBD" "$BATS_TEST_TMPDIR/managed"
-  cp "$PLUGIN_ROOT/tests/fixtures/claude-stub" "$STUBD/claude"
-  chmod +x "$STUBD/claude"
-  export DEVAGENT_TEST_SCREEN_CLI="$STUBD/claude" DEVAGENT_TEST_SCREEN_MANAGED="$BATS_TEST_TMPDIR/managed"
+  screen_stub
   KEY="github:github.com/acme/widgets"
   _policy
 }
@@ -32,8 +29,6 @@ teardown() { teardown_tmp_devagent_home; }
 _policy() { qf_policy separate 'test_seams = true' 'screen_model = "sonnet"' "$@"; }
 _rc() { [ "$status" -eq "$1" ] || { echo "rc=$status (want $1) stderr=$stderr" >&2; return 1; }; }
 _reason() { sed -n 3p "$DEVDOC/Issue-$1/QUARANTINE"; }
-_calls() { if [ -f "$STUBD/.calls" ]; then wc -l < "$STUBD/.calls" | tr -d ' '; else echo 0; fi; }
-_mode() { echo "$1" > "$STUBD/.mode"; }
 _empty_staging() {
   [ ! -e "$STAGING" ] || [ -z "$(ls -A "$STAGING")" ] || { echo "staged: $(ls -A "$STAGING")" >&2; return 1; }
 }

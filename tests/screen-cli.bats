@@ -9,20 +9,15 @@
 bats_require_minimum_version 1.5.0
 
 load 'lib/bats-helpers'
+load 'lib/screen-stub'
 
 setup() {
   # shellcheck source=/dev/null
   source "$PLUGIN_ROOT/scripts/lib/screen.sh"
   TRUST_IN_SCOPE=1
   declare -gA TRUST_VAL=([test_seams]=true [screen_model]='"sonnet"')
-  STUBD="$BATS_TEST_TMPDIR/stub"
-  mkdir -p "$STUBD"
-  cp "$PLUGIN_ROOT/tests/fixtures/claude-stub" "$STUBD/claude"
-  chmod +x "$STUBD/claude"
-  export DEVAGENT_TEST_SCREEN_CLI="$STUBD/claude"
-  MANAGED="$BATS_TEST_TMPDIR/managed"
-  mkdir -p "$MANAGED"
-  export DEVAGENT_TEST_SCREEN_MANAGED="$MANAGED"
+  screen_stub
+  MANAGED="$DEVAGENT_TEST_SCREEN_MANAGED"
   RUB="$BATS_TEST_TMPDIR/rubric.txt"
   printf 'devagent-screen-rubric 1\nline two of the rubric\n' > "$RUB"
   IN="$BATS_TEST_TMPDIR/in.txt"
@@ -30,8 +25,6 @@ setup() {
   OUT="$BATS_TEST_TMPDIR/out.json"
 }
 
-# _calls: how many times the stub ran.
-_calls() { if [ -f "$STUBD/.calls" ]; then wc -l < "$STUBD/.calls" | tr -d ' '; else echo 0; fi; }
 
 @test "cli: argv is exactly the pinned list" {
   run screen_cli_run sonnet "$RUB" "$IN" "$OUT"

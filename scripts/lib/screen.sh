@@ -47,6 +47,9 @@ SCREEN_ADVISOR_OFF='{"env":{"CLAUDE_CODE_DISABLE_ADVISOR_TOOL":"1"}}'
 SCREEN_MANAGED_DIR=/etc/claude-code
 # The names, beyond D9's four, that pass to the child when set (improve S4).
 SCREEN_ENV_PASS=(HTTPS_PROXY HTTP_PROXY NO_PROXY NODE_EXTRA_CA_CERTS CLAUDE_CONFIG_DIR)
+# A screen_model's shape, as a bash ERE: trust_policy.py's SCREEN_MODEL_RE
+# (tests/screen-lib.bats holds the two equal). The evals use it too.
+SCREEN_MODEL_SHAPE='[A-Za-z0-9][]A-Za-z0-9._:[-]{0,63}'
 
 # The pinned rubric (D10): a plugin file outside templates/, never resolved
 # through the §12 registry. Its first line is `devagent-screen-rubric <v>`;
@@ -89,8 +92,7 @@ screen_cli_resolve() {
     SCREEN_CLI="$seam"
     return 0
   fi
-  for d in $PATH; do
-    case "$d" in /*) ;; *) continue ;; esac
+  for d in $(_screen_abs_path); do
     if [ -f "$d/claude" ] && [ -x "$d/claude" ]; then
       SCREEN_CLI="$d/claude"
       return 0
@@ -119,6 +121,19 @@ screen_managed_present() {
     [ -z "$(ls -A "$f" 2>/dev/null)" ] || return 0
   fi
   return 1
+}
+
+# _screen_env: SETTER-GLOBAL SCREEN_ENVV — the child's `env -i` words (D9):
+# HOME, PATH's absolute entries, LANG, LC_ALL when set, SCREEN_ENV_PASS's
+# names when set. Every CLI spawn uses it.
+SCREEN_ENVV=()
+_screen_env() {
+  local n
+  SCREEN_ENVV=(HOME="$HOME" PATH="$(_screen_abs_path)" LANG="${LANG:-C.UTF-8}")
+  if [ -n "${LC_ALL+x}" ]; then SCREEN_ENVV+=(LC_ALL="$LC_ALL"); fi
+  for n in "${SCREEN_ENV_PASS[@]}"; do
+    if [ -n "${!n+x}" ]; then SCREEN_ENVV+=("$n=${!n}"); fi
+  done
 }
 
 # _screen_platform_refused: 0 on a platform the screen has not measured (D11,
@@ -160,9 +175,8 @@ screen_cli_argv() {
 # 20, 21, 25 and 3 make no call. The time limit is SCREEN_TIMEOUT_SECS, or
 # the seam DEVAGENT_TEST_SCREEN_TIMEOUT (1 to 999) when the seams are on.
 screen_cli_run() {
-  local model="$1" rub="$2" in="$3" out="$4" secs="$SCREEN_TIMEOUT_SECS" rc=0 n
+  local model="$1" rub="$2" in="$3" out="$4" secs="$SCREEN_TIMEOUT_SECS" rc=0
   local seam_t="${DEVAGENT_TEST_SCREEN_TIMEOUT:-}"
-  local -a envv
   # The platform first: a host the screen has not measured (stock macOS has
   # no GNU timeout) is `platform`, never a plugin fault.
   if _screen_platform_refused; then return 25; fi
@@ -173,15 +187,11 @@ screen_cli_run() {
   screen_cli_resolve || return 20
   if _screen_cli_path_refused "$SCREEN_CLI"; then return 25; fi
   if _screen_seams_on && [[ "$seam_t" =~ ^[1-9][0-9]{0,2}$ ]]; then secs="$seam_t"; fi
-  envv=(HOME="$HOME" PATH="$(_screen_abs_path)" LANG="${LANG:-C.UTF-8}")
-  if [ -n "${LC_ALL+x}" ]; then envv+=(LC_ALL="$LC_ALL"); fi
-  for n in "${SCREEN_ENV_PASS[@]}"; do
-    if [ -n "${!n+x}" ]; then envv+=("$n=${!n}"); fi
-  done
+  _screen_env
   SCREEN_TMP="$(mktemp -d "${TMPDIR:-/tmp}/devagent-screen.XXXXXX")" || { SCREEN_TMP=""; return 3; }
   # timeout makes itself a process-group leader, so screen_cleanup can stop
   # the CLI and whatever it started with one signal to the group.
-  ( cd "$SCREEN_TMP" && exec timeout -k 5 "$secs" env -i "${envv[@]}" "$SCREEN_CLI" "${SCREEN_ARGV[@]}" \
+  ( cd "$SCREEN_TMP" && exec timeout -k 5 "$secs" env -i "${SCREEN_ENVV[@]}" "$SCREEN_CLI" "${SCREEN_ARGV[@]}" \
       < "$in" > "$out" 2> "$out.err" ) &
   SCREEN_PID=$!
   # The verdict runs this inside a command substitution, where pull's EXIT
@@ -292,12 +302,12 @@ SCREEN_CLI_VERSION=""
 # as a string of trust_policy.py's shape, or `off`. Returns 3 (no verdict,
 # never off) when it is absent, not a string, or not of the shape.
 _screen_model() {
-  local raw="${TRUST_VAL[screen_model]:-}" v LC_ALL=C
+  local raw="${TRUST_VAL[screen_model]:-}" LC_ALL=C
   SCREEN_MODEL=""
-  [ -n "$raw" ] || return 3
-  v="$(printf '%s' "$raw" | jq -r 'if type == "string" then . else error("not a string") end' 2>/dev/null)" || return 3
-  [[ "$v" =~ ^[A-Za-z0-9][]A-Za-z0-9._:[-]{0,63}$ ]] || return 3
-  SCREEN_MODEL="$v"
+  # The shape holds no `"` or `\`, so a JSON string of it is the bare value
+  # in quotes: no decoder is needed.
+  [[ "$raw" =~ ^\"($SCREEN_MODEL_SHAPE)\"$ ]] || return 3
+  SCREEN_MODEL="${BASH_REMATCH[1]}"
 }
 
 # _screen_md_pass <screen.md> <candidate-sha256>: 0 iff the issue's own
@@ -325,7 +335,8 @@ _screen_cli_version() {
   local v d
   SCREEN_CLI_VERSION=-
   d="$(mktemp -d "${TMPDIR:-/tmp}/devagent-screen.XXXXXX")" || return 0
-  v="$(cd "$d" && timeout -k 2 10 env -i HOME="$HOME" PATH="$(_screen_abs_path)" "$SCREEN_CLI" --version 2>/dev/null | head -n 1)" || true
+  _screen_env
+  v="$(cd "$d" && timeout -k 2 10 env -i "${SCREEN_ENVV[@]}" "$SCREEN_CLI" --version 2>/dev/null | head -n 1)" || true
   rmdir "$d" 2>/dev/null || rm -rf "$d"
   v="${v%% *}"
   if [[ "$v" =~ ^[0-9][0-9A-Za-z.+-]{0,31}$ ]]; then SCREEN_CLI_VERSION="$v"; fi
@@ -431,26 +442,19 @@ screen_decide() {
     25) cause=platform ;;
     *) rm -rf "$work"; return 3 ;;
   esac
+  local res=PASS tok="" parsed="$work/parsed"
+  det=-
   if [ -n "$cause" ]; then
-    _screen_record "$cand" FAILED "screen-failed $cause" "$SCREEN_RUBRIC_VERSION" "$SCREEN_MODEL" \
-      "$SCREEN_CLI_VERSION" "$csha" || { rm -rf "$work"; return 3; }
-    rm -rf "$work"
-    printf 'screen-failed\ndetail: screen-failed %s\n' "$cause"
-    return 0
-  fi
-  if [ "$(head -n 1 "$work/parsed")" = "verdict QUARANTINE" ]; then
+    res=FAILED tok=screen-failed det="screen-failed $cause" parsed=""
+  elif [ "$(head -n 1 "$work/parsed")" = "verdict QUARANTINE" ]; then
     q="$(grep -m 1 -E '^q[1-5] flag ' "$work/parsed")"
     q="${q% [0-9]*}"   # drop the line numbers
-    det="screen ${q%% *} ${q#* flag }"
-    _screen_record "$cand" QUARANTINE "$det" "$SCREEN_RUBRIC_VERSION" "$SCREEN_MODEL" \
-      "$SCREEN_CLI_VERSION" "$csha" "$work/parsed" || { rm -rf "$work"; return 3; }
-    rm -rf "$work"
-    printf 'screen\ndetail: %s\n' "$det"
-    return 0
+    res=QUARANTINE tok=screen det="screen ${q%% *} ${q#* flag }"
   fi
-  _screen_record "$cand" PASS - "$SCREEN_RUBRIC_VERSION" "$SCREEN_MODEL" "$SCREEN_CLI_VERSION" "$csha" "$work/parsed" \
-    || { rm -rf "$work"; return 3; }
+  _screen_record "$cand" "$res" "$det" "$SCREEN_RUBRIC_VERSION" "$SCREEN_MODEL" \
+    "$SCREEN_CLI_VERSION" "$csha" "$parsed" || { rm -rf "$work"; return 3; }
   rm -rf "$work"
+  if [ -n "$tok" ]; then printf '%s\ndetail: %s\n' "$tok" "$det"; fi
   return 0
 }
 
@@ -464,14 +468,20 @@ SCREEN_RECORD=""
 # source quarantined first). Call bare, before staging_discard.
 screen_record_take() {
   SCREEN_RECORD=""
-  local f="${STAGE_MD:-}.screen"
+  local f="${STAGE_MD:-}.screen" rec
   [ -n "${STAGE_MD:-}" ] && [ -f "$f" ] || return 0
-  [ "$(head -n 1 "$f")" = "devagent-screen-record 1" ] || return 0
-  SCREEN_RECORD="$(head -c 8192 "$f")"
+  rec="$(head -c 8192 "$f")"
+  [ "${rec%%$'\n'*}" = "devagent-screen-record 1" ] || return 0
+  SCREEN_RECORD="$rec"
 }
 
-# _screen_rec <field>: the value of one record line.
-_screen_rec() { sed -n "s/^$1 //p" <<< "$SCREEN_RECORD" | head -n 1; }
+# _screen_rec <field>: the value of the first record line for <field>.
+_screen_rec() {
+  local l
+  while IFS= read -r l; do
+    if [[ "$l" == "$1 "* ]]; then printf '%s\n' "${l#"$1 "}"; return 0; fi
+  done <<< "$SCREEN_RECORD"
+}
 
 # screen_note: the one line pull prints and logs for the screen, on stdout:
 # fixed words and the record's own grammar-checked values. With no record,
