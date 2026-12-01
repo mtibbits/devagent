@@ -62,9 +62,11 @@ DEVAGENT_TEMPLATE_KEYS=(
 #   _TEMPLATE_BATCH_PROJECT     the project it is loaded for; "" = no batch
 #   _TEMPLATE_BATCH_DEVDOC      template_devdoc_dir <project>, computed at load
 #   _TEMPLATE_BATCH_PLUGIN_DIR  template_plugin_dir, computed at load
-# Only template_list loads it, and it clears it on every return path. Sourcing
-# this file clears it too, so an inherited value is never consulted (register
-# Issue-570).
+# Only template_list loads it, and it unloads it on every return path by
+# resetting the three scalars: every replay is gated on _TEMPLATE_BATCH_PROJECT,
+# so the CONFIG_MANY_* arrays left behind are never read again (the next
+# config_get_many resets them). Sourcing this file unloads it too, so an
+# inherited value is never consulted (register Issue-570).
 
 _template_batch_clear() {
   _TEMPLATE_BATCH_PROJECT="" _TEMPLATE_BATCH_DEVDOC="" _TEMPLATE_BATCH_PLUGIN_DIR=""

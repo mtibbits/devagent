@@ -191,7 +191,7 @@ config_get_project_field_each() {
 #   config_get_many: get-many failed (rc <N>); falling back to per-key reads
 # Records are split by mapfile + parameter expansion, never an IFS read
 # (register Issue-782), a deliberate twin of config_get_project_field_each's
-# loop above. Each capture's own stderr is discarded too ({ …; } 2>/dev/null):
+# loop above. Each capture's own stderr is discarded too ({ ...; } 2>/dev/null):
 # a NUL in a value draws bash's "ignored null byte" warning, which the per-key
 # reads this replaces never showed (they ran inside a stderr-discarded $( )).
 # shellcheck disable=SC2034  # setter-globals: read by callers (template_resolve.sh), not here
