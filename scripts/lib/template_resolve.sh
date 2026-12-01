@@ -208,8 +208,19 @@ template_resolve() {
     warn "template_resolve: configured override for '${key}' not found: ${path} (falling through to defaults)"
   fi
 
-  local devdoc
-  devdoc="$(template_devdoc_dir "${project}")"
+  # #795: while template_list's batch is loaded for this project, the devdoc
+  # and plugin dirs were computed once at load, through these same two
+  # functions (so DEVAGENT_TEST_DEVDOC and DEVAGENT_PLUGIN_TEMPLATES still
+  # win); each costs a subshell per key otherwise.
+  local devdoc plugin_dir batch=0
+  if [ -n "${_TEMPLATE_BATCH_PROJECT}" ] && [ "${_TEMPLATE_BATCH_PROJECT}" = "${project}" ]; then
+    batch=1
+  fi
+  if [ "${batch}" -eq 1 ]; then
+    devdoc="${_TEMPLATE_BATCH_DEVDOC}"
+  else
+    devdoc="$(template_devdoc_dir "${project}")"
+  fi
   if [ -n "${devdoc}" ]; then
     path="${devdoc%/}/templates/${key}.md"
     if [ -f "${path}" ]; then
@@ -218,7 +229,12 @@ template_resolve() {
     fi
   fi
 
-  path="$(template_plugin_dir)/${key}.md"
+  if [ "${batch}" -eq 1 ]; then
+    plugin_dir="${_TEMPLATE_BATCH_PLUGIN_DIR}"
+  else
+    plugin_dir="$(template_plugin_dir)"
+  fi
+  path="${plugin_dir}/${key}.md"
   if [ -f "${path}" ]; then
     printf 'path=%s\nlayer=plugin\n' "${path}"
     return 0
@@ -245,8 +261,12 @@ _template_list_rows() {
   for key in "${DEVAGENT_TEMPLATE_KEYS[@]}"; do
     if out="$(template_resolve "${project}" "${key}")"; then
       local p l
-      p="$(printf '%s\n' "${out}" | sed -n 's/^path=//p')"
-      l="$(printf '%s\n' "${out}" | sed -n 's/^layer=//p')"
+      # #795: parameter expansion, not two sed pipelines (forks per key). The
+      # same as `sed -n 's/^path=//p'` / `'s/^layer=//p'` on template_resolve's
+      # two lines for any path that does not itself hold a newline followed by
+      # "layer=" (accepted: no template path does). template_show keeps sed.
+      p="${out#path=}"; p="${p%%$'\n'*}"
+      l="${out##*$'\n'layer=}"
       printf '%-32s layer=%-7s %s\n' "${key}" "${l}" "${p}"
     else
       printf '%-32s layer=%-7s %s\n' "${key}" "MISSING" "(none)"
