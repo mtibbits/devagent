@@ -166,8 +166,8 @@ def test_bash_grant_is_the_canonical_pair(path):
 
 def test_canonical_pair_canary_is_not_vacuous():
     # The canary above returns early on grant-less files; prove the subject
-    # set is the full 73 Bash-grant carriers (58 commands, mergemr #885,
-    # portfolio #726, milestones #734 and actuals #735 included, + 3 user-invocable skills + the 12 call-bearing
+    # set is the full 74 Bash-grant carriers (59 commands, mergemr #885,
+    # portfolio #726, milestones #734, actuals #735 and launch #1152 included, + 3 user-invocable skills + the 12 call-bearing
     # core-* skills, #584; core-capture and core-scaffold #1097), so a glob/layout
     # change cannot silently empty it (#439). DELIBERATE EQUALITY PIN, not a
     # floor — update the count when adding/removing a grant carrier.
@@ -180,8 +180,8 @@ def test_canonical_pair_canary_is_not_vacuous():
         fm = yaml.safe_load(text.split("---", 2)[1]) or {}
         if "Bash" in str(fm.get("allowed-tools") or ""):
             n += 1
-    assert n == 73, (
-        f"expected 73 Bash-grant carriers, found {n} — deliberate pin: if you "
+    assert n == 74, (
+        f"expected 74 Bash-grant carriers, found {n} — deliberate pin: if you "
         f"added/removed a grant-carrying command or skill on purpose, update "
         f"this count (see #548)"
     )
@@ -436,7 +436,7 @@ def test_slash_command_has_argument_hint(path):
 # `_GRANT_BEARING_FILES` = commands/*.md + skills/*/SKILL.md — one-level globs) is guarded by
 # NOTHING against a carrier that lives OUTSIDE those globs: a nested
 # `skills/*/*/SKILL.md`, or a future `allowed-tools` carrier in a new top-level
-# dir (agents/ carry only disallowedTools today). Enumerate carriers via an
+# dir (agents/ carry `tools:` + `disallowedTools`, never `allowed-tools`). Enumerate carriers via an
 # oracle INDEPENDENT of the sweep's globs (a recursive walk that PARSES the
 # frontmatter — a string grep would count prose mentions in docs/CHANGELOG/README)
 # and assert every carrier is in the swept set. Reusing `_FILES`' globs as the

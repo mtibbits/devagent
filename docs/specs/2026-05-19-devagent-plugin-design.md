@@ -85,17 +85,23 @@ devAgent/
 │                            #   gitbash.yml (#1096: the gitbash-tagged bats files under Git Bash
 │                            #   in shard jobs on pinned Windows runners (#1197); one check,
 │                            #   `Git Bash tagged files`)
-├── commands/                # one .md file per command-form slash command (59)
+├── commands/                # one .md file per command-form slash command (60)
 ├── skills/                  # core-* internal skills (`user-invocable: false`), PLUS the
 │                            #   user-invocable slash-command skills next/capture/ship
-│                            #   (SKILL.md + references/, #452) — 59 + 3 = the 62 slash commands
-├── agents/                  # #458/#527: dedicated checker agents auto-discovered from this root
+│                            #   (SKILL.md + references/, #452) — 60 + 3 = the 63 slash commands
+├── agents/                  # #458/#527/#1221: agents auto-discovered from this root — the checker
+│                            #   agents and the step-2 planner. Checkers
 │                            #   (preship-verifier, redteam-reviewer, plan-improver): pinned
-│                            #   effort (deliberately NO model pin — §7.4 rung 5) +
-│                            #   disallowedTools, bound by the core-preship/core-redmr/
-│                            #   core-improve skills' `context: fork` + `agent:`. NB plugin.json
+│                            #   effort (deliberately NO model pin — §7.4 rung 5) + `tools:`
+│                            #   allowlist (#1220) + disallowedTools, bound by the core-preship/
+│                            #   core-redmr/core-improve skills' `context: fork` + `agent:`. NB plugin.json
 │                            #   must NOT gain an "agents" key — it REPLACES this default scan
-│                            #   rather than adding.
+│                            #   rather than adding. #1222: + branch-reviewer (step 15), same
+│                            #   `tools:` + disallowedTools lines but NO effort pin, bound at
+│                            #   dispatch by commands/review.md's `subagent_type`, not by a skill.
+│                            #   #1221: + plan-drafter, the step-2 planner the draft dispatch
+│                            #   contract names: a WRITING agent (`tools:` = the checkers' list
+│                            #   + Write, Edit), with no model, effort or disallowedTools line.
 ├── hooks/                   # PreToolUse hooks: git-guard.sh (opt-in git-reflex guard, #352); hooks.json
 ├── libexec/                 # #932: long-run.sh, the long-run wrapper (§7.3). Outside scripts/ on purpose:
 │                            #   the `scripts/*` grants of every command and skill must not reach a
@@ -108,6 +114,8 @@ devAgent/
 │   │                        #   portfolio-schema.json + portfolio-check.py — #725,
 │   │                        #   portfolio.py — #726 portfolio producer,
 │   │                        #   milestones.py — #734 milestone rows,
+│   │                        #   hosts.py + hosts.sh — #1152 the [hosts]/[launch] reader and the hardened ssh call,
+│   │                        #   launch_table.py — #1152 the /devagent:launch table renderer,
 │   │                        #   devdoc-repo.sh — #749 devDoc owned-path commits + repository lock + #1148 sync with origin + #1055 best-effort folder commit,
 │   │                        #   disk-issue.py — #1008 disk issue file reader/writer,
 │   │                        #   issue-source.sh — #1099 --origin/--fork flag parse + default issue source,
@@ -155,6 +163,7 @@ devAgent/
 │   │   changelog.py (#1127) — repository maintenance, not a command: check, preview, release,
 │   │   capacity.sh (#743; lib/capacity.py) — the capacity reader: [capacity] resolved and checked,
 │   │   watchdog.sh (#932) — the no-progress watchdog: `check` for a launcher, `heartbeat` for a session (§7.3),
+│   │   launch.sh (#1152; lib/hosts.sh, lib/hosts.py, lib/launch_table.py) — every Claude session on every [hosts] machine, one table,
 │   │   cost-report.sh (#730), archive-transcripts.sh (#731; lib/archive-transcripts.py),
 │   │   milestones.sh (#734; lib/milestones.py) — read-only milestone rows and spans,
 │   │   actuals.sh (#735; lib/actuals.py) — the per-issue actuals document the portfolio reads,
@@ -227,6 +236,15 @@ actuals_max_age_hours = 24               # #735: cleanup rebuilds <devagent_home
 # tokens_per_window = 60000000          # example
 # windows_per_week = 10                 # example
 # operator_hours_per_agent_hour = 0.25  # example (the one optional key)
+
+# #1152: other machines for /devagent:launch, optional; the same [hosts] tables on every machine.
+# [hosts.laptop]
+# hostname = "LAPTOP-1"                 # no ssh: listed only on its own machine
+# [hosts.nuc]
+# hostname = "nuc"
+# ssh = "nuc"
+# [launch]                             # per machine, only where the default ssh is wrong
+# ssh_program = "/path/to/ssh"
 
 [project.volk]
 source_dir       = "~/src/volk"
@@ -367,6 +385,15 @@ tokens and operator hours beyond the reservations are shared by weight 1/priorit
 The types, ranges, rule strings and document are pinned in `docs/configuration.md`
 "Capacity"; #957 reproduces the rule strings.
 
+`[hosts.<name>]` (#1152) names the other machines `/devagent:launch --list` reads: a
+`hostname` (this machine is the entry whose hostname matches its own, ignoring case) and an
+optional `ssh` destination; `[launch] ssh_program` overrides the ssh program (default:
+Windows OpenSSH under Git Bash when present, else `ssh`). `scripts/lib/hosts.py` refuses an
+invalid table before anything runs (exit 3, one `launch: config: …` line per violation); a
+missing config is no table. Each machine is asked once, in parallel, over one ssh call with
+host-key checking enforced and one fixed remote command. The keys, rules and lines are
+pinned in `docs/configuration.md` "Hosts".
+
 ### 3.3 Per-project state (`~/.claude/devagent/state/<project>.toml`)
 
 Mutable. Out of git. One active issue per project.
@@ -376,8 +403,10 @@ The directory `$(devagent_home)/state/` holds, per project, `<project>.toml`
 `<project>.depends.toml`; the global pointer `_active.toml`; each TOML file's
 `.lock` sidecar (`<name>.toml.lock`); the launcher notifications file
 `notifications.jsonl`, its `notifications.jsonl.lock`, and any name a launcher
-rotated it to (§7.3, #961); and `post-gate-denylist-path`, one line holding the
-resolved path of the denylist the leak gate first read (§9.1, #966). Reap and
+rotated it to (§7.3, #961); `post-gate-denylist-path`, one line holding the
+resolved path of the denylist the leak gate first read (§9.1, #966); and
+`hook-stamps/`, the guard hooks' per-guard-and-pin stamps, which doctor clears
+(§8.1, #1234). Reap and
 depends follow `DEVAGENT_STATE_DIR` when it is set; everything else here
 follows `devagent_home`.
 
@@ -1288,7 +1317,7 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 |---|---|---|---|
 | 0 | `/devagent:pull` | script | `pull.sh` + `issue/<backend>.sh fetch`; scaffolds Issue dir. Under a trust policy in scope it reads `issue-fields` and the post-fetch records into `state/staging/`, decides the issue's provenance from those records (did a trusted approver approve the statement of work as it now reads; token `provenance`, which no release waives, though a release is itself an approval), renders the title, body and trusted comments, floor-checks the candidate (`steering`, `size`, `chars`; a trusted approver's release waives the first two while the statement of work is unchanged), writes `issue.md` only on PASS, then keeps `sow_hash` and runs the in-work release (§8.2, §9.3, #715, #923, #953, #716). Last, the screen (#717): one isolated, tool-less `claude -p` call on the policy's `screen_model`, which can only add a quarantine (`screen`, `screen-failed`) and leaves `screen.md` |
 | 1 | `/devagent:research` | command | **OPTIONAL, off by default** — the pre-draft research step, flow-order between 0 and 2. Ships `[-]` in checklist-standard/perf; flipped to `[ ]` when the fetched body carries `research: required` in `## Workflow flags` (pull.sh table-driven flip, #535) or by a manual escape-hatch flip. Read-only: measures the world (cites file:line / URL / command output), builds nothing; writes `research.md` (Questions / Findings / Open unknowns). Draft consumes it via `## Pre-plan inputs`. |
-| 2 | `/devagent:draft` | skill | `superpowers:writing-plans` (inline) or a dispatched planner per the #284 contract; writes `imPlan.md`; triggers `on_draft_start`; superpowers absent ⇒ built-in template-contract fallback + nudge (#541) |
+| 2 | `/devagent:draft` | skill | `superpowers:writing-plans` (inline) or a dispatched planner (the `devagent:plan-drafter` agent, #1221) per the #284 contract; writes `imPlan.md`; triggers `on_draft_start`; superpowers absent ⇒ built-in template-contract fallback + nudge (#541) |
 | 3 | `/devagent:spike` | command | **OPTIONAL, off by default** — the post-draft spike step, flow-order between 2 and 4. Ships `[-]` in checklist-standard/perf; flipped by `spike: required` in `## Workflow flags` (pull.sh table-driven flip) or a manual escape-hatch flip. Runs the plan's `## Load-bearing unknowns` in a THROWAWAY worktree cut at the RESOLVED baseline (`scripts/spike.sh create|teardown`; never the issue branch, never HEAD — #72), records per-unknown VERIFIED/FALSIFIED/INCONCLUSIVE verdicts with evidence in `spike.md`, and destroys the worktree + temp branch on completion AND failure. Spike code is evidence, never product; a FALSIFIED core bet routes back to draft via `revise`. `scripts/spike.sh` is a helper the command calls, not this row's entry point, so `next.sh` dispatches the row skill-backed (#812). |
 | 4 | `/devagent:scope` | skill | `core-scope` — 6-question evaluation, edits imPlan |
 | 5 | `/devagent:improve` | skill | `core-improve` (fork → `devagent:plan-improver`, #527) — bugs, side effects, ambiguities; the #286 pothole tripwire lives in the agent, which self-resolves the register |
@@ -1301,7 +1330,7 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 | 12 | `/devagent:commit` | script | `commit.sh` — `commit_template.md`, `-s` (DCO), strips `(1M context)` |
 | 13 | `/devagent:analyze` | script | the project's `analyze` family — `cmake` \| `shellcheck` \| `none` (§18); depends on commit per §11 |
 | 14 | `/devagent:draftmr` | skill | `core-draft-mr`, fills `mr_template.md` |
-| 15 | `/devagent:review` | skill | `superpowers:requesting-code-review` (superpowers absent ⇒ the wrapper's own dispatched-review fallback + nudge, #541) |
+| 15 | `/devagent:review` | skill | `superpowers:requesting-code-review` (superpowers absent ⇒ the wrapper's own dispatched-review fallback + nudge, #541); the reviewer is dispatched as `devagent:branch-reviewer` on both paths (#1222) |
 | 16 | `/devagent:redmr` | skill | `core-redmr` using `templates/redteam_mr.md`; also carries the always-run **spec-touch question** (#435) — a diff that adds/renames/removes a config key, command, hook, or top-level directory with no matching spec change is flagged `[MAJOR]` |
 | 17 | `/devagent:preship` | skill | `core-preship` — fresh-context AC/findings/push-preview verification + the **spec-touch verification** (#435; adds/renames/removes of a spec-relevant surface must carry a spec change or FAIL); ordering enforced by next.sh dispatch AND a ship.sh hard gate on non-terminal preship (absent step ⇒ no gate) (#149); main-session preflight (#1122): `preship-evidence.sh --attestable-exit` stops pre-dispatch; `claims-check.sh` reports stale `mr.md` claims for correction; never passes; rule 1a (#1097): the verifier runs `preship-deferred.sh`, quotes its `self-certification warning:` line (it fails nothing), and verifies a criterion a required check meets at the merged head by its static half, recorded as `deferred to CI at merge: <check>`; a hand Git Bash transcript stands in only where `issue.md` says the job cannot exercise the behaviour or the backend has no `mr-checks`; `commands/preship.md` packages `imPlan.md` only for a project with `required_checks` |
 | 18 | `/devagent:ship` | script | `ship.sh` — honors `permissions.push_mr` and `ship_as_draft`; triggers `on_ship`; if `fork_first=true`, fork first then reference upstream. On the local code backend (#1016) it pushes nothing, asks no `push_mr`, prints its plan at every ship and writes a local MR record (§9.2) |
@@ -1435,13 +1464,14 @@ omits.
 | `/devagent:next [project]` | Executes the next actionable step on the active issue |
 | `/devagent:use <project>` | Deliberately switches the global active-project pointer (`state/_active.toml`), then prints the resolved state (#349). The one arg-driven pointer writer; warns when a `DEVAGENT_ACTIVE_PROJECT` env pin shadows the change (env beats the pointer for this session, #434) |
 | `/devagent:status [project\|--all]` | Multi-project dashboard: active, stuck, parked, idle; then one line per devDoc repository with commits not on origin (#1148, below) |
+| `/devagent:launch --list` | One table of every Claude session (interactive and background) on this machine and each `[hosts.<name>]` machine, queried in parallel over one hardened ssh call; blocked/failed background sessions flagged first, with the resume/remove commands to run by hand. `--watch [SECS]` redraws in a terminal only (#1152) |
 | `/devagent:catchup [issue]` | Synthesizes issue.md + imPlan + actualWork + last comments + last 5 log entries into one-screen rehydration |
 | `/devagent:park [issue] [--reason "<text>"]` | Marks `[P]`, saves state, clears `active_issue`. `--reason` (#962) is appended to the park's log entry, which also records the marked row and its earlier mark: `park: issue parked (row 5 improve was [~]): <reason>`. An issue held on an operator question keeps its `[?]` row (no `[P]`) |
 | `/devagent:resume <issue>` | Reactivates a parked issue as `active_issue` |
 | `/devagent:switch <issue>` | Sugar: park current + resume target in one call |
 | `/devagent:stuck "reason"` | Marks `[!]`, writes STUCK file |
 | `/devagent:unstuck` | Removes STUCK, flips `[!]` to operator's choice of `[~]` or `[ ]` |
-| `/devagent:doctor [project]` | Validates prerequisites (bash, git, python3, jq), `config.toml`, backend auth, reachability; reports issues without changing state |
+| `/devagent:doctor [project]` | Validates prerequisites (bash, git, python3, jq), `config.toml`, backend auth, reachability; reports issues; its only state change is clearing the hook stamps (§8.1) |
 | `/devagent:depends <A> on <B>` | Records `Issue-A depends on Issue-B`; `where`/`next` warns if shipping with open deps |
 | `/devagent:depends list [project]` | Prints dependency graph |
 | `/devagent:grep <pattern> [project]` | Greps across all issue dirs (issue.md, imPlan, actualWork, mr, checklist) |
@@ -2454,10 +2484,14 @@ A step's tier is resolved in this order (first hit wins):
    redmr and preship), passed as an explicit Agent-tool `model` parameter when nothing
    resolves. The property is the binding, not the step number: converting a
    further step needs no edit here. For every other step, an unresolved tier
-   still means "inherit the session model".
+   still means "inherit the session model". Step 15 (review) binds its agent
+   at dispatch (`subagent_type: devagent:branch-reviewer`, #1222), not through
+   a `context: fork` + `agent:` skill, so this rung does not apply to it: an
+   unresolved review tier still inherits.
 
    The default deliberately does NOT live in the agent's frontmatter, and the
-   agents carry no `model:` pin (only `effort`). Measured at 2.1.211: the Agent
+   agents carry no `model:` pin (the three skill-bound agents pin only `effort`;
+   branch-reviewer and plan-drafter pin neither, #1222/#1221). Measured at 2.1.211: the Agent
    tool's `model` parameter is a closed enum (`sonnet|opus|haiku|fable`) with no
    `inherit` value — the literal fails validation — and omitting it resolves to
    the agent definition's model BEFORE the parent's, so a frontmatter pin would
@@ -2504,11 +2538,15 @@ isolation. `claude plugin validate --strict` does **not** close this: verified a
 Claude Code 2.1.211, it validates `plugin.json` / `marketplace.json` only and
 never opens an agent file — a bogus field, or the wrong-scope spelling
 `disallowed-tools` (agents take camelCase `disallowedTools`; the hyphenated form
-is the SKILL.md spelling), produces byte-identical validator output. **The live
+is the SKILL.md spelling), produces byte-identical validator output. The agents
+carry both `tools:` and `disallowedTools`; the deny line is kept so a harness
+that silently ignores `tools:` still denies Write/Edit (#1220). **The live
 smoke test on the installed version is the gate**, not the validator: dispatch
 the agent, attempt a Write, and confirm the Write/Edit TOOLS are absent from the
 fork's schema (a structural refusal — measured as tool-denial, not "cannot
-write", since Bash is retained per the #529 residual below). This gate is
+write", since Bash is retained per the #529 residual below), and that under
+the agent's `tools:` allowlist (#1220) Artifact, Agent and Skill are absent too
+while Bash and Read remain. This gate is
 MECHANIZED as the `evals/smoke/` rungs (#530: `binding-honoured` +
 `disallowed-tools-enforced` + `model-routing-observable`, run every CC
 upgrade/plugin reinstall); the rung `measured` fields are the normative
@@ -2538,7 +2576,8 @@ skill files, summarized here so the mechanism is discoverable:
   that reads the artifacts from disk instead of inheriting the author's
   conversation is what makes the check adversarial. Dispatch is
   unconditional; the model override is the §7.4 tier (empty ⇒ inherit, except
-  5/16/17 ⇒ agent default, §7.4 rung 5). **Steps 5, 16 and 17 are bound
+  5/16/17 ⇒ agent default, §7.4 rung 5; step 15 binds at dispatch and still
+  inherits). **Steps 5, 16 and 17 are bound
   structurally** (#458/#527): `skills/core-improve`, `skills/core-redmr` and
   `skills/core-preship` carry
   `context: fork` + `agent: devagent:<agent>` (plus, since #584, the #548
@@ -2561,7 +2600,9 @@ skill files, summarized here so the mechanism is discoverable:
   draft contract carries the reasoning; an explicit operator dispatch
   instruction still overrides, contract rule 1). Intent is packaged to
   `<issue-dir>/intent.md` (goals / constraints / rejected alternatives /
-  answers), never pasted as conversation. Because a dispatched planner
+  answers), never pasted as conversation. Every planner dispatch uses the
+  `devagent:plan-drafter` agent (#1221), whose `tools:` allowlist drops the
+  session's other tool schemas. Because a dispatched planner
   cannot ask the operator, it uses the two-round **question-return
   protocol** (writes `## Open questions`, the main session answers into
   `intent.md`, bounded at two rounds then inline fallback). This protocol
@@ -2588,15 +2629,20 @@ resolution, the verbatim artifact write, dispatch-lint, the failure protocol)
 bind the MAIN session, while their skills became fork prompts bound to the agents
 that carry the procedure.
 
-**Why review (step 15) is the one unbound checking step** — the asymmetry is a
+**Why review (step 15) is bound at dispatch, not structurally** — the asymmetry is a
 boundary, not an oversight:
 
-- **Step 15 (review)** cannot be converted as things stand: `commands/review.md`
+- **Step 15 (review)** cannot be bound through a skill: `commands/review.md`
   wraps the upstream `superpowers:requesting-code-review` skill, which devAgent
-  does not own and cannot add frontmatter to. Binding it would first require
-  vendoring that contract. A devAgent-authored degraded review path is NOT
-  vendoring (#541): nothing is copied from superpowers; the upstream skill
-  remains the preferred implementation and the binding boundary stands.
+  does not own and cannot add frontmatter to. Binding it that way would first
+  require vendoring that contract. Since #1222, review.md overrides only the
+  skill's dispatch line: the reviewer runs as `devagent:branch-reviewer`
+  (read-only, tool-limited, no model or effort pin) on the upstream path, the
+  fallback and the 5a re-dispatch, while the upstream template still fills the
+  prompt. The boundary now sits at the prompt, not at the dispatch. A
+  devAgent-authored degraded review path is NOT vendoring (#541): nothing is
+  copied from superpowers; the upstream skill remains the preferred
+  implementation.
 
 ### 7.5 Wrong-scope refusal (#572)
 
@@ -3088,7 +3134,10 @@ behavior, enforce with a hook*). Adding a hook EXTENDS `hooks.json`, never repla
 - **Opt-in, default-off.** Gated by a `[defaults].<key>` / `[project.<active>].<key>`
   config bool (`hook_enabled`, env-pin > pointer per #433, anchored-strict per #432);
   absent/unreadable ⇒ disabled. Enabling one never changes behavior for a
-  non-opted-in session. git-guard.sh's `git_guard` is the reference gate.
+  non-opted-in session. git-guard.sh's `git_guard` is the reference gate. The four
+  guards ask through a per-guard-and-pin stamp first (`hook_gate`, #1234; see the
+  latency paragraph below): an input put in place with an old mtime can stay hidden
+  for up to 600 s, and `/devagent:doctor` clears the stamps.
 - **Per-call override.** A single tool call bypasses a hook via its override env
   (e.g. `DEVAGENT_GIT_GUARD_OVERRIDE=1`).
 - **String-match only.** Hooks match the raw command string; `git -C`, aliases,
@@ -3202,9 +3251,29 @@ provenance be on record; a live probe rides the #533/#530 smoke family).
 
 **Latency / noise budget:** every registered PreToolUse Bash hook spawns one process
 on EVERY Bash tool call (≤5s each); Write/Edit calls now also spawn the pointer guard.
-Even a DISABLED hook is not free: the gate runs one `awk` over `config.toml` per call
-(plus a second `awk` over `_active.toml` when the `DEVAGENT_ACTIVE_PROJECT` env pin is
-unset) — only the no-`config.toml` case is subprocess-free. Keep the stack small
+A DISABLED guard exits from a stamp (#1234), with builtins only, before it parses
+`config.toml` and before it reads stdin. Each of the four guards keeps one stamp per
+guard and pin at `$(devagent_home)/state/hook-stamps/<key>.<pin>` (`<pin>` is the
+`DEVAGENT_ACTIVE_PROJECT` pin, else `_pointer` or `_nopointer` by whether
+`state/_active.toml` exists), holding the one line `<key> <pin> <on|off>
+<write-epoch>`. A stamp answers only when it is strictly newer (`-nt`, so equal mtimes
+fail) than both `config.toml` and `state/_active.toml`, its content names this guard
+and pin byte for byte (so two pins that differ only in case, sharing one file on
+NTFS, never cross-read), and its write time is neither in the future nor 600 s old or
+more. "Off" exits at once; "on" (only while `config.toml` exists) runs the hook's body
+without rewriting the stamp. Anything else takes the full path, which records its
+start time before reading anything, decides exactly as before, writes the stamp to a
+temp file, sets its mtime to the start minus 2 s and renames it into place, so an
+edit made during the rebuild leaves the input newer than the stamp. The known gap: an
+input put in place with an old mtime (`mv` of a prepared file, `cp -p`, `rsync -t`,
+`tar x`, a sync tool), a clock stepped back, or clock skew over 2 s between the
+filesystem and this host (network or synced homes) stays hidden for up to 600 s.
+`/devagent:doctor` clears every stamp, which forces a rebuild. Tests reach the slow
+path through the `DEVAGENT_TEST_HOOK_STAMP_SEAM` seam. A stale stamp costs the write's
+two program starts (`touch`, `mv`) on each call within about 3 s of an input edit (the
+rebuilt stamp's mtime, start − 2, is not yet newer than the edit), then once per guard
+and pin per age bound.
+Keep the stack small
 (today: git-guard + active-pointer-guard + commit-guard on Bash; #457 may add more)
 and each hook's MATCH path allocation-light (short-circuit before any
 per-command subprocess like `git status`).

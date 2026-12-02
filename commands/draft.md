@@ -129,8 +129,8 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
 4. **Resolve the step-2 tier first** (see the conditionally-loaded
    Dispatch contract stub below — READ the referenced contract file
    when either load condition holds): a non-empty tier — or an explicit
-   operator instruction — means DISPATCH a planner per that contract
-   instead of drafting inline.
+   operator instruction — means DISPATCH a planner (the
+   `devagent:plan-drafter` agent) per that contract instead of drafting inline.
    Otherwise invoke the `superpowers:writing-plans` skill. Pass `$NOTE` (plus
    the pending-comments block if any) as additional user-intent
    context describing what the operator wants emphasised in the plan.

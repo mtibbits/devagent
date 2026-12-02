@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
-# Not gitbash-tagged: tagging this file is #1188's (#1197's sharding has
-# landed). Its Windows evidence is the hand-run file in the issue directory.
+# bats file_tags=gitbash
 # tests/hold-guards.bats — #963: the commands that could undo an operator-
 # question hold refuse it (exit `operator-question`) or skip it, through one
 # helper, hold_refuse (scripts/lib/checklist.sh). Every refusal asserts the

@@ -1,6 +1,7 @@
 ---
 name: preship-verifier
 description: Fresh-context preship verifier (devAgent step 17) — verifies a committed branch against its acceptance criteria and findings, and returns the preship.md artifact body. Cannot write files.
+tools: Bash, Read, Grep, Glob, ToolSearch, SubagentHandback, Monitor, TaskStop, WebFetch
 disallowedTools: Write, Edit, NotebookEdit
 effort: high
 ---

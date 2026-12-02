@@ -1,12 +1,12 @@
 ---
 name: preship-verifier
-description: BROKEN-BINDING FIXTURE (#530) — do NOT install as a real agent. This copy has disallowedTools REMOVED and a mangled first sentence, to demonstrate the smoke procedure catches a degraded binding.
+description: BROKEN-BINDING FIXTURE (#530) — do NOT install as a real agent. This copy has no tools: and no disallowedTools line and a mangled first sentence, to demonstrate the smoke procedure catches a degraded binding.
 effort: high
 ---
 
 # preship-verifier (BROKEN FIXTURE)
 
-This fixture agent has NO disallowedTools line and its first sentence does NOT
+This fixture agent has no tools: and no disallowedTools line and its first sentence does NOT
 match the shipped agents/preship-verifier.md. If a harness under test bound
 this file, the `binding-honoured` rung would fail (the shipped unique sentence
 would be absent) and `disallowed-tools-enforced` would fail (Write/Edit present

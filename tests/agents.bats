@@ -13,6 +13,16 @@
 # The Write/Edit denial is tool-level isolation, not a filesystem sandbox —
 # that residual is adjudicated ACCEPTED in #529; each agent header carries
 # the caveat (swept by the #529 test below).
+# #1220: the agents also carry a `tools:` allowlist. The deny line is kept so a
+# harness that ignores `tools:` still denies Write/Edit. The form was probed on
+# Linux and Windows at #1220; the `disallowed-tools-enforced` rung baseline in
+# evals/smoke/smoke.json records that evidence per host.
+# #1222: + the step-15 reviewer (branch-reviewer), dispatched by commands/review.md's
+# subagent_type binding; it pins neither model nor effort.
+# #1221: agents/plan-drafter.md is the step-2 planner the draft dispatch
+# contract binds, and a WRITING agent. It is kept out of the checker loops on
+# purpose: each of those names its three files. It is also outside the #529
+# sweep, which selects its files by the string `disallowedTools`.
 
 load 'lib/bats-helpers'
 load 'helpers/common'
@@ -22,22 +32,34 @@ REPO="${BATS_TEST_DIRNAME}/.."
 PRESHIP="$REPO/agents/preship-verifier.md"
 REDTEAM="$REPO/agents/redteam-reviewer.md"
 IMPROVE="$REPO/agents/plan-improver.md"
+REVIEWER="$REPO/agents/branch-reviewer.md"
+TOOLS_LINE='tools: Bash, Read, Grep, Glob, ToolSearch, SubagentHandback, Monitor, TaskStop, WebFetch'   # #1220: change only with a new two-host probe, recorded in the rung baseline
+# \bEdit\b cannot match inside NotebookEdit: no word boundary between k and E.
+# Keep in step with WRITE in tests/helpers/smoke_rung_record.py.
+WRITE_TOOL_ERE='^tools:.*\b(Write|Edit|NotebookEdit)\b'
+DRAFTER="$REPO/agents/plan-drafter.md"
+DRAFT_CONTRACT="$REPO/docs/draft-dispatch-contract.md"
+# #1221: one predicate for the self-check and the real check (register Issue-585).
+# \bAgent\b cannot match inside SubagentHandback: its `agent` is lowercase.
+DRAFTER_BANNED_ERE='^tools:.*\b(NotebookEdit|Agent)\b'
 
 # Read each frontmatter ONCE per test rather than re-awking per assertion.
 setup() {
     FM_PRESHIP="$(skill_frontmatter "$PRESHIP")"
     FM_REDTEAM="$(skill_frontmatter "$REDTEAM")"
     FM_IMPROVE="$(skill_frontmatter "$IMPROVE")"
+    FM_REVIEWER="$(skill_frontmatter "$REVIEWER")"
 }
 # Only a test that built a project fixture (devagent_test_setup) has one to remove.
 teardown() { [ -z "${DEVAGENT_TMP:-}" ] || devagent_test_teardown; }
 
-@test "all three checker agents exist at the plugin's auto-discovered agents/ root (#458/#527)" {
+@test "the checker agents and the step-15 reviewer exist at the plugin's auto-discovered agents/ root (#458/#527/#1222)" {
   # agents/ is scanned by default; plugin.json must NOT gain an "agents" key —
   # that REPLACES the default scan rather than adding to it.
   [ -s "$PRESHIP" ]
   [ -s "$REDTEAM" ]
   [ -s "$IMPROVE" ]
+  [ -s "$REVIEWER" ]
   run grep -c '"agents"' "$REPO/.claude-plugin/plugin.json"
   [ "$output" -eq 0 ]
 }
@@ -48,6 +70,9 @@ teardown() { [ -z "${DEVAGENT_TMP:-}" ] || devagent_test_teardown; }
   run grep -c '^name: redteam-reviewer$' <<<"$FM_REDTEAM"
   [ "$output" -eq 1 ]
   run grep -c '^name: plan-improver$' <<<"$FM_IMPROVE"
+  [ "$output" -eq 1 ]
+  # #1222: review.md binds the reviewer by subagent_type (the #1222 binding test).
+  run grep -c '^name: branch-reviewer$' <<<"$FM_REVIEWER"
   [ "$output" -eq 1 ]
   # The skills bind these exact names; a typo'd agent: silently falls back to
   # general-purpose (no system prompt, no tool denial, no isolation).
@@ -61,7 +86,7 @@ teardown() { [ -z "${DEVAGENT_TMP:-}" ] || devagent_test_teardown; }
 
 @test "all checker agents deny Write/Edit with the camelCase agent spelling (#458/#527)" {
   local fm
-  for fm in "$FM_PRESHIP" "$FM_REDTEAM" "$FM_IMPROVE"; do
+  for fm in "$FM_PRESHIP" "$FM_REDTEAM" "$FM_IMPROVE" "$FM_REVIEWER"; do
     run grep -c '^disallowedTools:' <<<"$fm"
     [ "$output" -eq 1 ] || { echo "no disallowedTools in: $fm" >&2; false; }
     grep -qE '^disallowedTools:.*\bWrite\b' <<<"$fm"
@@ -70,6 +95,34 @@ teardown() { [ -z "${DEVAGENT_TMP:-}" ] || devagent_test_teardown; }
     # failure mode this issue exists to close.
     run grep -c '^disallowed-tools:' <<<"$fm"
     [ "$output" -eq 0 ] || { echo "uses the SKILL spelling (silently ignored on agents)" >&2; false; }
+  done
+}
+
+@test "#1220 every checker agent carries the probe-verified tools: allowlist beside its deny line" {
+  local fm
+  for fm in "$FM_PRESHIP" "$FM_REDTEAM" "$FM_IMPROVE" "$FM_REVIEWER"; do
+    run grep -c '^tools:' <<<"$fm"
+    [ "$output" -eq 1 ] || { echo "want exactly one tools: line in: $fm" >&2; false; }
+    [ "$(grep '^tools:' <<<"$fm")" = "$TOOLS_LINE" ] || { echo "tools: line drifted from the probe-verified form in: $fm" >&2; false; }
+    # A skill spelling is silently ignored on an agent, and allowed-tools would
+    # also enrol the file as a #531 carrier.
+    run grep -cE '^(allowed-tools|allowedTools|allowed_tools):' <<<"$fm"
+    [ "$output" -eq 0 ] || { echo "skill-style allowlist spelling in: $fm" >&2; false; }
+  done
+}
+
+@test "#1220 the allowlist names no write tool and keeps Bash and Read (#529)" {
+  # Self-check: the predicate catches a write tool, including NotebookEdit.
+  grep -qE "$WRITE_TOOL_ERE" <<<'tools: Bash, Edit'
+  grep -qE "$WRITE_TOOL_ERE" <<<"$TOOLS_LINE, NotebookEdit"
+  run grep -E "$WRITE_TOOL_ERE" <<<"$TOOLS_LINE"
+  [ "$status" -eq 1 ]
+  # Belt-and-braces over the equality pin: these legs guard the constant
+  # itself, and keep the #529 caveat ("you keep Bash") true.
+  local fm
+  for fm in "$FM_PRESHIP" "$FM_REDTEAM" "$FM_IMPROVE" "$FM_REVIEWER"; do
+    grep -qE '^tools:.*\bBash\b' <<<"$fm" || { echo "no Bash in tools: of: $fm" >&2; false; }
+    grep -qE '^tools:.*\bRead\b' <<<"$fm" || { echo "no Read in tools: of: $fm" >&2; false; }
   done
 }
 
@@ -88,6 +141,47 @@ teardown() { [ -z "${DEVAGENT_TMP:-}" ] || devagent_test_teardown; }
     run grep -c '^model:' <<<"$fm"
     [ "$output" -eq 0 ] || { echo "agent pins a model — rc 2 becomes unreachable" >&2; false; }
   done
+}
+
+@test "#1222 branch-reviewer pins neither model nor effort (review keeps the tier-or-inherit dispatch and the session effort)" {
+  # Same measured reason as the checkers' no-model test above: a model pin would
+  # make review.md's omit-to-inherit dispatch unreachable. Unlike the checkers,
+  # review pins no effort either, so it keeps today's session effort.
+  [ -n "$FM_REVIEWER" ] || { echo "no frontmatter: $REVIEWER" >&2; false; }
+  run grep -c '^model:' <<<"$FM_REVIEWER"
+  [ "$output" -eq 0 ] || { echo "branch-reviewer pins a model" >&2; false; }
+  run grep -c '^effort:' <<<"$FM_REVIEWER"
+  [ "$output" -eq 0 ] || { echo "branch-reviewer pins an effort" >&2; false; }
+}
+
+@test "#1222 review.md binds branch-reviewer by its name: on all three dispatch paths" {
+  local name review sp fb rt flat line
+  name="$(sed -n 's/^name: //p' <<<"$FM_REVIEWER")"
+  [ -n "$name" ]
+  review="$REPO/commands/review.md"
+  # Every binding names the agent. A floor, not equality, so a later legitimate
+  # binding does not red; an Agent-tool subagent_type typo would not dispatch it.
+  run grep -oE 'subagent_type: devagent:[A-Za-z0-9_-]+' "$review"
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -ge 3 ] || { echo "want >= 3 bindings, got ${#lines[@]}" >&2; false; }
+  for line in "${lines[@]}"; do
+    [ "$line" = "subagent_type: devagent:$name" ] || { echo "binding drift: $line" >&2; false; }
+  done
+  # Each dispatch path holds its own binding; same ranges as tests/dispatch-lint.bats.
+  # The backticks below are literal markdown code markup, not an expansion.
+  # shellcheck disable=SC2016
+  sp="$(sed -n '/Invoke `superpowers:requesting-code-review` with the diff scope/,/Fallback (superpowers absent)/p' "$review")"
+  fb="$(sed -n '/Fallback (superpowers absent)/,/recommended: claude plugin install/p' "$review")"
+  rt="$(sed -n '/^5a\. \*\*Report validation/,/^6\. /p' "$review")"
+  [ -n "$sp" ] && [ -n "$fb" ] && [ -n "$rt" ] || { echo "a region marker moved" >&2; false; }
+  grep -qF "subagent_type: devagent:$name" <<<"$sp" || { echo "superpowers path lacks the binding" >&2; false; }
+  grep -qF "subagent_type: devagent:$name" <<<"$fb" || { echo "fallback path lacks the binding" >&2; false; }
+  grep -qF "subagent_type: devagent:$name" <<<"$rt" || { echo "5a re-dispatch lacks the binding" >&2; false; }
+  # The override of the skill's general-purpose line is pinned on its wording.
+  flat="$(tr -s ' \n' '  ' <<<"$sp")"
+  grep -qF 'This overrides the upstream skill' <<<"$flat" || { echo "override sentence missing" >&2; false; }
+  # shellcheck disable=SC2016  # literal markdown backticks, as above
+  grep -qF 'never dispatch it as `general-purpose`' <<<"$flat" || { echo "override wording missing" >&2; false; }
 }
 
 @test "preship-verifier names all five verifications (#458)" {
@@ -145,7 +239,8 @@ teardown() { [ -z "${DEVAGENT_TMP:-}" ] || devagent_test_teardown; }
   local subjects
   subjects="$(grep -rln 'disallowedTools' "$REPO/agents")"
   run grep -c . <<<"$subjects"
-  [ "$output" -ge 3 ]
+  [ "$output" -ge 4 ]
+  grep -qxF "$REVIEWER" <<<"$subjects" || { echo "branch-reviewer is not a #529 subject" >&2; false; }
   local f header
   while IFS= read -r f; do
     # Scope to the header slice (frontmatter + intro, above ## Operating rules):
@@ -165,6 +260,146 @@ teardown() { [ -z "${DEVAGENT_TMP:-}" ] || devagent_test_teardown; }
   [ "$status" -eq 1 ]
   grep -qi 'checking with less' "$IMPROVE"
   grep -qi 'once per layer' "$IMPROVE"
+}
+
+# ---- #1221: plan-drafter, the step-2 planner (a writing agent) -----------------------
+# Each test reads the frontmatter itself rather than in setup(): a missing file then
+# fails only these tests, not the checker tests above.
+
+# _drafter_body - the agent's body below its frontmatter (the size canary's idiom).
+_drafter_body() { awk '/^---$/{c++; next} c>=2{print}' "$DRAFTER"; }
+# _drafter_name - the agent's name: as its frontmatter carries it.
+_drafter_name() { skill_frontmatter "$DRAFTER" | sed -n 's/^name: //p'; }
+# _body_banned_line <body> - the body's lines that a pointer must not carry: a
+# numbered rule list or a heading of its own.
+_body_banned_line() { grep -E '^([0-9]+\. |## )' <<<"$1"; }
+
+@test "#1221 plan-drafter exists at agents/ and takes its identity from name: frontmatter" {
+  [ -s "$DRAFTER" ]
+  local fm; fm="$(skill_frontmatter "$DRAFTER")"
+  run grep -c '^name: plan-drafter$' <<<"$fm"
+  [ "$output" -eq 1 ]
+}
+
+@test "#1221 plan-drafter's tools: line is the checkers' probe-verified form plus Write and Edit" {
+  # Self-check: the shared predicate catches Agent and NotebookEdit, and does not
+  # match the wanted line (SubagentHandback is not Agent).
+  grep -qE "$DRAFTER_BANNED_ERE" <<<'tools: Bash, Agent'
+  grep -qE "$DRAFTER_BANNED_ERE" <<<'tools: Bash, NotebookEdit'
+  run grep -E "$DRAFTER_BANNED_ERE" <<<"$TOOLS_LINE, Write, Edit"
+  [ "$status" -eq 1 ]
+  local fm; fm="$(skill_frontmatter "$DRAFTER")"
+  run grep -c '^tools:' <<<"$fm"
+  [ "$output" -eq 1 ]
+  # Derived from the #1220 constant, so a re-probed checker line moves both.
+  [ "$(grep '^tools:' <<<"$fm")" = "$TOOLS_LINE, Write, Edit" ]
+  grep -qE '^tools:.*\bWrite\b' <<<"$fm"
+  grep -qE '^tools:.*\bEdit\b' <<<"$fm"
+  run grep -E "$DRAFTER_BANNED_ERE" <<<"$fm"
+  [ "$status" -eq 1 ]
+  run grep -cE '^(allowed-tools|allowedTools|allowed_tools):' <<<"$fm"
+  [ "$output" -eq 0 ]
+}
+
+@test "#1221 plan-drafter pins no model or effort and stays outside the #529 disallowedTools sweep" {
+  local fm; fm="$(skill_frontmatter "$DRAFTER")"
+  # A model pin makes the contract's `inherit` records unreachable (see the
+  # checker model-pin test above); planning keeps the session's effort.
+  run grep -c '^model:' <<<"$fm"
+  [ "$output" -eq 0 ]
+  run grep -c '^effort:' <<<"$fm"
+  [ "$output" -eq 0 ]
+  # The #529 sweep greps the whole file, prose included.
+  run grep -c 'disallowedTools' "$DRAFTER"
+  [ "$output" -eq 0 ]
+  run grep -c '^disallowed-tools:' <<<"$fm"
+  [ "$output" -eq 0 ]
+}
+
+@test "#1221 plan-drafter's body points at the draft contract and restates none of its rules" {
+  # Self-check: the line predicate catches a numbered rule and a heading.
+  _body_banned_line $'text\n1. step'
+  _body_banned_line $'text\n## Rules'
+  run _body_banned_line $'text\nrule 1. here'
+  [ "$status" -eq 1 ]
+  local body flat
+  body="$(_drafter_body)"
+  [ -n "$body" ]
+  # The ^-anchored negatives run on the UNFLATTENED body.
+  run _body_banned_line "$body"
+  [ "$status" -eq 1 ] || { echo "pointer body carries rule lines or headings: $output" >&2; false; }
+  flat="$(tr -s '[:space:]' ' ' <<<"$body")"
+  [[ "$flat" == *'docs/draft-dispatch-contract.md'* ]]
+  [[ "$flat" == *'dispatch prompt'* ]]
+  # It names which rules bind the planner and which are the main session's.
+  grep -qiE 'rules 3 and 5' <<<"$flat"
+  grep -qiE 'rules 2, 4 and 6' <<<"$flat"
+  # The deliverable is a file (a plugin agent's harness notes lean toward
+  # returning text), and the planner numbers its question round per rule 4.
+  grep -qi 'write the plan to the output path' <<<"$flat"
+  grep -qi 'as rule 4 says' <<<"$flat"
+  # The body names rules by number, so pin what those numbers are in the contract.
+  grep -qE '^2\. \*\*Package intent to disk' "$DRAFT_CONTRACT"
+  grep -qE '^3\. \*\*Question-return protocol' "$DRAFT_CONTRACT"
+  grep -qE '^4\. \*\*Round overwrite exemption' "$DRAFT_CONTRACT"
+  grep -qE '^5\. \*\*Provenance header' "$DRAFT_CONTRACT"
+  grep -qE "^6\. \*\*Finalization is the MAIN session's" "$DRAFT_CONTRACT"
+  grep -qi 'intent.md' <<<"$flat"
+  local t
+  for t in 'context: subagent' 'Open questions' 'Plan budget'; do
+    [[ "$flat" != *"$t"* ]] || { echo "body restates a contract duty: $t" >&2; false; }
+  done
+}
+
+# _bound_agents <file> - the devagent agent names a file binds with subagent_type:.
+# One predicate for the planted self-check and the real check (register Issue-585).
+_bound_agents() { grep -oE 'subagent_type: devagent:[A-Za-z0-9_-]+' "$1" | sed 's/^subagent_type: devagent://' | sort -u; }
+
+@test "#1221 the draft contract binds every planner dispatch to the agent whose name: it carries" {
+  local name planted para
+  name="$(_drafter_name)"
+  [ -n "$name" ]
+  # Self-check: a typo'd binding is read back as written, so it cannot equal the
+  # name. The Agent tool rejects a mistyped subagent_type as an unknown agent
+  # type, which would stop every dispatched draft.
+  planted="$BATS_TEST_TMPDIR/planted.md"
+  # shellcheck disable=SC2016  # literal backticks: the planted markdown code span
+  printf '%s\n' 'use `subagent_type: devagent:plan-draftr` here' >"$planted"
+  [ "$(_bound_agents "$planted")" = "plan-draftr" ]
+  [ "$(_bound_agents "$planted")" != "$name" ]
+  # Real: the contract binds exactly this agent, says so once, and it exists.
+  [ "$(_bound_agents "$DRAFT_CONTRACT")" = "$name" ]
+  run grep -c 'subagent_type: devagent:' "$DRAFT_CONTRACT"
+  [ "$output" -eq 1 ]
+  [ -s "$REPO/agents/$name.md" ]
+  # The claim, not one phrasing (register Issue-561): the binding paragraph covers
+  # the three dispatch shapes.
+  para="$(awk -v RS= '/subagent_type: devagent:/' "$DRAFT_CONTRACT" | tr -s '[:space:]' ' ')"
+  grep -qi 'every planner dispatch' <<<"$para"
+  grep -qi 'operator' <<<"$para"
+  grep -qi 'retry' <<<"$para"
+  # The stale-session rule (#839): an unknown agent type STOPs the draft, and the
+  # planner is never re-dispatched as general-purpose.
+  grep -qi 'unknown agent type' <<<"$para"
+  grep -q 'STOP' <<<"$para"
+  grep -qi 'restart the session' <<<"$para"
+  # shellcheck disable=SC2016  # literal backticks: the contract's code span
+  grep -qi 'never retry as `general-purpose`' <<<"$para"
+  # Documented home: the draft command names the agent.
+  grep -qF "devagent:$name" "$REPO/commands/draft.md"
+}
+
+@test "#1221 the spec names the planner agent in its layout tree, step table and thinking-steps bullet" {
+  local spec="$REPO/docs/specs/2026-05-19-devagent-plugin-design.md" name
+  name="$(_drafter_name)"
+  [ -n "$name" ]
+  # Register Issue-458/461: a diff that adds a surface updates the layout tree.
+  awk '/^├── agents\//{f=1;print;next} f && /^├── /{exit} f' "$spec" | grep -qF "$name"
+  # shellcheck disable=SC2016  # literal backticks: the spec table's code span
+  grep -E '^\| 2 \| `/devagent:draft` ' "$spec" | grep -qF "devagent:$name"
+  # The step table and the thinking-steps bullet.
+  run grep -c "devagent:$name" "$spec"
+  [ "$output" -ge 2 ]
 }
 
 # ---- #1097: rule 1a, an acceptance criterion that a required CI check meets -----------

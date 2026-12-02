@@ -33,27 +33,44 @@
 #    The gate awk is byte-identical to doctor's (drift-pinned by a bats canary) so the
 #    two parsers never disagree — the #432 divergence class. Still requires a LITERALLY
 #    BARE line (anchored $), so a `git_guard = true  # note` does not enable.
-cfg="${DA_HOME:-$HOME/.claude/devagent}/config.toml"
-[ -f "$cfg" ] || exit 0
-# Resolve the active project via devAgent's canonical chain: DEVAGENT_ACTIVE_PROJECT
-# env pin FIRST (the box may env-pin it via settings.local.json; the pointer's
-# write-half is a known-stale gap), then the state/_active.toml pointer. Empty →
-# defaults-only. Honoring the env tier is load-bearing: otherwise an env-pinned
-# `[project.<X>] git_guard = true` would be silently ignored (a security guard
-# failing OPEN on config the operator explicitly enabled).
-guard_proj="${DEVAGENT_ACTIVE_PROJECT:-}"
-[ -n "$guard_proj" ] || guard_proj="$(awk -F'"' '/^active_project[[:space:]]*=/{print $2; exit}' \
-  "${DA_HOME:-$HOME/.claude/devagent}/state/_active.toml" 2>/dev/null || true)"
-awk -v proj="$guard_proj" '
-  /^\[/ {
-    in_def  = ($0 == "[defaults]")
-    in_proj = (proj != "" && $0 == "[project." proj "]")
-  }
-  in_proj && /^[[:space:]]*git_guard[[:space:]]*=[[:space:]]*true[[:space:]]*$/  { pv = 1; ps = 1 }
-  in_proj && /^[[:space:]]*git_guard[[:space:]]*=[[:space:]]*false[[:space:]]*$/ { pv = 0; ps = 1 }
-  in_def  && /^[[:space:]]*git_guard[[:space:]]*=[[:space:]]*true[[:space:]]*$/  { dv = 1 }
-  END { exit((ps ? pv : dv) ? 0 : 1) }
-' "$cfg" 2>/dev/null || exit 0
+#    #1234: the gate runs as gg_decide through the library's hook_gate, so a fresh
+#    stamp answers first, builtins only. If the library cannot load, gg_decide alone
+#    decides, so a missing library can never switch an enabled guard off.
+gg_decide() {
+  local cfg="${DA_HOME:-$HOME/.claude/devagent}/config.toml" guard_proj
+  [ -f "$cfg" ] || return 1
+  # Resolve the active project via devAgent's canonical chain: DEVAGENT_ACTIVE_PROJECT
+  # env pin FIRST (the box may env-pin it via settings.local.json; the pointer's
+  # write-half is a known-stale gap), then the state/_active.toml pointer. Empty →
+  # defaults-only. Honoring the env tier is load-bearing: otherwise an env-pinned
+  # `[project.<X>] git_guard = true` would be silently ignored (a security guard
+  # failing OPEN on config the operator explicitly enabled).
+  guard_proj="${DEVAGENT_ACTIVE_PROJECT:-}"
+  [ -n "$guard_proj" ] || guard_proj="$(awk -F'"' '/^active_project[[:space:]]*=/{print $2; exit}' \
+    "${DA_HOME:-$HOME/.claude/devagent}/state/_active.toml" 2>/dev/null || true)"
+  # shellcheck disable=SC2034  # read by hook_gate (hook-common.sh): the project this decision read
+  HOOK_ACTIVE_PROJECT=$guard_proj
+  awk -v proj="$guard_proj" '
+    /^\[/ {
+      in_def  = ($0 == "[defaults]")
+      in_proj = (proj != "" && $0 == "[project." proj "]")
+    }
+    in_proj && /^[[:space:]]*git_guard[[:space:]]*=[[:space:]]*true[[:space:]]*$/  { pv = 1; ps = 1 }
+    in_proj && /^[[:space:]]*git_guard[[:space:]]*=[[:space:]]*false[[:space:]]*$/ { pv = 0; ps = 1 }
+    in_def  && /^[[:space:]]*git_guard[[:space:]]*=[[:space:]]*true[[:space:]]*$/  { dv = 1 }
+    END { exit((ps ? pv : dv) ? 0 : 1) }
+  ' "$cfg" 2>/dev/null
+}
+case ${BASH_SOURCE[0]} in */*) _hc_dir=${BASH_SOURCE[0]%/*} ;; *) _hc_dir=. ;; esac
+# The `||` context keeps an inherited errexit (SHELLOPTS, BASH_ENV) from turning an
+# off answer into the hook's exit status: fail-open. A library that sources but lacks
+# hook_gate (a partial install) takes the inline gate too: rc 127 must not read as off.
+# shellcheck source=/dev/null
+if source "$_hc_dir/lib/hook-common.sh" 2>/dev/null && declare -F hook_gate >/dev/null; then
+  hook_gate git_guard gg_decide || exit 0
+else
+  gg_decide || exit 0
+fi
 
 # 2. Parse the tool call. Any parse failure → allow (fail-open; jq exits nonzero on
 #    empty/garbage, and nonzero-but-not-2 must not deny).

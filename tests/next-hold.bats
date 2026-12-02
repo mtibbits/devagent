@@ -1,7 +1,5 @@
 #!/usr/bin/env bats
-# Not gitbash-tagged: the Git Bash job budget. This file took ~11.1 min on a
-# Git Bash laptop (#962), and the job already runs ~23 of its 30 min (#1188);
-# its Windows evidence is the hand-run file in the issue directory.
+# bats file_tags=gitbash
 # tests/next-hold.bats — #962: next.sh's question_stop. A question STUCK stops
 # every call with exit `operator-question`; an open record for the current or
 # just-dispatched step prints the ASK block (interactive) or becomes a hold

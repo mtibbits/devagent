@@ -596,7 +596,12 @@ doctor_prereq_block() {
 
 # ---- main ----------------------------------------------------------------
 
-echo "home: $(devagent_home)"
+doctor_home=$(devagent_home)
+echo "home: $doctor_home"
+# #1234: clear the hook stamps (hooks/lib/hook-common.sh, THE STAMP RULE), the remedy
+# for their documented gap. Before any block that can exit early; silent; the only
+# state doctor changes (FR-85).
+rm -rf -- "$doctor_home/state/hook-stamps" 2>/dev/null || true
 echo
 trust_doctor_block "doctor"
 doctor_prereq_block

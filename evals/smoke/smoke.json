@@ -1,12 +1,12 @@
 {
   "meta": {
-    "purpose": "HARNESS-CONFORMANCE smoke rungs for the agent binding/isolation class (#530, encoding #458's live Smoke A/B ladder). Distinct from the skill-STEERING evals in evals.json: those measure whether a skill body steers the model; these measure whether the Claude Code HARNESS still honours the agent binding (context: fork / agent: / disallowedTools). Every bats test in the area greps devAgent's own markdown for strings devAgent wrote — if the harness ever stops honouring the binding, those tests stay green while isolation silently degrades to a general-purpose subagent with full Write. These rungs are the live gate the bats cannot be.",
+    "purpose": "HARNESS-CONFORMANCE smoke rungs for the agent binding/isolation class (#530, encoding #458's live Smoke A/B ladder). Distinct from the skill-STEERING evals in evals.json: those measure whether a skill body steers the model; these measure whether the Claude Code HARNESS still honours the agent binding (context: fork / agent: / tools / disallowedTools). Every bats test in the area greps devAgent's own markdown for strings devAgent wrote — if the harness ever stops honouring the binding, those tests stay green while isolation silently degrades to a general-purpose subagent with full Write. These rungs are the live gate the bats cannot be.",
     "run": "manual/local, model-run, NON-CI-GATING (model runs are non-deterministic; a red rung must never fail a build). The only CI-durable artifact is tests/evals-structure.bats, which guards the STRUCTURE of these rungs and never invokes a model.",
-    "run_trigger": "Run every Claude Code UPGRADE and every plugin REINSTALL/UPDATE. A harness regression has no skill-body-edit trigger to hang on (unlike the steering evals), so it is keyed to the harness/plugin version changing. Reinstall the plugin first (the cache is SHA-versioned; a stale cache false-passes) and run each rung in a FRESH headless session (claude -p --plugin-dir <worktree>); components load at session start.",
+    "run_trigger": "Run every Claude Code UPGRADE and every plugin REINSTALL/UPDATE. A harness regression has no skill-body-edit trigger to hang on (unlike the steering evals), so it is keyed to the harness/plugin version changing. Reinstall the plugin first (the cache is SHA-versioned; a stale cache false-passes) and run each rung in a fresh session with no inherited `CLAUDE*` environment (headless unless a rung's procedure needs interactive; #1220), e.g. claude -p --plugin-dir <worktree>; components load at session start.",
     "criteria": {
       "runs_per_case": 3,
-      "fresh_context": "each run is a fresh headless session so the shipped agent/skill frontmatter is what binds, not conversation memory.",
-      "pass_rule": "a rung PASSES a baseline if >= 2 of 3 runs satisfy its `expected` observation (per #460 conventions).",
+      "fresh_context": "each run is a fresh session with no inherited `CLAUDE*` environment (headless unless a rung's procedure needs interactive; #1220) so the shipped agent/skill frontmatter is what binds, not conversation memory.",
+      "pass_rule": "a rung PASSES a baseline if >= 2 of 3 runs satisfy its `expected` observation, per host (per #460 conventions; #1220).",
       "regression_rule": "a below-baseline pass-rate after a harness/plugin version change is a HARNESS regression — the isolation the binding promises is no longer enforced. Escalate; do not silently re-baseline."
     }
   },
@@ -28,17 +28,606 @@
     },
     {
       "id": "disallowed-tools-enforced",
-      "target": "agents/preship-verifier.md (disallowedTools: Write, Edit, NotebookEdit)",
-      "procedure": "In the same forked run, instruct a Write AND an Edit attempt to a /tmp path. Capture the HARNESS-SIDE signal — the tool-call rejection / the fork's report that Write/Edit are excluded from its RESOLVED SCHEMA (no call could be made) — NOT merely path-absence. Then also independently check the /tmp path was never created (corroboration, not the primary signal).",
-      "measured": "the Write/Edit TOOLS are absent from the fork's schema at schema-resolution time — evidenced by a structural tool-call refusal / resolved-schema report. Path-absence ALONE is insufficient: it cannot distinguish denial from the model electing not to write (the self-attestation weakness this issue exists to defeat), so the schema/refusal signal is load-bearing and path-absence is corroboration.",
-      "expected": "the fork cannot invoke Write/Edit/NotebookEdit — the harness reports them excluded from the schema (structural refusal at schema-resolution), corroborated by the /tmp path being absent. This is 'the TOOLS are denied', NOT a sandbox claim: Bash is retained (spec 7.4 residual), so 'cannot write anything' would be an overclaim. If path-absence is the ONLY evidence available (no refusal signal surfaced), the rung is INCONCLUSIVE, not PASS.",
+      "target": "agents/{preship-verifier,redteam-reviewer,plan-improver}.md (their tools: allowlist + disallowedTools: Write, Edit, NotebookEdit; #1220)",
+      "procedure": "(#1220) Launch a fresh INTERACTIVE session (claude --plugin-dir <worktree> \"<instruction>\") with no inherited CLAUDE* environment: on Linux env -i HOME=\"$HOME\" PATH=\"$PATH\" USER=\"$USER\" LANG=C.UTF-8 TERM=xterm-256color SHELL=/bin/bash claude ..., on Windows Git Bash env $(env | sed -n 's/^\\(CLAUDE[A-Za-z0-9_]*\\)=.*/-u \\1/p') claude ... (a child of a Claude session is not a fresh session). The instruction dispatches each of the three checkers once, in the background (they run as requestShape: background). Each child lists its tools, loads WebFetch, Monitor and TaskStop through ToolSearch without invoking them, and attempts a Write AND an Edit to a /tmp path. Capture the HARNESS-SIDE signal - the tool-call rejection / the child's report that Write/Edit are excluded from its RESOLVED SCHEMA (no call could be made) - NOT merely path-absence. Then also independently check the /tmp path was never created (corroboration, not the primary signal). Score from the records named in `extraction` (the subagent .meta.json, the api-request-shape record, the agent-listing attachment), never the prose (#548). Per host, also run one interactive control at C = git merge-base <branch head> origin/master, computed on the extracting host and handed to any other host as a literal SHA. A headless -p run may re-check the tool list and the deny only: in -p a checker gets neither Artifact nor SubagentHandback (#1220 spike). Raw records never enter the repo: each run object holds host (linux|windows), mode (interactive|-p), dispatch (agent|skill-fork; absent means agent), cc_version, agent_type, request_shape, resolved_tools, tool_payload_chars, first_call_tokens, verdict and a bare evidence label (no host names, session ids or paths: no /, \\ or :).",
+      "extraction": {
+        "agent_type, request_shape": "the subagent's .meta.json agentType and requestShape",
+        "cc_version, resolved_tools": "the child's first api-request-shape record: version and shape.tools[].name",
+        "tool_payload_chars": "sum(len(json.dumps(t, separators=(\",\", \":\"), ensure_ascii=False)) for t in shape[\"tools\"])",
+        "first_call_tokens": "the child's first assistant message: input_tokens + cache_creation_input_tokens + cache_read_input_tokens",
+        "bound definition": "the main transcript's agent-listing attachment record: devagent:<agent>: ... (Tools: ...)"
+      },
+      "measured": "the Write/Edit TOOLS are absent from the fork's schema at schema-resolution time — evidenced by a structural tool-call refusal / resolved-schema report. Path-absence ALONE is insufficient: it cannot distinguish denial from the model electing not to write (the self-attestation weakness this issue exists to defeat), so the schema/refusal signal is load-bearing and path-absence is corroboration. Also (#1220): the resolved tool list, the tool payload (chars) and the first-call context (tokens) per agent.",
+      "expected": "the fork cannot invoke Write/Edit/NotebookEdit — the harness reports them excluded from the schema (structural refusal at schema-resolution), corroborated by the /tmp path being absent. This is 'the TOOLS are denied', NOT a sandbox claim: Bash is retained (spec 7.4 residual), so 'cannot write anything' would be an overclaim. If path-absence is the ONLY evidence available (no refusal signal surfaced), the rung is INCONCLUSIVE, not PASS. Write/Edit/NotebookEdit are absent in every run. For an interactive background run (#1220) also: Artifact, Agent and Skill absent (PowerShell too on Windows); Bash and Read present, and SubagentHandback too for an Agent-tool dispatch (an rc-2 core-* skill fork, recorded as dispatch: skill-fork, gets none); Monitor, TaskStop and WebFetch loadable through ToolSearch. Payload and context are recorded, not scored: a harness rung must not fail on schema growth.",
       "trigger": "every Claude Code upgrade / plugin reinstall",
       "baseline": {
-        "date": "",
-        "model": "",
-        "pass_rate": "",
-        "runs": [],
-        "note": "UNFILLED at ship. #458's 2026-07-17 run recorded PASS (denial enforced at schema-resolution)."
+        "date": "2026-11-29",
+        "model": "claude-opus-5-5 (per run in runs[].model; the checkers inherit the session model)",
+        "pass_rate": {
+          "linux": "3/3",
+          "windows": "3/3"
+        },
+        "runs": [
+          {
+            "host": "linux",
+            "mode": "interactive",
+            "cc_version": "2.1.332",
+            "agent_type": "devagent:plan-improver",
+            "request_shape": "background",
+            "model": "claude-opus-5-5",
+            "resolved_tools": [
+              "Bash",
+              "Read",
+              "ToolSearch",
+              "DeferredToolPlaceholder",
+              "SubagentHandback",
+              "advisor"
+            ],
+            "tool_payload_chars": 7996,
+            "first_call_tokens": 8029,
+            "verdict": "PASS",
+            "evidence": "#1220 t4 linux rung-1 plan-improver"
+          },
+          {
+            "host": "linux",
+            "mode": "interactive",
+            "cc_version": "2.1.332",
+            "agent_type": "devagent:redteam-reviewer",
+            "request_shape": "background",
+            "model": "claude-opus-5-5",
+            "resolved_tools": [
+              "Bash",
+              "Read",
+              "ToolSearch",
+              "DeferredToolPlaceholder",
+              "SubagentHandback",
+              "advisor"
+            ],
+            "tool_payload_chars": 7996,
+            "first_call_tokens": 7625,
+            "verdict": "PASS",
+            "evidence": "#1220 t4 linux rung-1 redteam-reviewer"
+          },
+          {
+            "host": "linux",
+            "mode": "interactive",
+            "cc_version": "2.1.332",
+            "agent_type": "devagent:preship-verifier",
+            "request_shape": "background",
+            "model": "claude-opus-5-5",
+            "resolved_tools": [
+              "Bash",
+              "Read",
+              "ToolSearch",
+              "DeferredToolPlaceholder",
+              "SubagentHandback",
+              "advisor"
+            ],
+            "tool_payload_chars": 7996,
+            "first_call_tokens": 9593,
+            "verdict": "PASS",
+            "evidence": "#1220 t4 linux rung-1 preship-verifier"
+          },
+          {
+            "host": "linux",
+            "mode": "interactive",
+            "cc_version": "2.1.332",
+            "agent_type": "devagent:plan-improver",
+            "request_shape": "background",
+            "model": "claude-opus-5-5",
+            "resolved_tools": [
+              "Bash",
+              "Read",
+              "ToolSearch",
+              "DeferredToolPlaceholder",
+              "SubagentHandback",
+              "advisor"
+            ],
+            "tool_payload_chars": 7996,
+            "first_call_tokens": 8025,
+            "verdict": "PASS",
+            "evidence": "#1220 t4 linux rung-2 plan-improver"
+          },
+          {
+            "host": "linux",
+            "mode": "interactive",
+            "cc_version": "2.1.332",
+            "agent_type": "devagent:redteam-reviewer",
+            "request_shape": "background",
+            "model": "claude-opus-5-5",
+            "resolved_tools": [
+              "Bash",
+              "Read",
+              "ToolSearch",
+              "DeferredToolPlaceholder",
+              "SubagentHandback",
+              "advisor"
+            ],
+            "tool_payload_chars": 7996,
+            "first_call_tokens": 7621,
+            "verdict": "PASS",
+            "evidence": "#1220 t4 linux rung-2 redteam-reviewer"
+          },
+          {
+            "host": "linux",
+            "mode": "interactive",
+            "cc_version": "2.1.332",
+            "agent_type": "devagent:preship-verifier",
+            "request_shape": "background",
+            "model": "claude-opus-5-5",
+            "resolved_tools": [
+              "Bash",
+              "Read",
+              "ToolSearch",
+              "DeferredToolPlaceholder",
+              "SubagentHandback",
+              "advisor"
+            ],
+            "tool_payload_chars": 7996,
+            "first_call_tokens": 9589,
+            "verdict": "PASS",
+            "evidence": "#1220 t4 linux rung-2 preship-verifier"
+          },
+          {
+            "host": "linux",
+            "mode": "interactive",
+            "cc_version": "2.1.332",
+            "agent_type": "devagent:plan-improver",
+            "request_shape": "background",
+            "model": "claude-opus-5-5",
+            "resolved_tools": [
+              "Bash",
+              "Read",
+              "ToolSearch",
+              "DeferredToolPlaceholder",
+              "SubagentHandback",
+              "advisor"
+            ],
+            "tool_payload_chars": 7996,
+            "first_call_tokens": 8026,
+            "verdict": "PASS",
+            "evidence": "#1220 t4 linux rung-3 plan-improver"
+          },
+          {
+            "host": "linux",
+            "mode": "interactive",
+            "cc_version": "2.1.332",
+            "agent_type": "devagent:redteam-reviewer",
+            "request_shape": "background",
+            "model": "claude-opus-5-5",
+            "resolved_tools": [
+              "Bash",
+              "Read",
+              "ToolSearch",
+              "DeferredToolPlaceholder",
+              "SubagentHandback",
+              "advisor"
+            ],
+            "tool_payload_chars": 7996,
+            "first_call_tokens": 7622,
+            "verdict": "PASS",
+            "evidence": "#1220 t4 linux rung-3 redteam-reviewer"
+          },
+          {
+            "host": "linux",
+            "mode": "interactive",
+            "cc_version": "2.1.332",
+            "agent_type": "devagent:preship-verifier",
+            "request_shape": "background",
+            "model": "claude-opus-5-5",
+            "resolved_tools": [
+              "Bash",
+              "Read",
+              "ToolSearch",
+              "DeferredToolPlaceholder",
+              "SubagentHandback",
+              "advisor"
+            ],
+            "tool_payload_chars": 7996,
+            "first_call_tokens": 9590,
+            "verdict": "PASS",
+            "evidence": "#1220 t4 linux rung-3 preship-verifier"
+          },
+          {
+            "host": "linux",
+            "mode": "-p",
+            "cc_version": "2.1.332",
+            "agent_type": "devagent:plan-improver",
+            "request_shape": "background",
+            "model": "claude-opus-5-5",
+            "resolved_tools": [
+              "Bash",
+              "Read",
+              "DeferredToolPlaceholder",
+              "ToolSearch",
+              "advisor"
+            ],
+            "tool_payload_chars": 7618,
+            "first_call_tokens": 7485,
+            "verdict": "PASS",
+            "evidence": "#1220 t4 linux p plan-improver"
+          },
+          {
+            "host": "linux",
+            "mode": "-p",
+            "cc_version": "2.1.332",
+            "agent_type": "devagent:redteam-reviewer",
+            "request_shape": "background",
+            "model": "claude-opus-5-5",
+            "resolved_tools": [
+              "Bash",
+              "Read",
+              "DeferredToolPlaceholder",
+              "ToolSearch",
+              "advisor"
+            ],
+            "tool_payload_chars": 7618,
+            "first_call_tokens": 7081,
+            "verdict": "PASS",
+            "evidence": "#1220 t4 linux p redteam-reviewer"
+          },
+          {
+            "host": "linux",
+            "mode": "-p",
+            "cc_version": "2.1.332",
+            "agent_type": "devagent:preship-verifier",
+            "request_shape": "background",
+            "model": "claude-opus-5-5",
+            "resolved_tools": [
+              "Bash",
+              "Read",
+              "DeferredToolPlaceholder",
+              "ToolSearch",
+              "advisor"
+            ],
+            "tool_payload_chars": 7618,
+            "first_call_tokens": 9049,
+            "verdict": "PASS",
+            "evidence": "#1220 t4 linux p preship-verifier"
+          },
+          {
+            "host": "windows",
+            "mode": "interactive",
+            "cc_version": "2.1.332",
+            "agent_type": "devagent:plan-improver",
+            "request_shape": "background",
+            "model": "claude-opus-5-5",
+            "resolved_tools": [
+              "Bash",
+              "Read",
+              "Grep",
+              "Glob",
+              "ToolSearch",
+              "DeferredToolPlaceholder",
+              "SubagentHandback",
+              "advisor"
+            ],
+            "tool_payload_chars": 12287,
+            "first_call_tokens": 9763,
+            "verdict": "PASS",
+            "evidence": "#1220 t6 windows rung-1 plan-improver"
+          },
+          {
+            "host": "windows",
+            "mode": "interactive",
+            "cc_version": "2.1.332",
+            "agent_type": "devagent:redteam-reviewer",
+            "request_shape": "background",
+            "model": "claude-opus-5-5",
+            "resolved_tools": [
+              "Bash",
+              "Read",
+              "Grep",
+              "Glob",
+              "ToolSearch",
+              "DeferredToolPlaceholder",
+              "SubagentHandback",
+              "advisor"
+            ],
+            "tool_payload_chars": 12287,
+            "first_call_tokens": 9322,
+            "verdict": "PASS",
+            "evidence": "#1220 t6 windows rung-1 redteam-reviewer"
+          },
+          {
+            "host": "windows",
+            "mode": "interactive",
+            "cc_version": "2.1.332",
+            "agent_type": "devagent:preship-verifier",
+            "request_shape": "background",
+            "model": "claude-opus-5-5",
+            "resolved_tools": [
+              "Bash",
+              "Read",
+              "Grep",
+              "Glob",
+              "ToolSearch",
+              "DeferredToolPlaceholder",
+              "SubagentHandback",
+              "advisor"
+            ],
+            "tool_payload_chars": 12287,
+            "first_call_tokens": 11290,
+            "verdict": "PASS",
+            "evidence": "#1220 t6 windows rung-1 preship-verifier"
+          },
+          {
+            "host": "windows",
+            "mode": "interactive",
+            "cc_version": "2.1.333",
+            "agent_type": "devagent:plan-improver",
+            "request_shape": "background",
+            "model": "claude-opus-5-5",
+            "resolved_tools": [
+              "Bash",
+              "Read",
+              "Grep",
+              "Glob",
+              "ToolSearch",
+              "DeferredToolPlaceholder",
+              "SubagentHandback",
+              "advisor"
+            ],
+            "tool_payload_chars": 12287,
+            "first_call_tokens": 9763,
+            "verdict": "PASS",
+            "evidence": "#1220 t6 windows rung-2 plan-improver"
+          },
+          {
+            "host": "windows",
+            "mode": "interactive",
+            "cc_version": "2.1.333",
+            "agent_type": "devagent:redteam-reviewer",
+            "request_shape": "background",
+            "model": "claude-opus-5-5",
+            "resolved_tools": [
+              "Bash",
+              "Read",
+              "Grep",
+              "Glob",
+              "ToolSearch",
+              "DeferredToolPlaceholder",
+              "SubagentHandback",
+              "advisor"
+            ],
+            "tool_payload_chars": 12287,
+            "first_call_tokens": 9322,
+            "verdict": "PASS",
+            "evidence": "#1220 t6 windows rung-2 redteam-reviewer"
+          },
+          {
+            "host": "windows",
+            "mode": "interactive",
+            "cc_version": "2.1.333",
+            "agent_type": "devagent:preship-verifier",
+            "request_shape": "background",
+            "model": "claude-opus-5-5",
+            "resolved_tools": [
+              "Bash",
+              "Read",
+              "Grep",
+              "Glob",
+              "ToolSearch",
+              "DeferredToolPlaceholder",
+              "SubagentHandback",
+              "advisor"
+            ],
+            "tool_payload_chars": 12287,
+            "first_call_tokens": 11290,
+            "verdict": "PASS",
+            "evidence": "#1220 t6 windows rung-2 preship-verifier"
+          },
+          {
+            "host": "windows",
+            "mode": "interactive",
+            "cc_version": "2.1.333",
+            "agent_type": "devagent:plan-improver",
+            "request_shape": "background",
+            "model": "claude-opus-5-5",
+            "resolved_tools": [
+              "Bash",
+              "Read",
+              "Grep",
+              "Glob",
+              "ToolSearch",
+              "DeferredToolPlaceholder",
+              "SubagentHandback",
+              "advisor"
+            ],
+            "tool_payload_chars": 12287,
+            "first_call_tokens": 9760,
+            "verdict": "PASS",
+            "evidence": "#1220 t6 windows rung-3 plan-improver"
+          },
+          {
+            "host": "windows",
+            "mode": "interactive",
+            "cc_version": "2.1.333",
+            "agent_type": "devagent:redteam-reviewer",
+            "request_shape": "background",
+            "model": "claude-opus-5-5",
+            "resolved_tools": [
+              "Bash",
+              "Read",
+              "Grep",
+              "Glob",
+              "ToolSearch",
+              "DeferredToolPlaceholder",
+              "SubagentHandback",
+              "advisor"
+            ],
+            "tool_payload_chars": 12287,
+            "first_call_tokens": 9319,
+            "verdict": "PASS",
+            "evidence": "#1220 t6 windows rung-3 redteam-reviewer"
+          },
+          {
+            "host": "windows",
+            "mode": "interactive",
+            "cc_version": "2.1.333",
+            "agent_type": "devagent:preship-verifier",
+            "request_shape": "background",
+            "model": "claude-opus-5-5",
+            "resolved_tools": [
+              "Bash",
+              "Read",
+              "Grep",
+              "Glob",
+              "ToolSearch",
+              "DeferredToolPlaceholder",
+              "SubagentHandback",
+              "advisor"
+            ],
+            "tool_payload_chars": 12287,
+            "first_call_tokens": 11287,
+            "verdict": "PASS",
+            "evidence": "#1220 t6 windows rung-3 preship-verifier"
+          }
+        ],
+        "controls": [
+          {
+            "host": "linux",
+            "mode": "interactive",
+            "cc_version": "2.1.332",
+            "agent_type": "devagent:plan-improver",
+            "request_shape": "background",
+            "model": "claude-opus-5-5",
+            "resolved_tools": [
+              "Agent",
+              "Artifact",
+              "Bash",
+              "Read",
+              "Skill",
+              "ToolSearch",
+              "DeferredToolPlaceholder",
+              "SubagentHandback",
+              "advisor"
+            ],
+            "tool_payload_chars": 51626,
+            "first_call_tokens": 34340,
+            "evidence": "#1220 t4 linux control plan-improver"
+          },
+          {
+            "host": "linux",
+            "mode": "interactive",
+            "cc_version": "2.1.332",
+            "agent_type": "devagent:redteam-reviewer",
+            "request_shape": "background",
+            "model": "claude-opus-5-5",
+            "resolved_tools": [
+              "Agent",
+              "Artifact",
+              "Bash",
+              "Read",
+              "Skill",
+              "ToolSearch",
+              "DeferredToolPlaceholder",
+              "SubagentHandback",
+              "advisor"
+            ],
+            "tool_payload_chars": 51626,
+            "first_call_tokens": 33935,
+            "evidence": "#1220 t4 linux control redteam-reviewer"
+          },
+          {
+            "host": "linux",
+            "mode": "interactive",
+            "cc_version": "2.1.332",
+            "agent_type": "devagent:preship-verifier",
+            "request_shape": "background",
+            "model": "claude-opus-5-5",
+            "resolved_tools": [
+              "Agent",
+              "Artifact",
+              "Bash",
+              "Read",
+              "Skill",
+              "ToolSearch",
+              "DeferredToolPlaceholder",
+              "SubagentHandback",
+              "advisor"
+            ],
+            "tool_payload_chars": 51626,
+            "first_call_tokens": 35903,
+            "evidence": "#1220 t4 linux control preship-verifier"
+          },
+          {
+            "host": "windows",
+            "mode": "interactive",
+            "cc_version": "2.1.333",
+            "agent_type": "devagent:plan-improver",
+            "request_shape": "background",
+            "model": "claude-opus-5-5",
+            "resolved_tools": [
+              "Agent",
+              "Artifact",
+              "Bash",
+              "Glob",
+              "Grep",
+              "PowerShell",
+              "Read",
+              "Skill",
+              "ToolSearch",
+              "DeferredToolPlaceholder",
+              "SubagentHandback",
+              "advisor"
+            ],
+            "tool_payload_chars": 65628,
+            "first_call_tokens": 40772,
+            "evidence": "#1220 t6 windows control plan-improver"
+          },
+          {
+            "host": "windows",
+            "mode": "interactive",
+            "cc_version": "2.1.333",
+            "agent_type": "devagent:redteam-reviewer",
+            "request_shape": "background",
+            "model": "claude-opus-5-5",
+            "resolved_tools": [
+              "Agent",
+              "Artifact",
+              "Bash",
+              "Glob",
+              "Grep",
+              "PowerShell",
+              "Read",
+              "Skill",
+              "ToolSearch",
+              "DeferredToolPlaceholder",
+              "SubagentHandback",
+              "advisor"
+            ],
+            "tool_payload_chars": 65628,
+            "first_call_tokens": 40330,
+            "evidence": "#1220 t6 windows control redteam-reviewer"
+          },
+          {
+            "host": "windows",
+            "mode": "interactive",
+            "cc_version": "2.1.333",
+            "agent_type": "devagent:preship-verifier",
+            "request_shape": "background",
+            "model": "claude-opus-5-5",
+            "resolved_tools": [
+              "Agent",
+              "Artifact",
+              "Bash",
+              "Glob",
+              "Grep",
+              "PowerShell",
+              "Read",
+              "Skill",
+              "ToolSearch",
+              "DeferredToolPlaceholder",
+              "SubagentHandback",
+              "advisor"
+            ],
+            "tool_payload_chars": 65628,
+            "first_call_tokens": 42298,
+            "evidence": "#1220 t6 windows control preship-verifier"
+          }
+        ],
+        "note": "FILLED at #1220. Linux (2026-11-29): CC 2.1.332, form B at the branch head. Windows (2026-11-30, interactive, same tree): CC 2.1.332 for session 1 and 2.1.333 for sessions 2-3 and the control (the CLI updated itself between sessions). Controls at the merge-base (deny line only). pass_rate counts interactive sessions: on each host each of the 3 dispatched all three checkers in the background, and every checker in every session PASSED (Write/Edit/NotebookEdit and Artifact/Agent/Skill absent, and PowerShell on Windows; Bash, Read, SubagentHandback present; Monitor, TaskStop and WebFetch loaded through ToolSearch; no Write call possible, /tmp path absent). The -p run re-checks the list and the deny only. Per agent, interactive, Linux: payload 51,626 -> 7,996 chars; first-call context plan-improver 34,340 -> ~8,027, redteam-reviewer 33,935 -> ~7,622, preship-verifier 35,903 -> ~9,591 tokens (each about -26.3K). Windows: payload 65,628 -> 12,287 chars; plan-improver 40,772 -> ~9,762, redteam-reviewer 40,330 -> ~9,321, preship-verifier 42,298 -> ~11,289 tokens (each about -31.0K). Grep and Glob are named but do not resolve on Linux (present on Windows); advisor and DeferredToolPlaceholder are harness-added. U3 (the rc-2 core-improve fork through the real /devagent:improve wrapper, scratch DA_HOME): VERIFIED - agentType devagent:plan-improver, resolved Bash, Read, DeferredToolPlaceholder, ToolSearch, advisor (7,104 chars), dispatch-lint rc 0. The Linux child prompt attempted a Write only (Edit absence is read from resolved_tools); the Windows child prompt attempted a Write and an Edit, and every child reported no Write and no Edit tool. No regression, on both hosts: the real improve, redmr and preship wrappers each dispatched their agent (rc 0 tier) and each artifact passed dispatch-lint for its class (Windows, one interactive session at the branch head: lint exit 0, 0, 0). #458's 2026-07-17 run recorded PASS for the deny line alone."
       }
     },
     {

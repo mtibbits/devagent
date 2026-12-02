@@ -643,8 +643,17 @@ tracker.
 - FR-85: devagent's doctor checks the config, the required fields, the
   source and devdoc directories, the modes of the state and secrets files,
   template resolution, and each backend's credential and reachability, for
-  one project or all; it changes no state, and warns about a missing
-  companion plugin. {refines: SR-12}
+  one project or all; it changes no state other than clearing the hook
+  stamp cache, and warns about a missing companion plugin. {refines: SR-12}
+
+### Sessions across machines
+
+- FR-144: devagent lists every Claude session on this machine and on each
+  machine named in its config in one table, flags background sessions that
+  wait on the operator and lists them first, bounds each machine's query and
+  names each machine it could not read, reaches other machines only with
+  host-key checking enforced and a fixed command, and refuses an invalid
+  machine table before running anything. {refines: SR-12}
 
 ### Gates, trust and unattended callers
 

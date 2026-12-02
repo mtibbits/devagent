@@ -13,10 +13,13 @@
 # MATCH only (a `-s` inside a quoted message under-matches → falsely ALLOWS, the safe
 # direction; obfuscation is the accepted #352 KNOWN GAPS class). NO `set -e`.
 
+# The library path is a builtin computation (no subshell, no dirname): the fast path
+# below starts no process (#1234).
+case ${BASH_SOURCE[0]} in */*) _hc_dir=${BASH_SOURCE[0]%/*} ;; *) _hc_dir=. ;; esac
 # shellcheck source=/dev/null
-source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/hook-common.sh" 2>/dev/null || exit 0
+source "$_hc_dir/lib/hook-common.sh" 2>/dev/null || exit 0
 
-hook_enabled commit_guard || exit 0
+hook_gate commit_guard || exit 0   # opt-in default-off; a fresh stamp answers (#1234)
 hook_overridden DEVAGENT_COMMIT_GUARD_OVERRIDE && exit 0
 
 input="$(hook_read_input)"
