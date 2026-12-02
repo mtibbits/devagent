@@ -13,11 +13,9 @@
 # Source: the `done:` lines of master run 45647194154 (6ceb78a, job 139321238487),
 # plus post-gate-names.bats from run 45686304072 (job 139459703485); both on
 # windows-2025 runners at roughly 1.40-1.46x a fast image's time.
-# hold.bats and next-hold.bats (#1188): the `done:` lines of PR #1216's run
-# 45930385901, a throwaway that tagged them (2a26170). hold-guards.bats (#1188):
-# estimate: no CI time yet; laptop runs 522 s and 1234 s; the split is insensitive
-# across 300-750 s. All three rows are provisional until #1188's own PR run
-# replaces them.
+# hold.bats, next-hold.bats and hold-guards.bats (#1188): the `done:` lines of PR
+# #1255's run 46582015892 (73bfb9c), whose runner was 1.26x master's 4db94e5 run
+# (45347081966).
 #
 # Refresh, from a green run of this workflow (every shard's log at once):
 #   gh run view <run-id> -R mtibbits/devagent --log | tr -d '\r' \
@@ -35,13 +33,13 @@ devdoc-sync.bats 324
 evidence-stamp.bats 302
 floor.bats 39
 heartbeat.bats 21
-hold-guards.bats 600
-hold.bats 325
+hold-guards.bats 197
+hold.bats 248
 hooks-scaffold.bats 8
 lib_notify.bats 125
 lib_question.bats 31
 long-run.bats 77
-next-hold.bats 191
+next-hold.bats 133
 post-gate-names.bats 236
 preship-deferred.bats 220
 preship-evidence.bats 563
