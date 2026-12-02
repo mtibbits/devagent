@@ -565,9 +565,11 @@ then shows as not reachable.
 This machine's rows carry the name of the entry whose `hostname` matches its
 own; that entry is queried directly, never over ssh, even when it has an
 `ssh`. With no matching entry, its rows read `local`. Under WSL `hostname`
-prints the Windows machine's name, so the laptop's entry matches from Git Bash
-and from WSL alike. (The transcript archiver's `default_host_id` differs: it
-appends `-wsl` under WSL.)
+prints the Windows machine's name, so the laptop's entry matches from WSL too,
+but the rows differ: WSL has its own home folder and its own Claude sessions.
+From WSL the laptop's rows are the WSL sessions only; the Windows sessions show
+from Git Bash. (The transcript archiver's `default_host_id` differs: it appends
+`-wsl` under WSL.)
 
 An entry without `ssh` is listed when its machine is this machine, and is
 otherwise one line, `<name>: not reachable from here (its [hosts] entry has no

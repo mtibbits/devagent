@@ -160,7 +160,7 @@ draw() {
     if [[ -t 1 ]]; then
       printf '\033[H\033[2J'
     fi
-    printf 'launch: %s, every %s s (Ctrl+C stops)\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$secs"
+    printf 'launch: %s, next draw %s s after this table (Ctrl+C stops)\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$secs"
   fi
   cat "$DRAW_TMP/table" || exit "$?"
   rm -rf "${DRAW_TMP:?}"

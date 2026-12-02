@@ -571,7 +571,7 @@ $USAGE_BLOCK" ]
   _answer local; _answer nuc; _answer me@desk
   run timeout -s INT 3 "$LAUNCH" --watch 1 3>&-
   [ "$(printf '%s\n' "$output" | grep -c '^  HOST')" -ge 2 ]
-  [ "$(printf '%s\n' "$output" | grep -cE '^launch: [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:]{8}, every 1 s \(Ctrl\+C stops\)$')" -ge 2 ]
+  [ "$(printf '%s\n' "$output" | grep -cE '^launch: [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:]{8}, next draw 1 s after this table \(Ctrl\+C stops\)$')" -ge 2 ]
 }
 
 @test "watch: an interrupt kills the queries, removes the draw and exits 130 or 143" {
