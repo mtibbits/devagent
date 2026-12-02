@@ -306,7 +306,8 @@ _bound_agents() { grep -oE 'subagent_type: devagent:[A-Za-z0-9_-]+' "$1" | sed '
   name="$(_drafter_name)"
   [ -n "$name" ]
   # Self-check: a typo'd binding is read back as written, so it cannot equal the
-  # name. A mistyped binding silently falls back to general-purpose.
+  # name. The Agent tool rejects a mistyped subagent_type as an unknown agent
+  # type, which would stop every dispatched draft.
   planted="$BATS_TEST_TMPDIR/planted.md"
   # shellcheck disable=SC2016  # literal backticks: the planted markdown code span
   printf '%s\n' 'use `subagent_type: devagent:plan-draftr` here' >"$planted"
@@ -323,6 +324,13 @@ _bound_agents() { grep -oE 'subagent_type: devagent:[A-Za-z0-9_-]+' "$1" | sed '
   grep -qi 'every planner dispatch' <<<"$para"
   grep -qi 'operator' <<<"$para"
   grep -qi 'retry' <<<"$para"
+  # The stale-session rule (#839): an unknown agent type STOPs the draft, and the
+  # planner is never re-dispatched as general-purpose.
+  grep -qi 'unknown agent type' <<<"$para"
+  grep -q 'STOP' <<<"$para"
+  grep -qi 'restart the session' <<<"$para"
+  # shellcheck disable=SC2016  # literal backticks: the contract's code span
+  grep -qi 'never retry as `general-purpose`' <<<"$para"
   # Documented home: the draft command names the agent.
   grep -qF "devagent:$name" "$REPO/commands/draft.md"
 }

@@ -52,12 +52,13 @@ conversation".
    use the Agent tool with `subagent_type: devagent:plan-drafter`; they differ
    only in the `model:` override (the tier, or none). The agent pins no model,
    so a dispatch with no `model:` runs at the session model and both `inherit`
-   records in rule 5 stay true. A mistyped agent name silently falls back to
-   `general-purpose` and its full tool set, so the name is test-pinned. If the
-   Agent tool rejects the planner as an unknown agent type (a session that
-   loaded its agents before this one existed), STOP and tell the operator to
-   restart the session; never retry as `general-purpose`, which silently
-   restores the tool cost this agent removes.
+   records in rule 5 stay true. The Agent tool rejects an unknown agent type
+   rather than substituting `general-purpose`, so a mistyped name would stop
+   every dispatched draft; the name is test-pinned. If the Agent tool rejects
+   the planner as an unknown agent type (a session that loaded its agents
+   before this one existed), STOP and tell the operator to restart the session
+   or to instruct "plan inline"; never retry as `general-purpose`, which
+   silently restores the tool cost this agent removes.
 
    **Why rc 1 must STOP (#561).** Before #561 this rule resolved the tier with
    `$(… || true)`, which mapped rc 1, 2 and 3 alike to an empty string ⇒ "stay
