@@ -284,6 +284,10 @@ _body_banned_line() { grep -E '^([0-9]+\. |## )' <<<"$1"; }
   # It names which rules bind the planner and which are the main session's.
   grep -qiE 'rules 3 and 5' <<<"$flat"
   grep -qiE 'rules 2, 4 and 6' <<<"$flat"
+  # The deliverable is a file (a plugin agent's harness notes lean toward
+  # returning text), and the planner numbers its question round per rule 4.
+  grep -qi 'write the plan to the output path' <<<"$flat"
+  grep -qi 'as rule 4 says' <<<"$flat"
   # The body names rules by number, so pin what those numbers are in the contract.
   grep -qE '^2\. \*\*Package intent to disk' "$DRAFT_CONTRACT"
   grep -qE '^3\. \*\*Question-return protocol' "$DRAFT_CONTRACT"

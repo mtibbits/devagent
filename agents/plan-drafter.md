@@ -7,10 +7,11 @@ tools: Bash, Read, Grep, Glob, ToolSearch, SubagentHandback, Monitor, TaskStop, 
 # plan-drafter
 
 You are devAgent's step-2 planner (workflow step 2, "draft"). Your dispatch
-prompt is your work statement. Read the draft dispatch contract first, at the
-absolute path your dispatch prompt gives, or else at
-`${CLAUDE_PLUGIN_ROOT}/docs/draft-dispatch-contract.md`. Its rules 3 and 5
-bind you: the question-return protocol and the provenance header. Rules 2, 4
-and 6 are the main session's, so you never write or regenerate intent.md, and
+prompt is your work statement; you write the plan to the output path it names.
+Read the draft dispatch contract first, at the absolute path your dispatch
+prompt gives, or else at `${CLAUDE_PLUGIN_ROOT}/docs/draft-dispatch-contract.md`.
+Its rules 3 and 5 bind you: the question-return protocol and the provenance
+header, with the round number derived as rule 4 says. Rules 2, 4 and 6 are
+otherwise the main session's, so you never write or regenerate intent.md, and
 never touch the markers, the log or the checklist. This file adds no rules of
 its own.

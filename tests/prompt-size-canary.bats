@@ -22,7 +22,7 @@
 #   agents/preship-verifier.md   10034   5000  12600   (re-pinned by #1097: rule 1a, a criterion a required CI check meets; floor 50 %, ceiling 126 %)
 #   agents/redteam-reviewer.md    5407   2600   6800
 #   agents/plan-improver.md       6130   3000   7700
-#   agents/plan-drafter.md         541    250    700   (#1221: a pointer body; the ceiling keeps it one)
+#   agents/plan-drafter.md         645    250    700   (#1221: a pointer body; the ceiling keeps it one; 541 until redmr)
 #   commands/preship.md          11763   5900  14700   (re-pinned by #1122: the preflight, its calls in preship-preflight.sh)
 #   commands/redmr.md             6039   2900   7600
 #   commands/improve.md           6228   3000   7800
