@@ -631,7 +631,9 @@ $USAGE_BLOCK" ]
   grep -q 'DEVAGENT_LAUNCH_QUERY_SECS' "$PLUGIN_ROOT/tests/README.md"
   # Positive control, then absent from the suite-child list (one-run knob, not a pin).
   grep -q 'SUITE_CHILD_UNSET=' "$PLUGIN_ROOT/scripts/lib/config.sh"
-  ! sed -n '/^SUITE_CHILD_UNSET=/,/)/p' "$PLUGIN_ROOT/scripts/lib/config.sh" | grep -q DEVAGENT_LAUNCH_QUERY_SECS
+  child_list="$(sed -n '/^SUITE_CHILD_UNSET=/,/)/p' "$PLUGIN_ROOT/scripts/lib/config.sh")"
+  [ -n "$child_list" ]
+  run ! grep -q DEVAGENT_LAUNCH_QUERY_SECS <<<"$child_list"
 }
 
 @test "heartbeat: an unattended --list writes no entry beat" {
@@ -767,7 +769,7 @@ _hosts_section() {
   run python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" list-tables "$rendered"
   [ "$status" -eq 0 ]
   [[ "$output" == *"project.p"* ]]        # positive control: the tables are listed
-  ! grep -qE '^(hosts|launch)' <<<"$output"
+  run ! grep -qE '^(hosts|launch)' <<<"$output"
 }
 
 @test "docs: FR-144 names the table" {
