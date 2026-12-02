@@ -95,7 +95,9 @@ devAgent/
 │                            #   allowlist (#1220) + disallowedTools, bound by the core-preship/
 │                            #   core-redmr/core-improve skills' `context: fork` + `agent:`. NB plugin.json
 │                            #   must NOT gain an "agents" key — it REPLACES this default scan
-│                            #   rather than adding.
+│                            #   rather than adding. #1222: + branch-reviewer (step 15), same
+│                            #   `tools:` + disallowedTools lines but NO effort pin, bound at
+│                            #   dispatch by commands/review.md's `subagent_type`, not by a skill.
 ├── hooks/                   # PreToolUse hooks: git-guard.sh (opt-in git-reflex guard, #352); hooks.json
 ├── libexec/                 # #932: long-run.sh, the long-run wrapper (§7.3). Outside scripts/ on purpose:
 │                            #   the `scripts/*` grants of every command and skill must not reach a
@@ -1286,7 +1288,7 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 | 12 | `/devagent:commit` | script | `commit.sh` — `commit_template.md`, `-s` (DCO), strips `(1M context)` |
 | 13 | `/devagent:analyze` | script | the project's `analyze` family — `cmake` \| `shellcheck` \| `none` (§18); depends on commit per §11 |
 | 14 | `/devagent:draftmr` | skill | `core-draft-mr`, fills `mr_template.md` |
-| 15 | `/devagent:review` | skill | `superpowers:requesting-code-review` (superpowers absent ⇒ the wrapper's own dispatched-review fallback + nudge, #541) |
+| 15 | `/devagent:review` | skill | `superpowers:requesting-code-review` (superpowers absent ⇒ the wrapper's own dispatched-review fallback + nudge, #541); the reviewer is dispatched as `devagent:branch-reviewer` on both paths (#1222) |
 | 16 | `/devagent:redmr` | skill | `core-redmr` using `templates/redteam_mr.md`; also carries the always-run **spec-touch question** (#435) — a diff that adds/renames/removes a config key, command, hook, or top-level directory with no matching spec change is flagged `[MAJOR]` |
 | 17 | `/devagent:preship` | skill | `core-preship` — fresh-context AC/findings/push-preview verification + the **spec-touch verification** (#435; adds/renames/removes of a spec-relevant surface must carry a spec change or FAIL); ordering enforced by next.sh dispatch AND a ship.sh hard gate on non-terminal preship (absent step ⇒ no gate) (#149); main-session preflight (#1122): `preship-evidence.sh --attestable-exit` stops pre-dispatch; `claims-check.sh` reports stale `mr.md` claims for correction; never passes; rule 1a (#1097): the verifier runs `preship-deferred.sh`, quotes its `self-certification warning:` line (it fails nothing), and verifies a criterion a required check meets at the merged head by its static half, recorded as `deferred to CI at merge: <check>`; a hand Git Bash transcript stands in only where `issue.md` says the job cannot exercise the behaviour or the backend has no `mr-checks`; `commands/preship.md` packages `imPlan.md` only for a project with `required_checks` |
 | 18 | `/devagent:ship` | script | `ship.sh` — honors `permissions.push_mr` and `ship_as_draft`; triggers `on_ship`; if `fork_first=true`, fork first then reference upstream. On the local code backend (#1016) it pushes nothing, asks no `push_mr`, prints its plan at every ship and writes a local MR record (§9.2) |
@@ -2435,7 +2437,10 @@ A step's tier is resolved in this order (first hit wins):
    redmr and preship), passed as an explicit Agent-tool `model` parameter when nothing
    resolves. The property is the binding, not the step number: converting a
    further step needs no edit here. For every other step, an unresolved tier
-   still means "inherit the session model".
+   still means "inherit the session model". Step 15 (review) binds its agent
+   at dispatch (`subagent_type: devagent:branch-reviewer`, #1222), not through
+   a `context: fork` + `agent:` skill, so this rung does not apply to it: an
+   unresolved review tier still inherits.
 
    The default deliberately does NOT live in the agent's frontmatter, and the
    agents carry no `model:` pin (only `effort`). Measured at 2.1.211: the Agent
@@ -2523,7 +2528,8 @@ skill files, summarized here so the mechanism is discoverable:
   that reads the artifacts from disk instead of inheriting the author's
   conversation is what makes the check adversarial. Dispatch is
   unconditional; the model override is the §7.4 tier (empty ⇒ inherit, except
-  5/16/17 ⇒ agent default, §7.4 rung 5). **Steps 5, 16 and 17 are bound
+  5/16/17 ⇒ agent default, §7.4 rung 5; step 15 binds at dispatch and still
+  inherits). **Steps 5, 16 and 17 are bound
   structurally** (#458/#527): `skills/core-improve`, `skills/core-redmr` and
   `skills/core-preship` carry
   `context: fork` + `agent: devagent:<agent>` (plus, since #584, the #548
@@ -2573,15 +2579,20 @@ resolution, the verbatim artifact write, dispatch-lint, the failure protocol)
 bind the MAIN session, while their skills became fork prompts bound to the agents
 that carry the procedure.
 
-**Why review (step 15) is the one unbound checking step** — the asymmetry is a
+**Why review (step 15) is bound at dispatch, not structurally** — the asymmetry is a
 boundary, not an oversight:
 
-- **Step 15 (review)** cannot be converted as things stand: `commands/review.md`
+- **Step 15 (review)** cannot be bound through a skill: `commands/review.md`
   wraps the upstream `superpowers:requesting-code-review` skill, which devAgent
-  does not own and cannot add frontmatter to. Binding it would first require
-  vendoring that contract. A devAgent-authored degraded review path is NOT
-  vendoring (#541): nothing is copied from superpowers; the upstream skill
-  remains the preferred implementation and the binding boundary stands.
+  does not own and cannot add frontmatter to. Binding it that way would first
+  require vendoring that contract. Since #1222, review.md overrides only the
+  skill's dispatch line: the reviewer runs as `devagent:branch-reviewer`
+  (read-only, tool-limited, no model or effort pin) on the upstream path, the
+  fallback and the 5a re-dispatch, while the upstream template still fills the
+  prompt. The boundary now sits at the prompt, not at the dispatch. A
+  devAgent-authored degraded review path is NOT vendoring (#541): nothing is
+  copied from superpowers; the upstream skill remains the preferred
+  implementation.
 
 ### 7.5 Wrong-scope refusal (#572)
 

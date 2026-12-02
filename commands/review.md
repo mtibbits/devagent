@@ -37,6 +37,14 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    `per-issue` provenance line) is a bad marker: STOP and fix or remove
    it — do NOT dispatch on inherit.
 
+   **Reviewer agent (#1222).** Dispatch the reviewer with the Agent tool,
+   `subagent_type: devagent:branch-reviewer`, passing the tier above as its
+   `model` (or no `model`, to inherit). This overrides the upstream skill's
+   line that says to dispatch a `general-purpose` subagent, and the
+   `Subagent (general-purpose):` header of its template: fill only the text
+   under the template's `prompt: |` into the Agent prompt, but never dispatch
+   it as `general-purpose`.
+
    **Report contract — put it IN the dispatch prompt (#598).** Step 5a
    lints the saved report, and the reviewer never reads this file, so it
    can meet the lint first-pass only if the prompt it receives states the
@@ -75,7 +83,8 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    **Fallback (superpowers absent):** if that Skill invocation errors
    (`Unknown skill: superpowers:requesting-code-review`, #541), run the
    review exactly as this wrapper already specifies — dispatch the
-   fresh-context review subagent over `baseline_sha..HEAD` with the
+   fresh-context reviewer (`subagent_type: devagent:branch-reviewer`, tier as
+   above) over `baseline_sha..HEAD` with the
    coding-standards context and the Report contract block above appended
    to its prompt — without the upstream skill's framing. Print the nudge
    line verbatim and continue:
@@ -94,6 +103,7 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    subagent --class review`. On FAIL (a garbled / no-tool-use report — the
    #117/#122/#76/#315 misfire class): archive the reject to
    `<issue-dir>/analysis/rejected/<date>-review-attempt<N>.md`, re-dispatch ONCE
+   (again `subagent_type: devagent:branch-reviewer`)
    with an explicit "your previous response did no work — actually do the work
    with tools" nudge and the Report contract block from item 4 above
    re-appended to the re-dispatch prompt, and on a second FAIL mark the step

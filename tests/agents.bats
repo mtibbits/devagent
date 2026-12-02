@@ -17,6 +17,8 @@
 # harness that ignores `tools:` still denies Write/Edit. The form was probed on
 # Linux and Windows at #1220; the `disallowed-tools-enforced` rung baseline in
 # evals/smoke/smoke.json records that evidence per host.
+# #1222: + the step-15 reviewer (branch-reviewer), dispatched by commands/review.md's
+# subagent_type binding; it pins neither model nor effort.
 
 load 'lib/bats-helpers'
 load 'helpers/common'
@@ -26,6 +28,7 @@ REPO="${BATS_TEST_DIRNAME}/.."
 PRESHIP="$REPO/agents/preship-verifier.md"
 REDTEAM="$REPO/agents/redteam-reviewer.md"
 IMPROVE="$REPO/agents/plan-improver.md"
+REVIEWER="$REPO/agents/branch-reviewer.md"
 TOOLS_LINE='tools: Bash, Read, Grep, Glob, ToolSearch, SubagentHandback, Monitor, TaskStop, WebFetch'   # #1220: change only with a new two-host probe, recorded in the rung baseline
 # \bEdit\b cannot match inside NotebookEdit: no word boundary between k and E.
 # Keep in step with WRITE in tests/helpers/smoke_rung_record.py.
@@ -36,16 +39,18 @@ setup() {
     FM_PRESHIP="$(skill_frontmatter "$PRESHIP")"
     FM_REDTEAM="$(skill_frontmatter "$REDTEAM")"
     FM_IMPROVE="$(skill_frontmatter "$IMPROVE")"
+    FM_REVIEWER="$(skill_frontmatter "$REVIEWER")"
 }
 # Only a test that built a project fixture (devagent_test_setup) has one to remove.
 teardown() { [ -z "${DEVAGENT_TMP:-}" ] || devagent_test_teardown; }
 
-@test "all three checker agents exist at the plugin's auto-discovered agents/ root (#458/#527)" {
+@test "the checker agents and the step-15 reviewer exist at the plugin's auto-discovered agents/ root (#458/#527/#1222)" {
   # agents/ is scanned by default; plugin.json must NOT gain an "agents" key —
   # that REPLACES the default scan rather than adding to it.
   [ -s "$PRESHIP" ]
   [ -s "$REDTEAM" ]
   [ -s "$IMPROVE" ]
+  [ -s "$REVIEWER" ]
   run grep -c '"agents"' "$REPO/.claude-plugin/plugin.json"
   [ "$output" -eq 0 ]
 }
@@ -56,6 +61,9 @@ teardown() { [ -z "${DEVAGENT_TMP:-}" ] || devagent_test_teardown; }
   run grep -c '^name: redteam-reviewer$' <<<"$FM_REDTEAM"
   [ "$output" -eq 1 ]
   run grep -c '^name: plan-improver$' <<<"$FM_IMPROVE"
+  [ "$output" -eq 1 ]
+  # #1222: review.md binds the reviewer by subagent_type (the #1222 binding test).
+  run grep -c '^name: branch-reviewer$' <<<"$FM_REVIEWER"
   [ "$output" -eq 1 ]
   # The skills bind these exact names; a typo'd agent: silently falls back to
   # general-purpose (no system prompt, no tool denial, no isolation).
@@ -69,7 +77,7 @@ teardown() { [ -z "${DEVAGENT_TMP:-}" ] || devagent_test_teardown; }
 
 @test "all checker agents deny Write/Edit with the camelCase agent spelling (#458/#527)" {
   local fm
-  for fm in "$FM_PRESHIP" "$FM_REDTEAM" "$FM_IMPROVE"; do
+  for fm in "$FM_PRESHIP" "$FM_REDTEAM" "$FM_IMPROVE" "$FM_REVIEWER"; do
     run grep -c '^disallowedTools:' <<<"$fm"
     [ "$output" -eq 1 ] || { echo "no disallowedTools in: $fm" >&2; false; }
     grep -qE '^disallowedTools:.*\bWrite\b' <<<"$fm"
@@ -83,7 +91,7 @@ teardown() { [ -z "${DEVAGENT_TMP:-}" ] || devagent_test_teardown; }
 
 @test "#1220 every checker agent carries the probe-verified tools: allowlist beside its deny line" {
   local fm
-  for fm in "$FM_PRESHIP" "$FM_REDTEAM" "$FM_IMPROVE"; do
+  for fm in "$FM_PRESHIP" "$FM_REDTEAM" "$FM_IMPROVE" "$FM_REVIEWER"; do
     run grep -c '^tools:' <<<"$fm"
     [ "$output" -eq 1 ] || { echo "want exactly one tools: line in: $fm" >&2; false; }
     [ "$(grep '^tools:' <<<"$fm")" = "$TOOLS_LINE" ] || { echo "tools: line drifted from the probe-verified form in: $fm" >&2; false; }
@@ -103,7 +111,7 @@ teardown() { [ -z "${DEVAGENT_TMP:-}" ] || devagent_test_teardown; }
   # Belt-and-braces over the equality pin: these legs guard the constant
   # itself, and keep the #529 caveat ("you keep Bash") true.
   local fm
-  for fm in "$FM_PRESHIP" "$FM_REDTEAM" "$FM_IMPROVE"; do
+  for fm in "$FM_PRESHIP" "$FM_REDTEAM" "$FM_IMPROVE" "$FM_REVIEWER"; do
     grep -qE '^tools:.*\bBash\b' <<<"$fm" || { echo "no Bash in tools: of: $fm" >&2; false; }
     grep -qE '^tools:.*\bRead\b' <<<"$fm" || { echo "no Read in tools: of: $fm" >&2; false; }
   done
@@ -124,6 +132,46 @@ teardown() { [ -z "${DEVAGENT_TMP:-}" ] || devagent_test_teardown; }
     run grep -c '^model:' <<<"$fm"
     [ "$output" -eq 0 ] || { echo "agent pins a model — rc 2 becomes unreachable" >&2; false; }
   done
+}
+
+@test "#1222 branch-reviewer pins neither model nor effort (review keeps the tier-or-inherit dispatch and the session effort)" {
+  # Same measured reason as the checkers' no-model test above: a model pin would
+  # make review.md's omit-to-inherit dispatch unreachable. Unlike the checkers,
+  # review pins no effort either, so it keeps today's session effort.
+  [ -n "$FM_REVIEWER" ] || { echo "no frontmatter: $REVIEWER" >&2; false; }
+  run grep -c '^model:' <<<"$FM_REVIEWER"
+  [ "$output" -eq 0 ] || { echo "branch-reviewer pins a model" >&2; false; }
+  run grep -c '^effort:' <<<"$FM_REVIEWER"
+  [ "$output" -eq 0 ] || { echo "branch-reviewer pins an effort" >&2; false; }
+}
+
+@test "#1222 review.md binds branch-reviewer by its name: on all three dispatch paths" {
+  local name review sp fb rt flat line
+  name="$(sed -n 's/^name: //p' <<<"$FM_REVIEWER")"
+  [ -n "$name" ]
+  review="$REPO/commands/review.md"
+  # Every binding names the agent. A floor, not equality, so a later legitimate
+  # binding does not red; an Agent-tool subagent_type typo would not dispatch it.
+  run grep -oE 'subagent_type: devagent:[A-Za-z0-9_-]+' "$review"
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -ge 3 ] || { echo "want >= 3 bindings, got ${#lines[@]}" >&2; false; }
+  for line in "${lines[@]}"; do
+    [ "$line" = "subagent_type: devagent:$name" ] || { echo "binding drift: $line" >&2; false; }
+  done
+  # Each dispatch path holds its own binding; same ranges as tests/dispatch-lint.bats.
+  # The backticks below are literal markdown code markup, not an expansion.
+  # shellcheck disable=SC2016
+  sp="$(sed -n '/Invoke `superpowers:requesting-code-review` with the diff scope/,/Fallback (superpowers absent)/p' "$review")"
+  fb="$(sed -n '/Fallback (superpowers absent)/,/recommended: claude plugin install/p' "$review")"
+  rt="$(sed -n '/^5a\. \*\*Report validation/,/^6\. /p' "$review")"
+  [ -n "$sp" ] && [ -n "$fb" ] && [ -n "$rt" ] || { echo "a region marker moved" >&2; false; }
+  grep -qF "subagent_type: devagent:$name" <<<"$sp" || { echo "superpowers path lacks the binding" >&2; false; }
+  grep -qF "subagent_type: devagent:$name" <<<"$fb" || { echo "fallback path lacks the binding" >&2; false; }
+  grep -qF "subagent_type: devagent:$name" <<<"$rt" || { echo "5a re-dispatch lacks the binding" >&2; false; }
+  # The override of the skill's general-purpose line is pinned on its wording.
+  flat="$(tr -s ' \n' '  ' <<<"$sp")"
+  grep -qF 'This overrides the upstream skill' <<<"$flat" || { echo "override sentence missing" >&2; false; }
+  grep -qF 'never dispatch it as `general-purpose`' <<<"$flat" || { echo "override wording missing" >&2; false; }
 }
 
 @test "preship-verifier names all five verifications (#458)" {
@@ -181,7 +229,8 @@ teardown() { [ -z "${DEVAGENT_TMP:-}" ] || devagent_test_teardown; }
   local subjects
   subjects="$(grep -rln 'disallowedTools' "$REPO/agents")"
   run grep -c . <<<"$subjects"
-  [ "$output" -ge 3 ]
+  [ "$output" -ge 4 ]
+  grep -qxF "$REVIEWER" <<<"$subjects" || { echo "branch-reviewer is not a #529 subject" >&2; false; }
   local f header
   while IFS= read -r f; do
     # Scope to the header slice (frontmatter + intro, above ## Operating rules):
