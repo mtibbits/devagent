@@ -643,8 +643,8 @@ tracker.
 - FR-85: devagent's doctor checks the config, the required fields, the
   source and devdoc directories, the modes of the state and secrets files,
   template resolution, and each backend's credential and reachability, for
-  one project or all; it changes no state, and warns about a missing
-  companion plugin. {refines: SR-12}
+  one project or all; it changes no state other than clearing the hook
+  stamp cache, and warns about a missing companion plugin. {refines: SR-12}
 
 ### Gates, trust and unattended callers
 

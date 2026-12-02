@@ -13,10 +13,13 @@
 # PostToolUse feedback channel). Fires at most once per identical untracked state.
 # STRING-MATCH only (#352 KNOWN GAPS). NO `set -e`.
 
+# The library path is a builtin computation (no subshell, no dirname): the fast path
+# below starts no process (#1234).
+case ${BASH_SOURCE[0]} in */*) _hc_dir=${BASH_SOURCE[0]%/*} ;; *) _hc_dir=. ;; esac
 # shellcheck source=/dev/null
-source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/hook-common.sh" 2>/dev/null || exit 0
+source "$_hc_dir/lib/hook-common.sh" 2>/dev/null || exit 0
 
-hook_enabled preship_dirty_tree || exit 0
+hook_gate preship_dirty_tree || exit 0   # opt-in default-off; a fresh stamp answers (#1234)
 hook_overridden DEVAGENT_PRESHIP_DIRTY_TREE_OVERRIDE && exit 0
 
 input="$(hook_read_input)"

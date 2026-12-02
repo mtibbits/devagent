@@ -1,6 +1,8 @@
 #!/usr/bin/env bats
 # #352: the opt-in git-reflex guard PreToolUse hook. Drive hooks/git-guard.sh
 # directly with the tool-use JSON on stdin (exit 2 = deny, exit 0 = allow).
+# #1234: hook calls now leave stamps under $DA_HOME/state/hook-stamps; a test that
+# restores a config with its OLD mtime must first `rm -rf "$DA_HOME/state/hook-stamps"`.
 load 'helpers/common'
 
 HOOK() { echo "$DEVAGENT_ROOT/hooks/git-guard.sh"; }

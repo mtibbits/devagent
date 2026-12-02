@@ -3,6 +3,8 @@
 # UNTRACKED files (`^??`) in the issue worktree (exit 2 = PostToolUse feedback) — the
 # class ship.sh's #148 gate EXCLUDES. Opt-in default-off, fail-open, fires once per
 # identical untracked state, respects .gitignore.
+# #1234: hook calls now leave stamps under $DA_HOME/state/hook-stamps; a test that
+# restores a config with its OLD mtime must first `rm -rf "$DA_HOME/state/hook-stamps"`.
 
 . "${BATS_TEST_DIRNAME}/lib/hermetic-env.bash"
 

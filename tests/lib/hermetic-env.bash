@@ -14,6 +14,7 @@ unset DEVAGENT_ACTIVE_PROJECT DEVAGENT_ACTIVE_ISSUE DEVAGENT_SUITE_JOBS DEVAGENT
 unset DEVAGENT_COLLECT_TIMEOUT   # #1122: claims-check's one-run pytest collection bound
 unset DEVAGENT_DEVDOC_LOCK_DEADLINE   # #749: a run's shared lock deadline must not leak in from a calling cleanup
 unset DEVAGENT_DEVDOC_SYNC_SECS   # #1148: cleanup's devDoc sync budget (a one-run knob)
+unset DEVAGENT_TEST_HOOK_STAMP_SEAM   # #1234: the hook stamp's slow-path test seam; a test sets it per invocation
 unset DEVAGENT_UNATTENDED   # #961: a launcher's unattended marker; unset on EVERY source, so a test that needs it sets it after its fixtures
 unset CLAUDE_CODE_SESSION_ID DEVAGENT_WATCHDOG_TRANSCRIPT DEVAGENT_WATCHDOG_WRAP   # #932: the session id the heartbeat is keyed by, check's transcript path and the launcher's wrapping opt-in; on every source, like the marker
 # #731: cleanup runs the transcript archiver, which reads ${CLAUDE_CONFIG_DIR:-~/.claude}

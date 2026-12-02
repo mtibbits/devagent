@@ -4,6 +4,8 @@
 # PreToolUse JSON on stdin (exit 2 = deny, exit 0 = allow). Opt-in default-off; fires
 # only for a `git commit` missing -s when an issue is active for the resolved project
 # AND cwd is under that project's source_dir.
+# #1234: hook calls now leave stamps under $DA_HOME/state/hook-stamps; a test that
+# restores a config with its OLD mtime must first `rm -rf "$DA_HOME/state/hook-stamps"`.
 
 . "${BATS_TEST_DIRNAME}/lib/hermetic-env.bash"
 
