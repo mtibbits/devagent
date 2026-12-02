@@ -11,7 +11,7 @@
 # Knobs (files beside the copy):
 #   .mode   one of pass (default) quarantine no-nonce wrong-nonce free-text
 #           bad-code not-json exit1 sleep echo-ticket budget unknown-option
-#           no-read
+#           no-read; one line per call, in order, the last line repeating
 #   .globs  when present, its one line is printed as the reply's globs line
 # The reply mirrors the CLI's `--output-format json` envelope (measured on
 # 2.1.333, Issue-717 Task 2 C1 and C3): one object, `result` the reply text.
@@ -21,8 +21,14 @@ if [ "$#" -eq 1 ] && [ "$1" = --version ]; then
   echo '0.0.0-stub (Claude Code)'
   exit 0
 fi
+# .mode holds one line per call, in order; the last line repeats.
 mode=pass
-[ ! -f "$d/.mode" ] || mode="$(head -n 1 "$d/.mode")"
+if [ -f "$d/.mode" ]; then
+  k=1
+  [ ! -f "$d/.calls" ] || k=$(( $(wc -l < "$d/.calls") + 1 ))
+  mode="$(sed -n "${k}p" "$d/.mode")"
+  [ -n "$mode" ] || mode="$(tail -n 1 "$d/.mode")"
+fi
 printf '%s\n' "$mode" >> "$d/.calls"
 : > "$d/.argv"
 for w in "$@"; do printf '[%s]\n' "$w" >> "$d/.argv"; done

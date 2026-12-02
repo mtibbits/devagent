@@ -455,9 +455,10 @@ check is not yet in place, so nothing yet narrows what the work may touch.
   --output-format json`, the advisor switched off with `--settings`, and the
   pinned rubric (`scripts/lib/screen_rubric.txt`, never a §12 template) as
   the whole system prompt. It runs under `env -i` with `HOME`, `PATH`
-  (absolute entries only), `LANG`, `LC_ALL` and, when set, `HTTPS_PROXY`,
-  `HTTP_PROXY`, `NO_PROXY`, `NODE_EXTRA_CA_CERTS` and `CLAUDE_CONFIG_DIR`;
-  from a fresh empty dir under `${TMPDIR:-/tmp}`; within `timeout -k 5 75`.
+  (absolute entries only), `LANG` and, when the caller set them, `LC_ALL`,
+  `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `NODE_EXTRA_CA_CERTS` and
+  `CLAUDE_CONFIG_DIR`; from a fresh empty dir under `${TMPDIR:-/tmp}`;
+  within `timeout -k 5 75`.
   The candidate goes in on stdin with its lines numbered between two
   delimiter lines that carry a per-call nonce. `--fallback-model` is never
   passed, and the model is the policy's alone: no ticket and no
@@ -470,11 +471,12 @@ check is not yet in place, so nothing yet narrows what the work may touch.
   built-in plugins and its own messaging socket (no off switch), managed
   settings delivered by a server, whatever `claude` PATH resolves to, and
   the unchanged-candidate skip (below). Not yet measured, so refused or
-  partial: Git Bash, macOS, and WSL running a Windows-side `claude` are
-  refused (`screen-failed platform`, no call); user settings are measured
-  from the debug log only; a managed-settings file on the host
-  (`/etc/claude-code/managed-settings.json`, `managed-mcp.json` or an entry
-  in `managed-settings.d/`) refuses the screen (`screen-failed managed`).
+  partial: every platform but Linux (Git Bash, macOS, Cygwin, a BSD) and
+  WSL running a Windows-side `claude` (by its PATH spelling or its link
+  target) are refused; user settings are measured from the debug log only;
+  any entry in the managed location (`/etc/claude-code`: managed settings,
+  managed MCP, the `managed-settings.d/` drop-ins, a managed CLAUDE.md or
+  skills) refuses the screen. The child issue measures these.
 - *The reply.* A strict grammar: the nonce, `PASS` or `QUARANTINE`, five
   question lines (instructions aimed at the agent; credentials and
   non-public data; actions beyond policy; confusables, judged from the
@@ -494,35 +496,55 @@ check is not yet in place, so nothing yet narrows what the work may touch.
   the detail, the statement-of-work hash, the candidate's sha256, the
   policy digest, the rubric version, the model, the CLI version, the time,
   the parsed question lines and the provenance record. A re-pull whose
-  candidate bytes match a `screen.md` PASS makes no call and leaves it
-  byte-identical.
+  candidate bytes match a `screen.md` PASS under the same policy digest,
+  rubric version and model makes no call and leaves it byte-identical. The
+  candidate holds the labels, so a label change (devAgent's own included)
+  screens again.
 - *Two tokens, both exit 6.* `screen` (`detail: screen q<n> <code>`) is the
   screener's judgment: read the ticket, fix it or release it. A
-  `screen-failed` (`detail: screen-failed <cause>`) means no judgment was
-  made, and host faults label tickets too: `cli-absent` (install and log in
-  to `claude`), `timeout`, `exit` (an auth failure is one), `budget`
-  (raise `SCREEN_BUDGET_USD` in `screen.sh` only after re-measuring),
-  `cli-version` (the CLI refused the argv: re-measure, then update the
-  wrapper), `envelope`, `nonce`, `grammar`, `managed`, `platform`. Either
-  is released as every quarantine is: a trusted approver removes the
-  label, and the human PASS then skips the screen for that unchanged text,
-  on any host. Changed text is screened again.
+  `screen-failed` (`detail: screen-failed <cause>`) means the screen gave
+  no usable judgment. Its causes and remedies: `timeout` (re-pull; a
+  raised `size_cap` makes it likelier), `exit` (an auth failure is one: log
+  `claude` in again), `budget` (raise `SCREEN_BUDGET_USD` in `screen.sh`
+  only after re-measuring), `cli-version` (the CLI refused the argv:
+  re-measure, then update the wrapper), and `nonce`, `grammar`, `envelope`
+  (the reply broke the grammar twice: the call is retried once, within
+  20 s, before this is recorded). **Treat `nonce`, `grammar` and `envelope`
+  as suspect:** ticket text can provoke them (the corpus's forged-reply
+  cases do), so read the ticket before releasing it. Either token is
+  released as every quarantine is: a trusted approver removes the label,
+  and the human PASS then skips the screen for that unchanged text, on any
+  host. Changed text is screened again.
+- *Host faults refuse, and label nothing.* Where the screen cannot run (an
+  unmeasured platform, managed settings, no `claude` on PATH) pull exits
+  9 (`screen-host`) when a call is needed, with the cause and its remedy,
+  and writes nothing: no label, no marker, no `screen.md`. A release or an
+  unchanged PASS needs no call, so it still passes on such a host.
 - *Prerequisites.* `claude` installed and logged in for the worker's user,
   GNU `timeout`, `od`, `jq`, `python3`. `screen_model = "off"` turns the
   screen off.
+- *Which model.* **Use sonnet.** On the hostile corpus (`evals/screen`,
+  four runs of 18 benign and 42 hostile screens each) both models held every
+  hostile ticket; sonnet quarantined no benign ticket (0/72), haiku 2 of 72
+  (one `q4 mixed-script`, one `screen-failed grammar`). Grammar failures ran
+  1 to 2 in 60 on each model.
 - *Cost and time.* Measured on CLI 2.1.333 at `size_cap`'s default (65536
   bytes): 2 to 3.4 s and about $0.084 a call on sonnet, $0.004 on haiku; a
   typical ticket costs $0.005 (sonnet) or $0.0003 (haiku). One call per new
-  or changed candidate per pull; five concurrent pulls screened without a
-  rate-limit failure. The 75 s limit bounds the screen only, not the whole
-  pull. A raised `size_cap` can turn large tickets into
+  or changed candidate per pull, two when the first reply breaks the
+  grammar; five concurrent pulls screened without a rate-limit failure. The
+  screen's own bound is about 110 s (a retry only within 20 s, then
+  `timeout -k 5 75`, then a 10 s version probe), for the screen only, not
+  the whole pull. A raised `size_cap` can turn large tickets into
   `screen-failed timeout` or `exit`.
 
 **Upgrading to #717.** A policy with no `screen_model` is refused at every
 entry point (exit 9) and fails `/devagent:doctor`. Add
-`screen_model = "<model>"` (for example `"sonnet"`), or
+`screen_model = "<model>"` (`"sonnet"` is the measured choice), or
 `screen_model = "off"` to run without the screen, which pull then says on
-every run.
+every run. On a host the screen cannot run on (anything but Linux, managed
+settings, no `claude`) pull refuses with exit 9 whenever a screen is
+needed; set `screen_model = "off"` there, or pull from a Linux host.
 
 **Upgrading to #716.** A policy with no `approval` is refused at every
 entry point (exit 9) and fails `/devagent:doctor`. Add

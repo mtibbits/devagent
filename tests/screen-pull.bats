@@ -103,19 +103,37 @@ _path_without_claude() {
     [ "$(head -n 1 <<< "$stderr")" = "pull.sh: trust: screen-failed $cause" ]
     [ "$(sed -n 2p "$DEVDOC/Issue-$n/screen.md")" = "result FAILED" ]
   done
-  # The CLI absent, a managed file: no call.
-  local before
+}
+
+@test "pull: a host the screen cannot run on refuses (9) and writes nothing to the ticket" {
+  qf_ticket '"Fix the typo in README."'
+  local before shim="$BATS_TEST_TMPDIR/uname"
   before="$(_calls)"
-  rm -f "$QB_DIR/events.tsv" "$QB_DIR/seq" "$QB_DIR/clock" "$STUB_BIN/claude"
+  # _refused <n> <cause>: exit 9 with the fixed line; no label write, no
+  # marker, no issue dir, no screen.md, nothing staged.
+  _refused() {
+    _rc 9
+    [ "$stderr" = "pull.sh: trust: the screen cannot run on this host ($2): $(screen_host_remedy "$2"); nothing was written — host-level refusal (exit 9): stop and fix the host; do not retry or work around it" ] \
+      || { echo "$2: $stderr" >&2; return 1; }
+    run ! grep -qx transition <(qf_calls)
+    [ ! -e "$DEVDOC/Issue-$1" ]
+    _empty_staging
+  }
+  # shellcheck source=/dev/null
+  source "$PLUGIN_ROOT/scripts/lib/screen.sh"
+  rm -f "$STUB_BIN/claude"
   DEVAGENT_TEST_SCREEN_CLI="$BATS_TEST_TMPDIR/absent" PATH="$(_path_without_claude)" \
     run --separate-stderr "$PULL" wid origin 40
-  _rc 6
-  [ "$(sed -n 5p "$DEVDOC/Issue-40/QUARANTINE")" = "detail: screen-failed cli-absent" ]
-  rm -f "$QB_DIR/events.tsv" "$QB_DIR/seq" "$QB_DIR/clock"
+  _refused 40 cli-absent
   : > "$BATS_TEST_TMPDIR/managed/managed-settings.json"
   run --separate-stderr "$PULL" wid origin 41
-  _rc 6
-  [ "$(sed -n 5p "$DEVDOC/Issue-41/QUARANTINE")" = "detail: screen-failed managed" ]
+  _refused 41 managed
+  rm -f "$BATS_TEST_TMPDIR/managed/managed-settings.json"
+  mkdir -p "$shim"
+  printf '#!/bin/sh\necho Darwin\n' > "$shim/uname"
+  chmod +x "$shim/uname"
+  PATH="$shim:$PATH" run --separate-stderr "$PULL" wid origin 42
+  _refused 42 platform
   [ "$(_calls)" -eq "$before" ]
 }
 
@@ -173,15 +191,16 @@ _path_without_claude() {
   [ "$(sed -n 3p "$DEVDOC/Issue-9/screen.md")" = "detail human-pass" ]
 }
 
-@test "pull: a released screen-failed quarantine passes with the CLI still absent" {
+@test "pull: a released screen-failed quarantine passes with the CLI then absent" {
   qf_ticket '"Fix the typo in README."'
-  rm -f "$STUB_BIN/claude"
-  local p
-  p="$(_path_without_claude)"
-  DEVAGENT_TEST_SCREEN_CLI="$BATS_TEST_TMPDIR/absent" PATH="$p" run --separate-stderr "$PULL" wid origin 9
+  _mode exit1
+  run --separate-stderr "$PULL" wid origin 9
   _rc 6
   [ "$(_reason 9)" = "reason screen-failed" ]
   _release
+  rm -f "$STUB_BIN/claude"
+  local p
+  p="$(_path_without_claude)"
   DEVAGENT_TEST_SCREEN_CLI="$BATS_TEST_TMPDIR/absent" PATH="$p" run --separate-stderr "$PULL" wid origin 9
   _rc 0
   [ ! -e "$DEVDOC/Issue-9/QUARANTINE" ]

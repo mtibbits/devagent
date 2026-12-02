@@ -147,7 +147,7 @@ _codes_contiguous() {
             local-backend fields-unsupported; do
     [ -n "${TRUST_REFUSAL_DETAIL[$id]:-}" ] || { echo "no detail for $id" >&2; false; }
   done
-  [ "${#TRUST_REFUSAL_DETAIL[@]}" -eq 20 ]
+  [ "${#TRUST_REFUSAL_DETAIL[@]}" -eq 21 ]
   for id in "${!TRUST_REFUSAL_DETAIL[@]}"; do
     want=9
     case "$id" in whoami-unavailable|events-unavailable) want=10 ;; esac

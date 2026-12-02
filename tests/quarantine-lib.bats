@@ -696,7 +696,7 @@ _prov_details() {
   # Every parser code (screen_parse.py codes, the single source) and every cause.
   mapfile -t details < <(python3 -I "$PLUGIN_ROOT/scripts/lib/screen_parse.py" codes | sed 's/^/screen /')
   [ "${#details[@]}" -eq 12 ]
-  for d in platform cli-absent managed timeout exit budget cli-version envelope nonce grammar; do
+  for d in timeout exit budget cli-version envelope nonce grammar; do
     details+=("screen-failed $d")
   done
   for d in "${details[@]}"; do
@@ -709,7 +709,7 @@ _prov_details() {
   done
   # Near misses, through the anchored standalone form and the marker.
   for d in 'screen q1 xl' 'screen-failed' 'screen' 'screen q6 xl' 'screen q2 fetch-run' 'screen q1 fetch-run ' \
-           'screen-failed nope' ' screen q5 xl' 'screen q1 fetch-run 3' 'screen-failed timeout x'; do
+           'screen-failed nope' 'screen-failed platform' 'screen-failed managed' ' screen q5 xl' 'screen q1 fetch-run 3' 'screen-failed timeout x'; do
     [[ ! "$d" =~ ^${QUARANTINE_DETAIL_SCREEN_RE}$ ]] || { echo "near miss '$d' matches the screen form" >&2; return 1; }
     quarantine_marker_write "$D" "$QKEY" screen 2026-11-02T10:00:00Z 41 "$d"
     [ "$(sed -n 5p "$D/QUARANTINE")" = "" ] || { echo "near miss '$d' was written" >&2; return 1; }

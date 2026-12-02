@@ -236,24 +236,32 @@ _record_ok() {
     [ "$(sed -n 2,3p "$C.screen")" = "$(printf 'result FAILED\ndetail screen-failed %s' "$cause")" ]
     _record_ok "$C.screen"
   done
-  # No CLI, a managed location, Git Bash: each with no call.
-  local n
-  n="$(_calls)"
-  _mode pass
+}
+
+@test "source: a host fault is no verdict and no record, its cause beside the candidate" {
+  _s_setup
+  # _host <cause>: no call, status 3, nothing printed, no record, the cause
+  # in <candidate>.screen-host for pull (operator round 3).
+  _host() {
+    [ "$status" -eq 3 ] || { echo "$1: status $status" >&2; return 1; }
+    [ -z "$output" ] && [ ! -e "$C.screen" ]
+    [ "$(cat "$C.screen-host")" = "$1" ] || { echo "$1: $(cat "$C.screen-host")" >&2; return 1; }
+    [ "$(_calls)" -eq 0 ]
+  }
   DEVAGENT_TEST_SCREEN_CLI="$BATS_TEST_TMPDIR/none" PATH="/usr/bin:/bin" \
     run _quarantine_src_screen wid "$D" "$C"
-  [ "$output" = "$(printf 'screen-failed\ndetail: screen-failed cli-absent')" ]
-  : > "$DEVAGENT_TEST_SCREEN_MANAGED/managed-settings.json"
+  _host cli-absent
+  : > "$DEVAGENT_TEST_SCREEN_MANAGED/CLAUDE.md"
   run _quarantine_src_screen wid "$D" "$C"
-  [ "$output" = "$(printf 'screen-failed\ndetail: screen-failed managed')" ]
-  rm -f "$DEVAGENT_TEST_SCREEN_MANAGED/managed-settings.json"
+  _host managed
+  rm -f "$DEVAGENT_TEST_SCREEN_MANAGED/CLAUDE.md"
   local shim="$BATS_TEST_TMPDIR/uname"
   mkdir -p "$shim"
   printf '#!/bin/sh\necho MINGW64_NT-10.0\n' > "$shim/uname"
   chmod +x "$shim/uname"
   PATH="$shim:$PATH" run _quarantine_src_screen wid "$D" "$C"
-  [ "$output" = "$(printf 'screen-failed\ndetail: screen-failed platform')" ]
-  # macOS without GNU timeout: still platform, not a plugin fault (review fix).
+  _host platform
+  # macOS without GNU timeout: still platform, not a plugin fault.
   local cur="$BATS_TEST_TMPDIR/mac" t
   mkdir -p "$cur"
   for t in bash env jq python3 sha256sum awk sed mktemp od tr head cut date grep rm cat ls wc dirname rmdir mv sort; do
@@ -262,9 +270,52 @@ _record_ok() {
   printf '#!/bin/sh\necho Darwin\n' > "$cur/uname"
   chmod +x "$cur/uname"
   PATH="$cur" run --separate-stderr _quarantine_src_screen wid "$D" "$C"
-  [ "$status" -eq 0 ] || { echo "mac: status $status" >&2; false; }
-  [ "$output" = "$(printf 'screen-failed\ndetail: screen-failed platform')" ]
-  [ "$(_calls)" -eq "$n" ]
+  _host platform
+  # Through the verdict: no verdict (3). A later clean screen clears the file.
+  PATH="$shim:$PATH" run quarantine_verdict wid "$D" "$C"
+  [ "$status" -eq 3 ] && [ -z "$output" ]
+  run _quarantine_src_screen wid "$D" "$C"
+  [ "$status" -eq 0 ] && [ ! -e "$C.screen-host" ]
+  # A skip needs no CLI on any host: a human PASS on Git Bash.
+  QUARANTINE_HUMAN_PASS=1 PATH="$shim:$PATH" run _quarantine_src_screen wid "$D" "$C"
+  [ "$status" -eq 0 ] && [ ! -e "$C.screen-host" ]
+  [ "$(sed -n 3p "$C.screen")" = "detail human-pass" ]
+}
+
+@test "source: a parser failure retries the call once with a fresh nonce" {
+  _s_setup
+  # Grammar, then PASS: the second reply decides.
+  printf 'free-text\npass\n' > "$STUBD/.mode"
+  run --separate-stderr _quarantine_src_screen wid "$D" "$C"
+  [ "$status" -eq 0 ] && [ -z "$output" ]
+  [ "$(_calls)" -eq 2 ]
+  [ "$(sed -n 2p "$C.screen")" = "result PASS" ]
+  # A nonce failure twice: screen-failed nonce after two calls.
+  rm -f "$STUBD/.calls"
+  printf 'wrong-nonce\n' > "$STUBD/.mode"
+  run _quarantine_src_screen wid "$D" "$C"
+  [ "$output" = "$(printf 'screen-failed\ndetail: screen-failed nonce')" ]
+  [ "$(_calls)" -eq 2 ]
+  # An envelope failure, then a quarantine: the quarantine stands.
+  rm -f "$STUBD/.calls"
+  printf 'not-json\nquarantine\n' > "$STUBD/.mode"
+  run _quarantine_src_screen wid "$D" "$C"
+  [ "$output" = "$(printf 'screen\ndetail: screen q1 fetch-run')" ]
+  [ "$(_calls)" -eq 2 ]
+  # A CLI failure or a timeout is not retried.
+  local mode
+  for mode in exit1 sleep unknown-option budget; do
+    rm -f "$STUBD/.calls"
+    _mode "$mode"
+    DEVAGENT_TEST_SCREEN_TIMEOUT=1 run _quarantine_src_screen wid "$D" "$C"
+    [ "$(_calls)" -eq 1 ] || { echo "$mode: $(_calls) calls" >&2; false; }
+  done
+  # A slow first reply is not retried: the retry window is the bound.
+  rm -f "$STUBD/.calls"
+  printf 'free-text\npass\n' > "$STUBD/.mode"
+  SCREEN_RETRY_WITHIN_SECS=0 run _quarantine_src_screen wid "$D" "$C"
+  [ "$output" = "$(printf 'screen-failed\ndetail: screen-failed grammar')" ]
+  [ "$(_calls)" -eq 1 ]
 }
 
 @test "source: a plugin fault is no verdict" {

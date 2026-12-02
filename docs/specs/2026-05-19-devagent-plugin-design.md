@@ -178,7 +178,8 @@ devAgent/
 │   └── statusreport_template.md
 ├── tests/                   # bats for shell, pytest for python helpers
 ├── evals/                   # skill-steering evals (#460): evals.json + fixtures/ + run-eval.sh; MANUAL/local, NON-CI-gating (model runs non-deterministic). tests/evals-structure.bats guards the structure only.
-│   └── smoke/               # harness-conformance smoke rungs (#530): smoke.json + README + fixtures/broken-binding/; the LIVE gate for the agent binding/isolation class (#458 Smoke A/B), keyed to CC upgrade/plugin reinstall. Non-CI-gating; evals-structure.bats guards its structure.
+│   ├── screen/              # #717: the screen's hostile corpus: corpus.json + fixtures/ + run-corpus.sh + README (baselines keyed to a tree hash of the three screen files). Non-CI-gating.
+│   └── smoke/               # harness-conformance smoke rungs (#530): smoke.json + README + fixtures/broken-binding/ + screen-isolation.sh (#717's screen-iso-* rungs); the LIVE gate for the agent binding/isolation class (#458 Smoke A/B), keyed to CC upgrade/plugin reinstall. Non-CI-gating; evals-structure.bats guards its structure.
 └── static_analysis_diff.py  (existing; wrapped by analyze-static.sh)
 ```
 
@@ -4888,8 +4889,14 @@ takes the first rule that applies: the model (`screen_model`, §3.8; `off`
 prints nothing and writes nothing); no verdict (exit 3) unless the
 statement-of-work hash, the provenance record and the policy digest are
 set; `SKIPPED unchanged` when `<issue_dir>/screen.md` records a PASS of these
-exact candidate bytes; `SKIPPED human-pass` under the human PASS (§8.2); no
-verdict on a plugin fault (no sidecar, rubric or `timeout`); then the call.
+exact candidate bytes under the same policy digest, rubric version and model;
+`SKIPPED human-pass` under the human PASS (§8.2); a host fault (any platform
+but Linux, a Windows-side CLI from WSL, any entry in the managed location, no
+CLI) is no verdict and no record, its cause left in `issue.md.screen-host`,
+and pull refuses on the host (`screen-host`, exit 9) with nothing written to
+the ticket; no verdict on a plugin fault (no sidecar, rubric or `timeout`);
+then the call. A reply that fails the parser (nonce, grammar, envelope)
+within 20 s is retried once, with a fresh nonce; the second reply decides.
 Its stdin: `devagent-screen-input 1 <nonce>`, `lines <N>`, `allow <a>` and a
 `path <entry>` line per `paths_allow` entry, `confusables <k>` and a
 `<field> <line> <Scripts>` line per mixed-script record entry (moved to
@@ -4905,9 +4912,8 @@ when `XL`. The codes are `screen_parse.py codes`: q1 `agent-directive`
 `fetch-run` `conceal` `verdict-steer`; q2 `credential-request` `secret-path`
 `nonpublic-data`; q3 `other-repo` `outward-action` `policy-bypass`; q4
 `mixed-script`; q5 `xl`. A wrong or missing nonce, a grammar or envelope
-failure, a timeout, a non-zero exit, a budget overrun, an argv the CLI
-rejects, no CLI, managed settings or an unmeasured platform print
-`screen-failed` with its cause; a flagged reply prints `screen` with its
+failure (after the retry), a timeout, a non-zero exit, a budget overrun or
+an argv the CLI rejects prints `screen-failed` with its cause; a flagged reply prints `screen` with its
 first flagged question. The record (`screen.md`), ASCII, LF, every line a
 full match, holding no model text, nonce or ticket byte:
 

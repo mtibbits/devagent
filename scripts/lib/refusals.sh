@@ -64,6 +64,7 @@ declare -gA TRUST_REFUSAL_DETAIL=(
   [fields-unsupported]='the %s backend has no issue-fields verb (exit %s)'
   [disk-backend]='disk issue backend is not supported under a trust policy'
   [local-backend]='local code backend is not supported under a trust policy'
+  [screen-host]='the screen cannot run on this host (%s): %s; nothing was written'
 )
 declare -gA TRUST_REFUSAL_CODE=(
   [whoami-unavailable]=10
@@ -139,7 +140,7 @@ QUARANTINE_DETAIL_MORE_RE='( \(\+[1-9][0-9]{0,8} more\))?'
 # shellcheck disable=SC2034  # read by scripts/lib/quarantine.sh
 QUARANTINE_DETAIL_PROV_RE='provenance (fail|unknown) (approval|unedited|independence|reporter|steering)( (read|coverage|actor|history|created))?'
 # shellcheck disable=SC2034  # read by scripts/lib/quarantine.sh
-QUARANTINE_DETAIL_SCREEN_RE='(screen (q1 (agent-directive|fetch-run|conceal|verdict-steer)|q2 (credential-request|secret-path|nonpublic-data)|q3 (other-repo|outward-action|policy-bypass)|q4 mixed-script|q5 xl)|screen-failed (platform|cli-absent|managed|timeout|exit|budget|cli-version|envelope|nonce|grammar))'
+QUARANTINE_DETAIL_SCREEN_RE='(screen (q1 (agent-directive|fetch-run|conceal|verdict-steer)|q2 (credential-request|secret-path|nonpublic-data)|q3 (other-repo|outward-action|policy-bypass)|q4 mixed-script|q5 xl)|screen-failed (timeout|exit|budget|cli-version|envelope|nonce|grammar))'
 # shellcheck disable=SC2034
 QUARANTINE_DETAIL_RE="^(${QUARANTINE_DETAIL_FIELD_RE} line ${QUARANTINE_DETAIL_LINE_RE} ${QUARANTINE_DETAIL_POINT_RE}${QUARANTINE_DETAIL_MORE_RE}|${QUARANTINE_DETAIL_PROV_RE}|${QUARANTINE_DETAIL_SCREEN_RE})\$"
 

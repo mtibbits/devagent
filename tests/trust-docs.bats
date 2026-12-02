@@ -749,9 +749,10 @@ _prov_rules() {
     'a screener the ticket persuades can print a well-formed PASS' 'measured closed on CLI 2.1.333' \
     're-measured by hand on every CLI upgrade' 'Accepted residuals' 'built-in plugins' 'messaging socket' \
     'managed settings delivered by a server' 'unchanged-candidate skip' 'Git Bash, macOS' \
-    'user settings are measured from the debug log only' 'screen-failed managed' \
-    'host faults label tickets too' 'Two tokens, both exit 6' 'a trusted approver removes the label' \
-    'GNU `timeout`, `od`' 'The 75 s limit bounds the screen only' 'A raised `size_cap`' \
+    'user settings are measured from the debug log only' 'any entry in the managed location' \
+    'Host faults refuse, and label nothing' 'Two tokens, both exit 6' 'a trusted approver removes the label' \
+    'Treat `nonce`, `grammar` and `envelope` as suspect' 'Use sonnet' \
+    'GNU `timeout`, `od`' "The screen's own bound is about 110 s" 'A raised `size_cap`' \
     '**Upgrading to #717.**' 'screen_model = "off"' "#718's egress check is not yet in place"
   _lacks pull.md "$pm" 'enforced by the flags' 'egress preflight still holds'
 }

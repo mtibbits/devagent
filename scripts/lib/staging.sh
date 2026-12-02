@@ -89,7 +89,9 @@ staging_discard() {
 # key, else `[]`) goes in allow.json — never in argv or the environment.
 # On every return everything in $STAGE_DIR but STAGE_MD and its two sidecars
 # is deleted (the post-fetch reads, allow.json, the render's stderr), so ticket
-# text is on disk outside the candidate only while the render runs.
+# text is on disk outside the candidate only while the render runs, and, under
+# #717's screen, while its call runs (the numbered input and the reply in a
+# 0700 `.screen.XXXXXX` dir beside the candidate, removed on every return).
 # SETTER-GLOBAL STAGE_SOW (the script's `sow <64 lowercase hex>`, the hex only)
 # and STAGE_REASON (the script's stderr, kept only when it is exactly `fields`
 # or `comments`, else empty: anything else could carry ticket bytes). Returns

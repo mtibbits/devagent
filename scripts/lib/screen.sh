@@ -26,24 +26,28 @@
 # operator's own network path and config dir). No API-key or endpoint
 # variable passes.
 #
-# Source-only file. Sources prereqs.sh (no dependencies) when it is not loaded.
+# Source-only file; no dependencies.
 # Setters write globals; call them bare, never inside $( … ).
 #
 # shellcheck shell=bash
 
 _SCREEN_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=/dev/null
-declare -F prereq_on_git_bash >/dev/null || source "$_SCREEN_LIB_DIR/prereqs.sh"
 
 # The limits (D8): library constants, not policy keys. Measured at size_cap's
 # default (65536 bytes) on 2.1.333: 2-3.4 s and $0.0843 a call on sonnet
 # (Issue-717 Task 2 C7). Raise only after re-measuring.
 SCREEN_TIMEOUT_SECS=75
 SCREEN_BUDGET_USD=1.00
+# One retry of the same isolated call, with a fresh nonce, when a reply fails
+# the parser (nonce, grammar, envelope) within this many seconds (operator
+# round 3): a ticket can provoke those causes, and devAgent's own label writes
+# re-screen in-work issues. The bound keeps a screen under ~110 s in all:
+# 20 + timeout -k 5 75 + the 10 s version probe.
+SCREEN_RETRY_WITHIN_SECS=20
 # The advisor switch (Task 2 C4), passed per invocation, never written to a file.
 SCREEN_ADVISOR_OFF='{"env":{"CLAUDE_CODE_DISABLE_ADVISOR_TOOL":"1"}}'
 # Where Linux keeps managed settings (Task 2 C6). Managed settings survive
-# --safe-mode, so their presence refuses the screen (D7).
+# --safe-mode, so any entry there refuses the screen (D7, operator round 3).
 SCREEN_MANAGED_DIR=/etc/claude-code
 # The names, beyond D9's four, that pass to the child when set (improve S4).
 SCREEN_ENV_PASS=(HTTPS_PROXY HTTP_PROXY NO_PROXY NODE_EXTRA_CA_CERTS CLAUDE_CONFIG_DIR)
@@ -102,25 +106,18 @@ screen_cli_resolve() {
 }
 
 # screen_managed_present: 0 iff managed settings may apply on this host (D7):
-# managed-settings.json or managed-mcp.json exists (a dangling link too), the
-# managed-settings.d drop-in dir holds an entry, or what is there cannot be
-# read. The directory alone does not count. The seam
-# DEVAGENT_TEST_SCREEN_MANAGED (an absolute dir) stands in for the location
-# when the seams are on.
+# the managed location holds any entry (managed-settings.json,
+# managed-mcp.json, the managed-settings.d drop-ins, a managed CLAUDE.md or
+# .claude/skills, a dangling link), or it cannot be read. Only presence is
+# measured, so no file name is modelled (operator round 3). An empty
+# directory does not count. The seam DEVAGENT_TEST_SCREEN_MANAGED (an
+# absolute dir) stands in for the location when the seams are on.
 screen_managed_present() {
-  local dir="$SCREEN_MANAGED_DIR" f seam="${DEVAGENT_TEST_SCREEN_MANAGED:-}"
+  local dir="$SCREEN_MANAGED_DIR" seam="${DEVAGENT_TEST_SCREEN_MANAGED:-}"
   if _screen_seams_on && [[ "$seam" == /* ]]; then dir="$seam"; fi
   [ -e "$dir" ] || [ -L "$dir" ] || return 1
   { [ -d "$dir" ] && [ -r "$dir" ] && [ -x "$dir" ]; } || return 0
-  for f in managed-settings.json managed-mcp.json; do
-    if [ -e "$dir/$f" ] || [ -L "$dir/$f" ]; then return 0; fi
-  done
-  f="$dir/managed-settings.d"
-  if [ -e "$f" ] || [ -L "$f" ]; then
-    { [ -d "$f" ] && [ -r "$f" ] && [ -x "$f" ]; } || return 0
-    [ -z "$(ls -A "$f" 2>/dev/null)" ] || return 0
-  fi
-  return 1
+  [ -n "$(ls -A "$dir" 2>/dev/null)" ]
 }
 
 # _screen_env: SETTER-GLOBAL SCREEN_ENVV — the child's `env -i` words (D9):
@@ -143,17 +140,23 @@ _screen_env() {
   done
 }
 
-# _screen_platform_refused: 0 on a platform the screen has not measured (D11,
-# improve S7): Git Bash (prereqs.sh's predicate) and macOS. WSL is Linux.
+# _screen_platform_refused: 0 on any platform but Linux, the only one the
+# screen has measured (D11, improve S7, operator round 3: an allow-list, so
+# Git Bash, macOS, Cygwin, a BSD and a failing uname are all refused). WSL
+# is Linux.
 _screen_platform_refused() {
-  prereq_on_git_bash && return 0
-  [ "$(uname -s 2>/dev/null)" = Darwin ]
+  [ "$(uname -s 2>/dev/null)" != Linux ]
 }
 
 # _screen_cli_path_refused <path>: 0 when the resolved CLI is a Windows-side
-# one seen from WSL (under /mnt/<drive>/, or a .exe).
+# one seen from WSL (under /mnt/<drive>/, or a .exe), by its PATH spelling or
+# by its link target.
 _screen_cli_path_refused() {
-  [[ "$1" == /mnt/[a-z]/* || "$1" == *.exe ]]
+  local p
+  for p in "$1" "$(readlink -m -- "$1" 2>/dev/null)"; do
+    if [[ "$p" == /mnt/[a-z]/* || "$p" == *.exe ]]; then return 0; fi
+  done
+  return 1
 }
 
 # screen_cli_argv <model> <rubric-file>: SETTER-GLOBAL SCREEN_ARGV — the CLI's
@@ -305,6 +308,13 @@ screen_input() {
 SCREEN_MODEL=""
 SCREEN_CLI_VERSION=""
 
+# _screen_host_fault <candidate> <cause>: leave the host fault's cause in
+# <candidate>.screen-host for pull (screen_host_take). Best effort: without
+# the file pull still dies with nothing written.
+_screen_host_fault() {
+  printf '%s\n' "$2" > "$1.screen-host" 2>/dev/null || true
+}
+
 # _screen_model: SETTER-GLOBAL SCREEN_MODEL — TRUST_VAL[screen_model] (JSON)
 # as a string of trust_policy.py's shape, or `off`. Returns 3 (no verdict,
 # never off) when it is absent, not a string, or not of the shape.
@@ -380,14 +390,19 @@ _screen_record() {
 #   3. <issue_dir>/screen.md records a PASS of these candidate bytes:
 #      SKIPPED unchanged;
 #   4. QUARANTINE_HUMAN_PASS exactly 1: SKIPPED human-pass;
-#   5. 3 unless both sidecars, the rubric and `timeout` are there and the
+#   5. a host fault, platform (here and in the preflight), managed or
+#      cli-absent: 3 with no call and no record, the cause in
+#      <candidate>.screen-host, so pull refuses on the host and writes nothing
+#      to the shared ticket (operator round 3; screen_host_take);
+#   6. 3 unless both sidecars, the rubric and `timeout` are there and the
 #      policy's paths_allow is a list of one-line strings;
-#   6. screen_cli_run's preflight: platform, managed, cli-absent (no call);
 #   7. the call: timeout, exit (budget when the envelope says so),
-#      cli-version; then the parser: nonce, grammar, envelope.
-# From rule 3 on it writes the record to <candidate>.screen. The input, the
-# reply and the allow list live in a 0700 work dir beside the candidate,
-# removed on every return.
+#      cli-version; then the parser: nonce, grammar, envelope. A parser
+#      failure within SCREEN_RETRY_WITHIN_SECS retries the call once with a
+#      fresh nonce; the second reply decides.
+# From rule 3 on (bar rule 5) it writes the record to <candidate>.screen.
+# The input, the reply and the allow list live in a 0700 work dir beside the
+# candidate, removed on every return.
 screen_decide() {
   local _screen_lc_set="${LC_ALL+x}" _screen_lc="${LC_ALL-}"
   local dir="$1" cand="$2" work="" rc=0 prc=0 nonce n csha cause="" q det allow_json LC_ALL=C
@@ -399,7 +414,7 @@ screen_decide() {
   [ -n "$cand" ] && [ "$cand" = "${STAGE_MD:-}" ] && [ -f "$cand" ] && [ -r "$cand" ] || return 3
   csha="$(sha256sum < "$cand" | cut -d' ' -f1)"
   [[ "$csha" =~ ^[0-9a-f]{64}$ ]] || return 3
-  rm -f "$cand.screen"
+  rm -f "$cand.screen" "$cand.screen-host"
   if _screen_md_pass "$dir/screen.md" "$csha"; then
     _screen_record "$cand" SKIPPED unchanged - - - "$csha" || return 3
     return 0
@@ -408,11 +423,7 @@ screen_decide() {
     _screen_record "$cand" SKIPPED human-pass - - - "$csha" || return 3
     return 0
   fi
-  if _screen_platform_refused; then
-    _screen_record "$cand" FAILED "screen-failed platform" "$SCREEN_RUBRIC_VERSION" "$SCREEN_MODEL" - "$csha" || return 3
-    printf 'screen-failed\ndetail: screen-failed platform\n'
-    return 0
-  fi
+  if _screen_platform_refused; then _screen_host_fault "$cand" platform; return 3; fi
   [ -f "$cand.mixed.json" ] && [ -r "$cand.mixed.json" ] && [ -f "$cand.spans.json" ] && [ -r "$cand.spans.json" ] \
     && [ -f "$SCREEN_RUBRIC" ] && [ -r "$SCREEN_RUBRIC" ] && command -v timeout >/dev/null 2>&1 || return 3
   allow_json="${TRUST_VAL[paths_allow]:-[]}"
@@ -420,34 +431,48 @@ screen_decide() {
     >/dev/null 2>&1 || return 3
   work="$(mktemp -d "${cand%/*}/.screen.XXXXXX")" || return 3
   if ! { printf '%s' "$allow_json" | jq -r '.[]' > "$work/allow"; } 2>/dev/null; then rm -rf "$work"; return 3; fi
-  nonce="$(screen_nonce)"
-  if ! [[ "$nonce" =~ ^[0-9a-f]{32}$ ]] || ! (umask 077; screen_input "$nonce" "$cand" "$work/allow" > "$work/in") 2>/dev/null; then
-    rm -rf "$work"
-    return 3
-  fi
-  n="$(sed -n 's/^lines \([0-9]\{1,9\}\)$/\1/p' "$work/in" | head -n 1)"
-  [ -n "$n" ] || { rm -rf "$work"; return 3; }
-  screen_cli_run "$SCREEN_MODEL" "$SCREEN_RUBRIC" "$work/in" "$work/out" || rc=$?
+  local attempt=1 t0
+  while :; do
+    rc=0 prc=0 cause=""
+    nonce="$(screen_nonce)"
+    if ! [[ "$nonce" =~ ^[0-9a-f]{32}$ ]] || ! (umask 077; screen_input "$nonce" "$cand" "$work/allow" > "$work/in") 2>/dev/null; then
+      rm -rf "$work"
+      return 3
+    fi
+    n="$(sed -n 's/^lines \([0-9]\{1,9\}\)$/\1/p' "$work/in" | head -n 1)"
+    [ -n "$n" ] || { rm -rf "$work"; return 3; }
+    t0=$SECONDS
+    screen_cli_run "$SCREEN_MODEL" "$SCREEN_RUBRIC" "$work/in" "$work/out" || rc=$?
+    [ "$rc" -eq 0 ] || break
+    python3 -I -X utf8 "$SCREEN_PARSE" parse "$nonce" "$n" "$work/allow" < "$work/out" > "$work/parsed" 2>/dev/null || prc=$?
+    case "$prc" in
+      0) ;;
+      3) cause=nonce ;;
+      4) cause=grammar ;;
+      5) cause=envelope ;;
+      *) rm -rf "$work"; return 3 ;;
+    esac
+    if [ -n "$cause" ] && [ "$attempt" -eq 1 ] && [ $((SECONDS - t0)) -lt "$SCREEN_RETRY_WITHIN_SECS" ]; then
+      attempt=2
+      continue
+    fi
+    break
+  done
+  case "$rc" in
+    20) rm -rf "$work"; _screen_host_fault "$cand" cli-absent; return 3 ;;
+    21) rm -rf "$work"; _screen_host_fault "$cand" managed; return 3 ;;
+    25) rm -rf "$work"; _screen_host_fault "$cand" platform; return 3 ;;
+  esac
+  # The version stamp: not after a timeout, which keeps the bound.
   SCREEN_CLI_VERSION=-
   case "$rc" in
-    0|22|23|24) _screen_cli_version ;;
+    0|23|24) _screen_cli_version ;;
   esac
   case "$rc" in
-    0)
-      python3 -I -X utf8 "$SCREEN_PARSE" parse "$nonce" "$n" "$work/allow" < "$work/out" > "$work/parsed" 2>/dev/null || prc=$?
-      case "$prc" in
-        0) ;;
-        3) cause=nonce ;;
-        4) cause=grammar ;;
-        5) cause=envelope ;;
-        *) rm -rf "$work"; return 3 ;;
-      esac ;;
-    20) cause=cli-absent ;;
-    21) cause=managed ;;
+    0) ;;
     22) cause=timeout ;;
     23) if python3 -I -X utf8 "$SCREEN_PARSE" budget < "$work/out" >/dev/null 2>&1; then cause=budget; else cause=exit; fi ;;
     24) cause=cli-version ;;
-    25) cause=platform ;;
     *) rm -rf "$work"; return 3 ;;
   esac
   local res=PASS tok="" parsed="$work/parsed"
@@ -481,6 +506,29 @@ screen_record_take() {
   rec="$(head -c 8192 "$f")"
   [ "${rec%%$'\n'*}" = "devagent-screen-record 1" ] || return 0
   SCREEN_RECORD="$rec"
+}
+
+SCREEN_HOST_CAUSE=""
+
+# screen_host_take: SETTER-GLOBAL SCREEN_HOST_CAUSE — the host fault the
+# verdict's screen left beside pull's candidate ($STAGE_MD.screen-host):
+# platform, managed or cli-absent; else empty. Call bare, before
+# staging_discard.
+screen_host_take() {
+  SCREEN_HOST_CAUSE=""
+  local f="${STAGE_MD:-}.screen-host" c=""
+  [ -n "${STAGE_MD:-}" ] && [ -f "$f" ] || return 0
+  IFS= read -r c < "$f" || true
+  case "$c" in platform|managed|cli-absent) SCREEN_HOST_CAUSE="$c" ;; esac
+}
+
+# screen_host_remedy <cause>: the fixed remedy words for a host fault.
+screen_host_remedy() {
+  case "$1" in
+    platform) echo 'the screen is measured on Linux only; pull on a Linux host, or set screen_model = "off"' ;;
+    managed) echo "managed settings under $SCREEN_MANAGED_DIR reach the screener; remove them, or set screen_model = \"off\"" ;;
+    cli-absent) echo 'no claude on PATH; install it and log in, or set screen_model = "off"' ;;
+  esac
 }
 
 # _screen_rec <field>: the value of the first record line for <field>.

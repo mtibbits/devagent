@@ -182,14 +182,22 @@ setup() {
     [ "$status" -eq 21 ] || { echo "$f: $status" >&2; false; }
   done
   [ "$(_calls)" -eq 0 ]
-  # A dangling link counts; an empty drop-in dir and a bare dir do not.
+  # Any entry counts (operator round 3): a managed CLAUDE.md, managed skills,
+  # an empty drop-in dir, a dangling link. An empty location does not.
   rm -rf "${MANAGED:?}"/*
-  mkdir -p "$MANAGED/managed-settings.d"
   run screen_managed_present
   [ "$status" -eq 1 ]
-  ln -s "$BATS_TEST_TMPDIR/nowhere" "$MANAGED/managed-settings.json"
-  run screen_managed_present
-  [ "$status" -eq 0 ]
+  local e
+  for e in CLAUDE.md .claude/skills/x/SKILL.md managed-settings.d/ link; do
+    rm -rf "${MANAGED:?}"/* "${MANAGED:?}"/.claude
+    case "$e" in
+      link) ln -s "$BATS_TEST_TMPDIR/nowhere" "$MANAGED/managed-settings.json" ;;
+      */) mkdir -p "$MANAGED/$e" ;;
+      *) mkdir -p "$(dirname "$MANAGED/$e")"; : > "$MANAGED/$e" ;;
+    esac
+    run screen_managed_present
+    [ "$status" -eq 0 ] || { echo "$e: $status" >&2; false; }
+  done
 }
 
 @test "cli: an unreadable managed drop-in dir counts as present" {
@@ -242,7 +250,8 @@ setup() {
 @test "cli: a platform the screen has not measured returns 25 with no call" {
   local shim="$BATS_TEST_TMPDIR/shim"
   mkdir -p "$shim"
-  for os in MINGW64_NT-10.0 MSYS_NT-10.0 Darwin; do
+  # An allow-list (operator round 3): anything but Linux, an empty answer too.
+  for os in MINGW64_NT-10.0 MSYS_NT-10.0 Darwin CYGWIN_NT-10.0 FreeBSD ''; do
     printf '#!/bin/sh\necho %s\n' "$os" > "$shim/uname"
     chmod +x "$shim/uname"
     PATH="$shim:$PATH" run screen_cli_run sonnet "$RUB" "$IN" "$OUT"
@@ -258,6 +267,11 @@ setup() {
   [ "$status" -eq 0 ]
   run _screen_cli_path_refused /home/u/.local/bin/claude
   [ "$status" -eq 1 ]
+  # By its link target too.
+  mkdir -p "$BATS_TEST_TMPDIR/mnt-c"
+  ln -s /mnt/c/Users/x/claude.exe "$BATS_TEST_TMPDIR/mnt-c/claude"
+  run _screen_cli_path_refused "$BATS_TEST_TMPDIR/mnt-c/claude"
+  [ "$status" -eq 0 ]
 }
 
 @test "cli: screen_cleanup kills a running screen's process group and removes its cwd" {
