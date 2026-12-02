@@ -127,6 +127,7 @@ CFG
     grep -qF 'step 5'  "$PLUGIN_ROOT/agents/plan-improver.md"
     grep -qF 'step 16' "$PLUGIN_ROOT/agents/redteam-reviewer.md"
     grep -qF 'step 17' "$PLUGIN_ROOT/agents/preship-verifier.md"
+    grep -qF 'step 15' "$PLUGIN_ROOT/agents/branch-reviewer.md"
 }
 
 @test "numbering: the smoke eval tracks preship-verifier's sentence (#558, S1)" {
