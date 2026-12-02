@@ -75,6 +75,15 @@ Time is charged to the pair in force before the record's own events (a
 typed /devagent:pull's latency is the prior pair's), and subagent time to
 the pair that launched it, as cost is. A record whose uuid was already read
 in any file adds nothing, so a live session and its archived copy count once.
+
+--since <date-or-time> (#1229) skips a session whose file and every file under
+its subagents dir were last written before the anchor minus SINCE_MARGIN_S (one
+day, fixed here). A date is 00:00 UTC and a time with no offset is UTC. The
+skipped sessions are counted on one stderr line, `cost-report: since <anchor>: N
+session(s) not read`, never as `cost-report: skipped`. It needs --issue and
+refuses --overhead. The <project>/<Issue-N> pair keeps its calls when nothing
+charged to it predates the window; the (no project)/<Issue-N> pair, and projects
+named only in a skipped file's dispatch headers (not in config.toml), can shrink.
 """
 
 from __future__ import annotations

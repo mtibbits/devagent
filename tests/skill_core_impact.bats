@@ -109,3 +109,31 @@ PE_NOTE='interim: actuals stop at the impact step and count only the transcripts
     printf '%s\n' "$x" | grep -qF -- "$s" || { echo "missing: $s"; false; }
   done
 }
+
+# #1229: step 6 reads only sessions written since the issue began.
+_item6() {
+  awk '/^6\. \*\*Workflow cost\.\*\*/ { f = 1; print; next } f && (/^[0-9]+\. \*\*/ || /^## /) { exit } f { print }' "$SKILL/SKILL.md"
+}
+
+@test "core-impact step 6 passes --since <created> from issue.md's Created line (#1229)" {
+  cmd="$(awk '/^6\. \*\*Workflow cost\.\*\*/ { f = 1 } f && /cost-report\.sh/ { print; exit }' "$SKILL/SKILL.md")"
+  [ -n "$cmd" ]
+  printf '%s\n' "$cmd" | grep -qF -- '--since <created>'
+  printf '%s\n' "$cmd" | grep -qF -- '--project <project>'
+  printf '%s\n' "$cmd" | grep -qF -- '--issue <Issue-N>'
+  printf '%s\n' "$cmd" | grep -qF -- '--time'
+  x="$(_item6 | _norm)"
+  printf '%s\n' "$x" | grep -qF -- '- Created:'
+  printf '%s\n' "$x" | grep -qF -- 'cost-report: since <created>: N session(s) not read'
+  printf '%s\n' "$x" | grep -qF -- 'exits with 2'
+  printf '%s\n' "$x" | grep -qF -- '- Workflow cost window: --since <created> (N session(s) not read)'
+  printf '%s\n' "$x" | grep -qF -- '- Workflow cost window: every session (issue.md has no Created date)'
+  printf '%s\n' "$x" | grep -qF -- '- Workflow cost window: every session (--since run exited 2: <last stderr line>)'
+  # The fallback keys on the exit code alone, never on stderr prose.
+  [[ "$x" != *'argument --since'* ]]
+}
+
+@test "impact command and cost-report wrapper name --since (#1229)" {
+  grep -qF -- '--summary --time --since <created>' "$BATS_TEST_DIRNAME/../commands/impact.md"
+  grep -qF -- '[--since <date-or-time>]' "$BATS_TEST_DIRNAME/../scripts/cost-report.sh"
+}

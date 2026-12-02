@@ -7,6 +7,7 @@
 #   cost-report.sh [--project P] [--issue Issue-N] [--summary | --json] [--all-dirs]
 #                  [--transcripts <dir>]... [--archive <dir>] [--overhead]
 #                  [--time [--idle-gap MIN] [--tool-gap MIN] [--attention-cap MIN]]
+#                  [--since <date-or-time>]
 # --archive alone reads only the archive; --all-dirs, --project, --overhead or
 # --transcripts add the live dirs. One API call is counted once across every
 # file read.
@@ -30,7 +31,14 @@
 # totals add up to the (no project)/(no issue) line; session counts can
 # overlap across lines. --overhead reads every dir and refuses --issue and
 # --time; --project P prints only P's line.
-# The impact step (22) records `--project <project> --issue <Issue-N> --summary --time`
+# --since <date-or-time> (#1229) does not read a session whose file and every
+# file under its subagents dir were last written more than one day (a fixed
+# margin) before the anchor. A date is 00:00 UTC and a time with no offset is
+# UTC. One stderr line counts them: `cost-report: since <anchor>: N session(s)
+# not read`. It needs --issue and refuses --overhead. The <project>/<Issue-N>
+# pair keeps its calls; the (no project)/<Issue-N> pair, and projects named only
+# in an unread file's dispatch headers (not in config.toml), can shrink.
+# The impact step (22) records `--project <project> --issue <Issue-N> --summary --time --since <created>`
 # in impact.md, so a workflow change can be judged against what an issue
 # actually cost.
 set -euo pipefail
