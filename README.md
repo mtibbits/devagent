@@ -3,7 +3,7 @@
 devAgent is a Claude Code plugin that runs development work through a fixed,
 auditable issue workflow and keeps all of its state on disk — so you can switch
 between issues, or hand one to a fresh session, without losing context. It
-provides **62 slash commands** driving a **25-step workflow** (22 mandatory steps + 3 optional), works against
+provides **63 slash commands** driving a **25-step workflow** (22 mandatory steps + 3 optional), works against
 GitHub, GitLab, and JIRA issue trackers and GitHub and GitLab code forges (JIRA
 is tracker-only; pair it with either forge), and layers capture + issue red-team,
 revision, WBS, and status-report subsystems on top of the core loop.
@@ -164,6 +164,7 @@ All commands live under the `/devagent:` namespace.
 | `pull` | Fetch an issue (origin or fork) and scaffold its workflow directory |
 | `where` / `catchup` | Show / one-screen-rehydrate the active issue's state |
 | `status` | Multi-project dashboard of active issues, STUCK, and parked |
+| `launch` | One table of every Claude session on this machine and the `[hosts]` machines, waiting ones first (`--list`; `--watch [SECS]` in a terminal) |
 | `history` / `grep` | Chronological log / search across per-issue artifacts |
 | `depends` | Record or list issue dependencies |
 | `park` / `resume` / `switch` | Park, reactivate, or swap the active issue in one step; `park --reason "<text>"` logs why |
@@ -197,7 +198,7 @@ directly. `checklist-init`, `checklist-mark`, `checklist-advance`,
 
 > The 25 numbered step commands above (22 mandatory + the optional `1 research`,
 > `3 spike`, and `19 mergetoall` steps), plus `next` / `revise` / `comments`, together with the tables in this
-> section, are the full set of 62 slash commands (59 commands + 3 user-invocable
+> section, are the full set of 63 slash commands (60 commands + 3 user-invocable
 > skills — `next`, `capture`, `ship`; #452).
 
 ## Concurrent sessions

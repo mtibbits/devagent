@@ -85,10 +85,10 @@ devAgent/
 │                            #   gitbash.yml (#1096: the gitbash-tagged bats files under Git Bash
 │                            #   in shard jobs on pinned Windows runners (#1197); one check,
 │                            #   `Git Bash tagged files`)
-├── commands/                # one .md file per command-form slash command (59)
+├── commands/                # one .md file per command-form slash command (60)
 ├── skills/                  # core-* internal skills (`user-invocable: false`), PLUS the
 │                            #   user-invocable slash-command skills next/capture/ship
-│                            #   (SKILL.md + references/, #452) — 59 + 3 = the 62 slash commands
+│                            #   (SKILL.md + references/, #452) — 60 + 3 = the 63 slash commands
 ├── agents/                  # #458/#527/#1221: agents auto-discovered from this root — the checker
 │                            #   agents and the step-2 planner. Checkers
 │                            #   (preship-verifier, redteam-reviewer, plan-improver): pinned
@@ -112,6 +112,8 @@ devAgent/
 │   │                        #   portfolio-schema.json + portfolio-check.py — #725,
 │   │                        #   portfolio.py — #726 portfolio producer,
 │   │                        #   milestones.py — #734 milestone rows,
+│   │                        #   hosts.py + hosts.sh — #1152 the [hosts]/[launch] reader and the hardened ssh call,
+│   │                        #   launch_table.py — #1152 the /devagent:launch table renderer,
 │   │                        #   devdoc-repo.sh — #749 devDoc owned-path commits + repository lock + #1148 sync with origin + #1055 best-effort folder commit,
 │   │                        #   disk-issue.py — #1008 disk issue file reader/writer,
 │   │                        #   issue-source.sh — #1099 --origin/--fork flag parse + default issue source,
@@ -158,6 +160,7 @@ devAgent/
 │   │   changelog.py (#1127) — repository maintenance, not a command: check, preview, release,
 │   │   capacity.sh (#743; lib/capacity.py) — the capacity reader: [capacity] resolved and checked,
 │   │   watchdog.sh (#932) — the no-progress watchdog: `check` for a launcher, `heartbeat` for a session (§7.3),
+│   │   launch.sh (#1152; lib/hosts.sh, lib/hosts.py, lib/launch_table.py) — every Claude session on every [hosts] machine, one table,
 │   │   cost-report.sh (#730), archive-transcripts.sh (#731; lib/archive-transcripts.py),
 │   │   milestones.sh (#734; lib/milestones.py) — read-only milestone rows and spans,
 │   │   actuals.sh (#735; lib/actuals.py) — the per-issue actuals document the portfolio reads,
@@ -229,6 +232,15 @@ actuals_max_age_hours = 24               # #735: cleanup rebuilds <devagent_home
 # tokens_per_window = 60000000          # example
 # windows_per_week = 10                 # example
 # operator_hours_per_agent_hour = 0.25  # example (the one optional key)
+
+# #1152: other machines for /devagent:launch, optional; the same [hosts] tables on every machine.
+# [hosts.laptop]
+# hostname = "LAPTOP-1"                 # no ssh: listed only on its own machine
+# [hosts.nuc]
+# hostname = "nuc"
+# ssh = "nuc"
+# [launch]                             # per machine, only where the default ssh is wrong
+# ssh_program = "/path/to/ssh"
 
 [project.volk]
 source_dir       = "~/src/volk"
@@ -368,6 +380,15 @@ ties go to the project holding fewer lanes, then by name;
 tokens and operator hours beyond the reservations are shared by weight 1/priority.
 The types, ranges, rule strings and document are pinned in `docs/configuration.md`
 "Capacity"; #957 reproduces the rule strings.
+
+`[hosts.<name>]` (#1152) names the other machines `/devagent:launch --list` reads: a
+`hostname` (this machine is the entry whose hostname matches its own, ignoring case) and an
+optional `ssh` destination; `[launch] ssh_program` overrides the ssh program (default:
+Windows OpenSSH under Git Bash when present, else `ssh`). `scripts/lib/hosts.py` refuses an
+invalid table before anything runs (exit 3, one `launch: config: …` line per violation); a
+missing config is no table. Each machine is asked once, in parallel, over one ssh call with
+host-key checking enforced and one fixed remote command. The keys, rules and lines are
+pinned in `docs/configuration.md` "Hosts".
 
 ### 3.3 Per-project state (`~/.claude/devagent/state/<project>.toml`)
 
@@ -1424,6 +1445,7 @@ omits.
 | `/devagent:next [project]` | Executes the next actionable step on the active issue |
 | `/devagent:use <project>` | Deliberately switches the global active-project pointer (`state/_active.toml`), then prints the resolved state (#349). The one arg-driven pointer writer; warns when a `DEVAGENT_ACTIVE_PROJECT` env pin shadows the change (env beats the pointer for this session, #434) |
 | `/devagent:status [project\|--all]` | Multi-project dashboard: active, stuck, parked, idle; then one line per devDoc repository with commits not on origin (#1148, below) |
+| `/devagent:launch --list` | One table of every Claude session (interactive and background) on this machine and each `[hosts.<name>]` machine, queried in parallel over one hardened ssh call; blocked/failed background sessions flagged first, with the resume/remove commands to run by hand. `--watch [SECS]` redraws in a terminal only (#1152) |
 | `/devagent:catchup [issue]` | Synthesizes issue.md + imPlan + actualWork + last comments + last 5 log entries into one-screen rehydration |
 | `/devagent:park [issue] [--reason "<text>"]` | Marks `[P]`, saves state, clears `active_issue`. `--reason` (#962) is appended to the park's log entry, which also records the marked row and its earlier mark: `park: issue parked (row 5 improve was [~]): <reason>`. An issue held on an operator question keeps its `[?]` row (no `[P]`) |
 | `/devagent:resume <issue>` | Reactivates a parked issue as `active_issue` |

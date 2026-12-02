@@ -53,6 +53,15 @@ merge_checks = "required"   # the default: step 20 merges only on green CI and s
 # windows_per_week = 10                 # example
 # operator_hours_per_agent_hour = 0.25  # example (the one optional key)
 
+# Other machines for /devagent:launch (#1152), optional: see "Hosts" below.
+# [hosts.laptop]
+# hostname = "LAPTOP-1"
+# [hosts.nuc]
+# hostname = "nuc"
+# ssh = "nuc"
+# [launch]                     # per machine, only where the default ssh is wrong
+# ssh_program = "/path/to/ssh"
+
 [project.myproj]
 source_dir       = "/home/you/src/myproj"      # the code checkout
 devdoc_dir       = "/home/you/src/devDoc/myproj" # per-issue artifacts
@@ -524,6 +533,95 @@ checks and prints a `[capacity]` header, then:
   with no violation line is `reader failed (exit 3: no violation lines)`.
 
 `doctor <project>` does not run it.
+
+## Hosts
+
+`/devagent:launch --list` (#1152) prints one table of the Claude sessions on
+this machine and on every machine named in a `[hosts.<name>]` table. Both
+tables are optional; with no `[hosts]` table (or no `config.toml` at all) the
+command lists this machine alone and says no other machines are configured. No
+other command reads them. The same `[hosts]` tables can be copied to every
+machine: each machine finds its own entry by its hostname.
+`[launch]` is per machine: set it only where the default ssh program below is
+the wrong one.
+
+### Keys
+
+| Key | Type | Meaning |
+|---|---|---|
+| `[hosts.<name>] hostname` | string, required | What `hostname` prints on that machine, compared ignoring case and surrounding space. |
+| `[hosts.<name>] ssh` | string, optional | The `ssh` destination that reaches it (`nuc`, `me@nuc.lan`, an `~/.ssh/config` alias). |
+| `[launch] ssh_program` | string, optional | The ssh program to run, overriding the default below. |
+
+`<name>` is what the table prints in its HOST column. It must match
+`[A-Za-z0-9][A-Za-z0-9._-]{0,63}`, and a name holding `.` must be quoted:
+`[hosts."nuc.lan"]` (unquoted, TOML reads `[hosts.nuc.lan]` as a table `lan`
+inside `nuc`). `local` is reserved, in any case. Unknown keys in an entry are
+ignored, so a misspelled `ssh` reads as an entry without one, which the table
+then shows as not reachable.
+
+### This machine
+
+This machine's rows carry the name of the entry whose `hostname` matches its
+own; that entry is queried directly, never over ssh, even when it has an
+`ssh`. With no matching entry, its rows read `local`. Under WSL `hostname`
+prints the Windows machine's name, so the laptop's entry matches from WSL too,
+but the rows differ: WSL has its own home folder and its own Claude sessions.
+From WSL the laptop's rows are the WSL sessions only; the Windows sessions show
+from Git Bash. (The transcript archiver's `default_host_id` differs: it appends
+`-wsl` under WSL.)
+
+An entry without `ssh` is listed when its machine is this machine, and is
+otherwise one line, `<name>: not reachable from here (its [hosts] entry has no
+ssh)`, with no ssh call. That is how a Windows laptop is described: it can ask
+the others, but none of them can ask it.
+
+### The ssh call
+
+Every other machine is asked with one fixed command and these options, and no
+config value reaches the command:
+
+```
+-o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no
+-o CheckHostIP=no -o ConnectTimeout=5 -T <ssh> \
+  "sh -c 'PATH=\"$PATH:$HOME/.local/bin\"; export PATH; exec claude agents --json --all'"
+```
+
+Host keys must already be in `known_hosts`, and the login must need no
+password or prompt. Each query is bounded (20 s; `DEVAGENT_LAUNCH_QUERY_SECS`,
+1 to 600, overrides it for one run), and all machines are asked at once.
+
+The program is `[launch] ssh_program` when set (it may not start with `-`).
+Otherwise, under Git Bash, MSYS2 or Cygwin it is Windows' own OpenSSH,
+`%SystemRoot%\System32\OpenSSH\ssh.exe`, when that file exists, and `ssh`
+everywhere else. The Windows default exists because Git Bash's bundled `ssh`
+cannot use the keys loaded in the Windows ssh-agent: from Git Bash it failed
+with `Permission denied (publickey)` where Windows OpenSSH logged in
+(2026-11-18).
+
+### Violations
+
+`scripts/lib/hosts.py` checks every entry before anything runs and prints one
+stderr line per violation, in config order; the command then exits 3 with no
+table. A missing file is no table; an unreadable file or invalid TOML exits 4.
+
+```
+launch: config: [hosts] is not a table
+launch: config: [hosts.<n>] is not a table
+launch: config: [hosts.<n>]: the name must match [A-Za-z0-9][A-Za-z0-9._-]{0,63}
+launch: config: [hosts.<n>]: 'local' is reserved for this machine's rows when no entry matches it
+launch: config: [hosts.<n>] has no hostname
+launch: config: [hosts.<n>] has no hostname (a name holding '.' must be quoted: [hosts."a.b"])
+launch: config: [hosts.<n>]: hostname must be a non-empty string without control characters
+launch: config: [hosts.<n>]: ssh may hold only letters, digits, '.', '_', '-' and '@' (1 to 255)
+launch: config: [hosts.<n>]: ssh must not start with '-'
+launch: config: [hosts.<a>] and [hosts.<b>] have the same hostname '<v>'
+launch: config: [launch] is not a table
+launch: config: [launch] ssh_program must be a non-empty string without control characters
+launch: config: [launch] ssh_program must not start with '-'
+launch: config not readable: <path>
+launch: config is not valid TOML: <path>
+```
 
 ## Watchdog limits
 
