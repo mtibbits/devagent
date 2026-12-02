@@ -155,6 +155,17 @@ fileline() {
   grep -qxF "$PLUGIN_ROOT/tests/preship-deferred.bats" <<<"$output"
 }
 
+# #1188: these three files' only Windows coverage is the Git Bash job.
+@test "#1188 select tests lists hold.bats, next-hold.bats and hold-guards.bats" {
+  local f missing=()
+  run --separate-stderr "$H" select "$PLUGIN_ROOT/tests"
+  [ "$status" -eq 0 ] || { echo "rc $status: $stderr"; return 1; }
+  for f in hold next-hold hold-guards; do
+    grep -qxF "$PLUGIN_ROOT/tests/$f.bats" <<<"$output" || missing+=("tests/$f.bats")
+  done
+  [ "${#missing[@]}" -eq 0 ] || { echo "not selected: ${missing[*]}"; return 1; }
+}
+
 @test "select: the README's documented tag line selects" {
   local sect tagl
   sect="$(sed -n '/^## Running the test suite$/,/^## /p' "$PLUGIN_ROOT/README.md")"
