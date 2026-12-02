@@ -2443,7 +2443,8 @@ A step's tier is resolved in this order (first hit wins):
    unresolved review tier still inherits.
 
    The default deliberately does NOT live in the agent's frontmatter, and the
-   agents carry no `model:` pin (only `effort`). Measured at 2.1.211: the Agent
+   agents carry no `model:` pin (the three skill-bound agents pin only `effort`;
+   branch-reviewer pins neither, #1222). Measured at 2.1.211: the Agent
    tool's `model` parameter is a closed enum (`sonnet|opus|haiku|fable`) with no
    `inherit` value — the literal fails validation — and omitting it resolves to
    the agent definition's model BEFORE the parent's, so a frontmatter pin would

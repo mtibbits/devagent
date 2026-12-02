@@ -171,6 +171,7 @@ teardown() { [ -z "${DEVAGENT_TMP:-}" ] || devagent_test_teardown; }
   # The override of the skill's general-purpose line is pinned on its wording.
   flat="$(tr -s ' \n' '  ' <<<"$sp")"
   grep -qF 'This overrides the upstream skill' <<<"$flat" || { echo "override sentence missing" >&2; false; }
+  # shellcheck disable=SC2016  # literal markdown backticks, as above
   grep -qF 'never dispatch it as `general-purpose`' <<<"$flat" || { echo "override wording missing" >&2; false; }
 }
 
