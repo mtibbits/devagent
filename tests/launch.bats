@@ -496,7 +496,7 @@ _refuse() {
 
 USAGE_BLOCK='usage: launch.sh --list | --watch [SECS]
   --list          print one table of the Claude sessions on this machine and every [hosts] machine
-  --watch [SECS]  print it again every SECS seconds (a whole number from 1 up; default 30) until Ctrl+C'
+  --watch [SECS]  print it again SECS seconds after each table (a whole number from 1 up; default 30) until Ctrl+C'
 
 @test "usage: no arguments, a host name and --frobnicate print usage and exit 2" {
   _stubs lap
@@ -589,6 +589,23 @@ $USAGE_BLOCK" ]
   [ "$status" -eq 143 ]
   [ -s "$LOG/hang.pid" ]
   run ! kill -0 "$(cat "$LOG/hang.pid")"
+  [ -z "$(ls -A "$TMPDIR")" ]
+}
+
+@test "watch: a TERM to launch alone during the sleep stops it at once" {
+  _three_entries
+  _stubs lap
+  _answer local; _answer nuc; _answer me@desk
+  local pid rc=0 start
+  "$LAUNCH" --watch 30 >"$BATS_TEST_TMPDIR/watch.out" 2>&1 3>&- &
+  pid=$!
+  start=$SECONDS
+  sleep 2
+  kill -TERM "$pid"
+  wait "$pid" || rc=$?
+  [ "$rc" -eq 143 ]
+  (( SECONDS - start < 10 ))
+  grep -q '^  HOST' "$BATS_TEST_TMPDIR/watch.out"   # positive control: one draw ran
   [ -z "$(ls -A "$TMPDIR")" ]
 }
 

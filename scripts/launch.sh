@@ -4,7 +4,7 @@
 #
 #   usage: launch.sh --list | --watch [SECS]      (-h | --help prints the usage block)
 #
-# --watch redraws every SECS seconds (default 30) until interrupted; --slash marks a
+# --watch redraws SECS seconds (default 30) after each table until interrupted; --slash marks a
 # call from the slash command, which cannot run --watch. Each machine is queried once
 # per draw, all at the same time, each bounded by DEVAGENT_LAUNCH_QUERY_SECS (1-600,
 # default 20): this machine runs `claude agents --json --all`, any other runs it over
@@ -30,7 +30,7 @@ usage() {
   cat <<'EOF'
 usage: launch.sh --list | --watch [SECS]
   --list          print one table of the Claude sessions on this machine and every [hosts] machine
-  --watch [SECS]  print it again every SECS seconds (a whole number from 1 up; default 30) until Ctrl+C
+  --watch [SECS]  print it again SECS seconds after each table (a whole number from 1 up; default 30) until Ctrl+C
 EOF
 }
 
@@ -107,11 +107,12 @@ DRAW_TMP=""
 JOB_PIDS=()
 
 # _stop_draw — stop the running queries (each is timeout itself, which passes the
-# signal on to claude or ssh), wait for them, and remove the draw's directory.
+# signal on to claude or ssh) or the --watch sleep, wait for them, and remove the
+# draw's directory.
 _stop_draw() {
   local p
   for p in ${JOB_PIDS[@]+"${JOB_PIDS[@]}"}; do
-    kill -TERM "$p" 2>/dev/null || true
+    [[ -z "$p" ]] || kill -TERM "$p" 2>/dev/null || true
   done
   wait 2>/dev/null || true
   JOB_PIDS=()
@@ -148,6 +149,7 @@ draw() {
   for k in "${!job_idx[@]}"; do
     rc=0
     wait "${JOB_PIDS[$k]}" || rc=$?
+    JOB_PIDS[k]=""   # reaped: an interrupt must not signal a reused pid
     echo "$rc" > "$DRAW_TMP/${job_idx[$k]}.rc"
   done
   JOB_PIDS=()
@@ -171,5 +173,9 @@ if (( watch == 0 )); then
 fi
 while :; do
   draw
-  sleep "$secs" || exit "$?"
+  # In the background, so a TERM sent to this process alone runs its trap at once.
+  sleep "$secs" &
+  JOB_PIDS=("$!")
+  wait "$!" || exit "$?"
+  JOB_PIDS=()
 done

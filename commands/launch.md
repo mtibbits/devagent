@@ -84,8 +84,8 @@ change that bound.
 
 ## Watching in a terminal
 
-`--watch [SECS]` redraws the table every SECS seconds (default 30) until
-Ctrl+C, which exits 130. A slash command cannot redraw, so
+`--watch [SECS]` redraws the table SECS seconds (default 30) after each one
+until Ctrl+C, which exits 130. A slash command cannot redraw, so
 `/devagent:launch --watch` refuses and prints the exact path of the installed
 `launch.sh` to run instead. Git Bash has no `watch` command, and does not need
 one. From any terminal, this finds the installed copy through
