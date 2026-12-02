@@ -89,7 +89,8 @@ devAgent/
 ├── skills/                  # core-* internal skills (`user-invocable: false`), PLUS the
 │                            #   user-invocable slash-command skills next/capture/ship
 │                            #   (SKILL.md + references/, #452) — 59 + 3 = the 62 slash commands
-├── agents/                  # #458/#527: dedicated checker agents auto-discovered from this root
+├── agents/                  # #458/#527/#1221: agents auto-discovered from this root — the checker
+│                            #   agents and the step-2 planner. Checkers
 │                            #   (preship-verifier, redteam-reviewer, plan-improver): pinned
 │                            #   effort (deliberately NO model pin — §7.4 rung 5) + `tools:`
 │                            #   allowlist (#1220) + disallowedTools, bound by the core-preship/
@@ -98,6 +99,9 @@ devAgent/
 │                            #   rather than adding. #1222: + branch-reviewer (step 15), same
 │                            #   `tools:` + disallowedTools lines but NO effort pin, bound at
 │                            #   dispatch by commands/review.md's `subagent_type`, not by a skill.
+│                            #   #1221: + plan-drafter, the step-2 planner the draft dispatch
+│                            #   contract names: a WRITING agent (`tools:` = the checkers' list
+│                            #   + Write, Edit), with no model, effort or disallowedTools line.
 ├── hooks/                   # PreToolUse hooks: git-guard.sh (opt-in git-reflex guard, #352); hooks.json
 ├── libexec/                 # #932: long-run.sh, the long-run wrapper (§7.3). Outside scripts/ on purpose:
 │                            #   the `scripts/*` grants of every command and skill must not reach a
@@ -1275,7 +1279,7 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 |---|---|---|---|
 | 0 | `/devagent:pull` | script | `pull.sh` + `issue/<backend>.sh fetch`; scaffolds Issue dir. Under a trust policy in scope it reads `issue-fields` and the post-fetch records into `state/staging/`, decides the issue's provenance from those records (did a trusted approver approve the statement of work as it now reads; token `provenance`, which no release waives, though a release is itself an approval), renders the title, body and trusted comments, floor-checks the candidate (`steering`, `size`, `chars`; a trusted approver's release waives the first two while the statement of work is unchanged), writes `issue.md` only on PASS, then keeps `sow_hash` and runs the in-work release (§8.2, §9.3, #715, #923, #953, #716) |
 | 1 | `/devagent:research` | command | **OPTIONAL, off by default** — the pre-draft research step, flow-order between 0 and 2. Ships `[-]` in checklist-standard/perf; flipped to `[ ]` when the fetched body carries `research: required` in `## Workflow flags` (pull.sh table-driven flip, #535) or by a manual escape-hatch flip. Read-only: measures the world (cites file:line / URL / command output), builds nothing; writes `research.md` (Questions / Findings / Open unknowns). Draft consumes it via `## Pre-plan inputs`. |
-| 2 | `/devagent:draft` | skill | `superpowers:writing-plans` (inline) or a dispatched planner per the #284 contract; writes `imPlan.md`; triggers `on_draft_start`; superpowers absent ⇒ built-in template-contract fallback + nudge (#541) |
+| 2 | `/devagent:draft` | skill | `superpowers:writing-plans` (inline) or a dispatched planner (the `devagent:plan-drafter` agent, #1221) per the #284 contract; writes `imPlan.md`; triggers `on_draft_start`; superpowers absent ⇒ built-in template-contract fallback + nudge (#541) |
 | 3 | `/devagent:spike` | command | **OPTIONAL, off by default** — the post-draft spike step, flow-order between 2 and 4. Ships `[-]` in checklist-standard/perf; flipped by `spike: required` in `## Workflow flags` (pull.sh table-driven flip) or a manual escape-hatch flip. Runs the plan's `## Load-bearing unknowns` in a THROWAWAY worktree cut at the RESOLVED baseline (`scripts/spike.sh create|teardown`; never the issue branch, never HEAD — #72), records per-unknown VERIFIED/FALSIFIED/INCONCLUSIVE verdicts with evidence in `spike.md`, and destroys the worktree + temp branch on completion AND failure. Spike code is evidence, never product; a FALSIFIED core bet routes back to draft via `revise`. `scripts/spike.sh` is a helper the command calls, not this row's entry point, so `next.sh` dispatches the row skill-backed (#812). |
 | 4 | `/devagent:scope` | skill | `core-scope` — 6-question evaluation, edits imPlan |
 | 5 | `/devagent:improve` | skill | `core-improve` (fork → `devagent:plan-improver`, #527) — bugs, side effects, ambiguities; the #286 pothole tripwire lives in the agent, which self-resolves the register |
@@ -2444,7 +2448,7 @@ A step's tier is resolved in this order (first hit wins):
 
    The default deliberately does NOT live in the agent's frontmatter, and the
    agents carry no `model:` pin (the three skill-bound agents pin only `effort`;
-   branch-reviewer pins neither, #1222). Measured at 2.1.211: the Agent
+   branch-reviewer and plan-drafter pin neither, #1222/#1221). Measured at 2.1.211: the Agent
    tool's `model` parameter is a closed enum (`sonnet|opus|haiku|fable`) with no
    `inherit` value — the literal fails validation — and omitting it resolves to
    the agent definition's model BEFORE the parent's, so a frontmatter pin would
@@ -2553,7 +2557,9 @@ skill files, summarized here so the mechanism is discoverable:
   draft contract carries the reasoning; an explicit operator dispatch
   instruction still overrides, contract rule 1). Intent is packaged to
   `<issue-dir>/intent.md` (goals / constraints / rejected alternatives /
-  answers), never pasted as conversation. Because a dispatched planner
+  answers), never pasted as conversation. Every planner dispatch uses the
+  `devagent:plan-drafter` agent (#1221), whose `tools:` allowlist drops the
+  session's other tool schemas. Because a dispatched planner
   cannot ask the operator, it uses the two-round **question-return
   protocol** (writes `## Open questions`, the main session answers into
   `intent.md`, bounded at two rounds then inline fallback). This protocol

@@ -19,6 +19,10 @@
 # evals/smoke/smoke.json records that evidence per host.
 # #1222: + the step-15 reviewer (branch-reviewer), dispatched by commands/review.md's
 # subagent_type binding; it pins neither model nor effort.
+# #1221: agents/plan-drafter.md is the step-2 planner the draft dispatch
+# contract binds, and a WRITING agent. It is kept out of the checker loops on
+# purpose: each of those names its three files. It is also outside the #529
+# sweep, which selects its files by the string `disallowedTools`.
 
 load 'lib/bats-helpers'
 load 'helpers/common'
@@ -33,6 +37,11 @@ TOOLS_LINE='tools: Bash, Read, Grep, Glob, ToolSearch, SubagentHandback, Monitor
 # \bEdit\b cannot match inside NotebookEdit: no word boundary between k and E.
 # Keep in step with WRITE in tests/helpers/smoke_rung_record.py.
 WRITE_TOOL_ERE='^tools:.*\b(Write|Edit|NotebookEdit)\b'
+DRAFTER="$REPO/agents/plan-drafter.md"
+DRAFT_CONTRACT="$REPO/docs/draft-dispatch-contract.md"
+# #1221: one predicate for the self-check and the real check (register Issue-585).
+# \bAgent\b cannot match inside SubagentHandback: its `agent` is lowercase.
+DRAFTER_BANNED_ERE='^tools:.*\b(NotebookEdit|Agent)\b'
 
 # Read each frontmatter ONCE per test rather than re-awking per assertion.
 setup() {
@@ -251,6 +260,146 @@ teardown() { [ -z "${DEVAGENT_TMP:-}" ] || devagent_test_teardown; }
   [ "$status" -eq 1 ]
   grep -qi 'checking with less' "$IMPROVE"
   grep -qi 'once per layer' "$IMPROVE"
+}
+
+# ---- #1221: plan-drafter, the step-2 planner (a writing agent) -----------------------
+# Each test reads the frontmatter itself rather than in setup(): a missing file then
+# fails only these tests, not the checker tests above.
+
+# _drafter_body - the agent's body below its frontmatter (the size canary's idiom).
+_drafter_body() { awk '/^---$/{c++; next} c>=2{print}' "$DRAFTER"; }
+# _drafter_name - the agent's name: as its frontmatter carries it.
+_drafter_name() { skill_frontmatter "$DRAFTER" | sed -n 's/^name: //p'; }
+# _body_banned_line <body> - the body's lines that a pointer must not carry: a
+# numbered rule list or a heading of its own.
+_body_banned_line() { grep -E '^([0-9]+\. |## )' <<<"$1"; }
+
+@test "#1221 plan-drafter exists at agents/ and takes its identity from name: frontmatter" {
+  [ -s "$DRAFTER" ]
+  local fm; fm="$(skill_frontmatter "$DRAFTER")"
+  run grep -c '^name: plan-drafter$' <<<"$fm"
+  [ "$output" -eq 1 ]
+}
+
+@test "#1221 plan-drafter's tools: line is the checkers' probe-verified form plus Write and Edit" {
+  # Self-check: the shared predicate catches Agent and NotebookEdit, and does not
+  # match the wanted line (SubagentHandback is not Agent).
+  grep -qE "$DRAFTER_BANNED_ERE" <<<'tools: Bash, Agent'
+  grep -qE "$DRAFTER_BANNED_ERE" <<<'tools: Bash, NotebookEdit'
+  run grep -E "$DRAFTER_BANNED_ERE" <<<"$TOOLS_LINE, Write, Edit"
+  [ "$status" -eq 1 ]
+  local fm; fm="$(skill_frontmatter "$DRAFTER")"
+  run grep -c '^tools:' <<<"$fm"
+  [ "$output" -eq 1 ]
+  # Derived from the #1220 constant, so a re-probed checker line moves both.
+  [ "$(grep '^tools:' <<<"$fm")" = "$TOOLS_LINE, Write, Edit" ]
+  grep -qE '^tools:.*\bWrite\b' <<<"$fm"
+  grep -qE '^tools:.*\bEdit\b' <<<"$fm"
+  run grep -E "$DRAFTER_BANNED_ERE" <<<"$fm"
+  [ "$status" -eq 1 ]
+  run grep -cE '^(allowed-tools|allowedTools|allowed_tools):' <<<"$fm"
+  [ "$output" -eq 0 ]
+}
+
+@test "#1221 plan-drafter pins no model or effort and stays outside the #529 disallowedTools sweep" {
+  local fm; fm="$(skill_frontmatter "$DRAFTER")"
+  # A model pin makes the contract's `inherit` records unreachable (see the
+  # checker model-pin test above); planning keeps the session's effort.
+  run grep -c '^model:' <<<"$fm"
+  [ "$output" -eq 0 ]
+  run grep -c '^effort:' <<<"$fm"
+  [ "$output" -eq 0 ]
+  # The #529 sweep greps the whole file, prose included.
+  run grep -c 'disallowedTools' "$DRAFTER"
+  [ "$output" -eq 0 ]
+  run grep -c '^disallowed-tools:' <<<"$fm"
+  [ "$output" -eq 0 ]
+}
+
+@test "#1221 plan-drafter's body points at the draft contract and restates none of its rules" {
+  # Self-check: the line predicate catches a numbered rule and a heading.
+  _body_banned_line $'text\n1. step'
+  _body_banned_line $'text\n## Rules'
+  run _body_banned_line $'text\nrule 1. here'
+  [ "$status" -eq 1 ]
+  local body flat
+  body="$(_drafter_body)"
+  [ -n "$body" ]
+  # The ^-anchored negatives run on the UNFLATTENED body.
+  run _body_banned_line "$body"
+  [ "$status" -eq 1 ] || { echo "pointer body carries rule lines or headings: $output" >&2; false; }
+  flat="$(tr -s '[:space:]' ' ' <<<"$body")"
+  [[ "$flat" == *'docs/draft-dispatch-contract.md'* ]]
+  [[ "$flat" == *'dispatch prompt'* ]]
+  # It names which rules bind the planner and which are the main session's.
+  grep -qiE 'rules 3 and 5' <<<"$flat"
+  grep -qiE 'rules 2, 4 and 6' <<<"$flat"
+  # The deliverable is a file (a plugin agent's harness notes lean toward
+  # returning text), and the planner numbers its question round per rule 4.
+  grep -qi 'write the plan to the output path' <<<"$flat"
+  grep -qi 'as rule 4 says' <<<"$flat"
+  # The body names rules by number, so pin what those numbers are in the contract.
+  grep -qE '^2\. \*\*Package intent to disk' "$DRAFT_CONTRACT"
+  grep -qE '^3\. \*\*Question-return protocol' "$DRAFT_CONTRACT"
+  grep -qE '^4\. \*\*Round overwrite exemption' "$DRAFT_CONTRACT"
+  grep -qE '^5\. \*\*Provenance header' "$DRAFT_CONTRACT"
+  grep -qE "^6\. \*\*Finalization is the MAIN session's" "$DRAFT_CONTRACT"
+  grep -qi 'intent.md' <<<"$flat"
+  local t
+  for t in 'context: subagent' 'Open questions' 'Plan budget'; do
+    [[ "$flat" != *"$t"* ]] || { echo "body restates a contract duty: $t" >&2; false; }
+  done
+}
+
+# _bound_agents <file> - the devagent agent names a file binds with subagent_type:.
+# One predicate for the planted self-check and the real check (register Issue-585).
+_bound_agents() { grep -oE 'subagent_type: devagent:[A-Za-z0-9_-]+' "$1" | sed 's/^subagent_type: devagent://' | sort -u; }
+
+@test "#1221 the draft contract binds every planner dispatch to the agent whose name: it carries" {
+  local name planted para
+  name="$(_drafter_name)"
+  [ -n "$name" ]
+  # Self-check: a typo'd binding is read back as written, so it cannot equal the
+  # name. The Agent tool rejects a mistyped subagent_type as an unknown agent
+  # type, which would stop every dispatched draft.
+  planted="$BATS_TEST_TMPDIR/planted.md"
+  # shellcheck disable=SC2016  # literal backticks: the planted markdown code span
+  printf '%s\n' 'use `subagent_type: devagent:plan-draftr` here' >"$planted"
+  [ "$(_bound_agents "$planted")" = "plan-draftr" ]
+  [ "$(_bound_agents "$planted")" != "$name" ]
+  # Real: the contract binds exactly this agent, says so once, and it exists.
+  [ "$(_bound_agents "$DRAFT_CONTRACT")" = "$name" ]
+  run grep -c 'subagent_type: devagent:' "$DRAFT_CONTRACT"
+  [ "$output" -eq 1 ]
+  [ -s "$REPO/agents/$name.md" ]
+  # The claim, not one phrasing (register Issue-561): the binding paragraph covers
+  # the three dispatch shapes.
+  para="$(awk -v RS= '/subagent_type: devagent:/' "$DRAFT_CONTRACT" | tr -s '[:space:]' ' ')"
+  grep -qi 'every planner dispatch' <<<"$para"
+  grep -qi 'operator' <<<"$para"
+  grep -qi 'retry' <<<"$para"
+  # The stale-session rule (#839): an unknown agent type STOPs the draft, and the
+  # planner is never re-dispatched as general-purpose.
+  grep -qi 'unknown agent type' <<<"$para"
+  grep -q 'STOP' <<<"$para"
+  grep -qi 'restart the session' <<<"$para"
+  # shellcheck disable=SC2016  # literal backticks: the contract's code span
+  grep -qi 'never retry as `general-purpose`' <<<"$para"
+  # Documented home: the draft command names the agent.
+  grep -qF "devagent:$name" "$REPO/commands/draft.md"
+}
+
+@test "#1221 the spec names the planner agent in its layout tree, step table and thinking-steps bullet" {
+  local spec="$REPO/docs/specs/2026-05-19-devagent-plugin-design.md" name
+  name="$(_drafter_name)"
+  [ -n "$name" ]
+  # Register Issue-458/461: a diff that adds a surface updates the layout tree.
+  awk '/^├── agents\//{f=1;print;next} f && /^├── /{exit} f' "$spec" | grep -qF "$name"
+  # shellcheck disable=SC2016  # literal backticks: the spec table's code span
+  grep -E '^\| 2 \| `/devagent:draft` ' "$spec" | grep -qF "devagent:$name"
+  # The step table and the thinking-steps bullet.
+  run grep -c "devagent:$name" "$spec"
+  [ "$output" -ge 2 ]
 }
 
 # ---- #1097: rule 1a, an acceptance criterion that a required CI check meets -----------
