@@ -2474,6 +2474,8 @@ SINCE_FORMS = [
     ("2026-11-20T10:30:00", _utc(2026, 11, 20, 10, 30)),
     ("2026-11-20T10:30", _utc(2026, 11, 20, 10, 30)),
     ("2026-11-20T23:30:00-01:00", _utc(2026, 11, 21, 0, 30)),
+    ("2026-11-20T10:30+23:59", _utc(2026, 11, 19, 10, 31)),
+    ("2026-11-20T10:30-00:00", _utc(2026, 11, 20, 10, 30)),
 ]
 
 
@@ -2765,6 +2767,20 @@ def test_collect_since_known_drops_an_unconfigured_project_named_only_in_a_skipp
     _config(["gamma"])
     r1, _ = cr.collect([d], None, written_since=CUT, unread=[])
     assert ("gamma", "Issue-9") in r1
+
+
+def test_collect_since_unknown_typed_project_can_fall_into_the_target_pair(tmp_path):
+    # The accepted `known` caveat (#1229) reaches the target pair: once the skipped file that
+    # alone names gamma is not read, `gamma Issue-4` has no project and keeps the pair in force.
+    d = tmp_path / "d"
+    _config(["alpha"])
+    _write(d / "Old.jsonl", _pair_records("gamma", "Issue-1", "g1"), mtime=A - 3 * DAY)
+    _write(d / "New.jsonl", [*_pair_records("alpha", "Issue-4", "a1"),
+                             _typed("draft", "gamma Issue-4"), _call("x1", _usage(inp=100))], mtime=A + DAY)
+    r0, _ = cr.collect([d], None)
+    r1, _ = cr.collect([d], None, written_since=CUT, unread=[])
+    assert ("gamma", "Issue-4") in r0 and ("gamma", "Issue-4") not in r1
+    assert _calls(r1, ("alpha", "Issue-4")) == _calls(r0, ("alpha", "Issue-4")) + 1
 
 
 @pytest.mark.parametrize("mode", [("--summary",), ("--json",), (), ("--summary", "--time")])
