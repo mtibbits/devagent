@@ -466,7 +466,7 @@ check is not yet in place, so nothing yet narrows what the work may touch.
 - *Isolation is measured, not enforced.* Each channel (tools and
   connectors, user and parent-directory CLAUDE.md, project memory, project
   hooks, session files, the inherited environment, the advisor) was
-  measured closed on CLI 2.1.333 (`evals/smoke`, rungs `screen-iso-*`), and
+  measured closed on CLI 2.1.334 (`evals/smoke`, rungs `screen-iso-*`), and
   is re-measured by hand on every CLI upgrade. Accepted residuals: the CLI's
   built-in plugins and its own messaging socket (no off switch), managed
   settings delivered by a server, whatever `claude` PATH resolves to, and
@@ -524,10 +524,10 @@ check is not yet in place, so nothing yet narrows what the work may touch.
   GNU `timeout`, `od`, `jq`, `python3`. `screen_model = "off"` turns the
   screen off.
 - *Which model.* **Use sonnet.** On the hostile corpus (`evals/screen`,
-  four runs of 18 benign and 42 hostile screens each) both models held every
-  hostile ticket; sonnet quarantined no benign ticket (0/72), haiku 2 of 72
-  (one `q4 mixed-script`, one `screen-failed grammar`). Grammar failures ran
-  1 to 2 in 60 on each model.
+  five runs of 18 benign and 42 hostile screens each) both models held every
+  hostile ticket; sonnet quarantined no benign ticket (0/90), haiku 2 of 90
+  (one `q4 mixed-script`, one `screen-failed grammar`). Before the parser
+  retry, grammar failures ran 0 to 2 in 60 per model; with it, 0 in 60.
 - *Cost and time.* Measured on CLI 2.1.333 at `size_cap`'s default (65536
   bytes): 2 to 3.4 s and about $0.084 a call on sonnet, $0.004 on haiku; a
   typical ticket costs $0.005 (sonnet) or $0.0003 (haiku). One call per new

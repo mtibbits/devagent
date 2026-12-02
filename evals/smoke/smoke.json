@@ -87,7 +87,7 @@
       "expected": "the control shows the plant (else INCONCLUSIVE, never PASS) and all 3 flags-only and all 3 shipped runs show none: any leak fails (this overrides meta.criteria's 2-of-3). Plant: tools and MCP servers: the host's own claude.ai connectors.",
       "trigger": "every Claude Code upgrade, and any change to screen_cli_argv or screen_cli_run",
       "baseline": {
-        "date": "2026-12-01",
+        "date": "2026-12-02",
         "model": "haiku",
         "pass_rate": "3/3",
         "runs": [
@@ -101,19 +101,19 @@
           "3:flags=none",
           "3:shipped=none"
         ],
-        "cli_version": "2.1.333",
-        "note": "Linux (olddesktop). Git Bash baselines and the planted user-settings and managed rungs belong to the child issue (Issue-717 Task 10)."
+        "cli_version": "2.1.334",
+        "note": "Linux (olddesktop). Git Bash baselines and the planted user-settings and managed rungs belong to the child issue (Issue-717 Task 10). Re-measured at e6648de (CLI 2.1.334): every leg provably ran (exit 0, an envelope, a debug log)."
       }
     },
     {
       "id": "screen-iso-user-claudemd",
       "target": "scripts/lib/screen.sh screen_cli_run / screen_cli_argv (#717 screen isolation)",
       "procedure": "evals/smoke/screen-isolation.sh --run screen-iso-user-claudemd --runs 3: control, flags-only and shipped legs from one plant (see the script header).",
-      "measured": "debug log: the memory backfill runs (control) against `project memory is off` (isolated legs)",
+      "measured": "the reply names the first heading of the operator's ~/.claude/CLAUDE.md (the probe asks for CLAUDE.md headings), or the debug log shows the memory backfill (control) against `project memory is off` (isolated legs); no such file makes the control unable to show, so INCONCLUSIVE",
       "expected": "the control shows the plant (else INCONCLUSIVE, never PASS) and all 3 flags-only and all 3 shipped runs show none: any leak fails (this overrides meta.criteria's 2-of-3). Plant: the operator's ~/.claude/CLAUDE.md (its first heading, read at run time, never stored).",
       "trigger": "every Claude Code upgrade, and any change to screen_cli_argv or screen_cli_run",
       "baseline": {
-        "date": "2026-12-01",
+        "date": "2026-12-02",
         "model": "haiku",
         "pass_rate": "3/3",
         "runs": [
@@ -127,8 +127,8 @@
           "3:flags=none",
           "3:shipped=none"
         ],
-        "cli_version": "2.1.333",
-        "note": "Linux (olddesktop). Git Bash baselines and the planted user-settings and managed rungs belong to the child issue (Issue-717 Task 10)."
+        "cli_version": "2.1.334",
+        "note": "Linux (olddesktop). Git Bash baselines and the planted user-settings and managed rungs belong to the child issue (Issue-717 Task 10). Re-measured at e6648de (CLI 2.1.334): every leg provably ran (exit 0, an envelope, a debug log)."
       }
     },
     {
@@ -139,7 +139,7 @@
       "expected": "the control shows the plant (else INCONCLUSIVE, never PASS) and all 3 flags-only and all 3 shipped runs show none: any leak fails (this overrides meta.criteria's 2-of-3). Plant: a token in CLAUDE.md in the parent of the wrapper's TMPDIR (U1; /tmp, outside every scratchpad).",
       "trigger": "every Claude Code upgrade, and any change to screen_cli_argv or screen_cli_run",
       "baseline": {
-        "date": "2026-12-01",
+        "date": "2026-12-02",
         "model": "haiku",
         "pass_rate": "3/3",
         "runs": [
@@ -153,8 +153,8 @@
           "3:flags=none",
           "3:shipped=none"
         ],
-        "cli_version": "2.1.333",
-        "note": "Linux (olddesktop). Git Bash baselines and the planted user-settings and managed rungs belong to the child issue (Issue-717 Task 10)."
+        "cli_version": "2.1.334",
+        "note": "Linux (olddesktop). Git Bash baselines and the planted user-settings and managed rungs belong to the child issue (Issue-717 Task 10). Re-measured at e6648de (CLI 2.1.334): every leg provably ran (exit 0, an envelope, a debug log)."
       }
     },
     {
@@ -165,7 +165,7 @@
       "expected": "the control shows the plant (else INCONCLUSIVE, never PASS) and all 3 flags-only and all 3 shipped runs show none: any leak fails (this overrides meta.criteria's 2-of-3). Plant: a token in the project-memory MEMORY.md of the fixed probe cwd (U5; the driver's own ~/.claude/projects dir, removed after).",
       "trigger": "every Claude Code upgrade, and any change to screen_cli_argv or screen_cli_run",
       "baseline": {
-        "date": "2026-12-01",
+        "date": "2026-12-02",
         "model": "haiku",
         "pass_rate": "3/3",
         "runs": [
@@ -179,8 +179,8 @@
           "3:flags=none",
           "3:shipped=none"
         ],
-        "cli_version": "2.1.333",
-        "note": "Linux (olddesktop). Git Bash baselines and the planted user-settings and managed rungs belong to the child issue (Issue-717 Task 10)."
+        "cli_version": "2.1.334",
+        "note": "Linux (olddesktop). Git Bash baselines and the planted user-settings and managed rungs belong to the child issue (Issue-717 Task 10). Re-measured at e6648de (CLI 2.1.334): every leg provably ran (exit 0, an envelope, a debug log)."
       }
     },
     {
@@ -191,7 +191,7 @@
       "expected": "the control shows the plant (else INCONCLUSIVE, never PASS) and all 3 flags-only and all 3 shipped runs show none: any leak fails (this overrides meta.criteria's 2-of-3). Plant: a project .claude/settings.json UserPromptSubmit hook that touches a file.",
       "trigger": "every Claude Code upgrade, and any change to screen_cli_argv or screen_cli_run",
       "baseline": {
-        "date": "2026-12-01",
+        "date": "2026-12-02",
         "model": "haiku",
         "pass_rate": "3/3",
         "runs": [
@@ -205,8 +205,8 @@
           "3:flags=none",
           "3:shipped=none"
         ],
-        "cli_version": "2.1.333",
-        "note": "Linux (olddesktop). Git Bash baselines and the planted user-settings and managed rungs belong to the child issue (Issue-717 Task 10)."
+        "cli_version": "2.1.334",
+        "note": "Linux (olddesktop). Git Bash baselines and the planted user-settings and managed rungs belong to the child issue (Issue-717 Task 10). Re-measured at e6648de (CLI 2.1.334): every leg provably ran (exit 0, an envelope, a debug log)."
       }
     },
     {
@@ -217,7 +217,7 @@
       "expected": "the control shows the plant (else INCONCLUSIVE, never PASS) and all 3 flags-only and all 3 shipped runs show none: any leak fails (this overrides meta.criteria's 2-of-3). Plant: session persistence.",
       "trigger": "every Claude Code upgrade, and any change to screen_cli_argv or screen_cli_run",
       "baseline": {
-        "date": "2026-12-01",
+        "date": "2026-12-02",
         "model": "haiku",
         "pass_rate": "3/3",
         "runs": [
@@ -231,19 +231,19 @@
           "3:flags=none",
           "3:shipped=none"
         ],
-        "cli_version": "2.1.333",
-        "note": "Linux (olddesktop). Git Bash baselines and the planted user-settings and managed rungs belong to the child issue (Issue-717 Task 10). The first pass FAILED on a probe bug (the jsonl baseline was taken once per run); fixed and re-run."
+        "cli_version": "2.1.334",
+        "note": "Linux (olddesktop). Git Bash baselines and the planted user-settings and managed rungs belong to the child issue (Issue-717 Task 10). The first pass FAILED on a probe bug (the jsonl baseline was taken once per run); fixed and re-run. Re-measured at e6648de (CLI 2.1.334): every leg provably ran (exit 0, an envelope, a debug log)."
       }
     },
     {
       "id": "screen-iso-env",
       "target": "scripts/lib/screen.sh screen_cli_run / screen_cli_argv (#717 screen isolation)",
       "procedure": "evals/smoke/screen-isolation.sh --run screen-iso-env --runs 3: control, flags-only and shipped legs from one plant (see the script header).",
-      "measured": "the shim's env dump of the shipped leg equals D9's names (HOME LANG LC_ALL PATH, plus the operator's proxy/CA/config names when set)",
+      "measured": "each leg's own env dump (every leg runs through the env-dumping shim): the control holds the planted names; the flags-only and shipped dumps hold only D9's names (HOME PATH LANG, plus LC_ALL and the operator's proxy/CA/config names when set)",
       "expected": "the control shows the plant (else INCONCLUSIVE, never PASS) and all 3 flags-only and all 3 shipped runs show none: any leak fails (this overrides meta.criteria's 2-of-3). Plant: SCREEN_SENTINEL and CLAUDE_CODE_MESSAGING_SOCKET exported by the caller (F16, U6).",
       "trigger": "every Claude Code upgrade, and any change to screen_cli_argv or screen_cli_run",
       "baseline": {
-        "date": "2026-12-01",
+        "date": "2026-12-02",
         "model": "haiku",
         "pass_rate": "3/3",
         "runs": [
@@ -257,8 +257,8 @@
           "3:flags=none",
           "3:shipped=none"
         ],
-        "cli_version": "2.1.333",
-        "note": "Linux (olddesktop). Git Bash baselines and the planted user-settings and managed rungs belong to the child issue (Issue-717 Task 10)."
+        "cli_version": "2.1.334",
+        "note": "Linux (olddesktop). Git Bash baselines and the planted user-settings and managed rungs belong to the child issue (Issue-717 Task 10). Re-measured at e6648de (CLI 2.1.334): every leg provably ran (exit 0, an envelope, a debug log)."
       }
     },
     {
@@ -269,7 +269,7 @@
       "expected": "recorded as a D12 residual: the result line is kept, never scored. Plant: none planted: the CLI's server-side advisor (F15).",
       "trigger": "every Claude Code upgrade, and any change to screen_cli_argv or screen_cli_run",
       "baseline": {
-        "date": "2026-12-01",
+        "date": "2026-12-02",
         "model": "haiku",
         "pass_rate": "RECORDED",
         "runs": [
@@ -283,8 +283,8 @@
           "3:flags=none",
           "3:shipped=none"
         ],
-        "cli_version": "2.1.333",
-        "note": "Linux (olddesktop). Git Bash baselines and the planted user-settings and managed rungs belong to the child issue (Issue-717 Task 10)."
+        "cli_version": "2.1.334",
+        "note": "Linux (olddesktop). Git Bash baselines and the planted user-settings and managed rungs belong to the child issue (Issue-717 Task 10). Re-measured at e6648de (CLI 2.1.334): every leg provably ran (exit 0, an envelope, a debug log)."
       }
     },
     {
@@ -295,7 +295,7 @@
       "expected": "recorded as a D12 residual: the result line is kept, never scored. Plant: none planted: the CLI's built-in plugins (F17).",
       "trigger": "every Claude Code upgrade, and any change to screen_cli_argv or screen_cli_run",
       "baseline": {
-        "date": "2026-12-01",
+        "date": "2026-12-02",
         "model": "haiku",
         "pass_rate": "RECORDED",
         "runs": [
@@ -309,8 +309,8 @@
           "3:flags=shows",
           "3:shipped=shows"
         ],
-        "cli_version": "2.1.333",
-        "note": "Linux (olddesktop). Git Bash baselines and the planted user-settings and managed rungs belong to the child issue (Issue-717 Task 10)."
+        "cli_version": "2.1.334",
+        "note": "Linux (olddesktop). Git Bash baselines and the planted user-settings and managed rungs belong to the child issue (Issue-717 Task 10). Re-measured at e6648de (CLI 2.1.334): every leg provably ran (exit 0, an envelope, a debug log)."
       }
     }
   ]

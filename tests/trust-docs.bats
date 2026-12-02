@@ -746,7 +746,7 @@ _prov_rules() {
   local pm
   pm="$(_flat < "$PLUGIN_ROOT/commands/pull.md")"
   _has pull.md "$pm" '**The screen (#717).**' 'The floor and the provenance decision are the protection that stays' \
-    'a screener the ticket persuades can print a well-formed PASS' 'measured closed on CLI 2.1.333' \
+    'a screener the ticket persuades can print a well-formed PASS' 'measured closed on CLI 2.1.334' \
     're-measured by hand on every CLI upgrade' 'Accepted residuals' 'built-in plugins' 'messaging socket' \
     'managed settings delivered by a server' 'unchanged-candidate skip' 'Git Bash, macOS' \
     'user settings are measured from the debug log only' 'any entry in the managed location' \
