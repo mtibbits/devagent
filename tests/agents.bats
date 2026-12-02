@@ -218,6 +218,8 @@ teardown() { [ -z "${DEVAGENT_TMP:-}" ] || devagent_test_teardown; }
 
 # _drafter_body - the agent's body below its frontmatter (the size canary's idiom).
 _drafter_body() { awk '/^---$/{c++; next} c>=2{print}' "$DRAFTER"; }
+# _drafter_name - the agent's name: as its frontmatter carries it.
+_drafter_name() { skill_frontmatter "$DRAFTER" | sed -n 's/^name: //p'; }
 # _body_banned_line <body> - the body's lines that a pointer must not carry: a
 # numbered rule list or a heading of its own.
 _body_banned_line() { grep -E '^([0-9]+\. |## )' <<<"$1"; }
@@ -282,6 +284,12 @@ _body_banned_line() { grep -E '^([0-9]+\. |## )' <<<"$1"; }
   # It names which rules bind the planner and which are the main session's.
   grep -qiE 'rules 3 and 5' <<<"$flat"
   grep -qiE 'rules 2, 4 and 6' <<<"$flat"
+  # The body names rules by number, so pin what those numbers are in the contract.
+  grep -qE '^2\. \*\*Package intent to disk' "$DRAFT_CONTRACT"
+  grep -qE '^3\. \*\*Question-return protocol' "$DRAFT_CONTRACT"
+  grep -qE '^4\. \*\*Round overwrite exemption' "$DRAFT_CONTRACT"
+  grep -qE '^5\. \*\*Provenance header' "$DRAFT_CONTRACT"
+  grep -qE "^6\. \*\*Finalization is the MAIN session's" "$DRAFT_CONTRACT"
   grep -qi 'intent.md' <<<"$flat"
   local t
   for t in 'context: subagent' 'Open questions' 'Plan budget'; do
@@ -294,13 +302,13 @@ _body_banned_line() { grep -E '^([0-9]+\. |## )' <<<"$1"; }
 _bound_agents() { grep -oE 'subagent_type: devagent:[A-Za-z0-9_-]+' "$1" | sed 's/^subagent_type: devagent://' | sort -u; }
 
 @test "#1221 the draft contract binds every planner dispatch to the agent whose name: it carries" {
-  local fm name planted para
-  fm="$(skill_frontmatter "$DRAFTER")"
-  name="$(sed -n 's/^name: //p' <<<"$fm")"
+  local name planted para
+  name="$(_drafter_name)"
   [ -n "$name" ]
   # Self-check: a typo'd binding is read back as written, so it cannot equal the
   # name. A mistyped binding silently falls back to general-purpose.
   planted="$BATS_TEST_TMPDIR/planted.md"
+  # shellcheck disable=SC2016  # literal backticks: the planted markdown code span
   printf '%s\n' 'use `subagent_type: devagent:plan-draftr` here' >"$planted"
   [ "$(_bound_agents "$planted")" = "plan-draftr" ]
   [ "$(_bound_agents "$planted")" != "$name" ]
@@ -320,12 +328,12 @@ _bound_agents() { grep -oE 'subagent_type: devagent:[A-Za-z0-9_-]+' "$1" | sed '
 }
 
 @test "#1221 the spec names the planner agent in its layout tree, step table and thinking-steps bullet" {
-  local spec="$REPO/docs/specs/2026-05-19-devagent-plugin-design.md" fm name
-  fm="$(skill_frontmatter "$DRAFTER")"
-  name="$(sed -n 's/^name: //p' <<<"$fm")"
+  local spec="$REPO/docs/specs/2026-05-19-devagent-plugin-design.md" name
+  name="$(_drafter_name)"
   [ -n "$name" ]
   # Register Issue-458/461: a diff that adds a surface updates the layout tree.
   awk '/^├── agents\//{f=1;print;next} f && /^├── /{exit} f' "$spec" | grep -qF "$name"
+  # shellcheck disable=SC2016  # literal backticks: the spec table's code span
   grep -E '^\| 2 \| `/devagent:draft` ' "$spec" | grep -qF "devagent:$name"
   # The step table and the thinking-steps bullet.
   run grep -c "devagent:$name" "$spec"
