@@ -69,11 +69,15 @@ numbers are not available or honest).
    bash "${CLAUDE_PLUGIN_ROOT}/scripts/cost-report.sh" --project <project> --issue <Issue-N> --summary --time --since <created>
    ```
 
-   `<created>` is the value after `- Created: ` in `issue.md`, as written
-   (for example `2026-11-25`): nothing charged to the issue can come before
-   the tracker filed it, so cost-report reads only sessions last written from
-   one day before it (#1229). With no `- Created:` line, or an empty value,
-   drop `--since <created>` and run the rest. When the `--since` run exits
+   `<created>` is the value after `- Created: ` on the header line of
+   `issue.md` (above its first `---`), as written (for example `2026-11-25`),
+   used only when it has the form `YYYY-MM-DD`, optionally followed by
+   `THH:MM` or `THH:MM:SS` and then `Z` or `±HH:MM`: nothing charged to the
+   issue can come before the tracker filed it, so cost-report reads only
+   sessions last written from one day before it (#1229). With no such line,
+   an empty value or any other value, drop `--since <created>` and run the
+   rest. Drop it too when the project's issue backend is `disk`, which can
+   date Created from a file's last change, so its date is no lower bound. When the `--since` run exits
    with 2, for any reason, run the command once more without
    `--since <created>` and use that run's lines; only a failure of that
    second run is `not measured`. Record the window under Quantifiable, after
@@ -83,7 +87,9 @@ numbers are not available or honest).
    - `- Workflow cost window: --since <created> (N session(s) not read)`,
      N from the stderr line `cost-report: since <created>: N session(s) not read`;
      this form also applies when the `--since` run exits 1;
-   - `- Workflow cost window: every session (issue.md has no Created date)`;
+   - `- Workflow cost window: every session (issue.md has no Created date)`,
+     also for a value of any other form;
+   - `- Workflow cost window: every session (disk backend)`;
    - `- Workflow cost window: every session (--since run exited 2: <last stderr line>)`.
 
    The `since` line is not an undercount: it is never a `cost-report: skipped`

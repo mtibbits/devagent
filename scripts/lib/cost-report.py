@@ -83,7 +83,9 @@ skipped sessions are counted on one stderr line, `cost-report: since <anchor>: N
 session(s) not read`, never as `cost-report: skipped`. It needs --issue and
 refuses --overhead. The <project>/<Issue-N> pair keeps its calls when nothing
 charged to it predates the window; the (no project)/<Issue-N> pair, and projects
-named only in a skipped file's dispatch headers (not in config.toml), can shrink.
+named only in a skipped file's dispatch headers (not in config.toml), can shrink,
+and a command typed with such a project is charged to the pair in force, which
+can be the target pair.
 """
 
 from __future__ import annotations

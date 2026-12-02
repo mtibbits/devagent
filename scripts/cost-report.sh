@@ -36,8 +36,10 @@
 # margin) before the anchor. A date is 00:00 UTC and a time with no offset is
 # UTC. One stderr line counts them: `cost-report: since <anchor>: N session(s)
 # not read`. It needs --issue and refuses --overhead. The <project>/<Issue-N>
-# pair keeps its calls; the (no project)/<Issue-N> pair, and projects named only
-# in an unread file's dispatch headers (not in config.toml), can shrink.
+# pair keeps its calls when nothing charged to it predates the window; the
+# (no project)/<Issue-N> pair, and projects named only in an unread file's
+# dispatch headers (not in config.toml), can shrink, and a command typed with
+# such a project is charged to the pair in force, which can be the target pair.
 # The impact step (22) records `--project <project> --issue <Issue-N> --summary --time --since <created>`
 # in impact.md, so a workflow change can be judged against what an issue
 # actually cost.

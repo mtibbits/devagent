@@ -133,6 +133,17 @@ _item6() {
   [[ "$x" != *'argument --since'* ]]
 }
 
+@test "core-impact step 6 takes <created> only from a well-formed header line, never on the disk backend (#1229)" {
+  x="$(_item6 | _norm)"
+  # Only the header's line, and only a value of the anchor's form, reaches the shell.
+  printf '%s\n' "$x" | grep -qF -- 'above its first `---`'
+  printf '%s\n' "$x" | grep -qF -- 'YYYY-MM-DD'
+  printf '%s\n' "$x" | grep -qF -- 'any other value'
+  # The disk backend can date Created from a file's last change, so it is no lower bound.
+  printf '%s\n' "$x" | grep -qF -- 'issue backend is `disk`'
+  printf '%s\n' "$x" | grep -qF -- '- Workflow cost window: every session (disk backend)'
+}
+
 @test "impact command and cost-report wrapper name --since (#1229)" {
   grep -qF -- '--summary --time --since <created>' "$BATS_TEST_DIRNAME/../commands/impact.md"
   grep -qF -- '[--since <date-or-time>]' "$BATS_TEST_DIRNAME/../scripts/cost-report.sh"
