@@ -27,9 +27,8 @@ readonly HOSTS_SSH_OPTS=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o Update
 readonly HOSTS_REMOTE_LIST_CMD='sh -c '\''PATH="$PATH:$HOME/.local/bin"; export PATH; exec claude agents --json --all'\'''
 
 hosts_resolve() {
-  local cfg="$1" me="$2" out rc=0 tag a b c
-  out="$(python3 "$(plugin_root)/scripts/lib/hosts.py" resolve "$cfg" "$me")" || rc=$?
-  (( rc == 0 )) || return "$rc"
+  local cfg="$1" me="$2" out tag a b c
+  out="$(python3 "$(plugin_root)/scripts/lib/hosts.py" resolve "$cfg" "$me")" || return "$?"
   # shellcheck disable=SC2034  # read by launch.sh
   HOSTS_RECORDS="$out"
   HOSTS_NAMES=()

@@ -38,7 +38,7 @@ _hosts_lib() {
 # one hosts_ssh_start job per ssh-mode entry, then wait for each, as launch.sh's fan-out
 # does (hosts_ssh, the foreground form, has its own legs below).
 _query_ssh_entries() {
-  local i rc
+  local i
   _hosts_lib
   hosts_resolve "$DA_HOME/config.toml" "$1"
   hosts_ssh_program_resolve
@@ -46,8 +46,7 @@ _query_ssh_entries() {
     [[ "${HOSTS_MODES[$i]}" == ssh ]] || continue
     hosts_ssh_start 10 "${HOSTS_DESTS[$i]}" "$HOSTS_REMOTE_LIST_CMD" \
       "$BATS_TEST_TMPDIR/$i.out" "$BATS_TEST_TMPDIR/$i.err"
-    rc=0
-    wait "$HOSTS_SSH_PID" || rc=$?
+    wait "$HOSTS_SSH_PID" || true
   done
 }
 

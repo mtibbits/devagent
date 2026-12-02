@@ -120,16 +120,16 @@ def _last_line(err):
     return sanitize(lines[-1]) if lines else "(no message)"
 
 
-def records(result):
-    """(records, note) for one machine's (rc, out, err); result is None when the
-    .rc is missing. (None, None) means the bound cut the query off (rc 124/137)."""
+def records(result, program, query_secs):
+    """(records, None) or (None, note) for one machine's (rc, out, err); result is
+    None when the .rc is missing. program names what ran (ssh or claude)."""
     if result is None:
         return None, "unreadable output"
     rc, out, err = result
     if rc in (124, 137):
-        return None, None  # caller words the timeout (it knows query_secs)
+        return None, "no answer within %s s" % query_secs
     if rc != 0:
-        return None, ("exit %d: %s" % (rc, _last_line(err)))
+        return None, "%s exit %d: %s" % (program, rc, _last_line(err))
     try:
         data = json.loads(out.decode("utf-8", errors="replace"))
     except Exception:
@@ -164,13 +164,8 @@ def render(hosts, results, now_ms, query_secs):
         if mode == "none":
             notes.append("%s: not reachable from here (its [hosts] entry has no ssh)" % name)
             continue
-        result = results[i]
-        recs, note = records(result)
-        if recs is None and note is None:
-            notes.append("%s: no answer within %s s" % (name, query_secs))
-        elif recs is None:
-            if note.startswith("exit "):
-                note = ("ssh " if mode == "ssh" else "claude ") + note
+        recs, note = records(results[i], "ssh" if mode == "ssh" else "claude", query_secs)
+        if recs is None:
             notes.append("%s: %s" % (name, note))
         elif not recs:
             notes.append("%s: no sessions" % name)
@@ -191,8 +186,9 @@ def render(hosts, results, now_ms, query_secs):
             continue
         name, mode, dest = hosts[i]
         if _no_process(rec):
-            line = _command("resume", "attach", rec.get("id"), name, mode, dest)
-            resumed = resumed or (line is not None and NO_ID not in line)
+            id_ = rec.get("id")
+            line = _command("resume", "attach", id_, name, mode, dest)
+            resumed = resumed or (isinstance(id_, str) and re.fullmatch(ID_RE, id_) is not None)
         elif rec.get("state") == "failed":
             line = _command("remove", "rm", rec.get("id"), name, mode, dest)
         else:
@@ -216,12 +212,8 @@ def _read(path):
 
 
 def _load_dir(d):
-    hosts = []
     with open(os.path.join(d, "hosts.tsv"), "rb") as fh:
-        for line in fh.read().decode("utf-8").split("\n"):
-            parts = line.split("\t")
-            if parts[0] == "H" and len(parts) == 4:
-                hosts.append((parts[1], parts[2], None if parts[3] == "-" else parts[3]))
+        hosts = _hosts.parse_records(fh.read().decode("utf-8"))
     results = []
     for i, (_, mode, _) in enumerate(hosts):
         if mode == "none":
@@ -239,13 +231,7 @@ def _load_dir(d):
 
 
 def main(argv):
-    # Copied from _toml.py main(): UTF-8 and no newline translation on both streams
-    # (#294), keeping each stream's errors handler; identity on POSIX.
-    for _s in (sys.stdout, sys.stderr):
-        try:
-            _s.reconfigure(newline="", encoding="utf-8", errors=_s.errors)
-        except (AttributeError, ValueError, OSError):
-            pass
+    _hosts.utf8_streams()
     if (len(argv) not in (3, 4) or argv[0] != "render"
             or not all(re.fullmatch(r"[0-9]{1,15}", a) for a in argv[2:])):
         print(USAGE, file=sys.stderr)

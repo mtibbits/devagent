@@ -171,14 +171,28 @@ def format_records(records):
     return "".join(line + "\n" for line in lines)
 
 
-def main(argv):
-    # Copied from _toml.py main(): UTF-8 and no newline translation on both streams
-    # (#294), keeping each stream's errors handler; identity on POSIX.
-    for _s in (sys.stdout, sys.stderr):
+def parse_records(text):
+    """The [(name, mode, dest or None)] of format_records' H lines."""
+    hosts = []
+    for line in text.split("\n"):
+        parts = line.split("\t")
+        if parts[0] == "H" and len(parts) == 4:
+            hosts.append((parts[1], parts[2], None if parts[3] == "-" else parts[3]))
+    return hosts
+
+
+def utf8_streams():
+    """As _toml.py main(): UTF-8 and no newline translation on both streams
+    (#294), keeping each stream's errors handler; identity on POSIX."""
+    for s in (sys.stdout, sys.stderr):
         try:
-            _s.reconfigure(newline="", encoding="utf-8", errors=_s.errors)
+            s.reconfigure(newline="", encoding="utf-8", errors=s.errors)
         except (AttributeError, ValueError, OSError):
             pass
+
+
+def main(argv):
+    utf8_streams()
     if len(argv) != 3 or argv[0] != "resolve":
         print(USAGE, file=sys.stderr)
         return 2

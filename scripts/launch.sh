@@ -99,10 +99,7 @@ done
 
 # --- the machines, resolved once ---------------------------------------------
 this="$(hostname 2>/dev/null)" || this="$(uname -n 2>/dev/null)" || this=""
-this="${this//[$'\r\n']/}"   # an empty value matches no entry, so the rows read local
-rc=0
-hosts_resolve "$(config_path)" "$this" || rc=$?
-(( rc == 0 )) || exit "$rc"
+hosts_resolve "$(config_path)" "$this" || exit "$?"
 hosts_ssh_program_resolve
 
 # --- one draw ----------------------------------------------------------------
@@ -154,7 +151,16 @@ draw() {
     echo "$rc" > "$DRAW_TMP/${job_idx[$k]}.rc"
   done
   JOB_PIDS=()
-  python3 "$PLUGIN_ROOT/scripts/lib/launch_table.py" render "$DRAW_TMP" "$QUERY_SECS" || exit "$?"
+  python3 "$PLUGIN_ROOT/scripts/lib/launch_table.py" render "$DRAW_TMP" "$QUERY_SECS" \
+    >"$DRAW_TMP/table" || exit "$?"
+  # --watch clears only once the table is ready, so the old one stays up meanwhile.
+  if (( watch == 1 )); then
+    if [[ -t 1 ]]; then
+      printf '\033[H\033[2J'
+    fi
+    printf 'launch: %s, every %s s (Ctrl+C stops)\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$secs"
+  fi
+  cat "$DRAW_TMP/table" || exit "$?"
   rm -rf "${DRAW_TMP:?}"
   DRAW_TMP=""
 }
@@ -164,10 +170,6 @@ if (( watch == 0 )); then
   exit 0
 fi
 while :; do
-  if [[ -t 1 ]]; then
-    printf '\033[H\033[2J'
-  fi
-  printf 'launch: %s, every %s s (Ctrl+C stops)\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$secs"
   draw
   sleep "$secs" || exit "$?"
 done

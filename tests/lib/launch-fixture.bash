@@ -41,21 +41,25 @@ EOF
   chmod +x "$STUBBIN/uname"
 }
 
-# stub_ssh_at <path> [<log-prefix>] — an ssh stand-in at <path>. Each call writes its
-# argv[1..] (not $0), NUL-separated, to a fresh mktemp "$LOG/<log-prefix>.XXXXXX"
-# (default prefix ssh), so parallel calls never share a log. It answers from
-# $FIX/<dest>.out, .err and .rc (default empty, empty, 0), where <dest> is the
-# argument before the remote command; with $FIX/<dest>.hang it writes its pid to
-# $LOG/hang.pid and sleeps 30 s.
+# stub_ssh_at <path> [<log-prefix>] [<key>] — an ssh stand-in at <path>. Each call
+# writes its argv[1..] (not $0), NUL-separated, to a fresh mktemp
+# "$LOG/<log-prefix>.XXXXXX" (default prefix ssh), so parallel calls never share a log.
+# It answers from $FIX/<key>.out, .err and .rc (default empty, empty, 0), where <key>
+# defaults to the argument before the remote command (the dest); with $FIX/<key>.hang
+# it writes its pid to $LOG/hang.pid and sleeps 30 s.
 stub_ssh_at() {
-  local path="$1" prefix="${2:-ssh}"
+  # shellcheck disable=SC2016  # expanded by the stub, not here
+  local path="$1" prefix="${2:-ssh}" key='"${@: -2:1}"'
+  if [[ -n "${3:-}" ]]; then
+    key="$(printf '%q' "$3")"
+  fi
   mkdir -p "$(dirname "$path")"
   cat > "$path" <<EOF
 #!/usr/bin/env bash
 log="\$(mktemp $(printf '%q' "$LOG/$prefix").XXXXXX)"
 printf '%s\0' "\$@" > "\$log"
 fix=$(printf '%q' "$FIX")
-dest="\${@: -2:1}"
+dest=$key
 if [[ -e "\$fix/\$dest.hang" ]]; then
   echo "\$\$" > $(printf '%q' "$LOG/hang.pid")
   exec sleep 30
@@ -72,22 +76,7 @@ EOF
 # stub_claude — `claude` logs its argv to mktemp "$LOG/claude.XXXXXX" and answers
 # from $FIX/local.out, .err and .rc (default empty, empty, 0).
 stub_claude() {
-  cat > "$STUBBIN/claude" <<EOF
-#!/usr/bin/env bash
-log="\$(mktemp $(printf '%q' "$LOG/claude").XXXXXX)"
-printf '%s\0' "\$@" > "\$log"
-fix=$(printf '%q' "$FIX")
-if [[ -e "\$fix/local.hang" ]]; then
-  echo "\$\$" > $(printf '%q' "$LOG/hang.pid")
-  exec sleep 30
-fi
-[[ -f "\$fix/local.out" ]] && cat "\$fix/local.out"
-[[ -f "\$fix/local.err" ]] && cat "\$fix/local.err" >&2
-rc=0
-[[ -f "\$fix/local.rc" ]] && rc="\$(cat "\$fix/local.rc")"
-exit "\$rc"
-EOF
-  chmod +x "$STUBBIN/claude"
+  stub_ssh_at "$STUBBIN/claude" claude local
 }
 
 # write_cfg — stdin becomes $DA_HOME/config.toml.
