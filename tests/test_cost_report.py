@@ -2544,3 +2544,249 @@ def test_since_epoch_year_bounds_do_not_overflow(tmp_path, value, expected):
     r = _cli("--transcripts", tmp_path, "--issue", "4", "--summary", "--since", value)
     assert "Traceback" not in r.stderr
     assert r.returncode == 1
+
+
+# --- --since skip rule (#1229) ----------------------------------------------------
+
+ANCHOR = "2026-10-01"
+A = T0.timestamp()
+DAY = 86400
+CUT = A - DAY
+
+
+def _stamp(top, epoch, recent=()):
+    """mtime `epoch` on top and on every file under its subagents dir, then A + 2*DAY on each
+    path in `recent` (relative to that subagents dir)."""
+    subs = top.parent / cr.session_key(top) / "subagents"
+    for f in [top, *(p for p in subs.rglob("*") if p.is_file())]:
+        os.utime(f, (epoch, epoch))
+    for rel in recent:
+        os.utime(subs / rel, (A + 2 * DAY, A + 2 * DAY))
+
+
+def _with_agent(top, records, tid, sub_name, sub_records, epoch, recent=()):
+    """A session `top` launching Agent `tid`, with subagents/<sub_name>.jsonl and its .meta.json."""
+    _write(top, [*records, _agent("L" + tid, tid)])
+    _subagent(top, sub_name, tid, sub_records)
+    _stamp(top, epoch, recent)
+
+
+def _since_store(root):
+    """Fixture 1 under root (CLAUDE_CONFIG_DIR/projects): X and Y are recent, Z holds old sessions."""
+    X, Y, Z = root / "X", root / "Y", root / "Z"
+    _time_fixture(X)
+    _stamp(X / "S.jsonl", A + 2 * DAY)
+    _write(X / "L.jsonl", _pair_records("alpha", "Issue-4", "dup1", inp=5), mtime=A + 2 * DAY)
+    _gz(Y / "L.ab12cd.jsonl.gz", _pair_records("alpha", "Issue-4", "dup1", inp=5), mtime=A + DAY)
+    _draft_session(Y, mtime=A + 3 * DAY)
+    (Y / "broken.jsonl").mkdir()
+    os.utime(Y / "broken.jsonl", (A + DAY, A + DAY))
+    # Old and skipped: O (beta, with a subagent), R (an archive-shaped beta copy), F (pre-issue call p1).
+    _with_agent(Z / "O.jsonl", _pair_records("beta", "Issue-7", "o1"), "oa1", "agent-o",
+                [_call("os1", _usage(out=3))], A - 3 * DAY)
+    _gz(Z / "R.jsonl.gz", _pair_records("beta", "Issue-8", "r1"), mtime=A - 3 * DAY)
+    _write(Z / "F.jsonl", _pair_records("gamma", "Issue-9", "p1"), mtime=A - 3 * DAY)
+    # Old top files with one recent file under subagents: read.
+    _with_agent(Z / "P.jsonl", _pair_records("gamma", "Issue-9", "pp1"), "pa1", "agent-p",
+                [_call("ps1", _usage(out=2))], A - 3 * DAY, recent=["agent-p.jsonl"])
+    _with_agent(Z / "Q.jsonl", _pair_records("gamma", "Issue-9", "qq1"), "qa1", "agent-q",
+                [_call("qs1", _usage(out=2))], A - 3 * DAY, recent=["agent-q.meta.json"])
+    # A recent copy of p1, then a target-pair call.
+    _write(X / "F2.jsonl", [*_pair_records("gamma", "Issue-9", "p1"),
+                            *_pair_records("alpha", "Issue-4", "f2", tid="b2")], mtime=A + 2 * DAY)
+    return [X, Y, Z]
+
+
+def _projects(tmp_path):
+    return tmp_path / "claude" / "projects"
+
+
+def test_collect_since_skips_only_wholly_old_sessions(tmp_path):
+    d = tmp_path / "d"
+    _with_agent(d / "O.jsonl", _pair_records("o", "Issue-1", "o1"), "a1", "agent-o", [_call("os", _usage(out=1))], A - 3 * DAY)
+    _with_agent(d / "P.jsonl", _pair_records("p", "Issue-1", "p1"), "a2", "agent-p", [_call("ps", _usage(out=1))],
+                A - 3 * DAY, recent=["agent-p.jsonl"])
+    _with_agent(d / "Q.jsonl", _pair_records("q", "Issue-1", "q1"), "a3", "agent-q", [_call("qs", _usage(out=1))],
+                A - 3 * DAY, recent=["agent-q.meta.json"])
+    _with_agent(d / "W.jsonl", _pair_records("w", "Issue-1", "w1"), "a4", "agent-w", [_call("ws", _usage(out=1))], A - 3 * DAY)
+    _write(d / "W" / "subagents" / "workflows" / "wf_x" / "agent-w2.jsonl", [_call("ws2", _usage(out=1))])
+    _stamp(d / "W.jsonl", A - 3 * DAY, recent=["workflows/wf_x/agent-w2.jsonl"])
+    _write(d / "N.jsonl", _pair_records("n", "Issue-1", "n1"), mtime=A + DAY)
+    u = []
+    rows, _ = cr.collect([d], None, written_since=CUT, unread=u)
+    assert u == [d / "O.jsonl"]
+    assert {k[0] for k in rows if k[1] == "Issue-1"} == {"p", "q", "w", "n"}
+
+
+def test_collect_since_never_opens_a_skipped_file(tmp_path, monkeypatch):
+    d = tmp_path / "d"
+    _with_agent(d / "O.jsonl", _pair_records("o", "Issue-1", "o1"), "a1", "agent-o", [_call("os", _usage(out=1))], A - 3 * DAY)
+    _with_agent(d / "P.jsonl", _pair_records("p", "Issue-1", "p1"), "a2", "agent-p", [_call("ps", _usage(out=1))],
+                A - 3 * DAY, recent=["agent-p.jsonl"])
+    opened, real = [], cr._open
+    monkeypatch.setattr(cr, "_open", lambda p: (opened.append(Path(p)), real(p))[1])
+    cr.collect([d], None, written_since=CUT, unread=[])
+    assert d / "O.jsonl" not in opened and d / "O" / "subagents" / "agent-o.jsonl" not in opened
+    assert d / "P.jsonl" in opened and d / "P" / "subagents" / "agent-p.jsonl" in opened
+
+
+def test_collect_since_reads_a_file_appended_after_the_cutoff(tmp_path):
+    d = tmp_path / "d"
+    f = d / "Live.jsonl"
+    _write(f, [_call("x0", _usage(inp=1))], mtime=CUT - DAY)
+    with open(f, "a", encoding="utf-8") as h:
+        for r in _pair_records("alpha", "Issue-4", "live1"):
+            h.write(json.dumps(r) + "\n")
+    u = []
+    rows, _ = cr.collect([d], None, written_since=CUT, unread=u)
+    assert u == []
+    assert _calls(rows, ("alpha", "Issue-4")) == 1
+
+
+def test_collect_since_unstatable_session_is_read(tmp_path):
+    d = tmp_path / "d"
+    d.mkdir()
+    try:
+        os.symlink(d / "missing.jsonl", d / "X.jsonl")
+    except OSError:
+        pytest.skip("cannot create a symlink here")
+    u, skipped = [], []
+    cr.collect([d], None, written_since=CUT, unread=u, skipped=skipped)
+    assert u == []
+    assert [p for p, m in skipped] == [str(d / "X.jsonl")]
+    assert skipped[0][1].startswith("skipped ")
+
+
+@pytest.mark.skipif(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+                    reason="needs an unlistable directory: not as root, not on Windows")
+def test_collect_since_unlistable_subagent_dir_is_read(tmp_path):
+    d = tmp_path / "d"
+    _with_agent(d / "O.jsonl", _pair_records("o", "Issue-1", "o1"), "a1", "agent-o", [_call("os", _usage(out=1))], A - 3 * DAY)
+    locked = d / "O" / "subagents" / "workflows"
+    _write(locked / "agent-z.jsonl", [_call("zs", _usage(out=1))])
+    locked.chmod(0)
+    try:
+        u = []
+        cr.collect([d], None, written_since=CUT, unread=u)
+        assert u == []
+    finally:
+        locked.chmod(0o755)
+
+
+def test_collect_since_leaves_skipped_list_alone(tmp_path, capsys):
+    d = tmp_path / "d"
+    _write(d / "O1.jsonl", _pair_records("o", "Issue-1", "o1"), mtime=A - 3 * DAY)
+    _write(d / "O2.jsonl", _pair_records("o", "Issue-1", "o2"), mtime=A - 3 * DAY)
+    u, skipped = [], []
+    cr.collect([d], None, written_since=CUT, unread=u, skipped=skipped)
+    assert skipped == [] and len(u) == 2
+    assert "cost-report: " not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("form", ["2026-10-01", "2026-10-01T00:00:00Z", "2026-10-01T02:00:00+02:00", "2026-10-01T00:00:00"])
+def test_cli_since_margin_edges(tmp_path, form):
+    d = tmp_path / "d"
+    _write(d / "E1.jsonl", _pair_records("alpha", "Issue-4", "e1"), mtime=CUT)
+    _write(d / "E2.jsonl", _pair_records("alpha", "Issue-4", "e2", tid="b2"), mtime=CUT - 1)
+    r = _cli("--transcripts", d, "--project", "alpha", "--issue", "4", "--summary", "--since", form)
+    assert r.returncode == 0, r.stderr
+    assert "over 1 session(s)" in [ln for ln in r.stdout.splitlines() if ln.startswith("alpha/")][0]
+    assert r.stderr.splitlines() == [f"cost-report: since {form}: 1 session(s) not read"]
+
+
+STEP22 = ("--project", "alpha", "--issue", "Issue-4", "--summary", "--time")
+
+
+def _without_count(stderr):
+    return [ln for ln in stderr.splitlines() if not ln.startswith("cost-report: since ")]
+
+
+def test_cli_since_step22_shape_matches_without(tmp_path):
+    _since_store(_projects(tmp_path))
+    r0, r1 = _cli(*STEP22), _cli(*STEP22, "--since", ANCHOR)
+    assert r1.returncode == r0.returncode == 0, r0.stderr
+    assert r1.stdout == r0.stdout
+    labels = [ln.split(":")[0] for ln in r0.stdout.splitlines()]
+    assert labels == ["time rule", "alpha/Issue-4", "alpha/Issue-4 time", "(no project)/Issue-4", "(no project)/Issue-4 time"]
+    assert _without_count(r1.stderr) == r0.stderr.splitlines()
+    assert [ln for ln in r1.stderr.splitlines() if ln.startswith("cost-report: since ")] == [
+        "cost-report: since 2026-10-01: 3 session(s) not read"]
+    assert any(ln.startswith("cost-report: skipped ") and "broken.jsonl" in ln for ln in r0.stderr.splitlines())
+
+
+def test_cli_since_step22_hint_path_matches_without(tmp_path):
+    _since_store(_projects(tmp_path))
+    args = ("--project", "gamma", *STEP22[2:])
+    r0, r1 = _cli(*args), _cli(*args, "--since", ANCHOR)
+    assert r0.returncode == r1.returncode == 1
+    assert r0.stdout == r1.stdout == ""
+    assert _without_count(r1.stderr) == r0.stderr.splitlines()
+    for r in (r0, r1):
+        assert "cost-report: no calls attributed to gamma/Issue-4" in r.stderr
+        assert "cost-report: hint: (no project)/Issue-4: " in r.stderr
+
+
+def test_collect_since_duplicate_counted_once(tmp_path):
+    dirs = _since_store(tmp_path / "p")
+    r0, _ = cr.collect(dirs, None)
+    r1, _ = cr.collect(dirs, None, written_since=CUT, unread=[])
+    for key in (("alpha", "Issue-4"), (NP, "Issue-4")):
+        assert _rows_equal({key: r0[key]}, {key: r1[key]})
+    assert _calls(r1, ("alpha", "Issue-4")) == 9
+
+
+def test_collect_since_skipped_copy_moves_no_call_into_the_target(tmp_path):
+    dirs = _since_store(tmp_path / "p")
+    r0, _ = cr.collect(dirs, None)
+    u = []
+    r1, _ = cr.collect(dirs, None, written_since=CUT, unread=u)
+    assert dirs[2] / "F.jsonl" in u
+    assert _rows_equal({k: r0[k] for k in (("alpha", "Issue-4"), ("gamma", "Issue-9"))},
+                       {k: r1[k] for k in (("alpha", "Issue-4"), ("gamma", "Issue-9"))})
+    # gamma/Issue-9's main calls are p1 once, pp1 and qq1 in both runs (subagent cost is not a call).
+    assert _calls(r1, ("gamma", "Issue-9")) == _calls(r0, ("gamma", "Issue-9")) == 3
+
+
+def test_cli_since_drops_an_older_unattributed_issue_command(tmp_path):
+    root = _projects(tmp_path)
+    _since_store(root)
+    _write(root / "Z" / "D.jsonl", [_typed("draft", "Issue-4"), _call("dm1", _usage(inp=40))], mtime=A - 5 * DAY)
+    r0, r1 = _cli(*STEP22), _cli(*STEP22, "--since", ANCHOR)
+    alpha = lambda r: [ln for ln in r.stdout.splitlines() if ln.startswith("alpha/Issue-4")]
+    side = lambda r: [ln for ln in r.stdout.splitlines() if ln.startswith("(no project)/Issue-4: ")][0]
+    assert alpha(r0) == alpha(r1)
+    assert "over 2 session(s)" in side(r0) and "over 1 session(s)" in side(r1)
+    assert "cost-report: since 2026-10-01: 4 session(s) not read" in r1.stderr.splitlines()
+
+
+def test_collect_since_known_drops_an_unconfigured_project_named_only_in_a_skipped_file(tmp_path):
+    d = tmp_path / "d"
+    _write(d / "Old.jsonl", _pair_records("gamma", "Issue-1", "g1"), mtime=A - 3 * DAY)
+    _write(d / "New.jsonl", [_typed("draft", "gamma Issue-9"), _call("n1", _usage(inp=4))], mtime=A + DAY)
+    r0, _ = cr.collect([d], None)
+    r1, _ = cr.collect([d], None, written_since=CUT, unread=[])
+    assert ("gamma", "Issue-9") in r0 and (NP, "Issue-9") in r1
+    _config(["gamma"])
+    r1, _ = cr.collect([d], None, written_since=CUT, unread=[])
+    assert ("gamma", "Issue-9") in r1
+
+
+@pytest.mark.parametrize("mode", [("--summary",), ("--json",), (), ("--summary", "--time")])
+def test_cli_since_zero_count_and_output_modes(tmp_path, mode):
+    d = _time_fixture(tmp_path / "d")
+    _stamp(d / "S.jsonl", A + DAY)
+    args = ("--transcripts", d, "--issue", "4", *mode)
+    r0, r1 = _cli(*args), _cli(*args, "--since", ANCHOR)
+    assert r0.returncode == r1.returncode == 0, r0.stderr
+    assert r0.stdout == r1.stdout
+    assert r1.stderr.splitlines() == ["cost-report: since 2026-10-01: 0 session(s) not read"]
+
+
+def test_cli_since_reads_an_archive(tmp_path):
+    store = tmp_path / "store"
+    _gz(store / "h1" / "x" / "S1.jsonl.gz", _pair_records("alpha", "Issue-4", "s1"), mtime=A + DAY)
+    r0 = _cli("--archive", store, "--issue", "4", "--summary")
+    r1 = _cli("--archive", store, "--issue", "4", "--summary", "--since", ANCHOR)
+    assert r0.returncode == r1.returncode == 0, r0.stderr
+    assert r0.stdout == r1.stdout
+    assert r1.stderr.splitlines() == ["cost-report: since 2026-10-01: 0 session(s) not read"]
