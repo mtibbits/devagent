@@ -90,7 +90,7 @@ import sys
 import uuid
 import zlib
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, Iterator
 
@@ -1216,6 +1216,41 @@ def _minutes(value: str) -> float:
     return x
 
 
+# --since anchor (#1229). milestones.py's _AT_RE grammar, matched whole after stripping surrounding
+# whitespace (a CRLF-pulled `- Created:` value). It departs from _AT_RE on purpose: offset hours past 23
+# or minutes past 59 are refused, where milestones' timedelta arithmetic accepts them.
+SINCE_RE = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2})(?:T([0-9]{2}):([0-9]{2})(?::([0-9]{2}))?)?(Z|[+-][0-9]{2}:[0-9]{2})?")
+# The margin is fixed here, not by the caller, so a test pins it (#1229).
+SINCE_MARGIN_S = 86400
+
+
+def since_epoch(value: str) -> float:
+    """A --since anchor as epoch seconds: a date alone is 00:00Z, a time with no offset is UTC,
+    `Z` is UTC and `±HH:MM` is subtracted. ValueError on anything else or an impossible date."""
+    m = SINCE_RE.fullmatch(value.strip())
+    if not m:
+        raise ValueError(f"bad anchor {value!r}")
+    date, hh, mm, ss, off = m.groups()
+    y, mo, d = (int(x) for x in date.split("-"))
+    base = datetime(y, mo, d, int(hh or 0), int(mm or 0), int(ss or 0), tzinfo=timezone.utc).timestamp()
+    if off and off != "Z":
+        oh, om = int(off[1:3]), int(off[4:6])
+        if oh > 23 or om > 59:
+            raise ValueError(f"bad offset {off!r}")
+        # Applied to the epoch float: datetime arithmetic overflows at the year bounds.
+        base -= (1 if off[0] == "+" else -1) * (oh * 3600 + om * 60)
+    return base
+
+
+def _since(value: str) -> tuple[str, float]:
+    try:
+        return value.strip(), since_epoch(value)
+    except (ValueError, OverflowError):
+        raise argparse.ArgumentTypeError(
+            f"not a date or ISO time: {value!r} (YYYY-MM-DD, or YYYY-MM-DDTHH:MM[:SS] then optionally "
+            "Z or ±HH:MM; no offset is UTC)") from None
+
+
 # --time parameters: flag, TimeRules attribute (the defaults live in TimeRules).
 TIME_FLAGS = (("--idle-gap", "idle_gap"), ("--tool-gap", "tool_gap"), ("--attention-cap", "attention_cap"))
 
@@ -1242,6 +1277,9 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--overhead", action="store_true",
                     help="report (no project)/(no issue) cost as per-project overhead: hint, then cwd, "
                          "else (unassigned); reads every transcript dir")
+    ap.add_argument("--since", type=_since, metavar="DATE_OR_TIME",
+                    help="read only sessions last written on or after this anchor minus one day "
+                         "(YYYY-MM-DD or an ISO time; no offset is UTC); needs --issue")
     defaults = TimeRules()
     for flag, attr in TIME_FLAGS:
         ap.add_argument(flag, type=_minutes, metavar="MIN",
@@ -1254,6 +1292,10 @@ def main(argv: list[str]) -> int:
         ap.error("--overhead does not take --issue")
     if a.overhead and a.time:
         ap.error("--overhead does not take --time")
+    if a.since and a.overhead:
+        ap.error("--overhead does not take --since")
+    if a.since and not a.issue:
+        ap.error("--since needs --issue")
     rules = TimeRules(**given) if a.time else None
     times: dict = {}
     issue = f"Issue-{a.issue}" if a.issue and a.issue.isdigit() else a.issue

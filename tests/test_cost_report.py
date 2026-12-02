@@ -2453,3 +2453,94 @@ def test_collect_fills_skipped(tmp_path, capsys):
     assert sorted(p for p, _ in got) == sorted(str(x) for x in (d / "A" / "subagents" / "agent-bad.jsonl",
                                                                d / "broken.jsonl", t))
     assert {m.split(" ", 1)[0] for _, m in got} == {"skipped", "truncated"}
+
+
+# --- --since (#1229) -------------------------------------------------------------
+
+_ms_spec = importlib.util.spec_from_file_location("milestones_for_since", REPO / "scripts" / "lib" / "milestones.py")
+ms = importlib.util.module_from_spec(_ms_spec)
+_ms_spec.loader.exec_module(ms)
+
+
+def _utc(*parts):
+    return datetime(*parts, tzinfo=timezone.utc).timestamp()
+
+
+SINCE_FORMS = [
+    ("2026-11-20", _utc(2026, 11, 20)),
+    ("2026-11-20T10:30:00Z", _utc(2026, 11, 20, 10, 30)),
+    ("2026-11-20T10:30:00+02:00", _utc(2026, 11, 20, 8, 30)),
+    ("2026-11-20T10:30:00-05:00", _utc(2026, 11, 20, 15, 30)),
+    ("2026-11-20T10:30:00", _utc(2026, 11, 20, 10, 30)),
+    ("2026-11-20T10:30", _utc(2026, 11, 20, 10, 30)),
+    ("2026-11-20T23:30:00-01:00", _utc(2026, 11, 21, 0, 30)),
+]
+
+
+@pytest.mark.parametrize("value,expected", SINCE_FORMS + [
+    ("2026-11-20\r", _utc(2026, 11, 20)),
+    (" 2026-11-20\n", _utc(2026, 11, 20)),
+])
+def test_since_epoch_forms(value, expected):
+    assert cr.since_epoch(value) == expected
+
+
+@pytest.mark.parametrize("value,_", SINCE_FORMS)
+def test_since_epoch_agrees_with_milestones(value, _):
+    assert cr.since_epoch(value) == ms.utc_instant(value).replace(tzinfo=timezone.utc).timestamp()
+
+
+SINCE_MALFORMED = [
+    "", "yesterday", "20261120", "2026-11-20 10:30", "2026-11-20T10:30:00.5Z", "2026-13-01",
+    "2026-02-30", "2026-11-20T24:00", "2026-11-20T10:30+0200", "2026-11-20T10:30+24:00",
+    "2026-11-20T10:30+05:60",
+]
+
+
+@pytest.mark.parametrize("value", SINCE_MALFORMED)
+def test_cli_since_malformed_is_usage_error(tmp_path, value):
+    r = _cli("--transcripts", tmp_path, "--issue", "4", "--summary", "--since", value)
+    assert r.returncode == 2, r.stderr
+    assert r.stdout == ""
+    assert "error: argument --since: not a date or ISO time" in r.stderr
+    assert "Traceback" not in r.stderr
+
+
+def test_cli_since_empty_equals_spelling_is_usage_error(tmp_path):
+    r = _cli("--transcripts", tmp_path, "--issue", "4", "--summary", "--since=")
+    assert r.returncode == 2
+    assert r.stdout == ""
+    assert "error: argument --since: not a date or ISO time" in r.stderr
+
+
+def test_cli_since_refused_combinations(tmp_path):
+    r = _cli("--transcripts", tmp_path, "--since", "2026-11-20", "--summary")
+    assert (r.returncode, r.stdout) == (2, "")
+    assert "--since needs --issue" in r.stderr
+    r = _cli("--transcripts", tmp_path, "--overhead", "--since", "2026-11-20")
+    assert (r.returncode, r.stdout) == (2, "")
+    assert "--overhead does not take --since" in r.stderr
+
+
+@pytest.mark.parametrize("value", ["2026-11-20T10:30+24:00", "2026-11-20T10:30+05:60"])
+def test_since_departs_from_milestones_on_known_inputs(value):
+    # cost-report refuses offsets past 23:59 that milestones' timedelta arithmetic accepts.
+    ms.utc_instant(value)
+    with pytest.raises(ValueError):
+        cr.since_epoch(value)
+
+
+def test_since_and_milestones_both_accept_a_trailing_newline():
+    assert cr.since_epoch("2026-11-20\n") == ms.utc_instant("2026-11-20\n").replace(tzinfo=timezone.utc).timestamp()
+
+
+@pytest.mark.parametrize("value,expected", [
+    ("0001-01-01T00:00+00:01", _utc(1, 1, 1) - 60),
+    ("9999-12-31T23:59-00:01", _utc(9999, 12, 31, 23, 59) + 60),
+])
+def test_since_epoch_year_bounds_do_not_overflow(tmp_path, value, expected):
+    # The offset is applied to the epoch float, so an instant just past the datetime range is no traceback.
+    assert cr.since_epoch(value) == expected
+    r = _cli("--transcripts", tmp_path, "--issue", "4", "--summary", "--since", value)
+    assert "Traceback" not in r.stderr
+    assert r.returncode == 1
