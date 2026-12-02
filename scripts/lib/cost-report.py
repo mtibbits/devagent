@@ -95,7 +95,6 @@ import json
 import math
 import os
 import re
-import stat
 import sys
 import uuid
 import zlib
@@ -741,12 +740,13 @@ def _raise(e: OSError):
     raise e
 
 
-def _written_before(path: Path, cutoff: float, top_mtime: float | None = None) -> bool:
-    """True only when path and every regular file under its subagents dir were last written
-    before cutoff (#1229). Any stat or listing error is False: a session of unknown age is read."""
+def _written_before(path: Path, cutoff: float, top_mtime: float | None) -> bool:
+    """True only when path (last written at top_mtime) and every file under its subagents dir
+    were last written before cutoff (#1229). An unknown top_mtime, or any stat or listing error,
+    is False: a session of unknown age is read."""
+    if top_mtime is None or top_mtime >= cutoff:
+        return False
     try:
-        if (top_mtime if top_mtime is not None else os.stat(path).st_mtime) >= cutoff:
-            return False
         base = _subagent_dir(path)
         try:
             os.stat(base)
@@ -755,8 +755,7 @@ def _written_before(path: Path, cutoff: float, top_mtime: float | None = None) -
         for root, _, names in os.walk(base, onerror=_raise):
             for name in names:
                 # os.stat, never DirEntry.stat(): its Windows data can be stale.
-                st = os.stat(os.path.join(root, name))
-                if not stat.S_ISDIR(st.st_mode) and st.st_mtime >= cutoff:
+                if os.stat(os.path.join(root, name)).st_mtime >= cutoff:
                     return False
         return True
     except OSError:
@@ -994,14 +993,10 @@ def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | No
     clocks = Timing(timing) if timing is not None else None
     found = [(p, d, _stat_mtime(p)) for d in dirs for p in _transcripts(d.glob("*.jsonl*"))]
     if written_since is not None:
-        kept = []
-        for p, d, m in found:
-            if _written_before(p, written_since, m):
-                if unread is not None:
-                    unread.append(p)
-            else:
-                kept.append((p, d, m))
-        found = kept
+        old = {p for p, _, m in found if _written_before(p, written_since, m)}
+        if unread is not None:
+            unread.extend(p for p, _, _ in found if p in old)
+        found = [t for t in found if t[0] not in old]
     files = [(p, d) for p, d, _ in sorted(found, key=lambda t: (t[2] or 0.0, session_key(t[0]), str(t[0])))]
     # One unreadable file is skipped with a warning, not allowed to sink a report over every dir.
     tapes = []
@@ -1273,7 +1268,8 @@ def _minutes(value: str) -> float:
 # --since anchor (#1229). milestones.py's _AT_RE grammar, matched whole after stripping surrounding
 # whitespace (a CRLF-pulled `- Created:` value). It departs from _AT_RE on purpose: offset hours past 23
 # or minutes past 59 are refused, where milestones' timedelta arithmetic accepts them.
-SINCE_RE = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2})(?:T([0-9]{2}):([0-9]{2})(?::([0-9]{2}))?)?(Z|[+-][0-9]{2}:[0-9]{2})?")
+SINCE_RE = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})(?:T([0-9]{2}):([0-9]{2})(?::([0-9]{2}))?)?"
+                      r"(Z|([+-])([01][0-9]|2[0-3]):([0-5][0-9]))?")
 # The margin is fixed here, not by the caller, so a test pins it (#1229).
 SINCE_MARGIN_S = 86400
 
@@ -1284,15 +1280,12 @@ def since_epoch(value: str) -> float:
     m = SINCE_RE.fullmatch(value.strip())
     if not m:
         raise ValueError(f"bad anchor {value!r}")
-    date, hh, mm, ss, off = m.groups()
-    y, mo, d = (int(x) for x in date.split("-"))
-    base = datetime(y, mo, d, int(hh or 0), int(mm or 0), int(ss or 0), tzinfo=timezone.utc).timestamp()
-    if off and off != "Z":
-        oh, om = int(off[1:3]), int(off[4:6])
-        if oh > 23 or om > 59:
-            raise ValueError(f"bad offset {off!r}")
+    y, mo, d, hh, mm, ss, _, sign, oh, om = m.groups()
+    base = datetime(int(y), int(mo), int(d), int(hh or 0), int(mm or 0), int(ss or 0),
+                    tzinfo=timezone.utc).timestamp()
+    if sign:
         # Applied to the epoch float: datetime arithmetic overflows at the year bounds.
-        base -= (1 if off[0] == "+" else -1) * (oh * 3600 + om * 60)
+        base -= (1 if sign == "+" else -1) * (int(oh) * 3600 + int(om) * 60)
     return base
 
 

@@ -2597,10 +2597,6 @@ def _since_store(root):
     return [X, Y, Z]
 
 
-def _projects(tmp_path):
-    return tmp_path / "claude" / "projects"
-
-
 def test_collect_since_skips_only_wholly_old_sessions(tmp_path):
     d = tmp_path / "d"
     _with_agent(d / "O.jsonl", _pair_records("o", "Issue-1", "o1"), "a1", "agent-o", [_call("os", _usage(out=1))], A - 3 * DAY)
@@ -2702,7 +2698,7 @@ def _without_count(stderr):
 
 
 def test_cli_since_step22_shape_matches_without(tmp_path):
-    _since_store(_projects(tmp_path))
+    _since_store(cr.transcripts_root())
     r0, r1 = _cli(*STEP22), _cli(*STEP22, "--since", ANCHOR)
     assert r1.returncode == r0.returncode == 0, r0.stderr
     assert r1.stdout == r0.stdout
@@ -2715,7 +2711,7 @@ def test_cli_since_step22_shape_matches_without(tmp_path):
 
 
 def test_cli_since_step22_hint_path_matches_without(tmp_path):
-    _since_store(_projects(tmp_path))
+    _since_store(cr.transcripts_root())
     args = ("--project", "gamma", *STEP22[2:])
     r0, r1 = _cli(*args), _cli(*args, "--since", ANCHOR)
     assert r0.returncode == r1.returncode == 1
@@ -2748,7 +2744,7 @@ def test_collect_since_skipped_copy_moves_no_call_into_the_target(tmp_path):
 
 
 def test_cli_since_drops_an_older_unattributed_issue_command(tmp_path):
-    root = _projects(tmp_path)
+    root = cr.transcripts_root()
     _since_store(root)
     _write(root / "Z" / "D.jsonl", [_typed("draft", "Issue-4"), _call("dm1", _usage(inp=40))], mtime=A - 5 * DAY)
     r0, r1 = _cli(*STEP22), _cli(*STEP22, "--since", ANCHOR)
