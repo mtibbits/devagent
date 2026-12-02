@@ -65,6 +65,7 @@ EOF
   # shellcheck source=/dev/null
   source "$PLUGIN_ROOT/scripts/lib/hosts.sh"
   PATH="${PATH#"$STUBBIN:"}"   # the real uname, not a stub
+  # shellcheck disable=SC2034  # read by hosts_ssh_program_resolve
   HOSTS_SSH_PROGRAM_CFG=""
   hosts_ssh_program_resolve
   [ "$HOSTS_SSH_PROGRAM" = "$want" ]

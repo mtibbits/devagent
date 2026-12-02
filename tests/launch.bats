@@ -372,7 +372,7 @@ EOF
   [[ "$(_row lap)" == *"on-local"* ]]
   [[ "$(_row desk)" == *"on-me@desk"* ]]
   [ -s "$LOG/hang.pid" ]
-  ! kill -0 "$(cat "$LOG/hang.pid")" 2>/dev/null
+  run ! kill -0 "$(cat "$LOG/hang.pid")"
 }
 
 @test "list: unparseable output becomes the machine's note" {
@@ -582,13 +582,13 @@ $USAGE_BLOCK" ]
   DEVAGENT_LAUNCH_QUERY_SECS=60 run timeout --preserve-status -s INT 2 "$LAUNCH" --watch 5 3>&-
   [ "$status" -eq 130 ]
   [ -s "$LOG/hang.pid" ]
-  ! kill -0 "$(cat "$LOG/hang.pid")" 2>/dev/null
+  run ! kill -0 "$(cat "$LOG/hang.pid")"
   [ -z "$(ls -A "$TMPDIR")" ]
   rm -f "${LOG:?}/hang.pid"
   DEVAGENT_LAUNCH_QUERY_SECS=60 run timeout --preserve-status -s TERM 2 "$LAUNCH" --list 3>&-
   [ "$status" -eq 143 ]
   [ -s "$LOG/hang.pid" ]
-  ! kill -0 "$(cat "$LOG/hang.pid")" 2>/dev/null
+  run ! kill -0 "$(cat "$LOG/hang.pid")"
   [ -z "$(ls -A "$TMPDIR")" ]
 }
 
@@ -744,7 +744,7 @@ _hosts_section() {
   grep -qF 'the same table can be copied to every machine' "$skel"
   grep -qF '[launch] is per machine' "$skel"
   # The sample program value is not offered for copying to every machine.
-  ! grep -qE '^# ssh_program = "C:/' "$skel"
+  run ! grep -qE '^# ssh_program = "C:/' "$skel"
   sed 's/{{[A-Z_]*}}/p/g' "$skel" > "$rendered"
   python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" validate "$rendered"
   run python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" list-tables "$rendered"
