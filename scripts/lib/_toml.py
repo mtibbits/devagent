@@ -518,6 +518,47 @@ def main(argv: list[str]) -> int:
             print(r)
         return 0
 
+    if verb == "get-many":
+        # #795: many `get` lookups in ONE parse, for template.sh list's config
+        # reads (config_get_many in config.sh).
+        #   get-many <file> <dotted>...
+        # stdout, one record per <dotted>, in argument order, every record (the last
+        # included) ending in LF:
+        #   0<TAB><dotted><TAB><value>  `get <file> <dotted>` would exit 0; <value> is
+        #                               exactly the text it prints (_get_text)
+        #   1<TAB><dotted><TAB>         `get` would exit 1: absent (a missing table
+        #                               included), a table, or a value get cannot
+        #                               print (_emit_value TypeError)
+        # rc 0  printed: exactly one record per <dotted>
+        # rc 2  usage (no <dotted>), or <file> missing/unparseable (as get); nothing
+        #       on stdout
+        # rc 3  a <dotted> holds TAB, CR or LF, or a 0 record's value holds CR or LF:
+        #       nothing on stdout (the get-list #654 / get-each precedent: a record
+        #       that cannot be framed on one line is refused at the source)
+        # A TAB inside a value is legal: the value is the last field.
+        if not rest:
+            print("usage: _toml.py get-many <file> <dotted>...", file=sys.stderr)
+            return 2
+        try:
+            data = _load(file, retry=True)
+        except Exception as e:
+            print(f"_toml: {file}: {e}", file=sys.stderr)
+            return 2
+        records = []
+        for dotted in rest:
+            try:
+                text = _get_text(data, dotted)
+            except (KeyError, TypeError):
+                text = None
+            rec = f"1\t{dotted}\t" if text is None else f"0\t{dotted}\t{text}"
+            if "\t" in dotted or "\r" in rec or "\n" in rec:
+                print(f"_toml: {dotted!r} cannot be printed on one line", file=sys.stderr)
+                return 3
+            records.append(rec)
+        for r in records:
+            print(r)
+        return 0
+
     if verb == "list-keys":
         # #963: rc 2 an unparseable or missing file (as `get`, #99), rc 1 the
         # table is absent, rc 3 it is present but not a table (as get-list's
