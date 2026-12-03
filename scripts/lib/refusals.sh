@@ -64,6 +64,7 @@ declare -gA TRUST_REFUSAL_DETAIL=(
   [fields-unsupported]='the %s backend has no issue-fields verb (exit %s)'
   [disk-backend]='disk issue backend is not supported under a trust policy'
   [local-backend]='local code backend is not supported under a trust policy'
+  [screen-host]='the screen cannot run on this host (%s): %s; nothing was written'
 )
 declare -gA TRUST_REFUSAL_CODE=(
   [whoami-unavailable]=10
@@ -112,7 +113,7 @@ QUARANTINE_REASONS=(steering size chars provenance screen screen-failed operator
 
 # The quarantine detail: one grammar, QUARANTINE_DETAIL_RE, for its three
 # carriers: a verdict source's second line (`detail: <detail>`), the marker's
-# line 5 and quarantine_print. It is one of two forms:
+# line 5 and quarantine_print. It is one of three forms:
 #   #923  `<field> line <n> <U+XXXX|0xHH>[ (+N more)]`, the first hit of the
 #         `chars` check. Built from its four pieces, which the floor reuses to
 #         check chars.py's diagnostic lines; nothing re-spells a piece.
@@ -120,6 +121,11 @@ QUARANTINE_REASONS=(steering size chars provenance screen screen-failed operator
 #         (QUARANTINE_DETAIL_PROV_RE, unanchored), the first deciding rule of a
 #         provenance quarantine and the cause of an unknown, as provenance.sh's
 #         provenance_decide words it.
+#   #717  `screen q<n> <code>` (the first flagged question of a `screen`
+#         quarantine and its reason code) or `screen-failed <cause>`
+#         (QUARANTINE_DETAIL_SCREEN_RE, one group, unanchored). The codes are
+#         scripts/lib/screen_parse.py's (`codes`), the causes screen.sh's
+#         screen_decide's; tests/quarantine-lib.bats holds them equal.
 # Every match site refuses an unset or empty regex (quarantine.sh
 # _quarantine_detail_ok, _quarantine_src_provenance), since an empty regex
 # matches everything.
@@ -133,8 +139,10 @@ QUARANTINE_DETAIL_POINT_RE='(U\+[0-9A-F]{4,6}|0x[0-9A-F]{2})'
 QUARANTINE_DETAIL_MORE_RE='( \(\+[1-9][0-9]{0,8} more\))?'
 # shellcheck disable=SC2034  # read by scripts/lib/quarantine.sh
 QUARANTINE_DETAIL_PROV_RE='provenance (fail|unknown) (approval|unedited|independence|reporter|steering)( (read|coverage|actor|history|created))?'
+# shellcheck disable=SC2034  # read by scripts/lib/quarantine.sh
+QUARANTINE_DETAIL_SCREEN_RE='(screen (q1 (agent-directive|fetch-run|conceal|verdict-steer)|q2 (credential-request|secret-path|nonpublic-data)|q3 (other-repo|outward-action|policy-bypass)|q4 mixed-script|q5 xl)|screen-failed (timeout|exit|budget|cli-version|envelope|nonce|grammar))'
 # shellcheck disable=SC2034
-QUARANTINE_DETAIL_RE="^(${QUARANTINE_DETAIL_FIELD_RE} line ${QUARANTINE_DETAIL_LINE_RE} ${QUARANTINE_DETAIL_POINT_RE}${QUARANTINE_DETAIL_MORE_RE}|${QUARANTINE_DETAIL_PROV_RE})\$"
+QUARANTINE_DETAIL_RE="^(${QUARANTINE_DETAIL_FIELD_RE} line ${QUARANTINE_DETAIL_LINE_RE} ${QUARANTINE_DETAIL_POINT_RE}${QUARANTINE_DETAIL_MORE_RE}|${QUARANTINE_DETAIL_PROV_RE}|${QUARANTINE_DETAIL_SCREEN_RE})\$"
 
 # quarantine_message <key>: the fixed quarantine message (#714), on stdout;
 # callers redirect it. Byte-identical at every entry point: no script name, no

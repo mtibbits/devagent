@@ -58,6 +58,7 @@ qf_project() {
   chmod +x "$STUB_BIN/gh"
   export PATH="$STUB_BIN:$PATH"
   export GH_STUB_CASE=standard GH_STUB_ARGV_LOG="$QB_DIR/calls"
+  qf_claude_stub   # #717: the PATH tripwire, so no fixture pull reaches a real CLI
   DEVDOC="$BATS_TEST_TMPDIR/devDoc/wid"
   mkdir -p "$DEVDOC/Issue-7" "$DEVDOC/Issue-8" "$BATS_TEST_TMPDIR/wid"
   cat > "$DA_HOME/config.toml" <<CFG
@@ -182,13 +183,16 @@ qf_ticket() {
   if [ -n "${4:-}" ]; then export GH_STUB_TITLE_JSON="$4"; fi
 }
 
-# qf_claude_stub: a `claude` on PATH that appends its argv to $QB_DIR/claude.calls
-# and exits 0, so a test can assert no screener call was made (the file absent).
+# qf_claude_stub: a `claude` on PATH (qf_project installs it) that appends its
+# argv to $QB_DIR/claude.calls and exits 0, so a test can assert no screener
+# call was made (the file absent). The log path is written into the stub's
+# body when it is installed: the screener runs under `env -i` (#717), so the
+# stub cannot read QB_DIR from its environment.
 qf_claude_stub() {
   mkdir -p "$STUB_BIN"
-  cat > "$STUB_BIN/claude" <<'STUB'
-#!/usr/bin/env bash
-printf '%s\n' "$*" >> "${QB_DIR:?}/claude.calls"
-STUB
+  {
+    printf '#!/bin/sh\n'
+    printf '%s %q\n' "printf '%s\\n' \"\$*\" >>" "$QB_DIR/claude.calls"
+  } > "$STUB_BIN/claude"
   chmod +x "$STUB_BIN/claude"
 }

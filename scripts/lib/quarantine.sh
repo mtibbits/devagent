@@ -568,7 +568,7 @@ quarantine_pull_guard() {
 # The provenance source (#716) reads a decision pull made before the verdict
 # (provenance.sh's provenance_decide, in _pull_staged): an in-scope caller
 # that has not decided gets no verdict, never a PASS.
-QUARANTINE_SOURCES=(_quarantine_src_floor _quarantine_src_provenance _quarantine_src_seam)
+QUARANTINE_SOURCES=(_quarantine_src_floor _quarantine_src_provenance _quarantine_src_seam _quarantine_src_screen)
 
 quarantine_verdict() {
   local src out r tok detail
@@ -658,7 +658,7 @@ _quarantine_src_provenance() {
 # =<token> is honoured only in scope, with test_seams = true, and a token in
 # QUARANTINE_REASONS; anything else prints nothing. Under the human PASS
 # (#953: QUARANTINE_HUMAN_PASS exactly 1) the token `screen` prints nothing,
-# as #717's screen will: a release by a trusted approver approves the text it
+# as #717's screen does: a release by a trusted approver approves the text it
 # screened. Every other token (operator, provenance…) is unchanged.
 _quarantine_src_seam() {
   local t="${DEVAGENT_TEST_QUARANTINE:-}" r
@@ -669,6 +669,23 @@ _quarantine_src_seam() {
     done
   fi
   return 0
+}
+
+# _quarantine_src_screen <project> <issue_dir> [<candidate>]: #717's screen,
+# one isolated, tool-less model call on pull's staged candidate, in scope
+# only; last in QUARANTINE_SOURCES, so the floor, the provenance decision and
+# the seam have all printed nothing before it runs (a floor quarantine means
+# zero screener calls). Out of scope it returns 0 before it sources or spawns
+# anything. In scope it sources screen.sh on first use (never at this file's
+# load) and runs screen_decide: nothing (PASS, a skip, or `off`), `screen` or
+# `screen-failed` with a `detail:` line, or 3 (no verdict). It runs inside
+# quarantine_verdict's command substitution, so its record goes to the
+# sidecar <candidate>.screen, which pull reads (screen_record_take).
+_quarantine_src_screen() {
+  [ "${TRUST_IN_SCOPE:-0}" = 1 ] || return 0
+  # shellcheck source=/dev/null
+  declare -F screen_decide >/dev/null || source "$_QUARANTINE_LIB_DIR/screen.sh"
+  screen_decide "$2" "${3:-}"
 }
 
 # quarantine_pull_quarantine <project> <issue_id> <issue_dir> <token> [<detail>]:

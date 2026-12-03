@@ -206,7 +206,7 @@ _base() {
   # No lines given: the approval first, then TRUST_FIXTURE_MIN as it was.
   [ "${#TRUST_FIXTURE_MIN[@]}" -eq 2 ]
   trust_fixture_policy "$d/min"
-  [ "$(cat "$d/min/policy.toml")" = "$(printf '%s\n' "$TRUST_FIXTURE_APPROVAL" "${TRUST_FIXTURE_MIN[@]}")" ]
+  [ "$(cat "$d/min/policy.toml")" = "$(printf '%s\n' "$TRUST_FIXTURE_APPROVAL" "$TRUST_FIXTURE_SCREEN" "${TRUST_FIXTURE_MIN[@]}")" ]
   run trust_py get "$d/min" approval
   [ "$status" -eq 0 ]
   [ "$output" = '{"id":"LA_ready","kind":"label"}' ]
@@ -227,12 +227,47 @@ _base() {
   [ "$output" = '{"id":"LA_own","kind":"label"}' ]
   # TRUST_FIXTURE_NO_APPROVAL=1: the given lines and nothing else.
   TRUST_FIXTURE_NO_APPROVAL=1 trust_fixture_policy "$d/none"
-  [ "$(cat "$d/none/policy.toml")" = "$(printf '%s\n' "${TRUST_FIXTURE_MIN[@]}")" ]
+  [ "$(cat "$d/none/policy.toml")" = "$(printf '%s\n' "$TRUST_FIXTURE_SCREEN" "${TRUST_FIXTURE_MIN[@]}")" ]
   # qf_policy writes through the same helper.
   qf_policy separate
   run trust_py get "$HOME/.config/devagent/trust" approval
   [ "$status" -eq 0 ]
   [ "$output" = '{"id":"LA_ready","kind":"label"}' ]
+}
+
+@test "fixture: trust_fixture_policy adds screen_model = \"off\" before any table, once (#717)" {
+  local d="$BATS_TEST_TMPDIR/pol" sample
+  [ "$TRUST_FIXTURE_SCREEN" = 'screen_model = "off"' ]
+  # Second line, after the approval, before any given line (which may open a table).
+  trust_fixture_policy "$d/table" "${TRUST_FIXTURE_MIN[@]}" '[trackers.github]' 'host = "github.com"'
+  [ "$(sed -n 2p "$d/table/policy.toml")" = "$TRUST_FIXTURE_SCREEN" ]
+  [ "$(grep -c screen_model "$d/table/policy.toml")" -eq 1 ]
+  run trust_py get "$d/table" screen_model
+  [ "$status" -eq 0 ]
+  [ "$output" = '"off"' ]
+  # A given line assigns it, inside a multi-line argument: that one stands alone.
+  sample=$'allowed_steering = []\n  screen_model = "sonnet"\nsize_cap = 100'
+  trust_fixture_policy "$d/own" "${TRUST_FIXTURE_MIN[@]}" "$sample"
+  [ "$(grep -c screen_model "$d/own/policy.toml")" -eq 1 ]
+  run trust_py get "$d/own" screen_model
+  [ "$output" = '"sonnet"' ]
+  # A line that only mentions the key assigns nothing.
+  trust_fixture_policy "$d/comment" "${TRUST_FIXTURE_MIN[@]}" '# screen_model = later'
+  [ "$(sed -n 2p "$d/comment/policy.toml")" = "$TRUST_FIXTURE_SCREEN" ]
+  # TRUST_FIXTURE_NO_SCREEN=1: no default line.
+  TRUST_FIXTURE_NO_SCREEN=1 trust_fixture_policy "$d/none"
+  run ! grep -q screen_model "$d/none/policy.toml"
+}
+
+@test "fixture: qf_project puts a claude tripwire first on PATH that logs under env -i (#717)" {
+  [ "$(command -v claude)" = "$STUB_BIN/claude" ]
+  [ ! -e "$QB_DIR/claude.calls" ]
+  env -i PATH=/usr/bin:/bin "$STUB_BIN/claude" -p --model x
+  [ "$(cat "$QB_DIR/claude.calls")" = "-p --model x" ]
+  # qf_claude_stub is the same tripwire.
+  qf_claude_stub
+  env -i "$STUB_BIN/claude" again
+  [ "$(sed -n 2p "$QB_DIR/claude.calls")" = again ]
 }
 
 @test "fixture: a multi-line argument holding approval is not given a second one" {

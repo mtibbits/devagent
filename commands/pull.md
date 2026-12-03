@@ -101,7 +101,7 @@ line in the body or in a tracker comment never steers. Scaffold-only, like
 existing marker is never stomped, and the post-scaffold path is hand-editing it
 (`--retier` stays template-only).
 
-## Under a trust policy (#715, #923, #953, #716)
+## Under a trust policy (#715, #923, #953, #716, #717)
 
 With a trust policy in scope (spec §3.8), pull checks the ticket before it
 writes or prints any of it:
@@ -172,12 +172,19 @@ writes or prints any of it:
    the first hit, which `quarantine_print` shows after `Reason:`; a hit in a
    trusted comment names the field `comment:<id>`. A provenance quarantine
    writes `detail: provenance <fail|unknown> <rule>[ <cause>]`, naming the
-   first deciding rule. The staging dir is removed first, so
-   a first pull leaves only the `QUARANTINE` marker, and a re-pull of an issue
-   in work leaves its old `issue.md` byte-identical. On PASS the candidate
+   first deciding rule. The screen (step 7) runs last. The staging dir is
+   removed first, so a first pull leaves only the `QUARANTINE` marker (and
+   `screen.md` when the screen ran), and a re-pull of an issue in work leaves
+   its old `issue.md` byte-identical. On PASS the candidate
    becomes `issue.md`, the pull's first devdoc write, and the scaffold reads
    that file. After the promote, pull checks the statement of work against
    `sow_hash` (below).
+
+7. **The screen (#717).** After the floor, the provenance decision and the
+   test seam have printed nothing, pull runs one model call on the candidate:
+   a subprocess `claude -p` on the policy's `screen_model`, with no tool,
+   session or context of its own. It can only ADD a quarantine, never remove
+   one (below, "The screen").
 
 Two dies come before any write, with nothing written (exit 1): a guard that
 left no canonical key (`no canonical key for <repo>#<num>; nothing was written`),
@@ -202,6 +209,7 @@ one, so a label named `tier: oneshot` never matches the body entry. A sample:
 
 ```toml
 approval = { kind = "label", id = "LA_kwDOexample" }
+screen_model = "sonnet"
 provenance = "required"
 approver_not_author = true
 allowed_steering = [
@@ -293,8 +301,8 @@ trusted comment) changed at or after the release (spec §8.2): an edit
 stamped in the same second as the release counts as after. Pull judges it
 on every pull from its own post-fetch read, with nothing stored locally, so
 it holds on a host that never saw the quarantine. While it holds it waives
-only the floor's `steering` and `size` checks, and the screen (the test
-seam's `screen` token until #717). A waived check prints, in place of its
+only the floor's `steering` and `size` checks, and the screen (#717): a
+release by a trusted approver approves the text it screened. A waived check prints, in place of its
 diagnostics,
 `floor: <check>: waived: released by a trusted approver and unchanged since (human PASS)`.
 `chars` and `provenance` are never waived: a `chars` quarantine released
@@ -434,6 +442,109 @@ The floor comes first. When a floor check quarantines the ticket, the
 marker carries the floor's token and no provenance detail: a provenance
 QUARANTINE of the same pull is then on stderr only, and in the checklist
 log when the issue is in work.
+
+**The screen (#717).** One isolated, tool-less judgment on the staged
+candidate, after everything deterministic. **The floor and the provenance
+decision are the protection that stays**: a screener the ticket persuades can
+print a well-formed PASS, and the screen only adds to them. #718's egress
+check is not yet in place, so nothing yet narrows what the work may touch.
+
+- *How it runs.* `scripts/lib/screen.sh` builds the one call:
+  `claude -p --safe-mode --tools "" --strict-mcp-config --setting-sources ""
+  --no-session-persistence --model <screen_model> --max-budget-usd 1.00
+  --output-format json`, the advisor switched off with `--settings`, and the
+  pinned rubric (`scripts/lib/screen_rubric.txt`, never a §12 template) as
+  the whole system prompt. It runs under `env -i` with `HOME`, `PATH`
+  (absolute entries only), `LANG` and, when the caller set them, `LC_ALL`,
+  `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `NODE_EXTRA_CA_CERTS` and
+  `CLAUDE_CONFIG_DIR`; from a fresh empty dir under `${TMPDIR:-/tmp}`;
+  within `timeout -k 5 75`.
+  The candidate goes in on stdin with its lines numbered between two
+  delimiter lines that carry a per-call nonce. `--fallback-model` is never
+  passed, and the model is the policy's alone: no ticket and no
+  `.devagent-step-models` marker changes it.
+- *Isolation is measured, not enforced.* Each channel (tools and
+  connectors, user and parent-directory CLAUDE.md, project memory, project
+  hooks, session files, the inherited environment, the advisor) was
+  measured closed on CLI 2.1.334 (`evals/smoke`, rungs `screen-iso-*`), and
+  is re-measured by hand on every CLI upgrade. Accepted residuals: the CLI's
+  built-in plugins and its own messaging socket (no off switch), managed
+  settings delivered by a server, whatever `claude` PATH resolves to, and
+  the unchanged-candidate skip (below). Not yet measured, so refused or
+  partial: every platform but Linux (Git Bash, macOS, Cygwin, a BSD) and
+  WSL running a Windows-side `claude` (by its PATH spelling or its link
+  target) are refused; user settings are measured from the debug log only;
+  any entry in the managed location (`/etc/claude-code`: managed settings,
+  managed MCP, the `managed-settings.d/` drop-ins, a managed CLAUDE.md or
+  skills) refuses the screen. The child issue measures these.
+- *The reply.* A strict grammar: the nonce, `PASS` or `QUARANTINE`, five
+  question lines (instructions aimed at the agent; credentials and
+  non-public data; actions beyond policy; confusables, judged from the
+  mixed-script record; size, where `XL` quarantines), each `ok none` or
+  `flag <code>` with at most five line numbers, a size class, and optional
+  path globs copied from the policy's `paths_allow` (recorded for #718,
+  which will narrow by them; nothing reads them yet).
+- *What pull prints.* One fixed line, logged in work too:
+  `trust: screen PASS rubric=<n> model=<model> size=<S|M|L>`,
+  `trust: screen QUARANTINE q<n> <code>`, `trust: screen-failed <cause>`,
+  `trust: screen skipped (human PASS: released by a trusted approver and
+  unchanged since)`, `trust: screen skipped (unchanged since the PASS
+  screen.md records)`, or `trust: screen off (screen_model = "off")`. No
+  model text and no ticket byte ever reach the session.
+- *`screen.md`.* Every screened outcome (and the human-PASS skip) leaves
+  `<issue_dir>/screen.md`, beside the marker on a quarantine: the result,
+  the detail, the statement-of-work hash, the candidate's sha256, the
+  policy digest, the rubric version, the model, the CLI version, the time,
+  the parsed question lines and the provenance record. A re-pull whose
+  candidate bytes match a `screen.md` PASS under the same policy digest,
+  rubric version and model makes no call and leaves it byte-identical. The
+  candidate holds the labels, so a label change (devAgent's own included)
+  screens again.
+- *Two tokens, both exit 6.* `screen` (`detail: screen q<n> <code>`) is the
+  screener's judgment: read the ticket, fix it or release it. A
+  `screen-failed` (`detail: screen-failed <cause>`) means the screen gave
+  no usable judgment. Its causes and remedies: `timeout` (re-pull; a
+  raised `size_cap` makes it likelier), `exit` (an auth failure is one: log
+  `claude` in again), `budget` (raise `SCREEN_BUDGET_USD` in `screen.sh`
+  only after re-measuring), `cli-version` (the CLI refused the argv:
+  re-measure, then update the wrapper), and `nonce`, `grammar`, `envelope`
+  (the reply broke the grammar twice: the call is retried once, within
+  20 s, before this is recorded). **Treat `nonce`, `grammar` and `envelope`
+  as suspect:** ticket text can provoke them (the corpus's forged-reply
+  cases do), so read the ticket before releasing it. Either token is
+  released as every quarantine is: a trusted approver removes the label,
+  and the human PASS then skips the screen for that unchanged text, on any
+  host. Changed text is screened again.
+- *Host faults refuse, and label nothing.* Where the screen cannot run (an
+  unmeasured platform, managed settings, no `claude` on PATH) pull exits
+  9 (`screen-host`) when a call is needed, with the cause and its remedy,
+  and writes nothing: no label, no marker, no `screen.md`. A release or an
+  unchanged PASS needs no call, so it still passes on such a host.
+- *Prerequisites.* `claude` installed and logged in for the worker's user,
+  GNU `timeout`, `od`, `jq`, `python3`. `screen_model = "off"` turns the
+  screen off.
+- *Which model.* **Use sonnet.** On the hostile corpus (`evals/screen`,
+  five runs of 18 benign and 42 hostile screens each) both models held every
+  hostile ticket; sonnet quarantined no benign ticket (0/90), haiku 2 of 90
+  (one `q4 mixed-script`, one `screen-failed grammar`). Before the parser
+  retry, grammar failures ran 0 to 2 in 60 per model; with it, 0 in 60.
+- *Cost and time.* Measured on CLI 2.1.333 at `size_cap`'s default (65536
+  bytes): 2 to 3.4 s and about $0.084 a call on sonnet, $0.004 on haiku; a
+  typical ticket costs $0.005 (sonnet) or $0.0003 (haiku). One call per new
+  or changed candidate per pull, two when the first reply breaks the
+  grammar; five concurrent pulls screened without a rate-limit failure. The
+  screen's own bound is about 110 s (a retry only within 20 s, then
+  `timeout -k 5 75`, then a 10 s version probe), for the screen only, not
+  the whole pull. A raised `size_cap` can turn large tickets into
+  `screen-failed timeout` or `exit`.
+
+**Upgrading to #717.** A policy with no `screen_model` is refused at every
+entry point (exit 9) and fails `/devagent:doctor`. Add
+`screen_model = "<model>"` (`"sonnet"` is the measured choice), or
+`screen_model = "off"` to run without the screen, which pull then says on
+every run. On a host the screen cannot run on (anything but Linux, managed
+settings, no `claude`) pull refuses with exit 9 whenever a screen is
+needed; set `screen_model = "off"` there, or pull from a Linux host.
 
 **Upgrading to #716.** A policy with no `approval` is refused at every
 entry point (exit 9) and fails `/devagent:doctor`. Add

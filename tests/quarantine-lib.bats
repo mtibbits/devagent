@@ -348,7 +348,7 @@ event 2026-11-02T10:00:00Z 41" ]
 _v_setup() {
   _lib
   TRUST_IN_SCOPE=1
-  declare -gA TRUST_VAL=([allowed_steering]='[]' [size_cap]=65536 [test_seams]=false)
+  declare -gA TRUST_VAL=([allowed_steering]='[]' [size_cap]=65536 [test_seams]=false [screen_model]='"off"')
   # In scope pull decides the provenance before it asks for the verdict
   # (#716): here it passed. A test about that source sets its own decision.
   QUARANTINE_PROVENANCE=PASS
@@ -686,6 +686,33 @@ _prov_details() {
     run --separate-stderr quarantine_print "$D"
     [ "$status" -eq 0 ]
     [ "${lines[-1]}" = "Reason: provenance" ] || { echo "near miss '$d' printed '${lines[-1]}'" >&2; return 1; }
+  done
+}
+
+@test "marker: every screen detail round-trips and a near miss does not (#717)" {
+  _lib
+  local d tok
+  local -a details=()
+  # Every parser code (screen_parse.py codes, the single source) and every cause.
+  mapfile -t details < <(python3 -I "$PLUGIN_ROOT/scripts/lib/screen_parse.py" codes | sed 's/^/screen /')
+  [ "${#details[@]}" -eq 12 ]
+  for d in timeout exit budget cli-version envelope nonce grammar; do
+    details+=("screen-failed $d")
+  done
+  for d in "${details[@]}"; do
+    tok="${d%% *}"
+    quarantine_marker_write "$D" "$QKEY" "$tok" 2026-11-02T10:00:00Z 41 "$d"
+    [ "$(sed -n 5p "$D/QUARANTINE")" = "detail: $d" ] || { echo "detail '$d' not on line 5" >&2; return 1; }
+    quarantine_marker_read "$D"
+    [ "$QM_DETAIL" = "$d" ] || { echo "detail '$d' read back as '$QM_DETAIL'" >&2; return 1; }
+    [ "$QM_REASON" = "$tok" ]
+  done
+  # Near misses, through the anchored standalone form and the marker.
+  for d in 'screen q1 xl' 'screen-failed' 'screen' 'screen q6 xl' 'screen q2 fetch-run' 'screen q1 fetch-run ' \
+           'screen-failed nope' 'screen-failed platform' 'screen-failed managed' ' screen q5 xl' 'screen q1 fetch-run 3' 'screen-failed timeout x'; do
+    [[ ! "$d" =~ ^${QUARANTINE_DETAIL_SCREEN_RE}$ ]] || { echo "near miss '$d' matches the screen form" >&2; return 1; }
+    quarantine_marker_write "$D" "$QKEY" screen 2026-11-02T10:00:00Z 41 "$d"
+    [ "$(sed -n 5p "$D/QUARANTINE")" = "" ] || { echo "near miss '$d' was written" >&2; return 1; }
   done
 }
 

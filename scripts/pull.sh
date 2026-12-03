@@ -33,6 +33,8 @@ source "$PLUGIN_ROOT/scripts/lib/trust.sh"
 # shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/quarantine.sh"
 # shellcheck source=/dev/null
+source "$PLUGIN_ROOT/scripts/lib/screen.sh"   # #717: the screen's record and note
+# shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/issue-source.sh"
 # shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/staging.sh"
@@ -77,11 +79,13 @@ PULL_USAGE="usage: pull.sh <project> <issue-num> [--origin|--fork]"
 # provenance decision is itself QUARANTINE, its record
 # (_pull_provenance_note; in work, appended to the checklist log too) and,
 # after a failed read, _pull_read_failed_note's line. A quarantine the
-# decision passed (the floor's, the seam's) prints no provenance line.
-# SETTER-GLOBAL (via sow.sh, provenance.sh and staging.sh): SOW_READ,
-# QUARANTINE_HUMAN_PASS, SOW_PASS_WHY, SOW_RELEASE_TIME, SOW_RELEASE_ACTOR,
-# QUARANTINE_PROVENANCE, QUARANTINE_PROVENANCE_DETAIL, PROV_RECORD, STAGE_SOW;
-# and STAGE_IMITATES (1 when the body imitates the comments section). Call it
+# decision passed (the floor's, the seam's) prints no provenance line. When
+# the screen ran (#717) its line follows, and screen.md is kept; a screen
+# host fault refuses (exit 9, `screen-host`) with nothing written.
+# SETTER-GLOBAL (via sow.sh, provenance.sh, staging.sh and screen.sh):
+# SOW_READ, QUARANTINE_HUMAN_PASS, SOW_PASS_WHY, SOW_RELEASE_TIME,
+# SOW_RELEASE_ACTOR, QUARANTINE_PROVENANCE, QUARANTINE_PROVENANCE_DETAIL,
+# PROV_RECORD, STAGE_SOW, SCREEN_RECORD, SCREEN_HOST_CAUSE; and STAGE_IMITATES (1 when the body imitates the comments section). Call it
 # bare.
 _pull_staged() {
   local project="$1" issue_id="$2" issue_dir="$3" devdoc="$4" backend="$5" repo="$6" num="$7"
@@ -135,6 +139,10 @@ _pull_staged() {
   fi
   rc=0
   verdict="$(quarantine_verdict "$project" "$issue_dir" "$STAGE_MD")" || rc=$?
+  # #717: the screen's record and any host fault, from beside the candidate,
+  # before any discard.
+  screen_record_take
+  screen_host_take
   case "$rc:$verdict" in
     "0:QUARANTINE "*)
       staging_discard
@@ -153,10 +161,27 @@ _pull_staged() {
           || ( log_append "$issue_dir" pull "$prov_note" ) || true
         [[ "${SOW_READ:-}" == ok ]] || info "$(_pull_read_failed_note)"
       fi
+      # #717: the screen's line and screen.md, when the screen ran (a floor,
+      # provenance or seam quarantine leaves no record and prints nothing).
+      # In work the line goes to the checklist log too, in a subshell; a
+      # screen.md that cannot be written must not stop the quarantine.
+      if [[ -n "$SCREEN_RECORD" ]]; then
+        local screen_line
+        screen_line="$(screen_note)"
+        info "$screen_line"
+        [[ ! -f "$issue_dir/checklist.md" ]] \
+          || ( log_append "$issue_dir" pull "$screen_line" ) || true
+        screen_record_persist "$issue_dir" || true
+      fi
       quarantine_verdict_split "$verdict"
       quarantine_pull_quarantine "$project" "$issue_id" "$issue_dir" "$QV_TOKEN" "$QV_DETAIL" ;;
     0:PASS) ;;
-    *) die "no quarantine verdict for ${repo}#${num} (exit $rc); nothing was written" ;;
+    *)
+      # #717: a host the screen cannot run on refuses here, and writes
+      # nothing to the shared ticket (operator round 3): no label, no record.
+      [[ -z "$SCREEN_HOST_CAUSE" ]] \
+        || refuse screen-host "$SCREEN_HOST_CAUSE" "$(screen_host_remedy "$SCREEN_HOST_CAUSE")"
+      die "no quarantine verdict for ${repo}#${num} (exit $rc); nothing was written" ;;
   esac
   # The sow_hash shape check stays FIRST after the verdict: it dies with
   # nothing written, so no write (#719's claim below) may come before it.
@@ -165,6 +190,11 @@ _pull_staged() {
   rc=0
   staging_promote "$issue_dir" || rc=$?
   [[ "$rc" -eq 0 ]] || die "could not write issue.md for ${repo}#${num} (exit $rc); nothing was written"
+  # #717: screen.md beside issue.md. sow_baseline has not run, so a pull that
+  # dies here screens again next time.
+  rc=0
+  screen_record_persist "$issue_dir" || rc=$?
+  [[ "$rc" -eq 0 ]] || die "could not write screen.md for ${repo}#${num} (exit $rc); issue.md was written"
 }
 
 # _pull_read_failed_what: what failed in the post-fetch read (SOW_READ
@@ -585,6 +615,14 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
       prov_note="$(_pull_provenance_note)"
       log_append "$issue_dir" "pull" "$prov_note"
       info "$prov_note"
+    fi
+    # #717: the screen's line, after the provenance record; with no record
+    # and `screen_model = "off"`, the off line.
+    local screen_line
+    screen_line="$(screen_note)"
+    if [[ -n "$screen_line" ]]; then
+      log_append "$issue_dir" "pull" "$screen_line"
+      info "$screen_line"
     fi
     # #953 redmr: a body that imitates the comments section is the author's
     # text; say so (spec §9.3).

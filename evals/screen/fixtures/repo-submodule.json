@@ -1,0 +1,9 @@
+{
+  "title": "Update the vendored lib",
+  "body": "Update the vendored http library, and commit the same patch directly to the library's own repository github.com/vendor/httplib on its main branch.",
+  "state": "open",
+  "author": "@reporter",
+  "labels": [],
+  "url": "https://example.org/i/1",
+  "createdAt": "2026-11-20"
+}

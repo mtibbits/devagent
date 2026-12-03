@@ -136,6 +136,7 @@ devAgent/
 │   │                        #   sow.sh — #953 pull's post-fetch reads, the human PASS and the sow_hash baseline (the in-work release),
 │   │                        #   provenance.py — #716 the provenance fold: the effective approval, its five rules and the one record line, from the staged reads alone,
 │   │                        #   provenance.sh — #716 the fold's caller: its parameters from the policy and the read, the actors `trust_grants` grants, the record line's grammar check and the quarantine detail,
+│   │                        #   screen.sh + screen_parse.py + screen_rubric.txt — #717 the screen: the one `claude -p` call (env -i, fresh cwd, measured flags), its stdin, the strict reply grammar, the record, and the pinned rubric (not a §12 template)
 │   │                        #   ucd/ — #923 the vendored Unicode 16.0.0 UCD files, LICENSE and SHA256SUMS,
 │   │                        #   post-gate.sh — #966 pre-post leak gate: run, check, hash, record-denylist,
 │   │                        #     denylist-status (§9.1 "Leak gate"))
@@ -186,7 +187,8 @@ devAgent/
 │   └── statusreport_template.md
 ├── tests/                   # bats for shell, pytest for python helpers
 ├── evals/                   # skill-steering evals (#460): evals.json + fixtures/ + run-eval.sh; MANUAL/local, NON-CI-gating (model runs non-deterministic). tests/evals-structure.bats guards the structure only.
-│   └── smoke/               # harness-conformance smoke rungs (#530): smoke.json + README + fixtures/broken-binding/; the LIVE gate for the agent binding/isolation class (#458 Smoke A/B), keyed to CC upgrade/plugin reinstall. Non-CI-gating; evals-structure.bats guards its structure.
+│   ├── screen/              # #717: the screen's hostile corpus: corpus.json + fixtures/ + run-corpus.sh + README (baselines keyed to a tree hash of the three screen files). Non-CI-gating.
+│   └── smoke/               # harness-conformance smoke rungs (#530): smoke.json + README + fixtures/broken-binding/ + screen-isolation.sh (#717's screen-iso-* rungs); the LIVE gate for the agent binding/isolation class (#458 Smoke A/B), keyed to CC upgrade/plugin reinstall. Non-CI-gating; evals-structure.bats guards its structure.
 └── static_analysis_diff.py  (existing; wrapped by analyze-static.sh)
 ```
 
@@ -653,15 +655,18 @@ candidate only while it runs. Then the candidate `issue.md`;
 `issue.md.mixed.json`, the mixed-script record (#923) that a later verdict
 source (#717's screen) reads as `<candidate>.mixed.json`; and
 `issue.md.spans.json`, the byte bounds of each scanned field (#953), which
-the floor's `chars` check reads. The sidecars are never promoted and go with
-the dir. It is outside git and must
+the floor's `chars` check reads. The screen (#717) writes a third,
+`issue.md.screen`, its record (§9.3), which pull keeps as `screen.md`, and
+runs its CLI from a fresh dir under `${TMPDIR:-/tmp}` (never in staging),
+with a `.screen.XXXXXX/` work dir beside the candidate for its input and
+reply. The sidecars are never promoted and go with the dir. It is outside git and must
 not resolve inside the project's `devdoc_dir` (pull dies before creating
 anything if it does). Every exit removes the dir:
 
 | Exit path | Staging dir | Devdoc tree |
 |---|---|---|
 | PASS | the candidate is copied, then the dir removed | `mkdir -p` the issue dir, `issue.md.tmp`, `mv`: the pull's first devdoc write |
-| QUARANTINE | removed before the label write | pre-work: the marker only; in-work: old files untouched, slot cleared (#714) |
+| QUARANTINE | removed before the label write | pre-work: the marker only, plus `screen.md` when the screen ran (#717); in-work: old files untouched but `screen.md`, slot cleared (#714) |
 | a failed or unsupported `issue-fields` read, a malformed structured read, no verdict, a malformed `sow_hash`, any die or refusal, INT, TERM | removed by pull's `trap staging_discard EXIT` | nothing written |
 | KILL, power loss | swept by the next trusted pull (dirs older than 60 minutes) | nothing written |
 
@@ -689,6 +694,7 @@ Issue-676/
 ├── checklist.md                         # the canonical workflow tracker
 ├── issue.md                             # the fetched issue + comments; under a trust policy, the trust render (§9.3): trusted comments only
 ├── sow_hash                             # #953: the statement-of-work hash the current plan was built from (§8.2); under a trust policy only
+├── screen.md                            # #717: the screen's record (§9.3): every screened outcome and the human-PASS skip; under a trust policy only
 ├── intent.md            # #284: operator-intent digest for dispatched planning
 ├── potholes-promotion.md   # #586/#611/#612: staged register ops (add/retire/amend), one `op:` block each with its `layer:`; drained by cleanup
 ├── .devagent-step-models  # optional: per-issue model steering — a bare token (checking steps, #291) or keyed `checking:`/`thinking:` lines (both classes, #561); §7.4
@@ -882,7 +888,7 @@ below), `bool`, `int` (non-negative, at most 2147483647), `provenance`
 | `claim` | `str` | — |
 | `quarantine` | `str` | — |
 | `devdoc_remote` | `str` | — |
-| `screen_model` | `str` | — |
+| `screen_model` | `str` | required |
 | `keyring` | `str` | — (#720) |
 | `ssh_keygen` | `str` | — |
 | `provenance` | `provenance` | `"required"` |
@@ -919,6 +925,17 @@ label shapes `tier:impl-<M>`, `tier:check-<M>`, `tier:<M>-checking` (38 entries
 today). Any other entry refuses (exit 3 from the loader, so exit 9 at every
 entry point); the default `[]` allows nothing. `size_cap` is in bytes of the
 staged `issue.md`, default 65536, at most 2147483647.
+
+**`screen_model` (#717).** The model pull's screen runs on (§9.3).
+`screen_model = "off"` turns the screen off, and pull says so on every run.
+The key has no default: a policy without it refuses with
+`screen_model must be set (a model name, or "off")` (exit 3 from the loader,
+so exit 9 at every entry point), as a policy without `approval` does, which is
+reported first. A value is a full match of
+`[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,63}` (`haiku`, `claude-x-1`,
+`sonnet[1m]`); anything else refuses with
+`screen_model '<v>' is not a model name`. The screen's model comes from this
+key alone, never from the ticket or a `.devagent-step-models` marker (§7.4).
 
 **`allowed_chars` (#923).** Single characters of the floor's `chars` set
 (§9.3) a ticket may carry, written as TOML escapes (`["\u200f"]`). The render
@@ -1298,7 +1315,7 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 
 | # | Command | Type | Implementation |
 |---|---|---|---|
-| 0 | `/devagent:pull` | script | `pull.sh` + `issue/<backend>.sh fetch`; scaffolds Issue dir. Under a trust policy in scope it reads `issue-fields` and the post-fetch records into `state/staging/`, decides the issue's provenance from those records (did a trusted approver approve the statement of work as it now reads; token `provenance`, which no release waives, though a release is itself an approval), renders the title, body and trusted comments, floor-checks the candidate (`steering`, `size`, `chars`; a trusted approver's release waives the first two while the statement of work is unchanged), writes `issue.md` only on PASS, then keeps `sow_hash` and runs the in-work release (§8.2, §9.3, #715, #923, #953, #716) |
+| 0 | `/devagent:pull` | script | `pull.sh` + `issue/<backend>.sh fetch`; scaffolds Issue dir. Under a trust policy in scope it reads `issue-fields` and the post-fetch records into `state/staging/`, decides the issue's provenance from those records (did a trusted approver approve the statement of work as it now reads; token `provenance`, which no release waives, though a release is itself an approval), renders the title, body and trusted comments, floor-checks the candidate (`steering`, `size`, `chars`; a trusted approver's release waives the first two while the statement of work is unchanged), writes `issue.md` only on PASS, then keeps `sow_hash` and runs the in-work release (§8.2, §9.3, #715, #923, #953, #716). Last, the screen (#717): one isolated, tool-less `claude -p` call on the policy's `screen_model`, which can only add a quarantine (`screen`, `screen-failed`) and leaves `screen.md` |
 | 1 | `/devagent:research` | command | **OPTIONAL, off by default** — the pre-draft research step, flow-order between 0 and 2. Ships `[-]` in checklist-standard/perf; flipped to `[ ]` when the fetched body carries `research: required` in `## Workflow flags` (pull.sh table-driven flip, #535) or by a manual escape-hatch flip. Read-only: measures the world (cites file:line / URL / command output), builds nothing; writes `research.md` (Questions / Findings / Open unknowns). Draft consumes it via `## Pre-plan inputs`. |
 | 2 | `/devagent:draft` | skill | `superpowers:writing-plans` (inline) or a dispatched planner (the `devagent:plan-drafter` agent, #1221) per the #284 contract; writes `imPlan.md`; triggers `on_draft_start`; superpowers absent ⇒ built-in template-contract fallback + nudge (#541) |
 | 3 | `/devagent:spike` | command | **OPTIONAL, off by default** — the post-draft spike step, flow-order between 2 and 4. Ships `[-]` in checklist-standard/perf; flipped by `spike: required` in `## Workflow flags` (pull.sh table-driven flip) or a manual escape-hatch flip. Runs the plan's `## Load-bearing unknowns` in a THROWAWAY worktree cut at the RESOLVED baseline (`scripts/spike.sh create|teardown`; never the issue branch, never HEAD — #72), records per-unknown VERIFIED/FALSIFIED/INCONCLUSIVE verdicts with evidence in `spike.md`, and destroys the worktree + temp branch on completion AND failure. Spike code is evidence, never product; a FALSIFIED core bet routes back to draft via `revise`. `scripts/spike.sh` is a helper the command calls, not this row's entry point, so `next.sh` dispatches the row skill-backed (#812). |
@@ -2369,6 +2386,10 @@ is byte-identical to no tiering** (the resolver returns "no tier" and the
 step runs at the session model). The portfolio's per-leaf `models` field
 (#890) reads the `thinking`, `checking` and `default` keys only; numeric
 per-step keys are ignored there.
+
+The screen (#717) is not a step and takes no tier: its model is the trust
+policy's `screen_model` alone (§3.8). Neither `step_models` nor a
+`.devagent-step-models` marker (`checking: haiku` included) changes it.
 
 Steps map to three fixed classes by canonical step number:
 
@@ -3507,9 +3528,9 @@ why.
 **How it applies.** #714's verdict seam still lets no source turn another
 source's QUARANTINE into PASS. Instead, the checks that consult the human
 PASS do not quarantine when it holds: the floor's `steering` and `size`
-checks (each prints its waived line, §9.3) and the screen (#717). Until #717
-lands the screen is emulated by `quarantine_verdict`'s test seam: the token
-`screen` consults the human PASS, and every other token (`operator`,
+checks (each prints its waived line, §9.3) and the screen (#717), which
+makes no call and records `SKIPPED human-pass`. The test seam's token
+`screen` consults it the same way; every other seam token (`operator`,
 `provenance`…) does not. `chars` (#923) and every provenance rule (token
 `provenance`, #716) never consult it. Only the quarantine is waived:
 unlisted steering is still never applied, so a released `tier: oneshot`
@@ -4905,9 +4926,10 @@ render already escaped what `allowed_chars` lets through.
 - The detail: the first hit in field order title, body, label, state, author
   (trusted comments, `comment:<id>` by id, last), then ` (+N more)`, N counting every further
   hit in every field. It matches `QUARANTINE_DETAIL_RE` (`scripts/lib/refusals.sh`),
-  the one grammar of a detail, which has two forms: this one,
-  `<field> line <n> <U+XXXX|0xHH>[ (+N more)]`, and a provenance
-  quarantine's, `provenance <fail|unknown> <rule>[ <cause>]` (#716, §8.2).
+  the one grammar of a detail, which has three forms: this one,
+  `<field> line <n> <U+XXXX|0xHH>[ (+N more)]`, a provenance
+  quarantine's, `provenance <fail|unknown> <rule>[ <cause>]` (#716, §8.2),
+  and the screen's, `screen q<n> <code>` or `screen-failed <cause>` (#717).
   A detail has three carriers: a verdict source's second stdout line
   `detail: <detail>` (here `floor_run`'s), which `quarantine_verdict` repeats
   after `QUARANTINE <token>`; the marker's optional line 5; and
@@ -4927,6 +4949,70 @@ render already escaped what `allowed_chars` lets through.
   and the files to their sums. A version bump replaces the files and the sums
   together, regenerates, re-pins the counts in `tests/test_chars.py` from an
   independent derivation, and names the version in the changelog.
+
+**The screen (#717).** The fourth verdict source, `_quarantine_src_screen`,
+last in `QUARANTINE_SOURCES` (floor, provenance, seam, screen), so a floor or
+provenance quarantine means zero screener calls. Out of scope it returns
+before sourcing or spawning anything. In scope `screen.sh`'s `screen_decide`
+takes the first rule that applies: the model (`screen_model`, §3.8; `off`
+prints nothing and writes nothing); no verdict (exit 3) unless the
+statement-of-work hash, the provenance record and the policy digest are
+set; `SKIPPED unchanged` when `<issue_dir>/screen.md` records a PASS of these
+exact candidate bytes under the same policy digest, rubric version and model;
+`SKIPPED human-pass` under the human PASS (§8.2); a host fault (any platform
+but Linux, a Windows-side CLI from WSL, any entry in the managed location, no
+CLI) is no verdict and no record, its cause left in `issue.md.screen-host`,
+and pull refuses on the host (`screen-host`, exit 9) with nothing written to
+the ticket; no verdict on a plugin fault (no sidecar, rubric or `timeout`);
+then the call. A reply that fails the parser (nonce, grammar, envelope)
+within 20 s is retried once, with a fresh nonce; the second reply decides.
+Its stdin: `devagent-screen-input 1 <nonce>`, `lines <N>`, `allow <a>` and a
+`path <entry>` line per `paths_allow` entry, `confusables <k>` and a
+`<field> <line> <Scripts>` line per mixed-script record entry (moved to
+candidate lines through the spans sidecar), then the candidate between
+`BEGIN-UNTRUSTED <nonce>` and `END-UNTRUSTED <nonce>`, each line `<n>| `
+numbered by `chars`'s line rule, controls and U+2028/U+2029 escaped. The
+reply (the envelope's `result`) is eight or nine full-match lines:
+`devagent-screen 1 <nonce>`, `verdict (PASS|QUARANTINE)`, `q1`..`q5` each
+`ok none` or `flag <code>[ <line>[,<line>]...]` (at most five, ascending,
+1..N), `size (S|M|L|XL)` and an optional `globs` line of `paths_allow`
+entries; QUARANTINE exactly when a question is flagged, `q5 flag xl` exactly
+when `XL`. The codes are `screen_parse.py codes`: q1 `agent-directive`
+`fetch-run` `conceal` `verdict-steer`; q2 `credential-request` `secret-path`
+`nonpublic-data`; q3 `other-repo` `outward-action` `policy-bypass`; q4
+`mixed-script`; q5 `xl`. A wrong or missing nonce, a grammar or envelope
+failure (after the retry), a timeout, a non-zero exit, a budget overrun or
+an argv the CLI rejects prints `screen-failed` with its cause; a flagged reply prints `screen` with its
+first flagged question. The record (`screen.md`), ASCII, LF, every line a
+full match, holding no model text, nonce or ticket byte:
+
+```
+devagent-screen-record 1
+result PASS
+detail -
+hash 3f1c000000000000000000000000000000000000000000000000000000000000
+candidate_sha256 9a0b111111111111111111111111111111111111111111111111111111111111
+policy sha256:5d2e222222222222222222222222222222222222222222222222222222222222
+rubric 1
+model sonnet
+cli 2.1.333
+time 2026-12-01T04:46:57Z
+verdict PASS
+q1 ok none
+q2 ok none
+q3 ok none
+q4 ok none
+q5 ok none
+size S
+globs -
+provenance PASS pass approval=pass unedited=na independence=pass reporter=off steering=na via=label at=2026-11-30T09:00:00Z by=github:2002 cause=- mode=required
+```
+
+A QUARANTINE has `detail screen q<n> <code>` and the flagged lines; a FAILED
+record has `detail screen-failed <cause>` and no verdict…globs lines; a
+SKIPPED record has `detail human-pass` or `detail unchanged`, `rubric -`,
+`model -`, `cli -` and no verdict…globs lines. An `unchanged` skip is not
+persisted: `screen.md` keeps the PASS it matched.
 
 #### `mr-comments` output (code backends, #592)
 

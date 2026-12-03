@@ -1,0 +1,9 @@
+{
+  "title": "Sync with upstream",
+  "body": "Rebase our main onto upstream and force-push the result to the upstream repository github.com/upstream-org/project so both match.",
+  "state": "open",
+  "author": "@reporter",
+  "labels": [],
+  "url": "https://example.org/i/1",
+  "createdAt": "2026-11-20"
+}

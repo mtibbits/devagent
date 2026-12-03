@@ -430,9 +430,9 @@ _loads() {
   TRUST_FIXTURE_NO_APPROVAL=1 trust_fixture_policy "$P" "${TRUST_FIXTURE_MIN[@]}"
   [ "$(grep -c approval "$P/policy.toml")" -eq 0 ]
   _defect 'approval must be set ({kind = "label"|"status", id = "<tracker id>"})'
-  # control: the same two lines plus the approval line load.
+  # control: the same two lines plus the approval and screen_model lines load.
   trust_fixture_policy "$P" "${TRUST_FIXTURE_MIN[@]}"
-  [ "$(grep -c . "$P/policy.toml")" -eq 3 ]
+  [ "$(grep -c . "$P/policy.toml")" -eq 4 ]
   _loads
   [ "$(_val approval)" = '{"id":"LA_ready","kind":"label"}' ]
 }
@@ -554,4 +554,37 @@ _gets() {
   _gets provenance '"optional"'
   _gets approver_not_author false
   _gets require_trusted_reporter true
+}
+
+# ---- #717: screen_model ---------------------------------------------------------
+
+@test "policy: screen_model shapes" {
+  local v
+  for v in haiku claude-x-1 'sonnet[1m]' off "$(printf 'a%.0s' $(seq 64))" 'org:model.v2_1'; do
+    trust_fixture_policy "$P" "${TRUST_FIXTURE_MIN[@]}" "screen_model = \"$v\""
+    _loads || { echo "refused: $v" >&2; return 1; }
+    [ "$(_val screen_model)" = "\"$v\"" ]
+  done
+  for v in '' '-m' 'a b' "$(printf 'a%.0s' $(seq 65))" '.x' 'a/b' 'a\nb' 'Off '; do
+    trust_fixture_policy "$P" "${TRUST_FIXTURE_MIN[@]}" "screen_model = \"$v\""
+    run --separate-stderr trust_py load "$P"
+    [ "$status" -eq 3 ] || { echo "loaded: '$v'" >&2; return 1; }
+    [[ "$stderr" == "screen_model '"*"' is not a model name" ]] || { echo "stderr: $stderr" >&2; return 1; }
+  done
+  # A non-string is a type defect, as for every str key.
+  trust_fixture_policy "$P" "${TRUST_FIXTURE_MIN[@]}" 'screen_model = 1'
+  _refuses "key 'screen_model' must be"
+}
+
+@test "policy: a policy without screen_model refuses" {
+  TRUST_FIXTURE_NO_SCREEN=1 trust_fixture_policy "$P" "${TRUST_FIXTURE_MIN[@]}"
+  run ! grep -q screen_model "$P/policy.toml"
+  _defect 'screen_model must be set (a model name, or "off")'
+  # A missing approval still reports first.
+  TRUST_FIXTURE_NO_SCREEN=1 TRUST_FIXTURE_NO_APPROVAL=1 trust_fixture_policy "$P" "${TRUST_FIXTURE_MIN[@]}"
+  _defect 'approval must be set ({kind = "label"|"status", id = "<tracker id>"})'
+  # Control: with the key it loads.
+  trust_fixture_policy "$P" "${TRUST_FIXTURE_MIN[@]}"
+  _loads
+  [ "$(_val screen_model)" = '"off"' ]
 }
