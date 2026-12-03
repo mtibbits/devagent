@@ -118,11 +118,11 @@ def test_busy_line_failed():
 
 
 def test_busy_line_interactive_no_name():
-    assert LS.busy_line(ia(), "") == 'interactive "term" (busy)'
+    assert LS.busy_line(ia(), "") == 'interactive "term" (busy): close it, or launch for another machine'
     rec = {"kind": "interactive", "status": "idle", "cwd": "/s/devagent",
            "sessionId": "0123456789abcdef"}
-    assert LS.busy_line(rec, "") == "interactive 01234567 (idle)"
-    assert LS.busy_line({"kind": "interactive", "cwd": "/s"}, "") == "interactive (?)"
+    assert LS.busy_line(rec, "") == "interactive 01234567 (idle): close it, or launch for another machine"
+    assert LS.busy_line({"kind": "interactive", "cwd": "/s"}, "") == "interactive (?): close it, or launch for another machine"
 
 
 def test_busy_line_bad_id():
@@ -303,7 +303,8 @@ def E(out, **kw):
     (R("finished", detail="cleanup [x]"),
      "launch: the checklist on nuc shows Issue-42 finished", 7),
     (R("config", detail="config is not valid TOML"),
-     "launch: devagent's config on nuc is unusable (config is not valid TOML); fix it there", 6),
+     "launch: the config of devagent 3.6.0 on nuc is unusable (config is not valid TOML); "
+     "fix it there", 6),
     (R("bad-issue-id", detail="it must match [A-Za-z0-9_-]+", issue="Is sue-42"),
      "launch: on nuc, 'Is sue-42' is not a usable issue id (it must match [A-Za-z0-9_-]+)", 6),
     (R("not-configured", detail="-"), "launch: project 'devagent' is not configured on nuc", 6),
@@ -312,7 +313,8 @@ def E(out, **kw):
     (R("state-unreadable", detail="-", path="/h/state/devagent.toml"),
      "launch: devagent 3.6.0 on nuc cannot read its state file /h/state/devagent.toml", 6),
     (R("agents-unreadable", detail="claude exit 1: boom"),
-     "launch: cannot list the sessions on nuc (claude exit 1: boom), so nothing was started", 6),
+     "launch: devagent 3.6.0 cannot list the sessions on nuc (claude exit 1: boom), so "
+     "nothing was started", 6),
     (R("windows", detail="MINGW64_NT"),
      "launch: nuc runs Windows, where launch does not start background sessions yet; "
      "start one there by hand", 6),
@@ -340,7 +342,7 @@ def test_render_busy():
         "launch: nuc already has a session in devagent's tree, so nothing was started: "
         "background abc12345 (blocked): to continue it, ssh me@nuc, then claude attach abc12345; "
         "to end it, ssh me@nuc, then claude stop abc12345 | background ff000000 (failed): "
-        "remove it with ssh me@nuc, then claude rm ff000000 | interactive 01234567 (busy)\n")
+        "remove it with ssh me@nuc, then claude rm ff000000 | interactive 01234567 (busy): close it, or launch for another machine\n")
 
 
 def test_render_launcher_side_reasons():

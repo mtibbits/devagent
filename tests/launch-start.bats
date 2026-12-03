@@ -556,7 +556,7 @@ _fake_install() {
   echo 'x = = y' > "$TGT_DA/config.toml"
   run --separate-stderr "$LAUNCH" devagent 42 nuc 3>&-
   [ "$status" -eq 6 ]
-  [ "$stderr" = "launch: devagent's config on nuc is unusable (config.toml is not valid TOML); fix it there" ]
+  [ "$stderr" = "launch: the config of devagent 9.0.0 on nuc is unusable (config.toml is not valid TOML); fix it there" ]
   [ "$(bg_calls)" -eq 0 ]
 }
 
