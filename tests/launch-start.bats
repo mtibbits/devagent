@@ -139,10 +139,11 @@ _start_fix() {
   printf 'backgrounded \xc2\xb7 new22222 \xc2\xb7 devagent-42\n' > "$FIX/bg.out"
 }
 
-# _target [<n>] [<secs>] — run the target half as the locator would, on the target.
+# _target [<n>] [<secs>] [<project>] — run the target half as the locator would, on
+# the target.
 _target() {
   run --separate-stderr env HOME="$TGT_HOME" DA_HOME="$TGT_DA" \
-    bash "$TARGET" devagent "${1:-42}" "${2:-5}"
+    bash "$TARGET" "${3:-devagent}" "${1:-42}" "${2:-5}"
 }
 
 # _j <key> — that key of the target's JSON answer (its only stdout line).
@@ -241,8 +242,7 @@ _refused() {   # <reason> <code>
 
 @test "config: not configured, no origin, unusable config and a bad issue id refuse 6" {
   _start_fix
-  run --separate-stderr env HOME="$TGT_HOME" DA_HOME="$TGT_DA" bash "$TARGET" other 42 5
-  _refused not-configured 6
+  _target 42 5 other; _refused not-configured 6
   [ "$(_j project)" = other ]
   printf '[project.devagent]\nsource_dir = "%s"\ndevdoc_dir = "%s"\n' "$TGT_SRC" "$TGT_DEVDOC" \
     > "$TGT_DA/config.toml"
@@ -261,8 +261,7 @@ _refused() {   # <reason> <code>
   _start_fix
   _target 042; _refused config 6
   _target 42 0; _refused config 6
-  run --separate-stderr env HOME="$TGT_HOME" DA_HOME="$TGT_DA" bash "$TARGET" 'a b' 42 5
-  _refused config 6
+  _target 42 5 'a b'; _refused config 6
   [ "$(agents_calls)" -eq 0 ]
 }
 

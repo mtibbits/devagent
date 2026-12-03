@@ -227,7 +227,6 @@ start() {
     [[ -n "$v" ]] || refuse_arg "project '$project' has no origin issue source (issue_source.backend, .repo and .dir_prefix) in this machine's config.toml"
   done
   [[ "$n" =~ ^[1-9][0-9]{0,9}$ ]] || refuse_arg "the issue must be a positive whole number (got '$n')"
-  hosts_resolve "$(config_path)" "$this" || exit "$?"
   for i in "${!HOSTS_NAMES[@]}"; do
     [[ "${HOSTS_NAMES[$i]}" == "$host" ]] && { idx="$i"; break; }
   done
@@ -235,16 +234,12 @@ start() {
     || refuse_arg "no machine '$host' in [hosts]; name this machine ('${HOSTS_NAMES[0]}') or a [hosts] entry with ssh"
   mode="${HOSTS_MODES[$idx]}" dest="${HOSTS_DESTS[$idx]}"
   [[ "$mode" != none ]] || refuse_arg "[hosts.$host] has no ssh, so it cannot be reached from here"
-  hosts_ssh_program_resolve
 
   DRAW_TMP="$(mktemp -d)" || { echo "launch: cannot create a temporary directory" >&2; exit 5; }
   LAUNCH_HOST="$host"
   if [[ "$mode" == local ]]; then
     # This machine's own launch-target.sh, under the header the locator prints.
-    v="$(python3 -c 'import json,re,sys
-v=json.load(open(sys.argv[1],encoding="utf-8")).get("version","?")
-print(re.sub(r"[^A-Za-z0-9._+-]","?",str(v)))' "$PLUGIN_ROOT/.claude-plugin/plugin.json" 2>/dev/null)" || v="?"
-    printf 'devagent-launch v1 %s %s\n' "$v" "$PLUGIN_ROOT" > "$DRAW_TMP/out" || exit 5
+    python3 "$START_PY" header "$PLUGIN_ROOT" > "$DRAW_TMP/out" || exit 5
     timeout -k 2 "$B" bash "$PLUGIN_ROOT/scripts/launch-target.sh" "$project" "$n" "$T" \
       </dev/null >>"$DRAW_TMP/out" 2>"$DRAW_TMP/err" &
     pid=$!

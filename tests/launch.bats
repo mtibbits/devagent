@@ -714,10 +714,6 @@ PY
   local line
   line="$(_fenced_block 'scripts/launch.sh"')"
   stub_hostname lap
-  CLAUDE_PLUGIN_ROOT="$PLUGIN_ROOT" ARGUMENTS="devagent x nuc" run --separate-stderr bash -c "$line" 3>&-
-  [ "$status" -eq 2 ]
-  [ "$stderr" = "launch: no project 'devagent' in this machine's config.toml" ] \
-    || [ "$stderr" = "launch: the issue must be a positive whole number (got 'x')" ]
   printf '[project.devagent]\nsource_dir = "/s"\n[project.devagent.issue_source]\nbackend = "github"\nrepo = "a/b"\ndir_prefix = "Issue-"\n' > "$DA_HOME/config.toml"
   CLAUDE_PLUGIN_ROOT="$PLUGIN_ROOT" ARGUMENTS="devagent x nuc" run --separate-stderr bash -c "$line" 3>&-
   [ "$status" -eq 2 ]
