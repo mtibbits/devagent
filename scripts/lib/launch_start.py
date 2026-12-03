@@ -1,0 +1,466 @@
+#!/usr/bin/env python3
+"""The rules and text of /devagent:launch <project> <issue> <host> (#1154).
+
+    launch_start.py result <reason> [key=value ...]
+    launch_start.py decide <dir> <project> <n> <issue-id> <state> <glyph|none>
+                           <agents-rc> <source_dir> <worktree-root|-> <0|1 windows>
+    launch_start.py confirm <dir> <bg-rc> <poll-rc> <more|last>
+    launch_start.py render <host> <local|ssh> <dest|-> <rc> <out> <err> <secs>
+
+result prints one D8 line. decide reads <dir>/agents.1.{out,err}; it prints a
+refusal's D8 line, or writes <dir>/plan.json and <dir>/argv (the claude argv,
+NUL-separated) and prints nothing. confirm reads plan.json, agents.1.out (the
+ids listed before the start), bg.{out,err} and poll.out; it prints the D8 line
+once the start is decided, else nothing (poll again). render prints the
+launcher's lines for one target answer and exits D7: 0 started (stdout), 2-8
+refused or failed (stderr).
+
+Exits: 0; 2 bad argv; 1 a crash. render's own bad argv is 1, never 2, so it
+cannot pass for D7's 2. The decisions are imPlan D4-D9 and Task 1; the
+control-character class is hosts.py's sanitize().
+"""
+
+import importlib.util
+import json
+import os
+import re
+import sys
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _load(name, filename):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(_HERE, filename))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_hosts = _load("_launch_start_hosts", "hosts.py")
+_table = _load("_launch_start_table", "launch_table.py")
+sanitize = _hosts.sanitize
+ID_RE = _table.ID_RE
+NO_ID = _table.NO_ID
+
+USAGE = "usage: launch_start.py result|decide|confirm|render ..."
+
+# D8: every reason the target answers, its exit code (D7) and the keys it needs.
+CODES = {
+    "started": 0, "busy": 7, "finished": 7, "config": 6, "bad-issue-id": 6,
+    "not-configured": 6, "no-origin": 6, "state-unreadable": 6, "agents-unreadable": 6,
+    "windows": 6, "untrusted": 8, "bg-error": 8, "not-listed": 8, "listed-failed": 8}
+REQUIRED = {
+    "started": ("name", "id", "first", "folder", "output"),
+    "busy": ("sessions",),
+    "state-unreadable": ("path", "detail"),
+    "untrusted": ("folder", "name", "output", "detail"),
+    "bg-error": ("name", "output", "detail", "rc"),
+    "not-listed": ("name", "output", "detail"),
+    "listed-failed": ("name", "output", "detail"),
+}
+SESSION_KEYS = ("kind", "id", "name", "state", "status", "sessionId")
+NOT_BUSY_STATES = ("done", "stopped")
+TRUST_RE = re.compile(r"Workspace not trusted")
+HEADER = "devagent-launch v1 "
+OUTPUT_MAX = 400
+
+
+class Unreadable(Exception):
+    """The state file exists but cannot be read as TOML."""
+
+
+def result(reason, **keys):
+    """The D8 dict for <reason>. KeyError for an unknown reason or a missing key."""
+    code = CODES[reason]
+    for k in REQUIRED.get(reason, ("detail",)):
+        if k not in keys:
+            raise KeyError(k)
+    out = {"v": 1, "result": "started" if code == 0 else "refused" if code in (6, 7) else "failed",
+           "code": code, "reason": reason}
+    out.update(keys)
+    return out
+
+
+# ---- tree containment and the busy rule --------------------------------------
+
+def _parts(path, windows):
+    if windows:
+        path = path.replace("\\", "/").casefold()
+    else:
+        path = os.path.realpath(path)
+    return [p for p in path.split("/") if p]
+
+
+def in_tree(cwd, roots, windows):
+    """True when <cwd> is a root or under one, by whole path parts."""
+    have = _parts(cwd, windows)
+    for root in roots:
+        if not root:
+            continue
+        want = _parts(root, windows)
+        if want and have[:len(want)] == want:
+            return True
+    return False
+
+
+def busy(rec):
+    """F1 (operator, 2026-12-03): interactive always; background when its pid key
+    is present and non-null, or its state is not done/stopped (unknown or missing
+    fails closed). No liveness probe."""
+    if rec.get("kind") != "background":
+        return True
+    return rec.get("pid") is not None or rec.get("state") not in NOT_BUSY_STATES
+
+
+def blocking(records, roots, windows):
+    return [r for r in records
+            if isinstance(r.get("cwd"), str) and in_tree(r["cwd"], roots, windows) and busy(r)]
+
+
+def _str(x):
+    return x if isinstance(x, str) else None
+
+
+def busy_line(rec, reach):
+    """One session in the busy refusal; <reach> is "ssh <dest>, then " or ""."""
+    if rec.get("kind") == "interactive":
+        status = sanitize(_str(rec.get("status")) or "?")
+        name, sid = _str(rec.get("name")), _str(rec.get("sessionId"))
+        if name is not None:
+            return 'interactive "%s" (%s)' % (sanitize(name), status)
+        if sid is not None:
+            return "interactive %s (%s)" % (sanitize(sid[:8]), status)
+        return "interactive (%s)" % status
+    id_ = _str(rec.get("id"))
+    state = _str(rec.get("state"))
+    head = "background %s (%s): " % (sanitize(id_) if id_ is not None else "?",
+                                     sanitize(state) if state is not None else "?")
+    if id_ is None or not re.fullmatch(ID_RE, id_):
+        return head + NO_ID
+    if state == "failed":
+        return head + "remove it with %sclaude rm %s" % (reach, id_)
+    return head + "to continue it, %sclaude attach %s; to end it, %sclaude stop %s" % (
+        reach, id_, reach, id_)
+
+
+# ---- the state file and the first command ------------------------------------
+
+def state_facts(path, issue_id):
+    """"missing", or (active, parked, has_context) for <issue_id>."""
+    if not os.path.lexists(path):
+        return "missing"
+    if _hosts._toml is None:
+        raise Unreadable("no TOML parser")
+    try:
+        import pathlib
+        data = _hosts._toml._load(pathlib.Path(path), retry=True)
+    except Exception as e:  # OSError (a directory included) or any parse failure
+        raise Unreadable(str(e))
+    if not isinstance(data, dict):
+        raise Unreadable("not a table")
+    parked = data.get("parked")
+    context = data.get("context")
+    return (data.get("active_issue") == issue_id,
+            isinstance(parked, dict) and issue_id in parked,
+            isinstance(context, dict) and issue_id in context)
+
+
+def first_command(project, n, issue_id, facts, glyph):
+    """The first command, or "finished". <glyph> is the active block's cleanup
+    glyph, "-" when the checklist has no cleanup row, None when there is no
+    checklist file."""
+    if glyph == "x":
+        return "finished"
+    named = facts != "missing" and any(facts)
+    if not named or glyph is None:
+        return "/devagent:pull %s %s --origin" % (project, n)
+    if facts[1]:
+        return "/devagent:resume %s %s" % (project, issue_id)
+    return "/devagent:next %s --auto" % project
+
+
+# ---- the prompt and the argv (D5, D6) ------------------------------------------
+
+def prompt(project, issue_id, first):
+    return (
+        "This background session works on {p} {i} for devagent. First run printenv "
+        "DEVAGENT_ACTIVE_PROJECT DEVAGENT_ACTIVE_ISSUE; if it does not print {p} and {i}, "
+        "stop and report that the pin is missing, without running any devagent command. "
+        "Otherwise run {f} now, then keep chaining with /devagent:next {p} --auto until "
+        "devagent itself stops: at a phase break, at a STUCK step, or at a question for the "
+        "operator. Follow devagent's gates. Do not edit devagent's config. Worktree "
+        "preference: work in place in {i}'s recorded tree, which is the worktree_path "
+        "devagent records for it, else the project's source_dir; do not create or enter any "
+        "other worktree (no EnterWorktree, no git worktree add). Do not merge, push or open "
+        "a pull request outside devagent's own steps.").format(p=project, i=issue_id, f=first)
+
+
+def session_name(project, n):
+    return "%s-%s" % (project, n)
+
+
+def claude_argv(project, n, issue_id, text):
+    pin = json.dumps({"env": {"DEVAGENT_ACTIVE_PROJECT": project,
+                              "DEVAGENT_ACTIVE_ISSUE": issue_id}}, separators=(",", ":"))
+    return ["claude", "--bg", "-n", session_name(project, n), "--settings", pin, "--", text]
+
+
+# ---- confirmation ---------------------------------------------------------------
+
+def confirm(before_ids, records, name):
+    """The record named <name> whose id was not listed before the start, or None."""
+    for rec in records:
+        id_ = rec.get("id")
+        if rec.get("name") == name and isinstance(id_, str) and id_ not in before_ids:
+            return rec
+    return None
+
+
+def confirm_result(plan, before_ids, records, bg_rc, bg_out, bg_err, last):
+    """The D8 dict once decided, else None (poll again). <records> is None when
+    the agents call failed."""
+    output = bg_out + bg_err
+    name = plan["name"]
+    if TRUST_RE.search(bg_err):
+        return result("untrusted", project=plan["project"], issue=plan["issue"],
+                      folder=plan["folder"], name=name, output=output, detail="-")
+    rec = confirm(before_ids, records, name) if records is not None else None
+    common = dict(project=plan["project"], issue=plan["issue"], name=name, output=output)
+    if rec is not None:
+        if rec.get("state") == "failed":
+            return result("listed-failed", detail="-", **common)
+        detail = "-" if bg_rc == 0 else "claude --bg exited %d" % bg_rc
+        return result("started", id=rec["id"], first=plan["first"], folder=plan["folder"],
+                      detail=detail, **common)
+    if bg_rc != 0:
+        return result("bg-error", detail="-", rc=bg_rc, **common)
+    if last:
+        return result("not-listed", detail="-", **common)
+    return None
+
+
+def records_of(out):
+    """The session list from `claude agents --json --all` bytes, or None."""
+    try:
+        data = json.loads(out.decode("utf-8", errors="replace"))
+    except Exception:
+        return None
+    if not isinstance(data, list) or not all(isinstance(r, dict) for r in data):
+        return None
+    return data
+
+
+def _last_line(text):
+    lines = [l.rstrip("\r") for l in text.split("\n") if l.strip()]
+    return sanitize(lines[-1]) if lines else "(no message)"
+
+
+def decide(d, project, n, issue_id, state, glyph, agents_rc, source_dir, wt_root, windows):
+    """A refusal's D8 dict, or None after writing plan.json and argv."""
+    keys = dict(project=project, issue=issue_id)
+    try:
+        facts = state_facts(state, issue_id)
+    except Unreadable as e:
+        return result("state-unreadable", path=state, detail=str(e), **keys)
+    first = first_command(project, n, issue_id, facts, glyph)
+    if first == "finished":
+        return result("finished", detail="cleanup [x]", **keys)
+    out = _read(os.path.join(d, "agents.1.out"))
+    err = _read(os.path.join(d, "agents.1.err")).decode("utf-8", errors="replace")
+    records = records_of(out) if agents_rc == 0 else None
+    if records is None:
+        detail = ("claude exit %d: %s" % (agents_rc, _last_line(err)) if agents_rc != 0
+                  else "unreadable output")
+        return result("agents-unreadable", detail=detail, **keys)
+    found = blocking(records, [source_dir, wt_root], windows)
+    if found:
+        sessions = [{k: r[k] for k in SESSION_KEYS if isinstance(r.get(k), str)} for r in found]
+        return result("busy", sessions=sessions, **keys)
+    name = session_name(project, n)
+    with open(os.path.join(d, "plan.json"), "w", encoding="utf-8") as fh:
+        json.dump({"project": project, "issue": issue_id, "name": name, "first": first,
+                   "folder": source_dir}, fh)
+    with open(os.path.join(d, "argv"), "wb") as fh:
+        for a in claude_argv(project, n, issue_id, prompt(project, issue_id, first)):
+            fh.write(a.encode("utf-8") + b"\0")
+    return None
+
+
+# ---- render (the launcher's lines and exit, D7) ---------------------------------
+
+def _shown_output(text):
+    lines = [l.rstrip("\r") for l in text.split("\n") if l.strip()]
+    return sanitize(" / ".join(lines))[:OUTPUT_MAX]
+
+
+def _s(x):
+    return sanitize(x) if isinstance(x, str) else "?"
+
+
+def render(host, mode, dest, rc, out, err, secs):
+    """(stdout text, stderr text, exit code) for one target answer."""
+    h = sanitize(host)
+    text = out.decode("utf-8", errors="replace")
+    err_text = err.decode("utf-8", errors="replace")
+
+    def fail(line, code=6):
+        return "", "launch: " + line + "\n", code
+
+    if rc in (124, 137):
+        return fail("%s gave no answer within %d s; a session may have started there, so "
+                    "check /devagent:launch --list" % (h, secs))
+    lines = text.split("\n")
+    header = next((l.rstrip("\r")[len(HEADER):] for l in lines if l.startswith(HEADER)), None)
+    if header is None:
+        if mode == "ssh" and rc == 255:
+            return fail("ssh to %s failed (exit %d): %s" % (h, rc, _last_line(err_text)))
+        return fail("%s could not run launch's locator (exit %d: %s); it needs python3 and "
+                    "devagent there" % (h, rc, _last_line(err_text)))
+    version, _, path = header.partition(" ")
+    version, path = sanitize(version) or "?", sanitize(path) or "?"
+    if version == "-":
+        return fail("devagent is not installed on %s (no devagent entry in its "
+                    "installed_plugins.json)" % h)
+    if rc == 127:
+        return fail("devagent %s at %s on %s has no launch-target.sh; update devagent there"
+                    % (version, path, h))
+    answer = None
+    for l in reversed(lines):
+        if l.startswith("{"):
+            try:
+                answer = json.loads(l)
+            except ValueError:
+                answer = None
+            break
+    if rc != 0 or not isinstance(answer, dict):
+        return fail("launch-target failed on %s (exit %d): %s" % (h, rc, _last_line(err_text)))
+    v = answer.get("v")
+    if isinstance(v, int) and not isinstance(v, bool) and v > 1:
+        return fail("%s runs a newer devagent (answer v%d); update devagent on this machine"
+                    % (h, v))
+    reason = answer.get("reason")
+    if v != 1 or reason not in CODES or any(k not in answer for k in REQUIRED.get(reason, ())):
+        return fail("launch-target failed on %s (exit %d): unexpected answer %s"
+                    % (h, rc, sanitize(str(reason))[:40]))
+    a = answer
+    code = CODES[reason]
+    reach = "" if mode == "local" else "ssh %s, then " % dest
+    project, issue = _s(a.get("project")), _s(a.get("issue"))
+    name, output = _s(a.get("name")), _shown_output(_str(a.get("output")) or "")
+    detail = _s(a.get("detail"))
+    if reason == "started":
+        id_ = a["id"] if isinstance(a.get("id"), str) else ""
+        if re.fullmatch(ID_RE, id_):
+            how = ("claude attach %s" % id_ if mode == "local"
+                   else "ssh %s, then on that machine: claude attach %s" % (dest, id_))
+        else:
+            how = NO_ID
+        return ("launch: started %s on %s\n  id:     %s\n  first:  %s\n  reach:  %s\n"
+                % (name, h, _s(a.get("id")), _s(a.get("first")), how), "", 0)
+    messages = {
+        "finished": "the checklist on %s shows %s finished" % (h, issue),
+        "config": "devagent's config on %s is unusable (%s); fix it there" % (h, detail),
+        "bad-issue-id": "on %s, '%s' is not a usable issue id (%s)" % (h, issue, detail),
+        "not-configured": "project '%s' is not configured on %s" % (project, h),
+        "no-origin": "project '%s' has no origin issue source on %s" % (project, h),
+        "state-unreadable": "devagent %s on %s cannot read its state file %s"
+                            % (version, h, _s(a.get("path"))),
+        "agents-unreadable": "cannot list the sessions on %s (%s), so nothing was started"
+                             % (h, detail),
+        "windows": "%s runs Windows, where launch does not start background sessions yet; "
+                   "start one there by hand" % h,
+        "untrusted": "Claude Code on %s does not trust %s; on %s, run claude in that folder "
+                     "once and accept the trust prompt, then launch again"
+                     % (h, _s(a.get("folder")), h),
+        "bg-error": "claude --bg on %s exited %s; it printed: %s"
+                    % (h, _s(str(a.get("rc"))), output),
+        "not-listed": "the new session %s did not appear in %s's session list; claude --bg "
+                      "printed: %s" % (name, h, output),
+        "listed-failed": "the new session %s on %s failed; claude --bg printed: %s"
+                         % (name, h, output),
+    }
+    if reason == "busy":
+        sessions = a.get("sessions")
+        sessions = [s for s in sessions if isinstance(s, dict)] if isinstance(sessions, list) else []
+        line = "%s already has a session in %s's tree, so nothing was started: %s" % (
+            h, project, " | ".join(busy_line(s, reach) for s in sessions))
+        return fail(line, code)
+    return fail(messages[reason], code)
+
+
+# ---- the CLI ---------------------------------------------------------------------
+
+def _read(path):
+    try:
+        with open(path, "rb") as fh:
+            return fh.read()
+    except OSError:
+        return b""
+
+
+def _print(answer):
+    sys.stdout.write(json.dumps(answer, ensure_ascii=True) + "\n")
+
+
+def _rc(text):
+    if not re.fullmatch(r"[0-9]{1,3}", text):
+        raise ValueError("bad rc: " + text)
+    return int(text)
+
+
+def main(argv):
+    _hosts.utf8_streams()
+    cmd = argv[0] if argv else ""
+    if cmd == "render":
+        # A bad render argv is a crash (1), never D7's 2.
+        if (len(argv) != 8 or argv[2] not in ("local", "ssh")
+                or not re.fullmatch(r"[0-9]{1,3}", argv[4])
+                or not re.fullmatch(r"[0-9]{1,4}", argv[7])):
+            print(USAGE, file=sys.stderr)
+            return 1
+        with open(argv[5], "rb") as fh:
+            out = fh.read()
+        with open(argv[6], "rb") as fh:
+            err = fh.read()
+        o, e, code = render(argv[1], argv[2], argv[3], int(argv[4]), out, err, int(argv[7]))
+        sys.stdout.write(o)
+        sys.stderr.write(e)
+        return code
+    if cmd == "result" and len(argv) >= 2:
+        keys = dict(a.split("=", 1) for a in argv[2:] if "=" in a)
+        _print(result(argv[1], **keys))
+        return 0
+    if cmd == "decide" and len(argv) == 11:
+        d, project, n, issue_id, state, glyph, agents_rc, src, wt, win = argv[1:]
+        answer = decide(d, project, n, issue_id, state, None if glyph == "none" else glyph,
+                        _rc(agents_rc), src, None if wt == "-" else wt, win == "1")
+        if answer is not None:
+            _print(answer)
+        return 0
+    if cmd == "confirm" and len(argv) == 5 and argv[4] in ("more", "last"):
+        d = argv[1]
+        with open(os.path.join(d, "plan.json"), encoding="utf-8") as fh:
+            plan = json.load(fh)
+        before = records_of(_read(os.path.join(d, "agents.1.out"))) or []
+        before_ids = {r["id"] for r in before if isinstance(r.get("id"), str)}
+        records = records_of(_read(os.path.join(d, "poll.out"))) if _rc(argv[3]) == 0 else None
+        answer = confirm_result(
+            plan, before_ids, records, _rc(argv[2]),
+            _read(os.path.join(d, "bg.out")).decode("utf-8", errors="replace"),
+            _read(os.path.join(d, "bg.err")).decode("utf-8", errors="replace"),
+            argv[4] == "last")
+        if answer is not None:
+            _print(answer)
+        return 0
+    print(USAGE, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except SystemExit:
+        raise
+    except BaseException as e:  # a crash is exit 1, with one line
+        print("launch_start.py: %s: %s" % (type(e).__name__, e), file=sys.stderr)
+        sys.exit(1)
