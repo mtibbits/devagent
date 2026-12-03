@@ -179,16 +179,20 @@ target_home() {
 }
 
 # target_project [<extra toml>] — the target's config.toml: project devagent with
-# source_dir, devdoc_dir and an origin issue source (dir_prefix Issue-).
+# source_dir, devdoc_dir and an origin issue source (dir_prefix Issue-). TP_NO_SRC=1
+# leaves out source_dir; TP_PREFIX replaces the dir_prefix (written whole: no sed
+# on TOML in fixtures, #335).
 target_project() {
+  local src_line="source_dir = \"$TGT_SRC\""
+  [[ -z "${TP_NO_SRC:-}" ]] || src_line=""
   cat > "$TGT_DA/config.toml" <<EOF
 [project.devagent]
-source_dir = "$TGT_SRC"
+$src_line
 devdoc_dir = "$TGT_DEVDOC"
 [project.devagent.issue_source]
 backend = "github"
 repo = "acme/devagent"
-dir_prefix = "Issue-"
+dir_prefix = "${TP_PREFIX:-Issue-}"
 ${1:-}
 EOF
 }
