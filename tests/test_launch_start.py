@@ -451,6 +451,19 @@ def test_state_unreadable_dir_is_not_missing(tmp_path, monkeypatch):
     assert LS.state_facts(str(tmp_path / "nope" / "x.toml"), "Issue-1") == (False, False, False)
 
 
+def test_confirm_failed_poll_is_retried_not_read_as_unlisted():
+    assert _cr(None, rc=1, last=False) is None              # list unknown: poll again
+    r = _cr([NEW], rc=1, last=False)                        # listed next poll: it started
+    assert r["reason"] == "started"
+    r = _cr(None, rc=1, last=True)
+    assert (r["reason"], r["code"]) == ("bg-error", 8)
+
+
+def test_confirm_untrusted_line_on_stdout():
+    r = _cr([], rc=1, out="Workspace not trusted. Run claude in /s once\n", err="", last=False)
+    assert r["reason"] == "untrusted"
+
+
 def test_confirm_timed_out_start_waits_for_the_deadline():
     for rc in (124, 137):
         assert _cr([], rc=rc, last=False) is None          # keep polling

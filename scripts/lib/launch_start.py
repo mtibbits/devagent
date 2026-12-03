@@ -224,7 +224,7 @@ def confirm_result(plan, before_ids, records, bg_rc, bg_out, bg_err, last):
     the agents call failed."""
     output = bg_out + bg_err
     name = plan["name"]
-    if TRUST_RE.search(bg_err):
+    if TRUST_RE.search(output):
         return result("untrusted", project=plan["project"], issue=plan["issue"],
                       folder=plan["folder"], name=name, output=output, detail="-")
     rec = confirm(before_ids, records, name) if records is not None else None
@@ -237,6 +237,8 @@ def confirm_result(plan, before_ids, records, bg_rc, bg_out, bg_err, last):
                       detail=detail, **common)
     if bg_rc in TIMED_OUT and not last:
         return None   # the start's own cap fired: it may still appear, so keep polling
+    if records is None and not last:
+        return None   # the list is unknown, not empty: a listed record still wins
     if bg_rc != 0:
         return result("bg-error", detail="-", rc=bg_rc, **common)
     if last:

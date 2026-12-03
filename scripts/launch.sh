@@ -45,9 +45,13 @@ usage: launch.sh --list | --watch [SECS] | <project> <issue> <host>
 EOF
 }
 
-# usage_error <line> — the line, then the usage block, on stderr; exit 2.
+# usage_error <line> — the line (control characters scrubbed, as refuse_arg does;
+# python3 is not checked yet, so bash's own scrub stands in), then the usage
+# block, on stderr; exit 2.
 usage_error() {
-  printf 'launch: %s\n' "$1" >&2
+  local shown
+  shown="$(python3 "$START_PY" sanitize "$1" 2>/dev/null)" || shown="${1//[[:cntrl:]]/?}"
+  printf 'launch: %s\n' "$shown" >&2
   usage >&2
   exit 2
 }
