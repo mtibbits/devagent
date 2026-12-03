@@ -2,9 +2,10 @@
 """The rules and text of /devagent:launch <project> <issue> <host> (#1154).
 
     launch_start.py sanitize <text>
+    launch_start.py header <plugin-root>
     launch_start.py result <reason> [key=value ...]
     launch_start.py decide <dir> <project> <n> <issue-id> <state> <glyph|none>
-                           <agents-rc> <source_dir> <worktree-root|-> <0|1 windows>
+                           <agents-rc> <source_dir> <worktree-root|->
     launch_start.py confirm <dir> <bg-rc> <poll-rc> <more|last>
     launch_start.py render <host> <local|ssh> <dest|-> <rc> <out> <err> <secs>
 
@@ -40,10 +41,12 @@ def _load(name, filename):
 _hosts = _load("_launch_start_hosts", "hosts.py")
 _table = _load("_launch_start_table", "launch_table.py")
 sanitize = _hosts.sanitize
+_str = _table._str
+_last_line = _table._last_line   # of bytes
 ID_RE = _table.ID_RE
 NO_ID = _table.NO_ID
 
-USAGE = "usage: launch_start.py result|decide|confirm|render ..."
+USAGE = "usage: launch_start.py sanitize|header|result|decide|confirm|render ..."
 
 # D8: every reason the target answers, its exit code (D7) and the keys it needs.
 CODES = {
@@ -86,21 +89,17 @@ def result(reason, **keys):
 
 # ---- tree containment and the busy rule --------------------------------------
 
-def _parts(path, windows):
-    if windows:
-        path = path.replace("\\", "/").casefold()
-    else:
-        path = os.path.realpath(path)
-    return [p for p in path.split("/") if p]
+def _parts(path):
+    return [p for p in os.path.realpath(path).split("/") if p]
 
 
-def in_tree(cwd, roots, windows):
+def in_tree(cwd, roots):
     """True when <cwd> is a root or under one, by whole path parts."""
-    have = _parts(cwd, windows)
+    have = _parts(cwd)
     for root in roots:
         if not root:
             continue
-        want = _parts(root, windows)
+        want = _parts(root)
         if want and have[:len(want)] == want:
             return True
     return False
@@ -115,13 +114,9 @@ def busy(rec):
     return rec.get("pid") is not None or rec.get("state") not in NOT_BUSY_STATES
 
 
-def blocking(records, roots, windows):
+def blocking(records, roots):
     return [r for r in records
-            if isinstance(r.get("cwd"), str) and in_tree(r["cwd"], roots, windows) and busy(r)]
-
-
-def _str(x):
-    return x if isinstance(x, str) else None
+            if isinstance(r.get("cwd"), str) and in_tree(r["cwd"], roots) and busy(r)]
 
 
 def busy_line(rec, reach):
@@ -149,18 +144,20 @@ def busy_line(rec, reach):
 # ---- the state file and the first command ------------------------------------
 
 def state_facts(path, issue_id):
-    """"missing", or (active, parked, has_context) for <issue_id>."""
+    """(active, parked, has_context) for <issue_id>; all False when there is no file."""
     try:
         os.lstat(path)
     except (FileNotFoundError, NotADirectoryError):
-        return "missing"
+        return (False, False, False)
     except OSError as e:  # EACCES on the folder: unreadable, never "not held"
         raise Unreadable(str(e))
-    if _hosts._toml is None:
+    try:
+        toml = _load("_launch_start_toml", "_toml.py")
+    except ImportError:  # _toml.py imports tomllib (or tomli) at load
         raise Unreadable("no TOML parser")
     try:
         import pathlib
-        data = _hosts._toml._load(pathlib.Path(path), retry=True)
+        data = toml._load(pathlib.Path(path), retry=True)
     except Exception as e:  # OSError (a directory included) or any parse failure
         raise Unreadable(str(e))
     if not isinstance(data, dict):
@@ -178,8 +175,7 @@ def first_command(project, n, issue_id, facts, glyph):
     checklist file."""
     if glyph == "x":
         return "finished"
-    named = facts != "missing" and any(facts)
-    if not named or glyph is None:
+    if not any(facts) or glyph is None:
         return "/devagent:pull %s %s --origin" % (project, n)
     if facts[1]:
         return "/devagent:resume %s %s" % (project, issue_id)
@@ -259,12 +255,7 @@ def records_of(out):
     return data
 
 
-def _last_line(text):
-    lines = [l.rstrip("\r") for l in text.split("\n") if l.strip()]
-    return sanitize(lines[-1]) if lines else "(no message)"
-
-
-def decide(d, project, n, issue_id, state, glyph, agents_rc, source_dir, wt_root, windows):
+def decide(d, project, n, issue_id, state, glyph, agents_rc, source_dir, wt_root):
     """A refusal's D8 dict, or None after writing plan.json and argv."""
     keys = dict(project=project, issue=issue_id)
     try:
@@ -275,13 +266,13 @@ def decide(d, project, n, issue_id, state, glyph, agents_rc, source_dir, wt_root
     if first == "finished":
         return result("finished", detail="cleanup [x]", **keys)
     out = _read(os.path.join(d, "agents.1.out"))
-    err = _read(os.path.join(d, "agents.1.err")).decode("utf-8", errors="replace")
+    err = _read(os.path.join(d, "agents.1.err"))
     records = records_of(out) if agents_rc == 0 else None
     if records is None:
         detail = ("claude exit %d: %s" % (agents_rc, _last_line(err)) if agents_rc != 0
                   else "unreadable output")
         return result("agents-unreadable", detail=detail, **keys)
-    found = blocking(records, [source_dir, wt_root], windows)
+    found = blocking(records, [source_dir, wt_root])
     if found:
         sessions = [{k: r[k] for k in SESSION_KEYS if isinstance(r.get(k), str)} for r in found]
         return result("busy", sessions=sessions, **keys)
@@ -310,7 +301,6 @@ def render(host, mode, dest, rc, out, err, secs):
     """(stdout text, stderr text, exit code) for one target answer."""
     h = sanitize(host)
     text = out.decode("utf-8", errors="replace")
-    err_text = err.decode("utf-8", errors="replace")
 
     def fail(line, code=6):
         return "", "launch: " + line + "\n", code
@@ -321,9 +311,9 @@ def render(host, mode, dest, rc, out, err, secs):
     header = next((l.rstrip("\r")[len(HEADER):] for l in lines if l.startswith(HEADER)), None)
     if header is None:
         if mode == "ssh" and rc == 255:
-            return fail("ssh to %s failed (exit %d): %s" % (h, rc, _last_line(err_text)))
+            return fail("ssh to %s failed (exit %d): %s" % (h, rc, _last_line(err)))
         return fail("%s could not run launch's locator (exit %d: %s); it needs python3 and "
-                    "devagent there" % (h, rc, _last_line(err_text)))
+                    "devagent there" % (h, rc, _last_line(err)))
     version, _, path = header.partition(" ")
     version, path = sanitize(version) or "?", sanitize(path) or "?"
     if version == "-":
@@ -334,7 +324,7 @@ def render(host, mode, dest, rc, out, err, secs):
                     % (version, path, h))
     if mode == "ssh" and rc == 255:
         return fail("ssh to %s dropped after devagent %s answered (exit %d): %s; %s"
-                    % (h, version, rc, _last_line(err_text), MAY_HAVE_STARTED))
+                    % (h, version, rc, _last_line(err), MAY_HAVE_STARTED))
     answer = None
     for l in reversed(lines):
         if l.startswith("{"):
@@ -345,7 +335,7 @@ def render(host, mode, dest, rc, out, err, secs):
             break
     if rc != 0 or not isinstance(answer, dict):
         return fail("launch-target failed on %s (devagent %s, exit %d): %s"
-                    % (h, version, rc, _last_line(err_text)))
+                    % (h, version, rc, _last_line(err)))
     v = answer.get("v")
     if isinstance(v, int) and not isinstance(v, bool) and v > 1:
         return fail("%s runs a newer devagent (%s, answer v%d); update devagent on this "
@@ -354,21 +344,20 @@ def render(host, mode, dest, rc, out, err, secs):
     if v != 1 or reason not in CODES or any(k not in answer for k in REQUIRED.get(reason, ())):
         return fail("launch-target failed on %s (devagent %s, exit %d): unexpected answer %s"
                     % (h, version, rc, sanitize(str(reason))[:40]))
-    a = answer
     code = CODES[reason]
     reach = "" if mode == "local" else "ssh %s, then " % dest
-    project, issue = _s(a.get("project")), _s(a.get("issue"))
-    name, output = _s(a.get("name")), _shown_output(_str(a.get("output")) or "")
-    detail = _s(a.get("detail"))
+    project, issue = _s(answer.get("project")), _s(answer.get("issue"))
+    name, output = _s(answer.get("name")), _shown_output(_str(answer.get("output")) or "")
+    detail = _s(answer.get("detail"))
     if reason == "started":
-        id_ = a["id"] if isinstance(a.get("id"), str) else ""
+        id_ = answer["id"] if isinstance(answer.get("id"), str) else ""
         if re.fullmatch(ID_RE, id_):
             how = ("claude attach %s" % id_ if mode == "local"
                    else "ssh %s, then on that machine: claude attach %s" % (dest, id_))
         else:
             how = NO_ID
         return ("launch: started %s on %s\n  id:     %s\n  first:  %s\n  reach:  %s\n"
-                % (name, h, _s(a.get("id")), _s(a.get("first")), how), "", 0)
+                % (name, h, _s(answer.get("id")), _s(answer.get("first")), how), "", 0)
     messages = {
         "finished": "the checklist on %s shows %s finished" % (h, issue),
         "config": "devagent's config on %s is unusable (%s); fix it there" % (h, detail),
@@ -376,30 +365,40 @@ def render(host, mode, dest, rc, out, err, secs):
         "not-configured": "project '%s' is not configured on %s" % (project, h),
         "no-origin": "project '%s' has no origin issue source on %s" % (project, h),
         "state-unreadable": "devagent %s on %s cannot read its state file %s"
-                            % (version, h, _s(a.get("path"))),
+                            % (version, h, _s(answer.get("path"))),
         "agents-unreadable": "cannot list the sessions on %s (%s), so nothing was started"
                              % (h, detail),
         "windows": "%s runs Windows, where launch does not start background sessions yet; "
                    "start one there by hand" % h,
         "untrusted": "Claude Code on %s does not trust %s; on %s, run claude in that folder "
                      "once and accept the trust prompt, then launch again"
-                     % (h, _s(a.get("folder")), h),
+                     % (h, _s(answer.get("folder")), h),
         "bg-error": ("claude --bg on %s gave no answer within its start time; %s"
-                     % (h, MAY_HAVE_STARTED) if a.get("rc") in TIMED_OUT
+                     % (h, MAY_HAVE_STARTED) if answer.get("rc") in TIMED_OUT
                      else "claude --bg on %s exited %s; it printed: %s"
-                     % (h, _s(str(a.get("rc"))), output)),
+                     % (h, _s(str(answer.get("rc"))), output)),
         "not-listed": "the new session %s did not appear in %s's session list; claude --bg "
                       "printed: %s" % (name, h, output),
         "listed-failed": "the new session %s on %s failed; claude --bg printed: %s"
                          % (name, h, output),
     }
     if reason == "busy":
-        sessions = a.get("sessions")
+        sessions = answer.get("sessions")
         sessions = [s for s in sessions if isinstance(s, dict)] if isinstance(sessions, list) else []
         line = "%s already has a session in %s's tree, so nothing was started: %s" % (
             h, project, " | ".join(busy_line(s, reach) for s in sessions))
         return fail(line, code)
     return fail(messages[reason], code)
+
+
+def header(root):
+    """The locator's header line (hosts.sh) for this machine's own install at <root>."""
+    try:
+        with open(os.path.join(root, ".claude-plugin", "plugin.json"), encoding="utf-8") as fh:
+            version = json.load(fh).get("version", "?")
+    except Exception:
+        version = "?"
+    return HEADER + re.sub(r"[^A-Za-z0-9._+-]", "?", str(version)) + " " + root
 
 
 # ---- the CLI ---------------------------------------------------------------------
@@ -440,6 +439,9 @@ def main(argv):
         sys.stdout.write(o)
         sys.stderr.write(e)
         return code
+    if cmd == "header" and len(argv) == 2:
+        sys.stdout.write(header(argv[1]) + "\n")
+        return 0
     if cmd == "sanitize" and len(argv) == 2:
         sys.stdout.write(sanitize(argv[1]) + "\n")
         return 0
@@ -447,10 +449,10 @@ def main(argv):
         keys = dict(a.split("=", 1) for a in argv[2:] if "=" in a)
         _print(result(argv[1], **keys))
         return 0
-    if cmd == "decide" and len(argv) == 11:
-        d, project, n, issue_id, state, glyph, agents_rc, src, wt, win = argv[1:]
+    if cmd == "decide" and len(argv) == 10:
+        d, project, n, issue_id, state, glyph, agents_rc, src, wt = argv[1:]
         answer = decide(d, project, n, issue_id, state, None if glyph == "none" else glyph,
-                        _rc(agents_rc), src, None if wt == "-" else wt, win == "1")
+                        _rc(agents_rc), src, None if wt == "-" else wt)
         if answer is not None:
             _print(answer)
         return 0
