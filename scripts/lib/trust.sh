@@ -655,6 +655,7 @@ trust_entry_check() {
 # _trust_entry_check_in <caller> <project> <source>: trust_entry_check's body
 # once a policy exists, inside its prime window. Called bare, so set -e acts
 # in it as it did in trust_entry_check.
+# shellcheck disable=SC2034  # TRUST_IN_SCOPE is read by permission.sh (#713 task 7)
 _trust_entry_check_in() {
   local caller="$1" project="$2" source="$3"
   trust_load

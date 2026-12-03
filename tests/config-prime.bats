@@ -204,7 +204,7 @@ rc=1" ] || { echo "$output"; false; }
   printf '[project.p]\nsource_dir = "/s"\n' > "$DA_HOME/config.toml"
   _sh 'config_prime_each; config_prime_keys p; config_prime_keys "" source_dir
        config_prime_list_keys; config_prime_list_keys "$DA_HOME/config.toml"; echo done'
-  [ "$status" -eq 0 ] && [ "$output" = done ] && [ -z "$stderr" ] || { echo "rc=$status out=$output err=$stderr"; false; }
+  [ "$status" -eq 0 ] && [ "$output" = "done" ] && [ -z "$stderr" ] || { echo "rc=$status out=$output err=$stderr"; false; }
   [ "$(_spawns)" -eq 0 ] || { cat "$LOG"; false; }
 }
 

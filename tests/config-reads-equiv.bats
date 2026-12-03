@@ -551,7 +551,7 @@ _smf() {
   local cfg primed failed n=0
   local -a cfgs=(
     "$_GATE_ON$_LABELS"
-    "$_GATE_ON[project.w.issue_workflow]
+    "${_GATE_ON}[project.w.issue_workflow]
 on_ship = \"review\""
     "fork_only = true
 $_GATE_ON$_LABELS"
