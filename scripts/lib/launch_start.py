@@ -64,6 +64,8 @@ NOT_BUSY_STATES = ("done", "stopped")
 TRUST_RE = re.compile(r"Workspace not trusted")
 HEADER = "devagent-launch v1 "
 OUTPUT_MAX = 400
+TIMED_OUT = (124, 137)   # timeout(1)'s exits: the timer fired
+MAY_HAVE_STARTED = "a session may have started there, so check /devagent:launch --list"
 
 
 class Unreadable(Exception):
@@ -148,8 +150,12 @@ def busy_line(rec, reach):
 
 def state_facts(path, issue_id):
     """"missing", or (active, parked, has_context) for <issue_id>."""
-    if not os.path.lexists(path):
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
         return "missing"
+    except OSError as e:  # EACCES on the folder: unreadable, never "not held"
+        raise Unreadable(str(e))
     if _hosts._toml is None:
         raise Unreadable("no TOML parser")
     try:
@@ -233,6 +239,8 @@ def confirm_result(plan, before_ids, records, bg_rc, bg_out, bg_err, last):
         detail = "-" if bg_rc == 0 else "claude --bg exited %d" % bg_rc
         return result("started", id=rec["id"], first=plan["first"], folder=plan["folder"],
                       detail=detail, **common)
+    if bg_rc in TIMED_OUT and not last:
+        return None   # the start's own cap fired: it may still appear, so keep polling
     if bg_rc != 0:
         return result("bg-error", detail="-", rc=bg_rc, **common)
     if last:
@@ -307,9 +315,8 @@ def render(host, mode, dest, rc, out, err, secs):
     def fail(line, code=6):
         return "", "launch: " + line + "\n", code
 
-    if rc in (124, 137):
-        return fail("%s gave no answer within %d s; a session may have started there, so "
-                    "check /devagent:launch --list" % (h, secs))
+    if rc in TIMED_OUT:
+        return fail("%s gave no answer within %d s; %s" % (h, secs, MAY_HAVE_STARTED))
     lines = text.split("\n")
     header = next((l.rstrip("\r")[len(HEADER):] for l in lines if l.startswith(HEADER)), None)
     if header is None:
@@ -325,6 +332,9 @@ def render(host, mode, dest, rc, out, err, secs):
     if rc == 127:
         return fail("devagent %s at %s on %s has no launch-target.sh; update devagent there"
                     % (version, path, h))
+    if mode == "ssh" and rc == 255:
+        return fail("ssh to %s dropped after devagent %s answered (exit %d): %s; %s"
+                    % (h, version, rc, _last_line(err_text), MAY_HAVE_STARTED))
     answer = None
     for l in reversed(lines):
         if l.startswith("{"):
@@ -334,15 +344,16 @@ def render(host, mode, dest, rc, out, err, secs):
                 answer = None
             break
     if rc != 0 or not isinstance(answer, dict):
-        return fail("launch-target failed on %s (exit %d): %s" % (h, rc, _last_line(err_text)))
+        return fail("launch-target failed on %s (devagent %s, exit %d): %s"
+                    % (h, version, rc, _last_line(err_text)))
     v = answer.get("v")
     if isinstance(v, int) and not isinstance(v, bool) and v > 1:
-        return fail("%s runs a newer devagent (answer v%d); update devagent on this machine"
-                    % (h, v))
+        return fail("%s runs a newer devagent (%s, answer v%d); update devagent on this "
+                    "machine" % (h, version, v))
     reason = answer.get("reason")
     if v != 1 or reason not in CODES or any(k not in answer for k in REQUIRED.get(reason, ())):
-        return fail("launch-target failed on %s (exit %d): unexpected answer %s"
-                    % (h, rc, sanitize(str(reason))[:40]))
+        return fail("launch-target failed on %s (devagent %s, exit %d): unexpected answer %s"
+                    % (h, version, rc, sanitize(str(reason))[:40]))
     a = answer
     code = CODES[reason]
     reach = "" if mode == "local" else "ssh %s, then " % dest
@@ -373,8 +384,10 @@ def render(host, mode, dest, rc, out, err, secs):
         "untrusted": "Claude Code on %s does not trust %s; on %s, run claude in that folder "
                      "once and accept the trust prompt, then launch again"
                      % (h, _s(a.get("folder")), h),
-        "bg-error": "claude --bg on %s exited %s; it printed: %s"
-                    % (h, _s(str(a.get("rc"))), output),
+        "bg-error": ("claude --bg on %s gave no answer within its start time; %s"
+                     % (h, MAY_HAVE_STARTED) if a.get("rc") in TIMED_OUT
+                     else "claude --bg on %s exited %s; it printed: %s"
+                     % (h, _s(str(a.get("rc"))), output)),
         "not-listed": "the new session %s did not appear in %s's session list; claude --bg "
                       "printed: %s" % (name, h, output),
         "listed-failed": "the new session %s on %s failed; claude --bg printed: %s"

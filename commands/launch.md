@@ -179,6 +179,18 @@ value from the target is printed with control characters shown as `?`.
   waiting session with `claude attach`, rather than launching again.
 - Two launches at the same moment for one project on one machine are not
   serialised: both can pass the busy check.
+- Logouts and reboots: a background session survives the ssh session that
+  started it when that logs out. It does not come back by itself after a
+  reboot; `claude attach <id>` and `claude respawn` are the ways back, untested
+  after a reboot.
+- Other machines: launch does not look at another machine, so an issue already
+  pulled there can be pulled a second time here.
+- Only the target's tree is checked. A launch for this machine from a Claude
+  session inside the project's tree is refused, and that refusal names
+  the session running launch itself (`interactive …`): launch from outside the
+  tree, or for another machine. A session working on the project from
+  another folder is not seen.
+- Windows targets are refused (exit 6); start a session there by hand.
 
 ## What a remote machine needs
 

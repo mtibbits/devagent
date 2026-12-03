@@ -367,11 +367,12 @@ def test_render_launcher_side_reasons():
         "launch: devagent 3.4.0 at /p/devagent/3.4.0 on nuc has no launch-target.sh; "
         "update devagent there\n", 6)
     assert E(HDR + '{"v":2,"result":"started"}\n') == (
-        "launch: nuc runs a newer devagent (answer v2); update devagent on this machine\n", 6)
+        "launch: nuc runs a newer devagent (3.6.0, answer v2); update devagent on this "
+        "machine\n", 6)
     assert E(HDR, rc=1, err="Traceback\nKeyError: x\n") == (
-        "launch: launch-target failed on nuc (exit 1): KeyError: x\n", 6)
+        "launch: launch-target failed on nuc (devagent 3.6.0, exit 1): KeyError: x\n", 6)
     assert E(HDR + "not json\n", rc=0) == (
-        "launch: launch-target failed on nuc (exit 0): (no message)\n", 6)
+        "launch: launch-target failed on nuc (devagent 3.6.0, exit 0): (no message)\n", 6)
     assert E(HDR + '{"v":1,"result":"refused","reason":"weird"}\n')[1] == 6
     assert E("", rc=255, err="debug\nssh: connect to host nuc port 22: refused\n") == (
         "launch: ssh to nuc failed (exit 255): ssh: connect to host nuc port 22: refused\n", 6)
@@ -445,3 +446,45 @@ def test_cli_result():
 def test_cli_sanitize():
     p = _run(["sanitize", "a\x1bb‮c"])
     assert (p.returncode, p.stdout.decode()) == (0, "a?b?c\n")
+
+
+# ---- final review fixes ------------------------------------------------------
+
+def test_state_unreadable_dir_is_not_missing(tmp_path, monkeypatch):
+    real = LS.os.lstat
+
+    def denied(p, *a, **kw):
+        if str(p).endswith("s.toml"):
+            raise PermissionError(13, "Permission denied", str(p))
+        return real(p, *a, **kw)
+    monkeypatch.setattr(LS.os, "lstat", denied)
+    with pytest.raises(LS.Unreadable):
+        LS.state_facts(str(tmp_path / "s.toml"), "Issue-1")
+    assert LS.state_facts(str(tmp_path / "nope" / "x.toml"), "Issue-1") == "missing"
+
+
+def test_confirm_timed_out_start_waits_for_the_deadline():
+    for rc in (124, 137):
+        assert _cr([], rc=rc, last=False) is None          # keep polling
+        r = _cr([NEW], rc=rc, last=False)
+        assert r["reason"] == "started"                    # it did start
+        r = _cr([], rc=rc, last=True)
+        assert (r["reason"], r["rc"]) == ("bg-error", rc)
+
+
+def test_render_timed_out_start_may_have_started():
+    for rc in (124, 137):
+        err, code = E(HDR + R("bg-error", name="devagent-42", output="", detail="-", rc=rc))
+        assert (err, code) == (
+            "launch: claude --bg on nuc gave no answer within its start time; a session may "
+            "have started there, so check /devagent:launch --list\n", 8)
+
+
+def test_render_ssh_drop_after_header_may_have_started():
+    assert E(HDR, rc=255, err="Connection to nuc closed by remote host.\n") == (
+        "launch: ssh to nuc dropped after devagent 3.6.0 answered (exit 255): Connection to "
+        "nuc closed by remote host.; a session may have started there, so check "
+        "/devagent:launch --list\n", 6)
+    # without a header, 255 is still a plain ssh failure
+    assert E("", rc=255, err="ssh: no route\n")[0] == (
+        "launch: ssh to nuc failed (exit 255): ssh: no route\n")

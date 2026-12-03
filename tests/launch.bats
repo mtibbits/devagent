@@ -724,6 +724,15 @@ PY
   [ "$stderr" = "launch: the issue must be a positive whole number (got 'x')" ]
 }
 
+@test "command doc: the stated limits carry the issue's list" {
+  local limits phrase
+  limits="$(awk '/^## Stated limits$/ { on = 1; next } on && /^## / { exit } on' "$DOC_LAUNCH")"
+  for phrase in 'claude attach' 'claude stop' 'reboot' 'logs out' 'another machine' \
+                'the session running launch' 'another folder' 'about an hour'; do
+    grep -qF -- "$phrase" <<<"$limits" || { echo "stated limits lack: $phrase" >&2; false; }
+  done
+}
+
 @test "command doc: the never-run rule covers the start-mode remedies" {
   grep -qF 'Print every start-mode refusal and remedy line for the operator; never run them' "$DOC_LAUNCH"
   local cmd
