@@ -125,10 +125,12 @@ def busy_line(rec, reach):
         status = sanitize(_str(rec.get("status")) or "?")
         name, sid = _str(rec.get("name")), _str(rec.get("sessionId"))
         if name is not None:
-            return 'interactive "%s" (%s)' % (sanitize(name), status)
-        if sid is not None:
-            return "interactive %s (%s)" % (sanitize(sid[:8]), status)
-        return "interactive (%s)" % status
+            who = 'interactive "%s" (%s)' % (sanitize(name), status)
+        elif sid is not None:
+            who = "interactive %s (%s)" % (sanitize(sid[:8]), status)
+        else:
+            who = "interactive (%s)" % status
+        return who + ": close it, or launch for another machine"
     id_ = _str(rec.get("id"))
     state = _str(rec.get("state"))
     head = "background %s (%s): " % (sanitize(id_) if id_ is not None else "?",
@@ -362,14 +364,15 @@ def render(host, mode, dest, rc, out, err, secs):
                 % (name, h, _s(answer.get("id")), _s(answer.get("first")), how), "", 0)
     messages = {
         "finished": "the checklist on %s shows %s finished" % (h, issue),
-        "config": "devagent's config on %s is unusable (%s); fix it there" % (h, detail),
+        "config": "the config of devagent %s on %s is unusable (%s); fix it there"
+                  % (version, h, detail),
         "bad-issue-id": "on %s, '%s' is not a usable issue id (%s)" % (h, issue, detail),
         "not-configured": "project '%s' is not configured on %s" % (project, h),
         "no-origin": "project '%s' has no origin issue source on %s" % (project, h),
         "state-unreadable": "devagent %s on %s cannot read its state file %s"
                             % (version, h, _s(answer.get("path"))),
-        "agents-unreadable": "cannot list the sessions on %s (%s), so nothing was started"
-                             % (h, detail),
+        "agents-unreadable": "devagent %s cannot list the sessions on %s (%s), so nothing "
+                             "was started" % (version, h, detail),
         "windows": "%s runs Windows, where launch does not start background sessions yet; "
                    "start one there by hand" % h,
         "untrusted": "Claude Code on %s does not trust %s; on %s, run claude in that folder "
