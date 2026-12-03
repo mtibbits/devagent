@@ -440,3 +440,8 @@ def test_cli_result():
     assert json.loads(p.stdout) == {"v": 1, "result": "refused", "code": 6,
                                     "reason": "no-origin", "project": "devagent",
                                     "issue": "Issue-4", "detail": "x"}
+
+
+def test_cli_sanitize():
+    p = _run(["sanitize", "a\x1bb‮c"])
+    assert (p.returncode, p.stdout.decode()) == (0, "a?b?c\n")
