@@ -355,3 +355,150 @@ _refusal() {
 }
 
 # ---- Task 5 marker: tests below were added after the guards above ----------
+
+@test "key-each: each record equals key for that triple" {
+  local triples=(
+    github acme/widgets ""
+    github acme/widgets github.com
+    github acme/widgets ghe.corp
+    github github.com/acme/widgets ghe.corp
+    github https://github.com/Acme/Widgets.git ""
+    github git@github.com:acme/widgets.git ""
+    gitlab group/sub/proj ""
+    gitlab group/proj https://gl.corp/api/v4
+    jira ABC https://corp.atlassian.net
+    jira ABC ""
+    github not-a-repo ""
+    custom acme/widgets ""
+  )
+  run --separate-stderr trust_py key-each "${triples[@]}"
+  [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr"; false; }
+  [ "${#lines[@]}" -eq 12 ] || { echo "$output"; false; }
+  local i rc out
+  for ((i = 0; i < ${#triples[@]}; i += 3)); do
+    rc=0
+    if [ -n "${triples[i + 2]}" ]; then
+      out="$(trust_py key "${triples[i]}" "${triples[i + 1]}" --host "${triples[i + 2]}" 2>/dev/null)" || rc=$?
+    else
+      out="$(trust_py key "${triples[i]}" "${triples[i + 1]}" 2>/dev/null)" || rc=$?
+    fi
+    if [ "$rc" -eq 0 ]; then
+      [ "${lines[i / 3]}" = $'0\t'"$out" ] || { echo "triple $((i / 3)): ${lines[i / 3]} vs key $out"; false; }
+    else
+      [ "$rc" -eq 2 ] && [ "${lines[i / 3]}" = $'2\t' ] || { echo "triple $((i / 3)): rc=$rc ${lines[i / 3]}"; false; }
+    fi
+  done
+  # the bad repo, the hostless jira key and the custom backend are the 2 records
+  [ "$(printf '%s\n' "$output" | grep -c $'^2\t$')" -eq 3 ]
+  run --separate-stderr trust_py key-each github acme/widgets
+  [ "$status" -eq 2 ] && [ -z "$output" ]
+  run --separate-stderr trust_py key-each
+  [ "$status" -eq 2 ] && [ -z "$output" ]
+}
+
+# _verdict_of <python3-dir|""> : run trust_entry_check entry a on the edge
+# fixture with the spawn log (behind <python3-dir> when given); prints the
+# loader argv, then rc, scope keys and whoami.
+_verdict_of() {
+  : > "$BATS_TEST_TMPDIR/py.log"
+  PATH="${1:+$1:}$BATS_TEST_TMPDIR/shim:$PATH" _entry 'rc=0; trust_entry_check entry a || rc=$?' \
+    'echo "rc=$rc in=$TRUST_IN_SCOPE keys=${TRUST_SCOPE_KEYS[*]} whoami=$TRUST_WHOAMI"'
+  awk -F'\t' '$1 == "py" { for (i = 2; i < NF; i++) if ($i ~ /trust_policy\.py$/ && $(i + 1) == "load") { for (j = i + 3; j <= NF; j++) print $j; exit } }' \
+    "$BATS_TEST_TMPDIR/py.log"
+  printf 'status=%s %s\n' "$status" "$output"
+}
+
+# _py_wrap <dir> <case-body>: <dir>/python3 runs <case-body> on the verb
+# after the first *.py argument ($v), then execs the python3 behind it on PATH.
+_py_wrap() {
+  local dir="$1" body="$2"
+  mkdir -p "$dir"
+  {
+    printf '%s\n' '#!/usr/bin/env bash' 'v=""; p=0' \
+      'for a in "$@"; do if [ "$p" = 1 ]; then v="$a"; break; fi; case "$a" in *.py) p=1 ;; esac; done' \
+      "next=\"\$(PATH=\"\${PATH#*$dir:}\" command -v python3)\""
+    printf '%s\n' "$body"
+    printf '%s\n' 'exec "$next" "$@"'
+  } > "$dir/python3"
+  chmod +x "$dir/python3"
+}
+
+@test "equiv: batch verbs failing give the same verdict" {
+  _policy
+  _whoami_backend
+  python3_spawn_log_install "$BATS_TEST_TMPDIR/shim" "$BATS_TEST_TMPDIR/py.log"
+  _config a b c d e xy empty f1 f2
+  local primed failed
+  primed="$(_verdict_of "")"
+  grep -q $'trust_policy.py\tkey-each' "$BATS_TEST_TMPDIR/py.log" || { cat "$BATS_TEST_TMPDIR/py.log"; false; }
+  _py_wrap "$BATS_TEST_TMPDIR/fail" 'case "$v" in get-each|key-each) exit 3 ;; esac'
+  failed="$(_verdict_of "$BATS_TEST_TMPDIR/fail")"
+  [ "$failed" = "$primed" ] || { diff <(echo "$primed") <(echo "$failed"); false; }
+  [[ "$primed" == *"status=0 rc=0 in=1 keys=github:github.com/acme/widgets whoami=github:1001" ]] || { echo "$primed"; false; }
+  # the failed run read per key: list-tables, gets and a key per host
+  grep -q $'\tlist-tables\t' "$BATS_TEST_TMPDIR/py.log" && grep -q $'trust_policy.py\tkey\t' "$BATS_TEST_TMPDIR/py.log" \
+    || { cat "$BATS_TEST_TMPDIR/py.log"; false; }
+}
+
+@test "trust: a CR or misframed key-each record voids the key memo; the verdict equals the unprimed run" {
+  _policy
+  _whoami_backend
+  python3_spawn_log_install "$BATS_TEST_TMPDIR/shim" "$BATS_TEST_TMPDIR/py.log"
+  _config a c f1
+  # two triples, so a CR sits inside the output: Git Bash's $( ) drops a
+  # trailing CRLF as a line end
+  printf '[project.a.issue_source_fork]\nbackend = "github"\nrepo = "mtibbits/widgets"\n' >> "$DA_HOME/config.toml"
+  local want got shape
+  _py_wrap "$BATS_TEST_TMPDIR/nokeys" 'case "$v" in key-each) exit 3 ;; esac'
+  want="$(_verdict_of "$BATS_TEST_TMPDIR/nokeys")"
+  [[ "$want" == *"status=0 rc=0 in=1 keys=github:github.com/acme/widgets whoami=github:1001" ]] || { echo "$want"; false; }
+  # well-framed, the memo answers every key: one key-each, no key
+  got="$(_verdict_of "")"
+  [ "$got" = "$want" ] || { diff <(echo "$want") <(echo "$got"); false; }
+  [ "$(grep -c $'trust_policy.py\tkey-each\t' "$BATS_TEST_TMPDIR/py.log")" -eq 1 ] \
+    && ! grep -q $'trust_policy.py\tkey\t' "$BATS_TEST_TMPDIR/py.log" || { cat "$BATS_TEST_TMPDIR/py.log"; false; }
+  for shape in cr extra short tab; do
+    case "$shape" in
+      cr)    _py_wrap "$BATS_TEST_TMPDIR/$shape" 'case "$v" in key-each) "$next" "$@" | sed "s/\$/\r/"; exit 0 ;; esac' ;;
+      extra) _py_wrap "$BATS_TEST_TMPDIR/$shape" 'case "$v" in key-each) "$next" "$@"; printf "0\tgithub:x/y\n"; exit 0 ;; esac' ;;
+      short) _py_wrap "$BATS_TEST_TMPDIR/$shape" 'case "$v" in key-each) exit 0 ;; esac' ;;
+      tab)   _py_wrap "$BATS_TEST_TMPDIR/$shape" 'case "$v" in key-each) "$next" "$@" | sed "s/^0\t/0\t\t/"; exit 0 ;; esac' ;;
+    esac
+    got="$(_verdict_of "$BATS_TEST_TMPDIR/$shape")"
+    [ "$got" = "$want" ] || { echo "[$shape]"; diff <(echo "$want") <(echo "$got"); false; }
+    # the memo was voided: the keys were formed one start each
+    grep -q $'trust_policy.py\tkey\t' "$BATS_TEST_TMPDIR/py.log" || { echo "[$shape]"; cat "$BATS_TEST_TMPDIR/py.log"; false; }
+  done
+}
+
+@test "trust: no memo survives trust_entry_check" {
+  _policy
+  _whoami_backend
+  python3_spawn_log_install "$BATS_TEST_TMPDIR/shim" "$BATS_TEST_TMPDIR/py.log"
+  _config a c f1
+  : > "$BATS_TEST_TMPDIR/py.log"
+  PATH="$BATS_TEST_TMPDIR/shim:$PATH" _entry 'trust_entry_check entry a' \
+    'n0="$(grep -c "^py" "'"$BATS_TEST_TMPDIR"'/py.log")"' \
+    'config_get_project_field a source_dir >/dev/null; config_list_projects >/dev/null' \
+    'n1="$(grep -c "^py" "'"$BATS_TEST_TMPDIR"'/py.log")"' \
+    'echo "during=$n0 later=$((n1 - n0)) $(compgen -v | grep -cE "^(_CONFIG_PRIME|_TRUST_KEY)")"'
+  [ "$status" -eq 0 ] && [ "$output" = "during=3 later=2 0" ] || { echo "rc=$status out=$output err=$stderr"; false; }
+}
+
+@test "equiv: trust_entry_check_devdoc primed: one hit, several, none" {
+  _policy
+  _whoami_backend
+  python3_spawn_log_install "$BATS_TEST_TMPDIR/shim" "$BATS_TEST_TMPDIR/py.log"
+  mkdir -p "$HOME/a-doc" "$P/d-doc" "$P/none-doc"
+  {
+    _block a; _block d
+    printf '[project.d2]\ndevdoc_dir = "%s/d-doc/."\n\n' "$P"
+  } > "$DA_HOME/config.toml"
+  PATH="$BATS_TEST_TMPDIR/shim:$PATH" _entry "trust_entry_check_devdoc entry '$HOME/a-doc/'" 'echo "project=$TRUST_PROJECT in=$TRUST_IN_SCOPE"'
+  [ "$status" -eq 0 ] && [ "$output" = "project=a in=1" ] || { echo "rc=$status out=$output err=$stderr"; false; }
+  [ "$(grep -c '^py' "$BATS_TEST_TMPDIR/py.log")" -eq 4 ] || { cat "$BATS_TEST_TMPDIR/py.log"; false; }
+  _entry "trust_entry_check_devdoc entry '$P/d-doc'"
+  _refusal 'entry could not resolve a project, so its trust scope is unknown'
+  _entry "trust_entry_check_devdoc entry '$P/none-doc'"
+  _refusal 'entry could not resolve a project, so its trust scope is unknown'
+}

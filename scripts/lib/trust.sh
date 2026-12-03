@@ -19,7 +19,8 @@ source "$_TRUST_LIB_DIR/refusals.sh"
 # shellcheck source=/dev/null
 declare -F plugin_root >/dev/null || source "$_TRUST_LIB_DIR/paths.sh"
 # shellcheck source=/dev/null
-{ declare -F config_get_project_field && declare -F worktree_root_rule; } >/dev/null \
+{ declare -F config_get_project_field && declare -F worktree_root_rule \
+    && declare -F config_prime_each && declare -F config_prime_clear; } >/dev/null \
   || source "$_TRUST_LIB_DIR/config.sh"
 # shellcheck source=/dev/null
 declare -F transition_gate_open >/dev/null || source "$_TRUST_LIB_DIR/transition.sh"
@@ -158,7 +159,115 @@ trust_quarantine_label() {
 trust_key() {
   local h
   h="$(_trust_tracker_host "$1")"
-  _trust_py key "$1" "$2" ${3:+"$3"} ${h:+--host "$h"}
+  if [ -z "${3:-}" ]; then
+    _trust_key_one "$1" "$2" "$h"
+  else
+    _trust_py key "$1" "$2" "$3" ${h:+--host "$h"}
+  fi
+}
+
+# ---- #1046: the key memo ---------------------------------------------------------
+# trust_entry_check asks trust_policy.py for up to six repo keys (two sources,
+# up to three hosts each), one start apiece. _trust_keys_prime forms every key
+# the scope code will ask for in ONE start (key-each); _trust_key_one answers
+# from the memo and falls to `key` on a miss. A key is a pure function of
+# (backend, repo, host), so the memo cannot go stale; it is still process-local,
+# never exported, declared by the prime, and cleared by trust_entry_check
+# before it returns.
+#   _TRUST_KEY_SET       1 while the memo is filled (indexed only when set and
+#                        not exported)
+#   _TRUST_KEY_RC[k]     k = <backend> US <repo> US <host>: key's rc, 0 or 2
+#   _TRUST_KEY_VAL[k]    the key it printed (rc 0)
+
+# _trust_key_one <backend> <repo> <host>: `key <backend> <repo> [--host
+# <host>]` (an empty <host> passes none): the key on stdout, non-zero when it
+# cannot be formed.
+_trust_key_one() {
+  local k="$1"$'\x1f'"$2"$'\x1f'"$3"
+  if [ -n "${_TRUST_KEY_SET+x}" ] && [[ "${_TRUST_KEY_SET@a}" != *x* ]] && [ -n "${_TRUST_KEY_RC[$k]+x}" ]; then
+    [ "${_TRUST_KEY_RC[$k]}" = 0 ] || return 2
+    printf '%s\n' "${_TRUST_KEY_VAL[$k]}"
+    return 0
+  fi
+  _trust_py key "$1" "$2" ${3:+--host "$3"}
+}
+
+_trust_keys_clear() { unset _TRUST_KEY_SET _TRUST_KEY_RC _TRUST_KEY_VAL; }
+
+# _trust_keys_add <backend> <repo> <host>: one triple for _trust_keys_prime's
+# TRUST_KEYS_ARGS, once.
+_trust_keys_add() {
+  local k="$1"$'\x1f'"$2"$'\x1f'"$3"
+  [ -z "${_trust_keys_seen[$k]+x}" ] || return 0
+  _trust_keys_seen["$k"]=1
+  _trust_keys_args+=("$1" "$2" "$3")
+}
+
+# _trust_keys_prime <project>: call bare, after trust_load. Lists the
+# (backend, repo, host) triples _trust_candidate_keys and trust_key will ask
+# for the project's two sources, as trust_project_scope reads them: a bare
+# github OWNER/REPO on github.com, $GH_HOST when set and the policy's tracker
+# host when set; any other built-in source on its tracker host; a non-built-in
+# backend the bare-github set and the gitlab key. Then one key-each fills the
+# memo. A failed call, any CR, a record count unequal to the triples, or a
+# record not framed 0<TAB><key> / 2<TAB> fills nothing: every key is then read
+# as before. No triple: no start.
+_trust_keys_prime() {
+  local project="$1" section backend repo h out rc=0 line i=0 ok=1
+  local -a _trust_keys_args=() recs=()
+  local -A _trust_keys_seen=()
+  _trust_keys_clear
+  for section in issue_source issue_source_fork; do
+    backend="$(config_get_project_field "$project" "$section.backend" 2>/dev/null || true)"
+    repo="$(config_get_project_field "$project" "$section.repo" 2>/dev/null || true)"
+    backend="${backend//$'\r'/}" repo="${repo//$'\r'/}"
+    if [ -z "$backend" ] || [ -z "$repo" ]; then continue; fi
+    backend="${backend,,}"
+    case "$backend" in
+      github|gitlab|jira) ;;
+      *) _trust_keys_cands github "$repo"
+         _trust_keys_add gitlab "$repo" "$(_trust_tracker_host gitlab)"
+         continue ;;
+    esac
+    if [ "$backend" = jira ] && [ -z "$(_trust_tracker_host jira)" ]; then continue; fi
+    _trust_keys_cands "$backend" "$repo"
+  done
+  [ "${#_trust_keys_args[@]}" -gt 0 ] || return 0
+  out="$(_trust_py key-each "${_trust_keys_args[@]}" 2>/dev/null)" || rc=$?
+  [ "$rc" -eq 0 ] && [[ "$out" != *$'\r'* ]] || return 0
+  [ -z "$out" ] || mapfile -t recs <<< "$out"
+  [ "${#recs[@]}" -eq $(( ${#_trust_keys_args[@]} / 3 )) ] || return 0
+  for line in "${recs[@]}"; do
+    case "$line" in
+      0$'\t'?*) [[ "${line#0$'\t'}" != *$'\t'* ]] || ok=0 ;;
+      2$'\t') ;;
+      *) ok=0 ;;
+    esac
+  done
+  [ "$ok" -eq 1 ] || return 0
+  declare -gA _TRUST_KEY_RC=() _TRUST_KEY_VAL=()
+  for line in "${recs[@]}"; do
+    h="${_trust_keys_args[$((i * 3))]}"$'\x1f'"${_trust_keys_args[$((i * 3 + 1))]}"$'\x1f'"${_trust_keys_args[$((i * 3 + 2))]}"
+    _TRUST_KEY_RC["$h"]="${line%%$'\t'*}"
+    _TRUST_KEY_VAL["$h"]="${line#*$'\t'}"
+    i=$((i + 1))
+  done
+  _TRUST_KEY_SET=1
+}
+
+# _trust_keys_cands <backend> <repo>: the triples _trust_candidate_keys asks
+# for, in its order: a bare github OWNER/REPO on github.com, $GH_HOST and the
+# policy's tracker host; anything else as trust_key keys it.
+_trust_keys_cands() {
+  local h
+  if [ "$1" = github ] && [[ "$2" =~ ^[^/:@]+/[^/:@]+$ ]]; then
+    _trust_keys_add github "$2" github.com
+    if [ -n "${GH_HOST:-}" ]; then _trust_keys_add github "$2" "$GH_HOST"; fi
+    h="$(_trust_tracker_host github)"
+    if [ -n "$h" ]; then _trust_keys_add github "$2" "$h"; fi
+  else
+    _trust_keys_add "$1" "$2" "$(_trust_tracker_host "$1")"
+  fi
 }
 
 # _trust_in_scopes <key>: 0 iff <key> is one of TRUST_SCOPES — string
@@ -177,10 +286,10 @@ _trust_in_scopes() {
 _trust_candidate_keys() {
   local backend="$1" repo="$2" h
   if [ "$backend" = github ] && [[ "$repo" =~ ^[^/:@]+/[^/:@]+$ ]]; then
-    _trust_py key github "$repo" --host github.com || return 1
-    if [ -n "${GH_HOST:-}" ]; then _trust_py key github "$repo" --host "$GH_HOST" || return 1; fi
+    _trust_key_one github "$repo" github.com || return 1
+    if [ -n "${GH_HOST:-}" ]; then _trust_key_one github "$repo" "$GH_HOST" || return 1; fi
     h="$(_trust_tracker_host github)"
-    if [ -n "$h" ]; then _trust_py key github "$repo" --host "$h" || return 1; fi
+    if [ -n "$h" ]; then _trust_key_one github "$repo" "$h" || return 1; fi
     return 0
   fi
   trust_key "$backend" "$repo"
@@ -482,7 +591,12 @@ trust_project_for_devdoc() {
 trust_entry_check_devdoc() {
   local project=""
   trust_locate_host || true   # a defect refuses inside trust_entry_check
-  if [ "$TRUST_HOST" = 1 ]; then project="$(trust_project_for_devdoc "${2:-}")"; fi
+  if [ "$TRUST_HOST" = 1 ]; then
+    # #1046: every project's devdoc_dir in one start
+    config_prime_each devdoc_dir
+    project="$(trust_project_for_devdoc "${2:-}")"
+    config_prime_clear
+  fi
   trust_entry_check "$1" "$project"
 }
 
@@ -516,17 +630,37 @@ _trust_disk_project() {
 #   4. every required_hardening member is met.
 # A shadowed user policy is never printed here — doctor and pull's run record
 # report it.
+# #1046: in a policy's presence it reads config.toml in ONE start (the fields
+# below, every project's, primed by config_prime_each) and forms its repo keys
+# in one more (_trust_keys_prime): with trust_policy.py load, three starts
+# whatever the project count. Both memos are cleared before it returns; a
+# refusal exits the process.
 # shellcheck disable=SC2034  # TRUST_IN_SCOPE is read by permission.sh (#713 task 7)
 trust_entry_check() {
-  local caller="$1" project="${2:-}" source="${3:-}"
+  local caller="$1" project="${2:-}" source="${3:-}" rc
   TRUST_IN_SCOPE=0 TRUST_WHOAMI="" TRUST_PROJECT="$project"
   trust_locate_host || refuse policy-defect "$TRUST_DIR" "$TRUST_DEFECT"
   [ "$TRUST_HOST" = 1 ] || return 0
+  config_prime_each devdoc_dir source_dir worktree_root issue_source.backend issue_source.repo \
+    issue_source_fork.backend issue_source_fork.repo code_source.backend permissions.transition_issue
+  _trust_entry_check_in "$caller" "$project" "$source"
+  rc=$?
+  config_prime_clear
+  _trust_keys_clear
+  return "$rc"
+}
+
+# _trust_entry_check_in <caller> <project> <source>: trust_entry_check's body
+# once a policy exists, inside its prime window. Called bare, so set -e acts
+# in it as it did in trust_entry_check.
+_trust_entry_check_in() {
+  local caller="$1" project="$2" source="$3"
   trust_load
   [ -n "$project" ] || refuse scope-unresolved "$caller"
   # #1009: a folder path never matches a scope key, so a disk project would
   # read as out of scope; trust fails closed for it instead.
   _trust_disk_project "$project" && refuse disk-backend
+  _trust_keys_prime "$project"
   trust_project_scope "$project" "$source" || return 0
   # #1016: in scope, a local code backend refuses before the checks below — its
   # merge state is a file and its ancestry, which trust cannot attest.
