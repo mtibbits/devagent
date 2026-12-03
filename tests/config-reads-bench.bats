@@ -1,4 +1,5 @@
 #!/usr/bin/env bats
+# bats file_tags=gitbash
 # #1046: the python3 starts of the in-scope trust entry check, one landed
 # GitHub transition and portfolio.sh before portfolio.py, pinned by driving the
 # checked-in benchmark (tests/bench/config-reads.sh) in --count-only mode, so
