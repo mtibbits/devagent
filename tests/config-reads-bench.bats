@@ -158,3 +158,12 @@ _tr_count() {
   # one failed batch per prime, then today's per-key reads: route 1 + 2, fire 1 + 1 (the gate)
   [ "$output" = "outcome=gated edits=0 spawns=5 verbs=_toml:get-many:2,_toml:get:3" ] || { echo "$output"; cat "$BATS_TEST_TMPDIR/py.log"; false; }
 }
+
+@test "portfolio count: 2 and 10 projects" {
+  _pin portfolio 2 'spawns=3 verbs=_toml:validate:1,_toml:get-each:1,_toml:list-keys-many:1'
+  _pin portfolio 10 'spawns=3 verbs=_toml:validate:1,_toml:get-each:1,_toml:list-keys-many:1'
+}
+
+@test "portfolio: 60 projects still make 3 starts" {
+  _pin portfolio 60 'spawns=3 verbs=_toml:validate:1,_toml:get-each:1,_toml:list-keys-many:1'
+}

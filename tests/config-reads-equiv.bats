@@ -577,3 +577,51 @@ $_LABELS"
   done
   [[ "$primed" == "0 outcome=gated rc=0 target="* ]] || { echo "$primed"; false; }
 }
+
+# ---- Task 7 (portfolio) -----------------------------------------------------
+
+# _pf_run [python3-dir]: portfolio.sh --ready through the spawn log (behind
+# <python3-dir> when given), which runs the dump shim; the log and the dump
+# are reset first.
+_pf_run() {
+  : > "$BATS_TEST_TMPDIR/py.log"; rm -f "$PF_DUMP"
+  PATH="${1:+$1:}$BATS_TEST_TMPDIR/shim:$PATH" run --separate-stderr bash "$PLUGIN_ROOT/scripts/portfolio.sh" --ready
+}
+
+# _pf_shims: the dump shim, then the spawn log in front of it.
+_pf_shims() {
+  _portfolio_shim
+  PATH="$BATS_TEST_TMPDIR/pfbin:$PATH" python3_spawn_log_install "$BATS_TEST_TMPDIR/shim" "$BATS_TEST_TMPDIR/py.log"
+}
+
+@test "equiv: batch verbs failing give the same PORTFOLIO_* dump" {
+  _pf_shims
+  _portfolio_edge
+  _pf_run
+  [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr"; false; }
+  cp "$PF_DUMP" "$BATS_TEST_TMPDIR/primed.dump"
+  grep -q $'\tget-each\t' "$BATS_TEST_TMPDIR/py.log" && grep -q $'\tlist-keys-many\t' "$BATS_TEST_TMPDIR/py.log" \
+    || { cat "$BATS_TEST_TMPDIR/py.log"; false; }
+  _py_wrap "$BATS_TEST_TMPDIR/fail" 'case "$v" in get-each|list-keys-many) exit 3 ;; esac'
+  _pf_run "$BATS_TEST_TMPDIR/fail"
+  [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr"; false; }
+  cmp "$BATS_TEST_TMPDIR/primed.dump" "$PF_DUMP" || { diff "$BATS_TEST_TMPDIR/primed.dump" "$PF_DUMP"; false; }
+  cmp "$BATS_TEST_TMPDIR/pf.want" "$PF_DUMP"
+  grep -q $'\tlist-keys\t' "$BATS_TEST_TMPDIR/py.log" || { cat "$BATS_TEST_TMPDIR/py.log"; false; }
+}
+
+@test "portfolio: a table-valued devdoc_dir under the prime prints no _toml stderr line; PORTFOLIO_* equal the unprimed run" {
+  _pf_shims
+  printf '[project.z]\nsource_dir = "%s/z-src"\n\n[project.z.devdoc_dir]\nx = 1\n' "$P" > "$DA_HOME/config.toml"
+  _py_wrap "$BATS_TEST_TMPDIR/fail" 'case "$v" in get-each|list-keys-many) exit 3 ;; esac'
+  _pf_run "$BATS_TEST_TMPDIR/fail"
+  [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr"; false; }
+  cp "$PF_DUMP" "$BATS_TEST_TMPDIR/unprimed.dump"
+  # the unprimed read says so on stderr (B5: the line the prime drops)
+  [[ "$stderr" == *"_toml: 'project.z.devdoc_dir' is a table, not a value"* ]] || { echo "stderr=$stderr"; false; }
+  _pf_run
+  [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr"; false; }
+  [ -z "$stderr" ] || { echo "stderr=$stderr"; false; }
+  cmp "$BATS_TEST_TMPDIR/unprimed.dump" "$PF_DUMP"
+  grep -qx 'PORTFOLIO_SOURCE_0=.*/z-src' "$PF_DUMP" && ! grep -q '^PORTFOLIO_DEVDOC_0=' "$PF_DUMP"
+}
