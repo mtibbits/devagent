@@ -265,7 +265,7 @@ _trust_keys_cands() {
   if [ "$1" = github ] && [[ "$2" =~ ^[^/:@]+/[^/:@]+$ ]]; then
     _trust_keys_add github "$2" github.com
     if [ -n "${GH_HOST:-}" ]; then _trust_keys_add github "$2" "$GH_HOST"; fi
-    h="$(_trust_tracker_host github)"
+    h="$(_trust_tracker_host github)" || h=""
     if [ -n "$h" ]; then _trust_keys_add github "$2" "$h"; fi
   else
     _trust_keys_add "$1" "$2" "$(_trust_tracker_host "$1")"

@@ -414,7 +414,8 @@ config_prime_list_keys() {
 # config_list_keys <file> <table> — `_toml.py list-keys <file> <table>`: the
 # table's non-table keys, one per line, and its rc (1 absent, 2 unreadable
 # file, 3 not a table). A pair config_prime_list_keys stored answers from the
-# memo, printing what $( … ) would capture and nothing on stderr.
+# memo, printing what $( … ) would capture and nothing on stderr. Capture or
+# discard its stdout: a hit does not print an empty-string key's line.
 config_list_keys() {
   local k="${1:-}"$'\x1f'"${2:-}"
   if _config_prime_live _CONFIG_PRIME_LK_ID && [ -n "${_CONFIG_PRIME_LK_RC[$k]+x}" ]; then
