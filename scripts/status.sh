@@ -71,13 +71,13 @@ _print_one() {
     fi
   fi
 
-  local parked
   local -a issues=()
-  parked="$(state_list_parked "$project" | paste -sd, -)"
-  if [[ -n "$parked" ]]; then
-    echo "  Parked: $parked"
+  mapfile -t issues < <(state_list_parked "$project")
+  if (( ${#issues[@]} )); then
+    local joined
+    printf -v joined '%s,' "${issues[@]}"
+    echo "  Parked: ${joined%,}"
     # #1244: and in each parked issue, under the devdoc_dir this run reads once.
-    IFS=, read -r -a issues <<< "$parked"
     _devdoc_dir "$project"
     if [[ -n "${DEVDOC_DIR_OF[$project]}" ]]; then
       question_report_parked --devdoc "${DEVDOC_DIR_OF[$project]}" "$project" "    " "${issues[@]}" \

@@ -305,7 +305,7 @@ question_answer_value() {
 # question_answered <file>: 0 iff the question's state is not `open`. An exact
 # `## Answer` line decides (question_state), and a file whose state cannot be
 # read counts as answered: "cannot tell" is never "open".
-question_answered() { [[ "$(question_state "$1" || true)" != open ]]; }
+question_answered() { ! _question_scan "$1" || [[ "$_QS_STATE" != open ]]; }
 
 # question_finish_line <project> <issue> <NN>: the ONE spelling of the line
 # that finishes an answer, `/devagent:answer <project> <issue> <NN> --finish`.
@@ -389,6 +389,26 @@ question_list() {
   return 0
 }
 
+# question_unfinished_record <issue-dir> <step>: the lowest-numbered blocking
+# record of <step> — named `<NN>-<step>.md`, question_open_record's rule, so
+# the ask, hold.sh's refusal and next's stop never disagree on a record — whose
+# answer is unfinished or that cannot be read. Sets _QU_STATE (`unfinished` or
+# `unreadable`; empty when there is none), _QU_NN and _QU_PATH: call it bare,
+# never inside `$( ... )`. The list reports a file it cannot read as
+# unfinished; _question_scan tells the two apart. 1 when the list fails.
+question_unfinished_record() {
+  local list state nn blocking path
+  _QU_STATE="" _QU_NN="" _QU_PATH=""
+  list="$(question_list "$1")" || return 1
+  while IFS=$'\t' read -r state nn _ blocking path; do
+    [[ "$state" == unfinished && "$blocking" == blocking && "${path##*/}" == "$nn-$2.md" ]] || continue
+    _question_scan "$path" || state=unreadable
+    _QU_STATE="$state" _QU_NN="$nn" _QU_PATH="$path"
+    return 0
+  done <<< "$list"
+  return 0
+}
+
 # answer_for_step <issue-dir> <step> [--blocking | --notify-only]: the answer
 # <step> has yet to act on, as `<record path><TAB><option id>`, with `(none)`
 # for an answer that names no option. Of question_list's records (never the
@@ -462,7 +482,7 @@ question_report() {
   list="$(question_list "$d")" || return 1
   [[ -n "$list" ]] || return 0
   while IFS=$'\t' read -r state nn step kind path; do
-    if [[ "$state" == unfinished ]] && ! question_state "$path" > /dev/null; then
+    if [[ "$state" == unfinished ]] && ! _question_scan "$path"; then
       printf '%sunreadable question: %s %s: %s\n' "$ind" "$issue" "$nn" "$path"
     elif [[ "${path##*/}" == STUCK ]]; then
       mark="no row"

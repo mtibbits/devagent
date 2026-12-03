@@ -25,12 +25,12 @@ source "$PLUGIN_ROOT/scripts/lib/question-actions.sh"
 # devdoc_dir read for them all). A report that fails only warns.
 _report_parked() {
   local project="$1"
-  local parked
   local -a issues=()
-  parked="$(state_list_parked "$project" | paste -sd, -)"
-  [[ -n "$parked" ]] || return 0
-  echo "Parked: $parked"
-  IFS=, read -r -a issues <<< "$parked"
+  mapfile -t issues < <(state_list_parked "$project")
+  (( ${#issues[@]} )) || return 0
+  local joined
+  printf -v joined '%s,' "${issues[@]}"
+  echo "Parked: ${joined%,}"
   question_report_parked "$project" "  " "${issues[@]}" \
     || warn "cannot list the questions of a parked issue of $project"
   return 0
@@ -130,13 +130,11 @@ main() {
 
   # #1244: /devagent:next does not advance an issue held on a question (a
   # question STUCK); the Answer: line of its report stands in place of the hint.
-  if [[ -e "$issue_dir/STUCK" || -L "$issue_dir/STUCK" ]] \
-     && [[ "$(stuck_kind "$issue_dir")" == question ]]; then
-    _report_parked "$project"
-    return 0
+  if ! [[ -e "$issue_dir/STUCK" || -L "$issue_dir/STUCK" ]] \
+     || [[ "$(stuck_kind "$issue_dir")" != question ]]; then
+    echo
+    echo "Run /devagent:next to execute the next step."
   fi
-  echo
-  echo "Run /devagent:next to execute the next step."
   _report_parked "$project"
 }
 

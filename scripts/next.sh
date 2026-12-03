@@ -195,7 +195,7 @@ unfinished_answer() {
 # (main returns 0); unattended, hold it with `--no-ask`, then rule 1, or exit
 # with the hold's failing status.
 question_stop() {
-  local step="$1" after="${2:-0}" code row qstep nn rc err rec list state blocking path
+  local step="$1" after="${2:-0}" code row qstep nn rc err rec
   local stuck="$issue_dir/STUCK"
   # Runs on every dispatch: with no STUCK and no questions/ to read, no forks.
   [[ -e "$stuck" || -L "$stuck" ]] || [[ -n "$step" && -d "$issue_dir/questions" ]] || return 0
@@ -222,21 +222,19 @@ question_stop() {
     exit "$code"
   fi
   [[ -n "$step" ]] || return 0
-  list="$(question_list "$issue_dir")" || die "cannot list the questions of $issue_dir"
-  while IFS=$'\t' read -r state nn _ blocking path; do
-    [[ "$state" == unfinished && "$blocking" == blocking && "${path##*/}" == "$nn-$step.md" ]] || continue
-    # The list reports a record it cannot read as unfinished too.
-    if question_state "$path" > /dev/null; then
-      unfinished_answer "$path" "$nn"
+  question_unfinished_record "$issue_dir" "$step" || die "cannot list the questions of $issue_dir"
+  if [[ -n "$_QU_STATE" ]]; then
+    if [[ "$_QU_STATE" == unfinished ]]; then
+      unfinished_answer "$_QU_PATH" "$_QU_NN"
     else
-      echo "UNREADABLE QUESTION: $path"
+      echo "UNREADABLE QUESTION: $_QU_PATH"
     fi
     # A script step that failed keeps its own status.
     (( after == 0 )) || exit "$after"
     devagent_unattended || return 1
     _oq_code
     exit "$code"
-  done <<< "$list"
+  fi
   rec="$(question_open_record "$issue_dir" "$step")"
   [[ -n "$rec" ]] || return 0
   if ! devagent_unattended; then

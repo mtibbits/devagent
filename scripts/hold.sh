@@ -256,18 +256,13 @@ if [[ "$_kind" != none ]]; then
 fi
 
 # ---- an answer the operator has not finished, inside the lock (both modes) --
-# A blocking record of this step — named `<NN>-<step>.md`, the open-record
-# finder's rule, so the ask and this refusal never disagree on a record — whose
-# answer is unfinished is never asked again: the lowest-numbered one is
-# refused, and nothing is written. The list reports a record it cannot read as
-# unfinished too; question_state tells the two apart.
-_list="$(question_list "$issue_dir")" \
+# A blocking record of this step whose answer is unfinished, or that cannot be
+# read (question_unfinished_record), is never asked again: it is refused, and
+# nothing is written.
+question_unfinished_record "$issue_dir" "$step" \
   || { echo "hold.sh: cannot list the questions of $issue_dir" >&2; exit 1; }
-while IFS=$'\t' read -r _state _qn _ _blocking _path; do
-  [[ "$_state" == unfinished && "$_blocking" == blocking && "${_path##*/}" == "$_qn-$step.md" ]] || continue
-  question_state "$_path" > /dev/null || _refuse unreadable "$_path"
-  _refuse unfinished
-done <<< "$_list"
+[[ "$_QU_STATE" != unreadable ]] || _refuse unreadable "$_QU_PATH"
+[[ "$_QU_STATE" != unfinished ]] || _refuse unfinished
 
 record="$(question_open_record "$issue_dir" "$step")"
 

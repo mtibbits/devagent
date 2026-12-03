@@ -61,13 +61,12 @@ project="${_pos[0]}" issue="${_pos[1]}" step="${_pos[2]}"
 [[ "$issue" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || _usage
 config_is_project "$project" || _usage
 
-# issue_dir_for dies in project_devdoc_dir when devdoc_dir does not resolve,
-# but inside a `$( )` that death ends only the inner shell: issue_dir_for goes
-# on to print `/<issue>` and returns 0. So the devdoc directory is resolved
-# here first, in this shell, where the failure is this script's exit 1 with
-# project_devdoc_dir's message.
-project_devdoc_dir "$project" > /dev/null || exit 1
-issue_dir="$(issue_dir_for "$project" "$issue")" || exit 1
+# Not issue_dir_for: inside a `$( )` its project_devdoc_dir death ends only the
+# inner shell, and it goes on to print `/<issue>` with status 0. Resolved here,
+# the failure is this script's exit 1 with project_devdoc_dir's message; the
+# path is issue_dir_for's, `<devdoc>/<issue>`.
+devdoc="$(project_devdoc_dir "$project")" || exit 1
+issue_dir="${devdoc%/}/$issue"
 [[ -d "$issue_dir" ]] || _usage
 
 rc=0
