@@ -8,25 +8,112 @@
 bats_require_minimum_version 1.5.0
 
 load 'lib/bats-helpers'
-load 'lib/hold-fixture'   # _native
+load 'lib/hold-fixture'   # _lib _question_stuck _tree _native _lines _field NF
+load 'lib/notify-lock'    # probe hold_lock release
+load 'lib/trust-fixture'  # trust_fixture_policy trust_fixture_home
 
 ID=0f8fad5b-d9cb-469f-a165-70867728950e
+WATCHDOG="$PLUGIN_ROOT/scripts/watchdog.sh"
 
+# setup_file: one standard checklist from the real checklist-init.sh, copied by
+# every test (the script costs seconds on Git Bash).
+setup_file() {
+  local h="$BATS_FILE_TMPDIR/home"
+  mkdir -p "$h/state" "$BATS_FILE_TMPDIR/tpl/Issue-1"
+  printf '[project.p]\ndevdoc_dir = "%s"\n' "$BATS_FILE_TMPDIR/tpl" > "$h/config.toml"
+  DA_HOME="$h" "$PLUGIN_ROOT/scripts/checklist-init.sh" "$BATS_FILE_TMPDIR/tpl/Issue-1" > /dev/null 2>&1
+  export CK_TEMPLATE="$BATS_FILE_TMPDIR/tpl/Issue-1/checklist.md"
+  grep -qE '^- \[ \] +9\. implement$' "$CK_TEMPLATE"
+}
+
+# The fixture: project p (limit 5 s) whose source_dir and devdoc_dir are git
+# repos, Issue-1 with the standard checklist (nothing done yet), the session's
+# transcript path TR (not yet written) and its heartbeat directory WDD.
 setup() {
   setup_tmp_devagent_home
-  local l
-  for l in paths io config checklist; do
-    # shellcheck source=/dev/null
-    source "$PLUGIN_ROOT/scripts/lib/$l.sh"
-  done
-  D="$BATS_TEST_TMPDIR/devdoc/Issue-1"
-  mkdir -p "$D"
+  _lib
+  SRC="$BATS_TEST_TMPDIR/src"
+  DEVDOC="$BATS_TEST_TMPDIR/devdoc"
+  D="$DEVDOC/Issue-1"
+  CK="$D/checklist.md"
+  mkdir -p "$SRC" "$D"
+  git init -q "$SRC"
+  git init -q "$DEVDOC"
+  _cfg
+  printf 'active_issue = "Issue-1"\nissue_dir = "%s"\n' "$D" > "$DA_HOME/state/p.toml"
+  cp "$CK_TEMPLATE" "$CK"
   TR="$BATS_TEST_TMPDIR/projects/x/$ID.jsonl"
   SUB="${TR%.jsonl}/subagents"
   mkdir -p "${TR%/*}"
+  WDD="$DA_HOME/state/watchdog/$ID"
+  FENV=()
 }
 
-teardown() { teardown_tmp_devagent_home; }
+teardown() {
+  [ -z "${HOLDER:-}" ] || release
+  teardown_tmp_devagent_home
+}
+
+# _cfg [<[project.p] lines>]: the config.
+_cfg() {
+  cat > "$DA_HOME/config.toml" <<EOF
+[defaults]
+watchdog_no_progress_secs = 5
+
+[project.p]
+source_dir = "$SRC"
+devdoc_dir = "$DEVDOC"
+${1:-}
+EOF
+}
+
+# _g <glyph> <N>...: set rows N... of the checklist to <glyph>.
+_g() {
+  local glyph="$1" n
+  shift
+  for n in "$@"; do sed -i -E "s/^- \[.\]( +$n\. )/- [$glyph]\1/" "$CK"; done
+}
+# _row <N>: row N's glyph.
+_row() { sed -nE "s/^- \[(.)\] +$1\. .*/\1/p" "$CK"; }
+_bangs() { grep -c '^- \[!\]' "$CK" || true; }
+_upto() { _g x $(seq 0 $(($1 - 1))); }   # rows 0 .. N-1 done
+
+# _dispatch <N> <name> [<issue>]: the session's dispatch record.
+_dispatch() { mkdir -p "$WDD"; printf 'v1 p %s %s %s\n' "${3:-Issue-1}" "$1" "$2" > "$WDD/dispatch"; }
+# _old <path>...: back-date files by 600 s.
+_old() { touch -d "@$(( $(date +%s) - 600 ))" "$@"; }
+# _stalled <N> <name>: rows 0 .. N-1 done, N dispatched, a transcript ending in
+# a pending Bash, every source 600 s old.
+_stalled() {
+  _upto "$1"
+  _dispatch "$1" "$2"
+  _use "$TR" tu1 Bash
+  _old "$TR" "$WDD"/*
+}
+
+# _fire [<args>...]: fire for p Issue-1 with --reason r; _fire_with takes the
+# reason options itself. FENV holds env assignments for the call.
+_fire_with() {
+  run --separate-stderr env "${FENV[@]}" bash "$WATCHDOG" fire p Issue-1 --transcript "$TR" "$@"
+}
+_fire() { _fire_with --reason r "$@"; }
+
+# _reason: STUCK's Reason; _detail: the last line's detail.
+_reason() { stuck_header_value "$D/STUCK" Reason; }
+_detail() { _field detail; }
+
+# _snap: the checklist's and STUCK's sha256 and the line count.
+_snap() {
+  sha256sum "$CK" 2>/dev/null || echo "no checklist"
+  sha256sum "$D/STUCK" 2>/dev/null || echo "no STUCK"
+  _lines
+}
+
+# _reset: a fresh standard checklist, no STUCK.
+_reset() {
+  rm -f "$D/STUCK"
+  cp "$CK_TEMPLATE" "$CK"
+}
 
 # ---- writer (Task 1): the Windows leg of stuck_write's atomic replace ----------
 
@@ -222,4 +309,485 @@ PY
   _helper "$TR" --bogus < /dev/null
   [ "$status" -eq 2 ]
   [[ "$stderr" == "_watchdog_fire.py: usage: "* ]]
+}
+
+# ---- fire (Task 3) -------------------------------------------------------------
+
+@test "stall: after the fixture launcher's kill, fire writes a watchdog STUCK for the dispatched step and marks it [!]" {
+  _upto 9
+  run env DEVAGENT_UNATTENDED=1 "CLAUDE_CODE_SESSION_ID=$ID" bash "$PLUGIN_ROOT/scripts/next.sh" p
+  [ "$status" -eq 0 ] || { echo "next: $status $output" >&2; return 1; }
+  [ "$(cat "$WDD/dispatch")" = 'v1 p Issue-1 9 implement' ]
+  _use "$TR" tu1 Bash
+  _old "$TR" "$WDD"/*
+  sleep 60 &
+  local session=$!
+  run bash "$PLUGIN_ROOT/tests/fixtures/watchdog/launcher.sh" "$WATCHDOG" p Issue-1 "$TR" "$(date +%s)" 1 3
+  [ "$status" -eq 3 ] || { kill "$session"; echo "launcher: $status $output" >&2; return 1; }
+  kill "$session"; wait "$session" 2>/dev/null || true
+  _fire
+  [ "$status" -eq 0 ] || { echo "fire: $status $output $stderr" >&2; return 1; }
+  [ "${#lines[@]}" -eq 1 ]
+  [ "$output" = "$(_detail)" ]
+  [ "$(sed -n 1p "$D/STUCK")" = 'Kind:        watchdog' ]
+  [ "$(sed -n 2p "$D/STUCK")" = 'Step:        9 implement' ]
+  local r; r="$(_reason)"
+  [[ "$r" == *'limit=5s'* && "$r" == *'last='* && "$r" == *'dispatched 9 implement'* ]] \
+    || { echo "Reason: $r" >&2; return 1; }
+  [ -z "$(sed -n 6p "$D/STUCK")" ]
+  [ "$(sed -n 7p "$D/STUCK")" = "Session:     $ID" ]
+  [ "$(_row 9)" = '!' ]; [ "$(_bangs)" -eq 1 ]
+  run env DEVAGENT_ACTIVE_ISSUE=Issue-1 bash "$PLUGIN_ROOT/scripts/where.sh" p
+  [[ "$output" == *'Step:        9 implement'* ]] || { echo "where: $output" >&2; return 1; }
+}
+
+@test "which row: a dispatched row already [x] or [-] is left and the first unfinished row is marked; STUCK names both" {
+  local g
+  for g in x -; do
+    _reset
+    _stalled 9 implement
+    _g "$g" 9
+    _fire
+    [ "$status" -eq 0 ] || { echo "[$g]: $status $output $stderr" >&2; return 1; }
+    [ "$(_row 9)" = "$g" ]; [ "$(_row 10)" = '!' ]
+    [[ "$(_reason)" == *"dispatched 9 implement, which is [$g]; marked 10 quality"* ]] \
+      || { echo "[$g] Reason: $(_reason)" >&2; return 1; }
+  done
+}
+
+@test "which row: a dispatched row that is unfinished but not the first unfinished row is left; the first is marked and STUCK names both" {
+  _stalled 8 branch
+  _dispatch 9 implement
+  _old "$WDD/dispatch"
+  _fire
+  [ "$status" -eq 0 ]
+  [ "$(_row 8)" = '!' ]; [ "$(_row 9)" = ' ' ]
+  [[ "$(_reason)" == *'dispatched 9 implement; marked 8 branch'* ]] || { echo "$(_reason)" >&2; return 1; }
+}
+
+@test "which row: with no dispatch recorded the first unfinished row is marked" {
+  _stalled 9 implement
+  rm -f "$WDD/dispatch"
+  _fire
+  [ "$status" -eq 0 ]
+  [ "$(_row 9)" = '!' ]
+  [[ "$(_reason)" == *'no dispatch recorded; marked 9 implement'* ]] || { echo "$(_reason)" >&2; return 1; }
+}
+
+@test "which row: a dispatch record for another issue counts as none recorded" {
+  _stalled 9 implement
+  _dispatch 12 commit Issue-2
+  _fire
+  [ "$status" -eq 0 ]
+  [ "$(_row 9)" = '!' ]; [ "$(_row 12)" = ' ' ]
+  [[ "$(_reason)" == *'dispatch record names p Issue-2; marked 9 implement'* ]] || { echo "$(_reason)" >&2; return 1; }
+}
+
+@test "which row: a recorded step that exists only in an older revision block is named \"not a row of the active block\"" {
+  printf '%s\n' '## Revision 1' '' '- [x]  0. pull' '- [x]  2. draft' '- [x]  9. implement' '' \
+    '## Revision 2' '' '- [x]  2. draft' '- [ ]  4. scope' '' '## Log' > "$CK"
+  _dispatch 9 implement
+  _use "$TR" tu1 Bash
+  _old "$TR" "$WDD"/*
+  _fire
+  [ "$status" -eq 0 ] || { echo "$status $output $stderr" >&2; return 1; }
+  grep -qxF -- '- [!]  4. scope' "$CK"
+  grep -qxF -- '- [x]  9. implement' "$CK"
+  [[ "$(_reason)" == *'dispatched 9 implement, not a row of the active block; marked 4 scope'* ]] \
+    || { echo "$(_reason)" >&2; return 1; }
+}
+
+@test "which row: a [?] or [P] current row that was not dispatched gets no mark and no STUCK, a log line, the line, exit 5" {
+  local g
+  for g in '?' P; do
+    _reset
+    _stalled 9 implement
+    rm -f "$WDD/dispatch"
+    _g "$g" 9
+    cp "$CK" "$BATS_TEST_TMPDIR/before"
+    local n0; n0="$(_lines)"
+    _fire
+    [ "$status" -eq 5 ] || { echo "[$g]: $status $output $stderr" >&2; return 1; }
+    [ ! -e "$D/STUCK" ]
+    [ "$(_row 9)" = "$g" ]
+    run diff "$BATS_TEST_TMPDIR/before" "$CK"
+    [ "$(grep -c '^[<>]' <<<"$output")" -eq 1 ]
+    grep -qE '^> - [0-9-]+ [0-9:]+  watchdog: killed by the launcher.s watchdog: no STUCK: no row to mark \(step' <<<"$output"
+    [ "$(_lines)" -eq $((n0 + 1)) ]
+    [[ "$(_detail)" == 'no STUCK: no row to mark (step'* ]]
+  done
+}
+
+@test "which row: a complete checklist gets no STUCK and exits 5" {
+  _stalled 24 cleanup
+  _g x 24 19
+  _fire
+  [ "$status" -eq 5 ]
+  [ ! -e "$D/STUCK" ]
+  [[ "$(_detail)" == 'no STUCK: no row to mark (checklist complete);'* ]]
+}
+
+@test "which row: a dispatched mergemr row at [?] is marked [!] with STUCK" {
+  _stalled 20 mergemr
+  _g - 19
+  _g '?' 20
+  _fire
+  [ "$status" -eq 0 ] || { echo "$status $output $stderr" >&2; return 1; }
+  [ "$(_row 20)" = '!' ]
+  [ "$(stuck_header_value "$D/STUCK" Step)" = '20 mergemr' ]
+}
+
+@test "waiting on: STUCK names an unanswered AskUserQuestion, a tool with no result, and the newest subagent's question" {
+  _stalled 9 implement
+  : > "$TR"; _use "$TR" tu1 AskUserQuestion
+  _fire
+  [ "$status" -eq 0 ]
+  grep -qxF 'Waiting on:  AskUserQuestion in the transcript: an unanswered AskUserQuestion' "$D/STUCK"
+  _reset; _stalled 9 implement
+  _fire
+  [ "$status" -eq 0 ]
+  grep -qxF 'Waiting on:  Bash in the transcript: a permission prompt or a call that never returned' "$D/STUCK"
+  _reset; _stalled 9 implement
+  : > "$TR"; _use "$TR" tu1 Agent
+  mkdir -p "$SUB/workflows/wf_x"
+  _use "$SUB/agent-a.jsonl" sa1 Bash true
+  _use "$SUB/workflows/wf_x/agent-b.jsonl" sb1 AskUserQuestion true
+  touch -d '2026-01-01 00:00:00' "$SUB/agent-a.jsonl"
+  touch -d '2026-01-01 00:01:00' "$SUB/workflows/wf_x/agent-b.jsonl"
+  _fire
+  [ "$status" -eq 0 ]
+  grep -qxF 'Waiting on:  AskUserQuestion in subagent agent-b: an unanswered AskUserQuestion' "$D/STUCK"
+  grep -qxF 'Waiting on:  Agent in the transcript: a permission prompt or a call that never returned' "$D/STUCK"
+}
+
+# _forged: STUCK has exactly one Session: line and one Leftovers: line, both at
+# the start of a line, and nothing else from the hostile field became a line.
+_forged() {
+  [ "$(grep -c '^Session:' "$D/STUCK")" -eq 1 ] || { cat "$D/STUCK" >&2; return 1; }
+  [ "$(grep -c '^Leftovers:' "$D/STUCK")" -eq 1 ] || { cat "$D/STUCK" >&2; return 1; }
+}
+
+@test "waiting on: a hostile tool name, subagent stem or transcript path adds no forged Session: or Leftovers: line" {
+  _stalled 9 implement
+  printf '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t","name":"Bash\\nSession:     forged\\nLeftovers:   none seen","input":{}}]}}\n' > "$TR"
+  _fire
+  [ "$status" -eq 0 ]
+  grep -qxF 'Waiting on:  <unnamed tool> in the transcript: a permission prompt or a call that never returned' "$D/STUCK"
+  _forged
+  _reset; _stalled 9 implement
+  mkdir -p "$SUB"
+  _use "$SUB/agent x.jsonl" s1 Bash true
+  _fire
+  [ "$status" -eq 0 ]
+  grep -qxF 'Waiting on:  Bash in subagent <unnamed>: a permission prompt or a call that never returned' "$D/STUCK"
+  _forged
+  _reset; _stalled 9 implement
+  TR="$BATS_TEST_TMPDIR/pro"$'\x1b'"jects/$ID.jsonl"
+  _fire
+  [ "$status" -eq 0 ] || { echo "$status $output $stderr" >&2; return 1; }
+  [ "$(grep -c '^Transcript:  missing at ' "$D/STUCK")" -eq 1 ]
+  ! grep -q $'\x1b' "$D/STUCK"
+  _forged
+}
+
+@test "notification: one valid v1 stuck line with the fixed fields and no CR for a hostile --reason" {
+  _stalled 9 implement
+  local hostile
+  hostile="$(python3 -c 'import sys; sys.stdout.write((chr(34) + "q" + chr(39) + "\n\t" + "x" * 6) * 1100)')"
+  [ "${#hostile}" -ge 10000 ]
+  _fire_with --reason "$hostile"
+  [ "$status" -eq 0 ] || { echo "$status $stderr" >&2; return 1; }
+  [ "$(_lines)" -eq 1 ]
+  run probe count "$(NF)"
+  [ "$status" -eq 0 ]
+  [ "$(probe keys "$(NF)" -1)" = 'v ts event project issue step question detail' ]
+  [ "$(_field event)" = stuck ]
+  [ "$(probe type "$(NF)" -1 question)" = null ]
+  [ "$(_field step)" = implement ]
+  [[ "$(_detail)" == "STUCK $(_native "$D/STUCK"); session $ID; "* ]]
+  ! od -An -c "$(NF)" | grep -qF '\r'
+  [[ "$(_reason)" != *$'\t'* ]]
+  [ "$(grep -c '^Reason:' "$D/STUCK")" -eq 1 ]
+}
+
+@test "notification: fire's line waits for a held notify lock and lands whole after release" {
+  _stalled 9 implement
+  hold_lock wf
+  ( bash "$WATCHDOG" fire p Issue-1 --transcript "$TR" --reason r > "$BATS_TEST_TMPDIR/fo" 2>&1
+    echo $? > "$BATS_TEST_TMPDIR/frc" ) 3>&- &
+  local f=$! i
+  for i in $(seq 400); do [ -e "$D/STUCK" ] && break; sleep 0.05; done
+  [ -e "$D/STUCK" ] || { release; wait "$f"; cat "$BATS_TEST_TMPDIR/fo" >&2; return 1; }
+  [ "$(_lines)" -eq 0 ]
+  release
+  wait "$f"
+  [ "$(cat "$BATS_TEST_TMPDIR/frc")" -eq 0 ] || { cat "$BATS_TEST_TMPDIR/fo" >&2; return 1; }
+  [ "$(_lines)" -eq 1 ]
+  run probe count "$(NF)"
+  [ "$status" -eq 0 ]
+}
+
+@test "notification: a two-line quoted reason from native python3 via --reason-file is recorded on one line" {
+  _stalled 9 implement
+  local sh="$BASH"
+  if command -v cygpath >/dev/null 2>&1; then sh="$(cygpath -w "$BASH")"; fi
+  # No MSYS_NO_PATHCONV here: python would hand it to fire, whose own config
+  # reads need Git Bash's path conversion. The arguments are native already.
+  python3 - "$sh" "$(_native "$WATCHDOG")" "$(_native "$TR")" \
+    "$(_native "$BATS_TEST_TMPDIR/reason.txt")" <<'PY' > "$BATS_TEST_TMPDIR/py.out" 2>&1
+import subprocess, sys
+bash, wd, tr, rf = sys.argv[1:5]
+with open(rf, "w") as f:
+    f.write('line one "quoted"\nline two\n')
+r = subprocess.run([bash, wd, "fire", "p", "Issue-1", "--transcript", tr, "--reason-file", rf])
+print("rc=%d" % r.returncode)
+PY
+  grep -qx 'rc=0' "$BATS_TEST_TMPDIR/py.out" || { cat "$BATS_TEST_TMPDIR/py.out" >&2; return 1; }
+  [ "$(_lines)" -eq 1 ]
+  [[ "$(_reason)" =~ launcher:\ line\ one\ \"quoted\"\ +line\ two$ ]] || { echo "$(_reason)" >&2; return 1; }
+  [[ "$(_detail)" =~ \;\ line\ one\ \"quoted\"\ +line\ two ]] || { echo "$(_detail)" >&2; return 1; }
+}
+
+@test "fail closed: a trust refusal exits 9 and still writes the line naming it" {
+  _stalled 9 implement
+  export HOME="$BATS_TEST_TMPDIR/home"
+  mkdir -p "$HOME/.config/devagent/trust"
+  printf 'x = [\n' > "$HOME/.config/devagent/trust/policy.toml"
+  _fire
+  [ "$status" -eq 9 ] || { echo "$status $output $stderr" >&2; return 1; }
+  [ ! -e "$D/STUCK" ]; [ "$(_row 9)" = ' ' ]
+  [ "$(_lines)" -eq 1 ]
+  [[ "$(_detail)" == 'no STUCK: writer refused (exit 9);'* ]]
+  [[ "$(_detail)" == *'; log skipped: writer refused'* ]]
+  # A child's stderr is relayed raw after fire's own line naming the stage.
+  [[ "$stderr" == 'watchdog: fire: stage '* ]] || { echo "stderr: $stderr" >&2; return 1; }
+  grep -qx 'watchdog: fire: stage writer, exit 9; its stderr follows' <<<"$stderr"
+  [ -n "$(sed -n '/^watchdog: fire: stage writer, exit 9;/{n;p;}' <<<"$stderr")" ]
+}
+
+@test "fail closed: a try-later exits 10 and still writes the line naming it" {
+  _stalled 9 implement
+  trust_fixture_home
+  STUB_BIN="$BATS_TEST_TMPDIR/bin"
+  mkdir -p "$STUB_BIN"
+  cp "$PLUGIN_ROOT/tests/fixtures/gh-stub" "$STUB_BIN/gh"
+  chmod +x "$STUB_BIN/gh"
+  export PATH="$STUB_BIN:$PATH"
+  export GH_STUB_CASE=standard GH_STUB_ARGV_LOG="$BATS_TEST_TMPDIR/argv"
+  export GH_STUB_EVENTS_DIR="$BATS_TEST_TMPDIR/ev"
+  mkdir -p "$GH_STUB_EVENTS_DIR"
+  printf 'none\n' > "$GH_STUB_EVENTS_DIR/user.status"
+  echo 1 > "$GH_STUB_EVENTS_DIR/user.rc"
+  _cfg "$(printf '%s\n' '' '[project.p.permissions]' 'transition_issue = true' '' \
+    '[project.p.issue_source]' 'backend = "github"' 'repo = "acme/widgets"' 'dir_prefix = "Issue-"')"
+  trust_fixture_policy "$HOME/.config/devagent/trust" 'scopes = ["github:github.com/acme/widgets"]' \
+    'worker_identities = ["github:1001"]'
+  _fire
+  [ "$status" -eq 10 ] || { echo "$status $output $stderr" >&2; return 1; }
+  [ ! -e "$D/STUCK" ]; [ "$(_row 9)" = ' ' ]
+  [[ "$(_detail)" == 'no STUCK: writer refused (exit 10);'* ]]
+}
+
+# _qmark: a quarantine marker on Issue-1 (tests/quarantine-entry.bats).
+_qmark() {
+  printf 'devagent-quarantine 1\nkey github:github.com/acme/widgets#1\nreason screen\nevent ? ?\n' > "$D/QUARANTINE"
+}
+
+@test "fail closed: a quarantine marker exits 11 and still writes the line naming it" {
+  _stalled 9 implement
+  _qmark
+  _fire
+  [ "$status" -eq 11 ] || { echo "$status $output $stderr" >&2; return 1; }
+  [ ! -e "$D/STUCK" ]; [ "$(_row 9)" = ' ' ]
+  [[ "$(_detail)" == 'no STUCK: writer refused (exit 11);'* ]]
+}
+
+@test "fail closed: a quarantined issue with no markable row exits 5" {
+  _stalled 9 implement
+  rm -f "$WDD/dispatch"
+  _g P 9
+  _qmark
+  _fire
+  [ "$status" -eq 5 ] || { echo "$status $output $stderr" >&2; return 1; }
+  [[ "$(_detail)" == *'; log not written (exit 11)'* ]]
+}
+
+@test "fail closed: a question STUCK is left byte-identical and fire exits 5" {
+  _stalled 9 implement
+  _question_stuck implement 9
+  local before; before="$(sha256sum "$D/STUCK")"
+  _fire
+  [ "$status" -eq 5 ]
+  [ "$(sha256sum "$D/STUCK")" = "$before" ]
+  [[ "$(_detail)" == "no STUCK: another STUCK at $(_native "$D/STUCK") (kind question);"* ]]
+}
+
+@test "fail closed: a missing checklist exits 1, a checklist with no step rows exits 1, and each still writes the line" {
+  _stalled 9 implement
+  rm -f "$CK"
+  _fire
+  [ "$status" -eq 1 ]
+  [ "$(_lines)" -eq 1 ]
+  [[ "$(_detail)" == "no STUCK: no checklist at $(_native "$CK");"* ]]
+  printf '# no rows\n\n## Log\n' > "$CK"
+  _fire
+  [ "$status" -eq 1 ]
+  [ "$(_lines)" -eq 2 ]
+  [[ "$(_detail)" == 'no STUCK: checklist rows unreadable;'* ]]
+}
+
+@test "fail closed: a writer exit of operator-question reads as another STUCK" {
+  _stalled 9 implement
+  _tree
+  cat > "$TREE/scripts/checklist-stuck.sh" <<'STUB'
+#!/usr/bin/env bash
+while [ "$1" != -- ]; do shift; done
+printf 'Kind:        question\nStep:        9 implement\nReason:      r\n\n## Question\n\nq\n' > "$2/STUCK"
+: > "$2/witness"
+exit 12
+STUB
+  WATCHDOG="$TREE/scripts/watchdog.sh"
+  _fire
+  [ -e "$D/witness" ]
+  [ "$status" -eq 5 ] || { echo "$status $output $stderr" >&2; return 1; }
+  [[ "$(_detail)" == "no STUCK: another STUCK at $(_native "$D/STUCK") (kind question);"* ]]
+  grep -qE '^- [0-9-]+ [0-9:]+  watchdog: killed by the launcher.s watchdog: no STUCK: another STUCK \(kind question\)$' "$CK"
+}
+
+@test "fail closed: a writer that writes STUCK then fails (no ## Log) reports the STUCK it left" {
+  _stalled 9 implement
+  sed -i '/^## Log/,$d' "$CK"
+  _fire
+  [ "$status" -eq 1 ] || { echo "$status $output $stderr" >&2; return 1; }
+  [[ "$(_detail)" == "STUCK $(_native "$D/STUCK") (writer exit 1 after writing);"* ]]
+  [ "$(_row 9)" = '!' ]
+  _fire
+  [ "$status" -eq 0 ]
+  [[ "$(_detail)" == *'; re-run: STUCK kept'* ]]
+}
+
+@test "fail closed: a failing body mktemp is caught by the exit trap and still writes the line" {
+  _stalled 9 implement
+  FENV=("TMPDIR=$BATS_TEST_TMPDIR/missing")
+  _fire
+  [ "$status" -eq 1 ] || { echo "$status $output $stderr" >&2; return 1; }
+  [ "$(_lines)" -eq 1 ]
+  [[ "$(_detail)" == *'; interrupted at body (status '* ]]
+  [ ! -e "$D/STUCK" ]; [ "$(_row 9)" = ' ' ]
+}
+
+@test "fail closed: a helper that fails still writes STUCK and the line" {
+  _stalled 9 implement
+  _tree
+  printf 'import sys\nsys.exit(1)\n' > "$TREE/scripts/lib/_watchdog_fire.py"
+  WATCHDOG="$TREE/scripts/watchdog.sh"
+  _fire
+  [ "$status" -eq 0 ] || { echo "$status $output $stderr" >&2; return 1; }
+  [[ "$(_reason)" == *'launcher: (reason not recorded: helper failed)' ]]
+  [[ "$(_detail)" == *'helper failed (exit 1)'* ]]
+}
+
+# _usage_leg <args>...: `fire <args>` exits 2 with empty stdout, a prefixed
+# stderr and nothing written.
+_usage_leg() {
+  local before; before="$(_snap)"
+  run --separate-stderr bash "$WATCHDOG" fire "$@"
+  [ "$status" -eq 2 ] || { echo "fire $*: $status $output $stderr" >&2; return 1; }
+  [ -z "$output" ]
+  [[ "${stderr_lines[0]}" == 'watchdog: '* ]] || { echo "stderr: $stderr" >&2; return 1; }
+  [ "$(_snap)" = "$before" ]
+}
+
+@test "usage: each bad call exits 2 and writes nothing" {
+  _stalled 9 implement
+  _usage_leg p Issue-1 --transcript "$BATS_TEST_TMPDIR/x.jsonl" --reason r
+  _usage_leg q Issue-1 --transcript "$TR" --reason r
+  _usage_leg p '' --transcript "$TR" --reason r
+  _usage_leg p a.b --transcript "$TR" --reason r
+  _usage_leg p "I$(printf 'x%.0s' {1..64})" --transcript "$TR" --reason r
+  _usage_leg p Issue-1 --transcript "$TR"
+  _usage_leg p Issue-1 --transcript "$TR" --reason r --reason r
+  _usage_leg p Issue-1 --transcript "$TR" --reason r --bogus x
+  _usage_leg p Issue-1 --reason r
+  cp "$DA_HOME/config.toml" "$BATS_TEST_TMPDIR/cfg"
+  printf 'x = [\n' > "$DA_HOME/config.toml"
+  _usage_leg p Issue-1 --transcript "$TR" --reason r
+  cp "$BATS_TEST_TMPDIR/cfg" "$DA_HOME/config.toml"
+  _g x 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24   # a valid call with no row passes step 1
+  _fire
+  [ "$status" -eq 5 ]
+}
+
+@test "usage: --reason and --reason-file together exit 2 and write nothing" {
+  _stalled 9 implement
+  printf 'r\n' > "$BATS_TEST_TMPDIR/rf"
+  _usage_leg p Issue-1 --transcript "$TR" --reason r --reason-file "$BATS_TEST_TMPDIR/rf"
+}
+
+@test "fail closed: when the appender fails, STUCK is written and fire exits 3" {
+  _stalled 9 implement
+  mkdir "$(NF)"
+  _fire
+  [ "$status" -eq 3 ] || { echo "$status $output $stderr" >&2; return 1; }
+  [ "$(stuck_kind "$D")" = watchdog ]
+  [ "$(_row 9)" = '!' ]
+  [ "${#lines[@]}" -eq 1 ]
+  [[ "$output" == "STUCK $(_native "$D/STUCK"); session $ID; r"* ]]
+}
+
+@test "fail closed: a missing transcript is noted in STUCK and the detail and fire exits 0" {
+  _stalled 9 implement
+  rm -f "$TR"
+  _fire
+  [ "$status" -eq 0 ]
+  grep -qxF "Transcript:  missing at $(_native "$TR")" "$D/STUCK"
+  [[ "$(_detail)" == *'; transcript missing'* ]]
+}
+
+@test "re-run: after an exit-3 fire the row is [!]; a second fire for the same session keeps STUCK, writes the line and exits 0" {
+  _stalled 9 implement
+  mkdir "$(NF)"
+  _fire
+  [ "$status" -eq 3 ]
+  [ "$(_row 9)" = '!' ]
+  rmdir "$(NF)"
+  local before; before="$(sha256sum "$D/STUCK")"
+  _fire
+  [ "$status" -eq 0 ] || { echo "$status $output $stderr" >&2; return 1; }
+  [ "$(sha256sum "$D/STUCK")" = "$before" ]
+  [ "$(_lines)" -eq 1 ]
+  [[ "$(_detail)" == "STUCK $(_native "$D/STUCK"); session $ID; r; "*'re-run: STUCK kept'* ]]
+  [ "$(_field step)" = implement ]
+}
+
+@test "re-run: a [!] row with no STUCK is re-marked and gets STUCK; exit 0" {
+  _stalled 9 implement
+  _g '!' 9
+  _fire
+  [ "$status" -eq 0 ]
+  [ "$(_row 9)" = '!' ]; [ "$(_bangs)" -eq 1 ]
+  [ "$(stuck_kind "$D")" = watchdog ]
+}
+
+@test "re-run: an own STUCK whose row was flipped back names the mismatch; a watchdog STUCK of another session exits 5" {
+  _stalled 9 implement
+  _fire
+  [ "$status" -eq 0 ]
+  _g '~' 9
+  _fire
+  [ "$status" -eq 0 ]
+  [[ "$(_detail)" == *'; re-run: STUCK kept; row mismatch: '* ]] || { echo "$(_detail)" >&2; return 1; }
+  sed -i "s/^Session:     .*/Session:     11111111-2222-3333-4444-555555555555/" "$D/STUCK"
+  _fire
+  [ "$status" -eq 5 ]
+  [[ "$(_detail)" == "no STUCK: another STUCK at $(_native "$D/STUCK") (kind watchdog);"* ]]
+}
+
+@test "ambient: fire in the killed session's own environment moves nothing under state/watchdog/<id>/" {
+  _stalled 9 implement
+  local before; before="$(stat -c '%Y %n' "$WDD"/* | sort)"
+  FENV=(DEVAGENT_UNATTENDED=1 "CLAUDE_CODE_SESSION_ID=$ID" DEVAGENT_ACTIVE_ISSUE=Issue-1)
+  _fire
+  [ "$status" -eq 0 ] || { echo "$status $output $stderr" >&2; return 1; }
+  [ "$(stat -c '%Y %n' "$WDD"/* | sort)" = "$before" ]
 }
