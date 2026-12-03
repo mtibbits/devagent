@@ -826,14 +826,18 @@ _hb_logs() {
 
 @test "leftovers: index locks in the source tree, the recorded worktree and devDoc, a stray .tmp and staged devDoc changes are named and left in place" {
   _stalled 9 implement
-  local g=(git -c user.name=t -c user.email=t@example.invalid) wt="$BATS_TEST_TMPDIR/wt" t l
+  local g=(git -c user.name=t -c user.email=t@example.invalid) wt="$BATS_TEST_TMPDIR/wt" spk="$BATS_TEST_TMPDIR/spk" t l
   "${g[@]}" -C "$SRC" commit -q --allow-empty -m init
   "${g[@]}" -C "$SRC" worktree add -q -b wt-972 "$wt"
-  printf '\n[context.Issue-1]\nworktree_path = "%s"\n' "$wt" >> "$DA_HOME/state/p.toml"
+  "${g[@]}" -C "$SRC" worktree add -q -b spk-972 "$spk"
+  # worktree_path from the issue's [context.Issue-1] table (a hit wins); the
+  # spike worktree from the top-level key, read because Issue-1 is the active issue
+  # (state_issue_get's fallback).
+  printf 'spike_worktree_path = "%s"\n\n[context.Issue-1]\nworktree_path = "%s"\n' "$spk" "$wt" >> "$DA_HOME/state/p.toml"
   printf 'x\n' > "$D/x"
   git -C "$DEVDOC" add Issue-1/x
   local -a want=()
-  for t in "$SRC:source tree" "$wt:worktree" "$D:devDoc"; do
+  for t in "$SRC:source tree" "$wt:worktree" "$spk:spike worktree" "$D:devDoc"; do
     l="$(git -C "${t%%:*}" rev-parse --path-format=absolute --git-path index.lock)"
     : > "$l"
     want+=("$(_u <<<"$l") (${t#*:})")
@@ -846,10 +850,10 @@ _hb_logs() {
   [ "$(_locks_named | sort)" = "$(printf '%s\n' "${want[@]}" | sort)" ]
   grep -qxF -- "- temp file: $(_native "$D/.tmp.left1")" "$D/STUCK"
   grep -qxF -- "- staged devDoc changes: 1 path(s) under $(_native "$D")" "$D/STUCK"
-  grep -qxF -- 'Leftovers:   5, none removed or stopped (a lock may belong to another live session)' "$D/STUCK"
-  [[ "$(_detail)" == *'; leftovers 5' ]]
+  grep -qxF -- 'Leftovers:   6, none removed or stopped (a lock may belong to another live session)' "$D/STUCK"
+  [[ "$(_detail)" == *'; leftovers 6' ]]
   # Nothing was removed or unstaged.
-  for t in "$SRC" "$wt" "$D"; do
+  for t in "$SRC" "$wt" "$spk" "$D"; do
     [ -e "$(git -C "$t" rev-parse --path-format=absolute --git-path index.lock)" ]
   done
   [ -e "$D/.tmp.left1" ]

@@ -344,7 +344,7 @@ FIRE_PROBLEMS=()
 # Leftovers (Task 4): what the killed session may have left, named and never
 # touched. A changed log size within WD_FIRE_SETTLE seconds is a run still writing.
 WD_FIRE_SETTLE=3
-FIRE_LEFT=() FIRE_LOCKS_SEEN=()
+FIRE_LEFT=() FIRE_LOCKS_SEEN=() FIRE_WT="" FIRE_SPIKE=""
 
 # wd_native <path> — the native form a Windows reader takes (`cygpath -m`) where
 # cygpath exists, else the path unchanged.
@@ -460,6 +460,37 @@ _fire_lock() {
   done
   FIRE_LOCKS_SEEN+=("$lock")
   _fire_left "- index lock: $(wd_native "$lock") ($2)"
+}
+
+# _fire_trees <project> <issue> — sets FIRE_WT and FIRE_SPIKE to the issue's
+# recorded worktree_path and spike_worktree_path by state_issue_get's rule (a
+# [context.<issue>] value wins, even empty; else the top-level key while <issue> is
+# the active issue; else empty), in ONE parse of the state file (get-many):
+# state_issue_get forks this large shell several times per key, seconds apiece on
+# Git Bash. Returns 1 when the state cannot be read (state_issue_get's die or its
+# unparseable-file exit).
+_fire_trees() {
+  local f out st key val
+  local -A got=()
+  FIRE_WT="" FIRE_SPIKE=""
+  _state_issue_id_ok "$2" || return 1
+  f="$(state_path "$1")" || return 1
+  [[ -f "$f" ]] || return 0
+  out="$(_state_toml get-many "$f" "context.$2.worktree_path" "context.$2.spike_worktree_path" \
+    active_issue worktree_path spike_worktree_path 2>/dev/null)" || return 1
+  while IFS=$'\t' read -r st key val; do
+    if [[ "$st" == 0 ]]; then got["$key"]="$val"; fi
+  done <<<"$out"
+  for key in worktree_path spike_worktree_path; do
+    if [[ -n "${got[context.$2.$key]+set}" ]]; then
+      val="${got[context.$2.$key]}"
+    elif [[ "${got[active_issue]-}" == "$2" ]]; then
+      val="${got[$key]-}"
+    else
+      val=""
+    fi
+    if [[ "$key" == worktree_path ]]; then FIRE_WT="$val"; else FIRE_SPIKE="$val"; fi
+  done
 }
 
 # _fire_logs_look — "<size> <path>" for each of this session's wrapped-run logs
@@ -630,18 +661,16 @@ cmd_fire() {
   # the writer, so the writer's own temp is never seen. Nothing is removed.
   FIRE_STAGE=leftovers
   local -a left=("Leftovers:   none seen")
-  local v key st_bad=0 f k look2 sz p
+  local v f k look2 sz p
   rc=0
   v="$(config_get_project_field "$project" source_dir 2>/dev/null)" || rc=$?
   (( rc != 0 )) || [[ -z "$v" ]] || _fire_lock "$v" "source tree"
-  for key in worktree_path spike_worktree_path; do
-    rc=0
-    v="$(state_issue_get "$project" "$issue" "$key" 2>/dev/null)" || rc=$?
-    if (( rc != 0 )); then st_bad=1; continue; fi
-    case "$v" in ''|'""'|null) continue ;; esac
-    if [[ "$key" == worktree_path ]]; then _fire_lock "$v" worktree; else _fire_lock "$v" "spike worktree"; fi
-  done
-  (( ! st_bad )) || FIRE_PROBLEMS+=("worktree state unreadable")
+  if _fire_trees "$project" "$issue"; then
+    case "$FIRE_WT" in ''|'""'|null) ;; *) _fire_lock "$FIRE_WT" worktree ;; esac
+    case "$FIRE_SPIKE" in ''|'""'|null) ;; *) _fire_lock "$FIRE_SPIKE" "spike worktree" ;; esac
+  else
+    FIRE_PROBLEMS+=("worktree state unreadable")
+  fi
   if [[ -n "$idir" ]]; then
     _fire_lock "$idir" devDoc
     for f in "$idir"/.tmp.*; do
