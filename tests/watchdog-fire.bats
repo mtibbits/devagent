@@ -918,3 +918,22 @@ _reap_n() { grep -c $'\t'"$1"$'/STUCK\t' <<<"$output" || true; }
   [ "$(_reap_n Issue-3)" -eq 1 ]
 }
 
+# ---- resume (Task 6) ----------------------------------------------------------------
+
+@test "resume: unstuck on the pinned issue clears the watchdog STUCK and next dispatches the killed step" {
+  _upto 9
+  run env DEVAGENT_UNATTENDED=1 "CLAUDE_CODE_SESSION_ID=$ID" bash "$PLUGIN_ROOT/scripts/next.sh" p
+  [ "$status" -eq 0 ] || { echo "next: $status $output" >&2; return 1; }
+  _use "$TR" tu1 Bash
+  _old "$TR" "$WDD"/*
+  _fire
+  [ "$status" -eq 0 ] || { echo "fire: $status $output $stderr" >&2; return 1; }
+  [ "$(_row 9)" = '!' ]
+  run env DEVAGENT_ACTIVE_ISSUE=Issue-1 bash "$PLUGIN_ROOT/scripts/unstuck.sh" p
+  [ "$status" -eq 0 ] || { echo "unstuck: $status $output" >&2; return 1; }
+  [ ! -e "$D/STUCK" ]
+  [ "$(_row 9)" = '~' ]
+  run env DEVAGENT_ACTIVE_ISSUE=Issue-1 bash "$PLUGIN_ROOT/scripts/next.sh" p
+  [ "$status" -eq 0 ] || { echo "next: $status $output" >&2; return 1; }
+  [[ "$output" == *'dispatch: p/Issue-1 — step 9 (implement)'* ]] || { echo "next: $output" >&2; return 1; }
+}

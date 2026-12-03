@@ -378,27 +378,49 @@ _refused() {
 }
 
 # ---- reader half -------------------------------------------------------------
-# Forms: `new` (stuck.sh's real output) plus STUCK_OLD_FORMS. Each test loops
-# over all four, resets the fixture each pass, and ends on a form count.
+# Forms: `new` (stuck.sh's real output), `watchdog` (#972: watchdog.sh fire's
+# real output) plus STUCK_OLD_FORMS. Each test loops over all five, resets the
+# fixture each pass, and ends on a form count.
+
+WD_ID=0f8fad5b-d9cb-469f-a165-70867728950e
 
 # _form <form>: a flat checklist stuck at 6 prune whose STUCK is in <form>.
 _form() {
   rm -rf "$D"; mkdir -p "$D"
   _ck flat
-  if [ "$1" = new ]; then
-    "$PLUGIN_ROOT/scripts/stuck.sh" toy 'waiting on the token key' > /dev/null 2>&1 \
-      || { echo "_form new: stuck.sh failed" >&2; return 1; }
-  else
-    sed -i 's/^- \[~\]  6\. prune$/- [!]  6. prune/' "$CK"
-    stuck_old_form "$1" "$D/STUCK" 6 prune 'waiting on the token key' 5 improve
-  fi
+  case "$1" in
+    new)
+      "$PLUGIN_ROOT/scripts/stuck.sh" toy 'waiting on the token key' > /dev/null 2>&1 \
+        || { echo "_form new: stuck.sh failed" >&2; return 1; } ;;
+    watchdog)
+      # No dispatch record and a missing transcript: fire marks the current row.
+      bash "$PLUGIN_ROOT/scripts/watchdog.sh" fire toy Issue-1 \
+        --transcript "$BATS_TEST_TMPDIR/projects/x/$WD_ID.jsonl" --reason 'waiting on the token key' \
+        > /dev/null 2>&1 || { echo "_form watchdog: fire exited $?" >&2; return 1; }
+      [ "$(stuck_kind "$D")" = watchdog ] || { echo "_form watchdog: kind" >&2; return 1; }
+      [[ "$(stuck_header_value "$D/STUCK" Reason)" == "killed by the launcher's watchdog: "*"; launcher: waiting on the token key" ]] \
+        || { echo "_form watchdog: Reason" >&2; cat "$D/STUCK" >&2; return 1; } ;;
+    *)
+      sed -i 's/^- \[~\]  6\. prune$/- [!]  6. prune/' "$CK"
+      stuck_old_form "$1" "$D/STUCK" 6 prune 'waiting on the token key' 5 improve ;;
+  esac
   grep -qxF -- '- [!]  6. prune' "$CK" || { echo "_form $1: row 6 is not [!]" >&2; return 1; }
   [ -f "$D/STUCK" ]
 }
 
+# _want_reason <form>: the Reason <form>'s STUCK carries (fire's own Reason wraps
+# the launcher's text; _form checks its shape).
+_want_reason() {
+  if [ "$1" = watchdog ]; then
+    stuck_header_value "$D/STUCK" Reason
+  else
+    printf '%s\n' 'waiting on the token key'
+  fi
+}
+
 @test "#909 catchup.sh shows a STUCK of every form verbatim" {
   local f n=0 body
-  for f in new "${STUCK_OLD_FORMS[@]}"; do
+  for f in new watchdog "${STUCK_OLD_FORMS[@]}"; do
     _form "$f"
     run "$PLUGIN_ROOT/scripts/catchup.sh" toy
     [ "$status" -eq 0 ]
@@ -406,12 +428,12 @@ _form() {
     [[ "$output" == *"STUCK file present:"$'\n'"$body"* ]] || { echo "$f: $output" >&2; return 1; }
     n=$((n + 1))
   done
-  [ "$n" -eq 4 ]
+  [ "$n" -eq 5 ]
 }
 
 @test "#909 where.sh shows the STUCK section for every form" {
   local f n=0 body
-  for f in new "${STUCK_OLD_FORMS[@]}"; do
+  for f in new watchdog "${STUCK_OLD_FORMS[@]}"; do
     _form "$f"
     run "$PLUGIN_ROOT/scripts/where.sh" toy
     [ "$status" -eq 0 ]
@@ -420,24 +442,24 @@ _form() {
       || { echo "$f: $output" >&2; return 1; }
     n=$((n + 1))
   done
-  [ "$n" -eq 4 ]
+  [ "$n" -eq 5 ]
 }
 
 @test "#909 status.sh prints the Reason of every form" {
   local f n=0
-  for f in new "${STUCK_OLD_FORMS[@]}"; do
+  for f in new watchdog "${STUCK_OLD_FORMS[@]}"; do
     _form "$f"
     run "$PLUGIN_ROOT/scripts/status.sh"
     [ "$status" -eq 0 ]
-    grep -qxF '  STUCK: waiting on the token key' <<<"$output" || { echo "$f: $output" >&2; return 1; }
+    grep -qxF "  STUCK: $(_want_reason "$f")" <<<"$output" || { echo "$f: $output" >&2; return 1; }
     n=$((n + 1))
   done
-  [ "$n" -eq 4 ]
+  [ "$n" -eq 5 ]
 }
 
 @test "#909 unstuck.sh clears every form" {
   local f n=0
-  for f in new "${STUCK_OLD_FORMS[@]}"; do
+  for f in new watchdog "${STUCK_OLD_FORMS[@]}"; do
     _form "$f"
     run "$PLUGIN_ROOT/scripts/unstuck.sh" toy
     [ "$status" -eq 0 ] || { echo "$f: $output" >&2; return 1; }
@@ -445,12 +467,12 @@ _form() {
     [ ! -e "$D/STUCK" ]
     n=$((n + 1))
   done
-  [ "$n" -eq 4 ]
+  [ "$n" -eq 5 ]
 }
 
 @test "#909 checklist-unstuck.sh clears every form" {
   local f n=0
-  for f in new "${STUCK_OLD_FORMS[@]}"; do
+  for f in new watchdog "${STUCK_OLD_FORMS[@]}"; do
     _form "$f"
     run "$PLUGIN_ROOT/scripts/checklist-unstuck.sh" --pending "$D"
     [ "$status" -eq 0 ] || { echo "$f: $output" >&2; return 1; }
@@ -458,12 +480,12 @@ _form() {
     [ ! -e "$D/STUCK" ]
     n=$((n + 1))
   done
-  [ "$n" -eq 4 ]
+  [ "$n" -eq 5 ]
 }
 
 @test "#909 next.sh halts on every form" {
   local f n=0 body
-  for f in new "${STUCK_OLD_FORMS[@]}"; do
+  for f in new watchdog "${STUCK_OLD_FORMS[@]}"; do
     _form "$f"
     run "$PLUGIN_ROOT/scripts/next.sh" toy
     [ "$status" -eq 1 ] || { echo "$f: status $status: $output" >&2; return 1; }
@@ -473,27 +495,27 @@ _form() {
     [[ "$output" != *"dispatch:"* ]]
     n=$((n + 1))
   done
-  [ "$n" -eq 4 ]
+  [ "$n" -eq 5 ]
 }
 
 @test "#909 the shared STUCK predicates read every form" {
   local f n=0 line
-  for f in new "${STUCK_OLD_FORMS[@]}"; do
+  for f in new watchdog "${STUCK_OLD_FORMS[@]}"; do
     _form "$f"
     line="$(grep -nxF -- '- [!]  6. prune' "$CK" | cut -d: -f1)"
-    [ "$(stuck_kind "$D")" = stuck ]
+    if [ "$f" = watchdog ]; then [ "$(stuck_kind "$D")" = watchdog ]; else [ "$(stuck_kind "$D")" = stuck ]; fi
     [ "$(stuck_header_value "$D/STUCK" Step)" = '6 prune' ]
-    [ "$(stuck_header_value "$D/STUCK" Reason)" = 'waiting on the token key' ]
+    [ "$(stuck_header_value "$D/STUCK" Reason)" = "$(_want_reason "$f")" ]
     [ "$(checklist_sentinel_stall "$D")" = "$line:6" ] || { echo "$f: stall [$(checklist_sentinel_stall "$D")]" >&2; return 1; }
     [ "$(question_next_number "$D")" = 01 ]
     n=$((n + 1))
   done
-  [ "$n" -eq 4 ]
+  [ "$n" -eq 5 ]
 }
 
 @test "#909 revise.sh refuses over every form" {
   local f n=0
-  for f in new "${STUCK_OLD_FORMS[@]}"; do
+  for f in new watchdog "${STUCK_OLD_FORMS[@]}"; do
     _form "$f"
     cp "$CK" "$BATS_TEST_TMPDIR/before.md"
     run "$PLUGIN_ROOT/scripts/revise.sh" toy Issue-1 --no-chain
@@ -502,5 +524,32 @@ _form() {
     cmp "$BATS_TEST_TMPDIR/before.md" "$CK"
     n=$((n + 1))
   done
-  [ "$n" -eq 4 ]
+  [ "$n" -eq 5 ]
+}
+
+@test "#972 portfolio reads a watchdog STUCK's step, reason and since, and leaves its issue out of --ready" {
+  _form watchdog
+  printf '%s\n' '# toy' '' '- [ ] Leaf {issue: Issue-1}' > "$DEVDOC/WBS.md"
+  # Another issue active, so only the STUCK can keep the leaf from --ready.
+  printf 'active_issue = "Issue-9"\n' > "$DA_HOME/state/toy.toml"
+  run --separate-stderr bash "$PLUGIN_ROOT/scripts/portfolio.sh" --out "$BATS_TEST_TMPDIR/doc.json"
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  run python3 -c 'import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+st = d["projects"][0]["issues"][0]["stuck"]
+for k in ("step", "kind", "reason", "since"):
+    sys.stdout.buffer.write((k + "=" + str(st[k]) + "\n").encode("utf-8"))' "$BATS_TEST_TMPDIR/doc.json"
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  [ "${lines[0]}" = 'step=6 prune' ]
+  [ "${lines[1]}" = 'kind=watchdog' ]
+  [[ "${lines[2]}" == "reason=killed by the launcher's watchdog"* ]]
+  [ "${lines[3]}" = "since=$(stuck_header_value "$D/STUCK" Created)" ]
+  run --separate-stderr bash "$PLUGIN_ROOT/scripts/portfolio.sh" --ready
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [[ "$output" != *Leaf* ]] || { echo "ready: $output" >&2; return 1; }
+  # Control: the same leaf with the STUCK cleared by unstuck is offered.
+  DEVAGENT_ACTIVE_ISSUE=Issue-1 bash "$PLUGIN_ROOT/scripts/unstuck.sh" toy > /dev/null 2>&1
+  [ ! -e "$D/STUCK" ]
+  run --separate-stderr bash "$PLUGIN_ROOT/scripts/portfolio.sh" --ready
+  [[ "$output" == *Leaf* ]] || { echo "ready after unstuck: $output" >&2; return 1; }
 }
