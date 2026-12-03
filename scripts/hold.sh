@@ -79,17 +79,14 @@ _hold_exit() {
   if (( _HOLD_MADE_QDIR )); then rmdir "$issue_dir/questions" 2>/dev/null || true; fi
 }
 
-# _umask_mode: the mode a new file gets under the current umask (as STUCK).
-_umask_mode() { printf '%o\n' "$(( 0666 & ~8#$(umask) ))"; }
-
 # _render_to <tmp> <question-file> <NN>: render the question into <tmp> with
-# the umask mode.
+# the umask mode (stuck_umask_mode, checklist.sh: the one home, #972).
 _render_to() {
   local last_good
   last_good="$(stuck_last_good "$checklist" "$step_num")" || return 1
   question_render "$2" "$project" "$issue" "$step" "$step_num" "$reason" \
     "$last_good" "$3" "$(date -Iseconds)" > "$1" || return 1
-  chmod "$(_umask_mode)" "$1"
+  chmod "$(stuck_umask_mode)" "$1"
 }
 
 # ---- argv ----------------------------------------------------------------
