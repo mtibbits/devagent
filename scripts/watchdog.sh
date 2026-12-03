@@ -341,6 +341,10 @@ FIRE_STAGE="" FIRE_CODE="" FIRE_HEAD="" FIRE_LOG_HEAD="" FIRE_STEP="" FIRE_BODY=
 FIRE_LINE_DONE=0 FIRE_ID="" FIRE_PROJECT="" FIRE_ISSUE=""
 FIRE_REASON="(reason not recorded: interrupted)"
 FIRE_PROBLEMS=()
+# Leftovers (Task 4): what the killed session may have left, named and never
+# touched. A changed log size within WD_FIRE_SETTLE seconds is a run still writing.
+WD_FIRE_SETTLE=3
+FIRE_LEFT=() FIRE_LOCKS_SEEN=()
 
 # wd_native <path> — the native form a Windows reader takes (`cygpath -m`) where
 # cygpath exists, else the path unchanged.
@@ -441,6 +445,50 @@ _fire_exit() {
   exit "${FIRE_CODE:-1}"
 }
 
+# _fire_left <text> — one leftover line, control characters shown as `?`.
+_fire_left() { FIRE_LEFT+=("${1//[[:cntrl:]]/?}"); }
+
+# _fire_lock <tree> <label> — name <tree>'s index lock when it exists. A tree that
+# is missing or not a repo is skipped; a lock already named is not named again.
+_fire_lock() {
+  local lock seen
+  lock="$(devdoc_git_ro -C "$1" rev-parse --path-format=absolute --git-path index.lock 2>/dev/null)" || return 0
+  lock="${lock%$'\r'}"
+  [[ -n "$lock" && ( -e "$lock" || -L "$lock" ) ]] || return 0
+  for seen in ${FIRE_LOCKS_SEEN[@]+"${FIRE_LOCKS_SEEN[@]}"}; do
+    [[ "$seen" != "$lock" ]] || return 0
+  done
+  FIRE_LOCKS_SEEN+=("$lock")
+  _fire_left "- index lock: $(wd_native "$lock") ($2)"
+}
+
+# _fire_logs_look — "<size> <path>" for each of this session's wrapped-run logs
+# (`$HEARTBEAT_LOG_DIR/<id>.*`), one per line; a name with a control character is
+# skipped (one line per log). Empty when there are none.
+_fire_logs_look() {
+  local f
+  local -a logs=()
+  for f in "$HEARTBEAT_LOG_DIR/$FIRE_ID".*; do
+    if [[ -f "$f" && "$f" != *[[:cntrl:]]* ]]; then logs+=("$f"); fi
+  done
+  (( ${#logs[@]} )) || return 0
+  stat -c '%s %n' -- "${logs[@]}" 2>/dev/null || true
+}
+
+# _fire_settle <start, in microseconds, or empty> — sleep until WD_FIRE_SETTLE
+# seconds have passed since <start>; the whole window when the clock is unknown.
+_fire_settle() {
+  local now left
+  if [[ -n "$1" && -n "${EPOCHREALTIME:-}" ]]; then
+    now="${EPOCHREALTIME//[!0-9]/}"
+    left=$(( WD_FIRE_SETTLE * 1000000 - (now - $1) ))
+    (( left > 0 )) || return 0
+    sleep "$(( left / 1000000 )).$(printf '%06d' "$(( left % 1000000 ))")"
+  else
+    sleep "$WD_FIRE_SETTLE"
+  fi
+}
+
 cmd_fire() {
   local lib
   for lib in io checklist state notify refusals devdoc-repo; do
@@ -517,6 +565,15 @@ cmd_fire() {
     ck="$idir/checklist.md" stuck="$idir/STUCK"
   fi
 
+  # The first look at this session's wrapped-run logs; the second comes at the
+  # leftovers stage, WD_FIRE_SETTLE seconds after this one.
+  local logs_ok=0 look1="" t0=""
+  if heartbeat_log_dir; then
+    logs_ok=1
+    look1="$(_fire_logs_look)" || look1=""
+    t0="${EPOCHREALTIME:-}" t0="${t0//[!0-9]/}"
+  fi
+
   local hbdir=""
   if heartbeat_dir_for "$stem"; then hbdir="$HEARTBEAT_DIR"; fi
 
@@ -569,8 +626,51 @@ cmd_fire() {
     FIRE_PROBLEMS+=("helper failed (exit $hrc)")
   fi
 
+  # Leftovers: reads only (devdoc_git_ro never takes the lock it looks for), before
+  # the writer, so the writer's own temp is never seen. Nothing is removed.
   FIRE_STAGE=leftovers
   local -a left=("Leftovers:   none seen")
+  local v key st_bad=0 f k look2 sz p
+  rc=0
+  v="$(config_get_project_field "$project" source_dir 2>/dev/null)" || rc=$?
+  (( rc != 0 )) || [[ -z "$v" ]] || _fire_lock "$v" "source tree"
+  for key in worktree_path spike_worktree_path; do
+    rc=0
+    v="$(state_issue_get "$project" "$issue" "$key" 2>/dev/null)" || rc=$?
+    if (( rc != 0 )); then st_bad=1; continue; fi
+    case "$v" in ''|'""'|null) continue ;; esac
+    if [[ "$key" == worktree_path ]]; then _fire_lock "$v" worktree; else _fire_lock "$v" "spike worktree"; fi
+  done
+  (( ! st_bad )) || FIRE_PROBLEMS+=("worktree state unreadable")
+  if [[ -n "$idir" ]]; then
+    _fire_lock "$idir" devDoc
+    for f in "$idir"/.tmp.*; do
+      if [[ -e "$f" || -L "$f" ]]; then _fire_left "- temp file: $(wd_native "$f")"; fi
+    done
+    k="$(devdoc_git_ro -C "$idir" diff --cached --name-only -z -- . 2>/dev/null | tr -cd '\0' | wc -c)" || k=0
+    k="${k//[[:space:]]/}"
+    [[ "$k" =~ ^[0-9]+$ ]] || k=0
+    (( k == 0 )) || _fire_left "- staged devDoc changes: $k path(s) under $(wd_native "$idir")"
+  fi
+  if (( ! logs_ok )); then
+    FIRE_PROBLEMS+=("wrapped runs not checked: no heartbeat root")
+  elif [[ -n "$look1" ]]; then
+    local -A size1=()
+    while IFS= read -r p; do
+      if [[ -n "$p" ]]; then size1["${p#* }"]="${p%% *}"; fi
+    done <<<"$look1"
+    _fire_settle "$t0"
+    look2="$(_fire_logs_look)" || look2=""
+    while IFS= read -r p; do
+      [[ -n "$p" ]] || continue
+      f="${p#* }" sz="${p%% *}"
+      if [[ "${size1[$f]-}" != "$sz" ]]; then _fire_left "- wrapped run still writing: $(wd_native "$f")"; fi
+    done <<<"$look2"
+  fi
+  if (( ${#FIRE_LEFT[@]} )); then
+    left=("Leftovers:   ${#FIRE_LEFT[@]}, none removed or stopped (a lock may belong to another live session)" "${FIRE_LEFT[@]}")
+    FIRE_PROBLEMS+=("leftovers ${#FIRE_LEFT[@]}")
+  fi
 
   # ---- 3-5. this session's STUCK, nothing to write, the row -----------------
   local kind="" cur="" row="" cur_g="" cur_name="" mark="" dispatch_txt="" rec_ok=0 rec_g=""

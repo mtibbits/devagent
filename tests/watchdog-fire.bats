@@ -47,10 +47,15 @@ setup() {
   mkdir -p "${TR%/*}"
   WDD="$DA_HOME/state/watchdog/$ID"
   FENV=()
+  BG=()
 }
 
 teardown() {
   [ -z "${HOLDER:-}" ] || release
+  # Background writers (Task 4) stop on this file; reap them before the home goes.
+  : > "$BATS_TEST_TMPDIR/stop"
+  local p
+  for p in ${BG[@]+"${BG[@]}"}; do wait "$p" 2>/dev/null || true; done
   teardown_tmp_devagent_home
 }
 
@@ -790,4 +795,99 @@ _usage_leg() {
   _fire
   [ "$status" -eq 0 ] || { echo "$status $output $stderr" >&2; return 1; }
   [ "$(stat -c '%Y %n' "$WDD"/* | sort)" = "$before" ]
+}
+
+# ---- leftovers (Task 4) -----------------------------------------------------------
+
+# _u: each path on stdin in POSIX form (cygpath -u where it exists).
+_u() {
+  local p
+  while IFS= read -r p; do
+    if command -v cygpath >/dev/null 2>&1; then cygpath -u -- "$p"; else printf '%s\n' "$p"; fi
+  done
+}
+
+# _locks_named: STUCK's index-lock lines as "<POSIX path> (<label>)".
+_locks_named() {
+  local line path label
+  while IFS= read -r line; do
+    [[ "$line" =~ ^-\ index\ lock:\ (.+)\ \(([a-zA-Z ]+)\)$ ]] || { echo "bad: $line"; continue; }
+    path="${BASH_REMATCH[1]}" label="${BASH_REMATCH[2]}"
+    printf '%s (%s)\n' "$(_u <<<"$path")" "$label"
+  done < <(grep '^- index lock: ' "$D/STUCK")
+}
+
+# _hb_logs: the HEARTBEAT_LOG_DIR this fixture's home gives (heartbeat.sh decides).
+_hb_logs() {
+  ( source "$PLUGIN_ROOT/scripts/lib/paths.sh"
+    source "$PLUGIN_ROOT/scripts/lib/heartbeat.sh"
+    heartbeat_log_dir && printf '%s\n' "$HEARTBEAT_LOG_DIR" )
+}
+
+@test "leftovers: index locks in the source tree, the recorded worktree and devDoc, a stray .tmp and staged devDoc changes are named and left in place" {
+  _stalled 9 implement
+  local g=(git -c user.name=t -c user.email=t@example.invalid) wt="$BATS_TEST_TMPDIR/wt" t l
+  "${g[@]}" -C "$SRC" commit -q --allow-empty -m init
+  "${g[@]}" -C "$SRC" worktree add -q -b wt-972 "$wt"
+  printf '\n[context.Issue-1]\nworktree_path = "%s"\n' "$wt" >> "$DA_HOME/state/p.toml"
+  printf 'x\n' > "$D/x"
+  git -C "$DEVDOC" add Issue-1/x
+  local -a want=()
+  for t in "$SRC:source tree" "$wt:worktree" "$D:devDoc"; do
+    l="$(git -C "${t%%:*}" rev-parse --path-format=absolute --git-path index.lock)"
+    : > "$l"
+    want+=("$(_u <<<"$l") (${t#*:})")
+  done
+  : > "$D/.tmp.left1"
+  _fire
+  [ "$status" -eq 0 ] || { echo "$status $output $stderr" >&2; return 1; }
+  [ "$(_locks_named | sort)" = "$(printf '%s\n' "${want[@]}" | sort)" ] \
+    || { echo "named: $(_locks_named)"; echo "want: ${want[*]}"; cat "$D/STUCK"; } >&2
+  [ "$(_locks_named | sort)" = "$(printf '%s\n' "${want[@]}" | sort)" ]
+  grep -qxF -- "- temp file: $(_native "$D/.tmp.left1")" "$D/STUCK"
+  grep -qxF -- "- staged devDoc changes: 1 path(s) under $(_native "$D")" "$D/STUCK"
+  grep -qxF -- 'Leftovers:   5, none removed or stopped (a lock may belong to another live session)' "$D/STUCK"
+  [[ "$(_detail)" == *'; leftovers 5' ]]
+  # Nothing was removed or unstaged.
+  for t in "$SRC" "$wt" "$D"; do
+    [ -e "$(git -C "$t" rev-parse --path-format=absolute --git-path index.lock)" ]
+  done
+  [ -e "$D/.tmp.left1" ]
+  [ "$(GIT_OPTIONAL_LOCKS=0 git -C "$DEVDOC" diff --cached --name-only)" = Issue-1/x ]
+}
+
+@test "leftovers: a wrapped run of this session still writing is named and left running" {
+  _stalled 9 implement
+  local logs other=1b4e28ba-2fa1-11d2-883f-0016d3cca427 live="" i lr
+  logs="$(_hb_logs)"
+  [ -n "$logs" ]
+  env DEVAGENT_UNATTENDED=1 "CLAUDE_CODE_SESSION_ID=$ID" bash "$PLUGIN_ROOT/libexec/long-run.sh" --merge -- \
+    bash -c 'for i in $(seq 60); do [ -e "$1" ] && exit 0; echo x; sleep 0.5; done' _ "$BATS_TEST_TMPDIR/stop" \
+    > /dev/null 2>&1 3>&- < /dev/null &
+  lr=$!
+  BG+=("$lr")
+  for i in $(seq 200); do
+    live="$(find "$logs" -maxdepth 1 -name "$ID.*.log" -size +0 2>/dev/null | head -1)"
+    [ -z "$live" ] || break
+    sleep 0.1
+  done
+  [ -n "$live" ] || { echo "no live log under $logs" >&2; return 1; }
+  # Controls: a static log of this session, a growing log of another session.
+  printf 'old\n' > "$logs/$ID.static.log"
+  ( for i in $(seq 100); do [ -e "$BATS_TEST_TMPDIR/stop" ] && exit 0; echo y >> "$logs/$other.1.log"; sleep 0.3; done ) 3>&- &
+  BG+=("$!")
+  _fire
+  [ "$status" -eq 0 ] || { echo "$status $output $stderr" >&2; return 1; }
+  [ "$(grep -c '^- wrapped run still writing: ' "$D/STUCK")" -eq 1 ] || { cat "$D/STUCK" >&2; return 1; }
+  grep -qxF -- "- wrapped run still writing: $(_native "$live")" "$D/STUCK"
+  kill -0 "$lr"
+}
+
+@test "leftovers: none seen on a clean fixture" {
+  _stalled 9 implement
+  _fire
+  [ "$status" -eq 0 ] || { echo "$status $output $stderr" >&2; return 1; }
+  grep -qx 'Leftovers:   none seen' "$D/STUCK"
+  ! grep -q '^- ' "$D/STUCK" || false
+  [[ "$(_detail)" != *leftovers* ]]
 }
