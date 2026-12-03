@@ -446,7 +446,7 @@ dispatch is read.
 | `depends_on[].scope`, `.project`, `.issue` | #726, by the split rule above (#887) |
 | `ready`, `ready_via_parent_row`, `depends_on[].resolved` | #727, by the readiness rule in `commands/portfolio.md` |
 | `stuck` | #726, from the issue dir's `STUCK` file; `stuck.kind` #963, by `stuck_kind`'s header rule |
-| `parked` | #963, from the `[parked]` keys of `<devagent_home>/state/<project>.toml`, read by `portfolio.sh` through `_toml.py list-keys` (never written) |
+| `parked` | #963, from the `[parked]` keys of `<devagent_home>/state/<project>.toml`, read by `portfolio.sh` with `_toml.py list-keys`' rules (batched in one `list-keys-many` since #1046; never written) |
 | `checklist`, `next_step`, `next_step_number` | #726, from the issue dir's `checklist.md` |
 | `parse_report[].kind` | #726 (open vocabulary) |
 | `projects[].issues[].actuals`, `projects[].actuals`, top-level `actuals` | #735, copied from `<devagent_home>/actuals.json` (`scripts/actuals.sh`) |

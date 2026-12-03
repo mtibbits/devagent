@@ -2683,6 +2683,30 @@ source_dir` in that shell answers from it without a spawn (contract: the C3
 comment in `scripts/lib/config.sh`). The one staleness window is `config.toml`
 edited between the guard and such a read in the same process.
 
+Since #1046 three more paths read `config.toml` once rather than once per key:
+the in-scope trust entry check (`trust_entry_check`), one tracker transition
+(`transition_route`, `transition_fire` and the GitHub backend's `transition`)
+and `portfolio.sh` before `portfolio.py`. Each primes the keys it will read
+with one batched start into a process-local memo in `config.sh`
+(`config_prime_each`, over every project, through `_toml.py get-each <file>
+<table> <key> [<key>...]`, whose several-key form prints one record per
+(name, key), name-major; `config_prime_keys`, one project's fields through
+`get-many`; `config_prime_list_keys`, through the new `_toml.py list-keys-many
+<file> <table>... [--file <file> <table>...]...`, one `0[<TAB><key>]...` or
+list-keys exit-code record per (file, table)). `config_get_project_field`,
+`config_list_projects` and `config_list_keys` answer from the memo and fall to
+the per-key read on any miss, so every value, tilde expansion and exit code is
+unchanged. The trust check also forms its repo keys in one
+`trust_policy.py key-each` start. The memo is never exported, is keyed on
+`DA_HOME` and `HOME`, stores nothing when its batch fails or cannot be framed,
+and is cleared by its owner before it returns (contract: the #1046 comment in
+`scripts/lib/config.sh`). Counts, measured by `tests/bench/config-reads.sh`
+and pinned at 2 and 10 projects: an in-scope `trust_entry_check` makes 3
+python3 starts, `trust_entry_check_devdoc` 4, a landed GitHub transition 3
+and `portfolio.sh` 3, whatever the number of configured projects. A memo hit
+prints nothing on stderr where a read of a table-valued or unprintable key
+printed `_toml.py`'s line.
+
 Per-call opt-out: `DEVAGENT_SCOPE_GUARD_OVERRIDE=1` — truth-valued, not
 presence-valued (empty/`0`/`false` do not disable), per-call, and NOT a
 substitute for passing the scope: it suppresses the check, it does not correct
