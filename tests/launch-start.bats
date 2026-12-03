@@ -349,7 +349,7 @@ s=importlib.util.spec_from_file_location("m",sys.argv[1]);m=importlib.util.modul
 a=m.claude_argv("devagent","42","Issue-42",m.prompt("devagent","Issue-42","/devagent:pull devagent 42 --origin"))
 sys.stdout.write("\0".join(a[1:])+"\0")' "$PLUGIN_ROOT/scripts/lib/launch_start.py" | od -An -c)"
   [ "$(od -An -c < "$f")" = "$want" ]
-  ! grep -qzE -- '^--(dangerously-skip-permissions|permission-mode|allowedTools|tools)$' "$f"
+  run ! grep -qzE -- '^--(dangerously-skip-permissions|permission-mode|allowedTools|tools)$' "$f"
   # it ran in source_dir
   grep -qzx "PWD=$TGT_SRC" "${f%.argv}.env"
 }
