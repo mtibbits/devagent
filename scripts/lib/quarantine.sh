@@ -61,6 +61,7 @@ declare -gA QUARANTINE_UNGUARDED=(
   [statusreport]=reader [wbs-update]="reader; also reads the active issue's imPlan.md for the auto-add's estimate, never a quarantined one's (#754)" [doctor]=reader [wbs-init]=reader
   [milestones]=reader
   [capture/file]="captures, not issue dirs"
+  [launch-target]="reader; reads the checklist's cleanup row to pick the first command; the session it starts runs the guarded steps (#1154)"
 )
 
 # ---- the marker (the local cache) ------------------------------------------
