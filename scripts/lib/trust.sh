@@ -195,8 +195,10 @@ _trust_key_one() {
 _trust_keys_clear() { unset _TRUST_KEY_SET _TRUST_KEY_RC _TRUST_KEY_VAL; }
 
 # _trust_keys_add <backend> <repo> <host>: one triple for _trust_keys_prime's
-# TRUST_KEYS_ARGS, once.
+# TRUST_KEYS_ARGS, once. A triple holding US is not primed (A8): it could join
+# to another triple's memo key, so its lookup misses and runs `key`.
 _trust_keys_add() {
+  [[ "$1$2$3" != *$'\x1f'* ]] || return 0
   local k="$1"$'\x1f'"$2"$'\x1f'"$3"
   [ -z "${_trust_keys_seen[$k]+x}" ] || return 0
   _trust_keys_seen["$k"]=1

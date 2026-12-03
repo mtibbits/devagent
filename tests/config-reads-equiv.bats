@@ -625,3 +625,25 @@ _pf_shims() {
   cmp "$BATS_TEST_TMPDIR/unprimed.dump" "$PF_DUMP"
   grep -qx 'PORTFOLIO_SOURCE_0=.*/z-src' "$PF_DUMP" && ! grep -q '^PORTFOLIO_DEVDOC_0=' "$PF_DUMP"
 }
+
+@test "trust: a US in a repo or host never joins two key triples in the key memo" {
+  # final review #1: origin a/b keyed on GH_HOST "s<US>github.com" and fork
+  # "a/b<US>s" keyed on github.com join to the same <b> US <r> US <h>; each
+  # lookup must still print what `key` prints for its own triple.
+  _policy
+  {
+    printf '[project.w]\ndevdoc_dir = "%s/w-doc"\n' "$P"
+    printf 'issue_source = { backend = "github", repo = "a/b" }\n'
+    printf 'issue_source_fork = { backend = "github", repo = "a/b\\u001Fs" }\n'
+  } > "$DA_HOME/config.toml"
+  _entry 'trust_locate_host; trust_load' \
+    'config_prime_each issue_source.backend issue_source.repo issue_source_fork.backend issue_source_fork.repo' \
+    "GH_HOST=\$'s\\x1fgithub.com'" '_trust_keys_prime w' \
+    'for t in "a/b|github.com" "a/b|$GH_HOST" "a/b"$'"'"'\x1f'"'"'"s|github.com" "a/b"$'"'"'\x1f'"'"'"s|$GH_HOST"; do' \
+    '  r="${t%%|*}" h="${t#*|}"' \
+    '  m="$(_trust_key_one github "$r" "$h")"; k="$(_trust_py key github "$r" --host "$h")"' \
+    '  [ "$m" = "$k" ] && echo same || printf "DIFF memo=%q key=%q\n" "$m" "$k"' \
+    'done'
+  [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr"; false; }
+  [ "$output" = $'same\nsame\nsame\nsame' ] || { echo "$output"; false; }
+}
