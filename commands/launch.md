@@ -24,8 +24,9 @@ other argument prints the usage.
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/launch.sh" --slash $ARGUMENTS
 ```
 
-Run it with the Bash tool's `timeout: 150000`: a start may take up to 105
-seconds, past the tool's 120-second default.
+Run it with the Bash tool's `timeout: 150000`: a start may take up to 92
+seconds (its 90-second bound plus a 2-second grace), close to the tool's
+120-second default.
 
 Relay by exit status:
 
@@ -104,8 +105,9 @@ digits, `.`, `_` and `-`, or starting with `-`, is never put in a command line: 
    environment (Claude Code's per-session variables, `DEVAGENT_ACTIVE_*`, the
    unattended and watchdog markers), so nothing of this session reaches the new
    one.
-4. It reads the target's own `config.toml` for the project's `source_dir`,
-   `devdoc_dir` and worktree root, and refuses a Windows target.
+4. It refuses a Windows target before reading anything there, then reads the
+   target's own `config.toml` for the project's `source_dir`, `devdoc_dir` and
+   worktree root.
 5. It reads the target's state file and the cleanup row of the issue's active
    revision block in its checklist, and picks the first command:
 
@@ -175,8 +177,10 @@ value from the target is printed with control characters shown as `?`.
 - What Claude Code does to an idle background session after about an hour is
   not yet recorded. If an idle end leaves it `done` with no process, launch no
   longer sees the waiting session; attach it by id.
-- After a phase break, the busy refusal is the normal answer: continue the
-  waiting session with `claude attach`, rather than launching again.
+- After a phase break, the busy refusal is the normal answer. To go on in the
+  same context, `claude attach <id>`; for the fresh session the phase break
+  intends, `claude stop <id>` and launch again, which picks
+  `/devagent:next <project> --auto` from the held state.
 - Two launches at the same moment for one project on one machine are not
   serialised: both can pass the busy check.
 - Logouts and reboots: a background session survives the ssh session that
@@ -191,6 +195,13 @@ value from the target is printed with control characters shown as `?`.
   tree, or for another machine. A session working on the project from
   another folder is not seen.
 - Windows targets are refused (exit 6); start a session there by hand.
+- Launching from a Windows machine (Git Bash) is unverified: the real locator
+  command has not yet crossed Git Bash and Windows OpenSSH to a Linux target.
+- The started session is not marked unattended (`DEVAGENT_UNATTENDED`, #961):
+  it asks its questions in the session instead of holding them, the watchdog
+  does not watch it, and the commands that refuse in a marked session run.
+- A Claude session can run this command itself, not only the operator: the
+  busy check is what stops a second start for the same tree.
 
 ## What a remote machine needs
 

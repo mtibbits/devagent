@@ -390,14 +390,38 @@ tokens and operator hours beyond the reservations are shared by weight 1/priorit
 The types, ranges, rule strings and document are pinned in `docs/configuration.md`
 "Capacity"; #957 reproduces the rule strings.
 
-`[hosts.<name>]` (#1152) names the other machines `/devagent:launch --list` reads: a
+`[hosts.<name>]` (#1152) names the other machines `/devagent:launch` reaches: a
 `hostname` (this machine is the entry whose hostname matches its own, ignoring case) and an
 optional `ssh` destination; `[launch] ssh_program` overrides the ssh program (default:
 Windows OpenSSH under Git Bash when present, else `ssh`). `scripts/lib/hosts.py` refuses an
 invalid table before anything runs (exit 3, one `launch: config: …` line per violation); a
-missing config is no table. Each machine is asked once, in parallel, over one ssh call with
-host-key checking enforced and one fixed remote command. The keys, rules and lines are
-pinned in `docs/configuration.md` "Hosts".
+missing config is no table. An `ssh` destination serves two uses, each one ssh call with
+host-key checking enforced. `--list` asks each machine once, in parallel, with one fixed
+remote command. `<project> <issue> <host>` (#1154) starts a session there with a second
+remote command: a constant locator program under `sh -c`, followed by three values (the
+project name, the issue number and a time budget), each validated to a safe alphabet on
+this machine and quoted for `sh`. Copying `[hosts]` to a machine therefore lets it list
+sessions on the named machines and start them there. The keys, rules and lines are pinned
+in `docs/configuration.md` "Hosts".
+
+**The launcher-to-target contract (#1154).** The locator reads the target's
+`installed_plugins.json` (under `CLAUDE_CONFIG_DIR`, else `~/.claude`). It picks the
+installed devagent with the highest version and prints one header line,
+`devagent-launch v1 <version> <installPath>`, or `devagent-launch v1 -` when none is
+installed. It then runs that install's `scripts/launch-target.sh <project> <n> <secs>`,
+which prints exactly one JSON answer: `{"v": 1, "result", "code", "reason", "project",
+"issue", …}`. `reason` decides the launcher's exit:
+- `started`: 0;
+- `busy` and `finished`: 7;
+- `config`, `bad-issue-id`, `not-configured`, `no-origin`, `state-unreadable`,
+  `agents-unreadable` and `windows`: 6;
+- `untrusted`, `bg-error`, `not-listed` and `listed-failed`: 8.
+
+The launcher derives the exit from `reason`, never from the answer's `code`. Two cases
+are reported as "cannot answer" (exit 6): an answer with `v` above 1, which means the
+target's devagent is newer, and a missing header. Every reason, its required keys and
+every message live in `scripts/lib/launch_start.py`; `commands/launch.md` gives the
+operator's view.
 
 ### 3.3 Per-project state (`~/.claude/devagent/state/<project>.toml`)
 
