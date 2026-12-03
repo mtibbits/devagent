@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The rules and text of /devagent:launch <project> <issue> <host> (#1154).
 
+    launch_start.py sanitize <text>
     launch_start.py result <reason> [key=value ...]
     launch_start.py decide <dir> <project> <n> <issue-id> <state> <glyph|none>
                            <agents-rc> <source_dir> <worktree-root|-> <0|1 windows>
@@ -426,6 +427,9 @@ def main(argv):
         sys.stdout.write(o)
         sys.stderr.write(e)
         return code
+    if cmd == "sanitize" and len(argv) == 2:
+        sys.stdout.write(sanitize(argv[1]) + "\n")
+        return 0
     if cmd == "result" and len(argv) >= 2:
         keys = dict(a.split("=", 1) for a in argv[2:] if "=" in a)
         _print(result(argv[1], **keys))
