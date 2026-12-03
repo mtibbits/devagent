@@ -213,7 +213,7 @@ emit_candidates() {
         question|watchdog) ;;
         *)
           local reason
-          reason="$(awk '/^Reason:/{sub(/^Reason:[ ]*/,""); print; exit}' "${s}")"
+          reason="$(stuck_header_value "${s}" Reason)" || reason=""
           [[ -z "${reason}" ]] && reason="${issue_name} STUCK"
           local body
           body="$(tr '\n' ' ' <"${s}" | tr -s ' ')"

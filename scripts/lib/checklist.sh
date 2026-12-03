@@ -699,8 +699,8 @@ stuck_kind() {
 }
 
 # stuck_header_value <file> <key> — #962: the shared reader of a STUCK-shaped
-# header (a STUCK or a question record; status.sh, preship-verified-head.sh,
-# reap.sh and portfolio.py still read theirs by hand): the first non-empty `<key>:` value in
+# header (a STUCK or a question record; preship-verified-head.sh and
+# portfolio.py still read theirs by hand): the first non-empty `<key>:` value in
 # the lines before the first blank line or `## ` heading, CR and surrounding
 # blanks stripped. Prints nothing when there is none or the file is unreadable.
 stuck_header_value() {
@@ -759,30 +759,21 @@ stuck_umask_mode() { printf '%o\n' "$(( 0666 & ~8#$(umask) ))"; }
 # removed; a writer killed before the rename can leave a `.tmp.*` beside STUCK.
 # 0, or 1 with `stuck_write: cannot write <issue-dir>/STUCK` on stderr.
 stuck_write() {
-  local dir="$1" kind="${6:-}" body="${7:-}" s="$1/STUCK" created tmp try
-  if ! created="$(date -Iseconds)" || ! tmp="$(mktemp "$dir/.tmp.XXXXXX" 2>/dev/null)"; then
-    printf 'stuck_write: cannot write %s\n' "$s" >&2
-    return 1
+  local dir="$1" kind="${6:-}" body="${7:-}" s="$1/STUCK" created tmp="" try rc=1
+  if created="$(date -Iseconds)" && tmp="$(mktemp "$dir/.tmp.XXXXXX" 2>/dev/null)" \
+     && { stuck_render "$2" "$3" "$4" "$5" "$created" "$kind" \
+            && { [[ -z "$body" ]] || { printf '\n' && cat -- "$body"; }; }; } > "$tmp" \
+     && chmod "$(stuck_umask_mode)" "$tmp" \
+     && ! [[ -L "$s" || ( -e "$s" && ! -f "$s" ) ]]; then
+    for try in 1 2 3 4 5; do
+      mv -f -- "$tmp" "$s" 2>/dev/null && return 0
+      [[ "$try" == 5 ]] || sleep 0.2
+    done
+    cat -- "$tmp" > "$s" && rc=0
   fi
-  if ! { stuck_render "$2" "$3" "$4" "$5" "$created" "$kind" \
-           && { [[ -z "$body" ]] || { printf '\n' && cat -- "$body"; }; }; } > "$tmp" \
-     || ! chmod "$(stuck_umask_mode)" "$tmp" \
-     || [[ -L "$s" || ( -e "$s" && ! -f "$s" ) ]]; then
-    rm -f -- "$tmp"
-    printf 'stuck_write: cannot write %s\n' "$s" >&2
-    return 1
-  fi
-  for try in 1 2 3 4 5; do
-    mv -f -- "$tmp" "$s" 2>/dev/null && return 0
-    [[ "$try" == 5 ]] || sleep 0.2
-  done
-  if cat -- "$tmp" > "$s"; then
-    rm -f -- "$tmp"
-    return 0
-  fi
-  rm -f -- "$tmp"
-  printf 'stuck_write: cannot write %s\n' "$s" >&2
-  return 1
+  [[ -z "$tmp" ]] || rm -f -- "$tmp"
+  (( rc == 0 )) || printf 'stuck_write: cannot write %s\n' "$s" >&2
+  return "$rc"
 }
 
 # hold_guard <caller> <issue-dir> — #963: returns 0 unless the issue is held on

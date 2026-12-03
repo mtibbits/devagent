@@ -165,8 +165,22 @@ wd_project_table() {
   esac
 }
 
+# wd_transcript <path> — WD_TRANSCRIPT: <path> through `cygpath -u` where that
+# exists; WD_BASE: its file name; WD_STEM: the name without `.jsonl`. Returns 1
+# when the name is not <session id>.jsonl, the id a UUID.
+wd_transcript() {
+  local converted=""
+  WD_TRANSCRIPT="$1"
+  if command -v cygpath >/dev/null 2>&1; then
+    converted="$(cygpath -u -- "$1" 2>/dev/null)" || converted=""
+    [[ -z "$converted" ]] || WD_TRANSCRIPT="$converted"
+  fi
+  WD_BASE="${WD_TRANSCRIPT##*/}" WD_STEM="${WD_BASE%.jsonl}"
+  [[ "$WD_BASE" == *.jsonl && "$WD_STEM" =~ $HEARTBEAT_ID_RE ]]
+}
+
 cmd_check() {
-  local project issue transcript="" since="" now="" converted
+  local project issue transcript="" since="" now=""
   local -a pos=()
   while (( $# )); do
     case "$1" in
@@ -197,15 +211,10 @@ cmd_check() {
   # The transcript: the flag, else the variable; never both.
   [[ -n "$transcript" ]] || transcript="${DEVAGENT_WATCHDOG_TRANSCRIPT:-}"
   [[ -n "$transcript" ]] || wd_usage "no transcript: pass --transcript <path> or set DEVAGENT_WATCHDOG_TRANSCRIPT"
-  if command -v cygpath >/dev/null 2>&1; then
-    converted="$(cygpath -u -- "$transcript" 2>/dev/null)" || converted=""
-    [[ -z "$converted" ]] || transcript="$converted"
-  fi
-  local base="${transcript##*/}" stem
-  stem="${base%.jsonl}"
-  if [[ "$base" != *.jsonl ]] || ! [[ "$stem" =~ $HEARTBEAT_ID_RE ]]; then
-    wd_usage "the transcript must be a file named <session id>.jsonl, the id a UUID; got '$base'"
-  fi
+  wd_transcript "$transcript" \
+    || wd_usage "the transcript must be a file named <session id>.jsonl, the id a UUID; got '$WD_BASE'"
+  transcript="$WD_TRANSCRIPT"
+  local stem="$WD_STEM"
 
   local since_epoch="" rc=0
   if [[ -n "$since" ]]; then
@@ -369,7 +378,7 @@ FIRE_PROBLEMS=()
 # Leftovers (Task 4): what the killed session may have left, named and never
 # touched. A changed log size within WD_FIRE_SETTLE seconds is a run still writing.
 WD_FIRE_SETTLE=3
-FIRE_LEFT=() FIRE_LOCKS_SEEN=() FIRE_WT="" FIRE_SPIKE=""
+FIRE_LEFT=() FIRE_LOCKS_SEEN=()
 
 # wd_native <path> — the native form a Windows reader takes (`cygpath -m`) where
 # cygpath exists, else the path unchanged.
@@ -393,13 +402,37 @@ _fire_session_of() {
   awk '{ sub(/\r$/, "") } body { print; exit } /^[ \t]*$/ { body = 1 }' "$1" 2>/dev/null || true
 }
 
-# _fire_own <issue-dir> — 0 when its STUCK is this session's watchdog STUCK.
+# _fire_own <issue-dir> <kind> — 0 when its STUCK, of <kind> (stuck_kind), is this
+# session's watchdog STUCK.
 _fire_own() {
   local first
-  [[ "$(stuck_kind "$1")" == watchdog ]] || return 1
+  [[ "$2" == watchdog ]] || return 1
   first="$(_fire_session_of "$1/STUCK")"
   [[ "$first" =~ ^Session:[[:space:]]+([^[:space:]]+)[[:space:]]*$ ]] || return 1
   [[ "${BASH_REMATCH[1],,}" == "$FIRE_ID" ]]
+}
+
+# _fire_another <kind> <STUCK> — exit 5's heads: another STUCK, left as it is.
+_fire_another() {
+  FIRE_CODE=5 FIRE_HEAD="no STUCK: another STUCK at $(wd_native "$2") (kind $1)"
+  FIRE_LOG_HEAD="no STUCK: another STUCK (kind $1)"
+}
+
+# _fire_refused <code> — 0 when <code> is the writer's host, try-later or
+# quarantine refusal. Looked up only for a failed writer: each lookup forks.
+_fire_refused() {
+  local c_host c_try c_quar
+  c_host="$(trust_exit_code host)" || c_host=9
+  c_try="$(trust_exit_code try-later)" || c_try=10
+  c_quar="$(trust_exit_code quarantine-refused)" || c_quar=11
+  [[ "$1" == "$c_host" || "$1" == "$c_try" || "$1" == "$c_quar" ]]
+}
+
+# _fire_waiting <tool> <where> — one `Waiting on:` body line.
+_fire_waiting() {
+  local what="a permission prompt or a call that never returned"
+  [[ "$1" != AskUserQuestion ]] || what="an unanswered AskUserQuestion"
+  printf 'Waiting on:  %s in %s: %s\n' "$1" "$2" "$what"
 }
 
 # _fire_active_row <checklist> <N> — "<glyph> <name>" of row N in the active
@@ -489,25 +522,29 @@ _fire_lock() {
   _fire_left "- index lock: $(wd_native "$lock") ($2)"
 }
 
-# _fire_trees <project> <issue> — sets FIRE_WT and FIRE_SPIKE to the issue's
-# recorded worktree_path and spike_worktree_path by state_issue_get's rule (a
-# [context.<issue>] value wins, even empty; else the top-level key while <issue> is
-# the active issue; else empty), in ONE parse of the state file (get-many):
-# state_issue_get forks this large shell several times per key, seconds apiece on
-# Git Bash. Returns 1 when the state cannot be read (state_issue_get's die or its
-# unparseable-file exit).
-_fire_trees() {
-  local f out st key val
+# _fire_tree_locks <project> <issue> — _fire_lock the issue's recorded
+# worktree_path ("worktree") and spike_worktree_path ("spike worktree"), read by
+# state_issue_get's rule (a [context.<issue>] value wins, even empty; else the
+# top-level key while <issue> is the active issue; else empty), in ONE parse of
+# the state file (get-many): state_issue_get forks this large shell several times
+# per key, seconds apiece on Git Bash. Records are split by mapfile and parameter
+# expansion, never an IFS read (register Issue-782). Returns 1, naming no lock,
+# when the state cannot be read (state_issue_get's die or its unparseable-file exit).
+_fire_tree_locks() {
+  local f out rec key val label
+  local -a recs=()
   local -A got=()
-  FIRE_WT="" FIRE_SPIKE=""
   _state_issue_id_ok "$2" || return 1
   f="$(state_path "$1")" || return 1
   [[ -f "$f" ]] || return 0
   out="$(_state_toml get-many "$f" "context.$2.worktree_path" "context.$2.spike_worktree_path" \
     active_issue worktree_path spike_worktree_path 2>/dev/null)" || return 1
-  while IFS=$'\t' read -r st key val; do
-    if [[ "$st" == 0 ]]; then got["$key"]="$val"; fi
-  done <<<"$out"
+  [[ -z "$out" ]] || mapfile -t recs <<<"$out"
+  for rec in ${recs[@]+"${recs[@]}"}; do
+    [[ "${rec%%$'\t'*}" == 0 ]] || continue
+    rec="${rec#*$'\t'}"
+    got["${rec%%$'\t'*}"]="${rec#*$'\t'}"
+  done
   for key in worktree_path spike_worktree_path; do
     if [[ -n "${got[context.$2.$key]+set}" ]]; then
       val="${got[context.$2.$key]}"
@@ -516,7 +553,10 @@ _fire_trees() {
     else
       val=""
     fi
-    if [[ "$key" == worktree_path ]]; then FIRE_WT="$val"; else FIRE_SPIKE="$val"; fi
+    case "$val" in
+      ''|'""'|null) ;;
+      *) label="${key%_path}"; _fire_lock "$val" "${label//_/ }" ;;
+    esac
   done
 }
 
@@ -581,16 +621,10 @@ cmd_fire() {
   project="${pos[0]}" issue="${pos[1]}"
   [[ "$project" =~ $WD_NAME_RE ]] || wd_usage "<project> must match $WD_NAME_RE"
   [[ "$issue" =~ $WD_NAME_RE ]] || wd_usage "<issue> must match $WD_NAME_RE"
-  if command -v cygpath >/dev/null 2>&1; then
-    local converted
-    converted="$(cygpath -u -- "$transcript" 2>/dev/null)" || converted=""
-    [[ -z "$converted" ]] || transcript="$converted"
-  fi
-  local base="${transcript##*/}" stem
-  stem="${base%.jsonl}"
-  if [[ "$base" != *.jsonl ]] || ! [[ "$stem" =~ $HEARTBEAT_ID_RE ]]; then
-    wd_usage "the transcript must be a file named <session id>.jsonl, the id a UUID"
-  fi
+  wd_transcript "$transcript" \
+    || wd_usage "the transcript must be a file named <session id>.jsonl, the id a UUID"
+  transcript="$WD_TRANSCRIPT"
+  local stem="$WD_STEM"
   wd_project_table "$project" || wd_usage_relay "$WD_TABLE_ERR" "$WD_TABLE_OUT"
   # The fields the line will carry, with a fixed detail: the raw reason never
   # reaches the check, and a null step or question is an absent key.
@@ -694,25 +728,19 @@ cmd_fire() {
   # the writer, so the writer's own temp is never seen. Nothing is removed.
   FIRE_STAGE=leftovers
   local -a left=("Leftovers:   none seen")
-  local v f k look2 sz p
+  local v f look2 sz p
   rc=0
   v="$(config_get_project_field "$project" source_dir 2>/dev/null)" || rc=$?
   (( rc != 0 )) || [[ -z "$v" ]] || _fire_lock "$v" "source tree"
-  if _fire_trees "$project" "$issue"; then
-    case "$FIRE_WT" in ''|'""'|null) ;; *) _fire_lock "$FIRE_WT" worktree ;; esac
-    case "$FIRE_SPIKE" in ''|'""'|null) ;; *) _fire_lock "$FIRE_SPIKE" "spike worktree" ;; esac
-  else
-    FIRE_PROBLEMS+=("worktree state unreadable")
-  fi
+  _fire_tree_locks "$project" "$issue" || FIRE_PROBLEMS+=("worktree state unreadable")
   if [[ -n "$idir" ]]; then
     _fire_lock "$idir" devDoc
     for f in "$idir"/.tmp.*; do
       if [[ -e "$f" || -L "$f" ]]; then _fire_left "- temp file: $(wd_native "$f")"; fi
     done
-    k="$(devdoc_git_ro -C "$idir" diff --cached --name-only -z -- . 2>/dev/null | tr -cd '\0' | wc -c)" || k=0
-    k="${k//[[:space:]]/}"
-    [[ "$k" =~ ^[0-9]+$ ]] || k=0
-    (( k == 0 )) || _fire_left "- staged devDoc changes: $k path(s) under $(wd_native "$idir")"
+    local -a staged=()
+    mapfile -d '' -t staged < <(devdoc_git_ro -C "$idir" diff --cached --name-only -z -- . 2>/dev/null)
+    (( ${#staged[@]} == 0 )) || _fire_left "- staged devDoc changes: ${#staged[@]} path(s) under $(wd_native "$idir")"
   fi
   if (( ! logs_ok )); then
     FIRE_PROBLEMS+=("wrapped runs not checked: no heartbeat root")
@@ -740,7 +768,7 @@ cmd_fire() {
   if [[ -n "$idir" ]]; then
     FIRE_STAGE=decide
     kind="$(stuck_kind "$idir")" || kind=stuck
-    if _fire_own "$idir"; then
+    if _fire_own "$idir" "$kind"; then
       FIRE_CODE=0 FIRE_HEAD="STUCK $(wd_native "$stuck")" rerun=1
       FIRE_PROBLEMS+=("re-run: STUCK kept")
       local s_step s_num gl=""
@@ -754,8 +782,7 @@ cmd_fire() {
         FIRE_PROBLEMS+=("row mismatch: the STUCK names step ${s_step//[[:cntrl:]]/ }, the [!] row is ${gl#*:}")
       fi
     elif [[ "$kind" != none ]]; then
-      FIRE_CODE=5 FIRE_HEAD="no STUCK: another STUCK at $(wd_native "$stuck") (kind $kind)"
-      FIRE_LOG_HEAD="no STUCK: another STUCK (kind $kind)"
+      _fire_another "$kind" "$stuck"
     elif [[ ! -f "$ck" ]]; then
       FIRE_CODE=1 FIRE_HEAD="no STUCK: no checklist at $(wd_native "$ck")"
     elif ! cur="$(checklist_current_step "$ck")"; then
@@ -766,7 +793,7 @@ cmd_fire() {
       if [[ "$dv" == v1 && "$dp" == "$project" && "$di" == "$issue" && -n "$dname" ]]; then
         if rec_g="$(checklist_active_step_state_by_name "$ck" "$dname")" \
            && [[ "$(checklist_step_num_by_name "$ck" "$dname")" == "$dn" ]]; then
-          rec_ok=1
+          rec_ok=1 dispatch_txt="dispatched $dn $dname"
         else
           dispatch_txt="dispatched $dn $dname, not a row of the active block"
         fi
@@ -784,19 +811,12 @@ cmd_fire() {
       else
         cur_g="${row:0:1}" cur_name="${row:2}"
         if (( rec_ok )) && [[ "$dn" == "$cur" ]]; then
-          mark="$cur_name" dispatch_txt="dispatched $dn $dname"
+          mark="$cur_name"
+        elif [[ "$cur_g" == '?' || "$cur_g" == P ]]; then
+          FIRE_CODE=5 FIRE_HEAD="no STUCK: no row to mark (step $cur $cur_name is [$cur_g])"
         else
-          if (( rec_ok )); then
-            case "$rec_g" in
-              x|-) dispatch_txt="dispatched $dn $dname, which is [$rec_g]" ;;
-              *)   dispatch_txt="dispatched $dn $dname" ;;
-            esac
-          fi
-          if [[ "$cur_g" == '?' || "$cur_g" == P ]]; then
-            FIRE_CODE=5 FIRE_HEAD="no STUCK: no row to mark (step $cur $cur_name is [$cur_g])"
-          else
-            mark="$cur_name" dispatch_txt+="; marked $cur $cur_name"
-          fi
+          if (( rec_ok )) && [[ "$rec_g" == [x-] ]]; then dispatch_txt+=", which is [$rec_g]"; fi
+          mark="$cur_name" dispatch_txt+="; marked $cur $cur_name"
         fi
       fi
     fi
@@ -806,45 +826,32 @@ cmd_fire() {
   if [[ -n "$mark" ]]; then
     FIRE_STAGE=body
     FIRE_BODY="$(mktemp "${TMPDIR:-/tmp}/watchdog-fire.XXXXXX")"
-    local what
     {
       printf 'Session:     %s\n' "$FIRE_ID"
-      if [[ -n "$w_tool" ]]; then
-        what="a permission prompt or a call that never returned"
-        [[ "$w_tool" != AskUserQuestion ]] || what="an unanswered AskUserQuestion"
-        printf 'Waiting on:  %s in the transcript: %s\n' "$w_tool" "$what"
-      fi
-      if [[ -n "$w_sub" ]]; then
-        what="a permission prompt or a call that never returned"
-        [[ "$w_sub_tool" != AskUserQuestion ]] || what="an unanswered AskUserQuestion"
-        printf 'Waiting on:  %s in subagent %s: %s\n' "$w_sub_tool" "$w_sub" "$what"
-      fi
+      [[ -z "$w_tool" ]] || _fire_waiting "$w_tool" "the transcript"
+      [[ -z "$w_sub" ]] || _fire_waiting "$w_sub_tool" "subagent $w_sub"
       [[ -z "$tr_note" ]] || printf 'Transcript:  %s\n' "$tr_note"
       printf '%s\n' "${left[@]}"
     } > "$FIRE_BODY"
 
     FIRE_STAGE=writer
-    local wrc=0 c_host c_try c_quar k2
+    local wrc=0 k2
     _fire_child writer bash "$PLUGIN_ROOT/scripts/checklist-stuck.sh" --kind watchdog --body-file "$FIRE_BODY" \
       --name "$mark" -- "$idir" \
       "killed by the launcher's watchdog: $progress; $dispatch_txt; launcher: $FIRE_REASON" \
       > /dev/null || wrc=$?
-    c_host="$(trust_exit_code host)" || c_host=9
-    c_try="$(trust_exit_code try-later)" || c_try=10
-    c_quar="$(trust_exit_code quarantine-refused)" || c_quar=11
     if [[ "$wrc" == 0 ]]; then
       FIRE_CODE=0 FIRE_HEAD="STUCK $(wd_native "$stuck")" FIRE_STEP="$mark" written=1
-    elif [[ "$wrc" == "$c_host" || "$wrc" == "$c_try" || "$wrc" == "$c_quar" ]]; then
+    elif _fire_refused "$wrc"; then
       FIRE_CODE="$wrc" FIRE_HEAD="no STUCK: writer refused (exit $wrc)" refused=1
     else
       echo "watchdog: fire: the STUCK writer exited $wrc; reading STUCK back" >&2 || true
       k2="$(stuck_kind "$idir")" || k2=stuck
-      if _fire_own "$idir"; then
+      if _fire_own "$idir" "$k2"; then
         FIRE_CODE=1 FIRE_HEAD="STUCK $(wd_native "$stuck") (writer exit $wrc after writing)" FIRE_STEP="$mark"
         FIRE_LOG_HEAD="STUCK (writer exit $wrc after writing)"
       elif [[ "$k2" != none ]]; then
-        FIRE_CODE=5 FIRE_HEAD="no STUCK: another STUCK at $(wd_native "$stuck") (kind $k2)"
-        FIRE_LOG_HEAD="no STUCK: another STUCK (kind $k2)"
+        _fire_another "$k2" "$stuck"
       else
         FIRE_CODE=1 FIRE_HEAD="no STUCK: writer failed (exit $wrc)"
       fi

@@ -58,8 +58,7 @@ def field(value: object, pattern: "re.Pattern[str]", fallback: str) -> str:
     return fallback
 
 
-def emit(out: list, line: str) -> None:
-    out.append(line)
+def emit(line: str) -> None:
     sys.stdout.buffer.write(line.encode("utf-8", errors="replace") + b"\n")
     sys.stdout.buffer.flush()
 
@@ -120,7 +119,7 @@ def pending_tool(recs: list):
     while start - 1 >= 0 and recs[start - 1][0] == "assistant":
         start -= 1
     answered = set()
-    for rtype, content in recs[start:]:
+    for rtype, content in recs[last_asst + 1:]:
         if rtype != "user":
             continue
         for block in content:
@@ -175,19 +174,18 @@ def main(argv: list) -> int:
         sys.stderr.write("_watchdog_fire.py: usage: " + USAGE + "\n")
         return 2
     transcript = args[0]
-    out = []
     problems = []
 
     if reason_file is None:
         raw = sys.stdin.buffer.read()
-        emit(out, "reason " + clean_reason(raw))
+        emit("reason " + clean_reason(raw))
     else:
         try:
             with open(reason_file, "rb") as f:
                 raw = f.read(REASON_FILE_MAX_BYTES)
-            emit(out, "reason " + clean_reason(raw))
+            emit("reason " + clean_reason(raw))
         except OSError:
-            emit(out, "reason (reason file unreadable)")
+            emit("reason (reason file unreadable)")
             problems.append("problem reason file unreadable")
 
     notes = []
@@ -201,7 +199,7 @@ def main(argv: list) -> int:
             except OSError:
                 notes.append("note transcript unreadable")
         if tool is not None:
-            emit(out, "waiting transcript " + tool)
+            emit("waiting transcript " + tool)
 
         stem_path = transcript[:-len(".jsonl")] if transcript.endswith(".jsonl") else transcript
         sub = os.path.join(stem_path, "subagents")
@@ -215,14 +213,14 @@ def main(argv: list) -> int:
                     notes.append("note subagents unreadable")
                 if sub_tool is not None:
                     base = os.path.basename(newest)[:-len(".jsonl")]
-                    emit(out, "waiting subagent:" + field(base, STEM_RE, "<unnamed>") + " " + sub_tool)
+                    emit("waiting subagent:" + field(base, STEM_RE, "<unnamed>") + " " + sub_tool)
     except Exception as exc:  # noqa: BLE001 - any scan failure is reported, never fatal
         problems.append("problem transcript scan failed (" + type(exc).__name__ + ")")
 
     for line in notes:
-        emit(out, line)
+        emit(line)
     for line in problems:
-        emit(out, line)
+        emit(line)
     return 0
 
 

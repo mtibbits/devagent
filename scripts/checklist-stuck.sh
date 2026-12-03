@@ -38,12 +38,10 @@ while [[ $# -gt 0 ]]; do
   esac
   case "$1" in
     --step)
-      [[ "${2:-}" =~ ^[0-9]+$ && -n "${3:-}" ]] \
-        || { echo "checklist-stuck.sh: --step needs a step number and name" >&2; exit 2; }
+      [[ "${2:-}" =~ ^[0-9]+$ && -n "${3:-}" ]] || _opt_err "--step needs a step number and name"
       step="$2"; step_name="$3"; shift 3 ;;
     --name)
-      [[ -n "${2:-}" ]] \
-        || { echo "checklist-stuck.sh: --name needs a step name" >&2; exit 2; }
+      [[ -n "${2:-}" ]] || _opt_err "--name needs a step name"
       by_name="$2"; shift 2 ;;
     --kind)
       [[ "${2:-}" =~ ^[a-z][a-z0-9-]{0,31}$ && "$2" != question ]] \
