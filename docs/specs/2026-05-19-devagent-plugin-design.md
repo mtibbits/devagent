@@ -2451,7 +2451,10 @@ unreadable)`. `fire` writes the issue's `Kind: watchdog` STUCK (§5.3) through
 9 10 11  the writer's host / try-later / quarantine refusal (§3.8, read through trust_exit_code); line attempted
 ```
 
-On every exit but 2, stdout is one line: the line's `detail`. `fire`'s own
+On every exit but 2, stdout is one line: the line's `detail`, printed after
+the line is appended. A stdout or stderr that is closed or a broken pipe (a
+launcher that died while `fire` ran) does not stop the line or change the code.
+`fire`'s own
 stderr lines start `watchdog: `; a child's stderr is relayed raw after a
 `watchdog: fire: stage <stage>, exit <c>; its stderr follows` line.
 

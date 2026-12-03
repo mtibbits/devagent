@@ -379,6 +379,20 @@ PY
   [[ "$(_reason)" == *'no dispatch recorded; marked 9 implement'* ]] || { echo "$(_reason)" >&2; return 1; }
 }
 
+# Final review (Minor 6, re-graded): the issue's Reason rule says a heartbeat
+# that cannot be read is noted in STUCK and in detail, never as "none recorded".
+@test "which row: an unreadable dispatch record is noted in STUCK and in detail; the first unfinished row is marked" {
+  _stalled 9 implement
+  rm -f "$WDD/dispatch"
+  mkdir "$WDD/dispatch"
+  _old "$WDD/dispatch"
+  _fire
+  [ "$status" -eq 0 ] || { echo "$status $output $stderr" >&2; return 1; }
+  [ "$(_row 9)" = '!' ]
+  [[ "$(_reason)" == *'dispatch record unreadable; marked 9 implement'* ]] || { echo "$(_reason)" >&2; return 1; }
+  [[ "$(_detail)" == *'; heartbeat unreadable'* ]] || { _detail >&2; return 1; }
+}
+
 @test "which row: a dispatch record for another issue counts as none recorded" {
   _stalled 9 implement
   _dispatch 12 commit Issue-2
@@ -532,6 +546,18 @@ _forged() {
   [ "$status" -eq 0 ]
 }
 
+# Final review (Important 1): a launcher that dies while fire runs leaves fire's
+# stdout a broken pipe. The line must still land, and fire still exit 0.
+@test "notification: with fire's stdout gone before it prints (its launcher gone), the line still lands and fire exits 0" {
+  _stalled 9 implement
+  run bash -c 'bash "$1" fire p Issue-1 --transcript "$2" --reason r 2> "$3" | true; echo "rc=${PIPESTATUS[0]}"' _ \
+    "$WATCHDOG" "$TR" "$BATS_TEST_TMPDIR/fe"
+  [ "$output" = "rc=0" ] || { echo "$output" >&2; cat "$BATS_TEST_TMPDIR/fe" >&2; return 1; }
+  [ "$(_row 9)" = '!' ]
+  [ "$(_lines)" -eq 1 ]
+  [[ "$(_detail)" == "STUCK $(_native "$D/STUCK"); session $ID; r"* ]]
+}
+
 @test "notification: a two-line quoted reason from native python3 via --reason-file is recorded on one line" {
   _stalled 9 implement
   local sh="$BASH"
@@ -656,6 +682,23 @@ STUB
   [ -e "$D/witness" ]
   [ "$status" -eq 5 ] || { echo "$status $output $stderr" >&2; return 1; }
   [[ "$(_detail)" == "no STUCK: another STUCK at $(_native "$D/STUCK") (kind question);"* ]]
+  grep -qE '^- [0-9-]+ [0-9:]+  watchdog: killed by the launcher.s watchdog: no STUCK: another STUCK \(kind question\)$' "$CK"
+}
+
+# Final review (Important 1): with fd 2 closed, the read-back's own stderr note
+# must not end fire through errexit.
+@test "fail closed: with stderr closed, a writer exit of operator-question still reads as another STUCK" {
+  _stalled 9 implement
+  _tree
+  cat > "$TREE/scripts/checklist-stuck.sh" <<'STUB'
+#!/usr/bin/env bash
+while [ "$1" != -- ]; do shift; done
+printf 'Kind:        question\nStep:        9 implement\nReason:      r\n\n## Question\n\nq\n' > "$2/STUCK"
+exit 12
+STUB
+  run bash -c 'bash "$1" fire p Issue-1 --transcript "$2" --reason r 2>&-' _ "$TREE/scripts/watchdog.sh" "$TR"
+  [ "$status" -eq 5 ] || { echo "$status $output" >&2; return 1; }
+  [[ "$(_detail)" == "no STUCK: another STUCK at $(_native "$D/STUCK") (kind question);"* ]] || { _detail >&2; return 1; }
   grep -qE '^- [0-9-]+ [0-9:]+  watchdog: killed by the launcher.s watchdog: no STUCK: another STUCK \(kind question\)$' "$CK"
 }
 

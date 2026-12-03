@@ -437,20 +437,22 @@ _fire_child() {
   return "$rc"
 }
 
-# _fire_line — the one `stuck` line: print the detail on stdout, then append it.
-# Returns the appender's status.
+# _fire_line — the one `stuck` line: append it, then print the detail on stdout.
+# Append first: the line is the durable record, stdout may be gone (a dead
+# launcher). Returns the appender's status; a failed print changes nothing.
 _fire_line() {
-  local detail p
+  local detail p rc=0
   local -a f
   FIRE_LINE_DONE=1
   detail="$FIRE_HEAD; session $FIRE_ID; $FIRE_REASON"
   for p in "${FIRE_PROBLEMS[@]}"; do detail+="; $p"; done
   detail="${detail//[[:cntrl:]]/ }"
-  printf '%s\n' "$detail"
   f=(event=stuck "project=$FIRE_PROJECT" "issue=$FIRE_ISSUE")
   [[ -z "$FIRE_STEP" ]] || f+=("step=$FIRE_STEP")
   f+=("detail=$detail")
-  notify_append "${f[@]}"
+  notify_append "${f[@]}" || rc=$?
+  printf '%s\n' "$detail" 2>/dev/null || true
+  return "$rc"
 }
 
 # _fire_exit — fire's only EXIT trap: remove the body temp and, when the line was
@@ -604,6 +606,12 @@ cmd_fire() {
   esac
 
   FIRE_ID="${stem,,}" FIRE_PROJECT="$project" FIRE_ISSUE="$issue"
+  # A launcher that dies while fire runs leaves stdout or stderr a broken pipe.
+  # SIGPIPE would end fire through the EXIT trap and lose or mislabel the line;
+  # caught by a no-op, a write to it fails with EPIPE instead. Caught, not
+  # ignored ('' would pass SIG_IGN on to every child, which then cannot reset it
+  # and whose own `| head` pipes would fail with write errors).
+  trap ':' PIPE
   trap _fire_exit EXIT
   # The children's stderr is held here and relayed after fire's stage line.
   FIRE_ERR="$(mktemp "${TMPDIR:-/tmp}/watchdog-fire-err.XXXXXX" 2>/dev/null)" || FIRE_ERR=""
@@ -647,10 +655,10 @@ cmd_fire() {
   fi
 
   FIRE_STAGE=dispatch
-  local dv="" dp="" di="" dn="" dname=""
+  local dv="" dp="" di="" dn="" dname="" d_bad=0
   if [[ -n "$hbdir" && ( -e "$hbdir/dispatch" || -L "$hbdir/dispatch" ) ]]; then
     { read -r dv dp di dn dname _ < "$hbdir/dispatch"; } 2>/dev/null || [[ -n "$dv" ]] \
-      || FIRE_PROBLEMS+=("heartbeat unreadable")
+      || { d_bad=1; FIRE_PROBLEMS+=("heartbeat unreadable"); }
     dv="${dv//[[:cntrl:]]/}" dp="${dp//[[:cntrl:]]/ }" di="${di//[[:cntrl:]]/ }"
     dn="${dn//[[:cntrl:]]/ }" dname="${dname//[[:cntrl:]]/ }"
   fi
@@ -764,6 +772,8 @@ cmd_fire() {
         fi
       elif [[ "$dv" == v1 && -n "$dp" && -n "$di" ]]; then
         dispatch_txt="dispatch record names $dp $di"
+      elif (( d_bad )); then
+        dispatch_txt="dispatch record unreadable"
       else
         dispatch_txt="no dispatch recorded"
       fi
@@ -827,7 +837,7 @@ cmd_fire() {
     elif [[ "$wrc" == "$c_host" || "$wrc" == "$c_try" || "$wrc" == "$c_quar" ]]; then
       FIRE_CODE="$wrc" FIRE_HEAD="no STUCK: writer refused (exit $wrc)" refused=1
     else
-      echo "watchdog: fire: the STUCK writer exited $wrc; reading STUCK back" >&2
+      echo "watchdog: fire: the STUCK writer exited $wrc; reading STUCK back" >&2 || true
       k2="$(stuck_kind "$idir")" || k2=stuck
       if _fire_own "$idir"; then
         FIRE_CODE=1 FIRE_HEAD="STUCK $(wd_native "$stuck") (writer exit $wrc after writing)" FIRE_STEP="$mark"
