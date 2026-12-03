@@ -121,3 +121,274 @@ _dump_through_ssh() {
   run -127 --separate-stderr env HOME="$TGT_HOME" CLAUDE_CONFIG_DIR="$cfg" sh -c "$HOSTS_REMOTE_CMD"
   [ "${lines[0]}" = "devagent-launch v1 9.9.9 /nowhere" ]
 }
+
+# ---- Task 3: launch-target.sh, the target half --------------------------------
+
+NEW_REC='{"kind":"background","id":"new22222","name":"devagent-42","state":"working","cwd":"SRC"}'
+
+_reset_log() { rm -f "${LOG:?}"/*; }
+
+# _start_fix [<before json>] — agents answers: <before> (default []) at call 1, then
+# the new record; --bg prints the backgrounded line.
+_start_fix() {
+  rm -f "${FIX:?}"/*
+  stub_claude_launch
+  target_project
+  printf '%s\n' "${1:-[]}" > "$FIX/agents.1.out"
+  printf '[%s]\n' "${NEW_REC//SRC/$TGT_SRC}" > "$FIX/agents.2.out"
+  printf 'backgrounded \xc2\xb7 new22222 \xc2\xb7 devagent-42\n' > "$FIX/bg.out"
+}
+
+# _target [<n>] [<secs>] — run the target half as the locator would, on the target.
+_target() {
+  run --separate-stderr env HOME="$TGT_HOME" DA_HOME="$TGT_DA" \
+    bash "$TARGET" devagent "${1:-42}" "${2:-5}"
+}
+
+# _j <key> — that key of the target's JSON answer (its only stdout line).
+_j() {
+  printf '%s\n' "$output" | python3 -c 'import json,sys
+lines=sys.stdin.read().splitlines(); assert len(lines)==1, lines
+v=json.loads(lines[0]).get(sys.argv[1]); print(v if isinstance(v,str) else json.dumps(v))' "$1"
+}
+
+# _checklist <rev1-cleanup-glyph> [<rev2-cleanup-glyph>|norow] — Issue-42's checklist.
+_checklist() {
+  mkdir -p "$TGT_DEVDOC/Issue-42"
+  {
+    printf '# Issue-42\n\n## Revision 1\n\n- [x]  0. pull\n- [%s] 24. cleanup\n' "$1"
+    case "${2:-}" in
+      "") ;;
+      norow) printf '\n## Revision 2\n\n- [ ]  9. implement\n' ;;
+      *) printf '\n## Revision 2\n\n- [ ]  9. implement\n- [%s] 24. cleanup\n' "$2" ;;
+    esac
+    printf '\n## Log\n'
+  } > "$TGT_DEVDOC/Issue-42/checklist.md"
+}
+
+_state() { printf '%s\n' "$@" > "$TGT_DA/state/devagent.toml"; }
+
+_started_with() {   # <first command>
+  [ "$status" -eq 0 ]
+  [ "$(_j reason)" = started ]
+  [ "$(_j first)" = "$1" ]
+  [ "$(_j id)" = new22222 ]
+  [ "$(bg_calls)" -eq 1 ]
+}
+
+_refused() {   # <reason> <code>
+  [ "$status" -eq 0 ]
+  [ "$(_j reason)" = "$1" ]
+  [ "$(_j code)" = "$2" ]
+  [ "$(bg_calls)" -eq 0 ]
+}
+
+@test "rows: no checklist and no state gives pull, with one --bg and clean JSON" {
+  _start_fix
+  _target
+  _started_with "/devagent:pull devagent 42 --origin"
+  [ "$(_j name)" = devagent-42 ]
+  [ "$(_j folder)" = "$TGT_SRC" ]
+}
+
+@test "rows: a finished checklist refuses, with or without state" {
+  _start_fix; _checklist x
+  _target; _refused finished 7
+  _state 'active_issue = "Issue-42"'
+  _target; _refused finished 7
+}
+
+@test "rows: a leftover [parked] entry whose cleanup is done refuses finished" {
+  _start_fix; _checklist x
+  _state '[parked]' '"Issue-42" = true'
+  _target; _refused finished 7
+}
+
+@test "rows: a revised checklist reads only its active block" {
+  _start_fix; _state 'active_issue = "Issue-42"'
+  _checklist x " "
+  _target; _started_with "/devagent:next devagent --auto"
+  _reset_log; _checklist " " x
+  _target; _refused finished 7
+}
+
+@test "rows: an active block with no cleanup row reads not done (Q2)" {
+  _start_fix; _state 'active_issue = "Issue-42"'
+  _checklist x norow
+  _target; _started_with "/devagent:next devagent --auto"
+}
+
+@test "rows: held and parked gives resume; held gives next; named without checklist gives pull" {
+  _start_fix; _checklist " "
+  _state '[parked]' '"Issue-42" = true'
+  _target; _started_with "/devagent:resume devagent Issue-42"
+  _reset_log; _state 'active_issue = "Issue-42"'
+  _target; _started_with "/devagent:next devagent --auto"
+  _reset_log; _state '[context."Issue-42"]' 'branch = "b"'
+  _target; _started_with "/devagent:next devagent --auto"
+  _reset_log; rm -f "$TGT_DEVDOC/Issue-42/checklist.md"; _state 'active_issue = "Issue-42"'
+  _target; _started_with "/devagent:pull devagent 42 --origin"
+}
+
+@test "rows: an unreadable state file refuses, naming its path" {
+  _start_fix
+  _state 'this is = = not toml'
+  _target; _refused state-unreadable 6
+  [ "$(_j path)" = "$TGT_DA/state/devagent.toml" ]
+  rm -f "$TGT_DA/state/devagent.toml"; mkdir "$TGT_DA/state/devagent.toml"
+  _target; _refused state-unreadable 6
+}
+
+@test "config: not configured, no origin, unusable config and a bad issue id refuse 6" {
+  _start_fix
+  run --separate-stderr env HOME="$TGT_HOME" DA_HOME="$TGT_DA" bash "$TARGET" other 42 5
+  _refused not-configured 6
+  [ "$(_j project)" = other ]
+  printf '[project.devagent]\nsource_dir = "%s"\ndevdoc_dir = "%s"\n' "$TGT_SRC" "$TGT_DEVDOC" \
+    > "$TGT_DA/config.toml"
+  _target; _refused no-origin 6
+  target_project; sed -i '/^source_dir/d' "$TGT_DA/config.toml"
+  _target; _refused config 6
+  echo 'x = = y' > "$TGT_DA/config.toml"
+  _target; _refused config 6
+  target_project; sed -i 's/^dir_prefix = .*/dir_prefix = "Is sue-"/' "$TGT_DA/config.toml"
+  _target; _refused bad-issue-id 6
+  [ "$(_j issue)" = "Is sue-42" ]
+  [ "$(agents_calls)" -eq 0 ]
+}
+
+@test "config: bad values from the launcher refuse 6 before anything runs" {
+  _start_fix
+  _target 042; _refused config 6
+  _target 42 0; _refused config 6
+  run --separate-stderr env HOME="$TGT_HOME" DA_HOME="$TGT_DA" bash "$TARGET" 'a b' 42 5
+  _refused config 6
+  [ "$(agents_calls)" -eq 0 ]
+}
+
+@test "windows: a Git Bash target refuses 6 and starts nothing" {
+  _start_fix
+  stub_uname MINGW64_NT-10.0
+  _target; _refused windows 6
+  [ "$(agents_calls)" -eq 0 ]
+}
+
+@test "busy: a session in the project's tree refuses 7 and starts nothing" {
+  _start_fix "[{\"kind\":\"background\",\"id\":\"blk11111\",\"state\":\"blocked\",\"cwd\":\"$TGT_SRC/sub\"}]"
+  _target; _refused busy 7
+  [[ "$(_j sessions)" == *blk11111* ]]
+  # F1: done with a live pid is busy
+  _start_fix "[{\"kind\":\"background\",\"id\":\"don11111\",\"state\":\"done\",\"pid\":77,\"cwd\":\"$TGT_SRC\"}]"
+  _target; _refused busy 7
+  # interactive in the worktree root
+  _start_fix "[{\"kind\":\"interactive\",\"status\":\"busy\",\"name\":\"t\",\"cwd\":\"$TGT_SRC-wt/issue-9\"}]"
+  _target; _refused busy 7
+}
+
+@test "busy: controls — done without a pid, and a sibling folder, start" {
+  _start_fix "[{\"kind\":\"background\",\"id\":\"don11111\",\"state\":\"done\",\"cwd\":\"$TGT_SRC\"}]"
+  _target; _started_with "/devagent:pull devagent 42 --origin"
+  _reset_log
+  mkdir -p "${TGT_SRC}2"
+  _start_fix "[{\"kind\":\"background\",\"id\":\"sib11111\",\"state\":\"working\",\"cwd\":\"${TGT_SRC}2\"}]"
+  _target; _started_with "/devagent:pull devagent 42 --origin"
+}
+
+@test "busy: a failed session list refuses 6" {
+  _start_fix
+  echo 1 > "$FIX/agents.1.rc"; echo boom > "$FIX/agents.1.err"
+  _target; _refused agents-unreadable 6
+  [ "$(_j detail)" = "claude exit 1: boom" ]
+}
+
+# The scrub list (imPlan D3), spelled out: this text is the decision.
+SCRUB=(AI_AGENT CLAUDECODE CLAUDE_CODE_BRIDGE_SESSION_ID CLAUDE_CODE_CHILD_NOTES_DIR
+  CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_EXECPATH CLAUDE_CODE_MESSAGING_SOCKET
+  CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_SESSION_ATTENDED CLAUDE_CODE_SESSION_ID CLAUDE_CODE_SSE_PORT
+  CLAUDE_EFFORT CLAUDE_PID DEVAGENT_ACTIVE_PROJECT DEVAGENT_ACTIVE_ISSUE
+  DEVAGENT_UNATTENDED DEVAGENT_WATCHDOG_TRANSCRIPT DEVAGENT_WATCHDOG_WRAP
+  CLAUDE_CODE_HOST_SHORT_TEMP_DIRS CLAUDE_JOB_DIR CLAUDE_BG_BACKEND CLAUDE_BG_SOCKET_TOKENS_PATH
+  CLAUDE_CODE_SESSION_KIND DEVAGENT_CHAIN_ACTIVE GIT_EDITOR)
+
+@test "env: the launching session's variables never reach claude" {
+  _start_fix
+  local v envs=()
+  for v in "${SCRUB[@]}"; do envs+=("$v=leak-$v"); done
+  envs+=(DEVAGENT_ACTIVE_ISSUE=Issue-999 CLAUDE_CONFIG_DIR=/keep/cfg CLAUDE_CODE_GIT_BASH_PATH=/keep/bash)
+  run --separate-stderr env "${envs[@]}" HOME="$TGT_HOME" DA_HOME="$TGT_DA" bash "$TARGET" devagent 42 5
+  _started_with "/devagent:pull devagent 42 --origin"
+  local f dump
+  for f in "$LOG"/claude.*.env; do
+    dump="$(tr '\0' '\n' < "$f")"
+    for v in "${SCRUB[@]}"; do
+      ! grep -q "^$v=" <<<"$dump" || { echo "$v reached claude ($f)" >&2; false; }
+    done
+    [ "$(grep -c '^DEVAGENT_ACTIVE_' <<<"$dump")" -eq 0 ]
+    grep -qx 'CLAUDE_CONFIG_DIR=/keep/cfg' <<<"$dump"
+    grep -qx 'CLAUDE_CODE_GIT_BASH_PATH=/keep/bash' <<<"$dump"
+  done
+  # the pin is in the argv's --settings, for the launched issue only
+  f="$(grep -l -- '--bg' "$LOG"/claude.*.argv)"
+  python3 - "$f" <<'PY'
+import json, sys
+argv = open(sys.argv[1], "rb").read().split(b"\0")[:-1]
+s = json.loads(argv[argv.index(b"--settings") + 1])
+assert s == {"env": {"DEVAGENT_ACTIVE_PROJECT": "devagent", "DEVAGENT_ACTIVE_ISSUE": "Issue-42"}}, s
+PY
+}
+
+@test "argv: the prompt follows -- and no permission flag is passed" {
+  _start_fix
+  _target
+  _started_with "/devagent:pull devagent 42 --origin"
+  local f want
+  f="$(grep -l -- '--bg' "$LOG"/claude.*.argv)"
+  # D6, spelled from launch_start.py's own builders (pinned literally in test_launch_start.py)
+  want="$(python3 -c 'import importlib.util,sys
+s=importlib.util.spec_from_file_location("m",sys.argv[1]);m=importlib.util.module_from_spec(s);s.loader.exec_module(m)
+a=m.claude_argv("devagent","42","Issue-42",m.prompt("devagent","Issue-42","/devagent:pull devagent 42 --origin"))
+sys.stdout.write("\0".join(a[1:])+"\0")' "$PLUGIN_ROOT/scripts/lib/launch_start.py" | od -An -c)"
+  [ "$(od -An -c < "$f")" = "$want" ]
+  ! grep -qzE -- '^--(dangerously-skip-permissions|permission-mode|allowedTools|tools)$' "$f"
+  # it ran in source_dir
+  grep -qzx "PWD=$TGT_SRC" "${f%.argv}.env"
+}
+
+@test "start: a listed new record beats a non-zero --bg exit" {
+  _start_fix; echo 1 > "$FIX/bg.rc"
+  _target; _started_with "/devagent:pull devagent 42 --origin"
+  [[ "$(_j detail)" == *1* ]]
+}
+
+@test "start: an untrusted folder refuses 8 naming it, at exit 1 and exit 0" {
+  local rc
+  for rc in 1 0; do
+    _start_fix; _reset_log
+    printf 'Workspace not trusted. Run claude in %s once\n' "$TGT_SRC" > "$FIX/bg.err"
+    echo "$rc" > "$FIX/bg.rc"
+    _target
+    [ "$(_j reason)" = untrusted ]
+    [ "$(_j code)" = 8 ]
+    [ "$(_j folder)" = "$TGT_SRC" ]
+  done
+}
+
+@test "start: a --bg error, a session never listed, and a listed failure each give 8" {
+  _start_fix; echo 3 > "$FIX/bg.rc"; echo nope > "$FIX/bg.out"; echo '[]' > "$FIX/agents.2.out"
+  _target; [ "$(_j reason)" = bg-error ]; [ "$(_j rc)" = 3 ]; [[ "$(_j output)" == nope* ]]
+  _start_fix; _reset_log; echo '[]' > "$FIX/agents.2.out"
+  _target 42 2; [ "$(_j reason)" = not-listed ]; [ "$(_j code)" = 8 ]
+  _start_fix; _reset_log
+  printf '[%s]\n' "$(sed 's/working/failed/; s|SRC|'"$TGT_SRC"'|' <<<"$NEW_REC")" > "$FIX/agents.2.out"
+  _target; [ "$(_j reason)" = listed-failed ]; [ "$(_j code)" = 8 ]
+}
+
+@test "start: an earlier stopped session with the same name is not the new one" {
+  local old='{"kind":"background","id":"old11111","name":"devagent-42","state":"stopped","cwd":"'"$TGT_SRC"'"}'
+  _start_fix "[$old]"
+  printf '[%s]\n' "$old" > "$FIX/agents.2.out"
+  _target 42 2; [ "$(_j reason)" = not-listed ]
+  _start_fix "[$old]"; _reset_log
+  printf '[%s,%s]\n' "$old" "${NEW_REC//SRC/$TGT_SRC}" > "$FIX/agents.2.out"
+  _target; [ "$(_j id)" = new22222 ]
+}
