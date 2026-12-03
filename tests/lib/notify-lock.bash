@@ -3,6 +3,7 @@
 # Load after lib/bats-helpers. A test that calls hold_lock ends the holder in its
 # teardown when it is still running: `[ -z "${HOLDER:-}" ] || release`.
 # shellcheck shell=bash
+. "$(dirname "${BASH_SOURCE[0]}")/hermetic-env.bash"   # idempotent (#322, #338)
 
 # probe <verb> <args...>: tests/helpers/notify_probe.py. A native reader gets file
 # paths only; every expected value is compared in bash.
