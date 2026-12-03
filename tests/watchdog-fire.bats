@@ -891,3 +891,30 @@ _hb_logs() {
   ! grep -q '^- ' "$D/STUCK" || false
   [[ "$(_detail)" != *leftovers* ]]
 }
+
+# ---- census (Task 5) ----------------------------------------------------------------
+
+# _reap_p: reap --dry-run over this fixture's devDoc (shaped like hold-guards' _reap);
+# _reap_n <issue>: that issue's STUCK candidates.
+_reap_p() {
+  DEVAGENT_DEVDOC_DIR="$DEVDOC" DEVAGENT_PROJECT=p DEVAGENT_PLUGIN_DIR="$PLUGIN_ROOT" \
+    DEVAGENT_STATE_DIR="$BATS_TEST_TMPDIR/rstate" run --separate-stderr "$PLUGIN_ROOT/scripts/capture/reap.sh" --dry-run
+  [ "$status" -eq 0 ] || { echo "reap rc=$status err=$stderr" >&2; return 1; }
+}
+_reap_n() { grep -c $'\t'"$1"$'/STUCK\t' <<<"$output" || true; }
+
+@test "census: reap skips a watchdog STUCK and still harvests a later kind" {
+  _stalled 9 implement
+  _fire
+  [ "$status" -eq 0 ] || { echo "$status $output $stderr" >&2; return 1; }
+  [ "$(stuck_kind "$D")" = watchdog ]
+  mkdir -p "$DEVDOC/Issue-2" "$DEVDOC/Issue-3"
+  printf '%s\n' 'Step:        5 improve' 'Reason:      plain stop' 'Created:     2026-11-20 10:00' > "$DEVDOC/Issue-2/STUCK"
+  printf '%s\n' 'Kind:        later-kind' 'Step:        5 improve' 'Reason:      later stop' \
+    'Created:     2026-11-20 10:00' > "$DEVDOC/Issue-3/STUCK"
+  _reap_p
+  [ "$(_reap_n Issue-1)" -eq 0 ] || { echo "$output" >&2; return 1; }
+  [ "$(_reap_n Issue-2)" -eq 1 ]
+  [ "$(_reap_n Issue-3)" -eq 1 ]
+}
+

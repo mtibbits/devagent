@@ -204,16 +204,23 @@ emit_candidates() {
       done <"${f}"
     fi
 
-    # 2. STUCK file
+    # 2. STUCK file. A question STUCK (#962) is a pending operator question and a
+    # watchdog STUCK (#972) a kill record the operator clears: neither is a
+    # follow-up chore. Any other kind is harvested.
     local s="${d}/STUCK"
-    if [[ -f "${s}" ]] && [[ "$(stuck_kind "${d}")" != question ]]; then
-      local reason
-      reason="$(awk '/^Reason:/{sub(/^Reason:[ ]*/,""); print; exit}' "${s}")"
-      [[ -z "${reason}" ]] && reason="${issue_name} STUCK"
-      local body
-      body="$(tr '\n' ' ' <"${s}" | tr -s ' ')"
-      printf 'chore\t%s\t%s/STUCK\t%s\n' \
-        "STUCK: $(_rf "${reason}")" "${issue_name}" "$(_rf "${body}")"
+    if [[ -f "${s}" ]]; then
+      case "$(stuck_kind "${d}")" in
+        question|watchdog) ;;
+        *)
+          local reason
+          reason="$(awk '/^Reason:/{sub(/^Reason:[ ]*/,""); print; exit}' "${s}")"
+          [[ -z "${reason}" ]] && reason="${issue_name} STUCK"
+          local body
+          body="$(tr '\n' ' ' <"${s}" | tr -s ' ')"
+          printf 'chore\t%s\t%s/STUCK\t%s\n' \
+            "STUCK: $(_rf "${reason}")" "${issue_name}" "$(_rf "${body}")"
+          ;;
+      esac
     fi
 
     # 3a. actualWork.md ### Follow-up
