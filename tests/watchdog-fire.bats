@@ -534,8 +534,8 @@ _forged() {
   hold_lock wf
   ( bash "$WATCHDOG" fire p Issue-1 --transcript "$TR" --reason r > "$BATS_TEST_TMPDIR/fo" 2>&1
     echo $? > "$BATS_TEST_TMPDIR/frc" ) 3>&- &
-  local f=$! i
-  for i in $(seq 400); do [ -e "$D/STUCK" ] && break; sleep 0.05; done
+  local f=$!
+  for _ in $(seq 400); do [ -e "$D/STUCK" ] && break; sleep 0.05; done
   [ -e "$D/STUCK" ] || { release; wait "$f"; cat "$BATS_TEST_TMPDIR/fo" >&2; return 1; }
   [ "$(_lines)" -eq 0 ]
   release
