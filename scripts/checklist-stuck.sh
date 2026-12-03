@@ -20,7 +20,8 @@ source "$PLUGIN_ROOT/scripts/lib/question-actions.sh"   # question_lock (#963)
 # own row while an earlier row may still be the first unchecked one. An absent name dies,
 # checklist untouched.
 # --kind <kind> (#972): a `Kind:        <kind>` line leads the STUCK header. <kind> is
-# [a-z][a-z0-9-]{0,31} and never `question` (hold.sh owns that renderer).
+# [a-z][a-z0-9-]{0,31} and never `question` (hold.sh owns that renderer) or `none`
+# (stuck_kind's word for no STUCK at all).
 # --body-file <path> (#972): after the header, one empty line and the file's bytes.
 # Options come before the issue dir, each at most once, and `--` ends them. Every
 # argument after the issue dir is the reason, verbatim, so a reason that begins `--`
@@ -44,8 +45,8 @@ while [[ $# -gt 0 ]]; do
       [[ -n "${2:-}" ]] || _opt_err "--name needs a step name"
       by_name="$2"; shift 2 ;;
     --kind)
-      [[ "${2:-}" =~ ^[a-z][a-z0-9-]{0,31}$ && "$2" != question ]] \
-        || _opt_err "--kind needs a kind matching [a-z][a-z0-9-]{0,31}, never question"
+      [[ "${2:-}" =~ ^[a-z][a-z0-9-]{0,31}$ && "$2" != question && "$2" != none ]] \
+        || _opt_err "--kind needs a kind matching [a-z][a-z0-9-]{0,31}, never question or none"
       kind="$2"; shift 2 ;;
     --body-file)
       [[ -n "${2:-}" && -f "$2" && -r "$2" && -s "$2" ]] \

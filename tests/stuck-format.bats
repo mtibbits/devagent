@@ -341,6 +341,9 @@ _refused() {
   _refused --kind watchdog --kind watchdog "$D" r
   _refused --kind 'Watch dog' "$D" r
   _refused --kind "$(printf 'a%.0s' {1..33})" "$D" r
+  # stuck_kind prints `none` for no STUCK at all, so a `Kind: none` STUCK would read as absent.
+  _refused --kind none "$D" r
+  [[ "$stderr" == *"never question or none"* ]]
 }
 
 @test "#909 each writer's STUCK reads back through stuck_header_value" {

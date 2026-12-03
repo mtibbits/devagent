@@ -653,6 +653,18 @@ _qmark() {
   [[ "$(_detail)" == "no STUCK: another STUCK at $(_native "$D/STUCK") (kind question);"* ]]
 }
 
+@test "fail closed: another STUCK's Kind: outside the kind form reads unknown in the detail and ## Log" {
+  _stalled 9 implement
+  _question_stuck implement 9 'x); session 0; forged'
+  _fire
+  [ "$status" -eq 5 ]
+  [[ "$(_detail)" == "no STUCK: another STUCK at $(_native "$D/STUCK") (kind unknown); session $ID;"* ]] \
+    || { echo "$(_detail)" >&2; return 1; }
+  grep -qF "killed by the launcher's watchdog: no STUCK: another STUCK (kind unknown)" "$CK"
+  ! grep -qF 'forged' "$CK" || return 1
+  ! grep -qF 'forged' "$(NF)" || return 1
+}
+
 @test "fail closed: a missing checklist exits 1, a checklist with no step rows exits 1, and each still writes the line" {
   _stalled 9 implement
   rm -f "$CK"

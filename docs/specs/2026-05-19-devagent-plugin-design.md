@@ -1294,9 +1294,11 @@ items. It is a regular `[!]` STUCK to every reader: `next` halts on it, `where`,
 and `--ready` leaves its issue out, and `/devagent:unstuck` clears it, after
 which `next` dispatches the killed step again. reap emits no candidate for it:
 it is a kill record the operator clears, not a follow-up chore. The kill line
-`checklist-stuck.sh` writes in `## Log` (and the one `fire` writes when no
-STUCK is written) carries no session id and no path, since `## Log` is
-committed with the devDoc; the STUCK body keeps the id and the leftover paths
+`checklist-stuck.sh` writes in `## Log` (`STUCK: <Reason>`), and the one `fire`
+writes when no STUCK is written, carry no session id and no path of `fire`'s,
+since `## Log` is committed with the devDoc. The first carries the launcher's
+cleaned reason, so a launcher keeps ids and paths out of `--reason`;
+the STUCK body keeps the id and the leftover paths
 the operator needs to look at the killed session.
 
 ## 6. Commands
@@ -2479,9 +2481,10 @@ stderr lines start `watchdog: `; a child's stderr is relayed raw after a
 6. The writer, `checklist-stuck.sh --kind watchdog --body-file <tmp> --name
    <name>`. A refusal keeps its code; any other failure is read back from disk:
    this session's STUCK (1), another STUCK (5), none (1).
-7. When `checklist.md` exists and the writer neither wrote nor refused,
-   `checklist-log.sh <issue-dir> watchdog "killed by the launcher's watchdog:
-   <head with each path replaced by its kind>"`.
+7. When `checklist.md` exists, the writer neither wrote nor refused, and step 3
+   did not keep this session's own STUCK (a re-run: the first fire's writer
+   logged it already), `checklist-log.sh <issue-dir> watchdog "killed by the
+   launcher's watchdog: <head with each path replaced by its kind>"`.
 8. The line: `event=stuck`, the project and issue, `step` when a row was named,
    `question` null, and the detail. A failed append with no code set exits 3.
 
@@ -2495,16 +2498,18 @@ detail  := head "; session " <id> "; " <cleaned reason> { "; " problem }
 head    := "STUCK " <native STUCK path> [ " (writer exit " <c> " after writing)" ]
          | "no STUCK: " ( "another STUCK at " <path> " (kind " <k> ")" | "no row to mark (step " <N> " " <name> " is [" <g> "])"
                         | "no row to mark (checklist complete)" | "no checklist at " <path> | "no checklist: issue directory not resolved"
-                        | "checklist rows unreadable" | "writer refused (exit " <c> ")" | "writer failed (exit " <c> ")" )
+                        | "checklist rows unreadable" | "writer refused (exit " <c> ")" | "writer failed (exit " <c> ")"
+                        | "interrupted" )
 problem := "re-run: STUCK kept" | "row mismatch: " <text> | "transcript missing" | "transcript unreadable"
-         | "transcript scan failed (" <name> ")" | "reason file unreadable" | "helper failed (exit " <c> ")"
+         | "subagents unreadable" | "transcript scan failed (" <name> ")" | "reason file unreadable" | "helper failed (exit " <c> ")"
          | "heartbeat unreadable" | "progress unknown" | "wrapped runs not checked: no heartbeat root"
          | "worktree state unreadable" | "issue_dir_for failed (exit " <c> ")" | "leftovers " <n>
          | "log not written (exit " <c> ")" | "log skipped: writer refused"
          | "notify check could not run (exit " <c> ")" | "interrupted at " <stage> " (status " <rc> ")"
 ```
 
-Paths are native (`cygpath -m` where it exists). The Reason's `<progress>` is
+Paths are native (`cygpath -m` where it exists). Another STUCK's `<k>` is
+`unknown` unless its `Kind:` matches `[a-z][a-z0-9-]{0,31}`. The Reason's `<progress>` is
 `no progress within limit=<L>s, last=<source> at=<UTC>` (check exit 3, with `,
 no heartbeat directory` when there is none), `check answers ok now (a source
 moved after the kill)` (exit 0), or `progress unknown (check exit <rc>)`.

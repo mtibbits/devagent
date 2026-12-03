@@ -412,10 +412,14 @@ _fire_own() {
   [[ "${BASH_REMATCH[1],,}" == "$FIRE_ID" ]]
 }
 
-# _fire_another <kind> <STUCK> — exit 5's heads: another STUCK, left as it is.
+# _fire_another <kind> <STUCK> — exit 5's heads: another STUCK, left as it is. The
+# kind is that file's own text, so one outside checklist-stuck.sh's --kind form reads
+# `unknown`: it must not forge the detail's `; `-separated fields or the ## Log line.
 _fire_another() {
-  FIRE_CODE=5 FIRE_HEAD="no STUCK: another STUCK at $(wd_native "$2") (kind $1)"
-  FIRE_LOG_HEAD="no STUCK: another STUCK (kind $1)"
+  local k="$1"
+  [[ "$k" =~ ^[a-z][a-z0-9-]{0,31}$ ]] || k=unknown
+  FIRE_CODE=5 FIRE_HEAD="no STUCK: another STUCK at $(wd_native "$2") (kind $k)"
+  FIRE_LOG_HEAD="no STUCK: another STUCK (kind $k)"
 }
 
 # _fire_refused <code> — 0 when <code> is the writer's host, try-later or
