@@ -227,11 +227,23 @@ _gh_label_exists() {
 cmd_transition() {
   transition_args github.sh "$@" || return
   local repo="$TA_REPO" num="$TA_NUM" stage="$TA_STAGE" project="$TA_PROJECT"
-  local target others
   if [ "$stage" = quarantine ]; then
     _gh_transition_quarantine "$repo" "$num"
     return
   fi
+  # #1046: every stage's map fields in one start, cleared before it returns
+  stage_map_prime github "$project"
+  local rc=0
+  _gh_transition_mapped "$repo" "$num" "$stage" "$project" || rc=$?
+  config_prime_clear
+  return "$rc"
+}
+
+# _gh_transition_mapped <repo> <num> <stage> <project>: cmd_transition's
+# write for a mapped stage, inside its prime window. Every failure is an
+# explicit return.
+_gh_transition_mapped() {
+  local repo="$1" num="$2" stage="$3" project="$4" target others
   target="$(stage_map_target github "$project" "$stage")" || return 1
   if [ -z "$target" ]; then
     transition_unmapped github "$stage" "$project"

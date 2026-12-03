@@ -77,6 +77,41 @@ stage_map_target() {
   return 0
 }
 
+# stage_map_fields <backend> <project> <stage>: the project fields
+# stage_map_target reads for that stage, one per line, in its order —
+# <backend>_labels.<stage> (github, gitlab), then issue_workflow.<stage> — or
+# nothing when it reads none (an env override set, no project, a stage that is
+# not on_*, no config file). #1046: the one copy of that rule outside
+# stage_map_target, which keeps its own text; tests/config-reads-equiv.bats
+# holds the two equal.
+stage_map_fields() {
+  local backend="$1" project="$2" stage="$3" var
+  var="$(stage_map_env_var "$backend" "$stage")"
+  if [ -n "$var" ] && [ -n "${!var:-}" ]; then return 0; fi
+  [ -n "$project" ] || return 0
+  [[ " $_TRANSITION_STAGES " == *" $stage "* ]] || return 0
+  [ -f "$(config_path)" ] || return 0
+  case "$backend" in github|gitlab) printf '%s\n' "${backend}_labels.$stage" ;; esac
+  printf '%s\n' "issue_workflow.$stage"
+}
+
+# stage_map_prime <backend> <project> [<stage>...]: prime (config_prime_keys,
+# one start) every field stage_map_target reads for those stages (default: the
+# three on_* stages), so a backend's stage_map_target / stage_map_others calls
+# read from the memo. Call it bare; the caller clears (config_prime_clear).
+# No field left: no start.
+stage_map_prime() {
+  local backend="$1" project="$2" s
+  shift 2
+  # shellcheck disable=SC2086  # the stage list splits on purpose
+  [ "$#" -gt 0 ] || set -- $_TRANSITION_STAGES
+  local -a fields=()
+  for s in "$@"; do
+    mapfile -t -O "${#fields[@]}" fields < <(stage_map_fields "$backend" "$project" "$s")
+  done
+  config_prime_keys "$project" "${fields[@]}"
+}
+
 # _stage_map_key <backend> <name>: the comparison key — GitHub names labels
 # case-insensitively, GitLab and JIRA compare exactly.
 _stage_map_key() {
@@ -246,8 +281,11 @@ transition_route() {
   else
     TR_NUM="${2#Issue-}"
   fi
+  # #1046: both fields in one start
+  config_prime_keys "$1" "$which.backend" "$which.repo"
   TR_BACKEND="$(config_get_project_field "$1" "$which.backend" 2>/dev/null || true)"
   TR_REPO="$(config_get_project_field    "$1" "$which.repo"    2>/dev/null || true)"
+  config_prime_clear
 }
 
 # transition_backend_sh <backend>: the backend script's path.
@@ -269,8 +307,21 @@ transition_backend_sh() {
 # outcomes that leave nothing done (failed, no-backend): sync passes its
 # retry note there.
 # The TRANSITION_* setter-globals are the return channel, read by the caller.
+# #1046: the gate, fork_only and the stage's map fields are read in one start
+# (config_prime_keys), cleared before it returns.
 # shellcheck disable=SC2034
 transition_fire() {
+  local -a fields=(permissions.transition_issue fork_only)
+  mapfile -t -O 2 fields < <(stage_map_fields "${5:-}" "${2:-}" "${4:-}")
+  config_prime_keys "${2:-}" "${fields[@]}"
+  _transition_fire_in "$@"
+  config_prime_clear
+  return 0
+}
+
+# _transition_fire_in: transition_fire's body, inside its prime window.
+# shellcheck disable=SC2034
+_transition_fire_in() {
   local caller="$1" project="$2" issue_arg="$3" stage="$4" backend="$5" repo="$6" num="$7" suffix="${8:-}"
   TRANSITION_OUTCOME="" TRANSITION_RC=0 TRANSITION_TARGET=""
   if ! transition_gate_open "$project"; then

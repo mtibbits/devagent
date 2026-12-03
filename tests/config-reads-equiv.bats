@@ -502,3 +502,78 @@ _py_wrap() {
   _entry "trust_entry_check_devdoc entry '$P/none-doc'"
   _refusal 'entry could not resolve a project, so its trust scope is unknown'
 }
+
+# ---- Task 6 (transition) ----------------------------------------------------
+
+# _smf <backend> <project> <stage> [VAR=value…]: the project fields
+# stage_map_target reads (from the spawn log), then `---`, then what
+# stage_map_fields prints; both one per line.
+_smf() {
+  local b="$1" p="$2" s="$3"
+  shift 3
+  : > "$BATS_TEST_TMPDIR/py.log"
+  run env "$@" PATH="$BATS_TEST_TMPDIR/shim:$PATH" bash -c "source '$PR/scripts/lib/paths.sh'; source '$PR/scripts/lib/io.sh'
+    source '$PR/scripts/lib/config.sh'; source '$PR/scripts/lib/transition.sh'
+    stage_map_target '$b' '$p' '$s' >/dev/null 2>&1 || true
+    awk -F'\t' -v p='project.$p.' '\$1 == \"py\" && \$3 == \"get\" { k = \$5; if (index(k, p) == 1) k = substr(k, length(p) + 1); print k }' '$BATS_TEST_TMPDIR/py.log'
+    echo ---
+    stage_map_fields '$b' '$p' '$s'"
+}
+
+@test "stage_map_fields: equals the keys stage_map_target reads" {
+  python3_spawn_log_install "$BATS_TEST_TMPDIR/shim" "$BATS_TEST_TMPDIR/py.log"
+  printf '[project.w]\nissue_workflow = { on_ship = "review", on_merge = "done" }\n' > "$DA_HOME/config.toml"
+  _smf github w on_ship
+  [ "$output" = $'github_labels.on_ship\nissue_workflow.on_ship\n---\ngithub_labels.on_ship\nissue_workflow.on_ship' ] || { echo "$output"; false; }
+  _smf gitlab w on_merge
+  [ "$output" = $'gitlab_labels.on_merge\nissue_workflow.on_merge\n---\ngitlab_labels.on_merge\nissue_workflow.on_merge' ] || { echo "$output"; false; }
+  local b
+  for b in jira disk custom; do
+    _smf "$b" w on_ship
+    [ "$output" = $'issue_workflow.on_ship\n---\nissue_workflow.on_ship' ] || { echo "[$b] $output"; false; }
+  done
+  # nothing read, nothing listed: an env override, no project, a stage that is
+  # not on_*, no config file
+  _smf github w on_ship DEVAGENT_GITHUB_LABEL_ON_SHIP=x
+  [ "$output" = "---" ] || { echo "override: $output"; false; }
+  _smf github "" on_ship
+  [ "$output" = "---" ] || { echo "no project: $output"; false; }
+  _smf github w quarantine
+  [ "$output" = "---" ] || { echo "quarantine: $output"; false; }
+  rm "$DA_HOME/config.toml"
+  _smf github w on_ship
+  [ "$output" = "---" ] || { echo "no config: $output"; false; }
+}
+
+@test "equiv: get-many failing gives the same outcome, target and gh argv" {
+  _gh_stub
+  _py_wrap "$BATS_TEST_TMPDIR/fail" 'case "$v" in get-many) exit 3 ;; esac'
+  local cfg primed failed n=0
+  local -a cfgs=(
+    "$_GATE_ON$_LABELS"
+    "$_GATE_ON[project.w.issue_workflow]
+on_ship = \"review\""
+    "fork_only = true
+$_GATE_ON$_LABELS"
+    "[project.w.permissions]
+transition_issue = false
+$_LABELS"
+  )
+  python3_spawn_log_install "$BATS_TEST_TMPDIR/shim" "$BATS_TEST_TMPDIR/py.log"
+  for cfg in "${cfgs[@]}"; do
+    n=$((n + 1))
+    _w_config "$cfg"
+    : > "$BATS_TEST_TMPDIR/py.log"
+    PATH="$BATS_TEST_TMPDIR/shim:$PATH" _fire
+    primed="$status $output $(cat "$GH_LOG")"
+    # primed: the batch ran and no key was read on its own
+    grep -q $'\tget-many\t' "$BATS_TEST_TMPDIR/py.log" && ! grep -q $'\tget\t' "$BATS_TEST_TMPDIR/py.log" \
+      || { echo "[$n] primed"; cat "$BATS_TEST_TMPDIR/py.log"; false; }
+    : > "$BATS_TEST_TMPDIR/py.log"
+    PATH="$BATS_TEST_TMPDIR/fail:$BATS_TEST_TMPDIR/shim:$PATH" _fire
+    failed="$status $output $(cat "$GH_LOG")"
+    [ "$failed" = "$primed" ] || { echo "[$n]"; diff <(echo "$primed") <(echo "$failed"); false; }
+    grep -q $'\tget\t' "$BATS_TEST_TMPDIR/py.log" || { echo "[$n] failed"; cat "$BATS_TEST_TMPDIR/py.log"; false; }
+  done
+  [[ "$primed" == "0 outcome=gated rc=0 target="* ]] || { echo "$primed"; false; }
+}

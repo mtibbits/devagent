@@ -102,3 +102,59 @@ _verbs() {
   [ "$(_verbs "$T/py.log")" = "_toml:get-each:1,trust_policy:load:1,trust_policy:key-each:1" ] \
     || { echo "verbs: $(_verbs "$T/py.log")"; cat "$T/py.log"; false; }
 }
+
+# _tr_count <config-lines…>: project w (issue_source github acme/widgets; the
+# issue carries in-progress) with those lines inside [project.w], routed and
+# fired on_ship through the real github.sh and a gh stub, with the spawn log.
+# Prints `outcome=<o> edits=<n> spawns=<n> verbs=<list>`. Env overrides pass
+# through the caller's environment.
+_tr_count() {
+  local T="$BATS_TEST_TMPDIR" lib="$REPO/scripts/lib" out
+  export DA_HOME="$T/da" HOME="$T/home"
+  mkdir -p "$DA_HOME" "$HOME" "$T/ghbin"
+  {
+    printf '[project.w]\ndevdoc_dir = "%s/p/w-doc"\nsource_dir = "%s/p/w-src"\n' "$T" "$T"
+    printf 'issue_source = { backend = "github", repo = "acme/widgets" }\n'
+    printf '%s\n' "$@"
+  } > "$DA_HOME/config.toml"
+  # shellcheck disable=SC2016  # the stub's own lines, expanded when it runs
+  printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$*" >> "$GH_LOG"' 'case "${1:-} ${2:-}" in' \
+    '  "issue view") echo "{\"labels\":[{\"name\":\"in-progress\"}]}" ;;' \
+    '  "label list") s=""; while [ $# -gt 0 ]; do [ "$1" = --search ] && s="${2:-}"; shift; done; printf "[{\"name\":\"%s\"}]\n" "$s" ;;' \
+    '  "issue edit") ;;' '  *) exit 1 ;;' 'esac' > "$T/ghbin/gh"
+  chmod +x "$T/ghbin/gh"
+  . "$REPO/tests/lib/python3-spawn-log.bash"
+  [ -x "$T/shim/python3" ] || python3_spawn_log_install "$T/shim" "$T/py.log"
+  : > "$T/py.log"; : > "$T/gh.log"
+  out="$(env -u DEVAGENT_ISSUE_BACKEND_DIR GH_LOG="$T/gh.log" PATH="$T/shim:$T/ghbin:$PATH" bash -c "set -euo pipefail
+    source '$lib/paths.sh'; source '$lib/io.sh'; source '$lib/config.sh'; source '$lib/transition.sh'
+    transition_route w Issue-7
+    transition_fire caller w Issue-7 on_ship \"\$TR_BACKEND\" \"\$TR_REPO\" \"\$TR_NUM\"
+    echo \"\$TRANSITION_OUTCOME\"" 2>/dev/null)"
+  printf 'outcome=%s edits=%s spawns=%s verbs=%s\n' "$out" "$(grep -c '^issue edit ' "$T/gh.log")" \
+    "$(grep -c '^py' "$T/py.log")" "$(_verbs "$T/py.log")"
+}
+
+@test "transition count: landed on_ship, github_labels mapping" {
+  _pin transition 2 'spawns=3 verbs=_toml:get-many:3'
+  _pin transition 10 'spawns=3 verbs=_toml:get-many:3'
+}
+
+@test "transition count: issue_workflow-only mapping" {
+  run _tr_count 'permissions = { transition_issue = true }' 'issue_workflow = { on_draft_start = "in-progress", on_ship = "review", on_merge = "closed" }'
+  [ "$output" = "outcome=landed edits=1 spawns=3 verbs=_toml:get-many:3" ] || { echo "$output"; cat "$BATS_TEST_TMPDIR/py.log"; false; }
+}
+
+@test "transition count: gated is 2; three env overrides is 2" {
+  run _tr_count 'permissions = { transition_issue = false }' 'github_labels = { on_ship = "in-review" }'
+  [ "$output" = "outcome=gated edits=0 spawns=2 verbs=_toml:get-many:2" ] || { echo "$output"; cat "$BATS_TEST_TMPDIR/py.log"; false; }
+  export DEVAGENT_GITHUB_LABEL_ON_DRAFT_START=a DEVAGENT_GITHUB_LABEL_ON_SHIP=b DEVAGENT_GITHUB_LABEL_ON_MERGE=c
+  run _tr_count 'permissions = { transition_issue = true }'
+  [ "$output" = "outcome=landed edits=1 spawns=2 verbs=_toml:get-many:2" ] || { echo "$output"; cat "$BATS_TEST_TMPDIR/py.log"; false; }
+}
+
+@test "transition: unparseable config is gated on the primed path" {
+  run _tr_count 'permissions = { transition_issue = true' 'broken'
+  # one failed batch per prime, then today's per-key reads: route 1 + 2, fire 1 + 1 (the gate)
+  [ "$output" = "outcome=gated edits=0 spawns=5 verbs=_toml:get-many:2,_toml:get:3" ] || { echo "$output"; cat "$BATS_TEST_TMPDIR/py.log"; false; }
+}
