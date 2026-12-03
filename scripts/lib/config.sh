@@ -53,15 +53,20 @@ _config_field_is_path() {
 # guard and a later read in the SAME process (no script writes source_dir).
 config_src_handoff_set() {
   unset _CONFIG_SRC_HANDOFF_KEY _CONFIG_SRC_HANDOFF_DIR
-  local v
-  for v in "${DA_HOME:-/}" "${HOME:-/}"; do
-    case "$v" in /*|[A-Za-z]:[/\\]*) ;; *) return 0 ;; esac
-  done
+  _config_home_abs || return 0
   _CONFIG_SRC_HANDOFF_KEY="$1"$'\x1f'"${DA_HOME:-}"$'\x1f'"${HOME:-}"
   _CONFIG_SRC_HANDOFF_DIR="$2"
 }
 config_src_handoff_clear() {
   unset _CONFIG_SRC_HANDOFF_KEY _CONFIG_SRC_HANDOFF_DIR
+}
+# _config_home_abs: 0 when DA_HOME and HOME (each when set) are absolute; the
+# handoff and the #1046 prime memo store nothing otherwise.
+_config_home_abs() {
+  local v
+  for v in "${DA_HOME:-/}" "${HOME:-/}"; do
+    case "$v" in /*|[A-Za-z]:[/\\]*) ;; *) return 1 ;; esac
+  done
 }
 # _config_src_handoff_hit <project> — rc 0 when the pair is set, not exported,
 # and keyed on <project> under the current DA_HOME and HOME
@@ -83,10 +88,17 @@ config_get_project_field() {
     printf '%s\n' "$_CONFIG_SRC_HANDOFF_DIR"
     return 0
   fi
-  local val
-  # Preserve config_get's exit code so callers' `|| true` / `|| echo <fallback>`
-  # still fire on a missing field (#82).
-  val="$(config_get "project.${project}.${field}")" || return $?
+  local val k="$project"$'\x1f'"$field"
+  # #1046: a primed key answers from this shell's memo (no spawn, no stderr);
+  # rc 1 as get's for an absent, table or unprintable value
+  if _config_prime_live _CONFIG_PRIME_ID && [ -n "${_CONFIG_PRIME_RC[$k]+x}" ]; then
+    [ "${_CONFIG_PRIME_RC[$k]}" = 0 ] || return 1
+    val="${_CONFIG_PRIME_VAL[$k]}"
+  else
+    # Preserve config_get's exit code so callers' `|| true` / `|| echo <fallback>`
+    # still fire on a missing field (#82).
+    val="$(config_get "project.${project}.${field}")" || return $?
+  fi
   if _config_field_is_path "$field"; then
     expand_tilde "$val"
   else
@@ -115,14 +127,12 @@ config_get_project_field() {
 # the same failure in CONFIG_EACH_ERR; on any other rc, or a record not framed
 # `^[01]<TAB>`, it warns once, then falls back. On the guard's undecidable leg
 # that warning is a second stderr line beside the spec §7.5 one; it fires only
-# on a config get-each cannot frame. Records are split into lines by mapfile and
-# into fields by parameter expansion, never an IFS read (register Issue-782: a
-# TAB-delimited read collapses an empty field).
-# config_get_many (#795, below) splits get-many's records the same way, a
-# deliberate twin.
+# on a config get-each cannot frame. The records are split by
+# _config_each_records (below), which config_prime_each (#1046) shares.
+# config_get_many (#795, below) splits get-many's records the same way, through
+# _config_many_records.
 config_get_project_field_each() {
-  local field="${1:-}" out="" rc=0 line rest name val code ok=1 is_path=1
-  local -a recs=()
+  local field="${1:-}" out="" rc=0 i name val is_path=1
   CONFIG_EACH_NAMES=() CONFIG_EACH_RCS=() CONFIG_EACH_VALUES=() CONFIG_EACH_ERR=""
   if [ -z "$field" ]; then
     CONFIG_EACH_ERR="config_get_project_field_each: field required"
@@ -130,30 +140,17 @@ config_get_project_field_each() {
     return 2
   fi
   out="$(_config_toml get-each "$(config_path)" project "$field" 2>/dev/null)" || rc=$?
-  if [ "$rc" -eq 0 ]; then
+  if [ "$rc" -eq 0 ] && _config_each_records "$out"; then
     _config_field_is_path "$field" || is_path=0
-    # no records prints nothing; a here-string of "" would read as one empty line
-    [ -z "$out" ] || mapfile -t recs <<< "$out"
-    for line in "${recs[@]}"; do
-      code="${line%%$'\t'*}"
-      rest="${line#*$'\t'}"
-      # framing: <code><TAB><name><TAB>[value]; anything else is malformed
-      if [ "$code" = "$line" ] || [[ "$rest" != *$'\t'* ]]; then
-        ok=0; break
+    for i in "${!_CONFIG_REC_CODES[@]}"; do
+      name="${_CONFIG_REC_NAMES[$i]}" val="${_CONFIG_REC_VALUES[$i]}"
+      if [ "${_CONFIG_REC_CODES[$i]}" = 0 ] && [ "$is_path" -eq 1 ] && [ "${val:0:1}" = "~" ]; then
+        val="$(expand_tilde "$val")"
       fi
-      name="${rest%%$'\t'*}"
-      val="${rest#*$'\t'}"
-      case "$code" in
-        0) if [ "$is_path" -eq 1 ] && [ "${val:0:1}" = "~" ]; then
-             val="$(expand_tilde "$val")"
-           fi ;;
-        1) [ -z "$val" ] || { ok=0; break; } ;;
-        *) ok=0; break ;;
-      esac
       [ -n "$name" ] || continue
-      CONFIG_EACH_NAMES+=("$name"); CONFIG_EACH_RCS+=("$code"); CONFIG_EACH_VALUES+=("$val")
+      CONFIG_EACH_NAMES+=("$name"); CONFIG_EACH_RCS+=("${_CONFIG_REC_CODES[$i]}"); CONFIG_EACH_VALUES+=("$val")
     done
-    [ "$ok" -eq 1 ] && return 0
+    return 0
   fi
   CONFIG_EACH_NAMES=() CONFIG_EACH_RCS=() CONFIG_EACH_VALUES=()
   [ "$rc" -eq 2 ] || warn "config_get_project_field_each: get-each failed (rc $rc); falling back to per-project reads"
@@ -173,6 +170,263 @@ config_get_project_field_each() {
   return 0
 }
 
+# _config_each_records <get-each stdout> — #1046: split get-each's records into
+# the setter-globals _CONFIG_REC_CODES[], _CONFIG_REC_NAMES[] and
+# _CONFIG_REC_VALUES[] (the value text as printed: never tilde-expanded), one
+# entry per record, in order. rc 1 when a record is not framed
+# <0|1><TAB><name><TAB>[value] with a 1 record's value empty (the arrays are
+# then partial: discard them). Lines come from mapfile and fields from
+# parameter expansion, never an IFS read (register Issue-782: a TAB-delimited
+# read collapses an empty field). The one splitter for
+# config_get_project_field_each (#664) and config_prime_each.
+_config_each_records() {
+  local line rest code
+  local -a recs=()
+  _CONFIG_REC_CODES=() _CONFIG_REC_NAMES=() _CONFIG_REC_VALUES=()
+  # no records prints nothing; a here-string of "" would read as one empty line
+  [ -z "$1" ] || mapfile -t recs <<< "$1"
+  for line in "${recs[@]}"; do
+    code="${line%%$'\t'*}"
+    rest="${line#*$'\t'}"
+    # framing: <code><TAB><name><TAB>[value]; anything else is malformed
+    if [ "$code" = "$line" ] || [[ "$rest" != *$'\t'* ]]; then return 1; fi
+    case "$code" in
+      0) ;;
+      1) [ -z "${rest#*$'\t'}" ] || return 1 ;;
+      *) return 1 ;;
+    esac
+    _CONFIG_REC_CODES+=("$code") _CONFIG_REC_NAMES+=("${rest%%$'\t'*}") _CONFIG_REC_VALUES+=("${rest#*$'\t'}")
+  done
+  return 0
+}
+
+# _config_many_records <get-many stdout> <dotted>... — #1046: split get-many's
+# records into _CONFIG_REC_CODES[] and _CONFIG_REC_VALUES[], one entry per
+# <dotted>, in order (the setter-globals _config_each_records fills). rc 1
+# unless there is exactly one record per key, each framed
+# <0|1><TAB><that key><TAB>[value] with a 1 record's value empty (the arrays
+# are then partial: discard them). Register Issue-782 as above. The one
+# splitter for config_get_many (#795) and config_prime_keys.
+_config_many_records() {
+  local out="$1" line rest code val k i=0
+  local -a recs=()
+  shift
+  _CONFIG_REC_CODES=() _CONFIG_REC_NAMES=() _CONFIG_REC_VALUES=()
+  # no records prints nothing; a here-string of "" would read as one empty line
+  [ -z "$out" ] || mapfile -t recs <<< "$out"
+  [ "${#recs[@]}" -eq "$#" ] || return 1
+  for k in "$@"; do
+    line="${recs[$i]}"; i=$((i + 1))
+    code="${line%%$'\t'*}"
+    rest="${line#*$'\t'}"
+    val="${rest#"$k"$'\t'}"
+    # framing: <code><TAB><this key><TAB>[value]; anything else is malformed
+    # (a line with no TAB cannot start <key><TAB> either)
+    [ "$val" != "$rest" ] || return 1
+    case "$code" in
+      0) ;;
+      1) [ -z "$val" ] || return 1 ;;
+      *) return 1 ;;
+    esac
+    _CONFIG_REC_CODES+=("$code") _CONFIG_REC_VALUES+=("$val")
+  done
+}
+
+# ---- #1046: the prime memo -----------------------------------------------------
+# A path that reads many keys in one process (trust_entry_check, a tracker
+# transition, portfolio.sh) primes them with ONE batched read; its readers stay
+# as they were: config_get_project_field, config_list_projects and
+# config_list_keys answer from the memo and fall to today's per-key read on any
+# miss. SETTER-GLOBALS: call every prime bare, never inside $( … ) (register
+# Issue-282/120). A reader in $( … ) or < <( … ) sees this shell's memo; a child
+# process never does.
+#   _CONFIG_PRIME_ID          the identity the value memo was stored under:
+#                             ${DA_HOME:-} US ${HOME:-} (US = $'\x1f'; the two
+#                             decide config_path)
+#   _CONFIG_PRIME_RC[k]       k = <project> US <field>: get's rc, 0 or 1 only
+#   _CONFIG_PRIME_VAL[k]      get's stdout as $( … ) captures it (rc 0), raw:
+#                             tilde expansion stays in the reader's tail
+#   _CONFIG_PRIME_NAMES[]     config_list_projects' non-empty names, in its order
+#   _CONFIG_PRIME_NAMES_SET   1 when config_prime_each stored _CONFIG_PRIME_NAMES
+#   _CONFIG_PRIME_LK_ID       the identity the list-keys memo was stored under
+#   _CONFIG_PRIME_LK_RC[k]    k = <file> US <table>: list-keys' rc, 0 to 3
+#   _CONFIG_PRIME_LK_KEYS[k]  its stdout as $( … ) captures it (rc 0)
+# The #664 hand-forward rules hold (config_src_handoff_set above): NEVER
+# exported, and a reader ignores a sentinel carrying the export attribute;
+# nothing is stored under a relative DA_HOME or HOME (config_path would follow
+# a cd). The arrays are declared by a prime, never at source time (register
+# Issue-795), and a reader indexes none unless its sentinel is set, unexported
+# and equal to the current identity, so an unprimed read under set -u is
+# today's. A batch that fails or cannot be framed stores nothing and has no
+# per-key fallback of its own: each later read is today's read. It is silent on
+# the batch's rc 2 (an unreadable config: each read reports it as today) and
+# otherwise warns once, `<prime>: <verb> failed (rc <N>); reading per key`. A
+# hit prints nothing on stderr, where a read of a table-valued or unprintable
+# key printed _toml.py's line. Windows do not nest: config_prime_each and
+# config_prime_keys clear everything first; config_prime_list_keys replaces
+# only the list-keys memo. Each owner clears before it returns, or exits.
+# Staleness sits in one place: config.toml or a listed file edited inside one
+# owner's window.
+
+# _config_prime_live <sentinel>: 0 when that memo's sentinel (_CONFIG_PRIME_ID
+# or _CONFIG_PRIME_LK_ID) is set, not exported, and stored under the current
+# DA_HOME and HOME.
+_config_prime_live() {
+  # ${v+x} first: ${v@a} on an unset v is fatal under set -u
+  [ -n "${!1+x}" ] || return 1
+  case "${!1@a}" in *x*) return 1 ;; esac
+  [ "${!1}" = "${DA_HOME:-}"$'\x1f'"${HOME:-}" ]
+}
+
+# config_prime_clear: drop everything primed (the sentinels first).
+config_prime_clear() {
+  unset _CONFIG_PRIME_ID _CONFIG_PRIME_LK_ID
+  unset _CONFIG_PRIME_RC _CONFIG_PRIME_VAL _CONFIG_PRIME_NAMES _CONFIG_PRIME_NAMES_SET \
+    _CONFIG_PRIME_LK_RC _CONFIG_PRIME_LK_KEYS
+}
+
+# config_prime_each <field>... — every project's <field>s and the project list,
+# in one get-each. Returns 0; with no field, or under a relative home, it
+# starts nothing.
+config_prime_each() {
+  config_prime_clear
+  [ "$#" -gt 0 ] || return 0
+  _config_home_abs || return 0
+  local f out rc=0 ok=1 n i j name kn="$#"
+  local -a fields=("$@")
+  for f in "$@"; do [[ "$f" != *$'\x1f'* ]] || return 0; done
+  { out="$(_config_toml get-each "$(config_path)" project "$@" 2>/dev/null)"; } 2>/dev/null || rc=$?
+  if [ "$rc" -eq 0 ] && _config_each_records "$out"; then
+    # name-major: <kn> records per name, one name each, no US in a name
+    n="${#_CONFIG_REC_CODES[@]}"
+    (( n % kn == 0 )) || ok=0
+    for ((i = 0; ok && i < n; i += kn)); do
+      name="${_CONFIG_REC_NAMES[$i]}"
+      [[ "$name" != *$'\x1f'* ]] || ok=0
+      for ((j = 1; ok && j < kn; j++)); do
+        [ "${_CONFIG_REC_NAMES[$((i + j))]}" = "$name" ] || ok=0
+      done
+    done
+  else
+    ok=0
+  fi
+  if [ "$ok" -eq 0 ]; then
+    [ "$rc" -eq 2 ] || warn "config_prime_each: get-each failed (rc $rc); reading per key"
+    return 0
+  fi
+  declare -gA _CONFIG_PRIME_RC=() _CONFIG_PRIME_VAL=()
+  declare -ga _CONFIG_PRIME_NAMES=()
+  for ((i = 0; i < n; i += kn)); do
+    name="${_CONFIG_REC_NAMES[$i]}"
+    for ((j = 0; j < kn; j++)); do
+      _CONFIG_PRIME_RC["$name"$'\x1f'"${fields[$j]}"]="${_CONFIG_REC_CODES[$((i + j))]}"
+      _CONFIG_PRIME_VAL["$name"$'\x1f'"${fields[$j]}"]="${_CONFIG_REC_VALUES[$((i + j))]}"
+    done
+    _CONFIG_PRIME_NAMES+=("$name")
+  done
+  _CONFIG_PRIME_NAMES_SET=1
+  _CONFIG_PRIME_ID="${DA_HOME:-}"$'\x1f'"${HOME:-}"
+}
+
+# config_prime_keys <project> <field>... — those fields of one project, in one
+# _toml.py get-many: never config_get_many, whose CONFIG_MANY_* a caller may
+# still hold (template_resolve.sh) and whose per-key fallback would double the
+# reads. Stores the fields whose code is 0 or 1. Returns 0; with no project or
+# no field, or under a relative home, it starts nothing.
+config_prime_keys() {
+  config_prime_clear
+  local project="${1:-}"
+  [ "$#" -ge 2 ] && [ -n "$project" ] || return 0
+  shift
+  _config_home_abs || return 0
+  local f out rc=0 i
+  local -a fields=("$@") dotted=()
+  for f in "$@"; do
+    [[ "$project$f" != *$'\x1f'* ]] || return 0
+    dotted+=("project.$project.$f")
+  done
+  { out="$(_config_toml get-many "$(config_path)" "${dotted[@]}" 2>/dev/null)"; } 2>/dev/null || rc=$?
+  if [ "$rc" -ne 0 ] || ! _config_many_records "$out" "${dotted[@]}"; then
+    [ "$rc" -eq 2 ] || warn "config_prime_keys: get-many failed (rc $rc); reading per key"
+    return 0
+  fi
+  declare -gA _CONFIG_PRIME_RC=() _CONFIG_PRIME_VAL=()
+  for i in "${!fields[@]}"; do
+    _CONFIG_PRIME_RC["$project"$'\x1f'"${fields[$i]}"]="${_CONFIG_REC_CODES[$i]}"
+    _CONFIG_PRIME_VAL["$project"$'\x1f'"${fields[$i]}"]="${_CONFIG_REC_VALUES[$i]}"
+  done
+  _CONFIG_PRIME_ID="${DA_HOME:-}"$'\x1f'"${HOME:-}"
+}
+
+# config_prime_list_keys <file> <table>... [--file <file> <table>...]... —
+# `list-keys <file> <table>` for every pair, in one _toml.py list-keys-many;
+# stores each pair's rc (0 to 3) and, on 0, its keys. Replaces the list-keys
+# memo only (a config_prime_each window stays open). Returns 0; with no table,
+# or under a relative home, it starts nothing.
+config_prime_list_keys() {
+  unset _CONFIG_PRIME_LK_ID
+  unset _CONFIG_PRIME_LK_RC _CONFIG_PRIME_LK_KEYS
+  [ "$#" -gt 0 ] || return 0
+  _config_home_abs || return 0
+  local -a all=("$@") pairs=() recs=() codes=() keys=()
+  local cur="$1" i out rc=0 ok=1 line k
+  for ((i = 1; i < ${#all[@]}; i++)); do
+    if [ "${all[$i]}" = --file ]; then
+      i=$((i + 1)); cur="${all[$i]:-}"
+      continue
+    fi
+    pairs+=("$cur"$'\x1f'"${all[$i]}")
+  done
+  [ "${#pairs[@]}" -gt 0 ] || return 0
+  for k in "${all[@]}"; do [[ "$k" != *$'\x1f'* ]] || return 0; done
+  { out="$(_config_toml list-keys-many "$@" 2>/dev/null)"; } 2>/dev/null || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    [ -z "$out" ] || mapfile -t recs <<< "$out"
+    [ "${#recs[@]}" -eq "${#pairs[@]}" ] || ok=0
+    for line in "${recs[@]}"; do
+      [ "$ok" -eq 1 ] || break
+      case "$line" in
+        0) codes+=(0) keys+=("") ;;
+        0$'\t'*)
+          k="${line#0$'\t'}"; k="${k//$'\t'/$'\n'}"
+          # what $( … ) captures of list-keys' one-key-per-line stdout
+          while [[ "$k" == *$'\n' ]]; do k="${k%$'\n'}"; done
+          codes+=(0) keys+=("$k") ;;
+        1|2|3) codes+=("$line") keys+=("") ;;
+        *) ok=0 ;;
+      esac
+    done
+  else
+    ok=0
+  fi
+  if [ "$ok" -eq 0 ]; then
+    [ "$rc" -eq 2 ] || warn "config_prime_list_keys: list-keys-many failed (rc $rc); reading per key"
+    return 0
+  fi
+  declare -gA _CONFIG_PRIME_LK_RC=() _CONFIG_PRIME_LK_KEYS=()
+  for i in "${!pairs[@]}"; do
+    _CONFIG_PRIME_LK_RC["${pairs[$i]}"]="${codes[$i]}"
+    _CONFIG_PRIME_LK_KEYS["${pairs[$i]}"]="${keys[$i]}"
+  done
+  _CONFIG_PRIME_LK_ID="${DA_HOME:-}"$'\x1f'"${HOME:-}"
+}
+
+# config_list_keys <file> <table> — `_toml.py list-keys <file> <table>`: the
+# table's non-table keys, one per line, and its rc (1 absent, 2 unreadable
+# file, 3 not a table). A pair config_prime_list_keys stored answers from the
+# memo, printing what $( … ) would capture and nothing on stderr. Capture or
+# discard its stdout: a hit does not print an empty-string key's line.
+config_list_keys() {
+  local k="${1:-}"$'\x1f'"${2:-}"
+  if _config_prime_live _CONFIG_PRIME_LK_ID && [ -n "${_CONFIG_PRIME_LK_RC[$k]+x}" ]; then
+    if [ "${_CONFIG_PRIME_LK_RC[$k]}" = 0 ] && [ -n "${_CONFIG_PRIME_LK_KEYS[$k]}" ]; then
+      printf '%s\n' "${_CONFIG_PRIME_LK_KEYS[$k]}"
+    fi
+    return "${_CONFIG_PRIME_LK_RC[$k]}"
+  fi
+  _config_toml list-keys "$@"
+}
+
 # config_get_many <dotted>... — #795: what `config_get <dotted>` yields for EACH
 # key, in one python3 spawn (_toml.py get-many). SETTER-GLOBALS: call it bare,
 # never inside $( … ) (register Issue-282/120). It resets (declare -gA), then
@@ -189,44 +443,26 @@ config_get_project_field_each() {
 # rc and gets _toml.py's Windows read retry again, at one spawn per key, off
 # the hot path); any other outcome warns once, then falls back:
 #   config_get_many: get-many failed (rc <N>); falling back to per-key reads
-# Records are split by mapfile + parameter expansion, never an IFS read
-# (register Issue-782), a deliberate twin of config_get_project_field_each's
-# loop above. Each capture's own stderr is discarded too ({ ...; } 2>/dev/null):
+# Records are split by _config_many_records (#1046, above), which
+# config_prime_keys shares. Each capture's own stderr is discarded too ({ ...; } 2>/dev/null):
 # a NUL in a value draws bash's "ignored null byte" warning, which the per-key
 # reads this replaces never showed (they ran inside a stderr-discarded $( )).
 # shellcheck disable=SC2034  # setter-globals: read by callers (template_resolve.sh), not here
 config_get_many() {
-  local out="" rc=0 line rest code val k i=0 ok=1
-  local -a recs=()
+  local out="" rc=0 val k i=0
   declare -gA CONFIG_MANY_RCS=() CONFIG_MANY_VALUES=()
   if [ "$#" -eq 0 ]; then
     echo "config_get_many: at least one key required" >&2
     return 2
   fi
   { out="$(_config_toml get-many "$(config_path)" "$@" 2>/dev/null)"; } 2>/dev/null || rc=$?
-  if [ "$rc" -eq 0 ]; then
-    # no records prints nothing; a here-string of "" would read as one empty line
-    [ -z "$out" ] || mapfile -t recs <<< "$out"
-    [ "${#recs[@]}" -eq "$#" ] || ok=0
+  if [ "$rc" -eq 0 ] && _config_many_records "$out" "$@"; then
     for k in "$@"; do
-      [ "$ok" -eq 1 ] || break
-      line="${recs[$i]}"; i=$((i + 1))
-      code="${line%%$'\t'*}"
-      rest="${line#*$'\t'}"
-      val="${rest#"$k"$'\t'}"
-      # framing: <code><TAB><this key><TAB>[value]; anything else is malformed
-      # (a line with no TAB cannot start <key><TAB> either)
-      [ "$val" != "$rest" ] || { ok=0; break; }
-      case "$code" in
-        0) ;;
-        1) [ -z "$val" ] || { ok=0; break; } ;;
-        *) ok=0; break ;;
-      esac
-      CONFIG_MANY_RCS["$k"]="$code"; CONFIG_MANY_VALUES["$k"]="$val"
+      CONFIG_MANY_RCS["$k"]="${_CONFIG_REC_CODES[$i]}"; CONFIG_MANY_VALUES["$k"]="${_CONFIG_REC_VALUES[$i]}"
+      i=$((i + 1))
     done
-    [ "$ok" -eq 1 ] && return 0
+    return 0
   fi
-  CONFIG_MANY_RCS=() CONFIG_MANY_VALUES=()
   [ "$rc" -eq 2 ] || warn "config_get_many: get-many failed (rc $rc); falling back to per-key reads"
   for k in "$@"; do
     rc=0; { val="$(config_get "$k" 2>/dev/null)"; } 2>/dev/null || rc=$?
@@ -278,6 +514,12 @@ config_get_project_list() {
 }
 
 config_list_projects() {
+  # #1046: the names a config_prime_each stored. They are the non-empty names
+  # below, in their order: every caller skips an empty one.
+  if [ -n "${_CONFIG_PRIME_NAMES_SET:-}" ] && _config_prime_live _CONFIG_PRIME_ID; then
+    [ "${#_CONFIG_PRIME_NAMES[@]}" -eq 0 ] || printf '%s\n' "${_CONFIG_PRIME_NAMES[@]}"
+    return 0
+  fi
   _config_toml list-tables "$(config_path)" \
     | awk -F. '$1=="project" && NF==2 { print $2 }'
 }
