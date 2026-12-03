@@ -13,11 +13,11 @@ probe() { python3 -X utf8 "$PLUGIN_ROOT/tests/helpers/notify_probe.py" "$@"; }
 # the state directory, the module's own lock); sets HOLDER (pid) and RELEASE (the
 # file that ends it). The holder ends on RELEASE or after 30 s.
 hold_lock() {
-  local ready="$BATS_TEST_TMPDIR/$1.ready" i
+  local ready="$BATS_TEST_TMPDIR/$1.ready"
   RELEASE="$BATS_TEST_TMPDIR/$1.release"
   probe "${2:-hold-lock}" "${3:-$DA_HOME/state}" "$ready" "$RELEASE" 3>&- >/dev/null 2>&1 &
   HOLDER=$!
-  for i in $(seq 200); do [ -e "$ready" ] && return 0; sleep 0.05; done
+  for _ in $(seq 200); do [ -e "$ready" ] && return 0; sleep 0.05; done
   echo "the holder never became ready" >&2
   return 1
 }

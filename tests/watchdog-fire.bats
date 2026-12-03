@@ -101,7 +101,7 @@ _stalled() {
 _fire_with() {
   run --separate-stderr env "${FENV[@]}" bash "$WATCHDOG" fire p Issue-1 --transcript "$TR" "$@"
 }
-_fire() { _fire_with --reason r "$@"; }
+_fire() { _fire_with --reason r; }
 
 # _reason: STUCK's Reason; _detail: the last line's detail.
 _reason() { stuck_header_value "$D/STUCK" Reason; }
@@ -505,7 +505,7 @@ _forged() {
   _fire
   [ "$status" -eq 0 ] || { echo "$status $output $stderr" >&2; return 1; }
   [ "$(grep -c '^Transcript:  missing at ' "$D/STUCK")" -eq 1 ]
-  ! grep -q $'\x1b' "$D/STUCK"
+  ! grep -q $'\x1b' "$D/STUCK" || return 1
   _forged
 }
 
@@ -524,7 +524,7 @@ _forged() {
   [ "$(probe type "$(NF)" -1 question)" = null ]
   [ "$(_field step)" = implement ]
   [[ "$(_detail)" == "STUCK $(_native "$D/STUCK"); session $ID; "* ]]
-  ! od -An -c "$(NF)" | grep -qF '\r'
+  ! od -An -c "$(NF)" | grep -qF '\r' || return 1
   [[ "$(_reason)" != *$'\t'* ]]
   [ "$(grep -c '^Reason:' "$D/STUCK")" -eq 1 ]
 }
@@ -905,7 +905,7 @@ _hb_logs() {
 
 @test "leftovers: a wrapped run of this session still writing is named and left running" {
   _stalled 9 implement
-  local logs other=1b4e28ba-2fa1-11d2-883f-0016d3cca427 live="" i lr
+  local logs other=1b4e28ba-2fa1-11d2-883f-0016d3cca427 live="" lr
   logs="$(_hb_logs)"
   [ -n "$logs" ]
   env DEVAGENT_UNATTENDED=1 "CLAUDE_CODE_SESSION_ID=$ID" bash "$PLUGIN_ROOT/libexec/long-run.sh" --merge -- \
@@ -913,7 +913,7 @@ _hb_logs() {
     > /dev/null 2>&1 3>&- < /dev/null &
   lr=$!
   BG+=("$lr")
-  for i in $(seq 200); do
+  for _ in $(seq 200); do
     live="$(find "$logs" -maxdepth 1 -name "$ID.*.log" -size +0 2>/dev/null | head -1)"
     [ -z "$live" ] || break
     sleep 0.1
@@ -921,7 +921,7 @@ _hb_logs() {
   [ -n "$live" ] || { echo "no live log under $logs" >&2; return 1; }
   # Controls: a static log of this session, a growing log of another session.
   printf 'old\n' > "$logs/$ID.static.log"
-  ( for i in $(seq 100); do [ -e "$BATS_TEST_TMPDIR/stop" ] && exit 0; echo y >> "$logs/$other.1.log"; sleep 0.3; done ) 3>&- &
+  ( for _ in $(seq 100); do [ -e "$BATS_TEST_TMPDIR/stop" ] && exit 0; echo y >> "$logs/$other.1.log"; sleep 0.3; done ) 3>&- &
   BG+=("$!")
   _fire
   [ "$status" -eq 0 ] || { echo "$status $output $stderr" >&2; return 1; }
