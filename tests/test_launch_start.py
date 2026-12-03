@@ -1,0 +1,500 @@
+"""Tests for scripts/lib/launch_start.py (#1154): the rules and text of
+/devagent:launch <project> <issue> <host>.
+
+The functions are called directly with literal values; the CLI legs write the
+files launch-target.sh and launch.sh write and run the script as they do. Every
+expected line is a literal.
+"""
+import importlib.util
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parent.parent
+START = REPO / "scripts" / "lib" / "launch_start.py"
+
+
+def _module():
+    spec = importlib.util.spec_from_file_location("launch_start_under_test", START)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+LS = _module()
+
+PROMPT_NEXT = (
+    "This background session works on devagent Issue-42 for devagent. First run printenv "
+    "DEVAGENT_ACTIVE_PROJECT DEVAGENT_ACTIVE_ISSUE; if it does not print devagent and "
+    "Issue-42, stop and report that the pin is missing, without running any devagent "
+    "command. Otherwise run /devagent:next devagent --auto now, then keep chaining with "
+    "/devagent:next devagent --auto until devagent itself stops: at a phase break, at a "
+    "STUCK step, or at a question for the operator. Follow devagent's gates. Do not edit "
+    "devagent's config. Worktree preference: work in place in Issue-42's recorded tree, "
+    "which is the worktree_path devagent records for it, else the project's source_dir; "
+    "do not create or enter any other worktree (no EnterWorktree, no git worktree add). "
+    "Do not merge, push or open a pull request outside devagent's own steps.")
+
+
+def bg(state="working", cwd="/s/devagent", id_="abc12345", name="devagent-7", **kw):
+    r = {"kind": "background", "id": id_, "state": state, "name": name, "cwd": cwd}
+    r.update(kw)
+    return r
+
+
+def ia(status="busy", cwd="/s/devagent", name="term", **kw):
+    r = {"kind": "interactive", "status": status, "name": name, "cwd": cwd}
+    r.update(kw)
+    return r
+
+
+# ---- tree containment -------------------------------------------------------
+
+def test_in_tree_whole_parts():
+    roots = ["/s/devagent"]
+    assert LS.in_tree("/s/devagent", roots)
+    assert LS.in_tree("/s/devagent/x", roots)
+    assert not LS.in_tree("/s/devagent2", roots)
+    assert not LS.in_tree("/s/dev", roots)
+    assert not LS.in_tree("/s/devagent", ["/s/dev"])
+    assert not LS.in_tree("/s/devagent", ["/s/devagent2"])
+
+
+def test_in_tree_worktree_root_and_claude_worktree():
+    roots = ["/s/devagent", "/s/devagent-wt"]
+    assert LS.in_tree("/s/devagent-wt/issue-3", roots)
+    assert LS.in_tree("/s/devagent/.claude/worktrees/issue-5", roots)
+    assert not LS.in_tree("/s/devagent-wtx/issue-3", roots)
+
+
+def test_in_tree_realpath_both_sides(tmp_path):
+    real = tmp_path / "real"
+    (real / "sub").mkdir(parents=True)
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    assert LS.in_tree(str(link / "sub"), [str(real)])
+    assert LS.in_tree(str(real / "sub"), [str(link)])
+
+
+# ---- the busy rule (F1) -----------------------------------------------------
+
+def test_blocking_states():
+    roots = ["/s/devagent"]
+    counted = [
+        bg("done", pid=4242),
+        bg("blocked"),
+        bg("failed"),
+        bg("working"),
+        bg("mystery"),
+        {"kind": "background", "id": "x1", "cwd": "/s/devagent"},
+        ia(),
+        ia(status="idle"),
+    ]
+    not_counted = [
+        bg("done"),
+        bg("stopped"),
+        bg("done", pid=None),
+        {"kind": "background", "id": "x2", "state": "working"},   # no cwd
+        bg("working", cwd="/s/devagent2"),
+    ]
+    assert LS.blocking(counted + not_counted, roots) == counted
+
+
+def test_busy_line_background():
+    assert LS.busy_line(bg("blocked"), "ssh nuc, then ") == (
+        "background abc12345 (blocked): to continue it, ssh nuc, then claude attach abc12345; "
+        "to end it, ssh nuc, then claude stop abc12345")
+    assert LS.busy_line(bg("done", pid=1), "") == (
+        "background abc12345 (done): to continue it, claude attach abc12345; "
+        "to end it, claude stop abc12345")
+
+
+def test_busy_line_failed():
+    assert LS.busy_line(bg("failed"), "ssh nuc, then ") == (
+        "background abc12345 (failed): remove it with ssh nuc, then claude rm abc12345")
+
+
+def test_busy_line_interactive_no_name():
+    assert LS.busy_line(ia(), "") == 'interactive "term" (busy): close it, or launch for another machine'
+    rec = {"kind": "interactive", "status": "idle", "cwd": "/s/devagent",
+           "sessionId": "0123456789abcdef"}
+    assert LS.busy_line(rec, "") == "interactive 01234567 (idle): close it, or launch for another machine"
+    assert LS.busy_line({"kind": "interactive", "cwd": "/s"}, "") == "interactive (?): close it, or launch for another machine"
+
+
+def test_busy_line_bad_id():
+    assert LS.busy_line(bg("blocked", id_="-rf"), "") == (
+        "background -rf (blocked): (id not shown: unexpected characters)")
+
+
+# ---- the state file and the first command ------------------------------------
+
+def test_state_missing_vs_unreadable(tmp_path):
+    assert LS.state_facts(str(tmp_path / "nope.toml"), "Issue-1") == (False, False, False)
+    bad = tmp_path / "bad.toml"
+    bad.write_text("this is = = not toml\n")
+    with pytest.raises(LS.Unreadable):
+        LS.state_facts(str(bad), "Issue-1")
+    with pytest.raises(LS.Unreadable):
+        LS.state_facts(str(tmp_path), "Issue-1")
+
+
+def test_state_facts_reads_active_parked_context(tmp_path):
+    f = tmp_path / "s.toml"
+    f.write_text('active_issue = "Issue-1"\n[parked]\n"Issue-2" = true\n'
+                 '[context."Issue-3"]\nbranch = "b"\n')
+    assert LS.state_facts(str(f), "Issue-1") == (True, False, False)
+    assert LS.state_facts(str(f), "Issue-2") == (False, True, False)
+    assert LS.state_facts(str(f), "Issue-3") == (False, False, True)
+    assert LS.state_facts(str(f), "Issue-4") == (False, False, False)
+
+
+@pytest.mark.parametrize("facts,glyph,want", [
+    ((True, False, False), "x", "finished"),
+    ((False, False, False), "x", "finished"),         # no state file
+    ((False, True, False), "x", "finished"),          # leftover [parked] + cleanup done
+    ((False, False, False), None, "/devagent:pull devagent 42 --origin"),
+    ((True, False, False), None, "/devagent:pull devagent 42 --origin"),   # no checklist
+    ((False, False, False), " ", "/devagent:pull devagent 42 --origin"),   # not named
+    ((False, True, False), " ", "/devagent:resume devagent Issue-42"),
+    ((False, False, True), " ", "/devagent:next devagent --auto"),
+    ((True, False, False), "-", "/devagent:next devagent --auto"),
+    ((True, False, False), "~", "/devagent:next devagent --auto"),
+])
+def test_first_command_rows(facts, glyph, want):
+    assert LS.first_command("devagent", "42", "Issue-42", facts, glyph) == want
+
+
+# ---- the prompt and the argv --------------------------------------------------
+
+def test_prompt_exact():
+    assert LS.prompt("devagent", "Issue-42", "/devagent:next devagent --auto") == PROMPT_NEXT
+    for first in ("/devagent:pull devagent 42 --origin", "/devagent:resume devagent Issue-42"):
+        p = LS.prompt("devagent", "Issue-42", first)
+        assert p == PROMPT_NEXT.replace("run /devagent:next devagent --auto now",
+                                        "run %s now" % first)
+        assert not p.startswith("/")
+        assert p.startswith("This background session works on devagent Issue-42 for devagent. "
+                            "First run printenv DEVAGENT_ACTIVE_PROJECT DEVAGENT_ACTIVE_ISSUE;")
+
+
+def test_claude_argv_exact():
+    argv = LS.claude_argv("devagent", "42", "Issue-42", "PROMPT")
+    assert argv == ["claude", "--bg", "-n", "devagent-42", "--settings",
+                    '{"env":{"DEVAGENT_ACTIVE_PROJECT":"devagent",'
+                    '"DEVAGENT_ACTIVE_ISSUE":"Issue-42"}}', "--", "PROMPT"]
+    assert argv[-2] == "--"
+    banned = {"--dangerously-skip-permissions", "--allow-dangerously-skip-permissions",
+              "--permission-mode", "--allowedTools", "--allowed-tools", "--disallowedTools",
+              "--disallowed-tools", "--tools"}
+    assert not banned & set(argv)
+    assert json.loads(argv[5]) == {"env": {"DEVAGENT_ACTIVE_PROJECT": "devagent",
+                                           "DEVAGENT_ACTIVE_ISSUE": "Issue-42"}}
+
+
+# ---- confirmation ------------------------------------------------------------
+
+def test_confirm():
+    old = bg("stopped", id_="old11111", name="devagent-42")
+    new = bg("working", id_="new22222", name="devagent-42")
+    other = bg("working", id_="oth33333", name="other-1")
+    assert LS.confirm({"old11111"}, [old, other], "devagent-42") is None
+    assert LS.confirm({"old11111"}, [old, new, other], "devagent-42") is new
+    failed = bg("failed", id_="new22222", name="devagent-42")
+    assert LS.confirm({"old11111"}, [old, failed], "devagent-42") is failed
+
+
+PLAN = {"project": "devagent", "issue": "Issue-42", "name": "devagent-42",
+        "first": "/devagent:next devagent --auto", "folder": "/s/devagent"}
+NEW = bg("working", id_="new22222", name="devagent-42")
+
+
+def _cr(records, rc=0, out="backgrounded · new22222 · devagent-42\n", err="", last=True):
+    return LS.confirm_result(PLAN, {"old11111"}, records, rc, out, err, last)
+
+
+def test_confirm_policy():
+    trust = "Workspace not trusted. Run claude in /s/devagent once\n"
+    # untrusted wins, at any rc and even if a record is listed
+    for rc in (0, 1, 7):
+        r = _cr([NEW], rc=rc, err=trust, last=False)
+        assert (r["reason"], r["code"], r["folder"]) == ("untrusted", 8, "/s/devagent")
+        assert _cr([], rc=rc, err="x\n" + trust)["reason"] == "untrusted"
+    # a listed new record beats a non-zero rc
+    r = _cr([NEW], rc=1, last=False)
+    assert (r["result"], r["reason"], r["code"], r["id"]) == ("started", "started", 0, "new22222")
+    assert "1" in r["detail"]
+    r = _cr([NEW], rc=0, last=False)
+    assert (r["reason"], r["name"], r["first"]) == ("started", "devagent-42", PLAN["first"])
+    # listed failed
+    r = _cr([bg("failed", id_="new22222", name="devagent-42")], last=False)
+    assert (r["reason"], r["code"]) == ("listed-failed", 8)
+    # not listed yet: keep polling, unless last
+    assert _cr([], last=False) is None
+    assert _cr(None, last=False) is None          # a failed agents call is retried
+    r = _cr([], rc=0, last=True)
+    assert (r["reason"], r["code"]) == ("not-listed", 8)
+    r = _cr(None, rc=0, last=True)
+    assert r["reason"] == "not-listed"
+    # a non-zero rc and nothing listed: bg-error (no need to wait out the deadline)
+    r = _cr([], rc=3, out="boom\n", last=False)
+    assert (r["reason"], r["code"], r["output"]) == ("bg-error", 8, "boom\n")
+
+
+# ---- results (the D8 contract) ----------------------------------------------
+
+def test_result_codes_and_required_keys():
+    assert LS.CODES == {
+        "started": 0, "busy": 7, "finished": 7, "config": 6, "bad-issue-id": 6,
+        "not-configured": 6, "no-origin": 6, "state-unreadable": 6, "agents-unreadable": 6,
+        "windows": 6, "untrusted": 8, "bg-error": 8, "not-listed": 8, "listed-failed": 8}
+    r = LS.result("busy", project="p", issue="Issue-1", sessions=[])
+    assert r == {"v": 1, "result": "refused", "code": 7, "reason": "busy", "project": "p",
+                 "issue": "Issue-1", "sessions": []}
+    assert LS.result("started", name="n", id="i", first="f", folder="d",
+                     output="o")["result"] == "started"
+    assert LS.result("bg-error", name="n", output="o", detail="d", rc=3)["result"] == "failed"
+    with pytest.raises(KeyError):
+        LS.result("busy")                      # sessions missing
+    with pytest.raises(KeyError):
+        LS.result("no-such-reason")
+
+
+# ---- render (the launcher's lines and exit) ----------------------------------
+
+HDR = "devagent-launch v1 3.6.0 /home/u/.claude/plugins/cache/devagent/devagent/3.6.0\n"
+
+
+def R(reason, **kw):
+    kw.setdefault("project", "devagent")
+    kw.setdefault("issue", "Issue-42")
+    return json.dumps(LS.result(reason, **kw)) + "\n"
+
+
+def rend(out, rc=0, err="", mode="ssh", dest="me@nuc", secs=90, host="nuc"):
+    return LS.render(host, mode, dest, rc, out.encode("utf-8"), err.encode("utf-8"), secs)
+
+
+STARTED = dict(name="devagent-42", id="new22222", first="/devagent:next devagent --auto",
+               folder="/s/devagent", output="backgrounded · new22222\n")
+
+
+def test_render_started_ssh_and_local():
+    out, err, code = rend(HDR + R("started", **STARTED))
+    assert (code, err) == (0, "")
+    assert out == ("launch: started devagent-42 on nuc\n"
+                   "  id:     new22222\n"
+                   "  first:  /devagent:next devagent --auto\n"
+                   "  reach:  ssh me@nuc, then on that machine: claude attach new22222\n")
+    out, err, code = rend(HDR + R("started", **STARTED), mode="local", dest="-")
+    assert out.splitlines()[3] == "  reach:  claude attach new22222"
+
+
+def E(out, **kw):
+    o, err, code = rend(out, **kw)
+    assert o == ""
+    return err, code
+
+
+@pytest.mark.parametrize("payload,want,code", [
+    (R("finished", detail="cleanup [x]"),
+     "launch: the checklist on nuc shows Issue-42 finished", 7),
+    (R("config", detail="config is not valid TOML"),
+     "launch: the config of devagent 3.6.0 on nuc is unusable (config is not valid TOML); "
+     "fix it there", 6),
+    (R("bad-issue-id", detail="it must match [A-Za-z0-9_-]+", issue="Is sue-42"),
+     "launch: on nuc, 'Is sue-42' is not a usable issue id (it must match [A-Za-z0-9_-]+)", 6),
+    (R("not-configured", detail="-"), "launch: project 'devagent' is not configured on nuc", 6),
+    (R("no-origin", detail="-"),
+     "launch: project 'devagent' has no origin issue source on nuc", 6),
+    (R("state-unreadable", detail="-", path="/h/state/devagent.toml"),
+     "launch: devagent 3.6.0 on nuc cannot read its state file /h/state/devagent.toml", 6),
+    (R("agents-unreadable", detail="claude exit 1: boom"),
+     "launch: devagent 3.6.0 cannot list the sessions on nuc (claude exit 1: boom), so "
+     "nothing was started", 6),
+    (R("windows", detail="MINGW64_NT"),
+     "launch: nuc runs Windows, where launch does not start background sessions yet; "
+     "start one there by hand", 6),
+    (R("untrusted", name="devagent-42", output="x", detail="-", folder="/s/devagent"),
+     "launch: Claude Code on nuc does not trust /s/devagent; on nuc, run claude in that "
+     "folder once and accept the trust prompt, then launch again", 8),
+    (R("bg-error", name="devagent-42", output="boom\nbang\n", detail="-", rc=3),
+     "launch: claude --bg on nuc exited 3; it printed: boom / bang", 8),
+    (R("not-listed", name="devagent-42", output="hm\n", detail="-"),
+     "launch: the new session devagent-42 did not appear in nuc's session list; "
+     "claude --bg printed: hm", 8),
+    (R("listed-failed", name="devagent-42", output="hm\n", detail="-"),
+     "launch: the new session devagent-42 on nuc failed; claude --bg printed: hm", 8),
+])
+def test_render_each_reason(payload, want, code):
+    err, got = E(HDR + payload)
+    assert (err, got) == (want + "\n", code)
+
+
+def test_render_busy():
+    sessions = [bg("blocked"), bg("failed", id_="ff000000"), ia(name=None, sessionId="0123456789")]
+    err, code = E(HDR + R("busy", sessions=sessions))
+    assert code == 7
+    assert err == (
+        "launch: nuc already has a session in devagent's tree, so nothing was started: "
+        "background abc12345 (blocked): to continue it, ssh me@nuc, then claude attach abc12345; "
+        "to end it, ssh me@nuc, then claude stop abc12345 | background ff000000 (failed): "
+        "remove it with ssh me@nuc, then claude rm ff000000 | interactive 01234567 (busy): close it, or launch for another machine\n")
+
+
+def test_render_launcher_side_reasons():
+    assert E("devagent-launch v1 -\n", rc=0) == (
+        "launch: devagent is not installed on nuc (no devagent entry in its "
+        "installed_plugins.json)\n", 6)
+    assert E("", rc=127, err="sh: 1: python3: not found\n") == (
+        "launch: nuc could not run launch's locator (exit 127: sh: 1: python3: not found); "
+        "it needs python3 and devagent there\n", 6)
+    assert E("devagent-launch v1 3.4.0 /p/devagent/3.4.0\n", rc=127,
+             err="bash: /p/devagent/3.4.0/scripts/launch-target.sh: No such file\n") == (
+        "launch: devagent 3.4.0 at /p/devagent/3.4.0 on nuc has no launch-target.sh; "
+        "update devagent there\n", 6)
+    assert E(HDR + '{"v":2,"result":"started"}\n') == (
+        "launch: nuc runs a newer devagent (3.6.0, answer v2); update devagent on this "
+        "machine\n", 6)
+    assert E(HDR, rc=1, err="Traceback\nKeyError: x\n") == (
+        "launch: launch-target failed on nuc (devagent 3.6.0, exit 1): KeyError: x\n", 6)
+    assert E(HDR + "not json\n", rc=0) == (
+        "launch: launch-target failed on nuc (devagent 3.6.0, exit 0): (no message)\n", 6)
+    assert E(HDR + '{"v":1,"result":"refused","reason":"weird"}\n')[1] == 6
+    assert E("", rc=255, err="debug\nssh: connect to host nuc port 22: refused\n") == (
+        "launch: ssh to nuc failed (exit 255): ssh: connect to host nuc port 22: refused\n", 6)
+    for rc in (124, 137):
+        assert E(HDR, rc=rc) == (
+            "launch: nuc gave no answer within 90 s; a session may have started there, "
+            "so check /devagent:launch --list\n", 6)
+
+
+def test_render_last_json_line_wins():
+    stray = '{"v":1,"result":"refused","reason":"finished","issue":"Issue-1","code":7}\n'
+    out, err, code = rend(HDR + stray + "noise\n" + R("started", **STARTED))
+    assert code == 0 and out.startswith("launch: started devagent-42 on nuc\n")
+
+
+def test_render_cuts_output_at_400():
+    err, _ = E(HDR + R("bg-error", name="n", output="y" * 1000, detail="-", rc=3))
+    assert err == "launch: claude --bg on nuc exited 3; it printed: " + "y" * 400 + "\n"
+
+
+def test_render_sanitizes_target_text():
+    bad = "a\x1bb\rc\x07d\u202ee\ud800f"
+    shown = "a?b?c?d?e?f"
+    sessions = [bg("blocked", id_="abc12345", name=bad)]
+    err, _ = E(HDR + R("bg-error", name=bad, output=bad, detail="-", rc=3))
+    assert err == "launch: claude --bg on nuc exited 3; it printed: %s\n" % shown
+    out, _, _ = rend(HDR + R("started", name=bad, id=bad, first="f", folder="d", output=""))
+    assert out.splitlines()[0] == "launch: started %s on nuc" % shown
+    assert out.splitlines()[1] == "  id:     %s" % shown
+    assert out.splitlines()[3] == "  reach:  (id not shown: unexpected characters)"
+    err, _ = E("devagent-launch v1 3.\x1b6 /p\n" + R("state-unreadable", detail="-", path=bad))
+    assert err == "launch: devagent 3.?6 on nuc cannot read its state file %s\n" % shown
+    assert "\x1b" not in E(HDR + R("busy", sessions=sessions))[0]
+
+
+# ---- the CLI ------------------------------------------------------------------
+
+def _run(argv, **kw):
+    return subprocess.run([sys.executable, str(START)] + argv, capture_output=True, **kw)
+
+
+def test_cli_render(tmp_path):
+    (tmp_path / "out").write_bytes((HDR + R("started", **STARTED)).encode())
+    (tmp_path / "err").write_bytes(b"")
+    p = _run(["render", "nuc", "ssh", "me@nuc", "0", str(tmp_path / "out"),
+              str(tmp_path / "err"), "90"])
+    assert p.returncode == 0
+    assert p.stdout.decode().startswith("launch: started devagent-42 on nuc\n")
+    (tmp_path / "out").write_bytes((HDR + R("finished", detail="-")).encode())
+    p = _run(["render", "nuc", "ssh", "me@nuc", "0", str(tmp_path / "out"),
+              str(tmp_path / "err"), "90"])
+    assert (p.returncode, p.stdout) == (7, b"")
+    assert p.stderr.decode() == "launch: the checklist on nuc shows Issue-42 finished\n"
+
+
+def test_cli_render_bad_argv_exits_1(tmp_path):
+    for argv in (["render"], ["render", "nuc", "ssh", "-", "x", "a", "b", "90"],
+                 ["render", "nuc", "telnet", "-", "0", "a", "b", "90"]):
+        assert _run(argv).returncode == 1
+    assert _run(["nope"]).returncode == 2
+
+
+def test_cli_result():
+    p = _run(["result", "no-origin", "project=devagent", "issue=Issue-4", "detail=x"])
+    assert p.returncode == 0
+    assert json.loads(p.stdout) == {"v": 1, "result": "refused", "code": 6,
+                                    "reason": "no-origin", "project": "devagent",
+                                    "issue": "Issue-4", "detail": "x"}
+
+
+def test_cli_sanitize():
+    p = _run(["sanitize", "a\x1bb‮c"])
+    assert (p.returncode, p.stdout.decode()) == (0, "a?b?c\n")
+
+
+# ---- final review fixes ------------------------------------------------------
+
+def test_state_unreadable_dir_is_not_missing(tmp_path, monkeypatch):
+    real = LS.os.lstat
+
+    def denied(p, *a, **kw):
+        if str(p).endswith("s.toml"):
+            raise PermissionError(13, "Permission denied", str(p))
+        return real(p, *a, **kw)
+    monkeypatch.setattr(LS.os, "lstat", denied)
+    with pytest.raises(LS.Unreadable):
+        LS.state_facts(str(tmp_path / "s.toml"), "Issue-1")
+    assert LS.state_facts(str(tmp_path / "nope" / "x.toml"), "Issue-1") == (False, False, False)
+
+
+def test_confirm_failed_poll_is_retried_not_read_as_unlisted():
+    assert _cr(None, rc=1, last=False) is None              # list unknown: poll again
+    r = _cr([NEW], rc=1, last=False)                        # listed next poll: it started
+    assert r["reason"] == "started"
+    r = _cr(None, rc=1, last=True)
+    assert (r["reason"], r["code"]) == ("bg-error", 8)
+
+
+def test_confirm_untrusted_line_on_stdout():
+    r = _cr([], rc=1, out="Workspace not trusted. Run claude in /s once\n", err="", last=False)
+    assert r["reason"] == "untrusted"
+
+
+def test_confirm_timed_out_start_waits_for_the_deadline():
+    for rc in (124, 137):
+        assert _cr([], rc=rc, last=False) is None          # keep polling
+        r = _cr([NEW], rc=rc, last=False)
+        assert r["reason"] == "started"                    # it did start
+        r = _cr([], rc=rc, last=True)
+        assert (r["reason"], r["rc"]) == ("bg-error", rc)
+
+
+def test_render_timed_out_start_may_have_started():
+    for rc in (124, 137):
+        err, code = E(HDR + R("bg-error", name="devagent-42", output="", detail="-", rc=rc))
+        assert (err, code) == (
+            "launch: claude --bg on nuc gave no answer within its start time; a session may "
+            "have started there, so check /devagent:launch --list\n", 8)
+
+
+def test_render_ssh_drop_after_header_may_have_started():
+    assert E(HDR, rc=255, err="Connection to nuc closed by remote host.\n") == (
+        "launch: ssh to nuc dropped after devagent 3.6.0 answered (exit 255): Connection to "
+        "nuc closed by remote host.; a session may have started there, so check "
+        "/devagent:launch --list\n", 6)
+    # without a header, 255 is still a plain ssh failure
+    assert E("", rc=255, err="ssh: no route\n")[0] == (
+        "launch: ssh to nuc failed (exit 255): ssh: no route\n")
+
+
+def test_header_reads_and_cleans_the_version(tmp_path):
+    (tmp_path / ".claude-plugin").mkdir()
+    (tmp_path / ".claude-plugin" / "plugin.json").write_text('{"version": "3.6.0 x"}')
+    assert LS.header(str(tmp_path)) == "devagent-launch v1 3.6.0?x " + str(tmp_path)
+    assert LS.header(str(tmp_path / "none")) == "devagent-launch v1 ? " + str(tmp_path / "none")
