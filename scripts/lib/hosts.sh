@@ -10,9 +10,13 @@
 #   hosts_ssh <secs> <dest> <remote-cmd>     returns the bounded ssh call's rc
 #   hosts_ssh_start <secs> <dest> <cmd> <out> <err>   the same call in the background;
 #                                            setter: HOSTS_SSH_PID (timeout's own pid)
+#   hosts_quote <s>                          prints <s> quoted for sh (#1154)
+#   hosts_remote_launch_cmd <project> <n> <secs>   setter: HOSTS_REMOTE_CMD, the
+#                                            locator command for a start (#1154)
 #
 # Setters are called bare, never in $( … ), so the globals they set survive. No other
-# code builds an ssh argv, and callers pass only constants as <remote-cmd>.
+# code builds an ssh argv, and callers pass only constants as <remote-cmd>, or
+# hosts_remote_launch_cmd's quoted words.
 
 [[ -n "${_DEVAGENT_HOSTS_SH:-}" ]] && return 0
 _DEVAGENT_HOSTS_SH=1
@@ -25,6 +29,53 @@ readonly HOSTS_SSH_OPTS=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o Update
 # and sh -c makes it work under any login shell that reads single quotes.
 # shellcheck disable=SC2016,SC2034  # expanded by the remote sh; read by launch.sh
 readonly HOSTS_REMOTE_LIST_CMD='sh -c '\''PATH="$PATH:$HOME/.local/bin"; export PATH; exec claude agents --json --all'\'''
+
+# #1154 D2: the locator. It runs on the target under its login shell's `sh -c`,
+# finds the installed devagent with the highest version in installed_plugins.json
+# (ties: the first), prints the header `devagent-launch v1 <version> <installPath>`
+# (`devagent-launch v1 -` when there is none) and runs that install's
+# launch-target.sh with the three values. No header means python3 is missing; an
+# install without launch-target.sh is bash's exit 127.
+IFS= read -r -d '' HOSTS_REMOTE_LAUNCH_PROG <<'PROG' || true
+PATH="$PATH:$HOME/.local/bin"; export PATH
+exec python3 - "$@" <<'PY'
+import json, os, re, sys
+root = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+try:
+    with open(os.path.join(root, "plugins", "installed_plugins.json"), encoding="utf-8") as fh:
+        plugins = json.load(fh).get("plugins", {})
+except (OSError, ValueError, AttributeError):
+    plugins = {}
+best = None
+for key, entries in (plugins.items() if isinstance(plugins, dict) else []):
+    for e in (entries if key.split("@")[0] == "devagent" and isinstance(entries, list) else []):
+        if isinstance(e, dict) and isinstance(e.get("installPath"), str):
+            v = str(e.get("version", "?"))
+            k = tuple(int(x) for x in re.findall(r"[0-9]+", v))
+            if best is None or k > best[0]:
+                best = (k, v, e["installPath"])
+if best is None:
+    print("devagent-launch v1 -", flush=True)
+    sys.exit(0)
+print("devagent-launch v1 " + re.sub(r"[^A-Za-z0-9._+-]", "?", best[1]) + " "
+      + re.sub(r"[\x00-\x1f\x7f]", "?", best[2]), flush=True)
+os.execvp("bash", ["bash", os.path.join(best[2], "scripts", "launch-target.sh")] + sys.argv[1:])
+PY
+PROG
+readonly HOSTS_REMOTE_LAUNCH_PROG
+
+# hosts_quote <s> — <s> in single quotes, each ' spelled '\'' (any POSIX sh).
+hosts_quote() {
+  local q="'\\''"
+  printf "'%s'" "${1//\'/$q}"
+}
+
+# hosts_remote_launch_cmd <project> <n> <secs> — setter: HOSTS_REMOTE_CMD, the one
+# remote command of a start: the locator under sh -c, each value quoted.
+hosts_remote_launch_cmd() {
+  # shellcheck disable=SC2034  # read by launch.sh
+  HOSTS_REMOTE_CMD="sh -c $(hosts_quote "$HOSTS_REMOTE_LAUNCH_PROG") devagent-launch $(hosts_quote "$1") $(hosts_quote "$2") $(hosts_quote "$3")"
+}
 
 hosts_resolve() {
   local cfg="$1" me="$2" out tag a b c
