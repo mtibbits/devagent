@@ -654,6 +654,13 @@ tracker.
   names each machine it could not read, reaches other machines only with
   host-key checking enforced and a fixed command, and refuses an invalid
   machine table before running anything. {refines: SR-12}
+- FR-145: devagent starts one background session for a named issue on a
+  named machine, pinned to that project and issue, refusing invalid arguments
+  before connecting; it reads the target's own config, state and checklist to
+  pick the first command, keeps one session per project per machine by
+  refusing when a session already sits in the project's tree there, carries
+  none of the launching session's identity into the new one, and prints the
+  new session's id and how to attach to it. {refines: SR-12}
 
 ### Gates, trust and unattended callers
 
