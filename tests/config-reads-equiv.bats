@@ -430,7 +430,10 @@ _py_wrap() {
   _config a b c d e xy empty f1 f2
   local primed failed
   primed="$(_verdict_of "")"
-  grep -q $'trust_policy.py\tkey-each' "$BATS_TEST_TMPDIR/py.log" || { cat "$BATS_TEST_TMPDIR/py.log"; false; }
+  # primed: both batches ran and the memo answered every read
+  grep -q $'trust_policy.py\tkey-each' "$BATS_TEST_TMPDIR/py.log" \
+    && ! grep -qE $'\t(get|list-tables)\t' "$BATS_TEST_TMPDIR/py.log" \
+    && ! grep -q $'trust_policy.py\tkey\t' "$BATS_TEST_TMPDIR/py.log" || { cat "$BATS_TEST_TMPDIR/py.log"; false; }
   _py_wrap "$BATS_TEST_TMPDIR/fail" 'case "$v" in get-each|key-each) exit 3 ;; esac'
   failed="$(_verdict_of "$BATS_TEST_TMPDIR/fail")"
   [ "$failed" = "$primed" ] || { diff <(echo "$primed") <(echo "$failed"); false; }
@@ -600,7 +603,9 @@ _pf_shims() {
   _pf_run
   [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr"; false; }
   cp "$PF_DUMP" "$BATS_TEST_TMPDIR/primed.dump"
+  # primed: both batches ran and the memo answered every read
   grep -q $'\tget-each\t' "$BATS_TEST_TMPDIR/py.log" && grep -q $'\tlist-keys-many\t' "$BATS_TEST_TMPDIR/py.log" \
+    && ! grep -qE $'\t(get|list-keys|list-tables)\t' "$BATS_TEST_TMPDIR/py.log" \
     || { cat "$BATS_TEST_TMPDIR/py.log"; false; }
   _py_wrap "$BATS_TEST_TMPDIR/fail" 'case "$v" in get-each|list-keys-many) exit 3 ;; esac'
   _pf_run "$BATS_TEST_TMPDIR/fail"
@@ -646,4 +651,65 @@ _pf_shims() {
     'done'
   [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr"; false; }
   [ "$output" = $'same\nsame\nsame\nsame' ] || { echo "$output"; false; }
+}
+
+# _src_verdict <tag> <python3-dir|"">: _verdict_of for the current config and
+# policy into $BATS_TEST_TMPDIR/<tag>.v, then its stderr without the failed
+# batch's own warning line (`… failed (rc N); reading per key`).
+_src_verdict() {
+  _verdict_of "$2" > "$BATS_TEST_TMPDIR/$1.v"
+  printf '%s' "$stderr" | grep -v 'reading per key$' >> "$BATS_TEST_TMPDIR/$1.v" || true
+}
+
+@test "equiv: gitlab, jira and non-built-in sources: the primed verdict equals the failed-batch one" {
+  # redmr #1046: _trust_keys_prime predicts the keys trust_project_scope asks
+  # for; on these sources too every key comes from the memo, and the verdict
+  # (loader argv, rc, scope, stderr) equals the per-key run's.
+  _whoami_backend
+  python3_spawn_log_install "$BATS_TEST_TMPDIR/shim" "$BATS_TEST_TMPDIR/py.log"
+  _py_wrap "$BATS_TEST_TMPDIR/fail" 'case "$v" in get-each|key-each) exit 3 ;; esac'
+  local gl='trackers = { gitlab = { api_url = "https://gl.corp/api/v4" } }'
+  local jr='trackers = { jira = { base_url = "https://corp.atlassian.net" } }'
+  local gl_key c b r tr extra want ke n=0
+  gl_key="$(trust_py key gitlab group/proj --host https://gl.corp/api/v4)"
+  # <backend>|<repo>|<policy trackers line>|<scopes, when not the github one>|<status>|<key-each starts>
+  # (a label approval takes one scope, so the in-scope gitlab case has its own)
+  local -a cases=(
+    "gitlab|group/proj|||0|1"
+    "gitlab|group/proj|$gl||0|1"
+    "gitlab|group/proj|$gl|\"$gl_key\"|in|1"
+    "jira|ABC|||0|0"
+    "jira|ABC|$jr||0|1"
+    "mygh|acme/widgets|||9|1"
+    "custom|someone/else|||0|1"
+  )
+  for c in "${cases[@]}"; do
+    n=$((n + 1))
+    IFS='|' read -r b r tr extra want ke <<< "$c"
+    trust_fixture_policy "$HOME/.config/devagent/trust" "scopes = [${extra:-\"github:github.com/acme/widgets\"}]" \
+      'worker_identities = ["github:1001"]' ${tr:+"$tr"}
+    {
+      printf '[project.a]\ndevdoc_dir = "%s/a-doc"\nsource_dir = "%s/a-src"\n' "$P" "$P"
+      printf 'issue_source = { backend = "%s", repo = "%s" }\n' "$b" "$r"
+      printf 'permissions = { transition_issue = true }\n\n'
+      _block f1
+    } > "$DA_HOME/config.toml"
+    _src_verdict primed ""
+    # primed: one key-each (none when no key can be formed), never a per-key key
+    [ "$(grep -c $'trust_policy.py\tkey-each\t' "$BATS_TEST_TMPDIR/py.log")" -eq "$ke" ] \
+      && ! grep -q $'trust_policy.py\tkey\t' "$BATS_TEST_TMPDIR/py.log" \
+      || { echo "[$n $b] primed"; cat "$BATS_TEST_TMPDIR/py.log"; false; }
+    _src_verdict failed "$BATS_TEST_TMPDIR/fail"
+    cmp -s "$BATS_TEST_TMPDIR/primed.v" "$BATS_TEST_TMPDIR/failed.v" \
+      || { echo "[$n $b]"; diff "$BATS_TEST_TMPDIR/primed.v" "$BATS_TEST_TMPDIR/failed.v"; false; }
+    # the failed run formed its keys one start each
+    [ "$ke" -eq 0 ] || grep -q $'trust_policy.py\tkey\t' "$BATS_TEST_TMPDIR/py.log" \
+      || { echo "[$n $b] failed"; cat "$BATS_TEST_TMPDIR/py.log"; false; }
+    case "$want" in
+      0)  grep -qx 'status=0 rc=0 in=0 keys= whoami=' "$BATS_TEST_TMPDIR/primed.v" ;;
+      # in scope: whoami runs only then, and the fixture has no gitlab backend
+      in) grep -qx 'status=9 ' "$BATS_TEST_TMPDIR/primed.v" && grep -q 'whoami failed for group/proj' "$BATS_TEST_TMPDIR/primed.v" ;;
+      9)  grep -qx 'status=9 ' "$BATS_TEST_TMPDIR/primed.v" && grep -q 'cannot be keyed' "$BATS_TEST_TMPDIR/primed.v" ;;
+    esac || { echo "[$n $b] want $want"; cat "$BATS_TEST_TMPDIR/primed.v"; false; }
+  done
 }

@@ -104,6 +104,49 @@ _verbs() {
     || { echo "verbs: $(_verbs "$T/py.log")"; cat "$T/py.log"; false; }
 }
 
+@test "trust count: a prime that stores nothing adds its one failed start to the per-key reads" {
+  # redmr #1046: with get-each failing, _trust_keys_prime starts nothing, so
+  # the run is the per-key reads the check made before #1046, plus the one
+  # failed batch: list-tables 1; 14 gets (3 path fields x 2 projects for the
+  # forbid roots, the disk check's 2, the scope's 4, the code backend, the
+  # gate); load 1; key 1. 17 + 1 = 18.
+  local T="$BATS_TEST_TMPDIR" lib="$REPO/scripts/lib" real
+  export DA_HOME="$T/da" HOME="$T/home"
+  mkdir -p "$DA_HOME" "$HOME/.config/devagent/trust" "$T/nosys" "$T/bk" "$T/fail"
+  printf '%s\n' 'approval = { kind = "label", id = "LA_ready" }' 'screen_model = "off"' \
+    'scopes = ["github:github.com/acme/widgets"]' 'worker_identities = ["github:1001"]' \
+    > "$HOME/.config/devagent/trust/policy.toml"
+  {
+    printf '[project.w]\ndevdoc_dir = "%s/p/w-doc"\nsource_dir = "%s/p/w-src"\n' "$T" "$T"
+    printf 'issue_source = { backend = "github", repo = "acme/widgets" }\n'
+    printf 'permissions = { transition_issue = true }\n\n'
+    printf '[project.v]\ndevdoc_dir = "%s/p/v-doc"\nsource_dir = "%s/p/v-src"\n' "$T" "$T"
+  } > "$DA_HOME/config.toml"
+  printf '%s\n' '#!/usr/bin/env bash' 'case "${1:-}" in whoami) echo 1001 ;; *) exit 2 ;; esac' > "$T/bk/github.sh"
+  chmod +x "$T/bk/github.sh"
+  # the spawn log execs this wrapper, which fails get-each and runs the rest
+  real="$(command -v python3)"
+  printf '%s\n' '#!/usr/bin/env bash' 'v=""; p=0' \
+    'for a in "$@"; do if [ "$p" = 1 ]; then v="$a"; break; fi; case "$a" in *.py) p=1 ;; esac; done' \
+    '[ "$v" != get-each ] || exit 3' "exec '$real' \"\$@\"" > "$T/fail/python3"
+  chmod +x "$T/fail/python3"
+  . "$REPO/tests/lib/python3-spawn-log.bash"
+  PATH="$T/fail:$PATH" python3_spawn_log_install "$T/shim" "$T/py.log"
+  run env DEVAGENT_ISSUE_BACKEND_DIR="$T/bk" PATH="$T/shim:$PATH" bash -c "set -euo pipefail
+    exec 2>'$T/stderr'
+    source '$lib/paths.sh'; source '$lib/io.sh'; source '$lib/config.sh'; source '$lib/transition.sh'; source '$lib/trust.sh'
+    TRUST_SYSTEM_DIRS=('$T/nosys')
+    trust_entry_check entry w
+    echo \"in=\$TRUST_IN_SCOPE keys=\${TRUST_SCOPE_KEYS[*]} whoami=\$TRUST_WHOAMI\""
+  [ "$status" -eq 0 ] && [ "$output" = "in=1 keys=github:github.com/acme/widgets whoami=github:1001" ] \
+    || { echo "rc=$status out=$output"; cat "$T/stderr"; false; }
+  # the failed batch warns once; nothing else reaches stderr
+  [ "$(wc -l < "$T/stderr")" -eq 1 ] && grep -q 'config_prime_each: get-each failed (rc 3); reading per key$' "$T/stderr" \
+    || { cat "$T/stderr"; false; }
+  [ "$(_verbs "$T/py.log")" = "_toml:get-each:1,_toml:list-tables:1,_toml:get:14,trust_policy:load:1,trust_policy:key:1" ] \
+    || { echo "verbs: $(_verbs "$T/py.log")"; cat "$T/py.log"; false; }
+}
+
 # _tr_count <config-lines…>: project w (issue_source github acme/widgets; the
 # issue carries in-progress) with those lines inside [project.w], routed and
 # fired on_ship through the real github.sh and a gh stub, with the spawn log.

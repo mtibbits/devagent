@@ -20,7 +20,8 @@ source "$_TRUST_LIB_DIR/refusals.sh"
 declare -F plugin_root >/dev/null || source "$_TRUST_LIB_DIR/paths.sh"
 # shellcheck source=/dev/null
 { declare -F config_get_project_field && declare -F worktree_root_rule \
-    && declare -F config_prime_each && declare -F config_prime_clear; } >/dev/null \
+    && declare -F config_prime_each && declare -F config_prime_clear \
+    && declare -F _config_prime_live; } >/dev/null \
   || source "$_TRUST_LIB_DIR/config.sh"
 # shellcheck source=/dev/null
 declare -F transition_gate_open >/dev/null || source "$_TRUST_LIB_DIR/transition.sh"
@@ -213,12 +214,15 @@ _trust_keys_add() {
 # backend the bare-github set and the gitlab key. Then one key-each fills the
 # memo. A failed call, any CR, a record count unequal to the triples, or a
 # record not framed 0<TAB><key> / 2<TAB> fills nothing: every key is then read
-# as before. No triple: no start.
+# as before. No triple: no start. With no live config memo (a config_prime_each
+# that stored nothing) it starts nothing either: its four source reads would
+# each be a start of their own, on top of the per-key reads that follow.
 _trust_keys_prime() {
   local project="$1" section backend repo h out rc=0 line i=0 ok=1
   local -a _trust_keys_args=() recs=()
   local -A _trust_keys_seen=()
   _trust_keys_clear
+  _config_prime_live _CONFIG_PRIME_ID || return 0
   for section in issue_source issue_source_fork; do
     backend="$(config_get_project_field "$project" "$section.backend" 2>/dev/null || true)"
     repo="$(config_get_project_field "$project" "$section.repo" 2>/dev/null || true)"

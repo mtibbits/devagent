@@ -233,15 +233,17 @@ cmd_transition() {
   fi
   # #1046: every stage's map fields in one start, cleared before it returns
   stage_map_prime github "$project"
-  local rc=0
-  _gh_transition_mapped "$repo" "$num" "$stage" "$project" || rc=$?
+  local rc
+  _gh_transition_mapped "$repo" "$num" "$stage" "$project"
+  rc=$?
   config_prime_clear
   return "$rc"
 }
 
 # _gh_transition_mapped <repo> <num> <stage> <project>: cmd_transition's
-# write for a mapped stage, inside its prime window. Every failure is an
-# explicit return.
+# write for a mapped stage, inside its prime window. Called bare, so set -e
+# acts in it as it did in cmd_transition; a failure that exits the process
+# drops the memo with it.
 _gh_transition_mapped() {
   local repo="$1" num="$2" stage="$3" project="$4" target others
   target="$(stage_map_target github "$project" "$stage")" || return 1
