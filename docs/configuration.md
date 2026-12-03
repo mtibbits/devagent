@@ -627,7 +627,10 @@ launch: config is not valid TOML: <path>
 
 A launcher can ask `scripts/watchdog.sh check <project> <issue>` whether an
 unattended session made progress (#932; the contract is spec §7.3, "The
-no-progress watchdog"). Four keys set its limits. None is required: a config
+no-progress watchdog"). `scripts/watchdog.sh fire`, the kill record a launcher
+writes after its watchdog killed a session (#972; spec §7.3, "The kill record"),
+runs that same `check` and records its verdict with the limit it applied. Four
+keys set its limits. None is required: a config
 with none of them runs on the shipped values. An attended session uses only
 the two that bound an analyze leg's window, `analyze_silent_secs` and
 `watchdog_silent_max_secs`.

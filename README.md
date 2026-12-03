@@ -255,8 +255,9 @@ bash scripts/watchdog.sh check <project> <issue> --transcript <path> --since <la
 ```
 
 prints `ok` (exit 0) or one `stalled no-progress …` line (exit 3); exit 1 means
-it could not tell, and exit 2 a wrong call. It kills nothing and writes
-nothing. In an unattended session whose launcher also sets
+it could not tell, and exit 2 a wrong call. `check` and `heartbeat` kill and
+write nothing; `fire` (below) writes the STUCK and the `stuck` line. In an
+unattended session whose launcher also sets
 `DEVAGENT_WATCHDOG_WRAP`, `next` tells the session to run long commands under
 `libexec/long-run.sh`, so that their output counts as progress. Granting that
 wrapper a permission rule is the same as allowing every command, which is why
@@ -265,6 +266,23 @@ no devagent command or skill grants it, and a launcher sets
 keys (`docs/configuration.md`, "Watchdog limits"); the progress sources, the
 transcript recipe, the state layout and the permission rule are in spec §7.3,
 "The no-progress watchdog".
+
+devagent kills nothing. When the launcher's own watchdog has killed a stalled
+session, the launcher records the kill with (#972)
+
+```sh
+bash scripts/watchdog.sh fire <project> <issue> --transcript <path> --reason <text>
+```
+
+which marks the killed step `[!]` with a `Kind: watchdog` STUCK (naming the
+session, what it was waiting on and any leftovers it did not remove), appends
+one `stuck` line to the notifications file and prints that line's detail. Exit
+0 means it recorded the kill; 5 means there was nothing to write (another STUCK,
+or no row to mark), 9-11 that the trust or quarantine guard refused, 1 and 3
+that a step failed (each still attempts the line), and 2 a wrong call. A
+Windows launcher passes a multi-line reason with `--reason-file`. The operator
+clears the STUCK with `/devagent:unstuck`; the launcher never does. The exit
+table, the order and the formats are in spec §7.3, "The kill record (#972)".
 
 ## Posting to a tracker: the leak gate
 

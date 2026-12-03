@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# scripts/watchdog.sh — #932: the no-progress watchdog's two questions.
+# scripts/watchdog.sh — #932: the no-progress watchdog's two questions; #972: the
+# kill record.
 #
 #   watchdog.sh check <project> <issue> [--transcript <path>] [--since <ISO time>] [--now <epoch>]
 #   watchdog.sh heartbeat [--silent <window>]
+#   watchdog.sh fire <project> <issue> --transcript <path> (--reason <text> | --reason-file <path>)
 #
 # `check` is a launcher's one-shot, stateless question about ONE unattended
 # session: did it make progress within the no-progress limit? It kills nothing
@@ -33,13 +35,36 @@
 # ahead of now is not evidence and is dropped. `ok` when any candidate is within
 # its allowance; otherwise `stalled`, naming the newest.
 #
-# --transcript absent: the path is read from DEVAGENT_WATCHDOG_TRANSCRIPT (the
-# flag wins). Either goes through `cygpath -u` where that exists, so a Windows
-# launcher may pass C:\...\<id>.jsonl.
+# --transcript absent (`check` only): the path is read from
+# DEVAGENT_WATCHDOG_TRANSCRIPT (the flag wins). Either goes through `cygpath -u`
+# where that exists, so a Windows launcher may pass C:\...\<id>.jsonl.
+#
+# `fire` (#972) is the launcher's kill record, run once after it has killed a
+# stalled session: it marks the killed step [!] with a `Kind: watchdog` STUCK
+# written by checklist-stuck.sh (its trust and quarantine guards apply; the body
+# names the session, what it was waiting on and the leftovers, none removed) and
+# appends one `stuck` line to the notifications file; with no STUCK written it
+# logs the kill in ## Log instead. --transcript is required. It takes about 30 s
+# at worst (the settle, the question and notify locks, the rename retries); a
+# launcher allows it at least 60 s. On every exit but 2, stdout is one line: the
+# line's detail. The order, the formats and the run time are in spec §7.3, "The
+# kill record (#972)".
+#
+# fire exits:
+#   0   recorded: STUCK written, or this session's own STUCK kept (re-run); line appended
+#   1   no issue dir or no checklist.md, its rows unreadable, the writer failed other
+#       than by refusal, or an uncaptured failure the exit trap caught; line attempted
+#   2   usage; nothing written
+#   3   the line was not appended and no earlier step set a code; STUCK as written
+#   4   reserved for #973's survivor code; never exited here
+#   5   nothing to write: another STUCK (left as it is) or no row to mark; line attempted
+#   9 10 11  the writer's host / try-later / quarantine refusal; line attempted
 #
 # This script opts out of the script-entry heartbeat (a launcher's poll is not
 # the session's progress), prints through its own helpers, and calls no library
-# function that exits. It reads no devDoc path.
+# function that can exit outside `$( )`. `check` and `heartbeat` read no devDoc
+# path; `fire` reads the issue's and writes it only through the guarded
+# checklist-stuck and checklist-log.
 
 set -euo pipefail
 
@@ -61,7 +86,7 @@ wd_warn()  { echo "watchdog: warning: $*" >&2; }
 
 WD_SYNOPSIS_CHECK='watchdog.sh check <project> <issue> [--transcript <path>] [--since <ISO time>] [--now <epoch>]'
 WD_SYNOPSIS_BEAT='watchdog.sh heartbeat [--silent <window>]'
-WD_SYNOPSIS_FIRE='watchdog.sh fire <project> <issue> --transcript <path> (--reason <text> | --reason-file <path>)'
+WD_SYNOPSIS_FIRE='watchdog.sh fire <project> <issue> --transcript <path> (--reason <text> | --reason-file <path>) (about 30 s at worst; allow 60 s)'
 WD_NAME_RE="$WATCHDOG_NAME_RE"
 WD_NOW_RE='^[0-9]{1,12}$'
 WD_FUTURE_SLACK=60

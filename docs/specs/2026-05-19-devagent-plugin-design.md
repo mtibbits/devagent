@@ -126,6 +126,7 @@ devAgent/
 │   │                        #   question-actions.sh — #962 operator-question format: grammar, renderer,
 │   │                        #     number, open-record finder, questions/.lock, no-clobber publish, option tags,
 │   │                        #   heartbeat.sh — #932 per-session progress files (the one reader of the session id),
+│   │                        #   _watchdog_fire.py — #972 watchdog.sh fire's reason cleaner and transcript scan,
 │   │                        #   watchdog-limits.sh — #932 the watchdog's limits, the --silent window grammar, the --since time,
 │   │                        #   _longrun_pump.py — #932 the byte pump libexec/long-run.sh runs,
 │   │                        #   chars.py — #923 the pulled-text character check, escape and mixed-script record (one CLI),
@@ -162,7 +163,7 @@ devAgent/
 │   │   preship-preflight.sh (#1122) — every call the preflight makes,
 │   │   changelog.py (#1127) — repository maintenance, not a command: check, preview, release,
 │   │   capacity.sh (#743; lib/capacity.py) — the capacity reader: [capacity] resolved and checked,
-│   │   watchdog.sh (#932) — the no-progress watchdog: `check` for a launcher, `heartbeat` for a session (§7.3),
+│   │   watchdog.sh (#932, #972) — the no-progress watchdog: `check` and `fire` (the kill record) for a launcher, `heartbeat` for a session (§7.3),
 │   │   launch.sh (#1152; lib/hosts.sh, lib/hosts.py, lib/launch_table.py) — every Claude session on every [hosts] machine, one table,
 │   │   cost-report.sh (#730), archive-transcripts.sh (#731; lib/archive-transcripts.py),
 │   │   milestones.sh (#734; lib/milestones.py) — read-only milestone rows and spans,
@@ -1153,14 +1154,21 @@ Last good:   15 review
 Created:     2026-05-19T17:08:00-04:00
 ```
 
-**One header (#909).** Every writer, the question STUCK's renderer too (after
-its `Kind:` line, #962), emits these four lines in this order and spacing.
+**One header (#909).** Every writer, the question STUCK's renderer too, emits
+these four lines in this order and spacing. An optional `Kind:` line comes
+first (the question STUCK's, #962; `checklist-stuck.sh --kind`, #972), and an
+optional body follows the header after exactly one blank line (the question
+STUCK's sections; `checklist-stuck.sh --body-file`, #972).
 `Last good:` is the nearest earlier `[x]` step as `<N> <name>`, or `(none)`
 when there is none. The walk goes down by step number and reads each number
 from the active revision block when it is there, else from its first row in the
 file. `Created:` is `date -Iseconds`. `checklist-stuck.sh` and `stuck.sh` write
 it through `stuck_write` in `scripts/lib/checklist.sh`, and take `Last good:`
-from its `stuck_last_good`, which `hold.sh` also calls. A STUCK that `stuck.sh` wrote
+from its `stuck_last_good`, which `hold.sh` also calls. `stuck_write` (#972)
+writes a temp file in the issue directory and renames it over `STUCK`; when the
+rename fails (on Windows while a reader holds the file open) it overwrites
+`STUCK` in place instead, and it refuses a `STUCK` that is a symlink or not a
+regular file, leaving it untouched. A STUCK that `stuck.sh` wrote
 before #909 may read `Last good:   step <N> <name>`, or lack that line, with a
 zoneless `Created:` (`%Y-%m-%d %H:%M`). Such files are not rewritten, and every
 reader accepts them.
@@ -1256,6 +1264,40 @@ STUCK keeps its number and the record is removed.
 **One stop at a time.** hold.sh refuses (exit 2, `one-stop`) on any STUCK but
 an unanswered question STUCK for the same step, which it treats as a re-entry
 that finishes an interrupted hold.
+
+**Watchdog STUCK (#972).** `watchdog.sh fire` (§7.3, "The kill record") is its
+only writer, through `checklist-stuck.sh --kind watchdog --body-file`, after a
+launcher's watchdog has killed a stalled session:
+
+```
+Kind:        watchdog
+Step:        <N> <name>
+Reason:      killed by the launcher's watchdog: <progress>; <dispatch>; launcher: <cleaned reason>
+Last good:   <as for any STUCK>
+Created:     <date -Iseconds>
+
+Session:     <session id>
+Waiting on:  <tool> in the transcript: <what>            (0-2 lines; or "in subagent <stem>")
+Transcript:  missing at <path> | unreadable              (only then)
+Leftovers:   none seen
+Leftovers:   <n>, none removed or stopped (a lock may belong to another live session)
+- index lock: <path> (<source tree|worktree|spike worktree|devDoc>)
+- temp file: <path>
+- staged devDoc changes: <k> path(s) under <issue-dir>
+- wrapped run still writing: <log path>
+```
+
+`<what>` is `an unanswered AskUserQuestion` or `a permission prompt or a call
+that never returned`; one `Leftovers:` form appears, the second followed by its
+items. It is a regular `[!]` STUCK to every reader: `next` halts on it, `where`,
+`catchup`, `status` and the portfolio show it (`stuck.kind` reads `watchdog`)
+and `--ready` leaves its issue out, and `/devagent:unstuck` clears it, after
+which `next` dispatches the killed step again. reap emits no candidate for it:
+it is a kill record the operator clears, not a follow-up chore. The kill line
+`checklist-stuck.sh` writes in `## Log` (and the one `fire` writes when no
+STUCK is written) carries no session id and no path, since `## Log` is
+committed with the devDoc; the STUCK body keeps the id and the leftover paths
+the operator needs to look at the killed session.
 
 ## 6. Commands
 
@@ -1650,10 +1692,11 @@ An external launcher (an auto-launcher such as blazeAhead) may start sessions
 with no person at the keyboard and decide what runs next when one stops. It
 reads two things devagent owns: the notifications file, and the unattended
 marker. Both are contracts with code outside devagent, so each has one owner.
-The hold (#962) writes `hold` lines. The other writers arrive with #964 (the
-answer), #965 (notify-only questions, notices and grants), #966 (the leak
-gate's audit lines) and #972 (the watchdog's kill record); until they land,
-`hold` is the only event devagent writes.
+The hold (#962) writes `hold` lines, and `watchdog.sh fire` (#972, the
+watchdog's kill record) writes `stuck` lines. The other writers arrive with
+#964 (the answer), #965 (notify-only questions, notices and grants) and #966
+(the leak gate's audit lines); until they land, `hold` and `stuck` are the only
+events devagent writes.
 
 **The notifications file.** `$(devagent_home)/state/notifications.jsonl`
 (`devagent_home` respects `DA_HOME`; the file does not follow reap's
@@ -1689,7 +1732,7 @@ for any other issue it only tells the operator.
 | `hold` | an issue is held on a question; `detail` says whether it was parked | the STUCK path | the hold (#962) | stop running the issue; tell the operator |
 | `notify` | the operator is told something; nothing was parked | a question record or capture STUCK path, or null for a notice or an audit line | notify-only questions and notices (#965); the leak gate (#966), whose audit lines are written in interactive sessions too | tell the operator. A notice whose `detail` is `waiting on #<N>` (#938) means the issue may be resumed once it has no open dependency |
 | `answered` | the operator answered | the answered record's path | the answer (#964) | when `detail` ends in `; resume`, resume the issue and, if the resume succeeds, run it; when it ends in `; no resume` or in anything else, only tell the operator |
-| `stuck` | the watchdog recorded a killed step | null; `detail` names the STUCK path | `watchdog.sh fire` (#972) | defined by #972 |
+| `stuck` | a launcher's watchdog killed a session and `fire` recorded it: `detail` starts `STUCK <path>` (the killed step is `[!]`, `step` names it) or `no STUCK: <why>` (`step` is null unless a row was named) | null | `watchdog.sh fire` (#972) | stop running the issue and tell the operator; never run `/devagent:unstuck`; resume only on the operator's action; never merge `stuck` lines (each is one kill) |
 
 **The `hold` line (#962).** `scripts/hold.sh` appends it with `step` and
 `question` (the question STUCK) set, and `detail` in one of three forms:
@@ -1874,7 +1917,8 @@ limit, and act on the answer itself. devagent's half is detection only:
 `scripts/watchdog.sh check` answers, `scripts/watchdog.sh heartbeat` and the
 long-run wrapper `libexec/long-run.sh` record progress, and nothing here kills
 a process, writes to devDoc or appends to the notifications file (the kill
-record and the `stuck` line arrive with #972). Every writer is a silent no-op
+record and the `stuck` line are `watchdog.sh fire`'s: "The kill record (#972)"
+below). Every writer is a silent no-op
 unless the marker is set and `CLAUDE_CODE_SESSION_ID` is a UUID, so an attended
 session gets no state directory (`tests/heartbeat.bats`: `no marker writes no
 state/watchdog/<id>/ directory`, `absent and malformed ids write and print
@@ -2374,6 +2418,128 @@ wherever the window does not apply.
   through the transcript or the wrapper.
 - A `quiet` line for a run killed in the middle of a gap; a per-step wall-clock
   ceiling. Neither exists.
+
+#### The kill record (#972)
+
+devagent kills nothing. When a launcher's watchdog has killed a stalled
+session, the launcher runs, once per kill:
+
+```
+watchdog.sh fire <project> <issue> --transcript <path> (--reason <text> | --reason-file <path>)
+```
+
+`--transcript` (the killed session's `<session id>.jsonl`, through `cygpath -u`
+as for `check`; `DEVAGENT_WATCHDOG_TRANSCRIPT` is not read) and exactly one of
+`--reason`/`--reason-file` are required, each once and non-empty. A native
+Windows launcher passes a reason with a newline in it by `--reason-file`: a
+newline in an argument reaches Git Bash split (W:gantry-31). An unreadable
+reason file is not a usage error; the reason becomes `(reason file
+unreadable)`. `fire` writes the issue's `Kind: watchdog` STUCK (§5.3) through
+`checklist-stuck.sh`, so the trust and quarantine guards apply, and one
+`stuck` line to the notifications file.
+
+**Exit codes.** The launcher's API:
+
+```
+0   recorded: STUCK written, or this session's own STUCK kept (re-run); line appended
+1   no issue dir or no checklist.md, its rows unreadable, the writer failed other than by refusal,
+    or an uncaptured failure the exit trap caught; line attempted
+2   usage: transcript name, project or config, issue, options, or the line's fields refused; nothing written
+3   the line was not appended and no earlier step set a code; STUCK as written
+4   reserved for #973's survivor code; replaces only 0; never exited here
+5   nothing to write: another STUCK (left byte-identical) or no row to mark; line attempted
+9 10 11  the writer's host / try-later / quarantine refusal (§3.8, read through trust_exit_code); line attempted
+```
+
+On every exit but 2, stdout is one line: the line's `detail`. `fire`'s own
+stderr lines start `watchdog: `; a child's stderr is relayed raw after a
+`watchdog: fire: stage <stage>, exit <c>; its stderr follows` line.
+
+**Order.** The first step that decides sets the code.
+
+1. Usage, before anything is written: the transcript's name, the project (a
+   table of the config), the issue name, and the line's fixed fields
+   (`notify_check`; a refusal there is a usage error too).
+2. Gather, reads only: the issue directory; `watchdog.sh check` with the same
+   transcript (its verdict is `<progress>`); the dispatch record
+   (`state/watchdog/<id>/dispatch`); the reason and the transcript scan
+   (`scripts/lib/_watchdog_fire.py`); the leftovers.
+3. This session's own STUCK (`Kind: watchdog` and a first body line
+   `Session: <id>`): kept, no writer, code 0 (`re-run: STUCK kept`).
+4. Nothing to write: any other STUCK (5), no `checklist.md` (1), its rows
+   unreadable (1).
+5. The row: the active block's current row, or the recorded step when it is
+   that row. A `[?]` or `[P]` current row is marked only when it is the
+   recorded one (mergemr re-dispatches its own `[?]`); otherwise there is no
+   row to mark (5). A recorded row that is unfinished but not current is left,
+   and the Reason names both. No `[x]` or `[-]` row is ever marked.
+6. The writer, `checklist-stuck.sh --kind watchdog --body-file <tmp> --name
+   <name>`. A refusal keeps its code; any other failure is read back from disk:
+   this session's STUCK (1), another STUCK (5), none (1).
+7. When `checklist.md` exists and the writer neither wrote nor refused,
+   `checklist-log.sh <issue-dir> watchdog "killed by the launcher's watchdog:
+   <head with each path replaced by its kind>"`.
+8. The line: `event=stuck`, the project and issue, `step` when a row was named,
+   `question` null, and the detail. A failed append with no code set exits 3.
+
+An EXIT trap writes the line, naming the stage (`interrupted at <stage>
+(status <rc>)`), if any step fails uncaptured.
+
+**Detail.**
+
+```
+detail  := head "; session " <id> "; " <cleaned reason> { "; " problem }
+head    := "STUCK " <native STUCK path> [ " (writer exit " <c> " after writing)" ]
+         | "no STUCK: " ( "another STUCK at " <path> " (kind " <k> ")" | "no row to mark (step " <N> " " <name> " is [" <g> "])"
+                        | "no row to mark (checklist complete)" | "no checklist at " <path> | "no checklist: issue directory not resolved"
+                        | "checklist rows unreadable" | "writer refused (exit " <c> ")" | "writer failed (exit " <c> ")" )
+problem := "re-run: STUCK kept" | "row mismatch: " <text> | "transcript missing" | "transcript unreadable"
+         | "transcript scan failed (" <name> ")" | "reason file unreadable" | "helper failed (exit " <c> ")"
+         | "heartbeat unreadable" | "progress unknown" | "wrapped runs not checked: no heartbeat root"
+         | "worktree state unreadable" | "issue_dir_for failed (exit " <c> ")" | "leftovers " <n>
+         | "log not written (exit " <c> ")" | "log skipped: writer refused"
+         | "notify check could not run (exit " <c> ")" | "interrupted at " <stage> " (status " <rc> ")"
+```
+
+Paths are native (`cygpath -m` where it exists). The Reason's `<progress>` is
+`no progress within limit=<L>s, last=<source> at=<UTC>` (check exit 3, with `,
+no heartbeat directory` when there is none), `check answers ok now (a source
+moved after the kill)` (exit 0), or `progress unknown (check exit <rc>)`.
+
+**The launcher's part.** Run `fire` once after each kill, after the process is
+gone, and act on its `stuck` line as the table above says. The operator clears
+the `[!]` (`/devagent:unstuck`, or by hand); a launcher never does, and never
+resumes the issue on its own. While the watchdog STUCK stands it also holds
+back pull's statement-of-work apply (`scripts/lib/sow.sh`, like any STUCK),
+until the operator clears it.
+
+**Run time.** `fire` waits at most about 3 s for the wrapped-run settle (less
+the time its own reads took), about 10 s for the question lock (only when the
+issue has `questions/`), about 10 s for the notifications lock, and about 2-3 s
+of rename retries before the plain overwrite while a reader holds `STUCK` on
+Windows (measured 2.3 s on Git Bash). Its own reads and process starts take
+about 10 s on a quiet Git Bash (measured; far less on Linux), so about 30 s at
+worst; on a loaded Windows machine process starts can take several times as
+long. A launcher allows `fire` at least 60 s, and treats a `fire` it had to kill
+as a non-zero exit (W:d-749).
+
+**Leftovers.** `fire` names, never removes or stops: index locks in the source
+tree, the issue's recorded worktree and spike worktree, and devDoc (read with
+`GIT_OPTIONAL_LOCKS=0`, so a look never takes the lock it looks for); `.tmp.*`
+files in the issue directory; staged devDoc changes under it; and this
+session's wrapped runs (`logs/<id>.*` under the watchdog state root) whose log
+grew within 3 s. A run that is alive but silent for those 3 s is missed, and a
+run in WSL behind a Windows launcher is not seen at all (#973, #974).
+
+**The transcript scan.** A `tool_use` is pending when it is in the last run of
+consecutive `assistant` records and no later `tool_result` carries its id; the
+last pending one is named. The parent transcript skips `isSidechain` records,
+and the newest `*.jsonl` under `<transcript minus .jsonl>/subagents/` is
+scanned the same way. A pending `AskUserQuestion` reads `an unanswered
+AskUserQuestion`; any other tool `a permission prompt or a call that never
+returned`. Only an interactive session can wait on AskUserQuestion: a `-p`
+session and a subagent are not offered the tool (measured), so for an
+unattended `-p` session the second wording is the expected one.
 
 
 ### 7.4 Step model tiers (`step_models`)
