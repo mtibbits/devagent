@@ -139,13 +139,14 @@ fi
 cfg="$(config_path)"
 # #1046: every list-keys the loop makes, in one start: each project's
 # step_models table and its three keys as tables, then each existing state
-# file's [parked]
-lk=("$cfg") lk_state=()
+# file's [parked]. sfs[] keeps each project's state path for the loop.
+lk=("$cfg") lk_state=() sfs=()
 while IFS= read -r p; do
   [[ -n "$p" ]] || continue
   lk+=("project.$p.step_models" "project.$p.step_models.thinking"
        "project.$p.step_models.checking" "project.$p.step_models.default")
   sf="$(state_path "$p")"
+  sfs+=("$sf")
   _pf_state_absent "$sf" || lk_state+=(--file "$sf" parked)
 done <<< "$list"
 config_prime_list_keys "${lk[@]}" "${lk_state[@]}"
@@ -198,7 +199,7 @@ while IFS= read -r p; do
   # but cannot be searched hides the file from -e, so it is not "absent"
   # either. state_list_parked is not reused: it returns nothing on an
   # unreadable file, which would fail open.
-  sf="$(state_path "$p")"
+  sf="${sfs[$i]}"
   if _pf_state_absent "$sf"; then
     export "PORTFOLIO_STATE_STATUS_$i=absent"
   else

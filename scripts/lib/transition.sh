@@ -106,9 +106,7 @@ stage_map_prime() {
   # shellcheck disable=SC2086  # the stage list splits on purpose
   [ "$#" -gt 0 ] || set -- $_TRANSITION_STAGES
   local -a fields=()
-  for s in "$@"; do
-    mapfile -t -O "${#fields[@]}" fields < <(stage_map_fields "$backend" "$project" "$s")
-  done
+  mapfile -t fields < <(for s in "$@"; do stage_map_fields "$backend" "$project" "$s"; done)
   config_prime_keys "$project" "${fields[@]}"
 }
 
@@ -312,7 +310,7 @@ transition_backend_sh() {
 # shellcheck disable=SC2034
 transition_fire() {
   local -a fields=(permissions.transition_issue fork_only)
-  mapfile -t -O 2 fields < <(stage_map_fields "${5:-}" "${2:-}" "${4:-}")
+  mapfile -t -O "${#fields[@]}" fields < <(stage_map_fields "${5:-}" "${2:-}" "${4:-}")
   config_prime_keys "${2:-}" "${fields[@]}"
   _transition_fire_in "$@"
   config_prime_clear
