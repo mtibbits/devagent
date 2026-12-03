@@ -1,0 +1,357 @@
+#!/usr/bin/env bats
+# #1046: what the trust entry check, a tracker transition and portfolio.sh read
+# from config.toml, pinned as literal expectations. The tests above the Task 5
+# marker were committed green on the code BEFORE #1046 batched these reads
+# (register Issue-799: guards first, shown red under a one-site mutation), and
+# stay unedited after it; later tests are appended below them.
+
+bats_require_minimum_version 1.5.0   # run --separate-stderr
+load 'lib/bats-helpers'
+load 'lib/trust-fixture'
+. "$BATS_TEST_DIRNAME/lib/python3-spawn-log.bash"
+
+setup() {
+  setup_tmp_devagent_home
+  trust_fixture_home
+  unset GH_HOST DEVAGENT_ISSUE_BACKEND_DIR
+  P="$BATS_TEST_TMPDIR/p"
+  mkdir -p "$P" "$BATS_TEST_TMPDIR/nosys"
+  PR="$(cd "$PLUGIN_ROOT" && pwd)"
+}
+
+teardown() {
+  teardown_tmp_devagent_home
+}
+
+# _entry <body…>: write entry.sh — the libraries sourced as an entry point
+# sources them, TRUST_SYSTEM_DIRS pointed at an empty dir, then <body> — and
+# run it under bash with stderr separate.
+_entry() {
+  {
+    printf '%s\n' 'set -euo pipefail' \
+      "source '$PR/scripts/lib/paths.sh'" "source '$PR/scripts/lib/io.sh'" \
+      "source '$PR/scripts/lib/config.sh'" "source '$PR/scripts/lib/transition.sh'" \
+      "source '$PR/scripts/lib/trust.sh'" "TRUST_SYSTEM_DIRS=('$BATS_TEST_TMPDIR/nosys')"
+    printf '%s\n' "$@"
+  } > "$BATS_TEST_TMPDIR/entry.sh"
+  run --separate-stderr bash "$BATS_TEST_TMPDIR/entry.sh"
+}
+
+# _whoami_backend: a backend dir whose github.sh answers whoami with 1001.
+_whoami_backend() {
+  mkdir -p "$BATS_TEST_TMPDIR/bk"
+  printf '%s\n' '#!/usr/bin/env bash' 'case "${1:-}" in whoami) echo 1001 ;; *) exit 2 ;; esac' \
+    > "$BATS_TEST_TMPDIR/bk/github.sh"
+  chmod +x "$BATS_TEST_TMPDIR/bk/github.sh"
+  export DEVAGENT_ISSUE_BACKEND_DIR="$BATS_TEST_TMPDIR/bk"
+}
+
+# _policy: the user-level policy scoping github.com/acme/widgets, worker 1001.
+_policy() {
+  trust_fixture_policy "$HOME/.config/devagent/trust" "${TRUST_FIXTURE_MIN[@]}"
+}
+
+# _block <name>: one project of the forbid-roots edge fixture, as TOML.
+#   a      tilde devdoc_dir and source_dir, worktree_root unset; in scope
+#   b      configured worktree_root
+#   c      table-valued devdoc_dir (its read fails: the dir drops out)
+#   d      devdoc_dir only (no source_dir: no -wt row)
+#   e      worktree_root = "" (the -wt default)
+#   xy     a dotted name, never listed
+#   empty  an empty name, never listed
+#   f<k>   a plain project
+_block() {
+  case "$1" in
+    a) printf '[project.a]\ndevdoc_dir = "~/a-doc"\nsource_dir = "~/s"\n\n'
+       printf '[project.a.issue_source]\nbackend = "github"\nrepo = "acme/widgets"\n\n'
+       printf '[project.a.permissions]\ntransition_issue = true\n\n' ;;
+    b) printf '[project.b]\ndevdoc_dir = "%s/b-doc"\nsource_dir = "%s/b-src"\nworktree_root = "%s/b-wt"\n\n' "$P" "$P" "$P" ;;
+    c) printf '[project.c]\nsource_dir = "%s/c-src"\n\n[project.c.devdoc_dir]\nx = 1\n\n' "$P" ;;
+    d) printf '[project.d]\ndevdoc_dir = "%s/d-doc"\n\n' "$P" ;;
+    e) printf '[project.e]\ndevdoc_dir = "%s/e-doc"\nsource_dir = "%s/e-src"\nworktree_root = ""\n\n' "$P" "$P" ;;
+    xy) printf '[project."x.y"]\ndevdoc_dir = "%s/xy-doc"\n\n' "$P" ;;
+    empty) printf '[project.""]\ndevdoc_dir = "%s/empty-doc"\n\n' "$P" ;;
+    f*) printf '[project.%s]\ndevdoc_dir = "%s/%s-doc"\nsource_dir = "%s/%s-src"\n\n' "$1" "$P" "$1" "$P" "$1" ;;
+  esac
+}
+
+# _want <name>: the --forbid arguments _block <name> yields, one per line.
+_want() {
+  local v
+  case "$1" in
+    a) for v in "$HOME/a-doc" "$HOME/s" "$HOME/s-wt"; do printf -- '--forbid\n%s\n' "$v"; done ;;
+    b) for v in "$P/b-doc" "$P/b-src" "$P/b-wt"; do printf -- '--forbid\n%s\n' "$v"; done ;;
+    c) for v in "$P/c-src" "$P/c-src-wt"; do printf -- '--forbid\n%s\n' "$v"; done ;;
+    d) printf -- '--forbid\n%s\n' "$P/d-doc" ;;
+    e) for v in "$P/e-doc" "$P/e-src" "$P/e-src-wt"; do printf -- '--forbid\n%s\n' "$v"; done ;;
+    xy|empty) ;;
+    f*) for v in "$P/$1-doc" "$P/$1-src" "$P/$1-src-wt"; do printf -- '--forbid\n%s\n' "$v"; done ;;
+  esac
+}
+
+# _config <name>…: the config holding those blocks, in order.
+_config() {
+  local n
+  for n in "$@"; do _block "$n"; done > "$DA_HOME/config.toml"
+}
+
+# _forbid_head: the two roots every list starts with.
+_forbid_head() { printf -- '--forbid\n%s\n--forbid\n%s\n' "$DA_HOME" "$PR"; }
+
+@test "equiv: _trust_forbid_roots list on the edge fixture" {
+  _config a b c d e xy empty f1
+  _entry '_trust_forbid_roots'
+  [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr"; false; }
+  local want
+  want="$(_forbid_head; for n in a b c d e xy empty f1; do _want "$n"; done)"
+  [ "$output" = "$want" ] || { diff <(echo "$want") <(echo "$output"); false; }
+}
+
+@test "equiv: the loader's --forbid argv for 2 and for 10 projects" {
+  _policy
+  _whoami_backend
+  python3_spawn_log_install "$BATS_TEST_TMPDIR/shim" "$BATS_TEST_TMPDIR/py.log"
+  local names want got
+  for names in "a c" "a b c d e xy empty f1 f2 f3 f4 f5"; do
+    # shellcheck disable=SC2086  # word-split on purpose
+    _config $names
+    : > "$BATS_TEST_TMPDIR/py.log"
+    PATH="$BATS_TEST_TMPDIR/shim:$PATH" _entry 'trust_entry_check entry a' 'echo "in_scope=$TRUST_IN_SCOPE"'
+    [ "$status" -eq 0 ] || { echo "[$names] rc=$status stderr=$stderr"; false; }
+    [ "$output" = "in_scope=1" ] || { echo "[$names] output=$output"; false; }
+    got="$(awk -F'\t' '$1 == "py" { for (i = 2; i < NF; i++) if ($i ~ /trust_policy\.py$/ && $(i + 1) == "load") { for (j = i + 3; j <= NF; j++) print $j; exit } }' \
+      "$BATS_TEST_TMPDIR/py.log")"
+    # shellcheck disable=SC2086
+    want="$(_forbid_head; for n in $names; do _want "$n"; done)"
+    [ "$got" = "$want" ] || { echo "[$names]"; diff <(echo "$want") <(echo "$got"); false; }
+  done
+}
+
+@test "equiv: trust_project_for_devdoc answers one, none, several" {
+  mkdir -p "$HOME/a-doc" "$P/b-doc" "$P/none-doc"
+  {
+    printf '[project.a]\ndevdoc_dir = "~/a-doc"\n\n'
+    printf '[project.b]\ndevdoc_dir = "%s/b-doc"\n\n' "$P"
+    printf '[project.b2]\ndevdoc_dir = "%s/b-doc/."\n\n' "$P"
+    printf '[project.c]\nsource_dir = "%s/c-src"\n\n[project.c.devdoc_dir]\nx = 1\n\n' "$P"
+  } > "$DA_HOME/config.toml"
+  _entry "printf '[%s]\n' \"\$(trust_project_for_devdoc '$HOME/a-doc')\"" \
+         "printf '[%s]\n' \"\$(trust_project_for_devdoc '$HOME/a-doc/')\"" \
+         "printf '[%s]\n' \"\$(trust_project_for_devdoc '$P/b-doc')\"" \
+         "printf '[%s]\n' \"\$(trust_project_for_devdoc '$P/none-doc')\"" \
+         "printf '[%s]\n' \"\$(trust_project_for_devdoc '')\""
+  [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr"; false; }
+  [ "$output" = $'[a]\n[a]\n[]\n[]\n[]' ] || { echo "output=$output"; false; }
+  # the devdoc entry point resolves the same way under a policy
+  _policy
+  _whoami_backend
+  {
+    cat "$DA_HOME/config.toml"
+    printf '[project.a.issue_source]\nbackend = "github"\nrepo = "acme/widgets"\n\n'
+    printf '[project.a.permissions]\ntransition_issue = true\n'
+  } > "$BATS_TEST_TMPDIR/cfg" && mv "$BATS_TEST_TMPDIR/cfg" "$DA_HOME/config.toml"
+  _entry "trust_entry_check_devdoc entry '$HOME/a-doc'" 'echo "project=$TRUST_PROJECT in_scope=$TRUST_IN_SCOPE"'
+  [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr"; false; }
+  [ "$output" = "project=a in_scope=1" ] || { echo "output=$output"; false; }
+}
+
+# _portfolio_shim: python3 first on PATH that, for scripts/lib/portfolio.py,
+# dumps every PORTFOLIO_* name and value (%q, sorted, LC_ALL=C) to $PF_DUMP and
+# exits 0; every other call runs the real interpreter.
+_portfolio_shim() {
+  local real
+  real="$(command -v python3)"
+  mkdir -p "$BATS_TEST_TMPDIR/pfbin"
+  {
+    printf '%s\n' '#!/usr/bin/env bash' 'for _a in "$@"; do' \
+      '  case "$_a" in */scripts/lib/portfolio.py)' \
+      '    for _n in $(compgen -e); do case "$_n" in PORTFOLIO_*) printf "%s=%q\n" "$_n" "${!_n}" ;; esac; done | LC_ALL=C sort > "$PF_DUMP"' \
+      '    exit 0 ;;' '  esac' 'done'
+    printf 'exec %q "$@"\n' "$real"
+  } > "$BATS_TEST_TMPDIR/pfbin/python3"
+  chmod +x "$BATS_TEST_TMPDIR/pfbin/python3"
+  export PF_DUMP="$BATS_TEST_TMPDIR/pf.dump"
+}
+
+# _portfolio_edge: the PORTFOLIO_* edge fixture (projects 0-6), and its dump.
+_portfolio_edge() {
+  {
+    printf '[project.alpha]\ndevdoc_dir = "~/alpha-doc"\nsource_dir = "~/alpha-src"\n\n'
+    printf '[project.beta]\ndevdoc_dir = "%s/beta-doc"\nsource_dir = "%s/beta-src"\nworktree_root = ""\nstep_models = "fable"\n\n' "$P" "$P"
+    printf '[project.gamma]\ndevdoc_dir = "%s/gamma-doc"\nsource_dir = "%s/gamma-src"\nworktree_root = "%s/gamma-wt"\n\n' "$P" "$P" "$P"
+    printf '[project.gamma.step_models]\nthinking = "fable"\ndefault = [{a = 1}]\n\n'
+    printf '[project.gamma.step_models.checking]\nx = "y"\n\n'
+    printf '[project.delta]\ndevdoc_dir = "%s/delta-doc"\n\n' "$P"
+    printf '[project.delta.step_models]\nchecking = "opus"\n\n'
+    printf '[project.epsilon]\ndevdoc_dir = "%s/epsilon-doc"\n\n' "$P"
+    printf '[project.epsilon.step_models]\nthinking = ""\n\n'
+    printf '[project.zeta]\nsource_dir = "%s/zeta-src"\n\n[project.zeta.devdoc_dir]\nx = 1\n\n' "$P"
+    printf '[project.eta]\ndevdoc_dir = [{a = 1}]\n'
+  } > "$DA_HOME/config.toml"
+  printf '[parked]\nIssue-1 = true\nIssue-2 = true\n' > "$DA_HOME/state/alpha.toml"
+  printf 'active_issue = "Issue-3"\n' > "$DA_HOME/state/beta.toml"
+  printf 'not = toml = [\n' > "$DA_HOME/state/gamma.toml"
+  printf 'parked = true\n' > "$DA_HOME/state/delta.toml"
+  printf '[parked]\n' > "$DA_HOME/state/zeta.toml"
+  {
+    printf '%s=%q\n' \
+      PORTFOLIO_ACTUALS "$DA_HOME/actuals.json" \
+      PORTFOLIO_DEVDOC_0 "$HOME/alpha-doc" PORTFOLIO_DEVDOC_1 "$P/beta-doc" \
+      PORTFOLIO_DEVDOC_2 "$P/gamma-doc" PORTFOLIO_DEVDOC_3 "$P/delta-doc" \
+      PORTFOLIO_DEVDOC_4 "$P/epsilon-doc" \
+      PORTFOLIO_MODEL_CHECKING_2 '<unreadable>' PORTFOLIO_MODEL_CHECKING_3 opus \
+      PORTFOLIO_MODEL_DEFAULT_2 '<unreadable>' PORTFOLIO_MODEL_THINKING_2 fable \
+      PORTFOLIO_MODEL_THINKING_4 '' \
+      PORTFOLIO_NAME_0 alpha PORTFOLIO_NAME_1 beta PORTFOLIO_NAME_2 gamma \
+      PORTFOLIO_NAME_3 delta PORTFOLIO_NAME_4 epsilon PORTFOLIO_NAME_5 zeta PORTFOLIO_NAME_6 eta \
+      PORTFOLIO_PARKED_0 $'Issue-1\nIssue-2' PORTFOLIO_PARKED_5 '' \
+      PORTFOLIO_PROJECT_COUNT 7 \
+      PORTFOLIO_SOURCE_0 "$HOME/alpha-src" PORTFOLIO_SOURCE_1 "$P/beta-src" \
+      PORTFOLIO_SOURCE_2 "$P/gamma-src" PORTFOLIO_SOURCE_5 "$P/zeta-src" \
+      PORTFOLIO_STATE_STATUS_0 read PORTFOLIO_STATE_STATUS_1 read \
+      PORTFOLIO_STATE_STATUS_2 unreadable PORTFOLIO_STATE_STATUS_3 unreadable \
+      PORTFOLIO_STATE_STATUS_4 absent PORTFOLIO_STATE_STATUS_5 read PORTFOLIO_STATE_STATUS_6 absent \
+      PORTFOLIO_WORKTREE_0 "$HOME/alpha-src-wt" PORTFOLIO_WORKTREE_1 "$P/beta-src-wt" \
+      PORTFOLIO_WORKTREE_2 "$P/gamma-wt" PORTFOLIO_WORKTREE_5 "$P/zeta-src-wt"
+  } | LC_ALL=C sort > "$BATS_TEST_TMPDIR/pf.want"
+}
+
+@test "equiv: PORTFOLIO_* dump on the edge fixture" {
+  _portfolio_shim
+  _portfolio_edge
+  PATH="$BATS_TEST_TMPDIR/pfbin:$PATH" run --separate-stderr bash "$PLUGIN_ROOT/scripts/portfolio.sh" --ready
+  [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr"; false; }
+  diff "$BATS_TEST_TMPDIR/pf.want" "$PF_DUMP"
+}
+
+# _gh_stub: gh first on PATH, logging each call's argv (one line) to $GH_LOG.
+# The issue carries the labels in $STUB_LABELS (a JSON array of names); every
+# label exists on the repo; an edit succeeds.
+_gh_stub() {
+  mkdir -p "$BATS_TEST_TMPDIR/ghbin"
+  # shellcheck disable=SC2016  # the stub's own lines, expanded when it runs
+  printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$*" >> "$GH_LOG"' \
+    'case "${1:-} ${2:-}" in' \
+    '  "issue view") jq -cn --argjson l "$STUB_LABELS" "{labels: [\$l[] | {name: .}]}" ;;' \
+    '  "label list") s=""; while [ $# -gt 0 ]; do [ "$1" = --search ] && s="${2:-}"; shift; done' \
+    '                jq -cn --arg s "$s" "[{name: \$s}]" ;;' \
+    '  "issue edit") ;;' '  *) exit 1 ;;' 'esac' > "$BATS_TEST_TMPDIR/ghbin/gh"
+  chmod +x "$BATS_TEST_TMPDIR/ghbin/gh"
+  export GH_LOG="$BATS_TEST_TMPDIR/gh.log" STUB_LABELS='["in-progress"]'
+}
+
+# _w_config <extra TOML…>: project w (issue_source github acme/widgets) plus
+# the given lines, which start inside [project.w].
+_w_config() {
+  {
+    printf '[project.w]\ndevdoc_dir = "%s/w-doc"\nsource_dir = "%s/w-src"\n' "$P" "$P"
+    printf 'issue_source = { backend = "github", repo = "acme/widgets" }\n'
+    printf '%s\n' "$@"
+  } > "$DA_HOME/config.toml"
+}
+
+_GATE_ON='[project.w.permissions]
+transition_issue = true
+'
+_LABELS='[project.w.github_labels]
+on_draft_start = "in-progress"
+on_ship = "in-review"
+on_merge = "done"
+'
+
+# _fire [Issue-7]: route and fire on_ship for project w; output is one line.
+_fire() {
+  : > "$GH_LOG"
+  PATH="$BATS_TEST_TMPDIR/ghbin:$PATH" _entry "transition_route w ${1:-Issue-7}" \
+    "transition_fire caller w ${1:-Issue-7} on_ship \"\$TR_BACKEND\" \"\$TR_REPO\" \"\$TR_NUM\"" \
+    'printf "outcome=%s rc=%s target=%s\n" "$TRANSITION_OUTCOME" "$TRANSITION_RC" "$TRANSITION_TARGET"'
+}
+
+@test "equiv: landed on_ship: outcome, target and gh argv" {
+  _gh_stub
+  # github_labels mapping
+  _w_config "$_GATE_ON" "$_LABELS"
+  _fire
+  [ "$status" -eq 0 ] && [ "$output" = "outcome=landed rc=0 target=in-review" ] || { echo "1: $output | $stderr"; false; }
+  [ "$(cat "$GH_LOG")" = 'issue view 7 --repo acme/widgets --json labels
+label list --repo acme/widgets --search in-review --json name --limit 100
+issue edit 7 --repo acme/widgets --add-label in-review --remove-label in-progress' ] || { echo "1 gh: $(cat "$GH_LOG")"; false; }
+  # issue_workflow-only mapping
+  _w_config "$_GATE_ON" '[project.w.issue_workflow]' 'on_ship = "review"' 'on_merge = "closed"'
+  _fire
+  [ "$status" -eq 0 ] && [ "$output" = "outcome=landed rc=0 target=review" ] || { echo "2: $output | $stderr"; false; }
+  [ "$(cat "$GH_LOG")" = 'issue view 7 --repo acme/widgets --json labels
+label list --repo acme/widgets --search review --json name --limit 100
+issue edit 7 --repo acme/widgets --add-label review' ] || { echo "2 gh: $(cat "$GH_LOG")"; false; }
+  # an env override beats the mapping; the other stages still come from config
+  _w_config "$_GATE_ON" "$_LABELS"
+  DEVAGENT_GITHUB_LABEL_ON_SHIP=hot _fire
+  [ "$status" -eq 0 ] && [ "$output" = "outcome=landed rc=0 target=hot" ] || { echo "3: $output | $stderr"; false; }
+  [ "$(cat "$GH_LOG")" = 'issue view 7 --repo acme/widgets --json labels
+label list --repo acme/widgets --search hot --json name --limit 100
+issue edit 7 --repo acme/widgets --add-label hot --remove-label in-progress' ] || { echo "3 gh: $(cat "$GH_LOG")"; false; }
+  # unmapped
+  _w_config "$_GATE_ON"
+  _fire
+  [ "$status" -eq 0 ] && [ "$output" = "outcome=unmapped rc=0 target=" ] || { echo "4: $output | $stderr"; false; }
+  [ ! -s "$GH_LOG" ]
+  # gated
+  _w_config '[project.w.permissions]' 'transition_issue = false' "$_LABELS"
+  _fire
+  [ "$status" -eq 0 ] && [ "$output" = "outcome=gated rc=0 target=" ] || { echo "5: $output | $stderr"; false; }
+  [ ! -s "$GH_LOG" ]
+  # fork_only
+  _w_config 'fork_only = true' "$_GATE_ON" "$_LABELS"
+  _fire
+  [ "$status" -eq 0 ] && [ "$output" = "outcome=fork-only rc=0 target=" ] || { echo "6: $output | $stderr"; false; }
+  [ ! -s "$GH_LOG" ]
+  # an unparseable config: the gate reads `|| true`, so it is gated
+  printf '[project.w\nbroken\n' > "$DA_HOME/config.toml"
+  _fire
+  [ "$status" -eq 0 ] && [ "$output" = "outcome=gated rc=0 target=" ] || { echo "7: $output | $stderr"; false; }
+  [ ! -s "$GH_LOG" ]
+}
+
+# _refusal <token-text>: exit 9 and that first stderr line.
+_refusal() {
+  [ "$status" -eq 9 ] || { echo "rc=$status output=$output stderr=$stderr"; return 1; }
+  local first="${stderr%%$'\n'*}"
+  [ "$first" = "entry.sh: trust: $1 — host-level refusal (exit 9): stop and fix the host; do not retry or work around it" ] \
+    || { echo "stderr: $stderr"; return 1; }
+}
+
+@test "equiv: trust refusals" {
+  _policy
+  _whoami_backend
+  # transition-off
+  _w_config '[project.w.permissions]' 'transition_issue = false'
+  _entry 'trust_entry_check entry w'
+  _refusal 'permissions.transition_issue is not true for project w; trust needs the quarantine and claim writes'
+  # disk-backend
+  {
+    printf '[project.w]\ndevdoc_dir = "%s/w-doc"\n\n' "$P"
+    printf '[project.w.issue_source]\nbackend = "disk"\nrepo = "%s/issues"\n' "$P"
+  } > "$DA_HOME/config.toml"
+  _entry 'trust_entry_check entry w'
+  _refusal 'disk issue backend is not supported under a trust policy'
+  # local-backend
+  _w_config "$_GATE_ON" '[project.w.code_source]' 'backend = "local"'
+  _entry 'trust_entry_check entry w'
+  _refusal 'local code backend is not supported under a trust policy'
+  # scope-unkeyable
+  {
+    printf '[project.w]\ndevdoc_dir = "%s/w-doc"\n\n' "$P"
+    printf '[project.w.issue_source]\nbackend = "github"\nrepo = "not-a-repo"\n\n%s' "$_GATE_ON"
+  } > "$DA_HOME/config.toml"
+  _entry 'trust_entry_check entry w'
+  _refusal 'the github source not-a-repo of project w cannot be keyed against the policy (not a github repo)'
+  # scope-unresolved: no project, and a devdoc dir two projects share
+  _w_config "$_GATE_ON" '[project.w2]' "devdoc_dir = \"$P/w-doc\""
+  mkdir -p "$P/w-doc"
+  _entry 'trust_entry_check entry ""'
+  _refusal 'entry could not resolve a project, so its trust scope is unknown'
+  _entry "trust_entry_check_devdoc entry '$P/w-doc'"
+  _refusal 'entry could not resolve a project, so its trust scope is unknown'
+}
+
+# ---- Task 5 marker: tests below were added after the guards above ----------
