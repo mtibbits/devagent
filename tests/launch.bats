@@ -521,6 +521,16 @@ $USAGE_BLOCK" ]
   [ "$(claude_calls)" -eq 0 ]
 }
 
+@test "usage: an echoed argument has its control characters scrubbed" {
+  _stubs lap
+  run --separate-stderr "$LAUNCH" --list $'ev\x1b[31mil' 3>&-
+  [ "$status" -eq 2 ]
+  [ "${stderr%%$'\n'*}" = "launch: unexpected argument 'ev?[31mil'" ]
+  run --separate-stderr "$LAUNCH" $'--x\ry' 3>&-
+  [ "$status" -eq 2 ]
+  [ "${stderr%%$'\n'*}" = "launch: unexpected argument '--x?y'" ]
+}
+
 @test "usage: --help exits 0 with the usage block on stdout" {
   local a
   for a in --help -h; do

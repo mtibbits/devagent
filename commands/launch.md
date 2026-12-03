@@ -94,7 +94,7 @@ digits, `.`, `_` and `-`, or starting with `-`, is never put in a command line: 
    configured here with an origin issue source (`issue_source.backend`, `.repo`
    and `.dir_prefix`), that `<issue>` is a positive whole number, and that
    `<host>` names this machine or a `[hosts]` entry with `ssh`. Each refusal
-   is one line, exit 2.
+   is one line, exit 2 (a wrong argument count also prints the usage block).
 2. It runs the target half: here directly for this machine, else over the one
    hardened ssh call, which finds the target's installed devagent (the highest
    version in its `installed_plugins.json`) and runs that copy's
