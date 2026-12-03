@@ -111,7 +111,8 @@ else
 fi
 
 QUERY_SECS="${DEVAGENT_LAUNCH_QUERY_SECS:-20}"
-if (( ${#positional[@]} == 0 )) && [[ ! "$QUERY_SECS" =~ ^[1-9][0-9]{0,2}$ ]] || (( QUERY_SECS > 600 )); then
+# The start mode has its own budget (imPlan D9): this bound does not feed it.
+if (( ${#positional[@]} == 0 )) && { [[ ! "$QUERY_SECS" =~ ^[1-9][0-9]{0,2}$ ]] || (( QUERY_SECS > 600 )); }; then
   usage_error "DEVAGENT_LAUNCH_QUERY_SECS must be a whole number from 1 to 600 (got '$QUERY_SECS')"
 fi
 

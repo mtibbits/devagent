@@ -247,11 +247,11 @@ _refused() {   # <reason> <code>
   printf '[project.devagent]\nsource_dir = "%s"\ndevdoc_dir = "%s"\n' "$TGT_SRC" "$TGT_DEVDOC" \
     > "$TGT_DA/config.toml"
   _target; _refused no-origin 6
-  target_project; sed -i '/^source_dir/d' "$TGT_DA/config.toml"
+  TP_NO_SRC=1 target_project
   _target; _refused config 6
   echo 'x = = y' > "$TGT_DA/config.toml"
   _target; _refused config 6
-  target_project; sed -i 's/^dir_prefix = .*/dir_prefix = "Is sue-"/' "$TGT_DA/config.toml"
+  TP_PREFIX="Is sue-" target_project
   _target; _refused bad-issue-id 6
   [ "$(_j issue)" = "Is sue-42" ]
   [ "$(agents_calls)" -eq 0 ]
@@ -534,11 +534,11 @@ _fake_install() {
   _fake_install 9.0.0 "echo '{\"v\":2,\"result\":\"started\"}'"
   run --separate-stderr "$LAUNCH" devagent 42 nuc 3>&-
   [ "$status" -eq 6 ]
-  [ "$stderr" = "launch: nuc runs a newer devagent (answer v2); update devagent on this machine" ]
+  [ "$stderr" = "launch: nuc runs a newer devagent (9.0.0, answer v2); update devagent on this machine" ]
   _fake_install 9.1.0 "echo 'Traceback' >&2; echo 'KeyError: boom' >&2; exit 1"
   run --separate-stderr "$LAUNCH" devagent 42 nuc 3>&-
   [ "$status" -eq 6 ]
-  [ "$stderr" = "launch: launch-target failed on nuc (exit 1): KeyError: boom" ]
+  [ "$stderr" = "launch: launch-target failed on nuc (devagent 9.1.0, exit 1): KeyError: boom" ]
 }
 
 @test "target: not configured, no origin and an unusable config there refuse 6 with each remedy" {
@@ -598,4 +598,18 @@ _fake_install() {
   [ -s "$LOG/hang.pid" ]
   run ! kill -0 "$(cat "$LOG/hang.pid")"
   [ -z "$(ls -A "$TMPDIR")" ]
+}
+
+@test "pre: start mode ignores DEVAGENT_LAUNCH_QUERY_SECS, whatever it holds" {
+  _launcher_cfg
+  stub_ssh_at "$STUBBIN/ssh"
+  local v
+  # shellcheck disable=SC2016  # literal values under test
+  for v in abc 'HOME[$(echo PWNED >&2)]' 08 700; do
+    DEVAGENT_LAUNCH_QUERY_SECS="$v" run --separate-stderr "$LAUNCH" devagent 0 nuc 3>&-
+    [ "$status" -eq 2 ] || { echo "$v: status $status" >&2; false; }
+    [ "$stderr" = "launch: the issue must be a positive whole number (got '0')" ] \
+      || { echo "$v: $stderr" >&2; false; }
+  done
+  [ "$(ssh_calls)" -eq 0 ]
 }
