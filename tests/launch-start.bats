@@ -392,3 +392,210 @@ sys.stdout.write("\0".join(a[1:])+"\0")' "$PLUGIN_ROOT/scripts/lib/launch_start.
   printf '[%s,%s]\n' "$old" "${NEW_REC//SRC/$TGT_SRC}" > "$FIX/agents.2.out"
   _target; [ "$(_j id)" = new22222 ]
 }
+
+# ---- Task 4: launch.sh, the launcher mode -------------------------------------
+
+# _launcher_cfg — this machine (lap)'s config: project devagent with an origin issue
+# source (its paths are the target's, so a local launch finds them), project nosrc
+# without one, and three machines: lap (this one), nuc (ssh) and desk (no ssh).
+_launcher_cfg() {
+  target_project
+  cp "$TGT_DA/config.toml" "$DA_HOME/config.toml"
+  cat >> "$DA_HOME/config.toml" <<EOF
+[project.nosrc]
+source_dir = "$TGT_SRC"
+devdoc_dir = "$TGT_DEVDOC"
+[hosts.lap]
+hostname = "lap"
+[hosts.nuc]
+hostname = "nuc-1"
+ssh = "nuc"
+[hosts.desk]
+hostname = "desk"
+EOF
+  stub_hostname lap
+}
+
+# _timeout_logger — `timeout` logs its first four arguments to $LOG/timeout.XXXXXX,
+# then runs the real one.
+_timeout_logger() {
+  local real
+  real="$(command -v timeout)"
+  cat > "$STUBBIN/timeout" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$1 \$2 \$3 \$4" > "\$(mktemp $(printf '%q' "$LOG")/timeout.XXXXXX)"
+exec $(printf '%q' "$real") "\$@"
+EOF
+  chmod +x "$STUBBIN/timeout"
+}
+
+@test "pre: each refused argument prints one line, exits 2 and calls nothing" {
+  _launcher_cfg
+  stub_ssh_at "$STUBBIN/ssh"
+  stub_claude_launch
+  local -a cases=(
+    "bad!|42|nuc|launch: project 'bad!' must match [A-Za-z0-9][A-Za-z0-9._-]{0,63}"
+    "nope|42|nuc|launch: no project 'nope' in this machine's config.toml"
+    "nosrc|42|nuc|launch: project 'nosrc' has no origin issue source (issue_source.backend, .repo and .dir_prefix) in this machine's config.toml"
+    "devagent|0|nuc|launch: the issue must be a positive whole number (got '0')"
+    "devagent|-5|nuc|launch: the issue must be a positive whole number (got '-5')"
+    "devagent|007|nuc|launch: the issue must be a positive whole number (got '007')"
+    "devagent|12a|nuc|launch: the issue must be a positive whole number (got '12a')"
+    "devagent|99999999999|nuc|launch: the issue must be a positive whole number (got '99999999999')"
+    "devagent|42|zz|launch: no machine 'zz' in [hosts]; name this machine ('lap') or a [hosts] entry with ssh"
+    "devagent|42|NUC|launch: no machine 'NUC' in [hosts]; name this machine ('lap') or a [hosts] entry with ssh"
+    "devagent|42|desk|launch: [hosts.desk] has no ssh, so it cannot be reached from here"
+    $'bad\x1b|42|nuc|launch: project \'bad?\' must match [A-Za-z0-9][A-Za-z0-9._-]{0,63}'
+  )
+  local c p i h want
+  for c in "${cases[@]}"; do
+    IFS='|' read -r p i h want <<<"$c"
+    run --separate-stderr "$LAUNCH" "$p" "$i" "$h" 3>&-
+    [ "$status" -eq 2 ] || { echo "$c: status $status" >&2; false; }
+    [ -z "$output" ]
+    [ "$stderr" = "$want" ] || { echo "got: $stderr" >&2; false; }
+  done
+  [ "$(ssh_calls)" -eq 0 ]
+  [ ! -e "$LOG/claude.count" ]
+  # positive control: a valid call reaches ssh once
+  run --separate-stderr "$LAUNCH" devagent 42 nuc 3>&-
+  [ "$(ssh_calls)" -eq 1 ]
+}
+
+@test "pre: argument counts and stray options" {
+  _launcher_cfg
+  stub_ssh_at "$STUBBIN/ssh"
+  run --separate-stderr "$LAUNCH" devagent 3>&-
+  [ "$status" -eq 2 ]
+  [ "${stderr%%$'\n'*}" = "launch: starting a session needs <project> <issue> <host> (got 1 argument)" ]
+  run --separate-stderr "$LAUNCH" devagent 42 nuc extra 3>&-
+  [ "${stderr%%$'\n'*}" = "launch: starting a session needs <project> <issue> <host> (got 4 arguments)" ]
+  run --separate-stderr "$LAUNCH" devagent 42 nuc --x 3>&-
+  [ "$status" -eq 2 ]
+  [ "${stderr%%$'\n'*}" = "launch: unexpected argument '--x'" ]
+  run --separate-stderr "$LAUNCH" --list devagent 3>&-
+  [ "${stderr%%$'\n'*}" = "launch: unexpected argument 'devagent'" ]
+  [ "$(ssh_calls)" -eq 0 ]
+}
+
+@test "e2e ssh: a launch through stub ssh into the real locator starts and reports" {
+  _launcher_cfg
+  _start_fix
+  printf 'backgrounded \xc2\xb7 notthisid \xc2\xb7 devagent-42\n' > "$FIX/bg.out"
+  target_home "$PLUGIN_ROOT" 9.0.0
+  stub_ssh_exec "$STUBBIN/ssh"
+  _timeout_logger
+  run --separate-stderr "$LAUNCH" devagent 42 nuc 3>&-
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+  [ "$output" = "launch: started devagent-42 on nuc
+  id:     new22222
+  first:  /devagent:pull devagent 42 --origin
+  reach:  ssh nuc, then on that machine: claude attach new22222" ]
+  [ "$(ssh_calls)" -eq 1 ]
+  [ "$(bg_calls)" -eq 1 ]
+  # the one ssh call is bounded at 90 s (75 + 15), and its last word names the values
+  grep -qx -- "-k 2 90 ssh" "$LOG"/timeout.*
+  [[ "$(tr '\0' '\n' < "$(ls "$LOG"/ssh.*)" | tail -n 3 | tr '\n' ' ')" == *"devagent-launch 'devagent' '42' '75'"* ]]
+}
+
+@test "e2e local: this machine starts without ssh" {
+  _launcher_cfg
+  _start_fix
+  cp "$DA_HOME/config.toml" "$TGT_DA/config.toml"
+  stub_ssh_at "$STUBBIN/ssh"
+  run --separate-stderr "$LAUNCH" devagent 42 lap 3>&-
+  [ "$status" -eq 0 ]
+  [ "$(ssh_calls)" -eq 0 ]
+  [ "${lines[0]}" = "launch: started devagent-42 on lap" ]
+  [ "${lines[3]}" = "  reach:  claude attach new22222" ]
+}
+
+# _fake_install <version> <launch-target body | -> — an install dir at
+# $BATS_TEST_TMPDIR/inst/<version>; "-" leaves out launch-target.sh.
+_fake_install() {
+  local dir="$BATS_TEST_TMPDIR/inst/$1"
+  mkdir -p "$dir/scripts"
+  [[ "$2" == - ]] || printf '#!/usr/bin/env bash\n%s\n' "$2" > "$dir/scripts/launch-target.sh"
+  target_home "$dir" "$1"
+  FAKE="$dir"
+}
+
+@test "target: not installed, an older devagent, newer, and a crash each refuse 6" {
+  _launcher_cfg
+  stub_ssh_exec "$STUBBIN/ssh"
+  run --separate-stderr "$LAUNCH" devagent 42 nuc 3>&-
+  [ "$status" -eq 6 ]
+  [ "$stderr" = "launch: devagent is not installed on nuc (no devagent entry in its installed_plugins.json)" ]
+  _fake_install 3.4.0 -
+  run --separate-stderr "$LAUNCH" devagent 42 nuc 3>&-
+  [ "$status" -eq 6 ]
+  [ "$stderr" = "launch: devagent 3.4.0 at $FAKE on nuc has no launch-target.sh; update devagent there" ]
+  _fake_install 9.0.0 "echo '{\"v\":2,\"result\":\"started\"}'"
+  run --separate-stderr "$LAUNCH" devagent 42 nuc 3>&-
+  [ "$status" -eq 6 ]
+  [ "$stderr" = "launch: nuc runs a newer devagent (answer v2); update devagent on this machine" ]
+  _fake_install 9.1.0 "echo 'Traceback' >&2; echo 'KeyError: boom' >&2; exit 1"
+  run --separate-stderr "$LAUNCH" devagent 42 nuc 3>&-
+  [ "$status" -eq 6 ]
+  [ "$stderr" = "launch: launch-target failed on nuc (exit 1): KeyError: boom" ]
+}
+
+@test "target: not configured, no origin and an unusable config there refuse 6 with each remedy" {
+  _launcher_cfg
+  _start_fix
+  target_home "$PLUGIN_ROOT" 9.0.0
+  stub_ssh_exec "$STUBBIN/ssh"
+  printf '[project.other]\nsource_dir = "/x"\n' > "$TGT_DA/config.toml"
+  run --separate-stderr "$LAUNCH" devagent 42 nuc 3>&-
+  [ "$status" -eq 6 ]
+  [ "$stderr" = "launch: project 'devagent' is not configured on nuc" ]
+  printf '[project.devagent]\nsource_dir = "%s"\ndevdoc_dir = "%s"\n' "$TGT_SRC" "$TGT_DEVDOC" \
+    > "$TGT_DA/config.toml"
+  run --separate-stderr "$LAUNCH" devagent 42 nuc 3>&-
+  [ "$stderr" = "launch: project 'devagent' has no origin issue source on nuc" ]
+  echo 'x = = y' > "$TGT_DA/config.toml"
+  run --separate-stderr "$LAUNCH" devagent 42 nuc 3>&-
+  [ "$status" -eq 6 ]
+  [ "$stderr" = "launch: devagent's config on nuc is unusable (config.toml is not valid TOML); fix it there" ]
+  [ "$(bg_calls)" -eq 0 ]
+}
+
+@test "target: a busy tree refuses 7 with how to reach each session" {
+  _launcher_cfg
+  _start_fix "[{\"kind\":\"background\",\"id\":\"blk11111\",\"state\":\"done\",\"pid\":9,\"cwd\":\"$TGT_SRC\"}]"
+  target_home "$PLUGIN_ROOT" 9.0.0
+  stub_ssh_exec "$STUBBIN/ssh"
+  run --separate-stderr "$LAUNCH" devagent 42 nuc 3>&-
+  [ "$status" -eq 7 ]
+  [ "$stderr" = "launch: nuc already has a session in devagent's tree, so nothing was started: background blk11111 (done): to continue it, ssh nuc, then claude attach blk11111; to end it, ssh nuc, then claude stop blk11111" ]
+  [ "$(bg_calls)" -eq 0 ]
+}
+
+@test "ssh: exit 255 refuses 6 with ssh's last line; a timeout may have started" {
+  _launcher_cfg
+  stub_ssh_at "$STUBBIN/ssh"
+  echo 255 > "$FIX/nuc.rc"
+  printf 'debug1: x\nssh: connect to host nuc-1 port 22: Connection refused\n' > "$FIX/nuc.err"
+  run --separate-stderr "$LAUNCH" devagent 42 nuc 3>&-
+  [ "$status" -eq 6 ]
+  [ "$stderr" = "launch: ssh to nuc failed (exit 255): ssh: connect to host nuc-1 port 22: Connection refused" ]
+  echo 124 > "$FIX/nuc.rc"
+  run --separate-stderr "$LAUNCH" devagent 42 nuc 3>&-
+  [ "$status" -eq 6 ]
+  [ "$stderr" = "launch: nuc gave no answer within 90 s; a session may have started there, so check /devagent:launch --list" ]
+}
+
+@test "interrupt: TERM during a launch kills the call and exits 143 promptly" {
+  _launcher_cfg
+  stub_ssh_at "$STUBBIN/ssh"
+  touch "$FIX/nuc.hang"
+  local start=$SECONDS
+  run --separate-stderr timeout --preserve-status -s TERM 2 "$LAUNCH" devagent 42 nuc 3>&-
+  [ "$status" -eq 143 ]
+  (( SECONDS - start < 10 ))
+  [ "$stderr" = "launch: interrupted; a session may have started on nuc, so check /devagent:launch --list" ]
+  [ -s "$LOG/hang.pid" ]
+  run ! kill -0 "$(cat "$LOG/hang.pid")"
+  [ -z "$(ls -A "$TMPDIR")" ]
+}
