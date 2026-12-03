@@ -88,7 +88,7 @@ python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" validate "$cfg" >/dev/null 2>&1 \
   || _answer config "detail=config.toml is not valid TOML"
 config_is_project "$project" || _answer not-configured "detail=-"
 
-declare -A origin=()
+prefix=""
 for key in backend repo dir_prefix; do
   rc=0
   val="$(config_get_project_field "$project" "issue_source.$key" 2>/dev/null)" || rc=$?
@@ -97,23 +97,23 @@ for key in backend repo dir_prefix; do
     1) _answer no-origin "detail=issue_source.$key is not set" ;;
     *) _answer config "detail=issue_source.$key cannot be read" ;;
   esac
-  origin[$key]="$val"
+  prefix="$val"   # dir_prefix, the last key
 done
 
 rc=0
 src="$(config_get_project_field "$project" source_dir 2>/dev/null)" || rc=$?
-(( rc == 0 )) && [[ -n "$src" ]] || _answer config "detail=source_dir is not set"
+[[ $rc -eq 0 && -n "$src" ]] || _answer config "detail=source_dir is not set"
 [[ -d "$src" ]] || _answer config "detail=source_dir $src is not a folder"
 rc=0
 devdoc="$(project_devdoc_dir "$project" 2>/dev/null)" || rc=$?
-(( rc == 0 )) && [[ -n "$devdoc" ]] || _answer config "detail=devdoc_dir is not set"
+[[ $rc -eq 0 && -n "$devdoc" ]] || _answer config "detail=devdoc_dir is not set"
 rc=0
 wt_cfg="$(config_get_project_field "$project" worktree_root 2>/dev/null)" || rc=$?
 (( rc == 0 || rc == 1 )) || _answer config "detail=worktree_root cannot be read"
 (( rc == 0 )) || wt_cfg=""
 wt="$(worktree_root_rule "$wt_cfg" "$src")" || wt="-"
 
-issue_id="${origin[dir_prefix]}$n"
+issue_id="$prefix$n"
 # The pin rule (scripts/lib/active.sh): an id the session can be pinned to.
 [[ "$issue_id" =~ ^[A-Za-z0-9_-]+$ ]] \
   || _answer bad-issue-id "detail=an issue id must match [A-Za-z0-9_-]+"
@@ -136,7 +136,7 @@ rc=0
 timeout -k 2 "$(_left)" claude agents --json --all </dev/null \
   >"$d/agents.1.out" 2>"$d/agents.1.err" || rc=$?
 answer="$(python3 "$START" decide "$d" "$project" "$n" "$issue_id" "$state" "$glyph" "$rc" \
-  "$src" "$wt" 0)" || exit "$?"
+  "$src" "$wt")" || exit "$?"
 if [[ -n "$answer" ]]; then
   printf '%s\n' "$answer"
   exit 0

@@ -55,19 +55,19 @@ def ia(status="busy", cwd="/s/devagent", name="term", **kw):
 
 def test_in_tree_whole_parts():
     roots = ["/s/devagent"]
-    assert LS.in_tree("/s/devagent", roots, False)
-    assert LS.in_tree("/s/devagent/x", roots, False)
-    assert not LS.in_tree("/s/devagent2", roots, False)
-    assert not LS.in_tree("/s/dev", roots, False)
-    assert not LS.in_tree("/s/devagent", ["/s/dev"], False)
-    assert not LS.in_tree("/s/devagent", ["/s/devagent2"], False)
+    assert LS.in_tree("/s/devagent", roots)
+    assert LS.in_tree("/s/devagent/x", roots)
+    assert not LS.in_tree("/s/devagent2", roots)
+    assert not LS.in_tree("/s/dev", roots)
+    assert not LS.in_tree("/s/devagent", ["/s/dev"])
+    assert not LS.in_tree("/s/devagent", ["/s/devagent2"])
 
 
 def test_in_tree_worktree_root_and_claude_worktree():
     roots = ["/s/devagent", "/s/devagent-wt"]
-    assert LS.in_tree("/s/devagent-wt/issue-3", roots, False)
-    assert LS.in_tree("/s/devagent/.claude/worktrees/issue-5", roots, False)
-    assert not LS.in_tree("/s/devagent-wtx/issue-3", roots, False)
+    assert LS.in_tree("/s/devagent-wt/issue-3", roots)
+    assert LS.in_tree("/s/devagent/.claude/worktrees/issue-5", roots)
+    assert not LS.in_tree("/s/devagent-wtx/issue-3", roots)
 
 
 def test_in_tree_realpath_both_sides(tmp_path):
@@ -75,15 +75,8 @@ def test_in_tree_realpath_both_sides(tmp_path):
     (real / "sub").mkdir(parents=True)
     link = tmp_path / "link"
     link.symlink_to(real)
-    assert LS.in_tree(str(link / "sub"), [str(real)], False)
-    assert LS.in_tree(str(real / "sub"), [str(link)], False)
-
-
-def test_in_tree_windows_case_and_slash():
-    roots = ["c:/users/u/src/devagent"]
-    assert LS.in_tree("C:\\Users\\U\\Src\\DevAgent\\x", roots, True)
-    assert not LS.in_tree("C:\\Users\\U\\Src\\DevAgent\\x", roots, False)
-    assert not LS.in_tree("C:\\Users\\U\\Src\\DevAgent2", roots, True)
+    assert LS.in_tree(str(link / "sub"), [str(real)])
+    assert LS.in_tree(str(real / "sub"), [str(link)])
 
 
 # ---- the busy rule (F1) -----------------------------------------------------
@@ -107,7 +100,7 @@ def test_blocking_states():
         {"kind": "background", "id": "x2", "state": "working"},   # no cwd
         bg("working", cwd="/s/devagent2"),
     ]
-    assert LS.blocking(counted + not_counted, roots, False) == counted
+    assert LS.blocking(counted + not_counted, roots) == counted
 
 
 def test_busy_line_background():
@@ -140,7 +133,7 @@ def test_busy_line_bad_id():
 # ---- the state file and the first command ------------------------------------
 
 def test_state_missing_vs_unreadable(tmp_path):
-    assert LS.state_facts(str(tmp_path / "nope.toml"), "Issue-1") == "missing"
+    assert LS.state_facts(str(tmp_path / "nope.toml"), "Issue-1") == (False, False, False)
     bad = tmp_path / "bad.toml"
     bad.write_text("this is = = not toml\n")
     with pytest.raises(LS.Unreadable):
@@ -161,9 +154,9 @@ def test_state_facts_reads_active_parked_context(tmp_path):
 
 @pytest.mark.parametrize("facts,glyph,want", [
     ((True, False, False), "x", "finished"),
-    ("missing", "x", "finished"),
+    ((False, False, False), "x", "finished"),         # no state file
     ((False, True, False), "x", "finished"),          # leftover [parked] + cleanup done
-    ("missing", None, "/devagent:pull devagent 42 --origin"),
+    ((False, False, False), None, "/devagent:pull devagent 42 --origin"),
     ((True, False, False), None, "/devagent:pull devagent 42 --origin"),   # no checklist
     ((False, False, False), " ", "/devagent:pull devagent 42 --origin"),   # not named
     ((False, True, False), " ", "/devagent:resume devagent Issue-42"),
@@ -226,9 +219,10 @@ def _cr(records, rc=0, out="backgrounded · new22222 · devagent-42\n", err="", 
 def test_confirm_policy():
     trust = "Workspace not trusted. Run claude in /s/devagent once\n"
     # untrusted wins, at any rc and even if a record is listed
-    for rc in (0, 1):
+    for rc in (0, 1, 7):
         r = _cr([NEW], rc=rc, err=trust, last=False)
         assert (r["reason"], r["code"], r["folder"]) == ("untrusted", 8, "/s/devagent")
+        assert _cr([], rc=rc, err="x\n" + trust)["reason"] == "untrusted"
     # a listed new record beats a non-zero rc
     r = _cr([NEW], rc=1, last=False)
     assert (r["result"], r["reason"], r["code"], r["id"]) == ("started", "started", 0, "new22222")
@@ -248,12 +242,6 @@ def test_confirm_policy():
     # a non-zero rc and nothing listed: bg-error (no need to wait out the deadline)
     r = _cr([], rc=3, out="boom\n", last=False)
     assert (r["reason"], r["code"], r["output"]) == ("bg-error", 8, "boom\n")
-
-
-def test_untrusted_detected_any_rc():
-    for rc in (0, 1, 7):
-        r = _cr([], rc=rc, out="", err="x\nWorkspace not trusted. Run claude in /s once\n")
-        assert r["reason"] == "untrusted"
 
 
 # ---- results (the D8 contract) ----------------------------------------------
@@ -460,7 +448,7 @@ def test_state_unreadable_dir_is_not_missing(tmp_path, monkeypatch):
     monkeypatch.setattr(LS.os, "lstat", denied)
     with pytest.raises(LS.Unreadable):
         LS.state_facts(str(tmp_path / "s.toml"), "Issue-1")
-    assert LS.state_facts(str(tmp_path / "nope" / "x.toml"), "Issue-1") == "missing"
+    assert LS.state_facts(str(tmp_path / "nope" / "x.toml"), "Issue-1") == (False, False, False)
 
 
 def test_confirm_timed_out_start_waits_for_the_deadline():
@@ -488,3 +476,10 @@ def test_render_ssh_drop_after_header_may_have_started():
     # without a header, 255 is still a plain ssh failure
     assert E("", rc=255, err="ssh: no route\n")[0] == (
         "launch: ssh to nuc failed (exit 255): ssh: no route\n")
+
+
+def test_header_reads_and_cleans_the_version(tmp_path):
+    (tmp_path / ".claude-plugin").mkdir()
+    (tmp_path / ".claude-plugin" / "plugin.json").write_text('{"version": "3.6.0 x"}')
+    assert LS.header(str(tmp_path)) == "devagent-launch v1 3.6.0?x " + str(tmp_path)
+    assert LS.header(str(tmp_path / "none")) == "devagent-launch v1 ? " + str(tmp_path / "none")
