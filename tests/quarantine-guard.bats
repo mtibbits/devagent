@@ -490,3 +490,101 @@ _resolve_both() {
   run grep -cE '^(events|transition)' "$QB_DIR/calls"
   [ "$output" = 0 ]
 }
+
+@test "guard: revise on a tracker-held scan pick with no marker reads no events, no issue_dir (#1047)" {
+  qf_policy separate
+  qf_ev 2026-11-02T10:00:00Z 5 2002 user labeled
+  _empty_slot
+  mkdir -p "$D/revisions/r1"
+  printf '# comments\n\n- fix the thing\n' > "$D/revisions/r1/comments.md"
+  run --separate-stderr bash "$PLUGIN_ROOT/scripts/revise.sh" wid --no-chain
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  grep -q '^## Revision 2' "$D/checklist.md"
+  grep -q '^whoami' "$QB_DIR/calls"
+  run grep -cE '^(events|transition)' "$QB_DIR/calls"
+  [ "$output" = 0 ]
+  [ ! -e "$D/QUARANTINE" ]
+  # Marked instead: refused, no new block, still no tracker read.
+  sed -i '/^## Revision 2/,$d' "$D/checklist.md"
+  _mark7
+  local cl
+  cl="$(_sha "$D/checklist.md")"
+  run --separate-stderr bash "$PLUGIN_ROOT/scripts/revise.sh" wid --no-chain
+  [ "$status" -eq 11 ]
+  [ "$(_sha "$D/checklist.md")" = "$cl" ]
+  run grep -cE '^(events|transition)' "$QB_DIR/calls"
+  [ "$output" = 0 ]
+}
+
+# _tree_sha <dir>: one hash over every file's path and bytes under <dir>.
+_tree_sha() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1); }
+
+@test "guard: no undeclared caller is refused for a scan pick or touches it (#1047)" {
+  # Every script that carries a guard line is either a case here or a named
+  # exemption, so a new guarded script fails this test until it is classified.
+  local exempt="revise sync hold resume preship-deferred"
+  # Exact statuses, the same on the baseline (23be8ddf) and with this change.
+  local -A want=(
+    [next]=1 [switch]=0 [stuck]=1 [unstuck]=1 [park]=1 [cleanup]=1 [commit]=1 [ship]=1
+    [mergetoall]=1 [mergemr]=1 [branch]=1 [spike]=1 [comments]=1 [analyze]=1
+    [analyze-static]=1 [analyze-shellcheck]=1 [analyze-sanitizers]=1 [rebaseline]=1
+    [transition-draft-start]=0 [quarantine-check]=0 [step-model]=3 [record-scope]=1
+    [born-red]=1 [rederive]=1 [preship-evidence]=1 [wbs-estimate]=2 [run-suite]=1
+    [claims-check]=2 [evidence-stamp]=1 [oneshot-zerodiff]=4 [preship-verified-head]=1
+  )
+  local -A argv=(
+    [next]="wid" [switch]="wid Issue-8" [stuck]="wid a-reason" [unstuck]="wid" [park]="wid"
+    [cleanup]="wid" [commit]="wid" [ship]="wid" [mergetoall]="wid" [mergemr]="wid" [branch]="wid"
+    [spike]="create wid" [comments]="wid" [analyze]="wid" [analyze-static]="wid"
+    [analyze-shellcheck]="wid" [analyze-sanitizers]="wid" [rebaseline]="wid"
+    [transition-draft-start]="wid" [quarantine-check]="wid" [step-model]="wid 2"
+    [record-scope]="wid" [born-red]="wid" [rederive]="wid" [preship-evidence]="wid"
+    [wbs-estimate]="confirm wid" [run-suite]="wid" [claims-check]="wid" [evidence-stamp]="wid"
+    [oneshot-zerodiff]="wid" [preship-verified-head]="pin wid"
+  )
+  local guarded classified
+  guarded="$(grep -lE '^quarantine_(guard|guard_marker) "' "$PLUGIN_ROOT"/scripts/*.sh | xargs -n1 basename | sed 's/\.sh$//' | sort)"
+  classified="$( { printf '%s\n' "${!want[@]}"; printf '%s\n' $exempt; } | sort)"
+  [ "$guarded" = "$classified" ] || { diff <(echo "$guarded") <(echo "$classified") >&2; return 1; }
+  # record-scope and born-red reach their guard line only with these set.
+  sed -i "/^devdoc_dir = /a commit_autostage = true\nborn_red = true" "$DA_HOME/config.toml"
+  _empty_slot
+  _mark7
+  local snap="$BATS_TEST_TMPDIR/snap" s ran=0 bad="" got before
+  mkdir -p "$snap"
+  cp -a "$DEVDOC" "$snap/devdoc"
+  cp "$STATE" "$snap/state"
+  _restore() { rm -rf "$DEVDOC"; cp -a "$snap/devdoc" "$DEVDOC"; cp "$snap/state" "$STATE"; }
+  for s in $(printf '%s\n' "${!want[@]}" | sort); do
+    _restore
+    before="$(_tree_sha "$D")"
+    # shellcheck disable=SC2086  # argv words
+    run --separate-stderr timeout 60 bash "$PLUGIN_ROOT/scripts/$s.sh" ${argv[$s]}
+    got="$status"
+    [ "$got" = "${want[$s]}" ] || bad+=" $s:want=${want[$s]},got=$got"
+    [[ "$stderr" != *QUARANTINED* ]] || bad+=" $s:QUARANTINED"
+    [ "$(_tree_sha "$D")" = "$before" ] || bad+=" $s:touched-Issue-7"
+    if [ "$s" = switch ]; then
+      grep -qE '^active_issue *= *"Issue-8"' "$STATE" || bad+=" switch:slot-not-Issue-8"
+    fi
+    # Positive control: the slot naming the marked Issue-7 reaches the guard.
+    _restore
+    printf 'active_issue = "Issue-7"\nissue_dir = "%s"\n' "$D" | cat - "$STATE" > "$STATE.n" && mv "$STATE.n" "$STATE"
+    # shellcheck disable=SC2086
+    run --separate-stderr timeout 60 bash "$PLUGIN_ROOT/scripts/$s.sh" ${argv[$s]}
+    [ "$status" -eq 11 ] || bad+=" $s:control=$status"
+    ran=$((ran + 1))
+  done
+  [ -z "$bad" ] || { echo "census:$bad" >&2; return 1; }
+  [ "$ran" -eq 31 ]
+}
+
+@test "guard: the post-cleanup shape is unchecked as at HEAD (#1047)" {
+  # active_issue removed, issue_dir kept naming the marked Issue-7: no guard
+  # resolves an issue from issue_dir (out of scope; recorded, not changed).
+  sed -i -E '/^active_issue *=/d' "$STATE"
+  _mark7
+  run --separate-stderr bash "$PLUGIN_ROOT/scripts/stuck.sh" wid a-reason
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [[ "$stderr" != *QUARANTINED* ]]
+}

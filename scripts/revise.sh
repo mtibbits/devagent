@@ -77,16 +77,17 @@ done
 active_resolve_project_try "$PROJECT"
 PROJECT="$ACTIVE_RESOLVED_PROJECT"
 trust_entry_check "revise" "$PROJECT"
-quarantine_guard "revise" "$PROJECT" "$ISSUE"
+quarantine_guard "revise" "$PROJECT" "$ISSUE" scan
 active_guard_scope revise
 
 # #240: the session's issue (arg → env pin → shared state); reads/writes are
 # keyed to it. (Supersedes the #70 arg-vs-state crosscheck: an explicit arg
 # IS the issue.)
 ISSUE="$(active_resolve_issue "$PROJECT" "$ISSUE" 2>/dev/null || true)"
-# #714: the resolver above can fall to the scan tier, which the guard does not
-# read; check the issue it picked (marker only: the boundary read is above).
-quarantine_guard_marker "revise" "$PROJECT" "$ISSUE"
+# #1047: the guard above walked the same tiers, scan included (revise declares
+# it acts on a scan pick); the issue checked must be the issue acted on.
+[ -z "$QG_ISSUE" ] || [ "$QG_ISSUE" = "$ISSUE" ] \
+  || die "quarantine guard checked '$QG_ISSUE' but revise resolved '$ISSUE'"
 issue_dir=$(issue_context_dir "$PROJECT" "$ISSUE") \
   || die "no active_issue for project '$PROJECT'"
 [[ -n "$issue_dir" ]] || die "issue_dir empty in state for project '$PROJECT'"
