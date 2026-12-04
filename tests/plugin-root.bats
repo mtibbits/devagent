@@ -86,7 +86,7 @@ _src_ok() {
   _probe_ok "$other" "$T/scripts/probe.sh"                   # another cwd
   _probe_ok "$other" "../tree/scripts/probe.sh"              # relative from another cwd
   _probe_ok "$T" "$T/scripts/../scripts/probe.sh"            # dot-dot
-  _probe_ok "$T" "/$T/scripts/probe.sh"                      # double slash
+  _probe_ok "$T" "$T//scripts/probe.sh"                      # double slash (a leading // is UNC in Git Bash)
   if ln -s "$T" "$BATS_TEST_TMPDIR/link" 2>/dev/null && [ -L "$BATS_TEST_TMPDIR/link" ]; then
     _probe_ok "$other" "$BATS_TEST_TMPDIR/link/scripts/probe.sh"   # through a symlink
   else
@@ -97,7 +97,7 @@ _src_ok() {
   _src_ok "$T" "$T/scripts/lib/paths.sh" "$T/scripts/lib/staging.sh"
   _src_ok "$T" scripts/lib/paths.sh scripts/lib/staging.sh
   _src_ok "$T/scripts" ./lib/paths.sh ./lib/staging.sh
-  _src_ok "$T" "/$T/scripts/lib/paths.sh" "/$T/scripts/lib/staging.sh"
+  _src_ok "$T" "$T/scripts//lib/paths.sh" "$T/scripts//lib/staging.sh"
   _src_ok "$T" "$T//scripts/lib/paths.sh" "$T//scripts/lib/staging.sh"
   _src_ok "$T" "$T/./scripts/lib/paths.sh" "$T/./scripts/lib/staging.sh"
   _src_ok "$T" "$T/scripts/lib/./paths.sh" "$T/scripts/lib/./staging.sh"
