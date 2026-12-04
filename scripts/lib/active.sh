@@ -288,34 +288,43 @@ active_scan_recent_incomplete() {
   printf '%s\n' "$best"
 }
 
-# active_resolve_issue_src <project> [arg]
-# Issue resolution engine (#240, mirroring #282's project _src). Sets, in the
-# CALLING shell (no stdout — callers must NOT command-substitute this, or the
-# variables die in the subshell):
+# active_resolve_issue_try <project> [arg] [noscan]
+# Issue resolution engine (#240, mirroring #282's project _src; non-dying since
+# #1047). Sets, in the CALLING shell (no stdout, no stderr; callers must NOT
+# command-substitute this, or the variables die in the subshell):
 #   ACTIVE_RESOLVED_ISSUE      the resolved issue id
 #   ACTIVE_ISSUE_RESOLVED_FROM arg | env | state | scan
-# Writers gate shared-pointer writes on the source: an env-pinned session's
-# pin IS its pointer — writing the shared one is the same-project clobber.
-# The env pin is validated here (the choke point): ids become TOML table
-# names ([context.<issue>]), so dots (table nesting), '#' (comment-guard
-# brick), and any non-token character are rejected before they can touch
-# the state file.
-active_resolve_issue_src() {
-  local project="$1" arg="${2:-}"
-  [ -n "$project" ] || { echo "active_resolve_issue_src: project required" >&2; return 2; }
+#   ACTIVE_ISSUE_RESOLVE_ERR   why an id was refused; empty otherwise
+# Tiers, in order: arg, the DEVAGENT_ACTIVE_ISSUE pin, the shared state slot,
+# the devdoc scan. The arg and the pin are validated here (the choke point):
+# ids become TOML table names ([context.<issue>]), so dots (table nesting),
+# '#' (comment-guard brick), and any non-token character are refused before
+# they can touch the state file.
+# Returns: 0 resolved. 1 with ERR set: the arg or the pin is not a valid id
+# (ISSUE and FROM empty; ERR is the dying form's message without the program
+# prefix die adds). 1 with ERR empty: nothing resolved (FROM=scan after a scan
+# miss; FROM empty when the third argument is `noscan` and the arg, pin and
+# state tiers were empty, the scan never run). 2: empty <project>, nothing set.
+# Never exits: call it bare and take the rc errexit-safely (`|| rc=$?`).
+active_resolve_issue_try() {
+  local project="${1:-}" arg="${2:-}" noscan="${3:-}"
+  ACTIVE_ISSUE_RESOLVE_ERR=""
+  [ -n "$project" ] || return 2
   ACTIVE_RESOLVED_ISSUE=""
   ACTIVE_ISSUE_RESOLVED_FROM=""
   if [ -n "$arg" ]; then
     case "$arg" in
     *[!A-Za-z0-9_-]*)
-      die "active_resolve_issue_src: issue arg '$arg' is not a valid issue id (allowed: A-Za-z0-9 _ -)" ;;
+      ACTIVE_ISSUE_RESOLVE_ERR="active_resolve_issue_src: issue arg '$arg' is not a valid issue id (allowed: A-Za-z0-9 _ -)"
+      return 1 ;;
     esac
     ACTIVE_ISSUE_RESOLVED_FROM="arg"; ACTIVE_RESOLVED_ISSUE="$arg"; return 0
   fi
   if [ -n "${DEVAGENT_ACTIVE_ISSUE:-}" ]; then
     case "$DEVAGENT_ACTIVE_ISSUE" in
     *[!A-Za-z0-9_-]*)
-      die "active_resolve_issue_src: DEVAGENT_ACTIVE_ISSUE '$DEVAGENT_ACTIVE_ISSUE' is not a valid issue id (allowed: A-Za-z0-9 _ - ; no dots — they nest TOML tables)" ;;
+      ACTIVE_ISSUE_RESOLVE_ERR="active_resolve_issue_src: DEVAGENT_ACTIVE_ISSUE '$DEVAGENT_ACTIVE_ISSUE' is not a valid issue id (allowed: A-Za-z0-9 _ - ; no dots — they nest TOML tables)"
+      return 1 ;;
     esac
     ACTIVE_ISSUE_RESOLVED_FROM="env"; ACTIVE_RESOLVED_ISSUE="$DEVAGENT_ACTIVE_ISSUE"; return 0
   fi
@@ -324,9 +333,24 @@ active_resolve_issue_src() {
   if [ -n "$ai" ] && [ "$ai" != "null" ] && [ "$ai" != '""' ]; then
     ACTIVE_ISSUE_RESOLVED_FROM="state"; ACTIVE_RESOLVED_ISSUE="$ai"; return 0
   fi
+  [ "$noscan" != noscan ] || return 1
   # shellcheck disable=SC2034  # consumed by callers, not here
   ACTIVE_ISSUE_RESOLVED_FROM="scan"
   ACTIVE_RESOLVED_ISSUE="$(active_scan_recent_incomplete "$project")" || return 1
+}
+
+# active_resolve_issue_src <project> [arg]
+# The dying form over active_resolve_issue_try (one tier walk, so the two
+# cannot drift): same globals and returns, except that an invalid arg or pin
+# dies with the engine's message instead of returning 1. Writers gate
+# shared-pointer writes on ACTIVE_ISSUE_RESOLVED_FROM: an env-pinned session's
+# pin IS its pointer, and writing the shared one is the same-project clobber.
+active_resolve_issue_src() {
+  [ -n "${1:-}" ] || { echo "active_resolve_issue_src: project required" >&2; return 2; }
+  local rc=0
+  active_resolve_issue_try "$1" "${2:-}" || rc=$?
+  [ -z "$ACTIVE_ISSUE_RESOLVE_ERR" ] || die "$ACTIVE_ISSUE_RESOLVE_ERR"
+  return "$rc"
 }
 
 # active_resolve_issue <project> [arg]
