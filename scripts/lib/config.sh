@@ -158,9 +158,8 @@ config_get_project_field_each() {
   out="$(_config_toml get-each "$(config_path)" project "$field" 2>/dev/null)" || rc=$?
   if [ "$rc" -eq 0 ] && _config_each_records "$out"; then
     _config_field_is_path "$field" || is_path=0
-    local -a codes=("${_CONFIG_REC_CODES[@]}") names=("${_CONFIG_REC_NAMES[@]}") vals=("${_CONFIG_REC_VALUES[@]}")
-    for i in "${!codes[@]}"; do
-      name="${names[$i]}" val="${vals[$i]}" rc="${codes[$i]}"
+    for i in "${!_CONFIG_REC_CODES[@]}"; do
+      name="${_CONFIG_REC_NAMES[$i]}" val="${_CONFIG_REC_VALUES[$i]}" rc="${_CONFIG_REC_CODES[$i]}"
       [ -n "$name" ] || continue
       if [ "$rc" = R ]; then
         # #1199: a value $( … ) captures by platform: read it per key, as the
@@ -192,17 +191,20 @@ config_get_project_field_each() {
   return 0
 }
 
-# _config_rec_decode <escaped> — #1199: an E record's field as `$( get )` would
-# capture it, in _CONFIG_REC_DEC (setter; call it bare): decoded by
-# `printf -v … %b` only (never eval, source or echo -e: values are data), then
-# trailing LFs removed. Code 0 in _CONFIG_REC_DEC_CODE, or R when the text then
+# _config_rec_decode <escaped> — #1199: an E record's field decoded by
+# `printf -v … %b` only (never eval, source or echo -e: values are data), in
+# _CONFIG_REC_RAW (the text get prints) and _CONFIG_REC_DEC (that text as
+# `$( get )` captures it: trailing LFs removed). SETTER: call it bare. Code 0 in
+# _CONFIG_REC_DEC_CODE, or R (and _CONFIG_REC_DEC empty) when the captured text
 # ends in CR: Git Bash's $( … ) also strips a CR before a trailing LF and Linux
-# keeps it, so such a value is read per key (U3), never answered from a batch.
+# keeps it, so such a value is read per key (U3), never answered from a batch or
+# the run memo.
 _config_rec_decode() {
-  printf -v _CONFIG_REC_DEC '%b' "$1"
+  printf -v _CONFIG_REC_RAW '%b' "$1"
+  _CONFIG_REC_DEC="$_CONFIG_REC_RAW"
   while [[ $_CONFIG_REC_DEC == *$'\n' ]]; do _CONFIG_REC_DEC=${_CONFIG_REC_DEC%$'\n'}; done
   _CONFIG_REC_DEC_CODE=0
-  [[ $_CONFIG_REC_DEC != *$'\r' ]] || _CONFIG_REC_DEC_CODE=R
+  [[ $_CONFIG_REC_DEC != *$'\r' ]] || _CONFIG_REC_DEC_CODE=R _CONFIG_REC_DEC=""
 }
 
 # _config_each_records <get-each stdout> — #1046: split get-each's records into
@@ -231,8 +233,7 @@ _config_each_records() {
     case "$code" in
       0) ;;
       1) [ -z "$val" ] || return 1 ;;
-      E) _config_rec_decode "$val"; code="$_CONFIG_REC_DEC_CODE" val="$_CONFIG_REC_DEC"
-         [ "$code" = 0 ] || val="" ;;
+      E) _config_rec_decode "$val"; code="$_CONFIG_REC_DEC_CODE" val="$_CONFIG_REC_DEC" ;;
       *) return 1 ;;
     esac
     _CONFIG_REC_CODES+=("$code") _CONFIG_REC_NAMES+=("${rest%%$'\t'*}") _CONFIG_REC_VALUES+=("$val")
@@ -266,8 +267,7 @@ _config_many_records() {
     case "$code" in
       0) ;;
       1) [ -z "$val" ] || return 1 ;;
-      E) _config_rec_decode "$val"; code="$_CONFIG_REC_DEC_CODE" val="$_CONFIG_REC_DEC"
-         [ "$code" = 0 ] || val="" ;;
+      E) _config_rec_decode "$val"; code="$_CONFIG_REC_DEC_CODE" val="$_CONFIG_REC_DEC" ;;
       *) return 1 ;;
     esac
     _CONFIG_REC_CODES+=("$code") _CONFIG_REC_VALUES+=("$val")
@@ -313,9 +313,9 @@ _config_many_records() {
 # listed file edited inside one owner's window. (#1199's run-wide memo, below,
 # is not cleared by an owner: it re-reads config.toml's text on every hit.)
 
-# _config_prime_live <sentinel>: 0 when that memo's sentinel (_CONFIG_PRIME_ID
-# or _CONFIG_PRIME_LK_ID) is set, not exported, and stored under the current
-# DA_HOME and HOME.
+# _config_prime_live <sentinel>: 0 when that memo's sentinel (_CONFIG_PRIME_ID,
+# _CONFIG_PRIME_LK_ID or #1199's _CONFIG_PRIME_ALL_ID) is set, not exported, and
+# stored under the current DA_HOME and HOME.
 _config_prime_live() {
   # ${v+x} first: ${v@a} on an unset v is fatal under set -u
   [ -n "${!1+x}" ] || return 1
@@ -341,12 +341,16 @@ config_prime_clear() {
 # a $( … ), a child, another process or a hand edit is seen at the next read
 # (the residual: a change that only adds trailing LFs or NUL bytes, which
 # $(<f) does not show; neither changes a parseable file's values).
-#   _CONFIG_PRIME_ALL[<dotted>]  0<text> | E<escaped> | R, dump's record for
-#                                each walkable key (not stored: an empty
-#                                dotted, and a dotted that is exactly @ or *,
-#                                which read per key: register Issue-795/S3)
+#   _CONFIG_PRIME_ALL[<dotted>]  0<text> (the text get prints; an E record is
+#                                decoded once, as it is stored) or R (read per
+#                                key: dump's R, or an E whose capture ends in
+#                                CR, U3), for each walkable key (not stored: an
+#                                empty dotted, and a dotted that is exactly @
+#                                or *, which read per key: register
+#                                Issue-795/S3)
 #   _CONFIG_PRIME_ALL_TEXT       config.toml's text, $(<f), before the dump
-#   _CONFIG_PRIME_ALL_ID         ${DA_HOME:-} US ${HOME:-} US <config path>,
+#   _CONFIG_PRIME_ALL_ID         ${DA_HOME:-} US ${HOME:-} (the #1046 sentinel
+#                                form; the config path derives from them),
 #                                assigned last
 #   _CONFIG_PRIME_NAMES[], _CONFIG_PRIME_NAMES_SET   config_list_projects'
 #                                non-empty names, shared with config_prime_each
@@ -366,15 +370,12 @@ _config_prime_all_cfg() {
   _CONFIG_ALL_CFG="${DA_HOME:-${HOME:-}/.claude/devagent}/config.toml"
 }
 
-# _config_prime_all_live — 0 when the run memo is set, not exported, keyed on
-# the current DA_HOME, HOME and config path, and config.toml's text still
+# _config_prime_all_live — 0 when the run memo's sentinel is live (as
+# _config_prime_live judges the #1046 ones) and config.toml's text still
 # equals the text it was primed from.
 _config_prime_all_live() {
-  # ${v+x} first: ${v@a} on an unset v is fatal under set -u
-  [ -n "${_CONFIG_PRIME_ALL_ID+x}" ] || return 1
-  case "${_CONFIG_PRIME_ALL_ID@a}" in *x*) return 1 ;; esac
+  _config_prime_live _CONFIG_PRIME_ALL_ID || return 1
   _config_prime_all_cfg
-  [ "$_CONFIG_PRIME_ALL_ID" = "${DA_HOME:-}"$'\x1f'"${HOME:-}"$'\x1f'"$_CONFIG_ALL_CFG" ] || return 1
   local t
   { t=$(<"$_CONFIG_ALL_CFG"); } 2>/dev/null || return 1
   [ "$t" = "${_CONFIG_PRIME_ALL_TEXT-}" ]
@@ -382,12 +383,11 @@ _config_prime_all_live() {
 
 # _config_prime_all_get <dotted> — SETTER: _CONFIG_ALL_RC (0 or 1) and
 # _CONFIG_ALL_VAL (the text `get <dotted>` prints, without print's LF). Returns
-# 0 with an answer: a 0 or E record is rc 0; a key not in the memo is rc 1, as
-# get's silent KeyError. Returns 1 when the caller must read per key: no live
-# memo, an R record, an empty dotted or exactly @ or *, or a decoded text that
-# ends in CR once trailing LFs go (U3: $( … ) captures it by platform).
+# 0 with an answer: a 0 record is rc 0; a key not in the memo is rc 1, as get's
+# silent KeyError. Returns 1 when the caller must read per key: no live memo,
+# an R record, or an empty dotted or exactly @ or *.
 _config_prime_all_get() {
-  local k="${1-}" v t
+  local k="${1-}" v
   [ -n "$k" ] || return 1
   case "$k" in @|\*) return 1 ;; esac
   _config_prime_all_live || return 1
@@ -396,15 +396,8 @@ _config_prime_all_get() {
     return 0
   fi
   v="${_CONFIG_PRIME_ALL[$k]}"
-  case "$v" in
-    0*) _CONFIG_ALL_VAL="${v#0}" ;;
-    E*) printf -v _CONFIG_ALL_VAL '%b' "${v#E}"
-        t="$_CONFIG_ALL_VAL"
-        while [[ $t == *$'\n' ]]; do t=${t%$'\n'}; done
-        [[ $t != *$'\r' ]] || return 1 ;;
-    *)  return 1 ;;
-  esac
-  _CONFIG_ALL_RC=0
+  case "$v" in 0*) ;; *) return 1 ;; esac
+  _CONFIG_ALL_RC=0 _CONFIG_ALL_VAL="${v#0}"
 }
 
 # config_prime_all — prime the run memo from one `_toml.py dump`. A bare
@@ -454,7 +447,17 @@ config_prime_all() {
       0|E) dotted="${rest%%$'\t'*}"
            [ "$dotted" != "$rest" ] || { bad=1; break; }
            case "$dotted" in ''|@|\*) continue ;; esac
-           _CONFIG_PRIME_ALL["$dotted"]="$code${rest#*$'\t'}" ;;
+           rest="${rest#*$'\t'}"
+           if [ "$code" = 0 ]; then
+             _CONFIG_PRIME_ALL["$dotted"]="0$rest"
+           else
+             _config_rec_decode "$rest"
+             if [ "$_CONFIG_REC_DEC_CODE" = 0 ]; then
+               _CONFIG_PRIME_ALL["$dotted"]="0$_CONFIG_REC_RAW"
+             else
+               _CONFIG_PRIME_ALL["$dotted"]=R
+             fi
+           fi ;;
       R) [[ "$rest" != *$'\t'* ]] || { bad=1; break; }
          case "$rest" in ''|@|\*) continue ;; esac
          _CONFIG_PRIME_ALL["$rest"]=R ;;
@@ -468,7 +471,7 @@ config_prime_all() {
   fi
   _CONFIG_PRIME_NAMES_SET=1
   _CONFIG_PRIME_ALL_TEXT="$text0"
-  _CONFIG_PRIME_ALL_ID="${DA_HOME:-}"$'\x1f'"${HOME:-}"$'\x1f'"$cfg"
+  _CONFIG_PRIME_ALL_ID="${DA_HOME:-}"$'\x1f'"${HOME:-}"
 }
 
 # config_prime_each <field>... — every project's <field>s and the project list,
@@ -710,12 +713,17 @@ config_get_project_list() {
   _config_toml get-list "$(config_path)" "project.${project}.${field}"
 }
 
+# _config_prime_names_live — 0 when _CONFIG_PRIME_NAMES holds the names a live
+# config_prime_each (#1046) or config_prime_all (#1199) stored: the non-empty
+# names config_list_projects prints, in their order (every caller skips an
+# empty one).
+_config_prime_names_live() {
+  [ -n "${_CONFIG_PRIME_NAMES_SET:-}" ] \
+    && { _config_prime_live _CONFIG_PRIME_ID || _config_prime_all_live; }
+}
+
 config_list_projects() {
-  # #1046: the names a config_prime_each (or #1199's config_prime_all) stored.
-  # They are the non-empty names below, in their order: every caller skips an
-  # empty one.
-  if [ -n "${_CONFIG_PRIME_NAMES_SET:-}" ] \
-     && { _config_prime_live _CONFIG_PRIME_ID || _config_prime_all_live; }; then
+  if _config_prime_names_live; then
     [ "${#_CONFIG_PRIME_NAMES[@]}" -eq 0 ] || printf '%s\n' "${_CONFIG_PRIME_NAMES[@]}"
     return 0
   fi
@@ -728,6 +736,13 @@ config_is_project() {
   # #1199: every entry point that names a project calls this bare, so the
   # run-wide prime is taken here, in the caller's shell
   config_prime_all
+  if _config_prime_names_live; then
+    # the primed names, read in this shell (no process substitution)
+    for p in "${_CONFIG_PRIME_NAMES[@]}"; do
+      [[ "$p" == "$target" ]] && return 0
+    done
+    return 1
+  fi
   while IFS= read -r p; do
     [[ "$p" == "$target" ]] && return 0
   done < <(config_list_projects)

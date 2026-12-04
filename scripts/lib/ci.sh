@@ -18,8 +18,10 @@
 # by the caller (mergetoall.sh) is intentional and idempotent.
 
 # shellcheck source=/dev/null
-# #1199: ${BASH_SOURCE[0]%/*} when the path is canonical (no dirname fork)
-if declare -F _devagent_path_canonical >/dev/null && _devagent_path_canonical "${BASH_SOURCE[0]}"; then
+# #1199: ${BASH_SOURCE[0]%/*} names dirname's directory (no fork) when the path
+# holds a /, no backslash (Git Bash's dirname splits on it too), and does not
+# end in / (devagent_parent_into's rule)
+if [[ ${BASH_SOURCE[0]} == */*[!/] && ${BASH_SOURCE[0]} != *\\* ]]; then
   source "${BASH_SOURCE[0]%/*}/upstream.sh"
 else
   source "$(dirname "${BASH_SOURCE[0]}")/upstream.sh"

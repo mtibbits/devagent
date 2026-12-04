@@ -107,11 +107,10 @@ _checklist_scope_start() {
 # 0; when awk fails (an unreadable or missing file) they set 0, which is what
 # the callers read of the wrapper's empty output.
 #
-# _checklist_active_into <file>: _CL_ACTIVE = _checklist_active_start's answer.
+# _checklist_active_into <file>: _CL_ACTIVE = _checklist_active_start's answer,
+# from a scope pass whose empty target matches no row (_CL_START is then 0).
 _checklist_active_into() {
-  _CL_ACTIVE="$(awk '/^## Revision / { last = NR } END { print last + 0 }' "$1")" || _CL_ACTIVE=0
-  [ -n "$_CL_ACTIVE" ] || _CL_ACTIVE=0
-  return 0
+  _checklist_scope_into "$1" "" num
 }
 
 # _checklist_scope_into <file> <target> num|name: in ONE awk pass,
@@ -563,8 +562,8 @@ checklist_mark() {
   # `not found` die below (a diagnostic must not assert a row that does not exist).
   # The resolver keeps its 0=file-wide return (readers depend on it); a
   # name-passing caller was already row-confirmed by the #558 guard above.
-  # `|| true`: under an errexit caller a failing awk here must fall through to
-  # the write's own `awk failed` die below, not exit with a bare rc.
+  # The setter returns 0 even when its awk fails, so under an errexit caller the
+  # failure falls through to the write's own `awk failed` die below, not a bare rc.
   if [[ -z "$expect_name" && "$start" == "0" ]]; then
     _checklist_active_into "$file"; active="$_CL_ACTIVE"
     if (( active > 0 )) && checklist_step_state "$file" "$target" >/dev/null; then

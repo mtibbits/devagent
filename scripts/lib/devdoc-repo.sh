@@ -10,8 +10,10 @@
 # #1148: the devDoc sync reuses the bounded network calls and git's merge parser. Both
 # files define functions only.
 # shellcheck source=/dev/null
-# #1199: ${BASH_SOURCE[0]%/*} when the path is canonical (no dirname fork)
-if declare -F _devagent_path_canonical >/dev/null && _devagent_path_canonical "${BASH_SOURCE[0]}"; then
+# #1199: ${BASH_SOURCE[0]%/*} names dirname's directory (no fork) when the path
+# holds a /, no backslash (Git Bash's dirname splits on it too), and does not
+# end in / (devagent_parent_into's rule)
+if [[ ${BASH_SOURCE[0]} == */*[!/] && ${BASH_SOURCE[0]} != *\\* ]]; then
   . "${BASH_SOURCE[0]%/*}/upstream.sh"
   # shellcheck source=/dev/null
   . "${BASH_SOURCE[0]%/*}/merge-forward.sh"

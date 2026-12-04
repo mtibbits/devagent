@@ -3,9 +3,9 @@
 # #1199 (AC5): plugin_root and the libraries' self-location are byte-identical
 # to today's `cd "$(dirname …)" && pwd` result however the code is reached. The
 # reference is always that command, run on the same path in the same cwd (never
-# $REPO, register Issue-118). paths.sh memoises the root at source time only
-# for a canonical absolute path (no //, /./, /../, trailing /. or /.., no
-# backslash) outside set -a and set -P; every other path takes today's line.
+# $REPO, register Issue-118). paths.sh derives the root without a subshell only
+# from a canonical absolute path (no //, /./, /../, trailing /. or /.., no
+# backslash) outside set -P; every other path takes today's line.
 # Test names stay ASCII (register Issue-1234).
 
 bats_require_minimum_version 1.5.0   # run --separate-stderr
@@ -123,22 +123,20 @@ _src_ok() {
   [ "$LEGS" -eq 6 ] || { echo "legs: $LEGS"; false; }
 }
 
-@test "plugin root: an inherited _DEVAGENT_ROOT_MEMO is ignored, and the memo never reaches a child, even under set -a" {
+@test "plugin root: an inherited root variable is ignored, and set -P turned on after sourcing takes cd-and-pwd" {
+  # #699: no global holds the root, so an inherited one changes nothing
   run --separate-stderr env _DEVAGENT_ROOT_MEMO=/bogus _DEVAGENT_ROOT_MEMO_SRC="$T/scripts/lib/paths.sh" bash -c "
     source '$T/scripts/lib/paths.sh'
-    plugin_root; plugin_root_into r; echo \"\$r\"
-    bash -c 'echo \"child=\${_DEVAGENT_ROOT_MEMO-unset}/\${_DEVAGENT_ROOT_MEMO_SRC-unset}\"'"
-  [ "$status" -eq 0 ] && [ "$output" = "$T"$'\n'"$T"$'\nchild=unset/unset' ] || { echo "$output $stderr"; false; }
-  # exported after sourcing: ignored, today's answer
-  run --separate-stderr bash -c "
-    source '$T/scripts/lib/paths.sh'
-    _DEVAGENT_ROOT_MEMO=/bogus; export _DEVAGENT_ROOT_MEMO; plugin_root; plugin_root_into r; echo \"\$r\""
+    plugin_root; plugin_root_into r; echo \"\$r\""
   [ "$status" -eq 0 ] && [ "$output" = "$T"$'\n'"$T" ] || { echo "$output $stderr"; false; }
-  run --separate-stderr bash -c "set -a
-    source '$T/scripts/lib/paths.sh'
-    plugin_root
-    bash -c 'echo \"child=\${_DEVAGENT_ROOT_MEMO-unset}\"'"
-  [ "$status" -eq 0 ] && [ "$output" = "$T"$'\nchild=unset' ] || { echo "$output $stderr"; false; }
+  # $- is read at call time: under set -P the answer is the physical cd-and-pwd
+  # one (through a symlink where `ln -s` makes one; else the same tree)
+  local L="$BATS_TEST_TMPDIR/plink" phys
+  if ln -s "$T" "$L" 2>/dev/null && [ -L "$L" ]; then phys="$(cd -P "$L" && pwd)"; else L="$T" phys="$(cd -P "$T" && pwd)"; fi
+  run --separate-stderr bash -c "
+    source '$L/scripts/lib/paths.sh'
+    plugin_root; set -P; plugin_root; plugin_root_into r; echo \"\$r\""
+  [ "$status" -eq 0 ] && [ "$output" = "$L"$'\n'"$phys"$'\n'"$phys" ] || { echo "$output $stderr"; false; }
 }
 
 @test "plugin root: sourcing a second tree's paths.sh answers that tree" {

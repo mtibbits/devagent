@@ -3110,18 +3110,19 @@ or path it cannot frame costs `config_is_project` one `list-tables` start
 more) and warns once otherwise. A prime taken inside `$( … )`
 (`active_resolve_project`) is paid and lost. State reads stay per key.
 
-`paths.sh` memoises the plugin root as it is sourced, when it was reached by a
-canonical absolute path (no `//`, `/./`, `/../`, trailing `/.` or `/..`, no
-backslash) outside `set -a` and `set -P`: the path minus its last three
-components. `plugin_root` answers from the memo when its own definition's file
-set it and it is not exported, and runs `cd … && pwd` otherwise, so its output
-is byte-identical to that command's in every case; an inherited value is
-dropped at source time. Two setters skip the subshell: `plugin_root_into
-<var>` (`_config_toml`, `_state_toml`) and `devagent_dir_of <var> <path>`
-(`${path%/*}` for a canonical path, else `cd … && pwd` and its rc), which the
-twelve self-locating libraries use when `paths.sh` is already sourced;
-`ci.sh` and `devdoc-repo.sh` source `${BASH_SOURCE[0]%/*}/…` on a canonical
-path. `checklist.sh`'s revision-scope lookups take one awk pass each
+`plugin_root` derives the root from its own definition's file (the path
+`paths.sh` was sourced by) when that path is canonical (absolute, no `//`,
+`/./`, `/../`, trailing `/.` or `/..`, no backslash) and `set -P` is off at the
+call: the path minus its last three components, with no subshell. Otherwise it
+runs `cd … && pwd`, so its output is byte-identical to that command's in every
+case. No global holds the root, so none is inherited or exported. Two setters
+skip the subshell: `plugin_root_into <var>` (`_config_toml`, `_state_toml`) and
+`devagent_dir_of <var> <path>` (`${path%/*}` for a canonical path, else
+`cd … && pwd` and its rc), which the ten self-locating libraries use when
+`paths.sh` is already sourced. `ci.sh` and `devdoc-repo.sh` source
+`${BASH_SOURCE[0]%/*}/…` when their path holds a `/`, no backslash (Git Bash's
+`dirname` splits on it too) and does not end in `/`, the rule
+`devagent_parent_into` uses. `checklist.sh`'s revision-scope lookups take one awk pass each
 (`_checklist_scope_into`, `_checklist_active_into`), and its three
 same-directory temp files and `log_append`'s take their parent from
 `devagent_parent_into`.

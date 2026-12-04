@@ -11,55 +11,38 @@ _devagent_path_canonical() {
   return 0
 }
 
-# #1199: the plugin root, memoised as this file is sourced, so plugin_root
-# costs no subshell, cd or dirname. Plain scalar statements at source time
-# (register Issue-795). Set only when this file was reached by a canonical path
-# with $- holding neither P (physical cd) nor a (allexport), as <that path> minus
-# its last three components (non-empty); never exported: an inherited value is
-# exported, so it is dropped here, and a reader ignores one carrying the export
-# attribute (#699: inherited roots ran another clone's scripts).
-unset _DEVAGENT_ROOT_MEMO _DEVAGENT_ROOT_MEMO_SRC
-case "$-" in
-  *P*|*a*) ;;
-  *) if _devagent_path_canonical "${BASH_SOURCE[0]}"; then
-       _DEVAGENT_ROOT_MEMO="${BASH_SOURCE[0]%/*}"
-       _DEVAGENT_ROOT_MEMO="${_DEVAGENT_ROOT_MEMO%/*}"
-       _DEVAGENT_ROOT_MEMO="${_DEVAGENT_ROOT_MEMO%/*}"
-       if [ -n "$_DEVAGENT_ROOT_MEMO" ]; then
-         _DEVAGENT_ROOT_MEMO_SRC="${BASH_SOURCE[0]}"
-       else
-         unset _DEVAGENT_ROOT_MEMO
-       fi
-     fi ;;
-esac
-
-# _devagent_root_memo_hit — 0 when the memo is set, not exported, and was set by
-# THIS definition's file (a second tree's paths.sh, sourced later, redefines
-# these functions and resets the memo for that tree).
-_devagent_root_memo_hit() {
-  # ${v+x} first: ${v@a} on an unset v is fatal under set -u
-  [ -n "${_DEVAGENT_ROOT_MEMO+x}" ] && [ -n "${_DEVAGENT_ROOT_MEMO_SRC+x}" ] || return 1
-  case "${_DEVAGENT_ROOT_MEMO@a}${_DEVAGENT_ROOT_MEMO_SRC@a}" in *x*) return 1 ;; esac
-  [ "$_DEVAGENT_ROOT_MEMO_SRC" = "${BASH_SOURCE[0]}" ]
+# _devagent_root_fast <var> — #1199: the plugin root in <var> with no subshell,
+# cd or dirname: this definition's file (${BASH_SOURCE[0]}, the path paths.sh
+# was sourced by) minus its last three components, when that path is canonical,
+# the result is non-empty and $- holds no P (a physical cd resolves symlinks).
+# Returns 1 otherwise, setting nothing: the caller runs today's cd-and-pwd.
+# Derived on every call, so no global holds it (nothing to inherit or export:
+# #699, inherited roots ran another clone's scripts), and a second tree's
+# paths.sh, sourced later, answers for that tree.
+_devagent_root_fast() {
+  case "$-" in *P*) return 1 ;; esac
+  _devagent_path_canonical "${BASH_SOURCE[0]}" || return 1
+  local __drf_r="${BASH_SOURCE[0]%/*}"
+  __drf_r="${__drf_r%/*}"; __drf_r="${__drf_r%/*}"
+  [ -n "$__drf_r" ] || return 1
+  printf -v "$1" '%s' "$__drf_r"
 }
 
 plugin_root() {
   # The file lives at <root>/scripts/lib/paths.sh. Walk up two dirs.
-  if _devagent_root_memo_hit; then
-    printf '%s\n' "$_DEVAGENT_ROOT_MEMO"
+  local __pr_r
+  if _devagent_root_fast __pr_r; then
+    printf '%s\n' "$__pr_r"
     return 0
   fi
   cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd
 }
 
 # plugin_root_into <var> — #1199: plugin_root's answer in <var> (SETTER: call it
-# bare), with no subshell on a memo hit; on a miss <var> is today's
+# bare), with no subshell on the fast path; otherwise <var> is today's
 # $(plugin_root) (empty if that fails, as the substitution was).
 plugin_root_into() {
-  if _devagent_root_memo_hit; then
-    printf -v "$1" '%s' "$_DEVAGENT_ROOT_MEMO"
-    return 0
-  fi
+  _devagent_root_fast "$1" && return 0
   printf -v "$1" '%s' "$(plugin_root)"
 }
 
@@ -79,15 +62,18 @@ devagent_dir_of() {
 
 # devagent_parent_into <var> <path> — #1199: a directory naming the same place
 # as `dirname <path>`, in <var> (SETTER: call it bare), for a same-directory temp
-# file: `${path%/*}` ("/" when that is empty) when <path> holds a / and does not
-# end in one, else `$(dirname <path>)`. The string may differ from dirname's
-# (a//b gives a/); the directory does not.
+# file: `${path%/*}` ("/" when that is empty) when <path> holds a /, no
+# backslash (Git Bash's dirname splits on it too), and does not end in /, else
+# `$(dirname <path>)`. The string may differ from dirname's (a//b gives a/);
+# the directory does not. ci.sh and devdoc-repo.sh locate themselves by the
+# same rule.
 devagent_parent_into() {
   local __dpi_p="$2"
-  case "$__dpi_p" in
-    */*[!/]) __dpi_p="${__dpi_p%/*}"; printf -v "$1" '%s' "${__dpi_p:-/}" ;;
-    *)       printf -v "$1" '%s' "$(dirname "$__dpi_p")" ;;
-  esac
+  if [[ $__dpi_p == */*[!/] && $__dpi_p != *\\* ]]; then
+    __dpi_p="${__dpi_p%/*}"; printf -v "$1" '%s' "${__dpi_p:-/}"
+  else
+    printf -v "$1" '%s' "$(dirname "$__dpi_p")"
+  fi
 }
 
 devagent_home() {

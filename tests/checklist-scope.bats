@@ -232,12 +232,13 @@ _mktemp_shim() {
   [ "$legs" -eq 24 ] || { echo "legs: $legs"; false; }
 }
 
-@test "mktemp parent: devagent_parent_into names dirname's directory, a trailing slash included" {
+@test "mktemp parent: devagent_parent_into names dirname's directory, a trailing slash and a backslash included" {
   eval "$LIBS"
   local p want got d="$BATS_TEST_TMPDIR/pp"
   mkdir -p "$d/a/b"
   cd "$d"
-  for p in a/b/c.md a/b/ a/b// /x x . / a//b ./a "$d/a/b/c.md" "$d//a/b/"; do
+  # a/b\c.md: Git Bash's dirname splits on the backslash (a/b), Linux's does not (a)
+  for p in a/b/c.md a/b/ a/b// /x x . / a//b ./a 'a/b\c.md' "$d/a/b/c.md" "$d//a/b/"; do
     devagent_parent_into got "$p"
     want="$(dirname "$p")"
     [ "$(cd "$got" 2>/dev/null && pwd)" = "$(cd "$want" 2>/dev/null && pwd)" ] || { echo "[$p] got=$got want=$want"; false; }
