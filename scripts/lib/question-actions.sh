@@ -12,9 +12,9 @@
 #
 # Sourced only. Sourcing prints nothing and sets no shell option. Every
 # function returns a status and never exits. Requires paths.sh, io.sh and
-# checklist.sh (stuck_header_value, stuck_kind); question_action_perform and
-# question_action_perform_held also need config.sh (issue_dir_for), and
-# question_report_parked needs it for project_devdoc_dir.
+# checklist.sh (stuck_header_value, stuck_kind, stuck_render);
+# question_action_perform and question_action_perform_held also need config.sh
+# (issue_dir_for), and question_report_parked needs it for project_devdoc_dir.
 #
 # Question file (spec §5.3): CR stripped; the only `## ` headings are
 # `## Question`, `## Impediment`, `## Options`, `## Evidence`, each once, in that
@@ -175,7 +175,9 @@ question_validate() {
 # question_render <file> <project> <issue> <step> <N> <reason> <last-good> <NN> <created>
 # The STUCK (and open record) text on stdout: the header, a blank line, the
 # file's four sections, `## How to answer` and the answer block. 2 (with the
-# refusal id on stdout) when the file is not a valid question.
+# refusal id on stdout) when the file is not a valid question. The header is
+# checklist.sh's stuck_render with kind `question` (#972), so every STUCK
+# writer shares one header.
 question_render() {
   local file="$1" project="$2" issue="$3" step="$4" num="$5" reason="$6"
   local last_good="${7:-(none)}" nn="$8" created="$9" others="" id
@@ -185,8 +187,8 @@ question_render() {
     [[ "$id" == "$_QV_REC" ]] && continue
     others+="${others:+, }$id"
   done
-  printf 'Kind:        question\nStep:        %s %s\nReason:      %s\nLast good:   %s\nCreated:     %s\n\n' \
-    "$num" "$step" "$reason" "$last_good" "$created"
+  stuck_render "$num" "$step" "$reason" "$last_good" "$created" question
+  printf '\n'
   _question_print_body
   printf '\n## How to answer\n\n/devagent:answer %s %s %02d %s\nOther options: %s\n' \
     "$project" "$issue" "$((10#$nn))" "$_QV_REC" "${others:-(none)}"

@@ -19,18 +19,44 @@ source "$PLUGIN_ROOT/scripts/lib/question-actions.sh"   # question_lock (#963)
 # wherever the template numbers it — mergetoall's CI gate and mergemr's stops mark their
 # own row while an earlier row may still be the first unchecked one. An absent name dies,
 # checklist untouched.
-step="" step_name="" by_name=""
-if [[ "${1:-}" == --step ]]; then
-  [[ "${2:-}" =~ ^[0-9]+$ && -n "${3:-}" ]] \
-    || { echo "checklist-stuck.sh: --step needs a step number and name" >&2; exit 2; }
-  step="$2"; step_name="$3"; shift 3
-elif [[ "${1:-}" == --name ]]; then
-  [[ -n "${2:-}" ]] \
-    || { echo "checklist-stuck.sh: --name needs a step name" >&2; exit 2; }
-  by_name="$2"; shift 2
-fi
+# --kind <kind> (#972): a `Kind:        <kind>` line leads the STUCK header. <kind> is
+# [a-z][a-z0-9-]{0,31} and never `question` (hold.sh owns that renderer) or `none`
+# (stuck_kind's word for no STUCK at all).
+# --body-file <path> (#972): after the header, one empty line and the file's bytes.
+# Options come before the issue dir, each at most once, and `--` ends them. Every
+# argument after the issue dir is the reason, verbatim, so a reason that begins `--`
+# is never parsed. A bad option exits 2 before the checklist is read.
+_opt_err() { echo "checklist-stuck.sh: $*" >&2; exit 2; }
+step="" step_name="" by_name="" kind="" body_file="" seen=" "
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --) shift; break ;;
+    --step|--name|--kind|--body-file)
+      [[ "$seen" != *" $1 "* ]] || _opt_err "$1 given twice"
+      seen+="$1 " ;;
+    --*) _opt_err "unknown option $1" ;;
+    *) break ;;
+  esac
+  case "$1" in
+    --step)
+      [[ "${2:-}" =~ ^[0-9]+$ && -n "${3:-}" ]] || _opt_err "--step needs a step number and name"
+      step="$2"; step_name="$3"; shift 3 ;;
+    --name)
+      [[ -n "${2:-}" ]] || _opt_err "--name needs a step name"
+      by_name="$2"; shift 2 ;;
+    --kind)
+      [[ "${2:-}" =~ ^[a-z][a-z0-9-]{0,31}$ && "$2" != question && "$2" != none ]] \
+        || _opt_err "--kind needs a kind matching [a-z][a-z0-9-]{0,31}, never question or none"
+      kind="$2"; shift 2 ;;
+    --body-file)
+      [[ -n "${2:-}" && -f "$2" && -r "$2" && -s "$2" ]] \
+        || _opt_err "--body-file needs a readable, non-empty regular file"
+      body_file="$2"; shift 2 ;;
+  esac
+done
+[[ -z "$step" || -z "$by_name" ]] || _opt_err "--step and --name exclude each other"
 [[ $# -ge 2 ]] || {
-  echo "usage: checklist-stuck.sh [--step <N> <name> | --name <step-name>] <issue-dir> <reason...>" >&2
+  echo "usage: checklist-stuck.sh [--kind <kind>] [--body-file <path>] [--step <N> <name> | --name <step-name>] [--] <issue-dir> <reason...>" >&2
   exit 2
 }
 issue_dir="$1"; shift
@@ -79,7 +105,7 @@ else
   checklist_mark "$file" "$cur" '!' "$step_name"
 fi
 
-stuck_write "$issue_dir" "$cur" "$name" "$reason" "$last_good" \
+stuck_write "$issue_dir" "$cur" "$name" "$reason" "$last_good" "$kind" "$body_file" \
   || die "could not write $issue_dir/STUCK"
 
 log_append "$issue_dir" "$name" "STUCK: $reason"

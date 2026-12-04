@@ -7,6 +7,7 @@
 bats_require_minimum_version 1.5.0
 
 load 'lib/bats-helpers'
+load 'lib/notify-lock'   # probe, hold_lock, release (#972)
 
 setup() {
   setup_tmp_devagent_home
@@ -28,10 +29,6 @@ teardown() {
 }
 
 is_git_bash() { case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) return 0 ;; esac; return 1; }
-
-# probe <verb> <args...>: tests/helpers/notify_probe.py. A native reader gets file
-# paths only; every expected value is compared here, in bash.
-probe() { python3 -X utf8 "$PLUGIN_ROOT/tests/helpers/notify_probe.py" "$@"; }
 
 # seed: append one line (detail=seed) and copy the file to $SEED, the bytes a
 # later step must leave unchanged.
@@ -558,21 +555,7 @@ ELL="$(printf '\xe2\x80\xa6')"   # U+2026, the shortening mark
 
 # ---- Task 5: the lock, concurrency, the torn line and I/O failure ------------
 
-# hold_lock <name> [<verb> <target>]: start a probe holder (default: hold-lock on
-# the state directory, the module's own lock); sets HOLDER (pid) and RELEASE (the
-# file that ends it). The holder ends on RELEASE or after 30 s.
-hold_lock() {
-  local ready="$BATS_TEST_TMPDIR/$1.ready" i
-  RELEASE="$BATS_TEST_TMPDIR/$1.release"
-  probe "${2:-hold-lock}" "${3:-$DA_HOME/state}" "$ready" "$RELEASE" 3>&- >/dev/null 2>&1 &
-  HOLDER=$!
-  for i in $(seq 200); do [ -e "$ready" ] && return 0; sleep 0.05; done
-  echo "the holder never became ready" >&2
-  return 1
-}
-
-# release: end the holder and wait for it, so teardown never races a handle.
-release() { touch "$RELEASE"; wait "$HOLDER"; HOLDER=; }
+# probe, hold_lock and release: tests/lib/notify-lock.bash.
 
 @test "notify: with the lock held by another process an append exits 3 after the bounded wait" {
   seed

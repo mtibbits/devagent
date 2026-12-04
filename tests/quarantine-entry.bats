@@ -55,7 +55,7 @@ _names() { sed -e "s|^$PLUGIN_ROOT/scripts/||" -e 's|\.sh$||' | sort; }
   [ "${#QUARANTINE_GUARD_POINTS[@]}" -eq 47 ]   # #1122: claims-check, preship-preflight; #1097: preship-deferred; #962: hold; #754: wbs-estimate
 }
 
-@test "census: every script calling issue_context_dir|issue_dir_for|active_resolve_issue is guarded or on the reader allow-list" {
+@test "census: every script calling issue_context_dir|issue_dir_for|active_resolve_issue is guarded or on the unguarded allow-list" {
   _lib
   local hits s stray=""
   hits="$( { MSYS_NO_PATHCONV=1 grep -lE "$RESOLVER_RE" "$PLUGIN_ROOT"/scripts/*.sh "$PLUGIN_ROOT"/scripts/capture/*.sh "$PLUGIN_ROOT"/libexec/*.sh | _names
