@@ -451,7 +451,7 @@ def load_lines(f: str, pol: dict) -> list[str]:
 
 def main(argv: list[str]) -> int:
     if not argv:
-        raise Usage("usage: trust_policy.py load|get|key …")
+        raise Usage("usage: trust_policy.py load|get|key|key-each …")
     verb, args = argv[0], argv[1:]
     if verb == "load":
         forbid, rest = [], []
@@ -489,6 +489,22 @@ def main(argv: list[str]) -> int:
         if len(args) not in (2, 3):
             raise Usage("usage: trust_policy.py key <backend> <repo> [<num>] [--host <h>]")
         _emit([canonical_key(args[0], args[1], args[2] if len(args) == 3 else None, host)])
+        return 0
+    if verb == "key-each":
+        # #1046: `key <backend> <repo> [--host <host>]` for many triples in one
+        # start (trust.sh's _trust_keys_prime). An empty <host> means no --host.
+        # One line per triple, in order: 0<TAB><key> (what `key` prints) or
+        # 2<TAB> (`key` would exit 2). Exit 0; 2 when the argument count is 0
+        # or not a multiple of 3.
+        if not args or len(args) % 3:
+            raise Usage("usage: trust_policy.py key-each <backend> <repo> <host> [<backend> <repo> <host>]…")
+        lines = []
+        for i in range(0, len(args), 3):
+            try:
+                lines.append("0\t" + canonical_key(args[i], args[i + 1], None, args[i + 2] or None))
+            except Usage:
+                lines.append("2\t")
+        _emit(lines)
         return 0
     if verb == "keys":
         _emit([f"{k}	{t}" for k, t in KEYS.items()])
