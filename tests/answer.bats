@@ -511,3 +511,272 @@ _norm() { sed -E 's/^(Created|Answered|Done|Notified):( +).*$/\1:\2<ts>/; s/^By:
   diff "$t/hold.md" "$t/ask.md"
   grep -qx '## Answer' "$t/ask.md"
 }
+
+# ---- Task 4: re-run, --finish, interruption, race, lock ---------------------
+
+_answered_lines() { if [ -f "$(NF)" ]; then grep -c '"event":"answered"' "$(NF)" || true; else echo 0; fi; }
+
+# _rewind <stage>: from a completed answer to the held improve question in
+# _ptree, undo every stage after <stage>, so the tree is the one a run that
+# stopped there leaves (U1). Stages, in order: answer, performed, action, row,
+# move, done, line. $PROBE_LOG is truncated whatever the stage.
+_rewind() {
+  local st="$1" R
+  R="$(R1)"
+  : > "$PROBE_LOG"
+  sed -i '/^Notified:/d' "$R"
+  [ "$st" != line ] || return 0
+  sed -i '$d' "$(NF)"
+  [ "$st" != "done" ] || return 0
+  sed -i '/^Done:/d' "$R"
+  [ "$st" != move ] || return 0
+  mv "$R" "$D/STUCK"
+  # A stop before the move leaves no empty questions/: the run's EXIT trap
+  # removes the one it made.
+  if [ "$st" != row ]; then
+    sed -i 's/^- \[P\]  5\. improve$/- [?]  5. improve/' "$CK"
+    sed -i '/  answer: answered question 01 (/d' "$CK"
+    if [ "$st" != action ]; then
+      sed -i '/^Action:/d' "$D/STUCK"
+      sed -i '/  answer: question 01 action /d' "$CK"
+      [ "$st" = performed ] || rm -f "$D/questions/.performed-01-probe"
+    fi
+  fi
+  rmdir "$D/questions" 2>/dev/null || true
+}
+
+# _completed: a fresh held improve question in the probe tree, answered `a`.
+_completed() {
+  rm -rf "${DEVDOC:?}" "${DA_HOME:?}/state"/*
+  _toy
+  _held
+  _answer toy Issue-7 01 a
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+}
+
+# _dump: every file under the devdoc and the state dir, path then content,
+# each timestamp a token — two runs' trees compare equal when only time differs.
+_dump() {
+  local f
+  find "$DEVDOC" "$DA_HOME/state" | sort
+  while IFS= read -r f; do
+    printf '== %s\n' "$f"
+    sed -E 's/[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]+)?)?([+-][0-9]{2}:?[0-9]{2}|Z)?/<ts>/g' "$f"
+  done < <(find "$DEVDOC" "$DA_HOME/state" -type f | sort)
+}
+
+@test "rewind: each injected stop leaves the tree a completed answer leaves when rewound to that stage (U1)" {
+  _ptree
+  local t="$BATS_TEST_TMPDIR" saved
+  # Stopped after ## Answer: the action failed.
+  _completed
+  _rewind answer
+  _dump > "$t/want"
+  rm -rf "${DEVDOC:?}" "${DA_HOME:?}/state"/*
+  _toy
+  _held
+  PROBE_FAIL=1 _answer toy Issue-7 01 a
+  [ "$status" -eq 5 ]
+  _dump > "$t/got"
+  diff "$t/want" "$t/got"
+  # Stopped after the row: the move failed.
+  _completed
+  _rewind row
+  _dump > "$t/want"
+  rm -rf "${DEVDOC:?}" "${DA_HOME:?}/state"/*
+  _toy
+  _held
+  _mv_shim "/questions/01-improve.md"
+  PATH="$SHIM:$PATH" _answer toy Issue-7 01 a
+  [ "$status" -eq 5 ]
+  _dump > "$t/got"
+  diff "$t/want" "$t/got"
+  # Stopped after Done: the appender failed.
+  _completed
+  _rewind "done"
+  _dump > "$t/want"
+  rm -rf "${DEVDOC:?}" "${DA_HOME:?}/state"/*
+  _toy
+  _held
+  saved="$(cat "$(NF)")"
+  rm -f "$(NF)"
+  mkdir "$(NF)"
+  _answer toy Issue-7 01 a
+  [ "$status" -eq 1 ]
+  rmdir "$(NF)"
+  printf '%s\n' "$saved" > "$(NF)"
+  _dump > "$t/got"
+  diff "$t/want" "$t/got"
+}
+
+@test "rerun: the same answer again exits 0 and changes nothing; another option or text exits 2 and names the recorded one" {
+  _held
+  _answer toy Issue-7 01 a
+  [ "$status" -eq 0 ]
+  local before
+  before="$(_snap)"
+  _answer toy Issue-7 01 a
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$(_snap)" = "$before" ]
+  _answer toy Issue-7 01 b
+  _refused recorded
+  [[ "$(sed -n 2p <<<"$stderr")" == "  recorded: Option a, Text (none), Answered "*", By operator" ]]
+  [ "$(_snap)" = "$before" ]
+  printf 'and this\n' > "$BATS_TEST_TMPDIR/reply.txt"
+  _answer toy Issue-7 01 a --text-file "$BATS_TEST_TMPDIR/reply.txt"
+  _refused recorded
+  [ "$(_snap)" = "$before" ]
+}
+
+@test "finish: --finish on an open question exits 2 not-answered and on a done one exits 0" {
+  _held
+  local before
+  before="$(_snap)"
+  _answer toy Issue-7 01 --finish
+  _refused not-answered
+  [ "$(_snap)" = "$before" ]
+  _answer toy Issue-7 01 a
+  [ "$status" -eq 0 ]
+  before="$(_snap)"
+  _answer toy Issue-7 01 --finish
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$(_snap)" = "$before" ]
+}
+
+@test "interrupted: from every stopping point --finish and a plain re-run complete the answer once" {
+  _ptree
+  local st cmd legs=0 R
+  R="$(R1)"
+  for st in answer performed action row move "done" line; do
+    for cmd in finish rerun; do
+      _completed
+      _rewind "$st"
+      if [ "$cmd" = finish ]; then _answer toy Issue-7 01 --finish; else _answer toy Issue-7 01 a; fi
+      echo "# leg: $st $cmd" >&2
+      [ "$status" -eq 0 ] || { echo "$st $cmd: rc=$status err=$stderr" >&2; return 1; }
+      [ ! -e "$D/STUCK" ]
+      [ "$(grep -c '^## Answer$' "$R")" -eq 1 ]
+      [ "$(grep -c '^Action:' "$R")" -eq 1 ]
+      if [ "$st" = answer ]; then
+        [ "$(wc -l < "$PROBE_LOG" | tr -d ' ')" -eq 1 ]
+      else
+        [ "$(wc -l < "$PROBE_LOG" | tr -d ' ')" -eq 0 ]
+      fi
+      [ "$(grep -c '  answer: answered question 01 ' "$CK")" -eq 1 ]
+      [ "$(grep -c '  answer: question 01 action ' "$CK")" -eq 1 ]
+      grep -q '^- \[P\]  5\. improve$' "$CK"
+      [ "$(tail -2 "$R" | cut -d: -f1 | xargs)" = "Done Notified" ]
+      [ "$(find "$D/questions" -name '*.md' | wc -l | tr -d ' ')" -eq 1 ]
+      if [ "$st" = line ]; then
+        [ "$(_answered_lines)" -eq 2 ]
+        [ "$(python3 "$PLUGIN_ROOT/tests/helpers/notify_probe.py" field "$(NF)" -2 question)" = "$(_field question)" ]
+      else
+        [ "$(_answered_lines)" -eq 1 ]
+      fi
+      [[ "$(_field detail)" == *"; resume" ]]
+      [ "$(sed -n 2p <<<"$output")" = "If no launcher runs this issue: /devagent:resume toy Issue-7" ]
+      legs=$((legs + 1))
+    done
+  done
+  [ "$legs" -eq 14 ]
+}
+
+@test "interrupted: a re-run with a different option is refused and names the recorded one" {
+  _ptree
+  _completed
+  _rewind answer
+  local before
+  before="$(_snap)"
+  _answer toy Issue-7 01 b
+  _refused recorded
+  [[ "$(sed -n 2p <<<"$stderr")" == "  recorded: Option a, "* ]]
+  [ "$(_snap)" = "$before" ]
+}
+
+@test "interrupted: an in-session record stopped after ## Answer is finished by --finish with ; no resume" {
+  _ptree
+  _asked improve
+  PROBE_FAIL=1 _answer toy Issue-7 01 a --in-session
+  [ "$status" -eq 5 ]
+  ( _lib; [ "$(question_state "$REC")" = unfinished ] )
+  _answer toy Issue-7 01 --finish
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$(_field detail)" = "operator question 01 at improve; answered a; no resume" ]
+  [ "$(grep -c '  answer: answered question 01 (a) in session; no resume$' "$CK")" -eq 1 ]
+  [ "$(tail -2 "$REC" | cut -d: -f1 | xargs)" = "Done Notified" ]
+  [ "$(wc -l < "$PROBE_LOG" | tr -d ' ')" -eq 1 ]
+}
+
+# _gate: a PATH dir whose `date -Iseconds` (answer.sh's Answered: stamp, the
+# first such call, under the lock: U2) signals `ready` and waits for `go`, once.
+_gate() {
+  local real t="$BATS_TEST_TMPDIR"
+  real="$(command -v date)"
+  GATE="$t/gate"
+  mkdir -p "$GATE"
+  cat > "$GATE/date" <<SH
+#!/usr/bin/env bash
+case " \$* " in
+  *" -Iseconds "*)
+    if mkdir "$t/armed" 2>/dev/null; then
+      : > "$t/ready"
+      while [ ! -e "$t/go" ]; do sleep 0.05; done
+    fi ;;
+esac
+exec "$real" "\$@"
+SH
+  chmod +x "$GATE/date"
+}
+
+# _race <second option>: answer `a` paused at its stamp, start the second
+# answer, check it waits, release the first. Sets RC1, RC2, ERR2.
+_race() {
+  local t="$BATS_TEST_TMPDIR" p1 p2 i
+  _gate
+  PATH="$GATE:$PATH" env -u DEVAGENT_UNATTENDED "$S/answer.sh" toy Issue-7 01 a > "$t/a1.out" 2> "$t/a1.err" 3>&- &
+  p1=$!
+  for i in $(seq 200); do [ -e "$t/ready" ] && break; sleep 0.05; done
+  [ -e "$t/ready" ]
+  [ -e "$D/questions/.lock" ]
+  env -u DEVAGENT_UNATTENDED "$S/answer.sh" toy Issue-7 01 "$1" > "$t/a2.out" 2> "$t/a2.err" 3>&- &
+  p2=$!
+  sleep 1
+  kill -0 "$p2"
+  : > "$t/go"
+  RC1=0 RC2=0
+  wait "$p1" || RC1=$?
+  wait "$p2" || RC2=$?
+  ERR2="$(cat "$t/a2.err")"
+}
+
+@test "race: two different answers leave one ## Answer and the second names the first" {
+  _held
+  _race b
+  [ "$RC1" -eq 0 ] || { cat "$BATS_TEST_TMPDIR/a1.err" >&2; return 1; }
+  [ "$RC2" -eq 2 ] || { echo "rc2=$RC2 $ERR2" >&2; return 1; }
+  [[ "$(head -1 <<<"$ERR2")" == "answer.sh: refused (recorded): "* ]]
+  [[ "$(sed -n 2p <<<"$ERR2")" == "  recorded: Option a, "* ]]
+  [ "$(grep -c '^## Answer$' "$(R1)")" -eq 1 ]
+}
+
+@test "race: two identical answers leave one answer and both exit 0" {
+  _held
+  _race a
+  [ "$RC1" -eq 0 ] || { cat "$BATS_TEST_TMPDIR/a1.err" >&2; return 1; }
+  [ "$RC2" -eq 0 ] || { echo "rc2=$RC2 $ERR2" >&2; return 1; }
+  [ "$(grep -c '^## Answer$' "$(R1)")" -eq 1 ]
+  [ "$(_answered_lines)" -eq 1 ]
+}
+
+@test "lock: a stale lock exits 4 and writes nothing" {
+  _held
+  mkdir -p "$D/questions"
+  printf '999999\n' > "$D/questions/.lock"
+  local before
+  before="$(_snap)"
+  _answer toy Issue-7 01 a
+  [ "$status" -eq 4 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [[ "$stderr" == *"$D/questions/.lock"* ]]
+  [[ "$(tail -1 <<<"$stderr")" == "answer.sh: the question lock is busy: "* ]]
+  [ "$(_snap)" = "$before" ]
+}
