@@ -66,7 +66,7 @@ _sync_closeout_nudge() {
 
 # #240: sync iterates PROJECTS and reports the SHARED view by definition —
 # raw state_get reads are deliberate here (a session pin must not leak into
-# every project's iteration).
+# every project's iteration, the quarantine guard's included: #1047).
 sync_one_project() {
     local project="$1"
     local state_file
@@ -79,7 +79,14 @@ sync_one_project() {
     [ -n "$issue_dir" ] && [ -d "$issue_dir" ] || return 0
     [ -n "$mr_url" ] || return 0
 trust_entry_check "sync" "$project"
-quarantine_guard "sync" "$project" "$(state_get "$project" active_issue 2>/dev/null || true)"
+    # #1047: guard only a slot that names an issue. An empty one (after
+    # cleanup) passed "" to the guard, which then checked the session pin.
+    local slot_issue
+    slot_issue="$(state_get "$project" active_issue 2>/dev/null || true)"
+    [ "$slot_issue" != null ] && [ "$slot_issue" != '""' ] || slot_issue=""
+    if [ -n "$slot_issue" ]; then
+quarantine_guard "sync" "$project" "$slot_issue"
+    fi
 
     # Has the ACTIVE revision's ship step been marked done? (#318) — a file-wide
     # grep matched revision 1's [x] 15 after a revise and fired on a revision that

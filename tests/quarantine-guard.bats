@@ -588,3 +588,14 @@ _tree_sha() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum 
   [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
   [[ "$stderr" != *QUARANTINED* ]]
 }
+
+@test "guard: sync with an empty slot makes no events call for a pinned marked issue (#1047)" {
+  qf_policy separate
+  printf 'devagent-quarantine 1\nkey github:github.com/acme/widgets#8\nreason screen\nevent ? ?\n' > "$DEVDOC/Issue-8/QUARANTINE"
+  sed -i -E '/^active_issue *=/d' "$STATE"
+  sed -i '1i mr_url = "https://github.com/acme/widgets/pull/9"' "$STATE"
+  DEVAGENT_ACTIVE_ISSUE=Issue-8 run --separate-stderr bash "$PLUGIN_ROOT/scripts/sync.sh" wid
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [[ "$stderr$output" != *QUARANTINED* ]]
+  [ "$(qf_calls | tr '\n' ' ')" = "whoami " ]
+}

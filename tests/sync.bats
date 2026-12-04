@@ -543,3 +543,19 @@ _fire_direct() {
     run grep -F "MARK-$$" "$DEVDOC_DIR/Issue-1/checklist.md"
     [ "$status" -eq 1 ]
 }
+
+@test "sync: an empty slot is not guarded through the session pin (#1047)" {
+    # After cleanup: active_issue cleared, issue_dir and mr_url kept. A session
+    # pin naming another, marked issue must not be what sync checks.
+    local sf="$HOME/.claude/devagent/state/$TEST_PROJECT.toml"
+    sed -i -E '/^active_issue *=/d' "$sf"
+    grep -qE '^issue_dir *=' "$sf"
+    grep -qE '^mr_url *=' "$sf"
+    mkdir -p "$DEVDOC_DIR/Issue-2"
+    cp "$DEVDOC_DIR/Issue-1/checklist.md" "$DEVDOC_DIR/Issue-2/checklist.md"
+    printf 'devagent-quarantine 1\nkey %s/Issue-2\nreason screen\nevent ? ?\n' "$TEST_PROJECT" > "$DEVDOC_DIR/Issue-2/QUARANTINE"
+    DEVAGENT_ACTIVE_ISSUE=Issue-2 run "$DEVAGENT_ROOT/scripts/sync.sh" "$TEST_PROJECT"
+    [ "$status" -eq 0 ] || { echo "rc=$status out=$output" >&2; return 1; }
+    [[ "$output" != *QUARANTINED* ]]
+    devagent_refute_logged "events"
+}
