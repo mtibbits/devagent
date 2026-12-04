@@ -15,6 +15,13 @@ config_load() {
 
 config_get() {
   local key="$1"
+  # #1199: the run-wide prime answers with get's exact stdout (rc 1 silent for
+  # an absent key); a key it cannot answer reads per key, as before
+  if _config_prime_all_get "$key"; then
+    [ "$_CONFIG_ALL_RC" = 0 ] || return 1
+    printf '%s\n' "$_CONFIG_ALL_VAL"
+    return 0
+  fi
   _config_toml get "$(config_path)" "$key"
 }
 
@@ -94,6 +101,11 @@ config_get_project_field() {
   if _config_prime_live _CONFIG_PRIME_ID && [ -n "${_CONFIG_PRIME_RC[$k]+x}" ]; then
     [ "${_CONFIG_PRIME_RC[$k]}" = 0 ] || return 1
     val="${_CONFIG_PRIME_VAL[$k]}"
+  elif _config_prime_all_get "project.${project}.${field}"; then
+    # #1199: the run-wide prime; what $( config_get ) would capture
+    [ "$_CONFIG_ALL_RC" = 0 ] || return 1
+    val="$_CONFIG_ALL_VAL"
+    while [[ $val == *$'\n' ]]; do val=${val%$'\n'}; done
   else
     # Preserve config_get's exit code so callers' `|| true` / `|| echo <fallback>`
     # still fire on a missing field (#82).
@@ -293,10 +305,11 @@ _config_many_records() {
 # otherwise warns once, `<prime>: <verb> failed (rc <N>); reading per key`. A
 # hit prints nothing on stderr, where a read of a table-valued or unprintable
 # key printed _toml.py's line. Windows do not nest: config_prime_each and
-# config_prime_keys clear everything first; config_prime_list_keys replaces
-# only the list-keys memo. Each owner clears before it returns, or exits.
-# Staleness sits in one place: config.toml or a listed file edited inside one
-# owner's window.
+# config_prime_keys clear everything first (#1199's run memo included);
+# config_prime_list_keys replaces only the list-keys memo. Each owner clears
+# before it returns, or exits. Staleness sits in one place: config.toml or a
+# listed file edited inside one owner's window. (#1199's run-wide memo, below,
+# is not cleared by an owner: it re-reads config.toml's text on every hit.)
 
 # _config_prime_live <sentinel>: 0 when that memo's sentinel (_CONFIG_PRIME_ID
 # or _CONFIG_PRIME_LK_ID) is set, not exported, and stored under the current
@@ -308,11 +321,152 @@ _config_prime_live() {
   [ "${!1}" = "${DA_HOME:-}"$'\x1f'"${HOME:-}" ]
 }
 
-# config_prime_clear: drop everything primed (the sentinels first).
+# config_prime_clear: drop everything primed (the sentinels first), the #1199
+# run memo included.
 config_prime_clear() {
-  unset _CONFIG_PRIME_ID _CONFIG_PRIME_LK_ID
+  unset _CONFIG_PRIME_ID _CONFIG_PRIME_LK_ID _CONFIG_PRIME_ALL_ID
   unset _CONFIG_PRIME_RC _CONFIG_PRIME_VAL _CONFIG_PRIME_NAMES _CONFIG_PRIME_NAMES_SET \
-    _CONFIG_PRIME_LK_RC _CONFIG_PRIME_LK_KEYS
+    _CONFIG_PRIME_LK_RC _CONFIG_PRIME_LK_KEYS _CONFIG_PRIME_ALL _CONFIG_PRIME_ALL_TEXT
+}
+
+# ---- #1199: the run-wide prime --------------------------------------------------
+# config_is_project, which every entry point that names a project calls bare,
+# primes the WHOLE config.toml in one `_toml.py dump`, in its caller's shell;
+# config_get, config_get_project_field and config_list_projects then answer
+# from that memo for the rest of the run. Unlike the #1046 windows it is not
+# cleared by its owner: every hit re-reads config.toml's text and answers only
+# while it equals the text the dump was taken from, so a write from this shell,
+# a $( … ), a child, another process or a hand edit is seen at the next read
+# (the residual: a change that only adds trailing LFs or NUL bytes, which
+# $(<f) does not show; neither changes a parseable file's values).
+#   _CONFIG_PRIME_ALL[<dotted>]  0<text> | E<escaped> | R, dump's record for
+#                                each walkable key (not stored: an empty
+#                                dotted, and a dotted that is exactly @ or *,
+#                                which read per key: register Issue-795/S3)
+#   _CONFIG_PRIME_ALL_TEXT       config.toml's text, $(<f), before the dump
+#   _CONFIG_PRIME_ALL_ID         ${DA_HOME:-} US ${HOME:-} US <config path>,
+#                                assigned last
+#   _CONFIG_PRIME_NAMES[], _CONFIG_PRIME_NAMES_SET   config_list_projects'
+#                                non-empty names, shared with config_prime_each
+# The #1046 rules hold: never exported (a sentinel carrying the export
+# attribute is ignored; nothing is stored under set -a), nothing stored under a
+# relative or LF-bearing DA_HOME or HOME, arrays declared by the prime, never at
+# source time, and config-text subscripts used only in ${A[$k]} / ${A[$k]+x}
+# and quoted assignments (never [[ -v ]], unset 'A[…]' or arithmetic). A #1046
+# window still clears everything on entry, so reads after it go per key, and a
+# prime never clears a live window: it starts nothing until the window closes.
+# A prime taken inside $( … ) (active_resolve_project, …) is paid and lost:
+# "bare, never in $( … )" is a rule for callers, not an invariant.
+
+# _config_prime_all_cfg — the config path in _CONFIG_ALL_CFG, as config_path
+# prints it under the prime's conditions, without its two forks.
+_config_prime_all_cfg() {
+  _CONFIG_ALL_CFG="${DA_HOME:-${HOME:-}/.claude/devagent}/config.toml"
+}
+
+# _config_prime_all_live — 0 when the run memo is set, not exported, keyed on
+# the current DA_HOME, HOME and config path, and config.toml's text still
+# equals the text it was primed from.
+_config_prime_all_live() {
+  # ${v+x} first: ${v@a} on an unset v is fatal under set -u
+  [ -n "${_CONFIG_PRIME_ALL_ID+x}" ] || return 1
+  case "${_CONFIG_PRIME_ALL_ID@a}" in *x*) return 1 ;; esac
+  _config_prime_all_cfg
+  [ "$_CONFIG_PRIME_ALL_ID" = "${DA_HOME:-}"$'\x1f'"${HOME:-}"$'\x1f'"$_CONFIG_ALL_CFG" ] || return 1
+  local t
+  { t=$(<"$_CONFIG_ALL_CFG"); } 2>/dev/null || return 1
+  [ "$t" = "${_CONFIG_PRIME_ALL_TEXT-}" ]
+}
+
+# _config_prime_all_get <dotted> — SETTER: _CONFIG_ALL_RC (0 or 1) and
+# _CONFIG_ALL_VAL (the text `get <dotted>` prints, without print's LF). Returns
+# 0 with an answer: a 0 or E record is rc 0; a key not in the memo is rc 1, as
+# get's silent KeyError. Returns 1 when the caller must read per key: no live
+# memo, an R record, an empty dotted or exactly @ or *, or a decoded text that
+# ends in CR once trailing LFs go (U3: $( … ) captures it by platform).
+_config_prime_all_get() {
+  local k="${1-}" v t
+  [ -n "$k" ] || return 1
+  case "$k" in @|\*) return 1 ;; esac
+  _config_prime_all_live || return 1
+  if [ -z "${_CONFIG_PRIME_ALL[$k]+x}" ]; then
+    _CONFIG_ALL_RC=1 _CONFIG_ALL_VAL=""
+    return 0
+  fi
+  v="${_CONFIG_PRIME_ALL[$k]}"
+  case "$v" in
+    0*) _CONFIG_ALL_VAL="${v#0}" ;;
+    E*) printf -v _CONFIG_ALL_VAL '%b' "${v#E}"
+        t="$_CONFIG_ALL_VAL"
+        while [[ $t == *$'\n' ]]; do t=${t%$'\n'}; done
+        [[ $t != *$'\r' ]] || return 1 ;;
+    *)  return 1 ;;
+  esac
+  _CONFIG_ALL_RC=0
+}
+
+# config_prime_all — prime the run memo from one `_toml.py dump`. A bare
+# SETTER: returns 0; never call it inside $( … ). Starts nothing while the run
+# memo is live, while a #1046 window is live, under a relative or LF-bearing
+# DA_HOME or HOME, under set -a, or when config.toml cannot be read. Stores
+# only when the dump exits 0, config.toml's text is the same before and after
+# it, and every record frames; else stores nothing, silent on the dump's rc 2
+# (an unreadable config: each read reports it as today) and rc 3 (a key or
+# table path it cannot frame: config_is_project then reads list-tables, one
+# start more) and on a text that changed under it, and otherwise warns once:
+# `config_prime_all: dump failed (rc <N>); reading per key`.
+config_prime_all() {
+  _config_prime_all_live && return 0
+  if _config_prime_live _CONFIG_PRIME_ID || _config_prime_live _CONFIG_PRIME_LK_ID; then return 0; fi
+  config_prime_clear
+  _config_home_abs || return 0
+  [ -n "${DA_HOME:-}${HOME:-}" ] || return 0
+  case "${DA_HOME:-}${HOME:-}" in *$'\n'*) return 0 ;; esac
+  case "$-" in *a*) return 0 ;; esac
+  _config_prime_all_cfg
+  local cfg="$_CONFIG_ALL_CFG" text0 text1 out rc=0 bad=0 line code rest dotted name
+  { text0=$(<"$cfg"); } 2>/dev/null || return 0
+  { out="$(_config_toml dump "$cfg" 2>/dev/null)"; } 2>/dev/null || rc=$?
+  { text1=$(<"$cfg"); } 2>/dev/null || return 0
+  if [ "$rc" -ne 0 ]; then
+    [ "$rc" -eq 2 ] || [ "$rc" -eq 3 ] || warn "config_prime_all: dump failed (rc $rc); reading per key"
+    return 0
+  fi
+  [ "$text0" = "$text1" ] || return 0
+  # split on newlines only, never mapfile <<< (U5: far slower in Git Bash)
+  local -; set -f
+  local IFS=$'\n'
+  # shellcheck disable=SC2206  # word-split on newlines, globbing off: intended
+  local -a recs=($out)
+  declare -gA _CONFIG_PRIME_ALL=()
+  declare -ga _CONFIG_PRIME_NAMES=()
+  for line in "${recs[@]}"; do
+    code="${line%%$'\t'*}" rest="${line#*$'\t'}"
+    [ "$code" != "$line" ] || { bad=1; break; }
+    case "$code" in
+      T) # config_list_projects' rule: two .-fields, the first "project", a name
+         case "$rest" in
+           project.*) name="${rest#project.}"
+                      [[ -z "$name" || "$name" == *.* ]] || _CONFIG_PRIME_NAMES+=("$name") ;;
+         esac ;;
+      0|E) dotted="${rest%%$'\t'*}"
+           [ "$dotted" != "$rest" ] || { bad=1; break; }
+           case "$dotted" in ''|@|\*) continue ;; esac
+           _CONFIG_PRIME_ALL["$dotted"]="$code${rest#*$'\t'}" ;;
+      R) [[ "$rest" != *$'\t'* ]] || { bad=1; break; }
+         case "$rest" in ''|@|\*) continue ;; esac
+         _CONFIG_PRIME_ALL["$rest"]=R ;;
+      *) bad=1; break ;;
+    esac
+  done
+  if [ "$bad" -eq 1 ]; then
+    config_prime_clear
+    warn "config_prime_all: dump failed (rc 0); reading per key"
+    return 0
+  fi
+  _CONFIG_PRIME_NAMES_SET=1
+  _CONFIG_PRIME_ALL_TEXT="$text0"
+  _CONFIG_PRIME_ALL_ID="${DA_HOME:-}"$'\x1f'"${HOME:-}"$'\x1f'"$cfg"
 }
 
 # config_prime_each <field>... — every project's <field>s and the project list,
@@ -555,9 +709,11 @@ config_get_project_list() {
 }
 
 config_list_projects() {
-  # #1046: the names a config_prime_each stored. They are the non-empty names
-  # below, in their order: every caller skips an empty one.
-  if [ -n "${_CONFIG_PRIME_NAMES_SET:-}" ] && _config_prime_live _CONFIG_PRIME_ID; then
+  # #1046: the names a config_prime_each (or #1199's config_prime_all) stored.
+  # They are the non-empty names below, in their order: every caller skips an
+  # empty one.
+  if [ -n "${_CONFIG_PRIME_NAMES_SET:-}" ] \
+     && { _config_prime_live _CONFIG_PRIME_ID || _config_prime_all_live; }; then
     [ "${#_CONFIG_PRIME_NAMES[@]}" -eq 0 ] || printf '%s\n' "${_CONFIG_PRIME_NAMES[@]}"
     return 0
   fi
@@ -567,6 +723,9 @@ config_list_projects() {
 
 config_is_project() {
   local target="$1" p
+  # #1199: every entry point that names a project calls this bare, so the
+  # run-wide prime is taken here, in the caller's shell
+  config_prime_all
   while IFS= read -r p; do
     [[ "$p" == "$target" ]] && return 0
   done < <(config_list_projects)
