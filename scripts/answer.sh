@@ -337,6 +337,7 @@ _kv() { printf '%-13s%s' "$1:" "$2"; }
 _is_parked() { state_list_parked "$project" | grep -qxF -- "$issue"; }
 
 by="operator"
+(( ! in_session )) || by="in session"
 target="$q_path"
 _logans="$opt"
 [[ -n "$_logans" ]] || _logans="text"
@@ -378,7 +379,9 @@ if [[ "$q_state" == unfinished ]]; then
         [[ "$mark" == "$want" ]] || checklist_mark_by_name "$checklist" "$q_step" "$want"
       fi
     fi
-    log_append "$issue_dir" answer "answered question $nn2 ($_logans); $suffix"
+    _ins=""
+    [[ "$by" != "in session" ]] || _ins=" in session"
+    log_append "$issue_dir" answer "answered question $nn2 ($_logans)$_ins; $suffix"
   fi
 
   # 6. The move to the history. W:d-749: a Windows rename can fail while a

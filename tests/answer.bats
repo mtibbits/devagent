@@ -444,3 +444,70 @@ SH
   [ "$(grep -c '^## Answer$' "$(R1)")" -eq 1 ]
   grep -q '^Notified:    ' "$(R1)"
 }
+
+# ---- Task 3: an in-session record, --in-session -----------------------------
+
+# _norm <file>: the file with each timestamp and the By: value as tokens.
+_norm() { sed -E 's/^(Created|Answered|Done|Notified):( +).*$/\1:\2<ts>/; s/^By:( +).*$/By:\1<by>/' "$1"; }
+
+@test "in session: an option answer is recorded in place and changes no mark and no parked entry" {
+  _asked improve
+  local rows st n0
+  rows="$(_rows "$CK")"
+  st="$(cat "$DA_HOME/state/toy.toml")"
+  n0="$(_lines)"
+  _answer toy Issue-7 01 a --in-session
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ -f "$REC" ]
+  grep -qx 'By:          in session' "$REC"
+  [ "$(grep -E '^(Option|Text|Answered|By|Done|Notified):' "$REC" | cut -d: -f1 | xargs)" = "Option Text Answered By Done Notified" ]
+  [ "$(_lines)" -eq $((n0 + 1)) ]
+  [ "$(_field event)" = answered ]
+  [ "$(_field question)" = "$(_native "$REC")" ]
+  [ "$(_field detail)" = "operator question 01 at improve; answered a; no resume" ]
+  [ "$(grep -c '  answer: answered question 01 (a) in session; no resume$' "$CK")" -eq 1 ]
+  [ "$(_rows "$CK")" = "$rows" ]
+  [ "$(cat "$DA_HOME/state/toy.toml")" = "$st" ]
+  [ "$output" = "answered question 01: $REC" ]
+}
+
+@test "in session: --text-file with no option records Option (none) and runs no action" {
+  _ptree
+  _asked improve
+  printf 'do it my way\n' > "$BATS_TEST_TMPDIR/reply.txt"
+  _answer toy Issue-7 01 --text-file "$BATS_TEST_TMPDIR/reply.txt" --in-session
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  grep -qx 'Option:      (none)' "$REC"
+  grep -qx 'Text:        do it my way' "$REC"
+  grep -qx 'By:          in session' "$REC"
+  ! grep -q '^Action:' "$REC" || false
+  [ ! -e "$PROBE_LOG" ]
+  [ "$(grep -c '  answer: answered question 01 (text) in session; no resume$' "$CK")" -eq 1 ]
+}
+
+@test "in session: a STUCK answered with --in-session on a parked issue returns the row to [P], the line ends ; resume, and no resume command is printed" {
+  _held
+  _answer toy Issue-7 01 a --in-session
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  grep -q '^- \[P\]  5\. improve$' "$CK"
+  [ "$(grep -c '  answer: answered question 01 (a) in session; resume$' "$CK")" -eq 1 ]
+  [ "$(_field detail)" = "operator question 01 at improve; answered a; resume" ]
+  grep -qx 'By:          in session' "$(R1)"
+  [ "$output" = "answered question 01: $(R1)" ]
+}
+
+@test "same record: an answered hold and an answered ask have the same header, sections and block" {
+  local t="$BATS_TEST_TMPDIR"
+  _held improve
+  _answer toy Issue-7 01 a
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  _norm "$(R1)" > "$t/hold.md"
+  rm -rf "${DEVDOC:?}" "${DA_HOME:?}/state"/*
+  _toy
+  _asked improve
+  _answer toy Issue-7 01 a --in-session
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  _norm "$REC" > "$t/ask.md"
+  diff "$t/hold.md" "$t/ask.md"
+  grep -qx '## Answer' "$t/ask.md"
+}
