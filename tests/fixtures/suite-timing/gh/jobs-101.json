@@ -1,0 +1,123 @@
+{
+ "total_count": 5,
+ "jobs": [
+  {
+   "name": "pytest",
+   "status": "completed",
+   "conclusion": "success",
+   "head_sha": "1111111111111111111111111111111111111111",
+   "steps": [
+    {
+     "name": "Run pytest suite",
+     "conclusion": "success",
+     "started_at": "2026-12-01T04:00:10Z",
+     "completed_at": "2026-12-01T04:01:05Z"
+    }
+   ]
+  },
+  {
+   "name": "bats shard 1 of 4",
+   "status": "completed",
+   "conclusion": "success",
+   "head_sha": "1111111111111111111111111111111111111111",
+   "steps": [
+    {
+     "name": "Set up job",
+     "conclusion": "success",
+     "started_at": "2026-12-01T04:00:00Z",
+     "completed_at": "2026-12-01T04:00:02Z"
+    },
+    {
+     "name": "Install dependencies",
+     "conclusion": "success",
+     "started_at": "2026-12-01T04:00:02Z",
+     "completed_at": "2026-12-01T04:00:20Z"
+    },
+    {
+     "name": "Run bats shard",
+     "conclusion": "success",
+     "started_at": "2026-12-01T04:00:20Z",
+     "completed_at": "2026-12-01T04:10:20Z"
+    }
+   ]
+  },
+  {
+   "name": "bats shard 2 of 4",
+   "status": "completed",
+   "conclusion": "success",
+   "head_sha": "1111111111111111111111111111111111111111",
+   "steps": [
+    {
+     "name": "Set up job",
+     "conclusion": "success",
+     "started_at": "2026-12-01T04:00:00Z",
+     "completed_at": "2026-12-01T04:00:02Z"
+    },
+    {
+     "name": "Install dependencies",
+     "conclusion": "success",
+     "started_at": "2026-12-01T04:00:02Z",
+     "completed_at": "2026-12-01T04:00:20Z"
+    },
+    {
+     "name": "Run bats shard",
+     "conclusion": "success",
+     "started_at": "2026-12-01T04:00:20Z",
+     "completed_at": "2026-12-01T04:12:01Z"
+    }
+   ]
+  },
+  {
+   "name": "bats shard 3 of 4",
+   "status": "completed",
+   "conclusion": "success",
+   "head_sha": "1111111111111111111111111111111111111111",
+   "steps": [
+    {
+     "name": "Set up job",
+     "conclusion": "success",
+     "started_at": "2026-12-01T04:00:00Z",
+     "completed_at": "2026-12-01T04:00:02Z"
+    },
+    {
+     "name": "Install dependencies",
+     "conclusion": "success",
+     "started_at": "2026-12-01T04:00:02Z",
+     "completed_at": "2026-12-01T04:00:20Z"
+    },
+    {
+     "name": "Run bats shard",
+     "conclusion": "success",
+     "started_at": "2026-12-01T04:00:20Z",
+     "completed_at": "2026-12-01T04:11:10Z"
+    }
+   ]
+  },
+  {
+   "name": "bats shard 4 of 4",
+   "status": "completed",
+   "conclusion": "success",
+   "head_sha": "1111111111111111111111111111111111111111",
+   "steps": [
+    {
+     "name": "Set up job",
+     "conclusion": "success",
+     "started_at": "2026-12-01T04:00:00Z",
+     "completed_at": "2026-12-01T04:00:02Z"
+    },
+    {
+     "name": "Install dependencies",
+     "conclusion": "success",
+     "started_at": "2026-12-01T04:00:02Z",
+     "completed_at": "2026-12-01T04:00:20Z"
+    },
+    {
+     "name": "Run bats shard",
+     "conclusion": "success",
+     "started_at": "2026-12-01T04:00:20Z",
+     "completed_at": "2026-12-01T04:11:40Z"
+    }
+   ]
+  }
+ ]
+}
