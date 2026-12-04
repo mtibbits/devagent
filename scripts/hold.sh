@@ -9,6 +9,8 @@
 # Unattended or --no-ask: holds — writes the question STUCK, marks the step
 # `[?]`, parks the issue, appends one `hold` line to the notifications file and
 # prints the STUCK's path.
+# Either mode refuses a step that has an unfinished answer, or a record that
+# cannot be read (#1244): such a question is never asked again.
 # Spec §5.3, §7.3; the format lives in scripts/lib/question-actions.sh.
 #
 # Exits: 0 held (also a completed re-entry); 3 ask; 2 refused
@@ -58,12 +60,17 @@ declare -A HOLD_RULE=(
   [tag-check]='an option tag value was refused by its check'
   [no-question]='--no-ask with no question file needs an open record for the step'
   [one-stop]='the issue already has a STUCK; one stop at a time'
+  [unfinished]='the step has an unfinished answer; finish it with /devagent:answer … --finish'
+  [unreadable]='cannot read <path>; fix it, then retry'
   [notify]='the notifications check refused the hold line'
 )
 
-# _refuse <id>: the refusal line, exit 2.
+# _refuse <id> [<path>]: the refusal line, exit 2. With <path>, the rule's
+# `<path>` is replaced by it.
 _refuse() {
-  printf 'hold.sh: refused (%s): %s\n' "$1" "${HOLD_RULE[$1]}" >&2
+  local rule="${HOLD_RULE[$1]}"
+  (( $# < 2 )) || rule="${rule%%<path>*}$2${rule#*<path>}"
+  printf 'hold.sh: refused (%s): %s\n' "$1" "$rule" >&2
   exit 2
 }
 
@@ -232,6 +239,15 @@ if [[ "$_kind" != none ]]; then
   fi
   _refuse one-stop
 fi
+
+# ---- an answer the operator has not finished, inside the lock (both modes) --
+# A blocking record of this step whose answer is unfinished, or that cannot be
+# read (question_unfinished_record), is never asked again: it is refused, and
+# nothing is written.
+question_unfinished_record "$issue_dir" "$step" \
+  || { echo "hold.sh: cannot list the questions of $issue_dir" >&2; exit 1; }
+[[ "$_QU_STATE" != unreadable ]] || _refuse unreadable "$_QU_PATH"
+[[ "$_QU_STATE" != unfinished ]] || _refuse unfinished
 
 record="$(question_open_record "$issue_dir" "$step")"
 

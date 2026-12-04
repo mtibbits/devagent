@@ -31,6 +31,14 @@
 # Each project's own devdoc_dir is read: never the test-only override that maps
 # every project to one devdoc.
 #
+# #1046: before portfolio.py it makes three python3 starts whatever the
+# project count: validate, one get-each for every project's fields
+# (config_prime_each) and one list-keys-many for every step_models table and
+# state file (config_prime_list_keys); the loop below reads through that memo
+# (config.sh), which is not exported, so portfolio.py never sees it. A memo hit
+# prints nothing on stderr where a table-valued path field printed _toml.py's
+# line; the PORTFOLIO_* values are the same.
+#
 # Exit: 0 written (or printed, under --ready); 1 config missing or invalid;
 # 2 usage error (--ready with --out included), refused path, or unwritable
 # path; 3 self-check failed, nothing written or printed.
@@ -102,6 +110,15 @@ _out_outside_git() {
 }
 [[ -n "$out" ]] && _out_outside_git "$out"
 
+# _pf_state_absent <state-file>: 0 when the project has no state file — none
+# at the path, and the state directory absent or searchable (one that exists
+# but cannot be searched hides the file from -e, so it is not "absent"). The
+# pre-pass and the loop share it.
+_pf_state_absent() {
+  local sd="${1%/*}"
+  [[ ! -e "$1" && ! -L "$1" ]] && { [[ ! -e "$sd" ]] || [[ -d "$sd" && -x "$sd" ]]; }
+}
+
 config_load
 # The manifest is this script's alone: an inherited PORTFOLIO_* var would fill a gap.
 unset "${!PORTFOLIO_@}"
@@ -109,6 +126,9 @@ unset "${!PORTFOLIO_@}"
 # actuals slots; it only reads the file.
 PORTFOLIO_ACTUALS="$(devagent_home)/actuals.json"
 export PORTFOLIO_ACTUALS
+# #1046: every field the loop reads, for every project, in one start
+config_prime_each devdoc_dir source_dir worktree_root \
+  step_models.thinking step_models.checking step_models.default
 list="$(config_list_projects)" || die "cannot list the projects in $(config_path)"
 if [[ -n "$ready" ]]; then
   args=(ready)
@@ -117,6 +137,20 @@ else
 fi
 
 cfg="$(config_path)"
+# #1046: every list-keys the loop makes, in one start: each project's
+# step_models table and its three keys as tables, then each existing state
+# file's [parked]. sfs[] keeps each project's state path for the loop.
+lk=("$cfg") lk_state=() sfs=()
+while IFS= read -r p; do
+  [[ -n "$p" ]] || continue
+  lk+=("project.$p.step_models" "project.$p.step_models.thinking"
+       "project.$p.step_models.checking" "project.$p.step_models.default")
+  sf="$(state_path "$p")"
+  sfs+=("$sf")
+  _pf_state_absent "$sf" || lk_state+=(--file "$sf" parked)
+done <<< "$list"
+config_prime_list_keys "${lk[@]}" "${lk_state[@]}"
+
 i=0
 while IFS= read -r p; do
   [[ -n "$p" ]] || continue
@@ -142,7 +176,7 @@ while IFS= read -r p; do
   # scalar and array keys; _toml.py get exits 1 on an array of tables, and a
   # sub-table is not listed but list-keys of it succeeds. Either is exported
   # as <unreadable>.
-  if model_keys="$(_config_toml list-keys "$cfg" "project.$p.step_models" 2>/dev/null)"; then
+  if model_keys="$(config_list_keys "$cfg" "project.$p.step_models" 2>/dev/null)"; then
     for pair in thinking:THINKING checking:CHECKING default:DEFAULT; do
       key="${pair%%:*}"
       var="PORTFOLIO_MODEL_${pair##*:}_$i"
@@ -154,7 +188,7 @@ while IFS= read -r p; do
           [[ $rc -eq 1 ]] || die "cannot read step_models.$key of project '$p' (rc $rc)"
           export "$var=<unreadable>"
         fi
-      elif _config_toml list-keys "$cfg" "project.$p.step_models.$key" > /dev/null 2>&1; then
+      elif config_list_keys "$cfg" "project.$p.step_models.$key" > /dev/null 2>&1; then
         export "$var=<unreadable>"
       fi
     done
@@ -165,12 +199,11 @@ while IFS= read -r p; do
   # but cannot be searched hides the file from -e, so it is not "absent"
   # either. state_list_parked is not reused: it returns nothing on an
   # unreadable file, which would fail open.
-  sf="$(state_path "$p")"
-  sd="${sf%/*}"
-  if [[ ! -e "$sf" && ! -L "$sf" ]] && { [[ ! -e "$sd" ]] || [[ -d "$sd" && -x "$sd" ]]; }; then
+  sf="${sfs[$i]}"
+  if _pf_state_absent "$sf"; then
     export "PORTFOLIO_STATE_STATUS_$i=absent"
   else
-    rc=0; keys="$(_config_toml list-keys "$sf" parked 2>/dev/null)" || rc=$?
+    rc=0; keys="$(config_list_keys "$sf" parked 2>/dev/null)" || rc=$?
     case "$rc" in
       0) export "PORTFOLIO_STATE_STATUS_$i=read" "PORTFOLIO_PARKED_$i=$keys" ;;
       1) export "PORTFOLIO_STATE_STATUS_$i=read" ;;   # no [parked] table: none parked

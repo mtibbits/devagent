@@ -2453,3 +2453,352 @@ def test_collect_fills_skipped(tmp_path, capsys):
     assert sorted(p for p, _ in got) == sorted(str(x) for x in (d / "A" / "subagents" / "agent-bad.jsonl",
                                                                d / "broken.jsonl", t))
     assert {m.split(" ", 1)[0] for _, m in got} == {"skipped", "truncated"}
+
+
+# --- --since (#1229) -------------------------------------------------------------
+
+_ms_spec = importlib.util.spec_from_file_location("milestones_for_since", REPO / "scripts" / "lib" / "milestones.py")
+ms = importlib.util.module_from_spec(_ms_spec)
+_ms_spec.loader.exec_module(ms)
+
+
+def _utc(*parts):
+    return datetime(*parts, tzinfo=timezone.utc).timestamp()
+
+
+SINCE_FORMS = [
+    ("2026-11-20", _utc(2026, 11, 20)),
+    ("2026-11-20T10:30:00Z", _utc(2026, 11, 20, 10, 30)),
+    ("2026-11-20T10:30:00+02:00", _utc(2026, 11, 20, 8, 30)),
+    ("2026-11-20T10:30:00-05:00", _utc(2026, 11, 20, 15, 30)),
+    ("2026-11-20T10:30:00", _utc(2026, 11, 20, 10, 30)),
+    ("2026-11-20T10:30", _utc(2026, 11, 20, 10, 30)),
+    ("2026-11-20T23:30:00-01:00", _utc(2026, 11, 21, 0, 30)),
+    ("2026-11-20T10:30+23:59", _utc(2026, 11, 19, 10, 31)),
+    ("2026-11-20T10:30-00:00", _utc(2026, 11, 20, 10, 30)),
+]
+
+
+@pytest.mark.parametrize("value,expected", SINCE_FORMS + [
+    ("2026-11-20\r", _utc(2026, 11, 20)),
+    (" 2026-11-20\n", _utc(2026, 11, 20)),
+])
+def test_since_epoch_forms(value, expected):
+    assert cr.since_epoch(value) == expected
+
+
+@pytest.mark.parametrize("value,_", SINCE_FORMS)
+def test_since_epoch_agrees_with_milestones(value, _):
+    assert cr.since_epoch(value) == ms.utc_instant(value).replace(tzinfo=timezone.utc).timestamp()
+
+
+SINCE_MALFORMED = [
+    "", "yesterday", "20261120", "2026-11-20 10:30", "2026-11-20T10:30:00.5Z", "2026-13-01",
+    "2026-02-30", "2026-11-20T24:00", "2026-11-20T10:30+0200", "2026-11-20T10:30+24:00",
+    "2026-11-20T10:30+05:60",
+]
+
+
+@pytest.mark.parametrize("value", SINCE_MALFORMED)
+def test_cli_since_malformed_is_usage_error(tmp_path, value):
+    r = _cli("--transcripts", tmp_path, "--issue", "4", "--summary", "--since", value)
+    assert r.returncode == 2, r.stderr
+    assert r.stdout == ""
+    assert "error: argument --since: not a date or ISO time" in r.stderr
+    assert "Traceback" not in r.stderr
+
+
+def test_cli_since_empty_equals_spelling_is_usage_error(tmp_path):
+    r = _cli("--transcripts", tmp_path, "--issue", "4", "--summary", "--since=")
+    assert r.returncode == 2
+    assert r.stdout == ""
+    assert "error: argument --since: not a date or ISO time" in r.stderr
+
+
+def test_cli_since_refused_combinations(tmp_path):
+    r = _cli("--transcripts", tmp_path, "--since", "2026-11-20", "--summary")
+    assert (r.returncode, r.stdout) == (2, "")
+    assert "--since needs --issue" in r.stderr
+    r = _cli("--transcripts", tmp_path, "--overhead", "--since", "2026-11-20")
+    assert (r.returncode, r.stdout) == (2, "")
+    assert "--overhead does not take --since" in r.stderr
+
+
+@pytest.mark.parametrize("value", ["2026-11-20T10:30+24:00", "2026-11-20T10:30+05:60"])
+def test_since_departs_from_milestones_on_known_inputs(value):
+    # cost-report refuses offsets past 23:59 that milestones' timedelta arithmetic accepts.
+    ms.utc_instant(value)
+    with pytest.raises(ValueError):
+        cr.since_epoch(value)
+
+
+def test_since_and_milestones_both_accept_a_trailing_newline():
+    assert cr.since_epoch("2026-11-20\n") == ms.utc_instant("2026-11-20\n").replace(tzinfo=timezone.utc).timestamp()
+
+
+@pytest.mark.parametrize("value,expected", [
+    ("0001-01-01T00:00+00:01", _utc(1, 1, 1) - 60),
+    ("9999-12-31T23:59-00:01", _utc(9999, 12, 31, 23, 59) + 60),
+])
+def test_since_epoch_year_bounds_do_not_overflow(tmp_path, value, expected):
+    # The offset is applied to the epoch float, so an instant just past the datetime range is no traceback.
+    assert cr.since_epoch(value) == expected
+    r = _cli("--transcripts", tmp_path, "--issue", "4", "--summary", "--since", value)
+    assert "Traceback" not in r.stderr
+    assert r.returncode == 1
+
+
+# --- --since skip rule (#1229) ----------------------------------------------------
+
+ANCHOR = "2026-10-01"
+A = T0.timestamp()
+DAY = 86400
+CUT = A - DAY
+
+
+def _stamp(top, epoch, recent=()):
+    """mtime `epoch` on top and on every file under its subagents dir, then A + 2*DAY on each
+    path in `recent` (relative to that subagents dir)."""
+    subs = top.parent / cr.session_key(top) / "subagents"
+    for f in [top, *(p for p in subs.rglob("*") if p.is_file())]:
+        os.utime(f, (epoch, epoch))
+    for rel in recent:
+        os.utime(subs / rel, (A + 2 * DAY, A + 2 * DAY))
+
+
+def _with_agent(top, records, tid, sub_name, sub_records, epoch, recent=()):
+    """A session `top` launching Agent `tid`, with subagents/<sub_name>.jsonl and its .meta.json."""
+    _write(top, [*records, _agent("L" + tid, tid)])
+    _subagent(top, sub_name, tid, sub_records)
+    _stamp(top, epoch, recent)
+
+
+def _since_store(root):
+    """Fixture 1 under root (CLAUDE_CONFIG_DIR/projects): X and Y are recent, Z holds old sessions."""
+    X, Y, Z = root / "X", root / "Y", root / "Z"
+    _time_fixture(X)
+    _stamp(X / "S.jsonl", A + 2 * DAY)
+    _write(X / "L.jsonl", _pair_records("alpha", "Issue-4", "dup1", inp=5), mtime=A + 2 * DAY)
+    _gz(Y / "L.ab12cd.jsonl.gz", _pair_records("alpha", "Issue-4", "dup1", inp=5), mtime=A + DAY)
+    _draft_session(Y, mtime=A + 3 * DAY)
+    (Y / "broken.jsonl").mkdir()
+    os.utime(Y / "broken.jsonl", (A + DAY, A + DAY))
+    # Old and skipped: O (beta, with a subagent), R (an archive-shaped beta copy), F (pre-issue call p1).
+    _with_agent(Z / "O.jsonl", _pair_records("beta", "Issue-7", "o1"), "oa1", "agent-o",
+                [_call("os1", _usage(out=3))], A - 3 * DAY)
+    _gz(Z / "R.jsonl.gz", _pair_records("beta", "Issue-8", "r1"), mtime=A - 3 * DAY)
+    _write(Z / "F.jsonl", _pair_records("gamma", "Issue-9", "p1"), mtime=A - 3 * DAY)
+    # Old top files with one recent file under subagents: read.
+    _with_agent(Z / "P.jsonl", _pair_records("gamma", "Issue-9", "pp1"), "pa1", "agent-p",
+                [_call("ps1", _usage(out=2))], A - 3 * DAY, recent=["agent-p.jsonl"])
+    _with_agent(Z / "Q.jsonl", _pair_records("gamma", "Issue-9", "qq1"), "qa1", "agent-q",
+                [_call("qs1", _usage(out=2))], A - 3 * DAY, recent=["agent-q.meta.json"])
+    # A recent copy of p1, then a target-pair call.
+    _write(X / "F2.jsonl", [*_pair_records("gamma", "Issue-9", "p1"),
+                            *_pair_records("alpha", "Issue-4", "f2", tid="b2")], mtime=A + 2 * DAY)
+    return [X, Y, Z]
+
+
+def test_collect_since_skips_only_wholly_old_sessions(tmp_path):
+    d = tmp_path / "d"
+    _with_agent(d / "O.jsonl", _pair_records("o", "Issue-1", "o1"), "a1", "agent-o", [_call("os", _usage(out=1))], A - 3 * DAY)
+    _with_agent(d / "P.jsonl", _pair_records("p", "Issue-1", "p1"), "a2", "agent-p", [_call("ps", _usage(out=1))],
+                A - 3 * DAY, recent=["agent-p.jsonl"])
+    _with_agent(d / "Q.jsonl", _pair_records("q", "Issue-1", "q1"), "a3", "agent-q", [_call("qs", _usage(out=1))],
+                A - 3 * DAY, recent=["agent-q.meta.json"])
+    _with_agent(d / "W.jsonl", _pair_records("w", "Issue-1", "w1"), "a4", "agent-w", [_call("ws", _usage(out=1))], A - 3 * DAY)
+    _write(d / "W" / "subagents" / "workflows" / "wf_x" / "agent-w2.jsonl", [_call("ws2", _usage(out=1))])
+    _stamp(d / "W.jsonl", A - 3 * DAY, recent=["workflows/wf_x/agent-w2.jsonl"])
+    _write(d / "N.jsonl", _pair_records("n", "Issue-1", "n1"), mtime=A + DAY)
+    u = []
+    rows, _ = cr.collect([d], None, written_since=CUT, unread=u)
+    assert u == [d / "O.jsonl"]
+    assert {k[0] for k in rows if k[1] == "Issue-1"} == {"p", "q", "w", "n"}
+
+
+def test_collect_since_never_opens_a_skipped_file(tmp_path, monkeypatch):
+    d = tmp_path / "d"
+    _with_agent(d / "O.jsonl", _pair_records("o", "Issue-1", "o1"), "a1", "agent-o", [_call("os", _usage(out=1))], A - 3 * DAY)
+    _with_agent(d / "P.jsonl", _pair_records("p", "Issue-1", "p1"), "a2", "agent-p", [_call("ps", _usage(out=1))],
+                A - 3 * DAY, recent=["agent-p.jsonl"])
+    opened, real = [], cr._open
+    monkeypatch.setattr(cr, "_open", lambda p: (opened.append(Path(p)), real(p))[1])
+    cr.collect([d], None, written_since=CUT, unread=[])
+    assert d / "O.jsonl" not in opened and d / "O" / "subagents" / "agent-o.jsonl" not in opened
+    assert d / "P.jsonl" in opened and d / "P" / "subagents" / "agent-p.jsonl" in opened
+
+
+def test_collect_since_reads_a_file_appended_after_the_cutoff(tmp_path):
+    d = tmp_path / "d"
+    f = d / "Live.jsonl"
+    _write(f, [_call("x0", _usage(inp=1))], mtime=CUT - DAY)
+    with open(f, "a", encoding="utf-8") as h:
+        for r in _pair_records("alpha", "Issue-4", "live1"):
+            h.write(json.dumps(r) + "\n")
+    u = []
+    rows, _ = cr.collect([d], None, written_since=CUT, unread=u)
+    assert u == []
+    assert _calls(rows, ("alpha", "Issue-4")) == 1
+
+
+def test_collect_since_unstatable_session_is_read(tmp_path):
+    d = tmp_path / "d"
+    d.mkdir()
+    try:
+        os.symlink(d / "missing.jsonl", d / "X.jsonl")
+    except OSError:
+        pytest.skip("cannot create a symlink here")
+    u, skipped = [], []
+    cr.collect([d], None, written_since=CUT, unread=u, skipped=skipped)
+    assert u == []
+    assert [p for p, m in skipped] == [str(d / "X.jsonl")]
+    assert skipped[0][1].startswith("skipped ")
+
+
+@pytest.mark.skipif(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+                    reason="needs an unlistable directory: not as root, not on Windows")
+def test_collect_since_unlistable_subagent_dir_is_read(tmp_path):
+    d = tmp_path / "d"
+    _with_agent(d / "O.jsonl", _pair_records("o", "Issue-1", "o1"), "a1", "agent-o", [_call("os", _usage(out=1))], A - 3 * DAY)
+    locked = d / "O" / "subagents" / "workflows"
+    _write(locked / "agent-z.jsonl", [_call("zs", _usage(out=1))])
+    locked.chmod(0)
+    try:
+        u = []
+        cr.collect([d], None, written_since=CUT, unread=u)
+        assert u == []
+    finally:
+        locked.chmod(0o755)
+
+
+def test_collect_since_leaves_skipped_list_alone(tmp_path, capsys):
+    d = tmp_path / "d"
+    _write(d / "O1.jsonl", _pair_records("o", "Issue-1", "o1"), mtime=A - 3 * DAY)
+    _write(d / "O2.jsonl", _pair_records("o", "Issue-1", "o2"), mtime=A - 3 * DAY)
+    u, skipped = [], []
+    cr.collect([d], None, written_since=CUT, unread=u, skipped=skipped)
+    assert skipped == [] and len(u) == 2
+    assert "cost-report: " not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("form", ["2026-10-01", "2026-10-01T00:00:00Z", "2026-10-01T02:00:00+02:00", "2026-10-01T00:00:00"])
+def test_cli_since_margin_edges(tmp_path, form):
+    d = tmp_path / "d"
+    _write(d / "E1.jsonl", _pair_records("alpha", "Issue-4", "e1"), mtime=CUT)
+    _write(d / "E2.jsonl", _pair_records("alpha", "Issue-4", "e2", tid="b2"), mtime=CUT - 1)
+    r = _cli("--transcripts", d, "--project", "alpha", "--issue", "4", "--summary", "--since", form)
+    assert r.returncode == 0, r.stderr
+    assert "over 1 session(s)" in [ln for ln in r.stdout.splitlines() if ln.startswith("alpha/")][0]
+    assert r.stderr.splitlines() == [f"cost-report: since {form}: 1 session(s) not read"]
+
+
+STEP22 = ("--project", "alpha", "--issue", "Issue-4", "--summary", "--time")
+
+
+def _without_count(stderr):
+    return [ln for ln in stderr.splitlines() if not ln.startswith("cost-report: since ")]
+
+
+def test_cli_since_step22_shape_matches_without(tmp_path):
+    _since_store(cr.transcripts_root())
+    r0, r1 = _cli(*STEP22), _cli(*STEP22, "--since", ANCHOR)
+    assert r1.returncode == r0.returncode == 0, r0.stderr
+    assert r1.stdout == r0.stdout
+    labels = [ln.split(":")[0] for ln in r0.stdout.splitlines()]
+    assert labels == ["time rule", "alpha/Issue-4", "alpha/Issue-4 time", "(no project)/Issue-4", "(no project)/Issue-4 time"]
+    assert _without_count(r1.stderr) == r0.stderr.splitlines()
+    assert [ln for ln in r1.stderr.splitlines() if ln.startswith("cost-report: since ")] == [
+        "cost-report: since 2026-10-01: 3 session(s) not read"]
+    assert any(ln.startswith("cost-report: skipped ") and "broken.jsonl" in ln for ln in r0.stderr.splitlines())
+
+
+def test_cli_since_step22_hint_path_matches_without(tmp_path):
+    _since_store(cr.transcripts_root())
+    args = ("--project", "gamma", *STEP22[2:])
+    r0, r1 = _cli(*args), _cli(*args, "--since", ANCHOR)
+    assert r0.returncode == r1.returncode == 1
+    assert r0.stdout == r1.stdout == ""
+    assert _without_count(r1.stderr) == r0.stderr.splitlines()
+    for r in (r0, r1):
+        assert "cost-report: no calls attributed to gamma/Issue-4" in r.stderr
+        assert "cost-report: hint: (no project)/Issue-4: " in r.stderr
+
+
+def test_collect_since_duplicate_counted_once(tmp_path):
+    dirs = _since_store(tmp_path / "p")
+    r0, _ = cr.collect(dirs, None)
+    r1, _ = cr.collect(dirs, None, written_since=CUT, unread=[])
+    for key in (("alpha", "Issue-4"), (NP, "Issue-4")):
+        assert _rows_equal({key: r0[key]}, {key: r1[key]})
+    assert _calls(r1, ("alpha", "Issue-4")) == 9
+
+
+def test_collect_since_skipped_copy_moves_no_call_into_the_target(tmp_path):
+    dirs = _since_store(tmp_path / "p")
+    r0, _ = cr.collect(dirs, None)
+    u = []
+    r1, _ = cr.collect(dirs, None, written_since=CUT, unread=u)
+    assert dirs[2] / "F.jsonl" in u
+    assert _rows_equal({k: r0[k] for k in (("alpha", "Issue-4"), ("gamma", "Issue-9"))},
+                       {k: r1[k] for k in (("alpha", "Issue-4"), ("gamma", "Issue-9"))})
+    # gamma/Issue-9's main calls are p1 once, pp1 and qq1 in both runs (subagent cost is not a call).
+    assert _calls(r1, ("gamma", "Issue-9")) == _calls(r0, ("gamma", "Issue-9")) == 3
+
+
+def test_cli_since_drops_an_older_unattributed_issue_command(tmp_path):
+    root = cr.transcripts_root()
+    _since_store(root)
+    _write(root / "Z" / "D.jsonl", [_typed("draft", "Issue-4"), _call("dm1", _usage(inp=40))], mtime=A - 5 * DAY)
+    r0, r1 = _cli(*STEP22), _cli(*STEP22, "--since", ANCHOR)
+    alpha = lambda r: [ln for ln in r.stdout.splitlines() if ln.startswith("alpha/Issue-4")]
+    side = lambda r: [ln for ln in r.stdout.splitlines() if ln.startswith("(no project)/Issue-4: ")][0]
+    assert alpha(r0) == alpha(r1)
+    assert "over 2 session(s)" in side(r0) and "over 1 session(s)" in side(r1)
+    assert "cost-report: since 2026-10-01: 4 session(s) not read" in r1.stderr.splitlines()
+
+
+def test_collect_since_known_drops_an_unconfigured_project_named_only_in_a_skipped_file(tmp_path):
+    d = tmp_path / "d"
+    _write(d / "Old.jsonl", _pair_records("gamma", "Issue-1", "g1"), mtime=A - 3 * DAY)
+    _write(d / "New.jsonl", [_typed("draft", "gamma Issue-9"), _call("n1", _usage(inp=4))], mtime=A + DAY)
+    r0, _ = cr.collect([d], None)
+    r1, _ = cr.collect([d], None, written_since=CUT, unread=[])
+    assert ("gamma", "Issue-9") in r0 and (NP, "Issue-9") in r1
+    _config(["gamma"])
+    r1, _ = cr.collect([d], None, written_since=CUT, unread=[])
+    assert ("gamma", "Issue-9") in r1
+
+
+def test_collect_since_unknown_typed_project_can_fall_into_the_target_pair(tmp_path):
+    # The accepted `known` caveat (#1229) reaches the target pair: once the skipped file that
+    # alone names gamma is not read, `gamma Issue-4` has no project and keeps the pair in force.
+    d = tmp_path / "d"
+    _config(["alpha"])
+    _write(d / "Old.jsonl", _pair_records("gamma", "Issue-1", "g1"), mtime=A - 3 * DAY)
+    _write(d / "New.jsonl", [*_pair_records("alpha", "Issue-4", "a1"),
+                             _typed("draft", "gamma Issue-4"), _call("x1", _usage(inp=100))], mtime=A + DAY)
+    r0, _ = cr.collect([d], None)
+    r1, _ = cr.collect([d], None, written_since=CUT, unread=[])
+    assert ("gamma", "Issue-4") in r0 and ("gamma", "Issue-4") not in r1
+    assert _calls(r1, ("alpha", "Issue-4")) == _calls(r0, ("alpha", "Issue-4")) + 1
+
+
+@pytest.mark.parametrize("mode", [("--summary",), ("--json",), (), ("--summary", "--time")])
+def test_cli_since_zero_count_and_output_modes(tmp_path, mode):
+    d = _time_fixture(tmp_path / "d")
+    _stamp(d / "S.jsonl", A + DAY)
+    args = ("--transcripts", d, "--issue", "4", *mode)
+    r0, r1 = _cli(*args), _cli(*args, "--since", ANCHOR)
+    assert r0.returncode == r1.returncode == 0, r0.stderr
+    assert r0.stdout == r1.stdout
+    assert r1.stderr.splitlines() == ["cost-report: since 2026-10-01: 0 session(s) not read"]
+
+
+def test_cli_since_reads_an_archive(tmp_path):
+    store = tmp_path / "store"
+    _gz(store / "h1" / "x" / "S1.jsonl.gz", _pair_records("alpha", "Issue-4", "s1"), mtime=A + DAY)
+    r0 = _cli("--archive", store, "--issue", "4", "--summary")
+    r1 = _cli("--archive", store, "--issue", "4", "--summary", "--since", ANCHOR)
+    assert r0.returncode == r1.returncode == 0, r0.stderr
+    assert r0.stdout == r1.stdout
+    assert r1.stderr.splitlines() == ["cost-report: since 2026-10-01: 0 session(s) not read"]

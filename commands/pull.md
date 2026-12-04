@@ -691,7 +691,7 @@ equal to it.
 | 9 | `host` | host-level refusal: identity, policy or environment | #713 |
 | 10 | `try-later` | a check could not run (`whoami` or `events` could-not-run), or an in-work release step failed after the promote | #713, #953 |
 | 11 | `quarantine-refused` | refused on quarantine, every entry point but pull | #714 |
-| 12 | `operator-question` | held on an operator question; nothing further is run | #962 |
+| 12 | `operator-question` | held on an operator question, or stopped on an unfinished or unreadable answer record; nothing further is run | #962, #1244 |
 | 13 | `leak-held` | refused by the leak gate: nothing was posted | #966 |
 
 Pull never emits `13`. It is the exit of the leak gate
@@ -707,7 +707,7 @@ Consumer action per code:
 - `9` → stop polling: the host needs fixing, and a retry will refuse again.
 - `10` → retry later: a check could not run (network, rate limit, 5xx). Under trust a missing or inaccessible issue also reads 10 (the `events` read cannot tell a 404 from an outage; its detail carries the backend's message), so bound the retries per ticket. It also means an in-work release failed after the promote: `revise.sh` or `stuck.sh` failed, or the change line, the state or `sow_hash` could not be written (the message names the in-work release). The text was already promoted and `sow_hash` is unchanged, so the retry is safe: the next pull repeats the release and appends the change line once.
 - `11` → skip the ticket; a human must release it.
-- `12` → skip the ticket and tell the operator; watch the notifications file for `answered`. From `/devagent:next` it can follow a step that ran and then held; from pull the issue is held and nothing was fetched (#963).
+- `12` → skip the ticket and tell the operator; watch the notifications file for `answered`. From `/devagent:next` it can follow a step that ran and then held; from pull the issue is held and nothing was fetched (#963). One `12` is not a hold (#1244): an unattended `/devagent:next` exits it when the current step has an unfinished or unreadable blocking record, with no STUCK, no park and no `hold` line, and the issue still active. Do not look for a STUCK or a `hold` line: read the stop's first line on stdout, `UNFINISHED ANSWER: <path>` or `UNREADABLE QUESTION: <path>`, which names the record (it is stdout's first line unless a step ran earlier in the same call; spec §7.2). Skip the ticket and tell the operator, and do not wait for an `answered` notification.
 - `13` → held by the leak gate: read the cause token; do not retry until it is fixed.
 - `1` under a trust policy, with nothing written (no canonical key, the
   staging dir could not be created, the `issue-fields` read failed or is
@@ -721,7 +721,7 @@ Consumer action per code:
   sees its stderr and no ticket text. A malformed `sow_hash` is fixed, or
   deleted to accept the pulled text as the baseline.
 
-With no trust policy on the host and no quarantine marker in the issue dir, the only one of these codes pull emits is `operator-question`, for an issue held on an operator question (#963). `/devagent:next` also exits `operator-question` while the issue is held, and the leak gate exits `leak-held`.
+With no trust policy on the host and no quarantine marker in the issue dir, the only one of these codes pull emits is `operator-question`, for an issue held on an operator question (#963). `/devagent:next` also exits `operator-question` while the issue is held and, unattended, on the current step's unfinished or unreadable blocking record, where nothing is held and the launcher reads the stop's first line on stdout, not a STUCK or a `hold` line (#1244; the `12` action above), and the leak gate exits `leak-held`.
 
 ## Run the script
 

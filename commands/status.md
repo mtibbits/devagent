@@ -11,6 +11,15 @@ argument-hint: "[project|--all]"
 Per spec §6.5. With no args, prints every configured project. With a
 project name, prints that one. With `--all`, same as no args.
 
+Under a project's `Active:` and `Parked:` lines it lists what waits on the
+operator in those issues (#1244), in the lines `/devagent:where` prints:
+`held:` for an issue held on a question, with its STUCK path, the mark of the
+held step's row, the reason and the `Answer:` line (a `Finish:` line once it
+has an answer); `open question:`, `unfinished answer:` (with its `Finish:`
+line) and `unreadable question:` for the question records that are not done,
+each with its path. The active issue keeps its `STUCK:` line, and a project
+with no question prints what it printed before. The forms are in spec §6.5.
+
 After the project blocks it prints one line for each devDoc repository that has
 commits not on origin (#1148), from local refs only:
 `devDoc <repo>: <N> commits not on origin/<branch>, oldest <author date>`, or
