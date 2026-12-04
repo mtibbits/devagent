@@ -548,7 +548,7 @@ _fire_direct() {
     # After cleanup: active_issue cleared, issue_dir and mr_url kept. A session
     # pin naming another, marked issue must not be what sync checks.
     local sf="$HOME/.claude/devagent/state/$TEST_PROJECT.toml"
-    sed -i -E '/^active_issue *=/d' "$sf"
+    _devagent_toml unset "$sf" active_issue
     grep -qE '^issue_dir *=' "$sf"
     grep -qE '^mr_url *=' "$sf"
     mkdir -p "$DEVDOC_DIR/Issue-2"

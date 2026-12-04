@@ -33,6 +33,9 @@ _msg() { quarantine_message_text="$(bash -c 'source "$PLUGIN_ROOT/scripts/lib/re
 
 _sha() { sha256sum "$1" | cut -d' ' -f1; }
 
+# _tq <verb> <toml> <key> [value]: the fail-loud TOML helper (#335), never sed -i.
+_tq() { python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" "$@"; }
+
 @test "guard: no policy, no marker → rc 0, silent, no backend call" {
   _drive
   [ "$status" -eq 0 ]
@@ -381,7 +384,8 @@ _msg_local1() { local1_message_text="$(bash -c 'source "$PLUGIN_ROOT/scripts/lib
 # _empty_slot: no active_issue and no issue_dir in the state file; Issue-8's
 # checklist aged, so the scan picks Issue-7.
 _empty_slot() {
-  sed -i -E '/^(active_issue|issue_dir) *=/d' "$STATE"
+  _tq unset "$STATE" active_issue
+  _tq unset "$STATE" issue_dir
   touch -d '2026-01-01 00:00' "$DEVDOC/Issue-8/checklist.md"
 }
 
@@ -547,7 +551,8 @@ _tree_sha() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum 
   classified="$( { printf '%s\n' "${!want[@]}"; printf '%s\n' $exempt; } | sort)"
   [ "$guarded" = "$classified" ] || { diff <(echo "$guarded") <(echo "$classified") >&2; return 1; }
   # record-scope and born-red reach their guard line only with these set.
-  sed -i "/^devdoc_dir = /a commit_autostage = true\nborn_red = true" "$DA_HOME/config.toml"
+  _tq set-bool "$DA_HOME/config.toml" project.wid.commit_autostage true
+  _tq set-bool "$DA_HOME/config.toml" project.wid.born_red true
   _empty_slot
   _mark7
   local snap="$BATS_TEST_TMPDIR/snap" s ran=0 bad="" got before
@@ -582,7 +587,7 @@ _tree_sha() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum 
 @test "guard: the post-cleanup shape is unchecked as at HEAD (#1047)" {
   # active_issue removed, issue_dir kept naming the marked Issue-7: no guard
   # resolves an issue from issue_dir (out of scope; recorded, not changed).
-  sed -i -E '/^active_issue *=/d' "$STATE"
+  _tq unset "$STATE" active_issue
   _mark7
   run --separate-stderr bash "$PLUGIN_ROOT/scripts/stuck.sh" wid a-reason
   [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
@@ -592,8 +597,8 @@ _tree_sha() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum 
 @test "guard: sync with an empty slot makes no events call for a pinned marked issue (#1047)" {
   qf_policy separate
   printf 'devagent-quarantine 1\nkey github:github.com/acme/widgets#8\nreason screen\nevent ? ?\n' > "$DEVDOC/Issue-8/QUARANTINE"
-  sed -i -E '/^active_issue *=/d' "$STATE"
-  sed -i '1i mr_url = "https://github.com/acme/widgets/pull/9"' "$STATE"
+  _tq unset "$STATE" active_issue
+  _tq set "$STATE" mr_url '"https://github.com/acme/widgets/pull/9"'
   DEVAGENT_ACTIVE_ISSUE=Issue-8 run --separate-stderr bash "$PLUGIN_ROOT/scripts/sync.sh" wid
   [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
   [[ "$stderr$output" != *QUARANTINED* ]]
