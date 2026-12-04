@@ -3129,7 +3129,7 @@ same-directory temp files and `log_append`'s take their parent from
 
 Counts, measured by `tests/bench/command-starts.sh` on Linux with strace, at 2
 and 10 projects and no trust policy: `next.sh`'s skill-backed hand-off makes 4
-python3 starts and 55 forks (10 and 98 before); `checklist-advance.sh` 13 forks
+python3 starts and 54 forks (10 and 98 before); `checklist-advance.sh` 13 forks
 (22), `checklist-log.sh` 9 (14), `checklist-mark.sh` 9 (18) and
 `checklist-stuck.sh` 26 (42), still with no python3 start.
 `tests/command-counts.bats` pins the python3 counts.
