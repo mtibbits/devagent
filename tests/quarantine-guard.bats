@@ -238,3 +238,20 @@ event 2026-11-02T12:00:00Z 10" ]
   [ "$status" -eq 11 ]
   [ "$stderr" = "$quarantine_message_text" ]
 }
+
+# ---- #1047 -------------------------------------------------------------------
+
+@test "revise: an invalid issue arg changes nothing (#1047)" {
+  # The seeded review comments make a revise that got past its own resolve
+  # append a block; the dying resolver inside revise's "$( … || true)" is what
+  # stops it.
+  mkdir -p "$D/revisions/r1"
+  printf '# comments\n\n- fix the thing\n' > "$D/revisions/r1/comments.md"
+  local st cl
+  st="$(_sha "$STATE")"
+  cl="$(_sha "$D/checklist.md")"
+  run --separate-stderr bash "$PLUGIN_ROOT/scripts/revise.sh" wid Issue.7 --no-chain
+  [ "$status" -eq 1 ]
+  [ "$(_sha "$STATE")" = "$st" ]
+  [ "$(_sha "$D/checklist.md")" = "$cl" ]
+}

@@ -218,6 +218,76 @@ EOF
   [ "$output" = "Issue-7" ]
 }
 
+# ---- #1047: active_resolve_issue_src characterization -----------------------
+# Pinned on the dying form BEFORE its tier walk moves into a non-dying sibling:
+# exit status, stderr bytes and globals for every input, in both errexit states.
+
+_ari_libs='for l in paths io config state active; do source "$PLUGIN_ROOT/scripts/lib/$l.sh"; done'
+
+@test "src: an invalid issue arg exits with the resolver's message (#1047)" {
+  state_init volk
+  run active_resolve_issue_src volk 'Issue.7'
+  [ "$status" -eq 1 ]
+  [[ "$output" =~ ^[^:]+:\ active_resolve_issue_src:\ issue\ arg ]]
+  [ "$(grep -o 'active_resolve_issue_src:' <<<"$output" | wc -l)" -eq 1 ]
+  [[ "$output" == *": active_resolve_issue_src: issue arg 'Issue.7' is not a valid issue id (allowed: A-Za-z0-9 _ -)" ]]
+}
+
+@test "src: an invalid pin exits with the pin message (#1047)" {
+  state_init volk
+  DEVAGENT_ACTIVE_ISSUE='Issue.2' run active_resolve_issue_src volk
+  [ "$status" -eq 1 ]
+  [[ "$output" == *": active_resolve_issue_src: DEVAGENT_ACTIVE_ISSUE 'Issue.2' is not a valid issue id (allowed: A-Za-z0-9 _ - ; no dots — they nest TOML tables)" ]]
+}
+
+@test "src: a valid arg wins over an invalid pin (#1047)" {
+  state_init volk
+  local rc=0
+  DEVAGENT_ACTIVE_ISSUE='Issue.2' active_resolve_issue_src volk Issue-9 || rc=$?
+  [ "$rc" -eq 0 ]
+  [ "$ACTIVE_ISSUE_RESOLVED_FROM" = arg ]
+  [ "$ACTIVE_RESOLVED_ISSUE" = Issue-9 ]
+}
+
+@test "src: an empty project returns 2 and leaves the globals alone (#1047)" {
+  ACTIVE_RESOLVED_ISSUE=sentinel-issue ACTIVE_ISSUE_RESOLVED_FROM=sentinel-from
+  local rc=0
+  active_resolve_issue_src "" 2>"$BATS_TEST_TMPDIR/err" || rc=$?
+  [ "$rc" -eq 2 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/err")" = "active_resolve_issue_src: project required" ]
+  [ "$ACTIVE_RESOLVED_ISSUE" = sentinel-issue ]
+  [ "$ACTIVE_ISSUE_RESOLVED_FROM" = sentinel-from ]
+}
+
+@test "src: a scan that finds nothing returns 1 (#1047)" {
+  state_init volk
+  local rc=0
+  active_resolve_issue_src volk >"$BATS_TEST_TMPDIR/out" 2>&1 || rc=$?
+  [ "$rc" -eq 1 ]
+  [ "$ACTIVE_ISSUE_RESOLVED_FROM" = scan ]
+  [ -z "$ACTIVE_RESOLVED_ISSUE" ]
+  [ ! -s "$BATS_TEST_TMPDIR/out" ]
+}
+
+@test "echo wrapper: an invalid arg ends a \"\$( … || true)\" substitution non-zero (#1047)" {
+  state_init volk
+  run bash -c "$_ari_libs"'
+    x="$(active_resolve_issue volk Issue.7 2>/dev/null || true)"
+    echo "rc=$? x=[$x]"'
+  [ "$status" -eq 0 ]
+  [ "$output" = "rc=1 x=[]" ]
+}
+
+@test "src: a bare call under errexit prints the message before exiting (#1047)" {
+  state_init volk
+  run bash -euo pipefail -c "$_ari_libs"'
+    active_resolve_issue_src volk Issue.7
+    echo after'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"active_resolve_issue_src: issue arg 'Issue.7' is not a valid issue id (allowed: A-Za-z0-9 _ -)"* ]]
+  [[ "$output" != *after* ]]
+}
+
 # --- #571: active_tree_resolve / active_guard_tree ---------------------------
 # The tree an EVIDENCE step must measure: state.worktree_path else source_dir
 # (the commit.sh/ship.sh rule, hoisted). Setter-globals; never $( ... ).
