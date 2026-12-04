@@ -1,0 +1,319 @@
+#!/usr/bin/env bash
+# scripts/answer.sh — #964: record the operator's reply to an operator question
+# and put the held step back in line.
+#
+#   answer.sh <project> <issue> [<NN>] [<option-id>] [--text-file <path>] [--in-session]
+#   answer.sh <project> <issue> <NN> --finish
+#
+# A question is a question STUCK (a hold) or an open record under questions/
+# (an in-session ask). Under the issue's question lock, in this order, each
+# stage skipped when its effect is already on disk: append the `## Answer`
+# block; perform the chosen option's action and record it (`Action:`); return
+# the held row (`[P]` when the issue is parked, else `[~]`) and log the answer;
+# move the STUCK to questions/<NN>-<step>.md; append `Done:`; append one
+# `answered` line to the notifications file; append `Notified:`. A re-run of
+# the same answer, or `--finish`, resumes from the first stage not on disk.
+# The format and the readers live in scripts/lib/question-actions.sh (#1244);
+# spec §5.3, §7.3 and §7.6 (Standing answers).
+#
+# Exits: 0 done (also an identical re-run, or --finish with nothing left);
+# 2 refused, nothing written (`answer.sh: refused (<id>): <rule>` on stderr);
+# 3 could not run or could not tell, nothing written (`answer.sh: cannot …`);
+# 4 the question lock's wait ran out, nothing written; 5 a stage after
+# `## Answer` and before `Done:` failed, so the answer is unfinished (--finish
+# completes it); 1 `Done:` is written but the `answered` line was not appended
+# (--finish re-sends it); the trust or quarantine code.
+
+set -euo pipefail
+
+PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=/dev/null
+source "$PLUGIN_ROOT/scripts/lib/paths.sh"
+# shellcheck source=/dev/null
+source "$PLUGIN_ROOT/scripts/lib/io.sh"
+# shellcheck source=/dev/null
+source "$PLUGIN_ROOT/scripts/lib/config.sh"
+# shellcheck source=/dev/null
+source "$PLUGIN_ROOT/scripts/lib/state.sh"
+# shellcheck source=/dev/null
+source "$PLUGIN_ROOT/scripts/lib/checklist.sh"
+# shellcheck source=/dev/null
+source "$PLUGIN_ROOT/scripts/lib/log.sh"
+# shellcheck source=/dev/null
+source "$PLUGIN_ROOT/scripts/lib/trust.sh"
+# shellcheck source=/dev/null
+source "$PLUGIN_ROOT/scripts/lib/quarantine.sh"
+# shellcheck source=/dev/null
+source "$PLUGIN_ROOT/scripts/lib/notify.sh"
+# shellcheck source=/dev/null
+source "$PLUGIN_ROOT/scripts/lib/question-actions.sh"
+
+# The rule printed with each refusal id. A rule never repeats the reply's text.
+declare -A ANSWER_RULE=(
+  [usage]='answer.sh <project> <issue> [<NN>] [<option-id>] [--text-file <path>] [--in-session] | answer.sh <project> <issue> <NN> --finish'
+  [unattended]='an unattended session never answers an operator question; the operator does'
+  [issue]='the issue has no checklist'
+  [no-log]='the checklist has no ## Log section'
+  [no-question]='no open question of the issue matches; name an open question by its number'
+  [ambiguous]='more than one question is open; name one by its number:'
+  [number]="the question STUCK has no answer line, so it has no number; read its ## How to answer section"
+  [unreadable]='cannot read the question or its ## Answer block'
+  [list]='cannot list the questions of the issue'
+  [option]="the option is not one of the question's options"
+  [no-reply]='a reply needs an option, --text-file, or both'
+  [text]='the text file must be readable UTF-8 with no control character, and once its lines are joined be one non-blank line of at most 2,000 characters other than (none)'
+  [tag]="the option's action tag is not registered"
+  [tag-check]="the option's action value was refused by its check"
+  [recorded]='the question already has a different answer'
+  [not-answered]='--finish needs an answered question; this one has no ## Answer'
+  [notify]='the notifications check refused the answered line'
+)
+
+_ANSWER_REFUSED=0 _ANSWER_LOCKWAIT=0
+
+# _refuse <id> [<line>...]: the refusal line, then each <line>, exit 2.
+_refuse() {
+  local id="$1"
+  shift
+  printf 'answer.sh: refused (%s): %s\n' "$id" "${ANSWER_RULE[$id]}" >&2
+  (( $# == 0 )) || printf '%s\n' "$@" >&2
+  _ANSWER_REFUSED=1
+  exit 2
+}
+
+# _cannot <what>: could not run or could not tell, exit 3.
+_cannot() {
+  printf 'answer.sh: cannot %s\n' "$1" >&2
+  exit 3
+}
+
+# ---- argv ----------------------------------------------------------------
+project="" issue="" nn="" opt="" tfile="" in_session=0 finish=0 have_t=0
+_pos=()
+while (( $# )); do
+  case "$1" in
+    --text-file)
+      (( $# >= 2 )) && [[ -n "$2" ]] && (( ! have_t )) || _refuse usage
+      tfile="$2" have_t=1
+      shift 2 ;;
+    --in-session)
+      (( ! in_session )) || _refuse usage
+      in_session=1; shift ;;
+    --finish)
+      (( ! finish )) || _refuse usage
+      finish=1; shift ;;
+    -*) _refuse usage ;;
+    *) _pos+=("$1"); shift ;;
+  esac
+done
+(( ${#_pos[@]} >= 2 && ${#_pos[@]} <= 4 )) || _refuse usage
+project="${_pos[0]}" issue="${_pos[1]}"
+[[ -n "$project" && -n "$issue" ]] || _refuse usage
+NN_RE='^[0-9]{2,4}$'
+case "${#_pos[@]}" in
+  3) if [[ "${_pos[2]}" =~ $NN_RE ]]; then nn="${_pos[2]}"; else opt="${_pos[2]}"; fi ;;
+  4) [[ "${_pos[2]}" =~ $NN_RE ]] || _refuse usage
+     nn="${_pos[2]}" opt="${_pos[3]}" ;;
+esac
+[[ -z "$opt" || -n "${opt// /}" ]] || _refuse usage
+if (( finish )); then
+  [[ -n "$nn" && -z "$opt" ]] && (( ! have_t && ! in_session )) || _refuse usage
+fi
+# The tracker id shape hold.sh checks: one path component, no dot.
+[[ "$issue" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] && _state_issue_id_ok "$issue" || _refuse usage
+config_is_project "$project" || _refuse usage
+
+trust_entry_check "answer" "$project"
+quarantine_guard "answer" "$project" "$issue"
+
+# Only the operator answers: never in an unattended session, with or without
+# --in-session or --finish.
+if devagent_unattended; then _refuse unattended; fi
+
+# The directory, as answer-for-step.sh resolves it (`<devdoc>/<issue>`), so a
+# devdoc that does not resolve is this script's own exit, not an inner shell's.
+devdoc="$(project_devdoc_dir "$project" 2>/dev/null)" || _cannot "resolve the devdoc directory of $project"
+issue_dir="${devdoc%/}/$issue"
+checklist="$issue_dir/checklist.md"
+[[ -d "$issue_dir" && -f "$checklist" ]] || _refuse issue
+grep -q '^## Log' "$checklist" || _refuse no-log
+
+# ---- the lock: held to the end through the one EXIT trap -------------------
+# The trap maps the status by stage (I2): before `## Answer` a refusal keeps 2,
+# the lock wait 4, and any other failure is 3; from `## Answer` to `Done:` a
+# failure is 5; after `Done:` it is 1.
+_ANSWER_STAGE=before _ANSWER_MADE_QDIR=0
+_answer_exit() {
+  local rc=$?
+  # errexit is live in a trap: one failing rm must not skip the unlock.
+  set +e
+  question_unlock
+  if (( _ANSWER_MADE_QDIR )); then rmdir "$issue_dir/questions" 2>/dev/null || true; fi
+  (( rc != 0 )) || exit 0
+  case "$_ANSWER_STAGE" in
+    before)
+      if (( rc == 2 && _ANSWER_REFUSED )) || (( rc == 4 && _ANSWER_LOCKWAIT )); then exit "$rc"; fi
+      exit 3 ;;
+    answered) exit 5 ;;
+    done) exit 1 ;;
+  esac
+}
+
+[[ -d "$issue_dir/questions" ]] || _ANSWER_MADE_QDIR=1
+trap _answer_exit EXIT
+mkdir -p "$issue_dir/questions" 2>/dev/null || { _ANSWER_MADE_QDIR=0; _cannot "create $issue_dir/questions"; }
+if ! question_lock "$issue_dir"; then
+  printf 'answer.sh: the question lock is busy: %s; if no devagent command is running, remove it and run this again\n' \
+    "$issue_dir/questions/.lock" >&2
+  _ANSWER_LOCKWAIT=1
+  exit 4
+fi
+
+# ---- which question --------------------------------------------------------
+list_rc=0
+list="$(question_list "$issue_dir")" || list_rc=$?
+(( list_rc == 0 )) || _refuse list
+q_state="" q_nn="" q_step="" q_path="" q_stuck="" q_rec=""
+n_open=0
+declare -a open_lines=()
+while IFS=$'\t' read -r _st _nn _step _kind _path; do
+  [[ -n "$_path" ]] || continue
+  if [[ "$_path" == "$issue_dir/STUCK" ]]; then
+    # A question STUCK with no answer line has no number: no record can be
+    # named for it, so nothing is answered while it stands.
+    [[ "$_nn" != - ]] || _refuse number
+  fi
+  if [[ -n "$nn" ]]; then
+    [[ "$_nn" != - ]] && (( 10#$_nn == 10#$nn )) || continue
+    if [[ "$_path" == "$issue_dir/STUCK" ]]; then
+      q_stuck="$_st"$'\t'"$_nn"$'\t'"$_step"$'\t'"$_path"
+    elif [[ -z "$q_rec" ]]; then
+      q_rec="$_st"$'\t'"$_nn"$'\t'"$_step"$'\t'"$_path"
+    fi
+  elif [[ "$_st" == open ]]; then
+    n_open=$((n_open + 1))
+    open_lines+=("  $_nn $_step $_kind $_path")
+    q_rec="$_st"$'\t'"$_nn"$'\t'"$_step"$'\t'"$_path"
+  fi
+done <<< "$list"
+if [[ -z "$nn" ]]; then
+  (( n_open <= 1 )) || _refuse ambiguous "${open_lines[@]}"
+fi
+_sel="${q_stuck:-$q_rec}"
+[[ -n "$_sel" ]] || _refuse no-question
+IFS=$'\t' read -r q_state q_nn q_step q_path <<< "$_sel"
+is_stuck=0
+[[ "$q_path" != "$issue_dir/STUCK" ]] || is_stuck=1
+nn2="$(printf '%02d' "$((10#$q_nn))")"
+
+# The list calls a file it cannot read unfinished; the scan tells them apart.
+_question_scan "$q_path" || _refuse unreadable
+q_state="$_QS_STATE"
+
+# ---- the reply -------------------------------------------------------------
+# _normalise_text <file>: the text, one line, on stdout; 1 when it is refused.
+# Bytes in, bytes out: strict UTF-8; NUL and C0 controls other than tab, CR
+# and LF refused; each CRLF, CR and LF becomes a space; outer blanks go; empty,
+# `(none)` or over 2,000 code points refused.
+_normalise_text() {
+  [[ -f "$1" && -r "$1" ]] || return 1
+  python3 -X utf8 -c '
+import sys
+data = sys.stdin.buffer.read()
+try:
+    s = data.decode("utf-8", "strict")
+except UnicodeDecodeError:
+    sys.exit(1)
+if any(ord(c) < 32 and c not in "\t\r\n" for c in s):
+    sys.exit(1)
+s = s.replace("\r\n", " ").replace("\r", " ").replace("\n", " ").strip()
+if not s or s == "(none)" or len(s) > 2000:
+    sys.exit(1)
+sys.stdout.buffer.write(s.encode("utf-8"))
+' < "$1"
+}
+
+# The recorded answer, for a question already answered.
+rec_opt="" rec_text=""
+if [[ "$q_state" != open ]]; then
+  rec_opt="$(question_answer_value "$q_path" Option)"
+  rec_text="$(question_answer_value "$q_path" Text)"
+  [[ -n "$rec_opt" || -n "$rec_text" ]] || _refuse unreadable
+  rec_opt="${rec_opt:-(none)}" rec_text="${rec_text:-(none)}"
+fi
+
+if (( finish )); then
+  [[ "$q_state" != open ]] || _refuse not-answered
+  opt="$rec_opt" text="$rec_text"
+  [[ "$opt" != "(none)" ]] || opt=""
+else
+  text="(none)"
+  if (( have_t )); then
+    text="$(_normalise_text "$tfile")" || _refuse text
+  fi
+fi
+want_opt="${opt:-(none)}"
+
+if [[ "$q_state" != open ]] && ! (( finish )); then
+  # An answer's identity is (NN, option, text); By: is not part of it.
+  if [[ "$want_opt" != "$rec_opt" || "$text" != "$rec_text" ]]; then
+    _tdesc="(none)"
+    [[ "$rec_text" == "(none)" ]] || _tdesc="(text, see $q_path)"
+    _refuse recorded "  recorded: Option $rec_opt, Text $_tdesc, Answered $(question_answer_value "$q_path" Answered), By $(question_answer_value "$q_path" By)"
+  fi
+  if [[ "$q_state" == "done" && -n "$(question_answer_value "$q_path" Notified)" ]]; then
+    printf 'answered question %s: %s\n' "$nn2" "$q_path"
+    exit 0
+  fi
+fi
+if (( finish )) && [[ "$q_state" == "done" && -n "$(question_answer_value "$q_path" Notified)" ]]; then
+  printf 'answered question %s: %s\n' "$nn2" "$q_path"
+  exit 0
+fi
+
+[[ -n "$opt" || "$text" != "(none)" ]] || _refuse no-reply
+
+# The chosen option: one of the question's options, its tag registered and
+# its value accepted.
+tag="" tag_value=""
+if [[ -n "$opt" ]]; then
+  question_body "$q_path" > /dev/null || _refuse unreadable
+  found=0
+  while IFS= read -r _line; do
+    [[ "$_line" =~ $QUESTION_OPTION_RE ]] || continue
+    [[ "${BASH_REMATCH[1]}" == "$opt" ]] || continue
+    found=1
+    if [[ -n "${BASH_REMATCH[3]}" ]]; then tag="${BASH_REMATCH[4]}" tag_value="${BASH_REMATCH[5]}"; fi
+    break
+  done <<< "${_QL_BODY[Options]-}"
+  (( found )) || _refuse option
+  if [[ -n "$tag" ]]; then
+    _trc=0
+    question_action_check "$tag" "$tag_value" || _trc=$?
+    case "$_trc" in
+      0) ;;
+      2) _refuse tag ;;
+      *) _refuse tag-check ;;
+    esac
+  fi
+fi
+
+# The record the answer ends in, and the line's own checks.
+if (( is_stuck )); then
+  record="$issue_dir/questions/$nn2-$q_step.md"
+else
+  record="$q_path"
+fi
+_ans="$opt"
+[[ -n "$_ans" ]] || _ans="(text)"
+_nrc=0
+_nout="$(notify_check event=answered "project=$project" "issue=$issue" "step=$q_step" \
+  "question=$record" "detail=operator question $nn2 at $q_step; answered $_ans; no resume" 2>&1)" || _nrc=$?
+(( _nrc != 2 )) || _refuse notify
+if (( _nrc != 0 )); then
+  [[ -z "$_nout" ]] || printf '%s\n' "$_nout" >&2
+  _cannot "run the notifications check (exit $_nrc)"
+fi
+
+# ---- the stages ------------------------------------------------------------
+_cannot "write the answer yet (#964 Task 2)"
