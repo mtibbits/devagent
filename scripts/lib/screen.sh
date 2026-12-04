@@ -31,7 +31,8 @@
 #
 # shellcheck shell=bash
 
-_SCREEN_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# #1199: no subshell when paths.sh is already sourced (devagent_dir_of)
+if declare -F devagent_dir_of >/dev/null; then devagent_dir_of _SCREEN_LIB_DIR "${BASH_SOURCE[0]}"; else _SCREEN_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; fi
 
 # The limits (D8): library constants, not policy keys. Measured at size_cap's
 # default (65536 bytes) on 2.1.333: 2-3.4 s and $0.0843 a call on sonnet

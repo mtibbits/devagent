@@ -18,7 +18,12 @@
 # by the caller (mergetoall.sh) is intentional and idempotent.
 
 # shellcheck source=/dev/null
-source "$(dirname "${BASH_SOURCE[0]}")/upstream.sh"
+# #1199: ${BASH_SOURCE[0]%/*} when the path is canonical (no dirname fork)
+if declare -F _devagent_path_canonical >/dev/null && _devagent_path_canonical "${BASH_SOURCE[0]}"; then
+  source "${BASH_SOURCE[0]%/*}/upstream.sh"
+else
+  source "$(dirname "${BASH_SOURCE[0]}")/upstream.sh"
+fi
 
 # _ci_secs <env-name> <default>: sets _CI_SECS to the named knob when it is 1-99999
 # whole seconds, else warns (when set) and uses <default> (register Issue-774: a digit

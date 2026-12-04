@@ -3,7 +3,9 @@
 # Requires paths.sh and io.sh sourced first.
 
 _config_toml() {
-  python3 "$(plugin_root)/scripts/lib/_toml.py" "$@"
+  local _root
+  plugin_root_into _root   # #1199: no subshell on the root memo's hit
+  python3 "$_root/scripts/lib/_toml.py" "$@"
 }
 
 config_load() {

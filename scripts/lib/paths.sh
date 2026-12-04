@@ -1,9 +1,80 @@
 #!/usr/bin/env bash
 # scripts/lib/paths.sh — path helpers. Safe to source multiple times.
 
+# _devagent_path_canonical <path> — 0 when <path> is absolute (a leading /) and
+# holds no //, /./, /../, trailing /. or /.., and no backslash: then each
+# `${p%/*}` names exactly the directory `cd "$(dirname p)" && pwd` prints (U6).
+# Drive-letter and backslash forms are not canonical: they take today's command.
+_devagent_path_canonical() {
+  case "$1" in /*) ;; *) return 1 ;; esac
+  case "$1" in *//*|*/./*|*/../*|*/.|*/..|*\\*) return 1 ;; esac
+  return 0
+}
+
+# #1199: the plugin root, memoised as this file is sourced, so plugin_root
+# costs no subshell, cd or dirname. Plain scalar statements at source time
+# (register Issue-795). Set only when this file was reached by a canonical path
+# with $- holding neither P (physical cd) nor a (allexport), as <that path> minus
+# its last three components (non-empty); never exported: an inherited value is
+# exported, so it is dropped here, and a reader ignores one carrying the export
+# attribute (#699: inherited roots ran another clone's scripts).
+unset _DEVAGENT_ROOT_MEMO _DEVAGENT_ROOT_MEMO_SRC
+case "$-" in
+  *P*|*a*) ;;
+  *) if _devagent_path_canonical "${BASH_SOURCE[0]}"; then
+       _DEVAGENT_ROOT_MEMO="${BASH_SOURCE[0]%/*}"
+       _DEVAGENT_ROOT_MEMO="${_DEVAGENT_ROOT_MEMO%/*}"
+       _DEVAGENT_ROOT_MEMO="${_DEVAGENT_ROOT_MEMO%/*}"
+       if [ -n "$_DEVAGENT_ROOT_MEMO" ]; then
+         _DEVAGENT_ROOT_MEMO_SRC="${BASH_SOURCE[0]}"
+       else
+         unset _DEVAGENT_ROOT_MEMO
+       fi
+     fi ;;
+esac
+
+# _devagent_root_memo_hit — 0 when the memo is set, not exported, and was set by
+# THIS definition's file (a second tree's paths.sh, sourced later, redefines
+# these functions and resets the memo for that tree).
+_devagent_root_memo_hit() {
+  # ${v+x} first: ${v@a} on an unset v is fatal under set -u
+  [ -n "${_DEVAGENT_ROOT_MEMO+x}" ] && [ -n "${_DEVAGENT_ROOT_MEMO_SRC+x}" ] || return 1
+  case "${_DEVAGENT_ROOT_MEMO@a}${_DEVAGENT_ROOT_MEMO_SRC@a}" in *x*) return 1 ;; esac
+  [ "$_DEVAGENT_ROOT_MEMO_SRC" = "${BASH_SOURCE[0]}" ]
+}
+
 plugin_root() {
   # The file lives at <root>/scripts/lib/paths.sh. Walk up two dirs.
+  if _devagent_root_memo_hit; then
+    printf '%s\n' "$_DEVAGENT_ROOT_MEMO"
+    return 0
+  fi
   cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd
+}
+
+# plugin_root_into <var> — #1199: plugin_root's answer in <var> (SETTER: call it
+# bare), with no subshell on a memo hit; on a miss <var> is today's
+# $(plugin_root) (empty if that fails, as the substitution was).
+plugin_root_into() {
+  if _devagent_root_memo_hit; then
+    printf -v "$1" '%s' "$_DEVAGENT_ROOT_MEMO"
+    return 0
+  fi
+  printf -v "$1" '%s' "$(plugin_root)"
+}
+
+# devagent_dir_of <var> <path> — #1199: `cd "$(dirname <path>)" && pwd` in <var>
+# (SETTER: call it bare): `${path%/*}` for a canonical path (no fork), else that
+# command, whose rc it returns so a set -e caller exits as before. The
+# libraries' self-location lines use it when paths.sh is already sourced.
+devagent_dir_of() {
+  local __ddo_p="$2" __ddo_d
+  if _devagent_path_canonical "$__ddo_p" && [ -n "${__ddo_p%/*}" ]; then
+    printf -v "$1" '%s' "${__ddo_p%/*}"
+    return 0
+  fi
+  __ddo_d="$(cd "$(dirname "$__ddo_p")" && pwd)" || { printf -v "$1" '%s' "$__ddo_d"; return 1; }
+  printf -v "$1" '%s' "$__ddo_d"
 }
 
 devagent_home() {
