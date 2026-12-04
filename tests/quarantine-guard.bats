@@ -209,12 +209,16 @@ event 2026-11-02T12:00:00Z 10" ]
   [ ! -e "$D/QUARANTINE" ]
 }
 
-@test "guard: a non-issue token (a reason word, a free-form note) falls through to the active issue" {
+@test "guard: an unmapped token is the issue checked; an invalid one checks nothing (#1047)" {
   printf 'devagent-quarantine 1\nkey %s\nreason screen\nevent ? ?\n' "$KEY" > "$D/QUARANTINE"
   _drive round-2
-  [ "$status" -eq 11 ]
+  [ "$status" -eq 0 ]
+  [ "$output" = PROCEED ]
+  [ "$stderr" = "" ]
   _drive "a reason"
-  [ "$status" -eq 11 ]
+  [ "$status" -eq 0 ]
+  [ "$output" = PROCEED ]
+  [ "$stderr" = "" ]
 }
 
 @test "guard: an explicit issue arg is the issue checked, not the active one" {
@@ -317,4 +321,103 @@ _mark7() { printf 'devagent-quarantine 1\nkey %s\nreason screen\nevent ? ?\n' "$
   [ "$status" -eq 0 ]
   [ "$output" = "" ]
   [ "$stderr" = "" ]
+}
+
+_msg_local1() { local1_message_text="$(bash -c 'source "$PLUGIN_ROOT/scripts/lib/refusals.sh"; quarantine_message wid/local-1')"; }
+
+@test "guard: park refuses a marked unmapped issue under its own key (#1047)" {
+  _local1 marker
+  _msg_local1
+  local st cl
+  st="$(_sha "$STATE")"
+  cl="$(_sha "$DEVDOC/local-1/checklist.md")"
+  run --separate-stderr bash "$PLUGIN_ROOT/scripts/park.sh" wid local-1
+  [ "$status" -eq 11 ]
+  [ "$stderr" = "$local1_message_text" ]
+  [ "$(_sha "$DEVDOC/local-1/checklist.md")" = "$cl" ]
+  [ "$(_sha "$STATE")" = "$st" ]
+}
+
+@test "guard: park of an unmapped issue is not refused for the active issue's marker (#1047)" {
+  _mark7
+  _local1
+  run --separate-stderr bash "$PLUGIN_ROOT/scripts/park.sh" wid local-1
+  [ "$status" -eq 0 ]
+  [[ "$stderr" != *QUARANTINED* ]]
+  grep -qE '^local-1 *= *true' "$STATE"
+}
+
+@test "guard: resume refuses a marked unmapped issue under its own key (#1047)" {
+  _local1 marker
+  _msg_local1
+  printf 'local-1 = true\n' >> "$STATE"
+  local st
+  st="$(_sha "$STATE")"
+  run --separate-stderr bash "$PLUGIN_ROOT/scripts/resume.sh" wid local-1
+  [ "$status" -eq 11 ]
+  [ "$stderr" = "$local1_message_text" ]
+  [ "$(_sha "$STATE")" = "$st" ]
+}
+
+@test "guard: resume of an unmapped issue is not refused for the active issue's marker (#1047)" {
+  # Only the absence of Issue-7's refusal is asserted: resume displacing a
+  # marked active issue is a separate hole (imPlan-potentialFutureEnhancements).
+  _mark7
+  _local1
+  printf 'local-1 = true\n' >> "$STATE"
+  run --separate-stderr bash "$PLUGIN_ROOT/scripts/resume.sh" wid local-1
+  [ "$status" -ne 11 ]
+  [[ "$stderr" != *"$KEY"* ]]
+}
+
+@test "guard: a marked unmapped issue refuses in scope with no events read (#1047)" {
+  qf_policy separate
+  _local1 marker
+  run --separate-stderr bash "$PLUGIN_ROOT/scripts/park.sh" wid local-1
+  [ "$status" -eq 11 ]
+  [ "$(qf_calls | tr '\n' ' ')" = "whoami " ]
+}
+
+# _resolve_both <arg> [<pin>]: the guard's resolve and the shared resolver,
+# each in a fresh shell: "Q=<rc>:<QG_ISSUE>:<QG_DIR> S=<rc>:<issue>".
+_resolve_both() {
+  local libs='for l in paths io config state active trust quarantine; do source "$PLUGIN_ROOT/scripts/lib/$l.sh"; done'
+  local q s src_rc=0
+  q="$(DEVAGENT_ACTIVE_ISSUE="${2:-}" bash -c "$libs"'; rc=0; _quarantine_resolve wid "$1" || rc=$?; echo "$rc:$QG_ISSUE:$QG_DIR"' _ "$1")"
+  s="$(DEVAGENT_ACTIVE_ISSUE="${2:-}" bash -c "$libs"'; rc=0; active_resolve_issue_src wid "$1" || rc=$?; echo "$rc:$ACTIVE_RESOLVED_ISSUE"' _ "$1" 2>/dev/null)" || src_rc=$?
+  [ "$src_rc" -eq 0 ] || s="exit$src_rc"
+  echo "Q=$q S=$s"
+}
+
+@test "resolve: _quarantine_resolve names the issue active_resolve_issue_src names (#1047)" {
+  _local1
+  local rows=0
+  _row() { rows=$((rows + 1)); local got; got="$(_resolve_both "$2" "${3:-}")"; [ "$got" = "$1" ] || { echo "row $rows: want [$1] got [$got]" >&2; return 1; }; }
+  _row "Q=0:Issue-8:$DEVDOC/Issue-8 S=0:Issue-8" Issue-8
+  _row "Q=0:local-1:$DEVDOC/local-1 S=0:local-1" local-1
+  _row "Q=0:round-2:$DEVDOC/round-2 S=0:round-2" round-2
+  _row "Q=0:Issue-8:$DEVDOC/Issue-8 S=0:Issue-8" Issue-8 local-1
+  _row "Q=0:Issue-8:$DEVDOC/Issue-8 S=0:Issue-8" "" Issue-8
+  _row "Q=0:Issue-7:$DEVDOC/Issue-7 S=0:Issue-7" ""
+  # Invalid ids: the guard resolves nothing, the shared form dies.
+  _row "Q=1:: S=exit1" "" Issue.7
+  _row "Q=1:: S=exit1" Issue.7
+  _row "Q=1:: S=exit1" "a note"
+  # Empty slot and no incomplete checklist: neither resolves.
+  sed -i -E '/^(active_issue|issue_dir) *=/d' "$STATE"
+  sed -i 's/- \[ \]/- [x]/' "$D/checklist.md" "$DEVDOC/Issue-8/checklist.md" "$DEVDOC/local-1/checklist.md"
+  _row "Q=1:: S=1:" ""
+  [ "$rows" -eq 10 ]
+  # The invalid rows reach no marked issue through the guard either.
+  _mark7
+  state_set_slot() { printf 'active_issue = "Issue-7"\nissue_dir = "%s"\n' "$D" | cat - "$STATE" > "$STATE.n" && mv "$STATE.n" "$STATE"; }
+  state_set_slot
+  _drive Issue.7
+  [ "$status" -eq 0 ]; [ "$output" = PROCEED ]; [ "$stderr" = "" ]
+  _drive "a note"
+  [ "$status" -eq 0 ]; [ "$output" = PROCEED ]; [ "$stderr" = "" ]
+  export DEVAGENT_ACTIVE_ISSUE=Issue.7
+  _drive
+  unset DEVAGENT_ACTIVE_ISSUE
+  [ "$status" -eq 0 ]; [ "$output" = PROCEED ]; [ "$stderr" = "" ]
 }

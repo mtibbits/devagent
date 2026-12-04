@@ -3,8 +3,9 @@
 # issue, separate from STUCK and [!]. The tracker label is the authority; the
 # issue dir's QUARANTINE file is a cache of it. Source-only.
 #
-# Load after paths.sh, io.sh and config.sh; it sources state.sh, trust.sh,
-# refusals.sh and issue-events.sh when they are not loaded yet.
+# Load after paths.sh, io.sh and config.sh; it sources state.sh, active.sh
+# (after state.sh, which it needs), trust.sh, refusals.sh and issue-events.sh
+# when they are not loaded yet.
 # None of these functions dies inside $(…): the setter-globals are called bare.
 #
 # shellcheck shell=bash
@@ -16,6 +17,8 @@ declare -F quarantine_message >/dev/null || source "$_QUARANTINE_LIB_DIR/refusal
 declare -F bc_rec_parse >/dev/null || source "$_QUARANTINE_LIB_DIR/issue-events.sh"
 # shellcheck source=/dev/null
 declare -F state_get >/dev/null || source "$_QUARANTINE_LIB_DIR/state.sh"
+# shellcheck source=/dev/null
+declare -F active_resolve_issue_try >/dev/null || source "$_QUARANTINE_LIB_DIR/active.sh"
 # shellcheck source=/dev/null
 declare -F trust_key >/dev/null || source "$_QUARANTINE_LIB_DIR/trust.sh"
 
@@ -451,26 +454,21 @@ _quarantine_decide() {
 }
 
 # _quarantine_resolve <project> [<issue-arg>]: SETTER-GLOBAL QG_ISSUE QG_DIR —
-# the issue a caller's resolver will act on, found without dying:
-# <issue-arg> when it is a mapped issue id, else a valid DEVAGENT_ACTIVE_ISSUE,
-# else the state's active_issue. Returns 1 when none resolves (the caller's
-# own error path then runs unchanged).
+# the issue a caller's resolver will act on, found without dying: the shared
+# walk (active_resolve_issue_try, #1047) over <issue-arg>, a DEVAGENT_ACTIVE_ISSUE
+# pin and the state's active_issue, stopped before the devdoc scan. An
+# unmapped id is the issue checked like a mapped one; whether it is mapped
+# decides only whether the tracker is read (_quarantine_decide). Returns 1,
+# silently, when nothing resolves or the arg or pin is not a valid id (the
+# caller's own error path then runs). The resolver globals are overwritten
+# in the caller's shell; every caller that reads them resolves after this.
 _quarantine_resolve() {
-  local project="$1" arg="${2:-}" issue=""
+  local project="${1:-}"
   QG_ISSUE="" QG_DIR=""
   [ -n "$project" ] || return 1
-  _quarantine_source "$project" "$arg"
-  if [ -n "$QK_SOURCE" ]; then
-    issue="$arg"
-  elif [ -n "${DEVAGENT_ACTIVE_ISSUE:-}" ]; then
-    [[ "$DEVAGENT_ACTIVE_ISSUE" =~ ^[A-Za-z0-9_-]+$ ]] || return 1
-    issue="$DEVAGENT_ACTIVE_ISSUE"
-  else
-    issue="$(state_get "$project" active_issue 2>/dev/null || true)"
-    [ "$issue" != null ] && [[ "$issue" =~ ^[A-Za-z0-9_-]+$ ]] || return 1
-  fi
-  QG_DIR="$(issue_dir_for "$project" "$issue" 2>/dev/null)" || return 1
-  QG_ISSUE="$issue"
+  active_resolve_issue_try "$project" "${2:-}" noscan || return 1
+  QG_DIR="$(issue_dir_for "$project" "$ACTIVE_RESOLVED_ISSUE" 2>/dev/null)" || { QG_DIR=""; return 1; }
+  QG_ISSUE="$ACTIVE_RESOLVED_ISSUE"
 }
 
 # _quarantine_marker_refuse <dir> <project> <id>: the marker-only check —
