@@ -399,6 +399,10 @@ _quarantine_decide() {
   label="$(trust_quarantine_label)"
   [ -n "$label" ] || refuse quarantine-unmapped
   quarantine_key "$project" "$id"
+  if [ -z "$QK_SOURCE" ] && _quarantine_case_alias "$project" "$id" "$dir"; then
+    id="$QCA_ID" dir="$QCA_DIR"
+    quarantine_key "$project" "$id"
+  fi
   if [ -z "$QK_SOURCE" ] || [ -z "$QK_REPO" ]; then
     [ "$marked" = 1 ] || return 0
     _quarantine_refuse "$code" "$QK_KEY"
@@ -451,6 +455,35 @@ _quarantine_decide() {
   fi
   _quarantine_clear_slot "$project" "$id" "$dir"
   _quarantine_refuse "$code" "$QK_KEY"
+}
+
+# _quarantine_case_alias <project> <id> <dir>: SETTER-GLOBAL QCA_ID QCA_DIR.
+# On a case-insensitive filesystem (Git Bash, macOS) an unmapped id that differs
+# from a mapped one only in case (issue-7) names the mapped issue's directory.
+# Returns 0 with the mapped id and its dir when <id> case-folds to a source's
+# dir_prefix followed by digits AND <dir> is that issue's directory (-ef); 1
+# otherwise (a directory of its own, on a case-sensitive filesystem, is not an
+# alias). Called only on the unmapped path (#1047 final review).
+_quarantine_case_alias() {
+  local which section prefix head cand cdir
+  QCA_ID="" QCA_DIR=""
+  [ -e "$3" ] || return 1
+  for which in origin fork; do
+    section=issue_source
+    [ "$which" = fork ] && section=issue_source_fork
+    prefix="$(config_get_project_field "$1" "$section.dir_prefix" 2>/dev/null || true)"
+    prefix="${prefix//$'\r'/}"
+    if [ -z "$prefix" ] || [ "${#2}" -le "${#prefix}" ]; then continue; fi
+    head="${2:0:${#prefix}}"
+    [ "${head,,}" = "${prefix,,}" ] || continue
+    cand="$prefix${2:${#prefix}}"
+    [[ "${cand#"$prefix"}" =~ ^[0-9]+$ ]] || continue
+    cdir="$(issue_dir_for "$1" "$cand" 2>/dev/null)" || continue
+    [ "$3" -ef "$cdir" ] || continue
+    QCA_ID="$cand" QCA_DIR="$cdir"
+    return 0
+  done
+  return 1
 }
 
 # _quarantine_resolve <project> [<issue-arg>] [scan]: SETTER-GLOBAL QG_ISSUE

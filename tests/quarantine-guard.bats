@@ -644,3 +644,46 @@ _tree_sha() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum 
   [ -z "$bad" ] || { echo "census:$bad" >&2; return 1; }
   [ "$ran" -eq 56 ]
 }
+
+# On a case-insensitive filesystem (Git Bash, macOS) issue-7 names Issue-7's
+# directory; a symlink stands in for that alias on a case-sensitive one.
+@test "guard: a case-variant alias of a mapped issue reads the tracker in scope (#1047)" {
+  qf_policy separate
+  qf_ev 2026-11-02T10:00:00Z 5 2002 user labeled
+  ln -s Issue-7 "$DEVDOC/issue-7"
+  _msg
+  local cl st
+  cl="$(_sha "$D/checklist.md")"
+  st="$(_sha "$STATE")"
+  run --separate-stderr bash "$PLUGIN_ROOT/scripts/park.sh" wid issue-7
+  [ "$status" -eq 11 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$stderr" = "$quarantine_message_text" ]
+  grep -q '^events acme/widgets 7' "$QB_DIR/calls"
+  [ "$(sed -n 2p "$D/QUARANTINE")" = "key $KEY" ]
+  [ "$(_sha "$D/checklist.md")" = "$cl" ]
+  ! grep -qE '^issue-7 *=' "$STATE"
+}
+
+@test "guard: revise on a case-variant alias of a tracker-held issue is refused (#1047)" {
+  qf_policy separate
+  qf_ev 2026-11-02T10:00:00Z 5 2002 user labeled
+  ln -s Issue-7 "$DEVDOC/issue-7"
+  mkdir -p "$D/revisions/r1"
+  printf '# comments\n\n- fix the thing\n' > "$D/revisions/r1/comments.md"
+  local cl
+  cl="$(_sha "$D/checklist.md")"
+  run --separate-stderr bash "$PLUGIN_ROOT/scripts/revise.sh" wid issue-7 --no-chain
+  [ "$status" -eq 11 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$(_sha "$D/checklist.md")" = "$cl" ]
+}
+
+@test "guard: a case-variant id that is a directory of its own reads no tracker (#1047)" {
+  qf_policy separate
+  qf_ev 2026-11-02T10:00:00Z 5 2002 user labeled
+  mkdir -p "$DEVDOC/issue-8"
+  cp "$DEVDOC/Issue-8/checklist.md" "$DEVDOC/issue-8/checklist.md"
+  run --separate-stderr bash "$PLUGIN_ROOT/scripts/park.sh" wid issue-8
+  [ "$status" -ne 11 ]
+  [[ "$stderr" != *QUARANTINED* ]]
+  [ "$(qf_calls | tr '\n' ' ')" = "whoami " ]
+}
