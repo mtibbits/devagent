@@ -279,3 +279,42 @@ event 2026-11-02T12:00:00Z 10" ]
   [ "$status" -eq 1 ]
   [ "$stderr" = "spike.sh: invalid issue id './Issue-7' (allowed: A-Za-z0-9 _ -)" ]
 }
+
+# _local1 [marker]: an unmapped issue dir local-1 (a copy of Issue-7's
+# checklist), optionally marked under its own key wid/local-1.
+_local1() {
+  mkdir -p "$DEVDOC/local-1"
+  cp "$D/checklist.md" "$DEVDOC/local-1/checklist.md"
+  if [ "${1:-}" = marker ]; then
+    printf 'devagent-quarantine 1\nkey wid/local-1\nreason screen\nevent ? ?\n' > "$DEVDOC/local-1/QUARANTINE"
+  fi
+}
+
+_mark7() { printf 'devagent-quarantine 1\nkey %s\nreason screen\nevent ? ?\n' "$KEY" > "$D/QUARANTINE"; }
+
+@test "quarantine-check: a note token checks the active issue (#1047)" {
+  _mark7
+  _local1
+  _msg
+  local tok
+  for tok in keep-it-small "fix: the thing" local-1; do
+    run --separate-stderr bash "$PLUGIN_ROOT/scripts/quarantine-check.sh" wid "$tok"
+    [ "$status" -eq 11 ]
+    [ "$stderr" = "$quarantine_message_text" ]
+  done
+}
+
+@test "quarantine-check: a mapped token is the issue checked, and a marked unmapped one is still a note (#1047)" {
+  printf 'devagent-quarantine 1\nkey github:github.com/acme/widgets#8\nreason screen\nevent ? ?\n' > "$DEVDOC/Issue-8/QUARANTINE"
+  run --separate-stderr bash "$PLUGIN_ROOT/scripts/quarantine-check.sh" wid Issue-8
+  [ "$status" -eq 11 ]
+  [[ "$stderr" == "QUARANTINED: github:github.com/acme/widgets#8 is held"* ]]
+  run --separate-stderr bash "$PLUGIN_ROOT/scripts/quarantine-check.sh" wid
+  [ "$status" -eq 0 ]
+  rm "$DEVDOC/Issue-8/QUARANTINE"
+  _local1 marker
+  run --separate-stderr bash "$PLUGIN_ROOT/scripts/quarantine-check.sh" wid local-1
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  [ "$stderr" = "" ]
+}
