@@ -3,6 +3,6 @@
 sleep 0.02
 @test "toplevel one" { true; }
 setup() {
-  sleep 0.02
+  sleep 0.05
 }
 @test "toplevel two" { true; }

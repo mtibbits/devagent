@@ -11,6 +11,8 @@ value (SHAs, durations, file names, counts, test times) is synthetic.
 101, 102  green runs (ci-shards rows)
 103       shard 3 concluded failure (not counted)
 104       green jobs, but shard 2's log lacks its file-count line
+          (101-104 keep only the first line of each shard's printed file list:
+          ci-shards reads the "shard k/4: N files" line, never the list)
 201       a timed run over a five-file tree (ci-files); 202 a plan mismatch;
           203 no --timing; 204 a pull_request merge line (HEADSHA/BASESHA are
           substituted by the test)

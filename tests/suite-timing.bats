@@ -235,7 +235,7 @@ EOF
   [ "$status" -eq 0 ]
   local per out tests est once
   IFS='|' read -r _ _ per out tests est once _ <<<"$output"
-  [ "${per// /}" -ge 15 ]          # the lifted setup() sleeps 20 ms; --timing medians are robust to load
+  [ "${per// /}" -ge 35 ]          # the lifted setup() sleeps 50 ms; --timing medians resist steady load
   [[ "${out// /}" =~ ^-?[0-9]+$ ]] # wall-based: as noisy as the box, so only its shape is pinned
   [[ "${once// /}" =~ ^-?[0-9]+$ ]]
   [[ "${est// /}" =~ ^-?[0-9]+\.[0-9]$ ]]
@@ -249,7 +249,7 @@ EOF
 @test "setup-cost: no @test, or a failing preamble, is reported and cleaned up" {
   [ "$(cat "$BATS_FILE_TMPDIR/sc.rc")" -eq 1 ]
   grep -q 'empty.bats: no @test' "$BATS_FILE_TMPDIR/sc.err"
-  grep -q 'failsetup.bats: probe run failed' "$BATS_FILE_TMPDIR/sc.err"
+  grep -q 'failsetup.bats: probe run failed: not ok 1 suite-timing probe 1' "$BATS_FILE_TMPDIR/sc.err"
   run grep -E '^\| (empty|failsetup)\.bats \|' "$BATS_FILE_TMPDIR/sc.out"
   [ "$status" -eq 1 ]
 }
@@ -317,6 +317,13 @@ EOF
   [[ "$stderr" == *"104"*"shard 2"* ]]
   PATH="$BIN:$PATH" run bash "$ST" ci-shards -R o/r 103
   [ "$status" -eq 3 ]
+  jq '(.jobs[] | select(.name == "bats shard 1 of 4") | .steps[] | select(.name == "Run bats shard")).completed_at = null' \
+    "$GHD/jobs-101.json" >"$GHD/jobs-105.json"
+  cp "$GHD/log-101.txt" "$GHD/log-105.txt"
+  PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-shards -R o/r 105 101
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == *"105 not counted (bats shard 1 of 4 has no finished Run bats shard step)"* ]]
+  [[ "$output" == *"| 101 |"* ]]
   PATH="$BIN:$PATH" run bash "$ST" ci-shards 101
   [ "$status" -eq 2 ]
 }
@@ -351,10 +358,14 @@ EOF
   for id in 202 203; do
     cp "$GHD/jobs-201.json" "$GHD/jobs-$id.json"
     printf '{"head_sha":"%s","event":"push"}\n' "$head" >"$GHD/run-$id.json"
-    PATH="$BIN:$PATH" run bash "$ST" ci-files -R o/r "$id" "$TREE"
+    PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-files -R o/r "$id" "$TREE"
     [ "$status" -eq 1 ]
+    [ -z "$output" ]
+    case "$id" in
+      202) [[ "$stderr" == *"file counts sum to 1, its plan is 2"* ]] ;;
+      203) [[ "$stderr" == *"has no timed TAP line"* ]] ;;
+    esac
   done
-  printf '{"head_sha":"%s","event":"push"}\n' "$head" >"$GHD/run-201.json"
   printf '@test "f" { true; }\n' >"$TREE/tests/f.bats"
   git -C "$TREE" add -A && git -C "$TREE" -c user.name=t -c user.email=t@t commit -qm f
   printf '{"head_sha":"%s","event":"push"}\n' "$(git -C "$TREE" rev-parse HEAD)" >"$GHD/run-201.json"

@@ -44,9 +44,9 @@
 #       Per run: each "bats shard <k> of 4" job's "Run bats shard" step seconds and the
 #       shard's file count from its log, as a Markdown row; then the median of the
 #       per-run slowest shard. A run counts only when exactly four shard jobs concluded
-#       success with the step present; others are named on stderr. rc 0; 1 a gh or jq
-#       failure, or a counted run's log lacks a shard's file-count line; 2 usage;
-#       3 no run counted.
+#       success with the step present and finished; others are named on stderr. rc 0;
+#       1 a gh or jq failure, or a counted run's log lacks a shard's file-count line;
+#       2 usage; 3 no run counted.
 #   ci-files -R <owner/repo> <run-id> <tree>
 #       Per-file SUMMED TEST TIMES from a run whose shards ran `bats --timing`: each
 #       shard's printed file list walked against its TAP by position, with per-file
@@ -69,9 +69,13 @@
 # start-up, setup_file/teardown_file, and each test's process start and file
 # re-sourcing; the floor line measures that cost for empty tests. --timing's per-test
 # ms covers setup() and teardown() but not top-level code, which runs per test;
-# `setup-cost` reports that part from wall slopes, separately. `ci-files` gives contended test time
-# (two files share each runner), not file walls. A test name or skip reason holding
-# " in <N>ms" misreads that test's time.
+# `setup-cost` reports that part from wall slopes, separately. `setup-cost` ends a hook
+# at its first column-0 "}", so a heredoc line in a hook body cuts it short; the probe
+# then fails and its first failing line is printed. `host`'s busiest rows count only
+# processes alive in both samples: a load of short-lived children (another bats run)
+# shows in loadavg, not as rows. `ci-files` gives contended test time (two files share
+# each runner), not file walls. A test name or skip reason holding " in <N>ms" misreads
+# that test's time.
 
 set -uo pipefail
 
@@ -365,6 +369,18 @@ probe_run() {
   echo "$wall $med"
 }
 
+# probe_failure <tmpdir>: the failed probe's first "not ok" line and its first
+# diagnostic past the location lines, from its TAP or its stderr (where bats reports a
+# probe that does not parse), else its first stderr line.
+probe_failure() {
+  local s
+  s="$(awk '/^not ok / && !n { n = 1; l = $0; next }
+    n == 1 && /^# ./ && !/^# \((in test file|from function)/ { sub(/^#[ \t]*/, ""); print l " / " $0; n = 2; exit }
+    END { if (n == 1) print l }' "$1/probe.tap" "$1/probe.err" 2>/dev/null)"
+  [ -n "$s" ] || s="$(grep -m1 . "$1/probe.err" 2>/dev/null)"
+  printf '%s' "${s:-no failing TAP line and no stderr}"
+}
+
 # hooks <mode> <file> <first-test-line>: the setup/teardown/setup_file/teardown_file
 # definitions of <file> (each to its first column-0 "}", or one line when it closes
 # on its own line). mode lift prints them and notes on stderr each one defined below
@@ -427,7 +443,7 @@ cmd_setup_cost() {
         walls+=("${w% *}"); meds+=("${w#* }")
       done
     done
-    if [ "$ok" -ne 1 ]; then say "$base: probe run failed (see its TAP: bats --tap $f)"; rc=1; continue; fi
+    if [ "$ok" -ne 1 ]; then say "$base: probe run failed: $(probe_failure "$tmp")"; rc=1; continue; fi
     count="$(run_bats "$tmp/count" "$tmp/count.err" --count "$f" && cat "$tmp/count")"
     [[ $count =~ ^[0-9]+$ ]] || { say "$base: bats --count failed"; rc=1; continue; }
     # setup: the 40-test medians of --timing (probe - control), which covers
@@ -465,7 +481,8 @@ parse_repo() {
 shard_steps() {
   jq -r '.jobs[] | select(.name | test("^bats shard [0-9]+ of 4$"))
     | [ (.name | capture("shard (?<k>[0-9]+) of").k), (.conclusion // "none"),
-        ((.steps // []) | map(select(.name == "Run bats shard")) | if length == 1 then
+        ((.steps // []) | map(select(.name == "Run bats shard"))
+          | if length == 1 and (.[0].started_at | type) == "string" and (.[0].completed_at | type) == "string" then
           ((.[0].completed_at | fromdateiso8601) - (.[0].started_at | fromdateiso8601) | tostring) else "none" end),
         (.head_sha // "none") ] | join(" ")' "$1"
 }
@@ -514,7 +531,7 @@ cmd_ci_shards() {
     while read -r k concl step s; do
       [ -n "$k" ] || continue
       [ "$concl" = success ] || { why="bats shard $k of 4 concluded $concl"; break; }
-      [ "$step" != none ] || { why="bats shard $k of 4 has no Run bats shard step"; break; }
+      [ "$step" != none ] || { why="bats shard $k of 4 has no finished Run bats shard step"; break; }
       st[$k]="$step"; sha="$s"
     done <<<"$steps"
     [ -z "$why" ] || { say "ci-shards: $id not counted ($why)"; continue; }
@@ -588,8 +605,6 @@ cmd_ci_files() {
   local -A cnt=()
   local cf cc
   while read -r cf cc; do cnt[$cf]="$cc"; done <"$tmp/counts.txt"
-  echo "ci-files: run $id $what: per-file SUMMED TEST TIMES from --timing (not file walls; two files share each runner)"
-  echo
   local srows=() frows=() f c plan timed np sum i j
   local -a ms
   for k in 1 2 3 4; do
@@ -612,6 +627,8 @@ cmd_ci_files() {
     [ "$timed" -eq "$total" ] || { say "run $id: shard $k has $timed timed lines for $total tests"; exit 1; }
     srows+=("| $k | ${np:-absent} | $fn | $total | $(secs "$tms") | ${step[$k]:-none} |")
   done
+  echo "ci-files: run $id $what: per-file SUMMED TEST TIMES from --timing (not file walls; two files share each runner)"
+  echo
   echo "| shard | nproc | files | tests | summed test s | step s |"
   echo "|--:|--:|--:|--:|--:|--:|"
   printf '%s\n' "${srows[@]}"

@@ -186,8 +186,11 @@ subject. "setup ms per test" is the median per-test time a file's `setup` and
 `teardown` add (a probe file with the hooks against a control without them);
 "outside ms per test" is the remaining per-test cost outside the test body;
 "estimate s" is (setup + outside) × tests, what that per-test cost adds up to
-across the file; "once ms" is the one-time remainder, and its negative
-values are noise of a few hundred ms.
+across the file; "once ms" is the one-time remainder. The two wall-based
+columns are as noisy as the box: a negative "once ms" (down to about -1.1 s
+here) is noise, and the same noise sits in that row's "outside" column with
+the opposite sign, spread over its tests, so a small "outside" figure on a
+row with a large negative "once ms" is not signal.
 
 | file | setup ms per test | outside ms per test | tests | estimate s | once ms |
 |---|--:|--:|--:|--:|--:|

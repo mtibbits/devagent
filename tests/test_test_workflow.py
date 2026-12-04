@@ -13,7 +13,6 @@ import os
 import re
 import stat
 import subprocess
-import tempfile
 
 import pytest
 import yaml
@@ -55,9 +54,9 @@ def run_step(job):
 
 
 @pytest.fixture(scope="module")
-def shard_args(run_step):
+def shard_args(run_step, tmp_path_factory):
     """{k: [argv words of the stub bats call]} from executing the run text per shard."""
-    tmp = tempfile.mkdtemp()
+    tmp = str(tmp_path_factory.mktemp("stub"))
     stub = os.path.join(tmp, "bats")
     with open(stub, "w", encoding="utf-8") as fh:
         fh.write('#!/usr/bin/env bash\nfor a; do printf "ARG:%s\\n" "$a"; done\n')
