@@ -76,7 +76,6 @@
 set -uo pipefail
 
 TIME_RE='^(ok|not ok) [0-9]+ (.*) in ([0-9]+)ms( # skip( .*)?)?$'
-SKIP_RE='^ok [0-9]+ .* in [0-9]+ms # skip( .*)?$'
 LOG_RE=$'^bats shard ([1-4]) of 4\t[^\t]*\t(\xef\xbb\xbf)?[0-9TZ:.-]+ (.*)$'
 PROBE_TESTS="${SUITE_TIMING_PROBE_TESTS:-20}"
 [[ $PROBE_TESTS =~ ^[1-9][0-9]*$ ]] || { echo "suite-timing: SUITE_TIMING_PROBE_TESTS must be a positive integer" >&2; exit 2; }
@@ -124,6 +123,37 @@ count_files() {
 
 now_ms() { local t="${EPOCHREALTIME/[.,]/}"; echo $((t / 1000)); }
 
+# timed_bats <tap> <err> <file>: run <file> the profile's way; echo its wall ms and
+# return bats' rc.
+timed_bats() {
+  local t0 rc
+  t0="$(now_ms)"
+  run_bats "$1" "$2" --tap --timing "$3"; rc=$?
+  echo $(($(now_ms) - t0))
+  return "$rc"
+}
+
+# tap_times <tap>: "<ms>\t<ok|notok|skip>\t<name>" per timed TAP line.
+tap_times() {
+  local line st
+  while IFS= read -r line; do
+    line="${line%$'\r'}"
+    [[ $line =~ $TIME_RE ]] || continue
+    if [ -n "${BASH_REMATCH[4]}" ] && [ "${BASH_REMATCH[1]}" = ok ]; then st=skip
+    elif [ "${BASH_REMATCH[1]}" = ok ]; then st=ok
+    else st=notok
+    fi
+    printf '%s\t%s\t%s\n' "${BASH_REMATCH[3]}" "$st" "${BASH_REMATCH[2]}"
+  done <"$1"
+}
+
+# median: the median of the numbers on stdin (an even count takes the mean of the
+# middle two, rounded up); rc 1 on no input.
+median() {
+  sort -n | awk '{ v[NR] = $1 }
+    END { if (!NR) exit 1; if (NR % 2) print v[(NR + 1) / 2]; else { m = (v[NR / 2] + v[NR / 2 + 1]) / 2; print (m == int(m) ? m : int(m) + 1) } }'
+}
+
 # tap_counts <tap>: "<plan> <ok> <notok> <skip> <tests_ms>" (plan 0 when absent).
 tap_counts() {
   local plan=0 ok=0 notok=0 skip=0 ms=0 line
@@ -131,8 +161,10 @@ tap_counts() {
     line="${line%$'\r'}"
     [[ $line =~ ^1\.\.([0-9]+)$ ]] && plan="${BASH_REMATCH[1]}"
     case "$line" in "ok "*) ok=$((ok + 1)) ;; "not ok "*) notok=$((notok + 1)) ;; esac
-    [[ $line =~ $SKIP_RE ]] && skip=$((skip + 1))
-    [[ $line =~ $TIME_RE ]] && ms=$((ms + BASH_REMATCH[3]))
+    if [[ $line =~ $TIME_RE ]]; then
+      ms=$((ms + BASH_REMATCH[3]))
+      [ "${BASH_REMATCH[1]}" = ok ] && [ -n "${BASH_REMATCH[4]}" ] && skip=$((skip + 1))
+    fi
   done <"$1"
   echo "$plan $ok $notok $skip $ms"
 }
@@ -176,16 +208,10 @@ host_busiest() {
   rows="$(awk -v hz="$hz" -v el="$((t1 - t0))" '
     NR == FNR { t[$1] = $2; next }
     ($1 in t) && $2 > t[$1] { printf "%.1f %s\n", ($2 - t[$1]) * 100000 / hz / el, $3 }
-  ' <(printf '%s\n' "$a") <(printf '%s\n' "$b") | sort -k1,1nr -k2,2)"
-  if [ -z "$rows" ]; then
-    echo "suite-timing: host busiest=unknown"
-    return 0
-  fi
-  local i=0 line
-  while IFS= read -r line && [ "$i" -lt 10 ]; do
-    echo "suite-timing: host busiest=$line"
-    i=$((i + 1))
-  done <<<"$rows"
+  ' <(printf '%s\n' "$a") <(printf '%s\n' "$b") | sort -k1,1nr -k2,2 | head -n 10)"
+  local -a r
+  mapfile -t r <<<"${rows:-unknown}"
+  printf 'suite-timing: host busiest=%s\n' "${r[@]}"
 }
 
 cmd_host() {
@@ -219,13 +245,11 @@ cmd_profile() {
     echo "bats: $(bats --version 2>/dev/null || echo unknown)"
     host_facts | sed 's/^/host-before /'
   } >"$out/meta.txt"
-  local rc=0 frc t0 t1 wall c plan ok notok skip ms
+  local rc=0 frc wall plan ok notok skip ms
   : >"$out/rows.txt"
   for f; do
     b="$(basename "$f")"
-    t0="$(now_ms)"
-    run_bats "$out/$b.tap" "$out/$b.err" --tap --timing "$f"; frc=$?
-    t1="$(now_ms)"; wall=$((t1 - t0))
+    wall="$(timed_bats "$out/$b.tap" "$out/$b.err" "$f")"; frc=$?
     read -r plan ok notok skip ms < <(tap_counts "$out/$b.tap")
     echo "$b $frc $wall $plan $ok $notok $skip $ms" >>"$out/rows.txt"
     echo "done: $f rc=$frc $(secs "$wall")s"
@@ -237,11 +261,9 @@ cmd_profile() {
   # The floor: an empty file of $PROBE_TESTS empty tests, run the same way.
   local fl="$out/.floor"; mkdir -p "$fl"
   empty_tests "$PROBE_TESTS" >"$fl/floor-control.bats"
-  t0="$(now_ms)"
-  run_bats "$fl/floor.tap" "$fl/floor.err" --tap --timing "$fl/floor-control.bats"
-  t1="$(now_ms)"
+  wall="$(timed_bats "$fl/floor.tap" "$fl/floor.err" "$fl/floor-control.bats")"
   read -r plan ok notok skip ms < <(tap_counts "$fl/floor.tap")
-  echo "$PROBE_TESTS $((t1 - t0)) $ms" >"$out/floor.txt"
+  echo "$PROBE_TESTS $wall $ms" >"$out/floor.txt"
   host_facts | sed 's/^/host-after /' >>"$out/meta.txt"
   return "$rc"
 }
@@ -279,18 +301,15 @@ cmd_report() {
   echo
   echo "| test ms | file | test |"
   echo "|--:|---|---|"
-  local b line i
+  local b i ms name
   {
     while read -r b _; do
       i=0
       [ -f "$out/$b.tap" ] || continue
-      while IFS= read -r line; do
-        line="${line%$'\r'}"
-        if [[ $line =~ $TIME_RE ]]; then
-          i=$((i + 1))
-          printf '%s\t%s\t%s\t%s\n' "${BASH_REMATCH[3]}" "$b" "$i" "${BASH_REMATCH[2]//|/\\|}"
-        fi
-      done <"$out/$b.tap"
+      while IFS=$'\t' read -r ms _ name; do
+        i=$((i + 1))
+        printf '%s\t%s\t%s\t%s\n' "$ms" "$b" "$i" "${name//|/\\|}"
+      done < <(tap_times "$out/$b.tap")
     done <"$out/rows.txt"
   } | LC_ALL=C sort -t $'\t' -k1,1nr -k2,2 -k3,3n | head -n 30 \
     | awk -F'\t' '{ printf "| %s | %s | %s |\n", $1, $2, $4 }'
@@ -340,14 +359,10 @@ cleanup_probes() { local p; for p in "${PROBES[@]+"${PROBES[@]}"}"; do rm -rf "$
 # probe_run <file> <tmpdir>: run one probe the profile's way; echo "<wall_ms>
 # <median per-test ms>" (an even count takes the mean of the middle two, rounded up).
 probe_run() {
-  local t0 t1 med
-  t0="$(now_ms)"
-  run_bats "$2/probe.tap" "$2/probe.err" --tap --timing "$1" || return 1
-  t1="$(now_ms)"
-  med="$(sed -nE 's/^ok [0-9]+ .* in ([0-9]+)ms$/\1/p' "$2/probe.tap" | sort -n | awk '{ v[NR] = $1 }
-    END { if (!NR) exit 1; if (NR % 2) print v[(NR + 1) / 2]; else { m = (v[NR / 2] + v[NR / 2 + 1]) / 2; print (m == int(m) ? m : int(m) + 1) } }')" \
-    || return 1
-  echo "$((t1 - t0)) $med"
+  local wall med
+  wall="$(timed_bats "$2/probe.tap" "$2/probe.err" "$1")" || return 1
+  med="$(tap_times "$2/probe.tap" | awk -F'\t' '$2 == "ok" { print $1 }' | median)" || return 1
+  echo "$wall $med"
 }
 
 # hooks <mode> <file> <first-test-line>: the setup/teardown/setup_file/teardown_file
@@ -455,13 +470,23 @@ shard_steps() {
         (.head_sha // "none") ] | join(" ")' "$1"
 }
 
-# log_text <log> <k>: the text column of shard <k>'s lines.
-log_text() {
-  local line k="$2"
+# split_log <log> <dir>: the text column of shard k's lines into <dir>/s<k>.txt, k = 1..4,
+# in one pass.
+split_log() {
+  local line fd1 fd2 fd3 fd4
+  exec {fd1}>"$2/s1.txt" {fd2}>"$2/s2.txt" {fd3}>"$2/s3.txt" {fd4}>"$2/s4.txt"
+  local fds=("" "$fd1" "$fd2" "$fd3" "$fd4")
   while IFS= read -r line; do
     line="${line%$'\r'}"
-    [[ $line =~ $LOG_RE ]] && [ "${BASH_REMATCH[1]}" = "$k" ] && printf '%s\n' "${BASH_REMATCH[3]}"
+    [[ $line =~ $LOG_RE ]] && printf '%s\n' "${BASH_REMATCH[3]}" >&"${fds[BASH_REMATCH[1]]}"
   done <"$1"
+  exec {fd1}>&- {fd2}>&- {fd3}>&- {fd4}>&-
+}
+
+# make_tmp: a temp dir in TMPD, removed on exit.
+make_tmp() {
+  TMPD="$(mktemp -d)" || exit 1
+  trap 'rm -rf "$TMPD"' EXIT
 }
 
 fetch_run() { # fetch_run <id> <tmp>: jobs.json and log.txt into <tmp>
@@ -476,37 +501,34 @@ cmd_ci_shards() {
   [ "${#ARGS[@]}" -ge 1 ] || usage "ci-shards needs at least one run id"
   local id
   for id in "${ARGS[@]}"; do [[ $id =~ ^[0-9]+$ ]] || usage "not a run id: $id"; done
-  TMPD="$(mktemp -d)" || exit 1
-  trap 'rm -rf "$TMPD"' EXIT
+  make_tmp
   local tmp="$TMPD"
-  local rows=() slow=() k concl step sha n why sum max maxk
+  local rows=() slow=() k concl step sha n why sum max maxk steps nsteps
   for id in "${ARGS[@]}"; do
     fetch_run "$id" "$tmp"
-    local steps; steps="$(shard_steps "$tmp/jobs.json")" || { say "run $id: jq failed"; exit 1; }
-    why=""
-    [ "$(grep -c . <<<"$steps")" -eq 4 ] || why="$(grep -c . <<<"$steps") shard jobs, not 4"
+    steps="$(shard_steps "$tmp/jobs.json")" || { say "run $id: jq failed"; exit 1; }
+    nsteps="$(grep -c . <<<"$steps")"
+    [ "$nsteps" -eq 4 ] || { say "ci-shards: $id not counted ($nsteps shard jobs, not 4)"; continue; }
     local -A st=()
-    sha=""
+    sha="" why=""
     while read -r k concl step s; do
       [ -n "$k" ] || continue
-      [ -n "$why" ] && break
       [ "$concl" = success ] || { why="bats shard $k of 4 concluded $concl"; break; }
       [ "$step" != none ] || { why="bats shard $k of 4 has no Run bats shard step"; break; }
       st[$k]="$step"; sha="$s"
     done <<<"$steps"
-    if [ -n "$why" ]; then say "ci-shards: $id not counted ($why)"; unset st; continue; fi
+    [ -z "$why" ] || { say "ci-shards: $id not counted ($why)"; continue; }
+    split_log "$tmp/log.txt" "$tmp"
     sum=0 max=-1 maxk=0
     for k in 1 2 3 4; do
-      [ -n "${st[$k]:-}" ] || { say "ci-shards: $id not counted (no bats shard $k of 4)"; why=x; break; }
-      n="$(log_text "$tmp/log.txt" "$k" | sed -n "s|^shard $k/4: \([0-9][0-9]*\) files\$|\1|p" | head -n 1)"
+      [ -n "${st[$k]:-}" ] || { say "ci-shards: $id not counted (no bats shard $k of 4)"; continue 2; }
+      n="$(sed -n "s|^shard $k/4: \([0-9][0-9]*\) files\$|\1|p" "$tmp/s$k.txt" | head -n 1)"
       [ -n "$n" ] || { say "run $id: shard $k's log has no 'shard $k/4: <n> files' line"; exit 1; }
       sum=$((sum + n))
       if [ "${st[$k]}" -gt "$max" ]; then max="${st[$k]}"; maxk="$k"; fi
     done
-    [ -z "$why" ] || { unset st; continue; }
     rows+=("| $id | ${sha:0:7} | $sum | ${st[1]} | ${st[2]} | ${st[3]} | ${st[4]} | $max s (shard $maxk) |")
     slow+=("$max")
-    unset st
   done
   [ "${#rows[@]}" -gt 0 ] || { say "no run counted"; exit 3; }
   echo "| run | commit | files | shard 1 s | shard 2 s | shard 3 s | shard 4 s | slowest |"
@@ -514,8 +536,7 @@ cmd_ci_shards() {
   printf '%s\n' "${rows[@]}"
   echo
   local med
-  med="$(printf '%s\n' "${slow[@]}" | sort -n | awk '{ v[NR] = $1 } END {
-    if (NR % 2) print v[(NR + 1) / 2]; else { m = (v[NR / 2] + v[NR / 2 + 1]) / 2; print (m == int(m) ? m : int(m) + 1) } }')"
+  med="$(printf '%s\n' "${slow[@]}" | median)"
   echo "median of the slowest shard over ${#slow[@]} green runs: $med s"
 }
 
@@ -525,8 +546,7 @@ cmd_ci_files() {
   local id="${ARGS[0]}" tree="${ARGS[1]}"
   [[ $id =~ ^[0-9]+$ ]] || usage "not a run id: $id"
   [ -d "$tree/tests" ] || usage "no tests/ in $tree"
-  TMPD="$(mktemp -d)" || exit 1
-  trap 'rm -rf "$TMPD"' EXIT
+  make_tmp
   local tmp="$TMPD"
   gh api "repos/$REPO/actions/runs/$id" >"$tmp/run.json" || { say "gh api failed for run $id"; exit 1; }
   local head; head="$(jq -r '.head_sha // empty' "$tmp/run.json")" || { say "run $id: jq failed"; exit 1; }
@@ -552,8 +572,8 @@ cmd_ci_files() {
   local -A step=()
   while read -r k _ s _; do [ -n "$k" ] && step[$k]="$s"; done < <(shard_steps "$tmp/jobs.json")
   # Membership: the union of the printed lists must be the tree's tests/*.bats.
+  split_log "$tmp/log.txt" "$tmp"
   for k in 1 2 3 4; do
-    log_text "$tmp/log.txt" "$k" >"$tmp/s$k.txt"
     grep -q "^shard $k/4: [0-9]* files$" "$tmp/s$k.txt" || { say "run $id: shard $k has no file list"; exit 1; }
     sed -n "/^shard $k\/4: [0-9]* files\$/,/^[^ ]/p" "$tmp/s$k.txt" | sed -n 's/^  \(tests\/.*\.bats\)$/\1/p' >"$tmp/f$k.txt"
   done
@@ -570,22 +590,21 @@ cmd_ci_files() {
   while read -r cf cc; do cnt[$cf]="$cc"; done <"$tmp/counts.txt"
   echo "ci-files: run $id $what: per-file SUMMED TEST TIMES from --timing (not file walls; two files share each runner)"
   echo
-  local srows=() frows=() f c plan line timed ms np sum i
+  local srows=() frows=() f c plan timed np sum i j
+  local -a ms
   for k in 1 2 3 4; do
     plan="$(sed -n 's/^1\.\.\([0-9][0-9]*\)$/\1/p' "$tmp/s$k.txt" | head -n 1)"
     np="$(sed -n 's/^suite-timing: host nproc=//p' "$tmp/s$k.txt" | tail -n 1)"
-    : >"$tmp/ms$k.txt"
-    while IFS= read -r line; do
-      [[ $line =~ $TIME_RE ]] && echo "${BASH_REMATCH[3]}" >>"$tmp/ms$k.txt"
-    done <"$tmp/s$k.txt"
-    timed="$(grep -c . "$tmp/ms$k.txt")"
+    mapfile -t ms < <(tap_times "$tmp/s$k.txt" | cut -f1)
+    timed="${#ms[@]}"
     [ "$timed" -gt 0 ] || { say "run $id: shard $k has no timed TAP line (did it run bats --timing?)"; exit 1; }
     local total=0 fn=0 tms=0
     i=0
     while IFS= read -r f; do
       c="${cnt[$f]:-}"
       [[ $c =~ ^[0-9]+$ ]] || { say "bats --count failed on $tree/$f"; exit 1; }
-      sum="$(sed -n "$((i + 1)),$((i + c))p" "$tmp/ms$k.txt" | awk '{ s += $1 } END { print s + 0 }')"
+      sum=0
+      for ((j = i; j < i + c && j < timed; j++)); do sum=$((sum + ms[j])); done
       i=$((i + c)); total=$((total + c)); fn=$((fn + 1)); tms=$((tms + sum))
       frows+=("$sum|$f|$k|$c")
     done <"$tmp/f$k.txt"

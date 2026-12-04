@@ -82,7 +82,6 @@ def _name_for(template, shard):
 def test_bats_job_names_are_the_ruleset_contexts(job, run_step):
     names = [_name_for(job["name"], k) for k in job["strategy"]["matrix"]["shard"]]
     assert names == CONTEXTS
-    assert set(names) == set(CONTEXTS)
     assert job["strategy"]["fail-fast"] is False
     assert str(run_step["env"]["SHARDS"]) == "4"
 
@@ -105,12 +104,15 @@ def test_four_shards_partition_tests_bats(shard_args):
     assert sorted(files) == glob
 
 
+def _bats_line(run_step):
+    return [ln for ln in run_step["run"].splitlines() if ln.strip()][-1]
+
+
 def test_bats_call_flags_and_verdict(run_step, shard_args):
     for k in range(1, 5):
         flags = [a for a in shard_args[k] if not a.endswith(".bats")]
         assert flags == ["--timing", "--jobs", "2", "--no-parallelize-within-files"]
-    last = [ln for ln in run_step["run"].splitlines() if ln.strip()][-1]
-    assert last.strip().startswith("bats ")
+    assert _bats_line(run_step).strip().startswith("bats ")
     assert "continue-on-error" not in run_step
 
 
@@ -129,8 +131,7 @@ def _norm(s):
 
 def test_quoted_bats_command_matches_the_run_line(text, run_step):
     """A consistency pin: every place that quotes the CI bats command quotes the run line."""
-    last = [ln for ln in run_step["run"].splitlines() if ln.strip()][-1]
-    cmd = _norm(last.replace('"${files[@]}"', ""))
+    cmd = _norm(_bats_line(run_step).replace('"${files[@]}"', ""))
     header = []
     for ln in text.splitlines():
         if not ln.startswith("#"):

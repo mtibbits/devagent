@@ -333,9 +333,10 @@ EOF
   [[ "$output" == *"| tests/c.bats | 3 | 3 | 0.6 |"* ]]
   [[ "$output" == *"| tests/a.bats | 1 | 2 | 0.2 |"* ]]
   [[ "$output" == *"| tests/e.bats | 1 | 2 | 0.0 |"* ]]
-  run bash -c "PATH='$BIN:$PATH' bash '$ST' ci-files -R o/r 201 '$TREE' | grep '^| tests/' | cut -d'|' -f2"
-  [ "${lines[0]}" = " tests/c.bats " ]
-  [ "${lines[1]}" = " tests/a.bats " ]
+  local -a order
+  mapfile -t order < <(grep '^| tests/' <<<"$output" | cut -d'|' -f2)
+  [ "${order[0]}" = " tests/c.bats " ]
+  [ "${order[1]}" = " tests/a.bats " ]
 }
 
 @test "ci-files: refuses the wrong tree, a plan mismatch, a log without --timing, a membership gap" {
@@ -366,7 +367,6 @@ EOF
   stub_gh
   mktree
   local base head
-  base="$(git -C "$TREE" rev-parse HEAD)"
   git -C "$TREE" checkout -qb side
   git -C "$TREE" -c user.name=t -c user.email=t@t commit -q --allow-empty -m side
   head="$(git -C "$TREE" rev-parse HEAD)"
