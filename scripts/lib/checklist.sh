@@ -107,10 +107,14 @@ _checklist_scope_start() {
 # 0; when awk fails (an unreadable or missing file) they set 0, which is what
 # the callers read of the wrapper's empty output.
 #
-# _checklist_active_into <file>: _CL_ACTIVE = _checklist_active_start's answer,
-# from a scope pass whose empty target matches no row (_CL_START is then 0).
+# _checklist_active_into <file>: _CL_ACTIVE = _checklist_active_start's answer.
+# Its own heading-only program, not a scope pass: the scope pass's row match
+# warns on invalid multibyte data under gawk and a UTF-8 locale, where today's
+# active lookup is silent.
 _checklist_active_into() {
-  _checklist_scope_into "$1" "" num
+  _CL_ACTIVE="$(awk '/^## Revision / { last = NR } END { print last + 0 }' "$1")" || _CL_ACTIVE=0
+  [ -n "$_CL_ACTIVE" ] || _CL_ACTIVE=0
+  return 0
 }
 
 # _checklist_scope_into <file> <target> num|name: in ONE awk pass,

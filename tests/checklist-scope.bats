@@ -155,7 +155,11 @@ call() {
   local fx="\$1"; shift
   local rc=0
   ( "\$@" ) > "\$W/o" 2> "\$W/e" || rc=\$?
-  printf '== %s %s rc=%s\n' "\$fx" "\$*" "\$rc"; cat "\$W/o"; echo '-- err'; cat "\$W/e"; echo '-- file'
+  # gawk under a UTF-8 locale (the Git Bash CI job) warns on a fixture's
+  # invalid bytes, citing the awk program's line, which differs from base's
+  # programs: every warning is still compared, its program line is not
+  printf '== %s %s rc=%s\n' "\$fx" "\$*" "\$rc"; cat "\$W/o"; echo '-- err'
+  sed 's/ cmd\. line:[0-9]*:/ cmd. line:N:/' "\$W/e"; echo '-- file'
   [ ! -e "\$W/checklist.md" ] || od -An -c "\$W/checklist.md" 2>&1
 }
 for fx in $(printf '%s ' "${CORPUS[@]}"); do
