@@ -198,17 +198,17 @@ _refused() {
 
 @test "fail closed: an unreadable record, a numberless STUCK, a failed list and a missing log are refused with their ids" {
   local before
-  if [ "$(id -u)" != 0 ]; then
-    _asked improve
-    before="$(_snap)"
-    chmod 000 "$REC"
-    _answer toy Issue-7 01 a
-    chmod 644 "$REC"
-    _refused unreadable
-    [ "$(_snap)" = "$before" ]
-    rm -rf "${DEVDOC:?}" "${DA_HOME:?}/state"/*
-    _toy
-  fi
+  # A record that cannot be read: a directory in its place (portable; chmod does
+  # not deny on NTFS).
+  _asked improve
+  rm "$REC"
+  mkdir "$REC"
+  before="$(_snap)"
+  _answer toy Issue-7 01 a
+  _refused unreadable
+  [ "$(_snap)" = "$before" ]
+  rm -rf "${DEVDOC:?}" "${DA_HOME:?}/state"/*
+  _toy
   # A block with neither Option: nor Text:, under --finish.
   _held
   printf '\n## Answer\n\nAnswered:    2026-12-04T10:00:00-05:00\n' >> "$D/STUCK"
@@ -264,12 +264,12 @@ _refused() {
   [ "$status" -eq 3 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
   [[ "$(tail -1 <<<"$stderr")" == "answer.sh: cannot "* ]]
   [ "$(_snap)" = "$before" ]
-  [ "$(id -u)" != 0 ] || skip "root ignores the directory mode"
+  # An uncreatable questions/: a regular file in its place (portable; chmod does
+  # not deny on NTFS).
   [ ! -e "$D/questions" ]
-  chmod 555 "$D"
+  printf 'not a directory\n' > "$D/questions"
   before="$(_snap)"
   _answer toy Issue-7 01 a
-  chmod 755 "$D"
   [ "$status" -eq 3 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
   [[ "$(tail -1 <<<"$stderr")" == "answer.sh: cannot "* ]]
   [ "$(_snap)" = "$before" ]
@@ -430,7 +430,7 @@ SH
   python3 -c 'import sys; sys.stdout.buffer.write(("é" * 2000).encode())' > "$t/long.txt"
   _answer toy Issue-7 01 --text-file "$t/long.txt"
   [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
-  [ "$(grep '^Text:' "$(R1)" | cut -c14- | python3 -X utf8 -c 'import sys; print(len(sys.stdin.buffer.read().decode().rstrip("\n")))')" -eq 2000 ]
+  [ "$(grep '^Text:' "$(R1)" | cut -c14- | python3 -X utf8 -c 'import sys; print(len(sys.stdin.buffer.read().decode().rstrip("\n")))' | tr -d '\r')" -eq 2000 ]
 }
 
 @test "which: a STUCK and a leftover record with its number → the STUCK is answered and the record replaced" {
@@ -779,4 +779,24 @@ _race() {
   [[ "$stderr" == *"$D/questions/.lock"* ]]
   [[ "$(tail -1 <<<"$stderr")" == "answer.sh: the question lock is busy: "* ]]
   [ "$(_snap)" = "$before" ]
+}
+
+@test "reopen: after the hand reopen of an answer and a new hold, a new answer returns the row and logs it" {
+  _held
+  # The first answer stops after the row (the move fails), so its log entry exists.
+  _mv_shim "/questions/01-improve.md"
+  PATH="$SHIM:$PATH" _answer toy Issue-7 01 a
+  [ "$status" -eq 5 ]
+  # The reference's hand reopen: the block goes, from its `## Answer` line to
+  # the end of the file; then the step holds again (a re-entry marks the row [?]).
+  sed -i '/^## Answer$/,$d' "$D/STUCK"
+  DEVAGENT_UNATTENDED=1 run "$S/hold.sh" toy Issue-7 --step improve --no-ask
+  [ "$status" -eq 0 ] || { echo "hold rc=$status out=$output" >&2; return 1; }
+  grep -q '^- \[?\]  5\. improve$' "$CK"
+  _answer toy Issue-7 01 b
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  grep -q '^- \[P\]  5\. improve$' "$CK"
+  [ "$(grep -c '  answer: answered question 01 (b); resume$' "$CK")" -eq 1 ]
+  [ "$(_field detail)" = "operator question 01 at improve; answered b; resume" ]
+  grep -qx 'Option:      b' "$(R1)"
 }

@@ -368,11 +368,20 @@ if [[ "$q_state" == unfinished ]]; then
       || log_append "$issue_dir" answer "question $nn2 action $tag $tag_value done"
   fi
 
-  # 5. The held row, then the log entry that carries the resume decision.
-  if ! grep -qE "$entry_re" "$checklist"; then
+  # 5. The held row, then the log entry that carries the resume decision. An
+  # entry for <NN> means this stage is done, unless the STUCK's row still reads
+  # [?]: the row is marked before the entry is written, so that entry is an
+  # earlier answer's, reopened by hand and held again.
+  need_entry=1
+  ! grep -qE "$entry_re" "$checklist" || need_entry=0
+  mark=""
+  if (( is_stuck )); then
+    mark="$(checklist_active_step_state_by_name "$checklist" "$q_step" 2>/dev/null)" || mark=""
+    [[ "$mark" != "?" ]] || need_entry=1
+  fi
+  if (( need_entry )); then
     suffix="no resume"
     if (( is_stuck )); then
-      mark="$(checklist_active_step_state_by_name "$checklist" "$q_step" 2>/dev/null)" || mark=""
       if [[ -n "$mark" && "$mark" != x && "$mark" != - ]]; then
         want='~'
         if _is_parked; then want=P suffix=resume; fi
@@ -399,7 +408,7 @@ if [[ "$q_state" == unfinished ]]; then
   # 7. Done: the answer can now be read.
   _append "$target" "$(_kv Done "$(date -Iseconds)")"
 fi
-_ANSWER_STAGE=done
+_ANSWER_STAGE="done"
 
 # 8. The answered line, then Notified:.
 suffix="$(sed -nE "s/${entry_re}.*; (resume|no resume)"$'\r'"?\$/\\1/p" "$checklist" | tail -n 1)"
