@@ -21,6 +21,19 @@ source "$PLUGIN_ROOT/scripts/lib/checklist.sh"
 source "$PLUGIN_ROOT/scripts/lib/permission.sh"
 # shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/devdoc-repo.sh"   # #1148: the not-pushed line
+# shellcheck source=/dev/null
+source "$PLUGIN_ROOT/scripts/lib/question-actions.sh"
+
+# _devdoc_dir <project> (#1244): put the project's devdoc_dir, as the config
+# gives it, in DEVDOC_DIR_OF[<project>] ("" when it gives none). Each config
+# read is a python3 run and two readers want the value (the parked issues'
+# question report, then _devdoc_lines), so it is read once and kept. Call it
+# bare: a value kept inside `$( ... )` is lost.
+declare -A DEVDOC_DIR_OF=()
+_devdoc_dir() {
+  [[ -z "${DEVDOC_DIR_OF[$1]+x}" ]] || return 0
+  DEVDOC_DIR_OF[$1]="$(config_get_project_field "$1" devdoc_dir 2>/dev/null || true)"
+}
 
 _print_one() {
   local project="$1"
@@ -50,11 +63,27 @@ _print_one() {
       reason="$(awk -F': *' '/^Reason:/{ $1=""; sub(/^ /,""); print; exit }' "$issue_dir/STUCK")"
       echo "  STUCK: $reason"
     fi
+    # #1244: what waits on the operator in the active issue. The file tests
+    # come first: with neither a STUCK nor a questions/ directory, no fork.
+    if [[ -n "$issue_dir" ]] && question_present "$issue_dir"; then
+      question_report "$project" "$active" "$issue_dir" "    " \
+        || warn "cannot list the questions of $issue_dir"
+    fi
   fi
 
-  local parked
-  parked="$(state_list_parked "$project" | paste -sd, -)"
-  if [[ -n "$parked" ]]; then echo "  Parked: $parked"; fi
+  local -a issues=()
+  mapfile -t issues < <(state_list_parked "$project")
+  if (( ${#issues[@]} )); then
+    local joined
+    printf -v joined '%s,' "${issues[@]}"
+    echo "  Parked: ${joined%,}"
+    # #1244: and in each parked issue, under the devdoc_dir this run reads once.
+    _devdoc_dir "$project"
+    if [[ -n "${DEVDOC_DIR_OF[$project]}" ]]; then
+      question_report_parked --devdoc "${DEVDOC_DIR_OF[$project]}" "$project" "    " "${issues[@]}" \
+        || warn "cannot list the questions of a parked issue of $project"
+    fi
+  fi
 }
 
 # _devdoc_lines <project>… — #1148: one line for each devDoc repository the named
@@ -71,7 +100,7 @@ _devdoc_lines() {
   local -A top_of=() need=() inscope=() named=() seen=()
   for p in "$@"; do
     named[$p]=1
-    dir="$(config_get_project_field "$p" devdoc_dir 2>/dev/null)" || continue
+    _devdoc_dir "$p"; dir="${DEVDOC_DIR_OF[$p]}"
     [[ -n "$dir" ]] || continue
     devdoc_sync_repo "$dir" || continue
     top_of[$p]="$DEVDOC_SYNC_TOP"; need[$DEVDOC_SYNC_TOP]=1

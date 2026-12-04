@@ -759,22 +759,25 @@ hold_guard() {
 # hold_refuse <caller> <issue-dir> — #963: the one refusal for a command that
 # would undo an operator-question hold; hold_guard is the usual entry point.
 # Prints three lines on stderr (nothing on stdout) — the STUCK path and the
-# answer line: for an unfinished answer (a `## Answer` line) the answer line
-# with its last field replaced by `--finish`, else STUCK's own `## How to
+# answer line: for an answered STUCK (question_answered) question_finish_line's
+# `--finish` form of the STUCK's answer line, else STUCK's own `## How to
 # answer` line, else a pointer to that section — and exits `operator-question`.
 # Never returns. Sources refusals.sh and question-actions.sh on demand, so
 # checklist.sh's own contract (paths.sh + io.sh) stands.
 hold_refuse() {
   local caller="$1" d="${2%"${2##*[!/]}"}" lib="${BASH_SOURCE[0]%/*}" line code stuck
+  local -a f=()
   stuck="$d/STUCK"
   # shellcheck source=/dev/null
   declare -F trust_exit_code >/dev/null || source "$lib/refusals.sh"
   # shellcheck source=/dev/null
   declare -F question_answer_line >/dev/null || source "$lib/question-actions.sh"
   if line="$(question_answer_line "$stuck")"; then
-    question_answered "$stuck" && line="${line% *} --finish"
+    # The answer line's fields: `/devagent:answer <project> <issue> <NN> <id>`.
+    IFS=' ' read -r -a f <<< "$line"
+    question_answered "$stuck" && line="$(question_finish_line "${f[1]-}" "${f[2]-}" "${f[3]-}" || true)"
   else
-    line="(no answer line; read the STUCK's ## How to answer section)"
+    line="$(question_finish_line || true)"
   fi
   {
     printf '%s: %s is held on an operator question; nothing was changed.\n' "$caller" "${d##*/}"

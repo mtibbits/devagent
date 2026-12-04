@@ -285,7 +285,7 @@ Last good:   4 scope" ]
   _lib
   mkdir -p "$D/questions"
   question_render "$BATS_TEST_TMPDIR/q.md" toy Issue-7 improve 5 r "4 scope" 01 t > "$D/questions/01-improve.md"
-  printf '\n## Answer\n\na\n' >> "$D/questions/01-improve.md"
+  printf '\n## Answer\n\na\nDone:        t\n' >> "$D/questions/01-improve.md"
   local a b
   a="$(sha256sum < "$D/questions/01-improve.md")"
   run "$H" toy Issue-7 --step improve --reason r --question-file "$BATS_TEST_TMPDIR/q.md"

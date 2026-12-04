@@ -711,7 +711,7 @@ Issue-676/
 ├── evidence/                            # #1097: <YYYY-MM-DD>-gitbash-<stem>-<sha>.txt, a hand-run Git Bash transcript (line 1 the pinned head), the fallback preship rule 1a accepts
 ├── revisions/                           # populated by /devagent:revise
 │   └── r2/comments.md
-├── questions/                           # #962: open in-session question records (<NN>-<step>.md) and .lock
+├── questions/                           # #962, #1244: in-session question records (<NN>-<step>.md), the .performed-<NN>-<tag> markers of options whose action has run (§7.6), and .lock
 ├── STUCK                                # sentinel; present iff a step is [!] or the issue is held on an operator question (§5.3)
 └── QUARANTINE                           # #714: cache of a tracker-anchored hold (scripts/lib/quarantine.sh)
 ```
@@ -1010,7 +1010,13 @@ doctor lists `separate_identity`, `signatures` and `system_policy
 or work around it), 10 asks for a retry; 6, 7 and 11 are emitted by #714's
 quarantine, 8 is reserved for #719, and `operator-question` (#962) is
 `/devagent:next`'s exit while the issue is held on an operator question, and
-(#963) the exit of the commands that would undo the hold (§5.3 "Guards"). The
+(#963) the exit of the commands that would undo the hold (§5.3 "Guards"). One
+`operator-question` exit holds nothing (#1244): an unattended `/devagent:next`
+that stops on the current step's unfinished or unreadable blocking record
+writes no STUCK and no `hold` line and parks nothing, so a launcher reads the
+stop's first line on stdout, `UNFINISHED ANSWER: <path>` or
+`UNREADABLE QUESTION: <path>`, and does not look for a STUCK or a `hold` line
+(§7.2). The
 registry is `scripts/lib/refusals.sh`; `commands/pull.md` carries the table and
 each code's consumer action. Two rows are emitted with no trust policy and no
 quarantine marker: `operator-question`, and `leak-held` (#966), the leak gate's
@@ -1200,8 +1206,9 @@ could undo the hold refuse it through one guard, `hold_guard` (which calls
 before any fetch), switch (a held target, before the park), resume, revise
 (with or without `--retier`), unstuck and checklist-unstuck (even with a `[!]`
 in an older revision block), stuck and checklist-stuck. Each changes nothing,
-prints the STUCK path and its answer line (for an unfinished answer, the
-answer line ending `--finish`), and exits `operator-question` (§3.8). sync
+prints the STUCK path and its answer line (for an answered STUCK, the finish
+line of "Open, unfinished, done" below, which ends `--finish`), and exits
+`operator-question` (§3.8). sync
 leaves the closeout row the STUCK's `Step:` names at `[?]` (no readable
 `Step:`: no closeout row is flipped), and reap emits no candidate for it.
 stuck and checklist-stuck make the check and the STUCK write under the
@@ -1247,17 +1254,67 @@ an option (`` - `<id>` ``, at most one `(recommended)` and exactly one in all,
 an optional registered `[<tag>: <value>]`, the text). `NN` is the question's
 number: one more than the highest among `questions/` names, the STUCK's answer
 line and the checklist log's `question NN` entries, so a removed STUCK never
-frees its number. The answer line is read only after `## How to answer`. A
-question STUCK is answered when it has a `## Answer` line (#964 writes it).
+frees its number. The answer line is read only after `## How to answer`.
+
+**Open, unfinished, done (#1244).** A question is a question STUCK or a record
+`questions/<NN>-<step>.md`. Its state is read from its `## Answer` block:
+
+- `open`: no line equal to `## Answer`;
+- `unfinished`: that line, and no `Done:` line after it;
+- `done`: a `Done:` line after it.
+
+The reader strips CR, finds the first line equal to `## Answer`, and matches
+`^<Key>:[ ]+([^ ].*)$` only after it. So a `Done:` line in `## Evidence`, or inside
+a `Text:` value, finishes nothing, a `## Answers` heading is not an answer, and
+a label with only padding after it has no value: a blank `Done:` finishes
+nothing.
+`question_state <file>` in `scripts/lib/question-actions.sh` is the one
+definition, and every caller reads it: it prints the state, and for a file it
+cannot read it prints nothing and returns 1, which a caller treats as
+unfinished, never as open. A question is answered when its state is not `open`
+(`question_answered`). #964 writes the block and documents its format; the
+readers use three of its keys, `Option:`, `Text:` and `Done:`, and
+`question_answer_value <file> <Key>` prints a key's first value. The line that
+finishes an answer has one builder, `question_finish_line`:
+`/devagent:answer <project> <issue> <NN> --finish`, or, for a STUCK with no
+answer line, `(no answer line; read the STUCK's ## How to answer section)`.
+
+`question_list <issue-dir>` prints one line per question, in number order:
+
+    <state><TAB><NN><TAB><step><TAB>blocking|notify-only<TAB><path>
+
+It lists the question STUCK and every `questions/<NN>-*.md`, and leaves out an
+open record with the STUCK's number (what a hold's takeover left behind).
+`<state>` is `question_state`'s, or `unfinished` for a file that cannot be
+read. `<NN>` is a record's file-name number, and the STUCK's is its answer
+line's. `<step>` is the step name of the `Step:` header; a record with no
+readable header takes its file name's. `notify-only` means a `Blocking: no`
+header line. A field with no value is `-`, so no field is empty.
 
 **Open record (#962).** An interactive ask writes the same text to
 `questions/<NN>-<step>.md`; it is open while it has no `Blocking: no` header
-line and no `## Answer` line. A hold takes over the step's open record: the
+line and its state is `open`. A hold takes over the step's open record: the
 STUCK keeps its number and the record is removed.
 
 **One stop at a time.** hold.sh refuses (exit 2, `one-stop`) on any STUCK but
 an unanswered question STUCK for the same step, which it treats as a re-entry
 that finishes an interrupted hold.
+
+**An unfinished answer is not asked again (#1244).** In either mode hold.sh
+also refuses, with exit 2 and nothing written, a step that has a blocking
+record `questions/<NN>-<step>.md` whose answer is not finished. The
+lowest-numbered such record decides the refusal: `unfinished` when its state
+is `unfinished`, `unreadable` when it cannot be read:
+
+    hold.sh: refused (unfinished): the step has an unfinished answer; finish it with /devagent:answer … --finish
+    hold.sh: refused (unreadable): cannot read <path>; fix it, then retry
+
+The record is found by its file name, as the open record is, so the ask and
+the refusal never disagree on a record. A notify-only record (`Blocking: no`)
+causes neither refusal, and neither does a done one. `/devagent:next` stops on
+the same record before it dispatches the step (§7.2). The finish line names
+`/devagent:answer`, which #964 adds; until then the hand remedy is in
+`skills/next/references/operator-questions.md`.
 
 ## 6. Commands
 
@@ -1462,10 +1519,10 @@ omits.
 | Command | Behavior |
 |---|---|
 | `/devagent:init <project>` | Interactive bootstrap of a new `project.<name>` entry |
-| `/devagent:where [project]` | Reports active issue + last step + next step; offers "Continue?" but does **not** execute |
+| `/devagent:where [project]` | Reports active issue + last step + next step; offers "Continue?" but does **not** execute. Lists what waits on the operator in the active issue and in each parked one (#1244, below) |
 | `/devagent:next [project]` | Executes the next actionable step on the active issue |
 | `/devagent:use <project>` | Deliberately switches the global active-project pointer (`state/_active.toml`), then prints the resolved state (#349). The one arg-driven pointer writer; warns when a `DEVAGENT_ACTIVE_PROJECT` env pin shadows the change (env beats the pointer for this session, #434) |
-| `/devagent:status [project\|--all]` | Multi-project dashboard: active, stuck, parked, idle; then one line per devDoc repository with commits not on origin (#1148, below) |
+| `/devagent:status [project\|--all]` | Multi-project dashboard: active, stuck, parked, idle, and what waits on the operator in each active and parked issue (#1244, below); then one line per devDoc repository with commits not on origin (#1148, below) |
 | `/devagent:launch --list` | One table of every Claude session (interactive and background) on this machine and each `[hosts.<name>]` machine, queried in parallel over one hardened ssh call; blocked/failed background sessions flagged first, with the resume/remove commands to run by hand. `--watch [SECS]` redraws in a terminal only (#1152) |
 | `/devagent:catchup [issue]` | Synthesizes issue.md + imPlan + actualWork + last comments + last 5 log entries into one-screen rehydration |
 | `/devagent:park [issue] [--reason "<text>"]` | Marks `[P]`, saves state, clears `active_issue`. `--reason` (#962) is appended to the park's log entry, which also records the marked row and its earlier mark: `park: issue parked (row 5 improve was [~]): <reason>`. An issue held on an operator question keeps its `[?]` row (no `[P]`) |
@@ -1486,6 +1543,47 @@ omits.
 | `/devagent:milestones [project] [--issue <issue-id> \| --all] [--json]` | Prints each issue's dated milestones (tracker opened/closed, linked MRs opened/merged, checklist steps, parks, revisions) and spans; read-only (see §13.5) |
 | `/devagent:actuals [--archive DIR] [--project P] [--out PATH \| --stdout] [--if-stale]` | Builds `<devagent_home>/actuals.json`, the per-issue actuals (tokens, time, sessions, dated milestones) the portfolio reads (see §13.6) |
 | `/devagent:auth <create\|store\|rotate\|destroy\|status> [project] [backend]` | Auth subsystem entry points |
+
+**What waits on the operator (#1244).** `where` and `status` print one report
+for an issue, `question_report` in `scripts/lib/question-actions.sh`, from
+`question_list` (§5.3) and in its order:
+
+    held: <issue> question <NN> at <step> [<row mark>]: <STUCK path>
+      Reason: <the Reason: value | (no reason)>
+      Answer: <the ## How to answer line | (no answer line)>
+    open question: <issue> <NN> at <step>[ (notify-only)]: <record path>
+    unfinished answer: <issue> <NN> at <step>: <path>
+      Finish: /devagent:answer <project> <issue> <NN> --finish
+    unreadable question: <issue> <NN>: <path>
+
+A question STUCK is `held:` in every state, because while it exists it stops
+`next` and the guarded commands that would undo the hold (§5.3 "Guards");
+`where`, `status` and `checklist-log` still run. Once it is answered (§5.3), a
+`Finish:` line stands in place of its `Answer:` line. `<row mark>` is the
+mark, in its brackets, of the row
+the STUCK's `Step:` names in the active revision block (`[?]` after a hold), or
+`[no row]`. A STUCK with no answer line has `-` for `<NN>`; once it is
+answered, its `Finish:` line is the pointer `question_finish_line` prints
+(§5.3). A record that is not done is `open question:` (`(notify-only)` for one
+with `Blocking: no`) or `unfinished answer:`; one that cannot be read is
+`unreadable question:`; a done record has no line. A STUCK of any other kind
+is shown as before.
+
+`/devagent:where` prints `Questions:` and the active issue's report, indented
+two spaces, after `Current step:` (or after `All steps complete.`), and
+nothing when the report is empty. While the active issue is held, and while
+the current step has an unfinished or unreadable blocking record (or its
+questions cannot be listed), it leaves out the `Run /devagent:next to execute
+the next step.` hint, because `next` would stop there: the report's `Answer:`
+or `Finish:` line is what moves the issue. Under its `Parked:` line it prints
+each parked issue's report, indented two spaces. `/devagent:status` prints the
+active issue's report under its `Active:` line, after the `STUCK:` line it
+keeps, and each parked issue's under `Parked:`, all indented four spaces. With
+no question, both print what they printed before. The report writes nothing.
+No reader runs for an issue that has neither a STUCK nor a `questions/`
+directory, and a project's devdoc directory is read for its parked issues
+only when it has one (`status` reads it once, for this and for the not-pushed
+line). A report that fails is one warning on stderr, and the command goes on.
 
 **The devDoc not-pushed line (#1148).** After the project blocks (`--all`: after
 every block; `<project>`: after its own), `/devagent:status` prints one line for
@@ -1543,6 +1641,32 @@ Next up: step 10 (quality). Continue? [Y/n/skip/stuck]
   session relays the question path and never follows `CHAIN:`. An `ASK:` block
   (an interactive ask by a script-backed step) also ends the call, with exit 0:
   the session asks, records the reply, then runs the printed continue line.
+- Continue past an answer the operator has not finished (#1244). In two
+  cases `next` dispatches nothing further, prints no `CHAIN:`, and prints this
+  block, whose finish line is `question_finish_line`'s (§5.3):
+
+      UNFINISHED ANSWER: <path>
+        Finish:   /devagent:answer <project> <issue> <NN> --finish
+
+  1. The question STUCK is answered (§5.3: its state is `unfinished` or
+     `done`). The block stands in place of the `OPERATOR QUESTION:` lines and
+     no hold is run. The exit is `operator-question` with the unattended
+     marker unset or set, as for any held issue: the issue is held while its
+     STUCK exists.
+  2. The step `next` is about to run, or a script step it has just run, has a
+     blocking record `questions/<NN>-<step>.md` whose state is `unfinished`
+     (§5.3; the lowest-numbered one is named). The question is not asked
+     again and nothing further is run. The exit is 0 with the marker unset,
+     and `operator-question` with it set, where only the operator can finish
+     the answer. After a script step that exited non-zero, that step's status
+     is the exit.
+
+  A record that cannot be read stops case 2 the same way, with the same
+  exits and the one line `UNREADABLE QUESTION: <path>`. A notify-only record
+  (`Blocking: no`) never stops `next`, and neither does a done one. The
+  session relays the path and stops; it never runs the `Finish:` line itself
+  (`/devagent:answer` arrives with #964; until then the hand remedy is in
+  `skills/next/references/operator-questions.md`).
 - Continue past a step whose script exits non-zero.
 - Override `$NOTE`. `$NOTE` is preserved across the chain and passed
   to each step verbatim.
@@ -1803,6 +1927,10 @@ read the value, and never sets the variable itself. Every reader asks
 variable. The hold helper (#962) reads it: it asks in the session when the
 marker is unset and holds the issue when it is set, and `/devagent:next` holds
 an open record for the current step instead of printing `ASK:` when it is set.
+With it set, `/devagent:next` also exits `operator-question` on the current
+step's unfinished or unreadable blocking record (#1244); that exit holds
+nothing (no STUCK, no park, no `hold` line), and the launcher reads the stop's
+first line on stdout instead of looking for a STUCK or a `hold` line (§7.2).
 The other readers arrive with later issues: the watchdog watches only marked
 sessions (#932); the answer command (#964), grants
 (#965) and the leak gate's re-record command (#966) refuse to run in a marked
@@ -3110,6 +3238,75 @@ here:
 
 An option that performs an action records `questions/.performed-<NN>-<tag>`
 once it has run, so a repeated answer never performs it twice.
+`question_action_perform <tag> <value> <project> <issue> <NN>` takes the
+question lock for the perform, and the lock is not re-entrant. A caller that
+already holds it (#964's answer command holds it for the whole answer) calls
+`question_action_perform_held` with the same arguments: the same marker
+test, check, perform and statuses, with no lock taken or released.
+
+**A step reads its answer (#1244).** `answer_for_step <issue-dir> <step>
+[--blocking | --notify-only]` in `scripts/lib/question-actions.sh` finds the
+answer `<step>` has yet to act on. Of `question_list`'s records (§5.3; never
+the STUCK) it keeps those whose step is `<step>` and whose state is `done`;
+`--blocking` keeps only the blocking ones and `--notify-only` only those with
+`Blocking: no`. The `Step:` header decides the step, and the file name only
+stands in for a missing header. It takes the record with the highest number
+and prints
+
+    <record path><TAB><option id | (none)>
+
+with `(none)` for an answer that names no option (a text-only answer). It
+prints nothing when there is no such record, or when the checklist log holds
+that record's acted-on line. The newest done answer supersedes every older one
+for the step: an older answer is never returned, acted on or not. It returns
+0; 2, printing nothing, for a wrong call; 1, printing nothing, when the list
+fails or when `checklist.md` is there and cannot be read. A log it cannot read
+is "cannot tell", never "not acted on"; a missing `checklist.md` holds no line.
+
+A step that has acted on its answer logs it through `checklist-log.sh`, which
+writes
+
+    - <ts>  <step>: acted on question <NN> (<option id>|text)
+
+`<NN>` is the record's file-name number, zero-padded as in the name, and the
+parentheses hold the option id, or `text` for a text-only answer. The reader
+matches
+
+    ^- [0-9-]+ [0-9:]+  [^ :]+: acted on question <NN> \(
+
+so a message that quotes the phrase later in its text does not count, and
+neither does the number without its padding. The command a step runs is in
+`skills/next/references/operator-questions.md`.
+
+The steps that ask are run by the model, which runs only `scripts/*` files,
+so the reader has a door:
+
+    answer-for-step.sh <project> <issue> <step> [--blocking | --notify-only]
+
+`scripts/answer-for-step.sh` checks its arguments, finds the issue directory
+and prints `answer_for_step`'s line; it has no reader of its own. The project,
+the issue and the step come from the arguments alone, never from the active
+issue. It writes nothing, takes no lock, makes no trust or quarantine check,
+and answers the same with the unattended marker set.
+
+- `0`: the line, or nothing when the step has no answer to act on.
+- `1`: it cannot tell: the project's devdoc directory does not resolve, the
+  questions cannot be listed (a `questions` entry that is not a directory it
+  can list included), the checklist log (`checklist.md`) is there and cannot
+  be read, or the answer's `Option:` value is neither an option id nor
+  `(none)`. A message is on stderr and nothing on stdout. The caller
+  stops and reports, and never takes this for "no answer".
+- `2`: a usage error: not exactly three words beside the flag, an empty step,
+  an unknown flag or a second one, an issue id that is not one path component,
+  an unknown project, an issue with no directory, a step the issue's
+  checklist does not name. The line
+  `answer-for-step.sh: usage: answer-for-step.sh <project> <issue> <step> [--blocking | --notify-only]`
+  is on stderr and nothing on stdout.
+
+The readers, the door and the stops (§5.3, §7.2) take any record with a
+`## Answer` block and a `Done:` line as the operator's; nothing checks who
+wrote it. Like the guards (§5.3), they keep a model from asking or acting
+twice by accident; they are not a security boundary.
 
 ## 8. Permission gates
 

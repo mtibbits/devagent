@@ -473,11 +473,15 @@ tracker.
   context saved. Pulling a displaced issue again restores its context;
   pulling an issue the operator parked starts it fresh. {refines: SR-2}
 - FR-55: devagent's where reports the active issue, its current and next
-  step, any STUCK reason and the parked issues, and runs nothing; catchup
+  step, any STUCK reason and the parked issues, and what waits on the
+  operator in the active and each parked issue (a held question, open
+  questions, unfinished answers and unreadable question records), and runs
+  nothing; catchup
   shows one issue on one screen from its issue text, plan, actual-work
   record, recent comments and recent log entries. {refines: SR-2}
 - FR-56: devagent's status shows active, stuck and parked issues for one
-  project or all; history prints the checklist logs merged in time order;
+  project or all, with what waits on the operator in each active and parked
+  issue; history prints the checklist logs merged in time order;
   grep searches a project's per-issue artifacts, naming each hit's issue
   dir. {refines: SR-4}
 - FR-57: With the opt-in rehydrate hook on, a session start prints the
@@ -830,6 +834,11 @@ Partly delivered. A requirement here that is not built yet starts with
   machine-local notifications file. In an interactive session it asks the
   same question there. Only recording the operator's answer releases a hold,
   and the ready list leaves held issues out. {refines: SR-21}
+- FR-145: A question's state is open, unfinished or done, read from its
+  answer block by one reader. devagent never asks again for a step whose
+  blocking question has an unfinished or unreadable answer: the hold refuses
+  and next stops. A step reads the answer it has yet to act on through a
+  read-only door that says when it cannot tell. {refines: SR-21}
 - FR-126: The scope step splits an issue whose production code, or production
   code plus tests, exceeds the configured size thresholds, files the pieces
   through the capture pipeline, and holds when no split works; an issue is
