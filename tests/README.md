@@ -127,7 +127,9 @@ gh run list -R mtibbits/devagent --workflow "test suite" --branch master --statu
   -L 20 --json databaseId,headSha
 scripts/ci/suite-timing.sh ci-shards -R mtibbits/devagent <run-id>...
 # Per-file summed test times of one run whose shards ran --timing, counted in a
-# tree checked out at that run's commit:
+# tree checked out at that run's commit. For a pull_request run that commit is
+# GitHub's merge of the PR into its base: git fetch origin pull/<N>/merge, then
+# git checkout --detach FETCH_HEAD (or git merge --no-ff <head> on the base).
 scripts/ci/suite-timing.sh ci-files -R mtibbits/devagent <run-id> <tree>
 ```
 

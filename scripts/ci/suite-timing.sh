@@ -52,7 +52,10 @@
 #       shard's printed file list walked against its TAP by position, with per-file
 #       test counts from `bats --count <tree>/<file>`. <tree> must be the commit the
 #       run tested: the run's head_sha, or for a pull_request run a merge whose
-#       parents are the base and head its checkout line names. rc 0; 1 a gh failure,
+#       parents are the base and head its checkout line names (GitHub's own:
+#       `git fetch origin pull/<N>/merge`, then `git checkout --detach FETCH_HEAD`;
+#       or `git merge --no-ff <head>` on a checkout of the base, since a branch that
+#       already holds its base fast-forwards on a plain merge). rc 0; 1 a gh failure,
 #       a shard whose counts do not sum to its plan, a shard without timed lines, or a
 #       printed file list that differs from <tree>/tests/*.bats; 2 usage; 3 wrong tree.
 #
@@ -538,7 +541,7 @@ cmd_ci_files() {
     p1="$(git -C "$tree" rev-parse -q --verify 'HEAD^1' 2>/dev/null)"
     p2="$(git -C "$tree" rev-parse -q --verify 'HEAD^2' 2>/dev/null)"
     if [ "$p1" != "$mb" ] || [ "$p2" != "$mh" ]; then
-      say "tree $th is not a merge of $mh into $mb (the run tested that merge)"; exit 3
+      say "tree $th is not a merge of $mh into $mb (the run tested that merge); check out GitHub's merge (git fetch origin pull/<N>/merge && git checkout --detach FETCH_HEAD) or, on a checkout of ${mb:0:7}, git merge --no-ff ${mh:0:7}"; exit 3
     fi
     what="${head:0:7} (pull_request merge of ${mh:0:7} into ${mb:0:7})"
   else

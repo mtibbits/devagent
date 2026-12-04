@@ -377,8 +377,12 @@ EOF
   [ "$status" -eq 0 ]
   [[ "${lines[0]}" == *"merge of ${head:0:7} into ${base:0:7}"* ]]
   git -C "$TREE" checkout -q side
-  PATH="$BIN:$PATH" run bash "$ST" ci-files -R o/r 204 "$TREE"
+  PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-files -R o/r 204 "$TREE"
   [ "$status" -eq 3 ]
+  # The refusal names the two trees it accepts (a branch that already holds its
+  # base fast-forwards on a plain merge, leaving no second parent).
+  [[ "$stderr" == *"git fetch origin pull/<N>/merge"* ]]
+  [[ "$stderr" == *"git merge --no-ff ${head:0:7}"* ]]
 }
 
 @test "the script is committed executable" {
