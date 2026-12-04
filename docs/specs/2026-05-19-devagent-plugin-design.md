@@ -3065,12 +3065,73 @@ and stores nothing when its batch fails or cannot be framed; that batch warns
 once (not on an unreadable config) and every read is then the per-key read, so
 a failed batch costs its own start and no more. Each owner clears the memo
 before it returns; `portfolio.sh` drops it by exiting (contract: the #1046
-comment in `scripts/lib/config.sh`). Counts, measured by
+comment in `scripts/lib/config.sh`). Clearing also drops #1199's run-wide
+memo (below), which no owner clears otherwise: it re-reads `config.toml` on
+every hit. Counts, measured by
 `tests/bench/config-reads.sh` and pinned at 2 and 10 projects: an in-scope
 `trust_entry_check` makes 3 python3 starts, `trust_entry_check_devdoc` 4, a
 landed GitHub transition 3 and `portfolio.sh` 3, whatever the number of
 configured projects. A memo hit prints nothing on stderr where a read of a
 table-valued or unprintable key printed `_toml.py`'s line.
+
+#### Run-wide config prime and plugin root (#1199)
+
+Every entry point that names a project calls `config_is_project` bare. It now
+primes the whole `config.toml` in one python3 start (`config_prime_all`,
+through the new read-only `_toml.py dump <file>`), and `config_get`,
+`config_get_project_field` and `config_list_projects` answer from that memo for
+the rest of the run. `dump` prints a `T<TAB><path>` record per `list-tables`
+line, then one record per walkable key (a path from the root whose every
+component holds no `.`), depth first in document order: `0<TAB><dotted><TAB>
+<text>` with exactly `get`'s text, `E<TAB><dotted><TAB><escaped>` for a text
+holding CR or LF, or `R<TAB><dotted>` for a table, a value `get` cannot print
+or a value holding NUL. It exits 2 on a file it cannot load and 3 on a key or
+table path holding TAB, CR, LF or NUL. The `E` record is the one escape every
+batched read shares: `\` doubles, LF, CR and TAB become `\n`, `\r` and `\t`,
+other C0 bytes and DEL become `\xHH`, and the bash readers decode it with
+`printf -v … %b` only, never `eval`. So `get-each` and `get-many` now carry a CR
+or LF value where they refused the whole call (rc 3); a value holding NUL
+beside CR or LF is still refused. A key the memo cannot answer exactly reads
+per key: a table (its read prints `_toml.py`'s line), an unprintable or NUL
+value, a value whose decoded text ends in CR once trailing LFs go (Git Bash's
+`$( … )` strips that CR and Linux keeps it), and an empty, `@` or `*` key. A key
+the memo does not hold answers rc 1 with no output, as `get`'s silent miss.
+
+The memo is never stale: each hit re-reads `config.toml`'s text (`$(<f)`) and
+answers only while it equals the text the dump was taken from, so a write from
+the same shell, a `$( … )`, a child, another process or a hand edit is seen at
+the next read. A change that only adds trailing LFs or NUL bytes is invisible
+to `$(<f)`, and neither changes a parseable file's values. The memo follows the
+#1046 rules: never exported, nothing stored under a relative or LF-bearing
+`DA_HOME` or `HOME` (nor under `set -a`), arrays declared by the prime, not at
+source time. It never clears a live #1046 window, and takes nothing while one
+is open. A dump that fails stores nothing: it is silent on rc 2 and rc 3 (a key
+or path it cannot frame costs `config_is_project` one `list-tables` start
+more) and warns once otherwise. A prime taken inside `$( … )`
+(`active_resolve_project`) is paid and lost. State reads stay per key.
+
+`paths.sh` memoises the plugin root as it is sourced, when it was reached by a
+canonical absolute path (no `//`, `/./`, `/../`, trailing `/.` or `/..`, no
+backslash) outside `set -a` and `set -P`: the path minus its last three
+components. `plugin_root` answers from the memo when its own definition's file
+set it and it is not exported, and runs `cd … && pwd` otherwise, so its output
+is byte-identical to that command's in every case; an inherited value is
+dropped at source time. Two setters skip the subshell: `plugin_root_into
+<var>` (`_config_toml`, `_state_toml`) and `devagent_dir_of <var> <path>`
+(`${path%/*}` for a canonical path, else `cd … && pwd` and its rc), which the
+twelve self-locating libraries use when `paths.sh` is already sourced;
+`ci.sh` and `devdoc-repo.sh` source `${BASH_SOURCE[0]%/*}/…` on a canonical
+path. `checklist.sh`'s revision-scope lookups take one awk pass each
+(`_checklist_scope_into`, `_checklist_active_into`), and its three
+same-directory temp files and `log_append`'s take their parent from
+`devagent_parent_into`.
+
+Counts, measured by `tests/bench/command-starts.sh` on Linux with strace, at 2
+and 10 projects and no trust policy: `next.sh`'s skill-backed hand-off makes 4
+python3 starts and 55 forks (10 and 98 before); `checklist-advance.sh` 13 forks
+(22), `checklist-log.sh` 9 (14), `checklist-mark.sh` 9 (18) and
+`checklist-stuck.sh` 26 (42), still with no python3 start.
+`tests/command-counts.bats` pins the python3 counts.
 
 ### 7.6 Standing answers
 
