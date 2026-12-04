@@ -12,6 +12,14 @@ die() {
   exit 1
 }
 
+# #1075: after git refuses to switch the operator's shared checkout. Under
+# /devagent:next the command body is never loaded, so this line is the only
+# rule an agent sees next to git's own "move or remove them". Keeps git's code.
+checkout_refused() {
+  echo "$(_io_progname): git refused the checkout (#1075). Any file git named above is the operator's: do not move, delete or overwrite it. Report the path and stop; the operator moves it out of the tree and re-runs." >&2
+  exit "$1"
+}
+
 info() {
   echo "$(_io_progname): $*" >&2
 }

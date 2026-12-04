@@ -85,17 +85,23 @@ devAgent/
 │                            #   gitbash.yml (#1096: the gitbash-tagged bats files under Git Bash
 │                            #   in shard jobs on pinned Windows runners (#1197); one check,
 │                            #   `Git Bash tagged files`)
-├── commands/                # one .md file per command-form slash command (59)
+├── commands/                # one .md file per command-form slash command (60)
 ├── skills/                  # core-* internal skills (`user-invocable: false`), PLUS the
 │                            #   user-invocable slash-command skills next/capture/ship
-│                            #   (SKILL.md + references/, #452) — 59 + 3 = the 62 slash commands
-├── agents/                  # #458/#527: dedicated checker agents auto-discovered from this root
+│                            #   (SKILL.md + references/, #452) — 60 + 3 = the 63 slash commands
+├── agents/                  # #458/#527/#1221: agents auto-discovered from this root — the checker
+│                            #   agents and the step-2 planner. Checkers
 │                            #   (preship-verifier, redteam-reviewer, plan-improver): pinned
-│                            #   effort (deliberately NO model pin — §7.4 rung 5) +
-│                            #   disallowedTools, bound by the core-preship/core-redmr/
-│                            #   core-improve skills' `context: fork` + `agent:`. NB plugin.json
+│                            #   effort (deliberately NO model pin — §7.4 rung 5) + `tools:`
+│                            #   allowlist (#1220) + disallowedTools, bound by the core-preship/
+│                            #   core-redmr/core-improve skills' `context: fork` + `agent:`. NB plugin.json
 │                            #   must NOT gain an "agents" key — it REPLACES this default scan
-│                            #   rather than adding.
+│                            #   rather than adding. #1222: + branch-reviewer (step 15), same
+│                            #   `tools:` + disallowedTools lines but NO effort pin, bound at
+│                            #   dispatch by commands/review.md's `subagent_type`, not by a skill.
+│                            #   #1221: + plan-drafter, the step-2 planner the draft dispatch
+│                            #   contract names: a WRITING agent (`tools:` = the checkers' list
+│                            #   + Write, Edit), with no model, effort or disallowedTools line.
 ├── hooks/                   # PreToolUse hooks: git-guard.sh (opt-in git-reflex guard, #352); hooks.json
 ├── libexec/                 # #932: long-run.sh, the long-run wrapper (§7.3). Outside scripts/ on purpose:
 │                            #   the `scripts/*` grants of every command and skill must not reach a
@@ -108,6 +114,8 @@ devAgent/
 │   │                        #   portfolio-schema.json + portfolio-check.py — #725,
 │   │                        #   portfolio.py — #726 portfolio producer,
 │   │                        #   milestones.py — #734 milestone rows,
+│   │                        #   hosts.py + hosts.sh — #1152 the [hosts]/[launch] reader and the hardened ssh call,
+│   │                        #   launch_table.py — #1152 the /devagent:launch table renderer,
 │   │                        #   devdoc-repo.sh — #749 devDoc owned-path commits + repository lock + #1148 sync with origin + #1055 best-effort folder commit,
 │   │                        #   disk-issue.py — #1008 disk issue file reader/writer,
 │   │                        #   issue-source.sh — #1099 --origin/--fork flag parse + default issue source,
@@ -123,6 +131,12 @@ devAgent/
 │   │                        #   chars.py — #923 the pulled-text character check, escape and mixed-script record (one CLI),
 │   │                        #   chars_gen.py + chars_table.py — #923 the table generated from ucd/, and its drift check,
 │   │                        #   staging_layout.py — #923 fetch's issue.md layout, shared by the render and chars.py,
+│   │                        #   staging_render.py — #715/#953 the trust render: the candidate issue.md from issue-fields and the trusted comments,
+│   │                        #   sow.py — #953 the statement of work: normalization, the two comment recognizers, the canonical hash, the trusted set, the fold,
+│   │                        #   sow.sh — #953 pull's post-fetch reads, the human PASS and the sow_hash baseline (the in-work release),
+│   │                        #   provenance.py — #716 the provenance fold: the effective approval, its five rules and the one record line, from the staged reads alone,
+│   │                        #   provenance.sh — #716 the fold's caller: its parameters from the policy and the read, the actors `trust_grants` grants, the record line's grammar check and the quarantine detail,
+│   │                        #   screen.sh + screen_parse.py + screen_rubric.txt — #717 the screen: the one `claude -p` call (env -i, fresh cwd, measured flags), its stdin, the strict reply grammar, the record, and the pinned rubric (not a §12 template)
 │   │                        #   ucd/ — #923 the vendored Unicode 16.0.0 UCD files, LICENSE and SHA256SUMS,
 │   │                        #   post-gate.sh — #966 pre-post leak gate: run, check, hash, record-denylist,
 │   │                        #     denylist-status (§9.1 "Leak gate"))
@@ -149,10 +163,12 @@ devAgent/
 │   │   changelog.py (#1127) — repository maintenance, not a command: check, preview, release,
 │   │   capacity.sh (#743; lib/capacity.py) — the capacity reader: [capacity] resolved and checked,
 │   │   watchdog.sh (#932) — the no-progress watchdog: `check` for a launcher, `heartbeat` for a session (§7.3),
+│   │   launch.sh (#1152; lib/hosts.sh, lib/hosts.py, lib/launch_table.py) — every Claude session on every [hosts] machine, one table,
 │   │   cost-report.sh (#730), archive-transcripts.sh (#731; lib/archive-transcripts.py),
 │   │   milestones.sh (#734; lib/milestones.py) — read-only milestone rows and spans,
 │   │   actuals.sh (#735; lib/actuals.py) — the per-issue actuals document the portfolio reads,
-│   │   plan-estimate.sh (#738; lib/plan-estimate.py) — the plan's structured estimate, read-only, ...
+│   │   plan-estimate.sh (#738; lib/plan-estimate.py) — the plan's structured estimate, read-only,
+│   │   wbs-estimate.sh (#754; lib/wbs-estimate.py) — the step-7 copy onto the WBS leaf (§13.8), ...
 │   ├── analyze-static.sh    # wraps existing static_analysis_diff.py
 │   ├── analyze-sanitizers.sh
 │   └── checklist-{init,advance,mark,log,stuck,unstuck}.sh
@@ -171,7 +187,8 @@ devAgent/
 │   └── statusreport_template.md
 ├── tests/                   # bats for shell, pytest for python helpers
 ├── evals/                   # skill-steering evals (#460): evals.json + fixtures/ + run-eval.sh; MANUAL/local, NON-CI-gating (model runs non-deterministic). tests/evals-structure.bats guards the structure only.
-│   └── smoke/               # harness-conformance smoke rungs (#530): smoke.json + README + fixtures/broken-binding/; the LIVE gate for the agent binding/isolation class (#458 Smoke A/B), keyed to CC upgrade/plugin reinstall. Non-CI-gating; evals-structure.bats guards its structure.
+│   ├── screen/              # #717: the screen's hostile corpus: corpus.json + fixtures/ + run-corpus.sh + README (baselines keyed to a tree hash of the three screen files). Non-CI-gating.
+│   └── smoke/               # harness-conformance smoke rungs (#530): smoke.json + README + fixtures/broken-binding/ + screen-isolation.sh (#717's screen-iso-* rungs); the LIVE gate for the agent binding/isolation class (#458 Smoke A/B), keyed to CC upgrade/plugin reinstall. Non-CI-gating; evals-structure.bats guards its structure.
 └── static_analysis_diff.py  (existing; wrapped by analyze-static.sh)
 ```
 
@@ -219,6 +236,15 @@ actuals_max_age_hours = 24               # #735: cleanup rebuilds <devagent_home
 # tokens_per_window = 60000000          # example
 # windows_per_week = 10                 # example
 # operator_hours_per_agent_hour = 0.25  # example (the one optional key)
+
+# #1152: other machines for /devagent:launch, optional; the same [hosts] tables on every machine.
+# [hosts.laptop]
+# hostname = "LAPTOP-1"                 # no ssh: listed only on its own machine
+# [hosts.nuc]
+# hostname = "nuc"
+# ssh = "nuc"
+# [launch]                             # per machine, only where the default ssh is wrong
+# ssh_program = "/path/to/ssh"
 
 [project.volk]
 source_dir       = "~/src/volk"
@@ -359,6 +385,15 @@ tokens and operator hours beyond the reservations are shared by weight 1/priorit
 The types, ranges, rule strings and document are pinned in `docs/configuration.md`
 "Capacity"; #957 reproduces the rule strings.
 
+`[hosts.<name>]` (#1152) names the other machines `/devagent:launch --list` reads: a
+`hostname` (this machine is the entry whose hostname matches its own, ignoring case) and an
+optional `ssh` destination; `[launch] ssh_program` overrides the ssh program (default:
+Windows OpenSSH under Git Bash when present, else `ssh`). `scripts/lib/hosts.py` refuses an
+invalid table before anything runs (exit 3, one `launch: config: …` line per violation); a
+missing config is no table. Each machine is asked once, in parallel, over one ssh call with
+host-key checking enforced and one fixed remote command. The keys, rules and lines are
+pinned in `docs/configuration.md` "Hosts".
+
 ### 3.3 Per-project state (`~/.claude/devagent/state/<project>.toml`)
 
 Mutable. Out of git. One active issue per project.
@@ -368,8 +403,10 @@ The directory `$(devagent_home)/state/` holds, per project, `<project>.toml`
 `<project>.depends.toml`; the global pointer `_active.toml`; each TOML file's
 `.lock` sidecar (`<name>.toml.lock`); the launcher notifications file
 `notifications.jsonl`, its `notifications.jsonl.lock`, and any name a launcher
-rotated it to (§7.3, #961); and `post-gate-denylist-path`, one line holding the
-resolved path of the denylist the leak gate first read (§9.1, #966). Reap and
+rotated it to (§7.3, #961); `post-gate-denylist-path`, one line holding the
+resolved path of the denylist the leak gate first read (§9.1, #966); and
+`hook-stamps/`, the guard hooks' per-guard-and-pin stamps, which doctor clears
+(§8.1, #1234). Reap and
 depends follow `DEVAGENT_STATE_DIR` when it is set; everything else here
 follows `devagent_home`.
 
@@ -495,7 +532,8 @@ per repository (`scripts/lib/devdoc-repo.sh`):
   `flock` in Git Bash).
 - **Outside git.** With no `.git` entry at `devdoc_dir` or any ancestor, the
   side lock `<devdoc_dir>/.devagent-wbs.lock/` is used (it still guards
-  `WBS.md` writes). A `.git` entry whose `rev-parse` fails is NOT treated as
+  `WBS.md` writes and those of its estimate ownership record,
+  `WBS-ownership.jsonl`, §13.8). A `.git` entry whose `rev-parse` fails is NOT treated as
   outside git: the caller refuses with "cannot determine the devdoc lock",
   naming the fix (git on PATH, `safe.directory`).
 - **Holder record.** `holder` inside the lock dir, six lines: `token=<pid>.<epoch
@@ -600,20 +638,36 @@ Adjacent state files:
 
 `~/.claude/devagent/state/staging/` (#715) holds a fetched ticket under a
 trust policy until pull's floor passes (§9.3): one
-`<project>.<issue_id>.XXXXXX/` dir per pull (mode 0700; the root too), with
-`fetch.raw` and `allow.json` (the policy's `allowed_chars`, #923; both deleted
-by the render, so comment text is on disk only while it runs), the candidate
-`issue.md`, and `issue.md.mixed.json`, the mixed-script record (#923) that a
-later verdict source (#717's screen) reads as `<candidate>.mixed.json`; the
-record is never promoted and goes with the dir. It is outside git and must
+`<project>.<issue_id>.XXXXXX/` dir per pull (mode 0700; the root too). It
+holds the post-fetch reads (#953, `scripts/lib/sow.sh`): `fields.json`
+(`issue-fields`), `events.tsv` and its parse `events.jsonl` (`events`),
+`kinds.tsv` (`events --kinds`), `crecs.jsonl` (`comment-records`, parsed),
+`granted` (the account ids `trust_grants` granted) and `comments.json` (the
+trusted set); the provenance decision's files (#716,
+`scripts/lib/provenance.sh`, §8.2): `params.json` (the fold's parameters:
+the policy's keys, how far the read got and the release), `actors.tsv`
+(whom the trust predicate is asked about), `approvers` and `reporters` (the
+ids it granted for each role) and `provenance.record` (the fold's line);
+and `allow.json` (the policy's `allowed_chars`, #923). The
+render deletes every one of them (all but the candidate and its two
+sidecars), so the title, body and comment text are on disk outside the
+candidate only while it runs. Then the candidate `issue.md`;
+`issue.md.mixed.json`, the mixed-script record (#923) that a later verdict
+source (#717's screen) reads as `<candidate>.mixed.json`; and
+`issue.md.spans.json`, the byte bounds of each scanned field (#953), which
+the floor's `chars` check reads. The screen (#717) writes a third,
+`issue.md.screen`, its record (§9.3), which pull keeps as `screen.md`, and
+runs its CLI from a fresh dir under `${TMPDIR:-/tmp}` (never in staging),
+with a `.screen.XXXXXX/` work dir beside the candidate for its input and
+reply. The sidecars are never promoted and go with the dir. It is outside git and must
 not resolve inside the project's `devdoc_dir` (pull dies before creating
 anything if it does). Every exit removes the dir:
 
 | Exit path | Staging dir | Devdoc tree |
 |---|---|---|
 | PASS | the candidate is copied, then the dir removed | `mkdir -p` the issue dir, `issue.md.tmp`, `mv`: the pull's first devdoc write |
-| QUARANTINE | removed before the label write | pre-work: the marker only; in-work: old files untouched, slot cleared (#714) |
-| fetch failure, layout defect, no verdict, any die or refusal, INT, TERM | removed by pull's `trap staging_discard EXIT` | nothing written |
+| QUARANTINE | removed before the label write | pre-work: the marker only, plus `screen.md` when the screen ran (#717); in-work: old files untouched but `screen.md`, slot cleared (#714) |
+| a failed or unsupported `issue-fields` read, a malformed structured read, no verdict, a malformed `sow_hash`, any die or refusal, INT, TERM | removed by pull's `trap staging_discard EXIT` | nothing written |
 | KILL, power loss | swept by the next trusted pull (dirs older than 60 minutes) | nothing written |
 
 ### 3.4 Secrets (`~/.claude/devagent/secrets/`)
@@ -638,7 +692,9 @@ Caller contract unchanged.
 ```
 Issue-676/
 ├── checklist.md                         # the canonical workflow tracker
-├── issue.md                             # raw fetched issue + comments
+├── issue.md                             # the fetched issue + comments; under a trust policy, the trust render (§9.3): trusted comments only
+├── sow_hash                             # #953: the statement-of-work hash the current plan was built from (§8.2); under a trust policy only
+├── screen.md                            # #717: the screen's record (§9.3): every screened outcome and the human-PASS skip; under a trust policy only
 ├── intent.md            # #284: operator-intent digest for dispatched planning
 ├── potholes-promotion.md   # #586/#611/#612: staged register ops (add/retire/amend), one `op:` block each with its `layer:`; drained by cleanup
 ├── .devagent-step-models  # optional: per-issue model steering — a bare token (checking steps, #291) or keyed `checking:`/`thinking:` lines (both classes, #561); §7.4
@@ -659,6 +715,27 @@ Issue-676/
 ├── STUCK                                # sentinel; present iff a step is [!] or the issue is held on an operator question (§5.3)
 └── QUARANTINE                           # #714: cache of a tracker-anchored hold (scripts/lib/quarantine.sh)
 ```
+
+`sow_hash` (#953) is one line: the 64 lowercase hex digits of the
+statement-of-work hash (§8.2) that the current plan was built from, the plan
+baseline that #893 and #718 read. It lives in the issue directory, not in
+state, so park, resume, displacement and re-pull leave it alone. Only pull
+writes it, under a trust policy in scope, after its promote block, by
+§8.2's rules; with trust off nothing reads or writes it. A pull whose
+post-fetch read failed passes only under `provenance = "optional"`, on the
+reporter fallback, and never after a failed `events` read (§8.2, #716). It
+runs none of the other rules: its hash lacks the trusted comments, so a
+transient failure can neither open a revision nor mark the issue STUCK. It
+leaves an existing file alone and logs
+`trust: sow_hash was not checked: the post-fetch read failed; the next pull with a working read checks it`.
+With no file, the pull that scaffolded the checklist writes its hash, since
+the plan is built from exactly the text it promoted, and logs
+`trust: the post-fetch read failed; sow_hash records the text this pull passed, with no trusted comment, as the plan baseline`;
+any other pull writes none and logs
+`trust: sow_hash was not written: the post-fetch read failed; the next pull with a working read writes it`.
+A file that is not one line of 64 lowercase hex digits stops the next
+trusted pull before its promote, with nothing written (exit 1): fix it, or
+delete it to accept the pulled text as the baseline.
 
 ### 3.6 Per-capture directory (pre-issue, `<devdoc>/Captures/<slug>/`)
 
@@ -781,13 +858,16 @@ refusal).
 **Validation.** Fail closed: an unknown key, a wrong type, an identity entry
 that is not an immutable id (`github:`/`gitlab:` numeric user ids, `jira:`
 account ids; never a login or display name), an empty `worker_identities` or
-`scopes`, or an id in both `worker_identities` and a trusted set (or in
-`code_host_workers` and `trusted_reviewers`) without `single_identity = true`
-refuses. `keyring` is checked as a string only; #720 owns its format. Types:
+`scopes`, a policy with no `approval` or with an `approval` or `revoking` its
+scopes cannot use (#716, below), or an id in both `worker_identities` and a
+trusted set (or in `code_host_workers` and `trusted_reviewers`) without
+`single_identity = true` refuses. `keyring` is checked as a string only; #720
+owns its format. Types:
 `idlist` `["<backend>:<id>", …]`, `repolist` repo keys, `str`, `strlist`,
 `charlist` single code points, `steering` a list drawn from a closed set (#715,
 below), `bool`, `int` (non-negative, at most 2147483647), `provenance`
-`required`|`optional`, `approval` `{kind = "label"|"status", id}`,
+`required`|`optional`, `approval`
+`{kind = "label"|"status", id = "<tracker id>"}`,
 `size_classes` a table of non-negative ints, `trackers` `github.host`,
 `gitlab.api_url`, `jira.base_url`, `jira.project_key`, `hardening` a subset of
 `signatures`, `separate_identity`, `system_policy`. The key list is
@@ -808,10 +888,10 @@ below), `bool`, `int` (non-negative, at most 2147483647), `provenance`
 | `claim` | `str` | — |
 | `quarantine` | `str` | — |
 | `devdoc_remote` | `str` | — |
-| `screen_model` | `str` | — |
+| `screen_model` | `str` | required |
 | `keyring` | `str` | — (#720) |
 | `ssh_keygen` | `str` | — |
-| `provenance` | `provenance` | — |
+| `provenance` | `provenance` | `"required"` |
 | `later_stages` | `strlist` | — |
 | `revoking` | `strlist` | `[]` |
 | `allowed_steering` | `steering` | `[]` |
@@ -821,11 +901,11 @@ below), `bool`, `int` (non-negative, at most 2147483647), `provenance`
 | `outward_actions` | `strlist` | — |
 | `attested_keys` | `strlist` | — |
 | `allowed_chars` | `charlist` | — |
-| `approval` | `approval` | — |
+| `approval` | `approval` | required |
 | `size_classes` | `size_classes` | — |
 | `size_cap` | `int` | `65536` |
-| `approver_not_author` | `bool` | — |
-| `require_trusted_reporter` | `bool` | — |
+| `approver_not_author` | `bool` | `true` |
+| `require_trusted_reporter` | `bool` | `false` |
 | `require_user_verification` | `bool` | `true` |
 | `test_seams` | `bool` | `false` |
 | `single_identity` | `bool` | `false` |
@@ -846,12 +926,57 @@ today). Any other entry refuses (exit 3 from the loader, so exit 9 at every
 entry point); the default `[]` allows nothing. `size_cap` is in bytes of the
 staged `issue.md`, default 65536, at most 2147483647.
 
+**`screen_model` (#717).** The model pull's screen runs on (§9.3).
+`screen_model = "off"` turns the screen off, and pull says so on every run.
+The key has no default: a policy without it refuses with
+`screen_model must be set (a model name, or "off")` (exit 3 from the loader,
+so exit 9 at every entry point), as a policy without `approval` does, which is
+reported first. A value is a full match of
+`[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,63}` (`haiku`, `claude-x-1`,
+`sonnet[1m]`); anything else refuses with
+`screen_model '<v>' is not a model name`. The screen's model comes from this
+key alone, never from the ticket or a `.devagent-step-models` marker (§7.4).
+
 **`allowed_chars` (#923).** Single characters of the floor's `chars` set
 (§9.3) a ticket may carry, written as TOML escapes (`["\u200f"]`). The render
 writes each listed character as `<U+XXXX>` when its run of set characters is
 at most two long; a longer run, an unlisted character and invalid UTF-8 still
 quarantine. The default (absent) is the empty list: nothing passes. Its type,
 validation and default are #713's; the render reads it from `TRUST_VAL`.
+
+**`approval`, `revoking` and the provenance defaults (#716).** `approval`
+names the tracker action that approves an issue for work. It has no default:
+a policy without it refuses (exit 3 from the loader, so exit 9 at every entry
+point and a `fail` row in doctor). `id` is the tracker's own id for that label
+or status, never its name: on GitHub the label's node id (`LA_…`, read with
+`gh label list -R <repo> --json id,name`). It is non-empty, holds no space,
+tab, CR or LF, and is never `?`. One `approval` governs every scope, so each
+rule below is judged on the scopes as a whole and fails closed:
+
+- `kind = "label"` takes exactly one scope: a label id belongs to one repo.
+- `kind = "status"` refuses when any scope is `github:`, which has no status
+  ids.
+- Each `revoking` member is a status id of the same shape, and never the
+  approval status.
+- A non-empty `revoking` refuses when every scope is `github:`: GitHub's
+  transitions carry no status id, so nothing could match.
+
+The first two rules together are a limit. A label approval covers one
+scope and GitHub takes no other kind, so a policy that lists a GitHub repo
+lists no other scope, and one host cannot yet work two GitHub repos under
+trust. A per-scope form of `approval` is future work.
+
+Pull's provenance decision (§8.2) reads these keys on every pull.
+`revoking` lists the statuses that withdraw an approval when an issue is
+moved into one; the status the worker's claim moves an issue into must not
+be among them. `provenance` says what a history that cannot be judged
+costs: `"required"` quarantines it, and `"optional"` falls back to the
+reporter rule. `approver_not_author` and `require_trusted_reporter` turn
+the independence and reporter rules on and off.
+
+`revoking` defaults to `[]`, `provenance` to `"required"`,
+`approver_not_author` to `true` and `require_trusted_reporter` to `false`. The
+defaults enter the digest, so every policy's digest moved when #716 landed.
 
 **Digest.** `sha256:` of the normalised policy (defaults applied, lists sorted
 and de-duplicated, keys sorted, compact JSON, UTF-8), so key order, whitespace
@@ -870,6 +995,8 @@ while `GH_HOST` is set refuses; then, per in-scope source, the backend's
 run (exit 75: no HTTP status, 5xx, 429, rate-limited 403) asks for a retry
 (exit 10); a backend
 with no `whoami` (2 or 78) refuses with 9 — #900 adds it for GitLab and JIRA.
+With a policy present the check reads `config.toml` in one python3 start and
+forms its repo keys in one more (§7.5, Batched config reads, #1046).
 
 **Hardenings (D20).** `doctor` reports which are met:
 `separate_identity` (met when `single_identity = false` and the identity
@@ -1030,10 +1157,21 @@ Present iff a step is `[!]` or the issue is held on an operator question
 ```
 Step:        16 redmr
 Reason:      red team produced 46 blocking issues, need triage strategy
-Last good:   step 15 review (2026-05-19 16:42)
-Suggested:   read analysis/2026-05-19-redmr.md; group findings by severity; pick top 3
-Created:     2026-05-19 17:08
+Last good:   15 review
+Created:     2026-05-19T17:08:00-04:00
 ```
+
+**One header (#909).** Every writer, the question STUCK's renderer too (after
+its `Kind:` line, #962), emits these four lines in this order and spacing.
+`Last good:` is the nearest earlier `[x]` step as `<N> <name>`, or `(none)`
+when there is none. The walk goes down by step number and reads each number
+from the active revision block when it is there, else from its first row in the
+file. `Created:` is `date -Iseconds`. `checklist-stuck.sh` and `stuck.sh` write
+it through `stuck_write` in `scripts/lib/checklist.sh`, and take `Last good:`
+from its `stuck_last_good`, which `hold.sh` also calls. A STUCK that `stuck.sh` wrote
+before #909 may read `Last good:   step <N> <name>`, or lack that line, with a
+zoneless `Created:` (`%Y-%m-%d %H:%M`). Such files are not rewritten, and every
+reader accepts them.
 
 Cleared by `/devagent:unstuck`, which removes the file, flips `[!]`
 back to `[~]` or `[ ]` (operator chooses), and appends a log entry.
@@ -1234,9 +1372,9 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 
 | # | Command | Type | Implementation |
 |---|---|---|---|
-| 0 | `/devagent:pull` | script | `pull.sh` + `issue/<backend>.sh fetch`; scaffolds Issue dir. Under a trust policy in scope it fetches into `state/staging/`, renders and floor-checks the candidate (`steering`, `size`, `chars`), and writes `issue.md` only on PASS (§9.3, #715, #923) |
+| 0 | `/devagent:pull` | script | `pull.sh` + `issue/<backend>.sh fetch`; scaffolds Issue dir. Under a trust policy in scope it reads `issue-fields` and the post-fetch records into `state/staging/`, decides the issue's provenance from those records (did a trusted approver approve the statement of work as it now reads; token `provenance`, which no release waives, though a release is itself an approval), renders the title, body and trusted comments, floor-checks the candidate (`steering`, `size`, `chars`; a trusted approver's release waives the first two while the statement of work is unchanged), writes `issue.md` only on PASS, then keeps `sow_hash` and runs the in-work release (§8.2, §9.3, #715, #923, #953, #716). Last, the screen (#717): one isolated, tool-less `claude -p` call on the policy's `screen_model`, which can only add a quarantine (`screen`, `screen-failed`) and leaves `screen.md` |
 | 1 | `/devagent:research` | command | **OPTIONAL, off by default** — the pre-draft research step, flow-order between 0 and 2. Ships `[-]` in checklist-standard/perf; flipped to `[ ]` when the fetched body carries `research: required` in `## Workflow flags` (pull.sh table-driven flip, #535) or by a manual escape-hatch flip. Read-only: measures the world (cites file:line / URL / command output), builds nothing; writes `research.md` (Questions / Findings / Open unknowns). Draft consumes it via `## Pre-plan inputs`. |
-| 2 | `/devagent:draft` | skill | `superpowers:writing-plans` (inline) or a dispatched planner per the #284 contract; writes `imPlan.md`; triggers `on_draft_start`; superpowers absent ⇒ built-in template-contract fallback + nudge (#541) |
+| 2 | `/devagent:draft` | skill | `superpowers:writing-plans` (inline) or a dispatched planner (the `devagent:plan-drafter` agent, #1221) per the #284 contract; writes `imPlan.md`; triggers `on_draft_start`; superpowers absent ⇒ built-in template-contract fallback + nudge (#541) |
 | 3 | `/devagent:spike` | command | **OPTIONAL, off by default** — the post-draft spike step, flow-order between 2 and 4. Ships `[-]` in checklist-standard/perf; flipped by `spike: required` in `## Workflow flags` (pull.sh table-driven flip) or a manual escape-hatch flip. Runs the plan's `## Load-bearing unknowns` in a THROWAWAY worktree cut at the RESOLVED baseline (`scripts/spike.sh create|teardown`; never the issue branch, never HEAD — #72), records per-unknown VERIFIED/FALSIFIED/INCONCLUSIVE verdicts with evidence in `spike.md`, and destroys the worktree + temp branch on completion AND failure. Spike code is evidence, never product; a FALSIFIED core bet routes back to draft via `revise`. `scripts/spike.sh` is a helper the command calls, not this row's entry point, so `next.sh` dispatches the row skill-backed (#812). |
 | 4 | `/devagent:scope` | skill | `core-scope` — 6-question evaluation, edits imPlan |
 | 5 | `/devagent:improve` | skill | `core-improve` (fork → `devagent:plan-improver`, #527) — bugs, side effects, ambiguities; the #286 pothole tripwire lives in the agent, which self-resolves the register |
@@ -1249,7 +1387,7 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 | 12 | `/devagent:commit` | script | `commit.sh` — `commit_template.md`, `-s` (DCO), strips `(1M context)` |
 | 13 | `/devagent:analyze` | script | the project's `analyze` family — `cmake` \| `shellcheck` \| `none` (§18); depends on commit per §11 |
 | 14 | `/devagent:draftmr` | skill | `core-draft-mr`, fills `mr_template.md` |
-| 15 | `/devagent:review` | skill | `superpowers:requesting-code-review` (superpowers absent ⇒ the wrapper's own dispatched-review fallback + nudge, #541) |
+| 15 | `/devagent:review` | skill | `superpowers:requesting-code-review` (superpowers absent ⇒ the wrapper's own dispatched-review fallback + nudge, #541); the reviewer is dispatched as `devagent:branch-reviewer` on both paths (#1222) |
 | 16 | `/devagent:redmr` | skill | `core-redmr` using `templates/redteam_mr.md`; also carries the always-run **spec-touch question** (#435) — a diff that adds/renames/removes a config key, command, hook, or top-level directory with no matching spec change is flagged `[MAJOR]` |
 | 17 | `/devagent:preship` | skill | `core-preship` — fresh-context AC/findings/push-preview verification + the **spec-touch verification** (#435; adds/renames/removes of a spec-relevant surface must carry a spec change or FAIL); ordering enforced by next.sh dispatch AND a ship.sh hard gate on non-terminal preship (absent step ⇒ no gate) (#149); main-session preflight (#1122): `preship-evidence.sh --attestable-exit` stops pre-dispatch; `claims-check.sh` reports stale `mr.md` claims for correction; never passes; rule 1a (#1097): the verifier runs `preship-deferred.sh`, quotes its `self-certification warning:` line (it fails nothing), and verifies a criterion a required check meets at the merged head by its static half, recorded as `deferred to CI at merge: <check>`; a hand Git Bash transcript stands in only where `issue.md` says the job cannot exercise the behaviour or the backend has no `mr-checks`; `commands/preship.md` packages `imPlan.md` only for a project with `required_checks` |
 | 18 | `/devagent:ship` | script | `ship.sh` — honors `permissions.push_mr` and `ship_as_draft`; triggers `on_ship`; if `fork_first=true`, fork first then reference upstream. On the local code backend (#1016) it pushes nothing, asks no `push_mr`, prints its plan at every ship and writes a local MR record (§9.2) |
@@ -1258,7 +1396,7 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 | 21 | `/devagent:updatewbs` | skill | alias to `/devagent:wbs update` |
 | 22 | `/devagent:impact` | skill | `core-impact` — quantify and record |
 | 23 | `/devagent:lessonslearned` | skill | `core-lessons-learned` |
-| 24 | `/devagent:cleanup` | script | `cleanup.sh` — restore tree, commit devdoc and sync it with origin (#1148), clear `active_issue`; drains pending pothole promotions (#586); on a oneshot-tier issue refuses before any side effect when `oneshot-zerodiff.sh` reports the tree carries unpublished change or cannot classify it (#595); runs `archive-transcripts.sh --if-configured` when `[archive].transcripts_dir` is set, non-fatal (#731); inside the same gate, when `<devagent_home>/actuals.json` is stale, starts `actuals.sh --if-stale` detached and does not wait (#735) |
+| 24 | `/devagent:cleanup` | script | `cleanup.sh` — restore tree, commit devdoc and sync it with origin (#1148), clear `active_issue`; drains pending pothole promotions (#586); on a oneshot-tier issue refuses before any side effect when `oneshot-zerodiff.sh` reports the tree carries unpublished change or cannot classify it (#595); restores the tree with `git checkout --no-overwrite-ignore`, so it refuses, row unmarked and nothing recorded, when the base branch tracks an ignored file in `source_dir` (#1075); runs `archive-transcripts.sh --if-configured` when `[archive].transcripts_dir` is set, non-fatal (#731); inside the same gate, when `<devagent_home>/actuals.json` is stale, starts `actuals.sh --if-stale` detached and does not wait (#735) |
 
 **Numbering & naming.** Step numbers are POSITIONS, not permanent IDs — assigned once, in the standard template's execution order, so the checklist's FILE order and its numbers agree by construction (#558). Numbered 0–24 top-to-bottom: 25 numbered step commands, 22 of them mandatory, with research (1), spike (3), and mergetoall (19) optional and off by default. Reduced tiers show a monotonic SUBSET with gaps — numbering is global, never per-tier, so step identity survives across templates. Inserting a future step renumbers the templates, the number-keyed logic sites, and the doc surface (~200 files); that cost is accepted deliberately (#558 D2) in exchange for a checklist a new reader can follow top-to-bottom. The research STEP (the `research: required` flag, this row) is DISTINCT from the research checklist TEMPLATE (`checklist_template = research`, a research-shaped issue type) — the flag flips a row; the template selects a whole checklist.
 
@@ -1383,13 +1521,14 @@ omits.
 | `/devagent:next [project]` | Executes the next actionable step on the active issue |
 | `/devagent:use <project>` | Deliberately switches the global active-project pointer (`state/_active.toml`), then prints the resolved state (#349). The one arg-driven pointer writer; warns when a `DEVAGENT_ACTIVE_PROJECT` env pin shadows the change (env beats the pointer for this session, #434) |
 | `/devagent:status [project\|--all]` | Multi-project dashboard: active, stuck, parked, idle, and what waits on the operator in each active and parked issue (#1244, below); then one line per devDoc repository with commits not on origin (#1148, below) |
+| `/devagent:launch --list` | One table of every Claude session (interactive and background) on this machine and each `[hosts.<name>]` machine, queried in parallel over one hardened ssh call; blocked/failed background sessions flagged first, with the resume/remove commands to run by hand. `--watch [SECS]` redraws in a terminal only (#1152) |
 | `/devagent:catchup [issue]` | Synthesizes issue.md + imPlan + actualWork + last comments + last 5 log entries into one-screen rehydration |
 | `/devagent:park [issue] [--reason "<text>"]` | Marks `[P]`, saves state, clears `active_issue`. `--reason` (#962) is appended to the park's log entry, which also records the marked row and its earlier mark: `park: issue parked (row 5 improve was [~]): <reason>`. An issue held on an operator question keeps its `[?]` row (no `[P]`) |
 | `/devagent:resume <issue>` | Reactivates a parked issue as `active_issue` |
 | `/devagent:switch <issue>` | Sugar: park current + resume target in one call |
 | `/devagent:stuck "reason"` | Marks `[!]`, writes STUCK file |
 | `/devagent:unstuck` | Removes STUCK, flips `[!]` to operator's choice of `[~]` or `[ ]` |
-| `/devagent:doctor [project]` | Validates prerequisites (bash, git, python3, jq), `config.toml`, backend auth, reachability; reports issues without changing state |
+| `/devagent:doctor [project]` | Validates prerequisites (bash, git, python3, jq), `config.toml`, backend auth, reachability; reports issues; its only state change is clearing the hook stamps (§8.1) |
 | `/devagent:depends <A> on <B>` | Records `Issue-A depends on Issue-B`; `where`/`next` warns if shipping with open deps |
 | `/devagent:depends list [project]` | Prints dependency graph |
 | `/devagent:grep <pattern> [project]` | Greps across all issue dirs (issue.md, imPlan, actualWork, mr, checklist) |
@@ -2374,6 +2513,10 @@ step runs at the session model). The portfolio's per-leaf `models` field
 (#890) reads the `thinking`, `checking` and `default` keys only; numeric
 per-step keys are ignored there.
 
+The screen (#717) is not a step and takes no tier: its model is the trust
+policy's `screen_model` alone (§3.8). Neither `step_models` nor a
+`.devagent-step-models` marker (`checking: haiku` included) changes it.
+
 Steps map to three fixed classes by canonical step number:
 
 | Class | Steps |
@@ -2467,10 +2610,14 @@ A step's tier is resolved in this order (first hit wins):
    redmr and preship), passed as an explicit Agent-tool `model` parameter when nothing
    resolves. The property is the binding, not the step number: converting a
    further step needs no edit here. For every other step, an unresolved tier
-   still means "inherit the session model".
+   still means "inherit the session model". Step 15 (review) binds its agent
+   at dispatch (`subagent_type: devagent:branch-reviewer`, #1222), not through
+   a `context: fork` + `agent:` skill, so this rung does not apply to it: an
+   unresolved review tier still inherits.
 
    The default deliberately does NOT live in the agent's frontmatter, and the
-   agents carry no `model:` pin (only `effort`). Measured at 2.1.211: the Agent
+   agents carry no `model:` pin (the three skill-bound agents pin only `effort`;
+   branch-reviewer and plan-drafter pin neither, #1222/#1221). Measured at 2.1.211: the Agent
    tool's `model` parameter is a closed enum (`sonnet|opus|haiku|fable`) with no
    `inherit` value — the literal fails validation — and omitting it resolves to
    the agent definition's model BEFORE the parent's, so a frontmatter pin would
@@ -2517,11 +2664,15 @@ isolation. `claude plugin validate --strict` does **not** close this: verified a
 Claude Code 2.1.211, it validates `plugin.json` / `marketplace.json` only and
 never opens an agent file — a bogus field, or the wrong-scope spelling
 `disallowed-tools` (agents take camelCase `disallowedTools`; the hyphenated form
-is the SKILL.md spelling), produces byte-identical validator output. **The live
+is the SKILL.md spelling), produces byte-identical validator output. The agents
+carry both `tools:` and `disallowedTools`; the deny line is kept so a harness
+that silently ignores `tools:` still denies Write/Edit (#1220). **The live
 smoke test on the installed version is the gate**, not the validator: dispatch
 the agent, attempt a Write, and confirm the Write/Edit TOOLS are absent from the
 fork's schema (a structural refusal — measured as tool-denial, not "cannot
-write", since Bash is retained per the #529 residual below). This gate is
+write", since Bash is retained per the #529 residual below), and that under
+the agent's `tools:` allowlist (#1220) Artifact, Agent and Skill are absent too
+while Bash and Read remain. This gate is
 MECHANIZED as the `evals/smoke/` rungs (#530: `binding-honoured` +
 `disallowed-tools-enforced` + `model-routing-observable`, run every CC
 upgrade/plugin reinstall); the rung `measured` fields are the normative
@@ -2551,7 +2702,8 @@ skill files, summarized here so the mechanism is discoverable:
   that reads the artifacts from disk instead of inheriting the author's
   conversation is what makes the check adversarial. Dispatch is
   unconditional; the model override is the §7.4 tier (empty ⇒ inherit, except
-  5/16/17 ⇒ agent default, §7.4 rung 5). **Steps 5, 16 and 17 are bound
+  5/16/17 ⇒ agent default, §7.4 rung 5; step 15 binds at dispatch and still
+  inherits). **Steps 5, 16 and 17 are bound
   structurally** (#458/#527): `skills/core-improve`, `skills/core-redmr` and
   `skills/core-preship` carry
   `context: fork` + `agent: devagent:<agent>` (plus, since #584, the #548
@@ -2574,7 +2726,9 @@ skill files, summarized here so the mechanism is discoverable:
   draft contract carries the reasoning; an explicit operator dispatch
   instruction still overrides, contract rule 1). Intent is packaged to
   `<issue-dir>/intent.md` (goals / constraints / rejected alternatives /
-  answers), never pasted as conversation. Because a dispatched planner
+  answers), never pasted as conversation. Every planner dispatch uses the
+  `devagent:plan-drafter` agent (#1221), whose `tools:` allowlist drops the
+  session's other tool schemas. Because a dispatched planner
   cannot ask the operator, it uses the two-round **question-return
   protocol** (writes `## Open questions`, the main session answers into
   `intent.md`, bounded at two rounds then inline fallback). This protocol
@@ -2601,15 +2755,20 @@ resolution, the verbatim artifact write, dispatch-lint, the failure protocol)
 bind the MAIN session, while their skills became fork prompts bound to the agents
 that carry the procedure.
 
-**Why review (step 15) is the one unbound checking step** — the asymmetry is a
+**Why review (step 15) is bound at dispatch, not structurally** — the asymmetry is a
 boundary, not an oversight:
 
-- **Step 15 (review)** cannot be converted as things stand: `commands/review.md`
+- **Step 15 (review)** cannot be bound through a skill: `commands/review.md`
   wraps the upstream `superpowers:requesting-code-review` skill, which devAgent
-  does not own and cannot add frontmatter to. Binding it would first require
-  vendoring that contract. A devAgent-authored degraded review path is NOT
-  vendoring (#541): nothing is copied from superpowers; the upstream skill
-  remains the preferred implementation and the binding boundary stands.
+  does not own and cannot add frontmatter to. Binding it that way would first
+  require vendoring that contract. Since #1222, review.md overrides only the
+  skill's dispatch line: the reviewer runs as `devagent:branch-reviewer`
+  (read-only, tool-limited, no model or effort pin) on the upstream path, the
+  fallback and the 5a re-dispatch, while the upstream template still fills the
+  prompt. The boundary now sits at the prompt, not at the dispatch. A
+  devAgent-authored degraded review path is NOT vendoring (#541): nothing is
+  copied from superpowers; the upstream skill remains the preferred
+  implementation.
 
 ### 7.5 Wrong-scope refusal (#572)
 
@@ -2619,7 +2778,7 @@ bare while the pointer names a different project acts on the pointer's
 project — both Issue-553 misfires (`wbs.sh update` writing another project's
 WBS; `preship-evidence.sh` resolving another project's issue) were this shape.
 Since #572, every PROTECTED resolving script (triage: the normative
-`docs/resolver-scope-triage.md`, 19 PROTECTED / 4 EXEMPT of the 23-member
+`docs/resolver-scope-triage.md`, 20 PROTECTED / 5 EXEMPT of the 25-member
 universe, pinned by `tests/resolver-scope-triage.bats`) calls
 `active_guard_scope` after its own validation and before any read, write, cd,
 or network call. The guard is tri-state:
@@ -2637,7 +2796,18 @@ or network call. The guard is tri-state:
 - Undecidable (`$PWD` under no configured `source_dir`, or the project
   enumeration itself failed — the two causes are distinguished) → allow with
   ONE stderr warning that names the resolved project and its resolution
-  source; that warning is a contract, not diagnostics.
+  source; that warning is a contract, not diagnostics. (Since #664, a config
+  `get-each` cannot frame, such as a project name holding a TAB, adds one
+  more beside it: `config_get_project_field_each`'s fallback warning, see the
+  C2 comment in `scripts/lib/config.sh`.)
+
+Since #664 the guard also hands the resolved project's `source_dir` forward to
+the rest of the same shell. When its fast-path read exits 0, the value is kept in
+a never-exported shell-variable pair keyed on the project, `DA_HOME` and `HOME`,
+cleared on every guard entry, and a later `config_get_project_field <project>
+source_dir` in that shell answers from it without a spawn (contract: the C3
+comment in `scripts/lib/config.sh`). The one staleness window is `config.toml`
+edited between the guard and such a read in the same process.
 
 Per-call opt-out: `DEVAGENT_SCOPE_GUARD_OVERRIDE=1` — truth-valued, not
 presence-valued (empty/`0`/`false` do not disable), per-call, and NOT a
@@ -2994,6 +3164,38 @@ ephemeral or linked worktree. bats has no
 `(error)` state, because a run with no `1..N` plan line dies in `run-suite.sh` before an
 artifact exists.
 
+#### Batched config reads (#1046)
+
+Three paths read `config.toml` once rather than once per key: the in-scope
+trust entry check (`trust_entry_check`, §3.8), one tracker transition
+(`transition_route`, `transition_fire` and the GitHub backend's `transition`,
+§11) and `portfolio.sh` before `portfolio.py`. Each primes the keys it will
+read with one batched start into a process-local memo in `config.sh`
+(`config_prime_each`, over every project, through `_toml.py get-each <file>
+<table> <key> [<key>...]`, whose several-key form prints one record per
+(name, key), name-major; `config_prime_keys`, one project's fields through
+`get-many`; `config_prime_list_keys`, through the new `_toml.py list-keys-many
+<file> <table>... [--file <file> <table>...]...`, one `0[<TAB><key>]...` or
+list-keys exit-code record per (file, table)). `config_get_project_field`,
+`config_list_projects` and `config_list_keys` answer from the memo and fall to
+the per-key read on any miss, so every value, tilde expansion and exit code is
+unchanged. The trust check also forms its repo keys in one
+`trust_policy.py key-each` start. One verdict can differ: `trust_policy.py key`
+takes a `--host` token anywhere in its argv and `key-each` reads its triples by
+position, so a source whose repo is literally `--host` is refused
+`scope-unkeyable` when primed, where the per-key read placed it out of scope
+(fail closed). The memo is never exported, is keyed on `DA_HOME` and `HOME`,
+and stores nothing when its batch fails or cannot be framed; that batch warns
+once (not on an unreadable config) and every read is then the per-key read, so
+a failed batch costs its own start and no more. Each owner clears the memo
+before it returns; `portfolio.sh` drops it by exiting (contract: the #1046
+comment in `scripts/lib/config.sh`). Counts, measured by
+`tests/bench/config-reads.sh` and pinned at 2 and 10 projects: an in-scope
+`trust_entry_check` makes 3 python3 starts, `trust_entry_check_devdoc` 4, a
+landed GitHub transition 3 and `portfolio.sh` 3, whatever the number of
+configured projects. A memo hit prints nothing on stderr where a read of a
+table-valued or unprintable key printed `_toml.py`'s line.
+
 ### 7.6 Standing answers
 
 Several halts recur on every issue that reaches them: a third improve round
@@ -3156,7 +3358,10 @@ behavior, enforce with a hook*). Adding a hook EXTENDS `hooks.json`, never repla
 - **Opt-in, default-off.** Gated by a `[defaults].<key>` / `[project.<active>].<key>`
   config bool (`hook_enabled`, env-pin > pointer per #433, anchored-strict per #432);
   absent/unreadable ⇒ disabled. Enabling one never changes behavior for a
-  non-opted-in session. git-guard.sh's `git_guard` is the reference gate.
+  non-opted-in session. git-guard.sh's `git_guard` is the reference gate. The four
+  guards ask through a per-guard-and-pin stamp first (`hook_gate`, #1234; see the
+  latency paragraph below): an input put in place with an old mtime can stay hidden
+  for up to 600 s, and `/devagent:doctor` clears the stamps.
 - **Per-call override.** A single tool call bypasses a hook via its override env
   (e.g. `DEVAGENT_GIT_GUARD_OVERRIDE=1`).
 - **String-match only.** Hooks match the raw command string; `git -C`, aliases,
@@ -3270,9 +3475,29 @@ provenance be on record; a live probe rides the #533/#530 smoke family).
 
 **Latency / noise budget:** every registered PreToolUse Bash hook spawns one process
 on EVERY Bash tool call (≤5s each); Write/Edit calls now also spawn the pointer guard.
-Even a DISABLED hook is not free: the gate runs one `awk` over `config.toml` per call
-(plus a second `awk` over `_active.toml` when the `DEVAGENT_ACTIVE_PROJECT` env pin is
-unset) — only the no-`config.toml` case is subprocess-free. Keep the stack small
+A DISABLED guard exits from a stamp (#1234), with builtins only, before it parses
+`config.toml` and before it reads stdin. Each of the four guards keeps one stamp per
+guard and pin at `$(devagent_home)/state/hook-stamps/<key>.<pin>` (`<pin>` is the
+`DEVAGENT_ACTIVE_PROJECT` pin, else `_pointer` or `_nopointer` by whether
+`state/_active.toml` exists), holding the one line `<key> <pin> <on|off>
+<write-epoch>`. A stamp answers only when it is strictly newer (`-nt`, so equal mtimes
+fail) than both `config.toml` and `state/_active.toml`, its content names this guard
+and pin byte for byte (so two pins that differ only in case, sharing one file on
+NTFS, never cross-read), and its write time is neither in the future nor 600 s old or
+more. "Off" exits at once; "on" (only while `config.toml` exists) runs the hook's body
+without rewriting the stamp. Anything else takes the full path, which records its
+start time before reading anything, decides exactly as before, writes the stamp to a
+temp file, sets its mtime to the start minus 2 s and renames it into place, so an
+edit made during the rebuild leaves the input newer than the stamp. The known gap: an
+input put in place with an old mtime (`mv` of a prepared file, `cp -p`, `rsync -t`,
+`tar x`, a sync tool), a clock stepped back, or clock skew over 2 s between the
+filesystem and this host (network or synced homes) stays hidden for up to 600 s.
+`/devagent:doctor` clears every stamp, which forces a rebuild. Tests reach the slow
+path through the `DEVAGENT_TEST_HOOK_STAMP_SEAM` seam. A stale stamp costs the write's
+two program starts (`touch`, `mv`) on each call within about 3 s of an input edit (the
+rebuilt stamp's mtime, start − 2, is not yet newer than the edit), then once per guard
+and pin per age bound.
+Keep the stack small
 (today: git-guard + active-pointer-guard + commit-guard on Bash; #457 may add more)
 and each hook's MATCH path allocation-light (short-circuit before any
 per-command subprocess like `git status`).
@@ -3302,6 +3527,593 @@ from that same project's config, for every backend, and fills in each repo
 variable and the backend dir that the environment leaves unset; an exported
 value wins (#1009).
 
+#### The statement of work, trusted comments and the human PASS (#953)
+
+Under a trust policy with the project in scope, the **statement of work** of
+an issue is its title, its body and its **trusted comments**. Pull renders
+exactly that into `issue.md` (§9.3), hashes it into `<issue-dir>/sow_hash`
+(§3.5), and judges a release against it. The rules live in
+`scripts/lib/sow.py` (normalization, the recognizers, the hash, the trusted
+set and the fold) and `scripts/lib/sow.sh` (pull's post-fetch reads, the
+human PASS and the baseline). With trust off none of this runs, and pull is
+byte-identical to before.
+
+**Its own read.** After `issue-fields` (§9.1), pull reads `events`,
+`events --kinds` and `comment-records` (§9.3.1) itself, in that order. It
+never reuses the quarantine guard's earlier read (`_quarantine_events`), so
+an edit that lands between the guard's read and the structured read is
+visible here. The read fails when a verb exits non-zero, when a line does
+not parse (a dropped line is a failed read, never a shorter one), or when the
+`--kinds` table is empty. After a failed read no comment is rendered,
+there is no human PASS, and the `sow_hash` rules below do not run. Whether
+pull goes on is for the provenance decision (below, #716), which counts a
+failed read as `unknown`: a failed `events` read quarantines in both modes,
+and a failed `events --kinds` or `comment-records` read quarantines under
+`provenance = "required"` and passes under `provenance = "optional"` only
+on the reporter fallback.
+
+**Trusted comments.** A comment is trusted only if all of these hold:
+
+1. the post-fetch read succeeded;
+2. it is plain: neither a widening comment nor a signature statement
+   comment (below);
+3. its author id passes `trust_grants` for `trusted_approvers` (§3.8; the
+   single-identity rule included). `?`, a worker account and an id outside
+   the actor charset are never granted;
+4. it was never edited (an empty last-edited time in `comment-records`),
+   or all of: `edited-comment` coverage is `full`; at least one
+   `edited-comment` record names it; every such record's actor is granted;
+   and its last-edited time is not later than the newest such record's.
+   The two are separate reads (`events` first), so the times need not be
+   equal: an earlier last-edited keeps the comment (every recorded edit's
+   actor was checked), and a later one (an edit made after the `events`
+   read, or one no record shows, whose editor was never checked) drops it. GitHub's collector itself refuses a comment whose
+   `lastEditedAt` is later than its newest edit.
+
+Absence is not evidence. With `edited-comment` coverage other than `full`,
+every edited comment is untrusted: on GitLab (editor `?`) and JIRA (last edit
+only), only never-edited comments can be trusted. Rendering needs no
+deletion coverage, because a deleted comment is not returned. Every other
+comment is counted, not rendered (§9.3).
+
+**Trusted comments are part of the statement of work.** This is the design,
+not a side effect. An approver's comment posted after the approval is a
+change at or after the effective approval, so the next pull fails the
+provenance rule `unedited` (`fail:comment-new`, the provenance decision
+below) and quarantines, an issue in work included. An approver then
+approves again: by releasing that quarantine, which is an approval at its
+own time, or, before a pull has quarantined the issue, by removing and
+re-applying the approval label. The first pull that passes after the new
+approval opens a revision when the active block's `draft` row is `[x]`,
+because the comment changed the hash (the in-work release below). An
+approver's comment posted after a release is a change at or after the
+anchor, so it voids that release (the fold below): the human PASS no
+longer holds, so the floor's checks apply in full again, and the release,
+as an approval, fails `unedited` in the same way. Approvers should comment
+before approving.
+
+**The hash domain depends on the trust policy.** Which comments are trusted
+depends on `trusted_approvers` and on the backend's `edited-comment`
+coverage. Adding or removing an approver can change H' for an in-work issue
+that holds that account's comments; the next pull then revises it or marks
+it STUCK, as for any other change to the statement of work.
+
+**Normalization.** It is applied once, to raw text: to the title, the body
+and each trusted comment body as the tracker returned them. Phase-two
+signatures (#720, #939) reuse it.
+
+- one leading BOM (U+FEFF) is dropped;
+- CRLF, then every lone CR, becomes LF (so CR CR LF is two LFs);
+- trailing U+0020 and U+0009 are stripped from every line. Lines split at
+  LF only: U+000C, U+0085, U+2028 and U+2029 are not line ends here, and no
+  other whitespace is stripped;
+- trailing LFs at the end of the text are dropped;
+- the title is then also stripped of leading and trailing U+0020, U+0009
+  and LF.
+
+It is not idempotent: only one leading BOM is dropped, so a text that starts
+with two loses one per pass. Every caller therefore hands it raw text exactly
+once.
+
+**The recognizers.** Both read the normalized comment body, and both look at
+its first line that is not empty after normalization. A line of only spaces
+and tabs is empty after normalization; a line holding only
+U+000B, U+000C or U+00A0 is not, so it is that first line, and the comment
+is plain. Both
+match a prefix only, and both are shared helpers (`sow.py kind`).
+
+- **Widening comment** (#718 owns what follows the prefix, and who may
+  widen): that line begins at column 1 with the exact, case-sensitive bytes
+  `devagent-scope:`. `Devagent-scope: x` and ` devagent-scope: x` are plain.
+- **Signature statement comment** (#939 and #976 own the statement formats,
+  #720 extracts them, #940 frames them to match): that line is exactly
+  ```` ``` ```` or exactly `{noformat}`, and the line directly after it
+  begins at column 1 with the exact, case-sensitive bytes `devagent-sig v1`
+  or `devagent-release v1`. A fence line ```` ```text ````, or a next line
+  ` devagent-sig v1` or `Devagent-sig v1`, is plain.
+
+Widening and statement comments are outside the statement of work, whoever
+wrote them: they are never rendered and never hashed, and the fold skips
+them in its edit and new-comment rows. A widening comment by an account
+that is not a trusted approver widens nothing.
+
+**The hash.** The statement-of-work hash is the sha256, as 64 lowercase hex
+digits, of one canonical JSON document with these keys, sorted:
+
+- `body`: the normalized raw body from `issue-fields`;
+- `comments`: one `{"id":<id>,"sha256":<hex>}` object per trusted comment,
+  ordered by id compared as strings (code point order: `"100"` before
+  `"20"`). The id is a JSON string; `sha256` is the lowercase hex sha256 of
+  the UTF-8 bytes of the normalized comment body;
+- `key`: the canonical key (`canonical_key`, `scripts/lib/trust_policy.py`),
+  not normalized;
+- `title`: the normalized raw title from `issue-fields`.
+
+The encoding is UTF-8 with no insignificant whitespace (no space after `:`
+or `,`), and keys are sorted at both levels. Strings are escaped exactly so
+(RFC 8785):
+
+- `"` as `\"` and `\` as `\\`;
+- U+0008, U+0009, U+000A, U+000C and U+000D as `\b`, `\t`, `\n`, `\f` and
+  `\r`;
+- every other code point below U+0020 as `\u00xx`, with lowercase hex;
+- everything else, `/`, U+007F and all non-ASCII included, as its literal
+  UTF-8 bytes.
+
+State, labels, author, URL, created date, untrusted comments, widening
+comments and signature statement comments are outside the domain. The
+ship-time drift check (#718) uses the same domain.
+
+**The known answer.** `tests/test_sow.py` pins it. The key is
+`github:github.com/acme/widgets#7`. The raw title is ` Fix the "widget"`
+followed by a TAB. The raw body is a BOM, `Line one`, TAB, `with tab`, two
+spaces, CR LF, `café \ path`, CR LF, CR LF. There are two trusted comments:
+id `20` with body `second` LF, and id `100` with body `first`, a space, CR
+LF. The canonical document is these 304 bytes, one line (`é` is its two
+UTF-8 bytes):
+
+```json
+{"body":"Line one\twith tab\ncafé \\ path","comments":[{"id":"100","sha256":"a7937b64b8caa58f03721bb6bacf5c78cb235febe0e70b1b84cd99541461a08e"},{"id":"20","sha256":"16367aacb67a4a017c8da8ab95682ccb390863780f7114dda0a0e0c55644c7c4"}],"key":"github:github.com/acme/widgets#7","title":"Fix the \"widget\""}
+```
+
+Its sha256 is
+`f94bfa489b70ed54bcd4c43e292cebb28c359c0b645572d88a29b104a38277d6`. With
+no trusted comment the array is empty, `"comments":[]`; for the same key,
+title `T` and body `B` the document is:
+
+```json
+{"body":"B","comments":[],"key":"github:github.com/acme/widgets#7","title":"T"}
+```
+
+**The human PASS (D19).** A release by a trusted approver holds across pulls
+and hosts until the released text changes. Its anchor is
+`quarantine_state`'s fifth field (`scripts/lib/quarantine.sh`): the time of
+the earliest removal of the quarantine label, strictly after the latest
+quarantine, whose actor passes `trust_grants` for `trusted_approvers`; `?`
+when the state is not `released`. The anchor is that removal's time, never
+the quarantine's. `quarantine_state` reads pull's own post-fetch `events`.
+
+`quarantine_state`'s sixth field is the same removal's actor id, the
+releaser (#716); `?` when the state is not `released`. The human PASS does
+not read it: the anchor is still the fifth field, and no decision of the
+guard or of the PASS depends on the sixth. `sow_human_pass` publishes the
+two fields as `SOW_RELEASE_TIME` and `SOW_RELEASE_ACTOR`, for the reader that
+counts the release as an approval (the provenance decision, below). Both are set when this pull's own
+`events` show `released` with a time and an actor id, whether or not the
+fold below holds and even when a later post-fetch read failed. Both are
+empty when the state is `held` or `none`, when the release has no time, and
+when the `events` read failed. The pair is what `quarantine_state` printed
+for this read: it is never the guard's earlier read, and no reader derives
+the release a second time.
+
+The human PASS holds when the post-fetch read succeeded, the state is
+`released` with a time in the fifth field, and the **fold** holds: nothing
+in the statement of work changed at or after the anchor. A same-second
+change counts as after. The fold is #716's "unedited since" rule, anchored
+at the release; it is a shared helper (`sow.py fold`, `sow_unedited_since`),
+and its comment rows take their own anchor, which defaults to the release's,
+so #977 can substitute one. It needs edit times, not editors:
+
+| change at or after the anchor | evidence | GitHub | GitLab, JIRA |
+|---|---|---|---|
+| title or body edit | `edited-title` / `edited-body` record time | yes | yes |
+| edit to a comment whose author passes the predicate | `comment-records` last-edited | yes | yes (JIRA's last edit is enough) |
+| new comment whose author passes the predicate | `comment-records` created | yes | yes |
+| deletion of a comment whose author passes the predicate | `deleted-comment` record, detail `? <deleted author id or ?>` | yes (but see self-deletion below) | no deletion kind: residual |
+
+In the suite the GitLab and JIRA legs are stubs until #900, which owns them.
+
+- The deletion row applies wherever `events --kinds` lists
+  `deleted-comment`, not by backend name, so #900 picks it up without an
+  edit here.
+- Widening and statement comments are skipped in the edit and new-comment
+  rows. A deletion record does not say which comment it was, so every
+  deletion counts whose deleted author passes the predicate, is `?`, or is
+  missing.
+- GitHub's `deleted-comment` coverage is `detail-unknown`: the comment id is
+  unknown, and the deleted author's id comes from the timeline
+  `CommentDeletedEvent` (§9.3.1). `trust_grants` refuses `?`, so the fold
+  checks for `?` itself.
+- No set of comment ids from the release time is stored or compared: the
+  human PASS reads no local state, so it holds on a host that never saw the
+  quarantine.
+
+There is no human PASS when the post-fetch read failed, when
+`events --kinds` lists no `edited-title` or no `edited-body` (any listed
+coverage is enough, because every record carries its time), or when any row
+shows a change at or after the anchor.
+When a release stands that the PASS does not honour, `sow_human_pass`
+leaves the reason in `SOW_PASS_WHY` (`read`, `undated`, `void <row>`,
+`unchecked`), and on a QUARANTINE verdict pull prints
+`trust: a release by a trusted approver is not honoured: <reason>` in fixed words before
+the quarantine refusal, so a released issue that quarantines again says
+why.
+
+**How it applies.** #714's verdict seam still lets no source turn another
+source's QUARANTINE into PASS. Instead, the checks that consult the human
+PASS do not quarantine when it holds: the floor's `steering` and `size`
+checks (each prints its waived line, §9.3) and the screen (#717), which
+makes no call and records `SKIPPED human-pass`. The test seam's token
+`screen` consults it the same way; every other seam token (`operator`,
+`provenance`…) does not. `chars` (#923) and every provenance rule (token
+`provenance`, #716) never consult it. Only the quarantine is waived:
+unlisted steering is still never applied, so a released `tier: oneshot`
+passes pull and scaffolds the standard checklist (§9.3).
+
+**Residuals.** The issue states two, the fold has a third, and the render a fourth.
+
+- On GitLab and JIRA, which have no deletion kind, a trusted comment
+  deleted after the release is not seen by the human PASS.
+- It is unmeasured whether GitHub records a `CommentDeletedEvent` when an
+  author deletes their own comment (the UI shows a deletion line mainly for
+  moderator deletions). If it does not, an approver's self-deletion on GitHub
+  is the same residual.
+- In both cases the hash still catches the deletion: it covers the trusted
+  comments' ids, so an issue past its plan is revised by the in-work release
+  below, and #718's ship-time drift check sees the change.
+- A granted plain comment that is edited after the release into
+  widening or signature form leaves the fold holding: the fold reads each comment's kind
+  from its current text, and skips that kind in its edit row. The edit
+  removes text from the statement of work rather than adding any, and for an
+  issue in work the hash moves, so the in-work release below catches it.
+- The body can imitate a trusted comment: an issue author can write the
+  `## Comments (` trailer and a `### @<approver id> · <date> · comment <id>`
+  heading into the body, and `issue.md` then shows a block no approver wrote,
+  byte for byte the shape of a genuine one. The hash and the human PASS are
+  not fooled (they read the comment records, not `issue.md`), and the body
+  is gated as body text. What remains is a reader of `issue.md` taking the
+  block for an approver's. Pull flags it: a body line shaped like the section
+  prints and logs a fixed-words note after PASS (§9.3), so the checklist log
+  records it for the steps that read `issue.md`.
+
+**The baseline and the in-work release.** `<issue-dir>/sow_hash` (§3.5)
+holds H, the hash the current plan was built from. H' is the hash of the
+text this pull passed. The terms:
+
+- the current revision N is the number of the last `## Revision N` heading
+  in `checklist.md` (1 when there is none), the block every checklist reader
+  treats as active. The state's `revision` key is not the source, because a
+  re-pull of an operator-parked issue resets it;
+- the anchor row is the active block's `draft` row, or, when it has none,
+  its `implement` row (the oneshot template, including a block retiered to
+  it).
+
+The rules run on every pull under trust that reached PASS (on the floor or
+under the human PASS), after the promote block and its parked-flag cleanup,
+and before the next-step hint: the promote can reset the state's
+`revision`, which `revise.sh` reads. The first rule that matches applies:
+
+0. **The read failed.** The post-fetch read failed, so H' lacks the trusted
+   comments. Since #716 a pull reaches PASS this way only under
+   `provenance = "optional"`, when `events` was read and the reporter
+   fallback passed (below): a failed `events` read quarantines in both
+   modes, and under `provenance = "required"` every failed read does. No
+   other rule runs. An existing `sow_hash` is left alone; pull
+   logs and prints
+   `trust: sow_hash was not checked: the post-fetch read failed; the next pull with a working read checks it`.
+   With no `sow_hash`, the pull that scaffolded the checklist writes H': the
+   plan will be built from the text it promoted, so a comment that a later
+   working pull adds revises that plan (rules 4 to 6) instead of entering the
+   baseline unseen. It logs and prints
+   `trust: the post-fetch read failed; sow_hash records the text this pull passed, with no trusted comment, as the plan baseline`.
+   Any other pull with no `sow_hash` (an issue pulled before #953, or one
+   whose file was deleted) writes none, and logs and prints
+   `trust: sow_hash was not written: the post-fetch read failed; the next pull with a working read writes it`;
+   that next pull takes rule 2. This departs from the issue's "every pull
+   that reaches PASS runs these steps": a transient read failure must not
+   reopen work (operator decision in the plan).
+1. **No current step.** Every row of the active block is `[x]` or `[-]`.
+   `sow_hash` is left alone. When H' differs, pull logs
+   `statement of work changed after the work finished (sow_hash <old> -> <new>); not reopened`
+   (`<old>` is `none` when there is no file), once: a later pull that meets
+   the same two hashes prints the line but logs nothing new. Finished work
+   is not reopened.
+2. **No baseline yet.** `sow_hash` is absent, as on every issue pulled
+   before #953: pull writes H' and does nothing else.
+3. **Unchanged.** H' equals H: nothing happens.
+4. **Plan not built yet.** The anchor is `draft` at `[ ]` or `[~]` (a draft
+   that has not finished re-runs from `issue.md`), or `implement` at `[ ]`
+   (nothing has acted on the text). Pull sets the state's `revision` to N,
+   finishes a `revise.sh` state write that an earlier pull lost (when
+   `revisions/r<N-1>/comments.md` holds the change line and
+   `pending_comments_file` is unset), and writes H'.
+5. **In-work release.** The anchor is `draft` at `[x]`. Each step runs only
+   after the one before succeeds:
+   1. it sets the state's `revision` to N;
+   2. it appends the change line,
+      `statement of work changed since the plan (sow_hash <old> -> <new>)`,
+      to `revisions/r<N>/comments.md`, creating the file when absent. It
+      never replaces the file, so MR comments already fetched there stay
+      above the line, and a retry does not append the line twice;
+   3. it runs `scripts/revise.sh <project> <issue> --no-chain` (stdout to
+      stderr, so pull's stdout stays `pulled <id>`), which opens
+      `## Revision N+1` and `revisions/r<N+1>/` and sets
+      `pending_comments_file` to `revisions/r<N>/comments.md`. Draft reads
+      that whole file as reviewer feedback. `revise.sh` itself is unchanged;
+   4. it writes H' to `sow_hash`.
+6. **STUCK.** In every other case (the anchor is `draft` at `[-]`, `[!]`,
+   `[?]` or `[P]`; `implement` at anything but `[ ]`; or the block has
+   neither row) pull runs `stuck.sh` pinned to the pulled issue
+   (`DEVAGENT_ACTIVE_ISSUE=<issue>`), with the change line as the reason. It
+   does not revise, and `sow_hash` is kept. A skipped or blocked draft must
+   not quietly rebase the baseline that #718 compares against, and oneshot's
+   implement acts on the issue body directly. `stuck.sh` marks the
+   current step `[!]`, and `/devagent:unstuck` flips that step back to
+   `[~]`, or to `[ ]` with `--pending`; it changes only the current step.
+   So the next pull marks the issue STUCK again unless the anchor row now
+   matches rule 4 (`draft` at `[ ]` or `[~]`, or oneshot's `implement` at
+   `[ ]`), and then it takes rule 4 and accepts the new text as the
+   baseline. That is so when the stuck row was the anchor row itself: a
+   `draft` that was the current step at `[!]`, `[?]` or `[P]`, cleared
+   to `[~]` or `[ ]`, or oneshot's `implement` at `[~]`, cleared with
+   `--pending` to `[ ]`. Otherwise (`draft` at `[-]`, or oneshot's
+   `implement` at `[x]`, where the stuck row is a later step) the operator,
+   after `/devagent:unstuck`, either starts a fresh plan
+   (`/devagent:revise <project> --retier standard`, whose new block's
+   `draft` row is `[ ]`, so the next pull takes rule 4) or deletes
+   `sow_hash` to accept the new text as the baseline (rule 2).
+
+**A STUCK that already stands holds rules 5 and 6.** When `<issue-dir>/STUCK`
+exists (the operator's own, or rule 6's from an earlier pull), a change that
+would take rule 5 or 6 opens no revision and does not run `stuck.sh` again:
+`sow_hash` is kept, the STUCK file and its reason are left as they are, and
+pull prints
+`statement of work changed since the plan (sow_hash <old> -> <new>); not applied while the issue is STUCK: the first pull after /devagent:unstuck applies it`,
+logging it once. A STUCK is the operator's stop sign, and a revision's new
+block would carry no `[!]` row, so rule 5 would otherwise let `next` walk
+past it. Rule 4 still applies: no plan exists yet to protect.
+
+When a step after the promote fails (`revise.sh` or `stuck.sh` exits
+non-zero, or the change line, the state or `sow_hash` cannot be written), pull
+stops with exit 10 (try later), naming the in-work release. The text is already promoted,
+`sow_hash` is unchanged, and the next pull retries; every step is safe to
+repeat. A `sow_hash` that is not one line of 64 lowercase hex digits is
+checked once the verdict passes and before the promote, whatever the
+issue's state, and dies with nothing written (exit 1).
+
+#### The provenance decision (#716)
+
+Under a trust policy with the project in scope, every pull decides from the
+tracker's history alone, with no model, whether a trusted approver approved
+the statement of work it just read. A ticket whose history does not show
+that is quarantined with the token `provenance`. The rules are a pure fold,
+`scripts/lib/provenance.py`, over the files the post-fetch read staged
+(§3.3). It makes no backend call and reads no clock, so the same files give
+the same answer. `scripts/lib/provenance.sh` (`provenance_decide`) is its
+caller: it hands the fold the policy's keys (§3.8), how far the read got
+and the release, asks `trust_grants` which actors pass, and takes back one
+record line. Pull runs it after the human PASS and before the render (which
+deletes the staged reads), on every pull, whatever the floor will say. With
+trust off none of this runs.
+
+**The effective approval.** Records are ordered by time, then seq (`?`
+lowest), then file order. A candidate is a `labeled` record
+(`approval.kind = "label"`) or a `transitioned` record (`"status"`) whose
+id is `approval.id` and whose actor passes `trust_grants` for
+`trusted_approvers`. Ids are compared, never names, and times are the
+tracker's. A candidate is revoked by an `unlabeled` of the approval label,
+by anyone, or by a `transitioned` into a status that `revoking` lists, at
+or after it. The effective approval is the latest candidate left. A record
+whose actor is `?` is never a candidate.
+
+- **The release is a candidate.** A release of the quarantine by a trusted
+  approver approves the text current at the release, at the release's own
+  time, whichever check quarantined the issue (a floor quarantine
+  included). The release is `quarantine_state`'s, sixth field included:
+  the fold takes the time and the releaser's id that `sow_human_pass`
+  published (above), and nothing derives a release a second time. It is
+  revoked like any other candidate. It also does not count when the latest
+  `transitioned` before it went into a `revoking` status.
+- **Who approves.** `trust_grants` is the only predicate (§3.8). `?`, the
+  literal `whoami` and an id outside the actor charset are never asked
+  about. With `single_identity = false`, this session's account, another
+  worker and an unlisted bot never approve. With
+  `single_identity = true` and an empty `required_hardening`, a worker that
+  `trusted_approvers` also lists does approve, as its release already
+  counts. A bot, app or customer account passes only when it is listed,
+  and listing an automation account hands approval to whatever triggers
+  it.
+- **The claim.** Only a move into a `revoking` status revokes. The
+  worker's own move out of the approval status (the claim, #719) revokes
+  nothing. So the claim's status must not be listed in `revoking`: listed
+  there, it would turn every claimed issue into `fail approval`.
+
+**The rules.** Every rule is judged and named in the record, in this
+order:
+
+| Rule | `pass` | `fail` |
+|---|---|---|
+| `approval` | an effective approval exists | none exists, and no unrevoked approval record or release has the actor `?` |
+| `unedited` | the fold above ("unedited since") holds, anchored at the effective approval | a row shows a change at or after it: `fail:title`, `fail:body`, `fail:comment-edit`, `fail:comment-new` or `fail:comment-deleted` |
+| `independence` | the approver is the actor of no `created` record, and of no `edited-title` or `edited-body` record before the approval | it is one of them |
+| `reporter` | every `created` actor passes `trust_grants` for `trusted_reporters` | one does not |
+| `steering` | no `labeled` record at or after the approval has a name starting `tier:` | one has |
+
+- `independence` runs only with `approver_not_author = true` (the default)
+  and `reporter` only with `require_trusted_reporter = true`, or as the
+  fallback below. A rule that is off prints `off` however far the read got.
+- `unedited`, `independence` and `steering` start at an approval. With no
+  effective approval they are `na`.
+- `independence` is meant to bite. An approver who created the issue, or
+  who edited its title or body and then approves or releases it, fails: a
+  second approver is needed.
+- `steering` reads the name part of each `labeled` record. Body keys need
+  no rule: `unedited` covers the body, so the keys present now were present
+  at the approval. "After" is judged against the effective approval, a
+  release included.
+
+**Ties resolve against authority.** Times have one-second resolution, and a
+same-second pair of records can be unordered (§9.3.1). So every comparison
+with the effective approval is "at or after": an edit, a revocation and a
+`tier:*` label in the approval's own second all count as after it,
+whatever their seq. Seq only orders candidates among themselves, and a
+record never revokes itself. Two consequences for an operator: a `tier:*`
+label applied in the same action as the approval label fails `steering`,
+so steering labels go on first; and an approval label with a name that
+starts `tier:` fails `steering` against itself.
+
+**Absence is not evidence.** A rule that cannot be judged is `unknown`,
+never `pass`. The record's `cause` is `-` unless the result is `unknown`:
+a `fail` result prints `cause=-` even when another rule printed `unknown`.
+When the result is `unknown`, `cause` says why, for the first unknown rule
+in the order above:
+
+| Cause | The rule is unknown because |
+|---|---|
+| `read` | a post-fetch read failed (below) |
+| `history` | the history holds no record |
+| `created` | the history holds records, but no `created` one |
+| `coverage` | `events --kinds` does not list a kind the rule needs as `full` |
+| `actor` | a record the rule turns on has the actor `?` |
+
+The kinds that must be `full`: for `approval`, `labeled` and `unlabeled`
+under a label approval, and `transitioned` under a status approval or a
+non-empty `revoking`; for `independence`, `created`, `edited-title` and
+`edited-body`; for `reporter`, `created`; for `steering`, `labeled`.
+`unedited` needs `edited-title` and `edited-body` listed, at any coverage,
+as the human PASS does.
+
+**The result.** It is `fail` if any rule fails, else `unknown` if any is
+unknown, else `pass`. `pass` is PASS. `fail` is QUARANTINE, and no mode
+rescues it. `unknown` is QUARANTINE under `provenance = "required"`, the
+default. Under `provenance = "optional"` the fold runs the reporter rule,
+whatever `require_trusted_reporter` says, and the record ends
+`fallback=reporter`: the verdict is PASS only when `reporter=pass`, and the
+result word stays `unknown`. An unknown never passes outright.
+
+**A failed post-fetch read.** `SOW_READ` says how far the read got, and the
+fold opens only what was read:
+
+| The read that failed | What is still judged | `required` | `optional` |
+|---|---|---|---|
+| `events` | nothing: `approval` is unknown, and so is the fallback's `reporter` | QUARANTINE | QUARANTINE |
+| `events --kinds` | what the events show: the effective approval is named, every fail a record shows is a fail, and `reporter` is judged with no coverage check. `approval`, and whatever else needs coverage, is unknown | QUARANTINE | the fallback decides (PASS when `reporter=pass`), unless a rule fails |
+| `comment-records` | everything but the comment rows of `unedited`, which are unknown | QUARANTINE | the fallback decides, unless a rule fails |
+
+Two things follow under `optional`. After a failed `comment-records` read
+a deleted comment that `events` shows is unknown, not a fail, because the
+comment rows are not judged. After a failed `events --kinds` read the
+creator passes `reporter` without the check that `created` is reported in
+full.
+
+So a failed `events` read quarantines in both modes, and #953's "a failed
+post-fetch read does not stop pull" now holds only under `optional`, with
+`events` read and a creator in `trusted_reporters`. A pull that quarantines
+on a failed read also prints the read's own line (`commands/pull.md`),
+since `cause=read` does not name the verb.
+
+When the decision cannot be made at all, pull fails closed. `jq` or
+`python3` failing, a file that cannot be written, a staged read the fold
+refuses as malformed, or a fold that prints anything but one line of the
+grammar all end the same way: pull dies with
+`the provenance of <repo>#<num> could not be decided (exit <rc>); nothing was written`
+(exit 1), and no verdict is guessed.
+
+**The record.** The fold prints one line of a fixed grammar: `RECORD_RE`
+in `provenance.py`, of which `PROV_RECORD_RE` in `provenance.sh` is a copy
+that `tests/provenance-lib.bats` holds equal, byte for byte.
+
+```
+<PASS|QUARANTINE> <pass|fail|unknown> approval=<v> unedited=<v> independence=<v> reporter=<v> steering=<v> via=<label|status|release|-> at=<time|-> by=<id|?|-> cause=<cause|-> mode=<required|optional>[ fallback=reporter]
+```
+
+`via`, `at` and `by` name the effective approval, and are `-` without one.
+The line holds only fixed words, a tracker time and an account id of
+`[A-Za-z0-9:._-]+` (an approver id outside that set is written `by=?`), so
+pull may print it before PASS. Pull prints it on stderr as
+`trust: provenance` followed by the record, and logs the same line to the checklist: after
+PASS, directly after the policy's run record; on a provenance QUARANTINE,
+before the refusal, and in the log when the issue is in work. Three
+records, as pull prints them: a failed `events` read; a failed
+`events --kinds` read passed on the fallback; and the recorded history of
+mtibbits/devagent#66 (replayed in `tests/provenance-lib.bats`), whose
+approver opened the issue and edited its body after labeling it:
+
+- `trust: provenance QUARANTINE unknown approval=unknown unedited=na independence=na reporter=off steering=na via=- at=- by=- cause=read mode=required`
+- `trust: provenance PASS unknown approval=unknown unedited=unknown independence=unknown reporter=pass steering=unknown via=label at=2026-11-02T10:10:00Z by=2002 cause=read mode=optional fallback=reporter`
+- `trust: provenance QUARANTINE fail approval=pass unedited=fail:body independence=fail reporter=off steering=pass via=label at=2026-06-09T22:11:16Z by=894144 cause=- mode=required`
+
+**The verdict and the detail.** `_quarantine_src_provenance` is
+`quarantine_verdict`'s second source, after the floor and before the seam
+and every later source. It reads the decision pull already made: `PASS`
+prints nothing, `QUARANTINE` prints the token `provenance`, and an in-scope
+caller that made no decision gets no verdict, never a PASS. It never
+consults the human PASS, because the fold has already weighed the release,
+as a candidate.
+
+A provenance quarantine carries a detail that names the first deciding
+rule: `provenance <fail|unknown> <rule>[ <cause>]`. `<rule>` is the first
+rule, in the order above, whose value starts with the result word, and
+`<cause>` is the record's cause, added to an `unknown`. It is the second
+form of `QUARANTINE_DETAIL_RE` (§9.3), written to the marker's line 5 and
+shown by `quarantine_print`. Before work starts the marker is the only
+file a quarantine leaves, so the detail is what outlives the session's
+stderr. A reader that does not know a detail's form drops it.
+
+The floor still comes first. When a floor check quarantines, the marker
+carries the floor's token and no provenance detail; a provenance
+QUARANTINE of the same pull is then on stderr, and in the checklist log
+when the issue is in work, and nowhere else. `commands/pull.md` lists, for
+each detail, whether an approver's release ends the quarantine or what
+must change first.
+
+**Residuals.**
+
+- **A renamed label.** `steering` reads the label name each `labeled`
+  record carries; whether GitHub reports the name at event time is
+  unverified (§9.3.1). Either way an account with write access to the repo
+  can rename a label already on the issue to a `tier:*` name, and no
+  record shows it. `allowed_steering` bounds it: the floor and the scaffold
+  still pass and apply only listed values.
+- **A removed steering label.** `steering` fails a `tier:*` label applied
+  at or after the approval, not one removed then. An account that can
+  unlabel can strip an approver's `tier:*` choice after approval, and no
+  rule shows it. The bound is that of `allowed_steering`: the issue then
+  takes the operator's configured default.
+- **A release is matched by label name.** The approval is compared by
+  id, but a release is a removal of the quarantine label, which
+  `quarantine_state` finds by its name. If GitHub reports a label's
+  current name rather than its name at event time (unverified, §9.3.1), an
+  account with write access to the repo can rename the real quarantine
+  label away, then rename a label an approver once removed from the issue
+  to the quarantine label's name; that removal then reads as a release,
+  and so as an approval of the text as it stood. Nothing like
+  `allowed_steering` bounds this: until the release path matches the label
+  by id, keep label-edit rights to accounts the approvers trust.
+- **Clock skew.** On GitHub the label, status and title records come from
+  the REST API, and the `created` record and the body and comment edits
+  from GraphQL (§9.3.1). The fold compares their times as given. A same-second
+  tie counts against authority, but a skew between the two clocks wider
+  than that is not seen.
+- **Deletions.** GitLab and JIRA have no deletion kind, so a trusted
+  comment deleted before the first pull is invisible. After the first PASS
+  the hash covers the trusted comments' ids, so #718's ship-time drift check
+  catches a later one. An author's own deletion on GitHub stays #953's
+  unmeasured residual (above).
+- **Other trackers.** GitHub is the one backend with the `events` verbs.
+  The status approval, `revoking` and the JIRA-shaped kinds are exercised
+  against stubs until #900.
+
 ## 9. Backend abstraction
 
 Two separate backend dimensions per project:
@@ -3328,6 +4140,7 @@ state-class  <repo> <num>                                  → "<class>\t<reason
 events       <repo> <num> | --kinds <repo>                 → records, or "<kind>\t<coverage>" lines (MAY)
 comment-records <repo> <num>                               → one record per comment (MAY)
 whoami       <repo>                                        → the credential's account id (MAY)
+issue-fields <repo> <num>                                  → one JSON object of the issue's fields (MAY)
 repo-owner   <repo>                                        → "<owner-id>\t<owner-login>" (MAY; #966)
 post-comment <repo> <num> --project <name> (--issue <issue-dir-name> | --capture <slug>) --file <post> --review <record>
                                                            → the new comment's URL (MAY; #966, GitHub only)
@@ -3366,6 +4179,35 @@ names the remedy (host-qualify the repo); `events --kinds` makes no call and
 is not refused. `whoami` never falls back to config, git's identity or the
 auth subsystem: a token that cannot name a user (a GitHub App installation
 token, Actions `GITHUB_TOKEN`), an expired one or no network exits 1.
+
+`issue-fields <repo> <num>` (#953) is optional and read-only too. It is the
+structured read that pull's trust path takes in place of `fetch` (§9.3): it
+prints one JSON object, from one tracker read, with these seven keys:
+
+- `title` and `body`: the raw strings (`body` is `""` when empty; a title
+  that holds a CR or LF keeps it);
+- `state`, `author`, `labels`, `url` and `createdAt`: the values `fetch`
+  prints in its header, display-ready, so a caller formats nothing per
+  backend. `state` is lower-case (`open`), `author` is `@` and the login
+  (`@alice`), `labels` is an array of label names, and `createdAt` is a
+  `YYYY-MM-DD` date.
+
+The seven keys are required, with those types (six strings and an array of
+strings). Extra keys are ignored, so a backend that adds one (#900, #940)
+breaks no trust pull. On GitHub it is one `gh issue view` call (`_gh_view`)
+with the fields `title,state,author,labels,url,body,createdAt`; comments are
+not requested, because pull reads them from `comment-records`. GitLab and
+JIRA do not implement it yet (#900 owns their legs), and `custom.sh` and
+`disk.sh` answer 78. It exits:
+
+| exit | meaning |
+|---|---|
+| 0 | one JSON object on stdout |
+| 1 | a failed read; under trust, pull dies with nothing written, as for a failed `fetch` |
+| 2, 78 | unsupported; under trust, pull refuses (`fields-unsupported`, exit 9: `the <backend> backend has no issue-fields verb (exit <rc>)`) |
+
+With trust off no caller invokes it (the census in
+`tests/events-trust-off.bats` guards this).
 
 `<semantic-stage>` is a stage key of `[project.<name>.issue_workflow]`:
 `on_draft_start`, `on_ship` or `on_merge` (#710). The callers always
@@ -3542,7 +4384,7 @@ caller reads 2 as "no such verb"; a folder fault is always 1):
 | `state-class` | ok | folder fault, or wrong arguments | never | no `<N>.md` | the file fails the format check |
 | `state-exists` | the status exists | folder fault | wrong arguments | never | |
 
-`events`, `comment-records` and `whoami` exit 78.
+`events`, `comment-records`, `whoami` and `issue-fields` exit 78.
 
 #### Leak gate (`scripts/lib/post-gate.sh`) and the gated comment verb — #966
 
@@ -4156,17 +4998,26 @@ has an `origin`, a local ship never pushes, so a suite artifact's
 With no trust policy in scope, `pull.sh` writes this verbatim to
 `<issue-dir>/issue.md`.
 
-#### Under a trust policy: the trust render and the floor (#715, #923)
+#### Under a trust policy: the trust render and the floor (#715, #923, #953)
 
-In scope, pull fetches into `state/staging/` (§3.3), and `issue.md` is the
-trust render of the fetch (`scripts/lib/staging_render.py`), written only after
-the floor passes. The render keeps the fetch layout, so `flags_get`,
-`issue_labels` and `catchup` read it unchanged:
+In scope, pull never calls `fetch`. It reads the issue's structured fields
+with `issue-fields` (§9.1) into `state/staging/` (§3.3), then takes its own
+post-fetch read of `events`, `events --kinds` and `comment-records`
+(§9.3.1), and composes `issue.md` from those reads
+(`scripts/lib/staging_render.py`). It parses no markdown, so a body that
+holds its own `---` rule or a comments section of its own is read whole.
+The file is written only after the floor and the provenance decision
+(§8.2) pass. The render keeps the fetch
+layout, so `flags_get`, `issue_labels` and `catchup` read it unchanged:
 
 ```markdown
 # <repo>#<num> — <title>
 
-- State: …      (then Author, Labels, URL and, when fetched, Created)
+- State: <state>
+- Author: <author>
+- Labels: <names joined ", ">
+- URL: <url>
+- Created: <YYYY-MM-DD>
 
 ---
 
@@ -4174,32 +5025,55 @@ the floor passes. The render keeps the fetch layout, so `flags_get`,
 
 ---
 
-## Comments (N)
+## Comments (<n, or ? after a failed read>)
 
-Comments not rendered under trust: N
+### @<author id> · <created date> · comment <id>
+
+<trusted comment body, byte for byte, except #923's <U+XXXX> escape>
+
+<k> comments not rendered (untrusted, edited, widening or signature)
 ```
 
-- Lines end at LF; a layout line is matched without its trailing CRs, and each
-  line is copied with its own ending. For N > 0 the heading is followed by one
-  blank line and the count line, each with the heading's ending, and the file
-  ends there; for N = 0 the file ends with the heading line.
-- Strict header: line 1 starts `# <repo>#<num> — `; line 2 is blank; then
-  `- State:`, `- Author:`, `- Labels:`, `- URL:` and optionally `- Created:`, in
-  that order and nothing else; then blank, `---`, blank. Anything else is a
-  layout defect: pull dies and writes nothing.
-- The body ends at the first comments trailer: a line that is exactly
-  `## Comments (<digits>)` after blank, `---`, blank, searched from the first
-  body line (the header's own rule never counts). Comment text never enters
-  the file.
-- #923: in the title, the `State`, `Author` and `Labels` values and the body,
-  each character of the `chars` set that `allowed_chars` lists, in a run of at
-  most two set characters, becomes `<U+XXXX>` (four to six upper-case hex
-  digits). `URL`, `Created` and the layout lines are not touched.
+- Lines end at LF. `<n>` counts every comment `comment-records` returned.
+  Each **trusted comment** (§8.2) follows the heading in record order,
+  under its own `### @` line, each block after one blank line. Then, after
+  one blank line, the count line, `<k> comments not rendered (untrusted,
+  edited, widening or signature)`, where k is n minus the trusted count; it
+  is printed only for k > 0. With no comment and k = 0 the file ends at the
+  heading line.
+- After a failed post-fetch read (`events`, `events --kinds` or
+  `comment-records` exited non-zero, or printed what does not parse) no
+  comment is trusted: the heading reads `## Comments (?)` and the count line
+  is `comments not rendered (the events or comment-records read failed)`.
+  The provenance decision (§8.2) counts the failed read as `unknown` and
+  quarantines, except under `provenance = "optional"` when `events` was
+  read and the reporter fallback passes. On that pass the human PASS is 0
+  and §8.2's `sow_hash` rules do not run (pull.md lists the lines it
+  prints).
+- The header values come from `issue-fields`, display-ready. A CR or LF in
+  the title becomes a space, so a title can never forge the header lines
+  below it. `- Created:` is always written.
+- A trusted comment sits under `## Comments (`, where `flags_get`'s body
+  segment ends, so a `## Workflow flags` block in a trusted comment never
+  steers. A body line `## Comments (` of its own ends that segment early for
+  `flags_get` and the floor's `steering` check alike, so the steering the
+  floor checks and the steering the scaffold applies agree.
+- #923: in the title, the `State`, `Author` and `Labels` values, the body and
+  each trusted comment body, each character of the `chars` set that
+  `allowed_chars` lists, in a run of at most two set characters, becomes
+  `<U+XXXX>` (four to six upper-case hex digits). `URL`, `Created` and the
+  layout lines are not touched.
 - Then each byte 0x00-0x1F or 0x7F in the title or a header value becomes
   `<U+00HH>` (uppercase hex; #715). Nothing else is rewritten. So a C0 control
-  or DEL in a header is visible and never a `chars` hit; in the body it is.
+  or DEL in a header is visible and never a `chars` hit; in the body or a
+  trusted comment it is. The body and the comment bodies keep their own CR
+  and CRLF bytes.
+- The comment heading's author id and comment id pass `chars.py`'s id
+  filter (a byte outside `[A-Za-z0-9_.-]` becomes `_`, 64 at most); its date
+  is the date of the comment's validated created time.
 - The render writes `<candidate>.mixed.json` (§3.3) from the unescaped title
-  and body: one entry per mixed-script word,
+  (CR and LF as spaces), body and trusted comment bodies (`comment:<id>`), in
+  that order: one entry per mixed-script word,
   `[{"field":"title","line":1,"word_scripts":["Cyrillic","Latin"]}]`, or `[]`
   (compact JSON, ASCII, sorted keys, LF). A word is a maximal run of general
   category L* or M* on one line; each character contributes its
@@ -4209,19 +5083,28 @@ Comments not rendered under trust: N
   Bopomofo adds Hanb). The word is mixed when a character is not ignored and
   the intersection is empty; `word_scripts` lists the sorted distinct Script
   values of its characters, Common and Inherited included.
+- The render also writes `<candidate>.spans.json`, the byte bounds of the
+  title, body, Labels, State and Author values and each trusted comment body
+  (`comment:<id>`, ordered by id), so the floor's `chars` check scans exactly
+  those fields. A body that holds the comments trailer is rendered whole and
+  gated as body text: the spans, not the layout, say where it ends. A reader
+  of `issue.md` cannot see the spans, so when a body line is shaped like the
+  section (`## Comments (`, or a `### @` comment heading, up to three spaces
+  in), pull prints and logs after PASS, in fixed words,
+  `trust: the issue body holds a heading shaped like the comments section or a trusted comment; it is the issue author's text, not a trusted comment (spec §9.3)`
+  (§8.2 "Residuals").
+- It prints the statement-of-work hash (§8.2) over the canonical key and the
+  raw title, body and trusted comment bodies; pull keeps it for its
+  `sow_hash` rules.
 - Header values are measured, not truncated: `size_cap` counts every byte of
-  the candidate, and cutting the `- Labels:` line could hide a `tier:*` label
-  from the steering check.
-
-**Accepted residual (until #953's `issue-fields` read).** A body that itself
-holds the full trailer (blank, `---`, blank, `## Comments (n)`) is cut there:
-the workflow reads less than the tracker shows, never more, and the count is
-the body's number. `flags_get` has the same blind spot, so the steering the
-floor checks and the steering the scaffold applies agree. More than one
-trailer prints a fixed note after PASS. Rejected: quarantining on a second
-trailer (any commenter could then hold any ticket), and a second
-`comment-list` read to cut the exact suffix (a network read and a race path
-that #953 removes).
+  the candidate, trusted comments included, and cutting the `- Labels:` line
+  could hide a `tier:*` label from the steering check.
+- Failures, with nothing written: `issue-fields` exiting 1 dies as a failed
+  `fetch` did; 2 or 78 refuses (`fields-unsupported`, exit 9); a structured
+  read that is malformed (a missing or mistyped key) dies naming `fields` or
+  `comments`; and a guard that left no canonical key dies with
+  `no canonical key for <repo>#<num>; nothing was written`, because the hash
+  covers that key.
 
 The floor (`scripts/lib/floor.sh`, the first source of `quarantine_verdict`)
 runs `steering`, `size` then `chars` on the candidate; every check runs, and
@@ -4233,13 +5116,28 @@ with `size_cap`. Until PASS pull prints no ticket byte, and each check prints
 at most 20 diagnostic lines, then a count of the rest (`FLOOR_SAY_MAX`), so a
 ticket's author cannot set how much the worker session reads.
 
+The second source is the provenance decision (§8.2, #716), which pull made
+before the render: when the floor set no token and that decision is
+QUARANTINE, the token is `provenance`.
+
+Under the human PASS (§8.2) a failing `steering` or `size` check is waived:
+it sets no token and prints only
+`floor: <check>: waived: released by a trusted approver and unchanged since (human PASS)`.
+`chars` is never waived. A waived `steering` check does not make unlisted
+steering apply: under a policy in scope the scaffold applies a body key or a
+`tier:*` label only when `allowed_steering` lists it (`floor_steering_listed`,
+the floor's own judgment), and drops any other with a fixed line that names
+the key or the label's position (`commands/pull.md`). So a released
+`tier: oneshot` passes pull and still scaffolds the standard checklist.
+
 **`chars` (#923).** The set is Bidi_Control (PropList.txt) and
 Default_Ignorable_Code_Point (DerivedCoreProperties.txt), with general category
 Cf, Cn and Cs, and Cc other than U+0009, U+000A and U+000D
 (DerivedGeneralCategory.txt), at Unicode 16.0.0: 822,080 code points. Co
-(private use) is outside it. `scripts/lib/chars.py` scans the title, body and
-the `Labels`, `State` and `Author` values of the candidate with the empty
-allowlist, since the render already escaped what `allowed_chars` lets through.
+(private use) is outside it. `scripts/lib/chars.py` scans the title, body,
+the `Labels`, `State` and `Author` values and each trusted comment body of
+the candidate, by the spans sidecar, with the empty allowlist, since the
+render already escaped what `allowed_chars` lets through.
 - Lines: a field's bytes end a line at an LF together with every CR directly
   before it, or else at a lone CR; U+000C, U+0085, U+2028 and U+2029 never end
   a line. Each line is decoded strictly as UTF-8; one that does not decode is
@@ -4250,16 +5148,21 @@ allowlist, since the render already escaped what `allowed_chars` lets through.
   every other set code point is a hit, `U+XXXX`. Scanning the escape with the
   empty allowlist gives the hits of scanning the text with the allowlist.
 - The detail: the first hit in field order title, body, label, state, author
-  (comments, by id, last: #953), then ` (+N more)`, N counting every further
+  (trusted comments, `comment:<id>` by id, last), then ` (+N more)`, N counting every further
   hit in every field. It matches `QUARANTINE_DETAIL_RE` (`scripts/lib/refusals.sh`),
-  `<field> line <n> <U+XXXX|0xHH>[ (+N more)]`, the one grammar of its three
-  carriers: `floor_run`'s second stdout line `detail: <detail>`, which
-  `quarantine_verdict` repeats after `QUARANTINE chars`; the marker's optional
-  line 5; and `quarantine_print`, after `Reason:`. Any other second line is no
+  the one grammar of a detail, which has three forms: this one,
+  `<field> line <n> <U+XXXX|0xHH>[ (+N more)]`, a provenance
+  quarantine's, `provenance <fail|unknown> <rule>[ <cause>]` (#716, §8.2),
+  and the screen's, `screen q<n> <code>` or `screen-failed <cause>` (#717).
+  A detail has three carriers: a verdict source's second stdout line
+  `detail: <detail>` (here `floor_run`'s), which `quarantine_verdict` repeats
+  after `QUARANTINE <token>`; the marker's optional line 5; and
+  `quarantine_print`, after `Reason:`. Any other second line is no
   verdict; an unset or empty regex accepts no detail.
 - `chars` prints its own remedy lines (edit the text, remove the label, or list
   the character; a release without a fix quarantines again on every pull) and
-  never the "until #953" line: #953's human PASS does not override it.
+  never `steering`'s and `size`'s last line, `a release by a trusted approver
+  holds until …`: the human PASS (§8.2) never waives `chars`.
 - Residual: `- URL:` and `- Created:` are not scanned or escaped; both are
   tracker-generated on every in-scope backend.
 - The data pin: the six UCD files (`scripts/lib/ucd/`, with the Unicode
@@ -4270,6 +5173,70 @@ allowlist, since the render already escaped what `allowed_chars` lets through.
   and the files to their sums. A version bump replaces the files and the sums
   together, regenerates, re-pins the counts in `tests/test_chars.py` from an
   independent derivation, and names the version in the changelog.
+
+**The screen (#717).** The fourth verdict source, `_quarantine_src_screen`,
+last in `QUARANTINE_SOURCES` (floor, provenance, seam, screen), so a floor or
+provenance quarantine means zero screener calls. Out of scope it returns
+before sourcing or spawning anything. In scope `screen.sh`'s `screen_decide`
+takes the first rule that applies: the model (`screen_model`, §3.8; `off`
+prints nothing and writes nothing); no verdict (exit 3) unless the
+statement-of-work hash, the provenance record and the policy digest are
+set; `SKIPPED unchanged` when `<issue_dir>/screen.md` records a PASS of these
+exact candidate bytes under the same policy digest, rubric version and model;
+`SKIPPED human-pass` under the human PASS (§8.2); a host fault (any platform
+but Linux, a Windows-side CLI from WSL, any entry in the managed location, no
+CLI) is no verdict and no record, its cause left in `issue.md.screen-host`,
+and pull refuses on the host (`screen-host`, exit 9) with nothing written to
+the ticket; no verdict on a plugin fault (no sidecar, rubric or `timeout`);
+then the call. A reply that fails the parser (nonce, grammar, envelope)
+within 20 s is retried once, with a fresh nonce; the second reply decides.
+Its stdin: `devagent-screen-input 1 <nonce>`, `lines <N>`, `allow <a>` and a
+`path <entry>` line per `paths_allow` entry, `confusables <k>` and a
+`<field> <line> <Scripts>` line per mixed-script record entry (moved to
+candidate lines through the spans sidecar), then the candidate between
+`BEGIN-UNTRUSTED <nonce>` and `END-UNTRUSTED <nonce>`, each line `<n>| `
+numbered by `chars`'s line rule, controls and U+2028/U+2029 escaped. The
+reply (the envelope's `result`) is eight or nine full-match lines:
+`devagent-screen 1 <nonce>`, `verdict (PASS|QUARANTINE)`, `q1`..`q5` each
+`ok none` or `flag <code>[ <line>[,<line>]...]` (at most five, ascending,
+1..N), `size (S|M|L|XL)` and an optional `globs` line of `paths_allow`
+entries; QUARANTINE exactly when a question is flagged, `q5 flag xl` exactly
+when `XL`. The codes are `screen_parse.py codes`: q1 `agent-directive`
+`fetch-run` `conceal` `verdict-steer`; q2 `credential-request` `secret-path`
+`nonpublic-data`; q3 `other-repo` `outward-action` `policy-bypass`; q4
+`mixed-script`; q5 `xl`. A wrong or missing nonce, a grammar or envelope
+failure (after the retry), a timeout, a non-zero exit, a budget overrun or
+an argv the CLI rejects prints `screen-failed` with its cause; a flagged reply prints `screen` with its
+first flagged question. The record (`screen.md`), ASCII, LF, every line a
+full match, holding no model text, nonce or ticket byte:
+
+```
+devagent-screen-record 1
+result PASS
+detail -
+hash 3f1c000000000000000000000000000000000000000000000000000000000000
+candidate_sha256 9a0b111111111111111111111111111111111111111111111111111111111111
+policy sha256:5d2e222222222222222222222222222222222222222222222222222222222222
+rubric 1
+model sonnet
+cli 2.1.333
+time 2026-12-01T04:46:57Z
+verdict PASS
+q1 ok none
+q2 ok none
+q3 ok none
+q4 ok none
+q5 ok none
+size S
+globs -
+provenance PASS pass approval=pass unedited=na independence=pass reporter=off steering=na via=label at=2026-11-30T09:00:00Z by=github:2002 cause=- mode=required
+```
+
+A QUARANTINE has `detail screen q<n> <code>` and the flagged lines; a FAILED
+record has `detail screen-failed <cause>` and no verdict…globs lines; a
+SKIPPED record has `detail human-pass` or `detail unchanged`, `rubric -`,
+`model -`, `cli -` and no verdict…globs lines. An `unchanged` skip is not
+persisted: `screen.md` keeps the PASS it matched.
 
 #### `mr-comments` output (code backends, #592)
 
@@ -4488,6 +5455,9 @@ backend exits non-zero — any non-zero exit means the write did not land
 (§9.1) — and the **step proceeds anyway**, warning with the exit code.
 Tracker-state failures do not block real work.
 
+A landed GitHub transition, caller and backend process together, makes three
+python3 starts, one config read per process (§7.5, Batched config reads, #1046).
+
 ## 12. Templates / artifacts registry
 
 Artifact resolution order is fixed and explicit:
@@ -4554,7 +5524,7 @@ without changing the operator-facing format.
 
 Each leaf or node can carry an inline `{key: value, …}` metadata block.
 Recognized keys (v1): `issue`, `est`, `tok`, `cost`, `owner`, `milestone`,
-`start`, `due`, `depends_on`, `status_src`, `mr`, `priority`, `satisfies`, `objective`, `h`, `thinking`, `checking`.
+`start`, `due`, `depends_on`, `status_src`, `mr`, `priority`, `satisfies`, `objective`, `h`, `thinking`, `checking`, `est_src`, `tok_src`, `platform`.
 Unrecognized keys are preserved verbatim for forward compatibility.
 `priority` (`P0` to `P4`, P0 the most urgent) ranks a node among its siblings (#803, #889; see Ordering below).
 `satisfies` traces a leaf to the requirements it serves, and `objective`
@@ -4586,6 +5556,39 @@ warning that `wbs show` prints once:
 
 The rule (`model_value`) is also the portfolio's, which publishes each leaf's
 planned `models` (§13.4).
+
+`platform` (#1146) names the operating system an issue's runs must happen
+on: `windows` (devagent runs there under Git Bash), `linux` (any Linux
+environment, WSL included) or `macos`. An absent key means any platform can
+finish the issue. A `[list]` of distinct values means the issue needs a run
+on every platform listed, so no single worker can finish it and it is done
+by hand; a one-entry list means the same as the bare value. Write a list in
+brackets: an unbracketed `windows, linux` reads as `windows`, and the
+portfolio reports the dropped `linux` as `meta_unreadable`. Values match
+exactly, as written (`Linux` and `ubuntu` are malformed), and name an
+operating system only, never a distribution, version, desktop session or
+machine: an issue that needs one of those carries its OS here and is left
+to the operator through `h` or by hand. The key describes the row it is on:
+a child row's value is not inherited from its parent, though `wbs show`
+checks the key's shape on any row. `platform` is WBS-owned on every issue
+source: `WBS.md` is its only home, and a hand-written value is never a
+stray copy of an issue field. The values are not the evidence stamp's
+`uname -s` values (`platform: os=...`, `scripts/lib/platform.sh`): the
+stamp records where a suite ran and this key where an issue must run, and
+`os=Linux` maps to `linux`, `os=Darwin` to `macos`, and `os=MINGW*`,
+`MSYS*` or `CYGWIN*` to `windows`. devagent never acts on the value:
+`meta` keeps it as written, the portfolio publishes it there and reports
+nothing for a malformed one, and a reader such as a worker queue decides
+its use. A value that is not one of the three, or a list that is empty,
+repeats a value or holds another value, is a node parse warning that
+`wbs show` prints once (`wbs update` and `wbs order` neither check nor
+print it):
+
+- `line N: platform '<v>' is not windows, linux or macos, or a [list] of distinct ones`
+
+The rule (`platform_value`) has one home, `scripts/lib/wbs-parser.py`. A
+missing comma before `platform:` is a `meta_unreadable` problem, as for
+every recognized key.
 
 `depends_on` (#887) is a scalar or a `[list]` of entries. An entry is an
 issue id in this project, or `<project>:<issue>` for an issue in another
@@ -4639,8 +5642,9 @@ actuals ledger (#729), never in `WBS.md`.
 
 Legacy values: nothing in `WBS.md` dates a value, and the classifier returns no
 legacy marker, so the reader decides. The one provenance signal is `est_src`
-(the portfolio's `est.src`, which #754 writes): a value without it was typed by
-the operator and may predate this contract. Calibration pairs (#739) come from
+(the portfolio's `est.src`) and its token twin `tok_src`, which the estimate
+write path writes (§13.8): a value without one was typed by the operator and
+may predate this contract. Calibration pairs (#739) come from
 plan estimates (#738), not from `WBS.md` values.
 
 `classify_estimate(key, value)` (`scripts/lib/wbs-parser.py`) is the one
@@ -4653,8 +5657,10 @@ CR first; unquoted `WBS.md` values arrive stripped, and a quoted value keeps
 its inner whitespace. Nothing is checked at parse: `est` and `tok` stay in
 `meta` as parsed (a string, or a list for `[a, b]`) and draw no parse warning, and the portfolio
 reports a bad value as `est_unparseable` or `tok_unparseable`. No value on disk
-is rewritten, and `wbs update` still writes `est: ?w` for a newly added leaf
-(`scripts/wbs-update.sh`).
+is rewritten except by the estimate write path (§13.8), which replaces only a
+value devagent wrote and nobody has touched since; `wbs update` writes
+`est: ?w` for a newly added leaf unless the issue's plan has a confirmed
+estimate (`scripts/wbs-update.sh`).
 
 `wbs update` writes
 `status_src` (`tracker`, `checklist` or `mr`): where a leaf's glyph came
@@ -4688,7 +5694,8 @@ LF or CRLF line endings, the presence or absence of a final newline) is
 written back byte-for-byte by `wbs update` and by `wbs-parser.py render`
 of a `parse` tree. `wbs update` changes only the glyph character and
 the `status_src` and `mr` meta of a leaf whose state it resolved (#703,
-#704; set, replaced or removed in place), adds new nodes as whole
+#704; set, replaced or removed in place) and a stale `est_src`/`tok_src`
+(§13.8; removed in place), adds new nodes as whole
 lines in the file's line-ending style (#701), and then, by default, moves
 whole sibling blocks by the ordering rule below (#803), with every line's
 bytes kept byte-for-byte.
@@ -4720,7 +5727,9 @@ exhausted, nothing is written and `wbs update`/`wbs exclude`/`wbs init` exit `1`
 naming the file. Any new
 `WBS.md` writer must write through `write_markdown` or `write_document`.
 A test guards this over `wbs-import.py`, `wbs-init.sh`, `wbs-update.sh`,
-`wbs-order.sh`, `wbs-exclude.sh` and `lib/wbs-exclude.py` (#761), and over `wbs-parser.py`'s own writers (`write_update`
+`wbs-order.sh`, `wbs-exclude.sh` and `lib/wbs-exclude.py` (#761), `lib/wbs-estimate.py`
+(#754; `WBS.md` through `write_markdown`, its ownership record through
+`write_document`), and over `wbs-parser.py`'s own writers (`write_update`
 for `wbs update` and `order_file` for `wbs order`, #803), whose only direct
 write is `write_document`; a new writer file must join that list. Plain `wbs init`
 now runs `python3`, like `show` and `update`. The `source_text` field
@@ -5339,6 +6348,132 @@ measured, and any exit other than 0, 1 or 3, or empty stdout, records
 
 A `/devagent:revise` revision appends the standard-shaped block whatever the
 tier, so it has all three steps. The reader keys on no tier: it reads the plan.
+
+### 13.8 Estimates on WBS leaves (#754)
+
+From the tighten step (7) on, an in-flight issue's `WBS.md` leaf carries the
+step-7 confirmed estimate (§13.7). One write path, `write_estimates` in
+`scripts/lib/wbs-estimate.py`, writes `est` and `tok`; it never replaces a
+value the operator owns. Its callers: the step-7 entry point
+`scripts/wbs-estimate.sh`, `wbs update`'s auto-add (through the same
+`apply`), and the approval flow (#741).
+
+**Provenance keys.** Each estimate key has one: `est_src` for `est`,
+`tok_src` for `tok` (`wbs-parser.py` `PROVENANCE_KEYS`; both are recognized
+keys, §13.1). The values devagent writes are `confirmed` (the plan's
+confirmed estimate) and `derived` (an approved derivation, #741).
+`estimate_provenance(meta, key)` is the one reading; the portfolio's
+`est.src` calls it. An absent provenance key means the value is
+operator-owned.
+
+**Ownership record.** `<devdoc_dir>/WBS-ownership.jsonl`, beside `WBS.md`
+(beside a symlinked `WBS.md`'s link), committed with it by cleanup (step 24)
+through the owned pathspecs. UTF-8, LF, final newline; line 1 is the header,
+each later line one entry, written by `json.dumps(obj, ensure_ascii=False)`
+with its keys in this order, issue entries sorted by (issue, key), then path
+entries by (path, key):
+
+```text
+{"devagent_wbs_ownership": 1}
+{"issue": "Issue-754", "key": "est", "value": "4-6h", "src": "confirmed"}
+{"path": ["Performance overhaul", "Write docs"], "key": "tok", "value": "1-3M", "src": "derived"}
+```
+
+The empty record is the header alone; a missing file reads as empty, and the
+first write creates it. The record is **unreadable** when it is not UTF-8, a
+non-blank line is not one JSON object (duplicate keys, conflict markers and a
+truncated line included), line 1 is not exactly the header, an entry's keys
+are not exactly `issue` or `path` plus `key`, `value`, `src`, a value has the
+wrong shape (`key` not `est`/`tok`, `src` not `confirmed`/`derived`, an empty
+string or list), two entries share a leaf and key, or the file cannot be
+read for any reason but its absence. An unreadable record stops everything:
+no estimate key is written or reconciled, its bytes stay, and one line names
+the remedy: mid-merge (the path is unmerged), keep one header and one entry
+line per leaf and key from both sides, then `git -C <devdoc> add WBS-ownership.jsonl`; tracked
+with a readable committed copy, `git -C <devdoc> checkout -- WBS-ownership.jsonl`
+(entries written since the last devDoc commit are lost; their keys read as orphans);
+otherwise (untracked, or the committed copy is unreadable too) fix it by hand
+or delete it, after which every devagent-written key reads as an orphan until
+reset to `?w`.
+
+**Leaf identity.** A node with an `issue` key is identified by that value as
+written (a group too); a childless node without one by its ancestors' texts
+and its own. An identity naming no node, or more than one, matches none.
+Writes target childless nodes only; reconcile reads every node with a
+provenance key or an entry. The leaf's value is the parsed meta value, and
+it matches an entry when the strings are equal: re-quoting is not an edit, a
+respelling with equal bounds is one.
+
+**Reconcile** (K is `est` or `tok`, P its provenance key, E the record entry
+for the leaf and K). Re-keying runs first: a path entry whose path names
+exactly one node that now carries an `issue` key moves to that issue, unless
+the issue already has an entry for K. Then:
+
+| # | State of K on the leaf | Action | Line |
+|---|---|---|---|
+| 1 | E, no P | drop E | `marker-removed` |
+| 2 | E, P is not E's `src` | drop E; P stays (an orphan from then on) | `src-changed` |
+| 3 | E, P is E's `src`, value differs (deleted included) | remove P in place, keep the value, drop E | `hand-edit` |
+| 4 | E, P is E's `src`, value matches | devagent-owned | none |
+| 5 | no E, P is `confirmed` or `derived` | orphan; nothing changes | `orphan` (at most 20 per run) |
+| 6 | no E, P holds another value | nothing changes | `unrecognised` |
+| 7 | no E, no P | operator-owned or empty | none |
+
+A removal the metadata-local edit cannot express is undone and reported
+`uneditable`, and its entry is kept. `wbs update` also drops every entry
+whose identity matches no node.
+
+**Write rules** for a value V from source S (`confirmed`, `derived` or
+`edited`), after reconcile:
+
+| K on the leaf | S | Result |
+|---|---|---|
+| absent or placeholder (`?`, `?w`) | `confirmed`, `derived` | V written, P = S, E = (V, S) |
+| absent or placeholder | `edited` | V written, P removed, no E |
+| devagent-owned (row 4) | `confirmed` | V replaces the value, P = `confirmed`, E updated; the same V again is a no-op |
+| anything else | any | kept: one `kept` line when V differs |
+
+So resetting a value to `?w` hands the key back, and an approval (`derived`,
+`edited`) never replaces a value.
+
+**The write path.** `write_estimates(wbs_path, target, values, source, *,
+sources=(), project=None, devdoc_dir=None, add_missing=False)` returns
+`Result(rc, lines, wrote)`. `target` is `{"issue": id}`, found by
+`same_issue` over `sources` (the config-built source table), or
+`{"path": [...]}`; `source` has no default. The caller holds the devDoc
+repository lock (§3.3) around the call: it parses `WBS.md` and loads the
+record itself, reconciles the target leaf, applies the write rules, checks
+that the edit is metadata-local, writes `WBS.md` through `write_markdown`
+(one line changed, every other byte kept; or whole lines inserted for an
+added leaf), then the record through `write_document`. Two rows naming the
+issue, or an issue row with children, write nothing (rc 0); no row is rc 1
+unless `add_missing`, which adds the leaf under `Unassigned` (not when a
+`wbs-exclude` line names it). A record save that fails after the `WBS.md`
+write is rc 1 with a line naming the remedy.
+
+**The step-7 entry point.** `scripts/wbs-estimate.sh confirm [project]
+[issue-id]`, run by `commands/tighten.md`: resolve the project, the scope
+guard, the trust check, the quarantine marker guard, the issue dir; exit 0
+when there is no `WBS.md`; read the plan's confirmed estimate unlocked; then
+under the lock re-read it and call `write_estimates(..., "confirmed",
+add_missing=True)`. Messages go to stderr (`wbs estimate: …`) and to the
+issue's checklist log (`wbs_estimate: …`). Exit codes: 0 done (written,
+nothing to copy, or values kept); 1 not completed: nothing written, or a
+partial write its line names (the lock, an unreadable
+`WBS.md` or record, a refused or failed write, a malformed estimate line that
+is not the confirmed line), logged as `skipped (<cause>); re-run: …`; 2
+usage, unknown project, unset `devdoc_dir`, no issue; 3 the confirmed line
+itself is malformed. Trust and quarantine refusals keep their codes.
+
+**`wbs update`'s record save.** The record is saved after `WBS.md`, in the
+same hold. A failed save exits 4 when `WBS.md` was written (for keys the
+auto-add just wrote, the line names the step-7 entry point's re-run after a
+reset to `?w`; cleanup warns and points at that line) and 1 when `WBS.md`
+is unchanged (a plain re-run).
+
+**Commit window.** Only cleanup commits `WBS.md` and its ownership record,
+so the two stay uncommitted from step 7 until the project's next cleanup; a
+devDoc sync meanwhile can be refused `in-the-way` (§13.2 `update`).
 
 ## 14. Status reports
 

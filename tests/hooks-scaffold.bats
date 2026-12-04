@@ -136,6 +136,80 @@ _active() { printf 'active_project = "%s"\n' "$1" > "$DA/state/_active.toml"; }
   done
 }
 
+@test "gate parity: hook_gate tracks hook_enabled across config edits (#1234)" {
+  # A cold call (no stamp: the slow path writes one) and a warm call (the fresh stamp
+  # answers) must both equal hook_enabled. The config is backdated so the warm call
+  # really reads the stamp; the stamps are cleared per fixture because a backdated
+  # config is exactly the documented old-mtime gap the age bound covers.
+  local fixture he c1 c2
+  for fixture in \
+    '[defaults]' \
+    $'[defaults]\ngit_guard = true' \
+    $'[defaults]\ngit_guard = true  # note' \
+    $'[defaults]\ngit_guard = true\n[project.acme]\ngit_guard = false'; do
+    rm -rf "$DA/state/hook-stamps"
+    printf '%s\n' "$fixture" > "$DA/config.toml"
+    _active acme
+    touch -d "@$(( $(date +%s) - 120 ))" "$DA/config.toml" "$DA/state/_active.toml"
+    if hook_enabled git_guard; then he=0; else he=1; fi
+    if hook_gate git_guard;    then c1=0; else c1=1; fi
+    [ -f "$DA/state/hook-stamps/git_guard._pointer" ] || { echo "cold call wrote no stamp for <<<$fixture>>>" >&2; return 1; }
+    if hook_gate git_guard;    then c2=0; else c2=1; fi
+    [ "$he" -eq "$c1" ] && [ "$he" -eq "$c2" ] \
+      || { echo "fixture <<<$fixture>>>: hook_enabled=$he cold=$c1 warm=$c2" >&2; return 1; }
+  done
+}
+
+@test "hook_enabled: no subshell under a pin (#1234)" {
+  [ "$(uname -s)" = Linux ] || skip "strace leg is Linux-only"
+  command -v strace >/dev/null || skip "strace not installed"
+  strace -qq -e trace=execve -o /dev/null true 2>/dev/null || skip "strace cannot trace here"
+  _cfg $'[defaults]\n[project.acme]\ngit_guard = true'
+  local log="$BATS_TEST_TMPDIR/he.strace" forks awks
+  DEVAGENT_ACTIVE_PROJECT=acme strace -f -qq -e trace=execve,clone,clone3,fork,vfork -o "$log" \
+    bash -c 'source "$1"; hook_enabled git_guard' _ "$LIB" || true
+  forks=$(grep -cE '(^|[[:space:]])(clone|clone3|fork|vfork)\(' "$log" || true)
+  awks=$(grep -cE 'execve\("[^"]*/awk".*\) = 0' "$log" || true)
+  [ "$forks" -eq 1 ] && [ "$awks" -eq 1 ] || { echo "forks=$forks awk-execs=$awks"; cat "$log"; false; } >&2
+}
+
+@test "hook_active_project: output unchanged pinned, unpinned and with no pointer (#1234)" {
+  export DEVAGENT_ACTIVE_PROJECT=acme
+  _active beta
+  run hook_active_project
+  [ "$status" -eq 0 ] && [ "$output" = acme ]
+  unset DEVAGENT_ACTIVE_PROJECT
+  run hook_active_project
+  [ "$status" -eq 0 ] && [ "$output" = beta ]
+  rm -f "$DA/state/_active.toml"
+  run hook_active_project
+  [ "$status" -eq 0 ] && [ -z "$output" ]
+}
+
+@test "hook_enabled: trailing newlines in the pin and DA_HOME are stripped, as \$(...) did (#1234)" {
+  _cfg $'[defaults]\n[project.acme]\nmyguard = true'
+  export DEVAGENT_ACTIVE_PROJECT=$'acme\n\n'
+  run hook_enabled myguard
+  [ "$status" -eq 0 ] || { echo "a pin with trailing newlines lost its [project.acme] override" >&2; false; }
+  run hook_active_project
+  [ "$output" = acme ]
+  unset DEVAGENT_ACTIVE_PROJECT
+  _cfg $'[defaults]\nmyguard = true'
+  export DA_HOME="$DA"$'\n'
+  run hook_enabled myguard
+  [ "$status" -eq 0 ] || { echo "a DA_HOME with a trailing newline lost the config" >&2; false; }
+}
+
+@test "hook_active_project: a pin of only newlines stays pinned and defaults-only, as \$(...) did (#1234)" {
+  _cfg $'[defaults]\n[project.beta]\nmyguard = true'
+  _active beta
+  export DEVAGENT_ACTIVE_PROJECT=$'\n'
+  run hook_active_project
+  [ "$status" -eq 0 ] && [ -z "$output" ] || { echo "a newline-only pin fell through to the pointer: '$output'" >&2; false; }
+  run hook_enabled myguard
+  [ "$status" -ne 0 ] || { echo "a newline-only pin picked up the pointer's [project.beta] override" >&2; false; }
+}
+
 # --- #950: path containment (spec 8.1 "Path containment") ---
 
 # _norm_is <input> <expected> - one pin of the string normalizer's output.

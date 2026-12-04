@@ -66,8 +66,37 @@ numbers are not available or honest).
    the workflow can be judged against the bill:
 
    ```bash
-   bash "${CLAUDE_PLUGIN_ROOT}/scripts/cost-report.sh" --project <project> --issue <Issue-N> --summary --time
+   bash "${CLAUDE_PLUGIN_ROOT}/scripts/cost-report.sh" --project <project> --issue <Issue-N> --summary --time --since <created>
    ```
+
+   `<created>` is the value after `- Created: ` on the header line of
+   `issue.md` (above its first `---`), as written (for example `2026-11-25`),
+   used only when it has the form `YYYY-MM-DD`, optionally followed by
+   `THH:MM` or `THH:MM:SS` and then `Z` or `±HH:MM`: nothing charged to the
+   issue can come before the tracker filed it, so cost-report reads only
+   sessions last written from one day before it (#1229). With no such line,
+   an empty value or any other value, drop `--since <created>` and run the
+   rest. Drop it too when the project's issue backend is `disk`, which can
+   date Created from a file's last change, so its date is no lower bound. When the `--since` run exits
+   with 2, for any reason, run the command once more without
+   `--since <created>` and use that run's lines; only a failure of that
+   second run is `not measured`. Record the window under Quantifiable, after
+   the last `- Workflow time` line (the unattributed one when it is printed)
+   and before item 7's line, as one of:
+
+   - `- Workflow cost window: --since <created> (N session(s) not read)`,
+     N from the stderr line `cost-report: since <created>: N session(s) not read`;
+     this form also applies when the `--since` run exits 1;
+   - `- Workflow cost window: every session (issue.md has no Created date)`,
+     also for a value of any other form;
+   - `- Workflow cost window: every session (disk backend)`;
+   - `- Workflow cost window: every session (--since run exited 2: <last stderr line>)`.
+
+   The `since` line is not an undercount: it is never a `cost-report: skipped`
+   line and never earns the undercount suffix below. Calls charged to
+   `<Issue-N>` before its Created date minus one day (a fork issue #N pooled
+   into the same pair, or a failed tokenless pull of #N before it existed,
+   #1099) fall outside the window.
 
    It reads every Claude Code transcript directory on this machine, so run
    it from any directory. Pick its lines by label, not position: the rule
@@ -82,7 +111,8 @@ numbers are not available or honest).
    and
    `- Workflow time (unattributed to a project, may include other projects' work): <time line> (<rule line>)`:
    those calls named the issue but no project, so another project's
-   `<Issue-N>` may be in them. Agent wall time is the headline: busy time
+   `<Issue-N>` may be in them; with `--since`, that pair leaves out sessions
+   last written before the window. Agent wall time is the headline: busy time
    adds parallel subagents, operator time is your attention, and the counts
    say how many events it rests on. It counts only sessions on this machine; if
    the issue also ran elsewhere, say so. If stderr has `cost-report: skipped`
@@ -141,6 +171,7 @@ numbers are not available or honest).
 - Workflow time: <project>/Issue-NNNN time: agent wall 2.41h, agent busy 3.87h,
   operator 0.62h (41 operator events, 3 returns after absence, 2 by fallback)
   (time rule: idle_gap 5m, tool_gap 60m, attention_cap 15m)
+- Workflow cost window: --since 2026-11-25 (412 session(s) not read)
 - Estimate vs actual (interim): agent time est 4-6h vs actual agent wall 2.41h;
   tokens est 10-14M vs actual 12.4M input-token equivalents [estimate confirmed,
   changed from scope; interim: actuals stop at the impact step and count only

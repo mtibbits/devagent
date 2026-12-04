@@ -5,8 +5,9 @@
 # "root + first level"). Optional --milestone X filters to subtrees
 # containing a node with meta.milestone == X. Each node parse warning
 # (a malformed `priority` or `h`, a `satisfies`/`objective` entry that
-# is not `<namespace>:<id>`, or a `depends_on` entry holding `:` that is
-# not `<project>:<issue>`; #865, #888, #887) prints once on stderr as
+# is not `<namespace>:<id>`, a malformed `platform`, or a `depends_on`
+# entry holding `:` that is not `<project>:<issue>`; #865, #888, #1146,
+# #887) prints once on stderr as
 # `wbs show: line N: ...`, whatever the filter; stdout is unchanged.
 set -euo pipefail
 

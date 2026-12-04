@@ -34,7 +34,7 @@
 #       exit 5: the file fails the format check (never exit 2)
 #   state-exists
 #       exit 0: the status exists; exit 1: folder fault; exit 2: wrong arguments
-#   events, events --kinds, comment-records, whoami
+#   events, events --kinds, comment-records, whoami, issue-fields
 #       exit 78: not implemented (trust is not supported on disk)
 
 set -euo pipefail
@@ -65,7 +65,7 @@ Usage: disk.sh <verb> [args…]   (<dir> is the issues folder, an absolute path)
   state-class <dir> <N>
   issue-list <dir>
   state-exists <dir> <status>
-  events, comment-records, whoami: not implemented (exit 78)
+  events, comment-records, whoami, issue-fields: not implemented (exit 78)
 EOF
   exit 2
 }
@@ -629,7 +629,7 @@ main() {
     issue-list)   cmd_issue_list "$@" ;;
     state-class)  cmd_state_class "$@" ;;
     state-exists) cmd_state_exists "$@" ;;
-    events|comment-records|whoami)
+    events|comment-records|whoami|issue-fields)
       bc_die_not_implemented disk "$verb" ;;
     *) usage ;;
   esac

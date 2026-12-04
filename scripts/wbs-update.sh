@@ -128,10 +128,21 @@
 # The write is line-local (#701). Unchanged lines (prose, headings,
 # comments, fenced blocks), meta formatting, line endings and the
 # final-newline state are kept byte for byte. Before the order pass
-# below, only a changed glyph character and the `status_src` and `mr`
-# meta are rewritten (set, replaced or removed in place), new nodes are
-# inserted as whole lines, and the file is not rewritten when nothing
-# changed.
+# below, only a changed glyph character, the `status_src` and `mr` meta,
+# and a stale estimate provenance key (`est_src`/`tok_src`, #754) are
+# rewritten (set, replaced or removed in place), new nodes are inserted as
+# whole lines, and the file is not rewritten when nothing changed.
+#
+# Estimates (#754; scripts/lib/wbs-estimate.py). Every apply run, flags
+# included, reconciles the estimate keys against the ownership record
+# WBS-ownership.jsonl beside WBS.md: a devagent-written value the operator
+# edited loses its provenance key, an orphan provenance key is reported, path
+# entries follow a leaf that gains an issue, entries matching no single node
+# are dropped. An unreadable record changes nothing (one line). The auto-add
+# carries the active issue's confirmed estimate (`- Estimate (confirmed)` in
+# its imPlan.md) through the same write rules, else `est: ?w`; an existing
+# leaf is never filled here. The record is saved after WBS.md, in the same
+# hold; a failed save exits 4 (WBS.md written, record not).
 #
 # Then the order pass (#803; wbs-parser.py `write_update`, the same rule as
 # `wbs order`): each non-root node's children are sorted by dependency, then
@@ -185,6 +196,8 @@ source "$SCRIPT_DIR/lib/trust.sh"
 source "$SCRIPT_DIR/lib/devdoc-repo.sh"   # #749: the devDoc repository lock
 # shellcheck source=/dev/null
 source "$SCRIPT_DIR/lib/permission.sh"    # #1149: the sync's commit_devdoc gate
+# shellcheck source=/dev/null
+source "$SCRIPT_DIR/lib/quarantine.sh"    # #754: quarantine_marked, for the auto-add's estimate
 
 if_exists=0
 offline=0
@@ -365,6 +378,13 @@ fi
 mr_env=("WBS_MR_STATUS=$mr_status" "WBS_MR_BACKEND=$code_backend"
         "WBS_MR_DETAIL=$mr_detail" "WBS_MR_LIB=$PLUGIN_ROOT/scripts/lib/mr-link.py")
 
+# #754: the auto-add copies no estimate onto a quarantined issue's new leaf;
+# decided here, once, by the marker rule.
+active_quarantined=0
+if [[ -n "$active_issue" ]] && quarantine_marked "$devdoc_dir/$active_issue"; then
+  active_quarantined=1
+fi
+
 # _reconcile <keys|apply>: the reconcile run. `keys` writes nothing and prints
 # only `<S> TAB <repo> TAB <key>` per open key an MR lookup needs; `apply` is
 # the run that reports and writes.
@@ -374,6 +394,8 @@ WBS_MODE="$1" \
 WBS_PATH="$wbs" \
 PARSER_PATH="$parser" \
 WBS_TRACKER_LIB="$tracker_lib" \
+WBS_ESTIMATE_LIB="$PLUGIN_ROOT/scripts/lib/wbs-estimate.py" \
+WBS_ACTIVE_QUARANTINED="$active_quarantined" \
 DEVDOC_DIR="$devdoc_dir" \
 ACTIVE_ISSUE="$active_issue" \
 WBS_PROJECT="$project" \
@@ -402,6 +424,10 @@ def _load(name, path):
 
 mod = _load("wbs_parser", parser_path)
 trk = _load("wbs_tracker", os.environ["WBS_TRACKER_LIB"])
+# #754: the estimate write path (reconcile, the write rules, the record). The
+# keys pass loads no record and reads no plan.
+est_lib = _load("wbs_estimate", os.environ["WBS_ESTIMATE_LIB"])
+record = est_lib.load_record(est_lib.record_path(wbs_path)) if mode == "apply" else None
 
 tree = mod.parse_file(wbs_path, project=os.environ["WBS_PROJECT"])
 
@@ -547,6 +573,36 @@ def find_issue_node(node, issue):
     return None
 
 
+copied = []  # the issue whose auto-added leaf took estimate keys this run
+
+
+def copy_confirmed(node) -> None:
+    """#754: the auto-added leaf carries the plan's confirmed estimate, by the
+    write rules (`apply`). It keeps `est: ?w` and gets no record entry when
+    the issue is quarantined, the record is unreadable, there is no issue
+    dir or imPlan.md, or the plan has no confirmed estimate; an unreadable
+    plan or estimate line says so in one line."""
+    if os.environ.get("WBS_ACTIVE_QUARANTINED") == "1" or record.status == "unreadable":
+        return
+    plan = devdoc_dir / active_issue / "imPlan.md"
+    if not os.path.lexists(plan):
+        return
+    rc, values, lines = est_lib.decide_plan(plan, active_issue)
+    if rc != est_lib.EXIT_COPY:
+        if rc != 0:
+            # The auto-add never fills an existing leaf, so a re-run of wbs
+            # update would not copy: the remedy is the step-7 entry point.
+            rerun = (f"bash {est_lib.PLUGIN_ROOT}/scripts/wbs-estimate.sh confirm "
+                     f"{os.environ['WBS_PROJECT']} {active_issue}")
+            for line in lines:
+                say(f"wbs update: {line.removesuffix(' and re-run')}; the new leaf keeps est: ?w; "
+                    f"once the line reads, copy it with: {rerun}")
+        return
+    for line in est_lib.apply(node, record, ("issue", active_issue), values, "confirmed"):
+        say(f"wbs update: {line}")
+    copied.append(active_issue)
+
+
 if active_issue:
     found = None
     for top in tree["children"]:
@@ -561,41 +617,17 @@ if active_issue:
         say(f"wbs update: {active_issue} is listed in a wbs-exclude line (line {excluded_at}); "
             "not added. Remove it from every wbs-exclude line that lists it to track it in the WBS.")
     elif found is None:
-        unassigned = next(
-            (n for n in tree["children"] if n["text"] == "Unassigned"),
-            None,
-        )
-        if unassigned is None:
-            unassigned = {
-                "text": "Unassigned",
-                "state": "pending",
-                "glyph": " ",
-                "depth": 1,
-                "meta": {},
-                "meta_unknown_keys": [],
-                "children": [],
-                "source_line": 0,
-            }
-            tree["children"].append(unassigned)
         cls = "none" if aborted else leaf_class(active_issue)
         got = resolve_leaf(active_issue, cls, " ", None)
-        meta = {"issue": active_issue, "est": "?w"}
-        if got is None:
-            # A new leaf has no prior glyph to keep, so no signal means
-            # pending (render would also fall back to `[ ]`).
-            new_glyph = " "
-        else:
-            new_glyph, meta["status_src"] = got
-        unassigned["children"].append({
-            "text": active_issue,
-            "state": mod.STATE_GLYPHS.get(new_glyph, "pending"),
-            "glyph": new_glyph,
-            "depth": 2,
-            "meta": meta,
-            "meta_unknown_keys": [],
-            "children": [],
-            "source_line": 0,
-        })
+        # A new leaf has no prior glyph to keep, so no signal means pending
+        # (render would also fall back to `[ ]`).
+        new_glyph, new_src = (" ", None) if got is None else got
+        added = est_lib.add_unassigned_leaf(
+            tree, active_issue, {"issue": active_issue, "est": "?w"}, new_glyph)
+        if mode == "apply":
+            copy_confirmed(added)
+        if new_src is not None:
+            added["meta"]["status_src"] = new_src
 
 # --- MR phase (#704) ---------------------------------------------------------
 # Over every issue leaf of the final tree, only when the tracker phase did
@@ -706,6 +738,12 @@ if not aborted and mr_status != "offline":
                 else:
                     node["meta"][k] = v
 
+# #754: reconcile the estimate keys on every run, after every phase that
+# changes the tree: stale provenance keys removed in place, orphans reported,
+# entries re-keyed and pruned. An unreadable record changes nothing (one line).
+for line in est_lib.reconcile(tree, record, prune=True):
+    say(f"wbs update: {line}")
+
 try:
     report = mod.write_update(wbs_path, tree, order=os.environ["WBS_ORDER"] == "1",
                               completed_last=os.environ["WBS_COMPLETED_LAST"] == "1",
@@ -719,6 +757,29 @@ except OSError as e:
     sys.exit(1)
 for line in report:
     say(f"wbs update: {line}")
+# #754: the record second, inside the same hold. A failed save says what
+# happened: WBS.md written (exit 4; for keys the auto-add just wrote, the
+# step-7 entry point re-writes them once reset to ?w) or unchanged (exit 1).
+try:
+    if record.status != "unreadable":
+        record.save()
+except Exception as e:  # noqa: BLE001
+    try:
+        wrote = Path(wbs_path).read_bytes().decode("utf-8") != tree["source_text"]
+    except (OSError, UnicodeDecodeError):
+        wrote = True
+    if wrote and copied:
+        say(f"wbs update: WBS.md was written but {record.path} was not ({e}); the estimate keys "
+            f"just written for {copied[0]} have no record entry and are operator-owned; fix the "
+            f"cause, reset them to ?w, and re-run: bash {est_lib.PLUGIN_ROOT}/scripts/"
+            f"wbs-estimate.sh confirm {os.environ['WBS_PROJECT']} {copied[0]}")
+    elif wrote:
+        say(f"wbs update: WBS.md was written but {record.path} was not ({e}); "
+            f"fix the cause and re-run: /devagent:wbs update {os.environ['WBS_PROJECT']}")
+    else:
+        say(f"wbs update: cannot save {record.path} ({e}); WBS.md is unchanged; "
+            f"fix the cause and re-run: /devagent:wbs update {os.environ['WBS_PROJECT']}")
+    sys.exit(4 if wrote else 1)
 PY
 }
 

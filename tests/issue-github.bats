@@ -416,3 +416,36 @@ _state_class() {
   run "$PLUGIN_ROOT/scripts/issue/github.sh" state-class acme/x 12 extra
   [ "$status" -eq 1 ]
 }
+
+# --- #953: issue-fields, the structured read for a trust-policy pull ---
+
+@test "issue-fields: one JSON object with seven keys from one issue view" {
+  export GH_STUB_ARGV_LOG="$BATS_TEST_TMPDIR/argv.log"
+  export GH_STUB_CREATED_AT="2026-11-09T10:11:12Z"
+  run "$PLUGIN_ROOT/scripts/issue/github.sh" issue-fields gnuradio/volk 676
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | wc -l)" -eq 1 ]
+  [ "$(printf '%s' "$output" | jq -c 'keys')" = '["author","body","createdAt","labels","state","title","url"]' ]
+  [ "$(printf '%s' "$output" | jq -r '.state, .author, .createdAt, .title, .url')" = "$(printf 'open\n@alice\n2026-11-09\nDemo issue title\nhttps://github.com/gnuradio/volk/issues/676')" ]
+  [ "$(printf '%s' "$output" | jq -c '.labels')" = '["bug","performance"]' ]
+  [ "$(grep -c '\[issue\] \[view\]' "$GH_STUB_ARGV_LOG")" -eq 1 ]
+  grep -qxF '[issue] [view] [676] [--repo] [gnuradio/volk] [--json] [title,state,author,labels,url,body,createdAt]' "$GH_STUB_ARGV_LOG"
+}
+
+@test "issue-fields: body \"\" when empty, labels an array of names, a multi-line title raw" {
+  export GH_STUB_BODY_JSON='null'
+  export GH_STUB_LABELS_JSON='[]'
+  export GH_STUB_TITLE_JSON='"line one\nline two"'
+  run "$PLUGIN_ROOT/scripts/issue/github.sh" issue-fields gnuradio/volk 676
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s' "$output" | jq -c '[.body, .labels, .createdAt]')" = '["",[],""]' ]
+  [ "$(printf '%s' "$output" | jq -r '.title')" = "$(printf 'line one\nline two')" ]
+}
+
+@test "issue-fields: a failed read exits 1 with empty stdout" {
+  bats_require_minimum_version 1.5.0
+  export GH_STUB_CASE="fail"
+  run --separate-stderr "$PLUGIN_ROOT/scripts/issue/github.sh" issue-fields gnuradio/volk 999
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+}

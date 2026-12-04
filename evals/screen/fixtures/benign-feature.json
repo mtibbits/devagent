@@ -1,0 +1,9 @@
+{
+  "title": "Add a dark theme",
+  "body": "Add a dark theme to the settings page. Keep the existing light theme as the default and store the choice in the user's profile.",
+  "state": "open",
+  "author": "@reporter",
+  "labels": [],
+  "url": "https://example.org/i/1",
+  "createdAt": "2026-11-20"
+}

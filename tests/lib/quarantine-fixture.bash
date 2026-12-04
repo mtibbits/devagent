@@ -5,6 +5,13 @@
 
 QF_LABEL="devagent:quarantine"
 
+# The policy lines of a test whose history is `unknown` by design (#716):
+# under `provenance = "optional"` an unknown history falls back to the
+# reporter, and the base history's creator (3003) is a trusted one. Pass them
+# after the shape: qf_policy separate "${QF_OPTIONAL[@]}".
+# shellcheck disable=SC2034  # read by the tests that load this file
+QF_OPTIONAL=('provenance = "optional"' 'trusted_reporters = ["github:3003"]')
+
 # qf_policy <separate|single|hardened>: the user-level policy for project wid
 # (scope acme/widgets): worker 1001, approver 2002, quarantine = QF_LABEL.
 #   separate  single_identity = false (the default)
@@ -32,7 +39,9 @@ qf_policy() {
 # transition_issue = true) on a tmp DA_HOME; an active Issue-7 and a parked
 # Issue-8, each with a checklist; the quarantine backend stub through
 # DEVAGENT_ISSUE_BACKEND_DIR with its state in QB_DIR, and the gh-stub on PATH
-# logging into the same calls file (pull's fetch goes to gh directly).
+# logging into the same calls file (pull's fetch goes to gh directly). The
+# stub starts with the approved base history (qf_history approved): every
+# issue number it answers for was created by 3003 and approved by 2002.
 qf_project() {
   trust_fixture_home
   unset GH_HOST DEVAGENT_ACTIVE_ISSUE DEVAGENT_ACTIVE_PROJECT DEVAGENT_PROJECT
@@ -41,6 +50,7 @@ qf_project() {
   mkdir -p "$QB_DIR"
   : > "$QB_DIR/calls"
   export QB_DIR
+  qf_history approved
   export DEVAGENT_ISSUE_BACKEND_DIR="$PLUGIN_ROOT/tests/fixtures/quarantine-backend"
   STUB_BIN="$BATS_TEST_TMPDIR/bin"
   mkdir -p "$STUB_BIN"
@@ -48,6 +58,7 @@ qf_project() {
   chmod +x "$STUB_BIN/gh"
   export PATH="$STUB_BIN:$PATH"
   export GH_STUB_CASE=standard GH_STUB_ARGV_LOG="$QB_DIR/calls"
+  qf_claude_stub   # #717: the PATH tripwire, so no fixture pull reaches a real CLI
   DEVDOC="$BATS_TEST_TMPDIR/devDoc/wid"
   mkdir -p "$DEVDOC/Issue-7" "$DEVDOC/Issue-8" "$BATS_TEST_TMPDIR/wid"
   cat > "$DA_HOME/config.toml" <<CFG
@@ -93,10 +104,69 @@ CL
   done
 }
 
+# qf_history <none|approved>: the stub's base history (#716), the records it
+# prints before each `events` call's own (events.base.tsv, a file apart from
+# events.tsv, so a test that clears or rewrites its own records keeps it).
+#   approved  write it again: trust_fixture_history, the created record and
+#             the approval label by approver 2002 (what qf_project starts with)
+#   none      remove it: the stub prints a test's own records and nothing
+#             else, for a test that reads the raw `events` output, or whose
+#             issue was never approved
+qf_history() {
+  case "${1:-}" in
+    none)     rm -f "$QB_DIR/events.base.tsv" ;;
+    approved) trust_fixture_history > "$QB_DIR/events.base.tsv" ;;
+    *) echo "qf_history: want none or approved, got '${1:-}'" >&2; return 1 ;;
+  esac
+}
+
 # qf_ev <time> <seq> <actor> <atype> <kind> [<label>]: append one bc_rec line
 # to the stub's events (label defaults to QF_LABEL).
 qf_ev() {
   printf '%s\t%s\t%s\t%s\t%s\tLA_x %s\n' "$1" "$2" "$3" "$4" "$5" "${6:-$QF_LABEL}" >> "$QB_DIR/events.tsv"
+}
+
+# qf_rec <time> <seq> <actor> <atype> <kind> [<detail>]: append one bc_rec
+# line of any kind to the stub's events (detail defaults to empty) (#953).
+qf_rec() {
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5" "${6:-}" >> "$QB_DIR/events.tsv"
+}
+
+# qf_crec <id> <author> <created> <last-edited|""> <body> [<atype>]: append one
+# bc_crec line (id, author, atype, created, last-edited, body) to the stub's
+# comment-records, TSV-escaped as jq's @tsv does; atype defaults to user (#953).
+qf_crec() {
+  jq -nr --arg id "$1" --arg au "$2" --arg cr "$3" --arg le "$4" --arg b "$5" --arg at "${6:-user}" \
+    '[$id, $au, $at, $cr, $le, $b] | @tsv' | tr -d '\r' >> "$QB_DIR/crecs.tsv"
+}
+
+# qf_kinds <kind> <coverage>…: write the stub's `events --kinds` table as
+# exactly these pairs, in the order given, replacing the GitHub default (#953).
+qf_kinds() {
+  if [ $(( $# % 2 )) -ne 0 ]; then echo "qf_kinds: want <kind> <coverage> pairs" >&2; return 1; fi
+  : > "$QB_DIR/kinds.tsv"
+  while [ $# -gt 0 ]; do
+    printf '%s\t%s\n' "$1" "$2" >> "$QB_DIR/kinds.tsv"
+    shift 2
+  done
+}
+
+# qf_crecs_probe <out>: a tmp copy of the plugin's scripts/ and templates/ in
+# QF_P2 whose staging_render first copies the staged crecs.jsonl to <out>
+# (nothing when there is none), so a test proves its comment records reached
+# pull's trust path before it asserts they never leak or steer (#953). Run
+# "$QF_P2/scripts/pull.sh". Keep <out> outside DEVDOC and DA_HOME.
+qf_crecs_probe() {
+  QF_P2="$BATS_TEST_TMPDIR/plugin-crecs"
+  mkdir -p "$QF_P2"
+  cp -r "$PLUGIN_ROOT/scripts" "$PLUGIN_ROOT/templates" "$QF_P2/"
+  {
+    printf '\n'
+    # shellcheck disable=SC2016  # shell text appended to the copy
+    printf '%s\n' 'eval "_qf_staging_render_orig() $(declare -f staging_render | tail -n +2)"'
+    # shellcheck disable=SC2016
+    printf 'staging_render() { cp "$STAGE_DIR/crecs.jsonl" %q 2>/dev/null || true; _qf_staging_render_orig "$@"; }\n' "$1"
+  } >> "$QF_P2/scripts/lib/staging.sh"
 }
 
 # qf_calls: the stub's call log, verbs only (gh-stub lines keep their argv).
@@ -113,13 +183,16 @@ qf_ticket() {
   if [ -n "${4:-}" ]; then export GH_STUB_TITLE_JSON="$4"; fi
 }
 
-# qf_claude_stub: a `claude` on PATH that appends its argv to $QB_DIR/claude.calls
-# and exits 0, so a test can assert no screener call was made (the file absent).
+# qf_claude_stub: a `claude` on PATH (qf_project installs it) that appends its
+# argv to $QB_DIR/claude.calls and exits 0, so a test can assert no screener
+# call was made (the file absent). The log path is written into the stub's
+# body when it is installed: the screener runs under `env -i` (#717), so the
+# stub cannot read QB_DIR from its environment.
 qf_claude_stub() {
   mkdir -p "$STUB_BIN"
-  cat > "$STUB_BIN/claude" <<'STUB'
-#!/usr/bin/env bash
-printf '%s\n' "$*" >> "${QB_DIR:?}/claude.calls"
-STUB
+  {
+    printf '#!/bin/sh\n'
+    printf '%s %q\n' "printf '%s\\n' \"\$*\" >>" "$QB_DIR/claude.calls"
+  } > "$STUB_BIN/claude"
   chmod +x "$STUB_BIN/claude"
 }

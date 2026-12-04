@@ -80,6 +80,9 @@ KEYS = {
 }
 
 DEFAULTS = {
+    "provenance": "required",   # #716: a history that cannot be decided quarantines
+    "approver_not_author": True,        # #716
+    "require_trusted_reporter": False,  # #716
     "revoking": [],
     "allowed_steering": [],     # #715: nothing allowed; a listed entry steers
     "size_cap": 65536,          # #715: bytes of the staged issue.md
@@ -115,6 +118,16 @@ ID_SHAPES = {
 }
 
 JIRA_KEY = re.compile(r"[A-Z][A-Z0-9_]*")
+
+# #716: a tracker's own id for a label or a status, as `approval.id` and each
+# `revoking` member hold it: one run of non-blank characters, and never `?`,
+# which the event records write for a value the tracker did not give.
+TRACKER_ID = re.compile(r"[^ \t\r\n]+")
+# #717: the screen's model, a model name (`haiku`, `claude-x-1`, `sonnet[1m]`)
+# or the literal `off`. A full match; scripts/lib/screen.sh re-checks it.
+SCREEN_MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,63}")
+# The one spelling of `approval`'s shape, for both of its messages.
+APPROVAL_SHAPE = '{kind = "label"|"status", id = "<tracker id>"}'
 
 
 # ---------------------------------------------------------------- steering
@@ -238,6 +251,10 @@ def _under(path: str, root: str) -> bool:
         return False
 
 
+def _tracker_id(v) -> bool:
+    return isinstance(v, str) and v != "?" and TRACKER_ID.fullmatch(v) is not None
+
+
 def _type_check(key: str, kind: str, v):
     def need(cond, what):
         if not cond:
@@ -272,8 +289,8 @@ def _type_check(key: str, kind: str, v):
                 raise Defect(f"required_hardening member '{e}' is not one of {', '.join(HARDENINGS)}")
     elif kind == "approval":
         need(isinstance(v, dict) and set(v) == {"kind", "id"}
-             and v.get("kind") in ("label", "status") and isinstance(v.get("id"), str),
-             '{kind = "label"|"status", id = "<name>"}')
+             and v.get("kind") in ("label", "status") and _tracker_id(v.get("id")),
+             APPROVAL_SHAPE)
     elif kind == "size_classes":
         need(isinstance(v, dict) and all(isinstance(n, int) and not isinstance(n, bool) and n >= 0
                                          for n in v.values()),
@@ -298,6 +315,39 @@ def _identity(e: str) -> str:
     if not ID_SHAPES[b].fullmatch(ident):
         raise Defect(f"identity entry '{e}' is not an immutable {b} id")
     return e
+
+
+def _approval_rules(pol: dict) -> None:
+    """#716: `approval` and `revoking`, which pull's provenance check reads.
+    One `approval` governs every scope, so each rule is judged on the scopes
+    as a whole and fails closed."""
+    if "approval" not in pol:
+        raise Defect(f"approval must be set ({APPROVAL_SHAPE})")
+    kind, ident = pol["approval"]["kind"], pol["approval"]["id"]
+    scopes, revoking = pol["scopes"], pol["revoking"]
+    github = [s for s in scopes if s.startswith("github:")]
+    # A label's id belongs to one repo, so a label approval cannot span scopes.
+    if kind == "label" and len(scopes) > 1:
+        raise Defect(f'approval kind "label" takes one scope; this policy has {len(scopes)}')
+    # GitHub has no status ids: its transitions carry `?`.
+    if kind == "status" and github:
+        raise Defect(f'approval kind "status" is not available on GitHub (scope {github[0]}): '
+                     'use kind = "label"')
+    # A GitHub label id is its node id; a label name loads as a string but
+    # matches no record, so every pull would quarantine `fail approval`.
+    if kind == "label" and github and not ident.startswith("LA_"):
+        raise Defect(f"approval id '{ident}' is not a GitHub label node id (LA_...): "
+                     f"read it with gh label list -R <repo> --json id,name")
+    for e in revoking:
+        if not _tracker_id(e):
+            raise Defect(f"revoking entry '{e}' is not a status id")
+    # A transition into the approval status approves; it cannot also revoke.
+    if kind == "status" and ident in revoking:
+        raise Defect(f"revoking lists the approval status '{ident}'")
+    # On GitHub nothing could match, so a list there would read as a safeguard
+    # and be none.
+    if revoking and len(github) == len(scopes):
+        raise Defect("revoking needs a tracker with status ids; every scope is github")
 
 
 def normalise(raw: dict) -> dict:
@@ -335,6 +385,13 @@ def normalise(raw: dict) -> dict:
         for e in sorted(set(pol.get("code_host_workers", [])) & set(pol.get("trusted_reviewers", []))):
             raise Defect(f"{e} is in code_host_workers and trusted_reviewers; "
                          "set single_identity = true only if one account is both")
+    _approval_rules(pol)
+    # #717: the screen's model has no default (`"off"` is the stated opt-out),
+    # reported after approval so a policy missing both names approval first.
+    if "screen_model" not in pol:
+        raise Defect('screen_model must be set (a model name, or "off")')
+    if not SCREEN_MODEL_RE.fullmatch(pol["screen_model"]):
+        raise Defect(f"screen_model '{pol['screen_model']}' is not a model name")
     return pol
 
 
@@ -394,7 +451,7 @@ def load_lines(f: str, pol: dict) -> list[str]:
 
 def main(argv: list[str]) -> int:
     if not argv:
-        raise Usage("usage: trust_policy.py load|get|key …")
+        raise Usage("usage: trust_policy.py load|get|key|key-each …")
     verb, args = argv[0], argv[1:]
     if verb == "load":
         forbid, rest = [], []
@@ -432,6 +489,22 @@ def main(argv: list[str]) -> int:
         if len(args) not in (2, 3):
             raise Usage("usage: trust_policy.py key <backend> <repo> [<num>] [--host <h>]")
         _emit([canonical_key(args[0], args[1], args[2] if len(args) == 3 else None, host)])
+        return 0
+    if verb == "key-each":
+        # #1046: `key <backend> <repo> [--host <host>]` for many triples in one
+        # start (trust.sh's _trust_keys_prime). An empty <host> means no --host.
+        # One line per triple, in order: 0<TAB><key> (what `key` prints) or
+        # 2<TAB> (`key` would exit 2). Exit 0; 2 when the argument count is 0
+        # or not a multiple of 3.
+        if not args or len(args) % 3:
+            raise Usage("usage: trust_policy.py key-each <backend> <repo> <host> [<backend> <repo> <host>]…")
+        lines = []
+        for i in range(0, len(args), 3):
+            try:
+                lines.append("0\t" + canonical_key(args[i], args[i + 1], None, args[i + 2] or None))
+            except Usage:
+                lines.append("2\t")
+        _emit(lines)
         return 0
     if verb == "keys":
         _emit([f"{k}	{t}" for k, t in KEYS.items()])

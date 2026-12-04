@@ -22,7 +22,7 @@ REPO="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
 
 @test "hermetic-env neutralizes the #240 pins and hostile git config (#322)" {
   unset _DEVAGENT_HERMETIC_HOMES   # this test is the FIRST source of the guard in a fresh shell
-  export DEVAGENT_ACTIVE_PROJECT=volk DEVAGENT_ACTIVE_ISSUE=Issue-99 DEVAGENT_SUITE_JOBS=9 DEVAGENT_FETCH_TIMEOUT=9 DEVAGENT_BC_MAX_PAGES=2 BC_MAX_PAGES=2 CLAUDE_CONFIG_DIR=/x/claude DA_HOME=/x/da DEVAGENT_UNATTENDED=1 CLAUDE_CODE_SESSION_ID=0f8fad5b-d9cb-469f-a165-70867728950e DEVAGENT_WATCHDOG_TRANSCRIPT=/x/t.jsonl DEVAGENT_WATCHDOG_WRAP=1
+  export DEVAGENT_ACTIVE_PROJECT=volk DEVAGENT_ACTIVE_ISSUE=Issue-99 DEVAGENT_SUITE_JOBS=9 DEVAGENT_FETCH_TIMEOUT=9 DEVAGENT_BC_MAX_PAGES=2 BC_MAX_PAGES=2 CLAUDE_CONFIG_DIR=/x/claude DA_HOME=/x/da DEVAGENT_UNATTENDED=1 CLAUDE_CODE_SESSION_ID=0f8fad5b-d9cb-469f-a165-70867728950e DEVAGENT_WATCHDOG_TRANSCRIPT=/x/t.jsonl DEVAGENT_WATCHDOG_WRAP=1 DEVAGENT_TEST_HOOK_STAMP_SEAM=/x/seam
   . "$REPO/tests/lib/hermetic-env.bash"
   [ -z "${DEVAGENT_ACTIVE_PROJECT:-}" ]
   [ -z "${DEVAGENT_ACTIVE_ISSUE:-}" ]
@@ -36,6 +36,7 @@ REPO="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   [ -z "${CLAUDE_CODE_SESSION_ID:-}" ]         # #932: the id the heartbeat is keyed by
   [ -z "${DEVAGENT_WATCHDOG_TRANSCRIPT:-}" ]   # #932: check's transcript path
   [ -z "${DEVAGENT_WATCHDOG_WRAP:-}" ]         # #932: the launcher's wrapping opt-in
+  [ -z "${DEVAGENT_TEST_HOOK_STAMP_SEAM:-}" ]  # #1234: the hook stamp's slow-path test seam
   [ "$GIT_CONFIG_GLOBAL" = /dev/null ]
   [ "$GIT_CONFIG_SYSTEM" = /dev/null ]
 }
@@ -57,4 +58,12 @@ REPO="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   . "$REPO/tests/lib/hermetic-env.bash"
   [ "$DA_HOME" = "$BATS_TEST_TMPDIR/da" ]
   [ "$CLAUDE_CONFIG_DIR" = "$BATS_TEST_TMPDIR/claude" ]
+}
+
+@test "every source of hermetic-env unsets the screen seams (#717)" {
+  export DEVAGENT_TEST_SCREEN_CLI=/x/claude DEVAGENT_TEST_SCREEN_TIMEOUT=1 DEVAGENT_TEST_SCREEN_MANAGED=/x/managed
+  . "$REPO/tests/lib/hermetic-env.bash"
+  [ -z "${DEVAGENT_TEST_SCREEN_CLI+set}" ]
+  [ -z "${DEVAGENT_TEST_SCREEN_TIMEOUT+set}" ]
+  [ -z "${DEVAGENT_TEST_SCREEN_MANAGED+set}" ]
 }

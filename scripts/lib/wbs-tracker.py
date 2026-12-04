@@ -136,6 +136,24 @@ def parse_leaf(
     return None
 
 
+def config_sources(env: Mapping[str, str], prefix: str) -> list[dict]:
+    """The configured sources, origin first, as `parse_leaf` reads them, from
+    the env words config.sh's `wbs_sources_env <project> <prefix>` sets:
+    <prefix>_{ORIGIN,FORK}_{BACKEND,REPO,PREFIX}. A source counts only when
+    its backend, repo and dir_prefix are all set, as `wbs update` requires.
+    On Jira, `keyprefix` follows `jira_keyprefix` over `env`. `wbs exclude`
+    (#761) and `wbs-estimate.sh` (#754) share it."""
+    out = []
+    for s in ("ORIGIN", "FORK"):
+        backend, repo, dprefix = (env.get(f"{prefix}_{s}_{k}", "")
+                                  for k in ("BACKEND", "REPO", "PREFIX"))
+        if not (backend and repo and dprefix):
+            continue
+        keyprefix = jira_keyprefix(env, repo) if backend == "jira" else ""
+        out.append({"prefix": dprefix, "backend": backend, "keyprefix": keyprefix})
+    return out
+
+
 def same_issue(
     sources: Sequence[Mapping[str, str]],
     a: object,

@@ -454,12 +454,13 @@ def test_status_src_replace_value(tmp_path):
 
 
 def test_other_meta_change_still_regenerates():
-    src = "# t\n\n- [ ] A {issue: Issue-1,est:1w}\n"
+    # #754: `est` is spliced now, so a key outside SPLICED_META_KEYS pins this.
+    src = "# t\n\n- [ ] A {issue: Issue-1,owner:@me}\n"
     tree = wbs_parser.parse_text(src)
-    tree["children"][0]["meta"]["est"] = "2w"
+    tree["children"][0]["meta"]["owner"] = "@you"
     tree["children"][0]["meta"]["status_src"] = "tracker"
     out = wbs_parser.render_markdown(tree)
-    assert out == "# t\n\n- [ ] A {issue: Issue-1, est: 2w, status_src: tracker}\n"
+    assert out == "# t\n\n- [ ] A {issue: Issue-1, owner: @you, status_src: tracker}\n"
 
 
 # #704 — `mr` is a second owned key: set, replaced or removed in place
@@ -768,6 +769,134 @@ def test_model_value(meta, key, want):
     assert wbs_parser.model_value(meta, key) == want
 
 
+# --- #1146: the `platform` key ------------------------------------------------
+
+_PLATFORM_TAIL = "is not windows, linux or macos, or a [list] of distinct ones"
+
+
+def _platform_warning(shown):
+    return f"platform '{shown}' {_PLATFORM_TAIL}"
+
+
+@pytest.mark.parametrize("meta,want", [
+    ({}, (None, None)),
+    ({"platform": "windows"}, (["windows"], None)),
+    ({"platform": "linux"}, (["linux"], None)),
+    ({"platform": "macos"}, (["macos"], None)),
+    ({"platform": ["linux"]}, (["linux"], None)),
+    ({"platform": ["windows", "linux"]}, (["windows", "linux"], None)),
+    ({"platform": ["macos", "windows", "linux"]}, (["macos", "windows", "linux"], None)),
+    ({"platform": "Linux"}, (None, _platform_warning("Linux"))),
+    ({"platform": "ubuntu"}, (None, _platform_warning("ubuntu"))),
+    ({"platform": []}, (None, _platform_warning("[]"))),
+    ({"platform": ["linux", "linux"]}, (None, _platform_warning("[linux, linux]"))),
+    ({"platform": ["windows", "ubuntu"]}, (None, _platform_warning("[windows, ubuntu]"))),
+    ({"platform": ""}, (None, _platform_warning(""))),
+    # the unclosed-bracket shape (`[windows, linux`), not the unbracketed one
+    ({"platform": "windows, linux"}, (None, _platform_warning("windows, linux"))),
+])
+def test_platform_value(meta, want):
+    # #1146: the one platform rule; a reader of meta.platform copies it.
+    assert wbs_parser.platform_value(meta) == want
+
+
+@pytest.mark.parametrize("v", [3, None, {"a": 1}, ["linux", 3], [["linux"]]])
+def test_platform_value_hostile_types_warn_and_never_raise(v):
+    got, warning = wbs_parser.platform_value({"platform": v})
+    assert got is None
+    assert warning.startswith("platform '")
+    assert warning.endswith(_PLATFORM_TAIL)
+
+
+def test_platform_value_returns_a_fresh_list():
+    for v in ("linux", ["windows", "linux"]):
+        meta = {"platform": v}
+        got, _ = wbs_parser.platform_value(meta)
+        got.append("macos")
+        assert meta == {"platform": v}
+
+
+def test_platform_values_and_warning_pinned():
+    assert wbs_parser.PLATFORM_VALUES == ("windows", "linux", "macos")
+    assert wbs_parser.PLATFORM_WARNING == (
+        "platform '{}' is not windows, linux or macos, or a [list] of distinct ones")
+
+
+@pytest.mark.parametrize("body,value,want", [
+    # AC1: legal (only meta_unknown_keys is red at HEAD)
+    ("platform: windows", "windows", []),
+    ("platform: linux", "linux", []),
+    ("platform: macos", "macos", []),
+    ("platform: [linux]", ["linux"], []),
+    ("platform: [windows, linux]", ["windows", "linux"], []),
+    ('platform: "linux"', "linux", []),
+    # AC2: malformed
+    ("platform: Linux", "Linux", ["line 1: " + _platform_warning("Linux")]),
+    ("platform: ubuntu", "ubuntu", ["line 1: " + _platform_warning("ubuntu")]),
+    ("platform: []", [], ["line 1: " + _platform_warning("[]")]),
+    ("platform: [linux, linux]", ["linux", "linux"],
+     ["line 1: " + _platform_warning("[linux, linux]")]),
+    ("platform: [windows, ubuntu]", ["windows", "ubuntu"],
+     ["line 1: " + _platform_warning("[windows, ubuntu]")]),
+    ("platform: ", "", ["line 1: " + _platform_warning("")]),
+])
+def test_platform_parse_warnings(body, value, want):
+    node = wbs_parser.parse_text(f"- [ ] a {{issue: I-1, {body}}}\n")["children"][0]
+    assert node["parse_warnings"] == want
+    assert node["meta"]["platform"] == value
+    assert node["meta_unknown_keys"] == []
+
+
+def test_platform_on_a_parent_row_warns_and_is_not_inherited():
+    # AC3: the key describes its own row; a child inherits nothing.
+    tree = wbs_parser.parse_text("- [ ] Root {platform: Linux}\n  - [ ] c {issue: I-1}\n")
+    root = tree["children"][0]
+    child = root["children"][0]
+    assert root["parse_warnings"] == ["line 1: " + _platform_warning("Linux")]
+    assert child["parse_warnings"] == []
+    assert "platform" not in child["meta"]
+    assert wbs_parser.platform_value(child["meta"]) == (None, None)
+
+
+def test_platform_round_trips_byte_for_byte():
+    text = (
+        "- [ ] Root {platform: macos}\n"
+        "  - [ ] a {issue: I-1, platform: [windows, linux]}\n"
+        "  - [ ] b {issue: I-2, platform: Linux}\n"
+    )
+    assert wbs_parser.render_markdown(wbs_parser.parse_text(text)) == text
+
+
+def test_swallowed_platform_key_is_diagnosed():
+    # AC6, parser leg: must-trip, then the must-not-trip control.
+    assert wbs_parser.diagnose_text("- [ ] A {h: 2 platform:linux}\n")["meta_problems"] == [
+        (1, wbs_parser.META_UNREADABLE,
+         "'h' value holds 'platform:'; a ',' may be missing and the next pair "
+         "read as its value")]
+    assert wbs_parser.diagnose_text("- [ ] A {h: 2, platform: linux}\n")["meta_problems"] == []
+
+
+def test_unbracketed_platform_list_reads_as_its_first_value():
+    # Spec §13.1: an unbracketed `windows, linux` reads as `windows`, with no
+    # parse warning; only diagnose_text (the portfolio) reports the dropped value.
+    text = "- [ ] a {issue: I-1, platform: windows, linux}\n"
+    node = wbs_parser.parse_text(text)["children"][0]
+    assert node["meta"]["platform"] == "windows"
+    assert node["parse_warnings"] == []
+    assert wbs_parser.diagnose_text(text)["meta_problems"] == [
+        (1, wbs_parser.META_UNREADABLE, "'linux' has no ':' and is dropped")]
+
+
+def test_module_docstring_names_platform_api():
+    doc = " ".join(wbs_parser.__doc__.split())
+    assert "`platform_value`" in doc
+    assert "`PLATFORM_VALUES`" in doc
+    model = doc.index("(`model_value`; #890)")
+    platform = doc.index("(`platform_value`; #1146)")
+    dep = doc.index("`depends_on` entry holding")
+    assert model < platform < dep
+
+
 def test_satisfies_objective_h_are_known_meta_keys():
     # #888: known keys, values as written, byte-for-byte round trip.
     text = (
@@ -877,10 +1006,10 @@ def test_dep_prefix_warnings(body, warned, project):
 
 def test_parse_warning_check_order(capsys):
     # The check order is fixed (priority, satisfies, objective, h,
-    # thinking, checking; #890; depends_on, #887) whatever
+    # thinking, checking; #890; platform, #1146; depends_on, #887) whatever
     # the key order on the line.
     node = wbs_parser.parse_text(
-        "- [ ] a {h: 9, objective: [x], satisfies: [y, gantry:FR-1, z], "
+        "- [ ] a {platform: ubuntu, h: 9, objective: [x], satisfies: [y, gantry:FR-1, z], "
         "depends_on: [x:y:z], checking: y, thinking: x, priority: high}\n"
     )["children"][0]
     assert node["parse_warnings"] == [
@@ -891,6 +1020,7 @@ def test_parse_warning_check_order(capsys):
         "line 1: h '9' is not an integer from 0 to 4",
         _model_warning("thinking", "x"),
         _model_warning("checking", "y"),
+        "line 1: " + _platform_warning("ubuntu"),
         _dep_warning("x:y:z"),
     ]
     assert capsys.readouterr() == ("", "")
@@ -924,8 +1054,9 @@ def test_documented_key_lists_match_known_meta_keys():
     template = TEMPLATE.read_text(encoding="utf-8")
     spec = SPEC.read_text(encoding="utf-8")
     t_keys, s_keys = _template_keys(template), _spec_keys(spec)
-    assert len(t_keys) == len(s_keys) == 17
+    assert len(t_keys) == len(s_keys) == 20
     assert "tok" in t_keys
+    assert "platform" in t_keys and "platform" in s_keys
     assert t_keys == wbs_parser.KNOWN_META_KEYS
     assert s_keys == wbs_parser.KNOWN_META_KEYS
     # planted control: the same extractor sees a missing key
@@ -991,9 +1122,9 @@ def test_mr_and_status_src_removed_together():
 
 
 def test_owned_change_with_other_meta_change_regenerates():
-    src = "# t\n\n- [ ] A {issue: Issue-1,est:1w,mr:open}\n"
-    out = _one(src, lambda m: (m.pop("mr"), m.update(est="2w")))
-    assert out == "# t\n\n- [ ] A {issue: Issue-1, est: 2w}\n"
+    src = "# t\n\n- [ ] A {issue: Issue-1,owner:@me,mr:open}\n"
+    out = _one(src, lambda m: (m.pop("mr"), m.update(owner="@you")))
+    assert out == "# t\n\n- [ ] A {issue: Issue-1, owner: @you}\n"
 
 
 # #789: quote-led meta values round-trip
@@ -1984,3 +2115,127 @@ def test_estimate_rule_has_one_home():
             hits[p.name] = counts
     assert hits == {"wbs-parser.py": {**{n: 1 for n in ESTIMATE_RULE_NAMES},
                                       "classify_estimate": 1}}
+
+
+# --- #754: the estimate provenance keys -----------------------------------------
+
+def test_provenance_keys_are_known_meta_keys(tmp_path):
+    src = "# t\n\n- [ ] A {issue: Issue-1, est: 1w, est_src: confirmed, tok: 1M, tok_src: derived}\n"
+    leaf = wbs_parser.parse_text(src)["children"][0]
+    assert leaf["meta_unknown_keys"] == []
+    p = tmp_path / "WBS.md"
+    p.write_bytes(src.encode("utf-8"))
+    res = subprocess.run([sys.executable, PARSER, "parse", str(p)], capture_output=True,
+                         text=True, check=True)
+    assert json.loads(res.stdout)["children"][0]["meta_unknown_keys"] == []
+
+
+@pytest.mark.parametrize("key", ["est", "tok"])
+@pytest.mark.parametrize("src,want", [
+    (None, (None, False)),
+    ("confirmed", ("confirmed", False)),
+    ("derived", ("derived", False)),
+    ("guessed", (None, True)),
+    ("", (None, True)),
+    (["derived"], (None, True)),
+])
+def test_estimate_provenance(key, src, want):
+    pkey = wbs_parser.PROVENANCE_KEYS[key]
+    meta = {} if src is None else {pkey: src}
+    assert wbs_parser.estimate_provenance(meta, key) == want
+
+
+def test_estimate_provenance_mixed_leaf_and_bad_key():
+    assert wbs_parser.PROVENANCE_KEYS == {"est": "est_src", "tok": "tok_src"}
+    assert wbs_parser.PROVENANCE_VALUES == ("confirmed", "derived")
+    meta = {"est": "1w", "tok": "1M", "tok_src": "confirmed"}
+    assert wbs_parser.estimate_provenance(meta, "est") == (None, False)
+    assert wbs_parser.estimate_provenance(meta, "tok") == ("confirmed", False)
+    with pytest.raises(ValueError, match="key 'cost' is not est or tok"):
+        wbs_parser.estimate_provenance(meta, "cost")
+
+
+@pytest.mark.parametrize("pkey", ["est_src", "tok_src"])
+def test_swallowed_provenance_key_is_diagnosed(pkey):
+    text = f"- [ ] A {{issue: Issue-1, owner: @me {pkey}:confirmed}}\n"
+    problems = wbs_parser.diagnose_text(text)["meta_problems"]
+    assert problems == [(1, wbs_parser.META_UNREADABLE,
+                         wbs_parser.SWALLOWED_NOSPACE.format("owner", pkey))]
+
+
+# --- #754: the metadata-local edit of est, est_src, tok, tok_src ---------------
+
+FOUR = [("est", "4-6h"), ("est_src", "confirmed"), ("tok", "1-3M"), ("tok_src", "confirmed")]
+
+
+def test_estimate_splice_keeps_bytes(variants, tmp_path):
+    for kind, p in variants.items():
+        for text in META_NODES:
+            tree = wbs_parser.parse_file(p)
+            node = _find(tree, text)
+            node["meta"].update(dict(FOUR))
+            exp = tmp_path / "expected.md"
+            assert wbs_bytes.set_keys(str(p), str(exp), text, FOUR) == 0
+            assert wbs_parser.render_markdown(tree).encode("utf-8") == exp.read_bytes(), (kind, text)
+
+
+def test_estimate_splice_replaces_glued_and_quoted_values():
+    body = "- [ ] A {issue: Issue-1,est:1w ,  owner: @me}"
+    meta = {"issue": "Issue-1", "est": "4-6h", "owner": "@me", "est_src": "confirmed"}
+    assert wbs_parser.splice_node_line(body, meta) == (
+        "- [ ] A {issue: Issue-1,est:4-6h ,  owner: @me, est_src: confirmed}")
+    body = '- [ ] B {issue: Issue-2, est: "?w", note: "a, b"}'
+    meta = {"issue": "Issue-2", "est": "2-3h", "note": "a, b"}
+    assert wbs_parser.splice_node_line(body, meta) == '- [ ] B {issue: Issue-2, est: 2-3h, note: "a, b"}'
+
+
+@pytest.mark.parametrize("body,want", [
+    ("- [ ] A {est_src: confirmed, est: 1w}", "- [ ] A {est: 1w}"),
+    ("- [ ] A {est: 1w, est_src: confirmed, owner: @me}", "- [ ] A {est: 1w, owner: @me}"),
+    ("- [ ] A {est: 1w,est_src:confirmed}", "- [ ] A {est: 1w}"),
+    ("- [ ] A {est_src: confirmed}", "- [ ] A {}"),
+])
+def test_provenance_key_removed_in_place(body, want):
+    meta = wbs_parser.parse_text(body + "\n")["children"][0]["meta"]
+    meta.pop("est_src")
+    assert wbs_parser.splice_node_line(body, meta) == want
+
+
+@pytest.mark.parametrize("eol", ["\n", "\r\n"])
+@pytest.mark.parametrize("trail", ["", "   "])
+def test_splice_adds_a_block_to_a_bare_leaf(eol, trail):
+    src = f"# t{eol}{eol}- [ ] Write docs{trail}{eol}"
+    tree = wbs_parser.parse_text(src)
+    tree["children"][0]["meta"].update({"est": "4-6h", "est_src": "derived"})
+    out = wbs_parser.render_markdown(tree)
+    assert out == f"# t{eol}{eol}- [ ] Write docs {{est: 4-6h, est_src: derived}}{trail}{eol}"
+
+
+def test_splice_refuses_what_it_cannot_express():
+    assert wbs_parser.splice_node_line("- [ ] A {est: 1w, est: 2w}", {"est": "4h"}) is None
+    body = '- [ ] A {note: "x, est: 3", est: 1w}'
+    assert wbs_parser.splice_node_line(body, {"note": "x, est: 3", "est": "4h"}) is None
+    # and the render regenerates such a line rather than mis-editing it
+    tree = wbs_parser.parse_text(body + "\n")
+    tree["children"][0]["meta"]["est"] = "4h"
+    assert wbs_parser.render_markdown(tree) == '- [ ] A {note: "x, est: 3", est: 4h}\n'
+
+
+def test_estimate_and_status_src_change_in_one_render():
+    src = "# t\n\n- [ ] A {issue: Issue-1, est: 1-2h, est_src: confirmed,status_src:checklist}\n"
+    tree = wbs_parser.parse_text(src)
+    node = tree["children"][0]
+    node["glyph"], node["state"] = "x", "done"
+    node["meta"]["status_src"] = "tracker"
+    node["meta"].pop("est_src")
+    assert wbs_parser.render_markdown(tree) == (
+        "# t\n\n- [x] A {issue: Issue-1, est: 1-2h,status_src:tracker}\n")
+
+
+def test_status_src_splice_ignores_an_unchanged_list_estimate():
+    # Preservation (green at HEAD): an unchanged list-valued est is never
+    # touched. Mutant: splice every SPLICED_META_KEYS key present.
+    src = "# t\n\n- [ ] A {issue: Issue-1, est: [1w, 2w],status_src: checklist}\n"
+    tree = wbs_parser.parse_text(src)
+    tree["children"][0]["meta"]["status_src"] = "tracker"
+    assert wbs_parser.render_markdown(tree) == src.replace("checklist", "tracker")

@@ -15,8 +15,9 @@
 # (an absent one makes `wbs init --from-tracker` refuse, #706) and
 # state-exists <repo> <state> (exit 0 present, 4 absent; an absent verb makes
 # doctor skip its tracker check, #710), and so MAY the read-only events
-# <repo> <num>, events --kinds <repo>, comment-records <repo> <num> and whoami
-# <repo> (exit 78 or 2 means unsupported, #712). Until a verb is implemented
+# <repo> <num>, events --kinds <repo>, comment-records <repo> <num>, whoami
+# <repo> (exit 78 or 2 means unsupported, #712) and issue-fields <repo> <num>
+# (#953, the same). Until a verb is implemented
 # it exits 78 (EX_CONFIG) with a documented message so callers can report
 # "backend not implemented" cleanly.
 #
@@ -46,13 +47,14 @@ Usage: custom.sh <verb> [args…]
   events --kinds <repo>
   comment-records <repo> <num>
   whoami <repo>
+  issue-fields <repo> <num>
 EOF
   exit 2
 }
 
 verb="${1:-}"; shift || true
 case "$verb" in
-  fetch|create|transition|state|comment-list|state-list|issue-list|state-exists|events|comment-records|whoami)
+  fetch|create|transition|state|comment-list|state-list|issue-list|state-exists|events|comment-records|whoami|issue-fields)
     bc_die_not_implemented custom "$verb" ;;
   ""|-h|--help) usage ;;
   *) usage ;;

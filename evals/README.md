@@ -1,9 +1,14 @@
 # Skill-steering evals (#460)
 
+> **Sibling: the screen's hostile corpus** lives in
+> [`screen/`](screen/README.md) (#717): tickets run through pull's screen and
+> the real CLI, recording its catch rate, false positives and cost.
+> Non-CI-gating; only `run-corpus.sh --list` runs in CI.
+
 > **Sibling: harness-conformance smoke rungs** live in
 > [`smoke/`](smoke/README.md) (#530). Those measure whether the Claude Code
 > HARNESS still honours the agent binding (`context: fork`/`agent:`/
-> `disallowedTools`) — a different axis from skill steering — and are keyed to
+> `tools`/`disallowedTools`) — a different axis from skill steering — and are keyed to
 > CC upgrade / plugin reinstall, not to a skill-body edit. Both are
 > non-CI-gating; `tests/evals-structure.bats` guards the structure of both.
 

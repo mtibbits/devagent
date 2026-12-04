@@ -234,10 +234,11 @@ carried as written and never summed.
 `step`, `reason` and `since` are copied **verbatim** from the `STUCK` file, and
 each is null when its line is missing. The fourth, `kind` (1.4, #963), is
 derived: the header's `Kind:` value by the rule `stuck_kind` uses, or `stuck`.
-No format is promised for `since`, because there are three writers:
-`checklist-stuck.sh` and `hold.sh` (#962) write `Created:` with
-`date -Iseconds`, while `stuck.sh` writes a zoneless `%Y-%m-%d %H:%M`. `Last good:` is not carried: it may be
-absent, and its form also differs by writer.
+No format is promised for `since`. Since #909 every writer (`checklist-stuck.sh`,
+`stuck.sh`, and `hold.sh` for a question, #962) emits `Created:` with
+`date -Iseconds`, but a STUCK written before #909 keeps its writer's form and is
+not rewritten: `stuck.sh` wrote a zoneless `%Y-%m-%d %H:%M`. Tightening the
+promise for new files is a #725 follow-up. `Last good:` is not carried.
 
 | Path | Type | Req | Meaning |
 |---|---|---|---|
@@ -445,7 +446,7 @@ dispatch is read.
 | `depends_on[].scope`, `.project`, `.issue` | #726, by the split rule above (#887) |
 | `ready`, `ready_via_parent_row`, `depends_on[].resolved` | #727, by the readiness rule in `commands/portfolio.md` |
 | `stuck` | #726, from the issue dir's `STUCK` file; `stuck.kind` #963, by `stuck_kind`'s header rule |
-| `parked` | #963, from the `[parked]` keys of `<devagent_home>/state/<project>.toml`, read by `portfolio.sh` through `_toml.py list-keys` (never written) |
+| `parked` | #963, from the `[parked]` keys of `<devagent_home>/state/<project>.toml`, read by `portfolio.sh` with `_toml.py list-keys`' rules (batched in one `list-keys-many` since #1046; never written) |
 | `checklist`, `next_step`, `next_step_number` | #726, from the issue dir's `checklist.md` |
 | `parse_report[].kind` | #726 (open vocabulary) |
 | `projects[].issues[].actuals`, `projects[].actuals`, top-level `actuals` | #735, copied from `<devagent_home>/actuals.json` (`scripts/actuals.sh`) |
@@ -551,5 +552,7 @@ they do not know. A project's status is not repeated in the report.
 
 - **Token estimates.** The key is `tok` (#737); `classify_estimate("tok", …)`
   classifies the value a node's `meta` carries, and the producer reports an
-  unparseable one as `tok_unparseable`. A typed field and a `tok_src`
-  provenance key arrive in a later minor bump (owner #941).
+  unparseable one as `tok_unparseable`. Leaves now carry the `tok_src`
+  provenance key (#754; read by `wbs-parser.py`'s `estimate_provenance`, and
+  shown as written in `meta`); the typed field arrives in a later minor bump
+  (owner #941).

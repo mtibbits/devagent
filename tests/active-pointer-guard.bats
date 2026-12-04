@@ -3,6 +3,8 @@
 # with PreToolUse JSON on stdin (exit 2 = deny, exit 0 = allow). Opt-in default-off,
 # fires ONLY under a DEVAGENT_ACTIVE_PROJECT env pin; defense-in-depth over the #282
 # script-layer gate.
+# #1234: hook calls now leave stamps under $DA_HOME/state/hook-stamps; a test that
+# restores a config with its OLD mtime must first `rm -rf "$DA_HOME/state/hook-stamps"`.
 
 . "${BATS_TEST_DIRNAME}/lib/hermetic-env.bash"
 

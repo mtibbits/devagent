@@ -50,3 +50,19 @@ EOF
   # The note reached branch.sh's environment → log_append's NOTE suffix present.
   grep -q 'branch: created .* — tail-loop note' "$DEVDOC_DIR/Issue-1/checklist.md"
 }
+
+@test "#1076 next --auto passes a revision's branch step on the recorded branch" {
+  _seed_branch_current
+  local cl="$DEVDOC_DIR/Issue-1/checklist.md" s
+  run "$DEVAGENT_ROOT/scripts/next.sh" "$TEST_PROJECT"
+  [ "$status" -eq 0 ]
+  [ "$( git -C "$SOURCE_DIR" rev-parse --abbrev-ref HEAD )" = "feat/1-note-passing" ]
+  bash -c '. "$1/scripts/lib/revision.sh"; revision_block_text 2 "$2"' _ "$DEVAGENT_ROOT" "$TEST_PROJECT" >> "$cl"
+  for s in 2 4 5 6 7; do mark_step "$cl" "$s" x; done
+  git -C "$SOURCE_DIR" checkout -q main
+  run "$DEVAGENT_ROOT/scripts/next.sh" "$TEST_PROJECT" --auto --through branch
+  [ "$status" -eq 0 ]
+  assert_step "$cl" 8 x branch
+  [[ "$output" != *"did not mark itself"* ]]
+  [[ "$output" != *"already exists"* ]]
+}

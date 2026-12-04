@@ -75,6 +75,17 @@ Time is charged to the pair in force before the record's own events (a
 typed /devagent:pull's latency is the prior pair's), and subagent time to
 the pair that launched it, as cost is. A record whose uuid was already read
 in any file adds nothing, so a live session and its archived copy count once.
+
+--since <date-or-time> (#1229) skips a session whose file and every file under
+its subagents dir were last written before the anchor minus SINCE_MARGIN_S (one
+day, fixed here). A date is 00:00 UTC and a time with no offset is UTC. The
+skipped sessions are counted on one stderr line, `cost-report: since <anchor>: N
+session(s) not read`, never as `cost-report: skipped`. It needs --issue and
+refuses --overhead. The <project>/<Issue-N> pair keeps its calls when nothing
+charged to it predates the window; the (no project)/<Issue-N> pair, and projects
+named only in a skipped file's dispatch headers (not in config.toml), can shrink,
+and a command typed with such a project is charged to the pair in force, which
+can be the target pair.
 """
 
 from __future__ import annotations
@@ -90,7 +101,7 @@ import sys
 import uuid
 import zlib
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, Iterator
 
@@ -715,11 +726,42 @@ def _skipped(path: Path, e: OSError, skipped: list | None = None):
     _warn(skipped, path, f"skipped {path} ({e})")
 
 
-def _mtime(path: Path) -> float:
+def _stat_mtime(path: Path) -> float | None:
     try:
-        return os.path.getmtime(path)
+        return os.stat(path).st_mtime
     except OSError:
-        return 0.0
+        return None
+
+
+def _subagent_dir(path: Path) -> Path:
+    """Where a session file's subagent files live: <dir>/<session>/subagents."""
+    return path.parent / session_key(path) / "subagents"
+
+
+def _raise(e: OSError):
+    raise e
+
+
+def _written_before(path: Path, cutoff: float, top_mtime: float | None) -> bool:
+    """True only when path (last written at top_mtime) and every file under its subagents dir
+    were last written before cutoff (#1229). An unknown top_mtime, or any stat or listing error,
+    is False: a session of unknown age is read."""
+    if top_mtime is None or top_mtime >= cutoff:
+        return False
+    try:
+        base = _subagent_dir(path)
+        try:
+            os.stat(base)
+        except FileNotFoundError:
+            return True
+        for root, _, names in os.walk(base, onerror=_raise):
+            for name in names:
+                # os.stat, never DirEntry.stat(): its Windows data can be stale.
+                if os.stat(os.path.join(root, name)).st_mtime >= cutoff:
+                    return False
+        return True
+    except OSError:
+        return False
 
 
 def _transcripts(paths: Iterable[Path]) -> list[Path]:
@@ -738,7 +780,7 @@ def scan_session(path: Path, seen: set[str], timing: Timing | None = None, skipp
     key = session_key(path)
     tape = scan(load(path, MARKERS + TIME_MARKERS if timing else MARKERS, skipped), seen, timing)
     tape.session = tape.session or key
-    base = path.parent / key / "subagents"
+    base = _subagent_dir(path)
     for sub in _transcripts(base.rglob("agent-*.jsonl*")):
         try:
             meta = json.loads((sub.parent / f"{session_key(sub)}.meta.json").read_text(encoding="utf-8"))
@@ -928,7 +970,8 @@ def _place(hint: str | None, cwd: str | None, dirs: list[tuple[str, str]], cache
 def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | None = None, *,
             hosts: dict | None = None, sources: dict | None = None,
             timing: TimeRules | None = None, times: dict | None = None,
-            overhead: dict | None = None, skipped: list | None = None):
+            overhead: dict | None = None, skipped: list | None = None,
+            written_since: float | None = None, unread: list | None = None):
     """Return ({(project, issue): {step: Row}}, {(project, issue): {sessionId}}), each filter an exact match.
 
     Every session is scanned before any is replayed: a typed command names a
@@ -943,12 +986,20 @@ def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | No
     calls, charged at the same sites and from the same Rows, so it sums to that pair.
     A list passed as skipped (#735) receives (path, message) for every file skipped
     or truncated, the message being the warning's text after "cost-report: ".
+    With written_since (#1229, epoch seconds), a session whose file and every file under its
+    subagents dir were last written before it is not read at all; a list passed as unread
+    receives each such path. Those files are neither scanned, nor counted as skipped.
     """
     hosts = hosts or {}
     sources = {} if sources is None else sources
     clocks = Timing(timing) if timing is not None else None
-    files = sorted(((p, d) for d in dirs for p in _transcripts(d.glob("*.jsonl*"))),
-                   key=lambda t: (_mtime(t[0]), session_key(t[0]), str(t[0])))
+    found = [(p, d, _stat_mtime(p)) for d in dirs for p in _transcripts(d.glob("*.jsonl*"))]
+    if written_since is not None:
+        old = {p for p, _, m in found if _written_before(p, written_since, m)}
+        if unread is not None:
+            unread.extend(p for p, _, _ in found if p in old)
+        found = [t for t in found if t[0] not in old]
+    files = [(p, d) for p, d, _ in sorted(found, key=lambda t: (t[2] or 0.0, session_key(t[0]), str(t[0])))]
     # One unreadable file is skipped with a warning, not allowed to sink a report over every dir.
     tapes = []
     seen: set[str] = set()
@@ -1216,6 +1267,39 @@ def _minutes(value: str) -> float:
     return x
 
 
+# --since anchor (#1229). milestones.py's _AT_RE grammar, matched whole after stripping surrounding
+# whitespace (a CRLF-pulled `- Created:` value). It departs from _AT_RE on purpose: offset hours past 23
+# or minutes past 59 are refused, where milestones' timedelta arithmetic accepts them.
+SINCE_RE = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})(?:T([0-9]{2}):([0-9]{2})(?::([0-9]{2}))?)?"
+                      r"(Z|([+-])([01][0-9]|2[0-3]):([0-5][0-9]))?")
+# The margin is fixed here, not by the caller, so a test pins it (#1229).
+SINCE_MARGIN_S = 86400
+
+
+def since_epoch(value: str) -> float:
+    """A --since anchor as epoch seconds: a date alone is 00:00Z, a time with no offset is UTC,
+    `Z` is UTC and `±HH:MM` is subtracted. ValueError on anything else or an impossible date."""
+    m = SINCE_RE.fullmatch(value.strip())
+    if not m:
+        raise ValueError(f"bad anchor {value!r}")
+    y, mo, d, hh, mm, ss, _, sign, oh, om = m.groups()
+    base = datetime(int(y), int(mo), int(d), int(hh or 0), int(mm or 0), int(ss or 0),
+                    tzinfo=timezone.utc).timestamp()
+    if sign:
+        # Applied to the epoch float: datetime arithmetic overflows at the year bounds.
+        base -= (1 if sign == "+" else -1) * (int(oh) * 3600 + int(om) * 60)
+    return base
+
+
+def _since(value: str) -> tuple[str, float]:
+    try:
+        return value.strip(), since_epoch(value)
+    except (ValueError, OverflowError):
+        raise argparse.ArgumentTypeError(
+            f"not a date or ISO time: {value!r} (YYYY-MM-DD, or YYYY-MM-DDTHH:MM[:SS] then optionally "
+            "Z or ±HH:MM; no offset is UTC)") from None
+
+
 # --time parameters: flag, TimeRules attribute (the defaults live in TimeRules).
 TIME_FLAGS = (("--idle-gap", "idle_gap"), ("--tool-gap", "tool_gap"), ("--attention-cap", "attention_cap"))
 
@@ -1242,11 +1326,20 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--overhead", action="store_true",
                     help="report (no project)/(no issue) cost as per-project overhead: hint, then cwd, "
                          "else (unassigned); reads every transcript dir")
+    ap.add_argument("--since", type=_since, metavar="DATE_OR_TIME",
+                    help="read only sessions last written on or after this anchor minus one day "
+                         "(YYYY-MM-DD or an ISO time; no offset is UTC); needs --issue")
     defaults = TimeRules()
     for flag, attr in TIME_FLAGS:
         ap.add_argument(flag, type=_minutes, metavar="MIN",
                         help=f"a --time rule parameter, in minutes; default {getattr(defaults, attr) / 60:g}")
     a = ap.parse_args(argv)
+    unread: list[Path] = []
+    cutoff = a.since[1] - SINCE_MARGIN_S if a.since else None
+
+    def since_line():
+        if a.since:
+            print(f"cost-report: since {a.since[0]}: {len(unread)} session(s) not read", file=sys.stderr)
     given = {attr: 60 * getattr(a, attr) for _, attr in TIME_FLAGS if getattr(a, attr) is not None}
     if given and not a.time:
         ap.error(f"{next(f for f, attr in TIME_FLAGS if attr in given)} needs --time")
@@ -1254,6 +1347,10 @@ def main(argv: list[str]) -> int:
         ap.error("--overhead does not take --issue")
     if a.overhead and a.time:
         ap.error("--overhead does not take --time")
+    if a.since and a.overhead:
+        ap.error("--overhead does not take --since")
+    if a.since and not a.issue:
+        ap.error("--since needs --issue")
     rules = TimeRules(**given) if a.time else None
     times: dict = {}
     issue = f"Issue-{a.issue}" if a.issue and a.issue.isdigit() else a.issue
@@ -1299,7 +1396,9 @@ def main(argv: list[str]) -> int:
         return 0
     if a.project and issue:
         # P/N first, then the (no project)/N calls that may be P's too.
-        rows, sessions = collect(dirs, issue, hosts=hosts, sources=sources, timing=rules, times=times)
+        rows, sessions = collect(dirs, issue, hosts=hosts, sources=sources, timing=rules, times=times,
+                                 written_since=cutoff, unread=unread)
+        since_line()
         target, side = (a.project, issue), (NO_PROJECT, issue)
         if target not in rows:
             print(f"cost-report: no calls attributed to {label(target)}", file=sys.stderr)
@@ -1309,7 +1408,9 @@ def main(argv: list[str]) -> int:
             return 1
         rows = {k: rows[k] for k in (target, side) if k in rows}
     else:
-        rows, sessions = collect(dirs, issue, a.project, hosts=hosts, sources=sources, timing=rules, times=times)
+        rows, sessions = collect(dirs, issue, a.project, hosts=hosts, sources=sources, timing=rules, times=times,
+                                 written_since=cutoff, unread=unread)
+        since_line()
         if not rows:
             what = f"project {a.project}" if a.project else issue or "any issue"
             print(f"cost-report: no calls attributed to {what}", file=sys.stderr)

@@ -134,6 +134,16 @@ def test_est_src(meta, want):
     assert pf.est_src(meta) == want
 
 
+def test_est_src_is_the_parser_rule(monkeypatch):
+    # #754: one reading of the provenance key, the parser's.
+    sentinel = ("sentinel", False)
+    seen = []
+    monkeypatch.setattr(pf.wbs_parser, "estimate_provenance",
+                        lambda meta, key: (seen.append((meta, key)), sentinel)[1])
+    assert pf.est_src({"est_src": "confirmed"}) is sentinel
+    assert seen == [({"est_src": "confirmed"}, "est")]
+
+
 @pytest.mark.parametrize("meta,want", [
     ({}, (None, False)),
     ({"h": "0"}, (0, False)),
@@ -995,9 +1005,11 @@ def test_producer_keys_not_reported_unknown(tmp_path):
     for project in doc["projects"]:
         for node in project.get("nodes") or []:
             assert not {"satisfies", "objective", "h"} & set(node["meta_unknown_keys"])
-    # est_src stays parser-unknown: PRODUCER_KEYS' skip path still runs (#888).
+    # #754: est_src is parser-known, so PRODUCER_KEYS' skip is unreachable
+    # for it (its removal is out of #754's scope).
     issue2 = next(n for n in _project(doc, "alpha")["nodes"] if n["issue"] == "Issue-2")
-    assert issue2["meta_unknown_keys"] == ["est_src"]
+    assert issue2["meta_unknown_keys"] == []
+    assert not [m for m in msgs if "est_src" in m]
 
 
 def test_objective_exported_as_written(tmp_path):
@@ -2009,6 +2021,38 @@ def test_meta_block_not_at_line_end_is_reported():
     assert wbs_parser.diagnose_text(text)["meta_problems"] == [
         (2, wbs_parser.META_UNREADABLE, wbs_parser.TRAILING_TEXT)]
     assert wbs_parser.parse_text(text)["children"][0]["meta"] == {}
+
+
+# --- #1146: the platform key ---------------------------------------------------
+
+def test_platform_kept_as_written_not_unknown(tmp_path):
+    # AC5: meta keeps the value as written; nothing calls it unknown or reports it.
+    devdoc, _ = _issue_files_devdoc(
+        tmp_path,
+        "- [ ] a {issue: Issue-1, platform: linux}\n"
+        "- [ ] b {issue: Issue-2, platform: [windows, linux]}\n"
+        "- [ ] c {issue: Issue-3, platform: Linux}\n")
+    doc = pf.build_document([pf.ProjectInput("p", str(devdoc))], GENERATED_AT, None)
+    nodes = {n["issue"]: n for n in _project(doc, "p")["nodes"]}
+    assert nodes["Issue-1"]["meta"]["platform"] == "linux"
+    assert nodes["Issue-2"]["meta"]["platform"] == ["windows", "linux"]
+    assert nodes["Issue-3"]["meta"]["platform"] == "Linux"
+    for node in nodes.values():
+        assert node["meta_unknown_keys"] == []
+    assert [r for r in doc["parse_report"] if "platform" in r["message"]] == []
+    assert _report_of(doc, "unknown_meta_key") == []
+    assert doc["schema_version"] == "1.4"
+    assert pf.pc.check(doc) == []
+    assert pf.invariant_violations(doc) == []
+
+
+def test_swallowed_platform_is_meta_unreadable(tmp_path):
+    # AC6, producer leg.
+    devdoc, _ = _issue_files_devdoc(tmp_path, "- [ ] a {h: 2 platform:linux}\n")
+    doc = pf.build_document([pf.ProjectInput("p", str(devdoc))], GENERATED_AT, None)
+    assert ("meta_unreadable",
+            "'h' value holds 'platform:'; a ',' may be missing and the next pair "
+            "read as its value") in _report_of(doc, "meta_unreadable")
 
 
 # --- #1050 hardening -----------------------------------------------------------

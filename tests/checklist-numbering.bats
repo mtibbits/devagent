@@ -127,6 +127,7 @@ CFG
     grep -qF 'step 5'  "$PLUGIN_ROOT/agents/plan-improver.md"
     grep -qF 'step 16' "$PLUGIN_ROOT/agents/redteam-reviewer.md"
     grep -qF 'step 17' "$PLUGIN_ROOT/agents/preship-verifier.md"
+    grep -qF 'step 15' "$PLUGIN_ROOT/agents/branch-reviewer.md"
 }
 
 @test "numbering: the smoke eval tracks preship-verifier's sentence (#558, S1)" {
@@ -222,7 +223,8 @@ CL
     # each naming the script's OWN step; commit's two success tails share
     # finish_step, so its count is the [x] epilogue plus the [-] skip. mergemr's
     # three are its [-] skip, its one [x] (_done) and its one "?" wait (_wait).
-    declare -A EXPECT=( [pull]=1 [branch]=1 [commit]=2 [analyze]=2 \
+    # branch's two are its create [x] and its #1076 reuse-the-recorded-branch [x].
+    declare -A EXPECT=( [pull]=1 [branch]=2 [commit]=2 [analyze]=2 \
                         [ship]=2 [mergetoall]=3 [mergemr]=3 [cleanup]=1 )
     local f hit n total=0
     for f in "${!EXPECT[@]}"; do
@@ -237,7 +239,7 @@ CL
         [ "$n" -eq "${EXPECT[$f]}" ] || _die "$f.sh: expected ${EXPECT[$f]} self-marks, found $n"
         total=$((total + n))
     done
-    [ "$total" -eq 15 ] || _die "expected 15 script self-marks, found $total"
+    [ "$total" -eq 16 ] || _die "expected 16 script self-marks, found $total"
     # mergetoall's red-CI [!] and every mergemr stop go through checklist-stuck by name too.
     grep -qF 'checklist-stuck.sh" --name mergetoall ' "$PLUGIN_ROOT/scripts/mergetoall.sh" \
         || _die "mergetoall.sh: red-CI stuck mark is not by name"

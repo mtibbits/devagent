@@ -29,13 +29,27 @@
 #             When `chars` is the token, floor_run's stdout gains a second line,
 #             `detail: <first hit>[ (+N more)]` (refusals.sh's
 #             QUARANTINE_DETAIL_RE), which quarantine_verdict carries to the
-#             marker.
+#             marker. Given the render's spans sidecar (#953:
+#             `<candidate>.spans.json`, staging_render.py) it scans exactly
+#             those byte ranges, trusted comment bodies (`comment:<id>`)
+#             included; without one it parses the layout (a hand-written
+#             candidate). Pull's staged candidate always has its spans
+#             (quarantine.sh _quarantine_src_floor).
+#
+# The human PASS (#953, D19): when QUARANTINE_HUMAN_PASS is exactly 1 (set
+# by sow.sh's sow_human_pass before the verdict: a trusted approver released
+# the quarantine and the statement of work is unchanged since), a failing
+# check of FLOOR_PASS_CHECKS is waived: it sets no token and no remedy class,
+# and prints only `<check>: waived: …` in place of its diagnostics. `chars`
+# is never in that list: a chars hit quarantines under the PASS too. A waived
+# check that could not run is still could-not-run.
 #
 # Diagnostics name a key of flags_known_keys, a body line number, a label's
 # index, a field, line and code point, or a count — never a ticket byte. Each
 # ends with remedy lines addressed to the operator, never to the worker session.
 #
-# Reads only the candidate it is handed and TRUST_VAL; reads no config, writes
+# Reads only the candidate (and spans) it is handed, TRUST_VAL and
+# QUARANTINE_HUMAN_PASS; reads no config, writes
 # nothing, never dies. Source-only file: do not execute directly.
 
 _FLOOR_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -54,6 +68,10 @@ declare -F info >/dev/null || source "$_FLOOR_LIB_DIR/io.sh"
 
 FLOOR_CHECKS=(steering size chars)
 
+# The checks the human PASS waives (#953). Never chars: an invisible or
+# unassigned character is not a judgment a release can approve.
+FLOOR_PASS_CHECKS=(steering size)
+
 # A check prints at most FLOOR_SAY_MAX diagnostics, then `<check>: <n> more not
 # shown`: the ticket's author must not set how much the worker session reads.
 FLOOR_SAY_MAX=20
@@ -62,25 +80,45 @@ FLOOR_SAY_MAX=20
 # stderr), unless this check has already said FLOOR_SAY_MAX (it counts them).
 _floor_say() {
   _FLOOR_SAID=$((_FLOOR_SAID + 1))
+  [ "${_FLOOR_QUIET:-0}" = 0 ] || return 0
   [ "$_FLOOR_SAID" -le "$FLOOR_SAY_MAX" ] || return 0
   info "floor: $1" 2>&3
 }
 
-# floor_run <candidate>: the first failing check's token on stdout, or nothing.
-# rc 0 whenever a check failed or all passed; rc 3, no token, when no check
-# failed and one could not run.
-floor_run() { _floor_run "$1" 3>&2; }
+# floor_run <candidate> [<spans>]: the first failing check's token on stdout,
+# or nothing. rc 0 whenever a check failed or all passed; rc 3, no token, when
+# no check failed and one could not run. <spans>, when given (non-empty), is
+# the candidate's spans sidecar: `chars` scans by it, and a missing or
+# malformed one is could-not-run.
+floor_run() { _floor_run "$1" "${2:-}" 3>&2; }
 
-# _floor_run <candidate>: floor_run's body. Each check runs with its stderr on
+# _floor_run <candidate> <spans|"">: floor_run's body. Each check runs with its stderr on
 # /dev/null, so a tool's own line (gawk's "Invalid multibyte data" warning on a
 # non-UTF-8 byte under a UTF-8 locale) is never printed before PASS; a check
 # speaks only through _floor_say and reports a failed read by its status.
 _floor_run() {
-  local cand="$1" check rc more token="" detail="" cannot=0
+  local cand="$1" spans="$2" check rc more token="" detail="" cannot=0 waive classes
   _FLOOR_CLASS_LISTABLE=0 _FLOOR_CLASS_UNLISTABLE=0 _FLOOR_CLASS_SIZE=0 _FLOOR_CLASS_CHARS=0
   for check in "${FLOOR_CHECKS[@]}"; do
-    rc=0 _FLOOR_SAID=0 _FLOOR_DETAIL=""
-    "_floor_$check" "$cand" 2>/dev/null || rc=$?
+    rc=0 _FLOOR_SAID=0 _FLOOR_DETAIL="" waive=0
+    if [ "${QUARANTINE_HUMAN_PASS:-0}" = 1 ] && _floor_listed "$check" "${FLOOR_PASS_CHECKS[@]}"; then
+      waive=1
+      classes="$_FLOOR_CLASS_LISTABLE $_FLOOR_CLASS_UNLISTABLE $_FLOOR_CLASS_SIZE $_FLOOR_CLASS_CHARS"
+    fi
+    _FLOOR_QUIET="$waive"
+    "_floor_$check" "$cand" "$spans" 2>/dev/null || rc=$?
+    _FLOOR_QUIET=0
+    if [ "$waive" = 1 ]; then
+      # The waived check's classes are put back as they were before it ran.
+      read -r _FLOOR_CLASS_LISTABLE _FLOOR_CLASS_UNLISTABLE _FLOOR_CLASS_SIZE _FLOOR_CLASS_CHARS <<<"$classes"
+      case "$rc" in
+        0) ;;
+        1) _FLOOR_SAID=0
+           _floor_say "$check: waived: released by a trusted approver and unchanged since (human PASS)" ;;
+        *) cannot=1 ;;
+      esac
+      continue
+    fi
     if [ "$_FLOOR_SAID" -gt "$FLOOR_SAY_MAX" ]; then
       more=$((_FLOOR_SAID - FLOOR_SAY_MAX)) _FLOOR_SAID=0
       _floor_say "$check: $more more not shown"
@@ -102,10 +140,10 @@ _floor_run() {
     if [ "$_FLOOR_CLASS_SIZE" = 1 ]; then
       _floor_say "for the operator: shorten the ticket, or raise size_cap in the trust policy; a trusted approver then releases the quarantine"
     fi
-    # #953's human PASS can lift these classes; it never overrides chars, which
-    # has its own last line.
+    # #953's human PASS lifts these classes (FLOOR_PASS_CHECKS); it never
+    # lifts chars, which has its own last line.
     if [ "$_FLOOR_CLASS_LISTABLE" = 1 ] || [ "$_FLOOR_CLASS_UNLISTABLE" = 1 ] || [ "$_FLOOR_CLASS_SIZE" = 1 ]; then
-      _floor_say "for the operator: a release without one of these fixes quarantines again on the next pull (until #953)"
+      _floor_say "for the operator: a release by a trusted approver holds until the title, the body or a trusted comment changes"
     fi
     if [ "$_FLOOR_CLASS_CHARS" = 1 ]; then
       _floor_say "for the operator: edit the text, remove the label that holds the character, or add the character to the trust policy's allowed_chars (a run longer than two, or invalid UTF-8, can only be edited out); a trusted approver then releases the quarantine"
@@ -125,6 +163,26 @@ _floor_listed() {
   local want="$1" e
   shift
   for e in "$@"; do [ "$e" = "$want" ] && return 0; done
+  return 1
+}
+
+# floor_steering_listed <body|label> <entry>: 0 iff <entry> equals an
+# allowed_steering entry of that shape, else 1 (#953). An entry holding ": " is
+# body-shaped (`<key>: <value>`), any other is label-shaped; shapes never
+# cross. String equality only: `*`, `?` and `[` are literals. The one listing
+# judgment for both the floor's `steering` check and pull's scaffold, which
+# under trust applies only what this lists, so the two cannot part.
+floor_steering_listed() {
+  local shape="$1" want="$2" e
+  while IFS= read -r e; do
+    [ -n "$e" ] || continue
+    if [[ "$e" == *": "* ]]; then
+      [ "$shape" = body ] || continue
+    else
+      [ "$shape" = label ] || continue
+    fi
+    [ "$e" = "$want" ] && return 0
+  done < <(_trust_list "${TRUST_VAL[allowed_steering]:-[]}")
   return 1
 }
 
@@ -159,13 +217,9 @@ _floor_label_listable() {
 # the locale ([[:space:]] matches U+3000 under UTF-8, not under C), so never pin
 # LC_ALL for the floor's reads alone: checked and applied steering would part.
 _floor_steering() {
-  local cand="$1" e rule row n key val line known lbl i=0 total=0 fail=0
+  local cand="$1" rule row n key val line known lbl i=0 total=0 fail=0
   [ -f "$cand" ] && [ -r "$cand" ] || return 3
-  local -a body_ok=() label_ok=() labels=()
-  while IFS= read -r e; do
-    [ -n "$e" ] || continue
-    if [[ "$e" == *": "* ]]; then body_ok+=("$e"); else label_ok+=("$e"); fi
-  done < <(_trust_list "${TRUST_VAL[allowed_steering]:-[]}")
+  local -a labels=()
   # The header ends at issue_labels' own `^---` rule; fetch puts one blank
   # line after it, so body line 1 is the ticket body's first line.
   rule="$(awk '/^---[[:space:]]*$/ { print NR; exit }' "$cand")" || return 3
@@ -178,7 +232,7 @@ _floor_steering() {
   # then strip the TAB beside it that flags_get keeps (review I1).
   while IFS= LC_ALL=C read -r row; do
     n="${row%%$'\t'*}"; row="${row#*$'\t'}"; key="${row%%$'\t'*}"; val="${row#*$'\t'}"
-    _floor_listed "$key: $val" "${body_ok[@]}" && continue
+    floor_steering_listed body "$key: $val" && continue
     fail=1 line=$((n - rule - 1))
     if [[ "$known" == *" $key "* ]]; then
       _floor_say "steering: '## Workflow flags' key '$key' on body line $line is not listed in allowed_steering"
@@ -198,7 +252,7 @@ _floor_steering() {
   total="${#labels[@]}"
   for lbl in "${labels[@]}"; do
     i=$((i + 1))
-    _floor_listed "$lbl" "${label_ok[@]}" && continue
+    floor_steering_listed label "$lbl" && continue
     fail=1
     _floor_say "steering: 'tier:' label $i of $total is not listed in allowed_steering"
     if _floor_label_listable "$lbl"; then _FLOOR_CLASS_LISTABLE=1; else _FLOOR_CLASS_UNLISTABLE=1; fi
@@ -222,19 +276,25 @@ _floor_size() {
   return 0
 }
 
-# _floor_chars <candidate>: 0 pass, 1 fail, 3 could not run. chars.py scans the
-# candidate's five fields with the empty allowlist (the render already escaped
+# _floor_chars <candidate> <spans|"">: 0 pass, 1 fail, 3 could not run.
+# chars.py scans the candidate's spans when <spans> is given (every field the
+# render wrote, trusted comments included), else its layout's five fields,
+# with the empty allowlist (the render already escaped
 # the allowlisted characters) and prints `hits <total>` and the first
 # min(total, FLOOR_SAY_MAX) hits. Its output is ASCII by contract and is
 # accepted only whole: exit 0, a bounded count, exactly that many lines, each
 # in refusals.sh's grammar pieces — anything else is could-not-run, never a
 # pass and never a hit. SETTER-GLOBAL _FLOOR_DETAIL, _FLOOR_CLASS_CHARS.
 _floor_chars() {
-  local cand="$1" out rc=0 total want i re LC_ALL=C
-  local -a rows=()
+  local cand="$1" spans="${2:-}" out rc=0 total want i re LC_ALL=C
+  local -a rows=() by=()
   [ -n "${QUARANTINE_DETAIL_RE:-}" ] && [ -n "${QUARANTINE_DETAIL_FIELD_RE:-}" ] || return 3
   [ -f "$cand" ] && [ -r "$cand" ] || return 3
-  out="$(python3 -I -X utf8 "$_FLOOR_LIB_DIR/chars.py" scan --candidate "$cand" --max "$FLOOR_SAY_MAX")" || rc=$?
+  if [ -n "$spans" ]; then
+    [ -f "$spans" ] && [ -r "$spans" ] || return 3
+    by=(--spans "$spans")
+  fi
+  out="$(python3 -I -X utf8 "$_FLOOR_LIB_DIR/chars.py" scan --candidate "$cand" "${by[@]}" --max "$FLOOR_SAY_MAX")" || rc=$?
   [ "$rc" -eq 0 ] || return 3
   mapfile -t rows <<<"$out"
   [[ "${rows[0]:-}" =~ ^hits\ ([0-9]{1,9})$ ]] || return 3

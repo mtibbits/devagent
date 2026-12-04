@@ -94,11 +94,11 @@
 #   their TAP afterwards in list order. Since #1197 that is per shard: two files
 #   at a time on each of the K runners.
 #
-# Last green run: https://github.com/mtibbits/devagent/actions/runs/45919682588 @ af4a80db9d819449a5cf6f6791e5aa4b1ec236bc: slowest shard 10m43s, run 11m51s
+# Last green run: https://github.com/mtibbits/devagent/actions/runs/46582015892 @ 73bfb9cee5637c3311bd75cb44be4d8dfb1d373f: slowest shard 14m13s, run 14m27s
 #   The slowest shard's job time (what its timeout-minutes bounds), then the run's
-#   wall time to the gate's verdict. That run's runner was 1.20x master's 4db94e5 run
+#   wall time to the gate's verdict. That run's runner was 1.26x master's 4db94e5 run
 #   (45347081966); scaled to the slowest runner seen (1.64x) the slowest shard is
-#   14.7 min (#1197). The run of this header-only commit is not counted.
+#   18.5 min (#1188). The run of the commit that wrote this line is not counted.
 #
 # For #987 (the user-path job): a sibling job copies these steps verbatim:
 # Confirm Git Bash, the workflow env (LC_ALL/LANG), Install bats 1.14.0, Ensure

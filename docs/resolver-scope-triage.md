@@ -1,6 +1,6 @@
 # Resolver-scope triage (#572)
 
-The 24 scripts that resolve the active project — the 23 call sites of
+The 25 scripts that resolve the active project — the 24 call sites of
 `active_resolve_project` plus `next.sh`, which calls
 `active_resolve_project_src` directly — classified PROTECTED (a wrong scope
 writes, verifies, or transitions against the wrong project; the site calls
@@ -9,14 +9,15 @@ Line anchors are at the pre-change baseline `86efe8c`, except the `rederive.sh`
 row, re-anchored after #590 moved its guard, and the `evidence-stamp.sh`,
 `quarantine-check.sh` and `claims-check.sh` rows, added by #894, #714 and #1122 at
 their own commits, the `wbs-exclude.sh` row, added by #761 at its own commit,
-and the `milestones.sh` row, added by #734 at its own commit.
+the `milestones.sh` row, added by #734 at its own commit, and the
+`wbs-estimate.sh` row, added by #754 at its own commit.
 
 Derivation (the sweep test `tests/resolver-scope-triage.bats` re-runs this and
 diffs it against the rows below):
 
 ```bash
 grep -rln 'active_resolve_project' scripts/ \
-  | grep -v '^scripts/lib/active.sh$' | grep -v '^scripts/wbs.sh$'   # 24 files
+  | grep -v '^scripts/lib/active.sh$' | grep -v '^scripts/wbs.sh$'   # 25 files
 ```
 
 Excluded non-members: `scripts/lib/active.sh` (defines the resolver) and
@@ -45,13 +46,14 @@ all listed).
 | `statusreport.sh` | PROTECTED | writes `StatusReports/<date>.md`, then `git add` + `git commit -s` in another project's devdoc repo and pins its state | validates (`:46`) |
 | `template.sh` | EXEMPT | read-only resolver/printer; the `# === template <key> (layer=<L>) ===` banner names the resolved file, so a wrong scope is self-identifying — and it is the workflow's hottest script, called with `--project` at five sites | no-validation |
 | `transition-draft-start.sh` | PROTECTED | the only OFF-MACHINE effect: fires a real `on_draft_start` tracker transition for `transition_issue = true` projects | no-validation |
+| `wbs-estimate.sh` | PROTECTED | writes the confirmed estimate onto another project's `WBS.md` leaf and its ownership record `WBS-ownership.jsonl` (#754; step 7), and logs to that issue's checklist | validates (`:65`) |
 | `wbs-exclude.sh` | PROTECTED | inserts a `wbs-exclude` line into another project's committed `WBS.md` (#761) | validates (`:82`) |
 | `wbs-init.sh` | PROTECTED | scaffolds `<devdoc>/WBS.md` in another project | validates (`:36`) |
 | `wbs-order.sh` | PROTECTED | reorders another project's committed `WBS.md` (#803; the same write as `wbs-update.sh`'s order pass) | validates (`:67`) |
 | `wbs-show.sh` | EXEMPT | read-only render of another project's WBS; no write, no verdict | validates (`:39`) |
 | `wbs-update.sh` | PROTECTED | rewrites another project's committed `WBS.md` (#572's first observed misfire) | validates (`:53`) |
 
-Counts: **19 PROTECTED, 5 EXEMPT; 16 validate, 8 no-validation.** The eight
+Counts: **20 PROTECTED, 5 EXEMPT; 17 validate, 8 no-validation.** The eight
 non-validating sites are `checklist-init`, `comments`, `depends`, `grep`,
 `history`, `revise`, `template`, `transition-draft-start`. Four of those eight
 are PROTECTED (`checklist-init`, `comments`, `revise`,

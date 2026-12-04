@@ -230,7 +230,7 @@ tracker.
 
 - FR-1: devagent's pull fetches a tracker issue and its comments from the
   origin or the fork into the issue dir's `issue.md` (under a trust policy,
-  the comments only as their count: FR-102), scaffolds the issue dir and its
+  only the trusted comments, and the rest as their count: FR-102), scaffolds the issue dir and its
   checklist, and makes the issue the project's active issue. A re-pull keeps
   the existing checklist. {refines: SR-1}
 - FR-2: devagent picks the steps an issue runs from a named tier: the issue
@@ -320,7 +320,12 @@ tracker.
 
 - FR-24: The branch step cuts the issue branch from the project's baseline,
   or from a per-issue baseline override, with a prefix from the issue's
-  type, and fails without a branch when an override does not resolve.
+  type, and fails without a branch when an override does not resolve. On a
+  re-run with a recorded branch and no recorded worktree, it checks that
+  branch out unchanged, and fails without a branch when the recorded branch
+  is missing locally. Without a worktree, either checkout fails, with nothing
+  written or marked, rather than overwrite an ignored file that the commit
+  being checked out tracks (#1075).
   {refines: SR-3}
 - FR-25: The implement step executes the plan task by task, with one
   signed-off commit per task, and leaves no uncommitted work.
@@ -439,7 +444,9 @@ tracker.
   is not done or skipped (naming every one), while the lessons file does not
   lint clean, or while the log claims a register promotion no register layer
   carries. On a oneshot-tier issue it refuses while the tree carries
-  unpublished change or cannot be measured. {refines: SR-1}
+  unpublished change or cannot be measured. It refuses, with the close not
+  recorded, when restoring the source tree would overwrite an ignored file
+  that the base branch tracks (#1075). {refines: SR-1}
 - FR-51: The cleanup step restores the source tree, applies staged register
   changes with one path-scoped commit per register file, commits the devdoc
   when permitted (or defers with a stated reason), archives session
@@ -548,6 +555,9 @@ tracker.
   siblings only by dependencies in its own project, keeps every entry as
   written, and warns when an entry holds `:` but is not
   `<project>:<issue>`. {refines: SR-9}
+- FR-143: devagent keeps a `WBS.md` node's `platform` key as written,
+  warns when its value is not `windows`, `linux` or `macos` or a list of
+  distinct ones, and makes no workflow decision from it. {refines: SR-9}
 - FR-70: devagent's status report covers the time since the last pin in a
   dated file under the devdoc's `StatusReports/`, lists work done, stuck,
   idle and poorly scoped issues, failed red-teams, dispatch-lint rejects, a
@@ -633,8 +643,17 @@ tracker.
 - FR-85: devagent's doctor checks the config, the required fields, the
   source and devdoc directories, the modes of the state and secrets files,
   template resolution, and each backend's credential and reachability, for
-  one project or all; it changes no state, and warns about a missing
-  companion plugin. {refines: SR-12}
+  one project or all; it changes no state other than clearing the hook
+  stamp cache, and warns about a missing companion plugin. {refines: SR-12}
+
+### Sessions across machines
+
+- FR-144: devagent lists every Claude session on this machine and on each
+  machine named in its config in one table, flags background sessions that
+  wait on the operator and lists them first, bounds each machine's query and
+  names each machine it could not read, reaches other machines only with
+  host-key checking enforced and a fixed command, and refuses an invalid
+  machine table before running anything. {refines: SR-12}
 
 ### Gates, trust and unattended callers
 
@@ -694,25 +713,33 @@ Partly delivered. A requirement here that is not built yet starts with
 "(Planned.)", and a part not built yet is marked "(planned)".
 
 - FR-98: At pull, devagent acts on no ticket text, workflow flag or label
-  until the ticket has passed a deterministic floor, (planned) a provenance
-  check from tracker history, and (planned) a screen by an isolated model
-  session that holds no tools; (planned) missing history counts as unknown and
-  quarantines. {refines: SR-13}
+  until the ticket has passed a deterministic floor, a provenance check
+  from tracker history, and a screen by an isolated model session that
+  holds no tools; missing history counts as unknown and quarantines.
+  {refines: SR-13}
 - FR-99: The deterministic floor quarantines a ticket that is over the size
   limit, holds invisible or bidirectional control characters, or
-  carries a steering key or label outside the policy's allowlist; (planned)
-  the model screen can add a quarantine but never remove one. {refines: SR-13}
+  carries a steering key or label outside the policy's allowlist; a release
+  that still holds (FR-101) waives the size and steering checks, never the
+  character check, and steering outside the allowlist is still never
+  applied; the model screen can add a quarantine but never remove one.
+  {refines: SR-13}
 - FR-100: devagent marks a quarantined ticket with a tracker label; pull
   refuses it on every machine, every entry point refuses it with one fixed
   message, and devagent re-reads quarantine state at every step and before
   every outward write. {refines: SR-13}
-- FR-101: devagent counts a release only from a trusted approver who is not
-  a worker identity, and (planned) counts an approval or a widening of bounds
-  the same way, or from a countersignature made with a security key that
-  needs a human touch. {refines: SR-13}
+- FR-101: devagent counts a release or an approval only from a trusted
+  approver who is not a worker identity, and (planned) counts a widening of
+  bounds the same way, or from a countersignature made with a security key
+  that needs a human touch. A release holds across pulls and machines while the
+  title, the body and the trusted comments are unchanged since it.
+  {refines: SR-13}
 - FR-102: devagent builds the statement of work only from the title, the body
-  and (planned) trusted comments, and no session that holds tools reads an
-  untrusted issue comment ((planned) or merge-request comment).
+  and trusted comments, and no session that holds tools reads an untrusted
+  issue comment ((planned) or merge-request comment). devagent keeps the
+  statement of work's hash as the baseline the plan was built from; when the
+  statement changes after the plan is approved, it opens a revision of the
+  plan, or marks the issue stuck when the work cannot be revised.
   {refines: SR-13}
 - FR-103: (Planned.) devagent checks its own outward writes (pushes, MRs, claims,
   comments, devdoc pushes, local merges) against the ticket's bounds for
@@ -757,7 +784,7 @@ Partly delivered. A requirement here that is not built yet starts with
   {refines: SR-19}
 - FR-114: devagent records a structured estimate at the scope step, confirms it at
   the tighten step, and compares it with the actuals at the impact step;
-  (planned) it copies the estimate onto the issue's leaf. {refines: SR-19}
+  it copies the confirmed estimate onto the issue's leaf (#754). {refines: SR-19}
 - FR-115: (Planned.) devagent publishes each project's calibration pairs (actual over
   estimate, for agent time and tokens) with their sample count, and reports
   open leaves without a usable estimate. {refines: SR-19}

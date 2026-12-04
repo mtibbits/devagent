@@ -16,6 +16,10 @@ hint when it is absent or disabled — deliberately silent when the CLI is
 missing or errors, an undetermined state, not an absence claim) and, via
 the auth doctor hook, auth-secret presence and reachability.
 
+doctor also clears the hook stamps (`state/hook-stamps/`, #1234), so every guard
+hook's next call re-reads `config.toml`: run it after putting a config in place
+with an old mtime.
+
 Forward arguments verbatim.
 
 With a trust policy on the host (spec §3.8, #713), doctor's first global

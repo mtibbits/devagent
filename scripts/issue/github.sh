@@ -7,8 +7,9 @@
 # pre-check and doctor's tracker check share (#710), state-class
 # (`<class>\t<reason>` for one issue) that the merge step reads (#885), the
 # read-only events, events --kinds, comment-records and whoami (#712; read by
-# trust.sh and quarantine.sh under a trust policy, and whoami by the leak gate
-# with trust off), and the leak gate's two verbs (#966): the read verb
+# trust.sh, quarantine.sh and sow.sh under a trust policy, and whoami by the
+# leak gate with trust off), issue-fields (#953; pull's structured header read
+# under a trust policy), and the leak gate's two verbs (#966): the read verb
 # repo-owner and the one gated write, post-comment. Output shape conforms to
 # spec §9.3 and §9.3.1.
 
@@ -54,6 +55,14 @@ _gh_view() { _gh_json issue view "$2" --repo "$1" --json "$3"; }
 # or LF in it becomes a space (#715), since a multi-line title could otherwise
 # forge the header lines below it — `- Labels:` is read from the header by
 # issue_labels, under a trust policy by the floor too.
+# The header values cmd_fetch prints and cmd_issue_fields returns (#953): one
+# definition, so the two verbs cannot drift. Prepended to both jq programs.
+_GH_HEADER_JQ='
+  def gh_state: (.state // "unknown") | ascii_downcase;
+  def gh_author: "@" + (.author.login // "unknown");
+  def gh_date: (.createdAt // "") | split("T")[0];
+'
+
 cmd_fetch() {
   local repo="${1:?repo required}"
   local num="${2:?issue number required}"
@@ -63,7 +72,7 @@ cmd_fetch() {
   local json
   json="$(_gh_view "$repo" "$num" 'title,state,author,labels,url,body,comments,createdAt')" || return 1
 
-  printf '%s' "$json" | jq -r --arg repo "$repo" --arg num "$num" '
+  printf '%s' "$json" | jq -r --arg repo "$repo" --arg num "$num" "$_GH_HEADER_JQ"'
     def label_csv:
       if (.labels|length) == 0 then "" else
         (.labels | map(.name) | join(", "))
@@ -76,17 +85,40 @@ cmd_fetch() {
       ) | join("\n\n");
 
     "# " + $repo + "#" + $num + " — " + ((.title // "(no title)") | gsub("[\r\n]"; " ")) + "\n\n"
-    + "- State: " + ((.state // "unknown") | ascii_downcase) + "\n"
-    + "- Author: @" + (.author.login // "unknown") + "\n"
+    + "- State: " + gh_state + "\n"
+    + "- Author: " + gh_author + "\n"
     + "- Labels: " + label_csv + "\n"
     + "- URL: " + (.url // "") + "\n"
-    + "- Created: " + ((.createdAt // "") | split("T")[0]) + "\n\n"
+    + "- Created: " + gh_date + "\n\n"
     + "---\n\n"
     + (.body // "") + "\n\n"
     + "---\n\n"
     + "## Comments (" + ((.comments | length) | tostring) + ")\n"
     + (if (.comments | length) > 0 then "\n" + comment_block + "\n" else "" end)
   '
+}
+
+# cmd_issue_fields <repo> <num> (#953): ONE JSON line of display-ready header
+# fields plus the body, from one issue view. The five header keys carry the
+# values cmd_fetch prints (`open`, `@alice`, `YYYY-MM-DD`), so a caller formats
+# nothing per backend. The title is raw (a multi-line title stays multi-line):
+# the composer, not this read, decides how to render it.
+cmd_issue_fields() {
+  local repo="${1:?repo required}"
+  local num="${2:?issue number required}"
+  _need gh
+  _need jq
+  local json
+  json="$(_gh_view "$repo" "$num" 'title,state,author,labels,url,body,createdAt')" || return 1
+  printf '%s' "$json" | jq -c "$_GH_HEADER_JQ"'{
+    title: (.title // ""),
+    body: (.body // ""),
+    state: gh_state,
+    author: gh_author,
+    labels: [.labels[]?.name],
+    url: (.url // ""),
+    createdAt: (gh_date // "")
+  }'
 }
 
 cmd_state() {
@@ -195,11 +227,25 @@ _gh_label_exists() {
 cmd_transition() {
   transition_args github.sh "$@" || return
   local repo="$TA_REPO" num="$TA_NUM" stage="$TA_STAGE" project="$TA_PROJECT"
-  local target others
   if [ "$stage" = quarantine ]; then
     _gh_transition_quarantine "$repo" "$num"
     return
   fi
+  # #1046: every stage's map fields in one start, cleared before it returns
+  stage_map_prime github "$project"
+  local rc
+  _gh_transition_mapped "$repo" "$num" "$stage" "$project"
+  rc=$?
+  config_prime_clear
+  return "$rc"
+}
+
+# _gh_transition_mapped <repo> <num> <stage> <project>: cmd_transition's
+# write for a mapped stage, inside its prime window. Called bare, so set -e
+# acts in it as it did in cmd_transition; a failure that exits the process
+# drops the memo with it.
+_gh_transition_mapped() {
+  local repo="$1" num="$2" stage="$3" project="$4" target others
   target="$(stage_map_target github "$project" "$stage")" || return 1
   if [ -z "$target" ]; then
     transition_unmapped github "$stage" "$project"
@@ -488,8 +534,10 @@ cmd_issue_list() {
 # --- #712: events, events --kinds, comment-records, whoami (spec §9.1 MAY,
 # record shapes §9.3.1). Read-only. Their callers: under a trust policy,
 # trust_entry_check asks whoami (#713) and the quarantine guard reads events
-# (#714); with trust off the leak gate's tracker check asks whoami (#966,
-# scripts/lib/post-gate.sh). tests/events-trust-off.bats holds that list. The host
+# (#714), and pull's statement-of-work pass reads events and comment-records
+# (#953, scripts/lib/sow.sh); with trust off the leak gate's tracker check asks
+# whoami (#966, scripts/lib/post-gate.sh). tests/events-trust-off.bats holds
+# that list. The host
 # comes from <repo> (HOST/OWNER/REPO, bare OWNER/REPO = github.com) and every
 # call runs with GH_HOST unset; a bare repo under a GH_HOST naming another
 # host is refused. Output is all-or-nothing: printed only after every call,
@@ -1004,6 +1052,7 @@ main() {
   shift
   case "$verb" in
     fetch)         cmd_fetch        "$@" ;;
+    issue-fields)  cmd_issue_fields "$@" ;;
     state)         cmd_state        "$@" ;;
     comment-list)  cmd_comment_list "$@" ;;
     create)        cmd_create       "$@" ;;

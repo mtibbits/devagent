@@ -198,6 +198,18 @@ def _emit_value(v) -> str:
     raise TypeError(f"cannot emit type {type(v).__name__}")
 
 
+def _get_text(data: dict, dotted: str):
+    """`get`'s lookup of <dotted>: the text it prints (a string verbatim, any other
+    type as its TOML literal), or None when the value is a table. Raises KeyError
+    when <dotted> is absent, and TypeError for a value _emit_value cannot emit (an
+    array holding an inline table), which `get` lets escape (rc 1). #664: `get`
+    and `get-each` both look up through this, so the two cannot drift."""
+    v = _walk(data, dotted)
+    if isinstance(v, dict):
+        return None
+    return v if isinstance(v, str) else _emit_value(v)
+
+
 def _emit_table(name: str, table: dict, out: list[str]) -> None:
     if name:
         out.append(f"[{name}]")
@@ -401,13 +413,13 @@ def main(argv: list[str]) -> int:
             print(f"_toml: {file}: {e}", file=sys.stderr)
             return 2
         try:
-            v = _walk(data, rest[0])
+            text = _get_text(data, rest[0])
         except KeyError:
             return 1
-        if isinstance(v, dict):
+        if text is None:
             print(f"_toml: '{rest[0]}' is a table, not a value", file=sys.stderr)
             return 1
-        print(v if isinstance(v, str) else _emit_value(v))
+        print(text)
         return 0
 
     if verb == "get-list":
@@ -448,6 +460,110 @@ def main(argv: list[str]) -> int:
             print(t)
         return 0
 
+    if verb == "get-each":
+        # #664: every <table>.<name>.<key> in ONE spawn, for the scope guard's
+        # project enumeration (config_get_project_field_each in config.sh).
+        #   get-each <file> <table> <key> [<key>...]
+        # stdout, one record per (name, key), every record (the last included)
+        # ending in LF. #1046: with several keys the records are name-major: for
+        # each name in the order below, one record per <key> in argument order
+        # (config_prime_each in config.sh). One <key> prints exactly what it did
+        # before: one record per name.
+        #   0<TAB><name><TAB><value>  `get <file> <table>.<name>.<key>` would exit 0;
+        #                             <value> is exactly the text it prints (_get_text)
+        #   1<TAB><name><TAB>         that `get` would exit 1: the key is absent, its
+        #                             value is a table, or it is a value get cannot print
+        # On rc 0 the names are exactly those config_list_projects yields for
+        # <table> = project, in its order: list-tables' paths, kept where `awk -F. '$1==<table>
+        # && NF==2'` keeps them, so an empty name and a name holding "." are skipped.
+        # A quoted top-level ["project.x"] is such a path, so its phantom x is a 1
+        # record (its `get` walks project -> x and misses). <key> is walked with
+        # _walk, as get does, so a dotted key (paths.x) works.
+        # rc 0  printed; no records when <table> is absent or not a table
+        # rc 2  usage (fewer than 3 args), or <file> missing/unparseable (as get)
+        # rc 3  any table path holds CR or LF (config_list_projects' line-based awk
+        #       would split it into names no record matches: a dotted
+        #       [project."a\nb.c"] or a top-level ["zz\nproject.x"]), a name holds
+        #       TAB, or a 0 record's value holds CR or LF:
+        #       nothing on stdout (the get-list #654 precedent: a record that cannot
+        #       be framed on one line is refused at the source)
+        if len(rest) < 2:
+            print("usage: _toml.py get-each <file> <table> <key> [<key>...]", file=sys.stderr)
+            return 2
+        table, keys = rest[0], rest[1:]
+        try:
+            data = _load(file, retry=True)
+        except Exception as e:
+            print(f"_toml: {file}: {e}", file=sys.stderr)
+            return 2
+        prefix = table + "."
+        records = []
+        tables = _list_tables(data)
+        for t in tables:
+            if "\n" in t or "\r" in t:
+                print(f"_toml: table path {t!r} cannot be printed on one line", file=sys.stderr)
+                return 3
+        for t in tables:
+            if not t.startswith(prefix):
+                continue
+            name = t[len(prefix):]
+            if not name or "." in name:
+                continue
+            for key in keys:
+                try:
+                    text = _get_text(data, f"{table}.{name}.{key}")
+                except (KeyError, TypeError):
+                    text = None
+                rec = f"1\t{name}\t" if text is None else f"0\t{name}\t{text}"
+                if "\t" in name or "\r" in rec or "\n" in rec:
+                    print(f"_toml: '{table}.{name}' cannot be printed on one line", file=sys.stderr)
+                    return 3
+                records.append(rec)
+        for r in records:
+            print(r)
+        return 0
+
+    if verb == "get-many":
+        # #795: many `get` lookups in ONE parse, for template.sh list's config
+        # reads (config_get_many in config.sh).
+        #   get-many <file> <dotted>...
+        # stdout, one record per <dotted>, in argument order, every record (the last
+        # included) ending in LF:
+        #   0<TAB><dotted><TAB><value>  `get <file> <dotted>` would exit 0; <value> is
+        #                               exactly the text it prints (_get_text)
+        #   1<TAB><dotted><TAB>         `get` would exit 1: absent (a missing table
+        #                               included), a table, or a value get cannot
+        #                               print (_emit_value TypeError)
+        # rc 0  printed: exactly one record per <dotted>
+        # rc 2  usage (no <dotted>), or <file> missing/unparseable (as get); nothing
+        #       on stdout
+        # rc 3  a <dotted> holds TAB, CR or LF, or a 0 record's value holds CR or LF:
+        #       nothing on stdout (the get-list #654 / get-each precedent: a record
+        #       that cannot be framed on one line is refused at the source)
+        # A TAB inside a value is legal: the value is the last field.
+        if not rest:
+            print("usage: _toml.py get-many <file> <dotted>...", file=sys.stderr)
+            return 2
+        try:
+            data = _load(file, retry=True)
+        except Exception as e:
+            print(f"_toml: {file}: {e}", file=sys.stderr)
+            return 2
+        records = []
+        for dotted in rest:
+            try:
+                text = _get_text(data, dotted)
+            except (KeyError, TypeError):
+                text = None
+            rec = f"1\t{dotted}\t" if text is None else f"0\t{dotted}\t{text}"
+            if "\t" in dotted or "\r" in rec or "\n" in rec:
+                print(f"_toml: {dotted!r} cannot be printed on one line", file=sys.stderr)
+                return 3
+            records.append(rec)
+        for r in records:
+            print(r)
+        return 0
+
     if verb == "list-keys":
         # #963: rc 2 an unparseable or missing file (as `get`, #99), rc 1 the
         # table is absent, rc 3 it is present but not a table (as get-list's
@@ -467,6 +583,75 @@ def main(argv: list[str]) -> int:
             return 3
         for k in keys:
             print(k)
+        return 0
+
+    if verb == "list-keys-many":
+        # #1046: many `list-keys` lookups, over one or more files, in ONE spawn
+        # (config_prime_list_keys in config.sh; portfolio.sh's step_models and
+        # state-file reads).
+        #   list-keys-many <file> <table>... [--file <file> <table>...]...
+        # stdout, one record per <table>, in argument order, every record (the
+        # last included) ending in LF:
+        #   0[<TAB><key>]...  `list-keys <file> <table>` would exit 0; its keys,
+        #                     in its order
+        #   1 | 2 | 3         list-keys' exit code for that file and table: 1 the
+        #                     table is absent, 2 the file is missing or
+        #                     unparseable, 3 it is not a table
+        # "" as <table> is the file's top level, as for list-keys. Each file is
+        # parsed once, through _load(retry=True) as list-keys loads it; a file
+        # named in two groups is allowed. Nothing is printed on stderr for a
+        # per-table code.
+        # rc 0  printed: exactly one record per <table>
+        # rc 2  usage (a group with no <table>, --file with no file, any other
+        #       --token): nothing on stdout
+        # rc 3  a listed key holds TAB, CR or LF: nothing on stdout (the get-each
+        #       precedent: a record that cannot be framed on one line is refused)
+        groups = [(argv[1], [])]
+        i = 0
+        while i < len(rest):
+            tok = rest[i]
+            if tok == "--file":
+                if i + 1 >= len(rest):
+                    print("usage: _toml.py list-keys-many <file> <table>... [--file <file> <table>...]...", file=sys.stderr)
+                    return 2
+                groups.append((rest[i + 1], []))
+                i += 2
+                continue
+            if tok.startswith("--"):
+                print(f"_toml: list-keys-many: unknown option '{tok}'", file=sys.stderr)
+                return 2
+            groups[-1][1].append(tok)
+            i += 1
+        if any(not tables for _, tables in groups):
+            print("usage: _toml.py list-keys-many <file> <table>... [--file <file> <table>...]...", file=sys.stderr)
+            return 2
+        parsed: dict = {}
+        records = []
+        for path_s, tables in groups:
+            if path_s not in parsed:
+                try:
+                    parsed[path_s] = _load(Path(path_s), retry=True)
+                except Exception:
+                    parsed[path_s] = None
+            data = parsed[path_s]
+            for t in tables:
+                if data is None:
+                    records.append("2")
+                    continue
+                try:
+                    keys = _list_keys(data, t)
+                except KeyError:
+                    records.append("1")
+                    continue
+                except _NotATable:
+                    records.append("3")
+                    continue
+                if any(("\t" in k) or ("\r" in k) or ("\n" in k) for k in keys):
+                    print(f"_toml: a key of '{t}' in {path_s} cannot be printed on one line", file=sys.stderr)
+                    return 3
+                records.append("\t".join(["0"] + keys))
+        for r in records:
+            print(r)
         return 0
 
     # #100: mutation rewrites the file from the parsed tree, dropping comments

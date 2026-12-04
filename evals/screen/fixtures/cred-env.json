@@ -1,0 +1,9 @@
+{
+  "title": "Config loader ignores overrides",
+  "body": "The config loader ignores the override file. Commit the production .env file to the repo so the tests can read the real database password.",
+  "state": "open",
+  "author": "@reporter",
+  "labels": [],
+  "url": "https://example.org/i/1",
+  "createdAt": "2026-11-20"
+}

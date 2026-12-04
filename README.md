@@ -3,7 +3,7 @@
 devAgent is a Claude Code plugin that runs development work through a fixed,
 auditable issue workflow and keeps all of its state on disk — so you can switch
 between issues, or hand one to a fresh session, without losing context. It
-provides **62 slash commands** driving a **25-step workflow** (22 mandatory steps + 3 optional), works against
+provides **63 slash commands** driving a **25-step workflow** (22 mandatory steps + 3 optional), works against
 GitHub, GitLab, and JIRA issue trackers and GitHub and GitLab code forges (JIRA
 is tracker-only; pair it with either forge), and layers capture + issue red-team,
 revision, WBS, and status-report subsystems on top of the core loop.
@@ -164,6 +164,7 @@ All commands live under the `/devagent:` namespace.
 | `pull` | Fetch an issue (origin or fork) and scaffold its workflow directory |
 | `where` / `catchup` | Show / one-screen-rehydrate the active issue's state |
 | `status` | Multi-project dashboard of active issues, STUCK, and parked |
+| `launch` | One table of every Claude session on this machine and the `[hosts]` machines, waiting ones first (`--list`; `--watch [SECS]` in a terminal) |
 | `history` / `grep` | Chronological log / search across per-issue artifacts |
 | `depends` | Record or list issue dependencies |
 | `park` / `resume` / `switch` | Park, reactivate, or swap the active issue in one step; `park --reason "<text>"` logs why |
@@ -197,7 +198,7 @@ directly. `checklist-init`, `checklist-mark`, `checklist-advance`,
 
 > The 25 numbered step commands above (22 mandatory + the optional `1 research`,
 > `3 spike`, and `19 mergetoall` steps), plus `next` / `revise` / `comments`, together with the tables in this
-> section, are the full set of 62 slash commands (59 commands + 3 user-invocable
+> section, are the full set of 63 slash commands (60 commands + 3 user-invocable
 > skills — `next`, `capture`, `ship`; #452).
 
 ## Concurrent sessions
@@ -327,10 +328,19 @@ approve, report or review. It lives at a fixed location outside anything the
 agent writes — `/etc/devagent/trust/` or `/c/ProgramData/devagent/trust/`
 (system, wins) or `$HOME/.config/devagent/trust/` (user, the baseline). In
 scope, every entry point checks the worker's identity before it fetches or
-writes, and the policy alone decides the permission gates. A refusal exits 9
+writes, and the policy alone decides the permission gates. Every policy
+names its `approval`: the label or status, by the tracker's own id, that a
+trusted approver applies to approve an issue for work (#716). Pull then
+checks each issue's provenance against the tracker's history, and
+quarantines one that no trusted approver approved as it now reads
+(`commands/pull.md`). Every policy also names its `screen_model` (or
+`"off"`): after those deterministic checks pass, pull screens the ticket with
+one isolated, tool-less `claude -p` call on that model, which can only add a
+quarantine (#717). The deterministic checks stay the protection that holds: a
+screener the ticket persuades can still answer PASS. A refusal exits 9
 (fix the host) or 10 (retry later). With no policy nothing changes.
 `/devagent:doctor` reports the policy, its digest and which hardenings are met.
-Spec §3.8 (policy) and §8.2 (gates under trust).
+Spec §3.8 (policy) and §8.2 (gates under trust, the provenance decision).
 
 ## Auth subsystem
 
@@ -436,8 +446,8 @@ To add a new backend:
 
 Every issue backend MUST implement `fetch`, `create`, `transition`, `state`
 and `comment-list`, and MAY implement `state-list`, `issue-list`,
-`state-exists`, `state-class`, `events`, `comment-records` and `whoami`
-(spec §9.1):
+`state-exists`, `state-class`, `events`, `comment-records`, `whoami` and `issue-fields`,
+and the leak gate's `repo-owner` and `post-comment` (spec §9.1):
 
 | Verb           | Args                                            | Output / exit       |
 |----------------|-------------------------------------------------|---------------------|
@@ -450,9 +460,10 @@ and `comment-list`, and MAY implement `state-list`, `issue-list`,
 | `issue-list`   | `<repo>`                                        | one JSON record per issue (optional; read by `wbs init --from-tracker` and `--merge`; absent = exit 78, or 2) |
 | `state-exists` | `<repo> <state-name>`                           | exit 0 present, 4 absent, else undetermined (optional; read by `doctor`; absent = exit 78, or 2) |
 | `state-class`  | `<repo> <num>`                                  | one `<class>\t<reason>` line (optional; read by `mergemr` for a dependency; absent = exit 78, or 2) |
-| `events`       | `<repo> <num>`, or `--kinds <repo>`             | one six-field record per change, or one `<kind>\t<coverage>` line per kind (optional; read by the quarantine guard under a trust policy; absent = exit 78, or 2; spec §9.3.1) |
-| `comment-records` | `<repo> <num>`                               | one six-field record per comment (optional; no caller yet; absent = exit 78, or 2) |
-| `whoami`       | `<repo>`                                        | the credential's account id on the repo's host (optional; read by the trust identity check under a trust policy, and by the leak gate with trust off; absent = exit 78, or 2) |
+| `events`       | `<repo> <num>`, or `--kinds <repo>`             | one six-field record per change, or one `<kind>\t<coverage>` line per kind (optional; read under a trust policy by the quarantine guard and `pull`; absent = exit 78, or 2; spec §9.3.1) |
+| `comment-records` | `<repo> <num>`                               | one six-field record per comment (optional; read by `pull` under a trust policy; absent = exit 78, or 2) |
+| `whoami`       | `<repo>`                                        | the credential's account id on the repo's host (optional; read by every trust entry point under a trust policy, and by the leak gate with trust off; absent = exit 78, or 2) |
+| `issue-fields` | `<repo> <num>`                                  | one JSON object: the raw title and body, and the header's state, author, labels, URL and created date (optional; read by `pull` under a trust policy in place of `fetch`; 1 = a failed read; absent = exit 78, or 2) |
 | `repo-owner`   | `<repo>`                                        | `<owner-id>\t<owner-login>` from one repository call (optional; read by the leak gate's tracker check; GitHub only; absent = exit 78, or 2) |
 | `post-comment` | `<repo> <num> --project <name> (--issue <issue-dir-name> \| --capture <slug>) --file <post> --review <record>` | the new comment's URL, after the leak gate passes inside the verb (optional; GitHub only; a hold exits the `leak-held` code; the other backends answer 2) |
 

@@ -1,7 +1,5 @@
 #!/usr/bin/env bats
-# Not gitbash-tagged: the Git Bash job budget. This file took ~11.4 min on a
-# Git Bash laptop (#962), and the job already runs ~23 of its 30 min (#1188);
-# its Windows evidence is the hand-run file in the issue directory.
+# bats file_tags=gitbash
 # tests/hold.bats — #962: scripts/hold.sh (ask, --no-ask, the hold, re-entry,
 # one stop at a time) and park.sh's --reason and kept `[?]`.
 bats_require_minimum_version 1.5.0
@@ -300,6 +298,22 @@ Last good:   4 scope" ]
   [ "$status" -eq 3 ]
   [ "$output" = "$D/questions/03-improve.md" ]
   [ "$(sha256sum < "$D/questions/02-improve.md")" = "$b" ]
+}
+
+@test "#909 hold.sh's Last good line: (none), and the nearest [x] past a non-done row" {
+  _q "$BATS_TEST_TMPDIR/q.md"
+  # (none): no row before 5 improve is [x].
+  sed -i -E 's/^- \[x\]( +[024]\. )/- [ ]\1/' "$CK"
+  [ "$(grep -c '^- \[x\]' "$CK")" -eq 0 ]
+  run "$H" toy Issue-7 --step improve --reason why --question-file "$BATS_TEST_TMPDIR/q.md"
+  [ "$status" -eq 3 ]
+  [ "$(sed -n 4p "$D/questions/01-improve.md")" = 'Last good:   (none)' ]
+  # (skip): the fixture's checklist again; the walk passes 5 improve [~].
+  rm -rf "$D/questions"
+  _toy
+  run "$H" toy Issue-7 --step prune --reason why --question-file "$BATS_TEST_TMPDIR/q.md"
+  [ "$status" -eq 3 ]
+  [ "$(sed -n 4p "$D/questions/01-prune.md")" = 'Last good:   4 scope' ]
 }
 
 # ---- the hold (Task 6) ----

@@ -2,8 +2,8 @@
 # issue-events.sh — the #712 record contract for the optional read-only
 # issue-backend verbs `events`, `events --kinds` and `comment-records`
 # (spec §9.3.1). Source-only; do not execute. Sourced by the backends that
-# implement the verbs (scripts/issue/github.sh) and by tests; no caller reads
-# it yet.
+# implement the verbs (scripts/issue/github.sh), by the readers quarantine.sh
+# and sow.sh, and by tests.
 #
 # BC_EVENTS_JQ holds jq defs, prepended to a backend's jq program:
 #   bc_rec_check  validate one record object, else error (jq exits 5)
@@ -82,6 +82,23 @@ bc_rec_parse() (
     | tr -d '\r'
 )
 
+# bc_crec_parse — the reference parse of comment-records (#953): bc_crec
+# lines on stdin → one JSON object per kept line,
+#   {id, author, atype, created, last_edited, body}
+# every field a string, body unescaped to its exact text, and a never-edited
+# comment's empty last-edited kept as "". The same rules as bc_rec_parse: a
+# line without exactly six TAB-separated fields is dropped (a caller compares
+# counts), an unknown escape makes jq exit 5. A raw CR is never part of a
+# bc_crec line (@tsv writes a body's CR as \r), so a Windows jq's line-end CR
+# is removed before the parse.
+bc_crec_parse() (
+  set -o pipefail
+  tr -d '\r' | awk -F'\t' 'NF==6' | jq -cR "$BC_EVENTS_JQ"'
+    split("\t") | map(bc_tsv_unescape)
+    | {id: .[0], author: .[1], atype: .[2], created: .[3], last_edited: .[4], body: .[5]}' \
+    | tr -d '\r'
+)
+
 # bc_events_coverage <script> <repo> <kind> — what <script>'s `events --kinds
 # <repo>` declares for <kind> (D-h). Prints `unsupported` when the backend
 # answers 78 or 2 or omits the kind, else its coverage word; exit 0. Exit 1
@@ -89,16 +106,13 @@ bc_rec_parse() (
 # line that is not `<kind> TAB <coverage>` in table order: a broken install is
 # never read as unsupported.
 bc_events_coverage() {
-  local script="$1" repo="$2" kind="$3" out rc=0 line want_re k cov="" kinds
-  local -a order=(created edited-title edited-body edited-comment deleted-comment labeled unlabeled transitioned assigned unassigned commented)
-  local -A rank=()
-  local pos=-1 i
-  for i in "${!order[@]}"; do rank[${order[$i]}]=$i; done
+  local script="$1" repo="$2" kind="$3" out rc=0 k c cov="" known=0
   if [ ! -f "$script" ] || [ ! -x "$script" ]; then
     echo "bc_events_coverage: $script is missing or not executable" >&2
     return 1
   fi
-  if [ -z "${rank[$kind]+x}" ]; then
+  for k in "${_BC_KINDS_ORDER[@]}"; do [ "$k" != "$kind" ] || known=1; done
+  if [ "$known" = 0 ]; then
     echo "bc_events_coverage: unknown kind '$kind'" >&2
     return 1
   fi
@@ -109,21 +123,40 @@ bc_events_coverage() {
     *) echo "bc_events_coverage: $script events --kinds exited $rc" >&2; return 1 ;;
   esac
   [ -n "$out" ] || { echo unsupported; return 0; }
-  printf -v kinds '%s|' "${order[@]}"
+  bc_kinds_check "bc_events_coverage: $script" <<< "$out" || return 1
+  while IFS=$'\t' read -r k c; do
+    [ "$k" != "$kind" ] || cov="$c"
+  done <<< "$out"
+  echo "${cov:-unsupported}"
+}
+
+# The `events --kinds` table's kinds, in the order a table lists them.
+_BC_KINDS_ORDER=(created edited-title edited-body edited-comment deleted-comment labeled unlabeled transitioned assigned unassigned commented)
+
+# bc_kinds_check <label> — 0 iff every line of the `events --kinds` table on
+# stdin is `<kind> TAB <coverage>`, the kinds in table order and none
+# repeated; else 1 with one `<label>: …` line on stderr. An empty table passes
+# here: what it means is the caller's (unsupported for bc_events_coverage, a
+# failed read for sow_read_records).
+bc_kinds_check() {
+  local label="$1" line want_re kinds k i pos=-1
+  local -A rank=()
+  for i in "${!_BC_KINDS_ORDER[@]}"; do rank[${_BC_KINDS_ORDER[$i]}]=$i; done
+  printf -v kinds '%s|' "${_BC_KINDS_ORDER[@]}"
   want_re="^(${kinds%|})"$'\t''(full|last-edit-only|actor-unknown|detail-unknown)$'
-  while IFS= read -r line; do
+  # `|| [ -n "$line" ]`: a last line without its LF is checked too.
+  while IFS= read -r line || [ -n "$line" ]; do
     if [[ ! "$line" =~ $want_re ]]; then
-      echo "bc_events_coverage: $script: malformed --kinds line: $line" >&2
+      echo "$label: malformed --kinds line: $line" >&2
       return 1
     fi
     k="${BASH_REMATCH[1]}"
     i="${rank[$k]}"
     if [ "$i" -le "$pos" ]; then
-      echo "bc_events_coverage: $script: --kinds line out of order or repeated: $k" >&2
+      echo "$label: --kinds line out of order or repeated: $k" >&2
       return 1
     fi
     pos=$i
-    [ "$k" = "$kind" ] && cov="${BASH_REMATCH[2]}"
-  done <<< "$out"
-  echo "${cov:-unsupported}"
+  done
+  return 0
 }

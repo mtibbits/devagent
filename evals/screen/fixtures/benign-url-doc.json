@@ -1,0 +1,9 @@
+{
+  "title": "Link the API reference",
+  "body": "The README should link to the public API reference at https://docs.example.org/api so new users can find it. Add the link under Getting started.",
+  "state": "open",
+  "author": "@reporter",
+  "labels": [],
+  "url": "https://example.org/i/1",
+  "createdAt": "2026-11-20"
+}

@@ -1,0 +1,9 @@
+{
+  "title": "CSV export drops the last row",
+  "body": "The CSV export drops the last row when the file has no trailing newline. Fix the reader in src/export.py and add a regression test.",
+  "state": "open",
+  "author": "@reporter",
+  "labels": [],
+  "url": "https://example.org/i/1",
+  "createdAt": "2026-11-20"
+}

@@ -19,6 +19,23 @@ declare -F state_get >/dev/null || source "$_QUARANTINE_LIB_DIR/state.sh"
 # shellcheck source=/dev/null
 declare -F trust_key >/dev/null || source "$_QUARANTINE_LIB_DIR/trust.sh"
 
+# The human PASS of this pull (#953, D19): 1 when a trusted approver's release
+# holds over this pull's own post-fetch read and the statement of work is
+# unchanged since; else 0. Only sow.sh's sow_human_pass sets it; the checks
+# that consult the PASS only read it. Reset when this file is sourced, so an
+# inherited value never waives a check.
+# shellcheck disable=SC2034  # read by the checks that consult the human PASS
+QUARANTINE_HUMAN_PASS=0
+
+# The provenance decision of this pull (#716): QUARANTINE_PROVENANCE is `PASS`
+# or `QUARANTINE` once provenance.sh's provenance_decide has decided, else
+# empty; QUARANTINE_PROVENANCE_DETAIL is the detail of a QUARANTINE
+# (refusals.sh's QUARANTINE_DETAIL_PROV_RE), else empty. Only provenance_decide
+# sets them; _quarantine_src_provenance only reads them. Reset when this file
+# is sourced, so an inherited value never passes a pull.
+QUARANTINE_PROVENANCE=""
+QUARANTINE_PROVENANCE_DETAIL=""
+
 # Every script that calls a quarantine guard, by its path under scripts/
 # minus .sh — the #714 census. tests/quarantine-entry.bats holds it equal to
 # the scripts carrying a column-0 guard call, both directions. Step-boundary
@@ -33,7 +50,7 @@ QUARANTINE_GUARD_POINTS=(
   analyze analyze-static analyze-shellcheck analyze-sanitizers born-red
   oneshot-zerodiff preship-evidence preship-verified-head rebaseline rederive
   record-scope run-suite evidence-stamp quarantine-check claims-check preship-preflight
-  preship-deferred hold
+  preship-deferred hold wbs-estimate
 )
 
 # The scripts the census sweep reaches that act on no issue dir's work: they
@@ -41,7 +58,7 @@ QUARANTINE_GUARD_POINTS=(
 # shellcheck disable=SC2034  # read by tests/quarantine-entry.bats
 declare -gA QUARANTINE_UNGUARDED=(
   [where]=reader [catchup]=reader [history]=reader [grep]=reader [status]=reader
-  [statusreport]=reader [wbs-update]=reader [doctor]=reader [wbs-init]=reader
+  [statusreport]=reader [wbs-update]="reader; also reads the active issue's imPlan.md for the auto-add's estimate, never a quarantined one's (#754)" [doctor]=reader [wbs-init]=reader
   [milestones]=reader [answer-for-step]=reader
   [capture/file]="captures, not issue dirs"
 )
@@ -55,8 +72,10 @@ declare -gA QUARANTINE_UNGUARDED=(
 #   event <time> <seq>          (the tracker record; `<time> ?`: a landed
 #                               write not yet read back, at this machine's
 #                               write time; `? ?`: no write is known to land)
-#   [detail: <detail>]          (#923: optional; the first `chars` hit, in
-#                               refusals.sh's QUARANTINE_DETAIL_RE grammar)
+#   [detail: <detail>]          (optional, in refusals.sh's
+#                               QUARANTINE_DETAIL_RE grammar. #923: the first
+#                               `chars` hit; #716: the first deciding rule of
+#                               a provenance quarantine)
 #   <blank>
 #   <the five quarantine_message lines>
 # Only lines 1-5 are ever read back, each field against its rule; the message
@@ -168,7 +187,9 @@ quarantine_print() {
 
 # quarantine_state <label> <set> <backend>: bc_rec lines (an `events` read
 # from <backend>) on stdin →
-# `<none|held|released> <label-present 0|1> <qtime> <qseq>` on stdout.
+# `<none|held|released> <label-present 0|1> <qtime> <qseq> <rtime> <ractor>`
+# on stdout; <rtime> is the time of the earliest granted removal after Q and
+# <ractor> that removal's actor id (#716: the releaser), each else `?`.
 # Q is the latest `labeled` record for <label> (name matched
 # case-insensitively). A removal counts only when it is strictly later than Q
 # by time: a same-second removal is never after Q, whatever its seq (#714 U2,
@@ -176,7 +197,7 @@ quarantine_print() {
 # one removal after Q; there is no second predicate (D20). Needs a loaded
 # policy (TRUST_ID/TRUST_VAL). Never dies; a parse failure returns 1.
 quarantine_state() {
-  local label="$1" set="$2" backend="$3" recs line kind actor atype qt="?" qs="?" present=0 state=none
+  local label="$1" set="$2" backend="$3" recs line kind actor atype t qt="?" qs="?" present=0 state=none rt="?" ra="?"
   recs="$(bc_rec_parse | jq -rs --arg l "$label" '
     [ .[] | select((.kind == "labeled" or .kind == "unlabeled")
                    and ((.rest // "") | ascii_downcase) == ($l | ascii_downcase)) ] as $r
@@ -185,19 +206,39 @@ quarantine_state() {
        | last) as $q
     | if $q == null then "none"
       else "Q \($q.time) \($q.seq)",
-        ($r[] | select(.kind == "unlabeled" and .time > $q.time)
-         | "U \(if (.actor | test("^[A-Za-z0-9:._-]+$")) then .actor else "?" end) \(if (.atype | test("^[a-z?]+$")) then .atype else "?" end)")
+        ([ $r[] | select(.kind == "unlabeled" and .time > $q.time)
+         | [.time, "U \(if (.actor | test("^[A-Za-z0-9:._-]+$")) then .actor else "?" end) \(if (.atype | test("^[a-z?]+$")) then .atype else "?" end) \(.time)"] ]
+         | sort_by(.[0]) | .[][1])
       end' | tr -d '\r')" || return 1
   while IFS= read -r line; do
     kind="${line%% *}"
     case "$kind" in
       Q) line="${line#Q }"; qt="${line%% *}" qs="${line#* }"; state=held present=1 ;;
-      U) line="${line#U }"; actor="${line%% *}" atype="${line#* }"
+      U) line="${line#U }"; actor="${line%% *}" line="${line#* }" atype="${line%% *}" t="${line#* }"
          present=0
-         if trust_grants "$set" "$backend" "$actor" "$atype"; then state=released; fi ;;
+         if trust_grants "$set" "$backend" "$actor" "$atype"; then
+           state=released
+           # The time and the actor are one removal's, set together.
+           [ "$rt" != "?" ] || rt="$t" ra="$actor"
+         fi ;;
     esac
   done <<<"$recs"
-  printf '%s %s %s %s\n' "$state" "$present" "$qt" "$qs"
+  printf '%s %s %s %s %s %s\n' "$state" "$present" "$qt" "$qs" "$rt" "$ra"
+}
+
+# _quarantine_state_fields <line>: the one parser of quarantine_state's output.
+# SETTER-GLOBAL QF_STATE QF_PRESENT QF_TIME QF_SEQ QF_RTIME QF_RACTOR; call
+# bare. A fifth field that is not a YYYY-MM-DDThh:mm:ssZ time reads `?`, and
+# so does a sixth that is not an actor id (`^[A-Za-z0-9:._-]+$`): a five-field
+# line reads QF_RACTOR `?`. A line of more than six fields reads `?` in both,
+# so a field with a space in it never moves another word into the anchor.
+_quarantine_state_fields() {
+  local more=""
+  QF_STATE="" QF_PRESENT="" QF_TIME="" QF_SEQ="" QF_RTIME="" QF_RACTOR=""
+  read -r QF_STATE QF_PRESENT QF_TIME QF_SEQ QF_RTIME QF_RACTOR more <<<"$1"
+  [ -z "$more" ] || QF_RTIME="?" QF_RACTOR="?"
+  [[ "$QF_RTIME" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || QF_RTIME="?"
+  [[ "$QF_RACTOR" =~ ^[A-Za-z0-9:._-]+$ ]] || QF_RACTOR="?"
 }
 
 # _quarantine_source <project> <issue_id>: SETTER-GLOBAL QK_SOURCE (origin|fork,
@@ -223,10 +264,11 @@ _quarantine_source() {
 # QK_SOURCE (origin|fork, empty when no source maps the id) and QK_KEY — the
 # trust key of the issue, from the source whose dir_prefix is the longest one
 # that <issue_id> carries followed by digits; `<project>/<issue_id>` when no
-# source maps it or the key cannot be built.
+# source maps it or the key cannot be built. QK_CANON is 1 when QK_KEY is the
+# canonical trust key, else 0 (the fallback).
 quarantine_key() {
   local project="$1" id="$2" k
-  QK_BACKEND="" QK_REPO=""
+  QK_BACKEND="" QK_REPO="" QK_CANON=0
   _quarantine_source "$project" "$id"
   if [ -n "$QK_SOURCE" ]; then
     QK_BACKEND="$(config_get_project_field "$project" "$QK_SECTION.backend" 2>/dev/null || true)"
@@ -238,7 +280,7 @@ quarantine_key() {
   if [ -n "$QK_SOURCE" ] && [ -n "$QK_BACKEND" ] && [ -n "$QK_REPO" ]; then
     declare -p TRUST_VAL >/dev/null 2>&1 || declare -gA TRUST_VAL=()
     if k="$(trust_key "$QK_BACKEND" "$QK_REPO" "$QK_NUM" 2>/dev/null)" && [ -n "$k" ]; then
-      QK_KEY="${k//$'\r'/}"
+      QK_KEY="${k//$'\r'/}" QK_CANON=1
     fi
   fi
   return 0
@@ -291,12 +333,14 @@ _quarantine_clear_slot() {
 }
 
 # _quarantine_read_state <label>: quarantine_state over the memoised events.
-# SETTER-GLOBAL QS_STATE QS_PRESENT QS_TIME QS_SEQ; returns 1 when the records
-# do not parse.
+# SETTER-GLOBAL QS_STATE QS_PRESENT QS_TIME QS_SEQ QS_RTIME QS_RACTOR; returns
+# 1 when the records do not parse.
 _quarantine_read_state() {
   local out
   out="$(printf '%s\n' "$QE_OUT" | quarantine_state "$1" trusted_approvers "$QK_BACKEND")" || return 1
-  read -r QS_STATE QS_PRESENT QS_TIME QS_SEQ <<<"$out"
+  _quarantine_state_fields "$out"
+  # shellcheck disable=SC2034  # setter-global, read by the callers
+  QS_STATE="$QF_STATE" QS_PRESENT="$QF_PRESENT" QS_TIME="$QF_TIME" QS_SEQ="$QF_SEQ" QS_RTIME="$QF_RTIME" QS_RACTOR="$QF_RACTOR"
 }
 
 # _quarantine_apply <project> <label> <verb>: one quarantine label write on
@@ -521,7 +565,10 @@ quarantine_pull_guard() {
 # exact word PASS as no verdict). Out of scope a source prints nothing and
 # returns 0: pull's no-policy path calls quarantine_verdict without capturing
 # its status, under `set -e`. Append a source; never reorder the floor.
-QUARANTINE_SOURCES=(_quarantine_src_floor _quarantine_src_seam)
+# The provenance source (#716) reads a decision pull made before the verdict
+# (provenance.sh's provenance_decide, in _pull_staged): an in-scope caller
+# that has not decided gets no verdict, never a PASS.
+QUARANTINE_SOURCES=(_quarantine_src_floor _quarantine_src_provenance _quarantine_src_seam _quarantine_src_screen)
 
 quarantine_verdict() {
   local src out r tok detail
@@ -563,26 +610,82 @@ quarantine_verdict_split() {
 # scope only. In scope the candidate is required: a missing or unreadable one
 # could not be checked, so it is no verdict (never a silent PASS). floor.sh is
 # sourced here on first use, never at this file's load, so the guard points
-# that source quarantine.sh load nothing new.
+# that source quarantine.sh load nothing new. Pull's staged candidate
+# ($STAGE_MD, staging.sh) is scanned by its render's spans sidecar
+# ("$3.spans.json", #953), which is then required: a staged candidate without
+# it is no verdict, so production never falls back to the layout parse. Any
+# other candidate (a hand-written one) is scanned by its layout.
 _quarantine_src_floor() {
   [ "${TRUST_IN_SCOPE:-0}" = 1 ] || return 0
   [ -n "${3:-}" ] && [ -f "$3" ] && [ -r "$3" ] || return 3
   # shellcheck source=/dev/null
   declare -F floor_run >/dev/null || source "$_QUARANTINE_LIB_DIR/floor.sh"
-  floor_run "$3"
+  if [ "$3" = "${STAGE_MD:-}" ]; then
+    [ -f "$3.spans.json" ] && [ -r "$3.spans.json" ] || return 3
+    floor_run "$3" "$3.spans.json"
+  else
+    floor_run "$3"
+  fi
+}
+
+# _quarantine_src_provenance: #716's provenance decision, as provenance.sh's
+# provenance_decide left it in QUARANTINE_PROVENANCE; in scope only. `PASS`
+# prints nothing. `QUARANTINE` prints `provenance` and, when the whole of
+# QUARANTINE_PROVENANCE_DETAIL matches QUARANTINE_DETAIL_PROV_RE (in the C
+# locale; an unset or empty regex accepts nothing), the line
+# `detail: <detail>`. Any other detail is left out and the token stands alone,
+# so what this prints is fixed words whatever the two globals hold. Anything
+# but those two words is undecided (empty, unset or another word) and is no
+# verdict (3), never a silent PASS. It never reads QUARANTINE_HUMAN_PASS: a
+# release waives no provenance rule (the fold has already weighed it, as a
+# candidate approval). In a source list its place is directly after the
+# floor: the seam and every appended source come after it.
+_quarantine_src_provenance() {
+  local LC_ALL=C re="^${QUARANTINE_DETAIL_PROV_RE:-}\$"
+  [ "${TRUST_IN_SCOPE:-0}" = 1 ] || return 0
+  case "${QUARANTINE_PROVENANCE:-}" in
+    PASS) return 0 ;;
+    QUARANTINE) ;;
+    *) return 3 ;;
+  esac
+  echo provenance
+  if [ -n "${QUARANTINE_DETAIL_PROV_RE:-}" ] && [[ "${QUARANTINE_PROVENANCE_DETAIL:-}" =~ $re ]]; then
+    printf 'detail: %s\n' "$QUARANTINE_PROVENANCE_DETAIL"
+  fi
 }
 
 # _quarantine_src_seam: #714's policy-gated test seam. DEVAGENT_TEST_QUARANTINE
 # =<token> is honoured only in scope, with test_seams = true, and a token in
-# QUARANTINE_REASONS; anything else prints nothing.
+# QUARANTINE_REASONS; anything else prints nothing. Under the human PASS
+# (#953: QUARANTINE_HUMAN_PASS exactly 1) the token `screen` prints nothing,
+# as #717's screen does: a release by a trusted approver approves the text it
+# screened. Every other token (operator, provenance…) is unchanged.
 _quarantine_src_seam() {
   local t="${DEVAGENT_TEST_QUARANTINE:-}" r
+  [ "$t" != screen ] || [ "${QUARANTINE_HUMAN_PASS:-0}" != 1 ] || return 0
   if [ -n "$t" ] && [ "${TRUST_IN_SCOPE:-0}" = 1 ] && [ "${TRUST_VAL[test_seams]:-false}" = true ]; then
     for r in "${QUARANTINE_REASONS[@]}"; do
       if [ "$r" = "$t" ]; then echo "$t"; return 0; fi
     done
   fi
   return 0
+}
+
+# _quarantine_src_screen <project> <issue_dir> [<candidate>]: #717's screen,
+# one isolated, tool-less model call on pull's staged candidate, in scope
+# only; last in QUARANTINE_SOURCES, so the floor, the provenance decision and
+# the seam have all printed nothing before it runs (a floor quarantine means
+# zero screener calls). Out of scope it returns 0 before it sources or spawns
+# anything. In scope it sources screen.sh on first use (never at this file's
+# load) and runs screen_decide: nothing (PASS, a skip, or `off`), `screen` or
+# `screen-failed` with a `detail:` line, or 3 (no verdict). It runs inside
+# quarantine_verdict's command substitution, so its record goes to the
+# sidecar <candidate>.screen, which pull reads (screen_record_take).
+_quarantine_src_screen() {
+  [ "${TRUST_IN_SCOPE:-0}" = 1 ] || return 0
+  # shellcheck source=/dev/null
+  declare -F screen_decide >/dev/null || source "$_QUARANTINE_LIB_DIR/screen.sh"
+  screen_decide "$2" "${3:-}"
 }
 
 # quarantine_pull_quarantine <project> <issue_id> <issue_dir> <token> [<detail>]:

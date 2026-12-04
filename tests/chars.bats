@@ -24,6 +24,23 @@ _cand() {
   printf "# acme/widgets#7 \xe2\x80\x94 $1\n\n- State: $2\n- Author: $3\n- Labels: $4\n- URL: u\n\n---\n\n$5\n\n---\n\n## Comments (0)\n"
 }
 
+# _staged <body-json> <total|null> [<trusted-comment-json>...]: staging_render.py
+# on a fixed header, that body and that trusted set, into $T/st with its
+# sidecars ($T/st.spans.json among them).
+_staged() {
+  local body="$1" total="$2"
+  shift 2
+  printf '{"title":"T","body":%s,"state":"open","author":"@a","labels":["bug"],"url":"u","createdAt":"2026-11-20"}' \
+    "$body" > "$T/fields.json"
+  jq -nc --argjson t "$total" '{total: $t, granted: [], trusted: [$ARGS.positional[] | fromjson], meta: []}' \
+    --args "$@" > "$T/comments.json"
+  python3 -I -X utf8 "$PLUGIN_ROOT/scripts/lib/staging_render.py" "$T/fields.json" "$T/comments.json" "$T/st" \
+    acme/widgets 7 "github:github.com/acme/widgets#7" > /dev/null
+}
+
+# _tc <id> <body-json>: one trusted comment, as JSON.
+_tc() { printf '{"id":"%s","author":"bob","created":"2026-11-20T10:00:00Z","body":%s}' "$1" "$2"; }
+
 @test "cli: scan prints hits as LF-only bytes" {
   run --separate-stderr _chars scan body "$T/clean"
   [ "$status" -eq 0 ]
@@ -55,6 +72,9 @@ _cand() {
     "scan body $T/clean --max 1x"
     "scan nofield $T/clean"
     "scan --candidate $T/clean body"
+    "scan body $T/clean --spans $T/clean"
+    "scan --candidate $T/clean --spans $T/clean --spans $T/clean"
+    "escape $T/clean --spans $T/clean"
     "escape"
     "escape $T/clean --max 3"
     "mixed body"
@@ -101,6 +121,89 @@ _cand() {
   [ -z "$output" ]
 }
 
+@test "cli: --spans scans exactly the spans, comment fields included" {
+  # A hit after the body's own full trailer: the layout parse cuts the body at
+  # that trailer, the spans do not. Ids a#1 and a/1 both filter to a_1 (and
+  # sort before c1), so two spans share a name: a hit in each is found.
+  _staged '"one\n\n---\n\n## Comments (0)\n\ntail\u202e"' 4 \
+    "$(_tc c1 '"x\u202e"')" "$(_tc 'a#1' '"z\u202e"')" "$(_tc 'a/1' '"ok\nz\u202e"')"
+  [ "$(jq -c '[.[][0]]' "$T/st.spans.json")" = '["title","body","label","state","author","comment:a_1","comment:a_1","comment:c1"]' ]
+  run --separate-stderr _chars scan --candidate "$T/st" --spans "$T/st.spans.json"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'hits 4\nbody line 7 U+202E\ncomment:a_1 line 1 U+202E\ncomment:a_1 line 2 U+202E\ncomment:c1 line 1 U+202E')" ]
+  # Non-vacuity: the layout parse of the same candidate misses all four.
+  run --separate-stderr _chars scan --candidate "$T/st"
+  [ "$status" -eq 0 ]
+  [ "$output" = "hits 0" ]
+  # A hit in only the first, or only the second, of the two a_1 spans.
+  local first second
+  for first in '"z\u202e"' '"ok"'; do
+    if [ "$first" = '"ok"' ]; then second='"z\u202e"'; else second='"ok"'; fi
+    _staged '"b"' 2 "$(_tc 'a#1' "$first")" "$(_tc 'a/1' "$second")"
+    run --separate-stderr _chars scan --candidate "$T/st" --spans "$T/st.spans.json"
+    [ "$status" -eq 0 ]
+    [ "$output" = "$(printf 'hits 1\ncomment:a_1 line 1 U+202E')" ] || { echo "first $first: $output" >&2; return 1; }
+  done
+  # A failed post-fetch read (`## Comments (?)`): only the spans can read it.
+  _staged '"b\u202e"' null
+  run --separate-stderr _chars scan --candidate "$T/st" --spans "$T/st.spans.json" --max 1
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'hits 1\nbody line 1 U+202E')" ]
+  run --separate-stderr _chars scan --candidate "$T/st"
+  [ "$status" -eq 3 ]
+  [ -z "$output" ]
+}
+
+@test "cli: malformed, overlapping or out-of-range spans are exit 3" {
+  _staged '"Body."' 1 "$(_tc c1 '"plain"')"
+  local len S="$T/st.spans.json" f
+  len="$(wc -c < "$T/st")"
+  len="${len//[[:space:]]/}"
+  cp "$S" "$T/good.json"
+  run --separate-stderr _chars scan --candidate "$T/st" --spans "$T/good.json"
+  [ "$status" -eq 0 ]
+  [ "$output" = "hits 0" ]
+  # jq edits of the render's own spans: each breaks exactly one rule.
+  local -a edits=(
+    '.[1][1] = .[0][1]'                      # body overlaps title
+    '. + [.[5]]'                             # a comment span repeated: overlap
+    '.[5][2] = ($len + 1)'                   # past the end
+    '.[1][1] = -1'                           # before the start
+    '.[1] = [.[1][0], .[1][2], .[1][1]]'     # end before start
+    '.[1][1] |= tostring'
+    '.[1][1] |= . + 0.5'
+    '.[1][1] = true'
+    '.[1][2] = null'
+    'del(.[2])'                              # no label span
+    'del(.[1])'                              # no body span
+    '.[5][0] = "label"'                      # a second label span
+    '.[0][0] = "nofield"'
+    '.[5][0] = "comment:a b"'                # not chars.py's id filter
+    '.[5][0] = "comment:"'
+    '.[0] |= . + [0]'
+    '.[0] = "title"'
+    '{}'
+    'null'
+    '[]'
+  )
+  for f in "${edits[@]}"; do
+    jq -c --argjson len "$len" "$f" "$T/good.json" > "$S"
+    run --separate-stderr _chars scan --candidate "$T/st" --spans "$S"
+    [ "$status" -eq 3 ] || { echo "edit '$f': rc=$status $output" >&2; return 1; }
+    [ -z "$output" ] || { echo "edit '$f': stdout" >&2; return 1; }
+  done
+  for f in '[' '' '\xff'; do
+    # shellcheck disable=SC2059  # the test's own bytes
+    printf "$f" > "$S"
+    run --separate-stderr _chars scan --candidate "$T/st" --spans "$S"
+    [ "$status" -eq 3 ] || { echo "raw '$f': rc=$status" >&2; return 1; }
+    [ -z "$output" ]
+  done
+  run --separate-stderr _chars scan --candidate "$T/st" --spans "$T/missing.json"
+  [ "$status" -eq 3 ]
+  [ -z "$output" ]
+}
+
 @test "cli: escape and mixed" {
   printf '["\\u200f"]' > "$T/allow.json"
   printf 'a\xe2\x80\x8fb\n' > "$T/rlm"
@@ -120,12 +223,23 @@ _cand() {
   local lib="$T/lib"
   cp -r "$PLUGIN_ROOT/scripts/lib" "$lib"
   rm "$lib/chars_table.py"
-  printf '# acme/widgets#7 \xe2\x80\x94 T\n' > "$T/raw"
+  printf '{"title":"T","body":"B","state":"open","author":"@a","labels":[],"url":"u","createdAt":""}' > "$T/fields.json"
+  printf '{"total":0,"granted":[],"trusted":[],"meta":[]}' > "$T/comments.json"
   run --separate-stderr python3 -I -X utf8 "$lib/chars.py" scan body "$T/clean"
   [ "$status" -eq 3 ]
   [ -z "$output" ]
-  run --separate-stderr python3 -I -X utf8 "$lib/staging_render.py" "$T/raw" "$T/out" acme/widgets 7
+  run --separate-stderr python3 -I -X utf8 "$lib/staging_render.py" "$T/fields.json" "$T/comments.json" "$T/out" \
+    acme/widgets 7 "github:github.com/acme/widgets#7"
   [ "$status" -eq 4 ]
+  [ -z "$output" ]
   [ ! -e "$T/out" ]
   [ ! -e "$T/out.mixed.json" ]
+  [ ! -e "$T/out.spans.json" ]
+  # So is a sow.py that cannot load: the token is its hash.
+  cp "$PLUGIN_ROOT/scripts/lib/chars_table.py" "$lib/chars_table.py"
+  rm "$lib/sow.py"
+  run --separate-stderr python3 -I -X utf8 "$lib/staging_render.py" "$T/fields.json" "$T/comments.json" "$T/out" \
+    acme/widgets 7 "github:github.com/acme/widgets#7"
+  [ "$status" -eq 4 ]
+  [ ! -e "$T/out" ]
 }

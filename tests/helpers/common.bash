@@ -364,3 +364,19 @@ make_starter_issue() {
         mark_step "$d/checklist.md" "$s" x
     done
 }
+
+# #1075: <branch> tracks local.cfg (TRACKED), and the source tree, back on
+# <return-to>, holds the operator's ignored, untracked local.cfg (OPERATOR).
+# The check-ignore line is the fixture control: git already refuses an
+# untracked file that is NOT ignored, so without it the tests would go green
+# on unfixed code.
+track_and_ignore_local_cfg() {
+    # <branch> <return-to>
+    ( cd "$SOURCE_DIR" \
+      && git checkout -q "$1" \
+      && echo TRACKED > local.cfg && git add local.cfg && git commit -q -m "track local.cfg" \
+      && git checkout -q "$2" )
+    echo local.cfg >> "$SOURCE_DIR/.git/info/exclude"
+    echo OPERATOR > "$SOURCE_DIR/local.cfg"
+    git -C "$SOURCE_DIR" check-ignore -q local.cfg
+}

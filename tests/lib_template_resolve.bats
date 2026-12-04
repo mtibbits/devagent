@@ -105,3 +105,30 @@ EOF
   echo "$output" | grep -q "layer=project"
   echo "$output" | grep -q "cfg_standards.md"
 }
+
+# --- #795: template_list's config batch never outlives the list ---
+
+@test "template_list leaves no batch behind: a later template_resolve reads the config again (#795)" {
+  local a="${TEST_TMP}/a.md" b="${TEST_TMP}/b.md"
+  printf '# A\n' > "$a"
+  printf '# B\n' > "$b"
+  printf '[project.testproj]\ndevdoc_dir = "%s/devdoc"\n\n[project.testproj.paths]\ncoding_standards = "%s"\n' "${TEST_TMP}" "$a" > "${TEST_TMP}/config.toml"
+  source "${DEVAGENT_LIB}/template_resolve.sh"
+  template_list testproj > /dev/null
+  printf '[project.testproj]\ndevdoc_dir = "%s/devdoc"\n\n[project.testproj.paths]\ncoding_standards = "%s"\n' "${TEST_TMP}" "$b" > "${TEST_TMP}/config.toml"
+  run template_resolve testproj coding_standards
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"path=$b"* ]] || { echo "$output"; false; }
+  [ -z "${_TEMPLATE_BATCH_PROJECT}" ]
+}
+
+@test "template_resolve.sh runs no declare before potholes.sh's bash-version gate (#795)" {
+  # potholes.sh (sourced at the resolver's end) names the bash >= 4.4 floor so an
+  # old bash fails with that cause, not `declare: -g: invalid option`. A
+  # top-level declare (bash >= 4.2 for -g, 4.0 for -A) above that source line
+  # would run first and pre-empt the named message under set -e.
+  local f="${DEVAGENT_LIB}/template_resolve.sh" early
+  grep -qE '^source .*/scripts/lib/potholes\.sh"?$' "$f"
+  early="$(awk '/^source .*\/scripts\/lib\/potholes\.sh/ {exit} /^(declare|typeset) / {print FNR ": " $0}' "$f")"
+  [ -z "$early" ] || { echo "top-level declare before the potholes.sh gate:"; echo "$early"; false; }
+}

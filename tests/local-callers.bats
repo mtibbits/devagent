@@ -326,7 +326,8 @@ _stack_child() {
 _policy() {
     mkdir -p "$HOME/.config/devagent/trust"
     printf '%s\n' "scopes = [\"$1\"]" 'worker_identities = ["github:1001"]' \
-        'quarantine = "devagent:quarantine"' > "$HOME/.config/devagent/trust/policy.toml"
+        'quarantine = "devagent:quarantine"' \
+        'approval = { kind = "label", id = "LA_ready" }' 'screen_model = "off"' > "$HOME/.config/devagent/trust/policy.toml"
 }
 
 # _entry_check <project>: trust_entry_check as an entry point calls it.

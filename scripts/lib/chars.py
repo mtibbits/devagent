@@ -9,6 +9,8 @@ Callables (bytes in, bytes out where the name says so):
   mixed_record(field, text) -> [{"field": ..., "line": n, "word_scripts": [...]}]
   mixed_record_bytes(field, raw_bytes) -> [...]
   candidate_scan(candidate_bytes, allowlist) -> [(field, line, token)]
+  load_spans(spans_bytes, candidate_size) -> [(field, start, end)]
+  spans_scan(candidate_bytes, spans, allowlist) -> [(field, line, token)]
   load_allowlist(path_or_None) -> frozenset
 
 The set is chars_table.SET (Unicode 16.0.0; chars_gen.py says what it holds).
@@ -44,20 +46,31 @@ entry lists the sorted distinct Script values of its characters.
 CLI (bytes, LF; run as `python3 -I -X utf8 chars.py ...`):
 
   chars.py scan   <field> <file> [--allow <json-file>] [--max <n>]
-  chars.py scan   --candidate <file> [--allow <json-file>] [--max <n>]
+  chars.py scan   --candidate <file> [--spans <file>] [--allow <json-file>] [--max <n>]
   chars.py escape <file> [--allow <json-file>]
   chars.py mixed  <field> <file>
 
 `scan` prints `hits <total>`, then the first min(total, max) hits as
 `<field> line <n> <token>` (max defaults to 20). Candidate mode reads a
-rendered issue.md: the title (line 1 after its first ` U+2014 `), the body,
-and the Labels, State and Author values, reported in the order title, body,
-label, state, author. `<json-file>` holds a JSON array of one-code-point
+rendered issue.md. With --spans (the render's `<candidate>.spans.json`,
+staging_render.py; #953) it scans exactly the spans, in the file's order:
+each `[<field>, <start>, <end>]` is the byte range candidate[start:end] (end
+exclusive), its line numbers counted from that range's start. The spans must
+be a JSON array of such triples: a field name chars.py writes as is (title,
+body, label, state, author once each, then any number of `comment:<id>`,
+whose names need not be unique), integer bounds with 0 <= start <= end <=
+the candidate's size, and no two spans overlapping; anything else could not
+run. Without --spans it parses the layout (staging_layout.py): the title
+(line 1 after its first ` U+2014 `), the body, and the Labels, State and
+Author values, reported in the order title, body, label, state, author. Pull
+always passes the spans; the layout parse is for a hand-written candidate.
+`<json-file>` holds a JSON array of one-code-point
 strings (the policy's allowed_chars); no --allow is the empty allowlist. The
 allowlist never travels in argv or the environment.
 
 Exit 0 ran (hits or none) - 2 usage - 3 could not run (an unreadable file or
-table, a malformed allow file, a candidate outside the fetch layout). Never 1
+table, a malformed allow file, a candidate outside the fetch layout, malformed
+spans). Never 1
 on purpose: that is a traceback's code.
 """
 
@@ -393,6 +406,49 @@ def candidate_scan(cand, allowlist):
     return hits
 
 
+def load_spans(raw, size):
+    """[(field, start, end)] from a spans sidecar's bytes, in file order, for a
+    candidate of `size` bytes. Raises ValueError unless it is a JSON array of
+    [name, start, end] with each of FIELDS once, any number of
+    `comment:<id>` names already in _field's form, integer bounds within
+    0..size, start <= end, and no two spans overlapping. Never keyed by name:
+    two comment ids can filter to one name, and both are scanned."""
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, RecursionError) as e:
+        raise ValueError("spans unreadable") from e
+    if not isinstance(data, list):
+        raise ValueError("spans")
+    out = []
+    for item in data:
+        if not (isinstance(item, list) and len(item) == 3 and isinstance(item[0], str)
+                and type(item[1]) is int and type(item[2]) is int):
+            raise ValueError("spans")
+        name, start, end = item
+        if not 0 <= start <= end <= size:
+            raise ValueError("spans")
+        if name not in FIELDS and (not name.startswith("comment:") or _field(name) != name):
+            raise ValueError("spans")
+        out.append((name, start, end))
+    names = [n for n, _s, _e in out]
+    if any(names.count(f) != 1 for f in FIELDS):
+        raise ValueError("spans")
+    prev = 0
+    for _n, start, end in sorted(out, key=lambda t: (t[1], t[2])):
+        if start < prev:
+            raise ValueError("spans")
+        prev = end
+    return out
+
+
+def spans_scan(cand, spans, allowlist):
+    """chars_scan over each span of load_spans' list, in its order."""
+    hits = []
+    for f, start, end in spans:
+        hits += chars_scan(f, cand[start:end], allowlist)
+    return hits
+
+
 # ---- the CLI ----------------------------------------------------------------
 
 _MAX_RE = re.compile(r"[1-9][0-9]{0,8}\Z", re.ASCII)
@@ -434,8 +490,10 @@ def main(argv):
             raise _Usage()
         verb, rest = argv[0], argv[1:]
         if verb == "scan":
-            pos, opts = _parse(rest, ("--allow", "--max", "--candidate"))
+            pos, opts = _parse(rest, ("--allow", "--max", "--candidate", "--spans"))
             if "--max" in opts and not _MAX_RE.match(opts["--max"]):
+                raise _Usage()
+            if "--spans" in opts and "--candidate" not in opts:
                 raise _Usage()
             if "--candidate" in opts:
                 if pos:
@@ -463,7 +521,10 @@ def main(argv):
     try:
         allow = load_allowlist(opts.get("--allow"))
         if verb == "scan":
-            if "--candidate" in opts:
+            if "--spans" in opts:
+                cand = _read(opts["--candidate"])
+                hits = spans_scan(cand, load_spans(_read(opts["--spans"]), len(cand)), allow)
+            elif "--candidate" in opts:
                 hits = candidate_scan(_read(opts["--candidate"]), allow)
             else:
                 hits = chars_scan(pos[0], _read(pos[1]), allow)

@@ -53,8 +53,10 @@ malformed `priority` (`priority_rank`, the one rule the order pass also
 ranks by), each `satisfies` then `objective` entry that is not
 `<namespace>:<id>` (once per distinct entry), a malformed `h` (`h_value`; #888),
 then a `thinking` then `checking` value that is not one `MODEL_TOKENS` token
-(`model_value`; #890), then each `depends_on` entry holding `:` that is not
-`<project>:<issue>` (once per distinct entry; #887).
+(`model_value`; #890), then a `platform` value that is not `windows`, `linux`
+or `macos` or a `[list]` of distinct ones (`platform_value`; #1146), then each
+`depends_on` entry holding `:` that is not `<project>:<issue>` (once per
+distinct entry; #887).
 The parser never prints them; `wbs show` does, once each. Nodes built by
 hand (wbs update, wbs import) lack the field, so readers use `.get`.
 
@@ -73,6 +75,12 @@ gives each value one class, EST_CLASSES for `est` and TOK_CLASSES for `tok`,
 with its bounds. The parser never classifies at parse: `est` and `tok` stay
 in `meta` as parsed (a string, or a list for `[a, b]`), and no value draws a
 parse warning.
+
+Each estimate key has a provenance key (#754): `est_src` for `est`, `tok_src`
+for `tok` (PROVENANCE_KEYS). `confirmed` or `derived` there, with a matching
+entry in the ownership record beside WBS.md, means devagent wrote the value;
+an absent key means the value is operator-owned. `estimate_provenance` reads
+the key; wbs-estimate.py owns the record and the write rules.
 
 Every WBS.md write goes through `write_document` (an atomic temp + replace
 with a bounded retry on a sharing violation, #749): `write_markdown` is
@@ -99,11 +107,15 @@ The Python API (used by tests and by sibling scripts via importlib) is
 `NEAR_MISS_RE`, `META_UNREADABLE` and `META_DUPLICATE_KEY`; #726; portfolio.py
 also reads `_dep_ids`, `h_value` and `as_list`, #888, `split_dep`, #887, and
 `model_value`, `MODEL_TOKENS` and `MODEL_KEYS`, #890), `read_model_tokens` (#890),
+`platform_value` and `PLATFORM_VALUES` (#1146; the rule readers of
+`meta.platform` copy),
 `priority_rank` and `collect_parse_warnings` (#865), `H_RE` (#888),
 `classify_estimate` with `ESTIMATE_KEYS`, `HOUR_FACTORS`, `TOKEN_FACTORS`,
 `EST_CLASSES`, `TOK_CLASSES`, `est_num`, `ESTIMATE_PLACEHOLDER_RE`,
 `ESTIMATE_VALUE_RE` and `ESTIMATE_KEY_ERROR` (#737; portfolio.py calls
-`classify_estimate` and `est_num`; plan-estimate.py reads `_FENCE_RE`,
+`classify_estimate` and `est_num`), `estimate_provenance` with
+`PROVENANCE_KEYS` and `PROVENANCE_VALUES` (#754; portfolio.py's `est_src` and
+wbs-estimate.py call it; plan-estimate.py reads `_FENCE_RE`,
 `_parse_meta_walk` and `classify_estimate` for the plan's estimate line, #738),
 and for the order pass
 (#803) `order_text`, `permuted_only`, `write_update`, `order_file` and
@@ -144,6 +156,7 @@ KNOWN_META_KEYS: frozenset[str] = frozenset(
         "issue", "est", "tok", "cost", "owner", "milestone", "start", "due",
         "depends_on", "status_src", "mr", "priority",
         "satisfies", "objective", "h", "thinking", "checking",
+        "est_src", "tok_src", "platform",
     }
 )
 
@@ -195,6 +208,16 @@ MODEL_TOKENS = read_model_tokens(FLAGS_SH.read_text(encoding="utf-8"))
 MODEL_TOKEN_TEXT = " ".join(MODEL_TOKENS)
 
 
+# The one platform rule (#1146; spec §13.1): `platform` names the operating
+# system an issue's runs must happen on, one of PLATFORM_VALUES or a list of
+# distinct ones. devagent acts on nothing; a reader of `meta.platform` (a worker
+# queue) calls `platform_value` and never spells the rule again. The warning is
+# a literal, not built from PLATFORM_VALUES: the text is the contract.
+PLATFORM_VALUES: tuple[str, ...] = ("windows", "linux", "macos")
+PLATFORM_WARNING = ("platform '{}' is not windows, linux or macos, "
+                    "or a [list] of distinct ones")
+
+
 def _shown(v) -> str:
     """A meta value as a warning shows it: `[a, b]` for a list, else as written."""
     return f"[{', '.join(v)}]" if isinstance(v, list) else v
@@ -233,6 +256,25 @@ def model_value(meta: dict, key: str) -> tuple[str | None, str | None]:
     if isinstance(v, str) and v in MODEL_TOKENS:
         return v, None
     return None, MODEL_WARNING.format(key, _shown(v), MODEL_TOKEN_TEXT)
+
+
+def platform_value(meta: dict) -> tuple[list[str] | None, str | None]:
+    """(platforms, None) for a legal `platform`, a fresh list: `[v]` for a
+    bare value, the list as written for a `[list]`; (None, None) when absent;
+    (None, PLATFORM_WARNING.format(shown)) otherwise, shown as `_shown` shows
+    it with each entry stringified. Legal means a non-empty list of distinct
+    PLATFORM_VALUES entries. Case-sensitive, as written (#1146). Pure; never
+    raises on any value."""
+    if "platform" not in meta:
+        return None, None
+    v = meta["platform"]
+    candidate = as_list(v)
+    if (candidate
+            and all(isinstance(e, str) and e in PLATFORM_VALUES for e in candidate)
+            and len(set(candidate)) == len(candidate)):
+        return list(candidate), None
+    shown = [str(e) for e in v] if isinstance(v, list) else str(v)
+    return None, PLATFORM_WARNING.format(_shown(shown))
 
 
 # The one estimate rule (#737; spec §13.1): `est` is agent time and `tok` the
@@ -310,6 +352,31 @@ def classify_estimate(key: str, value) -> dict:
     return out
 
 
+# #754: each estimate key's provenance key, and the values devagent writes
+# there. `estimate_provenance` is the one reading; portfolio.py's `est_src`
+# calls it, and wbs-estimate.py writes these keys.
+PROVENANCE_KEYS: dict[str, str] = {"est": "est_src", "tok": "tok_src"}
+PROVENANCE_VALUES: tuple[str, ...] = ("confirmed", "derived")
+
+
+def estimate_provenance(meta: dict, key: str) -> tuple[str | None, bool]:
+    """(provenance, invalid) of estimate key `key` (`est` or `tok`) (#754).
+
+    `(value, False)` when `meta[PROVENANCE_KEYS[key]]` is a string in
+    PROVENANCE_VALUES; `(None, False)` when that key is absent; `(None, True)`
+    for any other value, a non-string included. Reads neither the estimate
+    value nor the ownership record. Another `key` raises ValueError."""
+    if key not in PROVENANCE_KEYS:
+        raise ValueError(ESTIMATE_KEY_ERROR.format(key))
+    pkey = PROVENANCE_KEYS[key]
+    if pkey not in meta:
+        return None, False
+    v = meta[pkey]
+    if isinstance(v, str) and v in PROVENANCE_VALUES:
+        return v, False
+    return None, True
+
+
 def as_list(v) -> list:
     """Falsy gives [], a list stays a list, a scalar gives [v]."""
     if not v:
@@ -345,9 +412,9 @@ def split_dep(raw: str, project: str | None = None) -> dict:
 def _node_warnings(meta: dict) -> list[str]:
     """A node's parse warnings, unprefixed, in a fixed check order.
 
-    The one producer: #888 (satisfies/objective/h), #890 (thinking/checking) and #887
-    (<project>:<issue>) add their checks here (and any parameters they
-    need). The `h` rule (`h_value`), the `depends_on` classifier
+    The one producer: #888 (satisfies/objective/h), #890 (thinking/checking),
+    #1146 (platform) and #887 (<project>:<issue>) add their checks here (and
+    any parameters they need). The `h` rule (`h_value`), the `depends_on` classifier
     (`split_dep`) and the list-or-scalar reader (`as_list`) live in
     this module, and portfolio.py calls them; neither file re-spells them.
     The order pass calls `priority_rank` alone, so a check added here
@@ -369,6 +436,9 @@ def _node_warnings(meta: dict) -> list[str]:
         _model, problem = model_value(meta, key)
         if problem is not None:
             out.append(problem)
+    _platforms, problem = platform_value(meta)
+    if problem is not None:
+        out.append(problem)
     for entry in dict.fromkeys(_dep_ids(meta)):
         if ":" in entry and split_namespaced(entry) is None:
             out.append(DEP_PREFIX_WARNING.format(entry))
@@ -1123,7 +1193,10 @@ def render_document(tree: dict, *, allow_removals: bool = False) -> str:
 
     A node owns the line its `source_line` names when that line is a node
     line no earlier node claimed; a node that owns none is new. Owned lines
-    are kept verbatim, glyph-patched, or regenerated (text/meta change).
+    are kept verbatim, glyph-patched, spliced (a change to SPLICED_META_KEYS
+    alone: `status_src`, `mr`, and since #754 the estimate keys `est`, `tok`
+    and their provenance keys `est_src`, `tok_src`, each set, replaced or
+    removed in place), or regenerated (any other text/meta change).
     Every other line is kept verbatim. A new node goes after its preceding
     sibling's owned subtree; with no preceding sibling, just before the
     parent's first existing child, or after the block of a parent that has
@@ -1691,11 +1764,14 @@ def _canon(kinds, bodies, terms) -> tuple:
 
 # Meta keys `wbs update` writes; a change to them alone is spliced in place.
 OWNED_META_KEYS = ("status_src", "mr")
+# Every key a change to which is spliced in place: the owned keys plus the
+# estimate keys and their provenance keys, which wbs-estimate.py writes (#754).
+SPLICED_META_KEYS = OWNED_META_KEYS + ("est", "est_src", "tok", "tok_src")
 
 
 _OWNED_RES = {
     k: re.compile(rf"(?P<lead>^|,)(?P<pad>\s*){k}\s*:\s*(?P<val>[^,}}]*?)\s*(?=,|$)")
-    for k in OWNED_META_KEYS
+    for k in SPLICED_META_KEYS
 }
 
 
@@ -1715,46 +1791,70 @@ def _node_body(node: dict, m: re.Match, body: str) -> str:
     return body[:g] + glyph + body[g + 1 :]
 
 
+def splice_node_line(body: str, new_meta: dict) -> str | None:
+    """A node line `body` (no terminator) with its meta changed to `new_meta`
+    in place, or None when that cannot be done without regenerating the line
+    (#754). `_node_body` runs the same splice, so a string here means a render
+    of that change keeps every other byte of the line."""
+    m = _BULLET_RE.match(body)
+    if m is None:
+        return None
+    text, meta = _split_text_and_meta(m.group("rest").rstrip())
+    if meta == new_meta:
+        return body
+    return _splice_owned(new_meta, m, body, text)
+
+
 def _splice_owned(
     new_meta: dict, m: re.Match, body: str, text: str
 ) -> str | None:
-    """`body` with only the owned meta keys changed, or None (#703, #704).
+    """`body` with only the spliced meta keys changed, or None (#703, #704, #754).
 
-    An existing value is replaced in place. A removed key goes from its
-    preceding comma through the end of its value; a first key goes through
-    the comma and spaces after it. A missing key is appended just before
-    the block's `}` as `, key: value` (no comma in an empty block), in
-    `new_meta` order. The result is re-parsed and must give the line's
-    `text` and `new_meta`, so it applies only when the text is unchanged
-    and the metas differ in owned keys alone; else None and the caller
-    regenerates the line.
+    A key in SPLICED_META_KEYS is touched only when its value differs
+    between the line's meta and `new_meta`. An existing value is replaced in
+    place. A removed key goes from its preceding comma through the end of
+    its value; a first key goes through the comma and spaces after it. A
+    missing key is appended just before the block's `}` as `, key: value`
+    (no comma in an empty block), in `new_meta` order; a line with no block
+    gains ` {key: value, ...}` after its last non-blank character. The
+    result is re-parsed and must give the line's `text` and `new_meta`, so
+    it applies only when the text is unchanged and the metas differ in
+    spliced keys alone; else None and the caller regenerates the line.
     """
-    if any(not isinstance(new_meta[k], str) or not new_meta[k]
-           for k in OWNED_META_KEYS if k in new_meta):
-        return None
     rest = m.group("rest").rstrip()
     block = _META_BLOCK_RE.search(rest)
-    if block is None:
+    old_meta = _parse_meta(block.group("body")) if block else {}
+    changed = [k for k in SPLICED_META_KEYS if old_meta.get(k) != new_meta.get(k)]
+    if any(not isinstance(new_meta[k], str) or not new_meta[k]
+           for k in changed if k in new_meta):
         return None
-    off = m.start("rest") + block.start("body")
-    inner = block.group("body")
-    for key in OWNED_META_KEYS:
-        old = _OWNED_RES[key].search(inner)
-        if old is None:
-            continue
-        if key in new_meta:
-            inner = inner[: old.start("val")] + new_meta[key] + inner[old.end("val") :]
-        elif old.group("lead"):
-            inner = inner[: old.start()] + inner[old.end("val") :]
-        else:
-            tail = re.match(r"\s*,\s*", inner[old.end("val") :])
-            end = old.end("val") + (tail.end() if tail else 0)
-            inner = inner[: old.start() + len(old.group("pad"))] + inner[end:]
-    for key in new_meta:
-        if key in OWNED_META_KEYS and _OWNED_RES[key].search(inner) is None:
-            sep = ", " if inner.strip() else ""
-            inner = inner + f"{sep}{key}: {new_meta[key]}"
-    out = body[:off] + inner + body[off + len(block.group("body")) :]
+    if block is None:
+        add = [k for k in new_meta if k in changed]
+        if not add:
+            return None
+        end = m.start("rest") + len(rest)
+        pairs = ", ".join(f"{k}: {new_meta[k]}" for k in add)
+        out = body[:end] + " {" + pairs + "}" + body[end:]
+    else:
+        off = m.start("rest") + block.start("body")
+        inner = block.group("body")
+        for key in changed:
+            old = _OWNED_RES[key].search(inner)
+            if old is None:
+                continue
+            if key in new_meta:
+                inner = inner[: old.start("val")] + new_meta[key] + inner[old.end("val") :]
+            elif old.group("lead"):
+                inner = inner[: old.start()] + inner[old.end("val") :]
+            else:
+                tail = re.match(r"\s*,\s*", inner[old.end("val") :])
+                end = old.end("val") + (tail.end() if tail else 0)
+                inner = inner[: old.start() + len(old.group("pad"))] + inner[end:]
+        for key in new_meta:
+            if key in changed and _OWNED_RES[key].search(inner) is None:
+                sep = ", " if inner.strip() else ""
+                inner = inner + f"{sep}{key}: {new_meta[key]}"
+        out = body[:off] + inner + body[off + len(block.group("body")) :]
     check = _BULLET_RE.match(out)
     if check is None:
         return None

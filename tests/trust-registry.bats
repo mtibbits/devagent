@@ -144,10 +144,10 @@ _codes_contiguous() {
             trusted-worker hardening-unmet gh-host-bare transition-off scope-unresolved \
             scope-unkeyable yes-refused user-ignored quarantine-unmapped \
             quarantine-label-missing events-unsupported events-unavailable disk-backend \
-            local-backend; do
+            local-backend fields-unsupported; do
     [ -n "${TRUST_REFUSAL_DETAIL[$id]:-}" ] || { echo "no detail for $id" >&2; false; }
   done
-  [ "${#TRUST_REFUSAL_DETAIL[@]}" -eq 19 ]
+  [ "${#TRUST_REFUSAL_DETAIL[@]}" -eq 21 ]
   for id in "${!TRUST_REFUSAL_DETAIL[@]}"; do
     want=9
     case "$id" in whoami-unavailable|events-unavailable) want=10 ;; esac
@@ -195,4 +195,29 @@ Release is a tracker action by a trusted approver. Wait for the operator." ]
   source "$REFUSALS"
   [ "${QUARANTINE_REASONS[*]}" = "steering size chars provenance screen screen-failed operator tracker paths destination secrets drift actions diff-size signature" ]
   [ "${#QUARANTINE_REASONS[@]}" -eq 15 ]
+}
+
+# #953: exit 10 also covers an in-work release that failed after the promote
+# (scripts/lib/sow.sh _sow_try_later): the text is promoted, sow_hash is
+# unchanged and the next pull retries.
+@test "registry: row 10 and its action cover a failed in-work release (#953)" {
+  # shellcheck source=/dev/null
+  source "$REFUSALS"
+  local row action
+  row="$(trust_exit_table | _exit_rows | grep -E '^10[|]')"
+  [[ "$row" == *"an in-work release step failed after the promote"* ]] || { echo "$row" >&2; false; }
+  action="$(grep -E '^- `10` → ' "$PLUGIN_ROOT/commands/pull.md")"
+  for want in 'in-work release' 'already promoted' '`sow_hash` is unchanged' 'the retry is safe'; do
+    [[ "$action" == *"$want"* ]] || { echo "pull.md's exit-10 action lacks: $want" >&2; false; }
+  done
+  # The code's exit: the statement itself inside _sow_try_later's body, by
+  # registry id and never the number (comments do not count), and the message
+  # prefix every in-work failure passes it. sow-release.bats' _rc10 legs see 10.
+  local body
+  body="$(awk '/^_sow_try_later\(\) \{$/ { on = 1; next } on && /^\}$/ { exit } on' "$PLUGIN_ROOT/scripts/lib/sow.sh")"
+  [ -n "$body" ] || { echo "no _sow_try_later in sow.sh" >&2; false; }
+  grep -Eq '^[[:space:]]*exit "\$\(trust_exit_code try-later\)"[[:space:]]*$' <<<"$body" \
+    || { echo "_sow_try_later does not exit try-later by id" >&2; false; }
+  if grep -Eq '^[[:space:]]*exit 10\b' <<<"$body"; then echo "_sow_try_later writes the number" >&2; false; fi
+  [ "$(grep -c '_sow_try_later "in-work release: ' "$PLUGIN_ROOT/scripts/lib/sow.sh")" -ge 4 ]
 }

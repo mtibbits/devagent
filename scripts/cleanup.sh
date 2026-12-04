@@ -143,8 +143,11 @@ if [ -f "$issue_dir/potholes-promotion.md" ] || grep -q 'lessonslearned:' "$issu
         || die "pothole-promotion check failed (#586) — see above"
 fi
 
-# Restore source tree to base branch.
-( cd "$source_dir" && "$DEVAGENT_GIT" checkout "$base_branch" )
+# Restore source tree to base branch. --no-overwrite-ignore (#1075): refuse,
+# never overwrite, an ignored file the base branch tracks; checkout_refused
+# exits here with git's code, before the row mark.
+( cd "$source_dir" && "$DEVAGENT_GIT" checkout --no-overwrite-ignore "$base_branch" ) \
+    || checkout_refused $?
 
 # #749: the close, in order — the devDoc repository lock in TWO holds, never
 # across a network call (spec §3.3; commands/cleanup.md has the narrative):
@@ -240,8 +243,14 @@ log_append "$issue_dir" cleanup "tree restored; devdoc commit and state GC follo
 # resolves the auto-add candidate as the close always has: an explicit pin
 # still wins, the slot rung is skipped (#749). Unheld: wbs-update.sh takes
 # the lock for its own write, after its tracker calls.
-"$DEVAGENT_ROOT/scripts/wbs-update.sh" --if-exists --skip-state-slot "$project" || \
+# Exit 4 (#754): WBS.md was written but its ownership record was not.
+wbs_rc=0
+"$DEVAGENT_ROOT/scripts/wbs-update.sh" --if-exists --skip-state-slot "$project" || wbs_rc=$?
+if [ "$wbs_rc" -eq 4 ]; then
+    warn "cleanup: WBS.md was updated but its ownership record was not saved (non-fatal) - follow the wbs update line above: it names the cause and the re-run"
+elif [ "$wbs_rc" -ne 0 ]; then
     warn "cleanup: wbs reconcile failed (non-fatal) - the WBS leaf for $issue_arg was NOT updated; after the close, re-run /devagent:wbs update $project"
+fi
 
 # Commit devdoc if permitted (#749 hold 2: lookup, report, commit and GC).
 if [ "$commit_devdoc" = "true" ]; then

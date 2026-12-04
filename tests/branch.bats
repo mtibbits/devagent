@@ -289,6 +289,209 @@ PY
     grep -q '^last_step[[:space:]]*=[[:space:]]*"9"' "$HOME/.claude/devagent/state/$TEST_PROJECT.toml"
 }
 
+# ---- #1076: a revision re-runs branch on the recorded branch ----
+
+_STATE() { printf '%s\n' "$HOME/.claude/devagent/state/$TEST_PROJECT.toml"; }
+
+# _ctx <key> / _top <key>: the issue-table / top-level value of <key>.
+_ctx() { _devagent_toml get "$(_STATE)" "context.Issue-1.$1"; }
+_top() { _devagent_toml get "$(_STATE)" "$1"; }
+
+# _rev2: append a Revision 2 block with the REAL producer (revise.sh's call).
+_rev2() {
+    bash -c '. "$1/scripts/lib/revision.sh"; revision_block_text 2 "$2"' _ "$DEVAGENT_ROOT" "$TEST_PROJECT" \
+        >> "$DEVDOC_DIR/Issue-1/checklist.md"
+}
+
+# _head: the source tree's current branch.
+_head() { git -C "$SOURCE_DIR" rev-parse --abbrev-ref HEAD; }
+
+# _first_run: step 8 once, one commit on the branch, main moves on (so a
+# re-resolved HEAD-fallback baseline would differ from B0, #118), a Revision 2
+# block appended, and the step pointer (last_step/last_step_name) in the issue
+# table reset.
+_first_run() {
+    echo "feature" > "$DEVDOC_DIR/Issue-1/.devagent-type"
+    echo "make widgets faster" > "$DEVDOC_DIR/Issue-1/.devagent-title"
+    export NOTE=""
+    run "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    echo work >> "$SOURCE_DIR/README.md"
+    git -C "$SOURCE_DIR" commit -qam work
+    WORK_SHA="$(git -C "$SOURCE_DIR" rev-parse HEAD)"
+    B0="$(_ctx baseline_sha)"
+    BR0="$(_ctx branch)"
+    [ "$BR0" = "feat/1-make-widgets-faster" ]
+    git -C "$SOURCE_DIR" checkout -q main
+    git -C "$SOURCE_DIR" commit -q --allow-empty -m "main moves"
+    _rev2
+    _devagent_toml set-many "$(_STATE)" \
+        int context.Issue-1.last_step 0 str context.Issue-1.last_step_name ""
+}
+
+# _reused_count: how many `branch: reused` log lines the checklist holds.
+_reused_count() {
+    grep -c 'branch: reused' "$DEVDOC_DIR/Issue-1/checklist.md" || true
+}
+
+@test "#1076 branch re-run in a revision checks out the recorded branch, keeps branch and baseline_sha, marks the active row" {
+    _first_run
+    local cl="$DEVDOC_DIR/Issue-1/checklist.md"
+    run "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    [ "$(_head)" = "feat/1-make-widgets-faster" ]
+    [ "$(git -C "$SOURCE_DIR" rev-parse HEAD)" = "$WORK_SHA" ]
+    [ "$(_ctx branch)" = "$BR0" ]
+    [ "$(_ctx baseline_sha)" = "$B0" ]
+    [ "$(_top branch)" = "$BR0" ]
+    [ "$(_top baseline_sha)" = "$B0" ]
+    [ "$(_ctx last_step)" = "8" ]
+    [ "$(_ctx last_step_name)" = "branch" ]
+    assert_step "$cl" 8 x branch
+    [ "$(grep -c '^- \[x\]  8\. branch' "$cl")" -eq 2 ]
+    [ "$(grep -c 'branch: reused feat/1-make-widgets-faster (recorded)' "$cl")" -eq 1 ]
+    [[ "$output" != *"falling back to HEAD"* ]]
+}
+
+@test "#1076 branch re-run after a title change reuses the recorded branch and cuts no second branch" {
+    _first_run
+    printf '%s' "make widgets much faster" > "$DEVDOC_DIR/Issue-1/.devagent-title"
+    run "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    [ "$(_head)" = "feat/1-make-widgets-faster" ]
+    [ "$(git -C "$SOURCE_DIR" branch --list 'feat/1-*' | wc -l)" -eq 1 ]
+    [ "$(_ctx branch)" = "$BR0" ]
+}
+
+@test "#1076 branch re-run with the recorded branch deleted dies naming it, creates nothing, and the named remedy works" {
+    _first_run
+    local cl="$DEVDOC_DIR/Issue-1/checklist.md"
+    git -C "$SOURCE_DIR" branch -q -D feat/1-make-widgets-faster
+    run "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"recorded branch 'feat/1-make-widgets-faster'"* ]]
+    [[ "$output" == *'does not exist'* ]]
+    [[ "$output" == *'git branch feat/1-make-widgets-faster <remote>/feat/1-make-widgets-faster'* ]]
+    [[ "$output" == *'[context.Issue-1].branch = ""'* ]]
+    [ "$(git -C "$SOURCE_DIR" for-each-ref --format='%(refname:short)' refs/heads | sort | tr '\n' ' ')" = "main " ]
+    [ "$(_head)" = "main" ]
+    assert_step "$cl" 8 ' ' branch
+    [ "$(_ctx branch)" = "$BR0" ]
+    [ "$(_reused_count)" -eq 0 ]
+    # Leg 2: the restore remedy, walked in the shape the message names.
+    git -C "$SOURCE_DIR" branch feat/1-make-widgets-faster "$WORK_SHA"
+    run "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    [ "$(git -C "$SOURCE_DIR" rev-parse HEAD)" = "$WORK_SHA" ]
+    [ "$(_reused_count)" -eq 1 ]
+}
+
+@test "#1076 branch re-run after the recorded branch is set to \"\" cuts a fresh branch by the existing path" {
+    _first_run
+    local cl="$DEVDOC_DIR/Issue-1/checklist.md"
+    git -C "$SOURCE_DIR" branch -q -D feat/1-make-widgets-faster
+    run "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 1 ]
+    # The "" remedy, in the shape the message names (set it, do not delete it).
+    _devagent_toml set "$(_STATE)" context.Issue-1.branch '""'
+    run "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    [ "$(_head)" = "feat/1-make-widgets-faster" ]
+    [ "$(git -C "$SOURCE_DIR" rev-parse HEAD)" != "$WORK_SHA" ]
+    [ "$(grep -c 'branch: created' "$cl")" -eq 2 ]
+}
+
+@test "#1076 branch re-run that git checkout refuses fails as git reports and marks nothing" {
+    _first_run
+    local cl="$DEVDOC_DIR/Issue-1/checklist.md" LS0
+    echo dirty > "$SOURCE_DIR/README.md"
+    LS0="$(_ctx last_step)"
+    run "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"would be overwritten"* ]]
+    [ "$(_head)" = "main" ]
+    assert_step "$cl" 8 ' ' branch
+    [ "$(_ctx last_step)" = "$LS0" ]
+    [ "$(_reused_count)" -eq 0 ]
+}
+
+@test "#1076 branch re-run dies when it cannot tell whether the recorded branch exists" {
+    _first_run
+    local cl="$DEVDOC_DIR/Issue-1/checklist.md"
+    cat > "$DEVAGENT_TMP/fakegit-rp" <<'EOF'
+#!/usr/bin/env bash
+case " $* " in
+  *" --verify --quiet refs/heads/"*) echo "fatal: simulated" >&2; exit 128 ;;
+esac
+exec git "$@"
+EOF
+    chmod +x "$DEVAGENT_TMP/fakegit-rp"
+    DEVAGENT_GIT="$DEVAGENT_TMP/fakegit-rp" run "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"could not check whether recorded branch 'feat/1-make-widgets-faster' exists"* ]]
+    [[ "$output" != *"does not exist"* ]]
+    [ "$(_head)" = "main" ]
+    assert_step "$cl" 8 ' ' branch
+}
+
+@test "#1076 branch re-run never takes the reuse path with use_worktree=true (#944 owns it)" {
+    _first_run
+    devagent_config_set_bool "$HOME/.claude/devagent/config.toml" "project.$TEST_PROJECT.use_worktree" true
+    devagent_config_set "$HOME/.claude/devagent/config.toml" "project.$TEST_PROJECT.worktree_root" "$DEVAGENT_TMP/wtroot"
+    run "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
+    [[ "$output" != *"reused"* ]]
+    [ "$(_reused_count)" -eq 0 ]
+    [ "$(_ctx branch)" = "$BR0" ]
+}
+
+@test "#1076 branch re-run never takes the reuse path with a recorded worktree_path (#944 owns it)" {
+    _first_run
+    devagent_state_set "$(_STATE)" context.Issue-1.worktree_path "$DEVAGENT_TMP/handmade"
+    run "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
+    [[ "$output" != *"reused"* ]]
+    [ "$(_reused_count)" -eq 0 ]
+    [ "$(_ctx branch)" = "$BR0" ]
+    [ "$(_ctx worktree_path)" = "$DEVAGENT_TMP/handmade" ]
+}
+
+@test "#1076 branch re-run while already on the recorded branch with a non-conflicting dirty tree reuses it" {
+    _first_run
+    local cl="$DEVDOC_DIR/Issue-1/checklist.md"
+    git -C "$SOURCE_DIR" checkout -q feat/1-make-widgets-faster
+    echo extra >> "$SOURCE_DIR/README.md"
+    run "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    [ "$(_head)" = "feat/1-make-widgets-faster" ]
+    [ "$(git -C "$SOURCE_DIR" rev-parse HEAD)" = "$WORK_SHA" ]
+    git -C "$SOURCE_DIR" status --porcelain | grep -qxF ' M README.md'
+    assert_step "$cl" 8 x branch
+    [ "$(_reused_count)" -eq 1 ]
+}
+
+@test "#1076 branch on an unparseable state file dies before any branch is created (D0)" {
+    echo "feature" > "$DEVDOC_DIR/Issue-1/.devagent-type"
+    echo "make widgets faster" > "$DEVDOC_DIR/Issue-1/.devagent-title"
+    printf 'this is = not = valid toml\n' >> "$(_STATE)"
+    run "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 1 ]
+    [[ "$output" == *'cannot read [context.Issue-1].branch (or worktree_path) from '* ]]
+    [ "$(git -C "$SOURCE_DIR" for-each-ref --format='%(refname:short)' refs/heads | sort | tr '\n' ' ')" = "main " ]
+    [ "$(_head)" = "main" ]
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 8 ' ' branch
+}
+
+@test "#1076 branch re-run warns that a per-issue baseline or type marker is not applied" {
+    _first_run
+    echo main > "$DEVDOC_DIR/Issue-1/.devagent-baseline"
+    echo bug > "$DEVDOC_DIR/Issue-1/.devagent-type"
+    run "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    grep -qF ".devagent-baseline ('main') is not applied on a re-run: keeping recorded branch 'feat/1-make-widgets-faster' and its recorded baseline_sha" <<<"$output"
+    grep -qF ".devagent-type 'bug' maps to prefix 'fix', but the recorded branch 'feat/1-make-widgets-faster' keeps its name" <<<"$output"
+    [ "$(_ctx baseline_sha)" = "$B0" ]
+    [ "$(_head)" = "feat/1-make-widgets-faster" ]
+}
+
 # ---- #1016: a local code backend cuts from a local default_baseline, no fetch ----
 
 # _fetch_shim: a git on PATH that writes $FETCH_MARKER on `fetch` and exits 1,
@@ -401,4 +604,59 @@ _brn() {
     [ "$status" -eq 1 ]
     [[ "$output" == *"$DEVDOC_DIR/Issue-1/.devagent-baseline is empty (no baseline ref)"* ]]
     [ ! -e "$DEVAGENT_TMP/git.log" ]
+}
+
+# ---- #1075 an ignored file the checked-out commit tracks is refused, not overwritten ----
+
+@test "#1075 branch refuses to overwrite an ignored file the baseline tracks, and a re-run after moving it aside cuts the branch" {
+    git -C "$SOURCE_DIR" branch withcfg
+    track_and_ignore_local_cfg withcfg main
+    echo "feature" > "$DEVDOC_DIR/Issue-1/.devagent-type"
+    echo "make widgets faster" > "$DEVDOC_DIR/Issue-1/.devagent-title"
+    echo "withcfg" > "$DEVDOC_DIR/Issue-1/.devagent-baseline"
+    export NOTE=""
+    local cl="$DEVDOC_DIR/Issue-1/checklist.md" h0
+    h0="$(git -C "$SOURCE_DIR" rev-parse HEAD)"
+    cp "$(_STATE)" "$DEVAGENT_TMP/state.before"
+    run "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
+    [ "$(cat "$SOURCE_DIR/local.cfg")" = OPERATOR ]
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"would be overwritten"*"local.cfg"* ]]
+    [[ "$output" == *"local.cfg"*"is the operator's: do not move, delete or overwrite it"* ]]
+    [ "$(git -C "$SOURCE_DIR" rev-parse HEAD)" = "$h0" ]
+    [ -z "$(git -C "$SOURCE_DIR" status --porcelain)" ]
+    [ -z "$(git -C "$SOURCE_DIR" branch --list 'feat/1-*')" ]
+    assert_step "$cl" 8 ' ' branch
+    ! grep -q 'branch: created' "$cl" || false
+    cmp "$DEVAGENT_TMP/state.before" "$(_STATE)"
+    # Leg 2: the operator's remedy — move the file out of the tree, re-run.
+    mv "$SOURCE_DIR/local.cfg" "$DEVAGENT_TMP/local.cfg"
+    run "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    [ "$(_head)" = "feat/1-make-widgets-faster" ]
+}
+
+@test "#1075 branch re-run refuses to overwrite an ignored file the recorded branch tracks, and moving it aside lets the re-run reuse it" {
+    _first_run
+    track_and_ignore_local_cfg feat/1-make-widgets-faster main
+    local cl="$DEVDOC_DIR/Issue-1/checklist.md" LS0
+    LS0="$(_ctx last_step)"
+    cp "$(_STATE)" "$DEVAGENT_TMP/state.before"
+    run "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
+    [ "$(cat "$SOURCE_DIR/local.cfg")" = OPERATOR ]
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"would be overwritten"*"local.cfg"* ]]
+    [[ "$output" == *"local.cfg"*"is the operator's: do not move, delete or overwrite it"* ]]
+    [ "$(_head)" = "main" ]
+    [ -z "$(git -C "$SOURCE_DIR" status --porcelain)" ]
+    assert_step "$cl" 8 ' ' branch
+    [ "$(_ctx last_step)" = "$LS0" ]
+    [ "$(_reused_count)" -eq 0 ]
+    cmp "$DEVAGENT_TMP/state.before" "$(_STATE)"
+    # Leg 2: the operator's remedy — move the file out of the tree, re-run.
+    mv "$SOURCE_DIR/local.cfg" "$DEVAGENT_TMP/local.cfg"
+    run "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    [ "$(_reused_count)" -eq 1 ]
+    [ "$(_head)" = "feat/1-make-widgets-faster" ]
 }
