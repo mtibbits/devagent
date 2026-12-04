@@ -138,6 +138,9 @@ _refused() {
   run --separate-stderr env -u CLAUDE_CODE_SESSION_ID DEVAGENT_UNATTENDED=1 "$S/answer.sh" toy Issue-7 01 --finish
   _refused unattended
   [ "$(_snap)" = "$before" ]
+  # Unset, the same call answers.
+  _answer toy Issue-7 01 a
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
 }
 
 @test "which: two open questions without NN are refused and both are listed" {
@@ -270,4 +273,174 @@ _refused() {
   [ "$status" -eq 3 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
   [[ "$(tail -1 <<<"$stderr")" == "answer.sh: cannot "* ]]
   [ "$(_snap)" = "$before" ]
+}
+
+# ---- Task 2: answering a question STUCK -------------------------------------
+
+R1() { printf '%s\n' "$D/questions/01-improve.md"; }
+
+# _block_of <file> <lines-before>: the lines after the first <lines-before>,
+# timestamps replaced by <ts>.
+_block_of() {
+  tail -n +"$(( $2 + 1 ))" "$1" | sed -E 's/^(Answered|Done|Notified):( +)[^ ].*$/\1:\2<ts>/; s/^(Action: +.* done ).*$/\1<ts>/'
+}
+
+# _mv_shim <dest-suffix>: a PATH dir whose mv fails for a destination ending
+# in <dest-suffix> and runs the real mv otherwise. Sets SHIM.
+_mv_shim() {
+  local real
+  real="$(command -v mv)"
+  SHIM="$BATS_TEST_TMPDIR/shim"
+  mkdir -p "$SHIM"
+  cat > "$SHIM/mv" <<SH
+#!/usr/bin/env bash
+for last; do :; done
+case "\$last" in *"$1") exit 1 ;; esac
+exec "$real" "\$@"
+SH
+  chmod +x "$SHIM/mv"
+}
+
+@test "answer: a held issue is answered in order and the resume command is printed" {
+  _held
+  local t="$BATS_TEST_TMPDIR" n0 mode nlines R
+  R="$(R1)"
+  cp "$D/STUCK" "$t/stuck.orig"
+  mode="$(stat -c %a "$D/STUCK")"
+  nlines="$(wc -l < "$t/stuck.orig" | tr -d ' ')"
+  n0="$(_lines)"
+  _answer toy Issue-7 01 a
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ ! -e "$D/STUCK" ]
+  [ -f "$R" ]
+  head -c "$(wc -c < "$t/stuck.orig")" "$R" | cmp - "$t/stuck.orig"
+  [ "$(_block_of "$R" "$nlines")" = "$(printf '%s\n' '' '## Answer' '' 'Option:      a' 'Text:        (none)' \
+    'Answered:    <ts>' 'By:          operator' 'Done:        <ts>' 'Notified:    <ts>')" ]
+  [ "$(stat -c %a "$R")" = "$mode" ]
+  grep -q '^- \[P\]  5\. improve$' "$CK"
+  [ "$(grep -c '  answer: answered question 01 (a); resume$' "$CK")" -eq 1 ]
+  [ "$(_lines)" -eq $((n0 + 1)) ]
+  [ "$(_field event)" = answered ]
+  [ "$(_field question)" = "$(_native "$R")" ]
+  [ "$(_field detail)" = "operator question 01 at improve; answered a; resume" ]
+  [ "$(sed -n 1p <<<"$output")" = "answered question 01: $R" ]
+  [ "$(sed -n 2p <<<"$output")" = "If no launcher runs this issue: /devagent:resume toy Issue-7" ]
+  [ ! -e "$D/questions/.lock" ]
+  ( _lib; [ "$(question_state "$R")" = "done" ] )
+  ( _lib; [ "$(answer_for_step "$D" improve)" = "$R"$'\t'a ] )
+}
+
+@test "order: a failing action stops with exit 5 after the block" {
+  _ptree
+  _held
+  PROBE_FAIL=1 _answer toy Issue-7 01 a
+  [ "$status" -eq 5 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ -f "$D/STUCK" ]
+  grep -q '^## Answer$' "$D/STUCK"
+  ! grep -q '^Action:' "$D/STUCK" || false
+  grep -q '^- \[?\]  5\. improve$' "$CK"
+  ( _lib; [ "$(question_state "$D/STUCK")" = unfinished ] )
+  [ ! -e "$PROBE_LOG" ]
+}
+
+@test "order: a failing move stops with exit 5 after the row" {
+  _held
+  local n0
+  n0="$(_lines)"
+  _mv_shim "/questions/01-improve.md"
+  PATH="$SHIM:$PATH" _answer toy Issue-7 01 a
+  [ "$status" -eq 5 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  grep -q '^- \[P\]  5\. improve$' "$CK"
+  [ "$(grep -c '  answer: answered question 01 (a); resume$' "$CK")" -eq 1 ]
+  [ -f "$D/STUCK" ]
+  [ ! -e "$(R1)" ]
+  ( _lib; [ "$(question_state "$D/STUCK")" = unfinished ] )
+  [ "$(_lines)" -eq "$n0" ]
+}
+
+@test "order: a failing appender exits 1 after Done" {
+  _held
+  rm -f "$(NF)"
+  mkdir "$(NF)"
+  _answer toy Issue-7 01 a
+  [ "$status" -eq 1 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ ! -e "$D/STUCK" ]
+  grep -q '^Done:        ' "$(R1)"
+  ! grep -q '^Notified:' "$(R1)" || false
+}
+
+@test "action: the option's action runs once and is recorded in the record and the checklist log" {
+  _ptree
+  _held
+  _answer toy Issue-7 01 a
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$(wc -l < "$PROBE_LOG" | tr -d ' ')" -eq 1 ]
+  [ "$(cat "$PROBE_LOG")" = "ok toy Issue-7 01" ]
+  [ "$(grep -c '^Action:      probe ok done ' "$(R1)")" -eq 1 ]
+  [ "$(grep -c '  answer: question 01 action probe ok done$' "$CK")" -eq 1 ]
+  # The Action: line sits between By: and Done:.
+  [ "$(grep -E '^(By|Action|Done):' "$(R1)" | cut -d: -f1 | xargs)" = "By Action Done" ]
+}
+
+@test "not parked: after a refused park the row returns to [~] and the line ends ; no resume" {
+  _held_active improve
+  _answer toy Issue-7 01 a
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  grep -q '^- \[~\]  5\. improve$' "$CK"
+  [ "$(grep -c '  answer: answered question 01 (a); no resume$' "$CK")" -eq 1 ]
+  [ "$(_field detail)" = "operator question 01 at improve; answered a; no resume" ]
+  [ "$output" = "answered question 01: $(R1)" ]
+}
+
+@test "row: a STUCK whose row reads x, or is absent from the active block, is answered, no row changes, the line ends ; no resume and stdout says the row was not returned" {
+  _held
+  sed -i 's/^- \[?\]  5\. improve$/- [x]  5. improve/' "$CK"
+  _answer toy Issue-7 01 a
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  grep -q '^- \[x\]  5\. improve$' "$CK"
+  [ "$(grep -c '  answer: answered question 01 (a); no resume$' "$CK")" -eq 1 ]
+  [ "$(sed -n 2p <<<"$output")" = "row not returned: improve reads x" ]
+  rm -rf "${DEVDOC:?}" "${DA_HOME:?}/state"/*
+  _toy
+  _held
+  sed -i '/^- \[?\]  5\. improve$/d' "$CK"
+  local before
+  before="$(_rows "$CK")"
+  _answer toy Issue-7 01 a
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$(_rows "$CK")" = "$before" ]
+  [ "$(grep -c '  answer: answered question 01 (a); no resume$' "$CK")" -eq 1 ]
+  [ "$(sed -n 2p <<<"$output")" = "row not returned: improve reads absent" ]
+}
+
+@test "text: a text-only answer records Option (none), the joined text and (text)" {
+  local t="$BATS_TEST_TMPDIR"
+  _held
+  printf 'first line\r\nsecond  line\r\n' > "$t/reply.txt"
+  _answer toy Issue-7 01 --text-file "$t/reply.txt"
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  grep -qx 'Option:      (none)' "$(R1)"
+  grep -qx 'Text:        first line second  line' "$(R1)"
+  [ "$(grep -c '  answer: answered question 01 (text); resume$' "$CK")" -eq 1 ]
+  [ "$(_field detail)" = "operator question 01 at improve; answered (text); resume" ]
+  ! grep -q 'second' "$(NF)" || false
+  rm -rf "${DEVDOC:?}" "${DA_HOME:?}/state"/*
+  _toy
+  _held
+  python3 -c 'import sys; sys.stdout.buffer.write(("é" * 2000).encode())' > "$t/long.txt"
+  _answer toy Issue-7 01 --text-file "$t/long.txt"
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$(grep '^Text:' "$(R1)" | cut -c14- | python3 -X utf8 -c 'import sys; print(len(sys.stdin.buffer.read().decode().rstrip("\n")))')" -eq 2000 ]
+}
+
+@test "which: a STUCK and a leftover record with its number → the STUCK is answered and the record replaced" {
+  _held
+  mkdir -p "$D/questions"
+  cp "$D/STUCK" "$(R1)"
+  _answer toy Issue-7 001 a
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ ! -e "$D/STUCK" ]
+  [ "$(find "$D/questions" -name '*.md' | wc -l | tr -d ' ')" -eq 1 ]
+  [ "$(grep -c '^## Answer$' "$(R1)")" -eq 1 ]
+  grep -q '^Notified:    ' "$(R1)"
 }

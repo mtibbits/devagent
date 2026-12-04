@@ -298,9 +298,13 @@ if [[ -n "$opt" ]]; then
   fi
 fi
 
-# The record the answer ends in, and the line's own checks.
+# The record the answer ends in, and the line's own checks. A done record at
+# the STUCK's history name is an answer already given: never replaced.
 if (( is_stuck )); then
   record="$issue_dir/questions/$nn2-$q_step.md"
+  if [[ -e "$record" ]] && [[ "$(question_state "$record" 2>/dev/null)" == "done" ]]; then
+    _refuse recorded "  recorded: Option $(question_answer_value "$record" Option), Text (see $record), Answered $(question_answer_value "$record" Answered), By $(question_answer_value "$record" By)"
+  fi
 else
   record="$q_path"
 fi
@@ -316,4 +320,98 @@ if (( _nrc != 0 )); then
 fi
 
 # ---- the stages ------------------------------------------------------------
-_cannot "write the answer yet (#964 Task 2)"
+# Each stage is an append or one move, skipped when its effect is on disk, so a
+# re-run resumes from the file's own state (I2).
+
+# _append <file> <line>...: append the lines, after a newline when <file> does
+# not end in one.
+_append() {
+  local f="$1"
+  shift
+  { [[ ! -s "$f" || -z "$(tail -c 1 "$f")" ]] || printf '\n'; printf '%s\n' "$@"; } >> "$f"
+}
+
+# _kv <Key> <value>: a block line, label plus padding 13 columns.
+_kv() { printf '%-13s%s' "$1:" "$2"; }
+
+_is_parked() { state_list_parked "$project" | grep -qxF -- "$issue"; }
+
+by="operator"
+target="$q_path"
+_logans="$opt"
+[[ -n "$_logans" ]] || _logans="text"
+# The answer's checklist log entry, up to its option: its suffix is the resume
+# decision, read back by a re-run after the row's stage.
+entry_re="^- [0-9-]+ [0-9:]+  answer: answered question $nn2 \\("
+
+# 3. The block.
+if [[ "$q_state" == open ]]; then
+  _append "$target" "" "## Answer" "" "$(_kv Option "$want_opt")" "$(_kv Text "$text")" \
+    "$(_kv Answered "$(date -Iseconds)")" "$(_kv By "$by")"
+  q_state=unfinished
+fi
+_rby="$(question_answer_value "$target" By)"
+[[ -z "$_rby" ]] || by="$_rby"
+if [[ "$q_state" == unfinished ]]; then
+  _ANSWER_STAGE=answered
+
+  # 4. The option's action: performed once (the registry's .performed marker),
+  # recorded by the Action: line and one log entry.
+  if [[ -n "$tag" ]]; then
+    if [[ -z "$(question_answer_value "$target" Action)" ]]; then
+      question_action_perform_held "$tag" "$tag_value" "$project" "$issue" "$nn2" \
+        || { printf 'answer.sh: the action %s %s failed\n' "$tag" "$tag_value" >&2; exit 1; }
+      _append "$target" "$(_kv Action "$tag $tag_value done $(date -Iseconds)")"
+    fi
+    grep -qE "^- [0-9-]+ [0-9:]+  answer: question $nn2 action " "$checklist" \
+      || log_append "$issue_dir" answer "question $nn2 action $tag $tag_value done"
+  fi
+
+  # 5. The held row, then the log entry that carries the resume decision.
+  if ! grep -qE "$entry_re" "$checklist"; then
+    suffix="no resume"
+    if (( is_stuck )); then
+      mark="$(checklist_active_step_state_by_name "$checklist" "$q_step" 2>/dev/null)" || mark=""
+      if [[ -n "$mark" && "$mark" != x && "$mark" != - ]]; then
+        want='~'
+        if _is_parked; then want=P suffix=resume; fi
+        [[ "$mark" == "$want" ]] || checklist_mark_by_name "$checklist" "$q_step" "$want"
+      fi
+    fi
+    log_append "$issue_dir" answer "answered question $nn2 ($_logans); $suffix"
+  fi
+
+  # 6. The move to the history. W:d-749: a Windows rename can fail while a
+  # reader holds the target open.
+  if (( is_stuck )); then
+    moved=0
+    for _try in 1 2 3 4 5; do
+      if mv -f "$issue_dir/STUCK" "$record" 2>/dev/null; then moved=1; break; fi
+      sleep 0.2
+    done
+    (( moved )) || { printf 'answer.sh: could not move %s to %s\n' "$issue_dir/STUCK" "$record" >&2; exit 1; }
+  fi
+  target="$record"
+
+  # 7. Done: the answer can now be read.
+  _append "$target" "$(_kv Done "$(date -Iseconds)")"
+fi
+_ANSWER_STAGE=done
+
+# 8. The answered line, then Notified:.
+suffix="$(sed -nE "s/${entry_re}.*; (resume|no resume)"$'\r'"?\$/\\1/p" "$checklist" | tail -n 1)"
+[[ -n "$suffix" ]] || suffix="no resume"
+notify_append event=answered "project=$project" "issue=$issue" "step=$q_step" \
+  "question=$record" "detail=operator question $nn2 at $q_step; answered $_ans; $suffix" || exit 1
+_append "$target" "$(_kv Notified "$(date -Iseconds)")"
+
+printf 'answered question %s: %s\n' "$nn2" "$record"
+if [[ "$by" != "in session" ]] && _is_parked; then
+  if [[ "$suffix" == resume ]]; then
+    printf 'If no launcher runs this issue: /devagent:resume %s %s\n' "$project" "$issue"
+  else
+    mark="$(checklist_active_step_state_by_name "$checklist" "$q_step" 2>/dev/null)" || mark=absent
+    printf 'row not returned: %s reads %s\n' "$q_step" "$mark"
+  fi
+fi
+exit 0
