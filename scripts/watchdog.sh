@@ -86,7 +86,7 @@ wd_warn()  { echo "watchdog: warning: $*" >&2; }
 
 WD_SYNOPSIS_CHECK='watchdog.sh check <project> <issue> [--transcript <path>] [--since <ISO time>] [--now <epoch>]'
 WD_SYNOPSIS_BEAT='watchdog.sh heartbeat [--silent <window>]'
-WD_SYNOPSIS_FIRE='watchdog.sh fire <project> <issue> --transcript <path> (--reason <text> | --reason-file <path>) (about 30 s at worst; allow 60 s)'
+WD_SYNOPSIS_FIRE='watchdog.sh fire <project> <issue> --transcript <path> (--reason <text> | --reason-file <path>) (about 30 s at worst, more if a trust check waits on the network; allow 60 s)'
 WD_NAME_RE="$WATCHDOG_NAME_RE"
 WD_NOW_RE='^[0-9]{1,12}$'
 WD_FUTURE_SLACK=60
@@ -609,6 +609,9 @@ cmd_fire() {
       --transcript|--reason|--reason-file)
         (( $# >= 2 )) || wd_usage "$1 needs a value; $WD_SYNOPSIS_FIRE"
         [[ -n "$2" ]] || wd_usage "$1 needs a non-empty value; $WD_SYNOPSIS_FIRE"
+        # A reason of only spaces and control characters cleans to nothing.
+        [[ "$1" != --reason || "$2" =~ [^[:space:][:cntrl:]] ]] \
+          || wd_usage "--reason needs a non-blank value; $WD_SYNOPSIS_FIRE"
         case "$1" in
           --transcript)  n_tr=$((n_tr + 1)) transcript="$2" ;;
           --reason)      n_r=$((n_r + 1)) reason="$2" ;;
@@ -697,8 +700,13 @@ cmd_fire() {
   if [[ -n "$hbdir" && ( -e "$hbdir/dispatch" || -L "$hbdir/dispatch" ) ]]; then
     { read -r dv dp di dn dname _ < "$hbdir/dispatch"; } 2>/dev/null || [[ -n "$dv" ]] \
       || { d_bad=1; FIRE_PROBLEMS+=("heartbeat unreadable"); }
-    dv="${dv//[[:cntrl:]]/}" dp="${dp//[[:cntrl:]]/ }" di="${di//[[:cntrl:]]/ }"
-    dn="${dn//[[:cntrl:]]/ }" dname="${dname//[[:cntrl:]]/ }"
+    dv="${dv//[[:cntrl:]]/}"
+    # A v1 record's tokens reach the Reason (which ## Log keeps) and the detail, so
+    # one outside its form makes the record unreadable, never text in the line.
+    if [[ "$dv" == v1 ]] && ! [[ "$dp" =~ $WD_NAME_RE && "$di" =~ $WD_NAME_RE \
+         && "$dn" =~ ^[0-9]{1,4}$ && "$dname" =~ ^[A-Za-z][A-Za-z0-9_-]{0,63}$ ]]; then
+      dp="" di="" dn="" dname="" d_bad=1
+    fi
   fi
 
   FIRE_STAGE=helper
@@ -777,13 +785,18 @@ cmd_fire() {
       FIRE_PROBLEMS+=("re-run: STUCK kept")
       local s_step s_num gl=""
       s_step="$(stuck_header_value "$stuck" Step)" || s_step=""
-      s_num="${s_step%% *}" FIRE_STEP="${s_step#* }"
-      [[ "$FIRE_STEP" =~ ^[A-Za-z][A-Za-z0-9_-]*$ ]] || FIRE_STEP=""
+      # The STUCK's own text: outside `<N> <name>` it reads `unreadable`, so it
+      # cannot forge the detail's `; `-separated fields or the ## Log line.
+      if [[ "$s_step" =~ ^([0-9]{1,4})\ ([A-Za-z][A-Za-z0-9_-]{0,63})$ ]]; then
+        s_num="${BASH_REMATCH[1]}" FIRE_STEP="${BASH_REMATCH[2]}"
+      else
+        s_step=unreadable s_num="" FIRE_STEP=""
+      fi
       if [[ -f "$ck" ]]; then gl="$(checklist_find_glyph_line "$ck" '!' 2>/dev/null)" || gl=""; fi
       if [[ -z "$gl" ]]; then
-        FIRE_PROBLEMS+=("row mismatch: no [!] row for the STUCK's step ${s_step//[[:cntrl:]]/ }")
+        FIRE_PROBLEMS+=("row mismatch: no [!] row for the STUCK's step $s_step")
       elif [[ "${gl#*:}" != "$s_num" ]]; then
-        FIRE_PROBLEMS+=("row mismatch: the STUCK names step ${s_step//[[:cntrl:]]/ }, the [!] row is ${gl#*:}")
+        FIRE_PROBLEMS+=("row mismatch: the STUCK names step $s_step, the [!] row is ${gl#*:}")
       fi
     elif [[ "$kind" != none ]]; then
       _fire_another "$kind" "$stuck"
@@ -814,7 +827,9 @@ cmd_fire() {
         FIRE_CODE=1 FIRE_HEAD="no STUCK: checklist rows unreadable"
       else
         cur_g="${row:0:1}" cur_name="${row:2}"
-        if (( rec_ok )) && [[ "$dn" == "$cur" ]]; then
+        # A [P] row is never marked, dispatched or not: the park is the operator's
+        # (issue #972, "Which row"); only mergemr re-dispatches its own [?] row.
+        if (( rec_ok )) && [[ "$dn" == "$cur" && "$cur_g" != P ]]; then
           mark="$cur_name"
         elif [[ "$cur_g" == '?' || "$cur_g" == P ]]; then
           FIRE_CODE=5 FIRE_HEAD="no STUCK: no row to mark (step $cur $cur_name is [$cur_g])"

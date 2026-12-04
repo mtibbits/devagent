@@ -1324,9 +1324,11 @@ the same record before it dispatches the step (§7.2). The finish line names
 `/devagent:answer`, which #964 adds; until then the hand remedy is in
 `skills/next/references/operator-questions.md`.
 
-**Watchdog STUCK (#972).** `watchdog.sh fire` (§7.3, "The kill record") is its
-only writer, through `checklist-stuck.sh --kind watchdog --body-file`, after a
-launcher's watchdog has killed a stalled session:
+**Watchdog STUCK (#972).** `watchdog.sh fire` (§7.3, "The kill record") writes
+it, through `checklist-stuck.sh --kind watchdog --body-file`, after a
+launcher's watchdog has killed a stalled session. That `fire` is its only writer
+is convention, not enforcement: `checklist-stuck.sh` reserves only the kinds
+`question` and `none`. Its form:
 
 ```
 Kind:        watchdog
@@ -1860,7 +1862,7 @@ for any other issue it only tells the operator.
 | `hold` | an issue is held on a question; `detail` says whether it was parked | the STUCK path | the hold (#962) | stop running the issue; tell the operator |
 | `notify` | the operator is told something; nothing was parked | a question record or capture STUCK path, or null for a notice or an audit line | notify-only questions and notices (#965); the leak gate (#966), whose audit lines are written in interactive sessions too | tell the operator. A notice whose `detail` is `waiting on #<N>` (#938) means the issue may be resumed once it has no open dependency |
 | `answered` | the operator answered | the answered record's path | the answer (#964) | when `detail` ends in `; resume`, resume the issue and, if the resume succeeds, run it; when it ends in `; no resume` or in anything else, only tell the operator |
-| `stuck` | a launcher's watchdog killed a session and `fire` recorded it: `detail` starts `STUCK <path>` (the killed step is `[!]`, `step` names it) or `no STUCK: <why>` (`step` is null unless a row was named) | null | `watchdog.sh fire` (#972) | stop running the issue and tell the operator; never run `/devagent:unstuck`; resume only on the operator's action; never merge `stuck` lines (each is one kill) |
+| `stuck` | a launcher's watchdog killed a session and `fire` recorded it: `detail` starts `STUCK <path>` (the killed step is `[!]`, `step` names it) or `no STUCK: <why>` (`step` is null unless a row was named) | null | `watchdog.sh fire` (#972) | stop running the issue and tell the operator; never run `/devagent:unstuck`; resume only on the operator's action; never merge `stuck` lines (each is one `fire` call; a re-run's detail holds `re-run: STUCK kept`) |
 
 **The `hold` line (#962).** `scripts/hold.sh` appends it with `step` and
 `question` (the question STUCK) set, and `detail` in one of three forms:
@@ -2562,11 +2564,12 @@ watchdog.sh fire <project> <issue> --transcript <path> (--reason <text> | --reas
 
 `--transcript` (the killed session's `<session id>.jsonl`, through `cygpath -u`
 as for `check`; `DEVAGENT_WATCHDOG_TRANSCRIPT` is not read) and exactly one of
-`--reason`/`--reason-file` are required, each once and non-empty. A native
+`--reason`/`--reason-file` are required, each once and non-empty, and a
+`--reason` of only spaces and control characters is a usage error. A native
 Windows launcher passes a reason with a newline in it by `--reason-file`: a
 newline in an argument reaches Git Bash split (W:gantry-31). An unreadable
 reason file is not a usage error; the reason becomes `(reason file
-unreadable)`. `fire` writes the issue's `Kind: watchdog` STUCK (§5.3) through
+unreadable)`, and a reason file that cleans to nothing `(reason file blank)`. `fire` writes the issue's `Kind: watchdog` STUCK (§5.3) through
 `checklist-stuck.sh`, so the trust and quarantine guards apply, and one
 `stuck` line to the notifications file.
 
@@ -2604,9 +2607,10 @@ stderr lines start `watchdog: `; a child's stderr is relayed raw after a
 4. Nothing to write: any other STUCK (5), no `checklist.md` (1), its rows
    unreadable (1).
 5. The row: the active block's current row, or the recorded step when it is
-   that row. A `[?]` or `[P]` current row is marked only when it is the
-   recorded one (mergemr re-dispatches its own `[?]`); otherwise there is no
-   row to mark (5). A recorded row that is unfinished but not current is left,
+   that row. A `[?]` current row is marked only when it is the recorded one
+   (mergemr re-dispatches its own `[?]`); a `[P]` current row is never marked,
+   recorded or not (the park is the operator's). Otherwise there is no row to
+   mark (5). A recorded row that is unfinished but not current is left,
    and the Reason names both. No `[x]` or `[-]` row is ever marked.
 6. The writer, `checklist-stuck.sh --kind watchdog --body-file <tmp> --name
    <name>`. A refusal keeps its code; any other failure is read back from disk:
@@ -2639,13 +2643,21 @@ problem := "re-run: STUCK kept" | "row mismatch: " <text> | "transcript missing"
 ```
 
 Paths are native (`cygpath -m` where it exists). Another STUCK's `<k>` is
-`unknown` unless its `Kind:` matches `[a-z][a-z0-9-]{0,31}`. The Reason's `<progress>` is
+`unknown` unless its `Kind:` matches `[a-z][a-z0-9-]{0,31}`. Text from files
+`fire` does not own is checked before it is printed: in a re-run's `row
+mismatch`, the STUCK's `Step:` reads `unreadable` unless it is `<N> <name>`, and
+a v1 dispatch record whose project, issue, number or name is outside its form
+is `dispatch record unreadable`. The Reason's `<progress>` is
 `no progress within limit=<L>s, last=<source> at=<UTC>` (check exit 3, with `,
 no heartbeat directory` when there is none), `check answers ok now (a source
 moved after the kill)` (exit 0), or `progress unknown (check exit <rc>)`.
 
 **The launcher's part.** Run `fire` once after each kill, after the process is
-gone, and act on its `stuck` line as the table above says. The operator clears
+gone, and act on its `stuck` line as the table above says. The exit code is the
+authority, not the line: after 1, 5 or 9-11 the line may or may not have been
+written, and exits 2 and 3 write none. After any `fire` that does not exit 0,
+and on any `stuck` line, the launcher stops running that issue and tells the
+operator. The operator clears
 the `[!]` (`/devagent:unstuck`, or by hand); a launcher never does, and never
 resumes the issue on its own. While the watchdog STUCK stands it also holds
 back pull's statement-of-work apply (`scripts/lib/sow.sh`, like any STUCK),
@@ -2658,8 +2670,11 @@ of rename retries before the plain overwrite while a reader holds `STUCK` on
 Windows (measured 2.3 s on Git Bash). Its own reads and process starts take
 about 10 s on a quiet Git Bash (measured; far less on Linux), so about 30 s at
 worst; on a loaded Windows machine process starts can take several times as
-long. A launcher allows `fire` at least 60 s, and treats a `fire` it had to kill
-as a non-zero exit (W:d-749).
+long. Under a trust policy the writer's trust check also asks the tracker who
+the operator is (`whoami`, a network call with no timeout of its own); on a slow
+or dead network that call, not the figures above, bounds `fire`. A launcher
+allows `fire` at least 60 s, and treats a `fire` it had to kill as a non-zero
+exit (W:d-749).
 
 **Leftovers.** `fire` names, never removes or stops: index locks in the source
 tree, the issue's recorded worktree and spike worktree, and devDoc (read with
@@ -2671,7 +2686,8 @@ run in WSL behind a Windows launcher is not seen at all (#973, #974).
 
 **The transcript scan.** A `tool_use` is pending when it is in the last run of
 consecutive `assistant` records and no later `tool_result` carries its id; the
-last pending one is named. The parent transcript skips `isSidechain` records,
+last pending one is named. A `user` record whose content is a string (a typed
+prompt) ends a run, so a call an earlier turn abandoned is not named. The parent transcript skips `isSidechain` records,
 and the newest `*.jsonl` under `<transcript minus .jsonl>/subagents/` is
 scanned the same way. A pending `AskUserQuestion` reads `an unanswered
 AskUserQuestion`; any other tool `a permission prompt or a call that never

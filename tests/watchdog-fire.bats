@@ -212,6 +212,28 @@ PY
   grep -qxF 'problem reason file unreadable' <<<"$output"
 }
 
+@test "helper: a blank reason file prints the blank placeholder" {
+  printf ' \t\r\n' > "$BATS_TEST_TMPDIR/r"
+  _helper "$TR" --reason-file "$BATS_TEST_TMPDIR/r" < /dev/null
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = 'reason (reason file blank)' ]
+}
+
+# Red-team (redmr): a typed prompt is a user record with string content. It ends the
+# assistant run, so a call an earlier turn abandoned is not named as pending.
+@test "helper: a typed prompt ends the assistant run; a call made after it is still named" {
+  _use "$TR" tu1 Bash
+  printf '{"type":"user","isSidechain":false,"message":{"role":"user","content":"continue please"}}\n' >> "$TR"
+  _text "$TR"
+  _helper "$TR" <<< r
+  [ "$status" -eq 0 ]
+  [ "$output" = 'reason r' ]
+  _use "$TR" tu2 Read
+  _helper "$TR" <<< r
+  [ "$status" -eq 0 ]
+  [ "$output" = $'reason r\nwaiting transcript Read' ]
+}
+
 @test "helper: a reason file is read as bytes and cleaned like stdin" {
   printf 'line one\r\nline "two"\r\n' > "$BATS_TEST_TMPDIR/r"
   _helper "$TR" --reason-file "$BATS_TEST_TMPDIR/r" < /dev/null
@@ -456,6 +478,38 @@ PY
   [ "$(stuck_header_value "$D/STUCK" Step)" = '20 mergemr' ]
 }
 
+# Red-team M1: the issue's "Which row" leaves a [P] row unmarked even when it is the
+# dispatched step (a session parked its issue, then was killed); the park stands.
+@test "which row: a dispatched row at [P] gets no mark and no STUCK, a log line, the line, exit 5" {
+  _stalled 9 implement
+  _g P 9
+  cp "$CK" "$BATS_TEST_TMPDIR/before"
+  local n0; n0="$(_lines)"
+  _fire
+  [ "$status" -eq 5 ] || { echo "$status $output $stderr" >&2; return 1; }
+  [ ! -e "$D/STUCK" ]
+  [ "$(_row 9)" = P ]
+  run diff "$BATS_TEST_TMPDIR/before" "$CK"
+  [ "$(grep -c '^[<>]' <<<"$output")" -eq 1 ]
+  grep -qE '^> - [0-9-]+ [0-9:]+  watchdog: killed by the launcher.s watchdog: no STUCK: no row to mark \(step 9 implement is \[P\]\)' <<<"$output"
+  [ "$(_lines)" -eq $((n0 + 1)) ]
+  [[ "$(_detail)" == 'no STUCK: no row to mark (step 9 implement is [P]);'* ]] || { echo "$(_detail)" >&2; return 1; }
+}
+
+# Red-team (redmr): the record's tokens reach the Reason, which ## Log keeps, and the
+# detail; one outside its form reads as an unreadable record, as Kind: does (cd42f36c).
+@test "which row: a dispatch record with a token outside its form reads unreadable and forges nothing" {
+  _stalled 9 implement
+  printf 'v1 a; leftovers 9 implement\n' > "$WDD/dispatch"
+  _old "$WDD/dispatch"
+  _fire
+  [ "$status" -eq 0 ] || { echo "$status $output $stderr" >&2; return 1; }
+  [ "$(_row 9)" = '!' ]
+  [[ "$(_reason)" == *'; dispatch record unreadable; marked 9 implement;'* ]] || { echo "$(_reason)" >&2; return 1; }
+  ! grep -qF 'a; leftovers' "$CK" || return 1
+  ! grep -qF 'a; leftovers' "$(NF)" || return 1
+}
+
 @test "waiting on: STUCK names an unanswered AskUserQuestion, a tool with no result, and the newest subagent's question" {
   _stalled 9 implement
   : > "$TR"; _use "$TR" tu1 AskUserQuestion
@@ -529,21 +583,37 @@ _forged() {
   [ "$(grep -c '^Reason:' "$D/STUCK")" -eq 1 ]
 }
 
-@test "notification: fire's line waits for a held notify lock and lands whole after release" {
+# Red-team M2: fire's line raced against another process's notify_append. While the
+# lock is held, fire (past its STUCK) and a second caller both wait; a fire whose
+# appender ignored the lock would have landed its line and exited inside the 3 s
+# check, which is well inside the appender's 10 s lock wait. After release both
+# lines land whole.
+@test "notification: fire's line and another caller's wait on a held notify lock and land as two whole lines" {
   _stalled 9 implement
   hold_lock wf
   ( bash "$WATCHDOG" fire p Issue-1 --transcript "$TR" --reason r > "$BATS_TEST_TMPDIR/fo" 2>&1
     echo $? > "$BATS_TEST_TMPDIR/frc" ) 3>&- &
-  local f=$!
-  for _ in $(seq 400); do [ -e "$D/STUCK" ] && break; sleep 0.05; done
+  local f=$! o orc=0 events
+  for _ in $(seq 1200); do [ -e "$D/STUCK" ] && break; sleep 0.05; done
   [ -e "$D/STUCK" ] || { release; wait "$f"; cat "$BATS_TEST_TMPDIR/fo" >&2; return 1; }
-  [ "$(_lines)" -eq 0 ]
+  # The second caller: another process appending a hold line for this project.
+  PLUGIN_ROOT="$PLUGIN_ROOT" bash -c '. "$PLUGIN_ROOT/scripts/lib/notify.sh" || exit 4
+    notify_append event=hold project=p issue=Issue-1 step=implement question=/x/STUCK "detail=hold 1"' \
+    3>&- > "$BATS_TEST_TMPDIR/ho" 2>&1 &
+  o=$!
+  sleep 3
+  [ "$(_lines)" -eq 0 ] || { release; wait "$f" "$o"; return 1; }
+  kill -0 "$f" || { release; wait "$o"; cat "$BATS_TEST_TMPDIR/fo" >&2; echo "fire was not waiting" >&2; return 1; }
   release
   wait "$f"
+  wait "$o" || orc=$?
   [ "$(cat "$BATS_TEST_TMPDIR/frc")" -eq 0 ] || { cat "$BATS_TEST_TMPDIR/fo" >&2; return 1; }
-  [ "$(_lines)" -eq 1 ]
+  [ "$orc" -eq 0 ] || { cat "$BATS_TEST_TMPDIR/ho" >&2; return 1; }
   run probe count "$(NF)"
   [ "$status" -eq 0 ]
+  [ "$output" = 2 ]
+  events="$(probe field "$(NF)" 1 event; echo; probe field "$(NF)" 2 event; echo)"
+  [ "$(sort <<<"$events" | tr '\n' ' ')" = 'hold stuck ' ] || { echo "events: $events" >&2; return 1; }
 }
 
 # Final review (Important 1): a launcher that dies while fire runs leaves fire's
@@ -766,6 +836,8 @@ _usage_leg() {
   _usage_leg p a.b --transcript "$TR" --reason r
   _usage_leg p "I$(printf 'x%.0s' {1..64})" --transcript "$TR" --reason r
   _usage_leg p Issue-1 --transcript "$TR"
+  _usage_leg p Issue-1 --transcript "$TR" --reason ' '
+  _usage_leg p Issue-1 --transcript "$TR" --reason $'\t\x01 '
   _usage_leg p Issue-1 --transcript "$TR" --reason r --reason r
   _usage_leg p Issue-1 --transcript "$TR" --reason r --bogus x
   _usage_leg p Issue-1 --reason r
@@ -841,6 +913,20 @@ _usage_leg() {
   _fire
   [ "$status" -eq 5 ]
   [[ "$(_detail)" == "no STUCK: another STUCK at $(_native "$D/STUCK") (kind watchdog);"* ]]
+}
+
+# Red-team (redmr): the own STUCK's Step: is file text too; outside `<N> <name>` it
+# reads unreadable in the mismatch, so it cannot forge the detail's fields.
+@test "re-run: an own STUCK whose Step: is outside <N> <name> reads unreadable and forges nothing" {
+  _stalled 9 implement
+  _fire
+  [ "$status" -eq 0 ]
+  sed -i 's/^Step:        .*/Step:        99 x; leftovers 0; forged/' "$D/STUCK"
+  _fire
+  [ "$status" -eq 0 ]
+  [[ "$(_detail)" == *'; re-run: STUCK kept; row mismatch: the STUCK names step unreadable, the [!] row is 9'* ]] \
+    || { echo "$(_detail)" >&2; return 1; }
+  ! grep -qF 'forged' "$(NF)" || return 1
 }
 
 @test "ambient: fire in the killed session's own environment moves nothing under state/watchdog/<id>/" {

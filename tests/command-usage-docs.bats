@@ -154,6 +154,13 @@ _fire_codes() {
   hdr="$(sed -n '/^# fire exits:$/,/^#$/p' "$W" | sed -E 's/^#( +|$)//' | _fire_codes)"
   [ -n "$spec" ] && [ "$spec" = "$hdr" ] || { echo "spec [$spec] header [$hdr]" >&2; return 1; }
   [ "$spec" = '0 1 2 3 4 5 9 10 11 ' ]
+  # The launcher's exit-code rule, the stuck row's re-run wording and the [P] rule
+  # (red-team, step 16).
+  grep -qF 'authority, not the line: after 1, 5 or 9-11' "$S"
+  grep -qF 'After any `fire` that does not exit 0,' "$S"
+  grep -qF 'each is one `fire` call; a re-run' "$S"
+  ! grep -qF 'each is one kill' "$S" || false
+  grep -qF 'a `[P]` current row is never marked' "$S"
   grep -qF 'records the kill with' "$REPO/README.md"
   run bash "$W"
   [ "$status" -eq 2 ]

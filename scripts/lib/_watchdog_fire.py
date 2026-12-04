@@ -8,7 +8,8 @@ The raw reason comes on stdin, read only when there is no --reason-file. Paths
 arrive in native form (`cygpath -m`). Stdout is binary, LF only, one item per
 line; every field is cleaned so it stays one line:
 
-    reason <cleaned reason>                always first, before the transcript is opened
+    reason <cleaned reason>                always first, before the transcript is opened;
+                                           (reason file blank) when a reason file cleans to nothing
     waiting transcript <tool>              0 or 1
     waiting subagent:<stem> <tool>         0 or 1
     note transcript missing <path> | note transcript unreadable | note subagents unreadable
@@ -19,7 +20,8 @@ Exit 0, whatever the transcript holds; 2 usage.
 A tool_use is pending when it is in the last run of consecutive `assistant`
 records and no later `tool_result` carries its id; the last pending one is
 named. Only `assistant` and `user` records shaped as a dict with a `type`
-string, a dict `message` and a `content` list of dicts count; in the parent
+string, a dict `message` and a `content` list of dicts count, and a `user`
+record whose `content` is a string (a typed prompt), which ends a run; in the parent
 transcript a record whose `isSidechain` is true is skipped. The same rule,
 without that filter, is applied to the newest `*.jsonl` (by mtime) at any depth
 under `<transcript minus .jsonl>/subagents/`.
@@ -97,7 +99,11 @@ def records(lines: list, parent: bool) -> list:
         if not isinstance(msg, dict):
             continue
         content = msg.get("content")
-        if not isinstance(content, list) or not all(isinstance(b, dict) for b in content):
+        if rtype == "user" and isinstance(content, str):
+            # A typed prompt: no tool_result, but it ends the assistant run before it,
+            # so a tool_use an earlier turn abandoned is not named as pending.
+            content = []
+        elif not isinstance(content, list) or not all(isinstance(b, dict) for b in content):
             continue
         if parent and rec.get("isSidechain") is True:
             continue
@@ -183,7 +189,9 @@ def main(argv: list) -> int:
         try:
             with open(reason_file, "rb") as f:
                 raw = f.read(REASON_FILE_MAX_BYTES)
-            emit("reason " + clean_reason(raw))
+            # A file has no usage check: a blank one gets a placeholder, never `reason `.
+            cleaned = clean_reason(raw)
+            emit("reason " + (cleaned if cleaned.strip() else "(reason file blank)"))
         except OSError:
             emit("reason (reason file unreadable)")
             problems.append("problem reason file unreadable")
