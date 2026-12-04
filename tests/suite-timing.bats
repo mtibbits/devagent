@@ -16,14 +16,18 @@ setup_file() {
   # this file inside its 10 s budget; the tests below read their recorded output.
   export SUITE_TIMING_PROBE_TESTS=3
   cp -R "$FX" "$BATS_FILE_TMPDIR/fx"
-  local f="$BATS_FILE_TMPDIR/fx" rc
-  rc=0
+  # The two runs share nothing (different fixture files, output dirs and probe
+  # names), so they run side by side.
+  local f="$BATS_FILE_TMPDIR/fx" rc p1 p2
   (cd "$f" && bash "$ST" profile "$BATS_FILE_TMPDIR/prof" pass.bats skip.bats fail.bats setupfile.bats) \
-    >"$BATS_FILE_TMPDIR/prof.out" 2>"$BATS_FILE_TMPDIR/prof.err" || rc=$?
-  echo "$rc" >"$BATS_FILE_TMPDIR/prof.rc"
-  rc=0
+    >"$BATS_FILE_TMPDIR/prof.out" 2>"$BATS_FILE_TMPDIR/prof.err" &
+  p1=$!
   (cd "$f" && bash "$ST" setup-cost toplevel.bats empty.bats failsetup.bats) \
-    >"$BATS_FILE_TMPDIR/sc.out" 2>"$BATS_FILE_TMPDIR/sc.err" || rc=$?
+    >"$BATS_FILE_TMPDIR/sc.out" 2>"$BATS_FILE_TMPDIR/sc.err" &
+  p2=$!
+  rc=0; wait "$p1" || rc=$?
+  echo "$rc" >"$BATS_FILE_TMPDIR/prof.rc"
+  rc=0; wait "$p2" || rc=$?
   echo "$rc" >"$BATS_FILE_TMPDIR/sc.rc"
 }
 
