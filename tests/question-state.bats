@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
-# Not gitbash-tagged: tagging this file is #1188's (#1197's sharding has
-# landed). Its Windows evidence is the hand-run file in the issue directory.
+# bats file_tags=gitbash
 # tests/question-state.bats — #1244: what a question's state does to the
 # commands around it. An unfinished answer (a `## Answer` block with no
 # `Done:` line) is never asked again: for a blocking record of the step, picked

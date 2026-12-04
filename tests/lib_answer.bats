@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
-# Not gitbash-tagged: tagging this file is #1188's (#1197's sharding has
-# landed). Its Windows evidence is the hand-run file in the issue directory.
+# bats file_tags=gitbash
 # tests/lib_answer.bats — #1244: the read side of an operator answer in
 # scripts/lib/question-actions.sh: a question's state (open, unfinished,
 # done), a key of its `## Answer` block, the list of an issue's questions, the
