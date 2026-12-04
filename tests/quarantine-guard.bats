@@ -255,3 +255,27 @@ event 2026-11-02T12:00:00Z 10" ]
   [ "$(_sha "$STATE")" = "$st" ]
   [ "$(_sha "$D/checklist.md")" = "$cl" ]
 }
+
+@test "park: a path-like issue id is refused with nothing written (#1047)" {
+  local st cl cl8
+  st="$(_sha "$STATE")"
+  cl="$(_sha "$D/checklist.md")"
+  run --separate-stderr bash "$PLUGIN_ROOT/scripts/park.sh" wid ./Issue-7
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "park.sh: invalid issue id './Issue-7' (allowed: A-Za-z0-9 _ -)" ]
+  [ "$(_sha "$D/checklist.md")" = "$cl" ]
+  [ "$(_sha "$STATE")" = "$st" ]
+  # A marked parked issue named through a path is refused the same way.
+  printf 'devagent-quarantine 1\nkey github:github.com/acme/widgets#8\nreason screen\nevent ? ?\n' > "$DEVDOC/Issue-8/QUARANTINE"
+  cl8="$(_sha "$DEVDOC/Issue-8/checklist.md")"
+  run --separate-stderr bash "$PLUGIN_ROOT/scripts/park.sh" wid ./Issue-8
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "park.sh: invalid issue id './Issue-8' (allowed: A-Za-z0-9 _ -)" ]
+  [ "$(_sha "$DEVDOC/Issue-8/checklist.md")" = "$cl8" ]
+}
+
+@test "spike: a path-like issue id is refused (#1047)" {
+  run --separate-stderr bash "$PLUGIN_ROOT/scripts/spike.sh" create wid ./Issue-7
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "spike.sh: invalid issue id './Issue-7' (allowed: A-Za-z0-9 _ -)" ]
+}

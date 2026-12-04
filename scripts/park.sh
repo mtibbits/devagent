@@ -53,6 +53,10 @@ main() {
   issue="${pos[1]:-}"
   [[ -n "$project" ]] || die "project required"
   config_is_project "$project" || die "unknown project '$project'"
+  # #1047: the id names a directory and a state key; refuse a malformed one
+  # before the guard and before any write.
+  [[ -z "$issue" ]] || _state_issue_id_ok "$issue" \
+    || die "invalid issue id '$issue' (allowed: A-Za-z0-9 _ -)"
 
 trust_entry_check "park" "$project"
 quarantine_guard "park" "$project" "$issue"
