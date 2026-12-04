@@ -151,7 +151,9 @@ devAgent/
 │   ├── ci/                  # #1096: gitbash-tagged.sh — selection, the shard split (#1197),
 │   │                        #   run loop, TAP rules and the gate behind
 │   │                        #   .github/workflows/gitbash.yml; gitbash-times.txt holds the
-│   │                        #   per-file weights (#1197)
+│   │                        #   per-file weights (#1197); #1266: suite-timing.sh — the
+│   │                        #   suite's per-file, per-test and per-shard cost (observes
+│   │                        #   only); suite-times.txt holds its dated per-file table
 │   ├── pull.sh, branch.sh, commit.sh, ship.sh, mergetoall.sh,
 │   │   cleanup.sh, sync.sh, statusreport.sh, portfolio.sh, doctor.sh,
 │   │   migrate-checklist-numbering.sh (#558/#885 in-flight upgrade),

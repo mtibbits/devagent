@@ -76,3 +76,146 @@ a new file inherits:
 
 A test that passes serially and fails only under `suite_jobs > 1` is a
 hermeticity defect in that test; fix the test, do not set `suite_jobs = 1`.
+
+## Suite timing
+
+`scripts/ci/suite-timing.sh` (#1266) measures what this suite costs and where the
+time goes: per file, per test, per CI shard. It only observes. It changes no test,
+no shard assignment and no gate, and it runs on Linux only (it reads `/proc` and
+bash's `EPOCHREALTIME`). Its subcommands are `profile` and `report` (one bats
+process per file, one file at a time), `table` (the data file),
+`setup-cost` (what each test pays before and around its body), `host` (CPU
+facts and load), `ci-shards` (shard walls of green CI runs) and `ci-files`
+(per-file summed test times of one CI run, from the `--timing` lines the CI
+shards log). Each subcommand's usage is in the script's header.
+
+Numbers taken on a loaded box are not a baseline. Run the local recipe only when
+no other session is loading the machine, and record `host` before and after.
+
+### Recipe
+
+Run from the repo root. `<out>` is a new, empty directory outside the tree;
+`<Issue-N>` names the issue the run belongs to.
+
+```bash
+# 1. Host facts before.
+scripts/ci/suite-timing.sh host
+
+# 2. The whole suite as devagent runs it, at 6 jobs, timed.
+s=$(date +%s); env DEVAGENT_SUITE_JOBS=6 bash scripts/run-suite.sh devagent <Issue-N>; rc=$?
+echo "wall=$(( $(date +%s) - s ))s rc=$rc"
+
+# 3. Per-file profile: one bats process per file, one file at a time.
+scripts/ci/suite-timing.sh profile <out>/profile $(find tests -maxdepth 1 -name '*.bats' | LC_ALL=C sort)
+scripts/ci/suite-timing.sh report <out>/profile > <out>/report.md
+
+# 4. Setup cost of the ten files with the largest wall (the first ten rows of report.md).
+scripts/ci/suite-timing.sh setup-cost <file>...
+
+# 5. pytest, timed on its own.
+s=$(date +%s); python3 -m pytest tests/ -q -p no:cacheprovider; echo "wall=$(( $(date +%s) - s ))s"
+
+# 6. Host facts after; then the data file.
+scripts/ci/suite-timing.sh host
+scripts/ci/suite-timing.sh table <out>/profile "master <sha7> plus <what else>" > scripts/ci/suite-times.txt
+```
+
+CI, from existing runs (no push needed):
+
+```bash
+gh run list -R mtibbits/devagent --workflow "test suite" --branch master --status success \
+  -L 20 --json databaseId,headSha
+scripts/ci/suite-timing.sh ci-shards -R mtibbits/devagent <run-id>...
+# Per-file summed test times of one run whose shards ran --timing, counted in a
+# tree checked out at that run's commit:
+scripts/ci/suite-timing.sh ci-files -R mtibbits/devagent <run-id> <tree>
+```
+
+### Local baseline, 2026-12-04
+
+- Subject: master 4ba6695 plus the #1266 tool at e9c419b. Later edits confined
+  to the tool, its tests and fixtures, the workflow or docs do not affect other
+  files' walls.
+- Box: `nproc` 8, Intel(R) Core(TM) i7-6770HQ CPU @ 2.60GHz, ext4; bats
+  1.13.0. 1-minute load 0.57 before and 1.02 after; the after reading is the
+  run's own serial cells.
+- `run-suite.sh` at 6 jobs (`DEVAGENT_SUITE_JOBS=6`): wall 1650 s, rc 0. The
+  wall includes run-suite's bounded `ls-remote` of origin and its pytest leg.
+  bats plan 6066, ok 6066, not ok 0; pytest 3511 passed.
+- pytest timed on its own: 56 s, 3511 passed, 13 skipped.
+- Per-file profile, one file at a time: the walls sum to 6720.2 s, of which
+  6337.2 s is inside tests; 78 tests skipped. Its floor, an empty file of 20
+  empty tests, takes 0.8 s.
+
+### 20 slowest files
+
+A dated snapshot: the first 20 rows of `report`'s file table for the baseline
+above. All 293 files are in `scripts/ci/suite-times.txt`. "outside tests s" is
+the file's wall minus its tests: bats start-up, `setup_file`/`teardown_file`,
+and each test's process start and file re-sourcing.
+
+| file | wall s | tests s | outside tests s | tests | skips |
+|---|--:|--:|--:|--:|--:|
+| mergemr.bats | 707.2 | 691.0 | 16.2 | 191 | 0 |
+| doctor-prereqs.bats | 225.5 | 223.7 | 1.8 | 24 | 0 |
+| doctor.bats | 208.3 | 205.1 | 3.3 | 50 | 0 |
+| cleanup.bats | 206.3 | 198.6 | 7.7 | 96 | 1 |
+| preship-deferred-parse.bats | 152.5 | 151.1 | 1.4 | 24 | 0 |
+| sow-release.bats | 132.9 | 131.5 | 1.4 | 20 | 0 |
+| next.bats | 130.2 | 123.9 | 6.3 | 98 | 0 |
+| merge-forward.bats | 130.0 | 127.0 | 3.1 | 58 | 0 |
+| human-pass.bats | 126.2 | 125.0 | 1.2 | 19 | 0 |
+| pull.bats | 118.3 | 113.2 | 5.1 | 86 | 0 |
+| preship-evidence.bats | 114.9 | 110.0 | 4.9 | 79 | 0 |
+| ship.bats | 104.8 | 101.9 | 2.9 | 49 | 0 |
+| provenance-pull.bats | 98.8 | 97.5 | 1.3 | 20 | 0 |
+| backend-contract.bats | 96.1 | 95.5 | 0.6 | 11 | 0 |
+| wbs.bats | 96.1 | 87.7 | 8.4 | 107 | 0 |
+| claims-check.bats | 95.2 | 90.1 | 5.0 | 80 | 0 |
+| doctor-capacity.bats | 93.7 | 92.4 | 1.3 | 17 | 0 |
+| floor-pull.bats | 84.4 | 83.0 | 1.4 | 21 | 0 |
+| suite-platform.bats | 82.1 | 79.3 | 2.8 | 46 | 0 |
+| trusted-comments-pull.bats | 74.3 | 73.0 | 1.3 | 21 | 0 |
+
+### Setup cost
+
+`setup-cost` over the ten files above with the largest wall, same box and
+subject. "setup ms per test" is the median per-test time a file's `setup` and
+`teardown` add (a probe file with the hooks against a control without them);
+"outside ms per test" is the remaining per-test cost outside the test body;
+"estimate s" is (setup + outside) × tests, what that per-test cost adds up to
+across the file; "once ms" is the one-time remainder, and its negative
+values are noise of a few hundred ms.
+
+| file | setup ms per test | outside ms per test | tests | estimate s | once ms |
+|---|--:|--:|--:|--:|--:|
+| mergemr.bats | 299 | 21 | 191 | 61.1 | 14 |
+| doctor-prereqs.bats | 613 | 45 | 24 | 15.8 | -408 |
+| doctor.bats | 612 | 30 | 50 | 32.1 | 249 |
+| cleanup.bats | 190 | 29 | 96 | 21.0 | 146 |
+| preship-deferred-parse.bats | 70 | 55 | 24 | 3.0 | -1089 |
+| sow-release.bats | 101 | 16 | 20 | 2.3 | 280 |
+| next.bats | 39 | 34 | 98 | 7.2 | -293 |
+| merge-forward.bats | 246 | 8 | 58 | 14.7 | 277 |
+| human-pass.bats | 67 | 9 | 19 | 1.4 | 302 |
+| pull.bats | 34 | -1 | 86 | 2.9 | 302 |
+
+### CI
+
+The bats shards' walls on nine green `master` runs (`ci-shards`, read
+2026-12-03). The rows span different shard memberships, since each added file
+moves every file after it one shard on, so they are not like for like.
+
+| run | commit | files | shard 1 s | shard 2 s | shard 3 s | shard 4 s | slowest |
+|---|---|--:|--:|--:|--:|--:|---|
+| 47221352364 | 4ba6695 | 292 | 783 | 633 | 855 | 304 | 855 s (shard 3) |
+| 47033179901 | 151a00b | 288 | 523 | 656 | 577 | 626 | 656 s (shard 2) |
+| 47020861968 | e6d7900 | 288 | 634 | 661 | 491 | 657 | 661 s (shard 2) |
+| 46890192228 | 1206ac2 | 284 | 623 | 927 | 461 | 987 | 987 s (shard 4) |
+| 46889942334 | 8312739 | 284 | 434 | 995 | 493 | 934 | 995 s (shard 2) |
+| 46806257229 | 3fb93c4 | 282 | 544 | 742 | 382 | 781 | 781 s (shard 4) |
+| 46801071125 | afe66ad | 282 | 643 | 1114 | 535 | 562 | 1114 s (shard 2) |
+| 46792283951 | 4e9d020 | 282 | 738 | 754 | 365 | 607 | 754 s (shard 2) |
+| 46783218141 | c4a1387 | 280 | 418 | 625 | 566 | 845 | 845 s (shard 4) |
+
+median of the slowest shard over 9 green runs: 845 s
