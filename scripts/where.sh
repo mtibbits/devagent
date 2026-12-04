@@ -48,6 +48,19 @@ _report_questions() {
   [[ -z "$report" ]] || printf 'Questions:\n%s\n' "$report"
 }
 
+# _next_stops <issue-dir> <step> (#1244): 0 iff /devagent:next would stop
+# before <step> on a question: a question STUCK, or <step>'s unfinished or
+# unreadable blocking record (question_unfinished_record). A list that cannot
+# be read counts as a stop: "cannot tell" is never "go on".
+_next_stops() {
+  question_present "$1" || return 1
+  if [[ -e "$1/STUCK" || -L "$1/STUCK" ]] && [[ "$(stuck_kind "$1")" == question ]]; then
+    return 0
+  fi
+  question_unfinished_record "$1" "$2" || return 0
+  [[ -n "$_QU_STATE" ]]
+}
+
 # _report_stall <issue_dir> [<row>] (#880): print the STUCK: section. <row>, when
 # given, is checklist_describe_row's text for the [!] row, so a row in an older
 # revision block is named with its block.
@@ -129,9 +142,10 @@ main() {
   fi
 
   # #1244: /devagent:next does not advance an issue held on a question (a
-  # question STUCK); the Answer: line of its report stands in place of the hint.
-  if ! [[ -e "$issue_dir/STUCK" || -L "$issue_dir/STUCK" ]] \
-     || [[ "$(stuck_kind "$issue_dir")" != question ]]; then
+  # question STUCK), nor past the current step's unfinished or unreadable
+  # blocking record; the report's Answer:/Finish: line stands in place of the
+  # hint. The file tests come first, so neither check forks without a question.
+  if ! _next_stops "$issue_dir" "$cur_name"; then
     echo
     echo "Run /devagent:next to execute the next step."
   fi

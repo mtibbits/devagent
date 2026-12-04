@@ -253,7 +253,8 @@ question_number() {
 
 # _question_scan <file> [<Key>]: the ONE reader of a `## Answer` block. CR is
 # stripped; the block is every line after the first line equal to `## Answer`,
-# and `^<Key>:[ ]+(.+)$` is matched only there. Sets _QS_STATE — `open`: no
+# and `^<Key>:[ ]+([^ ].*)$` is matched only there (a label with only padding
+# after it has no value). Sets _QS_STATE — `open`: no
 # such line; `unfinished`: the line and no `Done:` match; `done`: a `Done:`
 # match — and _QS_VALUE, the first <Key> match (empty when there is none or no
 # <Key> was given). Returns 1, both empty, for a file it cannot read (missing,
@@ -261,7 +262,7 @@ question_number() {
 # never read them across a `$( ... )`.
 _question_scan() {
   local LC_ALL=C key="${2:-}" line on=0 fin=0
-  local val_re='^[ ]+(.+)$' done_re='^Done:[ ]+.+$'
+  local val_re='^[ ]+([^ ].*)$' done_re='^Done:[ ]+[^ ]'
   local -a body=()
   _QS_STATE="" _QS_VALUE=""
   [[ -f "$1" && -r "$1" ]] || return 1
@@ -347,11 +348,16 @@ question_open_record() {
 # record's file-name number and the STUCK's question_number, else `-` (sorted
 # first). <step> is the `Step:` header's name; for a record with no readable
 # header, its file name's; else `-`. `notify-only` iff the header has
-# `Blocking: no`. No field is empty. 1 when <issue-dir> is not a directory.
+# `Blocking: no`. No field is empty. 1 when <issue-dir> is not a directory, or
+# when it has a `questions` entry that is not a directory it can list: "cannot
+# tell" is never "no questions".
 question_list() {
   local d="$1" f name nn snn="" state step kind key i j word='^[^[:space:]]+$'
   local -a files=() nums=() names=() keys=() rows=()
   [[ -d "$d" ]] || return 1
+  if [[ -e "$d/questions" || -L "$d/questions" ]]; then
+    [[ -d "$d/questions" && -r "$d/questions" && -x "$d/questions" ]] || return 1
+  fi
   if [[ -e "$d/STUCK" || -L "$d/STUCK" ]] && [[ "$(stuck_kind "$d")" == question ]]; then
     snn="$(question_number "$d/STUCK")" || snn=""
     files+=("$d/STUCK") nums+=("${snn:--}") names+=("")
@@ -417,8 +423,9 @@ question_unfinished_record() {
 # the highest number. If <issue-dir>/checklist.md holds that number's acted-on
 # entry it prints nothing: the newest answer hides every older one, acted on
 # or not. Returns 0; 2, printing nothing, unless it is given two arguments or
-# two and one of the flags; 1, printing nothing, when the list fails, or when
-# checklist.md is there and cannot be read (a missing one holds no entry).
+# two and one of the flags; 1, printing nothing, when the list fails, when
+# checklist.md is there and cannot be read (a missing one holds no entry), or
+# when the answer's `Option:` value is not an option id.
 answer_for_step() {
   local d="${1:-}" step="${2:-}" want="" list state nn st kind path best="" bestn="" opt rc=0
   (( $# == 2 || $# == 3 )) || return 2
@@ -446,17 +453,21 @@ answer_for_step() {
     return 1
   fi
   opt="$(question_answer_value "$best" Option)"
+  # An option id has the options grammar's shape (QUESTION_OPTION_RE), and
+  # `(none)` is a text-only answer; any other value is "cannot tell", never
+  # forwarded to the step.
+  [[ -z "$opt" || "$opt" == "(none)" || "$opt" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || return 1
   printf '%s\t%s\n' "$best" "${opt:-(none)}"
 }
 
 # ---- what waits on the operator (#1244) ------------------------------------
 
-# question_present <issue-dir>: 0 iff the directory has a STUCK (of any shape,
-# a dangling link included) or a questions/ directory: something question_list
-# could list. Bash file tests only, so a display calls it before anything that
+# question_present <issue-dir>: 0 iff the directory has a STUCK or a
+# `questions` entry (of any shape, a dangling link included): something
+# question_list could list, or would refuse to. Bash file tests only, so a display calls it before anything that
 # forks.
 question_present() {
-  [[ -e "$1/STUCK" || -L "$1/STUCK" || -d "$1/questions" ]]
+  [[ -e "$1/STUCK" || -L "$1/STUCK" || -e "$1/questions" || -L "$1/questions" ]]
 }
 
 # question_report <project> <issue> <issue-dir> <indent>: what waits on the

@@ -372,6 +372,19 @@ EOF
   [ "$n" -eq 2 ]
 }
 
+@test "next: a questions entry that is not a directory it can list stops the call with exit 1 and dispatches nothing" {
+  _step 0 0
+  : > "$D/questions"
+  local before
+  before="$(_snap)"
+  run --separate-stderr "$TREE/scripts/next.sh" toy --auto
+  [ "$status" -eq 1 ]
+  [[ "$output" != *dispatch:* ]]
+  [[ "$stderr" == *"cannot list the questions of $D"* ]]
+  [ "$(_runs)" = 0 ]
+  [ "$(_snap)" = "$before" ]
+}
+
 # ---- next.sh: the stop after a script step ran -------------------------------
 
 @test "next: a failing script step keeps its exit when it leaves an unfinished record" {
@@ -532,10 +545,11 @@ STATUS_PLAIN="── toy ──
   [ -z "$output" ]
   run question_present "$BATS_TEST_TMPDIR/absent"
   [ "$status" -eq 1 ]
-  # A file named questions is not a questions/ directory.
+  # A file named questions counts: question_list refuses it, never lists it as
+  # "no questions".
   : > "$D/questions"
   run question_present "$D"
-  [ "$status" -eq 1 ]
+  [ "$status" -eq 0 ]
   rm "$D/questions"
   mkdir "$D/questions"
   run question_present "$D"
@@ -767,7 +781,7 @@ STATUS_PLAIN="── toy ──
   # The readers are wired: with a questions/ directory the report is asked for.
   mkdir "$D/questions"
   run --separate-stderr "$TREE/scripts/where.sh" toy
-  [ "$stderr" = "question_report ran" ]
+  [ "$stderr" = "question_report ran"$'\n'"question_list ran" ]
   run --separate-stderr "$TREE/scripts/status.sh" toy
   [ "$stderr" = "question_report ran" ]
 }
@@ -828,6 +842,39 @@ STATUS_PLAIN="── toy ──
   run question_report toy Issue-7 "$D" ""
   [ "$status" -eq 0 ]
   [ "$output" = "unreadable question: Issue-7 -: $D/STUCK" ]
+}
+
+@test "where: an unfinished or unreadable record for the current step drops the next hint; one for another step keeps it" {
+  local rec="$D/questions/01-improve.md"
+  _rec "$D" improve 01
+  _block "$rec" a "(none)"
+  run --separate-stderr "$S/where.sh" toy
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"  unfinished answer: Issue-7 01 at improve: $rec"* ]]
+  [ "${lines[-1]}" = "Next step: 6 (prune)" ]
+  [[ "$output" != *"Run /devagent:next"* ]]
+  [ -z "$stderr" ]
+  # Unreadable: a directory in the record's place.
+  rm "$rec"
+  mkdir "$rec"
+  run --separate-stderr "$S/where.sh" toy
+  [ "$status" -eq 0 ]
+  [ "${lines[-1]}" = "Next step: 6 (prune)" ]
+  [[ "$output" != *"Run /devagent:next"* ]]
+  # A questions entry that cannot be listed: a warning, and no hint.
+  rm -rf "$D/questions"
+  : > "$D/questions"
+  run --separate-stderr "$S/where.sh" toy
+  [ "$status" -eq 0 ]
+  [ "${lines[-1]}" = "Next step: 6 (prune)" ]
+  [[ "$stderr" == *"where.sh: WARNING: "* ]]
+  # An unfinished record for another step leaves the hint.
+  rm "$D/questions"
+  _rec "$D" commit 01
+  _block "$D/questions/01-commit.md" a "(none)"
+  run --separate-stderr "$S/where.sh" toy
+  [ "$status" -eq 0 ]
+  [ "${lines[-1]}" = "Run /devagent:next to execute the next step." ]
 }
 
 @test "where/status: a report that fails warns and the command goes on" {

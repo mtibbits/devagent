@@ -102,7 +102,7 @@ C="$REPO/commands"
   F="$REPO/skills/next/SKILL.md"
   local line
   line="$(awk '/^---$/{c++; next} c>=2{print}' "$F" | grep -F '`ASK: <path>`')"
-  grep -qF '`UNFINISHED ANSWER:` / `UNREADABLE QUESTION:` mean held: relay the path and stop; never run the printed `Finish:` line yourself.' <<< "$line"
+  grep -qF '`UNFINISHED ANSWER:` / `UNREADABLE QUESTION:` are stops: relay the path and stop; never run the printed `Finish:` line yourself.' <<< "$line"
 }
 
 # --- #962: the question STUCK, its answer line and Standing answers are documented --
@@ -168,7 +168,7 @@ _spec_sec() {
   grep -qF '`open`' <<< "$s53"
   grep -qF '`unfinished`' <<< "$s53"
   grep -qF '`done`' <<< "$s53"
-  grep -qF '^<Key>:[ ]+(.+)$' <<< "$s53"
+  grep -qF '^<Key>:[ ]+([^ ].*)$' <<< "$s53"
   grep -qF '`unreadable`' <<< "$s53"
   # §6.5: the report lines where and status share.
   grep -qF 'held: <issue> question <NN> at <step> [<row mark>]: <STUCK path>' <<< "$s65"

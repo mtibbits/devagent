@@ -122,9 +122,11 @@ takes no lock. Branch on its exit:
 - `0` with the line: act on that answer, then log it (below).
 - `0` with nothing: there is no answer to act on.
 - `1`: it could not tell (the project's devdoc directory does not resolve, the
-  questions cannot be listed, or the checklist log is there and cannot be
-  read), and stderr says why. Stop and report; do not act and do not ask.
-- `2`: a wrong call; the usage line is on stderr.
+  questions cannot be listed, the checklist log is there and cannot be read,
+  or the answer's `Option:` is neither an option id nor `(none)`), and stderr
+  says why. Stop and report; do not act and do not ask.
+- `2`: a wrong call, a step the issue's checklist does not name included; the
+  usage line is on stderr.
 
 After acting, log it, so that the answer is not returned again:
 

@@ -14,9 +14,10 @@
 # alone, never from the active issue. Spec §7.6.
 #
 # Exits: 0 with the line or with nothing; 2 a usage error (the usage line on
-# stderr, nothing on stdout); 1 it cannot tell (the project's devdoc directory
-# does not resolve, the questions cannot be listed, or the issue's
-# checklist.md is there and cannot be read): stop and report.
+# stderr, nothing on stdout), a step the issue's checklist does not name
+# included; 1 it cannot tell (the project's devdoc directory does not resolve,
+# the questions cannot be listed, the issue's checklist.md is there and cannot
+# be read, or the answer's `Option:` is not an option id): stop and report.
 
 set -euo pipefail
 
@@ -68,8 +69,13 @@ config_is_project "$project" || _usage
 devdoc="$(project_devdoc_dir "$project")" || exit 1
 issue_dir="${devdoc%/}/$issue"
 [[ -d "$issue_dir" ]] || _usage
+# A step the issue's checklist does not name (a misspelling) is a usage error,
+# never "no answer": the step would ask again. As hold.sh's --step check.
+if [[ -f "$issue_dir/checklist.md" && -r "$issue_dir/checklist.md" ]]; then
+  checklist_active_step_state_by_name "$issue_dir/checklist.md" "$step" > /dev/null 2>&1 || _usage
+fi
 
 rc=0
 line="$(answer_for_step "$issue_dir" "$step" ${flag:+"$flag"})" || rc=$?
-(( rc == 0 )) || die "cannot list the questions in $issue_dir, or cannot read its checklist.md"
+(( rc == 0 )) || die "cannot tell: the questions in $issue_dir cannot be listed, its checklist.md cannot be read, or the answer's Option: is not an option id"
 [[ -z "$line" ]] || printf '%s\n' "$line"

@@ -22,8 +22,9 @@ line once it has an answer). `open question:` is a question record not yet
 answered (`(notify-only)` when it blocks nothing), `unfinished answer:` one
 whose answer was started and not finished, with its `Finish:` line, and
 `unreadable question:` one that cannot be read; each names the record's path.
-While the active issue is held, the `Run /devagent:next` hint is left out:
-the `Answer:` line is what moves the issue. Relay these lines; an `Answer:`
+While the active issue is held, or the current step has an unfinished or
+unreadable blocking record, the `Run /devagent:next` hint is left out (`next`
+would stop there): the `Answer:` or `Finish:` line is what moves the issue. Relay these lines; an `Answer:`
 or `Finish:` line is the operator's to run (`/devagent:answer` arrives with
 #964). The forms are in spec §6.5.
 

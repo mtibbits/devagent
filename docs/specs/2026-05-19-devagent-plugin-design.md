@@ -1264,8 +1264,10 @@ frees its number. The answer line is read only after `## How to answer`.
 - `done`: a `Done:` line after it.
 
 The reader strips CR, finds the first line equal to `## Answer`, and matches
-`^<Key>:[ ]+(.+)$` only after it. So a `Done:` line in `## Evidence`, or inside
-a `Text:` value, finishes nothing, and a `## Answers` heading is not an answer.
+`^<Key>:[ ]+([^ ].*)$` only after it. So a `Done:` line in `## Evidence`, or inside
+a `Text:` value, finishes nothing, a `## Answers` heading is not an answer, and
+a label with only padding after it has no value: a blank `Done:` finishes
+nothing.
 `question_state <file>` in `scripts/lib/question-actions.sh` is the one
 definition, and every caller reads it: it prints the state, and for a file it
 cannot read it prints nothing and returns 1, which a caller treats as
@@ -1569,9 +1571,11 @@ is shown as before.
 
 `/devagent:where` prints `Questions:` and the active issue's report, indented
 two spaces, after `Current step:` (or after `All steps complete.`), and
-nothing when the report is empty. While the active issue is held it leaves
-out the `Run /devagent:next to execute the next step.` hint: the report's
-`Answer:` line is what moves the issue. Under its `Parked:` line it prints
+nothing when the report is empty. While the active issue is held, and while
+the current step has an unfinished or unreadable blocking record (or its
+questions cannot be listed), it leaves out the `Run /devagent:next to execute
+the next step.` hint, because `next` would stop there: the report's `Answer:`
+or `Finish:` line is what moves the issue. Under its `Parked:` line it prints
 each parked issue's report, indented two spaces. `/devagent:status` prints the
 active issue's report under its `Active:` line, after the `STUCK:` line it
 keeps, and each parked issue's under `Parked:`, all indented four spaces. With
@@ -3287,12 +3291,15 @@ and answers the same with the unattended marker set.
 
 - `0`: the line, or nothing when the step has no answer to act on.
 - `1`: it cannot tell: the project's devdoc directory does not resolve, the
-  questions cannot be listed, or the checklist log (`checklist.md`) is there
-  and cannot be read. A message is on stderr and nothing on stdout. The caller
+  questions cannot be listed (a `questions` entry that is not a directory it
+  can list included), the checklist log (`checklist.md`) is there and cannot
+  be read, or the answer's `Option:` value is neither an option id nor
+  `(none)`. A message is on stderr and nothing on stdout. The caller
   stops and reports, and never takes this for "no answer".
 - `2`: a usage error: not exactly three words beside the flag, an empty step,
   an unknown flag or a second one, an issue id that is not one path component,
-  an unknown project, an issue with no directory. The line
+  an unknown project, an issue with no directory, a step the issue's
+  checklist does not name. The line
   `answer-for-step.sh: usage: answer-for-step.sh <project> <issue> <step> [--blocking | --notify-only]`
   is on stderr and nothing on stdout.
 

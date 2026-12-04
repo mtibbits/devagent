@@ -198,7 +198,9 @@ question_stop() {
   local step="$1" after="${2:-0}" code row qstep nn rc err rec
   local stuck="$issue_dir/STUCK"
   # Runs on every dispatch: with no STUCK and no questions/ to read, no forks.
-  [[ -e "$stuck" || -L "$stuck" ]] || [[ -n "$step" && -d "$issue_dir/questions" ]] || return 0
+  if ! [[ -e "$stuck" || -L "$stuck" ]]; then
+    [[ -n "$step" ]] && question_present "$issue_dir" || return 0
+  fi
   if [[ "$(stuck_kind "$issue_dir")" == question ]]; then
     _oq_code
     row="$(question_step_row "$stuck" || true)"

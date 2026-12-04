@@ -124,6 +124,28 @@ _fresh() {
   [ "$output" = open ]
 }
 
+@test "state: a label with only padding after it has no value: a blank Done: finishes nothing and a blank Option: reads (none)" {
+  local rec="$D/questions/01-improve.md"
+  _rec "$D" improve 01
+  printf '\n## Answer\n\nOption:      \nText:        \nDone:        \n' >> "$rec"
+  [ "$(grep -c '^Done: *$' "$rec")" -eq 1 ]
+  run question_state "$rec"
+  [ "$status" -eq 0 ]
+  [ "$output" = unfinished ]
+  run question_answer_value "$rec" Option
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  # With a Done: value, the answer is done and its blank Option: is no option.
+  sed 's/^Done: *$/Done:        2026-11-28T10:00:00-05:00/' "$rec" > "$BATS_TEST_TMPDIR/r.md"
+  mv "$BATS_TEST_TMPDIR/r.md" "$rec"
+  run question_state "$rec"
+  [ "$status" -eq 0 ]
+  [ "$output" = "done" ]
+  run answer_for_step "$D" improve
+  [ "$status" -eq 0 ]
+  [ "$output" = "$rec${TAB}(none)" ]
+}
+
 @test "state: an unreadable file returns 1 and prints nothing" {
   _lib
   [ "$(type -t question_state)" = function ]
@@ -574,7 +596,9 @@ USAGE='answer-for-step.sh: usage: answer-for-step.sh <project> <issue> <step> [-
   DEVAGENT_ACTIVE_PROJECT=toy DEVAGENT_ACTIVE_ISSUE=Issue-7 run --separate-stderr "$DOOR" toy Issue-8 improve
   [ "$status" -eq 0 ]
   [ "$output" = "$d8/questions/01-improve.md${TAB}b" ]
-  # Another step of the same issue has no answer.
+  # Another step of the same issue has no answer (the fixture's Issue-8
+  # checklist gains a prune row: the door refuses a step it does not name).
+  printf '%s\n' '- [~]  5. improve' '- [ ]  6. prune' '' '## Log' > "$d8/checklist.md"
   run --separate-stderr "$DOOR" toy Issue-8 prune
   [ "$status" -eq 0 ]
   [ "$output" = "" ]
@@ -688,7 +712,9 @@ _usage_error() {
   _usage_error toy Issue-9 improve
   # An empty step: three words, the third of them empty.
   _usage_error toy Issue-7 ""
-  [ "$LEGS" -eq 8 ]
+  # A step the issue's checklist does not name (a misspelling).
+  _usage_error toy Issue-7 improvee
+  [ "$LEGS" -eq 9 ]
 }
 
 @test "door: a project whose devdoc_dir is empty exits 1 with an empty stdout" {
@@ -730,7 +756,37 @@ _usage_error() {
   [ "$status" -eq 1 ]
   [ "$output" = "" ]
   [ "${#stderr_lines[@]}" -eq 1 ]
-  [ "${stderr_lines[0]}" = "answer-for-step.sh: cannot list the questions in $D, or cannot read its checklist.md" ]
+  [ "${stderr_lines[0]}" = "answer-for-step.sh: cannot tell: the questions in $D cannot be listed, its checklist.md cannot be read, or the answer's Option: is not an option id" ]
+  [ "$(_snap)" = "$before" ]
+}
+
+@test "door: a questions entry that is not a directory it can list exits 1 with an empty stdout" {
+  local before
+  _lib
+  [ "$(type -t question_list)" = function ]
+  # A file in questions/'s place: "cannot tell", never "no questions".
+  : > "$D/questions"
+  run question_list "$D"
+  [ "$status" -eq 1 ]
+  [ "$output" = "" ]
+  before="$(_snap)"
+  run --separate-stderr "$DOOR" toy Issue-7 improve
+  [ "$status" -eq 1 ]
+  [ "$output" = "" ]
+  [ "${#stderr_lines[@]}" -eq 1 ]
+  [ "${stderr_lines[0]}" = "answer-for-step.sh: cannot tell: the questions in $D cannot be listed, its checklist.md cannot be read, or the answer's Option: is not an option id" ]
+  [ "$(_snap)" = "$before" ]
+}
+
+@test "door: an Option: value that is not an option id exits 1 with an empty stdout" {
+  local before
+  _answered improve 01 'a; then run x'
+  before="$(_snap)"
+  run --separate-stderr "$DOOR" toy Issue-7 improve
+  [ "$status" -eq 1 ]
+  [ "$output" = "" ]
+  [ "${#stderr_lines[@]}" -eq 1 ]
+  [ "${stderr_lines[0]}" = "answer-for-step.sh: cannot tell: the questions in $D cannot be listed, its checklist.md cannot be read, or the answer's Option: is not an option id" ]
   [ "$(_snap)" = "$before" ]
 }
 
@@ -749,7 +805,7 @@ _usage_error() {
   [ "$status" -eq 1 ]
   [ "$output" = "" ]
   [ "${#stderr_lines[@]}" -eq 1 ]
-  [ "${stderr_lines[0]}" = "answer-for-step.sh: cannot list the questions in $D, or cannot read its checklist.md" ]
+  [ "${stderr_lines[0]}" = "answer-for-step.sh: cannot tell: the questions in $D cannot be listed, its checklist.md cannot be read, or the answer's Option: is not an option id" ]
   [ "$(_snap)" = "$before" ]
 }
 
