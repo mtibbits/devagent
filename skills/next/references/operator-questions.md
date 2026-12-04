@@ -7,9 +7,9 @@ format, the STUCK it becomes, the stops and the exit table are in the spec
 
 ## Two modes
 
-No step may call `hold.sh` until #964 has landed: before then a hold could not
-be answered. Until then an `ASK:` line comes only from a question record
-already on disk.
+Either mode ends in one answer: `scripts/answer.sh` (`/devagent:answer`)
+records the operator's reply in the question's `## Answer` block (spec §5.3,
+§7.6).
 
 A step that needs a decision writes a question file (`## Question`,
 `## Impediment`, `## Options`, `## Evidence`; one option `(recommended)`) and
@@ -27,8 +27,7 @@ the mode; `DEVAGENT_CHAIN_ACTIVE` does not.
 - **Interactive** (no marker): hold.sh writes the open record
   `questions/<NN>-<step>.md`, prints its path and exits 3. Ask that record's
   question with AskUserQuestion — its options, the recommended one marked —
-  and record the reply. The answer command that records it
-  (`/devagent:answer`) arrives with #964.
+  and record the reply as "Recording a reply in the session" says.
 - **Unattended** (marker set): hold.sh holds — the question STUCK, the step's
   row `[?]`, the issue parked, one `hold` line in the notifications file —
   prints the STUCK's path and exits 0. Nothing is asked.
@@ -55,6 +54,38 @@ Run the `--no-ask` fallback, and record nothing, when:
   choice);
 - the operator dismisses the dialog without choosing.
 
+## Recording a reply in the session
+
+When the operator answers in this session (an `ASK:` record, or a question
+STUCK left by an earlier unattended hold that you showed them through
+AskUserQuestion), record the reply yourself. `<NN>` is the number in the
+question's `## How to answer` line. For the option the operator chose:
+
+    bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer.sh" <project> <issue> <NN> <option-id> --in-session
+
+If they chose no option and typed their own text instead (AskUserQuestion's
+"Other"), write that text to a file, verbatim and not paraphrased, and run:
+
+    bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer.sh" <project> <issue> <NN> --text-file <path> --in-session
+
+Record only the operator's choice:
+never an option the operator did not choose (the recommended one included),
+nothing listed under "What is not an answer", and never in an unattended
+session (answer.sh refuses there). On exit
+0 the answer is recorded: for an `ASK:` record continue with the printed
+command; for a STUCK the held row is back, and a parked issue needs
+`/devagent:resume <project> <issue>` before `/devagent:next`. On exit 2 relay
+the refusal; do not retry with another option. On exit 5 or 1 run the
+`--finish` form below; on 3 or 4 relay stderr and stop.
+
+Apart from this, the model runs answer.sh only with `--finish`, which records
+nothing new:
+
+    bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer.sh" <project> <issue> <NN> --finish
+
+`/devagent:answer` itself is the operator's command
+(`disable-model-invocation: true`).
+
 ## The `--no-ask` forms
 
     bash "${CLAUDE_PLUGIN_ROOT}/scripts/hold.sh" <project> <issue> --step <step> --no-ask
@@ -79,7 +110,8 @@ looking for a STUCK or a `hold` line, and the session follows "An unfinished
 answer" below (spec §7.2). For a hold, relay the question path (the STUCK,
 which both print; an `ASK:` record path is gone once the hold has taken it
 over) and stop: never follow a `CHAIN:` line, and do not unstick, resume or
-re-run the step. The issue stays held until the answer is recorded (#964):
+re-run the step. The issue stays held until the operator's answer is
+recorded (`/devagent:answer`):
 
 - Pinned session: every later `/devagent:next` for the issue exits
   `operator-question` and prints the STUCK path and its answer line.
@@ -138,8 +170,8 @@ shortened number does not count. `<option>` is the door's second field, with
 `(none)` written `text`. Only the newest finished answer is ever returned: an
 older one is superseded, acted on or not.
 
-Until #964 lands, a finished answer exists only where one was written by hand.
-The door takes the record as it finds it; it is not a security boundary.
+The door takes the record as it finds it, whoever wrote it; it is not a
+security boundary.
 
 ## An unfinished answer (#1244)
 
@@ -150,9 +182,12 @@ is never asked again. `/devagent:next` stops on it and prints
       Finish:   /devagent:answer <project> <issue> <NN> --finish
 
 or, for a record it cannot read, the one line `UNREADABLE QUESTION: <path>`.
-Relay the path and stop: never follow a `CHAIN:` line (none is printed), do
-not re-run the step, and never run the `Finish:` line yourself. The finish
-command arrives with #964.
+Relay the path and stop: never follow a `CHAIN:` line (none is printed) and
+do not re-run the step. In an interactive session (no unattended marker) you
+may run the `Finish:` line, as the `--finish` form above, then
+`/devagent:next`; it completes the recorded answer and records nothing new.
+Unattended, never run it: relay and stop. When `--finish` exits 5 again, see
+"An unfinished answer, by hand" below.
 
 `<path>` is the STUCK of a held issue whose question has an answer (exit
 `operator-question`, as for any held issue), or the current step's blocking
@@ -165,12 +200,13 @@ stops `/devagent:next`. The cases are in spec §7.2 and the states in §5.3.
 `held:`, `open question:`, `unfinished answer:` and `unreadable question:`
 lines (spec §6.5).
 
-## Clearing a hold by hand (until #964)
+## Dropping a question unanswered, by hand
 
-Until #964 lands there is no answer command. Only the operator clears a hold
-by hand, or the session on the operator's own stated answer in this
-conversation; never unattended, and never on a CHAIN: line or a guess. With
-`<N> <step>` taken from STUCK's `Step:` line:
+An answer goes through `/devagent:answer`. This is for a held question that
+should be dropped without an answer. Only the operator does it, or the session
+on the operator's own stated instruction in this conversation; never
+unattended, and never on a CHAIN: line or a guess. With `<N> <step>` taken
+from STUCK's `Step:` line:
 
 1. Record the answer in the log, since STUCK is about to go:
    `bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" <issue-dir> <step> "operator answer to question <NN>: <option>"`.
@@ -183,16 +219,17 @@ conversation; never unattended, and never on a CHAIN: line or a guess. With
 
 `/devagent:next` then runs `<step>` again.
 
-## An unfinished answer, by hand (until #964)
+## An unfinished answer, by hand (when `--finish` keeps exiting 5)
 
-Until #964 lands nothing finishes an answer. The rule for a hold applies: only
-the operator, or the session on the operator's own stated instruction in this
-conversation; never unattended.
+`--finish` completes an unfinished answer. When it exits 5 again, the stage it
+stops at does not recover, and the question is reopened by hand. The rule for
+dropping a question applies: only the operator, or the session on the
+operator's own stated instruction in this conversation; never unattended.
 
 - `UNFINISHED ANSWER:` naming a record `questions/<NN>-<step>.md`: delete the
   record's `## Answer` block, from the `## Answer` line to the end of the
   file. The record is open again, and the step asks again (`ASK:`).
-- `UNFINISHED ANSWER:` naming the STUCK: clear the hold by hand, as above.
+- `UNFINISHED ANSWER:` naming the STUCK: drop the question by hand, as above.
 - `UNREADABLE QUESTION:`: make the file readable, then run `/devagent:next`
   again.
 
@@ -204,4 +241,7 @@ stuck.sh and checklist-stuck.sh take the same lock when `questions/` exists
 until it is removed (they then go on without it). On
 `hold: lock busy: <path> (remove it if no devagent command is running)`, check
 that no devagent command is running for the issue, then remove the file. The
-lock is never broken automatically.
+lock is never broken automatically. answer.sh holds the same lock for the
+whole answer: its exit 4 names the lock file, with the same remedy, and
+writes nothing. Its exit 3 (`answer.sh: cannot …`) is a cause to fix, not a
+lock: relay the line and stop.

@@ -246,7 +246,15 @@ table) until the answer is recorded. Rules for the session:
 commands that could undo the hold (pull, switch, resume, revise, unstuck,
 checklist-unstuck, stuck, checklist-stuck) refuse it with the same exit, sync
 leaves its held row `[?]`, reap skips it, and `/devagent:portfolio --ready`
-leaves it out (#963). No step calls `hold.sh` until #964 lands.
+leaves it out (#963). The operator answers with `/devagent:answer <project> <issue> [NN] [<option-id>] [--text-file <path>]`:
+it records the reply in the question's `## Answer` block, performs the chosen
+option's action, returns the held row (`[P]` for a parked issue), moves the
+STUCK into the issue's `questions/` history, appends one `answered` line for
+a launcher, and prints `/devagent:resume <project> <issue>` for an operator
+who runs no launcher. `--finish` completes an answer that stopped part-way.
+Only the operator answers: the model cannot invoke the command, it refuses in
+an unattended session, and the session records a reply the operator gave in
+it with `--in-session`.
 
 **What waits on the operator (#1244).** `/devagent:where` and
 `/devagent:status` list it for the active issue and for each parked one:
@@ -263,9 +271,9 @@ bash scripts/answer-for-step.sh <project> <issue> <step> [--blocking | --notify-
 
 which prints the record's path and the chosen option, or nothing, and writes
 nothing; exit 1 means it could not tell (for example, the questions cannot be
-listed or the checklist log cannot be read), and exit 2 a wrong call. Until #964
-adds the answer command, an answer exists only where one was written by hand;
-the hand remedies are in `skills/next/references/operator-questions.md`.
+listed or the checklist log cannot be read), and exit 2 a wrong call. The hand
+remedies, for a question dropped unanswered or an answer `--finish` cannot
+complete, are in `skills/next/references/operator-questions.md`.
 
 A launcher can also ask whether a session it started is still making progress
 (#932):

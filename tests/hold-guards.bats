@@ -525,7 +525,7 @@ _leg_reap() {
   _kinds _leg_reap
 }
 
-# ---- operator-questions.md's manual clear (until #964) ----------------------
+# ---- operator-questions.md's manual clear (dropping a question unanswered) ----
 
 # _manual_clear: the steps skills/next/references/operator-questions.md gives
 # for clearing a hold by hand, in its order.

@@ -1272,8 +1272,8 @@ nothing.
 definition, and every caller reads it: it prints the state, and for a file it
 cannot read it prints nothing and returns 1, which a caller treats as
 unfinished, never as open. A question is answered when its state is not `open`
-(`question_answered`). #964 writes the block and documents its format; the
-readers use three of its keys, `Option:`, `Text:` and `Done:`, and
+(`question_answered`). The answer (#964) writes the block, in the format
+below; the readers use three of its keys, `Option:`, `Text:` and `Done:`, and
 `question_answer_value <file> <Key>` prints a key's first value. The line that
 finishes an answer has one builder, `question_finish_line`:
 `/devagent:answer <project> <issue> <NN> --finish`, or, for a STUCK with no
@@ -1290,6 +1290,42 @@ read. `<NN>` is a record's file-name number, and the STUCK's is its answer
 line's. `<step>` is the step name of the `Step:` header; a record with no
 readable header takes its file name's. `notify-only` means a `Blocking: no`
 header line. A field with no value is `-`, so no field is empty.
+
+**The answer block (#964).** `scripts/answer.sh` (§7.6) appends it to the
+question, after one blank line:
+
+    ## Answer
+
+    Option:      <id> | (none)
+    Text:        <one line> | (none)
+    Answered:    <ISO 8601>
+    By:          operator | in session
+    Action:      <tag> <value> done <ISO 8601>
+    Done:        <ISO 8601>
+    Notified:    <ISO 8601>
+
+Each label and its padding take 13 columns, as in the header. `Option:` or
+`Text:` (the operator's text, joined to one line) may be `(none)`, never both.
+`By:` is `in session` for a reply the session recorded (`--in-session`).
+`Action:` appears only when the chosen option has a tag, once its action has
+run; `questions/.performed-<NN>-<tag>` stays the once-only rule (§7.6). The
+lines are written in this order, and each only once: `## Answer` with its
+first four keys; the action and `Action:`; the held row and the log entry; the
+move; `Done:`; the `answered` line (§7.3); `Notified:`. For a question STUCK
+the row its `Step:` names in the active revision block goes back to `[P]` when
+the issue is parked and to `[~]` when it is not; a row that reads `[x]` or
+`[-]`, or is absent, is left. The STUCK then moves to
+`questions/<NN>-<step>.md`, the history record, replacing an open or
+unfinished record of that name. An open record is answered in place, with no
+row and no move. The checklist log gets, under the step name `answer`:
+
+    - <ts>  answer: answered question <NN> (<option-id>|text)[ in session]; resume|no resume
+    - <ts>  answer: question <NN> action <tag> <value> done
+
+The first carries the resume decision: `; resume` when the answer returned
+the row to `[P]`, `; no resume` otherwise. The second appears only with an
+action. The operator's text stays in the record; no log entry or line holds
+it.
 
 **Open record (#962).** An interactive ask writes the same text to
 `questions/<NN>-<step>.md`; it is open while it has no `Blocking: no` header
@@ -1313,8 +1349,7 @@ The record is found by its file name, as the open record is, so the ask and
 the refusal never disagree on a record. A notify-only record (`Blocking: no`)
 causes neither refusal, and neither does a done one. `/devagent:next` stops on
 the same record before it dispatches the step (§7.2). The finish line names
-`/devagent:answer`, which #964 adds; until then the hand remedy is in
-`skills/next/references/operator-questions.md`.
+`/devagent:answer … --finish` (§7.6 Standing answers).
 
 ## 6. Commands
 
@@ -1665,9 +1700,9 @@ Next up: step 10 (quality). Continue? [Y/n/skip/stuck]
   A record that cannot be read stops case 2 the same way, with the same
   exits and the one line `UNREADABLE QUESTION: <path>`. A notify-only record
   (`Blocking: no`) never stops `next`, and neither does a done one. The
-  session relays the path and stops; it never runs the `Finish:` line itself
-  (`/devagent:answer` arrives with #964; until then the hand remedy is in
-  `skills/next/references/operator-questions.md`).
+  session relays the path and stops; only an interactive session runs the
+  `Finish:` line, which records nothing new
+  (`skills/next/references/operator-questions.md`).
 - Continue past a step whose script exits non-zero.
 - Override `$NOTE`. `$NOTE` is preserved across the chain and passed
   to each step verbatim.
@@ -1777,10 +1812,11 @@ An external launcher (an auto-launcher such as blazeAhead) may start sessions
 with no person at the keyboard and decide what runs next when one stops. It
 reads two things devagent owns: the notifications file, and the unattended
 marker. Both are contracts with code outside devagent, so each has one owner.
-The hold (#962) writes `hold` lines. The other writers arrive with #964 (the
-answer), #965 (notify-only questions, notices and grants), #966 (the leak
-gate's audit lines) and #972 (the watchdog's kill record); until they land,
-`hold` is the only event devagent writes.
+The hold (#962) writes `hold` lines and the answer (#964) `answered` lines.
+The other writers arrive with #965 (notify-only questions, notices and
+grants), #966 (the leak gate's audit lines) and #972 (the watchdog's kill
+record); until they land, `hold` and `answered` are the only events devagent
+writes.
 
 **The notifications file.** `$(devagent_home)/state/notifications.jsonl`
 (`devagent_home` respects `DA_HOME`; the file does not follow reap's
@@ -1830,6 +1866,15 @@ append (hold.sh exits 1, or park's code when the park was refused too) logs noth
 the step, or a pinned `/devagent:next`, writes it. A crash between the append
 and its log entry can give a second line for the same question, which is its
 own event like any other.
+
+**The `answered` line (#964).** `scripts/answer.sh` appends it once `Done:`
+is written, with `step` the question's step, `question` the history record's
+path (or the in-session record's), and `detail` in one form:
+`operator question <NN> at <step>; answered <option-id>|(text); resume|no resume`.
+`(text)` stands for a text-only answer, whose text never goes on the line. The
+suffix is the answer's log entry's (§5.3): `; resume` only when the answer
+returned the held row to `[P]`; an in-session record always ends
+`; no resume`. A re-run after the line and before `Notified:` sends it again.
 
 Only `answered` lines are merged: the answer delivers each at least once, and a
 launcher treats two `answered` lines with the same project, the same issue or
@@ -1932,10 +1977,10 @@ With it set, `/devagent:next` also exits `operator-question` on the current
 step's unfinished or unreadable blocking record (#1244); that exit holds
 nothing (no STUCK, no park, no `hold` line), and the launcher reads the stop's
 first line on stdout instead of looking for a STUCK or a `hold` line (§7.2).
-The other readers arrive with later issues: the watchdog watches only marked
-sessions (#932); the answer command (#964), grants
-(#965) and the leak gate's re-record command (#966) refuse to run in a marked
-session. Whether a line is written does not depend on the marker unless a
+The answer command (#964) refuses to run in a marked session, with or
+without `--in-session`. The other readers arrive with later issues: the
+watchdog watches only marked sessions (#932); grants (#965) and the leak
+gate's re-record command (#966) will refuse to run in a marked session. Whether a line is written does not depend on the marker unless a
 writer says so: the hold writes a `hold` line in an unattended session, and in
 an interactive one only when it falls back to holding (`--no-ask`, or an ask
 that could not be shown or got no answer); notify-only questions, capture
@@ -3220,7 +3265,8 @@ the question STUCK (§5.3), the step `[?]`, the issue parked, one `hold` line �
 and the chain stops without blocking on the reply. An ask that cannot be shown
 or gets no answer (refused, timed out, dismissed) records nothing and falls
 back to the hold with `--no-ask`. `/devagent:next` then exits
-`operator-question` until the answer is recorded (#964). The session-side rules
+`operator-question` until the operator's answer is recorded (the answer,
+below). The session-side rules
 are `skills/next/references/operator-questions.md`.
 
 **The helper's contract.** Callers branch on `hold.sh`'s exit, so it is fixed
@@ -3244,6 +3290,53 @@ question lock for the perform, and the lock is not re-entrant. A caller that
 already holds it (#964's answer command holds it for the whole answer) calls
 `question_action_perform_held` with the same arguments: the same marker
 test, check, perform and statuses, with no lock taken or released.
+
+**The answer (#964).** `scripts/answer.sh` (the operator's
+`/devagent:answer`) records the reply to a question STUCK or an open record:
+
+    answer.sh <project> <issue> [<NN>] [<option-id>] [--text-file <path>] [--in-session]
+    answer.sh <project> <issue> <NN> --finish
+
+`<NN>` is two to four digits; one word after `<issue>` that has that shape is
+`<NN>`, and two words are `<NN> <option-id>`. A reply is an option, a
+`--text-file`, or both. Free text comes only from a file, strict UTF-8 with no
+control character but tab, CR and LF; its lines are joined with spaces, and
+it may be at most 2,000 characters and not `(none)`. Without `<NN>` the
+issue's only open question is answered; with several open, the call is
+refused and each is listed. A question STUCK takes precedence over a record
+with its number. `--in-session` writes `By: in session`; `--finish` takes
+`<NN>` alone and completes an answered question from the first stage not on
+disk, as a plain re-run of the same answer does. An answer's identity is its
+number, option and text (`By:` is not part of it): a re-run with another
+option or text is refused, naming the recorded answer. The block, its order
+and the log entries are in §5.3, the `answered` line in §7.3. The whole answer
+runs under the question lock, after the entry checks (`answer` is a trust
+entry point and a quarantine guard point) and the unattended refusal; every
+check and every write is under the lock, and a second answer waits, then
+finds the question answered.
+
+- `0`: done; also an identical re-run, or `--finish` with nothing left.
+- `2`: refused, nothing written (`answer.sh: refused (<id>): <rule>` on
+  stderr): a wrong call, an unattended session, no such question, several open
+  questions, an unknown option, an unregistered tag or one its check refuses,
+  a bad text file, a recorded answer that differs, `--finish` on an open
+  question, a question or block it cannot read, a refused notifications check.
+- `3`: it could not run or could not tell, nothing written
+  (`answer.sh: cannot …`): the notifications check could not run, or
+  `questions/` cannot be created.
+- `4`: the question lock's wait ran out, nothing written; stderr names the
+  lock file and the remedy (remove it if no devagent command is running).
+- `5`: a stage after `## Answer` and before `Done:` failed (the action, the
+  row, the move); the answer is unfinished, and `--finish` completes it.
+- `1`: `Done:` is written and the answer stands, but the `answered` line was
+  not appended; `--finish` sends it.
+- A trust or quarantine code from the entry checks, nothing written.
+
+Only the operator answers: `commands/answer.md` carries
+`disable-model-invocation: true`, `answer.sh` refuses when
+`devagent_unattended` succeeds, and the model runs it only with `--in-session`
+for a reply the operator just gave in the session, or with `--finish`. These
+are guards against accidents, not a security boundary.
 
 **A step reads its answer (#1244).** `answer_for_step <issue-dir> <step>
 [--blocking | --notify-only]` in `scripts/lib/question-actions.sh` finds the

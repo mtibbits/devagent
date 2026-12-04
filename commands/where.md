@@ -25,8 +25,9 @@ whose answer was started and not finished, with its `Finish:` line, and
 While the active issue is held, or the current step has an unfinished or
 unreadable blocking record, the `Run /devagent:next` hint is left out (`next`
 would stop there): the `Answer:` or `Finish:` line is what moves the issue. Relay these lines; an `Answer:`
-or `Finish:` line is the operator's to run (`/devagent:answer` arrives with
-#964). The forms are in spec §6.5.
+or `Finish:` line is the operator's to run (`/devagent:answer`); in an
+interactive session the session may run a `Finish:` line, which records
+nothing new. The forms are in spec §6.5.
 
 Implements spec §6.5.
 
