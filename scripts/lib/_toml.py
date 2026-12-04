@@ -210,6 +210,45 @@ def _get_text(data: dict, dotted: str):
     return v if isinstance(v, str) else _emit_value(v)
 
 
+def _rec_escape(s: str) -> str:
+    """#1199: the E record's field for a value holding CR or LF. `\\` doubles;
+    LF, CR and TAB become \\n \\r \\t; every other C0 byte and DEL become
+    \\xHH (two lowercase hex digits); everything else is verbatim (UTF-8).
+    The bash readers decode it with `printf -v <var> '%b'` only (never eval,
+    source or echo -e). A value holding NUL is never escaped: %b would end it
+    at the NUL, so callers refuse or defer it instead."""
+    out = []
+    for c in s:
+        o = ord(c)
+        if c == "\\":
+            out.append("\\\\")
+        elif c == "\n":
+            out.append("\\n")
+        elif c == "\r":
+            out.append("\\r")
+        elif c == "\t":
+            out.append("\\t")
+        elif o < 0x20 or o == 0x7F:
+            out.append(f"\\x{o:02x}")
+        else:
+            out.append(c)
+    return "".join(out)
+
+
+def _value_rec(label: str, text: str | None):
+    """#1199: get-each's/get-many's record for one lookup: `1` for a table or
+    an absent/unprintable value (text None), `E` (escaped) for a text holding
+    CR or LF, else `0` with the text verbatim. None when the text holds CR or
+    LF and NUL: it cannot be escaped (see _rec_escape)."""
+    if text is None:
+        return f"1\t{label}\t"
+    if "\r" in text or "\n" in text:
+        if "\x00" in text:
+            return None
+        return f"E\t{label}\t{_rec_escape(text)}"
+    return f"0\t{label}\t{text}"
+
+
 def _emit_table(name: str, table: dict, out: list[str]) -> None:
     if name:
         out.append(f"[{name}]")
@@ -471,6 +510,9 @@ def main(argv: list[str]) -> int:
         # before: one record per name.
         #   0<TAB><name><TAB><value>  `get <file> <table>.<name>.<key>` would exit 0;
         #                             <value> is exactly the text it prints (_get_text)
+        #   E<TAB><name><TAB><esc>    #1199: the same, for a text holding CR or LF:
+        #                             <esc> is it escaped by _rec_escape, which the
+        #                             readers decode with printf %b
         #   1<TAB><name><TAB>         that `get` would exit 1: the key is absent, its
         #                             value is a table, or it is a value get cannot print
         # On rc 0 the names are exactly those config_list_projects yields for
@@ -484,9 +526,9 @@ def main(argv: list[str]) -> int:
         # rc 3  any table path holds CR or LF (config_list_projects' line-based awk
         #       would split it into names no record matches: a dotted
         #       [project."a\nb.c"] or a top-level ["zz\nproject.x"]), a name holds
-        #       TAB, or a 0 record's value holds CR or LF:
-        #       nothing on stdout (the get-list #654 precedent: a record that cannot
-        #       be framed on one line is refused at the source)
+        #       TAB, or a value holds CR or LF together with NUL (no E record
+        #       can carry it): nothing on stdout (the get-list #654 precedent: a
+        #       record that cannot be framed on one line is refused at the source)
         if len(rest) < 2:
             print("usage: _toml.py get-each <file> <table> <key> [<key>...]", file=sys.stderr)
             return 2
@@ -514,8 +556,8 @@ def main(argv: list[str]) -> int:
                     text = _get_text(data, f"{table}.{name}.{key}")
                 except (KeyError, TypeError):
                     text = None
-                rec = f"1\t{name}\t" if text is None else f"0\t{name}\t{text}"
-                if "\t" in name or "\r" in rec or "\n" in rec:
+                rec = _value_rec(name, text)
+                if rec is None or "\t" in name or "\r" in rec or "\n" in rec:
                     print(f"_toml: '{table}.{name}' cannot be printed on one line", file=sys.stderr)
                     return 3
                 records.append(rec)
@@ -531,16 +573,19 @@ def main(argv: list[str]) -> int:
         # included) ending in LF:
         #   0<TAB><dotted><TAB><value>  `get <file> <dotted>` would exit 0; <value> is
         #                               exactly the text it prints (_get_text)
+        #   E<TAB><dotted><TAB><esc>    #1199: the same, for a text holding CR or LF,
+        #                               escaped by _rec_escape (decoded with printf %b)
         #   1<TAB><dotted><TAB>         `get` would exit 1: absent (a missing table
         #                               included), a table, or a value get cannot
         #                               print (_emit_value TypeError)
         # rc 0  printed: exactly one record per <dotted>
         # rc 2  usage (no <dotted>), or <file> missing/unparseable (as get); nothing
         #       on stdout
-        # rc 3  a <dotted> holds TAB, CR or LF, or a 0 record's value holds CR or LF:
-        #       nothing on stdout (the get-list #654 / get-each precedent: a record
-        #       that cannot be framed on one line is refused at the source)
-        # A TAB inside a value is legal: the value is the last field.
+        # rc 3  a <dotted> holds TAB, CR or LF, or a value holds CR or LF together
+        #       with NUL: nothing on stdout (the get-list #654 / get-each
+        #       precedent: a record that cannot be framed on one line is refused
+        #       at the source)
+        # A TAB inside a 0 record's value is legal: the value is the last field.
         if not rest:
             print("usage: _toml.py get-many <file> <dotted>...", file=sys.stderr)
             return 2
@@ -555,11 +600,76 @@ def main(argv: list[str]) -> int:
                 text = _get_text(data, dotted)
             except (KeyError, TypeError):
                 text = None
-            rec = f"1\t{dotted}\t" if text is None else f"0\t{dotted}\t{text}"
-            if "\t" in dotted or "\r" in rec or "\n" in rec:
+            rec = _value_rec(dotted, text)
+            if rec is None or "\t" in dotted or "\r" in rec or "\n" in rec:
                 print(f"_toml: {dotted!r} cannot be printed on one line", file=sys.stderr)
                 return 3
             records.append(rec)
+        for r in records:
+            print(r)
+        return 0
+
+    if verb == "dump":
+        # #1199: every table path and every walkable key of <file> in ONE parse,
+        # for the run-wide config prime (config_prime_all in config.sh).
+        #   dump <file>
+        # stdout, every record (the last included) ending in LF; the T records
+        # first, then the value records in document order (depth first):
+        #   T<TAB><path>               one per list-tables line, in its order
+        #   0<TAB><dotted><TAB><text>  a walkable key whose `get` exits 0; <text>
+        #                              is _get_text's, holding no CR, LF or NUL
+        #   E<TAB><dotted><TAB><esc>   the same, <text> holding CR or LF (and no
+        #                              NUL), escaped by _rec_escape
+        #   R<TAB><dotted>             a walkable key to read per key: a table, a
+        #                              value get cannot print, a value holding NUL
+        # A walkable key is a path from the root whose every component holds no
+        # "."; <dotted> joins the components with "." — exactly the strings _walk
+        # resolves to that node. A key holding "." (and all below it) has no
+        # record, as its `get` walks elsewhere; an absent key has none either.
+        # rc 0  printed
+        # rc 2  usage, or <file> missing/unparseable (get's stderr line); nothing
+        #       on stdout
+        # rc 3  a table path, or a walkable dotted key, holding TAB, CR, LF or
+        #       NUL: nothing on stdout (a record that cannot be framed on one
+        #       line is refused at the source, as get-each does)
+        if rest:
+            print("usage: _toml.py dump <file>", file=sys.stderr)
+            return 2
+        try:
+            data = _load(file, retry=True)
+        except Exception as e:
+            print(f"_toml: {file}: {e}", file=sys.stderr)
+            return 2
+        unframeable = ("\t", "\r", "\n", "\x00")
+        records = []
+        for t in _list_tables(data):
+            if any(c in t for c in unframeable):
+                print(f"_toml: table path {t!r} cannot be printed on one line", file=sys.stderr)
+                return 3
+            records.append(f"T\t{t}")
+        def _walkable(prefix, node):
+            # (dotted, value) for each child whose key holds no ".", in order
+            return [(k if prefix is None else f"{prefix}.{k}", v)
+                    for k, v in node.items() if "." not in k]
+
+        pending = _walkable(None, data)[::-1]   # a stack: depth first, in order
+        while pending:
+            dotted, v = pending.pop()
+            if any(c in dotted for c in unframeable):
+                print(f"_toml: key {dotted!r} cannot be printed on one line", file=sys.stderr)
+                return 3
+            if isinstance(v, dict):
+                records.append(f"R\t{dotted}")
+                pending.extend(_walkable(dotted, v)[::-1])
+                continue
+            try:
+                text = _get_text(data, dotted)
+            except (KeyError, TypeError):
+                text = None
+            if text is None or "\x00" in text:
+                records.append(f"R\t{dotted}")
+            else:
+                records.append(_value_rec(dotted, text))
         for r in records:
             print(r)
         return 0

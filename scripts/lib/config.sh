@@ -128,7 +128,9 @@ config_get_project_field() {
 # `^[01]<TAB>`, it warns once, then falls back. On the guard's undecidable leg
 # that warning is a second stderr line beside the spec §7.5 one; it fires only
 # on a config get-each cannot frame. The records are split by
-# _config_each_records (below), which config_prime_each (#1046) shares.
+# _config_each_records (below), which config_prime_each (#1046) shares. #1199:
+# a CR or LF value rides get-each's E record; one whose text ends in CR once
+# trailing LFs go (code R) is read per key, one config_get_project_field each.
 # config_get_many (#795, below) splits get-many's records the same way, through
 # _config_many_records.
 config_get_project_field_each() {
@@ -142,13 +144,19 @@ config_get_project_field_each() {
   out="$(_config_toml get-each "$(config_path)" project "$field" 2>/dev/null)" || rc=$?
   if [ "$rc" -eq 0 ] && _config_each_records "$out"; then
     _config_field_is_path "$field" || is_path=0
-    for i in "${!_CONFIG_REC_CODES[@]}"; do
-      name="${_CONFIG_REC_NAMES[$i]}" val="${_CONFIG_REC_VALUES[$i]}"
-      if [ "${_CONFIG_REC_CODES[$i]}" = 0 ] && [ "$is_path" -eq 1 ] && [ "${val:0:1}" = "~" ]; then
+    local -a codes=("${_CONFIG_REC_CODES[@]}") names=("${_CONFIG_REC_NAMES[@]}") vals=("${_CONFIG_REC_VALUES[@]}")
+    for i in "${!codes[@]}"; do
+      name="${names[$i]}" val="${vals[$i]}" rc="${codes[$i]}"
+      [ -n "$name" ] || continue
+      if [ "$rc" = R ]; then
+        # #1199: a value $( … ) captures by platform: read it per key, as the
+        # reference path would
+        rc=0; val="$(config_get_project_field "$name" "$field" 2>/dev/null)" || rc=$?
+        [ "$rc" -eq 0 ] || val=""
+      elif [ "$rc" = 0 ] && [ "$is_path" -eq 1 ] && [ "${val:0:1}" = "~" ]; then
         val="$(expand_tilde "$val")"
       fi
-      [ -n "$name" ] || continue
-      CONFIG_EACH_NAMES+=("$name"); CONFIG_EACH_RCS+=("${_CONFIG_REC_CODES[$i]}"); CONFIG_EACH_VALUES+=("$val")
+      CONFIG_EACH_NAMES+=("$name"); CONFIG_EACH_RCS+=("$rc"); CONFIG_EACH_VALUES+=("$val")
     done
     return 0
   fi
@@ -170,17 +178,32 @@ config_get_project_field_each() {
   return 0
 }
 
+# _config_rec_decode <escaped> — #1199: an E record's field as `$( get )` would
+# capture it, in _CONFIG_REC_DEC (setter; call it bare): decoded by
+# `printf -v … %b` only (never eval, source or echo -e: values are data), then
+# trailing LFs removed. Code 0 in _CONFIG_REC_DEC_CODE, or R when the text then
+# ends in CR: Git Bash's $( … ) also strips a CR before a trailing LF and Linux
+# keeps it, so such a value is read per key (U3), never answered from a batch.
+_config_rec_decode() {
+  printf -v _CONFIG_REC_DEC '%b' "$1"
+  while [[ $_CONFIG_REC_DEC == *$'\n' ]]; do _CONFIG_REC_DEC=${_CONFIG_REC_DEC%$'\n'}; done
+  _CONFIG_REC_DEC_CODE=0
+  [[ $_CONFIG_REC_DEC != *$'\r' ]] || _CONFIG_REC_DEC_CODE=R
+}
+
 # _config_each_records <get-each stdout> — #1046: split get-each's records into
 # the setter-globals _CONFIG_REC_CODES[], _CONFIG_REC_NAMES[] and
 # _CONFIG_REC_VALUES[] (the value text as printed: never tilde-expanded), one
-# entry per record, in order. rc 1 when a record is not framed
-# <0|1><TAB><name><TAB>[value] with a 1 record's value empty (the arrays are
+# entry per record, in order. Codes: 0 and 1 as printed; an E record (#1199)
+# becomes 0 with its decoded value, or R (value empty: read that key per key)
+# by _config_rec_decode. rc 1 when a record is not framed
+# <0|1|E><TAB><name><TAB>[value] with a 1 record's value empty (the arrays are
 # then partial: discard them). Lines come from mapfile and fields from
 # parameter expansion, never an IFS read (register Issue-782: a TAB-delimited
 # read collapses an empty field). The one splitter for
 # config_get_project_field_each (#664) and config_prime_each.
 _config_each_records() {
-  local line rest code
+  local line rest code val
   local -a recs=()
   _CONFIG_REC_CODES=() _CONFIG_REC_NAMES=() _CONFIG_REC_VALUES=()
   # no records prints nothing; a here-string of "" would read as one empty line
@@ -190,22 +213,25 @@ _config_each_records() {
     rest="${line#*$'\t'}"
     # framing: <code><TAB><name><TAB>[value]; anything else is malformed
     if [ "$code" = "$line" ] || [[ "$rest" != *$'\t'* ]]; then return 1; fi
+    val="${rest#*$'\t'}"
     case "$code" in
       0) ;;
-      1) [ -z "${rest#*$'\t'}" ] || return 1 ;;
+      1) [ -z "$val" ] || return 1 ;;
+      E) _config_rec_decode "$val"; code="$_CONFIG_REC_DEC_CODE" val="$_CONFIG_REC_DEC"
+         [ "$code" = 0 ] || val="" ;;
       *) return 1 ;;
     esac
-    _CONFIG_REC_CODES+=("$code") _CONFIG_REC_NAMES+=("${rest%%$'\t'*}") _CONFIG_REC_VALUES+=("${rest#*$'\t'}")
+    _CONFIG_REC_CODES+=("$code") _CONFIG_REC_NAMES+=("${rest%%$'\t'*}") _CONFIG_REC_VALUES+=("$val")
   done
   return 0
 }
 
 # _config_many_records <get-many stdout> <dotted>... — #1046: split get-many's
 # records into _CONFIG_REC_CODES[] and _CONFIG_REC_VALUES[], one entry per
-# <dotted>, in order (the setter-globals _config_each_records fills). rc 1
-# unless there is exactly one record per key, each framed
-# <0|1><TAB><that key><TAB>[value] with a 1 record's value empty (the arrays
-# are then partial: discard them). Register Issue-782 as above. The one
+# <dotted>, in order (the setter-globals _config_each_records fills; E becomes
+# 0 or R as there). rc 1 unless there is exactly one record per key, each
+# framed <0|1|E><TAB><that key><TAB>[value] with a 1 record's value empty (the
+# arrays are then partial: discard them). Register Issue-782 as above. The one
 # splitter for config_get_many (#795) and config_prime_keys.
 _config_many_records() {
   local out="$1" line rest code val k i=0
@@ -226,6 +252,8 @@ _config_many_records() {
     case "$code" in
       0) ;;
       1) [ -z "$val" ] || return 1 ;;
+      E) _config_rec_decode "$val"; code="$_CONFIG_REC_DEC_CODE" val="$_CONFIG_REC_DEC"
+         [ "$code" = 0 ] || val="" ;;
       *) return 1 ;;
     esac
     _CONFIG_REC_CODES+=("$code") _CONFIG_REC_VALUES+=("$val")
@@ -258,7 +286,9 @@ _config_many_records() {
 # Issue-795), and a reader indexes none unless its sentinel is set, unexported
 # and equal to the current identity, so an unprimed read under set -u is
 # today's. A batch that fails or cannot be framed stores nothing and has no
-# per-key fallback of its own: each later read is today's read. It is silent on
+# per-key fallback of its own: each later read is today's read; a key whose
+# record splits to R (#1199) is not stored, so its read is per key too, with no
+# warning. It is silent on
 # the batch's rc 2 (an unreadable config: each read reports it as today) and
 # otherwise warns once, `<prime>: <verb> failed (rc <N>); reading per key`. A
 # hit prints nothing on stderr, where a read of a table-valued or unprintable
@@ -319,6 +349,8 @@ config_prime_each() {
   for ((i = 0; i < n; i += kn)); do
     name="${_CONFIG_REC_NAMES[$i]}"
     for ((j = 0; j < kn; j++)); do
+      # #1199: an R field is not stored, so its read misses and goes per key
+      [ "${_CONFIG_REC_CODES[$((i + j))]}" != R ] || continue
       _CONFIG_PRIME_RC["$name"$'\x1f'"${fields[$j]}"]="${_CONFIG_REC_CODES[$((i + j))]}"
       _CONFIG_PRIME_VAL["$name"$'\x1f'"${fields[$j]}"]="${_CONFIG_REC_VALUES[$((i + j))]}"
     done
@@ -352,6 +384,7 @@ config_prime_keys() {
   fi
   declare -gA _CONFIG_PRIME_RC=() _CONFIG_PRIME_VAL=()
   for i in "${!fields[@]}"; do
+    [ "${_CONFIG_REC_CODES[$i]}" != R ] || continue   # #1199: read per key
     _CONFIG_PRIME_RC["$project"$'\x1f'"${fields[$i]}"]="${_CONFIG_REC_CODES[$i]}"
     _CONFIG_PRIME_VAL["$project"$'\x1f'"${fields[$i]}"]="${_CONFIG_REC_VALUES[$i]}"
   done
@@ -444,7 +477,8 @@ config_list_keys() {
 # the hot path); any other outcome warns once, then falls back:
 #   config_get_many: get-many failed (rc <N>); falling back to per-key reads
 # Records are split by _config_many_records (#1046, above), which
-# config_prime_keys shares. Each capture's own stderr is discarded too ({ ...; } 2>/dev/null):
+# config_prime_keys shares; an R key (#1199: its text ends in CR, which $( … )
+# captures by platform) gets one config_get of its own, with no warning. Each capture's own stderr is discarded too ({ ...; } 2>/dev/null):
 # a NUL in a value draws bash's "ignored null byte" warning, which the per-key
 # reads this replaces never showed (they ran inside a stderr-discarded $( )).
 # shellcheck disable=SC2034  # setter-globals: read by callers (template_resolve.sh), not here
@@ -458,7 +492,14 @@ config_get_many() {
   { out="$(_config_toml get-many "$(config_path)" "$@" 2>/dev/null)"; } 2>/dev/null || rc=$?
   if [ "$rc" -eq 0 ] && _config_many_records "$out" "$@"; then
     for k in "$@"; do
-      CONFIG_MANY_RCS["$k"]="${_CONFIG_REC_CODES[$i]}"; CONFIG_MANY_VALUES["$k"]="${_CONFIG_REC_VALUES[$i]}"
+      if [ "${_CONFIG_REC_CODES[$i]}" = R ]; then
+        # #1199: a value $( … ) captures by platform: one config_get for it
+        rc=0; { val="$(config_get "$k" 2>/dev/null)"; } 2>/dev/null || rc=$?
+        [ "$rc" -eq 0 ] || val=""
+        CONFIG_MANY_RCS["$k"]="$rc"; CONFIG_MANY_VALUES["$k"]="$val"
+      else
+        CONFIG_MANY_RCS["$k"]="${_CONFIG_REC_CODES[$i]}"; CONFIG_MANY_VALUES["$k"]="${_CONFIG_REC_VALUES[$i]}"
+      fi
       i=$((i + 1))
     done
     return 0
