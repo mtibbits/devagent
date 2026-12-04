@@ -85,10 +85,10 @@ devAgent/
 │                            #   gitbash.yml (#1096: the gitbash-tagged bats files under Git Bash
 │                            #   in shard jobs on pinned Windows runners (#1197); one check,
 │                            #   `Git Bash tagged files`)
-├── commands/                # one .md file per command-form slash command (60)
+├── commands/                # one .md file per command-form slash command (61)
 ├── skills/                  # core-* internal skills (`user-invocable: false`), PLUS the
 │                            #   user-invocable slash-command skills next/capture/ship
-│                            #   (SKILL.md + references/, #452) — 60 + 3 = the 63 slash commands
+│                            #   (SKILL.md + references/, #452) — 61 + 3 = the 64 slash commands
 ├── agents/                  # #458/#527/#1221: agents auto-discovered from this root — the checker
 │                            #   agents and the step-2 planner. Checkers
 │                            #   (preship-verifier, redteam-reviewer, plan-improver): pinned
@@ -1528,6 +1528,7 @@ omits.
 | `/devagent:park [issue] [--reason "<text>"]` | Marks `[P]`, saves state, clears `active_issue`. `--reason` (#962) is appended to the park's log entry, which also records the marked row and its earlier mark: `park: issue parked (row 5 improve was [~]): <reason>`. An issue held on an operator question keeps its `[?]` row (no `[P]`) |
 | `/devagent:resume <issue>` | Reactivates a parked issue as `active_issue` |
 | `/devagent:switch <issue>` | Sugar: park current + resume target in one call |
+| `/devagent:answer <project> <issue> [NN] [<option-id>] [--text-file <path>]`, `/devagent:answer <project> <issue> NN --finish` | Records the operator's answer to an operator question (a question STUCK or an open record) and puts the held step back in line; operator-only (`disable-model-invocation: true`, refused when unattended). Grammar, order and exits: §7.6 Standing answers (#964) |
 | `/devagent:stuck "reason"` | Marks `[!]`, writes STUCK file |
 | `/devagent:unstuck` | Removes STUCK, flips `[!]` to operator's choice of `[~]` or `[ ]` |
 | `/devagent:doctor [project]` | Validates prerequisites (bash, git, python3, jq), `config.toml`, backend auth, reachability; reports issues; its only state change is clearing the hook stamps (§8.1) |
