@@ -386,6 +386,7 @@ _msg_local1() { local1_message_text="$(bash -c 'source "$PLUGIN_ROOT/scripts/lib
 _empty_slot() {
   _tq unset "$STATE" active_issue
   _tq unset "$STATE" issue_dir
+  ! grep -qE '^(active_issue|issue_dir) *=' "$STATE"
   touch -d '2026-01-01 00:00' "$DEVDOC/Issue-8/checklist.md"
 }
 
@@ -603,4 +604,43 @@ _tree_sha() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum 
   [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
   [[ "$stderr$output" != *QUARANTINED* ]]
   [ "$(qf_calls | tr '\n' ' ')" = "whoami " ]
+}
+
+@test "guard: every id-taking caller refuses an id the guard cannot use, writing nothing (#1047)" {
+  # The guard checks the id it is given and nothing for an invalid one, so each
+  # caller's own path must refuse an id it cannot act on. The set is derived
+  # from the guard lines that pass an issue argument; sync is exempt (its third
+  # argument is its own slot, it takes no id).
+  local -A argv=(
+    [analyze]="wid %s" [analyze-static]="wid %s" [analyze-shellcheck]="wid %s" [analyze-sanitizers]="wid %s"
+    [branch]="wid %s" [cleanup]="wid %s" [commit]="wid %s" [comments]="wid %s" [evidence-stamp]="wid %s"
+    [hold]="wid %s --step scope --no-ask" [oneshot-zerodiff]="wid %s" [claims-check]="wid %s"
+    [mergemr]="wid %s" [park]="wid %s" [mergetoall]="wid %s" [preship-verified-head]="pin wid %s"
+    [preship-evidence]="wid %s" [quarantine-check]="wid %s" [revise]="wid %s --no-chain" [resume]="wid %s"
+    [spike]="create wid %s" [preship-deferred]="wid %s" [run-suite]="wid %s" [rebaseline]="wid %s"
+    [rederive]="wid %s" [ship]="wid %s" [switch]="wid %s" [wbs-estimate]="confirm wid %s"
+  )
+  local derived classified
+  derived="$(grep -lE '^quarantine_(guard|guard_marker) "[^"]+" "[^"]+" "[^"]+' "$PLUGIN_ROOT"/scripts/*.sh | xargs -n1 basename | sed 's/\.sh$//' | sort)"
+  classified="$( { printf '%s\n' "${!argv[@]}"; echo sync; } | sort)"
+  [ "$derived" = "$classified" ] || { diff <(echo "$derived") <(echo "$classified") >&2; return 1; }
+  _mark7
+  local snap="$BATS_TEST_TMPDIR/snap" s tok ran=0 bad="" st dd
+  mkdir -p "$snap"
+  cp -a "$DEVDOC" "$snap/devdoc"
+  cp "$STATE" "$snap/state"
+  for tok in ./Issue-7 round-2; do
+    for s in $(printf '%s\n' "${!argv[@]}" | sort); do
+      rm -rf "$DEVDOC"; cp -a "$snap/devdoc" "$DEVDOC"; cp "$snap/state" "$STATE"
+      st="$(_sha "$STATE")"; dd="$(_tree_sha "$DEVDOC")"
+      # shellcheck disable=SC2086  # argv words
+      run --separate-stderr timeout 60 bash "$PLUGIN_ROOT/scripts/$s.sh" ${argv[$s]//%s/$tok}
+      [ "$status" -ne 0 ] || bad+=" $s($tok):rc0"
+      [ "$(_sha "$STATE")" = "$st" ] || bad+=" $s($tok):state"
+      [ "$(_tree_sha "$DEVDOC")" = "$dd" ] || bad+=" $s($tok):devdoc"
+      ran=$((ran + 1))
+    done
+  done
+  [ -z "$bad" ] || { echo "census:$bad" >&2; return 1; }
+  [ "$ran" -eq 56 ]
 }
