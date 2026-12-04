@@ -97,20 +97,54 @@ checklist_revision_number() {
 # fall-through while readers keep relying on it; changing the 0 contract must
 # update that guard.
 _checklist_scope_start() {
-  local file="$1" target="$2" start
-  start="$(_checklist_active_start "$file")"
-  if (( start > 0 )) && awk -v start="$start" -v t="$target" '
-      NR > start && match($0, /^- \[.\][ \t]+[0-9]+\./) {
-        num = substr($0, RSTART, RLENGTH)
-        sub(/^- \[.\][ \t]+/, "", num); sub(/\.$/, "", num)
-        if (num == t) { found = 1; exit }
+  _checklist_scope_into "$1" "$2" num
+  printf '%s\n' "$_CL_START"
+}
+
+# #1199: the SETTERS every reader and writer below calls bare (each lookup was
+# a nested $( … ) and two awk runs: 4 forks; now 1). Copy the globals into
+# locals on the next line: a nested lookup overwrites them. Both always return
+# 0; when awk fails (an unreadable or missing file) they set 0, which is what
+# the callers read of the wrapper's empty output.
+#
+# _checklist_active_into <file>: _CL_ACTIVE = _checklist_active_start's answer.
+_checklist_active_into() {
+  _CL_ACTIVE="$(awk '/^## Revision / { last = NR } END { print last + 0 }' "$1")" || _CL_ACTIVE=0
+  [ -n "$_CL_ACTIVE" ] || _CL_ACTIVE=0
+  return 0
+}
+
+# _checklist_scope_into <file> <target> num|name: in ONE awk pass,
+# _CL_ACTIVE = _checklist_active_start's answer and _CL_START =
+# _checklist_scope_start's (num) or _checklist_scope_start_by_name's (name):
+# the active-block start when <target> is a row of the active block, else 0.
+# The same regexes and -v passing as those programs; `found` restarts at each
+# `## Revision ` heading, so at END it speaks for the last block.
+_checklist_scope_into() {
+  local out
+  out="$(awk -v t="$2" -v mode="$3" '
+    /^## Revision / { last = NR; found = 0; next }
+    found { next }
+    mode == "name" {
+      if (match($0, /^- \[.\][ \t]+[0-9]+\.[ \t]+[A-Za-z][A-Za-z0-9_-]*/)) {
+        seg = substr($0, RSTART, RLENGTH)
+        sub(/^- \[.\][ \t]+[0-9]+\.[ \t]+/, "", seg)
+        if (seg == t) found = 1
       }
-      END { exit (found ? 0 : 1) }
-    ' "$file"; then
-    printf '%s\n' "$start"
-  else
-    printf '0\n'
-  fi
+      next
+    }
+    match($0, /^- \[.\][ \t]+[0-9]+\./) {
+      num = substr($0, RSTART, RLENGTH)
+      sub(/^- \[.\][ \t]+/, "", num); sub(/\.$/, "", num)
+      if (num == t) found = 1
+    }
+    END { a = last + 0; print a, ((a > 0 && found) ? a : 0) }
+  ' "$1")" || out=""
+  case "$out" in
+    *' '*) _CL_ACTIVE="${out%% *}" _CL_START="${out#* }" ;;
+    *)     _CL_ACTIVE=0 _CL_START=0 ;;
+  esac
+  return 0
 }
 
 # _checklist_scope_start_by_name: the active-block start line IF the target step
@@ -123,26 +157,14 @@ _checklist_scope_start() {
 # to stay mawk-safe (#73). start=0 (no revision headings, or the name is absent
 # from the active block) preserves the legacy file-wide first-match.
 _checklist_scope_start_by_name() {
-  local file="$1" target="$2" start
-  start="$(_checklist_active_start "$file")"
-  if (( start > 0 )) && awk -v start="$start" -v t="$target" '
-      NR > start && match($0, /^- \[.\][ \t]+[0-9]+\.[ \t]+[A-Za-z][A-Za-z0-9_-]*/) {
-        seg = substr($0, RSTART, RLENGTH)
-        sub(/^- \[.\][ \t]+[0-9]+\.[ \t]+/, "", seg)
-        if (seg == t) { found = 1; exit }
-      }
-      END { exit (found ? 0 : 1) }
-    ' "$file"; then
-    printf '%s\n' "$start"
-  else
-    printf '0\n'
-  fi
+  _checklist_scope_into "$1" "$2" name
+  printf '%s\n' "$_CL_START"
 }
 
 checklist_current_step() {
   local file="$1" line glyph num found="" start ln=0
   [[ -f "$file" ]] || die "checklist_current_step: no such file '$file'"
-  start="$(_checklist_active_start "$file")"
+  _checklist_active_into "$file"; start="$_CL_ACTIVE"
   while IFS= read -r line; do
     ln=$((ln + 1))
     (( ln > start )) || continue
@@ -165,7 +187,7 @@ checklist_current_step() {
 
 checklist_step_state() {
   local file="$1" target="$2" line start ln=0
-  start="$(_checklist_scope_start "$file" "$target")"
+  _checklist_scope_into "$file" "$target" num; start="$_CL_START"
   while IFS= read -r line; do
     ln=$((ln + 1))
     (( ln > start )) || continue
@@ -189,7 +211,7 @@ checklist_step_state() {
 # file-wide (legacy checklists / names unique to revision 1).
 checklist_step_state_by_name() {
   local start
-  start="$(_checklist_scope_start_by_name "$1" "$2")"
+  _checklist_scope_into "$1" "$2" name; start="$_CL_START"
   _checklist_state_by_name_after "$1" "$start" "$2"
 }
 
@@ -199,7 +221,7 @@ checklist_step_state_by_name() {
 # that fallback because the #149/#242 gates and the #589 mark guard rely on it.
 checklist_active_step_state_by_name() {
   local start
-  start="$(_checklist_active_start "$1")"
+  _checklist_active_into "$1"; start="$_CL_ACTIVE"
   _checklist_state_by_name_after "$1" "$start" "$2"
 }
 
@@ -230,7 +252,7 @@ _checklist_state_by_name_after() {
 checklist_step_num_by_name() {
   local file="$1" target="$2" line ln=0 start
   [[ -f "$file" ]] || return 1
-  start="$(_checklist_scope_start_by_name "$file" "$target")"
+  _checklist_scope_into "$file" "$target" name; start="$_CL_START"
   while IFS= read -r line; do
     ln=$((ln + 1))
     (( ln > start )) || continue
@@ -266,7 +288,7 @@ checklist_nonterminal_by_names() {
 
 checklist_step_name() {
   local file="$1" target="$2" line start ln=0
-  start="$(_checklist_scope_start "$file" "$target")"
+  _checklist_scope_into "$file" "$target" num; start="$_CL_START"
   while IFS= read -r line; do
     ln=$((ln + 1))
     (( ln > start )) || continue
@@ -489,7 +511,8 @@ checklist_mark_line() {
     NR == ln && match($0, /^- \[.\][ \t]+[0-9]+\./) { found = 1 }
     END { exit (found ? 0 : 1) }
   ' "$file" || die "checklist_mark_line: line $line of '$file' is not a checklist step row"
-  tmp="$(mktemp "$(dirname "$file")/.tmp.XXXXXX")"
+  devagent_parent_into tmp "$file"   # #1199: the same directory, no dirname fork
+  tmp="$(mktemp "$tmp/.tmp.XXXXXX")"
   if awk -v ln="$line" -v glyph="$glyph" '
       NR == ln && match($0, /^- \[.\][ \t]+[0-9]+\./) { sub(/^- \[.\]/, "- [" glyph "]") }
       { print }
@@ -533,7 +556,7 @@ checklist_mark() {
     fi
   fi
   local tmp start active
-  start="$(_checklist_scope_start "$file" "$target")"
+  _checklist_scope_into "$file" "$target" num; start="$_CL_START"
   # #589: name-less, fell through file-wide, the file HAS revision blocks, and the
   # number exists somewhere => it lives only in an OLDER block and the write would
   # flip that row silently. A number absent everywhere is left to the post-write
@@ -543,14 +566,15 @@ checklist_mark() {
   # `|| true`: under an errexit caller a failing awk here must fall through to
   # the write's own `awk failed` die below, not exit with a bare rc.
   if [[ -z "$expect_name" && "$start" == "0" ]]; then
-    active="$(_checklist_active_start "$file" || true)"
+    _checklist_active_into "$file"; active="$_CL_ACTIVE"
     if (( active > 0 )) && checklist_step_state "$file" "$target" >/dev/null; then
       die "checklist_mark: refusing a name-less mark of step $target in '$file': that number is absent from the active revision block, so the write would flip an OLDER revision's row (#589). Pass the step name as the 4th argument, or use scripts/checklist-mark.sh --by-name <issue-dir> <name> '$glyph'."
     fi
   fi
   # #329: same-dir temp → mv is an atomic rename on one filesystem (a bare
   # tmpfs mktemp + cross-fs mv can leave a TRUNCATED checklist on a mid-mv crash).
-  tmp="$(mktemp "$(dirname "$file")/.tmp.XXXXXX")"
+  devagent_parent_into tmp "$file"   # #1199: the same directory, no dirname fork
+  tmp="$(mktemp "$tmp/.tmp.XXXXXX")"
   if awk -v target="$target" -v glyph="$glyph" -v start="$start" '
     {
       # POSIX 2-arg match() (gawk 3-arg capture array is non-portable: mawk
@@ -593,8 +617,9 @@ checklist_mark_by_name() {
   local file="$1" target="$2" glyph="$3" tmp start now
   [[ -f "$file" ]] || die "checklist_mark_by_name: no such file '$file'"
   _checklist_valid_glyph "$glyph" || die "checklist_mark_by_name: bad glyph '$glyph'"
-  start="$(_checklist_scope_start_by_name "$file" "$target")"
-  tmp="$(mktemp "$(dirname "$file")/.tmp.XXXXXX")"
+  _checklist_scope_into "$file" "$target" name; start="$_CL_START"
+  devagent_parent_into tmp "$file"   # #1199: the same directory, no dirname fork
+  tmp="$(mktemp "$tmp/.tmp.XXXXXX")"
   if awk -v target="$target" -v glyph="$glyph" -v start="$start" '
     {
       if (NR > start && match($0, /^- \[.\][ \t]+[0-9]+\.[ \t]+[A-Za-z][A-Za-z0-9_-]*/)) {
@@ -641,7 +666,7 @@ checklist_next_actionable() {
   local file="$1"
   local after="${2:-0}"
   local start
-  start="$(_checklist_active_start "$file")"
+  _checklist_active_into "$file"; start="$_CL_ACTIVE"
   awk -v after="$after" -v start="$start" '
     NR > start && match($0, /^- \[.\] +[0-9]+\./) {
       # POSIX 2-arg match() + substr() (mawk has no 3-arg capture array).

@@ -77,6 +77,19 @@ devagent_dir_of() {
   printf -v "$1" '%s' "$__ddo_d"
 }
 
+# devagent_parent_into <var> <path> — #1199: a directory naming the same place
+# as `dirname <path>`, in <var> (SETTER: call it bare), for a same-directory temp
+# file: `${path%/*}` ("/" when that is empty) when <path> holds a / and does not
+# end in one, else `$(dirname <path>)`. The string may differ from dirname's
+# (a//b gives a/); the directory does not.
+devagent_parent_into() {
+  local __dpi_p="$2"
+  case "$__dpi_p" in
+    */*[!/]) __dpi_p="${__dpi_p%/*}"; printf -v "$1" '%s' "${__dpi_p:-/}" ;;
+    *)       printf -v "$1" '%s' "$(dirname "$__dpi_p")" ;;
+  esac
+}
+
 devagent_home() {
   echo "${DA_HOME:-$HOME/.claude/devagent}"
 }
