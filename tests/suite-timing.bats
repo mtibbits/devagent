@@ -117,7 +117,7 @@ mktree() {
   [[ "$output" =~ ^3\ [0-9]+\ [0-9]+$ ]]
 }
 
-@test "profile: a file short of its plan is reported" {
+@test "profile: a file short of its plan, or a failed floor control, is reported" {
   cat >"$BIN/bats" <<'EOF'
 #!/usr/bin/env bash
 case "$*" in *--version*) echo "Bats 0.0.0"; exit 0 ;; esac
@@ -128,6 +128,16 @@ EOF
   PATH="$BIN:$PATH" run --separate-stderr bash "$ST" profile "$BATS_TEST_TMPDIR/o" "$BATS_TEST_TMPDIR/short.bats"
   [ "$status" -eq 1 ]
   [[ "$stderr" == *short.bats*"plan 3 ran 2"* ]]
+  cat >"$BIN/bats" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in *--version*) echo "Bats 0.0.0"; exit 0 ;; *floor-control*) exit 1 ;; esac
+printf '1..1\nok 1 a in 1ms\n'
+EOF
+  PATH="$BIN:$PATH" run --separate-stderr bash "$ST" profile "$BATS_TEST_TMPDIR/o2" "$BATS_TEST_TMPDIR/short.bats"
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"floor control failed"* ]]
+  [ -s "$BATS_TEST_TMPDIR/o2/rows.txt" ]
+  [ ! -e "$BATS_TEST_TMPDIR/o2/floor.txt" ]
 }
 
 @test "profile: the child sees no DEVAGENT_ or BATS_ name and a UTF-8 locale" {
@@ -235,7 +245,7 @@ EOF
   [ "$status" -eq 0 ]
   local per out tests est once
   IFS='|' read -r _ _ per out tests est once _ <<<"$output"
-  [ "${per// /}" -ge 35 ]          # the lifted setup() sleeps 50 ms; --timing medians resist steady load
+  [ "${per// /}" -ge 50 ]          # the lifted setup() sleeps 100 ms; --timing medians resist steady load
   [[ "${out// /}" =~ ^-?[0-9]+$ ]] # wall-based: as noisy as the box, so only its shape is pinned
   [[ "${once// /}" =~ ^-?[0-9]+$ ]]
   [[ "${est// /}" =~ ^-?[0-9]+\.[0-9]$ ]]
@@ -284,6 +294,7 @@ EOF
 @test "host: core count, cpu, load, and command names only" {
   timeout 5 bash -c 'while :; do :; done' "st-marker-$$" 3>&- &
   SPIN_PID=$!
+  for _ in 1 2 3 4 5 6 7 8 9 10; do ps -eo args= | grep -q "st-marker-$$" && break; sleep 0.1; done
   ps -eo args= | grep -q "st-marker-$$"   # positive control: the marker is in the args
   run bash "$ST" host
   [ "$status" -eq 0 ]
@@ -366,6 +377,10 @@ EOF
       203) [[ "$stderr" == *"has no timed TAP line"* ]] ;;
     esac
   done
+  printf '{"head_sha":"%s","event":"pull_request"}\n' "$head" >"$GHD/run-201.json"
+  PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-files -R o/r 201 "$TREE"
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"run 201 is a pull_request run, but its log has no"* ]]
   printf '@test "f" { true; }\n' >"$TREE/tests/f.bats"
   git -C "$TREE" add -A && git -C "$TREE" -c user.name=t -c user.email=t@t commit -qm f
   printf '{"head_sha":"%s","event":"push"}\n' "$(git -C "$TREE" rev-parse HEAD)" >"$GHD/run-201.json"

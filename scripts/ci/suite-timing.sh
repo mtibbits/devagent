@@ -15,7 +15,7 @@
 #       floor.txt ("<n> <wall_ms> <tests_ms>" for a control file of 20 empty
 #       tests run the same way). Prints "done: <file> rc=<rc> <wall_s>s" per file.
 #       rc 0 clean; 1 a file had rc != 0, no plan, or ran != plan (every file still
-#       runs, data kept); 2 usage, a missing file, two files of one basename;
+#       runs, data kept), or the floor control failed (no floor.txt); 2 usage, a missing file, two files of one basename;
 #       3 <outdir> exists and is not empty.
 #   report <outdir>
 #       A summary line, every file ranked by wall, the floor line, and the 30 slowest
@@ -55,8 +55,10 @@
 #       parents are the base and head its checkout line names (GitHub's own:
 #       `git fetch origin pull/<N>/merge`, then `git checkout --detach FETCH_HEAD`;
 #       or `git merge --no-ff <head>` on a checkout of the base, since a branch that
-#       already holds its base fast-forwards on a plain merge). rc 0; 1 a gh failure,
-#       a shard whose counts do not sum to its plan, a shard without timed lines, or a
+#       already holds its base fast-forwards on a plain merge). The run's event picks
+#       the rule, and its log must agree: a pull_request run checks out a merge, no
+#       other run does. rc 0; 1 a gh failure, a log that disagrees with the event, a
+#       shard whose counts do not sum to its plan, a shard without timed lines, or a
 #       printed file list that differs from <tree>/tests/*.bats; 2 usage; 3 wrong tree.
 #
 # SUITE_TIMING_PROBE_TESTS (default 20) sets the empty-test count of the floor control
@@ -120,6 +122,7 @@ run_bats() {
 # relative to <tree>), counted in parallel under child_env; rc 1 if any count fails.
 count_files() {
   child_env
+  # shellcheck disable=SC2016  # the bash -c program expands its own $1, not ours
   (cd "$1" && xargs -r -P "$(nproc 2>/dev/null || echo 2)" -n 1 \
      env "${CHILD_ENV[@]}" bash -c 'c="$(bats --count "$1" </dev/null 2>/dev/null)" && printf "%s %s\n" "$1" "$c"' _ \
      <"$2") >"$3" || return 1
@@ -196,6 +199,7 @@ proc_ticks() {
     comm="${line#*(}"; comm="${comm%)*}"
     rest="${line##*) }"
     # rest starts at field 3 (state); utime and stime are fields 14 and 15.
+    # shellcheck disable=SC2086  # split on purpose: the stat fields are space-separated
     set -- $rest
     [ $# -ge 13 ] || continue
     f="${f#/proc/}"
@@ -265,9 +269,13 @@ cmd_profile() {
   # The floor: an empty file of $PROBE_TESTS empty tests, run the same way.
   local fl="$out/.floor"; mkdir -p "$fl"
   empty_tests "$PROBE_TESTS" >"$fl/floor-control.bats"
-  wall="$(timed_bats "$fl/floor.tap" "$fl/floor.err" "$fl/floor-control.bats")"
+  wall="$(timed_bats "$fl/floor.tap" "$fl/floor.err" "$fl/floor-control.bats")"; frc=$?
   read -r plan ok notok skip ms < <(tap_counts "$fl/floor.tap")
-  echo "$PROBE_TESTS $wall $ms" >"$out/floor.txt"
+  if [ "$frc" -eq 0 ] && [ "$plan" -gt 0 ] && [ $((ok + notok)) -eq "$plan" ]; then
+    echo "$PROBE_TESTS $wall $ms" >"$out/floor.txt"
+  else
+    say "floor control failed (rc=$frc, plan $plan ran $((ok + notok))); no floor.txt"; rc=1
+  fi
   host_facts | sed 's/^/host-after /' >>"$out/meta.txt"
   return "$rc"
 }
@@ -300,7 +308,8 @@ cmd_report() {
     local n w t
     read -r n w t <"$out/floor.txt"
     echo
-    echo "floor: an empty file of $n empty tests: wall=$(secs "$w")s, tests=$(secs "$t")s (bats start-up and per-test process cost; part of every file's outside-tests time)"
+    printf '%s%s\n' "floor: an empty file of $n empty tests: wall=$(secs "$w")s, tests=$(secs "$t")s" \
+      " (bats start-up and per-test process cost; part of every file's outside-tests time)"
   fi
   echo
   echo "| test ms | file | test |"
@@ -566,11 +575,19 @@ cmd_ci_files() {
   make_tmp
   local tmp="$TMPD"
   gh api "repos/$REPO/actions/runs/$id" >"$tmp/run.json" || { say "gh api failed for run $id"; exit 1; }
-  local head; head="$(jq -r '.head_sha // empty' "$tmp/run.json")" || { say "run $id: jq failed"; exit 1; }
+  local head event
+  head="$(jq -r '.head_sha // empty' "$tmp/run.json")" || { say "run $id: jq failed"; exit 1; }
+  event="$(jq -r '.event // "unknown"' "$tmp/run.json")"
   [ -n "$head" ] || { say "run $id: no head_sha"; exit 1; }
   fetch_run "$id" "$tmp"
   local mline mh mb what
   mline="$(grep -m1 -oE 'HEAD is now at [0-9a-f]+ Merge [0-9a-f]{40} into [0-9a-f]{40}' "$tmp/log.txt")"
+  if [ "$event" = pull_request ] && [ -z "$mline" ]; then
+    say "run $id is a pull_request run, but its log has no 'HEAD is now at <sha> Merge <head> into <base>' line"
+    exit 1
+  elif [ "$event" != pull_request ] && [ -n "$mline" ]; then
+    say "run $id is a $event run, but its log checks out a pull_request merge"; exit 1
+  fi
   local th; th="$(git -C "$tree" rev-parse HEAD 2>/dev/null)" || { say "$tree is not a git tree"; exit 1; }
   if [ -n "$mline" ]; then
     read -r _ _ _ _ _ _ mh _ mb <<<"$mline"
@@ -578,7 +595,10 @@ cmd_ci_files() {
     p1="$(git -C "$tree" rev-parse -q --verify 'HEAD^1' 2>/dev/null)"
     p2="$(git -C "$tree" rev-parse -q --verify 'HEAD^2' 2>/dev/null)"
     if [ "$p1" != "$mb" ] || [ "$p2" != "$mh" ]; then
-      say "tree $th is not a merge of $mh into $mb (the run tested that merge); check out GitHub's merge (git fetch origin pull/<N>/merge && git checkout --detach FETCH_HEAD) or, on a checkout of ${mb:0:7}, git merge --no-ff ${mh:0:7}"; exit 3
+      say "tree $th is not a merge of $mh into $mb (the run tested that merge);" \
+        "check out GitHub's merge (git fetch origin pull/<N>/merge && git checkout --detach FETCH_HEAD)" \
+        "or, on a checkout of ${mb:0:7}, git merge --no-ff ${mh:0:7}"
+      exit 3
     fi
     what="${head:0:7} (pull_request merge of ${mh:0:7} into ${mb:0:7})"
   else

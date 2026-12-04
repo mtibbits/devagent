@@ -207,9 +207,10 @@ row with a large negative "once ms" is not signal.
 
 ### CI
 
-The bats shards' walls on nine green `master` runs (`ci-shards`, read
-2026-12-03). The rows span different shard memberships, since each added file
-moves every file after it one shard on, so they are not like for like.
+The bats shards' walls on the nine latest green `master` runs at or before
+4ba6695 (`ci-shards`, read 2026-12-03). The rows span different shard
+memberships, since each added file moves every file after it one shard on, so
+they are not like for like.
 
 | run | commit | files | shard 1 s | shard 2 s | shard 3 s | shard 4 s | slowest |
 |---|---|--:|--:|--:|--:|--:|---|

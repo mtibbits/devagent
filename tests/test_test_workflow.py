@@ -54,8 +54,8 @@ def run_step(job):
 
 
 @pytest.fixture(scope="module")
-def shard_args(run_step, tmp_path_factory):
-    """{k: [argv words of the stub bats call]} from executing the run text per shard."""
+def shard_stdout(run_step, tmp_path_factory):
+    """{k: stdout lines} from executing the run text per shard under a stub bats."""
     tmp = str(tmp_path_factory.mktemp("stub"))
     stub = os.path.join(tmp, "bats")
     with open(stub, "w", encoding="utf-8") as fh:
@@ -70,8 +70,14 @@ def shard_args(run_step, tmp_path_factory):
         res = subprocess.run(["bash", "-c", run_step["run"]], cwd=_REPO, env=env,
                              capture_output=True, text=True, check=False)
         assert res.returncode == 0, res.stderr
-        out[k] = [ln[4:] for ln in res.stdout.splitlines() if ln.startswith("ARG:")]
+        out[k] = res.stdout.splitlines()
     return out
+
+
+@pytest.fixture(scope="module")
+def shard_args(shard_stdout):
+    """{k: [argv words of the stub bats call]}."""
+    return {k: [ln[4:] for ln in lines if ln.startswith("ARG:")] for k, lines in shard_stdout.items()}
 
 
 def _name_for(template, shard):
@@ -113,6 +119,14 @@ def test_bats_call_flags_and_verdict(run_step, shard_args):
         assert flags == ["--timing", "--jobs", "2", "--no-parallelize-within-files"]
     assert _bats_line(run_step).strip().startswith("bats ")
     assert "continue-on-error" not in run_step
+
+
+def test_shard_log_lines_the_ci_readers_parse(shard_stdout, shard_args):
+    """suite-timing.sh ci-shards and ci-files read "shard k/4: N files" and the two-space list."""
+    for k, lines in shard_stdout.items():
+        files = [a for a in shard_args[k] if a.endswith(".bats")]
+        i = lines.index(f"shard {k}/4: {len(files)} files")
+        assert lines[i + 1 : i + 1 + len(files)] == [f"  {f}" for f in files]
 
 
 def test_host_facts_step_is_observational(job):
