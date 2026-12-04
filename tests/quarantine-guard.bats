@@ -378,12 +378,29 @@ _msg_local1() { local1_message_text="$(bash -c 'source "$PLUGIN_ROOT/scripts/lib
   [ "$(qf_calls | tr '\n' ' ')" = "whoami " ]
 }
 
-# _resolve_both <arg> [<pin>]: the guard's resolve and the shared resolver,
-# each in a fresh shell: "Q=<rc>:<QG_ISSUE>:<QG_DIR> S=<rc>:<issue>".
+# _empty_slot: no active_issue and no issue_dir in the state file; Issue-8's
+# checklist aged, so the scan picks Issue-7.
+_empty_slot() {
+  sed -i -E '/^(active_issue|issue_dir) *=/d' "$STATE"
+  touch -d '2026-01-01 00:00' "$DEVDOC/Issue-8/checklist.md"
+}
+
+# _drive4 <guard-fn> <issue-arg> [<declaration>]: _drive with a fourth argument.
+_drive4() {
+  run --separate-stderr bash -c '
+    set -euo pipefail
+    for l in paths io config state active trust quarantine; do source "$PLUGIN_ROOT/scripts/lib/$l.sh"; done
+    trust_entry_check "drive" wid
+    "$1" "drive" wid "$2" "${3:-}"
+    echo PROCEED' _ "$@"
+}
+
+# _resolve_both <arg> [<pin>] [<declaration>]: the guard's resolve and the
+# shared resolver, each in a fresh shell: "Q=<rc>:<QG_ISSUE>:<QG_DIR> S=<rc>:<issue>".
 _resolve_both() {
   local libs='for l in paths io config state active trust quarantine; do source "$PLUGIN_ROOT/scripts/lib/$l.sh"; done'
   local q s src_rc=0
-  q="$(DEVAGENT_ACTIVE_ISSUE="${2:-}" bash -c "$libs"'; rc=0; _quarantine_resolve wid "$1" || rc=$?; echo "$rc:$QG_ISSUE:$QG_DIR"' _ "$1")"
+  q="$(DEVAGENT_ACTIVE_ISSUE="${2:-}" bash -c "$libs"'; rc=0; _quarantine_resolve wid "$1" "$2" || rc=$?; echo "$rc:$QG_ISSUE:$QG_DIR"' _ "$1" "${3:-}")"
   s="$(DEVAGENT_ACTIVE_ISSUE="${2:-}" bash -c "$libs"'; rc=0; active_resolve_issue_src wid "$1" || rc=$?; echo "$rc:$ACTIVE_RESOLVED_ISSUE"' _ "$1" 2>/dev/null)" || src_rc=$?
   [ "$src_rc" -eq 0 ] || s="exit$src_rc"
   echo "Q=$q S=$s"
@@ -392,7 +409,7 @@ _resolve_both() {
 @test "resolve: _quarantine_resolve names the issue active_resolve_issue_src names (#1047)" {
   _local1
   local rows=0
-  _row() { rows=$((rows + 1)); local got; got="$(_resolve_both "$2" "${3:-}")"; [ "$got" = "$1" ] || { echo "row $rows: want [$1] got [$got]" >&2; return 1; }; }
+  _row() { rows=$((rows + 1)); local got; got="$(_resolve_both "$2" "${3:-}" "${4:-}")"; [ "$got" = "$1" ] || { echo "row $rows: want [$1] got [$got]" >&2; return 1; }; }
   _row "Q=0:Issue-8:$DEVDOC/Issue-8 S=0:Issue-8" Issue-8
   _row "Q=0:local-1:$DEVDOC/local-1 S=0:local-1" local-1
   _row "Q=0:round-2:$DEVDOC/round-2 S=0:round-2" round-2
@@ -403,11 +420,15 @@ _resolve_both() {
   _row "Q=1:: S=exit1" "" Issue.7
   _row "Q=1:: S=exit1" Issue.7
   _row "Q=1:: S=exit1" "a note"
+  # Empty slot (no issue_dir): a caller that declares scan is checked on the
+  # scan pick; an undeclared one is not.
+  _empty_slot
+  _row "Q=0:Issue-7:$DEVDOC/Issue-7 S=0:Issue-7" "" "" scan
+  _row "Q=1:: S=0:Issue-7" ""
   # Empty slot and no incomplete checklist: neither resolves.
-  sed -i -E '/^(active_issue|issue_dir) *=/d' "$STATE"
   sed -i 's/- \[ \]/- [x]/' "$D/checklist.md" "$DEVDOC/Issue-8/checklist.md" "$DEVDOC/local-1/checklist.md"
   _row "Q=1:: S=1:" ""
-  [ "$rows" -eq 10 ]
+  [ "$rows" -eq 12 ]
   # The invalid rows reach no marked issue through the guard either.
   _mark7
   state_set_slot() { printf 'active_issue = "Issue-7"\nissue_dir = "%s"\n' "$D" | cat - "$STATE" > "$STATE.n" && mv "$STATE.n" "$STATE"; }
@@ -420,4 +441,52 @@ _resolve_both() {
   _drive
   unset DEVAGENT_ACTIVE_ISSUE
   [ "$status" -eq 0 ]; [ "$output" = PROCEED ]; [ "$stderr" = "" ]
+}
+
+@test "guard: a declared scan pick is checked marker-only, no issue_dir (#1047)" {
+  _empty_slot
+  _mark7
+  _msg
+  _drive4 quarantine_guard "" scan
+  [ "$status" -eq 11 ]
+  [ "$stderr" = "$quarantine_message_text" ]
+}
+
+@test "guard: an undeclared scan pick is nothing to check (#1047)" {
+  _empty_slot
+  _mark7
+  _drive4 quarantine_guard ""
+  [ "$status" -eq 0 ]; [ "$output" = PROCEED ]; [ "$stderr" = "" ]
+  _drive4 quarantine_guard "" scna
+  [ "$status" -eq 0 ]; [ "$output" = PROCEED ]; [ "$stderr" = "" ]
+  _drive4 quarantine_guard_marker "" scan
+  [ "$status" -eq 0 ]; [ "$output" = PROCEED ]; [ "$stderr" = "" ]
+}
+
+@test "guard: next with an empty slot reads no events for a scan pick (#1047)" {
+  qf_policy separate
+  qf_ev 2026-11-02T10:00:00Z 5 2002 user labeled
+  _empty_slot
+  run --separate-stderr bash "$PLUGIN_ROOT/scripts/next.sh" wid
+  [ "$status" -eq 1 ]
+  [[ "$stderr$output" == *"No active issue for project 'wid'"* ]]
+  [ "$(qf_calls | tr '\n' ' ')" = "whoami " ]
+  [ ! -e "$D/QUARANTINE" ]
+}
+
+@test "guard: a declared scan pick held on the tracker with no marker makes no network call (#1047)" {
+  qf_policy separate
+  qf_ev 2026-11-02T10:00:00Z 5 2002 user labeled
+  _empty_slot
+  _drive4 quarantine_guard "" scan
+  [ "$status" -eq 0 ]; [ "$output" = PROCEED ]
+  grep -q '^whoami' "$QB_DIR/calls"
+  run grep -cE '^(events|transition)' "$QB_DIR/calls"
+  [ "$output" = 0 ]
+  [ ! -e "$D/QUARANTINE" ]
+  _mark7
+  _drive4 quarantine_guard "" scan
+  [ "$status" -eq 11 ]
+  run grep -cE '^(events|transition)' "$QB_DIR/calls"
+  [ "$output" = 0 ]
 }

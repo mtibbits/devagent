@@ -453,22 +453,25 @@ _quarantine_decide() {
   _quarantine_refuse "$code" "$QK_KEY"
 }
 
-# _quarantine_resolve <project> [<issue-arg>]: SETTER-GLOBAL QG_ISSUE QG_DIR —
-# the issue a caller's resolver will act on, found without dying: the shared
-# walk (active_resolve_issue_try, #1047) over <issue-arg>, a DEVAGENT_ACTIVE_ISSUE
-# pin and the state's active_issue, stopped before the devdoc scan. An
-# unmapped id is the issue checked like a mapped one; whether it is mapped
-# decides only whether the tracker is read (_quarantine_decide). Returns 1,
-# silently, when nothing resolves or the arg or pin is not a valid id (the
-# caller's own error path then runs). The resolver globals are overwritten
-# in the caller's shell; every caller that reads them resolves after this.
+# _quarantine_resolve <project> [<issue-arg>] [scan]: SETTER-GLOBAL QG_ISSUE
+# QG_DIR QG_FROM — the issue a caller's resolver will act on, found without
+# dying: the shared walk (active_resolve_issue_try, #1047) over <issue-arg>, a
+# DEVAGENT_ACTIVE_ISSUE pin and the state's active_issue; the devdoc scan only
+# when the third argument is the word `scan` (the caller acts on a scan pick).
+# QG_FROM is the tier that resolved (arg|env|state|scan). An unmapped id is
+# the issue checked like a mapped one; whether it is mapped decides only
+# whether the tracker is read (_quarantine_decide). Returns 1, silently, when
+# nothing resolves or the arg or pin is not a valid id (the caller's own error
+# path then runs). The resolver globals are overwritten in the caller's
+# shell; every caller that reads them resolves after this.
 _quarantine_resolve() {
-  local project="${1:-}"
-  QG_ISSUE="" QG_DIR=""
+  local project="${1:-}" walk=noscan
+  QG_ISSUE="" QG_DIR="" QG_FROM=""
   [ -n "$project" ] || return 1
-  active_resolve_issue_try "$project" "${2:-}" noscan || return 1
+  if [ "${3:-}" = scan ]; then walk=""; fi
+  active_resolve_issue_try "$project" "${2:-}" "$walk" || return 1
   QG_DIR="$(issue_dir_for "$project" "$ACTIVE_RESOLVED_ISSUE" 2>/dev/null)" || { QG_DIR=""; return 1; }
-  QG_ISSUE="$ACTIVE_RESOLVED_ISSUE"
+  QG_ISSUE="$ACTIVE_RESOLVED_ISSUE" QG_FROM="$ACTIVE_ISSUE_RESOLVED_FROM"
 }
 
 # _quarantine_marker_refuse <dir> <project> <id>: the marker-only check —
@@ -486,18 +489,28 @@ _quarantine_marker_refuse() {
   _quarantine_refuse 11 "$QK_KEY"
 }
 
-# quarantine_guard <caller> <project> [<issue-arg>]: the step-boundary guard
-# (#714 operator answer, round 2): call BARE on the line after
+# quarantine_guard <caller> <project> [<issue-arg>] [scan]: the step-boundary
+# guard (#714 operator answer, round 2): call BARE on the line after
 # trust_entry_check. In scope it reads the tracker (_quarantine_decide); out of
 # scope only the marker counts. Exits 11 on a quarantined issue.
+# The fourth argument, the literal word `scan`, declares that the caller acts
+# on the resolver's devdoc-scan pick (revise); pass an empty <issue-arg> as ""
+# so it stays fourth. Undeclared, a scan pick is nothing to check. A declared
+# scan pick is checked marker-only, with no network (#1047, keeping #240: a
+# scan-guessed issue is never acted on for a tracker read or mutation).
 quarantine_guard() {
-  _quarantine_resolve "$2" "${3:-}" || return 0
+  _quarantine_resolve "$2" "${3:-}" "${4:-}" || return 0
+  if [ "$QG_FROM" = scan ]; then
+    _quarantine_marker_refuse "$QG_DIR" "$2" "$QG_ISSUE"
+    return 0
+  fi
   _quarantine_decide "$QG_DIR" "$2" "$QG_ISSUE" step
 }
 
 # quarantine_guard_marker <caller> <project> [<issue-arg>]: quarantine_guard's
 # resolution, marker only — for helpers that run inside a step (analyzers,
-# evidence, scope, depends): the step boundary already read the tracker.
+# evidence, scope, depends): the step boundary already read the tracker. It
+# takes no `scan` declaration: a scan pick is nothing to check here.
 quarantine_guard_marker() {
   _quarantine_resolve "$2" "${3:-}" || return 0
   _quarantine_marker_refuse "$QG_DIR" "$2" "$QG_ISSUE"
