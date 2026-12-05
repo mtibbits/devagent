@@ -728,8 +728,9 @@ hiding it — and it asserts both platform branches above, so it is not vacuous
 on either.
 
 CI (`.github/workflows/test.yml`) runs the bats files as four shards, each with
-`bats --jobs 2 --no-parallelize-within-files`: files in a shard run
-concurrently, tests within a file serially. A test may therefore not depend on
+`bats --timing --jobs 2 --no-parallelize-within-files`: files in a shard run
+concurrently, tests within a file serially (`tests/README.md`, "Suite timing",
+says how to read the per-test times it logs). A test may therefore not depend on
 another file's side effects, on the order files run in, or on a fixed path
 outside its own `$DEVAGENT_TMP`; `run-suite.sh` is serial unless the project
 opts in to `suite_jobs > 1` ("Parallel bats" below), so a test that passes under

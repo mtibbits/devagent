@@ -15,12 +15,15 @@
 # (1-based, in byte-sorted tests/*.bats order) belongs to shard i mod 4, with
 # shard 4 taking the multiples of 4 — a new file joins a shard by position, so
 # there is no list to maintain. Each shard runs
-# `bats --jobs 2 --no-parallelize-within-files` (GNU parallel): files in a shard
-# run concurrently, tests within a file serially. Measured on the full 2052-test
-# suite: 2 workers across files is ~1.5x and green; within-file parallelism was
-# SLOWER (1.27x), so it stays off. From the serial profile the heaviest shard is
+# `bats --timing --jobs 2 --no-parallelize-within-files` (GNU parallel): files in
+# a shard run concurrently, tests within a file serially. Measured on the full
+# 2052-test suite: 2 workers across files is ~1.5x and green; within-file
+# parallelism was SLOWER (1.27x), so it stays off. From the serial profile the heaviest shard is
 # ~3.5 minutes; the 30-minute timeout is a ceiling, not a target. pytest (~3 s)
 # runs in its own job.
+# 2026-12-03 (#1266): `--timing` and the `Host facts` step only observe; each
+# shard's log carries per-test times and the runner's `nproc`, read by
+# `scripts/ci/suite-timing.sh ci-files`.
 name: test suite
 
 on:
@@ -73,7 +76,12 @@ jobs:
           [ "${#files[@]}" -gt 0 ] || { echo "shard $SHARD/$SHARDS selected no files" >&2; exit 1; }
           echo "shard $SHARD/$SHARDS: ${#files[@]} files"
           printf '  %s\n' "${files[@]}"
-          bats --jobs 2 --no-parallelize-within-files "${files[@]}"
+          bats --timing --jobs 2 --no-parallelize-within-files "${files[@]}"
+
+      - name: Host facts
+        if: always()
+        continue-on-error: true
+        run: scripts/ci/suite-timing.sh host
 
   pytest:
     runs-on: ubuntu-24.04

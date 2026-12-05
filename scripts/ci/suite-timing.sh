@@ -1,0 +1,675 @@
+#!/usr/bin/env bash
+# scripts/ci/suite-timing.sh — #1266: measure the bats suite's cost. It OBSERVES: no
+# subcommand selects, weights, skips or gates a test, and CI's verdict stays the exit
+# code of each shard's one `bats` call. Needs bats, gh, jq and git; reads no devagent
+# config or state; takes every path, repo and run id as an argument.
+#
+# Usage: suite-timing.sh <subcommand> ...
+#   profile <outdir> <file>...
+#       Each file in argv order, one at a time: `bats --tap --timing <file>` with every
+#       DEVAGENT_* and BATS_* name removed and LC_ALL=LANG=C.UTF-8. Writes
+#       <outdir>/<base>.tap and .err, one rows.txt line per file
+#       ("<base> <rc> <wall_ms> <plan> <ok> <notok> <skip> <tests_ms>"), meta.txt
+#       (date, git head and dirty of the files' tree, bats version, and host's
+#       nproc/cpu/loadavg lines before and after; never the busiest sample) and
+#       floor.txt ("<n> <wall_ms> <tests_ms>" for a control file of 20 empty
+#       tests run the same way). Prints "done: <file> rc=<rc> <wall_s>s" per file.
+#       rc 0 clean; 1 a file had rc != 0, no plan, or ran != plan (every file still
+#       runs, data kept), or the floor control failed (no floor.txt); 2 usage, a missing file, two files of one basename;
+#       3 <outdir> exists and is not empty.
+#   report <outdir>
+#       A summary line, every file ranked by wall, the floor line, and the 30 slowest
+#       tests. rc 0; 2 no rows.
+#   table <outdir> <subject>
+#       The data file (see scripts/ci/suite-times.txt): a header naming <subject>, the
+#       bats version and the host's nproc and cpu, then "<base> <wall_s> <tests_s>
+#       <tests> <skips>" per file, sorted by basename. rc 0; 2 no rows.
+#   setup-cost <file>...
+#       Per file: a probe beside it (".suite-timing-probe.<stem>.<pid>.*", no .bats
+#       suffix) holding the lines above its first @test, every setup/teardown/
+#       setup_file/teardown_file function (a "note:" names one found below the first
+#       @test), then 20 and then 40 empty tests; and a control with no preamble at the
+#       same counts. setup ms per test = the probe's median --timing ms minus the
+#       control's (setup()/teardown(); robust under load); outside ms per test = the
+#       wall added per test beyond that (top-level code, re-sourced for every test;
+#       as noisy as the box); once ms = the one-time remainder (setup_file, start-up
+#       sourcing); estimate s = (setup + outside) x `bats --count <file>`.
+#       rc 0; 1 a file with no @test or a failing probe (others still run); 2 usage.
+#   host
+#       "suite-timing: host nproc=|cpu=|loadavg=" lines, then up to ten
+#       "suite-timing: host busiest=<%cpu> <command name>" rows ranked by CPU used over
+#       a one-second sample (command names only, never arguments). rc 0 always (a
+#       failed probe prints "unknown"), 2 on usage.
+#   ci-shards -R <owner/repo> <run-id>...
+#       Per run: each "bats shard <k> of 4" job's "Run bats shard" step seconds and the
+#       shard's file count from its log, as a Markdown row; then the median of the
+#       per-run slowest shard. A run counts only when exactly four shard jobs concluded
+#       success with the step present and finished; others are named on stderr. rc 0;
+#       1 a gh or jq failure, or a counted run's log lacks a shard's file-count line;
+#       2 usage; 3 no run counted.
+#   ci-files -R <owner/repo> <run-id> <tree>
+#       Per-file SUMMED TEST TIMES from a run whose shards ran `bats --timing`: each
+#       shard's printed file list walked against its TAP by position, with per-file
+#       test counts from `bats --count <tree>/<file>`. <tree> must be the commit the
+#       run tested: the run's head_sha, or for a pull_request run a merge whose
+#       parents are the base and head its checkout line names (GitHub's own:
+#       `git fetch origin pull/<N>/merge`, then `git checkout --detach FETCH_HEAD`;
+#       or `git merge --no-ff <head>` on a checkout of the base, since a branch that
+#       already holds its base fast-forwards on a plain merge). The run's event picks
+#       the rule, and its log must agree: a pull_request run checks out a merge, no
+#       other run does. rc 0; 1 a gh failure, a log that disagrees with the event, a
+#       shard whose counts do not sum to its plan, a shard without timed lines, or a
+#       printed file list that differs from <tree>/tests/*.bats; 2 usage; 3 wrong tree.
+#
+# SUITE_TIMING_PROBE_TESTS (default 20) sets the empty-test count of the floor control
+# and of setup-cost's smaller probe (the larger is twice it); the tool's own tests
+# lower it to stay fast. It is read only by this script.
+#
+# Limits: Linux bash only (not Git Bash: its process start is several times slower,
+# so its times are another scale). `profile` is one file at a time, not the --jobs
+# schedule. `report`'s "outside tests" column is wall minus the --timing sum: bats
+# start-up, setup_file/teardown_file, and each test's process start and file
+# re-sourcing; the floor line measures that cost for empty tests. --timing's per-test
+# ms covers setup() and teardown() but not top-level code, which runs per test;
+# `setup-cost` reports that part from wall slopes, separately. `setup-cost` ends a hook
+# at its first column-0 "}", so a heredoc line in a hook body cuts it short; the probe
+# then fails and its first failing line is printed. `host`'s busiest rows count only
+# processes alive in both samples: a load of short-lived children (another bats run)
+# shows in loadavg, not as rows. `ci-files` gives contended test time (two files share
+# each runner), not file walls. A test name or skip reason holding " in <N>ms" misreads
+# that test's time.
+
+set -uo pipefail
+
+TIME_RE='^(ok|not ok) [0-9]+ (.*) in ([0-9]+)ms( # skip( .*)?)?$'
+LOG_RE=$'^bats shard ([1-4]) of 4\t[^\t]*\t(\xef\xbb\xbf)?[0-9TZ:.-]+ (.*)$'
+PROBE_TESTS="${SUITE_TIMING_PROBE_TESTS:-20}"
+[[ $PROBE_TESTS =~ ^[1-9][0-9]*$ ]] || { echo "suite-timing: SUITE_TIMING_PROBE_TESTS must be a positive integer" >&2; exit 2; }
+
+say() { printf 'suite-timing: %s\n' "$*" >&2; }
+usage() {
+  [ $# -eq 0 ] || say "$*"
+  sed -n '/^# Usage:/,/^# Limits:/p' "$0" | sed '$d; s/^# \{0,1\}//' >&2
+  exit 2
+}
+no_flags() { local a; for a; do case "$a" in --*) usage "unknown option: $a" ;; esac; done; }
+
+# child_env: set CHILD_ENV to the profile's hermetic `env` arguments. Every DEVAGENT_*
+# and BATS_* name is removed, and so is any */libexec/bats-core PATH entry (a calling
+# bats run puts its internal `bats` there, which needs the BATS_ROOT just removed;
+# without it the child finds the public launcher).
+child_env() {
+  local v d keep=()
+  CHILD_ENV=()
+  for v in $(compgen -e); do
+    case "$v" in DEVAGENT_*|BATS_*) CHILD_ENV+=(-u "$v") ;; esac
+  done
+  local IFS=:
+  for d in $PATH; do
+    case "$d" in */libexec/bats-core) ;; *) keep+=("$d") ;; esac
+  done
+  CHILD_ENV+=(PATH="${keep[*]}" LC_ALL=C.UTF-8 LANG=C.UTF-8)
+}
+
+# run_bats <out> <err> <bats args>...: bats under child_env, stdin closed.
+run_bats() {
+  local out="$1" err="$2"; shift 2
+  child_env
+  env "${CHILD_ENV[@]}" bats "$@" </dev/null >"$out" 2>"$err"
+}
+
+# count_files <tree> <list> <out>: "<file> <bats --count>" per listed file (paths
+# relative to <tree>), counted in parallel under child_env; rc 1 if any count fails.
+count_files() {
+  child_env
+  # shellcheck disable=SC2016  # the bash -c program expands its own $1, not ours
+  (cd "$1" && xargs -r -P "$(nproc 2>/dev/null || echo 2)" -n 1 \
+     env "${CHILD_ENV[@]}" bash -c 'c="$(bats --count "$1" </dev/null 2>/dev/null)" && printf "%s %s\n" "$1" "$c"' _ \
+     <"$2") >"$3" || return 1
+}
+
+now_ms() { local t="${EPOCHREALTIME/[.,]/}"; echo $((t / 1000)); }
+
+# timed_bats <tap> <err> <file>: run <file> the profile's way; echo its wall ms and
+# return bats' rc.
+timed_bats() {
+  local t0 rc
+  t0="$(now_ms)"
+  run_bats "$1" "$2" --tap --timing "$3"; rc=$?
+  echo $(($(now_ms) - t0))
+  return "$rc"
+}
+
+# tap_times <tap>: "<ms>\t<ok|notok|skip>\t<name>" per timed TAP line.
+tap_times() {
+  local line st
+  while IFS= read -r line; do
+    line="${line%$'\r'}"
+    [[ $line =~ $TIME_RE ]] || continue
+    if [ -n "${BASH_REMATCH[4]}" ] && [ "${BASH_REMATCH[1]}" = ok ]; then st=skip
+    elif [ "${BASH_REMATCH[1]}" = ok ]; then st=ok
+    else st=notok
+    fi
+    printf '%s\t%s\t%s\n' "${BASH_REMATCH[3]}" "$st" "${BASH_REMATCH[2]}"
+  done <"$1"
+}
+
+# median: the median of the numbers on stdin (an even count takes the mean of the
+# middle two, rounded up); rc 1 on no input.
+median() {
+  sort -n | awk '{ v[NR] = $1 }
+    END { if (!NR) exit 1; if (NR % 2) print v[(NR + 1) / 2]; else { m = (v[NR / 2] + v[NR / 2 + 1]) / 2; print (m == int(m) ? m : int(m) + 1) } }'
+}
+
+# tap_counts <tap>: "<plan> <ok> <notok> <skip> <tests_ms>" (plan 0 when absent).
+tap_counts() {
+  local plan=0 ok=0 notok=0 skip=0 ms=0 line
+  while IFS= read -r line; do
+    line="${line%$'\r'}"
+    [[ $line =~ ^1\.\.([0-9]+)$ ]] && plan="${BASH_REMATCH[1]}"
+    case "$line" in "ok "*) ok=$((ok + 1)) ;; "not ok "*) notok=$((notok + 1)) ;; esac
+    if [[ $line =~ $TIME_RE ]]; then
+      ms=$((ms + BASH_REMATCH[3]))
+      [ "${BASH_REMATCH[1]}" = ok ] && [ -n "${BASH_REMATCH[4]}" ] && skip=$((skip + 1))
+    fi
+  done <"$1"
+  echo "$plan $ok $notok $skip $ms"
+}
+
+secs() { awk -v m="$1" 'BEGIN { printf "%.1f", m / 1000 }'; }
+
+# ---------------------------------------------------------------- host
+host_facts() {
+  local n cpu load
+  n="$(nproc 2>/dev/null)" || n=unknown
+  cpu="$(grep -m1 '^model name' /proc/cpuinfo 2>/dev/null | sed 's/^[^:]*: *//')"
+  [ -n "$cpu" ] || cpu=unknown
+  load="$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null)"
+  [ -n "$load" ] || load=unknown
+  echo "suite-timing: host nproc=${n:-unknown}"
+  echo "suite-timing: host cpu=$cpu"
+  echo "suite-timing: host loadavg=$load"
+}
+
+# proc_ticks: "<pid> <utime+stime> <comm>" for every readable /proc/<pid>/stat.
+proc_ticks() {
+  local f line comm rest
+  for f in /proc/[0-9]*/stat; do
+    { IFS= read -r line <"$f"; } 2>/dev/null || continue
+    comm="${line#*(}"; comm="${comm%)*}"
+    rest="${line##*) }"
+    # rest starts at field 3 (state); utime and stime are fields 14 and 15.
+    # shellcheck disable=SC2086  # split on purpose: the stat fields are space-separated
+    set -- $rest
+    [ $# -ge 13 ] || continue
+    f="${f#/proc/}"
+    printf '%s %s %s\n' "${f%/stat}" "$((${12} + ${13}))" "${comm// /_}"
+  done
+}
+
+host_busiest() {
+  local hz a b t0 t1 rows
+  hz="$(getconf CLK_TCK 2>/dev/null)" || hz=100
+  t0="$(now_ms)"; a="$(proc_ticks)"
+  sleep 1
+  t1="$(now_ms)"; b="$(proc_ticks)"
+  rows="$(awk -v hz="$hz" -v el="$((t1 - t0))" '
+    NR == FNR { t[$1] = $2; next }
+    ($1 in t) && $2 > t[$1] { printf "%.1f %s\n", ($2 - t[$1]) * 100000 / hz / el, $3 }
+  ' <(printf '%s\n' "$a") <(printf '%s\n' "$b") | sort -k1,1nr -k2,2 | head -n 10)"
+  local -a r
+  mapfile -t r <<<"${rows:-unknown}"
+  printf 'suite-timing: host busiest=%s\n' "${r[@]}"
+}
+
+cmd_host() {
+  [ $# -eq 0 ] || usage "host takes no arguments"
+  host_facts
+  host_busiest
+  return 0
+}
+
+# ---------------------------------------------------------------- profile
+cmd_profile() {
+  no_flags "$@"
+  [ $# -ge 2 ] || usage "profile needs <outdir> and at least one file"
+  local out="$1" f b; shift
+  local -A seen=()
+  for f; do
+    [ -f "$f" ] || usage "no such file: $f"
+    b="$(basename "$f")"
+    [ -z "${seen[$b]:-}" ] || usage "two files share the basename $b"
+    seen[$b]=1
+  done
+  if [ -d "$out" ] && [ -n "$(ls -A "$out")" ]; then
+    say "$out exists and is not empty"; exit 3
+  fi
+  mkdir -p "$out" || exit 2
+  local dir; dir="$(cd "$(dirname "$1")" && pwd)"
+  {
+    echo "date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    echo "head: $(git -C "$dir" rev-parse HEAD 2>/dev/null || echo none)"
+    echo "dirty: $([ -n "$(git -C "$dir" status --porcelain 2>/dev/null)" ] && echo yes || echo no)"
+    echo "bats: $(bats --version 2>/dev/null || echo unknown)"
+    host_facts | sed 's/^/host-before /'
+  } >"$out/meta.txt"
+  local rc=0 frc wall plan ok notok skip ms
+  : >"$out/rows.txt"
+  for f; do
+    b="$(basename "$f")"
+    wall="$(timed_bats "$out/$b.tap" "$out/$b.err" "$f")"; frc=$?
+    read -r plan ok notok skip ms < <(tap_counts "$out/$b.tap")
+    echo "$b $frc $wall $plan $ok $notok $skip $ms" >>"$out/rows.txt"
+    echo "done: $f rc=$frc $(secs "$wall")s"
+    if [ "$frc" -ne 0 ]; then rc=1; fi
+    if [ "$plan" -eq 0 ]; then say "$f: no plan line"; rc=1
+    elif [ $((ok + notok)) -ne "$plan" ]; then say "$f: plan $plan ran $((ok + notok))"; rc=1
+    fi
+  done
+  # The floor: an empty file of $PROBE_TESTS empty tests, run the same way.
+  local fl="$out/.floor"; mkdir -p "$fl"
+  empty_tests "$PROBE_TESTS" >"$fl/floor-control.bats"
+  wall="$(timed_bats "$fl/floor.tap" "$fl/floor.err" "$fl/floor-control.bats")"; frc=$?
+  read -r plan ok notok skip ms < <(tap_counts "$fl/floor.tap")
+  if [ "$frc" -eq 0 ] && [ "$plan" -gt 0 ] && [ $((ok + notok)) -eq "$plan" ]; then
+    echo "$PROBE_TESTS $wall $ms" >"$out/floor.txt"
+  else
+    say "floor control failed (rc=$frc, plan $plan ran $((ok + notok))); no floor.txt"; rc=1
+  fi
+  host_facts | sed 's/^/host-after /' >>"$out/meta.txt"
+  return "$rc"
+}
+
+empty_tests() {
+  local i
+  for ((i = 1; i <= $1; i++)); do printf '@test "suite-timing probe %d" { :; }\n' "$i"; done
+}
+
+# ---------------------------------------------------------------- report
+need_rows() {
+  [ -s "$1/rows.txt" ] || { say "no rows in $1/rows.txt"; exit 2; }
+}
+
+cmd_report() {
+  no_flags "$@"
+  [ $# -eq 1 ] || usage "report needs <outdir>"
+  local out="$1"
+  need_rows "$out"
+  awk '{ p += $4; k += $5; f += $6; s += $7; w += $3; t += $8; n++ }
+    END { printf "suite-timing report: files=%d plan=%d ok=%d notok=%d skip=%d wall=%.1fs tests=%.1fs\n", n, p, k, f, s, w / 1000, t / 1000 }' "$out/rows.txt"
+  echo
+  echo "outside tests = wall - tests: bats start-up, setup_file/teardown_file, and each test's process start and file re-sourcing."
+  echo
+  echo "| file | wall s | tests s | outside tests s | tests | skips |"
+  echo "|---|--:|--:|--:|--:|--:|"
+  LC_ALL=C sort -k3,3nr -k1,1 "$out/rows.txt" \
+    | awk '{ printf "| %s | %.1f | %.1f | %.1f | %d | %d |\n", $1, $3 / 1000, $8 / 1000, ($3 - $8) / 1000, $4, $7 }'
+  if [ -s "$out/floor.txt" ]; then
+    local n w t
+    read -r n w t <"$out/floor.txt"
+    echo
+    printf '%s%s\n' "floor: an empty file of $n empty tests: wall=$(secs "$w")s, tests=$(secs "$t")s" \
+      " (bats start-up and per-test process cost; part of every file's outside-tests time)"
+  fi
+  echo
+  echo "| test ms | file | test |"
+  echo "|--:|---|---|"
+  local b i ms name
+  {
+    while read -r b _; do
+      i=0
+      [ -f "$out/$b.tap" ] || continue
+      while IFS=$'\t' read -r ms _ name; do
+        i=$((i + 1))
+        printf '%s\t%s\t%s\t%s\n' "$ms" "$b" "$i" "${name//|/\\|}"
+      done < <(tap_times "$out/$b.tap")
+    done <"$out/rows.txt"
+  } | LC_ALL=C sort -t $'\t' -k1,1nr -k2,2 -k3,3n | head -n 30 \
+    | awk -F'\t' '{ printf "| %s | %s | %s |\n", $1, $2, $4 }'
+  return 0
+}
+
+# ---------------------------------------------------------------- table
+cmd_table() {
+  no_flags "$@"
+  [ $# -eq 2 ] || usage "table needs <outdir> and <subject>"
+  local out="$1" subject="$2"
+  need_rows "$out"
+  local meta="$out/meta.txt" date batsv nproc cpu
+  date="$(sed -n 's/^date: //p' "$meta" 2>/dev/null | head -n 1)"
+  batsv="$(sed -n 's/^bats: //p' "$meta" 2>/dev/null | head -n 1)"
+  nproc="$(grep -m1 -o 'suite-timing: host nproc=.*' "$meta" 2>/dev/null)"
+  cpu="$(grep -m1 -o 'suite-timing: host cpu=.*' "$meta" 2>/dev/null)"
+  cat <<EOF
+# scripts/ci/suite-times.txt — #1266: per-file cost of the bats suite, one bats
+# process per file, one file at a time, on one host. A MEASUREMENT RECORD: nothing
+# reads this file to select or weight tests.
+#
+# Rows: "<basename> <wall_s> <tests_s> <tests> <skips>". wall_s is the file's whole
+# bats process (start-up, setup_file/teardown_file, every test); tests_s is the sum
+# of its --timing per-test times; tests is its plan; skips its skipped tests.
+#
+# Source: ${date:-unknown}, \`scripts/ci/suite-timing.sh profile\`, one
+# \`bats --tap --timing\` process per file, one file at a time.
+# Subject: $subject
+# bats: ${batsv:-unknown}
+# ${nproc:-suite-timing: host nproc=unknown}
+# ${cpu:-suite-timing: host cpu=unknown}
+#
+# Refresh, on a quiet box (no other session loading it), from the repo root:
+#   scripts/ci/suite-timing.sh profile <outdir> \$(find tests -maxdepth 1 -name '*.bats' | LC_ALL=C sort)
+#   scripts/ci/suite-timing.sh table <outdir> "master <sha7> plus <what else>" > scripts/ci/suite-times.txt
+# Replace the whole file; never merge rows from two runs.
+EOF
+  LC_ALL=C sort -k1,1 "$out/rows.txt" \
+    | awk '{ printf "%s %.1f %.1f %d %d\n", $1, $3 / 1000, $8 / 1000, $4, $7 }'
+}
+
+# ---------------------------------------------------------------- setup-cost
+PROBES=()
+cleanup_probes() { local p; for p in "${PROBES[@]+"${PROBES[@]}"}"; do rm -rf "$p"; done; }
+
+# probe_run <file> <tmpdir>: run one probe the profile's way; echo "<wall_ms>
+# <median per-test ms>" (an even count takes the mean of the middle two, rounded up).
+probe_run() {
+  local wall med
+  wall="$(timed_bats "$2/probe.tap" "$2/probe.err" "$1")" || return 1
+  med="$(tap_times "$2/probe.tap" | awk -F'\t' '$2 == "ok" { print $1 }' | median)" || return 1
+  echo "$wall $med"
+}
+
+# probe_failure <tmpdir>: the failed probe's first "not ok" line and its first
+# diagnostic past the location lines, from its TAP or its stderr (where bats reports a
+# probe that does not parse), else its first stderr line.
+probe_failure() {
+  local s
+  s="$(awk '/^not ok / && !n { n = 1; l = $0; next }
+    n == 1 && /^# ./ && !/^# \((in test file|from function)/ { sub(/^#[ \t]*/, ""); print l " / " $0; n = 2; exit }
+    END { if (n == 1) print l }' "$1/probe.tap" "$1/probe.err" 2>/dev/null)"
+  [ -n "$s" ] || s="$(grep -m1 . "$1/probe.err" 2>/dev/null)"
+  printf '%s' "${s:-no failing TAP line and no stderr}"
+}
+
+# hooks <mode> <file> <first-test-line>: the setup/teardown/setup_file/teardown_file
+# definitions of <file> (each to its first column-0 "}", or one line when it closes
+# on its own line). mode lift prints them and notes on stderr each one defined below
+# the first @test; mode strip prints the file's first <first-test-line - 1> lines
+# without them.
+hooks() {
+  awk -v mode="$1" -v first="$3" -v file="$(basename "$2")" '
+    function is_start(l) {
+      return l ~ /^(setup|teardown|setup_file|teardown_file)[ \t]*\(\)/ \
+        || l ~ /^function[ \t]+(setup|teardown|setup_file|teardown_file)([ \t(]|$)/
+    }
+    mode == "strip" && NR >= first { exit }
+    !inf && is_start($0) {
+      inf = 1
+      nm = $0; sub(/^function[ \t]+/, "", nm); sub(/[ \t(].*/, "", nm)
+      if (mode == "lift" && NR > first)
+        printf "note: %s: %s() is defined below the first @test (line %d); lifted into the probe\n", file, nm, NR > "/dev/stderr"
+      if ($0 ~ /\}[ \t;]*$/) { if (mode == "lift") print; inf = 0; next }
+    }
+    inf { if (mode == "lift") print; if ($0 ~ /^\}/) inf = 0; next }
+    mode == "strip" { print }
+  ' "$2"
+}
+
+cmd_setup_cost() {
+  no_flags "$@"
+  [ $# -ge 1 ] || usage "setup-cost needs at least one file"
+  local f
+  for f; do [ -f "$f" ] || usage "no such file: $f"; done
+  trap cleanup_probes EXIT
+  trap 'cleanup_probes; exit 130' INT
+  trap 'cleanup_probes; exit 143' TERM
+  local rc=0 tmp dir base stem first count per out once est kind m p w ok
+  tmp="$(mktemp -d)" || exit 2
+  PROBES+=("$tmp")
+  echo "| file | setup ms per test | outside ms per test | tests | estimate s | once ms |"
+  echo "|---|--:|--:|--:|--:|--:|"
+  for f; do
+    base="$(basename "$f")"; stem="${base%.bats}"
+    dir="$(cd "$(dirname "$f")" && pwd)"
+    first="$(grep -n -m1 -E '^[[:space:]]*@test[[:space:]]' "$f" | cut -d: -f1)"
+    if [ -z "$first" ]; then say "$base: no @test"; rc=1; continue; fi
+    hooks strip "$f" "$first" >"$tmp/pre"
+    hooks lift "$f" "$first" >"$tmp/hooks" 2>"$tmp/notes"
+    cat "$tmp/notes" >&2
+    local -a walls=() meds=()
+    ok=1
+    for kind in probe control; do
+      for m in "$PROBE_TESTS" $((2 * PROBE_TESTS)); do
+        p="$dir/.suite-timing-probe.$stem.$$.$kind$m"
+        PROBES+=("$p")
+        if [ "$kind" = probe ]; then
+          { cat "$tmp/pre" "$tmp/hooks"; empty_tests "$m"; } >"$p"
+        else
+          empty_tests "$m" >"$p"
+        fi
+        w="$(probe_run "$p" "$tmp")" || ok=0
+        rm -f "$p"
+        [ "$ok" -eq 1 ] || break 2
+        walls+=("${w% *}"); meds+=("${w#* }")
+      done
+    done
+    if [ "$ok" -ne 1 ]; then say "$base: probe run failed: $(probe_failure "$tmp")"; rc=1; continue; fi
+    count="$(run_bats "$tmp/count" "$tmp/count.err" --count "$f" && cat "$tmp/count")"
+    [[ $count =~ ^[0-9]+$ ]] || { say "$base: bats --count failed"; rc=1; continue; }
+    # setup: the 40-test medians of --timing (probe - control), which covers
+    # setup()/teardown() inside each test's own span and is robust to load. outside:
+    # the wall slope difference beyond that (top-level code re-sourced per test);
+    # once: the one-time remainder. Both wall-based columns are as noisy as the box.
+    read -r per out once est < <(awk -v p20="${walls[0]}" -v p40="${walls[1]}" -v c20="${walls[2]}" \
+        -v c40="${walls[3]}" -v pm="${meds[1]}" -v cm="${meds[3]}" -v n="$PROBE_TESTS" -v cnt="$count" '
+      function r(x) { return x < 0 ? -int(-x + 0.5) : int(x + 0.5) }
+      BEGIN {
+        ps = (p40 - p20) / n; cs = (c40 - c20) / n; per = pm - cm; out = ps - cs - per
+        once = (p20 - ps * n) - (c20 - cs * n)
+        printf "%d %d %d %.1f\n", per, r(out), r(once), (per + out) * cnt / 1000
+      }')
+    echo "| $base | $per | $out | $count | $est | $once |"
+  done
+  return "$rc"
+}
+
+# ---------------------------------------------------------------- CI readers
+REPO=""
+parse_repo() {
+  ARGS=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -R) [ $# -ge 2 ] || usage "-R needs <owner/repo>"; REPO="$2"; shift 2 ;;
+      --*|-?*) usage "unknown option: $1" ;;
+      *) ARGS+=("$1"); shift ;;
+    esac
+  done
+  [[ $REPO =~ ^[^/[:space:]]+/[^/[:space:]]+$ ]] || usage "needs -R <owner/repo>"
+}
+
+# shard_steps <jobs.json>: "<k> <conclusion> <step_s|none> <head_sha>" per shard job.
+shard_steps() {
+  jq -r '.jobs[] | select(.name | test("^bats shard [0-9]+ of 4$"))
+    | [ (.name | capture("shard (?<k>[0-9]+) of").k), (.conclusion // "none"),
+        ((.steps // []) | map(select(.name == "Run bats shard"))
+          | if length == 1 and (.[0].started_at | type) == "string" and (.[0].completed_at | type) == "string" then
+          ((.[0].completed_at | fromdateiso8601) - (.[0].started_at | fromdateiso8601) | tostring) else "none" end),
+        (.head_sha // "none") ] | join(" ")' "$1"
+}
+
+# split_log <log> <dir>: the text column of shard k's lines into <dir>/s<k>.txt, k = 1..4,
+# in one pass.
+split_log() {
+  local line fd1 fd2 fd3 fd4
+  exec {fd1}>"$2/s1.txt" {fd2}>"$2/s2.txt" {fd3}>"$2/s3.txt" {fd4}>"$2/s4.txt"
+  local fds=("" "$fd1" "$fd2" "$fd3" "$fd4")
+  while IFS= read -r line; do
+    line="${line%$'\r'}"
+    [[ $line =~ $LOG_RE ]] && printf '%s\n' "${BASH_REMATCH[3]}" >&"${fds[BASH_REMATCH[1]]}"
+  done <"$1"
+  exec {fd1}>&- {fd2}>&- {fd3}>&- {fd4}>&-
+}
+
+# make_tmp: a temp dir in TMPD, removed on exit.
+make_tmp() {
+  TMPD="$(mktemp -d)" || exit 1
+  trap 'rm -rf "$TMPD"' EXIT
+}
+
+fetch_run() { # fetch_run <id> <tmp>: jobs.json and log.txt into <tmp>
+  gh api "repos/$REPO/actions/runs/$1/jobs?filter=latest&per_page=100" >"$2/jobs.json" \
+    || { say "gh api failed for run $1"; exit 1; }
+  jq -e . "$2/jobs.json" >/dev/null 2>&1 || { say "run $1: jobs response is not JSON"; exit 1; }
+  gh run view "$1" -R "$REPO" --log >"$2/log.txt" || { say "gh run view --log failed for run $1"; exit 1; }
+}
+
+cmd_ci_shards() {
+  parse_repo "$@"
+  [ "${#ARGS[@]}" -ge 1 ] || usage "ci-shards needs at least one run id"
+  local id
+  for id in "${ARGS[@]}"; do [[ $id =~ ^[0-9]+$ ]] || usage "not a run id: $id"; done
+  make_tmp
+  local tmp="$TMPD"
+  local rows=() slow=() k concl step sha n why sum max maxk steps nsteps
+  for id in "${ARGS[@]}"; do
+    fetch_run "$id" "$tmp"
+    steps="$(shard_steps "$tmp/jobs.json")" || { say "run $id: jq failed"; exit 1; }
+    nsteps="$(grep -c . <<<"$steps")"
+    [ "$nsteps" -eq 4 ] || { say "ci-shards: $id not counted ($nsteps shard jobs, not 4)"; continue; }
+    local -A st=()
+    sha="" why=""
+    while read -r k concl step s; do
+      [ -n "$k" ] || continue
+      [ "$concl" = success ] || { why="bats shard $k of 4 concluded $concl"; break; }
+      [ "$step" != none ] || { why="bats shard $k of 4 has no finished Run bats shard step"; break; }
+      st[$k]="$step"; sha="$s"
+    done <<<"$steps"
+    [ -z "$why" ] || { say "ci-shards: $id not counted ($why)"; continue; }
+    split_log "$tmp/log.txt" "$tmp"
+    sum=0 max=-1 maxk=0
+    for k in 1 2 3 4; do
+      [ -n "${st[$k]:-}" ] || { say "ci-shards: $id not counted (no bats shard $k of 4)"; continue 2; }
+      n="$(sed -n "s|^shard $k/4: \([0-9][0-9]*\) files\$|\1|p" "$tmp/s$k.txt" | head -n 1)"
+      [ -n "$n" ] || { say "run $id: shard $k's log has no 'shard $k/4: <n> files' line"; exit 1; }
+      sum=$((sum + n))
+      if [ "${st[$k]}" -gt "$max" ]; then max="${st[$k]}"; maxk="$k"; fi
+    done
+    rows+=("| $id | ${sha:0:7} | $sum | ${st[1]} | ${st[2]} | ${st[3]} | ${st[4]} | $max s (shard $maxk) |")
+    slow+=("$max")
+  done
+  [ "${#rows[@]}" -gt 0 ] || { say "no run counted"; exit 3; }
+  echo "| run | commit | files | shard 1 s | shard 2 s | shard 3 s | shard 4 s | slowest |"
+  echo "|---|---|--:|--:|--:|--:|--:|---|"
+  printf '%s\n' "${rows[@]}"
+  echo
+  local med
+  med="$(printf '%s\n' "${slow[@]}" | median)"
+  echo "median of the slowest shard over ${#slow[@]} green runs: $med s"
+}
+
+cmd_ci_files() {
+  parse_repo "$@"
+  [ "${#ARGS[@]}" -eq 2 ] || usage "ci-files needs <run-id> <tree>"
+  local id="${ARGS[0]}" tree="${ARGS[1]}"
+  [[ $id =~ ^[0-9]+$ ]] || usage "not a run id: $id"
+  [ -d "$tree/tests" ] || usage "no tests/ in $tree"
+  make_tmp
+  local tmp="$TMPD"
+  gh api "repos/$REPO/actions/runs/$id" >"$tmp/run.json" || { say "gh api failed for run $id"; exit 1; }
+  local head event
+  head="$(jq -r '.head_sha // empty' "$tmp/run.json")" || { say "run $id: jq failed"; exit 1; }
+  event="$(jq -r '.event // "unknown"' "$tmp/run.json")"
+  [ -n "$head" ] || { say "run $id: no head_sha"; exit 1; }
+  fetch_run "$id" "$tmp"
+  local mline mh mb what
+  mline="$(grep -m1 -oE 'HEAD is now at [0-9a-f]+ Merge [0-9a-f]{40} into [0-9a-f]{40}' "$tmp/log.txt")"
+  if [ "$event" = pull_request ] && [ -z "$mline" ]; then
+    say "run $id is a pull_request run, but its log has no 'HEAD is now at <sha> Merge <head> into <base>' line"
+    exit 1
+  elif [ "$event" != pull_request ] && [ -n "$mline" ]; then
+    say "run $id is a $event run, but its log checks out a pull_request merge"; exit 1
+  fi
+  local th; th="$(git -C "$tree" rev-parse HEAD 2>/dev/null)" || { say "$tree is not a git tree"; exit 1; }
+  if [ -n "$mline" ]; then
+    read -r _ _ _ _ _ _ mh _ mb <<<"$mline"
+    local p1 p2
+    p1="$(git -C "$tree" rev-parse -q --verify 'HEAD^1' 2>/dev/null)"
+    p2="$(git -C "$tree" rev-parse -q --verify 'HEAD^2' 2>/dev/null)"
+    if [ "$p1" != "$mb" ] || [ "$p2" != "$mh" ]; then
+      say "tree $th is not a merge of $mh into $mb (the run tested that merge);" \
+        "check out GitHub's merge (git fetch origin pull/<N>/merge && git checkout --detach FETCH_HEAD)" \
+        "or, on a checkout of ${mb:0:7}, git merge --no-ff ${mh:0:7}"
+      exit 3
+    fi
+    what="${head:0:7} (pull_request merge of ${mh:0:7} into ${mb:0:7})"
+  else
+    [ "$th" = "$head" ] || { say "tree HEAD $th is not run $id's head $head"; exit 3; }
+    what="${head:0:7}"
+  fi
+  local k
+  local -A step=()
+  while read -r k _ s _; do [ -n "$k" ] && step[$k]="$s"; done < <(shard_steps "$tmp/jobs.json")
+  # Membership: the union of the printed lists must be the tree's tests/*.bats.
+  split_log "$tmp/log.txt" "$tmp"
+  for k in 1 2 3 4; do
+    grep -q "^shard $k/4: [0-9]* files$" "$tmp/s$k.txt" || { say "run $id: shard $k has no file list"; exit 1; }
+    sed -n "/^shard $k\/4: [0-9]* files\$/,/^[^ ]/p" "$tmp/s$k.txt" | sed -n 's/^  \(tests\/.*\.bats\)$/\1/p' >"$tmp/f$k.txt"
+  done
+  cat "$tmp"/f[1-4].txt | LC_ALL=C sort >"$tmp/printed.txt"
+  (cd "$tree" && find tests -maxdepth 1 -name '*.bats' | LC_ALL=C sort) >"$tmp/tree.txt"
+  local gap
+  gap="$(LC_ALL=C comm -3 "$tmp/printed.txt" "$tmp/tree.txt" | head -n 1 | sed 's/^\t//')"
+  if [ -n "$gap" ]; then
+    say "run $id: the printed shard lists and $tree/tests/*.bats differ, first at $gap"; exit 1
+  fi
+  count_files "$tree" "$tmp/printed.txt" "$tmp/counts.txt" || { say "bats --count failed in $tree"; exit 1; }
+  local -A cnt=()
+  local cf cc
+  while read -r cf cc; do cnt[$cf]="$cc"; done <"$tmp/counts.txt"
+  local srows=() frows=() f c plan timed np sum i j
+  local -a ms
+  for k in 1 2 3 4; do
+    plan="$(sed -n 's/^1\.\.\([0-9][0-9]*\)$/\1/p' "$tmp/s$k.txt" | head -n 1)"
+    np="$(sed -n 's/^suite-timing: host nproc=//p' "$tmp/s$k.txt" | tail -n 1)"
+    mapfile -t ms < <(tap_times "$tmp/s$k.txt" | cut -f1)
+    timed="${#ms[@]}"
+    [ "$timed" -gt 0 ] || { say "run $id: shard $k has no timed TAP line (did it run bats --timing?)"; exit 1; }
+    local total=0 fn=0 tms=0
+    i=0
+    while IFS= read -r f; do
+      c="${cnt[$f]:-}"
+      [[ $c =~ ^[0-9]+$ ]] || { say "bats --count failed on $tree/$f"; exit 1; }
+      sum=0
+      for ((j = i; j < i + c && j < timed; j++)); do sum=$((sum + ms[j])); done
+      i=$((i + c)); total=$((total + c)); fn=$((fn + 1)); tms=$((tms + sum))
+      frows+=("$sum|$f|$k|$c")
+    done <"$tmp/f$k.txt"
+    [ "$total" -eq "${plan:-0}" ] || { say "run $id: shard $k's file counts sum to $total, its plan is ${plan:-absent}"; exit 1; }
+    [ "$timed" -eq "$total" ] || { say "run $id: shard $k has $timed timed lines for $total tests"; exit 1; }
+    srows+=("| $k | ${np:-absent} | $fn | $total | $(secs "$tms") | ${step[$k]:-none} |")
+  done
+  echo "ci-files: run $id $what: per-file SUMMED TEST TIMES from --timing (not file walls; two files share each runner)"
+  echo
+  echo "| shard | nproc | files | tests | summed test s | step s |"
+  echo "|--:|--:|--:|--:|--:|--:|"
+  printf '%s\n' "${srows[@]}"
+  echo
+  echo "| file | shard | tests | summed test s |"
+  echo "|---|--:|--:|--:|"
+  printf '%s\n' "${frows[@]}" | LC_ALL=C sort -t'|' -k1,1nr -k2,2 \
+    | awk -F'|' '{ printf "| %s | %s | %s | %.1f |\n", $2, $3, $4, $1 / 1000 }'
+}
+
+# ---------------------------------------------------------------- main
+[ $# -ge 1 ] || usage
+sub="$1"; shift
+case "$sub" in
+  profile) cmd_profile "$@" ;;
+  report) cmd_report "$@" ;;
+  table) cmd_table "$@" ;;
+  setup-cost) cmd_setup_cost "$@" ;;
+  host) cmd_host "$@" ;;
+  ci-shards) cmd_ci_shards "$@" ;;
+  ci-files) cmd_ci_files "$@" ;;
+  -h|--help) usage ;;
+  *) usage "unknown subcommand: $sub" ;;
+esac
