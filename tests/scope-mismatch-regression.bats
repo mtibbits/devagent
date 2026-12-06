@@ -23,7 +23,8 @@
 #          none refuses, and every effect lands in B as in leg 1.
 #   leg F  (B's own tree): every site passes silently, its effects land in B, and
 #          each run reads projB's source_dir exactly ONCE (the guard's fast-path
-#          read; every later in-process read is the hand-forward).
+#          read, a per-key get or #1199's one config dump; every later
+#          in-process read is the hand-forward or the dump's memo).
 #   Each leg is one pass: its token checks run over the outputs _run_at recorded.
 
 load 'helpers/common'
@@ -138,7 +139,9 @@ teardown() { devagent_test_teardown; }
 # Every run is recorded (RUN_CMDS / RUN_OUTS), so a leg checks its tokens on the
 # outputs of the runs it already made and no site runs twice (#664). With
 # SPAWN_LOG set, the python3 spawn log (SPAWN_BIN) is first on PATH and RUN_READS
-# records that run's count of `get … project.projB.source_dir` spawns.
+# records that run's count of projB source_dir reads: `get … project.projB.source_dir`
+# spawns plus `dump …/config.toml` spawns (#1199: config_prime_all's one dump answers
+# every later config read in the run, source_dir included).
 _run_at() {
   local cwd="$1" mode="$2"; shift 2
   local ov="" pathpre=""
@@ -154,7 +157,7 @@ _run_at() {
     bash $*"
   RUN_CMDS+=("$*"); RUN_OUTS+=("$output")
   if [ -n "${SPAWN_LOG:-}" ]; then
-    RUN_READS+=("$(awk -F'\t' '$1 == "py" && $3 == "get" && $5 == "project.projB.source_dir" {c++} END {print c + 0}' "$SPAWN_LOG")")
+    RUN_READS+=("$(awk -F'\t' '$1 == "py" && (($3 == "get" && $5 == "project.projB.source_dir") || ($3 == "dump" && $4 ~ /config\.toml$/)) {c++} END {print c + 0}' "$SPAWN_LOG")")
   fi
 }
 # run a script bare from projA's tree; $1 = mode (override|guarded), rest = cmd

@@ -361,7 +361,7 @@ config_prime_clear() {
 # and quoted assignments (never [[ -v ]], unset 'A[…]' or arithmetic). A #1046
 # window still clears everything on entry, so reads after it go per key, and a
 # prime never clears a live window: it starts nothing until the window closes.
-# A prime taken inside $( … ) (active_resolve_project, …) is paid and lost:
+# A prime taken inside $( … ) (active.sh's project resolver, …) is paid and lost:
 # "bare, never in $( … )" is a rule for callers, not an invariant.
 
 # _config_prime_all_cfg — the config path in _CONFIG_ALL_CFG, as config_path
