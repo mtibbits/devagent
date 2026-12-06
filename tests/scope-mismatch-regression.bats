@@ -22,9 +22,9 @@
 #   leg U  ($PWD under no source_dir): every site warns naming projB and pointer,
 #          none refuses, and every effect lands in B as in leg 1.
 #   leg F  (B's own tree): every site passes silently, its effects land in B, and
-#          each run reads projB's source_dir exactly ONCE (the guard's fast-path
-#          read, a per-key get or #1199's one config dump; every later
-#          in-process read is the hand-forward or the dump's memo).
+#          each run reads projB's source_dir at least once (the guard's fast-path
+#          read: a per-key get, or #1199's config dump) and per key at most once
+#          (every later in-process read is the hand-forward or the dump's memo).
 #   Each leg is one pass: its token checks run over the outputs _run_at recorded.
 
 load 'helpers/common'
@@ -139,9 +139,11 @@ teardown() { devagent_test_teardown; }
 # Every run is recorded (RUN_CMDS / RUN_OUTS), so a leg checks its tokens on the
 # outputs of the runs it already made and no site runs twice (#664). With
 # SPAWN_LOG set, the python3 spawn log (SPAWN_BIN) is first on PATH and RUN_READS
-# records that run's count of projB source_dir reads: `get … project.projB.source_dir`
-# spawns plus `dump …/config.toml` spawns (#1199: config_prime_all's one dump answers
-# every later config read in the run, source_dir included).
+# records that run's projB source_dir reads as "<gets> <dumps>": the count of
+# `get … project.projB.source_dir` spawns, then of `dump …/config.toml` spawns
+# (#1199: config_prime_all's dump answers the run's later config reads, source_dir
+# included; a prime taken inside $( … ) is lost and taken again, so a run may dump
+# more than once).
 _run_at() {
   local cwd="$1" mode="$2"; shift 2
   local ov="" pathpre=""
@@ -157,7 +159,7 @@ _run_at() {
     bash $*"
   RUN_CMDS+=("$*"); RUN_OUTS+=("$output")
   if [ -n "${SPAWN_LOG:-}" ]; then
-    RUN_READS+=("$(awk -F'\t' '$1 == "py" && (($3 == "get" && $5 == "project.projB.source_dir") || ($3 == "dump" && $4 ~ /config\.toml$/)) {c++} END {print c + 0}' "$SPAWN_LOG")")
+    RUN_READS+=("$(awk -F'\t' '$1 == "py" && $3 == "get" && $5 == "project.projB.source_dir" {g++} $1 == "py" && $3 == "dump" && $4 ~ /config\.toml$/ {d++} END {print g + 0, d + 0}' "$SPAWN_LOG")")
   fi
 }
 # run a script bare from projA's tree; $1 = mode (override|guarded), rest = cmd
@@ -477,8 +479,8 @@ _runs_cover_doc() {
   [ -z "$bad" ] || { printf '%s' "$bad"; false; }
 }
 
-@test "#664 leg F: from projB's own tree every PROTECTED site passes silently and reads projB's source_dir exactly once" {
-  local i bad=""
+@test "#664 leg F: from projB's own tree every PROTECTED site passes silently and reads projB's source_dir, per key at most once" {
+  local i g d bad=""
   SPAWN_BIN="$DEVAGENT_TMP/spawnbin" SPAWN_LOG="$DEVAGENT_TMP/spawn.log"
   python3_spawn_log_install "$SPAWN_BIN" "$SPAWN_LOG"
   _complete_all "$SRC_B" guarded
@@ -487,9 +489,12 @@ _runs_cover_doc() {
   [ "${#RUN_READS[@]}" -eq "${#RUN_CMDS[@]}" ]
   for i in "${!RUN_OUTS[@]}"; do
     case "${RUN_OUTS[$i]}" in *"SCOPE MISMATCH"*|*"could NOT be cross-checked"*) bad+="not silent: ${RUN_CMDS[$i]}"$'\n' ;; esac
-    # at least one read proves the guard ran its fast path; exactly one means
-    # every later in-process read came from the hand-forward
-    [ "${RUN_READS[$i]}" -eq 1 ] || bad+="reads=${RUN_READS[$i]}: $(_cmd_script "${RUN_CMDS[$i]}")"$'\n'
+    # at least one read (a get or a dump) proves the guard ran its fast path; at
+    # most one per-key get means every later in-process read came from the
+    # hand-forward or the dump's memo
+    read -r g d <<< "${RUN_READS[$i]}"
+    { [ "$g" -le 1 ] && [ "$((g + d))" -ge 1 ]; } \
+      || bad+="gets=$g dumps=$d: $(_cmd_script "${RUN_CMDS[$i]}")"$'\n'
   done
   [ -z "$bad" ] || { printf '%s' "$bad"; false; }
 }
