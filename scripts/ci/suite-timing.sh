@@ -437,6 +437,9 @@ cmd_report() {
   need_rows "$out"
   awk '{ p += $4; k += $5; f += $6; s += $7; w += $3; t += $8; n++ }
     END { printf "suite-timing report: files=%d plan=%d ok=%d notok=%d skip=%d wall=%.1fs tests=%.1fs\n", n, p, k, f, s, w / 1000, t / 1000 }' "$out/rows.txt"
+  if is_mem_profile "$out"; then
+    echo "note: a --mem profile: walls include the --mem watcher's start-up and leftover wait"
+  fi
   echo
   echo "outside tests = wall - tests: bats start-up, setup_file/teardown_file, and each test's process start and file re-sourcing."
   echo
@@ -475,6 +478,10 @@ cmd_table() {
   [ $# -eq 2 ] || usage "table needs <outdir> and <subject>"
   local out="$1" subject="$2"
   need_rows "$out"
+  if is_mem_profile "$out"; then
+    say "$out is a --mem profile (its walls include the watcher); refresh suite-times.txt from a profile without --mem"
+    exit 2
+  fi
   local meta="$out/meta.txt" date batsv nproc cpu
   date="$(sed -n 's/^date: //p' "$meta" 2>/dev/null | head -n 1)"
   batsv="$(sed -n 's/^bats: //p' "$meta" 2>/dev/null | head -n 1)"
@@ -503,6 +510,111 @@ cmd_table() {
 EOF
   LC_ALL=C sort -k1,1 "$out/rows.txt" \
     | awk '{ printf "%s %.1f %.1f %d %d\n", $1, $3 / 1000, $8 / 1000, $4, $7 }'
+}
+
+# ---------------------------------------------------------------- memreport / memtable
+is_mem_profile() { grep -q '^mem:' "$1/meta.txt" 2>/dev/null; }
+
+need_mem() {
+  [ -s "$1/mem.txt" ] || { say "no mem lines in $1/mem.txt"; exit 2; }
+}
+
+# blind_spots: each instrument's blind spots, one line each (also in the header above
+# and in tests/README.md "Suite memory").
+blind_spots() {
+  cat <<'EOF'
+memory.peak is a kernel high-water mark that includes page cache, kernel memory and the watcher itself; never add it to cache.
+A cgroup is charged for a page by the process that first touches it: page cache an earlier file (or another process) already filled is not charged again, so cache depends on run order.
+anon, file, PSS and scratch are sampled every interval_ms (scratch at >= 1 s), so a spike shorter than that is missed.
+PSS splits shared pages among sharers, so the tree undercounts pages shared with outside processes; RSS and the Windows working set count shared pages once per process.
+The subreaper misses a process started outside the tree (by a service manager, systemd-run, D-Bus activation) and one under a nested subreaper.
+A nested systemd-run --user --scope inside an observed run (tests/suite-timing.bats's own --mem auto test) moves its processes out of the outer scope.
+The scratch proxy sees only BATS_RUN_TMPDIR (summed over every distinct one seen, nested runs included).
+A leftover is counted by its topmost process; its children are ended with it but not counted.
+EOF
+}
+
+# mb: KiB to MB with one decimal; "-" stays "-".
+MB_AWK='function mb(v) { return v == "-" ? "-" : sprintf("%.1f", v / 1024) }'
+
+cmd_memreport() {
+  no_flags "$@"
+  [ $# -eq 1 ] || usage "memreport needs <outdir>"
+  local out="$1"
+  need_mem "$out"
+  local lf="$out/leftovers.txt"
+  [ -f "$lf" ] || lf=/dev/null
+  awk -v lf="$lf" "$MB_AWK"'
+    { n++; m[$4] = 1; if ($5 != "-" && $5 + 0 > pk) pk = $5 }
+    END {
+      while ((getline l < lf) > 0) { split(l, a, " "); left++; if (!(a[1] in seen)) { seen[a[1]] = 1; labels++ } }
+      mode = ""; for (k in m) mode = (mode == "" ? k : "mixed")
+      printf "suite-memory report: lines=%d mode=%s peak_max=%sMB leftovers=%d in %d labels\n", n, mode, mb(pk + 0), left, labels
+    }' "$out/mem.txt"
+  echo
+  echo "| label | mode | peak MB | anon MB | cache MB | cache left MB | scratch MB | pump MB | left | wall s |"
+  echo "|---|---|--:|--:|--:|--:|--:|--:|--:|--:|"
+  awk '{ print ($5 == "-" ? -1 : $5) "\t" $0 }' "$out/mem.txt" | LC_ALL=C sort -t $'\t' -k1,1nr -k2,2 | cut -f2- \
+    | awk "$MB_AWK"'{ printf "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %.1f |\n", $1, $4, mb($5), mb($6), mb($7), mb($8), mb($9), mb($10), $11, $3 / 1000 }'
+  echo
+  echo "| label | leftover | outlived s | ended |"
+  echo "|---|---|--:|---|"
+  [ ! -s "$out/leftovers.txt" ] || LC_ALL=C sort -s -k1,1 "$out/leftovers.txt" \
+    | awk '{ o = $3; ge = sub(/^>=/, "", o); printf "| %s | %s | %s%.1f | %s |\n", $1, $2, (ge ? ">=" : ""), o / 1000, $4 }'
+  return 0
+}
+
+cmd_memtable() {
+  no_flags "$@"
+  [ $# -eq 2 ] || usage "memtable needs <outdir> and <subject>"
+  local out="$1" subject="$2"
+  need_mem "$out"
+  local n r
+  n="$(grep -c . "$out/mem.txt")"
+  if [ -f "$out/rows.txt" ]; then
+    r="$(grep -c . "$out/rows.txt")"
+    [ "$n" -eq "$r" ] || { say "$out: $n mem lines for $r rows (a file has no mem line); no table"; exit 2; }
+  fi
+  local meta="$out/meta.txt" date batsv nproc cpu mode
+  date="$(sed -n 's/^date: //p' "$meta" 2>/dev/null | head -n 1)"
+  batsv="$(sed -n 's/^bats: //p' "$meta" 2>/dev/null | head -n 1)"
+  nproc="$(grep -m1 -o 'suite-timing: host nproc=.*' "$meta" 2>/dev/null)"
+  cpu="$(grep -m1 -o 'suite-timing: host cpu=.*' "$meta" 2>/dev/null)"
+  mode="$(grep -m1 -o '^mem: mode=[a-z]* interval_ms=[0-9]*' "$meta" 2>/dev/null)"
+  cat <<EOF
+# scripts/ci/suite-memory.txt — #1268: per-file memory of the bats suite, one bats
+# process per file, one file at a time, on one host, under
+# \`scripts/ci/suite-timing.sh profile --mem\`. A MEASUREMENT RECORD: nothing reads this
+# file to select, weight or gate tests.
+#
+# Rows: "<basename> <mode> <peak_mb> <anon_mb> <cache_mb> <cache_end_mb> <scratch_mb>
+# <left>". peak: the file's high-water mark (cgroup: memory.peak; pss: the largest
+# sampled PSS sum of its process tree); anon: the largest sampled anonymous memory;
+# cache / cache_end: the largest sampled and the final page cache charged to it
+# (cgroup only, else "-"); scratch: the largest sampled bytes under its
+# BATS_RUN_TMPDIR ("-" when never sampled); left: processes it left running. MB = MiB.
+# "# left:" lines name each leftover by command, with seconds outlived and how it ended.
+#
+# Source: ${date:-unknown}, ${mode:-mem: mode=unknown}
+# Subject: $subject
+# bats: ${batsv:-unknown}
+# ${nproc:-suite-timing: host nproc=unknown}
+# ${cpu:-suite-timing: host cpu=unknown}
+#
+# Blind spots:
+EOF
+  blind_spots | sed 's/^/#   /'
+  cat <<'EOF'
+#
+# Refresh, on a quiet box (no other session loading it), from the repo root:
+#   scripts/ci/suite-timing.sh profile --mem cgroup <outdir> $(find tests -maxdepth 1 -name '*.bats' | LC_ALL=C sort)
+#   scripts/ci/suite-timing.sh memtable <outdir> "master <sha7> plus <what else>" > scripts/ci/suite-memory.txt
+# Replace the whole file; never merge rows from two runs.
+EOF
+  LC_ALL=C sort -k1,1 "$out/mem.txt" \
+    | awk "$MB_AWK"'{ printf "%s %s %s %s %s %s %s %s\n", $1, $4, mb($5), mb($6), mb($7), mb($8), mb($9), $11 }'
+  [ ! -s "$out/leftovers.txt" ] || LC_ALL=C sort -s -k1,1 "$out/leftovers.txt" \
+    | awk '{ o = $3; sub(/^>=/, "", o); printf "# left: %s %s %.1f %s\n", $1, $2, o / 1000, $4 }'
 }
 
 # ---------------------------------------------------------------- setup-cost
@@ -805,6 +917,8 @@ sub="$1"; shift
 case "$sub" in
   profile) cmd_profile "$@" ;;
   mem-run) cmd_mem_run "$@" ;;
+  memreport) cmd_memreport "$@" ;;
+  memtable) cmd_memtable "$@" ;;
   report) cmd_report "$@" ;;
   table) cmd_table "$@" ;;
   setup-cost) cmd_setup_cost "$@" ;;
