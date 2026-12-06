@@ -86,6 +86,9 @@ LOG_RE=$'^bats shard ([1-4]) of 4\t[^\t]*\t(\xef\xbb\xbf)?[0-9TZ:.-]+ (.*)$'
 PROBE_TESTS="${SUITE_TIMING_PROBE_TESTS:-20}"
 [[ $PROBE_TESTS =~ ^[1-9][0-9]*$ ]] || { echo "suite-timing: SUITE_TIMING_PROBE_TESTS must be a positive integer" >&2; exit 2; }
 
+WATCH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/_suite_timing_watch.py"
+WATCH_CMD=()
+
 say() { printf 'suite-timing: %s\n' "$*" >&2; }
 usage() {
   [ $# -eq 0 ] || say "$*"
@@ -111,11 +114,12 @@ child_env() {
   CHILD_ENV+=(PATH="${keep[*]}" LC_ALL=C.UTF-8 LANG=C.UTF-8)
 }
 
-# run_bats <out> <err> <bats args>...: bats under child_env, stdin closed.
+# run_bats <out> <err> <bats args>...: bats under child_env, stdin closed, and under
+# the watcher when WATCH_CMD is set (profile --mem).
 run_bats() {
   local out="$1" err="$2"; shift 2
   child_env
-  env "${CHILD_ENV[@]}" bats "$@" </dev/null >"$out" 2>"$err"
+  env "${CHILD_ENV[@]}" "${WATCH_CMD[@]+"${WATCH_CMD[@]}"}" bats "$@" </dev/null >"$out" 2>"$err"
 }
 
 # count_files <tree> <list> <out>: "<file> <bats --count>" per listed file (paths
@@ -229,8 +233,134 @@ cmd_host() {
   return 0
 }
 
+# ---------------------------------------------------------------- memory (#1268)
+MEM="" SERIES="" OPTS_REST=()
+
+# parse_opts <series-allowed> <args>...: the leading --mem/--series options (either
+# "--opt <v>" or "--opt=<v>"; an empty value is refused) into MEM and SERIES, the rest
+# into OPTS_REST. Any other --* before the operands is a usage error.
+parse_opts() {
+  local allow="$1"; shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --mem) [ $# -ge 2 ] || usage "--mem needs a value"; MEM="$2"; shift 2
+        [ -n "$MEM" ] || usage "--mem needs a value" ;;
+      --mem=*) MEM="${1#--mem=}"; shift; [ -n "$MEM" ] || usage "--mem needs a value" ;;
+      --series|--series=*)
+        [ "$allow" = 1 ] || usage "unknown option: $1"
+        if [ "$1" = --series ]; then [ $# -ge 2 ] || usage "--series needs a file"; SERIES="$2"; shift 2
+        else SERIES="${1#--series=}"; shift
+        fi
+        [ -n "$SERIES" ] || usage "--series needs a file" ;;
+      --*) usage "unknown option: $1" ;;
+      *) break ;;
+    esac
+  done
+  OPTS_REST=("$@")
+  case "$MEM" in ""|auto|cgroup|pss) ;; *) usage "--mem must be auto, cgroup or pss" ;; esac
+}
+
+# mem_knobs: SAMPLE_MS and LEFT_SECS from SUITE_TIMING_SAMPLE_MS (10..10000, default
+# 200) and SUITE_TIMING_LEFTOVER_SECS (0..60, default 30); anything else is rc 2.
+mem_knobs() {
+  SAMPLE_MS="${SUITE_TIMING_SAMPLE_MS:-200}"
+  LEFT_SECS="${SUITE_TIMING_LEFTOVER_SECS:-30}"
+  if ! [[ $SAMPLE_MS =~ ^[0-9]{1,5}$ ]] || [ $((10#$SAMPLE_MS)) -lt 10 ] || [ $((10#$SAMPLE_MS)) -gt 10000 ]; then
+    usage "SUITE_TIMING_SAMPLE_MS must be an integer 10..10000"
+  fi
+  if ! [[ $LEFT_SECS =~ ^[0-9]{1,2}$ ]] || [ $((10#$LEFT_SECS)) -gt 60 ]; then
+    usage "SUITE_TIMING_LEFTOVER_SECS must be an integer 0..60"
+  fi
+  SAMPLE_MS=$((10#$SAMPLE_MS)) LEFT_SECS=$((10#$LEFT_SECS))
+}
+
+# resolve_mode: MODE (cgroup|pss) from MEM, once per invocation. cgroup and auto probe
+# for a delegated memory cgroup in a user scope (skipped when the SUITE_TIMING_CGROUP_DIR
+# test seam is set); auto falls back to pss and says why in MODE_NOTE; cgroup refuses,
+# rc 4.
+resolve_mode() {
+  MODE_NOTE=""
+  if [ "$MEM" = pss ]; then MODE=pss; return 0; fi
+  if [ -n "${SUITE_TIMING_CGROUP_DIR:-}" ]; then MODE=cgroup; return 0; fi
+  local err rc why
+  err="$(systemd-run --user --scope --quiet --collect -p MemoryAccounting=yes -- \
+    python3 -I -B "$WATCH" --probe 2>&1 </dev/null)"; rc=$?
+  if [ "$rc" -eq 0 ]; then MODE=cgroup; return 0; fi
+  why="${err%%$'\n'*}"
+  [ -n "$why" ] || why="rc $rc"
+  if [ "$MEM" = cgroup ]; then say "--mem cgroup: no delegated memory cgroup ($why)"; exit 4; fi
+  MODE=pss
+  MODE_NOTE="mem: fallback pss (cgroup probe failed: $why)"
+  say "$MODE_NOTE"
+}
+
+# watch_cmd <label> <record> <leftovers> [<series>]: WATCH_CMD = the words that run a
+# command under the watcher (in cgroup mode inside its own user scope, unit
+# st-<label>-<pid>, named in UNIT).
+watch_cmd() {
+  WATCH_CMD=()
+  UNIT=""
+  if [ "$MODE" = cgroup ]; then
+    UNIT="st-$(printf '%s' "$1" | tr -c 'A-Za-z0-9_-' '_')-$$"
+    WATCH_CMD+=(systemd-run --user --scope --quiet --collect -p MemoryAccounting=yes "--unit=$UNIT" --)
+  fi
+  WATCH_CMD+=(python3 -I -B "$WATCH" --record "$2" --label "$1" --mode "$MODE"
+    --interval-ms "$SAMPLE_MS" --leftover-secs "$LEFT_SECS" --leftovers "$3")
+  [ -z "${4:-}" ] || WATCH_CMD+=(--series "$4")
+  if [ "$MODE" = cgroup ] && [ -n "${SUITE_TIMING_CGROUP_DIR:-}" ]; then
+    WATCH_CMD+=(--cgroup-dir "$SUITE_TIMING_CGROUP_DIR")
+  fi
+  WATCH_CMD+=(--)
+}
+
+# has_label <file> <label>: rc 0 when <file> has a line for <label>.
+has_label() { [ -f "$1" ] && awk -v l="$2" '$1 == l { f = 1 } END { exit !f }' "$1"; }
+
+cmd_mem_run() {
+  parse_opts 1 "$@"
+  set -- "${OPTS_REST[@]+"${OPTS_REST[@]}"}"
+  [ $# -ge 4 ] && [ "$3" = -- ] || usage "mem-run needs <outdir> <label> -- <command> [<arg>...]"
+  local out="$1" label="$2"
+  shift 3
+  [[ $label =~ ^[A-Za-z0-9._/][A-Za-z0-9._/-]*$ ]] || usage "bad label: '$label' (letters, digits, . _ / -)"
+  [ -n "$MEM" ] || MEM=auto
+  mem_knobs
+  if has_label "$out/mem.txt" "$label"; then say "$out/mem.txt already has a line for $label"; exit 3; fi
+  resolve_mode
+  mkdir -p "$out" || exit 2
+  touch "$out/mem.txt" "$out/leftovers.txt"
+  watch_cmd "$label" "$out/mem.txt" "$out/leftovers.txt" "$SERIES"
+  # The command sees the caller's environment minus this script's own knobs.
+  local v unset=()
+  for v in $(compgen -e); do
+    case "$v" in SUITE_TIMING_*) unset+=(-u "$v") ;; esac
+  done
+  local poller=""
+  if [ "$MODE" = cgroup ]; then
+    if [ -n "${SUITE_TIMING_CGROUP_DIR:-}" ]; then
+      printf '%s\n' "$SUITE_TIMING_CGROUP_DIR" >"$out/running.cgroup"
+    else
+      (
+        for _ in $(seq 1 100); do
+          cg="$(systemctl --user show -p ControlGroup --value "$UNIT.scope" 2>/dev/null)"
+          if [ -n "$cg" ]; then printf '%s\n' "/sys/fs/cgroup$cg" >"$out/running.cgroup"; exit 0; fi
+          sleep 0.1
+        done
+      ) &
+      poller=$!
+    fi
+  fi
+  local rc
+  env "${unset[@]+"${unset[@]}"}" "${WATCH_CMD[@]}" "$@"; rc=$?
+  if [ -n "$poller" ]; then kill "$poller" 2>/dev/null; wait "$poller" 2>/dev/null; fi
+  rm -f "$out/running.cgroup"
+  return "$rc"
+}
+
 # ---------------------------------------------------------------- profile
 cmd_profile() {
+  parse_opts 0 "$@"
+  set -- "${OPTS_REST[@]+"${OPTS_REST[@]}"}"
   no_flags "$@"
   [ $# -ge 2 ] || usage "profile needs <outdir> and at least one file"
   local out="$1" f b; shift
@@ -244,6 +374,7 @@ cmd_profile() {
   if [ -d "$out" ] && [ -n "$(ls -A "$out")" ]; then
     say "$out exists and is not empty"; exit 3
   fi
+  if [ -n "$MEM" ]; then mem_knobs; resolve_mode; fi
   mkdir -p "$out" || exit 2
   local dir; dir="$(cd "$(dirname "$1")" && pwd)"
   {
@@ -252,12 +383,19 @@ cmd_profile() {
     echo "dirty: $([ -n "$(git -C "$dir" status --porcelain 2>/dev/null)" ] && echo yes || echo no)"
     echo "bats: $(bats --version 2>/dev/null || echo unknown)"
     host_facts | sed 's/^/host-before /'
+    if [ -n "$MEM" ]; then
+      echo "mem: mode=$MODE interval_ms=$SAMPLE_MS leftover_secs=$LEFT_SECS"
+      [ -z "$MODE_NOTE" ] || echo "$MODE_NOTE"
+    fi
   } >"$out/meta.txt"
   local rc=0 frc wall plan ok notok skip ms
   : >"$out/rows.txt"
+  [ -z "$MEM" ] || : >"$out/mem.txt" >"$out/leftovers.txt"
   for f; do
     b="$(basename "$f")"
+    [ -z "$MEM" ] || watch_cmd "$b" "$out/mem.txt" "$out/leftovers.txt"
     wall="$(timed_bats "$out/$b.tap" "$out/$b.err" "$f")"; frc=$?
+    if [ -n "$MEM" ] && ! has_label "$out/mem.txt" "$b"; then say "$f: no mem line"; rc=1; fi
     read -r plan ok notok skip ms < <(tap_counts "$out/$b.tap")
     echo "$b $frc $wall $plan $ok $notok $skip $ms" >>"$out/rows.txt"
     echo "done: $f rc=$frc $(secs "$wall")s"
@@ -269,7 +407,9 @@ cmd_profile() {
   # The floor: an empty file of $PROBE_TESTS empty tests, run the same way.
   local fl="$out/.floor"; mkdir -p "$fl"
   empty_tests "$PROBE_TESTS" >"$fl/floor-control.bats"
+  [ -z "$MEM" ] || watch_cmd floor-control.bats "$out/floor-mem.txt" "$out/leftovers.txt"
   wall="$(timed_bats "$fl/floor.tap" "$fl/floor.err" "$fl/floor-control.bats")"; frc=$?
+  WATCH_CMD=()
   read -r plan ok notok skip ms < <(tap_counts "$fl/floor.tap")
   if [ "$frc" -eq 0 ] && [ "$plan" -gt 0 ] && [ $((ok + notok)) -eq "$plan" ]; then
     echo "$PROBE_TESTS $wall $ms" >"$out/floor.txt"
@@ -664,6 +804,7 @@ cmd_ci_files() {
 sub="$1"; shift
 case "$sub" in
   profile) cmd_profile "$@" ;;
+  mem-run) cmd_mem_run "$@" ;;
   report) cmd_report "$@" ;;
   table) cmd_table "$@" ;;
   setup-cost) cmd_setup_cost "$@" ;;

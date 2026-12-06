@@ -18,7 +18,7 @@ setup_file() {
   cp -R "$FX" "$BATS_FILE_TMPDIR/fx"
   # The two runs share nothing (different fixture files, output dirs and probe
   # names), so they run side by side.
-  local f="$BATS_FILE_TMPDIR/fx" rc p1 p2 p3
+  local f="$BATS_FILE_TMPDIR/fx" rc p1 p2 p3 p4
   # #1268: every leftover a fixture plants has an argv[0] starting with this token, so
   # teardown_file's backstop can end exactly those (it survives the profile's scrub).
   export ST_FX_TOKEN="st$$-$RANDOM"
@@ -34,12 +34,20 @@ setup_file() {
     bash "$ST" profile --mem pss "$BATS_FILE_TMPDIR/mprof" pass.bats holder.bats leak-reparent.bats leak-envi.bats) \
     >"$BATS_FILE_TMPDIR/mprof.out" 2>"$BATS_FILE_TMPDIR/mprof.err" &
   p3=$!
+  # #1268: the host's own instrument (auto: cgroup on a box with a delegated memory
+  # cgroup, else pss) on the 64 MiB holder; never stubbed, never skipped.
+  (cd "$f" && unset SUITE_TIMING_CGROUP_DIR && SUITE_TIMING_SAMPLE_MS=50 SUITE_TIMING_LEFTOVER_SECS=1 \
+    bash "$ST" profile --mem auto "$BATS_FILE_TMPDIR/mauto" holder.bats) \
+    >"$BATS_FILE_TMPDIR/mauto.out" 2>"$BATS_FILE_TMPDIR/mauto.err" &
+  p4=$!
   rc=0; wait "$p1" || rc=$?
   echo "$rc" >"$BATS_FILE_TMPDIR/prof.rc"
   rc=0; wait "$p2" || rc=$?
   echo "$rc" >"$BATS_FILE_TMPDIR/sc.rc"
   rc=0; wait "$p3" || rc=$?
   echo "$rc" >"$BATS_FILE_TMPDIR/mprof.rc"
+  rc=0; wait "$p4" || rc=$?
+  echo "$rc" >"$BATS_FILE_TMPDIR/mauto.rc"
 }
 
 teardown_file() {
@@ -66,6 +74,22 @@ row() { grep "^$1 " "$BATS_FILE_TMPDIR/prof/rows.txt"; }
 # profile). Fields: label rc wall_ms mode peak_kb anon_kb cache_kb cache_end_kb
 # scratch_kb pump_kb left samples self_kb.
 memrow() { grep "^$1 " "${2:-$BATS_FILE_TMPDIR/mprof}/mem.txt"; }
+
+# stub_systemd_run [<rc>]: a fake systemd-run that logs its argv and execs the words
+# after "--" (or exits <rc> when one is given).
+stub_systemd_run() {
+  SDLOG="$BATS_TEST_TMPDIR/systemd-run.argv"
+  export SDLOG ST_SD_RC="${1:-}"
+  cat >"$BIN/systemd-run" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$SDLOG"
+[ -z "$ST_SD_RC" ] || exit "$ST_SD_RC"
+while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done
+shift
+exec "$@"
+EOF
+  chmod +x "$BIN/systemd-run"
+}
 
 # stub_gh: a fake gh serving $GHD/{jobs,run,log}-<id>.* and logging its argv.
 stub_gh() {
@@ -197,6 +221,11 @@ EOF
   run bash "$ST" profile "$BATS_TEST_TMPDIR/o4" "$f" "$BATS_TEST_TMPDIR/two/pass.bats"
   [ "$status" -eq 2 ]
   [ ! -e "$BATS_TEST_TMPDIR/o4" ]
+  run bash "$ST" profile --mem bogus "$BATS_TEST_TMPDIR/o5" "$f"
+  [ "$status" -eq 2 ]
+  run bash "$ST" profile --mem
+  [ "$status" -eq 2 ]
+  [ ! -e "$BATS_TEST_TMPDIR/o5" ]
 }
 
 @test "report: ranks by wall and lists the slowest tests" {
@@ -286,7 +315,7 @@ EOF
   [ "$d" -ge 61440 ]
   [ "$d" -le 98304 ]
   [ "${h[8]}" -ge 8192 ]
-  [ "${p[8]}" -lt 8192 ]
+  [ "${p[8]}" = - ] || [ "${p[8]}" -lt 8192 ]   # "-": never sampled (scratch is read at >= 1 s)
 }
 
 @test "mem profile: a clean file leaves nothing and every line names its instrument" {
@@ -315,6 +344,189 @@ EOF
   [ ! -e "$p/floor-mem.txt" ]
   run grep -c '^mem:' "$p/meta.txt"
   [ "$output" = 0 ]
+}
+
+@test "mem profile --mem auto: the host's instrument sees the 64 MiB holder" {
+  [ "$(cat "$BATS_FILE_TMPDIR/mauto.rc")" -eq 0 ]
+  local -a h
+  read -r -a h < <(memrow holder.bats "$BATS_FILE_TMPDIR/mauto")
+  [ "${h[4]}" -ge 65536 ]
+  case "${h[3]}" in
+    pss) [ "${h[4]}" -lt 131072 ] ;;
+    cgroup) [ "${h[4]}" -lt 163840 ] ;;   # memory.peak also holds the watcher and page cache
+    *) false ;;
+  esac
+}
+
+@test "mem profile --mem auto: takes cgroup exactly when the host's unstubbed probe succeeds" {
+  local -a h
+  read -r -a h < <(memrow holder.bats "$BATS_FILE_TMPDIR/mauto")
+  if systemd-run --user --scope --quiet --collect -p MemoryAccounting=yes -- \
+      python3 -I -B "$PLUGIN_ROOT/scripts/ci/_suite_timing_watch.py" --probe </dev/null >/dev/null 2>&1; then
+    [ "${h[3]}" = cgroup ]
+  else
+    [ "${h[3]}" = pss ]
+    grep -q '^mem: fallback pss (cgroup probe failed' "$BATS_FILE_TMPDIR/mauto/meta.txt"
+  fi
+}
+
+@test "mem profile --mem cgroup: reads memory.peak and memory.stat from the cgroup" {
+  stub_systemd_run
+  cp -R "$FX/cgroup" "$BATS_TEST_TMPDIR/cg"
+  local o="$BATS_TEST_TMPDIR/o"
+  SUITE_TIMING_CGROUP_DIR="$BATS_TEST_TMPDIR/cg" SUITE_TIMING_SAMPLE_MS=50 SUITE_TIMING_LEFTOVER_SECS=1 \
+    PATH="$BIN:$PATH" run bash "$ST" profile --mem cgroup "$o" "$BATS_FILE_TMPDIR/fx/pass.bats"
+  [ "$status" -eq 0 ]
+  local -a f
+  read -r -a f < <(memrow pass.bats "$o")
+  [ "${f[*]:3:5}" = "cgroup 102400 71680 20480 20480" ]
+  grep -q -- '--user --scope' "$SDLOG"   # positive control: the run went through systemd-run
+  # mem-run publishes the scope's cgroup as its stop handle while the command runs.
+  SUITE_TIMING_CGROUP_DIR="$BATS_TEST_TMPDIR/cg" SUITE_TIMING_SAMPLE_MS=50 SUITE_TIMING_LEFTOVER_SECS=1 \
+    PATH="$BIN:$PATH" run bash "$ST" mem-run --mem cgroup "$o/m" lbl -- cat "$o/m/running.cgroup"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$BATS_TEST_TMPDIR/cg" ]
+  [ ! -e "$o/m/running.cgroup" ]
+}
+
+@test "mem profile: --mem auto falls back to pss and says why; --mem cgroup refuses" {
+  stub_systemd_run 1
+  local f="$BATS_FILE_TMPDIR/fx/pass.bats"
+  SUITE_TIMING_SAMPLE_MS=50 SUITE_TIMING_LEFTOVER_SECS=1 PATH="$BIN:$PATH" \
+    run bash -c "unset SUITE_TIMING_CGROUP_DIR; bash '$ST' profile --mem auto '$BATS_TEST_TMPDIR/a' '$f'"
+  [ "$status" -eq 0 ]
+  grep -q '^mem: fallback pss (cgroup probe failed' "$BATS_TEST_TMPDIR/a/meta.txt"
+  run awk '$4 != "pss"' "$BATS_TEST_TMPDIR/a/mem.txt"
+  [ -z "$output" ]
+  [ -s "$BATS_TEST_TMPDIR/a/mem.txt" ]
+  PATH="$BIN:$PATH" run --separate-stderr \
+    bash -c "unset SUITE_TIMING_CGROUP_DIR; bash '$ST' profile --mem cgroup '$BATS_TEST_TMPDIR/c' '$f'"
+  [ "$status" -eq 4 ]
+  [[ "$stderr" == *"no delegated memory cgroup"* ]]
+  [ ! -e "$BATS_TEST_TMPDIR/c/rows.txt" ]
+}
+
+@test "mem profile: a file without a mem line is named and fails the profile" {
+  # A python3 that runs the command but never writes a record (a crashed watcher).
+  cat >"$BIN/python3" <<'EOF'
+#!/usr/bin/env bash
+while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done
+shift
+exec "$@"
+EOF
+  chmod +x "$BIN/python3"
+  SUITE_TIMING_SAMPLE_MS=50 SUITE_TIMING_LEFTOVER_SECS=1 PATH="$BIN:$PATH" run --separate-stderr \
+    bash "$ST" profile --mem pss "$BATS_TEST_TMPDIR/o" "$BATS_FILE_TMPDIR/fx/pass.bats"
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"pass.bats: no mem line"* ]]
+  [ -s "$BATS_TEST_TMPDIR/o/rows.txt" ]   # positive control: the file itself ran
+}
+
+@test "mem-run: passes the environment and output through, records rc, wall and leftovers" {
+  local o="$BATS_TEST_TMPDIR/o"
+  # shellcheck disable=SC2016  # the bash -c program expands its own variables
+  DEVAGENT_X=1 SUITE_TIMING_SAMPLE_MS=50 SUITE_TIMING_LEFTOVER_SECS=1 run bash "$ST" mem-run --mem pss "$o" lbl -- \
+    bash -c 'echo "x=$DEVAGENT_X s=${SUITE_TIMING_SAMPLE_MS:-unset}"; (exec -a "st-leak-$ST_FX_TOKEN-m" sleep 8 </dev/null >/dev/null 2>&1 3>&- &); exit 3'
+  [ "$status" -eq 3 ]
+  [ "$output" = "x=1 s=unset" ]
+  local -a f
+  read -r -a f < <(memrow lbl "$o")
+  [ "${f[1]}" -eq 3 ]
+  [ "${f[2]}" -ge 0 ]
+  [ "${f[3]}" = pss ]
+  [ "$(cat "$o/leftovers.txt")" = "lbl sleep >=1000 killed" ]
+}
+
+@test "mem-run: --series samples on the interval; a duplicate label and bad grammar are refused" {
+  local o="$BATS_TEST_TMPDIR/o" s="$BATS_TEST_TMPDIR/s.txt"
+  SUITE_TIMING_SAMPLE_MS=50 SUITE_TIMING_LEFTOVER_SECS=1 run bash "$ST" mem-run --mem pss --series "$s" "$o" lbl -- sleep 0.5
+  [ "$status" -eq 0 ]
+  [[ "$(head -n 1 "$s")" == "# series lbl mode=pss interval_ms=50"* ]]
+  run awk 'NR > 1 && NF == 7' "$s"
+  [ "${#lines[@]}" -ge 3 ]
+  run awk 'NR > 1 { if (NR > 2 && $1 <= last) bad = 1; last = $1 } END { exit bad }' "$s"
+  [ "$status" -eq 0 ]
+  SUITE_TIMING_SAMPLE_MS=50 run bash "$ST" mem-run --mem pss "$o" lbl -- true
+  [ "$status" -eq 3 ]
+  run bash "$ST" mem-run --mem bogus "$o" l2 -- true
+  [ "$status" -eq 2 ]
+  run bash "$ST" mem-run --mem pss "$o" l3 true
+  [ "$status" -eq 2 ]
+  run bash "$ST" mem-run --mem pss "$o" "" -- true
+  [ "$status" -eq 2 ]
+  run grep -cE '^(l2|l3) ' "$o/mem.txt"
+  [ "$output" = 0 ]
+}
+
+@test "mem-run: a long-run pump process is reported in its own field" {
+  local o="$BATS_TEST_TMPDIR/o" d="$BATS_TEST_TMPDIR/x"
+  mkdir -p "$d"
+  printf 'import time\nb = bytearray(b"\\x01") * (16 << 20)\ntime.sleep(0.5)\n' >"$d/_longrun_pump.py"
+  SUITE_TIMING_SAMPLE_MS=50 SUITE_TIMING_LEFTOVER_SECS=1 run bash "$ST" mem-run --mem pss "$o" pump -- python3 "$d/_longrun_pump.py"
+  [ "$status" -eq 0 ]
+  SUITE_TIMING_SAMPLE_MS=50 SUITE_TIMING_LEFTOVER_SECS=1 run bash "$ST" mem-run --mem pss "$o" plain -- sleep 0.3
+  [ "$status" -eq 0 ]
+  local -a f
+  read -r -a f < <(memrow pump "$o")
+  [ "${f[9]}" -ge 16384 ]
+  read -r -a f < <(memrow plain "$o")
+  [ "${f[9]}" = - ]
+}
+
+@test "mem knobs: SUITE_TIMING_SAMPLE_MS must be an integer 10..10000" {
+  local v
+  for v in 9 10001 abc 05x; do
+    SUITE_TIMING_SAMPLE_MS="$v" run bash "$ST" mem-run --mem pss "$BATS_TEST_TMPDIR/o" "l$RANDOM" -- true
+    [ "$status" -eq 2 ]
+  done
+  SUITE_TIMING_SAMPLE_MS=7 run bash "$ST" profile --mem pss "$BATS_TEST_TMPDIR/p" "$BATS_FILE_TMPDIR/fx/pass.bats"
+  [ "$status" -eq 2 ]
+  [ ! -e "$BATS_TEST_TMPDIR/o/mem.txt" ]
+  SUITE_TIMING_SAMPLE_MS=10 SUITE_TIMING_LEFTOVER_SECS=0 run bash "$ST" mem-run --mem pss "$BATS_TEST_TMPDIR/o" ok -- true
+  [ "$status" -eq 0 ]   # positive control: the bound itself is accepted
+}
+
+@test "mem knobs: SUITE_TIMING_LEFTOVER_SECS must be an integer 0..60" {
+  local v
+  for v in -1 61 1.5 x; do
+    SUITE_TIMING_LEFTOVER_SECS="$v" run bash "$ST" mem-run --mem pss "$BATS_TEST_TMPDIR/o" "l$RANDOM" -- true
+    [ "$status" -eq 2 ]
+  done
+  [ ! -e "$BATS_TEST_TMPDIR/o/mem.txt" ]
+  SUITE_TIMING_SAMPLE_MS=50 SUITE_TIMING_LEFTOVER_SECS=60 run bash "$ST" mem-run --mem pss "$BATS_TEST_TMPDIR/o" ok -- true
+  [ "$status" -eq 0 ]
+}
+
+@test "mem options: --mem=<v> and --mem <v> are one option; an empty value is refused" {
+  SUITE_TIMING_SAMPLE_MS=50 SUITE_TIMING_LEFTOVER_SECS=0 run bash "$ST" mem-run --mem=pss "$BATS_TEST_TMPDIR/o" a -- true
+  [ "$status" -eq 0 ]
+  [ "$(cut -d' ' -f4 "$BATS_TEST_TMPDIR/o/mem.txt")" = pss ]
+  run bash "$ST" mem-run --mem= "$BATS_TEST_TMPDIR/o" b -- true
+  [ "$status" -eq 2 ]
+  run bash "$ST" mem-run --mem "" "$BATS_TEST_TMPDIR/o" c -- true
+  [ "$status" -eq 2 ]
+  run bash "$ST" profile --mem= "$BATS_TEST_TMPDIR/p" "$BATS_FILE_TMPDIR/fx/pass.bats"
+  [ "$status" -eq 2 ]
+  [ ! -e "$BATS_TEST_TMPDIR/p" ]
+}
+
+@test "mem options: an empty --series is refused" {
+  run bash "$ST" mem-run --mem pss --series "" "$BATS_TEST_TMPDIR/o" a -- true
+  [ "$status" -eq 2 ]
+  run bash "$ST" mem-run --mem pss --series= "$BATS_TEST_TMPDIR/o" a -- true
+  [ "$status" -eq 2 ]
+  [ ! -e "$BATS_TEST_TMPDIR/o/mem.txt" ]
+}
+
+@test "mem options: an option after <outdir> is refused" {
+  run bash "$ST" profile "$BATS_TEST_TMPDIR/p" --mem pss "$BATS_FILE_TMPDIR/fx/pass.bats"
+  [ "$status" -eq 2 ]
+  run bash "$ST" mem-run "$BATS_TEST_TMPDIR/o" --mem pss a -- true
+  [ "$status" -eq 2 ]
+  run bash "$ST" mem-run "$BATS_TEST_TMPDIR/o" a --mem pss -- true
+  [ "$status" -eq 2 ]
+  [ ! -e "$BATS_TEST_TMPDIR/p" ]
+  [ ! -e "$BATS_TEST_TMPDIR/o/mem.txt" ]
 }
 
 @test "table: header carries the subject and host, never a process row; rows sorted" {
