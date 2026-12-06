@@ -2,12 +2,14 @@
 # scripts/lib/paths.sh — path helpers. Safe to source multiple times.
 
 # _devagent_path_canonical <path> — 0 when <path> is absolute (a leading /) and
-# holds no //, /./, /../, trailing /. or /.., and no backslash: then each
-# `${p%/*}` names exactly the directory `cd "$(dirname p)" && pwd` prints (U6).
-# Drive-letter and backslash forms are not canonical: they take today's command.
+# holds no //, /./, /../, trailing /, /. or /.., and no backslash: then each
+# `${p%/*}` names exactly the directory `cd "$(dirname p)" && pwd` prints under
+# a logical cd (U6; a trailing / would make ${p%/*} the path itself, where
+# dirname names its parent). Drive-letter and backslash forms are not
+# canonical: they take today's command.
 _devagent_path_canonical() {
   case "$1" in /*) ;; *) return 1 ;; esac
-  case "$1" in *//*|*/./*|*/../*|*/.|*/..|*\\*) return 1 ;; esac
+  case "$1" in *//*|*/./*|*/../*|*/|*/.|*/..|*\\*) return 1 ;; esac
   return 0
 }
 
@@ -47,12 +49,14 @@ plugin_root_into() {
 }
 
 # devagent_dir_of <var> <path> — #1199: `cd "$(dirname <path>)" && pwd` in <var>
-# (SETTER: call it bare): `${path%/*}` for a canonical path (no fork), else that
-# command, whose rc it returns so a set -e caller exits as before. The
-# libraries' self-location lines use it when paths.sh is already sourced.
+# (SETTER: call it bare): `${path%/*}` for a canonical path outside set -P (no
+# fork), else that command, whose rc it returns so a set -e caller exits as
+# before (under set -P the command's physical cd resolves symlinks, as
+# _devagent_root_fast's guard). The libraries' self-location lines use it when
+# paths.sh is already sourced.
 devagent_dir_of() {
   local __ddo_p="$2" __ddo_d
-  if _devagent_path_canonical "$__ddo_p" && [ -n "${__ddo_p%/*}" ]; then
+  if [[ $- != *P* ]] && _devagent_path_canonical "$__ddo_p" && [ -n "${__ddo_p%/*}" ]; then
     printf -v "$1" '%s' "${__ddo_p%/*}"
     return 0
   fi

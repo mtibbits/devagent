@@ -6,7 +6,7 @@
 # compares a primed run (config_is_project first) with an unprimed one: rc,
 # stdout bytes and stderr, plus the primed read's own python3 starts (0 for a
 # hit, 1 for a key that reads per key). The platform legs (a CR tail, the codec
-# under Git Bash) live in config-run-prime.bats.
+# under Git Bash, and the write-back leg) live in config-run-prime.bats.
 
 bats_require_minimum_version 1.5.0   # run --separate-stderr
 load 'lib/bats-helpers'
@@ -156,22 +156,6 @@ _equiv() {
   [ "$(printf '%s\n' "$output" | sed -n 1,4p)" = $'evil=1\nfield=1\np1\n/s' ] || { printf '%s\n' "$output"; false; }
   # one dump and nothing else: every answer, the imitated ones included, came from the memo
   [ "$(grep -c '^py' "$LOG")" -eq 1 ] && grep -q $'\tdump\t' "$LOG" || { cat "$LOG"; false; }
-}
-
-@test "run prime: writes from this shell, a subshell, a child bash and a hand edit are read back in the parent" {
-  printf '[project.p1]\nsource_dir = "/s0"\n' > "$DA_HOME/config.toml"
-  run --separate-stderr env PATH="$BATS_TEST_TMPDIR/shim:$PATH" bash -c "$LIBS
-    c=\"\$DA_HOME/config.toml\"
-    config_is_project p1; config_get_project_field p1 source_dir
-    python3 '$TOML' set \"\$c\" project.p1.source_dir /s1; config_get_project_field p1 source_dir
-    ( python3 '$TOML' set \"\$c\" project.p1.source_dir /s2 ); config_get_project_field p1 source_dir
-    x=\"\$(python3 '$TOML' set \"\$c\" project.p1.source_dir /s3)\"; config_get_project_field p1 source_dir
-    bash -c \"python3 '$TOML' set '\$c' project.p1.source_dir /s4\"; config_get_project_field p1 source_dir
-    printf '[project.p2]\nsource_dir = \"/hand\"\n' >> \"\$c\"
-    config_get_project_field p2 source_dir; config_list_projects | tr '\n' ' '; echo
-    config_is_project p2 && echo p2-known"
-  [ "$status" -eq 0 ] && [ -z "$stderr" ] || { echo "rc=$status stderr=$stderr"; false; }
-  [ "$output" = $'/s0\n/s1\n/s2\n/s3\n/s4\n/hand\np1 p2 \np2-known' ] || { printf '%s\n' "$output"; false; }
 }
 
 @test "run prime: an unparseable config gives config_is_project today's rc, stdout and stderr; the failed prime adds one start" {

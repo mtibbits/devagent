@@ -74,6 +74,7 @@ _checklist_line_re='^- \[(.)\][[:space:]]+([0-9]+)\.[[:space:]]+([A-Za-z][A-Za-z
 #
 # _checklist_active_start: line number of the last `## Revision` heading, or 0
 # when the checklist has no revision headings (legacy/none → operate file-wide).
+# The same program as _checklist_active_into's (#1199): change both together.
 _checklist_active_start() {
   awk '/^## Revision / { last = NR } END { print last + 0 }' "$1"
 }
@@ -105,10 +106,14 @@ _checklist_scope_start() {
 # a nested $( … ) and two awk runs: 4 forks; now 1). Copy the globals into
 # locals on the next line: a nested lookup overwrites them. Both always return
 # 0; when awk fails (an unreadable or missing file) they set 0, which is what
-# the callers read of the wrapper's empty output.
+# the callers read of the wrapper's empty output. Unlike `x="$(wrapper)"`, a
+# set -e caller therefore does not exit at the lookup: the next read of the
+# file reports it (a second awk message). Every caller today captures in
+# $( … ) or adds || true, so none relied on the exit.
 #
-# _checklist_active_into <file>: _CL_ACTIVE = _checklist_active_start's answer.
-# Its own heading-only program, not a scope pass: the scope pass's row match
+# _checklist_active_into <file>: _CL_ACTIVE = _checklist_active_start's answer,
+# by the same program (change both together). Its own heading-only run, not a
+# scope pass: the scope pass's row match
 # warns on invalid multibyte data under gawk and a UTF-8 locale, where today's
 # active lookup is silent.
 _checklist_active_into() {

@@ -139,6 +139,25 @@ _src_ok() {
   [ "$status" -eq 0 ] && [ "$output" = "$L"$'\n'"$phys"$'\n'"$phys" ] || { echo "$output $stderr"; false; }
 }
 
+@test "devagent_dir_of: equals cd-dirname-pwd for a trailing slash, a plain path and under set -P" {
+  # redmr: a trailing / and set -P each took the fast path, which then named a
+  # different directory than the command it stands for
+  local L="$BATS_TEST_TMPDIR/dlink"
+  ln -s "$T" "$L" 2>/dev/null && [ -L "$L" ] || L="$T"
+  run --separate-stderr bash -c "
+    source '$T/scripts/lib/paths.sh'
+    for p in '$T/scripts/lib/' '$T/scripts/lib/staging.sh' '$T/scripts/' '$L/scripts/lib/staging.sh'; do
+      devagent_dir_of d \"\$p\"; want=\"\$(cd \"\$(dirname \"\$p\")\" && pwd)\"
+      [ \"\$d\" = \"\$want\" ] || { echo \"logical \$p: got=\$d want=\$want\"; exit 1; }
+    done
+    set -P
+    p='$L/scripts/lib/staging.sh'
+    devagent_dir_of d \"\$p\"; want=\"\$(cd \"\$(dirname \"\$p\")\" && pwd)\"
+    [ \"\$d\" = \"\$want\" ] || { echo \"physical \$p: got=\$d want=\$want\"; exit 1; }
+    echo ok"
+  [ "$status" -eq 0 ] && [ "$output" = ok ] || { echo "$output $stderr"; false; }
+}
+
 @test "plugin root: sourcing a second tree's paths.sh answers that tree" {
   local B="$BATS_TEST_TMPDIR/second"
   mkdir -p "$B/scripts"
