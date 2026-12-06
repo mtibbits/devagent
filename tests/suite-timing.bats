@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
 # tests/suite-timing.bats — #1266: scripts/ci/suite-timing.sh, the observation-only
 # timing tool (per-file profile, ranking, data file, setup cost, host facts, and the
-# CI readers). "Stub" tests put a fake bats or gh first on PATH; "real" tests run the
+# CI readers); #1268: its memory and leftover-process measurement (profile --mem,
+# mem-run, memreport, memtable) and scripts/ci/_suite_timing_watch.py. "Stub" tests put a fake bats or gh first on PATH; "real" tests run the
 # installed bats, so CI's older bats also exercises the TAP parsing.
 # Fixtures: tests/fixtures/suite-timing/ (copied to $BATS_TEST_TMPDIR before use, so
 # no test writes under the repo).
@@ -12,8 +13,10 @@ load 'lib/bats-helpers'
 setup_file() {
   ST="$PLUGIN_ROOT/scripts/ci/suite-timing.sh"
   FX="$PLUGIN_ROOT/tests/fixtures/suite-timing"
-  # One shared nested profile and one shared setup-cost run, with small probes, keep
-  # this file inside its 10 s budget; the tests below read their recorded output.
+  # Shared nested runs (two profiles, a --mem profile and a --mem auto run) and one
+  # setup-cost run, with small probes, side by side, keep this file near its wall
+  # (about 21 s on a dev box since #1268's memory tests, from 10 s before;
+  # suite-times.txt's 10.1 s row predates them); the tests below read their output.
   export SUITE_TIMING_PROBE_TESTS=3
   cp -R "$FX" "$BATS_FILE_TMPDIR/fx"
   # The two runs share nothing (different fixture files, output dirs and probe

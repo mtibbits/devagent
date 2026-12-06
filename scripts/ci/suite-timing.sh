@@ -5,7 +5,7 @@
 # config or state; takes every path, repo and run id as an argument.
 #
 # Usage: suite-timing.sh <subcommand> ...
-#   profile <outdir> <file>...
+#   profile [--mem auto|cgroup|pss] <outdir> <file>...
 #       Each file in argv order, one at a time: `bats --tap --timing <file>` with every
 #       DEVAGENT_* and BATS_* name removed and LC_ALL=LANG=C.UTF-8. Writes
 #       <outdir>/<base>.tap and .err, one rows.txt line per file
@@ -17,13 +17,53 @@
 #       rc 0 clean; 1 a file had rc != 0, no plan, or ran != plan (every file still
 #       runs, data kept), or the floor control failed (no floor.txt); 2 usage, a missing file, two files of one basename;
 #       3 <outdir> exists and is not empty.
+#       --mem (#1268) also runs each file, and the floor control, under the watcher
+#       (scripts/ci/_suite_timing_watch.py, see mem-run): <outdir>/mem.txt gets one
+#       line per file, floor-mem.txt the floor's, leftovers.txt one line per process
+#       a file left running, and meta.txt a "mem: mode=<m> interval_ms=<n>
+#       leftover_secs=<n>" line. rows.txt and "done:" keep their grammar, but their
+#       walls then include the watcher's start-up and leftover wait. rc 1 also when a
+#       file got no mem line; 4 --mem cgroup without a delegated memory cgroup.
+#   mem-run [--mem auto|cgroup|pss] [--series <file>] <outdir> <label> -- <command> [<arg>...]
+#       Runs <command> (the caller's environment minus SUITE_TIMING_* names; stdin,
+#       stdout and stderr passed through) under the watcher, which makes itself a
+#       child subreaper, samples memory every SUITE_TIMING_SAMPLE_MS, and after the
+#       command exits ends every process still alive under it (setsid and env -i ones
+#       included) once SUITE_TIMING_LEFTOVER_SECS have passed: TERM, 1 s, KILL. Appends
+#       to <outdir>/mem.txt ("<label> <rc> <wall_ms> <mode> <peak_kb> <anon_kb>
+#       <cache_kb> <cache_end_kb> <scratch_kb> <pump_kb> <left> <samples> <self_kb>")
+#       and leftovers.txt ("<label> <comm> <outlived_ms|>=<cap_ms>> <exited|killed>";
+#       the command name only). peak: cgroup memory.peak, or pss the largest sampled
+#       PSS sum of the tree; anon: the largest sampled anonymous memory; cache /
+#       cache_end: the largest sampled and the final page cache (cgroup only); scratch:
+#       the largest sampled bytes under the BATS_RUN_TMPDIRs its processes carry;
+#       pump: the PSS of any _longrun_pump.py process; self: the watcher's own peak RSS.
+#       --series appends "<t_ms> <tree_kb> <anon_kb> <file_kb> <pump_kb> <host_used_kb>
+#       <host_cached_kb>" per sample. cgroup mode runs in the user scope
+#       st-<label>-<pid> and, while the command runs, names its cgroup directory in
+#       <outdir>/running.cgroup (the stop handle: write 1 to its cgroup.kill). --mem
+#       auto (the default) takes cgroup when a probe scope has a readable memory.peak,
+#       else pss, and says why. <label>: letters, digits, . _ / -, not starting with -.
+#       Exits with the command's rc; before the command starts only: 2 usage, 3 the
+#       label already has a line, 4 --mem cgroup without a delegated memory cgroup.
 #   report <outdir>
 #       A summary line, every file ranked by wall, the floor line, and the 30 slowest
-#       tests. rc 0; 2 no rows.
+#       tests. A --mem profile's report says its walls include the watcher. rc 0; 2 no
+#       rows.
 #   table <outdir> <subject>
 #       The data file (see scripts/ci/suite-times.txt): a header naming <subject>, the
 #       bats version and the host's nproc and cpu, then "<base> <wall_s> <tests_s>
-#       <tests> <skips>" per file, sorted by basename. rc 0; 2 no rows.
+#       <tests> <skips>" per file, sorted by basename. rc 0; 2 no rows, or a --mem
+#       profile (its walls include the watcher).
+#   memreport <outdir>
+#       A summary line, every mem.txt line ranked by peak (MB), and every leftover.
+#       rc 0; 2 no mem lines.
+#   memtable <outdir> <subject>
+#       The memory data file (see scripts/ci/suite-memory.txt): a header naming
+#       <subject>, date, instrument and its blind spots, then "<base> <mode> <peak_mb>
+#       <anon_mb> <cache_mb> <cache_end_mb> <scratch_mb> <left>" per line, sorted, and
+#       a "# left:" line per leftover. rc 0; 2 no mem lines, or a mem/rows count that
+#       differs.
 #   setup-cost <file>...
 #       Per file: a probe beside it (".suite-timing-probe.<stem>.<pid>.*", no .bats
 #       suffix) holding the lines above its first @test, every setup/teardown/
@@ -63,7 +103,10 @@
 #
 # SUITE_TIMING_PROBE_TESTS (default 20) sets the empty-test count of the floor control
 # and of setup-cost's smaller probe (the larger is twice it); the tool's own tests
-# lower it to stay fast. It is read only by this script.
+# lower it to stay fast. SUITE_TIMING_SAMPLE_MS (10..10000, default 200) and
+# SUITE_TIMING_LEFTOVER_SECS (0..60, default 30) set the watcher's sample interval and
+# leftover cap; SUITE_TIMING_CGROUP_DIR, a test seam, skips the cgroup probe and makes
+# the watcher read that directory's memory files. All are read only by this script.
 #
 # Limits: Linux bash only (not Git Bash: its process start is several times slower,
 # so its times are another scale). `profile` is one file at a time, not the --jobs
@@ -77,7 +120,15 @@
 # processes alive in both samples: a load of short-lived children (another bats run)
 # shows in loadavg, not as rows. `ci-files` gives contended test time (two files share
 # each runner), not file walls. A test name or skip reason holding " in <N>ms" misreads
-# that test's time.
+# that test's time. Memory (--mem, mem-run): memory.peak is a kernel high-water mark
+# that includes page cache, kernel memory and the watcher itself; a cgroup is charged
+# for a page by whoever first touches it, so cache depends on run order; anon, file,
+# PSS and scratch are sampled (scratch at >= 1 s), so a shorter spike is missed; PSS
+# undercounts pages shared with outside processes; the subreaper misses processes
+# started outside the tree (a service manager, systemd-run, D-Bus) or under a nested
+# subreaper; a nested systemd-run --user --scope moves its processes out of the outer
+# scope; the scratch proxy sees only BATS_RUN_TMPDIR; a leftover is counted by its
+# topmost process.
 
 set -uo pipefail
 

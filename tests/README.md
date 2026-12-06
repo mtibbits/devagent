@@ -225,3 +225,157 @@ they are not like for like.
 | 46783218141 | c4a1387 | 280 | 418 | 625 | 566 | 845 | 845 s (shard 4) |
 
 median of the slowest shard over 9 green runs: 845 s
+
+## Suite memory
+
+`scripts/ci/suite-timing.sh` also measures what this suite costs in memory, and
+which tests leave processes running (#1268). It only observes: it changes no test,
+no shard and no gate, and it ends a leftover process only to finish its own
+measurement. Linux only.
+
+- `profile --mem auto|cgroup|pss` runs each file, one at a time, under a watcher
+  (`scripts/ci/_suite_timing_watch.py`) and writes one `mem.txt` line per file,
+  plus `leftovers.txt`.
+- `mem-run` does the same for any one command: a whole `run-suite.sh` run, the
+  pytest leg, or a single module.
+- `memreport` ranks the lines by peak; `memtable` writes the data file,
+  `scripts/ci/suite-memory.txt`.
+
+The watcher makes itself a child subreaper, so a process a test leaves behind is
+reparented to it even after `setsid` or `env -i`. No environment marker is needed,
+and none would find an `env -i` process. When the command exits, the watcher waits
+up to `SUITE_TIMING_LEFTOVER_SECS` (default 30) for each leftover, records its
+command name (never its arguments), how long it outlived the file, and whether it
+exited or was ended, then ends the rest (TERM, 1 s, KILL).
+
+### Instruments
+
+- **cgroup** (`systemd-run --user --scope`, unprivileged, on a box whose user
+  manager delegates the `memory` controller): `peak` is the scope's
+  `memory.peak`; `anon` and `cache` are the largest sampled `memory.stat` `anon`
+  and `file`; `cache left` is `file` after the leftovers are ended.
+- **pss** (the fallback, and what CI gets): `peak` and `anon` are the largest
+  sampled sums of the process tree's `smaps_rollup` PSS and anonymous memory.
+  There is no page-cache figure.
+- **Both:** `scratch` is the largest sampled size of the `BATS_RUN_TMPDIR`s the
+  run's processes carry, a proxy for the page cache a file's own writes cause;
+  `pump` is the PSS of any `_longrun_pump.py` process. `--series` writes every
+  sample with the host's used and cached memory.
+
+`--mem auto` takes cgroup when a probe scope can read `memory.peak`, and
+otherwise falls back to pss and says why in `meta.txt`.
+
+Blind spots, one per line (the same text heads `suite-memory.txt`):
+
+- `memory.peak` is a kernel high-water mark that includes page cache, kernel
+  memory and the watcher itself. Never add it to `cache`.
+- A cgroup is charged for a page by the process that first touches it. Page
+  cache that an earlier file, or another process, already filled is not charged
+  again, so `cache` depends on run order.
+- `anon`, `file`, PSS and `scratch` are sampled every `interval_ms` (`scratch` at
+  1 s or more), so a spike shorter than that is missed.
+- PSS splits shared pages among the processes that share them, so the tree
+  undercounts pages shared with outside processes. RSS and the Windows working
+  set count shared pages once per process.
+- The subreaper misses a process started outside the tree (by a service
+  manager, `systemd-run` or D-Bus activation) and one under a nested subreaper.
+- A nested `systemd-run --user --scope` inside an observed run (this suite's
+  own `--mem auto` test is one) moves its processes out of the outer scope.
+- The scratch proxy sees only `BATS_RUN_TMPDIR`, summed over every distinct one
+  seen, nested runs included.
+- A leftover is counted by its topmost process; its children are ended with it
+  but not counted.
+
+### Recipe: native Linux
+
+On a quiet box only: no other session loading it, a 1-minute load under 1.0,
+and no `bats` or `pytest` among `host`'s busiest rows. Record `host` before and
+after. `<out>` is a new, empty directory outside the tree. Point
+`DEVAGENT_DEVDOC_DIR` at a scratch devdoc, so a measurement run writes no
+evidence file for the issue.
+
+```bash
+scripts/ci/suite-timing.sh host
+
+# 1. Per-file profile, cgroup instrument, 200 ms samples.
+SUITE_TIMING_SAMPLE_MS=200 scripts/ci/suite-timing.sh profile --mem cgroup <out>/mprof \
+  $(find tests -maxdepth 1 -name '*.bats' | LC_ALL=C sort)
+scripts/ci/suite-timing.sh memreport <out>/mprof > <out>/report.md
+scripts/ci/suite-timing.sh memtable <out>/mprof "master <sha7> plus <what else>" > scripts/ci/suite-memory.txt
+
+# 2. pytest, one module at a time. This is a different shape from run-suite's
+#    single pytest leg: take the leg's own peak from step 3's series.
+for m in $(find tests -name 'test_*.py' | LC_ALL=C sort); do
+  scripts/ci/suite-timing.sh mem-run --mem cgroup <out>/py "$m" -- \
+    env LC_ALL=C.UTF-8 LANG=C.UTF-8 python3 -m pytest -q -p no:cacheprovider "$m"
+done
+scripts/ci/suite-timing.sh memreport <out>/py
+
+# 3. Whole runs at 3 and then 6 jobs, sampled once a second.
+for n in 3 6; do
+  SUITE_TIMING_SAMPLE_MS=1000 scripts/ci/suite-timing.sh mem-run --mem cgroup \
+    --series <out>/j$n.series <out>/runs native-j$n -- \
+    env DEVAGENT_SUITE_JOBS=$n DEVAGENT_DEVDOC_DIR=<scratch devdoc> bash scripts/run-suite.sh devagent <Issue-N>
+done
+scripts/ci/suite-timing.sh memreport <out>/runs
+
+scripts/ci/suite-timing.sh host
+```
+
+The memory per worker is the slope from these two single runs, (j6 − j3) / 3,
+for both `peak` and `anon`.
+
+To time the watcher's own overhead, profile a sample of files (every 15th of the
+sorted list) without `--mem` and then with it, after a warm-up pass, alternating
+the order, and compare the per-file walls and the floor.
+
+### Recipe: WSL and Git Bash on a Windows laptop
+
+These runs belong in the operator's own terminal (or a Claude Code session
+started with `CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP=1`), because a
+background suite in an idle session is stopped when Windows runs low on memory.
+Every run follows the same contract:
+
+- **Gate before booting WSL:** `wsl.exe --list --running` shows no running
+  distribution, and no Windows process has `bats` in its command line.
+- **Same VM state for every reading:** `wsl.exe --shutdown`, then boot with a
+  keepalive client (`wsl.exe -e sleep <n>`), then let it settle for 120 s.
+- **Gate at launch:** no `run-suite` or `bats-exec` process inside WSL, and at
+  least 4.0 GB of Windows free memory (`Win32_OperatingSystem.FreePhysicalMemory`),
+  read at the launch itself. Record the free memory before the boot as well.
+- **Floor:** if Windows free memory drops below 1.5 GB during a run, stop it.
+  Write `1` to the `cgroup.kill` file of the directory named in
+  `<out>/running.cgroup` (WSL), or end the recorded root's process tree
+  (Git Bash). Record the run as stopped; never relaunch it unattended.
+- **Windows sampler,** every 2 s: free memory and `vmmemWSL`'s working set and
+  private bytes.
+
+```powershell
+# Idle reading (three times, from the same VM state): vmmemWSL and free memory, then
+# Linux MemAvailable and Cached.
+Get-Process vmmemWSL | Select-Object WorkingSet64, PrivateMemorySize64
+(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory
+wsl.exe -e cat /proc/meminfo
+```
+
+```bash
+# WSL suite run (twice), inside WSL in a worktree of the branch under test, with
+# fd 7 closed (wsl.exe leaks it) and the run detached from the launching shell.
+exec 7<&-
+setsid env SUITE_TIMING_SAMPLE_MS=1000 scripts/ci/suite-timing.sh mem-run --mem cgroup \
+  --series <out>/wsl.series <out>/runs wsl-j3 -- \
+  env DEVAGENT_SUITE_JOBS=3 DEVAGENT_DEVDOC_DIR=<scratch devdoc> bash scripts/run-suite.sh devagent <Issue-N>
+```
+
+```bash
+# Git Bash: the tagged set, with a UTF-8 locale, sampled from PowerShell by the
+# root bash.exe's descendant tree (Win32_Process ParentProcessId and CreationDate).
+export LANG=C.UTF-8 LC_ALL=C.UTF-8
+bash scripts/ci/gitbash-tagged.sh run --jobs 2 <out> $(bash scripts/ci/gitbash-tagged.sh select tests)
+```
+
+The WSL suite's share is the run's peak `vmmemWSL` working set minus the median
+idle working set, in GB, on the Windows side. The spread is the largest share
+minus the smallest. If the spread is more than a third of the mean share, a
+one-third change in the suite's memory cannot be resolved by these readings, and
+the record says so.

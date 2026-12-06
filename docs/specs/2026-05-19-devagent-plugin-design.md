@@ -154,7 +154,9 @@ devAgent/
 │   │                        #   .github/workflows/gitbash.yml; gitbash-times.txt holds the
 │   │                        #   per-file weights (#1197); #1266: suite-timing.sh — the
 │   │                        #   suite's per-file, per-test and per-shard cost (observes
-│   │                        #   only); suite-times.txt holds its dated per-file table
+│   │                        #   only); suite-times.txt holds its dated per-file table;
+│   │                        #   #1268: _suite_timing_watch.py, the per-run memory/leftover
+│   │                        #   watcher; suite-memory.txt holds its dated per-file table
 │   ├── pull.sh, branch.sh, commit.sh, ship.sh, mergetoall.sh,
 │   │   cleanup.sh, sync.sh, statusreport.sh, portfolio.sh, doctor.sh,
 │   │   migrate-checklist-numbering.sh (#558/#885 in-flight upgrade),
