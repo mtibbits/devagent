@@ -18,17 +18,34 @@ setup_file() {
   cp -R "$FX" "$BATS_FILE_TMPDIR/fx"
   # The two runs share nothing (different fixture files, output dirs and probe
   # names), so they run side by side.
-  local f="$BATS_FILE_TMPDIR/fx" rc p1 p2
+  local f="$BATS_FILE_TMPDIR/fx" rc p1 p2 p3
+  # #1268: every leftover a fixture plants has an argv[0] starting with this token, so
+  # teardown_file's backstop can end exactly those (it survives the profile's scrub).
+  export ST_FX_TOKEN="st$$-$RANDOM"
   (cd "$f" && bash "$ST" profile "$BATS_FILE_TMPDIR/prof" pass.bats skip.bats fail.bats setupfile.bats) \
     >"$BATS_FILE_TMPDIR/prof.out" 2>"$BATS_FILE_TMPDIR/prof.err" &
   p1=$!
   (cd "$f" && bash "$ST" setup-cost toplevel.bats empty.bats failsetup.bats) \
     >"$BATS_FILE_TMPDIR/sc.out" 2>"$BATS_FILE_TMPDIR/sc.err" &
   p2=$!
+  # #1268: one shared --mem profile (pss, so every host takes the same instrument);
+  # every knob it depends on is set here, never inherited from a whole-run caller.
+  (cd "$f" && unset SUITE_TIMING_CGROUP_DIR && SUITE_TIMING_SAMPLE_MS=50 SUITE_TIMING_LEFTOVER_SECS=1 \
+    bash "$ST" profile --mem pss "$BATS_FILE_TMPDIR/mprof" pass.bats holder.bats leak-reparent.bats leak-envi.bats) \
+    >"$BATS_FILE_TMPDIR/mprof.out" 2>"$BATS_FILE_TMPDIR/mprof.err" &
+  p3=$!
   rc=0; wait "$p1" || rc=$?
   echo "$rc" >"$BATS_FILE_TMPDIR/prof.rc"
   rc=0; wait "$p2" || rc=$?
   echo "$rc" >"$BATS_FILE_TMPDIR/sc.rc"
+  rc=0; wait "$p3" || rc=$?
+  echo "$rc" >"$BATS_FILE_TMPDIR/mprof.rc"
+}
+
+teardown_file() {
+  # Backstop only: the watcher ends every planted leftover at its 1 s cap and each is
+  # bounded by its own sleep 8. Anchored on argv[0], so it cannot match itself.
+  pkill -KILL -f "^st-leak-$ST_FX_TOKEN-" || true
 }
 
 setup() {
@@ -44,6 +61,11 @@ teardown() {
 
 # row <base>: the rows.txt line for <base> from the shared profile.
 row() { grep "^$1 " "$BATS_FILE_TMPDIR/prof/rows.txt"; }
+
+# memrow <label> [<outdir>]: the mem.txt line for <label> (default: the shared --mem
+# profile). Fields: label rc wall_ms mode peak_kb anon_kb cache_kb cache_end_kb
+# scratch_kb pump_kb left samples self_kb.
+memrow() { grep "^$1 " "${2:-$BATS_FILE_TMPDIR/mprof}/mem.txt"; }
 
 # stub_gh: a fake gh serving $GHD/{jobs,run,log}-<id>.* and logging its argv.
 stub_gh() {
@@ -217,6 +239,82 @@ EOF
   run bash "$ST" report "$BATS_FILE_TMPDIR/prof"
   [ "$status" -eq 0 ]
   [[ "$output" == *"floor: an empty file of 3 empty tests: wall="*"s, tests="*"s"* ]]
+}
+
+@test "mem profile: a reparented leftover is found, named by command only, timed and ended" {
+  local m="$BATS_FILE_TMPDIR/mprof"
+  grep -q 'st-leak-' "$FX/leak-reparent.bats"   # positive control: the fixture does plant st-leak- names
+  run grep '^leak-reparent\.bats ' "$m/leftovers.txt"
+  [ "${#lines[@]}" -eq 2 ]
+  run grep -E '^leak-reparent\.bats sleep [0-9]+ exited$' "$m/leftovers.txt"
+  [ "${#lines[@]}" -eq 1 ]
+  local ms="${lines[0]#leak-reparent.bats sleep }"
+  [ "${ms% exited}" -lt 1000 ]
+  run grep -cx 'leak-reparent\.bats sleep >=1000 killed' "$m/leftovers.txt"
+  [ "$output" = 1 ]
+  local -a f
+  read -r -a f < <(memrow leak-reparent.bats)
+  [ "${f[10]}" -eq 2 ]
+  run grep -l 'st-leak' "$m/leftovers.txt" "$m/mem.txt"
+  [ "$status" -eq 1 ]
+}
+
+@test "mem profile: a cleared-environment setsid leftover is found" {
+  run grep -cx 'leak-envi\.bats sleep >=1000 killed' "$BATS_FILE_TMPDIR/mprof/leftovers.txt"
+  [ "$output" = 1 ]
+  local -a f
+  read -r -a f < <(memrow leak-envi.bats)
+  [ "${f[10]}" -eq 1 ]
+}
+
+@test "mem profile: no planted leftover outlives the profile" {
+  run grep -c . "$BATS_FILE_TMPDIR/mprof/leftovers.txt"
+  [ "$output" -ge 3 ]   # positive control: the profile did see the planted leftovers
+  run pgrep -f "^st-leak-$ST_FX_TOKEN-"
+  [ "$status" -eq 1 ]
+}
+
+@test "mem profile: a file holding 64 MiB peaks within tolerance" {
+  local -a h p
+  read -r -a h < <(memrow holder.bats)
+  read -r -a p < <(memrow pass.bats)
+  [ "${h[3]}" = pss ]
+  [ "${h[4]}" -ge 65536 ]
+  [ "${h[4]}" -lt 131072 ]
+  [ "${h[5]}" -ge 65536 ]
+  local d=$((h[4] - p[4]))
+  [ "$d" -ge 61440 ]
+  [ "$d" -le 98304 ]
+  [ "${h[8]}" -ge 8192 ]
+  [ "${p[8]}" -lt 8192 ]
+}
+
+@test "mem profile: a clean file leaves nothing and every line names its instrument" {
+  local m="$BATS_FILE_TMPDIR/mprof"
+  local -a f
+  read -r -a f < <(memrow pass.bats)
+  [ "${f[10]}" -eq 0 ]
+  run awk 'NF != 13 || $4 != "pss" || $12 < 1 || $13 <= 0' "$m/mem.txt"
+  [ -z "$output" ]
+  run grep -c . "$m/mem.txt"
+  [ "$output" -eq 4 ]
+  grep -qx 'mem: mode=pss interval_ms=50 leftover_secs=1' "$m/meta.txt"
+  run awk 'NF == 13' "$m/floor-mem.txt"
+  [ "${#lines[@]}" -eq 1 ]
+}
+
+@test "mem profile: rows.txt keeps its grammar, and a profile without --mem writes no mem files" {
+  local m="$BATS_FILE_TMPDIR/mprof" p="$BATS_FILE_TMPDIR/prof"
+  run awk 'NF != 8' "$m/rows.txt"
+  [ -z "$output" ]
+  run cut -d' ' -f1 "$m/rows.txt"
+  [ "$output" = "$(printf '%s\n' pass.bats holder.bats leak-reparent.bats leak-envi.bats)" ]
+  [ -s "$m/mem.txt" ]   # positive control: a --mem profile does write them
+  [ ! -e "$p/mem.txt" ]
+  [ ! -e "$p/leftovers.txt" ]
+  [ ! -e "$p/floor-mem.txt" ]
+  run grep -c '^mem:' "$p/meta.txt"
+  [ "$output" = 0 ]
 }
 
 @test "table: header carries the subject and host, never a process row; rows sorted" {
