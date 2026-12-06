@@ -4,7 +4,7 @@
 
 _state_toml() {
   local _root
-  plugin_root_into _root   # #1199: no subshell on the root memo's hit
+  plugin_root_into _root   # #1199: no subshell on the canonical-path fast path
   python3 "$_root/scripts/lib/_toml.py" "$@"
 }
 

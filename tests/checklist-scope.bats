@@ -84,7 +84,13 @@ _corpus() {
     printf '\n## Revision 2\n\n'; _rows ' ' 15:review 16:review 24:cleanup; } > "$C/dup-names.md"
   { printf '# Issue-1\n\n## Revision 1\n\n'; _rows x "${all[@]:0:3}"
     printf -- '- [ ] 10. qu\377ality\n'; printf 'note \377\376\n'; _rows ' ' 15:review 24:cleanup; } > "$C/bad-utf8.md"
-  CORPUS=(one-block two-blocks older-only no-headings crlf no-final-lf revisionx dup-names bad-utf8 missing)
+  # the invalid byte where base's lookups never read a row (#1199 review): an
+  # older revision block, and a file with no heading
+  { printf '# Issue-1\n\n## Revision 1\n\n'; _rows x "${all[@]:0:6}"; printf -- '- [x] 10. qu\377ality\n'
+    printf '\n## Revision 2\n\n'; _rows ' ' "${rev[@]}"; } > "$C/bad-utf8-older.md"
+  { printf '# Issue-1\n\n'; _rows ' ' "${all[@]:0:6}"; printf -- '- [ ] 10. qu\377ality\n'
+    _rows ' ' 15:review 24:cleanup; } > "$C/bad-utf8-no-headings.md"
+  CORPUS=(one-block two-blocks older-only no-headings crlf no-final-lf revisionx dup-names bad-utf8 bad-utf8-older bad-utf8-no-headings missing)
   printf 'x\n## Revision 1\n- [ ]  0. pull\n' > "$C/unreadable.md"
   chmod 000 "$C/unreadable.md"
   if ! cat "$C/unreadable.md" >/dev/null 2>&1; then CORPUS+=(unreadable); fi

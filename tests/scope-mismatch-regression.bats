@@ -22,9 +22,10 @@
 #   leg U  ($PWD under no source_dir): every site warns naming projB and pointer,
 #          none refuses, and every effect lands in B as in leg 1.
 #   leg F  (B's own tree): every site passes silently, its effects land in B, and
-#          each run reads projB's source_dir at least once (the guard's fast-path
-#          read: a per-key get, or #1199's config dump) and per key at most once
-#          (every later in-process read is the hand-forward or the dump's memo).
+#          each run reads projB's source_dir per key at most once (every later
+#          in-process read is the hand-forward or #1199's config-dump memo) and
+#          dumps config.toml at most twice (a prime lost inside $( … ) is retaken
+#          once).
 #   Each leg is one pass: its token checks run over the outputs _run_at recorded.
 
 load 'helpers/common'
@@ -479,7 +480,7 @@ _runs_cover_doc() {
   [ -z "$bad" ] || { printf '%s' "$bad"; false; }
 }
 
-@test "#664 leg F: from projB's own tree every PROTECTED site passes silently and reads projB's source_dir, per key at most once" {
+@test "#664 leg F: from projB's own tree every PROTECTED site passes silently and reads projB's source_dir per key at most once and config.toml at most twice" {
   local i g d bad=""
   SPAWN_BIN="$DEVAGENT_TMP/spawnbin" SPAWN_LOG="$DEVAGENT_TMP/spawn.log"
   python3_spawn_log_install "$SPAWN_BIN" "$SPAWN_LOG"
@@ -489,11 +490,12 @@ _runs_cover_doc() {
   [ "${#RUN_READS[@]}" -eq "${#RUN_CMDS[@]}" ]
   for i in "${!RUN_OUTS[@]}"; do
     case "${RUN_OUTS[$i]}" in *"SCOPE MISMATCH"*|*"could NOT be cross-checked"*) bad+="not silent: ${RUN_CMDS[$i]}"$'\n' ;; esac
-    # at least one read (a get or a dump) proves the guard ran its fast path; at
-    # most one per-key get means every later in-process read came from the
-    # hand-forward or the dump's memo
+    # at most one per-key get: every later in-process read came from the
+    # hand-forward or the dump's memo. At most two dumps: one prime lost inside
+    # $( … ) and retaken (12 sites today), never a prime per read. At least one
+    # read of either kind is only a floor: config_is_project's dump meets it.
     read -r g d <<< "${RUN_READS[$i]}"
-    { [ "$g" -le 1 ] && [ "$((g + d))" -ge 1 ]; } \
+    { [ "$g" -le 1 ] && [ "$d" -le 2 ] && [ "$((g + d))" -ge 1 ]; } \
       || bad+="gets=$g dumps=$d: $(_cmd_script "${RUN_CMDS[$i]}")"$'\n'
   done
   [ -z "$bad" ] || { printf '%s' "$bad"; false; }

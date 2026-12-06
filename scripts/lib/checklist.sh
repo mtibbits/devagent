@@ -117,17 +117,24 @@ _checklist_active_into() {
   return 0
 }
 
-# _checklist_scope_into <file> <target> num|name: in ONE awk pass,
+# _checklist_scope_into <file> <target> num|name: in ONE awk run,
 # _CL_ACTIVE = _checklist_active_start's answer and _CL_START =
 # _checklist_scope_start's (num) or _checklist_scope_start_by_name's (name):
 # the active-block start when <target> is a row of the active block, else 0.
-# The same regexes and -v passing as those programs; `found` restarts at each
-# `## Revision ` heading, so at END it speaks for the last block.
+# The same regexes and -v passing as those programs. The file is read twice
+# in the one run: the first read (NR == FNR) finds the last `## Revision `
+# heading, the second row-matches only the lines after it, and only when one
+# exists, stopping at the first hit: the exact lines the two-program form
+# matched, at their own FNR. Matching every row in one read instead warns on
+# invalid multibyte data (gawk, UTF-8 locale) in rows the old form never read:
+# an older revision block, or a file with no heading (#1199 review). An
+# unreadable or missing file fails at the first open, before any rule runs, so
+# gawk's message is the old form's, once.
 _checklist_scope_into() {
   local out
   out="$(awk -v t="$2" -v mode="$3" '
-    /^## Revision / { last = NR; found = 0; next }
-    found { next }
+    NR == FNR { if (/^## Revision /) last = FNR; next }
+    found || last == 0 || FNR <= last { next }
     mode == "name" {
       if (match($0, /^- \[.\][ \t]+[0-9]+\.[ \t]+[A-Za-z][A-Za-z0-9_-]*/)) {
         seg = substr($0, RSTART, RLENGTH)
@@ -142,7 +149,7 @@ _checklist_scope_into() {
       if (num == t) found = 1
     }
     END { a = last + 0; print a, ((a > 0 && found) ? a : 0) }
-  ' "$1")" || out=""
+  ' "$1" "$1")" || out=""
   case "$out" in
     *' '*) _CL_ACTIVE="${out%% *}" _CL_START="${out#* }" ;;
     *)     _CL_ACTIVE=0 _CL_START=0 ;;

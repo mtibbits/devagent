@@ -4,7 +4,7 @@
 
 _config_toml() {
   local _root
-  plugin_root_into _root   # #1199: no subshell on the root memo's hit
+  plugin_root_into _root   # #1199: no subshell on the canonical-path fast path
   python3 "$_root/scripts/lib/_toml.py" "$@"
 }
 
@@ -385,7 +385,10 @@ _config_prime_all_live() {
 # _CONFIG_ALL_VAL (the text `get <dotted>` prints, without print's LF). Returns
 # 0 with an answer: a 0 record is rc 0; a key not in the memo is rc 1, as get's
 # silent KeyError. Returns 1 when the caller must read per key: no live memo,
-# an R record, or an empty dotted or exactly @ or *.
+# an R record, or an empty dotted or exactly @ or *. The two setter globals are
+# plain assignments: under a `set -a` turned on after the prime they are
+# exported, so the last value read reaches children (the memo itself never is;
+# #1046's _CONFIG_REC_* behave the same).
 _config_prime_all_get() {
   local k="${1-}" v
   [ -n "$k" ] || return 1

@@ -3122,8 +3122,9 @@ skip the subshell: `plugin_root_into <var>` (`_config_toml`, `_state_toml`) and
 `paths.sh` is already sourced. `ci.sh` and `devdoc-repo.sh` source
 `${BASH_SOURCE[0]%/*}/…` when their path holds a `/`, no backslash (Git Bash's
 `dirname` splits on it too) and does not end in `/`, the rule
-`devagent_parent_into` uses. `checklist.sh`'s revision-scope lookups take one awk pass each
-(`_checklist_scope_into`, `_checklist_active_into`), and its three
+`devagent_parent_into` uses. `checklist.sh`'s revision-scope lookups take one awk run each
+(`_checklist_scope_into`, `_checklist_active_into`; the scope run reads the file twice,
+so it row-matches only the active block, as before), and its three
 same-directory temp files and `log_append`'s take their parent from
 `devagent_parent_into`.
 
