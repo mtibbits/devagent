@@ -243,10 +243,11 @@ measurement. Linux only.
 
 The watcher makes itself a child subreaper, so a process a test leaves behind is
 reparented to it even after `setsid` or `env -i`. No environment marker is needed,
-and none would find an `env -i` process. When the command exits, the watcher waits
-up to `SUITE_TIMING_LEFTOVER_SECS` (default 30) for each leftover, records its
-command name (never its arguments), how long it outlived the file, and whether it
-exited or was ended, then ends the rest (TERM, 1 s, KILL).
+and none would find an `env -i` process. When the command exits, the watcher gives
+its leftovers one shared deadline, `SUITE_TIMING_LEFTOVER_SECS` (default 30) after
+the command's exit, then ends those still alive (TERM, 1 s, KILL). For each leftover
+it records the command name (never its arguments), how long it outlived the command,
+and whether it exited or was ended.
 
 ### Instruments
 

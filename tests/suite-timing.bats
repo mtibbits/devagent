@@ -493,7 +493,7 @@ os.fork = slow_fork
 sys.exit(w.main(sys.argv[2:]))
 EOF
   local r="$BATS_TEST_TMPDIR/rec.txt"
-  run timeout 10 python3 -I -B "$BATS_TEST_TMPDIR/slowfork.py" "$PLUGIN_ROOT/scripts/ci" \
+  run timeout -k 2 10 python3 -I -B "$BATS_TEST_TMPDIR/slowfork.py" "$PLUGIN_ROOT/scripts/ci" \
     --record "$r" --label fast --mode pss --interval-ms 50 --leftover-secs 0 -- bash -c 'exit 5'
   [ "$status" -eq 5 ]
   [ "$(cut -d' ' -f1-2 "$r")" = "fast 5" ]

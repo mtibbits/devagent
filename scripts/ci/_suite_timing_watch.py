@@ -196,6 +196,7 @@ class Watch:
         self.cg = a.cgroup_dir or (own_cgroup_dir() if a.mode == "cgroup" else None)
         self.series = None
         self.t0 = None
+        self.t_end = None
 
     # -- reaping ------------------------------------------------------------
     def reap(self, *_):
@@ -313,12 +314,16 @@ class Watch:
         for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             signal.signal(s, self.on_signal)
         interval = a.interval_ms / 1000.0
+        # SIGCHLD stays blocked until the command's pid is recorded: a command that exits
+        # at once must not be reaped (and its status dropped) before the watcher knows it.
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGCHLD})
         self.t0 = time.monotonic()
         pid = os.fork()
         if pid == 0:
             for s in (signal.SIGPIPE, signal.SIGXFSZ, signal.SIGCHLD, signal.SIGTERM, signal.SIGINT,
                       signal.SIGHUP):
                 signal.signal(s, signal.SIG_DFL)
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGCHLD})
             try:
                 os.execvp(a.cmd[0], a.cmd)
             except FileNotFoundError:
@@ -328,7 +333,7 @@ class Watch:
                 os.write(2, ("suite-timing watch: %s: %s\n" % (a.cmd[0], e.strerror)).encode())
                 os._exit(126)
         self.cmd_pid = pid
-        self.t_end = None
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGCHLD})
         self.reap()
         next_sample = time.monotonic()
         while self.cmd_status is None:
