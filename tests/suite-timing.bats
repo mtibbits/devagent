@@ -476,6 +476,29 @@ EOF
   [ "${rw[9]}" = - ]
 }
 
+@test "watcher: a command that exits before its pid is recorded is still reaped" {
+  # The parent is held 0.3 s right after fork, so the child's SIGCHLD is pending before
+  # the watcher knows the command's pid. A watcher that drops that status never ends.
+  cat >"$BATS_TEST_TMPDIR/slowfork.py" <<'EOF'
+import os, sys, time
+sys.path.insert(0, sys.argv[1])
+import _suite_timing_watch as w
+real_fork = os.fork
+def slow_fork():
+    pid = real_fork()
+    if pid:
+        time.sleep(0.3)
+    return pid
+os.fork = slow_fork
+sys.exit(w.main(sys.argv[2:]))
+EOF
+  local r="$BATS_TEST_TMPDIR/rec.txt"
+  run timeout 10 python3 -I -B "$BATS_TEST_TMPDIR/slowfork.py" "$PLUGIN_ROOT/scripts/ci" \
+    --record "$r" --label fast --mode pss --interval-ms 50 --leftover-secs 0 -- bash -c 'exit 5'
+  [ "$status" -eq 5 ]
+  [ "$(cut -d' ' -f1-2 "$r")" = "fast 5" ]
+}
+
 @test "mem knobs: SUITE_TIMING_SAMPLE_MS must be an integer 10..10000" {
   local v
   for v in 9 10001 abc 05x; do
