@@ -529,6 +529,84 @@ EOF
   [ ! -e "$BATS_TEST_TMPDIR/o/mem.txt" ]
 }
 
+@test "memreport: ranks by peak and lists every leftover" {
+  local o="$BATS_TEST_TMPDIR/m"
+  mkdir -p "$o"
+  printf '%s\n' 'a.bats 0 4000 cgroup 102400 71680 20480 1024 2048 - 1 20 12000' \
+    'b.bats 1 2000 cgroup 204800 150000 - - - - 0 10 12000' \
+    'c.bats 0 1000 cgroup 51200 40960 10240 0 - 16384 0 5 12000' >"$o/mem.txt"
+  printf '%s\n' 'a.bats sleep >=30000 killed' 'a.bats bash 260 exited' >"$o/leftovers.txt"
+  run bash "$ST" memreport "$o"
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "suite-memory report: lines=3 mode=cgroup peak_max=200.0MB leftovers=2 in 1 labels" ]
+  run bash -c "bash '$ST' memreport '$o' | grep -E '^\| [a-c]\.bats \| cgroup'"
+  [ "${lines[0]}" = "| b.bats | cgroup | 200.0 | 146.5 | - | - | - | - | 0 | 2.0 |" ]
+  [ "${lines[1]}" = "| a.bats | cgroup | 100.0 | 70.0 | 20.0 | 1.0 | 2.0 | - | 1 | 4.0 |" ]
+  [ "${lines[2]}" = "| c.bats | cgroup | 50.0 | 40.0 | 10.0 | 0.0 | - | 16.0 | 0 | 1.0 |" ]
+  run bash -c "bash '$ST' memreport '$o' | grep -E '^\| a\.bats \| (sleep|bash) '"
+  [ "${lines[0]}" = "| a.bats | sleep | >=30.0 | killed |" ]
+  [ "${lines[1]}" = "| a.bats | bash | 0.3 | exited |" ]
+  rm "$o/mem.txt"
+  run bash "$ST" memreport "$o"
+  [ "$status" -eq 2 ]
+}
+
+@test "memreport: runs over the real shared profile; report flags a --mem profile's walls" {
+  run bash "$ST" memreport "$BATS_FILE_TMPDIR/mprof"
+  [ "$status" -eq 0 ]
+  [[ "${lines[0]}" == "suite-memory report: lines=4 mode=pss peak_max="*"MB leftovers=3 in 2 labels" ]]
+  run bash -c "bash '$ST' memreport '$BATS_FILE_TMPDIR/mprof' | grep -E '^\| [a-z-]+\.bats \| pss'"
+  [[ "${lines[0]}" == "| holder.bats | pss |"* ]]
+  [ "${#lines[@]}" -eq 4 ]
+  run bash "$ST" report "$BATS_FILE_TMPDIR/mprof"
+  [ "$status" -eq 0 ]
+  [[ "${lines[1]}" == *"walls include the --mem watcher"* ]]
+  run bash "$ST" report "$BATS_FILE_TMPDIR/prof"
+  [[ "$output" != *"--mem watcher"* ]]   # control: a plain profile's report is unchanged
+}
+
+@test "memtable: header carries subject, date, instrument and blind spots; rows sorted; leftovers as comments" {
+  local o="$BATS_TEST_TMPDIR/t"
+  mkdir -p "$o"
+  printf '%s\n' 'date: 2026-12-06T00:00:00Z' 'bats: Bats 1.13.0' \
+    'host-before suite-timing: host nproc=8' 'host-before suite-timing: host cpu=Fixture CPU' \
+    'host-before suite-timing: host busiest=12.0 bash' 'mem: mode=cgroup interval_ms=200 leftover_secs=30' >"$o/meta.txt"
+  grep -q 'busiest=' "$o/meta.txt"   # positive control: meta carries a process row
+  printf '%s\n' 'b.bats 0 2000 cgroup 204800 150000 2048 1024 - - 0 10 12000' \
+    '_a.bats 0 1000 cgroup 51200 40960 10240 0 4096 - 1 5 12000' >"$o/mem.txt"
+  printf '%s\n' 'b.bats 0 2000 1 1 0 0 10' '_a.bats 0 1000 1 1 0 0 10' >"$o/rows.txt"
+  printf '%s\n' 'a.bats sleep >=30000 killed' >"$o/leftovers.txt"
+  run bash "$ST" memtable "$o" "master abc1234 plus the #1268 tool at def5678"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"scripts/ci/suite-memory.txt — #1268"* ]]
+  [[ "$output" == *"# Subject: master abc1234 plus the #1268 tool at def5678"* ]]
+  [[ "$output" == *"# Source: 2026-12-06T00:00:00Z"* ]]
+  [[ "$output" == *"mode=cgroup interval_ms=200"* ]]
+  [[ "$output" == *"nproc=8"* ]]
+  [[ "$output" == *"memory.peak is a kernel high-water mark"* ]]
+  [[ "$output" != *busiest=* ]]
+  [[ "$output" == *"# left: a.bats sleep 30.0 killed"* ]]
+  run bash -c "bash '$ST' memtable '$o' s | grep -v '^#'"
+  [ "${lines[0]}" = "_a.bats cgroup 50.0 40.0 10.0 0.0 4.0 1" ]
+  [ "${lines[1]}" = "b.bats cgroup 200.0 146.5 2.0 1.0 - 0" ]
+  [ "${#lines[@]}" -eq 2 ]
+  echo 'c.bats 0 1000 1 1 0 0 10' >>"$o/rows.txt"
+  run --separate-stderr bash "$ST" memtable "$o" s
+  [ "$status" -eq 2 ]
+  [[ "$stderr" == *"2 mem lines for 3 rows"* ]]
+}
+
+@test "table: refuses a --mem profile" {
+  local o="$BATS_TEST_TMPDIR/t"
+  mkdir -p "$o"
+  printf '%s\n' 'a.bats 0 4000 2 2 0 1 1179' >"$o/rows.txt"
+  printf '%s\n' 'date: 2026-12-03T00:00:00Z' 'mem: mode=pss interval_ms=200 leftover_secs=30' >"$o/meta.txt"
+  run --separate-stderr bash "$ST" table "$o" s
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "suite-timing: $o is a --mem profile (its walls include the watcher); refresh suite-times.txt from a profile without --mem" ]
+  [ -z "$output" ]
+}
+
 @test "table: header carries the subject and host, never a process row; rows sorted" {
   local o="$BATS_TEST_TMPDIR/t"
   mkdir -p "$o"
