@@ -126,6 +126,7 @@ devAgent/
 │   │                        #   question-actions.sh — #962 operator-question format: grammar, renderer,
 │   │                        #     number, open-record finder, questions/.lock, no-clobber publish, option tags,
 │   │                        #   heartbeat.sh — #932 per-session progress files (the one reader of the session id),
+│   │                        #   _watchdog_fire.py — #972 watchdog.sh fire's reason cleaner and transcript scan,
 │   │                        #   watchdog-limits.sh — #932 the watchdog's limits, the --silent window grammar, the --since time,
 │   │                        #   _longrun_pump.py — #932 the byte pump libexec/long-run.sh runs,
 │   │                        #   chars.py — #923 the pulled-text character check, escape and mixed-script record (one CLI),
@@ -151,7 +152,9 @@ devAgent/
 │   ├── ci/                  # #1096: gitbash-tagged.sh — selection, the shard split (#1197),
 │   │                        #   run loop, TAP rules and the gate behind
 │   │                        #   .github/workflows/gitbash.yml; gitbash-times.txt holds the
-│   │                        #   per-file weights (#1197)
+│   │                        #   per-file weights (#1197); #1266: suite-timing.sh — the
+│   │                        #   suite's per-file, per-test and per-shard cost (observes
+│   │                        #   only); suite-times.txt holds its dated per-file table
 │   ├── pull.sh, branch.sh, commit.sh, ship.sh, mergetoall.sh,
 │   │   cleanup.sh, sync.sh, statusreport.sh, portfolio.sh, doctor.sh,
 │   │   migrate-checklist-numbering.sh (#558/#885 in-flight upgrade),
@@ -162,7 +165,7 @@ devAgent/
 │   │   preship-preflight.sh (#1122) — every call the preflight makes,
 │   │   changelog.py (#1127) — repository maintenance, not a command: check, preview, release,
 │   │   capacity.sh (#743; lib/capacity.py) — the capacity reader: [capacity] resolved and checked,
-│   │   watchdog.sh (#932) — the no-progress watchdog: `check` for a launcher, `heartbeat` for a session (§7.3),
+│   │   watchdog.sh (#932, #972) — the no-progress watchdog: `check` and `fire` (the kill record) for a launcher, `heartbeat` for a session (§7.3),
 │   │   launch.sh (#1152; lib/hosts.sh, lib/hosts.py, lib/launch_table.py) — every Claude session on every [hosts] machine, one table,
 │   │   cost-report.sh (#730), archive-transcripts.sh (#731; lib/archive-transcripts.py),
 │   │   milestones.sh (#734; lib/milestones.py) — read-only milestone rows and spans,
@@ -711,7 +714,7 @@ Issue-676/
 ├── evidence/                            # #1097: <YYYY-MM-DD>-gitbash-<stem>-<sha>.txt, a hand-run Git Bash transcript (line 1 the pinned head), the fallback preship rule 1a accepts
 ├── revisions/                           # populated by /devagent:revise
 │   └── r2/comments.md
-├── questions/                           # #962: open in-session question records (<NN>-<step>.md) and .lock
+├── questions/                           # #962, #1244: in-session question records (<NN>-<step>.md), the .performed-<NN>-<tag> markers of options whose action has run (§7.6), and .lock
 ├── STUCK                                # sentinel; present iff a step is [!] or the issue is held on an operator question (§5.3)
 └── QUARANTINE                           # #714: cache of a tracker-anchored hold (scripts/lib/quarantine.sh)
 ```
@@ -1010,7 +1013,13 @@ doctor lists `separate_identity`, `signatures` and `system_policy
 or work around it), 10 asks for a retry; 6, 7 and 11 are emitted by #714's
 quarantine, 8 is reserved for #719, and `operator-question` (#962) is
 `/devagent:next`'s exit while the issue is held on an operator question, and
-(#963) the exit of the commands that would undo the hold (§5.3 "Guards"). The
+(#963) the exit of the commands that would undo the hold (§5.3 "Guards"). One
+`operator-question` exit holds nothing (#1244): an unattended `/devagent:next`
+that stops on the current step's unfinished or unreadable blocking record
+writes no STUCK and no `hold` line and parks nothing, so a launcher reads the
+stop's first line on stdout, `UNFINISHED ANSWER: <path>` or
+`UNREADABLE QUESTION: <path>`, and does not look for a STUCK or a `hold` line
+(§7.2). The
 registry is `scripts/lib/refusals.sh`; `commands/pull.md` carries the table and
 each code's consumer action. Two rows are emitted with no trust policy and no
 quarantine marker: `operator-question`, and `leak-held` (#966), the leak gate's
@@ -1155,14 +1164,21 @@ Last good:   15 review
 Created:     2026-05-19T17:08:00-04:00
 ```
 
-**One header (#909).** Every writer, the question STUCK's renderer too (after
-its `Kind:` line, #962), emits these four lines in this order and spacing.
+**One header (#909).** Every writer, the question STUCK's renderer too, emits
+these four lines in this order and spacing. An optional `Kind:` line comes
+first (the question STUCK's, #962; `checklist-stuck.sh --kind`, #972), and an
+optional body follows the header after exactly one blank line (the question
+STUCK's sections; `checklist-stuck.sh --body-file`, #972).
 `Last good:` is the nearest earlier `[x]` step as `<N> <name>`, or `(none)`
 when there is none. The walk goes down by step number and reads each number
 from the active revision block when it is there, else from its first row in the
 file. `Created:` is `date -Iseconds`. `checklist-stuck.sh` and `stuck.sh` write
 it through `stuck_write` in `scripts/lib/checklist.sh`, and take `Last good:`
-from its `stuck_last_good`, which `hold.sh` also calls. A STUCK that `stuck.sh` wrote
+from its `stuck_last_good`, which `hold.sh` also calls. `stuck_write` (#972)
+writes a temp file in the issue directory and renames it over `STUCK`; when the
+rename fails (on Windows while a reader holds the file open) it overwrites
+`STUCK` in place instead, and it refuses a `STUCK` that is a symlink or not a
+regular file, leaving it untouched. A STUCK that `stuck.sh` wrote
 before #909 may read `Last good:   step <N> <name>`, or lack that line, with a
 zoneless `Created:` (`%Y-%m-%d %H:%M`). Such files are not rewritten, and every
 reader accepts them.
@@ -1200,8 +1216,9 @@ could undo the hold refuse it through one guard, `hold_guard` (which calls
 before any fetch), switch (a held target, before the park), resume, revise
 (with or without `--retier`), unstuck and checklist-unstuck (even with a `[!]`
 in an older revision block), stuck and checklist-stuck. Each changes nothing,
-prints the STUCK path and its answer line (for an unfinished answer, the
-answer line ending `--finish`), and exits `operator-question` (§3.8). sync
+prints the STUCK path and its answer line (for an answered STUCK, the finish
+line of "Open, unfinished, done" below, which ends `--finish`), and exits
+`operator-question` (§3.8). sync
 leaves the closeout row the STUCK's `Step:` names at `[?]` (no readable
 `Step:`: no closeout row is flipped), and reap emits no candidate for it.
 stuck and checklist-stuck make the check and the STUCK write under the
@@ -1247,17 +1264,105 @@ an option (`` - `<id>` ``, at most one `(recommended)` and exactly one in all,
 an optional registered `[<tag>: <value>]`, the text). `NN` is the question's
 number: one more than the highest among `questions/` names, the STUCK's answer
 line and the checklist log's `question NN` entries, so a removed STUCK never
-frees its number. The answer line is read only after `## How to answer`. A
-question STUCK is answered when it has a `## Answer` line (#964 writes it).
+frees its number. The answer line is read only after `## How to answer`.
+
+**Open, unfinished, done (#1244).** A question is a question STUCK or a record
+`questions/<NN>-<step>.md`. Its state is read from its `## Answer` block:
+
+- `open`: no line equal to `## Answer`;
+- `unfinished`: that line, and no `Done:` line after it;
+- `done`: a `Done:` line after it.
+
+The reader strips CR, finds the first line equal to `## Answer`, and matches
+`^<Key>:[ ]+([^ ].*)$` only after it. So a `Done:` line in `## Evidence`, or inside
+a `Text:` value, finishes nothing, a `## Answers` heading is not an answer, and
+a label with only padding after it has no value: a blank `Done:` finishes
+nothing.
+`question_state <file>` in `scripts/lib/question-actions.sh` is the one
+definition, and every caller reads it: it prints the state, and for a file it
+cannot read it prints nothing and returns 1, which a caller treats as
+unfinished, never as open. A question is answered when its state is not `open`
+(`question_answered`). #964 writes the block and documents its format; the
+readers use three of its keys, `Option:`, `Text:` and `Done:`, and
+`question_answer_value <file> <Key>` prints a key's first value. The line that
+finishes an answer has one builder, `question_finish_line`:
+`/devagent:answer <project> <issue> <NN> --finish`, or, for a STUCK with no
+answer line, `(no answer line; read the STUCK's ## How to answer section)`.
+
+`question_list <issue-dir>` prints one line per question, in number order:
+
+    <state><TAB><NN><TAB><step><TAB>blocking|notify-only<TAB><path>
+
+It lists the question STUCK and every `questions/<NN>-*.md`, and leaves out an
+open record with the STUCK's number (what a hold's takeover left behind).
+`<state>` is `question_state`'s, or `unfinished` for a file that cannot be
+read. `<NN>` is a record's file-name number, and the STUCK's is its answer
+line's. `<step>` is the step name of the `Step:` header; a record with no
+readable header takes its file name's. `notify-only` means a `Blocking: no`
+header line. A field with no value is `-`, so no field is empty.
 
 **Open record (#962).** An interactive ask writes the same text to
 `questions/<NN>-<step>.md`; it is open while it has no `Blocking: no` header
-line and no `## Answer` line. A hold takes over the step's open record: the
+line and its state is `open`. A hold takes over the step's open record: the
 STUCK keeps its number and the record is removed.
 
 **One stop at a time.** hold.sh refuses (exit 2, `one-stop`) on any STUCK but
 an unanswered question STUCK for the same step, which it treats as a re-entry
 that finishes an interrupted hold.
+
+**An unfinished answer is not asked again (#1244).** In either mode hold.sh
+also refuses, with exit 2 and nothing written, a step that has a blocking
+record `questions/<NN>-<step>.md` whose answer is not finished. The
+lowest-numbered such record decides the refusal: `unfinished` when its state
+is `unfinished`, `unreadable` when it cannot be read:
+
+    hold.sh: refused (unfinished): the step has an unfinished answer; finish it with /devagent:answer … --finish
+    hold.sh: refused (unreadable): cannot read <path>; fix it, then retry
+
+The record is found by its file name, as the open record is, so the ask and
+the refusal never disagree on a record. A notify-only record (`Blocking: no`)
+causes neither refusal, and neither does a done one. `/devagent:next` stops on
+the same record before it dispatches the step (§7.2). The finish line names
+`/devagent:answer`, which #964 adds; until then the hand remedy is in
+`skills/next/references/operator-questions.md`.
+
+**Watchdog STUCK (#972).** `watchdog.sh fire` (§7.3, "The kill record") writes
+it, through `checklist-stuck.sh --kind watchdog --body-file`, after a
+launcher's watchdog has killed a stalled session. That `fire` is its only writer
+is convention, not enforcement: `checklist-stuck.sh` reserves only the kinds
+`question` and `none`. Its form:
+
+```
+Kind:        watchdog
+Step:        <N> <name>
+Reason:      killed by the launcher's watchdog: <progress>; <dispatch>; launcher: <cleaned reason>
+Last good:   <as for any STUCK>
+Created:     <date -Iseconds>
+
+Session:     <session id>
+Waiting on:  <tool> in the transcript: <what>            (0-2 lines; or "in subagent <stem>")
+Transcript:  missing at <path> | unreadable              (only then)
+Leftovers:   none seen
+Leftovers:   <n>, none removed or stopped (a lock may belong to another live session)
+- index lock: <path> (<source tree|worktree|spike worktree|devDoc>)
+- temp file: <path>
+- staged devDoc changes: <k> path(s) under <issue-dir>
+- wrapped run still writing: <log path>
+```
+
+`<what>` is `an unanswered AskUserQuestion` or `a permission prompt or a call
+that never returned`; one `Leftovers:` form appears, the second followed by its
+items. It is a regular `[!]` STUCK to every reader: `next` halts on it, `where`,
+`catchup`, `status` and the portfolio show it (`stuck.kind` reads `watchdog`)
+and `--ready` leaves its issue out, and `/devagent:unstuck` clears it, after
+which `next` dispatches the killed step again. reap emits no candidate for it:
+it is a kill record the operator clears, not a follow-up chore. The kill line
+`checklist-stuck.sh` writes in `## Log` (`STUCK: <Reason>`), and the one `fire`
+writes when no STUCK is written, carry no session id and no path of `fire`'s,
+since `## Log` is committed with the devDoc. The first carries the launcher's
+cleaned reason, so a launcher keeps ids and paths out of `--reason`;
+the STUCK body keeps the id and the leftover paths
+the operator needs to look at the killed session.
 
 ## 6. Commands
 
@@ -1462,10 +1567,10 @@ omits.
 | Command | Behavior |
 |---|---|
 | `/devagent:init <project>` | Interactive bootstrap of a new `project.<name>` entry |
-| `/devagent:where [project]` | Reports active issue + last step + next step; offers "Continue?" but does **not** execute |
+| `/devagent:where [project]` | Reports active issue + last step + next step; offers "Continue?" but does **not** execute. Lists what waits on the operator in the active issue and in each parked one (#1244, below) |
 | `/devagent:next [project]` | Executes the next actionable step on the active issue |
 | `/devagent:use <project>` | Deliberately switches the global active-project pointer (`state/_active.toml`), then prints the resolved state (#349). The one arg-driven pointer writer; warns when a `DEVAGENT_ACTIVE_PROJECT` env pin shadows the change (env beats the pointer for this session, #434) |
-| `/devagent:status [project\|--all]` | Multi-project dashboard: active, stuck, parked, idle; then one line per devDoc repository with commits not on origin (#1148, below) |
+| `/devagent:status [project\|--all]` | Multi-project dashboard: active, stuck, parked, idle, and what waits on the operator in each active and parked issue (#1244, below); then one line per devDoc repository with commits not on origin (#1148, below) |
 | `/devagent:launch --list` | One table of every Claude session (interactive and background) on this machine and each `[hosts.<name>]` machine, queried in parallel over one hardened ssh call; blocked/failed background sessions flagged first, with the resume/remove commands to run by hand. `--watch [SECS]` redraws in a terminal only (#1152) |
 | `/devagent:catchup [issue]` | Synthesizes issue.md + imPlan + actualWork + last comments + last 5 log entries into one-screen rehydration |
 | `/devagent:park [issue] [--reason "<text>"]` | Marks `[P]`, saves state, clears `active_issue`. `--reason` (#962) is appended to the park's log entry, which also records the marked row and its earlier mark: `park: issue parked (row 5 improve was [~]): <reason>`. An issue held on an operator question keeps its `[?]` row (no `[P]`) |
@@ -1486,6 +1591,47 @@ omits.
 | `/devagent:milestones [project] [--issue <issue-id> \| --all] [--json]` | Prints each issue's dated milestones (tracker opened/closed, linked MRs opened/merged, checklist steps, parks, revisions) and spans; read-only (see §13.5) |
 | `/devagent:actuals [--archive DIR] [--project P] [--out PATH \| --stdout] [--if-stale]` | Builds `<devagent_home>/actuals.json`, the per-issue actuals (tokens, time, sessions, dated milestones) the portfolio reads (see §13.6) |
 | `/devagent:auth <create\|store\|rotate\|destroy\|status> [project] [backend]` | Auth subsystem entry points |
+
+**What waits on the operator (#1244).** `where` and `status` print one report
+for an issue, `question_report` in `scripts/lib/question-actions.sh`, from
+`question_list` (§5.3) and in its order:
+
+    held: <issue> question <NN> at <step> [<row mark>]: <STUCK path>
+      Reason: <the Reason: value | (no reason)>
+      Answer: <the ## How to answer line | (no answer line)>
+    open question: <issue> <NN> at <step>[ (notify-only)]: <record path>
+    unfinished answer: <issue> <NN> at <step>: <path>
+      Finish: /devagent:answer <project> <issue> <NN> --finish
+    unreadable question: <issue> <NN>: <path>
+
+A question STUCK is `held:` in every state, because while it exists it stops
+`next` and the guarded commands that would undo the hold (§5.3 "Guards");
+`where`, `status` and `checklist-log` still run. Once it is answered (§5.3), a
+`Finish:` line stands in place of its `Answer:` line. `<row mark>` is the
+mark, in its brackets, of the row
+the STUCK's `Step:` names in the active revision block (`[?]` after a hold), or
+`[no row]`. A STUCK with no answer line has `-` for `<NN>`; once it is
+answered, its `Finish:` line is the pointer `question_finish_line` prints
+(§5.3). A record that is not done is `open question:` (`(notify-only)` for one
+with `Blocking: no`) or `unfinished answer:`; one that cannot be read is
+`unreadable question:`; a done record has no line. A STUCK of any other kind
+is shown as before.
+
+`/devagent:where` prints `Questions:` and the active issue's report, indented
+two spaces, after `Current step:` (or after `All steps complete.`), and
+nothing when the report is empty. While the active issue is held, and while
+the current step has an unfinished or unreadable blocking record (or its
+questions cannot be listed), it leaves out the `Run /devagent:next to execute
+the next step.` hint, because `next` would stop there: the report's `Answer:`
+or `Finish:` line is what moves the issue. Under its `Parked:` line it prints
+each parked issue's report, indented two spaces. `/devagent:status` prints the
+active issue's report under its `Active:` line, after the `STUCK:` line it
+keeps, and each parked issue's under `Parked:`, all indented four spaces. With
+no question, both print what they printed before. The report writes nothing.
+No reader runs for an issue that has neither a STUCK nor a `questions/`
+directory, and a project's devdoc directory is read for its parked issues
+only when it has one (`status` reads it once, for this and for the not-pushed
+line). A report that fails is one warning on stderr, and the command goes on.
 
 **The devDoc not-pushed line (#1148).** After the project blocks (`--all`: after
 every block; `<project>`: after its own), `/devagent:status` prints one line for
@@ -1543,6 +1689,32 @@ Next up: step 10 (quality). Continue? [Y/n/skip/stuck]
   session relays the question path and never follows `CHAIN:`. An `ASK:` block
   (an interactive ask by a script-backed step) also ends the call, with exit 0:
   the session asks, records the reply, then runs the printed continue line.
+- Continue past an answer the operator has not finished (#1244). In two
+  cases `next` dispatches nothing further, prints no `CHAIN:`, and prints this
+  block, whose finish line is `question_finish_line`'s (§5.3):
+
+      UNFINISHED ANSWER: <path>
+        Finish:   /devagent:answer <project> <issue> <NN> --finish
+
+  1. The question STUCK is answered (§5.3: its state is `unfinished` or
+     `done`). The block stands in place of the `OPERATOR QUESTION:` lines and
+     no hold is run. The exit is `operator-question` with the unattended
+     marker unset or set, as for any held issue: the issue is held while its
+     STUCK exists.
+  2. The step `next` is about to run, or a script step it has just run, has a
+     blocking record `questions/<NN>-<step>.md` whose state is `unfinished`
+     (§5.3; the lowest-numbered one is named). The question is not asked
+     again and nothing further is run. The exit is 0 with the marker unset,
+     and `operator-question` with it set, where only the operator can finish
+     the answer. After a script step that exited non-zero, that step's status
+     is the exit.
+
+  A record that cannot be read stops case 2 the same way, with the same
+  exits and the one line `UNREADABLE QUESTION: <path>`. A notify-only record
+  (`Blocking: no`) never stops `next`, and neither does a done one. The
+  session relays the path and stops; it never runs the `Finish:` line itself
+  (`/devagent:answer` arrives with #964; until then the hand remedy is in
+  `skills/next/references/operator-questions.md`).
 - Continue past a step whose script exits non-zero.
 - Override `$NOTE`. `$NOTE` is preserved across the chain and passed
   to each step verbatim.
@@ -1652,10 +1824,11 @@ An external launcher (an auto-launcher such as blazeAhead) may start sessions
 with no person at the keyboard and decide what runs next when one stops. It
 reads two things devagent owns: the notifications file, and the unattended
 marker. Both are contracts with code outside devagent, so each has one owner.
-The hold (#962) writes `hold` lines. The other writers arrive with #964 (the
-answer), #965 (notify-only questions, notices and grants), #966 (the leak
-gate's audit lines) and #972 (the watchdog's kill record); until they land,
-`hold` is the only event devagent writes.
+The hold (#962) writes `hold` lines, and `watchdog.sh fire` (#972, the
+watchdog's kill record) writes `stuck` lines. The other writers arrive with
+#964 (the answer), #965 (notify-only questions, notices and grants) and #966
+(the leak gate's audit lines); until they land, `hold` and `stuck` are the only
+events devagent writes.
 
 **The notifications file.** `$(devagent_home)/state/notifications.jsonl`
 (`devagent_home` respects `DA_HOME`; the file does not follow reap's
@@ -1691,7 +1864,7 @@ for any other issue it only tells the operator.
 | `hold` | an issue is held on a question; `detail` says whether it was parked | the STUCK path | the hold (#962) | stop running the issue; tell the operator |
 | `notify` | the operator is told something; nothing was parked | a question record or capture STUCK path, or null for a notice or an audit line | notify-only questions and notices (#965); the leak gate (#966), whose audit lines are written in interactive sessions too | tell the operator. A notice whose `detail` is `waiting on #<N>` (#938) means the issue may be resumed once it has no open dependency |
 | `answered` | the operator answered | the answered record's path | the answer (#964) | when `detail` ends in `; resume`, resume the issue and, if the resume succeeds, run it; when it ends in `; no resume` or in anything else, only tell the operator |
-| `stuck` | the watchdog recorded a killed step | null; `detail` names the STUCK path | `watchdog.sh fire` (#972) | defined by #972 |
+| `stuck` | a launcher's watchdog killed a session and `fire` recorded it: `detail` starts `STUCK <path>` (the killed step is `[!]`, `step` names it) or `no STUCK: <why>` (`step` is null unless a row was named) | null | `watchdog.sh fire` (#972) | stop running the issue and tell the operator; never run `/devagent:unstuck`; resume only on the operator's action; never merge `stuck` lines (each is one `fire` call; a re-run's detail holds `re-run: STUCK kept`) |
 
 **The `hold` line (#962).** `scripts/hold.sh` appends it with `step` and
 `question` (the question STUCK) set, and `detail` in one of three forms:
@@ -1803,6 +1976,10 @@ read the value, and never sets the variable itself. Every reader asks
 variable. The hold helper (#962) reads it: it asks in the session when the
 marker is unset and holds the issue when it is set, and `/devagent:next` holds
 an open record for the current step instead of printing `ASK:` when it is set.
+With it set, `/devagent:next` also exits `operator-question` on the current
+step's unfinished or unreadable blocking record (#1244); that exit holds
+nothing (no STUCK, no park, no `hold` line), and the launcher reads the stop's
+first line on stdout instead of looking for a STUCK or a `hold` line (§7.2).
 The other readers arrive with later issues: the watchdog watches only marked
 sessions (#932); the answer command (#964), grants
 (#965) and the leak gate's re-record command (#966) refuse to run in a marked
@@ -1876,7 +2053,8 @@ limit, and act on the answer itself. devagent's half is detection only:
 `scripts/watchdog.sh check` answers, `scripts/watchdog.sh heartbeat` and the
 long-run wrapper `libexec/long-run.sh` record progress, and nothing here kills
 a process, writes to devDoc or appends to the notifications file (the kill
-record and the `stuck` line arrive with #972). Every writer is a silent no-op
+record and the `stuck` line are `watchdog.sh fire`'s: "The kill record (#972)"
+below). Every writer is a silent no-op
 unless the marker is set and `CLAUDE_CODE_SESSION_ID` is a UUID, so an attended
 session gets no state directory (`tests/heartbeat.bats`: `no marker writes no
 state/watchdog/<id>/ directory`, `absent and malformed ids write and print
@@ -2376,6 +2554,148 @@ wherever the window does not apply.
   through the transcript or the wrapper.
 - A `quiet` line for a run killed in the middle of a gap; a per-step wall-clock
   ceiling. Neither exists.
+
+#### The kill record (#972)
+
+devagent kills nothing. When a launcher's watchdog has killed a stalled
+session, the launcher runs, once per kill:
+
+```
+watchdog.sh fire <project> <issue> --transcript <path> (--reason <text> | --reason-file <path>)
+```
+
+`--transcript` (the killed session's `<session id>.jsonl`, through `cygpath -u`
+as for `check`; `DEVAGENT_WATCHDOG_TRANSCRIPT` is not read) and exactly one of
+`--reason`/`--reason-file` are required, each once and non-empty, and a
+`--reason` of only spaces and control characters is a usage error. A native
+Windows launcher passes a reason with a newline in it by `--reason-file`: a
+newline in an argument reaches Git Bash split (W:gantry-31). An unreadable
+reason file is not a usage error; the reason becomes `(reason file
+unreadable)`, and a reason file that cleans to nothing `(reason file blank)`. `fire` writes the issue's `Kind: watchdog` STUCK (§5.3) through
+`checklist-stuck.sh`, so the trust and quarantine guards apply, and one
+`stuck` line to the notifications file.
+
+**Exit codes.** The launcher's API:
+
+```
+0   recorded: STUCK written, or this session's own STUCK kept (re-run); line appended
+1   no issue dir or no checklist.md, its rows unreadable, the writer failed other than by refusal,
+    or an uncaptured failure the exit trap caught; line attempted
+2   usage: transcript name, project or config, issue, options, or the line's fields refused; nothing written
+3   the line was not appended and no earlier step set a code; STUCK as written
+4   reserved for #973's survivor code; replaces only 0; never exited here
+5   nothing to write: another STUCK (left byte-identical) or no row to mark; line attempted
+9 10 11  the writer's host / try-later / quarantine refusal (§3.8, read through trust_exit_code); line attempted
+```
+
+On every exit but 2, stdout is one line: the line's `detail`, printed after
+the line is appended. A stdout or stderr that is closed or a broken pipe (a
+launcher that died while `fire` ran) does not stop the line or change the code.
+`fire`'s own
+stderr lines start `watchdog: `; a child's stderr is relayed raw after a
+`watchdog: fire: stage <stage>, exit <c>; its stderr follows` line.
+
+**Order.** The first step that decides sets the code.
+
+1. Usage, before anything is written: the transcript's name, the project (a
+   table of the config), the issue name, and the line's fixed fields
+   (`notify_check`; a refusal there is a usage error too).
+2. Gather, reads only: the issue directory; `watchdog.sh check` with the same
+   transcript (its verdict is `<progress>`); the dispatch record
+   (`state/watchdog/<id>/dispatch`); the reason and the transcript scan
+   (`scripts/lib/_watchdog_fire.py`); the leftovers.
+3. This session's own STUCK (`Kind: watchdog` and a first body line
+   `Session: <id>`): kept, no writer, code 0 (`re-run: STUCK kept`).
+4. Nothing to write: any other STUCK (5), no `checklist.md` (1), its rows
+   unreadable (1).
+5. The row: the active block's current row, or the recorded step when it is
+   that row. A `[?]` current row is marked only when it is the recorded one
+   (mergemr re-dispatches its own `[?]`); a `[P]` current row is never marked,
+   recorded or not (the park is the operator's). Otherwise there is no row to
+   mark (5). A recorded row that is unfinished but not current is left,
+   and the Reason names both. No `[x]` or `[-]` row is ever marked.
+6. The writer, `checklist-stuck.sh --kind watchdog --body-file <tmp> --name
+   <name>`. A refusal keeps its code; any other failure is read back from disk:
+   this session's STUCK (1), another STUCK (5), none (1).
+7. When `checklist.md` exists, the writer neither wrote nor refused, and step 3
+   did not keep this session's own STUCK (a re-run: the first fire's writer
+   logged it already), `checklist-log.sh <issue-dir> watchdog "killed by the
+   launcher's watchdog: <head with each path replaced by its kind>"`.
+8. The line: `event=stuck`, the project and issue, `step` when a row was named,
+   `question` null, and the detail. A failed append with no code set exits 3.
+
+An EXIT trap writes the line, naming the stage (`interrupted at <stage>
+(status <rc>)`), if any step fails uncaptured.
+
+**Detail.**
+
+```
+detail  := head "; session " <id> "; " <cleaned reason> { "; " problem }
+head    := "STUCK " <native STUCK path> [ " (writer exit " <c> " after writing)" ]
+         | "no STUCK: " ( "another STUCK at " <path> " (kind " <k> ")" | "no row to mark (step " <N> " " <name> " is [" <g> "])"
+                        | "no row to mark (checklist complete)" | "no checklist at " <path> | "no checklist: issue directory not resolved"
+                        | "checklist rows unreadable" | "writer refused (exit " <c> ")" | "writer failed (exit " <c> ")"
+                        | "interrupted" )
+problem := "re-run: STUCK kept" | "row mismatch: " <text> | "transcript missing" | "transcript unreadable"
+         | "subagents unreadable" | "transcript scan failed (" <name> ")" | "reason file unreadable" | "helper failed (exit " <c> ")"
+         | "heartbeat unreadable" | "progress unknown" | "wrapped runs not checked: no heartbeat root"
+         | "worktree state unreadable" | "issue_dir_for failed (exit " <c> ")" | "leftovers " <n>
+         | "log not written (exit " <c> ")" | "log skipped: writer refused"
+         | "notify check could not run (exit " <c> ")" | "interrupted at " <stage> " (status " <rc> ")"
+```
+
+Paths are native (`cygpath -m` where it exists). Another STUCK's `<k>` is
+`unknown` unless its `Kind:` matches `[a-z][a-z0-9-]{0,31}`. Text from files
+`fire` does not own is checked before it is printed: in a re-run's `row
+mismatch`, the STUCK's `Step:` reads `unreadable` unless it is `<N> <name>`, and
+a v1 dispatch record whose project, issue, number or name is outside its form
+is `dispatch record unreadable`. The Reason's `<progress>` is
+`no progress within limit=<L>s, last=<source> at=<UTC>` (check exit 3, with `,
+no heartbeat directory` when there is none), `check answers ok now (a source
+moved after the kill)` (exit 0), or `progress unknown (check exit <rc>)`.
+
+**The launcher's part.** Run `fire` once after each kill, after the process is
+gone, and act on its `stuck` line as the table above says. The exit code is the
+authority, not the line: after 1, 5 or 9-11 the line may or may not have been
+written, and exits 2 and 3 write none. After any `fire` that does not exit 0,
+and on any `stuck` line, the launcher stops running that issue and tells the
+operator. The operator clears
+the `[!]` (`/devagent:unstuck`, or by hand); a launcher never does, and never
+resumes the issue on its own. While the watchdog STUCK stands it also holds
+back pull's statement-of-work apply (`scripts/lib/sow.sh`, like any STUCK),
+until the operator clears it.
+
+**Run time.** `fire` waits at most about 3 s for the wrapped-run settle (less
+the time its own reads took), about 10 s for the question lock (only when the
+issue has `questions/`), about 10 s for the notifications lock, and about 2-3 s
+of rename retries before the plain overwrite while a reader holds `STUCK` on
+Windows (measured 2.3 s on Git Bash). Its own reads and process starts take
+about 10 s on a quiet Git Bash (measured; far less on Linux), so about 30 s at
+worst; on a loaded Windows machine process starts can take several times as
+long. Under a trust policy the writer's trust check also asks the tracker who
+the operator is (`whoami`, a network call with no timeout of its own); on a slow
+or dead network that call, not the figures above, bounds `fire`. A launcher
+allows `fire` at least 60 s, and treats a `fire` it had to kill as a non-zero
+exit (W:d-749).
+
+**Leftovers.** `fire` names, never removes or stops: index locks in the source
+tree, the issue's recorded worktree and spike worktree, and devDoc (read with
+`GIT_OPTIONAL_LOCKS=0`, so a look never takes the lock it looks for); `.tmp.*`
+files in the issue directory; staged devDoc changes under it; and this
+session's wrapped runs (`logs/<id>.*` under the watchdog state root) whose log
+grew within 3 s. A run that is alive but silent for those 3 s is missed, and a
+run in WSL behind a Windows launcher is not seen at all (#973, #974).
+
+**The transcript scan.** A `tool_use` is pending when it is in the last run of
+consecutive `assistant` records and no later `tool_result` carries its id; the
+last pending one is named. A `user` record whose content is a string (a typed
+prompt) ends a run, so a call an earlier turn abandoned is not named. The parent transcript skips `isSidechain` records,
+and the newest `*.jsonl` under `<transcript minus .jsonl>/subagents/` is
+scanned the same way. A pending `AskUserQuestion` reads `an unanswered
+AskUserQuestion`; any other tool `a permission prompt or a call that never
+returned`. Only an interactive session can wait on AskUserQuestion: a `-p`
+session and a subagent are not offered the tool (measured), so for an
+unattended `-p` session the second wording is the expected one.
 
 
 ### 7.4 Step model tiers (`step_models`)
@@ -3173,6 +3493,75 @@ here:
 
 An option that performs an action records `questions/.performed-<NN>-<tag>`
 once it has run, so a repeated answer never performs it twice.
+`question_action_perform <tag> <value> <project> <issue> <NN>` takes the
+question lock for the perform, and the lock is not re-entrant. A caller that
+already holds it (#964's answer command holds it for the whole answer) calls
+`question_action_perform_held` with the same arguments: the same marker
+test, check, perform and statuses, with no lock taken or released.
+
+**A step reads its answer (#1244).** `answer_for_step <issue-dir> <step>
+[--blocking | --notify-only]` in `scripts/lib/question-actions.sh` finds the
+answer `<step>` has yet to act on. Of `question_list`'s records (§5.3; never
+the STUCK) it keeps those whose step is `<step>` and whose state is `done`;
+`--blocking` keeps only the blocking ones and `--notify-only` only those with
+`Blocking: no`. The `Step:` header decides the step, and the file name only
+stands in for a missing header. It takes the record with the highest number
+and prints
+
+    <record path><TAB><option id | (none)>
+
+with `(none)` for an answer that names no option (a text-only answer). It
+prints nothing when there is no such record, or when the checklist log holds
+that record's acted-on line. The newest done answer supersedes every older one
+for the step: an older answer is never returned, acted on or not. It returns
+0; 2, printing nothing, for a wrong call; 1, printing nothing, when the list
+fails or when `checklist.md` is there and cannot be read. A log it cannot read
+is "cannot tell", never "not acted on"; a missing `checklist.md` holds no line.
+
+A step that has acted on its answer logs it through `checklist-log.sh`, which
+writes
+
+    - <ts>  <step>: acted on question <NN> (<option id>|text)
+
+`<NN>` is the record's file-name number, zero-padded as in the name, and the
+parentheses hold the option id, or `text` for a text-only answer. The reader
+matches
+
+    ^- [0-9-]+ [0-9:]+  [^ :]+: acted on question <NN> \(
+
+so a message that quotes the phrase later in its text does not count, and
+neither does the number without its padding. The command a step runs is in
+`skills/next/references/operator-questions.md`.
+
+The steps that ask are run by the model, which runs only `scripts/*` files,
+so the reader has a door:
+
+    answer-for-step.sh <project> <issue> <step> [--blocking | --notify-only]
+
+`scripts/answer-for-step.sh` checks its arguments, finds the issue directory
+and prints `answer_for_step`'s line; it has no reader of its own. The project,
+the issue and the step come from the arguments alone, never from the active
+issue. It writes nothing, takes no lock, makes no trust or quarantine check,
+and answers the same with the unattended marker set.
+
+- `0`: the line, or nothing when the step has no answer to act on.
+- `1`: it cannot tell: the project's devdoc directory does not resolve, the
+  questions cannot be listed (a `questions` entry that is not a directory it
+  can list included), the checklist log (`checklist.md`) is there and cannot
+  be read, or the answer's `Option:` value is neither an option id nor
+  `(none)`. A message is on stderr and nothing on stdout. The caller
+  stops and reports, and never takes this for "no answer".
+- `2`: a usage error: not exactly three words beside the flag, an empty step,
+  an unknown flag or a second one, an issue id that is not one path component,
+  an unknown project, an issue with no directory, a step the issue's
+  checklist does not name. The line
+  `answer-for-step.sh: usage: answer-for-step.sh <project> <issue> <step> [--blocking | --notify-only]`
+  is on stderr and nothing on stdout.
+
+The readers, the door and the stops (§5.3, §7.2) take any record with a
+`## Answer` block and a `Done:` line as the operator's; nothing checks who
+wrote it. Like the guards (§5.3), they keep a model from asking or acting
+twice by accident; they are not a security boundary.
 
 ## 8. Permission gates
 

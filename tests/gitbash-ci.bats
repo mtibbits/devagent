@@ -166,6 +166,14 @@ fileline() {
   [ "${#missing[@]}" -eq 0 ] || { echo "not selected: ${missing[*]}"; return 1; }
 }
 
+# #972: watchdog-fire.bats holds the STUCK writer's Windows leg (the rename replace) and
+# fire's Git Bash paths; its only Windows coverage is the Git Bash job.
+@test "#972 select lists watchdog-fire.bats" {
+  run --separate-stderr "$H" select "$PLUGIN_ROOT/tests"
+  [ "$status" -eq 0 ] || { echo "rc $status: $stderr"; return 1; }
+  grep -qxF "$PLUGIN_ROOT/tests/watchdog-fire.bats" <<<"$output"
+}
+
 @test "select: the README's documented tag line selects" {
   local sect tagl
   sect="$(sed -n '/^## Running the test suite$/,/^## /p' "$PLUGIN_ROOT/README.md")"

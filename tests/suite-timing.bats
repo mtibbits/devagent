@@ -1,0 +1,430 @@
+#!/usr/bin/env bats
+# tests/suite-timing.bats — #1266: scripts/ci/suite-timing.sh, the observation-only
+# timing tool (per-file profile, ranking, data file, setup cost, host facts, and the
+# CI readers). "Stub" tests put a fake bats or gh first on PATH; "real" tests run the
+# installed bats, so CI's older bats also exercises the TAP parsing.
+# Fixtures: tests/fixtures/suite-timing/ (copied to $BATS_TEST_TMPDIR before use, so
+# no test writes under the repo).
+bats_require_minimum_version 1.5.0
+
+load 'lib/bats-helpers'
+
+setup_file() {
+  ST="$PLUGIN_ROOT/scripts/ci/suite-timing.sh"
+  FX="$PLUGIN_ROOT/tests/fixtures/suite-timing"
+  # One shared nested profile and one shared setup-cost run, with small probes, keep
+  # this file inside its 10 s budget; the tests below read their recorded output.
+  export SUITE_TIMING_PROBE_TESTS=3
+  cp -R "$FX" "$BATS_FILE_TMPDIR/fx"
+  # The two runs share nothing (different fixture files, output dirs and probe
+  # names), so they run side by side.
+  local f="$BATS_FILE_TMPDIR/fx" rc p1 p2
+  (cd "$f" && bash "$ST" profile "$BATS_FILE_TMPDIR/prof" pass.bats skip.bats fail.bats setupfile.bats) \
+    >"$BATS_FILE_TMPDIR/prof.out" 2>"$BATS_FILE_TMPDIR/prof.err" &
+  p1=$!
+  (cd "$f" && bash "$ST" setup-cost toplevel.bats empty.bats failsetup.bats) \
+    >"$BATS_FILE_TMPDIR/sc.out" 2>"$BATS_FILE_TMPDIR/sc.err" &
+  p2=$!
+  rc=0; wait "$p1" || rc=$?
+  echo "$rc" >"$BATS_FILE_TMPDIR/prof.rc"
+  rc=0; wait "$p2" || rc=$?
+  echo "$rc" >"$BATS_FILE_TMPDIR/sc.rc"
+}
+
+setup() {
+  ST="$PLUGIN_ROOT/scripts/ci/suite-timing.sh"
+  FX="$PLUGIN_ROOT/tests/fixtures/suite-timing"
+  BIN="$BATS_TEST_TMPDIR/bin"
+  mkdir -p "$BIN"
+}
+
+teardown() {
+  [ -z "${SPIN_PID:-}" ] || kill "$SPIN_PID" 2>/dev/null || true
+}
+
+# row <base>: the rows.txt line for <base> from the shared profile.
+row() { grep "^$1 " "$BATS_FILE_TMPDIR/prof/rows.txt"; }
+
+# stub_gh: a fake gh serving $GHD/{jobs,run,log}-<id>.* and logging its argv.
+stub_gh() {
+  GHD="$BATS_TEST_TMPDIR/gh"
+  mkdir -p "$GHD"
+  cp "$FX"/gh/* "$GHD/"
+  export GHD
+  cat >"$BIN/gh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$GHD/argv.log"
+[ -z "${ST_GH_FAIL:-}" ] || { echo "gh: simulated failure" >&2; exit 1; }
+case "$1" in
+  api)
+    case "$2" in
+      */jobs\?*) id="${2#*/runs/}"; id="${id%%/*}"; cat "$GHD/jobs-$id.json" ;;
+      */actions/runs/*) cat "$GHD/run-${2##*/}.json" ;;
+      *) exit 1 ;;
+    esac ;;
+  run) cat "$GHD/log-$3.txt" ;;
+  *) exit 1 ;;
+esac
+EOF
+  chmod +x "$BIN/gh"
+}
+
+# mktree: a git repo with tests/{a,b,c,d,e}.bats holding 2,1,3,1,2 tests.
+mktree() {
+  TREE="$BATS_TEST_TMPDIR/tree"
+  mkdir -p "$TREE/tests"
+  local n f i
+  for f in a:2 b:1 c:3 d:1 e:2; do
+    n="${f#*:}"; f="${f%%:*}"
+    for ((i = 1; i <= n; i++)); do printf '@test "%s %d" { true; }\n' "$f" "$i"; done >"$TREE/tests/$f.bats"
+  done
+  git -C "$TREE" init -q
+  git -C "$TREE" add -A
+  git -C "$TREE" -c user.name=t -c user.email=t@t commit -qm tree
+}
+
+@test "profile: one row per file in argv order, with bats's counts" {
+  [ "$(cat "$BATS_FILE_TMPDIR/prof.rc")" -eq 1 ]
+  run cut -d' ' -f1 "$BATS_FILE_TMPDIR/prof/rows.txt"
+  [ "$output" = "$(printf '%s\n' pass.bats skip.bats fail.bats setupfile.bats)" ]
+  run awk 'NF != 8' "$BATS_FILE_TMPDIR/prof/rows.txt"
+  [ -z "$output" ]
+  read -r _ rc _ plan ok notok skip _ < <(row pass.bats)
+  [ "$rc/$plan/$ok/$notok/$skip" = "0/2/2/0/0" ]
+  read -r _ rc _ plan ok notok skip _ < <(row skip.bats)
+  [ "$rc/$plan/$ok/$notok/$skip" = "0/3/3/0/2" ]
+  read -r _ rc _ plan ok notok skip _ < <(row fail.bats)
+  [ "$rc" -ne 0 ]
+  [ "$notok" -eq 1 ]
+  run grep -o '^done: [a-z]*\.bats rc=[0-9]*' "$BATS_FILE_TMPDIR/prof.out"
+  [ "${lines[0]}" = "done: pass.bats rc=0" ]
+  [ "${lines[1]}" = "done: skip.bats rc=0" ]
+  [[ "${lines[2]}" == "done: fail.bats rc="[1-9]* ]]
+  [ "${lines[3]}" = "done: setupfile.bats rc=0" ]
+}
+
+@test "profile: a file's wall includes setup_file" {
+  read -r _ _ wall _ _ _ _ tests < <(row setupfile.bats)
+  [ $((wall - tests)) -ge 250 ]
+}
+
+@test "profile: records meta and an empty-file floor" {
+  run grep -c '^host-before suite-timing: host nproc=' "$BATS_FILE_TMPDIR/prof/meta.txt"
+  [ "$output" = 1 ]
+  grep -q '^host-after suite-timing: host nproc=' "$BATS_FILE_TMPDIR/prof/meta.txt"
+  grep -q '^bats: Bats ' "$BATS_FILE_TMPDIR/prof/meta.txt"
+  run cat "$BATS_FILE_TMPDIR/prof/floor.txt"
+  [[ "$output" =~ ^3\ [0-9]+\ [0-9]+$ ]]
+}
+
+@test "profile: a file short of its plan, or a failed floor control, is reported" {
+  cat >"$BIN/bats" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in *--version*) echo "Bats 0.0.0"; exit 0 ;; esac
+printf '1..3\nok 1 a in 1ms\nok 2 b in 1ms\n'
+EOF
+  chmod +x "$BIN/bats"
+  printf '@test "x" { true; }\n' >"$BATS_TEST_TMPDIR/short.bats"
+  PATH="$BIN:$PATH" run --separate-stderr bash "$ST" profile "$BATS_TEST_TMPDIR/o" "$BATS_TEST_TMPDIR/short.bats"
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *short.bats*"plan 3 ran 2"* ]]
+  cat >"$BIN/bats" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in *--version*) echo "Bats 0.0.0"; exit 0 ;; *floor-control*) exit 1 ;; esac
+printf '1..1\nok 1 a in 1ms\n'
+EOF
+  PATH="$BIN:$PATH" run --separate-stderr bash "$ST" profile "$BATS_TEST_TMPDIR/o2" "$BATS_TEST_TMPDIR/short.bats"
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"floor control failed"* ]]
+  [ -s "$BATS_TEST_TMPDIR/o2/rows.txt" ]
+  [ ! -e "$BATS_TEST_TMPDIR/o2/floor.txt" ]
+}
+
+@test "profile: the child sees no DEVAGENT_ or BATS_ name and a UTF-8 locale" {
+  cat >"$BIN/bats" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in *--version*) echo "Bats 0.0.0"; exit 0 ;; esac
+env >"$ENVDUMP"
+printf '1..1\nok 1 a in 1ms\n'
+EOF
+  chmod +x "$BIN/bats"
+  printf '@test "x" { true; }\n' >"$BATS_TEST_TMPDIR/e.bats"
+  ENVDUMP="$BATS_TEST_TMPDIR/env.txt" DEVAGENT_X=1 BATS_Y=1 LC_ALL=C LANG=C PATH="$BIN:$PATH" \
+    run bash "$ST" profile "$BATS_TEST_TMPDIR/o" "$BATS_TEST_TMPDIR/e.bats"
+  [ "$status" -eq 0 ]
+  grep -q '^ENVDUMP=' "$BATS_TEST_TMPDIR/env.txt"   # positive control: the dump is the child's env
+  run grep -E '^(DEVAGENT_X|BATS_Y)=' "$BATS_TEST_TMPDIR/env.txt"
+  [ "$status" -eq 1 ]
+  grep -qx 'LC_ALL=C.UTF-8' "$BATS_TEST_TMPDIR/env.txt"
+  grep -qx 'LANG=C.UTF-8' "$BATS_TEST_TMPDIR/env.txt"
+}
+
+@test "profile: refuses a used outdir and bad arguments" {
+  local f="$BATS_FILE_TMPDIR/fx/pass.bats"
+  mkdir -p "$BATS_TEST_TMPDIR/used" "$BATS_TEST_TMPDIR/two"
+  touch "$BATS_TEST_TMPDIR/used/x"
+  run bash "$ST" profile "$BATS_TEST_TMPDIR/used" "$f"
+  [ "$status" -eq 3 ]
+  run bash "$ST" profile "$BATS_TEST_TMPDIR/o1"
+  [ "$status" -eq 2 ]
+  run bash "$ST" profile --jobs 2 "$BATS_TEST_TMPDIR/o2" "$f"
+  [ "$status" -eq 2 ]
+  run bash "$ST" profile "$BATS_TEST_TMPDIR/o3" "$BATS_TEST_TMPDIR/missing.bats"
+  [ "$status" -eq 2 ]
+  cp "$f" "$BATS_TEST_TMPDIR/two/pass.bats"
+  run bash "$ST" profile "$BATS_TEST_TMPDIR/o4" "$f" "$BATS_TEST_TMPDIR/two/pass.bats"
+  [ "$status" -eq 2 ]
+  [ ! -e "$BATS_TEST_TMPDIR/o4" ]
+}
+
+@test "report: ranks by wall and lists the slowest tests" {
+  local o="$BATS_TEST_TMPDIR/r" i
+  mkdir -p "$o"
+  printf '%s\n' 'b.bats 0 4000 2 2 0 1 1179' 'z.bats 0 12000 31 31 0 0 3100' \
+    'a.bats 0 4000 1 1 0 0 900' 'c.bats 1 1000 3 2 1 0 300' >"$o/rows.txt"
+  printf '%s\n' '1..2' 'ok 1 b first in 1000ms' 'ok 2 b in 179ms # skip why' >"$o/b.bats.tap"
+  printf '%s\n' '1..1' 'ok 1 pipe | name in 900ms' >"$o/a.bats.tap"
+  printf '%s\n' '1..3' 'ok 1 c1 in 100ms' 'ok 2 c2 in 100ms' 'not ok 3 c # skip in name in 100ms' >"$o/c.bats.tap"
+  { echo '1..31'; for i in $(seq 1 31); do echo "ok $i z$i in 100ms"; done; } >"$o/z.bats.tap"
+  run bash "$ST" report "$o"
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "suite-timing report: files=4 plan=37 ok=36 notok=1 skip=1 wall=21.0s tests=5.5s" ]
+  run bash -c "bash '$ST' report '$o' | grep '^| [a-z]*\.bats |'"
+  [ "${lines[0]}" = "| z.bats | 12.0 | 3.1 | 8.9 | 31 | 0 |" ]
+  [ "${lines[1]}" = "| a.bats | 4.0 | 0.9 | 3.1 | 1 | 0 |" ]
+  [ "${lines[2]}" = "| b.bats | 4.0 | 1.2 | 2.8 | 2 | 1 |" ]
+  [ "${lines[3]}" = "| c.bats | 1.0 | 0.3 | 0.7 | 3 | 0 |" ]
+  run bash -c "bash '$ST' report '$o' | grep -E '^\| [0-9]+ \|'"
+  [ "${#lines[@]}" -eq 30 ]
+  [ "${lines[0]}" = "| 1000 | b.bats | b first |" ]
+  [ "${lines[1]}" = '| 900 | a.bats | pipe \| name |' ]
+  [ "${lines[2]}" = "| 179 | b.bats | b |" ]
+  [ "${lines[3]}" = "| 100 | c.bats | c1 |" ]
+  [ "${lines[5]}" = "| 100 | c.bats | c # skip in name |" ]
+  [ "${lines[6]}" = "| 100 | z.bats | z1 |" ]
+}
+
+@test "report: no rows is a usage error" {
+  mkdir -p "$BATS_TEST_TMPDIR/none"
+  run bash "$ST" report "$BATS_TEST_TMPDIR/none"
+  [ "$status" -eq 2 ]
+  touch "$BATS_TEST_TMPDIR/none/rows.txt"
+  run bash "$ST" report "$BATS_TEST_TMPDIR/none"
+  [ "$status" -eq 2 ]
+}
+
+@test "report: prints the measured floor" {
+  run bash "$ST" report "$BATS_FILE_TMPDIR/prof"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"floor: an empty file of 3 empty tests: wall="*"s, tests="*"s"* ]]
+}
+
+@test "table: header carries the subject and host, never a process row; rows sorted" {
+  local o="$BATS_TEST_TMPDIR/t"
+  mkdir -p "$o"
+  printf '%s\n' 'a.bats 0 4000 2 2 0 1 1179' '_toml.bats 0 1260 3 3 0 0 300' >"$o/rows.txt"
+  printf '%s\n' 'date: 2026-12-03T00:00:00Z' 'bats: Bats 1.13.0' \
+    'host-before suite-timing: host nproc=8' 'host-before suite-timing: host cpu=Fixture CPU' \
+    'host-before suite-timing: host busiest=12.0 bash' >"$o/meta.txt"
+  grep -q 'busiest=' "$o/meta.txt"   # positive control: meta carries a process row
+  run bash "$ST" table "$o" "master abc1234 plus the #1266 tool"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"# Subject: master abc1234 plus the #1266 tool"* ]]
+  [[ "$output" == *"nproc=8"* ]]
+  [[ "$output" == *"cpu=Fixture CPU"* ]]
+  [[ "$output" != *busiest=* ]]
+  run bash -c "bash '$ST' table '$o' s | grep -v '^#'"
+  [ "${lines[0]}" = "_toml.bats 1.3 0.3 3 0" ]
+  [ "${lines[1]}" = "a.bats 4.0 1.2 2 1" ]
+  [ "${#lines[@]}" -eq 2 ]
+}
+
+@test "setup-cost: real setup, lifted from below the first @test, is measured; no probe is left" {
+  grep -qx '| file | setup ms per test | outside ms per test | tests | estimate s | once ms |' "$BATS_FILE_TMPDIR/sc.out"
+  run grep -E '^\| toplevel\.bats \|' "$BATS_FILE_TMPDIR/sc.out"
+  [ "$status" -eq 0 ]
+  local per out tests est once
+  IFS='|' read -r _ _ per out tests est once _ <<<"$output"
+  [ "${per// /}" -ge 50 ]          # the lifted setup() sleeps 100 ms; --timing medians resist steady load
+  [[ "${out// /}" =~ ^-?[0-9]+$ ]] # wall-based: as noisy as the box, so only its shape is pinned
+  [[ "${once// /}" =~ ^-?[0-9]+$ ]]
+  [[ "${est// /}" =~ ^-?[0-9]+\.[0-9]$ ]]
+  [ "${tests// /}" -eq 2 ]
+  grep -qx 'note: toplevel.bats: setup() is defined below the first @test (line 5); lifted into the probe' \
+    "$BATS_FILE_TMPDIR/sc.err"
+  run find "$BATS_FILE_TMPDIR/fx" -name '.suite-timing-probe.*'
+  [ -z "$output" ]
+}
+
+@test "setup-cost: no @test, or a failing preamble, is reported and cleaned up" {
+  [ "$(cat "$BATS_FILE_TMPDIR/sc.rc")" -eq 1 ]
+  grep -q 'empty.bats: no @test' "$BATS_FILE_TMPDIR/sc.err"
+  grep -q 'failsetup.bats: probe run failed: not ok 1 suite-timing probe 1' "$BATS_FILE_TMPDIR/sc.err"
+  run grep -E '^\| (empty|failsetup)\.bats \|' "$BATS_FILE_TMPDIR/sc.out"
+  [ "$status" -eq 1 ]
+}
+
+@test "setup-cost: the probe is suffix-less beside the file and removed on exit" {
+  cat >"$BIN/bats" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in *--version*) echo "Bats 0.0.0"; exit 0 ;; *--count*) echo 3; exit 0 ;; esac
+for a; do :; done
+printf '%s\n' "$a" >>"$PROBELOG"
+n=$(grep -c '^@test' "$a")
+echo "1..$n"; for ((i = 1; i <= n; i++)); do echo "ok $i t in 1ms"; done
+EOF
+  chmod +x "$BIN/bats"
+  mkdir -p "$BATS_TEST_TMPDIR/d"
+  printf 'setup() { :; }\n@test "x" { true; }\n' >"$BATS_TEST_TMPDIR/d/x.bats"
+  PROBELOG="$BATS_TEST_TMPDIR/probes" PATH="$BIN:$PATH" run bash "$ST" setup-cost "$BATS_TEST_TMPDIR/d/x.bats"
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ \|\ x\.bats\ \|\ 0\ \|\ -?[0-9]+\ \|\ 3\ \| ]]
+  run cat "$BATS_TEST_TMPDIR/probes"
+  [ "${#lines[@]}" -ge 2 ]
+  local p
+  for p in "${lines[@]}"; do
+    [ "$(dirname "$p")" = "$BATS_TEST_TMPDIR/d" ]
+    [[ "$(basename "$p")" == .suite-timing-probe.x.* ]]
+    [[ "$p" != *.bats ]]
+  done
+  run find "$BATS_TEST_TMPDIR/d" -name '.suite-timing-probe.*'
+  [ -z "$output" ]
+}
+
+@test "host: core count, cpu, load, and command names only" {
+  timeout 5 bash -c 'while :; do :; done' "st-marker-$$" 3>&- &
+  SPIN_PID=$!
+  for _ in 1 2 3 4 5 6 7 8 9 10; do ps -eo args= | grep -q "st-marker-$$" && break; sleep 0.1; done
+  ps -eo args= | grep -q "st-marker-$$"   # positive control: the marker is in the args
+  run bash "$ST" host
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"suite-timing: host nproc=$(nproc)"* ]]
+  [[ "$output" =~ suite-timing:\ host\ cpu=[^[:space:]] ]]
+  [[ "$output" =~ suite-timing:\ host\ loadavg=[0-9.]+\ [0-9.]+\ [0-9.]+ ]]
+  [[ "$output" != *st-marker* ]]
+  local n; n="$(grep -c '^suite-timing: host busiest=[0-9.]* [^ ]' <<<"$output")"
+  [ "$n" -ge 1 ]
+  [ "$n" -le 10 ]
+}
+
+@test "ci-shards: a row per green run and the median of the slowest shard" {
+  stub_gh
+  PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-shards -R o/r 101 102 103
+  [ "$status" -eq 0 ]
+  [ "${lines[2]}" = "| 101 | 1111111 | 288 | 600 | 701 | 650 | 680 | 701 s (shard 2) |" ]
+  [ "${lines[3]}" = "| 102 | 2222222 | 289 | 500 | 560 | 990 | 610 | 990 s (shard 3) |" ]
+  [[ "$output" == *"median of the slowest shard over 2 green runs: 846 s"* ]]
+  [[ "$stderr" == *"ci-shards: 103 not counted (bats shard 3 of 4 concluded failure)"* ]]
+  grep -q 'repos/o/r/actions/runs/101/jobs' "$GHD/argv.log"
+  grep -q -- '-R o/r' "$GHD/argv.log"
+}
+
+@test "ci-shards: fails closed" {
+  stub_gh
+  ST_GH_FAIL=1 PATH="$BIN:$PATH" run bash "$ST" ci-shards -R o/r 101
+  [ "$status" -eq 1 ]
+  PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-shards -R o/r 101 104
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"104"*"shard 2"* ]]
+  PATH="$BIN:$PATH" run bash "$ST" ci-shards -R o/r 103
+  [ "$status" -eq 3 ]
+  jq '(.jobs[] | select(.name == "bats shard 1 of 4") | .steps[] | select(.name == "Run bats shard")).completed_at = null' \
+    "$GHD/jobs-101.json" >"$GHD/jobs-105.json"
+  cp "$GHD/log-101.txt" "$GHD/log-105.txt"
+  PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-shards -R o/r 105 101
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == *"105 not counted (bats shard 1 of 4 has no finished Run bats shard step)"* ]]
+  [[ "$output" == *"| 101 |"* ]]
+  PATH="$BIN:$PATH" run bash "$ST" ci-shards 101
+  [ "$status" -eq 2 ]
+}
+
+@test "ci-files: sums timed test lines per file by position, with nproc" {
+  stub_gh
+  mktree
+  printf '{"head_sha":"%s","event":"push"}\n' "$(git -C "$TREE" rev-parse HEAD)" >"$GHD/run-201.json"
+  PATH="$BIN:$PATH" run bash "$ST" ci-files -R o/r 201 "$TREE"
+  [ "$status" -eq 0 ]
+  [[ "${lines[0]}" == "ci-files: run 201 "*"per-file SUMMED TEST TIMES from --timing (not file walls"* ]]
+  [[ "$output" == *"| 1 | 4 | 2 | 4 | 0.2 | 31 |"* ]]
+  [[ "$output" == *"| 4 | absent | 1 | 1 | 0.0 | 44 |"* ]]
+  [[ "$output" == *"| tests/c.bats | 3 | 3 | 0.6 |"* ]]
+  [[ "$output" == *"| tests/a.bats | 1 | 2 | 0.2 |"* ]]
+  [[ "$output" == *"| tests/e.bats | 1 | 2 | 0.0 |"* ]]
+  local -a order
+  mapfile -t order < <(grep '^| tests/' <<<"$output" | cut -d'|' -f2)
+  [ "${order[0]}" = " tests/c.bats " ]
+  [ "${order[1]}" = " tests/a.bats " ]
+}
+
+@test "ci-files: refuses the wrong tree, a plan mismatch, a log without --timing, a membership gap" {
+  stub_gh
+  mktree
+  local head; head="$(git -C "$TREE" rev-parse HEAD)"
+  printf '{"head_sha":"%s","event":"push"}\n' 0000000000000000000000000000000000000000 >"$GHD/run-201.json"
+  PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-files -R o/r 201 "$TREE"
+  [ "$status" -eq 3 ]
+  [[ "$stderr" == *0000000000000000000000000000000000000000* && "$stderr" == *"$head"* ]]
+  local id
+  for id in 202 203; do
+    cp "$GHD/jobs-201.json" "$GHD/jobs-$id.json"
+    printf '{"head_sha":"%s","event":"push"}\n' "$head" >"$GHD/run-$id.json"
+    PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-files -R o/r "$id" "$TREE"
+    [ "$status" -eq 1 ]
+    [ -z "$output" ]
+    case "$id" in
+      202) [[ "$stderr" == *"file counts sum to 1, its plan is 2"* ]] ;;
+      203) [[ "$stderr" == *"has no timed TAP line"* ]] ;;
+    esac
+  done
+  printf '{"head_sha":"%s","event":"pull_request"}\n' "$head" >"$GHD/run-201.json"
+  PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-files -R o/r 201 "$TREE"
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"run 201 is a pull_request run, but its log has no"* ]]
+  printf '@test "f" { true; }\n' >"$TREE/tests/f.bats"
+  git -C "$TREE" add -A && git -C "$TREE" -c user.name=t -c user.email=t@t commit -qm f
+  printf '{"head_sha":"%s","event":"push"}\n' "$(git -C "$TREE" rev-parse HEAD)" >"$GHD/run-201.json"
+  PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-files -R o/r 201 "$TREE"
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"tests/f.bats"* ]]
+}
+
+@test "ci-files: a pull_request run is counted against a merge of head into base" {
+  stub_gh
+  mktree
+  local base head
+  git -C "$TREE" checkout -qb side
+  git -C "$TREE" -c user.name=t -c user.email=t@t commit -q --allow-empty -m side
+  head="$(git -C "$TREE" rev-parse HEAD)"
+  git -C "$TREE" checkout -q -
+  git -C "$TREE" -c user.name=t -c user.email=t@t commit -q --allow-empty -m base2
+  base="$(git -C "$TREE" rev-parse HEAD)"
+  git -C "$TREE" -c user.name=t -c user.email=t@t merge -q --no-ff -m m side
+  cp "$GHD/jobs-201.json" "$GHD/jobs-204.json"
+  sed -i "s/HEADSHA/$head/; s/BASESHA/$base/" "$GHD/log-204.txt"
+  printf '{"head_sha":"%s","event":"pull_request"}\n' "$head" >"$GHD/run-204.json"
+  PATH="$BIN:$PATH" run bash "$ST" ci-files -R o/r 204 "$TREE"
+  [ "$status" -eq 0 ]
+  [[ "${lines[0]}" == *"merge of ${head:0:7} into ${base:0:7}"* ]]
+  git -C "$TREE" checkout -q side
+  PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-files -R o/r 204 "$TREE"
+  [ "$status" -eq 3 ]
+  # The refusal names the two trees it accepts (a branch that already holds its
+  # base fast-forwards on a plain merge, leaving no second parent).
+  [[ "$stderr" == *"git fetch origin pull/<N>/merge"* ]]
+  [[ "$stderr" == *"git merge --no-ff ${head:0:7}"* ]]
+}
+
+@test "the script is committed executable" {
+  run git -C "$PLUGIN_ROOT" ls-files -s scripts/ci/suite-timing.sh
+  [[ "$output" == 100755\ * ]]
+}
+
+@test "usage: no subcommand or an unknown one exits 2" {
+  run bash "$ST"
+  [ "$status" -eq 2 ]
+  run bash "$ST" frobnicate
+  [ "$status" -eq 2 ]
+  run bash "$ST" report --bogus
+  [ "$status" -eq 2 ]
+}

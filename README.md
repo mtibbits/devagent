@@ -247,6 +247,25 @@ checklist-unstuck, stuck, checklist-stuck) refuse it with the same exit, sync
 leaves its held row `[?]`, reap skips it, and `/devagent:portfolio --ready`
 leaves it out (#963). No step calls `hold.sh` until #964 lands.
 
+**What waits on the operator (#1244).** `/devagent:where` and
+`/devagent:status` list it for the active issue and for each parked one:
+`held:` for an issue held on a question (its STUCK path, the reason and the
+answer line), `open question:` for a question record not yet answered, and
+`unfinished answer:` for an answer that was started and not finished. An
+unfinished answer is never asked again: `hold.sh` refuses the step
+(`unfinished`), and `/devagent:next` stops with `UNFINISHED ANSWER:` and the
+line that finishes it. A step reads the answer it has yet to act on with
+
+```sh
+bash scripts/answer-for-step.sh <project> <issue> <step> [--blocking | --notify-only]
+```
+
+which prints the record's path and the chosen option, or nothing, and writes
+nothing; exit 1 means it could not tell (for example, the questions cannot be
+listed or the checklist log cannot be read), and exit 2 a wrong call. Until #964
+adds the answer command, an answer exists only where one was written by hand;
+the hand remedies are in `skills/next/references/operator-questions.md`.
+
 A launcher can also ask whether a session it started is still making progress
 (#932):
 
@@ -255,8 +274,9 @@ bash scripts/watchdog.sh check <project> <issue> --transcript <path> --since <la
 ```
 
 prints `ok` (exit 0) or one `stalled no-progress …` line (exit 3); exit 1 means
-it could not tell, and exit 2 a wrong call. It kills nothing and writes
-nothing. In an unattended session whose launcher also sets
+it could not tell, and exit 2 a wrong call. `check` and `heartbeat` kill and
+write nothing; `fire` (below) writes the STUCK and the `stuck` line. In an
+unattended session whose launcher also sets
 `DEVAGENT_WATCHDOG_WRAP`, `next` tells the session to run long commands under
 `libexec/long-run.sh`, so that their output counts as progress. Granting that
 wrapper a permission rule is the same as allowing every command, which is why
@@ -265,6 +285,23 @@ no devagent command or skill grants it, and a launcher sets
 keys (`docs/configuration.md`, "Watchdog limits"); the progress sources, the
 transcript recipe, the state layout and the permission rule are in spec §7.3,
 "The no-progress watchdog".
+
+devagent kills nothing. When the launcher's own watchdog has killed a stalled
+session, the launcher records the kill with (#972)
+
+```sh
+bash scripts/watchdog.sh fire <project> <issue> --transcript <path> --reason <text>
+```
+
+which marks the killed step `[!]` with a `Kind: watchdog` STUCK (naming the
+session, what it was waiting on and any leftovers it did not remove), appends
+one `stuck` line to the notifications file and prints that line's detail. Exit
+0 means it recorded the kill; 5 means there was nothing to write (another STUCK,
+or no row to mark), 9-11 that the trust or quarantine guard refused, 1 and 3
+that a step failed (each still attempts the line), and 2 a wrong call. A
+Windows launcher passes a multi-line reason with `--reason-file`. The operator
+clears the STUCK with `/devagent:unstuck`; the launcher never does. The exit
+table, the order and the formats are in spec §7.3, "The kill record (#972)".
 
 ## Posting to a tracker: the leak gate
 
@@ -691,8 +728,9 @@ hiding it — and it asserts both platform branches above, so it is not vacuous
 on either.
 
 CI (`.github/workflows/test.yml`) runs the bats files as four shards, each with
-`bats --jobs 2 --no-parallelize-within-files`: files in a shard run
-concurrently, tests within a file serially. A test may therefore not depend on
+`bats --timing --jobs 2 --no-parallelize-within-files`: files in a shard run
+concurrently, tests within a file serially (`tests/README.md`, "Suite timing",
+says how to read the per-test times it logs). A test may therefore not depend on
 another file's side effects, on the order files run in, or on a fixed path
 outside its own `$DEVAGENT_TMP`; `run-suite.sh` is serial unless the project
 opts in to `suite_jobs > 1` ("Parallel bats" below), so a test that passes under

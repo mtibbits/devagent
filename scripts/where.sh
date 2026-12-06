@@ -17,13 +17,48 @@ source "$PLUGIN_ROOT/scripts/lib/state.sh"
 source "$PLUGIN_ROOT/scripts/lib/active.sh"
 # shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/checklist.sh"
+# shellcheck source=/dev/null
+source "$PLUGIN_ROOT/scripts/lib/question-actions.sh"
 
+# _report_parked <project>: the `Parked:` line and, under it (#1244), what
+# waits on the operator in each parked issue (question_report_parked: one
+# devdoc_dir read for them all). A report that fails only warns.
 _report_parked() {
   local project="$1"
-  local parked
-  parked="$(state_list_parked "$project" | paste -sd, -)"
-  [[ -n "$parked" ]] && echo "Parked: $parked"
+  local -a issues=()
+  mapfile -t issues < <(state_list_parked "$project")
+  (( ${#issues[@]} )) || return 0
+  local joined
+  printf -v joined '%s,' "${issues[@]}"
+  echo "Parked: ${joined%,}"
+  question_report_parked "$project" "  " "${issues[@]}" \
+    || warn "cannot list the questions of a parked issue of $project"
   return 0
+}
+
+# _report_questions <project> <issue> <issue-dir> (#1244): `Questions:` and the
+# issue's question_report (a held question STUCK, the records that are not
+# done), or nothing when the report is empty. The file tests come first, so an
+# issue with neither a STUCK nor a questions/ directory costs no fork. A report
+# that fails only warns.
+_report_questions() {
+  local report
+  question_present "$3" || return 0
+  report="$(question_report "$1" "$2" "$3" "  ")" || warn "cannot list the questions of $3"
+  [[ -z "$report" ]] || printf 'Questions:\n%s\n' "$report"
+}
+
+# _next_stops <issue-dir> <step> (#1244): 0 iff /devagent:next would stop
+# before <step> on a question: a question STUCK, or <step>'s unfinished or
+# unreadable blocking record (question_unfinished_record). A list that cannot
+# be read counts as a stop: "cannot tell" is never "go on".
+_next_stops() {
+  question_present "$1" || return 1
+  if [[ -e "$1/STUCK" || -L "$1/STUCK" ]] && [[ "$(stuck_kind "$1")" == question ]]; then
+    return 0
+  fi
+  question_unfinished_record "$1" "$2" || return 0
+  [[ -n "$_QU_STATE" ]]
 }
 
 # _report_stall <issue_dir> [<row>] (#880): print the STUCK: section. <row>, when
@@ -75,6 +110,7 @@ main() {
   cur_step="$(checklist_current_step "$checklist")"
   if [[ "$cur_step" == "done" ]]; then
     echo "All steps complete."
+    _report_questions "$project" "$active" "$issue_dir"
     if [[ -n "$stall" ]]; then
       _report_stall "$issue_dir" "$(checklist_describe_row "$checklist" "${stall%%:*}")"
     fi
@@ -84,6 +120,7 @@ main() {
   cur_state="$(checklist_step_state "$checklist" "$cur_step")"
   cur_name="$(checklist_step_name "$checklist" "$cur_step")"
   echo "Current step: ${cur_step} (${cur_name}) [${cur_state}]"
+  _report_questions "$project" "$active" "$issue_dir"
 
   # If stuck, surface STUCK
   if [[ "$cur_state" == "!" && -f "$issue_dir/STUCK" ]]; then
@@ -104,8 +141,14 @@ main() {
     echo "Next step: ${next_step} (${next_name})"
   fi
 
-  echo
-  echo "Run /devagent:next to execute the next step."
+  # #1244: /devagent:next does not advance an issue held on a question (a
+  # question STUCK), nor past the current step's unfinished or unreadable
+  # blocking record; the report's Answer:/Finish: line stands in place of the
+  # hint. The file tests come first, so neither check forks without a question.
+  if ! _next_stops "$issue_dir" "$cur_name"; then
+    echo
+    echo "Run /devagent:next to execute the next step."
+  fi
   _report_parked "$project"
 }
 

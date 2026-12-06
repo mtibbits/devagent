@@ -734,8 +734,8 @@ stuck_kind() {
 }
 
 # stuck_header_value <file> <key> — #962: the shared reader of a STUCK-shaped
-# header (a STUCK or a question record; status.sh, preship-verified-head.sh,
-# reap.sh and portfolio.py still read theirs by hand): the first non-empty `<key>:` value in
+# header (a STUCK or a question record; preship-verified-head.sh and
+# portfolio.py still read theirs by hand): the first non-empty `<key>:` value in
 # the lines before the first blank line or `## ` heading, CR and surrounding
 # blanks stripped. Prints nothing when there is none or the file is unreadable.
 stuck_header_value() {
@@ -748,11 +748,13 @@ stuck_header_value() {
     }' "$1" 2>/dev/null
 }
 
-# ---- the STUCK writer (#909) -------------------------------------------------
-# One header for every STUCK writer (question_render keeps its own printf until
-# #972; tests/stuck-format.bats holds it to stuck_render). The header has no
-# blank line, so stuck_header_value and stuck_kind read all of it, and
-# `Created:` stays its last line, where Gantry's read_stuck looks for it.
+# ---- the STUCK writer (#909, #972) -------------------------------------------
+# One header for every STUCK writer; question_render prints its header through
+# stuck_render too (#972; tests/stuck-format.bats pins the bytes). The header has
+# no blank line, so stuck_header_value and stuck_kind read all of it. An optional
+# kind leads it (`Kind:`), and an optional body follows it after exactly one blank
+# line, where those readers stop. `Created:` is the last line, where Gantry's
+# read_stuck looks for it, only when there is no kind and no body.
 
 # stuck_last_good <checklist> <N>: the nearest earlier [x] row as `<M> <name>`,
 # or `(none)`; per number, active block first, else the first row in the whole
@@ -770,19 +772,43 @@ stuck_last_good() {
   printf '(none)\n'
 }
 
-# stuck_render <N> <name> <reason> <last-good> <created>: the four header lines.
+# stuck_render <N> <name> <reason> <last-good> <created> [<kind>]: the four
+# header lines; with <kind>, `Kind:        <kind>` comes first.
 stuck_render() {
+  [[ -z "${6:-}" ]] || printf 'Kind:        %s\n' "$6"
   printf 'Step:        %s %s\nReason:      %s\nLast good:   %s\nCreated:     %s\n' \
     "$1" "$2" "$3" "$4" "$5"
 }
 
-# stuck_write <issue-dir> <N> <name> <reason> <last-good>: <issue-dir>/STUCK =
-# stuck_render … "$(date -Iseconds)", by a plain `>` redirect (no temp file and
-# rename: #972 owns the atomic replace, and must keep the umask mode). 0, or 1.
+# stuck_umask_mode: the mode a new file gets under the current umask, in octal
+# (what a plain `>` gives STUCK; mktemp's own 0600 is not it).
+stuck_umask_mode() { printf '%o\n' "$(( 0666 & ~8#$(umask) ))"; }
+
+# stuck_write <issue-dir> <N> <name> <reason> <last-good> [<kind> [<body-file>]]:
+# <issue-dir>/STUCK = stuck_render … "$(date -Iseconds)" [<kind>], then, with a
+# body file, one empty line and the file's bytes (#972). The text is rendered
+# into a temp beside STUCK, given the umask mode and renamed over STUCK (5 tries
+# 0.2 s apart: a Windows rename can fail while a reader holds the target open,
+# W:d-749); when every rename fails it is written with a plain `>`. A symlinked
+# or non-regular STUCK is refused, never written through. The temp is always
+# removed; a writer killed before the rename can leave a `.tmp.*` beside STUCK.
+# 0, or 1 with `stuck_write: cannot write <issue-dir>/STUCK` on stderr.
 stuck_write() {
-  local dir="$1" created
-  created="$(date -Iseconds)" || return 1
-  stuck_render "$2" "$3" "$4" "$5" "$created" > "$dir/STUCK" || return 1
+  local dir="$1" kind="${6:-}" body="${7:-}" s="$1/STUCK" created tmp="" try rc=1
+  if created="$(date -Iseconds)" && tmp="$(mktemp "$dir/.tmp.XXXXXX" 2>/dev/null)" \
+     && { stuck_render "$2" "$3" "$4" "$5" "$created" "$kind" \
+            && { [[ -z "$body" ]] || { printf '\n' && cat -- "$body"; }; }; } > "$tmp" \
+     && chmod "$(stuck_umask_mode)" "$tmp" \
+     && ! [[ -L "$s" || ( -e "$s" && ! -f "$s" ) ]]; then
+    for try in 1 2 3 4 5; do
+      mv -f -- "$tmp" "$s" 2>/dev/null && return 0
+      [[ "$try" == 5 ]] || sleep 0.2
+    done
+    cat -- "$tmp" > "$s" && rc=0
+  fi
+  [[ -z "$tmp" ]] || rm -f -- "$tmp"
+  (( rc == 0 )) || printf 'stuck_write: cannot write %s\n' "$s" >&2
+  return "$rc"
 }
 
 # hold_guard <caller> <issue-dir> — #963: returns 0 unless the issue is held on
@@ -794,22 +820,25 @@ hold_guard() {
 # hold_refuse <caller> <issue-dir> — #963: the one refusal for a command that
 # would undo an operator-question hold; hold_guard is the usual entry point.
 # Prints three lines on stderr (nothing on stdout) — the STUCK path and the
-# answer line: for an unfinished answer (a `## Answer` line) the answer line
-# with its last field replaced by `--finish`, else STUCK's own `## How to
+# answer line: for an answered STUCK (question_answered) question_finish_line's
+# `--finish` form of the STUCK's answer line, else STUCK's own `## How to
 # answer` line, else a pointer to that section — and exits `operator-question`.
 # Never returns. Sources refusals.sh and question-actions.sh on demand, so
 # checklist.sh's own contract (paths.sh + io.sh) stands.
 hold_refuse() {
   local caller="$1" d="${2%"${2##*[!/]}"}" lib="${BASH_SOURCE[0]%/*}" line code stuck
+  local -a f=()
   stuck="$d/STUCK"
   # shellcheck source=/dev/null
   declare -F trust_exit_code >/dev/null || source "$lib/refusals.sh"
   # shellcheck source=/dev/null
   declare -F question_answer_line >/dev/null || source "$lib/question-actions.sh"
   if line="$(question_answer_line "$stuck")"; then
-    question_answered "$stuck" && line="${line% *} --finish"
+    # The answer line's fields: `/devagent:answer <project> <issue> <NN> <id>`.
+    IFS=' ' read -r -a f <<< "$line"
+    question_answered "$stuck" && line="$(question_finish_line "${f[1]-}" "${f[2]-}" "${f[3]-}" || true)"
   else
-    line="(no answer line; read the STUCK's ## How to answer section)"
+    line="$(question_finish_line || true)"
   fi
   {
     printf '%s: %s is held on an operator question; nothing was changed.\n' "$caller" "${d##*/}"

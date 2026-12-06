@@ -1,11 +1,19 @@
 ---
 description: Mark the current step stuck and write a STUCK file with a reason.
 allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*" *)
-argument-hint: "[--step <N> <name> | --name <step-name>] <issue-dir> <reason...>"
+argument-hint: "[--kind <kind>] [--body-file <path>] [--step <N> <name> | --name <step-name>] [--] <issue-dir> <reason...>"
 ---
 
-Run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-stuck.sh" [--step <N> <name> | --name <step-name>] <issue-dir> <reason...>`. Forward all
+Run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-stuck.sh" [--kind <kind>] [--body-file <path>] [--step <N> <name> | --name <step-name>] [--] <issue-dir> <reason...>`. Forward all
 arguments verbatim.
+
+Options come before the issue directory, each at most once, and `--` ends
+them; everything after the issue directory is the reason, verbatim. `--kind`
+puts a `Kind:` line first in the `STUCK` header (never `question`, which only
+a hold writes, nor `none`, which reads as no STUCK) and `--body-file` appends the file after one blank line (#972:
+`watchdog.sh fire` writes its `Kind: watchdog` STUCK this way). An unknown or
+repeated option, a bad kind or an unreadable or empty body file exits 2 before
+the checklist is read.
 
 ## A held issue (#963)
 

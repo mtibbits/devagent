@@ -1,0 +1,18 @@
+Synthetic `gh` responses for tests/suite-timing.bats (#1266).
+
+jobs-<id>.json  the shape of `gh api repos/<r>/actions/runs/<id>/jobs?filter=latest&per_page=100`
+log-<id>.txt    the shape of `gh run view <id> -R <r> --log`
+
+Each line prefix (job-name column, the `UNKNOWN STEP` step column, the ISO timestamp,
+and the UTF-8 BOM before the timestamp on each job's first line) and the JSON field
+names are copied from master run 47033179901's real log and jobs response. Every
+value (SHAs, durations, file names, counts, test times) is synthetic.
+
+101, 102  green runs (ci-shards rows)
+103       shard 3 concluded failure (not counted)
+104       green jobs, but shard 2's log lacks its file-count line
+          (101-104 keep only the first line of each shard's printed file list:
+          ci-shards reads the "shard k/4: N files" line, never the list)
+201       a timed run over a five-file tree (ci-files); 202 a plan mismatch;
+          203 no --timing; 204 a pull_request merge line (HEADSHA/BASESHA are
+          substituted by the test)
