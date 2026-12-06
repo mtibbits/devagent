@@ -284,9 +284,9 @@ EOF
   [ "${ms% exited}" -lt 1000 ]
   run grep -cx 'leak-reparent\.bats sleep >=1000 killed' "$m/leftovers.txt"
   [ "$output" = 1 ]
-  local -a f
-  read -r -a f < <(memrow leak-reparent.bats)
-  [ "${f[10]}" -eq 2 ]
+  local -a rw
+  read -r -a rw < <(memrow leak-reparent.bats)
+  [ "${rw[10]}" -eq 2 ]
   run grep -l 'st-leak' "$m/leftovers.txt" "$m/mem.txt"
   [ "$status" -eq 1 ]
 }
@@ -294,9 +294,9 @@ EOF
 @test "mem profile: a cleared-environment setsid leftover is found" {
   run grep -cx 'leak-envi\.bats sleep >=1000 killed' "$BATS_FILE_TMPDIR/mprof/leftovers.txt"
   [ "$output" = 1 ]
-  local -a f
-  read -r -a f < <(memrow leak-envi.bats)
-  [ "${f[10]}" -eq 1 ]
+  local -a rw
+  read -r -a rw < <(memrow leak-envi.bats)
+  [ "${rw[10]}" -eq 1 ]
 }
 
 @test "mem profile: no planted leftover outlives the profile" {
@@ -307,25 +307,25 @@ EOF
 }
 
 @test "mem profile: a file holding 64 MiB peaks within tolerance" {
-  local -a h p
+  local -a h pr
   read -r -a h < <(memrow holder.bats)
-  read -r -a p < <(memrow pass.bats)
+  read -r -a pr < <(memrow pass.bats)
   [ "${h[3]}" = pss ]
   [ "${h[4]}" -ge 65536 ]
   [ "${h[4]}" -lt 131072 ]
   [ "${h[5]}" -ge 65536 ]
-  local d=$((h[4] - p[4]))
+  local d=$((h[4] - pr[4]))
   [ "$d" -ge 61440 ]
   [ "$d" -le 98304 ]
   [ "${h[8]}" -ge 8192 ]
-  [ "${p[8]}" = - ] || [ "${p[8]}" -lt 8192 ]   # "-": never sampled (scratch is read at >= 1 s)
+  [ "${pr[8]}" = - ] || [ "${pr[8]}" -lt 8192 ]   # "-": never sampled (scratch is read at >= 1 s)
 }
 
 @test "mem profile: a clean file leaves nothing and every line names its instrument" {
   local m="$BATS_FILE_TMPDIR/mprof"
-  local -a f
-  read -r -a f < <(memrow pass.bats)
-  [ "${f[10]}" -eq 0 ]
+  local -a rw
+  read -r -a rw < <(memrow pass.bats)
+  [ "${rw[10]}" -eq 0 ]
   run awk 'NF != 13 || $4 != "pss" || $12 < 1 || $13 <= 0' "$m/mem.txt"
   [ -z "$output" ]
   run grep -c . "$m/mem.txt"
@@ -380,9 +380,9 @@ EOF
   SUITE_TIMING_CGROUP_DIR="$BATS_TEST_TMPDIR/cg" SUITE_TIMING_SAMPLE_MS=50 SUITE_TIMING_LEFTOVER_SECS=1 \
     PATH="$BIN:$PATH" run bash "$ST" profile --mem cgroup "$o" "$BATS_FILE_TMPDIR/fx/pass.bats"
   [ "$status" -eq 0 ]
-  local -a f
-  read -r -a f < <(memrow pass.bats "$o")
-  [ "${f[*]:3:5}" = "cgroup 102400 71680 20480 20480" ]
+  local -a rw
+  read -r -a rw < <(memrow pass.bats "$o")
+  [ "${rw[*]:3:5}" = "cgroup 102400 71680 20480 20480" ]
   grep -q -- '--user --scope' "$SDLOG"   # positive control: the run went through systemd-run
   # mem-run publishes the scope's cgroup as its stop handle while the command runs.
   SUITE_TIMING_CGROUP_DIR="$BATS_TEST_TMPDIR/cg" SUITE_TIMING_SAMPLE_MS=50 SUITE_TIMING_LEFTOVER_SECS=1 \
@@ -432,11 +432,11 @@ EOF
     bash -c 'echo "x=$DEVAGENT_X s=${SUITE_TIMING_SAMPLE_MS:-unset}"; (exec -a "st-leak-$ST_FX_TOKEN-m" sleep 8 </dev/null >/dev/null 2>&1 3>&- &); exit 3'
   [ "$status" -eq 3 ]
   [ "$output" = "x=1 s=unset" ]
-  local -a f
-  read -r -a f < <(memrow lbl "$o")
-  [ "${f[1]}" -eq 3 ]
-  [ "${f[2]}" -ge 0 ]
-  [ "${f[3]}" = pss ]
+  local -a rw
+  read -r -a rw < <(memrow lbl "$o")
+  [ "${rw[1]}" -eq 3 ]
+  [ "${rw[2]}" -ge 0 ]
+  [ "${rw[3]}" = pss ]
   [ "$(cat "$o/leftovers.txt")" = "lbl sleep >=1000 killed" ]
 }
 
@@ -469,11 +469,11 @@ EOF
   [ "$status" -eq 0 ]
   SUITE_TIMING_SAMPLE_MS=50 SUITE_TIMING_LEFTOVER_SECS=1 run bash "$ST" mem-run --mem pss "$o" plain -- sleep 0.3
   [ "$status" -eq 0 ]
-  local -a f
-  read -r -a f < <(memrow pump "$o")
-  [ "${f[9]}" -ge 16384 ]
-  read -r -a f < <(memrow plain "$o")
-  [ "${f[9]}" = - ]
+  local -a rw
+  read -r -a rw < <(memrow pump "$o")
+  [ "${rw[9]}" -ge 16384 ]
+  read -r -a rw < <(memrow plain "$o")
+  [ "${rw[9]}" = - ]
 }
 
 @test "mem knobs: SUITE_TIMING_SAMPLE_MS must be an integer 10..10000" {

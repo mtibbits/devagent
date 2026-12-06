@@ -441,7 +441,7 @@ cmd_profile() {
   } >"$out/meta.txt"
   local rc=0 frc wall plan ok notok skip ms
   : >"$out/rows.txt"
-  [ -z "$MEM" ] || : >"$out/mem.txt" >"$out/leftovers.txt"
+  if [ -n "$MEM" ]; then : >"$out/mem.txt"; : >"$out/leftovers.txt"; fi
   for f; do
     b="$(basename "$f")"
     [ -z "$MEM" ] || watch_cmd "$b" "$out/mem.txt" "$out/leftovers.txt"
