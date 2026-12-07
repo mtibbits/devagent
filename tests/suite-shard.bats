@@ -231,3 +231,51 @@ shard_union() {
   [ "$status" -eq 0 ]
   [[ "$output" == 100755\ * ]]
 }
+
+# ---- the checked-in table, scripts/ci/suite-weights.txt --------------------------------
+# K is the workflow's matrix list, counted, so the shard count has no home here.
+
+# matrix_k: the number of entries on test.yml's `shard: [...]` line.
+matrix_k() {
+  local line
+  line="$(grep -m1 -E '^ +shard: \[' "$PLUGIN_ROOT/.github/workflows/test.yml")" || return 1
+  line="${line#*[}"; line="${line%]*}"
+  tr ',' '\n' <<<"$line" | grep -c '[0-9]'
+}
+# live_files: FILES holds every tests/*.bats file of the tree, as the workflow lists them.
+live_files() { mapfile -t FILES < <(cd "$PLUGIN_ROOT" && find tests -maxdepth 1 -name '*.bats' | LC_ALL=C sort); }
+
+@test "the checked-in table: every tests/*.bats file lands in exactly one of K shards" {
+  local k got want
+  k="$(matrix_k)"
+  [ "$k" -ge 2 ]
+  live_files
+  want="$(printf '%s\n' "${FILES[@]}")"
+  got="$(cd "$PLUGIN_ROOT" && shard_union "$k" scripts/ci/suite-weights.txt "${FILES[@]}")" \
+    || { echo "K=$k: a shard failed"; return 1; }
+  [ "$got" = "$want" ] || { echo "K=$k: partition differs"; return 1; }
+}
+
+@test "the checked-in table: no row outweighs the mean shard" {
+  # Largest first balances any table within one file of the mean; only a file heavier
+  # than the mean shard unbalances it, as mergemr.bats did before #1034.
+  local k total
+  k="$(matrix_k)"
+  total="$(awk '!/^#/ && NF == 2 { s += $2 } END { print s }' "$PLUGIN_ROOT/scripts/ci/suite-weights.txt")"
+  [ "$total" -gt 0 ]
+  run awk -v lim="$((total / k))" '!/^#/ && NF == 2 && $2 > lim { print }' "$PLUGIN_ROOT/scripts/ci/suite-weights.txt"
+  [ -z "$output" ] || { echo "rows above $((total / k)) s (total $total over K=$k): $output"; return 1; }
+}
+
+@test "the checked-in table: a new file needs no row" {
+  local k i out hits=0
+  k="$(matrix_k)"
+  live_files
+  FILES+=(tests/zz-new.bats)
+  for ((i = 1; i <= k; i++)); do
+    out="$(cd "$PLUGIN_ROOT" && "$SS" "$i" "$k" scripts/ci/suite-weights.txt "${FILES[@]}" 2>/dev/null)" \
+      || { echo "shard $i of $k: rc $?"; return 1; }
+    grep -qxF tests/zz-new.bats <<<"$out" && hits=$((hits + 1))
+  done
+  [ "$hits" -eq 1 ]
+}
