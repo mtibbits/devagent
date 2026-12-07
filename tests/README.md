@@ -280,7 +280,9 @@ varies by up to 1.55x between runs (84 samples; 26% are at least 1.3x their fast
 In two instrumented runs of one file list, the one slow shard (808 s against 561 s,
 1.44x) ran on an AMD EPYC 7763, the other seven on an Intel Xeon 6975P-C. So a run's
 raw shard sums measure the runners as much as the split: `ci-files` grades balance
-within one CPU model and on the run's membership priced from the table (`priced:`).
+within one CPU model. Its `priced:` line is the table's own view of the membership: at
+the commit the run tested it is the sharder's load, near 1.00 by construction, so it
+grades nothing; set against each shard's summed seconds it shows a stale table.
 The table's own check (U2): the fourteen-shard placement priced with PR run
 47476879727's per-file seconds spreads 1.29 max/min, 1.04 once that run's one EPYC
 shard is scaled to the Xeon class.

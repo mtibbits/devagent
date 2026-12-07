@@ -397,12 +397,14 @@ EOF
   mk 106 '(.jobs[] | select(.name == "bats shard 4 of 4")).name = "bats shard 4 of 5"'
   mk 107 'del(.jobs[] | select(.name == "bats shard 2 of 4"))'
   mk 108 '.jobs += [.jobs[] | select(.name == "bats shard 1 of 4")]'
-  PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-shards -R o/r 105 106 107 108 101 301
+  mk 109 '.jobs += [.jobs[] | select(.name == "bats shard 1 of 4") | .name = "bats shard 5 of 4"]'
+  PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-shards -R o/r 105 106 107 108 109 101 301
   [ "$status" -eq 0 ]
   [[ "$stderr" == *"105/1 not counted (bats shard 1 of 4 has no finished Run bats shard step)"* ]]
   [[ "$stderr" == *"106/1 not counted (job names disagree on the shard count)"* ]]
   [[ "$stderr" == *"107/1 not counted (no bats shard 2 of 4)"* ]]
   [[ "$stderr" == *"108/1 not counted (bats shard 1 of 4 appears twice)"* ]]
+  [[ "$stderr" == *"109/1 not counted (bats shard 5 of 4 is outside 1..4)"* ]]
   [[ "$stderr" == *"301/1 not counted (3 shards, not 4 as the first counted run)"* ]]
   [ "$(grep -c '^| [0-9]*/[0-9]* |' <<<"$output")" -eq 1 ]
   [[ "$output" == *"| 101/1 |"* ]]
@@ -518,6 +520,19 @@ EOF
   PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-weights -R o/r 401/1 "$TREE"
   [ "$status" -eq 0 ]
   [ "$(grep -v '^#' <<<"$output")" = "$(printf '%s\n' 'a.bats 2' 'b.bats 2' 'c.bats 3' 'd.bats 3' 'e.bats 1')" ]
+}
+
+@test "ci-weights: refuses an attempt that is not green" {
+  stub_gh
+  mktree
+  jq '(.jobs[] | select(.name == "bats shard 2 of 4")).conclusion = "failure"' \
+    "$GHD/jobs-201.json" >"$GHD/jobs-205.json"
+  cp "$GHD/log-201.txt" "$GHD/log-205.txt"
+  runobj run-205 "$(git -C "$TREE" rev-parse HEAD)" push
+  PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-weights -R o/r 205 "$TREE"
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+  [[ "$stderr" == *"run 205/1 is not a green attempt: bats shard 2 of 4 concluded failure"* ]]
 }
 
 @test "ci-weights: suite-shard.sh accepts its output" {

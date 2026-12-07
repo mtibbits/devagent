@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # scripts/ci/suite-timing.sh — #1266: measure the bats suite's cost. It OBSERVES: no
-# subcommand selects, weights, skips or gates a test, and CI's verdict stays the exit
-# code of each shard's one `bats` call. Needs bats, gh, jq and git; reads no devagent
+# subcommand selects, skips or gates a test, and CI's verdict stays the exit code of
+# each shard's one `bats` call. ci-weights only writes the table suite-shard.sh places
+# files by (#1034); that table balances shards and never selects. Needs bats, gh, jq and git; reads no devagent
 # config or state; takes every path, repo and run id as an argument.
 #
 # Usage: suite-timing.sh <subcommand> ...
@@ -43,8 +44,9 @@
 #   ci-shards -R <owner/repo> <run>...
 #       <run> is <run-id> or <run-id>/<attempt> (^[0-9]+(/[1-9][0-9]{0,2})?$; a bare id
 #       is the run's latest attempt) for ci-shards, ci-files and ci-weights alike. Each
-#       attempt is read from gh api repos/<r>/actions/runs/<id>/attempts/<n> (and
-#       .../attempts/<n>/jobs) and gh run view <id> --attempt <n> --log. The shard count
+#       attempt is read from gh api repos/<r>/actions/runs/<id>/attempts/<n> (a bare
+#       id: runs/<id>, the latest attempt's run object), .../attempts/<n>/jobs and gh
+#       run view <id> --attempt <n> --log. The shard count
 #       K comes from the job names, "bats shard <k> of <K>". Per attempt, a Markdown row
 #       | <id>/<n> | <sha7> | <files> | <K> | <s1> ... <sK> | <max> s (shard <k>) | <q> s |
 #       of each shard's "Run bats shard" step seconds, the file count from the shards'
@@ -101,8 +103,10 @@
 # each runner), not file walls. A test name or skip reason holding " in <N>ms" misreads
 # that test's time. Only a full re-run is a sample: a re-run of failed jobs copies the
 # other shards' old steps, which ci-shards refuses to count. A raw max/min across CPU
-# models measures the runners as much as the split; the per-model and priced lines
-# measure the split.
+# models measures the runners as much as the split; the per-model lines measure the
+# split. The priced line is the table's own view of the membership: at the commit the
+# run tested it is the sharder's load, so it reads near 1.00 by construction. Set
+# against summed test s per shard, it shows a stale table.
 
 set -uo pipefail
 
@@ -575,6 +579,7 @@ read_shards() {
   while read -r k n concl step copy q sha; do
     [ -n "$k" ] || continue
     if [ -z "$SK" ]; then SK="$n"; elif [ "$n" != "$SK" ]; then NAMES_WHY="job names disagree on the shard count"; fi
+    [ "$k" -ge 1 ] && [ "$k" -le "$n" ] || NAMES_WHY="${NAMES_WHY:-bats shard $k of $n is outside 1..$n}"
     [ -z "${CO[$k]+x}" ] || NAMES_WHY="${NAMES_WHY:-bats shard $k of $n appears twice}"
     CO[$k]="$concl" ST[$k]="$step" CP[$k]="$copy" QU[$k]="$q"; SHA="$sha"
   done <<<"$steps"
@@ -790,6 +795,7 @@ cmd_ci_files() {
 
 cmd_ci_weights() {
   ci_files_read ci-weights "$@"
+  [ -z "$WHY" ] || { say "run $RUN_LABEL is not a green attempt: $WHY"; exit 1; }
   cat <<EOF
 # scripts/ci/suite-weights.txt — #1034: what each bats file costs on a CI shard, read by
 # scripts/ci/suite-shard.sh to place the files of test.yml's bats shards. A row is
