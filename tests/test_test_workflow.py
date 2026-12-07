@@ -29,7 +29,7 @@ _README = os.path.join(_REPO, "README.md")
 SHARDS = 14
 
 SELECTION = (
-    "mapfile -t all < <(find tests -maxdepth 1 -name '*.bats' | sort)\n"
+    "mapfile -t all < <(find tests -maxdepth 1 -name '*.bats')\n"
     "list=\"$(scripts/ci/suite-shard.sh \"$SHARD\" \"$SHARDS\" scripts/ci/suite-weights.txt \"${all[@]}\")\" \\\n"
     "  || { echo \"shard $SHARD/$SHARDS: no file list\" >&2; exit 1; }\n"
     "mapfile -t files <<<\"$list\"\n"

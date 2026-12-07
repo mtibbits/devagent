@@ -81,9 +81,8 @@ jobs:
       # #565: bats registers @test names in a child process; without a UTF-8
       # locale a non-ASCII name can be silently skipped while still counted in
       # the plan. The runner happens to export one today — pin it rather than
-      # inherit it. Mechanism: README, "Running the test suite". The same
-      # LC_ALL makes `sort` bytewise, so the file list below is deterministic
-      # (suite-shard.sh pins its own order too).
+      # inherit it. Mechanism: README, "Running the test suite". suite-shard.sh
+      # pins the file order itself, whatever order find lists them in.
       - name: Run bats shard
         env:
           LC_ALL: C.UTF-8
@@ -91,7 +90,7 @@ jobs:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}
         run: |
-          mapfile -t all < <(find tests -maxdepth 1 -name '*.bats' | sort)
+          mapfile -t all < <(find tests -maxdepth 1 -name '*.bats')
           list="$(scripts/ci/suite-shard.sh "$SHARD" "$SHARDS" scripts/ci/suite-weights.txt "${all[@]}")" \
             || { echo "shard $SHARD/$SHARDS: no file list" >&2; exit 1; }
           mapfile -t files <<<"$list"

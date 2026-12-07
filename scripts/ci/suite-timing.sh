@@ -516,19 +516,22 @@ run_arg() { [[ $1 =~ $RUN_RE ]] || usage "not a <run-id> or <run-id>/<attempt>: 
 
 # fetch_run <run>[/<attempt>] <tmp>: that attempt's run object (run.json), jobs
 # (jobs.json) and log (log.txt) into <tmp>; a bare id reads the run's latest attempt
-# (its run_attempt). Sets RUN_LABEL to <id>/<attempt>.
+# (its run object is that attempt's, with its run_attempt). Sets RUN_LABEL to
+# <id>/<attempt>.
 fetch_run() {
   local id att
-  [[ $1 =~ $RUN_RE ]] || usage "not a <run-id> or <run-id>/<attempt>: $1"
+  run_arg "$1"
   id="${BASH_REMATCH[1]}" att="${BASH_REMATCH[3]}"
   if [ -z "$att" ]; then
-    gh api "repos/$REPO/actions/runs/$id" >"$2/run0.json" || { say "gh api failed for run $id"; exit 1; }
-    att="$(jq -r '.run_attempt // empty' "$2/run0.json" 2>/dev/null)"
+    gh api "repos/$REPO/actions/runs/$id" >"$2/run.json" || { say "gh api failed for run $id"; exit 1; }
+    att="$(jq -r '.run_attempt // empty' "$2/run.json" 2>/dev/null)"
     [[ $att =~ ^[1-9][0-9]{0,2}$ ]] || { say "run $id: no run_attempt in its run object"; exit 1; }
+    RUN_LABEL="$id/$att"
+  else
+    RUN_LABEL="$id/$att"
+    gh api "repos/$REPO/actions/runs/$id/attempts/$att" >"$2/run.json" \
+      || { say "gh api failed for run $RUN_LABEL"; exit 1; }
   fi
-  RUN_LABEL="$id/$att"
-  gh api "repos/$REPO/actions/runs/$id/attempts/$att" >"$2/run.json" \
-    || { say "gh api failed for run $RUN_LABEL"; exit 1; }
   jq -e '.run_started_at | strings' "$2/run.json" >/dev/null 2>&1 \
     || { say "run $RUN_LABEL: no run_started_at in its run object"; exit 1; }
   gh api "repos/$REPO/actions/runs/$id/attempts/$att/jobs?per_page=100" >"$2/jobs.json" \
@@ -569,12 +572,10 @@ read_shards() {
   steps="$(shard_steps "$1")" || { say "run $RUN_LABEL: jq failed"; exit 1; }
   SK="" SHA="" WHY="" NAMES_WHY=""
   declare -gA ST=() QU=() CO=() CP=()
-  local -A seen=()
   while read -r k n concl step copy q sha; do
     [ -n "$k" ] || continue
     if [ -z "$SK" ]; then SK="$n"; elif [ "$n" != "$SK" ]; then NAMES_WHY="job names disagree on the shard count"; fi
-    [ -z "${seen[$k]+x}" ] || NAMES_WHY="${NAMES_WHY:-bats shard $k of $n appears twice}"
-    seen[$k]=1
+    [ -z "${CO[$k]+x}" ] || NAMES_WHY="${NAMES_WHY:-bats shard $k of $n appears twice}"
     CO[$k]="$concl" ST[$k]="$step" CP[$k]="$copy" QU[$k]="$q"; SHA="$sha"
   done <<<"$steps"
   [ -n "$SK" ] || NAMES_WHY="no bats shard job"
@@ -719,13 +720,15 @@ ci_files_read() {
   fi
   count_files "$tree" "$tmp/printed.txt" "$tmp/counts.txt" || { say "bats --count failed in $tree"; exit 1; }
   local -A cnt=() wt=()
-  local cf cc line wf="$tree/scripts/ci/suite-weights.txt" ln=0
+  local cf cc line wf="$tree/scripts/ci/suite-weights.txt" ln=0 table=""
   while read -r cf cc; do cnt[$cf]="$cc"; done <"$tmp/counts.txt"
   if [ -f "$wf" ]; then
+    table=1
     while IFS= read -r line || [ -n "$line" ]; do
       ln=$((ln + 1)); line="${line%$'\r'}"
       [ -z "$line" ] || [[ $line == '#'* ]] && continue
       [[ $line =~ $WEIGHTS_ROW_RE ]] || { say "$wf line $ln is not a weights row: $line"; exit 1; }
+      [ -z "${wt[${BASH_REMATCH[1]}]+x}" ] || { say "$wf line $ln repeats ${BASH_REMATCH[1]}"; exit 1; }
       wt[${BASH_REMATCH[1]}]="${BASH_REMATCH[2]}"
     done <"$wf"
   fi
@@ -755,7 +758,7 @@ ci_files_read() {
     [ "$timed" -eq "$total" ] || { say "run $RUN_LABEL: shard $k has $timed timed lines for $total tests"; exit 1; }
     raw+=("$tms"); priced+=("$pr")
     [ -z "$cpu" ] || bycpu[$cpu]+="$tms "
-    [ -f "$wf" ] || pr=absent
+    [ -n "$table" ] || pr=absent
     SROWS+=("| $k | ${np:-absent} | ${cpu:-absent} | $fn | $total | $(secs "$tms") | $pr | ${ST[$k]:-none} |")
   done
   BALANCE+=("shard sums: max/min = $(ratio "${raw[@]}")")
@@ -766,7 +769,7 @@ ci_files_read() {
     read -ra v <<<"${bycpu[$model]}"
     [ "${#v[@]}" -ge 2 ] && BALANCE+=("shard sums, cpu $model: max/min = $(ratio "${v[@]}") over ${#v[@]} shards")
   done < <(printf '%s\n' "${!bycpu[@]}" | LC_ALL=C sort)
-  if [ -f "$wf" ]; then BALANCE+=("priced: max/min = $(ratio "${priced[@]}")"); else BALANCE+=("priced: absent"); fi
+  if [ -n "$table" ]; then BALANCE+=("priced: max/min = $(ratio "${priced[@]}")"); else BALANCE+=("priced: absent"); fi
 }
 
 cmd_ci_files() {

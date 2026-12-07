@@ -476,6 +476,18 @@ EOF
   [[ "$output" == *"| 1 | 4 | Model A | 2 | 4 | 3.0 | absent | 40 |"* ]]
 }
 
+@test "ci-files: a repeated weights row is refused, as suite-shard.sh refuses it" {
+  stub_gh
+  mktree
+  mkdir -p "$TREE/scripts/ci"
+  printf 'a.bats 5\nb.bats 9\na.bats 7\n' >"$TREE/scripts/ci/suite-weights.txt"
+  git -C "$TREE" add -A && git -C "$TREE" -c user.name=t -c user.email=t@t commit -qm weights
+  runobj run-401-1 "$(git -C "$TREE" rev-parse HEAD)" push 1
+  PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-files -R o/r 401/1 "$TREE"
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"suite-weights.txt line 3 repeats a.bats"* ]]
+}
+
 @test "ci-weights: <run>/<attempt> reads that attempt" {
   stub_gh
   mktree
