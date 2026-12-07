@@ -1,7 +1,12 @@
 Synthetic `gh` responses for tests/suite-timing.bats (#1266).
 
-jobs-<id>.json  the shape of `gh api repos/<r>/actions/runs/<id>/jobs?filter=latest&per_page=100`
-log-<id>.txt    the shape of `gh run view <id> -R <r> --log`
+run-<id>[-<n>].json   the shape of `gh api repos/<r>/actions/runs/<id>[/attempts/<n>]`
+                      (run_attempt, run_started_at, head_sha, event)
+jobs-<id>[-<n>].json  the shape of `gh api repos/<r>/actions/runs/<id>/attempts/<n>/jobs?per_page=100`
+log-<id>[-<n>].txt    the shape of `gh run view <id> -R <r> --attempt <n> --log`
+The stub gh in tests/suite-timing.bats serves an attempt's file (-<n>) when there is
+one, else the run's. Tests write the run objects of 201-204 (their head is the test's
+own tree).
 
 Each line prefix (job-name column, the `UNKNOWN STEP` step column, the ISO timestamp,
 and the UTF-8 BOM before the timestamp on each job's first line) and the JSON field
@@ -13,6 +18,15 @@ value (SHAs, durations, file names, counts, test times) is synthetic.
 104       green jobs, but shard 2's log lacks its file-count line
           (101-104 keep only the first line of each shard's printed file list:
           ci-shards reads the "shard k/4: N files" line, never the list)
+          101-104 and 201 carry each shard job's created_at/started_at (queue 10+k s for
+          shard k)
 201       a timed run over a five-file tree (ci-files); 202 a plan mismatch;
           203 no --timing; 204 a pull_request merge line (HEADSHA/BASESHA are
           substituted by the test)
+301       three shards ("bats shard <k> of 3"): steps 10/20/30 s, queues 3/7/5 s,
+          3 + 2 + 1 printed files
+401       two attempts over the five-file tree (#1034): run-401.json says attempt 2 is
+          the latest; each attempt has its own run object, jobs (steps 40/50/45/35 s,
+          then 41/61/46/36 s) and log (b.bats 2000 ms, then 4000 ms). Its logs carry
+          `host cpu=` lines of two models (shards 1 and 2 Model A, shard 3 Model B,
+          shard 4 none)

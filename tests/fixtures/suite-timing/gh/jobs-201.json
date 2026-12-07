@@ -13,7 +13,9 @@
      "started_at": "2026-12-01T04:00:10Z",
      "completed_at": "2026-12-01T04:01:05Z"
     }
-   ]
+   ],
+   "created_at": "2026-12-01T03:59:50Z",
+   "started_at": "2026-12-01T04:00:00Z"
   },
   {
    "name": "bats shard 1 of 4",
@@ -39,7 +41,9 @@
      "started_at": "2026-12-01T04:00:20Z",
      "completed_at": "2026-12-01T04:00:51Z"
     }
-   ]
+   ],
+   "created_at": "2026-12-01T03:59:50Z",
+   "started_at": "2026-12-01T04:00:01Z"
   },
   {
    "name": "bats shard 2 of 4",
@@ -65,7 +69,9 @@
      "started_at": "2026-12-01T04:00:20Z",
      "completed_at": "2026-12-01T04:00:42Z"
     }
-   ]
+   ],
+   "created_at": "2026-12-01T03:59:50Z",
+   "started_at": "2026-12-01T04:00:02Z"
   },
   {
    "name": "bats shard 3 of 4",
@@ -91,7 +97,9 @@
      "started_at": "2026-12-01T04:00:20Z",
      "completed_at": "2026-12-01T04:00:53Z"
     }
-   ]
+   ],
+   "created_at": "2026-12-01T03:59:50Z",
+   "started_at": "2026-12-01T04:00:03Z"
   },
   {
    "name": "bats shard 4 of 4",
@@ -117,7 +125,9 @@
      "started_at": "2026-12-01T04:00:20Z",
      "completed_at": "2026-12-01T04:01:04Z"
     }
-   ]
+   ],
+   "created_at": "2026-12-01T03:59:50Z",
+   "started_at": "2026-12-01T04:00:04Z"
   }
  ]
 }
