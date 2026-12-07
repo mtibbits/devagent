@@ -727,7 +727,9 @@ has no UTF-8 locale, so a bare `bats tests/` reports the condition rather than
 hiding it — and it asserts both platform branches above, so it is not vacuous
 on either.
 
-CI (`.github/workflows/test.yml`) runs the bats files as four shards, each with
+CI (`.github/workflows/test.yml`) runs the bats files as fourteen shards, placed
+by cost from `scripts/ci/suite-weights.txt` and gated by the one `bats shards`
+check (a new file needs no row: it weighs 15 s), each with
 `bats --timing --jobs 2 --no-parallelize-within-files`: files in a shard run
 concurrently, tests within a file serially (`tests/README.md`, "Suite timing",
 says how to read the per-test times it logs). A test may therefore not depend on

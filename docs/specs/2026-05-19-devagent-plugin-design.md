@@ -154,7 +154,10 @@ devAgent/
 │   │                        #   .github/workflows/gitbash.yml; gitbash-times.txt holds the
 │   │                        #   per-file weights (#1197); #1266: suite-timing.sh — the
 │   │                        #   suite's per-file, per-test and per-shard cost (observes
-│   │                        #   only); suite-times.txt holds its dated per-file table
+│   │                        #   only); suite-times.txt holds its dated per-file table;
+│   │                        #   #1034: suite-shard.sh places test.yml's bats shards by
+│   │                        #   cost from suite-weights.txt (written by suite-timing.sh
+│   │                        #   ci-weights), and suite-gate.sh is the `bats shards` gate
 │   ├── pull.sh, branch.sh, commit.sh, ship.sh, mergetoall.sh,
 │   │   cleanup.sh, sync.sh, statusreport.sh, portfolio.sh, doctor.sh,
 │   │   migrate-checklist-numbering.sh (#558/#885 in-flight upgrade),
