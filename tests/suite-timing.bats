@@ -499,6 +499,32 @@ EOF
   [ "$(cut -d' ' -f1-2 "$r")" = "fast 5" ]
 }
 
+@test "watcher: a slow scratch walk stalls neither sampling nor the leftover deadline" {
+  # A mem-run inside a suite inherits the whole run's BATS_RUN_TMPDIR, which can take
+  # seconds to walk. The walk here takes 4 s: the 0.6 s command must still be sampled
+  # on the interval, and its 3 s leftover found alive and killed at the 1 s cap.
+  cat >"$BATS_TEST_TMPDIR/slowwalk.py" <<'PY'
+import sys, time
+sys.path.insert(0, sys.argv[1])
+import _suite_timing_watch as w
+def slow_walk(path):
+    time.sleep(4)
+    return 0
+w.tree_bytes = slow_walk
+sys.exit(w.main(sys.argv[2:]))
+PY
+  local r="$BATS_TEST_TMPDIR/rec.txt" s="$BATS_TEST_TMPDIR/s.txt" l="$BATS_TEST_TMPDIR/left.txt"
+  # shellcheck disable=SC2016  # the bash -c program expands its own variables
+  run timeout -k 2 30 env BATS_RUN_TMPDIR="$BATS_TEST_TMPDIR" python3 -I -B "$BATS_TEST_TMPDIR/slowwalk.py" \
+    "$PLUGIN_ROOT/scripts/ci" --record "$r" --label slow --mode pss --interval-ms 50 --leftover-secs 1 \
+    --leftovers "$l" --series "$s" -- \
+    bash -c '(exec -a "st-leak-$ST_FX_TOKEN-w" sleep 3 </dev/null >/dev/null 2>&1 &); sleep 0.6'
+  [ "$status" -eq 0 ]
+  run awk 'NR > 1 && $1 < 600' "$s"
+  [ "${#lines[@]}" -ge 4 ]
+  [ "$(cat "$l")" = "slow sleep >=1000 killed" ]
+}
+
 @test "mem knobs: SUITE_TIMING_SAMPLE_MS must be an integer 10..10000" {
   local v
   for v in 9 10001 abc 05x; do
