@@ -30,8 +30,9 @@
 #
 # A port of `gitbash-tagged.sh gate` (#1197), the same job for the Git Bash shards,
 # whose shard names are hard-wired; only the names, the output prefix and the remedy
-# differ, and the port keeps every guard. A change to one is made to both (a reap
-# follow-up: one gate script for both workflows). tests/suite-gate.bats carries the
+# differ, and the port keeps every guard. A change to one is made to both: a test in
+# tests/suite-gate.bats fails when the two bodies differ in more than those names (a
+# reap follow-up: one gate script for both workflows). tests/suite-gate.bats carries the
 # twin's tests in tests/gitbash-ci.bats, renamed.
 
 set -uo pipefail

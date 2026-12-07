@@ -522,6 +522,29 @@ EOF
   [ "$(grep -v '^#' <<<"$output")" = "$(printf '%s\n' 'a.bats 2' 'b.bats 2' 'c.bats 3' 'd.bats 3' 'e.bats 1')" ]
 }
 
+@test "ci-files: an attempt that is not green is shown, with a note" {
+  stub_gh
+  mktree
+  jq '(.jobs[] | select(.name == "bats shard 2 of 4")).conclusion = "failure"' \
+    "$GHD/jobs-201.json" >"$GHD/jobs-206.json"
+  cp "$GHD/log-201.txt" "$GHD/log-206.txt"
+  runobj run-206 "$(git -C "$TREE" rev-parse HEAD)" push
+  PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-files -R o/r 206 "$TREE"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"| tests/c.bats | 3 | 3 | 0.6 |"* ]]
+  [[ "$stderr" == *"ci-files: run 206/1 is not a sample (bats shard 2 of 4 concluded failure); shown as read"* ]]
+}
+
+@test "the weights grammar and default match suite-shard.sh's" {
+  local sh="$PLUGIN_ROOT/scripts/ci/suite-shard.sh" a b
+  a="$(sed -n "s/^row_re='\(.*\)'\$/\1/p" "$sh")"
+  b="$(sed -n "s/^WEIGHTS_ROW_RE='\(.*\)'\$/\1/p" "$ST")"
+  [ -n "$a" ] && [ "$a" = "$b" ]
+  a="$(sed -n 's/^DEFAULT_SECS=\([0-9]*\)$/\1/p' "$sh")"
+  b="$(sed -n 's/^UNLISTED_SECS=\([0-9]*\) .*/\1/p' "$ST")"
+  [ -n "$a" ] && [ "$a" = "$b" ]
+}
+
 @test "ci-weights: refuses an attempt that is not green" {
   stub_gh
   mktree

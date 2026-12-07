@@ -779,6 +779,7 @@ ci_files_read() {
 
 cmd_ci_files() {
   ci_files_read ci-files "$@"
+  [ -z "$WHY" ] || say "ci-files: run $RUN_LABEL is not a sample ($WHY); shown as read"
   echo "ci-files: run $RUN_LABEL $WHAT: per-file SUMMED TEST TIMES from --timing (not file walls; two files share each runner)"
   echo
   echo "| shard | nproc | cpu | files | tests | summed test s | priced s | step s |"

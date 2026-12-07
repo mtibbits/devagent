@@ -318,3 +318,18 @@ REMEDY='re-run failed jobs (not a single shard) to refresh bats shards'
   [ "$status" -eq 0 ]
   [[ "$output" == 100755\ * ]]
 }
+
+# gate_body <script>: from the gate grammars to the end of cmd_gate.
+gate_body() {
+  awk '/^gate_interval_re=/ { on = 1 } on { print } on && /^cmd_gate\(\)/ { c = 1 } c && /^}$/ { exit }' "$1"
+}
+
+@test "the gate body equals gitbash-tagged.sh's but for the three names" {
+  local mine twin
+  mine="$(gate_body "$G")"
+  twin="$(gate_body "$PLUGIN_ROOT/scripts/ci/gitbash-tagged.sh" \
+    | sed -e 's/Git Bash tagged files/bats shards/g' -e 's/Git Bash shard /bats shard /g' \
+          -e 's/gitbash-tagged: gate:/suite-gate: gate:/g')"
+  [ "$(wc -l <<<"$mine")" -gt 100 ]   # the extraction found the whole body
+  [ "$mine" = "$twin" ]
+}

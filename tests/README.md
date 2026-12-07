@@ -80,8 +80,9 @@ hermeticity defect in that test; fix the test, do not set `suite_jobs = 1`.
 ## Suite timing
 
 `scripts/ci/suite-timing.sh` (#1266) measures what this suite costs and where the
-time goes: per file, per test, per CI shard. It only observes. It changes no test,
-no shard assignment and no gate, and it runs on Linux only (it reads `/proc` and
+time goes: per file, per test, per CI shard. It only observes. It changes no test
+and no gate; only `ci-weights` writes the table the CI shard placement reads, a table
+that balances shards and never selects. It runs on Linux only (it reads `/proc` and
 bash's `EPOCHREALTIME`). Its subcommands are `profile` and `report` (one bats
 process per file, one file at a time), `table` (the data file),
 `setup-cost` (what each test pays before and around its body), `host` (CPU
@@ -234,8 +235,8 @@ median of the slowest shard over 9 green runs: 845 s
 
 ### Ranking and choice (#1034)
 
-#1034 cut CI's slowest bats shard; this records what the numbers above ranked and what
-was chosen. Its local runs used the recipe's steps 1, 2 and the first line of 6, at 6
+#1034 sets out to cut CI's slowest bats shard; this records what the numbers above
+ranked and predicted, and what was chosen. No fourteen-shard run is measured here yet. Its local runs used the recipe's steps 1, 2 and the first line of 6, at 6
 jobs, on the box of the 2026-12-04 baseline.
 
 | Shape | Sum | Balanced share | Largest files (none is above the share) |
@@ -247,7 +248,7 @@ jobs, on the box of the 2026-12-04 baseline.
   files' 2137 s of wall (7.6%; `doctor.bats` is highest at 15%).
 - Locally, six workers cannot beat 6720 / 6 = 1120 s, and the measured 1650 s is about
   70 s of serial test gathering, 56 s of pytest and a bats leg 1.31x the uncontended
-  schedule on this 4-core, 8-thread box. The floor at 6 jobs is near 1600 s; file order
+  schedule on the baseline box (4 cores, 8 threads). The floor at 6 jobs is near 1600 s; file order
   could buy 3%.
 - In CI, `mergemr.bats` ran its 483 s of tests in one stream, so the shard that held
   it could not finish under about 490 s in any shape.
@@ -266,8 +267,9 @@ shards and more):
 
 Chosen: split `mergemr.bats` into four files along its section headings (the same 191
 test names); place files by cost with `scripts/ci/suite-shard.sh` from
-`scripts/ci/suite-weights.txt` (table weights go from max/min 1.47 to 1.02, and a new
-file no longer shifts the heavy ones); fourteen shards of 2 jobs (twelve's margin is
+`scripts/ci/suite-weights.txt` (run 47478423089's position split had shard sums of
+max/min 1.47; the table's own fourteen-shard loads are 313 to 314 s, and a new file no
+longer shifts the heavy ones); fourteen shards of 2 jobs (twelve's margin is
 spent by growth: the suite grew 3.5% in two days); one required `bats shards` gate
 (`scripts/ci/suite-gate.sh`), so a later count needs no ruleset edit. Not chosen:
 cheaper per-test setup (at most 7.6% of the largest files), longest-first order in
@@ -283,7 +285,7 @@ raw shard sums measure the runners as much as the split: `ci-files` grades balan
 within one CPU model. Its `priced:` line is the table's own view of the membership: at
 the commit the run tested it is the sharder's load, near 1.00 by construction, so it
 grades nothing; set against each shard's summed seconds it shows a stale table.
-The table's own check (U2): the fourteen-shard placement priced with PR run
+One run's ranking holds for another: the fourteen-shard placement priced with PR run
 47476879727's per-file seconds spreads 1.29 max/min, 1.04 once that run's one EPYC
 shard is scaled to the Xeon class.
 
@@ -291,6 +293,9 @@ The table is `ci-weights` on master run 47478423089, with `mergemr.bats` replace
 four rows summed from that run's per-test times by part; the table's header holds both
 commands. Refresh it from any green master run and replace the whole file. A file with
 no row weighs 15 s and its shard's log names it, so nothing reddens for a missing row.
+Refresh it, in its own pull request, when a master run's shard logs name more than five
+`unlisted` files, or when `ci-shards` puts the median slowest shard of recent green
+master runs above 300 s.
 
 The local target is revised, the one allowed revision: from "at most 900 s" to "the
 after-run is at most 1.05 x the before-run, same box, base and job count", reported as
@@ -298,6 +303,7 @@ no regression beyond the measured band (one pair supports no finer verdict). 900
 would take about 45% less work per test, and the only work-cutting candidate is worth
 under 8%; the local wall is a follow-up issue.
 
-Before-run W0, 2026-12-06: `7a847c8`, this box (`nproc` 8, i7-6770HQ), 6 jobs, wall
-1660 s, rc 0; bats 6209 of 6209, pytest 3512 passed. The after-run W1, taken at the
-pull request's final head, is in its description.
+The before-run, 2026-12-06: `7a847c8`, the baseline box (`nproc` 8, i7-6770HQ), 6
+jobs, wall 1660 s, rc 0; bats 6209 of 6209, pytest 3512 passed. The after-run, taken at
+the pull request's final head, is in its description; the measured after-tables are a
+follow-up for this section.
