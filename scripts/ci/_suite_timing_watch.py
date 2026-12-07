@@ -33,6 +33,7 @@ import os
 import select
 import signal
 import sys
+import threading
 import time
 
 PR_SET_CHILD_SUBREAPER = 36
@@ -192,7 +193,9 @@ class Watch:
         self.pump = None
         self.scratch_dirs = set()
         self.env_seen = {}     # (pid, starttime, comm) -> scratch dir or None
-        self.last_scratch = None
+        self.scratch_lock = threading.Lock()
+        self.walker = None
+        self.walk_stop = threading.Event()
         self.cg = a.cgroup_dir or (own_cgroup_dir() if a.mode == "cgroup" else None)
         self.series = None
         self.t0 = None
@@ -258,10 +261,8 @@ class Watch:
                 self.anon = max(self.anon or 0, anon)
         if pump is not None:
             self.pump = max(self.pump or 0, pump)
+        self.find_scratch(procs, desc)
         now = time.monotonic()
-        if self.last_scratch is None or now - self.last_scratch >= 1.0:
-            self.last_scratch = now
-            self.sample_scratch(procs, desc)
         self.samples += 1
         if self.series:
             used, cached = meminfo()
@@ -273,7 +274,8 @@ class Watch:
         data = read_bytes("/proc/%d/cmdline" % pid)
         return bool(data) and any(arg.endswith(PUMP_SUFFIX) for arg in data.split(b"\0"))
 
-    def sample_scratch(self, procs, desc):
+    def find_scratch(self, procs, desc):
+        """Note each new descendant's BATS_RUN_TMPDIR; the walker thread sizes them."""
         for pid in desc:
             comm, _, _, start = procs[pid]
             key = (pid, start, comm)
@@ -288,10 +290,23 @@ class Watch:
                         break
             self.env_seen[key] = found
             if found:
-                self.scratch_dirs.add(found)
-        if self.scratch_dirs:
-            total = sum(tree_bytes(d) for d in self.scratch_dirs if os.path.isdir(d))
-            self.scratch = max(self.scratch or 0, total // 1024)
+                with self.scratch_lock:
+                    self.scratch_dirs.add(found)
+        if self.scratch_dirs and self.walker is None:
+            self.walker = threading.Thread(target=self.walk_scratch, daemon=True)
+            self.walker.start()
+
+    def walk_scratch(self):
+        # Off the sampling loop: a run's tree can take seconds to walk (a mem-run inside
+        # a suite inherits the whole suite's BATS_RUN_TMPDIR), and an inline walk would
+        # stall sampling, reaping and the leftover deadline. One walk at most every 1 s.
+        while not self.walk_stop.is_set():
+            with self.scratch_lock:
+                dirs = list(self.scratch_dirs)
+            total = sum(tree_bytes(d) for d in dirs if os.path.isdir(d))
+            with self.scratch_lock:
+                self.scratch = max(self.scratch or 0, total // 1024)
+            self.walk_stop.wait(1.0)
 
     # -- the run ------------------------------------------------------------
     def run(self):
@@ -354,6 +369,9 @@ class Watch:
         rc = os.waitstatus_to_exitcode(st) if hasattr(os, "waitstatus_to_exitcode") else (st >> 8)
         if rc < 0:
             rc = 128 - rc
+        self.walk_stop.set()   # a walk in flight is abandoned: scratch keeps the last finished one
+        with self.scratch_lock:
+            scratch = self.scratch
         self_kb = None
         for line in (read_bytes("/proc/self/status") or b"").splitlines():
             if line.startswith(b"VmHWM:"):
@@ -362,7 +380,7 @@ class Watch:
             a.label, rc, wall_ms, a.mode, kb(self.peak), kb(self.anon),
             kb(self.cache) if a.mode == "cgroup" else "-",
             kb(self.cache_end) if a.mode == "cgroup" else "-",
-            kb(self.scratch), kb(self.pump), left, self.samples, kb(self_kb))
+            kb(scratch), kb(self.pump), left, self.samples, kb(self_kb))
         with open(a.record, "a") as f:
             f.write(rec)
         if self.series:
