@@ -13,8 +13,8 @@
 
 # A tag line, matched case-insensitively against a CR-stripped line: the regex of the
 # malformed-line detector in scripts/ci/gitbash-tagged.sh, byte for byte (pinned by
-# tests/mergemr.bats). It is wider than that script's selection regex on purpose: a
-# line the detector would call malformed is a tag line someone edited.
+# tests/mergemr-selfcert.bats). It is wider than that script's selection regex on
+# purpose: a line the detector would call malformed is a tag line someone edited.
 SELFCERT_TAG_RE='^[[:space:]]*#.*file_tags.*gitbash'
 
 # The paths selfcert_paths names in SELFCERT_LIST before it counts the rest.

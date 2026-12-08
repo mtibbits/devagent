@@ -74,6 +74,7 @@ _checklist_line_re='^- \[(.)\][[:space:]]+([0-9]+)\.[[:space:]]+([A-Za-z][A-Za-z
 #
 # _checklist_active_start: line number of the last `## Revision` heading, or 0
 # when the checklist has no revision headings (legacy/none → operate file-wide).
+# The same program as _checklist_active_into's (#1199): change both together.
 _checklist_active_start() {
   awk '/^## Revision / { last = NR } END { print last + 0 }' "$1"
 }
@@ -97,20 +98,68 @@ checklist_revision_number() {
 # fall-through while readers keep relying on it; changing the 0 contract must
 # update that guard.
 _checklist_scope_start() {
-  local file="$1" target="$2" start
-  start="$(_checklist_active_start "$file")"
-  if (( start > 0 )) && awk -v start="$start" -v t="$target" '
-      NR > start && match($0, /^- \[.\][ \t]+[0-9]+\./) {
-        num = substr($0, RSTART, RLENGTH)
-        sub(/^- \[.\][ \t]+/, "", num); sub(/\.$/, "", num)
-        if (num == t) { found = 1; exit }
+  _checklist_scope_into "$1" "$2" num
+  printf '%s\n' "$_CL_START"
+}
+
+# #1199: the SETTERS every reader and writer below calls bare (each lookup was
+# a nested $( … ) and two awk runs: 4 forks; now 1). Copy the globals into
+# locals on the next line: a nested lookup overwrites them. Both always return
+# 0; when awk fails (an unreadable or missing file) they set 0, which is what
+# the callers read of the wrapper's empty output. Unlike `x="$(wrapper)"`, a
+# set -e caller therefore does not exit at the lookup: the next read of the
+# file reports it (a second awk message). Every caller today captures in
+# $( … ) or adds || true, so none relied on the exit.
+#
+# _checklist_active_into <file>: _CL_ACTIVE = _checklist_active_start's answer,
+# by the same program (change both together). Its own heading-only run, not a
+# scope pass: the scope pass's row match
+# warns on invalid multibyte data under gawk and a UTF-8 locale, where today's
+# active lookup is silent.
+_checklist_active_into() {
+  _CL_ACTIVE="$(awk '/^## Revision / { last = NR } END { print last + 0 }' "$1")" || _CL_ACTIVE=0
+  [ -n "$_CL_ACTIVE" ] || _CL_ACTIVE=0
+  return 0
+}
+
+# _checklist_scope_into <file> <target> num|name: in ONE awk run,
+# _CL_ACTIVE = _checklist_active_start's answer and _CL_START =
+# _checklist_scope_start's (num) or _checklist_scope_start_by_name's (name):
+# the active-block start when <target> is a row of the active block, else 0.
+# The same regexes and -v passing as those programs. The file is read twice
+# in the one run: the first read (NR == FNR) finds the last `## Revision `
+# heading, the second row-matches only the lines after it, and only when one
+# exists, stopping at the first hit: the exact lines the two-program form
+# matched, at their own FNR. Matching every row in one read instead warns on
+# invalid multibyte data (gawk, UTF-8 locale) in rows the old form never read:
+# an older revision block, or a file with no heading (#1199 review). An
+# unreadable or missing file fails at the first open, before any rule runs, so
+# gawk's message is the old form's, once.
+_checklist_scope_into() {
+  local out
+  out="$(awk -v t="$2" -v mode="$3" '
+    NR == FNR { if (/^## Revision /) last = FNR; next }
+    found || last == 0 || FNR <= last { next }
+    mode == "name" {
+      if (match($0, /^- \[.\][ \t]+[0-9]+\.[ \t]+[A-Za-z][A-Za-z0-9_-]*/)) {
+        seg = substr($0, RSTART, RLENGTH)
+        sub(/^- \[.\][ \t]+[0-9]+\.[ \t]+/, "", seg)
+        if (seg == t) found = 1
       }
-      END { exit (found ? 0 : 1) }
-    ' "$file"; then
-    printf '%s\n' "$start"
-  else
-    printf '0\n'
-  fi
+      next
+    }
+    match($0, /^- \[.\][ \t]+[0-9]+\./) {
+      num = substr($0, RSTART, RLENGTH)
+      sub(/^- \[.\][ \t]+/, "", num); sub(/\.$/, "", num)
+      if (num == t) found = 1
+    }
+    END { a = last + 0; print a, ((a > 0 && found) ? a : 0) }
+  ' "$1" "$1")" || out=""
+  case "$out" in
+    *' '*) _CL_ACTIVE="${out%% *}" _CL_START="${out#* }" ;;
+    *)     _CL_ACTIVE=0 _CL_START=0 ;;
+  esac
+  return 0
 }
 
 # _checklist_scope_start_by_name: the active-block start line IF the target step
@@ -123,26 +172,14 @@ _checklist_scope_start() {
 # to stay mawk-safe (#73). start=0 (no revision headings, or the name is absent
 # from the active block) preserves the legacy file-wide first-match.
 _checklist_scope_start_by_name() {
-  local file="$1" target="$2" start
-  start="$(_checklist_active_start "$file")"
-  if (( start > 0 )) && awk -v start="$start" -v t="$target" '
-      NR > start && match($0, /^- \[.\][ \t]+[0-9]+\.[ \t]+[A-Za-z][A-Za-z0-9_-]*/) {
-        seg = substr($0, RSTART, RLENGTH)
-        sub(/^- \[.\][ \t]+[0-9]+\.[ \t]+/, "", seg)
-        if (seg == t) { found = 1; exit }
-      }
-      END { exit (found ? 0 : 1) }
-    ' "$file"; then
-    printf '%s\n' "$start"
-  else
-    printf '0\n'
-  fi
+  _checklist_scope_into "$1" "$2" name
+  printf '%s\n' "$_CL_START"
 }
 
 checklist_current_step() {
   local file="$1" line glyph num found="" start ln=0
   [[ -f "$file" ]] || die "checklist_current_step: no such file '$file'"
-  start="$(_checklist_active_start "$file")"
+  _checklist_active_into "$file"; start="$_CL_ACTIVE"
   while IFS= read -r line; do
     ln=$((ln + 1))
     (( ln > start )) || continue
@@ -165,7 +202,7 @@ checklist_current_step() {
 
 checklist_step_state() {
   local file="$1" target="$2" line start ln=0
-  start="$(_checklist_scope_start "$file" "$target")"
+  _checklist_scope_into "$file" "$target" num; start="$_CL_START"
   while IFS= read -r line; do
     ln=$((ln + 1))
     (( ln > start )) || continue
@@ -189,7 +226,7 @@ checklist_step_state() {
 # file-wide (legacy checklists / names unique to revision 1).
 checklist_step_state_by_name() {
   local start
-  start="$(_checklist_scope_start_by_name "$1" "$2")"
+  _checklist_scope_into "$1" "$2" name; start="$_CL_START"
   _checklist_state_by_name_after "$1" "$start" "$2"
 }
 
@@ -199,7 +236,7 @@ checklist_step_state_by_name() {
 # that fallback because the #149/#242 gates and the #589 mark guard rely on it.
 checklist_active_step_state_by_name() {
   local start
-  start="$(_checklist_active_start "$1")"
+  _checklist_active_into "$1"; start="$_CL_ACTIVE"
   _checklist_state_by_name_after "$1" "$start" "$2"
 }
 
@@ -230,7 +267,7 @@ _checklist_state_by_name_after() {
 checklist_step_num_by_name() {
   local file="$1" target="$2" line ln=0 start
   [[ -f "$file" ]] || return 1
-  start="$(_checklist_scope_start_by_name "$file" "$target")"
+  _checklist_scope_into "$file" "$target" name; start="$_CL_START"
   while IFS= read -r line; do
     ln=$((ln + 1))
     (( ln > start )) || continue
@@ -266,7 +303,7 @@ checklist_nonterminal_by_names() {
 
 checklist_step_name() {
   local file="$1" target="$2" line start ln=0
-  start="$(_checklist_scope_start "$file" "$target")"
+  _checklist_scope_into "$file" "$target" num; start="$_CL_START"
   while IFS= read -r line; do
     ln=$((ln + 1))
     (( ln > start )) || continue
@@ -489,7 +526,8 @@ checklist_mark_line() {
     NR == ln && match($0, /^- \[.\][ \t]+[0-9]+\./) { found = 1 }
     END { exit (found ? 0 : 1) }
   ' "$file" || die "checklist_mark_line: line $line of '$file' is not a checklist step row"
-  tmp="$(mktemp "$(dirname "$file")/.tmp.XXXXXX")"
+  devagent_parent_into tmp "$file"   # #1199: the same directory, no dirname fork
+  tmp="$(mktemp "$tmp/.tmp.XXXXXX")"
   if awk -v ln="$line" -v glyph="$glyph" '
       NR == ln && match($0, /^- \[.\][ \t]+[0-9]+\./) { sub(/^- \[.\]/, "- [" glyph "]") }
       { print }
@@ -533,24 +571,25 @@ checklist_mark() {
     fi
   fi
   local tmp start active
-  start="$(_checklist_scope_start "$file" "$target")"
+  _checklist_scope_into "$file" "$target" num; start="$_CL_START"
   # #589: name-less, fell through file-wide, the file HAS revision blocks, and the
   # number exists somewhere => it lives only in an OLDER block and the write would
   # flip that row silently. A number absent everywhere is left to the post-write
   # `not found` die below (a diagnostic must not assert a row that does not exist).
   # The resolver keeps its 0=file-wide return (readers depend on it); a
   # name-passing caller was already row-confirmed by the #558 guard above.
-  # `|| true`: under an errexit caller a failing awk here must fall through to
-  # the write's own `awk failed` die below, not exit with a bare rc.
+  # The setter returns 0 even when its awk fails, so under an errexit caller the
+  # failure falls through to the write's own `awk failed` die below, not a bare rc.
   if [[ -z "$expect_name" && "$start" == "0" ]]; then
-    active="$(_checklist_active_start "$file" || true)"
+    _checklist_active_into "$file"; active="$_CL_ACTIVE"
     if (( active > 0 )) && checklist_step_state "$file" "$target" >/dev/null; then
       die "checklist_mark: refusing a name-less mark of step $target in '$file': that number is absent from the active revision block, so the write would flip an OLDER revision's row (#589). Pass the step name as the 4th argument, or use scripts/checklist-mark.sh --by-name <issue-dir> <name> '$glyph'."
     fi
   fi
   # #329: same-dir temp → mv is an atomic rename on one filesystem (a bare
   # tmpfs mktemp + cross-fs mv can leave a TRUNCATED checklist on a mid-mv crash).
-  tmp="$(mktemp "$(dirname "$file")/.tmp.XXXXXX")"
+  devagent_parent_into tmp "$file"   # #1199: the same directory, no dirname fork
+  tmp="$(mktemp "$tmp/.tmp.XXXXXX")"
   if awk -v target="$target" -v glyph="$glyph" -v start="$start" '
     {
       # POSIX 2-arg match() (gawk 3-arg capture array is non-portable: mawk
@@ -593,8 +632,9 @@ checklist_mark_by_name() {
   local file="$1" target="$2" glyph="$3" tmp start now
   [[ -f "$file" ]] || die "checklist_mark_by_name: no such file '$file'"
   _checklist_valid_glyph "$glyph" || die "checklist_mark_by_name: bad glyph '$glyph'"
-  start="$(_checklist_scope_start_by_name "$file" "$target")"
-  tmp="$(mktemp "$(dirname "$file")/.tmp.XXXXXX")"
+  _checklist_scope_into "$file" "$target" name; start="$_CL_START"
+  devagent_parent_into tmp "$file"   # #1199: the same directory, no dirname fork
+  tmp="$(mktemp "$tmp/.tmp.XXXXXX")"
   if awk -v target="$target" -v glyph="$glyph" -v start="$start" '
     {
       if (NR > start && match($0, /^- \[.\][ \t]+[0-9]+\.[ \t]+[A-Za-z][A-Za-z0-9_-]*/)) {
@@ -641,7 +681,7 @@ checklist_next_actionable() {
   local file="$1"
   local after="${2:-0}"
   local start
-  start="$(_checklist_active_start "$file")"
+  _checklist_active_into "$file"; start="$_CL_ACTIVE"
   awk -v after="$after" -v start="$start" '
     NR > start && match($0, /^- \[.\] +[0-9]+\./) {
       # POSIX 2-arg match() + substr() (mawk has no 3-arg capture array).
@@ -699,8 +739,8 @@ stuck_kind() {
 }
 
 # stuck_header_value <file> <key> — #962: the shared reader of a STUCK-shaped
-# header (a STUCK or a question record; status.sh, preship-verified-head.sh,
-# reap.sh and portfolio.py still read theirs by hand): the first non-empty `<key>:` value in
+# header (a STUCK or a question record; preship-verified-head.sh and
+# portfolio.py still read theirs by hand): the first non-empty `<key>:` value in
 # the lines before the first blank line or `## ` heading, CR and surrounding
 # blanks stripped. Prints nothing when there is none or the file is unreadable.
 stuck_header_value() {
@@ -713,11 +753,13 @@ stuck_header_value() {
     }' "$1" 2>/dev/null
 }
 
-# ---- the STUCK writer (#909) -------------------------------------------------
-# One header for every STUCK writer (question_render keeps its own printf until
-# #972; tests/stuck-format.bats holds it to stuck_render). The header has no
-# blank line, so stuck_header_value and stuck_kind read all of it, and
-# `Created:` stays its last line, where Gantry's read_stuck looks for it.
+# ---- the STUCK writer (#909, #972) -------------------------------------------
+# One header for every STUCK writer; question_render prints its header through
+# stuck_render too (#972; tests/stuck-format.bats pins the bytes). The header has
+# no blank line, so stuck_header_value and stuck_kind read all of it. An optional
+# kind leads it (`Kind:`), and an optional body follows it after exactly one blank
+# line, where those readers stop. `Created:` is the last line, where Gantry's
+# read_stuck looks for it, only when there is no kind and no body.
 
 # stuck_last_good <checklist> <N>: the nearest earlier [x] row as `<M> <name>`,
 # or `(none)`; per number, active block first, else the first row in the whole
@@ -735,19 +777,43 @@ stuck_last_good() {
   printf '(none)\n'
 }
 
-# stuck_render <N> <name> <reason> <last-good> <created>: the four header lines.
+# stuck_render <N> <name> <reason> <last-good> <created> [<kind>]: the four
+# header lines; with <kind>, `Kind:        <kind>` comes first.
 stuck_render() {
+  [[ -z "${6:-}" ]] || printf 'Kind:        %s\n' "$6"
   printf 'Step:        %s %s\nReason:      %s\nLast good:   %s\nCreated:     %s\n' \
     "$1" "$2" "$3" "$4" "$5"
 }
 
-# stuck_write <issue-dir> <N> <name> <reason> <last-good>: <issue-dir>/STUCK =
-# stuck_render … "$(date -Iseconds)", by a plain `>` redirect (no temp file and
-# rename: #972 owns the atomic replace, and must keep the umask mode). 0, or 1.
+# stuck_umask_mode: the mode a new file gets under the current umask, in octal
+# (what a plain `>` gives STUCK; mktemp's own 0600 is not it).
+stuck_umask_mode() { printf '%o\n' "$(( 0666 & ~8#$(umask) ))"; }
+
+# stuck_write <issue-dir> <N> <name> <reason> <last-good> [<kind> [<body-file>]]:
+# <issue-dir>/STUCK = stuck_render … "$(date -Iseconds)" [<kind>], then, with a
+# body file, one empty line and the file's bytes (#972). The text is rendered
+# into a temp beside STUCK, given the umask mode and renamed over STUCK (5 tries
+# 0.2 s apart: a Windows rename can fail while a reader holds the target open,
+# W:d-749); when every rename fails it is written with a plain `>`. A symlinked
+# or non-regular STUCK is refused, never written through. The temp is always
+# removed; a writer killed before the rename can leave a `.tmp.*` beside STUCK.
+# 0, or 1 with `stuck_write: cannot write <issue-dir>/STUCK` on stderr.
 stuck_write() {
-  local dir="$1" created
-  created="$(date -Iseconds)" || return 1
-  stuck_render "$2" "$3" "$4" "$5" "$created" > "$dir/STUCK" || return 1
+  local dir="$1" kind="${6:-}" body="${7:-}" s="$1/STUCK" created tmp="" try rc=1
+  if created="$(date -Iseconds)" && tmp="$(mktemp "$dir/.tmp.XXXXXX" 2>/dev/null)" \
+     && { stuck_render "$2" "$3" "$4" "$5" "$created" "$kind" \
+            && { [[ -z "$body" ]] || { printf '\n' && cat -- "$body"; }; }; } > "$tmp" \
+     && chmod "$(stuck_umask_mode)" "$tmp" \
+     && ! [[ -L "$s" || ( -e "$s" && ! -f "$s" ) ]]; then
+    for try in 1 2 3 4 5; do
+      mv -f -- "$tmp" "$s" 2>/dev/null && return 0
+      [[ "$try" == 5 ]] || sleep 0.2
+    done
+    cat -- "$tmp" > "$s" && rc=0
+  fi
+  [[ -z "$tmp" ]] || rm -f -- "$tmp"
+  (( rc == 0 )) || printf 'stuck_write: cannot write %s\n' "$s" >&2
+  return "$rc"
 }
 
 # hold_guard <caller> <issue-dir> — #963: returns 0 unless the issue is held on

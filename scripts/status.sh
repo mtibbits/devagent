@@ -60,7 +60,9 @@ _print_one() {
     fi
     if [[ -n "$issue_dir" && -f "$issue_dir/STUCK" ]]; then
       local reason
-      reason="$(awk -F': *' '/^Reason:/{ $1=""; sub(/^ /,""); print; exit }' "$issue_dir/STUCK")"
+      # The shared header reader (#909): verbatim, so a Reason holding ": " (a
+      # watchdog STUCK's always does, #972) is not re-joined field by field.
+      reason="$(stuck_header_value "$issue_dir/STUCK" Reason)" || reason=""
       echo "  STUCK: $reason"
     fi
     # #1244: what waits on the operator in the active issue. The file tests

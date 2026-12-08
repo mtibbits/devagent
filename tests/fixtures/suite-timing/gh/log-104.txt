@@ -1,0 +1,20 @@
+pytest	UNKNOWN STEP	﻿2026-12-01T04:00:00.0000001Z Current runner version: '2.338.2'
+bats shard 1 of 4	UNKNOWN STEP	﻿2026-12-01T04:00:00.0000001Z Current runner version: '2.338.2'
+bats shard 1 of 4	UNKNOWN STEP	2026-12-01T04:00:00.1234567Z shard 1/4: 72 files
+bats shard 1 of 4	UNKNOWN STEP	2026-12-01T04:00:01.1234567Z   tests/f1-0.bats
+bats shard 1 of 4	UNKNOWN STEP	2026-12-01T04:00:13.1234567Z 1..1
+bats shard 1 of 4	UNKNOWN STEP	2026-12-01T04:00:14.1234567Z ok 1 x
+bats shard 2 of 4	UNKNOWN STEP	﻿2026-12-01T04:00:00.0000001Z Current runner version: '2.338.2'
+bats shard 2 of 4	UNKNOWN STEP	2026-12-01T04:00:00.1234567Z   tests/f2-0.bats
+bats shard 2 of 4	UNKNOWN STEP	2026-12-01T04:00:12.1234567Z 1..1
+bats shard 2 of 4	UNKNOWN STEP	2026-12-01T04:00:13.1234567Z ok 1 x
+bats shard 3 of 4	UNKNOWN STEP	﻿2026-12-01T04:00:00.0000001Z Current runner version: '2.338.2'
+bats shard 3 of 4	UNKNOWN STEP	2026-12-01T04:00:00.1234567Z shard 3/4: 72 files
+bats shard 3 of 4	UNKNOWN STEP	2026-12-01T04:00:01.1234567Z   tests/f3-0.bats
+bats shard 3 of 4	UNKNOWN STEP	2026-12-01T04:00:13.1234567Z 1..1
+bats shard 3 of 4	UNKNOWN STEP	2026-12-01T04:00:14.1234567Z ok 1 x
+bats shard 4 of 4	UNKNOWN STEP	﻿2026-12-01T04:00:00.0000001Z Current runner version: '2.338.2'
+bats shard 4 of 4	UNKNOWN STEP	2026-12-01T04:00:00.1234567Z shard 4/4: 72 files
+bats shard 4 of 4	UNKNOWN STEP	2026-12-01T04:00:01.1234567Z   tests/f4-0.bats
+bats shard 4 of 4	UNKNOWN STEP	2026-12-01T04:00:13.1234567Z 1..1
+bats shard 4 of 4	UNKNOWN STEP	2026-12-01T04:00:14.1234567Z ok 1 x

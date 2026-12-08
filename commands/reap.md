@@ -47,8 +47,11 @@ Args: `[project]` (optional; defaults to active project)
 
 A question STUCK (`Kind: question`, a hold, #962) is not a candidate: it is a
 pending operator question, not a follow-up chore, and its body carries
-operator-facing prose and local paths (#963). Any other `STUCK`, of any kind
-but `question`, is a candidate as before.
+operator-facing prose and local paths (#963). A watchdog STUCK
+(`Kind: watchdog`, written by `watchdog.sh fire`, #972) is not one either: it
+is a kill record the operator clears, and its body carries a session id and
+local paths. Any other `STUCK`, of any kind but `question` or `watchdog`, is a
+candidate as before.
 
 ## Idempotence
 

@@ -2,7 +2,8 @@
 # #1046: _toml.py's batched reads for one-start config paths: get-each with
 # several keys (name-major records; one key stays byte-identical to #664) and
 # list-keys-many (one record per (file, table), each equal to list-keys' rc and
-# keys).
+# keys). #1199: get-each/get-many carry a CR or LF value as one escaped E
+# record, and `dump` prints every table path and every walkable key's record.
 
 bats_require_minimum_version 1.5.0   # run --separate-stderr
 load 'lib/bats-helpers'
@@ -79,17 +80,220 @@ x = "/p"'
   [ "${lines[4]}" = $'0\te\t' ]
 }
 
-@test "get-each: a CR/LF value under any key refuses the whole call (rc 3)" {
-  local f="$DA_HOME/e.toml"
-  printf '[project.a]\nsource_dir = "/a"\ndevdoc_dir = "/d"\n[project.b]\nsource_dir = "/b"\ndevdoc_dir = "x\\ny"\n' > "$f"
+# _hex_get <file> <dotted>: get's stdout minus its final LF, as hex bytes (the
+# text a value record must carry); rc is get's. Leaves get's stdout in
+# $BATS_TEST_TMPDIR/get.out.
+_hex_get() {
+  local rc=0
+  python3 "$TOML" get "$1" "$2" > "$BATS_TEST_TMPDIR/get.out" 2>/dev/null || rc=$?
+  head -c -1 "$BATS_TEST_TMPDIR/get.out" | od -An -tx1 | tr -d ' \n'
+  return "$rc"
+}
+
+# _hex_dec <escaped>: an E record's field decoded as the readers decode it
+# (printf -v … %b), as hex bytes.
+_hex_dec() {
+  local v
+  printf -v v '%b' "$1"
+  printf '%s' "$v" | od -An -tx1 | tr -d ' \n'
+}
+
+@test "get-each and get-many: a CR or LF value prints one E record whose %b decoding equals get's text" {
+  local f="$DA_HOME/e.toml" i
+  printf '[project.a]\nsource_dir = "/a"\ndevdoc_dir = "x\\ny\\\\n"\n[project.b]\nsource_dir = "/b"\ndevdoc_dir = "p\\rq\\tr\\n"\n' > "$f"
   run --separate-stderr python3 "$TOML" get-each "$f" project source_dir devdoc_dir
-  [ "$status" -eq 3 ] && [ -z "$output" ] || { echo "rc=$status out=$output"; false; }
-  printf '[project.a]\nsource_dir = "/a"\ndevdoc_dir = "x\\ry"\n' > "$f"
-  run --separate-stderr python3 "$TOML" get-each "$f" project source_dir devdoc_dir
-  [ "$status" -eq 3 ] && [ -z "$output" ] || { echo "rc=$status out=$output"; false; }
-  # the same value under a key not asked for is no refusal
+  [ "$status" -eq 0 ] && [ -z "$stderr" ] || { echo "rc=$status stderr=$stderr"; false; }
+  [ "${#lines[@]}" -eq 4 ] || { printf '%s\n' "$output" | cat -A; false; }
+  [ "${lines[0]}" = $'0\ta\t/a' ] && [ "${lines[2]}" = $'0\tb\t/b' ] || { printf '%s\n' "$output" | cat -A; false; }
+  # the escaped text, byte for byte (\ doubled; LF, CR, TAB as \n \r \t)
+  [ "${lines[1]}" = $'E\ta\tx\\ny\\\\n' ] && [ "${lines[3]}" = $'E\tb\tp\\rq\\tr\\n' ] \
+    || { printf '%s\n' "$output" | cat -A; false; }
+  [ "$(_hex_dec "${lines[1]#E$'\t'a$'\t'}")" = "$(_hex_get "$f" project.a.devdoc_dir)" ]
+  [ "$(_hex_dec "${lines[3]#E$'\t'b$'\t'}")" = "$(_hex_get "$f" project.b.devdoc_dir)" ]
+  run --separate-stderr python3 "$TOML" get-many "$f" project.a.devdoc_dir project.b.source_dir project.b.devdoc_dir
+  [ "$status" -eq 0 ] && [ -z "$stderr" ] || { echo "rc=$status stderr=$stderr"; false; }
+  [ "$output" = $'E\tproject.a.devdoc_dir\tx\\ny\\\\n\n0\tproject.b.source_dir\t/b\nE\tproject.b.devdoc_dir\tp\\rq\\tr\\n' ] \
+    || { printf '%s\n' "$output" | cat -A; false; }
+  # the same values under keys not asked for change nothing
   run --separate-stderr python3 "$TOML" get-each "$f" project source_dir
-  [ "$status" -eq 0 ] && [ "$output" = $'0\ta\t/a' ]
+  [ "$status" -eq 0 ] && [ "$output" = $'0\ta\t/a\n0\tb\t/b' ] || { echo "rc=$status out=$output"; false; }
+  run --separate-stderr python3 "$TOML" get-many "$f" project.a.source_dir
+  [ "$status" -eq 0 ] && [ "$output" = $'0\tproject.a.source_dir\t/a' ] || { echo "rc=$status out=$output"; false; }
+  # a NUL beside a CR/LF cannot round-trip through %b (it ends the value): still rc 3
+  printf '[project.a]\nsource_dir = "a\\u0000\\nb"\n' > "$f"
+  for i in get-each get-many; do
+    if [ "$i" = get-each ]; then
+      run --separate-stderr python3 "$TOML" get-each "$f" project source_dir
+    else
+      run --separate-stderr python3 "$TOML" get-many "$f" project.a.source_dir
+    fi
+    [ "$status" -eq 3 ] && [ -z "$output" ] || { echo "$i rc=$status out=$output"; false; }
+  done
+}
+
+# _SPECIALS: one value per class the dump and the readers must carry exactly.
+# Backslashes sit in a TOML literal string; the bytes are checked in the test.
+_SPECIALS='[s]
+lf = "a\nb"
+cr_in = "a\rb"
+tab = "a\tb"
+quotes = "say \"hi\" and '"'"'x'"'"'"
+cmdsub = "$(touch pwned) `id` ${HOME}"
+backslashes = '"'"'C:\a\\b\x41\c\0'"'"'
+nonascii = "ünï ß"
+nl_only = "\n"
+trailing_lf = "abc\n"
+cr_tail = "abc\r"
+crlf_tail = "abc\r\n"
+nul = "a\u0000b"
+nul_lf = "a\u0000\nb"
+ctl = "a\u001fb\u007fc"
+ctl_lf = "a\u001b\nb\u007f"
+"dot.key" = "x"
+"" = "empty-key"
+aot = [{a = 1}]
+int = 5
+bool = true
+float = 1.5
+dt = 1979-05-27T07:32:00Z
+arr = ["a", "b"]
+[s.nested.deep]
+k = "v"
+["top.dot"]
+k = "hidden"
+[[aot2]]
+x = 1'
+
+# _dump_check <file> <absent-probe>... -- <dotted>...: dump's value records
+# name exactly <dotted>..., in that order, and each equals get: 0 and E carry
+# get's text (E iff it holds CR or LF; E decoded by %b), R iff get exits 1 with
+# stderr or its text holds NUL. Each absent probe exits get 1 silently and has
+# no record. Leaves dump's stdout in $BATS_TEST_TMPDIR/dump.out.
+_dump_check() {
+  local f="$1" line code rest d k got want rc n=0 nul crlf
+  local -a absent=() want_keys=() keys=() recs=()
+  shift
+  while [ "$1" != -- ]; do absent+=("$1"); shift; done
+  shift
+  want_keys=("$@")
+  python3 "$TOML" dump "$f" > "$BATS_TEST_TMPDIR/dump.out" 2> "$BATS_TEST_TMPDIR/dump.err" \
+    || { echo "dump rc=$?"; cat "$BATS_TEST_TMPDIR/dump.err"; return 1; }
+  [ ! -s "$BATS_TEST_TMPDIR/dump.err" ] || { cat "$BATS_TEST_TMPDIR/dump.err"; return 1; }
+  while IFS= read -r line; do
+    [ "${line%%$'\t'*}" != T ] || continue
+    recs+=("$line")
+    rest="${line#*$'\t'}"
+    keys+=("${rest%%$'\t'*}")
+  done < "$BATS_TEST_TMPDIR/dump.out"
+  [ "${#keys[@]}" -eq "${#want_keys[@]}" ] && [ "${keys[*]}" = "${want_keys[*]}" ] \
+    || { echo "keys: ${keys[*]}"; echo "want: ${want_keys[*]}"; return 1; }
+  for line in "${recs[@]}"; do
+    code="${line%%$'\t'*}" rest="${line#*$'\t'}"
+    k="${rest%%$'\t'*}" d="${rest#*$'\t'}"
+    rc=0; want="$(_hex_get "$f" "$k")" || rc=$?
+    nul="$(tr -cd '\000' < "$BATS_TEST_TMPDIR/get.out" | wc -c)"
+    crlf="$(head -c -1 "$BATS_TEST_TMPDIR/get.out" | tr -cd '\r\n' | wc -c)"
+    case "$code" in
+      0) [ "$rc" -eq 0 ] && [ "$nul" -eq 0 ] && [ "$crlf" -eq 0 ] \
+           || { echo "$k: 0 record, get rc=$rc nul=$nul crlf=$crlf"; return 1; }
+         got="$(printf '%s' "$d" | od -An -tx1 | tr -d ' \n')" ;;
+      E) [ "$rc" -eq 0 ] && [ "$nul" -eq 0 ] && [ "$crlf" -gt 0 ] \
+           || { echo "$k: E record, get rc=$rc nul=$nul crlf=$crlf"; return 1; }
+         got="$(_hex_dec "$d")" ;;
+      R) [ "$rest" = "$k" ] || { echo "$k: R record carries a value: $line"; return 1; }
+         if [ "$nul" -eq 0 ]; then
+           rc=0; python3 "$TOML" get "$f" "$k" > /dev/null 2> "$BATS_TEST_TMPDIR/get.err" || rc=$?
+           [ "$rc" -eq 1 ] && [ -s "$BATS_TEST_TMPDIR/get.err" ] || { echo "$k: R record, get rc=$rc"; return 1; }
+         else
+           [ "$rc" -eq 0 ] || { echo "$k: NUL R record, get rc=$rc"; return 1; }
+         fi
+         n=$((n + 1)); continue ;;
+      *) echo "bad record: $line"; return 1 ;;
+    esac
+    [ "$got" = "$want" ] || { echo "$k: got $got want $want"; return 1; }
+    n=$((n + 1))
+  done
+  [ "$n" -eq "${#want_keys[@]}" ] || { echo "checked $n of ${#want_keys[@]}"; return 1; }
+  for k in "${absent[@]}"; do
+    rc=0; python3 "$TOML" get "$f" "$k" > /dev/null 2> "$BATS_TEST_TMPDIR/get.err" || rc=$?
+    [ "$rc" -eq 1 ] && [ ! -s "$BATS_TEST_TMPDIR/get.err" ] || { echo "probe $k: get rc=$rc"; return 1; }
+    for line in "${keys[@]}"; do [ "$line" != "$k" ] || { echo "probe $k has a record"; return 1; }; done
+  done
+}
+
+@test "dump: every walkable key's record equals get's rc and text" {
+  local f="$DA_HOME/d.toml"
+  printf '%s\n' "$_SPECIALS" > "$f"
+  # the literal string's backslashes reached the file as written
+  grep -qF "backslashes = 'C:\\a\\\\b\\x41\\c\\0'" "$f" || { grep backslashes "$f" | od -c; false; }
+  _dump_check "$f" nope s.nope s.dot.key s.dot top top.dot top.dot.k s.lf.x aot2.x -- \
+    s s.lf s.cr_in s.tab s.quotes s.cmdsub s.backslashes s.nonascii s.nl_only s.trailing_lf \
+    s.cr_tail s.crlf_tail s.nul s.nul_lf s.ctl s.ctl_lf s. s.aot s.int s.bool s.float s.dt s.arr \
+    s.nested s.nested.deep s.nested.deep.k aot2
+  # the classes the comparison covered, by code
+  [ "$(grep -c $'^E\t' "$BATS_TEST_TMPDIR/dump.out")" -eq 7 ]
+  [ "$(grep -c $'^R\t' "$BATS_TEST_TMPDIR/dump.out")" -eq 7 ]
+  [ "$(grep -c $'^0\t' "$BATS_TEST_TMPDIR/dump.out")" -eq 13 ]
+  printf '%s\n' "$_VARIETY" > "$f"
+  _dump_check "$f" project.q.source_dir.a project.p.paths.y -- \
+    project project.s project.s.source_dir project.s.devdoc_dir project.e project.e.source_dir \
+    project.i project.i.source_dir project.i.devdoc_dir project.t project.t.source_dir \
+    project.l project.l.source_dir project.u project.u.source_dir project.w project.w.source_dir \
+    project.q project.q.source_dir project.x project.x.source_dir project.x.source_dir.a \
+    project.p project.p.paths project.p.paths.x
+}
+
+@test "dump: T records equal list-tables' lines in order" {
+  local f="$DA_HOME/d.toml"
+  printf '%s\n' "$_SPECIALS" > "$f"
+  python3 "$TOML" dump "$f" | sed -n $'s/^T\t//p' > "$BATS_TEST_TMPDIR/t.out"
+  python3 "$TOML" list-tables "$f" > "$BATS_TEST_TMPDIR/t.ref"
+  cmp "$BATS_TEST_TMPDIR/t.out" "$BATS_TEST_TMPDIR/t.ref" \
+    || { cat "$BATS_TEST_TMPDIR/t.out"; echo ---; cat "$BATS_TEST_TMPDIR/t.ref"; false; }
+  [ "$(grep -c . "$BATS_TEST_TMPDIR/t.ref")" -eq 4 ]   # s, s.nested, s.nested.deep, top.dot
+  # every T record precedes every value record
+  python3 "$TOML" dump "$f" | cut -c1 | uniq | tr -d '\n' | grep -qx 'T[0ER]*'
+}
+
+@test "dump: an LF value that imitates another record yields one E record and no record for the imitated key" {
+  local f="$DA_HOME/d.toml"
+  printf '[project.p1]\nnote = "x\\n0\\tproject.p1.evil\\tboom"\n' > "$f"
+  run --separate-stderr python3 "$TOML" dump "$f"
+  [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr"; false; }
+  [ "$output" = $'T\tproject\nT\tproject.p1\nR\tproject\nR\tproject.p1\nE\tproject.p1.note\tx\\n0\\tproject.p1.evil\\tboom' ] \
+    || { printf '%s\n' "$output" | cat -A; false; }
+  [[ "$output" != *$'\n0\tproject.p1.evil'* ]]
+}
+
+@test "dump: exit 2 with get's stderr line on a missing or unparseable file; exit 3 on a table path or key holding LF; nothing on stdout" {
+  local f="$DA_HOME/d.toml" bad want
+  printf 'x = [\n' > "$f"
+  run --separate-stderr python3 "$TOML" dump "$f"
+  want="$(python3 "$TOML" get "$f" x 2>&1 >/dev/null)" || true   # get's rc 2 line
+  [ "$status" -eq 2 ] && [ -z "$output" ] && [ -n "$want" ] && [ "$stderr" = "$want" ] \
+    || { echo "rc=$status out=$output stderr=$stderr want=$want"; false; }
+  run --separate-stderr python3 "$TOML" dump "$DA_HOME/absent.toml"
+  want="$(python3 "$TOML" get "$DA_HOME/absent.toml" x 2>&1 >/dev/null)" || true
+  [ "$status" -eq 2 ] && [ -z "$output" ] && [ -n "$want" ] && [ "$stderr" = "$want" ] \
+    || { echo "rc=$status out=$output stderr=$stderr want=$want"; false; }
+  printf 'k = 1\n' > "$f"
+  run --separate-stderr python3 "$TOML" dump "$f" extra
+  [ "$status" -eq 2 ] && [ -z "$output" ] && [[ "$stderr" == *"usage: _toml.py dump <file>"* ]] \
+    || { echo "rc=$status out=$output stderr=$stderr"; false; }
+  # rc 3: a table path or a walkable key holding TAB, CR, LF or NUL
+  for bad in '[project."a\\nb"]\nk = 1' '[project."a\\tb"]\nk = 1' '["a\\rb"]\nk = 1' \
+             '[t]\n"a\\nb" = 1' '[t]\n"a\\tb" = 1' '"a\\rb" = 1' '[t]\n"a\\u0000b" = 1' \
+             '[t]\nok = 1\n[t."x\\ny".z]\nk = 1'; do
+    # shellcheck disable=SC2059  # $bad is a printf format on purpose
+    printf "ok = 1\n$bad\n" > "$f"
+    run --separate-stderr python3 "$TOML" dump "$f"
+    [ "$status" -eq 3 ] && [ -z "$output" ] && [[ "$stderr" == *"cannot be printed on one line"* ]] \
+      || { echo "[$bad] rc=$status out=$output stderr=$stderr"; false; }
+  done
+  # a key holding "." is not walkable: no record and no refusal, even when it holds LF
+  printf '[t]\n"a.b\\nc" = 1\n' > "$f"
+  run --separate-stderr python3 "$TOML" dump "$f"
+  [ "$status" -eq 0 ] && [ "$output" = $'T\tt\nR\tt' ] || { echo "rc=$status out=$output"; false; }
 }
 
 # _lk_rec <file> <table>: the record list-keys-many must print for that pair,

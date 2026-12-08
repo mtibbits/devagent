@@ -28,7 +28,8 @@ log_append() {
   # heading, so an EOF append would be lost. Trailing blank lines inside the
   # section are buffered so the new entry sits with the other log lines.
   # #329: same-dir temp → atomic rename (a cross-fs mv can truncate the log).
-  tmp="$(mktemp "$(dirname "$file")/.tmp.XXXXXX")"
+  devagent_parent_into tmp "$file"   # #1199: the same directory, no dirname fork
+  tmp="$(mktemp "$tmp/.tmp.XXXXXX")"
   # #1122: the line reaches awk through ENVIRON, never -v: -v processes escape
   # sequences, so a message holding `\n` (an mr.md line, a script's stderr) became
   # several lines and other backslashes vanished.

@@ -9,18 +9,40 @@
 # tests/test_plugin_versioning.py (semver version in plugin.json, none in the
 # marketplace entry, matching CHANGELOG section — #532 re-taken at go-public).
 #
-# Shape (2026-09-06): a serial `bats tests/` reached 14m58s on the 2-core runner
-# and was killed at the old 15-minute cap (master run 34005133521 ended at test
-# 2035 of 2039; pytest never ran). bats now runs as FOUR matrix shards: file i
-# (1-based, in byte-sorted tests/*.bats order) belongs to shard i mod 4, with
-# shard 4 taking the multiples of 4 — a new file joins a shard by position, so
-# there is no list to maintain. Each shard runs
-# `bats --jobs 2 --no-parallelize-within-files` (GNU parallel): files in a shard
-# run concurrently, tests within a file serially. Measured on the full 2052-test
-# suite: 2 workers across files is ~1.5x and green; within-file parallelism was
-# SLOWER (1.27x), so it stays off. From the serial profile the heaviest shard is
-# ~3.5 minutes; the 30-minute timeout is a ceiling, not a target. pytest (~3 s)
-# runs in its own job.
+# Shape history (2026-09-06): a serial `bats tests/` reached 14m58s on the 2-core
+# runner and was killed at the old 15-minute cap (master run 34005133521 ended at test
+# 2035 of 2039; pytest never ran), so bats was split into four matrix shards by
+# position. Measured then on the full 2052-test suite: 2 workers across files is
+# ~1.5x and green; within-file parallelism was SLOWER (1.27x), so it stays off.
+# 2026-12-03 (#1266): `--timing` and the `Host facts` step only observe; each
+# shard's log carries per-test times and the runner's `nproc` and CPU, read by
+# `scripts/ci/suite-timing.sh ci-files`.
+#
+# Shape (2026-12-06, #1034): fourteen matrix shards, each running
+# `bats --timing --jobs 2 --no-parallelize-within-files` (GNU parallel): files in a
+# shard run concurrently, tests within a file serially. scripts/ci/suite-shard.sh
+# picks each shard's files by cost from scripts/ci/suite-weights.txt (every file's
+# summed test seconds in master run 47478423089, at 7a847c8): largest first, ties by
+# path, each onto the least-loaded shard. A file with no row weighs 15 s (that run
+# summed 4182 s over 296 files) and its shard's log names it, so a new file needs no
+# table edit; a weight only balances, it never selects. Why fourteen: the position
+# split's slowest shard took a median of 820 s over the 30 green master runs before
+# 2026-12-06 (808 s over the latest nine), and the shard holding tests/mergemr.bats
+# (483 s of tests in one file, split into four by #1034) could not finish under about
+# 490 s in any shape; by cost, twelve shards predicted 270 to 280 s against the
+# 300 s target and fourteen about 235 s, which leaves room for the suite's growth
+# (3.5% in two days). A shard job spends about 35 s outside its bats step. Runners:
+# `nproc` is 4 on every shard runner of run 47478423089, so `--jobs 2` leaves two
+# vCPUs idle; no run at more jobs has been measured, and within-file parallelism has
+# not been re-measured on these runners. Two CPU models were seen (Intel Xeon
+# 6975P-C, AMD EPYC 7763; one EPYC shard ran 1.44x slower than the Xeon shards on one
+# file list); the `Host facts` step prints the runner's CPU and core count on every
+# run. The 30-minute timeout is a ceiling, not a target. pytest runs in its own job.
+# The `bats shards` job below is the one required status context for every shard,
+# so a later shard count needs no ruleset edit. The count's homes, changed together:
+# the matrix list, the gate's first argument, SHARDS in tests/test_test_workflow.py,
+# and the prose that quotes it (this comment, README.md, CONTRIBUTING.md,
+# tests/README.md, the changelog).
 name: test suite
 
 on:
@@ -33,13 +55,13 @@ permissions:
 
 jobs:
   bats:
-    name: bats shard ${{ matrix.shard }} of 4
+    name: bats shard ${{ matrix.shard }} of ${{ strategy.job-total }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
     steps:
       # #611: tests/potholes-seed-canary.bats measures the private-name
       # fixture at the merge base with origin/master; a fetch-depth:1 PR
@@ -59,21 +81,51 @@ jobs:
       # #565: bats registers @test names in a child process; without a UTF-8
       # locale a non-ASCII name can be silently skipped while still counted in
       # the plan. The runner happens to export one today — pin it rather than
-      # inherit it. Mechanism: README, "Running the test suite". The same
-      # LC_ALL makes `sort` bytewise, so the shard split below is deterministic.
+      # inherit it. Mechanism: README, "Running the test suite". suite-shard.sh
+      # pins the file order itself, whatever order find lists them in.
       - name: Run bats shard
         env:
           LC_ALL: C.UTF-8
           LANG: C.UTF-8
           SHARD: ${{ matrix.shard }}
-          SHARDS: 4
+          SHARDS: ${{ strategy.job-total }}
         run: |
-          mapfile -t files < <(find tests -maxdepth 1 -name '*.bats' | sort \
-            | awk -v n="$SHARDS" -v k="$SHARD" 'NR % n == k % n')
-          [ "${#files[@]}" -gt 0 ] || { echo "shard $SHARD/$SHARDS selected no files" >&2; exit 1; }
+          mapfile -t all < <(find tests -maxdepth 1 -name '*.bats')
+          list="$(scripts/ci/suite-shard.sh "$SHARD" "$SHARDS" scripts/ci/suite-weights.txt "${all[@]}")" \
+            || { echo "shard $SHARD/$SHARDS: no file list" >&2; exit 1; }
+          mapfile -t files <<<"$list"
           echo "shard $SHARD/$SHARDS: ${#files[@]} files"
           printf '  %s\n' "${files[@]}"
-          bats --jobs 2 --no-parallelize-within-files "${files[@]}"
+          bats --timing --jobs 2 --no-parallelize-within-files "${files[@]}"
+
+      - name: Host facts
+        if: always()
+        continue-on-error: true
+        run: scripts/ci/suite-timing.sh host
+
+  # The check job (#1034): the one required context for every bats shard, as
+  # gitbash.yml's `Git Bash tagged files` is for its shards. No needs: (a needs: job has
+  # no check run until its needs finish, #1197), so `bats shards` reads pending from the
+  # start of the run and goes green only when every shard job succeeded. Bounds: a shard
+  # running past 2100s (its 30-minute timeout plus 5 minutes) or not started after 1800s
+  # fails it; 70 minutes >= (1800 + 2100 + 300) / 60. The count is the matrix list's length.
+  gate:
+    name: bats shards
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Wait for every shard
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/suite-gate.sh 14 30 2100 1800
 
   pytest:
     runs-on: ubuntu-24.04

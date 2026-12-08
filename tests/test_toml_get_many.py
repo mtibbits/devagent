@@ -110,15 +110,31 @@ def test_no_key_is_usage_rc2():
         assert b"usage: _toml.py get-many <file> <dotted>..." in r.stderr, r.stderr
 
 
-def test_unframeable_key_or_value_is_rc3_with_empty_stdout():
+def test_unframeable_key_is_rc3_with_empty_stdout():
     with tempfile.TemporaryDirectory() as d:
-        f = _write(d, 'ok = "fine"\nlf = "a\\nb"\ncr = "a\\rb"\n')
-        for bad in ("lf", "cr", "a\tb", "a\nb", "a\rb"):
+        f = _write(d, 'ok = "fine"\nnl = "a\\u0000\\nb"\n')
+        # a TAB/CR/LF key cannot be framed; nor can a value holding NUL beside
+        # CR or LF (#1199: its E record would end at the NUL under printf %b)
+        for bad in ("nl", "a\tb", "a\nb", "a\rb"):
             # a good key first: nothing is printed unless every record frames
             r = _run("get-many", str(f), "ok", bad)
             assert r.returncode == 3, (bad, r.returncode, r.stderr)
             assert r.stdout == b"", (bad, r.stdout)
             assert repr(bad).encode("utf-8") in r.stderr, (bad, r.stderr)
+
+
+def test_cr_or_lf_value_is_one_escaped_E_record():
+    # #1199: carried, not refused. The escape is the codec the bash readers
+    # decode with printf %b: \ doubled; LF, CR, TAB as \n \r \t; other C0
+    # bytes and DEL as \xHH. The expected bytes are hand-written, and get's
+    # text is checked against the same value.
+    with tempfile.TemporaryDirectory() as d:
+        f = _write(d, 'ok = "fine"\nlf = "a\\nb\\\\"\ncr = "a\\rb\\t\\u001f\\u007f"\n')
+        r = _run("get-many", str(f), "ok", "lf", "cr")
+        assert r.returncode == 0, r.stderr
+        assert r.stdout == b"0\tok\tfine\nE\tlf\ta\\nb\\\\\nE\tcr\ta\\rb\\t\\x1f\\x7f\n", r.stdout
+        assert _run("get", str(f), "lf").stdout == b"a\nb\\\n"
+        assert _run("get", str(f), "cr").stdout == b"a\rb\t\x1f\x7f\n"
 
 
 def test_unprintable_value_is_1_record_while_get_exits_1():
