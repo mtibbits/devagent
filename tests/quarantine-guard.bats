@@ -18,9 +18,19 @@ setup() {
 
 teardown() { teardown_tmp_devagent_home; }
 
-# _drive_with <guard-fn> [<arg>…]: an entry point in miniature —
-# trust_entry_check, then <guard-fn> "drive" wid <arg>… on the next line, then
-# PROCEED. _drive [<issue-arg>] is the same with quarantine_guard.
+# _drive [<issue-arg>]: an entry point in miniature — trust_entry_check, then
+# quarantine_guard on the next line, then PROCEED.
+_drive() {
+  run --separate-stderr bash -c '
+    set -euo pipefail
+    for l in paths io config state active trust quarantine; do source "$PLUGIN_ROOT/scripts/lib/$l.sh"; done
+    trust_entry_check "drive" wid
+    quarantine_guard "drive" wid "${1:-}"
+    echo PROCEED' _ "$@"
+}
+
+# _drive_with <guard-fn> [<arg>…]: _drive with any guard function and every
+# argument passed through (#1047: a fourth argument, the scan declaration).
 _drive_with() {
   run --separate-stderr bash -c '
     set -euo pipefail
@@ -29,7 +39,6 @@ _drive_with() {
     "$1" "drive" wid "${@:2}"
     echo PROCEED' _ "$@"
 }
-_drive() { _drive_with quarantine_guard "$@"; }
 
 _msg() { quarantine_message_text="$(bash -c 'source "$PLUGIN_ROOT/scripts/lib/refusals.sh"; quarantine_message "$1"' _ "$KEY")"; }
 
