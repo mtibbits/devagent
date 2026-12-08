@@ -212,3 +212,44 @@ RED_LOG='bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" "$ISSUE_DIR" redm
     done <<< "$lines"
     [ "$n" -ge 9 ]
 }
+
+# ---- Task 8: spec, configuration, requirements, README, changelog --------------
+
+SPEC="$ROOT/docs/specs/2026-05-19-devagent-plugin-design.md"
+
+@test "#1265 configuration.md documents suite_schedule" {
+    grep -qE '^# suite_schedule += "final-head" +# optional \(#1265\)' "$ROOT/docs/configuration.md"
+    _has "$ROOT/docs/configuration.md" '"every-commit" (default) | "final-head"' 'docs/affected-tests.md' \
+        'Evidence'
+}
+
+@test "#1265 the spec says when steps 9-16 run the suite under each schedule" {
+    _has "$SPEC" 'suite_schedule' 'every-commit' 'final-head' 'suite-runs.log' 'failed_redteam' \
+        'scripts/suite-schedule.sh' 'docs/affected-tests.md'
+    n="$(grep -nF 'review and redmr re-run' "$SPEC" | head -1 | cut -d: -f1)"
+    [ -n "$n" ]
+    sed -n "$((n > 3 ? n - 3 : 1)),$((n + 3))p" "$SPEC" | grep -qF 'every-commit'
+    # The run log's grammar is in the run-suite section.
+    _has "$SPEC" '<start> head=<sha> bats=<B> pytest=<P> outcome=<O> wall_s=<N>'
+}
+
+@test "#1265 the spec's docs/ layout lists affected-tests.md" {
+    grep -qE '^│   ├── affected-tests\.md +# #1265' "$SPEC"
+}
+
+@test "#1265 requirements carry the opt-in and the run log" {
+    _has "$ROOT/docs/requirements.md" \
+        'or, for a project with `suite_schedule = "final-head"`, once before the redmr step completes.' \
+        "appends each started run's outcome to the issue's run log"
+    grep -qE '^- FR-146: ' "$ROOT/docs/requirements.md"
+    awk '/^- FR-146: /{f=1} f{print} f && /\}$/{exit}' "$ROOT/docs/requirements.md" | grep -qF '{refines: SR-18}'
+}
+
+@test "#1265 README names both schedules and the run log" {
+    _has "$ROOT/README.md" 'suite-runs.log' 'suite_schedule' 'every-commit' 'final-head'
+}
+
+@test "#1265 changelog fragment names the helper and the log" {
+    f="$ROOT/changelog.d/1265.md"
+    _has "$f" '- **Added: ' '- **Changed: ' 'suite-schedule.sh' 'suite-runs.log' '(#1265)'
+}
