@@ -251,24 +251,31 @@ to_crlf() {
   has "verdict pass"
 }
 
-@test "#1240 parse: an awk without interval expressions gives unknown, not a literal parse" {
-  # The lib probes the running awk with /^a{2}$/. This shim rewrites that probe
-  # to /^a\{2\}$/, which gawk reads as literal braces, the way an interval-less
-  # awk reads {2}; everything else runs on gawk unchanged.
+@test "#1240 parse: an awk without interval expressions parses the same" {
+  # mawk before 1.3.4-20200717 (Debian 12, Ubuntu 22.04) reads {n} as literal
+  # braces. This shim makes gawk do the same to every {n} and {n,m} in the program
+  # (gawk reads \{n\} as literal braces), so the parse must not depend on them.
   cat > "$SHIMBIN/awk" <<'SHIM'
 #!/usr/bin/env bash
-probe='/^a{2}$/' lit='/^a\{2\}$/'
 args=()
-for a in "$@"; do args+=("${a//"$probe"/"$lit"}"); done
+for a in "$@"; do
+  while [[ "$a" =~ ^(.*[^\\])\{([0-9]+(,[0-9]*)?)\}(.*)$ ]]; do
+    a="${BASH_REMATCH[1]}\\{${BASH_REMATCH[2]}\\}${BASH_REMATCH[4]}"
+  done
+  args+=("$a")
+done
 exec gawk "${args[@]}"
 SHIM
   chmod +x "$SHIMBIN/awk"
   run env PATH="$SHIMBIN:$PATH" awk 'BEGIN { print ("aa" ~ /^a{2}$/) }'
   [ "$output" = 0 ]   # the shim does what it claims
-  run env PATH="$SHIMBIN:$PATH" bash -c 'source "$1" && preship_report_parse "$2"' _ "$LIB" "$FX/colon-pass.md"
-  [ "$status" -eq 0 ]
-  has "verdict unknown"
-  has "why awk lacks interval expressions"
+  local f want
+  for f in colon-pass emdash-fail34 paren-carried carried-twice evidence-items; do
+    want="$(bash -c 'source "$1" && preship_report_parse "$2"' _ "$LIB" "$FX/$f.md")"
+    run env PATH="$SHIMBIN:$PATH" bash -c 'source "$1" && preship_report_parse "$2"' _ "$LIB" "$FX/$f.md"
+    [ "$status" -eq 0 ]
+    [ "$output" = "$want" ] || { printf '%s differs:\n%s\n--- want\n%s\n' "$f" "$output" "$want"; return 1; }
+  done
 }
 
 @test "#1240 parse: an unreadable file exits 2; an empty file is unknown with missing section 1" {

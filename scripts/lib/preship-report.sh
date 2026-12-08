@@ -21,20 +21,21 @@
 #
 # Sourcing has no side effects and uses no bash >= 4 construct at source time:
 # sow.sh and revise.sh source this file (register Issue-795). Strings reach awk
-# through ENVIRON, never awk -v (register: escapes); every regex is mawk-safe.
+# through ENVIRON, never awk -v (register: escapes); every regex is mawk-safe and
+# uses no interval expression ({n}), which mawk before 1.3.4-20200717 (Debian 12,
+# Ubuntu 22.04) reads as literal braces.
 
-# The parser program. It is passed to awk as an argument, so an interval-less
-# awk sees the same /^a{2}$/ probe the tests rewrite.
+# The parser program, passed to awk as an argument.
 # shellcheck disable=SC2016  # awk program: $0 and friends are awk's, not bash's
 _PRESHIP_PARSE_AWK='
 function clean(s) { sub(/\r$/, "", s); return s }
 function ctl(s) { gsub(CTL, "?", s); return s }
+function ishex(s, n) { return length(s) == n && s ~ /^[0-9a-f]+$/ }
 function isort(a, n,    i, j, t) {   # ascending numeric sort of a[1..n] (mawk has no asort)
   for (i = 2; i <= n; i++) { t = a[i]; for (j = i - 1; j >= 1 && a[j] + 0 > t + 0; j--) a[j + 1] = a[j]; a[j + 1] = t }
 }
 BEGIN {
   CTL = "[" sprintf("%c", 1) "-" sprintf("%c", 31) sprintf("%c", 127) "]"
-  nointerval = ("aa" ~ /^a{2}$/) ? 0 : 1
   fsize = ENVIRON["_PRESHIP_FSIZE"] + 0
   off = 0; infence = 0; cur = ""; nsec = 0; nb = 0; nh3 = 0; nev = 0; nvl = 0
   vfound = 0; model = "-"
@@ -73,7 +74,7 @@ BEGIN {
       if (match(tl, /^(PASS|FAIL|N\/A)/)) {
         st = substr(tl, 1, RLENGTH); tl = substr(tl, RLENGTH + 1)
         if (tl ~ /^ \([^()]*\)/ && tl !~ /^ \(carried from /) { match(tl, /^ \([^()]*\)/); tl = substr(tl, RLENGTH + 1) }
-        if (match(tl, /^ \(carried from [0-9a-f]{7}\)/)) tl = substr(tl, RLENGTH + 1)
+        if (match(tl, /^ \(carried from [0-9a-f]+\)/) && RLENGTH == 23) tl = substr(tl, RLENGTH + 1)
         if (tl !~ /^[ \t]*$/) st = ""
       }
     }
@@ -103,8 +104,9 @@ END {
     if (b ~ /^Tree at end: (clean|dirty)$/) tree = substr(b, 14)
     # With no Tree line, the Pinned head line is the nearest one: the report
     # then lacks the Tree line, not the Pinned one.
-    if (tree == "-" && b ~ /^Pinned head: ([0-9a-f]{40}|[0-9a-f]{64})$/) { pinned = substr(b, 14); pinoff = l2off }
-    else if (a ~ /^Pinned head: ([0-9a-f]{40}|[0-9a-f]{64})$/) { pinned = substr(a, 14); pinoff = l1off }
+    hb = substr(b, 14); ha = substr(a, 14)
+    if (tree == "-" && substr(b, 1, 13) == "Pinned head: " && (ishex(hb, 40) || ishex(hb, 64))) { pinned = hb; pinoff = l2off }
+    else if (substr(a, 1, 13) == "Pinned head: " && (ishex(ha, 40) || ishex(ha, 64))) { pinned = ha; pinoff = l1off }
   }
   # Section ends: the next boundary, the chosen Pinned head line, or EOF.
   for (i = 1; i <= nsec; i++) {
@@ -115,7 +117,6 @@ END {
   }
   # Verdict and the first failing rule, in the documented order.
   why = ""
-  if (nointerval) why = "awk lacks interval expressions"
   for (k = 1; k <= 5 && why == ""; k++) if (!(k in seen)) why = "missing section " k
   if (why == "" && dup != "") why = "duplicate section " dup
   if (why == "" && badoff != "") why = "unreadable heading at byte " badoff
