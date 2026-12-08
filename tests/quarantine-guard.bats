@@ -413,7 +413,7 @@ _msg_local1() { local1_message_text="$(bash -c 'source "$PLUGIN_ROOT/scripts/lib
 _empty_slot() {
   _tq unset "$STATE" active_issue
   _tq unset "$STATE" issue_dir
-  ! grep -qE '^(active_issue|issue_dir) *=' "$STATE"
+  if grep -qE '^(active_issue|issue_dir) *=' "$STATE"; then echo "_empty_slot: slot not empty" >&2; return 1; fi
   touch -d '2026-01-01 00:00' "$DEVDOC/Issue-8/checklist.md"
 }
 
@@ -672,7 +672,8 @@ _tree_sha() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum 
   grep -q '^events acme/widgets 7' "$QB_DIR/calls"
   [ "$(sed -n 2p "$D/QUARANTINE")" = "key $KEY" ]
   [ "$(_sha "$D/checklist.md")" = "$cl" ]
-  ! grep -qE '^issue-7 *=' "$STATE"
+  run grep -qE '^issue-7 *=' "$STATE"
+  [ "$status" -eq 1 ]
 }
 
 @test "guard: revise on a case-variant alias of a tracker-held issue is refused (#1047)" {
