@@ -82,13 +82,26 @@ command; the script reads them from files, and a reason from a file you write.
    non-zero exit print its stderr verbatim and STOP before any dispatch: the
    list could not be read, which is never "no required checks". When it prints
    nothing, the dispatch is unchanged.
+2c. **Keep the prior report (#1240)**, as its own Bash call:
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-preflight.sh" supersede <project> <Issue-N> "$ISSUE_DIR"`
+   moves an older `preship.md` into `analysis/`. Non-zero: mark the step `[!]` as
+   the failure protocol does, reason `preship: supersede failed: <its stderr line>`,
+   and STOP before any dispatch.
 3. **Dispatch** per the contract below. The checker authors the artifact and
    returns it; it cannot write files.
 4. **Write the returned body to `<issue-dir>/preship.md` VERBATIM.** Do not
    edit, summarize, or "fix" it — authorship stays with the checker, and a
    main session that rewrites a verdict it dislikes is the failure this step
    exists to prevent.
-5. Validate, then enforce the failure protocol (both below).
+5. Validate (rung 6), record the verdict (5a), then enforce the failure protocol.
+5a. **Record the verdict (#1240)**, once per run, as its own Bash call:
+   dispatched, after the rung-6 lint passes; inline, right after step 4:
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-verified-head.sh" verdict <project>`.
+   After a lint double reject, instead
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-verified-head.sh" verdict <project> --unknown`,
+   then rung 6's `[!]`. Non-zero: run
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" "$ISSUE_DIR" preship "verdict: exited <rc>; continuing"`
+   and go on.
 
 ## Dispatch contract
 
@@ -153,6 +166,7 @@ or a `preship: …` stop on the mergemr row (row back to `[ ]`, STUCK removed, l
 stop, and a failed post-ship preship that marked mergetoall `[!]`, need
 `/devagent:unstuck`. With `merge_forward` `verify = "ci"`, a merge-forward git
 made itself may use `preship-verified-head.sh forward` instead (#1125, see mergemr).
+`revise` clears the verdict record (#1240); `forward` leaves it.
 
 With `required_checks` set (#1097), rule 15 also stops on a required check:
 `required check not successful on head …`; `required check not reported on head …`
@@ -192,8 +206,8 @@ machine.
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" "$ISSUE_DIR" preship "Preship: A/B ACs pass, F findings located, push-preview MATCH|MISMATCH; note: $NOTE"
 ```
 
-The preflight logs each outcome in exactly one spelling (Issue-586), through
-`scripts/preship-preflight.sh`; `<old>`, `<new>` and `<text>` are the whole `mr.md` line, truncated
+The preflight and the record (#1240) log each outcome in exactly one spelling (Issue-586), through
+`scripts/preship-preflight.sh` and `preship-verified-head.sh`; `<old>`, `<new>` and `<text>` are the whole `mr.md` line, truncated
 to 200 characters plus `…`. An evidence stop's reason is its STUCK line,
 `preship: evidence preflight: <first failure line>`.
 
@@ -205,6 +219,8 @@ claims: mr.md:<L> unresolved after run <n>: '<text>'
 claims: could not run (exit <rc>): <first stderr line>; verifier dispatched
 preflight: moved preship.md to analysis/<date>-<HHMMSS>-preship-superseded.md
 preflight: evidence exit <rc>; claims runs <n>, last exit <rc>; <the last claims summary line, or (none)>
+verdict <pass|fail|unknown> <head40|->[ (<why>)]
+verdict: exited <rc>; continuing
 ```
 
 ## Completion handoff

@@ -447,3 +447,14 @@ _lit() { printf '%s\0%s\0%s' "$1" "$(printf '%s' "$2" | wc -c | tr -d ' ')" "$2"
   [ "${#lines[@]}" -eq 11 ]
   [ "$output" = "$(printf '%s\n' preship_verdict preship_verdict_head preship_verdict_failed preship_verdict_report preship_verdict_model preship_verdict_inputs preship_verdict_baseline preship_verdict_tree preship_pin_tree preship_pin_baseline preship_pin_inputs)" ]
 }
+
+@test "#1240 the spec's state-key paragraph names every key in PRESHIP_RECORD_KEYS" {
+  local spec="$ROOT/docs/specs/2026-05-19-devagent-plugin-design.md" k para n=0
+  para="$(awk '/^Per-issue context \(#98, #240\)/{f=1} f&&/^$/{exit} f' "$spec")"
+  [ -n "$para" ]
+  while IFS= read -r k; do
+    n=$((n + 1))
+    [[ "$para" == *"\`$k\`"* ]] || { echo "the spec paragraph lacks \`$k\`"; return 1; }
+  done < <(bash -c 'source "$1" && printf "%s\n" "${PRESHIP_RECORD_KEYS[@]}"' _ "$LIB")
+  [ "$n" -eq 11 ]
+}

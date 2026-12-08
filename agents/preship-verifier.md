@@ -62,9 +62,55 @@ value your dispatch prompt tells you to stamp; it will be one of `<tier>`,
 `<tier> (per-issue)`, `inherit`, `inherit (per-issue)`,
 `inherit (fallback from <tier>)`, or `agent-default (preship-verifier)`.
 
-Then the report: one section per verification below, each headed PASS, FAIL, or
-N/A, with the evidence inline. End with a `Verdict:` line (PASS when every
-verification passed; FAIL otherwise).
+Then the report, one section per verification below, evidence inline. A script
+parses it (#1240), so keep to this grammar.
+
+**Headings.** `## <n>. <name>`, then `: ` or ` — `, then `PASS`, `FAIL` or `N/A`:
+`## 3. Push preview: FAIL` or `## 3. Push preview — FAIL`. After the status, at
+most one parenthetical (`PASS (4 PASS, 0 FAIL)`) and at most one
+` (carried from <sha7>)`, nothing else. Sections 1 to 5, once each; rule 1a is
+part of section 1, with no `## 1a.` heading. N/A never contradicts PASS; a FAIL
+verdict needs a FAIL section.
+
+**Items.** Write each section-1 criterion and each section-2 finding as its own
+`### ` entry (no tables), ending with its evidence line, at column 0, unbulleted:
+- `tests: <path>::<name>; …` for a criterion shown only by named suite tests:
+  full repo paths, a bats `@test` name or a pytest node id as is;
+- `fix files: <path>, …` for each BLOCKING/MAJOR or request-changes-class
+  finding verification 2 locates: the files its fix is in, plus those it names.
+
+Evidence outside a `### ` entry, or inside a fence, is never carried: a missing
+line fails nothing; it makes the item ineligible to carry.
+
+**Closing lines.** Last, run `git status --porcelain --untracked-files=no` in the
+tree the criteria ran in (empty output is `clean`), then end with exactly:
+
+```
+Pinned head: <the SHA from your diff spec>
+Tree at end: clean|dirty
+Verdict: PASS|FAIL
+```
+
+The verdict is PASS when every verification passed; FAIL otherwise. A minimal
+rendered report:
+
+<!-- example-report -->
+````
+context: subagent
+model: opus
+## 1. Acceptance criteria executed: PASS (1 PASS, 0 FAIL)
+### AC1. verdict-show prints the record
+tests: tests/example.bats::verdict-show prints the record
+## 2. Findings applied and committed: PASS
+### F1. MAJOR: the digest hid a failed find
+fix files: scripts/lib/example.sh
+## 3. Push preview: PASS
+## 4. Evidence cross-check: PASS
+## 5. Spec-touch: PASS (no spec-relevant surface)
+Pinned head: 0123456789abcdef0123456789abcdef01234567
+Tree at end: clean
+Verdict: PASS
+````
 
 ## The five verifications
 
