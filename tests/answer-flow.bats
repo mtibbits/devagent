@@ -59,6 +59,19 @@ _answer01() {
   [ "$status" -eq 0 ] || { echo "answer rc=$status err=$stderr" >&2; return 1; }
 }
 
+# _next: next.sh from the staged tree exits 0.
+_next() {
+  run --separate-stderr "$TREE/scripts/next.sh" toy
+  [ "$status" -eq 0 ] || { echo "next rc=$status out=$output err=$stderr" >&2; return 1; }
+}
+
+# _resume_next: resume.sh, then next.sh, from the staged tree; both exit 0.
+_resume_next() {
+  run --separate-stderr "$TREE/scripts/resume.sh" toy Issue-7
+  [ "$status" -eq 0 ] || { echo "resume rc=$status err=$stderr" >&2; return 1; }
+  _next
+}
+
 _done_rows() { sed -i -e "s/^- \[~\]  5\. improve$/- [x]  5. improve/" "$CK"; [ "${1:-}" = keep-prune ] || sed -i "s/^- \[ \]  6\. prune$/- [x]  6. prune/" "$CK"; }
 
 # _expect_read: the held step ran once and read question 01's record and
@@ -75,10 +88,7 @@ _expect_read() {
   _hold_commit
   _answer01
   grep -q '^- \[P\] 12\. commit$' "$CK"
-  run --separate-stderr "$TREE/scripts/resume.sh" toy Issue-7
-  [ "$status" -eq 0 ] || { echo "resume rc=$status err=$stderr" >&2; return 1; }
-  run --separate-stderr "$TREE/scripts/next.sh" toy
-  [ "$status" -eq 0 ] || { echo "next rc=$status out=$output err=$stderr" >&2; return 1; }
+  _resume_next
   _expect_read
 }
 
@@ -88,10 +98,7 @@ _expect_read() {
   DEVAGENT_ACTIVE_ISSUE=Issue-7 _hold_commit
   DEVAGENT_ACTIVE_ISSUE=Issue-7 _answer01
   grep -q '^- \[P\] 12\. commit$' "$CK"
-  DEVAGENT_ACTIVE_ISSUE=Issue-7 run --separate-stderr "$TREE/scripts/resume.sh" toy Issue-7
-  [ "$status" -eq 0 ] || { echo "resume rc=$status err=$stderr" >&2; return 1; }
-  DEVAGENT_ACTIVE_ISSUE=Issue-7 run --separate-stderr "$TREE/scripts/next.sh" toy
-  [ "$status" -eq 0 ] || { echo "next rc=$status out=$output err=$stderr" >&2; return 1; }
+  DEVAGENT_ACTIVE_ISSUE=Issue-7 _resume_next
   _expect_read
 }
 
@@ -101,10 +108,7 @@ _expect_read() {
   _stage prune
   _hold_commit
   _answer01
-  run --separate-stderr "$TREE/scripts/resume.sh" toy Issue-7
-  [ "$status" -eq 0 ] || { echo "resume rc=$status err=$stderr" >&2; return 1; }
-  run --separate-stderr "$TREE/scripts/next.sh" toy
-  [ "$status" -eq 0 ] || { echo "next rc=$status out=$output err=$stderr" >&2; return 1; }
+  _resume_next
   [ "$(_order)" = "prune commit cleanup" ]
   grep -q '^- \[x\]  6\. prune$' "$CK"
   _expect_read
@@ -116,7 +120,6 @@ _expect_read() {
   _hold_commit park-refused
   _answer01
   grep -q '^- \[~\] 12\. commit$' "$CK"
-  run --separate-stderr "$TREE/scripts/next.sh" toy
-  [ "$status" -eq 0 ] || { echo "next rc=$status out=$output err=$stderr" >&2; return 1; }
+  _next
   _expect_read
 }

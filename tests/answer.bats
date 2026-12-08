@@ -11,6 +11,15 @@ bats_require_minimum_version 1.5.0
 load 'lib/bats-helpers'
 load 'lib/hold-fixture'
 
+# The probe tree _ptree points at: no test changes it, so one copy serves the
+# file.
+setup_file() {
+  local t="$BATS_FILE_TMPDIR/ptree"
+  mkdir -p "$t"
+  cp -r "$PLUGIN_ROOT/scripts" "$PLUGIN_ROOT/templates" "$t/"
+  cat "$PLUGIN_ROOT/tests/fixtures/answer/probe-tag.sh" >> "$t/scripts/lib/question-actions.sh"
+}
+
 setup() {
   setup_tmp_devagent_home
   _toy
@@ -25,13 +34,19 @@ _qf() {
   [ -z "${PROBE:-}" ] || sed -i 's/^- `a` (recommended) /- `a` (recommended) [probe: ok] /' "$1"
 }
 
+# _hold <rc> <step>: hold.sh from $S, unattended, exits <rc> and leaves a
+# question STUCK.
+_hold() {
+  _qf "$BATS_TEST_TMPDIR/q.md"
+  DEVAGENT_UNATTENDED=1 run "$S/hold.sh" toy Issue-7 --step "$2" --reason r --question-file "$BATS_TEST_TMPDIR/q.md"
+  [ "$status" -eq "$1" ] || { echo "hold rc=$status out=$output" >&2; return 1; }
+  [ "$(head -1 "$D/STUCK")" = "Kind:        question" ]
+}
+
 # _held [<step>]: Issue-7 held on a real question (hold.sh from $S,
 # unattended), so parked. A copy of tests/hold-guards.bats's, taking the step.
 _held() {
-  _qf "$BATS_TEST_TMPDIR/q.md"
-  DEVAGENT_UNATTENDED=1 run "$S/hold.sh" toy Issue-7 --step "${1:-improve}" --reason r --question-file "$BATS_TEST_TMPDIR/q.md"
-  [ "$status" -eq 0 ] || { echo "hold rc=$status out=$output" >&2; return 1; }
-  [ "$(head -1 "$D/STUCK")" = "Kind:        question" ]
+  _hold 0 "${1:-improve}"
   grep -q '^\[parked\]' "$DA_HOME/state/toy.toml"
   grep -q '^Issue-7 = ' "$DA_HOME/state/toy.toml"
 }
@@ -42,10 +57,7 @@ _held_active() {
   [ -n "${TREE:-}" ] || _tree
   S="$TREE/scripts"
   printf '#!/usr/bin/env bash\nexit 11\n' > "$TREE/scripts/park.sh"
-  _qf "$BATS_TEST_TMPDIR/q.md"
-  DEVAGENT_UNATTENDED=1 run "$S/hold.sh" toy Issue-7 --step "${1:-improve}" --reason r --question-file "$BATS_TEST_TMPDIR/q.md"
-  [ "$status" -eq 11 ] || { echo "hold rc=$status out=$output" >&2; return 1; }
-  [ "$(head -1 "$D/STUCK")" = "Kind:        question" ]
+  _hold 11 "${1:-improve}"
   grep -q '^active_issue = "Issue-7"$' "$DA_HOME/state/toy.toml"
 }
 
@@ -62,8 +74,7 @@ _asked() {
 # (tests/fixtures/answer/probe-tag.sh); option `a` of every question carries
 # `[probe: ok]` from here on. Sets TREE, S, PROBE and PROBE_LOG.
 _ptree() {
-  _tree
-  cat "$PLUGIN_ROOT/tests/fixtures/answer/probe-tag.sh" >> "$TREE/scripts/lib/question-actions.sh"
+  TREE="$BATS_FILE_TMPDIR/ptree"
   S="$TREE/scripts"
   PROBE=1
   PROBE_LOG="$BATS_TEST_TMPDIR/probe.log"
@@ -77,6 +88,22 @@ _answer() { run --separate-stderr env -u DEVAGENT_UNATTENDED "$S/answer.sh" "$@"
 _refused() {
   [ "$status" -eq 2 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
   [[ "$(head -1 <<<"$stderr")" == "answer.sh: refused ($1): "* ]] || { echo "err=$stderr" >&2; return 1; }
+}
+
+# _reset: a fresh toy devdoc and state dir.
+_reset() {
+  rm -rf "${DEVDOC:?}" "${DA_HOME:?}/state"/*
+  _toy
+}
+
+# _leg <id> <args...>: answer.sh <args> is refused with <id> and writes
+# nothing; reads the caller's `before`, counts the caller's `legs`.
+_leg() {
+  local id="$1"; shift
+  _answer "$@"
+  _refused "$id" || { echo "leg: $*" >&2; return 1; }
+  [ "$(_snap)" = "$before" ] || { echo "wrote: $*" >&2; return 1; }
+  legs=$((legs + 1))
 }
 
 # ---- Task 1: entry, grammar, refusals ---------------------------------------
@@ -112,16 +139,10 @@ _refused() {
   local c
   for c in "${calls[@]}"; do
     # shellcheck disable=SC2086  # word-split each call on purpose
-    _answer $c
-    _refused usage || { echo "leg: $c" >&2; return 1; }
-    [ "$(_snap)" = "$before" ] || { echo "wrote: $c" >&2; return 1; }
-    legs=$((legs + 1))
+    _leg usage $c
   done
   # The empty value, spelled as its own argument.
-  _answer toy Issue-7 01 --text-file ""
-  _refused usage
-  [ "$(_snap)" = "$before" ]
-  legs=$((legs + 1))
+  _leg usage toy Issue-7 01 --text-file ""
   [ "$legs" -eq 16 ]
 }
 
@@ -160,14 +181,6 @@ _refused() {
   local t="$BATS_TEST_TMPDIR" before legs=0
   _held
   before="$(_snap)"
-  # _leg <id> <args...>: one refused call, nothing written.
-  _leg() {
-    local id="$1"; shift
-    _answer "$@"
-    _refused "$id" || { echo "leg: $*" >&2; return 1; }
-    [ "$(_snap)" = "$before" ] || { echo "wrote: $*" >&2; return 1; }
-    legs=$((legs + 1))
-  }
   _leg option toy Issue-7 01 zz
   _leg no-reply toy Issue-7 01
   python3 -c 'import sys; sys.stdout.buffer.write(("é" * 2001).encode())' > "$t/long.txt"
@@ -186,8 +199,7 @@ _refused() {
   _leg no-question toy Issue-7 07 a
   # A probe-tagged question: its check refused, and from the real tree, where
   # `probe` is not registered.
-  rm -rf "${DEVDOC:?}" "${DA_HOME:?}/state"/*
-  _toy
+  _reset
   _ptree
   _held
   before="$(_snap)"
@@ -204,33 +216,22 @@ _refused() {
   rm "$REC"
   mkdir "$REC"
   before="$(_snap)"
-  _answer toy Issue-7 01 a
-  _refused unreadable
-  [ "$(_snap)" = "$before" ]
-  rm -rf "${DEVDOC:?}" "${DA_HOME:?}/state"/*
-  _toy
+  _leg unreadable toy Issue-7 01 a
+  _reset
   # A block with neither Option: nor Text:, under --finish.
   _held
   printf '\n## Answer\n\nAnswered:    2026-12-04T10:00:00-05:00\n' >> "$D/STUCK"
   before="$(_snap)"
-  _answer toy Issue-7 01 --finish
-  _refused unreadable
-  [ "$(_snap)" = "$before" ]
+  _leg unreadable toy Issue-7 01 --finish
   # A question STUCK with no answer line has no number.
-  rm -rf "${DEVDOC:?}" "${DA_HOME:?}/state"/*
-  _toy
+  _reset
   _held
   sed -i '/^## How to answer$/,$d' "$D/STUCK"
   before="$(_snap)"
-  _answer toy Issue-7 a
-  _refused number
-  [ "$(_snap)" = "$before" ]
-  _answer toy Issue-7 01 a
-  _refused number
-  [ "$(_snap)" = "$before" ]
+  _leg number toy Issue-7 a
+  _leg number toy Issue-7 01 a
   # question_list failed.
-  rm -rf "${DEVDOC:?}" "${DA_HOME:?}/state"/*
-  _toy
+  _reset
   _held
   _tree
   printf 'question_list() { return 1; }\n' >> "$TREE/scripts/lib/question-actions.sh"
@@ -241,17 +242,11 @@ _refused() {
   # No ## Log, then no checklist.md.
   sed -i '/^## Log$/d' "$CK"
   before="$(_snap)"
-  _answer toy Issue-7 01 a
-  _refused no-log
-  [ "$(_snap)" = "$before" ]
+  _leg no-log toy Issue-7 01 a
   rm "$CK"
   before="$(_snap)"
-  _answer toy Issue-7 01 a
-  _refused issue
-  [ "$(_snap)" = "$before" ]
-  _answer toy Issue-9 01 a
-  _refused issue
-  [ "$(_snap)" = "$before" ]
+  _leg issue toy Issue-7 01 a
+  _leg issue toy Issue-9 01 a
 }
 
 @test "cannot: a notify_check failure and an uncreatable questions/ exit 3 and write nothing" {
@@ -400,8 +395,7 @@ SH
   grep -q '^- \[x\]  5\. improve$' "$CK"
   [ "$(grep -c '  answer: answered question 01 (a); no resume$' "$CK")" -eq 1 ]
   [ "$(sed -n 2p <<<"$output")" = "row not returned: improve reads x" ]
-  rm -rf "${DEVDOC:?}" "${DA_HOME:?}/state"/*
-  _toy
+  _reset
   _held
   sed -i '/^- \[?\]  5\. improve$/d' "$CK"
   local before
@@ -424,8 +418,7 @@ SH
   [ "$(grep -c '  answer: answered question 01 (text); resume$' "$CK")" -eq 1 ]
   [ "$(_field detail)" = "operator question 01 at improve; answered (text); resume" ]
   ! grep -q 'second' "$(NF)" || false
-  rm -rf "${DEVDOC:?}" "${DA_HOME:?}/state"/*
-  _toy
+  _reset
   _held
   python3 -c 'import sys; sys.stdout.buffer.write(("é" * 2000).encode())' > "$t/long.txt"
   _answer toy Issue-7 01 --text-file "$t/long.txt"
@@ -502,8 +495,7 @@ _norm() { sed -E 's/^(Created|Answered|Done|Notified):( +).*$/\1:\2<ts>/; s/^By:
   _answer toy Issue-7 01 a
   [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
   _norm "$(R1)" > "$t/hold.md"
-  rm -rf "${DEVDOC:?}" "${DA_HOME:?}/state"/*
-  _toy
+  _reset
   _asked improve
   _answer toy Issue-7 01 a --in-session
   [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
@@ -546,12 +538,22 @@ _rewind() {
 }
 
 # _completed: a fresh held improve question in the probe tree, answered `a`.
+# The first call answers it and keeps a copy; later calls restore the copy.
 _completed() {
-  rm -rf "${DEVDOC:?}" "${DA_HOME:?}/state"/*
-  _toy
+  local c="$BATS_TEST_TMPDIR/completed"
+  if [ -d "$c" ]; then
+    rm -rf "${DEVDOC:?}" "${DA_HOME:?}/state"/*
+    cp -a "$c/devdoc" "$DEVDOC"
+    cp -a "$c/state/." "$DA_HOME/state/"
+    return 0
+  fi
+  _reset
   _held
   _answer toy Issue-7 01 a
   [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  mkdir -p "$c"
+  cp -a "$DEVDOC" "$c/devdoc"
+  cp -a "$DA_HOME/state" "$c/state"
 }
 
 # _dump: every file under the devdoc and the state dir, path then content,
@@ -572,8 +574,7 @@ _dump() {
   _completed
   _rewind answer
   _dump > "$t/want"
-  rm -rf "${DEVDOC:?}" "${DA_HOME:?}/state"/*
-  _toy
+  _reset
   _held
   PROBE_FAIL=1 _answer toy Issue-7 01 a
   [ "$status" -eq 5 ]
@@ -583,8 +584,7 @@ _dump() {
   _completed
   _rewind row
   _dump > "$t/want"
-  rm -rf "${DEVDOC:?}" "${DA_HOME:?}/state"/*
-  _toy
+  _reset
   _held
   _mv_shim "/questions/01-improve.md"
   PATH="$SHIM:$PATH" _answer toy Issue-7 01 a
@@ -595,8 +595,7 @@ _dump() {
   _completed
   _rewind "done"
   _dump > "$t/want"
-  rm -rf "${DEVDOC:?}" "${DA_HOME:?}/state"/*
-  _toy
+  _reset
   _held
   saved="$(cat "$(NF)")"
   rm -f "$(NF)"
@@ -623,18 +622,14 @@ _dump() {
   [[ "$(sed -n 2p <<<"$stderr")" == "  recorded: Option a, Text (none), Answered "*", By operator" ]]
   [ "$(_snap)" = "$before" ]
   printf 'and this\n' > "$BATS_TEST_TMPDIR/reply.txt"
-  _answer toy Issue-7 01 a --text-file "$BATS_TEST_TMPDIR/reply.txt"
-  _refused recorded
-  [ "$(_snap)" = "$before" ]
+  _leg recorded toy Issue-7 01 a --text-file "$BATS_TEST_TMPDIR/reply.txt"
 }
 
 @test "finish: --finish on an open question exits 2 not-answered and on a done one exits 0" {
   _held
   local before
   before="$(_snap)"
-  _answer toy Issue-7 01 --finish
-  _refused not-answered
-  [ "$(_snap)" = "$before" ]
+  _leg not-answered toy Issue-7 01 --finish
   _answer toy Issue-7 01 a
   [ "$status" -eq 0 ]
   before="$(_snap)"

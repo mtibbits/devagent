@@ -173,11 +173,11 @@ fi
 list_rc=0
 list="$(question_list "$issue_dir")" || list_rc=$?
 (( list_rc == 0 )) || _refuse list
-q_state="" q_nn="" q_step="" q_path="" q_stuck="" q_rec=""
-n_open=0
+q_stuck="" q_rec=""
 declare -a open_lines=()
 while IFS=$'\t' read -r _st _nn _step _kind _path; do
   [[ -n "$_path" ]] || continue
+  _row="$_nn"$'\t'"$_step"$'\t'"$_path"
   if [[ "$_path" == "$issue_dir/STUCK" ]]; then
     # A question STUCK with no answer line has no number: no record can be
     # named for it, so nothing is answered while it stands.
@@ -186,25 +186,24 @@ while IFS=$'\t' read -r _st _nn _step _kind _path; do
   if [[ -n "$nn" ]]; then
     [[ "$_nn" != - ]] && (( 10#$_nn == 10#$nn )) || continue
     if [[ "$_path" == "$issue_dir/STUCK" ]]; then
-      q_stuck="$_st"$'\t'"$_nn"$'\t'"$_step"$'\t'"$_path"
+      q_stuck="$_row"
     elif [[ -z "$q_rec" ]]; then
-      q_rec="$_st"$'\t'"$_nn"$'\t'"$_step"$'\t'"$_path"
+      q_rec="$_row"
     fi
   elif [[ "$_st" == open ]]; then
-    n_open=$((n_open + 1))
     open_lines+=("  $_nn $_step $_kind $_path")
-    q_rec="$_st"$'\t'"$_nn"$'\t'"$_step"$'\t'"$_path"
+    q_rec="$_row"
   fi
 done <<< "$list"
 if [[ -z "$nn" ]]; then
-  (( n_open <= 1 )) || _refuse ambiguous "${open_lines[@]}"
+  (( ${#open_lines[@]} <= 1 )) || _refuse ambiguous "${open_lines[@]}"
 fi
 _sel="${q_stuck:-$q_rec}"
 [[ -n "$_sel" ]] || _refuse no-question
-IFS=$'\t' read -r q_state q_nn q_step q_path <<< "$_sel"
+IFS=$'\t' read -r q_nn q_step q_path <<< "$_sel"
 is_stuck=0
 [[ "$q_path" != "$issue_dir/STUCK" ]] || is_stuck=1
-nn2="$(printf '%02d' "$((10#$q_nn))")"
+printf -v nn2 '%02d' "$((10#$q_nn))"
 
 # The list calls a file it cannot read unfinished; the scan tells them apart.
 _question_scan "$q_path" || _refuse unreadable
@@ -233,6 +232,14 @@ sys.stdout.buffer.write(s.encode("utf-8"))
 ' < "$1"
 }
 
+# _recorded <file> <text-desc>: the `recorded:` line a `recorded` refusal
+# prints under its rule.
+_recorded() {
+  printf '  recorded: Option %s, Text %s, Answered %s, By %s' \
+    "$(question_answer_value "$1" Option)" "$2" \
+    "$(question_answer_value "$1" Answered)" "$(question_answer_value "$1" By)"
+}
+
 # The recorded answer, for a question already answered.
 rec_opt="" rec_text=""
 if [[ "$q_state" != open ]]; then
@@ -259,14 +266,10 @@ if [[ "$q_state" != open ]] && ! (( finish )); then
   if [[ "$want_opt" != "$rec_opt" || "$text" != "$rec_text" ]]; then
     _tdesc="(none)"
     [[ "$rec_text" == "(none)" ]] || _tdesc="(text, see $q_path)"
-    _refuse recorded "  recorded: Option $rec_opt, Text $_tdesc, Answered $(question_answer_value "$q_path" Answered), By $(question_answer_value "$q_path" By)"
-  fi
-  if [[ "$q_state" == "done" && -n "$(question_answer_value "$q_path" Notified)" ]]; then
-    printf 'answered question %s: %s\n' "$nn2" "$q_path"
-    exit 0
+    _refuse recorded "$(_recorded "$q_path" "$_tdesc")"
   fi
 fi
-if (( finish )) && [[ "$q_state" == "done" && -n "$(question_answer_value "$q_path" Notified)" ]]; then
+if [[ "$q_state" == "done" && -n "$(question_answer_value "$q_path" Notified)" ]]; then
   printf 'answered question %s: %s\n' "$nn2" "$q_path"
   exit 0
 fi
@@ -303,13 +306,12 @@ fi
 if (( is_stuck )); then
   record="$issue_dir/questions/$nn2-$q_step.md"
   if [[ -e "$record" ]] && [[ "$(question_state "$record" 2>/dev/null)" == "done" ]]; then
-    _refuse recorded "  recorded: Option $(question_answer_value "$record" Option), Text (see $record), Answered $(question_answer_value "$record" Answered), By $(question_answer_value "$record" By)"
+    _refuse recorded "$(_recorded "$record" "(see $record)")"
   fi
 else
   record="$q_path"
 fi
-_ans="$opt"
-[[ -n "$_ans" ]] || _ans="(text)"
+_ans="${opt:-(text)}"
 _nrc=0
 _nout="$(notify_check event=answered "project=$project" "issue=$issue" "step=$q_step" \
   "question=$record" "detail=operator question $nn2 at $q_step; answered $_ans; no resume" 2>&1)" || _nrc=$?
@@ -334,13 +336,20 @@ _append() {
 # _kv <Key> <value>: a block line, label plus padding 13 columns.
 _kv() { printf '%-13s%s' "$1:" "$2"; }
 
-_is_parked() { state_list_parked "$project" | grep -qxF -- "$issue"; }
+# Cached: answer.sh never parks or unparks, and each read starts python3.
+_parked=""
+_is_parked() {
+  if [[ -z "$_parked" ]]; then
+    _parked=0
+    ! state_list_parked "$project" | grep -qxF -- "$issue" || _parked=1
+  fi
+  (( _parked ))
+}
 
 by="operator"
 (( ! in_session )) || by="in session"
 target="$q_path"
-_logans="$opt"
-[[ -n "$_logans" ]] || _logans="text"
+suffix=""
 # The answer's checklist log entry, up to its option: its suffix is the resume
 # decision, read back by a re-run after the row's stage.
 entry_re="^- [0-9-]+ [0-9:]+  answer: answered question $nn2 \\("
@@ -361,7 +370,7 @@ if [[ "$q_state" == unfinished ]]; then
   if [[ -n "$tag" ]]; then
     if [[ -z "$(question_answer_value "$target" Action)" ]]; then
       question_action_perform_held "$tag" "$tag_value" "$project" "$issue" "$nn2" \
-        || { printf 'answer.sh: the action %s %s failed\n' "$tag" "$tag_value" >&2; exit 1; }
+        || die "the action $tag $tag_value failed"
       _append "$target" "$(_kv Action "$tag $tag_value done $(date -Iseconds)")"
     fi
     grep -qE "^- [0-9-]+ [0-9:]+  answer: question $nn2 action " "$checklist" \
@@ -381,16 +390,14 @@ if [[ "$q_state" == unfinished ]]; then
   fi
   if (( need_entry )); then
     suffix="no resume"
-    if (( is_stuck )); then
-      if [[ -n "$mark" && "$mark" != x && "$mark" != - ]]; then
-        want='~'
-        if _is_parked; then want=P suffix=resume; fi
-        [[ "$mark" == "$want" ]] || checklist_mark_by_name "$checklist" "$q_step" "$want"
-      fi
+    if (( is_stuck )) && [[ -n "$mark" && "$mark" != x && "$mark" != - ]]; then
+      want='~'
+      if _is_parked; then want=P suffix=resume; fi
+      [[ "$mark" == "$want" ]] || checklist_mark_by_name "$checklist" "$q_step" "$want"
     fi
     _ins=""
     [[ "$by" != "in session" ]] || _ins=" in session"
-    log_append "$issue_dir" answer "answered question $nn2 ($_logans)$_ins; $suffix"
+    log_append "$issue_dir" answer "answered question $nn2 (${opt:-text})$_ins; $suffix"
   fi
 
   # 6. The move to the history. W:d-749: a Windows rename can fail while a
@@ -401,7 +408,7 @@ if [[ "$q_state" == unfinished ]]; then
       if mv -f "$issue_dir/STUCK" "$record" 2>/dev/null; then moved=1; break; fi
       sleep 0.2
     done
-    (( moved )) || { printf 'answer.sh: could not move %s to %s\n' "$issue_dir/STUCK" "$record" >&2; exit 1; }
+    (( moved )) || die "could not move $issue_dir/STUCK to $record"
   fi
   target="$record"
 
@@ -411,8 +418,11 @@ fi
 _ANSWER_STAGE="done"
 
 # 8. The answered line, then Notified:.
-suffix="$(sed -nE "s/${entry_re}.*; (resume|no resume)"$'\r'"?\$/\\1/p" "$checklist" | tail -n 1)"
-[[ -n "$suffix" ]] || suffix="no resume"
+# Stage 5 set it when it wrote the entry; a resumed run reads it back.
+if [[ -z "$suffix" ]]; then
+  suffix="$(sed -nE "s/${entry_re}.*; (resume|no resume)"$'\r'"?\$/\\1/p" "$checklist" | tail -n 1)"
+  [[ -n "$suffix" ]] || suffix="no resume"
+fi
 notify_append event=answered "project=$project" "issue=$issue" "step=$q_step" \
   "question=$record" "detail=operator question $nn2 at $q_step; answered $_ans; $suffix" || exit 1
 _append "$target" "$(_kv Notified "$(date -Iseconds)")"
