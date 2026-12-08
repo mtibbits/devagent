@@ -176,3 +176,146 @@ preship_report_parse() {
     return 2
   }
 }
+
+# ---- the record's inputs (#1240) ----------------------------------------------
+#
+# None of these dies; each returns non-zero with a stderr reason. The digest and
+# the backend line need config.sh and ci.sh sourced (and their own prerequisites,
+# as the step scripts source them).
+
+# The eleven state keys of the preship record: the eight verdict keys, then the
+# three pin keys beside preship_pin_head. revise.sh, sow.sh and state.sh's reset
+# and snapshot lists clear or carry exactly these.
+# shellcheck disable=SC2034  # read by preship-verified-head.sh, revise.sh, sow.sh and state.sh
+PRESHIP_RECORD_KEYS=(preship_verdict preship_verdict_head preship_verdict_failed
+  preship_verdict_report preship_verdict_model preship_verdict_inputs
+  preship_verdict_baseline preship_verdict_tree
+  preship_pin_tree preship_pin_baseline preship_pin_inputs)
+
+# preship_code_backend_line <project>: the `code backend:` line preship-deferred.sh
+# prints, from the same predicate (ci_checks_capable) and spelling.
+preship_code_backend_line() {
+  ci_checks_capable "$1" || { printf 'preship_code_backend_line: %s\n' "${CI_CAPABLE_WHY:-ci_checks_capable failed}" >&2; return 1; }
+  printf 'code backend: %s (mr-checks: %s)\n' "$CI_CAPABLE_BACKEND" "$CI_CAPABLE"
+}
+
+# preship_tree_state <tree>: clean|dirty by `git status --porcelain
+# --untracked-files=no` (untracked files are out of scope, as for verification 3,
+# forward and ship's dirty-tree gate). Returns 1 when git fails.
+preship_tree_state() {
+  local out
+  out=$("${DEVAGENT_GIT:-git}" -C "$1" status --porcelain --untracked-files=no 2>/dev/null) || {
+    printf 'preship_tree_state: git status failed in %s\n' "$1" >&2
+    return 1
+  }
+  if [ -n "$out" ]; then printf 'dirty\n'; else printf 'clean\n'; fi
+}
+
+# _preship_sha256 <file>: the file's 64-hex sha256.
+_preship_sha256() {
+  local h
+  h=$(sha256sum < "$1") || return 1
+  h=${h%% *}
+  [ "${#h}" -eq 64 ] || return 1
+  printf '%s' "$h"
+}
+
+# _preship_frame_file <name> <path> <out>: append `<name>\0<len>\0<bytes>`, or
+# `<name>\0absent` when <path> is not a regular file.
+_preship_frame_file() {
+  local n
+  if [ ! -f "$2" ]; then printf '%s\0absent' "$1" >> "$3" || return 1; return 0; fi
+  n=$(wc -c < "$2") || return 1
+  n=${n//[!0-9]/}
+  printf '%s\0%s\0' "$1" "$n" >> "$3" || return 1
+  cat "$2" >> "$3" || return 1
+}
+# _preship_frame_text <name> <text> <out>: append `<name>\0<len>\0<text>`.
+_preship_frame_text() {
+  local LC_ALL=C
+  printf '%s\0%s\0%s' "$1" "${#2}" "$2" >> "$3"
+}
+
+# preship_inputs_digest <project> <issue-dir> <plugin-root>: the 64-hex sha256 of
+# the run's inputs, framed per entry (issue-dir-relative names, so it is the same
+# in any checkout): issue.md; imPlan.md; analysis/ files matching *review*.md or
+# *redmr*.md (each once, LC_ALL=C order, no recursion); every regular file under
+# evidence/ (recursive, LC_ALL=C order); then always: required-checks.sh's stdout,
+# the code backend line (only when there are required checks), <plugin-root>'s
+# plugin.json version, and the sha256 of its agents/preship-verifier.md.
+# It covers no other file: mr.md, preship.md, analysis/rejected/, superseded
+# reports, analysis/*suite-count* and a root review.md do not move it.
+preship_inputs_digest() {
+  local project=$1 dir=$2 root=$3 tmp f rc=0 req ver line h
+  local droot="${DEVAGENT_ROOT:-${BASH_SOURCE[0]%/scripts/lib/*}}"
+  tmp=$(mktemp "${TMPDIR:-/tmp}/preship-digest.XXXXXX") || { echo "preship_inputs_digest: mktemp failed" >&2; return 1; }
+  {
+    _preship_frame_file issue.md "$dir/issue.md" "$tmp" &&
+    _preship_frame_file imPlan.md "$dir/imPlan.md" "$tmp"
+  } || rc=1
+  if [ "$rc" -eq 0 ]; then
+    while IFS= read -r -d '' f; do
+      _preship_frame_file "analysis/$f" "$dir/analysis/$f" "$tmp" || { rc=1; break; }
+    done < <(cd "$dir/analysis" 2>/dev/null && for f in *review*.md *redmr*.md; do
+               [ -f "$f" ] && printf '%s\0' "$f"; done | LC_ALL=C sort -zu)
+  fi
+  if [ "$rc" -eq 0 ] && [ -d "$dir/evidence" ]; then
+    # Each stage's status is checked: no pipe hides a failed find (register Issue-314).
+    if (cd "$dir/evidence" && find . -type f -print0) > "$tmp.list" &&
+       LC_ALL=C sort -z "$tmp.list" > "$tmp.sorted"; then
+      while IFS= read -r -d '' f; do
+        f=${f#./}
+        _preship_frame_file "evidence/$f" "$dir/evidence/$f" "$tmp" || { rc=1; break; }
+      done < "$tmp.sorted"
+    else
+      echo "preship_inputs_digest: cannot list $dir/evidence" >&2; rc=1
+    fi
+  fi
+  if [ "$rc" -eq 0 ]; then
+    if req=$(bash "$droot/scripts/required-checks.sh" "$project"); then
+      [ -z "$req" ] || req+=$'\n'
+      _preship_frame_text required-checks.sh "$req" "$tmp" || rc=1
+    else
+      echo "preship_inputs_digest: required-checks.sh failed" >&2; rc=1
+    fi
+  fi
+  if [ "$rc" -eq 0 ]; then
+    line=""
+    if [ -n "$req" ]; then line=$(preship_code_backend_line "$project") && line+=$'\n' || rc=1; fi
+    [ "$rc" -ne 0 ] || _preship_frame_text "code backend" "$line" "$tmp" || rc=1
+  fi
+  if [ "$rc" -eq 0 ]; then
+    ver=$(sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$root/.claude-plugin/plugin.json" 2>/dev/null | head -n 1)
+    if [ -z "$ver" ]; then echo "preship_inputs_digest: no version in $root/.claude-plugin/plugin.json" >&2; rc=1
+    else _preship_frame_text "plugin version" "$ver" "$tmp" || rc=1; fi
+  fi
+  if [ "$rc" -eq 0 ]; then
+    if h=$(_preship_sha256 "$root/agents/preship-verifier.md" 2>/dev/null); then
+      _preship_frame_text "agents/preship-verifier.md sha256" "$h" "$tmp" || rc=1
+    else
+      echo "preship_inputs_digest: cannot hash $root/agents/preship-verifier.md" >&2; rc=1
+    fi
+  fi
+  if [ "$rc" -eq 0 ]; then h=$(_preship_sha256 "$tmp") || { echo "preship_inputs_digest: sha256sum failed" >&2; rc=1; }; fi
+  rm -f "$tmp" "$tmp.list" "$tmp.sorted"
+  [ "$rc" -eq 0 ] || return 1
+  printf '%s\n' "$h"
+}
+
+# preship_report_locate <issue-dir> <sha256>: the issue-dir-relative path of the
+# first report whose sha256 matches: preship.md, then analysis/*preship*.md in
+# LC_ALL=C order. Never analysis/rejected/. Returns 1 when none matches.
+preship_report_locate() {
+  local dir=$1 want=$2 f h
+  [ -n "$want" ] || return 1
+  if [ -f "$dir/preship.md" ] && h=$(_preship_sha256 "$dir/preship.md") && [ "$h" = "$want" ]; then
+    printf 'preship.md\n'; return 0
+  fi
+  while IFS= read -r -d '' f; do
+    if h=$(_preship_sha256 "$dir/analysis/$f") && [ "$h" = "$want" ]; then
+      printf 'analysis/%s\n' "$f"; return 0
+    fi
+  done < <(cd "$dir/analysis" 2>/dev/null && for f in *preship*.md; do
+             [ -f "$f" ] && printf '%s\0' "$f"; done | LC_ALL=C sort -z)
+  return 1
+}

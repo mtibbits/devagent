@@ -4,16 +4,19 @@
 # Expected offsets come from grep -b and wc -c, never from the lib (register
 # Fork-195: no tautology). CRLF inputs are generated at test time (#962).
 
-load 'lib/bats-helpers'
+load 'helpers/common'
+bats_require_minimum_version 1.5.0
 
-LIB="$PLUGIN_ROOT/scripts/lib/preship-report.sh"
-FX="$PLUGIN_ROOT/tests/fixtures/preship-report"
+ROOT="${BATS_TEST_DIRNAME%/tests}"
+LIB="$ROOT/scripts/lib/preship-report.sh"
+FX="$ROOT/tests/fixtures/preship-report"
 PIN=0123456789abcdef0123456789abcdef01234567
 
 setup() {
   SHIMBIN="$BATS_TEST_TMPDIR/shimbin"
   mkdir -p "$SHIMBIN"
 }
+teardown() { [ -z "${DEVAGENT_TMP:-}" ] || devagent_test_teardown; }
 
 # parse <file> [awk]: run preship_report_parse, with `awk` forced to the named
 # implementation through a PATH shim when one is given.
@@ -278,4 +281,169 @@ SHIM
   has "failed -"
   has "pinned -"
   has "tree -"
+}
+
+# ---- Task 2: input digest, tree predicate, locator, key list ------------------
+
+# _proj: a hermetic project (helpers/common), its issue dir, and a scratch plugin
+# root whose version and verifier file the digest hashes.
+_proj() {
+  devagent_test_setup
+  CFG="$HOME/.claude/devagent/config.toml"
+  ST="$HOME/.claude/devagent/state/$TEST_PROJECT.toml"
+  ISSUE_DIR="$DEVDOC_DIR/Issue-1"
+  PROOT="$DEVAGENT_TMP/plugin"
+  mkdir -p "$PROOT/.claude-plugin" "$PROOT/agents"
+  printf '{\n  "name": "devagent",\n  "version": "9.9.9"\n}\n' > "$PROOT/.claude-plugin/plugin.json"
+  printf 'verifier v1\n' > "$PROOT/agents/preship-verifier.md"
+}
+# _lib <fn> [args...]: call a lib function with the step scripts' libs sourced.
+_lib() {
+  run --separate-stderr bash -c '
+    for l in paths io config state active ci; do . "$DEVAGENT_ROOT/scripts/lib/$l.sh" || exit 9; done
+    . "$DEVAGENT_ROOT/scripts/lib/preship-report.sh" || exit 9
+    "$@"' _ "$@"
+}
+_digest() { _lib preship_inputs_digest "$TEST_PROJECT" "$ISSUE_DIR" "$PROOT"; }
+# _req_checks <toml value>: set required_checks right after the project header.
+_req_checks() {
+  local line out=""
+  while IFS= read -r line; do
+    out+="$line"$'\n'
+    [ "$line" != "[project.$TEST_PROJECT]" ] || out+="required_checks = $1"$'\n'
+  done < "$CFG"
+  printf '%s' "$out" > "$CFG"
+}
+# Independent framing, straight from the issue text: <name>\0<len>\0<bytes>.
+_frame() { printf '%s\0%s\0' "$1" "$(wc -c < "$2" | tr -d ' ')"; cat "$2"; }
+_absent() { printf '%s\0absent' "$1"; }
+_lit() { printf '%s\0%s\0%s' "$1" "$(printf '%s' "$2" | wc -c | tr -d ' ')" "$2"; }
+
+@test "#1240 digest: the lib defines the digest, tree, locate and code backend functions" {
+  run bash -c 'source "$1" && type preship_inputs_digest preship_tree_state preship_report_locate preship_code_backend_line' _ "$LIB"
+  [ "$status" -eq 0 ]
+}
+
+@test "#1240 digest: equals an independently framed sha256 of the fixture" {
+  _proj
+  printf 'line one\nline two\n' > "$BATS_TEST_TMPDIR/issue-lf.md"
+  to_crlf "$BATS_TEST_TMPDIR/issue-lf.md" "$ISSUE_DIR/issue.md"
+  printf 'review body\n' > "$ISSUE_DIR/analysis/2026-12-01-review.md"
+  printf 'review redmr body\n' > "$ISSUE_DIR/analysis/2026-12-02-review-redmr.md"
+  mkdir -p "$ISSUE_DIR/evidence/sub"
+  printf 'evidence a\n' > "$ISSUE_DIR/evidence/sub/a.txt"
+  local want
+  want=$( { _frame issue.md "$ISSUE_DIR/issue.md"
+            _absent imPlan.md
+            _frame analysis/2026-12-01-review.md "$ISSUE_DIR/analysis/2026-12-01-review.md"
+            _frame analysis/2026-12-02-review-redmr.md "$ISSUE_DIR/analysis/2026-12-02-review-redmr.md"
+            _frame evidence/sub/a.txt "$ISSUE_DIR/evidence/sub/a.txt"
+            _lit required-checks.sh ""
+            _lit "code backend" ""
+            _lit "plugin version" 9.9.9
+            _lit "agents/preship-verifier.md sha256" "$(sha256sum < "$PROOT/agents/preship-verifier.md" | cut -c1-64)"
+          } | sha256sum | cut -c1-64)
+  _digest
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ] || { printf 'got  %s\nwant %s\nstderr %s\n' "$output" "$want" "$stderr"; return 1; }
+}
+
+@test "#1240 digest: each input group moves it" {
+  _proj
+  printf 'issue\n' > "$ISSUE_DIR/issue.md"
+  _digest; [ "$status" -eq 0 ]; local prev=$output
+  _moved() {
+    _digest
+    [ "$status" -eq 0 ] || { echo "$1: rc $status: $stderr"; return 1; }
+    [ "$output" != "$prev" ] || { echo "$1 did not move the digest"; return 1; }
+    prev=$output
+  }
+  printf 'issue edited\n' > "$ISSUE_DIR/issue.md";                 _moved issue.md
+  printf 'plan\n' > "$ISSUE_DIR/imPlan.md";                        _moved imPlan.md
+  printf 'r2\n' > "$ISSUE_DIR/analysis/2026-12-01-redmr-r2.md";    _moved redmr-r2
+  mkdir -p "$ISSUE_DIR/evidence/x"; printf 'y\n' > "$ISSUE_DIR/evidence/x/y.txt"; _moved evidence
+  _req_checks '["Zeta check"]';                                    _moved required_checks
+  sed -i 's/9\.9\.9/9.9.10/' "$PROOT/.claude-plugin/plugin.json";  _moved "plugin version"
+  printf 'verifier v2\n' > "$PROOT/agents/preship-verifier.md";    _moved "verifier file"
+}
+
+@test "#1240 digest: mr.md, preship.md, analysis/rejected/ and a superseded report do not move it" {
+  _proj
+  printf 'issue\n' > "$ISSUE_DIR/issue.md"
+  printf 'review\n' > "$ISSUE_DIR/analysis/2026-12-01-review.md"
+  _digest; [ "$status" -eq 0 ]; local d0=$output
+  printf 'mr\n' > "$ISSUE_DIR/mr.md"
+  printf 'report\n' > "$ISSUE_DIR/preship.md"
+  mkdir -p "$ISSUE_DIR/analysis/rejected"
+  printf 'rejected\n' > "$ISSUE_DIR/analysis/rejected/2026-12-08-review-preship.md"
+  printf 'old\n' > "$ISSUE_DIR/analysis/2026-12-08-120000-preship-superseded.md"
+  _digest
+  [ "$status" -eq 0 ]
+  [ "$output" = "$d0" ]
+}
+
+@test "#1240 digest: the code backend entry is the line preship-deferred.sh prints" {
+  _proj
+  _req_checks '["Zeta check"]'
+  git -C "$SOURCE_DIR" commit -q --allow-empty -m base
+  devagent_state_set "$ST" baseline_sha "$(git -C "$SOURCE_DIR" rev-parse HEAD)"
+  git -C "$SOURCE_DIR" commit -q --allow-empty -m head
+  devagent_state_set "$ST" preship_pin_head "$(git -C "$SOURCE_DIR" rev-parse HEAD)"
+  run --separate-stderr "$DEVAGENT_ROOT/scripts/preship-deferred.sh" "$TEST_PROJECT" Issue-1
+  [ "$status" -eq 0 ] || { echo "deferred rc $status: $stderr"; return 1; }
+  local want
+  want=$(printf '%s\n' "$output" | grep '^code backend: ')
+  [ -n "$want" ]
+  _lib preship_code_backend_line "$TEST_PROJECT"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ] || { printf 'got  %s\nwant %s\n' "$output" "$want"; return 1; }
+}
+
+@test "#1240 digest: a failing required-checks.sh fails the digest" {
+  _proj
+  _req_checks '"not a list"'
+  _digest
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+  [ -n "$stderr" ]
+}
+
+@test "#1240 tree: clean, a modified tracked file is dirty, an untracked file stays clean" {
+  _proj
+  _lib preship_tree_state "$SOURCE_DIR"
+  [ "$status" -eq 0 ]; [ "$output" = clean ]
+  printf 'x\n' >> "$SOURCE_DIR/README.md"
+  _lib preship_tree_state "$SOURCE_DIR"
+  [ "$status" -eq 0 ]; [ "$output" = dirty ]
+  git -C "$SOURCE_DIR" checkout -q -- README.md
+  printf 'u\n' > "$SOURCE_DIR/untracked.txt"
+  _lib preship_tree_state "$SOURCE_DIR"
+  [ "$status" -eq 0 ]; [ "$output" = clean ]
+  _lib preship_tree_state "$DEVAGENT_TMP/not-a-repo"
+  [ "$status" -eq 1 ]; [ -z "$output" ]
+}
+
+@test "#1240 locate: finds the matching file in preship.md or analysis/ and never in analysis/rejected/" {
+  _proj
+  mkdir -p "$ISSUE_DIR/analysis/rejected"
+  printf 'report A\n' > "$ISSUE_DIR/preship.md"
+  printf 'report B\n' > "$ISSUE_DIR/analysis/2026-12-08-120000-preship-superseded.md"
+  printf 'report C\n' > "$ISSUE_DIR/analysis/rejected/2026-12-08-preship.md"
+  local h
+  h=$(sha256sum < "$ISSUE_DIR/preship.md" | cut -c1-64)
+  _lib preship_report_locate "$ISSUE_DIR" "$h"
+  [ "$status" -eq 0 ]; [ "$output" = preship.md ]
+  h=$(sha256sum < "$ISSUE_DIR/analysis/2026-12-08-120000-preship-superseded.md" | cut -c1-64)
+  _lib preship_report_locate "$ISSUE_DIR" "$h"
+  [ "$status" -eq 0 ]; [ "$output" = analysis/2026-12-08-120000-preship-superseded.md ]
+  h=$(sha256sum < "$ISSUE_DIR/analysis/rejected/2026-12-08-preship.md" | cut -c1-64)
+  _lib preship_report_locate "$ISSUE_DIR" "$h"
+  [ "$status" -eq 1 ]; [ -z "$output" ]
+}
+
+@test "#1240 keys: PRESHIP_RECORD_KEYS lists the eleven record keys in order" {
+  run bash -c 'source "$1" && printf "%s\n" "${PRESHIP_RECORD_KEYS[@]}"' _ "$LIB"
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 11 ]
+  [ "$output" = "$(printf '%s\n' preship_verdict preship_verdict_head preship_verdict_failed preship_verdict_report preship_verdict_model preship_verdict_inputs preship_verdict_baseline preship_verdict_tree preship_pin_tree preship_pin_baseline preship_pin_inputs)" ]
 }
