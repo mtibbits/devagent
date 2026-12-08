@@ -29,7 +29,8 @@
 #
 # Source-only file: do not execute directly. Uses the caller's die().
 
-_STAGING_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# #1199: no subshell when paths.sh is already sourced (devagent_dir_of)
+if declare -F devagent_dir_of >/dev/null; then devagent_dir_of _STAGING_LIB_DIR "${BASH_SOURCE[0]}"; else _STAGING_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; fi
 # shellcheck source=/dev/null
 declare -F devagent_home >/dev/null || source "$_STAGING_LIB_DIR/paths.sh"
 

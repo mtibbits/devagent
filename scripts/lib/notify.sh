@@ -22,7 +22,8 @@
 # empty. Sourcing changes no shell option and prints nothing.
 # shellcheck shell=bash
 
-_NOTIFY_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# #1199: no subshell when paths.sh is already sourced (devagent_dir_of)
+if declare -F devagent_dir_of >/dev/null; then devagent_dir_of _NOTIFY_LIB "${BASH_SOURCE[0]}"; else _NOTIFY_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; fi
 _NOTIFY_PY="$_NOTIFY_LIB/_notify.py"
 # shellcheck source=scripts/lib/paths.sh
 . "$_NOTIFY_LIB/paths.sh"

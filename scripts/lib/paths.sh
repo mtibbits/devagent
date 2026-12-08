@@ -1,9 +1,83 @@
 #!/usr/bin/env bash
 # scripts/lib/paths.sh — path helpers. Safe to source multiple times.
 
+# _devagent_path_canonical <path> — 0 when <path> is absolute (a leading /) and
+# holds no //, /./, /../, trailing /, /. or /.., and no backslash: then each
+# `${p%/*}` names exactly the directory `cd "$(dirname p)" && pwd` prints under
+# a logical cd (U6; a trailing / would make ${p%/*} the path itself, where
+# dirname names its parent). Drive-letter and backslash forms are not
+# canonical: they take today's command.
+_devagent_path_canonical() {
+  case "$1" in /*) ;; *) return 1 ;; esac
+  case "$1" in *//*|*/./*|*/../*|*/|*/.|*/..|*\\*) return 1 ;; esac
+  return 0
+}
+
+# _devagent_root_fast <var> — #1199: the plugin root in <var> with no subshell,
+# cd or dirname: this definition's file (${BASH_SOURCE[0]}, the path paths.sh
+# was sourced by) minus its last three components, when that path is canonical,
+# the result is non-empty and $- holds no P (a physical cd resolves symlinks).
+# Returns 1 otherwise, setting nothing: the caller runs today's cd-and-pwd.
+# Derived on every call, so no global holds it (nothing to inherit or export:
+# #699, inherited roots ran another clone's scripts), and a second tree's
+# paths.sh, sourced later, answers for that tree.
+_devagent_root_fast() {
+  case "$-" in *P*) return 1 ;; esac
+  _devagent_path_canonical "${BASH_SOURCE[0]}" || return 1
+  local __drf_r="${BASH_SOURCE[0]%/*}"
+  __drf_r="${__drf_r%/*}"; __drf_r="${__drf_r%/*}"
+  [ -n "$__drf_r" ] || return 1
+  printf -v "$1" '%s' "$__drf_r"
+}
+
 plugin_root() {
   # The file lives at <root>/scripts/lib/paths.sh. Walk up two dirs.
+  local __pr_r
+  if _devagent_root_fast __pr_r; then
+    printf '%s\n' "$__pr_r"
+    return 0
+  fi
   cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd
+}
+
+# plugin_root_into <var> — #1199: plugin_root's answer in <var> (SETTER: call it
+# bare), with no subshell on the fast path; otherwise <var> is today's
+# $(plugin_root) (empty if that fails, as the substitution was).
+plugin_root_into() {
+  _devagent_root_fast "$1" && return 0
+  printf -v "$1" '%s' "$(plugin_root)"
+}
+
+# devagent_dir_of <var> <path> — #1199: `cd "$(dirname <path>)" && pwd` in <var>
+# (SETTER: call it bare): `${path%/*}` for a canonical path outside set -P (no
+# fork), else that command, whose rc it returns so a set -e caller exits as
+# before (under set -P the command's physical cd resolves symlinks, as
+# _devagent_root_fast's guard). The libraries' self-location lines use it when
+# paths.sh is already sourced.
+devagent_dir_of() {
+  local __ddo_p="$2" __ddo_d
+  if [[ $- != *P* ]] && _devagent_path_canonical "$__ddo_p" && [ -n "${__ddo_p%/*}" ]; then
+    printf -v "$1" '%s' "${__ddo_p%/*}"
+    return 0
+  fi
+  __ddo_d="$(cd "$(dirname "$__ddo_p")" && pwd)" || { printf -v "$1" '%s' "$__ddo_d"; return 1; }
+  printf -v "$1" '%s' "$__ddo_d"
+}
+
+# devagent_parent_into <var> <path> — #1199: a directory naming the same place
+# as `dirname <path>`, in <var> (SETTER: call it bare), for a same-directory temp
+# file: `${path%/*}` ("/" when that is empty) when <path> holds a /, no
+# backslash (Git Bash's dirname splits on it too), and does not end in /, else
+# `$(dirname <path>)`. The string may differ from dirname's (a//b gives a/);
+# the directory does not. ci.sh and devdoc-repo.sh locate themselves by the
+# same rule.
+devagent_parent_into() {
+  local __dpi_p="$2"
+  if [[ $__dpi_p == */*[!/] && $__dpi_p != *\\* ]]; then
+    __dpi_p="${__dpi_p%/*}"; printf -v "$1" '%s' "${__dpi_p:-/}"
+  else
+    printf -v "$1" '%s' "$(dirname "$__dpi_p")"
+  fi
 }
 
 devagent_home() {

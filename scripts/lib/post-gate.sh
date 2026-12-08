@@ -45,7 +45,8 @@
 #
 # shellcheck shell=bash
 
-_PG_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# #1199: no subshell when paths.sh is already sourced (devagent_dir_of)
+if declare -F devagent_dir_of >/dev/null; then devagent_dir_of _PG_LIB "${BASH_SOURCE[0]}"; else _PG_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; fi
 # Every library the gate calls, sourced here and never assumed from the caller.
 # shellcheck source=scripts/lib/paths.sh
 source "$_PG_LIB/paths.sh"
