@@ -122,6 +122,8 @@ DEVAGENT_ROOT="${DEVAGENT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 . "$DEVAGENT_ROOT/scripts/lib/upstream.sh"
 # shellcheck source=lib/platform.sh
 . "$DEVAGENT_ROOT/scripts/lib/platform.sh"
+# shellcheck source=lib/suite-presence.sh
+. "$DEVAGENT_ROOT/scripts/lib/suite-presence.sh"
 
 : "${DEVAGENT_GIT:=git}"
 
@@ -195,12 +197,11 @@ fetch_timeout="${DEVAGENT_FETCH_TIMEOUT:-30}"
 
 cd "$work_dir"
 
-# Suite presence, probed ONCE and shared by the #565 gate and both suite branches
-# below, so the gate cannot drift from what actually runs (#600; #605 was exactly
-# that drift). pytest's probe is recursive because `pytest tests/` collects
-# recursively (#466 redmr, at the pytest branch).
-has_bats=false;   compgen -G "tests/*.bats" >/dev/null 2>&1 && has_bats=true
-has_pytest=false; [ -n "$(find tests -name 'test_*.py' -print -quit 2>/dev/null)" ] && has_pytest=true
+# Suite presence: scripts/lib/suite-presence.sh holds the predicate (#1265), so
+# suite-schedule.sh reads the same answer. Setter-global; never $( … ).
+suite_presence_probe
+has_bats="$SUITE_HAS_BATS"
+has_pytest="$SUITE_HAS_PYTEST"
 
 # #565: refuse to manufacture an evidence artifact from a filesystem where chmod is
 # a no-op AND the suite could be asserting modes. A mode-asserting suite fails
