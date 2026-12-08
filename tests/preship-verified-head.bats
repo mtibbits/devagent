@@ -528,3 +528,20 @@ _eq() { [ "$output" = "$1" ] || { printf 'got:\n%s\nwant:\n%s\nstderr: %s\n' "$o
     [ "$status" -eq 1 ]
     [ -z "$output" ]
 }
+
+@test "#1240 prior kept: after run 2's supersede and write, run 1's report is in analysis/ and matches its recorded hash" {
+    local h saved
+    h="$(_head)"
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null; _report "$h"; _verdict
+    [ "$status" -eq 0 ]
+    _show; saved="${lines[3]#report }"
+    [[ "$saved" =~ ^[0-9a-f]{64}$ ]]
+    run --separate-stderr bash "$DEVAGENT_ROOT/scripts/preship-preflight.sh" supersede "$TEST_PROJECT" Issue-1 "$ISSUE_DIR"
+    [ "$status" -eq 0 ]
+    _report "$h" clean PASS fable                    # run 2's different report
+    [ "$(_sha "$ISSUE_DIR/preship.md")" != "$saved" ]
+    run bash -c '. "$1/scripts/lib/preship-report.sh" && preship_report_locate "$2" "$3"' _ "$DEVAGENT_ROOT" "$ISSUE_DIR" "$saved"
+    [ "$status" -eq 0 ]
+    [[ "$output" =~ ^analysis/[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}-preship-superseded\.md$ ]]
+    [ "$(_sha "$ISSUE_DIR/$output")" = "$saved" ]
+}
