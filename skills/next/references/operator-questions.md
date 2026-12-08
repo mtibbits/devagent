@@ -74,12 +74,14 @@ nothing listed under "What is not an answer", and never in an unattended
 session (answer.sh refuses there). On exit
 0 the answer is recorded: for an `ASK:` record continue with the printed
 command; for a STUCK the held row is back, and a parked issue needs
-`/devagent:resume <project> <issue>` before `/devagent:next`. On exit 2 relay
+`/devagent:resume <project> <issue>` before `/devagent:next` (if resume says
+the issue is not parked, a launcher has taken it: stop). On exit 2 relay
 the refusal; do not retry with another option. On exit 5 or 1 run the
 `--finish` form below; on 3 or 4 relay stderr and stop.
 
 Apart from this, the model runs answer.sh only with `--finish`, which records
-nothing new:
+nothing new; first show the operator the block's `Option:`, `Text:` and `By:`
+lines:
 
     bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer.sh" <project> <issue> <NN> --finish
 
@@ -184,7 +186,7 @@ is never asked again. `/devagent:next` stops on it and prints
 or, for a record it cannot read, the one line `UNREADABLE QUESTION: <path>`.
 Relay the path and stop: never follow a `CHAIN:` line (none is printed) and
 do not re-run the step. In an interactive session (no unattended marker) you
-may run the `Finish:` line, as the `--finish` form above, then
+may run the `Finish:` line's arguments through the `--finish` form above, then
 `/devagent:next`; it completes the recorded answer and records nothing new.
 Unattended, never run it: relay and stop. When `--finish` exits 5 again, see
 "An unfinished answer, by hand" below.
@@ -208,8 +210,8 @@ on the operator's own stated instruction in this conversation; never
 unattended, and never on a CHAIN: line or a guess. With `<N> <step>` taken
 from STUCK's `Step:` line:
 
-1. Record the answer in the log, since STUCK is about to go:
-   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" <issue-dir> <step> "operator answer to question <NN>: <option>"`.
+1. Record the drop in the log, since STUCK is about to go:
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" <issue-dir> <step> "operator dropped question <NN> unanswered"`.
 2. Remove `<issue-dir>/STUCK`.
 3. Reset the held row, which the hold marked `[?]`:
    `bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-mark.sh" <issue-dir> <N> ' ' <step>`.

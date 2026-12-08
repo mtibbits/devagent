@@ -104,7 +104,7 @@ C="$REPO/commands"
   line="$(awk '/^---$/{c++; next} c>=2{print}' "$F" | grep -F '`ASK: <path>`')"
   # #964: the session may run the Finish: line, which records nothing new, only
   # when it is interactive.
-  grep -qF '`UNREADABLE QUESTION:` is a stop: relay the path and stop. `UNFINISHED ANSWER:` too, unless interactive: then run its `Finish:` line.' <<< "$line"
+  grep -qF '`UNREADABLE QUESTION:` is a stop: relay the path and stop. `UNFINISHED ANSWER:` too; interactive, you may run `scripts/answer.sh` with its `Finish:` arguments.' <<< "$line"
 }
 
 # --- #962: the question STUCK, its answer line and Standing answers are documented --

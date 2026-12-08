@@ -69,7 +69,7 @@ declare -A ANSWER_RULE=(
   [notify]='the notifications check refused the answered line'
 )
 
-_ANSWER_REFUSED=0 _ANSWER_LOCKWAIT=0
+_ANSWER_REFUSED=0 _ANSWER_LOCKWAIT=0 _ANSWER_SAID=0
 
 # _refuse <id> [<line>...]: the refusal line, then each <line>, exit 2.
 _refuse() {
@@ -84,6 +84,7 @@ _refuse() {
 # _cannot <what>: could not run or could not tell, exit 3.
 _cannot() {
   printf 'answer.sh: cannot %s\n' "$1" >&2
+  _ANSWER_SAID=1
   exit 3
 }
 
@@ -139,7 +140,7 @@ checklist="$issue_dir/checklist.md"
 grep -q '^## Log' "$checklist" || _refuse no-log
 
 # ---- the lock: held to the end through the one EXIT trap -------------------
-# The trap maps the status by stage (I2): before `## Answer` a refusal keeps 2,
+# The trap maps the status by stage: before `## Answer` a refusal keeps 2,
 # the lock wait 4, and any other failure is 3; from `## Answer` to `Done:` a
 # failure is 5; after `Done:` it is 1.
 _ANSWER_STAGE=before _ANSWER_MADE_QDIR=0
@@ -153,6 +154,7 @@ _answer_exit() {
   case "$_ANSWER_STAGE" in
     before)
       if (( rc == 2 && _ANSWER_REFUSED )) || (( rc == 4 && _ANSWER_LOCKWAIT )); then exit "$rc"; fi
+      (( _ANSWER_SAID )) || printf 'answer.sh: cannot answer: a step failed before ## Answer (exit %s); nothing was written\n' "$rc" >&2
       exit 3 ;;
     answered) exit 5 ;;
     done) exit 1 ;;
@@ -211,8 +213,8 @@ q_state="$_QS_STATE"
 
 # ---- the reply -------------------------------------------------------------
 # _normalise_text <file>: the text, one line, on stdout; 1 when it is refused.
-# Bytes in, bytes out: strict UTF-8; NUL and C0 controls other than tab, CR
-# and LF refused; each CRLF, CR and LF becomes a space; outer blanks go; empty,
+# Bytes in, bytes out: strict UTF-8; NUL, DEL, C1 and the C0 controls other
+# than tab, CR and LF refused; each CRLF, CR and LF becomes a space; outer blanks go; empty,
 # `(none)` or over 2,000 code points refused.
 _normalise_text() {
   [[ -f "$1" && -r "$1" ]] || return 1
@@ -223,7 +225,7 @@ try:
     s = data.decode("utf-8", "strict")
 except UnicodeDecodeError:
     sys.exit(1)
-if any(ord(c) < 32 and c not in "\t\r\n" for c in s):
+if any((ord(c) < 32 and c not in "\t\r\n") or 127 <= ord(c) < 160 for c in s):
     sys.exit(1)
 s = s.replace("\r\n", " ").replace("\r", " ").replace("\n", " ").strip()
 if not s or s == "(none)" or len(s) > 2000:
@@ -241,12 +243,16 @@ _recorded() {
 }
 
 # The recorded answer, for a question already answered.
+# A block is an answer only with all four keys answer.sh writes; a torn or
+# hand-made one is never finished. A question STUCK never holds `Done:` (the
+# move comes first), so a done STUCK is refused too.
 rec_opt="" rec_text=""
 if [[ "$q_state" != open ]]; then
+  (( ! is_stuck )) || [[ "$q_state" != "done" ]] || _refuse unreadable
   rec_opt="$(question_answer_value "$q_path" Option)"
   rec_text="$(question_answer_value "$q_path" Text)"
-  [[ -n "$rec_opt" || -n "$rec_text" ]] || _refuse unreadable
-  rec_opt="${rec_opt:-(none)}" rec_text="${rec_text:-(none)}"
+  [[ -n "$rec_opt" && -n "$rec_text" && -n "$(question_answer_value "$q_path" Answered)" \
+     && -n "$(question_answer_value "$q_path" By)" ]] || _refuse unreadable
 fi
 
 if (( finish )); then
@@ -325,14 +331,16 @@ fi
 
 # ---- the stages ------------------------------------------------------------
 # Each stage is an append or one move, skipped when its effect is on disk, so a
-# re-run resumes from the file's own state (I2).
+# re-run resumes from the file's own state.
 
 # _append <file> <line>...: append the lines, after a newline when <file> does
 # not end in one.
 _append() {
-  local f="$1"
+  local f="$1" out
   shift
-  { [[ ! -s "$f" || -z "$(tail -c 1 "$f")" ]] || printf '\n'; printf '%s\n' "$@"; } >> "$f"
+  printf -v out '%s\n' "$@"
+  [[ ! -s "$f" || -z "$(tail -c 1 "$f")" ]] || out=$'\n'"$out"
+  printf '%s' "$out" >> "$f"
 }
 
 # _kv <Key> <value>: a block line, label plus padding 13 columns.

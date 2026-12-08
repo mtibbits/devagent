@@ -193,6 +193,10 @@ _leg() {
   _leg text toy Issue-7 01 --text-file "$t/latin.txt"
   printf 'nul \000 byte\n' > "$t/nul.txt"
   _leg text toy Issue-7 01 --text-file "$t/nul.txt"
+  printf 'del \177 byte\n' > "$t/del.txt"
+  _leg text toy Issue-7 01 --text-file "$t/del.txt"
+  printf 'c1 \302\205 next-line\n' > "$t/c1.txt"
+  _leg text toy Issue-7 01 --text-file "$t/c1.txt"
   _leg text toy Issue-7 01 --text-file "$t/missing.txt"
   mkdir "$t/adir"
   _leg text toy Issue-7 01 --text-file "$t/adir"
@@ -205,7 +209,7 @@ _leg() {
   before="$(_snap)"
   PROBE_REFUSE=1 _leg tag-check toy Issue-7 01 a
   S="$PLUGIN_ROOT/scripts" _leg tag toy Issue-7 01 a
-  [ "$legs" -eq 12 ]
+  [ "$legs" -eq 14 ]
 }
 
 @test "fail closed: an unreadable record, a numberless STUCK, a failed list and a missing log are refused with their ids" {
@@ -223,6 +227,21 @@ _leg() {
   printf '\n## Answer\n\nAnswered:    2026-12-04T10:00:00-05:00\n' >> "$D/STUCK"
   before="$(_snap)"
   _leg unreadable toy Issue-7 01 --finish
+  # A torn block: Option: alone is not an answer, under --finish or a re-run.
+  _reset
+  _held
+  printf '\n## Answer\n\nOption:      a\n' >> "$D/STUCK"
+  before="$(_snap)"
+  _leg unreadable toy Issue-7 01 --finish
+  _leg unreadable toy Issue-7 01 a
+  # A question STUCK whose block reads done: answer.sh moves a STUCK before
+  # `Done:`, so this one was made by hand and is never finished.
+  _reset
+  _held
+  printf '\n## Answer\n\nOption:      a\nText:        (none)\nAnswered:    2026-12-04T10:00:00-05:00\nBy:          operator\nDone:        2026-12-04T10:00:01-05:00\n' >> "$D/STUCK"
+  before="$(_snap)"
+  _leg unreadable toy Issue-7 01 --finish
+  _leg unreadable toy Issue-7 01 a
   # A question STUCK with no answer line has no number.
   _reset
   _held
@@ -524,7 +543,7 @@ _answered_lines() { if [ -f "$(NF)" ]; then grep -c '"event":"answered"' "$(NF)"
 
 # _rewind <stage>: from a completed answer to the held improve question in
 # _ptree, undo every stage after <stage>, so the tree is the one a run that
-# stopped there leaves (U1). Stages, in order: answer, performed, action, row,
+# stopped there leaves. Stages, in order: answer, performed, action, row,
 # move, done, line. $PROBE_LOG is truncated whatever the stage.
 _rewind() {
   local st="$1" R
@@ -581,7 +600,7 @@ _dump() {
   done < <(find "$DEVDOC" "$DA_HOME/state" -type f | sort)
 }
 
-@test "rewind: each injected stop leaves the tree a completed answer leaves when rewound to that stage (U1)" {
+@test "rewind: each injected stop leaves the tree a completed answer leaves when rewound to that stage" {
   _ptree
   local t="$BATS_TEST_TMPDIR" saved
   # Stopped after ## Answer: the action failed.
@@ -717,7 +736,7 @@ _dump() {
 }
 
 # _gate: a PATH dir whose `date -Iseconds` (answer.sh's Answered: stamp, the
-# first such call, under the lock: U2) signals `ready` and waits for `go`, once.
+# first such call, under the lock) signals `ready` and waits for `go`, once.
 _gate() {
   local real t="$BATS_TEST_TMPDIR"
   real="$(command -v date)"
