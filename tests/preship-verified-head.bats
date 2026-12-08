@@ -545,3 +545,62 @@ _eq() { [ "$output" = "$1" ] || { printf 'got:\n%s\nwant:\n%s\nstderr: %s\n' "$o
     [[ "$output" =~ ^analysis/[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}-preship-superseded\.md$ ]]
     [ "$(_sha "$ISSUE_DIR/$output")" = "$saved" ]
 }
+
+# _st <fn> [args...]: a state.sh function, with the step scripts' libs sourced.
+_st() {
+    bash -c '
+        set -euo pipefail
+        DEVAGENT_ROOT="$1"; shift
+        for l in paths io config state active; do . "$DEVAGENT_ROOT/scripts/lib/$l.sh"; done
+        "$@"
+    ' _ "$DEVAGENT_ROOT" "$@"
+}
+# _issue2: Issue-2's issue dir, on the same branch so the prelude passes.
+_issue2() {
+    mkdir -p "$DEVDOC_DIR/Issue-2"
+    cp "$CL" "$DEVDOC_DIR/Issue-2/checklist.md"
+}
+
+@test "#1240 after revise.sh, verdict-show prints verdict none and - for every value" {
+    local h; h="$(_head)"
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null; _report "$h"; _verdict
+    _show; [ "${lines[0]}" = "verdict pass" ]
+    mkdir -p "$ISSUE_DIR/revisions/r1"
+    printf '# Comments\n\n### @reviewer\nfix it\n' > "$ISSUE_DIR/revisions/r1/comments.md"
+    run env -u DEVAGENT_CHAIN_CMD bash "$DEVAGENT_ROOT/scripts/revise.sh" "$TEST_PROJECT" Issue-1 --no-chain
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    _show
+    [ "$status" -eq 0 ]
+    _eq "$(_lines8 none - - - - - - -)"
+}
+
+@test "#1240 cleanup then pulling another issue leaves that issue verdict none" {
+    local h; h="$(_head)"
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null; _report "$h"; _verdict
+    _show; [ "${lines[0]}" = "verdict pass" ]
+    _issue2
+    _st state_cleanup_finish "$TEST_PROJECT"
+    _st state_pull_promote "$TEST_PROJECT" Issue-2 "$DEVDOC_DIR/Issue-2"
+    _st state_ctx_set_many "$TEST_PROJECT" Issue-2 str branch feat/1-x
+    run --separate-stderr bash "$PVH" verdict-show "$TEST_PROJECT" Issue-2
+    [ "$status" -eq 0 ] || { echo "$stderr"; return 1; }
+    _eq "$(_lines8 none - - - - - - -)"
+}
+
+@test "#1240 park then resume keeps the record" {
+    local h; h="$(_head)"
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null; _report "$h"; _verdict
+    _show; local before=$output
+    [ "${lines[0]}" = "verdict pass" ]
+    _issue2
+    # Displace Issue-1 by pulling Issue-2 (snapshots Issue-1), give Issue-2 its own
+    # record, then resume Issue-1: its record comes back, not Issue-2's.
+    _st state_pull_promote "$TEST_PROJECT" Issue-2 "$DEVDOC_DIR/Issue-2" Issue-1
+    _st state_ctx_set_many "$TEST_PROJECT" Issue-2 str branch feat/1-x str preship_verdict fail \
+        str preship_verdict_head ffffffffffffffffffffffffffffffffffffffff
+    _st state_context_save "$TEST_PROJECT" Issue-2
+    _st state_resume_promote_restore "$TEST_PROJECT" Issue-1 "$ISSUE_DIR"
+    _show
+    [ "$status" -eq 0 ] || { echo "$stderr"; return 1; }
+    _eq "$before"
+}
