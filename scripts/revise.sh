@@ -83,11 +83,11 @@ active_guard_scope revise
 # #240: the session's issue (arg → env pin → shared state); reads/writes are
 # keyed to it. (Supersedes the #70 arg-vs-state crosscheck: an explicit arg
 # IS the issue.)
-ISSUE="$(active_resolve_issue "$PROJECT" "$ISSUE" 2>/dev/null || true)"
 # #1047: the guard above walked the same tiers, scan included (revise declares
-# it acts on a scan pick); the issue checked must be the issue acted on.
-[ -z "$QG_ISSUE" ] || [ "$QG_ISSUE" = "$ISSUE" ] \
-  || die "quarantine guard checked '$QG_ISSUE' but revise resolved '$ISSUE'"
+# it acts on a scan pick), so the issue it checked is the issue acted on.
+# Resolve again only when it found none: a bad arg still takes the resolver's
+# error path.
+ISSUE="${QG_ISSUE:-$(active_resolve_issue "$PROJECT" "$ISSUE" 2>/dev/null || true)}"
 issue_dir=$(issue_context_dir "$PROJECT" "$ISSUE") \
   || die "no active_issue for project '$PROJECT'"
 [[ -n "$issue_dir" ]] || die "issue_dir empty in state for project '$PROJECT'"

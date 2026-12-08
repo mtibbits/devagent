@@ -247,18 +247,25 @@ _quarantine_state_fields() {
 # _quarantine_source <project> <issue_id>: SETTER-GLOBAL QK_SOURCE (origin|fork,
 # empty when no source maps the id), QK_SECTION and QK_NUM — the source whose
 # dir_prefix is the longest one that <issue_id> carries followed by digits.
+# QK_FOLD_ID is the same match with the prefix compared case-insensitively,
+# spelled with the configured prefix (issue-7 → Issue-7); empty when none.
 _quarantine_source() {
-  local which section prefix best=-1
-  QK_SOURCE="" QK_SECTION="" QK_NUM=""
+  local which section prefix head rest best=-1 fold=-1
+  QK_SOURCE="" QK_SECTION="" QK_NUM="" QK_FOLD_ID=""
   for which in origin fork; do
     section=issue_source
     [ "$which" = fork ] && section=issue_source_fork
     prefix="$(config_get_project_field "$1" "$section.dir_prefix" 2>/dev/null || true)"
     prefix="${prefix//$'\r'/}"
     [ -n "$prefix" ] || continue
-    [[ "$2" == "$prefix"* ]] && [[ "${2#"$prefix"}" =~ ^[0-9]+$ ]] || continue
+    head="${2:0:${#prefix}}" rest="${2:${#prefix}}"
+    [[ "$rest" =~ ^[0-9]+$ ]] || continue
+    if [ "${head,,}" = "${prefix,,}" ] && [ "${#prefix}" -gt "$fold" ]; then
+      fold="${#prefix}" QK_FOLD_ID="$prefix$rest"
+    fi
+    [ "$head" = "$prefix" ] || continue
     [ "${#prefix}" -gt "$best" ] || continue
-    best="${#prefix}" QK_SOURCE="$which" QK_SECTION="$section" QK_NUM="${2#"$prefix"}"
+    best="${#prefix}" QK_SOURCE="$which" QK_SECTION="$section" QK_NUM="$rest"
   done
 }
 
@@ -399,7 +406,7 @@ _quarantine_decide() {
   label="$(trust_quarantine_label)"
   [ -n "$label" ] || refuse quarantine-unmapped
   quarantine_key "$project" "$id"
-  if [ -z "$QK_SOURCE" ] && _quarantine_case_alias "$project" "$id" "$dir"; then
+  if [ -z "$QK_SOURCE" ] && _quarantine_case_alias "$project" "$dir"; then
     id="$QCA_ID" dir="$QCA_DIR"
     quarantine_key "$project" "$id"
   fi
@@ -457,33 +464,20 @@ _quarantine_decide() {
   _quarantine_refuse "$code" "$QK_KEY"
 }
 
-# _quarantine_case_alias <project> <id> <dir>: SETTER-GLOBAL QCA_ID QCA_DIR.
+# _quarantine_case_alias <project> <dir>: SETTER-GLOBAL QCA_ID QCA_DIR.
 # On a case-insensitive filesystem (Git Bash, macOS) an unmapped id that differs
 # from a mapped one only in case (issue-7) names the mapped issue's directory.
-# Returns 0 with the mapped id and its dir when <id> case-folds to a source's
-# dir_prefix followed by digits AND <dir> is that issue's directory (-ef); 1
-# otherwise (a directory of its own, on a case-sensitive filesystem, is not an
-# alias). Called only on the unmapped path (#1047 final review).
+# Call right after quarantine_key on the unmapped id: returns 0 with the mapped
+# id (its QK_FOLD_ID) and that issue's dir when <dir> is the same directory
+# (-ef); 1 otherwise (a directory of its own, on a case-sensitive filesystem,
+# is not an alias). Called only on the unmapped path (#1047 final review).
 _quarantine_case_alias() {
-  local which section prefix head cand cdir
+  local cdir
   QCA_ID="" QCA_DIR=""
-  [ -e "$3" ] || return 1
-  for which in origin fork; do
-    section=issue_source
-    [ "$which" = fork ] && section=issue_source_fork
-    prefix="$(config_get_project_field "$1" "$section.dir_prefix" 2>/dev/null || true)"
-    prefix="${prefix//$'\r'/}"
-    if [ -z "$prefix" ] || [ "${#2}" -le "${#prefix}" ]; then continue; fi
-    head="${2:0:${#prefix}}"
-    [ "${head,,}" = "${prefix,,}" ] || continue
-    cand="$prefix${2:${#prefix}}"
-    [[ "${cand#"$prefix"}" =~ ^[0-9]+$ ]] || continue
-    cdir="$(issue_dir_for "$1" "$cand" 2>/dev/null)" || continue
-    [ "$3" -ef "$cdir" ] || continue
-    QCA_ID="$cand" QCA_DIR="$cdir"
-    return 0
-  done
-  return 1
+  [ -n "$QK_FOLD_ID" ] && [ -e "$2" ] || return 1
+  cdir="$(issue_dir_for "$1" "$QK_FOLD_ID" 2>/dev/null)" || return 1
+  [ "$2" -ef "$cdir" ] || return 1
+  QCA_ID="$QK_FOLD_ID" QCA_DIR="$cdir"
 }
 
 # _quarantine_resolve <project> [<issue-arg>] [scan]: SETTER-GLOBAL QG_ISSUE
@@ -495,10 +489,11 @@ _quarantine_case_alias() {
 # the issue checked like a mapped one; whether it is mapped decides only
 # whether the tracker is read (_quarantine_decide). Returns 1, silently, when
 # nothing resolves or the arg or pin is not a valid id (the caller's own error
-# path then runs). The resolver globals are overwritten in the caller's
-# shell; every caller that reads them resolves after this.
+# path then runs). The resolver's own globals stay local to this function.
 _quarantine_resolve() {
   local project="${1:-}" walk=noscan
+  # shellcheck disable=SC2034  # ERR is written by the resolver, kept local here
+  local ACTIVE_RESOLVED_ISSUE ACTIVE_ISSUE_RESOLVED_FROM ACTIVE_ISSUE_RESOLVE_ERR
   QG_ISSUE="" QG_DIR="" QG_FROM=""
   [ -n "$project" ] || return 1
   if [ "${3:-}" = scan ]; then walk=""; fi
@@ -531,6 +526,7 @@ _quarantine_marker_refuse() {
 # so it stays fourth. Undeclared, a scan pick is nothing to check. A declared
 # scan pick is checked marker-only, with no network (#1047, keeping #240: a
 # scan-guessed issue is never acted on for a tracker read or mutation).
+# On return QG_ISSUE names the issue it checked (empty when none resolved).
 quarantine_guard() {
   _quarantine_resolve "$2" "${3:-}" "${4:-}" || return 0
   if [ "$QG_FROM" = scan ]; then

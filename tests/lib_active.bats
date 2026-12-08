@@ -219,8 +219,8 @@ EOF
 }
 
 # ---- #1047: active_resolve_issue_src characterization -----------------------
-# Pinned on the dying form BEFORE its tier walk moves into a non-dying sibling:
-# exit status, stderr bytes and globals for every input, in both errexit states.
+# The dying form, now over active_resolve_issue_try: exit status, stderr bytes
+# and globals for every input, in both errexit states.
 
 _ari_libs='for l in paths io config state active; do source "$PLUGIN_ROOT/scripts/lib/$l.sh"; done'
 
@@ -301,7 +301,6 @@ _ari_scan_fixture() {
 }
 
 @test "try: a valid arg, a pin, the state slot and a scan pick each resolve with their source (#1047)" {
-  declare -F active_resolve_issue_try
   state_init volk
   _ari_scan_fixture
   local rc
@@ -317,31 +316,24 @@ _ari_scan_fixture() {
 }
 
 @test "try: an invalid arg returns 1 without exiting (#1047)" {
-  declare -F active_resolve_issue_try
   state_init volk
-  local rc=0 reached=0
+  local rc=0
   active_resolve_issue_try volk Issue.7 || rc=$?
-  reached=1
-  [ "$reached" -eq 1 ]
   [ "$rc" -eq 1 ]
   [ -z "$ACTIVE_RESOLVED_ISSUE" ]; [ -z "$ACTIVE_ISSUE_RESOLVED_FROM" ]
   [ "$ACTIVE_ISSUE_RESOLVE_ERR" = "$_ari_arg_err" ]
 }
 
 @test "try: an invalid pin returns 1 without exiting (#1047)" {
-  declare -F active_resolve_issue_try
   state_init volk
-  local rc=0 reached=0
+  local rc=0
   DEVAGENT_ACTIVE_ISSUE='Issue.2' active_resolve_issue_try volk || rc=$?
-  reached=1
-  [ "$reached" -eq 1 ]
   [ "$rc" -eq 1 ]
   [ -z "$ACTIVE_RESOLVED_ISSUE" ]; [ -z "$ACTIVE_ISSUE_RESOLVED_FROM" ]
   [ "$ACTIVE_ISSUE_RESOLVE_ERR" = "$_ari_pin_err" ]
 }
 
 @test "try: a scan miss returns 1 with no error text (#1047)" {
-  declare -F active_resolve_issue_try
   state_init volk
   local rc=0
   active_resolve_issue_try volk || rc=$?
@@ -351,7 +343,6 @@ _ari_scan_fixture() {
 }
 
 @test "try: noscan stops before the scan tier (#1047)" {
-  declare -F active_resolve_issue_try
   state_init volk
   _ari_scan_fixture
   local trip="$BATS_TEST_TMPDIR/scanned" rc=0
@@ -367,7 +358,6 @@ _ari_scan_fixture() {
 }
 
 @test "try: noscan leaves the arg, pin and state tiers alone (#1047)" {
-  declare -F active_resolve_issue_try
   state_init volk
   local rc a b
   rc=0; active_resolve_issue_try volk Issue-9 noscan || rc=$?
@@ -382,7 +372,6 @@ _ari_scan_fixture() {
 }
 
 @test "try: prints nothing on any path (#1047)" {
-  declare -F active_resolve_issue_try
   state_init volk
   run active_resolve_issue_try volk Issue.7
   [ "$status" -eq 1 ]; [ -z "$output" ]
@@ -400,7 +389,6 @@ _ari_scan_fixture() {
 }
 
 @test "try: a resolve after a failure clears the error (#1047)" {
-  declare -F active_resolve_issue_try
   state_init volk
   local rc=0
   active_resolve_issue_try volk Issue.7 || rc=$?

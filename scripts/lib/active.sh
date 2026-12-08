@@ -304,7 +304,8 @@ active_scan_recent_incomplete() {
 # (ISSUE and FROM empty; ERR is the dying form's message without the program
 # prefix die adds). 1 with ERR empty: nothing resolved (FROM=scan after a scan
 # miss; FROM empty when the third argument is `noscan` and the arg, pin and
-# state tiers were empty, the scan never run). 2: empty <project>, nothing set.
+# state tiers were empty, the scan never run). 2: empty <project>; ERR cleared,
+# ISSUE and FROM left as they were.
 # Never exits: call it bare and take the rc errexit-safely (`|| rc=$?`).
 active_resolve_issue_try() {
   local project="${1:-}" arg="${2:-}" noscan="${3:-}"
@@ -313,19 +314,17 @@ active_resolve_issue_try() {
   ACTIVE_RESOLVED_ISSUE=""
   ACTIVE_ISSUE_RESOLVED_FROM=""
   if [ -n "$arg" ]; then
-    case "$arg" in
-    *[!A-Za-z0-9_-]*)
+    _state_issue_id_ok "$arg" || {
       ACTIVE_ISSUE_RESOLVE_ERR="active_resolve_issue_src: issue arg '$arg' is not a valid issue id (allowed: A-Za-z0-9 _ -)"
-      return 1 ;;
-    esac
+      return 1
+    }
     ACTIVE_ISSUE_RESOLVED_FROM="arg"; ACTIVE_RESOLVED_ISSUE="$arg"; return 0
   fi
   if [ -n "${DEVAGENT_ACTIVE_ISSUE:-}" ]; then
-    case "$DEVAGENT_ACTIVE_ISSUE" in
-    *[!A-Za-z0-9_-]*)
+    _state_issue_id_ok "$DEVAGENT_ACTIVE_ISSUE" || {
       ACTIVE_ISSUE_RESOLVE_ERR="active_resolve_issue_src: DEVAGENT_ACTIVE_ISSUE '$DEVAGENT_ACTIVE_ISSUE' is not a valid issue id (allowed: A-Za-z0-9 _ - ; no dots — they nest TOML tables)"
-      return 1 ;;
-    esac
+      return 1
+    }
     ACTIVE_ISSUE_RESOLVED_FROM="env"; ACTIVE_RESOLVED_ISSUE="$DEVAGENT_ACTIVE_ISSUE"; return 0
   fi
   local ai

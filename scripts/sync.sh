@@ -83,7 +83,7 @@ trust_entry_check "sync" "$project"
     # cleanup) passed "" to the guard, which then checked the session pin.
     local slot_issue
     slot_issue="$(state_get "$project" active_issue 2>/dev/null || true)"
-    [ "$slot_issue" != null ] && [ "$slot_issue" != '""' ] || slot_issue=""
+    case "$slot_issue" in null|'""') slot_issue="" ;; esac
     if [ -n "$slot_issue" ]; then
 quarantine_guard "sync" "$project" "$slot_issue"
     fi

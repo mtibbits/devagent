@@ -18,20 +18,39 @@ setup() {
 
 teardown() { teardown_tmp_devagent_home; }
 
-# _drive [<issue-arg>]: an entry point in miniature — trust_entry_check, then
-# quarantine_guard on the next line, then PROCEED.
-_drive() {
+# _drive_with <guard-fn> [<arg>…]: an entry point in miniature —
+# trust_entry_check, then <guard-fn> "drive" wid <arg>… on the next line, then
+# PROCEED. _drive [<issue-arg>] is the same with quarantine_guard.
+_drive_with() {
   run --separate-stderr bash -c '
     set -euo pipefail
     for l in paths io config state active trust quarantine; do source "$PLUGIN_ROOT/scripts/lib/$l.sh"; done
     trust_entry_check "drive" wid
-    quarantine_guard "drive" wid "${1:-}"
+    "$1" "drive" wid "${@:2}"
     echo PROCEED' _ "$@"
 }
+_drive() { _drive_with quarantine_guard "$@"; }
 
 _msg() { quarantine_message_text="$(bash -c 'source "$PLUGIN_ROOT/scripts/lib/refusals.sh"; quarantine_message "$1"' _ "$KEY")"; }
 
 _sha() { sha256sum "$1" | cut -d' ' -f1; }
+
+# _mark <dir> <key>: a screen QUARANTINE marker in <dir> under <key>.
+_mark() { printf 'devagent-quarantine 1\nkey %s\nreason screen\nevent ? ?\n' "$2" > "$1/QUARANTINE"; }
+
+# _seed_comments: Issue-7 review comments, so a revise that gets past its
+# guard and resolve appends a revision block.
+_seed_comments() {
+  mkdir -p "$D/revisions/r1"
+  printf '# comments\n\n- fix the thing\n' > "$D/revisions/r1/comments.md"
+}
+
+# _slot7: the shared slot names Issue-7 (prepended: top-level keys precede tables).
+_slot7() { printf 'active_issue = "Issue-7"\nissue_dir = "%s"\n' "$D" | cat - "$STATE" > "$STATE.n" && mv "$STATE.n" "$STATE"; }
+
+# _snap / _restore: copy the devdoc and the state file aside, and put them back.
+_snap() { SNAP="$BATS_TEST_TMPDIR/snap"; mkdir -p "$SNAP"; cp -a "$DEVDOC" "$SNAP/devdoc"; cp "$STATE" "$SNAP/state"; }
+_restore() { rm -rf "$DEVDOC"; cp -a "$SNAP/devdoc" "$DEVDOC"; cp "$SNAP/state" "$STATE"; }
 
 # _tq <verb> <toml> <key> [value]: the fail-loud TOML helper (#335), never sed -i.
 _tq() { python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" "$@"; }
@@ -252,8 +271,7 @@ event 2026-11-02T12:00:00Z 10" ]
   # The seeded review comments make a revise that got past its own resolve
   # append a block; the dying resolver inside revise's "$( … || true)" is what
   # stops it.
-  mkdir -p "$D/revisions/r1"
-  printf '# comments\n\n- fix the thing\n' > "$D/revisions/r1/comments.md"
+  _seed_comments
   local st cl
   st="$(_sha "$STATE")"
   cl="$(_sha "$D/checklist.md")"
@@ -273,7 +291,7 @@ event 2026-11-02T12:00:00Z 10" ]
   [ "$(_sha "$D/checklist.md")" = "$cl" ]
   [ "$(_sha "$STATE")" = "$st" ]
   # A marked parked issue named through a path is refused the same way.
-  printf 'devagent-quarantine 1\nkey github:github.com/acme/widgets#8\nreason screen\nevent ? ?\n' > "$DEVDOC/Issue-8/QUARANTINE"
+  _mark "$DEVDOC/Issue-8" github:github.com/acme/widgets#8
   cl8="$(_sha "$DEVDOC/Issue-8/checklist.md")"
   run --separate-stderr bash "$PLUGIN_ROOT/scripts/park.sh" wid ./Issue-8
   [ "$status" -eq 1 ]
@@ -293,11 +311,11 @@ _local1() {
   mkdir -p "$DEVDOC/local-1"
   cp "$D/checklist.md" "$DEVDOC/local-1/checklist.md"
   if [ "${1:-}" = marker ]; then
-    printf 'devagent-quarantine 1\nkey wid/local-1\nreason screen\nevent ? ?\n' > "$DEVDOC/local-1/QUARANTINE"
+    _mark "$DEVDOC/local-1" wid/local-1
   fi
 }
 
-_mark7() { printf 'devagent-quarantine 1\nkey %s\nreason screen\nevent ? ?\n' "$KEY" > "$D/QUARANTINE"; }
+_mark7() { _mark "$D" "$KEY"; }
 
 @test "quarantine-check: a note token checks the active issue (#1047)" {
   _mark7
@@ -312,7 +330,7 @@ _mark7() { printf 'devagent-quarantine 1\nkey %s\nreason screen\nevent ? ?\n' "$
 }
 
 @test "quarantine-check: a mapped token is the issue checked, and a marked unmapped one is still a note (#1047)" {
-  printf 'devagent-quarantine 1\nkey github:github.com/acme/widgets#8\nreason screen\nevent ? ?\n' > "$DEVDOC/Issue-8/QUARANTINE"
+  _mark "$DEVDOC/Issue-8" github:github.com/acme/widgets#8
   run --separate-stderr bash "$PLUGIN_ROOT/scripts/quarantine-check.sh" wid Issue-8
   [ "$status" -eq 11 ]
   [[ "$stderr" == "QUARANTINED: github:github.com/acme/widgets#8 is held"* ]]
@@ -390,16 +408,6 @@ _empty_slot() {
   touch -d '2026-01-01 00:00' "$DEVDOC/Issue-8/checklist.md"
 }
 
-# _drive4 <guard-fn> <issue-arg> [<declaration>]: _drive with a fourth argument.
-_drive4() {
-  run --separate-stderr bash -c '
-    set -euo pipefail
-    for l in paths io config state active trust quarantine; do source "$PLUGIN_ROOT/scripts/lib/$l.sh"; done
-    trust_entry_check "drive" wid
-    "$1" "drive" wid "$2" "${3:-}"
-    echo PROCEED' _ "$@"
-}
-
 # _resolve_both <arg> [<pin>] [<declaration>]: the guard's resolve and the
 # shared resolver, each in a fresh shell: "Q=<rc>:<QG_ISSUE>:<QG_DIR> S=<rc>:<issue>".
 _resolve_both() {
@@ -436,8 +444,7 @@ _resolve_both() {
   [ "$rows" -eq 12 ]
   # The invalid rows reach no marked issue through the guard either.
   _mark7
-  state_set_slot() { printf 'active_issue = "Issue-7"\nissue_dir = "%s"\n' "$D" | cat - "$STATE" > "$STATE.n" && mv "$STATE.n" "$STATE"; }
-  state_set_slot
+  _slot7
   _drive Issue.7
   [ "$status" -eq 0 ]; [ "$output" = PROCEED ]; [ "$stderr" = "" ]
   _drive "a note"
@@ -452,7 +459,7 @@ _resolve_both() {
   _empty_slot
   _mark7
   _msg
-  _drive4 quarantine_guard "" scan
+  _drive_with quarantine_guard "" scan
   [ "$status" -eq 11 ]
   [ "$stderr" = "$quarantine_message_text" ]
 }
@@ -460,11 +467,11 @@ _resolve_both() {
 @test "guard: an undeclared scan pick is nothing to check (#1047)" {
   _empty_slot
   _mark7
-  _drive4 quarantine_guard ""
+  _drive_with quarantine_guard ""
   [ "$status" -eq 0 ]; [ "$output" = PROCEED ]; [ "$stderr" = "" ]
-  _drive4 quarantine_guard "" scna
+  _drive_with quarantine_guard "" scna
   [ "$status" -eq 0 ]; [ "$output" = PROCEED ]; [ "$stderr" = "" ]
-  _drive4 quarantine_guard_marker "" scan
+  _drive_with quarantine_guard_marker "" scan
   [ "$status" -eq 0 ]; [ "$output" = PROCEED ]; [ "$stderr" = "" ]
 }
 
@@ -483,14 +490,14 @@ _resolve_both() {
   qf_policy separate
   qf_ev 2026-11-02T10:00:00Z 5 2002 user labeled
   _empty_slot
-  _drive4 quarantine_guard "" scan
+  _drive_with quarantine_guard "" scan
   [ "$status" -eq 0 ]; [ "$output" = PROCEED ]
   grep -q '^whoami' "$QB_DIR/calls"
   run grep -cE '^(events|transition)' "$QB_DIR/calls"
   [ "$output" = 0 ]
   [ ! -e "$D/QUARANTINE" ]
   _mark7
-  _drive4 quarantine_guard "" scan
+  _drive_with quarantine_guard "" scan
   [ "$status" -eq 11 ]
   run grep -cE '^(events|transition)' "$QB_DIR/calls"
   [ "$output" = 0 ]
@@ -500,8 +507,7 @@ _resolve_both() {
   qf_policy separate
   qf_ev 2026-11-02T10:00:00Z 5 2002 user labeled
   _empty_slot
-  mkdir -p "$D/revisions/r1"
-  printf '# comments\n\n- fix the thing\n' > "$D/revisions/r1/comments.md"
+  _seed_comments
   run --separate-stderr bash "$PLUGIN_ROOT/scripts/revise.sh" wid --no-chain
   [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
   grep -q '^## Revision 2' "$D/checklist.md"
@@ -556,14 +562,11 @@ _tree_sha() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum 
   _tq set-bool "$DA_HOME/config.toml" project.wid.born_red true
   _empty_slot
   _mark7
-  local snap="$BATS_TEST_TMPDIR/snap" s ran=0 bad="" got before
-  mkdir -p "$snap"
-  cp -a "$DEVDOC" "$snap/devdoc"
-  cp "$STATE" "$snap/state"
-  _restore() { rm -rf "$DEVDOC"; cp -a "$snap/devdoc" "$DEVDOC"; cp "$snap/state" "$STATE"; }
+  local s ran=0 bad="" got before
+  _snap
+  before="$(_tree_sha "$D")"
   for s in $(printf '%s\n' "${!want[@]}" | sort); do
     _restore
-    before="$(_tree_sha "$D")"
     # shellcheck disable=SC2086  # argv words
     run --separate-stderr timeout 60 bash "$PLUGIN_ROOT/scripts/$s.sh" ${argv[$s]}
     got="$status"
@@ -575,7 +578,7 @@ _tree_sha() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum 
     fi
     # Positive control: the slot naming the marked Issue-7 reaches the guard.
     _restore
-    printf 'active_issue = "Issue-7"\nissue_dir = "%s"\n' "$D" | cat - "$STATE" > "$STATE.n" && mv "$STATE.n" "$STATE"
+    _slot7
     # shellcheck disable=SC2086
     run --separate-stderr timeout 60 bash "$PLUGIN_ROOT/scripts/$s.sh" ${argv[$s]}
     [ "$status" -eq 11 ] || bad+=" $s:control=$status"
@@ -597,7 +600,7 @@ _tree_sha() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum 
 
 @test "guard: sync with an empty slot makes no events call for a pinned marked issue (#1047)" {
   qf_policy separate
-  printf 'devagent-quarantine 1\nkey github:github.com/acme/widgets#8\nreason screen\nevent ? ?\n' > "$DEVDOC/Issue-8/QUARANTINE"
+  _mark "$DEVDOC/Issue-8" github:github.com/acme/widgets#8
   _tq unset "$STATE" active_issue
   _tq set "$STATE" mr_url '"https://github.com/acme/widgets/pull/9"'
   DEVAGENT_ACTIVE_ISSUE=Issue-8 run --separate-stderr bash "$PLUGIN_ROOT/scripts/sync.sh" wid
@@ -625,14 +628,12 @@ _tree_sha() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum 
   classified="$( { printf '%s\n' "${!argv[@]}"; echo sync; } | sort)"
   [ "$derived" = "$classified" ] || { diff <(echo "$derived") <(echo "$classified") >&2; return 1; }
   _mark7
-  local snap="$BATS_TEST_TMPDIR/snap" s tok ran=0 bad="" st dd
-  mkdir -p "$snap"
-  cp -a "$DEVDOC" "$snap/devdoc"
-  cp "$STATE" "$snap/state"
+  local s tok ran=0 bad="" st dd
+  _snap
+  st="$(_sha "$STATE")"; dd="$(_tree_sha "$DEVDOC")"
   for tok in ./Issue-7 round-2; do
     for s in $(printf '%s\n' "${!argv[@]}" | sort); do
-      rm -rf "$DEVDOC"; cp -a "$snap/devdoc" "$DEVDOC"; cp "$snap/state" "$STATE"
-      st="$(_sha "$STATE")"; dd="$(_tree_sha "$DEVDOC")"
+      _restore
       # shellcheck disable=SC2086  # argv words
       run --separate-stderr timeout 60 bash "$PLUGIN_ROOT/scripts/$s.sh" ${argv[$s]//%s/$tok}
       [ "$status" -ne 0 ] || bad+=" $s($tok):rc0"
@@ -668,8 +669,7 @@ _tree_sha() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum 
   qf_policy separate
   qf_ev 2026-11-02T10:00:00Z 5 2002 user labeled
   ln -s Issue-7 "$DEVDOC/issue-7"
-  mkdir -p "$D/revisions/r1"
-  printf '# comments\n\n- fix the thing\n' > "$D/revisions/r1/comments.md"
+  _seed_comments
   local cl
   cl="$(_sha "$D/checklist.md")"
   run --separate-stderr bash "$PLUGIN_ROOT/scripts/revise.sh" wid issue-7 --no-chain
