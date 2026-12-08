@@ -103,8 +103,8 @@ digits, `.`, `_` and `-`, or starting with `-`, is never put in a command line: 
    cross the remote shell, each quoted for it.
 3. On the target, it drops the launching session's identity from the
    environment (Claude Code's per-session variables, `DEVAGENT_ACTIVE_*`, the
-   unattended and watchdog markers), so nothing of this session reaches the new
-   one.
+   unattended and watchdog markers), so none of those reaches the new one. The
+   list names what Claude Code 2.1.339 sets; see "Stated limits".
 4. It refuses a Windows target before reading anything there, then reads the
    target's own `config.toml` for the project's `source_dir`, `devdoc_dir` and
    worktree root.
@@ -195,6 +195,9 @@ value from the target is printed with control characters shown as `?`.
   tree, or for another machine. A session working on the project from
   another folder is not seen.
 - Windows targets are refused (exit 6); start a session there by hand.
+- The variables dropped from the environment are a fixed list, last measured on
+  Claude Code 2.1.339. A per-session variable that a newer Claude Code adds
+  reaches the started session until devagent lists it.
 - Launching from a Windows machine (Git Bash) is unverified: the real locator
   command has not yet crossed Git Bash and Windows OpenSSH to a Linux target.
 - The started session is not marked unattended (`DEVAGENT_UNATTENDED`, #961):
