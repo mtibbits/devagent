@@ -726,11 +726,11 @@ SH
 # _race <second option>: answer `a` paused at its stamp, start the second
 # answer, check it waits, release the first. Sets RC1, RC2, ERR2.
 _race() {
-  local t="$BATS_TEST_TMPDIR" p1 p2 i
+  local t="$BATS_TEST_TMPDIR" p1 p2
   _gate
   PATH="$GATE:$PATH" env -u DEVAGENT_UNATTENDED "$S/answer.sh" toy Issue-7 01 a > "$t/a1.out" 2> "$t/a1.err" 3>&- &
   p1=$!
-  for i in $(seq 200); do [ -e "$t/ready" ] && break; sleep 0.05; done
+  for _ in $(seq 200); do [ -e "$t/ready" ] && break; sleep 0.05; done
   [ -e "$t/ready" ]
   [ -e "$D/questions/.lock" ]
   env -u DEVAGENT_UNATTENDED "$S/answer.sh" toy Issue-7 01 "$1" > "$t/a2.out" 2> "$t/a2.err" 3>&- &
