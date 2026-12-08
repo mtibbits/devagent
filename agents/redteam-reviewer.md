@@ -65,6 +65,12 @@ is not detected), so the read-only rule above is the load-bearing layer.
 6. **One finding per concern, with evidence.** Cite file:line, quote the line,
    say why it blocks, and suggest the remediation. Phrase each as a review
    comment a maintainer would actually write.
+7. **Stale `suite:` lines under final-head (#1265).** Run
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/suite-schedule.sh" <project> <Issue-N>`,
+   where Issue-N is the directory that holds mr.md. When it prints
+   `final-head`, a `suite:` line naming an earlier head is expected before
+   redmr's final run, and is not a finding. Anywhere else, a non-zero exit
+   included, a stale `suite:` line is still a defect.
 
 ## Always run, independent of the template: the spec-touch question
 

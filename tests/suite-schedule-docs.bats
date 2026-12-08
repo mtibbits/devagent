@@ -116,3 +116,99 @@ HELPER_FAILED='suite_schedule: helper failed (rc <n>); every-commit behaviour'
     _has "$ROOT/commands/quality.md" "$DEFER_CLAUSE" 'affected tests at <sha7>:'
     _has "$ROOT/commands/document.md" "$DEFER_CLAUSE"
 }
+
+# ---- Task 7: review, redmr and the red-team rule (Hypothesis 4) ----------------
+
+RS_FENCE='bash "${CLAUDE_PLUGIN_ROOT}/scripts/run-suite.sh" <project> <Issue-N>'
+STAMP_FENCE='bash "${CLAUDE_PLUGIN_ROOT}/scripts/evidence-stamp.sh" <project> <Issue-N>'
+REBASE_FENCE='bash "${CLAUDE_PLUGIN_ROOT}/scripts/rebaseline.sh" <project> <Issue-N>'
+RED_LOG='bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" "$ISSUE_DIR" redmr "final suite run red at <sha7> (<counts>); step 16 not advanced"'
+
+@test "#1265 review 6a keeps its complete procedure" {
+    r="$(_region "$ROOT/commands/review.md" '6a. **Re-stamp' '6b. ')"
+    [ -n "$r" ]
+    local l
+    for l in "$REBASE_FENCE" "$RS_FENCE" "$STAMP_FENCE"; do
+        [ "$(grep -cF -- "$l" <<< "$r")" -eq 1 ] || { echo "6a: not once: $l" >&2; return 1; }
+    done
+    _rhas "$r" '--attest-tree'
+    flat="$(tr -s '[:space:]' ' ' <<< "$r")"
+    _rhas "$flat" 'item 6b says when this item is deferred'
+}
+
+@test "#1265 review 6b defers 6a only with step 16 pending" {
+    r="$(_region "$ROOT/commands/review.md" '6b. ' '7. Log:')"
+    [ -n "$r" ]
+    flat="$(tr -s '[:space:]' ' ' <<< "$r")"
+    _rhas "$flat" "$HELPER_CALL" 'final-head' 'docs/affected-tests.md' 'rebaseline.sh' 'at once' \
+        '7b' '[-]' 'active revision block' '[x]' 'checklist_active_step_state_by_name' "$HELPER_FAILED"
+}
+
+@test "#1265 redmr 7b: stamper first; on refusal or a red artifact, 6a" {
+    r="$(_region "$ROOT/commands/redmr.md" '7b. ' '## Dispatch contract')"
+    [ -n "$r" ]
+    flat="$(tr -s '[:space:]' ' ' <<< "$r")"
+    _rhas "$flat" "$HELPER_CALL" 'final-head' 'evidence-stamp.sh' 'refuses' 'newest' 'head:' 'notok' \
+        'pytest: (error)' "6a's procedure" '[x]' 'dirty: yes' 'TREE UNATTESTED'
+    # The stamper runs first: its mention precedes the 6a fallback.
+    a="$(grep -bo 'evidence-stamp.sh' <<< "$flat" | head -1 | cut -d: -f1)"
+    b="$(grep -bo "6a's procedure" <<< "$flat" | head -1 | cut -d: -f1)"
+    [ "$a" -lt "$b" ]
+    r7a="$(_region "$ROOT/commands/redmr.md" '7a. ' '7b. ')"
+    _rhas "$(tr -s '[:space:]' ' ' <<< "$r7a")" 'deferred as `commands/review.md` item 6b says'
+}
+
+@test "#1265 redmr: a red final run stops step 16 with its own line" {
+    _has "$ROOT/commands/redmr.md" "$RED_LOG"
+    msg='final suite run red at <sha7> (<counts>); step 16 not advanced'
+    run grep -qE '[0-9]+[[:space:]]+blocking' <<< "$msg"
+    [ "$status" -eq 1 ]
+    [[ "$msg" != *blocking* ]]
+    r="$(_region "$ROOT/commands/redmr.md" '7b. ' '## Dispatch contract')"
+    flat="$(tr -s '[:space:]' ' ' <<< "$r")"
+    _rhas "$flat" 'failed_redteam' '/devagent:stuck' '#930'
+}
+
+@test "#1265 redmr: skipping runs 6a's procedure" {
+    r="$(_region "$ROOT/commands/redmr.md" '## Skipping policy' '## Completion handoff')"
+    flat="$(tr -s '[:space:]' ' ' <<< "$r")"
+    _rhas "$flat" 'final-head' "6a's procedure"
+}
+
+@test "#1265 redteam-reviewer: the stale-suite rule applies only under final-head" {
+    flat="$(_body "$ROOT/agents/redteam-reviewer.md" | tr -s '[:space:]' ' ')"
+    _rhas "$flat" "$HELPER_CALL" 'final-head' 'not a finding' 'still a defect' \
+        'the directory that holds mr.md'
+}
+
+@test "#1265 the checking dispatch prompt is unchanged" {
+    flat="$(tr -s '[:space:]' ' ' < "$ROOT/docs/checking-dispatch-contract.md")"
+    _rhas "$flat" 'The dispatch prompt contains only: the project name, the project source repo directory, the output artifact path, the `model:` value to stamp, and this step'"'"'s inputs — `<INPUTS>`. `<TEMPLATE-RES>` Do NOT paste'
+    flat="$(tr -s '[:space:]' ' ' < "$ROOT/commands/redmr.md")"
+    _rhas "$flat" '- **`<INPUTS>`** (rung-3 path packaging) — the absolute paths of `mr.md`, `imPlan.md`, and `actualWork.md`, plus the diff spec `<baseline_sha>..HEAD`.'
+}
+
+@test "#1265 the final-head homes are exactly these" {
+    got="$(cd "$ROOT" && grep -rl 'final-head' commands/ agents/ skills/ docs/affected-tests.md | sort)"
+    want="$(printf '%s\n' agents/plan-drafter.md agents/plan-improver.md agents/redteam-reviewer.md \
+        commands/document.md commands/draft.md commands/implement.md commands/quality.md \
+        commands/redmr.md commands/review.md commands/tighten.md docs/affected-tests.md \
+        skills/core-tighten/SKILL.md | sort)"
+    [ "$got" = "$want" ] || { diff <(echo "$want") <(echo "$got") >&2; false; }
+    local f
+    for f in $got; do
+        case "$f" in agents/plan-drafter.md|skills/core-tighten/SKILL.md|docs/affected-tests.md) continue ;; esac
+        grep -qF 'scripts/suite-schedule.sh' "$ROOT/$f" || { echo "no helper call in $f" >&2; return 1; }
+    done
+}
+
+@test "#1265 every documented helper call passes project and issue" {
+    local lines n=0 l
+    lines="$(cd "$ROOT" && grep -rhF 'scripts/suite-schedule.sh"' commands/ agents/ skills/ docs/ README.md || true)"
+    while IFS= read -r l; do
+        [ -n "$l" ] || continue
+        n=$((n + 1))
+        [[ "$l" == *'scripts/suite-schedule.sh" <project> <Issue-N>'* ]] || { echo "bad call: $l" >&2; return 1; }
+    done <<< "$lines"
+    [ "$n" -ge 9 ]
+}

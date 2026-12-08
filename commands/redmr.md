@@ -64,7 +64,25 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    ```
 
    The environment, `--attest-tree` and refusal rules are `commands/review.md`
-   item 6a's. No commit: skip this item.
+   item 6a's. No commit: skip this item. Under final-head, deferred as
+   `commands/review.md` item 6b says.
+7b. **Final suite run (#1265).** When
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/suite-schedule.sh" <project> <Issue-N>`
+   prints `final-head`, the pass about to mark step 16 `[x]` does this first.
+   Run the stamper (`evidence-stamp.sh`). If it refuses on the artifact (none,
+   its `head:` not HEAD, `dirty: yes`, TREE UNATTESTED), or the newest
+   `analysis/<date>-suite-count.txt` is red (non-zero `notok=`, failed or errors
+   count, or `pytest: (error)`), run review.md 6a's procedure. A red final run
+   stops step 16 as item 6 does (statusreport's `failed_redteam` will not
+   show it). After the adopted report, log, with `<counts>` the artifact's
+   `bats:` and `pytest:` lines joined by `; `:
+
+   ```bash
+   bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" "$ISSUE_DIR" redmr "final suite run red at <sha7> (<counts>); step 16 not advanced"
+   ```
+
+   The operator then picks another pass or `/devagent:stuck`. Whichever of this
+   issue and #930 lands second makes this a #930 `round:`.
 
 ## Dispatch contract
 
@@ -105,7 +123,9 @@ verbatim, substituting this step's per-step deltas:
 Never auto-skip; red-team is an unconditional gate on shipping upstream per
 spec §6.3 principle and the operator's principal value prop. If the operator
 insists on skipping (private fork-only experimentation, etc.), surface "this
-means shipping un-red-teamed; confirm?" and require acknowledgement.
+means shipping un-red-teamed; confirm?" and require acknowledgement. Under
+final-head (item 7b), a confirmed skip runs review.md 6a's procedure before
+marking `-`.
 
 ## Completion handoff
 
