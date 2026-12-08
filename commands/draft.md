@@ -147,6 +147,19 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    that needs more is usually two issues. next.sh warns at scope when the
    plan is over.
 
+   **Suite schedule (#1265).** Run
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/suite-schedule.sh" <project> <Issue-N>`
+   for this issue. On a non-zero exit, print its stderr and STOP. When its stderr
+   is not empty (an ignored opt-in), log it verbatim with
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" "$ISSUE_DIR" draft "<stderr line>"`.
+   When it prints `final-head`, add this exact sentence to the Plan budget you pass:
+   `suite_schedule is final-head: name each task's targeted tests, schedule no whole-suite run before step 14, and meet any pothole entry's whole-suite request with draftmr's and redmr's final runs.`
+   The plan then names each task's targeted tests and its affected tests
+   (`docs/affected-tests.md`), schedules no whole-suite run before step 14
+   (draftmr), and meets a whole-suite request from the pothole register with
+   draftmr's and redmr's final runs. A dispatched planner gets this block too:
+   draft-dispatch contract rule 2 carries "the draft command's Plan budget".
+
    **Fallback (superpowers absent):** if that Skill invocation errors
    (`Unknown skill: superpowers:writing-plans` — the measured absence
    symptom, #541), draft the plan yourself directly against the resolved

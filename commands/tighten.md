@@ -22,7 +22,12 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
 1. Resolve `project`, `issue-dir`, `$NOTE`.
 2. Verify `imPlan-potentialFutureEnhancements.md` exists (proves
    prune ran).
-3. Invoke `core-tighten` with `$ISSUE_DIR` and `$NOTE`.
+3. Run the suite-schedule helper (#1265):
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/suite-schedule.sh" <project> <Issue-N>`.
+   On a non-zero exit, print its stderr and STOP. When its stderr is not empty,
+   log it verbatim with
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" "$ISSUE_DIR" tighten "<stderr line>"`.
+   Then invoke `core-tighten` with `$ISSUE_DIR`, `$NOTE` and the printed value.
 4. The skill rewrites `imPlan.md` and logs via
    `scripts/checklist-log.sh`.
 5. **Copy the confirmed estimate onto the WBS leaf (#754).** `$ISSUE_ID` is
