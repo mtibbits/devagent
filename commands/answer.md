@@ -14,7 +14,7 @@ disable-model-invocation: true
 Records the operator's reply to an operator question of the issue: a question
 STUCK (an unattended hold) or an open record under `questions/` (an in-session
 ask). Give an option id, a `--text-file`, or both; free text comes only from a
-file, so nothing the operator typed reaches the shell. The text is joined to
+file, so the reply's text never reaches the shell. The text is joined to
 one line and may be at most 2,000 characters. With `NN`, that question;
 without it, the issue's only open question (with several open, the command
 refuses and lists them).

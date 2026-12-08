@@ -84,7 +84,7 @@ _ptree() {
 # _answer <args...>: run answer.sh from $S as the operator (marker unset).
 _answer() { run --separate-stderr env -u DEVAGENT_UNATTENDED "$S/answer.sh" "$@"; }
 
-# _refused <id> <rc-or-empty>: the last run exited 2 with refusal <id> first.
+# _refused <id>: the last run exited 2 with refusal <id> first.
 _refused() {
   [ "$status" -eq 2 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
   [[ "$(head -1 <<<"$stderr")" == "answer.sh: refused ($1): "* ]] || { echo "err=$stderr" >&2; return 1; }
@@ -247,6 +247,20 @@ _leg() {
   before="$(_snap)"
   _leg issue toy Issue-7 01 a
   _leg issue toy Issue-9 01 a
+}
+
+@test "notify: a line the notifications check refuses exits 2 notify with the check's cause, and writes nothing" {
+  _held
+  # A relative devdoc_dir gives a relative record path, which the line's
+  # `question` rule (absolute) refuses.
+  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/config.toml" project.toy.devdoc_dir '"devdoc"'
+  local before
+  before="$(_snap)"
+  cd "$BATS_TEST_TMPDIR"
+  _answer toy Issue-7 01 a
+  _refused notify
+  [ -n "$(sed -n 2p <<<"$stderr")" ] || { echo "err=$stderr" >&2; return 1; }
+  [ "$(_snap)" = "$before" ]
 }
 
 @test "cannot: a notify_check failure and an uncreatable questions/ exit 3 and write nothing" {
@@ -782,8 +796,9 @@ _race() {
   _mv_shim "/questions/01-improve.md"
   PATH="$SHIM:$PATH" _answer toy Issue-7 01 a
   [ "$status" -eq 5 ]
-  # The reference's hand reopen: the block goes, from its `## Answer` line to
-  # the end of the file; then the step holds again (a re-entry marks the row [?]).
+  # A hand reopen, the reference's record remedy applied to the STUCK: the
+  # block goes, from its `## Answer` line to the end of the file; then the
+  # step holds again (a re-entry marks the row [?]).
   sed -i '/^## Answer$/,$d' "$D/STUCK"
   DEVAGENT_UNATTENDED=1 run "$S/hold.sh" toy Issue-7 --step improve --no-ask
   [ "$status" -eq 0 ] || { echo "hold rc=$status out=$output" >&2; return 1; }

@@ -315,7 +315,9 @@ _ans="${opt:-(text)}"
 _nrc=0
 _nout="$(notify_check event=answered "project=$project" "issue=$issue" "step=$q_step" \
   "question=$record" "detail=operator question $nn2 at $q_step; answered $_ans; no resume" 2>&1)" || _nrc=$?
-(( _nrc != 2 )) || _refuse notify
+if (( _nrc == 2 )); then
+  if [[ -n "$_nout" ]]; then _refuse notify "$_nout"; else _refuse notify; fi
+fi
 if (( _nrc != 0 )); then
   [[ -z "$_nout" ]] || printf '%s\n' "$_nout" >&2
   _cannot "run the notifications check (exit $_nrc)"
