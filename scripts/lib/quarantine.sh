@@ -244,6 +244,11 @@ _quarantine_state_fields() {
   [[ "$QF_RACTOR" =~ ^[A-Za-z0-9:._-]+$ ]] || QF_RACTOR="?"
 }
 
+# _quarantine_fold_eq <a> <b>: 0 when <a> and <b> are equal ignoring ASCII case.
+# C locale: ${x,,} folds by locale, and tr_TR would not fold I to i. Runs no
+# child process, so the local LC_ALL reaches none.
+_quarantine_fold_eq() { local LC_ALL=C; [ "${1,,}" = "${2,,}" ]; }
+
 # _quarantine_source <project> <issue_id>: SETTER-GLOBAL QK_SOURCE (origin|fork,
 # empty when no source maps the id), QK_SECTION and QK_NUM — the source whose
 # dir_prefix is the longest one that <issue_id> carries followed by digits.
@@ -260,7 +265,7 @@ _quarantine_source() {
     [ -n "$prefix" ] || continue
     head="${2:0:${#prefix}}" rest="${2:${#prefix}}"
     [[ "$rest" =~ ^[0-9]+$ ]] || continue
-    if [ "${head,,}" = "${prefix,,}" ] && [ "${#prefix}" -gt "$fold" ]; then
+    if _quarantine_fold_eq "$head" "$prefix" && [ "${#prefix}" -gt "$fold" ]; then
       fold="${#prefix}" QK_FOLD_ID="$prefix$rest"
     fi
     [ "$head" = "$prefix" ] || continue

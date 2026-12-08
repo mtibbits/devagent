@@ -646,6 +646,7 @@ _tree_sha() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum 
       # shellcheck disable=SC2086  # argv words
       run --separate-stderr timeout 60 bash "$PLUGIN_ROOT/scripts/$s.sh" ${argv[$s]//%s/$tok}
       [ "$status" -ne 0 ] || bad+=" $s($tok):rc0"
+      [ "$status" -ne 124 ] || bad+=" $s($tok):timeout"
       [ "$(_sha "$STATE")" = "$st" ] || bad+=" $s($tok):state"
       [ "$(_tree_sha "$DEVDOC")" = "$dd" ] || bad+=" $s($tok):devdoc"
       ran=$((ran + 1))
