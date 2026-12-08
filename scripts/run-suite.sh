@@ -92,6 +92,19 @@
 # tree's commits is never the printed advice (whole-branch review, 2026-09-27).
 # DEVAGENT_TREE_GUARD_OVERRIDE answers a different question (which checkout a run may
 # act FROM) and does not silence it; there is no override.
+# RUN LOG (#1265). Every run that STARTS a suite appends one LF-terminated line to
+# <issue-dir>/analysis/suite-runs.log (the artifact's own issue dir), on every project:
+#     <start> head=<sha> bats=<B> pytest=<P> outcome=<O> wall_s=<N>
+# <start> is UTC to the second, taken at the START MARK: right before the bats capture,
+# or right before the pytest capture when there is no bats suite. <B> is
+# <ok>/<plan>,notok=<n> | (none) | (incomplete); <P> is <passed>,<failed>,<errors> |
+# (none) | (error) | (incomplete). <O> is green, red (any notok, failed or error count,
+# or pytest (error)) or aborted: any exit after the start mark that reached no append
+# (no plan line, a truncated suite, HEAD MOVED, a die anywhere later, or a SIGTERM/
+# SIGINT, which runs the EXIT trap; a SIGKILL leaves no line). The refusals above all
+# fire before the start mark and write nothing; a tree with neither framework never
+# starts, so it gets no line. A failed append only warns: the exit code and the
+# artifact are unchanged.
 # Counts come from `grep -c '^ok '` + the `1..N` plan line — NEVER the tail (#85
 # shipped a tail-derived false count). preship-evidence.sh cross-checks mr.md
 # against this artifact (verification #4).
@@ -304,6 +317,39 @@ if [ -n "$("$DEVAGENT_GIT" status --porcelain 2>/dev/null)" ]; then dirty=yes; e
 watchdog_long_run_argv "$project" --merge
 long_run=("${WATCHDOG_LONG_RUN[@]}" --)
 
+# #1265 RUN LOG (header). _suite_runs_start is the start mark: idempotent, so the bats
+# and the pytest capture can both call it. From the first call on, the EXIT trap appends
+# `aborted` for any exit that reached no append (the "attempted" flag, not $?: a signal
+# leaves $? at 0 inside the trap). _suite_runs_append never dies.
+_suite_runs_started=false
+_suite_runs_attempted=false
+_suite_runs_start() {
+  $_suite_runs_started && return 0
+  _suite_runs_started=true
+  _suite_runs_epoch="$(date +%s)"
+  _suite_runs_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  if $has_bats; then _suite_runs_bats="(incomplete)"; else _suite_runs_bats="(none)"; fi
+  if $has_pytest; then _suite_runs_pytest="(incomplete)"; else _suite_runs_pytest="(none)"; fi
+  trap _suite_runs_on_exit EXIT
+}
+_suite_runs_append() {
+  _suite_runs_attempted=true
+  local log="$issue_dir/analysis/suite-runs.log" now
+  now="$(date +%s 2>/dev/null || echo "$_suite_runs_epoch")"
+  if ! { mkdir -p "$issue_dir/analysis" \
+         && printf '%s head=%s bats=%s pytest=%s outcome=%s wall_s=%s\n' \
+              "$_suite_runs_at" "$head" "$_suite_runs_bats" "$_suite_runs_pytest" "$1" \
+              "$((now - _suite_runs_epoch))" >> "$log"; } 2>/dev/null; then
+    warn "run-suite: could not append this run's line to $log — the exit code and the artifact are unchanged (#1265)"
+  fi
+  return 0
+}
+_suite_runs_on_exit() {
+  local rc=$?
+  $_suite_runs_attempted || _suite_runs_append aborted
+  return "$rc"
+}
+
 bats_line="bats: (none)"
 bats_jobs_line="bats_jobs: (none)"
 if $has_bats; then
@@ -365,6 +411,7 @@ if $has_bats; then
   # stderr joins its stdout in one pipe and their order stays the suite's own.
   # The wrapper sits OUTSIDE the env -u list: it sees the unattended marker, and
   # the suite's children still do not.
+  _suite_runs_start   # #1265: the start mark (after the UTF-8 and GNU parallel refusals)
   tap="$("${long_run[@]}" env "${SUITE_CHILD_UNSET[@]}" \
            -u BATS_NUMBER_OF_PARALLEL_JOBS -u BATS_NO_PARALLELIZE_ACROSS_FILES \
            -u BATS_PARALLEL_BINARY_NAME \
@@ -375,6 +422,7 @@ if $has_bats; then
   notok="$(printf '%s\n' "$tap" | grep -c '^not ok ' || true)"
   plan="$(printf '%s\n' "$tap"  | sed -n 's/^1\.\.\([0-9][0-9]*\)$/\1/p' | tail -1)"
   [ -n "$plan" ] || die "run-suite: no bats plan line (1..N) — bats did not run cleanly"
+  _suite_runs_bats="$ok/$plan,notok=$notok"   # #1265: before the truncation check, so it logs real counts
   # #406: bats --tap emits the plan (1..N) up front, so a killed/crashed run leaves
   # ok+notok < plan while still looking well-formed. Recording ok/plan without this
   # invariant lets a truncated run pass as "green" (the #85 never-trust-the-tail
@@ -430,6 +478,7 @@ if $has_pytest; then
   # category list omitted `xpassed`, so a healthy `1 xpassed` suite recorded (error).
   # Both faults are the same mistake: reading prose where an authoritative signal
   # exists. The exit code IS that signal (pytest documents 0/1/2/3/4/5).
+  _suite_runs_start   # #1265: the start mark when there is no bats suite (idempotent)
   pout=""; prc=0
   # #932: wrapped like the bats capture above; the wrapper's exit code is pytest's.
   pout="$("${long_run[@]}" env "${SUITE_CHILD_UNSET[@]}" \
@@ -463,6 +512,7 @@ if $has_pytest; then
   if [ "$prc" -eq 0 ] || [ "$prc" -eq 5 ] \
      || { [ "$prc" -eq 1 ] && [ -n "${passed}${failed}${errors}" ]; }; then
     pytest_line="pytest: ${passed:-0} passed, ${failed:-0} failed, ${errors:-0} errors"
+    _suite_runs_pytest="${passed:-0},${failed:-0},${errors:-0}"
   else
     # Nothing was measured. This is a DIFFERENT FACT from "this project has no pytest
     # suite" — the two must not share one token, because preship-evidence reconstructs
@@ -472,6 +522,7 @@ if $has_pytest; then
     # "0 passed, 0 failed" here is the other false green, and it is what
     # factorAI/Issue-85 and koopmanGNN/Issue-106 shipped.
     pytest_line="pytest: (error)"
+    _suite_runs_pytest="(error)"
   fi
 fi
 
@@ -523,4 +574,13 @@ fi
   # #654: appended after upstream:, under the same prefix-not-position rule.
   echo "platform: $PLATFORM_BODY"
 } > "$artifact"
+# #1265 RUN LOG: green or red, from the counts (never the prose).
+if $_suite_runs_started; then
+  if [ "${notok:-0}" -gt 0 ] || [ "${failed:-0}" -gt 0 ] || [ "${errors:-0}" -gt 0 ] \
+     || [ "$pytest_line" = "pytest: (error)" ]; then
+    _suite_runs_append red
+  else
+    _suite_runs_append green
+  fi
+fi
 echo "run-suite: wrote $artifact (issue=$issue from $issue_src; branch=$head_branch; upstream=$UPSTREAM_TIP; $bats_line; $pytest_line; dirty=$dirty; tree=$tree_canon)" >&2
