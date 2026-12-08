@@ -335,3 +335,196 @@ _req_checks() {
     [ -z "$(_key preship_pin_inputs)" ]
     [ "$(_key preship_pin_head)" = "$h" ]
 }
+
+# _report <pinned-head> [tree] [verdict] [model]: write preship.md, five PASS sections.
+_report() {
+    {
+        printf 'context: subagent\nmodel: %s\n# Preship verification: Issue-1\n\n' "${4:-opus}"
+        local n
+        for n in 1 2 3 4 5; do printf '## %s. Verification %s: PASS\nBody.\n\n' "$n" "$n"; done
+        printf 'Pinned head: %s\nTree at end: %s\nVerdict: %s\n' "$1" "${2:-clean}" "${3:-PASS}"
+    } > "$ISSUE_DIR/preship.md"
+}
+_sha() { sha256sum < "$1" | cut -c1-64; }
+_show() { run --separate-stderr bash "$PVH" verdict-show "$TEST_PROJECT"; }
+_verdict() { run --separate-stderr bash "$PVH" verdict "$TEST_PROJECT" "$@"; }
+# _logged <text>: the checklist log holds `preship: <text>` as a whole entry.
+_logged() {
+    grep -qF -- "  preship: $1" "$CL" && [ "$(grep -F -- "  preship: $1" "$CL" | sed 's/.*  preship: //' | tail -n 1)" = "$1" ] \
+        || { echo "log lacks: preship: $1"; grep 'preship:' "$CL"; return 1; }
+}
+# _lines8 <verdict> <head> <failed> <report> <model> <baseline> <tree> <inputs>
+_lines8() { printf 'verdict %s\nhead %s\nfailed %s\nreport %s\nmodel %s\nbaseline %s\ntree %s\ninputs %s\n' "$@"; }
+_eq() { [ "$output" = "$1" ] || { printf 'got:\n%s\nwant:\n%s\nstderr: %s\n' "$output" "$1" "${stderr:-}"; return 1; }; }
+
+@test "#1240 verdict after pin records the report and verdict-show prints the expected eight lines" {
+    printf 'issue\n' > "$ISSUE_DIR/issue.md"
+    local h; h="$(_head)"
+    run --separate-stderr bash "$PVH" pin "$TEST_PROJECT"
+    [ "$status" -eq 0 ]
+    _report "$h"
+    _verdict
+    [ "$status" -eq 0 ]
+    _eq "verdict pass $h"
+    _logged "verdict pass $h"
+    _show
+    [ "$status" -eq 0 ]
+    _eq "$(_lines8 pass "$h" - "$(_sha "$ISSUE_DIR/preship.md")" opus "$(git -C "$SOURCE_DIR" rev-parse main)" clean match)"
+}
+
+@test "#1240 verdict records unknown when Pinned head is not the pin" {
+    local h; h="$(_head)"
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null
+    _report ffffffffffffffffffffffffffffffffffffffff
+    _verdict
+    [ "$status" -eq 0 ]
+    _eq "verdict unknown $h (Pinned head is not the pin)"
+    _logged "verdict unknown $h (Pinned head is not the pin)"
+    _show
+    [ "${lines[0]}" = "verdict unknown" ]
+}
+
+@test "#1240 verdict records unknown when issue.md changed after pin" {
+    printf 'issue\n' > "$ISSUE_DIR/issue.md"
+    local h; h="$(_head)"
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null
+    _report "$h"
+    printf 'issue edited\n' > "$ISSUE_DIR/issue.md"
+    _verdict
+    [ "$status" -eq 0 ]
+    _eq "verdict unknown $h (inputs changed since pin)"
+    _logged "verdict unknown $h (inputs changed since pin)"
+}
+
+@test "#1240 verdict records unknown when the report does not parse" {
+    local h; h="$(_head)"
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null
+    _report "$h" clean FAIL      # FAIL with no FAIL section
+    _verdict
+    [ "$status" -eq 0 ]
+    _eq "verdict unknown $h (verdict contradicts statuses)"
+    _logged "verdict unknown $h (verdict contradicts statuses)"
+}
+
+@test "#1240 verdict with no pin records unknown and logs - for the head" {
+    _report "$(_head)"
+    _verdict
+    [ "$status" -eq 0 ]
+    _eq "verdict unknown - (no pin)"
+    _logged "verdict unknown - (no pin)"
+}
+
+@test "#1240 verdict --unknown records unknown with the pin" {
+    local h; h="$(_head)"
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null
+    [ ! -e "$ISSUE_DIR/preship.md" ]
+    _verdict --unknown
+    [ "$status" -eq 0 ]
+    _eq "verdict unknown $h (lint rejected the report twice)"
+    _logged "verdict unknown $h (lint rejected the report twice)"
+    _show
+    [ "$status" -eq 0 ]
+    _eq "$(_lines8 unknown "$h" - - - "$(git -C "$SOURCE_DIR" rev-parse main)" - match)"
+    # the flag may come before the issue too
+    run --separate-stderr bash "$PVH" verdict "$TEST_PROJECT" --unknown Issue-1
+    [ "$status" -eq 0 ]
+}
+
+@test "#1240 verdict-show prints inputs changed after a redmr-r2 artifact or an evidence file is added" {
+    local h; h="$(_head)"
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null
+    _report "$h"
+    _verdict
+    [ "$status" -eq 0 ]
+    _show; [ "${lines[7]}" = "inputs match" ]
+    printf 'r2\n' > "$ISSUE_DIR/analysis/2026-12-01-redmr-r2.md"
+    _show; [ "$status" -eq 0 ]; [ "${lines[7]}" = "inputs changed" ]
+    rm "$ISSUE_DIR/analysis/2026-12-01-redmr-r2.md"
+    _show; [ "${lines[7]}" = "inputs match" ]
+    mkdir -p "$ISSUE_DIR/evidence"; printf 'a\n' > "$ISSUE_DIR/evidence/a.txt"
+    _show; [ "$status" -eq 0 ]; [ "${lines[7]}" = "inputs changed" ]
+}
+
+@test "#1240 verdict-show compares the verdict's digest, not a newer pin's" {
+    local h; h="$(_head)"
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null
+    _report "$h"
+    _verdict; [ "$status" -eq 0 ]
+    run bash "$PVH" record "$TEST_PROJECT"; [ "$status" -eq 0 ]
+    ( cd "$SOURCE_DIR" && echo f2 > f2.txt && git add f2.txt && git commit -q -m f2 )
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null
+    _show; [ "$status" -eq 0 ]; [ "${lines[1]}" = "head $h" ]; [ "${lines[7]}" = "inputs match" ]
+    printf 'r2\n' > "$ISSUE_DIR/analysis/2026-12-01-redmr-r2.md"
+    _show; [ "${lines[7]}" = "inputs changed" ]
+    # Discriminating leg: an input added BEFORE a newer pin still reads changed,
+    # because the newer pin's digest already holds it and the verdict's does not.
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null
+    _show; [ "${lines[7]}" = "inputs changed" ]
+}
+
+@test "#1240 tree dirty when the tree was dirty at pin, the report says dirty, or the tree is dirty only at verdict" {
+    local h; h="$(_head)"
+    # control: clean at pin, in the report, and at verdict
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null; _report "$h"; _verdict
+    _show; [ "${lines[6]}" = "tree clean" ]
+    # dirty at pin only
+    echo dirt >> "$SOURCE_DIR/f1.txt"
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null
+    git -C "$SOURCE_DIR" checkout -q -- f1.txt
+    _report "$h"; _verdict
+    _show; [ "${lines[6]}" = "tree dirty" ]
+    # the report says dirty, both trees clean
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null; _report "$h" dirty; _verdict
+    _show; [ "${lines[6]}" = "tree dirty" ]
+    # dirty only at verdict
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null; _report "$h"
+    echo dirt >> "$SOURCE_DIR/f1.txt"
+    _verdict
+    _show; [ "${lines[6]}" = "tree dirty" ]
+}
+
+@test "#1240 a verdict that fails after its first write leaves verdict unknown with the new head" {
+    local a b
+    a="$(_head)"
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null; _report "$a"; _verdict
+    _show; [ "${lines[0]}" = "verdict pass" ]; [ "${lines[1]}" = "head $a" ]
+    ( cd "$SOURCE_DIR" && echo f2 > f2.txt && git add f2.txt && git commit -q -m f2 )
+    b="$(_head)"
+    [ "$a" != "$b" ]
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null
+    rm "$ISSUE_DIR/preship.md"
+    _verdict
+    [ "$status" -eq 1 ]
+    _show
+    [ "$status" -eq 0 ]
+    [ "${lines[0]}" = "verdict unknown" ]
+    [ "${lines[1]}" = "head $b" ]
+    [ "${lines[2]}" = "failed -" ]
+    [ "${lines[3]}" = "report -" ]
+    [ "${lines[4]}" = "model -" ]
+    [ "${lines[6]}" = "tree -" ]
+}
+
+@test "#1240 usage: an unknown flag, or --unknown with another verb, exits 2" {
+    local u='usage: preship-verified-head.sh (pin|record|forward|verdict|verdict-show) <project> [issue]; verdict also takes --unknown'
+    run --separate-stderr bash "$PVH" verdict "$TEST_PROJECT" --bogus
+    [ "$status" -eq 2 ]; [ "$stderr" = "$u" ]
+    run --separate-stderr bash "$PVH" pin "$TEST_PROJECT" --unknown
+    [ "$status" -eq 2 ]
+    run --separate-stderr bash "$PVH" verdict-show "$TEST_PROJECT" --unknown
+    [ "$status" -eq 2 ]
+    run --separate-stderr bash "$PVH" verdict "$TEST_PROJECT" Issue-1 Issue-2
+    [ "$status" -eq 2 ]
+    run --separate-stderr bash "$PVH" bogus "$TEST_PROJECT"
+    [ "$status" -eq 2 ]; [ "$stderr" = "$u" ]
+}
+
+@test "#1240 verdict-show with no record prints verdict none and - for every value; an unparseable state exits 1" {
+    _show
+    [ "$status" -eq 0 ]
+    _eq "$(_lines8 none - - - - - - -)"
+    printf 'this is = = not toml [[[\n' >> "$STATE"
+    _show
+    [ "$status" -eq 1 ]
+    [ -z "$output" ]
+}
