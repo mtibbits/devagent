@@ -734,7 +734,8 @@ PY
   local limits phrase
   limits="$(awk '/^## Stated limits$/ { on = 1; next } on && /^## / { exit } on' "$DOC_LAUNCH")"
   for phrase in 'claude attach' 'claude stop' 'reboot' 'logs out' 'another machine' \
-                'the session running launch' 'another folder' 'about an hour'; do
+                'the session running launch' 'another folder' 'about an hour' \
+                'a newer Claude Code'; do
     grep -qF -- "$phrase" <<<"$limits" || { echo "stated limits lack: $phrase" >&2; false; }
   done
 }
