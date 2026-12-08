@@ -536,6 +536,13 @@ _resolve_both() {
   [ "$output" = 0 ]
 }
 
+# _guarded <ere>: the scripts carrying a line that matches <ere>, by name minus
+# .sh, over the same three globs as tests/quarantine-entry.bats's census.
+_guarded() {
+  grep -lE "$1" "$PLUGIN_ROOT"/scripts/*.sh "$PLUGIN_ROOT"/scripts/capture/*.sh "$PLUGIN_ROOT"/libexec/*.sh \
+    | xargs -n1 basename | sed 's/\.sh$//' | sort
+}
+
 # _tree_sha <dir>: one hash over every file's path and bytes under <dir>.
 _tree_sha() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1); }
 
@@ -563,7 +570,7 @@ _tree_sha() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum 
     [oneshot-zerodiff]="wid" [preship-verified-head]="pin wid"
   )
   local guarded classified
-  guarded="$(grep -lE '^quarantine_(guard|guard_marker) "' "$PLUGIN_ROOT"/scripts/*.sh | xargs -n1 basename | sed 's/\.sh$//' | sort)"
+  guarded="$(_guarded '^quarantine_(guard|guard_marker) "')"
   classified="$( { printf '%s\n' "${!want[@]}"; printf '%s\n' $exempt; } | sort)"
   [ "$guarded" = "$classified" ] || { diff <(echo "$guarded") <(echo "$classified") >&2; return 1; }
   # record-scope and born-red reach their guard line only with these set.
@@ -618,11 +625,38 @@ _tree_sha() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum 
   [ "$(qf_calls | tr '\n' ' ')" = "whoami " ]
 }
 
+# _refusal <token> <script>: the glob that <script>'s refusal of <token> must
+# match in this fixture (Issue-7 marked and active). Each names the point where
+# the id stops the script, not a later failure the fixture would cause with a
+# usable id (no git repo, no mr.md): with a usable marked id every script
+# reaches its guard instead (exit 11). revise refuses ./Issue-7 with no message
+# (pre-existing, rulings declined-6), so only its empty stderr is matched.
+_refusal() {
+  case "$1:$2" in
+  *:analyze|*:analyze-static|*:analyze-shellcheck|*:analyze-sanitizers|*:mergemr|*:mergetoall) echo '*issue_dir not set or missing*' ;;
+  *:preship-evidence|*:preship-verified-head|*:rebaseline|*:rederive|*:ship|round-2:cleanup) echo '*issue_dir not set or missing*' ;;
+  ./Issue-7:cleanup|*:quarantine-check|*:switch) echo "QUARANTINED: $KEY *" ;;
+  ./Issue-7:branch|./Issue-7:commit) echo '*issue dir not found:*' ;;
+  ./Issue-7:claims-check|./Issue-7:comments|./Issue-7:evidence-stamp|./Issue-7:oneshot-zerodiff|./Issue-7:preship-deferred|./Issue-7:run-suite)
+    echo "*issue arg './Issue-7' is not a valid issue id*" ;;
+  ./Issue-7:hold) echo '*refused (usage)*' ;;
+  ./Issue-7:park|./Issue-7:spike) echo "*invalid issue id './Issue-7'*" ;;
+  ./Issue-7:revise) echo '' ;;
+  round-2:branch|round-2:comments|round-2:commit|round-2:park|round-2:spike|round-2:revise) echo '*issue dir not found: */round-2*' ;;
+  round-2:claims-check|round-2:evidence-stamp|round-2:preship-deferred|round-2:run-suite) echo '*no issue directory for round-2*' ;;
+  round-2:hold) echo '*the issue has no checklist*' ;;
+  round-2:oneshot-zerodiff) echo '*no issue to check*round-2*' ;;
+  *:resume) echo "*'$1' not parked for wid*" ;;
+  *:wbs-estimate) echo '*no issue resolved for wid*' ;;
+  *) echo "<no refusal recorded for $1:$2>" ;;
+  esac
+}
+
 @test "guard: every id-taking caller refuses an id the guard cannot use, writing nothing (#1047)" {
   # The guard checks the id it is given and nothing for an invalid one, so each
-  # caller's own path must refuse an id it cannot act on. The set is derived
-  # from the guard lines that pass an issue argument; sync is exempt (its third
-  # argument is its own slot, it takes no id).
+  # caller's own path must refuse an id it cannot act on, with its own message
+  # (_refusal). The set is derived from the guard lines that pass an issue
+  # argument; sync is exempt (its third argument is its own slot, it takes no id).
   local -A argv=(
     [analyze]="wid %s" [analyze-static]="wid %s" [analyze-shellcheck]="wid %s" [analyze-sanitizers]="wid %s"
     [branch]="wid %s" [cleanup]="wid %s" [commit]="wid %s" [comments]="wid %s" [evidence-stamp]="wid %s"
@@ -633,7 +667,7 @@ _tree_sha() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum 
     [rederive]="wid %s" [ship]="wid %s" [switch]="wid %s" [wbs-estimate]="confirm wid %s"
   )
   local derived classified
-  derived="$(grep -lE '^quarantine_(guard|guard_marker) "[^"]+" "[^"]+" "[^"]+' "$PLUGIN_ROOT"/scripts/*.sh | xargs -n1 basename | sed 's/\.sh$//' | sort)"
+  derived="$(_guarded '^quarantine_(guard|guard_marker) "[^"]+" "[^"]+" "[^"]+')"
   classified="$( { printf '%s\n' "${!argv[@]}"; echo sync; } | sort)"
   [ "$derived" = "$classified" ] || { diff <(echo "$derived") <(echo "$classified") >&2; return 1; }
   _mark7
@@ -647,6 +681,8 @@ _tree_sha() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum 
       run --separate-stderr timeout 60 bash "$PLUGIN_ROOT/scripts/$s.sh" ${argv[$s]//%s/$tok}
       [ "$status" -ne 0 ] || bad+=" $s($tok):rc0"
       [ "$status" -ne 124 ] || bad+=" $s($tok):timeout"
+      # shellcheck disable=SC2053  # the right side is a glob on purpose
+      [[ "$stderr" == $(_refusal "$tok" "$s") ]] || bad+=" $s($tok):text=[${stderr:0:80}]"
       [ "$(_sha "$STATE")" = "$st" ] || bad+=" $s($tok):state"
       [ "$(_tree_sha "$DEVDOC")" = "$dd" ] || bad+=" $s($tok):devdoc"
       ran=$((ran + 1))
@@ -654,6 +690,30 @@ _tree_sha() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum 
   done
   [ -z "$bad" ] || { echo "census:$bad" >&2; return 1; }
   [ "$ran" -eq 56 ]
+}
+
+@test "guard: a slot value outside the id charset is checked, not skipped (#1047)" {
+  # The base guard skipped such a slot (PROCEED); the shared walk takes the
+  # state tier as it stands, so the guard checks it like the resolver does.
+  _mark7
+  _tq set "$STATE" active_issue '"./Issue-7"'
+  [ "$(_resolve_both "")" = "Q=0:./Issue-7:$DEVDOC/./Issue-7 S=0:./Issue-7" ]
+  _drive
+  [ "$status" -eq 11 ]
+  [ "$output" = "" ]
+}
+
+@test "guard: the caller's resolver globals survive a guard call (#1047)" {
+  run --separate-stderr bash -c '
+    set -euo pipefail
+    for l in paths io config state active trust quarantine; do source "$PLUGIN_ROOT/scripts/lib/$l.sh"; done
+    ACTIVE_RESOLVED_ISSUE=s-issue ACTIVE_ISSUE_RESOLVED_FROM=s-from ACTIVE_ISSUE_RESOLVE_ERR=s-err
+    trust_entry_check "drive" wid
+    quarantine_guard "drive" wid Issue-8
+    quarantine_guard "drive" wid Issue.7
+    echo "$ACTIVE_RESOLVED_ISSUE $ACTIVE_ISSUE_RESOLVED_FROM $ACTIVE_ISSUE_RESOLVE_ERR"'
+  [ "$status" -eq 0 ]
+  [ "$output" = "s-issue s-from s-err" ]
 }
 
 # On a case-insensitive filesystem (Git Bash, macOS) issue-7 names Issue-7's

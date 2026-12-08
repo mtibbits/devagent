@@ -184,8 +184,8 @@ _state_issue_default() {
 }
 
 # _state_issue_id_ok <issue> — defensive shape check (dots nest TOML tables;
-# '#'/']' corrupt or brick the file). The env resolver validates too
-# (active_resolve_issue_src); this guards direct callers.
+# '#'/']' corrupt or brick the file). The issue resolver validates its arg and
+# pin with it too (active_resolve_issue_try, #1047); direct callers use it.
 _state_issue_id_ok() {
   case "$1" in
     ''|*[!A-Za-z0-9_-]*) return 1 ;;

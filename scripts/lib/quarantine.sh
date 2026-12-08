@@ -43,7 +43,9 @@ QUARANTINE_PROVENANCE_DETAIL=""
 # minus .sh — the #714 census. tests/quarantine-entry.bats holds it equal to
 # the scripts carrying a column-0 guard call, both directions. Step-boundary
 # guards (tracker read in scope): pull and quarantine_guard callers; the rest
-# are marker-only (#714 operator answer, round 2).
+# are marker-only (#714 operator answer, round 2). A new guarded script is
+# also classified in tests/quarantine-guard.bats's two #1047 censuses (the
+# want/argv tables; the id-taking table and its _refusal).
 # shellcheck disable=SC2034  # read by tests/quarantine-entry.bats
 QUARANTINE_GUARD_POINTS=(
   pull next park resume switch stuck unstuck revise branch commit ship
