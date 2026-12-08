@@ -84,9 +84,8 @@ command; the script reads them from files, and a reason from a file you write.
    nothing, the dispatch is unchanged.
 2c. **Keep the prior report (#1240)**, as its own Bash call:
    `bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-preflight.sh" supersede <project> <Issue-N> "$ISSUE_DIR"`
-   moves an older `preship.md` into `analysis/`. Non-zero: mark the step `[!]` as
-   the failure protocol does, reason `preship: supersede failed: <its stderr line>`,
-   and STOP before any dispatch.
+   moves an older `preship.md` into `analysis/`. Non-zero: mark the step `[!]`
+   (`preship: supersede failed (exit <rc>)`) and STOP before any dispatch.
 3. **Dispatch** per the contract below. The checker authors the artifact and
    returns it; it cannot write files.
 4. **Write the returned body to `<issue-dir>/preship.md` VERBATIM.** Do not
@@ -94,7 +93,8 @@ command; the script reads them from files, and a reason from a file you write.
    main session that rewrites a verdict it dislikes is the failure this step
    exists to prevent.
 5. Validate (rung 6), record the verdict (5a), then enforce the failure protocol.
-5a. **Record the verdict (#1240)**, once per run, as its own Bash call:
+5a. **Record the verdict (#1240)**; the report grammar, `tests: <path>::<name>` and
+   `fix files: <path>` lines too, is the agent's Artifact format. Once per run, own Bash call:
    dispatched, after the rung-6 lint passes; inline, right after step 4:
    `bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-verified-head.sh" verdict <project>`.
    After a lint double reject, instead

@@ -298,7 +298,7 @@ PVH='bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-verified-head.sh"'
   [ "$v" -lt "$rec" ]
   [ "$vu" -lt "$rec" ]
   grep -qF 'double reject' <<<"$(sed -n "$((vu - 2)),$((vu + 1))p" "$CMD")"
-  grep -qF 'supersede failed: ' "$CMD"                  # a refusal marks [!] and stops
+  grep -qF 'preship: supersede failed (exit <rc>)' "$CMD"   # a refusal marks [!] and stops; no stderr typed into a command
   grep -qF 'verdict: exited <rc>; continuing' "$CMD"   # a failed verdict is logged, not a stop
 }
 
@@ -330,4 +330,13 @@ PVH='bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-verified-head.sh"'
     [[ "$l" == '`bash "${CLAUDE_PLUGIN_ROOT}/scripts/'* ]] || { echo "outside the grant: $l"; return 1; }
   done < <(grep -oE '`[^`]*(preship-preflight\.sh" supersede|preship-verified-head\.sh" verdict|"verdict: exited)[^`]*`' "$CMD")
   [ "$n" -eq 4 ]                                       # supersede, verdict, verdict --unknown, the log call
+}
+
+@test "#1240 commands/preship.md and the spec describe the evidence lines" {
+  local spec="$BATS_TEST_DIRNAME/../docs/specs/2026-05-19-devagent-plugin-design.md"
+  grep -qF 'tests: <path>::<name>' "$CMD"
+  grep -qF 'fix files: <path>' "$CMD"
+  grep -qF 'tests: <path>::<name>' "$spec"
+  grep -qF 'fix files: <path>' "$spec"
+  [[ "$(tr '\n' ' ' < "$spec" | tr -s ' ')" == *'a missing evidence line fails nothing'* ]]
 }
