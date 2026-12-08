@@ -391,7 +391,7 @@ _msg_local1() { local1_message_text="$(bash -c 'source "$PLUGIN_ROOT/scripts/lib
 
 @test "guard: resume of an unmapped issue is not refused for the active issue's marker (#1047)" {
   # Only the absence of Issue-7's refusal is asserted: resume displacing a
-  # marked active issue is a separate hole (imPlan-potentialFutureEnhancements).
+  # marked active issue is a separate hole, tracked in #1280.
   _mark7
   _local1
   printf 'local-1 = true\n' >> "$STATE"
@@ -607,6 +607,7 @@ _tree_sha() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum 
 @test "guard: the post-cleanup shape is unchecked as at HEAD (#1047)" {
   # active_issue removed, issue_dir kept naming the marked Issue-7: no guard
   # resolves an issue from issue_dir (out of scope; recorded, not changed).
+  # #1277 tracks the gap and flips this test when it is fixed.
   _tq unset "$STATE" active_issue
   _mark7
   run --separate-stderr bash "$PLUGIN_ROOT/scripts/stuck.sh" wid a-reason
