@@ -1,13 +1,15 @@
-"""#1266: pins on the bats shard job of .github/workflows/test.yml.
+"""#1266, #1034: pins on the bats shard jobs and the `bats shards` gate of .github/workflows/test.yml.
 
-The four `bats shard <k> of 4` job names are the required status contexts of the
-repository's ruleset, so a rename strands every PR. #1266 added observation only:
-`--timing` on the one `bats` call and a non-gating `Host facts` step. These pins
-hold that line: the names, the selection rule, the partition of tests/*.bats, the
-flags that decide scheduling, and a host step that can never fail the job.
+The one `bats shards` job is the repository ruleset's required status context for
+every shard (#1034), so the shard jobs' names are free to follow the shard count;
+they render from the matrix as `bats shard <k> of <SHARDS>`. These pins hold the
+gate's shape and bounds, the shard count, the selection block (scripts/ci/suite-shard.sh
+over every tests/*.bats file and the checked-in weights table), the partition of
+tests/*.bats, the flags that decide scheduling, the log lines the CI readers parse,
+and a host step that can never fail the job.
 
-The selection rule and the partition are checked by EXECUTING the workflow's own
-`run` text under bash with a stub `bats` first on PATH, never by grepping the file.
+The selection and the partition are checked by EXECUTING the workflow's own `run`
+text under bash with a stub `bats` first on PATH, never by grepping the file.
 """
 import os
 import re
@@ -21,14 +23,19 @@ _REPO = os.path.normpath(os.path.join(os.path.dirname(__file__), ".."))
 _WF = os.path.join(_REPO, ".github", "workflows", "test.yml")
 _README = os.path.join(_REPO, "README.md")
 
-# The ruleset's required contexts, written out (not derived from the workflow).
-CONTEXTS = ["bats shard 1 of 4", "bats shard 2 of 4", "bats shard 3 of 4", "bats shard 4 of 4"]
+# The shard count. Its other homes, changed together: the matrix list, the gate's first
+# argument, and the prose that quotes it (test.yml's header, README.md, CONTRIBUTING.md,
+# tests/README.md, the changelog).
+SHARDS = 14
 
 SELECTION = (
-    "mapfile -t files < <(find tests -maxdepth 1 -name '*.bats' | sort \\\n"
-    "  | awk -v n=\"$SHARDS\" -v k=\"$SHARD\" 'NR % n == k % n')\n"
-    "[ \"${#files[@]}\" -gt 0 ] || { echo \"shard $SHARD/$SHARDS selected no files\" >&2; exit 1; }\n"
+    "mapfile -t all < <(find tests -maxdepth 1 -name '*.bats')\n"
+    "list=\"$(scripts/ci/suite-shard.sh \"$SHARD\" \"$SHARDS\" scripts/ci/suite-weights.txt \"${all[@]}\")\" \\\n"
+    "  || { echo \"shard $SHARD/$SHARDS: no file list\" >&2; exit 1; }\n"
+    "mapfile -t files <<<\"$list\"\n"
 )
+
+GATE_RE = re.compile(r"^[ \t]*scripts/ci/suite-gate\.sh (\d+) (\d+) (\d+) (\d+)[ \t]*$", re.M)
 
 
 @pytest.fixture(scope="module")
@@ -38,8 +45,18 @@ def text():
 
 
 @pytest.fixture(scope="module")
-def job(text):
-    return yaml.safe_load(text)["jobs"]["bats"]
+def jobs(text):
+    return yaml.safe_load(text)["jobs"]
+
+
+@pytest.fixture(scope="module")
+def job(jobs):
+    return jobs["bats"]
+
+
+@pytest.fixture(scope="module")
+def gate(jobs):
+    return jobs["gate"]
 
 
 def _step(job, name):
@@ -62,10 +79,11 @@ def shard_stdout(run_step, tmp_path_factory):
         fh.write('#!/usr/bin/env bash\nfor a; do printf "ARG:%s\\n" "$a"; done\n')
     os.chmod(stub, os.stat(stub).st_mode | stat.S_IXUSR)
     out = {}
-    for k in range(1, 5):
+    for k in range(1, SHARDS + 1):
         env = dict(os.environ)
         env.update({key: str(v) for key, v in run_step["env"].items()})
         env["SHARD"] = str(k)
+        env["SHARDS"] = str(SHARDS)   # ${{ strategy.job-total }} on the runner
         env["PATH"] = tmp + os.pathsep + env["PATH"]
         res = subprocess.run(["bash", "-c", run_step["run"]], cwd=_REPO, env=env,
                              capture_output=True, text=True, check=False)
@@ -80,28 +98,55 @@ def shard_args(shard_stdout):
     return {k: [ln[4:] for ln in lines if ln.startswith("ARG:")] for k, lines in shard_stdout.items()}
 
 
-def _name_for(template, shard):
-    return re.sub(r"\$\{\{\s*matrix\.shard\s*\}\}", str(shard), template)
+def _name_for(template, shard, total):
+    name = re.sub(r"\$\{\{\s*matrix\.shard\s*\}\}", str(shard), template)
+    return re.sub(r"\$\{\{\s*strategy\.job-total\s*\}\}", str(total), name)
 
 
-def test_bats_job_names_are_the_ruleset_contexts(job, run_step):
-    names = [_name_for(job["name"], k) for k in job["strategy"]["matrix"]["shard"]]
-    assert names == CONTEXTS
+def test_bats_job_names_render_from_the_matrix(job, run_step):
+    shards = job["strategy"]["matrix"]["shard"]
+    assert shards == list(range(1, SHARDS + 1))
+    names = [_name_for(job["name"], k, len(shards)) for k in shards]
+    assert names == [f"bats shard {k} of {SHARDS}" for k in range(1, SHARDS + 1)]
     assert job["strategy"]["fail-fast"] is False
-    assert str(run_step["env"]["SHARDS"]) == "4"
+    assert run_step["env"]["SHARDS"] == "${{ strategy.job-total }}"
 
 
-def test_selection_rule_text_is_unchanged(run_step):
+def _gate_call(gate):
+    steps = [s for s in gate["steps"] if GATE_RE.search(s.get("run", ""))]
+    assert len(steps) == 1, "expected exactly one suite-gate.sh call in the gate job"
+    return steps[0], tuple(int(x) for x in GATE_RE.search(steps[0]["run"]).groups())
+
+
+def test_gate_is_the_one_required_context(gate):
+    assert gate["name"] == "bats shards"
+    assert "needs" not in gate, "a needs: job has no check run until its needs finish (#1197)"
+    assert "strategy" not in gate
+    assert gate["permissions"] == {"actions": "read", "contents": "read"}
+    step, (count, _, _, _) = _gate_call(gate)
+    assert step["run"].strip() == f"scripts/ci/suite-gate.sh {count} 30 2100 1800"
+    assert count == SHARDS
+    assert step["env"]["GH_TOKEN"] == "${{ github.token }}"
+
+
+def test_gate_bounds_cover_a_full_shard(job, gate):
+    _, (_, interval, run_secs, start_secs) = _gate_call(gate)
+    assert run_secs > job["timeout-minutes"] * 60, "a shard's own cancel must land before the gate's run bound"
+    assert gate["timeout-minutes"] * 60 >= start_secs + run_secs + 300
+    assert 0 < interval <= 60
+
+
+def test_selection_block_text(run_step):
     assert SELECTION in run_step["run"]
     assert run_step["env"]["LC_ALL"] == "C.UTF-8"
     assert run_step["env"]["LANG"] == "C.UTF-8"
 
 
-def test_four_shards_partition_tests_bats(shard_args):
+def test_shards_partition_tests_bats(shard_args):
     glob = sorted(f"tests/{n}" for n in os.listdir(os.path.join(_REPO, "tests")) if n.endswith(".bats"))
     assert glob, "tests/*.bats is empty"
     files = []
-    for k in range(1, 5):
+    for k in range(1, SHARDS + 1):
         mine = [a for a in shard_args[k] if a.endswith(".bats")]
         assert mine, f"shard {k} got no files"
         files += mine
@@ -114,7 +159,7 @@ def _bats_line(run_step):
 
 
 def test_bats_call_flags_and_verdict(run_step, shard_args):
-    for k in range(1, 5):
+    for k in range(1, SHARDS + 1):
         flags = [a for a in shard_args[k] if not a.endswith(".bats")]
         assert flags == ["--timing", "--jobs", "2", "--no-parallelize-within-files"]
     assert _bats_line(run_step).strip().startswith("bats ")
@@ -122,11 +167,40 @@ def test_bats_call_flags_and_verdict(run_step, shard_args):
 
 
 def test_shard_log_lines_the_ci_readers_parse(shard_stdout, shard_args):
-    """suite-timing.sh ci-shards and ci-files read "shard k/4: N files" and the two-space list."""
+    """suite-timing.sh ci-shards and ci-files read "shard k/K: N files" and the two-space
+    list, in the order bats gets the files."""
+    assert sorted(shard_stdout) == list(range(1, SHARDS + 1))
     for k, lines in shard_stdout.items():
         files = [a for a in shard_args[k] if a.endswith(".bats")]
-        i = lines.index(f"shard {k}/4: {len(files)} files")
+        i = lines.index(f"shard {k}/{SHARDS}: {len(files)} files")
         assert lines[i + 1 : i + 1 + len(files)] == [f"  {f}" for f in files]
+
+
+def test_a_table_error_fails_the_shard_before_bats_runs(run_step, tmp_path):
+    """A malformed weights table stops the shard with no bats call (never an empty run)."""
+    tree = tmp_path / "tree"
+    (tree / "tests").mkdir(parents=True)
+    (tree / "scripts" / "ci").mkdir(parents=True)
+    (tree / "tests" / "one.bats").write_text('@test "x" { true; }\n', encoding="utf-8")
+    shard = os.path.join(_REPO, "scripts", "ci", "suite-shard.sh")
+    with open(shard, encoding="utf-8") as fh:
+        (tree / "scripts" / "ci" / "suite-shard.sh").write_text(fh.read(), encoding="utf-8")
+    os.chmod(tree / "scripts" / "ci" / "suite-shard.sh", 0o755)
+    (tree / "scripts" / "ci" / "suite-weights.txt").write_text("one.bats x\n", encoding="utf-8")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    marker = tmp_path / "bats-ran"
+    (bin_dir / "bats").write_text(f'#!/usr/bin/env bash\ntouch "{marker}"\n', encoding="utf-8")
+    os.chmod(bin_dir / "bats", 0o755)
+    env = dict(os.environ)
+    env.update({key: str(v) for key, v in run_step["env"].items()})
+    env.update({"SHARD": "1", "SHARDS": "1", "PATH": str(bin_dir) + os.pathsep + env["PATH"]})
+    res = subprocess.run(["bash", "-c", run_step["run"]], cwd=tree, env=env,
+                         capture_output=True, text=True, check=False)
+    assert res.returncode != 0
+    assert not marker.exists(), "bats ran after the table error"
+    assert "shard 1/1: no file list" in res.stderr
+    assert "suite-shard: bad weights line 1: one.bats x" in res.stderr
 
 
 def test_host_facts_step_is_observational(job):

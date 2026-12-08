@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # scripts/ci/suite-timing.sh — #1266: measure the bats suite's cost. It OBSERVES: no
-# subcommand selects, weights, skips or gates a test, and CI's verdict stays the exit
-# code of each shard's one `bats` call. Needs bats, gh, jq and git; reads no devagent
+# subcommand selects, skips or gates a test, and CI's verdict stays the exit code of
+# each shard's one `bats` call. ci-weights only writes the table suite-shard.sh places
+# files by (#1034); that table balances shards and never selects. Needs bats, gh, jq and git; reads no devagent
 # config or state; takes every path, repo and run id as an argument.
 #
 # Usage: suite-timing.sh <subcommand> ...
@@ -40,14 +41,24 @@
 #       "suite-timing: host busiest=<%cpu> <command name>" rows ranked by CPU used over
 #       a one-second sample (command names only, never arguments). rc 0 always (a
 #       failed probe prints "unknown"), 2 on usage.
-#   ci-shards -R <owner/repo> <run-id>...
-#       Per run: each "bats shard <k> of 4" job's "Run bats shard" step seconds and the
-#       shard's file count from its log, as a Markdown row; then the median of the
-#       per-run slowest shard. A run counts only when exactly four shard jobs concluded
-#       success with the step present and finished; others are named on stderr. rc 0;
-#       1 a gh or jq failure, or a counted run's log lacks a shard's file-count line;
-#       2 usage; 3 no run counted.
-#   ci-files -R <owner/repo> <run-id> <tree>
+#   ci-shards -R <owner/repo> <run>...
+#       <run> is <run-id> or <run-id>/<attempt> (^[0-9]+(/[1-9][0-9]{0,2})?$; a bare id
+#       is the run's latest attempt) for ci-shards, ci-files and ci-weights alike. Each
+#       attempt is read from gh api repos/<r>/actions/runs/<id>/attempts/<n> (a bare
+#       id: runs/<id>, the latest attempt's run object), .../attempts/<n>/jobs and gh
+#       run view <id> --attempt <n> --log. The shard count
+#       K comes from the job names, "bats shard <k> of <K>". Per attempt, a Markdown row
+#       | <id>/<n> | <sha7> | <files> | <K> | <s1> ... <sK> | <max> s (shard <k>) | <q> s |
+#       of each shard's "Run bats shard" step seconds, the file count from the shards'
+#       logs, and the queue: the largest started_at - created_at over the K shard jobs;
+#       then the median of the per-attempt slowest shard. An attempt counts only when
+#       jobs 1..K are each present once, all naming the same K, all concluded success,
+#       each with a finished "Run bats shard" step that started at or after the
+#       attempt's run_started_at (a re-run of failed jobs copies the others' old steps),
+#       and its K is the first counted attempt's; others are named on stderr. rc 0;
+#       1 a gh or jq failure, or a counted attempt's log lacks a shard's file-count
+#       line; 2 usage; 3 no attempt counted.
+#   ci-files -R <owner/repo> <run> <tree>
 #       Per-file SUMMED TEST TIMES from a run whose shards ran `bats --timing`: each
 #       shard's printed file list walked against its TAP by position, with per-file
 #       test counts from `bats --count <tree>/<file>`. <tree> must be the commit the
@@ -57,9 +68,22 @@
 #       or `git merge --no-ff <head>` on a checkout of the base, since a branch that
 #       already holds its base fast-forwards on a plain merge). The run's event picks
 #       the rule, and its log must agree: a pull_request run checks out a merge, no
-#       other run does. rc 0; 1 a gh failure, a log that disagrees with the event, a
-#       shard whose counts do not sum to its plan, a shard without timed lines, or a
-#       printed file list that differs from <tree>/tests/*.bats; 2 usage; 3 wrong tree.
+#       other run does. The shard table carries each shard's nproc and cpu (its last
+#       "suite-timing: host" values, or `absent`), and `priced s`: its printed files
+#       priced from <tree>/scripts/ci/suite-weights.txt, a file with no row at 15 s
+#       (`absent` when the tree has no table). After it, two decimals each:
+#         shard sums: max/min = <r>                                  raw summed test s
+#         shard sums, cpu <model>: max/min = <r> over <n> shards     per model, n >= 2
+#         priced: max/min = <r>                                      (or: priced: absent)
+#       rc 0; 1 a gh failure, a log that disagrees with the event, job names that do
+#       not make one set of shards 1..K, a shard whose counts do not sum to its plan, a
+#       shard without timed lines, a printed file list that differs from
+#       <tree>/tests/*.bats, or a malformed weights table; 2 usage; 3 wrong tree.
+#   ci-weights -R <owner/repo> <run> <tree>
+#       ci-files' checks and exits, then the weights file for scripts/ci/suite-shard.sh
+#       on stdout: a header (source run, commit, date, the rule, the refresh recipe),
+#       then "<basename> <summed test s rounded up, minimum 1>", sorted by basename
+#       (LC_ALL=C).
 #
 # SUITE_TIMING_PROBE_TESTS (default 20) sets the empty-test count of the floor control
 # and of setup-cost's smaller probe (the larger is twice it); the tool's own tests
@@ -77,12 +101,16 @@
 # processes alive in both samples: a load of short-lived children (another bats run)
 # shows in loadavg, not as rows. `ci-files` gives contended test time (two files share
 # each runner), not file walls. A test name or skip reason holding " in <N>ms" misreads
-# that test's time.
+# that test's time. Only a full re-run is a sample: a re-run of failed jobs copies the
+# other shards' old steps, which ci-shards refuses to count. A raw max/min across CPU
+# models measures the runners as much as the split; the per-model lines measure the
+# split. The priced line is the table's own view of the membership: at the commit the
+# run tested it is the sharder's load, so it reads near 1.00 by construction. Set
+# against summed test s per shard, it shows a stale table.
 
 set -uo pipefail
 
 TIME_RE='^(ok|not ok) [0-9]+ (.*) in ([0-9]+)ms( # skip( .*)?)?$'
-LOG_RE=$'^bats shard ([1-4]) of 4\t[^\t]*\t(\xef\xbb\xbf)?[0-9TZ:.-]+ (.*)$'
 PROBE_TESTS="${SUITE_TIMING_PROBE_TESTS:-20}"
 [[ $PROBE_TESTS =~ ^[1-9][0-9]*$ ]] || { echo "suite-timing: SUITE_TIMING_PROBE_TESTS must be a positive integer" >&2; exit 2; }
 
@@ -474,6 +502,9 @@ cmd_setup_cost() {
 
 # ---------------------------------------------------------------- CI readers
 REPO=""
+RUN_RE='^([0-9]+)(/([1-9][0-9]{0,2}))?$'
+WEIGHTS_ROW_RE='^([A-Za-z0-9_][A-Za-z0-9._-]*\.bats) (0|[1-9][0-9]{0,4})$'
+UNLISTED_SECS=15   # scripts/ci/suite-shard.sh's DEFAULT_SECS: a file with no row
 parse_repo() {
   ARGS=()
   while [ $# -gt 0 ]; do
@@ -485,28 +516,103 @@ parse_repo() {
   done
   [[ $REPO =~ ^[^/[:space:]]+/[^/[:space:]]+$ ]] || usage "needs -R <owner/repo>"
 }
+run_arg() { [[ $1 =~ $RUN_RE ]] || usage "not a <run-id> or <run-id>/<attempt>: $1"; }
 
-# shard_steps <jobs.json>: "<k> <conclusion> <step_s|none> <head_sha>" per shard job.
-shard_steps() {
-  jq -r '.jobs[] | select(.name | test("^bats shard [0-9]+ of 4$"))
-    | [ (.name | capture("shard (?<k>[0-9]+) of").k), (.conclusion // "none"),
-        ((.steps // []) | map(select(.name == "Run bats shard"))
-          | if length == 1 and (.[0].started_at | type) == "string" and (.[0].completed_at | type) == "string" then
-          ((.[0].completed_at | fromdateiso8601) - (.[0].started_at | fromdateiso8601) | tostring) else "none" end),
-        (.head_sha // "none") ] | join(" ")' "$1"
+# fetch_run <run>[/<attempt>] <tmp>: that attempt's run object (run.json), jobs
+# (jobs.json) and log (log.txt) into <tmp>; a bare id reads the run's latest attempt
+# (its run object is that attempt's, with its run_attempt). Sets RUN_LABEL to
+# <id>/<attempt>.
+fetch_run() {
+  local id att
+  run_arg "$1"
+  id="${BASH_REMATCH[1]}" att="${BASH_REMATCH[3]}"
+  if [ -z "$att" ]; then
+    gh api "repos/$REPO/actions/runs/$id" >"$2/run.json" || { say "gh api failed for run $id"; exit 1; }
+    att="$(jq -r '.run_attempt // empty' "$2/run.json" 2>/dev/null)"
+    [[ $att =~ ^[1-9][0-9]{0,2}$ ]] || { say "run $id: no run_attempt in its run object"; exit 1; }
+    RUN_LABEL="$id/$att"
+  else
+    RUN_LABEL="$id/$att"
+    gh api "repos/$REPO/actions/runs/$id/attempts/$att" >"$2/run.json" \
+      || { say "gh api failed for run $RUN_LABEL"; exit 1; }
+  fi
+  jq -e '.run_started_at | strings' "$2/run.json" >/dev/null 2>&1 \
+    || { say "run $RUN_LABEL: no run_started_at in its run object"; exit 1; }
+  gh api "repos/$REPO/actions/runs/$id/attempts/$att/jobs?per_page=100" >"$2/jobs.json" \
+    || { say "gh api failed for run $RUN_LABEL's jobs"; exit 1; }
+  jq -e '.jobs | arrays' "$2/jobs.json" >/dev/null 2>&1 || { say "run $RUN_LABEL: jobs response is not JSON"; exit 1; }
+  gh run view "$id" -R "$REPO" --attempt "$att" --log >"$2/log.txt" \
+    || { say "gh run view --log failed for run $RUN_LABEL"; exit 1; }
 }
 
-# split_log <log> <dir>: the text column of shard k's lines into <dir>/s<k>.txt, k = 1..4,
-# in one pass.
+# shard_steps <tmp>: per "bats shard <k> of <K>" job of jobs.json, one line
+#   <k> <K> <conclusion> <step_s|none> <fresh|copied> <queue_s|none> <head_sha>
+# step_s: the one "Run bats shard" step's seconds, if it finished. copied: that step
+# started before the attempt's run_started_at (a re-run of failed jobs copies the
+# other jobs' old steps). queue_s: the job's started_at - created_at, never negative.
+shard_steps() {
+  jq -r --slurpfile run "$1/run.json" '($run[0].run_started_at | fromdateiso8601) as $rs
+    | .jobs[] | select(.name | test("^bats shard [0-9]{1,3} of [0-9]{1,3}$"))
+    | (.name | capture("shard (?<k>[0-9]+) of (?<n>[0-9]+)")) as $m
+    | ((.steps // []) | map(select(.name == "Run bats shard"))) as $s
+    | (($s | length) == 1 and ($s[0].started_at | type) == "string") as $began
+    | [ ($m.k | tonumber | tostring), ($m.n | tonumber | tostring), (.conclusion // "none"),
+        (if $began and ($s[0].completed_at | type) == "string"
+         then (($s[0].completed_at | fromdateiso8601) - ($s[0].started_at | fromdateiso8601) | tostring)
+         else "none" end),
+        (if $began and ($s[0].started_at | fromdateiso8601) < $rs then "copied" else "fresh" end),
+        (if (.created_at | type) == "string" and (.started_at | type) == "string"
+         then ((.started_at | fromdateiso8601) - (.created_at | fromdateiso8601)
+               | if . < 0 then 0 else . end | tostring)
+         else "none" end),
+        (.head_sha // "none") ] | join(" ")' "$1/jobs.json"
+}
+
+# read_shards <tmp>: the attempt's shard jobs into SK (the shard count), ST/QU (k ->
+# step s / queue s) and SHA; NAMES_WHY is set when the job names do not make one set
+# 1..K, and WHY to the first reason the attempt is not a sample (NAMES_WHY included).
+read_shards() {
+  local steps k n concl step copy q sha
+  steps="$(shard_steps "$1")" || { say "run $RUN_LABEL: jq failed"; exit 1; }
+  SK="" SHA="" WHY="" NAMES_WHY=""
+  declare -gA ST=() QU=() CO=() CP=()
+  while read -r k n concl step copy q sha; do
+    [ -n "$k" ] || continue
+    if [ -z "$SK" ]; then SK="$n"; elif [ "$n" != "$SK" ]; then NAMES_WHY="job names disagree on the shard count"; fi
+    [ "$k" -ge 1 ] && [ "$k" -le "$n" ] || NAMES_WHY="${NAMES_WHY:-bats shard $k of $n is outside 1..$n}"
+    [ -z "${CO[$k]+x}" ] || NAMES_WHY="${NAMES_WHY:-bats shard $k of $n appears twice}"
+    CO[$k]="$concl" ST[$k]="$step" CP[$k]="$copy" QU[$k]="$q"; SHA="$sha"
+  done <<<"$steps"
+  [ -n "$SK" ] || NAMES_WHY="no bats shard job"
+  if [ -z "$NAMES_WHY" ]; then
+    for ((k = 1; k <= SK; k++)); do
+      [ -n "${CO[$k]+x}" ] || { NAMES_WHY="no bats shard $k of $SK"; break; }
+    done
+  fi
+  WHY="$NAMES_WHY"
+  [ -z "$WHY" ] || return 0
+  for ((k = 1; k <= SK; k++)); do
+    [ "${CO[$k]}" = success ] || { WHY="bats shard $k of $SK concluded ${CO[$k]}"; return 0; }
+    [ "${ST[$k]}" != none ] || { WHY="bats shard $k of $SK has no finished Run bats shard step"; return 0; }
+    [ "${CP[$k]}" = fresh ] || { WHY="bats shard $k of $SK did not run in this attempt"; return 0; }
+  done
+}
+
+# split_log <tmp> <K>: the text column of shard k's lines into <tmp>/s<k>.txt, k = 1..K,
+# in one pass. A line of another shard count is not shard k's.
+LOG_RE=$'^bats shard ([0-9]{1,3}) of ([0-9]{1,3})\t[^\t]*\t(\xef\xbb\xbf)?[0-9TZ:.-]+ (.*)$'
 split_log() {
-  local line fd1 fd2 fd3 fd4
-  exec {fd1}>"$2/s1.txt" {fd2}>"$2/s2.txt" {fd3}>"$2/s3.txt" {fd4}>"$2/s4.txt"
-  local fds=("" "$fd1" "$fd2" "$fd3" "$fd4")
+  local line k fd
+  local -a fds=()
+  for ((k = 1; k <= $2; k++)); do exec {fd}>"$1/s$k.txt"; fds[k]="$fd"; done
   while IFS= read -r line; do
     line="${line%$'\r'}"
-    [[ $line =~ $LOG_RE ]] && printf '%s\n' "${BASH_REMATCH[3]}" >&"${fds[BASH_REMATCH[1]]}"
-  done <"$1"
-  exec {fd1}>&- {fd2}>&- {fd3}>&- {fd4}>&-
+    [[ $line =~ $LOG_RE ]] || continue
+    k=$((10#${BASH_REMATCH[1]}))
+    [ "$((10#${BASH_REMATCH[2]}))" -eq "$2" ] && [ "$k" -ge 1 ] && [ "$k" -le "$2" ] \
+      && printf '%s\n' "${BASH_REMATCH[4]}" >&"${fds[k]}"
+  done <"$1/log.txt"
+  for ((k = 1; k <= $2; k++)); do fd="${fds[k]}"; exec {fd}>&-; done
 }
 
 # make_tmp: a temp dir in TMPD, removed on exit.
@@ -515,50 +621,42 @@ make_tmp() {
   trap 'rm -rf "$TMPD"' EXIT
 }
 
-fetch_run() { # fetch_run <id> <tmp>: jobs.json and log.txt into <tmp>
-  gh api "repos/$REPO/actions/runs/$1/jobs?filter=latest&per_page=100" >"$2/jobs.json" \
-    || { say "gh api failed for run $1"; exit 1; }
-  jq -e . "$2/jobs.json" >/dev/null 2>&1 || { say "run $1: jobs response is not JSON"; exit 1; }
-  gh run view "$1" -R "$REPO" --log >"$2/log.txt" || { say "gh run view --log failed for run $1"; exit 1; }
-}
+# ratio <n>...: max/min of the numbers, two decimals ("n/a" when the min is 0).
+ratio() { printf '%s\n' "$@" | awk 'NR == 1 || $1 > M { M = $1 } NR == 1 || $1 < m { m = $1 }
+  END { if (m > 0) printf "%.2f", M / m; else printf "n/a" }'; }
 
 cmd_ci_shards() {
   parse_repo "$@"
   [ "${#ARGS[@]}" -ge 1 ] || usage "ci-shards needs at least one run id"
-  local id
-  for id in "${ARGS[@]}"; do [[ $id =~ ^[0-9]+$ ]] || usage "not a run id: $id"; done
+  local a
+  for a in "${ARGS[@]}"; do run_arg "$a"; done
   make_tmp
-  local tmp="$TMPD"
-  local rows=() slow=() k concl step sha n why sum max maxk steps nsteps
-  for id in "${ARGS[@]}"; do
-    fetch_run "$id" "$tmp"
-    steps="$(shard_steps "$tmp/jobs.json")" || { say "run $id: jq failed"; exit 1; }
-    nsteps="$(grep -c . <<<"$steps")"
-    [ "$nsteps" -eq 4 ] || { say "ci-shards: $id not counted ($nsteps shard jobs, not 4)"; continue; }
-    local -A st=()
-    sha="" why=""
-    while read -r k concl step s; do
-      [ -n "$k" ] || continue
-      [ "$concl" = success ] || { why="bats shard $k of 4 concluded $concl"; break; }
-      [ "$step" != none ] || { why="bats shard $k of 4 has no finished Run bats shard step"; break; }
-      st[$k]="$step"; sha="$s"
-    done <<<"$steps"
-    [ -z "$why" ] || { say "ci-shards: $id not counted ($why)"; continue; }
-    split_log "$tmp/log.txt" "$tmp"
-    sum=0 max=-1 maxk=0
-    for k in 1 2 3 4; do
-      [ -n "${st[$k]:-}" ] || { say "ci-shards: $id not counted (no bats shard $k of 4)"; continue 2; }
-      n="$(sed -n "s|^shard $k/4: \([0-9][0-9]*\) files\$|\1|p" "$tmp/s$k.txt" | head -n 1)"
-      [ -n "$n" ] || { say "run $id: shard $k's log has no 'shard $k/4: <n> files' line"; exit 1; }
-      sum=$((sum + n))
-      if [ "${st[$k]}" -gt "$max" ]; then max="${st[$k]}"; maxk="$k"; fi
+  local tmp="$TMPD" rows=() slow=() k0="" k n sum max maxk q qmax ss
+  for a in "${ARGS[@]}"; do
+    fetch_run "$a" "$tmp"
+    read_shards "$tmp"
+    [ -z "$WHY" ] || { say "ci-shards: $RUN_LABEL not counted ($WHY)"; continue; }
+    if [ -n "$k0" ] && [ "$SK" -ne "$k0" ]; then
+      say "ci-shards: $RUN_LABEL not counted ($SK shards, not $k0 as the first counted run)"; continue
+    fi
+    split_log "$tmp" "$SK"
+    sum=0 max=-1 maxk=0 qmax=0 ss=""
+    for ((k = 1; k <= SK; k++)); do
+      n="$(sed -n "s|^shard $k/$SK: \([0-9][0-9]*\) files\$|\1|p" "$tmp/s$k.txt" | head -n 1)"
+      [ -n "$n" ] || { say "run $RUN_LABEL: shard $k's log has no 'shard $k/$SK: <n> files' line"; exit 1; }
+      sum=$((sum + n)); ss+="${ss:+ }${ST[$k]}"
+      if [ "${ST[$k]}" -gt "$max" ]; then max="${ST[$k]}"; maxk="$k"; fi
+      q="${QU[$k]}"
+      if [ "$q" = none ] || [ "$qmax" = none ]; then qmax=none; elif [ "$q" -gt "$qmax" ]; then qmax="$q"; fi
     done
-    rows+=("| $id | ${sha:0:7} | $sum | ${st[1]} | ${st[2]} | ${st[3]} | ${st[4]} | $max s (shard $maxk) |")
+    [ -n "$k0" ] || k0="$SK"
+    [ "$qmax" = none ] || qmax="$qmax s"
+    rows+=("| $RUN_LABEL | ${SHA:0:7} | $sum | $SK | $ss | $max s (shard $maxk) | $qmax |")
     slow+=("$max")
   done
   [ "${#rows[@]}" -gt 0 ] || { say "no run counted"; exit 3; }
-  echo "| run | commit | files | shard 1 s | shard 2 s | shard 3 s | shard 4 s | slowest |"
-  echo "|---|---|--:|--:|--:|--:|--:|---|"
+  echo "| run | commit | files | shards | shard s | slowest | queue |"
+  echo "|---|---|--:|--:|---|---|--:|"
   printf '%s\n' "${rows[@]}"
   echo
   local med
@@ -566,27 +664,31 @@ cmd_ci_shards() {
   echo "median of the slowest shard over ${#slow[@]} green runs: $med s"
 }
 
-cmd_ci_files() {
+# ci_files_read <sub> <args>...: ci-files' and ci-weights' shared read. Checks the tree,
+# then fills SROWS (the shard table's rows), FROWS ("<ms>|<file>|<shard>|<tests>"),
+# BALANCE (the balance lines) and WHAT, RUN_LABEL, RUN_DATE.
+ci_files_read() {
+  local sub="$1"; shift
   parse_repo "$@"
-  [ "${#ARGS[@]}" -eq 2 ] || usage "ci-files needs <run-id> <tree>"
-  local id="${ARGS[0]}" tree="${ARGS[1]}"
-  [[ $id =~ ^[0-9]+$ ]] || usage "not a run id: $id"
+  [ "${#ARGS[@]}" -eq 2 ] || usage "$sub needs <run-id>[/<attempt>] <tree>"
+  local arg="${ARGS[0]}" tree="${ARGS[1]}"
+  run_arg "$arg"
   [ -d "$tree/tests" ] || usage "no tests/ in $tree"
   make_tmp
   local tmp="$TMPD"
-  gh api "repos/$REPO/actions/runs/$id" >"$tmp/run.json" || { say "gh api failed for run $id"; exit 1; }
+  fetch_run "$arg" "$tmp"
   local head event
-  head="$(jq -r '.head_sha // empty' "$tmp/run.json")" || { say "run $id: jq failed"; exit 1; }
+  head="$(jq -r '.head_sha // empty' "$tmp/run.json")" || { say "run $RUN_LABEL: jq failed"; exit 1; }
   event="$(jq -r '.event // "unknown"' "$tmp/run.json")"
-  [ -n "$head" ] || { say "run $id: no head_sha"; exit 1; }
-  fetch_run "$id" "$tmp"
-  local mline mh mb what
+  RUN_DATE="$(jq -r '.run_started_at[0:10]' "$tmp/run.json")"
+  [ -n "$head" ] || { say "run $RUN_LABEL: no head_sha"; exit 1; }
+  local mline mh mb
   mline="$(grep -m1 -oE 'HEAD is now at [0-9a-f]+ Merge [0-9a-f]{40} into [0-9a-f]{40}' "$tmp/log.txt")"
   if [ "$event" = pull_request ] && [ -z "$mline" ]; then
-    say "run $id is a pull_request run, but its log has no 'HEAD is now at <sha> Merge <head> into <base>' line"
+    say "run $RUN_LABEL is a pull_request run, but its log has no 'HEAD is now at <sha> Merge <head> into <base>' line"
     exit 1
   elif [ "$event" != pull_request ] && [ -n "$mline" ]; then
-    say "run $id is a $event run, but its log checks out a pull_request merge"; exit 1
+    say "run $RUN_LABEL is a $event run, but its log checks out a pull_request merge"; exit 1
   fi
   local th; th="$(git -C "$tree" rev-parse HEAD 2>/dev/null)" || { say "$tree is not a git tree"; exit 1; }
   if [ -n "$mline" ]; then
@@ -600,40 +702,53 @@ cmd_ci_files() {
         "or, on a checkout of ${mb:0:7}, git merge --no-ff ${mh:0:7}"
       exit 3
     fi
-    what="${head:0:7} (pull_request merge of ${mh:0:7} into ${mb:0:7})"
+    WHAT="${head:0:7} (pull_request merge of ${mh:0:7} into ${mb:0:7})"
   else
-    [ "$th" = "$head" ] || { say "tree HEAD $th is not run $id's head $head"; exit 3; }
-    what="${head:0:7}"
+    [ "$th" = "$head" ] || { say "tree HEAD $th is not run $RUN_LABEL's head $head"; exit 3; }
+    WHAT="${head:0:7}"
   fi
-  local k
-  local -A step=()
-  while read -r k _ s _; do [ -n "$k" ] && step[$k]="$s"; done < <(shard_steps "$tmp/jobs.json")
+  read_shards "$tmp"
+  [ -z "$NAMES_WHY" ] || { say "run $RUN_LABEL: $NAMES_WHY"; exit 1; }
+  local k K="$SK"
   # Membership: the union of the printed lists must be the tree's tests/*.bats.
-  split_log "$tmp/log.txt" "$tmp"
-  for k in 1 2 3 4; do
-    grep -q "^shard $k/4: [0-9]* files$" "$tmp/s$k.txt" || { say "run $id: shard $k has no file list"; exit 1; }
-    sed -n "/^shard $k\/4: [0-9]* files\$/,/^[^ ]/p" "$tmp/s$k.txt" | sed -n 's/^  \(tests\/.*\.bats\)$/\1/p' >"$tmp/f$k.txt"
+  split_log "$tmp" "$K"
+  for ((k = 1; k <= K; k++)); do
+    grep -q "^shard $k/$K: [0-9]* files$" "$tmp/s$k.txt" || { say "run $RUN_LABEL: shard $k has no file list"; exit 1; }
+    sed -n "/^shard $k\/$K: [0-9]* files\$/,/^[^ ]/p" "$tmp/s$k.txt" | sed -n 's/^  \(tests\/.*\.bats\)$/\1/p' >"$tmp/f$k.txt"
   done
-  cat "$tmp"/f[1-4].txt | LC_ALL=C sort >"$tmp/printed.txt"
+  for ((k = 1; k <= K; k++)); do cat "$tmp/f$k.txt"; done | LC_ALL=C sort >"$tmp/printed.txt"
   (cd "$tree" && find tests -maxdepth 1 -name '*.bats' | LC_ALL=C sort) >"$tmp/tree.txt"
   local gap
   gap="$(LC_ALL=C comm -3 "$tmp/printed.txt" "$tmp/tree.txt" | head -n 1 | sed 's/^\t//')"
   if [ -n "$gap" ]; then
-    say "run $id: the printed shard lists and $tree/tests/*.bats differ, first at $gap"; exit 1
+    say "run $RUN_LABEL: the printed shard lists and $tree/tests/*.bats differ, first at $gap"; exit 1
   fi
   count_files "$tree" "$tmp/printed.txt" "$tmp/counts.txt" || { say "bats --count failed in $tree"; exit 1; }
-  local -A cnt=()
-  local cf cc
+  local -A cnt=() wt=()
+  local cf cc line wf="$tree/scripts/ci/suite-weights.txt" ln=0 table=""
   while read -r cf cc; do cnt[$cf]="$cc"; done <"$tmp/counts.txt"
-  local srows=() frows=() f c plan timed np sum i j
-  local -a ms
-  for k in 1 2 3 4; do
+  if [ -f "$wf" ]; then
+    table=1
+    while IFS= read -r line || [ -n "$line" ]; do
+      ln=$((ln + 1)); line="${line%$'\r'}"
+      [ -z "$line" ] || [[ $line == '#'* ]] && continue
+      [[ $line =~ $WEIGHTS_ROW_RE ]] || { say "$wf line $ln is not a weights row: $line"; exit 1; }
+      [ -z "${wt[${BASH_REMATCH[1]}]+x}" ] || { say "$wf line $ln repeats ${BASH_REMATCH[1]}"; exit 1; }
+      wt[${BASH_REMATCH[1]}]="${BASH_REMATCH[2]}"
+    done <"$wf"
+  fi
+  SROWS=() FROWS=() BALANCE=()
+  local f c plan timed np cpu sum i j b
+  local -a ms raw=() priced=()
+  local -A bycpu=()
+  for ((k = 1; k <= K; k++)); do
     plan="$(sed -n 's/^1\.\.\([0-9][0-9]*\)$/\1/p' "$tmp/s$k.txt" | head -n 1)"
     np="$(sed -n 's/^suite-timing: host nproc=//p' "$tmp/s$k.txt" | tail -n 1)"
+    cpu="$(sed -n 's/^suite-timing: host cpu=//p' "$tmp/s$k.txt" | tail -n 1)"
     mapfile -t ms < <(tap_times "$tmp/s$k.txt" | cut -f1)
     timed="${#ms[@]}"
-    [ "$timed" -gt 0 ] || { say "run $id: shard $k has no timed TAP line (did it run bats --timing?)"; exit 1; }
-    local total=0 fn=0 tms=0
+    [ "$timed" -gt 0 ] || { say "run $RUN_LABEL: shard $k has no timed TAP line (did it run bats --timing?)"; exit 1; }
+    local total=0 fn=0 tms=0 pr=0
     i=0
     while IFS= read -r f; do
       c="${cnt[$f]:-}"
@@ -641,22 +756,61 @@ cmd_ci_files() {
       sum=0
       for ((j = i; j < i + c && j < timed; j++)); do sum=$((sum + ms[j])); done
       i=$((i + c)); total=$((total + c)); fn=$((fn + 1)); tms=$((tms + sum))
-      frows+=("$sum|$f|$k|$c")
+      b="${f##*/}"; pr=$((pr + ${wt[$b]:-$UNLISTED_SECS}))
+      FROWS+=("$sum|$f|$k|$c")
     done <"$tmp/f$k.txt"
-    [ "$total" -eq "${plan:-0}" ] || { say "run $id: shard $k's file counts sum to $total, its plan is ${plan:-absent}"; exit 1; }
-    [ "$timed" -eq "$total" ] || { say "run $id: shard $k has $timed timed lines for $total tests"; exit 1; }
-    srows+=("| $k | ${np:-absent} | $fn | $total | $(secs "$tms") | ${step[$k]:-none} |")
+    [ "$total" -eq "${plan:-0}" ] || { say "run $RUN_LABEL: shard $k's file counts sum to $total, its plan is ${plan:-absent}"; exit 1; }
+    [ "$timed" -eq "$total" ] || { say "run $RUN_LABEL: shard $k has $timed timed lines for $total tests"; exit 1; }
+    raw+=("$tms"); priced+=("$pr")
+    [ -z "$cpu" ] || bycpu[$cpu]+="$tms "
+    [ -n "$table" ] || pr=absent
+    SROWS+=("| $k | ${np:-absent} | ${cpu:-absent} | $fn | $total | $(secs "$tms") | $pr | ${ST[$k]:-none} |")
   done
-  echo "ci-files: run $id $what: per-file SUMMED TEST TIMES from --timing (not file walls; two files share each runner)"
+  BALANCE+=("shard sums: max/min = $(ratio "${raw[@]}")")
+  local model
+  local -a v
+  while IFS= read -r model; do
+    [ -n "$model" ] || continue
+    read -ra v <<<"${bycpu[$model]}"
+    [ "${#v[@]}" -ge 2 ] && BALANCE+=("shard sums, cpu $model: max/min = $(ratio "${v[@]}") over ${#v[@]} shards")
+  done < <(printf '%s\n' "${!bycpu[@]}" | LC_ALL=C sort)
+  if [ -n "$table" ]; then BALANCE+=("priced: max/min = $(ratio "${priced[@]}")"); else BALANCE+=("priced: absent"); fi
+}
+
+cmd_ci_files() {
+  ci_files_read ci-files "$@"
+  [ -z "$WHY" ] || say "ci-files: run $RUN_LABEL is not a sample ($WHY); shown as read"
+  echo "ci-files: run $RUN_LABEL $WHAT: per-file SUMMED TEST TIMES from --timing (not file walls; two files share each runner)"
   echo
-  echo "| shard | nproc | files | tests | summed test s | step s |"
-  echo "|--:|--:|--:|--:|--:|--:|"
-  printf '%s\n' "${srows[@]}"
+  echo "| shard | nproc | cpu | files | tests | summed test s | priced s | step s |"
+  echo "|--:|--:|---|--:|--:|--:|--:|--:|"
+  printf '%s\n' "${SROWS[@]}"
+  echo
+  printf '%s\n' "${BALANCE[@]}"
   echo
   echo "| file | shard | tests | summed test s |"
   echo "|---|--:|--:|--:|"
-  printf '%s\n' "${frows[@]}" | LC_ALL=C sort -t'|' -k1,1nr -k2,2 \
+  printf '%s\n' "${FROWS[@]}" | LC_ALL=C sort -t'|' -k1,1nr -k2,2 \
     | awk -F'|' '{ printf "| %s | %s | %s | %.1f |\n", $2, $3, $4, $1 / 1000 }'
+}
+
+cmd_ci_weights() {
+  ci_files_read ci-weights "$@"
+  [ -z "$WHY" ] || { say "run $RUN_LABEL is not a green attempt: $WHY"; exit 1; }
+  cat <<EOF
+# scripts/ci/suite-weights.txt — #1034: what each bats file costs on a CI shard, read by
+# scripts/ci/suite-shard.sh to place the files of test.yml's bats shards. A row is
+# "<basename> <seconds>": the file's summed test seconds (bats --timing) in one green
+# run, rounded up, minimum 1. A weight only balances the shards; it never selects. A
+# file with no row weighs ${UNLISTED_SECS} s and its shard's log names it; a row with no file is
+# ignored.
+# Source: run $RUN_LABEL of $REPO at $WHAT, started $RUN_DATE.
+# Refresh: on any green master run, with <tree> a checkout of its head,
+#   scripts/ci/suite-timing.sh ci-weights -R $REPO <run-id> <tree> > scripts/ci/suite-weights.txt
+# and replace this whole file.
+EOF
+  printf '%s\n' "${FROWS[@]}" | awk -F'|' '{ n = $2; sub(/.*\//, "", n); s = int(($1 + 999) / 1000); if (s < 1) s = 1; print n " " s }' \
+    | LC_ALL=C sort -k1,1
 }
 
 # ---------------------------------------------------------------- main
@@ -670,6 +824,7 @@ case "$sub" in
   host) cmd_host "$@" ;;
   ci-shards) cmd_ci_shards "$@" ;;
   ci-files) cmd_ci_files "$@" ;;
+  ci-weights) cmd_ci_weights "$@" ;;
   -h|--help) usage ;;
   *) usage "unknown subcommand: $sub" ;;
 esac

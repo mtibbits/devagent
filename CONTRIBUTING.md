@@ -69,9 +69,11 @@ is not available to a plain clone:
 bash scripts/run-suite.sh <project> <Issue-N>
 ```
 
-CI runs bats as four shards with `--jobs 2` across files and tests within a
-file serially; a new `tests/*.bats` file joins a shard by its sorted position,
-so there is no list to maintain.
+CI runs bats as fourteen shards with `--jobs 2` across files and tests within a
+file serially, gated by the one `bats shards` check. `scripts/ci/suite-shard.sh`
+places each file by its cost in `scripts/ci/suite-weights.txt`; a new
+`tests/*.bats` file needs no row added (it weighs 15 s until the table is
+refreshed; tests/README.md, "Suite timing", says when).
 
 ## Conventions every change follows
 
