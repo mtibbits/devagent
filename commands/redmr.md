@@ -69,6 +69,9 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
 7b. **Final suite run (#1265).** When
    `bash "${CLAUDE_PLUGIN_ROOT}/scripts/suite-schedule.sh" <project> <Issue-N>`
    prints `final-head`, the pass about to mark step 16 `[x]` does this first.
+   Log its stderr verbatim when it is not empty. A non-zero exit also runs this
+   item, and logs `suite_schedule: helper failed (rc <n>); every-commit behaviour`
+   (a current stamp makes it a no-op).
    Run the stamper (`evidence-stamp.sh`). If it refuses on the artifact (none,
    its `head:` not HEAD, `dirty: yes`, TREE UNATTESTED), or the newest
    `analysis/<date>-suite-count.txt` is red (non-zero `notok=`, failed or errors
