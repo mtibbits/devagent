@@ -6,7 +6,9 @@
 # and clears the pin. A post-ship pass also clears a mergemr stop that a fresh
 # preship remedies (rules 10, 11, 14, 15, or a failed post-ship preship) — and
 # no other [!]. Real throwaway git repo: the test project's SOURCE_DIR.
+# shellcheck disable=SC2154  # $stderr is set by `run --separate-stderr` (#1240 legs)
 load 'helpers/common'
+bats_require_minimum_version 1.5.0
 
 setup() {
     devagent_test_setup
@@ -278,4 +280,58 @@ _clears() {
     for f in sh sh-nolg; do
         _clears "mergemr rule 10: no verified head for this PR; run /devagent:preship" "$f"
     done
+}
+
+# ---- #1240: the pin keys, the verdict record --------------------------------
+
+# _digest: the input digest now, computed by the lib with the step scripts' libs.
+_digest() {
+    bash -c '
+        set -euo pipefail
+        DEVAGENT_ROOT="$1"
+        for l in paths io config state active ci preship-report; do . "$DEVAGENT_ROOT/scripts/lib/$l.sh"; done
+        preship_inputs_digest "$2" "$3" "$DEVAGENT_ROOT"
+    ' _ "$DEVAGENT_ROOT" "$TEST_PROJECT" "$ISSUE_DIR"
+}
+# _req_checks <toml value>: set required_checks right after the project header.
+_req_checks() {
+    local cfg="$HOME/.claude/devagent/config.toml" line out=""
+    while IFS= read -r line; do
+        out+="$line"$'\n'
+        [ "$line" != "[project.$TEST_PROJECT]" ] || out+="required_checks = $1"$'\n'
+    done < "$cfg"
+    printf '%s' "$out" > "$cfg"
+}
+
+@test "#1240 pin stores tree, baseline and inputs beside the head; stdout is only the SHA" {
+    printf 'issue\n' > "$ISSUE_DIR/issue.md"
+    local h; h="$(_head)"
+    run --separate-stderr bash "$PVH" pin "$TEST_PROJECT"
+    [ "$status" -eq 0 ]
+    [ "$output" = "$h" ]
+    [ "$(_key preship_pin_head)" = "$h" ]
+    [ "$(_key preship_pin_tree)" = clean ]
+    [ "$(_key preship_pin_baseline)" = "$(git -C "$SOURCE_DIR" rev-parse main)" ]
+    local want; want="$(_digest)"
+    [[ "$want" =~ ^[0-9a-f]{64}$ ]]
+    [ "$(_key preship_pin_inputs)" = "$want" ]
+}
+
+@test "#1240 pin with a modified tracked file stores preship_pin_tree dirty" {
+    echo changed >> "$SOURCE_DIR/f1.txt"
+    run --separate-stderr bash "$PVH" pin "$TEST_PROJECT"
+    [ "$status" -eq 0 ]
+    [ "$(_key preship_pin_tree)" = dirty ]
+}
+
+@test "#1240 pin with an uncomputable digest stores empty inputs, warns, and exits 0" {
+    devagent_state_set "$STATE" preship_pin_inputs "stale"
+    _req_checks '"not a list"'
+    local h; h="$(_head)"
+    run --separate-stderr bash "$PVH" pin "$TEST_PROJECT"
+    [ "$status" -eq 0 ]
+    [ "$output" = "$h" ]
+    [[ "$stderr" == *"preship-verified-head: could not compute the input digest ("*"); this run's verdict will be unknown"* ]]
+    [ -z "$(_key preship_pin_inputs)" ]
+    [ "$(_key preship_pin_head)" = "$h" ]
 }

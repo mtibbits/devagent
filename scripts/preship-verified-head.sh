@@ -68,6 +68,9 @@ DEVAGENT_ROOT="${DEVAGENT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 # shellcheck source=/dev/null
 . "$DEVAGENT_ROOT/scripts/lib/merge-forward.sh"
 . "$DEVAGENT_ROOT/scripts/lib/ci.sh"
+# #1240: the report parser, the input digest, the tree predicate, the record keys.
+# shellcheck source=lib/preship-report.sh
+. "$DEVAGENT_ROOT/scripts/lib/preship-report.sh"
 
 : "${DEVAGENT_GIT:=git}"
 
@@ -118,8 +121,32 @@ esac
 head="$(g rev-parse --verify --quiet 'HEAD^{commit}' 2>/dev/null)" \
     || die "preship-verified-head: cannot resolve HEAD in $tree"
 
+# _inputs_now: sets INPUTS to the input digest now, or "" with INPUTS_WHY set.
+_inputs_now() {
+    local errf
+    INPUTS="" INPUTS_WHY=""
+    errf="$(mktemp)" || { INPUTS_WHY="mktemp failed"; return 1; }
+    INPUTS="$(preship_inputs_digest "$project" "$issue_dir" "$DEVAGENT_ROOT" 2>"$errf")" || INPUTS=""
+    if [ -z "$INPUTS" ]; then
+        INPUTS_WHY="$(tail -n 1 "$errf" 2>/dev/null)"
+        INPUTS_WHY="${INPUTS_WHY#preship_inputs_digest: }"
+        INPUTS_WHY="${INPUTS_WHY:-the digest printed nothing}"
+    fi
+    rm -f "$errf"
+    [ -n "$INPUTS" ]
+}
+
 if [ "$verb" = pin ]; then
-    state_ctx_set_many "$project" "$issue_arg" str preship_pin_head "$head"
+    # #1240: the tree, baseline and inputs the run starts from, beside the head.
+    pin_tree="$(preship_tree_state "$tree" 2>/dev/null)" || {
+        pin_tree=dirty
+        warn "preship-verified-head: git status failed in $tree; recording preship_pin_tree = dirty"
+    }
+    pin_base="$(state_ctx_get "$project" baseline_sha "$issue_arg" 2>/dev/null || true)"
+    pin_base="${pin_base//$'\r'/}"
+    _inputs_now || warn "preship-verified-head: could not compute the input digest ($INPUTS_WHY); this run's verdict will be unknown"
+    state_ctx_set_many "$project" "$issue_arg" str preship_pin_head "$head" \
+        str preship_pin_tree "$pin_tree" str preship_pin_baseline "$pin_base" str preship_pin_inputs "$INPUTS"
     printf '%s\n' "$head"
     exit 0
 fi
