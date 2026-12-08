@@ -55,6 +55,9 @@ esac
 project="${2:-}"
 [ -n "$project" ] || { usage; die "project required"; }
 config_is_project "$project" || die "unknown project '$project'"
+# #1047: refuse a malformed issue id before the guard and before any write.
+[ -z "${3:-}" ] || _state_issue_id_ok "$3" \
+    || die "invalid issue id '$3' (allowed: A-Za-z0-9 _ -)"
 
 trust_entry_check "spike" "$project"
 quarantine_guard "spike" "$project" "${3:-}"

@@ -5,9 +5,10 @@
 #
 # Usage: quarantine-check.sh [project] [issue-id] [ignored…]
 # The command's own $ARGUMENTS pass through: a first token that is not a
-# configured project, and an issue token that is not a configured dir_prefix
-# followed by digits (a free-form note), are ignored — the pin or the active
-# issue is checked instead.
+# configured project is ignored, and this script hands the guard an issue
+# token only when it is a configured dir_prefix followed by digits. Any other
+# token (a free-form note) is not passed on, so the pin or the active issue is
+# checked instead (#1047: the guard itself checks whatever id it is given).
 
 set -euo pipefail
 
@@ -38,5 +39,11 @@ fi
 # no project: the command's own resolution reports it.
 [ -n "$project" ] || exit 0
 trust_entry_check "quarantine-check" "$project"
-quarantine_guard "quarantine-check" "$project" "${1:-}"
+# #1047: only a mapped issue id is the issue checked; a note is dropped.
+qc_issue="${1:-}"
+if [ -n "$qc_issue" ]; then
+  _quarantine_source "$project" "$qc_issue"
+  [ -n "$QK_SOURCE" ] || qc_issue=""
+fi
+quarantine_guard "quarantine-check" "$project" "$qc_issue"
 active_guard_scope quarantine-check

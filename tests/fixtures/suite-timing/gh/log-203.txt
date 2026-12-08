@@ -1,0 +1,34 @@
+pytest	UNKNOWN STEP	﻿2026-12-01T04:00:00.0000001Z Current runner version: '2.338.2'
+bats shard 1 of 4	UNKNOWN STEP	﻿2026-12-01T04:00:00.0000001Z Current runner version: '2.338.2'
+bats shard 1 of 4	UNKNOWN STEP	2026-12-01T04:00:00.1234567Z shard 1/4: 2 files
+bats shard 1 of 4	UNKNOWN STEP	2026-12-01T04:00:01.1234567Z   tests/a.bats
+bats shard 1 of 4	UNKNOWN STEP	2026-12-01T04:00:02.1234567Z   tests/e.bats
+bats shard 1 of 4	UNKNOWN STEP	2026-12-01T04:00:03.1234567Z 1..4
+bats shard 1 of 4	UNKNOWN STEP	2026-12-01T04:00:04.1234567Z ok 1 a one
+bats shard 1 of 4	UNKNOWN STEP	2026-12-01T04:00:05.1234567Z ok 2 a two
+bats shard 1 of 4	UNKNOWN STEP	2026-12-01T04:00:06.1234567Z ok 3 e one
+bats shard 1 of 4	UNKNOWN STEP	2026-12-01T04:00:07.1234567Z ok 4 e two # skip why
+bats shard 1 of 4	UNKNOWN STEP	2026-12-01T04:00:08.1234567Z suite-timing: host nproc=4
+bats shard 1 of 4	UNKNOWN STEP	2026-12-01T04:00:09.1234567Z suite-timing: host cpu=Fixture CPU
+bats shard 1 of 4	UNKNOWN STEP	2026-12-01T04:00:10.1234567Z suite-timing: host loadavg=0.10 0.20 0.30
+bats shard 1 of 4	UNKNOWN STEP	2026-12-01T04:00:11.1234567Z suite-timing: host busiest=99.0 bash
+bats shard 2 of 4	UNKNOWN STEP	﻿2026-12-01T04:00:00.0000001Z Current runner version: '2.338.2'
+bats shard 2 of 4	UNKNOWN STEP	2026-12-01T04:00:00.1234567Z shard 2/4: 1 files
+bats shard 2 of 4	UNKNOWN STEP	2026-12-01T04:00:01.1234567Z   tests/b.bats
+bats shard 2 of 4	UNKNOWN STEP	2026-12-01T04:00:02.1234567Z 1..1
+bats shard 2 of 4	UNKNOWN STEP	2026-12-01T04:00:03.1234567Z ok 1 b one
+bats shard 2 of 4	UNKNOWN STEP	2026-12-01T04:00:04.1234567Z suite-timing: host nproc=4
+bats shard 3 of 4	UNKNOWN STEP	﻿2026-12-01T04:00:00.0000001Z Current runner version: '2.338.2'
+bats shard 3 of 4	UNKNOWN STEP	2026-12-01T04:00:00.1234567Z shard 3/4: 1 files
+bats shard 3 of 4	UNKNOWN STEP	2026-12-01T04:00:01.1234567Z   tests/c.bats
+bats shard 3 of 4	UNKNOWN STEP	2026-12-01T04:00:02.1234567Z 1..3
+bats shard 3 of 4	UNKNOWN STEP	2026-12-01T04:00:03.1234567Z ok 1 c one
+bats shard 3 of 4	UNKNOWN STEP	2026-12-01T04:00:04.1234567Z ok 2 c two
+bats shard 3 of 4	UNKNOWN STEP	2026-12-01T04:00:05.1234567Z not ok 3 c three
+bats shard 3 of 4	UNKNOWN STEP	2026-12-01T04:00:06.1234567Z # (in test file tests/c.bats, line 4)
+bats shard 3 of 4	UNKNOWN STEP	2026-12-01T04:00:07.1234567Z suite-timing: host nproc=4
+bats shard 4 of 4	UNKNOWN STEP	﻿2026-12-01T04:00:00.0000001Z Current runner version: '2.338.2'
+bats shard 4 of 4	UNKNOWN STEP	2026-12-01T04:00:00.1234567Z shard 4/4: 1 files
+bats shard 4 of 4	UNKNOWN STEP	2026-12-01T04:00:01.1234567Z   tests/d.bats
+bats shard 4 of 4	UNKNOWN STEP	2026-12-01T04:00:02.1234567Z 1..1
+bats shard 4 of 4	UNKNOWN STEP	2026-12-01T04:00:03.1234567Z ok 1 d one

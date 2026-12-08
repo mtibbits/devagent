@@ -38,7 +38,7 @@ all listed).
 | `milestones.sh` | EXEMPT | read-only report (#734); the first output line names the project (`milestones: <project> scope: …`), so a wrong scope is self-identifying, and it writes no file | validates (`:99`) |
 | `next.sh` | PROTECTED | dispatches and execs write-capable step scripts against the resolved project and refreshes the global pointer; largest blast radius of the set | validates (`:53`) |
 | `preship-evidence.sh` | PROTECTED | emits a PASS/FAIL verdict about another project's MR — the print-only PROTECTED site (#572's second observed misfire) | validates (`:36`) |
-| `quarantine-check.sh` | PROTECTED | the first action of every skill-backed step command (#714); in trust scope it re-applies the quarantine label on the tracker, writes the issue's `QUARANTINE` marker and clears the shared slot — a wrong scope does that to another project's issue, or stops the step on it | validates (`:31`) |
+| `quarantine-check.sh` | PROTECTED | the first action of every skill-backed step command (#714); in trust scope it re-applies the quarantine label on the tracker, writes the issue's `QUARANTINE` marker and clears the shared slot — a wrong scope does that to another project's issue, or stops the step on it | validates (`:32`) |
 | `record-scope.sh` | PROTECTED | writes `.devagent-scope` into another project's issue dir, driving `commit_autostage` | validates (`:29`) |
 | `rederive.sh` | PROTECTED | writes `analysis/<date>-rederive.txt` into another project's issue dir and runs a best-effort `git fetch` in its `source_dir` (#590) | validates (`:34`) |
 | `revise.sh` | PROTECTED | appends a revision block to another project's `checklist.md` and mutates its state | no-validation |

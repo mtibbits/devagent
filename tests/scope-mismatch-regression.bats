@@ -22,8 +22,13 @@
 #   leg U  ($PWD under no source_dir): every site warns naming projB and pointer,
 #          none refuses, and every effect lands in B as in leg 1.
 #   leg F  (B's own tree): every site passes silently, its effects land in B, and
-#          each run reads projB's source_dir exactly ONCE (the guard's fast-path
-#          read; every later in-process read is the hand-forward).
+#          each run reads projB's source_dir per key at most once (every later
+#          in-process read is the hand-forward or #1199's config-dump memo) and
+#          dumps config.toml at most twice (a prime lost inside $( … ) is retaken
+#          once).
+#          A second pass refuses every config dump, so no run memo is stored,
+#          and requires exactly ONE per-key read (the #664 hand-forward, end
+#          to end).
 #   Each leg is one pass: its token checks run over the outputs _run_at recorded.
 
 load 'helpers/common'
@@ -138,7 +143,11 @@ teardown() { devagent_test_teardown; }
 # Every run is recorded (RUN_CMDS / RUN_OUTS), so a leg checks its tokens on the
 # outputs of the runs it already made and no site runs twice (#664). With
 # SPAWN_LOG set, the python3 spawn log (SPAWN_BIN) is first on PATH and RUN_READS
-# records that run's count of `get … project.projB.source_dir` spawns.
+# records that run's projB source_dir reads as "<gets> <dumps>": the count of
+# `get … project.projB.source_dir` spawns, then of `dump …/config.toml` spawns
+# (#1199: config_prime_all's dump answers the run's later config reads, source_dir
+# included; a prime taken inside $( … ) is lost and taken again, so a run may dump
+# more than once).
 _run_at() {
   local cwd="$1" mode="$2"; shift 2
   local ov="" pathpre=""
@@ -154,7 +163,7 @@ _run_at() {
     bash $*"
   RUN_CMDS+=("$*"); RUN_OUTS+=("$output")
   if [ -n "${SPAWN_LOG:-}" ]; then
-    RUN_READS+=("$(awk -F'\t' '$1 == "py" && $3 == "get" && $5 == "project.projB.source_dir" {c++} END {print c + 0}' "$SPAWN_LOG")")
+    RUN_READS+=("$(awk -F'\t' '$1 == "py" && $3 == "get" && $5 == "project.projB.source_dir" {g++} $1 == "py" && $3 == "dump" && $4 ~ /config\.toml$/ {d++} END {print g + 0, d + 0}' "$SPAWN_LOG")")
   fi
 }
 # run a script bare from projA's tree; $1 = mode (override|guarded), rest = cmd
@@ -254,7 +263,7 @@ _newcomers() {
   grep -q '^platform: ' "$ISSUE_B/mr.md"
   grep -q "^suite: .* @ $B_HEAD\$" "$ISSUE_B/mr.md"
   # quarantine-check (#714): verdict only. It reads no source_dir and no tree —
-  # `grep -n` shows active_guard_scope is its last statement (quarantine-check.sh:42)
+  # `grep -n` shows active_guard_scope is its last statement (quarantine-check.sh:49)
   _run_at "$cwd" "$mode" "'$REPO/scripts/quarantine-check.sh'"
   [ "$status" -eq 0 ] || { echo "quarantine-check.sh failed rc=$status: $output"; false; }
 }
@@ -474,8 +483,8 @@ _runs_cover_doc() {
   [ -z "$bad" ] || { printf '%s' "$bad"; false; }
 }
 
-@test "#664 leg F: from projB's own tree every PROTECTED site passes silently and reads projB's source_dir exactly once" {
-  local i bad=""
+@test "#664 leg F: from projB's own tree every PROTECTED site passes silently and reads projB's source_dir per key at most once and config.toml at most twice" {
+  local i g d bad=""
   SPAWN_BIN="$DEVAGENT_TMP/spawnbin" SPAWN_LOG="$DEVAGENT_TMP/spawn.log"
   python3_spawn_log_install "$SPAWN_BIN" "$SPAWN_LOG"
   _complete_all "$SRC_B" guarded
@@ -484,9 +493,41 @@ _runs_cover_doc() {
   [ "${#RUN_READS[@]}" -eq "${#RUN_CMDS[@]}" ]
   for i in "${!RUN_OUTS[@]}"; do
     case "${RUN_OUTS[$i]}" in *"SCOPE MISMATCH"*|*"could NOT be cross-checked"*) bad+="not silent: ${RUN_CMDS[$i]}"$'\n' ;; esac
-    # at least one read proves the guard ran its fast path; exactly one means
-    # every later in-process read came from the hand-forward
-    [ "${RUN_READS[$i]}" -eq 1 ] || bad+="reads=${RUN_READS[$i]}: $(_cmd_script "${RUN_CMDS[$i]}")"$'\n'
+    # at most one per-key get: every later in-process read came from the
+    # hand-forward or the dump's memo. At most two dumps: one prime lost inside
+    # $( … ) and retaken (12 sites today), never a prime per read. At least one
+    # read of either kind is only a floor: config_is_project's dump meets it.
+    read -r g d <<< "${RUN_READS[$i]}"
+    { [ "$g" -le 1 ] && [ "$d" -le 2 ] && [ "$((g + d))" -ge 1 ]; } \
+      || bad+="gets=$g dumps=$d: $(_cmd_script "${RUN_CMDS[$i]}")"$'\n'
+  done
+  [ -z "$bad" ] || { printf '%s' "$bad"; false; }
+}
+
+# #1199 redmr: with the run memo live, leg F cannot see the hand-forward (the
+# memo answers every later read). This pass refuses every `_toml.py dump` (rc 2,
+# which config_prime_all takes silently, so no memo is stored) and restores the
+# #664 assertion end to end: exactly one per-key read of projB's source_dir.
+@test "#664 leg F, run memo off: every PROTECTED site passes silently and reads projB's source_dir exactly once" {
+  local i g d bad=""
+  python3_spawn_log_install "$DEVAGENT_TMP/spawnlog" "$DEVAGENT_TMP/spawn.log"
+  SPAWN_BIN="$DEVAGENT_TMP/spawnbin-nodump" SPAWN_LOG="$DEVAGENT_TMP/spawn.log"
+  mkdir -p "$SPAWN_BIN"
+  printf '#!/usr/bin/env bash\ncase "${2:-}" in dump) echo refused >> %q; exit 2 ;; esac\nexec %q "$@"\n' \
+    "$DEVAGENT_TMP/dump-refused.log" "$DEVAGENT_TMP/spawnlog/python3" > "$SPAWN_BIN/python3"
+  chmod +x "$SPAWN_BIN/python3"
+  _complete_all "$SRC_B" guarded
+  _newcomers "$SRC_B" guarded
+  _runs_cover_doc
+  [ "${#RUN_READS[@]}" -eq "${#RUN_CMDS[@]}" ]
+  # the shim was on the path: dumps were attempted and refused
+  [ -s "$DEVAGENT_TMP/dump-refused.log" ]
+  for i in "${!RUN_OUTS[@]}"; do
+    case "${RUN_OUTS[$i]}" in *"SCOPE MISMATCH"*|*"could NOT be cross-checked"*) bad+="not silent: ${RUN_CMDS[$i]}"$'\n' ;; esac
+    # one read proves the guard ran its fast path; exactly one means every later
+    # in-process read came from the hand-forward
+    read -r g d <<< "${RUN_READS[$i]}"
+    [ "$g" -eq 1 ] && [ "$d" -eq 0 ] || bad+="gets=$g dumps=$d: $(_cmd_script "${RUN_CMDS[$i]}")"$'\n'
   done
   [ -z "$bad" ] || { printf '%s' "$bad"; false; }
 }

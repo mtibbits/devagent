@@ -305,7 +305,7 @@ seed_layers() {   # workflow + project layer files with a shared heading and one
   [ "$(awk -F'\t' '$1 == "py" {print $3}' "$T/py.log")" = get-many ]
 }
 
-@test "template list: a value get-many cannot frame warns once; stdout and rc unchanged (#795)" {
+@test "template list: a CR in an override path rides the batch with no warning; stdout and rc unchanged (#795, #1199)" {
   . "${BATS_TEST_DIRNAME}/lib/template-list-golden.bash"
   local T="${BATS_TEST_TMPDIR}/cr" rc=0 want got
   _tlg_fixture "$T" unset
@@ -321,10 +321,9 @@ seed_layers() {   # workflow + project layer files with a shared heading and one
   got="$(_tlg_subst "$T.out" "$T" "$(cd "${DEVAGENT_REPO_ROOT}" && pwd)")"
   [ -n "$want" ]
   [ "$got" = "$want" ] || { diff <(printf '%s\n' "$want") <(printf '%s\n' "$got"); false; }
-  # stderr is the base tree's one dead-override line, plus exactly one warning
-  {
-    printf 'template.sh: WARNING: config_get_many: get-many failed (rc 3); falling back to per-key reads\n'
-    printf "template.sh: WARNING: template_resolve: configured override for 'mr_template' not found: %s/x\\ry (falling through to defaults)\\n" "$T"
-  } > "$T.want-err"
+  # stderr is the base tree's one dead-override line and nothing else: #1199's
+  # E record carries the CR, so get-many no longer fails and warns
+  printf "template.sh: WARNING: template_resolve: configured override for 'mr_template' not found: %s/x\\ry (falling through to defaults)\\n" "$T" \
+    > "$T.want-err"
   cmp "$T.want-err" "$T.err" || { cat -A "$T.err"; false; }
 }

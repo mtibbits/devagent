@@ -263,16 +263,25 @@ EOF
   [ "$(grep -c . "$BATS_TEST_TMPDIR/each.err")" -eq 1 ]
 }
 
-@test "each: TAB-in-name, LF-in-value and line-break table path configs take the reference path and still equal the reference (#664)" {
+@test "each: TAB-in-name and line-break table path configs take the reference path; LF, CR and CR-tail values do not; all equal the reference (#664, #1199)" {
   type config_get_project_field_each
   printf '[project.ok]\nsource_dir = "/ok"\n[project."a\\tb"]\nsource_dir = "/t"\n' > "$DA_HOME/config.toml"
   _each_shim
   _each_eq source_dir
   grep -q $'^py\t[^\t]*\tlist-tables\t' "$BATS_TEST_TMPDIR/py.log"   # the reference path ran
   grep -q 'get-each failed (rc 3)' "$BATS_TEST_TMPDIR/each.err"
-  printf '[project.ok]\nsource_dir = "/ok"\n[project.l]\nsource_dir = "a\\nb"\n' > "$DA_HOME/config.toml"
+  # #1199: LF and CR values ride get-each's E record (one spawn, no warning); a
+  # value whose text ends in CR once trailing LFs go is read per key (one get),
+  # because $( … ) captures it differently by platform
+  printf '[project.ok]\nsource_dir = "/ok"\n[project.l]\nsource_dir = "a\\nb\\n"\n[project.c]\nsource_dir = "a\\rb"\n' > "$DA_HOME/config.toml"
   _each_eq source_dir
-  grep -q $'^py\t[^\t]*\tlist-tables\t' "$BATS_TEST_TMPDIR/py.log"
+  _each_one_get_each
+  [ ! -s "$BATS_TEST_TMPDIR/each.err" ] || { cat "$BATS_TEST_TMPDIR/each.err"; false; }
+  printf '[project.ok]\nsource_dir = "/ok"\n[project.r]\nsource_dir = "a\\r\\n"\n' > "$DA_HOME/config.toml"
+  _each_eq source_dir
+  [ "$(awk -F'\t' '$1 == "py" {print $3}' "$BATS_TEST_TMPDIR/py.log" | tr '\n' ' ')" = "get-each get " ] \
+    || { cat "$BATS_TEST_TMPDIR/py.log"; false; }
+  [ ! -s "$BATS_TEST_TMPDIR/each.err" ] || { cat "$BATS_TEST_TMPDIR/each.err"; false; }
   # a dotted name holding LF: config_list_projects yields the phantom `a`, and so
   # must the arrays (get-each refuses the path, so the reference path answers)
   printf '[project.ok]\nsource_dir = "/ok"\n[project."a\\nb.c"]\nsource_dir = "/x"\n' > "$DA_HOME/config.toml"
@@ -700,14 +709,29 @@ EOF
   _many_no_warning
 }
 
+@test "many: LF and CR values ride the one get-many; a CR-tail value reads per key; no warning (#795, #1199)" {
+  type config_get_many
+  printf '[project.p]\nok = "fine"\nlf = "a\\nb"\ncr = "a\\rb"\ntl = "c\\n\\n"\ncrt = "d\\r"\n' > "$DA_HOME/config.toml"
+  _each_shim
+  _many_eq project.p.ok project.p.lf project.p.cr project.p.tl project.p.crt
+  _many_no_warning
+  [ ! -s "$BATS_TEST_TMPDIR/many.err" ] || { cat -A "$BATS_TEST_TMPDIR/many.err"; false; }
+  # one get-many, then one get for the CR-tail key alone
+  [ "$(awk -F'\t' '$1 == "py" {print $3 ":" $NF}' "$BATS_TEST_TMPDIR/py.log" | tr '\n' ' ')" \
+      = "get-many:project.p.crt get:project.p.crt " ] || { cat "$BATS_TEST_TMPDIR/py.log"; false; }
+  grep -q $'^0\tproject.p.lf\ta$' "$BATS_TEST_TMPDIR/many.out"          # the LF value, as $( ) captured it
+  grep -q $'^0\tproject.p.tl\tc$' "$BATS_TEST_TMPDIR/many.out"          # trailing LFs gone, as $( ) drops them
+}
+
 @test "many: a value get-many cannot frame warns once and still equals config_get (#795)" {
   type config_get_many
-  printf '[project.p]\nok = "fine"\nlf = "a\\nb"\n' > "$DA_HOME/config.toml"
+  # #1199: a NUL beside an LF is the value get-many still refuses (rc 3)
+  printf '[project.p]\nok = "fine"\nlf = "a\\u0000\\nb"\n' > "$DA_HOME/config.toml"
   _many_eq project.p.ok project.p.lf
   run grep -c 'WARNING: config_get_many: get-many failed (rc 3); falling back to per-key reads$' "$BATS_TEST_TMPDIR/many.err"
   [ "$output" -eq 1 ]
   [ "$(grep -c . "$BATS_TEST_TMPDIR/many.err")" -eq 1 ]
-  grep -q $'^0\tproject.p.lf\ta$' "$BATS_TEST_TMPDIR/many.out"          # the LF value, as $( ) captured it
+  grep -q $'^0\tproject.p.lf\ta$' "$BATS_TEST_TMPDIR/many.out"          # the value, as $( ) captured it
 }
 
 @test "many: a NUL in a value adds no stderr line, from get-many or the fallback (#795)" {
@@ -719,8 +743,9 @@ EOF
   _many_eq project.p.n
   [ ! -s "$BATS_TEST_TMPDIR/many.err" ] || { cat -A "$BATS_TEST_TMPDIR/many.err"; false; }
   grep -q $'^0\tproject.p.n\tab$' "$BATS_TEST_TMPDIR/many.out"
-  # a value get-many cannot frame forces the per-key fallback: one warning, no more
-  printf 'lf = "x\\ny"\n' >> "$DA_HOME/config.toml"
+  # a value get-many cannot frame (#1199: NUL beside LF) forces the per-key
+  # fallback: one warning, no more
+  printf 'lf = "x\\u0000\\ny"\n' >> "$DA_HOME/config.toml"
   _many_eq project.p.n project.p.lf
   ! grep -q 'null byte' "$BATS_TEST_TMPDIR/many.err" || { cat -A "$BATS_TEST_TMPDIR/many.err"; false; }
   [ "$(grep -c . "$BATS_TEST_TMPDIR/many.err")" -eq 1 ]

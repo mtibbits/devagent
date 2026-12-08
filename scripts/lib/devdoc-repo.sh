@@ -10,9 +10,18 @@
 # #1148: the devDoc sync reuses the bounded network calls and git's merge parser. Both
 # files define functions only.
 # shellcheck source=/dev/null
-. "$(dirname "${BASH_SOURCE[0]}")/upstream.sh"
-# shellcheck source=/dev/null
-. "$(dirname "${BASH_SOURCE[0]}")/merge-forward.sh"
+# #1199: ${BASH_SOURCE[0]%/*} names dirname's directory (no fork) when the path
+# holds a /, no backslash (Git Bash's dirname splits on it too), and does not
+# end in / (devagent_parent_into's rule)
+if [[ ${BASH_SOURCE[0]} == */*[!/] && ${BASH_SOURCE[0]} != *\\* ]]; then
+  . "${BASH_SOURCE[0]%/*}/upstream.sh"
+  # shellcheck source=/dev/null
+  . "${BASH_SOURCE[0]%/*}/merge-forward.sh"
+else
+  . "$(dirname "${BASH_SOURCE[0]}")/upstream.sh"
+  # shellcheck source=/dev/null
+  . "$(dirname "${BASH_SOURCE[0]}")/merge-forward.sh"
+fi
 
 # devdoc_git_ro <git args…> — a READ-ONLY git call. GIT_OPTIONAL_LOCKS=0 stops
 # `status` from refreshing and rewriting the index (taking index.lock), so a

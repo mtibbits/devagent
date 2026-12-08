@@ -136,6 +136,40 @@ C="$REPO/commands"
   grep -qF "scripts/checklist-mark.sh\" <issue-dir> <N> ' ' <step>" "$O"
 }
 
+# --- #972: the kill record ---------------------------------------------------------
+
+# _fire_codes: the exit codes of the code block on stdin (the leading numbers of
+# each line that starts with a digit), sorted, one line.
+_fire_codes() {
+  awk '/^[0-9]/ { for (i = 1; i <= NF; i++) { if ($i ~ /^[0-9]+$/) print $i; else break } }' \
+    | sort -n | tr '\n' ' '
+}
+
+@test "#972 docs state fire, Kind: watchdog, the Session: line and the stuck launcher action" {
+  local S="$REPO/docs/specs/2026-05-19-devagent-plugin-design.md" W="$REPO/scripts/watchdog.sh" spec hdr
+  grep -qF 'watchdog.sh fire <project> <issue> --transcript <path> (--reason <text> | --reason-file <path>)' "$S"
+  grep -qF 'Kind:        watchdog' "$S"
+  grep -qF 'Session:     ' "$S"
+  ! grep -qF 'defined by #972' "$S" || false
+  # The spec's fire exit codes equal the header table's code column (S:561).
+  spec="$(sed -n '/^#### The kill record (#972)$/,/^###/p' "$S" \
+    | awk '/^\*\*Exit codes\.\*\*/ { go = 1 } go && /^```/ { if (inb) exit; inb = 1; next } inb' | _fire_codes)"
+  hdr="$(sed -n '/^# fire exits:$/,/^#$/p' "$W" | sed -E 's/^#( +|$)//' | _fire_codes)"
+  [ -n "$spec" ] && [ "$spec" = "$hdr" ] || { echo "spec [$spec] header [$hdr]" >&2; return 1; }
+  [ "$spec" = '0 1 2 3 4 5 9 10 11 ' ]
+  # The launcher's exit-code rule, the stuck row's re-run wording and the [P] rule
+  # (red-team, step 16).
+  grep -qF 'authority, not the line: after 1, 5 or 9-11' "$S"
+  grep -qF 'After any `fire` that does not exit 0,' "$S"
+  grep -qF 'each is one `fire` call; a re-run' "$S"
+  ! grep -qF 'each is one kill' "$S" || false
+  grep -qF 'a `[P]` current row is never marked' "$S"
+  grep -qF 'records the kill with' "$REPO/README.md"
+  run bash "$W"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *'watchdog.sh fire <project> <issue> --transcript <path> (--reason <text> | --reason-file <path>)'* ]]
+}
+
 # --- #1244: the read side of an operator answer, in each of its homes ----------------
 # _spec_sec <N.M>: the spec's section <N.M>, from its heading to the next numbered
 # heading. A `## Question` line inside one of the section's code blocks is not one.

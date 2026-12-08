@@ -3,19 +3,23 @@
 # issue, separate from STUCK and [!]. The tracker label is the authority; the
 # issue dir's QUARANTINE file is a cache of it. Source-only.
 #
-# Load after paths.sh, io.sh and config.sh; it sources state.sh, trust.sh,
-# refusals.sh and issue-events.sh when they are not loaded yet.
+# Load after paths.sh, io.sh and config.sh; it sources state.sh, active.sh
+# (after state.sh, which it needs), trust.sh, refusals.sh and issue-events.sh
+# when they are not loaded yet.
 # None of these functions dies inside $(…): the setter-globals are called bare.
 #
 # shellcheck shell=bash
 
-_QUARANTINE_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# #1199: no subshell when paths.sh is already sourced (devagent_dir_of)
+if declare -F devagent_dir_of >/dev/null; then devagent_dir_of _QUARANTINE_LIB_DIR "${BASH_SOURCE[0]}"; else _QUARANTINE_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; fi
 # shellcheck source=/dev/null
 declare -F quarantine_message >/dev/null || source "$_QUARANTINE_LIB_DIR/refusals.sh"
 # shellcheck source=/dev/null
 declare -F bc_rec_parse >/dev/null || source "$_QUARANTINE_LIB_DIR/issue-events.sh"
 # shellcheck source=/dev/null
 declare -F state_get >/dev/null || source "$_QUARANTINE_LIB_DIR/state.sh"
+# shellcheck source=/dev/null
+declare -F active_resolve_issue_try >/dev/null || source "$_QUARANTINE_LIB_DIR/active.sh"
 # shellcheck source=/dev/null
 declare -F trust_key >/dev/null || source "$_QUARANTINE_LIB_DIR/trust.sh"
 
@@ -40,7 +44,9 @@ QUARANTINE_PROVENANCE_DETAIL=""
 # minus .sh — the #714 census. tests/quarantine-entry.bats holds it equal to
 # the scripts carrying a column-0 guard call, both directions. Step-boundary
 # guards (tracker read in scope): pull and quarantine_guard callers; the rest
-# are marker-only (#714 operator answer, round 2).
+# are marker-only (#714 operator answer, round 2). A new guarded script is
+# also classified in tests/quarantine-guard.bats's two #1047 censuses (the
+# want/argv tables; the id-taking table and its _refusal).
 # shellcheck disable=SC2034  # read by tests/quarantine-entry.bats
 QUARANTINE_GUARD_POINTS=(
   pull next park resume switch stuck unstuck revise branch commit ship
@@ -54,13 +60,15 @@ QUARANTINE_GUARD_POINTS=(
 )
 
 # The scripts the census sweep reaches that act on no issue dir's work: they
-# read and report (#904 gives them the reader message) or touch no issue dir.
+# read and report (#904 gives them the reader message), touch no issue dir, or
+# write to one only through a guarded script.
 # shellcheck disable=SC2034  # read by tests/quarantine-entry.bats
 declare -gA QUARANTINE_UNGUARDED=(
   [where]=reader [catchup]=reader [history]=reader [grep]=reader [status]=reader
   [statusreport]=reader [wbs-update]="reader; also reads the active issue's imPlan.md for the auto-add's estimate, never a quarantined one's (#754)" [doctor]=reader [wbs-init]=reader
   [milestones]=reader [answer-for-step]=reader
   [capture/file]="captures, not issue dirs"
+  [watchdog]="writes only through the guarded checklist-stuck and checklist-log; reads the rest (#972)"
 )
 
 # ---- the marker (the local cache) ------------------------------------------
@@ -241,21 +249,33 @@ _quarantine_state_fields() {
   [[ "$QF_RACTOR" =~ ^[A-Za-z0-9:._-]+$ ]] || QF_RACTOR="?"
 }
 
+# _quarantine_fold_eq <a> <b>: 0 when <a> and <b> are equal ignoring ASCII case.
+# C locale: ${x,,} folds by locale, and tr_TR would not fold I to i. Runs no
+# child process, so the local LC_ALL reaches none.
+_quarantine_fold_eq() { local LC_ALL=C; [ "${1,,}" = "${2,,}" ]; }
+
 # _quarantine_source <project> <issue_id>: SETTER-GLOBAL QK_SOURCE (origin|fork,
 # empty when no source maps the id), QK_SECTION and QK_NUM — the source whose
 # dir_prefix is the longest one that <issue_id> carries followed by digits.
+# QK_FOLD_ID is the same match with the prefix compared case-insensitively,
+# spelled with the configured prefix (issue-7 → Issue-7); empty when none.
 _quarantine_source() {
-  local which section prefix best=-1
-  QK_SOURCE="" QK_SECTION="" QK_NUM=""
+  local which section prefix head rest best=-1 fold=-1
+  QK_SOURCE="" QK_SECTION="" QK_NUM="" QK_FOLD_ID=""
   for which in origin fork; do
     section=issue_source
     [ "$which" = fork ] && section=issue_source_fork
     prefix="$(config_get_project_field "$1" "$section.dir_prefix" 2>/dev/null || true)"
     prefix="${prefix//$'\r'/}"
     [ -n "$prefix" ] || continue
-    [[ "$2" == "$prefix"* ]] && [[ "${2#"$prefix"}" =~ ^[0-9]+$ ]] || continue
+    head="${2:0:${#prefix}}" rest="${2:${#prefix}}"
+    [[ "$rest" =~ ^[0-9]+$ ]] || continue
+    if _quarantine_fold_eq "$head" "$prefix" && [ "${#prefix}" -gt "$fold" ]; then
+      fold="${#prefix}" QK_FOLD_ID="$prefix$rest"
+    fi
+    [ "$head" = "$prefix" ] || continue
     [ "${#prefix}" -gt "$best" ] || continue
-    best="${#prefix}" QK_SOURCE="$which" QK_SECTION="$section" QK_NUM="${2#"$prefix"}"
+    best="${#prefix}" QK_SOURCE="$which" QK_SECTION="$section" QK_NUM="$rest"
   done
 }
 
@@ -396,6 +416,10 @@ _quarantine_decide() {
   label="$(trust_quarantine_label)"
   [ -n "$label" ] || refuse quarantine-unmapped
   quarantine_key "$project" "$id"
+  if [ -z "$QK_SOURCE" ] && _quarantine_case_alias "$project" "$dir"; then
+    id="$QCA_ID" dir="$QCA_DIR"
+    quarantine_key "$project" "$id"
+  fi
   if [ -z "$QK_SOURCE" ] || [ -z "$QK_REPO" ]; then
     [ "$marked" = 1 ] || return 0
     _quarantine_refuse "$code" "$QK_KEY"
@@ -450,27 +474,42 @@ _quarantine_decide() {
   _quarantine_refuse "$code" "$QK_KEY"
 }
 
-# _quarantine_resolve <project> [<issue-arg>]: SETTER-GLOBAL QG_ISSUE QG_DIR —
-# the issue a caller's resolver will act on, found without dying:
-# <issue-arg> when it is a mapped issue id, else a valid DEVAGENT_ACTIVE_ISSUE,
-# else the state's active_issue. Returns 1 when none resolves (the caller's
-# own error path then runs unchanged).
+# _quarantine_case_alias <project> <dir>: SETTER-GLOBAL QCA_ID QCA_DIR.
+# On a case-insensitive filesystem (Git Bash, macOS) an unmapped id that differs
+# from a mapped one only in case (issue-7) names the mapped issue's directory.
+# Call right after quarantine_key on the unmapped id: returns 0 with the mapped
+# id (its QK_FOLD_ID) and that issue's dir when <dir> is the same directory
+# (-ef); 1 otherwise (a directory of its own, on a case-sensitive filesystem,
+# is not an alias). Called only on the unmapped path (#1047 final review).
+_quarantine_case_alias() {
+  local cdir
+  QCA_ID="" QCA_DIR=""
+  [ -n "$QK_FOLD_ID" ] && [ -e "$2" ] || return 1
+  cdir="$(issue_dir_for "$1" "$QK_FOLD_ID" 2>/dev/null)" || return 1
+  [ "$2" -ef "$cdir" ] || return 1
+  QCA_ID="$QK_FOLD_ID" QCA_DIR="$cdir"
+}
+
+# _quarantine_resolve <project> [<issue-arg>] [scan]: SETTER-GLOBAL QG_ISSUE
+# QG_DIR QG_FROM — the issue a caller's resolver will act on, found without
+# dying: the shared walk (active_resolve_issue_try, #1047) over <issue-arg>, a
+# DEVAGENT_ACTIVE_ISSUE pin and the state's active_issue; the devdoc scan only
+# when the third argument is the word `scan` (the caller acts on a scan pick).
+# QG_FROM is the tier that resolved (arg|env|state|scan). An unmapped id is
+# the issue checked like a mapped one; whether it is mapped decides only
+# whether the tracker is read (_quarantine_decide). Returns 1, silently, when
+# nothing resolves or the arg or pin is not a valid id (the caller's own error
+# path then runs). The resolver's own globals stay local to this function.
 _quarantine_resolve() {
-  local project="$1" arg="${2:-}" issue=""
-  QG_ISSUE="" QG_DIR=""
+  local project="${1:-}" walk=noscan
+  # shellcheck disable=SC2034  # ERR is written by the resolver, kept local here
+  local ACTIVE_RESOLVED_ISSUE ACTIVE_ISSUE_RESOLVED_FROM ACTIVE_ISSUE_RESOLVE_ERR
+  QG_ISSUE="" QG_DIR="" QG_FROM=""
   [ -n "$project" ] || return 1
-  _quarantine_source "$project" "$arg"
-  if [ -n "$QK_SOURCE" ]; then
-    issue="$arg"
-  elif [ -n "${DEVAGENT_ACTIVE_ISSUE:-}" ]; then
-    [[ "$DEVAGENT_ACTIVE_ISSUE" =~ ^[A-Za-z0-9_-]+$ ]] || return 1
-    issue="$DEVAGENT_ACTIVE_ISSUE"
-  else
-    issue="$(state_get "$project" active_issue 2>/dev/null || true)"
-    [ "$issue" != null ] && [[ "$issue" =~ ^[A-Za-z0-9_-]+$ ]] || return 1
-  fi
-  QG_DIR="$(issue_dir_for "$project" "$issue" 2>/dev/null)" || return 1
-  QG_ISSUE="$issue"
+  if [ "${3:-}" = scan ]; then walk=""; fi
+  active_resolve_issue_try "$project" "${2:-}" "$walk" || return 1
+  QG_DIR="$(issue_dir_for "$project" "$ACTIVE_RESOLVED_ISSUE" 2>/dev/null)" || { QG_DIR=""; return 1; }
+  QG_ISSUE="$ACTIVE_RESOLVED_ISSUE" QG_FROM="$ACTIVE_ISSUE_RESOLVED_FROM"
 }
 
 # _quarantine_marker_refuse <dir> <project> <id>: the marker-only check —
@@ -488,18 +527,29 @@ _quarantine_marker_refuse() {
   _quarantine_refuse 11 "$QK_KEY"
 }
 
-# quarantine_guard <caller> <project> [<issue-arg>]: the step-boundary guard
-# (#714 operator answer, round 2): call BARE on the line after
+# quarantine_guard <caller> <project> [<issue-arg>] [scan]: the step-boundary
+# guard (#714 operator answer, round 2): call BARE on the line after
 # trust_entry_check. In scope it reads the tracker (_quarantine_decide); out of
 # scope only the marker counts. Exits 11 on a quarantined issue.
+# The fourth argument, the literal word `scan`, declares that the caller acts
+# on the resolver's devdoc-scan pick (revise); pass an empty <issue-arg> as ""
+# so it stays fourth. Undeclared, a scan pick is nothing to check. A declared
+# scan pick is checked marker-only, with no network (#1047, keeping #240: a
+# scan-guessed issue is never acted on for a tracker read or mutation).
+# On return QG_ISSUE names the issue it checked (empty when none resolved).
 quarantine_guard() {
-  _quarantine_resolve "$2" "${3:-}" || return 0
+  _quarantine_resolve "$2" "${3:-}" "${4:-}" || return 0
+  if [ "$QG_FROM" = scan ]; then
+    _quarantine_marker_refuse "$QG_DIR" "$2" "$QG_ISSUE"
+    return 0
+  fi
   _quarantine_decide "$QG_DIR" "$2" "$QG_ISSUE" step
 }
 
 # quarantine_guard_marker <caller> <project> [<issue-arg>]: quarantine_guard's
 # resolution, marker only — for helpers that run inside a step (analyzers,
-# evidence, scope, depends): the step boundary already read the tracker.
+# evidence, scope, depends): the step boundary already read the tracker. It
+# takes no `scan` declaration: a scan pick is nothing to check here.
 quarantine_guard_marker() {
   _quarantine_resolve "$2" "${3:-}" || return 0
   _quarantine_marker_refuse "$QG_DIR" "$2" "$QG_ISSUE"

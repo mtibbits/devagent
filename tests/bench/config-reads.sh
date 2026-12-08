@@ -98,6 +98,8 @@ command -v jq >/dev/null 2>&1 || _env_die "jq is not on PATH (github.sh's transi
 
 # shellcheck source=../lib/python3-spawn-log.bash
 . "$HERE/../lib/python3-spawn-log.bash"
+# shellcheck source=../lib/bench-common.bash
+. "$HERE/../lib/bench-common.bash"
 REAL_PY="$(command -v python3 2>/dev/null)" || REAL_PY=""
 case "$REAL_PY" in /*) : ;; *) _env_die "python3 resolves to '$REAL_PY', not an absolute path" ;; esac
 PY_VER="$("$REAL_PY" -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])')" \
@@ -174,12 +176,8 @@ _driver_head() {
 } > "$WORK/drv-transition.sh"
 
 # the env every run starts from (B8)
-UNSET=(-u GH_HOST -u DEVAGENT_ISSUE_BACKEND_DIR -u DEVAGENT_ROOT -u DEVAGENT_TEST_DEVDOC
-       -u DEVAGENT_REPO_ROOT -u DEVAGENT_ACTIVE_PROJECT -u DEVAGENT_ACTIVE_ISSUE
-       -u DEVAGENT_PLUGIN_TEMPLATES)
-for _n in $(compgen -e); do
-  case "$_n" in DEVAGENT_*_ON_*) UNSET+=(-u "$_n") ;; esac
-done
+bench_unset_args
+UNSET=("${BENCH_UNSET[@]}")
 
 # _run <path> <shim:0|1> — one run of <path>; sets RUN_RC RUN_OUT RUN_US
 _run() {
@@ -220,32 +218,7 @@ _verdict() {
 }
 
 # _count <path> — "spawns verbs" from the counting run's log
-_count() {
-  awk -F'\t' -v stop="$([ "$1" = portfolio ] && echo 1 || echo 0)" '
-    $1 != "py" { next }
-    {
-      script = "?"; verb = "-"
-      for (i = 2; i <= NF; i++) if ($i ~ /\.py$/) { script = $i; verb = (i < NF ? $(i + 1) : "-"); break }
-      if (stop && script ~ /scripts[\/\\]lib[\/\\]portfolio\.py$/) exit
-      sub(/.*[\/\\]/, "", script); sub(/\.py$/, "", script)
-      v = script ":" verb
-      n++; c[v]++; if (!(v in seen)) { seen[v] = 1; o[++k] = v }
-    }
-    END {
-      s = ""; for (i = 1; i <= k; i++) s = s (i > 1 ? "," : "") o[i] ":" c[o[i]]
-      printf "%d %s\n", n, (s == "" ? "-" : s)
-    }' "$WORK/count.log"
-}
-
-# _stats <values…> (µs) — "median spread min max" in ms, one decimal
-_stats() {
-  printf '%s\n' "$@" | sort -n | awk '
-    { v[NR] = $1 }
-    END {
-      if (NR % 2) med = v[(NR + 1) / 2]; else med = (v[NR / 2] + v[NR / 2 + 1]) / 2
-      printf "%.1f %.1f %.1f %.1f\n", med / 1000, (v[NR] - v[1]) / 2000, v[1] / 1000, v[NR] / 1000
-    }'
-}
+_count() { bench_count_py "$WORK/count.log" "$([ "$1" = portfolio ] && echo 1 || echo 0)"; }
 
 python3_spawn_log_install "$WORK/shim" "$WORK/count.log" || _env_die "cannot install the python3 spawn log"
 
@@ -266,7 +239,7 @@ for p in "${PATHS[@]}"; do
       _verdict "$p" || { rc=1; continue 2; }
       t+=("$RUN_US")
     done
-    read -r med spr min max <<< "$(_stats "${t[@]}")"
+    read -r med spr min max <<< "$(bench_stats "${t[@]}")"
     timing="ms_median=$med ms_spread=$spr ms_min=$min ms_max=$max"
   fi
   printf 'path=%s projects=%s spawns=%s verbs=%s %s\n' "$p" "$NPROJ" "$spawns" "$verbs" "$timing"
