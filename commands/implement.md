@@ -86,6 +86,25 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
      integration. At the executing skill's Finish stage, report its result, then continue with item 6
      and this command's Completion handoff in the same turn; do not end
      the turn at the skill's report.
+   - **Suite schedule (#1265).** Run
+     `bash "${CLAUDE_PLUGIN_ROOT}/scripts/suite-schedule.sh" <project> <Issue-N>`.
+     When its stderr is not empty, log it verbatim with `checklist-log.sh`. A
+     non-zero exit keeps today's behaviour and logs
+     `suite_schedule: helper failed (rc <n>); every-commit behaviour`.
+     The rule applies when the helper prints `final-head` and the active
+     revision block has a draftmr row (step 14) that is not `[-]`
+     (`checklist_active_step_state_by_name <checklist> draftmr`). Then this step
+     runs no full suite, whatever asks for it: a plan written before this rule,
+     `executing-plans`' closing run, or the implementer prompt that
+     `subagent-driven-development` dispatches. In each such dispatch, replace
+     that prompt's "run the full suite once before committing" line with this
+     rule. What runs instead is the plan's targeted tests and the affected
+     tests (`docs/affected-tests.md`): each task uses its own files, and only
+     the closing request uses the plan's files. Draftmr's run satisfies the
+     closing request. A red result is a failing test: fix it before the next
+     task. An explicit operator request (a `$NOTE`, or one typed in this
+     session) still runs the full suite. With no draftmr row, or one marked
+     `[-]`, behaviour is as today.
 5. Implementation happens task-by-task per the wrapped skill's
    conventions. Each task gets its own commit per executing-plans
    defaults.
@@ -94,6 +113,10 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
 ```bash
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" "$ISSUE_DIR" implement "Plan implemented: N tasks done, F files changed, all tests pass; note: $NOTE"
 ```
+
+   Under the Suite schedule rule above, drop `all tests pass` and put the
+   affected-tests clause of `docs/affected-tests.md` before `; note:`, for
+   example `Plan implemented: N tasks done, F files changed; affected tests at <sha7>: <test files> (green); whole suite deferred to draftmr (suite_schedule: final-head); note: $NOTE`.
 
 ## Halt and ask if
 

@@ -58,11 +58,25 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    against the changed files.
 6. Apply fixes (or surface them for operator decision per simplify's
    own halt-and-ask rules).
-7. On completion:
+7. **Suite schedule (#1265).** Run
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/suite-schedule.sh" <project> <Issue-N>`
+   and log its stderr verbatim when it is not empty. A non-zero exit keeps
+   today's behaviour and logs
+   `suite_schedule: helper failed (rc <n>); every-commit behaviour`. When it
+   prints `final-head` and the active revision block has a draftmr row (step
+   14) that is not `[-]`, run no full suite, whatever asks for it (simplify's
+   reviewers included). Run the affected tests of this step's changes instead
+   (`docs/affected-tests.md`), and fix a red one before the next commit. An
+   explicit operator request still runs the full suite.
+8. On completion:
 
 ```bash
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" "$ISSUE_DIR" quality "Quality pass: K simplify findings applied, S standards findings applied; note: $NOTE"
 ```
+
+   Under item 7's rule, put the affected-tests clause before `; note:`:
+   `; affected tests at <sha7>: <test files> (green); whole suite deferred to draftmr (suite_schedule: final-head)`,
+   or `; affected tests at <sha7>: none (not run); …` for the empty set.
 
 ## Halt and ask if
 

@@ -87,3 +87,32 @@ _body() { awk '/^---$/{c++; next} c>=2{print}' "$1"; }
     _rhas "$flat" 'final-head' 'targeted tests' 'before step 14' 'Definition of done' \
         "draftmr's run" "redmr's final run"
 }
+
+# ---- Task 6: steps 9-11 (Hypothesis 3) -----------------------------------------
+
+DEFER_CLAUSE='whole suite deferred to draftmr (suite_schedule: final-head)'
+HELPER_FAILED='suite_schedule: helper failed (rc <n>); every-commit behaviour'
+
+@test "#1265 implement: Tree and finish rules skip the whole suite under final-head" {
+    r="$(_region "$ROOT/commands/implement.md" '**Tree and finish rules (#1153).**' '5. Implementation happens')"
+    [ -n "$r" ]
+    flat="$(tr -s '[:space:]' ' ' <<< "$r")"
+    _rhas "$flat" "$HELPER_CALL" 'final-head' 'executing-plans' 'subagent-driven-development' \
+        'full suite' 'docs/affected-tests.md' '$NOTE' 'draftmr' 'checklist_active_step_state_by_name' \
+        "$HELPER_FAILED" 'run the full suite once before committing'
+}
+
+@test "#1265 quality and document carry the steps 9-11 rule" {
+    local f
+    for f in quality document; do
+        flat="$(tr -s '[:space:]' ' ' < "$ROOT/commands/$f.md")"
+        _rhas "$flat" "$HELPER_CALL" 'final-head' 'docs/affected-tests.md' 'operator' 'draftmr' \
+            "$HELPER_FAILED"
+    done
+}
+
+@test "#1265 steps 9-11 completion lines name what ran" {
+    _has "$ROOT/commands/implement.md" "$DEFER_CLAUSE" 'all tests pass' 'affected tests at <sha7>:'
+    _has "$ROOT/commands/quality.md" "$DEFER_CLAUSE" 'affected tests at <sha7>:'
+    _has "$ROOT/commands/document.md" "$DEFER_CLAUSE"
+}
