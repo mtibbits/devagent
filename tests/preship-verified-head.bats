@@ -604,3 +604,18 @@ _issue2() {
     [ "$status" -eq 0 ] || { echo "$stderr"; return 1; }
     _eq "$before"
 }
+
+@test "#1240 verdict-show exits non-zero with nothing on stdout when one key's read fails" {
+    local h; h="$(_head)"
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null; _report "$h"; _verdict
+    _show; [ "${lines[1]}" = "head $h" ]
+    # python3 shim: the state read of preship_verdict_head alone fails as an
+    # unparseable file does (exit 2); every other call runs the real python3.
+    local shim="$BATS_TEST_TMPDIR/pyshim" real; real="$(command -v python3)"
+    mkdir -p "$shim"
+    printf '#!/usr/bin/env bash\ncase " $* " in *" get "*"context.Issue-1.preship_verdict_head "*) exit 2 ;; esac\nexec %q "$@"\n' "$real" > "$shim/python3"
+    chmod +x "$shim/python3"
+    run --separate-stderr env PATH="$shim:$PATH" bash "$PVH" verdict-show "$TEST_PROJECT"
+    [ "$status" -ne 0 ] || { echo "stdout: $output"; return 1; }
+    [ -z "$output" ]
+}

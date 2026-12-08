@@ -236,10 +236,15 @@ fi
 # matches. A state read error or a failed digest exits non-zero with nothing on
 # stdout, as does the prelude's branch check: consumers read that as verdict none.
 if [ "$verb" = verdict-show ]; then
+    # One read per line: an assignment-only line takes the LAST substitution's
+    # status, so a failed read beside a good one would slip past set -e.
     s_v="$(_get preship_verdict)"
-    s_head="$(_get preship_verdict_head)" s_failed="$(_get preship_verdict_failed)"
-    s_report="$(_get preship_verdict_report)" s_model="$(_get preship_verdict_model)"
-    s_base="$(_get preship_verdict_baseline)" s_tree="$(_get preship_verdict_tree)"
+    s_head="$(_get preship_verdict_head)"
+    s_failed="$(_get preship_verdict_failed)"
+    s_report="$(_get preship_verdict_report)"
+    s_model="$(_get preship_verdict_model)"
+    s_base="$(_get preship_verdict_baseline)"
+    s_tree="$(_get preship_verdict_tree)"
     s_inputs="$(_get preship_verdict_inputs)"
     if [ -z "$s_v" ]; then
         printf 'verdict none\nhead -\nfailed -\nreport -\nmodel -\nbaseline -\ntree -\ninputs -\n'
