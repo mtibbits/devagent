@@ -323,6 +323,9 @@ long_run=("${WATCHDOG_LONG_RUN[@]}" --)
 # leaves $? at 0 inside the trap). _suite_runs_append never dies.
 _suite_runs_started=false
 _suite_runs_attempted=false
+# The outcome reads these after the suites; a framework that does not run never sets
+# its own, so clear them: an inherited `errors=2` must not turn a green run red.
+notok=""; failed=""; errors=""
 _suite_runs_start() {
   $_suite_runs_started && return 0
   _suite_runs_started=true

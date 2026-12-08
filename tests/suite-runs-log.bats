@@ -3,6 +3,7 @@
 # <issue-dir>/analysis/suite-runs.log. bats (and python3's pytest leg) are stubbed,
 # as in tests/run-suite.bats.
 load 'helpers/common'
+bats_require_minimum_version 1.5.0   # run --separate-stderr
 
 LOG_RE='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z head=[0-9a-f]{40}([0-9a-f]{24})? bats=([0-9]+/[0-9]+,notok=[0-9]+|\(none\)|\(incomplete\)) pytest=([0-9]+,[0-9]+,[0-9]+|\(none\)|\(error\)|\(incomplete\)) outcome=(green|red|aborted) wall_s=(0|[1-9][0-9]*)$'
 
@@ -60,6 +61,16 @@ _assert_lines() {
     _assert_lines 1
     grep -q ' bats=2/2,notok=0 pytest=(none) outcome=green wall_s=' "$(_log)"
     grep -q " head=$(git -C "$SOURCE_DIR" rev-parse HEAD) " "$(_log)"
+}
+
+@test "#1265 log: inherited count variables do not change the outcome" {
+    _stub_bats '1..2' 'ok 1 a' 'ok 2 b'
+    errors=2 failed=yes PATH="$DEVAGENT_TMP/binstub:$PATH" run --separate-stderr \
+        "$DEVAGENT_ROOT/scripts/run-suite.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    _assert_lines 1
+    grep -q ' bats=2/2,notok=0 pytest=(none) outcome=green ' "$(_log)"
+    [[ "$stderr" != *"integer expression"* ]]
 }
 
 @test "#1265 log: notok makes a red line, exit 0" {
