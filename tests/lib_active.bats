@@ -359,7 +359,7 @@ _ari_scan_fixture() {
 
 @test "try: noscan leaves the arg, pin and state tiers alone (#1047)" {
   state_init volk
-  local rc a b
+  local rc
   rc=0; active_resolve_issue_try volk Issue-9 noscan || rc=$?
   [ "$rc" -eq 0 ]; [ "$ACTIVE_RESOLVED_ISSUE $ACTIVE_ISSUE_RESOLVED_FROM" = "Issue-9 arg" ]
   rc=0; DEVAGENT_ACTIVE_ISSUE=Issue-5 active_resolve_issue_try volk "" noscan || rc=$?
