@@ -748,12 +748,12 @@ PY
   done
 }
 
-@test "docs: FR-145, the changelog and the spec name the start mode" {
-  run grep -A6 -E '^- FR-145:' "$PLUGIN_ROOT/docs/requirements.md"
+@test "docs: FR-146, the changelog and the spec name the start mode" {
+  run grep -A6 -E '^- FR-146:' "$PLUGIN_ROOT/docs/requirements.md"
   [ "$status" -eq 0 ]
   [[ "$output" == *"one session per project per machine"* ]]
   [[ "$output" == *"{refines: SR-12}"* ]]
-  [ "$(grep -c '^- FR-145:' "$PLUGIN_ROOT/docs/requirements.md")" -eq 1 ]
+  [ "$(grep -c '^- FR-146:' "$PLUGIN_ROOT/docs/requirements.md")" -eq 1 ]
   tr '\n' ' ' < "$PLUGIN_ROOT/changelog.d/1154.md" | grep -qE '^- \*\*Added: [^*]*\(#1154\)\.\*\*'
   grep -qF '/devagent:launch <project> <issue> <host>' "$PLUGIN_ROOT/changelog.d/1154.md"
   local spec="$PLUGIN_ROOT/docs/specs/2026-05-19-devagent-plugin-design.md"
