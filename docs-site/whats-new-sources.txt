@@ -37,3 +37,10 @@ Windows through Git Bash | #984
 A doctor that checks the tools devagent needs | #986
 A hold when devagent needs your answer | kw:`scripts/hold.sh`
 A watchdog for stalled unattended runs | #932
+Estimates checked against what the work cost | #738
+The operating system an issue must run on | #1146
+An issue's history checked before devagent works it | #716
+Pulled issues read first by an isolated model call | kw:tool-less model call
+Every session on every machine in one table | #1152
+What waits on you, in where and status | #1244
+Fewer processes per command | #1199

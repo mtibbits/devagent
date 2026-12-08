@@ -10,6 +10,14 @@ is the [changelog](../CHANGELOG.md).
 Each item links the first published release that has it.
 
 ### Plan from your tracker
+- **Estimates checked against what the work cost.** Each plan records an
+  estimate of agent time and tokens, the work breakdown carries it, and the
+  close-out compares it with the actuals.
+  [Release 4.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v4.0.0)
+- **The operating system an issue must run on.** A task in the work breakdown
+  can name the system its issue needs: Windows, Linux or macOS.
+  [Release 4.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v4.0.0)
+
 - **What each issue really cost.** One command gathers the tokens, time and
   sessions each issue took into one document, and the portfolio carries it.
   [Release 3.5.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v3.5.0)
@@ -57,6 +65,15 @@ Each item links the first published release that has it.
   [Release 3.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v3.0.0)
 
 ### Trust
+- **An issue's history checked before devagent works it.** Under a trust
+  policy, devagent reads the tracker's history and quarantines an issue that a
+  trusted approver has not approved as it now reads.
+  [Release 4.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v4.0.0)
+- **Pulled issues read first by an isolated model call.** Under a trust
+  policy, one model call with no tools and none of your settings reads each
+  fetched issue before devagent does.
+  [Release 4.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v4.0.0)
+
 - **Pulled issues screened before devagent reads them.** Under a trust
   policy, devagent sets a fetched issue aside and checks it first: one that
   tries to steer devagent beyond what the policy allows, is too large, or
@@ -90,6 +107,9 @@ Each item links the first published release that has it.
   [Release 3.2.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v3.2.0)
 
 ### Several machines
+- **Every session on every machine in one table.** One command lists the
+  Claude sessions running on each of your machines.
+  [Release 4.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v4.0.0)
 
 - **Shared records kept in step across machines.** When an issue closes,
   devagent merges and pushes the records your machines share, so they stay in
@@ -97,6 +117,14 @@ Each item links the first published release that has it.
   [Release 3.4.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v3.4.0)
 
 ### Cost and rules
+- **What waits on you, in where and status.** For the active issue and each
+  parked one, the where and status commands list what is waiting on your
+  answer.
+  [Release 4.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v4.0.0)
+- **Fewer processes per command.** devagent's most-run commands and its guard
+  hooks start fewer processes and read the config once.
+  [Release 4.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v4.0.0)
+
 - **A hold when devagent needs your answer.** When an unattended run reaches
   a question only you can decide, it holds the issue, tells you, and waits
   for your answer instead of guessing.
@@ -141,8 +169,8 @@ These are directions, not promises.
   issue becomes the one place its dependencies, parent, estimate and model
   tiers are kept, and the work breakdown copies them from there.
 - **Work across your machines.** Coming: one command to start a background
-  session on an issue on any of your machines, and one table of every
-  session, flagging the ones that are waiting on you.
+  session on an issue on any of your machines, with the sessions that are
+  waiting on you flagged.
 - **One issue, several small merge requests.** Coming: the plan splits a large
   issue into slices that each land as their own reviewable merge request,
   while the design and close-out happen once.
