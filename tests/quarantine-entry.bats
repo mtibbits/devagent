@@ -85,7 +85,7 @@ _names() { sed -e "s|^$PLUGIN_ROOT/scripts/||" -e 's|\.sh$||' | sort; }
   found="$( { MSYS_NO_PATHCONV=1 grep -lE "$RESOLVE_RE" "$PLUGIN_ROOT"/scripts/*.sh "$PLUGIN_ROOT"/scripts/capture/*.sh "$PLUGIN_ROOT"/libexec/*.sh || true; } | _names)"
   want="$( { [ "${#ISSUE_RESOLVE_POINTS[@]}" -eq 0 ] || printf '%s\n' "${ISSUE_RESOLVE_POINTS[@]}"; } | sort)"
   [ "$found" = "$want" ] || { diff <(echo "$want") <(echo "$found") >&2; false; }
-  [ "${#ISSUE_RESOLVE_POINTS[@]}" -eq 1 ]   # #1098: grows 1 (Task 5) -> 3 -> 13 -> 17
+  [ "${#ISSUE_RESOLVE_POINTS[@]}" -eq 3 ]   # #1098: grows 1 (Task 5) -> 3 -> 13 -> 17
 }
 
 @test "census: the resolve line precedes the first guard line, or the first resolver line in an unguarded reader" {

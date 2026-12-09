@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # scripts/switch.sh — sugar: park current, resume target.
-# Usage: switch.sh <project> <issue-id>
+# Usage: switch.sh <project> <issue> [--origin|--fork]
+#   <issue>: a full id, or a bare number (#1098) naming the one parked
+#   <dir_prefix><number>; exit issue-not-found (14) / issue-ambiguous (15).
 
 set -euo pipefail
 
@@ -19,6 +21,8 @@ source "$PLUGIN_ROOT/scripts/lib/trust.sh"
 source "$PLUGIN_ROOT/scripts/lib/quarantine.sh"
 # shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/checklist.sh"   # hold_guard (#963)
+# shellcheck source=/dev/null
+source "$PLUGIN_ROOT/scripts/lib/issue-resolve.sh"
 
 main() {
   local project="${1:-}"
@@ -37,8 +41,10 @@ main() {
     || die "session is issue-pinned (DEVAGENT_ACTIVE_ISSUE=${DEVAGENT_ACTIVE_ISSUE}) — switch manages the shared pointer; unset the pin or use pull/resume"
 
 trust_entry_check "switch" "$project"
+issue_resolve_or_exit "switch" "$project" "" "$target" "${3:-}" parked strict
 quarantine_guard "switch" "$project"
-quarantine_guard "switch" "$project" "$target"
+quarantine_guard "switch" "$project" "$IRES_ID"
+  target="$IRES_ID"
   local parked devdoc target_dir
   parked="$(state_list_parked "$project")"
   grep -qxF "$target" <<<"$parked" || die "'$target' not parked for $project"

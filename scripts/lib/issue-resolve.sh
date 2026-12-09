@@ -44,7 +44,7 @@ _IRES_LIB_DIR="${BASH_SOURCE[0]%/*}"
 # The scripts that carry a column-0 issue_resolve_or_exit call: the census list
 # (tests/quarantine-entry.bats holds it equal to the scripts, both directions).
 # shellcheck disable=SC2034  # read by the census
-ISSUE_RESOLVE_POINTS=(quarantine-check)
+ISSUE_RESOLVE_POINTS=(quarantine-check resume switch)
 
 _ires_need() {
   if ! declare -F issue_source_take_flag >/dev/null || ! declare -F issue_source_default >/dev/null; then
