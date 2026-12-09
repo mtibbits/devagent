@@ -764,6 +764,101 @@ def main(argv: list[str]) -> int:
             print(r)
         return 0
 
+    if verb == "where-read":
+        # #1279: the session-start hook's reads in ONE spawn (hooks/lib/rehydrate.sh).
+        #   where-read <config> <project> <state>
+        #   <state> is the state file's path, or - when the caller found no regular
+        #   file there.
+        # rc 0: exactly six lines, each ending in LF, fields TAB-separated, in this
+        # order:
+        #   project<TAB><project>                         argv's <project>, echoed
+        #   devdoc<TAB>0<TAB><text> | devdoc<TAB>1        get project.<project>.devdoc_dir
+        #   state<TAB>none | state<TAB>ok | state<TAB>bad none: <state> was -; bad:
+        #                                                 get's rc 2 (missing/unparseable)
+        #   active<TAB>0<TAB><text> | active<TAB>1        get active_issue (always 1
+        #                                                 unless state ok)
+        #   issue_dir<TAB>0<TAB><text> | issue_dir<TAB>1  get issue_dir (always 1 unless
+        #                                                 state ok)
+        #   parked[<TAB><key>]...                         list-keys parked: its keys in its
+        #                                                 order when state ok and list-keys
+        #                                                 would exit 0; else the bare word
+        # <text> is _get_text's (a string verbatim, any other scalar its TOML
+        # literal); a table, an absent key or a TypeError is 1. Both files load
+        # through _load(retry=True), as get and list-keys do.
+        # rc 4 (defer; nothing on stdout): <config> missing or unparseable; <project>
+        #   empty, holding ".", or not a project.<name> path of _list_tables; any
+        #   table path of <config> holding TAB, CR, LF or NUL; a printed <text>
+        #   holding TAB, CR, LF or NUL; a parked key empty or holding TAB, CR, LF or
+        #   NUL. (A reader splits each record at its first TAB, so no field may hold
+        #   one; a record that cannot be framed is refused at the source.)
+        # rc 2 (usage; nothing on stdout): not exactly three arguments.
+        if len(rest) != 2:
+            print("usage: _toml.py where-read <config> <project> <state>", file=sys.stderr)
+            return 2
+        project, state_arg = rest
+        unframeable = ("\t", "\r", "\n", "\x00")
+
+        def _defer(why: str) -> int:
+            print(f"_toml: where-read: {why}", file=sys.stderr)
+            return 4
+
+        try:
+            cfg = _load(file, retry=True)
+        except Exception as e:
+            return _defer(f"{file}: {e}")
+        tables = _list_tables(cfg)
+        for t in tables:
+            if any(c in t for c in unframeable):
+                return _defer(f"table path {t!r} cannot be printed on one line")
+        if not project or "." in project or f"project.{project}" not in tables:
+            return _defer(f"{project!r} is not a configured project")
+
+        def _text_rec(label: str, data, dotted: str):
+            # (record, None), or (None, why) for a text no record can frame
+            try:
+                text = _get_text(data, dotted)
+            except (KeyError, TypeError):
+                text = None
+            if text is None:
+                return f"{label}\t1", None
+            if any(c in text for c in unframeable):
+                return None, f"'{dotted}' cannot be printed on one line"
+            return f"{label}\t0\t{text}", None
+
+        records = [f"project\t{project}"]
+        rec, why = _text_rec("devdoc", cfg, f"project.{project}.devdoc_dir")
+        if rec is None:
+            return _defer(why)
+        records.append(rec)
+        state = None
+        if state_arg == "-":
+            records.append("state\tnone")
+        else:
+            try:
+                state = _load(Path(state_arg), retry=True)
+                records.append("state\tok")
+            except Exception:
+                records.append("state\tbad")
+        if state is None:
+            records += ["active\t1", "issue_dir\t1", "parked"]
+        else:
+            for label, dotted in (("active", "active_issue"), ("issue_dir", "issue_dir")):
+                rec, why = _text_rec(label, state, dotted)
+                if rec is None:
+                    return _defer(why)
+                records.append(rec)
+            try:
+                keys = _list_keys(state, "parked")
+            except (KeyError, _NotATable):
+                keys = []
+            for k in keys:
+                if not k or any(c in k for c in unframeable):
+                    return _defer(f"parked key {k!r} cannot be printed as a field")
+            records.append("\t".join(["parked"] + keys))
+        for r in records:
+            print(r)
+        return 0
+
     # #100: mutation rewrites the file from the parsed tree, dropping comments
     # and reformatting inline tables. Refuse a comment-bearing file (e.g. the
     # hand-commented config.toml) so a mis-pointed mutation can't destroy it.
