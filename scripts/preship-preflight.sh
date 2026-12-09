@@ -87,12 +87,15 @@ _line() {
     if [ "$i" -eq "$1" ]; then LINE="${l%$'\r'}"; return 0; fi
   done < "$mr"
 }
-# _first <file> - FIRST: the file's first non-empty line ("" when none, or no file).
+# _first <file> - FIRST: the file's first non-empty line ("" when none, or no file), every
+# CR dropped before the test: checklist-log.sh refuses a CR (#965), and a CRLF file's blank
+# line is a bare CR.
 _first() {
   local l
   FIRST=""
   [ -f "$1" ] || return 0
   while IFS= read -r l || [ -n "$l" ]; do
+    l="${l//$'\r'/}"
     if [ -n "$l" ]; then FIRST="$l"; return 0; fi
   done < "$1"
 }
@@ -198,7 +201,7 @@ case "$sub" in
         sum=""
         if [ -f "$state/claims.out" ]; then
           while IFS= read -r l; do
-            case "$l" in 'claims-check: checked '*) sum="$l" ;; esac
+            case "$l" in 'claims-check: checked '*) sum="${l//$'\r'/}" ;; esac   # #965: every CR, as _first
           done < "$state/claims.out"
         fi
         msg="preflight: evidence exit $(_get evrc '(none)'); claims runs $(_get runs 0), last exit $(_get rc '(none)'); ${sum:-(none)}" ;;

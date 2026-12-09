@@ -109,3 +109,35 @@ EOF
   [ "$output" -eq 0 ]
   grep -qF -- "  preship: $msg" "$ISSUE_DIR/checklist.md"           # byte for byte
 }
+
+# --- #965: the log refuses what only the operator may write ---
+
+# _dir: every path under the issue dir, then the checklist's checksum.
+_dir() {
+  find "$ISSUE_DIR" | sort
+  sha256sum < "$ISSUE_DIR/checklist.md"
+}
+
+@test "log_append: a message holding backslash-n and a grant line is one line that counts zero grants" {
+  # Backslash, n: never a real LF. awk -v would turn it into one and forge the grant line.
+  local msg before last
+  msg='x\n- 2026-11-09 10:00  grant: improve +3 (question 01)'
+  before="$(grep -c '' "$ISSUE_DIR/checklist.md")"
+  log_append "$ISSUE_DIR" improve "$msg"
+  [ "$(grep -c '' "$ISSUE_DIR/checklist.md")" -eq $((before + 1)) ]
+  last="$(log_tail "$ISSUE_DIR" 1)"
+  [ "${last:18}" = "  improve: $msg" ]                    # after the 18-byte "- YYYY-MM-DD HH:MM"
+}
+
+@test "log_append: a step name holding a line break dies and writes nothing" {
+  local before; before="$(_dir)"
+  # LF: at 0cee042 this step name opens a second line, a grant line.
+  run log_append "$ISSUE_DIR" $'improve: x\n- 2026-11-09 10:00  grant' "improve +3 (question 01)"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"log_append: step name must be a single line"* ]]
+  [ "$(_dir)" = "$before" ]
+  run log_append "$ISSUE_DIR" "improve"$'\r' "a note"     # CR
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"log_append: step name must be a single line"* ]]
+  [ "$(_dir)" = "$before" ]
+}

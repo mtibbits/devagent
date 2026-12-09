@@ -17,6 +17,11 @@ log_append() {
   if [[ "$msg" == *$'\n'* ]]; then
     die "log_append: message must be a single line"
   fi
+  # #965: a line break or a carriage return in the step name would open a
+  # second line under a name of the caller's choosing (a forged `grant:` line).
+  if [[ "$step" == *$'\n'* || "$step" == *$'\r'* ]]; then
+    die "log_append: step name must be a single line"
+  fi
   if ! grep -q '^## Log' "$file"; then
     die "log_append: '## Log' section missing in $file"
   fi
