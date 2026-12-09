@@ -3357,7 +3357,7 @@ edits the `## Evidence` block, re-runs at most three times, and logs every outco
 spelling. The preflight never passes the step: a check it cannot run is logged and the
 verifier is dispatched anyway. Every preflight call is `scripts/preship-preflight.sh`
 (`evidence`, `claims`, `prior`, `save`, `log`; #1240 adds `supersede`, the evidence stop's
-mover, run before every dispatch so the prior report is kept), written as single-line script calls that
+mover, run once per run before dispatch so the prior report is kept), written as single-line script calls that
 match the plugin's `allowed-tools` grant (a "left as written" reason travels in a file the
 session writes, not a heredoc); none had yet run under the grant when #1122 shipped.
 Script stderr and `mr.md` text never enter a command line; the script holds the evidence

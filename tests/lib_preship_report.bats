@@ -59,8 +59,8 @@ to_crlf() {
 
 @test "#1240 parse: em-dash headings with FAIL in 3 and 4 give fail 3,4 and each section's byte range" {
   local impl f
-  for impl in gawk mawk; do
-    command -v "$impl" >/dev/null || continue
+  for impl in "" gawk mawk; do   # "": the default awk, so the test never passes vacuously
+    [ -z "$impl" ] || command -v "$impl" >/dev/null || continue
     for f in "$FX/emdash-fail34.md" crlf; do
       if [ "$f" = crlf ]; then f="$BATS_TEST_TMPDIR/emdash-crlf.md"; to_crlf "$FX/emdash-fail34.md" "$f"; fi
       parse "$f" "$impl"
@@ -229,6 +229,21 @@ to_crlf() {
   has "why duplicate section 3"
 }
 
+@test "#1240 parse: a stray fence opener before a quoted passing report is unknown, never pass" {
+  # An indented closer read as an opener inverts every later fence; the quoted
+  # report's lines would otherwise be the ones read.
+  parse "$FX/stray-fence-quoted-pass.md"
+  has "verdict unknown"
+  has "why unclosed fence"
+}
+
+@test "#1240 parse: a line of inline code opens no fence" {
+  parse "$FX/inline-code-quoted-pass.md"
+  has "verdict fail"
+  has "failed 3"
+  has "tree dirty"
+}
+
 @test "#1240 parse: a rule-1a heading stays inside section 1's range" {
   local f="$FX/rule-1a.md"
   parse "$f"
@@ -252,6 +267,7 @@ to_crlf() {
 }
 
 @test "#1240 parse: an awk without interval expressions parses the same" {
+  command -v gawk >/dev/null || skip "gawk not installed"
   # mawk before 1.3.4-20200717 (Debian 12, Ubuntu 22.04) reads {n} as literal
   # braces. This shim makes gawk do the same to every {n} and {n,m} in the program
   # (gawk reads \{n\} as literal braces), so the parse must not depend on them.

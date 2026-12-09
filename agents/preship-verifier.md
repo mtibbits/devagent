@@ -68,9 +68,10 @@ parses it (#1240), so keep to this grammar.
 **Headings.** `## <n>. <name>`, then `: ` or ` — `, then `PASS`, `FAIL` or `N/A`:
 `## 3. Push preview: FAIL` or `## 3. Push preview — FAIL`. After the status, at
 most one parenthetical (`PASS (4 PASS, 0 FAIL)`) and at most one
-` (carried from <sha7>)`, nothing else. Sections 1 to 5, once each; rule 1a is
-part of section 1, with no `## 1a.` heading. N/A never contradicts PASS; a FAIL
-verdict needs a FAIL section.
+` (carried from <sha7>)` (only when your dispatch prompt says to carry),
+nothing else. Sections 1 to 5, once each; rule 1a is part of section 1, with no
+`## 1a.` heading. N/A never contradicts PASS; a FAIL verdict needs a FAIL
+section.
 
 **Items.** Write each section-1 criterion and each section-2 finding as its own
 `### ` entry (no tables), ending with its evidence line, at column 0, unbulleted:
@@ -80,7 +81,8 @@ verdict needs a FAIL section.
   finding verification 2 locates: the files its fix is in, plus those it names.
 
 Evidence outside a `### ` entry, or inside a fence, is never carried: a missing
-line fails nothing; it makes the item ineligible to carry.
+line fails nothing; it makes the item ineligible to carry. Close every fence: a
+report that ends inside one parses as unknown.
 
 **Closing lines.** Last, run `git status --porcelain --untracked-files=no` in the
 tree the criteria ran in (empty output is `clean`), then end with exactly:

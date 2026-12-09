@@ -54,7 +54,8 @@ BEGIN {
   if (match(line, /^ ? ? ?(```|~~~)/)) {
     t = substr(line, RSTART + RLENGTH - 3); fch = substr(t, 1, 1)
     flen = 0; while (substr(t, flen + 1, 1) == fch) flen++
-    infence = 1; next
+    # A backtick run with a backtick later on the line is inline code, not a fence.
+    if (!(fch == "`" && index(substr(t, flen + 1), "`"))) { infence = 1; next }
   }
   if (line ~ /^[ \t]*$/) next
   # The two nearest non-blank, non-fenced lines above each verdict line.
@@ -96,7 +97,6 @@ BEGIN {
   }
 }
 END {
-  # An unclosed fence swallows the rest of the file, as in CommonMark.
   # The two lines.
   pinned = "-"; tree = "-"; pinoff = -1
   if (vfound) {
@@ -116,7 +116,10 @@ END {
     se[i] = e
   }
   # Verdict and the first failing rule, in the documented order.
+  # An unclosed fence comes first: one stray opener inverts every later fence, so
+  # a quoted report could otherwise read as the real one.
   why = ""
+  if (infence) why = "unclosed fence"
   for (k = 1; k <= 5 && why == ""; k++) if (!(k in seen)) why = "missing section " k
   if (why == "" && dup != "") why = "duplicate section " dup
   if (why == "" && badoff != "") why = "unreadable heading at byte " badoff
