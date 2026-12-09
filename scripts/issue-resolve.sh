@@ -76,5 +76,11 @@ devdoc="$(project_devdoc_dir "$project")"
 # model's door to the rule, not an entry point that acts on the issue.
 rc=0
 issue_resolve "$project" "$devdoc" "$tok" "$flag" dir || rc=$?
-[ "$rc" -eq 0 ] || { echo "issue-resolve: $IRES_ERR" >&2; exit "$rc"; }
+if [ "$rc" -ne 0 ]; then
+  echo "issue-resolve: $IRES_ERR" >&2
+  # the one run-time surface of #1098's breaking change: a number-first note
+  [ "$rc" -ne "$(trust_exit_code issue-not-found)" ] \
+    || echo "issue-resolve: if '$tok' starts a note, put -- before it" >&2
+  exit "$rc"
+fi
 printf '%s\n' "$IRES_ID"

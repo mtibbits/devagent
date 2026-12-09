@@ -66,7 +66,7 @@ _tree() { (cd "$BATS_TEST_TMPDIR" && find "$DA_HOME/state" devDoc -type f -o -ty
   _cfg both
   run --separate-stderr "$S" wid 42
   [ "$status" -eq "$(_code issue-not-found)" ] && [ "$output" = "" ]
-  [ "$stderr" = "issue-resolve: '42' names no issue for wid (tried: Issue-42, Issue-Fork-42)" ]
+  [ "$stderr" = "issue-resolve: '42' names no issue for wid (tried: Issue-42, Issue-Fork-42)"$'\n'"issue-resolve: if '42' starts a note, put -- before it" ]
   mkdir "$DEVDOC/Issue-42" "$DEVDOC/Issue-Fork-42"
   run --separate-stderr "$S" wid 42
   [ "$status" -eq "$(_code issue-ambiguous)" ] && [ "$output" = "" ]

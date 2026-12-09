@@ -276,8 +276,10 @@ tracker.
 - FR-13: Each command resolves its project, issue dir and free-form note
   from its arguments, defaulting to the active project and issue, and a
   chain passes the note to every step unchanged. A bare issue number names
-  the one issue it can mean; one naming none or several is refused before
-  anything is written. {refines: SR-5}
+  the one issue it can mean; one naming several is refused before anything
+  is written, and so is one naming none, except where a command records an
+  issue not yet pulled (`depends`, `milestones --issue`), which takes the
+  default source's id. {refines: SR-5}
 - FR-14: devagent reads and sets checklist marks within the active revision
   block only, so an earlier revision's marks never satisfy a later
   revision's gate. {refines: SR-1}

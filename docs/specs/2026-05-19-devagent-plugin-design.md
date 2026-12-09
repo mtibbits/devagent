@@ -1408,6 +1408,7 @@ resolution, left to right:
    Exit 15 (`issue-ambiguous`): more than one exists; when a person is
    present, ask which listed issue was meant and re-run with the full id;
    unattended, stop and write no STUCK (no issue was resolved to mark).
+   Any other non-zero exit: stop; the token is never taken as note text.
    Flag rule: `--origin` or `--fork` belongs to the all-digits token it
    immediately follows and picks that source's expansion; after a full id,
    or with no issue token, it is a usage error (exit 2). A `--`-prefixed word
@@ -1423,7 +1424,7 @@ Every issue slot follows rule 2: 31 command files plus `skills/ship`, 32
 slots, each hint spelling it `issue [--origin|--fork]`. The `checklist-*`
 verbs (they take a path) and `pull` (its own number form) are outside it.
 
-**Breaking change (#1098, 5.0.0).** A note that starts with a number now
+**Breaking change (#1098).** A note that starts with a number now
 needs `--`: `/devagent:draft <p> -- 42 tests fail`. Before #1098 a leading
 `42` started the note; now it is the issue. A measurement of 5,136 past
 invocations on two machines found no note that started with a number.

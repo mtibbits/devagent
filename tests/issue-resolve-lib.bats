@@ -268,6 +268,9 @@ _codes() { bash -c 'source "$PLUGIN_ROOT/scripts/lib/refusals.sh"; trust_exit_co
   # strict is about a bare number only: a full id passes the next word through
   _res Issue-42 --frok dir strict
   [ "$(_get rc)" = 0 ]
+  # a lone -- is the end of options, not an unknown one (as after a full id)
+  _res 42 -- dir strict
+  [ "$(_get rc)" = 0 ] && [ "$(_get id)" = Issue-42 ]
 }
 
 @test "resolve: an unreadable config is rc 2, never 14" {

@@ -40,7 +40,8 @@ This command receives positional arguments left-to-right:
       Exit 15: the number names more than one issue: when a person is
       present, ask which listed issue was meant and re-run with the full
       id; unattended, stop there and write no STUCK.
-      Exit 2: a usage error (a misplaced source flag); stop.
+      Exit 2: a usage error (a misplaced source flag); stop. Any other
+      non-zero exit: stop; never take the token as note text.
    4. A `--`-prefixed word right after an all-digits token that is not
       `--origin` or `--fork` (a typo such as `--frok`) is not note text:
       when a person is present, ask what was meant; unattended, stop as for

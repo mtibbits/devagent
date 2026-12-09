@@ -22,9 +22,10 @@
 # lib_answer.bats and question-state.bats (#1244): estimates, not a run's `done:`
 # lines: each file's Linux time scaled by hold.bats's Git Bash/Linux ratio (248/65).
 # Replace them from the first green run that tags them.
-# bare-issue-number.bats, issue-resolve-lib.bats and issue-resolve.bats (#1098): estimates
-# the same way (quiet Linux 34s, 9s, 1s, times 248/65). Replace them from the PR's first
-# green run.
+# issue-resolve-lib.bats and issue-resolve.bats (#1098): estimates the same way (quiet
+# Linux 9s and 1s, times 248/65). bare-issue-number.bats (#1098): 739 python3 starts at
+# #1098's U2 price of 0.55s each, about 400s; its Linux time scaled (130s) would undercount
+# them. Replace all three from the PR's first green run.
 #
 # Refresh, from a green run of this workflow (every shard's log at once):
 #   gh run view <run-id> -R mtibbits/devagent --log | tr -d '\r' \
@@ -33,7 +34,7 @@
 # finish keeps its old row; a row whose file is no longer tagged is dropped.
 backend-disk.bats 160
 backend-local.bats 77
-bare-issue-number.bats 130
+bare-issue-number.bats 400
 capacity.bats 96
 changelog-text.bats 4
 chars.bats 7

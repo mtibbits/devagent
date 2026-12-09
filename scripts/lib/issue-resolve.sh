@@ -152,6 +152,7 @@ issue_resolve() {
   fi
   if [ "$strict" = strict ] && [ "$IRES_TOOK_FLAG" = 0 ]; then
     case "$next" in
+      --) ;;
       -*) IRES_ERR="unknown option '$next' after a bare issue number (expected --origin or --fork)"
           return 2 ;;
     esac
