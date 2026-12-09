@@ -807,6 +807,34 @@ fx_noroot_broken() { fx_e2; _copy_root; printf 'if then (\n' > "$ROOT/hooks/lib/
   _cases defer 0 noroot_absent noroot_broken
 }
 
+# B4: the renderer checks every borrowed name before it starts python3. Called
+# directly (a sabotaged library would break where.sh too), against a copied root
+# whose question-actions.sh drops _question_scan; an intact copy is the control.
+_rh_direct() {
+  (
+    PATH="$EQ_DIR/bin:$PATH"
+    source "$REPO/hooks/lib/hook-common.sh"
+    source "$REPO/hooks/lib/rehydrate.sh"
+    rehydrate_render acme "$ROOT" 2>/dev/null
+    echo "rc=$?"
+  )
+}
+
+@test "B4 a borrowed name missing: rehydrate_render defers (rc 1) before python3" {
+  local got
+  _reset; fx_e2; _copy_root
+  EQ_DIR="$(mktemp -d "$BATS_TEST_TMPDIR/b4.XXXXXX")"
+  python3_spawn_log_install "$EQ_DIR/bin" "$EQ_DIR/py.log"
+  got="$(_rh_direct)"
+  [ "$got" = rc=0 ] || { echo "control: $got, want rc=0" >&2; false; }
+  [ "$(wc -l < "$EQ_DIR/py.log")" -eq 1 ] || { echo "control: want one python3 start" >&2; false; }
+  : > "$EQ_DIR/py.log"
+  printf '\nunset -f _question_scan\n' >> "$ROOT/scripts/lib/question-actions.sh"
+  got="$(_rh_direct)"
+  [ "$got" = rc=1 ] || { echo "B4: $got, want rc=1" >&2; false; }
+  [ ! -s "$EQ_DIR/py.log" ] || { echo "B4: python3 started:" >&2; cat "$EQ_DIR/py.log" >&2; false; }
+}
+
 # ---- AC 2: silent legs --------------------------------------------------------
 
 @test "S1 session_rehydrate off: silent, no python3" {
