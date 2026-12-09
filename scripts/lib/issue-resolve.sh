@@ -62,36 +62,25 @@ issue_token_digits() {
   case "${1-}" in ''|*[!0123456789]*) return 1 ;; esac
 }
 
-# _ires_prefix <project> <origin|fork>: SETTER _IRES_PFX (the dir_prefix, CRs
-# dropped) and _IRES_BACKEND (lower-cased). rc 0 read (possibly empty), rc 2
-# + IRES_ERR unreadable.
-_ires_prefix() {
+# _ires_field <project> <origin|fork> <field>: SETTER _IRES_VAL (CRs dropped,
+# empty when unset). rc 0 read, rc 2 + IRES_ERR unreadable.
+_ires_field() {
   local section=issue_source rc=0
   [ "$2" = fork ] && section=issue_source_fork
-  _IRES_PFX="" _IRES_BACKEND=""
-  _IRES_PFX="$(config_get_project_field "$1" "$section.dir_prefix" 2>/dev/null)" || rc=$?
-  if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then
-    IRES_ERR="could not read [project.$1.$section] dir_prefix (config rc $rc)"
-    return 2
-  fi
-  [ "$rc" -eq 0 ] || _IRES_PFX=""
-  _IRES_PFX="${_IRES_PFX//$'\r'/}"
-  rc=0
-  _IRES_BACKEND="$(config_get_project_field "$1" "$section.backend" 2>/dev/null)" || rc=$?
-  if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then
-    IRES_ERR="could not read [project.$1.$section] backend (config rc $rc)"
-    return 2
-  fi
-  [ "$rc" -eq 0 ] || _IRES_BACKEND=""
-  _IRES_BACKEND="${_IRES_BACKEND//$'\r'/}"
-  _IRES_BACKEND="${_IRES_BACKEND,,}"
-  return 0
+  _IRES_VAL="$(config_get_project_field "$1" "$section.$3" 2>/dev/null)" || rc=$?
+  case "$rc" in
+    0) _IRES_VAL="${_IRES_VAL//$'\r'/}" ;;
+    1) _IRES_VAL="" ;;
+    *) _IRES_VAL=""
+       IRES_ERR="could not read [project.$1.$section] $3 (config rc $rc)"
+       return 2 ;;
+  esac
 }
 
 # shellcheck disable=SC2034  # setter globals, read by the callers
 issue_token_class() {
   local project="$1" tok="${2-}" which pfx be rest
-  local -a pfxs=() bes=()
+  local -a pfxs=() srcs=()
   IRES_CLASS="" IRES_ERR=""
   case "$tok" in
     --origin|--fork) IRES_CLASS=flag; return 0 ;;
@@ -104,20 +93,23 @@ issue_token_class() {
   if [[ "$tok" =~ ^Issue(-Fork)?-[0-9]+$ ]]; then IRES_CLASS=full; return 0; fi
   config_prime_all
   for which in origin fork; do
-    _ires_prefix "$project" "$which" || return 2
-    [ -n "$_IRES_PFX" ] || continue
-    pfxs+=("$_IRES_PFX") bes+=("$_IRES_BACKEND")
+    _ires_field "$project" "$which" dir_prefix || return 2
+    [ -n "$_IRES_VAL" ] || continue
+    pfxs+=("$_IRES_VAL") srcs+=("$which")
   done
   # longest prefix first; equal lengths keep the origin first, as parse_leaf does
   if [ "${#pfxs[@]}" -eq 2 ] && [ "${#pfxs[1]}" -gt "${#pfxs[0]}" ]; then
-    pfxs=("${pfxs[1]}" "${pfxs[0]}") bes=("${bes[1]}" "${bes[0]}")
+    pfxs=("${pfxs[1]}" "${pfxs[0]}") srcs=("${srcs[1]}" "${srcs[0]}")
   fi
   local i
   for i in "${!pfxs[@]}"; do
-    pfx="${pfxs[$i]}" be="${bes[$i]}"
+    pfx="${pfxs[$i]}"
     [ "${#tok}" -gt "${#pfx}" ] || continue
     [ "${tok:0:${#pfx}}" = "$pfx" ] || continue
     rest="${tok:${#pfx}}"
+    # the backend is read only for a prefix the token carries
+    _ires_field "$project" "${srcs[$i]}" backend || return 2
+    be="${_IRES_VAL,,}"
     case "$be" in
       jira)
         if issue_token_digits "$rest" || [[ "$rest" =~ ^[A-Z][A-Z0-9_]*-[0-9]+$ ]]; then IRES_CLASS=full; return 0; fi ;;
@@ -141,7 +133,7 @@ _ires_join() {
 # shellcheck disable=SC2034  # setter globals, read by the callers
 issue_resolve() {
   local project="$1" devdoc="$2" tok="${3-}" next="${4-}" domain="${5:-dir}" strict="${6-}"
-  local which id rc=0 code
+  local which id rc=0 code pfx_origin="" pfx_fork=""
   IRES_ID="" IRES_FLAG="" IRES_TOOK_FLAG=0 IRES_TRIED=() IRES_FOUND=() IRES_ERR=""
   _ires_need
   if [ -n "$next" ]; then
@@ -170,15 +162,16 @@ issue_resolve() {
   local -a sources=(origin fork)
   [ -z "$IRES_FLAG" ] || sources=("$IRES_FLAG")
   for which in "${sources[@]}"; do
-    _ires_prefix "$project" "$which" || return 2
-    if [ -z "$_IRES_PFX" ]; then
+    _ires_field "$project" "$which" dir_prefix || return 2
+    if [ "$which" = fork ]; then pfx_fork="$_IRES_VAL"; else pfx_origin="$_IRES_VAL"; fi
+    if [ -z "$_IRES_VAL" ]; then
       if [ -n "$IRES_FLAG" ]; then
         IRES_ERR="--$IRES_FLAG names the $IRES_FLAG issue source of $project, which has no dir_prefix"
         return 2
       fi
       continue
     fi
-    id="$_IRES_PFX$tok"
+    id="$_IRES_VAL$tok"
     [[ " ${IRES_TRIED[*]-} " == *" $id "* ]] || IRES_TRIED+=("$id")
   done
   # existence, per domain; every read is tri-state (unreadable is rc 2, never 14)
@@ -226,9 +219,9 @@ issue_resolve() {
   fi
   if [ "${#IRES_FOUND[@]}" -gt 1 ]; then
     _ires_join ' and ' "${IRES_FOUND[@]}"
+    # two sources and a deduplicated IRES_TRIED: a tie is always exactly two
     local verb="both exist"
-    [ "$domain" = parked ] && verb="are all parked"
-    [ "${#IRES_FOUND[@]}" -eq 2 ] && [ "$domain" = parked ] && verb="are both parked"
+    [ "$domain" = parked ] && verb="are both parked"
     IRES_ERR="'$tok' is ambiguous for $project: $_IRES_JOINED $verb. Add --origin or --fork after the number, or pass the full id."
     if devagent_unattended; then
       IRES_ERR+=$'\n'"Unattended session: stop here. No issue was resolved, so write no STUCK."
@@ -246,12 +239,15 @@ issue_resolve() {
       if [ "$rc" -ne 0 ]; then IRES_ERR="$ISRC_ERR"; return 2; fi
       src="$ISRC_DEFAULT"
     fi
-    _ires_prefix "$project" "$src" || return 2
-    if [ -z "$_IRES_PFX" ]; then
+    # the loop above already read $src's prefix (src is the flag or, unflagged,
+    # one of both sources)
+    local pfx="$pfx_origin"
+    [ "$src" != fork ] || pfx="$pfx_fork"
+    if [ -z "$pfx" ]; then
       IRES_ERR="the default issue source ($src) of $project has no dir_prefix, so '$tok' names no issue"
       return 2
     fi
-    IRES_ID="$_IRES_PFX$tok"
+    IRES_ID="$pfx$tok"
     return 0
   fi
   code="$(trust_exit_code issue-not-found)"
