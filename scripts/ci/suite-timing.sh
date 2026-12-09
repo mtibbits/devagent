@@ -297,12 +297,11 @@ parse_opts() {
       --mem) [ $# -ge 2 ] || usage "--mem needs a value"; MEM="$2"; shift 2
         [ -n "$MEM" ] || usage "--mem needs a value" ;;
       --mem=*) MEM="${1#--mem=}"; shift; [ -n "$MEM" ] || usage "--mem needs a value" ;;
-      --series|--series=*)
-        [ "$allow" = 1 ] || usage "unknown option: $1"
-        if [ "$1" = --series ]; then [ $# -ge 2 ] || usage "--series needs a file"; SERIES="$2"; shift 2
-        else SERIES="${1#--series=}"; shift
-        fi
+      --series) [ "$allow" = 1 ] || usage "unknown option: $1"
+        [ $# -ge 2 ] || usage "--series needs a file"; SERIES="$2"; shift 2
         [ -n "$SERIES" ] || usage "--series needs a file" ;;
+      --series=*) [ "$allow" = 1 ] || usage "unknown option: $1"
+        SERIES="${1#--series=}"; shift; [ -n "$SERIES" ] || usage "--series needs a file" ;;
       --*) usage "unknown option: $1" ;;
       *) break ;;
     esac
@@ -524,6 +523,15 @@ cmd_report() {
 }
 
 # ---------------------------------------------------------------- table
+# read_meta <meta.txt>: set the caller's date, batsv, nproc and cpu from a profile's
+# meta.txt (each empty when absent).
+read_meta() {
+  date="$(sed -n 's/^date: //p' "$1" 2>/dev/null | head -n 1)"
+  batsv="$(sed -n 's/^bats: //p' "$1" 2>/dev/null | head -n 1)"
+  nproc="$(grep -m1 -o 'suite-timing: host nproc=.*' "$1" 2>/dev/null)"
+  cpu="$(grep -m1 -o 'suite-timing: host cpu=.*' "$1" 2>/dev/null)"
+}
+
 cmd_table() {
   no_flags "$@"
   [ $# -eq 2 ] || usage "table needs <outdir> and <subject>"
@@ -533,11 +541,8 @@ cmd_table() {
     say "$out is a --mem profile (its walls include the watcher); refresh suite-times.txt from a profile without --mem"
     exit 2
   fi
-  local meta="$out/meta.txt" date batsv nproc cpu
-  date="$(sed -n 's/^date: //p' "$meta" 2>/dev/null | head -n 1)"
-  batsv="$(sed -n 's/^bats: //p' "$meta" 2>/dev/null | head -n 1)"
-  nproc="$(grep -m1 -o 'suite-timing: host nproc=.*' "$meta" 2>/dev/null)"
-  cpu="$(grep -m1 -o 'suite-timing: host cpu=.*' "$meta" 2>/dev/null)"
+  local date batsv nproc cpu
+  read_meta "$out/meta.txt"
   cat <<EOF
 # scripts/ci/suite-times.txt — #1266: per-file cost of the bats suite, one bats
 # process per file, one file at a time, on one host. A MEASUREMENT RECORD: nothing
@@ -626,12 +631,9 @@ cmd_memtable() {
     r="$(grep -c . "$out/rows.txt")"
     [ "$n" -eq "$r" ] || { say "$out: $n mem lines for $r rows (a file has no mem line); no table"; exit 2; }
   fi
-  local meta="$out/meta.txt" date batsv nproc cpu mode
-  date="$(sed -n 's/^date: //p' "$meta" 2>/dev/null | head -n 1)"
-  batsv="$(sed -n 's/^bats: //p' "$meta" 2>/dev/null | head -n 1)"
-  nproc="$(grep -m1 -o 'suite-timing: host nproc=.*' "$meta" 2>/dev/null)"
-  cpu="$(grep -m1 -o 'suite-timing: host cpu=.*' "$meta" 2>/dev/null)"
-  mode="$(grep -m1 -o '^mem: mode=[a-z]* interval_ms=[0-9]*' "$meta" 2>/dev/null)"
+  local date batsv nproc cpu mode
+  read_meta "$out/meta.txt"
+  mode="$(grep -m1 -o '^mem: mode=[a-z]* interval_ms=[0-9]*' "$out/meta.txt" 2>/dev/null)"
   cat <<EOF
 # scripts/ci/suite-memory.txt — #1268: per-file memory of the bats suite, one bats
 # process per file, one file at a time, on one host, under

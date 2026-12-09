@@ -32,6 +32,7 @@ import ctypes
 import os
 import select
 import signal
+import stat
 import sys
 import threading
 import time
@@ -168,13 +169,18 @@ def tree_bytes(path):
                 st = os.lstat(os.path.join(top, f))
             except OSError:
                 continue
-            if not os.path.islink(os.path.join(top, f)):
+            if not stat.S_ISLNK(st.st_mode):
                 total += st.st_size
     return total
 
 
 def kb(v):
     return "-" if v is None else str(v)
+
+
+def hi(old, new):
+    """The high-water mark of old and new; None is "not sampled"."""
+    return old if new is None else max(old or 0, new)
 
 
 class Watch:
@@ -193,6 +199,7 @@ class Watch:
         self.pump = None
         self.scratch_dirs = set()
         self.env_seen = {}     # (pid, starttime, comm) -> scratch dir or None
+        self.pump_seen = {}    # (pid, starttime) -> is the pump
         self.scratch_lock = threading.Lock()
         self.walker = None
         self.walk_stop = threading.Event()
@@ -236,15 +243,13 @@ class Watch:
             cur = cg_int(self.cg, "memory.current")
             tree = cur // 1024 if cur is not None else None
             an, fi = cg_stat(self.cg)
-            if an is not None:
-                anon = an // 1024
-                self.anon = max(self.anon or 0, anon)
-            if fi is not None:
-                filek = fi // 1024
-                self.cache = max(self.cache or 0, filek)
+            anon = an // 1024 if an is not None else None
+            filek = fi // 1024 if fi is not None else None
+            self.anon = hi(self.anon, anon)
+            self.cache = hi(self.cache, filek)
         for pid in desc:
             comm = procs[pid][0]
-            want_pump = comm.startswith(b"python") and self.is_pump(pid)
+            want_pump = comm.startswith(b"python") and self.is_pump(pid, procs[pid][3])
             if self.a.mode == "pss" or want_pump:
                 r = rollup(pid)
                 if r is None:
@@ -255,12 +260,9 @@ class Watch:
                 if want_pump:
                     pump = (pump or 0) + r[0]
         if self.a.mode == "pss":
-            if tree is not None:
-                self.peak = max(self.peak or 0, tree)
-            if anon is not None:
-                self.anon = max(self.anon or 0, anon)
-        if pump is not None:
-            self.pump = max(self.pump or 0, pump)
+            self.peak = hi(self.peak, tree)
+            self.anon = hi(self.anon, anon)
+        self.pump = hi(self.pump, pump)
         self.find_scratch(procs, desc)
         now = time.monotonic()
         self.samples += 1
@@ -270,12 +272,18 @@ class Watch:
                 int((now - self.t0) * 1000), kb(tree), kb(anon), kb(filek), kb(pump), kb(used), kb(cached)))
             self.series.flush()
 
-    def is_pump(self, pid):
-        data = read_bytes("/proc/%d/cmdline" % pid)
-        return bool(data) and any(arg.endswith(PUMP_SUFFIX) for arg in data.split(b"\0"))
+    def is_pump(self, pid, start):
+        key = (pid, start)   # argv is fixed after exec: read it once per process
+        if key not in self.pump_seen:
+            data = read_bytes("/proc/%d/cmdline" % pid)
+            self.pump_seen[key] = bool(data) and any(arg.endswith(PUMP_SUFFIX) for arg in data.split(b"\0"))
+        return self.pump_seen[key]
 
     def find_scratch(self, procs, desc):
         """Note each new descendant's BATS_RUN_TMPDIR; the walker thread sizes them."""
+        live = set(desc)
+        self.env_seen = {k: v for k, v in self.env_seen.items() if k[0] in live}
+        self.pump_seen = {k: v for k, v in self.pump_seen.items() if k[0] in live}
         for pid in desc:
             comm, _, _, start = procs[pid]
             key = (pid, start, comm)
@@ -378,8 +386,7 @@ class Watch:
                 self_kb = int(line.split()[1])
         rec = "%s %d %d %s %s %s %s %s %s %s %d %d %s\n" % (
             a.label, rc, wall_ms, a.mode, kb(self.peak), kb(self.anon),
-            kb(self.cache) if a.mode == "cgroup" else "-",
-            kb(self.cache_end) if a.mode == "cgroup" else "-",
+            kb(self.cache), kb(self.cache_end),
             kb(scratch), kb(self.pump), left, self.samples, kb(self_kb))
         with open(a.record, "a") as f:
             f.write(rec)
@@ -410,8 +417,7 @@ class Watch:
         # A watcher told to stop ends the leftovers at once.
         deadline = t_exit + (0 if self.sig is not None else a.leftover_secs)
         tick = min(interval, 0.02)
-        seen = {}   # (pid, starttime) -> last comm
-        order = []
+        seen = {}   # (pid, starttime) -> last comm, for leftovers not yet given a line
         lines = []
 
         def roots():
@@ -424,20 +430,14 @@ class Watch:
 
         def note_dead(alive):
             now = time.monotonic()
-            for key in list(seen):
-                if key not in alive and key not in done:
-                    done.add(key)
-                    lines.append((key, seen[key], "%d" % int((now - t_exit) * 1000), "exited"))
+            for key in [k for k in seen if k not in alive]:
+                lines.append((seen.pop(key), "%d" % int((now - t_exit) * 1000), "exited"))
 
-        done = set()
         last_sample = time.monotonic()
         while True:
             self.reap()
             procs, alive = roots()
-            for key, comm in alive.items():
-                if key not in seen:
-                    order.append(key)
-                seen[key] = comm
+            seen.update(alive)
             note_dead(alive)
             if not alive or time.monotonic() >= deadline:
                 break
@@ -448,32 +448,29 @@ class Watch:
         if alive:
             procs = all_procs()
             for key in alive:
-                done.add(key)
-                lines.append((key, seen[key], ">=%d" % cap_ms, "killed"))
-            victims = self.live_tree(procs)
-            self.signal_all(victims, signal.SIGTERM)
-            end = time.monotonic() + 1.0
-            while time.monotonic() < end:
-                self.reap()
-                victims = self.live_tree(all_procs())
-                if not victims:
-                    break
-                time.sleep(0.02)
-            self.signal_all(victims, signal.SIGKILL)
-            end = time.monotonic() + 1.0
-            while time.monotonic() < end and self.live_tree(all_procs()):
-                self.reap()
-                time.sleep(0.02)
-            self.reap()
+                lines.append((seen[key], ">=%d" % cap_ms, "killed"))
+            self.signal_all(self.live_tree(procs), signal.SIGTERM)
+            self.signal_all(self.wait_gone(1.0), signal.SIGKILL)
+            self.wait_gone(1.0)
         if a.leftovers:
             with open(a.leftovers, "a") as f:
-                for _key, comm, outlived, how in lines:
+                for comm, outlived, how in lines:
                     name = comm.decode("utf-8", "replace").replace(" ", "_") or "?"
                     f.write("%s %s %s %s\n" % (a.label, name, outlived, how))
         return len(lines)
 
     def live_tree(self, procs):
         return [(pid, procs[pid][3]) for pid in descendants(procs, self.me)]
+
+    def wait_gone(self, secs):
+        """Reap until the tree is empty or secs pass; returns what is still alive."""
+        end = time.monotonic() + secs
+        while True:
+            self.reap()
+            victims = self.live_tree(all_procs())
+            if not victims or time.monotonic() >= end:
+                return victims
+            time.sleep(0.02)
 
     @staticmethod
     def signal_all(victims, sig):
