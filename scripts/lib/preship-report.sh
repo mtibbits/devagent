@@ -37,7 +37,7 @@ function isort(a, n,    i, j, t) {   # ascending numeric sort of a[1..n] (mawk h
 BEGIN {
   CTL = "[" sprintf("%c", 1) "-" sprintf("%c", 31) sprintf("%c", 127) "]"
   fsize = ENVIRON["_PRESHIP_FSIZE"] + 0
-  off = 0; infence = 0; cur = ""; nsec = 0; nb = 0; nh3 = 0; nev = 0; nvl = 0
+  off = 0; infence = 0; cur = ""; nsec = 0; nb = 0; nh3 = 0; nev = 0
   vfound = 0; model = "-"
 }
 {
@@ -148,7 +148,7 @@ END {
     for (k = 1; k <= nsec; k++) if (ss[k] < h3[i] && h3[i] < se[k] && sn[k] "" == h3sec[i]) send = se[k]
     if (send < 0) continue
     e = send; if (i < nh3 && h3[i + 1] < e) e = h3[i + 1]
-    ni++; is[ni] = h3[i]; ie[ni] = e; isec[ni] = h3sec[i]
+    ni++; is[ni] = h3[i]; ie[ni] = e
     print "item " h3sec[i] " " h3[i] " " e " " h3lab[i]
   }
   for (i = 1; i <= nev; i++) {
@@ -237,6 +237,52 @@ _preship_frame_text() {
   printf '%s\0%s\0%s' "$1" "${#2}" "$2" >> "$3"
 }
 
+# _preship_ls_z <dir> <glob>...: the regular files directly in <dir> matching any
+# <glob>, each once, NUL-terminated, in LC_ALL=C order; nothing when <dir> is missing.
+_preship_ls_z() {
+  local dir=$1 g f
+  shift
+  # shellcheck disable=SC2086  # $g is a glob, expanded inside <dir>
+  (cd "$dir" 2>/dev/null || exit 0
+   for g in "$@"; do for f in $g; do [ -f "$f" ] && printf '%s\0' "$f"; done; done) | LC_ALL=C sort -zu
+}
+
+# _preship_digest_frames <project> <issue-dir> <plugin-root> <out>: append every
+# framed input to <out>; returns 1 at the first failure, with a stderr reason.
+_preship_digest_frames() {
+  local project=$1 dir=$2 root=$3 tmp=$4 f req line ver h
+  local droot="${DEVAGENT_ROOT:-${BASH_SOURCE[0]%/scripts/lib/*}}"
+  _preship_frame_file issue.md "$dir/issue.md" "$tmp" || return 1
+  _preship_frame_file imPlan.md "$dir/imPlan.md" "$tmp" || return 1
+  while IFS= read -r -d '' f; do
+    _preship_frame_file "analysis/$f" "$dir/analysis/$f" "$tmp" || return 1
+  done < <(_preship_ls_z "$dir/analysis" '*review*.md' '*redmr*.md')
+  if [ -d "$dir/evidence" ]; then
+    # Each stage's status is checked: no pipe hides a failed find (register Issue-314).
+    if ! { (cd "$dir/evidence" && find . -type f -print0) > "$tmp.list" &&
+           LC_ALL=C sort -z "$tmp.list" > "$tmp.sorted"; }; then
+      echo "preship_inputs_digest: cannot list $dir/evidence" >&2; return 1
+    fi
+    while IFS= read -r -d '' f; do
+      f=${f#./}
+      _preship_frame_file "evidence/$f" "$dir/evidence/$f" "$tmp" || return 1
+    done < "$tmp.sorted"
+  fi
+  req=$(bash "$droot/scripts/required-checks.sh" "$project") \
+    || { echo "preship_inputs_digest: required-checks.sh failed" >&2; return 1; }
+  [ -z "$req" ] || req+=$'\n'
+  _preship_frame_text required-checks.sh "$req" "$tmp" || return 1
+  line=""
+  if [ -n "$req" ]; then line=$(preship_code_backend_line "$project") || return 1; line+=$'\n'; fi
+  _preship_frame_text "code backend" "$line" "$tmp" || return 1
+  ver=$(sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$root/.claude-plugin/plugin.json" 2>/dev/null | head -n 1)
+  [ -n "$ver" ] || { echo "preship_inputs_digest: no version in $root/.claude-plugin/plugin.json" >&2; return 1; }
+  _preship_frame_text "plugin version" "$ver" "$tmp" || return 1
+  h=$(_preship_sha256 "$root/agents/preship-verifier.md" 2>/dev/null) \
+    || { echo "preship_inputs_digest: cannot hash $root/agents/preship-verifier.md" >&2; return 1; }
+  _preship_frame_text "agents/preship-verifier.md sha256" "$h" "$tmp"
+}
+
 # preship_inputs_digest <project> <issue-dir> <plugin-root>: the 64-hex sha256 of
 # the run's inputs, framed per entry (issue-dir-relative names, so it is the same
 # in any checkout): issue.md; imPlan.md; analysis/ files matching *review*.md or
@@ -247,56 +293,9 @@ _preship_frame_text() {
 # It covers no other file: mr.md, preship.md, analysis/rejected/, superseded
 # reports, analysis/*suite-count* and a root review.md do not move it.
 preship_inputs_digest() {
-  local project=$1 dir=$2 root=$3 tmp f rc=0 req ver line h
-  local droot="${DEVAGENT_ROOT:-${BASH_SOURCE[0]%/scripts/lib/*}}"
+  local tmp rc=0 h
   tmp=$(mktemp "${TMPDIR:-/tmp}/preship-digest.XXXXXX") || { echo "preship_inputs_digest: mktemp failed" >&2; return 1; }
-  {
-    _preship_frame_file issue.md "$dir/issue.md" "$tmp" &&
-    _preship_frame_file imPlan.md "$dir/imPlan.md" "$tmp"
-  } || rc=1
-  if [ "$rc" -eq 0 ]; then
-    while IFS= read -r -d '' f; do
-      _preship_frame_file "analysis/$f" "$dir/analysis/$f" "$tmp" || { rc=1; break; }
-    done < <(cd "$dir/analysis" 2>/dev/null && for f in *review*.md *redmr*.md; do
-               [ -f "$f" ] && printf '%s\0' "$f"; done | LC_ALL=C sort -zu)
-  fi
-  if [ "$rc" -eq 0 ] && [ -d "$dir/evidence" ]; then
-    # Each stage's status is checked: no pipe hides a failed find (register Issue-314).
-    if (cd "$dir/evidence" && find . -type f -print0) > "$tmp.list" &&
-       LC_ALL=C sort -z "$tmp.list" > "$tmp.sorted"; then
-      while IFS= read -r -d '' f; do
-        f=${f#./}
-        _preship_frame_file "evidence/$f" "$dir/evidence/$f" "$tmp" || { rc=1; break; }
-      done < "$tmp.sorted"
-    else
-      echo "preship_inputs_digest: cannot list $dir/evidence" >&2; rc=1
-    fi
-  fi
-  if [ "$rc" -eq 0 ]; then
-    if req=$(bash "$droot/scripts/required-checks.sh" "$project"); then
-      [ -z "$req" ] || req+=$'\n'
-      _preship_frame_text required-checks.sh "$req" "$tmp" || rc=1
-    else
-      echo "preship_inputs_digest: required-checks.sh failed" >&2; rc=1
-    fi
-  fi
-  if [ "$rc" -eq 0 ]; then
-    line=""
-    if [ -n "$req" ]; then line=$(preship_code_backend_line "$project") && line+=$'\n' || rc=1; fi
-    [ "$rc" -ne 0 ] || _preship_frame_text "code backend" "$line" "$tmp" || rc=1
-  fi
-  if [ "$rc" -eq 0 ]; then
-    ver=$(sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$root/.claude-plugin/plugin.json" 2>/dev/null | head -n 1)
-    if [ -z "$ver" ]; then echo "preship_inputs_digest: no version in $root/.claude-plugin/plugin.json" >&2; rc=1
-    else _preship_frame_text "plugin version" "$ver" "$tmp" || rc=1; fi
-  fi
-  if [ "$rc" -eq 0 ]; then
-    if h=$(_preship_sha256 "$root/agents/preship-verifier.md" 2>/dev/null); then
-      _preship_frame_text "agents/preship-verifier.md sha256" "$h" "$tmp" || rc=1
-    else
-      echo "preship_inputs_digest: cannot hash $root/agents/preship-verifier.md" >&2; rc=1
-    fi
-  fi
+  _preship_digest_frames "$1" "$2" "$3" "$tmp" || rc=1
   if [ "$rc" -eq 0 ]; then h=$(_preship_sha256 "$tmp") || { echo "preship_inputs_digest: sha256sum failed" >&2; rc=1; }; fi
   rm -f "$tmp" "$tmp.list" "$tmp.sorted"
   [ "$rc" -eq 0 ] || return 1
@@ -316,7 +315,6 @@ preship_report_locate() {
     if h=$(_preship_sha256 "$dir/analysis/$f") && [ "$h" = "$want" ]; then
       printf 'analysis/%s\n' "$f"; return 0
     fi
-  done < <(cd "$dir/analysis" 2>/dev/null && for f in *preship*.md; do
-             [ -f "$f" ] && printf '%s\0' "$f"; done | LC_ALL=C sort -z)
+  done < <(_preship_ls_z "$dir/analysis" '*preship*.md')
   return 1
 }

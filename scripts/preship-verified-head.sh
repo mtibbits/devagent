@@ -181,22 +181,23 @@ _get() {
 # step adopts: after dispatch-lint passes, or on the inline path; `--unknown` after
 # a lint double reject. Two writes: the first marks the record unknown at the pin,
 # so a run that fails after it leaves no older pass standing; the second writes all
-# eight keys in one transaction. Log and stdout: `verdict <v> <head40|->[ (<why>)]`.
+# eight keys in one transaction. `--unknown` needs only the first. Log and stdout: `verdict <v> <head40|->[ (<why>)]`.
 if [ "$verb" = verdict ]; then
     p_head="$(_get preship_pin_head)"
     p_tree="$(_get preship_pin_tree)"
     p_base="$(_get preship_pin_baseline)"
     p_inputs="$(_get preship_pin_inputs)"
+    u_inputs="" u_base=""
+    [ "$unknown" -eq 0 ] || u_inputs="$p_inputs" u_base="$p_base"
     state_ctx_set_many "$project" "$issue_arg" str preship_verdict unknown str preship_verdict_head "$p_head" \
         str preship_verdict_failed "" str preship_verdict_report "" str preship_verdict_model "" \
-        str preship_verdict_inputs "" str preship_verdict_baseline "" str preship_verdict_tree ""
+        str preship_verdict_inputs "$u_inputs" str preship_verdict_baseline "$u_base" str preship_verdict_tree ""
     _say() {
         local msg="verdict $1 ${p_head:--}${2:+ ($2)}"
         log_append "$issue_dir" preship "$msg"
         printf '%s\n' "$msg"
     }
     if [ "$unknown" -eq 1 ]; then
-        state_ctx_set_many "$project" "$issue_arg" str preship_verdict_inputs "$p_inputs" str preship_verdict_baseline "$p_base"
         _say unknown "lint rejected the report twice"
         exit 0
     fi
@@ -204,13 +205,21 @@ if [ "$verb" = verdict ]; then
     [ -f "$report" ] || die "preship-verified-head: no preship.md in $issue_dir; the record stays unknown"
     parsed="$(preship_report_parse "$report")" \
         || die "preship-verified-head: could not parse $report; the record stays unknown"
-    _field() { sed -n "s/^$1 //p" <<<"$parsed" | head -n 1; }
-    r_verdict="$(_field verdict)" r_why="$(_field why)" r_pinned="$(_field pinned)"
-    r_tree="$(_field tree)" r_model="$(_field model)" r_failed="$(_field failed)"
+    r_verdict="" r_why="" r_pinned="" r_tree="" r_model="" r_failed=""
+    while IFS= read -r rl; do     # each field's first line wins
+        rk="${rl%% *}" val="${rl#* }"
+        case "$rk" in
+            verdict) [ -n "$r_verdict" ] || r_verdict="$val" ;;
+            why)     [ -n "$r_why" ]     || r_why="$val" ;;
+            pinned)  [ -n "$r_pinned" ]  || r_pinned="$val" ;;
+            tree)    [ -n "$r_tree" ]    || r_tree="$val" ;;
+            model)   [ -n "$r_model" ]   || r_model="$val" ;;
+            failed)  [ -n "$r_failed" ]  || r_failed="$val" ;;
+        esac
+    done <<<"$parsed"
     [ "$r_model" != - ] || r_model=""
     [ "$r_failed" != - ] || r_failed=""
-    r_sha="$(sha256sum < "$report")" || die "preship-verified-head: cannot hash $report"
-    r_sha="${r_sha%% *}"
+    r_sha="$(_preship_sha256 "$report")" || die "preship-verified-head: cannot hash $report"
     now_tree="$(preship_tree_state "$tree" 2>/dev/null)" || now_tree=dirty
     _inputs_now || true
     v="$r_verdict" why=""
@@ -247,12 +256,12 @@ if [ "$verb" = verdict-show ]; then
     s_tree="$(_get preship_verdict_tree)"
     s_inputs="$(_get preship_verdict_inputs)"
     if [ -z "$s_v" ]; then
-        printf 'verdict none\nhead -\nfailed -\nreport -\nmodel -\nbaseline -\ntree -\ninputs -\n'
-        exit 0
+        s_v=none s_in=-
+    else
+        _inputs_now || die "preship-verified-head: could not compute the input digest ($INPUTS_WHY)"
+        s_in=changed
+        [ -z "$s_inputs" ] || [ "$s_inputs" != "$INPUTS" ] || s_in=match
     fi
-    _inputs_now || die "preship-verified-head: could not compute the input digest ($INPUTS_WHY)"
-    s_in=changed
-    [ -z "$s_inputs" ] || [ "$s_inputs" != "$INPUTS" ] || s_in=match
     printf 'verdict %s\nhead %s\nfailed %s\nreport %s\nmodel %s\nbaseline %s\ntree %s\ninputs %s\n' \
         "$s_v" "${s_head:--}" "${s_failed:--}" "${s_report:--}" "${s_model:--}" "${s_base:--}" "${s_tree:--}" "$s_in"
     exit 0
