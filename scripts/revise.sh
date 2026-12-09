@@ -2,7 +2,7 @@
 #
 # /devagent:revise — start a new revision pass after MR feedback.
 #
-# Usage:  revise.sh [project] [issue] [--no-chain]
+# Usage:  revise.sh [project] [issue [--origin|--fork]] [--no-chain] [--retier <tier>]
 
 set -euo pipefail
 

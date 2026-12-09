@@ -270,11 +270,14 @@ tracker.
   file order, and the gating steps are found by name. {refines: SR-14}
 - FR-12: devagent records that one issue depends on another, refuses a
   self-dependency or a cycle, and lists a project's dependency graph. Ship
-  warns about unmerged dependencies, and refuses on request.
+  warns about unmerged dependencies, and refuses on request. Either issue
+  may be named by a bare number, including one not yet pulled.
   {refines: SR-1}
 - FR-13: Each command resolves its project, issue dir and free-form note
   from its arguments, defaulting to the active project and issue, and a
-  chain passes the note to every step unchanged. {refines: SR-5}
+  chain passes the note to every step unchanged. A bare issue number names
+  the one issue it can mean; one naming none or several is refused before
+  anything is written. {refines: SR-5}
 - FR-14: devagent reads and sets checklist marks within the active revision
   block only, so an earlier revision's marks never satisfy a later
   revision's gate. {refines: SR-1}

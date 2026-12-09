@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/park.sh — park an issue; clears active_issue if it was active.
 # Spec §5.1 [P], §6.5.
-# Usage: park.sh <project> [issue-id] [--reason <text>]
+# Usage: park.sh <project> [issue [--origin|--fork]] [--reason <text>]
 # --reason (#962): one non-empty line, appended to the park's log entry. A third
 # positional is refused: /devagent:park passes $ARGUMENTS unquoted, so an
 # unquoted multi-word reason would otherwise overflow into it.
@@ -31,7 +31,7 @@ source "$PLUGIN_ROOT/scripts/lib/quarantine.sh"
 source "$PLUGIN_ROOT/scripts/lib/issue-resolve.sh"
 
 _park_usage() {
-  echo "park.sh: usage: park.sh <project> [issue-id] [--reason <text>]" >&2
+  echo "park.sh: usage: park.sh <project> [issue [--origin|--fork]] [--reason <text>]" >&2
   exit 2
 }
 

@@ -1,7 +1,7 @@
 ---
 description: Surface latent bugs, side effects, ambiguities in the active issue's plan.
 allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*" *), Read, Write, Edit, Skill, Agent
-argument-hint: "[project] [issue-dir] [free-form note...]"
+argument-hint: "[project] [issue [--origin|--fork]] [free-form note...]"
 ---
 
 # /devagent:improve

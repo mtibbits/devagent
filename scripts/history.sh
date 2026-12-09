@@ -3,7 +3,7 @@
 #
 # Forms:
 #   history.sh [--project P]                 → all issues in project
-#   history.sh [--project P] Issue-NNN       → one issue
+#   history.sh [--project P] <issue> [--origin|--fork]  → one issue (a bare number: #1098)
 
 set -uo pipefail
 

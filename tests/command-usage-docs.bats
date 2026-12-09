@@ -280,3 +280,34 @@ _spec_sec() {
   done
   [ "$n" -eq 17 ]
 }
+
+# #1098 Task 10: the 31 covered command files + skills/ship (32 issue slots).
+COVERED_HINTS="analyze branch catchup cleanup comments commit depends history mergemr mergetoall milestones park resume revise switch document draft draftmr impact implement improve lessonslearned preship prune quality redmr research review scope spike tighten"
+SCRIPT_DOCS="analyze branch catchup cleanup comments commit depends history mergemr mergetoall milestones park resume revise switch"
+
+@test "#1098 every covered hint spells the slot issue with [--origin|--fork]" {
+  local v f h n=0 bad=""
+  for f in $(for v in $COVERED_HINTS; do echo "$C/$v.md"; done) "$REPO/skills/ship/SKILL.md"; do
+    h="$(sed -n 's/^argument-hint: *//p' "$f" | head -n 1)"
+    case "$h" in
+      *'[issue [--origin|--fork]]'*|*'<issue> [--origin|--fork]'*) ;;
+      *'<A> [--origin|--fork] on <B> [--origin|--fork]'*) ;;
+      *) bad+=" ${f##*/}" ;;
+    esac
+    ! grep -qE 'issue-dir|issue-id|Issue-N|parked-issue' <<<"$h" || bad+=" ${f##*/}:old"
+    n=$((n + 1))
+  done
+  [ -z "$bad" ] || { echo "hints:$bad" >&2; false; }
+  [ "$n" -eq 32 ]
+}
+
+@test "#1098 the script-backed docs carry the bare-number sentence" {
+  local s='A bare issue number is accepted where the issue goes: `42` names the issue whose id is a configured `dir_prefix` followed by `42`, and `--origin` or `--fork` right after it picks the source. Exit 15 means the number names more than one issue: when a person is present, ask which listed issue was meant and re-run with the full id; unattended, stop there and write no STUCK. Exit 14 means it names no issue.'
+  local v f n=0 bad=""
+  for f in $(for v in $SCRIPT_DOCS; do echo "$C/$v.md"; done) "$REPO/skills/ship/SKILL.md"; do
+    [ "$(grep -cxF "$s" "$f")" -eq 1 ] || bad+=" ${f##*/}"
+    n=$((n + 1))
+  done
+  [ -z "$bad" ] || { echo "no sentence:$bad" >&2; false; }
+  [ "$n" -eq 16 ]
+}

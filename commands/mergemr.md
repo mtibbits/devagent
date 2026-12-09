@@ -1,10 +1,12 @@
 ---
 description: "Step 20: merge the issue's PR at the verified head when permissions.merge_mr = true (a head preship-verified-head.sh forward re-recorded merges only on green CI); otherwise mark the step waiting [?] until the PR is merged."
 allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*" *)
-argument-hint: "[project] [issue]"
+argument-hint: "[project] [issue [--origin|--fork]]"
 ---
 
 # /devagent:mergemr
+
+A bare issue number is accepted where the issue goes: `42` names the issue whose id is a configured `dir_prefix` followed by `42`, and `--origin` or `--fork` right after it picks the source. Exit 15 means the number names more than one issue: when a person is present, ask which listed issue was meant and re-run with the full id; unattended, stop there and write no STUCK. Exit 14 means it names no issue.
 
 Invokes `scripts/mergemr.sh` with the parsed arguments per spec §6.1:
 

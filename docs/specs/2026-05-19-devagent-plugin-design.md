@@ -1418,6 +1418,10 @@ resolution, left to right:
    and branch names only ever see full ids.
 3. Remaining tokens, joined with spaces, become `$NOTE`.
 
+Every issue slot follows rule 2: 31 command files plus `skills/ship`, 32
+slots, each hint spelling it `issue [--origin|--fork]`. The `checklist-*`
+verbs (they take a path) and `pull` (its own number form) are outside it.
+
 **Breaking change (#1098, 5.0.0).** A note that starts with a number now
 needs `--`: `/devagent:draft <p> -- 42 tests fail`. Before #1098 a leading
 `42` started the note; now it is the issue. A measurement of 5,136 past
@@ -1610,23 +1614,23 @@ omits.
 | `/devagent:use <project>` | Deliberately switches the global active-project pointer (`state/_active.toml`), then prints the resolved state (#349). The one arg-driven pointer writer; warns when a `DEVAGENT_ACTIVE_PROJECT` env pin shadows the change (env beats the pointer for this session, #434) |
 | `/devagent:status [project\|--all]` | Multi-project dashboard: active, stuck, parked, idle, and what waits on the operator in each active and parked issue (#1244, below); then one line per devDoc repository with commits not on origin (#1148, below) |
 | `/devagent:launch --list` | One table of every Claude session (interactive and background) on this machine and each `[hosts.<name>]` machine, queried in parallel over one hardened ssh call; blocked/failed background sessions flagged first, with the resume/remove commands to run by hand. `--watch [SECS]` redraws in a terminal only (#1152) |
-| `/devagent:catchup [issue]` | Synthesizes issue.md + imPlan + actualWork + last comments + last 5 log entries into one-screen rehydration |
-| `/devagent:park [issue] [--reason "<text>"]` | Marks `[P]`, saves state, clears `active_issue`. `--reason` (#962) is appended to the park's log entry, which also records the marked row and its earlier mark: `park: issue parked (row 5 improve was [~]): <reason>`. An issue held on an operator question keeps its `[?]` row (no `[P]`) |
-| `/devagent:resume <issue>` | Reactivates a parked issue as `active_issue` |
-| `/devagent:switch <issue>` | Sugar: park current + resume target in one call |
+| `/devagent:catchup [issue [--origin\|--fork]]` | Synthesizes issue.md + imPlan + actualWork + last comments + last 5 log entries into one-screen rehydration |
+| `/devagent:park [issue [--origin\|--fork]] [--reason "<text>"]` | Marks `[P]`, saves state, clears `active_issue`. `--reason` (#962) is appended to the park's log entry, which also records the marked row and its earlier mark: `park: issue parked (row 5 improve was [~]): <reason>`. An issue held on an operator question keeps its `[?]` row (no `[P]`) |
+| `/devagent:resume <issue> [--origin\|--fork]` | Reactivates a parked issue as `active_issue`; a bare number counts only parked issues |
+| `/devagent:switch <issue> [--origin\|--fork]` | Sugar: park current + resume target in one call; a bare number counts only parked issues |
 | `/devagent:stuck "reason"` | Marks `[!]`, writes STUCK file |
 | `/devagent:unstuck` | Removes STUCK, flips `[!]` to operator's choice of `[~]` or `[ ]` |
 | `/devagent:doctor [project]` | Validates prerequisites (bash, git, python3, jq), `config.toml`, backend auth, reachability; reports issues; its only state change is clearing the hook stamps (§8.1) |
-| `/devagent:depends <A> on <B>` | Records `Issue-A depends on Issue-B`; `where`/`next` warns if shipping with open deps |
+| `/devagent:depends <A> [--origin\|--fork] on <B> [--origin\|--fork]` | Records `Issue-A depends on Issue-B`; `where`/`next` warns if shipping with open deps. A bare number with no local dir names the default source's issue (#1098) |
 | `/devagent:depends list [project]` | Prints dependency graph |
 | `/devagent:grep <pattern> [project]` | Greps across all issue dirs (issue.md, imPlan, actualWork, mr, checklist) |
-| `/devagent:history [project] [issue]` | Concatenated log view |
+| `/devagent:history [project] [issue [--origin\|--fork]]` | Concatenated log view |
 | `/devagent:template list\|show <name>` | Inspect resolved artifact templates |
 | `/devagent:sync [project\|--all]` | Async merge detection; transitions issues whose MRs were merged outside our session, unblocks `[?]` closeout steps, and prints a `CLOSEOUT:` nudge routing to `/devagent:next --auto` (#363; executes no closeout steps itself) |
 | `/devagent:statusreport [project]` | Generates status report, advances pin, commits to devdoc |
 | `/devagent:wbs <init\|update\|order\|exclude\|show>` | WBS authoring/render (see §13) |
 | `/devagent:portfolio [--out PATH \| --ready]` | Writes one portfolio JSON document over every configured project's WBS, with a parse report; `--ready` prints the ready leaves of every project instead; read-only (see §13.4) |
-| `/devagent:milestones [project] [--issue <issue-id> \| --all] [--json]` | Prints each issue's dated milestones (tracker opened/closed, linked MRs opened/merged, checklist steps, parks, revisions) and spans; read-only (see §13.5) |
+| `/devagent:milestones [project] [--issue <issue> [--origin\|--fork] \| --all] [--json]` | Prints each issue's dated milestones (tracker opened/closed, linked MRs opened/merged, checklist steps, parks, revisions) and spans; read-only (see §13.5) |
 | `/devagent:actuals [--archive DIR] [--project P] [--out PATH \| --stdout] [--if-stale]` | Builds `<devagent_home>/actuals.json`, the per-issue actuals (tokens, time, sessions, dated milestones) the portfolio reads (see §13.6) |
 | `/devagent:auth <create\|store\|rotate\|destroy\|status> [project] [backend]` | Auth subsystem entry points |
 

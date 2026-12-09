@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # scripts/catchup.sh — synthesise issue rehydration. Spec §6.5.
-# Usage: catchup.sh <project> [issue-id]
+# Usage: catchup.sh <project> [issue [--origin|--fork]]
 
 set -euo pipefail
 

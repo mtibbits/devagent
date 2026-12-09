@@ -28,7 +28,7 @@
 #   commands/redmr.md             6039   2900   7600
 #   commands/improve.md           6228   3000   7800
 #   skills/capture/SKILL.md       4453   2100   5400   (re-pinned by #1101: Propose model tiers)
-#   skills/ship/SKILL.md          2249   1000   3000
+#   skills/ship/SKILL.md          3389   1700   4300   (re-pinned by #1098: the bare-number sentence; 2,981 before; floor 50 %, ceiling 126 %)
 
 . "${BATS_TEST_DIRNAME}/lib/hermetic-env.bash"
 
@@ -48,7 +48,7 @@ _ROWS=(
   "commands/redmr.md:2900:7600"
   "commands/improve.md:3000:7800"
   "skills/capture/SKILL.md:2100:5400"
-  "skills/ship/SKILL.md:1000:3000"
+  "skills/ship/SKILL.md:1700:4300"
 )
 
 _body_chars() { awk '/^---$/{c++; next} c>=2{print}' "$1" | wc -c; }

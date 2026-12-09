@@ -2,7 +2,7 @@
 #
 # /devagent:comments — fetch MR comments to <issue-dir>/revisions/r<N>/comments.md.
 #
-# Usage:  comments.sh [project] [issue]
+# Usage:  comments.sh [project] [issue [--origin|--fork]]
 #
 # Reads `mr_url` from per-project state, invokes the code backend's
 # mr-comments verb, and writes the output without incrementing the

@@ -78,7 +78,7 @@ teardown() { teardown_tmp_devagent_home; }
   _row() {
     run --separate-stderr "$PLUGIN_ROOT/scripts/park.sh" "$@"
     [ "$status" -eq 2 ] || { echo "rc=$status for: $*" >&2; return 1; }
-    [ "$stderr" = "park.sh: usage: park.sh <project> [issue-id] [--reason <text>]" ] || { echo "stderr=$stderr" >&2; return 1; }
+    [ "$stderr" = "park.sh: usage: park.sh <project> [issue [--origin|--fork]] [--reason <text>]" ] || { echo "stderr=$stderr" >&2; return 1; }
     [ "$(_snap)" = "$before" ] || { echo "wrote for: $*" >&2; return 1; }
     n=$((n + 1))
   }

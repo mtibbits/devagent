@@ -2,7 +2,10 @@
 # scripts/depends.sh — entry point for /devagent:depends
 #
 # Grammar:
-#   depends.sh [--project P] <A> on <B>      record A depends on B
+#   depends.sh [--project P] <A> [--origin|--fork] on <B> [--origin|--fork]
+#                                            record A depends on B (#1098: a bare
+#                                            number names the default source's issue
+#                                            when no dir exists)
 #   depends.sh [--project P] list            print graph
 #
 # Project resolution: --project flag wins; otherwise tries

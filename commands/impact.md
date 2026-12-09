@@ -1,7 +1,7 @@
 ---
 description: Measure and record the real-world impact of a merged change.
 allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*" *), Read, Write, Edit, Skill
-argument-hint: "[project] [issue-dir] [free-form note: paths to evidence files]"
+argument-hint: "[project] [issue [--origin|--fork]] [free-form note: paths to evidence files]"
 ---
 
 # /devagent:impact
