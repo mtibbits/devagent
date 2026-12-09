@@ -607,8 +607,10 @@ _no_stuck() {
   # 2: an unreadable [parked] (resume, switch); a default source with no
   # dir_prefix (depends, milestones)
   _restore
-  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$STATE" parked '"x"' 2>/dev/null \
-    || sed -i 's/^\[parked\]$/[parked-was]/; 1i parked = "x"' "$STATE"
+  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" unset "$STATE" parked
+  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$STATE" parked x
+  run python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" list-keys "$STATE" parked
+  [ "$status" -eq 3 ]   # a non-table [parked]: the resolver's rc 2 leg
   for s in resume switch; do
     _run_pt "$PLUGIN_ROOT" "$s" 42 "${u[@]}"
     [ "$status" -eq 2 ] || bad+=" $s:parked-rc=$status"
@@ -618,7 +620,7 @@ _no_stuck() {
   _restore
   rm -rf "$DEVDOC/Issue-42" "$DEVDOC/Issue-Fork-42"
   python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/config.toml" project.wid.default_issue_source fork
-  sed -i '/^dir_prefix = "Issue-Fork-"$/d' "$DA_HOME/config.toml"
+  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" unset "$DA_HOME/config.toml" project.wid.issue_source_fork.dir_prefix
   for s in depends milestones; do
     _run_pt "$PLUGIN_ROOT" "$s" 42 "${u[@]}"
     [ "$status" -eq 2 ] || bad+=" $s:default-rc=$status"
