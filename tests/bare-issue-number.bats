@@ -232,3 +232,102 @@ _no_bare_keys() {
   run --separate-stderr "$S/resume.sh" wid Issue-42
   [ "$status" -eq 11 ]
 }
+
+# ---- the devdoc-dir commands (Task 7) ----------------------------------------
+
+# _dir_ctx: Issue-42 gets a checklist, a recorded branch and an MR, so each
+# full-id run reaches a line that names it (or, for comments, reads its mr_url).
+_dir_ctx() {
+  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$STATE" context.Issue-42.branch feat/42-answer
+  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$STATE" context.Issue-42.mr_url https://github.com/acme/widgets/pull/4242
+  printf -- '- [ ]  0. pull\n' > "$DEVDOC/Issue-42/checklist.md"
+}
+
+# The ten script-backed devdoc-dir commands. The effect each full-id run shows:
+# a refusal or line naming Issue-42; comments reads Issue-42's mr_url (the active
+# Issue-7 has none); cleanup stops at the fixture's missing default_baseline
+# before any output, so its effect is held in tests/cleanup.bats.
+DIR_ROWS=(branch commit analyze comments mergemr mergetoall cleanup ship park revise)
+
+@test "bare number: every dir command acts as with the full id" {
+  _dir_ctx
+  _snap
+  local s a_rc a_out a_err a_h act bad="" n=0
+  for s in "${DIR_ROWS[@]}"; do
+    run --separate-stderr "$S/$s.sh" wid
+    act="$stderr"
+    _restore
+    run --separate-stderr "$S/$s.sh" wid Issue-42
+    a_rc="$status" a_out="$output" a_err="$stderr" a_h="$(_masked_hash)"
+    _restore
+    run --separate-stderr "$S/$s.sh" wid 42
+    [ "$status" = "$a_rc" ] && [ "$output" = "$a_out" ] && [ "$stderr" = "$a_err" ] \
+      || bad+=" $s:differs(rc=$status/$a_rc err=$stderr)"
+    [ "$(_masked_hash)" = "$a_h" ] || bad+=" $s:hash"
+    [[ "$stderr" != *"names no"* ]] || bad+=" $s:not-found"
+    case "$s" in
+      cleanup) ;;
+      comments) [ "$stderr" != "$act" ] || bad+=" $s:acted-on-active" ;;
+      *) [[ "$stderr$output" == *Issue-42* ]] || bad+=" $s:no-Issue-42" ;;
+    esac
+    _no_bare_keys || bad+=" $s:bare-key"
+    _restore
+    n=$((n + 1))
+  done
+  [ -z "$bad" ] || { echo "rows:$bad" >&2; false; }
+  [ "$n" -eq 10 ]
+}
+
+@test "bare number: dir commands take --origin/--fork after the number and in their own parsers" {
+  _fork
+  mkdir "$DEVDOC/Issue-Fork-42"
+  printf -- '- [ ]  0. pull\n' > "$DEVDOC/Issue-Fork-42/checklist.md"
+  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$STATE" context.Issue-Fork-42.branch feat/42-fork
+  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$STATE" context.Issue-42.branch feat/42-answer
+  printf -- '- [ ]  0. pull\n' > "$DEVDOC/Issue-42/checklist.md"
+  _snap
+  run --separate-stderr "$S/park.sh" wid 42 --reason x
+  [ "$status" -eq "$AMB" ]
+  _restore
+  run --separate-stderr "$S/park.sh" wid --reason x 42 --fork
+  [ "$status" -eq 0 ] || { echo "$stderr"; false; }
+  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" list-keys "$STATE" parked | grep -qx Issue-Fork-42
+  _restore
+  run --separate-stderr "$S/park.sh" wid 42 --reason x --fork
+  [ "$status" -eq 2 ]
+  run --separate-stderr "$S/park.sh" wid --fork
+  [ "$status" -eq 2 ]
+  run --separate-stderr "$S/revise.sh" wid 42 --fork --no-chain
+  [[ "$stderr" == *"Issue-Fork-42/revisions/r1/comments.md"* ]] || { echo "$stderr"; false; }
+  run --separate-stderr "$S/revise.sh" wid 42 --frok
+  [ "$status" -eq 2 ]
+  run --separate-stderr "$S/ship.sh" wid 42 --fork --strict-deps
+  [[ "$stderr" == *"Issue-Fork-42"* ]] || { echo "$stderr"; false; }
+  run --separate-stderr "$S/ship.sh" wid 42 --strict-deps --origin
+  [[ "$stderr" == *"/Issue-42/"* ]] || { echo "$stderr"; false; }
+  run --separate-stderr "$S/branch.sh" wid 42 --frok
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "branch: unknown option '--frok' after a bare issue number (expected --origin or --fork)" ]
+  _no_bare_keys
+}
+
+@test "bare number: dir commands -> 14 / 15 and nothing written" {
+  local s before bad=""
+  before="$(_hash)"
+  for s in "${DIR_ROWS[@]}"; do
+    run --separate-stderr "$S/$s.sh" wid 43
+    [ "$status" -eq "$NF" ] || bad+=" $s:nf=$status"
+    [ "$stderr" = "$s: '43' names no issue for wid (tried: Issue-43)" ] || bad+=" $s:nf-text"
+  done
+  [ "$(_hash)" = "$before" ] || bad+=" nf:hash"
+  _fork
+  mkdir "$DEVDOC/Issue-Fork-42"
+  before="$(_hash)"
+  for s in "${DIR_ROWS[@]}"; do
+    DEVAGENT_UNATTENDED=1 run --separate-stderr "$S/$s.sh" wid 42
+    [ "$status" -eq "$AMB" ] || bad+=" $s:amb=$status"
+  done
+  [ "$(_hash)" = "$before" ] || bad+=" amb:hash"
+  [ -z "$(find "$DEVDOC" -name STUCK)" ] || bad+=" stuck"
+  [ -z "$bad" ] || { echo "rows:$bad" >&2; false; }
+}

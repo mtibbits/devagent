@@ -27,6 +27,8 @@ source "$PLUGIN_ROOT/scripts/lib/active.sh"
 source "$PLUGIN_ROOT/scripts/lib/trust.sh"
 # shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/quarantine.sh"
+# shellcheck source=/dev/null
+source "$PLUGIN_ROOT/scripts/lib/issue-resolve.sh"
 
 _park_usage() {
   echo "park.sh: usage: park.sh <project> [issue-id] [--reason <text>]" >&2
@@ -34,7 +36,7 @@ _park_usage() {
 }
 
 main() {
-  local project="" issue="" reason=""
+  local project="" issue="" reason="" issue_flag="" prev=""
   local -a pos=()
   while (( $# )); do
     case "$1" in
@@ -43,9 +45,13 @@ main() {
         (( $# >= 2 )) && [[ -z "$reason" ]] || _park_usage
         reason="$2"
         [[ -n "${reason//[[:space:]]/}" && "$reason" != *$'\n'* && "$reason" != *$'\r'* ]] || _park_usage
-        shift 2 ;;
+        prev=reason; shift 2 ;;
+      --origin|--fork)
+        # #1098: a source flag belongs to the issue positional just before it.
+        [[ "$prev" == pos && ${#pos[@]} -eq 2 && -z "$issue_flag" ]] || _park_usage
+        issue_flag="$1"; prev=flag; shift ;;
       --*) _park_usage ;;
-      *) pos+=("$1"); shift ;;
+      *) pos+=("$1"); prev=pos; shift ;;
     esac
   done
   (( ${#pos[@]} <= 2 )) || _park_usage
@@ -59,6 +65,8 @@ main() {
     || die "invalid issue id '$issue' (allowed: A-Za-z0-9 _ -)"
 
 trust_entry_check "park" "$project"
+issue_resolve_or_exit "park" "$project" "" "$issue" "$issue_flag" dir
+  issue="$IRES_ID"
 quarantine_guard "park" "$project" "$issue"
   local active devdoc
   active="$(state_get "$project" active_issue 2>/dev/null || true)"

@@ -30,6 +30,8 @@ source "$DEVAGENT_ROOT/scripts/lib/checklist.sh"
 source "$DEVAGENT_ROOT/scripts/lib/trust.sh"
 # shellcheck source=/dev/null
 source "$DEVAGENT_ROOT/scripts/lib/quarantine.sh"
+# shellcheck source=/dev/null
+source "$DEVAGENT_ROOT/scripts/lib/issue-resolve.sh"
 
 # Private die() preserves the "revise:" message prefix; defined after the sources so
 # it shadows io.sh's die (state.sh's internal die calls then carry this prefix too).
@@ -48,22 +50,35 @@ ISSUE=""
 NO_CHAIN=0
 RETIER=""
 expect_retier=0
+ISSUE_FLAG=""
+prev=""
+_revise_usage() {
+  printf 'revise: usage: revise.sh [project] [issue [--origin|--fork]] [--no-chain] [--retier <tier>]\n' >&2
+  exit 2
+}
 for arg in "$@"; do
   if [[ "$expect_retier" -eq 1 ]]; then
     # An explicit empty value must not silently degrade to a genuine revise.
     [[ -n "$arg" ]] || die "--retier requires a tier name"
     RETIER="$arg"
     expect_retier=0
+    prev=""
     continue
   fi
   case "$arg" in
-    --retier)   expect_retier=1 ;;
-    --no-chain) NO_CHAIN=1 ;;
+    --retier)   expect_retier=1; prev="" ;;
+    --no-chain) NO_CHAIN=1; prev="" ;;
+    --origin|--fork)
+      # #1098: a source flag belongs to the issue positional just before it.
+      [[ "$prev" == issue && -z "$ISSUE_FLAG" ]] || _revise_usage
+      ISSUE_FLAG="$arg"; prev="" ;;
+    --*) _revise_usage ;;
     *)
+      prev=""
       if [[ -z "$PROJECT" ]]; then
         PROJECT="$arg"
       elif [[ -z "$ISSUE" ]]; then
-        ISSUE="$arg"
+        ISSUE="$arg"; prev=issue
       fi
       ;;
   esac
@@ -77,6 +92,8 @@ done
 active_resolve_project_try "$PROJECT"
 PROJECT="$ACTIVE_RESOLVED_PROJECT"
 trust_entry_check "revise" "$PROJECT"
+issue_resolve_or_exit "revise" "$PROJECT" "" "$ISSUE" "$ISSUE_FLAG" dir
+ISSUE="$IRES_ID"
 quarantine_guard "revise" "$PROJECT" "$ISSUE" scan
 active_guard_scope revise
 
