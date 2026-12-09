@@ -40,6 +40,8 @@ usage() {
 
 here=${BASH_SOURCE[0]%/*}; [ "$here" = "${BASH_SOURCE[0]}" ] && here=.
 root=$(cd "$here/../.." && pwd)
+# shellcheck source=../lib/bench-common.bash
+. "$here/../lib/bench-common.bash"
 runs=10 config='' pin=bench unpinned=0 cases=off,on,stale,large-off,large-on
 
 while [ $# -gt 0 ]; do
@@ -82,15 +84,7 @@ base_cfg="$scratch/base.toml"
 if [ -n "$config" ]; then
   cp -- "$config" "$base_cfg"
 else
-  {
-    printf '[defaults]\nchecklist_template = "standard"\nuse_worktree = true\n\n'
-    for i in $(seq 1 14); do
-      printf '[project.p%02d]\nsource_dir = "/src/p%02d"\ndevdoc_dir = "/doc/p%02d"\ndefault_baseline = "origin/main"\n' "$i" "$i" "$i"
-      for j in $(seq 1 40); do printf 'setting_%02d = "value %02d for project %02d"\n' "$j" "$j" "$i"; done
-      printf '\n[project.p%02d.issue_source]\nbackend = "github"\nrepo = "o/p%02d"\ndir_prefix = "Issue-"\n' "$i" "$i"
-      printf '\n[project.p%02d.code_source]\nbackend = "github"\nupstream = "o/p%02d"\nfork = "f/p%02d"\n\n' "$i" "$i" "$i"
-    done
-  } > "$base_cfg"
+  bench_fixture_config > "$base_cfg"
 fi
 
 # write_cfg <true|false> — the four keys in [defaults] and [project.<pin>].
