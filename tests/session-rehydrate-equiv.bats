@@ -748,6 +748,42 @@ fx_noroot_broken() { fx_e2; _copy_root; printf 'if then (\n' > "$ROOT/hooks/lib/
   [ "$count" -eq 168 ]
 }
 
+# B10: the hook's process ceilings in each benchmark state, counted as
+# tests/bench/command-starts.sh counts them (strace -ff, one file per process:
+# forks = files - 1, programs = execve lines returning 0). The ceilings are the
+# head values Task 7 measured (WSL, 2026-12-09); a rise fails here, on Linux CI.
+# Run through its shebang, the hook's programs are env, bash, the gate awk, the
+# pointer awk (unpinned only) and the one python3.
+@test "B10 the hook's fork and program ceilings in each benchmark state (Linux strace)" {
+  [ "$(uname -s)" = Linux ] || skip "strace leg is Linux-only"
+  command -v strace >/dev/null || skip "strace not installed"
+  strace -qq -e trace=execve -o /dev/null true 2>/dev/null || skip "strace cannot trace here"
+  local fx want got n=0
+  local -a bad=()
+  for fx in e2:5:5 e2p:3:4 e1a:5:5; do
+    want="${fx#*:}"
+    got="$(
+      _reset; "fx_${fx%%:*}" > /dev/null
+      d="$(mktemp -d "$BATS_TEST_TMPDIR/st.XXXXXX")"
+      printf '{}' | strace -ff -qq -e trace=execve,clone,clone3,fork,vfork -o "$d/p" \
+        "$ROOT/hooks/session-rehydrate.sh" > "$d/out" 2>/dev/null
+      [ -s "$d/out" ] || { echo "no output"; exit 0; }
+      files=$(find "$d" -name 'p.*' | wc -l)
+      progs=$(cat "$d"/p.* | grep -cE '^execve\(.*\) = 0$')
+      echo "$((files - 1)):$progs"
+    )"
+    n=$((n + 1))
+    case $got in
+      *:*) (( ${got%%:*} <= ${want%%:*} && ${got#*:} <= ${want#*:} )) \
+             || bad+=("${fx%%:*}: forks:programs $got over $want") ;;
+      *) bad+=("${fx%%:*}: $got") ;;
+    esac
+    echo "# ${fx%%:*} forks:programs=$got ceiling=$want" >&3
+  done
+  if (( ${#bad[@]} )); then printf 'FAIL %s\n' "${bad[@]}" >&2; false; fi
+  [ "$n" -eq 3 ]
+}
+
 # ---- AC 1: defer triggers keep the output (E11, B3, B9) ----------------------
 
 @test "D1 (E11) DEVAGENT_TEST_DEVDOC set: defer, no where-read" {
