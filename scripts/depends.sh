@@ -24,6 +24,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "${SCRIPT_DIR}/lib/active.sh"
 # shellcheck source=/dev/null
 . "${SCRIPT_DIR}/lib/quarantine.sh"
+# shellcheck source=/dev/null
 . "${SCRIPT_DIR}/lib/issue-resolve.sh"
 
 usage() {
@@ -76,7 +77,7 @@ if [ "${#ARGS[@]}" -gt $((i + 1)) ] && [ "${ARGS[$i]}" = "on" ]; then
   B="${ARGS[$((i + 1))]}"; i=$((i + 2))
   if [ "${#ARGS[@]}" -gt "$i" ] && _is_src_flag "${ARGS[$i]}"; then BF="${ARGS[$i]}"; i=$((i + 1)); fi
 fi
-if [ -z "$B" ] || [ "${#ARGS[@]}" -ne "$i" ] || [ "${B#-}" != "$B" ]; then
+if [ -z "$B" ] || [ "${#ARGS[@]}" -ne "$i" ] || [ "${A#-}" != "$A" ] || [ "${B#-}" != "$B" ]; then
   printf 'depends: expected "<A> on <B>" got: %s\n' "${ARGS[*]}" >&2
   usage
 fi

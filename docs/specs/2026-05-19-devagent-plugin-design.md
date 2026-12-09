@@ -1413,7 +1413,8 @@ resolution, left to right:
    or with no issue token, it is a usage error (exit 2). A `--`-prefixed word
    right after a bare number that is neither flag (`--frok`) is not note
    text: when a person is present, ask; unattended, stop as for a usage
-   error. Scripts resolve the same way through `scripts/lib/issue-resolve.sh`
+   error. A lone `--` is not such a word: it still ends the positionals.
+   Scripts resolve the same way through `scripts/lib/issue-resolve.sh`
    before any guard keys on the issue, so the quarantine guard, state, logs
    and branch names only ever see full ids.
 3. Remaining tokens, joined with spaces, become `$NOTE`.
@@ -6368,7 +6369,7 @@ instead of writing the document; the view writes nothing.
 
 ### 13.5 Milestones (#734)
 
-`/devagent:milestones [project] [--issue <issue-id> | --all] [--json]`
+`/devagent:milestones [project] [--issue <issue> [--origin|--fork] | --all] [--json]`
 (`scripts/milestones.sh`, core `scripts/lib/milestones.py`) prints one row
 per dated event of each issue in scope, then per-issue spans. It is
 read-only: no `WBS.md`, devdoc, state or tracker write. It adds no tracker
@@ -6382,7 +6383,11 @@ the usage line on stderr, before any backend call): an unknown flag
 (`-x` or `--x`),
 an empty `--issue`, a bad token, `--issue` with `--all`, a second
 positional; also `--issue` naming no configured source (by `dir_prefix`,
-`parse_leaf`) and no `<devdoc>/<id>/checklist.md` (no backend call). Exit
+`parse_leaf`) and no `<devdoc>/<id>/checklist.md` (no backend call). A bare
+number (#1098) is the one existing `<dir_prefix><number>` directory, else the
+default source's id; `--origin` or `--fork` right after it picks the source,
+and a misplaced source flag is exit `2`. Exit `15`: the number names more
+than one existing directory (§6.1). Exit
 `1`: an unknown project, an unset or missing `devdoc_dir`, or a library
 failure. Exits `6`–`11`: trust refusals (`milestones` is a trust entry
 point). Exit `0`: the report printed, failed sources included. It is

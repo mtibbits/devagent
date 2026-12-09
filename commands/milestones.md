@@ -35,7 +35,8 @@ rows into the conversation. From that file print the header line, any
 `--issue <issue>` for one issue's rows. Exit `0`: the report printed; any
 `milestones: WARNING:` line on stderr names a source that failed, whose rows
 are missing (relay it). Exit `2`: a usage error, or `--issue` names no
-configured source and no checklist dir; print stderr and stop. Exits `6`–`11`:
+configured source and no checklist dir; print stderr and stop. Exit `15`: a
+bare number names more than one issue (see above). Exits `6`–`11`:
 a trust refusal; print stderr verbatim and stop. Exit `1`: an unknown project,
 an unset or missing `devdoc_dir`, or a library failure; print stderr.
 

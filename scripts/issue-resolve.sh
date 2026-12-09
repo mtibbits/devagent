@@ -48,10 +48,10 @@ usage() {
 if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then usage "expected two or three arguments, got $#"; fi
 project="$1" tok="$2" flag="${3-}"
 if [ -z "$project" ]; then
-  active_resolve_project_try "" 2>/dev/null || die "issue-resolve: no project given and none could be resolved"
+  active_resolve_project_try "" 2>/dev/null || die "no project given and none could be resolved"
   project="$ACTIVE_RESOLVED_PROJECT"
 fi
-config_is_project "$project" || die "issue-resolve: unknown project '$project'"
+config_is_project "$project" || die "unknown project '$project'"
 if [ "$#" -eq 3 ]; then
   case "$flag" in
     --origin|--fork) ;;

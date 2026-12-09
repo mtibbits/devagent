@@ -23,6 +23,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "${SCRIPT_DIR}/lib/active.sh"
 # shellcheck source=lib/history.sh
 . "${SCRIPT_DIR}/lib/history.sh"
+# shellcheck source=/dev/null
 . "${SCRIPT_DIR}/lib/issue-resolve.sh"
 
 usage() {

@@ -65,7 +65,9 @@ main() {
     || die "invalid issue id '$issue' (allowed: A-Za-z0-9 _ -)"
 
 trust_entry_check "park" "$project"
-issue_resolve_or_exit "park" "$project" "" "$issue" "$issue_flag" dir
+# the tree park acts on (its raw devdoc_dir), not project_devdoc_dir's
+issue_resolve_or_exit "park" "$project" "$(config_get_project_field "$project" devdoc_dir 2>/dev/null || true)" \
+  "$issue" "$issue_flag" dir
   issue="$IRES_ID"
 quarantine_guard "park" "$project" "$issue"
   local active devdoc

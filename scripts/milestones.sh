@@ -47,6 +47,7 @@ source "$SCRIPT_DIR/lib/state.sh"
 source "$SCRIPT_DIR/lib/active.sh"
 # shellcheck source=/dev/null
 source "$SCRIPT_DIR/lib/trust.sh"
+# shellcheck source=/dev/null
 source "$SCRIPT_DIR/lib/issue-resolve.sh"
 
 USAGE="usage: milestones.sh [project] [--issue <issue> [--origin|--fork] | --all] [--json]"

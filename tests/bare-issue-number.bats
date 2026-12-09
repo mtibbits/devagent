@@ -414,6 +414,10 @@ _cfg_set() { python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/config.to
   [ "$output" = "recorded: Issue-44 depends on Issue-Fork-45" ] || { echo "$output $stderr"; false; }
   run --separate-stderr "$S/depends.sh" --project wid 44 on --fork 45
   [ "$status" -eq 2 ]
+  # a source flag in A's place is refused too, never recorded as a node
+  run --separate-stderr "$S/depends.sh" --project wid --fork on 43
+  [ "$status" -eq 2 ]
+  ! grep -qF -- '--fork' "$f"
 }
 
 @test "depends 42 on Issue-42 is a self-dependency (3); both 42 dirs -> 15, nothing recorded" {

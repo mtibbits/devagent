@@ -44,7 +44,8 @@ This command receives positional arguments left-to-right:
    4. A `--`-prefixed word right after an all-digits token that is not
       `--origin` or `--fork` (a typo such as `--frok`) is not note text:
       when a person is present, ask what was meant; unattended, stop as for
-      a usage error.
+      a usage error. A lone `--` is not such a word: it ends the
+      positionals as below.
 3. Join remaining tokens with single spaces into `$NOTE` — free-form
    user intent.
 
