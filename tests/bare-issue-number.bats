@@ -331,3 +331,98 @@ DIR_ROWS=(branch commit analyze comments mergemr mergetoall cleanup ship park re
   [ -z "$(find "$DEVDOC" -name STUCK)" ] || bad+=" stuck"
   [ -z "$bad" ] || { echo "rows:$bad" >&2; false; }
 }
+
+# ---- catchup, history, depends, milestones (Task 8) ---------------------------
+
+_cfg_set() { python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/config.toml" "$1" "$2"; }
+
+@test "catchup 42 prints Catchup: wid / Issue-42" {
+  run --separate-stderr "$S/catchup.sh" wid 42
+  [ "$status" -eq 0 ] || { echo "$stderr"; false; }
+  [ "${lines[0]}" = "═══ Catchup: wid / Issue-42 ═══" ]
+  run --separate-stderr "$S/catchup.sh" wid 42 --frok
+  [ "$status" -eq 2 ]
+  run --separate-stderr "$S/catchup.sh" wid 43
+  [ "$status" -eq "$NF" ]
+  [ "$stderr" = "catchup: '43' names no issue for wid (tried: Issue-43)" ]
+}
+
+@test "catchup ../x and history ../x are refused and read nothing outside the devdoc" {
+  mkdir -p "$BATS_TEST_TMPDIR/devDoc/x"
+  printf '# OUTSIDE-SENTINEL\n' > "$BATS_TEST_TMPDIR/devDoc/x/issue.md"
+  printf -- '- [ ]  0. pull\n\n## Log\n- 2026-01-01 00:00  pull: OUTSIDE-SENTINEL\n' > "$BATS_TEST_TMPDIR/devDoc/x/checklist.md"
+  run --separate-stderr "$S/catchup.sh" wid ../x
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "catchup.sh: invalid issue id '../x' (allowed: A-Za-z0-9 _ -)" ] || { echo "$stderr"; false; }
+  [[ "$output$stderr" != *OUTSIDE-SENTINEL* ]]
+  run --separate-stderr "$S/history.sh" --project wid ../x
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "history: invalid issue id '../x' (allowed: A-Za-z0-9 _ -)" ] || { echo "$stderr"; false; }
+  [[ "$output$stderr" != *OUTSIDE-SENTINEL* ]]
+}
+
+@test "history 42 == history Issue-42" {
+  printf -- '- [x]  0. pull\n\n## Log\n- 2026-01-02 03:04  pull: fetched 42\n' > "$DEVDOC/Issue-42/checklist.md"
+  run --separate-stderr "$S/history.sh" --project wid Issue-42
+  [ "$status" -eq 0 ] && [[ "$output" == *"fetched 42"* ]]
+  local a="$output"
+  run --separate-stderr "$S/history.sh" --project wid 42
+  [ "$status" -eq 0 ] && [ "$output" = "$a" ]
+  _fork
+  mkdir "$DEVDOC/Issue-Fork-42"
+  run --separate-stderr "$S/history.sh" --project wid 42 --origin
+  [ "$status" -eq 0 ] && [ "$output" = "$a" ]
+  run --separate-stderr "$S/history.sh" --project wid --frok 42
+  [ "$status" -eq 2 ]
+  run --separate-stderr "$S/history.sh" --project wid 42 --frok
+  [ "$status" -eq 2 ]
+  run --separate-stderr "$S/history.sh" --project wid 42
+  [ "$status" -eq "$AMB" ]
+}
+
+@test "history and depends resolve a bare number in the DEVAGENT_TEST_DEVDOC tree" {
+  local alt="$BATS_TEST_TMPDIR/altdoc"
+  mkdir -p "$alt/Issue-42"
+  printf -- '- [x]  0. pull\n\n## Log\n- 2026-01-02 03:04  pull: ALT-TREE\n' > "$alt/Issue-42/checklist.md"
+  rm -rf "$DEVDOC/Issue-42"
+  DEVAGENT_TEST_DEVDOC="$alt" run --separate-stderr "$S/history.sh" --project wid 42
+  [ "$status" -eq 0 ] && [[ "$output" == *ALT-TREE* ]] || { echo "rc=$status $stderr"; false; }
+  _fork
+  mkdir -p "$DEVDOC/Issue-Fork-42"
+  DEVAGENT_TEST_DEVDOC="$alt" run --separate-stderr "$S/depends.sh" --project wid 42 on Issue-7
+  [ "$status" -eq 0 ] || { echo "$stderr"; false; }
+  [ "$output" = "recorded: Issue-42 depends on Issue-7" ]
+}
+
+@test "depends 42 on 43, neither pulled, records the default-source ids" {
+  rm -rf "$DEVDOC/Issue-42"
+  local f="$DA_HOME/state/wid.depends.toml"
+  run --separate-stderr "$S/depends.sh" --project wid 42 on 43
+  [ "$status" -eq 0 ] || { echo "$stderr"; false; }
+  [ "$output" = "recorded: Issue-42 depends on Issue-43" ]
+  grep -qx '\[Issue-42\]' "$f"
+  grep -q '"Issue-43"' "$f"
+  ! grep -qE '^\[[0-9]+\]' "$f"
+  # default_issue_source = "fork" records the fork ids
+  rm -f "$f"
+  _fork
+  _cfg_set project.wid.default_issue_source fork
+  run --separate-stderr "$S/depends.sh" --project wid 42 on 43
+  [ "$status" -eq 0 ] || { echo "$stderr"; false; }
+  [ "$output" = "recorded: Issue-Fork-42 depends on Issue-Fork-43" ]
+  run --separate-stderr "$S/depends.sh" --project wid 44 --origin on 45 --fork
+  [ "$output" = "recorded: Issue-44 depends on Issue-Fork-45" ] || { echo "$output $stderr"; false; }
+  run --separate-stderr "$S/depends.sh" --project wid 44 on --fork 45
+  [ "$status" -eq 2 ]
+}
+
+@test "depends 42 on Issue-42 is a self-dependency (3); both 42 dirs -> 15, nothing recorded" {
+  run --separate-stderr "$S/depends.sh" --project wid 42 on Issue-42
+  [ "$status" -eq 3 ]
+  _fork
+  mkdir "$DEVDOC/Issue-Fork-42"
+  DEVAGENT_UNATTENDED=1 run --separate-stderr "$S/depends.sh" --project wid 42 on 43
+  [ "$status" -eq "$AMB" ]
+  [ ! -s "$DA_HOME/state/wid.depends.toml" ]
+  [ -z "$(find "$DEVDOC" -name STUCK)" ]
+}

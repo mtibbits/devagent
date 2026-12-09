@@ -23,25 +23,32 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "${SCRIPT_DIR}/lib/active.sh"
 # shellcheck source=lib/history.sh
 . "${SCRIPT_DIR}/lib/history.sh"
+. "${SCRIPT_DIR}/lib/issue-resolve.sh"
 
 usage() {
   cat <<'EOF' >&2
 Usage:
-  /devagent:history [--project P] [Issue-NNN]
+  /devagent:history [--project P] [issue [--origin|--fork]]
 EOF
   exit 2
 }
 
 PROJECT=""
 ISSUE=""
+ISSUE_FLAG=""
+prev=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --project) PROJECT="$2"; shift 2 ;;
-    --project=*) PROJECT="${1#--project=}"; shift ;;
+    --project) PROJECT="$2"; prev=""; shift 2 ;;
+    --project=*) PROJECT="${1#--project=}"; prev=""; shift ;;
     -h|--help) usage ;;
-    Issue-*) ISSUE="$1"; shift ;;
-    *) ISSUE="$1"; shift ;;
+    # #1098: a source flag belongs to the issue positional just before it.
+    --origin|--fork)
+      if [ "$prev" != issue ] || [ -n "$ISSUE_FLAG" ]; then usage; fi
+      ISSUE_FLAG="$1"; prev=""; shift ;;
+    -?*) usage ;;
+    *) ISSUE="$1"; prev=issue; shift ;;
   esac
 done
 
@@ -51,6 +58,15 @@ if [ -z "${PROJECT}" ]; then
   printf 'history: no project (pass --project, set DEVAGENT_ACTIVE_PROJECT, or configure one)\n' >&2
   usage
 fi
+
+# #1098: the id names a directory; refuse a malformed one before any read
+# (the #1047 park refusal), then resolve a bare number to its one full id.
+if [ -n "${ISSUE}" ] && ! _state_issue_id_ok "${ISSUE}"; then
+  printf 'history: invalid issue id '"'"'%s'"'"' (allowed: A-Za-z0-9 _ -)\n' "${ISSUE}" >&2
+  exit 2
+fi
+issue_resolve_or_exit "history" "${PROJECT}" "" "${ISSUE}" "${ISSUE_FLAG}" dir
+ISSUE="$IRES_ID"
 
 # #239: propagate the resolver's die (it exits only the $(...) subshell, leaving
 # the parent with DEVDOC="" → a redundant second 'devdoc dir not found:' line).

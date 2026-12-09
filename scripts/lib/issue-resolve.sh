@@ -45,7 +45,7 @@ _IRES_LIB_DIR="${BASH_SOURCE[0]%/*}"
 # (tests/quarantine-entry.bats holds it equal to the scripts, both directions).
 # shellcheck disable=SC2034  # read by the census
 ISSUE_RESOLVE_POINTS=(quarantine-check resume switch branch commit analyze comments
-  mergemr mergetoall cleanup ship park revise)
+  mergemr mergetoall cleanup ship park revise catchup history depends milestones)
 
 _ires_need() {
   if ! declare -F issue_source_take_flag >/dev/null || ! declare -F issue_source_default >/dev/null; then

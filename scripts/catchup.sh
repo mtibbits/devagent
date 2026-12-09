@@ -19,6 +19,8 @@ source "$PLUGIN_ROOT/scripts/lib/active.sh"
 source "$PLUGIN_ROOT/scripts/lib/checklist.sh"
 # shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/log.sh"
+# shellcheck source=/dev/null
+source "$PLUGIN_ROOT/scripts/lib/issue-resolve.sh"
 
 _print_issue_title() {
   local issue_md="$1"
@@ -45,8 +47,14 @@ main() {
   [[ -n "$project" ]] || die "project required"
   config_is_project "$project" || die "unknown project '$project'"
 
+  # #1098: the id names a directory; refuse a malformed one before any read
+  # (the #1047 park refusal), then resolve a bare number in that tree.
+  [[ -z "$issue_arg" ]] || _state_issue_id_ok "$issue_arg" \
+    || die "invalid issue id '$issue_arg' (allowed: A-Za-z0-9 _ -)"
   local issue issue_dir devdoc
   devdoc="$(config_get_project_field "$project" devdoc_dir)"
+issue_resolve_or_exit "catchup" "$project" "$devdoc" "$issue_arg" "${3:-}" dir strict
+  issue_arg="$IRES_ID"
   if [[ -n "$issue_arg" ]]; then
     issue="$issue_arg"
     issue_dir="${devdoc%/}/$issue"
