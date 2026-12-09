@@ -385,7 +385,9 @@ tracker.
   failure marks the step stuck. A project may opt in to re-recording the
   head without a fresh check after a merge-forward that only re-applies
   git's own merge of the base, plus keeping both sides of a conflict in a
-  declared append-only file. {refines: SR-15}
+  declared append-only file. Each run records its verdict with the head,
+  baseline, tree state, inputs, model and report it read, and keeps the
+  earlier report. {refines: SR-15}
 - FR-142: Before dispatching the preship verifier, devagent stops on evidence the verifier would fail and reports MR-body claims that differ from the branch, so the session can correct them; the preflight never passes the step. {refines: SR-18}
 - FR-39: Preship fails evidence from a platform the operator did not
   declare, a suite that could not be run, and an evidence block whose lines
@@ -500,8 +502,8 @@ tracker.
 - FR-60: devagent's revise appends a new revision block that lists the
   re-run steps as pending and restarts at draft, keeps every earlier block
   and the shared log, refuses until the revision's comments are fetched, and
-  clears preship's verified head, and how it was recorded, so a merge needs
-  a fresh preship.
+  clears preship's verified head, and how it was recorded, and the preship
+  verdict record, so a merge needs a fresh preship.
   {refines: SR-8}
 - FR-61: A re-draft reads the pending reviewer comments as feedback the new
   plan must address, then clears the pending pointer and keeps the comments.
@@ -1068,8 +1070,9 @@ Partly delivered. A requirement here that is not built yet starts with
 - EI-22: The launcher notifications file and unattended marker: devagent
   delivers the version-1 line format, its one locked appender, the rotation
   under that lock, and the function that reads the marker a launcher sets;
-  the hold (#962) appends `hold` lines; and (planned) the other writers
-  append `notify`, `answered` and `stuck` lines for the launcher to read.
+  the hold (#962) appends `hold` lines and the answer (#964) appends `answered` lines;
+  and (planned) the other writers append `notify` and `stuck` lines for the
+  launcher to read.
 - EI-23: The ticket screen and signing keys (planned): devagent passes staged
   ticket text to an isolated model process and parses its verdict against a
   strict grammar, and verifies security-key signatures posted on the tracker.

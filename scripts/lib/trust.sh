@@ -11,13 +11,17 @@
 #
 # shellcheck shell=bash
 
-_TRUST_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# #1199: no subshell when paths.sh is already sourced (devagent_dir_of)
+if declare -F devagent_dir_of >/dev/null; then devagent_dir_of _TRUST_LIB_DIR "${BASH_SOURCE[0]}"; else _TRUST_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; fi
 # shellcheck source=/dev/null
 source "$_TRUST_LIB_DIR/trust-locate.sh"
 # shellcheck source=/dev/null
 source "$_TRUST_LIB_DIR/refusals.sh"
+# Issue-1050: the guard names every paths.sh function this file and its
+# callers rely on (#1199 added plugin_root_into and devagent_dir_of)
 # shellcheck source=/dev/null
-declare -F plugin_root >/dev/null || source "$_TRUST_LIB_DIR/paths.sh"
+{ declare -F plugin_root && declare -F plugin_root_into && declare -F devagent_dir_of; } >/dev/null \
+  || source "$_TRUST_LIB_DIR/paths.sh"
 # shellcheck source=/dev/null
 { declare -F config_get_project_field && declare -F worktree_root_rule \
     && declare -F config_prime_each && declare -F config_prime_clear \
@@ -47,7 +51,7 @@ TRUST_ENTRY_POINTS=(
   checklist-advance checklist-init checklist-log checklist-mark checklist-stuck
   checklist-unstuck commit branch spike promote-potholes
   migrate-checklist-numbering wbs-update statusreport wbs-init doctor
-  quarantine-check milestones wbs-estimate
+  quarantine-check milestones wbs-estimate answer
 )
 
 _TRUST_KINDS=" digest file scope id val "

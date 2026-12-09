@@ -148,16 +148,30 @@ $HOME/d
   [ "$(_spawns get-many)" -eq 1 ] && [ "$(_spawns get)" -eq 2 ] && [ "$(_spawns)" -eq 3 ] || { cat "$LOG"; false; }
 }
 
-@test "prime: a batch that fails (LF in a value; a shim exiting 3) stores nothing, every read equals the unprimed read, CONFIG_MANY_* untouched" {
+@test "prime: a CR-tail value is not stored and reads per key, an LF value hits, no warning; a batch that fails (a shim exiting 3) stores nothing; every read equals the unprimed read, CONFIG_MANY_* untouched" {
   _edge
-  printf '[project.lf]\nsource_dir = "a\\nb"\n' >> "$DA_HOME/config.toml"
+  # #1199: the LF value rides get-each's E record and is stored; the CR-tail
+  # value (its text ends in CR, which $( … ) captures by platform) is not
+  printf '[project.lf]\nsource_dir = "a\\nb"\n[project.crt]\nsource_dir = "c\\r"\n' >> "$DA_HOME/config.toml"
   _sh "$_DUMP"
   local ref="$output"
   _sh "config_prime_each source_dir devdoc_dir worktree_root permissions.transition_issue; $_DUMP"
   [ "$status" -eq 0 ] || { echo "$stderr"; false; }
   [ "$output" = "$ref" ] || { diff <(echo "$ref") <(echo "$output"); false; }
-  [ "$stderr" = "bash: WARNING: config_prime_each: get-each failed (rc 3); reading per key" ] || { echo "stderr=$stderr"; false; }
-  [ "$(_spawns get-each)" -eq 1 ] && [ "$(_spawns get)" -gt 40 ] || { cat "$LOG"; false; }
+  [ -z "$stderr" ] || { echo "stderr=$stderr"; false; }
+  [ "$(_spawns get-each)" -eq 1 ] && [ "$(_spawns get)" -eq 1 ] && [ "$(_spawns)" -eq 2 ] || { cat "$LOG"; false; }
+  [ "$(awk -F'\t' '$1 == "py" && $3 == "get" {print $NF}' "$LOG")" = project.crt.source_dir ] || { cat "$LOG"; false; }
+  # config_prime_keys likewise: the LF field hits, the CR-tail field reads per key
+  _sh 'config_get_project_field lf source_dir; config_get_project_field crt source_dir
+       config_get_project_field crt devdoc_dir || echo rc=$?'
+  ref="$output"
+  _sh 'config_prime_keys lf source_dir; config_get_project_field lf source_dir
+       config_prime_keys crt source_dir devdoc_dir; config_get_project_field crt source_dir
+       config_get_project_field crt devdoc_dir || echo rc=$?'
+  [ "$status" -eq 0 ] && [ -z "$stderr" ] || { echo "rc=$status stderr=$stderr"; false; }
+  [ "$output" = "$ref" ] || { printf '%s\n' "$output" "---" "$ref" | od -c; false; }
+  [[ "$output" == $'a\nb\nc'* ]] && [[ "$output" == *$'\nrc=1' ]] || { printf '%s\n' "$output" | od -c; false; }
+  [ "$(_spawns get-many)" -eq 2 ] && [ "$(_spawns get)" -eq 1 ] && [ "$(_spawns)" -eq 3 ] || { cat "$LOG"; false; }
   # a python3 that exits 3 for every batch verb
   _edge
   local real

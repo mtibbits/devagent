@@ -3,7 +3,7 @@
 devAgent is a Claude Code plugin that runs development work through a fixed,
 auditable issue workflow and keeps all of its state on disk — so you can switch
 between issues, or hand one to a fresh session, without losing context. It
-provides **63 slash commands** driving a **25-step workflow** (22 mandatory steps + 3 optional), works against
+provides **64 slash commands** driving a **25-step workflow** (22 mandatory steps + 3 optional), works against
 GitHub, GitLab, and JIRA issue trackers and GitHub and GitLab code forges (JIRA
 is tracker-only; pair it with either forge), and layers capture + issue red-team,
 revision, WBS, and status-report subsystems on top of the core loop.
@@ -168,6 +168,7 @@ All commands live under the `/devagent:` namespace.
 | `history` / `grep` | Chronological log / search across per-issue artifacts |
 | `depends` | Record or list issue dependencies |
 | `park` / `resume` / `switch` | Park, reactivate, or swap the active issue in one step; `park --reason "<text>"` logs why |
+| `answer` | Record the operator's answer to an operator question and put the held step back in line (`--finish` completes one that stopped part-way); operator-only |
 | `use` | Deliberately switch the active project (the one arg-driven pointer writer) |
 | `sync` | Async merge detection — fires `on_merge` for issues merged outside this session |
 | `stuck` / `unstuck` | Mark the current step stuck (with a reason) / clear it and resume |
@@ -198,7 +199,7 @@ directly. `checklist-init`, `checklist-mark`, `checklist-advance`,
 
 > The 25 numbered step commands above (22 mandatory + the optional `1 research`,
 > `3 spike`, and `19 mergetoall` steps), plus `next` / `revise` / `comments`, together with the tables in this
-> section, are the full set of 63 slash commands (60 commands + 3 user-invocable
+> section, are the full set of 64 slash commands (61 commands + 3 user-invocable
 > skills — `next`, `capture`, `ship`; #452).
 
 ## Concurrent sessions
@@ -245,7 +246,15 @@ table) until the answer is recorded. Rules for the session:
 commands that could undo the hold (pull, switch, resume, revise, unstuck,
 checklist-unstuck, stuck, checklist-stuck) refuse it with the same exit, sync
 leaves its held row `[?]`, reap skips it, and `/devagent:portfolio --ready`
-leaves it out (#963). No step calls `hold.sh` until #964 lands.
+leaves it out (#963). The operator answers with `/devagent:answer <project> <issue> [NN] [<option-id>] [--text-file <path>]`:
+it records the reply in the question's `## Answer` block, performs the chosen
+option's action, returns the held row (`[P]` for a parked issue), moves the
+STUCK into the issue's `questions/` history, appends one `answered` line for
+a launcher, and prints `/devagent:resume <project> <issue>` for an operator
+who runs no launcher. `--finish` completes an answer that stopped part-way.
+Only the operator answers: the model cannot invoke the command, it refuses in
+an unattended session, and the session records a reply the operator gave in
+it with `--in-session`.
 
 **What waits on the operator (#1244).** `/devagent:where` and
 `/devagent:status` list it for the active issue and for each parked one:
@@ -262,9 +271,9 @@ bash scripts/answer-for-step.sh <project> <issue> <step> [--blocking | --notify-
 
 which prints the record's path and the chosen option, or nothing, and writes
 nothing; exit 1 means it could not tell (for example, the questions cannot be
-listed or the checklist log cannot be read), and exit 2 a wrong call. Until #964
-adds the answer command, an answer exists only where one was written by hand;
-the hand remedies are in `skills/next/references/operator-questions.md`.
+listed or the checklist log cannot be read), and exit 2 a wrong call. The hand
+remedies, for a question dropped unanswered or an answer `--finish` cannot
+complete, are in `skills/next/references/operator-questions.md`.
 
 A launcher can also ask whether a session it started is still making progress
 (#932):
@@ -727,7 +736,9 @@ has no UTF-8 locale, so a bare `bats tests/` reports the condition rather than
 hiding it — and it asserts both platform branches above, so it is not vacuous
 on either.
 
-CI (`.github/workflows/test.yml`) runs the bats files as four shards, each with
+CI (`.github/workflows/test.yml`) runs the bats files as fourteen shards, placed
+by cost from `scripts/ci/suite-weights.txt` and gated by the one `bats shards`
+check (a new file needs no row: it weighs 15 s), each with
 `bats --timing --jobs 2 --no-parallelize-within-files`: files in a shard run
 concurrently, tests within a file serially (`tests/README.md`, "Suite timing",
 says how to read the per-test times it logs). A test may therefore not depend on

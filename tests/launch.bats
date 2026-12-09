@@ -9,6 +9,7 @@ bats_require_minimum_version 1.5.0   # run --separate-stderr
 
 load 'lib/bats-helpers'
 load 'lib/launch-fixture'
+. "$(dirname "$BATS_TEST_FILENAME")/lib/changelog-text.bash"
 
 setup() {
   launch_setup
@@ -790,8 +791,10 @@ _hosts_section() {
   grep -qF 'launch_table.py' "$spec"
 }
 
-@test "docs: the changelog fragment names the command" {
-  grep -qF '/devagent:launch' "$PLUGIN_ROOT/changelog.d/1152.md"
-  # The bold title may wrap, as other fragments' do.
-  tr '\n' ' ' < "$PLUGIN_ROOT/changelog.d/1152.md" | grep -qE '^- \*\*Added: [^*]*\(#1152\)\.\*\*'
+@test "docs: the changelog entry names the command" {
+  local cl; cl="$(changelog_text "$PLUGIN_ROOT")"
+  [[ "$cl" == *'/devagent:launch'* ]]
+  # The bold title may wrap, as other entries' do.
+  local flat="${cl//$'\n'/ }" re='- \*\*Added: [^*]*\(#1152\)\.\*\*'
+  [[ "$flat" =~ $re ]]
 }

@@ -32,7 +32,8 @@
 #
 # shellcheck shell=bash
 
-_SOW_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# #1199: no subshell when paths.sh is already sourced (devagent_dir_of)
+if declare -F devagent_dir_of >/dev/null; then devagent_dir_of _SOW_LIB_DIR "${BASH_SOURCE[0]}"; else _SOW_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; fi
 # shellcheck source=/dev/null
 declare -F plugin_root >/dev/null || source "$_SOW_LIB_DIR/paths.sh"
 # shellcheck source=/dev/null
@@ -57,6 +58,8 @@ declare -F log_append >/dev/null || source "$_SOW_LIB_DIR/log.sh"
 declare -F state_issue_get >/dev/null || source "$_SOW_LIB_DIR/state.sh"
 # shellcheck source=/dev/null
 declare -F state_ctx_set_many >/dev/null || source "$_SOW_LIB_DIR/active.sh"
+# shellcheck source=/dev/null
+declare -p PRESHIP_RECORD_KEYS >/dev/null 2>&1 || source "$_SOW_LIB_DIR/preship-report.sh"   # #1240
 
 # The form comments.json takes when the read failed: nothing is trusted and
 # the comment count is unknown.
@@ -359,7 +362,8 @@ _sow_note() {
 #     pending_comments_file is unset (revise.sh appended its block and
 #     failed before its state write), the rest of that write: pending_comments_file
 #     set to that file, and last_step, last_step_name, verified_head,
-#     preship_pin_head and verified_by reset as revise.sh resets them;
+#     preship_pin_head, verified_by and the preship record (#1240's eleven
+#     PRESHIP_RECORD_KEYS) reset as revise.sh resets them;
 #     then H' written.
 #   5 anchor draft [x]: state `revision` set to N; the change line appended
 #     to revisions/r<N>/comments.md (once); revise.sh <project> <issue_id>
@@ -381,7 +385,7 @@ _sow_note() {
 sow_baseline() {
   local project="$1" issue_id="$2" dir="$3" new="$4" scaffolded="${5:-}" old="" cl="$3/checklist.md" msg
   local root="${PLUGIN_ROOT:-$(cd "$_SOW_LIB_DIR/../.." && pwd)}"
-  local n anchor glyph rule rc=0 cur pending prev
+  local n anchor glyph rule rc=0 cur pending prev k
   local -a upd=()
   SOW_RULE=""
   [ "${TRUST_IN_SCOPE:-0}" = 1 ] || return 3
@@ -449,9 +453,11 @@ sow_baseline() {
     pending="$(state_issue_get "$project" "$issue_id" pending_comments_file)" || pending=""
     if [ -z "$pending" ] && [ -f "$prev" ] && grep -qxF -- "$msg" "$prev"; then
       # revise.sh's own state write, which was lost: the same keys (#414's
-      # step pointer, #885's verified head and pin, #1125's verified_by).
+      # step pointer, #885's verified head and pin, #1125's verified_by, #1240's
+      # preship record).
       upd+=(str pending_comments_file "$prev" int last_step 0 str last_step_name "" \
         str verified_head "" str preship_pin_head "" str verified_by "")
+      for k in "${PRESHIP_RECORD_KEYS[@]}"; do upd+=(str "$k" ""); done
     fi
   fi
   # In a subshell: state.sh dies on a failed write, and this one must exit 10.

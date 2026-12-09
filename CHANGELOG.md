@@ -28,6 +28,314 @@ compiles the files into its dated section.
 
 ## [Unreleased]
 
+## [4.0.0] — 2026-12-08
+
+A major release because two trust-policy changes are breaking (#716, #717):
+a trust policy must now name its `approval` and its `screen_model`, and a
+policy that lacks either is refused at every entry. A project without a
+trust policy is unaffected. Both entries are marked `Changed (breaking)`
+below, with the keys to add. Also changed: devagent's most-run commands,
+its guard hooks and the trust entry check start fewer processes and read
+`config.toml` once; the three checking agents, draft's planner and step 15's
+reviewer run tool-limited; CI runs the bats suite as fourteen cost-placed
+shards and the Git Bash job as three; and commands refuse a held issue, with
+portfolio schema 1.4 leaving held, stuck and parked issues out of `--ready`.
+Added: `/devagent:launch --list`; estimates recorded at scope, copied onto the
+WBS leaf at tighten and compared with the actuals at impact; a `platform` key
+on WBS leaves; what waits on the operator in `where` and `status`; a suite
+timing tool; `cost-report --since`; and the watchdog kill record. Fixed: STUCK
+headers from every writer agree, a STUCK in an older revision block is seen,
+and steps 8 and 24 neither overwrite ignored files nor cut a second branch on
+a revision.
+
+- **Added: a suite timing tool and per-test times in CI (#1266).** For
+  contributors: `scripts/ci/suite-timing.sh` measures what the test suite costs
+  per file, per test and per CI shard, and only observes. `profile` and `report`
+  time each bats file alone, `setup-cost` splits each test's cost into setup and
+  overhead, `host` prints CPU facts and load, `ci-shards` gives the shard walls
+  of green CI runs, and `ci-files` gives one CI run's per-file summed test
+  times. The CI bats shards now run with `--timing`, and a non-gating `Host
+  facts` step logs each runner's CPU and load; shard names, membership and
+  flags that decide scheduling are unchanged. A dated local baseline, the
+  twenty slowest files, setup costs and the CI shard table are in
+  `tests/README.md`, "Suite timing"; the full per-file table is
+  `scripts/ci/suite-times.txt`. Linux only.
+
+- **Added: `where` and `status` show what waits on the operator (#1244).** For the active issue and each parked one, `/devagent:where` and `/devagent:status` now list an issue held on a question as `held:` (the STUCK path, the mark of the held step's row, the reason and the answer line), each question record not yet answered as `open question:`, an answer that was started and not finished as `unfinished answer:` with the line that finishes it, and a record that cannot be read as `unreadable question:`. `where` no longer prints its `Run /devagent:next` hint for a held active issue, or when the current step has an unfinished or unreadable blocking record; with no question both commands print what they printed before. A question now has one state, `open`, `unfinished` or `done`, which `question_state` reads from its `## Answer` block, and `question_answer_value`, `question_list` and `answer_for_step` read a key of the block, an issue's questions and the answer a step has yet to act on. The new read-only `scripts/answer-for-step.sh <project> <issue> <step> [--blocking | --notify-only]` prints that answer as `<record path><TAB><option id | (none)>`, or nothing, and exits 0; exit 2 is a usage error (a step the issue's checklist does not name included) and exit 1 means it could not tell (an `Option:` value that is not an option id included). Once a step logs `acted on question <NN> (<option>)`, the answer is not returned again. `question_action_perform_held` performs an option's action for a caller that already holds the question lock. Until #964 adds the answer command, an answer exists only where one was written by hand. Spec §5.3, §6.5 and §7.6.
+
+- **Changed: an unfinished answer is never asked again (#1244).** `scripts/hold.sh` refuses a step that has a blocking question record with a `## Answer` block and no `Done:` line (`unfinished`), or one it cannot read (`unreadable`), with exit 2 and nothing written. `/devagent:next` stops on the same record before it dispatches the step: it prints `UNFINISHED ANSWER: <path>` and a `Finish:` line (or `UNREADABLE QUESTION: <path>`), and exits 0 in an interactive session and `operator-question` in an unattended one. For a question STUCK that has an answer, `next` now prints `UNFINISHED ANSWER:` in place of `OPERATOR QUESTION:` and runs no hold; its exit is still `operator-question`. Only a line that is exactly `## Answer` now counts as an answer; a heading that merely starts with it, such as `## Answers`, no longer does. A notify-only record neither refuses nor stops. Until #964, the hand remedy is in `skills/next/references/operator-questions.md`. Spec §5.3 and §7.2.
+
+- **Changed: the guard hooks exit from a stamp when their guard is off (#1234).** git-guard, active-pointer-guard, commit-guard and preship-dirty-tree now decide "off" from a per-guard-and-pin stamp under `state/hook-stamps/`, with builtins only, before parsing `config.toml` and before reading stdin; with a fresh stamp a disabled guard starts no process after bash. A stamp is trusted only while it is strictly newer than `config.toml` and `state/_active.toml`, names its guard and pin, and is under 600 s old, so an edit that enables a guard takes effect on the next call. A config put in place with an old mtime (or a clock step) can stay hidden for up to 600 s; `/devagent:doctor` now clears the stamps on every run, which forces a rebuild. `tests/tools/hook-bench.sh` times the hooks against a bare-bash floor.
+
+- **Added: cost-report --since skips sessions written before the issue began (#1229).** `cost-report.sh --since <date-or-time>` does not read a session whose transcript and every file under its `subagents/` dir were last written more than one day (a fixed margin) before the anchor; a stat or listing error reads the session. It accepts a date, or `YYYY-MM-DDTHH:MM[:SS]` with `Z`, `±HH:MM` or no offset (read as UTC), with surrounding whitespace stripped; unlike `milestones.py`'s grammar it refuses offset hours past 23 or minutes past 59. One stderr line, `cost-report: since <anchor>: N session(s) not read`, counts them, apart from `cost-report: skipped`. A malformed value, `--since` without `--issue`, and `--since` with `--overhead` exit 2. The impact step (22) passes `issue.md`'s `- Created:` value and records `- Workflow cost window:` in `impact.md`; it uses only a header value of the anchor's form; with no such value, on the `disk` issue backend (whose Created can be a file's modification date), or when the `--since` run exits 2, it reads every session as before. Side effects: the `(no project)/<Issue-N>` pair can shrink; a project named only in a skipped file's dispatch headers and absent from `config.toml` is no longer known, so a command typed with it is charged to the pair in force, which can be the target pair; calls charged to `<Issue-N>` before its Created date minus one day (a fork #N pooled into the same pair, or a failed tokenless pull of #N, #1099) fall outside the window.
+
+- **Changed: step 15's reviewer runs as a read-only, tool-limited agent (#1222).**
+  `/devagent:review` now dispatches its reviewer as `devagent:branch-reviewer`
+  (new `agents/branch-reviewer.md`) on the superpowers path, the fallback and the 5a
+  re-dispatch, overriding `superpowers:requesting-code-review`'s `general-purpose` line.
+  The agent carries the checkers' `tools:` allowlist and Write/Edit denial and pins no
+  model or effort, so review keeps its tier-or-inherit dispatch. Side effect: the
+  reviewer cannot use Write, PowerShell, MCP tools, Agent, Skill or Artifact, and writes
+  probe scripts through a Bash heredoc instead.
+
+- **Changed: draft's dispatched planner runs as a tool-limited agent (#1221).**
+  Every step-2 planner dispatch now uses `subagent_type: devagent:plan-drafter`,
+  a new agent in `agents/plan-drafter.md`, instead of `general-purpose`. Its
+  `tools:` list is the checking agents' list plus Write and Edit, so planner
+  calls no longer carry tool schemas such as Artifact, Agent and Skill. The
+  agent pins no model and no effort: the contract's rc table still supplies
+  the tier, and an operator-instructed dispatch still runs at the session
+  model. A session that loaded its agents before the update rejects the
+  agent type; the draft then stops (restart the session, or instruct "plan
+  inline") rather than falling back to `general-purpose`. Side effects: the
+  planner no longer gets PowerShell (on Windows; Bash remains), NotebookEdit,
+  MCP tools, Agent, Skill or Artifact; its system prompt is now the agent's
+  short pointer to the draft dispatch contract instead of `general-purpose`'s;
+  and every session's agent listing gains one line for the new agent.
+
+- **Changed: the three checking agents carry an explicit tool list (#1220).**
+  `agents/plan-improver.md`, `agents/redteam-reviewer.md` and
+  `agents/preship-verifier.md` now name a `tools:` allowlist: Bash, Read,
+  Grep, Glob, ToolSearch, SubagentHandback, Monitor, TaskStop and WebFetch.
+  The `disallowedTools: Write, Edit, NotebookEdit` line is kept, so a harness
+  that ignores `tools:` still denies the write tools. Improve, redmr and
+  preship checker calls no longer carry tool schemas the checkers never use.
+  Side effects: those checkers no longer get PowerShell (on Windows; Bash
+  remains), MCP tools, Agent, Skill, Artifact, or a tool the harness adds
+  later unless it injects that tool regardless of `tools:` (as it does
+  `advisor` and `DeferredToolPlaceholder` today). The
+  `disallowed-tools-enforced` smoke rung now records each run's resolved
+  tool list, payload and first-call context per host; its baseline holds
+  the figures.
+
+- **Changed: devagent's most-run commands start fewer processes (#1199).** Each config key read started `python3` once, and each library's self-location and each `plugin_root` call cost a subshell and a `dirname`. In Git Bash on Windows a fork costs 25 to 50 times what it costs on Linux, so these dominated a command's time. Now `config_is_project`, which most commands that name a project run first (`status.sh` does not), reads all of `config.toml` with one start of the new read-only `_toml.py dump`, and `config_get`, `config_get_project_field` and `config_list_projects` answer from that read for the rest of the run. Each answer first re-reads the file's text and is used only while the text is unchanged, so a value written during the run, from any shell or process, is read back. The plugin root is derived from `paths.sh`'s own path without a subshell (when it was reached by a canonical path), the libraries locate themselves without a subshell, and `checklist.sh` resolves a revision block in one `awk` run. On the counting bench's fixture (Linux strace, 2 and 10 projects, no trust policy), `next.sh`'s hand-off to a skill-backed step fell from 10 `python3` starts and 98 forks to 4 and 54; `checklist-advance.sh` from 22 forks to 13, `checklist-log.sh` 14 to 9, `checklist-mark.sh` 18 to 9 and `checklist-stuck.sh` 42 to 26, none starting `python3`. Output, exit codes and messages are unchanged, `plugin_root`'s output included, except: `config_is_project ''` on a config with a `[project.""]` table now returns 1 (it returned 0; every caller skips an empty name), and gawk's invalid-multibyte warning on a checklist row cites a different awk program line. `_toml.py get-each` and `get-many` now carry a value holding a line break or CR as an escaped `E` record instead of refusing the whole call, so `template.sh list` and the scope guard no longer warn "get-many failed (rc 3)" or "get-each failed (rc 3)" for such a value and read it in the batch; a value holding a NUL beside a line break is still refused. `tests/bench/command-starts.sh` counts each command's `python3` starts, forks (where a Linux `strace` exists) and programs.
+
+- **Changed: the Git Bash CI job runs in shards behind one check (#1197).** For contributors: `.github/workflows/gitbash.yml` now splits the `gitbash`-tagged test files across Windows shard jobs, balanced by the per-file times in `scripts/ci/gitbash-times.txt`, sized so each shard fits its 30-minute limit again. The check name is still `Git Bash tagged files`: a gate job reports it, pending from the start of the run and green only when every shard succeeded. A tagged file with no row in the table still runs, weighted 60 s; the table's header says how to refresh it. To retry a red check, re-run failed jobs, not a single shard.
+
+- **Added: `/devagent:launch --list`, every Claude session on every machine in
+  one table (#1152).** It lists the interactive and background sessions on
+  this machine and on each machine named in a new `[hosts.<name>]` table
+  (`hostname`, optional `ssh`), asking every machine at once over one ssh call
+  with host-key checking enforced, each bounded at 20 s. Background sessions
+  that are blocked or failed are flagged and listed first, with the command to
+  resume or remove them printed for the operator. `[launch] ssh_program` picks
+  the ssh program (Windows OpenSSH is the Git Bash default). An invalid table
+  is refused, one line per violation, before anything runs. `--watch [SECS]`
+  redraws in a terminal only: the slash command prints the script to run.
+  Nothing reads the new tables but this command, so no existing config
+  changes behaviour.
+
+- **Added: a `platform` key on WBS leaves records the operating system an issue must run on (#1146).** Write `{platform: windows}`, `linux` (any Linux, WSL included) or `macos` on a `WBS.md` row; a `[list]` of distinct values such as `[windows, linux]` means the issue needs a run on every platform listed and is done by hand, and an absent key means any platform can finish it. A child row does not inherit its parent's value. devagent acts on nothing: `meta` keeps the value as written and the portfolio publishes it there, for a reader such as a worker queue to use. `wbs show` prints `line N: platform '<v>' is not windows, linux or macos, or a [list] of distinct ones` once for any other value (`Linux` and `ubuntu` included: values match exactly); `wbs update` and `wbs order` print nothing. Compatibility: a row already carrying `platform` no longer lists it in `meta_unknown_keys`, the portfolio stops reporting it as `unknown_meta_key`, `wbs show` now warns on a malformed value, and a missing comma before `platform:` (`{h: 2 platform:linux}`) is now a `meta_unreadable` problem. The portfolio schema version is unchanged.
+
+- **Fixed: a revision's step 8 checks out the issue's recorded branch instead of dying or cutting a second branch (#1076).** When a revision re-runs `branch` with no `worktree_path` recorded and `use_worktree` not `true`, `branch.sh` checks out `[context.<issue>].branch` when it exists locally: no new baseline, no rename after a changed title, `branch` and `baseline_sha` left as recorded, the active row marked and `branch: reused <branch> (recorded)` logged. A recorded branch missing locally makes the step die naming it, with the restore and set-to-`""` remedies, and creates nothing. Issues with a recorded worktree, and `use_worktree = true` projects, keep today's behaviour (#944).
+
+- **Fixed: steps 8 and 24 refuse to overwrite an ignored file in the shared checkout (#1075).** `branch.sh` (the first run's `git checkout -b` and a revision's checkout of the recorded branch) and `cleanup.sh` (the checkout of the base branch) now pass `--no-overwrite-ignore`. When the commit being checked out tracks a path that is an ignored, untracked file in `source_dir`, such as a local `.env` or config, git used to overwrite it silently and the step exited 0. Now git refuses and names the file, the step adds a line saying the file is the operator's and must not be moved, deleted or overwritten by an agent, and the step exits non-zero (git's code) with its row unmarked and nothing recorded. The operator moves the file out of the tree and re-runs. The `use_worktree = true` path is unchanged. `mergetoall`'s checkouts and some printed `git checkout` remedies are not covered yet (devDoc capture `checkout-overwrite-ignore-remaining`).
+
+- **Changed: filing commits the capture and ship commits the issue folder to devDoc (#1055).** With `commit_devdoc = true` and the devDoc in git, `/devagent:file` commits `Captures/<slug>/` (with its `filed.toml`) and step 18 (ship) commits the issue's devDoc folder, on the zero-diff skip too, each under the devDoc lock and pathspec-scoped to that folder alone, so nothing else is swept in. Both commits are best effort: a busy lock (10 s by default), an operation in progress, a detached HEAD or a failed commit prints one `devdoc commit of <dir> skipped` warning with the hand commit, and the step's exit is unchanged. Cleanup still commits the issue folder's later changes.
+
+- **Changed: the trust entry check, a tracker transition and `/devagent:portfolio` read `config.toml` once (#1046).** Each read of a config key started `python3` once, so three paths grew with the number of configured projects. On the benchmark's fixture an in-scope `trust_entry_check` made 3N + 12 starts (51 at 13 projects), `trust_entry_check_devdoc` 4N + 13, one landed GitHub transition 8 (12 with an `issue_workflow`-only mapping) and `portfolio.sh` 5N + 5 before `portfolio.py`. Each path now primes the keys it reads with one batched start into a process-local memo in `config.sh` (`config_prime_each`, `config_prime_keys`, `config_prime_list_keys`), and `config_get_project_field`, `config_list_projects` and the new `config_list_keys` answer from it, falling to the per-key read on any miss: the trust check makes 3 starts (4 for the devdoc variant), a landed transition 3 (2 when gated) and `portfolio.sh` 3, whatever the project count. Two read-only verbs carry the batches: `_toml.py get-each` now takes several keys (one record per name and key; one key prints what it printed before), and the new `_toml.py list-keys-many` lists many tables across files; the trust check also forms its repo keys in one `trust_policy.py key-each`. Values, tilde expansion, the `<source_dir>-wt` forbid root, the `PORTFOLIO_*` exports and every verdict are unchanged, with one fail-closed exception: a source whose repo is literally `--host` is now refused `scope-unkeyable` where it read as out of scope. The memo is never exported, is keyed on `DA_HOME` and `HOME`, and stores nothing when its batch fails, which then warns once (except on an unreadable config) and reads per key as before. One stderr line changes: `portfolio.sh` no longer prints `_toml.py`'s "is a table, not a value" line for a table-valued path field (its `PORTFOLIO_*` exports are as before). `tests/bench/config-reads.sh` measures the starts and time of each path.
+
+- **Changed: CI runs the bats suite as fourteen shards placed by cost, behind one
+  required `bats shards` check (#1034).** `.github/workflows/test.yml` now picks
+  each shard's files with `scripts/ci/suite-shard.sh` from
+  `scripts/ci/suite-weights.txt`, each file's summed test seconds in one green
+  master run: largest first, each onto the least-loaded shard. A new
+  `tests/*.bats` file needs no table row; it weighs 15 s and its shard's log
+  names it. `tests/mergemr.bats` is now four files, `tests/mergemr-rules.bats`,
+  `-merge.bats`, `-checks.bats` and `-selfcert.bats`, sharing
+  `tests/helpers/mergemr.bash`; every test moved unchanged. The new `bats shards`
+  job (`scripts/ci/suite-gate.sh`) waits on every shard and replaces the four
+  required checks `bats shard 1 of 4` to `bats shard 4 of 4`, so an open pull
+  request needs a merge-forward onto the new master before its checks can
+  report. `scripts/ci/suite-timing.sh` reads any shard count and
+  `<run-id>/<attempt>`, skips attempts that copied a shard's old steps, adds a
+  queue column to `ci-shards`, CPU and balance lines to `ci-files`, and a
+  `ci-weights` subcommand that writes the table. See `tests/README.md`,
+  "Ranking and choice (#1034)".
+
+- **Added: `watchdog.sh fire` records a launcher's watchdog kill (#972).** devagent still kills nothing. After a launcher's watchdog kills a stalled unattended session, `bash scripts/watchdog.sh fire <project> <issue> --transcript <path> (--reason <text> | --reason-file <path>)` marks the killed step `[!]` with a `Kind: watchdog` STUCK, through `checklist-stuck.sh` and its trust and quarantine guards. The STUCK body names the session, what it was waiting on (an unanswered AskUserQuestion, or a permission prompt or a call that never returned) and any leftovers it found and left in place: index locks, temp files, staged devDoc changes, wrapped runs still writing. It appends one `stuck` line to the notifications file and prints that line's detail. Exit 0 means recorded, 5 nothing to write, 9-11 a guard refusal, 1 and 3 a failed step (the line is still attempted), 2 a wrong call. Every STUCK reader takes the new kind, `/devagent:unstuck` clears it, and reap skips it. `checklist-stuck.sh` gains `--kind` and `--body-file`, and its STUCK writer now replaces the file by rename and refuses a symlinked or non-regular STUCK. `status` now prints a STUCK's Reason verbatim; before, every ": " in it became a space. Spec §5.3 and §7.3 ("The kill record") have the formats, the exit table and the launcher's part.
+
+- **Changed: commands refuse a held issue (#963).** While an issue's STUCK is
+  an operator question (`Kind: question`, written by `hold.sh`), pull, switch,
+  resume, revise (with or without `--retier`), unstuck, checklist-unstuck,
+  stuck and checklist-stuck change nothing, print the STUCK path and its answer
+  line, and exit `operator-question`, the exit `/devagent:next` already uses.
+  Pull's trust and quarantine codes still win. stuck and checklist-stuck check
+  and write under the issue's question lock when it has a `questions/`
+  directory, so a hold in progress is never overwritten. sync leaves the held
+  closeout row `[?]`, and reap no longer turns a question STUCK into a
+  follow-up chore. Any other STUCK is handled as before. `_toml.py list-keys`
+  now exits 2 on a file it cannot load and 3 on a named table that is not a
+  table, and `list-tables` exits 2 on a file it cannot load, where both raised
+  a traceback.
+
+- **Changed: `--ready` leaves out held, stuck and parked issues; portfolio
+  schema 1.4 (#963).** `/devagent:portfolio --ready` no longer offers a leaf
+  whose issue has a STUCK file or is parked in devagent's state. The portfolio
+  now reads each project's state file (never writing it): the document's
+  IssueEntry carries `parked` and `stuck.kind`, a state file that cannot be
+  read fails closed (`parked: null`, a `state_unreadable` report entry, and a
+  `--ready` stderr line), and version rule 7 lets a minor bump add a
+  condition to the ready rule; a reader at another minor takes `ready` as
+  written.
+
+- **Added: under a trust policy, pull renders trusted comments, hashes the
+  statement of work and honours a trusted approver's release (#953).** In
+  scope, pull reads the title, body and header with the new `issue-fields`
+  verb instead of `fetch`, so a body that holds its own `---` rule is read
+  whole, and takes its own `events`, `events --kinds` and `comment-records`
+  read. `issue.md` renders the **trusted comments**: those by an account in
+  `trusted_approvers`, never edited (or edited only by approvers, with full
+  `edited-comment` coverage), and neither a `devagent-scope:` widening comment
+  nor a signature statement comment. Every other comment is counted on one
+  line, `<k> comments not rendered (untrusted, edited, widening or
+  signature)`, which replaces `Comments not rendered under trust: N`. Trusted
+  comments go through the `size` and `chars` checks like the body. The title,
+  body and trusted comments form the statement of work, whose sha256 over a
+  canonical JSON document (spec §8.2) is kept in `<issue-dir>/sow_hash`. A
+  release of the quarantine label by a trusted approver now holds across
+  pulls and hosts while that text is unchanged since the release (the human
+  PASS): it waives the `steering` and `size` checks and the screen, never
+  `chars` or `provenance`, and a released but unlisted `tier:*` value is
+  still not applied. When an approved plan's text changes (the `draft` row is
+  `[x]`), the next pull appends the change to `revisions/r<N>/comments.md`
+  and opens a revision; when the work cannot be revised (a skipped draft,
+  oneshot's implement under way) it marks the issue STUCK. With no policy in
+  scope pull is unchanged. See `commands/pull.md` and spec §3.5, §8.2, §9.3.
+  Operator notes: the first trusted pull of each issue writes its
+  `sow_hash` and changes nothing else. Trusted comments are part of the
+  statement of work, so an approver's comment posted after the approval
+  fails #716's `unedited` rule: the next pull quarantines the issue, in work
+  or not, until an approver approves again (by releasing that quarantine,
+  or, before a pull has quarantined the issue, by removing and re-applying
+  the approval label). The first pull that passes after the new approval
+  opens a revision of a drafted plan. A comment after a release voids that
+  release the same way; approvers should comment before approving. Adding or
+  removing an approver can change the hash of issues in work that hold that
+  account's comments. To clear the in-work STUCK, run
+  `/devagent:unstuck`, then `/devagent:revise <project> --retier standard` or
+  delete `sow_hash`. A failed `events --kinds` or `comment-records` read that
+  pull still passes (only under `provenance = "optional"`, on #716's reporter
+  fallback; a failed `events` read quarantines) renders no comment, honours
+  no release and leaves an existing `sow_hash` alone; on the pull that
+  scaffolds the issue it records the text that pull passed, so a comment
+  read later revises the plan built without it. A body line shaped
+  like the comments section or a `### @` comment heading prints and logs
+  `trust: the issue body holds a heading shaped like the comments section or
+  a trusted comment; it is the issue author's text, not a trusted comment
+  (spec §9.3)`. A released issue
+  that quarantines again prints why the release was not honoured:
+  `trust: a release by a trusted approver is not honoured: <reason>`.
+
+- **Added: the optional, read-only `issue-fields` issue-backend verb
+  (#953).** `issue-fields <repo> <num>` prints one JSON object: the raw
+  `title` and `body`, and the `state`, `author`, `labels`, `url` and
+  `createdAt` values `fetch` prints in its header. GitHub implements it with
+  one `gh issue view` call; `custom.sh` and `disk.sh` answer 78, and GitLab
+  and JIRA wait for #900. Under a trust policy a backend without it is
+  refused (exit 9); with trust off nothing calls it. See spec §9.1.
+
+- **Changed: pull's exit 10 under trust also means a failed in-work release
+  (#953).** When `revise.sh` or `stuck.sh` fails, or the change line or
+  `sow_hash` cannot be written, after the text was promoted, pull exits 10
+  with `sow_hash` unchanged; the retry is safe. A `sow_hash` that is not one
+  line of 64 lowercase hex digits stops a trusted pull with exit 1 before
+  anything is written.
+
+- **Fixed: `/devagent:stuck` writes the same STUCK header as every other writer (#909).** It no longer fails with `last_good: unbound variable` (exit 1, nothing marked or written) when no earlier step is done. `stuck.sh` and `checklist-stuck.sh` now both write the header through `stuck_write` in `scripts/lib/checklist.sh`: `Last good:   <N> <name>`, or `Last good:   (none)` when there is none (the line is always present), and `Created:` in `date -Iseconds` form with its zone. Before, `stuck.sh` wrote `Last good:   step <N> <name>` and a zoneless `%Y-%m-%d %H:%M`; on a revised checklist it now walks as `checklist-stuck.sh` and `hold.sh` do, per step number with the active revision block first. `checklist-stuck.sh`'s output is unchanged. STUCK files already on disk are kept as written, and every reader still accepts both old forms.
+
+- **Fixed: `next` and `where` see a STUCK `[!]` left in an older revision block (#880).** A regular `STUCK` file plus a `[!]` row in any revision block now stops `/devagent:next` (plain, `--auto` and `--through`) before it dispatches, naming the row's step, line, revision block and `/devagent:unstuck` (when the stuck row is the current step, the halt keeps its existing `step N (name)` text); this also covers a `[!]` in the active block that is not the current step. `/devagent:where` prints its `STUCK:` section for the same stall. `next` warns once, and dispatches as before, on the two shapes unstuck cannot clear: a `[!]` row with no regular `STUCK` file, and a `STUCK` file with no `[!]` row. `/devagent:revise` (and `--retier`) refuses over a stuck issue and changes nothing: a mergemr stop that was marked stuck (CI red, a forge block or requested changes) is `/devagent:unstuck`-ed first, then revised.
+
+- **Changed: `/devagent:template list` reads the config once (#795).** `template.sh list` used to read `config.toml` twice per template key, one `python3` spawn each, plus four reads for the `potholes_workflow` row: 60 spawns on a real config, where one list took 31-35 s in Git Bash on Windows. It now makes one spawn, a new read-only `_toml.py get-many <file> <dotted>...` verb that prints one `0|1<TAB><key><TAB><value>` record per key, each value exactly what `get` prints, read through `config_get_many` (config.sh). `tests/bench/template-list.sh` measures it: on its fixture, 5 runs in Git Bash on an idle Windows 11 host, the median fell from 33.8 s (59 spawns) to 1.9 s (1 spawn). The list also parses its rows without `sed` and computes the devdoc and plugin directories once. Its stdout, stderr and exit codes are unchanged, the `ERROR` row included, except where `get-many` fails on a config it can read, for example on a value it cannot frame on one line (a line break in a batched value, or a TAB or line break in the project name) or a non-UTF-8 project name: there `config_get_many` warns once and falls back to the per-key reads. `template.sh show` and every other single-key caller keep their per-key reads.
+
+- **Added: the tighten step copies the confirmed estimate onto the issue's WBS leaf (#754).** The new `scripts/wbs-estimate.sh confirm [project] [issue-id]`, which `/devagent:tighten` runs, writes the plan's `- Estimate (confirmed): {est: …, tok: …}` values onto the issue's `WBS.md` leaf, adding the leaf under `Unassigned` when none names the issue. Each written key gets a provenance key, `est_src` or `tok_src` (`confirmed` or `derived`; both are now recognized keys), and an entry in a new committed ownership record, `WBS-ownership.jsonl` beside `WBS.md`, which cleanup commits with it. Devagent replaces only a value it wrote and nobody has touched since: a hand-set or hand-edited value, or one with no provenance key, is operator-owned and kept, with one `kept` line. Resetting a value to `?w` hands the key back. Every edit changes only those keys' text on one line. Exit codes: 0 done, 1 not completed (nothing written, or a partial write its line names; logged as `skipped` with its re-run line; tighten proceeds), 2 usage, 3 the confirmed line is malformed (tighten stops until it is fixed). The Python write path, `write_estimates` in `scripts/lib/wbs-estimate.py`, is the interface the approval flow (#741) calls; it takes the devDoc lock duty from its caller.
+
+- **Changed: `wbs update` reconciles estimate ownership on every run, and its auto-add carries the confirmed estimate (#754).** Every `wbs update` run (`--offline`, cleanup's call and an aborted tracker phase included) removes a stale `est_src`/`tok_src` whose value was edited by hand, reports a provenance key with no record entry, and keeps the record in step with the leaves; an unreadable record changes nothing and prints one line naming its remedy. A newly active issue it adds under `Unassigned` gets the plan's confirmed estimate with its provenance keys instead of `est: ?w` when there is one; an existing `?w` leaf is not filled. A record save that fails after `WBS.md` was written exits 4, and cleanup warns.
+
+- **Added: plans record an estimate, and impact compares it with the actuals (#738).** The scope step now writes `- Estimate (scope): {est: <agent time>, tok: <tokens>}` under the plan's `### Size estimate` heading (`est` agent wall time in `h`, `d` or `w`; `tok` input-token equivalents in `k` or `M`; one value or a `low-high` range), and the tighten step always writes `- Estimate (confirmed): {…}` directly below it, changed or not. The new read-only `scripts/plan-estimate.sh [--json | --impact-line] <imPlan.md>` (core `scripts/lib/plan-estimate.py`) reads the last such line back: exit 0 present, 1 absent (no structured estimate, as every older plan reads), 3 unreadable (an estimate-shaped line that does not parse), 2 usage or unreadable file, 4 internal error. The impact step runs it and records one `- Estimate vs actual (interim): …` line in `impact.md` after the Workflow lines, with the estimate beside the agent wall time and input-token equivalents it just recorded, and computes no ratio. Spec §13.7 holds the contract; FR-114 is no longer planned except for copying the estimate onto the issue's WBS leaf.
+
+- **Changed (breaking): under a trust policy, pull screens each ticket with one isolated, tool-less model call, and every policy names its `screen_model` (#717).**
+  - In scope, after the floor and the provenance decision pass, pull runs
+    one `claude -p` call on the policy's `screen_model` with no tools, no
+    MCP servers or connectors, no CLAUDE.md, memory, hooks, plugins or
+    settings of the operator's, no session file, a scrubbed environment and
+    a fresh empty working directory (measured on Claude Code 2.1.334 by the
+    `screen-iso-*` rungs in `evals/smoke`; re-measure on every upgrade).
+    The ticket goes in on stdin between nonce-carrying delimiters; the reply
+    must match a strict grammar of five questions. The screen can only add
+    a quarantine: `screen` (the screener flagged a question) or
+    `screen-failed` (no usable judgment: a grammar or nonce failure after
+    one retry, a timeout, a budget overrun and the rest), both exit 6. Pull prints one
+    fixed line and keeps `screen.md`; no model text or ticket byte reaches
+    the session. A release by a trusted approver skips the screen for the
+    unchanged text on any host. The floor and provenance stay the
+    protection that holds. See `commands/pull.md` ("The screen") and spec
+    §3.8 and §9.3.
+  - Breaking: a trust policy with no `screen_model` is refused at every
+    entry point (exit 9) and fails `/devagent:doctor`. Add
+    `screen_model = "<model>"` (`"sonnet"` is the measured choice), or
+    `screen_model = "off"` to run without the screen (pull then says so on
+    every run). On every platform but Linux, with a Windows-side CLI under
+    WSL, with anything in the managed-settings location, or with no
+    `claude`, pull refuses (exit 9, `screen-host`) whenever a screen is
+    needed and writes nothing to the ticket: set `screen_model = "off"` on
+    such a host, or pull from a Linux one.
+
+- **Changed (breaking): under a trust policy, pull checks each issue's provenance against the tracker's history, and every policy names its `approval` (#716).**
+  - In scope, every pull now decides from the tracker's history alone, with
+    no model, whether a trusted approver approved the statement of work it
+    just read, and quarantines with the reason `provenance` when the history
+    does not show it. The policy's key, now required,
+    `approval = { kind = "label", id = "<tracker id>" }`, names the approving
+    action by the tracker's own id, never its name: on GitHub a label's node
+    id, read with `gh label list -R <repo> --json id,name`; elsewhere
+    `kind = "status"` and a status id. Five rules are judged against the
+    latest approval that still stands: `approval` (there is one, by an
+    account in `trusted_approvers`, and nobody has since removed the label or
+    moved the issue into a `revoking` status), `unedited` (the title, the
+    body and the trusted comments are unchanged since it), `independence`
+    (the approver neither created the issue nor edited its text; on by
+    default, `approver_not_author = false` turns it off), `reporter` (the
+    creator is in `trusted_reporters`; off by default,
+    `require_trusted_reporter = true` turns it on) and `steering` (no
+    `tier:*` label was applied after it). A tie counts against the approval,
+    so apply steering labels before the approval label, not in the same
+    action. A release of a quarantine by a trusted approver is an approval
+    too, at its own time. Pull prints and logs the decision as one line,
+    `trust: provenance` followed by the record, and a provenance quarantine's
+    marker carries `detail: provenance <fail|unknown> <rule>[ <cause>]`.
+    With no policy in scope pull is unchanged. See `commands/pull.md`
+    ("Provenance") and spec §3.8 and §8.2.
+  - Breaking: a trust policy with no `approval` is refused at every entry
+    point (exit 9) and fails `/devagent:doctor`, so every host with a policy
+    must add the key before it upgrades. A label approval takes exactly one
+    scope and GitHub has no status ids, so a policy that lists a GitHub repo
+    can list no other scope; a per-scope form is future work. A repo taken
+    out of `scopes` to meet that is worked with no trust gate at all, so
+    keep it off the host until then. An `approval` that holds a label name
+    must take the label's id; on GitHub an id that does not start `LA_` is
+    refused. Every policy's digest changes, because the new defaults enter
+    it.
+  - Breaking: in scope, an issue that no trusted approver approved as it now
+    reads quarantines at its next pull, an issue already in work included.
+    Have an approver apply the approval label first, or release the
+    quarantine afterwards. Where the approvers also write the issues, set
+    `approver_not_author = false`, or each issue needs a second approver.
+  - Breaking: a comment by a trusted approver added or edited after the
+    approval now quarantines the issue (`provenance fail unedited`), an
+    issue in work included, until it is approved again or released; #953
+    opened a revision instead. Comment before approving.
+  - Breaking: a history that cannot be judged is `unknown`, and quarantines
+    under the default `provenance = "required"`. That includes a failed
+    post-fetch read, which #953 let pass. Under `provenance = "optional"` a
+    failed `events --kinds` or `comment-records` read, or a kind the backend
+    does not report in full, falls back to the reporter rule and passes only
+    when the creator is in `trusted_reporters`; a failed `events` read
+    quarantines in both modes. When the decision cannot be made at all, pull
+    stops with exit 1 and nothing written.
+
+- **Changed: the #572 scope guard's slow legs no longer scale with the number of configured projects (#664).** When `$PWD` is outside the resolved project's tree, the guard used to enumerate projects with one `python3` spawn per configured project (N+3 spawns undecidable, N+4 on a mismatch). The enumeration is now one spawn, a new read-only `_toml.py get-each <file> <table> <key>` verb that prints every project's value as `0|1<TAB><name><TAB><value>` records, read through `config_get_project_field_each` (config.sh), which falls back to the per-project reads when the verb fails; the guard now makes 3 spawns undecidable and 4 on a mismatch, whatever N is, on any config `get-each` can frame. On one it cannot (a project name holding a TAB, or a table path or value holding a line break), `config_get_project_field_each` warns once and falls back to the per-project reads. The guard also hands the `source_dir` its fast path read forward to the rest of the same script, so every later in-process `config_get_project_field <project> source_dir` for that project (born-red, record-scope, rederive, run-suite, preship-evidence, claims-check and evidence-stamp, directly or through `active_tree_resolve`) costs no spawn. The handed-forward value is a shell variable, never exported, keyed on the project, `DA_HOME` and `HOME`, and cleared each time the guard is entered. Verdicts and messages are unchanged, apart from that fallback warning. `tests/bench/scope-guard-bench.sh` measures spawns and time per leg; whichever of #658 / #661 lands second re-runs it.
+
 ## [3.5.0] — 2026-11-26
 
 A minor release: new commands, new config and new trust checks, with no
@@ -2411,7 +2719,7 @@ had already shipped SHA-by-SHA to `master` before the tag existed.
 Current capabilities as of this release:
 
 ### Core
-- **63 slash commands** driving a fixed **25-step issue workflow** (22 mandatory,
+- **64 slash commands** driving a fixed **25-step issue workflow** (22 mandatory,
   plus the optional research step 1, spike step 3, and mergetoall step 19),
   with all state preserved on disk so you can switch issues — or hand one to a
   fresh session — without losing context.

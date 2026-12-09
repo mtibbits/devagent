@@ -94,7 +94,8 @@ EOF
   chmod +x "$BIN/systemd-run"
 }
 
-# stub_gh: a fake gh serving $GHD/{jobs,run,log}-<id>.* and logging its argv.
+# stub_gh: a fake gh serving $GHD/{run,jobs,log}-<id>[-<attempt>].* and logging its
+# argv: an attempt's file when there is one, else the run's.
 stub_gh() {
   GHD="$BATS_TEST_TMPDIR/gh"
   mkdir -p "$GHD"
@@ -104,18 +105,32 @@ stub_gh() {
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$GHD/argv.log"
 [ -z "${ST_GH_FAIL:-}" ] || { echo "gh: simulated failure" >&2; exit 1; }
+# pick <kind> <id> <attempt> <ext>: the attempt's fixture, else the run's.
+pick() { if [ -n "$3" ] && [ -f "$GHD/$1-$2-$3.$4" ]; then cat "$GHD/$1-$2-$3.$4"; else cat "$GHD/$1-$2.$4"; fi; }
 case "$1" in
   api)
+    p="${2#repos/*/*/actions/runs/}"; id="${p%%/*}"; att=""
+    case "$p" in */attempts/*) att="${p#*/attempts/}"; att="${att%%/*}" ;; esac
     case "$2" in
-      */jobs\?*) id="${2#*/runs/}"; id="${id%%/*}"; cat "$GHD/jobs-$id.json" ;;
-      */actions/runs/*) cat "$GHD/run-${2##*/}.json" ;;
+      */jobs\?*) pick jobs "$id" "$att" json ;;
+      */actions/runs/*) pick run "$id" "$att" json ;;
       *) exit 1 ;;
     esac ;;
-  run) cat "$GHD/log-$3.txt" ;;
+  run)
+    att=""; prev=""
+    for a in "$@"; do [ "$prev" = --attempt ] && att="$a"; prev="$a"; done
+    pick log "$3" "$att" txt ;;
   *) exit 1 ;;
 esac
 EOF
   chmod +x "$BIN/gh"
+}
+
+# runobj <file> <head> <event> [<attempt>]: a run object at $GHD/<file>.json, started
+# before every fixture step.
+runobj() {
+  printf '{"run_attempt":%s,"run_started_at":"2026-12-01T03:59:50Z","head_sha":"%s","event":"%s"}\n' \
+    "${4:-1}" "$2" "$3" >"$GHD/$1.json"
 }
 
 # mktree: a git repo with tests/{a,b,c,d,e}.bats holding 2,1,3,1,2 tests.
@@ -769,16 +784,60 @@ EOF
   [ "$n" -le 10 ]
 }
 
+@test "ci-shards: the shard count comes from the job names" {
+  stub_gh
+  PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-shards -R o/r 301
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "| run | commit | files | shards | shard s | slowest | queue |" ]
+  # files 3 + 2 + 1; steps 10/20/30 s; queue max(3, 7, 5) s, from created_at/started_at
+  [ "${lines[2]}" = "| 301/1 | 3333333 | 6 | 3 | 10 20 30 | 30 s (shard 3) | 7 s |" ]
+  [[ "$output" == *"median of the slowest shard over 1 green runs: 30 s"* ]]
+}
+
 @test "ci-shards: a row per green run and the median of the slowest shard" {
   stub_gh
   PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-shards -R o/r 101 102 103
   [ "$status" -eq 0 ]
-  [ "${lines[2]}" = "| 101 | 1111111 | 288 | 600 | 701 | 650 | 680 | 701 s (shard 2) |" ]
-  [ "${lines[3]}" = "| 102 | 2222222 | 289 | 500 | 560 | 990 | 610 | 990 s (shard 3) |" ]
+  [ "${lines[2]}" = "| 101/1 | 1111111 | 288 | 4 | 600 701 650 680 | 701 s (shard 2) | 14 s |" ]
+  [ "${lines[3]}" = "| 102/1 | 2222222 | 289 | 4 | 500 560 990 610 | 990 s (shard 3) | 14 s |" ]
   [[ "$output" == *"median of the slowest shard over 2 green runs: 846 s"* ]]
-  [[ "$stderr" == *"ci-shards: 103 not counted (bats shard 3 of 4 concluded failure)"* ]]
-  grep -q 'repos/o/r/actions/runs/101/jobs' "$GHD/argv.log"
-  grep -q -- '-R o/r' "$GHD/argv.log"
+  [[ "$stderr" == *"ci-shards: 103/1 not counted (bats shard 3 of 4 concluded failure)"* ]]
+  grep -q 'repos/o/r/actions/runs/101/attempts/1/jobs' "$GHD/argv.log"
+  grep -q -- '-R o/r --attempt 1 --log' "$GHD/argv.log"
+}
+
+@test "ci-shards: <run>/<attempt> reads that attempt; a bare id reads the latest" {
+  stub_gh
+  PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-shards -R o/r 401
+  [ "$status" -eq 0 ]
+  [ "${lines[2]}" = "| 401/2 | 4444444 | 5 | 4 | 41 61 46 36 | 61 s (shard 2) | 4 s |" ]
+  grep -qx 'api repos/o/r/actions/runs/401' "$GHD/argv.log"
+  grep -q 'runs/401/attempts/2/jobs' "$GHD/argv.log"
+  : >"$GHD/argv.log"
+  PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-shards -R o/r 401/1
+  [ "$status" -eq 0 ]
+  [ "${lines[2]}" = "| 401/1 | 4444444 | 5 | 4 | 40 50 45 35 | 50 s (shard 2) | 2 s |" ]
+  run grep -cx 'api repos/o/r/actions/runs/401' "$GHD/argv.log"
+  [ "$output" = 0 ]   # an attempt given is read, not looked up
+  grep -q 'runs/401/attempts/1/jobs' "$GHD/argv.log"
+  grep -q -- 'run view 401 -R o/r --attempt 1 --log' "$GHD/argv.log"
+}
+
+@test "ci-shards: an attempt that copied a shard is not counted" {
+  stub_gh
+  # Attempt 2 of run 402 re-ran failed jobs: shard 3 carries attempt 1's step, which
+  # started before attempt 2's run_started_at.
+  jq '(.jobs[] | select(.name == "bats shard 3 of 4") | .steps[] | select(.name == "Run bats shard")).started_at = "2026-12-02T05:00:20Z"' \
+    "$GHD/jobs-401-2.json" >"$GHD/jobs-402-2.json"
+  cp "$GHD/run-401.json" "$GHD/run-402.json"
+  cp "$GHD/run-401-2.json" "$GHD/run-402-2.json"
+  cp "$GHD/log-401-2.txt" "$GHD/log-402-2.txt"
+  PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-shards -R o/r 402
+  [ "$status" -eq 3 ]
+  [[ "$stderr" == *"ci-shards: 402/2 not counted (bats shard 3 of 4 did not run in this attempt)"* ]]
+  PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-shards -R o/r 402 401/1
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"| 401/1 |"* && "$output" != *"| 402/2 |"* ]]
 }
 
 @test "ci-shards: fails closed" {
@@ -790,26 +849,41 @@ EOF
   [[ "$stderr" == *"104"*"shard 2"* ]]
   PATH="$BIN:$PATH" run bash "$ST" ci-shards -R o/r 103
   [ "$status" -eq 3 ]
-  jq '(.jobs[] | select(.name == "bats shard 1 of 4") | .steps[] | select(.name == "Run bats shard")).completed_at = null' \
-    "$GHD/jobs-101.json" >"$GHD/jobs-105.json"
-  cp "$GHD/log-101.txt" "$GHD/log-105.txt"
-  PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-shards -R o/r 105 101
+  # mk <id> <jq program>: run <id>, run 101 with its jobs changed by <jq program>.
+  mk() {
+    jq "$2" "$GHD/jobs-101.json" >"$GHD/jobs-$1.json"
+    cp "$GHD/log-101.txt" "$GHD/log-$1.txt"
+    cp "$GHD/run-101.json" "$GHD/run-$1.json"
+  }
+  mk 105 '(.jobs[] | select(.name == "bats shard 1 of 4") | .steps[] | select(.name == "Run bats shard")).completed_at = null'
+  mk 106 '(.jobs[] | select(.name == "bats shard 4 of 4")).name = "bats shard 4 of 5"'
+  mk 107 'del(.jobs[] | select(.name == "bats shard 2 of 4"))'
+  mk 108 '.jobs += [.jobs[] | select(.name == "bats shard 1 of 4")]'
+  mk 109 '.jobs += [.jobs[] | select(.name == "bats shard 1 of 4") | .name = "bats shard 5 of 4"]'
+  PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-shards -R o/r 105 106 107 108 109 101 301
   [ "$status" -eq 0 ]
-  [[ "$stderr" == *"105 not counted (bats shard 1 of 4 has no finished Run bats shard step)"* ]]
-  [[ "$output" == *"| 101 |"* ]]
+  [[ "$stderr" == *"105/1 not counted (bats shard 1 of 4 has no finished Run bats shard step)"* ]]
+  [[ "$stderr" == *"106/1 not counted (job names disagree on the shard count)"* ]]
+  [[ "$stderr" == *"107/1 not counted (no bats shard 2 of 4)"* ]]
+  [[ "$stderr" == *"108/1 not counted (bats shard 1 of 4 appears twice)"* ]]
+  [[ "$stderr" == *"109/1 not counted (bats shard 5 of 4 is outside 1..4)"* ]]
+  [[ "$stderr" == *"301/1 not counted (3 shards, not 4 as the first counted run)"* ]]
+  [ "$(grep -c '^| [0-9]*/[0-9]* |' <<<"$output")" -eq 1 ]
+  [[ "$output" == *"| 101/1 |"* ]]
   PATH="$BIN:$PATH" run bash "$ST" ci-shards 101
   [ "$status" -eq 2 ]
 }
 
-@test "ci-files: sums timed test lines per file by position, with nproc" {
+@test "ci-files: sums timed test lines per file by position, with nproc and cpu" {
   stub_gh
   mktree
-  printf '{"head_sha":"%s","event":"push"}\n' "$(git -C "$TREE" rev-parse HEAD)" >"$GHD/run-201.json"
+  runobj run-201 "$(git -C "$TREE" rev-parse HEAD)" push
   PATH="$BIN:$PATH" run bash "$ST" ci-files -R o/r 201 "$TREE"
   [ "$status" -eq 0 ]
-  [[ "${lines[0]}" == "ci-files: run 201 "*"per-file SUMMED TEST TIMES from --timing (not file walls"* ]]
-  [[ "$output" == *"| 1 | 4 | 2 | 4 | 0.2 | 31 |"* ]]
-  [[ "$output" == *"| 4 | absent | 1 | 1 | 0.0 | 44 |"* ]]
+  [[ "${lines[0]}" == "ci-files: run 201/1 "*"per-file SUMMED TEST TIMES from --timing (not file walls"* ]]
+  [[ "$output" == *"| shard | nproc | cpu | files | tests | summed test s | priced s | step s |"* ]]
+  [[ "$output" == *"| 1 | 4 | Fixture CPU | 2 | 4 | 0.2 | absent | 31 |"* ]]
+  [[ "$output" == *"| 4 | absent | absent | 1 | 1 | 0.0 | absent | 44 |"* ]]
   [[ "$output" == *"| tests/c.bats | 3 | 3 | 0.6 |"* ]]
   [[ "$output" == *"| tests/a.bats | 1 | 2 | 0.2 |"* ]]
   [[ "$output" == *"| tests/e.bats | 1 | 2 | 0.0 |"* ]]
@@ -819,18 +893,159 @@ EOF
   [ "${order[1]}" = " tests/a.bats " ]
 }
 
+@test "ci-files: <run>/<attempt> reads that attempt's jobs and log" {
+  stub_gh
+  mktree
+  local head; head="$(git -C "$TREE" rev-parse HEAD)"
+  runobj run-401-1 "$head" push 1
+  runobj run-401-2 "$head" push 2
+  PATH="$BIN:$PATH" run bash "$ST" ci-files -R o/r 401/1 "$TREE"
+  [ "$status" -eq 0 ]
+  [[ "${lines[0]}" == "ci-files: run 401/1 "* ]]
+  [[ "$output" == *"| 2 | 4 | Model A | 1 | 1 | 2.0 | absent | 50 |"* ]]
+  grep -q 'runs/401/attempts/1/jobs' "$GHD/argv.log"
+  grep -q -- '--attempt 1 --log' "$GHD/argv.log"
+  PATH="$BIN:$PATH" run bash "$ST" ci-files -R o/r 401/2 "$TREE"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"| 2 | 4 | Model A | 1 | 1 | 4.0 | absent | 61 |"* ]]
+  grep -q -- '--attempt 2 --log' "$GHD/argv.log"
+}
+
+@test "ci-files: the shard table carries cpu and priced s, and the three balance lines" {
+  stub_gh
+  mktree
+  mkdir -p "$TREE/scripts/ci"
+  printf '# weights\na.bats 5\nb.bats 9\nc.bats 4\nd.bats 3\n' >"$TREE/scripts/ci/suite-weights.txt"
+  git -C "$TREE" add -A && git -C "$TREE" -c user.name=t -c user.email=t@t commit -qm weights
+  runobj run-401-1 "$(git -C "$TREE" rev-parse HEAD)" push 1
+  PATH="$BIN:$PATH" run bash "$ST" ci-files -R o/r 401/1 "$TREE"
+  [ "$status" -eq 0 ]
+  # priced: shard 1 = a 5 + e (no row) 15; the cpu column is each shard's host line.
+  [[ "$output" == *"| 1 | 4 | Model A | 2 | 4 | 3.0 | 20 | 40 |"* ]]
+  [[ "$output" == *"| 2 | 4 | Model A | 1 | 1 | 2.0 | 9 | 50 |"* ]]
+  [[ "$output" == *"| 3 | 4 | Model B | 1 | 3 | 3.0 | 4 | 45 |"* ]]
+  [[ "$output" == *"| 4 | 4 | absent | 1 | 1 | 2.5 | 3 | 35 |"* ]]
+  # raw 3000/2000 ms; Model A's two shards 3000/2000; Model B has one shard, no line;
+  # priced 20/3.
+  [[ "$output" == *$'\nshard sums: max/min = 1.50\n'* ]]
+  [[ "$output" == *$'\nshard sums, cpu Model A: max/min = 1.50 over 2 shards\n'* ]]
+  [[ "$output" != *"cpu Model B"* ]]
+  [[ "$output" == *$'\npriced: max/min = 6.67\n'* ]]
+  git -C "$TREE" rm -q scripts/ci/suite-weights.txt
+  git -C "$TREE" -c user.name=t -c user.email=t@t commit -qm none
+  runobj run-401-1 "$(git -C "$TREE" rev-parse HEAD)" push 1
+  PATH="$BIN:$PATH" run bash "$ST" ci-files -R o/r 401/1 "$TREE"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'\npriced: absent\n'* ]]
+  [[ "$output" == *"| 1 | 4 | Model A | 2 | 4 | 3.0 | absent | 40 |"* ]]
+}
+
+@test "ci-files: a repeated weights row is refused, as suite-shard.sh refuses it" {
+  stub_gh
+  mktree
+  mkdir -p "$TREE/scripts/ci"
+  printf 'a.bats 5\nb.bats 9\na.bats 7\n' >"$TREE/scripts/ci/suite-weights.txt"
+  git -C "$TREE" add -A && git -C "$TREE" -c user.name=t -c user.email=t@t commit -qm weights
+  runobj run-401-1 "$(git -C "$TREE" rev-parse HEAD)" push 1
+  PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-files -R o/r 401/1 "$TREE"
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"suite-weights.txt line 3 repeats a.bats"* ]]
+}
+
+@test "ci-weights: <run>/<attempt> reads that attempt" {
+  stub_gh
+  mktree
+  local head; head="$(git -C "$TREE" rev-parse HEAD)"
+  runobj run-401-1 "$head" push 1
+  runobj run-401-2 "$head" push 2
+  PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-weights -R o/r 401/1 "$TREE"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'\nb.bats 2\n'* ]]
+  PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-weights -R o/r 401/2 "$TREE"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'\nb.bats 4\n'* ]]
+}
+
+@test "ci-weights: seconds round up, minimum 1, rows sorted, header names the run" {
+  stub_gh
+  mktree
+  local head; head="$(git -C "$TREE" rev-parse HEAD)"
+  runobj run-201 "$head" push
+  PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-weights -R o/r 201 "$TREE"
+  [ "$status" -eq 0 ]
+  # 201: a 160 ms, b 20, c 600, d 40, e 10: each rounds up to the minimum, 1.
+  [ "$(grep -v '^#' <<<"$output")" = "$(printf '%s\n' 'a.bats 1' 'b.bats 1' 'c.bats 1' 'd.bats 1' 'e.bats 1')" ]
+  [[ "$output" == *"# Source: run 201/1 of o/r at ${head:0:7}, started 2026-12-01."* ]]
+  [[ "$output" == *"ci-weights -R o/r <run-id> <tree>"* ]]
+  # 401/1: a 2000 ms, b 2000, c 3000, d 2500 (rounds up to 3), e 1000.
+  runobj run-401-1 "$head" push 1
+  PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-weights -R o/r 401/1 "$TREE"
+  [ "$status" -eq 0 ]
+  [ "$(grep -v '^#' <<<"$output")" = "$(printf '%s\n' 'a.bats 2' 'b.bats 2' 'c.bats 3' 'd.bats 3' 'e.bats 1')" ]
+}
+
+@test "ci-files: an attempt that is not green is shown, with a note" {
+  stub_gh
+  mktree
+  jq '(.jobs[] | select(.name == "bats shard 2 of 4")).conclusion = "failure"' \
+    "$GHD/jobs-201.json" >"$GHD/jobs-206.json"
+  cp "$GHD/log-201.txt" "$GHD/log-206.txt"
+  runobj run-206 "$(git -C "$TREE" rev-parse HEAD)" push
+  PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-files -R o/r 206 "$TREE"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"| tests/c.bats | 3 | 3 | 0.6 |"* ]]
+  [[ "$stderr" == *"ci-files: run 206/1 is not a sample (bats shard 2 of 4 concluded failure); shown as read"* ]]
+}
+
+@test "the weights grammar and default match suite-shard.sh's" {
+  local sh="$PLUGIN_ROOT/scripts/ci/suite-shard.sh" a b
+  a="$(sed -n "s/^row_re='\(.*\)'\$/\1/p" "$sh")"
+  b="$(sed -n "s/^WEIGHTS_ROW_RE='\(.*\)'\$/\1/p" "$ST")"
+  [ -n "$a" ] && [ "$a" = "$b" ]
+  a="$(sed -n 's/^DEFAULT_SECS=\([0-9]*\)$/\1/p' "$sh")"
+  b="$(sed -n 's/^UNLISTED_SECS=\([0-9]*\) .*/\1/p' "$ST")"
+  [ -n "$a" ] && [ "$a" = "$b" ]
+}
+
+@test "ci-weights: refuses an attempt that is not green" {
+  stub_gh
+  mktree
+  jq '(.jobs[] | select(.name == "bats shard 2 of 4")).conclusion = "failure"' \
+    "$GHD/jobs-201.json" >"$GHD/jobs-205.json"
+  cp "$GHD/log-201.txt" "$GHD/log-205.txt"
+  runobj run-205 "$(git -C "$TREE" rev-parse HEAD)" push
+  PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-weights -R o/r 205 "$TREE"
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+  [[ "$stderr" == *"run 205/1 is not a green attempt: bats shard 2 of 4 concluded failure"* ]]
+}
+
+@test "ci-weights: suite-shard.sh accepts its output" {
+  stub_gh
+  mktree
+  runobj run-401-1 "$(git -C "$TREE" rev-parse HEAD)" push 1
+  PATH="$BIN:$PATH" bash "$ST" ci-weights -R o/r 401/1 "$TREE" >"$BATS_TEST_TMPDIR/w.txt"
+  local -a files
+  mapfile -t files < <(cd "$TREE" && find tests -maxdepth 1 -name '*.bats' | LC_ALL=C sort)
+  local s1 s2
+  s1="$(cd "$TREE" && "$PLUGIN_ROOT/scripts/ci/suite-shard.sh" 1 2 "$BATS_TEST_TMPDIR/w.txt" "${files[@]}" 2>/dev/null)"
+  s2="$(cd "$TREE" && "$PLUGIN_ROOT/scripts/ci/suite-shard.sh" 2 2 "$BATS_TEST_TMPDIR/w.txt" "${files[@]}" 2>/dev/null)"
+  [ -n "$s1" ] && [ -n "$s2" ]
+  [ "$(printf '%s\n%s\n' "$s1" "$s2" | LC_ALL=C sort)" = "$(printf '%s\n' "${files[@]}")" ]
+}
+
 @test "ci-files: refuses the wrong tree, a plan mismatch, a log without --timing, a membership gap" {
   stub_gh
   mktree
   local head; head="$(git -C "$TREE" rev-parse HEAD)"
-  printf '{"head_sha":"%s","event":"push"}\n' 0000000000000000000000000000000000000000 >"$GHD/run-201.json"
+  runobj run-201 0000000000000000000000000000000000000000 push
   PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-files -R o/r 201 "$TREE"
   [ "$status" -eq 3 ]
   [[ "$stderr" == *0000000000000000000000000000000000000000* && "$stderr" == *"$head"* ]]
   local id
   for id in 202 203; do
     cp "$GHD/jobs-201.json" "$GHD/jobs-$id.json"
-    printf '{"head_sha":"%s","event":"push"}\n' "$head" >"$GHD/run-$id.json"
+    runobj run-$id "$head" push
     PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-files -R o/r "$id" "$TREE"
     [ "$status" -eq 1 ]
     [ -z "$output" ]
@@ -839,13 +1054,13 @@ EOF
       203) [[ "$stderr" == *"has no timed TAP line"* ]] ;;
     esac
   done
-  printf '{"head_sha":"%s","event":"pull_request"}\n' "$head" >"$GHD/run-201.json"
+  runobj run-201 "$head" pull_request
   PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-files -R o/r 201 "$TREE"
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *"run 201 is a pull_request run, but its log has no"* ]]
+  [[ "$stderr" == *"run 201/1 is a pull_request run, but its log has no"* ]]
   printf '@test "f" { true; }\n' >"$TREE/tests/f.bats"
   git -C "$TREE" add -A && git -C "$TREE" -c user.name=t -c user.email=t@t commit -qm f
-  printf '{"head_sha":"%s","event":"push"}\n' "$(git -C "$TREE" rev-parse HEAD)" >"$GHD/run-201.json"
+  runobj run-201 "$(git -C "$TREE" rev-parse HEAD)" push
   PATH="$BIN:$PATH" run --separate-stderr bash "$ST" ci-files -R o/r 201 "$TREE"
   [ "$status" -eq 1 ]
   [[ "$stderr" == *"tests/f.bats"* ]]
@@ -864,7 +1079,7 @@ EOF
   git -C "$TREE" -c user.name=t -c user.email=t@t merge -q --no-ff -m m side
   cp "$GHD/jobs-201.json" "$GHD/jobs-204.json"
   sed -i "s/HEADSHA/$head/; s/BASESHA/$base/" "$GHD/log-204.txt"
-  printf '{"head_sha":"%s","event":"pull_request"}\n' "$head" >"$GHD/run-204.json"
+  runobj run-204 "$head" pull_request
   PATH="$BIN:$PATH" run bash "$ST" ci-files -R o/r 204 "$TREE"
   [ "$status" -eq 0 ]
   [[ "${lines[0]}" == *"merge of ${head:0:7} into ${base:0:7}"* ]]
@@ -880,6 +1095,18 @@ EOF
 @test "the script is committed executable" {
   run git -C "$PLUGIN_ROOT" ls-files -s scripts/ci/suite-timing.sh
   [[ "$output" == 100755\ * ]]
+}
+
+@test "usage: a malformed run argument exits 2" {
+  local a sub
+  for a in 12/0 12/ a/1 12/1/2 12/1000; do
+    for sub in ci-shards ci-files ci-weights; do
+      if [ "$sub" = ci-shards ]; then run --separate-stderr bash "$ST" "$sub" -R o/r "$a"
+      else run --separate-stderr bash "$ST" "$sub" -R o/r "$a" "$BATS_TEST_TMPDIR"; fi
+      [ "$status" -eq 2 ] || { echo "$sub $a: rc $status"; return 1; }
+      [[ "$stderr" == *"not a <run-id> or <run-id>/<attempt>: $a"* ]] || { echo "$sub $a: [$stderr]"; return 1; }
+    done
+  done
 }
 
 @test "usage: no subcommand or an unknown one exits 2" {

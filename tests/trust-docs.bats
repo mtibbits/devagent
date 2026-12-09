@@ -390,7 +390,6 @@ _lacks() {
   local cl
   cl="$(changelog_text "$PLUGIN_ROOT")"
   [[ "$cl" == *"#953"* ]]
-  [ -f "$PLUGIN_ROOT/changelog.d/953.md" ]
 }
 
 # --- #716: the provenance decision
@@ -822,7 +821,7 @@ _prov_rules() {
 }
 
 @test "docs: the changelog names #717 and its break (#717)" {
-  local c="$PLUGIN_ROOT/changelog.d/717.md"
-  grep -q '(#717)' "$c"
-  grep -q 'Breaking: a trust policy with no `screen_model` is refused' "$c"
+  local cl; cl="$(changelog_text "$PLUGIN_ROOT")"
+  [[ "$cl" == *'(#717)'* ]]
+  [[ "$cl" == *'Breaking: a trust policy with no `screen_model` is refused'* ]]
 }

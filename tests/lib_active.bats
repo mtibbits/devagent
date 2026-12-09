@@ -218,6 +218,185 @@ EOF
   [ "$output" = "Issue-7" ]
 }
 
+# ---- #1047: active_resolve_issue_src characterization -----------------------
+# The dying form, now over active_resolve_issue_try: exit status, stderr bytes
+# and globals for every input, in both errexit states.
+
+_ari_libs='for l in paths io config state active; do source "$PLUGIN_ROOT/scripts/lib/$l.sh"; done'
+
+@test "src: an invalid issue arg exits with the resolver's message (#1047)" {
+  state_init volk
+  run active_resolve_issue_src volk 'Issue.7'
+  [ "$status" -eq 1 ]
+  [[ "$output" =~ ^[^:]+:\ active_resolve_issue_src:\ issue\ arg ]]
+  [ "$(grep -o 'active_resolve_issue_src:' <<<"$output" | wc -l)" -eq 1 ]
+  [[ "$output" == *": active_resolve_issue_src: issue arg 'Issue.7' is not a valid issue id (allowed: A-Za-z0-9 _ -)" ]]
+}
+
+@test "src: an invalid pin exits with the pin message (#1047)" {
+  state_init volk
+  DEVAGENT_ACTIVE_ISSUE='Issue.2' run active_resolve_issue_src volk
+  [ "$status" -eq 1 ]
+  [[ "$output" == *": active_resolve_issue_src: DEVAGENT_ACTIVE_ISSUE 'Issue.2' is not a valid issue id (allowed: A-Za-z0-9 _ - ; no dots — they nest TOML tables)" ]]
+}
+
+@test "src: a valid arg wins over an invalid pin (#1047)" {
+  state_init volk
+  local rc=0
+  DEVAGENT_ACTIVE_ISSUE='Issue.2' active_resolve_issue_src volk Issue-9 || rc=$?
+  [ "$rc" -eq 0 ]
+  [ "$ACTIVE_ISSUE_RESOLVED_FROM" = arg ]
+  [ "$ACTIVE_RESOLVED_ISSUE" = Issue-9 ]
+}
+
+@test "src: an empty project returns 2 and leaves the globals alone (#1047)" {
+  ACTIVE_RESOLVED_ISSUE=sentinel-issue ACTIVE_ISSUE_RESOLVED_FROM=sentinel-from
+  local rc=0
+  active_resolve_issue_src "" 2>"$BATS_TEST_TMPDIR/err" || rc=$?
+  [ "$rc" -eq 2 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/err")" = "active_resolve_issue_src: project required" ]
+  [ "$ACTIVE_RESOLVED_ISSUE" = sentinel-issue ]
+  [ "$ACTIVE_ISSUE_RESOLVED_FROM" = sentinel-from ]
+}
+
+@test "src: a scan that finds nothing returns 1 (#1047)" {
+  state_init volk
+  local rc=0
+  active_resolve_issue_src volk >"$BATS_TEST_TMPDIR/out" 2>&1 || rc=$?
+  [ "$rc" -eq 1 ]
+  [ "$ACTIVE_ISSUE_RESOLVED_FROM" = scan ]
+  [ -z "$ACTIVE_RESOLVED_ISSUE" ]
+  [ ! -s "$BATS_TEST_TMPDIR/out" ]
+}
+
+@test "echo wrapper: an invalid arg ends a \"\$( … || true)\" substitution non-zero (#1047)" {
+  state_init volk
+  run bash -c "$_ari_libs"'
+    x="$(active_resolve_issue volk Issue.7 2>/dev/null || true)"
+    echo "rc=$? x=[$x]"'
+  [ "$status" -eq 0 ]
+  [ "$output" = "rc=1 x=[]" ]
+}
+
+@test "src: a bare call under errexit prints the message before exiting (#1047)" {
+  state_init volk
+  run bash -euo pipefail -c "$_ari_libs"'
+    active_resolve_issue_src volk Issue.7
+    echo after'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"active_resolve_issue_src: issue arg 'Issue.7' is not a valid issue id (allowed: A-Za-z0-9 _ -)"* ]]
+  [[ "$output" != *after* ]]
+}
+
+# ---- #1047: active_resolve_issue_try, the non-dying form --------------------
+
+_ari_arg_err="active_resolve_issue_src: issue arg 'Issue.7' is not a valid issue id (allowed: A-Za-z0-9 _ -)"
+_ari_pin_err="active_resolve_issue_src: DEVAGENT_ACTIVE_ISSUE 'Issue.2' is not a valid issue id (allowed: A-Za-z0-9 _ - ; no dots — they nest TOML tables)"
+
+# _ari_scan_fixture: an incomplete Issue-3 checklist the scan tier picks.
+_ari_scan_fixture() {
+  mkdir -p "$BATS_TEST_TMPDIR/devdoc/volk/Issue-3"
+  printf -- '- [x] 0. pull\n- [ ] 2. draft\n' > "$BATS_TEST_TMPDIR/devdoc/volk/Issue-3/checklist.md"
+  touch -d '2026-01-01 00:00' "$BATS_TEST_TMPDIR/devdoc/volk/Issue-3/checklist.md"
+}
+
+@test "try: a valid arg, a pin, the state slot and a scan pick each resolve with their source (#1047)" {
+  state_init volk
+  _ari_scan_fixture
+  local rc
+  rc=0; active_resolve_issue_try volk Issue-9 || rc=$?
+  [ "$rc" -eq 0 ]; [ "$ACTIVE_RESOLVED_ISSUE" = Issue-9 ]; [ "$ACTIVE_ISSUE_RESOLVED_FROM" = arg ]; [ -z "$ACTIVE_ISSUE_RESOLVE_ERR" ]
+  rc=0; DEVAGENT_ACTIVE_ISSUE=Issue-5 active_resolve_issue_try volk || rc=$?
+  [ "$rc" -eq 0 ]; [ "$ACTIVE_RESOLVED_ISSUE" = Issue-5 ]; [ "$ACTIVE_ISSUE_RESOLVED_FROM" = env ]
+  rc=0; active_resolve_issue_try volk || rc=$?
+  [ "$rc" -eq 0 ]; [ "$ACTIVE_RESOLVED_ISSUE" = Issue-3 ]; [ "$ACTIVE_ISSUE_RESOLVED_FROM" = scan ]
+  state_set volk active_issue Issue-40
+  rc=0; active_resolve_issue_try volk || rc=$?
+  [ "$rc" -eq 0 ]; [ "$ACTIVE_RESOLVED_ISSUE" = Issue-40 ]; [ "$ACTIVE_ISSUE_RESOLVED_FROM" = state ]
+}
+
+@test "try: an invalid arg returns 1 without exiting (#1047)" {
+  state_init volk
+  local rc=0
+  active_resolve_issue_try volk Issue.7 || rc=$?
+  [ "$rc" -eq 1 ]
+  [ -z "$ACTIVE_RESOLVED_ISSUE" ]; [ -z "$ACTIVE_ISSUE_RESOLVED_FROM" ]
+  [ "$ACTIVE_ISSUE_RESOLVE_ERR" = "$_ari_arg_err" ]
+}
+
+@test "try: an invalid pin returns 1 without exiting (#1047)" {
+  state_init volk
+  local rc=0
+  DEVAGENT_ACTIVE_ISSUE='Issue.2' active_resolve_issue_try volk || rc=$?
+  [ "$rc" -eq 1 ]
+  [ -z "$ACTIVE_RESOLVED_ISSUE" ]; [ -z "$ACTIVE_ISSUE_RESOLVED_FROM" ]
+  [ "$ACTIVE_ISSUE_RESOLVE_ERR" = "$_ari_pin_err" ]
+}
+
+@test "try: a scan miss returns 1 with no error text (#1047)" {
+  state_init volk
+  local rc=0
+  active_resolve_issue_try volk || rc=$?
+  [ "$rc" -eq 1 ]
+  [ "$ACTIVE_ISSUE_RESOLVED_FROM" = scan ]
+  [ -z "$ACTIVE_RESOLVED_ISSUE" ]; [ -z "$ACTIVE_ISSUE_RESOLVE_ERR" ]
+}
+
+@test "try: noscan stops before the scan tier (#1047)" {
+  state_init volk
+  _ari_scan_fixture
+  local trip="$BATS_TEST_TMPDIR/scanned" rc=0
+  # shellcheck disable=SC2317  # invoked indirectly by the resolver
+  active_scan_recent_incomplete() { : > "$trip"; echo Issue-3; }
+  active_resolve_issue_try volk "" noscan || rc=$?
+  [ "$rc" -eq 1 ]
+  [ -z "$ACTIVE_RESOLVED_ISSUE" ]; [ -z "$ACTIVE_ISSUE_RESOLVED_FROM" ]; [ -z "$ACTIVE_ISSUE_RESOLVE_ERR" ]
+  [ ! -e "$trip" ]
+  rc=0; active_resolve_issue_try volk "" || rc=$?
+  [ "$rc" -eq 0 ]
+  [ -e "$trip" ]
+}
+
+@test "try: noscan leaves the arg, pin and state tiers alone (#1047)" {
+  state_init volk
+  local rc
+  rc=0; active_resolve_issue_try volk Issue-9 noscan || rc=$?
+  [ "$rc" -eq 0 ]; [ "$ACTIVE_RESOLVED_ISSUE $ACTIVE_ISSUE_RESOLVED_FROM" = "Issue-9 arg" ]
+  rc=0; DEVAGENT_ACTIVE_ISSUE=Issue-5 active_resolve_issue_try volk "" noscan || rc=$?
+  [ "$rc" -eq 0 ]; [ "$ACTIVE_RESOLVED_ISSUE $ACTIVE_ISSUE_RESOLVED_FROM" = "Issue-5 env" ]
+  state_set volk active_issue Issue-40
+  rc=0; active_resolve_issue_try volk "" noscan || rc=$?
+  [ "$rc" -eq 0 ]; [ "$ACTIVE_RESOLVED_ISSUE $ACTIVE_ISSUE_RESOLVED_FROM" = "Issue-40 state" ]
+  rc=0; active_resolve_issue_try volk Issue.7 noscan || rc=$?
+  [ "$rc" -eq 1 ]; [ "$ACTIVE_ISSUE_RESOLVE_ERR" = "$_ari_arg_err" ]
+}
+
+@test "try: prints nothing on any path (#1047)" {
+  state_init volk
+  run active_resolve_issue_try volk Issue.7
+  [ "$status" -eq 1 ]; [ -z "$output" ]
+  DEVAGENT_ACTIVE_ISSUE='Issue.2' run active_resolve_issue_try volk
+  [ "$status" -eq 1 ]; [ -z "$output" ]
+  run active_resolve_issue_try volk
+  [ "$status" -eq 1 ]; [ -z "$output" ]
+  run active_resolve_issue_try ""
+  [ "$status" -eq 2 ]; [ -z "$output" ]
+  run active_resolve_issue_try volk Issue-9
+  [ "$status" -eq 0 ]; [ -z "$output" ]
+  _ari_scan_fixture
+  run active_resolve_issue_try volk
+  [ "$status" -eq 0 ]; [ -z "$output" ]
+}
+
+@test "try: a resolve after a failure clears the error (#1047)" {
+  state_init volk
+  local rc=0
+  active_resolve_issue_try volk Issue.7 || rc=$?
+  [ "$rc" -eq 1 ]; [ -n "$ACTIVE_ISSUE_RESOLVE_ERR" ]
+  rc=0; active_resolve_issue_try volk Issue-9 || rc=$?
+  [ "$rc" -eq 0 ]; [ -z "$ACTIVE_ISSUE_RESOLVE_ERR" ]
+}
+
 # --- #571: active_tree_resolve / active_guard_tree ---------------------------
 # The tree an EVIDENCE step must measure: state.worktree_path else source_dir
 # (the commit.sh/ship.sh rule, hoisted). Setter-globals; never $( ... ).

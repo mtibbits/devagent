@@ -897,7 +897,10 @@ STATUS_PLAIN="── toy ──
   local real log="$BATS_TEST_TMPDIR/python.log"
   real="$(command -v python3)"
   mkdir -p "$BATS_TEST_TMPDIR/bin"
-  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> %q\nexec %q "$@"\n' "$log" "$real" > "$BATS_TEST_TMPDIR/bin/python3"
+  # #1199: the shim refuses `_toml.py dump`, so no run memo is stored and each
+  # config read is the per-key `get` this test counts (with the memo, every
+  # devdoc_dir read is answered from the one dump, and the count is 0).
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> %q\ncase "${2:-}" in dump) exit 2 ;; esac\nexec %q "$@"\n' "$log" "$real" > "$BATS_TEST_TMPDIR/bin/python3"
   chmod +x "$BATS_TEST_TMPDIR/bin/python3"
   # No parked issue: where.sh reads no devdoc directory, status.sh its one.
   PATH="$BATS_TEST_TMPDIR/bin:$PATH" run --separate-stderr "$S/where.sh" toy

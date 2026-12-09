@@ -52,7 +52,8 @@
 # QUARANTINE_HUMAN_PASS; reads no config, writes
 # nothing, never dies. Source-only file: do not execute directly.
 
-_FLOOR_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# #1199: no subshell when paths.sh is already sourced (devagent_dir_of)
+if declare -F devagent_dir_of >/dev/null; then devagent_dir_of _FLOOR_LIB_DIR "${BASH_SOURCE[0]}"; else _FLOOR_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; fi
 # Issue-1050: the guard names every flags.sh function used here.
 # shellcheck source=/dev/null
 { declare -F flags_enumerate && declare -F issue_labels && declare -F flags_known_keys \

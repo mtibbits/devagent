@@ -85,10 +85,10 @@ devAgent/
 │                            #   gitbash.yml (#1096: the gitbash-tagged bats files under Git Bash
 │                            #   in shard jobs on pinned Windows runners (#1197); one check,
 │                            #   `Git Bash tagged files`)
-├── commands/                # one .md file per command-form slash command (60)
+├── commands/                # one .md file per command-form slash command (61)
 ├── skills/                  # core-* internal skills (`user-invocable: false`), PLUS the
 │                            #   user-invocable slash-command skills next/capture/ship
-│                            #   (SKILL.md + references/, #452) — 60 + 3 = the 63 slash commands
+│                            #   (SKILL.md + references/, #452) — 61 + 3 = the 64 slash commands
 ├── agents/                  # #458/#527/#1221: agents auto-discovered from this root — the checker
 │                            #   agents and the step-2 planner. Checkers
 │                            #   (preship-verifier, redteam-reviewer, plan-improver): pinned
@@ -111,6 +111,7 @@ devAgent/
 │   │                        #   check-step-pairings.py — #558 pairing census,
 │   │                        #   ci.sh — #782 MR CI read/line/gate; #1097 required-check evaluation,
 │   │                        #   selfcert.sh — #1097 self-certifying-diff scan + ack reader,
+│   │                        #   preship-report.sh — #1240 the preship report parser, input digest, tree predicate, report locator, record keys,
 │   │                        #   portfolio-schema.json + portfolio-check.py — #725,
 │   │                        #   portfolio.py — #726 portfolio producer,
 │   │                        #   milestones.py — #734 milestone rows,
@@ -155,12 +156,15 @@ devAgent/
 │   │                        #   per-file weights (#1197); #1266: suite-timing.sh — the
 │   │                        #   suite's per-file, per-test and per-shard cost (observes
 │   │                        #   only); suite-times.txt holds its dated per-file table;
+│   │                        #   #1034: suite-shard.sh places test.yml's bats shards by
+│   │                        #   cost from suite-weights.txt (written by suite-timing.sh
+│   │                        #   ci-weights), and suite-gate.sh is the `bats shards` gate
 │   │                        #   #1268: _suite_timing_watch.py, the per-run memory/leftover
 │   │                        #   watcher; suite-memory.txt holds its dated per-file table
 │   ├── pull.sh, branch.sh, commit.sh, ship.sh, mergetoall.sh,
 │   │   cleanup.sh, sync.sh, statusreport.sh, portfolio.sh, doctor.sh,
 │   │   migrate-checklist-numbering.sh (#558/#885 in-flight upgrade),
-│   │   mergemr.sh, rebaseline.sh, preship-verified-head.sh (#885; forward: #1125),
+│   │   mergemr.sh, rebaseline.sh, preship-verified-head.sh (#885; forward: #1125; verdict, verdict-show: #1240),
 │   │   required-checks.sh (#1097) — a project's required_checks, one per line,
 │   │   preship-deferred.sh (#1097) — the static half of a CI-deferred criterion (preship rule 1a),
 │   │   claims-check.sh (#1122) — the read-only claims half of the preship preflight,
@@ -444,14 +448,31 @@ ever need it. Order is not preserved; v1 does not depend on order.
 
 Per-issue context (#98, #240): the keys `branch`, `baseline_sha`,
 `worktree_path`, `spike_worktree_path`, `mr_url`, `revision`, `pending_comments_file`,
-`last_step`, `last_step_name`, `ci_seen_head`, `ci_seen_at` belong to the active issue, not the
-project (`STATE_ISSUE_KEYS`, `scripts/lib/state.sh:142`). Two #885 keys live only in
+`last_step`, `last_step_name`, `ci_seen_head`, `ci_seen_at` and #1240's preship record below belong
+to the active issue, not the project (`STATE_ISSUE_KEYS`, `scripts/lib/state.sh:147`). Two #885 keys live only in
 `[context.<issue>]`, written by `scripts/preship-verified-head.sh`: `preship_pin_head` (the
 head preship's `pin` handed the verifier) and `verified_head` (that head, recorded by
 `record` after every verification passed; `mergemr.sh` merges only at it). #1125 adds
 `verified_by` beside them, in the same transaction: `preship` from `record`, `forward`
 from `forward`, empty for a legacy record; mergemr reads any other value as `forward`.
-`revise` clears all three. Since #240 the
+`revise` clears all three. #1240 adds the preship record, eleven keys (`PRESHIP_RECORD_KEYS`,
+`scripts/lib/preship-report.sh`; also in `STATE_ISSUE_KEYS`, so pull and cleanup reset them
+and park/resume carry them). `pin` writes `preship_pin_tree` (`clean`|`dirty` by
+`git status --porcelain --untracked-files=no`), `preship_pin_baseline` and
+`preship_pin_inputs` (the input digest; empty when it cannot be computed) beside
+`preship_pin_head`. `verdict` writes `preship_verdict` (`pass`|`fail`|`unknown`),
+`preship_verdict_head`, `preship_verdict_failed`, `preship_verdict_report` (the report's
+sha256), `preship_verdict_model`, `preship_verdict_inputs`, `preship_verdict_baseline` and
+`preship_verdict_tree`: first `unknown` at the pin, then all eight in one transaction.
+`verdict-show` reads them. `revise`, and sow's rule-4 recovery of its write, clear all
+eleven; `record` clears only the pin head, and `forward` leaves the record. A consumer
+reads report content only from the file whose sha256 is `preship_verdict_report`, in
+`preship.md` or `analysis/*preship*.md`, never `analysis/rejected/`. A run that never
+reaches `verdict` leaves the older record, which consumers re-check by head, inputs,
+baseline, tree and report hash; a non-zero `verdict-show` (a read error, a failed digest,
+HEAD off the branch) reads as `verdict none`. `inputs match` covers the digest's entries
+only: `mr.md`, `analysis/*suite-count*` and a root-level `review.md` are not inputs.
+#1163 and #1164 add writers that must clear the same keys. Since #240 the
 **`[context.<issue>]` sub-table is the authoritative home** of these
 keys; the top-level copies are a compatibility **mirror**, maintained
 only while that issue is the shared `active_issue`. Per-key reads follow
@@ -1284,8 +1305,8 @@ nothing.
 definition, and every caller reads it: it prints the state, and for a file it
 cannot read it prints nothing and returns 1, which a caller treats as
 unfinished, never as open. A question is answered when its state is not `open`
-(`question_answered`). #964 writes the block and documents its format; the
-readers use three of its keys, `Option:`, `Text:` and `Done:`, and
+(`question_answered`). The answer (#964) writes the block, in the format
+below; the readers use three of its keys, `Option:`, `Text:` and `Done:`, and
 `question_answer_value <file> <Key>` prints a key's first value. The line that
 finishes an answer has one builder, `question_finish_line`:
 `/devagent:answer <project> <issue> <NN> --finish`, or, for a STUCK with no
@@ -1302,6 +1323,42 @@ read. `<NN>` is a record's file-name number, and the STUCK's is its answer
 line's. `<step>` is the step name of the `Step:` header; a record with no
 readable header takes its file name's. `notify-only` means a `Blocking: no`
 header line. A field with no value is `-`, so no field is empty.
+
+**The answer block (#964).** `scripts/answer.sh` (§7.6) appends it to the
+question, after one blank line:
+
+    ## Answer
+
+    Option:      <id> | (none)
+    Text:        <one line> | (none)
+    Answered:    <ISO 8601>
+    By:          operator | in session
+    Action:      <tag> <value> done <ISO 8601>
+    Done:        <ISO 8601>
+    Notified:    <ISO 8601>
+
+Each label and its padding take 13 columns, as in the header. `Option:` or
+`Text:` (the operator's text, joined to one line) may be `(none)`, never both.
+`By:` is `in session` for a reply the session recorded (`--in-session`).
+`Action:` appears only when the chosen option has a tag, once its action has
+run; `questions/.performed-<NN>-<tag>` stays the once-only rule (§7.6). The
+lines are written in this order, and each only once: `## Answer` with its
+first four keys; the action and `Action:`; the held row and the log entry; the
+move; `Done:`; the `answered` line (§7.3); `Notified:`. For a question STUCK
+the row its `Step:` names in the active revision block goes back to `[P]` when
+the issue is parked and to `[~]` when it is not; a row that reads `[x]` or
+`[-]`, or is absent, is left. The STUCK then moves to
+`questions/<NN>-<step>.md`, the history record, replacing an open or
+unfinished record of that name. An open record is answered in place, with no
+row and no move. The checklist log gets, under the step name `answer`:
+
+    - <ts>  answer: answered question <NN> (<option-id>|text)[ in session]; resume|no resume
+    - <ts>  answer: question <NN> action <tag> <value> done
+
+The first carries the resume decision: `; resume` when the answer returned
+the row to `[P]`, `; no resume` otherwise. The second appears only with an
+action. The operator's text stays in the record; no log entry or line holds
+it.
 
 **Open record (#962).** An interactive ask writes the same text to
 `questions/<NN>-<step>.md`; it is open while it has no `Blocking: no` header
@@ -1325,8 +1382,7 @@ The record is found by its file name, as the open record is, so the ask and
 the refusal never disagree on a record. A notify-only record (`Blocking: no`)
 causes neither refusal, and neither does a done one. `/devagent:next` stops on
 the same record before it dispatches the step (§7.2). The finish line names
-`/devagent:answer`, which #964 adds; until then the hand remedy is in
-`skills/next/references/operator-questions.md`.
+`/devagent:answer … --finish` (§7.6 Standing answers).
 
 **Watchdog STUCK (#972).** `watchdog.sh fire` (§7.3, "The kill record") writes
 it, through `checklist-stuck.sh --kind watchdog --body-file`, after a
@@ -1441,7 +1497,7 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 | 14 | `/devagent:draftmr` | skill | `core-draft-mr`, fills `mr_template.md` |
 | 15 | `/devagent:review` | skill | `superpowers:requesting-code-review` (superpowers absent ⇒ the wrapper's own dispatched-review fallback + nudge, #541); the reviewer is dispatched as `devagent:branch-reviewer` on both paths (#1222) |
 | 16 | `/devagent:redmr` | skill | `core-redmr` using `templates/redteam_mr.md`; also carries the always-run **spec-touch question** (#435) — a diff that adds/renames/removes a config key, command, hook, or top-level directory with no matching spec change is flagged `[MAJOR]` |
-| 17 | `/devagent:preship` | skill | `core-preship` — fresh-context AC/findings/push-preview verification + the **spec-touch verification** (#435; adds/renames/removes of a spec-relevant surface must carry a spec change or FAIL); ordering enforced by next.sh dispatch AND a ship.sh hard gate on non-terminal preship (absent step ⇒ no gate) (#149); main-session preflight (#1122): `preship-evidence.sh --attestable-exit` stops pre-dispatch; `claims-check.sh` reports stale `mr.md` claims for correction; never passes; rule 1a (#1097): the verifier runs `preship-deferred.sh`, quotes its `self-certification warning:` line (it fails nothing), and verifies a criterion a required check meets at the merged head by its static half, recorded as `deferred to CI at merge: <check>`; a hand Git Bash transcript stands in only where `issue.md` says the job cannot exercise the behaviour or the backend has no `mr-checks`; `commands/preship.md` packages `imPlan.md` only for a project with `required_checks` |
+| 17 | `/devagent:preship` | skill | `core-preship` — fresh-context AC/findings/push-preview verification + the **spec-touch verification** (#435; adds/renames/removes of a spec-relevant surface must carry a spec change or FAIL); ordering enforced by next.sh dispatch AND a ship.sh hard gate on non-terminal preship (absent step ⇒ no gate) (#149); main-session preflight (#1122): `preship-evidence.sh --attestable-exit` stops pre-dispatch; `claims-check.sh` reports stale `mr.md` claims for correction; never passes; rule 1a (#1097): the verifier runs `preship-deferred.sh`, quotes its `self-certification warning:` line (it fails nothing), and verifies a criterion a required check meets at the merged head by its static half, recorded as `deferred to CI at merge: <check>`; a hand Git Bash transcript stands in only where `issue.md` says the job cannot exercise the behaviour or the backend has no `mr-checks`; `commands/preship.md` packages `imPlan.md` only for a project with `required_checks`; #1240: `preship-preflight.sh supersede` moves an older `preship.md` into `analysis/` before dispatch (the prior report is kept), and `preship-verified-head.sh verdict` records the run's verdict with the head, baseline, tree, inputs, model and report hash it read (`verdict --unknown` after a lint double reject), in a report grammar `scripts/lib/preship-report.sh` parses: numbered `## <n>.` headings, `### ` entries for each criterion and finding ending in `tests: <path>::<name>; …` (a criterion shown only by named suite tests) or `fix files: <path>, …` (a blocking finding's fix and named files), and `Pinned head:`/`Tree at end:` above `Verdict:`; a missing evidence line fails nothing, it only makes that item ineligible to carry |
 | 18 | `/devagent:ship` | script | `ship.sh` — honors `permissions.push_mr` and `ship_as_draft`; triggers `on_ship`; if `fork_first=true`, fork first then reference upstream. On the local code backend (#1016) it pushes nothing, asks no `push_mr`, prints its plan at every ship and writes a local MR record (§9.2) |
 | 19 | `/devagent:mergetoall` | script | **OPTIONAL, off by default** — ships `[-]` in every plugin checklist template that carries the row (and revision blocks); a devdoc override template is the author's responsibility. Flipped to `[ ]` at scaffold when the project configures `all_prs_branch` (`checklist_filter_mergetoall` in checklist_init / revision_block_text / retier). `mergetoall.sh` — honors `permissions.merge_to_all_prs` only (#885 retired the `merge_mr` fallback; `doctor` warns on `merge_mr` without it); squash-on-merge; keeps its unconfigured/zero-diff runtime auto-skip as backstop; requires green CI (§7.2) |
 | 20 | `/devagent:mergemr` | script | `mergemr.sh` (#885) — reads the PR ship recorded (`mr_url`) and decides at once, never polling; merges only when `permissions.merge_mr = true` and only at the head the last passing preship recorded as `verified_head` (a head `preship-verified-head.sh forward` re-recorded, #1125, only on green CI); otherwise marks `[?]` until the PR is merged elsewhere (`/devagent:next` re-checks on its next run); a stop is `[!]` + `STUCK` (`mergemr rule <N>: …`); `[-]` when ship was skipped; with `required_checks` set (#1097) it merges only when each is `success` at that head (rule 15 stops on one that ended otherwise or is not reported after the grace; a passing preship clears it), stops `[!]` `CI NOT CHECKED` where the code backend cannot report checks (rule 20) and on an unacknowledged self-certifying diff (rule 21, `.devagent-selfcert-ack`, operator only), both whatever `merge_mr` says save that rule 21 only reports on rule 8's `[?]` line under `merge_mr = false`; rule 12 turns forge auto-merge off while a required check is not `success` or a self-certifying diff is unacknowledged |
@@ -1578,6 +1634,7 @@ omits.
 | `/devagent:park [issue] [--reason "<text>"]` | Marks `[P]`, saves state, clears `active_issue`. `--reason` (#962) is appended to the park's log entry, which also records the marked row and its earlier mark: `park: issue parked (row 5 improve was [~]): <reason>`. An issue held on an operator question keeps its `[?]` row (no `[P]`) |
 | `/devagent:resume <issue>` | Reactivates a parked issue as `active_issue` |
 | `/devagent:switch <issue>` | Sugar: park current + resume target in one call |
+| `/devagent:answer <project> <issue> [NN] [<option-id>] [--text-file <path>]`, `/devagent:answer <project> <issue> NN --finish` | Records the operator's answer to an operator question (a question STUCK or an open record) and puts the held step back in line; operator-only (`disable-model-invocation: true`, refused when unattended). Grammar, order and exits: §7.6 Standing answers (#964) |
 | `/devagent:stuck "reason"` | Marks `[!]`, writes STUCK file |
 | `/devagent:unstuck` | Removes STUCK, flips `[!]` to operator's choice of `[~]` or `[ ]` |
 | `/devagent:doctor [project]` | Validates prerequisites (bash, git, python3, jq), `config.toml`, backend auth, reachability; reports issues; its only state change is clearing the hook stamps (§8.1) |
@@ -1714,9 +1771,9 @@ Next up: step 10 (quality). Continue? [Y/n/skip/stuck]
   A record that cannot be read stops case 2 the same way, with the same
   exits and the one line `UNREADABLE QUESTION: <path>`. A notify-only record
   (`Blocking: no`) never stops `next`, and neither does a done one. The
-  session relays the path and stops; it never runs the `Finish:` line itself
-  (`/devagent:answer` arrives with #964; until then the hand remedy is in
-  `skills/next/references/operator-questions.md`).
+  session relays the path and stops; only an interactive session runs the
+  `Finish:` line, which records nothing new
+  (`skills/next/references/operator-questions.md`).
 - Continue past a step whose script exits non-zero.
 - Override `$NOTE`. `$NOTE` is preserved across the chain and passed
   to each step verbatim.
@@ -1826,11 +1883,11 @@ An external launcher (an auto-launcher such as blazeAhead) may start sessions
 with no person at the keyboard and decide what runs next when one stops. It
 reads two things devagent owns: the notifications file, and the unattended
 marker. Both are contracts with code outside devagent, so each has one owner.
-The hold (#962) writes `hold` lines, and `watchdog.sh fire` (#972, the
-watchdog's kill record) writes `stuck` lines. The other writers arrive with
-#964 (the answer), #965 (notify-only questions, notices and grants) and #966
-(the leak gate's audit lines); until they land, `hold` and `stuck` are the only
-events devagent writes.
+The hold (#962) writes `hold` lines and the answer (#964) `answered` lines.
+`watchdog.sh fire` (#972, the watchdog's kill record) writes `stuck` lines.
+The other writers arrive with #965 (notify-only questions, notices and grants)
+and #966 (the leak gate's audit lines); until they land, `hold`, `answered` and
+`stuck` are the only events devagent writes.
 
 **The notifications file.** `$(devagent_home)/state/notifications.jsonl`
 (`devagent_home` respects `DA_HOME`; the file does not follow reap's
@@ -1880,6 +1937,15 @@ append (hold.sh exits 1, or park's code when the park was refused too) logs noth
 the step, or a pinned `/devagent:next`, writes it. A crash between the append
 and its log entry can give a second line for the same question, which is its
 own event like any other.
+
+**The `answered` line (#964).** `scripts/answer.sh` appends it once `Done:`
+is written, with `step` the question's step, `question` the history record's
+path (or the in-session record's), and `detail` in one form:
+`operator question <NN> at <step>; answered <option-id>|(text); resume|no resume`.
+`(text)` stands for a text-only answer, whose text never goes on the line. The
+suffix is the answer's log entry's (§5.3): `; resume` only when the answer
+returned the held row to `[P]`; an in-session record always ends
+`; no resume`. A re-run after the line and before `Notified:` sends it again.
 
 Only `answered` lines are merged: the answer delivers each at least once, and a
 launcher treats two `answered` lines with the same project, the same issue or
@@ -1982,10 +2048,10 @@ With it set, `/devagent:next` also exits `operator-question` on the current
 step's unfinished or unreadable blocking record (#1244); that exit holds
 nothing (no STUCK, no park, no `hold` line), and the launcher reads the stop's
 first line on stdout instead of looking for a STUCK or a `hold` line (§7.2).
-The other readers arrive with later issues: the watchdog watches only marked
-sessions (#932); the answer command (#964), grants
-(#965) and the leak gate's re-record command (#966) refuse to run in a marked
-session. Whether a line is written does not depend on the marker unless a
+The answer command (#964) refuses to run in a marked session, with or
+without `--in-session`. The other readers arrive with later issues: the
+watchdog watches only marked sessions (#932); grants (#965) and the leak
+gate's re-record command (#966) will refuse to run in a marked session. Whether a line is written does not depend on the marker unless a
 writer says so: the hold writes a `hold` line in an unattended session, and in
 an interactive one only when it falls back to holding (`--no-ask`, or an ask
 that could not be shown or got no answer); notify-only questions, capture
@@ -3337,7 +3403,8 @@ keeps an earlier run's figure and names its commit, or leaves the line as writte
 edits the `## Evidence` block, re-runs at most three times, and logs every outcome in one
 spelling. The preflight never passes the step: a check it cannot run is logged and the
 verifier is dispatched anyway. Every preflight call is `scripts/preship-preflight.sh`
-(`evidence`, `claims`, `prior`, `save`, `log`), written as single-line script calls that
+(`evidence`, `claims`, `prior`, `save`, `log`; #1240 adds `supersede`, the evidence stop's
+mover, run once per run before dispatch so the prior report is kept), written as single-line script calls that
 match the plugin's `allowed-tools` grant (a "left as written" reason travels in a file the
 session writes, not a heredoc); none had yet run under the grant when #1122 shipped.
 Script stderr and `mr.md` text never enter a command line; the script holds the evidence
@@ -3387,12 +3454,75 @@ and stores nothing when its batch fails or cannot be framed; that batch warns
 once (not on an unreadable config) and every read is then the per-key read, so
 a failed batch costs its own start and no more. Each owner clears the memo
 before it returns; `portfolio.sh` drops it by exiting (contract: the #1046
-comment in `scripts/lib/config.sh`). Counts, measured by
+comment in `scripts/lib/config.sh`). Clearing also drops #1199's run-wide
+memo (below), which no owner clears otherwise: it re-reads `config.toml` on
+every hit. Counts, measured by
 `tests/bench/config-reads.sh` and pinned at 2 and 10 projects: an in-scope
 `trust_entry_check` makes 3 python3 starts, `trust_entry_check_devdoc` 4, a
 landed GitHub transition 3 and `portfolio.sh` 3, whatever the number of
 configured projects. A memo hit prints nothing on stderr where a read of a
 table-valued or unprintable key printed `_toml.py`'s line.
+
+#### Run-wide config prime and plugin root (#1199)
+
+Every entry point that names a project calls `config_is_project` bare. It now
+primes the whole `config.toml` in one python3 start (`config_prime_all`,
+through the new read-only `_toml.py dump <file>`), and `config_get`,
+`config_get_project_field` and `config_list_projects` answer from that memo for
+the rest of the run. `dump` prints a `T<TAB><path>` record per `list-tables`
+line, then one record per walkable key (a path from the root whose every
+component holds no `.`), depth first in document order: `0<TAB><dotted><TAB>
+<text>` with exactly `get`'s text, `E<TAB><dotted><TAB><escaped>` for a text
+holding CR or LF, or `R<TAB><dotted>` for a table, a value `get` cannot print
+or a value holding NUL. It exits 2 on a file it cannot load and 3 on a key or
+table path holding TAB, CR, LF or NUL. The `E` record is the one escape every
+batched read shares: `\` doubles, LF, CR and TAB become `\n`, `\r` and `\t`,
+other C0 bytes and DEL become `\xHH`, and the bash readers decode it with
+`printf -v … %b` only, never `eval`. So `get-each` and `get-many` now carry a CR
+or LF value where they refused the whole call (rc 3); a value holding NUL
+beside CR or LF is still refused. A key the memo cannot answer exactly reads
+per key: a table (its read prints `_toml.py`'s line), an unprintable or NUL
+value, a value whose decoded text ends in CR once trailing LFs go (Git Bash's
+`$( … )` strips that CR and Linux keeps it), and an empty, `@` or `*` key. A key
+the memo does not hold answers rc 1 with no output, as `get`'s silent miss.
+
+The memo is never stale: each hit re-reads `config.toml`'s text (`$(<f)`) and
+answers only while it equals the text the dump was taken from, so a write from
+the same shell, a `$( … )`, a child, another process or a hand edit is seen at
+the next read. A change that only adds trailing LFs or NUL bytes is invisible
+to `$(<f)`, and neither changes a parseable file's values. The memo follows the
+#1046 rules: never exported, nothing stored under a relative or LF-bearing
+`DA_HOME` or `HOME` (nor under `set -a`), arrays declared by the prime, not at
+source time. It never clears a live #1046 window, and takes nothing while one
+is open. A dump that fails stores nothing: it is silent on rc 2 and rc 3 (a key
+or path it cannot frame costs `config_is_project` one `list-tables` start
+more) and warns once otherwise. A prime taken inside `$( … )`
+(`active_resolve_project`) is paid and lost. State reads stay per key.
+
+`plugin_root` derives the root from its own definition's file (the path
+`paths.sh` was sourced by) when that path is canonical (absolute, no `//`,
+`/./`, `/../`, trailing `/.` or `/..`, no backslash) and `set -P` is off at the
+call: the path minus its last three components, with no subshell. Otherwise it
+runs `cd … && pwd`, so its output is byte-identical to that command's in every
+case. No global holds the root, so none is inherited or exported. Two setters
+skip the subshell: `plugin_root_into <var>` (`_config_toml`, `_state_toml`) and
+`devagent_dir_of <var> <path>` (`${path%/*}` for a canonical path, else
+`cd … && pwd` and its rc), which the ten self-locating libraries use when
+`paths.sh` is already sourced. `ci.sh` and `devdoc-repo.sh` source
+`${BASH_SOURCE[0]%/*}/…` when their path holds a `/`, no backslash (Git Bash's
+`dirname` splits on it too) and does not end in `/`, the rule
+`devagent_parent_into` uses. `checklist.sh`'s revision-scope lookups take one awk run each
+(`_checklist_scope_into`, `_checklist_active_into`; the scope run reads the file twice,
+so it row-matches only the active block, as before), and its three
+same-directory temp files and `log_append`'s take their parent from
+`devagent_parent_into`.
+
+Counts, measured by `tests/bench/command-starts.sh` on Linux with strace, at 2
+and 10 projects and no trust policy: `next.sh`'s skill-backed hand-off makes 4
+python3 starts and 54 forks (10 and 98 before); `checklist-advance.sh` 13 forks
+(22), `checklist-log.sh` 9 (14), `checklist-mark.sh` 9 (18) and
+`checklist-stuck.sh` 26 (42), still with no python3 start.
+`tests/command-counts.bats` pins the python3 counts.
 
 ### 7.6 Standing answers
 
@@ -3413,7 +3543,8 @@ the question STUCK (§5.3), the step `[?]`, the issue parked, one `hold` line �
 and the chain stops without blocking on the reply. An ask that cannot be shown
 or gets no answer (refused, timed out, dismissed) records nothing and falls
 back to the hold with `--no-ask`. `/devagent:next` then exits
-`operator-question` until the answer is recorded (#964). The session-side rules
+`operator-question` until the operator's answer is recorded (the answer,
+below). The session-side rules
 are `skills/next/references/operator-questions.md`.
 
 **The helper's contract.** Callers branch on `hold.sh`'s exit, so it is fixed
@@ -3437,6 +3568,53 @@ question lock for the perform, and the lock is not re-entrant. A caller that
 already holds it (#964's answer command holds it for the whole answer) calls
 `question_action_perform_held` with the same arguments: the same marker
 test, check, perform and statuses, with no lock taken or released.
+
+**The answer (#964).** `scripts/answer.sh` (the operator's
+`/devagent:answer`) records the reply to a question STUCK or an open record:
+
+    answer.sh <project> <issue> [<NN>] [<option-id>] [--text-file <path>] [--in-session]
+    answer.sh <project> <issue> <NN> --finish
+
+`<NN>` is two to four digits; one word after `<issue>` that has that shape is
+`<NN>`, and two words are `<NN> <option-id>`. A reply is an option, a
+`--text-file`, or both. Free text comes only from a file, strict UTF-8 with no
+control character but tab, CR and LF; its lines are joined with spaces, and
+it may be at most 2,000 characters and not `(none)`. Without `<NN>` the
+issue's only open question is answered; with several open, the call is
+refused and each is listed. A question STUCK takes precedence over a record
+with its number. `--in-session` writes `By: in session`; `--finish` takes
+`<NN>` alone and completes an answered question from the first stage not on
+disk, as a plain re-run of the same answer does. An answer's identity is its
+number, option and text (`By:` is not part of it): a re-run with another
+option or text is refused, naming the recorded answer. The block, its order
+and the log entries are in §5.3, the `answered` line in §7.3. The whole answer
+runs under the question lock, after the entry checks (`answer` is a trust
+entry point and a quarantine guard point) and the unattended refusal; every
+check and every write is under the lock, and a second answer waits, then
+finds the question answered.
+
+- `0`: done; also an identical re-run, or `--finish` with nothing left.
+- `2`: refused, nothing written (`answer.sh: refused (<id>): <rule>` on
+  stderr): a wrong call, an unattended session, no such question, several open
+  questions, an unknown option, an unregistered tag or one its check refuses,
+  a bad text file, a recorded answer that differs, `--finish` on an open
+  question, a question or block it cannot read, a refused notifications check.
+- `3`: it could not run or could not tell, nothing written
+  (`answer.sh: cannot …`): the notifications check could not run, or
+  `questions/` cannot be created.
+- `4`: the question lock's wait ran out, nothing written; stderr names the
+  lock file and the remedy (remove it if no devagent command is running).
+- `5`: a stage after `## Answer` and before `Done:` failed (the action, the
+  row, the move); the answer is unfinished, and `--finish` completes it.
+- `1`: `Done:` is written and the answer stands, but the `answered` line was
+  not appended; `--finish` sends it.
+- A trust or quarantine code from the entry checks, nothing written.
+
+Only the operator answers: `commands/answer.md` carries
+`disable-model-invocation: true`, `answer.sh` refuses when
+`devagent_unattended` succeeds, and the model runs it only with `--in-session`
+for a reply the operator just gave in the session, or with `--finish`. These
+are guards against accidents, not a security boundary.
 
 **A step reads its answer (#1244).** `answer_for_step <issue-dir> <step>
 [--blocking | --notify-only]` in `scripts/lib/question-actions.sh` finds the
