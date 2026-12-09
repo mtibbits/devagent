@@ -204,6 +204,33 @@ HOSTILE='  - Evidence suite line mismatch — write it with `bash "$CLAUDE_PLUGI
   [ "$(_lastlog)" = "claims: could not run (exit 1): (no stderr); verifier dispatched" ]
 }
 
+# #965: the two reads of text the session wrote (a line of mr.md, the reason) drop every CR too,
+# so no `log <kind> <L>` stops on checklist-log.sh's line-break refusal with the reason file left behind.
+@test "log <kind> <L>: a CR inside the mr.md line or the reason is dropped, and prior still matches" {
+  printf '# Title\n%s\n' "a"$'\r'"b"$'\r\r' > "$ISSUE_DIR/mr.md"       # a CR inside, two at the end
+  _pf log unresolved 2
+  [ "$status" -eq 0 ]
+  [ "$(_lastlog)" = "claims: mr.md:2 unresolved after run 0: 'ab'" ]
+  _pf save 2
+  [ "$status" -eq 0 ]
+  printf '# Title\n%s\n' "c"$'\r'"d"$'\r' > "$ISSUE_DIR/mr.md"
+  _pf log corrected 2
+  [ "$status" -eq 0 ]
+  [ "$(_lastlog)" = "claims: mr.md:2 corrected: 'ab' -> 'cd'" ]
+  printf '%s\n' "kept: an earlier"$'\r'" run"$'\r\r' 'second line' > "$ISSUE_DIR/.preflight-reason"
+  _pf log left-as-written 2 </dev/null
+  [ "$status" -eq 0 ]
+  [ "$(_lastlog)" = "claims: mr.md:2 left as written: 'cd' — kept: an earlier run" ]
+  [ ! -e "$ISSUE_DIR/.preflight-reason" ]                     # consumed: the log did not stop before the cleanup
+  _pf prior 2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"left as written: 'cd'"* ]]
+  printf '\r\r\n' > "$ISSUE_DIR/.preflight-reason"            # nothing but CRs is an empty reason
+  _pf log left-as-written 2 </dev/null
+  [ "$status" -eq 2 ]
+  [[ "$stderr" == *"left-as-written needs a one-line reason"* ]]
+}
+
 @test "prior <L>: 0 when that exact text was left as written, 1 otherwise" {
   _pf prior 2
   [ "$status" -eq 1 ]; [[ "$output" == *"no prior decision"* ]]

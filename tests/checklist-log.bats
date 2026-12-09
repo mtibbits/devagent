@@ -96,3 +96,12 @@ _entry_is() {
   [ "$(_count)" -eq $((n + 1)) ]
   _entry_is improve "noted grant: improve +3"
 }
+
+@test "docs: the command page states both refusals, their exit and the backslash rule" {
+  local doc="$PLUGIN_ROOT/commands/checklist-log.md"
+  grep -qF 'exit 2' "$doc"
+  grep -qF 'checklist-log.sh: refused (<id>): <rule>' "$doc"
+  grep -qF '`reserved`: the step name is `grant` or `round`' "$doc"
+  grep -qF '`line-break`: the step name or the message holds a real line feed or' "$doc"
+  grep -qF 'A backslash followed by `n` or `r`' "$doc"
+}
