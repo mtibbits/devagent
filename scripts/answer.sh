@@ -298,7 +298,7 @@ if [[ -n "$opt" ]]; then
   (( found )) || _refuse option
   if [[ -n "$tag" ]]; then
     _trc=0
-    question_action_check "$tag" "$tag_value" || _trc=$?
+    question_action_check "$tag" "$tag_value" "$q_step" issue || _trc=$?
     case "$_trc" in
       0) ;;
       2) _refuse tag ;;
@@ -379,7 +379,7 @@ if [[ "$q_state" == unfinished ]]; then
   # recorded by the Action: line and one log entry.
   if [[ -n "$tag" ]]; then
     if [[ -z "$(question_answer_value "$target" Action)" ]]; then
-      question_action_perform_held "$tag" "$tag_value" "$project" "$issue" "$nn2" \
+      question_action_perform_held "$tag" "$tag_value" "$project" "$issue" "$nn2" "$q_step" issue \
         || die "the action $tag $tag_value failed"
       _append "$target" "$(_kv Action "$tag $tag_value done $(date -Iseconds)")"
     fi

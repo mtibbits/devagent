@@ -8,6 +8,7 @@ setup() {
   source "$PLUGIN_ROOT/scripts/lib/io.sh"
   source "$PLUGIN_ROOT/scripts/lib/checklist.sh"
   source "$PLUGIN_ROOT/scripts/lib/log.sh"
+  source "$PLUGIN_ROOT/scripts/lib/question-actions.sh"   # question_grant_total (#965)
   ISSUE_DIR="$DA_HOME/Issue-1"
   mkdir -p "$ISSUE_DIR"
   checklist_init "$ISSUE_DIR" standard
@@ -127,6 +128,7 @@ _dir() {
   [ "$(grep -c '' "$ISSUE_DIR/checklist.md")" -eq $((before + 1)) ]
   last="$(log_tail "$ISSUE_DIR" 1)"
   [ "${last:18}" = "  improve: $msg" ]                    # after the 18-byte "- YYYY-MM-DD HH:MM"
+  [ "$(question_grant_total "$ISSUE_DIR" improve)" = 0 ]
 }
 
 @test "log_append: a step name holding a line break dies and writes nothing" {

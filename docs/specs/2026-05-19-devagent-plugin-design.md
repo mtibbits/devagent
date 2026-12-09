@@ -1155,6 +1155,26 @@ Log is append-only, one sentence per entry max, ISO date + 24h time,
 step name as second token. Format is fixed so `statusreport.sh` can
 parse it.
 
+**Grant entries (#965).** When the operator chooses an option tagged
+`[grant: <scope> +<N>]` (§7.6), the answer writes one entry under the step
+name `grant`:
+
+    - <YYYY-MM-DD HH:MM>  grant: <scope> +<N> (question <NN>)
+
+Nothing else writes that step name: `scripts/checklist-log.sh` refuses it.
+`question_grant_total <issue-dir> <scope>` (`scripts/lib/question-actions.sh`)
+is the one reader, and every cap counts grants through it. It prints the sum
+of `N` over the grant entries of `<scope>`, `0` when there is none or no
+checklist. It returns 1, printing nothing, for a checklist it cannot read, and
+2 for a scope that is none of `improve`, `review`, `redmr` and `split`.
+An entry counts only when a whole line of the `## Log` section (up to the next
+`## ` heading) is a grant: the stamp, two spaces, `grant: <scope> +<N>` with
+`N` from 1 to 9, and an optional ` (question <NN>)`. One CR may end the line;
+a CR never starts a new one. The total is over the whole Log, across
+revisions: a grant is the operator's decision, and the Log has no revision
+boundary. A cap that counts by revision filters by the revision's start time
+itself.
+
 ### 5.3 STUCK file
 
 Present iff a step is `[!]` or the issue is held on an operator question
@@ -3547,6 +3567,36 @@ question lock for the perform, and the lock is not re-entrant. A caller that
 already holds it (#964's answer command holds it for the whole answer) calls
 `question_action_perform_held` with the same arguments: the same marker
 test, check, perform and statuses, with no lock taken or released.
+
+**The tag's check sees the question (#965).** A tag is registered with a check
+and a perform (`question_action_register <tag> <check-fn> <perform-fn>
+[recheck]`). `question_action_check <tag> <value> [<step> <subject>]`,
+`question_validate <file> [<step> <subject>]`, the renderer and the two
+performs (`... <NN> [<step> <subject>]`) hand the check the name of the step
+the question is asked at and its subject, `issue` or `capture`. A check that
+needs them refuses when they are left out. A perform is given both as well. A
+tag registered `recheck` has a perform that looks for its own effect before it
+writes; it is called again when the marker exists, so an effect lost since is
+written back, and never written twice.
+
+**The grant (#965).** `grant` is the one production tag. Its value is
+`<scope> +<N>`, `N` from 1 to 9, and it is accepted only on its own question:
+
+| Scope | Subject | The question's step |
+|---|---|---|
+| `improve`, `review`, `redmr` | issue | the scope's own name |
+| `split` | issue | `scope` |
+| `crrf` | capture | `crrf` |
+
+Any other value, step or subject is refused (`tag-check`), by `hold.sh` when
+the question is asked and by the answer command when the option is chosen. The
+perform writes the grant entry of §5.2 through `log_append`, unless a grant
+entry of the checklist already names the question; with the marker in place
+it writes the entry back when another writer of `checklist.md` has lost it. It
+returns 1, and nothing is written, for a checklist that is missing, cannot be
+read or has no `## Log`. A model-run step never writes a grant: the answer
+command is the operator's (below), and `checklist-log.sh` refuses the step
+name.
 
 **The answer (#964).** `scripts/answer.sh` (the operator's
 `/devagent:answer`) records the reply to a question STUCK or an open record:

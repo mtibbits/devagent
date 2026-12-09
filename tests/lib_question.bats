@@ -149,7 +149,7 @@ Other options: b' ]
   sed 's/^- `b`/- `a`/' "$q" > "$f";                           _case option-id
   sed 's/ (recommended)//' "$q" > "$f";                        _case recommended
   sed 's/^- `b`/- `b` (recommended)/' "$q" > "$f";             _case recommended
-  sed 's/^- `b`/- `b` [grant: x]/' "$q" > "$f";                _case tag
+  sed 's/^- `b`/- `b` [nosuchtag: x]/' "$q" > "$f";            _case tag
   sed 's/^- `b`/- `b` [probe: no]/' "$q" > "$f";               _case tag-check
   # a malformed mark or tag is never prose (review I2)
   sed 's/^- `b` Stop and prune\.$/- `b` (recommended)/' "$q" > "$f";      _case option
@@ -226,20 +226,20 @@ Other options: b' ]
   [ "$output" = "$D/questions/03-prune.md" ]
 }
 
-@test "registry: no production tag is registered" {
+@test "registry: grant is the one production tag" {
   run question_action_tags
   [ "$status" -eq 0 ]
-  [ "$output" = "" ]
+  [ "$output" = grant ]
 }
 
 @test "registry: the probe tag checks, performs once per question, and a duplicate or undefined registration fails" {
   # shellcheck source=/dev/null
   source "$PLUGIN_ROOT/tests/fixtures/hold/test-tag.sh"
   export PROBE_LOG="$BATS_TEST_TMPDIR/probe.log"
-  [ "$(question_action_tags)" = probe ]
+  [ "$(question_action_tags)" = "grant"$'\n'"probe" ]
   run question_action_check probe ok;    [ "$status" -eq 0 ]
   run question_action_check probe no;    [ "$status" -eq 1 ]
-  run question_action_check grant x;     [ "$status" -eq 2 ]
+  run question_action_check nosuchtag x; [ "$status" -eq 2 ]
   question_action_perform probe ok toy Issue-7 03
   question_action_perform probe ok toy Issue-7 03
   [ "$(wc -l < "$PROBE_LOG")" -eq 1 ]
@@ -255,7 +255,87 @@ Other options: b' ]
   run question_action_register probe _probe_check _probe_check;    [ "$status" -eq 1 ]
   run question_action_register other _probe_check _no_such_fn;     [ "$status" -eq 1 ]
   run question_action_register Bad _probe_check _probe_perform;    [ "$status" -eq 1 ]
-  [ "$(question_action_tags)" = probe ]
+  [ "$(question_action_tags)" = "grant"$'\n'"probe" ]
+}
+
+@test "registry: a check receives the step and the subject" {
+  local seen="$BATS_TEST_TMPDIR/seen" q="$BATS_TEST_TMPDIR/q.md"
+  _args_check() { printf '%s\n' "$*" > "$seen"; }
+  _args_perform() { printf '%s\n' "$*" > "$seen.perform"; }
+  question_action_register args _args_check _args_perform
+  question_action_check args v improve issue
+  [ "$(cat "$seen")" = "v improve issue" ]
+  rm "$seen"
+  _q "$q"
+  sed -i 's/^- `b`/- `b` [args: v]/' "$q"
+  question_validate "$q" improve issue
+  [ "$(cat "$seen")" = "v improve issue" ]
+  # The renderer hands on the first word of its step, and `issue` unless told.
+  rm "$seen"
+  _render "$q" > /dev/null
+  [ "$(cat "$seen")" = "v improve issue" ]
+  question_render "$q" toy idea "crrf r3" - r "(none)" 01 2026-11-20T10:31:00-05:00 capture > /dev/null
+  [ "$(cat "$seen")" = "v crrf capture" ]
+  # The perform's inner check and the perform itself get both too.
+  rm "$seen"
+  question_action_perform args v toy Issue-7 03 improve issue
+  [ "$(cat "$seen")" = "v improve issue" ]
+  [ "$(cat "$seen.perform")" = "v toy Issue-7 03 improve issue" ]
+  [ -e "$D/questions/.performed-03-args" ]
+  # A capture has no directory to perform in yet: 1, and no lock is taken.
+  rm "$seen" "$seen.perform"
+  run question_action_perform args v toy idea 04 crrf capture
+  [ "$status" -eq 1 ]
+  [ ! -e "$seen" ]
+  [ ! -e "$seen.perform" ]
+  [ ! -e "$D/questions/.lock" ]
+  # The probe tag, which reads its value alone, still passes with or without them.
+  # shellcheck source=/dev/null
+  source "$PLUGIN_ROOT/tests/fixtures/hold/test-tag.sh"
+  export PROBE_LOG="$BATS_TEST_TMPDIR/probe.log"
+  run question_action_check probe ok improve issue
+  [ "$status" -eq 0 ]
+  run question_action_check probe ok
+  [ "$status" -eq 0 ]
+  run question_action_check probe no improve issue
+  [ "$status" -eq 1 ]
+  sed -i 's/\[args: v\]/[probe: ok]/' "$q"
+  question_validate "$q" improve issue
+  question_validate "$q"
+  question_action_perform probe ok toy Issue-7 05 improve issue
+  [ "$(cat "$PROBE_LOG")" = "ok toy Issue-7 05" ]
+}
+
+@test "registry: a tag registered recheck is performed again over its marker" {
+  local log="$BATS_TEST_TMPDIR/again.log"
+  _again_check() { [[ "$1" == ok ]]; }
+  _again_perform() { printf '%s\n' "$4" >> "$log"; }
+  question_action_register again _again_check _again_perform recheck
+  # The same registration again is 0; without the word, or with another, it is 1.
+  question_action_register again _again_check _again_perform recheck
+  run question_action_register again _again_check _again_perform
+  [ "$status" -eq 1 ]
+  run question_action_register other _again_check _again_perform sometimes
+  [ "$status" -eq 1 ]
+  question_action_perform again ok toy Issue-7 03
+  [ -e "$D/questions/.performed-03-again" ]
+  question_action_perform again ok toy Issue-7 03
+  [ "$(cat "$log")" = "03"$'\n'"03" ]
+  # The marker never lets a value through that the check refuses.
+  run question_action_perform again no toy Issue-7 03
+  [ "$status" -eq 1 ]
+  [ "$(wc -l < "$log")" -eq 2 ]
+  [ ! -e "$D/questions/.lock" ]
+  # grant is registered so, and a tag without the word still stops at its marker.
+  question_action_register grant _question_grant_check _question_grant_perform recheck
+  run question_action_register grant _question_grant_check _question_grant_perform
+  [ "$status" -eq 1 ]
+  # shellcheck source=/dev/null
+  source "$PLUGIN_ROOT/tests/fixtures/hold/test-tag.sh"
+  export PROBE_LOG="$BATS_TEST_TMPDIR/probe.log"
+  question_action_perform probe ok toy Issue-7 03
+  question_action_perform probe ok toy Issue-7 03
+  [ "$(wc -l < "$PROBE_LOG")" -eq 1 ]
 }
 
 @test "question: an answer line quoted in a body section does not change the number" {

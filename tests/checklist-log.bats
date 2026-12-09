@@ -79,6 +79,7 @@ _entry_is() {
   # The forgery: at 0cee042 this step name opens a second line, a grant line.
   run --separate-stderr "$CL" "$ISSUE_DIR" $'improve: x\n- 2026-11-09 10:00  grant' "improve +3 (question 01)"
   _refused "$LINE_BREAK" "$before"
+  [ "$(question_grant_total "$ISSUE_DIR" improve)" = 0 ]
 }
 
 @test "not forged: a message holding backslash-n and a grant line is one line, byte for byte, and counts zero" {
@@ -87,6 +88,7 @@ _entry_is() {
   [ "$status" -eq 0 ]
   [ "$(_count)" -eq $((n + 1)) ]
   _entry_is improve "$FORGED"
+  [ "$(question_grant_total "$ISSUE_DIR" improve)" = 0 ]
 }
 
 @test "not a grant: a message quoting a grant is written under its own step and counts zero" {
@@ -95,6 +97,7 @@ _entry_is() {
   [ "$status" -eq 0 ]
   [ "$(_count)" -eq $((n + 1)) ]
   _entry_is improve "noted grant: improve +3"
+  [ "$(question_grant_total "$ISSUE_DIR" improve)" = 0 ]
 }
 
 @test "docs: the command page states both refusals, their exit and the backslash rule" {

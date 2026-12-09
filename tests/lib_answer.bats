@@ -864,7 +864,7 @@ _tags() {
   _tags
   question_lock "$D"
   # An unregistered tag is 2; a number that is not two to four digits is 1.
-  run question_action_perform_held grant x toy Issue-7 01
+  run question_action_perform_held nosuchtag x toy Issue-7 01
   [ "$status" -eq 2 ]
   run question_action_perform_held probe ok toy Issue-7 1
   [ "$status" -eq 1 ]
@@ -920,7 +920,7 @@ _tags() {
   # the lock.
   question_lock "$D"
   # The tag is not registered.
-  run --separate-stderr question_action_perform grant x toy Issue-7 02
+  run --separate-stderr question_action_perform nosuchtag x toy Issue-7 02
   [ "$status" -eq 2 ]
   [ "$stderr" = "" ]
   # The number is not two to four digits.

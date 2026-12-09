@@ -9,12 +9,17 @@
 # yet to act on, the line that finishes an answer), the report of what waits on
 # the operator that `where` and `status` print, and the perform for a caller
 # that holds the lock.
+# #965 adds the first production option tag, `grant`: its check, its perform
+# and the reader of the grant lines (question_grant_total).
 #
 # Sourced only. Sourcing prints nothing and sets no shell option. Every
 # function returns a status and never exits. Requires paths.sh, io.sh and
 # checklist.sh (stuck_header_value, stuck_kind, stuck_render);
 # question_action_perform and question_action_perform_held also need config.sh
 # (issue_dir_for), and question_report_parked needs it for project_devdoc_dir.
+# The grant's perform needs log.sh (log_append): a caller that performs a
+# grant sources it, and the perform sources it itself, from this file's
+# directory, when log_append is not defined.
 #
 # Question file (spec §5.3): CR stripped; the only `## ` headings are
 # `## Question`, `## Impediment`, `## Options`, `## Evidence`, each once, in that
@@ -42,6 +47,13 @@ QUESTION_HOLD_ENTRY_RE="^- [0-9-]+ [0-9:]+  [^ :]+: $QUESTION_HOLD_LOGGED"
 # the phrase, anchored as the hold line's is. A reader appends ` <NN> \(`.
 QUESTION_ACTED_LOGGED='acted on question'
 QUESTION_ACTED_ENTRY_RE="^- [0-9-]+ [0-9:]+  [^ :]+: $QUESTION_ACTED_LOGGED"
+# #965: a grant. The value of a `[grant: <scope> +<N>]` tag (group 1 the scope,
+# 2 the N), and the line the perform writes under the checklist's `## Log`,
+# whole (group 1 the scope, 2 the N, 4 the question number, when it has one).
+# These are the only spellings: every reader goes through question_grant_total.
+QUESTION_GRANT_SCOPES='improve|review|redmr|split|crrf'
+QUESTION_GRANT_VALUE_RE="^($QUESTION_GRANT_SCOPES) \\+([1-9])\$"
+QUESTION_GRANT_LOG_RE="^- [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}  grant: ($QUESTION_GRANT_SCOPES) \\+([1-9])( \\(question ([0-9]+)\\))?\$"
 
 # ---- parsing --------------------------------------------------------------
 
@@ -91,11 +103,13 @@ _question_load() {
   done
 }
 
-# _question_check: validate what _question_load read. Sets _QV_ERR to the
-# refusal id (empty when valid), _QV_REC to the recommended id and _QV_IDS to
-# every option id in file order. Runs under LC_ALL=C.
+# _question_check [<step> <subject>]: validate what _question_load read. Sets
+# _QV_ERR to the refusal id (empty when valid), _QV_REC to the recommended id
+# and _QV_IDS to every option id in file order. Each option tag's check gets
+# <step> and <subject> (question_action_check). Runs under LC_ALL=C.
 _question_check() {
   local LC_ALL=C
+  local step="${1-}" subject="${2-}"
   local h i line id tag val rc
   _QV_ERR="" _QV_REC="" _QV_IDS=()
   declare -A seen_h=() seen_id=()
@@ -140,7 +154,7 @@ _question_check() {
   for i in "${!tags[@]}"; do
     tag="${tags[$i]}" val="${vals[$i]}"
     rc=0
-    question_action_check "$tag" "$val" || rc=$?
+    question_action_check "$tag" "$val" "$step" "$subject" || rc=$?
     case "$rc" in
       0) ;;
       2) _QV_ERR=tag; return 2 ;;
@@ -164,25 +178,29 @@ _question_print_body() {
 
 # ---- the public readers -----------------------------------------------------
 
-# question_validate <file>: 0, or 2 with the refusal id on stdout.
+# question_validate <file> [<step> <subject>]: 0, or 2 with the refusal id on
+# stdout. <step> is the name of the step the question is asked at and
+# <subject> is `issue` or `capture`: an option tag's check gets both, and a
+# check that needs them refuses when they are left out.
 question_validate() {
   [[ -f "$1" && -r "$1" ]] || { _QV_ERR=question-file; printf '%s\n' "$_QV_ERR"; return 2; }
   _question_load < "$1"
-  _question_check || { printf '%s\n' "$_QV_ERR"; return 2; }
+  _question_check "${2-}" "${3-}" || { printf '%s\n' "$_QV_ERR"; return 2; }
   return 0
 }
 
-# question_render <file> <project> <issue> <step> <N> <reason> <last-good> <NN> <created>
+# question_render <file> <project> <issue> <step> <N> <reason> <last-good> <NN> <created> [<subject>]
 # The STUCK (and open record) text on stdout: the header, a blank line, the
 # file's four sections, `## How to answer` and the answer block. 2 (with the
-# refusal id on stdout) when the file is not a valid question. The header is
-# checklist.sh's stuck_render with kind `question` (#972), so every STUCK
-# writer shares one header.
+# refusal id on stdout) when the file is not a valid question; it is validated
+# at the first word of <step> and at <subject> (`issue` when left out). The
+# header is checklist.sh's stuck_render with kind `question` (#972), so every
+# STUCK writer shares one header.
 question_render() {
   local file="$1" project="$2" issue="$3" step="$4" num="$5" reason="$6"
-  local last_good="${7:-(none)}" nn="$8" created="$9" others="" id
+  local last_good="${7:-(none)}" nn="$8" created="$9" subject="${10:-issue}" others="" id
   [[ "$nn" =~ ^[0-9]{2,4}$ ]] || { printf 'number\n'; return 2; }
-  question_validate "$file" > /dev/null || { printf '%s\n' "$_QV_ERR"; return 2; }
+  question_validate "$file" "${step%% *}" "$subject" > /dev/null || { printf '%s\n' "$_QV_ERR"; return 2; }
   for id in "${_QV_IDS[@]}"; do
     [[ "$id" == "$_QV_REC" ]] && continue
     others+="${others:+, }$id"
@@ -655,54 +673,77 @@ question_publish() {
 # ---- the option-tag registry ----------------------------------------------
 # A tag names an action an option performs when it is chosen (`[grant: …]`).
 # Registration is by function name; a re-source keeps what is registered.
-declare -gA _QA_CHECK _QA_PERFORM
+declare -gA _QA_CHECK _QA_PERFORM _QA_RECHECK
 declare -ga _QA_TAGS
 
-# question_action_register <tag> <check-fn> <perform-fn>: 1 on a bad tag, a
-# tag registered with other functions, or an undefined function. The same
-# registration again (a re-source) is 0 and changes nothing.
+# question_action_register <tag> <check-fn> <perform-fn> [recheck]: 1 on a bad
+# tag, a tag registered with other functions, or an undefined function. The
+# same registration again (a re-source) is 0 and changes nothing. The word
+# `recheck` is for a perform that looks for its own effect before it writes:
+# it is called again when the question's marker exists, so an effect lost
+# since is written back (question_action_perform_held).
 question_action_register() {
-  local tag="$1" check="$2" perform="$3"
+  local tag="$1" check="$2" perform="$3" recheck="${4-}"
   [[ "$tag" =~ ^[a-z][a-z0-9-]{0,31}$ ]] || return 1
+  [[ -z "$recheck" || "$recheck" == recheck ]] || return 1
   if [[ -n "${_QA_CHECK[$tag]+set}" ]]; then
-    [[ "${_QA_CHECK[$tag]}" == "$check" && "${_QA_PERFORM[$tag]}" == "$perform" ]]
+    [[ "${_QA_CHECK[$tag]}" == "$check" && "${_QA_PERFORM[$tag]}" == "$perform" \
+       && "${_QA_RECHECK[$tag]-}" == "$recheck" ]]
     return
   fi
   declare -F "$check" > /dev/null && declare -F "$perform" > /dev/null || return 1
   _QA_CHECK[$tag]="$check"
   _QA_PERFORM[$tag]="$perform"
+  _QA_RECHECK[$tag]="$recheck"
   _QA_TAGS+=("$tag")
 }
 
-# question_action_check <tag> <value>: 0 accepted, 1 refused, 2 unregistered.
+# question_action_check <tag> <value> [<step> <subject>]: 0 accepted, 1
+# refused, 2 unregistered. It calls `<check-fn> <value> <step> <subject>`:
+# <step> is the name of the step the question is asked at and <subject> is
+# `issue` or `capture`, each empty when the caller left it out.
 question_action_check() {
   [[ -n "${_QA_CHECK[$1]+set}" ]] || return 2
-  "${_QA_CHECK[$1]}" "$2" || return 1
+  "${_QA_CHECK[$1]}" "$2" "${3-}" "${4-}" || return 1
 }
 
-# question_action_perform_held <tag> <value> <project> <issue> <NN>: the
-# perform, once per question, for a caller that holds the question lock; it
+# _question_action_dir <project> <issue|slug> <subject>: the directory an
+# action's marker and lock live in. For subject `issue`, or none, it is
+# issue_dir_for's. 1 for any other subject: a capture has none yet. Call it
+# inside `$( ... )`: issue_dir_for exits when it cannot resolve.
+_question_action_dir() {
+  case "${3-}" in
+    ""|issue) issue_dir_for "$1" "$2" 2>/dev/null ;;
+    *) return 1 ;;
+  esac
+}
+
+# question_action_perform_held <tag> <value> <project> <issue|slug> <NN> [<step> <subject>]:
+# the perform, once per question, for a caller that holds the question lock; it
 # takes no lock and releases none. It returns 0 at once when
-# questions/.performed-<NN>-<tag> exists; else it checks the value (1 refused),
-# performs, and writes that marker when the perform succeeded, returning the
-# perform's status. 2 unregistered; 1 also for a <NN> that is not two to four
-# digits or an issue directory that does not resolve.
+# questions/.performed-<NN>-<tag> exists, unless the tag is registered
+# `recheck`; else it checks the value (1 refused), calls
+# `<perform-fn> <value> <project> <issue|slug> <NN> <step> <subject>`, and
+# writes that marker when the perform succeeded, returning the perform's
+# status. 2 unregistered; 1 also for a <NN> that is not two to four digits or a
+# directory that does not resolve (_question_action_dir).
 question_action_perform_held() {
-  local tag="$1" value="$2" project="$3" issue="$4" nn="$5" d marker rc=0
+  local tag="$1" value="$2" project="$3" issue="$4" nn="$5" step="${6-}" subject="${7-}"
+  local d marker rc=0
   [[ -n "${_QA_CHECK[$tag]+set}" ]] || return 2
   [[ "$nn" =~ ^[0-9]{2,4}$ ]] || return 1
   nn="$(printf '%02d' "$((10#$nn))")"
-  d="$(issue_dir_for "$project" "$issue" 2>/dev/null)" || return 1
+  d="$(_question_action_dir "$project" "$issue" "$subject")" || return 1
   marker="$d/questions/.performed-$nn-$tag"
-  [[ ! -e "$marker" ]] || return 0
-  "${_QA_CHECK[$tag]}" "$value" || return 1
-  "${_QA_PERFORM[$tag]}" "$value" "$project" "$issue" "$nn" || rc=$?
+  if [[ -e "$marker" && -z "${_QA_RECHECK[$tag]-}" ]]; then return 0; fi
+  "${_QA_CHECK[$tag]}" "$value" "$step" "$subject" || return 1
+  "${_QA_PERFORM[$tag]}" "$value" "$project" "$issue" "$nn" "$step" "$subject" || rc=$?
   (( rc != 0 )) || : > "$marker"
   return "$rc"
 }
 
-# question_action_perform <tag> <value> <project> <issue> <NN>: the same
-# perform for a caller that does not hold the lock: question_lock,
+# question_action_perform <tag> <value> <project> <issue|slug> <NN> [<step> <subject>]:
+# the same perform for a caller that does not hold the lock: question_lock,
 # question_action_perform_held, question_unlock, and the held perform's
 # status. The checks that need no lock (registered, the number's shape, the
 # directory) run first, so a call that fails one takes no lock. 1 also when
@@ -711,7 +752,7 @@ question_action_perform() {
   local tag="$1" nn="$5" d rc=0
   [[ -n "${_QA_CHECK[$tag]+set}" ]] || return 2
   [[ "$nn" =~ ^[0-9]{2,4}$ ]] || return 1
-  d="$(issue_dir_for "$3" "$4" 2>/dev/null)" || return 1
+  d="$(_question_action_dir "$3" "$4" "${7-}")" || return 1
   question_lock "$d" || return 1
   question_action_perform_held "$@" || rc=$?
   question_unlock
@@ -724,4 +765,113 @@ question_action_tags() {
   for t in "${_QA_TAGS[@]}"; do printf '%s\n' "$t"; done
 }
 
-# Production tags: none. #965 registers `grant`, #927 `rerecord`, here.
+# ---- the grant (#965) -------------------------------------------------------
+# `[grant: <scope> +<N>]` on an option: the operator who chooses it grants N
+# more rounds to a capped loop. A grant is bound to its question:
+#
+#   scope                    subject   the question's step
+#   improve, review, redmr   issue     the scope's own name
+#   split                    issue     scope
+#   crrf                     capture   crrf
+#
+# On an issue the grant is one line under the checklist's `## Log`, written by
+# log_append under the step name `grant`:
+#   - <YYYY-MM-DD HH:MM>  grant: <scope> +<N> (question <NN>)
+# Only the perform below writes it: checklist-log.sh refuses that step name.
+
+# _question_grant_check <value> <step> <subject>: 0 iff <value> is a grant and
+# the table above has its scope at <step> on <subject>. It fails closed: with
+# no step or no subject nothing is accepted.
+_question_grant_check() {
+  local LC_ALL=C step="${2-}" subject="${3-}" scope
+  [[ "${1-}" =~ $QUESTION_GRANT_VALUE_RE ]] || return 1
+  scope="${BASH_REMATCH[1]}"
+  case "$subject:$scope" in
+    issue:improve|issue:review|issue:redmr) [[ "$step" == "$scope" ]] ;;
+    issue:split) [[ "$step" == scope ]] ;;
+    capture:crrf) [[ "$step" == crrf ]] ;;
+    *) return 1 ;;
+  esac
+}
+
+# _question_grant_scan <dir> <scope> [<NN>]: the ONE reader of the grant lines
+# of <dir>/checklist.md. Lines end at LF, and one CR before it is dropped: a CR
+# is never a line break. The Log section is what log_append writes to: from
+# the first heading that starts `## Log` to the next `## ` heading. There a
+# line counts only when the whole of it is a grant (QUESTION_GRANT_LOG_RE).
+# Sets _QG_TOTAL, the sum of N over the lines of <scope>, and _QG_HAS, 1 when a
+# line of any scope names question <NN> as written. Both are 0 when there is
+# no checklist. Returns 1 for a checklist that is there and cannot be read.
+# The globals belong to the shell that called it: never read them across a
+# `$( ... )`.
+_question_grant_scan() {
+  local LC_ALL=C file="$1/checklist.md" scope="$2" nn="${3-}" line on=0
+  local -a body=()
+  _QG_TOTAL=0 _QG_HAS=0
+  if [[ ! -e "$file" && ! -L "$file" ]]; then return 0; fi
+  [[ -f "$file" && -r "$file" ]] || return 1
+  mapfile -t body 2>/dev/null < "$file" || return 1
+  for line in "${body[@]}"; do
+    line="${line%$'\r'}"
+    if [[ "$line" == "## "* ]]; then
+      (( ! on )) || break
+      [[ "$line" != "## Log"* ]] || on=1
+      continue
+    fi
+    (( on )) || continue
+    [[ "$line" =~ $QUESTION_GRANT_LOG_RE ]] || continue
+    [[ "${BASH_REMATCH[1]}" != "$scope" ]] || _QG_TOTAL=$(( _QG_TOTAL + BASH_REMATCH[2] ))
+    [[ -z "$nn" || "${BASH_REMATCH[4]}" != "$nn" ]] || _QG_HAS=1
+  done
+  return 0
+}
+
+# question_grant_total <dir> <scope>: the rounds granted to <scope>, as one
+# number: the sum of N over the grant lines of <dir>/checklist.md, `0` when
+# there is none or no checklist. It sums the whole `## Log`: a grant is the
+# operator's decision and outlives a revision, and the Log has no revision
+# boundary, so a cap that counts by revision filters by the revision's start
+# time itself. Returns 1, printing nothing, for a checklist that is there and
+# cannot be read ("cannot tell" is never "none"), and 2, printing nothing, for
+# no <dir> or a <scope> that is none of improve, review, redmr and split.
+# Every cap and round counter reads grants through this function, never a
+# regex of its own.
+question_grant_total() {
+  [[ -n "${1-}" ]] || return 2
+  case "${2-}" in
+    improve|review|redmr|split) ;;
+    *) return 2 ;;
+  esac
+  _question_grant_scan "$1" "$2" || return 1
+  printf '%s\n' "$_QG_TOTAL"
+}
+
+# _question_grant_perform <value> <project> <issue|slug> <NN> <step> <subject>:
+# write the grant's line, once per question: when a grant line of the
+# checklist already names question <NN> (any scope), nothing is written. So it
+# is registered `recheck`: called with the marker in place, it writes back a
+# line that another writer of checklist.md lost, and never a second one. 1,
+# nothing written, for a value its own check refuses, a subject that is not
+# `issue`, and a checklist that is missing, cannot be read or has no `## Log`
+# (the reason is on stderr). log_append exits on failure, so it runs in a
+# subshell: an exit here would leave the question lock behind.
+_question_grant_perform() {
+  local value="${1-}" nn="${4-}" step="${5-}" subject="${6-}" d lib
+  _question_grant_check "$value" "$step" "$subject" || return 1
+  [[ "$subject" == issue && "$nn" =~ ^[0-9]{2,4}$ ]] || return 1
+  d="$(_question_action_dir "${2-}" "${3-}" "$subject")" || return 1
+  if ! _question_grant_scan "$d" "" "$nn"; then
+    printf 'grant: cannot read %s; nothing was granted\n' "$d/checklist.md" >&2
+    return 1
+  fi
+  (( ! _QG_HAS )) || return 0
+  if ! declare -F log_append > /dev/null; then
+    devagent_parent_into lib "${BASH_SOURCE[0]}"
+    # shellcheck source=/dev/null
+    source "$lib/log.sh" || return 1
+  fi
+  ( log_append "$d" grant "$value (question $nn)" ) || return 1
+}
+
+# Production tags. #927 registers `rerecord` here.
+question_action_register grant _question_grant_check _question_grant_perform recheck

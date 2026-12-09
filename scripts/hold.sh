@@ -150,7 +150,7 @@ if (( have_r )); then
   ) || _refuse reason
 fi
 if (( have_q )); then
-  _id="$(question_validate "$qfile")" || _refuse "${_id:-question-file}"
+  _id="$(question_validate "$qfile" "$step" issue)" || _refuse "${_id:-question-file}"
 fi
 
 hold_mode=0
@@ -256,7 +256,7 @@ if (( ! have_q )); then
   [[ -n "$record" ]] || _refuse no-question
   _HOLD_TMP="$(mktemp "$issue_dir/questions/.body.XXXXXX")"
   question_body "$record" > "$_HOLD_TMP"
-  _id="$(question_validate "$_HOLD_TMP")" || _refuse "${_id:-question-file}"
+  _id="$(question_validate "$_HOLD_TMP" "$step" issue)" || _refuse "${_id:-question-file}"
   qfile="$_HOLD_TMP"
   reason="$(question_reason "$record")"
 fi
