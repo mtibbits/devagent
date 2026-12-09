@@ -874,7 +874,7 @@ _rh_direct() {
 # ---- AC 2: silent legs --------------------------------------------------------
 
 @test "S1 session_rehydrate off: silent, no python3" {
-  _reset; fx_e2; sed -i '/^session_rehydrate = true$/d' "$DA/config.toml"
+  _reset; fx_e2; python3 "$REPO/scripts/lib/_toml.py" unset "$DA/config.toml" defaults.session_rehydrate
   _hook_run
   _silent
   [ "$PATH_TAKEN" = none ] || { echo "path: PATH_TAKEN=$PATH_TAKEN, want none" >&2; false; }
@@ -952,7 +952,7 @@ _n2() {
   [ "$PATH_TAKEN" = native ] || N2_RED+=("$2: PATH_TAKEN=$PATH_TAKEN")
 }
 _n2_ck() { _mark_last "$1" 4 x; _mark_last "$1" 5 '~'; }
-_n2_cfg() { sed -i 's|/dd-acme"$|/dd-acme2"|' "$DA/config.toml"; }
+_n2_cfg() { python3 "$REPO/scripts/lib/_toml.py" set "$DA/config.toml" project.acme.devdoc_dir "$T/dd-acme2"; }
 
 @test "N2 each input change shows at the next run (inputs keep their old mtimes)" {
   local dd dd2
