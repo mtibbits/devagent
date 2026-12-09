@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # scripts/lib/question-actions.sh — #962: the one home of the operator-question
+# (#1279: hooks/lib/rehydrate.sh re-spells where.sh's question readers; change both
+# together, tests/session-rehydrate-equiv.bats compares them.)
 # format. hold.sh and next.sh call these functions and never re-spell a rule:
 # the question-file grammar, the renderer that writes both the open record and
 # the question STUCK, the number, the open-record finder, the hold-line reader,

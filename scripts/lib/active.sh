@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # scripts/lib/active.sh — context resolution: which project + which issue?
+# #1279: hooks/lib/rehydrate.sh mirrors where.sh's issue resolution; change both
+# together (tests/session-rehydrate-equiv.bats compares them).
 #
 # Resolution priority (project):
 #   1. positional arg

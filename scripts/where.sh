@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # scripts/where.sh — reports active issue + last/next step. Does NOT execute.
 # Spec §6.5.
+# #1279: hooks/lib/rehydrate.sh renders this report in process for SessionStart;
+# change both together (tests/session-rehydrate-equiv.bats compares them).
 
 set -euo pipefail
 
