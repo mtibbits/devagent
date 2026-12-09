@@ -426,3 +426,274 @@ _cfg_set() { python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/config.to
   [ ! -s "$DA_HOME/state/wid.depends.toml" ]
   [ -z "$(find "$DEVDOC" -name STUCK)" ]
 }
+
+# ---- cross-command proofs (Task 9) -------------------------------------------
+
+# The 17 ISSUE_RESOLVE_POINTS, each with its argv (%s is the issue token).
+declare -gA PT_ARGV=(
+  [quarantine-check]="wid %s" [resume]="wid %s" [switch]="wid %s" [branch]="wid %s"
+  [commit]="wid %s" [analyze]="wid %s" [comments]="wid %s" [mergemr]="wid %s"
+  [mergetoall]="wid %s" [cleanup]="wid %s" [ship]="wid %s" [park]="wid %s"
+  [revise]="wid %s --no-chain" [catchup]="wid %s" [history]="--project wid %s"
+  [depends]="--project wid %s on Issue-8" [milestones]="wid --issue %s"
+)
+# The unguarded readers among them.
+PT_READERS="catchup history milestones"
+
+_points() { bash -c 'source "$PLUGIN_ROOT/scripts/lib/issue-resolve.sh"; printf "%s\n" "${ISSUE_RESOLVE_POINTS[@]}"' | sort; }
+
+# _run_pt <root> <script> <token> [env...]: run one point with its argv.
+_run_pt() {
+  local root="$1" s="$2" tok="$3"; shift 3
+  # shellcheck disable=SC2086  # argv words
+  run --separate-stderr env "$@" timeout 60 bash "$root/scripts/$s.sh" ${PT_ARGV[$s]//%s/$tok}
+}
+
+@test "points: PT_ARGV covers ISSUE_RESOLVE_POINTS exactly" {
+  [ "$(printf '%s\n' "${!PT_ARGV[@]}" | sort)" = "$(_points)" ]
+  [ "$(_points | wc -l)" -eq 17 ]
+}
+
+@test "quarantine holds for a bare number (#1098 AC)" {
+  _mark "$DEVDOC/Issue-42"
+  _park Issue-42
+  _snap
+  local s a h0 bad="" n=0
+  h0="$(_hash)"
+  for s in $(_points); do
+    [[ " $PT_READERS " != *" $s "* ]] || continue
+    _restore
+    _run_pt "$PLUGIN_ROOT" "$s" Issue-42
+    [ "$status" -eq 11 ] || { bad+=" $s:full=$status"; continue; }
+    a="$stderr"
+    _restore
+    _run_pt "$PLUGIN_ROOT" "$s" 42
+    [ "$status" -eq 11 ] || bad+=" $s:bare=$status"
+    [ "$stderr" = "$a" ] || bad+=" $s:stderr"
+    [ "$(_hash)" = "$h0" ] || bad+=" $s:changed"
+    n=$((n + 1))
+  done
+  [ -z "$bad" ] || { echo "rows:$bad" >&2; false; }
+  [ "$n" -eq 14 ]
+  # control: unmarked, no bare run is a quarantine
+  rm "$DEVDOC/Issue-42/QUARANTINE"
+  _snap
+  for s in $(_points); do
+    _restore
+    _run_pt "$PLUGIN_ROOT" "$s" 42
+    [ "$status" -ne 11 ] || bad+=" $s:control"
+  done
+  [ -z "$bad" ] || { echo "control:$bad" >&2; false; }
+}
+
+@test "a full id adds no _toml.py start (#1098 AC)" {
+  . "$PLUGIN_ROOT/tests/lib/python3-spawn-log.bash"
+  local copy="$BATS_TEST_TMPDIR/copy" log="$BATS_TEST_TMPDIR/py.log" s t c bad="" n=0
+  mkdir -p "$copy"
+  cp -a "$PLUGIN_ROOT/scripts" "$PLUGIN_ROOT/templates" "$PLUGIN_ROOT/commands" "$PLUGIN_ROOT/libexec" "$copy/"
+  # the copy's resolver keeps issue_token_class, the flag parse and the
+  # non-digits path; a bare number expands with no config read and no probe
+  cat >> "$copy/scripts/lib/issue-resolve.sh" <<'STUB'
+issue_resolve() {
+  local tok="${3-}" next="${4-}"
+  IRES_ID="" IRES_FLAG="" IRES_TOOK_FLAG=0 IRES_TRIED=() IRES_FOUND=() IRES_ERR=""
+  _ires_need
+  if [ -n "$next" ]; then issue_source_take_flag "$next" || { IRES_ERR="$ISRC_ERR"; return 2; }; fi
+  if issue_token_digits "$tok"; then IRES_ID="Issue-$tok"; else IRES_ID="$tok"; fi
+  return 0
+}
+STUB
+  python3_spawn_log_install "$BATS_TEST_TMPDIR/shim" "$log"
+  _park Issue-42
+  _snap
+  _count() { grep -c '_toml\.py' "$log" || true; }
+  for s in $(_points); do
+    _restore; : > "$log"
+    _run_pt "$PLUGIN_ROOT" "$s" Issue-42 -u PLUGIN_ROOT -u CLAUDE_PLUGIN_ROOT -u DEVAGENT_ROOT PATH="$BATS_TEST_TMPDIR/shim:$PATH"
+    t="$(_count)"
+    _restore; : > "$log"
+    _run_pt "$copy" "$s" Issue-42 -u PLUGIN_ROOT -u CLAUDE_PLUGIN_ROOT -u DEVAGENT_ROOT PATH="$BATS_TEST_TMPDIR/shim:$PATH"
+    c="$(_count)"
+    [ "$t" = "$c" ] || bad+=" $s:tree=$t,copy=$c"
+    n=$((n + 1))
+  done
+  [ -z "$bad" ] || { echo "rows:$bad" >&2; false; }
+  [ "$n" -eq 17 ]
+  # control: a bare number with nothing local costs the tree a read the stub
+  # skips (and proves the copy loaded its own lib)
+  _restore; : > "$log"
+  _run_pt "$PLUGIN_ROOT" depends 43 -u PLUGIN_ROOT -u CLAUDE_PLUGIN_ROOT -u DEVAGENT_ROOT PATH="$BATS_TEST_TMPDIR/shim:$PATH"
+  t="$(_count)"
+  _restore; : > "$log"
+  _run_pt "$copy" depends 43 -u PLUGIN_ROOT -u CLAUDE_PLUGIN_ROOT -u DEVAGENT_ROOT PATH="$BATS_TEST_TMPDIR/shim:$PATH"
+  c="$(_count)"
+  [ "$t" -gt "$c" ] || { echo "control: tree=$t copy=$c" >&2; false; }
+}
+
+# The 15 id-taking helpers the model calls with a resolved id (D3), argv as
+# tests/quarantine-guard.bats's id-taking census.
+declare -gA HELPER_ARGV=(
+  [analyze-static]="wid %s" [analyze-shellcheck]="wid %s" [analyze-sanitizers]="wid %s"
+  [claims-check]="wid %s" [evidence-stamp]="wid %s" [hold]="wid %s --step scope --no-ask"
+  [oneshot-zerodiff]="wid %s" [preship-deferred]="wid %s" [preship-evidence]="wid %s"
+  [preship-verified-head]="pin wid %s" [rebaseline]="wid %s" [rederive]="wid %s"
+  [run-suite]="wid %s" [spike]="create wid %s" [wbs-estimate]="confirm wid %s"
+)
+
+@test "the helper scripts refuse a bare number and write nothing" {
+  local derived want s bad="" h0 n=0
+  # the id-taking set, derived as tests/quarantine-guard.bats derives it
+  derived="$(grep -lE '^quarantine_(guard|guard_marker) "[^"]+" "[^"]+" "[^"]+' \
+      "$PLUGIN_ROOT"/scripts/*.sh "$PLUGIN_ROOT"/scripts/capture/*.sh "$PLUGIN_ROOT"/libexec/*.sh \
+    | xargs -n1 basename | sed 's/\.sh$//' | sort)"
+  want="$( { _points | grep -vxE "$(echo $PT_READERS depends | tr ' ' '|')"; printf '%s\n' "${!HELPER_ARGV[@]}"; echo sync; } | sort)"
+  [ "$derived" = "$want" ] || { diff <(echo "$want") <(echo "$derived") >&2; false; }
+  [ "$(echo "$want" | wc -l)" -eq 29 ]   # 13 converted + 15 helpers + sync
+  _snap
+  h0="$(_hash)"
+  for s in $(printf '%s\n' "${!HELPER_ARGV[@]}" | sort); do
+    _restore
+    # shellcheck disable=SC2086  # argv words
+    run --separate-stderr timeout 60 bash "$PLUGIN_ROOT/scripts/$s.sh" ${HELPER_ARGV[$s]//%s/42}
+    [ "$status" -ne 0 ] || bad+=" $s:rc0"
+    [ "$status" -ne 124 ] || bad+=" $s:timeout"
+    [[ "$stderr" != *QUARANTINED* ]] || bad+=" $s:QUARANTINED"
+    [ "$(_hash)" = "$h0" ] || bad+=" $s:changed"
+    n=$((n + 1))
+  done
+  [ -z "$bad" ] || { echo "rows:$bad" >&2; false; }
+  [ "$n" -eq 15 ]
+}
+
+# _no_stuck: no STUCK under the devdoc, and state/watchdog holds at most the
+# session's one empty script file (#932).
+_no_stuck() {
+  local tree
+  [ -z "$(find "$BATS_TEST_TMPDIR/devDoc" -name STUCK)" ] || { echo "STUCK written" >&2; return 1; }
+  tree="$(cd "$DA_HOME/state" && find watchdog 2>/dev/null | sort | xargs)"
+  case "$tree" in ""|"watchdog watchdog/sid-1098 watchdog/sid-1098/script") ;; *) echo "watchdog: $tree" >&2; return 1 ;; esac
+  rm -rf "$DA_HOME/state/watchdog"
+}
+
+@test "no bare-number refusal writes a STUCK" {
+  local s bad="" n=0
+  local -a u=(DEVAGENT_UNATTENDED=1 CLAUDE_CODE_SESSION_ID=sid-1098)
+  _snap
+  # 14: a number naming nothing, every point. depends and milestones (the
+  # default domain, D4) name the default source's issue instead: exit 0.
+  for s in $(_points); do
+    _restore
+    _run_pt "$PLUGIN_ROOT" "$s" 43 "${u[@]}"
+    case "$s" in
+      depends|milestones) [ "$status" -eq 0 ] || bad+=" $s:default=$status" ;;
+      *) [ "$status" -eq "$NF" ] || bad+=" $s:nf=$status" ;;
+    esac
+    _no_stuck || bad+=" $s:nf-stuck"
+    n=$((n + 1))
+  done
+  # 15: a number naming two (parked twice for resume/switch)
+  _fork
+  mkdir "$DEVDOC/Issue-Fork-42"
+  _park Issue-42 Issue-Fork-42
+  _snap
+  for s in $(_points); do
+    _restore
+    _run_pt "$PLUGIN_ROOT" "$s" 42 "${u[@]}"
+    [ "$status" -eq "$AMB" ] || bad+=" $s:amb=$status"
+    [[ "$stderr" == *"Unattended session: stop here. No issue was resolved, so write no STUCK." ]] || bad+=" $s:amb-text"
+    _no_stuck || bad+=" $s:amb-stuck"
+    n=$((n + 1))
+  done
+  # 2: an unreadable [parked] (resume, switch); a default source with no
+  # dir_prefix (depends, milestones)
+  _restore
+  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$STATE" parked '"x"' 2>/dev/null \
+    || sed -i 's/^\[parked\]$/[parked-was]/; 1i parked = "x"' "$STATE"
+  for s in resume switch; do
+    _run_pt "$PLUGIN_ROOT" "$s" 42 "${u[@]}"
+    [ "$status" -eq 2 ] || bad+=" $s:parked-rc=$status"
+    _no_stuck || bad+=" $s:parked-stuck"
+    n=$((n + 1))
+  done
+  _restore
+  rm -rf "$DEVDOC/Issue-42" "$DEVDOC/Issue-Fork-42"
+  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/config.toml" project.wid.default_issue_source fork
+  sed -i '/^dir_prefix = "Issue-Fork-"$/d' "$DA_HOME/config.toml"
+  for s in depends milestones; do
+    _run_pt "$PLUGIN_ROOT" "$s" 42 "${u[@]}"
+    [ "$status" -eq 2 ] || bad+=" $s:default-rc=$status"
+    _no_stuck || bad+=" $s:default-stuck"
+    n=$((n + 1))
+  done
+  [ -z "$bad" ] || { echo "rows:$bad" >&2; false; }
+  [ "$n" -eq 38 ]
+}
+
+# Every command and skill file, classified. script:<name> is script-backed (its
+# script resolves: it is in ISSUE_RESOLVE_POINTS); model is model-side (its
+# Workflow lead is quarantine-check's LEAD and its Argument parsing section
+# defers to commands/draft.md); out:<reason>; none is no issue slot.
+declare -gA SLOT_CLASS=(
+  [commands/analyze.md]=script:analyze [commands/branch.md]=script:branch
+  [commands/catchup.md]=script:catchup [commands/cleanup.md]=script:cleanup
+  [commands/comments.md]=script:comments [commands/commit.md]=script:commit
+  [commands/depends.md]=script:depends [commands/history.md]=script:history
+  [commands/mergemr.md]=script:mergemr [commands/mergetoall.md]=script:mergetoall
+  [commands/milestones.md]=script:milestones [commands/park.md]=script:park
+  [commands/resume.md]=script:resume [commands/revise.md]=script:revise
+  [commands/switch.md]=script:switch [skills/ship/SKILL.md]=script:ship
+  [commands/draft.md]=model [commands/draftmr.md]=model [commands/document.md]=model
+  [commands/impact.md]=model [commands/implement.md]=model [commands/improve.md]=model
+  [commands/lessonslearned.md]=model [commands/preship.md]=model [commands/prune.md]=model
+  [commands/quality.md]=model [commands/redmr.md]=model [commands/review.md]=model
+  [commands/scope.md]=model [commands/tighten.md]=model [commands/spike.md]=model
+  [commands/research.md]=model
+  [commands/checklist-advance.md]="out:a path" [commands/checklist-init.md]="out:a path"
+  [commands/checklist-log.md]="out:a path" [commands/checklist-mark.md]="out:a path"
+  [commands/checklist-stuck.md]="out:a path" [commands/checklist-unstuck.md]="out:a path"
+  [commands/pull.md]="out:its own number form"
+)
+
+@test "every command with an issue slot is classified" {
+  local f c h lead bad="" ns=0 nm=0 pts
+  pts=" $(_points | xargs) "
+  local LEAD
+  LEAD="$(sed -n "s/^LEAD='\(.*\)'$/\1/p" "$PLUGIN_ROOT/tests/quarantine-commands.bats" | sed "s/'\\\\''/'/g")"
+  [ -n "$LEAD" ]
+  for f in "$PLUGIN_ROOT"/commands/*.md "$PLUGIN_ROOT"/skills/*/SKILL.md; do
+    f="${f#"$PLUGIN_ROOT/"}"
+    c="${SLOT_CLASS[$f]:-none}"
+    h="$(sed -n 's/^argument-hint: *//p' "$PLUGIN_ROOT/$f" | head -n 1)"
+    case "$c" in
+      script:*) ns=$((ns + 1)); [[ "$pts" == *" ${c#script:} "* ]] || bad+=" $f:not-a-point" ;;
+      model)
+        nm=$((nm + 1))
+        if [ "$f" != commands/draft.md ]; then
+          awk '/^## Argument parsing/{on=1; next} /^## /{on=0} on' "$PLUGIN_ROOT/$f" | grep -q 'commands/draft.md' || bad+=" $f:no-draft-pointer"
+        fi
+        lead="$(awk '/^## Workflow/{on=1; next} on && NF {print; exit}' "$PLUGIN_ROOT/$f")"
+        [ "$lead" = "$LEAD" ] || bad+=" $f:lead" ;;
+      out:*) ;;
+      none)
+        # no slot: the hint names no issue (capture's [issue|epic] is a kind)
+        ! grep -qE '(<|\[)(parked-)?issue(-dir|-id|-num)?(>|\]| )|Issue-N|<A>' <<<"$h" || bad+=" $f:unclassified-slot" ;;
+    esac
+  done
+  # the table names only files that exist
+  for f in "${!SLOT_CLASS[@]}"; do [ -f "$PLUGIN_ROOT/$f" ] || bad+=" $f:missing"; done
+  [ -z "$bad" ] || { echo "rows:$bad" >&2; false; }
+  [ "$ns" -eq 16 ] && [ "$nm" -eq 16 ]
+}
+
+@test "a refused host keeps exit 9 for a bare number" {
+  trust_fixture_policy "$HOME/.config/devagent/trust" 'scopes = ["github:github.com/acme/widgets"]' \
+    'worker_identities = ["github:1001"]' 'trusted_approvers = ["github:1001"]' 'quarantine = "devagent:quarantine"'
+  _park Issue-42
+  local s
+  for s in resume park quarantine-check; do
+    run --separate-stderr "$S/$s.sh" wid 42
+    [ "$status" -eq 9 ] || { echo "$s: rc=$status $stderr"; false; }
+    run --separate-stderr "$S/$s.sh" wid 43
+    [ "$status" -eq 9 ] || { echo "$s (43): rc=$status $stderr"; false; }
+  done
+}
