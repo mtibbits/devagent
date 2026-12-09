@@ -266,7 +266,8 @@ and whether it exited or was ended.
 `--mem auto` takes cgroup when a probe scope can read `memory.peak`, and
 otherwise falls back to pss and says why in `meta.txt`.
 
-Blind spots, one per line (the same text heads `suite-memory.txt`):
+Blind spots, one per line (the same points head `suite-memory.txt`, from
+`blind_spots` in `scripts/ci/suite-timing.sh`):
 
 - `memory.peak` is a kernel high-water mark that includes page cache, kernel
   memory and the watcher itself. Never add it to `cache`.
@@ -332,8 +333,18 @@ scripts/ci/suite-timing.sh memreport <out>/runs
 scripts/ci/suite-timing.sh host
 ```
 
-The memory per worker is the slope from these two single runs, (j6 − j3) / 3,
-for both `peak` and `anon`.
+The memory per worker is the slope between these two single runs,
+(j6 − j3) / 3, taken twice:
+
+- over the whole run, from `memreport`'s `peak` and `anon`;
+- over the bats leg alone, from the `--series` files (so step 3 needs them): the
+  leg is every sample up to the last one whose `file` column is above 500 MB,
+  and its `peak` and `anon` are that span's largest `tree` and `anon`. The
+  pytest leg, which does not take `DEVAGENT_SUITE_JOBS`, holds the whole run's
+  `anon` peak, so the bats-leg slope is the one that measures a worker.
+
+Report both, with the noise: how far the jobs-invariant pytest leg moved
+between the two runs.
 
 To time the watcher's own overhead, profile a sample of files (every 15th of the
 sorted list) without `--mem` and then with it, after a warm-up pass, alternating
@@ -371,6 +382,8 @@ wsl.exe -e cat /proc/meminfo
 ```bash
 # WSL suite run (twice), inside WSL in a worktree of the branch under test, with
 # fd 7 closed (wsl.exe leaks it) and the run detached from the launching shell.
+# run-suite writes the issue's <date>-suite-count.txt: set the existing ones aside
+# first, as in the native recipe.
 exec 7<&-
 setsid env SUITE_TIMING_SAMPLE_MS=1000 scripts/ci/suite-timing.sh mem-run --mem cgroup \
   --series <out>/wsl.series <out>/runs wsl-j3 -- \
@@ -416,8 +429,14 @@ the bats leg alone, from the 1 s series:
 - bats leg, jobs 3 → 6: sampled tree peak 1247.3 → 1256.8 MB, `anon`
   151.8 → 248.5 MB.
 - **Memory per worker, (j6 − j3) / 3: about 32 MB of anonymous memory and
-  3 MB of peak.** The peak is page cache (about 1 GB, 0.8 GB of it the tests'
-  own scratch directories), and the workers share it.
+  3 MB of peak over the bats leg** (whole run: 15.7 MB `anon`, 2.5 MB peak).
+  The peak is page cache (about 1 GB, 0.8 GB of it the tests' own scratch
+  directories), and the workers share it.
+- **Noise:** this is one pair of runs. The pytest leg, which does not change
+  with jobs, moved 47 MB in `anon` between them (247.4 → 294.4 MB), about half
+  the bats leg's 96.7 MB difference. By the one-third rule used for WSL below,
+  the per-worker figure is not resolved: the two slopes, 15.7 and 32 MB of
+  anonymous memory, bound it, and another pair of runs is needed to settle it.
 - Going from 3 to 6 jobs cuts the wall by 31% (2541 → 1745 s).
 - The host's used memory peaked at 6.50 GB (j3) and 6.56 GB (j6) of 15.0 GB.
 

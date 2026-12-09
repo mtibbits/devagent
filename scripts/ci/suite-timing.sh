@@ -44,8 +44,9 @@
 #       <outdir>/running.cgroup (the stop handle: write 1 to its cgroup.kill). --mem
 #       auto (the default) takes cgroup when a probe scope has a readable memory.peak,
 #       else pss, and says why. <label>: letters, digits, . _ / -, not starting with -.
-#       Exits with the command's rc; before the command starts only: 2 usage, 3 the
-#       label already has a line, 4 --mem cgroup without a delegated memory cgroup.
+#       Exits with the command's rc, or 1 when that was 0 but no mem line was written
+#       (the watcher failed); before the command starts only: 2 usage, 3 the label
+#       already has a line, 4 --mem cgroup without a delegated memory cgroup.
 #   report <outdir>
 #       A summary line, every file ranked by wall, the floor line, and the 30 slowest
 #       tests. A --mem profile's report says its walls include the watcher. rc 0; 2 no
@@ -333,10 +334,12 @@ resolve_mode() {
   if [ "$MEM" = pss ]; then MODE=pss; return 0; fi
   if [ -n "${SUITE_TIMING_CGROUP_DIR:-}" ]; then MODE=cgroup; return 0; fi
   local err rc why
-  err="$(systemd-run --user --scope --quiet --collect -p MemoryAccounting=yes -- \
+  # Bounded: a wedged user manager must not hang the profile.
+  err="$(timeout 10 systemd-run --user --scope --quiet --collect -p MemoryAccounting=yes -- \
     python3 -I -B "$WATCH" --probe 2>&1 </dev/null)"; rc=$?
   if [ "$rc" -eq 0 ]; then MODE=cgroup; return 0; fi
   why="${err%%$'\n'*}"
+  [ "$rc" -ne 124 ] || why="timed out after 10 s"
   [ -n "$why" ] || why="rc $rc"
   if [ "$MEM" = cgroup ]; then say "--mem cgroup: no delegated memory cgroup ($why)"; exit 4; fi
   MODE=pss
@@ -404,6 +407,10 @@ cmd_mem_run() {
   env "${unset[@]+"${unset[@]}"}" "${WATCH_CMD[@]}" "$@"; rc=$?
   if [ -n "$poller" ]; then kill "$poller" 2>/dev/null; wait "$poller" 2>/dev/null; fi
   rm -f "$out/running.cgroup"
+  if ! has_label "$out/mem.txt" "$label"; then
+    say "no mem line for $label in $out/mem.txt (the watcher failed)"
+    [ "$rc" -ne 0 ] || rc=1
+  fi
   return "$rc"
 }
 

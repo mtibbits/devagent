@@ -364,7 +364,7 @@ EOF
 @test "mem profile --mem auto: takes cgroup exactly when the host's unstubbed probe succeeds" {
   local -a h
   read -r -a h < <(memrow holder.bats "$BATS_FILE_TMPDIR/mauto")
-  if systemd-run --user --scope --quiet --collect -p MemoryAccounting=yes -- \
+  if timeout 10 systemd-run --user --scope --quiet --collect -p MemoryAccounting=yes -- \
       python3 -I -B "$PLUGIN_ROOT/scripts/ci/_suite_timing_watch.py" --probe </dev/null >/dev/null 2>&1; then
     [ "${h[3]}" = cgroup ]
   else
@@ -459,6 +459,28 @@ EOF
   [ "$status" -eq 2 ]
   run grep -cE '^(l2|l3) ' "$o/mem.txt"
   [ "$output" = 0 ]
+}
+
+@test "mem-run: a watcher that writes no mem line turns the command's rc 0 into 1, and says so" {
+  # A fake python3 stands in for a failed watcher: it runs the command after "--"
+  # and writes nothing.
+  cat >"$BIN/python3" <<'EOF'
+#!/usr/bin/env bash
+while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done
+shift
+"$@"
+EOF
+  chmod +x "$BIN/python3"
+  local o="$BATS_TEST_TMPDIR/o"
+  PATH="$BIN:$PATH" run bash "$ST" mem-run --mem pss "$o" ok -- true
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no mem line for ok in $o/mem.txt (the watcher failed)"* ]]
+  PATH="$BIN:$PATH" run bash "$ST" mem-run --mem pss "$o" bad -- sh -c 'exit 5'
+  [ "$status" -eq 5 ]   # a failing command keeps its own rc
+  [[ "$output" == *"no mem line for bad"* ]]
+  run bash "$ST" mem-run --mem pss "$o" real -- true   # positive control: the real watcher
+  [ "$status" -eq 0 ]
+  grep -q '^real 0 ' "$o/mem.txt"
 }
 
 @test "mem-run: a long-run pump process is reported in its own field" {
