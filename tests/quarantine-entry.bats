@@ -12,7 +12,10 @@ load 'lib/quarantine-fixture'
 
 KEY="github:github.com/acme/widgets#7"
 GUARD_RE='^quarantine_(pull_guard|guard|guard_marker|guard_dir) "'
-RESOLVER_RE='issue_context_dir|issue_dir_for|active_resolve_issue|project_devdoc_dir|state_get "\$[a-zA-Z_{}]*" issue_dir'
+RESOLVER_RE='issue_context_dir|issue_dir_for|active_resolve_issue|project_devdoc_dir|state_get "\$[a-zA-Z_{}]*" issue_dir|issue_resolve'
+# #1098: the column-0 bare-number resolve line, which sits between
+# trust_entry_check and the guard; the ordering census reads past it.
+RESOLVE_RE='^issue_resolve_or_exit "'
 
 setup() {
   qf_project
@@ -29,6 +32,7 @@ _lib() {
   source "$PLUGIN_ROOT/scripts/lib/config.sh"
   source "$PLUGIN_ROOT/scripts/lib/trust.sh"
   source "$PLUGIN_ROOT/scripts/lib/quarantine.sh"
+  source "$PLUGIN_ROOT/scripts/lib/issue-resolve.sh"
 }
 
 _mark() {
@@ -75,6 +79,36 @@ _names() { sed -e "s|^$PLUGIN_ROOT/scripts/||" -e 's|\.sh$||' | sort; }
   done
 }
 
+@test "census: ISSUE_RESOLVE_POINTS equals the scripts carrying a column-0 issue_resolve_or_exit call (both directions; count asserted)" {
+  _lib
+  local found want
+  found="$( { MSYS_NO_PATHCONV=1 grep -lE "$RESOLVE_RE" "$PLUGIN_ROOT"/scripts/*.sh "$PLUGIN_ROOT"/scripts/capture/*.sh "$PLUGIN_ROOT"/libexec/*.sh || true; } | _names)"
+  want="$( { [ "${#ISSUE_RESOLVE_POINTS[@]}" -eq 0 ] || printf '%s\n' "${ISSUE_RESOLVE_POINTS[@]}"; } | sort)"
+  [ "$found" = "$want" ] || { diff <(echo "$want") <(echo "$found") >&2; false; }
+  [ "${#ISSUE_RESOLVE_POINTS[@]}" -eq 0 ]   # #1098: grows 1 (Task 5) -> 3 -> 13 -> 17
+}
+
+@test "census: the resolve line precedes the first guard line, or the first resolver line in an unguarded reader" {
+  _lib
+  local s f rl g te r bad="" n=0
+  for s in ${ISSUE_RESOLVE_POINTS[@]+"${ISSUE_RESOLVE_POINTS[@]}"}; do
+    f="$PLUGIN_ROOT/scripts/$s.sh"
+    rl="$(grep -nE "$RESOLVE_RE" "$f" | head -n 1 | cut -d: -f1)"
+    g="$(grep -nE "$GUARD_RE" "$f" | head -n 1 | cut -d: -f1)"
+    te="$(grep -nE '^trust_entry_check(_devdoc)? "' "$f" | head -n 1 | cut -d: -f1)"
+    r="$(grep -nE "$RESOLVER_RE" "$f" | grep -vE '^[0-9]+:[[:space:]]*#' | grep -vE "^[0-9]+:($GUARD_RE|$RESOLVE_RE)" | head -n 1 | cut -d: -f1)"
+    if [ -n "$g" ]; then
+      [ "$rl" -lt "$g" ] || bad+=" $s:resolve@$rl>=guard@$g"
+      if [ -n "$te" ] && [ "$rl" -le "$te" ]; then bad+=" $s:resolve@$rl<=te@$te"; fi
+    elif [ -n "$r" ] && [ "$rl" -gt "$r" ]; then
+      bad+=" $s:resolve@$rl>resolver@$r"
+    fi
+    n=$((n + 1))
+  done
+  [ -z "$bad" ] || { echo "misplaced:$bad" >&2; false; }
+  [ "$n" -eq "${#ISSUE_RESOLVE_POINTS[@]}" ]
+}
+
 # A read the census regex matches that resolves no issue to act on, before the
 # trust check by its #713 placement.
 declare -gA EARLY_READ=(
@@ -89,11 +123,11 @@ declare -gA EARLY_READ=(
     f="$PLUGIN_ROOT/scripts/$s.sh"
     g="$(grep -nE "$GUARD_RE" "$f" | head -n 1 | cut -d: -f1)"
     te="$(grep -nE '^trust_entry_check(_devdoc)? "' "$f" | head -n 1 | cut -d: -f1)"
-    r="$(grep -nE "$RESOLVER_RE" "$f" | grep -vE '^[0-9]+:[[:space:]]*#' | grep -vE "^[0-9]+:$GUARD_RE" | head -n 1 | cut -d: -f1)"
+    r="$(grep -nE "$RESOLVER_RE" "$f" | grep -vE '^[0-9]+:[[:space:]]*#' | grep -vE "^[0-9]+:($GUARD_RE|$RESOLVE_RE)" | head -n 1 | cut -d: -f1)"
     # a tracker-reading guard without a trust check would run marker-only.
     if [ -z "$te" ] && grep -qE '^quarantine_(pull_)?guard "' "$f"; then bad+=" $s:tracker-guard-without-te"; fi
     if [ -n "$te" ] && [ "$g" -le "$te" ]; then bad+=" $s:guard@$g<=te@$te"; fi
-    if [ -n "$te" ] && [ "$((g - te))" -gt 1 ] && ! sed -n "$((te + 1)),$((g - 1))p" "$f" | grep -qE '^\s*(done|fi|#|$)'; then
+    if [ -n "$te" ] && [ "$((g - te))" -gt 1 ] && ! sed -n "$((te + 1)),$((g - 1))p" "$f" | grep -qE '^\s*(done|fi|#|$)|^issue_resolve_or_exit "'; then
       bad+=" $s:guard@$g-not-next-to-te@$te"
     fi
     if [ -n "$r" ] && [ "$r" -lt "$g" ] && [ -z "${EARLY_READ[$s]:-}" ]; then bad+=" $s:resolver@$r<guard@$g"; fi
