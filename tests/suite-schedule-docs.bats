@@ -8,9 +8,10 @@ AT="$ROOT/docs/affected-tests.md"
 
 # _has <file> <fixed string>...: every string occurs in <file>, naming the first miss.
 _has() {
-    local f="$1" s; shift
+    local f="$1" s t; shift
+    t="$(<"$f")"
     for s in "$@"; do
-        grep -qF -- "$s" "$f" || { echo "missing from ${f#"$ROOT"/}: $s" >&2; return 1; }
+        [[ "$t" == *"$s"* ]] || { echo "missing from ${f#"$ROOT"/}: $s" >&2; return 1; }
     done
 }
 # _region <file> <start fixed string> <end fixed string>: lines from the first start
@@ -23,7 +24,7 @@ _region() {
 _rhas() {
     local r="$1" s; shift
     for s in "$@"; do
-        grep -qF -- "$s" <<< "$r" || { echo "missing from region: $s" >&2; return 1; }
+        [[ "$r" == *"$s"* ]] || { echo "missing from region: $s" >&2; return 1; }
     done
 }
 

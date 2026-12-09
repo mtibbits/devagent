@@ -13,10 +13,7 @@
 # Returns 0.
 # shellcheck disable=SC2034  # SUITE_HAS_BATS/SUITE_HAS_PYTEST are the return channel
 suite_presence_probe() {
-  # Suite presence, probed ONCE and shared by run-suite.sh's #565 gate and both its
-  # suite branches, so the gate cannot drift from what actually runs (#600; #605 was exactly
-  # that drift). pytest's probe is recursive because `pytest tests/` collects
-  # recursively (#466 redmr, at the pytest branch).
+  # pytest's probe is recursive because `pytest tests/` collects recursively (#466 redmr).
   SUITE_HAS_BATS=false;   compgen -G "tests/*.bats" >/dev/null 2>&1 && SUITE_HAS_BATS=true
   SUITE_HAS_PYTEST=false; [ -n "$(find tests -name 'test_*.py' -print -quit 2>/dev/null)" ] && SUITE_HAS_PYTEST=true
   return 0

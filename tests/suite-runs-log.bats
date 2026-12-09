@@ -177,7 +177,7 @@ _assert_lines() {
 
 @test "#1265 log: a SIGTERM-stopped run logs aborted" {
     printf '%s\n' '#!/usr/bin/env bash' "echo \$\$ > '$DEVAGENT_TMP/stub.pid'" 'echo "1..2"' \
-        "touch '$DEVAGENT_TMP/started'" 'sleep 30' > "$DEVAGENT_TMP/binstub/bats"
+        "touch '$DEVAGENT_TMP/started'" 'exec sleep 30' > "$DEVAGENT_TMP/binstub/bats"
     chmod +x "$DEVAGENT_TMP/binstub/bats"
     PATH="$DEVAGENT_TMP/binstub:$PATH" "$DEVAGENT_ROOT/scripts/run-suite.sh" "$TEST_PROJECT" Issue-1 \
         > "$DEVAGENT_TMP/rs.out" 2>&1 3>&- &

@@ -154,10 +154,7 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    `bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" "$ISSUE_DIR" draft "<stderr line>"`.
    When it prints `final-head`, add this exact sentence to the Plan budget you pass:
    `suite_schedule is final-head: name each task's targeted tests, schedule no whole-suite run before step 14, and meet any pothole entry's whole-suite request with draftmr's and redmr's final runs.`
-   The plan then names each task's targeted tests and its affected tests
-   (`docs/affected-tests.md`), schedules no whole-suite run before step 14
-   (draftmr), and meets a whole-suite request from the pothole register with
-   draftmr's and redmr's final runs. A dispatched planner gets this block too:
+   Affected tests are defined in `docs/affected-tests.md`. A dispatched planner gets this block too:
    draft-dispatch contract rule 2 carries "the draft command's Plan budget".
 
    **Fallback (superpowers absent):** if that Skill invocation errors

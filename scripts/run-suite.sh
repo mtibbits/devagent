@@ -319,37 +319,36 @@ long_run=("${WATCHDOG_LONG_RUN[@]}" --)
 
 # #1265 RUN LOG (header). _suite_runs_start is the start mark: idempotent, so the bats
 # and the pytest capture can both call it. From the first call on, the EXIT trap appends
-# `aborted` for any exit that reached no append (the "attempted" flag, not $?: a signal
-# leaves $? at 0 inside the trap). _suite_runs_append never dies.
+# `aborted` for any exit that reached no append; the append clears the trap, so a run
+# logs one line. _suite_runs_append never dies.
 _suite_runs_started=false
-_suite_runs_attempted=false
 # The outcome reads these after the suites; a framework that does not run never sets
 # its own, so clear them: an inherited `errors=2` must not turn a green run red.
 notok=""; failed=""; errors=""
 _suite_runs_start() {
   $_suite_runs_started && return 0
   _suite_runs_started=true
-  _suite_runs_epoch="$(date +%s)"
-  _suite_runs_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  bounded_now_us; _suite_runs_start_us="$BOUNDED_NOW_US"
+  TZ=UTC0 printf -v _suite_runs_at '%(%Y-%m-%dT%H:%M:%SZ)T' "$((_suite_runs_start_us / 1000000))"
   if $has_bats; then _suite_runs_bats="(incomplete)"; else _suite_runs_bats="(none)"; fi
   if $has_pytest; then _suite_runs_pytest="(incomplete)"; else _suite_runs_pytest="(none)"; fi
   trap _suite_runs_on_exit EXIT
 }
 _suite_runs_append() {
-  _suite_runs_attempted=true
-  local log="$issue_dir/analysis/suite-runs.log" now
-  now="$(date +%s 2>/dev/null || echo "$_suite_runs_epoch")"
+  trap - EXIT
+  local log="$issue_dir/analysis/suite-runs.log"
+  bounded_now_us
   if ! { mkdir -p "$issue_dir/analysis" \
          && printf '%s head=%s bats=%s pytest=%s outcome=%s wall_s=%s\n' \
               "$_suite_runs_at" "$head" "$_suite_runs_bats" "$_suite_runs_pytest" "$1" \
-              "$((now - _suite_runs_epoch))" >> "$log"; } 2>/dev/null; then
+              "$(( (BOUNDED_NOW_US - _suite_runs_start_us) / 1000000 ))" >> "$log"; } 2>/dev/null; then
     warn "run-suite: could not append this run's line to $log — the exit code and the artifact are unchanged (#1265)"
   fi
   return 0
 }
 _suite_runs_on_exit() {
   local rc=$?
-  $_suite_runs_attempted || _suite_runs_append aborted
+  _suite_runs_append aborted
   return "$rc"
 }
 

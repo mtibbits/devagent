@@ -77,7 +77,7 @@ tree_out="$(active_tree_resolve "$project" "$issue" 2>&1 >/dev/null \
               && printf '\n%s\n' "$ACTIVE_TREE_DIR")" || tree_rc=$?
 if [ "$tree_rc" -ne 0 ]; then
   why="${tree_out%%$'\n'*}"
-  why="${why#"$(basename "$0")": }"
+  why="${why#"$(_io_progname)": }"
   [ -n "$why" ] || why="active_tree_resolve exited $tree_rc"
   _ignored "could not resolve the issue's tree: $why"
 fi
