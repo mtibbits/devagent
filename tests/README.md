@@ -380,3 +380,101 @@ idle working set, in GB, on the Windows side. The spread is the largest share
 minus the smallest. If the spread is more than a third of the mean share, a
 one-third change in the suite's memory cannot be resolved by these readings, and
 the record says so.
+
+### Results (2026-12-07 to 2026-12-08, at ac7e763)
+
+Subject: master 7a847c8 plus the #1268 tool at ac7e763. Native runs: native
+Linux, i7-6770HQ, nproc 8, MemTotal 15.0 GB. Laptop runs: a 16 GB Windows laptop, WSL2
+with `memory=4GB`. Every run below has a dated record in the issue's analysis
+directory (commit, free memory at launch, wall, rc). MB and GB here are
+binary (MiB, GiB).
+
+**Whole runs.**
+
+| run | rc | wall | peak | anon | cache | scratch | left |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| native, jobs 3 | 0 | 2541 s | 1262.9 MB | 247.4 MB | 1008.7 MB | 805.5 MB | 0 |
+| native, jobs 6 | 0 | 1745 s | 1270.3 MB | 294.4 MB | 986.1 MB | 805.8 MB | 0 |
+
+Both: bats 6234/6234, pytest 3512 passed. The run's `anon` peak falls in the
+pytest leg (the samples after the bats leg's page cache is released), which
+does not take `DEVAGENT_SUITE_JOBS`. So the memory per worker is the slope of
+the bats leg alone, from the 1 s series:
+
+- bats leg, jobs 3 → 6: sampled tree peak 1247.3 → 1256.8 MB, `anon`
+  151.8 → 248.5 MB.
+- **Memory per worker, (j6 − j3) / 3: about 32 MB of anonymous memory and
+  3 MB of peak.** The peak is page cache (about 1 GB, 0.8 GB of it the tests'
+  own scratch directories), and the workers share it.
+- Going from 3 to 6 jobs cuts the wall by 31% (2541 → 1745 s).
+- The host's used memory peaked at 6.50 GB (j3) and 6.56 GB (j6) of 15.0 GB.
+
+**WSL, jobs 3** (two runs, same VM state, keepalive held):
+
+| run | rc | wall | peak `vmmemWSL` WS | share | free at launch | min free |
+|---|--:|--:|--:|--:|--:|--:|
+| 1 | 0 | 3993 s | 2796 MB | 1.02 GB | 4.54 GB | 3603 MB |
+| 2 | 0 | 4006 s | 2263 MB | 0.50 GB | 5.86 GB | 4197 MB |
+
+Median idle working set: 1747 MB (three settled readings, 1730-1768 MB).
+**Share 0.76 GB mean, spread 0.52 GB; walls 3993-4006 s, spread 13 s.** The
+spread is more than a third of the mean, so a one-third change in the WSL
+suite's share cannot be resolved by these readings. Inside Linux the same two
+runs repeat: tree peak 1.62 GB both times, `file` 1.32 GB both times, `anon`
+233 / 304 MB. The spread comes from the Windows side's working set.
+
+**Git Bash, tagged set, jobs 2:** wall 6973 s; the run's process tree peaked at
+376 MB working set and 233 MB private bytes, with up to 39 processes; Windows
+free memory went from 5729 MB to a minimum of 4453 MB. 31 of 32 files passed;
+the one failure is `devdoc-sync.bats`'s known Git Bash wall-clock flake (#1210),
+outside this change.
+
+**Top 20 files by peak** (native, cgroup, one file at a time):
+
+| file | peak MB | anon MB | cache MB | scratch MB |
+|---|--:|--:|--:|--:|
+| lib_active.bats | 243.6 | 196.3 | 1.6 | 0.3 |
+| plugin-validate.bats | 178.7 | 151.2 | 1.4 | 0.0 |
+| sow-release.bats | 168.6 | 34.6 | 122.9 | 110.9 |
+| question-state.bats | 152.2 | 27.5 | 114.8 | 103.7 |
+| preship-preflight.bats | 143.8 | 24.6 | 108.5 | 99.2 |
+| suite-timing.bats | 125.5 | 112.5 | 8.3 | 16.1 |
+| next.bats | 117.4 | 29.2 | 78.4 | 70.1 |
+| disk-issue.bats | 116.9 | 24.4 | 33.5 | 24.1 |
+| _toml.bats | 105.4 | 24.2 | 0.5 | 0.0 |
+| watchdog-dispatch.bats | 85.5 | 24.3 | 54.5 | 49.5 |
+| hold-guards.bats | 81.0 | 32.6 | 48.4 | 43.5 |
+| portfolio.bats | 77.9 | 59.6 | 2.2 | 0.6 |
+| doctor-capacity.bats | 74.3 | 33.3 | 34.3 | 27.3 |
+| watchdog-fire.bats | 72.0 | 38.2 | 29.2 | 20.1 |
+| doctor-prereqs.bats | 65.9 | 30.0 | 0.4 | 0.0 |
+| backend-contract.bats | 62.9 | 52.1 | 8.0 | 5.3 |
+| floor-pull.bats | 61.9 | 27.5 | 25.6 | 22.3 |
+| next-hold.bats | 60.4 | 30.8 | 30.3 | 27.3 |
+| lib_question.bats | 58.7 | 46.9 | 0.4 | 0.0 |
+| backend-github.bats | 57.2 | 22.1 | 4.4 | 3.6 |
+
+All 296 files are in `scripts/ci/suite-memory.txt`.
+
+**Files that leave a process running: none.** No file of the 296 left a
+process, and neither whole native run did.
+
+**Page cache:** summed over the 296 files, `cache` is 999.7 MB and `cache
+left` is 2.0 MB (top: plugin-validate.bats 1.4 MB, actuals.bats 0.4 MB); the
+scratch proxy sums to 779.8 MB (top: sow-release.bats 110.9 MB,
+question-state.bats 103.7 MB, preship-preflight.bats 99.2 MB). The files' page
+cache is their own scratch writes, and it is released when they end.
+
+**pytest:** the leg in a whole run peaked at 292.7 MB (jobs 3) and 317.2 MB
+(jobs 6), `anon` 247.4 / 294.4 MB. Heaviest modules run alone:
+test_chars.py 292.9 MB, test_cost_report.py 95.6 MB, test_portfolio.py
+95.4 MB, test_actuals.py 81.6 MB, test_archive_transcripts.py 78.2 MB.
+
+**Overhead:** with `--mem cgroup` at 200 ms, the median per-file wall rises by
+66 ms (20 files, two alternated pairs after a warm-up), and the floor control's
+wall is unchanged (766 / 765 ms and 763 / 763 ms). The watcher's own memory
+peaks at 17.4 MB (`self_kb` 17824).
+
+**Instruments, as used:** native cgroup at 200 ms (profile) and 1000 ms (whole
+runs); WSL cgroup at 1000 ms; the Windows sampler at 2 s, its own working set
+peaking at 115-148 MB. Their blind spots are listed above.
