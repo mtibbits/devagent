@@ -226,6 +226,7 @@ if [ "$verb" = verdict ]; then
     if [ -z "$p_head" ]; then why="no pin"
     elif [ "$r_verdict" = unknown ]; then why="${r_why:-the report did not parse}"
     elif [ "$r_pinned" != "$p_head" ]; then why="Pinned head is not the pin"
+    elif [ "$head" != "$p_head" ]; then why="HEAD is not the pin"
     elif [ -z "$p_inputs" ] || [ "$p_inputs" != "$INPUTS" ]; then why="inputs changed since pin"
     fi
     [ -z "$why" ] || v=unknown

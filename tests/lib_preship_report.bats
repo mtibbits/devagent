@@ -215,13 +215,15 @@ to_crlf() {
   printf '%s\n' "$output" | grep -Eq "^evidence 1 tests [0-9]+ [0-9]+ $(off "$f" '^### AC1\. ') tests/real\.bats::yes\$"
 }
 
-@test "#1240 parse: fenced headings, verdicts and evidence lines are ignored; a repeated section is unknown" {
-  parse "$FX/fenced-heading.md"
-  has "verdict pass"
+@test "#1240 parse: fenced headings and evidence lines are not read; a fenced FAIL or a repeated section is unknown" {
+  parse "$FX/fenced-heading.md"   # a PASS report quoting a FAIL one: fails closed
+  has "verdict unknown"
+  has "why FAIL line inside a fence"
   [ "$(printf '%s\n' "$output" | grep -c '^section 3 ')" -eq 1 ]
   lacks '^evidence '
   parse "$FX/fences-nested.md"
-  has "verdict pass"
+  has "verdict unknown"
+  has "why FAIL line inside a fence"
   [ "$(printf '%s\n' "$output" | grep -c '^section 3 ')" -eq 1 ]
   [ "$(printf '%s\n' "$output" | grep -c '^section 4 PASS ')" -eq 1 ]
   parse "$FX/duplicate-section.md"
@@ -235,6 +237,13 @@ to_crlf() {
   parse "$FX/stray-fence-quoted-pass.md"
   has "verdict unknown"
   has "why unclosed fence"
+  # Even parity: the quote left unclosed, or a later fence that flips it back.
+  local f
+  for f in stray-fence-unclosed-quote stray-fence-appendix; do
+    parse "$FX/$f.md"
+    has "verdict unknown"
+    has "why FAIL line inside a fence"
+  done
 }
 
 @test "#1240 parse: a line of inline code opens no fence" {

@@ -384,6 +384,17 @@ _eq() { [ "$output" = "$1" ] || { printf 'got:\n%s\nwant:\n%s\nstderr: %s\n' "$o
     [ "${lines[0]}" = "verdict unknown" ]
 }
 
+@test "#1240 verdict records unknown when HEAD moved off the pin" {
+    local h; h="$(_head)"
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null
+    _report "$h"
+    git -C "$SOURCE_DIR" commit -q --allow-empty -m moved
+    _verdict
+    [ "$status" -eq 0 ]
+    _eq "verdict unknown $h (HEAD is not the pin)"
+    _logged "verdict unknown $h (HEAD is not the pin)"
+}
+
 @test "#1240 verdict records unknown when issue.md changed after pin" {
     printf 'issue\n' > "$ISSUE_DIR/issue.md"
     local h; h="$(_head)"

@@ -31,6 +31,13 @@ _PRESHIP_PARSE_AWK='
 function clean(s) { sub(/\r$/, "", s); return s }
 function ctl(s) { gsub(CTL, "?", s); return s }
 function ishex(s, n) { return length(s) == n && s ~ /^[0-9a-f]+$/ }
+function hfail(s,    r, i1, i2, i, sl) {   # a numbered heading whose status reads FAIL
+  if (s !~ /^## [0-9]+\. /) return 0
+  match(s, /^## [0-9]+\./); r = substr(s, RLENGTH + 2)
+  i1 = index(r, ": "); i2 = index(r, " — "); i = i1; sl = 2
+  if (i2 && (!i1 || i2 < i1)) { i = i2; sl = length(" — ") }
+  return i && substr(r, i + sl, 4) == "FAIL"
+}
 function isort(a, n,    i, j, t) {   # ascending numeric sort of a[1..n] (mawk has no asort)
   for (i = 2; i <= n; i++) { t = a[i]; for (j = i - 1; j >= 1 && a[j] + 0 > t + 0; j--) a[j + 1] = a[j]; a[j + 1] = t }
 }
@@ -49,6 +56,7 @@ BEGIN {
     t = line; sub(/^ ? ? ?/, "", t)
     k = 0; while (substr(t, k + 1, 1) == fch) k++
     if (k >= flen && substr(t, k + 1) ~ /^[ \t]*$/) infence = 0
+    else if (t ~ /^(\*\*)?Verdict:(\*\*)?[ \t]+(\*\*)?FAIL/ || hfail(t)) ffail = 1
     next
   }
   if (match(line, /^ ? ? ?(```|~~~)/)) {
@@ -126,6 +134,9 @@ END {
   if (why == "" && !vfound) why = "no verdict line"
   nf = 0; for (i = 1; i <= nsec; i++) if (sst[i] == "FAIL") { nf++; fl[nf] = sn[i] }
   if (why == "" && ((v == "fail" && nf == 0) || (v == "pass" && nf > 0))) why = "verdict contradicts statuses"
+  # A fenced FAIL verdict or heading never yields pass: under a stray opener the
+  # real report is the fenced text, and no fence state can hide both its lines.
+  if (why == "" && v == "pass" && ffail) why = "FAIL line inside a fence"
   if (why == "" && pinned == "-") why = "missing Pinned head line"
   if (why == "" && tree == "-") why = "missing Tree at end line"
   print "verdict " (why == "" ? v : "unknown")

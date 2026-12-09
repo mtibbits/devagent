@@ -81,8 +81,9 @@ section.
   finding verification 2 locates: the files its fix is in, plus those it names.
 
 Evidence outside a `### ` entry, or inside a fence, is never carried: a missing
-line fails nothing; it makes the item ineligible to carry. Close every fence: a
-report that ends inside one parses as unknown.
+line fails nothing; it makes the item ineligible to carry. Close every fence, and
+quote no FAIL heading or `Verdict:` line inside one: either makes the report
+unknown.
 
 **Closing lines.** Last, run `git status --porcelain --untracked-files=no` in the
 tree the criteria ran in (empty output is `clean`), then end with exactly:
