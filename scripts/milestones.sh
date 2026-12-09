@@ -25,7 +25,7 @@
 #
 # Exit: 0 report printed; 1 unknown project, devdoc_dir unset or missing, or
 # a library failure; 2 usage error, or --issue names no configured source and
-# no <devdoc>/<id>/checklist.md; 6-11 trust refusals (lib/refusals.sh).
+# no <devdoc>/<id>/checklist.md; 6-16 the registry rows (lib/refusals.sh).
 
 set -euo pipefail
 

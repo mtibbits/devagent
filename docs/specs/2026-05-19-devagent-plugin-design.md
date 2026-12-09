@@ -1027,7 +1027,10 @@ registry is `scripts/lib/refusals.sh`; `commands/pull.md` carries the table and
 each code's consumer action. Two rows are emitted with no trust policy and no
 quarantine marker: `operator-question`, and `leak-held` (#966), the leak gate's
 hold (§9.1), emitted by `post-gate.sh` and `post-comment` and never by pull.
-`leak-held` is not a trust refusal. Each row took the next free code when it
+`leak-held` is not a trust refusal. Rows 14-16 (#1098) are not trust refusals
+either: `issue-not-found`, `issue-ambiguous` and `issue-not-token` are the
+bare issue number's exits (§6.1), emitted by `scripts/lib/issue-resolve.sh`
+with or without a trust policy. Each row took the next free code when it
 landed; callers read a row's code by its id (`trust_exit_code <id>`) and never
 write the number.
 

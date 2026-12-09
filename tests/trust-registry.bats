@@ -221,3 +221,32 @@ Release is a tracker action by a trusted approver. Wait for the operator." ]
   if grep -Eq '^[[:space:]]*exit 10\b' <<<"$body"; then echo "_sow_try_later writes the number" >&2; false; fi
   [ "$(grep -c '_sow_try_later "in-work release: ' "$PLUGIN_ROOT/scripts/lib/sow.sh")" -ge 4 ]
 }
+
+# #1098: the bare-issue-number rows. Not trust refusals: the resolver emits them
+# with or without a trust policy, and scripts read them by id.
+@test "registry: the issue-token rows (#1098)" {
+  # shellcheck source=/dev/null
+  source "$REFUSALS"
+  [ "$(trust_exit_code issue-not-found)" = 14 ]
+  [ "$(trust_exit_code issue-ambiguous)" = 15 ]
+  [ "$(trust_exit_code issue-not-token)" = 16 ]
+  local id
+  for id in issue-not-found issue-ambiguous issue-not-token; do
+    trust_exit_table | _exit_rows | grep -Eq "^[0-9]+[|]$id[|][^|]+[|]#1098\$" || { echo "row $id" >&2; false; }
+  done
+}
+
+# #1098: callers read 14-16 through trust_exit_code; no script writes the number.
+_writes_14_16() { grep -rEn '\b(exit|return) +1[456]\b' "$@"; }
+
+@test "registry: no script writes 14, 15 or 16 (#1098)" {
+  local tmp
+  tmp="$(mktemp -d)"
+  # positive control: the pattern matches a planted literal.
+  printf 'exit 15\n' > "$tmp/planted.sh"
+  run _writes_14_16 "$tmp"
+  [ "$status" -eq 0 ]
+  rm -rf "$tmp"
+  run _writes_14_16 "$PLUGIN_ROOT/scripts"
+  [ "$status" -eq 1 ] || { echo "$output" >&2; false; }
+}

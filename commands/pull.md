@@ -693,8 +693,13 @@ equal to it.
 | 11 | `quarantine-refused` | refused on quarantine, every entry point but pull | #714 |
 | 12 | `operator-question` | held on an operator question, or stopped on an unfinished or unreadable answer record; nothing further is run | #962, #1244 |
 | 13 | `leak-held` | refused by the leak gate: nothing was posted | #966 |
+| 14 | `issue-not-found` | a bare issue number names no issue for this command | #1098 |
+| 15 | `issue-ambiguous` | a bare issue number names more than one issue | #1098 |
+| 16 | `issue-not-token` | `issue-resolve.sh` only: the token is not an issue token (it starts the note) | #1098 |
 
-Pull never emits `13`. It is the exit of the leak gate
+Pull never emits `13` through `16`. Rows `14`-`16` are the bare issue number's
+exits (#1098): `scripts/lib/issue-resolve.sh` emits them in the commands that
+take an issue, with or without a trust policy. `13` is the exit of the leak gate
 (`scripts/lib/post-gate.sh`) and of the `post-comment` verb of
 `scripts/issue/github.sh`, which emit it with or without a trust policy on the
 host; it is listed here because this table is the registry's one rendered copy.
@@ -709,6 +714,9 @@ Consumer action per code:
 - `11` → skip the ticket; a human must release it.
 - `12` → skip the ticket and tell the operator; watch the notifications file for `answered`. From `/devagent:next` it can follow a step that ran and then held; from pull the issue is held and nothing was fetched (#963). One `12` is not a hold (#1244): an unattended `/devagent:next` exits it when the current step has an unfinished or unreadable blocking record, with no STUCK, no park and no `hold` line, and the issue still active. Do not look for a STUCK or a `hold` line: read the stop's first line on stdout, `UNFINISHED ANSWER: <path>` or `UNREADABLE QUESTION: <path>`, which names the record (it is stdout's first line unless a step ran earlier in the same call; spec §7.2). Skip the ticket and tell the operator, and do not wait for an `answered` notification.
 - `13` → held by the leak gate: read the cause token; do not retry until it is fixed.
+- `14` → the bare number names no issue: report the ids tried (the message lists them); do not retry unchanged.
+- `15` → the bare number names more than one issue: when a person is present, ask which listed issue was meant and re-run with the full id; unattended, stop there and write no STUCK.
+- `16` → not a failure: only `issue-resolve.sh` emits it, for a token that is not an issue token; the token starts the note.
 - `1` under a trust policy, with nothing written (no canonical key, the
   staging dir could not be created, the `issue-fields` read failed or is
   malformed, the post-fetch read, the trusted-comment staging or the human

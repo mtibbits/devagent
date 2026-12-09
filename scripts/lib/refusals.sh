@@ -5,8 +5,11 @@
 # tests/trust-registry.bats holds the two in step. One row is not a trust
 # refusal: `leak-held` (#966) is emitted by scripts/lib/post-gate.sh and
 # `scripts/issue/github.sh post-comment`, also with no trust policy on the
-# host, and never by pull. Callers read a row's code through trust_exit_code,
-# by id; no script writes the number.
+# host, and never by pull. Rows 14-16 (#1098) are not trust refusals either:
+# scripts/lib/issue-resolve.sh emits them, with or without a trust policy, when
+# a bare issue number names no issue, more than one, or (issue-resolve.sh only)
+# a token is not an issue token. Callers read a row's code through
+# trust_exit_code, by id; no script writes the number.
 
 # trust_exit_table: the exit codes a polling consumer keys on, as markdown rows
 # (the shape commands/pull.md carries, read by one parser on both sides).
@@ -22,6 +25,9 @@ trust_exit_table() {
 | 11 | `quarantine-refused` | refused on quarantine, every entry point but pull | #714 |
 | 12 | `operator-question` | held on an operator question, or stopped on an unfinished or unreadable answer record; nothing further is run | #962, #1244 |
 | 13 | `leak-held` | refused by the leak gate: nothing was posted | #966 |
+| 14 | `issue-not-found` | a bare issue number names no issue for this command | #1098 |
+| 15 | `issue-ambiguous` | a bare issue number names more than one issue | #1098 |
+| 16 | `issue-not-token` | `issue-resolve.sh` only: the token is not an issue token (it starts the note) | #1098 |
 EOF
 }
 
