@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/issue-resolve.sh — the issue a command's leading token names (#1098,
+# issue-resolve.sh — the issue a command's leading token names (#1098,
 # spec §6.1). The model calls it before acting on a step command's arguments;
 # scripts call the library (scripts/lib/issue-resolve.sh) directly.
 #
