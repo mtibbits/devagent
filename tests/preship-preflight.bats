@@ -284,3 +284,61 @@ HOSTILE='  - Evidence suite line mismatch — write it with `bash "$CLAUDE_PLUGI
   [ "$status" -eq "$host" ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
   [[ "$output" != *"evidence rc="* ]]
 }
+
+# ---- #1240 supersede: the evidence stop's mover as its own subcommand ---------
+_loglines() { _log | grep -c '  preship: ' || true; }
+
+@test "#1240 supersede moves preship.md byte-identical to analysis/<date>-<HHMMSS>-preship-superseded.md and logs the evidence stop's spelling" {
+  printf 'old verdict\r\nVerdict: PASS\n\tend' > "$ISSUE_DIR/preship.md"
+  cp "$ISSUE_DIR/preship.md" "$BATS_TEST_TMPDIR/orig"
+  DEVAGENT_DATE_OVERRIDE=2026-07-09 DEVAGENT_TIME_OVERRIDE=123456 _pf supersede
+  [ "$status" -eq 0 ]
+  local rel=analysis/2026-07-09-123456-preship-superseded.md
+  [ "$output" = "supersede: moved preship.md to $rel" ]
+  [ ! -e "$ISSUE_DIR/preship.md" ]
+  cmp "$BATS_TEST_TMPDIR/orig" "$ISSUE_DIR/$rel"
+  [ "$(_lastlog)" = "preflight: moved preship.md to $rel" ]
+}
+
+@test "#1240 supersede with no preship.md is a no-op: exit 0, no file moved, no log line" {
+  local before; before="$(_loglines)"
+  _pf supersede
+  [ "$status" -eq 0 ]
+  [ "$output" = "supersede: no preship.md" ]
+  [ -z "$(ls -A "$ISSUE_DIR/analysis")" ]
+  [ "$(_loglines)" = "$before" ]
+}
+
+@test "#1240 supersede refuses an existing destination and leaves preship.md in place" {
+  echo 'run 2 report' > "$ISSUE_DIR/preship.md"
+  local rel=analysis/2026-07-09-123456-preship-superseded.md
+  echo 'run 1 report' > "$ISSUE_DIR/$rel"
+  local before; before="$(_loglines)"
+  DEVAGENT_DATE_OVERRIDE=2026-07-09 DEVAGENT_TIME_OVERRIDE=123456 _pf supersede
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "preship-preflight: $rel already exists; preship.md was not moved" ]
+  [ "$(cat "$ISSUE_DIR/preship.md")" = 'run 2 report' ]
+  [ "$(cat "$ISSUE_DIR/$rel")" = 'run 1 report' ]
+  [ "$(_loglines)" = "$before" ]
+}
+
+@test "#1240 supersede takes no arguments: an extra one is usage" {
+  echo report > "$ISSUE_DIR/preship.md"
+  _pf supersede extra
+  [ "$status" -eq 2 ]
+  [[ "$stderr" == *"usage: preship-preflight.sh"*"| supersede"* ]]
+  [ -e "$ISSUE_DIR/preship.md" ]
+}
+
+@test "#1240 evidence: a supersede refusal still marks the step [!] and prints the evidence rc" {
+  echo 'run 2 report' > "$ISSUE_DIR/preship.md"
+  local rel=analysis/2026-07-09-123456-preship-superseded.md
+  echo 'run 1 report' > "$ISSUE_DIR/$rel"
+  DEVAGENT_DATE_OVERRIDE=2026-07-09 DEVAGENT_TIME_OVERRIDE=123456 STUB_RC=1 STUB_ERR=$'preship-evidence: FAIL\n  - x\n' _pf evidence
+  [ "$status" -eq 1 ]
+  [ "${lines[${#lines[@]}-1]}" = "evidence rc=1" ]
+  [[ "$stderr" == *"$rel already exists; preship.md was not moved"* ]]
+  [ -f "$ISSUE_DIR/STUCK" ]
+  grep -qF 'preship: evidence preflight: x' "$ISSUE_DIR/STUCK"
+  [ "$(cat "$ISSUE_DIR/preship.md")" = 'run 2 report' ]
+}

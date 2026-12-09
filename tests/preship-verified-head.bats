@@ -6,7 +6,9 @@
 # and clears the pin. A post-ship pass also clears a mergemr stop that a fresh
 # preship remedies (rules 10, 11, 14, 15, or a failed post-ship preship) — and
 # no other [!]. Real throwaway git repo: the test project's SOURCE_DIR.
+# shellcheck disable=SC2154  # $stderr is set by `run --separate-stderr` (#1240 legs)
 load 'helpers/common'
+bats_require_minimum_version 1.5.0
 
 setup() {
     devagent_test_setup
@@ -278,4 +280,353 @@ _clears() {
     for f in sh sh-nolg; do
         _clears "mergemr rule 10: no verified head for this PR; run /devagent:preship" "$f"
     done
+}
+
+# ---- #1240: the pin keys, the verdict record --------------------------------
+
+# _digest: the input digest now, computed by the lib with the step scripts' libs.
+_digest() {
+    bash -c '
+        set -euo pipefail
+        DEVAGENT_ROOT="$1"
+        for l in paths io config state active ci preship-report; do . "$DEVAGENT_ROOT/scripts/lib/$l.sh"; done
+        preship_inputs_digest "$2" "$3" "$DEVAGENT_ROOT"
+    ' _ "$DEVAGENT_ROOT" "$TEST_PROJECT" "$ISSUE_DIR"
+}
+# _req_checks <toml value>: set required_checks right after the project header.
+_req_checks() {
+    local cfg="$HOME/.claude/devagent/config.toml" line out=""
+    while IFS= read -r line; do
+        out+="$line"$'\n'
+        [ "$line" != "[project.$TEST_PROJECT]" ] || out+="required_checks = $1"$'\n'
+    done < "$cfg"
+    printf '%s' "$out" > "$cfg"
+}
+
+@test "#1240 pin stores tree, baseline and inputs beside the head; stdout is only the SHA" {
+    printf 'issue\n' > "$ISSUE_DIR/issue.md"
+    local h; h="$(_head)"
+    run --separate-stderr bash "$PVH" pin "$TEST_PROJECT"
+    [ "$status" -eq 0 ]
+    [ "$output" = "$h" ]
+    [ "$(_key preship_pin_head)" = "$h" ]
+    [ "$(_key preship_pin_tree)" = clean ]
+    [ "$(_key preship_pin_baseline)" = "$(git -C "$SOURCE_DIR" rev-parse main)" ]
+    local want; want="$(_digest)"
+    [[ "$want" =~ ^[0-9a-f]{64}$ ]]
+    [ "$(_key preship_pin_inputs)" = "$want" ]
+}
+
+@test "#1240 pin with a modified tracked file stores preship_pin_tree dirty" {
+    echo changed >> "$SOURCE_DIR/f1.txt"
+    run --separate-stderr bash "$PVH" pin "$TEST_PROJECT"
+    [ "$status" -eq 0 ]
+    [ "$(_key preship_pin_tree)" = dirty ]
+}
+
+@test "#1240 pin with an uncomputable digest stores empty inputs, warns, and exits 0" {
+    devagent_state_set "$STATE" preship_pin_inputs "stale"
+    _req_checks '"not a list"'
+    local h; h="$(_head)"
+    run --separate-stderr bash "$PVH" pin "$TEST_PROJECT"
+    [ "$status" -eq 0 ]
+    [ "$output" = "$h" ]
+    [[ "$stderr" == *"preship-verified-head: could not compute the input digest ("*"); this run's verdict will be unknown"* ]]
+    [ -z "$(_key preship_pin_inputs)" ]
+    [ "$(_key preship_pin_head)" = "$h" ]
+}
+
+# _report <pinned-head> [tree] [verdict] [model]: write preship.md, five PASS sections.
+_report() {
+    {
+        printf 'context: subagent\nmodel: %s\n# Preship verification: Issue-1\n\n' "${4:-opus}"
+        local n
+        for n in 1 2 3 4 5; do printf '## %s. Verification %s: PASS\nBody.\n\n' "$n" "$n"; done
+        printf 'Pinned head: %s\nTree at end: %s\nVerdict: %s\n' "$1" "${2:-clean}" "${3:-PASS}"
+    } > "$ISSUE_DIR/preship.md"
+}
+_sha() { sha256sum < "$1" | cut -c1-64; }
+_show() { run --separate-stderr bash "$PVH" verdict-show "$TEST_PROJECT"; }
+_verdict() { run --separate-stderr bash "$PVH" verdict "$TEST_PROJECT" "$@"; }
+# _logged <text>: the checklist log holds `preship: <text>` as a whole entry.
+_logged() {
+    grep -qF -- "  preship: $1" "$CL" && [ "$(grep -F -- "  preship: $1" "$CL" | sed 's/.*  preship: //' | tail -n 1)" = "$1" ] \
+        || { echo "log lacks: preship: $1"; grep 'preship:' "$CL"; return 1; }
+}
+# _lines8 <verdict> <head> <failed> <report> <model> <baseline> <tree> <inputs>
+_lines8() { printf 'verdict %s\nhead %s\nfailed %s\nreport %s\nmodel %s\nbaseline %s\ntree %s\ninputs %s\n' "$@"; }
+_eq() { [ "$output" = "$1" ] || { printf 'got:\n%s\nwant:\n%s\nstderr: %s\n' "$output" "$1" "${stderr:-}"; return 1; }; }
+
+@test "#1240 verdict after pin records the report and verdict-show prints the expected eight lines" {
+    printf 'issue\n' > "$ISSUE_DIR/issue.md"
+    local h; h="$(_head)"
+    run --separate-stderr bash "$PVH" pin "$TEST_PROJECT"
+    [ "$status" -eq 0 ]
+    _report "$h"
+    _verdict
+    [ "$status" -eq 0 ]
+    _eq "verdict pass $h"
+    _logged "verdict pass $h"
+    _show
+    [ "$status" -eq 0 ]
+    _eq "$(_lines8 pass "$h" - "$(_sha "$ISSUE_DIR/preship.md")" opus "$(git -C "$SOURCE_DIR" rev-parse main)" clean match)"
+}
+
+@test "#1240 verdict records unknown when Pinned head is not the pin" {
+    local h; h="$(_head)"
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null
+    _report ffffffffffffffffffffffffffffffffffffffff
+    _verdict
+    [ "$status" -eq 0 ]
+    _eq "verdict unknown $h (Pinned head is not the pin)"
+    _logged "verdict unknown $h (Pinned head is not the pin)"
+    _show
+    [ "${lines[0]}" = "verdict unknown" ]
+}
+
+@test "#1240 verdict records unknown when HEAD moved off the pin" {
+    local h; h="$(_head)"
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null
+    _report "$h"
+    git -C "$SOURCE_DIR" commit -q --allow-empty -m moved
+    _verdict
+    [ "$status" -eq 0 ]
+    _eq "verdict unknown $h (HEAD is not the pin)"
+    _logged "verdict unknown $h (HEAD is not the pin)"
+}
+
+@test "#1240 verdict records unknown when issue.md changed after pin" {
+    printf 'issue\n' > "$ISSUE_DIR/issue.md"
+    local h; h="$(_head)"
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null
+    _report "$h"
+    printf 'issue edited\n' > "$ISSUE_DIR/issue.md"
+    _verdict
+    [ "$status" -eq 0 ]
+    _eq "verdict unknown $h (inputs changed since pin)"
+    _logged "verdict unknown $h (inputs changed since pin)"
+}
+
+@test "#1240 verdict records unknown when the report does not parse" {
+    local h; h="$(_head)"
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null
+    _report "$h" clean FAIL      # FAIL with no FAIL section
+    _verdict
+    [ "$status" -eq 0 ]
+    _eq "verdict unknown $h (verdict contradicts statuses)"
+    _logged "verdict unknown $h (verdict contradicts statuses)"
+}
+
+@test "#1240 verdict with no pin records unknown and logs - for the head" {
+    _report "$(_head)"
+    _verdict
+    [ "$status" -eq 0 ]
+    _eq "verdict unknown - (no pin)"
+    _logged "verdict unknown - (no pin)"
+}
+
+@test "#1240 verdict --unknown records unknown with the pin" {
+    local h; h="$(_head)"
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null
+    [ ! -e "$ISSUE_DIR/preship.md" ]
+    _verdict --unknown
+    [ "$status" -eq 0 ]
+    _eq "verdict unknown $h (lint rejected the report twice)"
+    _logged "verdict unknown $h (lint rejected the report twice)"
+    _show
+    [ "$status" -eq 0 ]
+    _eq "$(_lines8 unknown "$h" - - - "$(git -C "$SOURCE_DIR" rev-parse main)" - match)"
+    # the flag may come before the issue too
+    run --separate-stderr bash "$PVH" verdict "$TEST_PROJECT" --unknown Issue-1
+    [ "$status" -eq 0 ]
+}
+
+@test "#1240 verdict-show prints inputs changed after a redmr-r2 artifact or an evidence file is added" {
+    local h; h="$(_head)"
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null
+    _report "$h"
+    _verdict
+    [ "$status" -eq 0 ]
+    _show; [ "${lines[7]}" = "inputs match" ]
+    printf 'r2\n' > "$ISSUE_DIR/analysis/2026-12-01-redmr-r2.md"
+    _show; [ "$status" -eq 0 ]; [ "${lines[7]}" = "inputs changed" ]
+    rm "$ISSUE_DIR/analysis/2026-12-01-redmr-r2.md"
+    _show; [ "${lines[7]}" = "inputs match" ]
+    mkdir -p "$ISSUE_DIR/evidence"; printf 'a\n' > "$ISSUE_DIR/evidence/a.txt"
+    _show; [ "$status" -eq 0 ]; [ "${lines[7]}" = "inputs changed" ]
+}
+
+@test "#1240 verdict-show compares the verdict's digest, not a newer pin's" {
+    local h; h="$(_head)"
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null
+    _report "$h"
+    _verdict; [ "$status" -eq 0 ]
+    run bash "$PVH" record "$TEST_PROJECT"; [ "$status" -eq 0 ]
+    ( cd "$SOURCE_DIR" && echo f2 > f2.txt && git add f2.txt && git commit -q -m f2 )
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null
+    _show; [ "$status" -eq 0 ]; [ "${lines[1]}" = "head $h" ]; [ "${lines[7]}" = "inputs match" ]
+    printf 'r2\n' > "$ISSUE_DIR/analysis/2026-12-01-redmr-r2.md"
+    _show; [ "${lines[7]}" = "inputs changed" ]
+    # Discriminating leg: an input added BEFORE a newer pin still reads changed,
+    # because the newer pin's digest already holds it and the verdict's does not.
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null
+    _show; [ "${lines[7]}" = "inputs changed" ]
+}
+
+@test "#1240 tree dirty when the tree was dirty at pin, the report says dirty, or the tree is dirty only at verdict" {
+    local h; h="$(_head)"
+    # control: clean at pin, in the report, and at verdict
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null; _report "$h"; _verdict
+    _show; [ "${lines[6]}" = "tree clean" ]
+    # dirty at pin only
+    echo dirt >> "$SOURCE_DIR/f1.txt"
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null
+    git -C "$SOURCE_DIR" checkout -q -- f1.txt
+    _report "$h"; _verdict
+    _show; [ "${lines[6]}" = "tree dirty" ]
+    # the report says dirty, both trees clean
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null; _report "$h" dirty; _verdict
+    _show; [ "${lines[6]}" = "tree dirty" ]
+    # dirty only at verdict
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null; _report "$h"
+    echo dirt >> "$SOURCE_DIR/f1.txt"
+    _verdict
+    _show; [ "${lines[6]}" = "tree dirty" ]
+}
+
+@test "#1240 a verdict that fails after its first write leaves verdict unknown with the new head" {
+    local a b
+    a="$(_head)"
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null; _report "$a"; _verdict
+    _show; [ "${lines[0]}" = "verdict pass" ]; [ "${lines[1]}" = "head $a" ]
+    ( cd "$SOURCE_DIR" && echo f2 > f2.txt && git add f2.txt && git commit -q -m f2 )
+    b="$(_head)"
+    [ "$a" != "$b" ]
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null
+    rm "$ISSUE_DIR/preship.md"
+    _verdict
+    [ "$status" -eq 1 ]
+    _show
+    [ "$status" -eq 0 ]
+    [ "${lines[0]}" = "verdict unknown" ]
+    [ "${lines[1]}" = "head $b" ]
+    [ "${lines[2]}" = "failed -" ]
+    [ "${lines[3]}" = "report -" ]
+    [ "${lines[4]}" = "model -" ]
+    [ "${lines[6]}" = "tree -" ]
+}
+
+@test "#1240 usage: an unknown flag, or --unknown with another verb, exits 2" {
+    local u='usage: preship-verified-head.sh (pin|record|forward|verdict|verdict-show) <project> [issue]; verdict also takes --unknown'
+    run --separate-stderr bash "$PVH" verdict "$TEST_PROJECT" --bogus
+    [ "$status" -eq 2 ]; [ "$stderr" = "$u" ]
+    run --separate-stderr bash "$PVH" pin "$TEST_PROJECT" --unknown
+    [ "$status" -eq 2 ]
+    run --separate-stderr bash "$PVH" verdict-show "$TEST_PROJECT" --unknown
+    [ "$status" -eq 2 ]
+    run --separate-stderr bash "$PVH" verdict "$TEST_PROJECT" Issue-1 Issue-2
+    [ "$status" -eq 2 ]
+    run --separate-stderr bash "$PVH" bogus "$TEST_PROJECT"
+    [ "$status" -eq 2 ]; [ "$stderr" = "$u" ]
+}
+
+@test "#1240 verdict-show with no record prints verdict none and - for every value; an unparseable state exits 1" {
+    _show
+    [ "$status" -eq 0 ]
+    _eq "$(_lines8 none - - - - - - -)"
+    printf 'this is = = not toml [[[\n' >> "$STATE"
+    _show
+    [ "$status" -eq 1 ]
+    [ -z "$output" ]
+}
+
+@test "#1240 prior kept: after run 2's supersede and write, run 1's report is in analysis/ and matches its recorded hash" {
+    local h saved
+    h="$(_head)"
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null; _report "$h"; _verdict
+    [ "$status" -eq 0 ]
+    _show; saved="${lines[3]#report }"
+    [[ "$saved" =~ ^[0-9a-f]{64}$ ]]
+    run --separate-stderr bash "$DEVAGENT_ROOT/scripts/preship-preflight.sh" supersede "$TEST_PROJECT" Issue-1 "$ISSUE_DIR"
+    [ "$status" -eq 0 ]
+    _report "$h" clean PASS fable                    # run 2's different report
+    [ "$(_sha "$ISSUE_DIR/preship.md")" != "$saved" ]
+    run bash -c '. "$1/scripts/lib/preship-report.sh" && preship_report_locate "$2" "$3"' _ "$DEVAGENT_ROOT" "$ISSUE_DIR" "$saved"
+    [ "$status" -eq 0 ]
+    [[ "$output" =~ ^analysis/[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}-preship-superseded\.md$ ]]
+    [ "$(_sha "$ISSUE_DIR/$output")" = "$saved" ]
+}
+
+# _st <fn> [args...]: a state.sh function, with the step scripts' libs sourced.
+_st() {
+    bash -c '
+        set -euo pipefail
+        DEVAGENT_ROOT="$1"; shift
+        for l in paths io config state active; do . "$DEVAGENT_ROOT/scripts/lib/$l.sh"; done
+        "$@"
+    ' _ "$DEVAGENT_ROOT" "$@"
+}
+# _issue2: Issue-2's issue dir, on the same branch so the prelude passes.
+_issue2() {
+    mkdir -p "$DEVDOC_DIR/Issue-2"
+    cp "$CL" "$DEVDOC_DIR/Issue-2/checklist.md"
+}
+
+@test "#1240 after revise.sh, verdict-show prints verdict none and - for every value" {
+    local h; h="$(_head)"
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null; _report "$h"; _verdict
+    _show; [ "${lines[0]}" = "verdict pass" ]
+    mkdir -p "$ISSUE_DIR/revisions/r1"
+    printf '# Comments\n\n### @reviewer\nfix it\n' > "$ISSUE_DIR/revisions/r1/comments.md"
+    run env -u DEVAGENT_CHAIN_CMD bash "$DEVAGENT_ROOT/scripts/revise.sh" "$TEST_PROJECT" Issue-1 --no-chain
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    _show
+    [ "$status" -eq 0 ]
+    _eq "$(_lines8 none - - - - - - -)"
+}
+
+@test "#1240 cleanup then pulling another issue leaves that issue verdict none" {
+    local h; h="$(_head)"
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null; _report "$h"; _verdict
+    _show; [ "${lines[0]}" = "verdict pass" ]
+    _issue2
+    _st state_cleanup_finish "$TEST_PROJECT"
+    _st state_pull_promote "$TEST_PROJECT" Issue-2 "$DEVDOC_DIR/Issue-2"
+    _st state_ctx_set_many "$TEST_PROJECT" Issue-2 str branch feat/1-x
+    run --separate-stderr bash "$PVH" verdict-show "$TEST_PROJECT" Issue-2
+    [ "$status" -eq 0 ] || { echo "$stderr"; return 1; }
+    _eq "$(_lines8 none - - - - - - -)"
+}
+
+@test "#1240 park then resume keeps the record" {
+    local h; h="$(_head)"
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null; _report "$h"; _verdict
+    _show; local before=$output
+    [ "${lines[0]}" = "verdict pass" ]
+    _issue2
+    # Displace Issue-1 by pulling Issue-2 (snapshots Issue-1), give Issue-2 its own
+    # record, then resume Issue-1: its record comes back, not Issue-2's.
+    _st state_pull_promote "$TEST_PROJECT" Issue-2 "$DEVDOC_DIR/Issue-2" Issue-1
+    _st state_ctx_set_many "$TEST_PROJECT" Issue-2 str branch feat/1-x str preship_verdict fail \
+        str preship_verdict_head ffffffffffffffffffffffffffffffffffffffff
+    _st state_context_save "$TEST_PROJECT" Issue-2
+    _st state_resume_promote_restore "$TEST_PROJECT" Issue-1 "$ISSUE_DIR"
+    _show
+    [ "$status" -eq 0 ] || { echo "$stderr"; return 1; }
+    _eq "$before"
+}
+
+@test "#1240 verdict-show exits non-zero with nothing on stdout when one key's read fails" {
+    local h; h="$(_head)"
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null; _report "$h"; _verdict
+    _show; [ "${lines[1]}" = "head $h" ]
+    # python3 shim: the state read of preship_verdict_head alone fails as an
+    # unparseable file does (exit 2); every other call runs the real python3.
+    local shim="$BATS_TEST_TMPDIR/pyshim" real; real="$(command -v python3)"
+    mkdir -p "$shim"
+    printf '#!/usr/bin/env bash\ncase " $* " in *" get "*"context.Issue-1.preship_verdict_head "*) exit 2 ;; esac\nexec %q "$@"\n' "$real" > "$shim/python3"
+    chmod +x "$shim/python3"
+    run --separate-stderr env PATH="$shim:$PATH" bash "$PVH" verdict-show "$TEST_PROJECT"
+    [ "$status" -ne 0 ] || { echo "stdout: $output"; return 1; }
+    [ -z "$output" ]
 }

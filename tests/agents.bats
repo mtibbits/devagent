@@ -535,3 +535,38 @@ _n_of() { local n; n="$(grep -nE -m1 -- "$1" "$PRESHIP" | cut -d: -f1)"; [ -n "$
   [[ "$t" == *'`ok` line'* ]] || { echo "no ok line quoted"; return 1; }
   [[ "$t" == *'`not ok`'*'`# skip`'*'FAIL'* ]] || { echo "not ok / skip / absent is not FAIL"; return 1; }
 }
+
+# ---- #1240: the report grammar the shared parser reads ----------------------------
+@test "#1240 the agent doc states the heading grammar, the two lines and both evidence lines" {
+  local a="$PRESHIP"
+  grep -qF '## 3. Push preview: FAIL' "$a"
+  grep -qF '## 3. Push preview — FAIL' "$a"
+  grep -qF '(carried from <sha7>)' "$a"
+  grep -qF 'N/A never contradicts PASS' "$a"
+  grep -qF 'Pinned head: ' "$a"
+  grep -qF 'Tree at end: clean|dirty' "$a"
+  grep -qF 'git status --porcelain --untracked-files=no' "$a"
+  grep -qF 'tests: <path>::<name>' "$a"
+  grep -qF 'fix files: <path>' "$a"
+  [[ "$(tr '\n' ' ' < "$a" | tr -s ' ')" == *'a missing line fails nothing; it makes the item ineligible to carry'* ]]
+}
+
+@test "#1240 the agent doc's example report parses to pass" {
+  local a="$PRESHIP" ex="$BATS_TEST_TMPDIR/example.md"
+  grep -qxF '<!-- example-report -->' "$a"
+  # The fence right after the marker; its own fence lines dropped.
+  awk 'f==0 && $0=="<!-- example-report -->" {f=1; next}
+       f==1 && /^````/ {f=2; next}
+       f==2 && /^````/ {exit}
+       f==2 {print}' "$a" > "$ex"
+  [ -s "$ex" ]
+  run bash -c '. "$1/scripts/lib/preship-report.sh" && preship_report_parse "$2"' _ "$REPO" "$ex"
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "verdict pass" ] || { echo "$output"; return 1; }
+  grep -qE '^item 1 ' <<<"$output"
+  grep -qE '^item 2 ' <<<"$output"
+  grep -qE '^evidence 1 tests ' <<<"$output"
+  grep -qE '^evidence 2 fix-files ' <<<"$output"
+  run grep -cE '^evidence [0-9]+ [a-z-]+ [0-9]+ [0-9]+ - ' <<<"$output"   # every evidence line sits in an item
+  [ "$output" -eq 0 ]
+}

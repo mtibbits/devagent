@@ -49,6 +49,9 @@ disk and state:
 5. Write nothing. Run your system prompt's five verifications and RETURN the
    complete `preship.md` body as your final message. The invoking session writes
    it to disk verbatim — authorship stays with you.
+   Keep to the report grammar in your system prompt's Artifact format (#1240):
+   headings, `### ` items with their `tests:`/`fix files:` lines, and the
+   `Pinned head:`/`Tree at end:` lines above `Verdict:`.
 
 Stamp the header your system prompt specifies. The wrapper normally tells you
 what to stamp (its rc-2 path — the #291 inherit escape — rides this skill and
