@@ -291,9 +291,13 @@ Blind spots, one per line (the same text heads `suite-memory.txt`):
 
 On a quiet box only: no other session loading it, a 1-minute load under 1.0,
 and no `bats` or `pytest` among `host`'s busiest rows. Record `host` before and
-after. `<out>` is a new, empty directory outside the tree. Point
-`DEVAGENT_DEVDOC_DIR` at a scratch devdoc, so a measurement run writes no
-evidence file for the issue.
+after. `<out>` is a new, empty directory outside the tree.
+
+`run-suite.sh` always writes `<date>-suite-count.txt` into the analysis
+directory of the issue it is given; no environment variable stops that. A
+measurement run's file can replace that day's real evidence, so copy the
+issue's existing `*-suite-count.txt` files aside before step 3, and afterwards
+move the new ones into `<out>` and put the saved ones back.
 
 ```bash
 scripts/ci/suite-timing.sh host
@@ -305,10 +309,15 @@ scripts/ci/suite-timing.sh memreport <out>/mprof > <out>/report.md
 scripts/ci/suite-timing.sh memtable <out>/mprof "master <sha7> plus <what else>" > scripts/ci/suite-memory.txt
 
 # 2. pytest, one module at a time. This is a different shape from run-suite's
-#    single pytest leg: take the leg's own peak from step 3's series.
+#    single pytest leg: take the leg's own peak from step 3's series. The env
+#    list and locale are run-suite's; use its interpreter (.venv/bin/python
+#    when the tree has one, else python3).
+py=python3; [ -x .venv/bin/python ] && py=.venv/bin/python
 for m in $(find tests -name 'test_*.py' | LC_ALL=C sort); do
   scripts/ci/suite-timing.sh mem-run --mem cgroup <out>/py "$m" -- \
-    env LC_ALL=C.UTF-8 LANG=C.UTF-8 python3 -m pytest -q -p no:cacheprovider "$m"
+    env -u DEVAGENT_ACTIVE_PROJECT -u DEVAGENT_ACTIVE_ISSUE -u DEVAGENT_SUITE_JOBS \
+      -u DEVAGENT_FETCH_TIMEOUT -u DEVAGENT_COLLECT_TIMEOUT -u DEVAGENT_UNATTENDED \
+      LC_ALL=C.UTF-8 LANG=C.UTF-8 "$py" -m pytest -q -p no:cacheprovider "$m"
 done
 scripts/ci/suite-timing.sh memreport <out>/py
 
@@ -316,7 +325,7 @@ scripts/ci/suite-timing.sh memreport <out>/py
 for n in 3 6; do
   SUITE_TIMING_SAMPLE_MS=1000 scripts/ci/suite-timing.sh mem-run --mem cgroup \
     --series <out>/j$n.series <out>/runs native-j$n -- \
-    env DEVAGENT_SUITE_JOBS=$n DEVAGENT_DEVDOC_DIR=<scratch devdoc> bash scripts/run-suite.sh devagent <Issue-N>
+    env DEVAGENT_SUITE_JOBS=$n bash scripts/run-suite.sh devagent <Issue-N>
 done
 scripts/ci/suite-timing.sh memreport <out>/runs
 
@@ -365,7 +374,7 @@ wsl.exe -e cat /proc/meminfo
 exec 7<&-
 setsid env SUITE_TIMING_SAMPLE_MS=1000 scripts/ci/suite-timing.sh mem-run --mem cgroup \
   --series <out>/wsl.series <out>/runs wsl-j3 -- \
-  env DEVAGENT_SUITE_JOBS=3 DEVAGENT_DEVDOC_DIR=<scratch devdoc> bash scripts/run-suite.sh devagent <Issue-N>
+  env DEVAGENT_SUITE_JOBS=3 bash scripts/run-suite.sh devagent <Issue-N>
 ```
 
 ```bash
@@ -391,10 +400,13 @@ binary (MiB, GiB).
 
 **Whole runs.**
 
-| run | rc | wall | peak | anon | cache | scratch | left |
-|---|--:|--:|--:|--:|--:|--:|--:|
-| native, jobs 3 | 0 | 2541 s | 1262.9 MB | 247.4 MB | 1008.7 MB | 805.5 MB | 0 |
-| native, jobs 6 | 0 | 1745 s | 1270.3 MB | 294.4 MB | 986.1 MB | 805.8 MB | 0 |
+| run | rc | wall | peak | anon | cache | scratch | pump | left |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| native, jobs 3 | 0 | 2541 s | 1262.9 MB | 247.4 MB | 1008.7 MB | 805.5 MB | 15.9 MB | 0 |
+| native, jobs 6 | 0 | 1745 s | 1270.3 MB | 294.4 MB | 986.1 MB | 805.8 MB | 34.7 MB | 0 |
+
+`pump` is the PSS of `long-run.sh`'s byte pump (`_longrun_pump.py`), part of
+the run and included in `peak`.
 
 Both: bats 6234/6234, pytest 3512 passed. The run's `anon` peak falls in the
 pytest leg (the samples after the bats leg's page cache is released), which
@@ -421,7 +433,8 @@ Median idle working set: 1747 MB (three settled readings, 1730-1768 MB).
 spread is more than a third of the mean, so a one-third change in the WSL
 suite's share cannot be resolved by these readings. Inside Linux the same two
 runs repeat: tree peak 1.62 GB both times, `file` 1.32 GB both times, `anon`
-233 / 304 MB. The spread comes from the Windows side's working set.
+233 / 304 MB, the byte pump 17.6 / 11.8 MB. The spread comes from the Windows
+side's working set.
 
 **Git Bash, tagged set, jobs 2:** wall 6973 s; the run's process tree peaked at
 376 MB working set and 233 MB private bytes, with up to 39 processes; Windows

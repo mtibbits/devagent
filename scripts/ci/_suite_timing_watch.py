@@ -273,7 +273,10 @@ class Watch:
             self.series.flush()
 
     def is_pump(self, pid, start):
-        key = (pid, start)   # argv is fixed after exec: read it once per process
+        # Read once per process: exec keeps pid and starttime, so a python that execs
+        # the pump after its first sample would be missed. long-run.sh execs it from
+        # bash, whose comm is not python*, so its first python sample is the pump.
+        key = (pid, start)
         if key not in self.pump_seen:
             data = read_bytes("/proc/%d/cmdline" % pid)
             self.pump_seen[key] = bool(data) and any(arg.endswith(PUMP_SUFFIX) for arg in data.split(b"\0"))
@@ -374,9 +377,10 @@ class Watch:
             fi = cg_stat(self.cg)[1]
             self.cache_end = fi // 1024 if fi is not None else None
         st = self.cmd_status
-        rc = os.waitstatus_to_exitcode(st) if hasattr(os, "waitstatus_to_exitcode") else (st >> 8)
-        if rc < 0:
-            rc = 128 - rc
+        if os.WIFSIGNALED(st):
+            rc = 128 + os.WTERMSIG(st)
+        else:
+            rc = os.WEXITSTATUS(st)
         self.walk_stop.set()   # a walk in flight is abandoned: scratch keeps the last finished one
         with self.scratch_lock:
             scratch = self.scratch
@@ -452,6 +456,7 @@ class Watch:
             self.signal_all(self.live_tree(procs), signal.SIGTERM)
             self.signal_all(self.wait_gone(1.0), signal.SIGKILL)
             self.wait_gone(1.0)
+            self.reap()
         if a.leftovers:
             with open(a.leftovers, "a") as f:
                 for comm, outlived, how in lines:
