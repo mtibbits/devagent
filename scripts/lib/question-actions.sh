@@ -680,8 +680,10 @@ declare -ga _QA_TAGS
 # tag, a tag registered with other functions, or an undefined function. The
 # same registration again (a re-source) is 0 and changes nothing. The word
 # `recheck` is for a perform that looks for its own effect before it writes:
-# it is called again when the question's marker exists, so an effect lost
-# since is written back (question_action_perform_held).
+# question_action_perform_held runs it again when the question's marker
+# exists, and it writes its effect only if it is missing. The registry repairs
+# nothing by itself: that second call is the caller's to make, and answer.sh
+# makes it only until it has recorded `Action:`.
 question_action_register() {
   local tag="$1" check="$2" perform="$3" recheck="${4-}"
   [[ "$tag" =~ ^[a-z][a-z0-9-]{0,31}$ ]] || return 1
@@ -849,12 +851,14 @@ question_grant_total() {
 # _question_grant_perform <value> <project> <issue|slug> <NN> <step> <subject>:
 # write the grant's line, once per question: when a grant line of the
 # checklist already names question <NN> (any scope), nothing is written. So it
-# is registered `recheck`: called with the marker in place, it writes back a
-# line that another writer of checklist.md lost, and never a second one. 1,
-# nothing written, for a value its own check refuses, a subject that is not
-# `issue`, and a checklist that is missing, cannot be read or has no `## Log`
-# (the reason is on stderr). log_append exits on failure, so it runs in a
-# subshell: an exit here would leave the question lock behind.
+# is registered `recheck`: run again over its marker before the answer has
+# recorded `Action:`, it writes its line back if it is missing, and never a
+# second one. answer.sh performs an action only until `Action:` is recorded,
+# so a line lost after that is not restored. 1, nothing written, for a value
+# its own check refuses, a subject that is not `issue`, and a checklist that is
+# missing, cannot be read or has no `## Log` (the reason is on stderr).
+# log_append exits on failure, so it runs in a subshell: an exit here would
+# leave the question lock behind.
 _question_grant_perform() {
   local value="${1-}" nn="${4-}" step="${5-}" subject="${6-}" d lib
   _question_grant_check "$value" "$step" "$subject" || return 1

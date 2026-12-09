@@ -3576,8 +3576,9 @@ performs (`... <NN> [<step> <subject>]`) hand the check the name of the step
 the question is asked at and its subject, `issue` or `capture`. A check that
 needs them refuses when they are left out. A perform is given both as well. A
 tag registered `recheck` has a perform that looks for its own effect before it
-writes; it is called again when the marker exists, so an effect lost since is
-written back, and never written twice.
+writes. A call made when the marker exists runs that perform again, and it
+writes its effect only if it is missing, never twice. The registry repairs
+nothing by itself: that second call is the caller's to make.
 
 **The grant (#965).** `grant` is the one production tag. Its value is
 `<scope> +<N>`, `N` from 1 to 9, and it is accepted only on its own question:
@@ -3591,12 +3592,14 @@ written back, and never written twice.
 Any other value, step or subject is refused (`tag-check`), by `hold.sh` when
 the question is asked and by the answer command when the option is chosen. The
 perform writes the grant entry of §5.2 through `log_append`, unless a grant
-entry of the checklist already names the question; with the marker in place
-it writes the entry back when another writer of `checklist.md` has lost it. It
-returns 1, and nothing is written, for a checklist that is missing, cannot be
-read or has no `## Log`. A model-run step never writes a grant: the answer
-command is the operator's (below), and `checklist-log.sh` refuses the step
-name.
+entry of the checklist already names the question. Run again over its marker
+before the answer has recorded `Action:`, it writes the entry back if it is
+missing. The answer command performs an action only until `Action:` is
+recorded, so an entry lost after that is not restored: not by the same answer
+given again, and not by `--finish`. The perform returns 1, and nothing is
+written, for a checklist that is missing, cannot be read or has no `## Log`.
+A model-run step never writes a grant: the answer command is the operator's
+(below), and `checklist-log.sh` refuses the step name.
 
 **The answer (#964).** `scripts/answer.sh` (the operator's
 `/devagent:answer`) records the reply to a question STUCK or an open record:
