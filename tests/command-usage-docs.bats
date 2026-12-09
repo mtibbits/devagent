@@ -245,3 +245,38 @@ _spec_sec() {
   grep -qF '(#1244)' <<< "$cl"
   grep -qF 'answer-for-step.sh' <<< "$cl"
 }
+
+# #1098: the model applies §6.1 from the doc text (there is no parser), so the
+# doc IS the implementation: the bare-number rule, the flag rule, the `--`
+# escape, the pre-filter and the exact quoted call form, in the spec and in
+# draft.md (the long form every pointer doc defers to).
+@test "#1098 the spec and draft.md state the bare-number rule, the flag rule, the -- escape, the pre-filter and the quoted call form" {
+  local f n=0
+  for f in "$REPO/docs/specs/2026-05-19-devagent-plugin-design.md" "$REPO/commands/draft.md"; do
+    grep -qF "all digits" "$f" || { echo "$f: bare-number rule" >&2; false; }
+    grep -qF "\`Issue-N\` / \`Issue-Fork-N\`" "$f" || { echo "$f: legacy shape" >&2; false; }
+    grep -qF "issue-resolve.sh\" '<project>' '<token>'" "$f" || { echo "$f: quoted call form" >&2; false; }
+    grep -qF '`^[A-Za-z0-9._-]+$`' "$f" || { echo "$f: pre-filter" >&2; false; }
+    grep -qF -- '-- 42 tests fail' "$f" || { echo "$f: -- escape example" >&2; false; }
+    grep -qE -- '--origin.*--fork.*(all-digits|bare number)' "$f" || { echo "$f: flag rule" >&2; false; }
+    grep -qF 'Exit 16' "$f" && grep -qF 'Exit 15' "$f" && grep -qF 'Exit 14' "$f" || { echo "$f: exits" >&2; false; }
+    n=$((n + 1))
+  done
+  [ "$n" -eq 2 ]
+  # the spec states the classification rule in full, the custom-backend narrowing included
+  grep -qF 'any other backend, only digits' "$REPO/docs/specs/2026-05-19-devagent-plugin-design.md"
+}
+
+# #1098: pointer-only step commands get the short rule from the shared lead
+# line, without opening draft.md.
+@test "#1098 LEAD carries the short rule in all 17 step-command docs" {
+  local f n=0
+  local rule="A leading all-digits or full issue id is the issue: run \`bash \"\${CLAUDE_PLUGIN_ROOT}/scripts/issue-resolve.sh\" '<project>' '<token>' [--origin|--fork]\` (only for a token matching \`^[A-Za-z0-9._-]+\$\`) and act on the id it prints; exit 16 means the token starts the note."
+  for f in "$REPO"/commands/*.md; do
+    grep -qF 'scripts/quarantine-check.sh" $ARGUMENTS`' "$f" || continue
+    grep -qF -- "$rule" "$f" || { echo "no short rule: $f" >&2; false; }
+    grep -qF 'Exit 15 is an ambiguous bare issue number' "$f" || { echo "no 15: $f" >&2; false; }
+    n=$((n + 1))
+  done
+  [ "$n" -eq 17 ]
+}

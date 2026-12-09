@@ -1380,7 +1380,7 @@ with Claude Code built-ins and other plugins).
 ### 6.1 Invocation grammar
 
 ```
-/devagent:<verb> [project] [issue-dir] [free-form note words ...]
+/devagent:<verb> [project] [issue [--origin|--fork]] [free-form note words ...]
 ```
 
 There is no argument-parsing script — the standalone bash parser was
@@ -1390,8 +1390,38 @@ travels via the `NOTE` env var, not argv). The rules below define that
 resolution, left to right:
 
 1. If first token matches a `project.<name>` in `config.toml`, consume as project.
-2. If next token matches `^Issue(-Fork)?-\d+$`, consume as issue dir.
+2. If the next token is an issue token, consume it as the issue (#1098). An
+   issue token is all digits (`42`, a bare issue number), or a full issue id:
+   a configured `dir_prefix` (longest first) plus a non-empty rest that fits
+   its backend (GitHub, GitLab and disk: digits; JIRA: digits or a key
+   `[A-Z][A-Z0-9_]*-N`; any other backend, only digits), or the
+   `Issue-N` / `Issue-Fork-N` shape, which stays an issue token even when no source
+   carries that prefix (a mistyped prefix then fails as a missing directory,
+   never silently as a note). The model never classifies by eye: for a token
+   matching `^[A-Za-z0-9._-]+$` it runs
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-resolve.sh" '<project>' '<token>'`
+   (both arguments single-quoted; the consumed project, else `''`), and any
+   other token is note text with no call made. Exit 0 prints the full id: a
+   bare number resolves to the one existing `<dir_prefix><number>` directory.
+   Exit 16 (`issue-not-token`): the token starts the note. Exit 14
+   (`issue-not-found`): the number names no issue; report the ids tried.
+   Exit 15 (`issue-ambiguous`): more than one exists; when a person is
+   present, ask which listed issue was meant and re-run with the full id;
+   unattended, stop and write no STUCK (no issue was resolved to mark).
+   Flag rule: `--origin` or `--fork` belongs to the all-digits token it
+   immediately follows and picks that source's expansion; after a full id,
+   or with no issue token, it is a usage error (exit 2). A `--`-prefixed word
+   right after a bare number that is neither flag (`--frok`) is not note
+   text: when a person is present, ask; unattended, stop as for a usage
+   error. Scripts resolve the same way through `scripts/lib/issue-resolve.sh`
+   before any guard keys on the issue, so the quarantine guard, state, logs
+   and branch names only ever see full ids.
 3. Remaining tokens, joined with spaces, become `$NOTE`.
+
+**Breaking change (#1098, 5.0.0).** A note that starts with a number now
+needs `--`: `/devagent:draft <p> -- 42 tests fail`. Before #1098 a leading
+`42` started the note; now it is the issue. A measurement of 5,136 past
+invocations on two machines found no note that started with a number.
 
 Defaults when omitted:
 - project → active project from state, or the only configured project if exactly one

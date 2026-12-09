@@ -22,6 +22,8 @@
 #   issue_resolve <project> <devdoc> <tok> [<next>] [<domain>] [strict]
 #     IRES_ID, IRES_FLAG (origin|fork|""), IRES_TOOK_FLAG (1 when <next> was
 #     the source flag), IRES_TRIED=(), IRES_FOUND=(), IRES_ERR.
+#     <devdoc> is the tree the caller acts on; empty means project_devdoc_dir's,
+#     read only on the digits path.
 #     <domain>: dir (default; <devdoc>/<id> is a directory), parked (an entry
 #     of state's [parked] table) or default (dir, else the flagged source's or
 #     the default issue source's id: issues with no local directory).
@@ -42,7 +44,7 @@ _IRES_LIB_DIR="${BASH_SOURCE[0]%/*}"
 # The scripts that carry a column-0 issue_resolve_or_exit call: the census list
 # (tests/quarantine-entry.bats holds it equal to the scripts, both directions).
 # shellcheck disable=SC2034  # read by the census
-ISSUE_RESOLVE_POINTS=()
+ISSUE_RESOLVE_POINTS=(quarantine-check)
 
 _ires_need() {
   if ! declare -F issue_source_take_flag >/dev/null || ! declare -F issue_source_default >/dev/null; then
@@ -181,7 +183,15 @@ issue_resolve() {
   # existence, per domain; every read is tri-state (unreadable is rc 2, never 14)
   case "$domain" in
     dir|default)
-      if [ -z "$devdoc" ] || [ ! -d "$devdoc" ]; then
+      # an empty <devdoc> is project_devdoc_dir's (DEVAGENT_TEST_DEVDOC first),
+      # read here so a caller need not read the devdoc before its guard
+      if [ -z "$devdoc" ]; then
+        devdoc="$(project_devdoc_dir "$project" 2>/dev/null)" || {
+          IRES_ERR="cannot resolve devdoc_dir for project '$project'"
+          return 2
+        }
+      fi
+      if [ ! -d "$devdoc" ]; then
         IRES_ERR="the devdoc root '$devdoc' of $project is not a directory"
         return 2
       fi

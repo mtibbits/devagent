@@ -424,3 +424,26 @@ PY
   [ "$status" -eq 0 ] || { echo "$output" | head -20; false; }
   [ "${lines[-1]}" = "seen=1458" ]
 }
+
+# An empty <devdoc> reads project_devdoc_dir itself, on the digits path only, so
+# a caller need not read the devdoc before its guard (the ordering census).
+@test "resolve: an empty devdoc reads project_devdoc_dir (DEVAGENT_TEST_DEVDOC honoured)" {
+  mkdir "$DEVDOC/Issue-42"
+  run --separate-stderr bash -c "$LIBS"'
+    rc=0; issue_resolve wid "" 42 || rc=$?; echo "$rc $IRES_ID"'
+  [ "$output" = "0 Issue-42" ]
+  local alt="$BATS_TEST_TMPDIR/alt"
+  mkdir -p "$alt/Issue-43"
+  run --separate-stderr env DEVAGENT_TEST_DEVDOC="$alt" bash -c "$LIBS"'
+    rc=0; issue_resolve wid "" 43 || rc=$?; echo "$rc $IRES_ID"'
+  [ "$output" = "0 Issue-43" ]
+  # no devdoc_dir configured: rc 2, never a die
+  printf '[project.wid]\n[project.wid.issue_source]\ndir_prefix = "Issue-"\n' > "$DA_HOME/config.toml"
+  run --separate-stderr bash -c "$LIBS"'
+    rc=0; issue_resolve wid "" 42 || rc=$?; echo "rc=$rc"'
+  [ "$output" = "rc=2" ] && [[ "$stderr" != *"cannot resolve devdoc_dir"* ]]
+  # a non-digits token never reads it
+  run --separate-stderr bash -c "$LIBS"'
+    rc=0; issue_resolve wid "" fix || rc=$?; echo "$rc $IRES_ID"'
+  [ "$output" = "0 fix" ]
+}

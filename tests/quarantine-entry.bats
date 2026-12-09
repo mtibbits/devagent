@@ -85,7 +85,7 @@ _names() { sed -e "s|^$PLUGIN_ROOT/scripts/||" -e 's|\.sh$||' | sort; }
   found="$( { MSYS_NO_PATHCONV=1 grep -lE "$RESOLVE_RE" "$PLUGIN_ROOT"/scripts/*.sh "$PLUGIN_ROOT"/scripts/capture/*.sh "$PLUGIN_ROOT"/libexec/*.sh || true; } | _names)"
   want="$( { [ "${#ISSUE_RESOLVE_POINTS[@]}" -eq 0 ] || printf '%s\n' "${ISSUE_RESOLVE_POINTS[@]}"; } | sort)"
   [ "$found" = "$want" ] || { diff <(echo "$want") <(echo "$found") >&2; false; }
-  [ "${#ISSUE_RESOLVE_POINTS[@]}" -eq 0 ]   # #1098: grows 1 (Task 5) -> 3 -> 13 -> 17
+  [ "${#ISSUE_RESOLVE_POINTS[@]}" -eq 1 ]   # #1098: grows 1 (Task 5) -> 3 -> 13 -> 17
 }
 
 @test "census: the resolve line precedes the first guard line, or the first resolver line in an unguarded reader" {
@@ -96,7 +96,7 @@ _names() { sed -e "s|^$PLUGIN_ROOT/scripts/||" -e 's|\.sh$||' | sort; }
     rl="$(grep -nE "$RESOLVE_RE" "$f" | head -n 1 | cut -d: -f1)"
     g="$(grep -nE "$GUARD_RE" "$f" | head -n 1 | cut -d: -f1)"
     te="$(grep -nE '^trust_entry_check(_devdoc)? "' "$f" | head -n 1 | cut -d: -f1)"
-    r="$(grep -nE "$RESOLVER_RE" "$f" | grep -vE '^[0-9]+:[[:space:]]*#' | grep -vE "^[0-9]+:($GUARD_RE|$RESOLVE_RE)" | head -n 1 | cut -d: -f1)"
+    r="$(grep -nE "$RESOLVER_RE" "$f" | grep -vE '^[0-9]+:[[:space:]]*#' | grep -vE "^[0-9]+:(${GUARD_RE#^}|${RESOLVE_RE#^})" | head -n 1 | cut -d: -f1)"
     if [ -n "$g" ]; then
       [ "$rl" -lt "$g" ] || bad+=" $s:resolve@$rl>=guard@$g"
       if [ -n "$te" ] && [ "$rl" -le "$te" ]; then bad+=" $s:resolve@$rl<=te@$te"; fi
@@ -123,7 +123,7 @@ declare -gA EARLY_READ=(
     f="$PLUGIN_ROOT/scripts/$s.sh"
     g="$(grep -nE "$GUARD_RE" "$f" | head -n 1 | cut -d: -f1)"
     te="$(grep -nE '^trust_entry_check(_devdoc)? "' "$f" | head -n 1 | cut -d: -f1)"
-    r="$(grep -nE "$RESOLVER_RE" "$f" | grep -vE '^[0-9]+:[[:space:]]*#' | grep -vE "^[0-9]+:($GUARD_RE|$RESOLVE_RE)" | head -n 1 | cut -d: -f1)"
+    r="$(grep -nE "$RESOLVER_RE" "$f" | grep -vE '^[0-9]+:[[:space:]]*#' | grep -vE "^[0-9]+:(${GUARD_RE#^}|${RESOLVE_RE#^})" | head -n 1 | cut -d: -f1)"
     # a tracker-reading guard without a trust check would run marker-only.
     if [ -z "$te" ] && grep -qE '^quarantine_(pull_)?guard "' "$f"; then bad+=" $s:tracker-guard-without-te"; fi
     if [ -n "$te" ] && [ "$g" -le "$te" ]; then bad+=" $s:guard@$g<=te@$te"; fi
