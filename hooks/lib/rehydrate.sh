@@ -28,7 +28,8 @@
 #   _rh_step_field         checklist_step_state + checklist_step_name (checklist.sh)
 #   _rh_next_actionable    checklist_next_actionable (checklist.sh)
 #   _rh_find_bang          checklist_find_glyph_line <file> '!' (checklist.sh)
-#   _rh_stall              checklist_sentinel_stall (checklist.sh)
+#   _rh_stall (inline in   checklist_sentinel_stall (checklist.sh)
+#    _rh_report_active)
 #   _rh_describe_row       checklist_describe_row (checklist.sh)
 #   _rh_header             stuck_header_value, question_reason, question_step_row,
 #                          question_step (checklist.sh, question-actions.sh)
@@ -70,6 +71,13 @@
 _RH_RE_ROW=$'^- \\[.\\][ \t]+([0-9]+)\\.'     # find_glyph_line, scope_into num
 _RH_RE_SPROW='^- \[.\] +([0-9]+)\.'           # next_actionable: spaces only
 _RH_RE_LONG='^- \[.\][[:space:]]+[0-9]{16}'   # D9 guard (any separator either reader takes)
+
+# Git Bash's awk and sed (OSTYPE cygwin or msys) read in text mode: each drops the
+# one CR before each LF; Linux and macOS keep it (measured 2026-12-09: sed turns
+# `c\r\r\n` into `  c\r\n`; `printf 'ab\r\r\n' | awk '{print length}'` prints 3).
+# The twins of awk and sed readers drop that CR too when this is 1; an awk reader's
+# own `sub(/\r$/, "")` is then a second strip.
+case ${OSTYPE:-} in cygwin*|msys*) _RH_TEXT_MODE=1 ;; *) _RH_TEXT_MODE=0 ;; esac
 
 _rh_line() { RH_OUT+="$1"$'\n'; }
 
@@ -214,6 +222,7 @@ _rh_describe_row() {
   _num=$((10#${BASH_REMATCH[2]}))
   for _l in "${_RH_C[@]}"; do
     _n=$((_n + 1))
+    (( ! _RH_TEXT_MODE )) || _l=${_l%$'\r'}
     _l=${_l%$'\r'}
     [[ $_l == '## Revision '* ]] || continue
     _h=${_l#'## '}
@@ -240,12 +249,13 @@ _rh_describe_row() {
 }
 
 # _rh_header <array> <Key>: _RH_HV = the first non-empty `<Key>:` value before the
-# first blank (spaces/TABs only) or `## ` line, one trailing CR and the
-# surrounding spaces/TABs stripped; empty when none.
+# first blank (spaces/TABs only) or `## ` line, one trailing CR (two under
+# _RH_TEXT_MODE) and the surrounding spaces/TABs stripped; empty when none.
 _rh_header() {
   local _ref="$1[@]" _k="$2:" _l _v
   _RH_HV=''
   for _l in "${!_ref}"; do
+    (( ! _RH_TEXT_MODE )) || _l=${_l%$'\r'}
     _l=${_l%$'\r'}
     [[ $_l == *[!$' \t']* ]] || return 0
     [[ $_l != '## '* ]] || return 0
@@ -453,11 +463,7 @@ _rh_next_stops() {
   return 1
 }
 
-# where.sh prints the STUCK through `sed 's/^/  /'`. Git Bash's sed (OSTYPE cygwin or
-# msys) reads in text mode: it drops the one CR before each LF; Linux and macOS sed
-# keep it (measured 2026-12-09: `c\r\r\n` → `  c\r\n`).
-case ${OSTYPE:-} in cygwin*|msys*) _RH_SED_DROPS_CR=1 ;; *) _RH_SED_DROPS_CR=0 ;; esac
-
+# where.sh prints the STUCK through `sed 's/^/  /'` (text mode under _RH_TEXT_MODE).
 # _rh_report_stall [<row>]: where.sh's STUCK: section for the active STUCK (_RH_AS).
 _rh_report_stall() {
   local _l
@@ -465,7 +471,7 @@ _rh_report_stall() {
   _rh_line "STUCK:"
   [[ -z ${1:-} ]] || _rh_line "  [!] $1"
   for _l in "${_RH_AS[@]}"; do
-    (( ! _RH_SED_DROPS_CR )) || _l=${_l%$'\r'}
+    (( ! _RH_TEXT_MODE )) || _l=${_l%$'\r'}
     _rh_line "  $_l"
   done
   _rh_line ""

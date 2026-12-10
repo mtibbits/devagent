@@ -10,7 +10,8 @@
 # no frozen output is checked in. Each run's python3 starts are logged by a PATH
 # shim, and PATH_TAKEN names the path the hook took:
 #   native  exactly one start, `_toml.py where-read`
-#   defer   where.sh's starts, with or without ONE where-read before them
+#   defer   where.sh's starts (the first is its config `dump`), with or without ONE
+#           where-read before them
 #   none    no python3 start
 #   other   anything else
 # PATH_WR counts the where-read lines. D1/D2 and a missing or unsourceable renderer
@@ -40,8 +41,8 @@ W1_FX=(e1a e1b e2 e2p e3 e4 e5 e6 e6a e7 e8 e9 b6 pinbad
   d5_noissuedir d5_pinnodevdoc d5_ckdir s4
   d6_nofinal d6_nul d6_stuck d6_rec d6_heldck d7_qfile d7_stuckdir
   d9 d10 x110 x140pad x140noname)
-E10_CASES=(crlf tab vt lz ooo headnorows utf8lead crlfstuck tab2 tabbang stucktab headtab bst glyph)
-E10_NATIVE=" crlf tab lz ooo crlfstuck tab2 tabbang stucktab headtab bst "
+E10_CASES=(crlf tab vt lz ooo headnorows utf8lead crlfstuck tab2 tabbang stucktab headtab bst glyph crcrq crcrhead)
+E10_NATIVE=" crlf tab lz ooo crlfstuck tab2 tabbang stucktab headtab bst crcrq crcrhead "
 
 setup() {
   ORIG_HOME="$HOME"
@@ -158,6 +159,9 @@ _rev2() {
 
 _tabs() { sed -i -E 's/^(- \[.\]) +([0-9]+\.) /\1\t\2\t/' "$1"; }
 _crlf() { sed -i 's/$/\r/' "$1"; }
+# CR CR LF: what a text-mode writer makes of CRLF text. Git Bash's awk and sed read
+# in text mode and drop one CR before each LF; Linux's keep it.
+_crcr() { sed -i 's/$/\r\r/' "$1"; }
 _strip_final_lf() { local c; c="$(cat "$1")"; printf '%s' "$c" > "$1"; }
 
 # _stuck <issue-dir> <N> <name> [<kind>]: a STUCK by the production writer.
@@ -237,7 +241,8 @@ _path_of() {
   PATH_WR=$wr
   if (( ${#L[@]} == 0 )); then PATH_TAKEN=none
   elif (( ${#L[@]} == 1 && wr == 1 )); then PATH_TAKEN=native
-  elif (( wr == 0 || (wr == 1 && pos == 0) )); then PATH_TAKEN=defer
+  elif (( (wr == 0 || (wr == 1 && pos == 0)) && ${#L[@]} > wr )) \
+       && [[ ${L[wr]} == *$'\t'dump$'\t'* || ${L[wr]} == *$'\t'dump ]]; then PATH_TAKEN=defer
   else PATH_TAKEN=other
   fi
 }
@@ -508,6 +513,17 @@ fx_e10_headtab() {
   _e10_base 14 '!'; _rev2 "$CK"; sed -i 's/^## Revision 2$/&\t/' "$CK"; _stuck "$ID" 15 review
   WITS=("Revision 1 (an older block; the active block is Revision 2)"); _e10_lc
 }
+# A question STUCK, its record and the checklist, every line ending CR CR LF.
+fx_e10_crcrq() {
+  _e10_base 14 '!'; _rev2 "$CK"; _qstuck acme "$ID" 02 review 15; _qrec acme "$ID" 02 review open
+  _crcr "$CK"; _crcr "$ID/STUCK"; _crcr "$ID/questions/02-review.md"
+  WITS=("Active issue: Issue-1"); _e10_lc
+}
+# `## Revision` headings ending CR CR LF, read for the [!] row's label.
+fx_e10_crcrhead() {
+  _e10_base 14 '!'; _rev2 "$CK"; sed -i 's/^## Revision .*$/&\r\r/' "$CK"; _stuck "$ID" 15 review
+  WITS=("the active block is Revision 2"); _e10_lc
+}
 fx_e10_bst() {
   _e10_base
   sed -i 's/^- \[~\]  9\. implement$/- [ ]\\9. implement\n- [ ]t9. implement\n&/' "$CK"
@@ -709,10 +725,10 @@ fx_noroot_broken() { fx_e2; _copy_root; printf 'if then (\n' > "$ROOT/hooks/lib/
   _leg pinbad native -
 }
 
-@test "E10 row matrix under LC_ALL=C and C.UTF-8 (CRLF, TAB, VT, padding, order, headings, bytes, STUCK)" {
+@test "E10 row matrix under LC_ALL=C and C.UTF-8 (CRLF, CR CR LF, TAB, VT, padding, order, headings, bytes, STUCK)" {
   local lc c want v n=0
   local -a bad=() red=()
-  [ "${#E10_CASES[@]}" -eq 14 ]
+  [ "${#E10_CASES[@]}" -eq 16 ]
   for lc in C C.UTF-8; do
     for c in "${E10_CASES[@]}"; do
       want=-
@@ -723,7 +739,7 @@ fx_noroot_broken() { fx_e2; _copy_root; printf 'if then (\n' > "$ROOT/hooks/lib/
     done
   done
   if (( ${#bad[@]} )); then printf 'FAIL %s\n' "${bad[@]}" >&2; false; fi
-  [ "$n" -eq 28 ] || { echo "executed $n of 28 cases" >&2; false; }
+  [ "$n" -eq 32 ] || { echo "executed $n of 32 cases" >&2; false; }
   if (( ${#red[@]} )); then printf 'RED %s\n' "${red[@]}" >&2; false; fi
 }
 
