@@ -9,6 +9,9 @@
 # tracker and no .pending is left. The refusal is one line and then the
 # capture report (question_report_capture), indented two spaces. Every
 # refusal asserts the exact code, the lines and a byte-identical `_snap`.
+# scripts/status.sh lists the same report under `  Capture questions:`, after a
+# project's parked issues: only the captures that have a line, and nothing for
+# a project whose captures wait on nothing. where.sh names no capture.
 bats_require_minimum_version 1.5.0
 
 load 'lib/bats-helpers'
@@ -101,6 +104,32 @@ SH
   chmod +x "$SHIM/mv"
 }
 
+# What status.sh and where.sh print for _toy with no question: the literals of
+# tests/question-state.bats, recorded before either read a question.
+STATUS_PLAIN="── toy ──
+  Active: Issue-7 — step 5 (improve) [~]"
+WHERE_PLAIN="Project: toy
+Active issue: Issue-7
+Current step: 5 (improve) [~]
+Next step: 6 (prune)
+
+Run /devagent:next to execute the next step."
+
+# _status: status.sh toy exits 0. Its output is in $output and $stderr.
+_status() {
+  run --separate-stderr "$S/status.sh" toy
+  [ "$status" -eq 0 ] || { echo "status rc=$status out=$output err=$stderr" >&2; return 1; }
+}
+
+# _where_plain: where.sh toy prints what it prints with no capture at all, so
+# no line of a capture.
+_where_plain() {
+  run --separate-stderr "$S/where.sh" toy
+  [ "$status" -eq 0 ] || { echo "where rc=$status out=$output err=$stderr" >&2; return 1; }
+  [ "$output" = "$WHERE_PLAIN" ]
+  [ -z "$stderr" ]
+}
+
 @test "file refused: a question STUCK stops the filing with exit 3 before the gate and leaves no .pending; after the answer it files" {
   _cheld
   local before ans want
@@ -169,8 +198,15 @@ SH
   held: capture $SLUG question 01 at crrf: $CAP/STUCK
     Reason: r
     Finish: /devagent:answer toy --capture $SLUG 01 --finish" ]
-  # The status listing of this capture is asserted here, once status lists a
-  # capture's questions.
+  # status lists it as held, with the finish line in place of Answer:.
+  _status
+  [ "$output" = "$STATUS_PLAIN
+  Capture questions:
+    held: capture $SLUG question 01 at crrf: $CAP/STUCK
+      Reason: r
+      Finish: /devagent:answer toy --capture $SLUG 01 --finish" ]
+  [ -z "$stderr" ]
+  [ "$(_snap)" = "$before" ]
   _canswer 01 --finish
   [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
   [ ! -e "$CAP/STUCK" ]
@@ -285,6 +321,129 @@ EOF
   _file true
   _filed
   [ -f "$CAP/STUCK" ]
+}
+
+# ---- status lists a capture's questions ----------------------------------------
+
+@test "display: status lists a capture's STUCK and another's open record under Capture questions, and no block when there is none" {
+  local real_slug="$SLUG" real_cap="$CAP" before fn
+  local none="$BATS_TEST_TMPDIR/none.out" got="$BATS_TEST_TMPDIR/got.out"
+  # No Captures/ at all: what status printed before it read a capture.
+  mv "$DEVDOC/Captures" "$BATS_TEST_TMPDIR/Captures.away"
+  "$S/status.sh" toy > "$none" 2> "$BATS_TEST_TMPDIR/none.err"
+  [ "$(cat "$none")" = "$STATUS_PLAIN" ]
+  [ ! -s "$BATS_TEST_TMPDIR/none.err" ]
+  _where_plain
+  mv "$BATS_TEST_TMPDIR/Captures.away" "$DEVDOC/Captures"
+  # Two captures and no question: the same bytes, and nothing written.
+  _cap idea
+  before="$(_snap)"
+  "$S/status.sh" toy > "$got" 2> "$BATS_TEST_TMPDIR/got.err"
+  cmp "$none" "$got"
+  [ ! -s "$BATS_TEST_TMPDIR/got.err" ]
+  [ "$(_snap)" = "$before" ]
+  _where_plain
+  # ... and no question reader runs for them: a staged tree whose readers say
+  # so on stderr when they are called.
+  _tree
+  for fn in question_list question_report_capture stuck_kind; do
+    printf '%s() { echo "%s ran" >&2; }\n' "$fn" "$fn" >> "$TREE/scripts/lib/question-actions.sh"
+  done
+  run --separate-stderr "$TREE/scripts/status.sh" toy
+  [ "$status" -eq 0 ]
+  [ "$output" = "$STATUS_PLAIN" ]
+  [ -z "$stderr" ]
+  # The reader is wired: with a questions/ directory the capture's report is
+  # asked for, once, and a report that prints nothing gets no header.
+  mkdir "$CAP/questions"
+  run --separate-stderr "$TREE/scripts/status.sh" toy
+  [ "$status" -eq 0 ]
+  [ "$output" = "$STATUS_PLAIN" ]
+  [ "$stderr" = "question_report_capture ran" ]
+  rmdir "$CAP/questions"
+  # One capture held on a question, the other asked in the operator's session.
+  _casked
+  [ "$REC" = "$CAP/questions/01-crrf.md" ]
+  SLUG="$real_slug" _cheld
+  before="$(_snap)"
+  _status
+  [ "$output" = "$STATUS_PLAIN
+  Capture questions:
+    held: capture $real_slug question 01 at crrf: $real_cap/STUCK
+      Reason: r
+      Answer: /devagent:answer toy --capture $real_slug 01 a
+    open question: capture idea 01 at crrf: $REC" ]
+  [ -z "$stderr" ]
+  [ "$(_snap)" = "$before" ]
+  _where_plain
+  # Both answered: the records stay under questions/, and the block is gone.
+  SLUG="$real_slug" _canswer 01 a
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  _canswer 01 a --in-session
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$(_state "$real_cap/questions/01-crrf.md")" = "done" ]
+  [ "$(_state "$REC")" = "done" ]
+  "$S/status.sh" toy > "$got" 2> "$BATS_TEST_TMPDIR/got.err"
+  cmp "$none" "$got"
+  [ ! -s "$BATS_TEST_TMPDIR/got.err" ]
+  _where_plain
+}
+
+@test "display: a capture whose questions cannot be listed is a warning" {
+  local real_slug="$SLUG" before
+  : > "$CAP/questions"
+  before="$(_snap)"
+  _status
+  [ "$output" = "$STATUS_PLAIN" ]
+  [ "$stderr" = "status.sh: WARNING: cannot list the questions of capture $real_slug" ]
+  [ "$(_snap)" = "$before" ]
+  _where_plain
+  # The command goes on: the next capture's question is still listed.
+  _cap idea
+  _cheld
+  _status
+  [ "$output" = "$STATUS_PLAIN
+  Capture questions:
+    held: capture idea question 01 at crrf: $CAP/STUCK
+      Reason: r
+      Answer: /devagent:answer toy --capture idea 01 a" ]
+  [ "$stderr" = "status.sh: WARNING: cannot list the questions of capture $real_slug" ]
+}
+
+@test "display: a capture STUCK that is no readable question is listed as unreadable question" {
+  local want
+  want="$STATUS_PLAIN
+  Capture questions:
+    unreadable question: capture $SLUG --: $CAP/STUCK"
+  # A damaged Kind: line.
+  _cheld
+  sed -i '1s/.*/Kind:        questoin/' "$CAP/STUCK"
+  _status
+  [ "$output" = "$want" ]
+  [ -z "$stderr" ]
+  # A plain STUCK.
+  printf '%s\n' 'Step:        - crrf r3' 'Reason:      plain stop' > "$CAP/STUCK"
+  _status
+  [ "$output" = "$want" ]
+  [ -z "$stderr" ]
+  # One that cannot be read, where mode 000 denies anything.
+  chmod 000 "$CAP/STUCK"
+  if [ ! -r "$CAP/STUCK" ]; then
+    _status
+    [ "$output" = "$want" ]
+    [ -z "$stderr" ]
+  fi
+  chmod 644 "$CAP/STUCK"
+  _where_plain
+}
+
+@test "status.md documents the Capture questions block" {
+  local f="$PLUGIN_ROOT/commands/status.md"
+  # shellcheck disable=SC2016  # the backticks are literal markdown
+  grep -qF '`  Capture questions:`' "$f"
+  # shellcheck disable=SC2016
+  grep -qF '`unreadable question: capture <slug> --: <STUCK path>`' "$f"
+  grep -qF 'cannot list the questions of capture <slug>' "$f"
 }
 
 @test "file.md documents the question refusal: its two lines, the report's entries and exit 3" {

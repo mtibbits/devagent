@@ -20,6 +20,33 @@ line) and `unreadable question:` for the question records that are not done,
 each with its path. The active issue keeps its `STUCK:` line, and a project
 with no question prints what it printed before. The forms are in spec §6.5.
 
+After a project's parked issues it lists what waits on the operator in the
+project's capture drafts (#965), under one `  Capture questions:` line: for
+each `<devdoc>/Captures/<slug>/`, in name order, the entries `/devagent:file`
+prints when it refuses to file the capture.
+
+```
+  Capture questions:
+    held: capture <slug> question <NN> at <step>: <STUCK path>
+      Reason: <reason>
+      Answer: /devagent:answer <project> --capture <slug> <NN> <option-id>
+    open question: capture <slug> <NN> at <step>: <record path>
+    unfinished answer: capture <slug> <NN> at <step>: <path>
+      Finish: /devagent:answer <project> --capture <slug> <NN> --finish
+    unreadable question: capture <slug> <NN>: <path>
+```
+
+A held question whose answer was started and not finished prints the `Finish:`
+line in place of `Answer:`. A `STUCK` there that is no readable question is
+`unreadable question: capture <slug> --: <STUCK path>`: no answer clears it, so
+repair the file or remove it. A record that is done has no entry, and the
+header is printed only when a capture has one, so a project whose captures
+wait on nothing prints what it printed before. A capture whose questions
+cannot be listed is a warning on stderr,
+`status.sh: WARNING: cannot list the questions of capture <slug>`, and the
+command goes on. `/devagent:where` lists no capture: it reports the active
+issue and the parked ones.
+
 After the project blocks it prints one line for each devDoc repository that has
 commits not on origin (#1148), from local refs only:
 `devDoc <repo>: <N> commits not on origin/<branch>, oldest <author date>`, or

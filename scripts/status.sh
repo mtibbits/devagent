@@ -26,13 +26,45 @@ source "$PLUGIN_ROOT/scripts/lib/question-actions.sh"
 
 # _devdoc_dir <project> (#1244): put the project's devdoc_dir, as the config
 # gives it, in DEVDOC_DIR_OF[<project>] ("" when it gives none). Each config
-# read is a python3 run and two readers want the value (the parked issues'
-# question report, then _devdoc_lines), so it is read once and kept. Call it
-# bare: a value kept inside `$( ... )` is lost.
+# read is a python3 run and three readers want the value (the parked issues'
+# question report, the capture questions, then _devdoc_lines), so it is read
+# once and kept. Call it bare: a value kept inside `$( ... )` is lost.
 declare -A DEVDOC_DIR_OF=()
 _devdoc_dir() {
   [[ -z "${DEVDOC_DIR_OF[$1]+x}" ]] || return 0
   DEVDOC_DIR_OF[$1]="$(config_get_project_field "$1" devdoc_dir 2>/dev/null || true)"
+}
+
+# _capture_questions <project> (#965): what waits on the operator in the
+# project's capture drafts, each directory <devdoc>/Captures/<slug>/ in the
+# glob's order, as question_report_capture prints it, under one
+# `  Capture questions:` line. The header is printed before the first line any
+# capture has: a capture whose questions are all done has none, though its
+# questions/ directory stays. A report that fails only warns, and the next
+# capture is still read. The file tests come first (question_present): a
+# capture with neither a STUCK nor a questions entry forks nothing, and the
+# devdoc_dir is the read _devdoc_lines makes anyway.
+_capture_questions() {
+  local project="$1" devdoc d slug out header=0
+  _devdoc_dir "$project"
+  devdoc="${DEVDOC_DIR_OF[$project]}"
+  [[ -n "$devdoc" ]] || return 0
+  for d in "${devdoc%/}"/Captures/*/; do
+    d="${d%/}"
+    question_present "$d" || continue
+    slug="${d##*/}"
+    if ! out="$(question_report_capture "$project" "$slug" "$d" "    ")"; then
+      warn "cannot list the questions of capture $slug"
+      continue
+    fi
+    [[ -n "$out" ]] || continue
+    if (( ! header )); then
+      echo "  Capture questions:"
+      header=1
+    fi
+    printf '%s\n' "$out"
+  done
+  return 0
 }
 
 _print_one() {
@@ -86,6 +118,7 @@ _print_one() {
         || warn "cannot list the questions of a parked issue of $project"
     fi
   fi
+  _capture_questions "$project"
 }
 
 # _devdoc_lines <project>… — #1148: one line for each devDoc repository the named
