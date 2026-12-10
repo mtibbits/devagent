@@ -1885,9 +1885,9 @@ reads two things devagent owns: the notifications file, and the unattended
 marker. Both are contracts with code outside devagent, so each has one owner.
 The hold (#962) writes `hold` lines and the answer (#964) `answered` lines.
 `watchdog.sh fire` (#972, the watchdog's kill record) writes `stuck` lines.
-The other writers arrive with #965 (notify-only questions, notices and grants)
-and #966 (the leak gate's audit lines); until they land, `hold`, `answered` and
-`stuck` are the only events devagent writes.
+A notice (#965, §7.6) writes `notify` lines. The other `notify` writers arrive
+with #965's notify-only and capture questions and with #966 (the leak gate's
+audit lines).
 
 **The notifications file.** `$(devagent_home)/state/notifications.jsonl`
 (`devagent_home` respects `DA_HOME`; the file does not follow reap's
@@ -1937,6 +1937,13 @@ append (hold.sh exits 1, or park's code when the park was refused too) logs noth
 the step, or a pinned `/devagent:next`, writes it. A crash between the append
 and its log entry can give a second line for the same question, which is its
 own event like any other.
+
+**The notice's `notify` line (#965).** The notice form of `scripts/hold.sh`
+(`--notify-only --reason <text>`, §7.6) appends it from an unattended session,
+or with `--no-ask`, with `step` and `question` null and `detail` the reason:
+one non-blank line of at most 120 bytes, in a form its caller defines (such as
+`waiting on #<N>`). Nothing else is written, so no log entry proves the line,
+and a call made twice is two lines.
 
 **The `answered` line (#964).** `scripts/answer.sh` appends it once `Done:`
 is written, with `step` the question's step, `question` the history record's
@@ -3551,6 +3558,7 @@ here:
 
     hold.sh <project> <issue> --step <step-name> --reason <one line> --question-file <path>
     hold.sh <project> <issue> --step <step-name> --no-ask [--reason <one line> --question-file <path>]
+    hold.sh <project> <issue> --notify-only --reason <text> [--no-ask]
 
 - `0`: held. The STUCK is in place and its path is on stdout. A re-entry that
   completed an earlier hold also exits 0.
@@ -3559,6 +3567,18 @@ here:
 - Anything else stops the step: `1` for a lock timeout, a failed write or an
   unappended `hold` line, a trust or quarantine code, or park's code after a
   refused park (a park exit of 2 or 3 is reported as 1).
+
+**The notice (#965).** The third form tells the operator one line and stops
+nothing. `--notify-only` with no `--step` is a notice: it takes `--reason` and
+no `--question-file`, and each flag is given once. It runs the hold's entry
+checks and its `issue` and `no-log` refusals, then refuses (`notice-reason`) a
+reason that is not one non-blank line of at most 120 bytes. From an unattended
+session, or with `--no-ask`, it checks and appends one `notify` line (§7.3)
+and prints nothing; in an interactive session it prints the reason and appends
+no line. It takes no lock and writes nothing in the issue directory: STUCK, the
+row marks, the parked list, the active issue and the checklist log are as they
+were. Exits: `0` told; `2` refused, nothing written; `1` a notifications check
+that could not run or a line not appended; a trust or quarantine code.
 
 An option that performs an action records `questions/.performed-<NN>-<tag>`
 once it has run, so a repeated answer never performs it twice.

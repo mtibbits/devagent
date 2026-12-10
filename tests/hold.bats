@@ -136,11 +136,18 @@ _refused() {
   _row usage toy Issue-7 --step improve
   _row usage toy Issue-7 --step "" --reason r --question-file "$q"
   _row usage nope Issue-7 --step improve --reason r --question-file "$q"
+  # #965: the printed line is the grammar, form by form.
+  [ "$stderr" = "hold.sh: refused (usage): hold.sh <project> <issue> --step <step-name> (--reason <one line> --question-file <path> | --no-ask [--reason <one line> --question-file <path>]) | hold.sh <project> <issue> --notify-only --step <name> (--reason <one line> --question-file <path> [--no-ask] | --no-ask) | hold.sh <project> <issue> --notify-only --reason <text> [--no-ask]" ]
+  _row usage toy Issue-7 --notify-only --notify-only --reason r
+  _row usage toy Issue-7 --notify-only --reason r --question-file "$q"
+  _row usage toy Issue-7 --notify-only --step improve --reason r
+  _row usage toy Issue-7 --notify-only --step improve
+  _row usage toy Issue-7 --notify-only --question-file "$q"
   _row step toy Issue-7 --step spike --reason r --question-file "$q"
   printf '%s\n' '' '## Revision 2' '' '- [ ]  6. prune' >> "$CK"
   before="$(_snap)"
   _row step toy Issue-7 --step improve --reason r --question-file "$q"
-  [ "$n" -eq 8 ]
+  [ "$n" -eq 13 ]
 }
 
 @test "hold: an issue id outside the tracker id shape is refused usage before the entry checks" {

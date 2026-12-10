@@ -3,6 +3,8 @@
 #
 #   hold.sh <project> <issue> --step <step-name> --reason <one line> --question-file <path>
 #   hold.sh <project> <issue> --step <step-name> --no-ask [--reason <one line> --question-file <path>]
+#   hold.sh <project> <issue> --notify-only --step <name> (--reason <one line> --question-file <path> [--no-ask] | --no-ask)
+#   hold.sh <project> <issue> --notify-only --reason <text> [--no-ask]
 #
 # Interactive (no unattended marker, no --no-ask): writes the open record
 # questions/<NN>-<step>.md, prints its path and exits 3 — the session asks.
@@ -13,10 +15,18 @@
 # cannot be read (#1244): such a question is never asked again.
 # Spec §5.3, §7.3; the format lives in scripts/lib/question-actions.sh.
 #
-# Exits: 0 held (also a completed re-entry); 3 ask; 2 refused
+# --notify-only (#965) stops nothing: no STUCK, no row mark, no park and no
+# checklist log entry. With no --step it is a notice, which tells the operator
+# its reason and takes no lock and writes nothing in the issue directory:
+# unattended or --no-ask it appends one `notify` line and prints nothing;
+# interactive it prints the reason and appends nothing. With --step it is a
+# notify-only question: its grammar is checked here, and until its record and
+# line are written a well-formed call exits 1.
+#
+# Exits: 0 held (also a completed re-entry), or a notice told; 3 ask; 2 refused
 # (`hold.sh: refused (<id>): <rule>` on stderr); 1 a lock timeout, a notify
-# check that could not run, or a hold line not appended; a trust or quarantine
-# code; park's code after a refused park (2 and 3 reported as 1).
+# check that could not run, or a hold or notify line not appended; a trust or
+# quarantine code; park's code after a refused park (2 and 3 reported as 1).
 
 set -euo pipefail
 
@@ -44,12 +54,13 @@ source "$PLUGIN_ROOT/scripts/lib/question-actions.sh"
 
 # The rule printed with each refusal id. A rule never repeats question text.
 declare -A HOLD_RULE=(
-  [usage]='hold.sh <project> <issue> --step <step-name> (--reason <one line> --question-file <path> | --no-ask [--reason <one line> --question-file <path>])'
+  [usage]='hold.sh <project> <issue> --step <step-name> (--reason <one line> --question-file <path> | --no-ask [--reason <one line> --question-file <path>]) | hold.sh <project> <issue> --notify-only --step <name> (--reason <one line> --question-file <path> [--no-ask] | --no-ask) | hold.sh <project> <issue> --notify-only --reason <text> [--no-ask]'
   [issue]='the issue has no checklist'
   [no-log]='the checklist has no ## Log section'
   [step]='--step must name a row of the active revision block'
   [step-done]='--step names a row marked [x] or [-]'
   [reason]='--reason must be one non-blank line of at most 200 bytes'
+  [notice-reason]='a notice reason is one non-blank line of at most 120 bytes'
   [question-file]='the question file cannot be read'
   [heading]='the only ## headings are Question, Impediment, Options and Evidence, once each, in that order, with nothing before the first'
   [section]='each of the four sections must be present and hold a non-blank line'
@@ -72,6 +83,16 @@ _refuse() {
   (( $# < 2 )) || rule="${rule%%<path>*}$2${rule#*<path>}"
   printf 'hold.sh: refused (%s): %s\n' "$1" "$rule" >&2
   exit 2
+}
+
+# _notify_checked <key>=<value>...: the line's own checks, before anything is
+# written. A refused line is `notify`; a check that could not run prints its
+# text and exits 1.
+_notify_checked() {
+  local rc=0 out
+  out="$(notify_check "$@" 2>&1)" || rc=$?
+  (( rc != 2 )) || _refuse notify
+  (( rc == 0 )) || { printf '%s\n' "$out" >&2; exit 1; }
 }
 
 # The one EXIT trap: release the lock, and remove a questions/ directory this
@@ -97,7 +118,7 @@ _render_to() {
 }
 
 # ---- argv ----------------------------------------------------------------
-project="" issue="" step="" reason="" qfile="" no_ask=0
+project="" issue="" step="" reason="" qfile="" no_ask=0 notify_only=0
 _pos=()
 # A value flag's value is never empty, so a set variable is a repeated flag.
 while (( $# )); do
@@ -113,24 +134,36 @@ while (( $# )); do
     --no-ask)
       (( ! no_ask )) || _refuse usage
       no_ask=1; shift ;;
+    --notify-only)
+      (( ! notify_only )) || _refuse usage
+      notify_only=1; shift ;;
     -*) _refuse usage ;;
     *) _pos+=("$1"); shift ;;
   esac
 done
 (( ${#_pos[@]} == 2 )) || _refuse usage
 project="${_pos[0]}" issue="${_pos[1]}"
-[[ -n "$project" && -n "$issue" && -n "$step" ]] || _refuse usage
+[[ -n "$project" && -n "$issue" ]] || _refuse usage
+# --notify-only with no --step is a notice (#965); every other form names a step.
+notice=0
+if (( notify_only )) && [[ -z "$step" ]]; then notice=1; fi
+(( notice )) || [[ -n "$step" ]] || _refuse usage
 # The tracker id shape (the notifications file's issue rule): no path, so the
 # id the quarantine guard checks is the directory written to. No dot either:
 # the state layer refuses one (a dot nests a TOML table), so the park would
 # record a parked entry state_list_parked never lists.
 [[ "$issue" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] && _state_issue_id_ok "$issue" || _refuse usage
-# --reason and --question-file come together; neither is legal only with --no-ask.
 have_r=0 have_q=0
 [[ -z "$reason" ]] || have_r=1
 [[ -z "$qfile" ]] || have_q=1
-(( have_r == have_q )) || _refuse usage
-(( have_q || no_ask )) || _refuse usage
+if (( notice )); then
+  # A notice is its reason, and has no question file.
+  (( have_r && ! have_q )) || _refuse usage
+else
+  # --reason and --question-file come together; neither is legal only with --no-ask.
+  (( have_r == have_q )) || _refuse usage
+  (( have_q || no_ask )) || _refuse usage
+fi
 config_is_project "$project" || _refuse usage
 
 trust_entry_check "hold" "$project"
@@ -140,6 +173,31 @@ issue_dir="$(issue_dir_for "$project" "$issue" 2>/dev/null)" || _refuse issue
 checklist="$issue_dir/checklist.md"
 [[ -f "$checklist" ]] || _refuse issue
 grep -q '^## Log' "$checklist" || _refuse no-log
+
+# ---- the notice (#965): the operator is told, and nothing is stopped --------
+# No lock, and nothing written in the issue directory: no STUCK, no row mark,
+# no park, no checklist log entry.
+if (( notice )); then
+  # Bytes, under LC_ALL=C, as --reason is counted below.
+  ( LC_ALL=C
+    [[ "$reason" == *[![:space:]]* && "$reason" != *$'\n'* && "$reason" != *$'\r'* && ${#reason} -le 120 ]]
+  ) || _refuse notice-reason
+  if (( no_ask )) || devagent_unattended; then
+    _notify_checked event=notify "project=$project" "issue=$issue" "detail=$reason"
+    notify_append event=notify "project=$project" "issue=$issue" "detail=$reason" || exit 1
+    exit 0
+  fi
+  printf '%s\n' "$reason"
+  exit 0
+fi
+
+# ---- the notify-only question (#965): never the hold below ------------------
+# Its grammar is checked above; its record and its line are not written yet.
+if (( notify_only )); then
+  echo "hold.sh: a notify-only question (--notify-only --step) is not implemented yet" >&2
+  exit 1
+fi
+
 step_state="$(checklist_active_step_state_by_name "$checklist" "$step" 2>/dev/null)" || _refuse step
 [[ "$step_state" != x && "$step_state" != - ]] || _refuse step-done
 step_num="$(checklist_step_num_by_name "$checklist" "$step")" || _refuse step
@@ -161,10 +219,7 @@ if (( no_ask )) || devagent_unattended; then hold_mode=1; fi
 # the lock.
 if (( hold_mode )); then
   _nn="$(question_next_number "$issue_dir" 2>/dev/null)" || _nn=01
-  _rc=0
-  _out="$(notify_check event=hold "project=$project" "issue=$issue" "step=$step" "question=$issue_dir/STUCK" "detail=operator question $_nn at $step; parked" 2>&1)" || _rc=$?
-  (( _rc != 2 )) || _refuse notify
-  (( _rc == 0 )) || { printf '%s\n' "$_out" >&2; exit 1; }
+  _notify_checked event=hold "project=$project" "issue=$issue" "step=$step" "question=$issue_dir/STUCK" "detail=operator question $_nn at $step; parked"
 fi
 
 # ---- the lock: held to the end through the one EXIT trap -------------------
