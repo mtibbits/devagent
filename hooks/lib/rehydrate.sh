@@ -58,11 +58,13 @@
 # active checklist, a STUCK, a question record, a parked checklist read for a held:
 # mark). D7 a `questions` entry that is not a readable, searchable directory; a STUCK
 # that exists or dangles and is not a regular file; a question entry that is not a
-# regular file or whose name holds TAB or LF. D9 a step number of 16 or more digits.
-# D10 a checklist line starting `- [` with a byte >= 0x80. And where.sh's exit sites
-# (B9): config_require_project (D3), :103 and :105 (D5), :110 (no step rows), :120
-# and :121 (the current row's state or name not found), :140 (the next row's name
-# not found), _report_stall's sed (an unreadable STUCK, D6). Errexit is off where
+# regular file or whose name holds TAB or LF. D9 a step number of 10 or more digits
+# (mawk prints 2^31 and up as 2.14748e+09; gawk is exact to 2^53, but which awk
+# where.sh gets is the host's). D10 a checklist line starting `- [` with a byte
+# >= 0x80. D8 where.sh's exit sites (B9): config_require_project (D3), :103 and
+# :105 (D5), :110 (no step rows), :120 and :121 (the current row's state or name not
+# found), :140 (the next row's name not found), _report_stall's sed (an unreadable
+# STUCK, D6). Errexit is off where
 # where.sh calls _next_stops (under `if !`), question_report_parked (under `||`) and
 # checklist_describe_row (an argument's $( … )): no exit there.
 # Also a missing borrowed name or bash < 4 (B4).
@@ -70,13 +72,14 @@
 # Row patterns, TAB spelled $'\t' in the bracket (the awk readers' [ \t]).
 _RH_RE_ROW=$'^- \\[.\\][ \t]+([0-9]+)\\.'     # find_glyph_line, scope_into num
 _RH_RE_SPROW='^- \[.\] +([0-9]+)\.'           # next_actionable: spaces only
-_RH_RE_LONG='^- \[.\][[:space:]]+[0-9]{16}'   # D9 guard (any separator either reader takes)
+_RH_RE_LONG='^- \[.\][[:space:]]+[0-9]{10}'   # D9 guard (any separator either reader takes)
 
 # Git Bash's awk and sed (OSTYPE cygwin or msys) read in text mode: each drops the
 # one CR before each LF; Linux and macOS keep it (measured 2026-12-09: sed turns
 # `c\r\r\n` into `  c\r\n`; `printf 'ab\r\r\n' | awk '{print length}'` prints 3).
 # The twins of awk and sed readers drop that CR too when this is 1; an awk reader's
 # own `sub(/\r$/, "")` is then a second strip.
+# (Measured on Git Bash only; Cygwin is assumed to read the same way, unverified.)
 case ${OSTYPE:-} in cygwin*|msys*) _RH_TEXT_MODE=1 ;; *) _RH_TEXT_MODE=0 ;; esac
 
 _rh_line() { RH_OUT+="$1"$'\n'; }
@@ -101,7 +104,7 @@ _rh_load() {
 }
 
 # _rh_rows_ok <array>: 1 (defer) on a `- [` line with a byte >= 0x80 (D10) or a
-# step number of 16+ digits (D9).
+# step number of 10+ digits (D9).
 _rh_rows_ok() {
   local LC_ALL=C _ref="$1[@]" _l
   for _l in "${!_ref}"; do

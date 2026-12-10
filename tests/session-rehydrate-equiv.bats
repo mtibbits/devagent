@@ -634,10 +634,10 @@ fx_d7_stuckdir() {
   _cfg; _mk_issue "$dd" Issue-1 8 '~'; mkdir "$dd/Issue-1/STUCK"; _mk_state acme Issue-1 "$dd/Issue-1"
   P=acme WIT_RC=0; WITS=("Run /devagent:next to execute the next step.")
 }
-# D9: a step number of 16 digits.
+# D9: a step number of 10 digits, 2^31 (mawk prints it as 2.14748e+09).
 fx_d9() {
-  _e10_base; sed -i 's/^- \[~\]  9\. /- [~] 1234567890123456. /' "$CK"
-  WITS=("Current step: 1234567890123456 (implement) [~]")
+  _e10_base; sed -i 's/^- \[~\]  9\. /- [~] 2147483648. /' "$CK"
+  WITS=("Current step: 2147483648 (implement) [~]")
 }
 # D10 (B5): a byte >= 0x80 in a `- [` line.
 fx_d10() { _e10_base; sed -i 's/^- \[x\]  8\. branch$/- [✓]  8. branch/' "$CK"; WITS=("Active issue: Issue-1"); }
@@ -835,7 +835,7 @@ fx_noroot_broken() { fx_e2; _copy_root; printf 'if then (\n' > "$ROOT/hooks/lib/
   _cases defer 1 d7_qfile d7_stuckdir
 }
 
-@test "D9 a step number of more than 15 digits: defer" {
+@test "D9 a step number of 10 or more digits: defer" {
   _leg d9 defer 1
 }
 
