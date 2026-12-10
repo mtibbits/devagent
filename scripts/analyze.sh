@@ -18,6 +18,7 @@ DEVAGENT_ROOT="${DEVAGENT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 . "$DEVAGENT_ROOT/scripts/lib/active.sh"
 . "$DEVAGENT_ROOT/scripts/lib/checklist.sh"
 . "$DEVAGENT_ROOT/scripts/lib/log.sh"
+. "$DEVAGENT_ROOT/scripts/lib/issue-resolve.sh"
 
 : "${DEVAGENT_ANALYZE_STATIC:=$DEVAGENT_ROOT/scripts/analyze-static.sh}"
 : "${DEVAGENT_ANALYZE_SANITIZERS:=$DEVAGENT_ROOT/scripts/analyze-sanitizers.sh}"
@@ -26,6 +27,9 @@ DEVAGENT_ROOT="${DEVAGENT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 project="${1:-}"
 [ -n "$project" ] || die "project required"
 config_is_project "$project" || die "unknown project '$project'"
+issue_resolve_or_exit "analyze" "$project" "" "${2:-}" "${3:-}" dir strict
+# #1098: from here $2 is the resolved full id (or empty).
+set -- "$project" "$IRES_ID"
 quarantine_guard_marker "analyze" "$project" "${2:-}"
 
 issue_arg="${2:-}"

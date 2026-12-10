@@ -105,6 +105,14 @@ an issue stands: the current step, the work so far, and what comes next.
 
 ## Details
 
+**Naming an issue.** Every command that takes an issue accepts its bare
+number: `42` works wherever `Issue-42` does. The exception is `answer`, which
+takes the full id. When the number could mean an
+issue from either tracker (`Issue-42` and `Issue-Fork-42`), the command stops
+and lists both; add `--origin` or `--fork` after the number. A note that
+starts with a number needs `--` before it, so the number is not read as the
+issue.
+
 **Numbering.** Steps are numbered 0–24 in execution order — 25 numbered step
 commands in all, and the checklist reads top-to-bottom. Some are optional and
 off by default: `1 research` and `3 spike` opt in per issue via the

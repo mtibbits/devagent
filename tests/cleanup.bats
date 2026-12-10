@@ -175,6 +175,17 @@ EOF
     [ "$status" -ne 0 ]
 }
 
+@test "cleanup 1 reaches the GC block: [context.Issue-1] is gone and active_issue is cleared (#1098)" {
+    f="$HOME/.claude/devagent/state/$TEST_PROJECT.toml"
+    python3 "$DEVAGENT_ROOT/scripts/lib/_toml.py" set "$f" context.Issue-1.branch "feat/1-x"
+    run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" 1
+    [ "$status" -eq 0 ]
+    run python3 "$DEVAGENT_ROOT/scripts/lib/_toml.py" get "$f" context.Issue-1.branch
+    [ "$status" -ne 0 ]
+    grep -q '^active_issue *= *""' "$f"
+    [ -z "$(python3 "$DEVAGENT_ROOT/scripts/lib/_toml.py" list-keys "$f" context | grep -x 1)" ]
+}
+
 @test "cleanup.sh blocks when lessonslearned is pending (#231)" {
     mark_step "$DEVDOC_DIR/Issue-1/checklist.md" 22 ' '
     run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1

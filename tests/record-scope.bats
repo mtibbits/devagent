@@ -86,3 +86,23 @@ teardown() { devagent_test_teardown; }
     [[ "$output" == *"operator-authored"* ]]
     [ "$( cat "$SCOPE" )" = "README.md" ]   # untouched
 }
+
+@test "an explicit issue records that issue's manifest, not the active one's (#1098)" {
+    # Issue-1 is active; /devagent:implement on Issue-2 hands Issue-2.
+    mkdir -p "$DEVDOC_DIR/Issue-2"
+    python3 "$DEVAGENT_ROOT/scripts/lib/_toml.py" set \
+        "$HOME/.claude/devagent/state/$TEST_PROJECT.toml" context.Issue-2.baseline_sha "$BASE"
+    ( cd "$SOURCE_DIR" && echo x >> README.md )
+    run "$REC" "$TEST_PROJECT" Issue-2
+    [ "$status" -eq 0 ]
+    grep -qx 'README.md' "$DEVDOC_DIR/Issue-2/.devagent-scope"
+    [ ! -e "$SCOPE" ]
+}
+
+@test "an issue naming no directory is refused even with autostage off (#1098)" {
+    devagent_config_set_bool "$HOME/.claude/devagent/config.toml" "project.$TEST_PROJECT.commit_autostage" false
+    run "$REC" "$TEST_PROJECT" 2
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"no issue directory for 2"* ]]
+    [ ! -e "$SCOPE" ]
+}
