@@ -746,6 +746,42 @@ EOF2
   [ ! -e "$D/STUCK" ]
 }
 
+@test "parked: a notify-only answer on a parked issue says nothing of a row not returned, and the park stands" {
+  # A notify-only question held no row, so its answer has none to return: at
+  # reap, no row of the checklist, and at improve, the row the park marked [P].
+  local r1="$D/questions/01-reap.md" r2="$D/questions/02-improve.md" rows state
+  _nq reap
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$r1" ]
+  _nq improve
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$r2" ]
+  run "$S/park.sh" toy
+  [ "$status" -eq 0 ] || { echo "park rc=$status out=$output" >&2; return 1; }
+  grep -q '^- \[P\]  5\. improve$' "$CK"
+  grep -q '^Issue-7 = ' "$DA_HOME/state/toy.toml"
+  rows="$(_rows "$CK")"
+  state="$(_sha "$DA_HOME/state/toy.toml")"
+  _answer toy Issue-7 01 a
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  ! grep -q 'row not returned' <<<"$output" || false
+  ! grep -q 'row not returned' <<<"$stderr" || false
+  [ "$output" = "answered question 01: $r1" ]
+  [ -z "$stderr" ]
+  [ "$(_field detail)" = "operator question 01 at reap; answered a; no resume" ]
+  _answer toy Issue-7 02 a
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  ! grep -q 'row not returned' <<<"$output" || false
+  ! grep -q 'row not returned' <<<"$stderr" || false
+  [ "$output" = "answered question 02: $r2" ]
+  [ -z "$stderr" ]
+  [ "$(_field detail)" = "operator question 02 at improve; answered a; no resume" ]
+  # The park stands: the marks, the parked list and the cleared active issue.
+  [ "$(_rows "$CK")" = "$rows" ]
+  [ "$(_sha "$DA_HOME/state/toy.toml")" = "$state" ]
+  [ ! -e "$D/STUCK" ]
+}
+
 @test "several open (HEAD): without NN a question STUCK and a notify-only record are both listed and nothing is written" {
   # Mutant: `<= 1` to `<= 2` in answer.sh's count of the open questions: the
   # reply then goes to the higher number, unasked.

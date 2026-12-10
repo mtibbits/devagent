@@ -203,7 +203,7 @@ _answer() {
   declare -a open_lines=()
   while IFS=$'\t' read -r _st _nn _step _kind _path; do
     [[ -n "$_path" ]] || continue
-    _row="$_nn"$'\t'"$_step"$'\t'"$_path"
+    _row="$_nn"$'\t'"$_step"$'\t'"$_kind"$'\t'"$_path"
     if [[ "$_path" == "$subject_dir/STUCK" ]]; then
       # A question STUCK with no answer line has no number: no record can be
       # named for it, so nothing is answered while it stands.
@@ -226,9 +226,13 @@ _answer() {
   fi
   _sel="${q_stuck:-$q_rec}"
   [[ -n "$_sel" ]] || _refuse no-question
-  IFS=$'\t' read -r q_nn q_step q_path <<< "$_sel"
+  IFS=$'\t' read -r q_nn q_step q_kind q_path <<< "$_sel"
   is_stuck=0
   [[ "$q_path" != "$subject_dir/STUCK" ]] || is_stuck=1
+  # A notify-only record (#965; question_list's kind, the `Blocking: no` header
+  # line) held no row. The STUCK holds its row whatever its header reads.
+  notify_only=0
+  (( is_stuck )) || [[ "$q_kind" != notify-only ]] || notify_only=1
   printf -v nn2 '%02d' "$((10#$q_nn))"
 
   # The list calls a file it cannot read unfinished; the scan tells them apart.
@@ -423,8 +427,9 @@ _answer() {
   _append "$target" "$(_kv Notified "$(date -Iseconds)")"
 
   printf 'answered question %s: %s\n' "$nn2" "$record"
-  # The resume hint is an issue's: a capture is never parked.
-  if [[ "$subject" == issue && "$by" != "in session" ]] && _is_parked; then
+  # The resume hint is an issue's: a capture is never parked. A notify-only
+  # record held no row, so there is none to resume or to report as not returned.
+  if [[ "$subject" == issue && "$by" != "in session" ]] && (( ! notify_only )) && _is_parked; then
     if [[ "$suffix" == resume ]]; then
       printf 'If no launcher runs this issue: /devagent:resume %s %s\n' "$project" "$issue"
     else
