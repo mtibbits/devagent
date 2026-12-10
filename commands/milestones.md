@@ -1,12 +1,14 @@
 ---
 description: Print each issue's dated milestones (opened, MRs, steps, parks, closed) and spans from the tracker, linked MRs and checklists (read-only)
 allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*" *)
-argument-hint: "[project] [--issue <issue-id> | --all] [--json]"
+argument-hint: "[project] [--issue <issue> [--origin|--fork] | --all] [--json]"
 ---
 
 # /devagent:milestones
 
-**Usage:** `/devagent:milestones [project] [--issue <issue-id> | --all] [--json]`
+A bare issue number is accepted where the issue goes: `42` names the issue whose id is a configured `dir_prefix` followed by `42`, and `--origin` or `--fork` right after it picks the source. Exit 15 means the number names more than one issue: when a person is present, ask which listed issue was meant and re-run with the full id; unattended, stop there and write no STUCK. Exit 14 means it names no issue.
+
+**Usage:** `/devagent:milestones [project] [--issue <issue> [--origin|--fork] | --all] [--json]`
 
 Prints one row per dated event of each issue in scope (#734), read from three
 places: the tracker's `issue-list`, the code host's `issue-mrs` and the
@@ -30,10 +32,11 @@ review): run it with stdout redirected to a new temporary file
 (`>"$(mktemp)"`, or a file in your scratch directory), and do not page its
 rows into the conversation. From that file print the header line, any
 `missing:` lines and the `spans:` block, name the file's path, and offer
-`--issue <issue-id>` for one issue's rows. Exit `0`: the report printed; any
+`--issue <issue>` for one issue's rows. Exit `0`: the report printed; any
 `milestones: WARNING:` line on stderr names a source that failed, whose rows
 are missing (relay it). Exit `2`: a usage error, or `--issue` names no
-configured source and no checklist dir; print stderr and stop. Exits `6`–`11`:
+configured source and no checklist dir; print stderr and stop. Exit `15`: a
+bare number names more than one issue (see above). Exits `6`–`11`:
 a trust refusal; print stderr verbatim and stop. Exit `1`: an unknown project,
 an unset or missing `devdoc_dir`, or a library failure; print stderr.
 
@@ -43,9 +46,11 @@ an unset or missing `devdoc_dir`, or a library failure; print stderr.
   issue the tracker reports open.
 - **`--all`:** every tracker issue (open and closed), plus every checklist
   issue.
-- **`--issue <issue-id>`:** one issue. The id is one token of letters,
+- **`--issue <issue>`:** one issue. The id is one token of letters,
   digits, `_`, `.` and `-`, led by a letter or digit, and must name a
-  configured issue source (by its `dir_prefix`) or a devdoc dir.
+  configured issue source (by its `dir_prefix`) or a devdoc dir. A bare
+  number is the one existing `<dir_prefix><number>` dir, else the default
+  source's issue; `[--origin|--fork]` right after it picks the source (#1098).
 
 A checklist dir and a tracker issue that name the same issue are one issue
 (on Jira with the key prefix `PROJ`, `Issue-PROJ-12` and `PROJ-12` are

@@ -22,6 +22,8 @@
 # lib_answer.bats and question-state.bats (#1244): estimates, not a run's `done:`
 # lines: each file's Linux time scaled by hold.bats's Git Bash/Linux ratio (248/65).
 # Replace them from the first green run that tags them.
+# bare-issue-number.bats, issue-resolve-lib.bats and issue-resolve.bats (#1098): the
+# `done:` lines of PR #1289's run 48476972722 (64cdcbee).
 # answer.bats and answer-flow.bats (#964): estimates on the same rule (Linux
 # 143.7 s and 14.0 s, scaled by 248/65).
 #
@@ -34,6 +36,7 @@ answer-flow.bats 54
 answer.bats 548
 backend-disk.bats 160
 backend-local.bats 77
+bare-issue-number.bats 197
 capacity.bats 96
 changelog-text.bats 4
 chars.bats 7
@@ -46,6 +49,8 @@ heartbeat.bats 21
 hold-guards.bats 197
 hold.bats 248
 hooks-scaffold.bats 8
+issue-resolve-lib.bats 74
+issue-resolve.bats 10
 lib_answer.bats 100
 lib_notify.bats 125
 lib_question.bats 31

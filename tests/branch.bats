@@ -16,6 +16,17 @@ teardown() { devagent_test_teardown; }
     grep -q 'branch: created feat/1-make-widgets-faster' "$DEVDOC_DIR/Issue-1/checklist.md"
 }
 
+@test "branch.sh 1 is branch.sh Issue-1: the branch and [context.Issue-1].branch (#1098)" {
+    echo "feature" > "$DEVDOC_DIR/Issue-1/.devagent-type"
+    echo "make widgets faster" > "$DEVDOC_DIR/Issue-1/.devagent-title"
+    export NOTE=""
+    run "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" 1
+    [ "$status" -eq 0 ]
+    ( cd "$SOURCE_DIR" && git rev-parse --abbrev-ref HEAD ) | grep -qx "feat/1-make-widgets-faster"
+    [ "$(python3 "$DEVAGENT_ROOT/scripts/lib/_toml.py" get "$HOME/.claude/devagent/state/$TEST_PROJECT.toml" context.Issue-1.branch)" = "feat/1-make-widgets-faster" ]
+    grep -q '\[x\]  8. branch' "$DEVDOC_DIR/Issue-1/checklist.md"
+}
+
 @test "branch.sh cuts from a local-branch .devagent-baseline (dev/all-prs shape) [#162]" {
     # Reproduce the Issue-Fork-135 scenario: a file that exists ONLY on an
     # integration branch. The override must cut the branch from there, not main.

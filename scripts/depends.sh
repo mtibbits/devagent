@@ -2,7 +2,10 @@
 # scripts/depends.sh — entry point for /devagent:depends
 #
 # Grammar:
-#   depends.sh [--project P] <A> on <B>      record A depends on B
+#   depends.sh [--project P] <A> [--origin|--fork] on <B> [--origin|--fork]
+#                                            record A depends on B (#1098: a bare
+#                                            number names the default source's issue
+#                                            when no dir exists)
 #   depends.sh [--project P] list            print graph
 #
 # Project resolution: --project flag wins; otherwise tries
@@ -21,11 +24,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "${SCRIPT_DIR}/lib/active.sh"
 # shellcheck source=/dev/null
 . "${SCRIPT_DIR}/lib/quarantine.sh"
+# shellcheck source=/dev/null
+. "${SCRIPT_DIR}/lib/issue-resolve.sh"
 
 usage() {
   cat <<'EOF' >&2
 Usage:
-  /devagent:depends [--project P] <A> on <B>
+  /devagent:depends [--project P] <A> [--origin|--fork] on <B> [--origin|--fork]
   /devagent:depends [--project P] list
 
 Examples:
@@ -64,13 +69,22 @@ if [ "${ARGS[0]}" = "list" ]; then
   exit 0
 fi
 
-if [ "${#ARGS[@]}" -ne 3 ] || [ "${ARGS[1]}" != "on" ]; then
+# #1098: an optional source flag right after each side (a bare number only).
+_is_src_flag() { [ "$1" = --origin ] || [ "$1" = --fork ]; }
+A="${ARGS[0]}" AF="" B="" BF="" i=1
+if [ "${#ARGS[@]}" -gt 1 ] && _is_src_flag "${ARGS[1]}"; then AF="${ARGS[1]}"; i=2; fi
+if [ "${#ARGS[@]}" -gt $((i + 1)) ] && [ "${ARGS[$i]}" = "on" ]; then
+  B="${ARGS[$((i + 1))]}"; i=$((i + 2))
+  if [ "${#ARGS[@]}" -gt "$i" ] && _is_src_flag "${ARGS[$i]}"; then BF="${ARGS[$i]}"; i=$((i + 1)); fi
+fi
+if [ -z "$B" ] || [ "${#ARGS[@]}" -ne "$i" ] || [ "${A#-}" != "$A" ] || [ "${B#-}" != "$B" ]; then
   printf 'depends: expected "<A> on <B>" got: %s\n' "${ARGS[*]}" >&2
   usage
 fi
-
-A="${ARGS[0]}"
-B="${ARGS[2]}"
+issue_resolve_or_exit "depends" "${PROJECT}" "" "${A}" "${AF}" default
+A="$IRES_ID"
+issue_resolve_or_exit "depends" "${PROJECT}" "" "${B}" "${BF}" default
+B="$IRES_ID"
 quarantine_guard_dir "depends" "$(issue_dir_for "${PROJECT}" "${A}" 2>/dev/null || true)"
 if depends_add "${PROJECT}" "${A}" "${B}"; then
   printf 'recorded: %s depends on %s\n' "${A}" "${B}"

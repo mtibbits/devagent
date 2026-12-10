@@ -362,3 +362,22 @@ BR932_ID=0f8fad5b-d9cb-469f-a165-70867728950e
     [ "$status" -eq 0 ]
     [ ! -e "$HOME/.claude/devagent/state/watchdog" ]
 }
+
+@test "born-red: an explicit issue writes that issue's artifact, not the active one's (#1098)" {
+    mkdir -p "$DEVDOC_DIR/Issue-2"
+    python3 "$DEVAGENT_ROOT/scripts/lib/_toml.py" set \
+        "$HOME/.claude/devagent/state/$TEST_PROJECT.toml" context.Issue-2.baseline_sha "$BASELINE"
+    _add_real_test
+    PATH="$DEVAGENT_TMP/binstub:$PATH" run "$DEVAGENT_ROOT/scripts/born-red.sh" "$TEST_PROJECT" Issue-2
+    [ "$status" -eq 0 ]
+    grep -q '^verdict: PASS$' "$DEVDOC_DIR/Issue-2/analysis/"*-born-red.txt
+    [ -z "$(_artifact)" ]
+}
+
+@test "born-red: an issue naming no directory is refused even with born_red off (#1098)" {
+    devagent_config_set_bool "$HOME/.claude/devagent/config.toml" "project.$TEST_PROJECT.born_red" false
+    run "$DEVAGENT_ROOT/scripts/born-red.sh" "$TEST_PROJECT" 2
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"no issue directory for 2"* ]]
+    [ -z "$(_artifact)" ]
+}
