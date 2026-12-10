@@ -600,10 +600,9 @@ SH
 # ---- numbering and the subagent's ask ----------------------------------------
 
 @test "numbering: a capture counts its own questions" {
-  local i
   # Issue-7 has the records 01 and 02 (two notify-only questions at improve).
   _cq
-  for i in 1 2; do
+  for _ in 1 2; do
     DEVAGENT_UNATTENDED=1 run --separate-stderr "$S/hold.sh" toy Issue-7 --notify-only --step improve --reason r --question-file "$(Q)"
     [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
   done

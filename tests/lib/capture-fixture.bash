@@ -17,6 +17,7 @@ _cap() {
 # _cq [<value>]: _q's question at $BATS_TEST_TMPDIR/q.md. Option `a` is tagged
 # `[grant: <value>]` when a value is given, else `[probe: ok]` when PROBE is
 # set.
+# shellcheck disable=SC2120  # the .bats callers pass a value
 _cq() {
   _q "$BATS_TEST_TMPDIR/q.md"
   if [ -n "${1:-}" ]; then
@@ -30,6 +31,7 @@ _cq() {
 # $BATS_TEST_TMPDIR/q.md (_cq's, when the test has written none) at step crrf,
 # run r3, the unattended way (the marker set), with <args> after it; it exits
 # <rc>.
+# shellcheck disable=SC2154  # $output/$status are set by `run --separate-stderr` (bats idiom)
 _chold() {
   local rc="$1"
   shift

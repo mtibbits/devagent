@@ -1307,7 +1307,7 @@ _cannot_act() {
 
 @test "door: --acted ended by a signal while it holds the lock leaves no lock" {
   case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) skip "a signal sent to a waiting shell is not relied on under Git Bash" ;; esac
-  local shim="$BATS_TEST_TMPDIR/shim" mark="$BATS_TEST_TMPDIR/in-lock" go="$BATS_TEST_TMPDIR/go" real pid i
+  local shim="$BATS_TEST_TMPDIR/shim" mark="$BATS_TEST_TMPDIR/in-lock" go="$BATS_TEST_TMPDIR/go" real pid
   _cap
   _canswered 01 a
   # A date that waits once the lock is there (until the test lets it go, ten
@@ -1328,7 +1328,7 @@ SH
   chmod +x "$shim/date"
   PATH="$shim:$PATH" "$DOOR" toy --capture idea --acted 01 &
   pid=$!
-  for i in $(seq 1 100); do
+  for _ in $(seq 1 100); do
     [ ! -e "$mark" ] || break
     sleep 0.1
   done
