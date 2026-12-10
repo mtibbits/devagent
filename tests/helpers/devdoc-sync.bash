@@ -150,6 +150,8 @@ sync_run() {
 # stand-in, and print its path. Every call appends its subcommand (found per
 # argv word by the -C/-c walk, L204) to <dir>/calls; a network call (ls-remote,
 # fetch, push) also appends `start <sub> <µs>` and `end <sub> <µs> ok|term`.
+# Every call, network or not, appends at its exit `call <sub> <start-µs> <end-µs>
+# <rc|term>` (#1210; the µs fields are empty without bash 5's EPOCHREALTIME).
 # Modes:
 #   log                     record only
 #   commit-before-merge     on merge: commit late.txt, then the real merge
@@ -172,8 +174,9 @@ sync_run() {
 #                           update ref)`) and exit 1, without the real push
 #   switch-before-lock      after ls-remote: checkout -q -b other in the repo
 #   lock-at-merge           on merge: create <git dir>/index.lock, then the real merge
-#   slow:<sub>=<s>[,…]      sleep <s> on <sub>; slow:<s> sleeps on every network call.
-#                           TERM logs `end … term` and exits 143
+#   slow:<sub>=<s>[,…]      sleep <s> on each named <sub>, network or not;
+#                           slow:<s> sleeps on every network call only.
+#                           TERM logs `end … term` (network) and `call … term`, exits 143
 #   fail:<sub>:<rc>         on <sub>: print `fatal: synthetic <sub> failure`, exit <rc>
 #   fail-argv:<word>:<rc>   the same when any argv word is <word>
 sync_git_wrapper() {
@@ -185,13 +188,20 @@ sync_git_wrapper() {
         printf 'd=%q; real=%q; modes=%q; other=%q\n' "$d" "$real" "$modes" "${SYNC_A:-}"
         git_wrapper_argv_walk
         cat <<'EOF'
+call_us="${EPOCHREALTIME//[.,]/}"
 printf '%s\n' "$sub" >> "$d/calls"
 net=0
 case "$sub" in ls-remote|fetch|push) net=1 ;; esac
-_end() { [ "$net" = 1 ] && printf 'end %s %s %s\n' "$sub" "${EPOCHREALTIME//[.,]/}" "$1" >> "$d/calls"; return 0; }
+# _end <ok|term> <rc|term> — the network end line (ok|term), then this call's call line.
+_end() {
+    local now="${EPOCHREALTIME//[.,]/}"
+    [ "$net" = 1 ] && printf 'end %s %s %s\n' "$sub" "$now" "$1" >> "$d/calls"
+    printf 'call %s %s %s %s\n' "$sub" "$call_us" "$now" "$2" >> "$d/calls"
+    return 0
+}
 [ "$net" = 1 ] && printf 'start %s %s\n' "$sub" "${EPOCHREALTIME//[.,]/}" >> "$d/calls"
 _real() { "$real" "$@"; }
-_fin() { local rc="$1"; _end ok; exit "$rc"; }
+_fin() { local rc="$1"; _end ok "$rc"; exit "$rc"; }
 _race_push() {
     printf 'race %s\n' "${EPOCHREALTIME}" > "$other/race.txt"
     _real -C "$other" add race.txt && _real -C "$other" commit -q -m race && _real -C "$other" push -q origin main 2>/dev/null
@@ -252,16 +262,15 @@ for m in "${ms[@]}"; do
         switch-before-lock) [ "$sub" = ls-remote ] && post=switch ;;
         lock-at-merge) [ "$sub" = merge ] && : > "$(_real -C "$dir" rev-parse --absolute-git-dir)/index.lock" ;;
         slow:*)
-            [ "$net" = 1 ] || continue
             spec="${m#slow:}"; secs=""
             case "$spec" in
                 *=*) IFS=',' read -r -a kv <<< "$spec"
                      for e in "${kv[@]}"; do [ "${e%%=*}" = "$sub" ] && secs="${e#*=}"; done ;;
-                *) secs="$spec" ;;
+                *) if [ "$net" = 1 ]; then secs="$spec"; fi ;;
             esac
             if [ -n "$secs" ]; then
                 sleep "$secs" & sp=$!
-                trap '_end term; kill "$sp" 2>/dev/null; exit 143' TERM
+                trap '_end term term; kill "$sp" 2>/dev/null; exit 143' TERM
                 wait "$sp"
                 trap - TERM
             fi ;;
@@ -275,7 +284,7 @@ for m in "${ms[@]}"; do
             done ;;
     esac
 done
-trap '_end term; exit 143' TERM
+trap '_end term term; exit 143' TERM
 rc=0
 _real "$@" || rc=$?
 case "$post" in
