@@ -28,8 +28,10 @@
 # capture-gate.bats (#965): estimates on the same rule (Linux 26.5 s, 32.4 s, 28.7 s,
 # 46.6 s and 18.2 s, scaled by 248/65). lib_answer.bats is re-estimated the same way
 # (Linux 46.0 s) for the 39 tests it has now; its old row, 100, matched the 100 s that
-# master run 48235537496 (0cee042) took over the file's 29 tests. Replace all six from
-# the first green run of #965's branch.
+# master run 48235537496 (0cee042) took over the file's 29 tests. Against that run's Git
+# Bash seconds the 248/65 scale reads about 20-30% low today (about 4.67x measured, not
+# 3.82x). Replace all six from the first green `Git Bash tagged files` run of #965's
+# branch, and add a fourth shard if the slowest shard then exceeds about 23 minutes.
 #
 # Refresh, from a green run of this workflow (every shard's log at once):
 #   gh run view <run-id> -R mtibbits/devagent --log | tr -d '\r' \

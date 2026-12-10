@@ -64,11 +64,19 @@ until its questions are done.
 The refusal rules are worded for an issue and read the same for a capture: in
 `no-question` and `list`, "the issue" is the capture. `capture` means `<slug>`
 names no draft under the project's `Captures` directory. An issue id written
-beside `--capture` is never taken for an issue: alone, or after `NN`, it is
-read as the option id and refused (`option`, or `no-question`); before
-another word, or as a third word, it makes the call `usage`. A capture
-`STUCK` that is no question (a plain or damaged file) takes no answer, and
-the call refuses `no-question`: repair the file or remove it.
+beside `--capture` is never taken for an issue. An issue id that is not a
+number of two to four digits is read as the option id when it stands alone,
+as is any word after `NN`, and the call is refused: `option`; `no-question`
+when no open question matches; `ambiguous` when no `NN` is given and several
+questions are open; `recorded` when question `NN` is already answered. Before
+another word such an id makes the call `usage`, as any third word does. A
+number of two to four digits, alone or before another word, is read as `NN`.
+
+A capture `STUCK` that does not read as a question (a plain `STUCK`, or one
+whose `Kind:` line is damaged) takes no answer: a call that names no other
+open question refuses `no-question`. A question `STUCK` with no answer line
+has no number, and every answer to the capture refuses `number` while it
+stands. Repair the file or remove it.
 
 ## Exits
 

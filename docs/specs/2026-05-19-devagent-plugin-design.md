@@ -3931,9 +3931,11 @@ missing. The answer command performs an action only until `Action:` is
 recorded, so an entry lost after that is not restored: not by the same answer
 given again, and not by `--finish`. The perform returns 1, and nothing is
 written, for a checklist that is missing, cannot be read or has no `## Log`.
-A model-run step never writes a grant: the answer command is the operator's
-(below), and `checklist-log.sh` refuses the step name (§5.2). A cap reads what
-was granted through `question_grant_total` alone.
+A model-run step never writes a grant on its own. The model writes one only
+by recording the option the operator chose, with `answer.sh --in-session`
+(below): the answer command is refused in an unattended session, and
+`checklist-log.sh` refuses the step name (§5.2). A cap reads what was granted
+through `question_grant_total` alone.
 
 A `crrf` grant belongs to a capture's question. Its perform runs in the
 capture's directory (`question_capture_dir`), where the marker
@@ -3978,10 +3980,13 @@ issue's place the reply is to a question of a capture draft (§5.3):
 `usage`. The words beside the project are then `<NN>` and `<option-id>`, read
 as above, so an issue id written there as well is never taken for an issue: a
 lone word that is not a number is read as the option id, as is the word after
-`<NN>`, and the call is refused as any unknown option is (`option`, or
-`no-question` when no open question matches); two words of which the first is
-not a number, and any three words, are `usage`. Each is exit 2 with nothing
-written. After the trust entry check
+`<NN>`, and the call is refused as any unknown option is (`option`;
+`no-question` when no open question matches; `ambiguous` when no `<NN>` is
+given and several questions are open; `recorded` when question `<NN>` is
+already answered); two words of which the first is not a number, and any
+three words, are `usage`. Each is exit 2 with nothing written. A number of
+two to four digits, alone or first of two words, is `<NN>`, as above.
+After the trust entry check
 the call refuses an unattended session, then resolves the capture through
 `question_capture_dir` (exit 2, `capture`, for a slug that names no draft
 under the project's `Captures` directory). A capture has no quarantine guard.
