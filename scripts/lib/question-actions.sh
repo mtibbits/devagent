@@ -624,7 +624,7 @@ answer_acted() {
   if ! _question_scan "$rec" Acted || [[ "$_QS_STATE" != "done" ]]; then
     rc=1
   elif [[ -z "$_QS_VALUE" ]]; then
-    _question_append_line "$rec" "$(printf '%-13s%s' Acted: "$(date -Iseconds)")" || rc=1
+    question_append "$rec" "$(question_kv Acted "$(date -Iseconds)")" 2>/dev/null || rc=1
   fi
   question_unlock
   return "$rc"
@@ -679,6 +679,27 @@ question_report() { _question_report issue "$@"; }
 # Returns 0; 1, printing nothing, when the list fails.
 question_report_capture() { _question_report capture "$@"; }
 
+# _question_stray_stuck <dir> <list>: 0 iff <dir> has a STUCK (a link of that
+# name included) that <list>, question_list's rows of <dir>, does not take as
+# a question. The rows end in their path, and only the STUCK's is <dir>/STUCK.
+_question_stray_stuck() {
+  [[ -e "$1/STUCK" || -L "$1/STUCK" ]] && [[ "$2"$'\n' != *$'\t'"$1/STUCK"$'\n'* ]]
+}
+
+# question_capture_waits <dir>: 0 when something in the capture waits on the
+# operator (a question not done, or a STUCK the list does not take as a
+# question: "cannot tell" is never "no question"), 1 when nothing does, 2
+# when its questions cannot be listed. capture/file.sh refuses to file on 0.
+question_capture_waits() {
+  local list state path
+  list="$(question_list "$1")" || return 2
+  ! _question_stray_stuck "$1" "$list" || return 0
+  while IFS=$'\t' read -r state _ _ _ path; do
+    [[ -n "$path" && "$state" != "done" ]] && return 0
+  done <<< "$list"
+  return 1
+}
+
 # _question_report issue|capture <project> <issue|slug> <dir> <indent>: the ONE
 # walker of question_report and question_report_capture, so the two cannot
 # drift. The subject decides the label (`<issue>` | `capture <slug>`), the
@@ -692,9 +713,7 @@ _question_report() {
     label="capture $name" target="--capture $name"
   fi
   list="$(question_list "$d")" || return 1
-  # The list's rows end in their path, and only the STUCK's is <dir>/STUCK.
-  if [[ "$subject" == capture ]] && [[ -e "$d/STUCK" || -L "$d/STUCK" ]] \
-     && [[ "$list"$'\n' != *$'\t'"$d/STUCK"$'\n'* ]]; then
+  if [[ "$subject" == capture ]] && _question_stray_stuck "$d" "$list"; then
     printf '%sunreadable question: %s --: %s\n' "$ind" "$label" "$d/STUCK"
   fi
   [[ -n "$list" ]] || return 0
@@ -905,14 +924,32 @@ question_publish() {
   return "$rc"
 }
 
-# _question_append_line <file> <line>: append <line> to <file>, after a
-# newline when the file does not end in one. 1 when the write fails; the
-# shell's own message is dropped. The grant's grants.log line and the
-# acted-on mark of a capture's answer are written through it.
-_question_append_line() {
-  local out="$2"$'\n'
-  [[ ! -s "$1" || -z "$(tail -c 1 "$1" 2>/dev/null)" ]] || out=$'\n'"$out"
-  { printf '%s' "$out" >> "$1"; } 2>/dev/null
+# question_append <file> <line>...: append the lines to <file>, after a
+# newline when the file does not end in one. 1 when the write fails, with the
+# shell's message on stderr. answer.sh's `## Answer` block, the acted-on mark
+# of a capture's answer and the grant's grants.log line are written through it.
+question_append() {
+  local f="$1" out
+  shift
+  printf -v out '%s\n' "$@"
+  [[ ! -s "$f" || -z "$(tail -c 1 "$f" 2>/dev/null)" ]] || out=$'\n'"$out"
+  printf '%s' "$out" >> "$f"
+}
+
+# question_kv <Key> <value>: a line of an `## Answer` block, the label plus
+# padding to 13 columns.
+question_kv() { printf '%-13s%s' "$1:" "$2"; }
+
+# question_move <src> <dst>: mv -f, tried 5 times 0.2s apart. W:d-749: a
+# Windows rename can fail while a reader holds the target open. 1 when every
+# try fails; mv's messages are dropped.
+question_move() {
+  local _try
+  for _try in 1 2 3 4 5; do
+    mv -f "$1" "$2" 2>/dev/null && return 0
+    sleep 0.2
+  done
+  return 1
 }
 
 # ---- the option-tag registry ----------------------------------------------
@@ -1101,10 +1138,7 @@ _question_grant_scan() {
 # reads grants through this function, never a regex of its own.
 question_grant_total() {
   [[ -n "${1-}" ]] || return 2
-  case "${2-}" in
-    improve|review|redmr|split|crrf) ;;
-    *) return 2 ;;
-  esac
+  [[ "${2-}" =~ ^($QUESTION_GRANT_SCOPES)$ ]] || return 2
   _question_grant_scan "$1" "$2" || return 1
   printf '%s\n' "$_QG_TOTAL"
 }
@@ -1135,7 +1169,7 @@ _question_grant_perform() {
   fi
   (( ! _QG_HAS )) || return 0
   if [[ "$scope" == crrf ]]; then
-    if ! _question_append_line "$_QG_FILE" "grant: $value (question $nn)"; then
+    if ! question_append "$_QG_FILE" "grant: $value (question $nn)" 2>/dev/null; then
       printf 'grant: cannot write %s; nothing was granted\n' "$_QG_FILE" >&2
       return 1
     fi

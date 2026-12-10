@@ -180,30 +180,16 @@ fi
 # entry forks nothing here (question_present is file tests).
 if question_present "${cap_dir}"; then
   _q_rc=0
-  _q_list="$(question_list "${cap_dir}")" || _q_rc=$?
-  _q_waits=0
+  question_capture_waits "${cap_dir}" || _q_rc=$?
   _q_report=""
   if [[ "${_q_rc}" -eq 0 ]]; then
-    # A row is `<state><TAB><NN><TAB><step><TAB><kind><TAB><path>`; only the
-    # STUCK's path is <capture dir>/STUCK.
-    _q_stuck=0
-    while IFS=$'\t' read -r _q_state _ _ _ _q_path; do
-      [[ -n "${_q_path}" ]] || continue
-      [[ "${_q_path}" != "${cap_dir}/STUCK" ]] || _q_stuck=1
-      [[ "${_q_state}" == "done" ]] || _q_waits=1
-    done <<< "${_q_list}"
-    if [[ "${_q_stuck}" -eq 0 ]] && [[ -e "${cap_dir}/STUCK" || -L "${cap_dir}/STUCK" ]]; then
-      _q_waits=1
-    fi
-    if [[ "${_q_waits}" -eq 1 ]]; then
-      _q_report="$(question_report_capture "${_proj:-<project>}" "${SLUG}" "${cap_dir}" "  ")" || _q_rc=$?
-    fi
+    _q_report="$(question_report_capture "${_proj:-<project>}" "${SLUG}" "${cap_dir}" "  ")" || _q_rc=2
   fi
-  if [[ "${_q_rc}" -ne 0 ]]; then
+  if [[ "${_q_rc}" -eq 2 ]]; then
     echo "file.sh: cannot list the questions of ${cap_dir}; check its permissions, then file again; nothing was filed" >&2
     exit 3
   fi
-  if [[ "${_q_waits}" -eq 1 ]]; then
+  if [[ "${_q_rc}" -eq 0 ]]; then
     echo "file.sh: capture ${SLUG} has an operator question that is not done; answer it with /devagent:answer ${_proj:-<project>} --capture ${SLUG}, then file:" >&2
     [[ -z "${_q_report}" ]] || printf '%s\n' "${_q_report}" >&2
     exit 3

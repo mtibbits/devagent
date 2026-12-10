@@ -130,19 +130,6 @@ _recorded() {
     "$(question_answer_value "$1" Answered)" "$(question_answer_value "$1" By)"
 }
 
-# _append <file> <line>...: append the lines, after a newline when <file> does
-# not end in one.
-_append() {
-  local f="$1" out
-  shift
-  printf -v out '%s\n' "$@"
-  [[ ! -s "$f" || -z "$(tail -c 1 "$f")" ]] || out=$'\n'"$out"
-  printf '%s' "$out" >> "$f"
-}
-
-# _kv <Key> <value>: a block line, label plus padding 13 columns.
-_kv() { printf '%-13s%s' "$1:" "$2"; }
-
 # Cached: answer.sh never parks or unparks, and each read starts python3.
 _parked=""
 _is_parked() {
@@ -351,8 +338,8 @@ _answer() {
 
   # 3. The block.
   if [[ "$q_state" == open ]]; then
-    _append "$target" "" "## Answer" "" "$(_kv Option "$want_opt")" "$(_kv Text "$text")" \
-      "$(_kv Answered "$(date -Iseconds)")" "$(_kv By "$by")"
+    question_append "$target" "" "## Answer" "" "$(question_kv Option "$want_opt")" "$(question_kv Text "$text")" \
+      "$(question_kv Answered "$(date -Iseconds)")" "$(question_kv By "$by")"
     q_state=unfinished
   fi
   _rby="$(question_answer_value "$target" By)"
@@ -366,7 +353,7 @@ _answer() {
       if [[ -z "$(question_answer_value "$target" Action)" ]]; then
         question_action_perform_held "$tag" "$tag_value" "$project" "$subject_name" "$nn2" "$q_step" "$subject" \
           || die "the action $tag $tag_value failed"
-        _append "$target" "$(_kv Action "$tag $tag_value done $(date -Iseconds)")"
+        question_append "$target" "$(question_kv Action "$tag $tag_value done $(date -Iseconds)")"
       fi
       if [[ "$subject" == issue ]]; then
         grep -qE "^- [0-9-]+ [0-9:]+  answer: question $nn2 action " "$checklist" \
@@ -400,20 +387,15 @@ _answer() {
       fi
     fi
 
-    # 6. The move to the history. W:d-749: a Windows rename can fail while a
-    # reader holds the target open.
+    # 6. The move to the history (question_move retries, W:d-749).
     if (( is_stuck )); then
-      moved=0
-      for _try in 1 2 3 4 5; do
-        if mv -f "$subject_dir/STUCK" "$record" 2>/dev/null; then moved=1; break; fi
-        sleep 0.2
-      done
-      (( moved )) || die "could not move $subject_dir/STUCK to $record"
+      question_move "$subject_dir/STUCK" "$record" \
+        || die "could not move $subject_dir/STUCK to $record"
     fi
     target="$record"
 
     # 7. Done: the answer can now be read.
-    _append "$target" "$(_kv Done "$(date -Iseconds)")"
+    question_append "$target" "$(question_kv Done "$(date -Iseconds)")"
   fi
   _ANSWER_STAGE="done"
 
@@ -424,7 +406,7 @@ _answer() {
     [[ -n "$suffix" ]] || suffix="no resume"
   fi
   notify_append "${_fields[@]}" "detail=$_detail; $suffix" || exit 1
-  _append "$target" "$(_kv Notified "$(date -Iseconds)")"
+  question_append "$target" "$(question_kv Notified "$(date -Iseconds)")"
 
   printf 'answered question %s: %s\n' "$nn2" "$record"
   # The resume hint is an issue's: a capture is never parked. A notify-only

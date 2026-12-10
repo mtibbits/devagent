@@ -137,9 +137,8 @@ _hold_exit() {
 # _one_line <text> <max>: 0 iff <text> is one non-blank line of at most <max>
 # bytes. Bytes, under LC_ALL=C, whatever the session locale.
 _one_line() {
-  ( LC_ALL=C
-    [[ "$1" == *[![:space:]]* && "$1" != *$'\n'* && "$1" != *$'\r'* && ${#1} -le $2 ]]
-  )
+  local LC_ALL=C
+  [[ "$1" == *[![:space:]]* && "$1" != *$'\n'* && "$1" != *$'\r'* && ${#1} -le $2 ]]
 }
 
 # _run_ok <text>: 0 iff <text> is a capture step's run, `r` and digits (bytes,
@@ -185,10 +184,11 @@ _render_to() {
 # issue or the capture as given, and prints nothing; interactive it prints
 # the reason and appends nothing. It always exits.
 _notice() {
+  local fields=(event=notify "project=$project" "$1" "detail=$reason")
   _one_line "$reason" 120 || _refuse notice-reason
   if (( unattended )); then
-    _notify_checked event=notify "project=$project" "$1" "detail=$reason"
-    notify_append event=notify "project=$project" "$1" "detail=$reason" || exit 1
+    _notify_checked "${fields[@]}"
+    notify_append "${fields[@]}" || exit 1
     exit 0
   fi
   printf '%s\n' "$reason"
@@ -245,17 +245,12 @@ _publish_stuck() {
 # _publish_ask: the ask. Publish the render as the step's open record (an
 # earlier one is rewritten in place), print its path and exit 3.
 _publish_ask() {
-  local _try
   [[ -n "$record" ]] || record="$subject_dir/questions/$nn-$step.md"
-  # W:d-749: a Windows rename can fail while a reader holds the target open.
-  for _try in 1 2 3 4 5; do
-    if mv -f "$tmp" "$record" 2>/dev/null; then
-      _HOLD_MADE_QDIR=0
-      printf '%s\n' "$record"
-      exit 3
-    fi
-    sleep 0.2
-  done
+  if question_move "$tmp" "$record"; then
+    _HOLD_MADE_QDIR=0
+    printf '%s\n' "$record"
+    exit 3
+  fi
   rm -f "$tmp"
   echo "hold.sh: could not write $record" >&2
   exit 1
@@ -267,6 +262,13 @@ _publish_ask() {
 _capture_line() {
   _cline=(event=notify "project=$project" "capture=$capture" "step=$step"
           "question=$subject_dir/STUCK" "detail=capture question $1 at $step")
+}
+
+# _notify_only_line <NN> <record>: the notify-only question's line, into
+# _nline (its fields, for _notify_checked and notify_append).
+_notify_only_line() {
+  _nline=(event=notify "project=$project" "issue=$issue" "step=$step"
+          "question=$2" "detail=notify-only question $1 at $step")
 }
 
 # _capture_send <NN>: append the capture question's line and print the STUCK's
@@ -456,16 +458,17 @@ if (( notify_only )); then
   # from the record, under the lock.
   if (( unattended )); then
     _nn="$(question_next_number "$issue_dir" 2>/dev/null)" || _nn=01
-    _notify_checked event=notify "project=$project" "issue=$issue" "step=$step" \
-      "question=$issue_dir/questions/$_nn-$step.md" "detail=notify-only question $_nn at $step"
+    _notify_only_line "$_nn" "$issue_dir/questions/$_nn-$step.md"
+    _notify_checked "${_nline[@]}"
   fi
   _lock
   if (( have_q )); then
-    # A new record every time: a notify-only question never reuses one.
-    _number
+    # A new record every time: a notify-only question never reuses one, so
+    # _render_numbered takes the next number while record is empty.
+    record=""
+    _render_numbered
+    question_mark_nonblocking "$tmp" || { rm -f "$tmp"; exit 1; }
     record="$issue_dir/questions/$nn-$step.md"
-    tmp="$(mktemp "$issue_dir/questions/.tmp.XXXXXX")"
-    { _render_to "$tmp" "$qfile" "$nn" && question_mark_nonblocking "$tmp"; } || { rm -f "$tmp"; exit 1; }
     question_publish "$tmp" "$record" || { echo "hold.sh: could not write $record" >&2; exit 1; }
     _HOLD_MADE_QDIR=0
   else
@@ -478,8 +481,8 @@ if (( notify_only )); then
   printf '%s\n' "$record"
   # The ask: the session shows the question; no line.
   (( unattended )) || exit 3
-  notify_append event=notify "project=$project" "issue=$issue" "step=$step" \
-    "question=$record" "detail=notify-only question $nn at $step" || exit 1
+  _notify_only_line "$nn" "$record"
+  notify_append "${_nline[@]}" || exit 1
   exit 0
 fi
 
