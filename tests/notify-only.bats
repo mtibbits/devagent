@@ -9,8 +9,10 @@
 # one `notify` line the unattended way and exit 3 from an interactive session;
 # `--no-ask` with no question file sends the line for the step's open record.
 # Neither touches STUCK, a row mark, the parked list, the active issue or the
-# checklist log. Every refusal asserts the exact code, the refusal id and a
-# byte-identical `_snap`.
+# checklist log. A notify-only question is answered in place by
+# scripts/answer.sh, read apart from a hold of the same step, listed by `where`
+# and `status`, and stops neither `next`, `resume` nor `pull`. Every refusal
+# asserts the exact code, the refusal id and a byte-identical `_snap`.
 bats_require_minimum_version 1.5.0
 
 load 'lib/bats-helpers'
@@ -24,10 +26,11 @@ teardown() { teardown_tmp_devagent_home; }
 
 S="$PLUGIN_ROOT/scripts"
 
-# _refused <id>: the last run exited 2 with hold.sh's refusal <id> on stderr.
+# _refused <id> [<script>]: the last run exited 2 with the refusal <id> of
+# <script>.sh (hold when left out) first on stderr.
 _refused() {
   [ "$status" -eq 2 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
-  [[ "$stderr" == "hold.sh: refused ($1): "* ]] || { echo "want $1, err=$stderr" >&2; return 1; }
+  [[ "$stderr" == "${2:-hold}.sh: refused ($1): "* ]] || { echo "want $1, err=$stderr" >&2; return 1; }
 }
 
 # _unattended <args...>: hold.sh on Issue-7 from a session a launcher started
@@ -580,4 +583,260 @@ _records() { ( cd "$D/questions" && printf '%s ' *.md ); }
   [ "$(question_open_notify_record "$D" improve)" = "$D/questions/01-improve.md" ]
   printf '\n## Answer\n\nOption:      a\nDone:        t\n' >> "$D/questions/01-improve.md"
   [ -z "$(question_open_notify_record "$D" improve)" ]
+}
+
+# ---- answering, reading and showing them on an issue (Task 5) ----------------
+# A test marked (HEAD) pins what answer.sh, next.sh and the report already did
+# for a `Blocking: no` record before hold.sh could write one, and names the
+# mutant that turns it red.
+
+# _answer <args...>: answer.sh as the operator (the marker unset).
+_answer() { run --separate-stderr env -u DEVAGENT_UNATTENDED "$S/answer.sh" "$@"; }
+
+# _block_of <file> <lines-before>: the lines after the first <lines-before>,
+# timestamps replaced by <ts>. A copy of tests/answer.bats's.
+_block_of() {
+  tail -n +"$(( $2 + 1 ))" "$1" | sed -E 's/^(Answered|Done|Notified):( +)[^ ].*$/\1:\2<ts>/; s/^(Action: +.* done ).*$/\1<ts>/'
+}
+
+# _pullable: toy gains an issue source and the gh-stub (argv logged). A copy of
+# tests/hold-guards.bats's.
+_pullable() {
+  cat >> "$DA_HOME/config.toml" <<EOF2
+
+[project.toy.issue_source]
+backend = "github"
+repo = "o/toy"
+dir_prefix = "Issue-"
+EOF2
+  STUB_BIN="$BATS_TEST_TMPDIR/bin"
+  mkdir -p "$STUB_BIN"
+  cp "$PLUGIN_ROOT/tests/fixtures/gh-stub" "$STUB_BIN/gh"
+  chmod +x "$STUB_BIN/gh"
+  export PATH="$STUB_BIN:$PATH" GH_STUB_CASE=standard GH_STUB_ARGV_LOG="$BATS_TEST_TMPDIR/argv"
+}
+
+@test "same step: a hold and a notify-only question at draftmr are answered apart and read apart" {
+  local r1="$D/questions/01-draftmr.md" r2="$D/questions/02-draftmr.md" sum
+  _lib
+  # The fixture gains a draftmr row, pending, after commit.
+  sed -i '/^- \[ \] 12\. commit$/a - [ ] 14. draftmr' "$CK"
+  grep -qxF -- '- [ ] 14. draftmr' "$CK"
+  _nq draftmr
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$r1" ]
+  [ "$(sed -n 2p "$r1")" = "Blocking:    no" ]
+  sum="$(_sha "$r1")"
+  # The hold of the same step takes its own number and leaves the record alone.
+  DEVAGENT_UNATTENDED=1 run --separate-stderr "$S/hold.sh" toy Issue-7 --step draftmr --reason r --question-file "$(Q)"
+  [ "$status" -eq 0 ] || { echo "hold rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$D/STUCK" ]
+  [ "$(question_number "$D/STUCK")" = 02 ]
+  [ "$(question_number "$r1")" = 01 ]
+  [ "$(_sha "$r1")" = "$sum" ]
+  [ "$(_records)" = "01-draftmr.md " ]
+  # Answered apart: 01 in place, and the hold still stands, unanswered.
+  _answer toy Issue-7 01 a
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$(sed -n 1p <<<"$output")" = "answered question 01: $r1" ]
+  [ "$(question_state "$r1")" = "done" ]
+  [ "$(question_state "$D/STUCK")" = open ]
+  grep -q '^- \[?\] 14\. draftmr$' "$CK"
+  sum="$(_sha "$r1")"
+  _answer toy Issue-7 02 b
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$(sed -n 1p <<<"$output")" = "answered question 02: $r2" ]
+  [ ! -e "$D/STUCK" ]
+  [ "$(question_state "$r2")" = "done" ]
+  [ "$(_sha "$r1")" = "$sum" ]
+  [ "$(_records)" = "01-draftmr.md 02-draftmr.md " ]
+  # Read apart: each flag returns its own answer.
+  run answer_for_step "$D" draftmr --notify-only
+  [ "$status" -eq 0 ]
+  [ "$output" = "$r1"$'\t'a ]
+  run answer_for_step "$D" draftmr --blocking
+  [ "$status" -eq 0 ]
+  [ "$output" = "$r2"$'\t'b ]
+}
+
+@test "reading: a notify-only answer at reap, no row of the checklist, is read through the door until it is acted on" {
+  local rec="$D/questions/01-reap.md" door="$S/answer-for-step.sh"
+  _nq reap
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$rec" ]
+  [ "$(sed -n 3p "$rec")" = "Step:        - reap" ]
+  # Open: there is no answer yet.
+  run --separate-stderr "$door" toy Issue-7 reap --notify-only
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ -z "$output" ]
+  _answer toy Issue-7 01 a
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "answered question 01: $rec" ]
+  run --separate-stderr "$door" toy Issue-7 reap --notify-only
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$rec"$'\t'a ]
+  [ -z "$stderr" ]
+  # The blocking forms still want a row of the checklist.
+  run --separate-stderr "$door" toy Issue-7 reap --blocking
+  [ "$status" -eq 2 ]
+  [ -z "$output" ]
+  # The step logs that it acted, and the answer is not returned again.
+  run "$S/checklist-log.sh" "$D" reap "acted on question 01 (a)"
+  [ "$status" -eq 0 ] || { echo "log rc=$status out=$output" >&2; return 1; }
+  run --separate-stderr "$door" toy Issue-7 reap --notify-only
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "answer (HEAD): a notify-only record is answered in place" {
+  # Mutant: answer.sh's move to the history (stage 6, `if (( is_stuck ))`) made
+  # unconditional: with no STUCK to move, the answer stops at exit 5.
+  local rec="$D/questions/01-improve.md" orig="$BATS_TEST_TMPDIR/rec.orig" rows state n0 nlines
+  _nq improve
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$rec" ]
+  cp "$rec" "$orig"
+  nlines="$(wc -l < "$orig" | tr -d ' ')"
+  rows="$(_rows "$CK")"
+  state="$(_sha "$DA_HOME/state/toy.toml")"
+  n0="$(_lines)"
+  _answer toy Issue-7 01 a
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "answered question 01: $rec" ]
+  # The path is unchanged: the record is where it was asked, and nothing moved.
+  [ "$(_records)" = "01-improve.md " ]
+  [ ! -e "$D/STUCK" ]
+  head -c "$(wc -c < "$orig")" "$rec" | cmp - "$orig"
+  # `## Answer`, `Done:` and `Notified:`, in that order.
+  [ "$(_block_of "$rec" "$nlines")" = "$(printf '%s\n' '' '## Answer' '' 'Option:      a' 'Text:        (none)' \
+    'Answered:    <ts>' 'By:          operator' 'Done:        <ts>' 'Notified:    <ts>')" ]
+  ( _lib; [ "$(question_state "$rec")" = "done" ] )
+  [ "$(_lines)" -eq $((n0 + 1)) ]
+  [ "$(_field event)" = answered ]
+  [ "$(_field step)" = improve ]
+  [ "$(_field question)" = "$(_native "$rec")" ]
+  [ "$(_field detail)" = "operator question 01 at improve; answered a; no resume" ]
+  [ "$(_rows "$CK")" = "$rows" ]
+  [ "$(_sha "$DA_HOME/state/toy.toml")" = "$state" ]
+  [ "$(grep -c '  answer: answered question 01 (a); no resume$' "$CK")" -eq 1 ]
+  [ ! -e "$D/questions/.lock" ]
+}
+
+@test "in session: an interactive notify-only record is answered in place with --in-session" {
+  local rec="$D/questions/01-improve.md" n0
+  _nq_ask improve
+  [ "$status" -eq 3 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$rec" ]
+  n0="$(_lines)"
+  _answer toy Issue-7 01 a --in-session
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "answered question 01: $rec" ]
+  [ "$(_records)" = "01-improve.md " ]
+  [ "$(sed -n 2p "$rec")" = "Blocking:    no" ]
+  grep -qxF 'By:          in session' "$rec"
+  _lib
+  [ "$(question_answer_value "$rec" By)" = "in session" ]
+  [ -n "$(question_answer_value "$rec" Done)" ]
+  [ "$(question_state "$rec")" = "done" ]
+  # One answered line, the only line: the ask wrote none.
+  [ "$(_lines)" -eq $((n0 + 1)) ]
+  [ "$(_field event)" = answered ]
+  [ "$(_field question)" = "$(_native "$rec")" ]
+  [ "$(_field detail)" = "operator question 01 at improve; answered a; no resume" ]
+  [ ! -e "$D/STUCK" ]
+}
+
+@test "several open (HEAD): without NN a question STUCK and a notify-only record are both listed and nothing is written" {
+  # Mutant: `<= 1` to `<= 2` in answer.sh's count of the open questions: the
+  # reply then goes to the higher number, unasked.
+  local before
+  _held
+  _nq improve
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$D/questions/02-improve.md" ]
+  before="$(_snap)"
+  _answer toy Issue-7 a
+  _refused ambiguous answer
+  [ -z "$output" ]
+  [ "$(sed -n 2p <<<"$stderr")" = "  01 improve blocking $D/STUCK" ]
+  [ "$(sed -n 3p <<<"$stderr")" = "  02 improve notify-only $D/questions/02-improve.md" ]
+  [ "$(wc -l <<<"$stderr" | tr -d ' ')" -eq 3 ]
+  [ "$(_snap)" = "$before" ]
+}
+
+@test "not blocking (HEAD): an open notify-only question at the current step lets next, resume and pull run" {
+  # Mutant: the open-record finder's `Blocking: no` test dropped (the
+  # `|| kind=notify-only` line of _question_open_named), so next.sh takes the
+  # record for a blocking ask of the step.
+  local oq plain sum rec="$D/questions/01-improve.md"
+  oq="$(bash -c 'source "$1"; trust_exit_code operator-question' _ "$S/lib/refusals.sh")"
+  [[ "$oq" =~ ^[0-9]+$ ]]
+  # What next prints for the step with no question at all.
+  run --separate-stderr env -u DEVAGENT_UNATTENDED "$S/next.sh" toy
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  plain="$output"
+  [[ "$plain" == "dispatch: toy/Issue-7 "* ]]
+  _nq improve
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$rec" ]
+  sum="$(_sha "$rec")"
+  # Interactive: no ASK block, and the step is dispatched as before.
+  run --separate-stderr env -u DEVAGENT_UNATTENDED "$S/next.sh" toy
+  [ "$status" -eq 0 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
+  [[ "$output" != *"ASK:"* ]]
+  [ "$output" = "$plain" ]
+  # Unattended: the record is not taken over as a hold.
+  DEVAGENT_UNATTENDED=1 run --separate-stderr "$S/next.sh" toy
+  [ "$status" -ne "$oq" ]
+  [ "$status" -eq 0 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
+  [ "$output" = "$plain" ]
+  [ ! -e "$D/STUCK" ]
+  [ "$(_sha "$rec")" = "$sum" ]
+  # resume: parked by hand, the issue comes back.
+  run "$S/park.sh" toy
+  [ "$status" -eq 0 ] || { echo "park rc=$status out=$output" >&2; return 1; }
+  run --separate-stderr "$S/resume.sh" toy Issue-7
+  [ "$status" -eq 0 ] || { echo "resume rc=$status err=$stderr" >&2; return 1; }
+  grep -q '^- \[~\]  5\. improve$' "$CK"
+  # pull: the parked issue is fetched again.
+  _pullable
+  run "$S/park.sh" toy
+  [ "$status" -eq 0 ] || { echo "park rc=$status out=$output" >&2; return 1; }
+  run --separate-stderr "$S/pull.sh" toy 7
+  [ "$status" -eq 0 ] || { echo "pull rc=$status err=$stderr" >&2; return 1; }
+  grep -q 'issue' "$GH_STUB_ARGV_LOG"
+  # The question is still open, byte for byte.
+  [ "$(_sha "$rec")" = "$sum" ]
+  ( _lib; [ "$(question_state "$rec")" = open ] )
+}
+
+@test "display (HEAD): where and status list a real open notify-only record with its path" {
+  # Mutant: question_report's note for a record that is not blocking dropped
+  # (its `|| note=" ($kind)"` line): the record is listed as a blocking ask.
+  local before rec="$D/questions/01-improve.md"
+  _nq improve
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$rec" ]
+  before="$(_snap)"
+  # where: the record under Questions:, and the next-step hint still stands.
+  run --separate-stderr "$S/where.sh" toy
+  [ "$status" -eq 0 ]
+  grep -qxF "  open question: Issue-7 01 at improve (notify-only): $rec" <<<"$output"
+  [ "$output" = "$(printf '%s\n' \
+    "Project: toy" \
+    "Active issue: Issue-7" \
+    "Current step: 5 (improve) [~]" \
+    "Questions:" \
+    "  open question: Issue-7 01 at improve (notify-only): $rec" \
+    "Next step: 6 (prune)" \
+    "" \
+    "Run /devagent:next to execute the next step.")" ]
+  [ -z "$stderr" ]
+  run --separate-stderr "$S/status.sh" toy
+  [ "$status" -eq 0 ]
+  grep -qxF "    open question: Issue-7 01 at improve (notify-only): $rec" <<<"$output"
+  [[ "$(sed -n 2p <<<"$output")" == "  Active: Issue-7 "*" step 5 (improve) [~]" ]]
+  [ "$(wc -l <<<"$output" | tr -d ' ')" -eq 3 ]
+  [ -z "$stderr" ]
+  [ "$(_snap)" = "$before" ]
 }

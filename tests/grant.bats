@@ -6,6 +6,10 @@
 # writes the one grant line under the checklist's `## Log`, and the reader
 # every cap counts grants through (question_grant_total). A grant is counted
 # through that reader here too, never through a regex of this file's own.
+# The end-to-end legs run the grant through scripts/hold.sh and
+# scripts/answer.sh: the tag is checked when the question is asked and again
+# when it is answered, only the operator's answer writes the line, and an
+# answer that is interrupted and run again writes it once.
 bats_require_minimum_version 1.5.0
 
 load 'lib/bats-helpers'
@@ -67,6 +71,63 @@ _drop() {
 # "nothing was written" witness of a library call. Not _snap: question_lock
 # makes questions/, and only a script's EXIT trap removes it when empty.
 _files() { find "$DEVDOC" "$DA_HOME/state" -type f -exec sha256sum {} + | sort; }
+
+# ---- helpers of the end-to-end legs (hold.sh asks, answer.sh grants) ---------
+
+R1="questions/01-improve.md"
+
+# _asked [<step>]: an interactive hold.sh (exit 3) wrote an open record for the
+# question at $BATS_TEST_TMPDIR/q.md. Sets REC. A copy of tests/answer.bats's,
+# which writes the file itself.
+_asked() {
+  run env -u DEVAGENT_UNATTENDED "$S/hold.sh" toy Issue-7 --step "${1:-improve}" --reason r --question-file "$BATS_TEST_TMPDIR/q.md"
+  [ "$status" -eq 3 ] || { echo "ask rc=$status out=$output" >&2; return 1; }
+  REC="$output"
+  [ -f "$REC" ]
+}
+
+# _refused <id> [<script>]: the last run exited 2 with the refusal <id> of
+# <script>.sh (answer when left out) first on stderr.
+_refused() {
+  [ "$status" -eq 2 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
+  [[ "$stderr" == "${2:-answer}.sh: refused ($1): "* ]] || { echo "want $1, err=$stderr" >&2; return 1; }
+}
+
+# _reset: a fresh toy devdoc and state dir.
+_reset() {
+  rm -rf "${DEVDOC:?}" "${DA_HOME:?}/state"/*
+  _toy
+}
+
+# _mv_shim <dest-suffix>: a PATH dir whose mv fails for a destination ending
+# in <dest-suffix> and runs the real mv otherwise. Sets SHIM. A copy of
+# tests/answer.bats's.
+_mv_shim() {
+  local real
+  real="$(command -v mv)"
+  SHIM="$BATS_TEST_TMPDIR/shim"
+  mkdir -p "$SHIM"
+  cat > "$SHIM/mv" <<SH
+#!/usr/bin/env bash
+for last; do :; done
+case "\$last" in *"$1") exit 1 ;; esac
+exec "$real" "\$@"
+SH
+  chmod +x "$SHIM/mv"
+}
+
+# _gends <text>: how many checklist lines end in the two blanks and <text>.
+_gends() {
+  local l n=0
+  while IFS= read -r l; do
+    [[ "$l" != *"  $1" ]] || n=$((n + 1))
+  done < "$CK"
+  printf '%s\n' "$n"
+}
+
+# _actions <file>: how many lines of <file> start with the `Action:` label. The
+# library reads the first one's value (question_answer_value) and counts none.
+_actions() { grep -c '^Action:' "$1" || true; }
 
 # ---- the check -------------------------------------------------------------
 
@@ -368,4 +429,195 @@ EOF
   [ "$(_glines "$Q1")" -eq 1 ]
   [ "$(_total improve)" = 3 ]
   [ -e "$D/questions/.performed-01-grant" ]
+}
+
+# ---- end to end: hold.sh asks, answer.sh grants (Task 5) --------------------
+
+@test "grants: choosing a tagged option writes one grant line for improve, and for split on a scope question" {
+  local rec="$D/$R1"
+  _gq "improve +3"
+  _hold 0 improve
+  [ "$(_total improve)" = 0 ]
+  _answer toy Issue-7 01 a
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$(_gends "$Q1")" -eq 1 ]
+  [ "$(_glines "$Q1")" -eq 1 ]
+  [ "$(_total improve)" = 3 ]
+  [ "$(_total split)" = 0 ]
+  [[ "$(question_answer_value "$rec" Action)" == "grant improve +3 done "* ]]
+  [ "$(_actions "$rec")" -eq 1 ]
+  [ "$(question_state "$rec")" = "done" ]
+  # A scope question: the row scope in progress, and the scope `split`.
+  _reset
+  sed -i -e 's/^- \[x\]  4\. scope$/- [~]  4. scope/' -e 's/^- \[~\]  5\. improve$/- [ ]  5. improve/' "$CK"
+  grep -q '^- \[~\]  4\. scope$' "$CK"
+  _gq "split +1"
+  _hold 0 scope
+  _answer toy Issue-7 01 a
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$(_gends 'grant: split +1 (question 01)')" -eq 1 ]
+  [ "$(_total split)" = 1 ]
+  [ "$(_total improve)" = 0 ]
+  [[ "$(question_answer_value "$D/questions/01-scope.md" Action)" == "grant split +1 done "* ]]
+}
+
+@test "grants: an option without the tag grants nothing" {
+  local rec="$D/$R1"
+  _gq "improve +3"
+  _hold 0 improve
+  _answer toy Issue-7 01 b
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$(question_state "$rec")" = "done" ]
+  [ "$(question_answer_value "$rec" Option)" = b ]
+  [ "$(_total improve)" = 0 ]
+  [ "$(_glines 'grant: ')" -eq 0 ]
+  [ -z "$(question_answer_value "$rec" Action)" ]
+  [ "$(_actions "$rec")" -eq 0 ]
+  [ ! -e "$D/questions/.performed-01-grant" ]
+}
+
+@test "grants: an answer interrupted after the grant and re-run grants once" {
+  local rec="$D/$R1"
+  # (i) Stopped after the grant line and before its marker (the perform, then
+  # the marker removed): the answer finds the line and writes no second.
+  _gq "improve +3"
+  _hold 0 improve
+  _grant 01
+  rm "$D/questions/.performed-01-grant"
+  [ "$(_total improve)" = 3 ]
+  _answer toy Issue-7 01 a
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$(_total improve)" = 3 ]
+  [ "$(_glines "$Q1")" -eq 1 ]
+  [ "$(_actions "$rec")" -eq 1 ]
+  # (ii) Stopped after the marker and before Action: (the perform alone).
+  _reset
+  _gq "improve +3"
+  _hold 0 improve
+  _grant 01
+  [ -e "$D/questions/.performed-01-grant" ]
+  _answer toy Issue-7 01 a
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$(_total improve)" = 3 ]
+  [ "$(_glines "$Q1")" -eq 1 ]
+  [ "$(_actions "$rec")" -eq 1 ]
+  # (iii) Stopped at the move, after the grant and its Action: (exit 5);
+  # --finish completes the answer and grants nothing more.
+  _reset
+  _gq "improve +3"
+  _hold 0 improve
+  _mv_shim "/$R1"
+  PATH="$SHIM:$PATH" _answer toy Issue-7 01 a
+  [ "$status" -eq 5 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ -f "$D/STUCK" ]
+  [ ! -e "$rec" ]
+  [ "$(_total improve)" = 3 ]
+  [ "$(_actions "$D/STUCK")" -eq 1 ]
+  _answer toy Issue-7 01 --finish
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ ! -e "$D/STUCK" ]
+  [ "$(question_state "$rec")" = "done" ]
+  [ "$(_total improve)" = 3 ]
+  [ "$(_glines "$Q1")" -eq 1 ]
+  [ "$(_actions "$rec")" -eq 1 ]
+  # The finished answer, given again, changes nothing.
+  _answer toy Issue-7 01 a
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$(_total improve)" = 3 ]
+  [ "$(_actions "$rec")" -eq 1 ]
+}
+
+@test "validation: hold.sh refuses each bad grant tag with tag-check, in both modes, and writes nothing" {
+  # <value>|<step>: a scope that is none of the five, at the step of its own
+  # name; three scopes on another step's question; an N of 0 and one of 10.
+  local -a table=("prune +3|prune" "review +3|improve" "split +1|improve" "crrf +3|improve"
+    "improve +0|improve" "improve +10|improve")
+  local before row v step m n=0
+  before="$(_snap)"
+  for row in "${table[@]}"; do
+    IFS='|' read -r v step <<< "$row"
+    _gq "$v"
+    grep -qF -- "[grant: $v]" "$BATS_TEST_TMPDIR/q.md"
+    # The hold (the marker set), then the ask (unset).
+    for m in 1 ""; do
+      DEVAGENT_UNATTENDED="$m" run --separate-stderr "$S/hold.sh" toy Issue-7 --step "$step" --reason r --question-file "$BATS_TEST_TMPDIR/q.md"
+      _refused tag-check hold || { echo "value=$v step=$step marker=$m" >&2; return 1; }
+      [ -z "$output" ]
+      [ "$(_snap)" = "$before" ]
+      n=$((n + 1))
+    done
+    # A notify-only question's tag is checked the same.
+    DEVAGENT_UNATTENDED=1 run --separate-stderr "$S/hold.sh" toy Issue-7 --notify-only --step "$step" --reason r --question-file "$BATS_TEST_TMPDIR/q.md"
+    _refused tag-check hold || { echo "notify-only value=$v step=$step" >&2; return 1; }
+    [ -z "$output" ]
+    [ "$(_snap)" = "$before" ]
+  done
+  [ "$n" -eq 12 ]
+  [ "$(_total improve)" = 0 ]
+  # The value alone refused them: a good one is asked, in each of the three.
+  _gq "improve +3"
+  DEVAGENT_UNATTENDED=1 run --separate-stderr "$S/hold.sh" toy Issue-7 --notify-only --step improve --reason r --question-file "$BATS_TEST_TMPDIR/q.md"
+  [ "$status" -eq 0 ] || { echo "notify-only rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$D/$R1" ]
+  _asked improve
+  [ "$REC" = "$D/questions/02-improve.md" ]
+  _hold 0 improve
+  [ "$(_total improve)" = 0 ]
+}
+
+@test "validation: answer.sh refuses a grant edited after it was asked" {
+  local before v n=0
+  _gq "improve +3"
+  _asked improve
+  [ "$REC" = "$D/$R1" ]
+  for v in "improve +99" "review +3"; do
+    sed -i "s/\[grant: [^]]*\]/[grant: $v]/" "$REC"
+    grep -qF -- "[grant: $v]" "$REC"
+    before="$(_snap)"
+    _answer toy Issue-7 01 a --in-session
+    _refused tag-check
+    [ -z "$output" ]
+    [ "$(_snap)" = "$before" ]
+    [ "$(_total improve)" = 0 ]
+    [ "$(_total review)" = 0 ]
+    n=$((n + 1))
+  done
+  [ "$n" -eq 2 ]
+}
+
+@test "only the operator (HEAD): an answer that would grant is refused with the marker set" {
+  # Mutant: answer.sh's `if devagent_unattended; then _refuse unattended; fi`
+  # dropped: the launcher's own session then grants itself the rounds.
+  local before
+  _gq "improve +3"
+  _hold 0 improve
+  before="$(_snap)"
+  DEVAGENT_UNATTENDED=1 run --separate-stderr "$S/answer.sh" toy Issue-7 01 a
+  _refused unattended
+  [ -z "$output" ]
+  [ "$(_total improve)" = 0 ]
+  [ "$(_snap)" = "$before" ]
+  # --in-session does not lift it.
+  DEVAGENT_UNATTENDED=1 run --separate-stderr "$S/answer.sh" toy Issue-7 01 a --in-session
+  _refused unattended
+  [ "$(_total improve)" = 0 ]
+  [ "$(_snap)" = "$before" ]
+}
+
+@test "in session: a grant chosen in the session is written once, By: in session" {
+  _gq "improve +3"
+  _asked improve
+  _answer toy Issue-7 01 a --in-session
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "answered question 01: $REC" ]
+  [ "$(_total improve)" = 3 ]
+  [ "$(_gends "$Q1")" -eq 1 ]
+  grep -qxF 'By:          in session' "$REC"
+  [ "$(question_answer_value "$REC" By)" = "in session" ]
+  [[ "$(question_answer_value "$REC" Action)" == "grant improve +3 done "* ]]
+  # The same answer again: nothing more is granted.
+  _answer toy Issue-7 01 a --in-session
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$(_total improve)" = 3 ]
+  [ "$(_glines "$Q1")" -eq 1 ]
 }
