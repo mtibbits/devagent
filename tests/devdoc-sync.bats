@@ -49,6 +49,25 @@ _libs() { . "$DEVAGENT_ROOT/scripts/lib/io.sh"; . "$DEVAGENT_ROOT/scripts/lib/de
 _st() { git -C "$1" status --porcelain -- "$2" | cut -c1-2; }
 # _calls <wrapper dir> <sub> — how many <sub> calls the wrapper logged.
 _calls() { grep -cx -- "$2" "$1/calls" || true; }
+# _elapsed <cmd…> — run <cmd…>, ignore its status, and set ELAPSED_US to its wall
+# time in µs (empty without bash 5's EPOCHREALTIME). Call it bare, never in $( ).
+_elapsed() {
+    local t0="${EPOCHREALTIME:-}"
+    ELAPSED_US=""
+    "$@" || true
+    [ -n "$t0" ] || return 0
+    ELAPSED_US=$(( ${EPOCHREALTIME//[.,]/} - ${t0//[.,]/} ))
+}
+# _sync_fail <wrapper dir> — print SYNC_LINE and the wrapper's timestamped calls log
+# to stderr, and fail: a red budget leg shows where its time went (#1210).
+_sync_fail() {
+    {
+        printf 'SYNC_LINE=%s\n' "${SYNC_LINE-}"
+        printf 'calls log (%s/calls):\n' "$1"
+        cat "$1/calls" 2>/dev/null || true
+    } >&2
+    return 1
+}
 
 @test "#1148 diverged: one devagent merge on origin and HEAD; local edits survive" {
     sync_other a.txt 'from A' 'A: a.txt'
@@ -553,6 +572,50 @@ _release() { : > "$BATS_TEST_TMPDIR/stop-$1"; wait "$HOLD_PID" || true; }   # by
     [[ ! "$SYNC_LINE" =~ [[:cntrl:]] ]]
 }
 
+@test "#1210 wrapper: slow:<sub>=<s>, bare slow:<s> and call lines" {
+    local w l rc=0
+    w="$(sync_git_wrapper "$R/n/w" slow:cat-file=1)"                # a named key slows any subcommand
+    _elapsed "$w" -C "$SYNC_B" cat-file -e HEAD
+    if [ -n "${EPOCHREALTIME:-}" ]; then [ "$ELAPSED_US" -ge 1000000 ]; fi
+    w="$(sync_git_wrapper "$R/s/w" slow:20)"                       # the bare form: network calls only
+    _elapsed "$w" -C "$SYNC_B" cat-file -e HEAD
+    if [ -n "${EPOCHREALTIME:-}" ]; then [ "$ELAPSED_US" -lt 10000000 ]; fi
+    w="$(sync_git_wrapper "$R/s1/w" slow:1)"
+    _elapsed "$w" -C "$SYNC_B" ls-remote origin
+    if [ -n "${EPOCHREALTIME:-}" ]; then [ "$ELAPSED_US" -ge 1000000 ]; fi
+    w="$(sync_git_wrapper "$R/l/w" log)"; l="$R/l/w/calls"            # one call line per call, at its exit
+    "$w" -C "$SYNC_B" rev-parse HEAD >/dev/null
+    "$w" -C "$SYNC_B" cat-file -e HEAD
+    "$w" -C "$SYNC_B" ls-remote origin >/dev/null
+    "$w" -C "$SYNC_B" rev-parse --verify -q refs/heads/nosuch || rc=$?
+    [ "$rc" -ne 0 ]
+    [ "$(awk '$1 == "call" { printf "%s ", $2 }' "$l")" = 'rev-parse cat-file ls-remote rev-parse ' ]
+    [ "$(grep -c '^call ' "$l")" = 4 ]
+    [ "$(grep -cE '^call [^ ]+ [0-9]* [0-9]* ([0-9]+|term)$' "$l")" = 4 ]
+    [ "$(awk '$1 == "call" { s = $5 } END { print s }' "$l")" = "$rc" ]
+    [ "$(grep -c '^start ' "$l")" = 1 ]
+    [ "$(grep -c '^end ' "$l")" = 1 ]
+    [ "$(_calls "$R/l/w" cat-file)" = 1 ]
+    w="$(sync_git_wrapper "$R/t/w" slow:ls-remote=5)"               # a TERM'd call says so
+    timeout 1 "$w" -C "$SYNC_B" ls-remote origin || true
+    grep -Eq '^call ls-remote [0-9]* [0-9]* term$' "$R/t/w/calls"
+    if [ -n "${EPOCHREALTIME:-}" ]; then
+        [ "$(awk '$1 == "call" && ($3 == "" || $4 < $3)' "$l" "$R/t/w/calls" | wc -l)" -eq 0 ]
+    fi
+}
+
+@test "#1210 leg diagnostics: _sync_fail prints SYNC_LINE and the timestamped calls log, and fails" {
+    local w
+    w="$(sync_git_wrapper "$R/d/w" log)"
+    "$w" -C "$SYNC_B" rev-parse HEAD >/dev/null
+    SYNC_LINE='marker 1210'
+    run _sync_fail "$R/d/w"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"SYNC_LINE=marker 1210"* ]]
+    [[ "$output" == *"calls log ("* ]]
+    grep -Eq '^call rev-parse [0-9]* [0-9]* 0$' <<< "$output"
+}
+
 @test "#1148 push bounded by what is left of the budget" {
     sync_commit "$SYNC_B" b.txt b 'B: b'
     o="$(git -C "$SYNC_ORIGIN" rev-parse refs/heads/main)"
@@ -568,11 +631,27 @@ _release() { : > "$BATS_TEST_TMPDIR/stop-$1"; wait "$HOLD_PID" || true; }   # by
     [ "$(_calls "$R/b/w" push)" = 0 ]
     sync_fixture "$R/c"; sync_other a.txt 'from A' 'A: a.txt'       # leg c: diverged, no time left to push
     sync_commit "$SYNC_B" b.txt b 'B: b'
-    DEVAGENT_GIT="$(sync_git_wrapper "$R/c/w" slow:fetch=2.2)"
-    sync_run "$SYNC_B_DOC" Issue-7 3
-    [ "$SYNC_REASON" = budget ]; [ "$SYNC_OUTCOME" = skipped ]
-    [[ "$SYNC_LINE" == *"before the push; origin/main is merged into main here, not yet pushed"* ]]
-    [ "$(git -C "$SYNC_B" log -1 --format=%s)" = "devdoc: merge origin/main into main (Issue-7 cleanup)" ]
+    # leg c: diverged; cat-file -e, the one unbounded call between the fetch and
+    # the hold, outlasts the budget, so under 1 s is left at the push however long
+    # the calls before the fetch took (#1210)
+    o="$(git -C "$SYNC_ORIGIN" rev-parse refs/heads/main)"
+    DEVAGENT_GIT="$(sync_git_wrapper "$R/c/w" slow:cat-file=3)"
+    sync_run "$SYNC_B_DOC" Issue-7 3 || _sync_fail "$R/c/w"
+    if [ -n "${EPOCHREALTIME:-}" ]; then                             # o: dl to the fetch's start (dl ~ the end of the rev-parse before the 2nd remote)
+        awk '$1 != "call" { next }
+             $2 == "rev-parse" && r < 2 { e = $4 }
+             $2 == "remote" { if (++r == 2) d = e }
+             $2 == "fetch" && f == "" { f = $3 }
+             END { if (d != "" && f != "") printf "# leg c: o=%.3f left_at_fetch=%.3f\n", (f - d) / 1e6, 3 - (f - d) / 1e6 }' \
+            "$R/c/w/calls" >&3 || true
+    fi
+    [ "$SYNC_REASON" = budget ] || _sync_fail "$R/c/w"
+    [ "$SYNC_OUTCOME" = skipped ] || _sync_fail "$R/c/w"
+    [[ "$SYNC_LINE" == *"before the push; origin/main is merged into main here, not yet pushed"* ]] || _sync_fail "$R/c/w"
+    [ "$(_calls "$R/c/w" push)" = 0 ] || _sync_fail "$R/c/w"
+    [ "$(git -C "$SYNC_ORIGIN" rev-parse refs/heads/main)" = "$o" ] || _sync_fail "$R/c/w"
+    [ "$(git -C "$SYNC_B" log -1 --format=%s)" = "devdoc: merge origin/main into main (Issue-7 cleanup)" ] || _sync_fail "$R/c/w"
+    [ "$(git -C "$SYNC_B" rev-parse HEAD^2)" = "$o" ] || _sync_fail "$R/c/w"
 }
 
 @test "#1148 failing git command named, lock released" {
