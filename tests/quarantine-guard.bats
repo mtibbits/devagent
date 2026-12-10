@@ -549,7 +549,7 @@ _tree_sha() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum 
 @test "guard: no undeclared caller is refused for a scan pick or touches it (#1047)" {
   # Every script that carries a guard line is either a case here or a named
   # exemption, so a new guarded script fails this test until it is classified.
-  local exempt="revise sync hold resume preship-deferred"
+  local exempt="revise sync hold answer resume preship-deferred"
   # Exact statuses, the same on the baseline (23be8ddf) and with this change.
   local -A want=(
     [next]=1 [switch]=0 [stuck]=1 [unstuck]=1 [park]=1 [cleanup]=1 [commit]=1 [ship]=1
@@ -640,12 +640,12 @@ _refusal() {
   ./Issue-7:branch|./Issue-7:commit) echo '*issue dir not found:*' ;;
   ./Issue-7:claims-check|./Issue-7:comments|./Issue-7:evidence-stamp|./Issue-7:oneshot-zerodiff|./Issue-7:preship-deferred|./Issue-7:run-suite)
     echo "*issue arg './Issue-7' is not a valid issue id*" ;;
-  ./Issue-7:hold) echo '*refused (usage)*' ;;
+  ./Issue-7:hold|./Issue-7:answer) echo '*refused (usage)*' ;;
   ./Issue-7:park|./Issue-7:spike) echo "*invalid issue id './Issue-7'*" ;;
   ./Issue-7:revise) echo '' ;;
   round-2:branch|round-2:comments|round-2:commit|round-2:park|round-2:spike|round-2:revise) echo '*issue dir not found: */round-2*' ;;
   round-2:claims-check|round-2:evidence-stamp|round-2:preship-deferred|round-2:run-suite) echo '*no issue directory for round-2*' ;;
-  round-2:hold) echo '*the issue has no checklist*' ;;
+  round-2:hold|round-2:answer) echo '*the issue has no checklist*' ;;
   round-2:oneshot-zerodiff) echo '*no issue to check*round-2*' ;;
   *:resume) echo "*'$1' not parked for wid*" ;;
   *:wbs-estimate) echo '*no issue resolved for wid*' ;;
@@ -660,6 +660,7 @@ _refusal() {
   # argument; sync is exempt (its third argument is its own slot, it takes no id).
   local -A argv=(
     [analyze]="wid %s" [analyze-static]="wid %s" [analyze-shellcheck]="wid %s" [analyze-sanitizers]="wid %s"
+    [answer]="wid %s 01 a"
     [branch]="wid %s" [cleanup]="wid %s" [commit]="wid %s" [comments]="wid %s" [evidence-stamp]="wid %s"
     [hold]="wid %s --step scope --no-ask" [oneshot-zerodiff]="wid %s" [claims-check]="wid %s"
     [mergemr]="wid %s" [park]="wid %s" [mergetoall]="wid %s" [preship-verified-head]="pin wid %s"
@@ -690,7 +691,7 @@ _refusal() {
     done
   done
   [ -z "$bad" ] || { echo "census:$bad" >&2; return 1; }
-  [ "$ran" -eq 56 ]
+  [ "$ran" -eq 58 ]
 }
 
 @test "guard: a slot value outside the id charset is checked, not skipped (#1047)" {

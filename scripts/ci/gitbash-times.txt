@@ -26,12 +26,16 @@
 # Linux 9s and 1s, times 248/65). bare-issue-number.bats (#1098): 739 python3 starts at
 # #1098's U2 price of 0.55s each, about 400s; its Linux time scaled (130s) would undercount
 # them. Replace all three from the PR's first green run.
+# answer.bats and answer-flow.bats (#964): estimates on the same rule (Linux
+# 143.7 s and 14.0 s, scaled by 248/65).
 #
 # Refresh, from a green run of this workflow (every shard's log at once):
 #   gh run view <run-id> -R mtibbits/devagent --log | tr -d '\r' \
 #     | sed -nE 's/.*done: tests\/([^ ]+\.bats) rc=[0-9]+ ([0-9]+)s$/\1 \2/p' | sort
 # Merge rule: a row from the run replaces the matching row; a file the run did not
 # finish keeps its old row; a row whose file is no longer tagged is dropped.
+answer-flow.bats 54
+answer.bats 548
 backend-disk.bats 160
 backend-local.bats 77
 bare-issue-number.bats 400

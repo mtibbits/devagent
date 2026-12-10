@@ -205,7 +205,7 @@ _baseline() {
   [ "$(_hash)" = "$h2" ]
 }
 
-@test "release: revise.sh failing after its block append is recovered by the next pull" {
+@test "release: revise.sh failing after its block append is recovered by the next pull (#1240: and clears the verdict record)" {
   _baseline
   local h h2
   h="$(_hash)"
@@ -238,6 +238,10 @@ WRAP
   _lib 'state_ctx_set_many wid Issue-7 int last_step 9 str last_step_name implement \
     str verified_head abc123 str preship_pin_head def456 str verified_by forward'
   [ "$(_state Issue-7 verified_head)" = abc123 ]
+  # #1240: and the preship record, all eleven keys.
+  _lib 'a=(); for k in "${PRESHIP_RECORD_KEYS[@]}"; do a+=(str "$k" "seeded-$k"); done
+    state_ctx_set_many wid Issue-7 "${a[@]}"'
+  [ "$(_state Issue-7 preship_verdict)" = seeded-preship_verdict ]
   # The next pull finds the new block's draft [ ]: rule 4 reconciles.
   rm "$QB_DIR/revise.half"
   _pull
@@ -250,6 +254,12 @@ WRAP
   [ "$(_state Issue-7 last_step)" = 0 ]
   local k
   for k in last_step_name verified_head preship_pin_head verified_by; do
+    [ -z "$(_state Issue-7 "$k")" ] || { echo "$k=$(_state Issue-7 "$k")" >&2; return 1; }
+  done
+  # #1240: sow rule 4's recovered revise write clears the verdict record.
+  local rk; rk="$(_lib 'printf "%s\n" "${PRESHIP_RECORD_KEYS[@]}"')"
+  [ "$(wc -l <<<"$rk")" -eq 11 ]
+  for k in $rk; do
     [ -z "$(_state Issue-7 "$k")" ] || { echo "$k=$(_state Issue-7 "$k")" >&2; return 1; }
   done
   [ "$(_count "$(_line "$h" "$h2")" "$I7/revisions/r1/comments.md")" = 1 ]

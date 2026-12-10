@@ -32,6 +32,8 @@ source "$DEVAGENT_ROOT/scripts/lib/trust.sh"
 source "$DEVAGENT_ROOT/scripts/lib/quarantine.sh"
 # shellcheck source=/dev/null
 source "$DEVAGENT_ROOT/scripts/lib/issue-resolve.sh"
+# shellcheck source=lib/preship-report.sh
+source "$DEVAGENT_ROOT/scripts/lib/preship-report.sh"   # #1240: PRESHIP_RECORD_KEYS
 
 # Private die() preserves the "revise:" message prefix; defined after the sources so
 # it shadows io.sh's die (state.sh's internal die calls then carry this prefix too).
@@ -123,6 +125,9 @@ fi
 n_cur=$(revision_current "$PROJECT" "$ISSUE")
 n_new=$((n_cur + 1))
 
+# #1240: both state writes below clear the preship record (verdict + pin keys).
+record_clear=()
+for _k in "${PRESHIP_RECORD_KEYS[@]}"; do record_clear+=(str "$_k" ""); done
 if [[ -n "$RETIER" ]]; then
   # #537 escalation valve: tier promotion is a REVISION (this script owns
   # both halves — the block append AND the issue-keyed state transaction).
@@ -148,7 +153,7 @@ if [[ -n "$RETIER" ]]; then
   # transaction; pending_comments_file deliberately untouched (no comments).
   # #885: verified_head/preship_pin_head reset too — see the comment below (#1125: and verified_by).
   state_ctx_set_many "$PROJECT" "$ISSUE" int revision "$n_new" int last_step 0 str last_step_name "" \
-    str verified_head "" str preship_pin_head "" str verified_by ""
+    str verified_head "" str preship_pin_head "" str verified_by "" "${record_clear[@]}"
   log_append "$issue_dir" revise "retier: ${old_tier:-unknown} → ${RETIER} (revision $n_new)"
   printf 'revise: retier %s → %s (revision %s)\n' "${old_tier:-unknown}" "$RETIER" "$n_new"
 else
@@ -174,8 +179,9 @@ else
   # branch, so mergemr must report rule 10 (no verified head; run preship), not a
   # misleading rule 11 (the new head "was not verified" against a stale record).
   # #1125: verified_by (forward's mark, read by mergemr rule 17) goes with it.
+  # #1240: the preship verdict record and the three pin keys go with them.
   state_ctx_set_many "$PROJECT" "$ISSUE" int revision "$n_new" str pending_comments_file "$prev_comments" int last_step 0 str last_step_name "" \
-    str verified_head "" str preship_pin_head "" str verified_by ""
+    str verified_head "" str preship_pin_head "" str verified_by "" "${record_clear[@]}"
 
   k=$(grep -c '^### @' "$prev_comments" || true)
   # #75: route through log_append so the entry lands inside the `## Log` section,

@@ -102,7 +102,9 @@ C="$REPO/commands"
   F="$REPO/skills/next/SKILL.md"
   local line
   line="$(awk '/^---$/{c++; next} c>=2{print}' "$F" | grep -F '`ASK: <path>`')"
-  grep -qF '`UNFINISHED ANSWER:` / `UNREADABLE QUESTION:` are stops: relay the path and stop; never run the printed `Finish:` line yourself.' <<< "$line"
+  # #964: the session may run the Finish: line, which records nothing new, only
+  # when it is interactive.
+  grep -qF '`UNREADABLE QUESTION:` is a stop: relay the path and stop. `UNFINISHED ANSWER:` too; interactive, you may run `scripts/answer.sh` with its `Finish:` arguments.' <<< "$line"
 }
 
 # --- #962: the question STUCK, its answer line and Standing answers are documented --
@@ -127,7 +129,8 @@ C="$REPO/commands"
   grep -qF 'question STUCK' "$REPO/commands/sync.md"
   grep -qF 'question STUCK' "$REPO/commands/reap.md"
   ! grep -qF 'pull emits none of these codes' "$REPO/commands/pull.md" || false
-  # The manual clear (until #964) that tests/hold-guards.bats "manual clear" runs.
+  # The manual clear (dropping a question unanswered) that tests/hold-guards.bats
+  # "manual clear" runs.
   local O="$REPO/skills/next/references/operator-questions.md"
   grep -qF 'scripts/checklist-log.sh" <issue-dir> <step>' "$O"
   grep -qF "scripts/checklist-mark.sh\" <issue-dir> <N> ' ' <step>" "$O"
@@ -310,4 +313,79 @@ SCRIPT_DOCS="analyze branch catchup cleanup comments commit depends history merg
   done
   [ -z "$bad" ] || { echo "no sentence:$bad" >&2; false; }
   [ "$n" -eq 16 ]
+}
+
+# --- #964: the answer, in each of its homes -------------------------------------
+@test "#964 docs state the answer block, the in-session form and the finish line" {
+  local R="$REPO/skills/next/references/operator-questions.md" s53 s73 s76 cl
+  s53="$(_spec_sec 5.3)"
+  s73="$(_spec_sec 7.3)"
+  s76="$(_spec_sec 7.6)"
+  # §5.3: the block, label plus padding 13 columns, and the log entries.
+  grep -qF 'Option:      <id> | (none)' <<< "$s53"
+  grep -qF 'Text:        <one line> | (none)' <<< "$s53"
+  grep -qF 'By:          operator | in session' <<< "$s53"
+  grep -qF 'Action:      <tag> <value> done <ISO 8601>' <<< "$s53"
+  grep -qF 'Notified:    <ISO 8601>' <<< "$s53"
+  grep -qF -- '- <ts>  answer: answered question <NN> (<option-id>|text)[ in session]; resume|no resume' <<< "$s53"
+  grep -qF -- '- <ts>  answer: question <NN> action <tag> <value> done' <<< "$s53"
+  # §7.3: the answered line's detail.
+  grep -qF 'operator question <NN> at <step>; answered <option-id>|(text); resume|no resume' <<< "$s73"
+  # §7.6: the grammar and every exit.
+  grep -qF 'answer.sh <project> <issue> [<NN>] [<option-id>] [--text-file <path>] [--in-session]' <<< "$s76"
+  grep -qF 'answer.sh <project> <issue> <NN> --finish' <<< "$s76"
+  local e
+  for e in 0 1 2 3 4 5; do
+    grep -qE "^- \`$e\`" <<< "$s76" || { echo "§7.6: no exit $e" >&2; return 1; }
+  done
+  # The reference: the in-session forms as the session runs them, and --finish.
+  grep -qF 'bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer.sh" <project> <issue> <NN> <option-id> --in-session' "$R"
+  grep -qF 'bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer.sh" <project> <issue> <NN> --text-file <path> --in-session' "$R"
+  grep -qF 'bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer.sh" <project> <issue> <NN> --finish' "$R"
+  grep -qF 'never an option the operator did not choose' "$R"
+  # The command pages.
+  grep -qF 'disable-model-invocation: true' "$C/answer.md"
+  grep -qF -- '--in-session' "$C/answer.md"
+  grep -qF -- '--finish' "$C/answer.md"
+  grep -qF '/devagent:answer' "$C/resume.md"
+  grep -qF '/devagent:answer' "$C/where.md"
+  # README, the requirement and the changelog entry.
+  grep -qF '/devagent:answer' "$REPO/README.md"
+  grep -qF 'the answer (#964) appends `answered` lines' "$REPO/docs/requirements.md"
+  cl="$(changelog_text "$REPO")"
+  grep -qF '(#964)' <<< "$cl"
+  grep -qF '/devagent:answer' <<< "$cl"
+}
+
+# --- #964: no doc still says the answer is to come --------------------------------
+# Every line under the public doc roots that names #964 must be one of these, which
+# state what #964 delivered (spec history, the launcher table, the command row).
+# A line that says the answer "arrives with" or is needed "until" #964 fails here.
+@test "#964 token guard: every line naming #964 under README, docs, skills and commands is allow-listed" {
+  local hit stray="" a ok
+  local -a allowed=()
+  # File, " :: ", then the whole line.
+  mapfile -t allowed <<'ALLOWED'
+docs/requirements.md ::   the hold (#962) appends `hold` lines and the answer (#964) appends `answered` lines;
+docs/specs/2026-05-19-devagent-plugin-design.md :: (`question_answered`). The answer (#964) writes the block, in the format
+docs/specs/2026-05-19-devagent-plugin-design.md :: **The answer block (#964).** `scripts/answer.sh` (§7.6) appends it to the
+docs/specs/2026-05-19-devagent-plugin-design.md :: | `/devagent:answer <project> <issue> [NN] [<option-id>] [--text-file <path>]`, `/devagent:answer <project> <issue> NN --finish` | Records the operator's answer to an operator question (a question STUCK or an open record) and puts the held step back in line; operator-only (`disable-model-invocation: true`, refused when unattended). Grammar, order and exits: §7.6 Standing answers (#964) |
+docs/specs/2026-05-19-devagent-plugin-design.md :: The hold (#962) writes `hold` lines and the answer (#964) `answered` lines.
+docs/specs/2026-05-19-devagent-plugin-design.md :: | `answered` | the operator answered | the answered record's path | the answer (#964) | when `detail` ends in `; resume`, resume the issue and, if the resume succeeds, run it; when it ends in `; no resume` or in anything else, only tell the operator |
+docs/specs/2026-05-19-devagent-plugin-design.md :: **The `answered` line (#964).** `scripts/answer.sh` appends it once `Done:`
+docs/specs/2026-05-19-devagent-plugin-design.md :: The answer command (#964) refuses to run in a marked session, with or
+docs/specs/2026-05-19-devagent-plugin-design.md :: already holds it (#964's answer command holds it for the whole answer) calls
+docs/specs/2026-05-19-devagent-plugin-design.md :: **The answer (#964).** `scripts/answer.sh` (the operator's
+ALLOWED
+  while IFS= read -r hit; do
+    ok=0
+    for a in "${allowed[@]}"; do
+      [ "$hit" != "$a" ] || { ok=1; break; }
+    done
+    (( ok )) || stray+="$hit"$'\n'
+  done < <(cd "$REPO" && grep -rF '#964' README.md docs skills commands | sed 's/:/ :: /')
+  # Positive control: the sweep sees the lines that must stay.
+  [ "${#allowed[@]}" -eq 10 ]
+  [ "$(cd "$REPO" && grep -rF '#964' README.md docs skills commands | wc -l | tr -d ' ')" -eq 10 ]
+  [ -z "$stray" ] || { printf 'not allow-listed:\n%s' "$stray" >&2; false; }
 }
