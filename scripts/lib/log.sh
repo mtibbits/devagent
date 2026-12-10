@@ -17,6 +17,11 @@ log_append() {
   if [[ "$msg" == *$'\n'* ]]; then
     die "log_append: message must be a single line"
   fi
+  # #965: a carriage return in the message is written as a space. A reader that
+  # takes a lone CR for a line break would otherwise see the text after it as a
+  # line of its own (a forged `grant:` line). checklist-log.sh refuses one
+  # before it gets here; the other callers pass tool output that may hold one.
+  msg="${msg//$'\r'/ }"
   # #965: a line break or a carriage return in the step name would open a
   # second line under a name of the caller's choosing (a forged `grant:` line).
   if [[ "$step" == *$'\n'* || "$step" == *$'\r'* ]]; then

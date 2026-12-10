@@ -483,11 +483,16 @@ _req() {
   grep -qF '[grant: <scope> +<N>]' "$R"
   grep -qF 'never the slash command' <<< "$fR"
   grep -qF 'the questions cannot be listed, the capture has no finished answer of that number' <<< "$fR"
-  # A refusal's rule prints its placeholders as they stand; the reader fills them in.
+  # The reference quotes each capture and notify-only rule as hold.sh holds it;
+  # a capture's refusal fills in the call's project and slug.
   rule="$(sed -n "s/^  \[capture-stuck\]='\(.*\)'\$/\1/p" "$REPO/scripts/hold.sh")"
   [[ "$rule" == *'/devagent:answer <project> --capture <slug>,'* ]]
   grep -qxF "    hold.sh: refused (capture-stuck): $rule" "$R"
-  grep -qF 'prints `<project>` and `<slug>` as they stand' <<< "$fR"
+  grep -qF 'The refusal prints the call'"'"'s project and slug in place of `<project>` and `<slug>`' <<< "$fR"
+  grep -qxF '    hold.sh: refused (capture-unfinished): the capture'"'"'s question STUCK has an unfinished answer; finish it with /devagent:answer <project> --capture <slug> <NN> --finish' "$R"
+  rule="$(sed -n "s/^  \[notify-pending\]='\(.*\)'\$/\1/p" "$REPO/scripts/hold.sh")"
+  [[ "$rule" == *', <path>: '* ]]
+  grep -qxF "    hold.sh: refused (notify-pending): $rule" "$R"
   grep -qF '"the issue" is the capture' <<< "$fR"
 
   # The command pages.

@@ -208,6 +208,21 @@ _nq_ask() {
 # retry after a line that was not sent.
 _resend() { _interactive --notify-only --step "$1" --no-ask; }
 
+# _nq_other <step> [<args>...]: a notify-only question with another text
+# (round 5), from the operator's own session, or the unattended way when
+# NQ_UNATTENDED is set.
+_nq_other() {
+  local s="$1"
+  shift
+  _q "$(Q)"
+  sed -i 's/^Proceed with round 4?$/Proceed with round 5?/' "$(Q)"
+  if [ -n "${NQ_UNATTENDED:-}" ]; then
+    _unattended --notify-only --step "$s" --reason r --question-file "$(Q)" "$@"
+  else
+    _interactive --notify-only --step "$s" --reason r --question-file "$(Q)" "$@"
+  fi
+}
+
 # _held: Issue-7 held on a real question at improve (the hold of #962,
 # unattended), so parked, with question 01 in STUCK. A copy of tests/answer.bats's.
 _held() {
@@ -436,7 +451,7 @@ _records() { ( cd "$D/questions" && printf '%s ' *.md ); }
   [ ! -e "$D/questions/.lock" ]
 }
 
-@test "interactive: an open record with Blocking: no, no line, exit 3; a second ask writes a second record" {
+@test "interactive: an open record with Blocking: no, no line, exit 3; the same ask re-asks it and another is refused notify-pending" {
   local rec="$D/questions/01-improve.md" sum
   _nq_ask improve
   [ "$status" -eq 3 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
@@ -449,13 +464,28 @@ _records() { ( cd "$D/questions" && printf '%s ' *.md ); }
   # It is not a blocking ask: the hold's finder does not see it.
   [ -z "$(question_open_record "$D" improve)" ]
   sum="$(_sha "$rec")"
+  # The same question again: the open record is asked again, and nothing is written.
   _nq_ask improve
   [ "$status" -eq 3 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
-  [ "$output" = "$D/questions/02-improve.md" ]
-  [ "$(sed -n 2p "$D/questions/02-improve.md")" = "Blocking:    no" ]
+  [ "$output" = "$rec" ]
   [ "$(_sha "$rec")" = "$sum" ]
-  [ "$(_records)" = "01-improve.md 02-improve.md " ]
+  [ "$(_records)" = "01-improve.md " ]
   [ "$(_lines)" = 0 ]
+  # Another question at the step, in both modes: refused, and nothing is written,
+  # so the door, which reads the step's newest answer, never passes one over.
+  local before m
+  before="$(_snap)"
+  for m in "" 1; do
+    NQ_UNATTENDED="$m" _nq_other improve
+    _refused notify-pending || { echo "marker=$m" >&2; return 1; }
+    [ "$stderr" = "hold.sh: refused (notify-pending): the step already has a notify-only question whose answer is not yet acted on, $rec: answer it, or act on its answer, first, or ask the new one at another step name" ]
+    [ -z "$output" ]
+    [ "$(_snap)" = "$before" ]
+  done
+  # At another step it is a new record.
+  _nq_other reap
+  [ "$status" -eq 3 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$D/questions/02-reap.md" ]
 }
 
 @test "fallback: --no-ask with no question file sends the line for the open record and writes no second record" {
@@ -485,10 +515,9 @@ _records() { ( cd "$D/questions" && printf '%s ' *.md ); }
   _resend commit
   _refused no-question
   [ "$(_snap)" = "$before" ]
-  # With two open, the line names the higher number.
-  _nq_ask improve
-  [ "$status" -eq 3 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
-  [ "$output" = "$D/questions/02-improve.md" ]
+  # With two open (one made by hand: hold.sh keeps one open per step), the
+  # line names the higher number.
+  cp "$rec" "$D/questions/02-improve.md"
   n0="$(_lines)"
   _resend improve
   [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
@@ -512,21 +541,52 @@ _records() { ( cd "$D/questions" && printf '%s ' *.md ); }
   [ "$(_snap)" = "$before" ]
 }
 
-@test "script use: --no-ask with a question file writes a new record and its line beside an open one" {
-  local sum n0
+@test "script use: --no-ask with the same question file over an open record sends its line and writes no record; another is refused" {
+  local sum n0 before
   _nq_ask improve
   [ "$status" -eq 3 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
   sum="$(_sha "$D/questions/01-improve.md")"
   n0="$(_lines)"
   _nq_ask improve --no-ask
   [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
-  [ "$output" = "$D/questions/02-improve.md" ]
-  [ "$(sed -n 2p "$D/questions/02-improve.md")" = "Blocking:    no" ]
-  [ "$(_records)" = "01-improve.md 02-improve.md " ]
+  [ "$output" = "$D/questions/01-improve.md" ]
+  [ "$(_records)" = "01-improve.md " ]
   [ "$(_sha "$D/questions/01-improve.md")" = "$sum" ]
   [ "$(_lines)" -eq $((n0 + 1)) ]
-  [ "$(_field question)" = "$(_native "$D/questions/02-improve.md")" ]
-  [ "$(_field detail)" = "notify-only question 02 at improve" ]
+  [ "$(_field question)" = "$(_native "$D/questions/01-improve.md")" ]
+  [ "$(_field detail)" = "notify-only question 01 at improve" ]
+  before="$(_snap)"
+  _nq_other improve --no-ask
+  _refused notify-pending
+  [ -z "$output" ]
+  [ "$(_snap)" = "$before" ]
+}
+
+@test "two questions at one step: the second waits until the first answer is acted on, so the door passes no answer over" {
+  local rec1="$D/questions/01-improve.md" rec2="$D/questions/02-improve.md" before
+  _nq improve
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$rec1" ]
+  run --separate-stderr "$S/answer.sh" toy Issue-7 01 a
+  [ "$status" -eq 0 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
+  # Answered, not yet acted on: the door returns it, and a new question waits.
+  run --separate-stderr "$S/answer-for-step.sh" toy Issue-7 improve --notify-only
+  [ "$status" -eq 0 ]
+  [ "$output" = "$rec1"$'\t'a ]
+  before="$(_kept)"
+  NQ_UNATTENDED=1 _nq_other improve
+  _refused notify-pending
+  [[ "$stderr" == *", $rec1: "* ]]
+  [ -z "$output" ]
+  [ "$(_kept)" = "$before" ]
+  # Acted on: the door returns nothing, and the new question is asked.
+  run "$S/checklist-log.sh" "$D" improve "acted on question 01 (a)"
+  [ "$status" -eq 0 ] || { echo "rc=$status out=$output" >&2; return 1; }
+  run --separate-stderr "$S/answer-for-step.sh" toy Issue-7 improve --notify-only
+  [ -z "$output" ]
+  NQ_UNATTENDED=1 _nq_other improve
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$rec2" ]
 }
 
 # ---- the library's two functions (Task 4) ------------------------------------

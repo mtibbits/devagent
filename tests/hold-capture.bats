@@ -164,7 +164,7 @@ _block() {
 }
 
 @test "capture question: a second question, a bad slug, a missing draft.md and a bad --run are refused and write nothing" {
-  local before slug r m n=0
+  local before slug r m s n=0
   _cheld
   mkdir -p "$DEVDOC/Captures/nodraft"
   before="$(_snap)"
@@ -172,7 +172,7 @@ _block() {
   for m in "" 1; do
     DEVAGENT_UNATTENDED="$m" run --separate-stderr "$S/hold.sh" toy --capture idea --step premise --reason r --question-file "$(Q)"
     _refused capture-stuck || { echo "marker=$m" >&2; return 1; }
-    [ "$stderr" = "hold.sh: refused (capture-stuck): the capture already has a STUCK: answer it with /devagent:answer <project> --capture <slug>, or remove a STUCK that is no question" ]
+    [ "$stderr" = "hold.sh: refused (capture-stuck): the capture already has a STUCK: answer it with /devagent:answer toy --capture idea, or remove a STUCK that is no question" ]
     [ -z "$output" ]
     [ "$(_snap)" = "$before" ]
     n=$((n + 1))
@@ -203,6 +203,13 @@ _block() {
   _refused step-name
   [ -z "$output" ]
   [ "$(_snap)" = "$before" ]
+  # The two names checklist-log.sh reserves.
+  for s in grant round; do
+    _cu --capture idea --step "$s" --run r3 --reason r --question-file "$(Q)"
+    _refused step-name || { echo "step=$s" >&2; return 1; }
+    [ -z "$output" ]
+    [ "$(_snap)" = "$before" ]
+  done
 }
 
 @test "capture question: the checks run in the order capture, step name, run, reason, question file, and write nothing" {
@@ -249,14 +256,14 @@ _block() {
   [ "$(_snap)" = "$before" ]
 }
 
-@test "capture-stuck: a plain STUCK, an answered question STUCK and one with no number are refused in both modes and write nothing" {
+@test "capture-stuck: a plain STUCK, a done question STUCK and one with no number are refused in both modes and write nothing" {
   local kind m before n=0
   _cheld
   cp "$CAP/STUCK" "$BATS_TEST_TMPDIR/stuck.was"
-  for kind in plain answered no-number; do
+  for kind in plain finished no-number; do
     case "$kind" in
       plain)     printf 'Step:        - crrf\nReason:      x\n' > "$CAP/STUCK" ;;
-      answered)  cp "$BATS_TEST_TMPDIR/stuck.was" "$CAP/STUCK"; _block "$CAP/STUCK" a "(none)" ;;
+      finished)  cp "$BATS_TEST_TMPDIR/stuck.was" "$CAP/STUCK"; _block "$CAP/STUCK" a "(none)" 2026-12-10T00:00:00 ;;
       no-number) grep -v '^/devagent:answer ' "$BATS_TEST_TMPDIR/stuck.was" > "$CAP/STUCK" ;;
     esac
     before="$(_snap)"
@@ -270,6 +277,42 @@ _block() {
     done
   done
   [ "$n" -eq 6 ]
+}
+
+@test "capture-unfinished: a question STUCK whose answer is unfinished is refused with its finish line, in both modes, and nothing is written" {
+  local m before n=0
+  _cheld
+  _block "$CAP/STUCK" a "(none)"
+  before="$(_snap)"
+  for m in "" 1; do
+    _cquestion
+    DEVAGENT_UNATTENDED="$m" run --separate-stderr "$S/hold.sh" toy "${CQ[@]}"
+    _refused capture-unfinished || { echo "marker=$m" >&2; return 1; }
+    [ "$stderr" = "hold.sh: refused (capture-unfinished): the capture's question STUCK has an unfinished answer; finish it with /devagent:answer toy --capture idea 01 --finish" ]
+    [ -z "$output" ]
+    [ "$(_snap)" = "$before" ] || { echo "marker=$m wrote" >&2; return 1; }
+    n=$((n + 1))
+  done
+  [ "$n" -eq 2 ]
+}
+
+@test "capture-stuck: another question at the same step over its unanswered STUCK is refused in both modes; the same one is a re-run" {
+  local m before n=0 other="$BATS_TEST_TMPDIR/other.md"
+  _cheld
+  sed 's/^Proceed with round 4?$/Proceed with round 5?/' "$(Q)" > "$other"
+  run ! cmp -s "$(Q)" "$other"
+  before="$(_snap)"
+  for m in "" 1; do
+    DEVAGENT_UNATTENDED="$m" run --separate-stderr "$S/hold.sh" toy --capture idea --step crrf --run r4 --reason other --question-file "$other"
+    _refused capture-stuck || { echo "marker=$m" >&2; return 1; }
+    [ -z "$output" ]
+    [ "$(_snap)" = "$before" ] || { echo "marker=$m wrote" >&2; return 1; }
+    n=$((n + 1))
+  done
+  [ "$n" -eq 2 ]
+  # The same question again is a re-run: the line is sent again, the STUCK stays.
+  _cheld
+  [ "$output" = "$CAP/STUCK" ]
 }
 
 @test "capture-stuck: a STUCK that appears before the publish is refused and is left as it was" {
@@ -600,13 +643,14 @@ SH
 # ---- numbering and the subagent's ask ----------------------------------------
 
 @test "numbering: a capture counts its own questions" {
-  # Issue-7 has the records 01 and 02 (two notify-only questions at improve).
+  # Issue-7 has the records 01 and 02 (notify-only questions at improve and reap).
+  local s
   _cq
-  for _ in 1 2; do
-    DEVAGENT_UNATTENDED=1 run --separate-stderr "$S/hold.sh" toy Issue-7 --notify-only --step improve --reason r --question-file "$(Q)"
+  for s in improve reap; do
+    DEVAGENT_UNATTENDED=1 run --separate-stderr "$S/hold.sh" toy Issue-7 --notify-only --step "$s" --reason r --question-file "$(Q)"
     [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
   done
-  [ -f "$D/questions/02-improve.md" ]
+  [ -f "$D/questions/02-reap.md" ]
   _cheld
   [ "$(question_number_of "$CAP/STUCK")" = 01 ]
   [ "$(_field detail)" = "capture question 01 at crrf" ]
@@ -620,9 +664,9 @@ SH
   [ "$(_field detail)" = "capture question 02 at crrf" ]
   [ "$(_records)" = "01-crrf.md " ]
   # The issue's own count is where it was: its next question is 03.
-  DEVAGENT_UNATTENDED=1 run --separate-stderr "$S/hold.sh" toy Issue-7 --notify-only --step improve --reason r --question-file "$(Q)"
+  DEVAGENT_UNATTENDED=1 run --separate-stderr "$S/hold.sh" toy Issue-7 --notify-only --step prune --reason r --question-file "$(Q)"
   [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
-  [ "$output" = "$D/questions/03-improve.md" ]
+  [ "$output" = "$D/questions/03-prune.md" ]
 }
 
 @test "subagent ask: a caller whose hold.sh --capture exits 3 hands back ASK: and the recorded reply answers that record" {

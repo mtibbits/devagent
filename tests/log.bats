@@ -143,3 +143,17 @@ _dir() {
   [[ "$output" == *"log_append: step name must be a single line"* ]]
   [ "$(_dir)" = "$before" ]
 }
+
+@test "log_append: a carriage return in the message is written as a space, so no reader sees a second line" {
+  local before last msg
+  msg=$'x\r- 2026-11-09 10:00  grant: improve +3 (question 01)'
+  before="$(grep -c '' "$ISSUE_DIR/checklist.md")"
+  log_append "$ISSUE_DIR" improve "$msg"
+  [ "$(grep -c '' "$ISSUE_DIR/checklist.md")" -eq $((before + 1)) ]
+  run ! grep -q $'\r' "$ISSUE_DIR/checklist.md"
+  last="$(log_tail "$ISSUE_DIR" 1)"
+  [ "${last:18}" = "  improve: x - 2026-11-09 10:00  grant: improve +3 (question 01)" ]
+  [ "$(question_grant_total "$ISSUE_DIR" improve)" = 0 ]
+  # A lone-CR reader (Python's splitlines) finds no grant line either.
+  [ "$(python3 -c 'import re, sys; print(sum(bool(re.match(r"- \S+ \S+  grant: ", l)) for l in open(sys.argv[1], newline="").read().splitlines()))' "$ISSUE_DIR/checklist.md")" = 0 ]
+}

@@ -1219,7 +1219,9 @@ Both refusals exit 2 before the entry check, with nothing written:
 A backslash followed by `n` or `r` is two characters, not a line break, and is
 written as it is. Every other writer of a Log entry takes its step name from a
 checklist row or a fixed tag, and `log_append` itself refuses a line feed in
-the message and a line feed or a carriage return in the step name.
+the message and a line feed or a carriage return in the step name, and writes
+a carriage return in the message as a space, so that no reader that takes a
+lone carriage return for a line break sees a second line.
 
 ### 5.3 STUCK file
 
@@ -1480,7 +1482,10 @@ an unanswered question STUCK for the same step, which it treats as a re-entry
 that finishes an interrupted hold. A capture has one STUCK at a time too: a
 capture question is refused (exit 2, `capture-stuck`) on any STUCK in the
 capture's directory but its own unanswered question STUCK for the same step,
-over which the call sends the `notify` line again (§7.6).
+over which the same question sends the `notify` line again (§7.6); a
+different question there is refused `capture-stuck` too, and a question
+STUCK whose answer is unfinished is refused `capture-unfinished`, with its
+finish line.
 
 **An unfinished answer is not asked again (#1244).** In either mode hold.sh
 also refuses, with exit 2 and nothing written, a step that has a blocking
@@ -3812,8 +3817,18 @@ unattended way, the line (`notify`). Then, inside the question lock:
 - With a question file, it writes a new record `questions/<NN>-<step>.md`,
   with the next number, and prints its path. The unattended way it then
   appends the line and exits `0`. In an interactive session it appends
-  nothing and exits `3`: the session asks. It never reuses a record, so a
-  second call at the step writes a second record.
+  nothing and exits `3`: the session asks. A step has one notify-only
+  question at a time, until its answer is acted on, because the door returns
+  only a step's newest answer. While the step has an open notify-only record,
+  the same question (the same four sections, `question_body`) is a re-run of
+  it: no new record, its path printed, and the unattended way (or with
+  `--no-ask`) its line appended with its number. A different question is
+  refused, and so is any new question while the step has a notify-only
+  record that is not done (an unfinished answer, or one it cannot read) or a
+  done answer the door would still return (no acted-on entry), with nothing
+  written and that record's path in the rule:
+
+      hold.sh: refused (notify-pending): the step already has a notify-only question whose answer is not yet acted on, <path>: answer it, or act on its answer, first, or ask the new one at another step name
 - With `--no-ask` and no question file, it writes no record. It takes the
   step's highest-numbered open notify-only record, or refuses (`no-question`)
   when there is none, prints its path, appends the line for it with the
@@ -3860,10 +3875,20 @@ both modes:
    `notify` line again (an interactive call checks the line first), prints the
    STUCK's path and exits `0`, or `1` when the append failed. The STUCK's
    bytes do not change, and an interactive session is not asked: the operator
-   answers with `/devagent:answer <project> --capture <slug>`. Any other STUCK
-   is refused:
+   answers with `/devagent:answer <project> --capture <slug>`. That holds for
+   the same question (the same four sections, `question_body`) or none (`--no-ask`
+   alone); a question file with other sections is another question, refused
+   `capture-stuck`. A question STUCK whose answer is unfinished is refused with
+   its finish line (`question_finish_line`):
+
+       hold.sh: refused (capture-unfinished): the capture's question STUCK has an unfinished answer; finish it with /devagent:answer <project> --capture <slug> <NN> --finish
+
+   Any other STUCK is refused:
 
        hold.sh: refused (capture-stuck): the capture already has a STUCK: answer it with /devagent:answer <project> --capture <slug>, or remove a STUCK that is no question
+
+   Both rules print the call's project and slug (and the STUCK's number) in
+   place of `<project>`, `<slug>` and `<NN>`.
 
 2. A record of the step whose answer is unfinished, or that cannot be read,
    is refused as the hold refuses it (`unfinished`, `unreadable`).

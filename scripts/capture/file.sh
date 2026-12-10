@@ -185,7 +185,8 @@ if question_present "${cap_dir}"; then
   if [[ "${_q_rc}" -eq 0 ]]; then
     _q_report="$(question_report_capture "${_proj:-<project>}" "${SLUG}" "${cap_dir}" "  ")" || _q_rc=2
   fi
-  if [[ "${_q_rc}" -eq 2 ]]; then
+  # Only 1 (nothing waits) files: any status but 0 and 1 is "cannot tell".
+  if [[ "${_q_rc}" -ne 0 && "${_q_rc}" -ne 1 ]]; then
     echo "file.sh: cannot list the questions of ${cap_dir}; check its permissions, then file again; nothing was filed" >&2
     exit 3
   fi

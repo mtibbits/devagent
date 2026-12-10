@@ -25,9 +25,12 @@
 # notify-only question: with a question file it writes a new record
 # questions/<NN>-<step>.md whose second header line is `Blocking:    no` and
 # prints its path, then, unattended or --no-ask, appends one `notify` line
-# (exit 0), or, interactive, exits 3 and the session asks. --no-ask with no
-# question file writes no record: it sends the line for the step's open
-# notify-only record. <step> is a row of the active revision block or any
+# (exit 0), or, interactive, exits 3 and the session asks. A step has one
+# notify-only question at a time, until its answer is acted on: over its open
+# record the same question is a re-run (no new record), and any other is
+# refused (`notify-pending`). --no-ask
+# with no question file writes no record: it sends the line for the step's
+# open notify-only record. <step> is a row of the active revision block or any
 # other lower-case name (`Step: - <name>`).
 #
 # --capture <slug> (#965) names a capture draft, `<devdoc>/Captures/<slug>`, in
@@ -39,7 +42,10 @@
 # --no-ask it is the capture's STUCK, with one `notify` line, and its path is
 # printed; interactive it is the open record questions/<NN>-<name>.md, exit 3.
 # A capture has one STUCK at a time: over its own unanswered question STUCK of
-# the step, either mode sends the line again and leaves the STUCK as it is.
+# the step, the same question in either mode sends the line again and leaves
+# the STUCK as it is; another question is refused (`capture-stuck`), and a
+# STUCK whose answer is unfinished is refused with its finish line
+# (`capture-unfinished`).
 #
 # Exits: 0 held (also a completed re-entry), a notice told, or a notify-only
 # or capture question's line sent; 3 ask; 2 refused (`hold.sh: refused (<id>):
@@ -96,16 +102,23 @@ declare -A HOLD_RULE=(
   [no-question]='--no-ask with no question file needs an open record for the step'
   [one-stop]='the issue already has a STUCK; one stop at a time'
   [capture-stuck]='the capture already has a STUCK: answer it with /devagent:answer <project> --capture <slug>, or remove a STUCK that is no question'
+  [capture-unfinished]='the capture'"'"'s question STUCK has an unfinished answer; finish it with <path>'
+  [notify-pending]='the step already has a notify-only question whose answer is not yet acted on, <path>: answer it, or act on its answer, first, or ask the new one at another step name'
   [unfinished]='the step has an unfinished answer; finish it with /devagent:answer … --finish'
   [unreadable]='cannot read <path>; fix it, then retry'
   [notify]='the notifications check refused the hold line'
 )
 
 # _refuse <id> [<path>]: the refusal line, exit 2. With <path>, the rule's
-# `<path>` is replaced by it.
+# `<path>` is replaced by it. Outside the usage line, a rule's `<project>` and
+# `<slug>` are the call's own, once it has a capture.
 _refuse() {
   local rule="${HOLD_RULE[$1]}"
   (( $# < 2 )) || rule="${rule%%<path>*}$2${rule#*<path>}"
+  if [[ "$1" != usage && -n "${capture:-}" ]]; then
+    rule="${rule//<project>/$project}"
+    rule="${rule//<slug>/$capture}"
+  fi
   printf 'hold.sh: refused (%s): %s\n' "$1" "$rule" >&2
   exit 2
 }
@@ -264,6 +277,25 @@ _capture_line() {
           "question=$subject_dir/STUCK" "detail=capture question $1 at $step")
 }
 
+# _notify_pending: inside the lock, before a new notify-only record. Refuses
+# (`notify-pending`) while the step has a notify-only record that is not done
+# (open, unfinished, or one it cannot read) or a done answer the door would
+# still return (answer_for_step --notify-only: not acted on). A list or a log
+# it cannot read exits 1: "cannot tell" is never "nothing pending".
+_notify_pending() {
+  local list state st kind path pend
+  list="$(question_list "$issue_dir")" \
+    || { echo "hold.sh: cannot list the questions of $issue_dir" >&2; exit 1; }
+  while IFS=$'\t' read -r state _ st kind path; do
+    if [[ "$kind" == notify-only && "$st" == "$step" && "$state" != "done" ]]; then
+      _refuse notify-pending "$path"
+    fi
+  done <<< "$list"
+  pend="$(answer_for_step "$issue_dir" "$step" --notify-only)" \
+    || { echo "hold.sh: cannot read the answers of $issue_dir" >&2; exit 1; }
+  [[ -z "$pend" ]] || _refuse notify-pending "${pend%%$'\t'*}"
+}
+
 # _notify_only_line <NN> <record>: the notify-only question's line, into
 # _nline (its fields, for _notify_checked and notify_append).
 _notify_only_line() {
@@ -313,15 +345,20 @@ _capture() {
   fi
   _lock
   # A capture has one STUCK at a time. Its own unanswered question STUCK of
-  # this step was raised the unattended way, so this is a re-run in either
-  # mode: an open record with its number goes, the line is sent again (no log
-  # proves an earlier send, and a second line is harmless) and the STUCK's
-  # bytes stay. Any other STUCK is refused.
+  # this step was raised the unattended way, so the same question again is a
+  # re-run in either mode: an open record with its number goes, the line is
+  # sent again (no log proves an earlier send, and a second line is harmless)
+  # and the STUCK's bytes stay. A question file with other sections is another
+  # question, refused; a question STUCK whose answer is unfinished is refused
+  # with its finish line; any other STUCK is refused.
   kind="$(stuck_kind "$subject_dir")"
   if [[ "$kind" != none ]]; then
     if [[ "$kind" == question && "$(question_step "$stuck")" == "$step" ]] \
        && ! question_answered "$stuck" \
        && nn="$(question_number "$stuck")"; then
+      if (( have_q )) && [[ "$(question_body "$qfile")" != "$(question_body "$stuck")" ]]; then
+        _refuse capture-stuck
+      fi
       # An interactive call sends a line here too, so it checks it here.
       if (( ! unattended )); then
         _capture_line "$nn"
@@ -331,6 +368,10 @@ _capture() {
       rname="${record##*/}"
       [[ "${rname%%-*}" != "$nn" ]] || rm -f "$record"
       _capture_send "$nn"
+    fi
+    if [[ "$kind" == question ]] && _question_scan "$stuck" \
+       && [[ "$_QS_STATE" == unfinished ]] && nn="$(question_number "$stuck")"; then
+      _refuse capture-unfinished "$(question_finish_line "$project" "--capture $capture" "$nn")"
     fi
     _refuse capture-stuck
   fi
@@ -462,10 +503,19 @@ if (( notify_only )); then
     _notify_checked "${_nline[@]}"
   fi
   _lock
-  if (( have_q )); then
-    # A new record every time: a notify-only question never reuses one, so
-    # _render_numbered takes the next number while record is empty.
-    record=""
+  # One notify-only question per step at a time, until its answer is acted on:
+  # the same question again is a re-run of the open record (its bytes stay,
+  # its line is sent again; the fallback of an ask that could not be shown),
+  # and any other is refused (_notify_pending), so the door, which reads a
+  # step's newest answer, never passes one over.
+  record="$(question_open_notify_record "$issue_dir" "$step")"
+  if (( have_q )) && [[ -n "$record" ]]; then
+    [[ "$(question_body "$qfile")" == "$(question_body "$record")" ]] || _refuse notify-pending "$record"
+    nn="${record##*/}"; nn="${nn%%-*}"
+  elif (( have_q )); then
+    _notify_pending
+    # A new record: _render_numbered takes the next number while record is
+    # empty.
     _render_numbered
     question_mark_nonblocking "$tmp" || { rm -f "$tmp"; exit 1; }
     record="$issue_dir/questions/$nn-$step.md"
@@ -473,7 +523,6 @@ if (( notify_only )); then
     _HOLD_MADE_QDIR=0
   else
     # --no-ask alone: the line of the step's open record, whose bytes stay.
-    record="$(question_open_notify_record "$issue_dir" "$step")"
     [[ -n "$record" ]] || _refuse no-question
     nn="${record##*/}"; nn="${nn%%-*}"
   fi

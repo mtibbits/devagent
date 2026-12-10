@@ -170,9 +170,18 @@ and run:
 
 `<name>` is a row of the active revision block, whatever its mark, or any
 other step name (a lower-case letter, then lower-case letters, digits or
-`-`), such as `reap`. The call writes a new record `questions/<NN>-<name>.md`,
-marked `Blocking: no`, and prints its path. It never reuses a record, so run
-it once for one question.
+`-`, other than `grant` and `round`), such as `reap`. The call writes a new
+record `questions/<NN>-<name>.md`, marked `Blocking: no`, and prints its path.
+
+A step has one notify-only question at a time, until you have acted on its
+answer. While the step's question is open, the same call again (the same
+question file) re-asks that record and writes no new one. A different question
+is refused, exit `2`, and so is any new question while an answer of the step
+is unfinished or not yet acted on:
+
+    hold.sh: refused (notify-pending): the step already has a notify-only question whose answer is not yet acted on, <path>: answer it, or act on its answer, first, or ask the new one at another step name
+
+For two questions at once, use two step names.
 
 - `0` (the unattended way): one `notify` line is sent. Go on with the step.
 - `3` (interactive): nothing is sent. Ask the record's question with
@@ -188,8 +197,9 @@ The fallback, which is also the retry after exit `1`, is the same call with
     bash "${CLAUDE_PLUGIN_ROOT}/scripts/hold.sh" <project> <issue> --notify-only --step <name> --no-ask
 
 It writes no record. It sends the line for the step's open notify-only record
-(the highest-numbered one) and prints that record's path, or refuses
-`no-question` when the step has none. Each such call adds one line.
+and prints that record's path, or refuses `no-question` when the step has
+none. Each such call adds one line. The same call with the question file and
+`--no-ask` does the same over the open record.
 
 The step reads the answer later, with the door's `--notify-only` form
 ("Reading the answer").
@@ -255,14 +265,19 @@ It takes the question, the reason and the run from the open record, writes
 the capture's `STUCK` and sends the line.
 
 A capture has one `STUCK` at a time. Over its own unanswered question `STUCK`
-for the step, a call in either mode sends the line again, exits `0` and asks
-nothing. Over any other `STUCK` in the capture's directory the call is
-refused, exit `2`:
+for the step, the same question (or no question file) in either mode sends
+the line again, exits `0` and asks nothing. A different question there, and
+any other `STUCK` in the capture's directory, is refused, exit `2`:
 
     hold.sh: refused (capture-stuck): the capture already has a STUCK: answer it with /devagent:answer <project> --capture <slug>, or remove a STUCK that is no question
 
-The rule prints `<project>` and `<slug>` as they stand: put the call's
-project and slug in their place when you relay it. Do not ask again. The
+The refusal prints the call's project and slug in place of `<project>` and
+`<slug>`. A question `STUCK` whose answer was started and not finished is
+refused `capture-unfinished`, with the line that finishes it:
+
+    hold.sh: refused (capture-unfinished): the capture's question STUCK has an unfinished answer; finish it with /devagent:answer <project> --capture <slug> <NN> --finish
+
+Do not ask again. The
 operator answers the question that is there. A `STUCK` that is no question (a
 plain or damaged file) takes no answer: it is repaired or removed by hand.
 `/devagent:file` lists such a file as `unreadable question:` under a first
@@ -327,8 +342,8 @@ takes no lock. Branch on its exit:
 - `2`: a wrong call, a step the issue's checklist does not name included; the
   usage line is on stderr. With `--notify-only` a step that is no row of the
   checklist is read too, when it is a step name (a lower-case letter, then
-  lower-case letters, digits or `-`): a notify-only question can be asked at
-  such a step.
+  lower-case letters, digits or `-`, other than `grant` and `round`): a
+  notify-only question can be asked at such a step.
 
 After acting, log it, so that the answer is not returned again:
 
