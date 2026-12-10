@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # scripts/capture/file.sh — file a capture draft as a tracker issue.
 # Honors the push_mr permission gate (spec §8); with commit_devdoc (#1055) it
-# commits the filed capture's folder alone to devDoc, best effort.
+# commits the filed capture's folder alone to devDoc, best effort. A capture
+# with an operator question that is not done is not filed (#965).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -22,6 +23,12 @@ source "${SCRIPT_DIR}/lib/tiers.sh"
 source "${SCRIPT_DIR}/../lib/io.sh"
 # shellcheck source=/dev/null
 source "${SCRIPT_DIR}/../lib/devdoc-repo.sh"
+# #965: the operator questions of the capture (question_present, question_list,
+# question_report_capture); the library reads a STUCK through checklist.sh.
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../lib/checklist.sh"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../lib/question-actions.sh"
 
 usage() {
   cat <<'USAGE' >&2
@@ -32,6 +39,11 @@ $DEVAGENT_ISSUE_BACKEND_DIR/<backend>.sh create <repo> <title> <body-file>,
 writes returned issue number + URL to filed.toml. An optional
 Captures/<slug>/tiers.toml is validated first (invalid → exit 3); a proposed
 tier that departs from the project's is passed to create as --label.
+
+A capture with an operator question that is not done (its question STUCK, an
+open or unfinished record under questions/, or a STUCK or questions entry that
+cannot be read) is not filed: exit 3, before the permission gate, with or
+without --refile. Answer it with /devagent:answer <project> --capture <slug>.
 
 Permission gate: DEVAGENT_PERMISSION_PUSH_MR=true|false
   false (default) → must pass --yes to proceed
@@ -154,6 +166,48 @@ if [[ "${TRUST_IN_SCOPE:-0}" == 1 ]]; then
   [[ "${YES}" -ne 1 ]] || refuse yes-refused
   gate_name="file"
   DEVAGENT_PERMISSION_PUSH_MR="$(permission_value "${TRUST_PROJECT}" file)"
+fi
+
+# #965: a capture is filed only when nothing in it waits on the operator. Each
+# of these stops the filing, exit 3, with or without --refile, before the tiers
+# check, the permission gate and .pending: a question of the capture that is
+# not done (its question STUCK, a record under questions/); a STUCK there that
+# the list does not take as a question (a plain one, a damaged `Kind:` line,
+# one that cannot be read: "cannot tell" is never "no question"); a questions
+# entry that cannot be listed. A row that is done stops nothing, the STUCK's
+# included. The lines under the first are the capture report's
+# (question_report_capture). A capture with neither a STUCK nor a questions
+# entry forks nothing here (question_present is file tests).
+if question_present "${cap_dir}"; then
+  _q_rc=0
+  _q_list="$(question_list "${cap_dir}")" || _q_rc=$?
+  _q_waits=0
+  _q_report=""
+  if [[ "${_q_rc}" -eq 0 ]]; then
+    # A row is `<state><TAB><NN><TAB><step><TAB><kind><TAB><path>`; only the
+    # STUCK's path is <capture dir>/STUCK.
+    _q_stuck=0
+    while IFS=$'\t' read -r _q_state _ _ _ _q_path; do
+      [[ -n "${_q_path}" ]] || continue
+      [[ "${_q_path}" != "${cap_dir}/STUCK" ]] || _q_stuck=1
+      [[ "${_q_state}" == "done" ]] || _q_waits=1
+    done <<< "${_q_list}"
+    if [[ "${_q_stuck}" -eq 0 ]] && [[ -e "${cap_dir}/STUCK" || -L "${cap_dir}/STUCK" ]]; then
+      _q_waits=1
+    fi
+    if [[ "${_q_waits}" -eq 1 ]]; then
+      _q_report="$(question_report_capture "${_proj:-<project>}" "${SLUG}" "${cap_dir}" "  ")" || _q_rc=$?
+    fi
+  fi
+  if [[ "${_q_rc}" -ne 0 ]]; then
+    echo "file.sh: cannot list the questions of ${cap_dir}; check its permissions, then file again; nothing was filed" >&2
+    exit 3
+  fi
+  if [[ "${_q_waits}" -eq 1 ]]; then
+    echo "file.sh: capture ${SLUG} has an operator question that is not done; answer it with /devagent:answer ${_proj:-<project>} --capture ${SLUG}, then file:" >&2
+    [[ -z "${_q_report}" ]] || printf '%s\n' "${_q_report}" >&2
+    exit 3
+  fi
 fi
 
 # #1101: a capture's tiers.toml proposes a model tier per class. It is validated

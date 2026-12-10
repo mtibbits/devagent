@@ -37,11 +37,51 @@ names a source with no `backend`, STOP and report the key —
    Exit map (#559 — rc-precise, pinned by `tests/file.bats`): `0` filed ·
    `2` usage/bad `--target` · `3` draft or state problem (e.g. missing
    `draft.md`, already filed, stale `.pending`, no H1 title,
-   invalid `tiers.toml`, backend failure) · `4` `push_mr` gate closed ·
+   invalid `tiers.toml`, an operator question that is not done, backend
+   failure) · `4` `push_mr` gate closed ·
    `9` refused by a trust policy (#713: under a policy in scope the
    policy's `file` gate decides and `--yes` is refused; stop and report). With any policy on the host, in
    scope or not, the backend and repo come from the config of the project
    that owns `DEVAGENT_DEVDOC_DIR`, never from the env below.
+
+   **Operator questions (#965).** A capture is filed only when nothing in it
+   waits on the operator. When `Captures/<slug>/` has a `STUCK` or a
+   `questions` entry, `file.sh` lists the capture's questions before the tier
+   check and the gate, with or without `--refile`. One that is not done stops
+   the filing: exit 3, nothing created, no `.pending`, and on stderr the
+   first line below, then one entry per question (a done record has none):
+
+   ```
+   file.sh: capture <slug> has an operator question that is not done; answer it with /devagent:answer <project> --capture <slug>, then file:
+     held: capture <slug> question <NN> at <step>: <STUCK path>
+       Reason: <reason>
+       Answer: /devagent:answer <project> --capture <slug> <NN> <option-id>
+     open question: capture <slug> <NN> at <step>: <record path>
+     unfinished answer: capture <slug> <NN> at <step>: <path>
+       Finish: /devagent:answer <project> --capture <slug> <NN> --finish
+     unreadable question: capture <slug> <NN>: <path>
+   ```
+
+   - A held question whose answer was started and not finished prints the
+     `Finish:` line in place of `Answer:`.
+   - A `STUCK` that is no readable question (no `Kind:` line, a damaged one,
+     no permission to read it) stops the filing too, as
+     `unreadable question: capture <slug> --: <STUCK path>`. No answer clears
+     it: repair the file or remove it.
+   - `<project>` on the first line is the project that owns
+     `DEVAGENT_DEVDOC_DIR`; when no single project does, it is printed as
+     `<project>`, and a held question's `Answer:` line still names the
+     project that asked.
+
+   A `questions` entry that cannot be listed stops the filing the same way
+   (exit 3, nothing created), with one line:
+
+   ```
+   file.sh: cannot list the questions of <capture dir>; check its permissions, then file again; nothing was filed
+   ```
+
+   Relay the lines and stop. Only the operator answers
+   (`/devagent:answer <project> --capture <slug>`); then file again.
 
    **Tier proposal (#1101).** When `Captures/<slug>/tiers.toml` exists
    (capture's *Propose model tiers* step writes it):
