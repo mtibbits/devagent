@@ -69,6 +69,7 @@ declare -gA QUARANTINE_UNGUARDED=(
   [milestones]=reader [answer-for-step]=reader
   [capture/file]="captures, not issue dirs"
   [watchdog]="writes only through the guarded checklist-stuck and checklist-log; reads the rest (#972)"
+  [launch-target]="reader; reads the checklist's cleanup row to pick the first command; the session it starts runs the guarded steps (#1154)"
 )
 
 # ---- the marker (the local cache) ------------------------------------------

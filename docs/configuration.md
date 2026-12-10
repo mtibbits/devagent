@@ -537,10 +537,12 @@ checks and prints a `[capacity]` header, then:
 ## Hosts
 
 `/devagent:launch --list` (#1152) prints one table of the Claude sessions on
-this machine and on every machine named in a `[hosts.<name>]` table. Both
-tables are optional; with no `[hosts]` table (or no `config.toml` at all) the
-command lists this machine alone and says no other machines are configured. No
-other command reads them. The same `[hosts]` tables can be copied to every
+this machine and on every machine named in a `[hosts.<name>]` table, and
+`/devagent:launch <project> <issue> <host>` (#1154) starts a background session
+on one of them. Both tables are optional; with no `[hosts]` table (or no
+`config.toml` at all) `--list` lists this machine alone and says no other
+machines are configured, and a start can name only this machine. No other
+command reads them. The same `[hosts]` tables can be copied to every
 machine: each machine finds its own entry by its hostname.
 `[launch]` is per machine: set it only where the default ssh program below is
 the wrong one.
@@ -550,7 +552,7 @@ the wrong one.
 | Key | Type | Meaning |
 |---|---|---|
 | `[hosts.<name>] hostname` | string, required | What `hostname` prints on that machine, compared ignoring case and surrounding space. |
-| `[hosts.<name>] ssh` | string, optional | The `ssh` destination that reaches it (`nuc`, `me@nuc.lan`, an `~/.ssh/config` alias). |
+| `[hosts.<name>] ssh` | string, optional | The `ssh` destination that reaches it (`nuc`, `me@nuc.lan`, an `~/.ssh/config` alias). Used both to list that machine's sessions and to start a session there (a constant locator command plus the project, issue number and time budget, each quoted). |
 | `[launch] ssh_program` | string, optional | The ssh program to run, overriding the default below. |
 
 `<name>` is what the table prints in its HOST column. It must match

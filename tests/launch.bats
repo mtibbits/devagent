@@ -495,9 +495,10 @@ _refuse() {
   [ "$(claude_calls)" -eq 0 ]
 }
 
-USAGE_BLOCK='usage: launch.sh --list | --watch [SECS]
-  --list          print one table of the Claude sessions on this machine and every [hosts] machine
-  --watch [SECS]  print it again SECS seconds after each table (a whole number from 1 up; default 30) until Ctrl+C'
+USAGE_BLOCK='usage: launch.sh --list | --watch [SECS] | <project> <issue> <host>
+  --list                     print one table of the Claude sessions on this machine and every [hosts] machine
+  --watch [SECS]             print it again SECS seconds after each table (a whole number from 1 up; default 30) until Ctrl+C
+  <project> <issue> <host>   start a background session for that issue on that machine'
 
 @test "usage: no arguments, a host name and --frobnicate print usage and exit 2" {
   _stubs lap
@@ -505,18 +506,30 @@ USAGE_BLOCK='usage: launch.sh --list | --watch [SECS]
   [ "$status" -eq 2 ]
   [ -z "$output" ]
   [ "$stderr" = "$USAGE_BLOCK" ]
-  local a
-  for a in nuc --frobnicate; do
-    run --separate-stderr "$LAUNCH" "$a" 3>&-
-    [ "$status" -eq 2 ]
-    [ -z "$output" ]
-    [ "$stderr" = "launch: unexpected argument '$a'
+  run --separate-stderr "$LAUNCH" nuc 3>&-
+  [ "$status" -eq 2 ]
+  [ -z "$output" ]
+  [ "$stderr" = "launch: starting a session needs <project> <issue> <host> (got 1 argument)
 $USAGE_BLOCK" ]
-  done
+  run --separate-stderr "$LAUNCH" --frobnicate 3>&-
+  [ "$status" -eq 2 ]
+  [ -z "$output" ]
+  [ "$stderr" = "launch: unexpected argument '--frobnicate'
+$USAGE_BLOCK" ]
   run --separate-stderr "$LAUNCH" --list extra 3>&-
   [ "$status" -eq 2 ]
   [ "${stderr%%$'\n'*}" = "launch: unexpected argument 'extra'" ]
   [ "$(claude_calls)" -eq 0 ]
+}
+
+@test "usage: an echoed argument has its control characters scrubbed" {
+  _stubs lap
+  run --separate-stderr "$LAUNCH" --list $'ev\x1b[31mil' 3>&-
+  [ "$status" -eq 2 ]
+  [ "${stderr%%$'\n'*}" = "launch: unexpected argument 'ev?[31mil'" ]
+  run --separate-stderr "$LAUNCH" $'--x\ry' 3>&-
+  [ "$status" -eq 2 ]
+  [ "${stderr%%$'\n'*}" = "launch: unexpected argument '--x?y'" ]
 }
 
 @test "usage: --help exits 0 with the usage block on stdout" {
@@ -694,8 +707,62 @@ PY
   grep -qF 'DEVAGENT_LAUNCH_QUERY_SECS' "$DOC_LAUNCH"
   grep -qF 'Print these lines for the operator; never run them.' "$DOC_LAUNCH"
   grep -qF -- '--watch 30' "$DOC_LAUNCH"
-  grep -qF 'description: List every Claude session on this machine and the machines in [hosts], waiting ones first' "$DOC_LAUNCH"
-  grep -qF 'argument-hint: "--list"' "$DOC_LAUNCH"
+  grep -qF 'description: List every Claude session on this machine and the machines in [hosts], or start a background session for an issue on one of them' "$DOC_LAUNCH"
+  grep -qF 'argument-hint: "--list | <project> <issue> <host>"' "$DOC_LAUNCH"
+}
+
+# --- #1154: the start mode in the docs ---
+
+@test "command doc: the exit map names 6, 7 and 8 and the fenced line runs" {
+  local code
+  for code in 6 7 8; do
+    grep -qE "^- \*\*$code\*\*" "$DOC_LAUNCH" || { echo "exit $code not in the map" >&2; false; }
+  done
+  grep -qF '## Start a session' "$DOC_LAUNCH"
+  grep -qF '## What a target needs' "$DOC_LAUNCH"
+  grep -qF '## Stated limits' "$DOC_LAUNCH"
+  grep -qF 'timeout: 150000' "$DOC_LAUNCH"
+  local line
+  line="$(_fenced_block 'scripts/launch.sh"')"
+  stub_hostname lap
+  printf '[project.devagent]\nsource_dir = "/s"\n[project.devagent.issue_source]\nbackend = "github"\nrepo = "a/b"\ndir_prefix = "Issue-"\n' > "$DA_HOME/config.toml"
+  CLAUDE_PLUGIN_ROOT="$PLUGIN_ROOT" ARGUMENTS="devagent x nuc" run --separate-stderr bash -c "$line" 3>&-
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "launch: the issue must be a positive whole number (got 'x')" ]
+}
+
+@test "command doc: the stated limits carry the issue's list" {
+  local limits phrase
+  limits="$(awk '/^## Stated limits$/ { on = 1; next } on && /^## / { exit } on' "$DOC_LAUNCH")"
+  for phrase in 'claude attach' 'claude stop' 'reboot' 'logs out' 'another machine' \
+                'the session running launch' 'another folder' 'about an hour' \
+                'a newer Claude Code'; do
+    grep -qF -- "$phrase" <<<"$limits" || { echo "stated limits lack: $phrase" >&2; false; }
+  done
+}
+
+@test "command doc: the never-run rule covers the start-mode remedies" {
+  grep -qF 'Print every start-mode refusal and remedy line for the operator; never run them' "$DOC_LAUNCH"
+  local cmd
+  for cmd in 'claude attach' 'claude stop' 'claude rm'; do
+    awk '/^## Start a session$/ { on = 1 } on && /^## What a target needs$/ { exit } on' "$DOC_LAUNCH" \
+      | grep -qF "$cmd" || { echo "start section lacks $cmd" >&2; false; }
+  done
+}
+
+@test "docs: FR-146, the changelog and the spec name the start mode" {
+  run grep -A6 -E '^- FR-146:' "$PLUGIN_ROOT/docs/requirements.md"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"one session per project per machine"* ]]
+  [[ "$output" == *"{refines: SR-12}"* ]]
+  [ "$(grep -c '^- FR-146:' "$PLUGIN_ROOT/docs/requirements.md")" -eq 1 ]
+  tr '\n' ' ' < "$PLUGIN_ROOT/changelog.d/1154.md" | grep -qE '^- \*\*Added: [^*]*\(#1154\)\.\*\*'
+  grep -qF '/devagent:launch <project> <issue> <host>' "$PLUGIN_ROOT/changelog.d/1154.md"
+  local spec="$PLUGIN_ROOT/docs/specs/2026-05-19-devagent-plugin-design.md"
+  grep -qF '| `/devagent:launch <project> <issue> <host>` |' "$spec"
+  grep -qF 'launch-target.sh' "$spec"
+  grep -qF 'launch_start.py' "$spec"
+  grep -qF '<project> <issue> <host>' "$PLUGIN_ROOT/README.md"
 }
 
 # _plant_install <config-dir> <json> — installed_plugins.json under <config-dir> and a
