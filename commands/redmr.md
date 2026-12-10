@@ -120,6 +120,7 @@ verbatim, substituting this step's per-step deltas:
 - `mr.md` missing.
 - The red-team template cannot be resolved (the checker reports this).
 - BLOCKING findings — do NOT advance to ship.
+- A red final suite run (item 7b) — do NOT mark step 16.
 - The checker returns findings it could not classify — surface them un-tagged
   and triage with the operator rather than inventing a severity.
 

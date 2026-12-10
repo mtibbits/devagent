@@ -114,6 +114,14 @@ HELPER_FAILED='suite_schedule: helper failed (rc <n>); every-commit behaviour'
     done
 }
 
+@test "#1265 quality: the schedule gate runs before simplify, and simplify is told" {
+    flat="$(tr -s '[:space:]' ' ' < "$ROOT/commands/quality.md")"
+    a="$(grep -bo 'scripts/suite-schedule.sh' <<< "$flat" | head -1 | cut -d: -f1)"
+    b="$(grep -bo 'Invoke the `simplify` skill' <<< "$flat" | head -1 | cut -d: -f1)"
+    [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]
+    _rhas "$flat" "Do not run the full suite; run only the affected tests of a change"
+}
+
 @test "#1265 steps 9-11 completion lines name what ran" {
     _has "$ROOT/commands/implement.md" "$DEFER_CLAUSE" 'all tests pass' 'affected tests at <sha7>:'
     _has "$ROOT/commands/quality.md" "$DEFER_CLAUSE" 'affected tests at <sha7>:'

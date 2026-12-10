@@ -329,7 +329,7 @@ _suite_runs_start() {
   $_suite_runs_started && return 0
   _suite_runs_started=true
   bounded_now_us; _suite_runs_start_us="$BOUNDED_NOW_US"
-  TZ=UTC0 printf -v _suite_runs_at '%(%Y-%m-%dT%H:%M:%SZ)T' "$((_suite_runs_start_us / 1000000))"
+  _suite_runs_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"   # date -u: a TZ prefix on printf's %()T is unverified on bash 4.4
   if $has_bats; then _suite_runs_bats="(incomplete)"; else _suite_runs_bats="(none)"; fi
   if $has_pytest; then _suite_runs_pytest="(incomplete)"; else _suite_runs_pytest="(none)"; fi
   trap _suite_runs_on_exit EXIT

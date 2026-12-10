@@ -21,7 +21,7 @@
 #   mr_template has no '## Evidence' block: <path>
 #   mr_template unreadable: <path>
 #   mr_template not found
-#   mr_template lookup failed
+#   mr_template lookup failed: <resolver message, last line>
 #   could not resolve the issue's tree: <resolver message, first line>
 #   could not enter the issue's tree <path>
 # A template_resolve warning (a dead override) is forwarded on its own stderr line.
@@ -100,7 +100,8 @@ while IFS= read -r line; do
   esac
 done <<< "$t_out"
 if [ "$t_rc" -ne 0 ] || [ -z "$t_path" ]; then
-  if [ -n "$t_err" ] || [ "$t_rc" -eq 0 ]; then _ignored "mr_template lookup failed"; fi
+  if [ -n "$t_err" ]; then _ignored "mr_template lookup failed: ${t_err#"$(_io_progname)": }"; fi
+  if [ "$t_rc" -eq 0 ]; then _ignored "mr_template lookup failed: no path= line"; fi
   _ignored "mr_template not found"
 fi
 # The twin of preship-evidence.sh's `grep -q '^## Evidence' "$mr"` (its mr.md is

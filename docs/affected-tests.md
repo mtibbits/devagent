@@ -5,7 +5,8 @@ use it cite this page and do not copy it.
 
 The rule applies to a project whose effective `suite_schedule` is `final-head`, as
 `scripts/suite-schedule.sh <project> <Issue-N>` prints it. Under that schedule the
-whole suite runs at draftmr (step 14) and once more at redmr's final pass (step 16).
+whole suite runs at draftmr (step 14), and again at redmr's final pass (step 16) when
+HEAD has moved since the last whole run or that run was red.
 Between those runs, each fix runs only its affected tests.
 
 Affected tests are an early check, not the guarantee. Anything they miss is caught by
