@@ -183,7 +183,7 @@ EOF
     run python3 "$DEVAGENT_ROOT/scripts/lib/_toml.py" get "$f" context.Issue-1.branch
     [ "$status" -ne 0 ]
     grep -q '^active_issue *= *""' "$f"
-    ! python3 "$DEVAGENT_ROOT/scripts/lib/_toml.py" list-keys "$f" context | grep -qx 1
+    [ -z "$(python3 "$DEVAGENT_ROOT/scripts/lib/_toml.py" list-keys "$f" context | grep -x 1)" ]
 }
 
 @test "cleanup.sh blocks when lessonslearned is pending (#231)" {

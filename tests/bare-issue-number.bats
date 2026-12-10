@@ -402,7 +402,8 @@ _cfg_set() { python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/config.to
   [ "$output" = "recorded: Issue-42 depends on Issue-43" ]
   grep -qx '\[Issue-42\]' "$f"
   grep -q '"Issue-43"' "$f"
-  ! grep -qE '^\[[0-9]+\]' "$f"
+  run grep -qE '^\[[0-9]+\]' "$f"   # no bare-number table (1: no match, not an error)
+  [ "$status" -eq 1 ]
   # default_issue_source = "fork" records the fork ids
   rm -f "$f"
   _fork
@@ -417,7 +418,8 @@ _cfg_set() { python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/config.to
   # a source flag in A's place is refused too, never recorded as a node
   run --separate-stderr "$S/depends.sh" --project wid --fork on 43
   [ "$status" -eq 2 ]
-  ! grep -qF -- '--fork' "$f"
+  run grep -qF -- '--fork' "$f"
+  [ "$status" -eq 1 ]
 }
 
 @test "depends 42 on Issue-42 is a self-dependency (3); both 42 dirs -> 15, nothing recorded" {
@@ -534,7 +536,7 @@ STUB
   [ "$t" -gt "$c" ] || { echo "control: tree=$t copy=$c" >&2; false; }
 }
 
-# The 16 id-taking helpers the model calls with a resolved id (D3), argv as
+# The 19 id-taking helpers the model calls with a resolved id (D3), argv as
 # tests/quarantine-guard.bats's id-taking census. answer (#964) is operator-only
 # and takes the full id.
 declare -gA HELPER_ARGV=(
@@ -543,6 +545,7 @@ declare -gA HELPER_ARGV=(
   [oneshot-zerodiff]="wid %s" [preship-deferred]="wid %s" [preship-evidence]="wid %s"
   [preship-verified-head]="pin wid %s" [rebaseline]="wid %s" [rederive]="wid %s"
   [run-suite]="wid %s" [spike]="create wid %s" [wbs-estimate]="confirm wid %s"
+  [born-red]="wid %s" [record-scope]="wid %s" [transition-draft-start]="wid %s"
 )
 
 @test "the helper scripts refuse a bare number and write nothing" {
@@ -553,7 +556,7 @@ declare -gA HELPER_ARGV=(
     | xargs -n1 basename | sed 's/\.sh$//' | sort)"
   want="$( { _points | grep -vxE "$(echo $PT_READERS depends | tr ' ' '|')"; printf '%s\n' "${!HELPER_ARGV[@]}"; echo sync; } | sort)"
   [ "$derived" = "$want" ] || { diff <(echo "$want") <(echo "$derived") >&2; false; }
-  [ "$(echo "$want" | wc -l)" -eq 30 ]   # 13 converted + 16 helpers + sync
+  [ "$(echo "$want" | wc -l)" -eq 33 ]   # 13 converted + 19 helpers + sync
   _snap
   h0="$(_hash)"
   for s in $(printf '%s\n' "${!HELPER_ARGV[@]}" | sort); do
@@ -567,7 +570,7 @@ declare -gA HELPER_ARGV=(
     n=$((n + 1))
   done
   [ -z "$bad" ] || { echo "rows:$bad" >&2; false; }
-  [ "$n" -eq 16 ]
+  [ "$n" -eq 19 ]
 }
 
 # _no_stuck: no STUCK under the devdoc, and state/watchdog holds at most the

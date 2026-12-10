@@ -134,10 +134,12 @@ First, **record the in-scope manifest** — only when the active project sets
 `commit_autostage=true`, run record-scope so step 12's #251 autostage can stage
 exactly this issue's edited files with no hand-written `.devagent-scope`. It is a
 no-op for projects without `commit_autostage=true`, and it preserves an
-operator-authored `.devagent-scope` (it only regenerates manifests it created):
+operator-authored `.devagent-scope` (it only regenerates manifests it created).
+`$ISSUE_ID` is the issue directory's name (e.g. `Issue-42`), the issue resolved in
+item 1, so a named issue's work is recorded for that issue, not the active one (#1098):
 
 ```bash
-bash "${CLAUDE_PLUGIN_ROOT}/scripts/record-scope.sh" "$project"
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/record-scope.sh" "$project" "$ISSUE_ID"
 ```
 
 Next, **run the born-red check** — only when the active project sets
@@ -151,7 +153,7 @@ before marking this step. No-op for projects without `born_red=true` (and for
 non-bats/pytest work). commit.sh (step 12) also hard-blocks on a FLAGGED artifact.
 
 ```bash
-bash "${CLAUDE_PLUGIN_ROOT}/scripts/born-red.sh" "$project"
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/born-red.sh" "$project" "$ISSUE_ID"
 ```
 
 Then **mark this step done** — `next.sh` keys off the checklist mark

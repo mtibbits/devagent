@@ -1475,7 +1475,9 @@ resolution, left to right:
 
 Every issue slot follows rule 2: 31 command files plus `skills/ship`, 32
 slots, each hint spelling it `issue [--origin|--fork]`. The `checklist-*`
-verbs (they take a path) and `pull` (its own number form) are outside it.
+verbs (they take a path), `pull` (its own number form) and `answer`
+(operator-only: it takes the full id and refuses a bare number) are outside
+it.
 
 **Breaking change (#1098).** A note that starts with a number now
 needs `--`: `/devagent:draft <p> -- 42 tests fail`. Before #1098 a leading

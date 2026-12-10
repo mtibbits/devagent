@@ -66,10 +66,13 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
 2. Read `<issue-dir>/issue.md`. If absent, halt and tell the operator
    to run `/devagent:pull` first. Once the issue is confirmed, drafting
    has begun, so **fire `on_draft_start`** (§11) — the tracker learns
-   work started:
+   work started. `$ISSUE_ID` is the issue directory's name (e.g. `Issue-42`):
+   the id `issue-resolve.sh` printed when an issue was given, else the active
+   issue. Pass it to each helper below, so a draft of a named issue never acts
+   on the active one (#1098):
 
    ```bash
-   rc=0; bash "${CLAUDE_PLUGIN_ROOT}/scripts/transition-draft-start.sh" "$project" || rc=$?
+   rc=0; bash "${CLAUDE_PLUGIN_ROOT}/scripts/transition-draft-start.sh" "$project" "$ISSUE_ID" || rc=$?
    ```
 
    Best-effort and gated: the helper fires the backend `transition`
@@ -86,7 +89,7 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    Then run the rederive prober and let its artifact inform the plan:
 
    ```bash
-   bash "${CLAUDE_PLUGIN_ROOT}/scripts/rederive.sh" "$project"
+   bash "${CLAUDE_PLUGIN_ROOT}/scripts/rederive.sh" "$project" "$ISSUE_ID"
    ```
 
    It writes `<issue-dir>/analysis/<date>-rederive.txt`: first whether HEAD

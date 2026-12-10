@@ -106,7 +106,8 @@ an issue stands: the current step, the work so far, and what comes next.
 ## Details
 
 **Naming an issue.** Every command that takes an issue accepts its bare
-number: `42` works wherever `Issue-42` does. When the number could mean an
+number: `42` works wherever `Issue-42` does. The exception is `answer`, which
+takes the full id. When the number could mean an
 issue from either tracker (`Issue-42` and `Issue-Fork-42`), the command stops
 and lists both; add `--origin` or `--fork` after the number. A note that
 starts with a number needs `--` before it, so the number is not read as the
