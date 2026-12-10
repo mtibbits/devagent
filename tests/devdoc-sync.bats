@@ -574,15 +574,15 @@ _release() { : > "$BATS_TEST_TMPDIR/stop-$1"; wait "$HOLD_PID" || true; }   # by
 
 @test "#1210 wrapper: slow:<sub>=<s>, bare slow:<s> and call lines" {
     local w l rc=0
-    w="$(sync_git_wrapper "$R/n/w" slow:cat-file=0.2)"              # a named key slows any subcommand
+    w="$(sync_git_wrapper "$R/n/w" slow:cat-file=1)"                # a named key slows any subcommand
     _elapsed "$w" -C "$SYNC_B" cat-file -e HEAD
-    [ -z "$ELAPSED_US" ] || [ "$ELAPSED_US" -ge 200000 ]
+    [ -z "$ELAPSED_US" ] || [ "$ELAPSED_US" -ge 1000000 ]
     w="$(sync_git_wrapper "$R/s/w" slow:20)"                       # the bare form: network calls only
     _elapsed "$w" -C "$SYNC_B" cat-file -e HEAD
     [ -z "$ELAPSED_US" ] || [ "$ELAPSED_US" -lt 10000000 ]
-    w="$(sync_git_wrapper "$R/s1/w" slow:0.2)"
+    w="$(sync_git_wrapper "$R/s1/w" slow:1)"
     _elapsed "$w" -C "$SYNC_B" ls-remote origin
-    [ -z "$ELAPSED_US" ] || [ "$ELAPSED_US" -ge 200000 ]
+    [ -z "$ELAPSED_US" ] || [ "$ELAPSED_US" -ge 1000000 ]
     w="$(sync_git_wrapper "$R/l/w" log)"; l="$R/l/w/calls"            # one call line per call, at its exit
     "$w" -C "$SYNC_B" rev-parse HEAD >/dev/null
     "$w" -C "$SYNC_B" cat-file -e HEAD
@@ -595,8 +595,8 @@ _release() { : > "$BATS_TEST_TMPDIR/stop-$1"; wait "$HOLD_PID" || true; }   # by
     [ "$(grep -c '^start ' "$l")" = 1 ]
     [ "$(grep -c '^end ' "$l")" = 1 ]
     [ "$(_calls "$R/l/w" cat-file)" = 1 ]
-    w="$(sync_git_wrapper "$R/t/w" slow:ls-remote=5)"               # a TERM'd call says so
-    timeout 1 "$w" -C "$SYNC_B" ls-remote origin || true
+    w="$(sync_git_wrapper "$R/t/w" slow:ls-remote=10)"              # a TERM'd call says so; 3 s to set its trap
+    timeout 3 "$w" -C "$SYNC_B" ls-remote origin || true
     grep -Eq '^call ls-remote [0-9]* [0-9]* term$' "$R/t/w/calls"
     if [ -n "${EPOCHREALTIME:-}" ]; then
         [ "$(awk '$1 == "call" && ($3 == "" || $4 < $3)' "$l" "$R/t/w/calls" | wc -l)" -eq 0 ]
