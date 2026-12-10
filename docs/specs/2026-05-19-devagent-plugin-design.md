@@ -1365,6 +1365,29 @@ it.
 line and its state is `open`. A hold takes over the step's open record: the
 STUCK keeps its number and the record is removed.
 
+**Notify-only record (#965).** A notify-only question (`hold.sh --notify-only
+--step <name>`, §7.6) is a record `questions/<NN>-<step>.md` with the question
+STUCK's text and one more header line, the second, written when the record is
+rendered, in both modes:
+
+    Kind:        question
+    Blocking:    no
+
+It stops nothing: it has no STUCK, no row is marked, the issue is not parked
+and the checklist log gets no entry. Its step is a row of the active revision
+block, whatever the row's mark, written `Step:        <N> <name>` as a hold's
+is, or any other name that matches `^[a-z][a-z0-9-]{0,63}$` (a step with no
+row, such as `reap`), written with `-` for the number and no last good row:
+
+    Step:        - reap
+    Last good:   (none)
+
+A notify-only record is never taken over or reused: each call with a question
+file writes a new one, with the next number. `question_mark_nonblocking
+<render>` adds the line to a render that is not yet published, and
+`question_open_notify_record <dir> <step>` finds the step's highest-numbered
+open one.
+
 **One stop at a time.** hold.sh refuses (exit 2, `one-stop`) on any STUCK but
 an unanswered question STUCK for the same step, which it treats as a re-entry
 that finishes an interrupted hold.
@@ -1885,9 +1908,9 @@ reads two things devagent owns: the notifications file, and the unattended
 marker. Both are contracts with code outside devagent, so each has one owner.
 The hold (#962) writes `hold` lines and the answer (#964) `answered` lines.
 `watchdog.sh fire` (#972, the watchdog's kill record) writes `stuck` lines.
-A notice (#965, §7.6) writes `notify` lines. The other `notify` writers arrive
-with #965's notify-only and capture questions and with #966 (the leak gate's
-audit lines).
+A notice and a notify-only question (#965, §7.6) write `notify` lines. The
+other `notify` writers arrive with #965's capture questions and with #966 (the
+leak gate's audit lines).
 
 **The notifications file.** `$(devagent_home)/state/notifications.jsonl`
 (`devagent_home` respects `DA_HOME`; the file does not follow reap's
@@ -1944,6 +1967,19 @@ or with `--no-ask`, with `step` and `question` null and `detail` the reason:
 one non-blank line of at most 120 bytes, in a form its caller defines (such as
 `waiting on #<N>`). Nothing else is written, so no log entry proves the line,
 and a call made twice is two lines.
+
+**The notify-only question's `notify` line (#965).** The notify-only question
+form of `scripts/hold.sh` (`--notify-only --step <name>`, §7.6) appends it
+from an unattended session, or with `--no-ask`, once its record is written,
+with `step` the question's step, `question` the record's path
+(`questions/<NN>-<step>.md` in the issue directory) and `detail` in one form:
+
+    notify-only question <NN> at <step>
+
+Nothing was parked, and no log entry proves the line. When the append fails
+the record stays and hold.sh exits 1; the same call with `--no-ask` and no
+question file then sends the line for the step's open record, and every such
+call is one more line.
 
 **The `answered` line (#964).** `scripts/answer.sh` appends it once `Done:`
 is written, with `step` the question's step, `question` the history record's
@@ -3558,7 +3594,10 @@ here:
 
     hold.sh <project> <issue> --step <step-name> --reason <one line> --question-file <path>
     hold.sh <project> <issue> --step <step-name> --no-ask [--reason <one line> --question-file <path>]
+    hold.sh <project> <issue> --notify-only --step <name> (--reason <one line> --question-file <path> [--no-ask] | --no-ask)
     hold.sh <project> <issue> --notify-only --reason <text> [--no-ask]
+
+The first two forms are the hold or ask, and these are their exits:
 
 - `0`: held. The STUCK is in place and its path is on stdout. A re-entry that
   completed an earlier hold also exits 0.
@@ -3568,7 +3607,38 @@ here:
   unappended `hold` line, a trust or quarantine code, or park's code after a
   refused park (a park exit of 2 or 3 is reported as 1).
 
-**The notice (#965).** The third form tells the operator one line and stops
+**The notify-only question (#965).** The third form asks the operator a
+question that stops nothing: no STUCK, no row mark, no park and no checklist
+log entry. It writes a notify-only record (§5.3) and, the unattended way (the
+marker is set, or `--no-ask` is given), one `notify` line (§7.3). `--reason`
+and `--question-file` come together, and each flag is given once. It runs the
+hold's entry checks and its `issue` and `no-log` refusals, then checks, in
+this order: the reason (`reason`); the step, which is a row of the active
+revision block, whatever its mark, or else a name that matches
+`^[a-z][a-z0-9-]{0,63}$` (`step-name`), so the hold's `step` and `step-done`
+refusals do not apply; the question file, as the hold checks it; and, the
+unattended way, the line (`notify`). Then, inside the question lock:
+
+- With a question file, it writes a new record `questions/<NN>-<step>.md`,
+  with the next number, and prints its path. The unattended way it then
+  appends the line and exits `0`. In an interactive session it appends
+  nothing and exits `3`: the session asks. It never reuses a record, so a
+  second call at the step writes a second record.
+- With `--no-ask` and no question file, it writes no record. It takes the
+  step's highest-numbered open notify-only record, or refuses (`no-question`)
+  when there is none, prints its path, appends the line for it with the
+  record's own number, and exits `0`. The record's bytes do not change. This
+  is the fallback of an ask that could not be shown or got no answer, and the
+  retry of a line that was not appended.
+
+Exits: `0` the line is sent; `3` ask, the record written and no line; `2`
+refused, nothing written; `1` a lock timeout, a failed write, a notifications
+check that could not run, or a line not appended; a trust or quarantine code.
+The path is on stdout exactly when the record is on disk, so an exit of `1`
+with a path means the record is written and its line is not: `hold.sh
+<project> <issue> --notify-only --step <name> --no-ask` sends it.
+
+**The notice (#965).** The fourth form tells the operator one line and stops
 nothing. `--notify-only` with no `--step` is a notice: it takes `--reason` and
 no `--question-file`, and each flag is given once. It runs the hold's entry
 checks and its `issue` and `no-log` refusals, then refuses (`notice-reason`) a

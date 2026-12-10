@@ -10,7 +10,11 @@
 # the operator that `where` and `status` print, and the perform for a caller
 # that holds the lock.
 # #965 adds the first production option tag, `grant`: its check, its perform
-# and the reader of the grant lines (question_grant_total).
+# and the reader of the grant lines (question_grant_total); and, for a
+# notify-only question, the name rule of a step that is no checklist row
+# (question_step_name_ok), the mark that makes a render a `Blocking: no` record
+# (question_mark_nonblocking) and the finder of a step's open one
+# (question_open_notify_record).
 #
 # Sourced only. Sourcing prints nothing and sets no shell option. Every
 # function returns a status and never exits. Requires paths.sh, io.sh and
@@ -32,6 +36,10 @@ QUESTION_OPTION_RE='^- `([a-z0-9][a-z0-9-]{0,31})`( \(recommended\))?( \[([a-z][
 # The answer line, read back only after the `## How to answer` heading.
 QUESTION_ANSWER_RE='^/devagent:answer [^ ]+ [^ ]+ ([0-9]{2,4}) ([a-z0-9][a-z0-9-]{0,31})$'
 QUESTION_SECTIONS=(Question Impediment Options Evidence)
+# #965: the name of a step that is no checklist row (a notify-only question's
+# `--step` outside the active revision block). A letter first, as the
+# notifications file's `step` rule asks. Read through question_step_name_ok.
+QUESTION_STEP_NAME_RE='^[a-z][a-z0-9-]{0,63}$'
 # The checklist log wording the hold writes and the readers match: park.sh's
 # entry prefix (an ERE) and the hold's proof that its line was appended.
 QUESTION_PARK_ENTRY_RE='^- [0-9-]+ [0-9:]+  park: issue parked'
@@ -212,6 +220,27 @@ question_render() {
     "$project" "$issue" "$((10#$nn))" "$_QV_REC" "${others:-(none)}"
 }
 
+# question_mark_nonblocking <render>: make a render that is not yet published a
+# notify-only record (#965): `Blocking:    no` becomes its second line, after
+# `Kind:        question`. The file is rewritten in place, so it keeps its
+# mode. 1, with nothing written, when it cannot be read, when its first line
+# is not the question's `Kind:` line, or when its header already has a
+# `Blocking:` line; 1 as well when the write fails.
+question_mark_nonblocking() {
+  local line
+  local -a lines=()
+  [[ -f "$1" && -r "$1" ]] || return 1
+  mapfile -t lines 2>/dev/null < "$1" || return 1
+  [[ "${lines[0]-}" == "Kind:        question" ]] || return 1
+  # The header ends at the first blank line or `## ` heading, as
+  # stuck_header_value reads it.
+  for line in "${lines[@]:1}"; do
+    [[ "$line" =~ [^[:space:]] && "$line" != "## "* ]] || break
+    [[ "$line" != Blocking:* ]] || return 1
+  done
+  printf '%s\n' "${lines[0]}" 'Blocking:    no' "${lines[@]:1}" > "$1"
+}
+
 # question_body <record-or-STUCK>: the four sections, as the renderer wrote them.
 question_body() {
   [[ -f "$1" ]] || return 1
@@ -224,6 +253,14 @@ question_body() {
 }
 
 question_reason() { stuck_header_value "$1" Reason; }
+
+# question_step_name_ok <name>: 0 iff <name> can be the step of a question that
+# is asked at no checklist row (QUESTION_STEP_NAME_RE, under LC_ALL=C); such a
+# step is written `Step:        - <name>`.
+question_step_name_ok() {
+  local LC_ALL=C
+  [[ "$1" =~ $QUESTION_STEP_NAME_RE ]]
+}
 
 # question_step_row <file>: the `Step:` header as written (`5 improve`).
 question_step_row() {
@@ -340,23 +377,37 @@ question_finish_line() {
   printf '/devagent:answer %s %s %s --finish\n' "$1" "$2" "$3"
 }
 
-# question_open_record <issue-dir> <step>: the path of the highest-numbered open
-# in-session record for <step> — named `NN-<step>.md`, no `Blocking: no` header
-# line, state `open` (question_state) — or nothing.
-question_open_record() {
-  local dir="$1/questions" step="$2" f name nn best="" bestn=-1
+# _question_open_named <dir> <step> blocking|notify-only: the path of the
+# highest-numbered record of <dir>/questions named `NN-<step>.md` whose state is
+# `open` (question_state) and whose header has a `Blocking: no` line
+# (notify-only) or has none (blocking), or nothing.
+_question_open_named() {
+  local dir="$1/questions" step="$2" want="$3" f name nn kind best="" bestn=-1
   [[ -d "$dir" ]] || return 0
   for f in "$dir"/*.md; do
     [[ -f "$f" ]] || continue
     name="${f##*/}"
     nn="${name%%-*}"
     [[ "$nn" =~ ^[0-9]{2,4}$ && "$name" == "$nn-$step.md" ]] || continue
-    [[ "$(stuck_header_value "$f" Blocking)" == no ]] && continue
+    kind=blocking
+    [[ "$(stuck_header_value "$f" Blocking)" != no ]] || kind=notify-only
+    [[ "$kind" == "$want" ]] || continue
     question_answered "$f" && continue
     if (( 10#$nn > bestn )); then bestn=$((10#$nn)); best="$f"; fi
   done
   [[ -z "$best" ]] || printf '%s\n' "$best"
 }
+
+# question_open_record <issue-dir> <step>: the path of the highest-numbered open
+# in-session record for <step> — named `NN-<step>.md`, no `Blocking: no` header
+# line, state `open` (question_state) — or nothing.
+question_open_record() { _question_open_named "$1" "$2" blocking; }
+
+# question_open_notify_record <dir> <step>: the path of the highest-numbered
+# open notify-only record for <step> (#965) — named `NN-<step>.md`, a
+# `Blocking: no` header line, state `open` — or nothing. <dir> is an issue
+# directory or a capture directory.
+question_open_notify_record() { _question_open_named "$1" "$2" notify-only; }
 
 # question_list <issue-dir>: one line per question, sorted by number as an
 # integer (equal numbers: the STUCK, then the records in name order):

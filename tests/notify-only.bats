@@ -1,10 +1,15 @@
 #!/usr/bin/env bats
 # bats file_tags=gitbash
-# tests/notify-only.bats — #965: what scripts/hold.sh tells the operator
-# without stopping the issue. A notice (`--notify-only --reason`, no `--step`)
-# is one `notify` line from an unattended session or with `--no-ask`, and the
-# reason on stdout from an interactive one; it writes nothing in the issue
-# directory. Every refusal asserts the exact code, the refusal id and a
+# tests/notify-only.bats — #965: what scripts/hold.sh tells or asks the
+# operator without stopping the issue. A notice (`--notify-only --reason`, no
+# `--step`) is one `notify` line from an unattended session or with `--no-ask`,
+# and the reason on stdout from an interactive one; it writes nothing in the
+# issue directory. A notify-only question (`--notify-only --step`) is a record
+# questions/<NN>-<step>.md whose second header line is `Blocking:    no`, with
+# one `notify` line the unattended way and exit 3 from an interactive session;
+# `--no-ask` with no question file sends the line for the step's open record.
+# Neither touches STUCK, a row mark, the parked list, the active issue or the
+# checklist log. Every refusal asserts the exact code, the refusal id and a
 # byte-identical `_snap`.
 bats_require_minimum_version 1.5.0
 
@@ -174,21 +179,405 @@ _type() { python3 "$PLUGIN_ROOT/tests/helpers/notify_probe.py" type "$(NF)" -1 "
   [ "$(_snap)" = "$before" ]
 }
 
-# Task 4 replaces this leg with the notify-only question's own tests.
-@test "notify-only question: a well-formed call is not a hold: it exits 1, names what is missing and writes nothing" {
-  _q "$BATS_TEST_TMPDIR/q.md"
-  local before m n=0
+# ---- the notify-only question (Task 4) ---------------------------------------
+
+Q() { printf '%s\n' "$BATS_TEST_TMPDIR/q.md"; }
+
+# _nq <step> [<args>...]: a notify-only question at <step>, with _q's question
+# file, from an unattended session.
+_nq() {
+  local s="$1"
+  shift
+  _q "$(Q)"
+  _unattended --notify-only --step "$s" --reason r --question-file "$(Q)" "$@"
+}
+
+# _nq_ask <step> [<args>...]: the same call from an interactive session.
+_nq_ask() {
+  local s="$1"
+  shift
+  _q "$(Q)"
+  _interactive --notify-only --step "$s" --reason r --question-file "$(Q)" "$@"
+}
+
+# _resend <step>: the call with no question file (`--no-ask` alone), from an
+# interactive session: the fallback of an ask that could not be shown, and the
+# retry after a line that was not sent.
+_resend() { _interactive --notify-only --step "$1" --no-ask; }
+
+# _held: Issue-7 held on a real question at improve (the hold of #962,
+# unattended), so parked, with question 01 in STUCK. A copy of tests/answer.bats's.
+_held() {
+  _q "$(Q)"
+  DEVAGENT_UNATTENDED=1 run "$S/hold.sh" toy Issue-7 --step improve --reason r --question-file "$(Q)"
+  [ "$status" -eq 0 ] || { echo "hold rc=$status out=$output" >&2; return 1; }
+  [ "$(head -1 "$D/STUCK")" = "Kind:        question" ]
+  grep -q '^\[parked\]' "$DA_HOME/state/toy.toml"
+  grep -q '^Issue-7 = ' "$DA_HOME/state/toy.toml"
+}
+
+# _sha <file>: the file's checksum.
+_sha() { sha256sum < "$1"; }
+
+# _records: the names of the records under questions/, sorted, on one line.
+_records() { ( cd "$D/questions" && printf '%s ' *.md ); }
+
+@test "notify-only: one record with Blocking: no and one notify line; marks, STUCK, the parked list and the active issue are unchanged" {
+  local rows ck state n0 rec="$D/questions/01-improve.md"
+  rows="$(_rows "$CK")"
+  ck="$(_sha "$CK")"
+  state="$(_sha "$DA_HOME/state/toy.toml")"
+  n0="$(_lines)"
+  _nq improve
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$rec" ]
+  [ "$(sed -n 1p "$rec")" = "Kind:        question" ]
+  [ "$(sed -n 2p "$rec")" = "Blocking:    no" ]
+  [ "$(sed -n 3p "$rec")" = "Step:        5 improve" ]
+  [ "$(sed -n 5p "$rec")" = "Last good:   4 scope" ]
+  [ "$(grep -c '^Blocking:' "$rec")" -eq 1 ]
+  _lib
+  [ "$(question_state "$rec")" = open ]
+  [ "$(question_number "$rec")" = 01 ]
+  [ "$(_lines)" -eq $((n0 + 1)) ]
+  [ "$(_field event)" = notify ]
+  [ "$(_field project)" = toy ]
+  [ "$(_field issue)" = Issue-7 ]
+  [ "$(_field step)" = improve ]
+  [ "$(_field question)" = "$(_native "$rec")" ]
+  [ "$(_field detail)" = "notify-only question 01 at improve" ]
+  [ "$(_rows "$CK")" = "$rows" ]
+  [ "$(_sha "$CK")" = "$ck" ]
+  [ "$(_sha "$DA_HOME/state/toy.toml")" = "$state" ]
+  [ ! -e "$D/STUCK" ]
+  [ "$(_parks)" -eq 0 ]
+  [ "$(_records)" = "01-improve.md " ]
+  [ ! -e "$D/questions/.lock" ]
+  [ -z "$(find "$D/questions" -name '.tmp.*')" ]
+}
+
+@test "notify-only: the record has the umask mode" {
+  case "$(uname -s)" in MINGW*|MSYS*) skip "POSIX modes: Git Bash has no umask-driven file modes" ;; esac
+  umask 022
+  _nq improve
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  assert_file_mode "$D/questions/01-improve.md" 644
+}
+
+@test "notify-only: a step that is no checklist row is written as - name with Last good (none)" {
+  local before name n=0 rec="$D/questions/01-reap.md"
   before="$(_snap)"
-  for m in "" 1; do
-    DEVAGENT_UNATTENDED="$m" run --separate-stderr "$S/hold.sh" toy Issue-7 --notify-only --step improve --reason r --question-file "$BATS_TEST_TMPDIR/q.md"
-    [ "$status" -eq 1 ] || { echo "rc=$status err=$stderr marker=$m" >&2; return 1; }
+  # An upper-case letter, a _, a digit first, and 65 characters.
+  for name in Reap re_ap 9x "$(printf 'a%.0s' $(seq 1 65))"; do
+    _nq "$name"
+    _refused step-name || { echo "step=$name" >&2; return 1; }
     [ -z "$output" ]
-    [ "$stderr" = "hold.sh: a notify-only question (--notify-only --step) is not implemented yet" ]
-    [ "$(_snap)" = "$before" ]
-    DEVAGENT_UNATTENDED="$m" run --separate-stderr "$S/hold.sh" toy Issue-7 --notify-only --step improve --no-ask
-    [ "$status" -eq 1 ] || { echo "rc=$status err=$stderr marker=$m --no-ask" >&2; return 1; }
     [ "$(_snap)" = "$before" ]
     n=$((n + 1))
   done
-  [ "$n" -eq 2 ]
+  [ "$n" -eq 4 ]
+  _nq reap
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$rec" ]
+  [ "$(sed -n 2p "$rec")" = "Blocking:    no" ]
+  [ "$(sed -n 3p "$rec")" = "Step:        - reap" ]
+  [ "$(sed -n 5p "$rec")" = "Last good:   (none)" ]
+  [ "$(_records)" = "01-reap.md " ]
+  [ "$(_field step)" = reap ]
+  [ "$(_field detail)" = "notify-only question 01 at reap" ]
+}
+
+@test "notify-only: a row marked [x] is asked at with its number; the hold's step-done refusal does not apply" {
+  local rec="$D/questions/01-draft.md"
+  _nq draft
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$rec" ]
+  [ "$(sed -n 3p "$rec")" = "Step:        2 draft" ]
+  [ "$(sed -n 5p "$rec")" = "Last good:   0 pull" ]
+}
+
+@test "notify-only: a bad reason is refused before the step is read, and a question file that cannot be read before anything is written" {
+  local before
+  before="$(_snap)"
+  _q "$(Q)"
+  _unattended --notify-only --step Reap --reason " " --question-file "$(Q)"
+  _refused reason
+  [ "$(_snap)" = "$before" ]
+  _unattended --notify-only --step improve --reason r --question-file "$BATS_TEST_TMPDIR/absent.md"
+  _refused question-file
+  [ "$(_snap)" = "$before" ]
+  sed -i 's/^## Evidence$/## Proof/' "$(Q)"
+  _unattended --notify-only --step improve --reason r --question-file "$(Q)"
+  _refused heading
+  [ -z "$output" ]
+  [ "$(_snap)" = "$before" ]
+}
+
+@test "notify-only: it is written beside a question STUCK and beside a plain STUCK, whose bytes do not change" {
+  local stuck rows state
+  _held
+  stuck="$(_sha "$D/STUCK")"
+  rows="$(_rows "$CK")"
+  state="$(_sha "$DA_HOME/state/toy.toml")"
+  _nq improve
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$D/questions/02-improve.md" ]
+  [ "$(sed -n 2p "$output")" = "Blocking:    no" ]
+  [ "$(_sha "$D/STUCK")" = "$stuck" ]
+  [ "$(_rows "$CK")" = "$rows" ]
+  [ "$(_sha "$DA_HOME/state/toy.toml")" = "$state" ]
+  [ "$(_field event)" = notify ]
+  [ "$(_field detail)" = "notify-only question 02 at improve" ]
+  # A STUCK that is no question (checklist-stuck.sh's).
+  rm -rf "${DEVDOC:?}" "${DA_HOME:?}/state"/*
+  _toy
+  run "$S/checklist-stuck.sh" "$D" "real stop"
+  [ "$status" -eq 0 ] || { echo "stuck rc=$status out=$output" >&2; return 1; }
+  [ "$(head -1 "$D/STUCK")" = "Step:        5 improve" ]
+  stuck="$(_sha "$D/STUCK")"
+  rows="$(_rows "$CK")"
+  state="$(_sha "$DA_HOME/state/toy.toml")"
+  _nq improve
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$D/questions/01-improve.md" ]
+  [ "$(sed -n 2p "$output")" = "Blocking:    no" ]
+  [ "$(_sha "$D/STUCK")" = "$stuck" ]
+  [ "$(_rows "$CK")" = "$rows" ]
+  [ "$(_sha "$DA_HOME/state/toy.toml")" = "$state" ]
+  [ "$(_field detail)" = "notify-only question 01 at improve" ]
+}
+
+@test "notify-only: an unfinished answer at the step, which the hold refuses, does not refuse it" {
+  local rec="$D/questions/01-improve.md" sum
+  _q "$(Q)"
+  _interactive --step improve --reason r --question-file "$(Q)"
+  [ "$status" -eq 3 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  printf '\n## Answer\n\nOption:      a\n' >> "$rec"
+  sum="$(_sha "$rec")"
+  _unattended --step improve --reason r --question-file "$(Q)"
+  _refused unfinished
+  _nq improve
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$D/questions/02-improve.md" ]
+  [ "$(_sha "$rec")" = "$sum" ]
+  [ ! -e "$D/STUCK" ]
+}
+
+@test "notify-only: a refused line exits 2 before the record is written; a failing appender exits 1 with the record written" {
+  # A relative devdoc_dir gives a relative record path, which the line's
+  # `question` rule (absolute) refuses: the leg of tests/hold.bats.
+  local before
+  cp "$DA_HOME/config.toml" "$BATS_TEST_TMPDIR/config.was"
+  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/config.toml" project.toy.devdoc_dir '"devdoc"'
+  before="$(_snap)"
+  cd "$BATS_TEST_TMPDIR"
+  _nq improve
+  _refused notify
+  [ -z "$output" ]
+  [ "$(_snap)" = "$before" ]
+  cp "$BATS_TEST_TMPDIR/config.was" "$DA_HOME/config.toml"
+  mkdir -p "$(NF)"   # a directory where the file goes makes the append fail
+  _nq improve
+  [ "$status" -eq 1 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$D/questions/01-improve.md" ]
+  [ "$(sed -n 2p "$D/questions/01-improve.md")" = "Blocking:    no" ]
+  [ ! -e "$D/questions/.lock" ]
+  [ ! -e "$D/STUCK" ]
+}
+
+@test "notify-only: after a failed append, the no-file --no-ask call re-sends the line for the same record" {
+  local rec="$D/questions/01-improve.md" sum n0
+  mkdir -p "$(NF)"
+  _nq improve
+  [ "$status" -eq 1 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$rec" ]
+  rmdir "$(NF)"
+  sum="$(_sha "$rec")"
+  n0="$(_lines)"
+  _unattended --notify-only --step improve --no-ask
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$rec" ]
+  [ "$(_lines)" -eq $((n0 + 1)) ]
+  [ "$(_field event)" = notify ]
+  [ "$(_field question)" = "$(_native "$rec")" ]
+  [ "$(_field detail)" = "notify-only question 01 at improve" ]
+  [ "$(_sha "$rec")" = "$sum" ]
+  [ "$(_records)" = "01-improve.md " ]
+}
+
+@test "numbering: two concurrent notify-only questions at different steps get different numbers, neither the open STUCK's" {
+  _held
+  local stuck n0 s f
+  stuck="$(_sha "$D/STUCK")"
+  n0="$(_lines)"
+  for s in improve commit; do
+    f="$BATS_TEST_TMPDIR/$s"
+    ( rc=0
+      DEVAGENT_UNATTENDED=1 "$S/hold.sh" toy Issue-7 --notify-only --step "$s" --reason r --question-file "$(Q)" \
+        > "$f.out" 2> "$f.err" || rc=$?
+      echo "$rc" > "$f.rc" ) &
+  done
+  wait
+  for s in improve commit; do
+    f="$BATS_TEST_TMPDIR/$s"
+    [ "$(cat "$f.rc")" = 0 ] || { echo "$s: rc=$(cat "$f.rc")"; cat "$f.err"; return 1; } >&2
+    [[ "$(cat "$f.out")" == "$D/questions/"0[23]"-$s.md" ]]
+    [ -f "$(cat "$f.out")" ]
+  done
+  # The two numbers are 02 and 03, in either order; 01 is the STUCK's.
+  [ "$(cd "$D/questions" && printf '%s\n' *.md | cut -d- -f1 | sort | tr '\n' ' ')" = "02 03 " ]
+  [ "$(question_number_of "$D/STUCK")" = 01 ]
+  [ "$(_sha "$D/STUCK")" = "$stuck" ]
+  [ "$(_lines)" -eq $((n0 + 2)) ]
+  [ ! -e "$D/questions/.lock" ]
+}
+
+@test "interactive: an open record with Blocking: no, no line, exit 3; a second ask writes a second record" {
+  local rec="$D/questions/01-improve.md" sum
+  _nq_ask improve
+  [ "$status" -eq 3 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$rec" ]
+  [ "$(sed -n 2p "$rec")" = "Blocking:    no" ]
+  [ "$(_lines)" = 0 ]
+  [ ! -e "$D/STUCK" ]
+  _lib
+  [ "$(question_state "$rec")" = open ]
+  # It is not a blocking ask: the hold's finder does not see it.
+  [ -z "$(question_open_record "$D" improve)" ]
+  sum="$(_sha "$rec")"
+  _nq_ask improve
+  [ "$status" -eq 3 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$D/questions/02-improve.md" ]
+  [ "$(sed -n 2p "$D/questions/02-improve.md")" = "Blocking:    no" ]
+  [ "$(_sha "$rec")" = "$sum" ]
+  [ "$(_records)" = "01-improve.md 02-improve.md " ]
+  [ "$(_lines)" = 0 ]
+}
+
+@test "fallback: --no-ask with no question file sends the line for the open record and writes no second record" {
+  local before rec="$D/questions/01-improve.md" sum n0
+  # With no record: refused, and the questions directory the lock made is gone.
+  before="$(_snap)"
+  _resend improve
+  _refused no-question
+  [ -z "$output" ]
+  [ "$(_snap)" = "$before" ]
+  _nq_ask improve
+  [ "$status" -eq 3 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  sum="$(_sha "$rec")"
+  n0="$(_lines)"
+  _resend improve
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$rec" ]
+  [ "$(_sha "$rec")" = "$sum" ]
+  [ "$(_records)" = "01-improve.md " ]
+  [ "$(_lines)" -eq $((n0 + 1)) ]
+  [ "$(_field event)" = notify ]
+  [ "$(_field step)" = improve ]
+  [ "$(_field question)" = "$(_native "$rec")" ]
+  [ "$(_field detail)" = "notify-only question 01 at improve" ]
+  # Another step has no record of its own.
+  before="$(_snap)"
+  _resend commit
+  _refused no-question
+  [ "$(_snap)" = "$before" ]
+  # With two open, the line names the higher number.
+  _nq_ask improve
+  [ "$status" -eq 3 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$D/questions/02-improve.md" ]
+  n0="$(_lines)"
+  _resend improve
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$D/questions/02-improve.md" ]
+  [ "$(_lines)" -eq $((n0 + 1)) ]
+  [ "$(_field question)" = "$(_native "$D/questions/02-improve.md")" ]
+  [ "$(_field detail)" = "notify-only question 02 at improve" ]
+  [ "$(_records)" = "01-improve.md 02-improve.md " ]
+}
+
+@test "fallback: an open blocking record of the step is no notify-only record: no-question, and nothing is written" {
+  local before
+  _q "$(Q)"
+  _interactive --step improve --reason r --question-file "$(Q)"
+  [ "$status" -eq 3 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$D/questions/01-improve.md" ]
+  before="$(_snap)"
+  _resend improve
+  _refused no-question
+  [ -z "$output" ]
+  [ "$(_snap)" = "$before" ]
+}
+
+@test "script use: --no-ask with a question file writes a new record and its line beside an open one" {
+  local sum n0
+  _nq_ask improve
+  [ "$status" -eq 3 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  sum="$(_sha "$D/questions/01-improve.md")"
+  n0="$(_lines)"
+  _nq_ask improve --no-ask
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$D/questions/02-improve.md" ]
+  [ "$(sed -n 2p "$D/questions/02-improve.md")" = "Blocking:    no" ]
+  [ "$(_records)" = "01-improve.md 02-improve.md " ]
+  [ "$(_sha "$D/questions/01-improve.md")" = "$sum" ]
+  [ "$(_lines)" -eq $((n0 + 1)) ]
+  [ "$(_field question)" = "$(_native "$D/questions/02-improve.md")" ]
+  [ "$(_field detail)" = "notify-only question 02 at improve" ]
+}
+
+# ---- the library's two functions (Task 4) ------------------------------------
+
+@test "library: question_mark_nonblocking adds the line once, and only to a question render" {
+  _lib
+  _q "$(Q)"
+  local f="$BATS_TEST_TMPDIR/render" plain="$BATS_TEST_TMPDIR/plain" was
+  question_render "$(Q)" toy Issue-7 improve 5 r "4 scope" 01 t > "$f"
+  cp "$f" "$f.was"
+  question_mark_nonblocking "$f"
+  [ "$(sed -n 1p "$f")" = "Kind:        question" ]
+  [ "$(sed -n 2p "$f")" = "Blocking:    no" ]
+  # Nothing else moved: without line 2 it is the render.
+  [ "$(sed 2d "$f")" = "$(cat "$f.was")" ]
+  [ "$(wc -l < "$f")" -eq $(( $(wc -l < "$f.was") + 1 )) ]
+  [ "$(stuck_header_value "$f" Blocking)" = no ]
+  # A second mark is refused, and so is a file whose first line is not the
+  # question's Kind: line; neither file changes.
+  was="$(_sha "$f")"
+  run question_mark_nonblocking "$f"
+  [ "$status" -eq 1 ]
+  [ "$(_sha "$f")" = "$was" ]
+  stuck_render 5 improve r "4 scope" t > "$plain"
+  was="$(_sha "$plain")"
+  run question_mark_nonblocking "$plain"
+  [ "$status" -eq 1 ]
+  [ "$(_sha "$plain")" = "$was" ]
+  run question_mark_nonblocking "$BATS_TEST_TMPDIR/absent"
+  [ "$status" -eq 1 ]
+  [ ! -e "$BATS_TEST_TMPDIR/absent" ]
+}
+
+@test "library: question_open_notify_record is the highest open Blocking: no record named for the step" {
+  _lib
+  _q "$(Q)"
+  # _rec <NN> <step> [notify]: a rendered record, marked when asked.
+  _rec() {
+    question_render "$(Q)" toy Issue-7 "$2" 5 r "4 scope" "$1" t > "$D/questions/$1-$2.md"
+    [ -z "${3:-}" ] || question_mark_nonblocking "$D/questions/$1-$2.md"
+  }
+  [ -z "$(question_open_notify_record "$D" improve)" ]
+  mkdir -p "$D/questions"
+  _rec 01 improve notify
+  _rec 02 improve notify
+  _rec 03 improve
+  _rec 04 commit notify
+  [ "$(question_open_notify_record "$D" improve)" = "$D/questions/02-improve.md" ]
+  [ "$(question_open_notify_record "$D" commit)" = "$D/questions/04-commit.md" ]
+  [ -z "$(question_open_notify_record "$D" prune)" ]
+  # The blocking finder sees the other one.
+  [ "$(question_open_record "$D" improve)" = "$D/questions/03-improve.md" ]
+  # An answered record is not open, finished or not.
+  printf '\n## Answer\n\nOption:      a\n' >> "$D/questions/02-improve.md"
+  [ "$(question_open_notify_record "$D" improve)" = "$D/questions/01-improve.md" ]
+  printf '\n## Answer\n\nOption:      a\nDone:        t\n' >> "$D/questions/01-improve.md"
+  [ -z "$(question_open_notify_record "$D" improve)" ]
 }

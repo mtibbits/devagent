@@ -20,13 +20,20 @@
 # its reason and takes no lock and writes nothing in the issue directory:
 # unattended or --no-ask it appends one `notify` line and prints nothing;
 # interactive it prints the reason and appends nothing. With --step it is a
-# notify-only question: its grammar is checked here, and until its record and
-# line are written a well-formed call exits 1.
+# notify-only question: with a question file it writes a new record
+# questions/<NN>-<step>.md whose second header line is `Blocking:    no` and
+# prints its path, then, unattended or --no-ask, appends one `notify` line
+# (exit 0), or, interactive, exits 3 and the session asks. --no-ask with no
+# question file writes no record: it sends the line for the step's open
+# notify-only record. <step> is a row of the active revision block or any
+# other lower-case name (`Step: - <name>`).
 #
-# Exits: 0 held (also a completed re-entry), or a notice told; 3 ask; 2 refused
-# (`hold.sh: refused (<id>): <rule>` on stderr); 1 a lock timeout, a notify
-# check that could not run, or a hold or notify line not appended; a trust or
-# quarantine code; park's code after a refused park (2 and 3 reported as 1).
+# Exits: 0 held (also a completed re-entry), a notice told, or a notify-only
+# question's line sent; 3 ask; 2 refused (`hold.sh: refused (<id>): <rule>` on
+# stderr); 1 a lock timeout, a notify check that could not run, a failed write,
+# or a hold or notify line not appended (a notify-only question's path is on
+# stdout exactly when its record is on disk); a trust or quarantine code;
+# park's code after a refused park (2 and 3 reported as 1).
 
 set -euo pipefail
 
@@ -61,6 +68,7 @@ declare -A HOLD_RULE=(
   [step-done]='--step names a row marked [x] or [-]'
   [reason]='--reason must be one non-blank line of at most 200 bytes'
   [notice-reason]='a notice reason is one non-blank line of at most 120 bytes'
+  [step-name]='--step of a notify-only or capture question is a lower-case letter, then lower-case letters, digits or -'
   [question-file]='the question file cannot be read'
   [heading]='the only ## headings are Question, Impediment, Options and Evidence, once each, in that order, with nothing before the first'
   [section]='each of the four sections must be present and hold a non-blank line'
@@ -107,11 +115,35 @@ _hold_exit() {
   if (( _HOLD_MADE_QDIR )); then rmdir "$issue_dir/questions" 2>/dev/null || true; fi
 }
 
+# _one_line <text> <max>: 0 iff <text> is one non-blank line of at most <max>
+# bytes. Bytes, under LC_ALL=C, whatever the session locale.
+_one_line() {
+  ( LC_ALL=C
+    [[ "$1" == *[![:space:]]* && "$1" != *$'\n'* && "$1" != *$'\r'* && ${#1} -le $2 ]]
+  )
+}
+
+# _lock: take the question lock of the issue directory, held to the end through
+# the one EXIT trap. A timeout exits 1.
+_lock() {
+  [[ -d "$issue_dir/questions" ]] || _HOLD_MADE_QDIR=1
+  trap _hold_exit EXIT
+  question_lock "$issue_dir" || exit 1
+}
+
+# _number: set nn to the next question number; call it inside the lock. Exits 1
+# when none is left.
+_number() {
+  nn="$(question_next_number "$issue_dir")" \
+    || { echo "hold.sh: no question number is left (9999 used) in $issue_dir" >&2; exit 1; }
+}
+
 # _render_to <tmp> <question-file> <NN>: render the question into <tmp> with
-# the umask mode (stuck_umask_mode, checklist.sh: the one home, #972).
+# the umask mode (stuck_umask_mode, checklist.sh: the one home, #972). A step
+# that is no checklist row (step_num `-`) has no last good row.
 _render_to() {
-  local last_good
-  last_good="$(stuck_last_good "$checklist" "$step_num")" || return 1
+  local last_good="(none)"
+  [[ "$step_num" == - ]] || last_good="$(stuck_last_good "$checklist" "$step_num")" || return 1
   question_render "$2" "$project" "$issue" "$step" "$step_num" "$reason" \
     "$last_good" "$3" "$(date -Iseconds)" > "$1" || return 1
   chmod "$(stuck_umask_mode)" "$1"
@@ -174,15 +206,17 @@ checklist="$issue_dir/checklist.md"
 [[ -f "$checklist" ]] || _refuse issue
 grep -q '^## Log' "$checklist" || _refuse no-log
 
+# The unattended way: the marker is set, or --no-ask is given. A notice and a
+# notify-only question then send their line, and the hold's own flow holds.
+unattended=0
+if (( no_ask )) || devagent_unattended; then unattended=1; fi
+
 # ---- the notice (#965): the operator is told, and nothing is stopped --------
 # No lock, and nothing written in the issue directory: no STUCK, no row mark,
 # no park, no checklist log entry.
 if (( notice )); then
-  # Bytes, under LC_ALL=C, as --reason is counted below.
-  ( LC_ALL=C
-    [[ "$reason" == *[![:space:]]* && "$reason" != *$'\n'* && "$reason" != *$'\r'* && ${#reason} -le 120 ]]
-  ) || _refuse notice-reason
-  if (( no_ask )) || devagent_unattended; then
+  _one_line "$reason" 120 || _refuse notice-reason
+  if (( unattended )); then
     _notify_checked event=notify "project=$project" "issue=$issue" "detail=$reason"
     notify_append event=notify "project=$project" "issue=$issue" "detail=$reason" || exit 1
     exit 0
@@ -192,40 +226,70 @@ if (( notice )); then
 fi
 
 # ---- the notify-only question (#965): never the hold below ------------------
-# Its grammar is checked above; its record and its line are not written yet.
+# A record questions/<NN>-<step>.md with `Blocking: no`, and nothing else in
+# the issue directory: no STUCK, no row mark, no park, no checklist log entry.
 if (( notify_only )); then
-  echo "hold.sh: a notify-only question (--notify-only --step) is not implemented yet" >&2
-  exit 1
+  (( ! have_r )) || _one_line "$reason" 200 || _refuse reason
+  # A row of the active revision block, whatever its mark, gives its number;
+  # any other name is written `- <name>`.
+  if ! { checklist_active_step_state_by_name "$checklist" "$step" > /dev/null 2>&1 \
+         && step_num="$(checklist_step_num_by_name "$checklist" "$step")"; }; then
+    question_step_name_ok "$step" || _refuse step-name
+    step_num=-
+  fi
+  if (( have_q )); then
+    _id="$(question_validate "$qfile" "$step" issue)" || _refuse "${_id:-question-file}"
+  fi
+  # The line's own checks, before anything is written. The number here only
+  # fills the shape of the path and the detail; the real one is taken, or read
+  # from the record, under the lock.
+  if (( unattended )); then
+    _nn="$(question_next_number "$issue_dir" 2>/dev/null)" || _nn=01
+    _notify_checked event=notify "project=$project" "issue=$issue" "step=$step" \
+      "question=$issue_dir/questions/$_nn-$step.md" "detail=notify-only question $_nn at $step"
+  fi
+  _lock
+  if (( have_q )); then
+    # A new record every time: a notify-only question never reuses one.
+    _number
+    record="$issue_dir/questions/$nn-$step.md"
+    tmp="$(mktemp "$issue_dir/questions/.tmp.XXXXXX")"
+    { _render_to "$tmp" "$qfile" "$nn" && question_mark_nonblocking "$tmp"; } || { rm -f "$tmp"; exit 1; }
+    question_publish "$tmp" "$record" || { echo "hold.sh: could not write $record" >&2; exit 1; }
+    _HOLD_MADE_QDIR=0
+  else
+    # --no-ask alone: the line of the step's open record, whose bytes stay.
+    record="$(question_open_notify_record "$issue_dir" "$step")"
+    [[ -n "$record" ]] || _refuse no-question
+    nn="${record##*/}"; nn="${nn%%-*}"
+  fi
+  # The record's path, whatever the exit from here on: the record is on disk.
+  printf '%s\n' "$record"
+  # The ask: the session shows the question; no line.
+  (( unattended )) || exit 3
+  notify_append event=notify "project=$project" "issue=$issue" "step=$step" \
+    "question=$record" "detail=notify-only question $nn at $step" || exit 1
+  exit 0
 fi
 
 step_state="$(checklist_active_step_state_by_name "$checklist" "$step" 2>/dev/null)" || _refuse step
 [[ "$step_state" != x && "$step_state" != - ]] || _refuse step-done
 step_num="$(checklist_step_num_by_name "$checklist" "$step")" || _refuse step
-if (( have_r )); then
-  # Bytes, under LC_ALL=C, whatever the session locale.
-  ( LC_ALL=C
-    [[ "$reason" == *[![:space:]]* && "$reason" != *$'\n'* && "$reason" != *$'\r'* && ${#reason} -le 200 ]]
-  ) || _refuse reason
-fi
+(( ! have_r )) || _one_line "$reason" 200 || _refuse reason
 if (( have_q )); then
   _id="$(question_validate "$qfile" "$step" issue)" || _refuse "${_id:-question-file}"
 fi
 
-hold_mode=0
-if (( no_ask )) || devagent_unattended; then hold_mode=1; fi
-
-# ---- hold mode: the line's own checks, before anything is written ----------
+# ---- the unattended way: the line's own checks, before anything is written --
 # The number here only fills the detail's shape; the real one is taken under
 # the lock.
-if (( hold_mode )); then
+if (( unattended )); then
   _nn="$(question_next_number "$issue_dir" 2>/dev/null)" || _nn=01
   _notify_checked event=hold "project=$project" "issue=$issue" "step=$step" "question=$issue_dir/STUCK" "detail=operator question $_nn at $step; parked"
 fi
 
 # ---- the lock: held to the end through the one EXIT trap -------------------
-[[ -d "$issue_dir/questions" ]] || _HOLD_MADE_QDIR=1
-trap _hold_exit EXIT
-question_lock "$issue_dir" || exit 1
+_lock
 
 # ---- the hold --------------------------------------------------------------
 # _restore_parked_row: on a parked issue whose `[P]` row is not <step>'s, return
@@ -320,13 +384,12 @@ fi
 if [[ -n "$record" ]]; then
   nn="${record##*/}"; nn="${nn%%-*}"
 else
-  nn="$(question_next_number "$issue_dir")" \
-    || { echo "hold.sh: no question number is left (9999 used) in $issue_dir" >&2; exit 1; }
+  _number
 fi
 tmp="$(mktemp "$issue_dir/questions/.tmp.XXXXXX")"
 _render_to "$tmp" "$qfile" "$nn" || { rm -f "$tmp"; exit 1; }
 
-if (( hold_mode )); then
+if (( unattended )); then
   if ! question_publish "$tmp" "$issue_dir/STUCK"; then
     # A STUCK that appeared is another stop; none at all is a failed write.
     [[ -e "$issue_dir/STUCK" || -L "$issue_dir/STUCK" ]] && _refuse one-stop
