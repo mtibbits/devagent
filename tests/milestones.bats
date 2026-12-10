@@ -273,7 +273,7 @@ _gl_real() {
     esac
     [ "$status" -eq 2 ] || { echo "$leg: rc=$status $stderr"; false; }
     [ "${stderr_lines[0]}" = "$want" ] || { echo "$leg: $stderr"; false; }
-    [ "${stderr_lines[1]}" = "usage: milestones.sh [project] [--issue <issue-id> | --all] [--json]" ]
+    [ "${stderr_lines[1]}" = "usage: milestones.sh [project] [--issue <issue> [--origin|--fork] | --all] [--json]" ]
     [ ! -e "$TMPROOT/backend.log" ] || { echo "$leg: backend called"; false; }
     [ "$output" = "" ]
   done
@@ -282,7 +282,7 @@ _gl_real() {
 @test "-h prints the usage line on stdout and exits 0" {
   _ms --help
   [ "$status" -eq 0 ]
-  [ "$output" = "usage: milestones.sh [project] [--issue <issue-id> | --all] [--json]" ]
+  [ "$output" = "usage: milestones.sh [project] [--issue <issue> [--origin|--fork] | --all] [--json]" ]
 }
 
 @test "--issue naming nothing exits 2" {
@@ -362,4 +362,33 @@ _gl_real() {
   done <<<"$output"
   [ "$n" -eq 9 ]   # the header and Issue-465's 8 rows
   [[ "$output" != *WARNING* ]]
+}
+
+@test "#1098 milestones --issue 42 == --issue Issue-42; --issue=42 --fork == --issue 42 --fork" {
+  _config github acme/testproj yes none
+  _cl rev2/Issue-465
+  _ms testproj --issue Issue-465
+  [ "$status" -eq 0 ] || { echo "$stderr"; false; }
+  local a="$output"
+  _ms testproj --issue 465
+  [ "$status" -eq 0 ] && [ "$output" = "$a" ] || { echo "rc=$status $stderr"; false; }
+  mkdir -p "$TMPDEV/Issue-Fork-465"
+  _ms testproj --issue 465
+  [ "$status" -eq 15 ]
+  _ms testproj --issue 465 --origin
+  [ "$status" -eq 0 ] && [ "$output" = "$a" ]
+  _ms testproj --issue=465 --fork
+  local b="$output" brc="$status"
+  _ms testproj --issue 465 --fork
+  [ "$status" -eq "$brc" ] && [ "$output" = "$b" ]
+  [ "${lines[0]}" = "milestones: testproj scope: issue" ]
+}
+
+@test "#1098 milestones --issue 9 with no local dir reads the default source's issue" {
+  _il github acme/testproj "$(_rec 1 open 2026-01-01)"
+  _mrs acme/testproj $'issue\t9\tnone'
+  _ms testproj --issue 9
+  [ "$status" -eq 0 ] || { echo "$stderr"; false; }
+  [ "$output" = $'milestones: testproj scope: issue\n(no rows)' ]
+  grep -qxF '[issue-mrs] [acme/testproj] [9] [DEVAGENT_PROJECT=testproj]' "$TMPROOT/backend.log"
 }

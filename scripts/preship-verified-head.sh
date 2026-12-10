@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # scripts/preship-verified-head.sh — record the head a passing preship verified
-# (#885). Usage: preship-verified-head.sh (pin|record|forward) <project> [issue]
+# (#885). Usage: preship-verified-head.sh (pin|record|forward|verdict|verdict-show)
+# <project> [issue]; verdict also takes --unknown (#1240).
 #
 # mergemr (step 20) merges only at `verified_head`: the commit the last PASSING
 # preship actually read. preship's verifier runs in its own model turn, and no
@@ -8,6 +9,11 @@
 # issue state instead:
 #   pin     persists HEAD as `preship_pin_head` and prints its full SHA — the
 #           literal diff spec the verifier is handed is `<baseline_sha>..<SHA>`.
+#           #1240: also stores preship_pin_tree (clean|dirty), preship_pin_baseline
+#           and preship_pin_inputs (the input digest; "" when it cannot be
+#           computed, which makes this run's verdict unknown).
+#   verdict / verdict --unknown / verdict-show (#1240): the preship verdict record
+#           (the eight preship_verdict* keys) and its reader; see each verb below.
 #   record  (after all five verifications PASS) reads the pin back and compares
 #           it with HEAD: no pin refuses; a moved HEAD refuses and records
 #           nothing (the verifier read a different commit than HEAD is now);
@@ -28,7 +34,7 @@
 #           Success logs `forward: verified_head <sha40> from <old7> (git's merge
 #           of <T7>; no conflict | both sides kept in <paths>)`. mergemr merges a
 #           forwarded head only on green CI (rule 17).
-# All three verbs refuse unless the tree's HEAD is the issue branch (register
+# Every verb refuses unless the tree's HEAD is the issue branch (register
 # Issue-69): a head on another branch verifies nothing about the PR.
 #
 # Clearing a stop (clear_mergemr_stop). A post-ship preship is the remedy
@@ -68,23 +74,37 @@ DEVAGENT_ROOT="${DEVAGENT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 # shellcheck source=/dev/null
 . "$DEVAGENT_ROOT/scripts/lib/merge-forward.sh"
 . "$DEVAGENT_ROOT/scripts/lib/ci.sh"
+# #1240: the report parser, the input digest, the tree predicate, the record keys.
+# shellcheck source=lib/preship-report.sh
+. "$DEVAGENT_ROOT/scripts/lib/preship-report.sh"
 
 : "${DEVAGENT_GIT:=git}"
 
 usage() {
-    echo "usage: preship-verified-head.sh (pin|record|forward) <project> [issue]" >&2
+    echo "usage: preship-verified-head.sh (pin|record|forward|verdict|verdict-show) <project> [issue]; verdict also takes --unknown" >&2
     exit 2
 }
 
 verb="${1:-}"
-case "$verb" in pin|record|forward) : ;; *) usage ;; esac
+case "$verb" in pin|record|forward|verdict|verdict-show) : ;; *) usage ;; esac
 
 project="${2:-}"
 [ -n "$project" ] || die "preship-verified-head: project required"
+# #1240: after <project>, an optional issue and (verdict only) --unknown, in either
+# order. Any other --flag, a second issue, or --unknown on another verb is usage
+# (register Issue-655).
+issue_arg="" unknown=0
+shift 2
+for a in "$@"; do
+    case "$a" in
+        --unknown) [ "$verb" = verdict ] && [ "$unknown" -eq 0 ] || usage; unknown=1 ;;
+        -*) usage ;;
+        *) [ -z "$issue_arg" ] || usage; issue_arg="$a" ;;
+    esac
+done
 config_is_project "$project" || die "preship-verified-head: unknown project '$project'"
-quarantine_guard_marker "preship-verified-head" "$project" "${3:-}"
+quarantine_guard_marker "preship-verified-head" "$project" "$issue_arg"
 
-issue_arg="${3:-}"
 if [ -z "$issue_arg" ]; then
     # #240: never act on a scan-GUESSED issue — pin/state only, else die.
     active_resolve_issue_src "$project" || true
@@ -118,9 +138,133 @@ esac
 head="$(g rev-parse --verify --quiet 'HEAD^{commit}' 2>/dev/null)" \
     || die "preship-verified-head: cannot resolve HEAD in $tree"
 
+# _inputs_now: sets INPUTS to the input digest now, or "" with INPUTS_WHY set.
+_inputs_now() {
+    local errf
+    INPUTS="" INPUTS_WHY=""
+    errf="$(mktemp)" || { INPUTS_WHY="mktemp failed"; return 1; }
+    INPUTS="$(preship_inputs_digest "$project" "$issue_dir" "$DEVAGENT_ROOT" 2>"$errf")" || INPUTS=""
+    if [ -z "$INPUTS" ]; then
+        INPUTS_WHY="$(tail -n 1 "$errf" 2>/dev/null)"
+        INPUTS_WHY="${INPUTS_WHY#preship_inputs_digest: }"
+        INPUTS_WHY="${INPUTS_WHY:-the digest printed nothing}"
+    fi
+    rm -f "$errf"
+    [ -n "$INPUTS" ]
+}
+
 if [ "$verb" = pin ]; then
-    state_ctx_set_many "$project" "$issue_arg" str preship_pin_head "$head"
+    # #1240: the tree, baseline and inputs the run starts from, beside the head.
+    pin_tree="$(preship_tree_state "$tree" 2>/dev/null)" || {
+        pin_tree=dirty
+        warn "preship-verified-head: git status failed in $tree; recording preship_pin_tree = dirty"
+    }
+    pin_base="$(state_ctx_get "$project" baseline_sha "$issue_arg" 2>/dev/null || true)"
+    pin_base="${pin_base//$'\r'/}"
+    _inputs_now || warn "preship-verified-head: could not compute the input digest ($INPUTS_WHY); this run's verdict will be unknown"
+    state_ctx_set_many "$project" "$issue_arg" str preship_pin_head "$head" \
+        str preship_pin_tree "$pin_tree" str preship_pin_baseline "$pin_base" str preship_pin_inputs "$INPUTS"
     printf '%s\n' "$head"
+    exit 0
+fi
+
+# _get <key>: the issue's state value; a read error dies before any write.
+_get() {
+    local v
+    v="$(state_ctx_get "$project" "$1" "$issue_arg")" \
+        || die "preship-verified-head: could not read $1 from state for $issue_arg"
+    printf '%s' "${v//$'\r'/}"
+}
+
+# ---- verdict (#1240) -------------------------------------------------------------
+# Records what this run decided about which head, once per run, on the report the
+# step adopts: after dispatch-lint passes, or on the inline path; `--unknown` after
+# a lint double reject. Two writes: the first marks the record unknown at the pin,
+# so a run that fails after it leaves no older pass standing; the second writes all
+# eight keys in one transaction. `--unknown` needs only the first. Log and stdout: `verdict <v> <head40|->[ (<why>)]`.
+if [ "$verb" = verdict ]; then
+    p_head="$(_get preship_pin_head)"
+    p_tree="$(_get preship_pin_tree)"
+    p_base="$(_get preship_pin_baseline)"
+    p_inputs="$(_get preship_pin_inputs)"
+    u_inputs="" u_base=""
+    [ "$unknown" -eq 0 ] || u_inputs="$p_inputs" u_base="$p_base"
+    state_ctx_set_many "$project" "$issue_arg" str preship_verdict unknown str preship_verdict_head "$p_head" \
+        str preship_verdict_failed "" str preship_verdict_report "" str preship_verdict_model "" \
+        str preship_verdict_inputs "$u_inputs" str preship_verdict_baseline "$u_base" str preship_verdict_tree ""
+    _say() {
+        local msg="verdict $1 ${p_head:--}${2:+ ($2)}"
+        log_append "$issue_dir" preship "$msg"
+        printf '%s\n' "$msg"
+    }
+    if [ "$unknown" -eq 1 ]; then
+        _say unknown "lint rejected the report twice"
+        exit 0
+    fi
+    report="$issue_dir/preship.md"
+    [ -f "$report" ] || die "preship-verified-head: no preship.md in $issue_dir; the record stays unknown"
+    parsed="$(preship_report_parse "$report")" \
+        || die "preship-verified-head: could not parse $report; the record stays unknown"
+    r_verdict="" r_why="" r_pinned="" r_tree="" r_model="" r_failed=""
+    while IFS= read -r rl; do     # each field's first line wins
+        rk="${rl%% *}" val="${rl#* }"
+        case "$rk" in
+            verdict) [ -n "$r_verdict" ] || r_verdict="$val" ;;
+            why)     [ -n "$r_why" ]     || r_why="$val" ;;
+            pinned)  [ -n "$r_pinned" ]  || r_pinned="$val" ;;
+            tree)    [ -n "$r_tree" ]    || r_tree="$val" ;;
+            model)   [ -n "$r_model" ]   || r_model="$val" ;;
+            failed)  [ -n "$r_failed" ]  || r_failed="$val" ;;
+        esac
+    done <<<"$parsed"
+    [ "$r_model" != - ] || r_model=""
+    [ "$r_failed" != - ] || r_failed=""
+    r_sha="$(_preship_sha256 "$report")" || die "preship-verified-head: cannot hash $report"
+    now_tree="$(preship_tree_state "$tree" 2>/dev/null)" || now_tree=dirty
+    _inputs_now || true
+    v="$r_verdict" why=""
+    if [ -z "$p_head" ]; then why="no pin"
+    elif [ "$r_verdict" = unknown ]; then why="${r_why:-the report did not parse}"
+    elif [ "$r_pinned" != "$p_head" ]; then why="Pinned head is not the pin"
+    elif [ "$head" != "$p_head" ]; then why="HEAD is not the pin"
+    elif [ -z "$p_inputs" ] || [ "$p_inputs" != "$INPUTS" ]; then why="inputs changed since pin"
+    fi
+    [ -z "$why" ] || v=unknown
+    v_tree=dirty
+    [ "$p_tree" = clean ] && [ "$r_tree" = clean ] && [ "$now_tree" = clean ] && v_tree=clean
+    state_ctx_set_many "$project" "$issue_arg" str preship_verdict "$v" str preship_verdict_head "$p_head" \
+        str preship_verdict_failed "$r_failed" str preship_verdict_report "$r_sha" str preship_verdict_model "$r_model" \
+        str preship_verdict_inputs "$p_inputs" str preship_verdict_baseline "$p_base" str preship_verdict_tree "$v_tree"
+    _say "$v" "$why"
+    exit 0
+fi
+
+# ---- verdict-show (#1240) --------------------------------------------------------
+# Prints exactly eight lines (`-` for empty): verdict <none|pass|fail|unknown>, head,
+# failed, report, model, baseline, tree, inputs <match|changed>. `inputs` compares
+# the VERDICT's digest (never a pin key) with one computed now; an empty one never
+# matches. A state read error or a failed digest exits non-zero with nothing on
+# stdout, as does the prelude's branch check: consumers read that as verdict none.
+if [ "$verb" = verdict-show ]; then
+    # One read per line: an assignment-only line takes the LAST substitution's
+    # status, so a failed read beside a good one would slip past set -e.
+    s_v="$(_get preship_verdict)"
+    s_head="$(_get preship_verdict_head)"
+    s_failed="$(_get preship_verdict_failed)"
+    s_report="$(_get preship_verdict_report)"
+    s_model="$(_get preship_verdict_model)"
+    s_base="$(_get preship_verdict_baseline)"
+    s_tree="$(_get preship_verdict_tree)"
+    s_inputs="$(_get preship_verdict_inputs)"
+    if [ -z "$s_v" ]; then
+        s_v=none s_in=-
+    else
+        _inputs_now || die "preship-verified-head: could not compute the input digest ($INPUTS_WHY)"
+        s_in=changed
+        [ -z "$s_inputs" ] || [ "$s_inputs" != "$INPUTS" ] || s_in=match
+    fi
+    printf 'verdict %s\nhead %s\nfailed %s\nreport %s\nmodel %s\nbaseline %s\ntree %s\ninputs %s\n' \
+        "$s_v" "${s_head:--}" "${s_failed:--}" "${s_report:--}" "${s_model:--}" "${s_base:--}" "${s_tree:--}" "$s_in"
     exit 0
 fi
 

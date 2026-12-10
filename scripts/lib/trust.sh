@@ -51,7 +51,7 @@ TRUST_ENTRY_POINTS=(
   checklist-advance checklist-init checklist-log checklist-mark checklist-stuck
   checklist-unstuck commit branch spike promote-potholes
   migrate-checklist-numbering wbs-update statusreport wbs-init doctor
-  quarantine-check milestones wbs-estimate
+  quarantine-check milestones wbs-estimate answer
 )
 
 _TRUST_KINDS=" digest file scope id val "

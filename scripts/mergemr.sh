@@ -59,6 +59,8 @@ source "$DEVAGENT_ROOT/scripts/lib/trust.sh"
 source "$DEVAGENT_ROOT/scripts/lib/quarantine.sh"
 # shellcheck source=/dev/null
 source "$DEVAGENT_ROOT/scripts/lib/permission.sh"
+# shellcheck source=/dev/null
+source "$DEVAGENT_ROOT/scripts/lib/issue-resolve.sh"
 
 _die() { printf '%s\n' "$*" >&2; exit 1; }
 
@@ -74,6 +76,9 @@ merge_forward_resolve "$project"     # #1125: MF_VERIFY, MF_APPEND_ONLY
 required_checks_resolve "$project"   # #1097: REQUIRED_CHECKS, REQUIRED_CHECKS_PATHS
 
 trust_entry_check "mergemr" "$project"
+issue_resolve_or_exit "mergemr" "$project" "" "${2:-}" "${3:-}" dir strict
+# #1098: from here $2 is the resolved full id (or empty).
+set -- "$project" "$IRES_ID"
 quarantine_guard "mergemr" "$project" "${2:-}"
 issue_arg="${2:-}"
 if [ -z "$issue_arg" ]; then

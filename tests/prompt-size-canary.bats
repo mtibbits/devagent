@@ -24,11 +24,11 @@
 #   agents/plan-improver.md       6130   3000   7700
 #   agents/branch-reviewer.md     1013    500   1300   (added by #1222: the step-15 reviewer)
 #   agents/plan-drafter.md         753    250    830   (#1221: a pointer body; the ceiling keeps it one; 541 until redmr; re-pinned by #1265: one standing rule)
-#   commands/preship.md          11763   5900  14700   (re-pinned by #1122: the preflight, its calls in preship-preflight.sh)
-#   commands/redmr.md             8584   2900   9400   (re-pinned by #1265: item 7b, the final suite run under final-head)
+#   commands/preship.md          15185   7600  19100   (re-pinned by #1098: the shared bare-number LEAD on top of #1287's preship verdict record; 11,763 at #1122; floor 50 %, ceiling 126 %)
+#   commands/redmr.md             9133   4500  11500   (re-pinned by #1265: item 7b, the final suite run under final-head, on top of #1098's bare-number LEAD; 8,643 before the merge; floor 50 %, ceiling 126 %)
 #   commands/improve.md           6228   3000   7800
 #   skills/capture/SKILL.md       4453   2100   5400   (re-pinned by #1101: Propose model tiers)
-#   skills/ship/SKILL.md          2249   1000   3000
+#   skills/ship/SKILL.md          3389   1700   4300   (re-pinned by #1098: the bare-number sentence; 2,981 before; floor 50 %, ceiling 126 %)
 
 . "${BATS_TEST_DIRNAME}/lib/hermetic-env.bash"
 
@@ -44,11 +44,11 @@ _ROWS=(
   "agents/plan-improver.md:3000:7700"
   "agents/branch-reviewer.md:500:1300"
   "agents/plan-drafter.md:250:830"
-  "commands/preship.md:5900:14700"
-  "commands/redmr.md:2900:9400"
+  "commands/preship.md:7600:19100"
+  "commands/redmr.md:4500:11500"
   "commands/improve.md:3000:7800"
   "skills/capture/SKILL.md:2100:5400"
-  "skills/ship/SKILL.md:1000:3000"
+  "skills/ship/SKILL.md:1700:4300"
 )
 
 _body_chars() { awk '/^---$/{c++; next} c>=2{print}' "$1" | wc -c; }

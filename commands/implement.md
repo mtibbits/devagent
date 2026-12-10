@@ -1,7 +1,7 @@
 ---
 description: Execute the active issue's plan task-by-task.
 allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*" *), Read, Write, Edit, Skill
-argument-hint: "[project] [issue-dir] [free-form note...]"
+argument-hint: "[project] [issue [--origin|--fork]] [free-form note...]"
 ---
 
 # /devagent:implement
@@ -15,7 +15,7 @@ Per `commands/draft.md`.
 
 ## Workflow
 
-First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`. On any non-zero exit, print its stderr verbatim and STOP: no further step, no checklist write, no log line, no completion handoff. Exit 11 is a quarantine (wait for the operator); 9 and 10 are trust refusals.
+First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`. On any non-zero exit, print its stderr verbatim and STOP: no further step, no checklist write, no log line, no completion handoff. Exit 11 is a quarantine (wait for the operator); 9 and 10 are trust refusals. Exit 15 is an ambiguous bare issue number: when a person is present, ask which listed issue was meant and re-run with the full id; unattended, stop there and write no STUCK. Exit 14 is a bare number that names no issue. A leading all-digits or full issue id is the issue: run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-resolve.sh" '<project>' '<token>' [--origin|--fork]` (only for a token matching `^[A-Za-z0-9._-]+$`) and act on the id it prints; exit 16 means the token starts the note.
 
 1. Resolve `project`, `issue-dir`, `$NOTE`.
 2. Verify branch step has completed (state file's `branch` field is
@@ -157,10 +157,12 @@ First, **record the in-scope manifest** — only when the active project sets
 `commit_autostage=true`, run record-scope so step 12's #251 autostage can stage
 exactly this issue's edited files with no hand-written `.devagent-scope`. It is a
 no-op for projects without `commit_autostage=true`, and it preserves an
-operator-authored `.devagent-scope` (it only regenerates manifests it created):
+operator-authored `.devagent-scope` (it only regenerates manifests it created).
+`$ISSUE_ID` is the issue directory's name (e.g. `Issue-42`), the issue resolved in
+item 1, so a named issue's work is recorded for that issue, not the active one (#1098):
 
 ```bash
-bash "${CLAUDE_PLUGIN_ROOT}/scripts/record-scope.sh" "$project"
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/record-scope.sh" "$project" "$ISSUE_ID"
 ```
 
 Next, **run the born-red check** — only when the active project sets
@@ -174,7 +176,7 @@ before marking this step. No-op for projects without `born_red=true` (and for
 non-bats/pytest work). commit.sh (step 12) also hard-blocks on a FLAGGED artifact.
 
 ```bash
-bash "${CLAUDE_PLUGIN_ROOT}/scripts/born-red.sh" "$project"
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/born-red.sh" "$project" "$ISSUE_ID"
 ```
 
 Then **mark this step done** — `next.sh` keys off the checklist mark

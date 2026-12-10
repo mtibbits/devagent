@@ -42,7 +42,7 @@ Rows in execution order.
 | 14 | `draftmr` | Verify | Draft the merge-request body | The merge request says what changed and why, so reviewers do not have to rebuild the story. |
 | 15 | `review` | Verify | Run code review on the branch | A code review reads the whole change against the plan before anyone else has to. |
 | 16 | `redmr` | Verify | Red-team adversarial review of the MR before shipping | A hostile reader tries to break the change before a real reviewer or user does. |
-| 17 | `preship` | Verify | Fresh-context verification that the committed branch satisfies the acceptance criteria, after a main-session preflight checks the suite evidence and the MR body's claims | A fresh reader checks the committed branch against the issue's goals, so nothing ships on the author's word alone. |
+| 17 | `preship` | Verify | Fresh-context verification that the committed branch satisfies the acceptance criteria, after a main-session preflight checks the suite evidence and the MR body's claims; each run records its verdict with the head it read and keeps the earlier report | A fresh reader checks the committed branch against the issue's goals, so nothing ships on the author's word alone. |
 | 18 | `ship` | Ship | Push the branch, open the MR and commit the issue's devDoc folder | The merge request opens only once the fresh preship check has finished or been deliberately skipped, so reviewers see finished work. |
 | 19 | `mergetoall` | Ship | _(optional, off by default; on when the project configures `all_prs_branch`)_ Squash-merge the branch into the local all-PRs branch; requires green CI on the MR | Merging every open change into one local branch shows early whether they work together. |
 | 20 | `mergemr` | Ship | Merge the PR at the verified head (preship's, or forward's on green CI) when `merge_mr = true`; otherwise wait `[?]` until it is merged | When devAgent merges, it merges only at the verified head: the checked version, or a merge-forward of it that keeps the diff and passes CI. |
@@ -97,12 +97,21 @@ stops. It still stops at any phase break on the way.
 
 When reviewers comment on the merge request, run `/devagent:comments` to fetch
 their comments, then `/devagent:revise` to open a new revision pass. The pass
-re-runs the workflow from the `draft` step. `revise` does not fetch comments
+re-runs the workflow from the `draft` step, and clears the preship verdict record
+with the verified head, so the merge waits for a fresh preship. `revise` does not fetch comments
 itself: if they are missing, it stops and points you to `comments`. At any
 point, `/devagent:where <project>` and `/devagent:catchup <project>` show where
 an issue stands: the current step, the work so far, and what comes next.
 
 ## Details
+
+**Naming an issue.** Every command that takes an issue accepts its bare
+number: `42` works wherever `Issue-42` does. The exception is `answer`, which
+takes the full id. When the number could mean an
+issue from either tracker (`Issue-42` and `Issue-Fork-42`), the command stops
+and lists both; add `--origin` or `--fork` after the number. A note that
+starts with a number needs `--` before it, so the number is not read as the
+issue.
 
 **Numbering.** Steps are numbered 0–24 in execution order — 25 numbered step
 commands in all, and the checklist reads top-to-bottom. Some are optional and

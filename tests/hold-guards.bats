@@ -525,12 +525,12 @@ _leg_reap() {
   _kinds _leg_reap
 }
 
-# ---- operator-questions.md's manual clear (until #964) ----------------------
+# ---- operator-questions.md's manual clear (dropping a question unanswered) ----
 
 # _manual_clear: the steps skills/next/references/operator-questions.md gives
 # for clearing a hold by hand, in its order.
 _manual_clear() {
-  "$S/checklist-log.sh" "$D" improve "operator answer to question 01: a" >/dev/null
+  "$S/checklist-log.sh" "$D" improve "operator dropped question 01 unanswered" >/dev/null
   rm "$D/STUCK"
   "$S/checklist-mark.sh" "$D" 5 ' ' improve >/dev/null
   if grep -q '^Issue-7 = ' "$DA_HOME/state/toy.toml"; then "$S/resume.sh" toy Issue-7 >/dev/null 2>&1; fi

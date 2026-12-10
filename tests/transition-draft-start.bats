@@ -158,3 +158,19 @@ _real_github_backend() {
     [[ "$output" == *"draft: no issue tracker configured for Issue-Fork-3; skipping on_draft_start transition"* ]]
     devagent_refute_logged "transition"
 }
+
+@test "an explicit issue fires that issue's on_draft_start, not the active one's (#1098)" {
+    # Issue-1 is active; /devagent:draft <p> 2 hands the resolved Issue-2.
+    mkdir -p "$DEVDOC_DIR/Issue-2"
+    run "$DEVAGENT_ROOT/scripts/transition-draft-start.sh" "$TEST_PROJECT" Issue-2
+    [ "$status" -eq 0 ]
+    devagent_assert_logged "issue/github transition acme/testproj 2 on_draft_start"
+    devagent_refute_logged "transition acme/testproj 1 "
+}
+
+@test "an issue naming no directory is refused before any tracker call (#1098)" {
+    run "$DEVAGENT_ROOT/scripts/transition-draft-start.sh" "$TEST_PROJECT" 2
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"no issue directory for 2"* ]]
+    devagent_refute_logged "transition"
+}

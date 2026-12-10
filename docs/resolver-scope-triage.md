@@ -1,6 +1,6 @@
 # Resolver-scope triage (#572)
 
-The 25 scripts that resolve the active project — the 24 call sites of
+The 26 scripts that resolve the active project — the 25 call sites of
 `active_resolve_project` plus `next.sh`, which calls
 `active_resolve_project_src` directly — classified PROTECTED (a wrong scope
 writes, verifies, or transitions against the wrong project; the site calls
@@ -9,15 +9,16 @@ Line anchors are at the pre-change baseline `86efe8c`, except the `rederive.sh`
 row, re-anchored after #590 moved its guard, and the `evidence-stamp.sh`,
 `quarantine-check.sh` and `claims-check.sh` rows, added by #894, #714 and #1122 at
 their own commits, the `wbs-exclude.sh` row, added by #761 at its own commit,
-the `milestones.sh` row, added by #734 at its own commit, and the
-`wbs-estimate.sh` row, added by #754 at its own commit.
+the `milestones.sh` row, added by #734 at its own commit, the
+`wbs-estimate.sh` row, added by #754 at its own commit, and the
+`issue-resolve.sh` row, added by #1098 at its own commit.
 
 Derivation (the sweep test `tests/resolver-scope-triage.bats` re-runs this and
 diffs it against the rows below):
 
 ```bash
 grep -rln 'active_resolve_project' scripts/ \
-  | grep -v '^scripts/lib/active.sh$' | grep -v '^scripts/wbs.sh$'   # 25 files
+  | grep -v '^scripts/lib/active.sh$' | grep -v '^scripts/wbs.sh$'   # 26 files
 ```
 
 Excluded non-members: `scripts/lib/active.sh` (defines the resolver) and
@@ -35,10 +36,11 @@ all listed).
 | `evidence-stamp.sh` | PROTECTED | rewrites the `## Evidence` block of another project's `mr.md` from that project's suite-count artifact (#894) — the write side of `preship-evidence.sh`'s verdict | validates (`:94`) |
 | `grep.sh` | EXEMPT | read-only search; every output line is prefixed with the issue-dir path, so a wrong scope is self-identifying and leaves no record | no-validation |
 | `history.sh` | EXEMPT | read-only chronological print with the same self-identifying path prefix | no-validation |
+| `issue-resolve.sh` | EXEMPT | read-only (#1098): prints the full id a bare issue number names for the project it resolved, the same walk `quarantine-check.sh` runs, so the guard and the step agree; it writes nothing and the step that acts on the id runs its own scope guard | validates (`:54`) |
 | `milestones.sh` | EXEMPT | read-only report (#734); the first output line names the project (`milestones: <project> scope: …`), so a wrong scope is self-identifying, and it writes no file | validates (`:99`) |
 | `next.sh` | PROTECTED | dispatches and execs write-capable step scripts against the resolved project and refreshes the global pointer; largest blast radius of the set | validates (`:53`) |
 | `preship-evidence.sh` | PROTECTED | emits a PASS/FAIL verdict about another project's MR — the print-only PROTECTED site (#572's second observed misfire) | validates (`:36`) |
-| `quarantine-check.sh` | PROTECTED | the first action of every skill-backed step command (#714); in trust scope it re-applies the quarantine label on the tracker, writes the issue's `QUARANTINE` marker and clears the shared slot — a wrong scope does that to another project's issue, or stops the step on it | validates (`:31`) |
+| `quarantine-check.sh` | PROTECTED | the first action of every skill-backed step command (#714); in trust scope it re-applies the quarantine label on the tracker, writes the issue's `QUARANTINE` marker and clears the shared slot — a wrong scope does that to another project's issue, or stops the step on it | validates (`:32`) |
 | `record-scope.sh` | PROTECTED | writes `.devagent-scope` into another project's issue dir, driving `commit_autostage` | validates (`:29`) |
 | `rederive.sh` | PROTECTED | writes `analysis/<date>-rederive.txt` into another project's issue dir and runs a best-effort `git fetch` in its `source_dir` (#590) | validates (`:34`) |
 | `revise.sh` | PROTECTED | appends a revision block to another project's `checklist.md` and mutates its state | no-validation |

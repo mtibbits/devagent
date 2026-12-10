@@ -263,7 +263,7 @@ _newcomers() {
   grep -q '^platform: ' "$ISSUE_B/mr.md"
   grep -q "^suite: .* @ $B_HEAD\$" "$ISSUE_B/mr.md"
   # quarantine-check (#714): verdict only. It reads no source_dir and no tree —
-  # `grep -n` shows active_guard_scope is its last statement (quarantine-check.sh:42)
+  # `grep -n` shows active_guard_scope is its last statement (quarantine-check.sh:49)
   _run_at "$cwd" "$mode" "'$REPO/scripts/quarantine-check.sh'"
   [ "$status" -eq 0 ] || { echo "quarantine-check.sh failed rc=$status: $output"; false; }
 }

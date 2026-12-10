@@ -2,7 +2,7 @@
 #
 # /devagent:comments — fetch MR comments to <issue-dir>/revisions/r<N>/comments.md.
 #
-# Usage:  comments.sh [project] [issue]
+# Usage:  comments.sh [project] [issue [--origin|--fork]]
 #
 # Reads `mr_url` from per-project state, invokes the code backend's
 # mr-comments verb, and writes the output without incrementing the
@@ -30,6 +30,8 @@ source "$DEVAGENT_ROOT/scripts/lib/log.sh"
 source "$DEVAGENT_ROOT/scripts/lib/trust.sh"
 # shellcheck source=/dev/null
 source "$DEVAGENT_ROOT/scripts/lib/quarantine.sh"
+# shellcheck source=/dev/null
+source "$DEVAGENT_ROOT/scripts/lib/issue-resolve.sh"
 
 # Private die() preserves the "comments:" prefix; defined after the sources so it
 # shadows io.sh's die.
@@ -80,6 +82,9 @@ main() {
   active_resolve_project_try "${1:-}"
   project="$ACTIVE_RESOLVED_PROJECT"
 trust_entry_check "comments" "$project"
+issue_resolve_or_exit "comments" "$project" "" "${2:-}" "${3:-}" dir strict
+  # #1098: from here $2 is the resolved full id (or empty).
+  set -- "$project" "$IRES_ID"
 quarantine_guard "comments" "$project" "${2:-}"
   active_guard_scope comments
   [[ $# -ge 1 ]] && shift || true

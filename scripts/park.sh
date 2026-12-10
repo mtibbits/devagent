@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/park.sh — park an issue; clears active_issue if it was active.
 # Spec §5.1 [P], §6.5.
-# Usage: park.sh <project> [issue-id] [--reason <text>]
+# Usage: park.sh <project> [issue [--origin|--fork]] [--reason <text>]
 # --reason (#962): one non-empty line, appended to the park's log entry. A third
 # positional is refused: /devagent:park passes $ARGUMENTS unquoted, so an
 # unquoted multi-word reason would otherwise overflow into it.
@@ -27,14 +27,16 @@ source "$PLUGIN_ROOT/scripts/lib/active.sh"
 source "$PLUGIN_ROOT/scripts/lib/trust.sh"
 # shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/quarantine.sh"
+# shellcheck source=/dev/null
+source "$PLUGIN_ROOT/scripts/lib/issue-resolve.sh"
 
 _park_usage() {
-  echo "park.sh: usage: park.sh <project> [issue-id] [--reason <text>]" >&2
+  echo "park.sh: usage: park.sh <project> [issue [--origin|--fork]] [--reason <text>]" >&2
   exit 2
 }
 
 main() {
-  local project="" issue="" reason=""
+  local project="" issue="" reason="" issue_flag="" prev=""
   local -a pos=()
   while (( $# )); do
     case "$1" in
@@ -43,9 +45,13 @@ main() {
         (( $# >= 2 )) && [[ -z "$reason" ]] || _park_usage
         reason="$2"
         [[ -n "${reason//[[:space:]]/}" && "$reason" != *$'\n'* && "$reason" != *$'\r'* ]] || _park_usage
-        shift 2 ;;
+        prev=reason; shift 2 ;;
+      --origin|--fork)
+        # #1098: a source flag belongs to the issue positional just before it.
+        [[ "$prev" == pos && ${#pos[@]} -eq 2 && -z "$issue_flag" ]] || _park_usage
+        issue_flag="$1"; prev=flag; shift ;;
       --*) _park_usage ;;
-      *) pos+=("$1"); shift ;;
+      *) pos+=("$1"); prev=pos; shift ;;
     esac
   done
   (( ${#pos[@]} <= 2 )) || _park_usage
@@ -53,8 +59,16 @@ main() {
   issue="${pos[1]:-}"
   [[ -n "$project" ]] || die "project required"
   config_is_project "$project" || die "unknown project '$project'"
+  # #1047: the id names a directory and a state key; refuse a malformed one
+  # before the guard and before any write.
+  [[ -z "$issue" ]] || _state_issue_id_ok "$issue" \
+    || die "invalid issue id '$issue' (allowed: A-Za-z0-9 _ -)"
 
 trust_entry_check "park" "$project"
+# the tree park acts on (its raw devdoc_dir), not project_devdoc_dir's
+issue_resolve_or_exit "park" "$project" "$(config_get_project_field "$project" devdoc_dir 2>/dev/null || true)" \
+  "$issue" "$issue_flag" dir
+  issue="$IRES_ID"
 quarantine_guard "park" "$project" "$issue"
   local active devdoc
   active="$(state_get "$project" active_issue 2>/dev/null || true)"
