@@ -591,7 +591,7 @@ _release() { : > "$BATS_TEST_TMPDIR/stop-$1"; wait "$HOLD_PID" || true; }   # by
     [ "$rc" -ne 0 ]
     [ "$(awk '$1 == "call" { printf "%s ", $2 }' "$l")" = 'rev-parse cat-file ls-remote rev-parse ' ]
     [ "$(grep -cE '^call [^ ]+ [0-9]* [0-9]* ([0-9]+|term)$' "$l")" = 4 ]
-    [ "$(awk '$1 == "call" { s = $5 } END { print s }' "$l")" = "$rc" ]
+    [ "$(awk '$1 == "call" { s = $NF } END { print s }' "$l")" = "$rc" ]
     [ "$(grep -c '^start ' "$l")" = 1 ]
     [ "$(grep -c '^end ' "$l")" = 1 ]
     [ "$(_calls "$R/l/w" cat-file)" = 1 ]
@@ -637,11 +637,11 @@ _release() { : > "$BATS_TEST_TMPDIR/stop-$1"; wait "$HOLD_PID" || true; }   # by
     DEVAGENT_GIT="$(sync_git_wrapper "$R/c/w" slow:cat-file=3)"
     sync_run "$SYNC_B_DOC" Issue-7 3 || _sync_fail "$R/c/w"
     if [ -n "${EPOCHREALTIME:-}" ]; then                             # o: dl to the fetch's start (dl ~ the end of the rev-parse before the 2nd remote)
-        awk '$1 != "call" { next }
+        awk -v b=3 '$1 != "call" { next }
              $2 == "rev-parse" && r < 2 { e = $4 }
              $2 == "remote" { if (++r == 2) d = e }
              $2 == "fetch" && f == "" { f = $3 }
-             END { if (d != "" && f != "") printf "# leg c: o=%.3f left_at_fetch=%.3f\n", (f - d) / 1e6, 3 - (f - d) / 1e6 }' \
+             END { if (d != "" && f != "") printf "# leg c: o=%.3f left_at_fetch=%.3f\n", (f - d) / 1e6, b - (f - d) / 1e6 }' \
             "$R/c/w/calls" >&3 || true
     fi
     [ "$SYNC_REASON" = budget ] || _sync_fail "$R/c/w"
