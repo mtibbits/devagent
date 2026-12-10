@@ -24,6 +24,16 @@ answer line on stderr, and exits `operator-question` (the code is in
 `scripts/lib/refusals.sh`).
 On that exit, stop: the issue is held. Report the `STUCK` path and the answer line to the operator; do not retry, unstick, resume or re-pull the issue. Any other `STUCK` is handled as before.
 
+## After the answer
+
+`/devagent:answer` moves the question `STUCK` into the issue's `questions/`
+history and returns the held row to `[P]` when the issue is parked, so resume
+then flips that row to `[~]` as above and `/devagent:next` re-runs the held
+step. A launcher resumes on an `answered` line whose detail ends `; resume`;
+the operator who runs no launcher on the issue resumes by hand, as the answer
+command prints. An issue whose park was refused was never parked: the answer
+returns its row to `[~]`, and there is nothing to resume.
+
 ## Run the script
 
 ```bash

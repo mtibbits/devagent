@@ -52,7 +52,7 @@ _names() { sed -e "s|^$PLUGIN_ROOT/scripts/||" -e 's|\.sh$||' | sort; }
   found="$(MSYS_NO_PATHCONV=1 grep -lE "$GUARD_RE" "$PLUGIN_ROOT"/scripts/*.sh "$PLUGIN_ROOT"/scripts/capture/*.sh "$PLUGIN_ROOT"/libexec/*.sh | _names)"
   want="$(printf '%s\n' "${QUARANTINE_GUARD_POINTS[@]}" | sort)"
   [ "$found" = "$want" ] || { diff <(echo "$want") <(echo "$found") >&2; false; }
-  [ "${#QUARANTINE_GUARD_POINTS[@]}" -eq 47 ]   # #1122: claims-check, preship-preflight; #1097: preship-deferred; #962: hold; #754: wbs-estimate
+  [ "${#QUARANTINE_GUARD_POINTS[@]}" -eq 48 ]   # #1122: claims-check, preship-preflight; #1097: preship-deferred; #962: hold; #754: wbs-estimate; #964: answer
 }
 
 @test "census: every script calling issue_context_dir|issue_dir_for|active_resolve_issue is guarded or on the unguarded allow-list" {
@@ -140,6 +140,7 @@ _matrix() {
     "mergemr wid" "comments wid" "analyze wid" "rebaseline wid" "depends --project wid Issue-7 on Issue-8"
     "hold wid Issue-7 --step draft --reason r --question-file $BATS_TEST_TMPDIR/q.md"
     "wbs-estimate confirm wid Issue-7"
+    "answer wid Issue-7 01 a"
   )
   for i in "${cases[@]}"; do
     # shellcheck disable=SC2086  # word-split each case on purpose

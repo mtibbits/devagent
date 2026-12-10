@@ -166,8 +166,8 @@ def test_bash_grant_is_the_canonical_pair(path):
 
 def test_canonical_pair_canary_is_not_vacuous():
     # The canary above returns early on grant-less files; prove the subject
-    # set is the full 74 Bash-grant carriers (59 commands, mergemr #885,
-    # portfolio #726, milestones #734, actuals #735 and launch #1152 included, + 3 user-invocable skills + the 12 call-bearing
+    # set is the full 75 Bash-grant carriers (60 commands, mergemr #885,
+    # portfolio #726, milestones #734, actuals #735, launch #1152 and answer #964 included, + 3 user-invocable skills + the 12 call-bearing
     # core-* skills, #584; core-capture and core-scaffold #1097), so a glob/layout
     # change cannot silently empty it (#439). DELIBERATE EQUALITY PIN, not a
     # floor — update the count when adding/removing a grant carrier.
@@ -180,8 +180,8 @@ def test_canonical_pair_canary_is_not_vacuous():
         fm = yaml.safe_load(text.split("---", 2)[1]) or {}
         if "Bash" in str(fm.get("allowed-tools") or ""):
             n += 1
-    assert n == 74, (
-        f"expected 74 Bash-grant carriers, found {n} — deliberate pin: if you "
+    assert n == 75, (
+        f"expected 75 Bash-grant carriers, found {n} — deliberate pin: if you "
         f"added/removed a grant-carrying command or skill on purpose, update "
         f"this count (see #548)"
     )
@@ -375,9 +375,10 @@ def test_user_invocable_yaml_truth(tmp_path):
 
 def test_disable_model_invocation_only_on_operator_verbs():
     """CHAIN-safety invariant: `disable-model-invocation: true` may appear ONLY on
-    auth/init/use — NEVER on a workflow-step command, or /devagent:next --auto's
-    model-invocation of that step silently dies (#449)."""
-    allowed = {"auth.md", "init.md", "use.md"}
+    the operator verbs auth/init/use/answer — NEVER on a workflow-step command, or
+    /devagent:next --auto's model-invocation of that step silently dies (#449).
+    answer (#964) is an operator verb, never a step: the model may not invoke it."""
+    allowed = {"auth.md", "init.md", "use.md", "answer.md"}
     # #452: sweep skills/ too — `next` is a skill now, and the flag would break
     # the CHAIN from skills/next/SKILL.md exactly as it would from the former
     # command-form doc.
@@ -393,8 +394,8 @@ def test_disable_model_invocation_only_on_operator_verbs():
         f"`disable-model-invocation: true` on non-operator command(s)/skill(s) {offenders} "
         f"— this breaks the /devagent:next --auto CHAIN. Allowed only on {sorted(allowed)}."
     )
-    # And the three operator verbs MUST carry it (both directions of the invariant).
-    # Commands-only by construction: all three are commands, and the offenders
+    # And the four operator verbs MUST carry it (both directions of the invariant).
+    # Commands-only by construction: all four are commands, and the offenders
     # sweep above already forbids the flag anywhere in skills/.
     have = {
         os.path.basename(p)

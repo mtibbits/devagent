@@ -132,7 +132,8 @@ PF='bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-preflight.sh"'
 
 @test "preflight: an evidence stop moves an existing preship.md to analysis/<date>-<HHMMSS>-preship-superseded.md and logs it (#1122)" {
   _preflight | grep -qF 'analysis/<date>-<HHMMSS>-preship-superseded.md'
-  grep -qF 'sup="analysis/$(date_tag)-$(date +%H%M%S)-preship-superseded.md"' "$BATS_TEST_DIRNAME/../scripts/preship-preflight.sh"
+  # #1240: the mover is _supersede, shared with the supersede subcommand.
+  grep -qF 'rel="analysis/$(date_tag)-$hms-preship-superseded.md"' "$BATS_TEST_DIRNAME/../scripts/preship-preflight.sh"
 }
 
 @test "preflight: no run-suite.sh or evidence-stamp.sh (#1122)" {
@@ -277,4 +278,65 @@ RC_CALL='bash "${CLAUDE_PLUGIN_ROOT}/scripts/required-checks.sh" <project>'
   grep -qF '_stop 21 "self-certifying diff' "$mm"
   # what `record` clears is the script's own list: rule 15 is in it, 20 and 21 are not
   grep -qF "clear_mergemr_stop preship '^(mergemr rule (10|11|14|15): |mergemr rule 17: head [0-9a-f]{7} was recorded by forward |preship: )'" "$vh"
+}
+
+# ---- #1240: the verdict record and the prior report -------------------------------
+PVH='bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-verified-head.sh"'
+
+@test "#1240 commands/preship.md runs supersede before dispatch, verdict after the lint and before record, and verdict --unknown after a double reject" {
+  local pin sup disp lint v vu rec
+  pin="$(_line_of "$PVH pin <project>")"
+  sup="$(_line_of "$PF supersede <project> <Issue-N> \"\$ISSUE_DIR\"")"
+  disp="$(_line_of '3. **Dispatch**')"
+  lint="$(_line_of 'after the rung-6 lint passes')"
+  v="$(_line_of "$PVH verdict <project>\`")"
+  vu="$(_line_of "$PVH verdict <project> --unknown")"
+  rec="$(_line_of "$PVH record <project>")"
+  [ "$pin" -lt "$sup" ]
+  [ "$sup" -lt "$disp" ]
+  [ "$lint" -le "$v" ]
+  [ "$v" -lt "$rec" ]
+  [ "$vu" -lt "$rec" ]
+  grep -qF 'double reject' <<<"$(sed -n "$((vu - 2)),$((vu + 1))p" "$CMD")"
+  grep -qF 'preship: supersede failed (exit <rc>)' "$CMD"   # a refusal marks [!] and stops; no stderr typed into a command
+  grep -qF 'verdict: exited <rc>; continuing' "$CMD"   # a failed verdict is logged, not a stop
+}
+
+@test "#1240 every preship-verified-head.sh verb the command names is in the script's usage line" {
+  local usage verbs v n=0
+  usage="$(grep -m1 'echo "usage: preship-verified-head.sh' "$BATS_TEST_DIRNAME/../scripts/preship-verified-head.sh")"
+  [ -n "$usage" ]
+  verbs="$(grep -oE 'preship-verified-head\.sh"? [a-z][a-z-]*' "$CMD" | awk '{print $NF}' | LC_ALL=C sort -u)"
+  for v in $verbs; do
+    n=$((n + 1))
+    [[ "$usage" == *"|$v|"* || "$usage" == *"($v|"* || "$usage" == *"|$v)"* ]] || { echo "usage lacks: $v"; return 1; }
+  done
+  [ "$n" -ge 4 ]                                       # pin, verdict, record, forward
+}
+
+@test "#1240 the supersede call in commands/preship.md matches the script's usage grammar" {
+  local usage call
+  usage="$(grep -m1 '^usage=' "$BATS_TEST_DIRNAME/../scripts/preship-preflight.sh")"
+  [[ "$usage" == *'| supersede"' ]]                    # last, and it takes no [args]
+  call="$(grep -oE '`bash "\$\{CLAUDE_PLUGIN_ROOT\}/scripts/preship-preflight\.sh" supersede[^`]*`' "$CMD")"
+  [ "$(wc -l <<<"$call")" -eq 1 ]
+  [ "$call" = '`bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-preflight.sh" supersede <project> <Issue-N> "$ISSUE_DIR"`' ]
+}
+
+@test "#1240 the record's call lines are single-line script calls under the plugin grant" {
+  local l n=0
+  while IFS= read -r l; do
+    n=$((n + 1))
+    [[ "$l" == '`bash "${CLAUDE_PLUGIN_ROOT}/scripts/'* ]] || { echo "outside the grant: $l"; return 1; }
+  done < <(grep -oE '`[^`]*(preship-preflight\.sh" supersede|preship-verified-head\.sh" verdict|"verdict: exited)[^`]*`' "$CMD")
+  [ "$n" -eq 4 ]                                       # supersede, verdict, verdict --unknown, the log call
+}
+
+@test "#1240 commands/preship.md and the spec describe the evidence lines" {
+  local spec="$BATS_TEST_DIRNAME/../docs/specs/2026-05-19-devagent-plugin-design.md"
+  grep -qF 'tests: <path>::<name>' "$CMD"
+  grep -qF 'fix files: <path>' "$CMD"
+  grep -qF 'tests: <path>::<name>' "$spec"
+  grep -qF 'fix files: <path>' "$spec"
+  [[ "$(tr '\n' ' ' < "$spec" | tr -s ' ')" == *'a missing evidence line fails nothing'* ]]
 }

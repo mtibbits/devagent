@@ -110,6 +110,7 @@ _argv_for() {
     capture/file)                ARGS=(--slug idea --target origin) ;;
     resume|switch)               ARGS=(wid Issue-8) ;;
     hold)                        ARGS=(wid Issue-7 --step draft --reason r --question-file "$BATS_TEST_TMPDIR/q.md") ;;
+    answer)                      ARGS=(wid Issue-7 01 a) ;;
     stuck)                       ARGS=(wid "a reason") ;;
     revise)                      ARGS=(wid --no-chain) ;;
     spike)                       ARGS=(create wid) ;;

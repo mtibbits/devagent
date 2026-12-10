@@ -394,6 +394,50 @@ _revise_state() {
   [ "$status" -eq 1 ]
 }
 
+# --- #1240: a new revision clears the preship record too -----------------------
+# _record_state set|keys|get <key>: seed every PRESHIP_RECORD_KEYS key non-empty,
+# list the keys, or read one, as the step scripts do.
+_record_state() {
+  HOME="$HOME" bash -c '
+    set -euo pipefail
+    DEVAGENT_ROOT="$1"
+    for l in paths io config state active preship-report; do . "$DEVAGENT_ROOT/scripts/lib/$l.sh"; done
+    shift
+    case "$1" in
+      set) a=(); for k in "${PRESHIP_RECORD_KEYS[@]}"; do a+=(str "$k" "seeded-$k"); done
+           state_ctx_set_many volk Issue-676 "${a[@]}" ;;
+      keys) printf "%s\n" "${PRESHIP_RECORD_KEYS[@]}" ;;
+      get) state_ctx_get volk "$2" Issue-676 ;;
+    esac
+  ' _ "$DEVAGENT_ROOT" "$@"
+}
+# _record_cleared: all eleven keys read empty (and there are eleven).
+_record_cleared() {
+  local keys k
+  keys="$(_record_state keys)"
+  [ "$(wc -l <<<"$keys")" -eq 11 ]
+  for k in $keys; do
+    [ -z "$(_record_state get "$k")" ] || { echo "$k=$(_record_state get "$k")" >&2; return 1; }
+  done
+}
+
+@test "#1240 revise clears the eight verdict keys and the three pin keys" {
+  _record_state set
+  [ "$(_record_state get preship_verdict)" = seeded-preship_verdict ]
+  [ "$(_record_state get preship_pin_inputs)" = seeded-preship_pin_inputs ]
+  run_revise volk Issue-676 --no-chain
+  [ "$status" -eq 0 ]
+  _record_cleared
+}
+
+@test "#1240 revise --retier clears the eight verdict keys and the three pin keys" {
+  _record_state set
+  [ "$(_record_state get preship_verdict_tree)" = seeded-preship_verdict_tree ]
+  run_revise --retier standard volk Issue-676 --no-chain
+  [ "$status" -eq 0 ]
+  _record_cleared
+}
+
 @test "revise --retier starter appends the starter rows minus row 0 (#989)" {
   retier_fixture
   run_revise --retier starter volk Issue-676

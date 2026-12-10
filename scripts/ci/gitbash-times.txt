@@ -22,6 +22,8 @@
 # lib_answer.bats and question-state.bats (#1244): estimates, not a run's `done:`
 # lines: each file's Linux time scaled by hold.bats's Git Bash/Linux ratio (248/65).
 # Replace them from the first green run that tags them.
+# answer.bats and answer-flow.bats (#964): estimates on the same rule (Linux
+# 143.7 s and 14.0 s, scaled by 248/65).
 # session-rehydrate-equiv.bats (#1279): PROVISIONAL, no CI time yet. One laptop Git Bash run took
 # 399s (hook still wrapping where.sh; a first run under heavier load took 753s); divided by 2.65
 # as watchdog-fire.bats's row is. The PR's own first run replaces it.
@@ -31,6 +33,8 @@
 #     | sed -nE 's/.*done: tests\/([^ ]+\.bats) rc=[0-9]+ ([0-9]+)s$/\1 \2/p' | sort
 # Merge rule: a row from the run replaces the matching row; a file the run did not
 # finish keeps its old row; a row whose file is no longer tagged is dropped.
+answer-flow.bats 54
+answer.bats 548
 backend-disk.bats 160
 backend-local.bats 77
 capacity.bats 96

@@ -355,6 +355,20 @@ CFG
   [ "$keys" = "$specs" ]
 }
 
+@test "#1240 every PRESHIP_RECORD_KEYS key is in STATE_ISSUE_KEYS and _STATE_RESTORE_SPECS" {
+  # state.sh spells the preship record keys out (it does not source the lib), so a
+  # key added to the lib but not here would leak across issues and be lost on park.
+  source "$PLUGIN_ROOT/scripts/lib/preship-report.sh"
+  [ "${#PRESHIP_RECORD_KEYS[@]}" -eq 11 ]
+  local k i found
+  for k in "${PRESHIP_RECORD_KEYS[@]}"; do
+    [[ " $STATE_ISSUE_KEYS " == *" $k "* ]] || { echo "$k not in STATE_ISSUE_KEYS" >&2; return 1; }
+    found=0
+    for ((i=1; i<${#_STATE_RESTORE_SPECS[@]}; i+=3)); do [ "${_STATE_RESTORE_SPECS[i]}" != "$k" ] || found=1; done
+    [ "$found" -eq 1 ] || { echo "$k not in _STATE_RESTORE_SPECS" >&2; return 1; }
+  done
+}
+
 @test "#782 cleanup resets ci_seen_head and ci_seen_at" {
   state_init volk
   state_set_many volk str ci_seen_head a1b2c3d4e5f60718293a4b5c6d7e8f9012345678 str ci_seen_at 1761700000
