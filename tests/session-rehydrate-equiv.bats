@@ -768,9 +768,9 @@ fx_noroot_broken() { fx_e2; _copy_root; printf 'if then (\n' > "$ROOT/hooks/lib/
       printf '{}' | strace -ff -qq -e trace=execve,clone,clone3,fork,vfork -o "$d/p" \
         "$ROOT/hooks/session-rehydrate.sh" > "$d/out" 2>/dev/null
       [ -s "$d/out" ] || { echo "no output"; exit 0; }
-      files=$(find "$d" -name 'p.*' | wc -l)
+      nfiles=$(find "$d" -name 'p.*' | wc -l)
       progs=$(cat "$d"/p.* | grep -cE '^execve\(.*\) = 0$')
-      echo "$((files - 1)):$progs"
+      echo "$((nfiles - 1)):$progs"
     )"
     n=$((n + 1))
     case $got in
