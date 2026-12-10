@@ -286,13 +286,37 @@ Other options: b' ]
   [ "$(cat "$seen")" = "v improve issue" ]
   [ "$(cat "$seen.perform")" = "v toy Issue-7 03 improve issue" ]
   [ -e "$D/questions/.performed-03-args" ]
-  # A capture has no directory to perform in yet: 1, and no lock is taken.
+  # A capture performs in its own directory (question_capture_dir): the
+  # marker and the lock are there, never in an issue's.
   rm "$seen" "$seen.perform"
-  run question_action_perform args v toy idea 04 crrf capture
+  DEVDOC="$BATS_TEST_TMPDIR"
+  _cap
+  question_action_perform args v toy idea 04 crrf capture
+  [ "$(cat "$seen")" = "v crrf capture" ]
+  [ "$(cat "$seen.perform")" = "v toy idea 04 crrf capture" ]
+  [ -e "$CAP/questions/.performed-04-args" ]
+  [ ! -e "$CAP/questions/.lock" ]
+  [ ! -e "$D/questions/.performed-04-args" ]
+  # A caller that holds the capture's lock performs through the held form.
+  question_lock "$CAP"
+  question_action_perform_held args v toy idea 06 crrf capture
+  [ "$(cat "$CAP/questions/.lock")" = "$_QUESTION_LOCK_PID" ]
+  question_unlock
+  [ -e "$CAP/questions/.performed-06-args" ]
+  # A slug that names no capture, and a subject that is neither, have no
+  # directory to perform in: 1, and no lock is taken.
+  rm "$seen" "$seen.perform"
+  run question_action_perform args v toy nope 04 crrf capture
+  [ "$status" -eq 1 ]
+  run question_action_perform_held args v toy nope 04 crrf capture
+  [ "$status" -eq 1 ]
+  run question_action_perform args v toy idea 04 crrf project
   [ "$status" -eq 1 ]
   [ ! -e "$seen" ]
   [ ! -e "$seen.perform" ]
   [ ! -e "$D/questions/.lock" ]
+  [ ! -e "$CAP/questions/.lock" ]
+  [ ! -e "$BATS_TEST_TMPDIR/Captures/nope" ]
   # The probe tag, which reads its value alone, still passes with or without them.
   # shellcheck source=/dev/null
   source "$PLUGIN_ROOT/tests/fixtures/hold/test-tag.sh"

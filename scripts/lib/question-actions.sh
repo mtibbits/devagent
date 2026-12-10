@@ -10,14 +10,17 @@
 # the operator that `where` and `status` print, and the perform for a caller
 # that holds the lock.
 # #965 adds the first production option tag, `grant`: its check, its perform
-# and the reader of the grant lines (question_grant_total); and, for a
+# (a line of the checklist's `## Log`, or of a capture's grants.log) and the
+# reader of the grant lines (question_grant_total); and, for a
 # notify-only question, the name rule of a step that is no checklist row
 # (question_step_name_ok), the mark that makes a render a `Blocking: no` record
 # (question_mark_nonblocking) and the finder of a step's open one
 # (question_open_notify_record). It also adds the questions of a capture
 # draft: the capture form of a record (`Step: - <name>[ r<N>]`, the capture
 # answer line), the one resolver of a capture's directory
-# (question_capture_dir) and the capture report (question_report_capture).
+# (question_capture_dir) and the capture report (question_report_capture). An
+# option's action is performed in the capture's directory when its question
+# is a capture's.
 #
 # Sourced only. Sourcing prints nothing and sets no shell option. Every
 # function returns a status and never exits. Requires paths.sh, io.sh and
@@ -67,10 +70,13 @@ QUESTION_ACTED_ENTRY_RE="^- [0-9-]+ [0-9:]+  [^ :]+: $QUESTION_ACTED_LOGGED"
 # #965: a grant. The value of a `[grant: <scope> +<N>]` tag (group 1 the scope,
 # 2 the N), and the line the perform writes under the checklist's `## Log`,
 # whole (group 1 the scope, 2 the N, 4 the question number, when it has one).
+# A capture's grant is a line of its grants.log, whole, with the same groups;
+# its one scope is crrf.
 # These are the only spellings: every reader goes through question_grant_total.
 QUESTION_GRANT_SCOPES='improve|review|redmr|split|crrf'
 QUESTION_GRANT_VALUE_RE="^($QUESTION_GRANT_SCOPES) \\+([1-9])\$"
 QUESTION_GRANT_LOG_RE="^- [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}  grant: ($QUESTION_GRANT_SCOPES) \\+([1-9])( \\(question ([0-9]+)\\))?\$"
+QUESTION_GRANT_FILE_RE='^grant: (crrf) \+([1-9])( \(question ([0-9]+)\))?$'
 
 # ---- parsing --------------------------------------------------------------
 
@@ -871,11 +877,13 @@ question_action_check() {
 
 # _question_action_dir <project> <issue|slug> <subject>: the directory an
 # action's marker and lock live in. For subject `issue`, or none, it is
-# issue_dir_for's. 1 for any other subject: a capture has none yet. Call it
-# inside `$( ... )`: issue_dir_for exits when it cannot resolve.
+# issue_dir_for's; for `capture` it is the capture's own, question_capture_dir's
+# (#965). 1 for any other subject, and for a slug that resolves to no capture.
+# Call it inside `$( ... )`: issue_dir_for exits when it cannot resolve.
 _question_action_dir() {
   case "${3-}" in
     ""|issue) issue_dir_for "$1" "$2" 2>/dev/null ;;
+    capture) question_capture_dir "$1" "$2" 2>/dev/null || return 1 ;;
     *) return 1 ;;
   esac
 }
@@ -888,7 +896,9 @@ _question_action_dir() {
 # `<perform-fn> <value> <project> <issue|slug> <NN> <step> <subject>`, and
 # writes that marker when the perform succeeded, returning the perform's
 # status. 2 unregistered; 1 also for a <NN> that is not two to four digits or a
-# directory that does not resolve (_question_action_dir).
+# directory that does not resolve (_question_action_dir). With subject
+# `capture` the fourth argument is the capture's slug, and the marker is in
+# the capture's directory.
 question_action_perform_held() {
   local tag="$1" value="$2" project="$3" issue="$4" nn="$5" step="${6-}" subject="${7-}"
   local d marker rc=0
@@ -939,7 +949,11 @@ question_action_tags() {
 # On an issue the grant is one line under the checklist's `## Log`, written by
 # log_append under the step name `grant`:
 #   - <YYYY-MM-DD HH:MM>  grant: <scope> +<N> (question <NN>)
-# Only the perform below writes it: checklist-log.sh refuses that step name.
+# On a capture, which has no checklist, it is one line of the capture's own
+# grants.log:
+#   grant: crrf +<N> (question <NN>)
+# Only the perform below writes either: checklist-log.sh refuses that step
+# name, and nothing else writes a grants.log.
 
 # _question_grant_check <value> <step> <subject>: 0 iff <value> is a grant and
 # the table above has its scope at <step> on <subject>. It fails closed: with
@@ -956,32 +970,38 @@ _question_grant_check() {
   esac
 }
 
-# _question_grant_scan <dir> <scope> [<NN>]: the ONE reader of the grant lines
-# of <dir>/checklist.md. Lines end at LF, and one CR before it is dropped: a CR
-# is never a line break. The Log section is what log_append writes to: from
-# the first heading that starts `## Log` to the next `## ` heading. There a
-# line counts only when the whole of it is a grant (QUESTION_GRANT_LOG_RE).
-# Sets _QG_TOTAL, the sum of N over the lines of <scope>, and _QG_HAS, 1 when a
-# line of any scope names question <NN> as written. Both are 0 when there is
-# no checklist. Returns 1 for a checklist that is there and cannot be read.
-# The globals belong to the shell that called it: never read them across a
-# `$( ... )`.
+# _question_grant_scan <dir> <scope> [<NN>]: the ONE reader of grant lines. A
+# scope has one home in <dir>: crrf's is <dir>/grants.log (<dir> a capture's
+# directory), and every other scope's, an empty one's too, is
+# <dir>/checklist.md (<dir> an issue's). Lines end at LF, and one CR before it
+# is dropped: a CR is never a line break. A line counts only when the whole of
+# it is a grant. In a checklist that is QUESTION_GRANT_LOG_RE, and only inside
+# the Log section, which is what log_append writes to: from the first heading
+# that starts `## Log` to the next `## ` heading. In a grants.log it is
+# QUESTION_GRANT_FILE_RE, on any line.
+# Sets _QG_FILE, the home it read; _QG_TOTAL, the sum of N over the lines of
+# <scope>; and _QG_HAS, 1 when a line of any scope names question <NN> as
+# written. The last two are 0 when there is no such file. Returns 1 for a file
+# that is there and cannot be read. The globals belong to the shell that
+# called it: never read them across a `$( ... )`.
 _question_grant_scan() {
-  local LC_ALL=C file="$1/checklist.md" scope="$2" nn="${3-}" line on=0
+  local LC_ALL=C scope="$2" nn="${3-}" file="$1/checklist.md" line re="$QUESTION_GRANT_LOG_RE" log=1 on=0
   local -a body=()
-  _QG_TOTAL=0 _QG_HAS=0
+  # A grants.log has no sections: every line of it is read.
+  if [[ "$scope" == crrf ]]; then file="$1/grants.log" re="$QUESTION_GRANT_FILE_RE" log=0 on=1; fi
+  _QG_FILE="$file" _QG_TOTAL=0 _QG_HAS=0
   if [[ ! -e "$file" && ! -L "$file" ]]; then return 0; fi
   [[ -f "$file" && -r "$file" ]] || return 1
   mapfile -t body 2>/dev/null < "$file" || return 1
   for line in "${body[@]}"; do
     line="${line%$'\r'}"
-    if [[ "$line" == "## "* ]]; then
+    if (( log )) && [[ "$line" == "## "* ]]; then
       (( ! on )) || break
       [[ "$line" != "## Log"* ]] || on=1
       continue
     fi
     (( on )) || continue
-    [[ "$line" =~ $QUESTION_GRANT_LOG_RE ]] || continue
+    [[ "$line" =~ $re ]] || continue
     [[ "${BASH_REMATCH[1]}" != "$scope" ]] || _QG_TOTAL=$(( _QG_TOTAL + BASH_REMATCH[2] ))
     [[ -z "$nn" || "${BASH_REMATCH[4]}" != "$nn" ]] || _QG_HAS=1
   done
@@ -989,46 +1009,68 @@ _question_grant_scan() {
 }
 
 # question_grant_total <dir> <scope>: the rounds granted to <scope>, as one
-# number: the sum of N over the grant lines of <dir>/checklist.md, `0` when
-# there is none or no checklist. It sums the whole `## Log`: a grant is the
-# operator's decision and outlives a revision, and the Log has no revision
-# boundary, so a cap that counts by revision filters by the revision's start
-# time itself. Returns 1, printing nothing, for a checklist that is there and
-# cannot be read ("cannot tell" is never "none"), and 2, printing nothing, for
-# no <dir> or a <scope> that is none of improve, review, redmr and split.
-# Every cap and round counter reads grants through this function, never a
-# regex of its own.
+# number: the sum of N over the grant lines of <scope>'s home in <dir>, `0`
+# when there is none or no such file. For improve, review, redmr and split
+# <dir> is an issue's directory and the home is its checklist.md; for crrf
+# <dir> is a capture's directory and the home is its grants.log. In a
+# checklist it sums the whole `## Log`: a grant is the operator's decision and
+# outlives a revision, and the Log has no revision boundary, so a cap that
+# counts by revision filters by the revision's start time itself. Returns 1,
+# printing nothing, for a home that is there and cannot be read ("cannot tell"
+# is never "none"), and 2, printing nothing, for no <dir> or a <scope> that is
+# none of improve, review, redmr, split and crrf. Every cap and round counter
+# reads grants through this function, never a regex of its own.
 question_grant_total() {
   [[ -n "${1-}" ]] || return 2
   case "${2-}" in
-    improve|review|redmr|split) ;;
+    improve|review|redmr|split|crrf) ;;
     *) return 2 ;;
   esac
   _question_grant_scan "$1" "$2" || return 1
   printf '%s\n' "$_QG_TOTAL"
 }
 
+# _question_grant_file_append <file> <line>: append <line> to <file>, after a
+# newline when the file does not end in one. 1 when the write fails; the
+# shell's own message is dropped.
+_question_grant_file_append() {
+  local out="$2"$'\n'
+  [[ ! -s "$1" || -z "$(tail -c 1 "$1" 2>/dev/null)" ]] || out=$'\n'"$out"
+  { printf '%s' "$out" >> "$1"; } 2>/dev/null
+}
+
 # _question_grant_perform <value> <project> <issue|slug> <NN> <step> <subject>:
-# write the grant's line, once per question: when a grant line of the
-# checklist already names question <NN> (any scope), nothing is written. So it
-# is registered `recheck`: run again over its marker before the answer has
-# recorded `Action:`, it writes its line back if it is missing, and never a
-# second one. answer.sh performs an action only until `Action:` is recorded,
-# so a line lost after that is not restored. 1, nothing written, for a value
-# its own check refuses, a subject that is not `issue`, and a checklist that is
-# missing, cannot be read or has no `## Log` (the reason is on stderr).
-# log_append exits on failure, so it runs in a subshell: an exit here would
-# leave the question lock behind.
+# write the grant's line, once per question: when a grant line of the scope's
+# home (_question_grant_scan) already names question <NN> (any scope), nothing
+# is written. So it is registered `recheck`: run again over its marker before
+# the answer has recorded `Action:`, it writes its line back if it is missing,
+# and never a second one. answer.sh performs an action only until `Action:` is
+# recorded, so a line lost after that is not restored. On an issue the line
+# goes through log_append; on a capture it is appended to the capture's
+# grants.log. 1, nothing written, for a value its own check refuses, a
+# directory that does not resolve, a checklist that is missing, cannot be read
+# or has no `## Log`, and a grants.log that cannot be read or appended to (the
+# reason is on stderr). log_append exits on failure, so it runs in a subshell:
+# an exit here would leave the question lock behind.
 _question_grant_perform() {
-  local value="${1-}" nn="${4-}" step="${5-}" subject="${6-}" d lib
+  local value="${1-}" nn="${4-}" step="${5-}" subject="${6-}" d lib scope
   _question_grant_check "$value" "$step" "$subject" || return 1
-  [[ "$subject" == issue && "$nn" =~ ^[0-9]{2,4}$ ]] || return 1
+  [[ "$nn" =~ ^[0-9]{2,4}$ ]] || return 1
+  # The check has bound the scope to the subject: crrf is a capture's.
+  scope="${value%% *}"
   d="$(_question_action_dir "${2-}" "${3-}" "$subject")" || return 1
-  if ! _question_grant_scan "$d" "" "$nn"; then
-    printf 'grant: cannot read %s; nothing was granted\n' "$d/checklist.md" >&2
+  if ! _question_grant_scan "$d" "$scope" "$nn"; then
+    printf 'grant: cannot read %s; nothing was granted\n' "$_QG_FILE" >&2
     return 1
   fi
   (( ! _QG_HAS )) || return 0
+  if [[ "$scope" == crrf ]]; then
+    if ! _question_grant_file_append "$_QG_FILE" "grant: $value (question $nn)"; then
+      printf 'grant: cannot write %s; nothing was granted\n' "$_QG_FILE" >&2
+      return 1
+    fi
+    return 0
+  fi
   if ! declare -F log_append > /dev/null; then
     devagent_parent_into lib "${BASH_SOURCE[0]}"
     # shellcheck source=/dev/null

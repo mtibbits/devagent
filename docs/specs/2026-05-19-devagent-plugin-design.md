@@ -1162,11 +1162,12 @@ name `grant`:
     - <YYYY-MM-DD HH:MM>  grant: <scope> +<N> (question <NN>)
 
 Nothing else writes that step name: `scripts/checklist-log.sh` refuses it.
-`question_grant_total <issue-dir> <scope>` (`scripts/lib/question-actions.sh`)
-is the one reader, and every cap counts grants through it. It prints the sum
-of `N` over the grant entries of `<scope>`, `0` when there is none or no
+`question_grant_total <dir> <scope>` (`scripts/lib/question-actions.sh`)
+is the one reader, and every cap counts grants through it. For `improve`,
+`review`, `redmr` and `split`, `<dir>` is the issue's directory. It prints the
+sum of `N` over the grant entries of `<scope>`, `0` when there is none or no
 checklist. It returns 1, printing nothing, for a checklist it cannot read, and
-2 for a scope that is none of `improve`, `review`, `redmr` and `split`.
+2 for a scope that is none of `improve`, `review`, `redmr`, `split` and `crrf`.
 An entry counts only when a whole line of the `## Log` section (up to the next
 `## ` heading) is a grant: the stamp, two spaces, `grant: <scope> +<N>` with
 `N` from 1 to 9, and an optional ` (question <NN>)`. One CR may end the line;
@@ -1174,6 +1175,19 @@ a CR never starts a new one. The total is over the whole Log, across
 revisions: a grant is the operator's decision, and the Log has no revision
 boundary. A cap that counts by revision filters by the revision's start time
 itself.
+
+A capture has no checklist. The grant of its scope, `crrf`, is one line of
+`grants.log` in the capture's directory (§3.6), written by the answer to a
+capture's question (§7.6) and by nothing else:
+
+    grant: crrf +<N> (question <NN>)
+
+`question_grant_total <capture-dir> crrf` reads that file by the same rules: a
+line counts only when the whole of it is `grant: crrf +<N>`, `N` from 1 to 9,
+with an optional ` (question <NN>)`, and one CR may end it. It prints `0` when
+there is no `grants.log`, and returns 1 for one it cannot read. Each scope has
+one home: `crrf` is never read from a checklist, and no other scope from a
+`grants.log`.
 
 ### 5.3 STUCK file
 
@@ -1359,6 +1373,12 @@ The first carries the resume decision: `; resume` when the answer returned
 the row to `[P]`, `; no resume` otherwise. The second appears only with an
 action. The operator's text stays in the record; no log entry or line holds
 it.
+
+The answer to a capture question (#965, below) is the same block in the same
+order, less what a capture has nothing for: it has no checklist, so no row is
+returned and neither log entry is written. Its STUCK moves to
+`questions/<NN>-<name>.md` in the capture's directory, where `<name>` is the
+step's name without the run.
 
 **Open record (#962).** An interactive ask writes the same text to
 `questions/<NN>-<step>.md`; it is open while it has no `Blocking: no` header
@@ -2033,6 +2053,15 @@ path (or the in-session record's), and `detail` in one form:
 suffix is the answer's log entry's (§5.3): `; resume` only when the answer
 returned the held row to `[P]`; an in-session record always ends
 `; no resume`. A re-run after the line and before `Notified:` sends it again.
+
+The answer to a capture question (#965, §7.6) appends the same line with
+`capture` the slug and no `issue`, `step` the question's step name (without
+the run), `question` the record's path under the capture's `questions/`, and
+`detail` in one form:
+
+    capture question <NN> at <step>; answered <option-id>|(text); no resume
+
+It always ends `; no resume`: a capture is never parked.
 
 Only `answered` lines are merged: the answer delivers each at least once, and a
 launcher treats two `answered` lines with the same project, the same issue or
@@ -3787,6 +3816,15 @@ written, for a checklist that is missing, cannot be read or has no `## Log`.
 A model-run step never writes a grant: the answer command is the operator's
 (below), and `checklist-log.sh` refuses the step name.
 
+A `crrf` grant belongs to a capture's question. Its perform runs in the
+capture's directory (`question_capture_dir`), where the marker
+`questions/.performed-<NN>-grant` is kept too, and appends the line of §5.2 to
+the capture's `grants.log`, after a newline when the file does not end in one,
+unless a grant line there already names the question. The same rules hold as
+for an issue's: run again over its marker before `Action:` is recorded it
+writes a lost line back, once, and it returns 1, with nothing written, for a
+`grants.log` it cannot read or cannot append to.
+
 **The answer (#964).** `scripts/answer.sh` (the operator's
 `/devagent:answer`) records the reply to a question STUCK or an open record:
 
@@ -3811,12 +3849,35 @@ entry point and a quarantine guard point) and the unattended refusal; every
 check and every write is under the lock, and a second answer waits, then
 finds the question answered.
 
+**The answer to a capture question (#965).** With `--capture <slug>` in the
+issue's place the reply is to a question of a capture draft (§5.3):
+
+    answer.sh <project> --capture <slug> [<NN>] [<option-id>] [--text-file <path>] [--in-session]
+    answer.sh <project> --capture <slug> <NN> --finish
+
+`--capture` is given once and with no `<issue>` beside it; the words after
+the project are `<NN>` and `<option-id>` as above. After the trust entry check
+the call refuses an unattended session, then resolves the capture through
+`question_capture_dir` (exit 2, `capture`, for a slug that names no draft
+under the project's `Captures` directory). A capture has no quarantine guard.
+The answer is then the one above with the capture's directory in the issue's
+place: its question lock, its STUCK and its `questions/`. What differs is
+what a capture does not have. There is no checklist, so no row is returned
+and no log entry is written; an option's tag is checked and performed as a
+capture's, at the question's step, so `[grant: crrf +<N>]` is the one grant
+it can carry; the STUCK moves to `<capture-dir>/questions/<NN>-<name>.md`;
+the `answered` line carries `capture` and always ends `; no resume` (§7.3);
+and no resume command is printed. No issue's STUCK, row mark, parked entry or
+checklist log changes. The exits, the refusals and the re-run rules are the
+ones below.
+
 - `0`: done; also an identical re-run, or `--finish` with nothing left.
 - `2`: refused, nothing written (`answer.sh: refused (<id>): <rule>` on
-  stderr): a wrong call, an unattended session, no such question, several open
-  questions, an unknown option, an unregistered tag or one its check refuses,
-  a bad text file, a recorded answer that differs, `--finish` on an open
-  question, a question or block it cannot read, a refused notifications check.
+  stderr): a wrong call, an unattended session, a `--capture` that names no
+  capture draft, no such question, several open questions, an unknown option,
+  an unregistered tag or one its check refuses, a bad text file, a recorded
+  answer that differs, `--finish` on an open question, a question or block it
+  cannot read, a refused notifications check.
 - `3`: it could not run or could not tell, nothing written
   (`answer.sh: cannot …`): the notifications check could not run, or
   `questions/` cannot be created.

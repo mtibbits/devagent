@@ -317,7 +317,6 @@ Q
   CQ=(wid --capture idea --step crrf --run r3 --reason r --question-file "$BATS_TEST_TMPDIR/q.md")
 }
 
-# answer.sh's capture form joins both cases with the task that adds it.
 @test "capture: hold.sh --capture and answer.sh --capture exit 9 under a policy that refuses the worker and write nothing" {
   _wid
   _capture_question
@@ -326,6 +325,12 @@ Q
   for m in "" 1; do
     DEVAGENT_UNATTENDED="$m" run --separate-stderr "$PLUGIN_ROOT/scripts/hold.sh" "${CQ[@]}"
     [ "$status" -eq 9 ] || { echo "marker=$m rc=$status stderr=$stderr" >&2; return 1; }
+    [[ "$stderr" == *"trust: account github:1001 is in trusted_approvers"* ]]
+    [ "$(_snap)" = "$before" ]
+    # The answer's capture form: the entry check comes first, so the marker
+    # (its own `unattended` refusal) changes nothing.
+    DEVAGENT_UNATTENDED="$m" run --separate-stderr "$PLUGIN_ROOT/scripts/answer.sh" wid --capture idea 01 a
+    [ "$status" -eq 9 ] || { echo "answer marker=$m rc=$status stderr=$stderr" >&2; return 1; }
     [[ "$stderr" == *"trust: account github:1001 is in trusted_approvers"* ]]
     [ "$(_snap)" = "$before" ]
     n=$((n + 1))
@@ -341,4 +346,9 @@ Q
   [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
   [ "$output" = "$DEVDOC/Captures/idea/STUCK" ]
   [ "$(head -1 "$DEVDOC/Captures/idea/STUCK")" = "Kind:        question" ]
+  run --separate-stderr env -u DEVAGENT_UNATTENDED "$PLUGIN_ROOT/scripts/answer.sh" wid --capture idea 01 a
+  [ "$status" -eq 0 ] || { echo "answer rc=$status stderr=$stderr" >&2; return 1; }
+  [ "$output" = "answered question 01: $DEVDOC/Captures/idea/questions/01-crrf.md" ]
+  [ ! -e "$DEVDOC/Captures/idea/STUCK" ]
+  [ -f "$DEVDOC/Captures/idea/questions/01-crrf.md" ]
 }

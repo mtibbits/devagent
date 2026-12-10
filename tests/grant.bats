@@ -10,10 +10,14 @@
 # scripts/answer.sh: the tag is checked when the question is asked and again
 # when it is answered, only the operator's answer writes the line, and an
 # answer that is interrupted and run again writes it once.
+# A capture's grant (`crrf`) is one line of the capture's own grants.log,
+# counted through the same reader; its end-to-end legs are in
+# tests/answer-capture.bats.
 bats_require_minimum_version 1.5.0
 
 load 'lib/bats-helpers'
 load 'lib/hold-fixture'
+load 'lib/capture-fixture'   # _cap
 
 setup() {
   setup_tmp_devagent_home
@@ -54,6 +58,10 @@ _chk() {
 
 # _grant [<NN> [<value> [<step>]]]: the perform, as a caller with no lock.
 _grant() { question_action_perform grant "${2:-improve +3}" toy Issue-7 "${1:-01}" "${3:-improve}" issue; }
+
+# _cgrant [<NN> [<value>]]: the same perform for the capture `idea` (_cap),
+# at its crrf question.
+_cgrant() { question_action_perform grant "${2:-crrf +3}" toy idea "${1:-01}" crrf capture; }
 
 # _total <scope>: Issue-7's grants, through the library's reader.
 _total() { question_grant_total "$D" "$1"; }
@@ -282,6 +290,58 @@ EOF
   [ "$output" = "" ]
 }
 
+@test "total: grants.log counts only whole grant lines" {
+  _cap
+  local g="$CAP/grants.log"
+  # No file: nothing was granted.
+  run question_grant_total "$CAP" crrf
+  [ "$status" -eq 0 ]
+  [ "$output" = 0 ]
+  # Written with printf, the CR lines too: Git Bash's sed and grep can drop a CR.
+  {
+    printf '%s\n' 'grant: crrf +3 (question 01)'
+    printf '%s\n' 'grant: crrf +2'
+    printf '%s\r\n' 'grant: crrf +1 (question 02)'
+    printf '%s\n' 'noted grant: crrf +3'
+    printf '%s\n' 'grant: crrf +0'
+    # The scope of an issue's loop is never a capture's grant.
+    printf '%s\n' 'grant: improve +3 (question 01)'
+    # Not whole grant lines: more text, a leading blank, an N out of range,
+    # the checklist's form, a second CR.
+    printf '%s\n' 'grant: crrf +3 (question 03) and more'
+    printf '%s\n' ' grant: crrf +3 (question 04)'
+    printf '%s\n' 'grant: crrf +10'
+    printf '%s\n' '- 2026-11-09 10:01  grant: crrf +3 (question 05)'
+    printf '%s\r\r\n' 'grant: crrf +3 (question 06)'
+    # A CR ends no line: this is one line, and no grant.
+    printf '%s\r%s\n' 'noted' 'grant: crrf +3 (question 07)'
+  } > "$g"
+  [ "$(question_grant_total "$CAP" crrf)" = 6 ]
+  # Each scope has one home: an issue's scopes are read from a checklist, and
+  # crrf from a grants.log, whatever the other file holds.
+  [ "$(question_grant_total "$CAP" improve)" = 0 ]
+  printf '%s\n' '- 2026-11-09 10:01  grant: crrf +3 (question 01)' >> "$CK"
+  [ "$(_total crrf)" = 0 ]
+  # A grants.log that is there and cannot be read: 1, and nothing printed. A
+  # directory in its place is the portable case (chmod denies nothing on NTFS).
+  mv "$g" "$BATS_TEST_TMPDIR/grants.was"
+  mkdir "$g"
+  run question_grant_total "$CAP" crrf
+  [ "$status" -eq 1 ]
+  [ "$output" = "" ]
+  rmdir "$g"
+  mv "$BATS_TEST_TMPDIR/grants.was" "$g"
+  chmod 000 "$g"
+  if [ -r "$g" ]; then
+    chmod 644 "$g"
+    skip "mode 000 denies nothing here (Git Bash, or root)"
+  fi
+  run question_grant_total "$CAP" crrf
+  chmod 644 "$g"
+  [ "$status" -eq 1 ]
+  [ "$output" = "" ]
+}
+
 # ---- the perform -----------------------------------------------------------
 
 @test "perform: one line under the step name grant, none when the question has one" {
@@ -325,11 +385,109 @@ EOF
   [ "$status" -eq 1 ]
   run question_action_perform grant "improve +10" toy Issue-7 01 improve issue
   [ "$status" -eq 1 ]
-  # A capture has no directory to perform in yet.
+  # A slug that names no capture has no directory to perform in.
   run question_action_perform grant "crrf +3" toy idea 01 crrf capture
   [ "$status" -eq 1 ]
   [ "$(_snap)" = "$before" ]
   [ "$(_total improve)" = 0 ]
+  # A capture that is there: its grant is crrf's, at the crrf question.
+  _cap
+  mkdir -p "$CAP/questions"
+  before="$(_snap)"
+  run question_action_perform grant "crrf +3" toy idea 01 premise capture
+  [ "$status" -eq 1 ]
+  run question_action_perform grant "improve +3" toy idea 01 improve capture
+  [ "$status" -eq 1 ]
+  run question_action_perform grant "crrf +10" toy idea 01 crrf capture
+  [ "$status" -eq 1 ]
+  run question_action_perform grant "crrf +3" toy idea 01 "" capture
+  [ "$status" -eq 1 ]
+  [ "$(_snap)" = "$before" ]
+  [ "$(question_grant_total "$CAP" crrf)" = 0 ]
+}
+
+@test "perform: a crrf grant is one line of the capture's grants.log, none when the question has one" {
+  _cap
+  local g="$CAP/grants.log" ck
+  ck="$(sha256sum < "$CK")"
+  _cgrant 01
+  [ "$(cat "$g")" = "grant: crrf +3 (question 01)" ]
+  [ "$(question_grant_total "$CAP" crrf)" = 3 ]
+  [ -e "$CAP/questions/.performed-01-grant" ]
+  [ ! -e "$CAP/questions/.lock" ]
+  # The line and no marker: the perform finds its line and writes no second.
+  rm "$CAP/questions/.performed-01-grant"
+  _cgrant 01
+  [ "$(cat "$g")" = "grant: crrf +3 (question 01)" ]
+  [ -e "$CAP/questions/.performed-01-grant" ]
+  # The line and the marker: the same.
+  _cgrant 01
+  [ "$(cat "$g")" = "grant: crrf +3 (question 01)" ]
+  # The marker and no line: the line is written back, once.
+  : > "$g"
+  _cgrant 01
+  [ "$(cat "$g")" = "grant: crrf +3 (question 01)" ]
+  _cgrant 01
+  [ "$(cat "$g")" = "grant: crrf +3 (question 01)" ]
+  # One question grants once, whatever the N of a second try.
+  rm "$CAP/questions/.performed-01-grant"
+  _cgrant 01 "crrf +5"
+  [ "$(question_grant_total "$CAP" crrf)" = 3 ]
+  # A second question's grant adds to the total.
+  _cgrant 02 "crrf +2"
+  [ "$(cat "$g")" = "grant: crrf +3 (question 01)"$'\n'"grant: crrf +2 (question 02)" ]
+  [ "$(question_grant_total "$CAP" crrf)" = 5 ]
+  # A file that does not end in a newline gets one before the line.
+  printf '%s' 'grant: crrf +1 (question 07)' > "$g"
+  _cgrant 08
+  [ "$(cat "$g")" = "grant: crrf +1 (question 07)"$'\n'"grant: crrf +3 (question 08)" ]
+  [ "$(tail -c 1 "$g" | od -An -c | tr -d ' ')" = '\n' ]
+  # A grant line that names no question is not this question's.
+  printf '%s\n' 'grant: crrf +2' > "$g"
+  _cgrant 09
+  [ "$(question_grant_total "$CAP" crrf)" = 5 ]
+  # A line that ends in a CR is this question's grant all the same.
+  printf '%s\r\n' 'grant: crrf +3 (question 10)' > "$g"
+  _cgrant 10
+  [ "$(question_grant_total "$CAP" crrf)" = 3 ]
+  # A grants.log holds crrf grants alone: a line of an issue's scope that
+  # names the question is no grant of it.
+  printf '%s\n' 'grant: improve +3 (question 11)' > "$g"
+  _cgrant 11
+  [ "$(sed -n 2p "$g")" = "grant: crrf +3 (question 11)" ]
+  [ "$(question_grant_total "$CAP" crrf)" = 3 ]
+  # Nothing of an issue is written: no checklist line, no marker.
+  [ "$(sha256sum < "$CK")" = "$ck" ]
+  [ ! -e "$D/questions" ]
+  [ ! -e "$CAP/questions/.lock" ]
+}
+
+@test "perform: a grants.log it cannot read or write returns 1, leaves no lock and grants nothing" {
+  _cap
+  local g="$CAP/grants.log"
+  # A directory in the file's place: "cannot tell" is never "not granted yet".
+  mkdir "$g"
+  run question_action_perform grant "crrf +3" toy idea 01 crrf capture
+  [ "$status" -eq 1 ]
+  [ "$output" = "grant: cannot read $g; nothing was granted" ]
+  [ ! -e "$CAP/questions/.lock" ]
+  [ ! -e "$CAP/questions/.performed-01-grant" ]
+  [ -d "$g" ]
+  rmdir "$g"
+  # A file it can read and cannot append to.
+  printf '%s\n' 'grant: crrf +1 (question 07)' > "$g"
+  chmod 444 "$g"
+  if [ -w "$g" ]; then
+    chmod 644 "$g"
+    skip "mode 444 denies nothing here (Git Bash, or root)"
+  fi
+  run question_action_perform grant "crrf +3" toy idea 01 crrf capture
+  chmod 644 "$g"
+  [ "$status" -eq 1 ]
+  [ "$output" = "grant: cannot write $g; nothing was granted" ]
+  [ "$(cat "$g")" = "grant: crrf +1 (question 07)" ]
+  [ ! -e "$CAP/questions/.lock" ]
+  [ ! -e "$CAP/questions/.performed-01-grant" ]
 }
 
 @test "perform: a missing ## Log returns 1, leaves no lock and writes nothing" {

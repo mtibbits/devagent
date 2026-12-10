@@ -611,10 +611,9 @@ SH
   _cheld
   [ "$(question_number_of "$CAP/STUCK")" = 01 ]
   [ "$(_field detail)" = "capture question 01 at crrf" ]
-  # Answered: the STUCK is the done record questions/01-crrf.md (made by hand).
-  mkdir -p "$CAP/questions"
-  mv "$CAP/STUCK" "$CAP/questions/01-crrf.md"
-  _block "$CAP/questions/01-crrf.md" a "(none)" 2026-12-09T10:31:00-05:00
+  # Answered: the STUCK is the done record questions/01-crrf.md.
+  _canswer 01 a
+  [ "$status" -eq 0 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
   _lib
   [ "$(question_state "$CAP/questions/01-crrf.md")" = "done" ]
   _cheld
@@ -642,6 +641,16 @@ SH
   run --separate-stderr env -u DEVAGENT_UNATTENDED bash "$asker" "$S" toy nope "$(Q)"
   [ "$status" -eq 2 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
   [ "$output" = "hold exit 2" ]
-  # The reply (answer.sh --capture ... --in-session) is recorded on that record
-  # by the answer command's capture form; its legs arrive with that form.
+  # The session asks the operator and records the reply on that record, in
+  # place: the answer command's capture form with --in-session.
+  _canswer 01 a --in-session
+  [ "$status" -eq 0 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
+  [ "$output" = "answered question 01: $CAP/questions/01-crrf.md" ]
+  grep -qx '## Answer' "$CAP/questions/01-crrf.md"
+  grep -qx 'By:          in session' "$CAP/questions/01-crrf.md"
+  grep -q '^Done:        [0-9]' "$CAP/questions/01-crrf.md"
+  [ "$(question_state "$CAP/questions/01-crrf.md")" = "done" ]
+  [ "$(question_answer_value "$CAP/questions/01-crrf.md" Option)" = a ]
+  [ ! -e "$CAP/STUCK" ]
+  [ "$(_records)" = "01-crrf.md " ]
 }
