@@ -574,15 +574,15 @@ _release() { : > "$BATS_TEST_TMPDIR/stop-$1"; wait "$HOLD_PID" || true; }   # by
 
 @test "#1210 wrapper: slow:<sub>=<s>, bare slow:<s> and call lines" {
     local w l rc=0
-    w="$(sync_git_wrapper "$R/n/w" slow:cat-file=1)"                # a named key slows any subcommand
+    w="$(sync_git_wrapper "$R/n/w" slow:cat-file=0.2)"              # a named key slows any subcommand
     _elapsed "$w" -C "$SYNC_B" cat-file -e HEAD
-    if [ -n "${EPOCHREALTIME:-}" ]; then [ "$ELAPSED_US" -ge 1000000 ]; fi
+    [ -z "$ELAPSED_US" ] || [ "$ELAPSED_US" -ge 200000 ]
     w="$(sync_git_wrapper "$R/s/w" slow:20)"                       # the bare form: network calls only
     _elapsed "$w" -C "$SYNC_B" cat-file -e HEAD
-    if [ -n "${EPOCHREALTIME:-}" ]; then [ "$ELAPSED_US" -lt 10000000 ]; fi
-    w="$(sync_git_wrapper "$R/s1/w" slow:1)"
+    [ -z "$ELAPSED_US" ] || [ "$ELAPSED_US" -lt 10000000 ]
+    w="$(sync_git_wrapper "$R/s1/w" slow:0.2)"
     _elapsed "$w" -C "$SYNC_B" ls-remote origin
-    if [ -n "${EPOCHREALTIME:-}" ]; then [ "$ELAPSED_US" -ge 1000000 ]; fi
+    [ -z "$ELAPSED_US" ] || [ "$ELAPSED_US" -ge 200000 ]
     w="$(sync_git_wrapper "$R/l/w" log)"; l="$R/l/w/calls"            # one call line per call, at its exit
     "$w" -C "$SYNC_B" rev-parse HEAD >/dev/null
     "$w" -C "$SYNC_B" cat-file -e HEAD
@@ -590,7 +590,6 @@ _release() { : > "$BATS_TEST_TMPDIR/stop-$1"; wait "$HOLD_PID" || true; }   # by
     "$w" -C "$SYNC_B" rev-parse --verify -q refs/heads/nosuch || rc=$?
     [ "$rc" -ne 0 ]
     [ "$(awk '$1 == "call" { printf "%s ", $2 }' "$l")" = 'rev-parse cat-file ls-remote rev-parse ' ]
-    [ "$(grep -c '^call ' "$l")" = 4 ]
     [ "$(grep -cE '^call [^ ]+ [0-9]* [0-9]* ([0-9]+|term)$' "$l")" = 4 ]
     [ "$(awk '$1 == "call" { s = $5 } END { print s }' "$l")" = "$rc" ]
     [ "$(grep -c '^start ' "$l")" = 1 ]
@@ -645,13 +644,13 @@ _release() { : > "$BATS_TEST_TMPDIR/stop-$1"; wait "$HOLD_PID" || true; }   # by
              END { if (d != "" && f != "") printf "# leg c: o=%.3f left_at_fetch=%.3f\n", (f - d) / 1e6, 3 - (f - d) / 1e6 }' \
             "$R/c/w/calls" >&3 || true
     fi
-    [ "$SYNC_REASON" = budget ] || _sync_fail "$R/c/w"
-    [ "$SYNC_OUTCOME" = skipped ] || _sync_fail "$R/c/w"
-    [[ "$SYNC_LINE" == *"before the push; origin/main is merged into main here, not yet pushed"* ]] || _sync_fail "$R/c/w"
-    [ "$(_calls "$R/c/w" push)" = 0 ] || _sync_fail "$R/c/w"
-    [ "$(git -C "$SYNC_ORIGIN" rev-parse refs/heads/main)" = "$o" ] || _sync_fail "$R/c/w"
-    [ "$(git -C "$SYNC_B" log -1 --format=%s)" = "devdoc: merge origin/main into main (Issue-7 cleanup)" ] || _sync_fail "$R/c/w"
-    [ "$(git -C "$SYNC_B" rev-parse HEAD^2)" = "$o" ] || _sync_fail "$R/c/w"
+    { [ "$SYNC_REASON" = budget ] &&
+      [ "$SYNC_OUTCOME" = skipped ] &&
+      [[ "$SYNC_LINE" == *"before the push; origin/main is merged into main here, not yet pushed"* ]] &&
+      [ "$(_calls "$R/c/w" push)" = 0 ] &&
+      [ "$(git -C "$SYNC_ORIGIN" rev-parse refs/heads/main)" = "$o" ] &&
+      [ "$(git -C "$SYNC_B" log -1 --format=%s)" = "devdoc: merge origin/main into main (Issue-7 cleanup)" ] &&
+      [ "$(git -C "$SYNC_B" rev-parse HEAD^2)" = "$o" ]; } || _sync_fail "$R/c/w"
 }
 
 @test "#1148 failing git command named, lock released" {

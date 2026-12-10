@@ -192,16 +192,17 @@ call_us="${EPOCHREALTIME//[.,]/}"
 printf '%s\n' "$sub" >> "$d/calls"
 net=0
 case "$sub" in ls-remote|fetch|push) net=1 ;; esac
-# _end <ok|term> <rc|term> — the network end line (ok|term), then this call's call line.
+# _end <rc|term> — the network end line (ok|term), then this call's call line.
 _end() {
-    local now="${EPOCHREALTIME//[.,]/}"
-    [ "$net" = 1 ] && printf 'end %s %s %s\n' "$sub" "$now" "$1" >> "$d/calls"
-    printf 'call %s %s %s %s\n' "$sub" "$call_us" "$now" "$2" >> "$d/calls"
+    local now="${EPOCHREALTIME//[.,]/}" how=ok
+    [ "$1" = term ] && how=term
+    [ "$net" = 1 ] && printf 'end %s %s %s\n' "$sub" "$now" "$how" >> "$d/calls"
+    printf 'call %s %s %s %s\n' "$sub" "$call_us" "$now" "$1" >> "$d/calls"
     return 0
 }
-[ "$net" = 1 ] && printf 'start %s %s\n' "$sub" "${EPOCHREALTIME//[.,]/}" >> "$d/calls"
+[ "$net" = 1 ] && printf 'start %s %s\n' "$sub" "$call_us" >> "$d/calls"
 _real() { "$real" "$@"; }
-_fin() { local rc="$1"; _end ok "$rc"; exit "$rc"; }
+_fin() { local rc="$1"; _end "$rc"; exit "$rc"; }
 _race_push() {
     printf 'race %s\n' "${EPOCHREALTIME}" > "$other/race.txt"
     _real -C "$other" add race.txt && _real -C "$other" commit -q -m race && _real -C "$other" push -q origin main 2>/dev/null
@@ -270,7 +271,7 @@ for m in "${ms[@]}"; do
             esac
             if [ -n "$secs" ]; then
                 sleep "$secs" & sp=$!
-                trap '_end term term; kill "$sp" 2>/dev/null; exit 143' TERM
+                trap '_end term; kill "$sp" 2>/dev/null; exit 143' TERM
                 wait "$sp"
                 trap - TERM
             fi ;;
@@ -284,7 +285,7 @@ for m in "${ms[@]}"; do
             done ;;
     esac
 done
-trap '_end term term; exit 143' TERM
+trap '_end term; exit 143' TERM
 rc=0
 _real "$@" || rc=$?
 case "$post" in
