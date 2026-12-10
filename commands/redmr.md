@@ -72,8 +72,10 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    Log its stderr verbatim when it is not empty. A non-zero exit also runs this
    item, and logs `suite_schedule: helper failed (rc <n>); every-commit behaviour`
    (a current stamp makes it a no-op).
-   Run the stamper (`evidence-stamp.sh`). If it refuses on the artifact (none,
-   its `head:` not HEAD, `dirty: yes`, TREE UNATTESTED), or the newest
+   Run the stamper (`evidence-stamp.sh`) as 6a says: an artifact from another
+   environment gets `--attest-tree` first, so a current one is not re-run. If it
+   still refuses on the artifact (none, its `head:` not HEAD, `dirty: yes`,
+   TREE UNATTESTED after attesting), or the newest
    `analysis/<date>-suite-count.txt` is red (non-zero `notok=`, failed or errors
    count, or `pytest: (error)`), run review.md 6a's procedure. A red final run
    stops step 16 as item 6 does (statusreport's `failed_redteam` will not

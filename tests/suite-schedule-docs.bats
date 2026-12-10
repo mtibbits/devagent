@@ -153,7 +153,8 @@ RED_LOG='bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" "$ISSUE_DIR" redm
     flat="$(tr -s '[:space:]' ' ' <<< "$r")"
     _rhas "$flat" "$HELPER_CALL" 'final-head' 'evidence-stamp.sh' 'refuses' 'newest' 'head:' 'notok' \
         'pytest: (error)' "6a's procedure" '[x]' 'dirty: yes' 'TREE UNATTESTED' \
-        "$HELPER_FAILED" 'stderr' 'non-zero exit also runs this item'
+        "$HELPER_FAILED" 'stderr' 'non-zero exit also runs this item' \
+        '`--attest-tree` first' 'TREE UNATTESTED after attesting'
     # The stamper runs first: its mention precedes the 6a fallback.
     a="$(grep -bo 'evidence-stamp.sh' <<< "$flat" | head -1 | cut -d: -f1)"
     b="$(grep -bo "6a's procedure" <<< "$flat" | head -1 | cut -d: -f1)"

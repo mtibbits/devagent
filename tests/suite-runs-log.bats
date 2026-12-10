@@ -99,6 +99,15 @@ _assert_lines() {
     grep -q ' pytest=(error) outcome=red ' "$(_log)"
 }
 
+@test "#1265 log: a pytest-only tree logs at the pytest start mark" {
+    git rm -q tests/x.bats; mkdir -p tests
+    echo 'def test_ok(): pass' > tests/test_stub.py; git add -A && git commit -q -m "pytest only"
+    _stub_python3_pytest_rc "2 passed in 0.01s" 0
+    _run_rs; [ "$status" -eq 0 ]
+    _assert_lines 1
+    grep -q ' bats=(none) pytest=2,0,0 outcome=green ' "$(_log)"
+}
+
 @test "#1265 log: aborted when bats prints no plan line" {
     _stub_bats 'some error, no plan'
     _run_rs

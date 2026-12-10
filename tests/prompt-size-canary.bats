@@ -25,7 +25,7 @@
 #   agents/branch-reviewer.md     1013    500   1300   (added by #1222: the step-15 reviewer)
 #   agents/plan-drafter.md         753    250    830   (#1221: a pointer body; the ceiling keeps it one; 541 until redmr; re-pinned by #1265: one standing rule)
 #   commands/preship.md          11763   5900  14700   (re-pinned by #1122: the preflight, its calls in preship-preflight.sh)
-#   commands/redmr.md             8246   2900   8700   (re-pinned by #1265: item 7b, the final suite run under final-head)
+#   commands/redmr.md             8584   2900   9400   (re-pinned by #1265: item 7b, the final suite run under final-head)
 #   commands/improve.md           6228   3000   7800
 #   skills/capture/SKILL.md       4453   2100   5400   (re-pinned by #1101: Propose model tiers)
 #   skills/ship/SKILL.md          2249   1000   3000
@@ -45,7 +45,7 @@ _ROWS=(
   "agents/branch-reviewer.md:500:1300"
   "agents/plan-drafter.md:250:830"
   "commands/preship.md:5900:14700"
-  "commands/redmr.md:2900:8700"
+  "commands/redmr.md:2900:9400"
   "commands/improve.md:3000:7800"
   "skills/capture/SKILL.md:2100:5400"
   "skills/ship/SKILL.md:1000:3000"
