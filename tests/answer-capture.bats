@@ -755,3 +755,131 @@ _dump() {
   _leg recorded toy --capture idea 01 b
   [[ "$(sed -n 2p <<<"$stderr")" == "  recorded: Option a, "* ]]
 }
+
+# ---- reading a capture's answer, and recording that it was acted on ------------
+# The reader (answer_for_step --capture), the mark (answer_acted --capture)
+# and their door, scripts/answer-for-step.sh, on the record answer.sh wrote.
+
+# The acted-on mark as it stands in the record: label plus padding 13 columns.
+ACTED_RE='^Acted:       [0-9T:+-]+$'
+
+# _door <args...>: the door from $S.
+_door() { run --separate-stderr "$S/answer-for-step.sh" "$@"; }
+
+@test "capture read: the answer is returned until the caller records that it acted" {
+  local R orig="$BATS_TEST_TMPDIR/rec.orig" issues n0
+  R="$(R1)"
+  _cheld
+  _canswer 01 a
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  cp "$R" "$orig"
+  _lib
+  run answer_for_step --capture "$CAP" crrf
+  [ "$status" -eq 0 ]
+  [ "$output" = "$R"$'\t'a ]
+  run --separate-stderr answer_acted --capture "$CAP" 01
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ -z "$stderr" ]
+  [[ "$(tail -n 1 "$R")" =~ $ACTED_RE ]]
+  head -n -1 "$R" | cmp - "$orig"
+  run answer_for_step --capture "$CAP" crrf
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  run answer_acted --capture "$CAP" 01
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^Acted:' "$R")" -eq 1 ]
+  # The same through the door: the read form, --acted 01, the read form.
+  _reset
+  issues="$(_issues)"
+  _cheld
+  _canswer 01 a
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  cp "$R" "$orig"
+  n0="$(_lines)"
+  _door toy --capture idea crrf
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$R"$'\t'a ]
+  [ -z "$stderr" ]
+  cmp "$R" "$orig"
+  _door toy --capture idea --acted 01
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ -z "$output" ]
+  [ -z "$stderr" ]
+  [[ "$(tail -n 1 "$R")" =~ $ACTED_RE ]]
+  head -n -1 "$R" | cmp - "$orig"
+  _door toy --capture idea crrf
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ -z "$stderr" ]
+  # Again: exit 0, and one Acted: line stands.
+  _door toy --capture idea --acted 01
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ -z "$stderr" ]
+  [ "$(grep -c '^Acted:' "$R")" -eq 1 ]
+  # The line is the door's one write: no notification is sent, no lock or
+  # other file is left, and nothing of an issue is touched.
+  [ "$(_lines)" -eq "$n0" ]
+  [ "$(ls -A "$CAP/questions")" = "01-crrf.md" ]
+  [ "$(ls -A "$CAP" | LC_ALL=C sort | tr '\n' ' ')" = "draft.md questions " ]
+  [ "$(_issues)" = "$issues" ]
+  # The question is still an answered one to the answer command: the same
+  # reply again exits 0 and leaves the record as it is.
+  cp "$R" "$orig"
+  _canswer 01 a
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "answered question 01: $R" ]
+  cmp "$R" "$orig"
+  # A second question of the step: its answer is the one returned, and
+  # marking it leaves the first record's one mark alone.
+  _cheld
+  _canswer 02 b
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  _door toy --capture idea crrf
+  [ "$status" -eq 0 ]
+  [ "$output" = "$CAP/questions/02-crrf.md"$'\t'b ]
+  _door toy --capture idea --acted 02
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^Acted:' "$CAP/questions/02-crrf.md")" -eq 1 ]
+  cmp "$R" "$orig"
+  _door toy --capture idea crrf
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "capture door: both forms run with the marker set and beside a quarantined issue, on the named project's own capture" {
+  local R other="$BATS_TEST_TMPDIR/other" before refused
+  R="$(R1)"
+  _cheld
+  _canswer 01 a
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  # Another tree holds a capture of the same name whose answer is b.
+  mkdir -p "$other/Captures"
+  cp -a "$CAP" "$other/Captures/idea"
+  sed -i 's/^Option:      a$/Option:      b/' "$other/Captures/idea/questions/01-crrf.md"
+  ( _lib; [ "$(answer_for_step --capture "$other/Captures/idea" crrf)" = "$other/Captures/idea/questions/01-crrf.md"$'\t'b ] )
+  before="$(find "$other" -type f -exec sha256sum {} + | sort)"
+  # The project's active issue is quarantined: a guarded script refuses it.
+  printf 'devagent-quarantine 1\nkey github:github.com/acme/widgets#7\nreason screen\nevent ? ?\n' > "$D/QUARANTINE"
+  refused="$(bash -c 'source "$1"; trust_exit_code quarantine-refused' _ "$S/lib/refusals.sh")"
+  _ans toy Issue-7 01 a
+  [ "$status" -eq "$refused" ] || { echo "control rc=$status err=$stderr" >&2; return 1; }
+  # The read, as an unattended session runs it.
+  DEVAGENT_DEVDOC_DIR="$other" DEVAGENT_UNATTENDED=1 DEVAGENT_ACTIVE_ISSUE=Issue-7 _door toy --capture idea crrf
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$R"$'\t'a ]
+  [ -z "$stderr" ]
+  # The mark, the same way: a capture has no guard, and the door does not
+  # refuse on the marker.
+  DEVAGENT_DEVDOC_DIR="$other" DEVAGENT_UNATTENDED=1 DEVAGENT_ACTIVE_ISSUE=Issue-7 _door toy --capture idea --acted 01
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ -z "$output" ]
+  [ -z "$stderr" ]
+  [[ "$(tail -n 1 "$R")" =~ $ACTED_RE ]]
+  DEVAGENT_DEVDOC_DIR="$other" DEVAGENT_UNATTENDED=1 DEVAGENT_ACTIVE_ISSUE=Issue-7 _door toy --capture idea crrf
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  # The other tree is as it was: its record has no mark.
+  [ "$(find "$other" -type f -exec sha256sum {} + | sort)" = "$before" ]
+}

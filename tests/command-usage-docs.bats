@@ -183,7 +183,10 @@ _spec_sec() {
 @test "docs: the spec, the reference and the command pages state the three states, the door, the acted-on line and the UNFINISHED ANSWER stop" {
   local R="$REPO/skills/next/references/operator-questions.md"
   # The door's grammar, after the script's name: a model runs it as written.
+  # #965 adds the two capture forms; every home states all three.
   local gram='<project> <issue> <step> [--blocking | --notify-only]'
+  local -a grams=("$gram" '<project> --capture <slug> <step>' '<project> --capture <slug> --acted <NN>')
+  local g
   # The acted-on log line, as a step runs it.
   local acted='bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" "<issue-dir>" <step> "acted on question <NN> (<option>)"'
   local s35 s53 s65 s72 s76 cl c
@@ -193,10 +196,21 @@ _spec_sec() {
   s72="$(_spec_sec 7.2)"
   s76="$(_spec_sec 7.6)"
 
-  # The door's own usage line is the grammar every home repeats.
+  # The door's own usage lines are the grammar every home repeats: its header,
+  # the spec, the reference and the README.
   run bash "$REPO/scripts/answer-for-step.sh"
   [ "$status" -eq 2 ]
-  [ "$output" = "answer-for-step.sh: usage: answer-for-step.sh $gram" ]
+  [ "${#lines[@]}" -eq 3 ]
+  [ "${lines[0]}" = "answer-for-step.sh: usage: answer-for-step.sh ${grams[0]}" ]
+  [ "${lines[1]}" = "answer-for-step.sh: usage: answer-for-step.sh ${grams[1]}" ]
+  [ "${lines[2]}" = "answer-for-step.sh: usage: answer-for-step.sh ${grams[2]}" ]
+  for g in "${grams[@]}"; do
+    grep -qF "#   answer-for-step.sh $g" "$REPO/scripts/answer-for-step.sh" || { echo "the door's header: $g" >&2; return 1; }
+    grep -qF "    answer-for-step.sh $g" <<< "$s76" || { echo "spec 7.6: $g" >&2; return 1; }
+    grep -qF "answer-for-step.sh: usage: answer-for-step.sh $g" <<< "$s76" || { echo "spec 7.6, exit 2: $g" >&2; return 1; }
+    grep -qF "bash \"\${CLAUDE_PLUGIN_ROOT}/scripts/answer-for-step.sh\" $g" "$R" || { echo "the reference: $g" >&2; return 1; }
+    grep -qF "bash scripts/answer-for-step.sh $g" "$REPO/README.md" || { echo "README: $g" >&2; return 1; }
+  done
 
   # §3.5: what questions/ holds.
   grep -qF '.performed-<NN>-<tag>' <<< "$s35"
@@ -220,12 +234,19 @@ _spec_sec() {
   grep -qF 'answer_for_step' <<< "$s76"
   grep -qF "answer-for-step.sh $gram" <<< "$s76"
   grep -qF '<record path><TAB><option id | (none)>' <<< "$s76"
+  # §7.6, #965: the capture's reader, its mark and where the mark comes.
+  grep -qF 'answer_for_step --capture <capture-dir> <step>' <<< "$s76"
+  grep -qF 'answer_acted --capture <capture-dir> <NN>' <<< "$s76"
+  grep -qF 'Acted:       <ISO 8601>' <<< "$s76"
+  grep -qF 'before `file.sh`' <<< "$s76"
   grep -qF -- '- <ts>  <step>: acted on question <NN> (<option id>|text)' <<< "$s76"
   grep -qF '^- [0-9-]+ [0-9:]+  [^ :]+: acted on question <NN> \(' <<< "$s76"
 
   # The reference: the door and the log line as a step runs them, the stop, the remedy.
   grep -qF "bash \"\${CLAUDE_PLUGIN_ROOT}/scripts/answer-for-step.sh\" $gram" "$R"
   grep -qF '<record path><TAB><option id | (none)>' "$R"
+  grep -qF 'before `file.sh`' "$R"
+  grep -qF 'before `file.sh`' "$REPO/scripts/answer-for-step.sh"
   grep -qF -- "$acted" "$R"
   grep -qF 'UNFINISHED ANSWER: <path>' "$R"
   grep -qF 'UNREADABLE QUESTION: <path>' "$R"

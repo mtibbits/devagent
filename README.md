@@ -267,13 +267,24 @@ line that finishes it. A step reads the answer it has yet to act on with
 
 ```sh
 bash scripts/answer-for-step.sh <project> <issue> <step> [--blocking | --notify-only]
+bash scripts/answer-for-step.sh <project> --capture <slug> <step>
 ```
 
 which prints the record's path and the chosen option, or nothing, and writes
 nothing; exit 1 means it could not tell (for example, the questions cannot be
-listed or the checklist log cannot be read), and exit 2 a wrong call. The hand
-remedies, for a question dropped unanswered or an answer `--finish` cannot
-complete, are in `skills/next/references/operator-questions.md`.
+listed or the checklist log cannot be read), and exit 2 a wrong call. The
+second form reads the answer to a question about a capture draft (#965). A
+capture has no checklist to log in, so the step that acted on such an answer
+records it, before the capture is filed, with
+
+```sh
+bash scripts/answer-for-step.sh <project> --capture <slug> --acted <NN>
+```
+
+which appends one `Acted:` line to the question's record, so that the answer
+is not returned again. The hand remedies, for a question dropped unanswered or
+an answer `--finish` cannot complete, are in
+`skills/next/references/operator-questions.md`.
 
 A launcher can also ask whether a session it started is still making progress
 (#932):

@@ -150,7 +150,7 @@ line is the step's newest finished answer, unless a step has logged that it
 acted on it. `--blocking` reads only blocking records and `--notify-only` only
 notify-only ones (`Blocking: no`); with neither flag it reads both. `(none)`
 is an answer that names no option (a text-only answer); the operator's text is
-then the record's `Text:` line under `## Answer`. The door writes nothing and
+then the record's `Text:` line under `## Answer`. This form writes nothing and
 takes no lock. Branch on its exit:
 
 - `0` with the line: act on that answer, then log it (below).
@@ -174,6 +174,32 @@ Copy `<NN>` from that file name as it stands: it is already zero-padded, and a
 shortened number does not count. `<option>` is the door's second field, with
 `(none)` written `text`. Only the newest finished answer is ever returned: an
 older one is superseded, acted on or not.
+
+A step that asked about a capture draft reads the answer through the door's
+capture form (#965):
+
+    bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer-for-step.sh" <project> --capture <slug> <step>
+
+`<step>` is the step name the question was asked at (`crrf`), without the
+run. It prints the same line, or nothing, and its exits are the ones above; it
+takes no `--blocking` or `--notify-only`, and exit `2` includes a `<slug>`
+that names no capture draft of the project. A capture has no checklist, so
+there is no entry to log. After acting, record it with the door's one write:
+
+    bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer-for-step.sh" <project> --capture <slug> --acted <NN>
+
+`<NN>` is the number in the record's file name. The call appends one
+`Acted:` line to that record and prints nothing, and the answer is then not
+returned again. Run it before `file.sh` files the capture, so that the line is
+in the commit that files it. Branch on its exit:
+
+- `0`: recorded, or it already was.
+- `1`: it could not record (the capture has no finished answer of that
+  number, the question lock is busy, or the record cannot be written), and
+  stderr says so. Stop and report.
+- `2`: a wrong call; the usage lines are on stderr.
+- A trust code: the entry check refused the session, and nothing was
+  written. Relay it and stop.
 
 The door takes the record as it finds it, whoever wrote it; it is not a
 security boundary.

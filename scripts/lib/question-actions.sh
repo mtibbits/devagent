@@ -20,7 +20,10 @@
 # answer line), the one resolver of a capture's directory
 # (question_capture_dir) and the capture report (question_report_capture). An
 # option's action is performed in the capture's directory when its question
-# is a capture's.
+# is a capture's. The answer a caller has yet to act on is read for a capture
+# too (answer_for_step --capture), and the caller marks it acted on in the
+# record itself (answer_acted --capture, the library's one write to a record
+# that is done).
 #
 # Sourced only. Sourcing prints nothing and sets no shell option. Every
 # function returns a status and never exits. Requires paths.sh, io.sh and
@@ -527,14 +530,31 @@ question_unfinished_record() {
 # two and one of the flags; 1, printing nothing, when the list fails, when
 # checklist.md is there and cannot be read (a missing one holds no entry), or
 # when the answer's `Option:` value is not an option id.
+#
+# answer_for_step --capture <capture-dir> <step> (#965): the same for a
+# capture's question. A capture has no checklist, so the acted-on mark is on
+# the record itself: it prints nothing when the newest done record of <step>
+# has an `Acted:` value in its `## Answer` block (answer_acted writes it). The
+# step is the name in `Step:`, never the run beside it. This form takes no
+# --blocking or --notify-only: a capture's record has no `Blocking:` line.
+# Returns 0; 2, printing nothing, for any other shape (not exactly these three
+# arguments, or a <step> that is no step name, which no capture record has);
+# 1, printing nothing, when the list fails, when the record cannot be read, or
+# when its `Option:` value is not an option id.
 answer_for_step() {
-  local d="${1:-}" step="${2:-}" want="" list state nn st kind path best="" bestn="" opt rc=0
-  (( $# == 2 || $# == 3 )) || return 2
-  case "${3-}" in
-    --blocking) want=blocking ;;
-    --notify-only) want=notify-only ;;
-    *) (( $# == 2 )) || return 2 ;;
-  esac
+  local d step want="" capture=0 list state nn st kind path best="" bestn="" opt rc=0
+  if [[ "${1-}" == --capture ]]; then
+    { (( $# == 3 )) && question_step_name_ok "$3"; } || return 2
+    capture=1 d="$2" step="$3"
+  else
+    (( $# == 2 || $# == 3 )) || return 2
+    d="$1" step="$2"
+    case "${3-}" in
+      --blocking) want=blocking ;;
+      --notify-only) want=notify-only ;;
+      *) (( $# == 2 )) || return 2 ;;
+    esac
+  fi
   list="$(question_list "$d")" || return 1
   # The list is in number order, so the last match is the highest number.
   while IFS=$'\t' read -r state nn st kind path; do
@@ -543,15 +563,22 @@ answer_for_step() {
     best="$path" bestn="$nn"
   done <<< "$list"
   [[ -n "$best" ]] || return 0
-  # The entry is keyed on the number as the file name pads it and on the `(`
-  # after it: `2` is not `02`, and neither is `020`.
-  grep -Eq "$QUESTION_ACTED_ENTRY_RE $bestn \\(" "$d/checklist.md" 2>/dev/null || rc=$?
-  # grep's 0: acted on. Its 1: not acted on. Its 2 or more: it could not read
-  # the log, which is "not acted on" only when there is no checklist.md; one
-  # that is there and unreadable is "cannot tell", never an answer to act on.
-  (( rc != 0 )) || return 0
-  if (( rc > 1 )) && [[ -e "$d/checklist.md" ]]; then
-    return 1
+  if (( capture )); then
+    # The mark is a value of the record's own block, through its one reader.
+    # A record it cannot read is "cannot tell", never an answer to act on.
+    _question_scan "$best" Acted || return 1
+    [[ -z "$_QS_VALUE" ]] || return 0
+  else
+    # The entry is keyed on the number as the file name pads it and on the `(`
+    # after it: `2` is not `02`, and neither is `020`.
+    grep -Eq "$QUESTION_ACTED_ENTRY_RE $bestn \\(" "$d/checklist.md" 2>/dev/null || rc=$?
+    # grep's 0: acted on. Its 1: not acted on. Its 2 or more: it could not read
+    # the log, which is "not acted on" only when there is no checklist.md; one
+    # that is there and unreadable is "cannot tell", never an answer to act on.
+    (( rc != 0 )) || return 0
+    if (( rc > 1 )) && [[ -e "$d/checklist.md" ]]; then
+      return 1
+    fi
   fi
   opt="$(question_answer_value "$best" Option)"
   # An option id has the options grammar's shape (QUESTION_OPTION_RE), and
@@ -559,6 +586,48 @@ answer_for_step() {
   # forwarded to the step.
   [[ -z "$opt" || "$opt" == "(none)" || "$opt" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || return 1
   printf '%s\t%s\n' "$best" "${opt:-(none)}"
+}
+
+# answer_acted --capture <capture-dir> <NN>: record that the caller acted on
+# the answer of the capture's question <NN> (#965), so that answer_for_step
+# --capture does not return it again. It appends one line to the question's
+# done record, padded as every key of the `## Answer` block:
+#
+#   Acted:       <ISO 8601>
+#
+# <NN> is two to four digits and is compared as a number, as the answer
+# command compares it. The record is looked up first, so a capture with no
+# such record gets no questions/ directory; then, under the capture's question
+# lock, it is read again and the line is appended, after a newline when the
+# record does not end in one. Returns 0 when the line is appended or the
+# record already has an `Acted:` value (nothing is written then); 2 for any
+# other shape; 1 when the list fails, when no record of that number is done
+# (none at all, an open or an unfinished one; the STUCK never counts), when
+# the lock is busy (question_lock's line is on stderr) or when the write
+# fails. It takes the lock itself, so a caller that holds it must not call
+# this. An issue's answer has no such mark: its step logs the acted-on entry
+# through checklist-log.sh.
+answer_acted() {
+  local d nn list state n path rec="" rc=0
+  { (( $# == 3 )) && [[ "$1" == --capture && "$3" =~ ^[0-9]{2,4}$ ]]; } || return 2
+  d="$2" nn="$3"
+  list="$(question_list "$d")" || return 1
+  while IFS=$'\t' read -r state n _ _ path; do
+    [[ "$state" == "done" && "$n" != - && "${path##*/}" != STUCK ]] || continue
+    (( 10#$n == 10#$nn )) || continue
+    rec="$path"
+    break
+  done <<< "$list"
+  [[ -n "$rec" ]] || return 1
+  question_lock "$d" || return 1
+  # Read under the lock: another caller may have marked it since the list.
+  if ! _question_scan "$rec" Acted || [[ "$_QS_STATE" != "done" ]]; then
+    rc=1
+  elif [[ -z "$_QS_VALUE" ]]; then
+    _question_append_line "$rec" "$(printf '%-13s%s' Acted: "$(date -Iseconds)")" || rc=1
+  fi
+  question_unlock
+  return "$rc"
 }
 
 # ---- what waits on the operator (#1244) ------------------------------------
@@ -836,6 +905,16 @@ question_publish() {
   return "$rc"
 }
 
+# _question_append_line <file> <line>: append <line> to <file>, after a
+# newline when the file does not end in one. 1 when the write fails; the
+# shell's own message is dropped. The grant's grants.log line and the
+# acted-on mark of a capture's answer are written through it.
+_question_append_line() {
+  local out="$2"$'\n'
+  [[ ! -s "$1" || -z "$(tail -c 1 "$1" 2>/dev/null)" ]] || out=$'\n'"$out"
+  { printf '%s' "$out" >> "$1"; } 2>/dev/null
+}
+
 # ---- the option-tag registry ----------------------------------------------
 # A tag names an action an option performs when it is chosen (`[grant: …]`).
 # Registration is by function name; a re-source keeps what is registered.
@@ -1030,15 +1109,6 @@ question_grant_total() {
   printf '%s\n' "$_QG_TOTAL"
 }
 
-# _question_grant_file_append <file> <line>: append <line> to <file>, after a
-# newline when the file does not end in one. 1 when the write fails; the
-# shell's own message is dropped.
-_question_grant_file_append() {
-  local out="$2"$'\n'
-  [[ ! -s "$1" || -z "$(tail -c 1 "$1" 2>/dev/null)" ]] || out=$'\n'"$out"
-  { printf '%s' "$out" >> "$1"; } 2>/dev/null
-}
-
 # _question_grant_perform <value> <project> <issue|slug> <NN> <step> <subject>:
 # write the grant's line, once per question: when a grant line of the scope's
 # home (_question_grant_scan) already names question <NN> (any scope), nothing
@@ -1065,7 +1135,7 @@ _question_grant_perform() {
   fi
   (( ! _QG_HAS )) || return 0
   if [[ "$scope" == crrf ]]; then
-    if ! _question_grant_file_append "$_QG_FILE" "grant: $value (question $nn)"; then
+    if ! _question_append_line "$_QG_FILE" "grant: $value (question $nn)"; then
       printf 'grant: cannot write %s; nothing was granted\n' "$_QG_FILE" >&2
       return 1
     fi

@@ -1378,7 +1378,13 @@ The answer to a capture question (#965, below) is the same block in the same
 order, less what a capture has nothing for: it has no checklist, so no row is
 returned and neither log entry is written. Its STUCK moves to
 `questions/<NN>-<name>.md` in the capture's directory, where `<name>` is the
-step's name without the run.
+step's name without the run. A capture's done record can end in one more line
+of the block, the acted-on mark, where an issue has a log entry:
+
+    Acted:       <ISO 8601>
+
+`answer_acted` appends it once a caller has acted on the answer, and the
+capture's reader then returns that answer no more (§7.6).
 
 **Open record (#962).** An interactive ask writes the same text to
 `questions/<NN>-<step>.md`; it is open while it has no `Blocking: no` header
@@ -3929,24 +3935,74 @@ so a message that quotes the phrase later in its text does not count, and
 neither does the number without its padding. The command a step runs is in
 `skills/next/references/operator-questions.md`.
 
+**A capture's answer (#965).** A capture has no checklist, so its answer is
+read, and marked acted on, in the record alone.
+`answer_for_step --capture <capture-dir> <step>` is the reader above over a
+capture's directory: of its done records (never the STUCK) whose step is
+`<step>` it takes the highest number and prints the same line, and it prints
+nothing when that record has an `Acted:` value in its `## Answer` block. The
+step is the name in the `Step:` header, without the run beside it
+(`- crrf r3` is `crrf`). This form takes neither `--blocking` nor
+`--notify-only`: a capture's record has no `Blocking:` line. It returns 0; 2,
+printing nothing, for any other shape, a `<step>` that does not match
+`^[a-z][a-z0-9-]{0,63}$` included; 1, printing nothing, when the list fails,
+when the record cannot be read or when its `Option:` value is not an option
+id.
+
+`answer_acted --capture <capture-dir> <NN>` records that the caller acted on
+that answer. It finds the done record of question `<NN>` (two to four digits,
+compared as a number; the STUCK never counts), takes the capture's question
+lock, reads the record again and appends one line, padded as every key of the
+block:
+
+    Acted:       <ISO 8601>
+
+It returns 0 when the line is appended, or when the record already has the
+value and nothing is written; 2 for a wrong shape; 1 when the list fails, when
+no record of that number is done, when the lock is busy or when the write
+fails. The record is looked up before the lock is taken, so a call that finds
+none makes no `questions/` directory. The newest done answer supersedes every
+older one here too, so a mark never brings an older answer back. `Acted:` is a
+capture's mark alone: an issue's answer keeps its log entry.
+
 The steps that ask are run by the model, which runs only `scripts/*` files,
-so the reader has a door:
+so the reader has a door, with one form for an issue and two for a capture:
 
     answer-for-step.sh <project> <issue> <step> [--blocking | --notify-only]
+    answer-for-step.sh <project> --capture <slug> <step>
+    answer-for-step.sh <project> --capture <slug> --acted <NN>
 
-`scripts/answer-for-step.sh` checks its arguments, finds the issue directory
-and prints `answer_for_step`'s line; it has no reader of its own. The project,
-the issue and the step come from the arguments alone, never from the active
-issue. It writes nothing, takes no lock, makes no trust or quarantine check,
-and answers the same with the unattended marker set.
+`scripts/answer-for-step.sh` checks its arguments, finds the issue directory,
+or the capture's through `question_capture_dir` (§5.3), and calls the library;
+it has no reader of its own. The project, the issue or the capture, and the
+step come from the arguments alone, never from the active issue. The first
+two forms read: each prints `answer_for_step`'s line, writes nothing, takes no
+lock, makes no trust or quarantine check, and answers the same with the
+unattended marker set.
 
-- `0`: the line, or nothing when the step has no answer to act on.
+The third form is the door's one write: it calls `answer_acted` and prints
+nothing. A script that writes under the devdoc is an entry point (§3.8), so
+this form alone runs `trust_entry_check`, as `checklist-log.sh` does for an
+issue's acted-on entry. The check comes after the arguments are checked and
+before the capture is resolved, the record is looked up and the lock is
+taken, so a refused call has written nothing. A capture has no quarantine
+guard, and the form does not refuse on the unattended marker: the step that
+acted is run by the model. The caller runs it before `file.sh` files the
+capture, so that the `Acted:` line is in the commit that files it.
+
+- `0`: the line, or nothing when the step has no answer to act on. For
+  `--acted`, nothing is printed: the mark is written, or was there already.
 - `1`: it cannot tell: the project's devdoc directory does not resolve, the
   questions cannot be listed (a `questions` entry that is not a directory it
   can list included), the checklist log (`checklist.md`) is there and cannot
-  be read, or the answer's `Option:` value is neither an option id nor
-  `(none)`. A message is on stderr and nothing on stdout. The caller
-  stops and reports, and never takes this for "no answer".
+  be read, a capture's record cannot be read, or the answer's `Option:` value
+  is neither an option id nor `(none)`. A message is on stderr and nothing on
+  stdout. The caller stops and reports, and never takes this for "no answer".
+  For `--acted` it cannot record: the capture's questions cannot be listed or
+  hold no done record of that number, the question lock is busy, or the record
+  cannot be written. One `answer-for-step.sh: cannot record …` line is on
+  stderr, after the lock's own line when the lock is busy, and nothing is
+  written.
 - `2`: a usage error: not exactly three words beside the flag, an empty step,
   an unknown flag or a second one, an issue id that is not one path component,
   an unknown project, an issue with no directory, a step the issue's
@@ -3954,9 +4010,19 @@ and answers the same with the unattended marker set.
   notify-only question may be asked at a step that is no row (§5.3), so there
   a step the checklist does not name is read when it matches
   `^[a-z][a-z0-9-]{0,63}$`, and is a usage error only when it does not.
-  `--blocking` and the form with no flag keep the row check. The line
-  `answer-for-step.sh: usage: answer-for-step.sh <project> <issue> <step> [--blocking | --notify-only]`
-  is on stderr and nothing on stdout.
+  `--blocking` and the form with no flag keep the row check. For a capture
+  form: `--blocking` or `--notify-only`, a step beside `--acted` or none
+  without it, `--acted` with no `--capture`, either flag given twice or with
+  no value, a step that does not match `^[a-z][a-z0-9-]{0,63}$`, an `<NN>`
+  that is not two to four digits, and a `<slug>` that `question_capture_dir`
+  refuses (for `--acted`, after the entry check). The three lines
+
+      answer-for-step.sh: usage: answer-for-step.sh <project> <issue> <step> [--blocking | --notify-only]
+      answer-for-step.sh: usage: answer-for-step.sh <project> --capture <slug> <step>
+      answer-for-step.sh: usage: answer-for-step.sh <project> --capture <slug> --acted <NN>
+
+  are on stderr and nothing on stdout.
+- A trust code from the entry check, for `--acted` alone, nothing written.
 
 The readers, the door and the stops (§5.3, §7.2) take any record with a
 `## Answer` block and a `Done:` line as the operator's; nothing checks who

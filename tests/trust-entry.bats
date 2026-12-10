@@ -111,6 +111,7 @@ _argv_for() {
     resume|switch)               ARGS=(wid Issue-8) ;;
     hold)                        ARGS=(wid Issue-7 --step draft --reason r --question-file "$BATS_TEST_TMPDIR/q.md") ;;
     answer)                      ARGS=(wid Issue-7 01 a) ;;
+    answer-for-step)             ARGS=(wid --capture idea --acted 01) ;;
     stuck)                       ARGS=(wid "a reason") ;;
     revise)                      ARGS=(wid --no-chain) ;;
     spike)                       ARGS=(create wid) ;;
@@ -351,4 +352,63 @@ Q
   [ "$output" = "answered question 01: $DEVDOC/Captures/idea/questions/01-crrf.md" ]
   [ ! -e "$DEVDOC/Captures/idea/STUCK" ]
   [ -f "$DEVDOC/Captures/idea/questions/01-crrf.md" ]
+}
+
+# ---- #965: the door, scripts/answer-for-step.sh ------------------------------
+# Its read forms make no entry check; `--capture <slug> --acted <NN>`, its one
+# write, is the entry point (the matrix row above: exit 9, nothing written).
+
+@test "door: the read forms answer under a policy that refuses the worker" {
+  _wid
+  local door="$PLUGIN_ROOT/scripts/answer-for-step.sh" rec="$DEVDOC/Captures/idea/questions/01-crrf.md"
+  local tab=$'\t' before
+  # A capture question answered under a policy that covers the project.
+  trust_fixture_policy "$POL" "$SCOPE" 'worker_identities = ["github:1001"]'
+  _capture_question
+  DEVAGENT_UNATTENDED=1 run --separate-stderr "$PLUGIN_ROOT/scripts/hold.sh" "${CQ[@]}"
+  [ "$status" -eq 0 ] || { echo "hold rc=$status stderr=$stderr" >&2; return 1; }
+  run --separate-stderr env -u DEVAGENT_UNATTENDED "$PLUGIN_ROOT/scripts/answer.sh" wid --capture idea 01 a
+  [ "$status" -eq 0 ] || { echo "answer rc=$status stderr=$stderr" >&2; return 1; }
+  [ -f "$rec" ]
+  # The policy of the matrix: the account is a trusted approver, so every
+  # entry point refuses it.
+  trust_fixture_policy "$POL" "$SCOPE" 'worker_identities = ["github:2002"]' \
+    'trusted_approvers = ["github:1001"]'
+  run --separate-stderr "$PLUGIN_ROOT/scripts/checklist-log.sh" "$DEVDOC/Issue-7" draft "a message"
+  [ "$status" -eq 9 ] || { echo "control rc=$status stderr=$stderr" >&2; return 1; }
+  rm -f "$GH_STUB_ARGV_LOG"
+  before="$(_snap)"
+  # The issue form: draft has no answer.
+  run --separate-stderr "$door" wid Issue-7 draft
+  [ "$status" -eq 0 ] || { echo "issue form rc=$status stderr=$stderr" >&2; return 1; }
+  [ -z "$output" ]
+  [ -z "$stderr" ]
+  # The capture read: the answer.
+  run --separate-stderr "$door" wid --capture idea crrf
+  [ "$status" -eq 0 ] || { echo "capture read rc=$status stderr=$stderr" >&2; return 1; }
+  [ "$output" = "$rec${tab}a" ]
+  [ -z "$stderr" ]
+  # Neither asked who the account is, and neither wrote.
+  [ ! -s "$GH_STUB_ARGV_LOG" ]
+  [ "$(_snap)" = "$before" ]
+  # --acted is refused: the record has no mark and is still the answer.
+  run --separate-stderr "$door" wid --capture idea --acted 01
+  [ "$status" -eq 9 ] || { echo "acted rc=$status stderr=$stderr" >&2; return 1; }
+  [[ "$stderr" == *"trust: account github:1001 is in trusted_approvers"* ]]
+  [ -z "$output" ]
+  [ "$(_snap)" = "$before" ]
+  # The check comes before the capture is resolved: a slug that names no
+  # capture is refused by the policy, not as a usage error.
+  run --separate-stderr "$door" wid --capture nope --acted 01
+  [ "$status" -eq 9 ] || { echo "acted nope rc=$status stderr=$stderr" >&2; return 1; }
+  [ "$(_snap)" = "$before" ]
+  # Under the policy that covers the project the mark is written.
+  trust_fixture_policy "$POL" "$SCOPE" 'worker_identities = ["github:1001"]'
+  run --separate-stderr "$door" wid --capture idea --acted 01
+  [ "$status" -eq 0 ] || { echo "acted rc=$status stderr=$stderr" >&2; return 1; }
+  [ -z "$output" ]
+  [ "$(grep -c '^Acted:' "$rec")" -eq 1 ]
+  run --separate-stderr "$door" wid --capture idea crrf
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
 }
