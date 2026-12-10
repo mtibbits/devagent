@@ -4,10 +4,14 @@
 # scripts/lib/checklist.sh) and the question library
 # (scripts/lib/question-actions.sh): grammar, renderer, number, open-record
 # finder, lock, no-clobber publish and the option-tag registry.
+# #965 adds the capture form of a record (the step of `Step: - <name> r<N>`,
+# the capture answer line), the resolver of a capture's directory
+# (question_capture_dir) and the capture report (question_report_capture).
 bats_require_minimum_version 1.5.0
 
 load 'lib/bats-helpers'
 load 'lib/hold-fixture'   # _q and _lib
+load 'lib/capture-fixture'   # _cap and _cq
 
 setup() {
   setup_tmp_devagent_home
@@ -423,4 +427,252 @@ Other options: b' ]
     [ ! -e "$BATS_TEST_TMPDIR/race/$i.x" ]
     [ ! -e "$BATS_TEST_TMPDIR/race/$i.y" ]
   done
+}
+
+# ---- a capture's questions (#965) -------------------------------------------
+
+TAB=$'\t'
+
+# _block <file> <option> <text> [done]: append the `## Answer` block by hand, as
+# tests/lib_answer.bats does (label plus padding is 13 columns). Without a
+# fourth argument the block has no `Done:` line.
+_block() {
+  printf '\n## Answer\n\nOption:      %s\nText:        %s\n' "$2" "$3" >> "$1"
+  [ -z "${4:-}" ] || printf 'Done:        %s\n' "$4" >> "$1"
+}
+
+# _capture: toy's devdoc (_toy), the capture `idea` in it and _q's question.
+_capture() {
+  _toy
+  _cap
+  _cq
+}
+
+# _crender <NN> [<step>]: a question of the capture $SLUG as hold.sh renders
+# it: `--capture <slug>` in the issue's place, `-` for the row number, the
+# subject `capture`. The step is `crrf r3` when left out.
+_crender() {
+  question_render "$BATS_TEST_TMPDIR/q.md" toy "--capture $SLUG" "${2:-crrf r3}" - \
+    "crrf: findings remain after round 3" "" "$1" 2026-12-09T10:31:00-05:00 capture
+}
+
+@test "capture form: the step, the row, the number and the answer line of a capture STUCK" {
+  _capture
+  _crender 01 > "$CAP/STUCK"
+  [ "$(sed -n 2p "$CAP/STUCK")" = "Step:        - crrf r3" ]
+  [ "$(question_step "$CAP/STUCK")" = crrf ]
+  [ "$(question_step_row "$CAP/STUCK")" = "- crrf r3" ]
+  [ "$(question_number "$CAP/STUCK")" = 01 ]
+  [ "$(question_answer_line "$CAP/STUCK")" = "/devagent:answer toy --capture idea 01 a" ]
+  # A step with no run.
+  _crender 02 reap > "$BATS_TEST_TMPDIR/reap.md"
+  [ "$(question_step_row "$BATS_TEST_TMPDIR/reap.md")" = "- reap" ]
+  [ "$(question_step "$BATS_TEST_TMPDIR/reap.md")" = reap ]
+  [ "$(question_number "$BATS_TEST_TMPDIR/reap.md")" = 02 ]
+}
+
+@test "question: a Step: line with one word names no step" {
+  local f="$BATS_TEST_TMPDIR/one" word n=0
+  for word in improve 5 -; do
+    printf 'Kind:        question\nStep:        %s\nReason:      r\n' "$word" > "$f"
+    [ "$(question_step_row "$f")" = "$word" ]
+    run question_step "$f"
+    [ "$status" -eq 1 ] || { echo "Step: $word: rc=$status out=$output" >&2; return 1; }
+    [ "$output" = "" ]
+    n=$((n + 1))
+  done
+  [ "$n" -eq 3 ]
+}
+
+@test "capture form: question_list lists a capture directory" {
+  _capture
+  mkdir "$CAP/questions"
+  _crender 01 > "$CAP/STUCK"
+  _crender 02 > "$CAP/questions/02-crrf.md"
+  _crender 03 > "$CAP/questions/03-crrf.md"
+  _block "$CAP/questions/03-crrf.md" a "(none)" 2026-12-09T11:00:00-05:00
+  run question_list "$CAP"
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 3 ]
+  [ "${lines[0]}" = "open${TAB}01${TAB}crrf${TAB}blocking${TAB}$CAP/STUCK" ]
+  [ "${lines[1]}" = "open${TAB}02${TAB}crrf${TAB}blocking${TAB}$CAP/questions/02-crrf.md" ]
+  [ "${lines[2]}" = "done${TAB}03${TAB}crrf${TAB}blocking${TAB}$CAP/questions/03-crrf.md" ]
+}
+
+@test "capture dir: a draft under the project's Captures resolves, whatever DEVAGENT_DEVDOC_DIR says, and every other slug is refused" {
+  local other="$BATS_TEST_TMPDIR/other" slug n=0
+  _toy
+  _cap
+  [ "$(type -t question_capture_dir)" = function ]
+  # Another tree holds a capture of the same name and one of its own: the
+  # ambient variable decides nothing.
+  mkdir -p "$other/Captures/idea" "$other/Captures/theirs"
+  : > "$other/Captures/idea/draft.md"
+  : > "$other/Captures/theirs/draft.md"
+  export DEVAGENT_DEVDOC_DIR="$other"
+  run --separate-stderr question_capture_dir toy idea
+  [ "$status" -eq 0 ]
+  [ "$output" = "$DEVDOC/Captures/idea" ]
+  [ -z "$stderr" ]
+  # Called bare, it leaves the variable as it was.
+  question_capture_dir toy idea > /dev/null
+  [ "$DEVAGENT_DEVDOC_DIR" = "$other" ]
+  # Each name the slug rule refuses has a draft where the file system can hold
+  # it, so the name alone is what is refused.
+  for slug in .x a/b "a b" -x $'a\tb' $'a\x7fb' $'a\xc2\x85b'; do
+    if mkdir -p -- "$DEVDOC/Captures/$slug" 2>/dev/null; then : > "$DEVDOC/Captures/$slug/draft.md"; fi
+  done
+  mkdir "$DEVDOC/Captures/nodraft"
+  [ ! -e "$DEVDOC/Captures/missing" ]
+  [ ! -e "$DEVDOC/Captures/theirs" ]
+  for slug in "" .x a/b "a b" -x $'a\tb' $'a\x7fb' $'a\xc2\x85b' missing nodraft theirs; do
+    run --separate-stderr question_capture_dir toy "$slug"
+    [ "$status" -eq 2 ] || { echo "slug [$slug]: rc=$status out=$output err=$stderr" >&2; return 1; }
+    [ -z "$output" ]
+    [ -z "$stderr" ]
+    n=$((n + 1))
+  done
+  [ "$n" -eq 11 ]
+  unset DEVAGENT_DEVDOC_DIR
+  run --separate-stderr question_capture_dir toy idea
+  [ "$status" -eq 0 ]
+  [ "$output" = "$DEVDOC/Captures/idea" ]
+  # A project whose devdoc_dir is empty: 1, and the slug rule still comes first.
+  printf '[project.toy]\nsource_dir = "%s"\ndevdoc_dir = ""\n' "$SRC" > "$DA_HOME/config.toml"
+  run --separate-stderr question_capture_dir toy idea
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+  [[ "$stderr" == *"devdoc_dir for project 'toy' resolved empty"* ]]
+  run --separate-stderr question_capture_dir toy "a b"
+  [ "$status" -eq 2 ]
+  [ -z "$output" ]
+  # A link out of Captures to a directory that holds a draft.md: the parent of
+  # what it names is not the Captures directory.
+  _toy
+  : > "$DEVDOC/Issue-7/draft.md"
+  ln -s ../Issue-7 "$DEVDOC/Captures/out" 2>/dev/null || true
+  [ -L "$DEVDOC/Captures/out" ] || skip "no real symlinks here (ln -s copies)"
+  [ -f "$DEVDOC/Captures/out/draft.md" ]
+  run --separate-stderr question_capture_dir toy out
+  [ "$status" -eq 2 ]
+  [ -z "$output" ]
+  [ -z "$stderr" ]
+}
+
+@test "capture report: each state prints its lines" {
+  _capture
+  [ "$(type -t question_report_capture)" = function ]
+  local stuck="$CAP/STUCK" q="$CAP/questions"
+  # The capture STUCK, open.
+  _crender 01 > "$stuck"
+  run --separate-stderr question_report_capture toy idea "$CAP" "  "
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 3 ]
+  [ "${lines[0]}" = "  held: capture idea question 01 at crrf: $stuck" ]
+  [ "${lines[1]}" = "    Reason: crrf: findings remain after round 3" ]
+  [ "${lines[2]}" = "    Answer: /devagent:answer toy --capture idea 01 a" ]
+  [ -z "$stderr" ]
+  # Answered and not finished: Finish: stands in place of Answer:.
+  _block "$stuck" a "(none)"
+  run question_report_capture toy idea "$CAP" ""
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 3 ]
+  [ "${lines[0]}" = "held: capture idea question 01 at crrf: $stuck" ]
+  [ "${lines[1]}" = "  Reason: crrf: findings remain after round 3" ]
+  [ "${lines[2]}" = "  Finish: /devagent:answer toy --capture idea 01 --finish" ]
+  # The records: an open one, an unfinished one, a done one, and one that
+  # cannot be read (a directory in its place).
+  rm "$stuck"
+  mkdir "$q"
+  _crender 02 > "$q/02-crrf.md"
+  _crender 03 > "$q/03-crrf.md"
+  _block "$q/03-crrf.md" a "(none)"
+  _crender 04 > "$q/04-crrf.md"
+  _block "$q/04-crrf.md" a "(none)" 2026-12-09T11:00:00-05:00
+  mkdir "$q/05-crrf.md"
+  run question_report_capture toy idea "$CAP" ""
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 4 ]
+  [ "${lines[0]}" = "open question: capture idea 02 at crrf: $q/02-crrf.md" ]
+  [ "${lines[1]}" = "unfinished answer: capture idea 03 at crrf: $q/03-crrf.md" ]
+  [ "${lines[2]}" = "  Finish: /devagent:answer toy --capture idea 03 --finish" ]
+  [ "${lines[3]}" = "unreadable question: capture idea 05: $q/05-crrf.md" ]
+  # A done record has no line.
+  rm -r "$q/02-crrf.md" "$q/03-crrf.md" "$q/05-crrf.md"
+  run question_report_capture toy idea "$CAP" ""
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  # A questions entry that is a file: the list fails, and nothing is printed.
+  rm -r "$q"
+  : > "$q"
+  run --separate-stderr question_report_capture toy idea "$CAP" ""
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+  [ -z "$stderr" ]
+  # A record of mode 000.
+  rm "$q"
+  mkdir "$q"
+  _crender 06 > "$q/06-crrf.md"
+  chmod 000 "$q/06-crrf.md"
+  if [ -r "$q/06-crrf.md" ]; then
+    chmod 644 "$q/06-crrf.md"
+    skip "mode 000 denies nothing here (Git Bash, or root)"
+  fi
+  run question_report_capture toy idea "$CAP" ""
+  chmod 644 "$q/06-crrf.md"
+  [ "$status" -eq 0 ]
+  [ "$output" = "unreadable question: capture idea 06: $q/06-crrf.md" ]
+}
+
+@test "capture report: a STUCK that is no readable question is an unreadable question, before every record" {
+  _capture
+  local stuck="$CAP/STUCK" want
+  want="unreadable question: capture idea --: $stuck"
+  # A plain STUCK: no Kind: line.
+  printf '%s\n' 'Step:        - crrf r3' 'Reason:      plain stop' > "$stuck"
+  [ "$(stuck_kind "$CAP")" = stuck ]
+  run question_report_capture toy idea "$CAP" ""
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
+  # The report of an issue leaves a STUCK of another kind out, as before.
+  run question_report toy Issue-7 "$CAP" ""
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  # A question STUCK whose Kind: line is damaged, with a record beside it.
+  _crender 01 > "$stuck"
+  sed -i '1s/.*/Kind:        questoin/' "$stuck"
+  mkdir "$CAP/questions"
+  _crender 02 > "$CAP/questions/02-crrf.md"
+  run question_report_capture toy idea "$CAP" "  "
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 2 ]
+  [ "${lines[0]}" = "  $want" ]
+  [ "${lines[1]}" = "  open question: capture idea 02 at crrf: $CAP/questions/02-crrf.md" ]
+  # The list fails: 1, and not even that line.
+  rm -r "$CAP/questions"
+  : > "$CAP/questions"
+  run question_report_capture toy idea "$CAP" ""
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+  rm "$CAP/questions"
+  # A directory in the STUCK's place.
+  rm "$stuck"
+  mkdir "$stuck"
+  run question_report_capture toy idea "$CAP" ""
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
+  rmdir "$stuck"
+  # A question STUCK of mode 000.
+  _crender 01 > "$stuck"
+  run question_report_capture toy idea "$CAP" ""
+  [ "$(sed -n 1p <<<"$output")" = "held: capture idea question 01 at crrf: $stuck" ]
+  chmod 000 "$stuck"
+  if [ -r "$stuck" ]; then
+    chmod 644 "$stuck"
+    skip "mode 000 denies nothing here (Git Bash, or root)"
+  fi
+  run question_report_capture toy idea "$CAP" ""
+  chmod 644 "$stuck"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
 }
