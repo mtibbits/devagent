@@ -15,7 +15,8 @@
 #
 # Exits: 0 with the line or with nothing; 2 a usage error (the usage line on
 # stderr, nothing on stdout), a step the issue's checklist does not name
-# included; 1 it cannot tell (the project's devdoc directory does not resolve,
+# included, unless the call is --notify-only and the step is a step name
+# (#965); 1 it cannot tell (the project's devdoc directory does not resolve,
 # the questions cannot be listed, the issue's checklist.md is there and cannot
 # be read, or the answer's `Option:` is not an option id): stop and report.
 
@@ -71,8 +72,16 @@ issue_dir="${devdoc%/}/$issue"
 [[ -d "$issue_dir" ]] || _usage
 # A step the issue's checklist does not name (a misspelling) is a usage error,
 # never "no answer": the step would ask again. As hold.sh's --step check.
+# With --notify-only a step that is no row is read when it is a step name
+# (question_step_name_ok), as hold.sh's `--notify-only --step` takes it
+# (#965): a notify-only question is asked at any step, `reap` for one.
+step_is_row=1
 if [[ -f "$issue_dir/checklist.md" && -r "$issue_dir/checklist.md" ]]; then
-  checklist_active_step_state_by_name "$issue_dir/checklist.md" "$step" > /dev/null 2>&1 || _usage
+  checklist_active_step_state_by_name "$issue_dir/checklist.md" "$step" > /dev/null 2>&1 || step_is_row=0
+fi
+if (( ! step_is_row )); then
+  [[ "$flag" == --notify-only ]] || _usage
+  question_step_name_ok "$step" || _usage
 fi
 
 rc=0

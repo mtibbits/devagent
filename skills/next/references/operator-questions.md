@@ -160,7 +160,10 @@ takes no lock. Branch on its exit:
   or the answer's `Option:` is neither an option id nor `(none)`), and stderr
   says why. Stop and report; do not act and do not ask.
 - `2`: a wrong call, a step the issue's checklist does not name included; the
-  usage line is on stderr.
+  usage line is on stderr. With `--notify-only` a step that is no row of the
+  checklist is read too, when it is a step name (a lower-case letter, then
+  lower-case letters, digits or `-`): a notify-only question can be asked at
+  such a step.
 
 After acting, log it, so that the answer is not returned again:
 

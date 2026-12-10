@@ -717,6 +717,73 @@ _usage_error() {
   [ "$LEGS" -eq 9 ]
 }
 
+# _reap_answered: a done notify-only answer (01, option a) at reap, a step that
+# is no row of Issue-7's checklist, written as hold.sh writes such a record:
+# `Step:        - reap`. Sets REAP.
+_reap_answered() {
+  _lib
+  _q "$BATS_TEST_TMPDIR/q.md"
+  REAP="$D/questions/01-reap.md"
+  mkdir -p "$D/questions"
+  question_render "$BATS_TEST_TMPDIR/q.md" toy Issue-7 reap - r "(none)" 01 t > "$REAP"
+  question_mark_nonblocking "$REAP"
+  [ "$(sed -n 3p "$REAP")" = "Step:        - reap" ]
+  _block "$REAP" a "(none)" 2026-11-28T10:00:00-05:00
+  ! checklist_active_step_state_by_name "$CK" reap || false
+}
+
+@test "door: a notify-only answer at reap is read through the door" {
+  # #965: a notify-only question may be asked at a step that is no row, so
+  # --notify-only takes any step name where the other forms want a row.
+  local before
+  _reap_answered
+  before="$(_snap)"
+  run --separate-stderr "$DOOR" toy Issue-7 reap --notify-only
+  [ "$status" -eq 0 ]
+  [ "$output" = "$REAP${TAB}a" ]
+  [ "$stderr" = "" ]
+  [ "$(_snap)" = "$before" ]
+  # The flag ahead of the positionals reads the same.
+  run --separate-stderr "$DOOR" --notify-only toy Issue-7 reap
+  [ "$status" -eq 0 ]
+  [ "$output" = "$REAP${TAB}a" ]
+  # A step name nothing was asked at has no answer: exit 0 and nothing.
+  run --separate-stderr "$DOOR" toy Issue-7 premise --notify-only
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  [ "$stderr" = "" ]
+  # A row of the checklist is read as before.
+  _answered improve 02 b notify
+  run --separate-stderr "$DOOR" toy Issue-7 improve --notify-only
+  [ "$status" -eq 0 ]
+  [ "$output" = "$D/questions/02-improve.md${TAB}b" ]
+  # Once reap has logged that it acted, its answer is not returned again.
+  "$S/checklist-log.sh" "$D" reap "acted on question 01 (a)"
+  run --separate-stderr "$DOOR" toy Issue-7 reap --notify-only
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  [ "$stderr" = "" ]
+}
+
+@test "door: --blocking at reap is still a usage error" {
+  _reap_answered
+  # The reader itself has the answer: only the door's check stands in the way.
+  [ "$(answer_for_step "$D" reap)" = "$REAP${TAB}a" ]
+  BEFORE="$(_snap)"
+  LEGS=0
+  # A step the checklist does not name, with --blocking and with no flag.
+  _usage_error toy Issue-7 reap --blocking
+  _usage_error toy Issue-7 reap
+  # --notify-only takes a step name, not any word: an upper-case letter, a
+  # digit first, a `_`, a blank inside, and 65 characters.
+  _usage_error toy Issue-7 Reap --notify-only
+  _usage_error toy Issue-7 9x --notify-only
+  _usage_error toy Issue-7 re_ap --notify-only
+  _usage_error toy Issue-7 "re ap" --notify-only
+  _usage_error toy Issue-7 "$(printf 'a%.0s' $(seq 1 65))" --notify-only
+  [ "$LEGS" -eq 7 ]
+}
+
 @test "door: a project whose devdoc_dir is empty exits 1 with an empty stdout" {
   local before
   _answered improve 01 a

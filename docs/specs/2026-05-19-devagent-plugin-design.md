@@ -3793,7 +3793,11 @@ and answers the same with the unattended marker set.
 - `2`: a usage error: not exactly three words beside the flag, an empty step,
   an unknown flag or a second one, an issue id that is not one path component,
   an unknown project, an issue with no directory, a step the issue's
-  checklist does not name. The line
+  checklist does not name. The one exception is `--notify-only` (#965): a
+  notify-only question may be asked at a step that is no row (§5.3), so there
+  a step the checklist does not name is read when it matches
+  `^[a-z][a-z0-9-]{0,63}$`, and is a usage error only when it does not.
+  `--blocking` and the form with no flag keep the row check. The line
   `answer-for-step.sh: usage: answer-for-step.sh <project> <issue> <step> [--blocking | --notify-only]`
   is on stderr and nothing on stdout.
 
