@@ -644,13 +644,13 @@ _release() { : > "$BATS_TEST_TMPDIR/stop-$1"; wait "$HOLD_PID" || true; }   # by
              END { if (d != "" && f != "") printf "# leg c: o=%.3f left_at_fetch=%.3f\n", (f - d) / 1e6, 3 - (f - d) / 1e6 }' \
             "$R/c/w/calls" >&3 || true
     fi
-    { [ "$SYNC_REASON" = budget ] &&
-      [ "$SYNC_OUTCOME" = skipped ] &&
-      [[ "$SYNC_LINE" == *"before the push; origin/main is merged into main here, not yet pushed"* ]] &&
-      [ "$(_calls "$R/c/w" push)" = 0 ] &&
-      [ "$(git -C "$SYNC_ORIGIN" rev-parse refs/heads/main)" = "$o" ] &&
-      [ "$(git -C "$SYNC_B" log -1 --format=%s)" = "devdoc: merge origin/main into main (Issue-7 cleanup)" ] &&
-      [ "$(git -C "$SYNC_B" rev-parse HEAD^2)" = "$o" ]; } || _sync_fail "$R/c/w"
+    [ "$SYNC_REASON" = budget ] || _sync_fail "$R/c/w"
+    [ "$SYNC_OUTCOME" = skipped ] || _sync_fail "$R/c/w"
+    [[ "$SYNC_LINE" == *"before the push; origin/main is merged into main here, not yet pushed"* ]] || _sync_fail "$R/c/w"
+    [ "$(_calls "$R/c/w" push)" = 0 ] || _sync_fail "$R/c/w"
+    [ "$(git -C "$SYNC_ORIGIN" rev-parse refs/heads/main)" = "$o" ] || _sync_fail "$R/c/w"
+    [ "$(git -C "$SYNC_B" log -1 --format=%s)" = "devdoc: merge origin/main into main (Issue-7 cleanup)" ] || _sync_fail "$R/c/w"
+    [ "$(git -C "$SYNC_B" rev-parse HEAD^2)" = "$o" ] || _sync_fail "$R/c/w"
 }
 
 @test "#1148 failing git command named, lock released" {
