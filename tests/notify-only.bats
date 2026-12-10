@@ -270,15 +270,16 @@ _records() { ( cd "$D/questions" && printf '%s ' *.md ); }
 @test "notify-only: a step that is no checklist row is written as - name with Last good (none)" {
   local before name n=0 rec="$D/questions/01-reap.md"
   before="$(_snap)"
-  # An upper-case letter, a _, a digit first, and 65 characters.
-  for name in Reap re_ap 9x "$(printf 'a%.0s' $(seq 1 65))"; do
+  # An upper-case letter, a _, a digit first, 65 characters, and the two names
+  # checklist-log.sh reserves.
+  for name in Reap re_ap 9x "$(printf 'a%.0s' $(seq 1 65))" grant round; do
     _nq "$name"
     _refused step-name || { echo "step=$name" >&2; return 1; }
     [ -z "$output" ]
     [ "$(_snap)" = "$before" ]
     n=$((n + 1))
   done
-  [ "$n" -eq 4 ]
+  [ "$n" -eq 6 ]
   _nq reap
   [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
   [ "$output" = "$rec" ]

@@ -273,11 +273,12 @@ question_body() {
 question_reason() { stuck_header_value "$1" Reason; }
 
 # question_step_name_ok <name>: 0 iff <name> can be the step of a question that
-# is asked at no checklist row (QUESTION_STEP_NAME_RE, under LC_ALL=C); such a
-# step is written `Step:        - <name>`.
+# is asked at no checklist row (QUESTION_STEP_NAME_RE, under LC_ALL=C), other
+# than grant and round, which checklist-log.sh reserves: the acted-on entry of
+# such a step could never be logged. It is written `Step:        - <name>`.
 question_step_name_ok() {
   local LC_ALL=C
-  [[ "$1" =~ $QUESTION_STEP_NAME_RE ]]
+  [[ "$1" =~ $QUESTION_STEP_NAME_RE && "$1" != grant && "$1" != round ]]
 }
 
 # question_step_row <file>: the `Step:` header as written (`5 improve`).
@@ -829,9 +830,11 @@ question_capture_dir() {
 }
 
 # question_next_number <issue-dir>: one more than the highest number among the
-# questions/ file names, the STUCK's answer line and the `question NN` numbers
-# of the checklist log's hold-line and park entries; `01` when there is none.
-# A hand-removed STUCK therefore never frees its number. 1 past 9999.
+# questions/ file names, the STUCK's answer line, the `question NN` numbers
+# of the checklist log's hold-line and park entries, and the `(question NN)`
+# of grant lines, the checklist's and grants.log's; `01` when there is none.
+# A hand-removed STUCK or questions/ therefore never frees its number, and a
+# grant is never skipped as already written for a reused one. 1 past 9999.
 question_next_number() {
   local d="$1" f name nn top=0
   if [[ -d "$d/questions" ]]; then
@@ -852,7 +855,14 @@ question_next_number() {
     done < <(sed -nE \
       -e "s/${QUESTION_HOLD_ENTRY_RE} ([0-9]{2,4})\\r?\$/\\1/p" \
       -e "s/${QUESTION_PARK_Q_RE} ([0-9]{2,4}): .*\$/\\2/p" \
+      -e 's/^- [0-9-]+ [0-9:]+  grant: [a-z]+ \+[1-9] \(question ([0-9]{2,4})\)\r?$/\1/p' \
       "$d/checklist.md")
+  fi
+  if [[ -f "$d/grants.log" ]]; then
+    while IFS= read -r nn; do
+      [[ "$nn" =~ ^[0-9]{2,4}$ ]] || continue
+      (( 10#$nn > top )) && top=$((10#$nn))
+    done < <(sed -nE 's/^grant: [a-z]+ \+[1-9] \(question ([0-9]{2,4})\)\r?$/\1/p' "$d/grants.log")
   fi
   (( top < 9999 )) || return 1
   printf '%02d\n' "$((top + 1))"

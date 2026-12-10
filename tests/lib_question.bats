@@ -390,6 +390,21 @@ Other options: b' ]
   [ "$(question_next_number "$D")" = 05 ]
 }
 
+@test "question: the next number skips numbers named in grant lines, the checklist's and grants.log's" {
+  # questions/ and the STUCK are gone (removed by hand): only the grant lines
+  # still name the numbers, so a new question never reuses one and its grant
+  # is never skipped as already written.
+  printf '%s\r\n' '- [~]  5. improve' '' '## Log' \
+    '- 2026-11-20 10:31  grant: improve +3 (question 06)' > "$D/checklist.md"
+  [ ! -e "$D/questions" ]
+  [ ! -e "$D/STUCK" ]
+  [ "$(question_next_number "$D")" = 07 ]
+  printf '%s\n' 'grant: crrf +2 (question 09)' > "$D/grants.log"
+  [ "$(question_next_number "$D")" = 10 ]
+  rm "$D/checklist.md"
+  [ "$(question_next_number "$D")" = 10 ]
+}
+
 @test "lock: a second taker returns 1 after its wait and the lock file is unchanged" {
   question_lock "$D"
   local before

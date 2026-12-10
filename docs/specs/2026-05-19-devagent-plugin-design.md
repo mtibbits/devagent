@@ -1434,7 +1434,7 @@ rendered, in both modes:
 It stops nothing: it has no STUCK, no row is marked, the issue is not parked
 and the checklist log gets no entry. Its step is a row of the active revision
 block, whatever the row's mark, written `Step:        <N> <name>` as a hold's
-is, or any other name that matches `^[a-z][a-z0-9-]{0,63}$` (a step with no
+is, or any other name that matches `^[a-z][a-z0-9-]{0,63}$` other than `grant` and `round` (a step with no
 row, such as `reap`), written with `-` for the number and no last good row:
 
     Step:        - reap
@@ -1451,7 +1451,7 @@ open one.
 directory, `<devdoc>/Captures/<slug>/` (§3.6): as its `STUCK` when it is
 raised the unattended way, and as the open record `questions/<NN>-<name>.md`
 when an interactive session asks it. Either is the question STUCK's text with
-three differences. The step is a name that matches `^[a-z][a-z0-9-]{0,63}$`,
+three differences. The step is a name that matches `^[a-z][a-z0-9-]{0,63}$` other than `grant` and `round`,
 written `Step:        - <name>[ r<N>]`: `-` for the number and, when `--run`
 gives one, the run (`^r[0-9]+$`) after the name. There is no last good row.
 And the answer line names the capture in the issue's place:
@@ -3805,7 +3805,7 @@ and `--question-file` come together, and each flag is given once. It runs the
 hold's entry checks and its `issue` and `no-log` refusals, then checks, in
 this order: the reason (`reason`); the step, which is a row of the active
 revision block, whatever its mark, or else a name that matches
-`^[a-z][a-z0-9-]{0,63}$` (`step-name`), so the hold's `step` and `step-done`
+`^[a-z][a-z0-9-]{0,63}$` other than `grant` and `round` (`step-name`), so the hold's `step` and `step-done`
 refusals do not apply; the question file, as the hold checks it; and, the
 unattended way, the line (`notify`). Then, inside the question lock:
 
@@ -3848,7 +3848,7 @@ each flag is given once. It runs the entry check and no quarantine guard, and
 no issue is read: it never marks a row, parks an issue or writes a checklist
 log entry. It checks, in this order: the capture, through
 `question_capture_dir` (`capture`, §5.3); the step, a name that matches
-`^[a-z][a-z0-9-]{0,63}$` (`step-name`); the run, `r` and digits (`run`); the
+`^[a-z][a-z0-9-]{0,63}$` other than `grant` and `round` (`step-name`); the run, `r` and digits (`run`); the
 reason (`reason`); the question file, as the hold checks it, with an option
 tag checked for a capture's question; and, the unattended way, the line
 (`notify`). Then, inside the question lock of the capture's directory, in
@@ -4069,7 +4069,7 @@ step is the name in the `Step:` header, without the run beside it
 (`- crrf r3` is `crrf`). This form takes neither `--blocking` nor
 `--notify-only`: a capture's record has no `Blocking:` line. It returns 0; 2,
 printing nothing, for any other shape, a `<step>` that does not match
-`^[a-z][a-z0-9-]{0,63}$` included; 1, printing nothing, when the list fails,
+`^[a-z][a-z0-9-]{0,63}$` or is `grant` or `round` included; 1, printing nothing, when the list fails,
 when the record cannot be read or when its `Option:` value is not an option
 id.
 
@@ -4133,11 +4133,11 @@ capture, so that the `Acted:` line is in the commit that files it.
   checklist does not name. The one exception is `--notify-only` (#965): a
   notify-only question may be asked at a step that is no row (§5.3), so there
   a step the checklist does not name is read when it matches
-  `^[a-z][a-z0-9-]{0,63}$`, and is a usage error only when it does not.
+  `^[a-z][a-z0-9-]{0,63}$` other than `grant` and `round`, and is a usage error only when it does not.
   `--blocking` and the form with no flag keep the row check. For a capture
   form: `--blocking` or `--notify-only`, a step beside `--acted` or none
   without it, `--acted` with no `--capture`, either flag given twice or with
-  no value, a step that does not match `^[a-z][a-z0-9-]{0,63}$`, an `<NN>`
+  no value, a step that does not match `^[a-z][a-z0-9-]{0,63}$` or is `grant` or `round`, an `<NN>`
   that is not two to four digits, and a `<slug>` that `question_capture_dir`
   refuses (for `--acted`, after the entry check). The three lines
 
