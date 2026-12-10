@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
 # scripts/lib/question-actions.sh — #962: the one home of the operator-question
-# (#1279: hooks/lib/rehydrate.sh re-spells where.sh's question readers; change both
-# together, tests/session-rehydrate-equiv.bats compares them.)
 # format. hold.sh and next.sh call these functions and never re-spell a rule:
 # the question-file grammar, the renderer that writes both the open record and
 # the question STUCK, the number, the open-record finder, the hold-line reader,
@@ -11,6 +9,9 @@
 # yet to act on, the line that finishes an answer), the report of what waits on
 # the operator that `where` and `status` print, and the perform for a caller
 # that holds the lock.
+#
+# #1279: hooks/lib/rehydrate.sh re-spells where.sh's question readers; change both
+# together (tests/session-rehydrate-equiv.bats compares them).
 #
 # Sourced only. Sourcing prints nothing and sets no shell option. Every
 # function returns a status and never exits. Requires paths.sh, io.sh and
