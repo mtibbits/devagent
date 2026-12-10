@@ -40,9 +40,9 @@ A held question whose answer was started and not finished prints the `Finish:`
 line in place of `Answer:`. A `STUCK` there that is no readable question is
 `unreadable question: capture <slug> --: <STUCK path>`: no answer clears it, so
 repair the file or remove it. A record that is done has no entry, and the
-header is printed only when a capture has one, so a project whose captures
-wait on nothing prints what it printed before. A capture whose questions
-cannot be listed is a warning on stderr,
+header is printed only when some capture has a waiting question, so a project
+whose captures wait on nothing prints what it printed before. A capture whose
+questions cannot be listed is a warning on stderr,
 `status.sh: WARNING: cannot list the questions of capture <slug>`, and the
 command goes on. `/devagent:where` lists no capture: it reports the active
 issue and the parked ones.

@@ -481,7 +481,8 @@ tracker.
   record, recent comments and recent log entries. {refines: SR-2}
 - FR-56: devagent's status shows active, stuck and parked issues for one
   project or all, with what waits on the operator in each active and parked
-  issue; history prints the checklist logs merged in time order;
+  issue and in the project's capture drafts; history prints the checklist
+  logs merged in time order;
   grep searches a project's per-issue artifacts, naming each hit's issue
   dir. {refines: SR-4}
 - FR-57: With the opt-in rehydrate hook on, a session start prints the
@@ -623,8 +624,9 @@ tracker.
 - FR-80: devagent's file creates the tracker issue on the origin or the fork,
   records its number and URL in the capture, asks first when the draft has no
   red-team record, stops before any tracker write while the filing gate is
-  closed, never files one capture twice, and, when permitted, commits the
-  capture's folder alone. {refines: SR-7}
+  closed or while the capture has an operator question that is not done,
+  never files one capture twice, and, when permitted, commits the capture's
+  folder alone. {refines: SR-7}
 - FR-81: devagent's one-pass capture command runs capture, scaffold,
   red-team, bounded revision and filing for one topic without asking in
   between. It halts before filing when a finding challenges the capture's
@@ -837,8 +839,17 @@ Partly delivered. A requirement here that is not built yet starts with
 - FR-145: A question's state is open, unfinished or done, read from its
   answer block by one reader. devagent never asks again for a step whose
   blocking question has an unfinished or unreadable answer: the hold refuses
-  and next stops. A step reads the answer it has yet to act on through a
-  read-only door that says when it cannot tell. {refines: SR-21}
+  and next stops. A step reads the answer it has yet to act on, an issue's or
+  a capture's, through a door that says when it cannot tell. The door writes
+  one thing: the mark that a capture's answer was acted on. {refines: SR-21}
+- FR-146: A step tells the operator one line (a notice), or asks a question
+  that stops no issue: a notify-only question on an issue, or a question about
+  a capture draft, which holds only that capture's filing. In a session a
+  launcher started, each appends one line to the notifications file; in an
+  interactive session the notice is printed and the question is asked there.
+  An option of a question can grant more rounds to a capped loop, and only
+  recording the operator's answer writes a grant: the checklist logging
+  command refuses to. {refines: SR-21}
 - FR-126: The scope step splits an issue whose production code, or production
   code plus tests, exceeds the configured size thresholds, files the pieces
   through the capture pipeline, and holds when no split works; an issue is
@@ -1069,8 +1080,10 @@ Partly delivered. A requirement here that is not built yet starts with
   delivers the version-1 line format, its one locked appender, the rotation
   under that lock, and the function that reads the marker a launcher sets;
   the hold (#962) appends `hold` lines and the answer (#964) appends `answered` lines;
-  and (planned) the other writers append `notify` and `stuck` lines for the
-  launcher to read.
+  notices, notify-only questions and capture questions (#965) append `notify`
+  lines, as the leak gate (#966) does for its audit records, and the
+  watchdog's kill record (#972) appends `stuck` lines, for the launcher to
+  read.
 - EI-23: The ticket screen and signing keys (planned): devagent passes staged
   ticket text to an isolated model process and parses its verdict against a
   strict grammar, and verifies security-key signatures posted on the tracker.

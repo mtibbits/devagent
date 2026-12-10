@@ -254,7 +254,19 @@ a launcher, and prints `/devagent:resume <project> <issue>` for an operator
 who runs no launcher. `--finish` completes an answer that stopped part-way.
 Only the operator answers: the model cannot invoke the command, it refuses in
 an unattended session, and the session records a reply the operator gave in
-it with `--in-session`.
+it with `--in-session`. `hold.sh` can also tell or ask without stopping the
+issue (#965): `--notify-only --reason <text>` is a notice, one line for the
+operator, and `--notify-only --step <name>` asks a question the issue does
+not wait for, kept as a `questions/` record marked `Blocking: no`; unattended,
+each appends one `notify` line for a launcher. With `--capture <slug>` in the
+issue's place it asks about a capture draft, or sends a notice about one: the
+question is the capture's own `STUCK` (an open record when the session asks
+it), the operator answers with
+`/devagent:answer <project> --capture <slug> [NN] [<option-id>]`, and
+`/devagent:file` does not file the capture until the question is done. An
+option tagged `[grant: <scope> +<N>]` grants more rounds to a capped loop when
+the operator chooses it: only the answer writes the grant line, and
+`checklist-log` refuses the step names `grant` and `round`.
 
 **What waits on the operator (#1244).** `/devagent:where` and
 `/devagent:status` list it for the active issue and for each parked one:

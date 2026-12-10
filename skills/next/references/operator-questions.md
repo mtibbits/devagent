@@ -138,6 +138,171 @@ no `Done:` line, and `unreadable` for a record it cannot read; it exits 2 and
 writes nothing. Do not ask again or retry: relay the refusal and stop, as for
 `UNFINISHED ANSWER:` below. A notify-only record causes neither refusal.
 
+## Notify-only questions, notices and capture questions (#965)
+
+`hold.sh` has five forms. The first is the hold or ask above. The other four
+stop no issue: no issue's STUCK, row mark, parked entry or checklist log entry
+changes.
+
+    bash "${CLAUDE_PLUGIN_ROOT}/scripts/hold.sh" <project> <issue> --step <step-name> (--reason <one line> --question-file <path> | --no-ask [--reason <one line> --question-file <path>])
+    bash "${CLAUDE_PLUGIN_ROOT}/scripts/hold.sh" <project> <issue> --notify-only --step <name> (--reason <one line> --question-file <path> [--no-ask] | --no-ask)
+    bash "${CLAUDE_PLUGIN_ROOT}/scripts/hold.sh" <project> <issue> --notify-only --reason <text> [--no-ask]
+    bash "${CLAUDE_PLUGIN_ROOT}/scripts/hold.sh" <project> --capture <slug> [--notify-only] --step <name> [--run r<N>] (--reason <one line> --question-file <path> | --no-ask [--reason <one line> --question-file <path>])
+    bash "${CLAUDE_PLUGIN_ROOT}/scripts/hold.sh" <project> --capture <slug> [--notify-only] --reason <text> [--no-ask]
+
+In a form, `( a | b )` is a choice and `[ ]` is optional. Give each flag once
+and quote the value of `--reason`. The calls a step makes are written out
+below. "The unattended way" means the marker is set or `--no-ask` is given.
+
+**Report every exit but `0` and `3`.** None of these four forms stops the
+chain, so a call that failed is lost unless the step says so. After any other
+exit, name the call, its exit and its stderr line in the step's output. Exit
+`2` is a refusal with nothing written: correct the call the rule names, and
+do not repeat it unchanged. Exit `1`, by form, is below. A trust or
+quarantine code is the entry check's: relay it and stop.
+
+### A notify-only question
+
+A question the issue does not wait for. Write the question file as for a hold
+and run:
+
+    bash "${CLAUDE_PLUGIN_ROOT}/scripts/hold.sh" <project> <issue> --notify-only --step <name> --reason "<one line>" --question-file <path>
+
+`<name>` is a row of the active revision block, whatever its mark, or any
+other step name (a lower-case letter, then lower-case letters, digits or
+`-`), such as `reap`. The call writes a new record `questions/<NN>-<name>.md`,
+marked `Blocking: no`, and prints its path. It never reuses a record, so run
+it once for one question.
+
+- `0` (the unattended way): one `notify` line is sent. Go on with the step.
+- `3` (interactive): nothing is sent. Ask the record's question with
+  AskUserQuestion and record the reply as "Recording a reply in the session"
+  says. If the ask cannot be shown or gets no answer ("What is not an
+  answer"), run the fallback below. Then go on with the step.
+- `1` with a path on stdout: the record is written and its line was not sent.
+  Run the fallback below. With no path, nothing was written.
+
+The fallback, which is also the retry after exit `1`, is the same call with
+`--no-ask` and no question file:
+
+    bash "${CLAUDE_PLUGIN_ROOT}/scripts/hold.sh" <project> <issue> --notify-only --step <name> --no-ask
+
+It writes no record. It sends the line for the step's open notify-only record
+(the highest-numbered one) and prints that record's path, or refuses
+`no-question` when the step has none. Each such call adds one line.
+
+The step reads the answer later, with the door's `--notify-only` form
+("Reading the answer").
+
+### A notice
+
+One line for the operator, with no question:
+
+    bash "${CLAUDE_PLUGIN_ROOT}/scripts/hold.sh" <project> <issue> --notify-only --reason "<text>"
+
+`<text>` is one non-blank line of at most 120 bytes, in a form the step
+defines (for example `waiting on #<N>`). The unattended way, the call appends
+one `notify` line and prints nothing. In an interactive session it prints the
+text and appends nothing: show the operator the printed line. It takes no lock
+and writes nothing in the issue directory. A second call is a second line, so
+do not repeat a notice that exited `0`. After exit `1` no line was sent, and
+the call can be run again.
+
+### A capture question
+
+A question about a capture draft, `<devdoc>/Captures/<slug>/`, which must
+hold a `draft.md`. `--capture <slug>` takes the issue's place:
+
+    bash "${CLAUDE_PLUGIN_ROOT}/scripts/hold.sh" <project> --capture <slug> --step <name> --run r<N> --reason "<one line>" --question-file <path>
+
+`<name>` is a step name (`crrf`). `--run` is optional: the run the question
+was raised in (`r3`). The question is numbered within the capture.
+
+- `0` (the unattended way): the question is the capture's `STUCK`, one
+  `notify` line is sent, and the STUCK's path is printed. Stop work on that
+  capture and report the path. `/devagent:file` does not file the capture
+  until the operator has answered.
+- `3` (interactive): the question is the open record
+  `questions/<NN>-<name>.md` in the capture's directory, and its path is
+  printed. The session asks it with AskUserQuestion; a subagent hands back
+  `ASK: <record path>` and does not ask.
+- `1` with the STUCK's path on stdout: the STUCK is written and its line was
+  not sent. Run the same call again: over its own unanswered STUCK it sends
+  the line and leaves the STUCK as it is. With no path, nothing was written.
+
+Record the operator's reply to the ask with `answer.sh` and `--in-session`,
+never the slash command (`/devagent:answer` is the operator's):
+
+    bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer.sh" <project> --capture <slug> <NN> <option-id> --in-session
+    bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer.sh" <project> --capture <slug> <NN> --text-file <path> --in-session
+
+The rules of "Recording a reply in the session" hold: only the operator's own
+choice, and never in an unattended session. A capture has no held row and is
+never parked, so nothing is resumed afterwards. On exit 5 or 1, complete the
+answer with:
+
+    bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer.sh" <project> --capture <slug> <NN> --finish
+
+`answer.sh` words its refusal rules for an issue, and they read the same for
+a capture: in `no-question` and `list`, "the issue" is the capture.
+
+If the ask cannot be shown or gets no answer, fall back with the same call,
+`--no-ask` and no question file:
+
+    bash "${CLAUDE_PLUGIN_ROOT}/scripts/hold.sh" <project> --capture <slug> --step <name> --no-ask
+
+It takes the question, the reason and the run from the open record, writes
+the capture's `STUCK` and sends the line.
+
+A capture has one `STUCK` at a time. Over its own unanswered question `STUCK`
+for the step, a call in either mode sends the line again, exits `0` and asks
+nothing. Over any other `STUCK` in the capture's directory the call is
+refused, exit `2`:
+
+    hold.sh: refused (capture-stuck): the capture already has a STUCK: answer it with /devagent:answer <project> --capture <slug>, or remove a STUCK that is no question
+
+The rule prints `<project>` and `<slug>` as they stand: put the call's
+project and slug in their place when you relay it. Do not ask again. The
+operator answers the question that is there. A `STUCK` that is no question (a
+plain or damaged file) takes no answer: it is repaired or removed by hand.
+`/devagent:file` lists such a file as `unreadable question:` under a first
+line that still says "answer it", and the same remedy applies.
+
+A step reads a capture's answer, and marks it acted on before the capture is
+filed, with the door's two capture forms ("Reading the answer").
+
+### A capture notice
+
+The notice, about a capture draft: its line names the capture in the issue's
+place.
+
+    bash "${CLAUDE_PLUGIN_ROOT}/scripts/hold.sh" <project> --capture <slug> --reason "<text>"
+
+### Grants
+
+An option of a question can carry the tag `[grant: <scope> +<N>]`, after its
+id and `(recommended)` and before its text:
+
+    - `a` (recommended) [grant: improve +1] Run one more round.
+    - `b` Stop and prune.
+
+`N` is from 1 to 9. A grant is accepted only on its own question, and
+`hold.sh` refuses any other (`tag-check`):
+
+| Scope | The question | Its step |
+|---|---|---|
+| `improve`, `review`, `redmr` | an issue's | the scope's own name |
+| `split` | an issue's | `scope` |
+| `crrf` | a capture's | `crrf` |
+
+When the operator chooses the option, the answer writes the grant: one
+`grant:` entry in the issue's checklist log, or one line of the capture's
+`grants.log`. Nothing else may write one. Never write a grant yourself, with
+`checklist-log.sh` (it refuses the step names `grant` and `round`, exit `2`)
+or by editing either file, and never record an option the operator did not
+choose. The granted total is read by the step's script through
+`question_grant_total` (spec §5.2); do not count the lines yourself.
+
 ## Reading the answer (#1244)
 
 Before it asks, a step reads the answer it has yet to act on, through the
@@ -194,9 +359,9 @@ returned again. Run it before `file.sh` files the capture, so that the line is
 in the commit that files it. Branch on its exit:
 
 - `0`: recorded, or it already was.
-- `1`: it could not record (the capture has no finished answer of that
-  number, the question lock is busy, or the record cannot be written), and
-  stderr says so. Stop and report.
+- `1`: it could not record (the questions cannot be listed, the capture has
+  no finished answer of that number, the question lock is busy, or the record
+  cannot be written), and stderr says so. Stop and report.
 - `2`: a wrong call; the usage lines are on stderr.
 - A trust code: the entry check refused the session, and nothing was
   written. Relay it and stop.
@@ -275,4 +440,6 @@ that no devagent command is running for the issue, then remove the file. The
 lock is never broken automatically. answer.sh holds the same lock for the
 whole answer: its exit 4 names the lock file, with the same remedy, and
 writes nothing. Its exit 3 (`answer.sh: cannot …`) is a cause to fix, not a
-lock: relay the line and stop.
+lock: relay the line and stop. A capture's questions have their own lock,
+`<devdoc>/Captures/<slug>/questions/.lock`, with the same messages and the
+same remedy.

@@ -1,7 +1,7 @@
 ---
 description: Record the operator's answer to an operator question and put the held step back in line
 allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*" *)
-argument-hint: "<project> <issue> [NN] [<option-id>] [--text-file <path>] | <project> <issue> NN --finish"
+argument-hint: "<project> <issue> [NN] [<option-id>] [--text-file <path>] | <project> <issue> NN --finish | <project> --capture <slug> [NN] [<option-id>] [--text-file <path>] | <project> --capture <slug> NN --finish"
 disable-model-invocation: true
 ---
 
@@ -10,6 +10,8 @@ disable-model-invocation: true
 **Usage:**
 `/devagent:answer <project> <issue> [NN] [<option-id>] [--text-file <path>]`
 `/devagent:answer <project> <issue> NN --finish`
+`/devagent:answer <project> --capture <slug> [NN] [<option-id>] [--text-file <path>]`
+`/devagent:answer <project> --capture <slug> NN --finish`
 
 Records the operator's reply to an operator question of the issue: a question
 STUCK (an unattended hold) or an open record under `questions/` (an in-session
@@ -31,6 +33,43 @@ that issue. `--finish` completes an answer that stopped part-way, from the
 first step not done; a plain re-run of the same answer does the same, and a
 different answer to an answered question is refused.
 
+## A tagged option grants (#965)
+
+An option can carry an action tag, and choosing that option performs the
+action once. The one tag is `[grant: <scope> +<N>]`: a tagged option grants
+`N` more rounds, from 1 to 9, to a capped loop. The answer writes the grant,
+and nothing else may. For `improve`, `review`, `redmr` and `split` it is one
+entry in the issue's checklist log:
+
+    - <YYYY-MM-DD HH:MM>  grant: <scope> +<N> (question <NN>)
+
+For `crrf` it is one line of the capture's `grants.log`,
+`grant: crrf +<N> (question <NN>)`. A grant is accepted only on its own
+question (`improve`, `review` and `redmr` at the step of that name, `split` at
+`scope`, `crrf` at a capture's `crrf` question); on any other the answer is
+refused `tag-check`.
+
+## A capture's question (#965)
+
+With `--capture <slug>` in the issue's place, the question is one about the
+capture draft `<devdoc>/Captures/<slug>/`: the capture's `STUCK`, or an open
+record under its `questions/`. `NN` counts within the capture. The order is
+the one above, less what a capture does not have. It has no checklist, so no
+row is returned and no log entry is written, and nothing is resumed. The
+STUCK moves to `Captures/<slug>/questions/<NN>-<step>.md`, the `answered`
+line names the capture and always ends `; no resume`, and no
+`/devagent:resume` line is printed. `/devagent:file` refuses the capture
+until its questions are done.
+
+The refusal rules are worded for an issue and read the same for a capture: in
+`no-question` and `list`, "the issue" is the capture. `capture` means `<slug>`
+names no draft under the project's `Captures` directory. An issue id written
+beside `--capture` is never taken for an issue: alone, or after `NN`, it is
+read as the option id and refused (`option`, or `no-question`); before
+another word, or as a third word, it makes the call `usage`. A capture
+`STUCK` that is no question (a plain or damaged file) takes no answer, and
+the call refuses `no-question`: repair the file or remove it.
+
 ## Exits
 
 | Exit | Meaning | What to do |
@@ -39,9 +78,9 @@ different answer to an answered question is refused.
 | 2 | refused, nothing written (`answer.sh: refused (<id>): <rule>`) | fix the call the rule names |
 | 3 | could not run or could not tell, nothing written | read the `answer.sh: cannot …` line and fix its cause |
 | 4 | the question lock's wait ran out, nothing written | if no devagent command is running, remove the named `questions/.lock`, then run the command again |
-| 5 | a step after `## Answer` and before `Done:` failed; the answer is unfinished | run `/devagent:answer <project> <issue> NN --finish`; when it exits 5 again, follow "An unfinished answer, by hand" in `skills/next/references/operator-questions.md` |
-| 1 | `Done:` is written but the `answered` line was not appended | run `/devagent:answer <project> <issue> NN --finish` to re-send it |
-| 9, 10, 11 | a trust or quarantine refusal | as the entry check's message says |
+| 5 | a step after `## Answer` and before `Done:` failed; the answer is unfinished | run `/devagent:answer <project> <issue> NN --finish` (for a capture, `<project> --capture <slug> NN --finish`); when it exits 5 again, follow "An unfinished answer, by hand" in `skills/next/references/operator-questions.md` |
+| 1 | `Done:` is written but the `answered` line was not appended | run the same `--finish` form to re-send it |
+| 9, 10, 11 | a trust or quarantine refusal (a capture has no quarantine check) | as the entry check's message says |
 
 ## Only the operator answers
 

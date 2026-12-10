@@ -66,8 +66,9 @@ names a source with no `backend`, STOP and report the key —
      `Finish:` line in place of `Answer:`.
    - A `STUCK` that is no readable question (no `Kind:` line, a damaged one,
      no permission to read it) stops the filing too, as
-     `unreadable question: capture <slug> --: <STUCK path>`. No answer clears
-     it: repair the file or remove it.
+     `unreadable question: capture <slug> --: <STUCK path>`. The first line
+     still says "answer it", but no answer clears such a file: repair it or
+     remove it.
    - `<project>` on the first line is the project that owns
      `DEVAGENT_DEVDOC_DIR`; when no single project does, it is printed as
      `<project>`, and a held question's `Answer:` line still names the
