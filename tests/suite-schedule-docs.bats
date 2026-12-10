@@ -3,6 +3,8 @@
 # (docs/affected-tests.md) and its citations, and the spec/config/README/changelog
 # text. One file holds every home to its claim.
 
+. "${BATS_TEST_DIRNAME}/lib/hermetic-env.bash"
+
 ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
 AT="$ROOT/docs/affected-tests.md"
 
