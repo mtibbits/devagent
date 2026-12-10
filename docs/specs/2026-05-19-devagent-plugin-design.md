@@ -1388,9 +1388,38 @@ file writes a new one, with the next number. `question_mark_nonblocking
 `question_open_notify_record <dir> <step>` finds the step's highest-numbered
 open one.
 
+**Capture question (#965).** A question about a capture draft (`hold.sh
+<project> --capture <slug> --step <name>`, §7.6) is written in the capture's
+directory, `<devdoc>/Captures/<slug>/` (§3.6): as its `STUCK` when it is
+raised the unattended way, and as the open record `questions/<NN>-<name>.md`
+when an interactive session asks it. Either is the question STUCK's text with
+three differences. The step is a name that matches `^[a-z][a-z0-9-]{0,63}$`,
+written with `-` for the number and, when `--run` gives one, followed by the
+run (`^r[0-9]+$`); there is no last good row; and the answer line names the
+capture in the issue's place:
+
+    Kind:        question
+    Step:        - crrf r3
+    Reason:      crrf: findings remain after round 3
+    Last good:   (none)
+
+    /devagent:answer <project> --capture <slug> <NN> <option-id>
+
+It has no `Blocking:` line. A capture counts its own questions: `NN` is one
+more than the highest number in its own directory, whatever the project's
+issues hold. The question stops no issue: no issue's STUCK, row mark, parked
+entry or checklist log changes. `question_capture_dir <project> <slug>` is
+the one resolver of the directory: the slug passes `devagent_validate_slug`
+and holds no space, no control character and no leading `-`, the devdoc is the
+named project's own (never an ambient `DEVAGENT_DEVDOC_DIR`), and the
+directory holds a `draft.md`.
+
 **One stop at a time.** hold.sh refuses (exit 2, `one-stop`) on any STUCK but
 an unanswered question STUCK for the same step, which it treats as a re-entry
-that finishes an interrupted hold.
+that finishes an interrupted hold. A capture has one STUCK at a time too: a
+capture question is refused (exit 2, `capture-stuck`) on any STUCK in the
+capture's directory but its own unanswered question STUCK for the same step,
+over which the call sends the `notify` line again (§7.6).
 
 **An unfinished answer is not asked again (#1244).** In either mode hold.sh
 also refuses, with exit 2 and nothing written, a step that has a blocking
@@ -1908,9 +1937,9 @@ reads two things devagent owns: the notifications file, and the unattended
 marker. Both are contracts with code outside devagent, so each has one owner.
 The hold (#962) writes `hold` lines and the answer (#964) `answered` lines.
 `watchdog.sh fire` (#972, the watchdog's kill record) writes `stuck` lines.
-A notice and a notify-only question (#965, §7.6) write `notify` lines. The
-other `notify` writers arrive with #965's capture questions and with #966 (the
-leak gate's audit lines).
+A notice, a notify-only question and a capture question (#965, §7.6) write
+`notify` lines. The other `notify` writer arrives with #966 (the leak gate's
+audit lines).
 
 **The notifications file.** `$(devagent_home)/state/notifications.jsonl`
 (`devagent_home` respects `DA_HOME`; the file does not follow reap's
@@ -1966,7 +1995,8 @@ own event like any other.
 or with `--no-ask`, with `step` and `question` null and `detail` the reason:
 one non-blank line of at most 120 bytes, in a form its caller defines (such as
 `waiting on #<N>`). Nothing else is written, so no log entry proves the line,
-and a call made twice is two lines.
+and a call made twice is two lines. A capture notice (`--capture <slug>
+--reason <text>`) is the same line with `capture` in place of `issue`.
 
 **The notify-only question's `notify` line (#965).** The notify-only question
 form of `scripts/hold.sh` (`--notify-only --step <name>`, §7.6) appends it
@@ -1980,6 +2010,20 @@ Nothing was parked, and no log entry proves the line. When the append fails
 the record stays and hold.sh exits 1; the same call with `--no-ask` and no
 question file then sends the line for the step's open record, and every such
 call is one more line.
+
+**The capture question's `notify` line (#965).** The capture question form of
+`scripts/hold.sh` (`--capture <slug> --step <name>`, §7.6) appends it from an
+unattended session, or with `--no-ask`, once the capture's STUCK is written,
+with `capture` the slug, no `issue`, `step` the question's step name (without
+the run), `question` the STUCK's path (`<devdoc>/Captures/<slug>/STUCK`) and
+`detail` in one form:
+
+    capture question <NN> at <step>
+
+Nothing was parked, and no log entry proves the line. When the append fails
+the STUCK stays and hold.sh exits 1; the same call again, in either mode,
+sends the line and leaves the STUCK's bytes as they are, and every such call
+is one more line.
 
 **The `answered` line (#964).** `scripts/answer.sh` appends it once `Done:`
 is written, with `step` the question's step, `question` the history record's
@@ -3596,6 +3640,8 @@ here:
     hold.sh <project> <issue> --step <step-name> --no-ask [--reason <one line> --question-file <path>]
     hold.sh <project> <issue> --notify-only --step <name> (--reason <one line> --question-file <path> [--no-ask] | --no-ask)
     hold.sh <project> <issue> --notify-only --reason <text> [--no-ask]
+    hold.sh <project> --capture <slug> [--notify-only] --step <name> [--run r<N>] (--reason <one line> --question-file <path> | --no-ask [--reason <one line> --question-file <path>])
+    hold.sh <project> --capture <slug> [--notify-only] --reason <text> [--no-ask]
 
 The first two forms are the hold or ask, and these are their exits:
 
@@ -3649,6 +3695,56 @@ no line. It takes no lock and writes nothing in the issue directory: STUCK, the
 row marks, the parked list, the active issue and the checklist log are as they
 were. Exits: `0` told; `2` refused, nothing written; `1` a notifications check
 that could not run or a line not appended; a trust or quarantine code.
+
+**The capture question (#965).** The fifth form asks the operator about a
+capture draft. `--capture <slug>` takes the place of the issue and implies
+`--notify-only`, so giving both changes nothing; `--reason` and
+`--question-file` come together, `--run` comes only with a question file, and
+each flag is given once. It runs the entry check and no quarantine guard, and
+no issue is read: it never marks a row, parks an issue or writes a checklist
+log entry. It checks, in this order: the capture, through
+`question_capture_dir` (`capture`, §5.3); the step, a name that matches
+`^[a-z][a-z0-9-]{0,63}$` (`step-name`); the run, `r` and digits (`run`); the
+reason (`reason`); the question file, as the hold checks it, with an option
+tag checked for a capture's question; and, the unattended way, the line
+(`notify`). Then, inside the question lock of the capture's directory, in
+both modes:
+
+1. A STUCK in the capture's directory. Its own unanswered question STUCK for
+   this step was raised the unattended way, so the call is a re-run in either
+   mode: it removes an open record with the STUCK's number, appends the
+   `notify` line again (an interactive call checks the line first), prints the
+   STUCK's path and exits `0`, or `1` when the append failed. The STUCK's
+   bytes do not change, and an interactive session is not asked: the operator
+   answers with `/devagent:answer <project> --capture <slug>`. Any other STUCK
+   is refused:
+
+       hold.sh: refused (capture-stuck): the capture already has a STUCK: answer it with /devagent:answer <project> --capture <slug>, or remove a STUCK that is no question
+
+2. A record of the step whose answer is unfinished, or that cannot be read,
+   is refused as the hold refuses it (`unfinished`, `unreadable`).
+3. The step's open record, when there is one, gives the question its number;
+   else the number is the capture's next. With `--no-ask` and no question
+   file the open record is required (`no-question`) and also gives the four
+   sections, the reason and the run.
+4. The unattended way, it writes the capture's `STUCK` (never over one that
+   appeared: `capture-stuck`), removes the open record, appends the `notify`
+   line (§7.3) and prints the STUCK's path: exit `0`, or `1` when the line was
+   not appended. In an interactive session it writes the open record
+   `questions/<NN>-<name>.md`, rewriting the step's earlier open record in
+   place, prints its path and exits `3`: the session asks.
+
+Exits: `0` the STUCK is in place and its line is sent; `3` ask, the record
+written and no line; `2` refused, nothing written; `1` a lock timeout, a
+failed write, a devdoc that does not resolve, a notifications check that
+could not run, or a line not appended (the STUCK's path is on stdout exactly
+when the STUCK is on disk, and the same call sends the line); a trust code.
+
+**The capture notice (#965).** The sixth form is the notice for a capture:
+`--capture <slug>` with no `--step` takes `--reason`, and no `--question-file`
+and no `--run`. It runs the entry check, resolves the capture (`capture`) and
+then is the notice above, with `capture` on its line in place of `issue`. It
+takes no lock and writes nothing in the capture's directory.
 
 An option that performs an action records `questions/.performed-<NN>-<tag>`
 once it has run, so a repeated answer never performs it twice.

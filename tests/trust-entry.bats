@@ -290,3 +290,55 @@ EOF
   done
   [ -z "$bad" ] || { echo "gate read before the check:$bad" >&2; false; }
 }
+
+# ---- #965: the capture forms of the operator question ------------------------
+
+# _capture_question: a valid question file at $BATS_TEST_TMPDIR/q.md, and CQ,
+# the arguments that ask the capture `idea` of _wid a question at crrf.
+_capture_question() {
+  cat > "$BATS_TEST_TMPDIR/q.md" <<'Q'
+## Question
+
+File the draft as it is?
+
+## Impediment
+
+crrf: findings remain after round 3.
+
+## Options
+
+- `a` (recommended) File it.
+- `b` Drop it.
+
+## Evidence
+
+Captures/idea/redteam.md
+Q
+  CQ=(wid --capture idea --step crrf --run r3 --reason r --question-file "$BATS_TEST_TMPDIR/q.md")
+}
+
+# answer.sh's capture form joins both cases with the task that adds it.
+@test "capture: hold.sh --capture and answer.sh --capture exit 9 under a policy that refuses the worker and write nothing" {
+  _wid
+  _capture_question
+  local before m n=0
+  before="$(_snap)"
+  for m in "" 1; do
+    DEVAGENT_UNATTENDED="$m" run --separate-stderr "$PLUGIN_ROOT/scripts/hold.sh" "${CQ[@]}"
+    [ "$status" -eq 9 ] || { echo "marker=$m rc=$status stderr=$stderr" >&2; return 1; }
+    [[ "$stderr" == *"trust: account github:1001 is in trusted_approvers"* ]]
+    [ "$(_snap)" = "$before" ]
+    n=$((n + 1))
+  done
+  [ "$n" -eq 2 ]
+}
+
+@test "capture: under a policy that covers the project both run" {
+  _wid
+  trust_fixture_policy "$POL" "$SCOPE" 'worker_identities = ["github:1001"]'
+  _capture_question
+  DEVAGENT_UNATTENDED=1 run --separate-stderr "$PLUGIN_ROOT/scripts/hold.sh" "${CQ[@]}"
+  [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
+  [ "$output" = "$DEVDOC/Captures/idea/STUCK" ]
+  [ "$(head -1 "$DEVDOC/Captures/idea/STUCK")" = "Kind:        question" ]
+}
