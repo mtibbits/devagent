@@ -25,7 +25,7 @@
 #   _rh_active_start       _checklist_active_into / _checklist_active_start (checklist.sh)
 #   _rh_scope_start        _checklist_scope_into <file> <n> num (checklist.sh)
 #   _rh_current_step       checklist_current_step (checklist.sh)
-#   _rh_step_field         checklist_step_state / checklist_step_name (checklist.sh)
+#   _rh_step_field         checklist_step_state + checklist_step_name (checklist.sh)
 #   _rh_next_actionable    checklist_next_actionable (checklist.sh)
 #   _rh_find_bang          checklist_find_glyph_line <file> '!' (checklist.sh)
 #   _rh_stall              checklist_sentinel_stall (checklist.sh)
@@ -44,7 +44,8 @@
 #   _rh_report_parked      where.sh _report_parked + question_report_parked
 #   _rh_devdoc             project_devdoc_dir + config_get_project_field's
 #                          expand_tilde (config.sh, paths.sh)
-#   rehydrate_render       where.sh main, with config_require_project/config_is_project
+#   rehydrate_render,      where.sh main, with
+#   _rh_report_active      config_require_project/config_is_project
 #                          (config.sh), active_resolve_issue (active.sh), state_get,
 #                          state_list_parked (state.sh), issue_context_dir (active.sh)
 #                          and issue_dir_for (config.sh) answered by where-read
@@ -148,13 +149,14 @@ _rh_current_step() {
   _RH_CUR="done"
 }
 
-# _rh_step_field state|name <n>: _RH_FIELD; 1 = not found (where.sh exits).
+# _rh_step_field <n>: _RH_FSTATE, _RH_FNAME of step <n>'s row; 1 = not found
+# (where.sh exits).
 _rh_step_field() {
-  local _w="$1" _t="$2" _i _n=${#_RH_C[@]}
+  local _t="$1" _i _n=${#_RH_C[@]}
   _rh_scope_start "$_t"
   for ((_i = _RH_START; _i < _n; _i++)); do
     if [[ ${_RH_C[_i]} =~ $_checklist_line_re ]] && [[ ${BASH_REMATCH[2]} == "$_t" ]]; then
-      if [[ $_w == state ]]; then _RH_FIELD=${BASH_REMATCH[1]}; else _RH_FIELD=${BASH_REMATCH[3]}; fi
+      _RH_FSTATE=${BASH_REMATCH[1]} _RH_FNAME=${BASH_REMATCH[3]}
       return 0
     fi
   done
@@ -280,11 +282,13 @@ _rh_answer_line() {
 
 # _rh_question_list <dir>: _RH_QROWS, question_list's lines
 # (<state>\t<NN>\t<step>\t<kind>\t<path>); _RH_S holds <dir>'s STUCK when listed.
-# 1 = defer (D6, D7, or a list where.sh cannot make).
+# 1 = defer (D6, D7, or a list where.sh cannot make). The last directory listed
+# (_RH_QDIR) is not listed again: the active issue's is wanted twice.
 _rh_question_list() {
   local _d="$1" _f _name _nn _snn='' _st _step _kind _key _i _j _word='^[^[:space:]]+$'
   local -a _files=() _nums=() _names=() _keys=()
-  _RH_QROWS=()
+  [[ $_d != "$_RH_QDIR" ]] || return 0
+  _RH_QDIR='' _RH_QROWS=()
   [[ -d $_d ]] || return 1
   if [[ -e $_d/questions || -L $_d/questions ]]; then
     [[ -d $_d/questions && -r $_d/questions && -x $_d/questions ]] || return 1
@@ -336,6 +340,7 @@ _rh_question_list() {
     done
     _keys[_j]=$_key _RH_QROWS[_j]=$_st$'\t'$_nn$'\t'$_step$'\t'$_kind$'\t'$_f
   done
+  _RH_QDIR=$_d
   return 0
 }
 
@@ -433,15 +438,11 @@ _rh_report_questions() {
   return 0
 }
 
-# _rh_next_stops <dir> <step>: 0 stop, 1 go on, 2 defer.
+# _rh_next_stops <dir> <step>: 0 stop, 1 go on, 2 defer. <dir> is the active
+# issue's: its STUCK's kind is rehydrate_render's _RH_ASQ.
 _rh_next_stops() {
   question_present "$1" || return 1
-  if [[ -e $1/STUCK || -L $1/STUCK ]]; then
-    [[ -f $1/STUCK ]] || return 2
-    _rh_load "$1/STUCK" _RH_S || return 2
-    _rh_header _RH_S Kind
-    [[ ${_RH_HV:-stuck} != question ]] || return 0
-  fi
+  (( ! _RH_ASQ )) || return 0
   _rh_question_list "$1" || return 2
   local _row
   for _row in "${_RH_QROWS[@]}"; do
@@ -515,9 +516,9 @@ _rh_text_rec() {
 
 rehydrate_render() {
   local project="${1:-}" root="${2:-}" pin="${DEVAGENT_ACTIVE_ISSUE:-}"
-  local st recs rc=0 l rest sstate a_rc a_txt i_rc i_txt active='' idir='' stall='' cur cur_state cur_name
+  local st recs rc=0 l rest sstate a_rc a_txt i_rc i_txt active='' idir=''
   local -a recl=()
-  RH_OUT=''
+  RH_OUT='' _RH_QDIR=''
   (( ${BASH_VERSINFO[0]:-0} >= 4 )) || return 1
   [[ -n $project && -n $root ]] || return 2
   [[ -z ${DEVAGENT_TEST_DEVDOC:-} ]] || return 1                 # D1
@@ -576,24 +577,33 @@ rehydrate_render() {
   if [[ -z $active || $active == null ]]; then
     _rh_line "Active issue: (none)"
     _rh_line "No active issue. Use /devagent:resume <issue> or /devagent:pull to begin."
-    _rh_report_parked "$project" || return 1
-    while [[ $RH_OUT == *$'\n' ]]; do RH_OUT=${RH_OUT%$'\n'}; done
-    return 0
+  else
+    _rh_report_active "$project" "$active" "$idir" || return 1
   fi
+  _rh_report_parked "$project" || return 1
+  while [[ $RH_OUT == *$'\n' ]]; do RH_OUT=${RH_OUT%$'\n'}; done
+  return 0
+}
 
+# _rh_report_active <project> <issue> <dir>: where.sh's report on the active
+# issue, from `Active issue:` to before `Parked:`; 1 = defer.
+_rh_report_active() {
+  local project="$1" active="$2" idir="$3" stall='' cur cur_state cur_name rc
   _rh_line "Active issue: $active"
   [[ -n $idir ]] || return 1                                     # :103 (D5)
   [[ -f $idir/checklist.md ]] || return 1                        # :105 (D5)
   _rh_load "$idir/checklist.md" _RH_C || return 1                # D6
   _rh_rows_ok _RH_C || return 1                                  # D9, D10
   _rh_active_start _RH_C
-  _RH_AS=()
+  _RH_AS=() _RH_ASQ=0
   if [[ -e $idir/STUCK || -L $idir/STUCK ]]; then
     [[ -f $idir/STUCK ]] || return 1                             # D7
     _rh_load "$idir/STUCK" _RH_AS || return 1                    # D6
     # _rh_stall: checklist_sentinel_stall (a STUCK whose kind is not question)
     _rh_header _RH_AS Kind
-    if [[ ${_RH_HV:-stuck} != question ]]; then
+    if [[ ${_RH_HV:-stuck} == question ]]; then
+      _RH_ASQ=1
+    else
       _rh_find_bang
       stall=$_RH_BANG
     fi
@@ -607,15 +617,11 @@ rehydrate_render() {
       _rh_describe_row "${stall%%:*}"
       _rh_report_stall "$_RH_ROW"
     fi
-    _rh_report_parked "$project" || return 1
-    while [[ $RH_OUT == *$'\n' ]]; do RH_OUT=${RH_OUT%$'\n'}; done
     return 0
   fi
   cur=$_RH_CUR
-  _rh_step_field state "$cur" || return 1                        # :120
-  cur_state=$_RH_FIELD
-  _rh_step_field name "$cur" || return 1                         # :121
-  cur_name=$_RH_FIELD
+  _rh_step_field "$cur" || return 1                              # :120, :121
+  cur_state=$_RH_FSTATE cur_name=$_RH_FNAME
   _rh_line "Current step: $cur ($cur_name) [$cur_state]"
   _rh_report_questions "$project" "$active" "$idir" || return 1
 
@@ -627,8 +633,8 @@ rehydrate_render() {
   else
     _rh_next_actionable "$cur"
     if [[ -n $_RH_NEXT ]]; then
-      _rh_step_field name "$_RH_NEXT" || return 1                # :140
-      _rh_line "Next step: $_RH_NEXT ($_RH_FIELD)"
+      _rh_step_field "$_RH_NEXT" || return 1                     # :140
+      _rh_line "Next step: $_RH_NEXT ($_RH_FNAME)"
     fi
     rc=0
     _rh_next_stops "$idir" "$cur_name" || rc=$?
@@ -638,7 +644,5 @@ rehydrate_render() {
       *) return 1 ;;
     esac
   fi
-  _rh_report_parked "$project" || return 1
-  while [[ $RH_OUT == *$'\n' ]]; do RH_OUT=${RH_OUT%$'\n'}; done
   return 0
 }

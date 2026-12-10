@@ -63,9 +63,8 @@ BENCH="$REPO/tests/tools/session-bench.sh"
   [ "$before" = "$after" ]
 }
 
-# Born red until #1279's renderer lands: today the hook starts four python3
-# unpinned and two pinned (where.sh's reads). The Linux-CI guard that a
-# benchmark state never falls back to where.sh.
+# The Linux-CI guard that a benchmark state never falls back to where.sh (whose
+# reads start four python3 unpinned and two pinned).
 @test "session-bench: --count starts exactly one python3, where-read, in every benchmark state" {
   run bash "$BENCH" --count
   [ "$status" -eq 0 ] || { echo "$output" >&2; false; }

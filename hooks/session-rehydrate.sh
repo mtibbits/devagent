@@ -48,7 +48,7 @@ case $_rh_rc in
   1)
     # Wrap where.sh (unchanged). Any error (it dies without a project / on bad state)
     # or empty output → silent exit 0; never leak stderr into the session.
-    where="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/scripts/where.sh"
+    where="$_hc_dir/../scripts/where.sh"
     [ -x "$where" ] || [ -f "$where" ] || exit 0
     out="$(bash "$where" "$proj" 2>/dev/null)" || exit 0 ;;
   *) exit 0 ;;

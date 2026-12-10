@@ -41,6 +41,9 @@ except ModuleNotFoundError:  # Python 3.8-3.10: the same parser, packaged
 from contextlib import contextmanager
 from pathlib import Path
 
+# A record field holding one of these cannot be framed on one TAB-separated line.
+_UNFRAMEABLE = ("\t", "\r", "\n", "\x00")
+
 _RETRY_ATTEMPTS = 10
 
 
@@ -640,10 +643,9 @@ def main(argv: list[str]) -> int:
         except Exception as e:
             print(f"_toml: {file}: {e}", file=sys.stderr)
             return 2
-        unframeable = ("\t", "\r", "\n", "\x00")
         records = []
         for t in _list_tables(data):
-            if any(c in t for c in unframeable):
+            if any(c in t for c in _UNFRAMEABLE):
                 print(f"_toml: table path {t!r} cannot be printed on one line", file=sys.stderr)
                 return 3
             records.append(f"T\t{t}")
@@ -655,7 +657,7 @@ def main(argv: list[str]) -> int:
         pending = _walkable(None, data)[::-1]   # a stack: depth first, in order
         while pending:
             dotted, v = pending.pop()
-            if any(c in dotted for c in unframeable):
+            if any(c in dotted for c in _UNFRAMEABLE):
                 print(f"_toml: key {dotted!r} cannot be printed on one line", file=sys.stderr)
                 return 3
             if isinstance(v, dict):
@@ -796,7 +798,6 @@ def main(argv: list[str]) -> int:
             print("usage: _toml.py where-read <config> <project> <state>", file=sys.stderr)
             return 2
         project, state_arg = rest
-        unframeable = ("\t", "\r", "\n", "\x00")
 
         def _defer(why: str) -> int:
             print(f"_toml: where-read: {why}", file=sys.stderr)
@@ -808,7 +809,7 @@ def main(argv: list[str]) -> int:
             return _defer(f"{file}: {e}")
         tables = _list_tables(cfg)
         for t in tables:
-            if any(c in t for c in unframeable):
+            if any(c in t for c in _UNFRAMEABLE):
                 return _defer(f"table path {t!r} cannot be printed on one line")
         if not project or "." in project or f"project.{project}" not in tables:
             return _defer(f"{project!r} is not a configured project")
@@ -821,7 +822,7 @@ def main(argv: list[str]) -> int:
                 text = None
             if text is None:
                 return f"{label}\t1", None
-            if any(c in text for c in unframeable):
+            if any(c in text for c in _UNFRAMEABLE):
                 return None, f"'{dotted}' cannot be printed on one line"
             return f"{label}\t0\t{text}", None
 
@@ -852,7 +853,7 @@ def main(argv: list[str]) -> int:
             except (KeyError, _NotATable):
                 keys = []
             for k in keys:
-                if not k or any(c in k for c in unframeable):
+                if not k or any(c in k for c in _UNFRAMEABLE):
                     return _defer(f"parked key {k!r} cannot be printed as a field")
             records.append("\t".join(["parked"] + keys))
         for r in records:
