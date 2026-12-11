@@ -20,6 +20,8 @@ DEVAGENT_ROOT="${DEVAGENT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 source "$DEVAGENT_ROOT/scripts/lib/trust.sh"
 # shellcheck source=/dev/null
 source "$DEVAGENT_ROOT/scripts/lib/quarantine.sh"
+# shellcheck source=/dev/null
+source "$DEVAGENT_ROOT/scripts/lib/issue-resolve.sh"
 
 : "${DEVAGENT_GIT:=git}"
 
@@ -35,10 +37,13 @@ config_is_project "$project" || die "unknown project '$project'"
 # issue_arg follow it — previously issue_arg was arg → SHARED state (skipping the
 # pin), so a pinned session's devdoc commit + permission plan named the OTHER
 # session's issue. gc_issue (below) already uses the arg→pin→state chain.
+trust_entry_check "cleanup" "$project"
 cleanup_target="${2:-}"; cleanup_target="${cleanup_target##*/}"
 [ "$cleanup_target" != "--" ] || cleanup_target=""
+# #1098: a bare number names its one full id before the pin fallback and the guard.
+issue_resolve_or_exit "cleanup" "$project" "" "$cleanup_target" "${3:-}" dir strict
+cleanup_target="$IRES_ID"; cleanup_arg="$IRES_ID"
 [ -n "$cleanup_target" ] || cleanup_target="${DEVAGENT_ACTIVE_ISSUE:-}"
-trust_entry_check "cleanup" "$project"
 quarantine_guard "cleanup" "$project" "$cleanup_target"
 if [ -n "$cleanup_target" ]; then
     _state_issue_id_ok "$cleanup_target" \
@@ -319,9 +324,8 @@ fi
 # says Issue-1 must GC context.Issue-2 — not Issue-1's live table — and must
 # not wipe the other session's top-level keys or pointer.
 # Precedence: explicit arg (the arg IS the issue) → pin → shared state.
-gc_issue="${2:-}"
-gc_issue="${gc_issue##*/}"
-[ "$gc_issue" != "--" ] || gc_issue=""
+# #1098: the explicit arg as resolved above (a bare number is its full id).
+gc_issue="$cleanup_arg"
 [ -n "$gc_issue" ] || gc_issue="${DEVAGENT_ACTIVE_ISSUE:-}"
 if [ -z "$gc_issue" ]; then
     gc_issue="$(state_get "$project" active_issue 2>/dev/null || true)"

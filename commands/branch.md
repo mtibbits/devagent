@@ -1,10 +1,12 @@
 ---
 description: "Step 8: create issue branch from default_baseline (or a per-issue baseline override)."
 allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*" *)
-argument-hint: "[project] [issue-dir]"
+argument-hint: "[project] [issue [--origin|--fork]]"
 ---
 
 # /devagent:branch
+
+A bare issue number is accepted where the issue goes: `42` names the issue whose id is a configured `dir_prefix` followed by `42`, and `--origin` or `--fork` right after it picks the source. Exit 15 means the number names more than one issue: when a person is present, ask which listed issue was meant and re-run with the full id; unattended, stop there and write no STUCK. Exit 14 means it names no issue.
 
 Invokes `scripts/branch.sh` with the parsed arguments per spec §6.1.
 

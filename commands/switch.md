@@ -1,14 +1,16 @@
 ---
 description: Park current issue and resume a different one in one step
 allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*" *)
-argument-hint: "<project> <parked-issue>"
+argument-hint: "<project> <issue> [--origin|--fork]"
 ---
 
 # /devagent:switch
 
-**Usage:** `/devagent:switch <project> <parked-issue>`
+A bare issue number is accepted where the issue goes: `42` names the issue whose id is a configured `dir_prefix` followed by `42`, and `--origin` or `--fork` right after it picks the source. Exit 15 means the number names more than one issue: when a person is present, ask which listed issue was meant and re-run with the full id; unattended, stop there and write no STUCK. Exit 14 means it names no issue.
 
-Parks the currently active issue and resumes `issue-id` in a single
+**Usage:** `/devagent:switch <project> <issue> [--origin|--fork]`
+
+Parks the currently active issue and resumes `issue` in a single
 operation. Equivalent to `/devagent:park` followed by `/devagent:resume`.
 
 ## A held issue (#963)

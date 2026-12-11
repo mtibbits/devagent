@@ -31,16 +31,27 @@ project="$ACTIVE_RESOLVED_PROJECT"
 [ -n "$project" ] || die "project required (no arg and no active project)"
 config_is_project "$project" || die "unknown project '$project'"
 active_guard_scope record-scope
+# #1098: /devagent:implement hands the issue it resolved; without one, the
+# session's issue as before. The marker guard runs before the knob, so the
+# explicit id's directory check below follows it; that id must name an issue
+# directory even with the knob off, so an unresolved token (a bare number) is
+# refused.
+issue_arg="${2:-}"
+issue_dir=""
+quarantine_guard_marker "record-scope" "$project" "$issue_arg"
+if [ -n "$issue_arg" ]; then
+  issue_dir="$(issue_context_dir "$project" "$issue_arg" 2>/dev/null || true)"
+  [ -d "$issue_dir" ] || die "no issue directory for $issue_arg"
+fi
 
 # Opt-in: no-op unless commit_autostage=true (the #251 consumer flag — recording is
 # pointless, and must change nothing, when autostage is off).
 autostage="$(config_get_project_field "$project" commit_autostage 2>/dev/null || echo false)"
 [ "$autostage" = "true" ] || exit 0
-quarantine_guard_marker "record-scope" "$project"
 
-issue_dir="$(issue_context_dir "$project" 2>/dev/null || true)"
+[ -n "$issue_dir" ] || issue_dir="$(issue_context_dir "$project" 2>/dev/null || true)"
 [ -d "$issue_dir" ] || die "issue_dir not set or missing"
-baseline_sha="$(state_ctx_get "$project" baseline_sha 2>/dev/null || true)"
+baseline_sha="$(state_ctx_get "$project" baseline_sha "$issue_arg" 2>/dev/null || true)"
 [ -n "$baseline_sha" ] || die "baseline_sha not set (run branch first)"
 source_dir="$(config_get_project_field "$project" source_dir)"
 

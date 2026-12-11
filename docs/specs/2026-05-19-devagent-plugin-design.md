@@ -64,7 +64,7 @@ devAgent/
 │   ├── specs/2026-05-19-devagent-plugin-design.md   (this file)
 │   ├── draft-dispatch-contract.md   # #441: the #284 planner dispatch contract, loaded conditionally by commands/draft.md's stub
 │   ├── checking-dispatch-contract.md # #528: the checking-class dispatch contract, single-sourced from the improve/redmr/preship pointer stubs
-│   ├── resolver-scope-triage.md     # #572: the 23 resolving scripts triaged PROTECTED/EXEMPT for the wrong-scope guard (sweep-tested)
+│   ├── resolver-scope-triage.md     # #572: the 26 resolving scripts triaged PROTECTED/EXEMPT for the wrong-scope guard (sweep-tested)
 │   ├── portfolio-schema.md          # #725: the versioned portfolio JSON contract (fields, version rules, checker)
 │   ├── disk-issues.md               # #1008: the disk issue file format (<N>.md), its writer rules, JSON fields, exit codes
 │   ├── requirements.md              # #915: devagent's requirements in Gantry's format (IDs for satisfies:)
@@ -120,6 +120,7 @@ devAgent/
 │   │                        #   devdoc-repo.sh — #749 devDoc owned-path commits + repository lock + #1148 sync with origin + #1055 best-effort folder commit,
 │   │                        #   disk-issue.py — #1008 disk issue file reader/writer,
 │   │                        #   issue-source.sh — #1099 --origin/--fork flag parse + default issue source,
+│   │                        #   issue-resolve.sh — #1098 a bare issue number names the one existing full id (§6.1),
 │   │                        #   prereqs.sh — #986 doctor's dependency-free prerequisite rows (bash 3.2-safe),
 │   │                        #   merge-forward.sh — #1125 merge_forward config, git's merge, driver scan, list/gate/insertion predicates,
 │   │                        #   merge-forward-hunks.py — #1125 append-only keep-both hunk checker,
@@ -173,6 +174,7 @@ devAgent/
 │   │   launch.sh (#1152; lib/hosts.sh, lib/hosts.py, lib/launch_table.py) — every Claude session on every [hosts] machine, one table,
 │   │   cost-report.sh (#730), archive-transcripts.sh (#731; lib/archive-transcripts.py),
 │   │   milestones.sh (#734; lib/milestones.py) — read-only milestone rows and spans,
+│   │   issue-resolve.sh (#1098; lib/issue-resolve.sh) — the issue a command's leading token names, for the model (§6.1), read-only,
 │   │   actuals.sh (#735; lib/actuals.py) — the per-issue actuals document the portfolio reads,
 │   │   plan-estimate.sh (#738; lib/plan-estimate.py) — the plan's structured estimate, read-only,
 │   │   wbs-estimate.sh (#754; lib/wbs-estimate.py) — the step-7 copy onto the WBS leaf (§13.8), ...
@@ -1045,7 +1047,10 @@ registry is `scripts/lib/refusals.sh`; `commands/pull.md` carries the table and
 each code's consumer action. Two rows are emitted with no trust policy and no
 quarantine marker: `operator-question`, and `leak-held` (#966), the leak gate's
 hold (§9.1), emitted by `post-gate.sh` and `post-comment` and never by pull.
-`leak-held` is not a trust refusal. Each row took the next free code when it
+`leak-held` is not a trust refusal. Rows 14-16 (#1098) are not trust refusals
+either: `issue-not-found`, `issue-ambiguous` and `issue-not-token` are the
+bare issue number's exits (§6.1), emitted by `scripts/lib/issue-resolve.sh`
+with or without a trust policy. Each row took the next free code when it
 landed; callers read a row's code by its id (`trust_exit_code <id>`) and never
 write the number.
 
@@ -1428,7 +1433,7 @@ with Claude Code built-ins and other plugins).
 ### 6.1 Invocation grammar
 
 ```
-/devagent:<verb> [project] [issue-dir] [free-form note words ...]
+/devagent:<verb> [project] [issue [--origin|--fork]] [free-form note words ...]
 ```
 
 There is no argument-parsing script — the standalone bash parser was
@@ -1438,8 +1443,46 @@ travels via the `NOTE` env var, not argv). The rules below define that
 resolution, left to right:
 
 1. If first token matches a `project.<name>` in `config.toml`, consume as project.
-2. If next token matches `^Issue(-Fork)?-\d+$`, consume as issue dir.
+2. If the next token is an issue token, consume it as the issue (#1098). An
+   issue token is all digits (`42`, a bare issue number), or a full issue id:
+   a configured `dir_prefix` (longest first) plus a non-empty rest that fits
+   its backend (GitHub, GitLab and disk: digits; JIRA: digits or a key
+   `[A-Z][A-Z0-9_]*-N`; any other backend, only digits), or the
+   `Issue-N` / `Issue-Fork-N` shape, which stays an issue token even when no source
+   carries that prefix (a mistyped prefix then fails as a missing directory,
+   never silently as a note). The model never classifies by eye: for a token
+   matching `^[A-Za-z0-9._-]+$` it runs
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-resolve.sh" '<project>' '<token>'`
+   (both arguments single-quoted; the consumed project, else `''`), and any
+   other token is note text with no call made. Exit 0 prints the full id: a
+   bare number resolves to the one existing `<dir_prefix><number>` directory.
+   Exit 16 (`issue-not-token`): the token starts the note. Exit 14
+   (`issue-not-found`): the number names no issue; report the ids tried.
+   Exit 15 (`issue-ambiguous`): more than one exists; when a person is
+   present, ask which listed issue was meant and re-run with the full id;
+   unattended, stop and write no STUCK (no issue was resolved to mark).
+   Any other non-zero exit: stop; the token is never taken as note text.
+   Flag rule: `--origin` or `--fork` belongs to the all-digits token it
+   immediately follows and picks that source's expansion; after a full id,
+   or with no issue token, it is a usage error (exit 2). A `--`-prefixed word
+   right after a bare number that is neither flag (`--frok`) is not note
+   text: when a person is present, ask; unattended, stop as for a usage
+   error. A lone `--` is not such a word: it still ends the positionals.
+   Scripts resolve the same way through `scripts/lib/issue-resolve.sh`
+   before any guard keys on the issue, so the quarantine guard, state, logs
+   and branch names only ever see full ids.
 3. Remaining tokens, joined with spaces, become `$NOTE`.
+
+Every issue slot follows rule 2: 31 command files plus `skills/ship`, 32
+slots, each hint spelling it `issue [--origin|--fork]`. The `checklist-*`
+verbs (they take a path), `pull` (its own number form) and `answer`
+(operator-only: it takes the full id and refuses a bare number) are outside
+it.
+
+**Breaking change (#1098).** A note that starts with a number now
+needs `--`: `/devagent:draft <p> -- 42 tests fail`. Before #1098 a leading
+`42` started the note; now it is the issue. A measurement of 5,136 past
+invocations on two machines found no note that started with a number.
 
 Defaults when omitted:
 - project → active project from state, or the only configured project if exactly one
@@ -1628,24 +1671,24 @@ omits.
 | `/devagent:use <project>` | Deliberately switches the global active-project pointer (`state/_active.toml`), then prints the resolved state (#349). The one arg-driven pointer writer; warns when a `DEVAGENT_ACTIVE_PROJECT` env pin shadows the change (env beats the pointer for this session, #434) |
 | `/devagent:status [project\|--all]` | Multi-project dashboard: active, stuck, parked, idle, and what waits on the operator in each active and parked issue (#1244, below); then one line per devDoc repository with commits not on origin (#1148, below) |
 | `/devagent:launch --list` | One table of every Claude session (interactive and background) on this machine and each `[hosts.<name>]` machine, queried in parallel over one hardened ssh call; blocked/failed background sessions flagged first, with the resume/remove commands to run by hand. `--watch [SECS]` redraws in a terminal only (#1152) |
-| `/devagent:catchup [issue]` | Synthesizes issue.md + imPlan + actualWork + last comments + last 5 log entries into one-screen rehydration |
-| `/devagent:park [issue] [--reason "<text>"]` | Marks `[P]`, saves state, clears `active_issue`. `--reason` (#962) is appended to the park's log entry, which also records the marked row and its earlier mark: `park: issue parked (row 5 improve was [~]): <reason>`. An issue held on an operator question keeps its `[?]` row (no `[P]`) |
-| `/devagent:resume <issue>` | Reactivates a parked issue as `active_issue` |
-| `/devagent:switch <issue>` | Sugar: park current + resume target in one call |
+| `/devagent:catchup [issue [--origin\|--fork]]` | Synthesizes issue.md + imPlan + actualWork + last comments + last 5 log entries into one-screen rehydration |
+| `/devagent:park [issue [--origin\|--fork]] [--reason "<text>"]` | Marks `[P]`, saves state, clears `active_issue`. `--reason` (#962) is appended to the park's log entry, which also records the marked row and its earlier mark: `park: issue parked (row 5 improve was [~]): <reason>`. An issue held on an operator question keeps its `[?]` row (no `[P]`) |
+| `/devagent:resume <issue> [--origin\|--fork]` | Reactivates a parked issue as `active_issue`; a bare number counts only parked issues |
+| `/devagent:switch <issue> [--origin\|--fork]` | Sugar: park current + resume target in one call; a bare number counts only parked issues |
 | `/devagent:answer <project> <issue> [NN] [<option-id>] [--text-file <path>]`, `/devagent:answer <project> <issue> NN --finish` | Records the operator's answer to an operator question (a question STUCK or an open record) and puts the held step back in line; operator-only (`disable-model-invocation: true`, refused when unattended). Grammar, order and exits: §7.6 Standing answers (#964) |
 | `/devagent:stuck "reason"` | Marks `[!]`, writes STUCK file |
 | `/devagent:unstuck` | Removes STUCK, flips `[!]` to operator's choice of `[~]` or `[ ]` |
 | `/devagent:doctor [project]` | Validates prerequisites (bash, git, python3, jq), `config.toml`, backend auth, reachability; reports issues; its only state change is clearing the hook stamps (§8.1) |
-| `/devagent:depends <A> on <B>` | Records `Issue-A depends on Issue-B`; `where`/`next` warns if shipping with open deps |
+| `/devagent:depends <A> [--origin\|--fork] on <B> [--origin\|--fork]` | Records `Issue-A depends on Issue-B`; `where`/`next` warns if shipping with open deps. A bare number with no local dir names the default source's issue (#1098) |
 | `/devagent:depends list [project]` | Prints dependency graph |
 | `/devagent:grep <pattern> [project]` | Greps across all issue dirs (issue.md, imPlan, actualWork, mr, checklist) |
-| `/devagent:history [project] [issue]` | Concatenated log view |
+| `/devagent:history [project] [issue [--origin\|--fork]]` | Concatenated log view |
 | `/devagent:template list\|show <name>` | Inspect resolved artifact templates |
 | `/devagent:sync [project\|--all]` | Async merge detection; transitions issues whose MRs were merged outside our session, unblocks `[?]` closeout steps, and prints a `CLOSEOUT:` nudge routing to `/devagent:next --auto` (#363; executes no closeout steps itself) |
 | `/devagent:statusreport [project]` | Generates status report, advances pin, commits to devdoc |
 | `/devagent:wbs <init\|update\|order\|exclude\|show>` | WBS authoring/render (see §13) |
 | `/devagent:portfolio [--out PATH \| --ready]` | Writes one portfolio JSON document over every configured project's WBS, with a parse report; `--ready` prints the ready leaves of every project instead; read-only (see §13.4) |
-| `/devagent:milestones [project] [--issue <issue-id> \| --all] [--json]` | Prints each issue's dated milestones (tracker opened/closed, linked MRs opened/merged, checklist steps, parks, revisions) and spans; read-only (see §13.5) |
+| `/devagent:milestones [project] [--issue <issue> [--origin\|--fork] \| --all] [--json]` | Prints each issue's dated milestones (tracker opened/closed, linked MRs opened/merged, checklist steps, parks, revisions) and spans; read-only (see §13.5) |
 | `/devagent:actuals [--archive DIR] [--project P] [--out PATH \| --stdout] [--if-stale]` | Builds `<devagent_home>/actuals.json`, the per-issue actuals (tokens, time, sessions, dated milestones) the portfolio reads (see §13.6) |
 | `/devagent:auth <create\|store\|rotate\|destroy\|status> [project] [backend]` | Auth subsystem entry points |
 
@@ -6454,7 +6497,7 @@ instead of writing the document; the view writes nothing.
 
 ### 13.5 Milestones (#734)
 
-`/devagent:milestones [project] [--issue <issue-id> | --all] [--json]`
+`/devagent:milestones [project] [--issue <issue> [--origin|--fork] | --all] [--json]`
 (`scripts/milestones.sh`, core `scripts/lib/milestones.py`) prints one row
 per dated event of each issue in scope, then per-issue spans. It is
 read-only: no `WBS.md`, devdoc, state or tracker write. It adds no tracker
@@ -6468,7 +6511,11 @@ the usage line on stderr, before any backend call): an unknown flag
 (`-x` or `--x`),
 an empty `--issue`, a bad token, `--issue` with `--all`, a second
 positional; also `--issue` naming no configured source (by `dir_prefix`,
-`parse_leaf`) and no `<devdoc>/<id>/checklist.md` (no backend call). Exit
+`parse_leaf`) and no `<devdoc>/<id>/checklist.md` (no backend call). A bare
+number (#1098) is the one existing `<dir_prefix><number>` directory, else the
+default source's id; `--origin` or `--fork` right after it picks the source,
+and a misplaced source flag is exit `2`. Exit `15`: the number names more
+than one existing directory (§6.1). Exit
 `1`: an unknown project, an unset or missing `devdoc_dir`, or a library
 failure. Exits `6`–`11`: trust refusals (`milestones` is a trust entry
 point). Exit `0`: the report printed, failed sources included. It is

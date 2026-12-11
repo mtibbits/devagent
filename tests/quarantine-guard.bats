@@ -573,7 +573,8 @@ _tree_sha() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum 
   guarded="$(_guarded '^quarantine_(guard|guard_marker) "')"
   classified="$( { printf '%s\n' "${!want[@]}"; printf '%s\n' $exempt; } | sort)"
   [ "$guarded" = "$classified" ] || { diff <(echo "$guarded") <(echo "$classified") >&2; return 1; }
-  # record-scope and born-red reach their guard line only with these set.
+  # record-scope and born-red reach their issue reads only with these set
+  # (their guard runs before the knob since #1098).
   _tq set-bool "$DA_HOME/config.toml" project.wid.commit_autostage true
   _tq set-bool "$DA_HOME/config.toml" project.wid.born_red true
   _empty_slot
@@ -634,6 +635,7 @@ _tree_sha() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum 
 # (pre-existing, rulings declined-6), so only its empty stderr is matched.
 _refusal() {
   case "$1:$2" in
+  *:born-red|*:record-scope|*:transition-draft-start) echo "*no issue directory for $1*" ;;
   *:analyze|*:analyze-static|*:analyze-shellcheck|*:analyze-sanitizers|*:mergemr|*:mergetoall) echo '*issue_dir not set or missing*' ;;
   *:preship-evidence|*:preship-verified-head|*:rebaseline|*:rederive|*:ship|round-2:cleanup) echo '*issue_dir not set or missing*' ;;
   ./Issue-7:cleanup|*:quarantine-check|*:switch) echo "QUARANTINED: $KEY *" ;;
@@ -667,6 +669,7 @@ _refusal() {
     [preship-evidence]="wid %s" [quarantine-check]="wid %s" [revise]="wid %s --no-chain" [resume]="wid %s"
     [spike]="create wid %s" [preship-deferred]="wid %s" [run-suite]="wid %s" [rebaseline]="wid %s"
     [rederive]="wid %s" [ship]="wid %s" [switch]="wid %s" [wbs-estimate]="confirm wid %s"
+    [born-red]="wid %s" [record-scope]="wid %s" [transition-draft-start]="wid %s"
   )
   local derived classified
   derived="$(_guarded '^quarantine_(guard|guard_marker) "[^"]+" "[^"]+" "[^"]+')"
@@ -691,7 +694,7 @@ _refusal() {
     done
   done
   [ -z "$bad" ] || { echo "census:$bad" >&2; return 1; }
-  [ "$ran" -eq 58 ]
+  [ "$ran" -eq 64 ]
 }
 
 @test "guard: a slot value outside the id charset is checked, not skipped (#1047)" {

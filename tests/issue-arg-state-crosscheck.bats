@@ -61,13 +61,19 @@ teardown() { devagent_test_teardown; }
     [[ "$output" == *"no branch in state"* ]]
 }
 
-@test "mergetoall.sh rejects a bare-number arg — it is not an issue dir (#70→#240)" {
-    # arg "1" resolves as issue id "1" → derived dir <devdoc>/1 does not
-    # exist → loud die (the old suffix-anchor pin is superseded: the arg no
-    # longer matches against the ACTIVE issue's dir at all).
+@test "mergetoall.sh resolves a bare-number arg to the full id (#70→#240→#1098)" {
+    # #1098 supersedes the old refusal: "1" names the one existing Issue-1, so
+    # the run is the full-id run (it squash-merges, so one run, on the fixture:
+    # Issue-1's own row is marked); a number naming no dir exits 14, nothing written.
+    local f="$HOME/.claude/devagent/state/$TEST_PROJECT.toml" before
+    before="$(cksum < "$f")"
+    run "$DEVAGENT_ROOT/scripts/mergetoall.sh" "$TEST_PROJECT" 9
+    [ "$status" -eq 14 ]
+    [[ "$output" == *"'9' names no issue for $TEST_PROJECT (tried: Issue-9)"* ]]
+    [ "$(cksum < "$f")" = "$before" ]
     run "$DEVAGENT_ROOT/scripts/mergetoall.sh" "$TEST_PROJECT" 1
-    [ "$status" -ne 0 ]
-    [[ "$output" == *"issue_dir not set or missing"* ]]
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    grep -qE '^- \[x\] +[0-9]+\. mergetoall' "$DEVDOC_DIR/Issue-1/checklist.md"
 }
 
 # --- ship.sh ---------------------------------------------------------------

@@ -1,10 +1,12 @@
 ---
 description: "Step 19: squash-merge the issue branch into the local all_prs_branch (e.g. dev/all-prs). Local only — does not close the PR."
 allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*" *)
-argument-hint: "[project] [issue-dir]"
+argument-hint: "[project] [issue [--origin|--fork]]"
 ---
 
 # /devagent:mergetoall
+
+A bare issue number is accepted where the issue goes: `42` names the issue whose id is a configured `dir_prefix` followed by `42`, and `--origin` or `--fork` right after it picks the source. Exit 15 means the number names more than one issue: when a person is present, ask which listed issue was meant and re-run with the full id; unattended, stop there and write no STUCK. Exit 14 means it names no issue.
 
 Invokes `scripts/mergetoall.sh` with the parsed arguments per spec §6.1.
 
