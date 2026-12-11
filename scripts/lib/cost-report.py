@@ -700,6 +700,34 @@ def command_kind(command: str, description: str, powershell: bool = False) -> st
     return next((k for k in ("tests", "ci", "devagent", "git") if k in matched), "other")
 
 
+def kind_slot(kind: str, main: bool) -> int:
+    """A kind's index in a kinds list: two per kind, main session first, then subagent."""
+    return 2 * KINDS.index(kind) + (0 if main else 1)
+
+
+def call_kind(name, inp: dict, calls: dict, tasks: dict) -> str:
+    """A tool call's kind: Bash, PowerShell and Monitor by their command; agent launches and SendMessage
+    are agents; a TaskOutput takes the kind of the task it names; anything else is other."""
+    if name in ("Bash", "PowerShell", "Monitor"):
+        command = inp.get("command")
+        if not command:   # a Monitor watching a WebSocket (ws) has no command
+            return "other"
+        return command_kind(str(command), str(inp.get("description", "")), powershell=(name == "PowerShell"))
+    if name in LAUNCH_TOOLS or name == "SendMessage":
+        return "agents"
+    if name == "TaskOutput":
+        return calls.get(tasks.get(inp.get("task_id")), "other")
+    return "other"
+
+
+# A hand-back's background task, and the results that name one (#1167).
+TASK_ID = re.compile(r"<task-id>([^<]+)</task-id>")
+BG_ID = re.compile(r"running in background with ID: (\w+)")
+AGENT_ID = re.compile(r"agentId: (\w+)")
+TASK_NAMED = {"Monitor": re.compile(r"Monitor started \(task ([^,\s)]+)"), "Bash": BG_ID, "PowerShell": BG_ID,
+              "Agent": AGENT_ID, "Task": AGENT_ID}
+
+
 class TimeRules:
     """The three time-rule parameters, in seconds."""
     __slots__ = ("idle_gap", "tool_gap", "attention_cap")
@@ -722,18 +750,21 @@ class TimeAcc:
     spans: busy intervals as (start, end), a contiguous busy run kept as one span.
     linked_waits: [(closing tool_use id, start, end)], busy waits on a launched
     agent; collect() adds one only when no subagent file under that id was read.
+    kinds: busy seconds per kind_slot() (#1167); they sum to busy.
     """
-    __slots__ = ("spans", "busy", "operator", "events", "returns", "fallback", "linked_waits")
+    __slots__ = ("spans", "busy", "operator", "events", "returns", "fallback", "linked_waits", "kinds")
 
     def __init__(self):
         self.spans, self.linked_waits = [], []
         self.busy = self.operator = 0.0
         self.events = self.returns = self.fallback = 0
+        self.kinds = [0.0] * (2 * len(KINDS))
 
-    def add_busy(self, start: float, end: float):
+    def add_busy(self, start: float, end: float, slot: int):
         if end <= start:
             return
         self.busy += end - start
+        self.kinds[slot] += end - start
         if self.spans and self.spans[-1][1] == start:
             self.spans[-1] = (self.spans[-1][0], end)
         else:
@@ -746,6 +777,8 @@ class TimeAcc:
         self.events += other.events
         self.returns += other.returns
         self.fallback += other.fallback
+        for i, x in enumerate(other.kinds):
+            self.kinds[i] += x
 
     def wall(self) -> float:
         """The length of the union of the busy spans."""
@@ -817,8 +850,16 @@ class Clock:
     count a return after absence; a typed message whose P is not an end_turn
     was queued while the agent worked and adds 0. A record whose uuid was
     already seen in any file adds nothing but still becomes P.
+
+    Each busy interval also gets a kind (#1167), decided before this record's own
+    tool_uses are registered: an assistant record is model; a wait takes the kind of
+    the call it closes (calls), a hand-back with no known <tool-use-id> that of the
+    call whose result named its <task-id> (tasks; this sets only the kind, never a
+    linked wait); anything else is other. last_call is the call the last busy
+    interval's kind came from, else None.
     """
-    __slots__ = ("rules", "main", "uuids", "added", "pending", "launched", "asks", "prev")
+    __slots__ = ("rules", "main", "uuids", "added", "pending", "launched", "asks", "prev",
+                 "calls", "namers", "tasks", "last_call")
 
     def __init__(self, rules: TimeRules, main: bool, uuids: set, added: set | None = None):
         # uuids: those read in other files; added: where this file's new ones go (default: uuids itself).
@@ -828,6 +869,10 @@ class Clock:
         self.launched: set = set()    # tool_use ids of agent launches
         self.asks: set = set()        # tool_use ids of ASK_TOOLS prompts
         self.prev = None              # (t, P is an end_turn assistant record)
+        self.calls: dict = {}         # tool_use id -> kind
+        self.namers: dict = {}        # tool_use id -> the regex its result names a task id with
+        self.tasks: dict = {}         # task id -> the tool_use id whose result named it
+        self.last_call = None
 
     def tick(self, d: dict, t: float, acc: TimeAcc):
         kind = d.get("type")
@@ -848,11 +893,23 @@ class Clock:
                    if isinstance(b, dict) and b.get("type") == "tool_result"] if kind == "user" else []
         closing = next((r for r in results if r in self.pending), None)
         wait = closing is not None
+        source = closing
         origin = d.get("origin")
         if not wait and isinstance(origin, dict) and origin.get("kind") == "task-notification":
             wait = True
-            m = TASK_TOOL_USE_ID.search(_text(content))
+            text = _text(content)
+            m = TASK_TOOL_USE_ID.search(text)
             closing = m.group(1) if m else None
+            source = closing
+            if source not in self.calls:
+                m = TASK_ID.search(text)
+                source = self.tasks.get(m.group(1)) if m else None
+        if kind == "assistant":
+            source, wkind = None, "model"
+        else:
+            wkind = self.calls.get(source) if wait else None
+            if wkind is None:
+                source, wkind = None, "other"
         op = operator_kind(d) if self.main and kind == "user" else None
         if op is None and self.main and closing in self.asks:
             op = "permission"
@@ -863,7 +920,8 @@ class Clock:
                 if wait and closing in self.launched:
                     acc.linked_waits.append((closing, p[0], t))
                 else:
-                    acc.add_busy(p[0], t)
+                    acc.add_busy(p[0], t, kind_slot(wkind, self.main))
+                    self.last_call = source
         if not dup and op:
             acc.events += 1
             if op == "fallback":
@@ -877,13 +935,25 @@ class Clock:
         if kind == "assistant":
             for b in blocks:
                 if isinstance(b, dict) and b.get("type") == "tool_use":
-                    self.pending.add(b.get("id"))
-                    if b.get("name") in LAUNCH_TOOLS:
-                        self.launched.add(b.get("id"))
-                    elif b.get("name") in ASK_TOOLS:
-                        self.asks.add(b.get("id"))
+                    tid, name = b.get("id"), b.get("name")
+                    inp = b.get("input") if isinstance(b.get("input"), dict) else {}
+                    self.pending.add(tid)
+                    self.calls[tid] = call_kind(name, inp, self.calls, self.tasks)
+                    if name in TASK_NAMED and (name not in ("Bash", "PowerShell") or inp.get("run_in_background")):
+                        self.namers[tid] = TASK_NAMED[name]
+                    if name in LAUNCH_TOOLS:
+                        self.launched.add(tid)
+                    elif name in ASK_TOOLS:
+                        self.asks.add(tid)
         else:
             self.pending.difference_update(results)
+            if self.namers:
+                for b in blocks:
+                    if isinstance(b, dict) and b.get("type") == "tool_result" and b.get("tool_use_id") in self.namers:
+                        rx = self.namers.pop(b.get("tool_use_id"))
+                        m = rx.search(_text(b.get("content")))
+                        if m:
+                            self.tasks.setdefault(m.group(1), b.get("tool_use_id"))
         self.prev = (t, kind == "assistant" and isinstance(msg, dict) and msg.get("stop_reason") == "end_turn")
 
 
@@ -1342,11 +1412,11 @@ def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | No
     sessions: dict[tuple, set[str]] = defaultdict(set)
     acc: dict[tuple, TimeAcc] = defaultdict(TimeAcc)
 
-    def charge(pair, a: TimeAcc, launches):
+    def charge(pair, a: TimeAcc, launches, main: bool):
         acc[pair].merge(a)
         for i, start, end in a.linked_waits:
             if i not in sub_ids or i not in launches:
-                acc[pair].add_busy(start, end)
+                acc[pair].add_busy(start, end, kind_slot("agents", main))
 
     for tape, where in tapes:
         buckets, launches, timed, places = replay(tape, known)
@@ -1371,9 +1441,9 @@ def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | No
                     _charge_overhead(overhead, place, step, tape.session, origin)[1].add_sub(cost, sub_raw)
             sources.setdefault(pair, set()).add(origin)
         for pair, a in timed:
-            charge(pair, a, launches)
+            charge(pair, a, launches, True)
         for tool_use_id, a in tape.sub_time:
-            charge(launches.get(tool_use_id, START)[0], a, launches)
+            charge(launches.get(tool_use_id, START)[0], a, launches, False)
 
     def wanted(pair):
         return (not issue_filter or pair[1] == issue_filter) and (not project_filter or pair[0] == project_filter)

@@ -778,10 +778,11 @@ def test_cli_every_line_names_its_pair(tmp_path):
 FILLER = "x" * 65536
 
 
-def _big_session(path, mb, filler=FILLER, stamp=False):
+def _big_session(path, mb, filler=FILLER, stamp=False, bash=False):
     """Stream a transcript of about `mb` MB to `path`; return the number of counted calls.
 
     stamp=True gives every record a timestamp (+1 s per record) and a uuid (#733).
+    bash=True gives every block a Bash tool_use that its result answers (#1167).
     """
     target = mb * 2**20
     blocks = 0
@@ -798,6 +799,8 @@ def _big_session(path, mb, filler=FILLER, stamp=False):
             put(f, r)
         while f.tell() < target:
             tools = [_tool(f"k{blocks}", "Skill", skill="devagent:quality")] if blocks % 16 == 0 else []
+            if bash:   # #1167: one Bash call per block, answered by the block's result
+                tools.append(_tool(f"r{blocks}", "Bash", command="bats tests/x.bats"))
             put(f, _call(f"m{blocks}", _usage(read=1), *tools))
             put(f, _result(f"r{blocks}", filler))
             blocks += 1
@@ -3010,3 +3013,226 @@ def test_command_kind_hostile_input_linear(command):
     t0 = time.perf_counter()
     assert cr.command_kind(command, "") in cr.KINDS
     assert time.perf_counter() - t0 < 1.0
+
+
+# Task 3: kinds in the Clock and TimeAcc. Each expected dict is every non-zero slot, in seconds,
+# hand-computed from the fixture's minute offsets.
+
+def _notify_task(task_id, tool_use_id=None):
+    """A hand-back as Claude Code writes a Monitor event: <task-id>, and a <tool-use-id> only when given."""
+    body = (f"<task-notification>\n<task-id>{task_id}</task-id>\n"
+            + (f"<tool-use-id>{tool_use_id}</tool-use-id>\n" if tool_use_id else "")
+            + "<event>line</event>\n</task-notification>")
+    return _str(body, origin={"kind": "task-notification"})
+
+
+def _kinds(acc):
+    """A TimeAcc's (or StepTime's) non-zero kind slots as {(kind, "main"|"sub"): seconds}."""
+    return {(k, w): acc.kinds[cr.kind_slot(k, w == "main")]
+            for k in cr.KINDS for w in ("main", "sub") if acc.kinds[cr.kind_slot(k, w == "main")]}
+
+
+def _sh(tid, command, **inp):
+    return _call(f"m-{tid}", None, _tool(tid, "Bash", command=command, **inp))
+
+
+def _monitor(tid, command, description="watch"):
+    return _call(f"m-{tid}", None, _tool(tid, "Monitor", command=command, description=description))
+
+
+def _started(tid, task):
+    return _result(tid, f"Monitor started (task {task}, timeout 900000ms). Events arrive as notifications.")
+
+
+BG_SUITE = "H=$(git rev-parse HEAD); MSYS_NO_PATHCONV=1 wsl.exe bash -l /w/p/t9-wsl-suite.sh $H"
+
+
+def _kf_model(d):
+    return _one(d, [_at(_call("c1", None), 0), _at(_call("c2", None), 2)])
+
+
+def _kf_fg_bats(d):
+    return _one(d, [_at(_sh("t1", "bats tests/x.bats"), 0), _at(_result("t1", "ok"), 3)])
+
+
+def _kf_bg_suite(d):
+    return _one(d, [
+        _at(_sh("b1", BG_SUITE, run_in_background=True), 0),
+        _at(_result("b1", "Command running in background with ID: bx1. Output is being written to: /tmp/x"), 1),
+        _at(_end("e1"), 2), _at(_notify("b1"), 42),
+    ])
+
+
+def _kf_monitor_events(d):
+    return _one(d, [
+        _at(_monitor("mo1", "bash /w/scripts/run-suite.sh"), 0), _at(_started("mo1", "bq1"), 1),
+        _at(_end("e1"), 2), _at(_notify_task("bq1"), 5), _at(_notify_task("bq1"), 8), _at(_notify_task("bq1"), 12),
+    ])
+
+
+def _kf_taskoutput(d):
+    return _one(d, [
+        _at(_monitor("mo1", "bash /w/scripts/run-suite.sh"), 0), _at(_started("mo1", "bq1"), 1),
+        _at(_call("c2", None, _tool("to1", "TaskOutput", task_id="bq1", block=True)), 2),
+        _at(_result("to1", "done"), 7),
+    ])
+
+
+def _kf_powershell(d):
+    return _one(d, [_at(_call("c1", None, _tool("p1", "PowerShell", command="git status", description="st")), 0),
+                    _at(_result("p1", "clean"), 1)])
+
+
+def _kf_agent_unread(d):
+    return _one(d, [_at(_agent("c1", "a1"), 0), _at(_result("a1", "done"), 5)])
+
+
+def _kf_nested(d):
+    d = _one(d, [
+        *(_at(r, m) for r, m in zip(_dispatch("b1", "alpha", "Issue-4", 9, "implement", "d1"), (0, 1))),
+        _at(_agent("c1", "a1"), 2), _at(_result("a1", "done"), 32),
+    ])
+    _subagent(d / "s.jsonl", "agent-a", "a1", [
+        _at(_str("go"), 2), _at(_agent("s1", "a2"), 3), _at(_result("a2", "done"), 31), _at(_end("s2"), 32),
+    ])
+    _subagent(d / "s.jsonl", "agent-n", "a2",
+              [_at(_str("go"), 3)] + [_at(_call(f"n{m}", None), m) for m in (7, 11, 15, 19, 23, 27, 31)])
+    return d
+
+
+def _kf_sendmessage(d):
+    return _one(d, [
+        _at(_call("c1", None, _tool("sm1", "SendMessage", to="a1x", message="go on")), 0),
+        _at(_result("sm1", "sent"), 1), _at(_end("e1"), 2), _at(_notify("sm1"), 7),
+    ])
+
+
+def _kf_idless_agent(d):
+    d = _one(d, [
+        _at(_agent("c1", "a1"), 0), _at(_result("a1", "Async agent launched successfully. agentId: ab12"), 1),
+        _at(_end("e1"), 2), _at(_notify_task("ab12"), 12),
+    ])
+    _subagent(d / "s.jsonl", "agent-a", "a1", [_at(_str("go"), 0), _at(_end("s1"), 3)])
+    return d
+
+
+def _kf_read_unmatched(d):
+    return _one(d, [
+        _at(_call("c1", None, _tool("r1", "Read", file_path="x")), 0), _at(_result("r1", "text"), 1),
+        _at(_end("e1"), 2), _at(_notify("zz"), 5), _at(_end("e2"), 6), _at(_peer(), 9),
+    ])
+
+
+def _kf_subagent_records(d):
+    d = _one(d, [_at(_agent("c1", "a1"), 0), _at(_result("a1", "done"), 30)])
+    _subagent(d / "s.jsonl", "agent-a", "a1", [
+        _at(_str("go"), 0), _at(_sh("t1", "bats tests/x.bats"), 1), _at(_result("t1", "ok"), 4),
+        _at(_monitor("mo9", "bash /w/scripts/run-suite.sh"), 5), _at(_started("mo9", "bq9"), 6),
+        _at(_notify_task("bq9"), 10),
+    ])
+    return d
+
+
+KIND_FIXTURES = [_kf_model, _kf_fg_bats, _kf_bg_suite, _kf_monitor_events, _kf_taskoutput, _kf_powershell,
+                 _kf_agent_unread, _kf_nested, _kf_sendmessage, _kf_idless_agent, _kf_read_unmatched,
+                 _kf_subagent_records]
+
+
+def _np_kinds(tmp_path, fixture):
+    return _kinds(_times([fixture(tmp_path / "k")])[(NP, NI)])
+
+
+def test_kind_model_interval(tmp_path):
+    assert _np_kinds(tmp_path, _kf_model) == {("model", "main"): 120}
+
+
+def test_kind_foreground_bats_is_tests(tmp_path):
+    assert _np_kinds(tmp_path, _kf_fg_bats) == {("tests", "main"): 180}
+
+
+def test_kind_background_suite_wrapper_on_notification(tmp_path):
+    # 0-1 the call's own result, 1-2 the model, 2-42 the hand-back naming the call: tests.
+    assert _np_kinds(tmp_path, _kf_bg_suite) == {("tests", "main"): 60 + 2400, ("model", "main"): 60}
+
+
+def test_kind_monitor_events_by_task_id(tmp_path):
+    acc = _times([_kf_monitor_events(tmp_path / "k")])[(NP, NI)]
+    # 0-1 the Monitor's result, then events 2-5, 5-8 and 8-12, each naming only <task-id>bq1.
+    assert _kinds(acc) == {("tests", "main"): 60 + 180 + 180 + 240, ("model", "main"): 60}
+    assert acc.busy == 720        # 40ed8be4's figure for this fixture: the busy rules are unchanged
+
+
+@pytest.mark.parametrize("command,description,kind", [
+    ('cd x && H=$(git rev-parse HEAD) && wsl.exe bash -l /w/p/t1002-wsl.sh "$H" suite | grep /w/p',
+     "/w/p full suite (run-suite) stages", "tests"),
+    ("tail -f x.log", "log lines", "other"),
+    ("while true; do s=$(gh run list --branch b --json status); sleep 30; done", "CI status", "ci"),
+], ids=["t1002", "unknown", "gh-run-list"])
+def test_kind_monitor_rows(tmp_path, command, description, kind):
+    d = _one(tmp_path, [_at(_monitor("mo1", command, description), 0), _at(_started("mo1", "bq1"), 2)])
+    assert _kinds(_times([d])[(NP, NI)]) == {(kind, "main"): 120}
+
+
+def test_kind_taskoutput_takes_task_kind(tmp_path):
+    assert _np_kinds(tmp_path, _kf_taskoutput) == {("tests", "main"): 60 + 300, ("model", "main"): 60}
+
+
+def test_kind_powershell_git_status(tmp_path):
+    assert _np_kinds(tmp_path, _kf_powershell) == {("git", "main"): 60}
+
+
+def test_kind_agent_launch_unread_is_agents(tmp_path):
+    assert _np_kinds(tmp_path, _kf_agent_unread) == {("agents", "main"): 300}
+
+
+def test_kind_nested_agent_wait_is_agents_subagent(tmp_path):
+    t = _times([_kf_nested(tmp_path / "k")])
+    assert _kinds(t[("alpha", "Issue-4")]) == {("agents", "sub"): 1680, ("model", "sub"): 120, ("model", "main"): 60}
+    assert t[("alpha", "Issue-4")].busy == 1860
+    # The dispatch wait (a next.sh call) and the nested agent's own records have no pair.
+    assert _kinds(t[(NP, NI)]) == {("devagent", "main"): 60, ("model", "sub"): 1680}
+
+
+def test_kind_sendmessage_handback_is_agents(tmp_path):
+    assert _np_kinds(tmp_path, _kf_sendmessage) == {("agents", "main"): 60 + 300, ("model", "main"): 60}
+
+
+def test_kind_idless_agent_handback_read_is_main_agents(tmp_path):
+    # 0-1 is the linked wait on a1 (its file was read: not main); 2-12 names only the task id: main busy, agents.
+    assert _np_kinds(tmp_path, _kf_idless_agent) == {("model", "main"): 60, ("agents", "main"): 600,
+                                                     ("model", "sub"): 180}
+
+
+def test_kind_read_and_unmatched_handback_are_other(tmp_path):
+    assert _np_kinds(tmp_path, _kf_read_unmatched) == {("other", "main"): 60 + 180 + 180, ("model", "main"): 120}
+
+
+def test_kind_subagent_same_records_tagged_subagents(tmp_path):
+    assert _np_kinds(tmp_path, _kf_subagent_records) == {("model", "sub"): 60 + 60, ("tests", "sub"): 180 + 60 + 240}
+
+
+def test_kinds_sum_to_busy_on_time_fixtures(tmp_path):
+    dirs = [_time_fixture(tmp_path / "timefix")] + [f(tmp_path / f.__name__) for f in KIND_FIXTURES]
+    for d in dirs:
+        for pair, acc in _times([d]).items():
+            assert sum(acc.kinds) == pytest.approx(acc.busy), (d.name, pair)
+            assert acc.busy > 0 or pair == (NP, NI), (d.name, pair)
+
+
+def test_time_memory_per_call_maps(tmp_path):
+    """One Bash call per block: the per-file call -> kind map stays within test_time_memory_small_records' bound."""
+    mb = int(os.environ.get("DEVAGENT_COST_REPORT_MEMORY_MB", "32"))
+    d = tmp_path / "calls"
+    d.mkdir()
+    path = d / "calls.jsonl"
+    try:
+        blocks = _big_session(path, mb, filler="x" * 2048, stamp=True, bash=True)
+        records = 2 * blocks + 2
+        _, base = _peak(lambda: cr.collect([d], None))
+        times = {}
+        _, peak = _peak(lambda: cr.collect([d], None, timing=cr.TimeRules(), times=times))
+        print(f"memory: {records} records, {blocks} calls, peak {base} without --time, {peak} with")
+        assert peak <= 2 * base + 16 * records + 8 * 2**20
+        assert times[("alpha", "Issue-4")].kinds[cr.kind_slot("tests", True)] > 0
+    finally:
+        path.unlink(missing_ok=True)
