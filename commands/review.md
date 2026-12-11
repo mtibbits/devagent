@@ -120,8 +120,9 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    tracked files are modified. Devdoc artifacts (analysis/, mr.md) are
    NOT committed here; they are committed with the issue folder at ship and
    again at cleanup, under `commit_devdoc`.
-6a. **Re-stamp the Evidence block (#894), only when this step committed.** Any
-   commit made during this step (a fix, a merge-forward) moves HEAD past the
+6a. **Re-stamp the Evidence block (#894), only when this step committed.**
+   (Under `suite_schedule = "final-head"`, item 6b says when this item is
+   deferred.) Any commit made during this step (a fix, a merge-forward) moves HEAD past the
    suite-count artifact, so mr.md's `suite:` line names an old SHA. Re-measure,
    then re-stamp, in the environment the project's suite runs in (README
    "Running the test suite"). After a merge-forward, run `rebaseline.sh` before
@@ -139,6 +140,20 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    `agents/preship-verifier.md` describes for `TREE UNATTESTED`. If the stamper
    refuses, follow its printed remedy; never edit the three lines by hand. No commit:
    skip this item, because the block is still current.
+6b. **Deferred under final-head (#1265).** Run
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/suite-schedule.sh" <project> <Issue-N>`
+   and log its stderr verbatim when it is not empty. 6a is deferred when it
+   prints `final-head` and the active revision block (the last `## Revision N`)
+   has a redmr row (step 16) that is neither `[x]` nor `[-]`
+   (`checklist_active_step_state_by_name <checklist> redmr`). Then:
+   - after a fix commit, run and log that commit's affected tests
+     (`docs/affected-tests.md`), and fix a red one before the next commit;
+   - after a merge-forward, run `rebaseline.sh` at once, and let its tests wait;
+   - the suite and the stamp wait for redmr item 7b.
+
+   Otherwise run 6a: under every-commit, an ignored opt-in, no step 16, or step
+   16 `[-]`. A non-zero helper exit also runs 6a, and logs
+   `suite_schedule: helper failed (rc <n>); every-commit behaviour`.
 7. Log:
 
    ```bash

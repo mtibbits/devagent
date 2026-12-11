@@ -92,6 +92,12 @@ Walk the three finding categories in order, then apply the pothole tripwire.
    section is a finding — report it under `### Bugs` (the plan walks into a
    known trap). This is a check, not a fourth output bucket; its findings
    live in Bugs.
+   Before judging a register entry that asks for a whole-suite run, run
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/suite-schedule.sh" <project> <Issue-N>`
+   (the project from your prompt; Issue-N is the directory that holds
+   imPlan.md). When it prints `final-head`, that request is met by draftmr's
+   and redmr's final runs, so a plan that defers it is not a Bug. On any other
+   output or exit, judge the entry as before.
 
 ## Artifact format
 
