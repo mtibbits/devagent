@@ -957,6 +957,25 @@ class Clock:
         self.prev = (t, kind == "assistant" and isinstance(msg, dict) and msg.get("stop_reason") == "end_turn")
 
 
+class StepTime:
+    """One (pair, step)'s busy seconds and its seconds per kind_slot() (#1167)."""
+    __slots__ = ("busy", "kinds")
+
+    def __init__(self):
+        self.busy = 0.0
+        self.kinds = [0.0] * (2 * len(KINDS))
+
+    def merge(self, a):
+        self.busy += a.busy
+        for i, x in enumerate(a.kinds):
+            self.kinds[i] += x
+
+    def add(self, start: float, end: float, slot: int):
+        if end > start:
+            self.busy += end - start
+            self.kinds[slot] += end - start
+
+
 class Timing:
     """The rules plus the record uuids seen across every file collect() reads."""
     __slots__ = ("rules", "uuids")
@@ -1306,7 +1325,8 @@ def replay(tape: Tape, known: set[str]):
     """Run the pair state machine over a tape, and beside it the project hint (#732).
 
     Return ([(pair, step, Row, (hint, cwd))], {Agent tool_use id: (pair, step)},
-    [(pair, TimeAcc)], {Agent tool_use id: (hint, cwd)}). The hint never moves the pair.
+    [(pair, step, TimeAcc)], {Agent tool_use id: (hint, cwd)}). The hint never moves the pair.
+    Every step change closes the time bucket, so each bucket has one step (#1167).
     """
     pair, step = START
     hint = None
@@ -1316,7 +1336,7 @@ def replay(tape: Tape, known: set[str]):
         if kind == "calls":
             buckets.append((pair, step, e[1], (hint, e[2])))
         elif kind == "time":
-            timed.append((pair, e[1]))
+            timed.append((pair, step, e[1]))
         elif kind == "dispatch":
             pair, step = (e[1], e[2]), e[3]
         elif kind == "typed":
@@ -1365,7 +1385,8 @@ def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | No
             hosts: dict | None = None, sources: dict | None = None,
             timing: TimeRules | None = None, times: dict | None = None,
             overhead: dict | None = None, skipped: list | None = None,
-            written_since: float | None = None, unread: list | None = None):
+            written_since: float | None = None, unread: list | None = None,
+            step_times: dict | None = None):
     """Return ({(project, issue): {step: Row}}, {(project, issue): {sessionId}}), each filter an exact match.
 
     Every session is scanned before any is replayed: a typed command names a
@@ -1375,7 +1396,9 @@ def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | No
     partition (absent: "local"); a dict passed as sources is filled
     {pair: {(host, cwd_slug, sessionId)}}. With timing, a dict passed as times
     is filled {pair: TimeAcc} under the same filters; one set of record uuids
-    spans every file, as message ids do. A dict passed as overhead is filled
+    spans every file, as message ids do; a dict passed as step_times is filled
+    {pair: {step: StepTime}} (#1167): main time by the step in force, subagent time
+    by its launch's step, so each pair's steps sum to its busy time. A dict passed as overhead is filled
     {("project", P) | ("unassigned", cwd): Overhead} with the (no project)/(no issue)
     calls, charged at the same sites and from the same Rows, so it sums to that pair.
     A list passed as skipped (#735) receives (path, message) for every file skipped
@@ -1411,12 +1434,16 @@ def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | No
     rows: dict[tuple, dict[str, Row]] = defaultdict(dict)
     sessions: dict[tuple, set[str]] = defaultdict(set)
     acc: dict[tuple, TimeAcc] = defaultdict(TimeAcc)
+    per_step: dict[tuple, dict[str, StepTime]] = defaultdict(dict)
 
-    def charge(pair, a: TimeAcc, launches, main: bool):
+    def charge(pair, step, a: TimeAcc, launches, main: bool):
         acc[pair].merge(a)
+        st = per_step[pair].setdefault(step, StepTime())
+        st.merge(a)
         for i, start, end in a.linked_waits:
             if i not in sub_ids or i not in launches:
                 acc[pair].add_busy(start, end, kind_slot("agents", main))
+                st.add(start, end, kind_slot("agents", main))
 
     for tape, where in tapes:
         buckets, launches, timed, places = replay(tape, known)
@@ -1440,16 +1467,18 @@ def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | No
                     place, _ = _place(hint, cwd or sub_cwd, pdirs, cache)
                     _charge_overhead(overhead, place, step, tape.session, origin)[1].add_sub(cost, sub_raw)
             sources.setdefault(pair, set()).add(origin)
-        for pair, a in timed:
-            charge(pair, a, launches, True)
+        for pair, step, a in timed:
+            charge(pair, step, a, launches, True)
         for tool_use_id, a in tape.sub_time:
-            charge(launches.get(tool_use_id, START)[0], a, launches, False)
+            charge(*launches.get(tool_use_id, START), a, launches, False)
 
     def wanted(pair):
         return (not issue_filter or pair[1] == issue_filter) and (not project_filter or pair[0] == project_filter)
 
     if times is not None:
         times.update((k, v) for k, v in acc.items() if wanted(k))
+    if step_times is not None:
+        step_times.update((k, v) for k, v in per_step.items() if wanted(k))
     return {k: v for k, v in rows.items() if wanted(k)}, sessions
 
 

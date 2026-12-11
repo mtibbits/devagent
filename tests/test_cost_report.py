@@ -3236,3 +3236,115 @@ def test_time_memory_per_call_maps(tmp_path):
         assert times[("alpha", "Issue-4")].kinds[cr.kind_slot("tests", True)] > 0
     finally:
         path.unlink(missing_ok=True)
+
+
+# Task 4: time per step.
+
+ALPHA = ("alpha", "Issue-4")
+
+
+def _skill(mid, tid, skill, usage=None):
+    return _call(mid, usage, _tool(tid, "Skill", skill=skill))
+
+
+def _alpha_head():
+    """next.sh dispatches alpha/Issue-4 at implement: minute 0 the call, minute 1 its result."""
+    return [_at(r, m) for r, m in zip(_dispatch("b0", "alpha", "Issue-4", 9, "implement", "d0"), (0, 1))]
+
+
+def _step_times(dirs, **rules):
+    """({pair: TimeAcc}, {pair: {step: StepTime}}) for dirs."""
+    times, steps = {}, {}
+    cr.collect(list(dirs), None, timing=cr.TimeRules(**rules), times=times, step_times=steps)
+    return times, steps
+
+
+def _sf_two_steps(d):
+    """implement 1-7: model 1-2, 2-3, tests 3-6, model 6-7 (360). review: the Skill result 7-8 (other), model 8-9,
+    the agent wait 9-20 (linked: its file is read), model 20-21, and the agent's own 9-13 (model, subagent): 420."""
+    d = _one(d, [
+        *_alpha_head(),
+        _at(_call("m1", _usage(inp=1)), 2),
+        _at(_call("m2", _usage(inp=1), _tool("t1", "Bash", command="bats tests/x.bats")), 3),
+        _at(_result("t1", "ok"), 6),
+        _at(_skill("m3", "k1", "devagent:review", _usage(inp=1)), 7),
+        _at(_result("k1", "Launching skill"), 8),
+        _at(_call("m4", _usage(inp=1), _tool("a1", "Agent", description="reviewer")), 9),
+        _at(_result("a1", "report"), 20),
+        _at(_end("m5", _usage(inp=1)), 21),
+    ])
+    _subagent(d / "s.jsonl", "agent-r", "a1",
+              [_at(_str("review"), 9), _at(_call("s1", _usage(out=1)), 11), _at(_end("s2", _usage(out=1)), 13)])
+    return d
+
+
+def _sf_handback_only(d):
+    """redmr has no API call: a no-usage Skill call, then a hand-back 10 min later, then a typed ship."""
+    return _one(d, [
+        *_alpha_head(),
+        _at(_call("m1", _usage(inp=1)), 2),
+        _at(_skill("m2", "k1", "devagent:redmr"), 3),
+        _at(_notify(), 13),
+        _at({**_typed("ship", "Issue-4"), "origin": {"kind": "human"}}, 14),
+        _at(_end("m3", _usage(inp=1)), 15),
+    ])
+
+
+def _sf_bg_handback(d):
+    """A background bats in implement, a Skill move to review, then its hand-back (tests, review)."""
+    return _one(d, [
+        *_alpha_head(),
+        _at(_sh("b1", "bats tests/x.bats", run_in_background=True), 2),
+        _at(_result("b1", "Command running in background with ID: bz1"), 3),
+        _at(_skill("m2", "k1", "devagent:review"), 4),
+        _at(_result("k1", "Launching skill"), 5),
+        _at(_end("m3"), 6),
+        _at(_notify("b1"), 30),
+    ])
+
+
+STEP_FIXTURES = [_sf_two_steps, _sf_handback_only, _sf_bg_handback]
+
+
+def test_replay_time_buckets_split_at_skill_step():
+    records = [*_alpha_head(), _at(_call("m1", None), 2), _at(_skill("m2", "k1", "devagent:review"), 3),
+               _at(_call("m3", None), 5)]
+    tape = cr.scan(records, set(), cr.Timing(cr.TimeRules()))
+    _, _, timed, _ = cr.replay(tape, set())
+    assert [(p, s, a.busy) for p, s, a in timed if p == ALPHA] == [(ALPHA, "implement", 120), (ALPHA, "review", 120)]
+
+
+def test_step_time_two_steps_and_subagent(tmp_path):
+    times, steps = _step_times([_sf_two_steps(tmp_path / "s2")])
+    st = steps[ALPHA]
+    assert list(st) == ["implement", "review"]
+    assert (st["implement"].busy, st["review"].busy) == (360, 420)
+    assert _kinds(st["implement"]) == {("model", "main"): 180, ("tests", "main"): 180}
+    assert _kinds(st["review"]) == {("other", "main"): 60, ("model", "main"): 120, ("model", "sub"): 240}
+    assert sum(s.busy for s in st.values()) == times[ALPHA].busy == 780
+
+
+def test_step_time_handback_only_step_gets_row(tmp_path):
+    d = _sf_handback_only(tmp_path / "ho")
+    times, steps = _step_times([d])
+    rows, _ = cr.collect([d], None)
+    assert steps[ALPHA]["redmr"].busy == 600
+    assert _kinds(steps[ALPHA]["redmr"]) == {("other", "main"): 600}
+    assert "redmr" not in rows[ALPHA]
+
+
+def test_step_time_background_wait_lands_on_handback_step(tmp_path):
+    _, steps = _step_times([_sf_bg_handback(tmp_path / "bg")])
+    assert _kinds(steps[ALPHA]["implement"]) == {("model", "main"): 120, ("tests", "main"): 60}
+    assert _kinds(steps[ALPHA]["review"]) == {("other", "main"): 60, ("model", "main"): 60, ("tests", "main"): 1440}
+
+
+def test_step_times_and_kinds_add_up_on_time_fixtures(tmp_path):
+    dirs = [_time_fixture(tmp_path / "timefix")] + [f(tmp_path / f.__name__) for f in KIND_FIXTURES + STEP_FIXTURES]
+    for d in dirs:
+        times, steps = _step_times([d])
+        assert set(steps) == set(times), d.name
+        for pair, acc in times.items():
+            assert sum(s.busy for s in steps[pair].values()) == pytest.approx(acc.busy), (d.name, pair)
+            for step, s in steps[pair].items():
+                assert sum(s.kinds) == pytest.approx(s.busy), (d.name, pair, step)
