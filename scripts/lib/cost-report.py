@@ -495,6 +495,9 @@ class _Ctx:
 
 
 _DELIM_END = frozenset(" \t\r\n;|&()<>")
+# Runs _scan copies whole: no character any branch treats specially, unquoted or inside "…".
+_PLAIN = re.compile(r"[^ \t\r\n;|&()<>'\"$`#\\]+")
+_PLAIN_DQ = re.compile(r'[^"$`\\]+')
 
 
 def _heredoc(s: str, i: int) -> tuple[int, str, bool]:
@@ -581,8 +584,9 @@ def _scan(command: str, powershell: bool = False):
                 push("bt", i + 1)
                 i += 1
             else:
-                ctx.buf.append(c)
-                i += 1
+                m = _PLAIN_DQ.match(s, i)
+                ctx.buf.append(m.group() if m else c)
+                i = m.end() if m else i + 1
             continue
         if ctx.kind == "bt" and c == "`":
             pop(i)
@@ -646,8 +650,9 @@ def _scan(command: str, powershell: bool = False):
             ctx.buf.append("<<<")
             i += 3
         else:
-            ctx.buf.append(c)
-            i += 1
+            m = _PLAIN.match(s, i)
+            ctx.buf.append(m.group() if m else c)
+            i = m.end() if m else i + 1
     while len(stack) > 1:
         pop(n)
     root.end_segment()
@@ -705,21 +710,23 @@ def _expand(seg: list[str], depth: int, out: list, subs: list):
         elif head == "wsl.exe" and len(seg) > 3 and seg[1] == "-d" and seg[3] == "--":
             seg = seg[4:]
         elif head == "bash" and len(seg) > 2 and seg[1] in ("-c", "-lc") and depth < _INNER_DEPTH:
-            inner, _, inner_subs = _scan(seg[2])
-            subs.extend(inner_subs)
-            for s in inner:
-                _expand(s, depth + 1, out, subs)
+            _expand_string(seg[2], depth, out, subs)
             return
         else:
             out.append(seg)
             if depth < _INNER_DEPTH:
                 for k in range(1, len(seg) - 2):
                     if _base(seg[k]) == "bash" and seg[k + 1] in ("-c", "-lc"):
-                        inner, _, inner_subs = _scan(seg[k + 2])
-                        subs.extend(inner_subs)
-                        for s in inner:
-                            _expand(s, depth + 1, out, subs)
+                        _expand_string(seg[k + 2], depth, out, subs)
             return
+
+
+def _expand_string(command: str, depth: int, out: list, subs: list):
+    """A `bash -c` string's segments, expanded one level deeper; its substitutions join subs."""
+    inner, _, inner_subs = _scan(command)
+    subs.extend(inner_subs)
+    for seg in inner:
+        _expand(seg, depth + 1, out, subs)
 
 
 def _devagent_path(word: str) -> bool:
@@ -785,6 +792,11 @@ def kind_slot(kind: str, main: bool) -> int:
     return 2 * KINDS.index(kind) + (0 if main else 1)
 
 
+def kind_total(kinds: list, kind: str) -> float:
+    """A kind's seconds in a kinds list, main session and subagent added."""
+    return kinds[kind_slot(kind, True)] + kinds[kind_slot(kind, False)]
+
+
 def call_kind(name, inp: dict, calls: dict, tasks: dict) -> str:
     """A tool call's kind: Bash, PowerShell and Monitor by their command; agent launches and SendMessage
     are agents; a TaskOutput takes the kind of the task it names; anything else is other."""
@@ -824,41 +836,56 @@ class TimeRules:
                 "tool_gap_s": round(self.tool_gap, 2)}
 
 
-class TimeAcc:
+class StepTime:
+    """Busy seconds and seconds per kind_slot() (#1167), which sum to busy: one (pair, step)'s, or TimeAcc's."""
+    __slots__ = ("busy", "kinds")
+
+    def __init__(self):
+        self.busy = 0.0
+        self.kinds = [0.0] * (2 * len(KINDS))
+
+    def merge(self, other: StepTime):
+        self.busy += other.busy
+        for i, x in enumerate(other.kinds):
+            self.kinds[i] += x
+
+    def add(self, start: float, end: float, slot: int):
+        if end > start:
+            self.busy += end - start
+            self.kinds[slot] += end - start
+
+
+class TimeAcc(StepTime):
     """Agent and operator time charged to one pair (or one bucket of a transcript).
 
     spans: busy intervals as (start, end), a contiguous busy run kept as one span.
     linked_waits: [(closing tool_use id, start, end)], busy waits on a launched
     agent; collect() adds one only when no subagent file under that id was read.
-    kinds: busy seconds per kind_slot() (#1167); they sum to busy.
     """
-    __slots__ = ("spans", "busy", "operator", "events", "returns", "fallback", "linked_waits", "kinds")
+    __slots__ = ("spans", "operator", "events", "returns", "fallback", "linked_waits")
 
     def __init__(self):
+        super().__init__()
         self.spans, self.linked_waits = [], []
-        self.busy = self.operator = 0.0
+        self.operator = 0.0
         self.events = self.returns = self.fallback = 0
-        self.kinds = [0.0] * (2 * len(KINDS))
 
     def add_busy(self, start: float, end: float, slot: int):
         if end <= start:
             return
-        self.busy += end - start
-        self.kinds[slot] += end - start
+        self.add(start, end, slot)
         if self.spans and self.spans[-1][1] == start:
             self.spans[-1] = (self.spans[-1][0], end)
         else:
             self.spans.append((start, end))
 
     def merge(self, other: TimeAcc):
+        super().merge(other)
         self.spans.extend(other.spans)
-        self.busy += other.busy
         self.operator += other.operator
         self.events += other.events
         self.returns += other.returns
         self.fallback += other.fallback
-        for i, x in enumerate(other.kinds):
-            self.kinds[i] += x
 
     def wall(self) -> float:
         """The length of the union of the busy spans."""
@@ -935,11 +962,10 @@ class Clock:
     tool_uses are registered: an assistant record is model; a wait takes the kind of
     the call it closes (calls), a hand-back with no known <tool-use-id> that of the
     call whose result named its <task-id> (tasks; this sets only the kind, never a
-    linked wait); anything else is other. last_call is the call the last busy
-    interval's kind came from, else None.
+    linked wait); anything else is other.
     """
     __slots__ = ("rules", "main", "uuids", "added", "pending", "launched", "asks", "prev",
-                 "calls", "namers", "tasks", "last_call")
+                 "calls", "namers", "tasks")
 
     def __init__(self, rules: TimeRules, main: bool, uuids: set, added: set | None = None):
         # uuids: those read in other files; added: where this file's new ones go (default: uuids itself).
@@ -952,7 +978,6 @@ class Clock:
         self.calls: dict = {}         # tool_use id -> kind
         self.namers: dict = {}        # tool_use id -> the regex its result names a task id with
         self.tasks: dict = {}         # task id -> the tool_use id whose result named it
-        self.last_call = None
 
     def tick(self, d: dict, t: float, acc: TimeAcc):
         kind = d.get("type")
@@ -985,11 +1010,9 @@ class Clock:
                 m = TASK_ID.search(text)
                 source = self.tasks.get(m.group(1)) if m else None
         if kind == "assistant":
-            source, wkind = None, "model"
+            wkind = "model"
         else:
-            wkind = self.calls.get(source) if wait else None
-            if wkind is None:
-                source, wkind = None, "other"
+            wkind = (self.calls.get(source) if wait else None) or "other"
         op = operator_kind(d) if self.main and kind == "user" else None
         if op is None and self.main and closing in self.asks:
             op = "permission"
@@ -1001,7 +1024,6 @@ class Clock:
                     acc.linked_waits.append((closing, p[0], t))
                 else:
                     acc.add_busy(p[0], t, kind_slot(wkind, self.main))
-                    self.last_call = source
         if not dup and op:
             acc.events += 1
             if op == "fallback":
@@ -1035,25 +1057,6 @@ class Clock:
                         if m:
                             self.tasks.setdefault(m.group(1), b.get("tool_use_id"))
         self.prev = (t, kind == "assistant" and isinstance(msg, dict) and msg.get("stop_reason") == "end_turn")
-
-
-class StepTime:
-    """One (pair, step)'s busy seconds and its seconds per kind_slot() (#1167)."""
-    __slots__ = ("busy", "kinds")
-
-    def __init__(self):
-        self.busy = 0.0
-        self.kinds = [0.0] * (2 * len(KINDS))
-
-    def merge(self, a):
-        self.busy += a.busy
-        for i, x in enumerate(a.kinds):
-            self.kinds[i] += x
-
-    def add(self, start: float, end: float, slot: int):
-        if end > start:
-            self.busy += end - start
-            self.kinds[slot] += end - start
 
 
 class Timing:
@@ -1570,6 +1573,10 @@ def _m(x: float) -> str:
     return f"{x / 1e6:.2f}"
 
 
+def _h(x: float) -> str:
+    return f"{x / 3600:.2f}"
+
+
 def _figures(steps: dict[str, Row]):
     """(calls, peak context, main, sub) over a pair's or an overhead line's steps."""
     return (sum(r.calls for r in steps.values()), max((r.peak for r in steps.values()), default=0),
@@ -1587,8 +1594,8 @@ def summary_line(heading: str, steps: dict[str, Row], n_sessions: int) -> str:
 
 def time_line(pair: tuple, a: TimeAcc) -> str:
     return (
-        f"{label(pair)} time: agent wall {a.wall() / 3600:.2f}h, agent busy {a.busy / 3600:.2f}h, "
-        f"operator {a.operator / 3600:.2f}h ({a.events} operator events, {a.returns} returns after absence, "
+        f"{label(pair)} time: agent wall {_h(a.wall())}h, agent busy {_h(a.busy)}h, "
+        f"operator {_h(a.operator)}h ({a.events} operator events, {a.returns} returns after absence, "
         f"{a.fallback} by fallback)"
     )
 
@@ -1604,12 +1611,9 @@ def _header(source: str) -> list[str]:
 def kind_line(pair: tuple, a) -> str:
     """The --summary --time line of a pair's busy hours per kind (#1167)."""
     k = a.kinds
-
-    def h(x: float) -> str:
-        return f"{x / 3600:.2f}"
     mm, ms = k[kind_slot("model", True)], k[kind_slot("model", False)]
-    rest = ", ".join(f"{kind} {h(k[kind_slot(kind, True)] + k[kind_slot(kind, False)])}h" for kind in KINDS[1:])
-    return f"{label(pair)} busy by kind: model {h(mm + ms)}h (main {h(mm)}h, subagents {h(ms)}h), {rest}"
+    rest = ", ".join(f"{kind} {_h(kind_total(k, kind))}h" for kind in KINDS[1:])
+    return f"{label(pair)} busy by kind: model {_h(mm + ms)}h (main {_h(mm)}h, subagents {_h(ms)}h), {rest}"
 
 
 def report(rows, sessions, source: str, summary: bool, times: dict | None = None,
@@ -1625,9 +1629,9 @@ def report(rows, sessions, source: str, summary: bool, times: dict | None = None
     for pair, steps in rows.items():
         line = summary_line(label(pair), steps, len(sessions.get(pair, ())))
         a = (times or {}).get(pair) or TimeAcc()
-        lines = [line] if rules is None else [line, time_line(pair, a)]
+        lines = [line] if rules is None else [line, time_line(pair, a)] + ([kind_line(pair, a)] if summary else [])
         if summary:
-            out += lines if rules is None else [*lines, kind_line(pair, a)]
+            out += lines
             continue
         out += ["", *lines, *_steps_block(steps)]
         if rules is not None and step_times is not None:
@@ -1666,7 +1670,7 @@ def _time_steps_block(steps: dict[str, Row], st: dict) -> list[str]:
         t, r = st.get(step) or StepTime(), steps.get(step)
         k = t.kinds
         values = [t.busy, k[kind_slot("model", True)], k[kind_slot("model", False)]] + [
-            k[kind_slot(kind, True)] + k[kind_slot(kind, False)] for kind in KINDS[1:]]
+            kind_total(k, kind) for kind in KINDS[1:]]
         cells = "".join(f"{v / 3600:>{len(c) + 2}.2f}" for c, v in zip(TIME_COLUMNS, values))
         tokens = r.main + r.sub if r else 0.0
         width = len(TIME_COLUMNS[-1]) + 2

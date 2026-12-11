@@ -63,6 +63,7 @@ _item7() {
   awk '/^7\. \*\*Estimate vs actual\.\*\*/ { f = 1; print; next } f && (/^[0-9]+\. \*\*/ || /^## /) { exit } f { print }' "$SKILL/SKILL.md"
 }
 _norm() { tr '\n' ' ' | tr -s ' '; }
+_output_block() { awk '/^## Output format/ { f = 1; next } f && /^## Halt and ask/ { exit } f' "$SKILL/SKILL.md"; }
 PE_FIX="$BATS_TEST_DIRNAME/fixtures/plan-estimate"
 PE_NOTE='interim: actuals stop at the impact step and count only the transcripts cost-report read'
 
@@ -92,7 +93,7 @@ PE_NOTE='interim: actuals stop at the impact step and count only the transcripts
 }
 
 @test "core-impact output example carries the comparison line the reader prints (#738)" {
-  block="$(awk '/^## Output format/ { f = 1; next } f && /^## Halt and ask/ { exit } f' "$SKILL/SKILL.md" | _norm)"
+  block="$(_output_block | _norm)"
   printf '%s\n' "$block" | grep -qF -- 'agent wall 2.41h'
   printf '%s\n' "$block" | grep -qF -- '12.4M input-token equivalents'
   line="$(bash "$BATS_TEST_DIRNAME/../scripts/plan-estimate.sh" --impact-line "$PE_FIX/confirmed-changed.md")"
@@ -167,7 +168,7 @@ _item6() {
 KIND_RE='busy by kind: model [0-9]+\.[0-9]{2}h \(main [0-9]+\.[0-9]{2}h, subagents [0-9]+\.[0-9]{2}h\), tests [0-9]+\.[0-9]{2}h, ci [0-9]+\.[0-9]{2}h, devagent [0-9]+\.[0-9]{2}h, git [0-9]+\.[0-9]{2}h, agents [0-9]+\.[0-9]{2}h, other [0-9]+\.[0-9]{2}h$'
 
 @test "core-impact output example carries a busy by kind line in the printed shape (#1167)" {
-  block="$(awk '/^## Output format/ { f = 1; next } f && /^## Halt and ask/ { exit } f' "$SKILL/SKILL.md")"
+  block="$(_output_block)"
   printf '%s\n' "$block" | grep -qE -- "^- Workflow busy by kind: [^ ]+ $KIND_RE"
   # The same shape is what cost-report prints for an attributed pair.
   d="$BATS_TEST_TMPDIR/t"

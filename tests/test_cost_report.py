@@ -3158,17 +3158,25 @@ def _np_kinds(tmp_path, fixture):
     return _kinds(_times([fixture(tmp_path / "k")])[(NP, NI)])
 
 
-def test_kind_model_interval(tmp_path):
-    assert _np_kinds(tmp_path, _kf_model) == {("model", "main"): 120}
-
-
-def test_kind_foreground_bats_is_tests(tmp_path):
-    assert _np_kinds(tmp_path, _kf_fg_bats) == {("tests", "main"): 180}
-
-
-def test_kind_background_suite_wrapper_on_notification(tmp_path):
+@pytest.mark.parametrize("fixture,expected", [
+    (_kf_model, {("model", "main"): 120}),
+    (_kf_fg_bats, {("tests", "main"): 180}),
     # 0-1 the call's own result, 1-2 the model, 2-42 the hand-back naming the call: tests.
-    assert _np_kinds(tmp_path, _kf_bg_suite) == {("tests", "main"): 60 + 2400, ("model", "main"): 60}
+    (_kf_bg_suite, {("tests", "main"): 60 + 2400, ("model", "main"): 60}),
+    (_kf_taskoutput, {("tests", "main"): 60 + 300, ("model", "main"): 60}),
+    (_kf_powershell, {("git", "main"): 60}),
+    (_kf_agent_unread, {("agents", "main"): 300}),
+    (_kf_sendmessage, {("agents", "main"): 60 + 300, ("model", "main"): 60}),
+    # 0-1 is the linked wait on a1 (its file was read: not main); 2-12 names only the task id: main busy, agents.
+    (_kf_idless_agent, {("model", "main"): 60, ("agents", "main"): 600, ("model", "sub"): 180}),
+    (_kf_read_unmatched, {("other", "main"): 60 + 180 + 180, ("model", "main"): 120}),
+    (_kf_subagent_records, {("model", "sub"): 60 + 60, ("tests", "sub"): 180 + 60 + 240}),
+], ids=["model-interval", "foreground-bats-is-tests", "background-suite-wrapper-on-notification",
+        "taskoutput-takes-task-kind", "powershell-git-status", "agent-launch-unread-is-agents",
+        "sendmessage-handback-is-agents", "idless-agent-handback-read-is-main-agents",
+        "read-and-unmatched-handback-are-other", "subagent-same-records-tagged-subagents"])
+def test_kind_fixture(tmp_path, fixture, expected):
+    assert _np_kinds(tmp_path, fixture) == expected
 
 
 def test_kind_monitor_events_by_task_id(tmp_path):
@@ -3189,42 +3197,12 @@ def test_kind_monitor_rows(tmp_path, command, description, kind):
     assert _kinds(_times([d])[(NP, NI)]) == {(kind, "main"): 120}
 
 
-def test_kind_taskoutput_takes_task_kind(tmp_path):
-    assert _np_kinds(tmp_path, _kf_taskoutput) == {("tests", "main"): 60 + 300, ("model", "main"): 60}
-
-
-def test_kind_powershell_git_status(tmp_path):
-    assert _np_kinds(tmp_path, _kf_powershell) == {("git", "main"): 60}
-
-
-def test_kind_agent_launch_unread_is_agents(tmp_path):
-    assert _np_kinds(tmp_path, _kf_agent_unread) == {("agents", "main"): 300}
-
-
 def test_kind_nested_agent_wait_is_agents_subagent(tmp_path):
     t = _times([_kf_nested(tmp_path / "k")])
     assert _kinds(t[("alpha", "Issue-4")]) == {("agents", "sub"): 1680, ("model", "sub"): 120, ("model", "main"): 60}
     assert t[("alpha", "Issue-4")].busy == 1860
     # The dispatch wait (a next.sh call) and the nested agent's own records have no pair.
     assert _kinds(t[(NP, NI)]) == {("devagent", "main"): 60, ("model", "sub"): 1680}
-
-
-def test_kind_sendmessage_handback_is_agents(tmp_path):
-    assert _np_kinds(tmp_path, _kf_sendmessage) == {("agents", "main"): 60 + 300, ("model", "main"): 60}
-
-
-def test_kind_idless_agent_handback_read_is_main_agents(tmp_path):
-    # 0-1 is the linked wait on a1 (its file was read: not main); 2-12 names only the task id: main busy, agents.
-    assert _np_kinds(tmp_path, _kf_idless_agent) == {("model", "main"): 60, ("agents", "main"): 600,
-                                                     ("model", "sub"): 180}
-
-
-def test_kind_read_and_unmatched_handback_are_other(tmp_path):
-    assert _np_kinds(tmp_path, _kf_read_unmatched) == {("other", "main"): 60 + 180 + 180, ("model", "main"): 120}
-
-
-def test_kind_subagent_same_records_tagged_subagents(tmp_path):
-    assert _np_kinds(tmp_path, _kf_subagent_records) == {("model", "sub"): 60 + 60, ("tests", "sub"): 180 + 60 + 240}
 
 
 def test_kinds_sum_to_busy_on_time_fixtures(tmp_path):
