@@ -584,7 +584,7 @@ _req() {
   grep -qF 'or while the capture has an operator question that is not done' <<< "$req"
   req="$(_req FR-56)"
   grep -qF "and in the project's capture drafts" <<< "$req"
-  req="$(_req FR-146)"
+  req="$(_req FR-147)"
   grep -qF '(a notice)' <<< "$req"
   grep -qF 'a notify-only question' <<< "$req"
   grep -qF "only recording the operator's answer writes a grant" <<< "$req"

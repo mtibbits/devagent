@@ -856,7 +856,7 @@ Partly delivered. A requirement here that is not built yet starts with
   and next stops. A step reads the answer it has yet to act on, an issue's or
   a capture's, through a door that says when it cannot tell. The door writes
   one thing: the mark that a capture's answer was acted on. {refines: SR-21}
-- FR-146: A step tells the operator one line (a notice), or asks a question
+- FR-147: A step tells the operator one line (a notice), or asks a question
   that stops no issue: a notify-only question on an issue, or a question about
   a capture draft, which holds only that capture's filing. In a session a
   launcher started, each appends one line to the notifications file; in an
