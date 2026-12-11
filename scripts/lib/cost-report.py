@@ -44,7 +44,8 @@ overlap across lines.
 Records stream, so memory does
 not grow with transcript size; under --time it grows by one 16-byte uuid key
 per user/assistant record (about 150 bytes with set overhead) and one span
-per busy run.
+per busy run, and, per transcript while it is read, one kind per tool call and
+one call id per task id a result names; per pair, one small accumulator per step.
 
 Cost is in input-token equivalents: each token class weighted by its price
 relative to the base input price (WEIGHTS). A session re-reads its whole
@@ -75,6 +76,75 @@ Time is charged to the pair in force before the record's own events (a
 typed /devagent:pull's latency is the prior pair's), and subagent time to
 the pair that launched it, as cost is. A record whose uuid was already read
 in any file adds nothing, so a live session and its archived copy count once.
+
+Under --time, time is also kept per (pair, step), and each busy interval gets
+one kind (#1167). Main-session time takes the step in force before the record's
+own events, as the pair does; subagent time takes its launch's step, as its cost
+does; a wait on a background command or a Monitor lands on the step in force
+when its hand-back arrives. A pair's steps sum to its agent busy time, and a step
+with time but no API call still gets a row. The kinds, by how the interval ends:
+  model     an assistant record (the model generating, API latency included);
+  tests     the result or hand-back of a call that runs or waits on a test suite;
+  ci        the result or hand-back of a call that waits on CI;
+  devagent  the result or hand-back of a call that runs a devagent script;
+  git       the result or hand-back of a git or gh call not classed as ci;
+  agents    a wait on an agent counted as busy here: a launch whose subagent file
+            was not read or is charged elsewhere (a nested agent), an id-less
+            agent hand-back, and a SendMessage's hand-back;
+  other     anything else: other tools, a Bash, PowerShell or Monitor call that
+            matches no row, a hand-back matched by no id, and a non-wait gap
+            that is busy under idle_gap.
+Each kind is tagged main or subagent by the transcript it came from. A wait finds
+its call by tool_use_id, a hand-back by <tool-use-id>; one with no known
+<tool-use-id> takes the kind of the call whose result named its <task-id> (a
+Monitor's `Monitor started (task <id>`, a background Bash or PowerShell call's
+`running in background with ID: <id>`, an Agent's `agentId: <id>`; the first
+naming wins). A task-id match sets only the kind: it never makes a linked wait,
+so an id-less agent hand-back stays main busy even when the agent's file was
+read and charged (counted twice, as before #1167), labelled agents. A blocking
+TaskOutput takes the kind of the task it names. Bash, PowerShell and Monitor
+calls are matched on their command, by these rules in order:
+  1. Split, respecting '…', "…" and backslash, on unquoted &&, ||, &, ;, |,
+     newlines, ( and ). A here-document body (<<WORD, <<-WORD, <<'WORD' or
+     <<"WORD", never <<<) is skipped through its WORD line, one opened inside
+     $(…) too; $(…) (nesting counted) and backticks, inside "…" as well, are
+     cut out as substitutions; backslash-newline joins lines; an unquoted #
+     starting a word comments to end of line. For PowerShell a backslash is
+     literal and a backtick escapes the next character.
+  2. Skip each segment's leading VAR=value assignments, the keywords do, then,
+     else, if, while, until and ! (and elif, fi, done and esac, a gap-fill of
+     the issue's list), and the wrappers time, timeout <n>, nohup and env. A
+     segment left empty matches no row.
+  3. A `bash -c` or `-lc` string, also after `wsl.exe -e` or `wsl.exe -d
+     <distro> --`, is split by rule 1 and its segments replace the segment.
+  4. A segment whose first word is a read or a check (cd cat sed head tail grep
+     rg ls wc diff find echo printf export command which type [ [[ test), or a
+     loop or case header (for, case, select), matches no row.
+  5. A git segment is git; a gh segment is ci for gh pr checks and gh run
+     watch|view|list, else git.
+  6. Any other segment is tests when a word (quotes and a leading path
+     stripped) is bats, pytest, ctest or suite, a .sh, .py or .bash name holding
+     suite, or a test file (*.bats, test_*.py), when a word ends tests/run, or
+     when it runs npm test, npm run test[:…], cargo test or go test; ci when it
+     runs glab ci; devagent when a word is a path ending scripts/<name>, <name> a
+     .sh or .py under this plugin's scripts/ tree. Else it is unmatched.
+  7. A substitution decides nothing, except that one running gh pr checks or
+     gh run … makes the command ci.
+  8. A command matching several rows takes the first in table order (tests, ci,
+     devagent, git). When a segment is unmatched and the command has not matched
+     ci, the call's description, as words (case ignored), makes it tests when it
+     holds suite, suites, bats, pytest, ctest, test, tests, mutation, mutants or
+     matrix. Otherwise the command is other.
+The table is a heuristic, with three consequences: a wait shared by parallel
+calls goes to the call whose result is written first;
+a devagent script path anywhere in a segment that is not a read counts as running it (so
+`cp scripts/lib/_toml.py …` is devagent); and a command the table does not know is
+other, never guessed. The full report adds a per-step time table under each cost
+table, --summary a `<pair> busy by kind: …` line after each time line, and --json
+each pair's busy_by_kind_s ({"main": {kind: s}, "subagents": {kind: s}}, all
+seven kinds, seconds rounded to 2 decimals; a consumed contract: #1281's
+actuals.py will read it) and "steps" (per step: calls, main, subagents, total,
+agent_busy_s and busy_by_kind_s).
 
 --since <date-or-time> (#1229) skips a session whose file and every file under
 its subagents dir were last written before the anchor minus SINCE_MARGIN_S (one

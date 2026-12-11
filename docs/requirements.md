@@ -441,7 +441,8 @@ tracker.
   closeout nudge, and runs no closeout step itself. {refines: SR-2}
 - FR-48: The impact step refuses an unmerged issue, and records
   quantifiable claims backed by cited evidence, qualitative notes, and the
-  issue's own workflow cost and time read from session transcripts.
+  issue's own workflow cost, time and busy time by kind read from session
+  transcripts.
   {refines: SR-19}
 - FR-49: The lessonslearned step tags every lesson from a closed set
   (actionable, reference, norm, pattern), and stages pothole-register

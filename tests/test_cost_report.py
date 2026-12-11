@@ -3442,3 +3442,12 @@ def test_cli_without_time_has_no_1167_output(tmp_path):
         assert run.returncode == 0, run.stderr
         assert " busy by kind: " not in run.stdout and "busy h" not in run.stdout
         assert "busy_by_kind_s" not in run.stdout and '"steps"' not in run.stdout
+
+
+# Task 6: documentation.
+
+def test_docstring_states_the_kind_rules():
+    doc = cr.__doc__
+    for phrase in (*cr.KINDS, "heuristic", "first in table order", "result is written first",
+                   "a devagent script path anywhere", "never guessed", "busy_by_kind_s"):
+        assert phrase in doc, phrase
