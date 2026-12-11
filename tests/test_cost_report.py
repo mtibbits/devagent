@@ -2984,6 +2984,12 @@ EXTRA_ROWS = [
     P(SUB_HEREDOC_COMMIT, "", "git", id="sub-heredoc-commit"),
     P(SUB_HEREDOC_COMMIT + " && bats tests/x.bats", "", "tests", id="sub-heredoc-commit-then-bats"),
     P('for f in tests/*.bats; do git add "$f"; done', "", "git", id="for-loop-head"),
+    # Task 8's top-ten check: a quoted `bash -c` string later in a segment is split too.
+    P("$S/task-done /w/p/imPlan.md 5 0a1b2c3 -- bash -c 'bats tests/x.bats >/dev/null && shellcheck x.sh'",
+      "Record Task 5 completion", "tests", id="bash-c-after-first-word"),
+    P("git add x && git commit -qs -m y && /w/p/task-done P 2 b -- bash -c 'LC_ALL=C.UTF-8 bats --jobs 4 tests'",
+      "Commit Task 2 and record completion", "tests", id="commit-then-task-done-bash-c"),
+    P("ssh h bash -c 'ls'", "", "other", id="bash-c-read-inside"),
 ]
 
 

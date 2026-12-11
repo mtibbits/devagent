@@ -116,7 +116,9 @@ calls are matched on their command, by these rules in order:
      the issue's list), and the wrappers time, timeout <n>, nohup and env. A
      segment left empty matches no row.
   3. A `bash -c` or `-lc` string, also after `wsl.exe -e` or `wsl.exe -d
-     <distro> --`, is split by rule 1 and its segments replace the segment.
+     <distro> --`, is split by rule 1 and its segments replace the segment;
+     one later in a segment (`task-done … -- bash -c '…'`) is split as well,
+     its segments joining the segment.
   4. A segment whose first word is a read or a check (cd cat sed head tail grep
      rg ls wc diff find echo printf export command which type [ [[ test), or a
      loop or case header (for, case, select), matches no row.
@@ -691,7 +693,8 @@ def _lead(seg: list[str]) -> list[str]:
 
 def _expand(seg: list[str], depth: int, out: list, subs: list):
     """Rules 2-3: skip leading words; a `bash -c|-lc` string (also after `wsl.exe -e` or
-    `wsl.exe -d <distro> --`) is split and its segments replace this one."""
+    `wsl.exe -d <distro> --`) is split and its segments replace this one. A `bash -c|-lc` string
+    later in a segment (`task-done … -- bash -c '…'`) is split too, its segments joining this one."""
     while True:
         seg = _lead(seg)
         if not seg:
@@ -709,6 +712,13 @@ def _expand(seg: list[str], depth: int, out: list, subs: list):
             return
         else:
             out.append(seg)
+            if depth < _INNER_DEPTH:
+                for k in range(1, len(seg) - 2):
+                    if _base(seg[k]) == "bash" and seg[k + 1] in ("-c", "-lc"):
+                        inner, _, inner_subs = _scan(seg[k + 2])
+                        subs.extend(inner_subs)
+                        for s in inner:
+                            _expand(s, depth + 1, out, subs)
             return
 
 
