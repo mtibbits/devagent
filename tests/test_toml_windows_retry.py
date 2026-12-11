@@ -155,6 +155,10 @@ def test_load_retry_wiring():
                 assert seen == [True], f"get-each must _load(retry=True) once; saw {seen}"
                 seen.clear(); toml.main(["get-many", str(f), "k", "k2", "nope.x"])
                 assert seen == [True], f"get-many must _load(retry=True) once for all keys; saw {seen}"
+                cfg = pathlib.Path(d) / "c.toml"
+                cfg.write_text('[project.p]\ndevdoc_dir = "/d"\n')
+                seen.clear(); toml.main(["where-read", str(cfg), "p", str(f)])
+                assert seen == [True, True], f"where-read must _load(retry=True) for config and state; saw {seen}"
                 seen.clear(); toml.main(["set", str(f), "k2", '"w"'])
                 assert seen == [False], f"locked mutation must _load(retry=False); saw {seen}"
         finally:
