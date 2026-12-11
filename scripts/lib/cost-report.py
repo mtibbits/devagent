@@ -136,7 +136,8 @@ calls are matched on their command, by these rules in order:
      devagent, git). When a segment is unmatched and the command has not matched
      ci, the call's description, as words (case ignored), makes it tests when it
      holds suite, suites, bats, pytest, ctest, test, tests, mutation, mutants or
-     matrix. Otherwise the command is other.
+     matrix; so does a Monitor's when no segment matched a row (a Monitor that
+     only reads, such as tailing a suite's log). Otherwise the command is other.
 The table is a heuristic, with three consequences: a wait shared by parallel
 calls goes to the call whose result is written first;
 a devagent script path anywhere in a segment that is not a read counts as running it (so
@@ -765,7 +766,7 @@ def _segment_kinds(seg: list[str]) -> set[str] | None:
     return kinds
 
 
-def command_kind(command: str, description: str, powershell: bool = False) -> str:
+def command_kind(command: str, description: str, powershell: bool = False, monitor: bool = False) -> str:
     """The kind of a Bash, PowerShell or Monitor command: tests, ci, devagent, git or other (the issue's rules)."""
     segments, _, sub_segments = _scan(command, powershell)
     expanded: list[list[str]] = []
@@ -782,7 +783,8 @@ def command_kind(command: str, description: str, powershell: bool = False) -> st
         seg = _lead(seg)
         if len(seg) > 1 and _base(seg[0]) == "gh" and (seg[1] == "run" or tuple(seg[1:3]) == ("pr", "checks")):
             matched.add("ci")
-    if unmatched and "ci" not in matched and DESC_WORDS.intersection(re.findall(r"\w+", description.lower())):
+    if ((unmatched or (monitor and not matched)) and "ci" not in matched
+            and DESC_WORDS.intersection(re.findall(r"\w+", description.lower()))):
         matched.add("tests")
     return next((k for k in ("tests", "ci", "devagent", "git") if k in matched), "other")
 
@@ -804,7 +806,8 @@ def call_kind(name, inp: dict, calls: dict, tasks: dict) -> str:
         command = inp.get("command")
         if not command:   # a Monitor watching a WebSocket (ws) has no command
             return "other"
-        return command_kind(str(command), str(inp.get("description", "")), powershell=(name == "PowerShell"))
+        return command_kind(str(command), str(inp.get("description", "")), powershell=(name == "PowerShell"),
+                            monitor=(name == "Monitor"))
     if name in LAUNCH_TOOLS or name == "SendMessage":
         return "agents"
     if name == "TaskOutput":

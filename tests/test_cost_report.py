@@ -2998,6 +2998,21 @@ def test_command_kind_extra_rows(command, description, expected):
     assert cr.command_kind(command, description) == expected
 
 
+# Task 8's laptop-dad top-ten check: a Monitor that only reads (tails a suite's log) takes the description test;
+# the same command as Bash stays other.
+MONITOR_TAIL = 'tail -n0 -F /w/p/suite.log | grep -E --line-buffered "^(ok|not ok)"'
+
+
+@pytest.mark.parametrize("command,description,monitor,expected", [
+    (MONITOR_TAIL, "Issue-1268 WSL full suite at ca7970b: stage lines", True, "tests"),
+    (MONITOR_TAIL, "Issue-1268 WSL full suite at ca7970b: stage lines", False, "other"),
+    (MONITOR_TAIL, "log lines", True, "other"),
+    ("tail -F x.log; git status", "suite progress", True, "git"),
+], ids=["monitor-read-desc", "bash-read-desc", "monitor-read-no-desc", "monitor-matched-no-fallback"])
+def test_command_kind_monitor_read_fallback(command, description, monitor, expected):
+    assert cr.command_kind(command, description, monitor=monitor) == expected
+
+
 @pytest.mark.parametrize("command,expected", [
     (r"bash C:\src\devAgent\scripts\next.sh", "devagent"),
     ("git status", "git"),
@@ -3191,7 +3206,8 @@ def test_kind_monitor_events_by_task_id(tmp_path):
      "/w/p full suite (run-suite) stages", "tests"),
     ("tail -f x.log", "log lines", "other"),
     ("while true; do s=$(gh run list --branch b --json status); sleep 30; done", "CI status", "ci"),
-], ids=["t1002", "unknown", "gh-run-list"])
+    ("tail -n0 -F /w/p/suite.log | grep -E '^(ok|not ok)'", "Issue-1268 WSL full suite: stage lines", "tests"),
+], ids=["t1002", "unknown", "gh-run-list", "tail-suite-log"])
 def test_kind_monitor_rows(tmp_path, command, description, kind):
     d = _one(tmp_path, [_at(_monitor("mo1", command, description), 0), _at(_started("mo1", "bq1"), 2)])
     assert _kinds(_times([d])[(NP, NI)]) == {(kind, "main"): 120}
