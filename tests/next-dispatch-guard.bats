@@ -96,3 +96,135 @@ CFG
   [[ "$lead" == *'`libexec/long-run.sh`'* ]]
   [[ "$lead" == *'no operator message since'* ]]
 }
+
+# _tree — a copied tree whose commit.sh is a stub (the in-process script
+# step): with STUB_HOLD it appends that file to the tracker's events (a hold
+# appearing while the step runs); with STUB_MARK it writes the marker into $D;
+# it always marks row 12. Issue-7's checklist is rewritten so commit is next and
+# draftmr (skill-backed) follows it.
+_tree() {
+  root="$BATS_TEST_TMPDIR/repo"
+  mkdir -p "$root"
+  cp -r "$PLUGIN_ROOT/scripts" "$root/scripts"
+  cp -r "$PLUGIN_ROOT/templates" "$root/templates"
+  cat > "$root/scripts/commit.sh" <<'STUB'
+#!/usr/bin/env bash
+if [ -n "${STUB_HOLD:-}" ]; then cat "$STUB_HOLD" >> "$QB_DIR/events.tsv"; fi
+if [ -n "${STUB_MARK:-}" ]; then
+  printf 'devagent-quarantine 1\nkey github:github.com/acme/widgets#7\nreason screen\nevent ? ?\n' > "$D/QUARANTINE"
+fi
+sed -i 's/^- \[ \] 12\. commit$/- [x] 12. commit/' "$D/checklist.md"
+echo STUB-COMMIT
+exit 0
+STUB
+  chmod +x "$root/scripts/commit.sh"
+  cat > "$D/checklist.md" <<'CL'
+# Checklist — Issue-7
+
+Template: standard
+
+## Revision 1
+
+- [x] 0. pull
+- [x] 2. draft
+- [x] 4. scope
+- [x] 8. branch
+- [ ] 12. commit
+- [ ] 14. draftmr
+- [ ] 24. cleanup
+
+## Log
+CL
+}
+
+# _hold — the tracker hold record, staged aside in hold.tsv.
+_hold() {
+  qf_ev 2026-11-02T10:00:00Z 5 2002 user labeled
+  mv "$QB_DIR/events.tsv" "$QB_DIR/hold.tsv"
+}
+
+# _no_draftmr — no tier line, header, Run line or CHAIN: for the skill step.
+_no_draftmr() {
+  [[ "$output" != *"step 14 (draftmr)"* ]] || { echo "draftmr printed: $output" >&2; return 1; }
+  [[ "$output" != *"→ Run"* ]] && [[ "$output" != *"CHAIN:"* ]]
+}
+
+@test "reguard: a hold staged during an in-process script step refuses 11 before the skill dispatch" {
+  qf_policy separate
+  _tree
+  _hold
+  printf '\n[project.wid.step_models]\nthinking = "opus"\n' >> "$DA_HOME/config.toml"
+  run --separate-stderr env D="$D" STUB_HOLD="$QB_DIR/hold.tsv" bash "$root/scripts/next.sh" wid
+  [ "$status" -eq 11 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
+  [[ "$output" == *"dispatch: wid/Issue-7 — step 12 (commit), script-backed"* ]]
+  [[ "$output" == *STUB-COMMIT* ]]
+  _no_draftmr
+  grep -qx -- '- \[x\] 12. commit' "$D/checklist.md"
+  grep -qx -- '- \[ \] 14. draftmr' "$D/checklist.md"
+  [ "$(sed -n 3p "$D/QUARANTINE")" = "reason tracker" ]
+  [ "$(sed -n 4p "$D/QUARANTINE")" = "event 2026-11-02T10:00:00Z 5" ]
+  [ "$(qf_calls | tr '\n' ' ')" = "whoami events whoami events " ] || { qf_calls >&2; return 1; }
+  local want="$stderr"
+  run --separate-stderr "$PLUGIN_ROOT/scripts/quarantine-check.sh" wid Issue-7
+  [ "$status" -eq 11 ]
+  [ "$stderr" = "$want" ]
+}
+
+@test "reguard: a tracker read failing at the reguard refuses 10 before the skill dispatch" {
+  qf_policy separate
+  _tree
+  echo 1 > "$QB_DIR/events.2.rc"
+  run --separate-stderr env D="$D" bash "$root/scripts/next.sh" wid
+  [ "$status" -eq 10 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
+  [[ "$stderr" == *"try later (exit 10)"* ]]
+  [[ "$output" == *STUB-COMMIT* ]]
+  _no_draftmr
+  [ ! -e "$D/QUARANTINE" ]
+}
+
+@test "reguard: out of trust scope a marker written during the script step refuses 11" {
+  _tree
+  run --separate-stderr env D="$D" STUB_MARK=1 bash "$root/scripts/next.sh" wid
+  [ "$status" -eq 11 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
+  [[ "$output" == *STUB-COMMIT* ]]
+  _no_draftmr
+  [ -z "$(qf_calls)" ] || { qf_calls >&2; return 1; }
+}
+
+@test "reguard: with no hold the skill dispatch follows a second tracker read" {
+  qf_policy separate
+  _tree
+  run --separate-stderr env D="$D" bash "$root/scripts/next.sh" wid
+  [ "$status" -eq 0 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
+  [[ "$output" == *STUB-COMMIT* ]]
+  _pin_dispatch wid Issue-7 14 draftmr
+  [ "$(qf_calls | tr '\n' ' ')" = "whoami events whoami events " ] || { qf_calls >&2; return 1; }
+}
+
+@test "reguard: a first-iteration skill dispatch reads the tracker once" {
+  qf_policy separate
+  _tree
+  sed -i 's/^- \[ \] 12\. commit$/- [x] 12. commit/' "$D/checklist.md"
+  run --separate-stderr env D="$D" bash "$root/scripts/next.sh" wid
+  [ "$status" -eq 0 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
+  [[ "$output" != *STUB-COMMIT* ]]
+  _pin_dispatch wid Issue-7 14 draftmr
+  [ "$(qf_calls | tr '\n' ' ')" = "whoami events " ] || { qf_calls >&2; return 1; }
+}
+
+# _guard_calls — the guard-shaped call names on stdin, one per line.
+_guard_calls() {
+  grep -oE '^[[:space:]]*[a-z_]*(guard|_check)[a-z_]*( |$)' | awk '{print $1}' || true
+}
+
+@test "reguard: dispatch_reguard re-runs every entry guard of main except the scope guard" {
+  local main helper
+  main="$(awk '/^main\(\) \{/{on=1} on && /^  while :; do$/{exit} on' "$PLUGIN_ROOT/scripts/next.sh" \
+    | _guard_calls | grep -vx active_guard_scope | tr '\n' ' ')"
+  helper="$(awk '/^dispatch_reguard\(\) \{/{on=1; next} on && /^\}/{exit} on' "$PLUGIN_ROOT/scripts/next.sh" \
+    | _guard_calls | tr '\n' ' ')"
+  # positive control: main's entry guards, exactly
+  [ "$main" = "trust_entry_check quarantine_guard " ] || { echo "main: $main" >&2; return 1; }
+  [ -n "$helper" ] || { echo "no dispatch_reguard guard calls" >&2; return 1; }
+  [ "$helper" = "$main" ] || { echo "helper: $helper main: $main" >&2; return 1; }
+}
