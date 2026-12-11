@@ -205,6 +205,12 @@ branch_prefix_map = { bug = "fix", feature = "feat", docs = "docs", perf = "perf
 # "Parallel bats" has the rules (#593).
 # suite_jobs = 1
 #
+# suite_schedule: "every-commit" (the default) or "final-head" (#1265). Under
+# final-head the whole suite runs before ship only at draftmr and at redmr's
+# final pass, and fixes in between run their affected tests
+# (docs/affected-tests.md). scripts/suite-schedule.sh prints the effective value.
+# suite_schedule = "every-commit"
+#
 # evidence_platforms (#654): the platforms whose suite evidence THIS config's preship
 # accepts. Every run-suite artifact records a `platform:` line of key=value pairs: the
 # OS (os=), its release, the filesystem type of the measured tree (fs=), and whether

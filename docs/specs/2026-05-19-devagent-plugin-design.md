@@ -68,6 +68,7 @@ devAgent/
 │   ├── portfolio-schema.md          # #725: the versioned portfolio JSON contract (fields, version rules, checker)
 │   ├── disk-issues.md               # #1008: the disk issue file format (<N>.md), its writer rules, JSON fields, exit codes
 │   ├── requirements.md              # #915: devagent's requirements in Gantry's format (IDs for satisfies:)
+│   ├── affected-tests.md            # #1265: which tests a fix runs under suite_schedule = "final-head"
 │   ├── configuration.md             # #997: config.toml, the backend verb contract, the template registry (moved from docs-site/)
 │   ├── concurrency.md               # #997: several projects and sessions on one machine (moved from docs-site/)
 │   └── pages-deployment.md          # #465: how docs-site/ is built and published; flip-day runbook
@@ -3588,6 +3589,19 @@ consumer stays unmoved (`^bats:` cannot match `bats_jobs:`). Position is never
 contractual: a consumer anchors on a line's prefix, never on its line number, so
 the next line appended moves nothing.
 
+Since #1265 every run that starts a suite appends one line to
+`<issue-dir>/analysis/suite-runs.log`, on every project:
+`<start> head=<sha> bats=<B> pytest=<P> outcome=<O> wall_s=<N>`. `<start>` is UTC to
+the second, taken at the start mark (right before the bats capture, or the pytest
+capture when there is no bats suite). `<B>` is `<ok>/<plan>,notok=<n>`, `(none)` or
+`(incomplete)`; `<P>` is `<passed>,<failed>,<errors>`, `(none)`, `(error)` or
+`(incomplete)`. `<O>` is `green`, `red` (any notok, failed or error count, or
+`(error)`) or `aborted`: any exit after the start mark that reached no append, a SIGTERM
+included (a SIGKILL leaves no line). Refusals before the start mark write nothing, a
+tree with neither framework gets no line, and a failed append only warns, leaving the
+exit code and the artifact unchanged. The line records each run's outcome, which
+transcripts lack.
+
 Since #600 the #565 chmod refusal is keyed on CONTENT, not on the presence of a
 suite. Where `posix_modes_representable` reports a no-op on the measured tree or
 TMPDIR, `suite_mode_reference` (`scripts/lib/secrets.sh`) scans the working tree
@@ -3668,9 +3682,20 @@ it records `dirty: yes`, the tree rung fails (an absent `tree:` needs the same
 `--attest-tree` the checker takes), its `platform:` line is missing or malformed, or
 it records `pytest: (error)` or an unparseable framework line. It does not judge
 green: a red, well-formed artifact is stamped as measured and preship fails it.
-draftmr (core-draft-mr step 6) runs it, and review and redmr re-run `run-suite.sh`
+draftmr (core-draft-mr step 6) runs it. Under `suite_schedule = "every-commit"`, the
+default, review and redmr re-run `run-suite.sh`
 and then the stamper after any commit they make, because those are the `--auto` steps
-that commit after draftmr. preship does not stamp: it checks this block, and a check
+that commit after draftmr. Under `"final-head"` (#1265), `scripts/suite-schedule.sh
+<project> <Issue-N>` prints the effective value, and an opt-in on a tree with no bats or
+pytest suite, or whose `mr_template` has no `## Evidence` block, is ignored with a logged
+reason. Then plans schedule no whole-suite run before step 14, and steps 9-11 run only
+targeted and affected tests (`docs/affected-tests.md`); draftmr's run stays. While step
+16 is pending, review defers its re-run and re-stamp: a fix runs its affected tests, and
+a merge-forward runs `rebaseline.sh` at once. The redmr pass about to mark step 16 runs
+the stamper and, when it refuses on the artifact or the newest artifact is red, re-runs
+the suite and stamps again. A red final run stops step 16 and logs
+`final suite run red at <sha7> (<counts>); step 16 not advanced`; statusreport's
+`failed_redteam` detector does not see that line. preship does not stamp: it checks this block, and a check
 that rewrote its own input would pass on its own output; the preship verifier is
 forbidden to run the stamper. A commit made by hand elsewhere is still failed by
 preship, whose suite-line mismatch names the stamper (a CRLF line names #849

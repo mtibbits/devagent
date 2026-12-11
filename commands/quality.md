@@ -23,11 +23,21 @@ Per `commands/draft.md`.
 First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`. On any non-zero exit, print its stderr verbatim and STOP: no further step, no checklist write, no log line, no completion handoff. Exit 11 is a quarantine (wait for the operator); 9 and 10 are trust refusals. Exit 15 is an ambiguous bare issue number: when a person is present, ask which listed issue was meant and re-run with the full id; unattended, stop there and write no STUCK. Exit 14 is a bare number that names no issue. A leading all-digits or full issue id is the issue: run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-resolve.sh" '<project>' '<token>' [--origin|--fork]` (only for a token matching `^[A-Za-z0-9._-]+$`) and act on the id it prints; exit 16 means the token starts the note.
 
 1. Resolve `project`, `issue-dir`, `$NOTE`.
-2. Resolve the coding-standards artifact path:
+2. **Suite schedule (#1265).** Before anything else runs, run
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/suite-schedule.sh" <project> <Issue-N>`
+   and log its stderr verbatim when it is not empty. A non-zero exit keeps
+   today's behaviour and logs
+   `suite_schedule: helper failed (rc <n>); every-commit behaviour`. When it
+   prints `final-head` and the active revision block has a draftmr row (step
+   14) that is not `[-]`, run no full suite, whatever asks for it (simplify's
+   reviewers included). Run the affected tests of this step's changes instead
+   (`docs/affected-tests.md`), and fix a red one before the next commit. An
+   explicit operator request still runs the full suite.
+3. Resolve the coding-standards artifact path:
    - `${config.project.<name>.paths.coding_standards}` if set
    - else `<devdoc_dir>/templates/coding_standards.md` if exists
    - else `<plugin_root>/templates/coding_standards.md`
-3. **Zero-diff gate.** Verify the working tree is on the issue's branch,
+4. **Zero-diff gate.** Verify the working tree is on the issue's branch,
    then check for any change since the baseline SHA. Resolve
    `baseline_sha` from `~/.claude/devagent/state/<project>.toml` and
    `source_dir` from config, then:
@@ -49,20 +59,26 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    ```
 
    Otherwise, continue to the simplify pass.
-4. Invoke the `simplify` skill on the changed diff. Put this reporting
+5. Invoke the `simplify` skill on the changed diff. Put this reporting
    rule in its arguments, for every reviewer it dispatches: "Return at most
    8 findings, one line each: file:line, the problem, the fix. Quote no
    code." Each reviewer's reply lands in this session and is re-read on every
    later call; Issue-660's four replies came to about 40K characters.
-5. Read the resolved `coding_standards.md` and check each rule
+   Under item 2's rule, also put in its arguments: "Do not run the full
+   suite; run only the affected tests of a change (`docs/affected-tests.md`)."
+6. Read the resolved `coding_standards.md` and check each rule
    against the changed files.
-6. Apply fixes (or surface them for operator decision per simplify's
+7. Apply fixes (or surface them for operator decision per simplify's
    own halt-and-ask rules).
-7. On completion:
+8. On completion:
 
 ```bash
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" "$ISSUE_DIR" quality "Quality pass: K simplify findings applied, S standards findings applied; note: $NOTE"
 ```
+
+   Under item 2's rule, put the affected-tests clause before `; note:`:
+   `; affected tests at <sha7>: <test files> (green); whole suite deferred to draftmr (suite_schedule: final-head)`,
+   or `; affected tests at <sha7>: none (not run); …` for the empty set.
 
 ## Halt and ask if
 
@@ -77,7 +93,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" "$ISSUE_DIR" quality "Qual
 ## Skipping policy
 
 Auto-skip ONLY on a true zero diff (artifact-only issue — see Workflow
-item 3): mark `[-]`, log, and advance without operator confirmation,
+item 4): mark `[-]`, log, and advance without operator confirmation,
 matching the script-level guards from #3.
 
 For a tiny-but-nonzero diff (< 5 LOC) where no standards apply, do NOT

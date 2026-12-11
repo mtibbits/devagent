@@ -79,6 +79,13 @@ suite_jobs       = 1                           # bats test files run N at a time
                                                # needs GNU parallel on PATH; raise only after
                                                # auditing the suite at file granularity
                                                # (README "Parallel bats")
+# suite_schedule = "final-head"                # optional (#1265): "every-commit" (default) | "final-head";
+                                               # final-head runs the whole suite before ship only at
+                                               # draftmr and at redmr's final pass. It takes effect only
+                                               # when the issue's tree has a bats or pytest suite and
+                                               # mr_template has an ## Evidence block; otherwise steps
+                                               # log why it was ignored (scripts/suite-schedule.sh).
+                                               # Fixes run their affected tests: docs/affected-tests.md
 # watchdog_no_progress_secs = 1800             # optional (#932): this project's limits; see
 # watchdog_telemetry_secs = 300                # "Watchdog limits" below. Examples, not defaults.
 # analyze_silent_secs = 2400                   # the silent window each analyze leg declares; unset =

@@ -43,9 +43,20 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    escalate NOW with `/devagent:revise <project> --retier standard` (restarts
    the issue at draft) rather than at cleanup (24), where the same check refuses
    to close. This beat is ADVISORY — cleanup owns the enforcement.
-4. Invoke `core-document-actual-work` with `$ISSUE_DIR` and
-   `$NOTE`.
-5. The skill writes actualWork.md and calls `scripts/checklist-log.sh`.
+4. **Suite schedule (#1265).** Run
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/suite-schedule.sh" <project> <Issue-N>`
+   and log its stderr verbatim when it is not empty. A non-zero exit keeps
+   today's behaviour and logs
+   `suite_schedule: helper failed (rc <n>); every-commit behaviour`. When it
+   prints `final-head` and the active revision block has a draftmr row (step
+   14) that is not `[-]`, run no full suite, whatever asks for it. If this step
+   changes code or tests, run their affected tests (`docs/affected-tests.md`).
+   An explicit operator request still runs the full suite.
+5. Invoke `core-document-actual-work` with `$ISSUE_DIR` and
+   `$NOTE`. Under item 4's rule, tell it to put the affected-tests clause
+   before `; note:` in its log line, ending
+   `whole suite deferred to draftmr (suite_schedule: final-head)`.
+6. The skill writes actualWork.md and calls `scripts/checklist-log.sh`.
 
 ## Halt and ask if
 

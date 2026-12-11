@@ -559,7 +559,9 @@ the evidence runner the workflow uses for every project.
 
 The canonical runner is `scripts/run-suite.sh`, which runs bats and pytest with
 the hermetic environment baked in and writes the provenance artifact
-`<issue-dir>/analysis/<date>-suite-count.txt` that `preship-evidence.sh` reads:
+`<issue-dir>/analysis/<date>-suite-count.txt` that `preship-evidence.sh` reads. It also
+appends one line per run it starts to `<issue-dir>/analysis/suite-runs.log`: start time,
+head, counts, outcome (`green`, `red` or `aborted`) and wall seconds (#1265):
 
 ```sh
 bash "$CLAUDE_PLUGIN_ROOT/scripts/run-suite.sh" <project> <Issue-N>
@@ -694,8 +696,11 @@ refuses, leaving `mr.md` unchanged, when there is no artifact, when the artifact
 remedy: re-run `run-suite.sh` in the tree being shipped, then the stamper. An
 artifact produced in the WSL clone and stamped from Windows needs
 `--attest-tree 'head=<full sha> dirty=no path=<tree>'`, exactly as preship does.
-draftmr runs the stamper, and review and redmr re-run `run-suite.sh` and then the
-stamper after any commit they make, so the block always names HEAD. Only those three
+draftmr runs the stamper. Under the default `suite_schedule = "every-commit"`, review
+and redmr re-run `run-suite.sh` and then the stamper after any commit they make, so the
+block always names HEAD. A project that sets `suite_schedule = "final-head"` (#1265)
+defers that to one final run at redmr, before preship; `docs/affected-tests.md` says
+which tests each fix runs meanwhile. Only those three
 lines change, and each keeps its own line ending. A CRLF block keeps its CRs, but it
 passes preship on GNU userlands only once #849 lands.
 

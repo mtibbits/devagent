@@ -375,7 +375,8 @@ tracker.
   saves the report as written, and does not advance while a blocking finding
   is open. {refines: SR-15}
 - FR-36: Fixes made for review or red-team findings are new signed-off
-  commits, and the evidence block is stamped again after any such commit.
+  commits, and the evidence block is stamped again after any such commit,
+  or, for a project with `suite_schedule = "final-head"`, once before the redmr step completes.
   {refines: SR-18}
 - FR-37: devagent runs the improve, redmr and preship checks as bound agents
   that cannot write files and return their report for devagent to save. It
@@ -711,7 +712,13 @@ tracker.
   the session pin, and refuses a detached head, a branch that lacks its
   remote's tip, and a checkout that is not the issue's recorded tree. Its
   record names the head, tree, branch, upstream state and platform it
-  measured. {refines: SR-18}
+  measured, and appends each started run's outcome to the issue's run log.
+  {refines: SR-18}
+- FR-146: A project can opt in with `suite_schedule = "final-head"` to run its
+  whole suite before ship only at draftmr and at redmr's final pass. The
+  opt-in takes effect only when the issue's tree has a bats or pytest suite
+  and the project's MR template has an Evidence block; otherwise devagent logs
+  why it was ignored and keeps the default. {refines: SR-18}
 - FR-96: An unattended sync over every project executes and deletes nothing,
   and leaves pending closeout as checklist state. {refines: SR-13}
 - FR-97: devagent's opt-in hooks deny a reflexive destructive git command on

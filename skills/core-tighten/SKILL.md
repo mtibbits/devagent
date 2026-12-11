@@ -50,6 +50,9 @@ After prune, the plan is minimal. Tighten makes it executable:
    every call after.
 4. **Test plan.** Every task has a one-line test plan or an explicit
    "no test, because…" justification. Halt if any task lacks both.
+   When tighten passes `final-head` (#1265), each task's test plan names its
+   targeted tests, the Definition of done names draftmr's run and redmr's final
+   run as the whole-suite check, and no whole-suite run goes before step 14.
 5. **Definition of done.** Append `## Definition of done` mapping
    each Scope > Success criterion to the task(s) that fulfill it.
 6. **Confirm the estimate.** Find the last `Estimate (scope)` line under
