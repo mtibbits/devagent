@@ -160,6 +160,8 @@ devAgent/
 │   │                        #   #1034: suite-shard.sh places test.yml's bats shards by
 │   │                        #   cost from suite-weights.txt (written by suite-timing.sh
 │   │                        #   ci-weights), and suite-gate.sh is the `bats shards` gate
+│   │                        #   #1268: _suite_timing_watch.py, the per-run memory/leftover
+│   │                        #   watcher; suite-memory.txt holds its dated per-file table
 │   ├── pull.sh, branch.sh, commit.sh, ship.sh, mergetoall.sh,
 │   │   cleanup.sh, sync.sh, statusreport.sh, portfolio.sh, doctor.sh,
 │   │   migrate-checklist-numbering.sh (#558/#885 in-flight upgrade),

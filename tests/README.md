@@ -307,3 +307,288 @@ The before-run, 2026-12-06: `7a847c8`, the baseline box (`nproc` 8, i7-6770HQ), 
 jobs, wall 1660 s, rc 0; bats 6209 of 6209, pytest 3512 passed. The after-run, taken at
 the pull request's final head, is in its description; the measured after-tables are a
 follow-up for this section.
+
+## Suite memory
+
+`scripts/ci/suite-timing.sh` also measures what this suite costs in memory, and
+which tests leave processes running (#1268). It only observes: it changes no test,
+no shard and no gate, and it ends a leftover process only to finish its own
+measurement. Linux only.
+
+- `profile --mem auto|cgroup|pss` runs each file, one at a time, under a watcher
+  (`scripts/ci/_suite_timing_watch.py`) and writes one `mem.txt` line per file,
+  plus `leftovers.txt`.
+- `mem-run` does the same for any one command: a whole `run-suite.sh` run, the
+  pytest leg, or a single module.
+- `memreport` ranks the lines by peak; `memtable` writes the data file,
+  `scripts/ci/suite-memory.txt`.
+
+The watcher makes itself a child subreaper, so a process a test leaves behind is
+reparented to it even after `setsid` or `env -i`. No environment marker is needed,
+and none would find an `env -i` process. When the command exits, the watcher gives
+its leftovers one shared deadline, `SUITE_TIMING_LEFTOVER_SECS` (default 30) after
+the command's exit, then ends those still alive (TERM, 1 s, KILL). For each leftover
+it records the command name (never its arguments), how long it outlived the command,
+and whether it exited or was ended.
+
+### Instruments
+
+- **cgroup** (`systemd-run --user --scope`, unprivileged, on a box whose user
+  manager delegates the `memory` controller): `peak` is the scope's
+  `memory.peak`; `anon` and `cache` are the largest sampled `memory.stat` `anon`
+  and `file`; `cache left` is `file` after the leftovers are ended.
+- **pss** (the fallback, and what CI gets): `peak` and `anon` are the largest
+  sampled sums of the process tree's `smaps_rollup` PSS and anonymous memory.
+  There is no page-cache figure.
+- **Both:** `scratch` is the largest sampled size of the `BATS_RUN_TMPDIR`s the
+  run's processes carry, a proxy for the page cache a file's own writes cause;
+  `pump` is the PSS of any `_longrun_pump.py` process. `--series` writes every
+  sample with the host's used and cached memory.
+
+`--mem auto` takes cgroup when a probe scope can read `memory.peak`, and
+otherwise falls back to pss and says why in `meta.txt`.
+
+Blind spots, one per line (the same points head `suite-memory.txt`, from
+`blind_spots` in `scripts/ci/suite-timing.sh`):
+
+- `memory.peak` is a kernel high-water mark that includes page cache, kernel
+  memory and the watcher itself. Never add it to `cache`.
+- A cgroup is charged for a page by the process that first touches it. Page
+  cache that an earlier file, or another process, already filled is not charged
+  again, so `cache` depends on run order.
+- `anon`, `file`, PSS and `scratch` are sampled every `interval_ms` (`scratch` at
+  1 s or more), so a spike shorter than that is missed.
+- PSS splits shared pages among the processes that share them, so the tree
+  undercounts pages shared with outside processes. RSS and the Windows working
+  set count shared pages once per process.
+- The subreaper misses a process started outside the tree (by a service
+  manager, `systemd-run` or D-Bus activation) and one under a nested subreaper.
+- A nested `systemd-run --user --scope` inside an observed run (this suite's
+  own `--mem auto` test is one) moves its processes out of the outer scope.
+- The scratch proxy sees only `BATS_RUN_TMPDIR`, summed over every distinct one
+  seen, nested runs included.
+- A leftover is counted by its topmost process; its children are ended with it
+  but not counted.
+
+### Recipe: native Linux
+
+On a quiet box only: no other session loading it, a 1-minute load under 1.0,
+and no `bats` or `pytest` among `host`'s busiest rows. Record `host` before and
+after. `<out>` is a new, empty directory outside the tree.
+
+`run-suite.sh` always writes `<date>-suite-count.txt` into the analysis
+directory of the issue it is given; no environment variable stops that. A
+measurement run's file can replace that day's real evidence, so copy the
+issue's existing `*-suite-count.txt` files aside before step 3, and afterwards
+move the new ones into `<out>` and put the saved ones back.
+
+```bash
+scripts/ci/suite-timing.sh host
+
+# 1. Per-file profile, cgroup instrument, 200 ms samples.
+SUITE_TIMING_SAMPLE_MS=200 scripts/ci/suite-timing.sh profile --mem cgroup <out>/mprof \
+  $(find tests -maxdepth 1 -name '*.bats' | LC_ALL=C sort)
+scripts/ci/suite-timing.sh memreport <out>/mprof > <out>/report.md
+scripts/ci/suite-timing.sh memtable <out>/mprof "master <sha7> plus <what else>" > scripts/ci/suite-memory.txt
+
+# 2. pytest, one module at a time. This is a different shape from run-suite's
+#    single pytest leg: take the leg's own peak from step 3's series. The env
+#    list and locale are run-suite's; use its interpreter (.venv/bin/python
+#    when the tree has one, else python3).
+py=python3; [ -x .venv/bin/python ] && py=.venv/bin/python
+for m in $(find tests -name 'test_*.py' | LC_ALL=C sort); do
+  scripts/ci/suite-timing.sh mem-run --mem cgroup <out>/py "$m" -- \
+    env -u DEVAGENT_ACTIVE_PROJECT -u DEVAGENT_ACTIVE_ISSUE -u DEVAGENT_SUITE_JOBS \
+      -u DEVAGENT_FETCH_TIMEOUT -u DEVAGENT_COLLECT_TIMEOUT -u DEVAGENT_UNATTENDED \
+      LC_ALL=C.UTF-8 LANG=C.UTF-8 "$py" -m pytest -q -p no:cacheprovider "$m"
+done
+scripts/ci/suite-timing.sh memreport <out>/py
+
+# 3. Whole runs at 3 and then 6 jobs, sampled once a second.
+for n in 3 6; do
+  SUITE_TIMING_SAMPLE_MS=1000 scripts/ci/suite-timing.sh mem-run --mem cgroup \
+    --series <out>/j$n.series <out>/runs native-j$n -- \
+    env DEVAGENT_SUITE_JOBS=$n bash scripts/run-suite.sh devagent <Issue-N>
+done
+scripts/ci/suite-timing.sh memreport <out>/runs
+
+scripts/ci/suite-timing.sh host
+```
+
+The memory per worker is the slope between these two single runs,
+(j6 − j3) / 3, taken twice:
+
+- over the whole run, from `memreport`'s `peak` and `anon`;
+- over the bats leg alone, from the `--series` files (so step 3 needs them): the
+  leg is every sample up to the last one whose `file` column is above 500 MB,
+  and its `peak` and `anon` are that span's largest `tree` and `anon`. The
+  pytest leg, which does not take `DEVAGENT_SUITE_JOBS`, holds the whole run's
+  `anon` peak, so the bats-leg slope is the one that measures a worker.
+
+Report both, with the noise: how far the jobs-invariant pytest leg moved
+between the two runs.
+
+To time the watcher's own overhead, profile a sample of files (every 15th of the
+sorted list) without `--mem` and then with it, after a warm-up pass, alternating
+the order, and compare the per-file walls and the floor.
+
+### Recipe: WSL and Git Bash on a Windows laptop
+
+These runs belong in the operator's own terminal (or a Claude Code session
+started with `CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP=1`), because a
+background suite in an idle session is stopped when Windows runs low on memory.
+Every run follows the same contract:
+
+- **Gate before booting WSL:** `wsl.exe --list --running` shows no running
+  distribution, and no Windows process has `bats` in its command line.
+- **Same VM state for every reading:** `wsl.exe --shutdown`, then boot with a
+  keepalive client (`wsl.exe -e sleep <n>`), then let it settle for 120 s.
+- **Gate at launch:** no `run-suite` or `bats-exec` process inside WSL, and at
+  least 4.0 GB of Windows free memory (`Win32_OperatingSystem.FreePhysicalMemory`),
+  read at the launch itself. Record the free memory before the boot as well.
+- **Floor:** if Windows free memory drops below 1.5 GB during a run, stop it.
+  Write `1` to the `cgroup.kill` file of the directory named in
+  `<out>/running.cgroup` (WSL), or end the recorded root's process tree
+  (Git Bash). Record the run as stopped; never relaunch it unattended.
+- **Windows sampler,** every 2 s: free memory and `vmmemWSL`'s working set and
+  private bytes.
+
+```powershell
+# Idle reading (three times, from the same VM state): vmmemWSL and free memory, then
+# Linux MemAvailable and Cached.
+Get-Process vmmemWSL | Select-Object WorkingSet64, PrivateMemorySize64
+(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory
+wsl.exe -e cat /proc/meminfo
+```
+
+```bash
+# WSL suite run (twice), inside WSL in a worktree of the branch under test, with
+# fd 7 closed (wsl.exe leaks it) and the run detached from the launching shell.
+# run-suite writes the issue's <date>-suite-count.txt: set the existing ones aside
+# first, as in the native recipe.
+exec 7<&-
+setsid env SUITE_TIMING_SAMPLE_MS=1000 scripts/ci/suite-timing.sh mem-run --mem cgroup \
+  --series <out>/wsl.series <out>/runs wsl-j3 -- \
+  env DEVAGENT_SUITE_JOBS=3 bash scripts/run-suite.sh devagent <Issue-N>
+```
+
+```bash
+# Git Bash: the tagged set, with a UTF-8 locale, sampled from PowerShell by the
+# root bash.exe's descendant tree (Win32_Process ParentProcessId and CreationDate).
+export LANG=C.UTF-8 LC_ALL=C.UTF-8
+bash scripts/ci/gitbash-tagged.sh run --jobs 2 <out> $(bash scripts/ci/gitbash-tagged.sh select tests)
+```
+
+The WSL suite's share is the run's peak `vmmemWSL` working set minus the median
+idle working set, in GB, on the Windows side. The spread is the largest share
+minus the smallest. If the spread is more than a third of the mean share, a
+one-third change in the suite's memory cannot be resolved by these readings, and
+the record says so.
+
+### Results (2026-12-07 to 2026-12-08, at ac7e763)
+
+Subject: master 7a847c8 plus the #1268 tool at ac7e763. Native runs: native
+Linux, i7-6770HQ, nproc 8, MemTotal 15.0 GB. Laptop runs: a 16 GB Windows laptop, WSL2
+with `memory=4GB`. Every run below has a dated record in the issue's analysis
+directory (commit, free memory at launch, wall, rc). MB and GB here are
+binary (MiB, GiB).
+
+**Whole runs.**
+
+| run | rc | wall | peak | anon | cache | scratch | pump | left |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| native, jobs 3 | 0 | 2541 s | 1262.9 MB | 247.4 MB | 1008.7 MB | 805.5 MB | 15.9 MB | 0 |
+| native, jobs 6 | 0 | 1745 s | 1270.3 MB | 294.4 MB | 986.1 MB | 805.8 MB | 34.7 MB | 0 |
+
+`pump` is the PSS of `long-run.sh`'s byte pump (`_longrun_pump.py`), part of
+the run and included in `peak`.
+
+Both: bats 6234/6234, pytest 3512 passed. The run's `anon` peak falls in the
+pytest leg (the samples after the bats leg's page cache is released), which
+does not take `DEVAGENT_SUITE_JOBS`. So the memory per worker is the slope of
+the bats leg alone, from the 1 s series:
+
+- bats leg, jobs 3 → 6: sampled tree peak 1247.3 → 1256.8 MB, `anon`
+  151.8 → 248.5 MB.
+- **Memory per worker, (j6 − j3) / 3: about 32 MB of anonymous memory and
+  3 MB of peak over the bats leg** (whole run: 15.7 MB `anon`, 2.5 MB peak).
+  The peak is page cache (about 1 GB, 0.8 GB of it the tests' own scratch
+  directories), and the workers share it.
+- **Noise:** this is one pair of runs. The pytest leg, which does not change
+  with jobs, moved 47 MB in `anon` between them (247.4 → 294.4 MB), about half
+  the bats leg's 96.7 MB difference. By the one-third rule used for WSL below,
+  the per-worker figure is not resolved: the two slopes, 15.7 and 32 MB of
+  anonymous memory, bound it, and another pair of runs is needed to settle it.
+- Going from 3 to 6 jobs cuts the wall by 31% (2541 → 1745 s).
+- The host's used memory peaked at 6.50 GB (j3) and 6.56 GB (j6) of 15.0 GB.
+
+**WSL, jobs 3** (two runs, same VM state, keepalive held):
+
+| run | rc | wall | peak `vmmemWSL` WS | share | free at launch | min free |
+|---|--:|--:|--:|--:|--:|--:|
+| 1 | 0 | 3993 s | 2796 MB | 1.02 GB | 4.54 GB | 3603 MB |
+| 2 | 0 | 4006 s | 2263 MB | 0.50 GB | 5.86 GB | 4197 MB |
+
+Median idle working set: 1747 MB (three settled readings, 1730-1768 MB).
+**Share 0.76 GB mean, spread 0.52 GB; walls 3993-4006 s, spread 13 s.** The
+spread is more than a third of the mean, so a one-third change in the WSL
+suite's share cannot be resolved by these readings. Inside Linux the same two
+runs repeat: tree peak 1.62 GB both times, `file` 1.32 GB both times, `anon`
+233 / 304 MB, the byte pump 17.6 / 11.8 MB. The spread comes from the Windows
+side's working set.
+
+**Git Bash, tagged set, jobs 2:** wall 6973 s; the run's process tree peaked at
+376 MB working set and 233 MB private bytes, with up to 39 processes; Windows
+free memory went from 5729 MB to a minimum of 4453 MB. 31 of 32 files passed;
+the one failure is `devdoc-sync.bats`'s known Git Bash wall-clock flake (#1210),
+outside this change.
+
+**Top 20 files by peak** (native, cgroup, one file at a time):
+
+| file | peak MB | anon MB | cache MB | scratch MB |
+|---|--:|--:|--:|--:|
+| lib_active.bats | 243.6 | 196.3 | 1.6 | 0.3 |
+| plugin-validate.bats | 178.7 | 151.2 | 1.4 | 0.0 |
+| sow-release.bats | 168.6 | 34.6 | 122.9 | 110.9 |
+| question-state.bats | 152.2 | 27.5 | 114.8 | 103.7 |
+| preship-preflight.bats | 143.8 | 24.6 | 108.5 | 99.2 |
+| suite-timing.bats | 125.5 | 112.5 | 8.3 | 16.1 |
+| next.bats | 117.4 | 29.2 | 78.4 | 70.1 |
+| disk-issue.bats | 116.9 | 24.4 | 33.5 | 24.1 |
+| _toml.bats | 105.4 | 24.2 | 0.5 | 0.0 |
+| watchdog-dispatch.bats | 85.5 | 24.3 | 54.5 | 49.5 |
+| hold-guards.bats | 81.0 | 32.6 | 48.4 | 43.5 |
+| portfolio.bats | 77.9 | 59.6 | 2.2 | 0.6 |
+| doctor-capacity.bats | 74.3 | 33.3 | 34.3 | 27.3 |
+| watchdog-fire.bats | 72.0 | 38.2 | 29.2 | 20.1 |
+| doctor-prereqs.bats | 65.9 | 30.0 | 0.4 | 0.0 |
+| backend-contract.bats | 62.9 | 52.1 | 8.0 | 5.3 |
+| floor-pull.bats | 61.9 | 27.5 | 25.6 | 22.3 |
+| next-hold.bats | 60.4 | 30.8 | 30.3 | 27.3 |
+| lib_question.bats | 58.7 | 46.9 | 0.4 | 0.0 |
+| backend-github.bats | 57.2 | 22.1 | 4.4 | 3.6 |
+
+All 296 files are in `scripts/ci/suite-memory.txt`.
+
+**Files that leave a process running: none.** No file of the 296 left a
+process, and neither whole native run did.
+
+**Page cache:** summed over the 296 files, `cache` is 999.7 MB and `cache
+left` is 2.0 MB (top: plugin-validate.bats 1.4 MB, actuals.bats 0.4 MB); the
+scratch proxy sums to 779.8 MB (top: sow-release.bats 110.9 MB,
+question-state.bats 103.7 MB, preship-preflight.bats 99.2 MB). The files' page
+cache is their own scratch writes, and it is released when they end.
+
+**pytest:** the leg in a whole run peaked at 292.7 MB (jobs 3) and 317.2 MB
+(jobs 6), `anon` 247.4 / 294.4 MB. Heaviest modules run alone:
+test_chars.py 292.9 MB, test_cost_report.py 95.6 MB, test_portfolio.py
+95.4 MB, test_actuals.py 81.6 MB, test_archive_transcripts.py 78.2 MB.
+
+**Overhead:** with `--mem cgroup` at 200 ms, the median per-file wall rises by
+66 ms (20 files, two alternated pairs after a warm-up), and the floor control's
+wall is unchanged (766 / 765 ms and 763 / 763 ms). The watcher's own memory
+peaks at 17.4 MB (`self_kb` 17824).
+
+**Instruments, as used:** native cgroup at 200 ms (profile) and 1000 ms (whole
+runs); WSL cgroup at 1000 ms; the Windows sampler at 2 s, its own working set
+peaking at 115-148 MB. Their blind spots are listed above.
