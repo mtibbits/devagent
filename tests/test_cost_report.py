@@ -2895,8 +2895,11 @@ def test_cli_time_outputs_match_pre_1167_goldens(tmp_path):
 # scripts/next.sh and scripts/run-suite.sh rows use this repo's root as `<dir>`.
 
 ROOT = str(REPO)
-HEREDOC_COMMIT = "git commit -F - <<'EOF'\nfix: don't break the suite\nEOF\n"
-SUB_HEREDOC_COMMIT = "git commit -m \"$(cat <<'EOF'\nfix the suite runner\n1) don't retry\nEOF\n)\""
+# Bodies pinned so the skip is load-bearing (Task 7 M2): unskipped, `suite` is a standalone word before the
+# apostrophe in a top-level segment, and inside $(…) the apostrophe comes before the unbalanced `)`, so an
+# unskipped body swallows everything after it.
+HEREDOC_COMMIT = "git commit -F - <<'EOF'\nfix the suite runner: don't retry\nEOF\n"
+SUB_HEREDOC_COMMIT = "git commit -m \"$(cat <<'EOF'\nfix the suite runner\ndon't retry 1)\nEOF\n)\""
 P = pytest.param
 
 KIND_ROWS = [
