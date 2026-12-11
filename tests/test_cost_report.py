@@ -2878,3 +2878,135 @@ def test_cli_time_outputs_match_pre_1167_goldens(tmp_path):
     ovh = _cli("--transcripts", _overhead_fixture(tmp_path), "--summary", "--time")
     assert ovh.returncode == 0, ovh.stderr
     assert _strip_1167_text(ovh.stdout) == GOLDEN_OVH_TIME_SUMMARY
+
+
+# Task 2: the command classifier. Rows are the issue's AC commands, copied verbatim with
+# `…`, `<repo>` and `<dir>` as /w/p, `<sha>` as 0a1b2c3 and `<branch>` as b; the
+# scripts/next.sh and scripts/run-suite.sh rows use this repo's root as `<dir>`.
+
+ROOT = str(REPO)
+HEREDOC_COMMIT = "git commit -F - <<'EOF'\nfix: don't break the suite\nEOF\n"
+SUB_HEREDOC_COMMIT = "git commit -m \"$(cat <<'EOF'\nfix the suite runner\n1) don't retry\nEOF\n)\""
+P = pytest.param
+
+KIND_ROWS = [
+    # Kinds
+    P("bats tests/x.bats", "", "tests", id="fg-bats"),
+    P("H=$(git rev-parse HEAD); MSYS_NO_PATHCONV=1 wsl.exe bash -l /w/p/t9-wsl-suite.sh $H", "", "tests",
+      id="bg-t9-wsl-suite"),
+    P(f"bash {ROOT}/scripts/run-suite.sh", "", "tests", id="run-suite"),
+    P('cd x && H=$(git rev-parse HEAD) && wsl.exe bash -l /w/p/t1002-wsl.sh "$H" suite | grep /w/p',
+      "/w/p full suite (run-suite) stages", "tests", id="monitor-t1002"),
+    P("tail -f x.log", "log lines", "other", id="monitor-no-row"),
+    P("gh pr checks 9 --watch", "", "ci", id="gh-pr-checks"),
+    P("for r in 1 2; do gh run watch $r; done", "", "ci", id="gh-run-watch-loop"),
+    P("while true; do s=$(gh run list --branch b --json status); sleep 30; done", "", "ci", id="monitor-gh-run-list"),
+    P(f"bash {ROOT}/scripts/next.sh", "", "devagent", id="next-sh"),
+    P("git status", "", "git", id="git-status"),
+    P("git add tests/x.bats", "", "git", id="git-add-bats"),
+    P('git commit -m "fix suite"', "", "git", id="git-commit-suite"),
+    P(HEREDOC_COMMIT + "bats tests/x.bats", "", "tests", id="heredoc-commit-then-bats"),
+    P(HEREDOC_COMMIT.rstrip("\n"), "", "git", id="heredoc-commit-alone"),
+    # Real suite commands
+    P("python -m pytest -q", "", "tests", id="pytest"),
+    P("python -X utf8 -m pytest -q", "", "tests", id="pytest-utf8"),
+    P("CI=1 python -m pytest -q -rs tests/x.py", "", "tests", id="pytest-ci-env"),
+    P("timeout 590 python3 -m pytest -q", "", "tests", id="pytest-timeout"),
+    P("export LC_ALL=C.UTF-8; time bats tests/x.bats", "", "tests", id="time-bats"),
+    P("time (bats tests/x.bats > out.txt)", "", "tests", id="time-subshell-bats"),
+    P("H=$(git rev-parse HEAD); bats tests/x.bats", "", "tests", id="assign-then-bats"),
+    P("wsl.exe -e bash -lc 'bash /w/p/t727-wsl-suite.sh 0a1b2c3'", "", "tests", id="wsl-e-bash-lc"),
+    P("MSYS_NO_PATHCONV=1 wsl.exe bash -l /w/p/t1002-wsl.sh 0a1b2c3 suite 2>&1 | grep /w/p", "", "tests",
+      id="t1002-suite-word"),
+    P("bash /w/p/t885.sh bats tests/a.bats", "", "tests", id="t885-bats"),
+    P("npm run test:unit", "", "tests", id="npm-run-test-unit"),
+    P("cd /w/p/gantry; git check-attr eol -- x; python -m pytest tests/", "", "tests", id="gantry-pytest"),
+    P("git commit -m x && wsl.exe bash -l /w/p/t782-wsl.sh 0a1b2c3 files tests/state.bats", "", "tests", id="t782"),
+    P("git commit -m x && /w/p/run.sh '/w/p'", "Commit fixes and rerun full suite", "tests", id="commit-rerun-desc"),
+    P("wsl.exe bash -l /w/p/wb.sh t1 tests/a.bats", "Run backend suites in WSL", "tests", id="wb-backend-suites"),
+    P("wsl.exe bash -l /w/p/t713-wsl.sh 0a1b2c3", "Re-run full suite in WSL", "tests", id="t713"),
+    P("wsl.exe bash -l /w/p/t601-wsl.sh 0a1b2c3 b matrix", "Issue-601 17-row mutation matrix (WSL)", "tests",
+      id="t601-matrix"),
+    P("bash /w/p/t950-mutrun.sh /w/p python /w/p", "Run all mutation rows in Git Bash at tip", "tests", id="t950-mutrun"),
+    P("while true; do s=$(gh run view 1 --json status); sleep 30; done", "CI run (git bash + test suite) on PR #1",
+      "ci", id="ci-run-desc-not-tests"),
+    # Not matched
+    P("sed -n 1,40p scripts/run-suite.sh", "", "other", id="sed-run-suite"),
+    P("sed -n 1,9p scripts/next.sh", "", "other", id="sed-next"),
+    P("grep -n pytest CONTRIBUTING.md", "", "other", id="grep-pytest"),
+    P("command -v bats", "", "other", id="command-v-bats"),
+    P("make 2>&1 | tee run-suite.log", "", "other", id="make-tee"),
+    P("cd /w/p/devagent && ls", "", "other", id="cd-ls"),
+    P("cat out.txt", "Read run-suite failure output", "other", id="cat-desc"),
+    P('[ -f tests/x.bats ] && git commit -m "add tests"', "Commit the new tests", "git", id="test-bracket-commit"),
+]
+
+
+@pytest.mark.parametrize("command,description,expected", KIND_ROWS)
+def test_command_kind_rows(command, description, expected):
+    assert cr.command_kind(command, description) == expected
+
+
+EXTRA_ROWS = [
+    P('jq -e x <<<"$s"; bats t.bats', "", "tests", id="here-string"),
+    P("# bats\nls", "run suite", "other", id="comment-then-read"),
+    P("bats \\\ntests/x.bats", "", "tests", id="continuation"),
+    P("bash /w/scripts/no-such.sh", "", "other", id="no-such"),
+    P("bash /w/myscripts/next.sh", "", "other", id="myscripts"),
+    P("cp scripts/lib/_toml.py /tmp/x", "", "devagent", id="cp-toml"),
+    P("env FOO=1 nohup bats x.bats", "", "tests", id="env-nohup"),
+    P("npm test", "", "tests", id="npm-test"),
+    P("cargo test -q", "", "tests", id="cargo-test"),
+    P("go test ./...", "", "tests", id="go-test"),
+    P("ctest -j4", "", "tests", id="ctest"),
+    P("bash tests/run", "", "tests", id="tests-run"),
+    P("python3 tests/test_x.py", "", "tests", id="test-file-py"),
+    P("glab ci status", "", "ci", id="glab-ci"),
+    P(f"gh pr checks 1 && bash {ROOT}/scripts/next.sh", "", "ci", id="ci-before-devagent"),
+    P(f"bash {ROOT}/scripts/run-suite.sh && gh pr checks 1", "", "tests", id="tests-before-ci"),
+    P("wsl.exe -d Ubuntu -- bash -lc 'bats t.bats'", "", "tests", id="wsl-d"),
+    P("x=$(bats t.bats)", "", "other", id="subst-decides-nothing"),
+    P("wsl.exe bash -l /w/t1.sh", "RE-RUN FULL SUITE", "tests", id="desc-case"),
+    P("make", "testing", "other", id="desc-words-whole"),
+    P(SUB_HEREDOC_COMMIT, "", "git", id="sub-heredoc-commit"),
+    P(SUB_HEREDOC_COMMIT + " && bats tests/x.bats", "", "tests", id="sub-heredoc-commit-then-bats"),
+    P('for f in tests/*.bats; do git add "$f"; done', "", "git", id="for-loop-head"),
+]
+
+
+@pytest.mark.parametrize("command,description,expected", EXTRA_ROWS)
+def test_command_kind_extra_rows(command, description, expected):
+    assert cr.command_kind(command, description) == expected
+
+
+@pytest.mark.parametrize("command,expected", [
+    (r"bash C:\src\devAgent\scripts\next.sh", "devagent"),
+    ("git status", "git"),
+], ids=["ps-backslash-path", "ps-git"])
+def test_command_kind_powershell_rows(command, expected):
+    assert cr.command_kind(command, "", powershell=True) == expected
+
+
+def test_split_segments_and_substitutions():
+    segs, subs = cr._split("a && b || c; d | e\n(f)")
+    assert segs == [["a"], ["b"], ["c"], ["d"], ["e"], ["f"]]
+    assert subs == []
+    segs, _ = cr._split('echo "x && y"')
+    assert segs == [["echo", "x && y"]]
+    segs, _ = cr._split(HEREDOC_COMMIT + "bats tests/x.bats")
+    assert segs == [["git", "commit", "-F", "-"], ["bats", "tests/x.bats"]]
+    segs, subs = cr._split("H=$(git rev-parse HEAD); echo `date`")
+    assert segs == [["H=$()"], ["echo", "$()"]]
+    assert subs == ["git rev-parse HEAD", "date"]
+
+
+@pytest.mark.parametrize("command", [
+    "$(" * 25_000,
+    '"' * 10_001,
+    "cat <<EOF\n" + "x" * 50_000,
+], ids=["unclosed-subst", "unbalanced-quotes", "unterminated-heredoc"])
+def test_command_kind_hostile_input_linear(command):
+    import time
+    t0 = time.perf_counter()
+    assert cr.command_kind(command, "") in cr.KINDS
+    assert time.perf_counter() - t0 < 1.0

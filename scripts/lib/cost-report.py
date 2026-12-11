@@ -376,6 +376,330 @@ def parse_ts(s) -> float | None:
     return dt.timestamp() if dt.tzinfo is not None else None
 
 
+# --- Wait kinds (#1167): what a busy interval was, by the call it closes ---------------------------
+
+KINDS = ("model", "tests", "ci", "devagent", "git", "agents", "other")
+# A segment whose first word (path-stripped) is a read or a check matches no row.
+READS = frozenset({"cd", "cat", "sed", "head", "tail", "grep", "rg", "ls", "wc", "diff", "find", "echo", "printf",
+                   "export", "command", "which", "type", "[", "[[", "test"})
+# Leading shell keywords skipped; elif, fi, done and esac fill a gap in the issue's list.
+KEYWORDS = frozenset({"do", "then", "else", "if", "while", "until", "!", "elif", "fi", "done", "esac"})
+# A loop or case header (`for f in tests/*.bats`) matches no row.
+LOOP_HEADS = frozenset({"for", "case", "select"})
+# Leading wrappers skipped, with how many argument words follow each.
+WRAPPERS = {"time": 0, "nohup": 0, "env": 0, "timeout": 1}
+TEST_WORDS = frozenset({"bats", "pytest", "ctest", "suite"})
+DESC_WORDS = frozenset({"suite", "suites", "bats", "pytest", "ctest", "test", "tests", "mutation", "mutants", "matrix"})
+GH_CI = (("pr", "checks"), ("run", "watch"), ("run", "view"), ("run", "list"))
+TEST_FILE = re.compile(r"(?:.+\.bats|test_.+\.py)\Z")
+ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+NPM_TEST = re.compile(r"test(?::.*)?\Z")
+# How deep a `bash -c` string inside a `bash -c` string is still split.
+_INNER_DEPTH = 4
+
+
+class _Ctx:
+    """One tokenizer context: the command itself, a $(…) or a backtick substitution."""
+    __slots__ = ("kind", "segments", "words", "buf", "started", "dq", "depth", "start")
+
+    def __init__(self, kind: str, start: int = 0):
+        self.kind, self.start = kind, start
+        self.segments: list[list[str]] = []
+        self.words: list[str] = []
+        self.buf: list[str] = []
+        self.started = self.dq = False
+        self.depth = 0
+
+    def end_word(self):
+        if self.buf or self.started:
+            self.words.append("".join(self.buf))
+        self.buf, self.started = [], False
+
+    def end_segment(self):
+        self.end_word()
+        if self.words:
+            self.segments.append(self.words)
+        self.words = []
+
+
+_DELIM_END = frozenset(" \t\r\n;|&()<>")
+
+
+def _heredoc(s: str, i: int) -> tuple[int, str, bool]:
+    """At s[i:] == '<<' (not '<<<'): (index after the delimiter, delimiter, strip leading tabs)."""
+    n, j = len(s), i + 2
+    strip = j < n and s[j] == "-"
+    j += strip
+    while j < n and s[j] in " \t":
+        j += 1
+    if j < n and s[j] in "'\"":
+        k = s.find(s[j], j + 1)
+        k = n if k < 0 else k
+        return k + 1, s[j + 1:k], strip
+    k = j
+    while k < n and s[k] not in _DELIM_END:
+        k += 1
+    return k, s[j:k].replace("\\", ""), strip
+
+
+def _skip_bodies(s: str, i: int, pending: list) -> int:
+    """Skip the here-document bodies opened on the line just ended; i starts the next line."""
+    n = len(s)
+    for delim, strip in pending:
+        while i < n:
+            j = s.find("\n", i)
+            end = n if j < 0 else j
+            line = s[i:end].rstrip("\r")
+            i = n if j < 0 else j + 1
+            if (line.lstrip("\t") if strip else line) == delim:
+                break
+    pending.clear()
+    return i
+
+
+def _scan(command: str, powershell: bool = False):
+    """One pass over a command: (segments, top-level substitution spans, every substitution's segments).
+
+    Quotes are respected; $(…) (nesting counted) and backticks, inside "…" too, are cut out and leave
+    the word `$()`; a here-document body is skipped, one opened inside a $(…) as well; backslash-newline
+    joins lines; an unquoted `#` starting a word comments to end of line. Segments split on unquoted
+    &&, ||, &, ;, |, newline, ( and ). With powershell, a backslash is literal, a backtick escapes the
+    next character and only $(…) substitutes. Linear in the command's length: an explicit stack, no
+    regex over the whole command.
+    """
+    s, n = command, len(command)
+    root = _Ctx("top")
+    stack = [root]
+    pending: list = []
+    spans: list[tuple[int, int]] = []
+    sub_segments: list[list[str]] = []
+    esc = "`" if powershell else "\\"
+
+    def push(kind: str, start: int):
+        ctx.buf.append("$()")
+        ctx.started = True
+        stack.append(_Ctx(kind, start))
+
+    def pop(end: int):
+        child = stack.pop()
+        child.end_segment()
+        sub_segments.extend(child.segments)
+        if len(stack) == 1:
+            spans.append((child.start, end))
+
+    i = 0
+    while i < n:
+        ctx = stack[-1]
+        c = s[i]
+        if ctx.dq:
+            if c == '"':
+                ctx.dq = False
+                i += 1
+            elif c == esc and i + 1 < n:
+                nxt = s[i + 1]
+                if powershell or nxt in '"\\$`':
+                    ctx.buf.append(nxt)
+                elif nxt != "\n":
+                    ctx.buf += (c, nxt)
+                i += 2
+            elif c == "$" and s.startswith("(", i + 1):
+                push("sub", i + 2)
+                i += 2
+            elif c == "`" and not powershell:
+                push("bt", i + 1)
+                i += 1
+            else:
+                ctx.buf.append(c)
+                i += 1
+            continue
+        if ctx.kind == "bt" and c == "`":
+            pop(i)
+            i += 1
+        elif c == esc:
+            if i + 1 < n and s[i + 1] != "\n":
+                ctx.buf.append(s[i + 1])
+                ctx.started = True
+            i += 2
+        elif c == "'":
+            k = s.find("'", i + 1)
+            k = n if k < 0 else k
+            ctx.buf.append(s[i + 1:k])
+            ctx.started = True
+            i = k + 1
+        elif c == '"':
+            ctx.dq = ctx.started = True
+            i += 1
+        elif c == "$" and s.startswith("(", i + 1):
+            push("sub", i + 2)
+            i += 2
+        elif c == "`":   # bash only: in PowerShell the backtick is esc, handled above
+            push("bt", i + 1)
+            i += 1
+        elif c == "#" and not ctx.buf and not ctx.started:
+            k = s.find("\n", i)
+            i = n if k < 0 else k
+        elif c in " \t\r":
+            ctx.end_word()
+            i += 1
+        elif c == "\n":
+            ctx.end_segment()
+            i = _skip_bodies(s, i + 1, pending) if pending else i + 1
+        elif c in ";|":
+            ctx.end_segment()
+            i += 1
+        elif c == "&":
+            if (ctx.buf and ctx.buf[-1] in "<>") or s.startswith(">", i + 1):
+                ctx.buf.append(c)
+            else:
+                ctx.end_segment()
+            i += 1
+        elif c == "(":
+            if ctx.kind == "sub":
+                ctx.depth += 1
+            ctx.end_segment()
+            i += 1
+        elif c == ")":
+            if ctx.kind == "sub" and ctx.depth == 0:
+                pop(i)
+            else:
+                ctx.depth = max(0, ctx.depth - 1)
+                ctx.end_segment()
+            i += 1
+        elif c == "<" and s.startswith("<<", i) and not s.startswith("<<<", i):
+            ctx.end_word()
+            i, delim, strip = _heredoc(s, i)
+            if delim:
+                pending.append((delim, strip))
+        elif c == "<" and s.startswith("<<<", i):
+            ctx.buf.append("<<<")
+            i += 3
+        else:
+            ctx.buf.append(c)
+            i += 1
+    while len(stack) > 1:
+        pop(n)
+    root.end_segment()
+    return root.segments, spans, sub_segments
+
+
+def _split(command: str, powershell: bool = False) -> tuple[list[list[str]], list[str]]:
+    """(segments, the top-level substitutions' text): _scan's segments, each a list of unquoted words."""
+    segments, spans, _ = _scan(command, powershell)
+    return segments, [command[a:b] for a, b in spans]
+
+
+_SCRIPTS: frozenset[str] | None = None
+
+
+def _devagent_scripts() -> frozenset[str]:
+    """Each *.sh and *.py under this plugin's scripts/ dir, as its path relative to that dir (next.sh, lib/_toml.py)."""
+    global _SCRIPTS
+    if _SCRIPTS is None:
+        root = Path(__file__).resolve().parents[1]
+        _SCRIPTS = frozenset(p.relative_to(root).as_posix() for pat in ("*.sh", "*.py") for p in root.rglob(pat))
+    return _SCRIPTS
+
+
+def _base(word: str) -> str:
+    """A word with any leading path stripped, on / and on \\."""
+    return word.replace("\\", "/").rsplit("/", 1)[-1]
+
+
+def _lead(seg: list[str]) -> list[str]:
+    """A segment with its leading assignments, shell keywords and wrappers (and their arguments) skipped."""
+    i = 0
+    while i < len(seg):
+        w = seg[i]
+        if ASSIGNMENT.match(w) or w in KEYWORDS:
+            i += 1
+        elif w in WRAPPERS:
+            i += 1 + WRAPPERS[w]
+        else:
+            break
+    return seg[i:]
+
+
+def _expand(seg: list[str], depth: int, out: list, subs: list):
+    """Rules 2-3: skip leading words; a `bash -c|-lc` string (also after `wsl.exe -e` or
+    `wsl.exe -d <distro> --`) is split and its segments replace this one."""
+    while True:
+        seg = _lead(seg)
+        if not seg:
+            return
+        head = _base(seg[0])
+        if head == "wsl.exe" and len(seg) > 1 and seg[1] == "-e":
+            seg = seg[2:]
+        elif head == "wsl.exe" and len(seg) > 3 and seg[1] == "-d" and seg[3] == "--":
+            seg = seg[4:]
+        elif head == "bash" and len(seg) > 2 and seg[1] in ("-c", "-lc") and depth < _INNER_DEPTH:
+            inner, _, inner_subs = _scan(seg[2])
+            subs.extend(inner_subs)
+            for s in inner:
+                _expand(s, depth + 1, out, subs)
+            return
+        else:
+            out.append(seg)
+            return
+
+
+def _devagent_path(word: str) -> bool:
+    """A word whose suffix, starting the word or right after a /, is scripts/<a devagent script>."""
+    w = word.replace("\\", "/")
+    scripts = _devagent_scripts()
+    i = w.find("scripts/")
+    while i >= 0:
+        if (i == 0 or w[i - 1] == "/") and w[i + 8:] in scripts:
+            return True
+        i = w.find("scripts/", i + 1)
+    return False
+
+
+def _segment_kinds(seg: list[str]) -> set[str] | None:
+    """Rules 4-6 for one expanded segment: None for a read or check, else the kinds it matches (empty: unmatched)."""
+    head = _base(seg[0])
+    if head in READS or head in LOOP_HEADS:
+        return None
+    if head == "git":
+        return {"git"}
+    if head == "gh":
+        return {"ci" if tuple(seg[1:3]) in GH_CI else "git"}
+    base = [_base(w) for w in seg]
+    kinds = set()
+    for k, (w, b) in enumerate(zip(seg, base)):
+        nxt = base[k + 1] if k + 1 < len(base) else None
+        if (b in TEST_WORDS or (b.endswith((".sh", ".py", ".bash")) and "suite" in b) or w.endswith("tests/run")
+                or TEST_FILE.match(b) or (b in ("npm", "cargo", "go") and nxt == "test")
+                or (b == "npm" and nxt == "run" and k + 2 < len(base) and NPM_TEST.match(base[k + 2]))):
+            kinds.add("tests")
+        if b == "glab" and nxt == "ci":
+            kinds.add("ci")
+        if _devagent_path(w):
+            kinds.add("devagent")
+    return kinds
+
+
+def command_kind(command: str, description: str, powershell: bool = False) -> str:
+    """The kind of a Bash, PowerShell or Monitor command: tests, ci, devagent, git or other (the issue's rules)."""
+    segments, _, sub_segments = _scan(command, powershell)
+    expanded: list[list[str]] = []
+    for seg in segments:
+        _expand(seg, 0, expanded, sub_segments)
+    matched: set[str] = set()
+    unmatched = False
+    for seg in expanded:
+        kinds = _segment_kinds(seg)
+        if kinds is not None:
+            matched |= kinds
+            unmatched = unmatched or not kinds
+    for seg in sub_segments:
+        seg = _lead(seg)
+        if len(seg) > 1 and _base(seg[0]) == "gh" and (seg[1] == "run" or tuple(seg[1:3]) == ("pr", "checks")):
+            matched.add("ci")
+    if unmatched and "ci" not in matched and DESC_WORDS.intersection(re.findall(r"\w+", description.lower())):
+        matched.add("tests")
+    return next((k for k in ("tests", "ci", "devagent", "git") if k in matched), "other")
+
+
 class TimeRules:
     """The three time-rule parameters, in seconds."""
     __slots__ = ("idle_gap", "tool_gap", "attention_cap")
