@@ -10,6 +10,9 @@
 # the operator that `where` and `status` print, and the perform for a caller
 # that holds the lock.
 #
+# #1279: hooks/lib/rehydrate.sh re-spells where.sh's question readers; change both
+# together (tests/session-rehydrate-equiv.bats compares them).
+#
 # Sourced only. Sourcing prints nothing and sets no shell option. Every
 # function returns a status and never exits. Requires paths.sh, io.sh and
 # checklist.sh (stuck_header_value, stuck_kind, stuck_render);

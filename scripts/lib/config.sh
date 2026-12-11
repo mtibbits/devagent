@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # scripts/lib/config.sh — read ~/.claude/devagent/config.toml.
 # Requires paths.sh and io.sh sourced first.
+# #1279: hooks/lib/rehydrate.sh answers where.sh's config reads (_toml.py where-read)
+# and expand_tilde; change both together (tests/session-rehydrate-equiv.bats).
 
 _config_toml() {
   local _root

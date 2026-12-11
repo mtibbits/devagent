@@ -23,6 +23,12 @@
 # bench_stats <µs…>
 #   Prints "<median> <spread> <min> <max>" in ms with one decimal; spread is
 #   (max - min) / 2.
+#
+# bench_fixture_config
+#   Prints the generated 14-project, ~900-line config.toml fixture that
+#   tests/tools/hook-bench.sh (#1234) and tests/tools/session-bench.sh (#1279)
+#   time against when no --config is given. Moved verbatim out of
+#   hook-bench.sh: its bytes are part of both benches' "fixture" figures.
 
 bench_unset_args() {
   local _n
@@ -58,4 +64,15 @@ bench_stats() {
       if (NR % 2) med = v[(NR + 1) / 2]; else med = (v[NR / 2] + v[NR / 2 + 1]) / 2
       printf "%.1f %.1f %.1f %.1f\n", med / 1000, (v[NR] - v[1]) / 2000, v[1] / 1000, v[NR] / 1000
     }'
+}
+
+bench_fixture_config() {
+  local i j
+  printf '[defaults]\nchecklist_template = "standard"\nuse_worktree = true\n\n'
+  for i in $(seq 1 14); do
+    printf '[project.p%02d]\nsource_dir = "/src/p%02d"\ndevdoc_dir = "/doc/p%02d"\ndefault_baseline = "origin/main"\n' "$i" "$i" "$i"
+    for j in $(seq 1 40); do printf 'setting_%02d = "value %02d for project %02d"\n' "$j" "$j" "$i"; done
+    printf '\n[project.p%02d.issue_source]\nbackend = "github"\nrepo = "o/p%02d"\ndir_prefix = "Issue-"\n' "$i" "$i"
+    printf '\n[project.p%02d.code_source]\nbackend = "github"\nupstream = "o/p%02d"\nfork = "f/p%02d"\n\n' "$i" "$i" "$i"
+  done
 }

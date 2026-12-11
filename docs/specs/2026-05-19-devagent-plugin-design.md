@@ -3863,6 +3863,19 @@ identity, never string comparison), which is unchanged and governs scripts until
   session context when a project resolves (env pin → pointer → single-configured
   fallback). The NO-OP path is load-bearing — SessionStart fires for every session in
   every repo, so no resolvable project / a where.sh error prints NOTHING and exits 0.
+  Since #1279 the report is rendered in process by `hooks/lib/rehydrate.sh`
+  (`rehydrate_render`): bash builtins plus ONE `python3` start, `_toml.py where-read
+  <config> <project> <state|->`, which answers every TOML read the report needs
+  (project configured, `devdoc_dir`, `active_issue`, `issue_dir`, the `[parked]`
+  keys) in six TAB-separated records through the same readers as `get` and
+  `list-keys`. Its output is where.sh's stdout byte for byte. Any input it does not
+  fully understand makes it DEFER (the hook runs where.sh as before): its header lists
+  the triggers, and a missing or unsourceable renderer defers too. Its own error
+  (where-read failing, a malformed record set) is silent. Nothing is kept between
+  runs, so every input change shows at the next session start. The renderer re-spells
+  where.sh's readers; its header names each twin, and
+  `tests/session-rehydrate-equiv.bats` compares the two at run time and asserts the
+  path each fixture takes.
 - `preship-dirty-tree.sh` (`preship_dirty_tree`, #457) — **PostToolUse**/Bash,
   `command`-type (deterministic — NOT a Stop hook, which fires every turn; NOT a
   `prompt`-type LLM hook). When ship.sh is the PROGRAM of a Bash-TOOL call
