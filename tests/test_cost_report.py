@@ -1629,7 +1629,7 @@ def test_cli_time_summary_lines(tmp_path):
     d = _time_fixture(tmp_path / "timefix")
     run = _cli("--transcripts", d, "--summary", "--time")
     assert run.returncode == 0, run.stderr
-    assert run.stdout.splitlines() == [RULE_LINE, ALPHA_COST, ALPHA_TIME, BETA_COST, BETA_TIME]
+    assert _strip_1167_text(run.stdout).splitlines() == [RULE_LINE, ALPHA_COST, ALPHA_TIME, BETA_COST, BETA_TIME]
 
 
 def test_cli_time_project_issue_prints_side_pair(tmp_path):
@@ -1637,7 +1637,9 @@ def test_cli_time_project_issue_prints_side_pair(tmp_path):
     _draft_session(d)
     run = _cli("--transcripts", d, "--project", "alpha", "--issue", "4", "--summary", "--time")
     assert run.returncode == 0, run.stderr
-    out = run.stdout.splitlines()
+    kinds = [ln.split(":")[0] for ln in run.stdout.splitlines() if " busy by kind: " in ln]
+    assert kinds == ["alpha/Issue-4 busy by kind", "(no project)/Issue-4 busy by kind"]   # #1167
+    out = _strip_1167_text(run.stdout).splitlines()
     assert len(out) == 5
     assert out[0] == RULE_LINE
     assert out[1] == ALPHA_COST and out[2] == ALPHA_TIME
@@ -1666,6 +1668,7 @@ def test_cli_time_param_flags(tmp_path, flag):
 
 
 TIME_KEYS = {"agent_wall_s", "agent_busy_s", "operator_s", "operator_events", "returns_after_absence", "fallback_events"}
+STEP_KEYS = {"agent_busy_s", "busy_by_kind_s", "calls", "main", "subagents", "total"}   # #1167
 
 
 def test_cli_time_json(tmp_path):
@@ -1677,8 +1680,12 @@ def test_cli_time_json(tmp_path):
     assert [(o["project"], o["issue"]) for o in objs] == [("alpha", "Issue-4"), ("beta", "Issue-5")]
     rule = '"time_rule": {"attention_cap_s": 900.0, "idle_gap_s": 300.0, "tool_gap_s": 3600.0}'
     for ln, o in zip(lines, objs):
-        assert set(o) == JSON_KEYS | TIME_KEYS | {"time_rule"}
+        assert set(o) == JSON_KEYS | TIME_KEYS | {"time_rule", "busy_by_kind_s", "steps"}
         assert rule in ln
+        kinds = [o["busy_by_kind_s"]] + [st["busy_by_kind_s"] for st in o["steps"].values()]
+        assert o["steps"] and all(set(k) == {"main", "subagents"} for k in kinds)
+        assert all(set(k[w]) == set(cr.KINDS) for k in kinds for w in ("main", "subagents"))
+        assert all(set(st) == STEP_KEYS for st in o["steps"].values())
     assert {k: objs[0][k] for k in TIME_KEYS} == {
         "agent_wall_s": 720.0, "agent_busy_s": 720.0, "operator_s": 600.0,
         "operator_events": 4, "returns_after_absence": 0, "fallback_events": 1}
@@ -1821,7 +1828,7 @@ def test_cli_output_without_overhead_is_unchanged(tmp_path):
     assert runs[0].stdout.replace(str(d), "<DIR>") == GOLDEN_OVH_FULL
     assert runs[1].stdout == GOLDEN_OVH_SUMMARY
     assert _without_raw(runs[2].stdout) == GOLDEN_OVH_JSON
-    assert runs[3].stdout == GOLDEN_OVH_TIME_SUMMARY
+    assert _strip_1167_text(runs[3].stdout) == GOLDEN_OVH_TIME_SUMMARY
 
 
 def test_project_dirs_reads_source_devdoc_and_worktree_root():
@@ -2707,7 +2714,7 @@ def test_cli_since_step22_shape_matches_without(tmp_path):
     r0, r1 = _cli(*STEP22), _cli(*STEP22, "--since", ANCHOR)
     assert r1.returncode == r0.returncode == 0, r0.stderr
     assert r1.stdout == r0.stdout
-    labels = [ln.split(":")[0] for ln in r0.stdout.splitlines()]
+    labels = [ln.split(":")[0] for ln in _strip_1167_text(r0.stdout).splitlines()]
     assert labels == ["time rule", "alpha/Issue-4", "alpha/Issue-4 time", "(no project)/Issue-4", "(no project)/Issue-4 time"]
     assert _without_count(r1.stderr) == r0.stderr.splitlines()
     assert [ln for ln in r1.stderr.splitlines() if ln.startswith("cost-report: since ")] == [
@@ -3348,3 +3355,90 @@ def test_step_times_and_kinds_add_up_on_time_fixtures(tmp_path):
             assert sum(s.busy for s in steps[pair].values()) == pytest.approx(acc.busy), (d.name, pair)
             for step, s in steps[pair].items():
                 assert sum(s.kinds) == pytest.approx(s.busy), (d.name, pair, step)
+
+
+# Task 5: output.
+
+TIME_HEADER = ("  step                    busy h  main model h  sub model h  tests h  ci h  devagent h  git h"
+               "  agents h  other h  M/busy h")
+
+
+def _time_block(stdout, pair_label):
+    """The per-step time table under a pair's cost line: its header and rows."""
+    lines = stdout.splitlines()
+    i = next(j for j, ln in enumerate(lines) if ln.startswith(pair_label + ": "))
+    h = next(j for j in range(i, len(lines)) if lines[j] == TIME_HEADER)
+    end = next((j for j in range(h, len(lines)) if not lines[j]), len(lines))
+    return lines[h:end]
+
+
+def test_cli_time_full_second_table(tmp_path):
+    d = _sf_two_steps(tmp_path / "s2")
+    run = _cli("--transcripts", d, "--time")
+    assert run.returncode == 0, run.stderr
+    lines = run.stdout.splitlines()
+    block = _time_block(run.stdout, "alpha/Issue-4")
+    # The block directly follows the cost table: no blank line between them.
+    assert lines[lines.index(TIME_HEADER) - 1].startswith("  review ")
+    rows = {ln.split()[0]: ln.split()[1:] for ln in block[1:]}
+    assert list(rows) == ["implement", "review"]
+    for step, cells in rows.items():
+        busy, kinds = float(cells[0]), [float(c) for c in cells[1:9]]
+        assert abs(sum(kinds) - busy) <= 0.08, (step, cells)
+    # implement: 360 s busy, 180 model main, 180 tests; 2 tokens (m1, m2) over 0.1 h.
+    assert block[1] == ("  implement                 0.10          0.05         0.00     0.05  0.00        0.00   0.00"
+                        "      0.00     0.00      0.00")
+    # review: 420 s; model main 120, model sub 240, other 60 (the Skill result); m3 (its usage follows the move) to m5.
+    assert block[2].split() == ["review", "0.12", "0.03", "0.07", "0.00", "0.00", "0.00", "0.00", "0.00", "0.02", "0.00"]
+
+
+def test_cli_time_cost_only_pair(tmp_path):
+    d = _overhead_fixture(tmp_path)
+    full = _cli("--transcripts", d, "--time")
+    js = _cli("--transcripts", d, "--json", "--time")
+    assert (full.returncode, js.returncode) == (0, 0), (full.stderr, js.stderr)
+    for lbl, steps in (("(no project)/(no issue)", ["(no step)", "reap"]), ("alpha/Issue-4", ["draft", "reap"]),
+                       ("beta/Issue-9", ["draft"])):
+        block = _time_block(full.stdout, lbl)
+        assert [ln.split()[0] if not ln.startswith("  (") else ln[2:].split("  ")[0] for ln in block[1:]] == steps
+        for ln in block[1:]:
+            assert ln.endswith("      0.00     0.00         -")
+    for o in map(json.loads, _lines(js.stdout)):
+        assert o["steps"] and all(st["agent_busy_s"] == 0 for st in o["steps"].values())
+        assert sum(st["calls"] for st in o["steps"].values()) == o["calls"]
+
+
+@pytest.mark.parametrize("seconds,cell", [(179, "-"), (180, "0.02")])
+def test_cli_time_m_per_busy_dash_boundary(tmp_path, seconds, cell):
+    # implement's only busy interval is the seconds between the dispatch result and m1: 1000 tokens / 0.05 h = 0.02.
+    d = _one(tmp_path, [*_alpha_head(), _at(_end("m1", _usage(inp=1000)), 1 + seconds / 60)])
+    run = _cli("--transcripts", d, "--time")
+    assert run.returncode == 0, run.stderr
+    row = _time_block(run.stdout, "alpha/Issue-4")[1].split()
+    assert row[0] == "implement" and row[-1] == cell
+
+
+ALPHA_KINDS = ("alpha/Issue-4 busy by kind: model 0.17h (main 0.15h, subagents 0.02h), tests 0.00h, ci 0.00h, "
+               "devagent 0.00h, git 0.00h, agents 0.00h, other 0.03h")
+
+
+def test_cli_time_summary_busy_by_kind_line(tmp_path):
+    # _time_records: alpha model main 1-2, 5-6, 8-9, 10-11, 11-14, 16-17, 19-20 (540 s), the agent's 9-10 (60 s,
+    # subagent), other 14-15 (an unnamed hand-back) and 15-16 (a peer message): 120 s.
+    d = _time_fixture(tmp_path / "timefix")
+    run = _cli("--transcripts", d, "--summary", "--time")
+    assert run.returncode == 0, run.stderr
+    out = run.stdout.splitlines()
+    assert out[out.index(ALPHA_TIME) + 1] == ALPHA_KINDS
+    assert not ALPHA_KINDS.startswith("alpha/Issue-4 time:")
+    assert out[out.index(BETA_TIME) + 1].startswith("beta/Issue-5 busy by kind: model 0.03h (main 0.03h, ")
+    assert " busy by kind: " not in _cli("--transcripts", d, "--time").stdout   # the full report has the table only
+
+
+def test_cli_without_time_has_no_1167_output(tmp_path):
+    d = _time_fixture(tmp_path / "timefix")
+    for args in ((), ("--summary",), ("--json",)):
+        run = _cli("--transcripts", d, *args)
+        assert run.returncode == 0, run.stderr
+        assert " busy by kind: " not in run.stdout and "busy h" not in run.stdout
+        assert "busy_by_kind_s" not in run.stdout and '"steps"' not in run.stdout

@@ -1521,19 +1521,37 @@ def _header(source: str) -> list[str]:
     ]
 
 
+def kind_line(pair: tuple, a) -> str:
+    """The --summary --time line of a pair's busy hours per kind (#1167)."""
+    k = a.kinds
+
+    def h(x: float) -> str:
+        return f"{x / 3600:.2f}"
+    mm, ms = k[kind_slot("model", True)], k[kind_slot("model", False)]
+    rest = ", ".join(f"{kind} {h(k[kind_slot(kind, True)] + k[kind_slot(kind, False)])}h" for kind in KINDS[1:])
+    return f"{label(pair)} busy by kind: model {h(mm + ms)}h (main {h(mm)}h, subagents {h(ms)}h), {rest}"
+
+
 def report(rows, sessions, source: str, summary: bool, times: dict | None = None,
-           rules: TimeRules | None = None) -> str:
-    """The text report; with rules (--time), the rule line heads it and each pair's time line follows its cost line."""
+           rules: TimeRules | None = None, step_times: dict | None = None) -> str:
+    """The text report; with rules (--time), the rule line heads it and each pair's time line follows its cost line.
+
+    Under --time, --summary adds each pair's busy by kind line after its time line, and the full
+    report adds the per-step time table (from step_times) under each cost table (#1167).
+    """
     out = [] if summary else _header(source)
     if rules is not None:
         out.append(rules.rule_line())
     for pair, steps in rows.items():
         line = summary_line(label(pair), steps, len(sessions.get(pair, ())))
-        lines = [line] if rules is None else [line, time_line(pair, (times or {}).get(pair) or TimeAcc())]
+        a = (times or {}).get(pair) or TimeAcc()
+        lines = [line] if rules is None else [line, time_line(pair, a)]
         if summary:
-            out += lines
+            out += lines if rules is None else [*lines, kind_line(pair, a)]
             continue
         out += ["", *lines, *_steps_block(steps)]
+        if rules is not None and step_times is not None:
+            out += _time_steps_block(steps, step_times.get(pair, {}))
     return "\n".join(out)
 
 
@@ -1547,6 +1565,40 @@ def _steps_block(steps: dict[str, Row]) -> list[str]:
             f"{_m(r.main + r.sub):>9}{100 * (r.main + r.sub) / total:>6.0f}%"
         )
     return out
+
+
+# The per-step time table's columns (#1167): hours, then tokens per busy hour.
+TIME_COLUMNS = ("busy h", "main model h", "sub model h", "tests h", "ci h", "devagent h", "git h", "agents h",
+                "other h", "M/busy h")
+# Under this many busy seconds (0.05 h) a step's M/busy h prints as -.
+MIN_BUSY_S = 180
+
+
+def _step_order(steps: dict, st: dict) -> list[str]:
+    """The cost table's steps, then the steps with time and no API call, in first-charged order."""
+    return list(steps) + [s for s in st if s not in steps]
+
+
+def _time_steps_block(steps: dict[str, Row], st: dict) -> list[str]:
+    """The per-step time table: busy hours, model hours main and subagent, the other kinds' hours, M/busy h."""
+    out = [f"  {'step':<22}" + "".join(f"{c:>{len(c) + 2}}" for c in TIME_COLUMNS)]
+    for step in _step_order(steps, st):
+        t, r = st.get(step) or StepTime(), steps.get(step)
+        k = t.kinds
+        values = [t.busy, k[kind_slot("model", True)], k[kind_slot("model", False)]] + [
+            k[kind_slot(kind, True)] + k[kind_slot(kind, False)] for kind in KINDS[1:]]
+        cells = "".join(f"{v / 3600:>{len(c) + 2}.2f}" for c, v in zip(TIME_COLUMNS, values))
+        tokens = r.main + r.sub if r else 0.0
+        width = len(TIME_COLUMNS[-1]) + 2
+        rate = f"{'-':>{width}}" if t.busy < MIN_BUSY_S else f"{tokens / 1e6 / (t.busy / 3600):>{width}.2f}"
+        out.append(f"  {step:<22}{cells}{rate}")
+    return out
+
+
+def kinds_json(kinds: list) -> dict:
+    """A kinds list as {"main": {kind: s}, "subagents": {kind: s}}: every kind, seconds rounded to 2 decimals."""
+    return {who: {kind: round(kinds[kind_slot(kind, main)], 2) for kind in KINDS}
+            for who, main in (("main", True), ("subagents", False))}
 
 
 def raw_json(steps: dict[str, Row]) -> list[dict]:
@@ -1611,10 +1663,22 @@ def report_overhead_json(ov: dict) -> str:
     return "\n".join(json.dumps(o, sort_keys=True) for o in overhead_objects(ov))
 
 
-def pair_objects(rows, sessions, sources, times: dict | None = None, rules: TimeRules | None = None) -> list[dict]:
+def _steps_json(steps: dict[str, Row], st: dict) -> dict:
+    """A pair's "steps" object (#1167): per step its calls, tokens, busy seconds and seconds per kind."""
+    out = {}
+    for step in _step_order(steps, st):
+        t, r = st.get(step) or StepTime(), steps.get(step) or Row()
+        out[step] = {"agent_busy_s": round(t.busy, 2), "busy_by_kind_s": kinds_json(t.kinds), "calls": r.calls,
+                     "main": round(r.main, 2), "subagents": round(r.sub, 2), "total": round(r.main + r.sub, 2)}
+    return out
+
+
+def pair_objects(rows, sessions, sources, times: dict | None = None, rules: TimeRules | None = None,
+                 step_times: dict | None = None) -> list[dict]:
     """One object per pair, in report() order, figures rounded to 2 decimals.
 
-    With rules (--time), each object also carries the pair's time figures (seconds) and the rules as time_rule.
+    With rules (--time), each object also carries the pair's time figures (seconds), its busy seconds
+    per kind as busy_by_kind_s (#1167) and the rules as time_rule; with step_times as well, "steps".
     """
     out = []
     for pair, steps in rows.items():
@@ -1625,12 +1689,15 @@ def pair_objects(rows, sessions, sources, times: dict | None = None, rules: Time
             extra = {
                 "agent_busy_s": round(a.busy, 2),
                 "agent_wall_s": round(a.wall(), 2),
+                "busy_by_kind_s": kinds_json(a.kinds),
                 "fallback_events": a.fallback,
                 "operator_events": a.events,
                 "operator_s": round(a.operator, 2),
                 "returns_after_absence": a.returns,
                 "time_rule": rules.as_json(),
             }
+            if step_times is not None:
+                extra["steps"] = _steps_json(steps, step_times.get(pair, {}))
         out.append({
             **extra,
             "calls": calls,
@@ -1647,9 +1714,11 @@ def pair_objects(rows, sessions, sources, times: dict | None = None, rules: Time
     return out
 
 
-def report_json(rows, sessions, sources, times: dict | None = None, rules: TimeRules | None = None) -> str:
+def report_json(rows, sessions, sources, times: dict | None = None, rules: TimeRules | None = None,
+                step_times: dict | None = None) -> str:
     """One JSON object per pair (pair_objects), keys sorted."""
-    return "\n".join(json.dumps(o, sort_keys=True) for o in pair_objects(rows, sessions, sources, times, rules))
+    return "\n".join(json.dumps(o, sort_keys=True)
+                     for o in pair_objects(rows, sessions, sources, times, rules, step_times))
 
 
 def archive_dirs(archive: Path) -> list[Path]:
@@ -1776,6 +1845,7 @@ def main(argv: list[str]) -> int:
         ap.error("--since needs --issue")
     rules = TimeRules(**given) if a.time else None
     times: dict = {}
+    step_times: dict | None = {} if a.time else None
     issue = f"Issue-{a.issue}" if a.issue and a.issue.isdigit() else a.issue
     every = (a.project or a.all_dirs or a.overhead) and not a.transcripts
     adirs: list[Path] = []
@@ -1820,7 +1890,7 @@ def main(argv: list[str]) -> int:
     if a.project and issue:
         # P/N first, then the (no project)/N calls that may be P's too.
         rows, sessions = collect(dirs, issue, hosts=hosts, sources=sources, timing=rules, times=times,
-                                 written_since=cutoff, unread=unread)
+                                 written_since=cutoff, unread=unread, step_times=step_times)
         since_line()
         target, side = (a.project, issue), (NO_PROJECT, issue)
         if target not in rows:
@@ -1832,14 +1902,14 @@ def main(argv: list[str]) -> int:
         rows = {k: rows[k] for k in (target, side) if k in rows}
     else:
         rows, sessions = collect(dirs, issue, a.project, hosts=hosts, sources=sources, timing=rules, times=times,
-                                 written_since=cutoff, unread=unread)
+                                 written_since=cutoff, unread=unread, step_times=step_times)
         since_line()
         if not rows:
             what = f"project {a.project}" if a.project else issue or "any issue"
             print(f"cost-report: no calls attributed to {what}", file=sys.stderr)
             return 1
-    print(report_json(rows, sessions, sources, times, rules) if a.json
-          else report(rows, sessions, source, a.summary, times, rules))
+    print(report_json(rows, sessions, sources, times, rules, step_times) if a.json
+          else report(rows, sessions, source, a.summary, times, rules, step_times))
     return 0
 
 
