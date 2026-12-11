@@ -27,6 +27,8 @@ DEVAGENT_ROOT="${DEVAGENT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 source "$DEVAGENT_ROOT/scripts/lib/trust.sh"
 # shellcheck source=/dev/null
 source "$DEVAGENT_ROOT/scripts/lib/quarantine.sh"
+# shellcheck source=/dev/null
+source "$DEVAGENT_ROOT/scripts/lib/issue-resolve.sh"
 
 : "${DEVAGENT_GIT:=git}"
 
@@ -80,6 +82,9 @@ project="${1:-}"
 config_is_project "$project" || die "unknown project '$project'"
 
 trust_entry_check "commit" "$project"
+issue_resolve_or_exit "commit" "$project" "" "${2:-}" "${3:-}" dir strict
+# #1098: from here $2 is the resolved full id (or empty).
+set -- "$project" "$IRES_ID"
 quarantine_guard "commit" "$project" "${2:-}"
 issue_arg="${2:-}"
 if [ -z "$issue_arg" ]; then

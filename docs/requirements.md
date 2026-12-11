@@ -270,11 +270,16 @@ tracker.
   file order, and the gating steps are found by name. {refines: SR-14}
 - FR-12: devagent records that one issue depends on another, refuses a
   self-dependency or a cycle, and lists a project's dependency graph. Ship
-  warns about unmerged dependencies, and refuses on request.
+  warns about unmerged dependencies, and refuses on request. Either issue
+  may be named by a bare number, including one not yet pulled.
   {refines: SR-1}
 - FR-13: Each command resolves its project, issue dir and free-form note
   from its arguments, defaulting to the active project and issue, and a
-  chain passes the note to every step unchanged. {refines: SR-5}
+  chain passes the note to every step unchanged. A bare issue number names
+  the one issue it can mean; one naming several is refused before anything
+  is written, and so is one naming none, except where a command records an
+  issue not yet pulled (`depends`, `milestones --issue`), which takes the
+  default source's id. {refines: SR-5}
 - FR-14: devagent reads and sets checklist marks within the active revision
   block only, so an earlier revision's marks never satisfy a later
   revision's gate. {refines: SR-1}
@@ -385,7 +390,9 @@ tracker.
   failure marks the step stuck. A project may opt in to re-recording the
   head without a fresh check after a merge-forward that only re-applies
   git's own merge of the base, plus keeping both sides of a conflict in a
-  declared append-only file. {refines: SR-15}
+  declared append-only file. Each run records its verdict with the head,
+  baseline, tree state, inputs, model and report it read, and keeps the
+  earlier report. {refines: SR-15}
 - FR-142: Before dispatching the preship verifier, devagent stops on evidence the verifier would fail and reports MR-body claims that differ from the branch, so the session can correct them; the preflight never passes the step. {refines: SR-18}
 - FR-39: Preship fails evidence from a platform the operator did not
   declare, a suite that could not be run, and an evidence block whose lines
@@ -501,8 +508,8 @@ tracker.
 - FR-60: devagent's revise appends a new revision block that lists the
   re-run steps as pending and restarts at draft, keeps every earlier block
   and the shared log, refuses until the revision's comments are fetched, and
-  clears preship's verified head, and how it was recorded, so a merge needs
-  a fresh preship.
+  clears preship's verified head, and how it was recorded, and the preship
+  verdict record, so a merge needs a fresh preship.
   {refines: SR-8}
 - FR-61: A re-draft reads the pending reviewer comments as feedback the new
   plan must address, then clears the pending pointer and keeps the comments.

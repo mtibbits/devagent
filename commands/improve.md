@@ -1,7 +1,7 @@
 ---
 description: Surface latent bugs, side effects, ambiguities in the active issue's plan.
 allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*" *), Read, Write, Edit, Skill, Agent
-argument-hint: "[project] [issue-dir] [free-form note...]"
+argument-hint: "[project] [issue [--origin|--fork]] [free-form note...]"
 ---
 
 # /devagent:improve
@@ -18,11 +18,11 @@ appends the tagged `## Improvements` section to `imPlan.md`.
 ## Argument parsing
 
 Per `commands/draft.md`. In short: optional `project`, optional issue
-dir, remainder = `$NOTE`; `--` halts positional consumption.
+(a leading all-digits token or full issue id (rule 2: resolved with `issue-resolve.sh`)), remainder = `$NOTE`; `--` halts positional consumption.
 
 ## Workflow
 
-First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`. On any non-zero exit, print its stderr verbatim and STOP: no further step, no checklist write, no log line, no completion handoff. Exit 11 is a quarantine (wait for the operator); 9 and 10 are trust refusals.
+First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`. On any non-zero exit, print its stderr verbatim and STOP: no further step, no checklist write, no log line, no completion handoff. Exit 11 is a quarantine (wait for the operator); 9 and 10 are trust refusals. Exit 15 is an ambiguous bare issue number: when a person is present, ask which listed issue was meant and re-run with the full id; unattended, stop there and write no STUCK. Exit 14 is a bare number that names no issue. A leading all-digits or full issue id is the issue: run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-resolve.sh" '<project>' '<token>' [--origin|--fork]` (only for a token matching `^[A-Za-z0-9._-]+$`) and act on the id it prints; exit 16 means the token starts the note.
 
 1. Resolve `project`, `issue-dir`, `$NOTE`.
 2. Verify `imPlan.md` exists AND contains a `## Scope evaluation`

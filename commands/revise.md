@@ -1,8 +1,10 @@
 ---
 description: Start a new revision pass; appends "## Revision N" to checklist and chains to /devagent:next
-argument-hint: "[project] [issue] [--no-chain] [--retier <tier>]"
+argument-hint: "[project] [issue [--origin|--fork]] [--no-chain] [--retier <tier>]"
 allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*" *)
 ---
+
+A bare issue number is accepted where the issue goes: `42` names the issue whose id is a configured `dir_prefix` followed by `42`, and `--origin` or `--fork` right after it picks the source. Exit 15 means the number names more than one issue: when a person is present, ask which listed issue was meant and re-run with the full id; unattended, stop there and write no STUCK. Exit 14 means it names no issue.
 
 Run the revise script and report the result.
 

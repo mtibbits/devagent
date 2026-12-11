@@ -4,12 +4,14 @@
 # closed) from the tracker's `issue-list`, the code host's `issue-mrs` and the
 # local checklist logs, plus per-issue spans (spec section 13.5).
 #
-# Usage: milestones.sh [project] [--issue <issue-id> | --all] [--json]
+# Usage: milestones.sh [project] [--issue <issue> [--origin|--fork] | --all] [--json]
 #
 #   (no flag)   default scope: every <devdoc>/*/checklist.md issue plus every
 #               open tracker issue
 #   --all       every tracker issue plus every checklist issue
-#   --issue ID  one issue: an id of a configured source, or a devdoc dir
+#   --issue ID  one issue: an id of a configured source, or a devdoc dir; a
+#               bare number (#1098) is its one existing <prefix><n>, else the
+#               default source's; --origin/--fork right after it picks one
 #   --json      JSON Lines (a header line, then one line per row; no spans)
 #
 # Read-only: it writes no WBS.md, devdoc, state or tracker. It is a trust
@@ -25,7 +27,7 @@
 #
 # Exit: 0 report printed; 1 unknown project, devdoc_dir unset or missing, or
 # a library failure; 2 usage error, or --issue names no configured source and
-# no <devdoc>/<id>/checklist.md; 6-11 trust refusals (lib/refusals.sh).
+# no <devdoc>/<id>/checklist.md; 6-16 the registry rows (lib/refusals.sh).
 
 set -euo pipefail
 
@@ -45,8 +47,10 @@ source "$SCRIPT_DIR/lib/state.sh"
 source "$SCRIPT_DIR/lib/active.sh"
 # shellcheck source=/dev/null
 source "$SCRIPT_DIR/lib/trust.sh"
+# shellcheck source=/dev/null
+source "$SCRIPT_DIR/lib/issue-resolve.sh"
 
-USAGE="usage: milestones.sh [project] [--issue <issue-id> | --all] [--json]"
+USAGE="usage: milestones.sh [project] [--issue <issue> [--origin|--fork] | --all] [--json]"
 
 usage_error() {
   echo "milestones: $1" >&2
@@ -54,7 +58,7 @@ usage_error() {
   exit 2
 }
 
-project_arg="" issue="" have_issue=0 all=0 json=0 positionals=0
+project_arg="" issue="" issue_flag="" have_issue=0 all=0 json=0 positionals=0
 while (( $# > 0 )); do
   case "$1" in
     -h|--help)
@@ -65,11 +69,13 @@ while (( $# > 0 )); do
       [[ -n "${2:-}" ]] || usage_error "--issue needs an issue id"
       issue="$2" have_issue=1
       shift 2
+      case "${1:-}" in --origin|--fork) issue_flag="$1"; shift ;; esac
       ;;
     --issue=*)
       issue="${1#--issue=}" have_issue=1
       [[ -n "$issue" ]] || usage_error "--issue needs an issue id"
       shift
+      case "${1:-}" in --origin|--fork) issue_flag="$1"; shift ;; esac
       ;;
     --all)
       all=1
@@ -103,6 +109,8 @@ devdoc_dir="$(expand_tilde "$(config_get_project_field "$project" devdoc_dir)")"
 [[ -n "$devdoc_dir" ]] || die "milestones: devdoc_dir not configured for $project"
 [[ -d "$devdoc_dir" ]] || die "milestones: devdoc_dir $devdoc_dir does not exist"
 trust_entry_check "milestones" "$project"
+issue_resolve_or_exit "milestones" "$project" "$devdoc_dir" "$issue" "$issue_flag" default
+issue="$IRES_ID"
 
 # The manifest belongs to this script: nothing inherited reaches the library.
 unset "${!MS_@}"

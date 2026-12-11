@@ -23,6 +23,14 @@
 #                       "claims: mr.md:<L> left as written: '<text>'" with <text> equal to
 #                       line <L> now (truncated as logged); else exit 1.
 #     save <L>          keep line <L> of mr.md, before an edit, for log corrected/named-commit.
+#     supersede         (#1240) move an existing preship.md to
+#                       analysis/<date>-<HHMMSS>-preship-superseded.md, the evidence stop's
+#                       mover, so the prior report is kept. Takes no args. No preship.md:
+#                       prints "supersede: no preship.md", exit 0, logs nothing. Moved: logs
+#                       "preflight: moved preship.md to <rel>", prints "supersede: moved
+#                       preship.md to <rel>". The destination exists: exit 1, nothing moved.
+#                       DEVAGENT_TIME_OVERRIDE (HHMMSS) freezes the time, as
+#                       DEVAGENT_DATE_OVERRIDE freezes the date.
 #     log <kind> [<L>]  append the one spelling for <kind> through checklist-log.sh:
 #                       corrected <L> | named-commit <L> | left-as-written <L> (the reason is
 #                       the first line of <issue-dir>/.preflight-reason, which the session
@@ -53,7 +61,7 @@ SCRIPTS="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=lib/utf8-locale.sh
 . "$DEVAGENT_ROOT/scripts/lib/utf8-locale.sh"
 
-usage="usage: preship-preflight.sh <subcommand> <project> <Issue-N> <issue-dir> [args], where <subcommand> [args] is evidence | claims | prior <L> | save <L> | log <kind> [<L>]"
+usage="usage: preship-preflight.sh <subcommand> <project> <Issue-N> <issue-dir> [args], where <subcommand> [args] is evidence | claims | prior <L> | save <L> | log <kind> [<L>] | supersede"
 _usage() { printf 'preship-preflight: %s\n%s\n' "$1" "$usage" >&2; exit 2; }
 
 # `log <kind> <project> …` is read like `log <project> … <kind>`: the doc's `… log corrected <L>`
@@ -114,6 +122,24 @@ mkdir -m 700 "$base" 2>/dev/null || true
   || die "preflight state dir $base is missing, a symlink, or not owned by $(id -un)"
 chmod 700 "$base"
 _state_ready() { mkdir -p "$state"; }
+# _supersede: move preship.md aside (#1240; the evidence stop's mover). Sets SUP_REL to
+# the destination when it moved one, "" when there was none. Returns 1 with a stderr
+# reason, moving nothing, when the destination exists or the move fails.
+_supersede() {
+  local hms="${DEVAGENT_TIME_OVERRIDE:-}"
+  SUP_REL=""
+  [ -f "$issue_dir/preship.md" ] || return 0
+  [[ "$hms" =~ ^[0-9]{6}$ ]] || hms="$(date +%H%M%S)"
+  local rel; rel="analysis/$(date_tag)-$hms-preship-superseded.md"
+  if [ -e "$issue_dir/$rel" ] || [ -L "$issue_dir/$rel" ]; then
+    printf 'preship-preflight: %s already exists; preship.md was not moved\n' "$rel" >&2
+    return 1
+  fi
+  mkdir -p "$issue_dir/analysis" && mv -- "$issue_dir/preship.md" "$issue_dir/$rel" \
+    || { printf 'preship-preflight: could not move preship.md to %s\n' "$rel" >&2; return 1; }
+  _log "preflight: moved preship.md to $rel"
+  SUP_REL="$rel"
+}
 _get() { if [ -f "$state/$1" ]; then cat "$state/$1"; else printf '%s' "${2-}"; fi; }
 
 case "$sub" in
@@ -135,12 +161,10 @@ case "$sub" in
         if [ -z "$first" ]; then _first "$state/evidence.err"; first="$FIRST"; fi
         [ -n "$first" ] || first='(no stderr)'
         [ "$more" -eq 0 ] || first="$first (+$more more)"
-        if [ -f "$issue_dir/preship.md" ]; then
-          sup="analysis/$(date_tag)-$(date +%H%M%S)-preship-superseded.md"
-          mkdir -p "$issue_dir/analysis"
-          mv -- "$issue_dir/preship.md" "$issue_dir/$sup"
-          _log "preflight: moved preship.md to $sup"
-        fi
+        # A refused move must not abort the stop: the [!] and the rc still follow.
+        sup_rc=0
+        _supersede || sup_rc=$?
+        [ "$sup_rc" -eq 0 ] || warn "preship.md was not moved aside (exit $sup_rc); marking the step [!] anyway"
         # #963: a held issue refuses the mark (exit operator-question) and keeps
         # its question; preflight still reports and exits with rc. Any other
         # failure (a trust or quarantine refusal, a die) stops with its own code.
@@ -215,5 +239,11 @@ case "$sub" in
       left-as-written) rm -f -- "$issue_dir/.preflight-reason" ;;
       preflight)       rm -rf -- "$state"; rm -f -- "$issue_dir/.preflight-reason" ;;
     esac ;;
+  supersede)
+    [ "$#" -eq 0 ] || _usage "supersede takes no arguments"
+    _supersede || exit 1
+    if [ -n "$SUP_REL" ]; then printf 'supersede: moved preship.md to %s\n' "$SUP_REL"
+    else printf 'supersede: no preship.md\n'; fi
+    exit 0 ;;
   *) _usage "unknown subcommand '$sub'" ;;
 esac

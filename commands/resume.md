@@ -1,12 +1,14 @@
 ---
 description: Reactivate a parked issue, flipping [P] back to [~]
 allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*" *)
-argument-hint: "<project> <issue-id>"
+argument-hint: "<project> <issue> [--origin|--fork]"
 ---
 
 # /devagent:resume
 
-**Usage:** `/devagent:resume <project> <issue-id>`
+A bare issue number is accepted where the issue goes: `42` names the issue whose id is a configured `dir_prefix` followed by `42`, and `--origin` or `--fork` right after it picks the source. Exit 15 means the number names more than one issue: when a person is present, ask which listed issue was meant and re-run with the full id; unattended, stop there and write no STUCK. Exit 14 means it names no issue.
+
+**Usage:** `/devagent:resume <project> <issue> [--origin|--fork]`
 
 Reactivates a previously parked issue: flips its `[P]` step back to `[~]`,
 removes it from the `[parked]` table, and promotes it to `active_issue`.

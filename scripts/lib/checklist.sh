@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # scripts/lib/checklist.sh — parse/mark the per-issue checklist.md.
 # Format defined in spec §5.2. Requires paths.sh + io.sh sourced.
+# #1279: hooks/lib/rehydrate.sh re-spells where.sh's readers from here; change both
+# together (tests/session-rehydrate-equiv.bats compares them).
 #
 # Lines look like:
 #   - [ ]  0. pull

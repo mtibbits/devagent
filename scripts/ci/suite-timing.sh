@@ -6,7 +6,7 @@
 # config or state; takes every path, repo and run id as an argument.
 #
 # Usage: suite-timing.sh <subcommand> ...
-#   profile <outdir> <file>...
+#   profile [--mem auto|cgroup|pss] <outdir> <file>...
 #       Each file in argv order, one at a time: `bats --tap --timing <file>` with every
 #       DEVAGENT_* and BATS_* name removed and LC_ALL=LANG=C.UTF-8. Writes
 #       <outdir>/<base>.tap and .err, one rows.txt line per file
@@ -18,13 +18,54 @@
 #       rc 0 clean; 1 a file had rc != 0, no plan, or ran != plan (every file still
 #       runs, data kept), or the floor control failed (no floor.txt); 2 usage, a missing file, two files of one basename;
 #       3 <outdir> exists and is not empty.
+#       --mem (#1268) also runs each file, and the floor control, under the watcher
+#       (scripts/ci/_suite_timing_watch.py, see mem-run): <outdir>/mem.txt gets one
+#       line per file, floor-mem.txt the floor's, leftovers.txt one line per process
+#       a file left running, and meta.txt a "mem: mode=<m> interval_ms=<n>
+#       leftover_secs=<n>" line. rows.txt and "done:" keep their grammar, but their
+#       walls then include the watcher's start-up and leftover wait. rc 1 also when a
+#       file got no mem line; 4 --mem cgroup without a delegated memory cgroup.
+#   mem-run [--mem auto|cgroup|pss] [--series <file>] <outdir> <label> -- <command> [<arg>...]
+#       Runs <command> (the caller's environment minus SUITE_TIMING_* names; stdin,
+#       stdout and stderr passed through) under the watcher, which makes itself a
+#       child subreaper, samples memory every SUITE_TIMING_SAMPLE_MS, and after the
+#       command exits ends every process still alive under it (setsid and env -i ones
+#       included) once SUITE_TIMING_LEFTOVER_SECS have passed: TERM, 1 s, KILL. Appends
+#       to <outdir>/mem.txt ("<label> <rc> <wall_ms> <mode> <peak_kb> <anon_kb>
+#       <cache_kb> <cache_end_kb> <scratch_kb> <pump_kb> <left> <samples> <self_kb>")
+#       and leftovers.txt ("<label> <comm> <outlived_ms|>=<cap_ms>> <exited|killed>";
+#       the command name only). peak: cgroup memory.peak, or pss the largest sampled
+#       PSS sum of the tree; anon: the largest sampled anonymous memory; cache /
+#       cache_end: the largest sampled and the final page cache (cgroup only); scratch:
+#       the largest sampled bytes under the BATS_RUN_TMPDIRs its processes carry;
+#       pump: the PSS of any _longrun_pump.py process; self: the watcher's own peak RSS.
+#       --series appends "<t_ms> <tree_kb> <anon_kb> <file_kb> <pump_kb> <host_used_kb>
+#       <host_cached_kb>" per sample. cgroup mode runs in the user scope
+#       st-<label>-<pid> and, while the command runs, names its cgroup directory in
+#       <outdir>/running.cgroup (the stop handle: write 1 to its cgroup.kill). --mem
+#       auto (the default) takes cgroup when a probe scope has a readable memory.peak,
+#       else pss, and says why. <label>: letters, digits, . _ / -, not starting with -.
+#       Exits with the command's rc, or 1 when that was 0 but no mem line was written
+#       (the watcher failed); before the command starts only: 2 usage, 3 the label
+#       already has a line, 4 --mem cgroup without a delegated memory cgroup.
 #   report <outdir>
 #       A summary line, every file ranked by wall, the floor line, and the 30 slowest
-#       tests. rc 0; 2 no rows.
+#       tests. A --mem profile's report says its walls include the watcher. rc 0; 2 no
+#       rows.
 #   table <outdir> <subject>
 #       The data file (see scripts/ci/suite-times.txt): a header naming <subject>, the
 #       bats version and the host's nproc and cpu, then "<base> <wall_s> <tests_s>
-#       <tests> <skips>" per file, sorted by basename. rc 0; 2 no rows.
+#       <tests> <skips>" per file, sorted by basename. rc 0; 2 no rows, or a --mem
+#       profile (its walls include the watcher).
+#   memreport <outdir>
+#       A summary line, every mem.txt line ranked by peak (MB), and every leftover.
+#       rc 0; 2 no mem lines.
+#   memtable <outdir> <subject>
+#       The memory data file (see scripts/ci/suite-memory.txt): a header naming
+#       <subject>, date, instrument and its blind spots, then "<base> <mode> <peak_mb>
+#       <anon_mb> <cache_mb> <cache_end_mb> <scratch_mb> <left>" per line, sorted, and
+#       a "# left:" line per leftover. rc 0; 2 no mem lines, or a mem/rows count that
+#       differs.
 #   setup-cost <file>...
 #       Per file: a probe beside it (".suite-timing-probe.<stem>.<pid>.*", no .bats
 #       suffix) holding the lines above its first @test, every setup/teardown/
@@ -87,7 +128,10 @@
 #
 # SUITE_TIMING_PROBE_TESTS (default 20) sets the empty-test count of the floor control
 # and of setup-cost's smaller probe (the larger is twice it); the tool's own tests
-# lower it to stay fast. It is read only by this script.
+# lower it to stay fast. SUITE_TIMING_SAMPLE_MS (10..10000, default 200) and
+# SUITE_TIMING_LEFTOVER_SECS (0..60, default 30) set the watcher's sample interval and
+# leftover cap; SUITE_TIMING_CGROUP_DIR, a test seam, skips the cgroup probe and makes
+# the watcher read that directory's memory files. All are read only by this script.
 #
 # Limits: Linux bash only (not Git Bash: its process start is several times slower,
 # so its times are another scale). `profile` is one file at a time, not the --jobs
@@ -107,12 +151,24 @@
 # split. The priced line is the table's own view of the membership: at the commit the
 # run tested it is the sharder's load, so it reads near 1.00 by construction. Set
 # against summed test s per shard, it shows a stale table.
+# Memory (--mem, mem-run): memory.peak is a kernel high-water mark
+# that includes page cache, kernel memory and the watcher itself; a cgroup is charged
+# for a page by whoever first touches it, so cache depends on run order; anon, file,
+# PSS and scratch are sampled (scratch at >= 1 s), so a shorter spike is missed; PSS
+# undercounts pages shared with outside processes; the subreaper misses processes
+# started outside the tree (a service manager, systemd-run, D-Bus) or under a nested
+# subreaper; a nested systemd-run --user --scope moves its processes out of the outer
+# scope; the scratch proxy sees only BATS_RUN_TMPDIR; a leftover is counted by its
+# topmost process.
 
 set -uo pipefail
 
 TIME_RE='^(ok|not ok) [0-9]+ (.*) in ([0-9]+)ms( # skip( .*)?)?$'
 PROBE_TESTS="${SUITE_TIMING_PROBE_TESTS:-20}"
 [[ $PROBE_TESTS =~ ^[1-9][0-9]*$ ]] || { echo "suite-timing: SUITE_TIMING_PROBE_TESTS must be a positive integer" >&2; exit 2; }
+
+WATCH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/_suite_timing_watch.py"
+WATCH_CMD=()
 
 say() { printf 'suite-timing: %s\n' "$*" >&2; }
 usage() {
@@ -139,11 +195,12 @@ child_env() {
   CHILD_ENV+=(PATH="${keep[*]}" LC_ALL=C.UTF-8 LANG=C.UTF-8)
 }
 
-# run_bats <out> <err> <bats args>...: bats under child_env, stdin closed.
+# run_bats <out> <err> <bats args>...: bats under child_env, stdin closed, and under
+# the watcher when WATCH_CMD is set (profile --mem).
 run_bats() {
   local out="$1" err="$2"; shift 2
   child_env
-  env "${CHILD_ENV[@]}" bats "$@" </dev/null >"$out" 2>"$err"
+  env "${CHILD_ENV[@]}" "${WATCH_CMD[@]+"${WATCH_CMD[@]}"}" bats "$@" </dev/null >"$out" 2>"$err"
 }
 
 # count_files <tree> <list> <out>: "<file> <bats --count>" per listed file (paths
@@ -257,8 +314,139 @@ cmd_host() {
   return 0
 }
 
+# ---------------------------------------------------------------- memory (#1268)
+MEM="" SERIES="" OPTS_REST=()
+
+# parse_opts <series-allowed> <args>...: the leading --mem/--series options (either
+# "--opt <v>" or "--opt=<v>"; an empty value is refused) into MEM and SERIES, the rest
+# into OPTS_REST. Any other --* before the operands is a usage error.
+parse_opts() {
+  local allow="$1"; shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --mem) [ $# -ge 2 ] || usage "--mem needs a value"; MEM="$2"; shift 2
+        [ -n "$MEM" ] || usage "--mem needs a value" ;;
+      --mem=*) MEM="${1#--mem=}"; shift; [ -n "$MEM" ] || usage "--mem needs a value" ;;
+      --series) [ "$allow" = 1 ] || usage "unknown option: $1"
+        [ $# -ge 2 ] || usage "--series needs a file"; SERIES="$2"; shift 2
+        [ -n "$SERIES" ] || usage "--series needs a file" ;;
+      --series=*) [ "$allow" = 1 ] || usage "unknown option: $1"
+        SERIES="${1#--series=}"; shift; [ -n "$SERIES" ] || usage "--series needs a file" ;;
+      --*) usage "unknown option: $1" ;;
+      *) break ;;
+    esac
+  done
+  OPTS_REST=("$@")
+  case "$MEM" in ""|auto|cgroup|pss) ;; *) usage "--mem must be auto, cgroup or pss" ;; esac
+}
+
+# mem_knobs: SAMPLE_MS and LEFT_SECS from SUITE_TIMING_SAMPLE_MS (10..10000, default
+# 200) and SUITE_TIMING_LEFTOVER_SECS (0..60, default 30); anything else is rc 2.
+mem_knobs() {
+  SAMPLE_MS="${SUITE_TIMING_SAMPLE_MS:-200}"
+  LEFT_SECS="${SUITE_TIMING_LEFTOVER_SECS:-30}"
+  if ! [[ $SAMPLE_MS =~ ^[0-9]{1,5}$ ]] || [ $((10#$SAMPLE_MS)) -lt 10 ] || [ $((10#$SAMPLE_MS)) -gt 10000 ]; then
+    usage "SUITE_TIMING_SAMPLE_MS must be an integer 10..10000"
+  fi
+  if ! [[ $LEFT_SECS =~ ^[0-9]{1,2}$ ]] || [ $((10#$LEFT_SECS)) -gt 60 ]; then
+    usage "SUITE_TIMING_LEFTOVER_SECS must be an integer 0..60"
+  fi
+  SAMPLE_MS=$((10#$SAMPLE_MS)) LEFT_SECS=$((10#$LEFT_SECS))
+}
+
+# resolve_mode: MODE (cgroup|pss) from MEM, once per invocation. cgroup and auto probe
+# for a delegated memory cgroup in a user scope (skipped when the SUITE_TIMING_CGROUP_DIR
+# test seam is set); auto falls back to pss and says why in MODE_NOTE; cgroup refuses,
+# rc 4.
+resolve_mode() {
+  MODE_NOTE=""
+  if [ "$MEM" = pss ]; then MODE=pss; return 0; fi
+  if [ -n "${SUITE_TIMING_CGROUP_DIR:-}" ]; then MODE=cgroup; return 0; fi
+  local err rc why
+  # Bounded: a wedged user manager must not hang the profile.
+  err="$(timeout 10 systemd-run --user --scope --quiet --collect -p MemoryAccounting=yes -- \
+    python3 -I -B "$WATCH" --probe 2>&1 </dev/null)"; rc=$?
+  if [ "$rc" -eq 0 ]; then MODE=cgroup; return 0; fi
+  why="${err%%$'\n'*}"
+  [ "$rc" -ne 124 ] || why="timed out after 10 s"
+  [ -n "$why" ] || why="rc $rc"
+  if [ "$MEM" = cgroup ]; then say "--mem cgroup: no delegated memory cgroup ($why)"; exit 4; fi
+  MODE=pss
+  MODE_NOTE="mem: fallback pss (cgroup probe failed: $why)"
+  say "$MODE_NOTE"
+}
+
+# watch_cmd <label> <record> <leftovers> [<series>]: WATCH_CMD = the words that run a
+# command under the watcher (in cgroup mode inside its own user scope, unit
+# st-<label>-<pid>, named in UNIT).
+watch_cmd() {
+  WATCH_CMD=()
+  UNIT=""
+  if [ "$MODE" = cgroup ]; then
+    UNIT="st-$(printf '%s' "$1" | tr -c 'A-Za-z0-9_-' '_')-$$"
+    WATCH_CMD+=(systemd-run --user --scope --quiet --collect -p MemoryAccounting=yes "--unit=$UNIT" --)
+  fi
+  WATCH_CMD+=(python3 -I -B "$WATCH" --record "$2" --label "$1" --mode "$MODE"
+    --interval-ms "$SAMPLE_MS" --leftover-secs "$LEFT_SECS" --leftovers "$3")
+  [ -z "${4:-}" ] || WATCH_CMD+=(--series "$4")
+  if [ "$MODE" = cgroup ] && [ -n "${SUITE_TIMING_CGROUP_DIR:-}" ]; then
+    WATCH_CMD+=(--cgroup-dir "$SUITE_TIMING_CGROUP_DIR")
+  fi
+  WATCH_CMD+=(--)
+}
+
+# has_label <file> <label>: rc 0 when <file> has a line for <label>.
+has_label() { [ -f "$1" ] && awk -v l="$2" '$1 == l { f = 1 } END { exit !f }' "$1"; }
+
+cmd_mem_run() {
+  parse_opts 1 "$@"
+  set -- "${OPTS_REST[@]+"${OPTS_REST[@]}"}"
+  [ $# -ge 4 ] && [ "$3" = -- ] || usage "mem-run needs <outdir> <label> -- <command> [<arg>...]"
+  local out="$1" label="$2"
+  shift 3
+  [[ $label =~ ^[A-Za-z0-9._/][A-Za-z0-9._/-]*$ ]] || usage "bad label: '$label' (letters, digits, . _ / -)"
+  [ -n "$MEM" ] || MEM=auto
+  mem_knobs
+  if has_label "$out/mem.txt" "$label"; then say "$out/mem.txt already has a line for $label"; exit 3; fi
+  resolve_mode
+  mkdir -p "$out" || exit 2
+  touch "$out/mem.txt" "$out/leftovers.txt"
+  watch_cmd "$label" "$out/mem.txt" "$out/leftovers.txt" "$SERIES"
+  # The command sees the caller's environment minus this script's own knobs.
+  local v unset=()
+  for v in $(compgen -e); do
+    case "$v" in SUITE_TIMING_*) unset+=(-u "$v") ;; esac
+  done
+  local poller=""
+  if [ "$MODE" = cgroup ]; then
+    if [ -n "${SUITE_TIMING_CGROUP_DIR:-}" ]; then
+      printf '%s\n' "$SUITE_TIMING_CGROUP_DIR" >"$out/running.cgroup"
+    else
+      (
+        for _ in $(seq 1 100); do
+          cg="$(systemctl --user show -p ControlGroup --value "$UNIT.scope" 2>/dev/null)"
+          if [ -n "$cg" ]; then printf '%s\n' "/sys/fs/cgroup$cg" >"$out/running.cgroup"; exit 0; fi
+          sleep 0.1
+        done
+      ) &
+      poller=$!
+    fi
+  fi
+  local rc
+  env "${unset[@]+"${unset[@]}"}" "${WATCH_CMD[@]}" "$@"; rc=$?
+  if [ -n "$poller" ]; then kill "$poller" 2>/dev/null; wait "$poller" 2>/dev/null; fi
+  rm -f "$out/running.cgroup"
+  if ! has_label "$out/mem.txt" "$label"; then
+    say "no mem line for $label in $out/mem.txt (the watcher failed)"
+    [ "$rc" -ne 0 ] || rc=1
+  fi
+  return "$rc"
+}
+
 # ---------------------------------------------------------------- profile
 cmd_profile() {
+  parse_opts 0 "$@"
+  set -- "${OPTS_REST[@]+"${OPTS_REST[@]}"}"
   no_flags "$@"
   [ $# -ge 2 ] || usage "profile needs <outdir> and at least one file"
   local out="$1" f b; shift
@@ -272,6 +460,7 @@ cmd_profile() {
   if [ -d "$out" ] && [ -n "$(ls -A "$out")" ]; then
     say "$out exists and is not empty"; exit 3
   fi
+  if [ -n "$MEM" ]; then mem_knobs; resolve_mode; fi
   mkdir -p "$out" || exit 2
   local dir; dir="$(cd "$(dirname "$1")" && pwd)"
   {
@@ -280,12 +469,19 @@ cmd_profile() {
     echo "dirty: $([ -n "$(git -C "$dir" status --porcelain 2>/dev/null)" ] && echo yes || echo no)"
     echo "bats: $(bats --version 2>/dev/null || echo unknown)"
     host_facts | sed 's/^/host-before /'
+    if [ -n "$MEM" ]; then
+      echo "mem: mode=$MODE interval_ms=$SAMPLE_MS leftover_secs=$LEFT_SECS"
+      [ -z "$MODE_NOTE" ] || echo "$MODE_NOTE"
+    fi
   } >"$out/meta.txt"
   local rc=0 frc wall plan ok notok skip ms
   : >"$out/rows.txt"
+  if [ -n "$MEM" ]; then : >"$out/mem.txt"; : >"$out/leftovers.txt"; fi
   for f; do
     b="$(basename "$f")"
+    [ -z "$MEM" ] || watch_cmd "$b" "$out/mem.txt" "$out/leftovers.txt"
     wall="$(timed_bats "$out/$b.tap" "$out/$b.err" "$f")"; frc=$?
+    if [ -n "$MEM" ] && ! has_label "$out/mem.txt" "$b"; then say "$f: no mem line"; rc=1; fi
     read -r plan ok notok skip ms < <(tap_counts "$out/$b.tap")
     echo "$b $frc $wall $plan $ok $notok $skip $ms" >>"$out/rows.txt"
     echo "done: $f rc=$frc $(secs "$wall")s"
@@ -297,7 +493,9 @@ cmd_profile() {
   # The floor: an empty file of $PROBE_TESTS empty tests, run the same way.
   local fl="$out/.floor"; mkdir -p "$fl"
   empty_tests "$PROBE_TESTS" >"$fl/floor-control.bats"
+  [ -z "$MEM" ] || watch_cmd floor-control.bats "$out/floor-mem.txt" "$out/leftovers.txt"
   wall="$(timed_bats "$fl/floor.tap" "$fl/floor.err" "$fl/floor-control.bats")"; frc=$?
+  WATCH_CMD=()
   read -r plan ok notok skip ms < <(tap_counts "$fl/floor.tap")
   if [ "$frc" -eq 0 ] && [ "$plan" -gt 0 ] && [ $((ok + notok)) -eq "$plan" ]; then
     echo "$PROBE_TESTS $wall $ms" >"$out/floor.txt"
@@ -325,6 +523,9 @@ cmd_report() {
   need_rows "$out"
   awk '{ p += $4; k += $5; f += $6; s += $7; w += $3; t += $8; n++ }
     END { printf "suite-timing report: files=%d plan=%d ok=%d notok=%d skip=%d wall=%.1fs tests=%.1fs\n", n, p, k, f, s, w / 1000, t / 1000 }' "$out/rows.txt"
+  if is_mem_profile "$out"; then
+    echo "note: a --mem profile: walls include the --mem watcher's start-up and leftover wait"
+  fi
   echo
   echo "outside tests = wall - tests: bats start-up, setup_file/teardown_file, and each test's process start and file re-sourcing."
   echo
@@ -358,16 +559,26 @@ cmd_report() {
 }
 
 # ---------------------------------------------------------------- table
+# read_meta <meta.txt>: set the caller's date, batsv, nproc and cpu from a profile's
+# meta.txt (each empty when absent).
+read_meta() {
+  date="$(sed -n 's/^date: //p' "$1" 2>/dev/null | head -n 1)"
+  batsv="$(sed -n 's/^bats: //p' "$1" 2>/dev/null | head -n 1)"
+  nproc="$(grep -m1 -o 'suite-timing: host nproc=.*' "$1" 2>/dev/null)"
+  cpu="$(grep -m1 -o 'suite-timing: host cpu=.*' "$1" 2>/dev/null)"
+}
+
 cmd_table() {
   no_flags "$@"
   [ $# -eq 2 ] || usage "table needs <outdir> and <subject>"
   local out="$1" subject="$2"
   need_rows "$out"
-  local meta="$out/meta.txt" date batsv nproc cpu
-  date="$(sed -n 's/^date: //p' "$meta" 2>/dev/null | head -n 1)"
-  batsv="$(sed -n 's/^bats: //p' "$meta" 2>/dev/null | head -n 1)"
-  nproc="$(grep -m1 -o 'suite-timing: host nproc=.*' "$meta" 2>/dev/null)"
-  cpu="$(grep -m1 -o 'suite-timing: host cpu=.*' "$meta" 2>/dev/null)"
+  if is_mem_profile "$out"; then
+    say "$out is a --mem profile (its walls include the watcher); refresh suite-times.txt from a profile without --mem"
+    exit 2
+  fi
+  local date batsv nproc cpu
+  read_meta "$out/meta.txt"
   cat <<EOF
 # scripts/ci/suite-times.txt — #1266: per-file cost of the bats suite, one bats
 # process per file, one file at a time, on one host. A MEASUREMENT RECORD: nothing
@@ -391,6 +602,108 @@ cmd_table() {
 EOF
   LC_ALL=C sort -k1,1 "$out/rows.txt" \
     | awk '{ printf "%s %.1f %.1f %d %d\n", $1, $3 / 1000, $8 / 1000, $4, $7 }'
+}
+
+# ---------------------------------------------------------------- memreport / memtable
+is_mem_profile() { grep -q '^mem:' "$1/meta.txt" 2>/dev/null; }
+
+need_mem() {
+  [ -s "$1/mem.txt" ] || { say "no mem lines in $1/mem.txt"; exit 2; }
+}
+
+# blind_spots: each instrument's blind spots, one line each (also in the header above
+# and in tests/README.md "Suite memory").
+blind_spots() {
+  cat <<'EOF'
+memory.peak is a kernel high-water mark that includes page cache, kernel memory and the watcher itself; never add it to cache.
+A cgroup is charged for a page by the process that first touches it: page cache an earlier file (or another process) already filled is not charged again, so cache depends on run order.
+anon, file, PSS and scratch are sampled every interval_ms (scratch at >= 1 s), so a spike shorter than that is missed.
+PSS splits shared pages among sharers, so the tree undercounts pages shared with outside processes; RSS and the Windows working set count shared pages once per process.
+The subreaper misses a process started outside the tree (by a service manager, systemd-run, D-Bus activation) and one under a nested subreaper.
+A nested systemd-run --user --scope inside an observed run (tests/suite-timing.bats's own --mem auto test) moves its processes out of the outer scope.
+The scratch proxy sees only BATS_RUN_TMPDIR (summed over every distinct one seen, nested runs included).
+A leftover is counted by its topmost process; its children are ended with it but not counted.
+EOF
+}
+
+# mb: KiB to MB with one decimal; "-" stays "-".
+MB_AWK='function mb(v) { return v == "-" ? "-" : sprintf("%.1f", v / 1024) }'
+
+cmd_memreport() {
+  no_flags "$@"
+  [ $# -eq 1 ] || usage "memreport needs <outdir>"
+  local out="$1"
+  need_mem "$out"
+  local lf="$out/leftovers.txt"
+  [ -f "$lf" ] || lf=/dev/null
+  awk -v lf="$lf" "$MB_AWK"'
+    { n++; m[$4] = 1; if ($5 != "-" && $5 + 0 > pk) pk = $5 }
+    END {
+      while ((getline l < lf) > 0) { split(l, a, " "); left++; if (!(a[1] in seen)) { seen[a[1]] = 1; labels++ } }
+      mode = ""; for (k in m) mode = (mode == "" ? k : "mixed")
+      printf "suite-memory report: lines=%d mode=%s peak_max=%sMB leftovers=%d in %d labels\n", n, mode, mb(pk + 0), left, labels
+    }' "$out/mem.txt"
+  echo
+  echo "| label | mode | peak MB | anon MB | cache MB | cache left MB | scratch MB | pump MB | left | wall s |"
+  echo "|---|---|--:|--:|--:|--:|--:|--:|--:|--:|"
+  awk '{ print ($5 == "-" ? -1 : $5) "\t" $0 }' "$out/mem.txt" | LC_ALL=C sort -t $'\t' -k1,1nr -k2,2 | cut -f2- \
+    | awk "$MB_AWK"'{ printf "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %.1f |\n", $1, $4, mb($5), mb($6), mb($7), mb($8), mb($9), mb($10), $11, $3 / 1000 }'
+  echo
+  echo "| label | leftover | outlived s | ended |"
+  echo "|---|---|--:|---|"
+  [ ! -s "$out/leftovers.txt" ] || LC_ALL=C sort -s -k1,1 "$out/leftovers.txt" \
+    | awk '{ o = $3; ge = sub(/^>=/, "", o); printf "| %s | %s | %s%.1f | %s |\n", $1, $2, (ge ? ">=" : ""), o / 1000, $4 }'
+  return 0
+}
+
+cmd_memtable() {
+  no_flags "$@"
+  [ $# -eq 2 ] || usage "memtable needs <outdir> and <subject>"
+  local out="$1" subject="$2"
+  need_mem "$out"
+  local n r
+  n="$(grep -c . "$out/mem.txt")"
+  if [ -f "$out/rows.txt" ]; then
+    r="$(grep -c . "$out/rows.txt")"
+    [ "$n" -eq "$r" ] || { say "$out: $n mem lines for $r rows (a file has no mem line); no table"; exit 2; }
+  fi
+  local date batsv nproc cpu mode
+  read_meta "$out/meta.txt"
+  mode="$(grep -m1 -o '^mem: mode=[a-z]* interval_ms=[0-9]*' "$out/meta.txt" 2>/dev/null)"
+  cat <<EOF
+# scripts/ci/suite-memory.txt — #1268: per-file memory of the bats suite, one bats
+# process per file, one file at a time, on one host, under
+# \`scripts/ci/suite-timing.sh profile --mem\`. A MEASUREMENT RECORD: nothing reads this
+# file to select, weight or gate tests.
+#
+# Rows: "<basename> <mode> <peak_mb> <anon_mb> <cache_mb> <cache_end_mb> <scratch_mb>
+# <left>". peak: the file's high-water mark (cgroup: memory.peak; pss: the largest
+# sampled PSS sum of its process tree); anon: the largest sampled anonymous memory;
+# cache / cache_end: the largest sampled and the final page cache charged to it
+# (cgroup only, else "-"); scratch: the largest sampled bytes under its
+# BATS_RUN_TMPDIR ("-" when never sampled); left: processes it left running. MB = MiB.
+# "# left:" lines name each leftover by command, with seconds outlived and how it ended.
+#
+# Source: ${date:-unknown}, ${mode:-mem: mode=unknown}
+# Subject: $subject
+# bats: ${batsv:-unknown}
+# ${nproc:-suite-timing: host nproc=unknown}
+# ${cpu:-suite-timing: host cpu=unknown}
+#
+# Blind spots:
+EOF
+  blind_spots | sed 's/^/#   /'
+  cat <<'EOF'
+#
+# Refresh, on a quiet box (no other session loading it), from the repo root:
+#   scripts/ci/suite-timing.sh profile --mem cgroup <outdir> $(find tests -maxdepth 1 -name '*.bats' | LC_ALL=C sort)
+#   scripts/ci/suite-timing.sh memtable <outdir> "master <sha7> plus <what else>" > scripts/ci/suite-memory.txt
+# Replace the whole file; never merge rows from two runs.
+EOF
+  LC_ALL=C sort -k1,1 "$out/mem.txt" \
+    | awk "$MB_AWK"'{ printf "%s %s %s %s %s %s %s %s\n", $1, $4, mb($5), mb($6), mb($7), mb($8), mb($9), $11 }'
+  [ ! -s "$out/leftovers.txt" ] || LC_ALL=C sort -s -k1,1 "$out/leftovers.txt" \
+    | awk '{ o = $3; sub(/^>=/, "", o); printf "# left: %s %s %.1f %s\n", $1, $2, o / 1000, $4 }'
 }
 
 # ---------------------------------------------------------------- setup-cost
@@ -818,6 +1131,9 @@ EOF
 sub="$1"; shift
 case "$sub" in
   profile) cmd_profile "$@" ;;
+  mem-run) cmd_mem_run "$@" ;;
+  memreport) cmd_memreport "$@" ;;
+  memtable) cmd_memtable "$@" ;;
   report) cmd_report "$@" ;;
   table) cmd_table "$@" ;;
   setup-cost) cmd_setup_cost "$@" ;;

@@ -1,7 +1,7 @@
 ---
 description: Draft an implementation plan for the active issue.
 allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*" *), Read, Write, Edit, Skill
-argument-hint: "[project] [issue-dir] [free-form note...]"
+argument-hint: "[project] [issue [--origin|--fork]] [free-form note...]"
 ---
 
 # /devagent:draft
@@ -17,12 +17,42 @@ This command receives positional arguments left-to-right:
 
 1. If the first token matches a `project.<name>` from
    `~/.claude/devagent/config.toml`, consume it as the project.
-2. If the next token matches `^Issue(-Fork)?-\d+$`, consume it as the
-   issue directory.
+2. The next token is the issue when it is an issue token (#1098):
+   all digits (`42`), or a full issue id (a configured `dir_prefix` plus a rest
+   that fits its backend, or the `Issue-N` / `Issue-Fork-N` shape). Decide it
+   with the resolver, never by eye:
+   1. A token that does not match `^[A-Za-z0-9._-]+$` is note text: make
+      no call and go to rule 3.
+   2. Otherwise run, with both arguments single-quoted (the project token
+      you consumed, else `''`):
+
+      ```bash
+      bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-resolve.sh" '<project>' '<token>'
+      ```
+
+      Flag rule: `--origin` or `--fork` belongs to the all-digits token
+      it immediately follows. When the next word is exactly one of them,
+      pass it as a third argument and consume it too. After a full id, or
+      with no issue token, a source flag is a usage error.
+   3. Exit 0: consume the token; the printed id is the issue directory.
+      Exit 16: the token is not an issue token; it starts `$NOTE`.
+      Exit 14: the number names no issue; report the ids tried and stop.
+      Exit 15: the number names more than one issue: when a person is
+      present, ask which listed issue was meant and re-run with the full
+      id; unattended, stop there and write no STUCK.
+      Exit 2: a usage error (a misplaced source flag); stop. Any other
+      non-zero exit: stop; never take the token as note text.
+   4. A `--`-prefixed word right after an all-digits token that is not
+      `--origin` or `--fork` (a typo such as `--frok`) is not note text:
+      when a person is present, ask what was meant; unattended, stop as for
+      a usage error. A lone `--` is not such a word: it ends the
+      positionals as below.
 3. Join remaining tokens with single spaces into `$NOTE` — free-form
    user intent.
 
-`--` halts positional consumption; everything after `--` is `$NOTE`.
+`--` halts positional consumption; everything after `--` is `$NOTE`. A note
+that starts with a number needs it: `/devagent:draft <p> -- 42 tests fail`
+(#1098 changed this: before it, a leading `42` started the note).
 
 Defaults when omitted: project = state's `active_project` (or the only
 configured project if exactly one); issue = state's `active_issue` for
@@ -30,16 +60,19 @@ that project.
 
 ## Workflow
 
-First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`. On any non-zero exit, print its stderr verbatim and STOP: no further step, no checklist write, no log line, no completion handoff. Exit 11 is a quarantine (wait for the operator); 9 and 10 are trust refusals.
+First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`. On any non-zero exit, print its stderr verbatim and STOP: no further step, no checklist write, no log line, no completion handoff. Exit 11 is a quarantine (wait for the operator); 9 and 10 are trust refusals. Exit 15 is an ambiguous bare issue number: when a person is present, ask which listed issue was meant and re-run with the full id; unattended, stop there and write no STUCK. Exit 14 is a bare number that names no issue. A leading all-digits or full issue id is the issue: run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-resolve.sh" '<project>' '<token>' [--origin|--fork]` (only for a token matching `^[A-Za-z0-9._-]+$`) and act on the id it prints; exit 16 means the token starts the note.
 
 1. Resolve `project`, `issue-dir`, and `$NOTE` per the rules above.
 2. Read `<issue-dir>/issue.md`. If absent, halt and tell the operator
    to run `/devagent:pull` first. Once the issue is confirmed, drafting
    has begun, so **fire `on_draft_start`** (§11) — the tracker learns
-   work started:
+   work started. `$ISSUE_ID` is the issue directory's name (e.g. `Issue-42`):
+   the id `issue-resolve.sh` printed when an issue was given, else the active
+   issue. Pass it to each helper below, so a draft of a named issue never acts
+   on the active one (#1098):
 
    ```bash
-   rc=0; bash "${CLAUDE_PLUGIN_ROOT}/scripts/transition-draft-start.sh" "$project" || rc=$?
+   rc=0; bash "${CLAUDE_PLUGIN_ROOT}/scripts/transition-draft-start.sh" "$project" "$ISSUE_ID" || rc=$?
    ```
 
    Best-effort and gated: the helper fires the backend `transition`
@@ -56,7 +89,7 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    Then run the rederive prober and let its artifact inform the plan:
 
    ```bash
-   bash "${CLAUDE_PLUGIN_ROOT}/scripts/rederive.sh" "$project"
+   bash "${CLAUDE_PLUGIN_ROOT}/scripts/rederive.sh" "$project" "$ISSUE_ID"
    ```
 
    It writes `<issue-dir>/analysis/<date>-rederive.txt`: first whether HEAD

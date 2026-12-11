@@ -64,7 +64,7 @@ devAgent/
 │   ├── specs/2026-05-19-devagent-plugin-design.md   (this file)
 │   ├── draft-dispatch-contract.md   # #441: the #284 planner dispatch contract, loaded conditionally by commands/draft.md's stub
 │   ├── checking-dispatch-contract.md # #528: the checking-class dispatch contract, single-sourced from the improve/redmr/preship pointer stubs
-│   ├── resolver-scope-triage.md     # #572: the 23 resolving scripts triaged PROTECTED/EXEMPT for the wrong-scope guard (sweep-tested)
+│   ├── resolver-scope-triage.md     # #572: the 26 resolving scripts triaged PROTECTED/EXEMPT for the wrong-scope guard (sweep-tested)
 │   ├── portfolio-schema.md          # #725: the versioned portfolio JSON contract (fields, version rules, checker)
 │   ├── disk-issues.md               # #1008: the disk issue file format (<N>.md), its writer rules, JSON fields, exit codes
 │   ├── requirements.md              # #915: devagent's requirements in Gantry's format (IDs for satisfies:)
@@ -111,6 +111,7 @@ devAgent/
 │   │                        #   check-step-pairings.py — #558 pairing census,
 │   │                        #   ci.sh — #782 MR CI read/line/gate; #1097 required-check evaluation,
 │   │                        #   selfcert.sh — #1097 self-certifying-diff scan + ack reader,
+│   │                        #   preship-report.sh — #1240 the preship report parser, input digest, tree predicate, report locator, record keys,
 │   │                        #   portfolio-schema.json + portfolio-check.py — #725,
 │   │                        #   portfolio.py — #726 portfolio producer,
 │   │                        #   milestones.py — #734 milestone rows,
@@ -119,6 +120,7 @@ devAgent/
 │   │                        #   devdoc-repo.sh — #749 devDoc owned-path commits + repository lock + #1148 sync with origin + #1055 best-effort folder commit,
 │   │                        #   disk-issue.py — #1008 disk issue file reader/writer,
 │   │                        #   issue-source.sh — #1099 --origin/--fork flag parse + default issue source,
+│   │                        #   issue-resolve.sh — #1098 a bare issue number names the one existing full id (§6.1),
 │   │                        #   prereqs.sh — #986 doctor's dependency-free prerequisite rows (bash 3.2-safe),
 │   │                        #   merge-forward.sh — #1125 merge_forward config, git's merge, driver scan, list/gate/insertion predicates,
 │   │                        #   merge-forward-hunks.py — #1125 append-only keep-both hunk checker,
@@ -158,10 +160,12 @@ devAgent/
 │   │                        #   #1034: suite-shard.sh places test.yml's bats shards by
 │   │                        #   cost from suite-weights.txt (written by suite-timing.sh
 │   │                        #   ci-weights), and suite-gate.sh is the `bats shards` gate
+│   │                        #   #1268: _suite_timing_watch.py, the per-run memory/leftover
+│   │                        #   watcher; suite-memory.txt holds its dated per-file table
 │   ├── pull.sh, branch.sh, commit.sh, ship.sh, mergetoall.sh,
 │   │   cleanup.sh, sync.sh, statusreport.sh, portfolio.sh, doctor.sh,
 │   │   migrate-checklist-numbering.sh (#558/#885 in-flight upgrade),
-│   │   mergemr.sh, rebaseline.sh, preship-verified-head.sh (#885; forward: #1125),
+│   │   mergemr.sh, rebaseline.sh, preship-verified-head.sh (#885; forward: #1125; verdict, verdict-show: #1240),
 │   │   required-checks.sh (#1097) — a project's required_checks, one per line,
 │   │   preship-deferred.sh (#1097) — the static half of a CI-deferred criterion (preship rule 1a),
 │   │   claims-check.sh (#1122) — the read-only claims half of the preship preflight,
@@ -172,6 +176,7 @@ devAgent/
 │   │   launch.sh (#1152; lib/hosts.sh, lib/hosts.py, lib/launch_table.py) — every Claude session on every [hosts] machine, one table,
 │   │   cost-report.sh (#730), archive-transcripts.sh (#731; lib/archive-transcripts.py),
 │   │   milestones.sh (#734; lib/milestones.py) — read-only milestone rows and spans,
+│   │   issue-resolve.sh (#1098; lib/issue-resolve.sh) — the issue a command's leading token names, for the model (§6.1), read-only,
 │   │   actuals.sh (#735; lib/actuals.py) — the per-issue actuals document the portfolio reads,
 │   │   plan-estimate.sh (#738; lib/plan-estimate.py) — the plan's structured estimate, read-only,
 │   │   wbs-estimate.sh (#754; lib/wbs-estimate.py) — the step-7 copy onto the WBS leaf (§13.8), ...
@@ -445,14 +450,31 @@ ever need it. Order is not preserved; v1 does not depend on order.
 
 Per-issue context (#98, #240): the keys `branch`, `baseline_sha`,
 `worktree_path`, `spike_worktree_path`, `mr_url`, `revision`, `pending_comments_file`,
-`last_step`, `last_step_name`, `ci_seen_head`, `ci_seen_at` belong to the active issue, not the
-project (`STATE_ISSUE_KEYS`, `scripts/lib/state.sh:142`). Two #885 keys live only in
+`last_step`, `last_step_name`, `ci_seen_head`, `ci_seen_at` and #1240's preship record below belong
+to the active issue, not the project (`STATE_ISSUE_KEYS`, `scripts/lib/state.sh:147`). Two #885 keys live only in
 `[context.<issue>]`, written by `scripts/preship-verified-head.sh`: `preship_pin_head` (the
 head preship's `pin` handed the verifier) and `verified_head` (that head, recorded by
 `record` after every verification passed; `mergemr.sh` merges only at it). #1125 adds
 `verified_by` beside them, in the same transaction: `preship` from `record`, `forward`
 from `forward`, empty for a legacy record; mergemr reads any other value as `forward`.
-`revise` clears all three. Since #240 the
+`revise` clears all three. #1240 adds the preship record, eleven keys (`PRESHIP_RECORD_KEYS`,
+`scripts/lib/preship-report.sh`; also in `STATE_ISSUE_KEYS`, so pull and cleanup reset them
+and park/resume carry them). `pin` writes `preship_pin_tree` (`clean`|`dirty` by
+`git status --porcelain --untracked-files=no`), `preship_pin_baseline` and
+`preship_pin_inputs` (the input digest; empty when it cannot be computed) beside
+`preship_pin_head`. `verdict` writes `preship_verdict` (`pass`|`fail`|`unknown`),
+`preship_verdict_head`, `preship_verdict_failed`, `preship_verdict_report` (the report's
+sha256), `preship_verdict_model`, `preship_verdict_inputs`, `preship_verdict_baseline` and
+`preship_verdict_tree`: first `unknown` at the pin, then all eight in one transaction.
+`verdict-show` reads them. `revise`, and sow's rule-4 recovery of its write, clear all
+eleven; `record` clears only the pin head, and `forward` leaves the record. A consumer
+reads report content only from the file whose sha256 is `preship_verdict_report`, in
+`preship.md` or `analysis/*preship*.md`, never `analysis/rejected/`. A run that never
+reaches `verdict` leaves the older record, which consumers re-check by head, inputs,
+baseline, tree and report hash; a non-zero `verdict-show` (a read error, a failed digest,
+HEAD off the branch) reads as `verdict none`. `inputs match` covers the digest's entries
+only: `mr.md`, `analysis/*suite-count*` and a root-level `review.md` are not inputs.
+#1163 and #1164 add writers that must clear the same keys. Since #240 the
 **`[context.<issue>]` sub-table is the authoritative home** of these
 keys; the top-level copies are a compatibility **mirror**, maintained
 only while that issue is the shared `active_issue`. Per-key reads follow
@@ -1041,7 +1063,10 @@ registry is `scripts/lib/refusals.sh`; `commands/pull.md` carries the table and
 each code's consumer action. Two rows are emitted with no trust policy and no
 quarantine marker: `operator-question`, and `leak-held` (#966), the leak gate's
 hold (§9.1), emitted by `post-gate.sh` and `post-comment` and never by pull.
-`leak-held` is not a trust refusal. Each row took the next free code when it
+`leak-held` is not a trust refusal. Rows 14-16 (#1098) are not trust refusals
+either: `issue-not-found`, `issue-ambiguous` and `issue-not-token` are the
+bare issue number's exits (§6.1), emitted by `scripts/lib/issue-resolve.sh`
+with or without a trust policy. Each row took the next free code when it
 landed; callers read a row's code by its id (`trust_exit_code <id>`) and never
 write the number.
 
@@ -1548,7 +1573,7 @@ with Claude Code built-ins and other plugins).
 ### 6.1 Invocation grammar
 
 ```
-/devagent:<verb> [project] [issue-dir] [free-form note words ...]
+/devagent:<verb> [project] [issue [--origin|--fork]] [free-form note words ...]
 ```
 
 There is no argument-parsing script — the standalone bash parser was
@@ -1558,8 +1583,46 @@ travels via the `NOTE` env var, not argv). The rules below define that
 resolution, left to right:
 
 1. If first token matches a `project.<name>` in `config.toml`, consume as project.
-2. If next token matches `^Issue(-Fork)?-\d+$`, consume as issue dir.
+2. If the next token is an issue token, consume it as the issue (#1098). An
+   issue token is all digits (`42`, a bare issue number), or a full issue id:
+   a configured `dir_prefix` (longest first) plus a non-empty rest that fits
+   its backend (GitHub, GitLab and disk: digits; JIRA: digits or a key
+   `[A-Z][A-Z0-9_]*-N`; any other backend, only digits), or the
+   `Issue-N` / `Issue-Fork-N` shape, which stays an issue token even when no source
+   carries that prefix (a mistyped prefix then fails as a missing directory,
+   never silently as a note). The model never classifies by eye: for a token
+   matching `^[A-Za-z0-9._-]+$` it runs
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-resolve.sh" '<project>' '<token>'`
+   (both arguments single-quoted; the consumed project, else `''`), and any
+   other token is note text with no call made. Exit 0 prints the full id: a
+   bare number resolves to the one existing `<dir_prefix><number>` directory.
+   Exit 16 (`issue-not-token`): the token starts the note. Exit 14
+   (`issue-not-found`): the number names no issue; report the ids tried.
+   Exit 15 (`issue-ambiguous`): more than one exists; when a person is
+   present, ask which listed issue was meant and re-run with the full id;
+   unattended, stop and write no STUCK (no issue was resolved to mark).
+   Any other non-zero exit: stop; the token is never taken as note text.
+   Flag rule: `--origin` or `--fork` belongs to the all-digits token it
+   immediately follows and picks that source's expansion; after a full id,
+   or with no issue token, it is a usage error (exit 2). A `--`-prefixed word
+   right after a bare number that is neither flag (`--frok`) is not note
+   text: when a person is present, ask; unattended, stop as for a usage
+   error. A lone `--` is not such a word: it still ends the positionals.
+   Scripts resolve the same way through `scripts/lib/issue-resolve.sh`
+   before any guard keys on the issue, so the quarantine guard, state, logs
+   and branch names only ever see full ids.
 3. Remaining tokens, joined with spaces, become `$NOTE`.
+
+Every issue slot follows rule 2: 31 command files plus `skills/ship`, 32
+slots, each hint spelling it `issue [--origin|--fork]`. The `checklist-*`
+verbs (they take a path), `pull` (its own number form) and `answer`
+(operator-only: it takes the full id and refuses a bare number) are outside
+it.
+
+**Breaking change (#1098).** A note that starts with a number now
+needs `--`: `/devagent:draft <p> -- 42 tests fail`. Before #1098 a leading
+`42` started the note; now it is the issue. A measurement of 5,136 past
+invocations on two machines found no note that started with a number.
 
 Defaults when omitted:
 - project → active project from state, or the only configured project if exactly one
@@ -1615,7 +1678,7 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 | 14 | `/devagent:draftmr` | skill | `core-draft-mr`, fills `mr_template.md` |
 | 15 | `/devagent:review` | skill | `superpowers:requesting-code-review` (superpowers absent ⇒ the wrapper's own dispatched-review fallback + nudge, #541); the reviewer is dispatched as `devagent:branch-reviewer` on both paths (#1222) |
 | 16 | `/devagent:redmr` | skill | `core-redmr` using `templates/redteam_mr.md`; also carries the always-run **spec-touch question** (#435) — a diff that adds/renames/removes a config key, command, hook, or top-level directory with no matching spec change is flagged `[MAJOR]` |
-| 17 | `/devagent:preship` | skill | `core-preship` — fresh-context AC/findings/push-preview verification + the **spec-touch verification** (#435; adds/renames/removes of a spec-relevant surface must carry a spec change or FAIL); ordering enforced by next.sh dispatch AND a ship.sh hard gate on non-terminal preship (absent step ⇒ no gate) (#149); main-session preflight (#1122): `preship-evidence.sh --attestable-exit` stops pre-dispatch; `claims-check.sh` reports stale `mr.md` claims for correction; never passes; rule 1a (#1097): the verifier runs `preship-deferred.sh`, quotes its `self-certification warning:` line (it fails nothing), and verifies a criterion a required check meets at the merged head by its static half, recorded as `deferred to CI at merge: <check>`; a hand Git Bash transcript stands in only where `issue.md` says the job cannot exercise the behaviour or the backend has no `mr-checks`; `commands/preship.md` packages `imPlan.md` only for a project with `required_checks` |
+| 17 | `/devagent:preship` | skill | `core-preship` — fresh-context AC/findings/push-preview verification + the **spec-touch verification** (#435; adds/renames/removes of a spec-relevant surface must carry a spec change or FAIL); ordering enforced by next.sh dispatch AND a ship.sh hard gate on non-terminal preship (absent step ⇒ no gate) (#149); main-session preflight (#1122): `preship-evidence.sh --attestable-exit` stops pre-dispatch; `claims-check.sh` reports stale `mr.md` claims for correction; never passes; rule 1a (#1097): the verifier runs `preship-deferred.sh`, quotes its `self-certification warning:` line (it fails nothing), and verifies a criterion a required check meets at the merged head by its static half, recorded as `deferred to CI at merge: <check>`; a hand Git Bash transcript stands in only where `issue.md` says the job cannot exercise the behaviour or the backend has no `mr-checks`; `commands/preship.md` packages `imPlan.md` only for a project with `required_checks`; #1240: `preship-preflight.sh supersede` moves an older `preship.md` into `analysis/` before dispatch (the prior report is kept), and `preship-verified-head.sh verdict` records the run's verdict with the head, baseline, tree, inputs, model and report hash it read (`verdict --unknown` after a lint double reject), in a report grammar `scripts/lib/preship-report.sh` parses: numbered `## <n>.` headings, `### ` entries for each criterion and finding ending in `tests: <path>::<name>; …` (a criterion shown only by named suite tests) or `fix files: <path>, …` (a blocking finding's fix and named files), and `Pinned head:`/`Tree at end:` above `Verdict:`; a missing evidence line fails nothing, it only makes that item ineligible to carry |
 | 18 | `/devagent:ship` | script | `ship.sh` — honors `permissions.push_mr` and `ship_as_draft`; triggers `on_ship`; if `fork_first=true`, fork first then reference upstream. On the local code backend (#1016) it pushes nothing, asks no `push_mr`, prints its plan at every ship and writes a local MR record (§9.2) |
 | 19 | `/devagent:mergetoall` | script | **OPTIONAL, off by default** — ships `[-]` in every plugin checklist template that carries the row (and revision blocks); a devdoc override template is the author's responsibility. Flipped to `[ ]` at scaffold when the project configures `all_prs_branch` (`checklist_filter_mergetoall` in checklist_init / revision_block_text / retier). `mergetoall.sh` — honors `permissions.merge_to_all_prs` only (#885 retired the `merge_mr` fallback; `doctor` warns on `merge_mr` without it); squash-on-merge; keeps its unconfigured/zero-diff runtime auto-skip as backstop; requires green CI (§7.2) |
 | 20 | `/devagent:mergemr` | script | `mergemr.sh` (#885) — reads the PR ship recorded (`mr_url`) and decides at once, never polling; merges only when `permissions.merge_mr = true` and only at the head the last passing preship recorded as `verified_head` (a head `preship-verified-head.sh forward` re-recorded, #1125, only on green CI); otherwise marks `[?]` until the PR is merged elsewhere (`/devagent:next` re-checks on its next run); a stop is `[!]` + `STUCK` (`mergemr rule <N>: …`); `[-]` when ship was skipped; with `required_checks` set (#1097) it merges only when each is `success` at that head (rule 15 stops on one that ended otherwise or is not reported after the grace; a passing preship clears it), stops `[!]` `CI NOT CHECKED` where the code backend cannot report checks (rule 20) and on an unacknowledged self-certifying diff (rule 21, `.devagent-selfcert-ack`, operator only), both whatever `merge_mr` says save that rule 21 only reports on rule 8's `[?]` line under `merge_mr = false`; rule 12 turns forge auto-merge off while a required check is not `success` or a self-certifying diff is unacknowledged |
@@ -1748,24 +1811,24 @@ omits.
 | `/devagent:use <project>` | Deliberately switches the global active-project pointer (`state/_active.toml`), then prints the resolved state (#349). The one arg-driven pointer writer; warns when a `DEVAGENT_ACTIVE_PROJECT` env pin shadows the change (env beats the pointer for this session, #434) |
 | `/devagent:status [project\|--all]` | Multi-project dashboard: active, stuck, parked, idle, and what waits on the operator in each active and parked issue (#1244, below) and in the project's capture drafts (#965, below); then one line per devDoc repository with commits not on origin (#1148, below) |
 | `/devagent:launch --list` | One table of every Claude session (interactive and background) on this machine and each `[hosts.<name>]` machine, queried in parallel over one hardened ssh call; blocked/failed background sessions flagged first, with the resume/remove commands to run by hand. `--watch [SECS]` redraws in a terminal only (#1152) |
-| `/devagent:catchup [issue]` | Synthesizes issue.md + imPlan + actualWork + last comments + last 5 log entries into one-screen rehydration |
-| `/devagent:park [issue] [--reason "<text>"]` | Marks `[P]`, saves state, clears `active_issue`. `--reason` (#962) is appended to the park's log entry, which also records the marked row and its earlier mark: `park: issue parked (row 5 improve was [~]): <reason>`. An issue held on an operator question keeps its `[?]` row (no `[P]`) |
-| `/devagent:resume <issue>` | Reactivates a parked issue as `active_issue` |
-| `/devagent:switch <issue>` | Sugar: park current + resume target in one call |
+| `/devagent:catchup [issue [--origin\|--fork]]` | Synthesizes issue.md + imPlan + actualWork + last comments + last 5 log entries into one-screen rehydration |
+| `/devagent:park [issue [--origin\|--fork]] [--reason "<text>"]` | Marks `[P]`, saves state, clears `active_issue`. `--reason` (#962) is appended to the park's log entry, which also records the marked row and its earlier mark: `park: issue parked (row 5 improve was [~]): <reason>`. An issue held on an operator question keeps its `[?]` row (no `[P]`) |
+| `/devagent:resume <issue> [--origin\|--fork]` | Reactivates a parked issue as `active_issue`; a bare number counts only parked issues |
+| `/devagent:switch <issue> [--origin\|--fork]` | Sugar: park current + resume target in one call; a bare number counts only parked issues |
 | `/devagent:answer <project> <issue> [NN] [<option-id>] [--text-file <path>]`, `/devagent:answer <project> <issue> NN --finish`, `/devagent:answer <project> --capture <slug> [NN] [<option-id>] [--text-file <path>]`, `/devagent:answer <project> --capture <slug> NN --finish` | Records the operator's answer to an operator question (a question STUCK or an open record) and puts the held step back in line; with `--capture <slug>` in the issue's place the question is a capture draft's, and no step is held (#965); operator-only (`disable-model-invocation: true`, refused when unattended). Grammar, order and exits: §7.6 Standing answers (#964) |
 | `/devagent:stuck "reason"` | Marks `[!]`, writes STUCK file |
 | `/devagent:unstuck` | Removes STUCK, flips `[!]` to operator's choice of `[~]` or `[ ]` |
 | `/devagent:doctor [project]` | Validates prerequisites (bash, git, python3, jq), `config.toml`, backend auth, reachability; reports issues; its only state change is clearing the hook stamps (§8.1) |
-| `/devagent:depends <A> on <B>` | Records `Issue-A depends on Issue-B`; `where`/`next` warns if shipping with open deps |
+| `/devagent:depends <A> [--origin\|--fork] on <B> [--origin\|--fork]` | Records `Issue-A depends on Issue-B`; `where`/`next` warns if shipping with open deps. A bare number with no local dir names the default source's issue (#1098) |
 | `/devagent:depends list [project]` | Prints dependency graph |
 | `/devagent:grep <pattern> [project]` | Greps across all issue dirs (issue.md, imPlan, actualWork, mr, checklist) |
-| `/devagent:history [project] [issue]` | Concatenated log view |
+| `/devagent:history [project] [issue [--origin\|--fork]]` | Concatenated log view |
 | `/devagent:template list\|show <name>` | Inspect resolved artifact templates |
 | `/devagent:sync [project\|--all]` | Async merge detection; transitions issues whose MRs were merged outside our session, unblocks `[?]` closeout steps, and prints a `CLOSEOUT:` nudge routing to `/devagent:next --auto` (#363; executes no closeout steps itself) |
 | `/devagent:statusreport [project]` | Generates status report, advances pin, commits to devdoc |
 | `/devagent:wbs <init\|update\|order\|exclude\|show>` | WBS authoring/render (see §13) |
 | `/devagent:portfolio [--out PATH \| --ready]` | Writes one portfolio JSON document over every configured project's WBS, with a parse report; `--ready` prints the ready leaves of every project instead; read-only (see §13.4) |
-| `/devagent:milestones [project] [--issue <issue-id> \| --all] [--json]` | Prints each issue's dated milestones (tracker opened/closed, linked MRs opened/merged, checklist steps, parks, revisions) and spans; read-only (see §13.5) |
+| `/devagent:milestones [project] [--issue <issue> [--origin\|--fork] \| --all] [--json]` | Prints each issue's dated milestones (tracker opened/closed, linked MRs opened/merged, checklist steps, parks, revisions) and spans; read-only (see §13.5) |
 | `/devagent:actuals [--archive DIR] [--project P] [--out PATH \| --stdout] [--if-stale]` | Builds `<devagent_home>/actuals.json`, the per-issue actuals (tokens, time, sessions, dated milestones) the portfolio reads (see §13.6) |
 | `/devagent:auth <create\|store\|rotate\|destroy\|status> [project] [backend]` | Auth subsystem entry points |
 
@@ -3636,7 +3699,8 @@ keeps an earlier run's figure and names its commit, or leaves the line as writte
 edits the `## Evidence` block, re-runs at most three times, and logs every outcome in one
 spelling. The preflight never passes the step: a check it cannot run is logged and the
 verifier is dispatched anyway. Every preflight call is `scripts/preship-preflight.sh`
-(`evidence`, `claims`, `prior`, `save`, `log`), written as single-line script calls that
+(`evidence`, `claims`, `prior`, `save`, `log`; #1240 adds `supersede`, the evidence stop's
+mover, run once per run before dispatch so the prior report is kept), written as single-line script calls that
 match the plugin's `allowed-tools` grant (a "left as written" reason travels in a file the
 session writes, not a heredoc); none had yet run under the grant when #1122 shipped.
 Script stderr and `mr.md` text never enter a command line; the script holds the evidence
@@ -4318,6 +4382,19 @@ identity, never string comparison), which is unchanged and governs scripts until
   session context when a project resolves (env pin → pointer → single-configured
   fallback). The NO-OP path is load-bearing — SessionStart fires for every session in
   every repo, so no resolvable project / a where.sh error prints NOTHING and exits 0.
+  Since #1279 the report is rendered in process by `hooks/lib/rehydrate.sh`
+  (`rehydrate_render`): bash builtins plus ONE `python3` start, `_toml.py where-read
+  <config> <project> <state|->`, which answers every TOML read the report needs
+  (project configured, `devdoc_dir`, `active_issue`, `issue_dir`, the `[parked]`
+  keys) in six TAB-separated records through the same readers as `get` and
+  `list-keys`. Its output is where.sh's stdout byte for byte. Any input it does not
+  fully understand makes it DEFER (the hook runs where.sh as before): its header lists
+  the triggers, and a missing or unsourceable renderer defers too. Its own error
+  (where-read failing, a malformed record set) is silent. Nothing is kept between
+  runs, so every input change shows at the next session start. The renderer re-spells
+  where.sh's readers; its header names each twin, and
+  `tests/session-rehydrate-equiv.bats` compares the two at run time and asserts the
+  path each fixture takes.
 - `preship-dirty-tree.sh` (`preship_dirty_tree`, #457) — **PostToolUse**/Bash,
   `command`-type (deterministic — NOT a Stop hook, which fires every turn; NOT a
   `prompt`-type LLM hook). When ship.sh is the PROGRAM of a Bash-TOOL call
@@ -6941,7 +7018,7 @@ instead of writing the document; the view writes nothing.
 
 ### 13.5 Milestones (#734)
 
-`/devagent:milestones [project] [--issue <issue-id> | --all] [--json]`
+`/devagent:milestones [project] [--issue <issue> [--origin|--fork] | --all] [--json]`
 (`scripts/milestones.sh`, core `scripts/lib/milestones.py`) prints one row
 per dated event of each issue in scope, then per-issue spans. It is
 read-only: no `WBS.md`, devdoc, state or tracker write. It adds no tracker
@@ -6955,7 +7032,11 @@ the usage line on stderr, before any backend call): an unknown flag
 (`-x` or `--x`),
 an empty `--issue`, a bad token, `--issue` with `--all`, a second
 positional; also `--issue` naming no configured source (by `dir_prefix`,
-`parse_leaf`) and no `<devdoc>/<id>/checklist.md` (no backend call). Exit
+`parse_leaf`) and no `<devdoc>/<id>/checklist.md` (no backend call). A bare
+number (#1098) is the one existing `<dir_prefix><number>` directory, else the
+default source's id; `--origin` or `--fork` right after it picks the source,
+and a misplaced source flag is exit `2`. Exit `15`: the number names more
+than one existing directory (§6.1). Exit
 `1`: an unknown project, an unset or missing `devdoc_dir`, or a library
 failure. Exits `6`–`11`: trust refusals (`milestones` is a trust entry
 point). Exit `0`: the report printed, failed sources included. It is

@@ -270,6 +270,72 @@ _spec_sec() {
   grep -qF 'answer-for-step.sh' <<< "$cl"
 }
 
+# #1098: the model applies §6.1 from the doc text (there is no parser), so the
+# doc IS the implementation: the bare-number rule, the flag rule, the `--`
+# escape, the pre-filter and the exact quoted call form, in the spec and in
+# draft.md (the long form every pointer doc defers to).
+@test "#1098 the spec and draft.md state the bare-number rule, the flag rule, the -- escape, the pre-filter and the quoted call form" {
+  local f n=0
+  for f in "$REPO/docs/specs/2026-05-19-devagent-plugin-design.md" "$REPO/commands/draft.md"; do
+    grep -qF "all digits" "$f" || { echo "$f: bare-number rule" >&2; false; }
+    grep -qF "\`Issue-N\` / \`Issue-Fork-N\`" "$f" || { echo "$f: legacy shape" >&2; false; }
+    grep -qF "issue-resolve.sh\" '<project>' '<token>'" "$f" || { echo "$f: quoted call form" >&2; false; }
+    grep -qF '`^[A-Za-z0-9._-]+$`' "$f" || { echo "$f: pre-filter" >&2; false; }
+    grep -qF -- '-- 42 tests fail' "$f" || { echo "$f: -- escape example" >&2; false; }
+    grep -qE -- '--origin.*--fork.*(all-digits|bare number)' "$f" || { echo "$f: flag rule" >&2; false; }
+    grep -qF 'Exit 16' "$f" && grep -qF 'Exit 15' "$f" && grep -qF 'Exit 14' "$f" || { echo "$f: exits" >&2; false; }
+    n=$((n + 1))
+  done
+  [ "$n" -eq 2 ]
+  # the spec states the classification rule in full, the custom-backend narrowing included
+  grep -qF 'any other backend, only digits' "$REPO/docs/specs/2026-05-19-devagent-plugin-design.md"
+}
+
+# #1098: pointer-only step commands get the short rule from the shared lead
+# line, without opening draft.md.
+@test "#1098 LEAD carries the short rule in all 17 step-command docs" {
+  local f n=0
+  local rule="A leading all-digits or full issue id is the issue: run \`bash \"\${CLAUDE_PLUGIN_ROOT}/scripts/issue-resolve.sh\" '<project>' '<token>' [--origin|--fork]\` (only for a token matching \`^[A-Za-z0-9._-]+\$\`) and act on the id it prints; exit 16 means the token starts the note."
+  for f in "$REPO"/commands/*.md; do
+    grep -qF 'scripts/quarantine-check.sh" $ARGUMENTS`' "$f" || continue
+    grep -qF -- "$rule" "$f" || { echo "no short rule: $f" >&2; false; }
+    grep -qF 'Exit 15 is an ambiguous bare issue number' "$f" || { echo "no 15: $f" >&2; false; }
+    n=$((n + 1))
+  done
+  [ "$n" -eq 17 ]
+}
+
+# #1098 Task 10: the 31 covered command files + skills/ship (32 issue slots).
+COVERED_HINTS="analyze branch catchup cleanup comments commit depends history mergemr mergetoall milestones park resume revise switch document draft draftmr impact implement improve lessonslearned preship prune quality redmr research review scope spike tighten"
+SCRIPT_DOCS="analyze branch catchup cleanup comments commit depends history mergemr mergetoall milestones park resume revise switch"
+
+@test "#1098 every covered hint spells the slot issue with [--origin|--fork]" {
+  local v f h n=0 bad=""
+  for f in $(for v in $COVERED_HINTS; do echo "$C/$v.md"; done) "$REPO/skills/ship/SKILL.md"; do
+    h="$(sed -n 's/^argument-hint: *//p' "$f" | head -n 1)"
+    case "$h" in
+      *'[issue [--origin|--fork]]'*|*'<issue> [--origin|--fork]'*) ;;
+      *'<A> [--origin|--fork] on <B> [--origin|--fork]'*) ;;
+      *) bad+=" ${f##*/}" ;;
+    esac
+    ! grep -qE 'issue-dir|issue-id|Issue-N|parked-issue' <<<"$h" || bad+=" ${f##*/}:old"
+    n=$((n + 1))
+  done
+  [ -z "$bad" ] || { echo "hints:$bad" >&2; false; }
+  [ "$n" -eq 32 ]
+}
+
+@test "#1098 the script-backed docs carry the bare-number sentence" {
+  local s='A bare issue number is accepted where the issue goes: `42` names the issue whose id is a configured `dir_prefix` followed by `42`, and `--origin` or `--fork` right after it picks the source. Exit 15 means the number names more than one issue: when a person is present, ask which listed issue was meant and re-run with the full id; unattended, stop there and write no STUCK. Exit 14 means it names no issue.'
+  local v f n=0 bad=""
+  for f in $(for v in $SCRIPT_DOCS; do echo "$C/$v.md"; done) "$REPO/skills/ship/SKILL.md"; do
+    [ "$(grep -cxF "$s" "$f")" -eq 1 ] || bad+=" ${f##*/}"
+    n=$((n + 1))
+  done
+  [ -z "$bad" ] || { echo "no sentence:$bad" >&2; false; }
+  [ "$n" -eq 16 ]
+}
+
 # --- #964: the answer, in each of its homes -------------------------------------
 @test "#964 docs state the answer block, the in-session form and the finish line" {
   local R="$REPO/skills/next/references/operator-questions.md" s53 s73 s76 cl

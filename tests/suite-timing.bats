@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
 # tests/suite-timing.bats — #1266: scripts/ci/suite-timing.sh, the observation-only
 # timing tool (per-file profile, ranking, data file, setup cost, host facts, and the
-# CI readers). "Stub" tests put a fake bats or gh first on PATH; "real" tests run the
+# CI readers); #1268: its memory and leftover-process measurement (profile --mem,
+# mem-run, memreport, memtable) and scripts/ci/_suite_timing_watch.py. "Stub" tests put a fake bats or gh first on PATH; "real" tests run the
 # installed bats, so CI's older bats also exercises the TAP parsing.
 # Fixtures: tests/fixtures/suite-timing/ (copied to $BATS_TEST_TMPDIR before use, so
 # no test writes under the repo).
@@ -12,23 +13,50 @@ load 'lib/bats-helpers'
 setup_file() {
   ST="$PLUGIN_ROOT/scripts/ci/suite-timing.sh"
   FX="$PLUGIN_ROOT/tests/fixtures/suite-timing"
-  # One shared nested profile and one shared setup-cost run, with small probes, keep
-  # this file inside its 10 s budget; the tests below read their recorded output.
+  # Shared nested runs (two profiles, a --mem profile and a --mem auto run) and one
+  # setup-cost run, with small probes, side by side, keep this file near its wall
+  # (about 21 s on a dev box since #1268's memory tests, from 10 s before;
+  # suite-times.txt's 10.1 s row predates them); the tests below read their output.
   export SUITE_TIMING_PROBE_TESTS=3
   cp -R "$FX" "$BATS_FILE_TMPDIR/fx"
   # The two runs share nothing (different fixture files, output dirs and probe
   # names), so they run side by side.
-  local f="$BATS_FILE_TMPDIR/fx" rc p1 p2
+  local f="$BATS_FILE_TMPDIR/fx" rc p1 p2 p3 p4
+  # #1268: every leftover a fixture plants has an argv[0] starting with this token, so
+  # teardown_file's backstop can end exactly those (it survives the profile's scrub).
+  export ST_FX_TOKEN="st$$-$RANDOM"
   (cd "$f" && bash "$ST" profile "$BATS_FILE_TMPDIR/prof" pass.bats skip.bats fail.bats setupfile.bats) \
     >"$BATS_FILE_TMPDIR/prof.out" 2>"$BATS_FILE_TMPDIR/prof.err" &
   p1=$!
   (cd "$f" && bash "$ST" setup-cost toplevel.bats empty.bats failsetup.bats) \
     >"$BATS_FILE_TMPDIR/sc.out" 2>"$BATS_FILE_TMPDIR/sc.err" &
   p2=$!
+  # #1268: one shared --mem profile (pss, so every host takes the same instrument);
+  # every knob it depends on is set here, never inherited from a whole-run caller.
+  (cd "$f" && unset SUITE_TIMING_CGROUP_DIR && SUITE_TIMING_SAMPLE_MS=50 SUITE_TIMING_LEFTOVER_SECS=1 \
+    bash "$ST" profile --mem pss "$BATS_FILE_TMPDIR/mprof" pass.bats holder.bats leak-reparent.bats leak-envi.bats) \
+    >"$BATS_FILE_TMPDIR/mprof.out" 2>"$BATS_FILE_TMPDIR/mprof.err" &
+  p3=$!
+  # #1268: the host's own instrument (auto: cgroup on a box with a delegated memory
+  # cgroup, else pss) on the 64 MiB holder; never stubbed, never skipped.
+  (cd "$f" && unset SUITE_TIMING_CGROUP_DIR && SUITE_TIMING_SAMPLE_MS=50 SUITE_TIMING_LEFTOVER_SECS=1 \
+    bash "$ST" profile --mem auto "$BATS_FILE_TMPDIR/mauto" holder.bats) \
+    >"$BATS_FILE_TMPDIR/mauto.out" 2>"$BATS_FILE_TMPDIR/mauto.err" &
+  p4=$!
   rc=0; wait "$p1" || rc=$?
   echo "$rc" >"$BATS_FILE_TMPDIR/prof.rc"
   rc=0; wait "$p2" || rc=$?
   echo "$rc" >"$BATS_FILE_TMPDIR/sc.rc"
+  rc=0; wait "$p3" || rc=$?
+  echo "$rc" >"$BATS_FILE_TMPDIR/mprof.rc"
+  rc=0; wait "$p4" || rc=$?
+  echo "$rc" >"$BATS_FILE_TMPDIR/mauto.rc"
+}
+
+teardown_file() {
+  # Backstop only: the watcher ends every planted leftover at its 1 s cap and each is
+  # bounded by its own sleep 8. Anchored on argv[0], so it cannot match itself.
+  pkill -KILL -f "^st-leak-$ST_FX_TOKEN-" || true
 }
 
 setup() {
@@ -44,6 +72,27 @@ teardown() {
 
 # row <base>: the rows.txt line for <base> from the shared profile.
 row() { grep "^$1 " "$BATS_FILE_TMPDIR/prof/rows.txt"; }
+
+# memrow <label> [<outdir>]: the mem.txt line for <label> (default: the shared --mem
+# profile). Fields: label rc wall_ms mode peak_kb anon_kb cache_kb cache_end_kb
+# scratch_kb pump_kb left samples self_kb.
+memrow() { grep "^$1 " "${2:-$BATS_FILE_TMPDIR/mprof}/mem.txt"; }
+
+# stub_systemd_run [<rc>]: a fake systemd-run that logs its argv and execs the words
+# after "--" (or exits <rc> when one is given).
+stub_systemd_run() {
+  SDLOG="$BATS_TEST_TMPDIR/systemd-run.argv"
+  export SDLOG ST_SD_RC="${1:-}"
+  cat >"$BIN/systemd-run" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$SDLOG"
+[ -z "$ST_SD_RC" ] || exit "$ST_SD_RC"
+while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done
+shift
+exec "$@"
+EOF
+  chmod +x "$BIN/systemd-run"
+}
 
 # stub_gh: a fake gh serving $GHD/{run,jobs,log}-<id>[-<attempt>].* and logging its
 # argv: an attempt's file when there is one, else the run's.
@@ -190,6 +239,11 @@ EOF
   run bash "$ST" profile "$BATS_TEST_TMPDIR/o4" "$f" "$BATS_TEST_TMPDIR/two/pass.bats"
   [ "$status" -eq 2 ]
   [ ! -e "$BATS_TEST_TMPDIR/o4" ]
+  run bash "$ST" profile --mem bogus "$BATS_TEST_TMPDIR/o5" "$f"
+  [ "$status" -eq 2 ]
+  run bash "$ST" profile --mem
+  [ "$status" -eq 2 ]
+  [ ! -e "$BATS_TEST_TMPDIR/o5" ]
 }
 
 @test "report: ranks by wall and lists the slowest tests" {
@@ -232,6 +286,414 @@ EOF
   run bash "$ST" report "$BATS_FILE_TMPDIR/prof"
   [ "$status" -eq 0 ]
   [[ "$output" == *"floor: an empty file of 3 empty tests: wall="*"s, tests="*"s"* ]]
+}
+
+@test "mem profile: a reparented leftover is found, named by command only, timed and ended" {
+  local m="$BATS_FILE_TMPDIR/mprof"
+  grep -q 'st-leak-' "$FX/leak-reparent.bats"   # positive control: the fixture does plant st-leak- names
+  run grep '^leak-reparent\.bats ' "$m/leftovers.txt"
+  [ "${#lines[@]}" -eq 2 ]
+  run grep -E '^leak-reparent\.bats sleep [0-9]+ exited$' "$m/leftovers.txt"
+  [ "${#lines[@]}" -eq 1 ]
+  local ms="${lines[0]#leak-reparent.bats sleep }"
+  [ "${ms% exited}" -lt 1000 ]
+  run grep -cx 'leak-reparent\.bats sleep >=1000 killed' "$m/leftovers.txt"
+  [ "$output" = 1 ]
+  local -a rw
+  read -r -a rw < <(memrow leak-reparent.bats)
+  [ "${rw[10]}" -eq 2 ]
+  run grep -l 'st-leak' "$m/leftovers.txt" "$m/mem.txt"
+  [ "$status" -eq 1 ]
+}
+
+@test "mem profile: a cleared-environment setsid leftover is found" {
+  run grep -cx 'leak-envi\.bats sleep >=1000 killed' "$BATS_FILE_TMPDIR/mprof/leftovers.txt"
+  [ "$output" = 1 ]
+  local -a rw
+  read -r -a rw < <(memrow leak-envi.bats)
+  [ "${rw[10]}" -eq 1 ]
+}
+
+@test "mem profile: no planted leftover outlives the profile" {
+  run grep -c . "$BATS_FILE_TMPDIR/mprof/leftovers.txt"
+  [ "$output" -ge 3 ]   # positive control: the profile did see the planted leftovers
+  run pgrep -f "^st-leak-$ST_FX_TOKEN-"
+  [ "$status" -eq 1 ]
+}
+
+@test "mem profile: a file holding 64 MiB peaks within tolerance" {
+  local -a h pr
+  read -r -a h < <(memrow holder.bats)
+  read -r -a pr < <(memrow pass.bats)
+  [ "${h[3]}" = pss ]
+  [ "${h[4]}" -ge 65536 ]
+  [ "${h[4]}" -lt 131072 ]
+  [ "${h[5]}" -ge 65536 ]
+  local d=$((h[4] - pr[4]))
+  [ "$d" -ge 61440 ]
+  [ "$d" -le 98304 ]
+  [ "${h[8]}" -ge 8192 ]
+  [ "${pr[8]}" = - ] || [ "${pr[8]}" -lt 8192 ]   # "-": never sampled (scratch is read at >= 1 s)
+}
+
+@test "mem profile: a clean file leaves nothing and every line names its instrument" {
+  local m="$BATS_FILE_TMPDIR/mprof"
+  local -a rw
+  read -r -a rw < <(memrow pass.bats)
+  [ "${rw[10]}" -eq 0 ]
+  run awk 'NF != 13 || $4 != "pss" || $12 < 1 || $13 <= 0' "$m/mem.txt"
+  [ -z "$output" ]
+  run grep -c . "$m/mem.txt"
+  [ "$output" -eq 4 ]
+  grep -qx 'mem: mode=pss interval_ms=50 leftover_secs=1' "$m/meta.txt"
+  run awk 'NF == 13' "$m/floor-mem.txt"
+  [ "${#lines[@]}" -eq 1 ]
+}
+
+@test "mem profile: rows.txt keeps its grammar, and a profile without --mem writes no mem files" {
+  local m="$BATS_FILE_TMPDIR/mprof" p="$BATS_FILE_TMPDIR/prof"
+  run awk 'NF != 8' "$m/rows.txt"
+  [ -z "$output" ]
+  run cut -d' ' -f1 "$m/rows.txt"
+  [ "$output" = "$(printf '%s\n' pass.bats holder.bats leak-reparent.bats leak-envi.bats)" ]
+  [ -s "$m/mem.txt" ]   # positive control: a --mem profile does write them
+  [ ! -e "$p/mem.txt" ]
+  [ ! -e "$p/leftovers.txt" ]
+  [ ! -e "$p/floor-mem.txt" ]
+  run grep -c '^mem:' "$p/meta.txt"
+  [ "$output" = 0 ]
+}
+
+@test "mem profile --mem auto: the host's instrument sees the 64 MiB holder" {
+  [ "$(cat "$BATS_FILE_TMPDIR/mauto.rc")" -eq 0 ]
+  local -a h
+  read -r -a h < <(memrow holder.bats "$BATS_FILE_TMPDIR/mauto")
+  [ "${h[4]}" -ge 65536 ]
+  case "${h[3]}" in
+    pss) [ "${h[4]}" -lt 131072 ] ;;
+    cgroup) [ "${h[4]}" -lt 163840 ] ;;   # memory.peak also holds the watcher and page cache
+    *) false ;;
+  esac
+}
+
+@test "mem profile --mem auto: takes cgroup exactly when the host's unstubbed probe succeeds" {
+  local -a h
+  read -r -a h < <(memrow holder.bats "$BATS_FILE_TMPDIR/mauto")
+  if timeout 10 systemd-run --user --scope --quiet --collect -p MemoryAccounting=yes -- \
+      python3 -I -B "$PLUGIN_ROOT/scripts/ci/_suite_timing_watch.py" --probe </dev/null >/dev/null 2>&1; then
+    [ "${h[3]}" = cgroup ]
+  else
+    [ "${h[3]}" = pss ]
+    grep -q '^mem: fallback pss (cgroup probe failed' "$BATS_FILE_TMPDIR/mauto/meta.txt"
+  fi
+}
+
+@test "mem profile --mem cgroup: reads memory.peak and memory.stat from the cgroup" {
+  stub_systemd_run
+  cp -R "$FX/cgroup" "$BATS_TEST_TMPDIR/cg"
+  local o="$BATS_TEST_TMPDIR/o"
+  SUITE_TIMING_CGROUP_DIR="$BATS_TEST_TMPDIR/cg" SUITE_TIMING_SAMPLE_MS=50 SUITE_TIMING_LEFTOVER_SECS=1 \
+    PATH="$BIN:$PATH" run bash "$ST" profile --mem cgroup "$o" "$BATS_FILE_TMPDIR/fx/pass.bats"
+  [ "$status" -eq 0 ]
+  local -a rw
+  read -r -a rw < <(memrow pass.bats "$o")
+  [ "${rw[*]:3:5}" = "cgroup 102400 71680 20480 20480" ]
+  grep -q -- '--user --scope' "$SDLOG"   # positive control: the run went through systemd-run
+  # mem-run publishes the scope's cgroup as its stop handle while the command runs.
+  SUITE_TIMING_CGROUP_DIR="$BATS_TEST_TMPDIR/cg" SUITE_TIMING_SAMPLE_MS=50 SUITE_TIMING_LEFTOVER_SECS=1 \
+    PATH="$BIN:$PATH" run bash "$ST" mem-run --mem cgroup "$o/m" lbl -- cat "$o/m/running.cgroup"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$BATS_TEST_TMPDIR/cg" ]
+  [ ! -e "$o/m/running.cgroup" ]
+}
+
+@test "mem profile: --mem auto falls back to pss and says why; --mem cgroup refuses" {
+  stub_systemd_run 1
+  local f="$BATS_FILE_TMPDIR/fx/pass.bats"
+  SUITE_TIMING_SAMPLE_MS=50 SUITE_TIMING_LEFTOVER_SECS=1 PATH="$BIN:$PATH" \
+    run bash -c "unset SUITE_TIMING_CGROUP_DIR; bash '$ST' profile --mem auto '$BATS_TEST_TMPDIR/a' '$f'"
+  [ "$status" -eq 0 ]
+  grep -q '^mem: fallback pss (cgroup probe failed' "$BATS_TEST_TMPDIR/a/meta.txt"
+  run awk '$4 != "pss"' "$BATS_TEST_TMPDIR/a/mem.txt"
+  [ -z "$output" ]
+  [ -s "$BATS_TEST_TMPDIR/a/mem.txt" ]
+  PATH="$BIN:$PATH" run --separate-stderr \
+    bash -c "unset SUITE_TIMING_CGROUP_DIR; bash '$ST' profile --mem cgroup '$BATS_TEST_TMPDIR/c' '$f'"
+  [ "$status" -eq 4 ]
+  [[ "$stderr" == *"no delegated memory cgroup"* ]]
+  [ ! -e "$BATS_TEST_TMPDIR/c/rows.txt" ]
+}
+
+@test "mem profile: a file without a mem line is named and fails the profile" {
+  # A python3 that runs the command but never writes a record (a crashed watcher).
+  cat >"$BIN/python3" <<'EOF'
+#!/usr/bin/env bash
+while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done
+shift
+exec "$@"
+EOF
+  chmod +x "$BIN/python3"
+  SUITE_TIMING_SAMPLE_MS=50 SUITE_TIMING_LEFTOVER_SECS=1 PATH="$BIN:$PATH" run --separate-stderr \
+    bash "$ST" profile --mem pss "$BATS_TEST_TMPDIR/o" "$BATS_FILE_TMPDIR/fx/pass.bats"
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"pass.bats: no mem line"* ]]
+  [ -s "$BATS_TEST_TMPDIR/o/rows.txt" ]   # positive control: the file itself ran
+}
+
+@test "mem-run: passes the environment and output through, records rc, wall and leftovers" {
+  local o="$BATS_TEST_TMPDIR/o"
+  # shellcheck disable=SC2016  # the bash -c program expands its own variables
+  DEVAGENT_X=1 SUITE_TIMING_SAMPLE_MS=50 SUITE_TIMING_LEFTOVER_SECS=1 run bash "$ST" mem-run --mem pss "$o" lbl -- \
+    bash -c 'echo "x=$DEVAGENT_X s=${SUITE_TIMING_SAMPLE_MS:-unset}"; (exec -a "st-leak-$ST_FX_TOKEN-m" sleep 8 </dev/null >/dev/null 2>&1 3>&- &); exit 3'
+  [ "$status" -eq 3 ]
+  [ "$output" = "x=1 s=unset" ]
+  local -a rw
+  read -r -a rw < <(memrow lbl "$o")
+  [ "${rw[1]}" -eq 3 ]
+  [ "${rw[2]}" -ge 0 ]
+  [ "${rw[3]}" = pss ]
+  [ "$(cat "$o/leftovers.txt")" = "lbl sleep >=1000 killed" ]
+}
+
+@test "mem-run: --series samples on the interval; a duplicate label and bad grammar are refused" {
+  local o="$BATS_TEST_TMPDIR/o" s="$BATS_TEST_TMPDIR/s.txt"
+  SUITE_TIMING_SAMPLE_MS=50 SUITE_TIMING_LEFTOVER_SECS=1 run bash "$ST" mem-run --mem pss --series "$s" "$o" lbl -- sleep 0.5
+  [ "$status" -eq 0 ]
+  [[ "$(head -n 1 "$s")" == "# series lbl mode=pss interval_ms=50"* ]]
+  run awk 'NR > 1 && NF == 7' "$s"
+  [ "${#lines[@]}" -ge 3 ]
+  run awk 'NR > 1 { if (NR > 2 && $1 <= last) bad = 1; last = $1 } END { exit bad }' "$s"
+  [ "$status" -eq 0 ]
+  SUITE_TIMING_SAMPLE_MS=50 run bash "$ST" mem-run --mem pss "$o" lbl -- true
+  [ "$status" -eq 3 ]
+  run bash "$ST" mem-run --mem bogus "$o" l2 -- true
+  [ "$status" -eq 2 ]
+  run bash "$ST" mem-run --mem pss "$o" l3 true
+  [ "$status" -eq 2 ]
+  run bash "$ST" mem-run --mem pss "$o" "" -- true
+  [ "$status" -eq 2 ]
+  run grep -cE '^(l2|l3) ' "$o/mem.txt"
+  [ "$output" = 0 ]
+}
+
+@test "mem-run: a watcher that writes no mem line turns the command's rc 0 into 1, and says so" {
+  # A fake python3 stands in for a failed watcher: it runs the command after "--"
+  # and writes nothing.
+  cat >"$BIN/python3" <<'EOF'
+#!/usr/bin/env bash
+while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done
+shift
+"$@"
+EOF
+  chmod +x "$BIN/python3"
+  local o="$BATS_TEST_TMPDIR/o"
+  PATH="$BIN:$PATH" run bash "$ST" mem-run --mem pss "$o" ok -- true
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no mem line for ok in $o/mem.txt (the watcher failed)"* ]]
+  PATH="$BIN:$PATH" run bash "$ST" mem-run --mem pss "$o" bad -- sh -c 'exit 5'
+  [ "$status" -eq 5 ]   # a failing command keeps its own rc
+  [[ "$output" == *"no mem line for bad"* ]]
+  run bash "$ST" mem-run --mem pss "$o" real -- true   # positive control: the real watcher
+  [ "$status" -eq 0 ]
+  grep -q '^real 0 ' "$o/mem.txt"
+}
+
+@test "mem-run: a long-run pump process is reported in its own field" {
+  local o="$BATS_TEST_TMPDIR/o" d="$BATS_TEST_TMPDIR/x"
+  mkdir -p "$d"
+  printf 'import time\nb = bytearray(b"\\x01") * (16 << 20)\ntime.sleep(0.5)\n' >"$d/_longrun_pump.py"
+  SUITE_TIMING_SAMPLE_MS=50 SUITE_TIMING_LEFTOVER_SECS=1 run bash "$ST" mem-run --mem pss "$o" pump -- python3 "$d/_longrun_pump.py"
+  [ "$status" -eq 0 ]
+  SUITE_TIMING_SAMPLE_MS=50 SUITE_TIMING_LEFTOVER_SECS=1 run bash "$ST" mem-run --mem pss "$o" plain -- sleep 0.3
+  [ "$status" -eq 0 ]
+  local -a rw
+  read -r -a rw < <(memrow pump "$o")
+  [ "${rw[9]}" -ge 16384 ]
+  read -r -a rw < <(memrow plain "$o")
+  [ "${rw[9]}" = - ]
+}
+
+@test "watcher: a command that exits before its pid is recorded is still reaped" {
+  # The parent is held 0.3 s right after fork, so the child's SIGCHLD is pending before
+  # the watcher knows the command's pid. A watcher that drops that status never ends.
+  cat >"$BATS_TEST_TMPDIR/slowfork.py" <<'EOF'
+import os, sys, time
+sys.path.insert(0, sys.argv[1])
+import _suite_timing_watch as w
+real_fork = os.fork
+def slow_fork():
+    pid = real_fork()
+    if pid:
+        time.sleep(0.3)
+    return pid
+os.fork = slow_fork
+sys.exit(w.main(sys.argv[2:]))
+EOF
+  local r="$BATS_TEST_TMPDIR/rec.txt"
+  run timeout -k 2 10 python3 -I -B "$BATS_TEST_TMPDIR/slowfork.py" "$PLUGIN_ROOT/scripts/ci" \
+    --record "$r" --label fast --mode pss --interval-ms 50 --leftover-secs 0 -- bash -c 'exit 5'
+  [ "$status" -eq 5 ]
+  [ "$(cut -d' ' -f1-2 "$r")" = "fast 5" ]
+}
+
+@test "watcher: a slow scratch walk stalls neither sampling nor the leftover deadline" {
+  # A mem-run inside a suite inherits the whole run's BATS_RUN_TMPDIR, which can take
+  # seconds to walk. The walk here takes 4 s: the 0.6 s command must still be sampled
+  # on the interval, and its 3 s leftover found alive and killed at the 1 s cap.
+  cat >"$BATS_TEST_TMPDIR/slowwalk.py" <<'PY'
+import sys, time
+sys.path.insert(0, sys.argv[1])
+import _suite_timing_watch as w
+def slow_walk(path):
+    time.sleep(4)
+    return 0
+w.tree_bytes = slow_walk
+sys.exit(w.main(sys.argv[2:]))
+PY
+  local r="$BATS_TEST_TMPDIR/rec.txt" s="$BATS_TEST_TMPDIR/s.txt" l="$BATS_TEST_TMPDIR/left.txt"
+  # shellcheck disable=SC2016  # the bash -c program expands its own variables
+  run timeout -k 2 30 env BATS_RUN_TMPDIR="$BATS_TEST_TMPDIR" python3 -I -B "$BATS_TEST_TMPDIR/slowwalk.py" \
+    "$PLUGIN_ROOT/scripts/ci" --record "$r" --label slow --mode pss --interval-ms 50 --leftover-secs 1 \
+    --leftovers "$l" --series "$s" -- \
+    bash -c '(exec -a "st-leak-$ST_FX_TOKEN-w" sleep 3 </dev/null >/dev/null 2>&1 &); sleep 0.6'
+  [ "$status" -eq 0 ]
+  run awk 'NR > 1 && $1 < 600' "$s"
+  [ "${#lines[@]}" -ge 4 ]
+  [ "$(cat "$l")" = "slow sleep >=1000 killed" ]
+}
+
+@test "mem knobs: SUITE_TIMING_SAMPLE_MS must be an integer 10..10000" {
+  local v
+  for v in 9 10001 abc 05x; do
+    SUITE_TIMING_SAMPLE_MS="$v" run bash "$ST" mem-run --mem pss "$BATS_TEST_TMPDIR/o" "l$RANDOM" -- true
+    [ "$status" -eq 2 ]
+  done
+  SUITE_TIMING_SAMPLE_MS=7 run bash "$ST" profile --mem pss "$BATS_TEST_TMPDIR/p" "$BATS_FILE_TMPDIR/fx/pass.bats"
+  [ "$status" -eq 2 ]
+  [ ! -e "$BATS_TEST_TMPDIR/o/mem.txt" ]
+  SUITE_TIMING_SAMPLE_MS=10 SUITE_TIMING_LEFTOVER_SECS=0 run bash "$ST" mem-run --mem pss "$BATS_TEST_TMPDIR/o" ok -- true
+  [ "$status" -eq 0 ]   # positive control: the bound itself is accepted
+}
+
+@test "mem knobs: SUITE_TIMING_LEFTOVER_SECS must be an integer 0..60" {
+  local v
+  for v in -1 61 1.5 x; do
+    SUITE_TIMING_LEFTOVER_SECS="$v" run bash "$ST" mem-run --mem pss "$BATS_TEST_TMPDIR/o" "l$RANDOM" -- true
+    [ "$status" -eq 2 ]
+  done
+  [ ! -e "$BATS_TEST_TMPDIR/o/mem.txt" ]
+  SUITE_TIMING_SAMPLE_MS=50 SUITE_TIMING_LEFTOVER_SECS=60 run bash "$ST" mem-run --mem pss "$BATS_TEST_TMPDIR/o" ok -- true
+  [ "$status" -eq 0 ]
+}
+
+@test "mem options: --mem=<v> and --mem <v> are one option; an empty value is refused" {
+  SUITE_TIMING_SAMPLE_MS=50 SUITE_TIMING_LEFTOVER_SECS=0 run bash "$ST" mem-run --mem=pss "$BATS_TEST_TMPDIR/o" a -- true
+  [ "$status" -eq 0 ]
+  [ "$(cut -d' ' -f4 "$BATS_TEST_TMPDIR/o/mem.txt")" = pss ]
+  run bash "$ST" mem-run --mem= "$BATS_TEST_TMPDIR/o" b -- true
+  [ "$status" -eq 2 ]
+  run bash "$ST" mem-run --mem "" "$BATS_TEST_TMPDIR/o" c -- true
+  [ "$status" -eq 2 ]
+  run bash "$ST" profile --mem= "$BATS_TEST_TMPDIR/p" "$BATS_FILE_TMPDIR/fx/pass.bats"
+  [ "$status" -eq 2 ]
+  [ ! -e "$BATS_TEST_TMPDIR/p" ]
+}
+
+@test "mem options: an empty --series is refused" {
+  run bash "$ST" mem-run --mem pss --series "" "$BATS_TEST_TMPDIR/o" a -- true
+  [ "$status" -eq 2 ]
+  run bash "$ST" mem-run --mem pss --series= "$BATS_TEST_TMPDIR/o" a -- true
+  [ "$status" -eq 2 ]
+  [ ! -e "$BATS_TEST_TMPDIR/o/mem.txt" ]
+}
+
+@test "mem options: an option after <outdir> is refused" {
+  run bash "$ST" profile "$BATS_TEST_TMPDIR/p" --mem pss "$BATS_FILE_TMPDIR/fx/pass.bats"
+  [ "$status" -eq 2 ]
+  run bash "$ST" mem-run "$BATS_TEST_TMPDIR/o" --mem pss a -- true
+  [ "$status" -eq 2 ]
+  run bash "$ST" mem-run "$BATS_TEST_TMPDIR/o" a --mem pss -- true
+  [ "$status" -eq 2 ]
+  [ ! -e "$BATS_TEST_TMPDIR/p" ]
+  [ ! -e "$BATS_TEST_TMPDIR/o/mem.txt" ]
+}
+
+@test "memreport: ranks by peak and lists every leftover" {
+  local o="$BATS_TEST_TMPDIR/m"
+  mkdir -p "$o"
+  printf '%s\n' 'a.bats 0 4000 cgroup 102400 71680 20480 1024 2048 - 1 20 12000' \
+    'b.bats 1 2000 cgroup 204800 150000 - - - - 0 10 12000' \
+    'c.bats 0 1000 cgroup 51200 40960 10240 0 - 16384 0 5 12000' >"$o/mem.txt"
+  printf '%s\n' 'a.bats sleep >=30000 killed' 'a.bats bash 260 exited' >"$o/leftovers.txt"
+  run bash "$ST" memreport "$o"
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "suite-memory report: lines=3 mode=cgroup peak_max=200.0MB leftovers=2 in 1 labels" ]
+  run bash -c "bash '$ST' memreport '$o' | grep -E '^\| [a-c]\.bats \| cgroup'"
+  [ "${lines[0]}" = "| b.bats | cgroup | 200.0 | 146.5 | - | - | - | - | 0 | 2.0 |" ]
+  [ "${lines[1]}" = "| a.bats | cgroup | 100.0 | 70.0 | 20.0 | 1.0 | 2.0 | - | 1 | 4.0 |" ]
+  [ "${lines[2]}" = "| c.bats | cgroup | 50.0 | 40.0 | 10.0 | 0.0 | - | 16.0 | 0 | 1.0 |" ]
+  run bash -c "bash '$ST' memreport '$o' | grep -E '^\| a\.bats \| (sleep|bash) '"
+  [ "${lines[0]}" = "| a.bats | sleep | >=30.0 | killed |" ]
+  [ "${lines[1]}" = "| a.bats | bash | 0.3 | exited |" ]
+  rm "$o/mem.txt"
+  run bash "$ST" memreport "$o"
+  [ "$status" -eq 2 ]
+}
+
+@test "memreport: runs over the real shared profile; report flags a --mem profile's walls" {
+  run bash "$ST" memreport "$BATS_FILE_TMPDIR/mprof"
+  [ "$status" -eq 0 ]
+  [[ "${lines[0]}" == "suite-memory report: lines=4 mode=pss peak_max="*"MB leftovers=3 in 2 labels" ]]
+  run bash -c "bash '$ST' memreport '$BATS_FILE_TMPDIR/mprof' | grep -E '^\| [a-z-]+\.bats \| pss'"
+  [[ "${lines[0]}" == "| holder.bats | pss |"* ]]
+  [ "${#lines[@]}" -eq 4 ]
+  run bash "$ST" report "$BATS_FILE_TMPDIR/mprof"
+  [ "$status" -eq 0 ]
+  [[ "${lines[1]}" == *"walls include the --mem watcher"* ]]
+  run bash "$ST" report "$BATS_FILE_TMPDIR/prof"
+  [[ "$output" != *"--mem watcher"* ]]   # control: a plain profile's report is unchanged
+}
+
+@test "memtable: header carries subject, date, instrument and blind spots; rows sorted; leftovers as comments" {
+  local o="$BATS_TEST_TMPDIR/t"
+  mkdir -p "$o"
+  printf '%s\n' 'date: 2026-12-06T00:00:00Z' 'bats: Bats 1.13.0' \
+    'host-before suite-timing: host nproc=8' 'host-before suite-timing: host cpu=Fixture CPU' \
+    'host-before suite-timing: host busiest=12.0 bash' 'mem: mode=cgroup interval_ms=200 leftover_secs=30' >"$o/meta.txt"
+  grep -q 'busiest=' "$o/meta.txt"   # positive control: meta carries a process row
+  printf '%s\n' 'b.bats 0 2000 cgroup 204800 150000 2048 1024 - - 0 10 12000' \
+    '_a.bats 0 1000 cgroup 51200 40960 10240 0 4096 - 1 5 12000' >"$o/mem.txt"
+  printf '%s\n' 'b.bats 0 2000 1 1 0 0 10' '_a.bats 0 1000 1 1 0 0 10' >"$o/rows.txt"
+  printf '%s\n' 'a.bats sleep >=30000 killed' >"$o/leftovers.txt"
+  run bash "$ST" memtable "$o" "master abc1234 plus the #1268 tool at def5678"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"scripts/ci/suite-memory.txt — #1268"* ]]
+  [[ "$output" == *"# Subject: master abc1234 plus the #1268 tool at def5678"* ]]
+  [[ "$output" == *"# Source: 2026-12-06T00:00:00Z"* ]]
+  [[ "$output" == *"mode=cgroup interval_ms=200"* ]]
+  [[ "$output" == *"nproc=8"* ]]
+  [[ "$output" == *"memory.peak is a kernel high-water mark"* ]]
+  [[ "$output" != *busiest=* ]]
+  [[ "$output" == *"# left: a.bats sleep 30.0 killed"* ]]
+  run bash -c "bash '$ST' memtable '$o' s | grep -v '^#'"
+  [ "${lines[0]}" = "_a.bats cgroup 50.0 40.0 10.0 0.0 4.0 1" ]
+  [ "${lines[1]}" = "b.bats cgroup 200.0 146.5 2.0 1.0 - 0" ]
+  [ "${#lines[@]}" -eq 2 ]
+  echo 'c.bats 0 1000 1 1 0 0 10' >>"$o/rows.txt"
+  run --separate-stderr bash "$ST" memtable "$o" s
+  [ "$status" -eq 2 ]
+  [[ "$stderr" == *"2 mem lines for 3 rows"* ]]
+}
+
+@test "table: refuses a --mem profile" {
+  local o="$BATS_TEST_TMPDIR/t"
+  mkdir -p "$o"
+  printf '%s\n' 'a.bats 0 4000 2 2 0 1 1179' >"$o/rows.txt"
+  printf '%s\n' 'date: 2026-12-03T00:00:00Z' 'mem: mode=pss interval_ms=200 leftover_secs=30' >"$o/meta.txt"
+  run --separate-stderr bash "$ST" table "$o" s
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "suite-timing: $o is a --mem profile (its walls include the watcher); refresh suite-times.txt from a profile without --mem" ]
+  [ -z "$output" ]
 }
 
 @test "table: header carries the subject and host, never a process row; rows sorted" {

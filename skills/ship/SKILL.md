@@ -2,11 +2,13 @@
 name: ship
 description: "Step 18: push branch and open MR, fire on_ship issue transition."
 when_to_use: Workflow step 18, after preship passes — push the issue branch and open its MR.
-argument-hint: "[project] [issue-dir] [--strict-deps]"
+argument-hint: "[project] [issue [--origin|--fork]] [--strict-deps]"
 allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*" *)
 ---
 
 # /devagent:ship
+
+A bare issue number is accepted where the issue goes: `42` names the issue whose id is a configured `dir_prefix` followed by `42`, and `--origin` or `--fork` right after it picks the source. Exit 15 means the number names more than one issue: when a person is present, ask which listed issue was meant and re-run with the full id; unattended, stop there and write no STUCK. Exit 14 means it names no issue.
 
 Invokes `scripts/ship.sh` with the parsed arguments per spec §6.1.
 

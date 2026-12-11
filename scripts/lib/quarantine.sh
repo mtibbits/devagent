@@ -68,6 +68,7 @@ declare -gA QUARANTINE_UNGUARDED=(
   [statusreport]=reader [wbs-update]="reader; also reads the active issue's imPlan.md for the auto-add's estimate, never a quarantined one's (#754)" [doctor]=reader [wbs-init]=reader
   [milestones]=reader
   [answer-for-step]="reader; --acted writes one line to a capture record, and a capture is no issue dir (#965)"
+  [issue-resolve]="reader: prints the id a bare number names; the step that acts on it is guarded (#1098)"
   [capture/file]="captures, not issue dirs"
   [watchdog]="writes only through the guarded checklist-stuck and checklist-log; reads the rest (#972)"
 )

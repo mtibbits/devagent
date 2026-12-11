@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # scripts/resume.sh — reactivate a parked issue.
-# Usage: resume.sh <project> <issue-id>
+# Usage: resume.sh <project> <issue> [--origin|--fork]
+#   <issue>: a full id, or a bare number (#1098) naming the one parked
+#   <dir_prefix><number>; exit issue-not-found (14) / issue-ambiguous (15).
 
 set -euo pipefail
 
@@ -21,6 +23,8 @@ source "$PLUGIN_ROOT/scripts/lib/log.sh"
 source "$PLUGIN_ROOT/scripts/lib/trust.sh"
 # shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/quarantine.sh"
+# shellcheck source=/dev/null
+source "$PLUGIN_ROOT/scripts/lib/issue-resolve.sh"
 
 main() {
   local project="${1:-}"
@@ -30,7 +34,9 @@ main() {
   config_is_project "$project" || die "unknown project '$project'"
 
 trust_entry_check "resume" "$project"
-quarantine_guard "resume" "$project" "$issue"
+issue_resolve_or_exit "resume" "$project" "" "$issue" "${3:-}" parked strict
+quarantine_guard "resume" "$project" "$IRES_ID"
+  issue="$IRES_ID"
   # Refuse if not parked
   local parked
   parked="$(state_list_parked "$project")"

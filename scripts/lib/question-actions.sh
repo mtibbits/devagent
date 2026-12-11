@@ -25,6 +25,9 @@
 # record itself (answer_acted --capture, the library's one write to a record
 # that is done).
 #
+# #1279: hooks/lib/rehydrate.sh re-spells where.sh's question readers; change both
+# together (tests/session-rehydrate-equiv.bats compares them).
+#
 # Sourced only. Sourcing prints nothing and sets no shell option. Every
 # function returns a status and never exits. Requires paths.sh, io.sh and
 # checklist.sh (stuck_header_value, stuck_kind, stuck_render);

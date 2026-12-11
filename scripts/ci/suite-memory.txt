@@ -1,0 +1,329 @@
+# scripts/ci/suite-memory.txt — #1268: per-file memory of the bats suite, one bats
+# process per file, one file at a time, on one host, under
+# `scripts/ci/suite-timing.sh profile --mem`. A MEASUREMENT RECORD: nothing reads this
+# file to select, weight or gate tests.
+#
+# Rows: "<basename> <mode> <peak_mb> <anon_mb> <cache_mb> <cache_end_mb> <scratch_mb>
+# <left>". peak: the file's high-water mark (cgroup: memory.peak; pss: the largest
+# sampled PSS sum of its process tree); anon: the largest sampled anonymous memory;
+# cache / cache_end: the largest sampled and the final page cache charged to it
+# (cgroup only, else "-"); scratch: the largest sampled bytes under its
+# BATS_RUN_TMPDIR ("-" when never sampled); left: processes it left running. MB = MiB.
+# "# left:" lines name each leftover by command, with seconds outlived and how it ended.
+#
+# Source: 2026-12-07T06:35:39Z, mem: mode=cgroup interval_ms=200
+# Subject: master 7a847c8 plus the #1268 tool at ac7e763
+# bats: Bats 1.13.0
+# suite-timing: host nproc=8
+# suite-timing: host cpu=Intel(R) Core(TM) i7-6770HQ CPU @ 2.60GHz
+#
+# Blind spots:
+#   memory.peak is a kernel high-water mark that includes page cache, kernel memory and the watcher itself; never add it to cache.
+#   A cgroup is charged for a page by the process that first touches it: page cache an earlier file (or another process) already filled is not charged again, so cache depends on run order.
+#   anon, file, PSS and scratch are sampled every interval_ms (scratch at >= 1 s), so a spike shorter than that is missed.
+#   PSS splits shared pages among sharers, so the tree undercounts pages shared with outside processes; RSS and the Windows working set count shared pages once per process.
+#   The subreaper misses a process started outside the tree (by a service manager, systemd-run, D-Bus activation) and one under a nested subreaper.
+#   A nested systemd-run --user --scope inside an observed run (tests/suite-timing.bats's own --mem auto test) moves its processes out of the outer scope.
+#   The scratch proxy sees only BATS_RUN_TMPDIR (summed over every distinct one seen, nested runs included).
+#   A leftover is counted by its topmost process; its children are ended with it but not counted.
+#
+# Refresh, on a quiet box (no other session loading it), from the repo root:
+#   scripts/ci/suite-timing.sh profile --mem cgroup <outdir> $(find tests -maxdepth 1 -name '*.bats' | LC_ALL=C sort)
+#   scripts/ci/suite-timing.sh memtable <outdir> "master <sha7> plus <what else>" > scripts/ci/suite-memory.txt
+# Replace the whole file; never merge rows from two runs.
+_toml.bats cgroup 105.4 24.2 0.5 0.0 0.0 0
+active-pointer-guard.bats cgroup 22.3 18.3 0.1 0.0 0.0 0
+active-pointer-isolation.bats cgroup 27.3 23.7 0.0 0.0 0.0 0
+active-scope-guard.bats cgroup 27.1 22.1 0.4 0.0 0.0 0
+actuals.bats cgroup 44.5 33.1 0.6 0.4 0.0 0
+actualwork-followup-convergence.bats cgroup 23.1 13.3 0.0 0.0 0.0 0
+agents.bats cgroup 29.6 25.8 0.3 0.0 0.0 0
+analyze-sanitizers.bats cgroup 32.7 28.7 0.4 0.0 0.0 0
+analyze-shellcheck.bats cgroup 28.3 24.2 0.3 0.0 0.0 0
+analyze-static-integration.bats cgroup 32.2 26.9 0.2 0.0 0.0 0
+analyze-static.bats cgroup 30.6 25.4 0.2 0.0 0.0 0
+analyze.bats cgroup 34.2 28.0 0.3 0.0 0.0 0
+auth_common.bats cgroup 21.4 13.8 0.0 0.0 0.0 0
+auth_custom.bats cgroup 20.9 14.6 0.0 0.0 0.0 0
+auth_e2e.bats cgroup 22.6 15.3 0.1 0.0 0.0 0
+auth_github.bats cgroup 21.9 15.7 0.4 0.0 0.0 0
+auth_gitlab.bats cgroup 22.9 14.2 0.2 0.0 0.0 0
+auth_jira.bats cgroup 20.9 15.1 0.2 0.0 0.0 0
+auth_security.bats cgroup 21.7 16.0 0.2 0.0 0.0 0
+auth_ssh.bats cgroup 20.9 15.5 0.2 0.0 0.0 0
+backend-contract.bats cgroup 62.9 52.1 8.0 0.0 5.3 0
+backend-custom.bats cgroup 20.8 14.5 0.1 0.0 0.0 0
+backend-disk.bats cgroup 43.6 23.9 8.0 0.0 5.3 0
+backend-github.bats cgroup 57.2 22.1 4.4 0.0 3.6 0
+backend-gitlab.bats cgroup 52.6 46.9 0.3 0.0 0.1 0
+backend-jira.bats cgroup 50.8 46.7 0.2 0.0 0.1 0
+backend-local.bats cgroup 29.3 20.0 5.1 0.0 1.0 0
+bc-curl-auth.bats cgroup 22.4 13.8 0.1 0.0 0.0 0
+born-red.bats cgroup 46.0 42.6 0.3 0.0 0.0 0
+branch.bats cgroup 28.7 24.9 0.4 0.0 0.0 0
+build-docs-site.bats cgroup 44.0 30.2 4.3 0.0 0.5 0
+capacity.bats cgroup 26.7 22.6 0.6 0.0 0.1 0
+capture-env-contract.bats cgroup 26.6 21.1 0.1 0.0 0.0 0
+capture-tiers.bats cgroup 25.7 22.4 0.1 0.0 0.0 0
+capture.bats cgroup 27.6 23.5 0.3 0.0 0.0 0
+catchup.bats cgroup 26.3 22.5 0.1 0.0 0.0 0
+changelog-text.bats cgroup 25.0 14.6 0.1 0.0 0.0 0
+chars-pull.bats cgroup 45.0 26.5 7.3 0.1 5.8 0
+chars.bats cgroup 37.1 19.9 4.5 0.0 0.0 0
+checklist-advance.bats cgroup 26.6 15.4 0.0 0.0 0.0 0
+checklist-init.bats cgroup 26.8 22.7 0.1 0.0 0.0 0
+checklist-log.bats cgroup 26.1 16.4 0.0 0.0 0.0 0
+checklist-mark.bats cgroup 26.8 15.9 0.1 0.0 0.0 0
+checklist-next-actionable.bats cgroup 21.1 13.6 0.0 0.0 0.0 0
+checklist-numbering.bats cgroup 34.1 24.7 6.1 0.0 5.4 0
+checklist-stuck.bats cgroup 26.9 19.8 0.1 0.0 0.0 0
+checklist-test-helpers.bats cgroup 21.3 14.0 0.2 0.0 0.0 0
+checklist-unstuck.bats cgroup 26.4 21.8 0.1 0.0 0.0 0
+checklist.bats cgroup 22.7 16.8 3.8 0.0 0.1 0
+cite-hygiene.bats cgroup 20.6 9.3 0.0 0.0 - 0
+claims-check.bats cgroup 49.5 45.3 0.7 0.0 0.1 0
+cleanup-concurrency.bats cgroup 37.5 32.2 0.7 0.1 0.0 0
+cleanup.bats cgroup 39.9 33.4 1.3 0.0 0.1 0
+cmd_wrappers.bats cgroup 23.4 15.9 0.2 0.0 0.0 0
+code-github.bats cgroup 31.8 17.3 0.6 0.0 0.1 0
+code-gitlab.bats cgroup 50.7 46.7 0.3 0.0 0.0 0
+command-usage-docs.bats cgroup 22.9 15.1 0.1 0.0 0.0 0
+comments.bats cgroup 27.3 23.2 0.2 0.0 0.0 0
+commit-analyze-ordering.bats cgroup 20.6 13.4 0.0 0.0 0.0 0
+commit-autostage.bats cgroup 28.5 24.4 0.2 0.0 0.0 0
+commit-guard.bats cgroup 23.4 19.2 0.4 0.0 0.0 0
+commit.bats cgroup 28.8 24.8 0.3 0.0 0.0 0
+completion-handoff-mark.bats cgroup 21.0 13.4 0.0 0.0 0.0 0
+config-prime.bats cgroup 35.6 32.2 0.2 0.0 0.0 0
+config-reads-bench.bats cgroup 30.4 26.2 0.6 0.0 0.0 0
+config-reads-equiv.bats cgroup 35.7 24.0 0.5 0.0 0.1 0
+config.bats cgroup 26.6 22.9 0.6 0.0 0.1 0
+conn-diag.bats cgroup 20.6 13.5 0.0 0.0 0.0 0
+crrf.bats cgroup 21.2 14.6 0.1 0.0 0.0 0
+depends.bats cgroup 26.5 23.2 0.1 0.0 0.0 0
+devdoc-commit-dir.bats cgroup 22.1 16.2 0.4 0.0 0.0 0
+devdoc-lock.bats cgroup 21.2 16.4 0.3 0.0 0.0 0
+devdoc-sync-nopush.bats cgroup 22.8 16.7 1.6 0.0 0.0 0
+devdoc-sync.bats cgroup 32.0 18.5 6.7 0.0 0.1 0
+disk-callers.bats cgroup 30.0 25.3 0.7 0.0 0.1 0
+disk-issue.bats cgroup 116.9 24.4 33.5 0.0 24.1 0
+dispatch-contract.bats cgroup 27.2 23.5 0.2 0.0 0.0 0
+dispatch-lint-elision.bats cgroup 20.9 14.5 0.1 0.0 0.0 0
+dispatch-lint.bats cgroup 22.8 15.6 0.2 0.0 0.0 0
+docs-site.bats cgroup 30.7 21.7 3.1 0.0 2.4 0
+doctor-capacity.bats cgroup 74.3 33.3 34.3 0.0 27.3 0
+doctor-hermetic.bats cgroup 21.0 14.5 0.0 0.0 0.0 0
+doctor-prereqs.bats cgroup 65.9 30.0 0.4 0.0 0.0 0
+doctor-recommended.bats cgroup 32.6 24.7 0.1 0.0 0.0 0
+doctor.bats cgroup 56.9 30.2 18.7 0.0 14.4 0
+doctor_auth.bats cgroup 22.4 14.7 0.2 0.0 0.0 0
+draft-dispatch-lazyload.bats cgroup 20.5 13.4 0.0 0.0 0.0 0
+draftmr-template-reconciliation.bats cgroup 20.6 9.2 0.0 0.0 - 0
+e2e-context-core.bats cgroup 27.6 24.1 0.1 0.0 0.0 0
+evals-structure.bats cgroup 23.5 18.2 0.1 0.0 0.0 0
+events-github.bats cgroup 26.0 18.5 1.8 0.0 1.2 0
+events-lib.bats cgroup 21.4 14.4 0.1 0.0 0.0 0
+events-trust-off.bats cgroup 21.0 14.8 0.5 0.0 0.1 0
+evidence-stamp.bats cgroup 28.8 24.7 0.4 0.0 0.0 0
+file-tiers.bats cgroup 28.9 23.7 1.2 0.0 0.1 0
+file.bats cgroup 27.2 23.7 0.2 0.0 0.0 0
+fixture-server.bats cgroup 49.7 46.1 0.1 0.0 0.0 0
+fixtures_smoke.bats cgroup 20.8 13.4 0.0 0.0 0.0 0
+floor-pull.bats cgroup 61.9 27.5 25.6 0.0 22.3 0
+floor.bats cgroup 30.6 21.5 4.8 0.0 4.1 0
+format-single-source.bats cgroup 20.9 13.6 0.1 0.0 0.0 0
+generic-templates.bats cgroup 21.2 18.1 0.3 0.0 0.2 0
+git-guard.bats cgroup 23.8 20.7 0.2 0.0 0.0 0
+git-hooks.bats cgroup 23.1 13.5 0.3 0.0 0.0 0
+gitbash-ci.bats cgroup 23.9 17.8 1.3 0.0 0.1 0
+grep.bats cgroup 26.0 14.7 0.1 0.0 0.0 0
+handoff-single-source.bats cgroup 20.6 13.9 0.0 0.0 0.0 0
+heartbeat.bats cgroup 32.3 22.9 0.2 0.0 0.0 0
+helpers-common.bats cgroup 33.5 20.2 0.2 0.0 0.0 0
+hermetic-env.bats cgroup 21.5 13.5 0.0 0.0 0.0 0
+history.bats cgroup 25.6 22.0 0.1 0.0 0.0 0
+hold-guards.bats cgroup 81.0 32.6 48.4 0.0 43.5 0
+hold.bats cgroup 56.0 32.1 13.0 0.0 10.9 0
+hook-bench.bats cgroup 24.4 20.0 0.4 0.0 0.0 0
+hook-stamp.bats cgroup 25.9 19.2 2.8 0.0 0.5 0
+hooks-scaffold.bats cgroup 21.3 14.5 0.3 0.0 0.0 0
+human-pass.bats cgroup 32.7 26.5 1.8 0.0 0.6 0
+init.bats cgroup 24.7 21.2 0.1 0.0 0.0 0
+issue-arg-state-crosscheck.bats cgroup 28.4 23.5 0.2 0.0 0.0 0
+issue-github-post.bats cgroup 29.1 24.6 1.2 0.0 0.4 0
+issue-github.bats cgroup 26.9 21.5 1.2 0.0 0.8 0
+issue-gitlab.bats cgroup 51.8 46.6 0.2 0.0 0.0 0
+issue-jira.bats cgroup 53.6 46.6 0.2 0.0 0.0 0
+issue-source.bats cgroup 25.1 21.8 0.1 0.0 0.0 0
+launch-gitbash.bats cgroup 27.5 17.9 0.1 0.0 0.0 0
+launch.bats cgroup 34.6 22.5 1.4 0.0 0.1 0
+lessons-lint-corpus.bats cgroup 21.4 14.5 0.1 0.0 0.0 0
+lessons-lint.bats cgroup 21.1 14.0 0.2 0.0 0.0 0
+lib-backend-common.bats cgroup 21.3 14.9 0.1 0.0 0.0 0
+lib_active.bats cgroup 243.6 196.3 1.6 0.0 0.3 0
+lib_answer.bats cgroup 35.3 27.6 6.9 0.0 5.5 0
+lib_artifact.bats cgroup 25.3 21.2 0.2 0.0 0.0 0
+lib_bats_helpers.bats cgroup 22.2 10.5 0.0 0.0 - 0
+lib_checklist_next_hint.bats cgroup 21.0 14.8 0.0 0.0 0.0 0
+lib_ci.bats cgroup 27.5 23.7 0.5 0.0 0.1 0
+lib_coauthor.bats cgroup 21.1 14.6 0.0 0.0 0.0 0
+lib_depends.bats cgroup 26.5 20.9 0.2 0.0 0.0 0
+lib_draft.bats cgroup 22.1 14.5 0.0 0.0 0.0 0
+lib_flags.bats cgroup 25.2 16.4 0.7 0.0 0.1 0
+lib_hash.bats cgroup 21.0 16.3 0.0 0.0 0.0 0
+lib_history.bats cgroup 20.8 13.6 0.1 0.0 0.0 0
+lib_io.bats cgroup 20.6 13.5 0.1 0.0 0.0 0
+lib_notify.bats cgroup 38.3 34.0 1.0 0.0 0.1 0
+lib_paths.bats cgroup 21.1 15.0 0.0 0.0 0.0 0
+lib_permission.bats cgroup 25.4 15.1 0.1 0.0 0.0 0
+lib_question.bats cgroup 58.7 46.9 0.4 0.0 0.0 0
+lib_secrets.bats cgroup 21.1 16.7 0.1 0.0 0.0 0
+lib_setup_layers.bats cgroup 23.4 16.1 0.1 0.0 0.0 0
+lib_skill_fixture_check.bats cgroup 20.6 14.6 0.1 0.0 0.0 0
+lib_slug.bats cgroup 20.6 13.6 0.1 0.0 0.0 0
+lib_stacked.bats cgroup 21.3 15.5 0.5 0.0 0.0 0
+lib_template.bats cgroup 20.6 14.5 0.0 0.0 0.0 0
+lib_template_resolve.bats cgroup 25.3 21.7 0.1 0.0 0.0 0
+lib_upstream.bats cgroup 21.5 17.1 0.5 0.0 0.0 0
+lib_zerodiff.bats cgroup 21.2 14.7 0.3 0.0 0.0 0
+local-callers.bats cgroup 29.6 25.5 0.3 0.0 0.0 0
+locale-registration.bats cgroup 27.2 17.5 0.0 0.0 0.0 0
+log.bats cgroup 20.8 15.9 0.1 0.0 0.0 0
+long-run.bats cgroup 53.7 32.7 16.4 0.0 15.9 0
+marker-files.bats cgroup 28.0 24.1 0.2 0.0 0.0 0
+mawk-portability.bats cgroup 26.9 23.5 0.1 0.0 0.0 0
+merge-forward-config.bats cgroup 33.1 29.4 0.2 0.0 0.0 0
+merge-forward.bats cgroup 30.1 25.3 0.9 0.0 0.1 0
+mergemr.bats cgroup 39.2 29.4 6.7 0.0 0.2 0
+mergetoall-upstream-preflight.bats cgroup 27.9 24.0 0.3 0.0 0.0 0
+mergetoall.bats cgroup 32.8 28.2 0.4 0.0 0.0 0
+migrate-checklist-numbering.bats cgroup 24.7 20.6 0.2 0.0 0.0 0
+milestones.bats cgroup 38.7 33.9 0.2 0.0 0.0 0
+next-backing.bats cgroup 41.4 25.2 11.7 0.0 10.6 0
+next-hold.bats cgroup 60.4 30.8 30.3 0.0 27.3 0
+next-note-dispatch.bats cgroup 31.0 27.1 0.2 0.0 0.0 0
+next.bats cgroup 117.4 29.2 78.4 0.0 70.1 0
+no-superpowers-harness.bats cgroup 20.7 14.3 0.1 0.0 0.0 0
+oneshot-zerodiff.bats cgroup 28.5 24.1 0.4 0.0 0.0 0
+park-resume-switch.bats cgroup 30.0 24.6 0.4 0.0 0.0 0
+plugin-root-canary.bats cgroup 20.5 9.2 0.0 0.0 - 0
+plugin-validate.bats cgroup 178.7 151.2 1.4 1.4 0.0 0
+portfolio.bats cgroup 77.9 59.6 2.2 0.0 0.6 0
+post-gate-modes.bats cgroup 26.5 22.7 0.3 0.0 0.0 0
+post-gate-names.bats cgroup 29.6 24.0 1.8 0.0 0.6 0
+post-gate.bats cgroup 32.0 25.0 3.1 0.0 1.1 0
+potholes-postcondition.bats cgroup 21.2 14.1 0.1 0.0 0.0 0
+potholes-seed-canary.bats cgroup 29.4 25.6 0.1 0.0 0.0 0
+preship-deferred-parse.bats cgroup 29.7 25.4 0.4 0.0 0.0 0
+preship-deferred.bats cgroup 29.3 25.0 0.3 0.0 0.0 0
+preship-dirty-tree.bats cgroup 23.7 18.3 1.3 0.0 0.2 0
+preship-evidence.bats cgroup 31.2 26.7 0.7 0.0 0.1 0
+preship-preflight.bats cgroup 143.8 24.6 108.5 0.0 99.2 0
+preship-verified-head.bats cgroup 28.8 24.9 0.3 0.0 0.0 0
+promote-potholes-ops.bats cgroup 29.7 25.3 0.7 0.0 0.1 0
+promote-potholes.bats cgroup 29.5 25.1 0.7 0.0 0.1 0
+prompt-size-canary.bats cgroup 22.0 14.8 0.0 0.0 0.0 0
+provenance-lib.bats cgroup 30.9 25.7 1.8 0.0 0.6 0
+provenance-pull.bats cgroup 51.5 29.1 13.7 0.0 11.5 0
+pull.bats cgroup 32.8 25.5 3.0 0.0 2.0 0
+python-interp.bats cgroup 20.8 14.8 0.2 0.0 0.0 0
+quarantine-commands.bats cgroup 28.1 23.4 0.3 0.0 0.1 0
+quarantine-entry.bats cgroup 31.4 25.9 1.3 0.0 0.5 0
+quarantine-github.bats cgroup 27.0 22.9 0.3 0.0 0.2 0
+quarantine-guard.bats cgroup 29.3 24.2 1.1 0.0 0.4 0
+quarantine-lib.bats cgroup 33.4 25.9 2.7 0.0 1.2 0
+quarantine-pull.bats cgroup 44.1 26.2 7.2 0.0 5.9 0
+question-state.bats cgroup 152.2 27.5 114.8 0.0 103.7 0
+reap-decisions.bats cgroup 28.8 24.1 0.1 0.0 0.0 0
+reap.bats cgroup 31.3 24.1 0.2 0.0 0.0 0
+rebaseline.bats cgroup 33.0 24.3 0.5 0.0 0.0 0
+record-scope.bats cgroup 27.9 23.2 0.2 0.0 0.0 0
+rederive.bats cgroup 28.6 24.4 0.5 0.0 0.0 0
+redteam-issue-tier-split.bats cgroup 25.3 14.1 0.0 0.0 0.0 0
+refute-logged.bats cgroup 21.1 14.5 0.1 0.0 0.0 0
+required-checks-config.bats cgroup 26.2 22.3 0.2 0.0 0.0 0
+research-step.bats cgroup 28.3 24.2 0.6 0.0 0.4 0
+resolver-scope-triage.bats cgroup 24.8 17.1 0.0 0.0 0.0 0
+revise.bats cgroup 33.0 24.6 1.2 0.0 0.1 0
+revision_cycle.bats cgroup 27.2 22.7 0.0 0.0 0.0 0
+revision_lib.bats cgroup 25.5 15.5 0.1 0.0 0.0 0
+run-suite.bats cgroup 29.5 25.1 0.6 0.0 0.1 0
+scope-guard-bench.bats cgroup 33.1 22.8 6.0 0.0 0.0 0
+scope-mismatch-regression.bats cgroup 29.6 25.2 1.3 0.0 0.0 0
+screen-cli.bats cgroup 26.8 20.7 0.7 0.0 0.2 0
+screen-lib.bats cgroup 27.2 22.6 0.9 0.0 0.1 0
+screen-live.bats cgroup 21.1 12.7 0.0 0.0 0.0 0
+screen-pull.bats cgroup 33.9 27.4 1.5 0.0 0.5 0
+secrets.bats cgroup 20.6 13.9 0.0 0.0 0.0 0
+session-isolation.bats cgroup 30.4 26.9 0.6 0.0 0.3 0
+session-rehydrate.bats cgroup 27.1 21.5 0.1 0.0 0.0 0
+ship-upstream-preflight.bats cgroup 29.3 25.0 0.5 0.0 0.0 0
+ship.bats cgroup 30.5 26.1 0.6 0.0 0.1 0
+skill-next-size-canary.bats cgroup 20.6 9.3 0.0 0.0 - 0
+skill_core_capture.bats cgroup 21.4 13.0 0.0 0.0 0.0 0
+skill_core_document.bats cgroup 20.6 14.4 0.0 0.0 0.0 0
+skill_core_draftmr.bats cgroup 21.1 13.4 0.0 0.0 0.0 0
+skill_core_impact.bats cgroup 25.8 22.8 0.1 0.0 0.0 0
+skill_core_improve.bats cgroup 20.8 12.8 0.0 0.0 0.0 0
+skill_core_lessons.bats cgroup 20.8 13.9 0.0 0.0 0.0 0
+skill_core_preship.bats cgroup 21.0 14.6 0.1 0.0 0.0 0
+skill_core_prune.bats cgroup 21.3 13.4 0.0 0.0 0.0 0
+skill_core_reap.bats cgroup 21.3 14.5 0.0 0.0 0.0 0
+skill_core_redissue.bats cgroup 20.9 13.8 0.0 0.0 0.0 0
+skill_core_redmr.bats cgroup 20.9 13.5 0.0 0.0 0.0 0
+skill_core_scaffold.bats cgroup 20.6 13.8 0.0 0.0 0.0 0
+skill_core_scope.bats cgroup 25.2 14.9 0.0 0.0 0.0 0
+skill_core_tighten.bats cgroup 25.3 21.6 0.0 0.0 0.0 0
+skills-no-bang-exec.bats cgroup 23.0 15.5 0.1 0.0 0.0 0
+sow-lib.bats cgroup 33.2 25.3 3.1 0.0 1.1 0
+sow-release.bats cgroup 168.6 34.6 122.9 0.0 110.9 0
+spike.bats cgroup 28.7 24.6 0.3 0.0 0.0 0
+staging.bats cgroup 41.1 20.9 19.2 0.0 17.3 0
+state-choreography.bats cgroup 24.6 20.6 0.1 0.0 0.0 0
+state-toml-sed-canary.bats cgroup 20.6 15.9 0.0 0.0 0.0 0
+state.bats cgroup 26.1 21.8 0.2 0.0 0.0 0
+status.bats cgroup 28.9 23.3 1.3 0.0 0.3 0
+statusreport.bats cgroup 28.5 24.6 0.3 0.0 0.0 0
+step-model.bats cgroup 27.4 23.3 0.4 0.0 0.0 0
+stuck-format.bats cgroup 30.7 25.5 0.5 0.0 0.0 0
+stuck-unstuck.bats cgroup 27.3 23.7 0.1 0.0 0.0 0
+suite-freshness.bats cgroup 29.4 24.9 0.6 0.0 0.1 0
+suite-fs-preflight.bats cgroup 28.3 24.3 0.2 0.0 0.0 0
+suite-platform.bats cgroup 29.4 25.1 0.4 0.0 0.1 0
+suite-timing.bats cgroup 125.5 112.5 8.3 0.0 16.1 0
+suite-tree-guard.bats cgroup 29.0 24.6 0.5 0.0 0.0 0
+sync.bats cgroup 30.6 26.0 0.3 0.0 0.0 0
+template-list-bench.bats cgroup 26.1 15.9 0.2 0.0 0.0 0
+template-path-canary.bats cgroup 20.7 13.6 0.0 0.0 0.0 0
+template.bats cgroup 26.5 23.3 0.4 0.0 0.1 0
+tier-oneshot.bats cgroup 27.9 24.1 0.4 0.0 0.2 0
+tier-starter.bats cgroup 20.7 14.9 0.1 0.0 0.0 0
+toml-batch.bats cgroup 33.9 21.5 0.1 0.0 0.0 0
+transition-docs.bats cgroup 20.7 13.5 0.0 0.0 0.0 0
+transition-draft-start.bats cgroup 28.4 24.8 0.2 0.0 0.0 0
+transition-lib.bats cgroup 25.5 21.9 0.2 0.0 0.0 0
+trust-docs.bats cgroup 27.8 20.0 0.2 0.0 0.1 0
+trust-doctor.bats cgroup 37.5 25.4 0.4 0.0 0.0 0
+trust-entry.bats cgroup 29.2 25.0 0.5 0.0 0.1 0
+trust-gates.bats cgroup 27.6 23.1 0.2 0.0 0.1 0
+trust-golden.bats cgroup 34.1 25.4 0.8 0.0 0.2 0
+trust-identity.bats cgroup 30.4 25.3 1.5 0.0 0.7 0
+trust-policy.bats cgroup 33.2 30.2 5.0 0.0 4.2 0
+trust-registry.bats cgroup 26.1 13.7 0.1 0.0 0.0 0
+trusted-comments-pull.bats cgroup 53.7 28.2 19.9 0.0 17.1 0
+use.bats cgroup 26.4 22.4 0.0 0.0 0.0 0
+userconfig-seed.bats cgroup 24.4 21.1 0.1 0.0 0.0 0
+utf8-locale.bats cgroup 21.1 13.4 0.0 0.0 0.0 0
+watchdog-check.bats cgroup 27.0 22.8 0.4 0.0 0.0 0
+watchdog-config.bats cgroup 33.4 29.4 0.3 0.0 0.0 0
+watchdog-dispatch.bats cgroup 85.5 24.3 54.5 0.0 49.5 0
+watchdog-fire.bats cgroup 72.0 38.2 29.2 0.0 20.1 0
+wbs-estimate.bats cgroup 29.9 25.0 0.3 0.0 0.0 0
+wbs-exclude.bats cgroup 27.5 23.8 0.2 0.0 0.0 0
+wbs-init-tracker.bats cgroup 49.0 36.4 0.8 0.0 0.1 0
+wbs-mr.bats cgroup 44.3 35.7 0.2 0.0 0.0 0
+wbs-tracker.bats cgroup 48.9 40.8 0.3 0.0 0.0 0
+wbs-update-sync.bats cgroup 32.8 27.4 0.9 0.0 0.0 0
+wbs.bats cgroup 30.4 25.6 0.6 0.0 0.1 0
+where.bats cgroup 26.4 22.3 0.1 0.0 0.0 0
+zero-diff-guard.bats cgroup 28.2 24.1 0.2 0.0 0.0 0
