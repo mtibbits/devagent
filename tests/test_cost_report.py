@@ -2802,3 +2802,79 @@ def test_cli_since_reads_an_archive(tmp_path):
     assert r0.returncode == r1.returncode == 0, r0.stderr
     assert r0.stdout == r1.stdout
     assert r1.stderr.splitlines() == ["cost-report: since 2026-10-01: 0 session(s) not read"]
+
+
+# --- Issue-1167: time per step and labelled waits (--time) -------------------
+
+# Task 1: captured on the unchanged tree (40ed8be4's cost-report.py) by
+# analysis/2026-12-11-t1-goldens-at-head-run.txt; never from new code.
+GOLDEN_TIME_FULL = (
+    'Token cost by step, from <DIR>\n'
+    'input-token equivalents, weighted by price vs base input: cache read 0.1, cache write 1.25 (5m) / 2 (1h), output 5\n'
+    'time rule: idle_gap 5m, tool_gap 60m, attention_cap 15m\n'
+    '\n'
+    'alpha/Issue-4: 0.0M input-token equivalents over 1 session(s), 7 calls, peak context 0K (main 0.0M, subagents 0.0M)\n'
+    'alpha/Issue-4 time: agent wall 0.20h, agent busy 0.20h, operator 0.17h (4 operator events, 0 returns after absence, 1 by fallback)\n'
+    '  step                   calls  peak ctx   main M   sub M  total M  share\n'
+    '  implement                  7        0K     0.00    0.00     0.00   100%\n'
+    '\n'
+    'beta/Issue-5: 0.0M input-token equivalents over 1 session(s), 2 calls, peak context 0K (main 0.0M, subagents 0.0M)\n'
+    'beta/Issue-5 time: agent wall 0.03h, agent busy 0.03h, operator 0.00h (1 operator events, 1 returns after absence, 0 by fallback)\n'
+    '  step                   calls  peak ctx   main M   sub M  total M  share\n'
+    '  pull                       2        0K     0.00    0.00     0.00   100%\n'
+)
+GOLDEN_TIME_SUMMARY = (
+    'time rule: idle_gap 5m, tool_gap 60m, attention_cap 15m\n'
+    'alpha/Issue-4: 0.0M input-token equivalents over 1 session(s), 7 calls, peak context 0K (main 0.0M, subagents 0.0M)\n'
+    'alpha/Issue-4 time: agent wall 0.20h, agent busy 0.20h, operator 0.17h (4 operator events, 0 returns after absence, 1 by fallback)\n'
+    'beta/Issue-5: 0.0M input-token equivalents over 1 session(s), 2 calls, peak context 0K (main 0.0M, subagents 0.0M)\n'
+    'beta/Issue-5 time: agent wall 0.03h, agent busy 0.03h, operator 0.00h (1 operator events, 1 returns after absence, 0 by fallback)\n'
+)
+GOLDEN_TIME_JSON = (
+    '{"agent_busy_s": 720.0, "agent_wall_s": 720.0, "calls": 7, "fallback_events": 1, "issue": "Issue-4", "main": 133.0, "operator_events": 4, "operator_s": 600.0, "peak_context": 100, "project": "alpha", "raw": [{"cache_read": 0, "cache_write_1h": 0, "cache_write_5m": 0, "input": 133, "model": "(unknown)", "output": 10}], "returns_after_absence": 0, "sessions": 1, "sources": [{"cwd_slug": "timefix", "host": "local", "session": "S"}], "subagents": 50.0, "time_rule": {"attention_cap_s": 900.0, "idle_gap_s": 300.0, "tool_gap_s": 3600.0}, "total": 183.0}\n'
+    '{"agent_busy_s": 120.0, "agent_wall_s": 120.0, "calls": 2, "fallback_events": 0, "issue": "Issue-5", "main": 10.0, "operator_events": 1, "operator_s": 0.0, "peak_context": 7, "project": "beta", "raw": [{"cache_read": 0, "cache_write_1h": 0, "cache_write_5m": 0, "input": 10, "model": "(unknown)", "output": 0}], "returns_after_absence": 1, "sessions": 1, "sources": [{"cwd_slug": "timefix", "host": "local", "session": "S"}], "subagents": 0.0, "time_rule": {"attention_cap_s": 900.0, "idle_gap_s": 300.0, "tool_gap_s": 3600.0}, "total": 10.0}\n'
+)
+
+
+def _strip_1167_text(stdout):
+    """Text output with #1167's additions removed: every ` busy by kind: ` line, and each per-step
+    time block (a line starting `  step` that contains `busy h`, through the next blank line or EOF)."""
+    out, skipping = [], False
+    for ln in stdout.splitlines(keepends=True):
+        if skipping:
+            if ln.strip() == "":
+                skipping = False
+                out.append(ln)
+            continue
+        if ln.startswith("  step") and "busy h" in ln:
+            skipping = True
+            continue
+        if " busy by kind: " in ln:
+            continue
+        out.append(ln)
+    return "".join(out)
+
+
+def _strip_1167_json(stdout):
+    """--json lines with #1167's keys (busy_by_kind_s, steps) dropped, re-serialised as cost-report does."""
+    out = []
+    for ln in stdout.splitlines():
+        o = json.loads(ln)
+        o.pop("busy_by_kind_s", None)
+        o.pop("steps", None)
+        out.append(json.dumps(o, sort_keys=True) + "\n")
+    return "".join(out)
+
+
+def test_cli_time_outputs_match_pre_1167_goldens(tmp_path):
+    d = _time_fixture(tmp_path / "timefix")
+    full = _cli("--transcripts", d, "--time")
+    summary = _cli("--transcripts", d, "--time", "--summary")
+    js = _cli("--transcripts", d, "--time", "--json")
+    assert (full.returncode, summary.returncode, js.returncode) == (0, 0, 0), (full.stderr, js.stderr)
+    assert _strip_1167_text(full.stdout.replace(str(d), "<DIR>")) == GOLDEN_TIME_FULL
+    assert _strip_1167_text(summary.stdout) == GOLDEN_TIME_SUMMARY
+    assert _strip_1167_json(js.stdout) == GOLDEN_TIME_JSON
+    ovh = _cli("--transcripts", _overhead_fixture(tmp_path), "--summary", "--time")
+    assert ovh.returncode == 0, ovh.stderr
+    assert _strip_1167_text(ovh.stdout) == GOLDEN_OVH_TIME_SUMMARY
