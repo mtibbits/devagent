@@ -962,10 +962,11 @@ class Clock:
     tool_uses are registered: an assistant record is model; a wait takes the kind of
     the call it closes (calls), a hand-back with no known <tool-use-id> that of the
     call whose result named its <task-id> (tasks; this sets only the kind, never a
-    linked wait); anything else is other.
+    linked wait); anything else is other. last_call is the call the last busy
+    interval's kind came from, else None.
     """
     __slots__ = ("rules", "main", "uuids", "added", "pending", "launched", "asks", "prev",
-                 "calls", "namers", "tasks")
+                 "calls", "namers", "tasks", "last_call")
 
     def __init__(self, rules: TimeRules, main: bool, uuids: set, added: set | None = None):
         # uuids: those read in other files; added: where this file's new ones go (default: uuids itself).
@@ -978,6 +979,7 @@ class Clock:
         self.calls: dict = {}         # tool_use id -> kind
         self.namers: dict = {}        # tool_use id -> the regex its result names a task id with
         self.tasks: dict = {}         # task id -> the tool_use id whose result named it
+        self.last_call = None
 
     def tick(self, d: dict, t: float, acc: TimeAcc):
         kind = d.get("type")
@@ -1010,9 +1012,11 @@ class Clock:
                 m = TASK_ID.search(text)
                 source = self.tasks.get(m.group(1)) if m else None
         if kind == "assistant":
-            wkind = "model"
+            source, wkind = None, "model"
         else:
-            wkind = (self.calls.get(source) if wait else None) or "other"
+            wkind = self.calls.get(source) if wait else None
+            if wkind is None:
+                source, wkind = None, "other"
         op = operator_kind(d) if self.main and kind == "user" else None
         if op is None and self.main and closing in self.asks:
             op = "permission"
@@ -1024,6 +1028,7 @@ class Clock:
                     acc.linked_waits.append((closing, p[0], t))
                 else:
                     acc.add_busy(p[0], t, kind_slot(wkind, self.main))
+                    self.last_call = source
         if not dup and op:
             acc.events += 1
             if op == "fallback":
