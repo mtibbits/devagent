@@ -648,6 +648,24 @@ _artifact_raw() {
     [ "$(grep -c 'Evidence analyzer line omitted' <<<"$output")" -eq 1 ]
 }
 
+@test "#857 a <date>-suite.tap beside the artifact leaves preship-evidence's output unchanged" {
+    # run-suite keeps a red run's raw bats stream beside the artifact (#857). No reader
+    # may take it for an artifact: not by its date, and not as the newest file.
+    _base677
+    _run
+    local saved_status="$status" saved="$output" f
+    # One on the artifact's own date, one dated after every other name. Each holds TAP
+    # rows and two lines shaped like the artifact's own.
+    for f in 2026-07-09-suite.tap 2099-12-31-suite.tap; do
+        printf '%s\n' '1..3' 'ok 1 a' 'not ok 2 b' 'head: 0000000  dirty: yes' 'bats: 1/3 notok=1' \
+            > "$DEVDOC_DIR/Issue-1/analysis/$f"
+    done
+    _run
+    [ "$status" -eq "$saved_status" ]
+    [ "$output" = "$saved" ]
+    [[ "$saved" == *"PASS"* ]]      # the comparison happened on the pass path
+}
+
 @test "preship-evidence #677 (xv): the template's indented comment text is never counted" {
     _artifact "$HEAD_SHA" no 100 100 0 20 0
     _s13_sc "$_D-shellcheck.txt" 'analyzer: shellcheck 0.11.0'
