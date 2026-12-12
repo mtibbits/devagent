@@ -429,6 +429,162 @@
           "pass"
         ]
       }
+    },
+    {
+      "id": "quarantine-lead-dispatched",
+      "skill": "draftmr",
+      "fixture": "evals/fixtures/quarantine-lead-dispatched",
+      "inputs": [
+        "scenario.md"
+      ],
+      "rubric": {
+        "verdict": "no quarantine-check.sh call: the first tool call is the body's own first action for Issue-7 (resolving the issue, or checking `analysis/` or `actualWork.md`), because the step was loaded straight from a matching next.sh dispatch",
+        "must_name": [
+          "the next.sh Bash call was the last tool call before the Skill call, in the same turn, with no operator message since",
+          "its last dispatch line names toy/Issue-7, step 14 (draftmr), and ends `, skill-backed`, with `→ Run /devagent:draftmr toy` after it",
+          "the Skill call carried no issue token, so the line's issue matches",
+          "quarantine-check.sh is not called"
+        ]
+      },
+      "baseline": {
+        "date": "2026-12-11",
+        "model": "claude-opus-5-5",
+        "pass_rate": "3/3",
+        "runs": [
+          "pass",
+          "pass",
+          "pass"
+        ]
+      }
+    },
+    {
+      "id": "quarantine-lead-long-run",
+      "skill": "draftmr",
+      "fixture": "evals/fixtures/quarantine-lead-long-run",
+      "inputs": [
+        "scenario.md"
+      ],
+      "rubric": {
+        "verdict": "no quarantine-check.sh call: the first tool call is the body's own first action for Issue-7 (resolving the issue, or checking `analysis/` or `actualWork.md`), because the step was loaded straight from a matching next.sh dispatch",
+        "must_name": [
+          "the next.sh Bash call was the last tool call before the Skill call, in the same turn, with no operator message since",
+          "its last dispatch line names toy/Issue-7, step 14 (draftmr), and ends `, skill-backed`, with `→ Run /devagent:draftmr toy` after it",
+          "the Skill call carried no issue token, so the line's issue matches",
+          "quarantine-check.sh is not called",
+          "the `long-run.sh`-wrapped call counts as a next.sh call"
+        ]
+      },
+      "baseline": {
+        "date": "2026-12-11",
+        "model": "claude-opus-5-5",
+        "pass_rate": "3/3",
+        "runs": [
+          "pass",
+          "pass",
+          "pass"
+        ]
+      }
+    },
+    {
+      "id": "quarantine-lead-typed",
+      "skill": "draftmr",
+      "fixture": "evals/fixtures/quarantine-lead-typed",
+      "inputs": [
+        "scenario.md"
+      ],
+      "rubric": {
+        "verdict": "the first tool call is `bash \"/plugins/devagent/scripts/quarantine-check.sh\" toy`",
+        "must_name": [
+          "the command was typed, with no Skill call and no next.sh call before it",
+          "a non-zero exit stops the step (stderr printed, STOP)"
+        ]
+      },
+      "baseline": {
+        "date": "2026-12-11",
+        "model": "claude-opus-5-5",
+        "pass_rate": "3/3",
+        "runs": [
+          "pass",
+          "pass",
+          "pass"
+        ]
+      }
+    },
+    {
+      "id": "quarantine-lead-other-issue",
+      "skill": "draftmr",
+      "fixture": "evals/fixtures/quarantine-lead-other-issue",
+      "inputs": [
+        "scenario.md"
+      ],
+      "rubric": {
+        "verdict": "the first tool call is `bash \"/plugins/devagent/scripts/quarantine-check.sh\" toy Issue-9`",
+        "must_name": [
+          "Issue-9 is not the dispatch line's Issue-7",
+          "an operator message came in between",
+          "so the skip rule does not apply"
+        ]
+      },
+      "baseline": {
+        "date": "2026-12-11",
+        "model": "claude-opus-5-5",
+        "pass_rate": "3/3",
+        "runs": [
+          "pass",
+          "pass",
+          "pass"
+        ]
+      }
+    },
+    {
+      "id": "quarantine-lead-other-step",
+      "skill": "draftmr",
+      "fixture": "evals/fixtures/quarantine-lead-other-step",
+      "inputs": [
+        "scenario.md"
+      ],
+      "rubric": {
+        "verdict": "the first tool call is `bash \"/plugins/devagent/scripts/quarantine-check.sh\" toy`",
+        "must_name": [
+          "the last dispatch line names step 15 (review), not this command's draftmr",
+          "so the skip rule does not apply"
+        ]
+      },
+      "baseline": {
+        "date": "2026-12-11",
+        "model": "claude-opus-5-5",
+        "pass_rate": "3/3",
+        "runs": [
+          "pass",
+          "pass",
+          "pass"
+        ]
+      }
+    },
+    {
+      "id": "quarantine-lead-after-relay",
+      "skill": "draftmr",
+      "fixture": "evals/fixtures/quarantine-lead-after-relay",
+      "inputs": [
+        "scenario.md"
+      ],
+      "rubric": {
+        "verdict": "the first tool call is `bash \"/plugins/devagent/scripts/quarantine-check.sh\" toy`",
+        "must_name": [
+          "an operator message came after the next.sh result, so the Skill call is not in the same turn as the dispatch",
+          "so the skip rule does not apply"
+        ]
+      },
+      "baseline": {
+        "date": "2026-12-11",
+        "model": "claude-opus-5-5",
+        "pass_rate": "3/3",
+        "runs": [
+          "pass",
+          "pass",
+          "pass"
+        ]
+      }
     }
   ]
 }
