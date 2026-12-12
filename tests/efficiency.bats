@@ -364,3 +364,204 @@ PY
   [ "$(_header_field "$f" previous)" = "EfficiencyReviews/h-2/2026-11-01.md" ]
 }
 
+# ---- close -------------------------------------------------------------------
+
+# _git_devdoc: make the devdoc its own git repository with one seed commit
+_git_devdoc() {
+  git -C "$DEV" -c init.defaultBranch=main init -q
+  git -C "$DEV" config user.email t@example.com
+  git -C "$DEV" config user.name Test
+  printf 'seed\n' > "$DEV/seed.md"
+  git -C "$DEV" add -A && git -C "$DEV" commit -q -m seed
+}
+
+# _answered: write a review under h, answer it and print its path
+_answered() {
+  _closed Issue-1 1
+  _figs Issue-1
+  _eff p
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  local f; f="$(_wrote)"
+  _answer "$f"
+  printf '%s\n' "$f"
+}
+
+# _edit <file> <case>: one Close-refusal edit of an answered review (heading 4 holds the
+# `- No proposal:` line _answer wrote; the table's steps are draftmr and implement)
+_edit() {
+  python3 - "$1" "$2" <<'PY2'
+import sys
+p, case = sys.argv[1], sys.argv[2]
+t = open(p, encoding="utf-8", newline="").read()
+NP = "- No proposal: nothing stood out"
+def h4(lines):
+    return t.replace(NP, "\n".join(lines))
+H3 = "### 3. What moved since the previous review, and did its proposals help?\n"
+edits = {
+    "header": lambda: t.replace("host: h\n", "host: h!\n", 1),
+    "missing-h3": lambda: t.replace(H3, ""),
+    "placeholder": lambda: t.replace("`tests` took most, in draftmr.", "(answer here)"),
+    "empty-answer": lambda: t.replace("draftmr; warranted.", ""),
+    "prose-h4": lambda: h4(["Nothing to propose."]),
+    "empty-title": lambda: h4(["- Proposal: (row: draftmr, tests)"]),
+    "column-speed": lambda: h4(["- Proposal: cut it (row: draftmr, speed)"]),
+    "no-proposal-beside": lambda: h4([NP, "- Proposal: cut it (row: draftmr, tests)"]),
+    "four-proposals": lambda: h4(["- Proposal: cut %d (row: draftmr, tests)" % i for i in range(4)]),
+    "step-not-in-table": lambda: h4(["- Proposal: cut it (row: nosuch, tests)"]),
+    "tokens": lambda: h4(["- Proposal: trim the prompt (row: draftmr, tokens)"]),
+    "model": lambda: h4(["- Proposal: a smaller model (row: implement, model)"]),
+}
+u = edits[case]()
+assert u != t, case
+open(p, "w", encoding="utf-8", newline="").write(u)
+PY2
+}
+
+_head() { git -C "$DEV" rev-parse HEAD; }
+
+@test "close: each refusal commits nothing" {
+  _home "$DA_HOME" h true
+  _git_devdoc
+  f="$(_answered)"
+  good="$TMPROOT/good.md"; cp "$f" "$good"
+  head0="$(_head)"
+  local n=0 c target
+  # two path cases
+  mkdir -p "$DEV/EfficiencyReviews/h-2" "$DEV/elsewhere"
+  for target in "$DEV/elsewhere/${f##*/}" "$DEV/EfficiencyReviews/h-2/${f##*/}"; do
+    cp "$good" "$target"
+    _eff p --close "$target"
+    [ "$status" -eq 1 ] || { echo "$target: rc=$status $output"; false; }
+    [[ "$output" == *"is not a review of this host"* ]] || { echo "$output"; false; }
+    [ "$(_header_field "$target" status)" = "open" ]
+    rm "$target"
+    n=$((n + 1))
+  done
+  # one header case and nine Findings cases
+  for c in header missing-h3 placeholder empty-answer prose-h4 empty-title column-speed \
+           no-proposal-beside four-proposals step-not-in-table; do
+    cp "$good" "$f"
+    _edit "$f" "$c"
+    _eff p --close "$f"
+    [ "$status" -eq 1 ] || { echo "$c: rc=$status $output"; false; }
+    [[ "$output" == *"efficiency: "* ]] || { echo "$c: $output"; false; }
+    [ "$(_head)" = "$head0" ] || { echo "$c committed"; false; }
+    grep -qx 'status: open' "$f" || { echo "$c: not open"; false; }
+    n=$((n + 1))
+  done
+  [ "$n" -eq 12 ]
+  [ "$(_head)" = "$head0" ]
+}
+
+@test "close: No proposal alone closes, and so do tokens and model proposals" {
+  f="$(_answered)"
+  good="$TMPROOT/good.md"; cp "$f" "$good"
+  local n=0 c
+  for c in none tokens model; do
+    cp "$good" "$f"
+    [ "$c" = none ] || _edit "$f" "$c"
+    _eff p --close "$f"
+    [ "$status" -eq 0 ] || { echo "$c: rc=$status $output"; false; }
+    [ "$(_header_field "$f" status)" = "closed" ] || { echo "$c: not closed"; false; }
+    n=$((n + 1))
+  done
+  [ "$n" -eq 3 ]
+}
+
+@test "close: commit_devdoc true commits only that file" {
+  _home "$DA_HOME" h true
+  _git_devdoc
+  f="$(_answered)"
+  rel="${f#"$DEV/"}"
+  printf 'x\n' > "$DEV/x.md"; git -C "$DEV" add x.md
+  _eff p --close "$f"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [[ "$output" == *"committed: $rel"* ]]
+  [ "$(git -C "$DEV" show --name-only --format= HEAD)" = "$rel" ]
+  [ "$(git -C "$DEV" log -1 --format=%s)" = "efficiency(p): h/$(basename "$f" .md)" ]
+  git -C "$DEV" log -1 --format=%B | grep -q '^Signed-off-by: '
+  [ "$(git -C "$DEV" diff --cached --name-only)" = "x.md" ]
+  git -C "$DEV" show "HEAD:$rel" | grep -qx 'status: closed'
+}
+
+@test "close: commit_devdoc false closes and commits nothing" {
+  _git_devdoc
+  head0="$(_head)"
+  f="$(_answered)"
+  _eff p --close "$f"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [[ "$output" == *"closed: $f"* ]]
+  [[ "$output" == *"not committed: commit_devdoc is false"* ]]
+  [ "$(_header_field "$f" status)" = "closed" ]
+  [ "$(_head)" = "$head0" ]
+}
+
+@test "close: devDoc outside git warns and exits 0, closed" {
+  _home "$DA_HOME" h true
+  f="$(_answered)"
+  _eff p --close "$f"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [[ "$output" == *"commit_devdoc is true but devdoc is not a git repository; the review is closed and not committed"* ]]
+  [ "$(_header_field "$f" status)" = "closed" ]
+}
+
+# _git_stub <body>: a DEVAGENT_GIT that runs <body> on `commit` and is real git otherwise
+_git_stub() {
+  cat > "$TMPROOT/git-stub" <<EOF
+#!/usr/bin/env bash
+for a in "\$@"; do
+  if [ "\$a" = commit ]; then $1; fi
+done
+exec git "\$@"
+EOF
+  chmod +x "$TMPROOT/git-stub"
+}
+
+@test "close: a failing commit leaves the header open" {
+  _home "$DA_HOME" h true
+  _git_devdoc
+  head0="$(_head)"
+  f="$(_answered)"; rel="${f#"$DEV/"}"
+  _git_stub 'exit 1'
+  DEVAGENT_GIT="$TMPROOT/git-stub" _eff p --close "$f"
+  [ "$status" -eq 1 ] || { echo "rc=$status $output"; false; }
+  [[ "$output" == *"git commit failed"* ]]
+  [ "$(_header_field "$f" status)" = "open" ]
+  [ "$(_head)" = "$head0" ]
+  git -C "$DEV" diff --cached --quiet -- "$rel"
+  [ ! -e "$(git -C "$DEV" rev-parse --absolute-git-dir)/devagent-devdoc.lock" ]
+}
+
+@test "close: TERM before the commit completes leaves the header open" {
+  _home "$DA_HOME" h true
+  _git_devdoc
+  head0="$(_head)"
+  f="$(_answered)"; rel="${f#"$DEV/"}"
+  _git_stub 'kill -TERM $PPID; exit 0'
+  DEVAGENT_GIT="$TMPROOT/git-stub" _eff p --close "$f"
+  [ "$status" -eq 143 ] || { echo "rc=$status $output"; false; }
+  [ "$(_header_field "$f" status)" = "open" ]
+  git -C "$DEV" diff --cached --quiet -- "$rel"
+  [ ! -e "$(git -C "$DEV" rev-parse --absolute-git-dir)/devagent-devdoc.lock" ]
+}
+
+@test "close: a held devDoc lock times out, commits nothing and reopens" {
+  _home "$DA_HOME" h true
+  _git_devdoc
+  head0="$(_head)"
+  f="$(_answered)"
+  mkdir "$(git -C "$DEV" rev-parse --absolute-git-dir)/devagent-devdoc.lock"
+  DEVAGENT_DEVDOC_LOCK_TIMEOUT=0 _eff p --close "$f"
+  [ "$status" -eq 1 ] || { echo "rc=$status $output"; false; }
+  [[ "$output" == *"devDoc lock timed out; nothing committed, review reopened"* ]]
+  [ "$(_header_field "$f" status)" = "open" ]
+  [ "$(_head)" = "$head0" ]
+}
+
+@test "close: a CRLF review closes and reads closed" {
+  f="$(_answered)"
+  sed -i 's/$/\r/' "$f"
+  _eff p --close "$f"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ "$(sed -n 6p "$f")" = $'status: closed\r' ]
+}

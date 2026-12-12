@@ -77,7 +77,83 @@ trust_entry_check "efficiency" "$project"
 commit_devdoc="$(permission_value "$project" commit_devdoc)"
 
 if [[ "$close_set" -eq 1 ]]; then
-  die "--close is not implemented yet"
+  : "${DEVAGENT_GIT:=git}"
+  # shellcheck source=lib/devdoc-repo.sh
+  source "$SCRIPT_DIR/lib/devdoc-repo.sh"
+  # One EXIT handler: release the lock, and while armed (from before `close` until the commit
+  # completes) restore the path's index entry, put the header back to open and exit non-zero.
+  # A forced kill skips it; commands/efficiency.md gives the hand commit.
+  _eff_armed=1 _eff_added=0 rel=""
+  _eff_exit() {
+    local rc=$?
+    trap - EXIT
+    if [[ "$_eff_armed" -eq 1 ]]; then
+      if [[ "$_eff_added" -eq 1 ]]; then
+        if "$DEVAGENT_GIT" -C "$devdoc_dir" cat-file -e "HEAD:$rel" 2>/dev/null; then
+          "$DEVAGENT_GIT" -C "$devdoc_dir" reset -q -- "$rel" || true
+        else
+          "$DEVAGENT_GIT" -C "$devdoc_dir" rm -q --cached --ignore-unmatch -- "$rel" || true
+        fi
+      fi
+      python3 "$LIB" reopen --devdoc "$devdoc_dir" --file "$close_file" || true
+      [[ "$rc" -ge 1 ]] || rc=1
+    fi
+    devdoc_lock_release
+    exit "$rc"
+  }
+  trap _eff_exit EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+
+  rc=0
+  rel="$(python3 "$LIB" close --devdoc "$devdoc_dir" --file "$close_file")" || rc=$?
+  if [[ "$rc" -ne 0 ]]; then
+    _eff_armed=0   # close refused and changed nothing
+    exit "$rc"
+  fi
+  abs="$devdoc_dir/$rel"
+  if [[ "$commit_devdoc" != "true" ]]; then
+    _eff_armed=0
+    echo "closed: $abs"
+    echo "not committed: commit_devdoc is false"
+    exit 0
+  fi
+  in_git=0
+  devdoc_in_git "$devdoc_dir" >/dev/null || in_git=$?
+  case "$in_git" in
+    0) ;;
+    1)
+      _eff_armed=0
+      warn "commit_devdoc is true but devdoc is not a git repository; the review is closed and not committed"
+      echo "closed: $abs"
+      exit 0 ;;
+    *) die "devdoc has a .git entry but git cannot read it; nothing committed, review reopened" ;;
+  esac
+  # #1056's shared devDoc-commit helper replaces the lines from here to the commit, once it lands.
+  lk=0
+  devdoc_lock_acquire "$devdoc_dir" - "/devagent:efficiency $project --close $close_file" || lk=$?
+  case "$lk" in
+    0) ;;
+    1) die "devDoc lock timed out; nothing committed, review reopened" ;;
+    *) die "no devDoc lock location; nothing committed, review reopened" ;;
+  esac
+  if devdoc_mid_merge "$devdoc_dir"; then
+    die "devDoc is mid-merge (MERGE_HEAD present); nothing committed, review reopened"
+  fi
+  # add AND commit name the review only: a pathspec-less commit would also take whatever
+  # another session staged in the shared devDoc repository.
+  if [[ -n "$(devdoc_git_ro -C "$devdoc_dir" status --porcelain -- "$rel")" ]]; then
+    _eff_added=1
+    "$DEVAGENT_GIT" -C "$devdoc_dir" add -- "$rel" \
+      || die "git add failed; nothing committed, review reopened"
+    name="${rel#EfficiencyReviews/}"
+    "$DEVAGENT_GIT" -C "$devdoc_dir" commit -q -s -m "efficiency($project): ${name%.md}" -- "$rel" \
+      || die "git commit failed; nothing committed, review reopened"
+  fi
+  _eff_armed=0
+  echo "closed: $abs"
+  echo "committed: $rel"
+  exit 0
 fi
 
 # ---- write mode ------------------------------------------------------------------
@@ -125,5 +201,4 @@ fi
 rc=0
 python3 "$LIB" write --devdoc "$devdoc_dir" --project "$project" --last "$last" \
   --figures "$tmp/figures.jsonl" "${no_calls[@]}" || rc=$?
-: "$commit_devdoc"   # read here for the --close commit (Task 5)
 exit "$rc"
