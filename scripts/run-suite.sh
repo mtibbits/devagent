@@ -381,7 +381,8 @@ _bats_cause() {
   return 0
 }
 # _stream_cap: cut a kept stream over _stream_cap_bytes to its head, closed with a
-# marker line. Never dies and always returns 0: it also runs in the EXIT trap.
+# marker line. None of its own commands can stop the run and it returns 0, but its
+# warn fails when stderr cannot be written; the EXIT trap allows for that.
 _stream_cap() {
   local size
   [ -n "$tap_file" ] && [ -f "$tap_file" ] || return 0
@@ -421,8 +422,11 @@ _suite_runs_append() {
 }
 _suite_runs_on_exit() {
   local rc=$?
-  _stream_cap   # #857: a die or a signal after the start mark keeps the stream, cut to the cap
   _suite_runs_append aborted
+  # #857: a die or a signal after the start mark keeps the stream, cut to the cap.
+  # After the append and with its status ignored: the cut's warn fails when stderr
+  # cannot be written, and that must not cost the run-log line.
+  _stream_cap || true
   return "$rc"
 }
 
