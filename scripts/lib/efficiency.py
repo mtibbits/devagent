@@ -394,3 +394,233 @@ def create_exclusive(folder: Path, date: str, text: str, before=None) -> Path:
             os.unlink(tmp)
         except FileNotFoundError:
             pass
+
+
+# ---- Findings ----------------------------------------------------------------
+
+PROPOSAL_RE = re.compile(r"- Proposal:(?P<title>.*) \(row: (?P<step>[^,]*), (?P<col>[^)]*)\)")
+NO_PROPOSAL_RE = re.compile(r"- No proposal: (?P<reason>.*\S.*)")
+PROPOSAL_COLUMNS = ("model", "tests", "ci", "devagent", "git", "agents", "other", "tokens")
+MAX_PROPOSALS = 3
+
+
+def _text_lines(text: str) -> list[str]:
+    return [ln[:-1] if ln.endswith("\r") else ln for ln in text.split("\n")]
+
+
+def table_steps(text: str) -> set[str]:
+    """The step cells of the ## Per step table: not its header row, its separator or **total**."""
+    lines = _text_lines(text)
+    try:
+        i = lines.index("## Per step") + 1
+    except ValueError:
+        return set()
+    while i < len(lines) and not lines[i].startswith("|"):
+        i += 1
+    table = []
+    while i < len(lines) and lines[i].startswith("|"):
+        table.append(lines[i])
+        i += 1
+    steps = {ln.split("|")[1].strip() for ln in table[2:]}
+    return steps - {"**total**"}
+
+
+def findings_problem(text: str, steps: set) -> str | None:
+    """The first problem in the ## Findings section, or None."""
+    lines = _text_lines(text)
+    if lines.count("## Findings") != 1:
+        return "the review needs exactly one '## Findings' line"
+    body = lines[lines.index("## Findings") + 1:]
+    for n, h in enumerate(FINDINGS_HEADINGS, 1):
+        if body.count(h) != 1:
+            return f"missing heading {n}" if h not in body else f"heading {n} appears more than once"
+    sections, cur = {}, None
+    for ln in body:
+        if ln.startswith("## ") or ln.startswith("### "):
+            nxt = 0 if cur is None else cur + 1
+            if nxt >= len(FINDINGS_HEADINGS) or ln != FINDINGS_HEADINGS[nxt]:
+                return f"unexpected heading: {ln}"
+            cur = nxt
+            sections[cur] = []
+        elif cur is not None:
+            sections[cur].append(ln)
+        elif ln.strip():
+            return f"text before heading 1: {ln}"
+    for n in range(len(FINDINGS_HEADINGS)):
+        if any(ln.strip() == PLACEHOLDER for ln in sections[n]):
+            return f"placeholder left under heading {n + 1}"
+    for n in range(len(FINDINGS_HEADINGS)):
+        if not any(ln.strip() for ln in sections[n]):
+            return f"empty answer under heading {n + 1}"
+    props, none = 0, 0
+    four = [ln for ln in sections[3] if ln.strip()]
+    for ln in four:
+        if NO_PROPOSAL_RE.fullmatch(ln):
+            none += 1
+            continue
+        m = PROPOSAL_RE.fullmatch(ln)
+        if not m:
+            return f"line under heading 4 is in neither form: {ln}"
+        if not m["title"].strip():
+            return f"empty capture title: {ln}"
+        if m["col"] not in PROPOSAL_COLUMNS:
+            return f"column '{m['col']}' is not one of {', '.join(PROPOSAL_COLUMNS)}: {ln}"
+        if m["step"] not in steps:
+            return f"step '{m['step']}' is not in the per-step table: {ln}"
+        props += 1
+    if none and len(four) > 1:
+        return "No proposal beside a proposal (a '- No proposal:' line must be the only line under heading 4)"
+    if props > MAX_PROPOSALS:
+        return f"more than three proposals ({props})"
+    return None
+
+
+# ---- close / reopen ------------------------------------------------------------
+
+def _own_review(devdoc: Path, file: Path, host: str):
+    """(path, rel) of a review file of this host under devdoc, both sides canonicalised, or Refusal."""
+    real = Path(os.path.realpath(file))
+    want = Path(os.path.realpath(Path(devdoc) / "EfficiencyReviews" / host))
+    if real.parent != want or review_key(real.name) is None or not real.is_file():
+        raise Refusal(f"efficiency: {file} is not a review of this host "
+                      f"(EfficiencyReviews/{host}/<YYYY-MM-DD>[-N].md under {devdoc})")
+    return real, f"EfficiencyReviews/{host}/{real.name}"
+
+
+def _read_review(path: Path, rel: str, host: str):
+    text = path.read_text(encoding="utf-8", errors="replace")
+    h = parse_header(text, host)
+    if h is None:
+        raise Refusal(f"efficiency: cannot read the header of {rel}; fix or delete it")
+    return text, h
+
+
+def close(devdoc: Path, file: Path, host: str) -> str:
+    path, rel = _own_review(devdoc, file, host)
+    text, h = _read_review(path, rel, host)
+    if h.status != "open":
+        raise Refusal(f"efficiency: {rel} is already closed")
+    problem = findings_problem(text, table_steps(text))
+    if problem:
+        raise Refusal(f"efficiency: {rel} cannot close: {problem}")
+    set_status(path, "closed")
+    return rel
+
+
+def reopen(devdoc: Path, file: Path, host: str):
+    path, rel = _own_review(devdoc, file, host)
+    _text, h = _read_review(path, rel, host)
+    if h.status != "open":
+        set_status(path, "open")
+
+
+# ---- CLI -----------------------------------------------------------------------
+
+def _open_refusal(r: Review, project: str) -> Refusal:
+    return Refusal(f"efficiency: an open review of this host exists: {r.path} - close it with "
+                   f"/devagent:efficiency {project} --close {r.path}, or delete it")
+
+
+def _context(devdoc: Path, project: str):
+    table = archive_table()
+    host = resolve_host(os.environ, table)
+    rs = reviews(devdoc, host)
+    mine = open_of_host(rs, host)
+    if mine:
+        raise _open_refusal(mine[0], project)
+    return table, host, rs
+
+
+def cmd_check(a, now) -> int:
+    table, host, rs = _context(a.devdoc, a.project)
+    uncovered = set(closed_issues(a.devdoc, now)) - covered(rs)
+    print(f"host={host}")
+    print(f"archive={archive_dir(table)}")
+    if uncovered:
+        print("scan=yes")
+    else:
+        print("scan=no")
+        print("reason=no issue closed in the last 30 days is uncovered")
+    return 0
+
+
+def cmd_write(a, now) -> int:
+    _table, host, rs = _context(a.devdoc, a.project)
+    closed = closed_issues(a.devdoc, now)
+    objs, rule = ({}, None) if a.no_calls else read_figures(a.figures, a.project)
+    win, not_measured, waiting = window(closed, covered(rs), set(objs), a.last)
+    p = a.project
+    if not win:
+        if not not_measured:
+            print(f"efficiency: {p}: no review written - no issue closed in the last 30 days is uncovered")
+        else:
+            print(f"efficiency: {p}: no review written - none of the {len(not_measured)} uncovered closed "
+                  f"issue(s) has figures on this host (not measured: {' '.join(not_measured)})")
+        return 0
+    rows, totals = step_rows([objs[i] for i in win])
+    written = now.astimezone(timezone.utc).replace(microsecond=0)
+    text = render(p, host, written, win, not_measured, rule, rows, totals, previous_review(rs))
+    path = create_exclusive(Path(a.devdoc) / "EfficiencyReviews" / host, written.date().isoformat(), text)
+    try:
+        mine = open_of_host(reviews(a.devdoc, host), host)
+        if mine and mine[0].path != path:
+            raise _open_refusal(mine[0], p)
+    except BaseException:
+        path.unlink()
+        raise
+    print(f"efficiency: {p}: {len(win)} issue(s) in the window: {' '.join(win)}; {len(not_measured)} not "
+          f"measured on this host; {len(waiting)} waiting past --last")
+    print(f"project: {p}")
+    print(f"wrote: {path}")
+    return 0
+
+
+def cmd_close(a, now) -> int:
+    print(close(a.devdoc, a.file, resolve_host(os.environ, archive_table())))
+    return 0
+
+
+def cmd_reopen(a, now) -> int:
+    reopen(a.devdoc, a.file, resolve_host(os.environ, archive_table()))
+    return 0
+
+
+def _parser():
+    ap = argparse.ArgumentParser(prog="efficiency.py", description=__doc__.splitlines()[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for name in ("check", "write"):
+        s = sub.add_parser(name)
+        s.add_argument("--devdoc", type=Path, required=True)
+        s.add_argument("--project", required=True)
+    w = sub.choices["write"]
+    w.add_argument("--last", type=int, required=True)
+    w.add_argument("--figures", type=Path, required=True)
+    w.add_argument("--no-calls", action="store_true",
+                   help="cost-report found no calls for the project: every uncovered issue is not measured")
+    for name in ("close", "reopen"):
+        s = sub.add_parser(name)
+        s.add_argument("--devdoc", type=Path, required=True)
+        s.add_argument("--file", type=Path, required=True)
+    return ap
+
+
+def main(argv, now: datetime | None = None) -> int:
+    try:
+        a = _parser().parse_args(argv)
+    except SystemExit as e:
+        return 2 if e.code else 0
+    now = now or datetime.now(timezone.utc)
+    try:
+        return {"check": cmd_check, "write": cmd_write, "close": cmd_close, "reopen": cmd_reopen}[a.cmd](a, now)
+    except Refusal as e:
+        print(str(e), file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", newline="\n")
+        except (AttributeError, ValueError):
+            pass
+    sys.exit(main(sys.argv[1:]))

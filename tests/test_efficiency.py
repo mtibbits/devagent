@@ -440,3 +440,256 @@ def test_create_exclusive_race(tmp_path):
     assert (folder / "2026-12-01.md").read_text(encoding="utf-8") == "theirs"
     assert calls == ["2026-12-01.md", "2026-12-01-2.md"]
     assert sorted(f.name for f in folder.iterdir()) == ["2026-12-01-2.md", "2026-12-01.md"]
+
+
+# ---- Task 3: Findings ------------------------------------------------------
+
+ANSWERS = ["`tests` took 0.17 h, in draftmr; run fewer suites.", "draftmr at 3.00 M per busy hour; warranted.",
+           "This is the first review."]
+
+
+def answered(text, props=("- No proposal: nothing stood out",), nl="\n"):
+    out, n = [], 0
+    for line in text.split("\n"):
+        if line == "(answer here)":
+            out += [ANSWERS[n]] if n < 3 else list(props)
+            n += 1
+        else:
+            out.append(line)
+    return nl.join(out)
+
+
+def _valid(props=("- No proposal: nothing stood out",)):
+    return answered(_render(), props)
+
+
+def test_table_steps():
+    assert eff.table_steps(_render()) == {"implement", "draftmr", "quality"}
+
+
+@pytest.mark.parametrize("props", [
+    ("- No proposal: nothing stood out",),
+    ("- Proposal: batch the suites (row: draftmr, tokens)", "- Proposal: cache the model reads (row: implement, model)"),
+], ids=["no-proposal", "tokens+model"])
+def test_findings_ok(props):
+    text = _valid(props)
+    assert eff.findings_problem(text, eff.table_steps(text)) is None
+
+
+def test_findings_ok_no_step_row():
+    objs = [{"steps": {"(no step)": _one_step(3600)["steps"]["s"]}}]
+    rows, totals = eff.step_rows(objs)
+    text = answered(eff.render("p", "h", NOW, ["Issue-1"], [], RULE, rows, totals, None),
+                    ("- Proposal: look at it (row: (no step), other)",))
+    assert eff.findings_problem(text, eff.table_steps(text)) is None
+
+
+H = eff.FINDINGS_HEADINGS
+OK1 = "- Proposal: batch the suites (row: draftmr, tokens)"
+
+
+@pytest.mark.parametrize("edit, fragment", [
+    (lambda t: t.replace(H[2] + "\n", ""), "missing heading 3"),
+    (lambda t: t.replace(ANSWERS[1], "(answer here)"), "placeholder left under heading 2"),
+    (lambda t: t.replace(ANSWERS[0], ""), "empty answer under heading 1"),
+    (lambda t: t.replace("- No proposal: nothing stood out", "batch the suites"), "line under heading 4 is in neither form"),
+    (lambda t: t.replace("- No proposal: nothing stood out", "- Proposal:  (row: draftmr, tokens)"), "empty capture title"),
+    (lambda t: t.replace("- No proposal: nothing stood out", "- Proposal: go (row: draftmr, speed)"), "column 'speed' is not one of"),
+    (lambda t: t.replace("- No proposal: nothing stood out", "- No proposal: none\n" + OK1), "No proposal beside a proposal"),
+    (lambda t: t.replace("- No proposal: nothing stood out", "\n".join([OK1] * 4)), "more than three proposals"),
+    (lambda t: t.replace("- No proposal: nothing stood out", "- Proposal: go (row: x, tokens)"), "step 'x' is not in the per-step table"),
+    (lambda t: t.replace("- No proposal: nothing stood out", "- Proposal: go (row: step, model)"), "step 'step' is not in the per-step table"),
+    (lambda t: t.replace(ANSWERS[1], ANSWERS[1] + "\n### an extra heading"), "unexpected heading"),
+    (lambda t: t.replace(ANSWERS[1], ANSWERS[1] + "\n## Another section"), "unexpected heading"),
+    (lambda t: t.replace(H[1], "TMP").replace(H[2], H[1]).replace("TMP", H[2]), "unexpected heading"),
+    (lambda t: t.replace("- No proposal: nothing stood out", ""), "empty answer under heading 4"),
+], ids=["missing-3", "placeholder-2", "empty-1", "neither-form", "empty-title", "bad-column", "no-proposal-beside",
+        "four-proposals", "unknown-step", "header-row-step", "extra-h3", "extra-h2", "out-of-order", "empty-4"])
+def test_findings_refused(edit, fragment):
+    text = edit(_valid())
+    got = eff.findings_problem(text, eff.table_steps(text))
+    assert got is not None and fragment in got
+
+
+def test_findings_crlf():
+    text = _valid().replace("\n", "\r\n")
+    assert eff.findings_problem(text, eff.table_steps(text)) is None
+
+
+# ---- Task 3: CLI -----------------------------------------------------------
+
+@pytest.fixture
+def cli_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEVAGENT_HOST_ID", "h")
+    monkeypatch.setenv("DA_HOME", str(tmp_path / "home"))   # no config.toml: no archive
+    d = tmp_path / "devdoc"
+    d.mkdir()
+    return d
+
+
+def _run(argv, capsys):
+    rc = eff.main(argv)
+    out = capsys.readouterr()
+    return rc, out.out, out.err
+
+
+def _sha(p):
+    return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+
+
+def _put_text(devdoc, folder, name, text):
+    p = devdoc / "EfficiencyReviews" / folder / name
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(text.encode("utf-8"))
+    return p
+
+
+def test_cli_close_refusals(cli_env, capsys, tmp_path):
+    good = _valid()
+    cases = [
+        (_put_text(cli_env, "h", "x", good).parent.parent.parent / "outside.md", "not a review of this host"),
+        (_put_text(cli_env, "h-2", "2026-12-01.md", good.replace("host: h", "host: h-2")), "not a review of this host"),
+        (_put_text(cli_env, "h", "2026-12-1.md", good), "not a review of this host"),
+        (_put_text(cli_env, "h", "2026-12-02.md", "garbage\n"), "cannot read the header"),
+        (_put_text(cli_env, "h", "2026-12-03.md", good.replace("status: open", "status: closed")), "already closed"),
+        (_put_text(cli_env, "h", "2026-12-04.md", _render()), "placeholder left under heading 1"),
+    ]
+    cases[0][0].write_text(good, encoding="utf-8")
+    for path, why in cases:
+        before = _sha(path)
+        rc, out, err = _run(["close", "--devdoc", str(cli_env), "--file", str(path)], capsys)
+        assert rc == 1, path
+        assert why in err, (path, err)
+        assert _sha(path) == before
+
+
+def test_cli_close_reopen_crlf(cli_env, capsys):
+    p = _put_text(cli_env, "h", "2026-12-01.md", _valid().replace("\n", "\r\n"))
+    crlf = p.read_bytes().count(b"\r\n")
+    rc, out, err = _run(["close", "--devdoc", str(cli_env), "--file", str(p)], capsys)
+    assert rc == 0, err
+    assert out.strip() == "EfficiencyReviews/h/2026-12-01.md"
+    assert eff.parse_header(p.read_text(encoding="utf-8"), "h").status == "closed"
+    assert _run(["reopen", "--devdoc", str(cli_env), "--file", str(p)], capsys)[0] == 0
+    assert eff.parse_header(p.read_text(encoding="utf-8"), "h").status == "open"
+    before = _sha(p)
+    assert _run(["reopen", "--devdoc", str(cli_env), "--file", str(p)], capsys)[0] == 0   # no-op on open
+    assert _sha(p) == before
+    assert p.read_bytes().count(b"\r\n") == crlf
+
+
+def test_cli_usage(cli_env, capsys):
+    assert _run(["frobnicate"], capsys)[0] == 2
+    assert _run(["check", "--project", "p"], capsys)[0] == 2
+
+
+def _closed_issue(devdoc, issue, when):
+    d = devdoc / issue
+    d.mkdir()
+    (d / "checklist.md").write_text(f"# {issue}\n\n## Log\n- {when:%Y-%m-%d %H:%M}  cleanup: closed\n",
+                                    encoding="utf-8")
+
+
+def _recent(days):
+    return datetime.now(timezone.utc).replace(second=0, microsecond=0) - timedelta(days=days)
+
+
+def test_cli_check_scan_and_open_refusal(cli_env, capsys):
+    rc, out, _ = _run(["check", "--devdoc", str(cli_env), "--project", "p"], capsys)
+    assert rc == 0
+    assert out.splitlines() == ["host=h", "archive=", "scan=no",
+                                "reason=no issue closed in the last 30 days is uncovered"]
+    _closed_issue(cli_env, "Issue-1", _recent(1))
+    rc, out, _ = _run(["check", "--devdoc", str(cli_env), "--project", "p"], capsys)
+    assert out.splitlines() == ["host=h", "archive=", "scan=yes"]
+    p = put_review(cli_env, "h", "2026-12-01.md", status="open")
+    rc, out, err = _run(["check", "--devdoc", str(cli_env), "--project", "p"], capsys)
+    assert rc == 1
+    assert f"an open review of this host exists: {p}" in err
+    assert "/devagent:efficiency p --close" in err
+
+
+def _fig_line(issue, project="p"):
+    o = json.loads((FIX / "figures.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    return json.dumps(dict(o, issue=issue, project=project))
+
+
+def test_cli_write(cli_env, capsys, tmp_path):
+    _closed_issue(cli_env, "Issue-1", _recent(1))
+    _closed_issue(cli_env, "Issue-2", _recent(2))
+    _closed_issue(cli_env, "Issue-3", _recent(3))
+    figs = tmp_path / "f.jsonl"
+    figs.write_text(_fig_line("Issue-1") + "\n" + _fig_line("Issue-2") + "\n", encoding="utf-8")
+    rc, out, err = _run(["write", "--devdoc", str(cli_env), "--project", "p", "--last", "1", "--figures",
+                         str(figs)], capsys)
+    assert rc == 0, err
+    lines = out.splitlines()
+    assert lines[0] == ("efficiency: p: 1 issue(s) in the window: Issue-1; 1 not measured on this host; "
+                        "1 waiting past --last")
+    assert lines[1] == "project: p"
+    path = Path(lines[2].removeprefix("wrote: "))
+    assert path.parent == cli_env / "EfficiencyReviews" / "h"
+    text = path.read_text(encoding="utf-8")
+    assert eff.parse_header(text, "h").issues == ("Issue-1",)
+    assert "Not measured on this host: Issue-3" in text.split("\n")
+
+
+def test_cli_write_none_measured(cli_env, capsys, tmp_path):
+    _closed_issue(cli_env, "Issue-1", _recent(1))
+    figs = tmp_path / "f.jsonl"
+    figs.write_text(_fig_line("Issue-7") + "\n", encoding="utf-8")
+    rc, out, _ = _run(["write", "--devdoc", str(cli_env), "--project", "p", "--last", "10", "--figures",
+                       str(figs)], capsys)
+    assert rc == 0
+    assert out.strip() == ("efficiency: p: no review written - none of the 1 uncovered closed issue(s) has "
+                           "figures on this host (not measured: Issue-1)")
+    assert not (cli_env / "EfficiencyReviews").exists()
+
+
+def test_cli_write_no_calls(cli_env, capsys, tmp_path):
+    _closed_issue(cli_env, "Issue-1", _recent(1))
+    figs = tmp_path / "unread.jsonl"
+    figs.write_text("[1]\n", encoding="utf-8")   # --no-calls: cost-report's output is not read
+    rc, out, _ = _run(["write", "--devdoc", str(cli_env), "--project", "p", "--last", "10", "--figures",
+                       str(figs), "--no-calls"], capsys)
+    assert rc == 0 and "not measured: Issue-1" in out
+    assert not (cli_env / "EfficiencyReviews").exists()
+
+
+def test_cli_write_loses_the_one_open_race(cli_env, capsys, tmp_path, monkeypatch):
+    _closed_issue(cli_env, "Issue-1", _recent(1))
+    figs = tmp_path / "f.jsonl"
+    figs.write_text(_fig_line("Issue-1") + "\n", encoding="utf-8")
+    real = eff.create_exclusive
+    theirs = {}
+
+    def racing(folder, date, text, before=None):
+        theirs["p"] = put_review(cli_env, "h", f"{date}.md", status="open")   # another run got there first
+        return real(folder, date, text, before)
+
+    monkeypatch.setattr(eff, "create_exclusive", racing)
+    rc, out, err = _run(["write", "--devdoc", str(cli_env), "--project", "p", "--last", "10", "--figures",
+                         str(figs)], capsys)
+    assert rc == 1
+    assert f"an open review of this host exists: {theirs['p']}" in err
+    assert sorted(f.name for f in theirs["p"].parent.iterdir()) == [theirs["p"].name]
+
+
+def test_cli_write_refusal_after_create_removes_its_file(cli_env, capsys, tmp_path, monkeypatch):
+    _closed_issue(cli_env, "Issue-1", _recent(1))
+    figs = tmp_path / "f.jsonl"
+    figs.write_text(_fig_line("Issue-1") + "\n", encoding="utf-8")
+    calls = []
+    real = eff.reviews
+
+    def failing_second(devdoc, host):
+        calls.append(1)
+        if len(calls) == 2:
+            raise eff.Refusal("efficiency: injected")
+        return real(devdoc, host)
+
+    monkeypatch.setattr(eff, "reviews", failing_second)
+    rc, _, err = _run(["write", "--devdoc", str(cli_env), "--project", "p", "--last", "10", "--figures",
+                       str(figs)], capsys)
+    assert rc == 1 and "injected" in err
+    assert list((cli_env / "EfficiencyReviews" / "h").iterdir()) == []
