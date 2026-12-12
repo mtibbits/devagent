@@ -1,0 +1,366 @@
+#!/usr/bin/env bats
+# #1168: scripts/efficiency.sh — /devagent:efficiency [project] [--last N] writes a review of the
+# recently closed issues from one cost-report run; --close <file> checks, closes and commits it.
+# cost-report is a stub (DEVAGENT_COST_REPORT) except in the one leg that runs the real script.
+
+. "$(dirname "$BATS_TEST_FILENAME")/lib/hermetic-env.bash"
+load 'helpers/common'
+
+REPO="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
+LIB="$REPO/scripts/lib/efficiency.py"
+
+setup() {
+  TMPROOT="$(mktemp -d)"
+  DEV="$TMPROOT/devdoc"
+  SRC="$TMPROOT/src"
+  mkdir -p "$DEV" "$SRC"
+  export HOME="$TMPROOT/home"
+  export DA_HOME="$HOME/.claude/devagent"
+  _home "$DA_HOME" h
+  STUB="$TMPROOT/stub-cost-report"
+  export STUB_LOG="$TMPROOT/stub.log" STUB_OUT="$TMPROOT/stub.jsonl"
+  : > "$STUB_LOG"
+  : > "$STUB_OUT"
+  cat > "$STUB" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$STUB_LOG"
+if [ -n "${STUB_HOOK:-}" ]; then eval "$STUB_HOOK"; fi
+if [ -n "${STUB_ERR:-}" ]; then printf '%s\n' "$STUB_ERR" >&2; fi
+cat "$STUB_OUT"
+exit "${STUB_RC:-0}"
+EOF
+  chmod +x "$STUB"
+  export DEVAGENT_COST_REPORT="$STUB"
+  TODAY="$(date -u +%Y-%m-%d)"
+}
+
+teardown() {
+  rm -rf "$TMPROOT"
+}
+
+# _home <da_home> <host_id> [commit_devdoc]: a devagent home naming project p over the shared
+# devdoc, its host by [archive].host_id (no transcripts_dir: no archive); commit_devdoc false
+# unless given.
+_home() {
+  mkdir -p "$1/state"
+  cat > "$1/config.toml" <<EOF
+[project.p]
+source_dir = "$SRC"
+devdoc_dir = "$DEV"
+
+[project.p.issue_source]
+backend = "github"
+repo    = "acme/p"
+
+[project.p.permissions]
+commit_devdoc = ${3:-false}
+
+[archive]
+host_id = "$2"
+EOF
+}
+
+# _closed <Issue-N> <days ago>: an issue dir that cleanup closed that many days ago
+_closed() {
+  mkdir -p "$DEV/$1"
+  printf '# %s\n\n## Log\n- %s  cleanup: closed\n' "$1" "$(date -u -d "$2 days ago" '+%Y-%m-%d %H:%M')" \
+    > "$DEV/$1/checklist.md"
+}
+
+# _review <host> <name> <status> <issues> [written]: a review file (header and a stub body)
+_review() {
+  local f="$DEV/EfficiencyReviews/$1/$2"
+  mkdir -p "${f%/*}"
+  printf -- '---\nhost: %s\nwritten: %s\nissues: %s\nprevious: (none)\nstatus: %s\n---\n\n# stub\n' \
+    "$1" "${5:-2026-11-01T10:00:00+00:00}" "$4" "$3" > "$f"
+  printf '%s\n' "$f"
+}
+
+# _figs <Issue-N>...: the stub's JSON Lines, the fixture's first object under each issue; an id
+# written <Issue-N>:tiny gets a one-second object
+_figs() {
+  python3 - "$REPO/tests/fixtures/efficiency/figures.jsonl" "$@" > "$STUB_OUT" <<'PY'
+import json, sys
+base = json.loads(open(sys.argv[1], encoding="utf-8").readline())
+for arg in sys.argv[2:]:
+    issue, _, tiny = arg.partition(":")
+    o = dict(base, issue=issue)
+    if tiny:
+        k = {w: {x: 0 for x in ("model", "tests", "ci", "devagent", "git", "agents", "other")}
+             for w in ("main", "subagents")}
+        k["main"]["model"] = 1
+        o["steps"] = {"draftmr": {"agent_busy_s": 1, "busy_by_kind_s": k, "calls": 1, "main": 1,
+                                  "subagents": 0, "total": 1}}
+    print(json.dumps(o))
+PY
+}
+
+_eff() { run bash -c 'cd "$1" && shift && bash "$0" "$@"' "$REPO/scripts/efficiency.sh" "$SRC" "$@"; }
+_files() { find "$DEV/EfficiencyReviews" -type f 2>/dev/null | sort; }
+_wrote() { printf '%s\n' "$output" | sed -n 's/^wrote: //p'; }
+_header_field() { sed -n "s/^$2: //p" "$1" | head -n 1; }
+
+# _answer <file>: fill the four Findings answers so the review can close
+_answer() {
+  python3 - "$1" <<'PY'
+import sys
+p = sys.argv[1]
+text = open(p, encoding="utf-8", newline="").read()
+for a in ("`tests` took most, in draftmr.", "draftmr; warranted.", "This is the first review.",
+          "- No proposal: nothing stood out"):
+    text = text.replace("(answer here)", a, 1)
+open(p, "w", encoding="utf-8", newline="").write(text)
+PY
+}
+
+# ---- write: the window -------------------------------------------------------
+
+@test "write: window is the uncovered measured closed issues, newest first, at most --last" {
+  _closed Issue-1 1; _closed Issue-2 2; _closed Issue-3 3; _closed Issue-4 4
+  _review h-2 2026-11-01.md closed Issue-2 >/dev/null
+  _figs Issue-1 Issue-2:tiny Issue-4
+  _eff p --last 1
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [[ "$output" == *"1 issue(s) in the window: Issue-1; 1 not measured on this host; 1 waiting past --last"* ]]
+  f="$(_wrote)"
+  [ "$(_header_field "$f" issues)" = "Issue-1" ]
+  grep -qxF 'Not measured on this host: Issue-3' "$f"
+  [ "$(wc -l < "$STUB_LOG")" -eq 1 ]
+  grep -qxF -- '--project p --time --json' "$STUB_LOG"
+}
+
+@test "write: an open review covers nothing" {
+  _closed Issue-1 1
+  _review h-2 2026-11-01.md open Issue-1 >/dev/null
+  _figs Issue-1
+  _eff p
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ "$(_header_field "$(_wrote)" issues)" = "Issue-1" ]
+}
+
+@test "write: --last refused [0|-1|x|01|\"\"|1234567890]" {
+  _closed Issue-1 1
+  _figs Issue-1
+  local v n=0
+  for v in 0 -1 x 01 "" 1234567890; do
+    _eff p --last "$v"
+    [ "$status" -eq 2 ] || { echo "--last '$v': rc=$status $output"; false; }
+    [[ "$output" == *"--last needs a whole number of 1 or more: '$v'"* ]] || { echo "$output"; false; }
+    n=$((n + 1))
+  done
+  [ "$n" -eq 6 ]
+  [ -z "$(_files)" ]
+  [ ! -s "$STUB_LOG" ]
+}
+
+@test "write: usage errors exit 2 [unknown flag|missing value|second positional|--last with --close]" {
+  local n=0
+  _eff p --frob;                 [ "$status" -eq 2 ]; [[ "$output" == *"usage:"* ]]; n=$((n + 1))
+  _eff p --last;                 [ "$status" -eq 2 ]; [[ "$output" == *"usage:"* ]]; n=$((n + 1))
+  _eff p q;                      [ "$status" -eq 2 ]; [[ "$output" == *"usage:"* ]]; n=$((n + 1))
+  _eff p --last 2 --close x.md;  [ "$status" -eq 2 ]; [[ "$output" == *"usage:"* ]]; n=$((n + 1))
+  _eff p --close;                [ "$status" -eq 2 ]; [[ "$output" == *"usage:"* ]]; n=$((n + 1))
+  [ "$n" -eq 5 ]
+  [ ! -s "$STUB_LOG" ]
+}
+
+@test "write: no uncovered closed issue exits 0 without scanning" {
+  _closed Issue-1 1
+  _review h-2 2026-11-01.md closed Issue-1 >/dev/null
+  _closed Issue-5 40
+  _eff p
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"efficiency: p: no review written - no issue closed in the last 30 days is uncovered"* ]]
+  [ ! -s "$STUB_LOG" ]
+}
+
+@test "write: every measured issue covered exits 0 and writes no file" {
+  _closed Issue-1 1; _closed Issue-2 2
+  _review h-2 2026-11-01.md closed Issue-1 >/dev/null
+  _figs Issue-1
+  before="$(_files)"
+  _eff p
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [[ "$output" == *"no review written - none of the 1 uncovered closed issue(s) has figures on this host (not measured: Issue-2)"* ]]
+  [ "$(_files)" = "$before" ]
+}
+
+@test "write: cost-report failure writes nothing" {
+  _closed Issue-1 1
+  _figs Issue-1
+  STUB_RC=3 _eff p
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"cost-report exited 3; no review written"* ]]
+  [ -z "$(_files)" ]
+}
+
+@test "write: cost-report's no-calls exit is an empty measured set (exit 0, no file)" {
+  _closed Issue-1 1
+  STUB_RC=1 STUB_ERR="cost-report: no calls attributed to project p" _eff p
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [[ "$output" == *"no review written - none of the 1 uncovered closed issue(s) has figures on this host (not measured: Issue-1)"* ]]
+  [ -z "$(_files)" ]
+}
+
+@test "write: any other cost-report rc 1 refuses" {
+  _closed Issue-1 1
+  STUB_RC=1 STUB_ERR="cost-report: no calls attributed to project q" _eff p
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"cost-report exited 1; no review written"* ]]
+  [ -z "$(_files)" ]
+}
+
+@test "write: the real cost-report runs when the seam is unset (empty transcript store: the no-calls path)" {
+  _closed Issue-1 1
+  mkdir -p "$TMPROOT/claude/projects/x"
+  : > "$TMPROOT/claude/projects/x/s.jsonl"
+  CLAUDE_CONFIG_DIR="$TMPROOT/claude" DEVAGENT_COST_REPORT= _eff p
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [[ "$output" == *"cost-report: no calls attributed to project p"* ]]
+  [[ "$output" == *"(not measured: Issue-1)"* ]]
+  [ ! -s "$STUB_LOG" ]
+  [ -z "$(_files)" ]
+}
+
+@test "write: output without steps names #1167 and writes nothing" {
+  _closed Issue-1 1
+  python3 -c 'import json; print(json.dumps({"project": "p", "issue": "Issue-1", "calls": 1, "time_rule": {}}))' \
+    > "$STUB_OUT"
+  _eff p
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no per-step figures (steps)"*"#1167"* ]]
+  [ -z "$(_files)" ]
+}
+
+# ---- two hosts -------------------------------------------------------------
+
+@test "two hosts: a review closed under h leaves X out of h-2's window" {
+  _closed Issue-1 1; _closed Issue-2 2
+  _figs Issue-1
+  _eff p
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  f="$(_wrote)"
+  [ "$(_header_field "$f" issues)" = "Issue-1" ]
+  _answer "$f"
+  python3 "$LIB" close --devdoc "$DEV" --file "$f"
+  [ "$(_header_field "$f" status)" = "closed" ]
+  H2="$TMPROOT/home2"; _home "$H2" h-2
+  _figs Issue-1 Issue-2
+  DA_HOME="$H2" _eff p
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  g="$(_wrote)"
+  [[ "$g" == "$DEV/EfficiencyReviews/h-2/"* ]]
+  [ "$(_header_field "$g" issues)" = "Issue-2" ]   # Issue-2, h's not-measured issue, stayed uncovered
+  grep -qxF 'Not measured on this host: (none)' "$g"
+}
+
+@test "two hosts: same-day reviews land at different paths" {
+  _closed Issue-1 1
+  _review h "$TODAY.md" closed Issue-9 >/dev/null
+  _figs Issue-1
+  _eff p
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ "$(_wrote)" = "$DEV/EfficiencyReviews/h/$TODAY-2.md" ]
+  H2="$TMPROOT/home2"; _home "$H2" h-2
+  DA_HOME="$H2" _eff p
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ "$(_wrote)" = "$DEV/EfficiencyReviews/h-2/$TODAY.md" ]
+  [ -f "$DEV/EfficiencyReviews/h/$TODAY.md" ]
+  [ -f "$DEV/EfficiencyReviews/h/$TODAY-2.md" ]
+}
+
+@test "two hosts: DEVAGENT_HOST_ID overrides [archive].host_id" {
+  _closed Issue-1 1
+  _figs Issue-1
+  DEVAGENT_HOST_ID=other _eff p
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [[ "$(_wrote)" == "$DEV/EfficiencyReviews/other/"* ]]
+}
+
+@test "two hosts: host .. is refused" {
+  _closed Issue-1 1
+  _figs Issue-1
+  DEVAGENT_HOST_ID=.. _eff p
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'host id must match [A-Za-z0-9._-]+, without ".."'* ]]
+  [ ! -e "$DEV/EfficiencyReviews" ]
+  [ ! -s "$STUB_LOG" ]
+}
+
+@test "two hosts: a CRLF closed review under h covers X for h-2 and is its previous" {
+  _closed Issue-1 1; _closed Issue-2 2
+  f="$(_review h 2026-11-20.md closed Issue-1 2026-11-20T10:00:00+00:00)"
+  sed -i 's/$/\r/' "$f"
+  H2="$TMPROOT/home2"; _home "$H2" h-2
+  _figs Issue-1 Issue-2
+  DA_HOME="$H2" _eff p
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  g="$(_wrote)"
+  [ "$(_header_field "$g" issues)" = "Issue-2" ]
+  grep -qxF 'Previous review: EfficiencyReviews/h/2026-11-20.md' "$g"
+}
+
+# ---- one open review per host ----------------------------------------------
+
+@test "one open: an open review of h refuses before the scan" {
+  _closed Issue-1 1
+  f="$(_review h 2026-11-02.md open Issue-7)"
+  _figs Issue-1
+  _eff p
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"an open review of this host exists: $f - close it with /devagent:efficiency p --close $f, or delete it"* ]]
+  [ ! -s "$STUB_LOG" ]
+}
+
+@test "one open: a review opened during the scan wins" {
+  _closed Issue-1 1
+  _figs Issue-1
+  STUB_HOOK="printf -- '---\nhost: h\nwritten: 2026-11-01T10:00:00+00:00\nissues: Issue-7\nprevious: (none)\nstatus: open\n---\n' > '$DEV/EfficiencyReviews/h/$TODAY.md'"
+  mkdir -p "$DEV/EfficiencyReviews/h"
+  STUB_HOOK="$STUB_HOOK" _eff p
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"an open review of this host exists: $DEV/EfficiencyReviews/h/$TODAY.md"* ]]
+  [ "$(_files)" = "$DEV/EfficiencyReviews/h/$TODAY.md" ]
+}
+
+# ---- the file ----------------------------------------------------------------
+
+@test "file: layout" {
+  _closed Issue-1 1; _closed Issue-2 2
+  _figs Issue-1 Issue-2
+  _eff p
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  f="$(_wrote)"
+  [ "$f" = "$DEV/EfficiencyReviews/h/$TODAY.md" ]
+  [[ "$output" == *"project: p"* ]]
+  [ "$(sed -n 1p "$f")" = "---" ]
+  [ "$(sed -n 7p "$f")" = "---" ]
+  [ "$(_header_field "$f" host)" = "h" ]
+  [ "$(_header_field "$f" issues)" = "Issue-1 Issue-2" ]
+  [ "$(_header_field "$f" status)" = "open" ]
+  grep -qxF 'Time rule: idle_gap 5 min, tool_gap 60 min, attention_cap 15 min' "$f"
+  grep -qxF '## Per step' "$f"
+  grep -qxF '## Totals by kind' "$f"
+  grep -qxF '### 4. Proposals' "$f"
+  [ "$(grep -c '^### [1-4]\. ' "$f")" -eq 4 ]
+  [ "$(grep -cxF '(answer here)' "$f")" -eq 4 ]
+}
+
+@test "previous: an earlier closed review under h-2 is named; an open one is not; none says first" {
+  _closed Issue-1 1
+  _figs Issue-1
+  _review h-2 2026-11-03.md open Issue-8 2026-11-03T10:00:00+00:00 >/dev/null
+  _eff p
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  f="$(_wrote)"
+  grep -qxF 'This is the first review.' "$f"
+  [ "$(_header_field "$f" previous)" = "(none)" ]
+  rm "$f"
+  _review h-2 2026-11-01.md closed Issue-9 2026-11-01T10:00:00+00:00 >/dev/null
+  _eff p
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  f="$(_wrote)"
+  grep -qxF 'Previous review: EfficiencyReviews/h-2/2026-11-01.md' "$f"
+  [ "$(_header_field "$f" previous)" = "EfficiencyReviews/h-2/2026-11-01.md" ]
+}
+

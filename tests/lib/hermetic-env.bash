@@ -19,6 +19,7 @@ unset DEVAGENT_LAUNCH_QUERY_SECS   # #1152: launch's per-machine query bound (a 
 unset DEVAGENT_TEST_SCREEN_CLI DEVAGENT_TEST_SCREEN_TIMEOUT DEVAGENT_TEST_SCREEN_MANAGED   # #717: the screen's test seams (honoured only under test_seams = true)
 unset DEVAGENT_UNATTENDED   # #961: a launcher's unattended marker; unset on EVERY source, so a test that needs it sets it after its fixtures
 unset CLAUDE_CODE_SESSION_ID DEVAGENT_WATCHDOG_TRANSCRIPT DEVAGENT_WATCHDOG_WRAP   # #932: the session id the heartbeat is keyed by, check's transcript path and the launcher's wrapping opt-in; on every source, like the marker
+unset DEVAGENT_HOST_ID DEVAGENT_COST_REPORT   # #1168: efficiency's host override and its test-only cost-report seam
 # #731: cleanup runs the transcript archiver, which reads ${CLAUDE_CONFIG_DIR:-~/.claude}
 # and ${DA_HOME}/config.toml. An inherited DA_HOME would archive fixture transcripts
 # into the operator's real archive, an inherited CLAUDE_CONFIG_DIR the operator's
