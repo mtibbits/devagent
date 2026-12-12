@@ -110,7 +110,6 @@
 # taken at launch (the artifact's is taken at its write, so a run that crosses
 # midnight leaves the two on different dates). The name is reserved for run-suite: a
 # run that launches bats replaces a file of that name, and a green run removes it.
-# The file is for reading only: no count reads it.
 # It is created right before the start mark; when it cannot be, the run refuses
 # before bats starts and logs no run. Every exit after the start mark keeps it (no
 # plan line, a truncated suite, HEAD MOVED, a die anywhere later, SIGTERM/SIGINT). A
@@ -361,24 +360,22 @@ tap_file=""; bats_rc=0
 _failing_cap=10             # #857: names on the failing: line
 _stream_tail=15             # #857: stream lines a bats die quotes
 _stream_cap_bytes=5242880   # #857: a kept stream is cut to this many bytes
-# _bats_cause: what the two bats dies append. Sets BATS_CAUSE (setter-global; never
-# $( … ), #282/#120) and never dies. "the bats capture", not "bats": the status can be
-# the wrapper's, env's or tee's. LC_ALL=C and byte cuts: the stream is raw output.
-BATS_CAUSE=""
-_bats_cause() {
+# _bats_die MSG: die with MSG, then the bats capture's exit status and the stream's
+# tail. None of its own commands can stop the run first, so MSG is always printed.
+# "the bats capture", not "bats": the status can be the wrapper's, env's or tee's.
+# LC_ALL=C and byte cuts: the stream is raw output.
+_bats_die() {
   local n k quoted
   n="$(LC_ALL=C grep -ac '' "$tap_file" 2>/dev/null || true)"
   [[ "$n" =~ ^[0-9]+$ ]] || n=0
   if [ "$n" -eq 0 ]; then
-    BATS_CAUSE="; the bats capture exited $bats_rc; stream kept: $tap_file (empty; a long-run: line above, if any, says why)"
-    return 0
+    die "$1; the bats capture exited $bats_rc; stream kept: $tap_file (empty; a long-run: line above, if any, says why)"
   fi
   k="$_stream_tail"
   if [ "$n" -lt "$k" ]; then k="$n"; fi
   quoted="$(LC_ALL=C tail -n "$_stream_tail" "$tap_file" 2>/dev/null \
               | LC_ALL=C cut -b1-300 | LC_ALL=C sed $'s/\r$//; s/^/  | /' || true)"
-  BATS_CAUSE="; the bats capture exited $bats_rc; stream kept: $tap_file; its last $k of $n lines:"$'\n'"$quoted"
-  return 0
+  die "$1; the bats capture exited $bats_rc; stream kept: $tap_file; its last $k of $n lines:"$'\n'"$quoted"
 }
 # _stream_cap: cut a kept stream over _stream_cap_bytes to its head, closed with a
 # marker line. None of its own commands can stop the run and it returns 0, but its
@@ -510,15 +507,14 @@ if $has_bats; then
   ok="$(printf '%s\n' "$tap"    | grep -c '^ok '     || true)"
   notok="$(printf '%s\n' "$tap" | grep -c '^not ok ' || true)"
   plan="$(printf '%s\n' "$tap"  | sed -n 's/^1\.\.\([0-9][0-9]*\)$/\1/p' | tail -1)"
-  # #857: both dies append $BATS_CAUSE (the capture's exit status and the stream's tail).
-  [ -n "$plan" ] || { _bats_cause; die "run-suite: no bats plan line (1..N) — bats did not run cleanly$BATS_CAUSE"; }
+  [ -n "$plan" ] || _bats_die "run-suite: no bats plan line (1..N) — bats did not run cleanly"
   _suite_runs_bats="$ok/$plan,notok=$notok"   # #1265: before the truncation check, so it logs real counts
   # #406: bats --tap emits the plan (1..N) up front, so a killed/crashed run leaves
   # ok+notok < plan while still looking well-formed. Recording ok/plan without this
   # invariant lets a truncated run pass as "green" (the #85 never-trust-the-tail
   # class, one layer up). Fail loud — a truncated suite must not ship evidence.
   [ "$((ok + notok))" -eq "$plan" ] \
-    || { _bats_cause; die "run-suite: suite truncated — accounted for $((ok + notok)) of $plan planned tests (ok=$ok notok=$notok); a killed/crashed bats run leaves ok+notok<plan$BATS_CAUSE"; }
+    || _bats_die "run-suite: suite truncated — accounted for $((ok + notok)) of $plan planned tests (ok=$ok notok=$notok); a killed/crashed bats run leaves ok+notok<plan"
   bats_line="bats: $ok/$plan notok=$notok"
   bats_jobs_line="bats_jobs: $suite_jobs"
 fi
