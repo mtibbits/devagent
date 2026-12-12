@@ -529,6 +529,8 @@ def _host():
 
 
 def _context(devdoc: Path, project: str):
+    if not Path(devdoc).is_dir():
+        raise Refusal(f"efficiency: devdoc_dir {devdoc} is not a directory")
     table, host = _host()
     rs = reviews(devdoc, host)
     mine = open_of_host(rs, host)

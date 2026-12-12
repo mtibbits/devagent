@@ -90,7 +90,9 @@ if [[ -n "$close_file" ]]; then
     trap - EXIT
     if [[ "$_eff_armed" -eq 1 ]]; then
       if [[ "$_eff_added" -eq 1 ]]; then
-        if "$DEVAGENT_GIT" -C "$devdoc_dir" cat-file -e "HEAD:$rel" 2>/dev/null; then
+        # HEAD:./ resolves from devdoc_dir; a bare HEAD:<rel> reads from the repository root,
+        # which differs when devdoc_dir is a subfolder (and would unstage a tracked review as a deletion).
+        if "$DEVAGENT_GIT" -C "$devdoc_dir" cat-file -e "HEAD:./$rel" 2>/dev/null; then
           "$DEVAGENT_GIT" -C "$devdoc_dir" reset -q -- "$rel" || true
         else
           "$DEVAGENT_GIT" -C "$devdoc_dir" rm -q --cached --ignore-unmatch -- "$rel" || true
@@ -208,4 +210,4 @@ if [[ "$rc" -ne 0 ]]; then
 fi
 
 python3 "$LIB" write --devdoc "$devdoc_dir" --project "$project" --last "$last" \
-  --figures "$tmp/figures.jsonl" "${no_calls[@]}"
+  --figures "$tmp/figures.jsonl" ${no_calls[@]+"${no_calls[@]}"}

@@ -547,6 +547,41 @@ EOF
   [ ! -e "$(git -C "$DEV" rev-parse --absolute-git-dir)/devagent-devdoc.lock" ]
 }
 
+# _sub_devdoc: devdoc as a subfolder of the git repository (the operator layout: devDoc/<project>/)
+_sub_devdoc() {
+  TOP="$TMPROOT/top"; DEV="$TOP/devdoc"; mkdir -p "$DEV"
+  _home "$DA_HOME" h true
+  git -C "$TOP" -c init.defaultBranch=main init -q
+  git -C "$TOP" config user.email t@example.com
+  git -C "$TOP" config user.name Test
+  printf 'seed\n' > "$TOP/seed.md"
+  git -C "$TOP" add -A && git -C "$TOP" commit -q -m seed
+}
+
+@test "close: devdoc in a subfolder of the repository commits the review (review)" {
+  _sub_devdoc
+  f="$(_answered)"; rel="${f#"$DEV/"}"
+  _eff p --close "$f"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ "$(git -C "$TOP" show --name-only --format= HEAD)" = "devdoc/$rel" ]
+  git -C "$TOP" show "HEAD:devdoc/$rel" | grep -qx 'status: closed'
+  git -C "$TOP" diff --cached --quiet
+}
+
+@test "close: a failing commit of a review already tracked open, devdoc in a subfolder, stages nothing (review)" {
+  _sub_devdoc
+  f="$(_answered)"; rel="${f#"$DEV/"}"
+  git -C "$TOP" add -- "devdoc/$rel" && git -C "$TOP" commit -q -m "open review"
+  head0="$(git -C "$TOP" rev-parse HEAD)"
+  _git_stub 'exit 1'
+  DEVAGENT_GIT="$TMPROOT/git-stub" _eff p --close "$f"
+  [ "$status" -eq 1 ] || { echo "rc=$status $output"; false; }
+  [ "$(_header_field "$f" status)" = "open" ]
+  [ "$(git -C "$TOP" rev-parse HEAD)" = "$head0" ]
+  git -C "$TOP" diff --cached --quiet || { git -C "$TOP" status --short; false; }
+  git -C "$TOP" ls-files --error-unmatch -- "devdoc/$rel" >/dev/null
+}
+
 @test "close: a held devDoc lock times out, commits nothing and reopens" {
   _home "$DA_HOME" h true
   _git_devdoc

@@ -70,7 +70,7 @@ declare -gA QUARANTINE_UNGUARDED=(
   [suite-schedule]="reader; prints the effective suite_schedule (#1265)"
   [issue-resolve]="reader: prints the id a bare number names; the step that acts on it is guarded (#1098)"
   [capture/file]="captures, not issue dirs"
-  [efficiency]="reader; writes only <devdoc>/EfficiencyReviews/, no issue dir (#1168)"
+  [efficiency]="writes only <devdoc>/EfficiencyReviews/ (--close commits one review there); no issue dir (#1168)"
   [watchdog]="writes only through the guarded checklist-stuck and checklist-log; reads the rest (#972)"
 )
 

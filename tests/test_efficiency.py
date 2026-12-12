@@ -544,6 +544,13 @@ def _put_text(devdoc, folder, name, text):
     return p
 
 
+def test_cli_missing_devdoc_refuses(cli_env, capsys, tmp_path):
+    for cmd in ("check", "write"):
+        extra = ["--last", "10", "--figures", str(tmp_path / "f.jsonl")] if cmd == "write" else []
+        rc, out, err = _run([cmd, "--devdoc", str(tmp_path / "nosuch"), "--project", "p"] + extra, capsys)
+        assert rc == 1 and "efficiency: devdoc_dir " in err and "is not a directory" in err and not out
+
+
 def test_cli_close_refusals(cli_env, capsys, tmp_path):
     good = _valid()
     cases = [
