@@ -199,6 +199,7 @@ PY
   STUB_RC=1 STUB_ERR="cost-report: no calls attributed to project p" _eff p
   [ "$status" -eq 0 ] || { echo "$output"; false; }
   [[ "$output" == *"no review written - none of the 1 uncovered closed issue(s) has figures on this host (not measured: Issue-1)"* ]]
+  [[ "$output" == *"WARNING: using DEVAGENT_COST_REPORT="*" instead of cost-report"* ]]
   [ -z "$(_files)" ]
 }
 
@@ -218,6 +219,7 @@ PY
   [ "$status" -eq 0 ] || { echo "$output"; false; }
   [[ "$output" == *"cost-report: no calls attributed to project p"* ]]
   [[ "$output" == *"(not measured: Issue-1)"* ]]
+  [[ "$output" != *"using DEVAGENT_COST_REPORT"* ]]
   [ ! -s "$STUB_LOG" ]
   [ -z "$(_files)" ]
 }

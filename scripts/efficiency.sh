@@ -185,6 +185,9 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
 if [[ -n "${DEVAGENT_COST_REPORT:-}" ]]; then
+  # A test seam, honoured anywhere (like DEVAGENT_GIT): say so, so a leftover export cannot
+  # silently build a real review from stub figures.
+  warn "using DEVAGENT_COST_REPORT=$DEVAGENT_COST_REPORT instead of cost-report"
   cr=("$DEVAGENT_COST_REPORT")
 else
   cr=(bash "$SCRIPT_DIR/cost-report.sh")
