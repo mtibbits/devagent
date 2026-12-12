@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # scripts/quarantine-check.sh — the first action of every skill-backed step
-# command (#714). Exits 0 silently, 11 on a quarantined issue (the fixed
-# message on stderr), 9/10 on a trust refusal, and (#1098) by id from the exit
-# registry: issue-not-found (14) or issue-ambiguous (15) for a bare issue
-# number that names no issue or more than one; 2 for a source flag with no
-# bare number before it, or a config it cannot read.
+# command (#714), skipped only right after a matching next.sh dispatch, which
+# re-runs the trust and quarantine checks (#1228). Exits 0 silently, 11 on a
+# quarantined issue (the fixed message on stderr), 9/10 on a trust refusal, and
+# (#1098) by id from the exit registry: issue-not-found (14) or
+# issue-ambiguous (15) for a bare issue number that names no issue or more than
+# one; 2 for a source flag with no bare number before it, or a config it cannot
+# read.
 #
 # Usage: quarantine-check.sh [project] [issue [--origin|--fork]] [ignored…]
 # The command's own $ARGUMENTS pass through: a first token that is not a

@@ -315,8 +315,8 @@ quarantine_key() {
 # backend seam, memoised per process. SETTER-GLOBAL QE_RC QE_OUT QE_ERR (the
 # first stderr line, reduced to a safe charset and 160 bytes: a failed read's
 # diagnostic, since a 404 and an outage share the backend's exit 1); call
-# bare. A transition write clears the memo (QE_FOR=""), so a read-back is
-# fresh.
+# bare. A transition write clears the memo (quarantine_events_forget), so a
+# read-back is fresh.
 QE_FOR=""
 _quarantine_events() {
   local want="$1 $2 $3" err
@@ -327,6 +327,11 @@ _quarantine_events() {
   QE_ERR="$(_quarantine_errline "$err")"
   QE_FOR="$want"
 }
+
+# quarantine_events_forget: drop _quarantine_events' per-process memo, so the next
+# guard reads the tracker afresh (#1228: next.sh's dispatch re-guard).
+# SETTER-GLOBAL QE_FOR; call bare.
+quarantine_events_forget() { QE_FOR=""; }
 
 # _quarantine_errline <file>: the file's first line in a safe charset, at most
 # 160 bytes, on stdout; removes the file. A backend's stderr is shown only so.
@@ -376,7 +381,7 @@ _quarantine_apply() {
   err="$(mktemp)"
   "$(transition_backend_sh "$QK_BACKEND")" transition "$QK_REPO" "$QK_NUM" quarantine --project "$1" >/dev/null 2>"$err" || rc=$?
   diag="$(_quarantine_errline "$err")"
-  QE_FOR=""
+  quarantine_events_forget
   QS_STATE="?" QS_PRESENT=0
   if [ "$rc" -ne 0 ]; then
     printf 'quarantine: the quarantine label could not be %s on %s#%s (exit %s%s); the next guarded call retries\n' \
