@@ -135,9 +135,10 @@ calls are matched on their command, by these rules in order:
   8. A command matching several rows takes the first in table order (tests, ci,
      devagent, git). When a segment is unmatched and the command has not matched
      ci, the call's description, as words (case ignored), makes it tests when it
-     holds suite, suites, bats, pytest, ctest, test, tests, mutation, mutants or
-     matrix; so does a Monitor's when no segment matched a row (a Monitor that
-     only reads, such as tailing a suite's log). Otherwise the command is other.
+     holds suite, suites, bats, pytest, ctest, test, tests, mutation, mutations,
+     mutant, mutants or matrix; so does a Monitor's when no segment matched a row
+     (a Monitor that only reads, such as tailing a suite's log). Otherwise the
+     command is other.
 The table is a heuristic, with three consequences: a wait shared by parallel
 calls goes to the call whose result is written first;
 a devagent script path anywhere in a segment that is not a read counts as running it (so
@@ -462,7 +463,8 @@ LOOP_HEADS = frozenset({"for", "case", "select"})
 # Leading wrappers skipped, with how many argument words follow each.
 WRAPPERS = {"time": 0, "nohup": 0, "env": 0, "timeout": 1}
 TEST_WORDS = frozenset({"bats", "pytest", "ctest", "suite"})
-DESC_WORDS = frozenset({"suite", "suites", "bats", "pytest", "ctest", "test", "tests", "mutation", "mutants", "matrix"})
+DESC_WORDS = frozenset({"suite", "suites", "bats", "pytest", "ctest", "test", "tests", "mutation", "mutations",
+                        "mutant", "mutants", "matrix"})
 GH_CI = (("pr", "checks"), ("run", "watch"), ("run", "view"), ("run", "list"))
 TEST_FILE = re.compile(r"(?:.+\.bats|test_.+\.py)\Z")
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
@@ -625,7 +627,7 @@ def _scan(command: str, powershell: bool = False):
             ctx.end_segment()
             i += 1
         elif c == "&":
-            if (ctx.buf and ctx.buf[-1] in "<>") or s.startswith(">", i + 1):
+            if (ctx.buf and ctx.buf[-1] in ("<", ">")) or s.startswith(">", i + 1):
                 ctx.buf.append(c)
             else:
                 ctx.end_segment()
@@ -811,7 +813,8 @@ def call_kind(name, inp: dict, calls: dict, tasks: dict) -> str:
     if name in LAUNCH_TOOLS or name == "SendMessage":
         return "agents"
     if name == "TaskOutput":
-        return calls.get(tasks.get(inp.get("task_id")), "other")
+        tid = inp.get("task_id")   # recorded before validation, so it may be any JSON value
+        return calls.get(tasks.get(tid), "other") if isinstance(tid, str) else "other"
     return "other"
 
 
@@ -966,7 +969,8 @@ class Clock:
     the call it closes (calls), a hand-back with no known <tool-use-id> that of the
     call whose result named its <task-id> (tasks; this sets only the kind, never a
     linked wait); anything else is other. last_call is the call the last busy
-    interval's kind came from, else None.
+    interval's kind came from, else None; nothing in this repository reads it, but
+    #1167's evidence script (waits.py) does, to list the largest waits per kind.
     """
     __slots__ = ("rules", "main", "uuids", "added", "pending", "launched", "asks", "prev",
                  "calls", "namers", "tasks", "last_call")

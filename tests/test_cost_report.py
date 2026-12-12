@@ -2990,12 +2990,24 @@ EXTRA_ROWS = [
     P("git add x && git commit -qs -m y && /w/p/task-done P 2 b -- bash -c 'LC_ALL=C.UTF-8 bats --jobs 4 tests'",
       "Commit Task 2 and record completion", "tests", id="commit-then-task-done-bash-c"),
     P("ssh h bash -c 'ls'", "", "other", id="bash-c-read-inside"),
+    # Task 8 run 2's top ten (redmr): mutation runs worded "mutations" and "mutant" are tests.
+    P('cd /w/p && bash mutate.sh 2>&1; for f in a.sh; do git -C /w/r show x:$f | cmp -s - "$f" || echo "NOT: $f"; done',
+      "Run all Git Bash mutations and verify scratch restores", "tests", id="mutations-desc"),
+    P('cd /w/p && git status --porcelain && python3 /w/p/fixes.py . && git diff --stat && time bash /w/p/leg3-mutant.sh /w/p',
+      "Apply round-3 fixes and run the leg-3 mutant check", "tests", id="mutant-desc"),
+    P("echo ''& bats t.bats", "", "tests", id="amp-after-empty-quotes"),
 ]
 
 
 @pytest.mark.parametrize("command,description,expected", EXTRA_ROWS)
 def test_command_kind_extra_rows(command, description, expected):
     assert cr.command_kind(command, description) == expected
+
+
+@pytest.mark.parametrize("task_id", [["bq1", "bq2"], {"a": 1}], ids=["list", "dict"])
+def test_call_kind_taskoutput_malformed_task_id_is_other(task_id):
+    # Tool input is recorded before Claude Code validates it, so a task_id may be any JSON value.
+    assert cr.call_kind("TaskOutput", {"task_id": task_id}, {"to0": "tests"}, {"bq1": "to0"}) == "other"
 
 
 # Task 8's laptop-dad top-ten check: a Monitor that only reads (tails a suite's log) takes the description test;
