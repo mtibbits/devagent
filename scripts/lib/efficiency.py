@@ -38,8 +38,8 @@ def _load(name: str, file: str):
     return module
 
 
-DETECT = _load("_efficiency_detect", "statusreport-detect.py")     # the closed-issue rule (completing_cleanup)
 AT = _load("_efficiency_archive", "archive-transcripts.py")         # the host rule and the [archive] table
+DETECT = AT._lib("_efficiency_detect", "statusreport-detect.py")    # the closed-issue rule (completing_cleanup)
 
 WINDOW_DAYS = 30
 REPLACE_TRIES = 5
@@ -109,9 +109,9 @@ def closed_issues(devdoc: Path, now: datetime) -> dict[str, datetime]:
     for d in sorted(Path(devdoc).iterdir()):
         if not d.is_dir() or not ISSUE_DIR_RE.fullmatch(d.name):
             continue
-        done = DETECT.completing_cleanup(DETECT._parse_log_entries(d / "checklist.md"))
-        if done and now - done["ts"] <= timedelta(days=WINDOW_DAYS):
-            out[d.name] = done["ts"]
+        ts = DETECT.completion_timestamp(d)
+        if ts and now - ts <= timedelta(days=WINDOW_DAYS):
+            out[d.name] = ts
     return out
 
 
@@ -126,18 +126,21 @@ class Header:
     status: str
 
 
-def render_header(h: Header, nl: str = "\n") -> str:
+def render_header(h: Header) -> str:
     lines = ["---", f"host: {h.host}", f"written: {h.written.isoformat()}", f"issues: {' '.join(h.issues)}",
              f"previous: {h.previous}", f"status: {h.status}", "---"]
-    return nl.join(lines) + nl
+    return "\n".join(lines) + "\n"
+
+
+def _text_lines(text: str, maxsplit: int = -1) -> list[str]:
+    """text split on \\n (at most maxsplit times), one trailing \\r stripped from each part."""
+    return [ln[:-1] if ln.endswith("\r") else ln for ln in text.split("\n", maxsplit)]
 
 
 def _lines(text: str, n: int) -> list[str] | None:
-    """The first n lines with their line ending stripped (one trailing \\r too), or None if fewer."""
-    parts = text.split("\n", n)
-    if len(parts) <= n:
-        return None
-    return [p[:-1] if p.endswith("\r") else p for p in parts[:n]]
+    """The first n lines with their line ending stripped, or None if fewer."""
+    parts = _text_lines(text, n)
+    return parts[:n] if len(parts) > n else None
 
 
 def parse_header(text: str, folder: str | None = None) -> Header | None:
@@ -202,7 +205,6 @@ def set_status(path: Path, status: str):
 class Review:
     path: Path
     rel: str
-    folder: str
     key: tuple
     header: Header
 
@@ -230,13 +232,15 @@ def reviews(devdoc: Path, host: str) -> list[Review]:
             if key is None or not f.is_file():
                 continue
             rel = f"EfficiencyReviews/{folder.name}/{f.name}"
-            h = parse_header(f.read_text(encoding="utf-8", errors="replace"), folder.name)
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                head = "".join(fh.readline() for _ in range(7))   # the header only, not the body
+            h = parse_header(head, folder.name)
             if h is None:
                 if folder.name == host:
                     raise Refusal(f"efficiency: cannot read the header of {rel}; fix or delete it")
                 warn(f"efficiency: skipped {rel}: its header does not parse (it covers nothing)")
                 continue
-            out.append(Review(f, rel, folder.name, key, h))
+            out.append(Review(f, rel, key, h))
     return out
 
 
@@ -245,7 +249,7 @@ def covered(rs: list[Review]) -> set[str]:
 
 
 def open_of_host(rs: list[Review], host: str) -> list[Review]:
-    return sorted((r for r in rs if r.folder == host and r.header.status == "open"), key=lambda r: r.key)
+    return sorted((r for r in rs if r.header.host == host and r.header.status == "open"), key=lambda r: r.key)
 
 
 def previous_review(rs: list[Review]) -> Review | None:
@@ -256,7 +260,7 @@ def previous_review(rs: list[Review]) -> Review | None:
 # ---- figures (cost-report --project <p> --time --json, #1167's keys) ----------
 
 KINDS = ("model", "tests", "ci", "devagent", "git", "agents", "other")
-KIND_FIELDS = ("model_main", "model_sub", "tests", "ci", "devagent", "git", "agents", "other")
+KIND_FIELDS = ("model_main", "model_sub") + KINDS[1:]
 KIND_LABELS = ("model (main)", "model (subagents)", "tests", "ci", "devagent", "git", "agents", "other")
 MIN_BUSY_S = 180   # #1167's floor: below it a rate is noise
 STEP_COLUMNS = ("step", "busy h", "main model h", "sub model h", "tests h", "ci h", "devagent h", "git h",
@@ -371,7 +375,8 @@ def render(project, host, now, win, not_measured, time_rule, rows, totals, previ
 
 def create_exclusive(folder: Path, date: str, text: str, before=None) -> Path:
     """Publish text at <folder>/<date>.md, else <date>-2.md, -3, ...: written to a temp name outside the
-    review pattern, then hard-linked into place (atomic, never over an existing file), mode 0666 & ~umask."""
+    review pattern, then given its name by archive-transcripts' _publish (never over an existing file),
+    mode 0666 & ~umask."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     tmp = folder / f".efficiency-{os.getpid()}-{time.time_ns()}.tmp"
@@ -385,7 +390,7 @@ def create_exclusive(folder: Path, date: str, text: str, before=None) -> Path:
             if before is not None:
                 before(path)
             try:
-                os.link(tmp, path)
+                AT._publish(tmp, path)   # never over an existing file; covers mounts without hard links
                 return path
             except FileExistsError:
                 n += 1
@@ -400,12 +405,8 @@ def create_exclusive(folder: Path, date: str, text: str, before=None) -> Path:
 
 PROPOSAL_RE = re.compile(r"- Proposal:(?P<title>.*) \(row: (?P<step>[^,]*), (?P<col>[^)]*)\)")
 NO_PROPOSAL_RE = re.compile(r"- No proposal: (?P<reason>.*\S.*)")
-PROPOSAL_COLUMNS = ("model", "tests", "ci", "devagent", "git", "agents", "other", "tokens")
+PROPOSAL_COLUMNS = KINDS + ("tokens",)
 MAX_PROPOSALS = 3
-
-
-def _text_lines(text: str) -> list[str]:
-    return [ln[:-1] if ln.endswith("\r") else ln for ln in text.split("\n")]
 
 
 def table_steps(text: str) -> set[str]:
@@ -521,9 +522,14 @@ def _open_refusal(r: Review, project: str) -> Refusal:
                    f"/devagent:efficiency {project} --close {r.path}, or delete it")
 
 
-def _context(devdoc: Path, project: str):
+def _host():
+    """(the [archive] table, this host's id)."""
     table = archive_table()
-    host = resolve_host(os.environ, table)
+    return table, resolve_host(os.environ, table)
+
+
+def _context(devdoc: Path, project: str):
+    table, host = _host()
     rs = reviews(devdoc, host)
     mine = open_of_host(rs, host)
     if mine:
@@ -576,12 +582,12 @@ def cmd_write(a, now) -> int:
 
 
 def cmd_close(a, now) -> int:
-    print(close(a.devdoc, a.file, resolve_host(os.environ, archive_table())))
+    print(close(a.devdoc, a.file, _host()[1]))
     return 0
 
 
 def cmd_reopen(a, now) -> int:
-    reopen(a.devdoc, a.file, resolve_host(os.environ, archive_table()))
+    reopen(a.devdoc, a.file, _host()[1])
     return 0
 
 

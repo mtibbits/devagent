@@ -40,7 +40,7 @@ EOF
   exit 2
 }
 
-project_arg="" last="" last_set=0 close_file="" close_set=0
+project_arg="" last="" last_set=0 close_file=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --last)
@@ -48,14 +48,14 @@ while [[ $# -gt 0 ]]; do
       last="$2"; last_set=1; shift 2 ;;
     --close)
       [[ $# -ge 2 && -n "$2" ]] || usage "--close needs a file"
-      close_file="$2"; close_set=1; shift 2 ;;
+      close_file="$2"; shift 2 ;;
     --*) usage "unknown flag '$1'" ;;
     *)
       [[ -z "$project_arg" ]] || usage "unexpected argument '$1'"
       project_arg="$1"; shift ;;
   esac
 done
-if [[ "$last_set" -eq 1 && "$close_set" -eq 1 ]]; then
+if [[ "$last_set" -eq 1 && -n "$close_file" ]]; then
   usage "--last and --close do not go together"
 fi
 if [[ "$last_set" -eq 1 ]]; then
@@ -74,9 +74,9 @@ active_guard_scope efficiency
 devdoc_dir="$(expand_tilde "$(config_get_project_field "$project" devdoc_dir)")"
 [[ -n "$devdoc_dir" ]] || die "devdoc_dir not configured for $project"
 trust_entry_check "efficiency" "$project"
-commit_devdoc="$(permission_value "$project" commit_devdoc)"
 
-if [[ "$close_set" -eq 1 ]]; then
+if [[ -n "$close_file" ]]; then
+  commit_devdoc="$(permission_value "$project" commit_devdoc)"
   : "${DEVAGENT_GIT:=git}"
   # shellcheck source=lib/devdoc-repo.sh
   source "$SCRIPT_DIR/lib/devdoc-repo.sh"
@@ -166,9 +166,7 @@ fi
 
 # ---- write mode ------------------------------------------------------------------
 
-rc=0
-check_out="$(python3 "$LIB" check --devdoc "$devdoc_dir" --project "$project")" || rc=$?
-[[ "$rc" -eq 0 ]] || exit "$rc"
+check_out="$(python3 "$LIB" check --devdoc "$devdoc_dir" --project "$project")"
 scan="" archive="" reason=""
 while IFS= read -r line; do
   case "$line" in
@@ -206,7 +204,5 @@ if [[ "$rc" -ne 0 ]]; then
   fi
 fi
 
-rc=0
 python3 "$LIB" write --devdoc "$devdoc_dir" --project "$project" --last "$last" \
-  --figures "$tmp/figures.jsonl" "${no_calls[@]}" || rc=$?
-exit "$rc"
+  --figures "$tmp/figures.jsonl" "${no_calls[@]}"
