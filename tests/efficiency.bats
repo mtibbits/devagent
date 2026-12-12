@@ -565,3 +565,47 @@ EOF
   [ "$status" -eq 0 ] || { echo "$output"; false; }
   [ "$(sed -n 6p "$f")" = $'status: closed\r' ]
 }
+
+# ---- the command doc's remedies, run as printed -----------------------------------
+
+@test "doc: the forced-kill hand commit, run exactly as commands/efficiency.md prints it" {
+  _home "$DA_HOME" h true
+  _git_devdoc
+  f="$(_answered)"
+  python3 "$LIB" close --devdoc "$DEV" --file "$f" >/dev/null   # closed, as a killed --close leaves it
+  name="$(basename "$f" .md)"
+  local n=0 line
+  while IFS= read -r line; do
+    line="${line//<devdoc_dir>/$DEV}"; line="${line//<host>/h}"
+    line="${line//<name>/$name}"; line="${line//<project>/p}"
+    eval "$line"
+    n=$((n + 1))
+  done < <(grep -E '^git -C <devdoc_dir> (add|commit) ' "$REPO/commands/efficiency.md")
+  [ "$n" -eq 2 ]
+  [ "$(git -C "$DEV" show --name-only --format= HEAD)" = "EfficiencyReviews/h/$name.md" ]
+  [ "$(git -C "$DEV" log -1 --format=%s)" = "efficiency(p): h/$name" ]
+  git -C "$DEV" show "HEAD:EfficiencyReviews/h/$name.md" | grep -qx 'status: closed'
+}
+
+@test "doc: resume an open review - the one-open refusal's file is answered and closed" {
+  _closed Issue-1 1
+  f="$(_review h 2026-11-02.md open Issue-7)"
+  _figs Issue-1
+  _eff p
+  [ "$status" -eq 1 ]
+  # the command takes the file and the --close call from the refusal
+  open="$(printf '%s\n' "$output" | sed -n 's/.*an open review of this host exists: \(.*\) - close it with .*/\1/p')"
+  [ "$open" = "$f" ]
+  cmd="$(printf '%s\n' "$output" | sed -n 's/.* - close it with \/devagent:efficiency \(.*\), or delete it$/\1/p')"
+  [ "$cmd" = "p --close $f" ]
+  # a real review in place of the stub body: written fresh, then moved onto the open file
+  rm "$f"
+  _eff p
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  mv "$(_wrote)" "$f"
+  _answer "$f"
+  read -r -a argv <<< "$cmd"
+  _eff "${argv[@]}"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ "$(_header_field "$f" status)" = "closed" ]
+}

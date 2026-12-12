@@ -86,10 +86,10 @@ devAgent/
 │                            #   gitbash.yml (#1096: the gitbash-tagged bats files under Git Bash
 │                            #   in shard jobs on pinned Windows runners (#1197); one check,
 │                            #   `Git Bash tagged files`)
-├── commands/                # one .md file per command-form slash command (61)
+├── commands/                # one .md file per command-form slash command (62)
 ├── skills/                  # core-* internal skills (`user-invocable: false`), PLUS the
 │                            #   user-invocable slash-command skills next/capture/ship
-│                            #   (SKILL.md + references/, #452) — 61 + 3 = the 64 slash commands
+│                            #   (SKILL.md + references/, #452) — 62 + 3 = the 65 slash commands
 ├── agents/                  # #458/#527/#1221: agents auto-discovered from this root — the checker
 │                            #   agents and the step-2 planner. Checkers
 │                            #   (preship-verifier, redteam-reviewer, plan-improver): pinned
@@ -164,7 +164,7 @@ devAgent/
 │   │                        #   #1268: _suite_timing_watch.py, the per-run memory/leftover
 │   │                        #   watcher; suite-memory.txt holds its dated per-file table
 │   ├── pull.sh, branch.sh, commit.sh, ship.sh, mergetoall.sh,
-│   │   cleanup.sh, sync.sh, statusreport.sh, portfolio.sh, doctor.sh,
+│   │   cleanup.sh, sync.sh, statusreport.sh, efficiency.sh (#1168), portfolio.sh, doctor.sh,
 │   │   migrate-checklist-numbering.sh (#558/#885 in-flight upgrade),
 │   │   mergemr.sh, rebaseline.sh, preship-verified-head.sh (#885; forward: #1125; verdict, verdict-show: #1240),
 │   │   required-checks.sh (#1097) — a project's required_checks, one per line,
@@ -631,6 +631,7 @@ per repository (`scripts/lib/devdoc-repo.sh`):
     URL, and on the zero-diff skip too, subject `devdoc: <issue> ship`;
   - cleanup: the issue folder again, plus a changed `WBS.md`;
   - statusreport: its report;
+  - efficiency: its review, by pathspec under the lock (`--close`, #1168);
   - the register drain: the pothole register layers.
 
   Every commit runs under this lock and is pathspec-scoped to its own paths,
@@ -1689,6 +1690,7 @@ omits.
 | `/devagent:template list\|show <name>` | Inspect resolved artifact templates |
 | `/devagent:sync [project\|--all]` | Async merge detection; transitions issues whose MRs were merged outside our session, unblocks `[?]` closeout steps, and prints a `CLOSEOUT:` nudge routing to `/devagent:next --auto` (#363; executes no closeout steps itself) |
 | `/devagent:statusreport [project]` | Generates status report, advances pin, commits to devdoc |
+| `/devagent:efficiency [project] [--last N] \| [project] --close <file>` | Writes a per-host review of the uncovered closed issues' per-step figures (`EfficiencyReviews/<host>/<date>.md`, #1168), has `core-efficiency` answer its four Findings questions, then `--close` checks them, marks the review closed and commits it to devdoc |
 | `/devagent:wbs <init\|update\|order\|exclude\|show>` | WBS authoring/render (see §13) |
 | `/devagent:portfolio [--out PATH \| --ready]` | Writes one portfolio JSON document over every configured project's WBS, with a parse report; `--ready` prints the ready leaves of every project instead; read-only (see §13.4) |
 | `/devagent:milestones [project] [--issue <issue> [--origin\|--fork] \| --all] [--json]` | Prints each issue's dated milestones (tracker opened/closed, linked MRs opened/merged, checklist steps, parks, revisions) and spans; read-only (see §13.5) |
@@ -3784,7 +3786,7 @@ Gate set:
 | `push_mr` | `ship.sh` (not asked on the local code backend, #1016: nothing leaves the machine) |
 | `merge_mr` | `mergemr.sh` (#885; read directly, see above) |
 | `merge_to_all_prs` | `mergetoall.sh` (#885 retired its `merge_mr` fallback) |
-| `commit_devdoc` | `cleanup.sh`, `statusreport.sh`, `ship.sh` (#1055), `capture/file.sh` (#1055), `wbs-update.sh`, `status.sh`, `promote-potholes.sh` |
+| `commit_devdoc` | `cleanup.sh`, `statusreport.sh`, `efficiency.sh` (#1168, `--close`), `ship.sh` (#1055), `capture/file.sh` (#1055), `wbs-update.sh`, `status.sh`, `promote-potholes.sh` |
 | `transition_issue` | every tracker transition: `on_draft_start` (`transition-draft-start.sh`, #325), `on_ship` (`ship.sh`, #710) and `on_merge` (`sync.sh`, #219; `mergemr.sh`, #885, through the shared `lib/merge-marker.sh`). |
 | `cleanup_on_merge` | `sync.sh` (opt-in to auto-cleanup post-merge) |
 
