@@ -692,8 +692,11 @@ tracker.
   code that tells a polling caller whether to skip the ticket, stop polling
   or retry later. {refines: SR-13}
 - FR-91: Every skill-backed step first checks the issue's quarantine and
-  trust status, and on a refusal stops with no checklist write and no log
-  line. {refines: SR-13}
+  trust status, unless the step was loaded straight from next.sh's
+  skill-backed dispatch line for its project, step and issue, in the same
+  turn with no operator message or tool call in between; next.sh prints
+  that line only right after running the same checks. On a refusal the
+  step stops with no checklist write and no log line. {refines: SR-13}
 - FR-92: With a trust policy on the host, doctor reports the policy's
   location and a digest that does not change with key order, whitespace or
   explicit defaults, the worker account per scope, and the hardenings met and

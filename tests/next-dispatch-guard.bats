@@ -228,3 +228,11 @@ _guard_calls() {
   [ -n "$helper" ] || { echo "no dispatch_reguard guard calls" >&2; return 1; }
   [ "$helper" = "$main" ] || { echo "helper: $helper main: $main" >&2; return 1; }
 }
+
+@test "docs: FR-91 names the next.sh dispatch exception (#1228)" {
+  local req
+  req="$(tr '\n' ' ' < "$PLUGIN_ROOT/docs/requirements.md" | tr -s ' ')"
+  [[ "$req" == *"FR-91: Every skill-backed step first checks"* ]]
+  [[ "$req" == *"loaded straight from next.sh's skill-backed dispatch line"* ]]
+  [[ "$req" == *"with no operator message or tool call in between"* ]]
+}
