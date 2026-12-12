@@ -609,3 +609,55 @@ EOF
   [ "$status" -eq 0 ] || { echo "$output"; false; }
   [ "$(_header_field "$f" status)" = "closed" ]
 }
+
+# ---- final review fixes ------------------------------------------------------------
+
+# _git_stub_on <verb> <body>: a DEVAGENT_GIT that runs <body> on <verb> and is real git otherwise
+_git_stub_on() {
+  cat > "$TMPROOT/git-stub" <<EOF2
+#!/usr/bin/env bash
+for a in "\$@"; do
+  if [ "\$a" = $1 ]; then $2; fi
+done
+exec git "\$@"
+EOF2
+  chmod +x "$TMPROOT/git-stub"
+}
+
+@test "close: a failing git status commits nothing, reopens and exits 1 (final review)" {
+  _home "$DA_HOME" h true
+  _git_devdoc
+  head0="$(_head)"
+  f="$(_answered)"
+  _git_stub_on status 'exit 128'
+  DEVAGENT_GIT="$TMPROOT/git-stub" _eff p --close "$f"
+  [ "$status" -eq 1 ] || { echo "rc=$status $output"; false; }
+  [[ "$output" == *"git status failed; nothing committed, review reopened"* ]]
+  [[ "$output" != *"committed: "* ]]
+  [ "$(_header_field "$f" status)" = "open" ]
+  [ "$(_head)" = "$head0" ]
+}
+
+@test "close: a devDoc mid-rebase or on a detached HEAD commits nothing and reopens (final review)" {
+  _home "$DA_HOME" h true
+  _git_devdoc
+  f="$(_answered)"
+  local n=0 c head0
+  for c in rebase detached; do
+    head0="$(_head)"
+    case "$c" in
+      rebase)   mkdir "$DEV/.git/rebase-merge" ;;
+      detached) rmdir "$DEV/.git/rebase-merge"; git -C "$DEV" checkout -q --detach ;;
+    esac
+    _eff p --close "$f"
+    [ "$status" -eq 1 ] || { echo "$c: rc=$status $output"; false; }
+    case "$c" in
+      rebase)   [[ "$output" == *"devDoc is mid-rebase; nothing committed, review reopened"* ]] || { echo "$output"; false; } ;;
+      detached) [[ "$output" == *"devDoc HEAD is detached; nothing committed, review reopened"* ]] || { echo "$output"; false; } ;;
+    esac
+    [ "$(_header_field "$f" status)" = "open" ]
+    [ "$(_head)" = "$head0" ]
+    n=$((n + 1))
+  done
+  [ "$n" -eq 2 ]
+}

@@ -138,12 +138,19 @@ if [[ "$close_set" -eq 1 ]]; then
     1) die "devDoc lock timed out; nothing committed, review reopened" ;;
     *) die "no devDoc lock location; nothing committed, review reopened" ;;
   esac
-  if devdoc_mid_merge "$devdoc_dir"; then
-    die "devDoc is mid-merge (MERGE_HEAD present); nothing committed, review reopened"
+  # A merge, rebase, cherry-pick or revert in progress, or a detached HEAD, would take the
+  # commit onto a HEAD the operator may abandon (the guards devdoc_commit_dir runs).
+  if devdoc_mid_operation "$devdoc_dir"; then
+    die "devDoc is mid-$DEVDOC_MID_OP; nothing committed, review reopened"
   fi
+  devdoc_git_ro -C "$devdoc_dir" symbolic-ref -q HEAD >/dev/null 2>&1 \
+    || die "devDoc HEAD is detached; nothing committed, review reopened"
   # add AND commit name the review only: a pathspec-less commit would also take whatever
-  # another session staged in the shared devDoc repository.
-  if [[ -n "$(devdoc_git_ro -C "$devdoc_dir" status --porcelain -- "$rel")" ]]; then
+  # another session staged in the shared devDoc repository. A failed status is a failure,
+  # not "nothing to commit".
+  st="$(devdoc_git_ro -C "$devdoc_dir" status --porcelain -- "$rel")" \
+    || die "git status failed; nothing committed, review reopened"
+  if [[ -n "$st" ]]; then
     _eff_added=1
     "$DEVAGENT_GIT" -C "$devdoc_dir" add -- "$rel" \
       || die "git add failed; nothing committed, review reopened"
