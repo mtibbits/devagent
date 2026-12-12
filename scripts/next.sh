@@ -10,8 +10,10 @@
 # first unchecked step in *this* checklist.
 #
 # Dispatch: every step is preceded by a "dispatch: <project>/<issue> — step N
-# (<name>), <backing>" header. If scripts/<step-name>.sh exists and is
-# executable and is not a step-named helper (#812), exec it.
+# (<name>), <backing>" header. A skill-backed dispatch that follows an in-process
+# script step is preceded by a fresh trust and quarantine check (#1228). If
+# scripts/<step-name>.sh exists and is executable and is not a step-named helper
+# (#812), exec it.
 # Otherwise print "→ Run /devagent:<step-name> <project>"
 # so the calling model invokes the slash command (skill-backed steps), then
 # re-invokes "/devagent:next <project> ..." from the emitted CHAIN: line when
@@ -127,6 +129,20 @@ dispatch_wrap_line() {
   fi
   wrapper="bash \"$shown/libexec/long-run.sh\""
   echo "long-run: this session is watched for progress; with the Bash tool (not PowerShell), run any command that finishes (not servers, watchers or \`tail -f\`) and may take longer than ${secs} s, in the foreground or the background, as: ${wrapper} <command> [args]   (for a pipeline, a \`cd … &&\` chain or a loop: ${wrapper} bash -c '<the whole line>'; if the plan's \`## Declared silent windows\` names this command, put \`--silent <window>\` before it)"
+}
+
+# dispatch_reguard <project> — #1228: main's trust and quarantine entry guards,
+# re-run right before a skill-backed dispatch line once an in-process script step
+# has run in this call, so the line always follows a fresh check; a step command
+# loaded straight from it skips its own quarantine-check.sh (the 17 commands' lead).
+# Call it BARE: a refusal exits (11 quarantine, 9/10 trust). The scope guard is not
+# re-run: its inputs (the resolved project and how, $PWD, config) cannot change
+# within one call, and FR-94 warns once. tests/next-dispatch-guard.bats pins this
+# call list against main's entry block.
+dispatch_reguard() {
+  quarantine_events_forget
+  trust_entry_check "next" "$1"
+  quarantine_guard "next" "$1"
 }
 
 # #812: scripts that carry a workflow step's NAME but are helpers its slash
@@ -379,6 +395,8 @@ quarantine_guard "next" "$project"
 
   # #782: at most one CI read per invocation (see the window block below).
   local ci_done=0
+  # #1228: an in-process script step ran in this call (re-guard the next skill line).
+  local reguard=0
   # #880: gate (b) checks the two undecidable shapes on the first pass only.
   local stall_warned=0
 
@@ -500,6 +518,15 @@ quarantine_guard "next" "$project"
       fi
     fi
 
+    local script_path="$PLUGIN_ROOT/scripts/$name.sh"
+    # #578: name the scope for EVERY dispatch, not just the skill-backed one — a
+    # misresolution (stale pointer, concurrent session) is otherwise invisible
+    # until a downstream prerequisite gate fires, and the script-backed steps
+    # that mutate the repo hardest were the silent ones.
+    local _backing
+    _backing="$(step_backing "$name" "$script_path")"
+    if [[ "$_backing" == skill-backed ]] && (( reguard == 1 )); then dispatch_reguard "$project"; fi
+
     # #150: advisory model-tier hint for the dispatched step. Prints only when the
     # optional [project.<name>.step_models] table resolves a tier; absent ⇒ silent.
     # #291: issue_dir passed so the hint agrees with the per-issue marker the
@@ -518,13 +545,6 @@ quarantine_guard "next" "$project"
       echo "step $cur ($name) wants tier: $_tier"
     fi
 
-    local script_path="$PLUGIN_ROOT/scripts/$name.sh"
-    # #578: name the scope for EVERY dispatch, not just the skill-backed one — a
-    # misresolution (stale pointer, concurrent session) is otherwise invisible
-    # until a downstream prerequisite gate fires, and the script-backed steps
-    # that mutate the repo hardest were the silent ones.
-    local _backing
-    _backing="$(step_backing "$name" "$script_path")"
     # Header, not a trailing parenthetical: it now precedes BOTH branches, so it
     # must read as a label for what follows rather than dangle above it.
     # #932: the step goes on the session's heartbeat record first (a no-op in an
@@ -559,6 +579,7 @@ quarantine_guard "next" "$project"
       else
         NOTE="$note" "$script_path" "$project" || step_rc=$?
       fi
+      reguard=1
       question_stop "$name" "$step_rc" || return 0
       (( step_rc == 0 )) || return "$step_rc"
       # #782 (D1): a mergetoall that merged ([x]) passed its own CI gate, which read
