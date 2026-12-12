@@ -105,8 +105,37 @@
 # fire before the start mark and write nothing; a tree with neither framework never
 # starts, so it gets no line. A failed append only warns: the exit code and the
 # artifact are unchanged.
+# BATS STREAM (#857). A run that launches bats writes bats' merged stdout and stderr,
+# through tee as bats runs, to <issue-dir>/analysis/<date>-suite.tap. The date tag is
+# taken at launch (the artifact's is taken at its write, so a run that crosses
+# midnight leaves the two on different dates). The name is reserved for run-suite: a
+# run that launches bats replaces a file of that name, and a green run removes it.
+# The file is for reading only: no count reads it.
+# It is created right before the start mark; when it cannot be, the run refuses
+# before bats starts and logs no run. Every exit after the start mark keeps it (no
+# plan line, a truncated suite, HEAD MOVED, a die anywhere later, SIGTERM/SIGINT). A
+# run with no `not ok` row that writes its artifact removes it, so a green run
+# removes an earlier red run's file of the same date. Overlapping runs for one issue
+# and date share the name: the newest launch owns it, and an older run that ends
+# green removes it.
+# A red run names its failing tests on stderr, on its own line after the summary:
+#     run-suite: failing: <name>; <name>; … (stream: <file>)
+# It lists the first 10 names (_failing_cap) in the stream's order and ends
+# `(+K more: <file>)` when there are more. When no name could be read it says so and
+# gives the file.
+# The two bats dies (no plan line, truncated) quote the capture's exit status, the
+# file's path and its last 15 lines (_stream_tail), each cut to 300 bytes. That status
+# can be the wrapper's, env's or tee's as well as bats', and it is never a verdict:
+# the plan line and ok + notok == plan decide.
+# A kept stream over 5242880 bytes (_stream_cap_bytes) is cut to its head and closed
+# with a marker line, on the red path and in the EXIT trap; a SIGKILL skips the cut.
+# The stream is raw output: it can hold a suite_env value or a fixture token, which
+# the artifact never records. No script reads an issue's analysis/*.tap. Cleanup
+# commits the file to the devdoc repo and pushes it. For authors: do not paste it, or
+# a die's quoted tail, into mr.md.
 # Counts come from `grep -c '^ok '` + the `1..N` plan line — NEVER the tail (#85
-# shipped a tail-derived false count). preship-evidence.sh cross-checks mr.md
+# shipped a tail-derived false count). The stream file and the dies' quoted tail are
+# for reading only; no count reads them. preship-evidence.sh cross-checks mr.md
 # against this artifact (verification #4).
 set -euo pipefail
 
@@ -329,6 +358,46 @@ notok=""; failed=""; errors=""
 # bats capture's exit status. Cleared for the same reason: an inherited tap_file must
 # not steer the removal.
 tap_file=""; bats_rc=0
+_failing_cap=10             # #857: names on the failing: line
+_stream_tail=15             # #857: stream lines a bats die quotes
+_stream_cap_bytes=5242880   # #857: a kept stream is cut to this many bytes
+# _bats_cause: what the two bats dies append. Sets BATS_CAUSE (setter-global; never
+# $( … ), #282/#120) and never dies. "the bats capture", not "bats": the status can be
+# the wrapper's, env's or tee's. LC_ALL=C and byte cuts: the stream is raw output.
+BATS_CAUSE=""
+_bats_cause() {
+  local n k quoted
+  n="$(LC_ALL=C grep -ac '' "$tap_file" 2>/dev/null || true)"
+  [[ "$n" =~ ^[0-9]+$ ]] || n=0
+  if [ "$n" -eq 0 ]; then
+    BATS_CAUSE="; the bats capture exited $bats_rc; stream kept: $tap_file (empty; a long-run: line above, if any, says why)"
+    return 0
+  fi
+  k="$_stream_tail"
+  if [ "$n" -lt "$k" ]; then k="$n"; fi
+  quoted="$(LC_ALL=C tail -n "$_stream_tail" "$tap_file" 2>/dev/null \
+              | LC_ALL=C cut -b1-300 | LC_ALL=C sed $'s/\r$//; s/^/  | /' || true)"
+  BATS_CAUSE="; the bats capture exited $bats_rc; stream kept: $tap_file; its last $k of $n lines:"$'\n'"$quoted"
+  return 0
+}
+# _stream_cap: cut a kept stream over _stream_cap_bytes to its head, closed with a
+# marker line. Never dies and always returns 0: it also runs in the EXIT trap.
+_stream_cap() {
+  local size
+  [ -n "$tap_file" ] && [ -f "$tap_file" ] || return 0
+  size="$(wc -c < "$tap_file" 2>/dev/null || true)"
+  size="${size//[!0-9]/}"
+  [ -n "$size" ] && [ "$size" -gt "$_stream_cap_bytes" ] || return 0
+  if { head -c "$_stream_cap_bytes" "$tap_file" > "$tap_file.cut" \
+       && printf '\n# run-suite: stream cut at %s of %s bytes (#857)\n' "$_stream_cap_bytes" "$size" >> "$tap_file.cut" \
+       && mv -f -- "$tap_file.cut" "$tap_file"; } 2>/dev/null; then
+    warn "run-suite: the kept bats stream was cut to its first 5 MB ($size bytes; #857): $tap_file"
+  else
+    rm -f -- "$tap_file.cut" 2>/dev/null || true
+    warn "run-suite: could not cut the kept bats stream to 5 MB ($size bytes; #857): $tap_file"
+  fi
+  return 0
+}
 _suite_runs_start() {
   $_suite_runs_started && return 0
   _suite_runs_started=true
@@ -352,6 +421,7 @@ _suite_runs_append() {
 }
 _suite_runs_on_exit() {
   local rc=$?
+  _stream_cap   # #857: a die or a signal after the start mark keeps the stream, cut to the cap
   _suite_runs_append aborted
   return "$rc"
 }
@@ -436,14 +506,15 @@ if $has_bats; then
   ok="$(printf '%s\n' "$tap"    | grep -c '^ok '     || true)"
   notok="$(printf '%s\n' "$tap" | grep -c '^not ok ' || true)"
   plan="$(printf '%s\n' "$tap"  | sed -n 's/^1\.\.\([0-9][0-9]*\)$/\1/p' | tail -1)"
-  [ -n "$plan" ] || die "run-suite: no bats plan line (1..N) — bats did not run cleanly"
+  # #857: both dies append $BATS_CAUSE (the capture's exit status and the stream's tail).
+  [ -n "$plan" ] || { _bats_cause; die "run-suite: no bats plan line (1..N) — bats did not run cleanly$BATS_CAUSE"; }
   _suite_runs_bats="$ok/$plan,notok=$notok"   # #1265: before the truncation check, so it logs real counts
   # #406: bats --tap emits the plan (1..N) up front, so a killed/crashed run leaves
   # ok+notok < plan while still looking well-formed. Recording ok/plan without this
   # invariant lets a truncated run pass as "green" (the #85 never-trust-the-tail
   # class, one layer up). Fail loud — a truncated suite must not ship evidence.
   [ "$((ok + notok))" -eq "$plan" ] \
-    || die "run-suite: suite truncated — accounted for $((ok + notok)) of $plan planned tests (ok=$ok notok=$notok); a killed/crashed bats run leaves ok+notok<plan"
+    || { _bats_cause; die "run-suite: suite truncated — accounted for $((ok + notok)) of $plan planned tests (ok=$ok notok=$notok); a killed/crashed bats run leaves ok+notok<plan$BATS_CAUSE"; }
   bats_line="bats: $ok/$plan notok=$notok"
   bats_jobs_line="bats_jobs: $suite_jobs"
 fi
@@ -598,9 +669,38 @@ if $_suite_runs_started; then
     _suite_runs_append green
   fi
 fi
-# #857: a bats run with no `not ok` row that wrote its artifact removes the stream.
-if [ -n "$tap_file" ] && [ "${notok:-0}" -eq 0 ]; then
-  rm -f -- "$tap_file" 2>/dev/null \
-    || warn "run-suite: could not remove the green run's stream $tap_file (#857) — the artifact is unchanged"
+# #857: a bats run with no `not ok` row that wrote its artifact removes the stream; a
+# red one keeps it, cut to the cap.
+if [ -n "$tap_file" ]; then
+  if [ "${notok:-0}" -eq 0 ]; then
+    rm -f -- "$tap_file" 2>/dev/null \
+      || warn "run-suite: could not remove the green run's stream $tap_file (#857) — the artifact is unchanged"
+  else
+    _stream_cap
+  fi
 fi
 echo "run-suite: wrote $artifact (issue=$issue from $issue_src; branch=$head_branch; upstream=$UPSTREAM_TIP; $bats_line; $pytest_line; dirty=$dirty; tree=$tree_canon)" >&2
+# #857: name the failing tests, on a line of their own so the summary line above stays
+# as it was. One awk pass over $tap, the bytes notok was counted from: it prints how
+# many names it shows, then those names. No `| head`: an early-closing reader would
+# SIGPIPE the writer under pipefail.
+if [ -n "$tap_file" ] && [ "${notok:-0}" -gt 0 ]; then
+  _failing="$(printf '%s\n' "$tap" | LC_ALL=C awk -v cap="$_failing_cap" '
+    /^not ok [0-9]+ / {
+      if (shown < cap) {
+        name = $0; sub(/^not ok [0-9]+ /, "", name); sub(/\r$/, "", name)
+        names = (shown ? names "; " : "") name; shown++
+      }
+    }
+    END { print shown + 0; print names }' || true)"
+  _shown="${_failing%%$'\n'*}"
+  [[ "$_shown" =~ ^[0-9]+$ ]] || _shown=0
+  _more=$((notok - _shown))
+  if [ "$_shown" -eq 0 ]; then
+    echo "run-suite: failing: (no test name could be read; stream: $tap_file)" >&2
+  elif [ "$_more" -gt 0 ]; then
+    echo "run-suite: failing: ${_failing#*$'\n'} (+$_more more: $tap_file)" >&2
+  else
+    echo "run-suite: failing: ${_failing#*$'\n'} (stream: $tap_file)" >&2
+  fi
+fi
