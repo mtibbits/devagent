@@ -200,6 +200,32 @@ _assert_lines() {
     grep -q ' bats=(incomplete) pytest=(none) outcome=aborted ' "$(_log)"
 }
 
+@test "#857 a SIGTERM-stopped run keeps its stream and stops the suite" {
+    # The stub keeps printing after it starts: a suite that outlived a killed run-suite
+    # would reach `finished`. Launched as the leg above launches (background, 3>&-).
+    printf '%s\n' '#!/usr/bin/env bash' "echo \$\$ > '$DEVAGENT_TMP/stub.pid'" \
+        'echo "1..2"' 'echo "ok 1 a"' "touch '$DEVAGENT_TMP/started'" \
+        'for _ in $(seq 1 40); do sleep 0.25; echo "# tick"; done' \
+        "touch '$DEVAGENT_TMP/finished'" > "$DEVAGENT_TMP/binstub/bats"
+    chmod +x "$DEVAGENT_TMP/binstub/bats"
+    PATH="$DEVAGENT_TMP/binstub:$PATH" "$DEVAGENT_ROOT/scripts/run-suite.sh" "$TEST_PROJECT" Issue-1 \
+        > "$DEVAGENT_TMP/rs.out" 2>&1 3>&- &
+    pid=$!
+    for _ in $(seq 1 100); do [ -e "$DEVAGENT_TMP/started" ] && break; sleep 0.1; done
+    [ -e "$DEVAGENT_TMP/started" ]
+    kill -TERM "$pid"
+    st=0; wait "$pid" || st=$?
+    [ "$st" -eq 143 ]
+    ls "$DEVDOC_DIR/Issue-1/analysis/"*-suite.tap                     # the stream is kept
+    spid="$(cat "$DEVAGENT_TMP/stub.pid")"
+    for _ in $(seq 1 150); do kill -0 "$spid" 2>/dev/null || break; sleep 0.1; done
+    run kill -0 "$spid"
+    [ "$status" -ne 0 ]                                               # the suite stopped within 15 s
+    [ ! -e "$DEVAGENT_TMP/finished" ]
+    _assert_lines 1
+    grep -q ' outcome=aborted ' "$(_log)"
+}
+
 @test "#1265 log: the header names the write" {
     hdr="$(sed -n '1,/^set -euo/p' "$DEVAGENT_ROOT/scripts/run-suite.sh")"
     [[ "$hdr" == *"suite-runs.log"* ]]

@@ -69,6 +69,72 @@ teardown() { devagent_test_teardown; }
     grep -q '^bats: 2/3 notok=1$' "$art"
 }
 
+# --- #857: the bats stream file, <issue-dir>/analysis/<date>-suite.tap ---
+#
+# Every leg pins DEVAGENT_DATE_OVERRIDE, so the stream's name is a literal. A stub
+# written here bakes absolute paths in: it must not depend on what the suite child's
+# environment still carries.
+_tap857()  { printf '%s' "$DEVDOC_DIR/Issue-1/analysis/1999-01-02-suite.tap"; }
+_taps857() { find "$DEVDOC_DIR/Issue-1/analysis" -name '*-suite.tap'; }
+_stub857() {   # each argument is one line of the stub's body
+    printf '%s\n' '#!/usr/bin/env bash' "$@" > "$DEVAGENT_TMP/binstub/bats"
+    chmod +x "$DEVAGENT_TMP/binstub/bats"
+}
+
+@test "#857 a red run keeps the stream" {
+    export DEVAGENT_DATE_OVERRIDE=1999-01-02
+    tap="$(_tap857)"
+    _run_rs
+    [ "$status" -eq 0 ]
+    grep -q '^bats: 2/3 notok=1$' "$(_art)"
+    [ -f "$tap" ]
+    grep -qx 'not ok 3 c' "$tap"
+}
+
+@test "#857 a green run's stream exists while bats runs and is gone after" {
+    export DEVAGENT_DATE_OVERRIDE=1999-01-02
+    _stub857 "touch '$DEVAGENT_TMP/bats-ran'" \
+        "ls '$DEVDOC_DIR/Issue-1/analysis/'*-suite.tap > '$DEVAGENT_TMP/seen-tap' 2>/dev/null" \
+        'echo "1..3"' 'echo "ok 1 a"' 'echo "ok 2 b"' 'echo "ok 3 c"'
+    _run_rs
+    [ "$status" -eq 0 ]
+    [ -e "$DEVAGENT_TMP/bats-ran" ]                           # positive control: bats ran
+    grep -qxF "$(_tap857)" "$DEVAGENT_TMP/seen-tap"           # the file was there while bats ran
+    [ -z "$(_taps857)" ]                                      # and is gone after the green run
+    grep -q '^bats: 3/3 notok=0$' "$(_art)"
+}
+
+@test "#857 red then green on one date leaves no stream" {
+    export DEVAGENT_DATE_OVERRIDE=1999-01-02
+    _run_rs
+    [ "$status" -eq 0 ]
+    [ -f "$(_tap857)" ]                                       # the control: the red run kept it
+    _stub857 'echo "1..3"' 'echo "ok 1 a"' 'echo "ok 2 b"' 'echo "ok 3 c"'
+    _run_rs
+    [ "$status" -eq 0 ]
+    [ -z "$(_taps857)" ]
+}
+
+@test "#857 HEAD MOVED keeps a green run's stream" {
+    export DEVAGENT_DATE_OVERRIDE=1999-01-02
+    _stub857 'git commit -q --allow-empty -m moved' 'echo "1..1"' 'echo "ok 1 a"'
+    _run_rs
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"HEAD MOVED"* ]]
+    grep -qx 'ok 1 a' "$(_tap857)"
+}
+
+@test "#857 a stream path that cannot be created refuses before bats runs" {
+    export DEVAGENT_DATE_OVERRIDE=1999-01-02
+    mkdir -p "$(_tap857)"       # a directory at the stream's path: rm -f fails for any user, root included
+    _marker659
+    _run_rs
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"could not create the bats stream file"* ]]
+    [ ! -e "$DEVAGENT_TMP/bats-ran" ]                                 # bats was not started
+    [ ! -e "$DEVDOC_DIR/Issue-1/analysis/suite-runs.log" ]            # and no run was logged
+}
+
 # Stub python3 so the pytest branch sees a controlled summary, while DELEGATING
 # every non-pytest call (config/state parse `python3 _toml.py`, #116) to the real
 # interpreter — resolved before binstub goes on PATH.
@@ -1038,6 +1104,28 @@ _rs659_bare() { LC_ALL=C grep -vE "$RS659_OK" || true; }   # stdin: invocation l
     [ "$status" -eq 1 ]
     [[ "$output" == *"SCOPE MISMATCH"* ]]
     [[ "$output" != *"ISSUE UNSTATED"* ]]
+}
+
+@test "#659/#857 a refusal creates no stream and leaves an existing one alone" {
+    export DEVAGENT_DATE_OVERRIDE=1999-01-02
+    tap="$(_tap857)"
+    # (a) ISSUE UNSTATED on the clean fixture: no stream anywhere under the devdoc dir.
+    _rs659 "$TEST_PROJECT"
+    [ "$status" -ne 0 ]
+    [ "$(find "$DEVDOC_DIR" -name '*-suite.tap' | wc -l)" -eq 0 ]
+    # (b) The control: a red run keeps its stream.
+    _run_rs
+    grep -qx 'not ok 3 c' "$tap"
+    # (c) The same refusal over that stream: no bats, and the stream is as it was.
+    _marker659; _rs659 "$TEST_PROJECT"
+    [ "$status" -ne 0 ]
+    [ ! -e "$DEVAGENT_TMP/bats-ran" ]
+    grep -qx 'not ok 3 c' "$tap"
+    # (d) The last refusal before the launch (GNU parallel), over the same stream.
+    _set_suite_jobs 4; _stub_bad_parallel; _run_rs
+    [ "$status" -ne 0 ]
+    [ ! -e "$DEVAGENT_TMP/bats-ran" ]
+    grep -qx 'not ok 3 c' "$tap"
 }
 
 # --- #932: both suite captures run under libexec/long-run.sh --merge ---

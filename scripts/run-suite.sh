@@ -325,6 +325,10 @@ _suite_runs_started=false
 # The outcome reads these after the suites; a framework that does not run never sets
 # its own, so clear them: an inherited `errors=2` must not turn a green run red.
 notok=""; failed=""; errors=""
+# #857 BATS STREAM (header): the stream file's path, set once the file exists, and the
+# bats capture's exit status. Cleared for the same reason: an inherited tap_file must
+# not steer the removal.
+tap_file=""; bats_rc=0
 _suite_runs_start() {
   $_suite_runs_started && return 0
   _suite_runs_started=true
@@ -413,13 +417,22 @@ if $has_bats; then
   # stderr joins its stdout in one pipe and their order stays the suite's own.
   # The wrapper sits OUTSIDE the env -u list: it sees the unattended marker, and
   # the suite's children still do not.
+  # #857: tee copies that merged stream to the stream file as bats runs. The
+  # substitution still reads it, so a killed run-suite still stops the suite: the
+  # pipe closes, tee dies on its next write, and the wrapper and bats follow.
+  # The file is created as the last act before the start mark, after an rm, so each
+  # launch writes a fresh inode and a failure here starts no bats and logs no run.
+  _tap_path="$issue_dir/analysis/$(date_tag)-suite.tap"
+  { mkdir -p "$issue_dir/analysis" && rm -f -- "$_tap_path" && : > "$_tap_path"; } 2>/dev/null \
+    || die "run-suite: could not create the bats stream file $_tap_path (#857) — bats was not started and no run was logged. Make $issue_dir/analysis writable, remove whatever sits at that path, and re-run."
+  tap_file="$_tap_path"
   _suite_runs_start   # #1265: the start mark (after the UTF-8 and GNU parallel refusals)
   tap="$("${long_run[@]}" env "${SUITE_CHILD_UNSET[@]}" \
            -u BATS_NUMBER_OF_PARALLEL_JOBS -u BATS_NO_PARALLELIZE_ACROSS_FILES \
            -u BATS_PARALLEL_BINARY_NAME \
            "${SUITE_ENV_ASSIGNMENTS[@]+"${SUITE_ENV_ASSIGNMENTS[@]}"}" \
            LC_ALL="$UTF8_LOCALE" LANG="$UTF8_LOCALE" \
-           bats --tap "${bats_flags[@]+"${bats_flags[@]}"}" tests/ || true)"
+           bats --tap "${bats_flags[@]+"${bats_flags[@]}"}" tests/ | tee -- "$tap_file")" || bats_rc=$?
   ok="$(printf '%s\n' "$tap"    | grep -c '^ok '     || true)"
   notok="$(printf '%s\n' "$tap" | grep -c '^not ok ' || true)"
   plan="$(printf '%s\n' "$tap"  | sed -n 's/^1\.\.\([0-9][0-9]*\)$/\1/p' | tail -1)"
@@ -584,5 +597,10 @@ if $_suite_runs_started; then
   else
     _suite_runs_append green
   fi
+fi
+# #857: a bats run with no `not ok` row that wrote its artifact removes the stream.
+if [ -n "$tap_file" ] && [ "${notok:-0}" -eq 0 ]; then
+  rm -f -- "$tap_file" 2>/dev/null \
+    || warn "run-suite: could not remove the green run's stream $tap_file (#857) — the artifact is unchanged"
 fi
 echo "run-suite: wrote $artifact (issue=$issue from $issue_src; branch=$head_branch; upstream=$UPSTREAM_TIP; $bats_line; $pytest_line; dirty=$dirty; tree=$tree_canon)" >&2
