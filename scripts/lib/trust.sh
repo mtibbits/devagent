@@ -41,6 +41,8 @@ TRUST_SYSTEM_DIRS=(/etc/devagent/trust /c/ProgramData/devagent/trust)
 # plus wbs-update, statusreport and wbs-init; doctor, whose call is
 # trust_doctor_block); #714 adds quarantine-check; #734 adds milestones (a
 # read-only report that still dispatches the issue and code backends).
+# #965 adds answer-for-step, for its one writing form (`--acted`); its read
+# forms exit before the call.
 # tests/trust-entry.bats holds this list
 # equal to the callers in both directions. #720 adds sign. Each call sits at
 # column 0, even inside a function body: that census greps for it anchored.
@@ -51,7 +53,7 @@ TRUST_ENTRY_POINTS=(
   checklist-advance checklist-init checklist-log checklist-mark checklist-stuck
   checklist-unstuck commit branch spike promote-potholes
   migrate-checklist-numbering wbs-update statusreport wbs-init doctor
-  quarantine-check milestones wbs-estimate answer
+  quarantine-check milestones wbs-estimate answer answer-for-step
 )
 
 _TRUST_KINDS=" digest file scope id val "

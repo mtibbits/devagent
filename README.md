@@ -254,7 +254,19 @@ a launcher, and prints `/devagent:resume <project> <issue>` for an operator
 who runs no launcher. `--finish` completes an answer that stopped part-way.
 Only the operator answers: the model cannot invoke the command, it refuses in
 an unattended session, and the session records a reply the operator gave in
-it with `--in-session`.
+it with `--in-session`. `hold.sh` can also tell or ask without stopping the
+issue (#965): `--notify-only --reason <text>` is a notice, one line for the
+operator, and `--notify-only --step <name>` asks a question the issue does
+not wait for, kept as a `questions/` record marked `Blocking: no`; unattended,
+each appends one `notify` line for a launcher. With `--capture <slug>` in the
+issue's place it asks about a capture draft, or sends a notice about one: the
+question is the capture's own `STUCK` (an open record when the session asks
+it), the operator answers with
+`/devagent:answer <project> --capture <slug> [NN] [<option-id>]`, and
+`/devagent:file` does not file the capture until the question is done. An
+option tagged `[grant: <scope> +<N>]` grants more rounds to a capped loop when
+the operator chooses it: only the answer writes the grant line, and
+`checklist-log` refuses the step names `grant` and `round`.
 
 **What waits on the operator (#1244).** `/devagent:where` and
 `/devagent:status` list it for the active issue and for each parked one:
@@ -267,13 +279,24 @@ line that finishes it. A step reads the answer it has yet to act on with
 
 ```sh
 bash scripts/answer-for-step.sh <project> <issue> <step> [--blocking | --notify-only]
+bash scripts/answer-for-step.sh <project> --capture <slug> <step>
 ```
 
 which prints the record's path and the chosen option, or nothing, and writes
 nothing; exit 1 means it could not tell (for example, the questions cannot be
-listed or the checklist log cannot be read), and exit 2 a wrong call. The hand
-remedies, for a question dropped unanswered or an answer `--finish` cannot
-complete, are in `skills/next/references/operator-questions.md`.
+listed or the checklist log cannot be read), and exit 2 a wrong call. The
+second form reads the answer to a question about a capture draft (#965). A
+capture has no checklist to log in, so the step that acted on such an answer
+records it, before the capture is filed, with
+
+```sh
+bash scripts/answer-for-step.sh <project> --capture <slug> --acted <NN>
+```
+
+which appends one `Acted:` line to the question's record, so that the answer
+is not returned again. The hand remedies, for a question dropped unanswered or
+an answer `--finish` cannot complete, are in
+`skills/next/references/operator-questions.md`.
 
 A launcher can also ask whether a session it started is still making progress
 (#932):
