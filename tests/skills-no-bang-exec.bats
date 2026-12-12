@@ -235,16 +235,16 @@ _each_once() {
   rm -f "$tmp"
 }
 
-@test "exactly the 17 known skills exist (full-set glob-drop + unexpected-addition floor, #439/#337/#550)" {
+@test "exactly the 18 known skills exist (full-set glob-drop + unexpected-addition floor, #439/#337/#550)" {
   run _all_skills
   [ "$status" -eq 0 ]
   # exact set over the FULL skill set — strictly stronger than a bare count at the
-  # same churn cost: a rename or a 1-for-1 swap keeps the count at 17 and is
-  # invisible to a count, and a mismatch NAMES the delta instead of printing 16!=17
-  [ "$output" = "capture core-capture core-document-actual-work core-draft-mr core-impact core-improve core-lessons-learned core-preship core-prune core-reap core-redissue core-redmr core-scaffold core-scope core-tighten next ship" ]
+  # same churn cost: a rename or a 1-for-1 swap keeps the count at 18 and is
+  # invisible to a count, and a mismatch NAMES the delta instead of printing 17!=18
+  [ "$output" = "capture core-capture core-document-actual-work core-draft-mr core-efficiency core-impact core-improve core-lessons-learned core-preship core-prune core-reap core-redissue core-redmr core-scaffold core-scope core-tighten next ship" ]
   # explicit count floor so an emptied glob can never pass @test 5 vacuously, and
   # so a future weakening of the set assert still leaves a live floor
-  [ "$(printf '%s' "$output" | wc -w)" -eq 17 ]
+  [ "$(printf '%s' "$output" | wc -w)" -eq 18 ]
   # Belt-and-braces: every user-invocable name is in the full set. The exact-set
   # literal above (paired with @test 1's) is what actually catches drift — this loop
   # is vacuous on an empty classifier result and, when non-empty, can only fire in
@@ -267,7 +267,7 @@ _each_once() {
   # over (#151: count what the assertions actually run against, not a parallel glob)
   local -a set_=()
   read -r -a set_ <<< "$(_all_skills)"
-  [ "${#set_[@]}" -eq 17 ]
+  [ "${#set_[@]}" -eq 18 ]
 
   run _bang_offenders "$REPO/skills" "${set_[@]}"
   # status 0 = clean scan; 2 = grep error or a missing subject (the type -t check
