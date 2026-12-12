@@ -81,7 +81,7 @@ numbers are not available or honest).
    with 2, for any reason, run the command once more without
    `--since <created>` and use that run's lines; only a failure of that
    second run is `not measured`. Record the window under Quantifiable, after
-   the last `- Workflow time` line (the unattributed one when it is printed)
+   the last `- Workflow busy by kind` line (the unattributed one when it is printed)
    and before item 7's line, as one of:
 
    - `- Workflow cost window: --since <created> (N session(s) not read)`,
@@ -101,28 +101,36 @@ numbers are not available or honest).
    It reads every Claude Code transcript directory on this machine, so run
    it from any directory. Pick its lines by label, not position: the rule
    line starts `time rule: `; `<project>/<Issue-N>: …` is the
-   cost line and `<project>/<Issue-N> time: …` the time line;
-   `(no project)/<Issue-N>: …` and `(no project)/<Issue-N> time: …` are the
+   cost line, `<project>/<Issue-N> time: …` the time line and
+   `<project>/<Issue-N> busy by kind: …` the busy by kind line;
+   `(no project)/<Issue-N>: …`, `(no project)/<Issue-N> time: …` and
+   `(no project)/<Issue-N> busy by kind: …` are the
    unattributed pair's. Add the cost line under Quantifiable as
-   `- Workflow cost: <line>`, and the time line, with the rule line in
-   parentheses, as `- Workflow time: <time line> (<rule line>)`. When the
+   `- Workflow cost: <line>`, the time line, with the rule line in
+   parentheses, as `- Workflow time: <time line> (<rule line>)`, and right
+   after it the busy by kind line as `- Workflow busy by kind: <line>`. When the
    unattributed pair is printed, also record its lines as
-   `- Workflow cost (unattributed to a project, may include other projects' work): <line>`
+   `- Workflow cost (unattributed to a project, may include other projects' work): <line>`,
+   `- Workflow time (unattributed to a project, may include other projects' work): <time line> (<rule line>)`
    and
-   `- Workflow time (unattributed to a project, may include other projects' work): <time line> (<rule line>)`:
+   `- Workflow busy by kind (unattributed to a project, may include other projects' work): <line>`:
    those calls named the issue but no project, so another project's
    `<Issue-N>` may be in them; with `--since`, that pair leaves out sessions
    last written before the window. Agent wall time is the headline: busy time
    adds parallel subagents, operator time is your attention, and the counts
-   say how many events it rests on. It counts only sessions on this machine; if
+   say how many events it rests on. Busy by kind splits busy time by what each
+   interval was (the model, the test suite, CI, devagent's scripts, git and gh,
+   agents, or other); it is a heuristic, and cost-report.py's docstring states
+   its rules. It counts only sessions on this machine; if
    the issue also ran elsewhere, say so. If stderr has `cost-report: skipped`
    lines, a transcript could not be read and the figure may be low: append
    `(N transcript file(s) skipped; undercount)` to each recorded line and
    quote the warnings. Exit 1 means no calls were
    attributed to `<project>/<Issue-N>`: record `- Workflow cost: not
-   measured (<reason>)` and `- Workflow time: not measured (<reason>)`,
+   measured (<reason>)`, `- Workflow time: not measured (<reason>)` and
+   `- Workflow busy by kind: not measured (<reason>)`,
    quoting the `cost-report: hint:` line from stderr when there is one. Any
-   other nonzero exit is also `not measured` for both, with stderr as the
+   other nonzero exit is also `not measured` for all three, with stderr as the
    reason. Per-issue cost excludes overhead: calls made outside any issue
    (captures, crrf, reap, WBS and status work, planning), which
    `cost-report.sh --overhead --project <project> --summary` reports per
@@ -171,6 +179,7 @@ numbers are not available or honest).
 - Workflow time: <project>/Issue-NNNN time: agent wall 2.41h, agent busy 3.87h,
   operator 0.62h (41 operator events, 3 returns after absence, 2 by fallback)
   (time rule: idle_gap 5m, tool_gap 60m, attention_cap 15m)
+- Workflow busy by kind: <project>/Issue-NNNN busy by kind: model 1.20h (main 0.50h, subagents 0.70h), tests 1.40h, ci 0.30h, devagent 0.20h, git 0.10h, agents 0.30h, other 0.37h
 - Workflow cost window: --since 2026-11-25 (412 session(s) not read)
 - Estimate vs actual (interim): agent time est 4-6h vs actual agent wall 2.41h;
   tokens est 10-14M vs actual 12.4M input-token equivalents [estimate confirmed,
