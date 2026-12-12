@@ -106,7 +106,10 @@ Run from the repo root. `<out>` is a new, empty directory outside the tree;
 # 1. Host facts before.
 scripts/ci/suite-timing.sh host
 
-# 2. The whole suite as devagent runs it, at 6 jobs, timed.
+# 2. The whole suite as devagent runs it, at 6 jobs, timed. The run writes the
+#    issue's <date>-suite-count.txt and replaces that day's kept <date>-suite.tap
+#    (#857): copy the issue's existing *-suite-count.txt and *-suite.tap files aside
+#    first, and put them back afterwards.
 s=$(date +%s); env DEVAGENT_SUITE_JOBS=6 bash scripts/run-suite.sh devagent <Issue-N>; rc=$?
 echo "wall=$(( $(date +%s) - s ))s rc=$rc"
 
@@ -380,7 +383,11 @@ after. `<out>` is a new, empty directory outside the tree.
 directory of the issue it is given; no environment variable stops that. A
 measurement run's file can replace that day's real evidence, so copy the
 issue's existing `*-suite-count.txt` files aside before step 3, and afterwards
-move the new ones into `<out>` and put the saved ones back.
+move the new ones into `<out>` and put the saved ones back. The same goes for a
+kept bats stream (#857): a measurement run replaces that day's
+`<date>-suite.tap`, removes it when the run is green and leaves its own when it
+is red, so save and restore the issue's `*-suite.tap` files beside its
+`*-suite-count.txt` files.
 
 ```bash
 scripts/ci/suite-timing.sh host
@@ -404,7 +411,8 @@ for m in $(find tests -name 'test_*.py' | LC_ALL=C sort); do
 done
 scripts/ci/suite-timing.sh memreport <out>/py
 
-# 3. Whole runs at 3 and then 6 jobs, sampled once a second.
+# 3. Whole runs at 3 and then 6 jobs, sampled once a second (the issue's
+#    *-suite-count.txt and *-suite.tap files set aside first, as above).
 for n in 3 6; do
   SUITE_TIMING_SAMPLE_MS=1000 scripts/ci/suite-timing.sh mem-run --mem cgroup \
     --series <out>/j$n.series <out>/runs native-j$n -- \
@@ -464,8 +472,8 @@ wsl.exe -e cat /proc/meminfo
 ```bash
 # WSL suite run (twice), inside WSL in a worktree of the branch under test, with
 # fd 7 closed (wsl.exe leaks it) and the run detached from the launching shell.
-# run-suite writes the issue's <date>-suite-count.txt: set the existing ones aside
-# first, as in the native recipe.
+# run-suite writes the issue's <date>-suite-count.txt and replaces that day's kept
+# <date>-suite.tap: set the existing ones aside first, as in the native recipe.
 exec 7<&-
 setsid env SUITE_TIMING_SAMPLE_MS=1000 scripts/ci/suite-timing.sh mem-run --mem cgroup \
   --series <out>/wsl.series <out>/runs wsl-j3 -- \
