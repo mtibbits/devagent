@@ -329,6 +329,7 @@ _quarantine_events() {
 
 # quarantine_events_forget: drop _quarantine_events' per-process memo, so the next
 # guard reads the tracker afresh (#1228: next.sh's dispatch re-guard).
+# SETTER-GLOBAL QE_FOR; call bare.
 quarantine_events_forget() { QE_FOR=""; }
 
 # _quarantine_errline <file>: the file's first line in a safe charset, at most

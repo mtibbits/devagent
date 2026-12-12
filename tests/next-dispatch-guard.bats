@@ -212,19 +212,22 @@ _no_draftmr() {
   [ "$(qf_calls | tr '\n' ' ')" = "whoami events " ] || { qf_calls >&2; return 1; }
 }
 
-# _guard_calls — the guard-shaped call names on stdin, one per line.
+# _guard_calls — the guard-shaped call lines on stdin, leading whitespace
+# stripped, one per line: the whole call, so argument drift shows too.
 _guard_calls() {
-  grep -oE '^[[:space:]]*[a-z_]*(guard|_check)[a-z_]*( |$)' | awk '{print $1}' || true
+  grep -E '^[[:space:]]*[a-z_]*(guard|_check)[a-z_]*( |$)' | sed -E 's/^[[:space:]]+//' || true
 }
 
 @test "reguard: dispatch_reguard re-runs every entry guard of main except the scope guard" {
   local main helper
   main="$(awk '/^main\(\) \{/{on=1} on && /^  while :; do$/{exit} on' "$PLUGIN_ROOT/scripts/next.sh" \
-    | _guard_calls | grep -vx active_guard_scope | tr '\n' ' ')"
+    | _guard_calls | grep -v '^active_guard_scope' | tr '\n' '|')"
+  # The helper's $1 is main's $project: its one call site passes it.
+  grep -qF 'then dispatch_reguard "$project"; fi' "$PLUGIN_ROOT/scripts/next.sh"
   helper="$(awk '/^dispatch_reguard\(\) \{/{on=1; next} on && /^\}/{exit} on' "$PLUGIN_ROOT/scripts/next.sh" \
-    | _guard_calls | tr '\n' ' ')"
-  # positive control: main's entry guards, exactly
-  [ "$main" = "trust_entry_check quarantine_guard " ] || { echo "main: $main" >&2; return 1; }
+    | _guard_calls | sed 's/"\$1"/"$project"/g' | tr '\n' '|')"
+  # positive control: main's entry guards, exactly, arguments included
+  [ "$main" = 'trust_entry_check "next" "$project"|quarantine_guard "next" "$project"|' ] || { echo "main: $main" >&2; return 1; }
   [ -n "$helper" ] || { echo "no dispatch_reguard guard calls" >&2; return 1; }
   [ "$helper" = "$main" ] || { echo "helper: $helper main: $main" >&2; return 1; }
 }
