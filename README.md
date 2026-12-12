@@ -546,10 +546,10 @@ bash "$CLAUDE_PLUGIN_ROOT/scripts/run-suite.sh" <project> <Issue-N>
 
 A run whose bats suite has a failing test, or that dies after bats starts, keeps
 bats' raw output as `<issue-dir>/analysis/<date>-suite.tap`, cut to its first 5 MB,
-and a red run names the first ten failing tests on stderr. A green run removes the
-file, and the name is reserved for run-suite (#857). The file is raw output and can
-hold a value a test prints: do not paste it, or the lines a bats die quotes from it,
-into `mr.md`.
+and a red run names the first ten failing tests on stderr. A run in which no bats
+test fails removes the file, and the name is reserved for run-suite (#857). The file
+is raw output and can hold a value a test prints: do not paste it, or the lines a
+bats die quotes from it, into `mr.md`.
 
 `$CLAUDE_PLUGIN_ROOT` is set inside a Claude Code session; in a plain shell use
 the path to your clone. The runner needs `<project>` configured in devAgent and

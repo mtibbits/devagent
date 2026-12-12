@@ -385,8 +385,8 @@ measurement run's file can replace that day's real evidence, so copy the
 issue's existing `*-suite-count.txt` files aside before step 3, and afterwards
 move the new ones into `<out>` and put the saved ones back. The same goes for a
 kept bats stream (#857): a measurement run replaces that day's
-`<date>-suite.tap`, removes it when the run is green and leaves its own when it
-is red, so save and restore the issue's `*-suite.tap` files beside its
+`<date>-suite.tap`, removes it when no bats test fails and leaves its own when
+one does, so save and restore the issue's `*-suite.tap` files beside its
 `*-suite-count.txt` files.
 
 ```bash

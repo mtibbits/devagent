@@ -109,14 +109,15 @@
 # through tee as bats runs, to <issue-dir>/analysis/<date>-suite.tap. The date tag is
 # taken at launch (the artifact's is taken at its write, so a run that crosses
 # midnight leaves the two on different dates). The name is reserved for run-suite: a
-# run that launches bats replaces a file of that name, and a green run removes it.
+# run that launches bats replaces a file of that name, and one in which no bats test
+# fails removes it.
 # It is created right before the start mark; when it cannot be, the run refuses
 # before bats starts and logs no run. Every exit after the start mark keeps it (no
 # plan line, a truncated suite, HEAD MOVED, a die anywhere later, SIGTERM/SIGINT). A
-# run with no `not ok` row that writes its artifact removes it, so a green run
-# removes an earlier red run's file of the same date. Overlapping runs for one issue
-# and date share the name: the newest launch owns it, and an older run that ends
-# green removes it.
+# run with no `not ok` row that writes its artifact removes it, and with it an
+# earlier red run's file of the same date. Only bats decides: a pytest failure does
+# not keep the file. Overlapping runs for one issue and date share the name: the
+# newest launch owns it, and an older run that ends with no `not ok` row removes it.
 # A red run names its failing tests on stderr, on its own line after the summary:
 #     run-suite: failing: <name>; <name>; … (stream: <file>)
 # It lists the first 10 names (_failing_cap) in the stream's order and ends
@@ -129,9 +130,9 @@
 # A kept stream over 5242880 bytes (_stream_cap_bytes) is cut to its head and closed
 # with a marker line, on the red path and in the EXIT trap; a SIGKILL skips the cut.
 # The stream is raw output: it can hold a suite_env value or a fixture token, which
-# the artifact never records. No script reads an issue's analysis/*.tap. Cleanup
-# commits the file to the devdoc repo and pushes it. For authors: do not paste it, or
-# a die's quoted tail, into mr.md.
+# the artifact never records. No script reads an issue's analysis/*.tap. Ship and
+# cleanup commit the file to the devdoc repo, and cleanup pushes it. For authors: do
+# not paste it, or a die's quoted tail, into mr.md.
 # Counts come from `grep -c '^ok '` + the `1..N` plan line — NEVER the tail (#85
 # shipped a tail-derived false count). The stream file and the dies' quoted tail are
 # for reading only; no count reads them. preship-evidence.sh cross-checks mr.md

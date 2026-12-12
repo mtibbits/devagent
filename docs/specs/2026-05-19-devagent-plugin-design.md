@@ -3356,9 +3356,10 @@ that name. The file is for reading only; no count reads it. It is created right 
 the start mark, and a run that cannot create it refuses before bats starts and logs no
 run. Every exit after the start mark keeps it (no plan line, a truncated suite, HEAD
 MOVED, a later die, SIGTERM or SIGINT). A run with no `not ok` row that writes its
-artifact removes it, so a green run removes an earlier red run's file of the same date.
-Overlapping runs for one issue and date share the name: the newest launch owns it, and
-an older run that ends green removes it. A red run prints
+artifact removes it, and with it an earlier red run's file of the same date. Only bats
+decides: a pytest failure does not keep the file. Overlapping runs for one issue and
+date share the name: the newest launch owns it, and an older run that ends with no
+`not ok` row removes it. A red run prints
 `run-suite: failing: <name>; … (stream: <file>)` on stderr after the summary line: the
 first 10 names, then `(+K more: <file>)` when there are more, or a line saying no name
 could be read. The no-plan and truncated dies quote the capture's exit status, the
@@ -3366,8 +3367,8 @@ file's path and its last 15 lines, each cut to 300 bytes; that status is never a
 verdict. A kept stream over 5242880 bytes is cut to its head and closed with a marker
 line, on the red path and in the EXIT trap (a SIGKILL skips the cut). The stream is raw
 output and can hold a `suite_env` value or a fixture token. No script reads an issue's
-`analysis/*.tap`, and cleanup commits the file to the devdoc repo and pushes it. An
-author does not paste it, or a die's quoted tail, into `mr.md`.
+`analysis/*.tap`. Ship and cleanup commit the file to the devdoc repo, and cleanup
+pushes it. An author does not paste it, or a die's quoted tail, into `mr.md`.
 
 Since #600 the #565 chmod refusal is keyed on CONTENT, not on the presence of a
 suite. Where `posix_modes_representable` reports a no-op on the measured tree or
