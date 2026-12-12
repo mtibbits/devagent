@@ -84,6 +84,7 @@ if [[ "$close_set" -eq 1 ]]; then
   # completes) restore the path's index entry, put the header back to open and exit non-zero.
   # A forced kill skips it; commands/efficiency.md gives the hand commit.
   _eff_armed=1 _eff_added=0 rel=""
+  # shellcheck disable=SC2317  # invoked by the EXIT trap
   _eff_exit() {
     local rc=$?
     trap - EXIT
