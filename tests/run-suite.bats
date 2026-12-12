@@ -69,6 +69,223 @@ teardown() { devagent_test_teardown; }
     grep -q '^bats: 2/3 notok=1$' "$art"
 }
 
+# --- #857: the bats stream file, <issue-dir>/analysis/<date>-suite.tap ---
+#
+# Every leg pins DEVAGENT_DATE_OVERRIDE, so the stream's name is a literal. A stub
+# written here bakes absolute paths in: it must not depend on what the suite child's
+# environment still carries.
+_tap857()  { printf '%s' "$DEVDOC_DIR/Issue-1/analysis/1999-01-02-suite.tap"; }
+_taps857() { find "$DEVDOC_DIR/Issue-1/analysis" -name '*-suite.tap'; }
+_stub857() {   # each argument is one line of the stub's body
+    printf '%s\n' '#!/usr/bin/env bash' "$@" > "$DEVAGENT_TMP/binstub/bats"
+    chmod +x "$DEVAGENT_TMP/binstub/bats"
+}
+
+@test "#857 a red run keeps the stream" {
+    export DEVAGENT_DATE_OVERRIDE=1999-01-02
+    tap="$(_tap857)"
+    _run_rs
+    [ "$status" -eq 0 ]
+    grep -q '^bats: 2/3 notok=1$' "$(_art)"
+    [ -f "$tap" ]
+    grep -qx 'not ok 3 c' "$tap"
+}
+
+@test "#857 a green run's stream exists while bats runs and is gone after" {
+    export DEVAGENT_DATE_OVERRIDE=1999-01-02
+    _stub857 "touch '$DEVAGENT_TMP/bats-ran'" \
+        "ls '$DEVDOC_DIR/Issue-1/analysis/'*-suite.tap > '$DEVAGENT_TMP/seen-tap' 2>/dev/null" \
+        'echo "1..3"' 'echo "ok 1 a"' 'echo "ok 2 b"' 'echo "ok 3 c"'
+    _run_rs
+    [ "$status" -eq 0 ]
+    [ -e "$DEVAGENT_TMP/bats-ran" ]                           # positive control: bats ran
+    grep -qxF "$(_tap857)" "$DEVAGENT_TMP/seen-tap"           # the file was there while bats ran
+    [ -z "$(_taps857)" ]                                      # and is gone after the green run
+    grep -q '^bats: 3/3 notok=0$' "$(_art)"
+}
+
+@test "#857 red then green on one date leaves no stream" {
+    export DEVAGENT_DATE_OVERRIDE=1999-01-02
+    _run_rs
+    [ "$status" -eq 0 ]
+    [ -f "$(_tap857)" ]                                       # the control: the red run kept it
+    _stub857 'echo "1..3"' 'echo "ok 1 a"' 'echo "ok 2 b"' 'echo "ok 3 c"'
+    _run_rs
+    [ "$status" -eq 0 ]
+    [ -z "$(_taps857)" ]
+}
+
+@test "#857 HEAD MOVED keeps a green run's stream" {
+    export DEVAGENT_DATE_OVERRIDE=1999-01-02
+    _stub857 'git commit -q --allow-empty -m moved' 'echo "1..1"' 'echo "ok 1 a"'
+    _run_rs
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"HEAD MOVED"* ]]
+    grep -qx 'ok 1 a' "$(_tap857)"
+}
+
+@test "#857 a stream path that cannot be created refuses before bats runs" {
+    export DEVAGENT_DATE_OVERRIDE=1999-01-02
+    mkdir -p "$(_tap857)"       # a directory at the stream's path: rm -f fails for any user, root included
+    _marker659
+    _run_rs
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"could not create the bats stream file"* ]]
+    [ ! -e "$DEVAGENT_TMP/bats-ran" ]                                 # bats was not started
+    [ ! -e "$DEVDOC_DIR/Issue-1/analysis/suite-runs.log" ]            # and no run was logged
+}
+
+# The cap on the failing: line, read from the script so the header, the code and
+# these legs cannot drift apart. A leg that uses it first asserts it is non-empty.
+_cap857() { sed -n 's/^_failing_cap=\([0-9][0-9]*\).*/\1/p' "$DEVAGENT_ROOT/scripts/run-suite.sh"; }
+CUT857='^# run-suite: stream cut at 5242880 of [0-9]+ bytes \(#857\)$'
+
+@test "#857 a red run names its failure" {
+    export DEVAGENT_DATE_OVERRIDE=1999-01-02
+    tap="$(_tap857)"
+    _run_rs
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"run-suite: failing: c (stream: $tap)"* ]]
+}
+
+@test "#857 the no-plan die quotes the capture's exit status and the merged stream's tail" {
+    export DEVAGENT_DATE_OVERRIDE=1999-01-02
+    tap="$(_tap857)"
+    _stub857 'echo "some error, no plan"' 'echo "to stderr" >&2' 'exit 1'
+    _run_rs
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"plan line"* ]]
+    [[ "$output" == *"the bats capture exited 1;"* ]]
+    [[ "$output" == *"stream kept: $tap"* ]]
+    [[ "$output" == *"  | some error, no plan"* ]]
+    [[ "$output" == *"  | to stderr"* ]]
+    grep -qx 'some error, no plan' "$tap"
+    grep -qx 'to stderr' "$tap"
+}
+
+@test "#857 the truncated die quotes the exit status and the stream's last line" {
+    export DEVAGENT_DATE_OVERRIDE=1999-01-02
+    _stub857 'echo "1..5"' 'echo "ok 1 a"' 'echo "ok 2 b"' 'echo "ok 3 c"' 'exit 3'
+    _run_rs
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"truncated"* ]]
+    [[ "$output" == *"3 of 5"* ]]
+    [[ "$output" == *"the bats capture exited 3;"* ]]
+    [[ "$output" == *"  | ok 3 c"* ]]
+    [ -f "$(_tap857)" ]
+}
+
+@test "#857 a die over an empty stream says so" {
+    export DEVAGENT_DATE_OVERRIDE=1999-01-02
+    tap="$(_tap857)"
+    _stub857 'exit 5'
+    _run_rs
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"plan line"* ]]
+    [[ "$output" == *"the bats capture exited 5; stream kept: $tap (empty;"* ]]
+}
+
+@test "#857 a die quotes only the stream's last 15 lines, each cut to 300 bytes" {
+    export DEVAGENT_DATE_OVERRIDE=1999-01-02
+    # 20 short lines, then one of 400 bytes, and no plan line: 21 lines in the stream.
+    _stub857 'for i in $(seq -w 1 20); do echo "line$i"; done' \
+        "head -c 400 /dev/zero | tr '\\0' y; echo"
+    _run_rs
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"its last 15 of 21 lines:"* ]]
+    [[ "$output" == *"  | line07"* ]]                 # the 15th line from the end
+    [[ "$output" != *"line06"* ]]
+    y300="$(head -c 300 /dev/zero | tr '\0' y)"
+    [[ "$output" == *"  | $y300"* ]]
+    [[ "$output" != *"y$y300"* ]]                     # the 400-byte line stops at 300
+}
+
+@test "#857 the failing-name list stops at the header's cap" {
+    export DEVAGENT_DATE_OVERRIDE=1999-01-02
+    tap="$(_tap857)"
+    cap="$(_cap857)"
+    [ -n "$cap" ]
+    # cap+2 failures; the names are zero-padded so none is a prefix of another.
+    local i lines=() want=""
+    lines+=("echo \"1..$((cap + 2))\"")
+    for i in $(seq 1 $((cap + 2))); do
+        lines+=("$(printf 'echo "not ok %d n%02d"' "$i" "$i")")
+        if [ "$i" -le "$cap" ]; then want+="$(printf 'n%02d' "$i"); "; fi
+    done
+    _stub857 "${lines[@]}"
+    _run_rs
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"failing: ${want%; } (+2 more: $tap)"* ]]
+    [[ "$output" != *"$(printf 'n%02d' $((cap + 1)))"* ]]
+}
+
+@test "#857 a row with no readable name is counted, not named" {
+    export DEVAGENT_DATE_OVERRIDE=1999-01-02
+    tap="$(_tap857)"
+    _stub857 'echo "1..2"' 'echo "not ok 1 a"' 'echo "not ok - b"'
+    _run_rs
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"failing: a (+1 more: $tap)"* ]]
+    _stub857 'echo "1..1"' 'echo "not ok - b"'
+    _run_rs
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"failing: (no test name could be read; stream: $tap)"* ]]
+}
+
+@test "#857 a failing name with a non-UTF-8 byte is listed without an awk warning" {
+    export DEVAGENT_DATE_OVERRIDE=1999-01-02
+    _stub857 'echo "1..1"' "printf 'not ok 1 bad\\377name\\n'"
+    _run_rs
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"failing: bad"* ]]
+    [[ "$output" != *"awk:"* ]]
+    [[ "$output" != *"warning"* ]]
+    # gawk is the awk that warns about invalid multibyte data; where it is installed,
+    # repeat with it standing in as `awk`.
+    if command -v gawk >/dev/null 2>&1; then
+        printf '%s\n' '#!/usr/bin/env bash' "exec '$(command -v gawk)' \"\$@\"" > "$DEVAGENT_TMP/binstub/awk"
+        chmod +x "$DEVAGENT_TMP/binstub/awk"
+        _run_rs
+        [ "$status" -eq 0 ]
+        [[ "$output" == *"failing: bad"* ]]
+        [[ "$output" != *"awk:"* ]]
+        [[ "$output" != *"warning"* ]]
+    fi
+}
+
+@test "#857 a kept stream over the cap is cut to its head, on a red run and on a die" {
+    export DEVAGENT_DATE_OVERRIDE=1999-01-02
+    tap="$(_tap857)"
+    # One 6,000,002-byte line after the rows: the stream is over the 5,242,880-byte cap.
+    local long="printf '# '; head -c 6000000 /dev/zero | tr '\\0' x; echo"
+    _stub857 'echo "1..1"' 'echo "not ok 1 a"' "$long"
+    _run_rs
+    [ "$status" -eq 0 ]
+    grep -q '^bats: 0/1 notok=1$' "$(_art)"
+    [ "$(head -n1 "$tap")" = "1..1" ]
+    tail -n1 "$tap" | grep -qE "$CUT857"
+    [ "$(wc -c < "$tap")" -le 5242980 ]
+    [[ "$output" == *"the kept bats stream was cut to its first 5 MB"* ]]
+    [ -z "$(find "$DEVDOC_DIR/Issue-1/analysis" -name '*.cut')" ]
+    # The same cut on a die, through the EXIT trap.
+    _stub857 'echo "1..5"' 'echo "ok 1 a"' 'echo "ok 2 b"' 'echo "ok 3 c"' "$long"
+    _run_rs
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"truncated"* ]]
+    tail -n1 "$tap" | grep -qE "$CUT857"
+}
+
+@test "#857 the header documents the stream" {
+    [ -n "$(_cap857)" ]
+    hdr="$(sed -n '1,/^set -euo/p' "$DEVAGENT_ROOT/scripts/run-suite.sh")"
+    [[ "$hdr" == *"-suite.tap"* ]]
+    [[ "$hdr" == *"#857"* ]]
+    [[ "$hdr" == *"first $(_cap857)"* ]]
+    [[ "$hdr" == *"mr.md"* ]]
+    [[ "$hdr" == *"5242880"* ]]
+    [[ "$hdr" == *"reserved"* ]]
+}
+
 # Stub python3 so the pytest branch sees a controlled summary, while DELEGATING
 # every non-pytest call (config/state parse `python3 _toml.py`, #116) to the real
 # interpreter — resolved before binstub goes on PATH.
@@ -1038,6 +1255,28 @@ _rs659_bare() { LC_ALL=C grep -vE "$RS659_OK" || true; }   # stdin: invocation l
     [ "$status" -eq 1 ]
     [[ "$output" == *"SCOPE MISMATCH"* ]]
     [[ "$output" != *"ISSUE UNSTATED"* ]]
+}
+
+@test "#659/#857 a refusal creates no stream and leaves an existing one alone" {
+    export DEVAGENT_DATE_OVERRIDE=1999-01-02
+    tap="$(_tap857)"
+    # (a) ISSUE UNSTATED on the clean fixture: no stream anywhere under the devdoc dir.
+    _rs659 "$TEST_PROJECT"
+    [ "$status" -ne 0 ]
+    [ "$(find "$DEVDOC_DIR" -name '*-suite.tap' | wc -l)" -eq 0 ]
+    # (b) The control: a red run keeps its stream.
+    _run_rs
+    grep -qx 'not ok 3 c' "$tap"
+    # (c) The same refusal over that stream: no bats, and the stream is as it was.
+    _marker659; _rs659 "$TEST_PROJECT"
+    [ "$status" -ne 0 ]
+    [ ! -e "$DEVAGENT_TMP/bats-ran" ]
+    grep -qx 'not ok 3 c' "$tap"
+    # (d) The last refusal before the launch (GNU parallel), over the same stream.
+    _set_suite_jobs 4; _stub_bad_parallel; _run_rs
+    [ "$status" -ne 0 ]
+    [ ! -e "$DEVAGENT_TMP/bats-ran" ]
+    grep -qx 'not ok 3 c' "$tap"
 }
 
 # --- #932: both suite captures run under libexec/long-run.sh --merge ---

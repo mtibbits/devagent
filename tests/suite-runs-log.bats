@@ -200,6 +200,57 @@ _assert_lines() {
     grep -q ' bats=(incomplete) pytest=(none) outcome=aborted ' "$(_log)"
 }
 
+@test "#857 a SIGTERM-stopped run keeps its stream and stops the suite" {
+    # The stub keeps printing after it starts: a suite that outlived a killed run-suite
+    # would reach `finished`. Launched as the leg above launches (background, 3>&-).
+    export DEVAGENT_DATE_OVERRIDE=1999-01-02
+    tap="$DEVDOC_DIR/Issue-1/analysis/1999-01-02-suite.tap"
+    printf '%s\n' '#!/usr/bin/env bash' "echo \$\$ > '$DEVAGENT_TMP/stub.pid'" \
+        'echo "1..2"' 'echo "ok 1 a"' "touch '$DEVAGENT_TMP/started'" \
+        'for _ in $(seq 1 40); do sleep 0.25; echo "# tick"; done' \
+        "touch '$DEVAGENT_TMP/finished'" > "$DEVAGENT_TMP/binstub/bats"
+    chmod +x "$DEVAGENT_TMP/binstub/bats"
+    PATH="$DEVAGENT_TMP/binstub:$PATH" "$DEVAGENT_ROOT/scripts/run-suite.sh" "$TEST_PROJECT" Issue-1 \
+        > "$DEVAGENT_TMP/rs.out" 2>&1 3>&- &
+    pid=$!
+    for _ in $(seq 1 100); do [ -e "$DEVAGENT_TMP/started" ] && break; sleep 0.1; done
+    [ -e "$DEVAGENT_TMP/started" ]
+    spid="$(cat "$DEVAGENT_TMP/stub.pid")"
+    # Written AS bats runs: the row is in the file while the stub is still printing.
+    for _ in $(seq 1 50); do grep -qx 'ok 1 a' "$tap" 2>/dev/null && break; sleep 0.1; done
+    grep -qx 'ok 1 a' "$tap"
+    kill -0 "$spid"
+    kill -TERM "$pid"
+    st=0; wait "$pid" || st=$?
+    [ "$st" -eq 143 ]
+    grep -qx 'ok 1 a' "$tap"                                          # and the stream is kept
+    for _ in $(seq 1 150); do kill -0 "$spid" 2>/dev/null || break; sleep 0.1; done
+    run kill -0 "$spid"
+    [ "$status" -ne 0 ]                                               # the suite stopped within 15 s
+    [ ! -e "$DEVAGENT_TMP/finished" ]
+    _assert_lines 1
+    grep -q ' outcome=aborted ' "$(_log)"
+}
+
+@test "#857 a die whose stderr cannot be written still logs aborted, and the stream is cut" {
+    [ -c /dev/full ] || skip "no /dev/full on this host"
+    export DEVAGENT_DATE_OVERRIDE=1999-01-02
+    # A truncated suite whose stream is over the cap: the EXIT trap has a cut to
+    # report, and with stderr full that report fails. The run-log line must not
+    # depend on it.
+    printf '%s\n' '#!/usr/bin/env bash' 'echo "1..5"' 'echo "ok 1 a"' 'echo "ok 2 b"' 'echo "ok 3 c"' \
+        "printf '# '; head -c 6000000 /dev/zero | tr '\\0' x; echo" > "$DEVAGENT_TMP/binstub/bats"
+    chmod +x "$DEVAGENT_TMP/binstub/bats"
+    st=0
+    PATH="$DEVAGENT_TMP/binstub:$PATH" "$DEVAGENT_ROOT/scripts/run-suite.sh" "$TEST_PROJECT" Issue-1 \
+        > /dev/null 2> /dev/full || st=$?
+    [ "$st" -ne 0 ]
+    _assert_lines 1
+    grep -q ' bats=3/5,notok=0 pytest=(none) outcome=aborted ' "$(_log)"
+    tail -n1 "$DEVDOC_DIR/Issue-1/analysis/1999-01-02-suite.tap" \
+        | grep -qE '^# run-suite: stream cut at 5242880 of [0-9]+ bytes \(#857\)$'
+}
+
 @test "#1265 log: the header names the write" {
     hdr="$(sed -n '1,/^set -euo/p' "$DEVAGENT_ROOT/scripts/run-suite.sh")"
     [[ "$hdr" == *"suite-runs.log"* ]]

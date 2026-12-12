@@ -713,7 +713,10 @@ tracker.
   remote's tip, and a checkout that is not the issue's recorded tree. Its
   record names the head, tree, branch, upstream state and platform it
   measured, and appends each started run's outcome to the issue's run log.
-  {refines: SR-18}
+  A run that launches bats refuses when it cannot create the file for bats'
+  raw output in the issue's directory. It keeps that file when a bats test
+  fails or the run stops after bats starts, and names the failing tests on
+  stderr. {refines: SR-18}
 - FR-146: A project can opt in with `suite_schedule = "final-head"` to run its
   whole suite before ship only at draftmr and at redmr's final pass. The
   opt-in takes effect only when the issue's tree has a bats or pytest suite

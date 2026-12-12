@@ -193,6 +193,9 @@ checking = "opus"
                                # loud. The artifact records the NAMES only
                                # (`suite_env: FOO BAR`), never the values, so a
                                # declared secret is not quoted into an MR body.
+                               # A red run's kept bats stream
+                               # (`analysis/<date>-suite.tap`, #857) is raw
+                               # output and can hold a value a test prints.
 MYPROJ_DATA_ROOT = "~/src/myprojData"
 ```
 
