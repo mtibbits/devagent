@@ -361,9 +361,17 @@ _globals() {
   for (( i = 0; i < 40; i++ )); do two40+=$'\xc3\xa9'; done
   two41="$two40"$'\xc3\xa9'
 
-  local t
+  # The CR is put in when the test runs. Git Bash's bash drops every CR from
+  # the text it parses, and the words of an array are parsed again when the
+  # array is assigned: a CR written there as $'\r' is gone on that host.
+  local t cr
+  printf -v cr '\r'
   local -a good=("14 bugs" "$n80" " head x" $'caf\xc3\xa9' "$two40" "unchanged ")
-  local -a bad=("" "$n81" "$two41" "a;b" $'a\tb' $'a\nb' $'a\rb' $'a\x7fb' "   " "unchanged" "head abc")
+  local -a bad=("" "$n81" "$two41" "a;b" $'a\tb' $'a\nb' "a${cr}b" $'a\x7fb' "   " "unchanged" "head abc")
+  # The four control characters are in their notes: three bytes each.
+  for t in "${bad[@]:4:4}"; do
+    _is 3 "${#t}" "the length of a note that holds a control character"
+  done
   for t in "${good[@]}"; do
     run round_note_ok "$t"
     _is 0 "$status" "a note that is allowed [$t]"
@@ -1633,7 +1641,7 @@ _all_sha() { git -C "$1" ls-tree -r -z --full-tree HEAD | sha256sum | cut -d' ' 
 }
 
 @test "tree subject: a devdoc whose name is a pattern is removed by its name" {
-  local want
+  local want prefix
   _repo
   # d[e]v is the devdoc here. As a pattern it would name dev/ and not itself.
   mkdir -p "$TOP/d[e]v/Issue-7" "$TOP/dev"
@@ -1641,13 +1649,21 @@ _all_sha() { git -C "$1" ls-tree -r -z --full-tree HEAD | sha256sum | cut -d' ' 
   printf 'source\n' > "$TOP/dev/x.txt"
   _commit "a devdoc whose name is a pattern" 'd[e]v' dev
   D="$TOP/d[e]v/Issue-7" CK="$TOP/d[e]v/Issue-7/checklist.md"
-  _is "d[e]v/" "$(git -C "$TOP/d[e]v" rev-parse --show-prefix)" "the devdoc's prefix"
   # Git's own listing of every other top-level name: the first devdoc is
   # source now.
   want="$(git -C "$TOP" ls-tree -r -z --full-tree HEAD -- dev devdoc devdocs.txt src | sha256sum | cut -d' ' -f1)"
   [ "$want" != "$(_all_sha "$TOP")" ]
-  _rec 0 review --tripped --repo "$TOP"
-  _last_is "review run 1; tripped; rounds 1/3; subject $want; head $(_head)"
+  # Git Bash hands its git a path that holds [ or ] as it stands, not as the
+  # Windows path, and that git finds no directory there. On such a host the
+  # script cannot tell where the devdoc is, and says so.
+  if prefix="$(git -C "$TOP/d[e]v" rev-parse --show-prefix 2> /dev/null)"; then
+    _is "d[e]v/" "$prefix" "the devdoc's prefix"
+    _rec 0 review --tripped --repo "$TOP"
+    _last_is "review run 1; tripped; rounds 1/3; subject $want; head $(_head)"
+  else
+    echo "# tree subject: this host's git is not handed a directory whose name is a pattern, so the script cannot tell and the removal leg did not run" >&3
+    _cannot no-tree "$CR" review record --tripped --repo "$TOP"
+  fi
 }
 
 @test "tree subject: a path that holds a backslash or ends in a blank is read as it stands" {
