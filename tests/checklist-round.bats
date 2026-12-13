@@ -761,6 +761,42 @@ _last_is() {
   _is "- [ ]  5. improve" "${rows[8]}" "line 9"
 }
 
+@test "record: once the run is recorded the exit says so, with a stdout that cannot be written" {
+  local how sh ran=""
+  for how in full gone; do
+    case "$how" in
+      full) sh='"$@" > /dev/full' ;;
+      # A reader that has gone: it has ended before the call starts.
+      gone) sh='exec 4> >(:); wait "$!"; "$@" >&4' ;;
+    esac
+    # The probe: a write of that kind fails on this host.
+    run bash -c "$sh" _ bash -c 'echo x'
+    if [ "$status" -eq 0 ]; then
+      echo "# record: on this host a write to the '$how' stdout does not fail, so that leg did not run" >&3
+      continue
+    fi
+    ran="$sh"
+    _log
+    run --separate-stderr bash -c "$sh" _ "$CR" "$D" split record --tripped --subject "$S1"
+    _is "0 []" "$status [$stderr]" "$how: a first tripped run"
+    _last_is "split run 1; tripped; rounds 1/3; subject $S1"
+    # No change and the cap are still told: a caller that read 1 here would
+    # record the run again.
+    run --separate-stderr bash -c "$sh" _ "$CR" "$D" split record --tripped --subject "$S1"
+    _is "4 []" "$status [$stderr]" "$how: no change"
+    _last_is "split run 2; tripped; rounds 2/3; subject $S1; unchanged"
+    run --separate-stderr bash -c "$sh" _ "$CR" "$D" split record --tripped --subject "$S2"
+    _is "3 []" "$status [$stderr]" "$how: the cap"
+    _last_is "split run 3; tripped; rounds 3/3; subject $S2"
+    _is 3 "$(grep -c '  round: ' "$CK")" "$how: one entry for each call"
+  done
+  # status writes nothing, so its failed print is a failure.
+  if [ -n "$ran" ]; then
+    run bash -c "$ran" _ "$CR" "$D" split status
+    [ "$status" -ne 0 ]
+  fi
+}
+
 @test "record: a clean run is a run and not a round" {
   _rec 0 split --tripped --subject "$S1"
   _is "run=1 rounds=1 allowance=3" "$output" "tripped"

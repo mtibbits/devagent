@@ -698,6 +698,7 @@ _req() {
   grep -qF 'a review or redmr entry with no head, an improve or split entry with one, and `unchanged` on a clean entry' <<< "$f52"
   grep -qF 'N is always recounted' <<< "$f52"
   grep -qF 'On exits 0, 3 and 4 stdout is one line and stderr is empty' <<< "$f52"
+  grep -qF 'Once the entry is written the exit is 0, 3 or 4' <<< "$f52"
   grep -qF '`record` takes no lock' <<< "$f52"
   grep -qF 'can be dropped with nothing to detect it' <<< "$f52"
   grep -qF 'two entries carry one run number' <<< "$f52"

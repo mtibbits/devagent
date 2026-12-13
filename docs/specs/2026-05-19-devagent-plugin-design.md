@@ -1298,7 +1298,9 @@ nothing: the checklist is byte-identical afterwards.
 
 3 and 4 are outcomes of a run that was recorded. Every other non-zero exit is
 a failure and writes nothing: a caller shows stderr and stops, and never
-treats it as a hold. A usage refusal names the rule that was broken and then
+treats it as a hold. Once the entry is written the exit is 0, 3 or 4: a stdout
+that cannot be written, such as a pipe whose reader has gone, loses the line
+`record` prints and changes nothing else. A usage refusal names the rule that was broken and then
 prints the two interface lines; a failed read names what could not be told:
 
     checklist-round.sh: refused (<id>): <rule>

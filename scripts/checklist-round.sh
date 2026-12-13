@@ -18,7 +18,8 @@
 # subject; it wins over the cap); 2 usage (nothing was read); 1 cannot tell or
 # cannot write (nothing was written); 9, 10 and 11 from the trust and
 # quarantine guards. The cap and no change are outcomes of a run that was
-# recorded; every other non-zero exit wrote nothing.
+# recorded; every other non-zero exit wrote nothing. Once the line is written
+# the exit is 0, 3 or 4, even when stdout cannot be written.
 # It starts no python3 and reads no config of its own.
 set -euo pipefail
 # --repo alone names the tree: an exported GIT_DIR overrides `git -C`.
@@ -158,7 +159,7 @@ if [[ "$verb" == status ]]; then
   exit 0
 fi
 
-# ---- record: every failure above and below exits 1 before the line is written -
+# ---- record: every failure above and below exits before the line is written --
 
 # The subject. split's is the caller's, checked with the arguments; the others
 # are computed here. A review or redmr run also records the commit it ran at.
@@ -198,9 +199,13 @@ if [[ -n "$head" ]]; then msg+="; head $head"; fi
 
 # Called bare: under `||` or `if` a failure inside log_append would not stop it.
 log_append "$issue_dir" round "$msg"
-printf 'run=%s rounds=%s allowance=%s\n' "$run" "$rounds" "$allowance"
+# The run is recorded, and from here the exit says so. A stdout that cannot be
+# written (a reader that has gone, a full disk) loses this line and nothing
+# else: an exit 1 would tell the caller that nothing was written.
+trap '' PIPE
+printf 'run=%s rounds=%s allowance=%s\n' "$run" "$rounds" "$allowance" 2> /dev/null || true
 
-# The run is recorded. No change wins over the cap.
+# No change wins over the cap.
 rc=0
 if (( unchanged )); then
   rc=4
