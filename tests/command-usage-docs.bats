@@ -597,3 +597,123 @@ _req() {
   grep -qF 'hold.sh <project> --capture <slug>' <<< "$cl"
   grep -qF '[grant: <scope> +<N>]' <<< "$cl"
 }
+
+# --- #1297: the round counter, in the spec, the README and the changelog ------------
+
+@test "#1297 docs state the round entry, the interface, the exits, the kinds and the subjects" {
+  local s52 s31 f52 cl ex line subj written d="$BATS_TEST_TMPDIR/devdoc/Issue-1"
+  local -a counter=(env "DA_HOME=$BATS_TEST_TMPDIR/da" "HOME=$BATS_TEST_TMPDIR/home" bash "$REPO/scripts/checklist-round.sh")
+  s52="$(_spec_sec 5.2)"
+  s31="$(_spec_sec 3.1)"
+  f52="$(_flat <<< "$s52")"
+  mkdir -p "$d" "$BATS_TEST_TMPDIR/da" "$BATS_TEST_TMPDIR/home"
+  printf '%s\n' '- [~]  5. improve' '' '## Log' > "$d/checklist.md"
+
+  # The block, the entry's form as one indented line, and the two interface lines.
+  grep -qF '**Round entries (#1297).**' <<< "$s52"
+  grep -qxF '    - <YYYY-MM-DD HH:MM>  round: <scope> run <R>; <tripped|clean>; rounds <N>/<A>; subject <sha256>[; <note>][; unchanged][; head <commit>]' <<< "$s52"
+  grep -qxF '    checklist-round.sh <issue-dir> <scope> status' <<< "$s52"
+  grep -qxF '    checklist-round.sh <issue-dir> <scope> record (--tripped | --clean) [--repo <dir>] [--subject <sha256>] [--note <text>]' <<< "$s52"
+  grep -qF '`run=R rounds=N allowance=A`' <<< "$f52"
+  grep -qF '`run=R rounds=N allowance=A next_run=R+1 kind=full|recheck`' <<< "$f52"
+
+  # Three rendered examples, each a whole round line by the reader's own regex:
+  # an improve line with a note, a review line with a note, `unchanged` and a
+  # head, and the shortest line.
+  # shellcheck source=/dev/null
+  source "$REPO/scripts/lib/round.sh"
+  ex="$(grep -E '^    - [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}  round: ' <<< "$s52")"
+  [ "$(grep -c . <<< "$ex")" -eq 3 ]
+  while IFS= read -r line; do
+    [[ "${line:4}" =~ $ROUND_LINE_RE ]] || { echo "not a round line: $line" >&2; return 1; }
+  done <<< "$ex"
+  grep -qE '  round: improve run [0-9]+; tripped; rounds [0-9]+/[0-9]+; subject [0-9a-f]{64}; [^;]+$' <<< "$ex"
+  grep -qE '  round: review run [0-9]+; tripped; rounds [0-9]+/[0-9]+; subject [0-9a-f]{64}; [^;]+; unchanged; head [0-9a-f]{40}$' <<< "$ex"
+  # The shortest example is, stamp aside, the line the script writes for a
+  # clean split run with the example's subject.
+  line="$(grep -E '  round: split run 1; clean; rounds 0/3; subject [0-9a-f]{64}$' <<< "$ex")"
+  [ -n "$line" ]
+  subj="${line##* }"
+  run "${counter[@]}" "$d" split record --clean --subject "$subj"
+  [ "$status" -eq 0 ]
+  [ "$output" = "run=1 rounds=0 allowance=3" ]
+  written="$(tail -n 1 "$d/checklist.md")"
+  [ "${written:20}" = "${line:24}" ]
+
+  # The exit table: a row for each exit, and the two stderr forms as the
+  # script prints them.
+  grep -qE '^\| 0 \| `status`; `record`: a clean run' <<< "$s52"
+  grep -qE '^\| 3 \| `record`: the cap' <<< "$s52"
+  grep -qE '^\| 4 \| `record`: no change' <<< "$s52"
+  grep -qE '^\| 2 \| usage' <<< "$s52"
+  grep -qE '^\| 1 \| cannot tell or cannot write' <<< "$s52"
+  grep -qE '^\| 9, 10, 11 \| the trust and quarantine guards' <<< "$s52"
+  grep -qxF '    checklist-round.sh: refused (<id>): <rule>' <<< "$s52"
+  grep -qxF '    checklist-round.sh: cannot tell (<id>): <detail>' <<< "$s52"
+  run "${counter[@]}" "$d" crrf status
+  [ "$status" -eq 2 ]
+  [[ "${lines[0]}" == 'checklist-round.sh: refused (scope): '* ]]
+  grep -qxF "    ${lines[1]#usage: }" <<< "$s52"
+  grep -qxF "    ${lines[2]#       }" <<< "$s52"
+  run "${counter[@]}" "$BATS_TEST_TMPDIR/devdoc/Issue-2" improve status
+  [ "$status" -eq 1 ]
+  [[ "$output" == 'checklist-round.sh: cannot tell (no-checklist): '* ]]
+  for line in no-checklist no-log malformed sequence grants no-plan no-tree; do
+    grep -qF "\`$line\`" <<< "$s52" || { echo "§5.2 does not name the id $line" >&2; return 1; }
+  done
+
+  # The kinds, prev_head and both reset markers.
+  grep -qF '`kind=recheck`' <<< "$f52"
+  grep -qF '`kind=full`' <<< "$f52"
+  grep -qF '` prev_head=<commit>`' <<< "$f52"
+  grep -qF 'whose step name is `redraft`' <<< "$f52"
+  grep -qF '`revise`' <<< "$f52"
+  grep -qF 'A marker changes the kind only, never N or A' <<< "$f52"
+
+  # The improve subject's four steps, as the issue words them.
+  grep -qF '1. every CR is removed;' <<< "$f52"
+  grep -qF '2. each triage section is removed, from a line that is exactly `## Improvements` or `## Improvements (round <digits>)` to the line before the next line starting `## `, or to the end of the file;' <<< "$f52"
+  grep -qF '3. a run of blank lines (empty, or only spaces and tabs) that ends at a removed heading or at the end of the file is removed;' <<< "$f52"
+  grep -qF '4. each remaining line is hashed with one LF.' <<< "$f52"
+
+  # The tree subject's listing is the settled one, and the issue's first
+  # wording of it is nowhere in the section.
+  grep -qxF '      git -C <repo> ls-tree -r -z --full-tree HEAD' <<< "$s52"
+  run grep -cF 'ls-tree -r HEAD' <<< "$s52"
+  [ "$status" -eq 1 ]
+  grep -qF '`core.quotePath`' <<< "$f52"
+  grep -qF 'the same git common directory' <<< "$f52"
+  grep -qF '`--subject <sha256>`, 64 lower-case hex digits' <<< "$f52"
+
+  # Counting and grants: through the one reader, pointing at the two
+  # paragraphs above by name.
+  grep -qF '3 plus `question_grant_total <issue-dir> <scope>`' <<< "$f52"
+  grep -qF '"Grant entries"' <<< "$f52"
+  grep -qF '"Reserved step names"' <<< "$f52"
+  grep -qF 'round counter of a capped loop (#1297, below)' <<< "$f52"
+
+  # Each rule the issue leaves open, the cost and the residual.
+  grep -qF 'A readable checklist with no `## Log` heading makes both verbs exit 1' <<< "$f52"
+  grep -qF 'a damaged entry of any scope stops every scope' <<< "$f52"
+  grep -qF 'a review or redmr entry with no head, an improve or split entry with one, and `unchanged` on a clean entry' <<< "$f52"
+  grep -qF 'N is always recounted' <<< "$f52"
+  grep -qF 'On exits 0, 3 and 4 stdout is one line and stderr is empty' <<< "$f52"
+  grep -qF '`record` takes no lock' <<< "$f52"
+  grep -qF 'can be dropped with nothing to detect it' <<< "$f52"
+  grep -qF 'two entries carry one run number' <<< "$f52"
+  grep -qF 'take `questions/.lock`' <<< "$f52"
+  grep -qF 'linear in tracked paths' <<< "$f52"
+  grep -qF 'a step name that itself begins `round: `' <<< "$f52"
+  grep -qF 'cannot lower N or raise A' <<< "$f52"
+
+  # §3.1: the script in the checklist family, and the library.
+  grep -qF 'checklist-{init,advance,mark,log,round,stuck,unstuck}.sh' <<< "$s31"
+  grep -qF "round.sh — #1297 the round counter's line regexes, Log scan and subjects" <<< "$s31"
+
+  # README and the changelog entry (read through changelog_text: a release moves it).
+  grep -qF '`checklist-log` refuses the step names `grant` and `round`, and `scripts/checklist-round.sh` is the only writer of `round` lines.' <<< "$(_flat < "$REPO/README.md")"
+  cl="$(changelog_text "$REPO")"
+  [ "$(grep -cF '(#1297).**' <<< "$cl")" -eq 1 ]
+  grep -qE '^- \*\*Added: .*\(#1297\)\.\*\*' <<< "$cl"
+  grep -qF 'scripts/checklist-round.sh' <<< "$cl"
+}

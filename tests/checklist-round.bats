@@ -15,7 +15,9 @@ bats_require_minimum_version 1.5.0
 
 load 'lib/bats-helpers'
 load 'lib/hold-fixture'
-load 'lib/python3-spawn-log'
+# A pure function layer with no setup, so it is sourced and not `load`-ed
+# (tests/lib_setup_layers.bats's canary is for `load`-ed setup layers).
+. "$BATS_TEST_DIRNAME/lib/python3-spawn-log.bash"
 
 setup() {
   setup_tmp_devagent_home

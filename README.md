@@ -265,8 +265,9 @@ it), the operator answers with
 `/devagent:answer <project> --capture <slug> [NN] [<option-id>]`, and
 `/devagent:file` does not file the capture until the question is done. An
 option tagged `[grant: <scope> +<N>]` grants more rounds to a capped loop when
-the operator chooses it: only the answer writes the grant line, and
-`checklist-log` refuses the step names `grant` and `round`.
+the operator chooses it: only the answer writes the grant line,
+`checklist-log` refuses the step names `grant` and `round`, and
+`scripts/checklist-round.sh` is the only writer of `round` lines.
 
 **What waits on the operator (#1244).** `/devagent:where` and
 `/devagent:status` list it for the active issue and for each parked one:
