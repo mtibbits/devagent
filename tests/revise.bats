@@ -570,3 +570,51 @@ _make_stuck() {
   [[ "$output" == *"step 2 (draft)"* ]]
   [[ "$output" != *"STUCK"* ]]
 }
+
+# --- #1297: a revision keeps the round count ----------------------------------
+
+# _seed_rounds: two tripped improve runs in the issue's Log, written through
+# log_append with hand-written messages, never by the round counter's record.
+# Call it after retier_fixture, which rewrites the checklist.
+_seed_rounds() {
+  (
+    # shellcheck source=/dev/null
+    source "$DEVAGENT_ROOT/scripts/lib/paths.sh"
+    # shellcheck source=/dev/null
+    source "$DEVAGENT_ROOT/scripts/lib/io.sh"
+    # shellcheck source=/dev/null
+    source "$DEVAGENT_ROOT/scripts/lib/log.sh"
+    log_append "$FIX_ISSUE_DIR" round "improve run 1; tripped; rounds 1/3; subject 1111111111111111111111111111111111111111111111111111111111111111"
+    log_append "$FIX_ISSUE_DIR" round "improve run 2; tripped; rounds 2/3; subject 2222222222222222222222222222222222222222222222222222222222222222"
+  )
+}
+
+# _round_status: the round counter's status for improve on the fixture issue.
+_round_status() {
+  run bash "$DEVAGENT_ROOT/scripts/checklist-round.sh" "$FIX_ISSUE_DIR" improve status
+}
+
+@test "revise keeps the round count and makes the next run full (#1297)" {
+  _seed_rounds
+  _round_status
+  [ "$status" -eq 0 ]
+  [ "$output" = "run=2 rounds=2 allowance=3 next_run=3 kind=recheck" ]
+  run_revise volk Issue-676 --no-chain
+  [ "$status" -eq 0 ]
+  _round_status
+  [ "$status" -eq 0 ]
+  [ "$output" = "run=2 rounds=2 allowance=3 next_run=3 kind=full" ]
+}
+
+@test "revise --retier keeps the round count and makes the next run full (#1297)" {
+  retier_fixture
+  _seed_rounds
+  _round_status
+  [ "$status" -eq 0 ]
+  [ "$output" = "run=2 rounds=2 allowance=3 next_run=3 kind=recheck" ]
+  run_revise --retier standard volk Issue-676
+  [ "$status" -eq 0 ]
+  _round_status
+  [ "$status" -eq 0 ]
+  [ "$output" = "run=2 rounds=2 allowance=3 next_run=3 kind=full" ]
+}

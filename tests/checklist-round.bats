@@ -9,7 +9,7 @@
 # the reader and the writer never vouch for each other: a seeded round line
 # comes from this file's own printf or from log_append with a hand-written
 # message, never from `record`.
-# Nothing here is skipped. A leg that needs a refusal the host may not give
+# Every test here runs on every host. A leg that needs a refusal the host may not give
 # sits in an `if` that probes it, and says so on fd 3 when it does not run.
 bats_require_minimum_version 1.5.0
 
