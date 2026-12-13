@@ -237,6 +237,7 @@ round_subject_plan() {
 # round_subject_tree <repo> <devdoc>: the subject of a review or redmr run,
 # and the commit it is recorded at. The subject is the sha256 of
 #   git -C <repo> ls-tree -r -z --full-tree HEAD
+# with HEAD read once, so the commit and the subject are one commit's. It is
 # read as NUL-terminated records, each hashed with its NUL in git's order,
 # with the records under the devdoc directory removed when the devdoc lives
 # inside the source repository. A record's path is the text after its first
@@ -282,12 +283,12 @@ round_subject_tree() {
   if [[ -z "$prefix" ]]; then
     if ! hash="$(
       set -o pipefail
-      "$git" -C "$repo" ls-tree -r -z --full-tree HEAD 2>/dev/null | sha256sum
+      "$git" -C "$repo" ls-tree -r -z --full-tree "$head" 2>/dev/null | sha256sum
     )"; then return 1; fi
   else
     if ! hash="$(
       set -o pipefail
-      "$git" -C "$repo" ls-tree -r -z --full-tree HEAD 2>/dev/null | {
+      "$git" -C "$repo" ls-tree -r -z --full-tree "$head" 2>/dev/null | {
         while IFS= read -r -d '' rec; do
           if [[ "${rec#*$'\t'}" != "$prefix"* ]]; then printf '%s\0' "$rec"; fi
         done

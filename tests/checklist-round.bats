@@ -1552,7 +1552,7 @@ _all_sha() { git -C "$1" ls-tree -r -z --full-tree HEAD | sha256sum | cut -d' ' 
   _is "" "$ROUND_SUBJECT" "empty devdoc: subject"
 }
 
-@test "tree subject: an exported GIT_DIR, GIT_WORK_TREE or GIT_COMMON_DIR does not replace --repo" {
+@test "tree subject: an exported GIT_DIR, GIT_WORK_TREE, GIT_COMMON_DIR or GIT_CEILING_DIRECTORIES is not read" {
   local s1 o="$BATS_TEST_TMPDIR/other"
   _repo
   s1="$(_src_sha)"
@@ -1570,6 +1570,89 @@ _all_sha() { git -C "$1" ls-tree -r -z --full-tree HEAD | sha256sum | cut -d' ' 
   run --separate-stderr env GIT_COMMON_DIR="$o/.git" "$CR" "$D" review record --tripped --repo "$TOP"
   [ "$status" -eq 4 ] || { echo "GIT_COMMON_DIR: rc=$status out=$output err=$stderr" >&2; return 1; }
   _last_is "review run 2; tripped; rounds 2/3; subject $s1; unchanged; head $(_head)"
+  # A ceiling at the root lets git find --repo and hides the devdoc's
+  # repository from a call inside it: nothing would be removed.
+  run --separate-stderr env GIT_CEILING_DIRECTORIES="$TOP" "$CR" "$D" redmr record --tripped --repo "$TOP"
+  [ "$status" -eq 4 ] || { echo "GIT_CEILING_DIRECTORIES: rc=$status out=$output err=$stderr" >&2; return 1; }
+  _last_is "redmr run 2; tripped; rounds 2/3; subject $s1; unchanged; head $(_head)"
+}
+
+@test "tree subject: the head and the subject are one commit's when another lands during the call" {
+  local s1 h1 stub="$BATS_TEST_TMPDIR/git-stub"
+  _repo
+  s1="$(_src_sha)" h1="$(_head)"
+  # A git that commits a staged source change before its first listing: after
+  # the call has read HEAD, and before it lists the tree.
+  printf 'changed\n' > "$SRC/b.txt"
+  _git -C "$TOP" add -- src/b.txt
+  printf '%s\n' '#!/usr/bin/env bash' 'for a; do' \
+    '  if [ "$a" = ls-tree ] && [ ! -e "$0.done" ]; then' \
+    '    : > "$0.done"' \
+    '    git -c user.email=t@example.com -c user.name=Test -C "$STUB_TOP" commit -q -m "lands during the call"' \
+    '  fi' 'done' 'exec git "$@"' > "$stub"
+  chmod +x "$stub"
+  STUB_TOP="$TOP" DEVAGENT_GIT="$stub" run --separate-stderr "$CR" "$D" review record --tripped --repo "$TOP"
+  [ "$status" -eq 0 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
+  [ "$(_head)" != "$h1" ]
+  [ "$(_src_sha)" != "$s1" ]
+  _last_is "review run 1; tripped; rounds 1/3; subject $s1; head $h1"
+  # The next call reads the commit that landed.
+  _rec 0 review --tripped --repo "$TOP"
+  _last_is "review run 2; tripped; rounds 2/3; subject $(_src_sha); head $(_head)"
+
+  # The same with nothing to remove: a repository of its own, which the
+  # devdoc is not in.
+  local o="$TOP/other"
+  mkdir "$o"
+  _git -C "$o" init -q -b main
+  printf 'one\n' > "$o/a.txt"
+  _commit_in "$o" first a.txt
+  s1="$(_all_sha "$o")" h1="$(_head "$o")"
+  printf 'changed\n' > "$o/a.txt"
+  _git -C "$o" add -- a.txt
+  rm "$stub.done"
+  STUB_TOP="$o" DEVAGENT_GIT="$stub" run --separate-stderr "$CR" "$D" redmr record --tripped --repo "$o"
+  [ "$status" -eq 0 ] || { echo "nothing to remove: rc=$status out=$output err=$stderr" >&2; return 1; }
+  [ "$(_head "$o")" != "$h1" ]
+  [ "$(_all_sha "$o")" != "$s1" ]
+  _last_is "redmr run 1; tripped; rounds 1/3; subject $s1; head $h1"
+}
+
+@test "tree subject: a devdoc whose name is a pattern is removed by its name" {
+  local want
+  _repo
+  # d[e]v is the devdoc here. As a pattern it would name dev/ and not itself.
+  mkdir -p "$TOP/d[e]v/Issue-7" "$TOP/dev"
+  cp "$CK" "$TOP/d[e]v/Issue-7/checklist.md"
+  printf 'source\n' > "$TOP/dev/x.txt"
+  _commit "a devdoc whose name is a pattern" 'd[e]v' dev
+  D="$TOP/d[e]v/Issue-7" CK="$TOP/d[e]v/Issue-7/checklist.md"
+  _is "d[e]v/" "$(git -C "$TOP/d[e]v" rev-parse --show-prefix)" "the devdoc's prefix"
+  # Git's own listing of every other top-level name: the first devdoc is
+  # source now.
+  want="$(git -C "$TOP" ls-tree -r -z --full-tree HEAD -- dev devdoc devdocs.txt src | sha256sum | cut -d' ' -f1)"
+  [ "$want" != "$(_all_sha "$TOP")" ]
+  _rec 0 review --tripped --repo "$TOP"
+  _last_is "review run 1; tripped; rounds 1/3; subject $want; head $(_head)"
+}
+
+@test "tree subject: a path that holds a backslash or ends in a blank is read as it stands" {
+  local blob listing
+  _repo
+  # Planted in the index, as the incomplete byte is: src/b\x and src/e<space>.
+  blob="$(printf 'one\n' | git -C "$TOP" hash-object -w --stdin)"
+  run _git -C "$TOP" update-index --add --cacheinfo "100644,$blob,src/b\\x"
+  [ "$status" -ne 0 ] || run _git -C "$TOP" update-index --add --cacheinfo "100644,$blob,src/e "
+  listing="$(git -C "$TOP" ls-files -z | od -An -b)"
+  listing="${listing//$'\n'/}"
+  if [ "$status" -eq 0 ] && [[ "$listing" == *" 142 134 170 000"* && "$listing" == *" 145 040 000"* ]]; then
+    _git -C "$TOP" commit -q -m "two planted paths"
+    [ "$(_src_sha)" != "$(_all_sha "$TOP")" ]
+    _rec 0 review --tripped --repo "$TOP"
+    _last_is "review run 1; tripped; rounds 1/3; subject $(_src_sha); head $(_head)"
+  else
+    echo "# tree subject: this host's git does not take a path that holds a backslash or ends in a blank, so that leg did not run" >&3
+  fi
 }
 
 @test "tree subject: an exported CDPATH does not keep the devdoc's records" {

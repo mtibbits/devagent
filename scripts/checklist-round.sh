@@ -22,8 +22,10 @@
 # the exit is 0, 3 or 4, even when stdout cannot be written.
 # It starts no python3 and reads no config of its own.
 set -euo pipefail
-# --repo alone names the tree: an exported GIT_DIR overrides `git -C`.
-unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
+# --repo alone names the tree: an exported GIT_DIR overrides `git -C`. And no
+# ceiling: one at the root would hide the devdoc's repository from a call made
+# inside it, and the devdoc's records would stay in the subject.
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CEILING_DIRECTORIES
 PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$PLUGIN_ROOT/scripts/lib/paths.sh"
 source "$PLUGIN_ROOT/scripts/lib/io.sh"

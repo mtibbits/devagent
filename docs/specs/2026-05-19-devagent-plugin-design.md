@@ -1353,8 +1353,10 @@ redmr.
   that the subject is a function of the tree alone: the line-by-line listing
   changes with `core.quotePath`, prints a name that is not ASCII in quotes,
   where a path filter misses it, and lists only a subdirectory when `--repo`
-  names one. An exported `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` is
-  unset first, so `--repo` alone names the tree. The devdoc directory is the
+  names one. `HEAD` is read once, so an entry's head and its subject are one
+  commit's. An exported `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR` or
+  `GIT_CEILING_DIRECTORIES` is unset first, so `--repo` alone names the tree
+  and no ceiling hides the devdoc's repository. The devdoc directory is the
   parent of the directory that `<issue-dir>` names, with symbolic links
   resolved, so `.`, `<dir>/.` and a link to the issue's directory give the
   same devdoc. It lives inside the source repo when it and `<repo>` belong to
