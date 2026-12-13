@@ -693,3 +693,191 @@ _grant_tree() {
     _is 0 "$(wc -l < "$log" | tr -d ' ')" "$scope status: python3 starts"
   done
 }
+
+# ---- record: the line, the cap and no change (scope split) --------------------
+
+# _rec <rc> <scope> [<arg>...]: record on Issue-7 exits <rc>. A recorded run
+# (0, 3 or 4) prints one line on stdout and nothing on stderr.
+_rec() {
+  local want="$1" scope="$2"
+  shift 2
+  run --separate-stderr "$CR" "$D" "$scope" record "$@"
+  [ "$status" -eq "$want" ] || { echo "record $scope $*: want $want, rc=$status out=$output err=$stderr" >&2; return 1; }
+  case "$status" in
+    0|3|4)
+      [ "${#lines[@]}" -eq 1 ] || { echo "record $scope $*: out=$output" >&2; return 1; }
+      [ -z "$stderr" ] || { echo "record $scope $*: err=$stderr" >&2; return 1; }
+      ;;
+  esac
+}
+
+# _last: the last entry of the checklist's Log section.
+_last() { awk '/^## Log/ { p = 1; next } /^## / { p = 0 } p && /^- / { l = $0 } END { print l }' "$CK"; }
+
+# _last_is <message>: the last Log entry is a stamp, then `round: <message>`,
+# and nothing else.
+_last_is() {
+  local line
+  line="$(_last)"
+  [[ "$line" =~ ^-\ [0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2}\ \ round:\  ]] || { echo "last entry: [$line]" >&2; return 1; }
+  _is "round: $1" "${line:20}" "the last Log entry"
+}
+
+@test "record split: the line carries the given subject and no head" {
+  local re
+  local -a rows=()
+  printf '%s\n' '- [~]  5. improve' '' '## Log' "${T}pull: fetched" '' '## Revision 2' '' '- [ ]  5. improve' > "$CK"
+  _rec 0 split --tripped --subject "$S1"
+  [ "$status" -eq 0 ]
+  [ "$output" = "run=1 rounds=1 allowance=3" ]
+  re="^- [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}  round: split run 1; tripped; rounds 1/3; subject $S1\$"
+  [[ "$(_last)" =~ $re ]]
+  # Inside the Log section: after its last entry, above the later heading.
+  mapfile -t rows < "$CK"
+  _is 9 "${#rows[@]}" "checklist lines"
+  _is "${T}pull: fetched" "${rows[3]}" "line 4"
+  [[ "${rows[4]}" =~ $re ]]
+  _is "" "${rows[5]}" "line 6"
+  _is "## Revision 2" "${rows[6]}" "line 7"
+  _is "- [ ]  5. improve" "${rows[8]}" "line 9"
+}
+
+@test "record: a clean run is a run and not a round" {
+  _rec 0 split --tripped --subject "$S1"
+  _is "run=1 rounds=1 allowance=3" "$output" "tripped"
+  _rec 0 split --clean --subject "$S2"
+  _is "run=2 rounds=1 allowance=3" "$output" "clean"
+  _last_is "split run 2; clean; rounds 1/3; subject $S2"
+  _status_is split "run=2 rounds=1 allowance=3 next_run=3 kind=full"
+  # A clean run with the previous tripped subject is not "unchanged".
+  _rec 0 split --clean --subject "$S1" --note "0 bugs"
+  _is "run=3 rounds=1 allowance=3" "$output" "clean, same subject"
+  _last_is "split run 3; clean; rounds 1/3; subject $S1; 0 bugs"
+  # A clean first run.
+  _log
+  _rec 0 split --clean --subject "$S1"
+  _is "run=1 rounds=0 allowance=3" "$output" "clean first run"
+  _last_is "split run 1; clean; rounds 0/3; subject $S1"
+  _status_is split "run=1 rounds=0 allowance=3 next_run=2 kind=full"
+}
+
+@test "record: an unchanged subject exits 4, adds '; unchanged', and wins over the cap" {
+  _rec 0 split --tripped --subject "$S1" --note "14 bugs"
+  _last_is "split run 1; tripped; rounds 1/3; subject $S1; 14 bugs"
+  _rec 4 split --tripped --subject "$S1" --note "12 bugs"
+  _is "run=2 rounds=2 allowance=3" "$output" "S1, S1"
+  _last_is "split run 2; tripped; rounds 2/3; subject $S1; 12 bugs; unchanged"
+
+  # The previous TRIPPED subject: a clean run between does not hide it.
+  _log
+  _rec 0 split --tripped --subject "$S1"
+  _rec 0 split --clean --subject "$S2"
+  _rec 4 split --tripped --subject "$S1"
+  _is "run=3 rounds=2 allowance=3" "$output" "S1, clean S2, S1"
+  _last_is "split run 3; tripped; rounds 2/3; subject $S1; unchanged"
+
+  # No change at the cap is no change: 4, not 3.
+  _log
+  _rec 0 split --tripped --subject "$S1"
+  _rec 0 split --tripped --subject "$S2"
+  _rec 4 split --tripped --subject "$S2"
+  _is "run=3 rounds=3 allowance=3" "$output" "S1, S2, S2"
+  _last_is "split run 3; tripped; rounds 3/3; subject $S2; unchanged"
+
+  # A reset marker changes the kind only: the subject is still compared.
+  _log
+  _rec 0 split --tripped --subject "$S1"
+  _append revise "started revision 2"
+  _rec 4 split --tripped --subject "$S1"
+  _last_is "split run 2; tripped; rounds 2/3; subject $S1; unchanged"
+
+  # Another scope's tripped subject is not this scope's.
+  _log "${R}improve run 1; tripped; rounds 1/3; subject $S1"
+  _rec 0 split --tripped --subject "$S1"
+  _last_is "split run 1; tripped; rounds 1/3; subject $S1"
+}
+
+@test "record: the third tripped run with changed subjects exits 3, and only a grant of the scope allows a fourth" {
+  _rec 0 split --tripped --subject "$S1"
+  _is "run=1 rounds=1 allowance=3" "$output" "run 1"
+  _rec 0 split --tripped --subject "$S2"
+  _is "run=2 rounds=2 allowance=3" "$output" "run 2"
+  _rec 3 split --tripped --subject "$S3"
+  _is "run=3 rounds=3 allowance=3" "$output" "run 3"
+  _last_is "split run 3; tripped; rounds 3/3; subject $S3"
+  _append grant "improve +3 (question 01)"
+  _rec 3 split --tripped --subject "$S4"
+  _is "run=4 rounds=4 allowance=3" "$output" "run 4, another scope's grant"
+  _last_is "split run 4; tripped; rounds 4/3; subject $S4"
+  _append grant "split +3 (question 02)"
+  _rec 0 split --tripped --subject "$S5"
+  _is "run=5 rounds=5 allowance=6" "$output" "run 5, the scope's grant"
+  _last_is "split run 5; tripped; rounds 5/6; subject $S5"
+}
+
+@test "record: stdout is one line and stderr is empty on exits 0, 3 and 4" {
+  _rec 0 split --tripped --subject "$S1"
+  [ "$output" = "run=1 rounds=1 allowance=3" ]
+  [ -z "$stderr" ]
+  _rec 4 split --tripped --subject "$S1"
+  [ "$output" = "run=2 rounds=2 allowance=3" ]
+  [ -z "$stderr" ]
+  _rec 3 split --tripped --subject "$S2"
+  [ "$output" = "run=3 rounds=3 allowance=3" ]
+  [ -z "$stderr" ]
+  # A clean run at the cap is not a round: 0.
+  _rec 0 split --clean --subject "$S3"
+  [ "$output" = "run=4 rounds=3 allowance=3" ]
+  [ -z "$stderr" ]
+}
+
+@test "record: the failures of status exit 1 and write nothing" {
+  local ok="${R}improve run 1; clean; rounds 0/3; subject $S1" body before rc out
+  cp "$CK" "$BATS_TEST_TMPDIR/ck"
+  rm "$CK"
+  _cannot no-checklist "$CR" split record --tripped --subject "$S1"
+  mkdir "$CK"
+  _cannot no-checklist "$CR" split record --tripped --subject "$S1"
+  rmdir "$CK"
+  printf '%s\n' '- [~]  5. improve' > "$CK"
+  _cannot no-log "$CR" split record --tripped --subject "$S1"
+  _log "$ok" "${R}improve run 2; clean; rounds 0/3"
+  _cannot malformed "$CR" split record --tripped --subject "$S1"
+  _log "$ok" "${R}improve run 3; clean; rounds 0/3; subject $S1"
+  _cannot sequence "$CR" split record --clean --subject "$S1"
+  cp "$BATS_TEST_TMPDIR/ck" "$CK"
+  for body in 'return 1' 'echo x'; do
+    _grant_tree "$body"
+    _cannot grants "$TREE_CR" split record --tripped --subject "$S1"
+  done
+  # Control: on the same checklist the run is recorded.
+  _rec 0 split --tripped --subject "$S1"
+
+  # A write the host refuses: 1, and the checklist is as it was. The line has
+  # no id of this script's: log_append reports it, or mktemp before it.
+  before="$(_snap)"
+  chmod a-w "$D"
+  if ( : > "$D/.probe" ) 2> /dev/null; then
+    rm -f "$D/.probe"
+    chmod u+w "$D"
+    echo "# record: this host writes into a read-only directory, so the refused-write leg did not run" >&3
+  else
+    run --separate-stderr "$CR" "$D" split record --tripped --subject "$S2"
+    rc="$status" out="$output"
+    chmod u+w "$D"
+    _is 1 "$rc" "read-only directory: status"
+    _is "" "$out" "read-only directory: stdout"
+    [ "$(_snap)" = "$before" ]
+  fi
+}
+
+@test "record: lines it wrote are read back" {
+  _rec 0 split --tripped --subject "$S1" --note "14 bugs"
+  _rec 0 split --clean --subject "$S2"
+  _rec 0 split --tripped --subject "$S3" --note " head x"
+  _status_is split "run=3 rounds=2 allowance=3 next_run=4 kind=recheck"
+  _rlib
+  _scan split
+  _is 0 "$RC" "scan: status"
+  _is "3|2|tripped|$S3||0|0|3|14 bugs|| head x|" "$(_globals)" "scan: globals"
+}

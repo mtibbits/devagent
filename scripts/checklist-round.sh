@@ -8,9 +8,15 @@
 #   checklist-round.sh <issue-dir> <scope> record (--tripped | --clean) [--repo <dir>] [--subject <sha256>] [--note <text>]
 # `status` prints `run=R rounds=N allowance=A next_run=R+1 kind=full|recheck`,
 # then ` prev_head=<commit>` before a review or redmr re-check, and writes
-# nothing.
-# Exits: 0; 2 usage (nothing was read); 1 cannot tell or cannot write (nothing
-# was written); 9, 10 and 11 from the trust and quarantine guards.
+# nothing. `record` appends one `round` line to the checklist's `## Log`
+# through log_append and prints `run=R rounds=N allowance=A`; N includes this
+# run when it tripped.
+# Exits: 0; 3 the cap (record: the run tripped and N >= A); 4 no change
+# (record: the run tripped and its subject is the scope's previous tripped
+# subject; it wins over the cap); 2 usage (nothing was read); 1 cannot tell or
+# cannot write (nothing was written); 9, 10 and 11 from the trust and
+# quarantine guards. The cap and no change are outcomes of a run that was
+# recorded; every other non-zero exit wrote nothing.
 # It starts no python3 and reads no config of its own.
 set -euo pipefail
 PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -157,6 +163,41 @@ if [[ "$verb" == status ]]; then
   exit 0
 fi
 
-# record is not built yet: nothing is written.
-printf 'checklist-round.sh: record is not built yet (%s)\n' "$outcome" >&2
-exit 1
+# ---- record: every failure above and below exits 1 before the line is written -
+
+# The subject. split's is the caller's, checked with the arguments.
+head=""
+case "$scope" in
+  split) ;;
+  improve) _cannot no-plan "the subject of an improve run is not built yet" ;;
+  *) _cannot no-tree "the subject of a review or redmr run is not built yet" ;;
+esac
+
+# A run is this call; a round is a run that tripped. N is recounted from the
+# Log, never taken from a line. No change: a tripped run whose subject is the
+# subject of the scope's previous tripped run.
+run=$(( ROUND_RUNS + 1 ))
+rounds=$ROUND_TRIPPED
+unchanged=0
+if [[ "$outcome" == tripped ]]; then
+  rounds=$(( rounds + 1 ))
+  if [[ -n "$ROUND_PREV_SUBJECT" && "$subject" == "$ROUND_PREV_SUBJECT" ]]; then unchanged=1; fi
+fi
+
+msg="$scope run $run; $outcome; rounds $rounds/$allowance; subject $subject"
+if [[ -n "$note" ]]; then msg+="; $note"; fi
+if (( unchanged )); then msg+="; unchanged"; fi
+if [[ -n "$head" ]]; then msg+="; head $head"; fi
+
+# Called bare: under `||` or `if` a failure inside log_append would not stop it.
+log_append "$issue_dir" round "$msg"
+printf 'run=%s rounds=%s allowance=%s\n' "$run" "$rounds" "$allowance"
+
+# The run is recorded. No change wins over the cap.
+rc=0
+if (( unchanged )); then
+  rc=4
+elif [[ "$outcome" == tripped ]] && (( rounds >= allowance )); then
+  rc=3
+fi
+exit "$rc"
