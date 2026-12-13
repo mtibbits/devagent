@@ -1082,6 +1082,20 @@ _plan_size() { echo "$(( $(wc -c < "$D/imPlan.md") ))"; }
   [ "$(sha256sum < "$CK")" != "$ck" ]
 }
 
+@test "improve subject: a line is read as far as its first NUL byte" {
+  # bash holds no NUL: the rest of that line is not hashed, and the next line is.
+  local want
+  want="$(_sha_of '# P\n\n## Tasks\n- t1\n- t2\n')"
+  _plan '# P\n\n## Tasks\n- t1\0 after\n- t2\n'
+  _is 31 "$(_plan_size)" "the plan holds the NUL"
+  _subj_is "$want" "a NUL in a line"
+  _plan '# P\n\n## Tasks\n- t1\0 edited\n- t2\n'
+  _subj_is "$want" "an edit after the NUL"
+  _plan '# P\n\n## Tasks\n- t1\0 after\n- t3\n'
+  _subj_is "$(_sha_of '# P\n\n## Tasks\n- t1\n- t3\n')" "an edit of the next line"
+  [ "$SUBJ" != "$want" ]
+}
+
 @test "improve: a tripped re-run whose only change is an appended triage section exits 4 at run 2" {
   local one='\n## Improvements\n- [merge] one\n'
   _plan "$BASE"

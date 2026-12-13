@@ -20,7 +20,8 @@
 # quarantine guards. The cap and no change are outcomes of a run that was
 # recorded; every other non-zero exit wrote nothing. Once the line is written
 # the exit is 0, 3 or 4, even when stdout cannot be written.
-# It starts no python3 and reads no config of its own.
+# With no trust policy it starts no python3 (the trust guard reads a policy
+# with one), and it reads no config of its own.
 set -euo pipefail
 # --repo alone names the tree: an exported GIT_DIR overrides `git -C`. And no
 # ceiling: one at the root would hide the devdoc's repository from a call made

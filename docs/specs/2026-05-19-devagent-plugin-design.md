@@ -1343,7 +1343,8 @@ redmr.
 
   Triage that a loop appends therefore never changes the subject, a Task edit
   does, and a CRLF copy of the plan gives the same subject. Code fences are
-  not parsed, and a plan with no line left hashes as no bytes.
+  not parsed, and a plan with no line left hashes as no bytes. A line is read
+  as far as its first NUL byte, so an edit after one on that line is not seen.
 - **review and redmr:** the sha256 of the records of
 
       git -C <repo> ls-tree -r -z --full-tree HEAD
@@ -1370,9 +1371,10 @@ redmr.
   #970 defines what it hashes.
 
 There is no subject when it cannot be computed: `imPlan.md` is missing or
-unreadable (improve); `--repo` is not a git work tree, or `HEAD` names no
-commit (review, redmr). `record` then exits 1 and writes nothing, and a failed
-read is never hashed as empty. Removing the devdoc's records reads the listing
+unreadable (improve); `--repo` is not a git work tree, `HEAD` names no commit,
+the listing fails, or the devdoc cannot be named or its path from the
+repository's root cannot be read (review, redmr). `record` then exits 1 and
+writes nothing, and a failed read is never hashed as empty. Removing the devdoc's records reads the listing
 record by record, so the cost of the tree subject is linear in tracked paths
 when the devdoc lives inside the source repo: on a tree of about 20,000
 tracked paths `record` took 2.2 s with the devdoc inside it and 0.08 s with

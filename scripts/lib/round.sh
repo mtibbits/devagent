@@ -186,7 +186,9 @@ round_scan() {
 # last line with no line break is hashed with one; code fences are not parsed.
 # With no line left the subject is the hash of no bytes.
 # In bash alone, in the C locale: the plan's bytes never pass through
-# `$( ... )` or a text tool that could change them.
+# `$( ... )` or a text tool that could change them. One thing is lost: bash
+# holds no NUL byte, so a line is read as far as its first NUL, and an edit
+# after one on that line does not change the subject.
 # Sets ROUND_SUBJECT. Returns 1 (no-plan), with ROUND_SUBJECT empty, when
 # <file> is not a readable regular file or cannot be hashed: a failed read is
 # never hashed as empty.
