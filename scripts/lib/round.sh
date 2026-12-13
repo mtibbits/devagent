@@ -258,7 +258,10 @@ round_subject_plan() {
 # active.sh is not loaded. Cannot tell is never read as nothing to remove, and
 # a failed listing is never hashed.
 round_subject_tree() {
-  local LC_ALL=C repo="${1-}" devdoc="${2-}" git="${DEVAGENT_GIT:-git}"
+  # No CDPATH here: under one with a `.` entry bash's cd prints the directory
+  # it chose for a relative name, such as the `.git` git gives for a main work
+  # tree, and _active_common_root would hand back two lines for one path.
+  local LC_ALL=C CDPATH="" repo="${1-}" devdoc="${2-}" git="${DEVAGENT_GIT:-git}"
   local inside head c_repo c_dev hash rec prefix=""
   ROUND_SUBJECT="" ROUND_HEAD="" ROUND_ERR_ID="" ROUND_ERR_TEXT=""
   _round_err no-tree "--repo is not a git work tree, HEAD names no commit there, or its tree could not be read"

@@ -1516,7 +1516,7 @@ _all_sha() { git -C "$1" ls-tree -r -z --full-tree HEAD | sha256sum | cut -d' ' 
   _is "" "$ROUND_SUBJECT" "empty devdoc: subject"
 }
 
-@test "tree subject: an exported GIT_DIR or GIT_WORK_TREE does not replace --repo" {
+@test "tree subject: an exported GIT_DIR, GIT_WORK_TREE or GIT_COMMON_DIR does not replace --repo" {
   local s1 o="$BATS_TEST_TMPDIR/other"
   _repo
   s1="$(_src_sha)"
@@ -1531,6 +1531,36 @@ _all_sha() { git -C "$1" ls-tree -r -z --full-tree HEAD | sha256sum | cut -d' ' 
   run --separate-stderr env GIT_WORK_TREE="$o" "$CR" "$D" redmr record --tripped --repo "$TOP"
   [ "$status" -eq 0 ] || { echo "GIT_WORK_TREE: rc=$status out=$output err=$stderr" >&2; return 1; }
   _last_is "redmr run 1; tripped; rounds 1/3; subject $s1; head $(_head)"
+  run --separate-stderr env GIT_COMMON_DIR="$o/.git" "$CR" "$D" review record --tripped --repo "$TOP"
+  [ "$status" -eq 4 ] || { echo "GIT_COMMON_DIR: rc=$status out=$output err=$stderr" >&2; return 1; }
+  _last_is "review run 2; tripped; rounds 2/3; subject $s1; unchanged; head $(_head)"
+}
+
+@test "tree subject: an exported CDPATH does not keep the devdoc's records" {
+  local s1 rc=0
+  _repo
+  s1="$(_src_sha)"
+  [ "$s1" != "$(_all_sha "$TOP")" ]
+  # Under a CDPATH with a `.` entry bash's cd prints the directory it chose
+  # for a relative name, and git names the common directory of a main work
+  # tree `.git`. Two lines where one path is read would compare unequal, and
+  # nothing would be removed.
+  run --separate-stderr env CDPATH=. "$CR" "$D" review record --tripped --repo "$TOP"
+  [ "$status" -eq 0 ] || { echo "CDPATH=.: rc=$status out=$output err=$stderr" >&2; return 1; }
+  _last_is "review run 1; tripped; rounds 1/3; subject $s1; head $(_head)"
+  _commit "devdoc only" devdoc/Issue-7/checklist.md
+  run --separate-stderr env CDPATH=. "$CR" "$D" review record --tripped --repo "$TOP"
+  [ "$status" -eq 4 ] || { echo "CDPATH=., devdoc only: rc=$status out=$output err=$stderr" >&2; return 1; }
+  _last_is "review run 2; tripped; rounds 2/3; subject $s1; unchanged; head $(_head)"
+  # A bare relative --repo, named from its parent: the first cd is the one
+  # that would print.
+  run --separate-stderr env CDPATH=. bash -c 'cd "$1" && "$2" "$3" review record --tripped --repo "$4"' _ "$(dirname "$TOP")" "$CR" "$D" "$(basename "$TOP")"
+  [ "$status" -eq 4 ] || { echo "CDPATH=., relative --repo: rc=$status out=$output err=$stderr" >&2; return 1; }
+  _last_is "review run 3; tripped; rounds 3/3; subject $s1; unchanged; head $(_head)"
+  # The library does not lean on its caller's CDPATH either.
+  _rlib
+  CDPATH=. round_subject_tree "$TOP" "$DEVDOC" || rc=$?
+  _is "0 $s1" "$rc $ROUND_SUBJECT" "sourced, CDPATH set"
 }
 
 @test "library: round_subject_tree without active.sh returns 1 with id no-tree" {
