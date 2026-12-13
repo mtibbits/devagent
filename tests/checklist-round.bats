@@ -361,42 +361,18 @@ _globals() {
   for (( i = 0; i < 40; i++ )); do two40+=$'\xc3\xa9'; done
   two41="$two40"$'\xc3\xa9'
 
-  run round_note_ok "14 bugs"
-  [ "$status" -eq 0 ]
-  run round_note_ok "$n80"
-  [ "$status" -eq 0 ]
-  run round_note_ok " head x"
-  [ "$status" -eq 0 ]
-  run round_note_ok $'caf\xc3\xa9'
-  [ "$status" -eq 0 ]
-  run round_note_ok "$two40"
-  [ "$status" -eq 0 ]
-  run round_note_ok "unchanged "
-  [ "$status" -eq 0 ]
-
-  run round_note_ok ""
-  [ "$status" -eq 1 ]
+  local t
+  local -a good=("14 bugs" "$n80" " head x" $'caf\xc3\xa9' "$two40" "unchanged ")
+  local -a bad=("" "$n81" "$two41" "a;b" $'a\tb' $'a\nb' $'a\rb' $'a\x7fb' "   " "unchanged" "head abc")
+  for t in "${good[@]}"; do
+    run round_note_ok "$t"
+    _is 0 "$status" "a note that is allowed [$t]"
+  done
+  for t in "${bad[@]}"; do
+    run round_note_ok "$t"
+    _is 1 "$status" "a note that is refused [$t]"
+  done
   run round_note_ok
-  [ "$status" -eq 1 ]
-  run round_note_ok "$n81"
-  [ "$status" -eq 1 ]
-  run round_note_ok "$two41"
-  [ "$status" -eq 1 ]
-  run round_note_ok "a;b"
-  [ "$status" -eq 1 ]
-  run round_note_ok $'a\tb'
-  [ "$status" -eq 1 ]
-  run round_note_ok $'a\nb'
-  [ "$status" -eq 1 ]
-  run round_note_ok $'a\rb'
-  [ "$status" -eq 1 ]
-  run round_note_ok $'a\x7fb'
-  [ "$status" -eq 1 ]
-  run round_note_ok "   "
-  [ "$status" -eq 1 ]
-  run round_note_ok "unchanged"
-  [ "$status" -eq 1 ]
-  run round_note_ok "head abc"
   [ "$status" -eq 1 ]
   [ -z "$output" ]
   # The rule counts bytes in the C locale and hands the caller's locale back.
@@ -426,11 +402,11 @@ _append() {
 
 # _refused <id> [<arg>...]: the script, called with exactly those arguments,
 # exits 2 with the refusal <id> first on stderr and the two interface lines
-# after it, prints nothing on stdout and writes nothing.
+# after it, prints nothing on stdout and writes nothing: the tree is still
+# SNAP, the snapshot its test took, so one snapshot serves every refusal.
 _refused() {
-  local id="$1" before
+  local id="$1"
   shift
-  before="$(_snap)"
   run --separate-stderr "$CR" "$@"
   [ "$status" -eq 2 ] || { echo "[$*]: rc=$status err=$stderr" >&2; return 1; }
   [[ "${stderr_lines[0]}" == "checklist-round.sh: refused ($id): "* ]] || { echo "[$*]: want $id, err=$stderr" >&2; return 1; }
@@ -438,7 +414,7 @@ _refused() {
   [ "${stderr_lines[2]}" = "$U2" ] || { echo "[$*]: err=$stderr" >&2; return 1; }
   [ "${#stderr_lines[@]}" -eq 3 ] || { echo "[$*]: err=$stderr" >&2; return 1; }
   [ -z "$output" ] || { echo "[$*]: out=$output" >&2; return 1; }
-  [ "$(_snap)" = "$before" ] || { echo "[$*]: wrote before refusing" >&2; return 1; }
+  [ "$(_snap)" = "$SNAP" ] || { echo "[$*]: wrote before refusing" >&2; return 1; }
 }
 
 # _cannot <id> <script> <scope> <verb> [<arg>...]: <script> on Issue-7 exits 1
@@ -469,20 +445,24 @@ _status_is() {
 }
 
 # _grant_tree <body of question_grant_total>: a copy of the script and its
-# libraries whose grant reader is that stand-in. Sets TREE_CR.
+# libraries whose grant reader is that stand-in. The copy is made once for a
+# test; each call appends its stand-in, and the last definition wins. Sets
+# TREE_CR.
 _grant_tree() {
   local t="$BATS_TEST_TMPDIR/tree"
-  rm -rf "$t"
-  mkdir -p "$t/scripts/lib"
-  cp "$CR" "$t/scripts/"
-  cp "$L"/*.sh "$t/scripts/lib/"
+  if [ ! -d "$t" ]; then
+    mkdir -p "$t/scripts/lib"
+    cp "$CR" "$t/scripts/"
+    cp "$L"/*.sh "$t/scripts/lib/"
+  fi
   printf '\nquestion_grant_total() { %s; }\n' "$1" >> "$t/scripts/lib/question-actions.sh"
   TREE_CR="$t/scripts/checklist-round.sh"
 }
 
 @test "usage: each bad call exits 2 and writes nothing" {
-  local n81
+  local n81 SNAP
   printf -v n81 '%081d' 0
+  SNAP="$(_snap)"
   _refused args
   _refused args "$D"
   _refused args "$D" improve
@@ -535,19 +515,14 @@ _grant_tree() {
   # Usage comes before the guards: a bad call exits 2 on a quarantined
   # directory too.
   printf 'devagent-quarantine 1\nkey github:github.com/acme/widgets#7\nreason screen\nevent ? ?\n' > "$D/QUARANTINE"
+  SNAP="$(_snap)"
   _refused verb "$D" improve count
   _refused flag "$D" split record --bogus
 }
 
 @test "status: no round lines prints run=0 rounds=0 allowance=3 next_run=1 kind=full and writes nothing" {
-  local before scope
-  before="$(_snap)"
-  _round improve status
-  [ "$status" -eq 0 ]
-  [ "$output" = "run=0 rounds=0 allowance=3 next_run=1 kind=full" ]
-  [ -z "$stderr" ]
-  [ "$(_snap)" = "$before" ]
-  for scope in review redmr split; do
+  local scope
+  for scope in improve review redmr split; do
     _status_is "$scope" "run=0 rounds=0 allowance=3 next_run=1 kind=full"
   done
 }
@@ -1155,13 +1130,15 @@ _repo() {
   _commit first src devdoc devdocs.txt
 }
 
-# _commit <message> <path>...: add those paths of TOP by name, and commit.
-_commit() {
-  local m="$1"
-  shift
-  _git -C "$TOP" add -- "$@"
-  _git -C "$TOP" commit -q -m "$m"
+# _commit_in <dir> <message> <path>...: add those paths of the work tree at
+# <dir> by name, and commit. _commit <message> <path>... is that for TOP.
+_commit_in() {
+  local d="$1" m="$2"
+  shift 2
+  _git -C "$d" add -- "$@"
+  _git -C "$d" commit -q -m "$m"
 }
+_commit() { _commit_in "$TOP" "$@"; }
 
 # _head [<dir>]: the commit HEAD names there.
 _head() { git -C "${1:-$TOP}" rev-parse HEAD; }
@@ -1218,8 +1195,7 @@ _all_sha() { git -C "$1" ls-tree -r -z --full-tree HEAD | sha256sum | cut -d' ' 
 
   # Commits made in the linked worktree: devdoc only, then empty.
   printf 'a note\n' > "$wt/devdoc/Issue-7/notes.md"
-  _git -C "$wt" add -- devdoc/Issue-7/notes.md
-  _git -C "$wt" commit -q -m "devdoc only"
+  _commit_in "$wt" "devdoc only" devdoc/Issue-7/notes.md
   [ "$(_head "$wt")" != "$(_head)" ]
   _rec 4 redmr --tripped --repo "$wt"
   _last_is "redmr run 3; tripped; rounds 3/3; subject $s1; unchanged; head $(_head "$wt")"
@@ -1229,8 +1205,7 @@ _all_sha() { git -C "$1" ls-tree -r -z --full-tree HEAD | sha256sum | cut -d' ' 
 
   # A source commit there moves it; the main work tree still has the old one.
   printf 'changed\n' > "$wt/src/b.txt"
-  _git -C "$wt" add -- src/b.txt
-  _git -C "$wt" commit -q -m "a source change"
+  _commit_in "$wt" "a source change" src/b.txt
   [ "$(_src_sha "$wt")" != "$s1" ]
   _rec 3 redmr --tripped --repo "$wt"
   _last_is "redmr run 5; tripped; rounds 5/3; subject $(_src_sha "$wt"); head $(_head "$wt")"
@@ -1246,8 +1221,7 @@ _all_sha() { git -C "$1" ls-tree -r -z --full-tree HEAD | sha256sum | cut -d' ' 
   mkdir "$SRC/dd"
   printf 'one\n' > "$SRC/a file.txt"
   printf 'two\n' > "$SRC/dd/file"
-  _git -C "$SRC" add -- "a file.txt" dd/file
-  _git -C "$SRC" commit -q -m first
+  _commit_in "$SRC" first "a file.txt" dd/file
   s1="$(_all_sha "$SRC")"
   _rec 0 review --tripped --repo "$SRC"
   _last_is "review run 1; tripped; rounds 1/3; subject $s1; head $(_head "$SRC")"
@@ -1258,15 +1232,13 @@ _all_sha() { git -C "$1" ls-tree -r -z --full-tree HEAD | sha256sum | cut -d' ' 
   mkdir -p "$other/dd/Issue-7"
   printf '%s\n' '- [~]  5. improve' '' '## Log' > "$other/dd/Issue-7/checklist.md"
   _git -C "$other" init -q -b main
-  _git -C "$other" add -- dd/Issue-7/checklist.md
-  _git -C "$other" commit -q -m first
+  _commit_in "$other" first dd/Issue-7/checklist.md
   _is "dd/" "$(git -C "$other/dd" rev-parse --show-prefix)" "the devdoc's prefix in its own repository"
   D="$other/dd/Issue-7" CK="$other/dd/Issue-7/checklist.md"
   _rec 0 review --tripped --repo "$SRC"
   _last_is "review run 1; tripped; rounds 1/3; subject $s1; head $(_head "$SRC")"
   printf 'changed\n' > "$SRC/dd/file"
-  _git -C "$SRC" add -- dd/file
-  _git -C "$SRC" commit -q -m "dd/file changed"
+  _commit_in "$SRC" "dd/file changed" dd/file
   [ "$(_all_sha "$SRC")" != "$s1" ]
   _rec 0 review --tripped --repo "$SRC"
   _last_is "review run 2; tripped; rounds 2/3; subject $(_all_sha "$SRC"); head $(_head "$SRC")"
@@ -1276,14 +1248,12 @@ _all_sha() { git -C "$1" ls-tree -r -z --full-tree HEAD | sha256sum | cut -d' ' 
   _log
   printf 'the issue\n' > "$D/issue.md"
   _git -C "$DEVDOC" init -q -b main
-  _git -C "$DEVDOC" add -- Issue-7/issue.md Issue-7/checklist.md
-  _git -C "$DEVDOC" commit -q -m first
+  _commit_in "$DEVDOC" first Issue-7/issue.md Issue-7/checklist.md
   s1="$(_all_sha "$DEVDOC")"
   _rec 0 redmr --tripped --repo "$DEVDOC"
   _last_is "redmr run 1; tripped; rounds 1/3; subject $s1; head $(_head "$DEVDOC")"
   printf 'the issue, edited\n' > "$D/issue.md"
-  _git -C "$DEVDOC" add -- Issue-7/issue.md
-  _git -C "$DEVDOC" commit -q -m "issue.md changed"
+  _commit_in "$DEVDOC" "issue.md changed" Issue-7/issue.md
   [ "$(_all_sha "$DEVDOC")" != "$s1" ]
   _rec 0 redmr --tripped --repo "$DEVDOC"
   _last_is "redmr run 2; tripped; rounds 2/3; subject $(_all_sha "$DEVDOC"); head $(_head "$DEVDOC")"
@@ -1367,8 +1337,7 @@ _all_sha() { git -C "$1" ls-tree -r -z --full-tree HEAD | sha256sum | cut -d' ' 
   _git -C "$SRC" init -q -b main
   _cannot no-tree "$CR" review record --tripped --repo "$SRC"
   printf 'one\n' > "$SRC/a.txt"
-  _git -C "$SRC" add -- a.txt
-  _git -C "$SRC" commit -q -m first
+  _commit_in "$SRC" first a.txt
 
   # A bare repository and the .git directory hold the commit and no work tree.
   _git clone -q --bare "$SRC" "$bare"
@@ -1382,9 +1351,10 @@ _all_sha() { git -C "$1" ls-tree -r -z --full-tree HEAD | sha256sum | cut -d' ' 
   # its output and fails. Once with nothing to remove, and once with the
   # devdoc inside the repository, where the records are read one by one.
   local stub="$BATS_TEST_TMPDIR/git-stub"
-  printf '%s\n' '#!/usr/bin/env bash' 'for a; do' \
-    '  if [ "$a" = ls-tree ]; then printf "100644 blob 0000\tpart\0"; exit 1; fi' \
-    'done' 'exec git "$@"' > "$stub"
+  local -a part=('#!/usr/bin/env bash' 'for a; do'
+    '  if [ "$a" = ls-tree ]; then printf "100644 blob 0000\tpart\0"; exit 1; fi'
+    'done' 'exec git "$@"')
+  printf '%s\n' "${part[@]}" > "$stub"
   chmod +x "$stub"
   DEVAGENT_GIT="$stub" _cannot no-tree "$CR" review record --tripped --repo "$SRC"
   mkdir -p "$SRC/dd/Issue-7"
@@ -1408,9 +1378,7 @@ _all_sha() { git -C "$1" ls-tree -r -z --full-tree HEAD | sha256sum | cut -d' ' 
   local rc
   _rlib
   _is "set +o pipefail" "$(shopt -po pipefail)" "this shell's pipefail"
-  printf '%s\n' '#!/usr/bin/env bash' 'for a; do' \
-    '  if [ "$a" = ls-tree ]; then printf "100644 blob 0000\tpart\0"; exit 1; fi' \
-    'done' 'exec git "$@"' > "$stub"
+  printf '%s\n' "${part[@]}" > "$stub"
   rc=0
   DEVAGENT_GIT="$stub" round_subject_tree "$SRC" "$DEVDOC" || rc=$?
   _is "1 no-tree []" "$rc $ROUND_ERR_ID [$ROUND_SUBJECT]" "sourced, nothing to remove"

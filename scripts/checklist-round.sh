@@ -104,19 +104,13 @@ case "$verb" in
           shift
           ;;
         --repo|--subject|--note)
-          # A value is never empty, so a value that is set marks its flag as
-          # given. The value is the next argument as it stands.
-          case "$1" in
-            --repo) [[ -z "$repo" ]] || _refuse repeat ;;
-            --subject) [[ -z "$subject" ]] || _refuse repeat ;;
-            --note) [[ -z "$note" ]] || _refuse repeat ;;
-          esac
+          # Each flag's variable has the flag's name. A value is never empty,
+          # so a value that is set marks its flag as given. The value is the
+          # next argument as it stands.
+          var="${1#--}"
+          [[ -z "${!var}" ]] || _refuse repeat
           [[ $# -ge 2 && -n "$2" ]] || _refuse value
-          case "$1" in
-            --repo) repo="$2" ;;
-            --subject) subject="$2" ;;
-            --note) note="$2" ;;
-          esac
+          printf -v "$var" '%s' "$2"
           shift 2
           ;;
         *) _refuse flag ;;
@@ -158,9 +152,8 @@ if [[ "$verb" == status ]]; then
   kind=full
   if [[ "$ROUND_LAST" == tripped ]] && (( ! ROUND_RESET )); then kind=recheck; fi
   line="run=$ROUND_RUNS rounds=$ROUND_TRIPPED allowance=$allowance next_run=$(( ROUND_RUNS + 1 )) kind=$kind"
-  case "$scope:$kind" in
-    review:recheck|redmr:recheck) line+=" prev_head=$ROUND_LAST_HEAD" ;;
-  esac
+  # The scan gives a head for a review or redmr line and for no other.
+  if [[ "$kind" == recheck && -n "$ROUND_LAST_HEAD" ]]; then line+=" prev_head=$ROUND_LAST_HEAD"; fi
   printf '%s\n' "$line"
   exit 0
 fi

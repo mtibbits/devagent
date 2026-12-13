@@ -86,7 +86,7 @@ round_subject_ok() {
 round_scan() {
   local LC_ALL=C file="${1-}" scope="${2-}" line tail field
   local l_scope l_run l_outcome l_subject l_note l_unchanged l_head
-  local on=0 n=0 stage ok want
+  local on=0 n=0 ok want
   local -a body=()
   local -A seen=()
   ROUND_RUNS=0 ROUND_TRIPPED=0 ROUND_LAST="" ROUND_PREV_SUBJECT="" ROUND_LAST_HEAD=""
@@ -114,28 +114,27 @@ round_scan() {
     if ! [[ "$line" =~ $ROUND_ENTRY_RE ]]; then continue; fi
 
     # The line form, then the optional fields: at most one note, one
-    # `unchanged` and one head, in that order.
+    # `unchanged` and one head, in that order. They are taken off the end, and
+    # what is left is the note: the note rule refuses a `;`, `unchanged` and a
+    # `head ` start, so a field that is repeated, out of order or a damaged
+    # head fails there.
     ok=0
     if [[ "$line" =~ $ROUND_LINE_RE ]]; then
       ok=1
       l_scope="${BASH_REMATCH[1]}" l_run="${BASH_REMATCH[2]}" l_outcome="${BASH_REMATCH[3]}"
       l_subject="${BASH_REMATCH[6]}" tail="${BASH_REMATCH[7]}"
-      l_note="" l_unchanged=0 l_head="" stage=0
-      while [[ -n "$tail" ]]; do
-        tail="${tail#; }"
-        field="${tail%%;*}"
-        tail="${tail:${#field}}"
-        if [[ "$field" == unchanged ]]; then
-          if (( stage >= 2 )); then ok=0; break; fi
-          l_unchanged=1 stage=2
-        elif [[ "$field" == 'head '* ]]; then
-          if (( stage >= 3 )) || ! [[ "$field" =~ $ROUND_HEAD_RE ]]; then ok=0; break; fi
-          l_head="${BASH_REMATCH[1]}" stage=3
-        else
-          if (( stage >= 1 )) || ! round_note_ok "$field"; then ok=0; break; fi
-          l_note="$field" stage=1
-        fi
-      done
+      l_note="" l_unchanged=0 l_head=""
+      field="${tail##*; }"
+      if [[ "$field" =~ $ROUND_HEAD_RE ]]; then
+        l_head="${BASH_REMATCH[1]}" tail="${tail%"; $field"}"
+      fi
+      if [[ "$tail" == *'; unchanged' ]]; then
+        l_unchanged=1 tail="${tail%; unchanged}"
+      fi
+      if [[ -n "$tail" ]]; then
+        l_note="${tail#; }"
+        round_note_ok "$l_note" || ok=0
+      fi
     fi
     if (( ok )); then
       case "$l_scope" in
