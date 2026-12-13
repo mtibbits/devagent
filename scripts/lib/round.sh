@@ -19,8 +19,10 @@
 ROUND_SCOPES='improve|review|redmr|split'
 ROUND_ENTRY_RE='^- [0-9-]+ [0-9:]+  round: '
 ROUND_LINE_RE="^- [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}  round: ($ROUND_SCOPES) run ([1-9][0-9]{0,5}); (tripped|clean); rounds (0|[1-9][0-9]{0,5})/([1-9][0-9]{0,5}); subject ([0-9a-f]{64})((; [^;]+)*)\$"
-# The head field of a review or redmr line: group 1 is the commit.
+# The head field of a review or redmr line (group 1 is the commit), and a
+# commit as git names one.
 ROUND_HEAD_RE='^head ([0-9a-f]{40}|[0-9a-f]{64})$'
+ROUND_COMMIT_RE='^([0-9a-f]{40}|[0-9a-f]{64})$'
 # A reset marker: a Log line whose step name is `redraft` or `revise`, with any
 # message. Group 1 is the name.
 ROUND_RESET_RE='^- [0-9-]+ [0-9:]+  (redraft|revise): '
@@ -226,9 +228,70 @@ round_subject_plan() {
   fi
   hash="${hash%% *}"
   if ! [[ "$hash" =~ $ROUND_SUBJECT_RE ]]; then
-    _round_err no-plan "imPlan.md could not be hashed"
+    _round_err no-plan "imPlan.md is missing or cannot be read"
     return 1
   fi
   ROUND_SUBJECT="$hash"
+  return 0
+}
+
+# round_subject_tree <repo> <devdoc>: the subject of a review or redmr run,
+# and the commit it is recorded at. The subject is the sha256 of
+#   git -C <repo> ls-tree -r -z --full-tree HEAD
+# read as NUL-terminated records, each hashed with its NUL in git's order,
+# with the records under the devdoc directory removed when the devdoc lives
+# inside the source repository. A record's path is the text after its first
+# TAB. The listing is the NUL-record one of the whole tree, so the subject is
+# a function of the tree alone: no configuration changes it, no name is
+# quoted, and a subdirectory as <repo> lists the same records.
+# The devdoc lives inside the source repository when it and <repo> have one
+# git common directory (a linked worktree included) and the devdoc is not the
+# root; the records removed are those whose path starts with the devdoc's path
+# from the root. A devdoc in no repository, in another repository, or at the
+# root removes nothing: git's output is hashed as it comes. So an empty
+# commit, and a commit that changes nothing outside the devdoc, is no change.
+# Removing reads the records in a loop, whose cost grows with the number of
+# tracked paths.
+# Sets ROUND_SUBJECT and ROUND_HEAD. Returns 1 (no-tree), with both empty, when
+# it cannot tell: <repo> is not a git work tree, HEAD names no commit, the
+# listing fails, the devdoc is in <repo>'s repository and its path from the
+# root cannot be read, or active.sh is not loaded. Cannot tell is never read
+# as nothing to remove, and a failed listing is never hashed.
+round_subject_tree() {
+  local LC_ALL=C repo="${1-}" devdoc="${2-}" git="${DEVAGENT_GIT:-git}"
+  local inside head c_repo c_dev hash rec prefix=""
+  ROUND_SUBJECT="" ROUND_HEAD="" ROUND_ERR_ID="" ROUND_ERR_TEXT=""
+  _round_err no-tree "--repo is not a git work tree, HEAD names no commit there, or its tree could not be read"
+  if ! declare -F _active_common_root > /dev/null; then return 1; fi
+  if ! inside="$("$git" -C "$repo" rev-parse --is-inside-work-tree 2>/dev/null)"; then return 1; fi
+  if [[ "$inside" != true ]]; then return 1; fi
+  if ! head="$("$git" -C "$repo" rev-parse --verify -q 'HEAD^{commit}' 2>/dev/null)"; then return 1; fi
+  if ! [[ "$head" =~ $ROUND_COMMIT_RE ]]; then return 1; fi
+
+  # The devdoc's path from the root, when it is in <repo>'s repository.
+  if ! c_repo="$(_active_common_root "$repo")"; then return 1; fi
+  if c_dev="$(_active_common_root "$devdoc")" && [[ "$c_dev" -ef "$c_repo" ]]; then
+    if ! prefix="$("$git" -C "$devdoc" rev-parse --show-prefix 2>/dev/null)"; then return 1; fi
+  fi
+
+  # pipefail, inside the substitution only, makes git's failure this one's.
+  if [[ -z "$prefix" ]]; then
+    if ! hash="$(
+      set -o pipefail
+      "$git" -C "$repo" ls-tree -r -z --full-tree HEAD 2>/dev/null | sha256sum
+    )"; then return 1; fi
+  else
+    if ! hash="$(
+      set -o pipefail
+      "$git" -C "$repo" ls-tree -r -z --full-tree HEAD 2>/dev/null | {
+        while IFS= read -r -d '' rec; do
+          if [[ "${rec#*$'\t'}" != "$prefix"* ]]; then printf '%s\0' "$rec"; fi
+        done
+      } | sha256sum
+    )"; then return 1; fi
+  fi
+  hash="${hash%% *}"
+  if ! [[ "$hash" =~ $ROUND_SUBJECT_RE ]]; then return 1; fi
+  ROUND_SUBJECT="$hash" ROUND_HEAD="$head" ROUND_ERR_ID="" ROUND_ERR_TEXT=""
   return 0
 }

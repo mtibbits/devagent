@@ -10,7 +10,9 @@
 # then ` prev_head=<commit>` before a review or redmr re-check, and writes
 # nothing. `record` appends one `round` line to the checklist's `## Log`
 # through log_append and prints `run=R rounds=N allowance=A`; N includes this
-# run when it tripped.
+# run when it tripped. The subject of the run is computed here for improve
+# (the plan), review and redmr (the tree at --repo, whose line also carries
+# the commit); split's caller passes it.
 # Exits: 0; 3 the cap (record: the run tripped and N >= A); 4 no change
 # (record: the run tripped and its subject is the scope's previous tripped
 # subject; it wins over the cap); 2 usage (nothing was read); 1 cannot tell or
@@ -145,9 +147,7 @@ round_scan "$issue_dir/checklist.md" "$scope" || _cannot "$ROUND_ERR_ID" "$ROUND
 # The allowance is 3 plus the scope's grants, read through the one grant
 # reader and never a regex here. Its status is captured, and its output is a
 # count before it reaches arithmetic.
-if grants="$(question_grant_total "$issue_dir" "$scope")"; then
-  _count_ok "$grants" || _cannot grants "the grant reader did not print a count"
-else
+if ! grants="$(question_grant_total "$issue_dir" "$scope")" || ! _count_ok "$grants"; then
   _cannot grants "the grants of the scope could not be read"
 fi
 allowance=$(( 3 + 10#$grants ))
@@ -166,7 +166,7 @@ fi
 # ---- record: every failure above and below exits 1 before the line is written -
 
 # The subject. split's is the caller's, checked with the arguments; the others
-# are computed here.
+# are computed here. A review or redmr run also records the commit it ran at.
 head=""
 case "$scope" in
   split) ;;
@@ -174,7 +174,10 @@ case "$scope" in
     round_subject_plan "$issue_dir/imPlan.md" || _cannot "$ROUND_ERR_ID" "$ROUND_ERR_TEXT"
     subject="$ROUND_SUBJECT"
     ;;
-  *) _cannot no-tree "the subject of a review or redmr run is not built yet" ;;
+  *)
+    round_subject_tree "$repo" "$(dirname -- "$issue_dir")" || _cannot "$ROUND_ERR_ID" "$ROUND_ERR_TEXT"
+    subject="$ROUND_SUBJECT" head="$ROUND_HEAD"
+    ;;
 esac
 
 # A run is this call; a round is a run that tripped. N is recounted from the

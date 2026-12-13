@@ -692,6 +692,24 @@ _grant_tree() {
     [ "$status" -eq 0 ] || { echo "$scope status: rc=$status err=$stderr" >&2; return 1; }
     _is 0 "$(wc -l < "$log" | tr -d ' ')" "$scope status: python3 starts"
   done
+  # record, for each scope: the plan subject, the tree subject with the loop
+  # over the devdoc's records, and the caller's subject.
+  _repo
+  _plan "$BASE"
+  local -a calls=(
+    "improve --tripped --note x"
+    "review --tripped --repo $TOP"
+    "redmr --clean --repo $TOP"
+    "split --tripped --subject $S1"
+  )
+  for scope in "${calls[@]}"; do
+    # shellcheck disable=SC2086  # the words of one call
+    set -- $scope
+    PATH="$bin:$PATH" run --separate-stderr "$CR" "$D" "$1" record "${@:2}"
+    [ "$status" -eq 0 ] || { echo "record $scope: rc=$status err=$stderr" >&2; return 1; }
+    _is 0 "$(wc -l < "$log" | tr -d ' ')" "record $scope: python3 starts"
+  done
+  _is 4 "$(grep -c '  round: ' "$CK")" "the four runs were recorded"
 }
 
 # ---- record: the line, the cap and no change (scope split) --------------------
@@ -1091,4 +1109,384 @@ _plan_size() { echo "$(( $(wc -c < "$D/imPlan.md") ))"; }
   # Control: the same plan, readable, is recorded.
   _rec 0 improve --tripped
   _last_is "improve run 1; tripped; rounds 1/3; subject $BASE_SUBJECT"
+}
+
+# ---- the tree subject and the head (review, redmr) ----------------------------
+
+# _git <arg>...: git as the fixture's committer.
+_git() { git -c user.email=t@example.com -c user.name=Test "$@"; }
+
+# _repo: a repository at $BATS_TEST_TMPDIR whose first commit tracks the toy
+# source, the toy devdoc and devdocs.txt, each added by name. One source name
+# holds a space; devdocs.txt starts like the devdoc and is not under it. Sets
+# TOP. (hold-fixture's _tree is another thing: a copy of scripts/.)
+_repo() {
+  TOP="$BATS_TEST_TMPDIR"
+  _git -C "$TOP" init -q -b main
+  printf 'one\n' > "$SRC/a file.txt"
+  printf 'two\n' > "$SRC/b.txt"
+  printf 'not under the devdoc\n' > "$TOP/devdocs.txt"
+  _commit first src devdoc devdocs.txt
+}
+
+# _commit <message> <path>...: add those paths of TOP by name, and commit.
+_commit() {
+  local m="$1"
+  shift
+  _git -C "$TOP" add -- "$@"
+  _git -C "$TOP" commit -q -m "$m"
+}
+
+# _head [<dir>]: the commit HEAD names there.
+_head() { git -C "${1:-$TOP}" rev-parse HEAD; }
+
+# _src_sha [<dir>]: what the subject must be when the devdoc is TOP's devdoc/:
+# git's own listing of devdocs.txt and the records under src, which are all
+# the others, in the order of the whole listing.
+_src_sha() { git -C "${1:-$TOP}" ls-tree -r -z --full-tree HEAD -- devdocs.txt src | sha256sum | cut -d' ' -f1; }
+
+# _all_sha <dir>: the hash of git's whole listing there.
+_all_sha() { git -C "$1" ls-tree -r -z --full-tree HEAD | sha256sum | cut -d' ' -f1; }
+
+@test "tree subject: a devdoc-only commit and an empty commit keep it, a source change moves it" {
+  local s1 h1
+  _repo
+  s1="$(_src_sha)" h1="$(_head)"
+  [ "$s1" != "$(_all_sha "$TOP")" ]
+  _rec 0 review --tripped --repo "$TOP"
+  [ "$output" = "run=1 rounds=1 allowance=3" ]
+  _last_is "review run 1; tripped; rounds 1/3; subject $s1; head $h1"
+
+  _git -C "$TOP" commit -q --allow-empty -m empty
+  [ "$(_head)" != "$h1" ]
+  _rec 4 review --tripped --repo "$TOP"
+  _last_is "review run 2; tripped; rounds 2/3; subject $s1; unchanged; head $(_head)"
+
+  # The checklist as the two runs left it: a commit of that file alone.
+  _commit "devdoc only" devdoc/Issue-7/checklist.md
+  _rec 4 review --tripped --repo "$TOP"
+  [ "$output" = "run=3 rounds=3 allowance=3" ]
+  _last_is "review run 3; tripped; rounds 3/3; subject $s1; unchanged; head $(_head)"
+
+  printf 'changed\n' > "$SRC/b.txt"
+  _commit "a source change" src/b.txt
+  [ "$(_src_sha)" != "$s1" ]
+  _rec 3 review --tripped --repo "$TOP"
+  [ "$output" = "run=4 rounds=4 allowance=3" ]
+  _last_is "review run 4; tripped; rounds 4/3; subject $(_src_sha); head $(_head)"
+}
+
+@test "tree subject: a linked worktree gives the same subject, also for the repository that holds the devdoc" {
+  local s1 wt="$DA_HOME/wt"
+  _repo
+  s1="$(_src_sha)"
+  _rec 0 redmr --tripped --repo "$TOP"
+  _last_is "redmr run 1; tripped; rounds 1/3; subject $s1; head $(_head)"
+
+  # A linked worktree of the same commit. The devdoc stays in the main work
+  # tree, whose repository the linked one shares.
+  _git -C "$TOP" worktree add -q -b linked "$wt"
+  _is "$(_head)" "$(_head "$wt")" "the linked worktree's commit"
+  _rec 4 redmr --tripped --repo "$wt"
+  _last_is "redmr run 2; tripped; rounds 2/3; subject $s1; unchanged; head $(_head "$wt")"
+
+  # Commits made in the linked worktree: devdoc only, then empty.
+  printf 'a note\n' > "$wt/devdoc/Issue-7/notes.md"
+  _git -C "$wt" add -- devdoc/Issue-7/notes.md
+  _git -C "$wt" commit -q -m "devdoc only"
+  [ "$(_head "$wt")" != "$(_head)" ]
+  _rec 4 redmr --tripped --repo "$wt"
+  _last_is "redmr run 3; tripped; rounds 3/3; subject $s1; unchanged; head $(_head "$wt")"
+  _git -C "$wt" commit -q --allow-empty -m empty
+  _rec 4 redmr --tripped --repo "$wt"
+  _last_is "redmr run 4; tripped; rounds 4/3; subject $s1; unchanged; head $(_head "$wt")"
+
+  # A source commit there moves it; the main work tree still has the old one.
+  printf 'changed\n' > "$wt/src/b.txt"
+  _git -C "$wt" add -- src/b.txt
+  _git -C "$wt" commit -q -m "a source change"
+  [ "$(_src_sha "$wt")" != "$s1" ]
+  _rec 3 redmr --tripped --repo "$wt"
+  _last_is "redmr run 5; tripped; rounds 5/3; subject $(_src_sha "$wt"); head $(_head "$wt")"
+  _rec 3 redmr --tripped --repo "$TOP"
+  _last_is "redmr run 6; tripped; rounds 6/3; subject $s1; head $(_head)"
+}
+
+@test "tree subject: nothing is removed when the devdoc is in another repository or is the repository root" {
+  local other="$BATS_TEST_TMPDIR/other" s1
+  # A devdoc in no repository (when the test's own directory is in none): the
+  # subject is the hash of git's whole listing.
+  _git -C "$SRC" init -q -b main
+  mkdir "$SRC/dd"
+  printf 'one\n' > "$SRC/a file.txt"
+  printf 'two\n' > "$SRC/dd/file"
+  _git -C "$SRC" add -- "a file.txt" dd/file
+  _git -C "$SRC" commit -q -m first
+  s1="$(_all_sha "$SRC")"
+  _rec 0 review --tripped --repo "$SRC"
+  _last_is "review run 1; tripped; rounds 1/3; subject $s1; head $(_head "$SRC")"
+
+  # The devdoc is the dd/ subdirectory of a second repository, so its prefix
+  # there is dd/, and the source tracks a dd/file of its own: that record
+  # stays, and a commit changing it moves the subject.
+  mkdir -p "$other/dd/Issue-7"
+  printf '%s\n' '- [~]  5. improve' '' '## Log' > "$other/dd/Issue-7/checklist.md"
+  _git -C "$other" init -q -b main
+  _git -C "$other" add -- dd/Issue-7/checklist.md
+  _git -C "$other" commit -q -m first
+  _is "dd/" "$(git -C "$other/dd" rev-parse --show-prefix)" "the devdoc's prefix in its own repository"
+  D="$other/dd/Issue-7" CK="$other/dd/Issue-7/checklist.md"
+  _rec 0 review --tripped --repo "$SRC"
+  _last_is "review run 1; tripped; rounds 1/3; subject $s1; head $(_head "$SRC")"
+  printf 'changed\n' > "$SRC/dd/file"
+  _git -C "$SRC" add -- dd/file
+  _git -C "$SRC" commit -q -m "dd/file changed"
+  [ "$(_all_sha "$SRC")" != "$s1" ]
+  _rec 0 review --tripped --repo "$SRC"
+  _last_is "review run 2; tripped; rounds 2/3; subject $(_all_sha "$SRC"); head $(_head "$SRC")"
+
+  # A repository whose root is the devdoc: nothing is removed there either.
+  D="$DEVDOC/Issue-7" CK="$DEVDOC/Issue-7/checklist.md"
+  _log
+  printf 'the issue\n' > "$D/issue.md"
+  _git -C "$DEVDOC" init -q -b main
+  _git -C "$DEVDOC" add -- Issue-7/issue.md Issue-7/checklist.md
+  _git -C "$DEVDOC" commit -q -m first
+  s1="$(_all_sha "$DEVDOC")"
+  _rec 0 redmr --tripped --repo "$DEVDOC"
+  _last_is "redmr run 1; tripped; rounds 1/3; subject $s1; head $(_head "$DEVDOC")"
+  printf 'the issue, edited\n' > "$D/issue.md"
+  _git -C "$DEVDOC" add -- Issue-7/issue.md
+  _git -C "$DEVDOC" commit -q -m "issue.md changed"
+  [ "$(_all_sha "$DEVDOC")" != "$s1" ]
+  _rec 0 redmr --tripped --repo "$DEVDOC"
+  _last_is "redmr run 2; tripped; rounds 2/3; subject $(_all_sha "$DEVDOC"); head $(_head "$DEVDOC")"
+}
+
+@test "tree subject: configuration, a non-ASCII name and a subdirectory as --repo do not move it" {
+  local s1 name=$'caf\xc3\xa9 notes.md'
+  _repo
+  s1="$(_src_sha)"
+  _rec 0 review --tripped --repo "$TOP"
+  _last_is "review run 1; tripped; rounds 1/3; subject $s1; head $(_head)"
+  _git -C "$TOP" config core.quotePath false
+  _rec 4 review --tripped --repo "$TOP"
+  _last_is "review run 2; tripped; rounds 2/3; subject $s1; unchanged; head $(_head)"
+
+  # A devdoc-only commit of a file whose name is not ASCII, read with
+  # core.quotePath off and on.
+  printf 'notes\n' > "$D/$name"
+  _commit "notes" "devdoc/Issue-7/$name"
+  _rec 4 review --tripped --repo "$TOP"
+  _last_is "review run 3; tripped; rounds 3/3; subject $s1; unchanged; head $(_head)"
+  _git -C "$TOP" config core.quotePath true
+  _rec 4 review --tripped --repo "$TOP"
+  _last_is "review run 4; tripped; rounds 4/3; subject $s1; unchanged; head $(_head)"
+
+  # A subdirectory as --repo: the whole tree is still listed.
+  _rec 4 review --tripped --repo "$BATS_TEST_TMPDIR/src"
+  _last_is "review run 5; tripped; rounds 5/3; subject $s1; unchanged; head $(_head)"
+  _rec 4 review --tripped --repo "$DEVDOC/Issue-8"
+  _last_is "review run 6; tripped; rounds 6/3; subject $s1; unchanged; head $(_head)"
+}
+
+@test "head: review and redmr lines end '; head <commit>' and status prints it as prev_head before a re-check only" {
+  local s1 h1 h2
+  _repo
+  s1="$(_src_sha)" h1="$(_head)"
+  _rec 0 review --tripped --repo "$TOP" --note "3 findings"
+  _last_is "review run 1; tripped; rounds 1/3; subject $s1; 3 findings; head $h1"
+  _status_is review "run=1 rounds=1 allowance=3 next_run=2 kind=recheck prev_head=$h1"
+
+  # The commit the run was recorded at, in the order of the line form.
+  _git -C "$TOP" commit -q --allow-empty -m empty
+  h2="$(_head)"
+  _rec 4 review --tripped --repo "$TOP" --note "2 findings"
+  _last_is "review run 2; tripped; rounds 2/3; subject $s1; 2 findings; unchanged; head $h2"
+  _status_is review "run=2 rounds=2 allowance=3 next_run=3 kind=recheck prev_head=$h2"
+
+  # None before a full run: after a marker, and after a clean run.
+  _append revise "started revision 2"
+  _status_is review "run=2 rounds=2 allowance=3 next_run=3 kind=full"
+  _rec 0 redmr --tripped --repo "$TOP"
+  _last_is "redmr run 1; tripped; rounds 1/3; subject $s1; head $h2"
+  _status_is redmr "run=1 rounds=1 allowance=3 next_run=2 kind=recheck prev_head=$h2"
+  _rec 0 redmr --clean --repo "$TOP" --note "0 findings"
+  _last_is "redmr run 2; clean; rounds 1/3; subject $s1; 0 findings; head $h2"
+  _status_is redmr "run=2 rounds=1 allowance=3 next_run=3 kind=full"
+
+  # Improve and split lines have no head field.
+  _plan "$BASE"
+  _rec 0 improve --tripped
+  _last_is "improve run 1; tripped; rounds 1/3; subject $BASE_SUBJECT"
+  _status_is improve "run=1 rounds=1 allowance=3 next_run=2 kind=recheck"
+  _rec 0 split --tripped --subject "$S1"
+  _last_is "split run 1; tripped; rounds 1/3; subject $S1"
+  _status_is split "run=1 rounds=1 allowance=3 next_run=2 kind=recheck"
+}
+
+@test "tree: a --repo that is not a work tree, or a HEAD that names no commit, exits 1 and writes nothing" {
+  local plain="$BATS_TEST_TMPDIR/plain" bare="$BATS_TEST_TMPDIR/bare.git"
+  mkdir "$plain"
+  run git -C "$plain" rev-parse --is-inside-work-tree
+  if [ "$status" -ne 0 ]; then
+    _cannot no-tree "$CR" review record --tripped --repo "$plain"
+    _cannot no-tree "$CR" redmr record --clean --repo "$plain"
+  else
+    echo "# tree: the test's own directory is inside a git work tree, so the plain-directory leg did not run" >&3
+  fi
+  _cannot no-tree "$CR" review record --tripped --repo "$BATS_TEST_TMPDIR/missing"
+
+  # An unborn HEAD: a work tree whose HEAD names no commit.
+  _git -C "$SRC" init -q -b main
+  _cannot no-tree "$CR" review record --tripped --repo "$SRC"
+  printf 'one\n' > "$SRC/a.txt"
+  _git -C "$SRC" add -- a.txt
+  _git -C "$SRC" commit -q -m first
+
+  # A bare repository and the .git directory hold the commit and no work tree.
+  _git clone -q --bare "$SRC" "$bare"
+  _is "$(_head "$SRC")" "$(_head "$bare")" "the bare repository's commit"
+  _cannot no-tree "$CR" review record --tripped --repo "$bare"
+  _cannot no-tree "$CR" redmr record --tripped --repo "$SRC/.git"
+  # status reads no tree.
+  _status_is review "run=0 rounds=0 allowance=3 next_run=1 kind=full"
+
+  # A listing that fails is never hashed: a git whose ls-tree prints a part of
+  # its output and fails. Once with nothing to remove, and once with the
+  # devdoc inside the repository, where the records are read one by one.
+  local stub="$BATS_TEST_TMPDIR/git-stub"
+  printf '%s\n' '#!/usr/bin/env bash' 'for a; do' \
+    '  if [ "$a" = ls-tree ]; then printf "100644 blob 0000\tpart\0"; exit 1; fi' \
+    'done' 'exec git "$@"' > "$stub"
+  chmod +x "$stub"
+  DEVAGENT_GIT="$stub" _cannot no-tree "$CR" review record --tripped --repo "$SRC"
+  mkdir -p "$SRC/dd/Issue-7"
+  cp "$CK" "$SRC/dd/Issue-7/checklist.md"
+  _is "dd/" "$(git -C "$SRC/dd" rev-parse --show-prefix)" "the inner devdoc's prefix"
+  D="$SRC/dd/Issue-7" CK="$SRC/dd/Issue-7/checklist.md"
+  DEVAGENT_GIT="$stub" run --separate-stderr "$CR" "$D" review record --tripped --repo "$SRC"
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == "checklist-round.sh: cannot tell (no-tree): "* ]]
+  [ -z "$output" ]
+  _is "" "$(_last)" "the Log after a failed listing"
+  # Control: with the stub's git passing every call through, the run is recorded.
+  printf '%s\n' '#!/usr/bin/env bash' 'exec git "$@"' > "$stub"
+  DEVAGENT_GIT="$stub" run --separate-stderr "$CR" "$D" review record --tripped --repo "$SRC"
+  [ "$status" -eq 0 ]
+  _last_is "review run 1; tripped; rounds 1/3; subject $(_all_sha "$SRC"); head $(_head "$SRC")"
+
+  # The library does not lean on its caller's shell options: sourced into a
+  # shell with pipefail off, a failed listing is still its own failure, with
+  # nothing to remove and with the loop.
+  local rc
+  _rlib
+  _is "set +o pipefail" "$(shopt -po pipefail)" "this shell's pipefail"
+  printf '%s\n' '#!/usr/bin/env bash' 'for a; do' \
+    '  if [ "$a" = ls-tree ]; then printf "100644 blob 0000\tpart\0"; exit 1; fi' \
+    'done' 'exec git "$@"' > "$stub"
+  rc=0
+  DEVAGENT_GIT="$stub" round_subject_tree "$SRC" "$DEVDOC" || rc=$?
+  _is "1 no-tree []" "$rc $ROUND_ERR_ID [$ROUND_SUBJECT]" "sourced, nothing to remove"
+  rc=0
+  DEVAGENT_GIT="$stub" round_subject_tree "$SRC" "$SRC/dd" || rc=$?
+  _is "1 no-tree []" "$rc $ROUND_ERR_ID [$ROUND_SUBJECT]" "sourced, the loop"
+  # A devdoc inside the repository whose path from the root cannot be read is
+  # cannot tell, never nothing to remove.
+  printf '%s\n' '#!/usr/bin/env bash' 'for a; do' \
+    '  if [ "$a" = --show-prefix ]; then exit 1; fi' \
+    'done' 'exec git "$@"' > "$stub"
+  rc=0
+  DEVAGENT_GIT="$stub" round_subject_tree "$SRC" "$SRC/dd" || rc=$?
+  _is "1 no-tree []" "$rc $ROUND_ERR_ID [$ROUND_SUBJECT]" "sourced, no path from the root"
+  rc=0
+  DEVAGENT_GIT="$stub" round_subject_tree "$SRC" "$DEVDOC" || rc=$?
+  _is "0  [$(_all_sha "$SRC")]" "$rc $ROUND_ERR_ID [$ROUND_SUBJECT]" "sourced, a devdoc in no repository reads no path"
+
+  # Control: the work tree itself is recorded.
+  D="$DEVDOC/Issue-7" CK="$DEVDOC/Issue-7/checklist.md"
+  _rec 0 review --tripped --repo "$SRC"
+  _last_is "review run 1; tripped; rounds 1/3; subject $(_all_sha "$SRC"); head $(_head "$SRC")"
+}
+
+@test "tree subject: a path ending in an incomplete byte is read whole" {
+  local blob listing s1 s2
+  _repo
+  # The path src/m<0xc3> is planted in the index: no file of that name is on
+  # disk. src/n.txt is the path after it.
+  blob="$(printf 'one\n' | git -C "$TOP" hash-object -w --stdin)"
+  _git -C "$TOP" update-index --add --cacheinfo "100644,$blob,src/m"$'\xc3'
+  printf 'n\n' > "$SRC/n.txt"
+  _commit planted src/n.txt
+  # The byte survived when the index lists m, 0xc3 and the NUL in a row.
+  listing="$(git -C "$TOP" ls-files -z | od -An -b)"
+  listing="${listing//$'\n'/}"
+  if [[ "$listing" == *" 155 303 000"* ]]; then
+    s1="$(_src_sha)"
+    _rec 0 review --tripped --repo "$TOP"
+    _last_is "review run 1; tripped; rounds 1/3; subject $s1; head $(_head)"
+    # A change to the blob the path names.
+    blob="$(printf 'two\n' | git -C "$TOP" hash-object -w --stdin)"
+    _git -C "$TOP" update-index --cacheinfo "100644,$blob,src/m"$'\xc3'
+    _git -C "$TOP" commit -q -m "the planted blob changed"
+    s2="$(_src_sha)"
+    [ "$s2" != "$s1" ]
+    _rec 0 review --tripped --repo "$TOP"
+    _last_is "review run 2; tripped; rounds 2/3; subject $s2; head $(_head)"
+    # A change to the path after it.
+    printf 'n, changed\n' > "$SRC/n.txt"
+    _commit "the path after it changed" src/n.txt
+    [ "$(_src_sha)" != "$s2" ]
+    _rec 3 review --tripped --repo "$TOP"
+    _last_is "review run 3; tripped; rounds 3/3; subject $(_src_sha); head $(_head)"
+  else
+    echo "# tree subject: this host altered the lone byte in the planted path, so the incomplete-byte leg did not run" >&3
+  fi
+
+  # A record's path is the text after its FIRST tab: a source path that holds
+  # a tab, then the devdoc's own prefix, is not under the devdoc. Planted the
+  # same way, where git takes such a path.
+  run _git -C "$TOP" update-index --add --cacheinfo "100644,$blob,src/t"$'\t'"devdoc/x"
+  listing="$(git -C "$TOP" ls-files -z | od -An -b)"
+  listing="${listing//$'\n'/}"
+  if [ "$status" -eq 0 ] && [[ "$listing" == *" 164 011 144 145 166 144 157 143 057 170 000"* ]]; then
+    _git -C "$TOP" commit -q -m "a path with a tab"
+    _log
+    _rec 0 review --tripped --repo "$TOP"
+    _last_is "review run 1; tripped; rounds 1/3; subject $(_src_sha); head $(_head)"
+    blob="$(printf 'three\n' | git -C "$TOP" hash-object -w --stdin)"
+    _git -C "$TOP" update-index --cacheinfo "100644,$blob,src/t"$'\t'"devdoc/x"
+    _git -C "$TOP" commit -q -m "its blob changed"
+    _rec 0 review --tripped --repo "$TOP"
+    _last_is "review run 2; tripped; rounds 2/3; subject $(_src_sha); head $(_head)"
+  else
+    echo "# tree subject: this host's git does not take a path that holds a tab, so that leg did not run" >&3
+  fi
+}
+
+@test "library: round_subject_tree without active.sh returns 1 with id no-tree" {
+  local l rc=0
+  _repo
+  for l in paths io round; do
+    # shellcheck source=/dev/null
+    source "$L/$l.sh"
+  done
+  run declare -F _active_common_root
+  [ "$status" -eq 1 ]
+  round_subject_tree "$TOP" "$DEVDOC" > "$BATS_TEST_TMPDIR/said" 2>&1 || rc=$?
+  _is 1 "$rc" status
+  _is no-tree "$ROUND_ERR_ID" id
+  _is "" "$ROUND_SUBJECT" subject
+  _is "" "$ROUND_HEAD" head
+  # It is a check, not a call that fails: nothing is printed.
+  [ ! -s "$BATS_TEST_TMPDIR/said" ]
+  # Control: with active.sh the same call gives the subject and the head.
+  # shellcheck source=/dev/null
+  source "$L/active.sh"
+  rc=0
+  round_subject_tree "$TOP" "$DEVDOC" || rc=$?
+  _is 0 "$rc" "control: status"
+  _is "$(_src_sha)" "$ROUND_SUBJECT" "control: subject"
+  _is "$(_head)" "$ROUND_HEAD" "control: head"
+  _is "" "$ROUND_ERR_ID" "control: id"
 }
