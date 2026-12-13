@@ -88,6 +88,13 @@ if [[ -n "$close_file" ]]; then
   _eff_exit() {
     local rc=$?
     trap - EXIT
+    # bash acts on INT or TERM only after the foreground git returns: if the commit landed, HEAD
+    # already holds the closed review, and reopening it would undo a recorded close.
+    if [[ "$_eff_armed" -eq 1 && "$_eff_added" -eq 1 ]] \
+      && "$DEVAGENT_GIT" -C "$devdoc_dir" cat-file -e "HEAD:./$rel" 2>/dev/null \
+      && "$DEVAGENT_GIT" -C "$devdoc_dir" diff --quiet HEAD -- "$rel" 2>/dev/null; then
+      _eff_armed=0
+    fi
     if [[ "$_eff_armed" -eq 1 ]]; then
       if [[ "$_eff_added" -eq 1 ]]; then
         # HEAD:./ resolves from devdoc_dir; a bare HEAD:<rel> reads from the repository root,

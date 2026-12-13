@@ -554,11 +554,27 @@ EOF
   _git_devdoc
   head0="$(_head)"
   f="$(_answered)"; rel="${f#"$DEV/"}"
-  _git_stub 'kill -TERM $PPID; exit 0'
+  _git_stub 'kill -TERM $PPID; exit 1'
   DEVAGENT_GIT="$TMPROOT/git-stub" _eff p --close "$f"
   [ "$status" -eq 143 ] || { echo "rc=$status $output"; false; }
   [ "$(_header_field "$f" status)" = "open" ]
+  [ "$(_head)" = "$head0" ]
   git -C "$DEV" diff --cached --quiet -- "$rel"
+  [ ! -e "$(git -C "$DEV" rev-parse --absolute-git-dir)/devagent-devdoc.lock" ]
+}
+
+@test "close: TERM during a commit that lands keeps the review closed (red-team)" {
+  _home "$DA_HOME" h true
+  _git_devdoc
+  head0="$(_head)"
+  f="$(_answered)"; rel="${f#"$DEV/"}"
+  _git_stub 'kill -TERM $PPID'   # signal, then the real commit runs to completion
+  DEVAGENT_GIT="$TMPROOT/git-stub" _eff p --close "$f"
+  [ "$status" -eq 143 ] || { echo "rc=$status $output"; false; }
+  [ "$(_head)" != "$head0" ]
+  git -C "$DEV" show "HEAD:$rel" | grep -qx 'status: closed'
+  [ "$(_header_field "$f" status)" = "closed" ]
+  git -C "$DEV" diff --quiet HEAD -- "$rel"
   [ ! -e "$(git -C "$DEV" rev-parse --absolute-git-dir)/devagent-devdoc.lock" ]
 }
 

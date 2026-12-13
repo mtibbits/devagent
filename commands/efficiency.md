@@ -57,7 +57,8 @@ git ignores the review's path. Only then does it mark the header closed and comm
 alone, by pathspec, as `efficiency(<project>): <host>/<name>`. With `commit_devdoc = false` the
 review is closed and not committed; with a devDoc outside git it warns and the review stays
 closed. If the add or commit fails, or `--close` is interrupted (INT or TERM) after marking the
-header closed and before the commit completes, its exit trap puts the header back to open.
+header closed and before the commit completes, its exit trap puts the header back to open. A
+signal acted on after the commit landed leaves the review closed.
 
 ## After a forced kill
 
