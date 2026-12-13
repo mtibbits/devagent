@@ -63,7 +63,8 @@ ask.
    - `est` is not the "hours of work" figure above, and it is not an input
      to the split threshold.
    - A closed issue of similar size is the reference: its `impact.md`
-     records `- Workflow cost:` and `- Workflow time:` lines.
+     records `- Workflow cost:` and `- Workflow time:` lines (and, since
+     #1167, `- Workflow busy by kind:`).
    - The label is exactly `Estimate (scope)`, and nothing follows the
      closing `}`. The impact step reads this line back through
      `scripts/plan-estimate.sh`; any other form reads as unreadable.

@@ -481,6 +481,24 @@ _sync_asserts() {
   ! grep -q 'sync: unblocked' "$CK" || false
 }
 
+@test "sync: a one-word Step: leaves the held closeout row [?]" {
+  local word n=0
+  _closeout
+  # The row's number alone, then its name alone: neither is a `Step:` that
+  # names a step (#965), so sync flips no closeout row and logs nothing.
+  for word in 22 impact; do
+    sed -i "s/^Step:.*/Step:        $word/" "$D/STUCK"
+    [ "$(grep -c "^Step:        $word\$" "$D/STUCK")" -eq 1 ]
+    run --separate-stderr "$S/sync.sh" toy
+    [ "$status" -eq 0 ] || { echo "Step: $word: rc=$status err=$stderr" >&2; return 1; }
+    grep -q '^- \[?\] 22\. impact' "$CK"
+    grep -q '^- \[?\] 19\. mergetoall' "$CK"
+    ! grep -q 'sync: unblocked' "$CK" || false
+    n=$((n + 1))
+  done
+  [ "$n" -eq 2 ]
+}
+
 _reap() {
   DEVAGENT_DEVDOC_DIR="$DEVDOC" DEVAGENT_PROJECT=toy DEVAGENT_PLUGIN_DIR="$PLUGIN_ROOT" \
     DEVAGENT_STATE_DIR="$BATS_TEST_TMPDIR/rstate" run --separate-stderr "$S/capture/reap.sh" --dry-run

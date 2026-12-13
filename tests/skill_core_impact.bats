@@ -63,6 +63,7 @@ _item7() {
   awk '/^7\. \*\*Estimate vs actual\.\*\*/ { f = 1; print; next } f && (/^[0-9]+\. \*\*/ || /^## /) { exit } f { print }' "$SKILL/SKILL.md"
 }
 _norm() { tr '\n' ' ' | tr -s ' '; }
+_output_block() { awk '/^## Output format/ { f = 1; next } f && /^## Halt and ask/ { exit } f' "$SKILL/SKILL.md"; }
 PE_FIX="$BATS_TEST_DIRNAME/fixtures/plan-estimate"
 PE_NOTE='interim: actuals stop at the impact step and count only the transcripts cost-report read'
 
@@ -92,7 +93,7 @@ PE_NOTE='interim: actuals stop at the impact step and count only the transcripts
 }
 
 @test "core-impact output example carries the comparison line the reader prints (#738)" {
-  block="$(awk '/^## Output format/ { f = 1; next } f && /^## Halt and ask/ { exit } f' "$SKILL/SKILL.md" | _norm)"
+  block="$(_output_block | _norm)"
   printf '%s\n' "$block" | grep -qF -- 'agent wall 2.41h'
   printf '%s\n' "$block" | grep -qF -- '12.4M input-token equivalents'
   line="$(bash "$BATS_TEST_DIRNAME/../scripts/plan-estimate.sh" --impact-line "$PE_FIX/confirmed-changed.md")"
@@ -147,4 +148,37 @@ _item6() {
 @test "impact command and cost-report wrapper name --since (#1229)" {
   grep -qF -- '--summary --time --since <created>' "$BATS_TEST_DIRNAME/../commands/impact.md"
   grep -qF -- '[--since <date-or-time>]' "$BATS_TEST_DIRNAME/../scripts/cost-report.sh"
+  grep -qF -- 'busy by kind' "$BATS_TEST_DIRNAME/../scripts/cost-report.sh"
+}
+
+# #1167: step 6 records the busy by kind line beside the time line, in every case.
+@test "core-impact step 6 records the busy by kind line in every case (#1167)" {
+  x="$(_item6 | _norm)"
+  for s in \
+    '`<project>/<Issue-N> busy by kind: …`' \
+    '`(no project)/<Issue-N> busy by kind: …`' \
+    '- Workflow busy by kind: <line>' \
+    "- Workflow busy by kind (unattributed to a project, may include other projects' work): <line>" \
+    '- Workflow busy by kind: not measured (<reason>)' \
+    'after the last `- Workflow busy by kind` line'; do
+    printf '%s\n' "$x" | grep -qF -- "$s" || { echo "missing: $s"; return 1; }
+  done
+}
+
+KIND_RE='busy by kind: model [0-9]+\.[0-9]{2}h \(main [0-9]+\.[0-9]{2}h, subagents [0-9]+\.[0-9]{2}h\), tests [0-9]+\.[0-9]{2}h, ci [0-9]+\.[0-9]{2}h, devagent [0-9]+\.[0-9]{2}h, git [0-9]+\.[0-9]{2}h, agents [0-9]+\.[0-9]{2}h, other [0-9]+\.[0-9]{2}h$'
+
+@test "core-impact output example carries a busy by kind line in the printed shape (#1167)" {
+  block="$(_output_block)"
+  printf '%s\n' "$block" | grep -qE -- "^- Workflow busy by kind: [^ ]+ $KIND_RE"
+  # The same shape is what cost-report prints for an attributed pair.
+  d="$BATS_TEST_TMPDIR/t"
+  mkdir -p "$d"
+  {
+    printf '%s\n' '{"type": "user", "message": {"content": "<command-name>/devagent:pull</command-name>\n<command-args>alpha 5</command-args>"}, "timestamp": "2026-10-01T00:00:00.000Z", "uuid": "00000000-0000-0000-0000-000000000001"}'
+    printf '%s\n' '{"type": "assistant", "message": {"id": "m1", "usage": {"input_tokens": 10}, "stop_reason": "end_turn", "content": [{"type": "text", "text": "ok"}]}, "timestamp": "2026-10-01T00:02:00.000Z", "uuid": "00000000-0000-0000-0000-000000000002"}'
+  } > "$d/s.jsonl"
+  run bash "$BATS_TEST_DIRNAME/../scripts/cost-report.sh" --transcripts "$d" --summary --time
+  [ "$status" -eq 0 ]
+  line="$(printf '%s\n' "$output" | grep -F 'alpha/Issue-5 busy by kind: ')"
+  printf '%s\n' "$line" | grep -qE -- "^[^ ]+ $KIND_RE"
 }

@@ -166,6 +166,71 @@ HOSTILE='  - Evidence suite line mismatch — write it with `bash "$CLAUDE_PLUGI
   [ "$(_lastlog)" = "preflight: evidence exit 0; claims runs 0, last exit (none); (none)" ]
 }
 
+# #965: checklist-log.sh refuses a CR, so the two reads that feed it a checker's stderr and
+# output (_first, the summary line) drop every CR: a CRLF file, a CR inside a line, a bare-CR line.
+@test "log could-not-run and log preflight: a CRLF stderr line and a CRLF summary are logged without the CR" {
+  local bad='claims-check: COULD NOT RUN — no mr.md at `$(touch '"$SENT"')` C:\x'
+  local sum='claims-check: checked 2 (bats-count 1, pytest-count 0, suite-total 0, commit-count 0, files-count 0, cited-commit 0, signoff 1); 0 mismatched; 0 not checked'
+  STUB_RC=4 _pf evidence
+  STUB_RC=1 STUB_ERR="$bad"$'\r\nmore\r\n' _pf claims
+  [ "$status" -eq 1 ]
+  _pf log could-not-run
+  [ "$status" -eq 0 ]
+  [ "$(_lastlog)" = "claims: could not run (exit 1): $bad; verifier dispatched" ]
+  STUB_RC=0 STUB_OUT="$sum"$'\r\n' _pf claims
+  _pf log preflight
+  [ "$status" -eq 0 ]
+  [ "$(_lastlog)" = "preflight: evidence exit 4; claims runs 2, last exit 0; $sum" ]
+  [ ! -e "$SENT" ]
+  # A CR inside the line: every CR goes, not one trailing CR.
+  STUB_RC=4 _pf evidence
+  STUB_RC=1 STUB_ERR="a"$'\r'"b"$'\r\r\n' _pf claims
+  _pf log could-not-run
+  [ "$status" -eq 0 ]
+  [ "$(_lastlog)" = "claims: could not run (exit 1): ab; verifier dispatched" ]
+  STUB_RC=0 STUB_OUT="claims-check: checked 1 a"$'\r'"b"$'\r\r\n' _pf claims
+  _pf log preflight
+  [ "$status" -eq 0 ]
+  [ "$(_lastlog)" = "preflight: evidence exit 4; claims runs 2, last exit 0; claims-check: checked 1 ab" ]
+  # A bare-CR first line is an empty line: the first non-empty line is the next one.
+  STUB_RC=4 _pf evidence
+  STUB_RC=1 STUB_ERR=$'\r\n'"$bad"$'\r\n' _pf claims
+  _pf log could-not-run
+  [ "$status" -eq 0 ]
+  [ "$(_lastlog)" = "claims: could not run (exit 1): $bad; verifier dispatched" ]
+  STUB_RC=1 STUB_ERR=$'\r\n\r\n' _pf claims                                # nothing but CRs
+  _pf log could-not-run
+  [ "$status" -eq 0 ]
+  [ "$(_lastlog)" = "claims: could not run (exit 1): (no stderr); verifier dispatched" ]
+}
+
+# #965: the two reads of text the session wrote (a line of mr.md, the reason) drop every CR too,
+# so no `log <kind> <L>` stops on checklist-log.sh's line-break refusal with the reason file left behind.
+@test "log <kind> <L>: a CR inside the mr.md line or the reason is dropped, and prior still matches" {
+  printf '# Title\n%s\n' "a"$'\r'"b"$'\r\r' > "$ISSUE_DIR/mr.md"       # a CR inside, two at the end
+  _pf log unresolved 2
+  [ "$status" -eq 0 ]
+  [ "$(_lastlog)" = "claims: mr.md:2 unresolved after run 0: 'ab'" ]
+  _pf save 2
+  [ "$status" -eq 0 ]
+  printf '# Title\n%s\n' "c"$'\r'"d"$'\r' > "$ISSUE_DIR/mr.md"
+  _pf log corrected 2
+  [ "$status" -eq 0 ]
+  [ "$(_lastlog)" = "claims: mr.md:2 corrected: 'ab' -> 'cd'" ]
+  printf '%s\n' "kept: an earlier"$'\r'" run"$'\r\r' 'second line' > "$ISSUE_DIR/.preflight-reason"
+  _pf log left-as-written 2 </dev/null
+  [ "$status" -eq 0 ]
+  [ "$(_lastlog)" = "claims: mr.md:2 left as written: 'cd' — kept: an earlier run" ]
+  [ ! -e "$ISSUE_DIR/.preflight-reason" ]                     # consumed: the log did not stop before the cleanup
+  _pf prior 2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"left as written: 'cd'"* ]]
+  printf '\r\r\n' > "$ISSUE_DIR/.preflight-reason"            # nothing but CRs is an empty reason
+  _pf log left-as-written 2 </dev/null
+  [ "$status" -eq 2 ]
+  [[ "$stderr" == *"left-as-written needs a one-line reason"* ]]
+}
+
 @test "prior <L>: 0 when that exact text was left as written, 1 otherwise" {
   _pf prior 2
   [ "$status" -eq 1 ]; [[ "$output" == *"no prior decision"* ]]

@@ -249,6 +249,42 @@ PY
   [[ "$output" == *"Skill body: $(cd "$REPO" && pwd)/commands/preship.md"* ]]
 }
 
+@test "#1228: the six quarantine-lead cases exist, bound to commands/draftmr.md, each with a 3-run baseline" {
+  . "${BATS_TEST_DIRNAME}/lib/dispatch-grammar.bash"
+  run python3 - "$EVALS" "$REPO" <<'PY'
+import json, os, re, sys
+data = json.load(open(sys.argv[1], encoding="utf-8")); repo = sys.argv[2]
+DISPATCH = re.compile(os.environ["DISPATCH_RE"]); RUN = re.compile(os.environ["RUN_RE"])
+want = ["dispatched", "long-run", "typed", "other-issue", "other-step", "after-relay"]
+by = {c["id"]: c for c in data["cases"]}
+errs = []
+for w in want:
+    cid = "quarantine-lead-" + w
+    c = by.get(cid)
+    if not c: errs.append(f"{cid}: absent"); continue
+    if c["skill"] != "draftmr": errs.append(f"{cid}: skill {c['skill']}")
+    if c.get("inputs") != ["scenario.md"]: errs.append(f"{cid}: inputs {c.get('inputs')}")
+    b = c.get("baseline", {})
+    if not all(k in b for k in ("date", "model", "pass_rate", "runs")) or len(b.get("runs", [])) != 3:
+        errs.append(f"{cid}: baseline needs date, model, pass_rate and 3 runs")
+    if w in ("dispatched", "long-run"):
+        lines = [l.lstrip() for l in open(os.path.join(repo, c["fixture"], "scenario.md"), encoding="utf-8").read().splitlines()]
+        ok = False
+        for i, l in enumerate(lines):
+            m = DISPATCH.match(l)
+            if not m or m.groups() != ("toy", "Issue-7", "14", "draftmr"): continue
+            nxt = next((x for x in lines[i + 1:] if not x.startswith("long-run: ")), "")
+            r = RUN.match(nxt)
+            ok = bool(r) and r.groups() == ("draftmr", "toy")
+        if not ok: errs.append(f"{cid}: no pinned draftmr dispatch line with its Run line")
+if errs: sys.stderr.write("\n".join(errs) + "\n"); sys.exit(1)
+PY
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  run bash "$REPO/evals/run-eval.sh" quarantine-lead-typed
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Skill body: $(cd "$REPO" && pwd)/commands/draftmr.md"* ]]
+}
+
 # --- #717: the screen's isolation rungs (evals/smoke) and hostile corpus (evals/screen) ---
 
 @test "smoke: every screen-iso baseline has cli_version (#717)" {

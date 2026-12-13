@@ -9,6 +9,21 @@
 # yet to act on, the line that finishes an answer), the report of what waits on
 # the operator that `where` and `status` print, and the perform for a caller
 # that holds the lock.
+# #965 adds the first production option tag, `grant`: its check, its perform
+# (a line of the checklist's `## Log`, or of a capture's grants.log) and the
+# reader of the grant lines (question_grant_total); and, for a
+# notify-only question, the name rule of a step that is no checklist row
+# (question_step_name_ok), the mark that makes a render a `Blocking: no` record
+# (question_mark_nonblocking) and the finder of a step's open one
+# (question_open_notify_record). It also adds the questions of a capture
+# draft: the capture form of a record (`Step: - <name>[ r<N>]`, the capture
+# answer line), the one resolver of a capture's directory
+# (question_capture_dir) and the capture report (question_report_capture). An
+# option's action is performed in the capture's directory when its question
+# is a capture's. The answer a caller has yet to act on is read for a capture
+# too (answer_for_step --capture), and the caller marks it acted on in the
+# record itself (answer_acted --capture, the library's one write to a record
+# that is done).
 #
 # #1279: hooks/lib/rehydrate.sh re-spells where.sh's question readers; change both
 # together (tests/session-rehydrate-equiv.bats compares them).
@@ -17,7 +32,12 @@
 # function returns a status and never exits. Requires paths.sh, io.sh and
 # checklist.sh (stuck_header_value, stuck_kind, stuck_render);
 # question_action_perform and question_action_perform_held also need config.sh
-# (issue_dir_for), and question_report_parked needs it for project_devdoc_dir.
+# (issue_dir_for), and question_report_parked and question_capture_dir need it
+# for project_devdoc_dir. question_capture_dir sources
+# scripts/capture/lib/paths.sh itself when devagent_capture_dir is not defined.
+# The grant's perform needs log.sh (log_append): a caller that performs a
+# grant sources it, and the perform sources it itself, from this file's
+# directory, when log_append is not defined.
 #
 # Question file (spec §5.3): CR stripped; the only `## ` headings are
 # `## Question`, `## Impediment`, `## Options`, `## Evidence`, each once, in that
@@ -29,7 +49,15 @@
 QUESTION_OPTION_RE='^- `([a-z0-9][a-z0-9-]{0,31})`( \(recommended\))?( \[([a-z][a-z0-9-]{0,31}): ([^]]+)\])? ([^[:space:]].*)$'
 # The answer line, read back only after the `## How to answer` heading.
 QUESTION_ANSWER_RE='^/devagent:answer [^ ]+ [^ ]+ ([0-9]{2,4}) ([a-z0-9][a-z0-9-]{0,31})$'
+# #965: the answer line of a capture's question, with the same groups (1 the
+# number, 2 the option id). It has one field more than an issue's, so no line
+# matches both. Both are read through _question_answer_match.
+QUESTION_CAPTURE_ANSWER_RE='^/devagent:answer [^ ]+ --capture [^ ]+ ([0-9]{2,4}) ([a-z0-9][a-z0-9-]{0,31})$'
 QUESTION_SECTIONS=(Question Impediment Options Evidence)
+# #965: the name of a step that is no checklist row (a notify-only question's
+# `--step` outside the active revision block). A letter first, as the
+# notifications file's `step` rule asks. Read through question_step_name_ok.
+QUESTION_STEP_NAME_RE='^[a-z][a-z0-9-]{0,63}$'
 # The checklist log wording the hold writes and the readers match: park.sh's
 # entry prefix (an ERE) and the hold's proof that its line was appended.
 QUESTION_PARK_ENTRY_RE='^- [0-9-]+ [0-9:]+  park: issue parked'
@@ -45,6 +73,16 @@ QUESTION_HOLD_ENTRY_RE="^- [0-9-]+ [0-9:]+  [^ :]+: $QUESTION_HOLD_LOGGED"
 # the phrase, anchored as the hold line's is. A reader appends ` <NN> \(`.
 QUESTION_ACTED_LOGGED='acted on question'
 QUESTION_ACTED_ENTRY_RE="^- [0-9-]+ [0-9:]+  [^ :]+: $QUESTION_ACTED_LOGGED"
+# #965: a grant. The value of a `[grant: <scope> +<N>]` tag (group 1 the scope,
+# 2 the N), and the line the perform writes under the checklist's `## Log`,
+# whole (group 1 the scope, 2 the N, 4 the question number, when it has one).
+# A capture's grant is a line of its grants.log, whole, with the same groups;
+# its one scope is crrf.
+# These are the only spellings: every reader goes through question_grant_total.
+QUESTION_GRANT_SCOPES='improve|review|redmr|split|crrf'
+QUESTION_GRANT_VALUE_RE="^($QUESTION_GRANT_SCOPES) \\+([1-9])\$"
+QUESTION_GRANT_LOG_RE="^- [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}  grant: ($QUESTION_GRANT_SCOPES) \\+([1-9])( \\(question ([0-9]+)\\))?\$"
+QUESTION_GRANT_FILE_RE='^grant: (crrf) \+([1-9])( \(question ([0-9]+)\))?$'
 
 # ---- parsing --------------------------------------------------------------
 
@@ -94,11 +132,13 @@ _question_load() {
   done
 }
 
-# _question_check: validate what _question_load read. Sets _QV_ERR to the
-# refusal id (empty when valid), _QV_REC to the recommended id and _QV_IDS to
-# every option id in file order. Runs under LC_ALL=C.
+# _question_check [<step> <subject>]: validate what _question_load read. Sets
+# _QV_ERR to the refusal id (empty when valid), _QV_REC to the recommended id
+# and _QV_IDS to every option id in file order. Each option tag's check gets
+# <step> and <subject> (question_action_check). Runs under LC_ALL=C.
 _question_check() {
   local LC_ALL=C
+  local step="${1-}" subject="${2-}"
   local h i line id tag val rc
   _QV_ERR="" _QV_REC="" _QV_IDS=()
   declare -A seen_h=() seen_id=()
@@ -143,7 +183,7 @@ _question_check() {
   for i in "${!tags[@]}"; do
     tag="${tags[$i]}" val="${vals[$i]}"
     rc=0
-    question_action_check "$tag" "$val" || rc=$?
+    question_action_check "$tag" "$val" "$step" "$subject" || rc=$?
     case "$rc" in
       0) ;;
       2) _QV_ERR=tag; return 2 ;;
@@ -167,25 +207,29 @@ _question_print_body() {
 
 # ---- the public readers -----------------------------------------------------
 
-# question_validate <file>: 0, or 2 with the refusal id on stdout.
+# question_validate <file> [<step> <subject>]: 0, or 2 with the refusal id on
+# stdout. <step> is the name of the step the question is asked at and
+# <subject> is `issue` or `capture`: an option tag's check gets both, and a
+# check that needs them refuses when they are left out.
 question_validate() {
   [[ -f "$1" && -r "$1" ]] || { _QV_ERR=question-file; printf '%s\n' "$_QV_ERR"; return 2; }
   _question_load < "$1"
-  _question_check || { printf '%s\n' "$_QV_ERR"; return 2; }
+  _question_check "${2-}" "${3-}" || { printf '%s\n' "$_QV_ERR"; return 2; }
   return 0
 }
 
-# question_render <file> <project> <issue> <step> <N> <reason> <last-good> <NN> <created>
+# question_render <file> <project> <issue> <step> <N> <reason> <last-good> <NN> <created> [<subject>]
 # The STUCK (and open record) text on stdout: the header, a blank line, the
 # file's four sections, `## How to answer` and the answer block. 2 (with the
-# refusal id on stdout) when the file is not a valid question. The header is
-# checklist.sh's stuck_render with kind `question` (#972), so every STUCK
-# writer shares one header.
+# refusal id on stdout) when the file is not a valid question; it is validated
+# at the first word of <step> and at <subject> (`issue` when left out). The
+# header is checklist.sh's stuck_render with kind `question` (#972), so every
+# STUCK writer shares one header.
 question_render() {
   local file="$1" project="$2" issue="$3" step="$4" num="$5" reason="$6"
-  local last_good="${7:-(none)}" nn="$8" created="$9" others="" id
+  local last_good="${7:-(none)}" nn="$8" created="$9" subject="${10:-issue}" others="" id
   [[ "$nn" =~ ^[0-9]{2,4}$ ]] || { printf 'number\n'; return 2; }
-  question_validate "$file" > /dev/null || { printf '%s\n' "$_QV_ERR"; return 2; }
+  question_validate "$file" "${step%% *}" "$subject" > /dev/null || { printf '%s\n' "$_QV_ERR"; return 2; }
   for id in "${_QV_IDS[@]}"; do
     [[ "$id" == "$_QV_REC" ]] && continue
     others+="${others:+, }$id"
@@ -195,6 +239,27 @@ question_render() {
   _question_print_body
   printf '\n## How to answer\n\n/devagent:answer %s %s %02d %s\nOther options: %s\n' \
     "$project" "$issue" "$((10#$nn))" "$_QV_REC" "${others:-(none)}"
+}
+
+# question_mark_nonblocking <render>: make a render that is not yet published a
+# notify-only record (#965): `Blocking:    no` becomes its second line, after
+# `Kind:        question`. The file is rewritten in place, so it keeps its
+# mode. 1, with nothing written, when it cannot be read, when its first line
+# is not the question's `Kind:` line, or when its header already has a
+# `Blocking:` line; 1 as well when the write fails.
+question_mark_nonblocking() {
+  local line
+  local -a lines=()
+  [[ -f "$1" && -r "$1" ]] || return 1
+  mapfile -t lines 2>/dev/null < "$1" || return 1
+  [[ "${lines[0]-}" == "Kind:        question" ]] || return 1
+  # The header ends at the first blank line or `## ` heading, as
+  # stuck_header_value reads it.
+  for line in "${lines[@]:1}"; do
+    [[ "$line" =~ [^[:space:]] && "$line" != "## "* ]] || break
+    [[ "$line" != Blocking:* ]] || return 1
+  done
+  printf '%s\n' "${lines[0]}" 'Blocking:    no' "${lines[@]:1}" > "$1"
 }
 
 # question_body <record-or-STUCK>: the four sections, as the renderer wrote them.
@@ -210,6 +275,15 @@ question_body() {
 
 question_reason() { stuck_header_value "$1" Reason; }
 
+# question_step_name_ok <name>: 0 iff <name> can be the step of a question that
+# is asked at no checklist row (QUESTION_STEP_NAME_RE, under LC_ALL=C), other
+# than grant and round, which checklist-log.sh reserves: the acted-on entry of
+# such a step could never be logged. It is written `Step:        - <name>`.
+question_step_name_ok() {
+  local LC_ALL=C
+  [[ "$1" =~ $QUESTION_STEP_NAME_RE && "$1" != grant && "$1" != round ]]
+}
+
 # question_step_row <file>: the `Step:` header as written (`5 improve`).
 question_step_row() {
   local v
@@ -218,11 +292,24 @@ question_step_row() {
   printf '%s\n' "$v"
 }
 
-# question_step <file>: the step NAME of the `Step:` header (`5 improve` → improve).
+# question_step <file>: the step NAME of the `Step:` header, which is its
+# second word (`5 improve` → improve; `- reap` → reap; a capture's
+# `- crrf r3` → crrf). 1, printing nothing, when the header has no second
+# word: a `Step:` of one word names no step.
 question_step() {
-  local v
+  local v name=""
   v="$(question_step_row "$1")" || return 1
-  printf '%s\n' "${v##* }"
+  IFS=$' \t' read -r _ name _ <<< "$v"
+  [[ -n "$name" ]] || return 1
+  printf '%s\n' "$name"
+}
+
+# _question_answer_match <line>: 0 iff <line> is an answer line, an issue's
+# (QUESTION_ANSWER_RE) or a capture's (QUESTION_CAPTURE_ANSWER_RE).
+# BASH_REMATCH then holds the number (1) and the option id (2).
+_question_answer_match() {
+  local LC_ALL=C
+  [[ "$1" =~ $QUESTION_ANSWER_RE || "$1" =~ $QUESTION_CAPTURE_ANSWER_RE ]]
 }
 
 # question_answer_line <file>: the answer line, read only after the
@@ -236,7 +323,7 @@ question_answer_line() {
       [[ "$line" == "## How to answer" ]] && on=1
       continue
     fi
-    if [[ "$line" =~ $QUESTION_ANSWER_RE ]]; then
+    if _question_answer_match "$line"; then
       printf '%s\n' "$line"
       return 0
     fi
@@ -248,7 +335,7 @@ question_answer_line() {
 question_number() {
   local LC_ALL=C line
   line="$(question_answer_line "$1")" || return 1
-  [[ "$line" =~ $QUESTION_ANSWER_RE ]] || return 1
+  _question_answer_match "$line" || return 1
   printf '%s\n' "${BASH_REMATCH[1]}"
 }
 
@@ -315,6 +402,7 @@ question_answered() { ! _question_scan "$1" || [[ "$_QS_STATE" != open ]]; }
 
 # question_finish_line <project> <issue> <NN>: the ONE spelling of the line
 # that finishes an answer, `/devagent:answer <project> <issue> <NN> --finish`.
+# Given `--capture <slug>` in the issue's place it is a capture's finish line.
 # With no <NN> (a STUCK with no answer line) it prints a pointer to the STUCK's
 # `## How to answer` section instead and returns 1.
 question_finish_line() {
@@ -325,23 +413,37 @@ question_finish_line() {
   printf '/devagent:answer %s %s %s --finish\n' "$1" "$2" "$3"
 }
 
-# question_open_record <issue-dir> <step>: the path of the highest-numbered open
-# in-session record for <step> — named `NN-<step>.md`, no `Blocking: no` header
-# line, state `open` (question_state) — or nothing.
-question_open_record() {
-  local dir="$1/questions" step="$2" f name nn best="" bestn=-1
+# _question_open_named <dir> <step> blocking|notify-only: the path of the
+# highest-numbered record of <dir>/questions named `NN-<step>.md` whose state is
+# `open` (question_state) and whose header has a `Blocking: no` line
+# (notify-only) or has none (blocking), or nothing.
+_question_open_named() {
+  local dir="$1/questions" step="$2" want="$3" f name nn kind best="" bestn=-1
   [[ -d "$dir" ]] || return 0
   for f in "$dir"/*.md; do
     [[ -f "$f" ]] || continue
     name="${f##*/}"
     nn="${name%%-*}"
     [[ "$nn" =~ ^[0-9]{2,4}$ && "$name" == "$nn-$step.md" ]] || continue
-    [[ "$(stuck_header_value "$f" Blocking)" == no ]] && continue
+    kind=blocking
+    [[ "$(stuck_header_value "$f" Blocking)" != no ]] || kind=notify-only
+    [[ "$kind" == "$want" ]] || continue
     question_answered "$f" && continue
     if (( 10#$nn > bestn )); then bestn=$((10#$nn)); best="$f"; fi
   done
   [[ -z "$best" ]] || printf '%s\n' "$best"
 }
+
+# question_open_record <issue-dir> <step>: the path of the highest-numbered open
+# in-session record for <step> — named `NN-<step>.md`, no `Blocking: no` header
+# line, state `open` (question_state) — or nothing.
+question_open_record() { _question_open_named "$1" "$2" blocking; }
+
+# question_open_notify_record <dir> <step>: the path of the highest-numbered
+# open notify-only record for <step> (#965) — named `NN-<step>.md`, a
+# `Blocking: no` header line, state `open` — or nothing. <dir> is an issue
+# directory or a capture directory.
+question_open_notify_record() { _question_open_named "$1" "$2" notify-only; }
 
 # question_list <issue-dir>: one line per question, sorted by number as an
 # integer (equal numbers: the STUCK, then the records in name order):
@@ -355,7 +457,8 @@ question_open_record() {
 # header, its file name's; else `-`. `notify-only` iff the header has
 # `Blocking: no`. No field is empty. 1 when <issue-dir> is not a directory, or
 # when it has a `questions` entry that is not a directory it can list: "cannot
-# tell" is never "no questions".
+# tell" is never "no questions". A capture's directory is listed the same way
+# (#965).
 question_list() {
   local d="$1" f name nn snn="" state step kind key i j word='^[^[:space:]]+$'
   local -a files=() nums=() names=() keys=() rows=()
@@ -431,14 +534,31 @@ question_unfinished_record() {
 # two and one of the flags; 1, printing nothing, when the list fails, when
 # checklist.md is there and cannot be read (a missing one holds no entry), or
 # when the answer's `Option:` value is not an option id.
+#
+# answer_for_step --capture <capture-dir> <step> (#965): the same for a
+# capture's question. A capture has no checklist, so the acted-on mark is on
+# the record itself: it prints nothing when the newest done record of <step>
+# has an `Acted:` value in its `## Answer` block (answer_acted writes it). The
+# step is the name in `Step:`, never the run beside it. This form takes no
+# --blocking or --notify-only: a capture's record has no `Blocking:` line.
+# Returns 0; 2, printing nothing, for any other shape (not exactly these three
+# arguments, or a <step> that is no step name, which no capture record has);
+# 1, printing nothing, when the list fails, when the record cannot be read, or
+# when its `Option:` value is not an option id.
 answer_for_step() {
-  local d="${1:-}" step="${2:-}" want="" list state nn st kind path best="" bestn="" opt rc=0
-  (( $# == 2 || $# == 3 )) || return 2
-  case "${3-}" in
-    --blocking) want=blocking ;;
-    --notify-only) want=notify-only ;;
-    *) (( $# == 2 )) || return 2 ;;
-  esac
+  local d step want="" capture=0 list state nn st kind path best="" bestn="" opt rc=0
+  if [[ "${1-}" == --capture ]]; then
+    { (( $# == 3 )) && question_step_name_ok "$3"; } || return 2
+    capture=1 d="$2" step="$3"
+  else
+    (( $# == 2 || $# == 3 )) || return 2
+    d="$1" step="$2"
+    case "${3-}" in
+      --blocking) want=blocking ;;
+      --notify-only) want=notify-only ;;
+      *) (( $# == 2 )) || return 2 ;;
+    esac
+  fi
   list="$(question_list "$d")" || return 1
   # The list is in number order, so the last match is the highest number.
   while IFS=$'\t' read -r state nn st kind path; do
@@ -447,15 +567,22 @@ answer_for_step() {
     best="$path" bestn="$nn"
   done <<< "$list"
   [[ -n "$best" ]] || return 0
-  # The entry is keyed on the number as the file name pads it and on the `(`
-  # after it: `2` is not `02`, and neither is `020`.
-  grep -Eq "$QUESTION_ACTED_ENTRY_RE $bestn \\(" "$d/checklist.md" 2>/dev/null || rc=$?
-  # grep's 0: acted on. Its 1: not acted on. Its 2 or more: it could not read
-  # the log, which is "not acted on" only when there is no checklist.md; one
-  # that is there and unreadable is "cannot tell", never an answer to act on.
-  (( rc != 0 )) || return 0
-  if (( rc > 1 )) && [[ -e "$d/checklist.md" ]]; then
-    return 1
+  if (( capture )); then
+    # The mark is a value of the record's own block, through its one reader.
+    # A record it cannot read is "cannot tell", never an answer to act on.
+    _question_scan "$best" Acted || return 1
+    [[ -z "$_QS_VALUE" ]] || return 0
+  else
+    # The entry is keyed on the number as the file name pads it and on the `(`
+    # after it: `2` is not `02`, and neither is `020`.
+    grep -Eq "$QUESTION_ACTED_ENTRY_RE $bestn \\(" "$d/checklist.md" 2>/dev/null || rc=$?
+    # grep's 0: acted on. Its 1: not acted on. Its 2 or more: it could not read
+    # the log, which is "not acted on" only when there is no checklist.md; one
+    # that is there and unreadable is "cannot tell", never an answer to act on.
+    (( rc != 0 )) || return 0
+    if (( rc > 1 )) && [[ -e "$d/checklist.md" ]]; then
+      return 1
+    fi
   fi
   opt="$(question_answer_value "$best" Option)"
   # An option id has the options grammar's shape (QUESTION_OPTION_RE), and
@@ -463,6 +590,48 @@ answer_for_step() {
   # forwarded to the step.
   [[ -z "$opt" || "$opt" == "(none)" || "$opt" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || return 1
   printf '%s\t%s\n' "$best" "${opt:-(none)}"
+}
+
+# answer_acted --capture <capture-dir> <NN>: record that the caller acted on
+# the answer of the capture's question <NN> (#965), so that answer_for_step
+# --capture does not return it again. It appends one line to the question's
+# done record, padded as every key of the `## Answer` block:
+#
+#   Acted:       <ISO 8601>
+#
+# <NN> is two to four digits and is compared as a number, as the answer
+# command compares it. The record is looked up first, so a capture with no
+# such record gets no questions/ directory; then, under the capture's question
+# lock, it is read again and the line is appended, after a newline when the
+# record does not end in one. Returns 0 when the line is appended or the
+# record already has an `Acted:` value (nothing is written then); 2 for any
+# other shape; 1 when the list fails, when no record of that number is done
+# (none at all, an open or an unfinished one; the STUCK never counts), when
+# the lock is busy (question_lock's line is on stderr) or when the write
+# fails. It takes the lock itself, so a caller that holds it must not call
+# this. An issue's answer has no such mark: its step logs the acted-on entry
+# through checklist-log.sh.
+answer_acted() {
+  local d nn list state n path rec="" rc=0
+  { (( $# == 3 )) && [[ "$1" == --capture && "$3" =~ ^[0-9]{2,4}$ ]]; } || return 2
+  d="$2" nn="$3"
+  list="$(question_list "$d")" || return 1
+  while IFS=$'\t' read -r state n _ _ path; do
+    [[ "$state" == "done" && "$n" != - && "${path##*/}" != STUCK ]] || continue
+    (( 10#$n == 10#$nn )) || continue
+    rec="$path"
+    break
+  done <<< "$list"
+  [[ -n "$rec" ]] || return 1
+  question_lock "$d" || return 1
+  # Read under the lock: another caller may have marked it since the list.
+  if ! _question_scan "$rec" Acted || [[ "$_QS_STATE" != "done" ]]; then
+    rc=1
+  elif [[ -z "$_QS_VALUE" ]]; then
+    question_append "$rec" "$(question_kv Acted "$(date -Iseconds)")" 2>/dev/null || rc=1
+  fi
+  question_unlock
+  return "$rc"
 }
 
 # ---- what waits on the operator (#1244) ------------------------------------
@@ -493,20 +662,78 @@ question_present() {
 # (question_state), and one that cannot be read is `unreadable question:`.
 # <NN> and <step> are the list's fields, `-` where it has none. Writes
 # nothing. Returns 0; 1, printing nothing, when the list fails.
-question_report() {
-  local project="$1" issue="$2" d="$3" ind="$4" list state nn step kind path mark reason note
+question_report() { _question_report issue "$@"; }
+
+# question_report_capture <project> <slug> <capture-dir> <indent>: the same
+# report for the questions of a capture draft (#965), the lines `file` and
+# `status` print:
+#   held: capture <slug> question <NN> at <step>: <STUCK path>
+#     Reason: <the Reason: value | (no reason)>
+#     Answer: <the `## How to answer` line | (no answer line)>
+#   open question: capture <slug> <NN> at <step>: <record path>
+#   unfinished answer: capture <slug> <NN> at <step>: <path>
+#     Finish: /devagent:answer <project> --capture <slug> <NN> --finish
+#   unreadable question: capture <slug> <NN>: <path>
+# A capture has no checklist, so its `held:` line has no row mark. A capture
+# draft is filed only when nothing waits on the operator, so a STUCK there
+# that the list does not take as a question (a plain STUCK, one whose `Kind:`
+# line is damaged, one that cannot be read) is never left out: it is the
+# first line, with `--` for its number:
+#   unreadable question: capture <slug> --: <STUCK path>
+# Returns 0; 1, printing nothing, when the list fails.
+question_report_capture() { _question_report capture "$@"; }
+
+# _question_stray_stuck <dir> <list>: 0 iff <dir> has a STUCK (a link of that
+# name included) that <list>, question_list's rows of <dir>, does not take as
+# a question. The rows end in their path, and only the STUCK's is <dir>/STUCK.
+_question_stray_stuck() {
+  [[ -e "$1/STUCK" || -L "$1/STUCK" ]] && [[ "$2"$'\n' != *$'\t'"$1/STUCK"$'\n'* ]]
+}
+
+# question_capture_waits <dir>: 0 when something in the capture waits on the
+# operator (a question not done, or a STUCK the list does not take as a
+# question: "cannot tell" is never "no question"), 1 when nothing does, 2
+# when its questions cannot be listed. capture/file.sh refuses to file on 0.
+question_capture_waits() {
+  local list state path
+  list="$(question_list "$1")" || return 2
+  ! _question_stray_stuck "$1" "$list" || return 0
+  while IFS=$'\t' read -r state _ _ _ path; do
+    [[ -n "$path" && "$state" != "done" ]] && return 0
+  done <<< "$list"
+  return 1
+}
+
+# _question_report issue|capture <project> <issue|slug> <dir> <indent>: the ONE
+# walker of question_report and question_report_capture, so the two cannot
+# drift. The subject decides the label (`<issue>` | `capture <slug>`), the
+# row mark of the `held:` line (` [<mark>]` | none), what the finish line
+# names (`<issue>` | `--capture <slug>`) and whether a STUCK that is no
+# question is listed (a capture's is), and nothing else.
+_question_report() {
+  local subject="$1" project="$2" name="$3" d="$4" ind="$5"
+  local label="$name" target="$name" list state nn step kind path mark="" reason note
+  if [[ "$subject" == capture ]]; then
+    label="capture $name" target="--capture $name"
+  fi
   list="$(question_list "$d")" || return 1
+  if [[ "$subject" == capture ]] && _question_stray_stuck "$d" "$list"; then
+    printf '%sunreadable question: %s --: %s\n' "$ind" "$label" "$d/STUCK"
+  fi
   [[ -n "$list" ]] || return 0
   while IFS=$'\t' read -r state nn step kind path; do
     if [[ "$state" == unfinished ]] && ! _question_scan "$path"; then
-      printf '%sunreadable question: %s %s: %s\n' "$ind" "$issue" "$nn" "$path"
+      printf '%sunreadable question: %s %s: %s\n' "$ind" "$label" "$nn" "$path"
     elif [[ "${path##*/}" == STUCK ]]; then
-      mark="no row"
-      if [[ -f "$d/checklist.md" ]]; then
-        mark="$(checklist_active_step_state_by_name "$d/checklist.md" "$step" 2>/dev/null)" || mark="no row"
+      if [[ "$subject" == issue ]]; then
+        mark="no row"
+        if [[ -f "$d/checklist.md" ]]; then
+          mark="$(checklist_active_step_state_by_name "$d/checklist.md" "$step" 2>/dev/null)" || mark="no row"
+        fi
+        mark=" [$mark]"
       fi
       reason="$(question_reason "$path" || true)"
-      printf '%sheld: %s question %s at %s [%s]: %s\n' "$ind" "$issue" "$nn" "$step" "$mark" "$path"
+      printf '%sheld: %s question %s at %s%s: %s\n' "$ind" "$label" "$nn" "$step" "$mark" "$path"
       printf '%s  Reason: %s\n' "$ind" "${reason:-(no reason)}"
       if [[ "$state" == open ]]; then
         printf '%s  Answer: ' "$ind"
@@ -515,16 +742,16 @@ question_report() {
         # The list's `-` is no number: the builder then prints its pointer.
         [[ "$nn" != - ]] || nn=""
         printf '%s  Finish: ' "$ind"
-        question_finish_line "$project" "$issue" "$nn" || true
+        question_finish_line "$project" "$target" "$nn" || true
       fi
     elif [[ "$state" == open ]]; then
       note=""
       [[ "$kind" == blocking ]] || note=" ($kind)"
-      printf '%sopen question: %s %s at %s%s: %s\n' "$ind" "$issue" "$nn" "$step" "$note" "$path"
+      printf '%sopen question: %s %s at %s%s: %s\n' "$ind" "$label" "$nn" "$step" "$note" "$path"
     elif [[ "$state" == unfinished ]]; then
-      printf '%sunfinished answer: %s %s at %s: %s\n' "$ind" "$issue" "$nn" "$step" "$path"
+      printf '%sunfinished answer: %s %s at %s: %s\n' "$ind" "$label" "$nn" "$step" "$path"
       printf '%s  Finish: ' "$ind"
-      question_finish_line "$project" "$issue" "$nn" || true
+      question_finish_line "$project" "$target" "$nn" || true
     fi
   done <<< "$list"
   return 0
@@ -559,10 +786,58 @@ question_report_parked() {
   return "$rc"
 }
 
+# ---- a capture's directory (#965) -------------------------------------------
+
+# _question_capture_slug_ok <slug>: 0 iff <slug> can name a capture that is
+# asked a question. It passes devagent_validate_slug (not empty, no leading
+# `.`, no `/`, no line break) and holds no space, no control character and no
+# leading `-`: the notifications file's `capture` rule, and what the capture
+# answer line can carry. Bytes, under LC_ALL=C: a control character is a C0
+# one, DEL, or a C1 one as UTF-8 writes it (0xC2, then 0x80 to 0x9F). The
+# caller has sourced scripts/capture/lib/paths.sh.
+_question_capture_slug_ok() {
+  local LC_ALL=C
+  devagent_validate_slug "${1-}" 2> /dev/null || return 1
+  case "$1" in
+    -*|*' '*|*[[:cntrl:]]*|*$'\xc2'[$'\x80'-$'\x9f']*) return 1 ;;
+  esac
+  return 0
+}
+
+# question_capture_dir <project> <slug>: the directory of the capture <slug> of
+# <project> on stdout, `<devdoc>/Captures/<slug>`. The ONE resolver of a
+# capture that is asked a question: hold.sh, answer.sh and answer-for-step.sh
+# call it and resolve none themselves. The devdoc is the named project's own
+# (project_devdoc_dir), never an ambient DEVAGENT_DEVDOC_DIR: that variable is
+# set to it only for the one call of devagent_capture_dir
+# (scripts/capture/lib/paths.sh, sourced here when it is not yet). In order:
+# the slug rule (_question_capture_slug_ok); the devdoc; then the directory,
+# which must exist, hold a draft.md and have the devdoc's Captures directory
+# as its parent (`-ef`, so a link that leads out of Captures is refused).
+# Returns 2, printing nothing, for a slug or a capture it refuses; 1 when the
+# devdoc does not resolve (project_devdoc_dir's message is on stderr) or the
+# capture library cannot be sourced. It never exits, so it can be called
+# inside `$( ... )`. Needs config.sh.
+question_capture_dir() {
+  local project="${1-}" slug="${2-}" devdoc dir lib
+  if ! declare -F devagent_capture_dir > /dev/null; then
+    devagent_parent_into lib "${BASH_SOURCE[0]}"
+    # shellcheck source=/dev/null
+    source "$lib/../capture/lib/paths.sh" || return 1
+  fi
+  _question_capture_slug_ok "$slug" || return 2
+  devdoc="$(project_devdoc_dir "$project")" || return 1
+  dir="$(DEVAGENT_DEVDOC_DIR="$devdoc" devagent_capture_dir "$slug" 2> /dev/null)" || return 2
+  [[ -d "$dir" && -f "$dir/draft.md" && "$dir/.." -ef "${devdoc%/}/Captures" ]] || return 2
+  printf '%s\n' "$dir"
+}
+
 # question_next_number <issue-dir>: one more than the highest number among the
-# questions/ file names, the STUCK's answer line and the `question NN` numbers
-# of the checklist log's hold-line and park entries; `01` when there is none.
-# A hand-removed STUCK therefore never frees its number. 1 past 9999.
+# questions/ file names, the STUCK's answer line, the `question NN` numbers
+# of the checklist log's hold-line and park entries, and the `(question NN)`
+# of grant lines, the checklist's and grants.log's; `01` when there is none.
+# A hand-removed STUCK or questions/ therefore never frees its number, and a
+# grant is never skipped as already written for a reused one. 1 past 9999.
 question_next_number() {
   local d="$1" f name nn top=0
   if [[ -d "$d/questions" ]]; then
@@ -583,7 +858,14 @@ question_next_number() {
     done < <(sed -nE \
       -e "s/${QUESTION_HOLD_ENTRY_RE} ([0-9]{2,4})\\r?\$/\\1/p" \
       -e "s/${QUESTION_PARK_Q_RE} ([0-9]{2,4}): .*\$/\\2/p" \
+      -e 's/^- [0-9-]+ [0-9:]+  grant: [a-z]+ \+[1-9] \(question ([0-9]{2,4})\)\r?$/\1/p' \
       "$d/checklist.md")
+  fi
+  if [[ -f "$d/grants.log" ]]; then
+    while IFS= read -r nn; do
+      [[ "$nn" =~ ^[0-9]{2,4}$ ]] || continue
+      (( 10#$nn > top )) && top=$((10#$nn))
+    done < <(sed -nE 's/^grant: [a-z]+ \+[1-9] \(question ([0-9]{2,4})\)\r?$/\1/p' "$d/grants.log")
   fi
   (( top < 9999 )) || return 1
   printf '%02d\n' "$((top + 1))"
@@ -655,57 +937,114 @@ question_publish() {
   return "$rc"
 }
 
+# question_append <file> <line>...: append the lines to <file>, after a
+# newline when the file does not end in one. 1 when the write fails, with the
+# shell's message on stderr. answer.sh's `## Answer` block, the acted-on mark
+# of a capture's answer and the grant's grants.log line are written through it.
+question_append() {
+  local f="$1" out
+  shift
+  printf -v out '%s\n' "$@"
+  [[ ! -s "$f" || -z "$(tail -c 1 "$f" 2>/dev/null)" ]] || out=$'\n'"$out"
+  printf '%s' "$out" >> "$f"
+}
+
+# question_kv <Key> <value>: a line of an `## Answer` block, the label plus
+# padding to 13 columns.
+question_kv() { printf '%-13s%s' "$1:" "$2"; }
+
+# question_move <src> <dst>: mv -f, tried 5 times 0.2s apart. W:d-749: a
+# Windows rename can fail while a reader holds the target open. 1 when every
+# try fails; mv's messages are dropped.
+question_move() {
+  local _try
+  for _try in 1 2 3 4 5; do
+    mv -f "$1" "$2" 2>/dev/null && return 0
+    sleep 0.2
+  done
+  return 1
+}
+
 # ---- the option-tag registry ----------------------------------------------
 # A tag names an action an option performs when it is chosen (`[grant: …]`).
 # Registration is by function name; a re-source keeps what is registered.
-declare -gA _QA_CHECK _QA_PERFORM
+declare -gA _QA_CHECK _QA_PERFORM _QA_RECHECK
 declare -ga _QA_TAGS
 
-# question_action_register <tag> <check-fn> <perform-fn>: 1 on a bad tag, a
-# tag registered with other functions, or an undefined function. The same
-# registration again (a re-source) is 0 and changes nothing.
+# question_action_register <tag> <check-fn> <perform-fn> [recheck]: 1 on a bad
+# tag, a tag registered with other functions, or an undefined function. The
+# same registration again (a re-source) is 0 and changes nothing. The word
+# `recheck` is for a perform that looks for its own effect before it writes:
+# question_action_perform_held runs it again when the question's marker
+# exists, and it writes its effect only if it is missing. The registry repairs
+# nothing by itself: that second call is the caller's to make, and answer.sh
+# makes it only until it has recorded `Action:`.
 question_action_register() {
-  local tag="$1" check="$2" perform="$3"
+  local tag="$1" check="$2" perform="$3" recheck="${4-}"
   [[ "$tag" =~ ^[a-z][a-z0-9-]{0,31}$ ]] || return 1
+  [[ -z "$recheck" || "$recheck" == recheck ]] || return 1
   if [[ -n "${_QA_CHECK[$tag]+set}" ]]; then
-    [[ "${_QA_CHECK[$tag]}" == "$check" && "${_QA_PERFORM[$tag]}" == "$perform" ]]
+    [[ "${_QA_CHECK[$tag]}" == "$check" && "${_QA_PERFORM[$tag]}" == "$perform" \
+       && "${_QA_RECHECK[$tag]-}" == "$recheck" ]]
     return
   fi
   declare -F "$check" > /dev/null && declare -F "$perform" > /dev/null || return 1
   _QA_CHECK[$tag]="$check"
   _QA_PERFORM[$tag]="$perform"
+  _QA_RECHECK[$tag]="$recheck"
   _QA_TAGS+=("$tag")
 }
 
-# question_action_check <tag> <value>: 0 accepted, 1 refused, 2 unregistered.
+# question_action_check <tag> <value> [<step> <subject>]: 0 accepted, 1
+# refused, 2 unregistered. It calls `<check-fn> <value> <step> <subject>`:
+# <step> is the name of the step the question is asked at and <subject> is
+# `issue` or `capture`, each empty when the caller left it out.
 question_action_check() {
   [[ -n "${_QA_CHECK[$1]+set}" ]] || return 2
-  "${_QA_CHECK[$1]}" "$2" || return 1
+  "${_QA_CHECK[$1]}" "$2" "${3-}" "${4-}" || return 1
 }
 
-# question_action_perform_held <tag> <value> <project> <issue> <NN>: the
-# perform, once per question, for a caller that holds the question lock; it
+# _question_action_dir <project> <issue|slug> <subject>: the directory an
+# action's marker and lock live in. For subject `issue`, or none, it is
+# issue_dir_for's; for `capture` it is the capture's own, question_capture_dir's
+# (#965). 1 for any other subject, and for a slug that resolves to no capture.
+# Call it inside `$( ... )`: issue_dir_for exits when it cannot resolve.
+_question_action_dir() {
+  case "${3-}" in
+    ""|issue) issue_dir_for "$1" "$2" 2>/dev/null ;;
+    capture) question_capture_dir "$1" "$2" 2>/dev/null || return 1 ;;
+    *) return 1 ;;
+  esac
+}
+
+# question_action_perform_held <tag> <value> <project> <issue|slug> <NN> [<step> <subject>]:
+# the perform, once per question, for a caller that holds the question lock; it
 # takes no lock and releases none. It returns 0 at once when
-# questions/.performed-<NN>-<tag> exists; else it checks the value (1 refused),
-# performs, and writes that marker when the perform succeeded, returning the
-# perform's status. 2 unregistered; 1 also for a <NN> that is not two to four
-# digits or an issue directory that does not resolve.
+# questions/.performed-<NN>-<tag> exists, unless the tag is registered
+# `recheck`; else it checks the value (1 refused), calls
+# `<perform-fn> <value> <project> <issue|slug> <NN> <step> <subject>`, and
+# writes that marker when the perform succeeded, returning the perform's
+# status. 2 unregistered; 1 also for a <NN> that is not two to four digits or a
+# directory that does not resolve (_question_action_dir). With subject
+# `capture` the fourth argument is the capture's slug, and the marker is in
+# the capture's directory.
 question_action_perform_held() {
-  local tag="$1" value="$2" project="$3" issue="$4" nn="$5" d marker rc=0
+  local tag="$1" value="$2" project="$3" issue="$4" nn="$5" step="${6-}" subject="${7-}"
+  local d marker rc=0
   [[ -n "${_QA_CHECK[$tag]+set}" ]] || return 2
   [[ "$nn" =~ ^[0-9]{2,4}$ ]] || return 1
   nn="$(printf '%02d' "$((10#$nn))")"
-  d="$(issue_dir_for "$project" "$issue" 2>/dev/null)" || return 1
+  d="$(_question_action_dir "$project" "$issue" "$subject")" || return 1
   marker="$d/questions/.performed-$nn-$tag"
-  [[ ! -e "$marker" ]] || return 0
-  "${_QA_CHECK[$tag]}" "$value" || return 1
-  "${_QA_PERFORM[$tag]}" "$value" "$project" "$issue" "$nn" || rc=$?
+  if [[ -e "$marker" && -z "${_QA_RECHECK[$tag]-}" ]]; then return 0; fi
+  "${_QA_CHECK[$tag]}" "$value" "$step" "$subject" || return 1
+  "${_QA_PERFORM[$tag]}" "$value" "$project" "$issue" "$nn" "$step" "$subject" || rc=$?
   (( rc != 0 )) || : > "$marker"
   return "$rc"
 }
 
-# question_action_perform <tag> <value> <project> <issue> <NN>: the same
-# perform for a caller that does not hold the lock: question_lock,
+# question_action_perform <tag> <value> <project> <issue|slug> <NN> [<step> <subject>]:
+# the same perform for a caller that does not hold the lock: question_lock,
 # question_action_perform_held, question_unlock, and the held perform's
 # status. The checks that need no lock (registered, the number's shape, the
 # directory) run first, so a call that fails one takes no lock. 1 also when
@@ -714,7 +1053,7 @@ question_action_perform() {
   local tag="$1" nn="$5" d rc=0
   [[ -n "${_QA_CHECK[$tag]+set}" ]] || return 2
   [[ "$nn" =~ ^[0-9]{2,4}$ ]] || return 1
-  d="$(issue_dir_for "$3" "$4" 2>/dev/null)" || return 1
+  d="$(_question_action_dir "$3" "$4" "${7-}")" || return 1
   question_lock "$d" || return 1
   question_action_perform_held "$@" || rc=$?
   question_unlock
@@ -727,4 +1066,135 @@ question_action_tags() {
   for t in "${_QA_TAGS[@]}"; do printf '%s\n' "$t"; done
 }
 
-# Production tags: none. #965 registers `grant`, #927 `rerecord`, here.
+# ---- the grant (#965) -------------------------------------------------------
+# `[grant: <scope> +<N>]` on an option: the operator who chooses it grants N
+# more rounds to a capped loop. A grant is bound to its question:
+#
+#   scope                    subject   the question's step
+#   improve, review, redmr   issue     the scope's own name
+#   split                    issue     scope
+#   crrf                     capture   crrf
+#
+# On an issue the grant is one line under the checklist's `## Log`, written by
+# log_append under the step name `grant`:
+#   - <YYYY-MM-DD HH:MM>  grant: <scope> +<N> (question <NN>)
+# On a capture, which has no checklist, it is one line of the capture's own
+# grants.log:
+#   grant: crrf +<N> (question <NN>)
+# Only the perform below writes either: checklist-log.sh refuses that step
+# name, and nothing else writes a grants.log.
+
+# _question_grant_check <value> <step> <subject>: 0 iff <value> is a grant and
+# the table above has its scope at <step> on <subject>. It fails closed: with
+# no step or no subject nothing is accepted.
+_question_grant_check() {
+  local LC_ALL=C step="${2-}" subject="${3-}" scope
+  [[ "${1-}" =~ $QUESTION_GRANT_VALUE_RE ]] || return 1
+  scope="${BASH_REMATCH[1]}"
+  case "$subject:$scope" in
+    issue:improve|issue:review|issue:redmr) [[ "$step" == "$scope" ]] ;;
+    issue:split) [[ "$step" == scope ]] ;;
+    capture:crrf) [[ "$step" == crrf ]] ;;
+    *) return 1 ;;
+  esac
+}
+
+# _question_grant_scan <dir> <scope> [<NN>]: the ONE reader of grant lines. A
+# scope has one home in <dir>: crrf's is <dir>/grants.log (<dir> a capture's
+# directory), and every other scope's, an empty one's too, is
+# <dir>/checklist.md (<dir> an issue's). Lines end at LF, and one CR before it
+# is dropped: a CR is never a line break. A line counts only when the whole of
+# it is a grant. In a checklist that is QUESTION_GRANT_LOG_RE, and only inside
+# the Log section, which is what log_append writes to: from the first heading
+# that starts `## Log` to the next `## ` heading. In a grants.log it is
+# QUESTION_GRANT_FILE_RE, on any line.
+# Sets _QG_FILE, the home it read; _QG_TOTAL, the sum of N over the lines of
+# <scope>; and _QG_HAS, 1 when a line of any scope names question <NN> as
+# written. The last two are 0 when there is no such file. Returns 1 for a file
+# that is there and cannot be read. The globals belong to the shell that
+# called it: never read them across a `$( ... )`.
+_question_grant_scan() {
+  local LC_ALL=C scope="$2" nn="${3-}" file="$1/checklist.md" line re="$QUESTION_GRANT_LOG_RE" log=1 on=0
+  local -a body=()
+  # A grants.log has no sections: every line of it is read.
+  if [[ "$scope" == crrf ]]; then file="$1/grants.log" re="$QUESTION_GRANT_FILE_RE" log=0 on=1; fi
+  _QG_FILE="$file" _QG_TOTAL=0 _QG_HAS=0
+  if [[ ! -e "$file" && ! -L "$file" ]]; then return 0; fi
+  [[ -f "$file" && -r "$file" ]] || return 1
+  mapfile -t body 2>/dev/null < "$file" || return 1
+  for line in "${body[@]}"; do
+    line="${line%$'\r'}"
+    if (( log )) && [[ "$line" == "## "* ]]; then
+      (( ! on )) || break
+      [[ "$line" != "## Log"* ]] || on=1
+      continue
+    fi
+    (( on )) || continue
+    [[ "$line" =~ $re ]] || continue
+    [[ "${BASH_REMATCH[1]}" != "$scope" ]] || _QG_TOTAL=$(( _QG_TOTAL + BASH_REMATCH[2] ))
+    [[ -z "$nn" || "${BASH_REMATCH[4]}" != "$nn" ]] || _QG_HAS=1
+  done
+  return 0
+}
+
+# question_grant_total <dir> <scope>: the rounds granted to <scope>, as one
+# number: the sum of N over the grant lines of <scope>'s home in <dir>, `0`
+# when there is none or no such file. For improve, review, redmr and split
+# <dir> is an issue's directory and the home is its checklist.md; for crrf
+# <dir> is a capture's directory and the home is its grants.log. In a
+# checklist it sums the whole `## Log`: a grant is the operator's decision and
+# outlives a revision, and the Log has no revision boundary, so a cap that
+# counts by revision filters by the revision's start time itself. Returns 1,
+# printing nothing, for a home that is there and cannot be read ("cannot tell"
+# is never "none"), and 2, printing nothing, for no <dir> or a <scope> that is
+# none of improve, review, redmr, split and crrf. Every cap and round counter
+# reads grants through this function, never a regex of its own.
+question_grant_total() {
+  [[ -n "${1-}" ]] || return 2
+  [[ "${2-}" =~ ^($QUESTION_GRANT_SCOPES)$ ]] || return 2
+  _question_grant_scan "$1" "$2" || return 1
+  printf '%s\n' "$_QG_TOTAL"
+}
+
+# _question_grant_perform <value> <project> <issue|slug> <NN> <step> <subject>:
+# write the grant's line, once per question: when a grant line of the scope's
+# home (_question_grant_scan) already names question <NN> (any scope), nothing
+# is written. So it is registered `recheck`: run again over its marker before
+# the answer has recorded `Action:`, it writes its line back if it is missing,
+# and never a second one. answer.sh performs an action only until `Action:` is
+# recorded, so a line lost after that is not restored. On an issue the line
+# goes through log_append; on a capture it is appended to the capture's
+# grants.log. 1, nothing written, for a value its own check refuses, a
+# directory that does not resolve, a checklist that is missing, cannot be read
+# or has no `## Log`, and a grants.log that cannot be read or appended to (the
+# reason is on stderr). log_append exits on failure, so it runs in a subshell:
+# an exit here would leave the question lock behind.
+_question_grant_perform() {
+  local value="${1-}" nn="${4-}" step="${5-}" subject="${6-}" d lib scope
+  _question_grant_check "$value" "$step" "$subject" || return 1
+  [[ "$nn" =~ ^[0-9]{2,4}$ ]] || return 1
+  # The check has bound the scope to the subject: crrf is a capture's.
+  scope="${value%% *}"
+  d="$(_question_action_dir "${2-}" "${3-}" "$subject")" || return 1
+  if ! _question_grant_scan "$d" "$scope" "$nn"; then
+    printf 'grant: cannot read %s; nothing was granted\n' "$_QG_FILE" >&2
+    return 1
+  fi
+  (( ! _QG_HAS )) || return 0
+  if [[ "$scope" == crrf ]]; then
+    if ! question_append "$_QG_FILE" "grant: $value (question $nn)" 2>/dev/null; then
+      printf 'grant: cannot write %s; nothing was granted\n' "$_QG_FILE" >&2
+      return 1
+    fi
+    return 0
+  fi
+  if ! declare -F log_append > /dev/null; then
+    devagent_parent_into lib "${BASH_SOURCE[0]}"
+    # shellcheck source=/dev/null
+    source "$lib/log.sh" || return 1
+  fi
+  ( log_append "$d" grant "$value (question $nn)" ) || return 1
+}
+
+# Production tags. #927 registers `rerecord` here.
+question_action_register grant _question_grant_check _question_grant_perform recheck

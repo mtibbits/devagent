@@ -19,6 +19,11 @@
 # (default 60), any other interval up to --idle-gap (5), all or nothing; an
 # operator event adds its latency up to --attention-cap (15), else counts a
 # return after absence. The rule line echoes the three values.
+# --time also splits busy time per step and by kind (model, tests, ci,
+# devagent, git, agents, other; a heuristic, #1167): the full report adds a
+# per-step time table under each cost table, --summary a
+# `<pair> busy by kind: …` line after each time line, and --json the keys
+# busy_by_kind_s and steps.
 # --overhead reports the (no project)/(no issue) calls as per-project overhead,
 # each call placed by the first rule that applies: (1) hint — the most recent
 # earlier typed /devagent:<cmd> naming a known project and no issue, or Bash

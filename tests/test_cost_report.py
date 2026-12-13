@@ -778,10 +778,11 @@ def test_cli_every_line_names_its_pair(tmp_path):
 FILLER = "x" * 65536
 
 
-def _big_session(path, mb, filler=FILLER, stamp=False):
+def _big_session(path, mb, filler=FILLER, stamp=False, bash=False):
     """Stream a transcript of about `mb` MB to `path`; return the number of counted calls.
 
     stamp=True gives every record a timestamp (+1 s per record) and a uuid (#733).
+    bash=True gives every block a Bash tool_use that its result answers (#1167).
     """
     target = mb * 2**20
     blocks = 0
@@ -798,6 +799,8 @@ def _big_session(path, mb, filler=FILLER, stamp=False):
             put(f, r)
         while f.tell() < target:
             tools = [_tool(f"k{blocks}", "Skill", skill="devagent:quality")] if blocks % 16 == 0 else []
+            if bash:   # #1167: one Bash call per block, answered by the block's result
+                tools.append(_tool(f"r{blocks}", "Bash", command="bats tests/x.bats"))
             put(f, _call(f"m{blocks}", _usage(read=1), *tools))
             put(f, _result(f"r{blocks}", filler))
             blocks += 1
@@ -1626,7 +1629,7 @@ def test_cli_time_summary_lines(tmp_path):
     d = _time_fixture(tmp_path / "timefix")
     run = _cli("--transcripts", d, "--summary", "--time")
     assert run.returncode == 0, run.stderr
-    assert run.stdout.splitlines() == [RULE_LINE, ALPHA_COST, ALPHA_TIME, BETA_COST, BETA_TIME]
+    assert _strip_1167_text(run.stdout).splitlines() == [RULE_LINE, ALPHA_COST, ALPHA_TIME, BETA_COST, BETA_TIME]
 
 
 def test_cli_time_project_issue_prints_side_pair(tmp_path):
@@ -1634,7 +1637,9 @@ def test_cli_time_project_issue_prints_side_pair(tmp_path):
     _draft_session(d)
     run = _cli("--transcripts", d, "--project", "alpha", "--issue", "4", "--summary", "--time")
     assert run.returncode == 0, run.stderr
-    out = run.stdout.splitlines()
+    kinds = [ln.split(":")[0] for ln in run.stdout.splitlines() if " busy by kind: " in ln]
+    assert kinds == ["alpha/Issue-4 busy by kind", "(no project)/Issue-4 busy by kind"]   # #1167
+    out = _strip_1167_text(run.stdout).splitlines()
     assert len(out) == 5
     assert out[0] == RULE_LINE
     assert out[1] == ALPHA_COST and out[2] == ALPHA_TIME
@@ -1663,6 +1668,7 @@ def test_cli_time_param_flags(tmp_path, flag):
 
 
 TIME_KEYS = {"agent_wall_s", "agent_busy_s", "operator_s", "operator_events", "returns_after_absence", "fallback_events"}
+STEP_KEYS = {"agent_busy_s", "busy_by_kind_s", "calls", "main", "subagents", "total"}   # #1167
 
 
 def test_cli_time_json(tmp_path):
@@ -1674,8 +1680,12 @@ def test_cli_time_json(tmp_path):
     assert [(o["project"], o["issue"]) for o in objs] == [("alpha", "Issue-4"), ("beta", "Issue-5")]
     rule = '"time_rule": {"attention_cap_s": 900.0, "idle_gap_s": 300.0, "tool_gap_s": 3600.0}'
     for ln, o in zip(lines, objs):
-        assert set(o) == JSON_KEYS | TIME_KEYS | {"time_rule"}
+        assert set(o) == JSON_KEYS | TIME_KEYS | {"time_rule", "busy_by_kind_s", "steps"}
         assert rule in ln
+        kinds = [o["busy_by_kind_s"]] + [st["busy_by_kind_s"] for st in o["steps"].values()]
+        assert o["steps"] and all(set(k) == {"main", "subagents"} for k in kinds)
+        assert all(set(k[w]) == set(cr.KINDS) for k in kinds for w in ("main", "subagents"))
+        assert all(set(st) == STEP_KEYS for st in o["steps"].values())
     assert {k: objs[0][k] for k in TIME_KEYS} == {
         "agent_wall_s": 720.0, "agent_busy_s": 720.0, "operator_s": 600.0,
         "operator_events": 4, "returns_after_absence": 0, "fallback_events": 1}
@@ -1818,7 +1828,7 @@ def test_cli_output_without_overhead_is_unchanged(tmp_path):
     assert runs[0].stdout.replace(str(d), "<DIR>") == GOLDEN_OVH_FULL
     assert runs[1].stdout == GOLDEN_OVH_SUMMARY
     assert _without_raw(runs[2].stdout) == GOLDEN_OVH_JSON
-    assert runs[3].stdout == GOLDEN_OVH_TIME_SUMMARY
+    assert _strip_1167_text(runs[3].stdout) == GOLDEN_OVH_TIME_SUMMARY
 
 
 def test_project_dirs_reads_source_devdoc_and_worktree_root():
@@ -2704,7 +2714,7 @@ def test_cli_since_step22_shape_matches_without(tmp_path):
     r0, r1 = _cli(*STEP22), _cli(*STEP22, "--since", ANCHOR)
     assert r1.returncode == r0.returncode == 0, r0.stderr
     assert r1.stdout == r0.stdout
-    labels = [ln.split(":")[0] for ln in r0.stdout.splitlines()]
+    labels = [ln.split(":")[0] for ln in _strip_1167_text(r0.stdout).splitlines()]
     assert labels == ["time rule", "alpha/Issue-4", "alpha/Issue-4 time", "(no project)/Issue-4", "(no project)/Issue-4 time"]
     assert _without_count(r1.stderr) == r0.stderr.splitlines()
     assert [ln for ln in r1.stderr.splitlines() if ln.startswith("cost-report: since ")] == [
@@ -2802,3 +2812,657 @@ def test_cli_since_reads_an_archive(tmp_path):
     assert r0.returncode == r1.returncode == 0, r0.stderr
     assert r0.stdout == r1.stdout
     assert r1.stderr.splitlines() == ["cost-report: since 2026-10-01: 0 session(s) not read"]
+
+
+# --- Issue-1167: time per step and labelled waits (--time) -------------------
+
+# Task 1: captured on the unchanged tree (40ed8be4's cost-report.py) by
+# analysis/2026-12-11-t1-goldens-at-head-run.txt; never from new code.
+GOLDEN_TIME_FULL = (
+    'Token cost by step, from <DIR>\n'
+    'input-token equivalents, weighted by price vs base input: cache read 0.1, cache write 1.25 (5m) / 2 (1h), output 5\n'
+    'time rule: idle_gap 5m, tool_gap 60m, attention_cap 15m\n'
+    '\n'
+    'alpha/Issue-4: 0.0M input-token equivalents over 1 session(s), 7 calls, peak context 0K (main 0.0M, subagents 0.0M)\n'
+    'alpha/Issue-4 time: agent wall 0.20h, agent busy 0.20h, operator 0.17h (4 operator events, 0 returns after absence, 1 by fallback)\n'
+    '  step                   calls  peak ctx   main M   sub M  total M  share\n'
+    '  implement                  7        0K     0.00    0.00     0.00   100%\n'
+    '\n'
+    'beta/Issue-5: 0.0M input-token equivalents over 1 session(s), 2 calls, peak context 0K (main 0.0M, subagents 0.0M)\n'
+    'beta/Issue-5 time: agent wall 0.03h, agent busy 0.03h, operator 0.00h (1 operator events, 1 returns after absence, 0 by fallback)\n'
+    '  step                   calls  peak ctx   main M   sub M  total M  share\n'
+    '  pull                       2        0K     0.00    0.00     0.00   100%\n'
+)
+GOLDEN_TIME_SUMMARY = (
+    'time rule: idle_gap 5m, tool_gap 60m, attention_cap 15m\n'
+    'alpha/Issue-4: 0.0M input-token equivalents over 1 session(s), 7 calls, peak context 0K (main 0.0M, subagents 0.0M)\n'
+    'alpha/Issue-4 time: agent wall 0.20h, agent busy 0.20h, operator 0.17h (4 operator events, 0 returns after absence, 1 by fallback)\n'
+    'beta/Issue-5: 0.0M input-token equivalents over 1 session(s), 2 calls, peak context 0K (main 0.0M, subagents 0.0M)\n'
+    'beta/Issue-5 time: agent wall 0.03h, agent busy 0.03h, operator 0.00h (1 operator events, 1 returns after absence, 0 by fallback)\n'
+)
+GOLDEN_TIME_JSON = (
+    '{"agent_busy_s": 720.0, "agent_wall_s": 720.0, "calls": 7, "fallback_events": 1, "issue": "Issue-4", "main": 133.0, "operator_events": 4, "operator_s": 600.0, "peak_context": 100, "project": "alpha", "raw": [{"cache_read": 0, "cache_write_1h": 0, "cache_write_5m": 0, "input": 133, "model": "(unknown)", "output": 10}], "returns_after_absence": 0, "sessions": 1, "sources": [{"cwd_slug": "timefix", "host": "local", "session": "S"}], "subagents": 50.0, "time_rule": {"attention_cap_s": 900.0, "idle_gap_s": 300.0, "tool_gap_s": 3600.0}, "total": 183.0}\n'
+    '{"agent_busy_s": 120.0, "agent_wall_s": 120.0, "calls": 2, "fallback_events": 0, "issue": "Issue-5", "main": 10.0, "operator_events": 1, "operator_s": 0.0, "peak_context": 7, "project": "beta", "raw": [{"cache_read": 0, "cache_write_1h": 0, "cache_write_5m": 0, "input": 10, "model": "(unknown)", "output": 0}], "returns_after_absence": 1, "sessions": 1, "sources": [{"cwd_slug": "timefix", "host": "local", "session": "S"}], "subagents": 0.0, "time_rule": {"attention_cap_s": 900.0, "idle_gap_s": 300.0, "tool_gap_s": 3600.0}, "total": 10.0}\n'
+)
+
+
+def _strip_1167_text(stdout):
+    """Text output with #1167's additions removed: every ` busy by kind: ` line, and each per-step
+    time block (a line starting `  step` that contains `busy h`, through the next blank line or EOF)."""
+    out, skipping = [], False
+    for ln in stdout.splitlines(keepends=True):
+        if skipping:
+            if ln.strip() == "":
+                skipping = False
+                out.append(ln)
+            continue
+        if ln.startswith("  step") and "busy h" in ln:
+            skipping = True
+            continue
+        if " busy by kind: " in ln:
+            continue
+        out.append(ln)
+    return "".join(out)
+
+
+def _strip_1167_json(stdout):
+    """--json lines with #1167's keys (busy_by_kind_s, steps) dropped, re-serialised as cost-report does."""
+    out = []
+    for ln in stdout.splitlines():
+        o = json.loads(ln)
+        o.pop("busy_by_kind_s", None)
+        o.pop("steps", None)
+        out.append(json.dumps(o, sort_keys=True) + "\n")
+    return "".join(out)
+
+
+def test_cli_time_outputs_match_pre_1167_goldens(tmp_path):
+    d = _time_fixture(tmp_path / "timefix")
+    full = _cli("--transcripts", d, "--time")
+    summary = _cli("--transcripts", d, "--time", "--summary")
+    js = _cli("--transcripts", d, "--time", "--json")
+    assert (full.returncode, summary.returncode, js.returncode) == (0, 0, 0), (full.stderr, js.stderr)
+    assert _strip_1167_text(full.stdout.replace(str(d), "<DIR>")) == GOLDEN_TIME_FULL
+    assert _strip_1167_text(summary.stdout) == GOLDEN_TIME_SUMMARY
+    assert _strip_1167_json(js.stdout) == GOLDEN_TIME_JSON
+    ovh = _cli("--transcripts", _overhead_fixture(tmp_path), "--summary", "--time")
+    assert ovh.returncode == 0, ovh.stderr
+    assert _strip_1167_text(ovh.stdout) == GOLDEN_OVH_TIME_SUMMARY
+
+
+# Task 2: the command classifier. Rows are the issue's AC commands, copied verbatim with
+# `…`, `<repo>` and `<dir>` as /w/p, `<sha>` as 0a1b2c3 and `<branch>` as b; the
+# scripts/next.sh and scripts/run-suite.sh rows use this repo's root as `<dir>`.
+
+ROOT = str(REPO)
+# Bodies pinned so the skip is load-bearing (Task 7 M2): unskipped, `suite` is a standalone word before the
+# apostrophe in a top-level segment, and inside $(…) the apostrophe comes before the unbalanced `)`, so an
+# unskipped body swallows everything after it.
+HEREDOC_COMMIT = "git commit -F - <<'EOF'\nfix the suite runner: don't retry\nEOF\n"
+SUB_HEREDOC_COMMIT = "git commit -m \"$(cat <<'EOF'\nfix the suite runner\ndon't retry 1)\nEOF\n)\""
+P = pytest.param
+
+KIND_ROWS = [
+    # Kinds
+    P("bats tests/x.bats", "", "tests", id="fg-bats"),
+    P("H=$(git rev-parse HEAD); MSYS_NO_PATHCONV=1 wsl.exe bash -l /w/p/t9-wsl-suite.sh $H", "", "tests",
+      id="bg-t9-wsl-suite"),
+    P(f"bash {ROOT}/scripts/run-suite.sh", "", "tests", id="run-suite"),
+    P('cd x && H=$(git rev-parse HEAD) && wsl.exe bash -l /w/p/t1002-wsl.sh "$H" suite | grep /w/p',
+      "/w/p full suite (run-suite) stages", "tests", id="monitor-t1002"),
+    P("tail -f x.log", "log lines", "other", id="monitor-no-row"),
+    P("gh pr checks 9 --watch", "", "ci", id="gh-pr-checks"),
+    P("for r in 1 2; do gh run watch $r; done", "", "ci", id="gh-run-watch-loop"),
+    P("while true; do s=$(gh run list --branch b --json status); sleep 30; done", "", "ci", id="monitor-gh-run-list"),
+    P(f"bash {ROOT}/scripts/next.sh", "", "devagent", id="next-sh"),
+    P("git status", "", "git", id="git-status"),
+    P("git add tests/x.bats", "", "git", id="git-add-bats"),
+    P('git commit -m "fix suite"', "", "git", id="git-commit-suite"),
+    P(HEREDOC_COMMIT + "bats tests/x.bats", "", "tests", id="heredoc-commit-then-bats"),
+    P(HEREDOC_COMMIT.rstrip("\n"), "", "git", id="heredoc-commit-alone"),
+    # Real suite commands
+    P("python -m pytest -q", "", "tests", id="pytest"),
+    P("python -X utf8 -m pytest -q", "", "tests", id="pytest-utf8"),
+    P("CI=1 python -m pytest -q -rs tests/x.py", "", "tests", id="pytest-ci-env"),
+    P("timeout 590 python3 -m pytest -q", "", "tests", id="pytest-timeout"),
+    P("export LC_ALL=C.UTF-8; time bats tests/x.bats", "", "tests", id="time-bats"),
+    P("time (bats tests/x.bats > out.txt)", "", "tests", id="time-subshell-bats"),
+    P("H=$(git rev-parse HEAD); bats tests/x.bats", "", "tests", id="assign-then-bats"),
+    P("wsl.exe -e bash -lc 'bash /w/p/t727-wsl-suite.sh 0a1b2c3'", "", "tests", id="wsl-e-bash-lc"),
+    P("MSYS_NO_PATHCONV=1 wsl.exe bash -l /w/p/t1002-wsl.sh 0a1b2c3 suite 2>&1 | grep /w/p", "", "tests",
+      id="t1002-suite-word"),
+    P("bash /w/p/t885.sh bats tests/a.bats", "", "tests", id="t885-bats"),
+    P("npm run test:unit", "", "tests", id="npm-run-test-unit"),
+    P("cd /w/p/gantry; git check-attr eol -- x; python -m pytest tests/", "", "tests", id="gantry-pytest"),
+    P("git commit -m x && wsl.exe bash -l /w/p/t782-wsl.sh 0a1b2c3 files tests/state.bats", "", "tests", id="t782"),
+    P("git commit -m x && /w/p/run.sh '/w/p'", "Commit fixes and rerun full suite", "tests", id="commit-rerun-desc"),
+    P("wsl.exe bash -l /w/p/wb.sh t1 tests/a.bats", "Run backend suites in WSL", "tests", id="wb-backend-suites"),
+    P("wsl.exe bash -l /w/p/t713-wsl.sh 0a1b2c3", "Re-run full suite in WSL", "tests", id="t713"),
+    P("wsl.exe bash -l /w/p/t601-wsl.sh 0a1b2c3 b matrix", "Issue-601 17-row mutation matrix (WSL)", "tests",
+      id="t601-matrix"),
+    P("bash /w/p/t950-mutrun.sh /w/p python /w/p", "Run all mutation rows in Git Bash at tip", "tests", id="t950-mutrun"),
+    P("while true; do s=$(gh run view 1 --json status); sleep 30; done", "CI run (git bash + test suite) on PR #1",
+      "ci", id="ci-run-desc-not-tests"),
+    # Not matched
+    P("sed -n 1,40p scripts/run-suite.sh", "", "other", id="sed-run-suite"),
+    P("sed -n 1,9p scripts/next.sh", "", "other", id="sed-next"),
+    P("grep -n pytest CONTRIBUTING.md", "", "other", id="grep-pytest"),
+    P("command -v bats", "", "other", id="command-v-bats"),
+    P("make 2>&1 | tee run-suite.log", "", "other", id="make-tee"),
+    P("cd /w/p/devagent && ls", "", "other", id="cd-ls"),
+    P("cat out.txt", "Read run-suite failure output", "other", id="cat-desc"),
+    P('[ -f tests/x.bats ] && git commit -m "add tests"', "Commit the new tests", "git", id="test-bracket-commit"),
+]
+
+
+@pytest.mark.parametrize("command,description,expected", KIND_ROWS)
+def test_command_kind_rows(command, description, expected):
+    assert cr.command_kind(command, description) == expected
+
+
+EXTRA_ROWS = [
+    P('jq -e x <<<"$s"; bats t.bats', "", "tests", id="here-string"),
+    P("# bats\nls", "run suite", "other", id="comment-then-read"),
+    P("bats \\\ntests/x.bats", "", "tests", id="continuation"),
+    P("bash /w/scripts/no-such.sh", "", "other", id="no-such"),
+    P("bash /w/myscripts/next.sh", "", "other", id="myscripts"),
+    P("cp scripts/lib/_toml.py /tmp/x", "", "devagent", id="cp-toml"),
+    P("env FOO=1 nohup bats x.bats", "", "tests", id="env-nohup"),
+    P("npm test", "", "tests", id="npm-test"),
+    P("cargo test -q", "", "tests", id="cargo-test"),
+    P("go test ./...", "", "tests", id="go-test"),
+    P("ctest -j4", "", "tests", id="ctest"),
+    P("bash tests/run", "", "tests", id="tests-run"),
+    P("python3 tests/test_x.py", "", "tests", id="test-file-py"),
+    P("glab ci status", "", "ci", id="glab-ci"),
+    P(f"gh pr checks 1 && bash {ROOT}/scripts/next.sh", "", "ci", id="ci-before-devagent"),
+    P(f"bash {ROOT}/scripts/run-suite.sh && gh pr checks 1", "", "tests", id="tests-before-ci"),
+    P("wsl.exe -d Ubuntu -- bash -lc 'bats t.bats'", "", "tests", id="wsl-d"),
+    P("x=$(bats t.bats)", "", "other", id="subst-decides-nothing"),
+    P("wsl.exe bash -l /w/t1.sh", "RE-RUN FULL SUITE", "tests", id="desc-case"),
+    P("make", "testing", "other", id="desc-words-whole"),
+    P(SUB_HEREDOC_COMMIT, "", "git", id="sub-heredoc-commit"),
+    P(SUB_HEREDOC_COMMIT + " && bats tests/x.bats", "", "tests", id="sub-heredoc-commit-then-bats"),
+    P('for f in tests/*.bats; do git add "$f"; done', "", "git", id="for-loop-head"),
+    # Task 8's top-ten check: a quoted `bash -c` string later in a segment is split too.
+    P("$S/task-done /w/p/imPlan.md 5 0a1b2c3 -- bash -c 'bats tests/x.bats >/dev/null && shellcheck x.sh'",
+      "Record Task 5 completion", "tests", id="bash-c-after-first-word"),
+    P("git add x && git commit -qs -m y && /w/p/task-done P 2 b -- bash -c 'LC_ALL=C.UTF-8 bats --jobs 4 tests'",
+      "Commit Task 2 and record completion", "tests", id="commit-then-task-done-bash-c"),
+    P("ssh h bash -c 'ls'", "", "other", id="bash-c-read-inside"),
+    # Task 8 run 2's top ten (redmr): mutation runs worded "mutations" and "mutant" are tests.
+    P('cd /w/p && bash mutate.sh 2>&1; for f in a.sh; do git -C /w/r show x:$f | cmp -s - "$f" || echo "NOT: $f"; done',
+      "Run all Git Bash mutations and verify scratch restores", "tests", id="mutations-desc"),
+    P('cd /w/p && git status --porcelain && python3 /w/p/fixes.py . && git diff --stat && time bash /w/p/leg3-mutant.sh /w/p',
+      "Apply round-3 fixes and run the leg-3 mutant check", "tests", id="mutant-desc"),
+    P("echo ''& bats t.bats", "", "tests", id="amp-after-empty-quotes"),
+]
+
+
+@pytest.mark.parametrize("command,description,expected", EXTRA_ROWS)
+def test_command_kind_extra_rows(command, description, expected):
+    assert cr.command_kind(command, description) == expected
+
+
+@pytest.mark.parametrize("task_id", [["bq1", "bq2"], {"a": 1}], ids=["list", "dict"])
+def test_call_kind_taskoutput_malformed_task_id_is_other(task_id):
+    # Tool input is recorded before Claude Code validates it, so a task_id may be any JSON value.
+    assert cr.call_kind("TaskOutput", {"task_id": task_id}, {"to0": "tests"}, {"bq1": "to0"}) == "other"
+
+
+# Task 8's laptop-dad top-ten check: a Monitor that only reads (tails a suite's log) takes the description test;
+# the same command as Bash stays other.
+MONITOR_TAIL = 'tail -n0 -F /w/p/suite.log | grep -E --line-buffered "^(ok|not ok)"'
+
+
+@pytest.mark.parametrize("command,description,monitor,expected", [
+    (MONITOR_TAIL, "Issue-1268 WSL full suite at ca7970b: stage lines", True, "tests"),
+    (MONITOR_TAIL, "Issue-1268 WSL full suite at ca7970b: stage lines", False, "other"),
+    (MONITOR_TAIL, "log lines", True, "other"),
+    ("tail -F x.log; git status", "suite progress", True, "git"),
+], ids=["monitor-read-desc", "bash-read-desc", "monitor-read-no-desc", "monitor-matched-no-fallback"])
+def test_command_kind_monitor_read_fallback(command, description, monitor, expected):
+    assert cr.command_kind(command, description, monitor=monitor) == expected
+
+
+@pytest.mark.parametrize("command,expected", [
+    (r"bash C:\src\devAgent\scripts\next.sh", "devagent"),
+    ("git status", "git"),
+], ids=["ps-backslash-path", "ps-git"])
+def test_command_kind_powershell_rows(command, expected):
+    assert cr.command_kind(command, "", powershell=True) == expected
+
+
+def test_split_segments_and_substitutions():
+    segs, subs = cr._split("a && b || c; d | e\n(f)")
+    assert segs == [["a"], ["b"], ["c"], ["d"], ["e"], ["f"]]
+    assert subs == []
+    segs, _ = cr._split('echo "x && y"')
+    assert segs == [["echo", "x && y"]]
+    segs, _ = cr._split(HEREDOC_COMMIT + "bats tests/x.bats")
+    assert segs == [["git", "commit", "-F", "-"], ["bats", "tests/x.bats"]]
+    segs, subs = cr._split("H=$(git rev-parse HEAD); echo `date`")
+    assert segs == [["H=$()"], ["echo", "$()"]]
+    assert subs == ["git rev-parse HEAD", "date"]
+
+
+@pytest.mark.parametrize("command", [
+    "$(" * 25_000,
+    '"' * 10_001,
+    "cat <<EOF\n" + "x" * 50_000,
+], ids=["unclosed-subst", "unbalanced-quotes", "unterminated-heredoc"])
+def test_command_kind_hostile_input_linear(command):
+    import time
+    t0 = time.perf_counter()
+    assert cr.command_kind(command, "") in cr.KINDS
+    assert time.perf_counter() - t0 < 1.0
+
+
+# Task 3: kinds in the Clock and TimeAcc. Each expected dict is every non-zero slot, in seconds,
+# hand-computed from the fixture's minute offsets.
+
+def _notify_task(task_id, tool_use_id=None):
+    """A hand-back as Claude Code writes a Monitor event: <task-id>, and a <tool-use-id> only when given."""
+    body = (f"<task-notification>\n<task-id>{task_id}</task-id>\n"
+            + (f"<tool-use-id>{tool_use_id}</tool-use-id>\n" if tool_use_id else "")
+            + "<event>line</event>\n</task-notification>")
+    return _str(body, origin={"kind": "task-notification"})
+
+
+def _kinds(acc):
+    """A TimeAcc's (or StepTime's) non-zero kind slots as {(kind, "main"|"sub"): seconds}."""
+    return {(k, w): acc.kinds[cr.kind_slot(k, w == "main")]
+            for k in cr.KINDS for w in ("main", "sub") if acc.kinds[cr.kind_slot(k, w == "main")]}
+
+
+def _sh(tid, command, **inp):
+    return _call(f"m-{tid}", None, _tool(tid, "Bash", command=command, **inp))
+
+
+def _monitor(tid, command, description="watch"):
+    return _call(f"m-{tid}", None, _tool(tid, "Monitor", command=command, description=description))
+
+
+def _started(tid, task):
+    return _result(tid, f"Monitor started (task {task}, timeout 900000ms). Events arrive as notifications.")
+
+
+BG_SUITE = "H=$(git rev-parse HEAD); MSYS_NO_PATHCONV=1 wsl.exe bash -l /w/p/t9-wsl-suite.sh $H"
+
+
+def _kf_model(d):
+    return _one(d, [_at(_call("c1", None), 0), _at(_call("c2", None), 2)])
+
+
+def _kf_fg_bats(d):
+    return _one(d, [_at(_sh("t1", "bats tests/x.bats"), 0), _at(_result("t1", "ok"), 3)])
+
+
+def _kf_bg_suite(d):
+    return _one(d, [
+        _at(_sh("b1", BG_SUITE, run_in_background=True), 0),
+        _at(_result("b1", "Command running in background with ID: bx1. Output is being written to: /tmp/x"), 1),
+        _at(_end("e1"), 2), _at(_notify("b1"), 42),
+    ])
+
+
+def _kf_monitor_events(d):
+    return _one(d, [
+        _at(_monitor("mo1", "bash /w/scripts/run-suite.sh"), 0), _at(_started("mo1", "bq1"), 1),
+        _at(_end("e1"), 2), _at(_notify_task("bq1"), 5), _at(_notify_task("bq1"), 8), _at(_notify_task("bq1"), 12),
+    ])
+
+
+def _kf_taskoutput(d):
+    return _one(d, [
+        _at(_monitor("mo1", "bash /w/scripts/run-suite.sh"), 0), _at(_started("mo1", "bq1"), 1),
+        _at(_call("c2", None, _tool("to1", "TaskOutput", task_id="bq1", block=True)), 2),
+        _at(_result("to1", "done"), 7),
+    ])
+
+
+def _kf_powershell(d):
+    return _one(d, [_at(_call("c1", None, _tool("p1", "PowerShell", command="git status", description="st")), 0),
+                    _at(_result("p1", "clean"), 1)])
+
+
+def _kf_agent_unread(d):
+    return _one(d, [_at(_agent("c1", "a1"), 0), _at(_result("a1", "done"), 5)])
+
+
+def _kf_nested(d):
+    d = _one(d, [
+        *(_at(r, m) for r, m in zip(_dispatch("b1", "alpha", "Issue-4", 9, "implement", "d1"), (0, 1))),
+        _at(_agent("c1", "a1"), 2), _at(_result("a1", "done"), 32),
+    ])
+    _subagent(d / "s.jsonl", "agent-a", "a1", [
+        _at(_str("go"), 2), _at(_agent("s1", "a2"), 3), _at(_result("a2", "done"), 31), _at(_end("s2"), 32),
+    ])
+    _subagent(d / "s.jsonl", "agent-n", "a2",
+              [_at(_str("go"), 3)] + [_at(_call(f"n{m}", None), m) for m in (7, 11, 15, 19, 23, 27, 31)])
+    return d
+
+
+def _kf_sendmessage(d):
+    return _one(d, [
+        _at(_call("c1", None, _tool("sm1", "SendMessage", to="a1x", message="go on")), 0),
+        _at(_result("sm1", "sent"), 1), _at(_end("e1"), 2), _at(_notify("sm1"), 7),
+    ])
+
+
+def _kf_idless_agent(d):
+    d = _one(d, [
+        _at(_agent("c1", "a1"), 0), _at(_result("a1", "Async agent launched successfully. agentId: ab12"), 1),
+        _at(_end("e1"), 2), _at(_notify_task("ab12"), 12),
+    ])
+    _subagent(d / "s.jsonl", "agent-a", "a1", [_at(_str("go"), 0), _at(_end("s1"), 3)])
+    return d
+
+
+def _kf_read_unmatched(d):
+    return _one(d, [
+        _at(_call("c1", None, _tool("r1", "Read", file_path="x")), 0), _at(_result("r1", "text"), 1),
+        _at(_end("e1"), 2), _at(_notify("zz"), 5), _at(_end("e2"), 6), _at(_peer(), 9),
+    ])
+
+
+def _kf_subagent_records(d):
+    d = _one(d, [_at(_agent("c1", "a1"), 0), _at(_result("a1", "done"), 30)])
+    _subagent(d / "s.jsonl", "agent-a", "a1", [
+        _at(_str("go"), 0), _at(_sh("t1", "bats tests/x.bats"), 1), _at(_result("t1", "ok"), 4),
+        _at(_monitor("mo9", "bash /w/scripts/run-suite.sh"), 5), _at(_started("mo9", "bq9"), 6),
+        _at(_notify_task("bq9"), 10),
+    ])
+    return d
+
+
+KIND_FIXTURES = [_kf_model, _kf_fg_bats, _kf_bg_suite, _kf_monitor_events, _kf_taskoutput, _kf_powershell,
+                 _kf_agent_unread, _kf_nested, _kf_sendmessage, _kf_idless_agent, _kf_read_unmatched,
+                 _kf_subagent_records]
+
+
+def _np_kinds(tmp_path, fixture):
+    return _kinds(_times([fixture(tmp_path / "k")])[(NP, NI)])
+
+
+@pytest.mark.parametrize("fixture,expected", [
+    (_kf_model, {("model", "main"): 120}),
+    (_kf_fg_bats, {("tests", "main"): 180}),
+    # 0-1 the call's own result, 1-2 the model, 2-42 the hand-back naming the call: tests.
+    (_kf_bg_suite, {("tests", "main"): 60 + 2400, ("model", "main"): 60}),
+    (_kf_taskoutput, {("tests", "main"): 60 + 300, ("model", "main"): 60}),
+    (_kf_powershell, {("git", "main"): 60}),
+    (_kf_agent_unread, {("agents", "main"): 300}),
+    (_kf_sendmessage, {("agents", "main"): 60 + 300, ("model", "main"): 60}),
+    # 0-1 is the linked wait on a1 (its file was read: not main); 2-12 names only the task id: main busy, agents.
+    (_kf_idless_agent, {("model", "main"): 60, ("agents", "main"): 600, ("model", "sub"): 180}),
+    (_kf_read_unmatched, {("other", "main"): 60 + 180 + 180, ("model", "main"): 120}),
+    (_kf_subagent_records, {("model", "sub"): 60 + 60, ("tests", "sub"): 180 + 60 + 240}),
+], ids=["model-interval", "foreground-bats-is-tests", "background-suite-wrapper-on-notification",
+        "taskoutput-takes-task-kind", "powershell-git-status", "agent-launch-unread-is-agents",
+        "sendmessage-handback-is-agents", "idless-agent-handback-read-is-main-agents",
+        "read-and-unmatched-handback-are-other", "subagent-same-records-tagged-subagents"])
+def test_kind_fixture(tmp_path, fixture, expected):
+    assert _np_kinds(tmp_path, fixture) == expected
+
+
+def test_kind_monitor_events_by_task_id(tmp_path):
+    acc = _times([_kf_monitor_events(tmp_path / "k")])[(NP, NI)]
+    # 0-1 the Monitor's result, then events 2-5, 5-8 and 8-12, each naming only <task-id>bq1.
+    assert _kinds(acc) == {("tests", "main"): 60 + 180 + 180 + 240, ("model", "main"): 60}
+    assert acc.busy == 720        # 40ed8be4's figure for this fixture: the busy rules are unchanged
+
+
+@pytest.mark.parametrize("command,description,kind", [
+    ('cd x && H=$(git rev-parse HEAD) && wsl.exe bash -l /w/p/t1002-wsl.sh "$H" suite | grep /w/p',
+     "/w/p full suite (run-suite) stages", "tests"),
+    ("tail -f x.log", "log lines", "other"),
+    ("while true; do s=$(gh run list --branch b --json status); sleep 30; done", "CI status", "ci"),
+    ("tail -n0 -F /w/p/suite.log | grep -E '^(ok|not ok)'", "Issue-1268 WSL full suite: stage lines", "tests"),
+], ids=["t1002", "unknown", "gh-run-list", "tail-suite-log"])
+def test_kind_monitor_rows(tmp_path, command, description, kind):
+    d = _one(tmp_path, [_at(_monitor("mo1", command, description), 0), _at(_started("mo1", "bq1"), 2)])
+    assert _kinds(_times([d])[(NP, NI)]) == {(kind, "main"): 120}
+
+
+def test_kind_nested_agent_wait_is_agents_subagent(tmp_path):
+    t = _times([_kf_nested(tmp_path / "k")])
+    assert _kinds(t[("alpha", "Issue-4")]) == {("agents", "sub"): 1680, ("model", "sub"): 120, ("model", "main"): 60}
+    assert t[("alpha", "Issue-4")].busy == 1860
+    # The dispatch wait (a next.sh call) and the nested agent's own records have no pair.
+    assert _kinds(t[(NP, NI)]) == {("devagent", "main"): 60, ("model", "sub"): 1680}
+
+
+def test_kinds_sum_to_busy_on_time_fixtures(tmp_path):
+    dirs = [_time_fixture(tmp_path / "timefix")] + [f(tmp_path / f.__name__) for f in KIND_FIXTURES]
+    for d in dirs:
+        for pair, acc in _times([d]).items():
+            assert sum(acc.kinds) == pytest.approx(acc.busy), (d.name, pair)
+            assert acc.busy > 0 or pair == (NP, NI), (d.name, pair)
+
+
+def test_time_memory_per_call_maps(tmp_path):
+    """One Bash call per block: the per-file call -> kind map stays within test_time_memory_small_records' bound."""
+    mb = int(os.environ.get("DEVAGENT_COST_REPORT_MEMORY_MB", "32"))
+    d = tmp_path / "calls"
+    d.mkdir()
+    path = d / "calls.jsonl"
+    try:
+        blocks = _big_session(path, mb, filler="x" * 2048, stamp=True, bash=True)
+        records = 2 * blocks + 2
+        _, base = _peak(lambda: cr.collect([d], None))
+        times = {}
+        _, peak = _peak(lambda: cr.collect([d], None, timing=cr.TimeRules(), times=times))
+        print(f"memory: {records} records, {blocks} calls, peak {base} without --time, {peak} with")
+        assert peak <= 2 * base + 16 * records + 8 * 2**20
+        assert times[("alpha", "Issue-4")].kinds[cr.kind_slot("tests", True)] > 0
+    finally:
+        path.unlink(missing_ok=True)
+
+
+# Task 4: time per step.
+
+ALPHA = ("alpha", "Issue-4")
+
+
+def _skill(mid, tid, skill, usage=None):
+    return _call(mid, usage, _tool(tid, "Skill", skill=skill))
+
+
+def _alpha_head():
+    """next.sh dispatches alpha/Issue-4 at implement: minute 0 the call, minute 1 its result."""
+    return [_at(r, m) for r, m in zip(_dispatch("b0", "alpha", "Issue-4", 9, "implement", "d0"), (0, 1))]
+
+
+def _step_times(dirs, **rules):
+    """({pair: TimeAcc}, {pair: {step: StepTime}}) for dirs."""
+    times, steps = {}, {}
+    cr.collect(list(dirs), None, timing=cr.TimeRules(**rules), times=times, step_times=steps)
+    return times, steps
+
+
+def _sf_two_steps(d):
+    """implement 1-7: model 1-2, 2-3, tests 3-6, model 6-7 (360). review: the Skill result 7-8 (other), model 8-9,
+    the agent wait 9-20 (linked: its file is read), model 20-21, and the agent's own 9-13 (model, subagent): 420."""
+    d = _one(d, [
+        *_alpha_head(),
+        _at(_call("m1", _usage(inp=1)), 2),
+        _at(_call("m2", _usage(inp=1), _tool("t1", "Bash", command="bats tests/x.bats")), 3),
+        _at(_result("t1", "ok"), 6),
+        _at(_skill("m3", "k1", "devagent:review", _usage(inp=1)), 7),
+        _at(_result("k1", "Launching skill"), 8),
+        _at(_call("m4", _usage(inp=1), _tool("a1", "Agent", description="reviewer")), 9),
+        _at(_result("a1", "report"), 20),
+        _at(_end("m5", _usage(inp=1)), 21),
+    ])
+    _subagent(d / "s.jsonl", "agent-r", "a1",
+              [_at(_str("review"), 9), _at(_call("s1", _usage(out=1)), 11), _at(_end("s2", _usage(out=1)), 13)])
+    return d
+
+
+def _sf_handback_only(d):
+    """redmr has no API call: a no-usage Skill call, then a hand-back 10 min later, then a typed ship."""
+    return _one(d, [
+        *_alpha_head(),
+        _at(_call("m1", _usage(inp=1)), 2),
+        _at(_skill("m2", "k1", "devagent:redmr"), 3),
+        _at(_notify(), 13),
+        _at({**_typed("ship", "Issue-4"), "origin": {"kind": "human"}}, 14),
+        _at(_end("m3", _usage(inp=1)), 15),
+    ])
+
+
+def _sf_bg_handback(d):
+    """A background bats in implement, a Skill move to review, then its hand-back (tests, review)."""
+    return _one(d, [
+        *_alpha_head(),
+        _at(_sh("b1", "bats tests/x.bats", run_in_background=True), 2),
+        _at(_result("b1", "Command running in background with ID: bz1"), 3),
+        _at(_skill("m2", "k1", "devagent:review"), 4),
+        _at(_result("k1", "Launching skill"), 5),
+        _at(_end("m3"), 6),
+        _at(_notify("b1"), 30),
+    ])
+
+
+STEP_FIXTURES = [_sf_two_steps, _sf_handback_only, _sf_bg_handback]
+
+
+def test_replay_time_buckets_split_at_skill_step():
+    records = [*_alpha_head(), _at(_call("m1", None), 2), _at(_skill("m2", "k1", "devagent:review"), 3),
+               _at(_call("m3", None), 5)]
+    tape = cr.scan(records, set(), cr.Timing(cr.TimeRules()))
+    _, _, timed, _ = cr.replay(tape, set())
+    assert [(p, s, a.busy) for p, s, a in timed if p == ALPHA] == [(ALPHA, "implement", 120), (ALPHA, "review", 120)]
+
+
+def test_step_time_two_steps_and_subagent(tmp_path):
+    times, steps = _step_times([_sf_two_steps(tmp_path / "s2")])
+    st = steps[ALPHA]
+    assert list(st) == ["implement", "review"]
+    assert (st["implement"].busy, st["review"].busy) == (360, 420)
+    assert _kinds(st["implement"]) == {("model", "main"): 180, ("tests", "main"): 180}
+    assert _kinds(st["review"]) == {("other", "main"): 60, ("model", "main"): 120, ("model", "sub"): 240}
+    assert sum(s.busy for s in st.values()) == times[ALPHA].busy == 780
+
+
+def test_step_time_handback_only_step_gets_row(tmp_path):
+    d = _sf_handback_only(tmp_path / "ho")
+    times, steps = _step_times([d])
+    rows, _ = cr.collect([d], None)
+    assert steps[ALPHA]["redmr"].busy == 600
+    assert _kinds(steps[ALPHA]["redmr"]) == {("other", "main"): 600}
+    assert "redmr" not in rows[ALPHA]
+
+
+def test_step_time_background_wait_lands_on_handback_step(tmp_path):
+    _, steps = _step_times([_sf_bg_handback(tmp_path / "bg")])
+    assert _kinds(steps[ALPHA]["implement"]) == {("model", "main"): 120, ("tests", "main"): 60}
+    assert _kinds(steps[ALPHA]["review"]) == {("other", "main"): 60, ("model", "main"): 60, ("tests", "main"): 1440}
+
+
+def test_step_times_and_kinds_add_up_on_time_fixtures(tmp_path):
+    dirs = [_time_fixture(tmp_path / "timefix")] + [f(tmp_path / f.__name__) for f in KIND_FIXTURES + STEP_FIXTURES]
+    for d in dirs:
+        times, steps = _step_times([d])
+        assert set(steps) == set(times), d.name
+        for pair, acc in times.items():
+            assert sum(s.busy for s in steps[pair].values()) == pytest.approx(acc.busy), (d.name, pair)
+            for step, s in steps[pair].items():
+                assert sum(s.kinds) == pytest.approx(s.busy), (d.name, pair, step)
+
+
+# Task 5: output.
+
+TIME_HEADER = ("  step                    busy h  main model h  sub model h  tests h  ci h  devagent h  git h"
+               "  agents h  other h  M/busy h")
+
+
+def _time_block(stdout, pair_label):
+    """The per-step time table under a pair's cost line: its header and rows."""
+    lines = stdout.splitlines()
+    i = next(j for j, ln in enumerate(lines) if ln.startswith(pair_label + ": "))
+    h = next(j for j in range(i, len(lines)) if lines[j] == TIME_HEADER)
+    end = next((j for j in range(h, len(lines)) if not lines[j]), len(lines))
+    return lines[h:end]
+
+
+def test_cli_time_full_second_table(tmp_path):
+    d = _sf_two_steps(tmp_path / "s2")
+    run = _cli("--transcripts", d, "--time")
+    assert run.returncode == 0, run.stderr
+    lines = run.stdout.splitlines()
+    block = _time_block(run.stdout, "alpha/Issue-4")
+    # The block directly follows the cost table: no blank line between them.
+    assert lines[lines.index(TIME_HEADER) - 1].startswith("  review ")
+    rows = {ln.split()[0]: ln.split()[1:] for ln in block[1:]}
+    assert list(rows) == ["implement", "review"]
+    for step, cells in rows.items():
+        busy, kinds = float(cells[0]), [float(c) for c in cells[1:9]]
+        assert abs(sum(kinds) - busy) <= 0.08, (step, cells)
+    # implement: 360 s busy, 180 model main, 180 tests; 2 tokens (m1, m2) over 0.1 h.
+    assert block[1] == ("  implement                 0.10          0.05         0.00     0.05  0.00        0.00   0.00"
+                        "      0.00     0.00      0.00")
+    # review: 420 s; model main 120, model sub 240, other 60 (the Skill result); m3 (its usage follows the move) to m5.
+    assert block[2].split() == ["review", "0.12", "0.03", "0.07", "0.00", "0.00", "0.00", "0.00", "0.00", "0.02", "0.00"]
+
+
+def test_cli_time_cost_only_pair(tmp_path):
+    d = _overhead_fixture(tmp_path)
+    full = _cli("--transcripts", d, "--time")
+    js = _cli("--transcripts", d, "--json", "--time")
+    assert (full.returncode, js.returncode) == (0, 0), (full.stderr, js.stderr)
+    for lbl, steps in (("(no project)/(no issue)", ["(no step)", "reap"]), ("alpha/Issue-4", ["draft", "reap"]),
+                       ("beta/Issue-9", ["draft"])):
+        block = _time_block(full.stdout, lbl)
+        assert [ln.split()[0] if not ln.startswith("  (") else ln[2:].split("  ")[0] for ln in block[1:]] == steps
+        for ln in block[1:]:
+            assert ln.endswith("      0.00     0.00         -")
+    for o in map(json.loads, _lines(js.stdout)):
+        assert o["steps"] and all(st["agent_busy_s"] == 0 for st in o["steps"].values())
+        assert sum(st["calls"] for st in o["steps"].values()) == o["calls"]
+
+
+@pytest.mark.parametrize("seconds,cell", [(179, "-"), (180, "0.02")])
+def test_cli_time_m_per_busy_dash_boundary(tmp_path, seconds, cell):
+    # implement's only busy interval is the seconds between the dispatch result and m1: 1000 tokens / 0.05 h = 0.02.
+    d = _one(tmp_path, [*_alpha_head(), _at(_end("m1", _usage(inp=1000)), 1 + seconds / 60)])
+    run = _cli("--transcripts", d, "--time")
+    assert run.returncode == 0, run.stderr
+    row = _time_block(run.stdout, "alpha/Issue-4")[1].split()
+    assert row[0] == "implement" and row[-1] == cell
+
+
+ALPHA_KINDS = ("alpha/Issue-4 busy by kind: model 0.17h (main 0.15h, subagents 0.02h), tests 0.00h, ci 0.00h, "
+               "devagent 0.00h, git 0.00h, agents 0.00h, other 0.03h")
+
+
+def test_cli_time_summary_busy_by_kind_line(tmp_path):
+    # _time_records: alpha model main 1-2, 5-6, 8-9, 10-11, 11-14, 16-17, 19-20 (540 s), the agent's 9-10 (60 s,
+    # subagent), other 14-15 (an unnamed hand-back) and 15-16 (a peer message): 120 s.
+    d = _time_fixture(tmp_path / "timefix")
+    run = _cli("--transcripts", d, "--summary", "--time")
+    assert run.returncode == 0, run.stderr
+    out = run.stdout.splitlines()
+    assert out[out.index(ALPHA_TIME) + 1] == ALPHA_KINDS
+    assert not ALPHA_KINDS.startswith("alpha/Issue-4 time:")
+    assert out[out.index(BETA_TIME) + 1].startswith("beta/Issue-5 busy by kind: model 0.03h (main 0.03h, ")
+    assert " busy by kind: " not in _cli("--transcripts", d, "--time").stdout   # the full report has the table only
+
+
+def test_cli_without_time_has_no_1167_output(tmp_path):
+    d = _time_fixture(tmp_path / "timefix")
+    for args in ((), ("--summary",), ("--json",)):
+        run = _cli("--transcripts", d, *args)
+        assert run.returncode == 0, run.stderr
+        assert " busy by kind: " not in run.stdout and "busy h" not in run.stdout
+        assert "busy_by_kind_s" not in run.stdout and '"steps"' not in run.stdout
+
+
+# Task 6: documentation.
+
+def test_docstring_states_the_kind_rules():
+    doc = cr.__doc__
+    for phrase in (*cr.KINDS, "heuristic", "first in table order", "result is written first",
+                   "a devagent script path anywhere", "never guessed", "busy_by_kind_s"):
+        assert phrase in doc, phrase

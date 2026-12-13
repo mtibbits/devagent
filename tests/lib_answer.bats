@@ -6,12 +6,16 @@
 # reader a step finds its answer through (answer_for_step), and that reader's
 # script door, scripts/answer-for-step.sh. Also the option-tag perform for a
 # caller that already holds the question lock (question_action_perform_held).
+# #965 adds the capture forms: the answer of a capture's question
+# (answer_for_step --capture), the mark that a caller acted on it
+# (answer_acted --capture) and the door's two capture forms.
 # Every answer here is a block written by hand (_block); no test runs
 # #964's answer script.
 bats_require_minimum_version 1.5.0
 
 load 'lib/bats-helpers'
 load 'lib/hold-fixture'
+load 'lib/capture-fixture'
 
 setup() {
   setup_tmp_devagent_home
@@ -21,6 +25,8 @@ teardown() { teardown_tmp_devagent_home; }
 
 S="$PLUGIN_ROOT/scripts"
 TAB=$'\t'
+# The acted-on mark of a capture's answer, as it stands in the record (#965).
+ACTED_RE='^Acted:       [0-9T:+-]+$'
 
 # _rec <issue-dir> <step> <NN> [notify]: a rendered record at
 # questions/<NN>-<step>.md; with a fourth argument it is notify-only.
@@ -548,10 +554,287 @@ _answered() {
   [ "$output" = "$D/questions/01-improve.md${TAB}a" ]
 }
 
+# ---- a capture's answer: answer_for_step --capture and answer_acted (#965) --------
+
+# _crec <NN> [<step words>]: an open record of the capture $SLUG at
+# $CAP/questions/<NN>-<name>.md, rendered as hold.sh renders a capture's
+# question: `Step:        - crrf r3` (the step, then the run) and the capture
+# answer line. Sets CREC.
+_crec() {
+  local nn="$1" step="${2:-crrf r3}"
+  _lib
+  _q "$BATS_TEST_TMPDIR/q.md"
+  mkdir -p "$CAP/questions"
+  CREC="$CAP/questions/$nn-${step%% *}.md"
+  question_render "$BATS_TEST_TMPDIR/q.md" toy "--capture $SLUG" "$step" - r "" "$nn" t capture > "$CREC"
+}
+
+# _canswered <NN> <option> [<step words>]: a capture record whose answer is
+# done. The option `(none)` makes it a text-only answer. Sets CREC.
+_canswered() {
+  local text="(none)"
+  [ "$2" != "(none)" ] || text="File it under the epic."
+  _crec "$1" "${3:-crrf r3}"
+  _block "$CREC" "$2" "$text" 2026-12-09T10:35:00-05:00
+}
+
+# _quiet <rc> <command...>: the command returns <rc> with an empty stdout.
+_quiet() {
+  local want="$1"
+  shift
+  run --separate-stderr "$@"
+  [ "$status" -eq "$want" ] || { echo "rc=$status, want $want: $*" >&2; return 1; }
+  [ "$output" = "" ] || { echo "printed $output: $*" >&2; return 1; }
+}
+
+@test "capture read: the step is matched without the run, an open or unfinished record is no answer, and the newest answer hides an older one" {
+  _lib
+  _cap
+  # No questions/ directory, an open record, an unfinished answer: no answer.
+  [ ! -e "$CAP/questions" ]
+  _quiet 0 answer_for_step --capture "$CAP" crrf
+  [ ! -e "$CAP/questions" ]
+  _crec 01
+  [ "$(sed -n 2p "$CREC")" = "Step:        - crrf r3" ]
+  [ "$(question_answer_line "$CREC")" = "/devagent:answer toy --capture idea 01 a" ]
+  _quiet 0 answer_for_step --capture "$CAP" crrf
+  _block "$CREC" a "(none)"
+  [ "$(question_state "$CREC")" = unfinished ]
+  _quiet 0 answer_for_step --capture "$CAP" crrf
+  # Done, it is crrf's answer: the step is the name in the header, and the
+  # run beside it is no step.
+  printf 'Done:        2026-12-09T10:35:00-05:00\n' >> "$CREC"
+  run answer_for_step --capture "$CAP" crrf
+  [ "$status" -eq 0 ]
+  [ "$output" = "$CAP/questions/01-crrf.md${TAB}a" ]
+  _quiet 0 answer_for_step --capture "$CAP" r3
+  # A newer answer that was acted on: nothing, and the older 01 stays hidden.
+  _canswered 02 b
+  printf 'Acted:       2026-12-09T10:40:00-05:00\n' >> "$CREC"
+  _quiet 0 answer_for_step --capture "$CAP" crrf
+  # A done 03 at premise is premise's answer and not crrf's.
+  _canswered 03 a premise
+  [ "$(sed -n 2p "$CREC")" = "Step:        - premise" ]
+  run answer_for_step --capture "$CAP" premise
+  [ "$status" -eq 0 ]
+  [ "$output" = "$CAP/questions/03-premise.md${TAB}a" ]
+  _quiet 0 answer_for_step --capture "$CAP" crrf
+  # A text-only answer prints (none).
+  _canswered 04 "(none)"
+  run answer_for_step --capture "$CAP" crrf
+  [ "$status" -eq 0 ]
+  [ "$output" = "$CAP/questions/04-crrf.md${TAB}(none)" ]
+  # A newer record that is open, then unfinished, hides nothing.
+  _crec 05
+  run answer_for_step --capture "$CAP" crrf
+  [ "$status" -eq 0 ]
+  [ "$output" = "$CAP/questions/04-crrf.md${TAB}(none)" ]
+  _block "$CREC" b "(none)"
+  run answer_for_step --capture "$CAP" crrf
+  [ "$status" -eq 0 ]
+  [ "$output" = "$CAP/questions/04-crrf.md${TAB}(none)" ]
+  # The STUCK is never the answer: a question STUCK of crrf whose answer is
+  # done, with a higher number, is in the list and is not returned.
+  question_render "$BATS_TEST_TMPDIR/q.md" toy "--capture $SLUG" "crrf r4" - r "" 09 t capture > "$CAP/STUCK"
+  _block "$CAP/STUCK" a "(none)" 2026-12-09T10:50:00-05:00
+  run question_list "$CAP"
+  [ "${lines[-1]}" = "done${TAB}09${TAB}crrf${TAB}blocking${TAB}$CAP/STUCK" ]
+  run answer_for_step --capture "$CAP" crrf
+  [ "$status" -eq 0 ]
+  [ "$output" = "$CAP/questions/04-crrf.md${TAB}(none)" ]
+  rm "$CAP/STUCK"
+  # The mark is a value of the answer block (question_answer_value): an
+  # `Acted:` line in a section above the block marks nothing, and neither does
+  # one with only padding after the label.
+  _canswered 06 a
+  sed -i '/^analysis\/2026-11-20-improve\.md$/a Acted:       2026-12-09T10:40:00-05:00' "$CREC"
+  [ "$(grep -c '^Acted:' "$CREC")" -eq 1 ]
+  printf 'Acted:       \n' >> "$CREC"
+  [ "$(question_answer_value "$CREC" Acted)" = "" ]
+  run answer_for_step --capture "$CAP" crrf
+  [ "$status" -eq 0 ]
+  [ "$output" = "$CAP/questions/06-crrf.md${TAB}a" ]
+  # A capture has no checklist: an acted-on entry of a checklist.md beside the
+  # draft is an issue's mark and hides nothing here.
+  printf '%s\n' '## Log' '- 2026-12-09 10:41  crrf: acted on question 06 (a)' > "$CAP/checklist.md"
+  run answer_for_step --capture "$CAP" crrf
+  [ "$status" -eq 0 ]
+  [ "$output" = "$CAP/questions/06-crrf.md${TAB}a" ]
+}
+
+@test "capture acted: the mark is one Acted line at the record's end, written once, under the capture's lock" {
+  local orig="$BATS_TEST_TMPDIR/rec.orig" mode
+  _lib
+  _cap
+  [ "$(type -t answer_acted)" = function ]
+  _canswered 01 a
+  cp "$CREC" "$orig"
+  mode="$(stat -c %a "$CREC")"
+  run --separate-stderr answer_acted --capture "$CAP" 01
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  [ "$stderr" = "" ]
+  # The record as it was, then the one line: label plus padding 13 columns.
+  head -n -1 "$CREC" | cmp - "$orig"
+  [[ "$(tail -n 1 "$CREC")" =~ $ACTED_RE ]]
+  [ "$(wc -l < "$CREC")" -eq $(( $(wc -l < "$orig") + 1 )) ]
+  [ "$(stat -c %a "$CREC")" = "$mode" ]
+  [ -n "$(question_answer_value "$CREC" Acted)" ]
+  [ "$(question_state "$CREC")" = "done" ]
+  # Nothing else is left: no lock, no other file.
+  [ "$(ls -A "$CAP/questions")" = "01-crrf.md" ]
+  [ "$(ls -A "$CAP" | LC_ALL=C sort | tr '\n' ' ')" = "draft.md questions " ]
+  _quiet 0 answer_for_step --capture "$CAP" crrf
+  # Again: 0, and the record is not touched.
+  cp "$CREC" "$orig"
+  _quiet 0 answer_acted --capture "$CAP" 01
+  cmp "$CREC" "$orig"
+  [ "$(grep -c '^Acted:' "$CREC")" -eq 1 ]
+  # The number is compared as a number, as the answer command compares it.
+  _canswered 02 b
+  _quiet 0 answer_acted --capture "$CAP" 002
+  [ "$(grep -c '^Acted:' "$CAP/questions/02-crrf.md")" -eq 1 ]
+  [ "$(grep -c '^Acted:' "$CAP/questions/01-crrf.md")" -eq 1 ]
+  # A record that does not end in a newline gets one before the line.
+  _canswered 03 a
+  printf 'Notified:    2026-12-09T10:36:00-05:00' >> "$CREC"
+  cp "$CREC" "$orig"
+  _quiet 0 answer_acted --capture "$CAP" 03
+  [ "$(sed -n '$p' "$orig")" = "Notified:    2026-12-09T10:36:00-05:00" ]
+  [ "$(tail -n 2 "$CREC" | head -n 1)" = "Notified:    2026-12-09T10:36:00-05:00" ]
+  [[ "$(tail -n 1 "$CREC")" =~ $ACTED_RE ]]
+  [ -z "$(tail -c 1 "$CREC")" ]
+  # Only the record of that number is marked: 04, answered and not acted on,
+  # is still its step's answer.
+  _canswered 04 b
+  _quiet 0 answer_acted --capture "$CAP" 03
+  run answer_for_step --capture "$CAP" crrf
+  [ "$status" -eq 0 ]
+  [ "$output" = "$CAP/questions/04-crrf.md${TAB}b" ]
+}
+
+@test "capture read and acted: bad shapes are 2 and cannot-tell is 1" {
+  local before first
+  _lib
+  _cap
+  _canswered 01 a
+  first="$CREC"
+  run answer_for_step --capture "$CAP" crrf
+  [ "$status" -eq 0 ]
+  [ "$output" = "$first${TAB}a" ]
+  before="$(_snap)"
+  # The read's shapes: two arguments, a fourth, a flag of the issue form after
+  # the step and in its place, --capture in the flag's place, and a step that
+  # is no step name (the run beside it, an empty one).
+  _quiet 2 answer_for_step --capture "$CAP"
+  _quiet 2 answer_for_step --capture "$CAP" crrf --x
+  _quiet 2 answer_for_step --capture "$CAP" crrf --blocking
+  _quiet 2 answer_for_step --capture "$CAP" crrf --notify-only
+  _quiet 2 answer_for_step --capture "$CAP" --blocking
+  _quiet 2 answer_for_step "$CAP" crrf --capture
+  _quiet 2 answer_for_step --capture "$CAP" "crrf r3"
+  _quiet 2 answer_for_step --capture "$CAP" ""
+  _quiet 2 answer_for_step --capture
+  # The mark's shapes: no number, a number of one digit and of five, a word,
+  # a fourth argument, and no --capture or one that is not first.
+  _quiet 2 answer_acted --capture "$CAP"
+  _quiet 2 answer_acted --capture "$CAP" 1
+  _quiet 2 answer_acted --capture "$CAP" 12345
+  _quiet 2 answer_acted --capture "$CAP" crrf
+  _quiet 2 answer_acted --capture "$CAP" 01 crrf
+  _quiet 2 answer_acted "$CAP" 01
+  _quiet 2 answer_acted "$CAP" --capture 01
+  _quiet 2 answer_acted
+  [ "$(_snap)" = "$before" ]
+  # Cannot tell. A list that fails: a path that is no directory.
+  [ ! -e "$CAP/nope" ]
+  _quiet 1 answer_for_step --capture "$CAP/nope" crrf
+  _quiet 1 answer_acted --capture "$CAP/nope" 01
+  [ ! -e "$CAP/nope" ]
+  # An Option: value that is no option id is never forwarded.
+  _canswered 02 'a; then run x'
+  _quiet 1 answer_for_step --capture "$CAP" crrf
+  rm "$CREC"
+  # The mark: a number with no record, an open record, an unfinished one, and
+  # a question STUCK whose answer is done. Each is 1 with nothing written.
+  _crec 03
+  before="$(_snap)"
+  _quiet 1 answer_acted --capture "$CAP" 02
+  _quiet 1 answer_acted --capture "$CAP" 03
+  [ "$(_snap)" = "$before" ]
+  _block "$CREC" a "(none)"
+  [ "$(question_state "$CREC")" = unfinished ]
+  before="$(_snap)"
+  _quiet 1 answer_acted --capture "$CAP" 03
+  [ "$(_snap)" = "$before" ]
+  question_render "$BATS_TEST_TMPDIR/q.md" toy "--capture $SLUG" "crrf r4" - r "" 09 t capture > "$CAP/STUCK"
+  _block "$CAP/STUCK" a "(none)" 2026-12-09T10:50:00-05:00
+  [ "$(question_state "$CAP/STUCK")" = "done" ]
+  before="$(_snap)"
+  _quiet 1 answer_acted --capture "$CAP" 09
+  [ "$(_snap)" = "$before" ]
+  rm "$CAP/STUCK"
+  # A capture with no questions/ gets none: the record is looked up before
+  # the lock is taken.
+  _cap bare
+  _quiet 1 answer_acted --capture "$CAP" 01
+  [ ! -e "$CAP/questions" ]
+  # A file in questions/'s place: the list fails for the read and the mark.
+  : > "$CAP/questions"
+  _quiet 1 answer_for_step --capture "$CAP" crrf
+  _quiet 1 answer_acted --capture "$CAP" 01
+  [ ! -s "$CAP/questions" ]
+  # A record that cannot be read once it is chosen: 1, never "not acted on",
+  # and the mark is not written. The list calls a file it cannot read
+  # unfinished, so only a record that turns unreadable after the list gets
+  # this far: the read of the mark is made to fail here.
+  _cap idea
+  eval "$(declare -f _question_scan | sed '1s/.*/_scan_real ()/')"
+  _question_scan() { [[ "${2-}" != Acted ]] || return 1; _scan_real "$@"; }
+  before="$(_snap)"
+  _quiet 1 answer_for_step --capture "$CAP" crrf
+  _quiet 1 answer_acted --capture "$CAP" 01
+  [ "$(_snap)" = "$before" ]
+  _lib
+  run answer_for_step --capture "$CAP" crrf
+  [ "$status" -eq 0 ]
+  [ "$output" = "$first${TAB}a" ]
+  # A lock another command holds: 1 after the wait, the lock and the record as
+  # they were. With the lock gone the same call marks the record.
+  printf '999999\n' > "$CAP/questions/.lock"
+  before="$(_snap)"
+  run --separate-stderr answer_acted --capture "$CAP" 01
+  [ "$status" -eq 1 ]
+  [ "$output" = "" ]
+  [ "$stderr" = "hold: lock busy: $CAP/questions/.lock (remove it if no devagent command is running)" ]
+  [ "$(_snap)" = "$before" ]
+  rm "$CAP/questions/.lock"
+  _quiet 0 answer_acted --capture "$CAP" 01
+  [ "$(grep -c '^Acted:' "$first")" -eq 1 ]
+  [ ! -e "$CAP/questions/.lock" ]
+  # A record it cannot append to: 1, no lock left, the record as it was.
+  _canswered 04 a
+  chmod 444 "$CREC"
+  if [ -w "$CREC" ]; then
+    chmod 644 "$CREC"
+    skip "mode 444 denies nothing here (Git Bash, or root)"
+  fi
+  before="$(_snap)"
+  _quiet 1 answer_acted --capture "$CAP" 04
+  [ "$(_snap)" = "$before" ]
+  chmod 644 "$CREC"
+  [ ! -e "$CAP/questions/.lock" ]
+}
+
 # ---- scripts/answer-for-step.sh: the reader's door --------------------------------
 
 DOOR="$S/answer-for-step.sh"
-USAGE='answer-for-step.sh: usage: answer-for-step.sh <project> <issue> <step> [--blocking | --notify-only]'
+# The three usage lines, one per form (#965 adds the capture forms).
+USAGE=(
+  'answer-for-step.sh: usage: answer-for-step.sh <project> <issue> <step> [--blocking | --notify-only]'
+  'answer-for-step.sh: usage: answer-for-step.sh <project> --capture <slug> <step>'
+  'answer-for-step.sh: usage: answer-for-step.sh <project> --capture <slug> --acted <NN>'
+)
 
 @test "door: answer-for-step.sh is tracked 100755" {
   run git -C "$PLUGIN_ROOT" ls-files -s scripts/answer-for-step.sh
@@ -673,15 +956,17 @@ USAGE='answer-for-step.sh: usage: answer-for-step.sh <project> <issue> <step> [-
   [ "$(_snap)" = "$before" ]
 }
 
-# _usage_error <args...>: the door run with <args> exits 2 with the usage line
-# alone on stderr, an empty stdout and nothing written; counts the leg.
+# _usage_error <args...>: the door run with <args> exits 2 with the three usage
+# lines alone on stderr, an empty stdout and nothing written; counts the leg.
 _usage_error() {
   run --separate-stderr "$DOOR" "$@"
-  [ "$status" -eq 2 ]
+  [ "$status" -eq 2 ] || { echo "rc=$status out=$output err=$stderr: $*" >&2; return 1; }
   [ "$output" = "" ]
-  [ "${#stderr_lines[@]}" -eq 1 ]
-  [ "${stderr_lines[0]}" = "$USAGE" ]
-  [ "$(_snap)" = "$BEFORE" ]
+  [ "${#stderr_lines[@]}" -eq 3 ]
+  [ "${stderr_lines[0]}" = "${USAGE[0]}" ]
+  [ "${stderr_lines[1]}" = "${USAGE[1]}" ]
+  [ "${stderr_lines[2]}" = "${USAGE[2]}" ]
+  [ "$(_snap)" = "$BEFORE" ] || { echo "wrote: $*" >&2; return 1; }
   LEGS=$((LEGS + 1))
 }
 
@@ -715,6 +1000,133 @@ _usage_error() {
   # A step the issue's checklist does not name (a misspelling).
   _usage_error toy Issue-7 improvee
   [ "$LEGS" -eq 9 ]
+  # The capture forms (#965). The well-formed read answers, and --acted is
+  # not run here: each call below differs from one of the two in one way.
+  _cap
+  _canswered 01 a
+  run --separate-stderr "$DOOR" toy --capture idea crrf
+  [ "$status" -eq 0 ]
+  [ "$output" = "$CREC${TAB}a" ]
+  BEFORE="$(_snap)"
+  LEGS=0
+  # --capture idea with no step, and with two.
+  _usage_error toy --capture idea
+  _usage_error toy --capture idea crrf premise
+  # A capture read with a flag of the issue form.
+  _usage_error toy --capture idea crrf --blocking
+  _usage_error toy --capture idea crrf --notify-only
+  # --acted beside a step, and beside a flag of the issue form.
+  _usage_error toy --capture idea crrf --acted 01
+  _usage_error toy --capture idea --acted 01 --blocking
+  # --acted with a number of one digit, of five, that is no number, and none.
+  _usage_error toy --capture idea --acted 1
+  _usage_error toy --capture idea --acted 12345
+  _usage_error toy --capture idea --acted crrf
+  _usage_error toy --capture idea --acted
+  # A slug that names no capture of the project, one that leads back to the
+  # capture through `..`, an empty one and none.
+  [ ! -e "$DEVDOC/Captures/nope" ]
+  _usage_error toy --capture nope crrf
+  _usage_error toy --capture nope --acted 01
+  [ -d "$DEVDOC/Captures/../Captures/idea" ]
+  _usage_error toy --capture ../Captures/idea crrf
+  _usage_error toy --capture "" crrf
+  _usage_error toy --capture
+  # --acted in the issue form, with the step and in its place.
+  _usage_error toy Issue-7 improve --acted 01
+  _usage_error toy Issue-7 --acted 01
+  # --capture twice, --acted twice, and an issue beside --capture.
+  _usage_error toy --capture idea --capture idea crrf
+  _usage_error toy --capture idea --acted 01 --acted 01
+  _usage_error toy Issue-7 --capture idea crrf
+  # An unknown flag, and an unknown project in each form.
+  _usage_error toy --capture idea crrf --x
+  _usage_error nope --capture idea crrf
+  _usage_error nope --capture idea --acted 01
+  # A step that is no step name: an upper-case letter, a digit first, the run
+  # beside the name, an empty one, and 65 characters where 64 are read.
+  _usage_error toy --capture idea Crrf
+  _usage_error toy --capture idea 9x
+  _usage_error toy --capture idea "crrf r3"
+  _usage_error toy --capture idea ""
+  run --separate-stderr "$DOOR" toy --capture idea "$(printf 'a%.0s' $(seq 1 64))"
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  [ "$stderr" = "" ]
+  _usage_error toy --capture idea "$(printf 'a%.0s' $(seq 1 65))"
+  [ "$LEGS" -eq 28 ]
+}
+
+# _reap_answered: a done notify-only answer (01, option a) at reap, a step that
+# is no row of Issue-7's checklist, written as hold.sh writes such a record:
+# `Step:        - reap`. Sets REAP.
+_reap_answered() {
+  _lib
+  _q "$BATS_TEST_TMPDIR/q.md"
+  REAP="$D/questions/01-reap.md"
+  mkdir -p "$D/questions"
+  question_render "$BATS_TEST_TMPDIR/q.md" toy Issue-7 reap - r "(none)" 01 t > "$REAP"
+  question_mark_nonblocking "$REAP"
+  [ "$(sed -n 3p "$REAP")" = "Step:        - reap" ]
+  _block "$REAP" a "(none)" 2026-11-28T10:00:00-05:00
+  ! checklist_active_step_state_by_name "$CK" reap || false
+}
+
+@test "door: a notify-only answer at reap is read through the door" {
+  # #965: a notify-only question may be asked at a step that is no row, so
+  # --notify-only takes any step name where the other forms want a row.
+  local before
+  _reap_answered
+  before="$(_snap)"
+  run --separate-stderr "$DOOR" toy Issue-7 reap --notify-only
+  [ "$status" -eq 0 ]
+  [ "$output" = "$REAP${TAB}a" ]
+  [ "$stderr" = "" ]
+  [ "$(_snap)" = "$before" ]
+  # The flag ahead of the positionals reads the same.
+  run --separate-stderr "$DOOR" --notify-only toy Issue-7 reap
+  [ "$status" -eq 0 ]
+  [ "$output" = "$REAP${TAB}a" ]
+  # A step name nothing was asked at has no answer: exit 0 and nothing.
+  run --separate-stderr "$DOOR" toy Issue-7 premise --notify-only
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  [ "$stderr" = "" ]
+  # A row of the checklist is read as before.
+  _answered improve 02 b notify
+  run --separate-stderr "$DOOR" toy Issue-7 improve --notify-only
+  [ "$status" -eq 0 ]
+  [ "$output" = "$D/questions/02-improve.md${TAB}b" ]
+  # Once reap has logged that it acted, its answer is not returned again.
+  "$S/checklist-log.sh" "$D" reap "acted on question 01 (a)"
+  run --separate-stderr "$DOOR" toy Issue-7 reap --notify-only
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  [ "$stderr" = "" ]
+}
+
+@test "door: --blocking at reap is still a usage error" {
+  _reap_answered
+  # The reader itself has the answer: only the door's check stands in the way.
+  [ "$(answer_for_step "$D" reap)" = "$REAP${TAB}a" ]
+  BEFORE="$(_snap)"
+  LEGS=0
+  # A step the checklist does not name, with --blocking and with no flag.
+  _usage_error toy Issue-7 reap --blocking
+  _usage_error toy Issue-7 reap
+  # --notify-only takes a step name, not any word: an upper-case letter, a
+  # digit first, a `_`, a blank inside, and 65 characters.
+  _usage_error toy Issue-7 Reap --notify-only
+  _usage_error toy Issue-7 9x --notify-only
+  _usage_error toy Issue-7 re_ap --notify-only
+  _usage_error toy Issue-7 "re ap" --notify-only
+  _usage_error toy Issue-7 "$(printf 'a%.0s' $(seq 1 65))" --notify-only
+  [ "$LEGS" -eq 7 ]
+  # 64 characters is a step name: read, with no answer.
+  run --separate-stderr "$DOOR" toy Issue-7 "$(printf 'a%.0s' $(seq 1 64))" --notify-only
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  [ "$stderr" = "" ]
 }
 
 @test "door: a project whose devdoc_dir is empty exits 1 with an empty stdout" {
@@ -809,6 +1221,148 @@ _usage_error() {
   [ "$(_snap)" = "$before" ]
 }
 
+# ---- the door's capture forms (#965) ----------------------------------------------
+
+@test "door: a capture read that cannot tell exits 1 with an empty stdout" {
+  local before want
+  _cap
+  want="answer-for-step.sh: cannot tell: the questions in $CAP cannot be listed, the answer's record cannot be read, or its Option: is not an option id"
+  # An Option: value that is no option id.
+  _canswered 01 'a; then run x'
+  before="$(_snap)"
+  run --separate-stderr "$DOOR" toy --capture idea crrf
+  [ "$status" -eq 1 ]
+  [ "$output" = "" ]
+  [ "${#stderr_lines[@]}" -eq 1 ]
+  [ "${stderr_lines[0]}" = "$want" ]
+  [ "$(_snap)" = "$before" ]
+  # A file in questions/'s place: "cannot tell", never "no questions".
+  rm -r "$CAP/questions"
+  : > "$CAP/questions"
+  before="$(_snap)"
+  run --separate-stderr "$DOOR" toy --capture idea crrf
+  [ "$status" -eq 1 ]
+  [ "$output" = "" ]
+  [ "${#stderr_lines[@]}" -eq 1 ]
+  [ "${stderr_lines[0]}" = "$want" ]
+  [ "$(_snap)" = "$before" ]
+}
+
+# _cannot_act <NN>: the door's --acted for question <NN> of the capture $SLUG
+# exits 1 with its one `cannot` line and an empty stdout, and writes nothing.
+_cannot_act() {
+  local before
+  before="$(_snap)"
+  run --separate-stderr "$DOOR" toy --capture "$SLUG" --acted "$1"
+  [ "$status" -eq 1 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
+  [ "$output" = "" ]
+  [ "${#stderr_lines[@]}" -eq 1 ]
+  [ "${stderr_lines[0]}" = "answer-for-step.sh: cannot record that question $1 was acted on: the questions in $CAP cannot be listed or hold no done record of that number, the question lock is busy, or the record cannot be written" ]
+  [ "$(_snap)" = "$before" ] || { echo "wrote: --acted $1" >&2; return 1; }
+}
+
+@test "door: --acted with no done record of the number exits 1 with one cannot line and writes nothing" {
+  _cap
+  # A capture with no questions/: none is made.
+  _cannot_act 01
+  [ ! -e "$CAP/questions" ]
+  # An open record, a number with no record, and an unfinished answer.
+  _crec 01
+  _cannot_act 01
+  _cannot_act 02
+  _block "$CREC" a "(none)"
+  _cannot_act 01
+  [ "$(ls -A "$CAP/questions")" = "01-crrf.md" ]
+  # Finished, the same call marks it: exit 0, nothing printed.
+  printf 'Done:        2026-12-09T10:35:00-05:00\n' >> "$CREC"
+  run --separate-stderr "$DOOR" toy --capture idea --acted 01
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  [ "$stderr" = "" ]
+  [[ "$(tail -n 1 "$CREC")" =~ $ACTED_RE ]]
+  [ "$(ls -A "$CAP/questions")" = "01-crrf.md" ]
+  # A file in questions/'s place.
+  _cap other
+  : > "$CAP/questions"
+  _cannot_act 01
+}
+
+@test "door: --acted under a busy lock exits 1 after the lock's own line and writes nothing" {
+  local before
+  _cap
+  _canswered 01 a
+  # A copied tree whose lock is always busy: the wait itself is the library's
+  # (tests/lib_question.bats), and answer_acted's is in the test above.
+  _tree
+  printf '\nquestion_lock() { printf "hold: lock busy: %%s\\n" "$1/questions/.lock" >&2; return 1; }\n' >> "$TREE/scripts/lib/question-actions.sh"
+  before="$(_snap)"
+  run --separate-stderr "$TREE/scripts/answer-for-step.sh" toy --capture idea --acted 01
+  [ "$status" -eq 1 ]
+  [ "$output" = "" ]
+  [ "${#stderr_lines[@]}" -eq 2 ]
+  [ "${stderr_lines[0]}" = "hold: lock busy: $CAP/questions/.lock" ]
+  [ "${stderr_lines[1]}" = "answer-for-step.sh: cannot record that question 01 was acted on: the questions in $CAP cannot be listed or hold no done record of that number, the question lock is busy, or the record cannot be written" ]
+  [ "$(_snap)" = "$before" ]
+}
+
+@test "door: --acted ended by a signal while it holds the lock leaves no lock" {
+  case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) skip "a signal sent to a waiting shell is not relied on under Git Bash" ;; esac
+  local shim="$BATS_TEST_TMPDIR/shim" mark="$BATS_TEST_TMPDIR/in-lock" go="$BATS_TEST_TMPDIR/go" real pid
+  _cap
+  _canswered 01 a
+  # A date that waits once the lock is there (until the test lets it go, ten
+  # seconds at most), so the door is ended inside the lock.
+  real="$(command -v date)"
+  mkdir -p "$shim"
+  cat > "$shim/date" <<SH
+#!/usr/bin/env bash
+if [ -e "$CAP/questions/.lock" ]; then
+  : > "$mark"
+  for i in \$(seq 1 100); do
+    [ ! -e "$go" ] || break
+    sleep 0.1
+  done
+fi
+exec "$real" "\$@"
+SH
+  chmod +x "$shim/date"
+  PATH="$shim:$PATH" "$DOOR" toy --capture idea --acted 01 &
+  pid=$!
+  for _ in $(seq 1 100); do
+    [ ! -e "$mark" ] || break
+    sleep 0.1
+  done
+  [ -e "$mark" ]
+  [ -f "$CAP/questions/.lock" ]
+  kill -TERM "$pid"
+  wait "$pid" 2>/dev/null || true
+  : > "$go"
+  # The EXIT trap removed the lock this process took, and no mark was written.
+  [ ! -e "$CAP/questions/.lock" ]
+  ( _lib; [ -z "$(question_answer_value "$CREC" Acted)" ] )
+  [ "$(ls -A "$CAP/questions")" = "01-crrf.md" ]
+}
+
+@test "door: a project whose devdoc_dir is empty exits 1 in both capture forms" {
+  local before form
+  _cap
+  _canswered 01 a
+  run --separate-stderr "$DOOR" toy --capture idea crrf
+  [ "$status" -eq 0 ]
+  [ "$output" = "$CREC${TAB}a" ]
+  printf '[project.toy]\nsource_dir = "%s"\ndevdoc_dir = ""\n' "$SRC" > "$DA_HOME/config.toml"
+  before="$(_snap)"
+  for form in crrf "--acted 01"; do
+    # shellcheck disable=SC2086  # the form is one word or two
+    run --separate-stderr "$DOOR" toy --capture idea $form
+    [ "$status" -eq 1 ] || { echo "$form: rc=$status out=$output err=$stderr" >&2; return 1; }
+    [ "$output" = "" ]
+    [ "${#stderr_lines[@]}" -eq 1 ]
+    [[ "${stderr_lines[0]}" == "answer-for-step.sh: devdoc_dir for project 'toy' resolved empty"* ]]
+    [ "$(_snap)" = "$before" ]
+  done
+}
+
 # ---- question_action_perform_held: the perform under a caller's lock ---------------
 
 # _tags: the test-only `probe` tag (its perform appends one line to $PROBE_LOG
@@ -864,7 +1418,7 @@ _tags() {
   _tags
   question_lock "$D"
   # An unregistered tag is 2; a number that is not two to four digits is 1.
-  run question_action_perform_held grant x toy Issue-7 01
+  run question_action_perform_held nosuchtag x toy Issue-7 01
   [ "$status" -eq 2 ]
   run question_action_perform_held probe ok toy Issue-7 1
   [ "$status" -eq 1 ]
@@ -920,7 +1474,7 @@ _tags() {
   # the lock.
   question_lock "$D"
   # The tag is not registered.
-  run --separate-stderr question_action_perform grant x toy Issue-7 02
+  run --separate-stderr question_action_perform nosuchtag x toy Issue-7 02
   [ "$status" -eq 2 ]
   [ "$stderr" = "" ]
   # The number is not two to four digits.

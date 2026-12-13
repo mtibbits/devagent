@@ -1,7 +1,8 @@
 # shellcheck shell=bash
 # tests/fixtures/hold/test-tag.sh — #962: a test-only option tag, `probe`.
 # Sourced after scripts/lib/question-actions.sh (a test appends it to a COPIED
-# tree's library, or sources it directly); production registers no tag.
+# tree's library, or sources it directly); production registers `grant` alone
+# (#965).
 # Its check accepts only the value `ok`. Its perform appends one line to
 # $PROBE_LOG on EVERY call — deliberately NOT idempotent, so a test can see the
 # registry's once-per-question rule rather than the perform's own.

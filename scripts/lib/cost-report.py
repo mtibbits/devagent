@@ -44,7 +44,8 @@ overlap across lines.
 Records stream, so memory does
 not grow with transcript size; under --time it grows by one 16-byte uuid key
 per user/assistant record (about 150 bytes with set overhead) and one span
-per busy run.
+per busy run, and, per transcript while it is read, one kind per tool call and
+one call id per task id a result names; per pair, one small accumulator per step.
 
 Cost is in input-token equivalents: each token class weighted by its price
 relative to the base input price (WEIGHTS). A session re-reads its whole
@@ -75,6 +76,79 @@ Time is charged to the pair in force before the record's own events (a
 typed /devagent:pull's latency is the prior pair's), and subagent time to
 the pair that launched it, as cost is. A record whose uuid was already read
 in any file adds nothing, so a live session and its archived copy count once.
+
+Under --time, time is also kept per (pair, step), and each busy interval gets
+one kind (#1167). Main-session time takes the step in force before the record's
+own events, as the pair does; subagent time takes its launch's step, as its cost
+does; a wait on a background command or a Monitor lands on the step in force
+when its hand-back arrives. A pair's steps sum to its agent busy time, and a step
+with time but no API call still gets a row. The kinds, by how the interval ends:
+  model     an assistant record (the model generating, API latency included);
+  tests     the result or hand-back of a call that runs or waits on a test suite;
+  ci        the result or hand-back of a call that waits on CI;
+  devagent  the result or hand-back of a call that runs a devagent script;
+  git       the result or hand-back of a git or gh call not classed as ci;
+  agents    a wait on an agent counted as busy here: a launch whose subagent file
+            was not read or is charged elsewhere (a nested agent), an id-less
+            agent hand-back, and a SendMessage's hand-back;
+  other     anything else: other tools, a Bash, PowerShell or Monitor call that
+            matches no row, a hand-back matched by no id, and a non-wait gap
+            that is busy under idle_gap.
+Each kind is tagged main or subagent by the transcript it came from. A wait finds
+its call by tool_use_id, a hand-back by <tool-use-id>; one with no known
+<tool-use-id> takes the kind of the call whose result named its <task-id> (a
+Monitor's `Monitor started (task <id>`, a background Bash or PowerShell call's
+`running in background with ID: <id>`, an Agent's `agentId: <id>`; the first
+naming wins). A task-id match sets only the kind: it never makes a linked wait,
+so an id-less agent hand-back stays main busy even when the agent's file was
+read and charged (counted twice, as before #1167), labelled agents. A blocking
+TaskOutput takes the kind of the task it names. Bash, PowerShell and Monitor
+calls are matched on their command, by these rules in order:
+  1. Split, respecting '…', "…" and backslash, on unquoted &&, ||, &, ;, |,
+     newlines, ( and ). A here-document body (<<WORD, <<-WORD, <<'WORD' or
+     <<"WORD", never <<<) is skipped through its WORD line, one opened inside
+     $(…) too; $(…) (nesting counted) and backticks, inside "…" as well, are
+     cut out as substitutions; backslash-newline joins lines; an unquoted #
+     starting a word comments to end of line. For PowerShell a backslash is
+     literal and a backtick escapes the next character.
+  2. Skip each segment's leading VAR=value assignments, the keywords do, then,
+     else, if, while, until and ! (and elif, fi, done and esac, a gap-fill of
+     the issue's list), and the wrappers time, timeout <n>, nohup and env. A
+     segment left empty matches no row.
+  3. A `bash -c` or `-lc` string, also after `wsl.exe -e` or `wsl.exe -d
+     <distro> --`, is split by rule 1 and its segments replace the segment;
+     one later in a segment (`task-done … -- bash -c '…'`) is split as well,
+     its segments joining the segment.
+  4. A segment whose first word is a read or a check (cd cat sed head tail grep
+     rg ls wc diff find echo printf export command which type [ [[ test), or a
+     loop or case header (for, case, select), matches no row.
+  5. A git segment is git; a gh segment is ci for gh pr checks and gh run
+     watch|view|list, else git.
+  6. Any other segment is tests when a word (quotes and a leading path
+     stripped) is bats, pytest, ctest or suite, a .sh, .py or .bash name holding
+     suite, or a test file (*.bats, test_*.py), when a word ends tests/run, or
+     when it runs npm test, npm run test[:…], cargo test or go test; ci when it
+     runs glab ci; devagent when a word is a path ending scripts/<name>, <name> a
+     .sh or .py under this plugin's scripts/ tree. Else it is unmatched.
+  7. A substitution decides nothing, except that one running gh pr checks or
+     gh run … makes the command ci.
+  8. A command matching several rows takes the first in table order (tests, ci,
+     devagent, git). When a segment is unmatched and the command has not matched
+     ci, the call's description, as words (case ignored), makes it tests when it
+     holds suite, suites, bats, pytest, ctest, test, tests, mutation, mutations,
+     mutant, mutants or matrix; so does a Monitor's when no segment matched a row
+     (a Monitor that only reads, such as tailing a suite's log). Otherwise the
+     command is other.
+The table is a heuristic, with three consequences: a wait shared by parallel
+calls goes to the call whose result is written first;
+a devagent script path anywhere in a segment that is not a read counts as running it (so
+`cp scripts/lib/_toml.py …` is devagent); and a command the table does not know is
+other, never guessed. The full report adds a per-step time table under each cost
+table, --summary a `<pair> busy by kind: …` line after each time line, and --json
+each pair's busy_by_kind_s ({"main": {kind: s}, "subagents": {kind: s}}, all
+seven kinds, seconds rounded to 2 decimals; a consumed contract: #1281's
+actuals.py will read it) and "steps" (per step: calls, main, subagents, total,
+agent_busy_s and busy_by_kind_s).
 
 --since <date-or-time> (#1229) skips a session whose file and every file under
 its subagents dir were last written before the anchor minus SINCE_MARGIN_S (one
@@ -376,6 +450,382 @@ def parse_ts(s) -> float | None:
     return dt.timestamp() if dt.tzinfo is not None else None
 
 
+# --- Wait kinds (#1167): what a busy interval was, by the call it closes ---------------------------
+
+KINDS = ("model", "tests", "ci", "devagent", "git", "agents", "other")
+# A segment whose first word (path-stripped) is a read or a check matches no row.
+READS = frozenset({"cd", "cat", "sed", "head", "tail", "grep", "rg", "ls", "wc", "diff", "find", "echo", "printf",
+                   "export", "command", "which", "type", "[", "[[", "test"})
+# Leading shell keywords skipped; elif, fi, done and esac fill a gap in the issue's list.
+KEYWORDS = frozenset({"do", "then", "else", "if", "while", "until", "!", "elif", "fi", "done", "esac"})
+# A loop or case header (`for f in tests/*.bats`) matches no row.
+LOOP_HEADS = frozenset({"for", "case", "select"})
+# Leading wrappers skipped, with how many argument words follow each.
+WRAPPERS = {"time": 0, "nohup": 0, "env": 0, "timeout": 1}
+TEST_WORDS = frozenset({"bats", "pytest", "ctest", "suite"})
+DESC_WORDS = frozenset({"suite", "suites", "bats", "pytest", "ctest", "test", "tests", "mutation", "mutations",
+                        "mutant", "mutants", "matrix"})
+GH_CI = (("pr", "checks"), ("run", "watch"), ("run", "view"), ("run", "list"))
+TEST_FILE = re.compile(r"(?:.+\.bats|test_.+\.py)\Z")
+ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+NPM_TEST = re.compile(r"test(?::.*)?\Z")
+# How deep a `bash -c` string inside a `bash -c` string is still split.
+_INNER_DEPTH = 4
+
+
+class _Ctx:
+    """One tokenizer context: the command itself, a $(…) or a backtick substitution."""
+    __slots__ = ("kind", "segments", "words", "buf", "started", "dq", "depth", "start")
+
+    def __init__(self, kind: str, start: int = 0):
+        self.kind, self.start = kind, start
+        self.segments: list[list[str]] = []
+        self.words: list[str] = []
+        self.buf: list[str] = []
+        self.started = self.dq = False
+        self.depth = 0
+
+    def end_word(self):
+        if self.buf or self.started:
+            self.words.append("".join(self.buf))
+        self.buf, self.started = [], False
+
+    def end_segment(self):
+        self.end_word()
+        if self.words:
+            self.segments.append(self.words)
+        self.words = []
+
+
+_DELIM_END = frozenset(" \t\r\n;|&()<>")
+# Runs _scan copies whole: no character any branch treats specially, unquoted or inside "…".
+_PLAIN = re.compile(r"[^ \t\r\n;|&()<>'\"$`#\\]+")
+_PLAIN_DQ = re.compile(r'[^"$`\\]+')
+
+
+def _heredoc(s: str, i: int) -> tuple[int, str, bool]:
+    """At s[i:] == '<<' (not '<<<'): (index after the delimiter, delimiter, strip leading tabs)."""
+    n, j = len(s), i + 2
+    strip = j < n and s[j] == "-"
+    j += strip
+    while j < n and s[j] in " \t":
+        j += 1
+    if j < n and s[j] in "'\"":
+        k = s.find(s[j], j + 1)
+        k = n if k < 0 else k
+        return k + 1, s[j + 1:k], strip
+    k = j
+    while k < n and s[k] not in _DELIM_END:
+        k += 1
+    return k, s[j:k].replace("\\", ""), strip
+
+
+def _skip_bodies(s: str, i: int, pending: list) -> int:
+    """Skip the here-document bodies opened on the line just ended; i starts the next line."""
+    n = len(s)
+    for delim, strip in pending:
+        while i < n:
+            j = s.find("\n", i)
+            end = n if j < 0 else j
+            line = s[i:end].rstrip("\r")
+            i = n if j < 0 else j + 1
+            if (line.lstrip("\t") if strip else line) == delim:
+                break
+    pending.clear()
+    return i
+
+
+def _scan(command: str, powershell: bool = False):
+    """One pass over a command: (segments, top-level substitution spans, every substitution's segments).
+
+    Quotes are respected; $(…) (nesting counted) and backticks, inside "…" too, are cut out and leave
+    the word `$()`; a here-document body is skipped, one opened inside a $(…) as well; backslash-newline
+    joins lines; an unquoted `#` starting a word comments to end of line. Segments split on unquoted
+    &&, ||, &, ;, |, newline, ( and ). With powershell, a backslash is literal, a backtick escapes the
+    next character and only $(…) substitutes. Linear in the command's length: an explicit stack, no
+    regex over the whole command.
+    """
+    s, n = command, len(command)
+    root = _Ctx("top")
+    stack = [root]
+    pending: list = []
+    spans: list[tuple[int, int]] = []
+    sub_segments: list[list[str]] = []
+    esc = "`" if powershell else "\\"
+
+    def push(kind: str, start: int):
+        ctx.buf.append("$()")
+        ctx.started = True
+        stack.append(_Ctx(kind, start))
+
+    def pop(end: int):
+        child = stack.pop()
+        child.end_segment()
+        sub_segments.extend(child.segments)
+        if len(stack) == 1:
+            spans.append((child.start, end))
+
+    i = 0
+    while i < n:
+        ctx = stack[-1]
+        c = s[i]
+        if ctx.dq:
+            if c == '"':
+                ctx.dq = False
+                i += 1
+            elif c == esc and i + 1 < n:
+                nxt = s[i + 1]
+                if powershell or nxt in '"\\$`':
+                    ctx.buf.append(nxt)
+                elif nxt != "\n":
+                    ctx.buf += (c, nxt)
+                i += 2
+            elif c == "$" and s.startswith("(", i + 1):
+                push("sub", i + 2)
+                i += 2
+            elif c == "`" and not powershell:
+                push("bt", i + 1)
+                i += 1
+            else:
+                m = _PLAIN_DQ.match(s, i)
+                ctx.buf.append(m.group() if m else c)
+                i = m.end() if m else i + 1
+            continue
+        if ctx.kind == "bt" and c == "`":
+            pop(i)
+            i += 1
+        elif c == esc:
+            if i + 1 < n and s[i + 1] != "\n":
+                ctx.buf.append(s[i + 1])
+                ctx.started = True
+            i += 2
+        elif c == "'":
+            k = s.find("'", i + 1)
+            k = n if k < 0 else k
+            ctx.buf.append(s[i + 1:k])
+            ctx.started = True
+            i = k + 1
+        elif c == '"':
+            ctx.dq = ctx.started = True
+            i += 1
+        elif c == "$" and s.startswith("(", i + 1):
+            push("sub", i + 2)
+            i += 2
+        elif c == "`":   # bash only: in PowerShell the backtick is esc, handled above
+            push("bt", i + 1)
+            i += 1
+        elif c == "#" and not ctx.buf and not ctx.started:
+            k = s.find("\n", i)
+            i = n if k < 0 else k
+        elif c in " \t\r":
+            ctx.end_word()
+            i += 1
+        elif c == "\n":
+            ctx.end_segment()
+            i = _skip_bodies(s, i + 1, pending) if pending else i + 1
+        elif c in ";|":
+            ctx.end_segment()
+            i += 1
+        elif c == "&":
+            if (ctx.buf and ctx.buf[-1] in ("<", ">")) or s.startswith(">", i + 1):
+                ctx.buf.append(c)
+            else:
+                ctx.end_segment()
+            i += 1
+        elif c == "(":
+            if ctx.kind == "sub":
+                ctx.depth += 1
+            ctx.end_segment()
+            i += 1
+        elif c == ")":
+            if ctx.kind == "sub" and ctx.depth == 0:
+                pop(i)
+            else:
+                ctx.depth = max(0, ctx.depth - 1)
+                ctx.end_segment()
+            i += 1
+        elif c == "<" and s.startswith("<<", i) and not s.startswith("<<<", i):
+            ctx.end_word()
+            i, delim, strip = _heredoc(s, i)
+            if delim:
+                pending.append((delim, strip))
+        elif c == "<" and s.startswith("<<<", i):
+            ctx.buf.append("<<<")
+            i += 3
+        else:
+            m = _PLAIN.match(s, i)
+            ctx.buf.append(m.group() if m else c)
+            i = m.end() if m else i + 1
+    while len(stack) > 1:
+        pop(n)
+    root.end_segment()
+    return root.segments, spans, sub_segments
+
+
+def _split(command: str, powershell: bool = False) -> tuple[list[list[str]], list[str]]:
+    """(segments, the top-level substitutions' text): _scan's segments, each a list of unquoted words."""
+    segments, spans, _ = _scan(command, powershell)
+    return segments, [command[a:b] for a, b in spans]
+
+
+_SCRIPTS: frozenset[str] | None = None
+
+
+def _devagent_scripts() -> frozenset[str]:
+    """Each *.sh and *.py under this plugin's scripts/ dir, as its path relative to that dir (next.sh, lib/_toml.py)."""
+    global _SCRIPTS
+    if _SCRIPTS is None:
+        root = Path(__file__).resolve().parents[1]
+        _SCRIPTS = frozenset(p.relative_to(root).as_posix() for pat in ("*.sh", "*.py") for p in root.rglob(pat))
+    return _SCRIPTS
+
+
+def _base(word: str) -> str:
+    """A word with any leading path stripped, on / and on \\."""
+    return word.replace("\\", "/").rsplit("/", 1)[-1]
+
+
+def _lead(seg: list[str]) -> list[str]:
+    """A segment with its leading assignments, shell keywords and wrappers (and their arguments) skipped."""
+    i = 0
+    while i < len(seg):
+        w = seg[i]
+        if ASSIGNMENT.match(w) or w in KEYWORDS:
+            i += 1
+        elif w in WRAPPERS:
+            i += 1 + WRAPPERS[w]
+        else:
+            break
+    return seg[i:]
+
+
+def _expand(seg: list[str], depth: int, out: list, subs: list):
+    """Rules 2-3: skip leading words; a `bash -c|-lc` string (also after `wsl.exe -e` or
+    `wsl.exe -d <distro> --`) is split and its segments replace this one. A `bash -c|-lc` string
+    later in a segment (`task-done … -- bash -c '…'`) is split too, its segments joining this one."""
+    while True:
+        seg = _lead(seg)
+        if not seg:
+            return
+        head = _base(seg[0])
+        if head == "wsl.exe" and len(seg) > 1 and seg[1] == "-e":
+            seg = seg[2:]
+        elif head == "wsl.exe" and len(seg) > 3 and seg[1] == "-d" and seg[3] == "--":
+            seg = seg[4:]
+        elif head == "bash" and len(seg) > 2 and seg[1] in ("-c", "-lc") and depth < _INNER_DEPTH:
+            _expand_string(seg[2], depth, out, subs)
+            return
+        else:
+            out.append(seg)
+            if depth < _INNER_DEPTH:
+                for k in range(1, len(seg) - 2):
+                    if _base(seg[k]) == "bash" and seg[k + 1] in ("-c", "-lc"):
+                        _expand_string(seg[k + 2], depth, out, subs)
+            return
+
+
+def _expand_string(command: str, depth: int, out: list, subs: list):
+    """A `bash -c` string's segments, expanded one level deeper; its substitutions join subs."""
+    inner, _, inner_subs = _scan(command)
+    subs.extend(inner_subs)
+    for seg in inner:
+        _expand(seg, depth + 1, out, subs)
+
+
+def _devagent_path(word: str) -> bool:
+    """A word whose suffix, starting the word or right after a /, is scripts/<a devagent script>."""
+    w = word.replace("\\", "/")
+    scripts = _devagent_scripts()
+    i = w.find("scripts/")
+    while i >= 0:
+        if (i == 0 or w[i - 1] == "/") and w[i + 8:] in scripts:
+            return True
+        i = w.find("scripts/", i + 1)
+    return False
+
+
+def _segment_kinds(seg: list[str]) -> set[str] | None:
+    """Rules 4-6 for one expanded segment: None for a read or check, else the kinds it matches (empty: unmatched)."""
+    head = _base(seg[0])
+    if head in READS or head in LOOP_HEADS:
+        return None
+    if head == "git":
+        return {"git"}
+    if head == "gh":
+        return {"ci" if tuple(seg[1:3]) in GH_CI else "git"}
+    base = [_base(w) for w in seg]
+    kinds = set()
+    for k, (w, b) in enumerate(zip(seg, base)):
+        nxt = base[k + 1] if k + 1 < len(base) else None
+        if (b in TEST_WORDS or (b.endswith((".sh", ".py", ".bash")) and "suite" in b) or w.endswith("tests/run")
+                or TEST_FILE.match(b) or (b in ("npm", "cargo", "go") and nxt == "test")
+                or (b == "npm" and nxt == "run" and k + 2 < len(base) and NPM_TEST.match(base[k + 2]))):
+            kinds.add("tests")
+        if b == "glab" and nxt == "ci":
+            kinds.add("ci")
+        if _devagent_path(w):
+            kinds.add("devagent")
+    return kinds
+
+
+def command_kind(command: str, description: str, powershell: bool = False, monitor: bool = False) -> str:
+    """The kind of a Bash, PowerShell or Monitor command: tests, ci, devagent, git or other (the issue's rules)."""
+    segments, _, sub_segments = _scan(command, powershell)
+    expanded: list[list[str]] = []
+    for seg in segments:
+        _expand(seg, 0, expanded, sub_segments)
+    matched: set[str] = set()
+    unmatched = False
+    for seg in expanded:
+        kinds = _segment_kinds(seg)
+        if kinds is not None:
+            matched |= kinds
+            unmatched = unmatched or not kinds
+    for seg in sub_segments:
+        seg = _lead(seg)
+        if len(seg) > 1 and _base(seg[0]) == "gh" and (seg[1] == "run" or tuple(seg[1:3]) == ("pr", "checks")):
+            matched.add("ci")
+    if ((unmatched or (monitor and not matched)) and "ci" not in matched
+            and DESC_WORDS.intersection(re.findall(r"\w+", description.lower()))):
+        matched.add("tests")
+    return next((k for k in ("tests", "ci", "devagent", "git") if k in matched), "other")
+
+
+def kind_slot(kind: str, main: bool) -> int:
+    """A kind's index in a kinds list: two per kind, main session first, then subagent."""
+    return 2 * KINDS.index(kind) + (0 if main else 1)
+
+
+def kind_total(kinds: list, kind: str) -> float:
+    """A kind's seconds in a kinds list, main session and subagent added."""
+    return kinds[kind_slot(kind, True)] + kinds[kind_slot(kind, False)]
+
+
+def call_kind(name, inp: dict, calls: dict, tasks: dict) -> str:
+    """A tool call's kind: Bash, PowerShell and Monitor by their command; agent launches and SendMessage
+    are agents; a TaskOutput takes the kind of the task it names; anything else is other."""
+    if name in ("Bash", "PowerShell", "Monitor"):
+        command = inp.get("command")
+        if not command:   # a Monitor watching a WebSocket (ws) has no command
+            return "other"
+        return command_kind(str(command), str(inp.get("description", "")), powershell=(name == "PowerShell"),
+                            monitor=(name == "Monitor"))
+    if name in LAUNCH_TOOLS or name == "SendMessage":
+        return "agents"
+    if name == "TaskOutput":
+        tid = inp.get("task_id")   # recorded before validation, so it may be any JSON value
+        return calls.get(tasks.get(tid), "other") if isinstance(tid, str) else "other"
+    return "other"
+
+
+# A hand-back's background task, and the results that name one (#1167).
+TASK_ID = re.compile(r"<task-id>([^<]+)</task-id>")
+BG_ID = re.compile(r"running in background with ID: (\w+)")
+AGENT_ID = re.compile(r"agentId: (\w+)")
+TASK_NAMED = {"Monitor": re.compile(r"Monitor started \(task ([^,\s)]+)"), "Bash": BG_ID, "PowerShell": BG_ID,
+              "Agent": AGENT_ID, "Task": AGENT_ID}
+
+
 class TimeRules:
     """The three time-rule parameters, in seconds."""
     __slots__ = ("idle_gap", "tool_gap", "attention_cap")
@@ -392,32 +842,52 @@ class TimeRules:
                 "tool_gap_s": round(self.tool_gap, 2)}
 
 
-class TimeAcc:
+class StepTime:
+    """Busy seconds and seconds per kind_slot() (#1167), which sum to busy: one (pair, step)'s, or TimeAcc's."""
+    __slots__ = ("busy", "kinds")
+
+    def __init__(self):
+        self.busy = 0.0
+        self.kinds = [0.0] * (2 * len(KINDS))
+
+    def merge(self, other: StepTime):
+        self.busy += other.busy
+        for i, x in enumerate(other.kinds):
+            self.kinds[i] += x
+
+    def add(self, start: float, end: float, slot: int):
+        if end > start:
+            self.busy += end - start
+            self.kinds[slot] += end - start
+
+
+class TimeAcc(StepTime):
     """Agent and operator time charged to one pair (or one bucket of a transcript).
 
     spans: busy intervals as (start, end), a contiguous busy run kept as one span.
     linked_waits: [(closing tool_use id, start, end)], busy waits on a launched
     agent; collect() adds one only when no subagent file under that id was read.
     """
-    __slots__ = ("spans", "busy", "operator", "events", "returns", "fallback", "linked_waits")
+    __slots__ = ("spans", "operator", "events", "returns", "fallback", "linked_waits")
 
     def __init__(self):
+        super().__init__()
         self.spans, self.linked_waits = [], []
-        self.busy = self.operator = 0.0
+        self.operator = 0.0
         self.events = self.returns = self.fallback = 0
 
-    def add_busy(self, start: float, end: float):
+    def add_busy(self, start: float, end: float, slot: int):
         if end <= start:
             return
-        self.busy += end - start
+        self.add(start, end, slot)
         if self.spans and self.spans[-1][1] == start:
             self.spans[-1] = (self.spans[-1][0], end)
         else:
             self.spans.append((start, end))
 
     def merge(self, other: TimeAcc):
+        super().merge(other)
         self.spans.extend(other.spans)
-        self.busy += other.busy
         self.operator += other.operator
         self.events += other.events
         self.returns += other.returns
@@ -493,8 +963,17 @@ class Clock:
     count a return after absence; a typed message whose P is not an end_turn
     was queued while the agent worked and adds 0. A record whose uuid was
     already seen in any file adds nothing but still becomes P.
+
+    Each busy interval also gets a kind (#1167), decided before this record's own
+    tool_uses are registered: an assistant record is model; a wait takes the kind of
+    the call it closes (calls), a hand-back with no known <tool-use-id> that of the
+    call whose result named its <task-id> (tasks; this sets only the kind, never a
+    linked wait); anything else is other. last_call is the call the last busy
+    interval's kind came from, else None; nothing in this repository reads it, but
+    #1167's evidence script (waits.py) does, to list the largest waits per kind.
     """
-    __slots__ = ("rules", "main", "uuids", "added", "pending", "launched", "asks", "prev")
+    __slots__ = ("rules", "main", "uuids", "added", "pending", "launched", "asks", "prev",
+                 "calls", "namers", "tasks", "last_call")
 
     def __init__(self, rules: TimeRules, main: bool, uuids: set, added: set | None = None):
         # uuids: those read in other files; added: where this file's new ones go (default: uuids itself).
@@ -504,6 +983,10 @@ class Clock:
         self.launched: set = set()    # tool_use ids of agent launches
         self.asks: set = set()        # tool_use ids of ASK_TOOLS prompts
         self.prev = None              # (t, P is an end_turn assistant record)
+        self.calls: dict = {}         # tool_use id -> kind
+        self.namers: dict = {}        # tool_use id -> the regex its result names a task id with
+        self.tasks: dict = {}         # task id -> the tool_use id whose result named it
+        self.last_call = None
 
     def tick(self, d: dict, t: float, acc: TimeAcc):
         kind = d.get("type")
@@ -524,11 +1007,23 @@ class Clock:
                    if isinstance(b, dict) and b.get("type") == "tool_result"] if kind == "user" else []
         closing = next((r for r in results if r in self.pending), None)
         wait = closing is not None
+        source = closing
         origin = d.get("origin")
         if not wait and isinstance(origin, dict) and origin.get("kind") == "task-notification":
             wait = True
-            m = TASK_TOOL_USE_ID.search(_text(content))
+            text = _text(content)
+            m = TASK_TOOL_USE_ID.search(text)
             closing = m.group(1) if m else None
+            source = closing
+            if source not in self.calls:
+                m = TASK_ID.search(text)
+                source = self.tasks.get(m.group(1)) if m else None
+        if kind == "assistant":
+            source, wkind = None, "model"
+        else:
+            wkind = self.calls.get(source) if wait else None
+            if wkind is None:
+                source, wkind = None, "other"
         op = operator_kind(d) if self.main and kind == "user" else None
         if op is None and self.main and closing in self.asks:
             op = "permission"
@@ -539,7 +1034,8 @@ class Clock:
                 if wait and closing in self.launched:
                     acc.linked_waits.append((closing, p[0], t))
                 else:
-                    acc.add_busy(p[0], t)
+                    acc.add_busy(p[0], t, kind_slot(wkind, self.main))
+                    self.last_call = source
         if not dup and op:
             acc.events += 1
             if op == "fallback":
@@ -553,13 +1049,25 @@ class Clock:
         if kind == "assistant":
             for b in blocks:
                 if isinstance(b, dict) and b.get("type") == "tool_use":
-                    self.pending.add(b.get("id"))
-                    if b.get("name") in LAUNCH_TOOLS:
-                        self.launched.add(b.get("id"))
-                    elif b.get("name") in ASK_TOOLS:
-                        self.asks.add(b.get("id"))
+                    tid, name = b.get("id"), b.get("name")
+                    inp = b.get("input") if isinstance(b.get("input"), dict) else {}
+                    self.pending.add(tid)
+                    self.calls[tid] = call_kind(name, inp, self.calls, self.tasks)
+                    if name in TASK_NAMED and (name not in ("Bash", "PowerShell") or inp.get("run_in_background")):
+                        self.namers[tid] = TASK_NAMED[name]
+                    if name in LAUNCH_TOOLS:
+                        self.launched.add(tid)
+                    elif name in ASK_TOOLS:
+                        self.asks.add(tid)
         else:
             self.pending.difference_update(results)
+            if self.namers:
+                for b in blocks:
+                    if isinstance(b, dict) and b.get("type") == "tool_result" and b.get("tool_use_id") in self.namers:
+                        rx = self.namers.pop(b.get("tool_use_id"))
+                        m = rx.search(_text(b.get("content")))
+                        if m:
+                            self.tasks.setdefault(m.group(1), b.get("tool_use_id"))
         self.prev = (t, kind == "assistant" and isinstance(msg, dict) and msg.get("stop_reason") == "end_turn")
 
 
@@ -912,7 +1420,8 @@ def replay(tape: Tape, known: set[str]):
     """Run the pair state machine over a tape, and beside it the project hint (#732).
 
     Return ([(pair, step, Row, (hint, cwd))], {Agent tool_use id: (pair, step)},
-    [(pair, TimeAcc)], {Agent tool_use id: (hint, cwd)}). The hint never moves the pair.
+    [(pair, step, TimeAcc)], {Agent tool_use id: (hint, cwd)}). The hint never moves the pair.
+    Every step change closes the time bucket, so each bucket has one step (#1167).
     """
     pair, step = START
     hint = None
@@ -922,7 +1431,7 @@ def replay(tape: Tape, known: set[str]):
         if kind == "calls":
             buckets.append((pair, step, e[1], (hint, e[2])))
         elif kind == "time":
-            timed.append((pair, e[1]))
+            timed.append((pair, step, e[1]))
         elif kind == "dispatch":
             pair, step = (e[1], e[2]), e[3]
         elif kind == "typed":
@@ -971,7 +1480,8 @@ def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | No
             hosts: dict | None = None, sources: dict | None = None,
             timing: TimeRules | None = None, times: dict | None = None,
             overhead: dict | None = None, skipped: list | None = None,
-            written_since: float | None = None, unread: list | None = None):
+            written_since: float | None = None, unread: list | None = None,
+            step_times: dict | None = None):
     """Return ({(project, issue): {step: Row}}, {(project, issue): {sessionId}}), each filter an exact match.
 
     Every session is scanned before any is replayed: a typed command names a
@@ -981,7 +1491,9 @@ def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | No
     partition (absent: "local"); a dict passed as sources is filled
     {pair: {(host, cwd_slug, sessionId)}}. With timing, a dict passed as times
     is filled {pair: TimeAcc} under the same filters; one set of record uuids
-    spans every file, as message ids do. A dict passed as overhead is filled
+    spans every file, as message ids do; a dict passed as step_times is filled
+    {pair: {step: StepTime}} (#1167): main time by the step in force, subagent time
+    by its launch's step, so each pair's steps sum to its busy time. A dict passed as overhead is filled
     {("project", P) | ("unassigned", cwd): Overhead} with the (no project)/(no issue)
     calls, charged at the same sites and from the same Rows, so it sums to that pair.
     A list passed as skipped (#735) receives (path, message) for every file skipped
@@ -1017,12 +1529,16 @@ def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | No
     rows: dict[tuple, dict[str, Row]] = defaultdict(dict)
     sessions: dict[tuple, set[str]] = defaultdict(set)
     acc: dict[tuple, TimeAcc] = defaultdict(TimeAcc)
+    per_step: dict[tuple, dict[str, StepTime]] = defaultdict(dict)
 
-    def charge(pair, a: TimeAcc, launches):
+    def charge(pair, step, a: TimeAcc, launches, main: bool):
         acc[pair].merge(a)
+        st = per_step[pair].setdefault(step, StepTime())
+        st.merge(a)
         for i, start, end in a.linked_waits:
             if i not in sub_ids or i not in launches:
-                acc[pair].add_busy(start, end)
+                acc[pair].add_busy(start, end, kind_slot("agents", main))
+                st.add(start, end, kind_slot("agents", main))
 
     for tape, where in tapes:
         buckets, launches, timed, places = replay(tape, known)
@@ -1046,16 +1562,18 @@ def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | No
                     place, _ = _place(hint, cwd or sub_cwd, pdirs, cache)
                     _charge_overhead(overhead, place, step, tape.session, origin)[1].add_sub(cost, sub_raw)
             sources.setdefault(pair, set()).add(origin)
-        for pair, a in timed:
-            charge(pair, a, launches)
+        for pair, step, a in timed:
+            charge(pair, step, a, launches, True)
         for tool_use_id, a in tape.sub_time:
-            charge(launches.get(tool_use_id, START)[0], a, launches)
+            charge(*launches.get(tool_use_id, START), a, launches, False)
 
     def wanted(pair):
         return (not issue_filter or pair[1] == issue_filter) and (not project_filter or pair[0] == project_filter)
 
     if times is not None:
         times.update((k, v) for k, v in acc.items() if wanted(k))
+    if step_times is not None:
+        step_times.update((k, v) for k, v in per_step.items() if wanted(k))
     return {k: v for k, v in rows.items() if wanted(k)}, sessions
 
 
@@ -1065,6 +1583,10 @@ def label(pair: tuple) -> str:
 
 def _m(x: float) -> str:
     return f"{x / 1e6:.2f}"
+
+
+def _h(x: float) -> str:
+    return f"{x / 3600:.2f}"
 
 
 def _figures(steps: dict[str, Row]):
@@ -1084,8 +1606,8 @@ def summary_line(heading: str, steps: dict[str, Row], n_sessions: int) -> str:
 
 def time_line(pair: tuple, a: TimeAcc) -> str:
     return (
-        f"{label(pair)} time: agent wall {a.wall() / 3600:.2f}h, agent busy {a.busy / 3600:.2f}h, "
-        f"operator {a.operator / 3600:.2f}h ({a.events} operator events, {a.returns} returns after absence, "
+        f"{label(pair)} time: agent wall {_h(a.wall())}h, agent busy {_h(a.busy)}h, "
+        f"operator {_h(a.operator)}h ({a.events} operator events, {a.returns} returns after absence, "
         f"{a.fallback} by fallback)"
     )
 
@@ -1098,19 +1620,34 @@ def _header(source: str) -> list[str]:
     ]
 
 
+def kind_line(pair: tuple, a) -> str:
+    """The --summary --time line of a pair's busy hours per kind (#1167)."""
+    k = a.kinds
+    mm, ms = k[kind_slot("model", True)], k[kind_slot("model", False)]
+    rest = ", ".join(f"{kind} {_h(kind_total(k, kind))}h" for kind in KINDS[1:])
+    return f"{label(pair)} busy by kind: model {_h(mm + ms)}h (main {_h(mm)}h, subagents {_h(ms)}h), {rest}"
+
+
 def report(rows, sessions, source: str, summary: bool, times: dict | None = None,
-           rules: TimeRules | None = None) -> str:
-    """The text report; with rules (--time), the rule line heads it and each pair's time line follows its cost line."""
+           rules: TimeRules | None = None, step_times: dict | None = None) -> str:
+    """The text report; with rules (--time), the rule line heads it and each pair's time line follows its cost line.
+
+    Under --time, --summary adds each pair's busy by kind line after its time line, and the full
+    report adds the per-step time table (from step_times) under each cost table (#1167).
+    """
     out = [] if summary else _header(source)
     if rules is not None:
         out.append(rules.rule_line())
     for pair, steps in rows.items():
         line = summary_line(label(pair), steps, len(sessions.get(pair, ())))
-        lines = [line] if rules is None else [line, time_line(pair, (times or {}).get(pair) or TimeAcc())]
+        a = (times or {}).get(pair) or TimeAcc()
+        lines = [line] if rules is None else [line, time_line(pair, a)] + ([kind_line(pair, a)] if summary else [])
         if summary:
             out += lines
             continue
         out += ["", *lines, *_steps_block(steps)]
+        if rules is not None and step_times is not None:
+            out += _time_steps_block(steps, step_times.get(pair, {}))
     return "\n".join(out)
 
 
@@ -1124,6 +1661,40 @@ def _steps_block(steps: dict[str, Row]) -> list[str]:
             f"{_m(r.main + r.sub):>9}{100 * (r.main + r.sub) / total:>6.0f}%"
         )
     return out
+
+
+# The per-step time table's columns (#1167): hours, then tokens per busy hour.
+TIME_COLUMNS = ("busy h", "main model h", "sub model h", "tests h", "ci h", "devagent h", "git h", "agents h",
+                "other h", "M/busy h")
+# Under this many busy seconds (0.05 h) a step's M/busy h prints as -.
+MIN_BUSY_S = 180
+
+
+def _step_order(steps: dict, st: dict) -> list[str]:
+    """The cost table's steps, then the steps with time and no API call, in first-charged order."""
+    return list(steps) + [s for s in st if s not in steps]
+
+
+def _time_steps_block(steps: dict[str, Row], st: dict) -> list[str]:
+    """The per-step time table: busy hours, model hours main and subagent, the other kinds' hours, M/busy h."""
+    out = [f"  {'step':<22}" + "".join(f"{c:>{len(c) + 2}}" for c in TIME_COLUMNS)]
+    for step in _step_order(steps, st):
+        t, r = st.get(step) or StepTime(), steps.get(step)
+        k = t.kinds
+        values = [t.busy, k[kind_slot("model", True)], k[kind_slot("model", False)]] + [
+            kind_total(k, kind) for kind in KINDS[1:]]
+        cells = "".join(f"{v / 3600:>{len(c) + 2}.2f}" for c, v in zip(TIME_COLUMNS, values))
+        tokens = r.main + r.sub if r else 0.0
+        width = len(TIME_COLUMNS[-1]) + 2
+        rate = f"{'-':>{width}}" if t.busy < MIN_BUSY_S else f"{tokens / 1e6 / (t.busy / 3600):>{width}.2f}"
+        out.append(f"  {step:<22}{cells}{rate}")
+    return out
+
+
+def kinds_json(kinds: list) -> dict:
+    """A kinds list as {"main": {kind: s}, "subagents": {kind: s}}: every kind, seconds rounded to 2 decimals."""
+    return {who: {kind: round(kinds[kind_slot(kind, main)], 2) for kind in KINDS}
+            for who, main in (("main", True), ("subagents", False))}
 
 
 def raw_json(steps: dict[str, Row]) -> list[dict]:
@@ -1188,10 +1759,22 @@ def report_overhead_json(ov: dict) -> str:
     return "\n".join(json.dumps(o, sort_keys=True) for o in overhead_objects(ov))
 
 
-def pair_objects(rows, sessions, sources, times: dict | None = None, rules: TimeRules | None = None) -> list[dict]:
+def _steps_json(steps: dict[str, Row], st: dict) -> dict:
+    """A pair's "steps" object (#1167): per step its calls, tokens, busy seconds and seconds per kind."""
+    out = {}
+    for step in _step_order(steps, st):
+        t, r = st.get(step) or StepTime(), steps.get(step) or Row()
+        out[step] = {"agent_busy_s": round(t.busy, 2), "busy_by_kind_s": kinds_json(t.kinds), "calls": r.calls,
+                     "main": round(r.main, 2), "subagents": round(r.sub, 2), "total": round(r.main + r.sub, 2)}
+    return out
+
+
+def pair_objects(rows, sessions, sources, times: dict | None = None, rules: TimeRules | None = None,
+                 step_times: dict | None = None) -> list[dict]:
     """One object per pair, in report() order, figures rounded to 2 decimals.
 
-    With rules (--time), each object also carries the pair's time figures (seconds) and the rules as time_rule.
+    With rules (--time), each object also carries the pair's time figures (seconds), its busy seconds
+    per kind as busy_by_kind_s (#1167) and the rules as time_rule; with step_times as well, "steps".
     """
     out = []
     for pair, steps in rows.items():
@@ -1202,12 +1785,15 @@ def pair_objects(rows, sessions, sources, times: dict | None = None, rules: Time
             extra = {
                 "agent_busy_s": round(a.busy, 2),
                 "agent_wall_s": round(a.wall(), 2),
+                "busy_by_kind_s": kinds_json(a.kinds),
                 "fallback_events": a.fallback,
                 "operator_events": a.events,
                 "operator_s": round(a.operator, 2),
                 "returns_after_absence": a.returns,
                 "time_rule": rules.as_json(),
             }
+            if step_times is not None:
+                extra["steps"] = _steps_json(steps, step_times.get(pair, {}))
         out.append({
             **extra,
             "calls": calls,
@@ -1224,9 +1810,11 @@ def pair_objects(rows, sessions, sources, times: dict | None = None, rules: Time
     return out
 
 
-def report_json(rows, sessions, sources, times: dict | None = None, rules: TimeRules | None = None) -> str:
+def report_json(rows, sessions, sources, times: dict | None = None, rules: TimeRules | None = None,
+                step_times: dict | None = None) -> str:
     """One JSON object per pair (pair_objects), keys sorted."""
-    return "\n".join(json.dumps(o, sort_keys=True) for o in pair_objects(rows, sessions, sources, times, rules))
+    return "\n".join(json.dumps(o, sort_keys=True)
+                     for o in pair_objects(rows, sessions, sources, times, rules, step_times))
 
 
 def archive_dirs(archive: Path) -> list[Path]:
@@ -1353,6 +1941,7 @@ def main(argv: list[str]) -> int:
         ap.error("--since needs --issue")
     rules = TimeRules(**given) if a.time else None
     times: dict = {}
+    step_times: dict | None = {} if a.time else None
     issue = f"Issue-{a.issue}" if a.issue and a.issue.isdigit() else a.issue
     every = (a.project or a.all_dirs or a.overhead) and not a.transcripts
     adirs: list[Path] = []
@@ -1397,7 +1986,7 @@ def main(argv: list[str]) -> int:
     if a.project and issue:
         # P/N first, then the (no project)/N calls that may be P's too.
         rows, sessions = collect(dirs, issue, hosts=hosts, sources=sources, timing=rules, times=times,
-                                 written_since=cutoff, unread=unread)
+                                 written_since=cutoff, unread=unread, step_times=step_times)
         since_line()
         target, side = (a.project, issue), (NO_PROJECT, issue)
         if target not in rows:
@@ -1409,14 +1998,14 @@ def main(argv: list[str]) -> int:
         rows = {k: rows[k] for k in (target, side) if k in rows}
     else:
         rows, sessions = collect(dirs, issue, a.project, hosts=hosts, sources=sources, timing=rules, times=times,
-                                 written_since=cutoff, unread=unread)
+                                 written_since=cutoff, unread=unread, step_times=step_times)
         since_line()
         if not rows:
             what = f"project {a.project}" if a.project else issue or "any issue"
             print(f"cost-report: no calls attributed to {what}", file=sys.stderr)
             return 1
-    print(report_json(rows, sessions, sources, times, rules) if a.json
-          else report(rows, sessions, source, a.summary, times, rules))
+    print(report_json(rows, sessions, sources, times, rules, step_times) if a.json
+          else report(rows, sessions, source, a.summary, times, rules, step_times))
     return 0
 
 

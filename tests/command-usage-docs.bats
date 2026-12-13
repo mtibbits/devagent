@@ -183,7 +183,10 @@ _spec_sec() {
 @test "docs: the spec, the reference and the command pages state the three states, the door, the acted-on line and the UNFINISHED ANSWER stop" {
   local R="$REPO/skills/next/references/operator-questions.md"
   # The door's grammar, after the script's name: a model runs it as written.
+  # #965 adds the two capture forms; every home states all three.
   local gram='<project> <issue> <step> [--blocking | --notify-only]'
+  local -a grams=("$gram" '<project> --capture <slug> <step>' '<project> --capture <slug> --acted <NN>')
+  local g
   # The acted-on log line, as a step runs it.
   local acted='bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" "<issue-dir>" <step> "acted on question <NN> (<option>)"'
   local s35 s53 s65 s72 s76 cl c
@@ -193,10 +196,21 @@ _spec_sec() {
   s72="$(_spec_sec 7.2)"
   s76="$(_spec_sec 7.6)"
 
-  # The door's own usage line is the grammar every home repeats.
+  # The door's own usage lines are the grammar every home repeats: its header,
+  # the spec, the reference and the README.
   run bash "$REPO/scripts/answer-for-step.sh"
   [ "$status" -eq 2 ]
-  [ "$output" = "answer-for-step.sh: usage: answer-for-step.sh $gram" ]
+  [ "${#lines[@]}" -eq 3 ]
+  [ "${lines[0]}" = "answer-for-step.sh: usage: answer-for-step.sh ${grams[0]}" ]
+  [ "${lines[1]}" = "answer-for-step.sh: usage: answer-for-step.sh ${grams[1]}" ]
+  [ "${lines[2]}" = "answer-for-step.sh: usage: answer-for-step.sh ${grams[2]}" ]
+  for g in "${grams[@]}"; do
+    grep -qF "#   answer-for-step.sh $g" "$REPO/scripts/answer-for-step.sh" || { echo "the door's header: $g" >&2; return 1; }
+    grep -qF "    answer-for-step.sh $g" <<< "$s76" || { echo "spec 7.6: $g" >&2; return 1; }
+    grep -qF "answer-for-step.sh: usage: answer-for-step.sh $g" <<< "$s76" || { echo "spec 7.6, exit 2: $g" >&2; return 1; }
+    grep -qF "bash \"\${CLAUDE_PLUGIN_ROOT}/scripts/answer-for-step.sh\" $g" "$R" || { echo "the reference: $g" >&2; return 1; }
+    grep -qF "bash scripts/answer-for-step.sh $g" "$REPO/README.md" || { echo "README: $g" >&2; return 1; }
+  done
 
   # §3.5: what questions/ holds.
   grep -qF '.performed-<NN>-<tag>' <<< "$s35"
@@ -220,12 +234,19 @@ _spec_sec() {
   grep -qF 'answer_for_step' <<< "$s76"
   grep -qF "answer-for-step.sh $gram" <<< "$s76"
   grep -qF '<record path><TAB><option id | (none)>' <<< "$s76"
+  # §7.6, #965: the capture's reader, its mark and where the mark comes.
+  grep -qF 'answer_for_step --capture <capture-dir> <step>' <<< "$s76"
+  grep -qF 'answer_acted --capture <capture-dir> <NN>' <<< "$s76"
+  grep -qF 'Acted:       <ISO 8601>' <<< "$s76"
+  grep -qF 'before `file.sh`' <<< "$s76"
   grep -qF -- '- <ts>  <step>: acted on question <NN> (<option id>|text)' <<< "$s76"
   grep -qF '^- [0-9-]+ [0-9:]+  [^ :]+: acted on question <NN> \(' <<< "$s76"
 
   # The reference: the door and the log line as a step runs them, the stop, the remedy.
   grep -qF "bash \"\${CLAUDE_PLUGIN_ROOT}/scripts/answer-for-step.sh\" $gram" "$R"
   grep -qF '<record path><TAB><option id | (none)>' "$R"
+  grep -qF 'before `file.sh`' "$R"
+  grep -qF 'before `file.sh`' "$REPO/scripts/answer-for-step.sh"
   grep -qF -- "$acted" "$R"
   grep -qF 'UNFINISHED ANSWER: <path>' "$R"
   grep -qF 'UNREADABLE QUESTION: <path>' "$R"
@@ -369,7 +390,7 @@ SCRIPT_DOCS="analyze branch catchup cleanup comments commit depends history merg
 docs/requirements.md ::   the hold (#962) appends `hold` lines and the answer (#964) appends `answered` lines;
 docs/specs/2026-05-19-devagent-plugin-design.md :: (`question_answered`). The answer (#964) writes the block, in the format
 docs/specs/2026-05-19-devagent-plugin-design.md :: **The answer block (#964).** `scripts/answer.sh` (§7.6) appends it to the
-docs/specs/2026-05-19-devagent-plugin-design.md :: | `/devagent:answer <project> <issue> [NN] [<option-id>] [--text-file <path>]`, `/devagent:answer <project> <issue> NN --finish` | Records the operator's answer to an operator question (a question STUCK or an open record) and puts the held step back in line; operator-only (`disable-model-invocation: true`, refused when unattended). Grammar, order and exits: §7.6 Standing answers (#964) |
+docs/specs/2026-05-19-devagent-plugin-design.md :: | `/devagent:answer <project> <issue> [NN] [<option-id>] [--text-file <path>]`, `/devagent:answer <project> <issue> NN --finish`, `/devagent:answer <project> --capture <slug> [NN] [<option-id>] [--text-file <path>]`, `/devagent:answer <project> --capture <slug> NN --finish` | Records the operator's answer to an operator question (a question STUCK or an open record) and puts the held step back in line; with `--capture <slug>` in the issue's place the question is a capture draft's, and no step is held (#965); operator-only (`disable-model-invocation: true`, refused when unattended). Grammar, order and exits: §7.6 Standing answers (#964) |
 docs/specs/2026-05-19-devagent-plugin-design.md :: The hold (#962) writes `hold` lines and the answer (#964) `answered` lines.
 docs/specs/2026-05-19-devagent-plugin-design.md :: | `answered` | the operator answered | the answered record's path | the answer (#964) | when `detail` ends in `; resume`, resume the issue and, if the resume succeeds, run it; when it ends in `; no resume` or in anything else, only tell the operator |
 docs/specs/2026-05-19-devagent-plugin-design.md :: **The `answered` line (#964).** `scripts/answer.sh` appends it once `Done:`
@@ -388,4 +409,191 @@ ALLOWED
   [ "${#allowed[@]}" -eq 10 ]
   [ "$(cd "$REPO" && grep -rF '#964' README.md docs skills commands | wc -l | tr -d ' ')" -eq 10 ]
   [ -z "$stray" ] || { printf 'not allow-listed:\n%s' "$stray" >&2; false; }
+}
+
+# --- #965: notify-only questions, notices, capture questions and grants ---------
+# _usage_forms <script> <usage line>: the forms of a script's `usage` refusal,
+# one per line, without the script's name. The script joins its forms with
+# ` | <script> `; a form holds ` | ` only inside its own brackets.
+_usage_forms() {
+  local sep=" | $1 " rest="${2#"$1: refused (usage): $1 "}"
+  while [[ "$rest" == *"$sep"* ]]; do
+    printf '%s\n' "${rest%%"$sep"*}"
+    rest="${rest#*"$sep"}"
+  done
+  printf '%s\n' "$rest"
+}
+
+# _flat: stdin with every run of white space as one space, so a needle matches
+# however the prose is wrapped.
+_flat() { tr -s '[:space:]' ' '; }
+
+# _req <ID>: one requirement of docs/requirements.md, flat: from its
+# `- <ID>: ` item to the next item, heading or blank line.
+_req() {
+  awk -v h="- $1: " '
+    index($0, h) == 1 { on = 1; print; next }
+    on && (/^- / || /^#/ || /^$/) { exit }
+    on' "$REPO/docs/requirements.md" | _flat
+}
+
+@test "#965 docs state the forms, the lines and the reserved names" {
+  local R="$REPO/skills/next/references/operator-questions.md"
+  local s36 s52 s53 s65 s73 s76 f73 f76 fR g n cl req rule
+  local -a forms=()
+  s36="$(_spec_sec 3.6)"
+  s52="$(_spec_sec 5.2)"
+  s53="$(_spec_sec 5.3)"
+  s65="$(_spec_sec 6.5)"
+  s73="$(_spec_sec 7.3)"
+  s76="$(_spec_sec 7.6)"
+  f73="$(_flat <<< "$s73")"
+  f76="$(_flat <<< "$s76")"
+  fR="$(_flat < "$R")"
+
+  # hold.sh's grammar is its own usage line, five forms. Spec §7.6 states each,
+  # and the reference states each as a step runs it.
+  run bash "$REPO/scripts/hold.sh"
+  [ "$status" -eq 2 ]
+  [ "${#lines[@]}" -eq 1 ]
+  mapfile -t forms < <(_usage_forms hold.sh "${lines[0]}")
+  [ "${#forms[@]}" -eq 5 ]
+  for g in "${forms[@]}"; do
+    grep -qxF "    hold.sh $g" <<< "$s76" || { echo "spec 7.6: hold.sh $g" >&2; return 1; }
+    grep -qxF "    bash \"\${CLAUDE_PLUGIN_ROOT}/scripts/hold.sh\" $g" "$R" || { echo "the reference: hold.sh $g" >&2; return 1; }
+  done
+  # Each mode's exits: one `Exits:` sentence for each of the four forms after the hold's.
+  [ "$(grep -oF 'Exits: `0`' <<< "$f76" | wc -l | tr -d ' ')" -eq 4 ]
+
+  # answer.sh's capture forms: its usage line's in spec §7.6, and in the reference
+  # the forms the session runs (never one without --in-session or --finish).
+  run bash "$REPO/scripts/answer.sh"
+  [ "$status" -eq 2 ]
+  [ "${#lines[@]}" -eq 1 ]
+  mapfile -t forms < <(_usage_forms answer.sh "${lines[0]}")
+  [ "${#forms[@]}" -eq 4 ]
+  n=0
+  for g in "${forms[@]}"; do
+    [[ "$g" == '<project> --capture <slug> '* ]] || continue
+    n=$((n + 1))
+    grep -qxF "    answer.sh $g" <<< "$s76" || { echo "spec 7.6: answer.sh $g" >&2; return 1; }
+  done
+  [ "$n" -eq 2 ]
+  grep -qxF '    bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer.sh" <project> --capture <slug> <NN> <option-id> --in-session' "$R"
+  grep -qxF '    bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer.sh" <project> --capture <slug> <NN> --text-file <path> --in-session' "$R"
+  grep -qxF '    bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer.sh" <project> --capture <slug> <NN> --finish' "$R"
+  # What the code does with a word too many beside --capture.
+  grep -qF 'a lone word that is not a number is read as the option id' <<< "$f76"
+  ! grep -qF 'with no `<issue>` beside it' <<< "$f76" || false
+
+  # §7.3: the five lines #965 writes, as the fields their writers hand over.
+  grep -qF '**The `notify` line (#965).**' <<< "$s73"
+  grep -qF 'event=notify project=<project> issue=<issue> step=<step> question=<record path> detail=notify-only question <NN> at <step>' <<< "$s73"
+  grep -qF 'event=notify project=<project> issue=<issue> detail=<reason>' <<< "$s73"
+  grep -qF 'event=notify project=<project> capture=<slug> step=<name> question=<capture dir>/STUCK detail=capture question <NN> at <name>' <<< "$s73"
+  grep -qF 'event=notify project=<project> capture=<slug> detail=<reason>' <<< "$s73"
+  grep -qF 'event=answered project=<project> capture=<slug> step=<name> question=<record path> detail=capture question <NN> at <name>; answered <option-id>|(text); no resume' <<< "$s73"
+  # §7.3 says what #965 delivered, and no longer that it is to come.
+  grep -qF 'a grant (#965, §7.6) is written only by the answer command' <<< "$f73"
+  ! grep -qF 'grants (#965) and the leak gate' <<< "$f73" || false
+
+  # §5.2: the grant line, the grants.log line, the two reserved names, and
+  # checklist-log.sh's two refusals as the script prints them.
+  grep -qxF '    - <YYYY-MM-DD HH:MM>  grant: <scope> +<N> (question <NN>)' <<< "$s52"
+  grep -qxF '    grant: crrf +<N> (question <NN>)' <<< "$s52"
+  grep -qF '**Reserved step names (#965).** `grant` and `round`' <<< "$s52"
+  run bash "$REPO/scripts/checklist-log.sh" "$BATS_TEST_TMPDIR/no-issue" grant x
+  [ "$status" -eq 2 ]
+  [[ "$output" == 'checklist-log.sh: refused (reserved): '* ]]
+  grep -qxF "    $output" <<< "$s52"
+  run bash "$REPO/scripts/checklist-log.sh" "$BATS_TEST_TMPDIR/no-issue" improve $'a\nb'
+  [ "$status" -eq 2 ]
+  [[ "$output" == 'checklist-log.sh: refused (line-break): '* ]]
+  grep -qxF "    $output" <<< "$s52"
+
+  # §5.3: the notify-only record, the capture's step row and answer line, the mark.
+  grep -qxF '    Blocking:    no' <<< "$s53"
+  grep -qF 'Step:        - <name>[ r<N>]' <<< "$s53"
+  grep -qxF '    /devagent:answer <project> --capture <slug> <NN> <option-id>' <<< "$s53"
+  grep -qxF '    Acted:       <ISO 8601>' <<< "$s53"
+
+  # §6.5: the capture report's four line kinds, its finish line, the two lines
+  # of the filing refusal, and the answer row's capture forms.
+  grep -qxF '    held: capture <slug> question <NN> at <step>: <STUCK path>' <<< "$s65"
+  grep -qxF '    open question: capture <slug> <NN> at <step>: <record path>' <<< "$s65"
+  grep -qxF '    unfinished answer: capture <slug> <NN> at <step>: <path>' <<< "$s65"
+  grep -qxF '    unreadable question: capture <slug> <NN>: <path>' <<< "$s65"
+  grep -qxF '      Finish: /devagent:answer <project> --capture <slug> <NN> --finish' <<< "$s65"
+  grep -qxF '    unreadable question: capture <slug> --: <STUCK path>' <<< "$s65"
+  grep -qxF '    file.sh: capture <slug> has an operator question that is not done; answer it with /devagent:answer <project> --capture <slug>, then file:' <<< "$s65"
+  grep -qxF '    file.sh: cannot list the questions of <capture dir>; check its permissions, then file again; nothing was filed' <<< "$s65"
+  grep -qF '`/devagent:answer <project> --capture <slug> [NN] [<option-id>] [--text-file <path>]`' <<< "$s65"
+  grep -qF '`/devagent:answer <project> --capture <slug> NN --finish`' <<< "$s65"
+
+  # §3.6: what a capture's directory gains.
+  grep -qF 'Captures/<slug>/STUCK' <<< "$s36"
+  grep -qF 'grants.log' <<< "$s36"
+  grep -qE '^├── questions/ ' <<< "$s36"
+
+  # §7.6: the grants paragraph, with the tag as an option carries it.
+  grep -qF '**Grants (#965).**' <<< "$s76"
+  grep -qF '[grant: <scope> +<N>]' <<< "$s76"
+
+  # The reference: its section, the duty to report, the fallback (which is also
+  # the retry after exit 1), the hand-back, the tag, and the door's exit 1.
+  grep -qxF '## Notify-only questions, notices and capture questions (#965)' "$R"
+  grep -qF 'every exit but `0` and `3`' <<< "$fR"
+  grep -qxF '    bash "${CLAUDE_PLUGIN_ROOT}/scripts/hold.sh" <project> <issue> --notify-only --step <name> --no-ask' "$R"
+  grep -qxF '    bash "${CLAUDE_PLUGIN_ROOT}/scripts/hold.sh" <project> --capture <slug> --step <name> --no-ask' "$R"
+  grep -qF 'a subagent hands back `ASK: <record path>`' <<< "$fR"
+  grep -qF '[grant: <scope> +<N>]' "$R"
+  grep -qF 'never the slash command' <<< "$fR"
+  grep -qF 'the questions cannot be listed, the capture has no finished answer of that number' <<< "$fR"
+  # The reference quotes each capture and notify-only rule as hold.sh holds it;
+  # a capture's refusal fills in the call's project and slug.
+  rule="$(sed -n "s/^  \[capture-stuck\]='\(.*\)'\$/\1/p" "$REPO/scripts/hold.sh")"
+  [[ "$rule" == *'/devagent:answer <project> --capture <slug>,'* ]]
+  grep -qxF "    hold.sh: refused (capture-stuck): $rule" "$R"
+  grep -qF 'The refusal prints the call'"'"'s project and slug in place of `<project>` and `<slug>`' <<< "$fR"
+  grep -qxF '    hold.sh: refused (capture-unfinished): the capture'"'"'s question STUCK has an unfinished answer; finish it with /devagent:answer <project> --capture <slug> <NN> --finish' "$R"
+  rule="$(sed -n "s/^  \[notify-pending\]='\(.*\)'\$/\1/p" "$REPO/scripts/hold.sh")"
+  [[ "$rule" == *', <path>: '* ]]
+  grep -qxF "    hold.sh: refused (notify-pending): $rule" "$R"
+  grep -qF '"the issue" is the capture' <<< "$fR"
+
+  # The command pages.
+  grep -qF '<project> --capture <slug> [NN] [<option-id>] [--text-file <path>] | <project> --capture <slug> NN --finish"' "$C/answer.md"
+  grep -qxF '`/devagent:answer <project> --capture <slug> [NN] [<option-id>] [--text-file <path>]`' "$C/answer.md"
+  grep -qxF '`/devagent:answer <project> --capture <slug> NN --finish`' "$C/answer.md"
+  grep -qiF 'a tagged option grants' "$C/answer.md"
+  grep -qF 'no row is returned' <(_flat < "$C/answer.md")
+  grep -qF '"the issue" is the capture' <(_flat < "$C/answer.md")
+  grep -qF 'an operator question that is not done, backend' "$C/file.md"
+  grep -qF 'no answer clears such a file: repair it or remove it' <(_flat < "$C/file.md")
+  grep -qF 'Capture questions:' "$C/status.md"
+  grep -qF 'only when some capture has a waiting question' <(_flat < "$C/status.md")
+
+  # README, the requirements and the changelog entry.
+  grep -qF -- '`--notify-only --reason <text>` is a notice' <(_flat < "$REPO/README.md")
+  grep -qF '/devagent:answer <project> --capture <slug> [NN] [<option-id>]' <(_flat < "$REPO/README.md")
+  grep -qF '[grant: <scope> +<N>]' "$REPO/README.md"
+  req="$(_req FR-145)"
+  grep -qF "The door writes one thing: the mark that a capture's answer was acted on." <<< "$req"
+  ! grep -qF 'read-only door' <<< "$req" || false
+  req="$(_req FR-80)"
+  grep -qF 'or while the capture has an operator question that is not done' <<< "$req"
+  req="$(_req FR-56)"
+  grep -qF "and in the project's capture drafts" <<< "$req"
+  req="$(_req FR-147)"
+  grep -qF '(a notice)' <<< "$req"
+  grep -qF 'a notify-only question' <<< "$req"
+  grep -qF "only recording the operator's answer writes a grant" <<< "$req"
+  req="$(_req EI-22)"
+  grep -qF 'notify-only questions and capture questions (#965) append `notify` lines' <<< "$req"
+  ! grep -qF '(planned)' <<< "$req" || false
+  cl="$(changelog_text "$REPO")"
+  [ "$(grep -cF '(#965).**' <<< "$cl")" -eq 1 ]
+  grep -qE '^- \*\*Added: .*\(#965\)\.\*\*' <<< "$cl"
+  grep -qF 'hold.sh <project> --capture <slug>' <<< "$cl"
+  grep -qF '[grant: <scope> +<N>]' <<< "$cl"
 }

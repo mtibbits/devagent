@@ -39,7 +39,10 @@
 #                       preflight's state and any leftover reason file are removed).
 # "First failure line" = stderr's first "  - " entry (plus "(+N more)"), else its first
 # non-empty line, else "(no stderr)". Logged mr.md lines are truncated to 200 characters
-# plus "…". Exits 2 on usage. Never runs run-suite.sh or the Evidence stamper.
+# plus "…". Every CR is dropped from what is logged (an mr.md line, the reason, the first
+# stderr line, the summary line): checklist-log.sh refuses a CR (#965), and `prior` and
+# `save` read mr.md through the same _line, so they agree with the log.
+# Exits 2 on usage. Never runs run-suite.sh or the Evidence stamper.
 # State between calls (the run count, the last exits, the last claims output, saved lines)
 # lives in ${TMPDIR:-/tmp}/devagent-preflight-<uid>/<project>/<Issue-N>, mode 700, refused
 # when another user owns it.
@@ -86,21 +89,24 @@ _t() {
   local LC_ALL="${UTF8_LOCALE:-${LC_ALL:-}}"
   if [ "${#1}" -gt 200 ]; then printf '%s…' "${1:0:200}"; else printf '%s' "$1"; fi
 }
-# _line <L> - LINE: line <L> of mr.md, one CR stripped ("" past the end).
+# _line <L> - LINE: line <L> of mr.md, every CR dropped ("" past the end).
 _line() {
   local i=0 l
   LINE=""
   while IFS= read -r l || [ -n "$l" ]; do
     i=$((i + 1))
-    if [ "$i" -eq "$1" ]; then LINE="${l%$'\r'}"; return 0; fi
+    if [ "$i" -eq "$1" ]; then LINE="${l//$'\r'/}"; return 0; fi
   done < "$mr"
 }
-# _first <file> - FIRST: the file's first non-empty line ("" when none, or no file).
+# _first <file> - FIRST: the file's first non-empty line ("" when none, or no file), every
+# CR dropped before the test: checklist-log.sh refuses a CR (#965), and a CRLF file's blank
+# line is a bare CR.
 _first() {
   local l
   FIRST=""
   [ -f "$1" ] || return 0
   while IFS= read -r l || [ -n "$l" ]; do
+    l="${l//$'\r'/}"
     if [ -n "$l" ]; then FIRST="$l"; return 0; fi
   done < "$1"
 }
@@ -209,7 +215,7 @@ case "$sub" in
         if [ -f "$issue_dir/.preflight-reason" ]; then IFS= read -r why < "$issue_dir/.preflight-reason" || true
         elif [ ! -t 0 ]; then IFS= read -r why || true
         fi
-        why="${why%$'\r'}"
+        why="${why//$'\r'/}"   # #965: every CR, as _line; a reason of CRs alone is empty
         [ -n "$why" ] || _usage "left-as-written needs a one-line reason in $issue_dir/.preflight-reason (write it with the Write tool first)"
         msg="claims: mr.md:$1 left as written: '$(_t "$LINE")' — $why" ;;
       unresolved)
@@ -222,7 +228,7 @@ case "$sub" in
         sum=""
         if [ -f "$state/claims.out" ]; then
           while IFS= read -r l; do
-            case "$l" in 'claims-check: checked '*) sum="$l" ;; esac
+            case "$l" in 'claims-check: checked '*) sum="${l//$'\r'/}" ;; esac   # #965: every CR, as _first
           done < "$state/claims.out"
         fi
         msg="preflight: evidence exit $(_get evrc '(none)'); claims runs $(_get runs 0), last exit $(_get rc '(none)'); ${sum:-(none)}" ;;
