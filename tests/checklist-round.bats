@@ -361,16 +361,20 @@ _globals() {
   for (( i = 0; i < 40; i++ )); do two40+=$'\xc3\xa9'; done
   two41="$two40"$'\xc3\xa9'
 
-  # The CR is put in when the test runs. Git Bash's bash drops every CR from
-  # the text it parses, and the words of an array are parsed again when the
-  # array is assigned: a CR written there as $'\r' is gone on that host.
+  # The CR note is assigned on its own, as one string, and never in an array's
+  # list. Git Bash's bash drops every CR from the text it parses. An array's
+  # list is such text, and one given to `local` is parsed a second time after
+  # its words are expanded: a CR there is gone on that host, whether it was
+  # written as $'\r' or came from an expansion.
   local t cr
   printf -v cr '\r'
+  _is 1 "${#cr}" "the length of the CR"
   local -a good=("14 bugs" "$n80" " head x" $'caf\xc3\xa9' "$two40" "unchanged ")
-  local -a bad=("" "$n81" "$two41" "a;b" $'a\tb' $'a\nb' "a${cr}b" $'a\x7fb' "   " "unchanged" "head abc")
+  local -a bad=("" "$n81" "$two41" "a;b" $'a\tb' $'a\nb' $'a\x7fb' "   " "unchanged" "head abc")
+  bad[${#bad[@]}]="a${cr}b"
   # The four control characters are in their notes: three bytes each.
-  for t in "${bad[@]:4:4}"; do
-    _is 3 "${#t}" "the length of a note that holds a control character"
+  for i in 4 5 6 "$(( ${#bad[@]} - 1 ))"; do
+    _is 3 "${#bad[i]}" "the length of the control character note at index $i"
   done
   for t in "${good[@]}"; do
     run round_note_ok "$t"
