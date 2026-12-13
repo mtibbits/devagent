@@ -15,6 +15,7 @@ bats_require_minimum_version 1.5.0
 
 load 'lib/bats-helpers'
 load 'lib/hold-fixture'
+load 'lib/python3-spawn-log'
 
 setup() {
   setup_tmp_devagent_home
@@ -24,6 +25,10 @@ setup() {
 teardown() { teardown_tmp_devagent_home; }
 
 L="$PLUGIN_ROOT/scripts/lib"
+CR="$PLUGIN_ROOT/scripts/checklist-round.sh"
+# The two interface lines a refusal prints after its own.
+U1='usage: checklist-round.sh <issue-dir> <scope> status'
+U2='       checklist-round.sh <issue-dir> <scope> record (--tripped | --clean) [--repo <dir>] [--subject <sha256>] [--note <text>]'
 
 # Subjects and heads of hand-written lines.
 S1=1111111111111111111111111111111111111111111111111111111111111111
@@ -315,7 +320,7 @@ _globals() {
 @test "scan: a CRLF Log reads as its LF twin" {
   _rlib
   local lf crlf
-  local -a lines=(
+  local -a rows=(   # not `lines`: bats run sets that
     '- [~]  5. improve' '' '## Log'
     "${R}improve run 1; tripped; rounds 1/3; subject $S1; 14 bugs"
     "${R}review run 1; tripped; rounds 1/3; subject $S3; unchanged; head $H1"
@@ -324,7 +329,7 @@ _globals() {
     "${T}revise: x"
     '' '## Revision 2' "${R}improve run 3; clean; rounds 2/3; subject $S1"
   )
-  printf '%s\n' "${lines[@]}" > "$CK"
+  printf '%s\n' "${rows[@]}" > "$CK"
   cp "$CK" "$BATS_TEST_TMPDIR/lf"
   _scan improve
   _is 0 "$RC" "LF: status"
@@ -333,9 +338,9 @@ _globals() {
   lf+=" review:$(_globals)"
   _is "improve:2|2|tripped|$S2||1|0|2|14 bugs|9 bugs| review:1|1|tripped|$S3|$H1|1|1|1||" "$lf" "LF: globals"
 
-  printf '%s\r\n' "${lines[@]}" > "$CK"
+  printf '%s\r\n' "${rows[@]}" > "$CK"
   # The copy differs from its twin by one CR a line, and by nothing else.
-  _is "$(( $(wc -c < "$BATS_TEST_TMPDIR/lf") + ${#lines[@]} ))" "$(( $(wc -c < "$CK") ))" "CRLF: size"
+  _is "$(( $(wc -c < "$BATS_TEST_TMPDIR/lf") + ${#rows[@]} ))" "$(( $(wc -c < "$CK") ))" "CRLF: size"
   run cmp -s "$CK" "$BATS_TEST_TMPDIR/lf"
   [ "$status" -eq 1 ]
   _scan improve
@@ -397,4 +402,294 @@ _globals() {
   before="${#s}"
   round_note_ok "14 bugs"
   _is "$before" "${#s}" "the caller's locale after round_note_ok"
+}
+
+# ---- the script (scripts/checklist-round.sh): argv, guards and status ---------
+
+# _round <scope> <verb> [<arg>...]: the script on Issue-7.
+_round() { run --separate-stderr "$CR" "$D" "$@"; }
+
+# _append <step> <message>: a Log line of Issue-7 through log_append.
+_append() {
+  (
+    # shellcheck source=/dev/null
+    source "$L/paths.sh"
+    # shellcheck source=/dev/null
+    source "$L/io.sh"
+    # shellcheck source=/dev/null
+    source "$L/log.sh"
+    log_append "$D" "$1" "$2"
+  )
+}
+
+# _refused <id> [<arg>...]: the script, called with exactly those arguments,
+# exits 2 with the refusal <id> first on stderr and the two interface lines
+# after it, prints nothing on stdout and writes nothing.
+_refused() {
+  local id="$1" before
+  shift
+  before="$(_snap)"
+  run --separate-stderr "$CR" "$@"
+  [ "$status" -eq 2 ] || { echo "[$*]: rc=$status err=$stderr" >&2; return 1; }
+  [[ "${stderr_lines[0]}" == "checklist-round.sh: refused ($id): "* ]] || { echo "[$*]: want $id, err=$stderr" >&2; return 1; }
+  [ "${stderr_lines[1]}" = "$U1" ] || { echo "[$*]: err=$stderr" >&2; return 1; }
+  [ "${stderr_lines[2]}" = "$U2" ] || { echo "[$*]: err=$stderr" >&2; return 1; }
+  [ "${#stderr_lines[@]}" -eq 3 ] || { echo "[$*]: err=$stderr" >&2; return 1; }
+  [ -z "$output" ] || { echo "[$*]: out=$output" >&2; return 1; }
+  [ "$(_snap)" = "$before" ] || { echo "[$*]: wrote before refusing" >&2; return 1; }
+}
+
+# _cannot <id> <script> <scope> <verb> [<arg>...]: <script> on Issue-7 exits 1
+# with the one line `cannot tell (<id>): ...` on stderr, prints nothing on
+# stdout and writes nothing.
+_cannot() {
+  local id="$1" script="$2" before
+  shift 2
+  before="$(_snap)"
+  run --separate-stderr "$script" "$D" "$@"
+  [ "$status" -eq 1 ] || { echo "[$*]: rc=$status out=$output err=$stderr" >&2; return 1; }
+  [[ "$stderr" == "checklist-round.sh: cannot tell ($id): "* ]] || { echo "[$*]: want $id, err=$stderr" >&2; return 1; }
+  [ "${#stderr_lines[@]}" -eq 1 ] || { echo "[$*]: err=$stderr" >&2; return 1; }
+  [ -z "$output" ] || { echo "[$*]: out=$output" >&2; return 1; }
+  [ "$(_snap)" = "$before" ] || { echo "[$*]: wrote before failing" >&2; return 1; }
+}
+
+# _status_is <scope> <line>: status prints exactly <line>, exits 0, says
+# nothing on stderr and writes nothing.
+_status_is() {
+  local before
+  before="$(_snap)"
+  _round "$1" status
+  [ "$status" -eq 0 ] || { echo "status $1: rc=$status err=$stderr" >&2; return 1; }
+  _is "$2" "$output" "status $1"
+  [ -z "$stderr" ] || { echo "status $1: err=$stderr" >&2; return 1; }
+  [ "$(_snap)" = "$before" ] || { echo "status $1: wrote" >&2; return 1; }
+}
+
+# _grant_tree <body of question_grant_total>: a copy of the script and its
+# libraries whose grant reader is that stand-in. Sets TREE_CR.
+_grant_tree() {
+  local t="$BATS_TEST_TMPDIR/tree"
+  rm -rf "$t"
+  mkdir -p "$t/scripts/lib"
+  cp "$CR" "$t/scripts/"
+  cp "$L"/*.sh "$t/scripts/lib/"
+  printf '\nquestion_grant_total() { %s; }\n' "$1" >> "$t/scripts/lib/question-actions.sh"
+  TREE_CR="$t/scripts/checklist-round.sh"
+}
+
+@test "usage: each bad call exits 2 and writes nothing" {
+  local n81
+  printf -v n81 '%081d' 0
+  _refused args
+  _refused args "$D"
+  _refused args "$D" improve
+  _refused args "" improve status
+  _refused scope "$D" crrf status
+  _refused scope "$D" Improve status
+  _refused scope "$D" "" status
+  _refused scope "$D" crrf count
+  _refused verb "$D" improve count
+  _refused verb "$D" improve ""
+  _refused verb "$D" improve --tripped record
+  _refused status-args "$D" improve status --tripped
+  _refused status-args "$D" improve status ""
+  _refused flag "$D" improve record --tripped extra
+  _refused flag "$D" improve record --note=x --tripped
+  _refused flag "$D" improve record --Tripped
+  _refused flag "$D" improve record ""
+  _refused repeat "$D" improve record --tripped --tripped
+  _refused repeat "$D" improve record --clean --clean
+  _refused repeat "$D" improve record --clean --note a --note b
+  _refused repeat "$D" review record --repo "$SRC" --repo "$SRC" --clean
+  _refused repeat "$D" split record --subject "$S1" --subject "$S1" --clean
+  _refused value "$D" improve record --tripped --note
+  _refused value "$D" improve record --tripped --note ""
+  _refused value "$D" review record --tripped --repo ""
+  _refused value "$D" split record --tripped --subject
+  _refused outcome "$D" improve record
+  _refused outcome "$D" improve record --tripped --clean
+  _refused outcome "$D" improve record --note x
+  _refused subject-scope "$D" improve record --tripped --subject "$S1"
+  _refused subject-scope "$D" review record --tripped --repo "$SRC" --subject "$S1"
+  _refused subject-scope "$D" redmr record --clean --repo "$SRC" --subject "$S1"
+  _refused subject-scope "$D" review record --tripped --subject "$S1"
+  _refused subject-form "$D" split record --tripped
+  _refused subject-form "$D" split record --tripped --subject "${S1%1}"
+  _refused subject-form "$D" split record --tripped --subject "${S1%1}A"
+  _refused subject-form "$D" split record --tripped --subject "${S1}1"
+  _refused subject-form "$D" split record --tripped --repo "$SRC"
+  _refused repo-required "$D" review record --tripped
+  _refused repo-required "$D" redmr record --clean
+  _refused repo-required "$D" review record --tripped --note "head abc"
+  _refused repo-scope "$D" improve record --tripped --repo "$SRC"
+  _refused repo-scope "$D" split record --tripped --subject "$S1" --repo "$SRC"
+  _refused note "$D" improve record --tripped --note "x; unchanged"
+  _refused note "$D" improve record --tripped --note unchanged
+  _refused note "$D" improve record --tripped --note "head abc"
+  _refused note "$D" improve record --tripped --note $'a\nb'
+  _refused note "$D" improve record --tripped --note "$n81"
+  _refused note "$D" split record --clean --subject "$S1" --note "   "
+  # Usage comes before the guards: a bad call exits 2 on a quarantined
+  # directory too.
+  printf 'devagent-quarantine 1\nkey github:github.com/acme/widgets#7\nreason screen\nevent ? ?\n' > "$D/QUARANTINE"
+  _refused verb "$D" improve count
+  _refused flag "$D" split record --bogus
+}
+
+@test "status: no round lines prints run=0 rounds=0 allowance=3 next_run=1 kind=full and writes nothing" {
+  local before scope
+  before="$(_snap)"
+  _round improve status
+  [ "$status" -eq 0 ]
+  [ "$output" = "run=0 rounds=0 allowance=3 next_run=1 kind=full" ]
+  [ -z "$stderr" ]
+  [ "$(_snap)" = "$before" ]
+  for scope in review redmr split; do
+    _status_is "$scope" "run=0 rounds=0 allowance=3 next_run=1 kind=full"
+  done
+}
+
+@test "status: the kind of the next run" {
+  local t1="${R}improve run 1; tripped; rounds 1/3; subject $S1"
+  local t2="${R}improve run 2; tripped; rounds 2/3; subject $S2"
+  _log "$t1"
+  _status_is improve "run=1 rounds=1 allowance=3 next_run=2 kind=recheck"
+  _log "$t1" "${T}redraft: x"
+  _status_is improve "run=1 rounds=1 allowance=3 next_run=2 kind=full"
+  _log "$t1" "${T}revise: any text at all; even a round: one"
+  _status_is improve "run=1 rounds=1 allowance=3 next_run=2 kind=full"
+  # A tripped run after the marker is followed by a re-check again.
+  _log "$t1" "${T}redraft: x" "$t2"
+  _status_is improve "run=2 rounds=2 allowance=3 next_run=3 kind=recheck"
+  _log "$t1" "${T}revise: started revision 2" "$t2"
+  _status_is improve "run=2 rounds=2 allowance=3 next_run=3 kind=recheck"
+  # A clean last line.
+  _log "$t1" "${R}improve run 2; clean; rounds 1/3; subject $S2"
+  _status_is improve "run=2 rounds=1 allowance=3 next_run=3 kind=full"
+  # Another scope's lines, and markers before the scope's last line, change
+  # nothing.
+  _log "${R}split run 1; tripped; rounds 1/3; subject $S3" "${T}redraft: x" "${T}revise: y" "$t1" \
+    "${R}split run 2; clean; rounds 1/3; subject $S4" "${R}review run 1; clean; rounds 0/3; subject $S5; head $H1"
+  _status_is improve "run=1 rounds=1 allowance=3 next_run=2 kind=recheck"
+  _status_is split "run=2 rounds=1 allowance=3 next_run=3 kind=full"
+}
+
+@test "status: a CRLF copy of the checklist prints the same line" {
+  local lf
+  local -a rows=(   # not `lines`: bats run sets that
+    '- [~]  5. improve' '' '## Log'
+    "${R}improve run 1; tripped; rounds 1/3; subject $S1; 14 bugs"
+    "${T}grant: improve +3 (question 01)"
+    "${T}revise: x"
+    "${R}improve run 2; tripped; rounds 2/6; subject $S2"
+    '' '## Revision 2' ''
+  )
+  printf '%s\n' "${rows[@]}" > "$CK"
+  cp "$CK" "$BATS_TEST_TMPDIR/lf"
+  _status_is improve "run=2 rounds=2 allowance=6 next_run=3 kind=recheck"
+  lf="$output"
+  printf '%s\r\n' "${rows[@]}" > "$CK"
+  _is "$(( $(wc -c < "$BATS_TEST_TMPDIR/lf") + ${#rows[@]} ))" "$(( $(wc -c < "$CK") ))" "CRLF: size"
+  _status_is improve "$lf"
+}
+
+@test "status: prev_head is printed before a review or redmr re-check only" {
+  local r1="${R}review run 1; tripped; rounds 1/3; subject $S1; head $H1"
+  _log "$r1"
+  _status_is review "run=1 rounds=1 allowance=3 next_run=2 kind=recheck prev_head=$H1"
+  # The head of the LAST line.
+  _log "$r1" "${R}review run 2; tripped; rounds 2/3; subject $S2; 3 findings; head $H2"
+  _status_is review "run=2 rounds=2 allowance=3 next_run=3 kind=recheck prev_head=$H2"
+  # None before a full run: after a marker, and after a clean run.
+  _log "$r1" "${T}revise: x"
+  _status_is review "run=1 rounds=1 allowance=3 next_run=2 kind=full"
+  _log "$r1" "${R}review run 2; clean; rounds 1/3; subject $S2; head $H2"
+  _status_is review "run=2 rounds=1 allowance=3 next_run=3 kind=full"
+  # redmr the same, with a 64-hex commit.
+  _log "${R}redmr run 1; tripped; rounds 1/3; subject $S1; unchanged; head $S5"
+  _status_is redmr "run=1 rounds=1 allowance=3 next_run=2 kind=recheck prev_head=$S5"
+  _status_is review "run=0 rounds=0 allowance=3 next_run=1 kind=full"
+  # split and improve have no head to print.
+  _log "${R}split run 1; tripped; rounds 1/3; subject $S1" "${R}improve run 1; tripped; rounds 1/3; subject $S1"
+  _status_is split "run=1 rounds=1 allowance=3 next_run=2 kind=recheck"
+  _status_is improve "run=1 rounds=1 allowance=3 next_run=2 kind=recheck"
+}
+
+@test "status: only Log lines count" {
+  local line="${R}improve run 1; tripped; rounds 1/3; subject $S1"
+  printf '%s\n' '- [~]  5. improve' "$line" '' '## Notes' "$line" '' '## Log' \
+    "${T}draft: ${line#- }" "${T}draft: round: improve run 1; tripped; rounds 1/3; subject $S1" \
+    " $line" '' '## Revision 2' "$line" '' '## Log' "$line" > "$CK"
+  _status_is improve "run=0 rounds=0 allowance=3 next_run=1 kind=full"
+  # Control: the same line inside the Log is a run.
+  printf '%s\n' '- [~]  5. improve' '' '## Log' "$line" '' '## Revision 2' > "$CK"
+  _status_is improve "run=1 rounds=1 allowance=3 next_run=2 kind=recheck"
+}
+
+@test "status: a grant of the scope raises the allowance and another scope's does not" {
+  _append grant "split +3"
+  _status_is improve "run=0 rounds=0 allowance=3 next_run=1 kind=full"
+  _status_is split "run=0 rounds=0 allowance=6 next_run=1 kind=full"
+  _append grant "improve +3 (question 01)"
+  _status_is improve "run=0 rounds=0 allowance=6 next_run=1 kind=full"
+  _append grant "improve +2 (question 02)"
+  _status_is improve "run=0 rounds=0 allowance=8 next_run=1 kind=full"
+  _status_is review "run=0 rounds=0 allowance=3 next_run=1 kind=full"
+}
+
+@test "status: a missing checklist, a directory in its place, a malformed line, a run out of sequence and a failed grant read exit 1" {
+  local ok="${R}improve run 1; clean; rounds 0/3; subject $S1" body
+  cp "$CK" "$BATS_TEST_TMPDIR/ck"
+  rm "$CK"
+  _cannot no-checklist "$CR" improve status
+  mkdir "$CK"
+  _cannot no-checklist "$CR" improve status
+  rmdir "$CK"
+  printf '%s\n' '- [~]  5. improve' > "$CK"
+  _cannot no-log "$CR" improve status
+  _log "$ok" "${R}improve run 2; clean; rounds 0/3"
+  _cannot malformed "$CR" improve status
+  _is "checklist-round.sh: cannot tell (malformed): line 5: a round line that does not match the line form" "$stderr" "malformed: text"
+  # Another scope's damage stops this one too.
+  _cannot malformed "$CR" split status
+  _log "$ok" "${R}improve run 3; clean; rounds 0/3; subject $S1"
+  _cannot sequence "$CR" improve status
+  _is "checklist-round.sh: cannot tell (sequence): line 5: run 3, expected 2" "$stderr" "sequence: text"
+  _cannot sequence "$CR" review status
+
+  # The grant reader, replaced in a copy of the script and its libraries: a
+  # failed read, and output that is not a count.
+  cp "$BATS_TEST_TMPDIR/ck" "$CK"
+  for body in 'return 1' 'echo x' 'true' 'echo 1234567' 'echo -1' 'echo 3; return 2'; do
+    _grant_tree "$body"
+    _cannot grants "$TREE_CR" improve status
+  done
+  # Control: the copy runs, and a stand-in that prints a count is read.
+  _grant_tree 'echo 4'
+  run --separate-stderr "$TREE_CR" "$D" improve status
+  [ "$status" -eq 0 ]
+  [ "$output" = "run=0 rounds=0 allowance=7 next_run=1 kind=full" ]
+}
+
+@test "script: tracked executable" {
+  [ -x "$CR" ]
+  run git -C "$PLUGIN_ROOT" ls-files -s scripts/checklist-round.sh
+  [ "$status" -eq 0 ]
+  [[ "$output" == 100755\ * ]]
+}
+
+@test "script: status and record start no python3" {
+  local bin="$BATS_TEST_TMPDIR/bin" log="$BATS_TEST_TMPDIR/py.log" scope
+  python3_spawn_log_install "$bin" "$log"
+  # Positive control: the recorder sees a start.
+  PATH="$bin:$PATH" run python3 -c 'pass'
+  [ "$status" -eq 0 ]
+  _is 1 "$(wc -l < "$log" | tr -d ' ')" "control: starts"
+  : > "$log"
+  for scope in improve review redmr split; do
+    PATH="$bin:$PATH" run --separate-stderr "$CR" "$D" "$scope" status
+    [ "$status" -eq 0 ] || { echo "$scope status: rc=$status err=$stderr" >&2; return 1; }
+    _is 0 "$(wc -l < "$log" | tr -d ' ')" "$scope status: python3 starts"
+  done
 }

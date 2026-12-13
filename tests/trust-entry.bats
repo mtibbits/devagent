@@ -123,6 +123,7 @@ _argv_for() {
     checklist-init)              ARGS=(--project wid "$DEVDOC/Issue-7") ;;
     checklist-log)               ARGS=("$DEVDOC/Issue-7" draft "a message") ;;
     checklist-mark)              ARGS=("$DEVDOC/Issue-7" 2 x) ;;
+    checklist-round)             ARGS=("$DEVDOC/Issue-7" split record --tripped --subject aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa) ;;
     checklist-stuck)             ARGS=("$DEVDOC/Issue-7" "a reason") ;;
     checklist-unstuck)           ARGS=(--pending "$DEVDOC/Issue-7") ;;
     *) return 1 ;;

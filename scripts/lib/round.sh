@@ -13,16 +13,19 @@
 #   - <YYYY-MM-DD HH:MM>  round: <scope> run <R>; <tripped|clean>; rounds <N>/<A>; subject <sha256>[; <note>][; unchanged][; head <commit>]
 # shellcheck disable=SC2034  # the regexes and the scan's globals are read by the caller
 
-# A Log line that claims to be a round line, and the whole of a line that is
-# one. Groups of the second: 1 the scope, 2 R, 3 the outcome, 4 N, 5 A, 6 the
-# subject, 7 the optional fields, each still behind its `; `.
+# The scopes; a Log line that claims to be a round line; and the whole of a
+# line that is one. Groups of the last: 1 the scope, 2 R, 3 the outcome, 4 N,
+# 5 A, 6 the subject, 7 the optional fields, each still behind its `; `.
+ROUND_SCOPES='improve|review|redmr|split'
 ROUND_ENTRY_RE='^- [0-9-]+ [0-9:]+  round: '
-ROUND_LINE_RE='^- [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}  round: (improve|review|redmr|split) run ([1-9][0-9]{0,5}); (tripped|clean); rounds (0|[1-9][0-9]{0,5})/([1-9][0-9]{0,5}); subject ([0-9a-f]{64})((; [^;]+)*)$'
+ROUND_LINE_RE="^- [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}  round: ($ROUND_SCOPES) run ([1-9][0-9]{0,5}); (tripped|clean); rounds (0|[1-9][0-9]{0,5})/([1-9][0-9]{0,5}); subject ([0-9a-f]{64})((; [^;]+)*)\$"
 # The head field of a review or redmr line: group 1 is the commit.
 ROUND_HEAD_RE='^head ([0-9a-f]{40}|[0-9a-f]{64})$'
 # A reset marker: a Log line whose step name is `redraft` or `revise`, with any
 # message. Group 1 is the name.
 ROUND_RESET_RE='^- [0-9-]+ [0-9:]+  (redraft|revise): '
+# A subject, as a round line carries it and as split's caller passes it.
+ROUND_SUBJECT_RE='^[0-9a-f]{64}$'
 
 # _round_err <id> <text>: what a failed read reports. The caller returns 1.
 _round_err() { ROUND_ERR_ID="$1" ROUND_ERR_TEXT="$2"; }
@@ -40,6 +43,12 @@ round_note_ok() {
   [[ "$t" == *[!\ ]* ]] || return 1
   [[ "$t" != unchanged ]] || return 1
   [[ "$t" != 'head '* ]] || return 1
+}
+
+# round_subject_ok <text>: 0 iff <text> is a subject: 64 lower-case hex digits.
+round_subject_ok() {
+  local LC_ALL=C
+  [[ "${1-}" =~ $ROUND_SUBJECT_RE ]]
 }
 
 # round_scan <checklist> <scope>: the ONE reader of round lines and reset
