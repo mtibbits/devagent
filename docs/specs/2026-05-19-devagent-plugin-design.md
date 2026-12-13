@@ -128,6 +128,7 @@ devAgent/
 │   │                        #   notify.sh + _notify.py — #961 launcher notifications appender,
 │   │                        #   question-actions.sh — #962 operator-question format: grammar, renderer,
 │   │                        #     number, open-record finder, questions/.lock, no-clobber publish, option tags,
+│   │                        #   round.sh — #1297 the round counter's line regexes, Log scan and subjects,
 │   │                        #   heartbeat.sh — #932 per-session progress files (the one reader of the session id),
 │   │                        #   _watchdog_fire.py — #972 watchdog.sh fire's reason cleaner and transcript scan,
 │   │                        #   watchdog-limits.sh — #932 the watchdog's limits, the --silent window grammar, the --since time,
@@ -183,7 +184,7 @@ devAgent/
 │   │   wbs-estimate.sh (#754; lib/wbs-estimate.py) — the step-7 copy onto the WBS leaf (§13.8), ...
 │   ├── analyze-static.sh    # wraps existing static_analysis_diff.py
 │   ├── analyze-sanitizers.sh
-│   └── checklist-{init,advance,mark,log,stuck,unstuck}.sh
+│   └── checklist-{init,advance,mark,log,round,stuck,unstuck}.sh
 ├── templates/               # plugin-shipped default artifacts
 │   ├── coding_standards.md
 │   ├── commit_template.md   (relocated from ~/src/devAgent/commitMessageTemplate.md)
@@ -1232,7 +1233,7 @@ one home: `crrf` is never read from a checklist, and no other scope from a
 
 **Reserved step names (#965).** `grant` and `round` are step names no caller
 may choose: `grant` is written only by the answer, and `round` is kept for the
-round counter of a capped loop (#929), which writes through `log_append` as
+round counter of a capped loop (#1297, below), which writes through `log_append` as
 the grant does. `scripts/checklist-log.sh` is the one door to the Log with a
 free step name and a free message, so it refuses both names, compared with
 their outer blanks removed and in lower case (` Grant ` is refused too). It
@@ -1249,6 +1250,175 @@ checklist row or a fixed tag, and `log_append` itself refuses a line feed in
 the message and a line feed or a carriage return in the step name, and writes
 a carriage return in the message as a space, so that no reader that takes a
 lone carriage return for a line break sees a second line.
+
+**Round entries (#1297).** A fix-and-recheck loop counts its checker runs in
+the Log. `scripts/checklist-round.sh` is the counter, and the only writer of
+the step name `round` ("Reserved step names", above). `scripts/lib/round.sh`
+holds the line regexes and the one scan of the Log, so that no caller reads
+these entries a second way. A **run** is one `record` call, and a **round** is
+a run recorded `--tripped`: the caller decides which, and the counter never
+reads a report. The scopes are `improve`, `review`, `redmr` and `split`, each
+with its own runs and rounds.
+
+    checklist-round.sh <issue-dir> <scope> status
+    checklist-round.sh <issue-dir> <scope> record (--tripped | --clean) [--repo <dir>] [--subject <sha256>] [--note <text>]
+
+`record` appends one entry through `log_append` and prints
+`run=R rounds=N allowance=A`; N includes this run when it tripped. The entry,
+then three as they are written, the last being the shortest an entry can be:
+
+    - <YYYY-MM-DD HH:MM>  round: <scope> run <R>; <tripped|clean>; rounds <N>/<A>; subject <sha256>[; <note>][; unchanged][; head <commit>]
+
+    - 2026-12-12 14:07  round: improve run 3; tripped; rounds 3/3; subject 653499d52760c0e3e029fef8cfb5cd89e1cdb2bf82e5d36bfca6d914da759f5a; 14 bugs
+    - 2026-12-12 16:40  round: review run 2; tripped; rounds 2/3; subject 3feb6885965b0ef6f8d795a4ec67e723254cb6efa5d4722bc02fd00a4aa54495; 3 findings; unchanged; head e35337abc93b0d5346a4b1df8ef8bcb593f5d154
+    - 2026-12-12 09:15  round: split run 1; clean; rounds 0/3; subject 6e8e32219c7a62c9c49eee37cc10991f956f0c7294ad754253ddf60fbc5e38aa
+
+- `<note>` is the caller's `--note`: its counts for the run, so that a hold
+  question can read per-run counts from these entries. A note is 1 to 80
+  bytes, with no `;` and no control character, is not blank, is not
+  `unchanged`, and does not start `head `: a note cannot add a field.
+- `; unchanged` is added to a tripped run whose subject equals the subject of
+  the scope's previous tripped run.
+- `; head <commit>` is added for review and redmr only: the commit the run was
+  recorded at. A re-check's fix range starts there. The counter reports that
+  commit as recorded and does not check that it is still an ancestor of
+  `HEAD`; the caller does.
+
+`status` prints `run=R rounds=N allowance=A next_run=R+1 kind=full|recheck`,
+then ` prev_head=<commit>` before a review or redmr re-check only. It writes
+nothing: the checklist is byte-identical afterwards.
+
+| Exit | Meaning |
+|---|---|
+| 0 | `status`; `record`: a clean run, or a tripped run with N < A and a changed subject |
+| 3 | `record`: the cap. The run tripped and N ≥ A |
+| 4 | `record`: no change. The run tripped and its subject equals the scope's previous tripped subject. When 3 and 4 both apply, 4 wins |
+| 2 | usage. Nothing was read |
+| 1 | cannot tell or cannot write: the checklist, the grants or the subject could not be read, or the entry could not be written. Nothing was written |
+| 9, 10, 11 | the trust and quarantine guards (§3.8, §8.2), which both verbs run after the usage checks, as `checklist-log.sh` does |
+
+3 and 4 are outcomes of a run that was recorded. Every other non-zero exit is
+a failure and writes nothing: a caller shows stderr and stops, and never
+treats it as a hold. Once the entry is written the exit is 0, 3 or 4: a stdout
+that cannot be written, such as a pipe whose reader has gone, loses the line
+`record` prints and changes nothing else. A usage refusal names the rule that was broken and then
+prints the two interface lines; a failed read names what could not be told:
+
+    checklist-round.sh: refused (<id>): <rule>
+    checklist-round.sh: cannot tell (<id>): <detail>
+
+The usage errors are a wrong argument count, scope or verb; any argument after
+`status`; not exactly one of `--tripped` and `--clean`; an unknown flag
+(`--note=x` is one: a value is the next argument, as it stands); a flag given
+twice; a missing or empty value; `--subject` for improve, review or redmr;
+`split` without a well-formed `--subject`; review or redmr without `--repo`;
+`--repo` for improve or split; and a note outside the rule above. The ids of a
+failed read are `no-checklist`, `no-log`, `malformed` and `sequence` (the last
+two with the line's number in `checklist.md`), `grants`, `no-plan` and
+`no-tree`. A write that fails has no id: `log_append` reports it. On exits 0,
+3 and 4 stdout is one line and stderr is empty.
+
+**Full run or re-check.** `kind=recheck` when the scope's last `round` entry
+is tripped and no reset marker follows it in the Log; otherwise `kind=full`. A
+reset marker is a Log entry whose step name is `redraft` (a re-draft: #929
+writes it, and the counter only reads it) or `revise` (a new revision block:
+`revise.sh` writes one on each of its two paths), with any message. So the
+next run is full before the scope's first run, after a re-draft, in a new
+revision block, and after a clean run. A marker changes the kind only, never N
+or A, so a marker read in error can only make a run full. A revision block
+opened by hand, with no `revise` entry, is not seen.
+
+**The subject** is what `unchanged` compares: a hash of what the run checked.
+The script computes it, and `--subject` is refused for improve, review and
+redmr.
+
+- **improve:** the sha256 of `<issue-dir>/imPlan.md` after these steps, in
+  order:
+  1. every CR is removed;
+  2. each triage section is removed, from a line that is exactly
+     `## Improvements` or `## Improvements (round <digits>)` to the line before
+     the next line starting `## `, or to the end of the file;
+  3. a run of blank lines (empty, or only spaces and tabs) that ends at a
+     removed heading or at the end of the file is removed;
+  4. each remaining line is hashed with one LF.
+
+  Triage that a loop appends therefore never changes the subject, a Task edit
+  does, and a CRLF copy of the plan gives the same subject. Code fences are
+  not parsed, and a plan with no line left hashes as no bytes. A line is read
+  as far as its first NUL byte, so an edit after one on that line is not seen.
+- **review and redmr:** the sha256 of the records of
+
+      git -C <repo> ls-tree -r -z --full-tree HEAD
+
+  with the records under the devdoc directory removed when the devdoc lives
+  inside the source repo. It is the NUL-record listing of the whole tree, so
+  that the subject is a function of the tree alone: the line-by-line listing
+  changes with `core.quotePath`, prints a name that is not ASCII in quotes,
+  where a path filter misses it, and lists only a subdirectory when `--repo`
+  names one. `HEAD` is read once, so an entry's head and its subject are one
+  commit's. An exported `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR` or
+  `GIT_CEILING_DIRECTORIES` is unset first, so `--repo` alone names the tree
+  and no ceiling hides the devdoc's repository. The devdoc directory is the
+  parent of the directory that `<issue-dir>` names, with symbolic links
+  resolved, so `.`, `<dir>/.` and a link to the issue's directory give the
+  same devdoc. It lives inside the source repo when it and `<repo>` belong to
+  one repository (the same git common directory), a linked worktree included,
+  and the devdoc is not that repository's root; the records removed are those
+  whose path starts with the devdoc's path from the root. Otherwise nothing is
+  removed. The subject hashes the tree, so an empty commit, or a commit that
+  changes nothing outside the devdoc, is no change. `--repo` is required for
+  these scopes and refused for the others.
+- **split:** the caller passes `--subject <sha256>`, 64 lower-case hex digits.
+  #970 defines what it hashes.
+
+There is no subject when it cannot be computed: `imPlan.md` is missing or
+unreadable (improve); `--repo` is not a git work tree, `HEAD` names no commit,
+the listing fails, or the devdoc cannot be named or its path from the
+repository's root cannot be read (review, redmr). `record` then exits 1 and
+writes nothing, and a failed read is never hashed as empty. Removing the devdoc's records reads the listing
+record by record, so the cost of the tree subject is linear in tracked paths
+when the devdoc lives inside the source repo: on a tree of about 20,000
+tracked paths `record` took 2.2 s with the devdoc inside it and 0.08 s with
+it outside, where git's output is hashed as it comes (Linux; Git Bash was not
+measured).
+
+**Counting and grants.** N is the number of the scope's tripped entries across
+the whole `## Log`, recounted at every call. The Log is shared by every
+revision block, so the count lasts for the life of the issue and a revision
+does not reset it. A checklist with no `round` entries reports run 0, round 0.
+The allowance A is 3 plus `question_grant_total <issue-dir> <scope>` ("Grant
+entries", above): the counter never matches `grant` entries itself.
+
+**What counts as an entry.** A `round` entry is a Log line whose step name is
+`round`. One CR at the end of a line is dropped before the line is read, as
+for a grant, so a CRLF checklist counts the same. Only lines inside the
+`## Log` section count: the same text above it, under a later heading, or
+inside another step's message is not a `round` entry. A readable checklist
+with no `## Log` heading makes both verbs exit 1 (`no-log`), as the grant
+perform does (§7.6). A line that claims the step name must match the line form
+in full, and its run number must be its position among the entries of its
+scope; otherwise both verbs exit 1 (`malformed`, `sequence`), whichever scope
+was asked for: a damaged entry of any scope stops every scope, so a count is
+never guessed from a damaged Log. Three placements are malformed too: a review
+or redmr entry with no head, an improve or split entry with one, and
+`unchanged` on a clean entry. An entry's own `rounds <N>/<A>` and `unchanged`
+are checked for form and never against the recount: N is always recounted.
+
+`record` takes no lock. Two writers racing on one checklist have two outcomes:
+`log_append` rewrites the file from a copy, so one call's `round` entry can be
+dropped with nothing to detect it, and the count is then one short; or two
+entries carry one run number, which every later call refuses (`sequence`)
+until the Log is repaired by hand. `hold.sh`, `answer.sh`, `stuck.sh`,
+`checklist-stuck.sh` and the grant perform take `questions/.lock`; `record`
+does not. One gap remains: `checklist-log.sh` refuses only the exact step
+names `grant` and `round` ("Reserved step names"), so a step name that itself
+begins `round: ` is written by it and read here as a `round` entry. Such an
+entry cannot lower N or raise A. It can add a run or a round, and it can
+change what the next call reads from the scope's last entry: the head that
+`status` prints as `prev_head`, the subject a tripped run is compared with,
+and the kind of the next run. One that does not match the line form stops
+every scope (`malformed`). A follow-up issue closes the gap in
+`checklist-log.sh`.
 
 ### 5.3 STUCK file
 

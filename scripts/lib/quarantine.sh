@@ -51,8 +51,8 @@ QUARANTINE_PROVENANCE_DETAIL=""
 QUARANTINE_GUARD_POINTS=(
   pull next park resume switch stuck unstuck revise branch commit ship
   mergetoall mergemr comments cleanup spike sync transition-draft-start
-  checklist-advance checklist-init checklist-log checklist-mark checklist-stuck
-  checklist-unstuck promote-potholes migrate-checklist-numbering depends step-model
+  checklist-advance checklist-init checklist-log checklist-mark checklist-round
+  checklist-stuck checklist-unstuck promote-potholes migrate-checklist-numbering depends step-model
   analyze analyze-static analyze-shellcheck analyze-sanitizers born-red
   oneshot-zerodiff preship-evidence preship-verified-head rebaseline rederive
   record-scope run-suite evidence-stamp quarantine-check claims-check preship-preflight
