@@ -15,8 +15,10 @@ setup() {
   grep -qE '^when_to_use: .+' <<< "$fm"
   grep -qx 'user-invocable: false' <<< "$fm"
   grep -qx 'allowed-tools: Read, Edit' <<< "$fm"
-  ! grep -q 'Bash' <<< "$fm"
-  ! grep -qF 'bash "${CLAUDE_PLUGIN_ROOT}/scripts/' "$SKILL"
+  run grep -q 'Bash' <<< "$fm"
+  [ "$status" -eq 1 ]
+  run grep -qF 'bash "${CLAUDE_PLUGIN_ROOT}/scripts/' "$SKILL"
+  [ "$status" -eq 1 ]
 }
 
 @test "cites only figures, issue numbers, step names and kind names" {

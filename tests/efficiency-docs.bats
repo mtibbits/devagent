@@ -36,7 +36,8 @@ CLOSE_CALL='bash "${CLAUDE_PLUGIN_ROOT}/scripts/efficiency.sh" <project> --close
 @test "command doc: frontmatter grants the #548 pair plus Read, Edit, Skill" {
   grep -qxF 'allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*" *), Read, Edit, Skill' "$DOC"
   grep -qxF 'argument-hint: "[project] [--last N] | [project] --close <file>"' "$DOC"
-  ! grep -q '^disable-model-invocation:' "$DOC"
+  run grep -q '^disable-model-invocation:' "$DOC"
+  [ "$status" -eq 1 ]
 }
 
 @test "command doc: the forced-kill hand commit" {
