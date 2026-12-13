@@ -1,6 +1,6 @@
 # Resolver-scope triage (#572)
 
-The 26 scripts that resolve the active project — the 25 call sites of
+The 27 scripts that resolve the active project — the 26 call sites of
 `active_resolve_project` plus `next.sh`, which calls
 `active_resolve_project_src` directly — classified PROTECTED (a wrong scope
 writes, verifies, or transitions against the wrong project; the site calls
@@ -11,14 +11,15 @@ row, re-anchored after #590 moved its guard, and the `evidence-stamp.sh`,
 their own commits, the `wbs-exclude.sh` row, added by #761 at its own commit,
 the `milestones.sh` row, added by #734 at its own commit, the
 `wbs-estimate.sh` row, added by #754 at its own commit, and the
-`issue-resolve.sh` row, added by #1098 at its own commit.
+`issue-resolve.sh` row, added by #1098 at its own commit, and the
+`efficiency.sh` row, added by #1168 at its own commit.
 
 Derivation (the sweep test `tests/resolver-scope-triage.bats` re-runs this and
 diffs it against the rows below):
 
 ```bash
 grep -rln 'active_resolve_project' scripts/ \
-  | grep -v '^scripts/lib/active.sh$' | grep -v '^scripts/wbs.sh$'   # 26 files
+  | grep -v '^scripts/lib/active.sh$' | grep -v '^scripts/wbs.sh$'   # 27 files
 ```
 
 Excluded non-members: `scripts/lib/active.sh` (defines the resolver) and
@@ -33,6 +34,7 @@ all listed).
 | `claims-check.sh` | PROTECTED | print-only verdict about another project's `mr.md` (#1122): reports its stale claims for the preship preflight to correct, after running git and a pytest collection in that project's resolved tree | validates (`:114`) |
 | `comments.sh` | PROTECTED | writes `<issue-dir>/revisions/r<N>/comments.md` and appends a `## Log` line in the resolved project | no-validation |
 | `depends.sh` | PROTECTED | `depends_add` records into another project's dependency graph; the read-only `list` form shares the same resolution site | no-validation |
+| `efficiency.sh` | PROTECTED | writes `EfficiencyReviews/<host>/<date>.md` into another project's devdoc from that project's cost-report figures (#1168); `--close` marks it closed and commits it there | validates (`:72`) |
 | `evidence-stamp.sh` | PROTECTED | rewrites the `## Evidence` block of another project's `mr.md` from that project's suite-count artifact (#894) — the write side of `preship-evidence.sh`'s verdict | validates (`:94`) |
 | `grep.sh` | EXEMPT | read-only search; every output line is prefixed with the issue-dir path, so a wrong scope is self-identifying and leaves no record | no-validation |
 | `history.sh` | EXEMPT | read-only chronological print with the same self-identifying path prefix | no-validation |
@@ -55,7 +57,7 @@ all listed).
 | `wbs-show.sh` | EXEMPT | read-only render of another project's WBS; no write, no verdict | validates (`:39`) |
 | `wbs-update.sh` | PROTECTED | rewrites another project's committed `WBS.md` (#572's first observed misfire) | validates (`:53`) |
 
-Counts: **20 PROTECTED, 5 EXEMPT; 17 validate, 8 no-validation.** The eight
+Counts: **21 PROTECTED, 5 EXEMPT; 18 validate, 8 no-validation.** The eight
 non-validating sites are `checklist-init`, `comments`, `depends`, `grep`,
 `history`, `revise`, `template`, `transition-draft-start`. Four of those eight
 are PROTECTED (`checklist-init`, `comments`, `revise`,

@@ -242,7 +242,7 @@ _complete_all() {
   run bash -c "ls '$DOC_B/StatusReports/'*.md"; [ "$status" -eq 0 ]
 }
 
-# _newcomers <cwd> <mode> — the three PROTECTED scripts leg 1 predates (#664),
+# _newcomers <cwd> <mode> — the four PROTECTED scripts leg 1 predates (#664),
 # each asserting the tree it acts on, or its verdict alone where it reads none.
 # Run after _complete_all: evidence-stamp consumes run-suite's artifact.
 _newcomers() {
@@ -266,10 +266,16 @@ _newcomers() {
   # `grep -n` shows active_guard_scope is its last statement (quarantine-check.sh:49)
   _run_at "$cwd" "$mode" "'$REPO/scripts/quarantine-check.sh'"
   [ "$status" -eq 0 ] || { echo "quarantine-check.sh failed rc=$status: $output"; false; }
+  # efficiency (#1168): B has no issue closed in the last 30 days, so it names projB, writes
+  # no review and runs no cost-report (nothing to scan)
+  _run_at "$cwd" "$mode" "'$REPO/scripts/efficiency.sh'"
+  [ "$status" -eq 0 ] || { echo "efficiency.sh failed rc=$status: $output"; false; }
+  [[ "$output" == *"efficiency: projB: no review written"* ]] || { echo "efficiency.sh: $output"; false; }
+  [ ! -e "$DOC_B/EfficiencyReviews" ]
 }
 
 # _protected_cmds — one invocation per PROTECTED script the triage doc lists:
-# leg 1's 17 forms (`depends.sh Issue-9 on Issue-8`, not `list`), then the three
+# leg 1's 17 forms (`depends.sh Issue-9 on Issue-8`, not `list`), then the four
 # newer scripts. Pinned to the doc's rows by the set-equality test below.
 _protected_cmds() {
   printf '%s\n' \
@@ -292,7 +298,8 @@ _protected_cmds() {
     "'$REPO/scripts/statusreport.sh'" \
     "'$REPO/scripts/claims-check.sh' '' Issue-9" \
     "'$REPO/scripts/evidence-stamp.sh' '' Issue-9" \
-    "'$REPO/scripts/quarantine-check.sh'"
+    "'$REPO/scripts/quarantine-check.sh'" \
+    "'$REPO/scripts/efficiency.sh'"
 }
 # _cmd_script <cmd> — the script basename an invocation runs
 _cmd_script() { printf '%s\n' "$1" | sed -n "s|^'[^']*/scripts/\([a-z0-9-]*\.sh\)'.*|\1|p"; }
