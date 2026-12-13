@@ -21,6 +21,8 @@
 # recorded; every other non-zero exit wrote nothing.
 # It starts no python3 and reads no config of its own.
 set -euo pipefail
+# --repo alone names the tree: an exported GIT_DIR overrides `git -C`.
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
 PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$PLUGIN_ROOT/scripts/lib/paths.sh"
 source "$PLUGIN_ROOT/scripts/lib/io.sh"
@@ -175,7 +177,12 @@ case "$scope" in
     subject="$ROUND_SUBJECT"
     ;;
   *)
-    round_subject_tree "$repo" "$(dirname -- "$issue_dir")" || _cannot "$ROUND_ERR_ID" "$ROUND_ERR_TEXT"
+    # The devdoc is the parent of the directory <issue-dir> names, with
+    # symbolic links resolved. dirname reads the spelling: it takes `.` and
+    # `<dir>/.` for their own parent, and a link's parent for the directory's.
+    # A parent that cannot be named is an empty devdoc, which is no-tree.
+    devdoc="$(CDPATH=''; cd -P -- "$issue_dir/.." 2>/dev/null && pwd -P)" || devdoc=""
+    round_subject_tree "$repo" "$devdoc" || _cannot "$ROUND_ERR_ID" "$ROUND_ERR_TEXT"
     subject="$ROUND_SUBJECT" head="$ROUND_HEAD"
     ;;
 esac

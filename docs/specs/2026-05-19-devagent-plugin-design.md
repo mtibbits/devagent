@@ -1351,14 +1351,17 @@ redmr.
   that the subject is a function of the tree alone: the line-by-line listing
   changes with `core.quotePath`, prints a name that is not ASCII in quotes,
   where a path filter misses it, and lists only a subdirectory when `--repo`
-  names one. The devdoc directory is the parent of `<issue-dir>`. It lives
-  inside the source repo when it and `<repo>` belong to one repository (the
-  same git common directory), a linked worktree included, and the devdoc is
-  not that repository's root; the records removed are those whose path starts
-  with the devdoc's path from the root. Otherwise nothing is removed. The
-  subject hashes the tree, so an empty commit, or a commit that changes
-  nothing outside the devdoc, is no change. `--repo` is required for these
-  scopes and refused for the others.
+  names one. An exported `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` is
+  unset first, so `--repo` alone names the tree. The devdoc directory is the
+  parent of the directory that `<issue-dir>` names, with symbolic links
+  resolved, so `.`, `<dir>/.` and a link to the issue's directory give the
+  same devdoc. It lives inside the source repo when it and `<repo>` belong to
+  one repository (the same git common directory), a linked worktree included,
+  and the devdoc is not that repository's root; the records removed are those
+  whose path starts with the devdoc's path from the root. Otherwise nothing is
+  removed. The subject hashes the tree, so an empty commit, or a commit that
+  changes nothing outside the devdoc, is no change. `--repo` is required for
+  these scopes and refused for the others.
 - **split:** the caller passes `--subject <sha256>`, 64 lower-case hex digits.
   #970 defines what it hashes.
 
@@ -1403,7 +1406,11 @@ until the Log is repaired by hand. `hold.sh`, `answer.sh`, `stuck.sh`,
 does not. One gap remains: `checklist-log.sh` refuses only the exact step
 names `grant` and `round` ("Reserved step names"), so a step name that itself
 begins `round: ` is written by it and read here as a `round` entry. Such an
-entry cannot lower N or raise A; a follow-up issue closes the gap in
+entry cannot lower N or raise A. It can add a run or a round, and it can
+change what the next call reads from the scope's last entry: the head that
+`status` prints as `prev_head`, the subject a tripped run is compared with,
+and the kind of the next run. One that does not match the line form stops
+every scope (`malformed`). A follow-up issue closes the gap in
 `checklist-log.sh`.
 
 ### 5.3 STUCK file

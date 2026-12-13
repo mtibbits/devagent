@@ -705,6 +705,13 @@ _req() {
   grep -qF 'linear in tracked paths' <<< "$f52"
   grep -qF 'a step name that itself begins `round: `' <<< "$f52"
   grep -qF 'cannot lower N or raise A' <<< "$f52"
+  # What such an entry can do, and the two rules that keep `--repo` and
+  # `<issue-dir>` the only things that name the tree and the devdoc.
+  grep -qF 'It can add a run or a round' <<< "$f52"
+  grep -qF 'the head that `status` prints as `prev_head`, the subject a tripped run is compared with, and the kind of the next run' <<< "$f52"
+  grep -qF 'One that does not match the line form stops every scope' <<< "$f52"
+  grep -qF 'the parent of the directory that `<issue-dir>` names, with symbolic links resolved' <<< "$f52"
+  grep -qF 'An exported `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` is unset first' <<< "$f52"
 
   # §3.1: the script in the checklist family, and the library.
   grep -qF 'checklist-{init,advance,mark,log,round,stuck,unstuck}.sh' <<< "$s31"

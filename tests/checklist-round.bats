@@ -674,6 +674,30 @@ _grant_tree() {
   [ "$output" = "run=0 rounds=0 allowance=7 next_run=1 kind=full" ]
 }
 
+@test "guards: a quarantined directory exits 11 before the checklist is read" {
+  local before
+  printf 'devagent-quarantine 1\nkey github:github.com/acme/widgets#7\nreason screen\nevent ? ?\n' > "$D/QUARANTINE"
+  # A damaged round line, then no checklist at all: each is exit 1 once it is
+  # read, so 11 says the guard ran first.
+  _log "${R}improve run 1; clean; rounds 0/3"
+  before="$(_snap)"
+  _round improve status
+  [ "$status" -eq 11 ] || { echo "status, damaged: rc=$status err=$stderr" >&2; return 1; }
+  _round split record --tripped --subject "$S1"
+  [ "$status" -eq 11 ] || { echo "record, damaged: rc=$status err=$stderr" >&2; return 1; }
+  [ "$(_snap)" = "$before" ]
+  rm "$CK"
+  _round improve status
+  [ "$status" -eq 11 ] || { echo "status, no checklist: rc=$status err=$stderr" >&2; return 1; }
+  _round split record --tripped --subject "$S1"
+  [ "$status" -eq 11 ] || { echo "record, no checklist: rc=$status err=$stderr" >&2; return 1; }
+  # Control: without the marker the same calls are the failed read.
+  rm "$D/QUARANTINE"
+  _cannot no-checklist "$CR" improve status
+  _log "${R}improve run 1; clean; rounds 0/3"
+  _cannot malformed "$CR" split record --tripped --subject "$S1"
+}
+
 @test "script: tracked executable" {
   [ -x "$CR" ]
   run git -C "$PLUGIN_ROOT" ls-files -s scripts/checklist-round.sh
@@ -1412,18 +1436,20 @@ _all_sha() { git -C "$1" ls-tree -r -z --full-tree HEAD | sha256sum | cut -d' ' 
 }
 
 @test "tree subject: a path ending in an incomplete byte is read whole" {
-  local blob listing s1 s2
+  local blob listing planted s1 s2
   _repo
   # The path src/m<0xc3> is planted in the index: no file of that name is on
-  # disk. src/n.txt is the path after it.
+  # disk. src/n.txt is the path after it. Under `run`: a git that refuses the
+  # path is a leg that does not run, as for the tab below.
   blob="$(printf 'one\n' | git -C "$TOP" hash-object -w --stdin)"
-  _git -C "$TOP" update-index --add --cacheinfo "100644,$blob,src/m"$'\xc3'
+  run _git -C "$TOP" update-index --add --cacheinfo "100644,$blob,src/m"$'\xc3'
+  planted="$status"
   printf 'n\n' > "$SRC/n.txt"
   _commit planted src/n.txt
   # The byte survived when the index lists m, 0xc3 and the NUL in a row.
   listing="$(git -C "$TOP" ls-files -z | od -An -b)"
   listing="${listing//$'\n'/}"
-  if [[ "$listing" == *" 155 303 000"* ]]; then
+  if [ "$planted" -eq 0 ] && [[ "$listing" == *" 155 303 000"* ]]; then
     s1="$(_src_sha)"
     _rec 0 review --tripped --repo "$TOP"
     _last_is "review run 1; tripped; rounds 1/3; subject $s1; head $(_head)"
@@ -1442,7 +1468,7 @@ _all_sha() { git -C "$1" ls-tree -r -z --full-tree HEAD | sha256sum | cut -d' ' 
     _rec 3 review --tripped --repo "$TOP"
     _last_is "review run 3; tripped; rounds 3/3; subject $(_src_sha); head $(_head)"
   else
-    echo "# tree subject: this host altered the lone byte in the planted path, so the incomplete-byte leg did not run" >&3
+    echo "# tree subject: this host refused or altered the planted path that ends in a lone byte, so the incomplete-byte leg did not run" >&3
   fi
 
   # A record's path is the text after its FIRST tab: a source path that holds
@@ -1464,6 +1490,79 @@ _all_sha() { git -C "$1" ls-tree -r -z --full-tree HEAD | sha256sum | cut -d' ' 
   else
     echo "# tree subject: this host's git does not take a path that holds a tab, so that leg did not run" >&3
   fi
+}
+
+@test "tree subject: the devdoc is the parent of the directory <issue-dir> names, however it is spelled" {
+  local s1 rc=0
+  _repo
+  # A devdoc file beside the issue: an <issue-dir> taken for the devdoc itself
+  # would leave it in the hash.
+  printf 'n\n' > "$DEVDOC/notes.txt"
+  _commit "a devdoc file beside the issue" devdoc/notes.txt
+  s1="$(_src_sha)"
+  [ "$s1" != "$(_all_sha "$TOP")" ]
+  _rec 0 review --tripped --repo "$TOP"
+  _last_is "review run 1; tripped; rounds 1/3; subject $s1; head $(_head)"
+
+  # The same directory as <dir>/., as a name relative to the devdoc, and as `.`.
+  run --separate-stderr "$CR" "$D/." review record --tripped --repo "$TOP"
+  [ "$status" -eq 4 ] || { echo "<dir>/.: rc=$status out=$output err=$stderr" >&2; return 1; }
+  _last_is "review run 2; tripped; rounds 2/3; subject $s1; unchanged; head $(_head)"
+  run --separate-stderr bash -c 'cd "$1" && "$2" Issue-7 review record --tripped --repo "$3"' _ "$DEVDOC" "$CR" "$TOP"
+  [ "$status" -eq 4 ] || { echo "Issue-7: rc=$status out=$output err=$stderr" >&2; return 1; }
+  _last_is "review run 3; tripped; rounds 3/3; subject $s1; unchanged; head $(_head)"
+  run --separate-stderr bash -c 'cd "$1" && "$2" . review record --tripped --repo "$3"' _ "$D" "$CR" "$TOP"
+  [ "$status" -eq 4 ] || { echo "dot: rc=$status out=$output err=$stderr" >&2; return 1; }
+  _last_is "review run 4; tripped; rounds 4/3; subject $s1; unchanged; head $(_head)"
+  # CDPATH names another place that holds an Issue-7: it is not consulted.
+  mkdir -p "$BATS_TEST_TMPDIR/elsewhere/Issue-7"
+  run --separate-stderr env CDPATH="$BATS_TEST_TMPDIR/elsewhere" bash -c 'cd "$1" && "$2" Issue-7 review record --tripped --repo "$3"' _ "$DEVDOC" "$CR" "$TOP"
+  [ "$status" -eq 4 ] || { echo "CDPATH: rc=$status out=$output err=$stderr" >&2; return 1; }
+  _last_is "review run 5; tripped; rounds 5/3; subject $s1; unchanged; head $(_head)"
+
+  # An untracked symbolic link under src that names the issue's directory: the
+  # link's parent is src, and the directory's parent is the devdoc.
+  if ln -s "$D" "$SRC/current" 2>/dev/null && [ -L "$SRC/current" ] && [ -f "$SRC/current/checklist.md" ]; then
+    run --separate-stderr "$CR" "$SRC/current" review record --tripped --repo "$TOP"
+    [ "$status" -eq 4 ] || { echo "link: rc=$status out=$output err=$stderr" >&2; return 1; }
+    _last_is "review run 6; tripped; rounds 6/3; subject $s1; unchanged; head $(_head)"
+    # A source change is a change through the link too.
+    printf 'changed\n' > "$SRC/b.txt"
+    _commit "a source change" src/b.txt
+    [ "$(_src_sha)" != "$s1" ]
+    run --separate-stderr "$CR" "$SRC/current" review record --tripped --repo "$TOP"
+    [ "$status" -eq 3 ] || { echo "link, changed: rc=$status out=$output err=$stderr" >&2; return 1; }
+    _last_is "review run 7; tripped; rounds 7/3; subject $(_src_sha); head $(_head)"
+    rm "$SRC/current"
+  else
+    rm -rf "$SRC/current"
+    echo "# tree subject: this host made no symbolic link, so the linked issue directory leg did not run" >&3
+  fi
+
+  # The library: a devdoc that could not be named is cannot tell, never
+  # nothing to remove.
+  _rlib
+  round_subject_tree "$TOP" "" || rc=$?
+  _is 1 "$rc" "empty devdoc: status"
+  _is no-tree "$ROUND_ERR_ID" "empty devdoc: id"
+  _is "" "$ROUND_SUBJECT" "empty devdoc: subject"
+}
+
+@test "tree subject: an exported GIT_DIR or GIT_WORK_TREE does not replace --repo" {
+  local s1 o="$BATS_TEST_TMPDIR/other"
+  _repo
+  s1="$(_src_sha)"
+  # Another repository, with another head and another tree.
+  mkdir "$o"
+  _git -C "$o" init -q -b main
+  _git -C "$o" commit -q --allow-empty -m other
+  [ "$(_head "$o")" != "$(_head)" ]
+  run --separate-stderr env GIT_DIR="$o/.git" "$CR" "$D" review record --tripped --repo "$TOP"
+  [ "$status" -eq 0 ] || { echo "GIT_DIR: rc=$status out=$output err=$stderr" >&2; return 1; }
+  _last_is "review run 1; tripped; rounds 1/3; subject $s1; head $(_head)"
+  run --separate-stderr env GIT_WORK_TREE="$o" "$CR" "$D" redmr record --tripped --repo "$TOP"
+  [ "$status" -eq 0 ] || { echo "GIT_WORK_TREE: rc=$status out=$output err=$stderr" >&2; return 1; }
+  _last_is "redmr run 1; tripped; rounds 1/3; subject $s1; head $(_head)"
 }
 
 @test "library: round_subject_tree without active.sh returns 1 with id no-tree" {

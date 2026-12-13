@@ -254,15 +254,17 @@ round_subject_plan() {
 # tracked paths.
 # Sets ROUND_SUBJECT and ROUND_HEAD. Returns 1 (no-tree), with both empty, when
 # it cannot tell: <repo> is not a git work tree, HEAD names no commit, the
-# listing fails, the devdoc is in <repo>'s repository and its path from the
-# root cannot be read, or active.sh is not loaded. Cannot tell is never read
-# as nothing to remove, and a failed listing is never hashed.
+# listing fails, <devdoc> is empty (the caller could not name it), the devdoc
+# is in <repo>'s repository and its path from the root cannot be read, or
+# active.sh is not loaded. Cannot tell is never read as nothing to remove, and
+# a failed listing is never hashed.
 round_subject_tree() {
   local LC_ALL=C repo="${1-}" devdoc="${2-}" git="${DEVAGENT_GIT:-git}"
   local inside head c_repo c_dev hash rec prefix=""
   ROUND_SUBJECT="" ROUND_HEAD="" ROUND_ERR_ID="" ROUND_ERR_TEXT=""
   _round_err no-tree "--repo is not a git work tree, HEAD names no commit there, or its tree could not be read"
   if ! declare -F _active_common_root > /dev/null; then return 1; fi
+  if [[ -z "$devdoc" ]]; then return 1; fi
   if ! inside="$("$git" -C "$repo" rev-parse --is-inside-work-tree 2>/dev/null)"; then return 1; fi
   if [[ "$inside" != true ]]; then return 1; fi
   if ! head="$("$git" -C "$repo" rev-parse --verify -q 'HEAD^{commit}' 2>/dev/null)"; then return 1; fi
