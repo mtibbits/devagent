@@ -881,3 +881,214 @@ _last_is() {
   _is 0 "$RC" "scan: status"
   _is "3|2|tripped|$S3||0|0|3|14 bugs|| head x|" "$(_globals)" "scan: globals"
 }
+
+# ---- the improve subject -------------------------------------------------------
+
+# The base plan, as a printf format, and its bytes hashed by hand when the
+# plan of #1297 was written; the hash of no bytes.
+BASE='# P\n\n## Tasks\n- t1\n'
+BASE_SUBJECT=653499d52760c0e3e029fef8cfb5cd89e1cdb2bf82e5d36bfca6d914da759f5a
+EMPTY_SUBJECT=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+
+# _plan <printf format>: Issue-7's imPlan.md. A CR is written `\r` in the format.
+_plan() {
+  # shellcheck disable=SC2059  # the format is the fixture
+  printf "$1" > "$D/imPlan.md"
+}
+
+# _sha_of <printf format>: the sha256 of those bytes, by this file's own pipe.
+_sha_of() {
+  # shellcheck disable=SC2059  # the format is the fixture
+  printf "$1" | sha256sum | cut -d' ' -f1
+}
+
+# _subj: the subject of imPlan.md as it stands, read from the line a clean
+# improve run writes. Sets SUBJ.
+_subj() {
+  local line
+  _rec 0 improve --clean
+  line="$(_last)"
+  [[ "$line" =~ \;\ subject\ ([0-9a-f]{64})$ ]] || { echo "no subject at the end of [$line]" >&2; return 1; }
+  SUBJ="${BASH_REMATCH[1]}"
+}
+
+# _subj_is <want> <what>
+_subj_is() {
+  _subj
+  _is "$1" "$SUBJ" "$2"
+}
+
+# _plan_size: imPlan.md's size in bytes.
+_plan_size() { echo "$(( $(wc -c < "$D/imPlan.md") ))"; }
+
+@test "improve subject: no triage section, one, and two give one subject; a Task edit moves it; a CRLF copy matches" {
+  local one='\n## Improvements\n\n### Bugs\n- [merge] one\n' lf
+  _plan "$BASE"
+  _subj_is "$BASE_SUBJECT" "the base"
+  _plan "$BASE$one"
+  lf="$(_plan_size)"
+  _subj_is "$BASE_SUBJECT" "one triage section"
+  _plan "$BASE$one"'\n## Improvements (round 2)\n- [merge] two\n'
+  _subj_is "$BASE_SUBJECT" "two triage sections"
+  # A CRLF copy of the plan with one triage section: nine lines, nine CRs.
+  _plan '# P\r\n\r\n## Tasks\r\n- t1\r\n\r\n## Improvements\r\n\r\n### Bugs\r\n- [merge] one\r\n'
+  _is "$(( lf + 9 ))" "$(_plan_size)" "the CRLF copy: size"
+  _subj_is "$BASE_SUBJECT" "a CRLF copy"
+  _plan '# P\n\n## Tasks\n- t1'
+  _subj_is "$BASE_SUBJECT" "no final newline"
+
+  # An edit inside a Task moves it: the subject is the hash of the new bytes.
+  _plan '# P\n\n## Tasks\n- t2\n'
+  _subj_is "$(_sha_of '# P\n\n## Tasks\n- t2\n')" "an edit of the task"
+  [ "$SUBJ" != "$BASE_SUBJECT" ]
+  _plan '# P\n\n## Tasks\n\n- t1\n'
+  _subj_is "$(_sha_of '# P\n\n## Tasks\n\n- t1\n')" "a blank line added inside the task"
+  [ "$SUBJ" != "$BASE_SUBJECT" ]
+}
+
+@test "improve subject: stray CRs and trailing blank lines do not move it; other headings are plan text" {
+  local f
+  _plan '# P\r\r\n\r\r\n## Tasks\r\r\n- t1\r\r\n'
+  _is 27 "$(_plan_size)" "CR CR LF endings: size"
+  _subj_is "$BASE_SUBJECT" "CR CR LF endings"
+  _plan '# P\n\n## Ta\rsks\n- t\r1\n'
+  _subj_is "$BASE_SUBJECT" "a lone CR inside a line"
+  _plan "$BASE"'\n\t\n  \t \n'
+  _subj_is "$BASE_SUBJECT" "three trailing blank or tab-only lines"
+  _plan "$BASE"'\n \t\n## Improvements\n- [merge] one\n \n\t\n'
+  _subj_is "$BASE_SUBJECT" "blank lines above a triage heading and at the end of one"
+
+  # Headings that are not a triage heading are plan text: hashed as they are.
+  for f in "$BASE"'\n## Improvements \n- x\n' "$BASE"'\n### Improvements\n- x\n' \
+    "$BASE"'\n## Improvements (inline; x)\n- x\n' "$BASE"'\n## Improvements (round two)\n- x\n' \
+    "$BASE"'\n ## Improvements\n- x\n' "$BASE"'\n## improvements\n- x\n'; do
+    _plan "$f"
+    _subj_is "$(_sha_of "$f")" "plan text [$f]"
+    [ "$SUBJ" != "$BASE_SUBJECT" ]
+  done
+
+  # Nothing left is the hash of no bytes, never of one line break.
+  _plan '## Improvements\n- [merge] one\n'
+  _subj_is "$EMPTY_SUBJECT" "only a triage section"
+  _plan '\n \t\n## Improvements (round 12)\n- [merge] one\n'
+  _subj_is "$EMPTY_SUBJECT" "blank lines and a triage section"
+  : > "$D/imPlan.md"
+  _is 0 "$(_plan_size)" "the zero-byte plan: size"
+  _subj_is "$EMPTY_SUBJECT" "a zero-byte plan"
+  _plan '\n\n'
+  _subj_is "$EMPTY_SUBJECT" "only blank lines"
+
+  # A line that ends in a byte that starts a two-byte character is hashed
+  # whole, and the line after it is still a line of its own.
+  f='# P\n\n## Tasks\n- t1 \xc3\n- t2\n'
+  _plan "$f"
+  _is 26 "$(_plan_size)" "the lone byte: size"
+  _subj_is "$(_sha_of "$f")" "a line ending in a lone byte"
+  f='# P\n\n## Tasks\n- t1 \xc3\n- t3\n'
+  _plan "$f"
+  _subj_is "$(_sha_of "$f")" "an edit on the line after it"
+}
+
+@test "improve subject: a triage section in mid-file is removed up to the next heading" {
+  local want
+  # What is left: the triage section is gone with the blank line above it, and
+  # its neighbours are joined.
+  want="$(_sha_of '# P\n\n## Tasks\n- t1\n## Validation\n- v1\n')"
+  _plan "$BASE"'\n## Improvements\n- [merge] a\n\n## Validation\n- v1\n'
+  _subj_is "$want" "a triage section in mid-file"
+  _plan "$BASE"'\n## Improvements\n- [merge] b\n- [defer] c\n\n### Bugs\n\n## Validation\n- v1\n'
+  _subj_is "$want" "an edit inside the triage"
+  _plan "$BASE"'\n## Improvements\n- [merge] a\n\n## Validation\n- v2\n'
+  _subj_is "$(_sha_of '# P\n\n## Tasks\n- t1\n## Validation\n- v2\n')" "an edit under the next heading"
+  [ "$SUBJ" != "$want" ]
+  # One triage section ends where the next begins.
+  _plan "$BASE"'\n## Improvements\n- a\n## Improvements (round 2)\n- b\n\n## Validation\n- v1\n'
+  _subj_is "$want" "two triage sections in mid-file"
+
+  # Fences are not parsed: a triage heading inside one is removed too, up to
+  # the next heading.
+  _plan "$BASE"'\n```\n## Improvements\ninside\n```\n\n## Validation\n- v1\n'
+  _subj_is "$(_sha_of '# P\n\n## Tasks\n- t1\n\n```\n## Validation\n- v1\n')" "a triage heading inside a code fence"
+}
+
+@test "record improve: a tripped run writes the criterion's line and touches only the Log" {
+  local paths others ck
+  _plan "$BASE"
+  paths="$(find "$DEVDOC" "$DA_HOME/state" | sort)"
+  others="$(find "$DEVDOC" "$DA_HOME/state" -type f ! -path "$CK" -exec sha256sum {} + | sort)"
+  ck="$(sha256sum < "$CK")"
+  _rec 0 improve --tripped --note "14 bugs"
+  [ "$status" -eq 0 ]
+  [ "$output" = "run=1 rounds=1 allowance=3" ]
+  _last_is "improve run 1; tripped; rounds 1/3; subject $BASE_SUBJECT; 14 bugs"
+  # checklist.md is the only file changed, and no file came or went.
+  _is "$paths" "$(find "$DEVDOC" "$DA_HOME/state" | sort)" "the paths"
+  _is "$others" "$(find "$DEVDOC" "$DA_HOME/state" -type f ! -path "$CK" -exec sha256sum {} + | sort)" "the other files"
+  [ "$(sha256sum < "$CK")" != "$ck" ]
+}
+
+@test "improve: a tripped re-run whose only change is an appended triage section exits 4 at run 2" {
+  local one='\n## Improvements\n- [merge] one\n'
+  _plan "$BASE"
+  _rec 0 improve --tripped --note "14 bugs"
+  _plan "$BASE$one"
+  _rec 4 improve --tripped --note "12 bugs"
+  [ "$output" = "run=2 rounds=2 allowance=3" ]
+  _last_is "improve run 2; tripped; rounds 2/3; subject $BASE_SUBJECT; 12 bugs; unchanged"
+  _plan "$BASE$one"'\n## Improvements (round 2)\n- [merge] two\n'
+  _rec 4 improve --tripped
+  [ "$output" = "run=3 rounds=3 allowance=3" ]
+  _last_is "improve run 3; tripped; rounds 3/3; subject $BASE_SUBJECT; unchanged"
+  # A Task edit: the cap, and no `unchanged`.
+  _plan '# P\n\n## Tasks\n- t1 fixed\n'"$one"
+  _rec 3 improve --tripped
+  [ "$output" = "run=4 rounds=4 allowance=3" ]
+  _last_is "improve run 4; tripped; rounds 4/3; subject $(_sha_of '# P\n\n## Tasks\n- t1 fixed\n')"
+}
+
+@test "record improve: the third tripped run exits 3 and a grant: improve +3 line allows a fourth" {
+  _plan '# P\n\n## Tasks\n- t1\n'
+  _rec 0 improve --tripped
+  [ "$output" = "run=1 rounds=1 allowance=3" ]
+  _plan '# P\n\n## Tasks\n- t2\n'
+  _rec 0 improve --tripped
+  [ "$output" = "run=2 rounds=2 allowance=3" ]
+  _plan '# P\n\n## Tasks\n- t3\n'
+  _rec 3 improve --tripped
+  [ "$output" = "run=3 rounds=3 allowance=3" ]
+  # A grant for another scope does not raise improve's allowance.
+  _append grant "split +3"
+  _status_is improve "run=3 rounds=3 allowance=3 next_run=4 kind=recheck"
+  _append grant "improve +3"
+  _plan '# P\n\n## Tasks\n- t4\n'
+  _rec 0 improve --tripped
+  [ "$output" = "run=4 rounds=4 allowance=6" ]
+  _last_is "improve run 4; tripped; rounds 4/6; subject $(_sha_of '# P\n\n## Tasks\n- t4\n')"
+}
+
+@test "improve: a missing imPlan.md, a directory in its place and an unreadable one exit 1 and write nothing" {
+  [ ! -e "$D/imPlan.md" ]
+  _cannot no-plan "$CR" improve record --tripped
+  _cannot no-plan "$CR" improve record --clean --note "0 bugs"
+  # status reads no plan.
+  _status_is improve "run=0 rounds=0 allowance=3 next_run=1 kind=full"
+  mkdir "$D/imPlan.md"
+  _cannot no-plan "$CR" improve record --tripped
+  rmdir "$D/imPlan.md"
+  _plan "$BASE"
+  chmod 000 "$D/imPlan.md"
+  if [ ! -r "$D/imPlan.md" ]; then
+    run --separate-stderr "$CR" "$D" improve record --tripped
+    chmod 644 "$D/imPlan.md"
+    [ "$status" -eq 1 ]
+    [[ "$stderr" == "checklist-round.sh: cannot tell (no-plan): "* ]]
+    [ -z "$output" ]
+    _is "" "$(_last)" "the Log after an unreadable plan"
+  else
+    chmod 644 "$D/imPlan.md"
+    echo "# improve: this host reads a mode-000 file, so the unreadable-plan leg did not run" >&3
+  fi
+  # Control: the same plan, readable, is recorded.
+  _rec 0 improve --tripped
+  _last_is "improve run 1; tripped; rounds 1/3; subject $BASE_SUBJECT"
+}

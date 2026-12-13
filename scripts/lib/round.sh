@@ -5,8 +5,8 @@
 # Log a second way.
 # Requires paths.sh, io.sh and active.sh, sourced by the caller before it.
 # This file sets no shell option, prints nothing and never exits. round_scan
-# sets globals that belong to the shell that called it: never call it inside
-# `$( ... )`.
+# and the subject functions set globals that belong to the shell that called
+# them: never call one inside `$( ... )`.
 #
 # A round line (spec §5.2, "Round entries") is a Log line whose step name is
 # `round`. scripts/checklist-round.sh is its only writer, through log_append:
@@ -26,6 +26,9 @@ ROUND_HEAD_RE='^head ([0-9a-f]{40}|[0-9a-f]{64})$'
 ROUND_RESET_RE='^- [0-9-]+ [0-9:]+  (redraft|revise): '
 # A subject, as a round line carries it and as split's caller passes it.
 ROUND_SUBJECT_RE='^[0-9a-f]{64}$'
+# A triage heading of imPlan.md, tested on the line with its CRs removed. A
+# trailing space, another level or another suffix makes a heading plan text.
+ROUND_TRIAGE_RE='^## Improvements( \(round [0-9]+\))?$'
 
 # _round_err <id> <text>: what a failed read reports. The caller returns 1.
 _round_err() { ROUND_ERR_ID="$1" ROUND_ERR_TEXT="$2"; }
@@ -164,5 +167,68 @@ round_scan() {
     _round_err no-log "the checklist has no ## Log section"
     return 1
   fi
+  return 0
+}
+
+# round_subject_plan <file>: the subject of an improve run: the sha256 of
+# <file> (an issue's imPlan.md) after these steps, in order:
+#   1. every CR is removed;
+#   2. each triage section is removed, from a line that is exactly
+#      `## Improvements` or `## Improvements (round <digits>)` to the line
+#      before the next line starting `## `, or to the end of the file;
+#   3. a run of blank lines (empty, or only spaces and tabs) that ends at a
+#      removed heading or at the end of the file is removed;
+#   4. each remaining line is hashed with one LF.
+# So triage that a loop appends never changes the subject, an edit inside a
+# Task does, and a CRLF copy of the plan gives the same subject. A removed
+# section ends at any line starting `## `, another triage heading included; a
+# last line with no line break is hashed with one; code fences are not parsed.
+# With no line left the subject is the hash of no bytes.
+# In bash alone, in the C locale: the plan's bytes never pass through
+# `$( ... )` or a text tool that could change them.
+# Sets ROUND_SUBJECT. Returns 1 (no-plan), with ROUND_SUBJECT empty, when
+# <file> is not a readable regular file or cannot be hashed: a failed read is
+# never hashed as empty.
+round_subject_plan() {
+  local LC_ALL=C file="${1-}" line skip=0
+  local hash
+  local -a body=() out=() blanks=()
+  ROUND_SUBJECT="" ROUND_ERR_ID="" ROUND_ERR_TEXT=""
+  if [[ ! -f "$file" || ! -r "$file" ]] || ! mapfile -t body 2>/dev/null < "$file"; then
+    _round_err no-plan "imPlan.md is missing or cannot be read"
+    return 1
+  fi
+  # One pass. Blank lines wait in `blanks` until a line that is kept follows
+  # them; a triage heading, and the end of the file, drop the ones waiting.
+  for line in "${body[@]}"; do
+    line="${line//$'\r'/}"
+    if [[ "$line" == "## "* ]]; then
+      skip=0
+      if [[ "$line" =~ $ROUND_TRIAGE_RE ]]; then
+        skip=1
+        blanks=()
+      fi
+    fi
+    if (( skip )); then continue; fi
+    if [[ "$line" != *[!$' \t']* ]]; then
+      blanks+=("$line")
+      continue
+    fi
+    out+=("${blanks[@]}" "$line")
+    blanks=()
+  done
+  # An empty array would still print one line break, which is not the hash of
+  # no bytes.
+  if (( ${#out[@]} > 0 )); then
+    if ! hash="$(printf '%s\n' "${out[@]}" | sha256sum)"; then hash=""; fi
+  else
+    if ! hash="$(sha256sum < /dev/null)"; then hash=""; fi
+  fi
+  hash="${hash%% *}"
+  if ! [[ "$hash" =~ $ROUND_SUBJECT_RE ]]; then
+    _round_err no-plan "imPlan.md could not be hashed"
+    return 1
+  fi
+  ROUND_SUBJECT="$hash"
   return 0
 }

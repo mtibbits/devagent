@@ -165,11 +165,15 @@ fi
 
 # ---- record: every failure above and below exits 1 before the line is written -
 
-# The subject. split's is the caller's, checked with the arguments.
+# The subject. split's is the caller's, checked with the arguments; the others
+# are computed here.
 head=""
 case "$scope" in
   split) ;;
-  improve) _cannot no-plan "the subject of an improve run is not built yet" ;;
+  improve)
+    round_subject_plan "$issue_dir/imPlan.md" || _cannot "$ROUND_ERR_ID" "$ROUND_ERR_TEXT"
+    subject="$ROUND_SUBJECT"
+    ;;
   *) _cannot no-tree "the subject of a review or redmr run is not built yet" ;;
 esac
 
