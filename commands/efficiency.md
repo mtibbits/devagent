@@ -50,12 +50,14 @@ Write mode never commits. `--close` refuses, commits nothing and leaves the revi
 path outside this host's `EfficiencyReviews/<host>/` folder, a header that does not parse, or
 Findings that break the skill's rules (a missing heading, a `(answer here)` left, an empty
 answer, a heading-4 line in neither form, an empty capture title, an unknown column, a step not
-in the table, a `- No proposal:` line beside a proposal, more than three proposals). Otherwise
-it marks the header closed and, with `commit_devdoc = true`, commits that file alone, by
-pathspec, under the devDoc lock, as `efficiency(<project>): <host>/<name>`. With
-`commit_devdoc = false` the review is closed and not committed; with a devDoc outside git it
-warns and the review stays closed. If `--close` fails or is interrupted (INT or TERM) before the
-commit completes, its exit trap puts the header back to open.
+in the table, a `- No proposal:` line beside a proposal, more than three proposals). With
+`commit_devdoc = true` it then takes the devDoc lock and refuses the same way, the file
+untouched, when the lock times out, devDoc is mid-merge, mid-rebase or on a detached HEAD, or
+git ignores the review's path. Only then does it mark the header closed and commit that file
+alone, by pathspec, as `efficiency(<project>): <host>/<name>`. With `commit_devdoc = false` the
+review is closed and not committed; with a devDoc outside git it warns and the review stays
+closed. If the add or commit fails, or `--close` is interrupted (INT or TERM) after marking the
+header closed and before the commit completes, its exit trap puts the header back to open.
 
 ## After a forced kill
 
@@ -70,8 +72,8 @@ git -C <devdoc_dir> commit -s -m "efficiency(<project>): <host>/<name>" -- Effic
 ## Notes
 
 - One open review per host: a host does not start a new review while one it wrote is open.
-- An open review, or one a forced kill left uncommitted, shows in cleanup's unowned-path
-  report (info, then a warning after 7 days) until it is closed and committed.
+- An open review, or one a forced kill left uncommitted, is listed in cleanup's unowned-path
+  report until it is closed and committed.
 - The host is `[archive].host_id`, else the default host id; `DEVAGENT_HOST_ID` overrides
   both. Git Bash and WSL on one machine are two hosts (`<host>` and `<host>-wsl`) over one
   transcript store; coverage keeps that harmless, since an issue one of them covered is in

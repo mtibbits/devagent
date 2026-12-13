@@ -479,11 +479,26 @@ _head() { git -C "$DEV" rev-parse HEAD; }
   _eff p --close "$f"
   [ "$status" -eq 0 ] || { echo "$output"; false; }
   [[ "$output" == *"committed: $rel"* ]]
+  [[ "$output" != *"already committed"* ]]
   [ "$(git -C "$DEV" show --name-only --format= HEAD)" = "$rel" ]
   [ "$(git -C "$DEV" log -1 --format=%s)" = "efficiency(p): h/$(basename "$f" .md)" ]
   git -C "$DEV" log -1 --format=%B | grep -q '^Signed-off-by: '
   [ "$(git -C "$DEV" diff --cached --name-only)" = "x.md" ]
   git -C "$DEV" show "HEAD:$rel" | grep -qx 'status: closed'
+}
+
+@test "close: a review path that devDoc's git ignores is refused and left open (red-team)" {
+  _home "$DA_HOME" h true
+  _git_devdoc
+  head0="$(_head)"
+  f="$(_answered)"
+  printf 'EfficiencyReviews/\n' > "$DEV/.gitignore"
+  _eff p --close "$f"
+  [ "$status" -eq 1 ] || { echo "rc=$status $output"; false; }
+  [[ "$output" == *"is ignored by git in devDoc; nothing committed, review left open"* ]]
+  [[ "$output" != *"committed: "* ]]
+  [ "$(_header_field "$f" status)" = "open" ]
+  [ "$(_head)" = "$head0" ]
 }
 
 @test "close: commit_devdoc false closes and commits nothing" {
@@ -582,15 +597,17 @@ _sub_devdoc() {
   git -C "$TOP" ls-files --error-unmatch -- "devdoc/$rel" >/dev/null
 }
 
-@test "close: a held devDoc lock times out, commits nothing and reopens" {
+@test "close: a held devDoc lock times out, commits nothing and never marks the review closed (red-team)" {
   _home "$DA_HOME" h true
   _git_devdoc
   head0="$(_head)"
   f="$(_answered)"
+  ln "$f" "$TMPROOT/keep"   # same inode while the file is never rewritten (set_status replaces it)
   mkdir "$(git -C "$DEV" rev-parse --absolute-git-dir)/devagent-devdoc.lock"
   DEVAGENT_DEVDOC_LOCK_TIMEOUT=0 _eff p --close "$f"
   [ "$status" -eq 1 ] || { echo "rc=$status $output"; false; }
-  [[ "$output" == *"devDoc lock timed out; nothing committed, review reopened"* ]]
+  [[ "$output" == *"devDoc lock timed out; nothing committed, review left open"* ]]
+  [ "$f" -ef "$TMPROOT/keep" ] || { echo "the review was rewritten while the lock was not held"; false; }
   [ "$(_header_field "$f" status)" = "open" ]
   [ "$(_head)" = "$head0" ]
 }
@@ -675,13 +692,14 @@ EOF2
   [ "$(_head)" = "$head0" ]
 }
 
-@test "close: a devDoc mid-rebase or on a detached HEAD commits nothing and reopens (final review)" {
+@test "close: a devDoc mid-rebase or on a detached HEAD commits nothing and leaves the review untouched (final review)" {
   _home "$DA_HOME" h true
   _git_devdoc
   f="$(_answered)"
   local n=0 c head0
   for c in rebase detached; do
     head0="$(_head)"
+    rm -f "$TMPROOT/keep"; ln "$f" "$TMPROOT/keep"
     case "$c" in
       rebase)   mkdir "$DEV/.git/rebase-merge" ;;
       detached) rmdir "$DEV/.git/rebase-merge"; git -C "$DEV" checkout -q --detach ;;
@@ -689,9 +707,10 @@ EOF2
     _eff p --close "$f"
     [ "$status" -eq 1 ] || { echo "$c: rc=$status $output"; false; }
     case "$c" in
-      rebase)   [[ "$output" == *"devDoc is mid-rebase; nothing committed, review reopened"* ]] || { echo "$output"; false; } ;;
-      detached) [[ "$output" == *"devDoc HEAD is detached; nothing committed, review reopened"* ]] || { echo "$output"; false; } ;;
+      rebase)   [[ "$output" == *"devDoc is mid-rebase; nothing committed, review left open"* ]] || { echo "$output"; false; } ;;
+      detached) [[ "$output" == *"devDoc HEAD is detached; nothing committed, review left open"* ]] || { echo "$output"; false; } ;;
     esac
+    [ "$f" -ef "$TMPROOT/keep" ] || { echo "$c: the review was rewritten"; false; }
     [ "$(_header_field "$f" status)" = "open" ]
     [ "$(_head)" = "$head0" ]
     n=$((n + 1))

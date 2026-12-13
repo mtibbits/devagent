@@ -80,10 +80,10 @@ if [[ -n "$close_file" ]]; then
   : "${DEVAGENT_GIT:=git}"
   # shellcheck source=lib/devdoc-repo.sh
   source "$SCRIPT_DIR/lib/devdoc-repo.sh"
-  # One EXIT handler: release the lock, and while armed (from before `close` until the commit
+  # One EXIT handler: release the lock, and while armed (from setting the status until the commit
   # completes) restore the path's index entry, put the header back to open and exit non-zero.
   # A forced kill skips it; commands/efficiency.md gives the hand commit.
-  _eff_armed=1 _eff_added=0 rel=""
+  _eff_armed=0 _eff_added=0 rel=""
   # shellcheck disable=SC2317,SC2329  # invoked by the EXIT trap
   _eff_exit() {
     local rc=$?
@@ -108,15 +108,12 @@ if [[ -n "$close_file" ]]; then
   trap 'exit 130' INT
   trap 'exit 143' TERM
 
-  rc=0
-  rel="$(python3 "$LIB" close --devdoc "$devdoc_dir" --file "$close_file")" || rc=$?
-  if [[ "$rc" -ne 0 ]]; then
-    _eff_armed=0   # close refused and changed nothing
-    exit "$rc"
-  fi
+  # The checks run first and change nothing; the status is set only once the lock is held and
+  # the repository can take the commit, so no other session sees a closed, uncommitted review.
+  rel="$(python3 "$LIB" close --check --devdoc "$devdoc_dir" --file "$close_file")"
   abs="$devdoc_dir/$rel"
   if [[ "$commit_devdoc" != "true" ]]; then
-    _eff_armed=0
+    python3 "$LIB" close --devdoc "$devdoc_dir" --file "$close_file" >/dev/null
     echo "closed: $abs"
     echo "not committed: commit_devdoc is false"
     exit 0
@@ -126,27 +123,33 @@ if [[ -n "$close_file" ]]; then
   case "$in_git" in
     0) ;;
     1)
-      _eff_armed=0
+      python3 "$LIB" close --devdoc "$devdoc_dir" --file "$close_file" >/dev/null
       warn "commit_devdoc is true but devdoc is not a git repository; the review is closed and not committed"
       echo "closed: $abs"
       exit 0 ;;
-    *) die "devdoc has a .git entry but git cannot read it; nothing committed, review reopened" ;;
+    *) die "devdoc has a .git entry but git cannot read it; nothing committed, review left open" ;;
   esac
   # #1056's shared devDoc-commit helper replaces the lines from here to the commit, once it lands.
   lk=0
   devdoc_lock_acquire "$devdoc_dir" - "/devagent:efficiency $project --close $close_file" || lk=$?
   case "$lk" in
     0) ;;
-    1) die "devDoc lock timed out; nothing committed, review reopened" ;;
-    *) die "no devDoc lock location; nothing committed, review reopened" ;;
+    1) die "devDoc lock timed out; nothing committed, review left open" ;;
+    *) die "no devDoc lock location; nothing committed, review left open" ;;
   esac
   # A merge, rebase, cherry-pick or revert in progress, or a detached HEAD, would take the
   # commit onto a HEAD the operator may abandon (the guards devdoc_commit_dir runs).
   if devdoc_mid_operation "$devdoc_dir"; then
-    die "devDoc is mid-$DEVDOC_MID_OP; nothing committed, review reopened"
+    die "devDoc is mid-$DEVDOC_MID_OP; nothing committed, review left open"
   fi
   devdoc_git_ro -C "$devdoc_dir" symbolic-ref -q HEAD >/dev/null 2>&1 \
-    || die "devDoc HEAD is detached; nothing committed, review reopened"
+    || die "devDoc HEAD is detached; nothing committed, review left open"
+  # A gitignored path never shows in status and would never reach other hosts: refuse it.
+  if devdoc_git_ro -C "$devdoc_dir" check-ignore -q -- "$rel" 2>/dev/null; then
+    die "$rel is ignored by git in devDoc; nothing committed, review left open"
+  fi
+  _eff_armed=1
+  python3 "$LIB" close --devdoc "$devdoc_dir" --file "$close_file" >/dev/null
   # add AND commit name the review only: a pathspec-less commit would also take whatever
   # another session staged in the shared devDoc repository. A failed status is a failure,
   # not "nothing to commit".
@@ -159,10 +162,15 @@ if [[ -n "$close_file" ]]; then
     name="${rel#EfficiencyReviews/}"
     "$DEVAGENT_GIT" -C "$devdoc_dir" commit -q -s -m "efficiency($project): ${name%.md}" -- "$rel" \
       || die "git commit failed; nothing committed, review reopened"
+    _eff_armed=0
+    echo "closed: $abs"
+    echo "committed: $rel"
+    exit 0
   fi
+  # Nothing to stage: HEAD already holds this closed review (status set, ignore refused above).
   _eff_armed=0
   echo "closed: $abs"
-  echo "committed: $rel"
+  echo "already committed: $rel"
   exit 0
 fi
 

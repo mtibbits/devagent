@@ -284,6 +284,25 @@ def test_read_figures_refuses_mixed_time_rules(tmp_path):
     assert "time_rule" in str(e.value)
 
 
+def test_read_figures_refuses_a_missing_key_by_name(tmp_path):
+    base = json.loads((FIX / "figures.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    step = next(iter(base["steps"]))
+    def drop(path):
+        o = json.loads(json.dumps(base))
+        *head, last = path
+        d = o
+        for k in head:
+            d = d[k]
+        del d[last]
+        return o
+    for path in (("time_rule", "tool_gap_s"), ("steps", step, "agent_busy_s"), ("steps", step, "total"),
+                 ("steps", step, "busy_by_kind_s"), ("steps", step, "busy_by_kind_s", "subagents"),
+                 ("steps", step, "busy_by_kind_s", "main", "git")):
+        with pytest.raises(eff.Refusal) as e:
+            eff.read_figures(_figs(tmp_path, [drop(path)]), "p")
+        assert ".".join(path) in str(e.value) and "#1167" in str(e.value), (path, str(e.value))
+
+
 # ---- Task 2: window --------------------------------------------------------
 
 def _d(n):
@@ -583,6 +602,18 @@ def test_cli_close_reopen_crlf(cli_env, capsys):
     assert _run(["reopen", "--devdoc", str(cli_env), "--file", str(p)], capsys)[0] == 0   # no-op on open
     assert _sha(p) == before
     assert p.read_bytes().count(b"\r\n") == crlf
+
+
+def test_cli_close_check_writes_nothing(cli_env, capsys):
+    p = _put_text(cli_env, "h", "2026-12-01.md", _valid())
+    before = _sha(p)
+    rc, out, err = _run(["close", "--check", "--devdoc", str(cli_env), "--file", str(p)], capsys)
+    assert rc == 0, err
+    assert out.strip() == "EfficiencyReviews/h/2026-12-01.md"
+    assert _sha(p) == before
+    q = _put_text(cli_env, "h", "2026-12-02.md", _render())
+    rc, out, err = _run(["close", "--check", "--devdoc", str(cli_env), "--file", str(q)], capsys)
+    assert rc == 1 and "placeholder left under heading 1" in err and not out
 
 
 def test_cli_usage(cli_env, capsys):

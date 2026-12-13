@@ -289,9 +289,37 @@ def read_figures(path: Path, project: str):
                               f"{NEEDS_1167}")
             if rule is not None and o["time_rule"] != rule:
                 raise Refusal(f"efficiency: cost-report gave {project} pairs with different time_rule values")
+            missing = _missing_keys(o)
+            if missing:
+                raise Refusal(f"efficiency: cost-report gave {project}/{issue} figures without {missing}, "
+                              f"a key of #1167's per-step shape")
             rule = o["time_rule"]
             objs[issue] = o
     return objs, rule
+
+
+TIME_RULE_KEYS = ("idle_gap_s", "tool_gap_s", "attention_cap_s")
+
+
+def _missing_keys(o: dict) -> str | None:
+    """The first key of #1167's shape that o lacks (time_rule, then each step's), named; None if whole."""
+    for k in TIME_RULE_KEYS:
+        if not isinstance(o["time_rule"].get(k), (int, float)):
+            return f"time_rule.{k}"
+    for step, s in o["steps"].items():
+        if not isinstance(s, dict):
+            return f"steps.{step}"
+        for k in ("agent_busy_s", "total"):
+            if not isinstance(s.get(k), (int, float)):
+                return f"steps.{step}.{k}"
+        kinds = s.get("busy_by_kind_s")
+        for side in ("main", "subagents"):
+            if not isinstance(kinds, dict) or not isinstance(kinds.get(side), dict):
+                return f"steps.{step}.busy_by_kind_s.{side}"
+            for k in KINDS:
+                if not isinstance(kinds[side].get(k), (int, float)):
+                    return f"steps.{step}.busy_by_kind_s.{side}.{k}"
+    return None
 
 
 def window(closed: dict, covered_ids: set, measured: set, last: int):
@@ -496,7 +524,8 @@ def _read_review(path: Path, rel: str, host: str):
     return text, h
 
 
-def close(devdoc: Path, file: Path, host: str) -> str:
+def close(devdoc: Path, file: Path, host: str, check_only: bool = False) -> str:
+    """rel of the review once its status is closed; with check_only, the checks alone, nothing written."""
     path, rel = _own_review(devdoc, file, host)
     text, h = _read_review(path, rel, host)
     if h.status != "open":
@@ -504,7 +533,8 @@ def close(devdoc: Path, file: Path, host: str) -> str:
     problem = findings_problem(text, table_steps(text))
     if problem:
         raise Refusal(f"efficiency: {rel} cannot close: {problem}")
-    set_status(path, "closed")
+    if not check_only:
+        set_status(path, "closed")
     return rel
 
 
@@ -584,7 +614,7 @@ def cmd_write(a, now) -> int:
 
 
 def cmd_close(a, now) -> int:
-    print(close(a.devdoc, a.file, _host()[1]))
+    print(close(a.devdoc, a.file, _host()[1], a.check))
     return 0
 
 
@@ -609,6 +639,8 @@ def _parser():
         s = sub.add_parser(name)
         s.add_argument("--devdoc", type=Path, required=True)
         s.add_argument("--file", type=Path, required=True)
+    sub.choices["close"].add_argument("--check", action="store_true",
+                                      help="run the close checks and print the path; change nothing")
     return ap
 
 
