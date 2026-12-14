@@ -572,19 +572,19 @@ fe_python() { py="$(readlink -f "$(command -v python3)")"; }
 fe_fixture() {
   D="$BATS_TEST_TMPDIR/fx"
   mkdir -p "$D"
-  cat >"$D/$1" <<'PY'
+  cat >"$D/$1" <<PY
 import os, sys, time
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "pid"), "w") as f:
     f.write("%d\n" % os.getpid())
-b = bytearray(b"\x01") * (MIB << 20)
-time.sleep(SECS)
+b = bytearray(b"\x01") * ($2 << 20)
+time.sleep($3)
 PY
-  sed -i -e "s/MIB/$2/" -e "s/SECS/$3/" "$D/$1"
 }
 
-# forced_empty_watch <cmdline|environ> <label> <scratch-dir> <cmd...>: sets R, L, pid.
+# forced_empty_watch <cmdline|environ> <label> <scratch-dir> <cmd...>: records to
+# $BATS_TEST_TMPDIR/mem.txt (read it with memrow) and sets L, pid.
 forced_empty_watch() {
-  R="$BATS_TEST_TMPDIR/rec.txt" L="$BATS_TEST_TMPDIR/reads.log"
+  L="$BATS_TEST_TMPDIR/reads.log"
   mkdir -p "$3"
   fe_python
   cat >"$BATS_TEST_TMPDIR/emptyfirst.py" <<'PY'
@@ -611,8 +611,8 @@ w.read_bytes = first_read_empty
 sys.exit(w.main(sys.argv[4:]))
 PY
   run timeout -k 2 20 env BATS_RUN_TMPDIR="$3" "$py" -I -B "$BATS_TEST_TMPDIR/emptyfirst.py" \
-    "$PLUGIN_ROOT/scripts/ci" "/$1" "$L" --record "$R" --label "$2" --mode pss --interval-ms 50 \
-    --leftover-secs 1 -- "${@:4}"
+    "$PLUGIN_ROOT/scripts/ci" "/$1" "$L" --record "$BATS_TEST_TMPDIR/mem.txt" --label "$2" \
+    --mode pss --interval-ms 50 --leftover-secs 1 -- "${@:4}"
   pid="$(cat "$D/pid")"
 }
 
@@ -622,9 +622,7 @@ PY
   [ "$status" -eq 0 ]
   [ "$(grep -cx "/proc/$pid/cmdline forced" "$L")" = 1 ]   # the seam hit the pump itself
   local -a rw
-  read -r -a rw <"$R"
-  [ "${rw[0]}" = direct ]
-  [ "${rw[9]}" != - ]
+  read -r -a rw < <(memrow direct "$BATS_TEST_TMPDIR")
   [ "${rw[9]}" -ge 16384 ]
   [ "$(grep -cx "/proc/$pid/cmdline read" "$L")" = 1 ]   # a decided verdict is cached
 }
@@ -636,9 +634,7 @@ PY
   [ "$status" -eq 0 ]
   [ "$(grep -cx "/proc/$pid/cmdline forced" "$L")" = 1 ]
   local -a rw
-  read -r -a rw <"$R"
-  [ "${rw[0]}" = bash ]
-  [ "${rw[9]}" != - ]
+  read -r -a rw < <(memrow bash "$BATS_TEST_TMPDIR")
   [ "${rw[9]}" -ge 16384 ]
   [ "$(grep -cx "/proc/$pid/cmdline read" "$L")" = 1 ]
 }
@@ -650,7 +646,7 @@ PY
   [ "$status" -eq 0 ]
   [ "$(grep -cx "/proc/$pid/cmdline forced" "$L")" = 1 ]
   local -a rw
-  read -r -a rw <"$R"
+  read -r -a rw < <(memrow direct "$BATS_TEST_TMPDIR")
   [ "${rw[4]}" -ge 16384 ]   # positive control: sampled while it held 16 MiB
   [ "${rw[9]}" = - ]
   [ "$(grep -cx "/proc/$pid/cmdline read" "$L")" = 1 ]   # "not the pump" is cached once decided
@@ -668,9 +664,7 @@ PY
   [ "$status" -eq 0 ]
   [ "$(grep -cx "/proc/$pid/environ forced" "$L")" = 1 ]   # the seam hit the command itself
   local -a rw
-  read -r -a rw <"$R"
-  [ "${rw[0]}" = env ]
-  [ "${rw[8]}" != - ]
+  read -r -a rw < <(memrow env "$BATS_TEST_TMPDIR")
   [ "${rw[8]}" -ge 1024 ]
   [ "$(grep -cx "/proc/$pid/environ read" "$L")" = 1 ]   # a decided read stays cached
 }

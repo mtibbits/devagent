@@ -51,6 +51,14 @@ def read_bytes(path):
         return None
 
 
+def proc_items(pid, name):
+    """The NUL-split /proc/<pid>/<name>, or None when it reads empty or fails. None
+    decides nothing: inside execve the comm already names the new image while cmdline
+    and environ still read empty (#1302), and an exiting process reads empty too."""
+    data = read_bytes("/proc/%d/%s" % (pid, name))
+    return data.split(b"\0") if data else None
+
+
 def own_cgroup_dir():
     data = read_bytes("/proc/self/cgroup")
     if data is None:
@@ -198,8 +206,8 @@ class Watch:
         self.scratch = None
         self.pump = None
         self.scratch_dirs = set()
-        self.env_seen = {}     # (pid, starttime, comm) -> scratch dir or None; non-empty environ reads only
-        self.pump_seen = {}    # (pid, starttime) -> is the pump; decided (non-empty cmdline) verdicts only
+        self.env_seen = {}     # (pid, starttime, comm) -> scratch dir or None
+        self.pump_seen = {}    # (pid, starttime) -> is the pump
         self.scratch_lock = threading.Lock()
         self.walker = None
         self.walk_stop = threading.Event()
@@ -273,18 +281,14 @@ class Watch:
             self.series.flush()
 
     def is_pump(self, pid, start):
-        # A verdict is cached per (pid, starttime) once a non-empty cmdline is read;
-        # exec keeps both, so a python that execs the pump after that read is missed.
-        # An empty or unreadable cmdline decides nothing and is read again on the next
-        # sample: inside execve the comm already names python while the cmdline still
-        # reads empty (#1302), and an exiting process reads empty too.
+        # Cached per (pid, starttime) once decided: exec keeps both, so a python that
+        # execs the pump after a decided read is missed. Undecided reads are retried.
         key = (pid, start)
-        if key in self.pump_seen:
-            return self.pump_seen[key]
-        data = read_bytes("/proc/%d/cmdline" % pid)
-        if not data:
-            return False
-        self.pump_seen[key] = any(arg.endswith(PUMP_SUFFIX) for arg in data.split(b"\0"))
+        if key not in self.pump_seen:
+            args = proc_items(pid, "cmdline")
+            if args is None:
+                return False
+            self.pump_seen[key] = any(arg.endswith(PUMP_SUFFIX) for arg in args)
         return self.pump_seen[key]
 
     def find_scratch(self, procs, desc):
@@ -297,15 +301,11 @@ class Watch:
             key = (pid, start, comm)
             if key in self.env_seen:
                 continue
-            data = read_bytes("/proc/%d/environ" % pid)
-            found = None
-            if data:
-                for item in data.split(b"\0"):
-                    if item.startswith(SCRATCH_KEY):
-                        found = item[len(SCRATCH_KEY):]
-                        break
-            if data:   # an empty or unreadable environ (mid-exec, #1302) decides nothing
-                self.env_seen[key] = found
+            env = proc_items(pid, "environ")
+            if env is None:
+                continue
+            found = next((item[len(SCRATCH_KEY):] for item in env if item.startswith(SCRATCH_KEY)), None)
+            self.env_seen[key] = found
             if found:
                 with self.scratch_lock:
                     self.scratch_dirs.add(found)
