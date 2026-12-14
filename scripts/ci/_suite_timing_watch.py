@@ -282,7 +282,9 @@ class Watch:
 
     def is_pump(self, pid, start):
         # Cached per (pid, starttime) once decided: exec keeps both, so a python that
-        # execs the pump after a decided read is missed. Undecided reads are retried.
+        # execs the pump after a decided read is missed. long-run.sh execs the pump from
+        # a bash subshell, whose comm is not python*, so no current caller hits this.
+        # Undecided reads are retried.
         key = (pid, start)
         if key not in self.pump_seen:
             args = proc_items(pid, "cmdline")
