@@ -562,6 +562,100 @@ PY
   [ "$(cat "$l")" = "slow sleep >=1000 killed" ]
 }
 
+# #1302: the forced-empty seam. fe_fixture writes a command script that records its
+# own pid (it survives exec), holds <mib> MiB and sleeps; forced_empty_watch runs the
+# real watcher with the first read of each /proc/<pid>/<cmdline|environ> forced to b""
+# and logs every such read as forced, read or empty.
+fe_python() { py="$(readlink -f "$(command -v python3)")"; }
+
+# fe_fixture <script-name> <hold-mib> <sleep-secs>
+fe_fixture() {
+  D="$BATS_TEST_TMPDIR/fx"
+  mkdir -p "$D"
+  cat >"$D/$1" <<'PY'
+import os, sys, time
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "pid"), "w") as f:
+    f.write("%d\n" % os.getpid())
+b = bytearray(b"\x01") * (MIB << 20)
+time.sleep(SECS)
+PY
+  sed -i -e "s/MIB/$2/" -e "s/SECS/$3/" "$D/$1"
+}
+
+# forced_empty_watch <cmdline|environ> <label> <scratch-dir> <cmd...>: sets R, L, pid.
+forced_empty_watch() {
+  R="$BATS_TEST_TMPDIR/rec.txt" L="$BATS_TEST_TMPDIR/reads.log"
+  mkdir -p "$3"
+  fe_python
+  cat >"$BATS_TEST_TMPDIR/emptyfirst.py" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import _suite_timing_watch as w
+real_read = w.read_bytes
+suffix = sys.argv[2]
+forced = set()
+log = open(sys.argv[3], "a")
+def first_read_empty(path):
+    if not (path.startswith("/proc/") and path.endswith(suffix)):
+        return real_read(path)
+    if path not in forced:
+        forced.add(path)
+        data, what = b"", "forced"
+    else:
+        data = real_read(path)
+        what = "read" if data else "empty"
+    log.write("%s %s\n" % (path, what))
+    log.flush()
+    return data
+w.read_bytes = first_read_empty
+sys.exit(w.main(sys.argv[4:]))
+PY
+  run timeout -k 2 20 env BATS_RUN_TMPDIR="$3" "$py" -I -B "$BATS_TEST_TMPDIR/emptyfirst.py" \
+    "$PLUGIN_ROOT/scripts/ci" "/$1" "$L" --record "$R" --label "$2" --mode pss --interval-ms 50 \
+    --leftover-secs 1 -- "${@:4}"
+  pid="$(cat "$D/pid")"
+}
+
+@test "watcher: a pump whose first cmdline read is empty is still counted" {
+  fe_fixture _longrun_pump.py 16 0.5
+  forced_empty_watch cmdline direct "$BATS_TEST_TMPDIR/none" python3 "$D/_longrun_pump.py"
+  [ "$status" -eq 0 ]
+  [ "$(grep -cx "/proc/$pid/cmdline forced" "$L")" = 1 ]   # the seam hit the pump itself
+  local -a rw
+  read -r -a rw <"$R"
+  [ "${rw[0]}" = direct ]
+  [ "${rw[9]}" != - ]
+  [ "${rw[9]}" -ge 16384 ]
+  [ "$(grep -cx "/proc/$pid/cmdline read" "$L")" = 1 ]   # a decided verdict is cached
+}
+
+@test "watcher: a pump started by bash exec is still counted when its first cmdline read is empty" {
+  fe_fixture _longrun_pump.py 16 0.5
+  # shellcheck disable=SC2016  # $0 is the bash -c program's own
+  forced_empty_watch cmdline bash "$BATS_TEST_TMPDIR/none" bash -c 'exec python3 "$0"' "$D/_longrun_pump.py"
+  [ "$status" -eq 0 ]
+  [ "$(grep -cx "/proc/$pid/cmdline forced" "$L")" = 1 ]
+  local -a rw
+  read -r -a rw <"$R"
+  [ "${rw[0]}" = bash ]
+  [ "${rw[9]}" != - ]
+  [ "${rw[9]}" -ge 16384 ]
+  [ "$(grep -cx "/proc/$pid/cmdline read" "$L")" = 1 ]
+}
+
+@test "watcher: a python that is not the pump stays uncounted when its first cmdline read is empty" {
+  # The name ends in _longrun_pump.py but not in /_longrun_pump.py.
+  fe_fixture not_longrun_pump.py 16 0.5
+  forced_empty_watch cmdline direct "$BATS_TEST_TMPDIR/none" python3 "$D/not_longrun_pump.py"
+  [ "$status" -eq 0 ]
+  [ "$(grep -cx "/proc/$pid/cmdline forced" "$L")" = 1 ]
+  local -a rw
+  read -r -a rw <"$R"
+  [ "${rw[4]}" -ge 16384 ]   # positive control: sampled while it held 16 MiB
+  [ "${rw[9]}" = - ]
+  [ "$(grep -cx "/proc/$pid/cmdline read" "$L")" = 1 ]   # "not the pump" is cached once decided
+}
+
 @test "mem knobs: SUITE_TIMING_SAMPLE_MS must be an integer 10..10000" {
   local v
   for v in 9 10001 abc 05x; do
