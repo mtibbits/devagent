@@ -199,7 +199,7 @@ class Watch:
         self.pump = None
         self.scratch_dirs = set()
         self.env_seen = {}     # (pid, starttime, comm) -> scratch dir or None
-        self.pump_seen = {}    # (pid, starttime) -> is the pump
+        self.pump_seen = {}    # (pid, starttime) -> is the pump; decided (non-empty cmdline) verdicts only
         self.scratch_lock = threading.Lock()
         self.walker = None
         self.walk_stop = threading.Event()
@@ -273,13 +273,18 @@ class Watch:
             self.series.flush()
 
     def is_pump(self, pid, start):
-        # Read once per process: exec keeps pid and starttime, so a python that execs
-        # the pump after its first sample would be missed. long-run.sh execs it from
-        # bash, whose comm is not python*, so its first python sample is the pump.
+        # A verdict is cached per (pid, starttime) once a non-empty cmdline is read;
+        # exec keeps both, so a python that execs the pump after that read is missed.
+        # An empty or unreadable cmdline decides nothing and is read again on the next
+        # sample: inside execve the comm already names python while the cmdline still
+        # reads empty (#1302), and an exiting process reads empty too.
         key = (pid, start)
-        if key not in self.pump_seen:
-            data = read_bytes("/proc/%d/cmdline" % pid)
-            self.pump_seen[key] = bool(data) and any(arg.endswith(PUMP_SUFFIX) for arg in data.split(b"\0"))
+        if key in self.pump_seen:
+            return self.pump_seen[key]
+        data = read_bytes("/proc/%d/cmdline" % pid)
+        if not data:
+            return False
+        self.pump_seen[key] = any(arg.endswith(PUMP_SUFFIX) for arg in data.split(b"\0"))
         return self.pump_seen[key]
 
     def find_scratch(self, procs, desc):
