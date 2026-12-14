@@ -198,7 +198,7 @@ class Watch:
         self.scratch = None
         self.pump = None
         self.scratch_dirs = set()
-        self.env_seen = {}     # (pid, starttime, comm) -> scratch dir or None
+        self.env_seen = {}     # (pid, starttime, comm) -> scratch dir or None; non-empty environ reads only
         self.pump_seen = {}    # (pid, starttime) -> is the pump; decided (non-empty cmdline) verdicts only
         self.scratch_lock = threading.Lock()
         self.walker = None
@@ -304,7 +304,8 @@ class Watch:
                     if item.startswith(SCRATCH_KEY):
                         found = item[len(SCRATCH_KEY):]
                         break
-            self.env_seen[key] = found
+            if data:   # an empty or unreadable environ (mid-exec, #1302) decides nothing
+                self.env_seen[key] = found
             if found:
                 with self.scratch_lock:
                     self.scratch_dirs.add(found)
