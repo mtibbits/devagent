@@ -656,6 +656,25 @@ PY
   [ "$(grep -cx "/proc/$pid/cmdline read" "$L")" = 1 ]   # "not the pump" is cached once decided
 }
 
+@test "watcher: a process whose first environ read is empty still has its scratch dir counted" {
+  # env_seen is keyed on (pid, starttime, comm): the watcher and its command run under
+  # one resolved interpreter, so the child has the same comm before and after its exec
+  # (a shim python3, pyenv style, would change it per phase). System python assumed.
+  mkdir -p "$BATS_TEST_TMPDIR/sd"
+  head -c 1048576 /dev/zero >"$BATS_TEST_TMPDIR/sd/f"
+  fe_fixture hold.py 0 0.6
+  fe_python
+  forced_empty_watch environ env "$BATS_TEST_TMPDIR/sd" "$py" "$D/hold.py"
+  [ "$status" -eq 0 ]
+  [ "$(grep -cx "/proc/$pid/environ forced" "$L")" = 1 ]   # the seam hit the command itself
+  local -a rw
+  read -r -a rw <"$R"
+  [ "${rw[0]}" = env ]
+  [ "${rw[8]}" != - ]
+  [ "${rw[8]}" -ge 1024 ]
+  [ "$(grep -cx "/proc/$pid/environ read" "$L")" = 1 ]   # a decided read stays cached
+}
+
 @test "mem knobs: SUITE_TIMING_SAMPLE_MS must be an integer 10..10000" {
   local v
   for v in 9 10001 abc 05x; do
