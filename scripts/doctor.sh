@@ -41,6 +41,8 @@ source "$PLUGIN_ROOT/scripts/lib/merge-forward.sh"  # #1125: check_merge_forward
 source "$PLUGIN_ROOT/scripts/lib/ci.sh"   # #1125: _ci_key_resolve (merge_checks)
 # shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/watchdog-limits.sh"   # #932: check_watchdog
+# shellcheck source=/dev/null
+source "$PLUGIN_ROOT/scripts/lib/suite-slot.sh"   # #1278: check_suite_slot
 
 # check <label> <status> [detail] lives in scripts/lib/prereqs.sh (#986), so the
 # bash gate can print through it before any other library loads.
@@ -353,6 +355,76 @@ check_watchdog() {
   done <<< "$keys"
 }
 
+# check_suite_slot [<project>] (#1278): the suite slot's keys, [defaults] with no
+# argument (global mode) or [project.<project>], read in one typed read. A key
+# that is absent prints nothing. [defaults]: suite_slot_dir must name an existing
+# directory by an absolute path (~ expanded) in which a probe file can be created
+# and removed (modes are not consulted: drvfs shows 777); suite_slot_wait_secs
+# is whole seconds from 0 to 86400; a [defaults] suite_slot fails, since the
+# opt-in is per project. A project: suite_slot must be a TOML boolean, and true
+# with no [defaults] suite_slot_dir warns that the project never waits; a
+# project-level suite_slot_dir or suite_slot_wait_secs fails ([defaults] only).
+check_suite_slot() {
+  local project="${1:-}" table k probe i
+  local -a keys=() kinds=() texts=()
+  if [[ -n "$project" ]]; then
+    table="project.$project"
+    keys=("$table.suite_slot" "$table.suite_slot_dir" "$table.suite_slot_wait_secs" defaults.suite_slot_dir)
+  else
+    table="defaults"
+    keys=(defaults.suite_slot defaults.suite_slot_dir defaults.suite_slot_wait_secs)
+  fi
+  if ! _suite_slot_read "${keys[@]}"; then
+    check "$table.suite_slot*" fail "could not be read from $(config_path): $_SUITE_SLOT_READ_ERR"
+    return
+  fi
+  kinds=("${_SUITE_SLOT_KINDS[@]}") texts=("${_SUITE_SLOT_TEXTS[@]}")
+  if [[ -n "$project" ]]; then
+    if [[ "${kinds[0]}" != - ]]; then
+      _suite_slot_bool_why "${kinds[0]}" "${texts[0]}"
+      if [[ -n "$_SUITE_SLOT_WHY" ]]; then
+        check "$table.suite_slot" fail "$_SUITE_SLOT_WHY"
+      elif [[ "${texts[0]}" == true && "${kinds[3]}" == - ]]; then
+        check "$table.suite_slot" warn "suite_slot = true, but [defaults] suite_slot_dir is not set, so this project never waits"
+      else
+        check "$table.suite_slot" ok
+      fi
+    fi
+    for i in 1 2; do
+      [[ "${kinds[$i]}" != - ]] || continue
+      k="${keys[$i]}"
+      check "$k" fail "[defaults] only; never read here: move it to [defaults]"
+    done
+    return
+  fi
+  [[ "${kinds[0]}" == - ]] \
+    || check "defaults.suite_slot" fail "refused: the opt-in is per project; set [project.<name>] suite_slot = true instead"
+  if [[ "${kinds[1]}" != - ]]; then
+    _suite_slot_dir_why "${kinds[1]}" "${texts[1]}"
+    if [[ -z "$_SUITE_SLOT_WHY" ]]; then
+      probe="${_SUITE_SLOT_PATH%/}/.devagent-doctor-probe.$$.$RANDOM"
+      if ! { : >"$probe"; } 2>/dev/null; then
+        _SUITE_SLOT_WHY="is not writable: a probe file could not be created in '$_SUITE_SLOT_SHOWN'"
+      elif ! rm -f "$probe" 2>/dev/null || [[ -e "$probe" ]]; then
+        _SUITE_SLOT_WHY="a probe file could not be removed: $probe"
+      fi
+    fi
+    if [[ -n "$_SUITE_SLOT_WHY" ]]; then
+      check "defaults.suite_slot_dir" fail "$_SUITE_SLOT_WHY"
+    else
+      check "defaults.suite_slot_dir" ok
+    fi
+  fi
+  if [[ "${kinds[2]}" != - ]]; then
+    _suite_slot_wait_why "${kinds[2]}" "${texts[2]}"
+    if [[ -n "$_SUITE_SLOT_WHY" ]]; then
+      check "defaults.suite_slot_wait_secs" fail "$_SUITE_SLOT_WHY"
+    else
+      check "defaults.suite_slot_wait_secs" ok
+    fi
+  fi
+}
+
 check_one_project() {
   local project="$1"
   echo "[project: $project]"
@@ -481,6 +553,7 @@ check_one_project() {
   check_merge_step "$project"
   check_merge_forward "$project" "$src"
   check_watchdog "$project"
+  check_suite_slot "$project"   # #1278
 
   # Phase 8 auth hook.
   local hook="$PLUGIN_ROOT/scripts/lib/doctor_auth.sh"
@@ -713,6 +786,7 @@ fi
 
 check_transition_env
 check_watchdog   # #932: the [defaults] limits
+check_suite_slot   # #1278: the suite slot's [defaults] keys
 
 # #731 (global, warn-only): transcript retention (cleanupPeriodDays) and the
 # archive's last-run stamp. The helper is a pure read that prints

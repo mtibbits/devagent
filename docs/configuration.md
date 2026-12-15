@@ -41,6 +41,9 @@ merge_checks = "required"   # the default: step 20 merges only on green CI and s
 # watchdog_telemetry_secs = 180      # the wrapping line's "longer than"; the quiet-note threshold
 # watchdog_silent_max_secs = 3600    # the longest silent window a session may declare;
                                      # [defaults] only, never per project
+# One full test suite per machine at a time (#1278), optional: see "Suite slot" below.
+# suite_slot_dir = "~/suite-slot"     # unset: no slot; [defaults] only
+# suite_slot_wait_secs = 7200         # how long a run waits for the slot; [defaults] only
 
 # Operator capacity (#743), optional: see "Capacity" below.
 # devagent does not know the subscription's limits: every value here is an example.
@@ -79,6 +82,8 @@ suite_jobs       = 1                           # bats test files run N at a time
                                                # needs GNU parallel on PATH; raise only after
                                                # auditing the suite at file granularity
                                                # (README "Parallel bats")
+# suite_slot       = true                      # optional (#1278): this project's runs take the
+                                               # machine's suite slot; see "Suite slot" below
 # suite_schedule = "final-head"                # optional (#1265): "every-commit" (default) | "final-head";
                                                # final-head runs the whole suite before ship only at
                                                # draftmr and at redmr's final pass. It takes effect only
@@ -716,6 +721,80 @@ The keys set limits only. What a launcher does about `stalled` is the
 launcher's, and the watchdog's state lives under
 `$(devagent_home)/state/watchdog/` (layout, retention and clean-up in spec
 §7.3).
+
+## Suite slot
+
+A full test suite is heavy, and two at once on one machine can run it out of
+memory: on the laptop, a WSL `run-suite.sh` and a Git Bash bats run started
+together each take gigabytes. The suite slot (#1278) lets one full suite run
+per machine at a time. A run that finds the slot held waits for it, then runs.
+
+| Key | Scope | Default | What it is |
+|---|---|---|---|
+| `suite_slot_dir` | `[defaults]` only | unset: no slot | The slot's directory. A string, `~` expanded, absolute (`/…`, or `C:/…` and `C:\…`) and existing. The slot is `<dir>/suite.lock`; `<dir>/slot.log` records each hold. |
+| `suite_slot` | `[project.<name>]` only | `false` | `true` makes this project's runs take the slot. A TOML boolean, unquoted: `"true"` is refused. |
+| `suite_slot_wait_secs` | `[defaults]` only | 7200 | How long a run waits for a held slot before it refuses with SUITE SLOT BUSY, having run and written nothing. Whole seconds from 0 to 86400; 0 means one attempt. A quoted integer reads like a bare one. |
+
+The slot is on for a project only when `[defaults] suite_slot_dir` is set and
+the project sets `suite_slot = true`. Otherwise every run behaves as it does
+without the slot. So a machine can serialize a 20-minute suite without making
+a 1-minute project wait behind it. CI never sets the keys: a config with no
+`suite_slot_dir` has no slot.
+
+Two environments on one machine share the slot by naming the same physical
+directory, each in its own config. On the laptop that is one Windows folder,
+seen as `C:/…` from Git Bash and as `/mnt/c/…` from WSL:
+
+```toml
+# Git Bash's config, C:/Users/you/.claude/devagent/config.toml
+[defaults]
+suite_slot_dir = "C:/Users/you/suite-slot"
+suite_slot_wait_secs = 7200
+
+[project.devagent]
+suite_slot = true
+
+# WSL's config, ~/.claude/devagent/config.toml inside the distro, names the
+# same folder; its [project.devagent] sets suite_slot = true as well:
+# [defaults]
+# suite_slot_dir = "/mnt/c/Users/you/suite-slot"
+```
+
+Who takes it: `run-suite.sh`, for an opted-in project, and
+`scripts/suite-slot.sh run [--project <p>] [--] <command> [<arg>…]` for any
+other heavy run, such as one bats file or a Git Bash `gitbash-tagged.sh run`.
+The wrapper takes the project from `--project`, else
+`DEVAGENT_ACTIVE_PROJECT`; for a project that is not opted in it runs the
+command without the slot and prints a one-line note. Either way the command's
+exit code is returned.
+
+Choosing `suite_slot_wait_secs`: keep it under the shortest timeout of any
+launcher that runs the suite. A launcher that kills a waiting run has spent
+the wait for nothing, and the run's refusal never reaches anyone.
+
+What a bad value does:
+
+- `suite_slot` under `[defaults]` is refused, because the opt-in is per
+  project by design, and so is a `suite_slot` that is not a TOML boolean (a
+  string, a number, a table). Both are refused even when no
+  `suite_slot_dir` is set, so a malformed opt-in never reads as "off".
+- `suite_slot_dir` and `suite_slot_wait_secs` are checked only when the
+  project is opted in and the directory is set. A relative or missing
+  directory, a table, or a wait outside 0 to 86400 (`-1`, `86401`, `1.5`,
+  `"007"`) is refused, never replaced by the default.
+- A refused value stops the run before anything runs, naming the key and its
+  value (`tests/suite-slot-config.bats`).
+- A project-level `suite_slot_dir` or `suite_slot_wait_secs` is never read.
+
+`/devagent:doctor` checks the keys and prints nothing for a key that is
+absent (`doctor: absent keys print no suite_slot row`). In `[defaults]` it
+checks that `suite_slot_dir` exists, is a directory, and takes a probe file
+that is created and removed (modes are not consulted: drvfs shows every
+Windows file as 777), and that `suite_slot_wait_secs` is in range; it fails a
+`[defaults] suite_slot`. Per project it fails a `suite_slot` that is not a
+boolean and a project-level `suite_slot_dir` or `suite_slot_wait_secs`, and it
+warns when `suite_slot = true` is set with no `suite_slot_dir`: that project
+never waits.
 
 ## The backend verb contract
 
