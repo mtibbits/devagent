@@ -87,13 +87,14 @@ ship_as_draft = false
 # directory: absolute, ~ expanded, existing. Unset, there is no slot and every
 # run behaves as without it; CI never sets it. A machine with two environments
 # (Git Bash and WSL) sets it in both configs to one physical directory, C:/...
-# in one and /mnt/c/... in the other. suite_slot_wait_secs: how long a run
+# in one and /mnt/c/... in the other (not a ~ path: ~ is a different
+# directory in each environment). suite_slot_wait_secs: how long a run
 # waits for a held slot before it refuses with SUITE SLOT BUSY, whole seconds
 # 0 to 86400 (0 = one attempt); keep it under the shortest timeout of any
 # launcher that runs the suite. Both are [defaults] ONLY: a project-level key
 # is never read and doctor fails it. Projects opt in with suite_slot = true
 # (below); a [defaults] suite_slot is refused.
-# suite_slot_dir = "~/.claude/devagent/suite-slot"
+# suite_slot_dir = "C:/Users/you/suite-slot"   # WSL config: "/mnt/c/Users/you/suite-slot" (the same directory)
 # suite_slot_wait_secs = 7200
 
 # Shared WORKFLOW pothole register (#611): one absolute path, read by every

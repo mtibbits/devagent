@@ -42,7 +42,8 @@ merge_checks = "required"   # the default: step 20 merges only on green CI and s
 # watchdog_silent_max_secs = 3600    # the longest silent window a session may declare;
                                      # [defaults] only, never per project
 # One full test suite per machine at a time (#1278), optional: see "Suite slot" below.
-# suite_slot_dir = "~/suite-slot"     # unset: no slot; [defaults] only
+# suite_slot_dir = "C:/Users/you/suite-slot"   # WSL config: "/mnt/c/Users/you/suite-slot" (the same
+                                              # directory, not a ~ path); unset: no slot; [defaults] only
 # suite_slot_wait_secs = 7200         # how long a run waits for the slot; [defaults] only
 
 # Operator capacity (#743), optional: see "Capacity" below.
