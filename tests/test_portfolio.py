@@ -2340,6 +2340,39 @@ def test_actuals_fill_slots_and_project_field(tmp_path):
     assert pf._self_check(doc) is None
 
 
+KINDS_1_1 = {k: {"main": 1.0, "subagents": 0.5} for k in ("model", "tests", "ci", "devagent", "git", "agents",
+                                                           "other")}
+
+
+def test_actuals_1_1_fields_copied_unchanged(tmp_path):
+    """#1281: an actuals_version 1.1 row's time.kinds and tokens.by_model reach the slot unchanged."""
+    _, projects = _multi(tmp_path)
+    row = _slot(10.0)
+    row["time"] = {**row["time"], "kinds": KINDS_1_1}
+    row["tokens"] = {**row["tokens"], "by_model": {"m": 10.0}}
+    file_doc = _actuals(actuals_version="1.1")
+    file_doc["issues"][0]["actuals"] = row
+    path = _write_actuals(tmp_path / "a" / "actuals.json", file_doc)
+    doc = pf.build_document(projects, GENERATED_AT, path)
+    assert _slots(doc)[("alpha", "Issue-1")] == row
+    assert doc["actuals"]["actuals_version"] == "1.1"
+    assert _unavailable(doc) == []
+    assert pf._self_check(doc) is None
+    assert doc["schema_version"] == "1.5"
+
+
+def test_actuals_1_0_file_gives_valid_portfolio_without_new_keys(tmp_path):
+    """#1281: a 1.0 file still gives a valid 1.5 document, and no slot gains kinds or by_model."""
+    _, projects = _multi(tmp_path)
+    path = _write_actuals(tmp_path / "a" / "actuals.json", _actuals())
+    doc = pf.build_document(projects, GENERATED_AT, path)
+    assert pf._self_check(doc) is None and _unavailable(doc) == []
+    filled = [v for v in _slots(doc).values() if v is not None]
+    assert len(filled) >= 3
+    for slot in filled:
+        assert "kinds" not in (slot["time"] or {}) and "by_model" not in (slot["tokens"] or {})
+
+
 UNAVAILABLE = "actuals are empty"
 
 
