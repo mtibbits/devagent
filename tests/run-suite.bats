@@ -1031,7 +1031,7 @@ _refused873() {
     _set_suite_jobs 4
     _stub_bats_record_argv
     _stub_gnu_parallel
-    DEVAGENT_SUITE_JOBS= _run_rs
+    DEVAGENT_SUITE_JOBS='' _run_rs
     _refused873
     [[ "$output" == *"DEVAGENT_SUITE_JOBS"* ]]
     [[ "$output" == *"empty"* ]]
@@ -1043,7 +1043,7 @@ _refused873() {
 @test "#873 empty: DEVAGENT_SUITE_JOBS= with no config key dies too (empty is never unset)" {
     _stub_bats_record_argv
     _stub_gnu_parallel
-    DEVAGENT_SUITE_JOBS= _run_rs
+    DEVAGENT_SUITE_JOBS='' _run_rs
     _refused873
     [[ "$output" == *"DEVAGENT_SUITE_JOBS"* ]]
     [[ "$output" == *"empty"* ]]
