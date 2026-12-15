@@ -673,9 +673,22 @@ def _good(tmp_path, hours_ago, project=None):
     return doc
 
 
+def _old_minor(doc):
+    """A genuine actuals_version 1.0 document: the version, and no #1281 keys on any issue row."""
+    doc["actuals_version"] = "1.0"
+    for r in doc["issues"]:
+        a = r["actuals"]
+        if a["time"] is not None:
+            del a["time"]["kinds"]
+        if a["tokens"] is not None:
+            del a["tokens"]["by_model"]
+    assert pc.actuals_usable(doc) is None
+    return doc
+
+
 @pytest.mark.parametrize("case, expected", [
     ("missing", 0), ("25h", 0), ("key-1-2h", 0), ("torn", 0), ("future", 0), ("not-actuals", 0),
-    ("one-project", 0), ("1h", 3), ("refused-key", 2), ("fifo", 0),
+    ("one-project", 0), ("1h", 3), ("refused-key", 2), ("fifo", 0), ("old-minor-1h", 0),
 ])
 def test_gate(tmp_path, case, expected):
     """--if-stale: 0 go (rebuild), 3 fresh (skip), 2 a refused actuals_max_age_hours."""
@@ -685,7 +698,8 @@ def test_gate(tmp_path, case, expected):
     elif case != "missing":
         body = {"25h": _good(tmp_path, 25), "key-1-2h": _good(tmp_path, 2), "torn": '{"actuals_version": "1.0", ',
                 "future": _good(tmp_path, -1), "not-actuals": {"x": 1}, "one-project": _good(tmp_path, 1, "alpha"),
-                "1h": _good(tmp_path, 1), "refused-key": _good(tmp_path, 1)}[case]
+                "1h": _good(tmp_path, 1), "refused-key": _good(tmp_path, 1),
+                "old-minor-1h": _old_minor(_good(tmp_path, 1))}[case]
         _default_file(tmp_path, body)
     store = tmp_path / "store"
     store.mkdir()

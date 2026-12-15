@@ -233,6 +233,29 @@ PY
   [ -s "$TMPROOT/backend.log" ]    # milestones ran on the rebuild (the fresh leg left it empty)
 }
 
+@test "--if-stale rebuilds a fresh file written at an older actuals_version (#1281)" {
+  _act
+  [ "$status" -eq 0 ]
+  python3 - "$DA_HOME/actuals.json" <<'PY'
+import json, sys
+p = sys.argv[1]; d = json.load(open(p))
+d["actuals_version"] = "1.0"
+for r in d["issues"]:
+    a = r["actuals"]
+    if a["time"] is not None:
+        a["time"].pop("kinds")
+    if a["tokens"] is not None:
+        a["tokens"].pop("by_model")
+open(p, "w").write(json.dumps(d))
+PY
+  : > "$TMPROOT/backend.log"
+  _act --if-stale
+  [ "$status" -eq 0 ]
+  [[ "$output" == "actuals: wrote $DA_HOME/actuals.json ("* ]]
+  [ "$(_py 'import json,sys; print(json.load(sys.stdin)["actuals_version"])' < "$DA_HOME/actuals.json")" = "1.1" ]
+  [ -s "$TMPROOT/backend.log" ]    # milestones ran: the old-minor file was not taken as fresh
+}
+
 @test "no temporary directory remains after a run" {
   _act --archive "$TMPROOT/A" --stdout
   [ "$status" -eq 0 ]

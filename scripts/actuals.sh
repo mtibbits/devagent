@@ -13,8 +13,9 @@
 #                  file stays the all-projects document the portfolio reads)
 #   --out PATH     write there instead of <devagent_home>/actuals.json
 #   --stdout       print the document instead of writing it
-#   --if-stale     cleanup's call: do nothing when the default file is usable
-#                  and younger than [archive].actuals_max_age_hours (default 24)
+#   --if-stale     cleanup's call: do nothing when the default file is usable,
+#                  written by this actuals_version or newer, and younger than
+#                  [archive].actuals_max_age_hours (default 24)
 #
 # Runs `milestones.sh <p> --all --json` once per project (P alone with
 # --project), up to 6 at once; each run's exit, stdout and stderr reach scripts/lib/actuals.py

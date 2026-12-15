@@ -25,7 +25,8 @@ when every file in it is still live. A source that cannot be read is a `sources`
 row, never a failure.
 
 preflight exits 0 go, 3 fresh (--if-stale: <devagent_home>/actuals.json is a
-usable document younger than [archive].actuals_max_age_hours), 1 the config
+usable document written at this actuals_version or newer and younger than
+[archive].actuals_max_age_hours), 1 the config
 cannot be read, 2 refused (--archive not a directory, an --out under a
 project's dir or inside a git work tree, a refused actuals_max_age_hours).
 build exits 0 written or printed, 1 or 2 likewise; nothing is written on 1 or 2.
@@ -110,7 +111,8 @@ def _now() -> datetime:
 
 
 def gate() -> int:
-    """--if-stale: EXIT_FRESH when the default file is usable and 0 <= age < max age, else EXIT_GO."""
+    """--if-stale: EXIT_FRESH when the default file is usable, written at this writer's actuals_version
+    or newer, and 0 <= age < max age; else EXIT_GO."""
     try:
         table = at.load_table(at.config_path())
     except at.Refusal as e:
@@ -128,6 +130,8 @@ def gate() -> int:
         return EXIT_GO
     if pc.actuals_usable(doc) is not None:
         return EXIT_GO
+    if pc.parse_version(doc["actuals_version"]) < pc.parse_version(ACTUALS_VERSION):
+        return EXIT_GO   # #1281: written by an older writer, so it lacks this minor's fields
     stamp = datetime.strptime(doc["generated_at"], STAMP).replace(tzinfo=timezone.utc)
     age = (_now() - stamp).total_seconds()
     return EXIT_FRESH if 0 <= age < hours * 3600 else EXIT_GO

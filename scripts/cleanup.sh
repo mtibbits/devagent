@@ -388,7 +388,8 @@ fi
 # build reads every transcript and runs one milestones.sh per project (tens of
 # seconds to minutes of tracker calls), longer than a close's launcher budget,
 # so the close never waits for it. Only the age gate runs here (actuals.py
-# preflight --if-stale: one interpreter, no network): fresh is silent. Stale
+# preflight --if-stale: one interpreter, no network; a file written at an older
+# actuals_version is stale too, #1281): fresh is silent. Stale
 # starts `actuals.sh --if-stale` in its own session (setsid where present),
 # bounded by `timeout` where present, its output in actuals-rebuild.log, its
 # pid in actuals-rebuild.pid and its exit status in actuals-rebuild.status. A
