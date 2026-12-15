@@ -51,3 +51,7 @@ CLOSE_CALL='bash "${CLAUDE_PLUGIN_ROOT}/scripts/efficiency.sh" <project> --close
   [[ "$cl" == *"(#1168)"* ]]
   [[ "$cl" == *"/devagent:efficiency"* ]]
 }
+
+@test "#1169 docs: the --due usage line" {
+  grep -qxF '       efficiency.sh <project> --due <Issue-N>' "$SCRIPT"
+}
