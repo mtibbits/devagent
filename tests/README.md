@@ -66,7 +66,8 @@ a new file inherits:
   the watchdog's `CLAUDE_CODE_SESSION_ID` and `DEVAGENT_WATCHDOG_TRANSCRIPT` (those
   three on every source, so a test that needs one sets it after its fixtures). On
   every source it also unsets the suite slot's (#1278) reentrancy token
-  `DEVAGENT_SUITE_SLOT_TOKEN` and its test seams `DEVAGENT_SUITE_SLOT_TEST_SEAMS`,
+  `DEVAGENT_SUITE_SLOT_TOKEN` and its test seams, which the slot reads only under
+  `DEVAGENT_SUITE_SLOT_TEST_SEAMS=1`: `DEVAGENT_SUITE_SLOT_TEST_SEAMS`,
   `DEVAGENT_SUITE_SLOT_BEAT_SECS`, `DEVAGENT_SUITE_SLOT_POLL_SECS`,
   `DEVAGENT_SUITE_SLOT_STALE_POLLS`, `DEVAGENT_SUITE_SLOT_NOTE_SECS`,
   `DEVAGENT_SUITE_SLOT_TOUCH_SECS`, `DEVAGENT_SUITE_SLOT_GAP_SECS`,

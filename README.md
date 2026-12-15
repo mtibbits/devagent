@@ -847,6 +847,43 @@ serial. Invoking bats directly:
 LC_ALL=C.UTF-8 bats --jobs 4 --no-parallelize-within-files tests/
 ```
 
+**One full suite per machine (optional, #1278).** Two suites at once can use up a
+laptop's memory, and then neither finishes. The suite slot lets one heavy run hold the
+machine at a time: set `[defaults] suite_slot_dir` and `[project.<name>] suite_slot =
+true` (`docs/configuration.md`, "Suite slot", has the keys, `suite_slot_wait_secs` and
+the refusals). `run-suite.sh` then takes the slot for an opted-in project after its local
+refusals, and a run that finds it held waits, then runs. On release it prints
+`run-suite.sh: suite slot: waited <w>s, held <h>s` and appends a `held` line to
+`<suite_slot_dir>/slot.log`. A machine with two environments shares one slot by naming
+the same Windows folder in both configs: the laptop's Git Bash config sets
+`suite_slot_dir = "C:/Users/you/suite-slot"`, the WSL clone's config sets
+`suite_slot_dir = "/mnt/c/Users/you/suite-slot"`, and each sets `suite_slot = true`
+under `[project.devagent]`. A run that is not `run-suite.sh`, such as one bats file or
+the Git Bash tagged set, takes the slot through `scripts/suite-slot.sh run [--project
+<p>] [--] <command> [<arg>…]`, which returns the command's exit code (64 on a usage
+error, 75 when the wait gave up with SUITE SLOT BUSY, 78 when it refuses an unknown
+project, a bad config value or a symbolic link).
+For a project that is not opted in, or with no `suite_slot_dir`, it runs the command
+without the slot and prints one `suite slot: off (<reason>)` note:
+
+```sh
+LC_ALL=C.UTF-8 bash scripts/suite-slot.sh run --project devagent -- bats tests/<file>.bats
+LC_ALL=C.UTF-8 bash scripts/suite-slot.sh run --project devagent -- scripts/ci/gitbash-tagged.sh run <outdir> <file>…
+```
+
+The holder exports `DEVAGENT_SUITE_SLOT_TOKEN`, and a `run-suite.sh` or wrapper started
+inside it with that token neither waits nor releases: the slot is taken once. So lanes
+that share one clone can hold the slot across the checkout and the suite, and no other
+lane moves the branch under the run:
+
+```sh
+bash scripts/suite-slot.sh run --project devagent -- bash -c 'git checkout <branch> && scripts/run-suite.sh devagent <Issue-N>'
+```
+
+The slot's timing seams (`DEVAGENT_SUITE_SLOT_*_SECS` and the rest, listed in
+`tests/README.md`) are for tests: the slot reads them only when
+`DEVAGENT_SUITE_SLOT_TEST_SEAMS=1` is also set, and ignores them otherwise.
+
 **The `gitbash` tag (#1096).** A test file that also runs under Git Bash on Windows
 carries the literal column-0 line `# bats file_tags=gitbash`, directly after its
 shebang; other tags may sit before or after `gitbash` on that line, comma-separated.

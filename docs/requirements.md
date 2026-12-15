@@ -726,6 +726,16 @@ tracker.
   opt-in takes effect only when the issue's tree has a bats or pytest suite
   and the project's MR template has an Evidence block; otherwise devagent logs
   why it was ignored and keeps the default. {refines: SR-18}
+- FR-149: On a machine that names a suite slot directory, a project that
+  opts in runs one heavy suite at a time. Its suite runner, after its local
+  refusals, waits for a held slot up to a configured bound and, if it is
+  still held, refuses having run and written nothing; on any exit it
+  releases the slot, prints how long it waited and held it, and appends one
+  line to the slot's log. A wrapper takes the same slot for any other heavy
+  command and returns that command's exit code. Without the opt-in both run
+  as before, and the wrapper says so in one line. A holder whose heartbeat
+  stops is broken only after a window of the waiter's own polls.
+  {refines: SR-18}
 - FR-96: An unattended sync over every project executes and deletes nothing,
   and leaves pending closeout as checklist state. {refines: SR-13}
 - FR-97: devagent's opt-in hooks deny a reflexive destructive git command on
