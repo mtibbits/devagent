@@ -83,8 +83,16 @@ _suite_slot_show() {
 _suite_slot_read() {
   local cfg text="" out="" rc=0 line
   _SUITE_SLOT_KINDS=() _SUITE_SLOT_TEXTS=() _SUITE_SLOT_READ_ERR=""
-  cfg="$(config_path)"
-  if [ -f "$cfg" ]; then IFS= read -r -d '' text <"$cfg" || true; fi
+  # config_path without its two forks when config.sh offers that (#1199), and
+  # the text by $(<…): `read -d ''` takes one read(2) per byte, ~0.3 s for a
+  # 47 KB config in Git Bash.
+  if declare -F _config_prime_all_cfg >/dev/null; then
+    _config_prime_all_cfg
+    cfg="$_CONFIG_ALL_CFG"
+  else
+    cfg="$(config_path)"
+  fi
+  if [ -f "$cfg" ]; then { text="$(<"$cfg")"; } 2>/dev/null || text=""; fi
   case "$text" in
     *suite_slot*|*'\u'*|*'\U'*) ;;
     *) for line in "$@"; do _SUITE_SLOT_KINDS+=(-) _SUITE_SLOT_TEXTS+=(""); done
