@@ -208,6 +208,48 @@ has_waiting() { [ "$(waiting_lines)" -ge "${1:-1}" ]; }
   [ -z "$(ls -A "$SLOT")" ]
 }
 
+@test "wrapper: with stderr full the off paths still run the command and each refusal keeps its code" {
+  [ -w /dev/full ] || skip "no /dev/full here"
+  # full <wrapper args...> — the wrapper with fd 2 on /dev/full: every note fails
+  full() { run bash -c 'exec "$@" 2>/dev/full' _ "$WRAP" "$@"; }
+  # off, no project: the note cannot be written, the command still runs
+  full run -- bash -c 'touch "$1"; exit 5' _ "$MARK"
+  [ "$status" -eq 5 ] || { echo "no project: rc $status"; return 1; }
+  [ -e "$MARK" ]
+  rm -f "$MARK"
+  # off, a project not opted in
+  full run --project other -- bash -c 'touch "$1"; exit 6' _ "$MARK"
+  [ "$status" -eq 6 ] || { echo "not opted in: rc $status"; return 1; }
+  [ -e "$MARK" ]
+  rm -f "$MARK"
+  # usage: 64
+  full
+  [ "$status" -eq 64 ] || { echo "no args: rc $status"; return 1; }
+  full run --bogus -- true
+  [ "$status" -eq 64 ] || { echo "bad option: rc $status"; return 1; }
+  # refused: an unknown project, a bad seam value: 78, nothing run
+  full run --project nosuch -- touch "$MARK"
+  [ "$status" -eq 78 ] || { echo "unknown project: rc $status"; return 1; }
+  run env DEVAGENT_SUITE_SLOT_POLL_SECS=abc bash -c 'exec "$@" 2>/dev/full' _ "$WRAP" run --project volk -- touch "$MARK"
+  [ "$status" -eq 78 ] || { echo "bad seam: rc $status"; return 1; }
+  [ ! -e "$MARK" ]
+  # busy: 75, nothing run
+  cfg on 0
+  hold_fixture
+  full run --project volk -- touch "$MARK"
+  [ "$status" -eq 75 ] || { echo "busy: rc $status"; return 1; }
+  [ ! -e "$MARK" ]
+  free_fixture
+  # refused by acquire: suite.lock is a symbolic link: 78
+  ln -s "$BATS_TEST_TMPDIR" "$LOCK" 2>/dev/null || true
+  if [ -L "$LOCK" ]; then
+    full run --project volk -- touch "$MARK"
+    rm -f "$LOCK"
+    [ "$status" -eq 78 ] || { echo "symlink: rc $status"; return 1; }
+    [ ! -e "$MARK" ]
+  fi
+}
+
 @test "wrapper: takes and releases the slot" {
   local d="$BATS_TEST_TMPDIR" keys f
   run --separate-stderr env DEVAGENT_ACTIVE_ISSUE=Issue-5 "$WRAP" run --project volk -- \

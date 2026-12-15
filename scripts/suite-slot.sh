@@ -32,7 +32,7 @@ source "$PLUGIN_ROOT/scripts/lib/upstream.sh"
 source "$PLUGIN_ROOT/scripts/lib/suite-slot.sh"
 
 usage() {
-  info "${1:+$1; }usage: suite-slot.sh run [--project <p>] [--] <command> [<arg>...]"
+  info "${1:+$1; }usage: suite-slot.sh run [--project <p>] [--] <command> [<arg>...]" || true
   exit 64
 }
 
@@ -58,21 +58,21 @@ if [ "$project_given" = 1 ] && [ -z "$project" ]; then usage "--project is empty
 [ -n "$project" ] || project="${DEVAGENT_ACTIVE_PROJECT:-}"
 
 if [ -z "$project" ]; then
-  info "suite slot: off (no project (pass --project or set DEVAGENT_ACTIVE_PROJECT)); running without it"
+  info "suite slot: off (no project (pass --project or set DEVAGENT_ACTIVE_PROJECT)); running without it" || true
   exec "$@"
 fi
 if ! config_is_project "$project"; then
-  info "suite slot: unknown project '$project': $(config_path) has no [project.$project]; nothing was run"
+  info "suite slot: unknown project '$project': $(config_path) has no [project.$project]; nothing was run" || true
   exit 78
 fi
 rc=0
 suite_slot_resolve "$project" || rc=$?
 if [ "$rc" -ne 0 ]; then
-  info "suite slot: $SUITE_SLOT_ERR; nothing was run"
+  info "suite slot: $SUITE_SLOT_ERR; nothing was run" || true
   exit 78
 fi
 if [ "$SUITE_SLOT_ON" != 1 ]; then
-  info "suite slot: off ($SUITE_SLOT_OFF_WHY); running without it"
+  info "suite slot: off ($SUITE_SLOT_OFF_WHY); running without it" || true
   exec "$@"
 fi
 
@@ -103,8 +103,8 @@ rc=0
 suite_slot_acquire "$project" "${DEVAGENT_ACTIVE_ISSUE:--}" "$cmd" || rc=$?
 case "$rc" in
   0) ;;
-  1) info "$SUITE_SLOT_MSG"; exit 75 ;;
-  *) info "$SUITE_SLOT_MSG"; exit 78 ;;
+  1) info "$SUITE_SLOT_MSG" || true; exit 75 ;;
+  *) info "$SUITE_SLOT_MSG" || true; exit 78 ;;
 esac
 if [ "$SUITE_SLOT_OWNED" != 1 ]; then
   # Reentrant: an outer holder with this token owns the slot and its release.
