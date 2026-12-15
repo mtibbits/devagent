@@ -322,6 +322,9 @@ bgw() {
 # ---- suspend: clock gaps and steps ----
 
 @test "suspend: a forward gap restarts the count" {
+  # The bound is 3660 s, past the +3600 s jump: a run that never breaks
+  # refuses about 60 s after it rather than at the jump or after 7200 s.
+  cfg 3660
   export DEVAGENT_SUITE_SLOT_CLOCK_SKEW=2:3600
   stale_fixture
   run --separate-stderr "$WRAP" run --project volk -- bash -c 'touch "$1"' _ "$MARK"
@@ -335,7 +338,9 @@ bgw() {
 @test "suspend: a backward step restarts the count" {
   export DEVAGENT_SUITE_SLOT_CLOCK_SKEW=2:-3600
   stale_fixture
-  run --separate-stderr "$WRAP" run --project volk -- bash -c 'touch "$1"' _ "$MARK"
+  # The -3600 s step holds the wait bound off for an hour, so timeout bounds
+  # the run: a break that never comes fails (124) instead of hanging.
+  run --separate-stderr timeout -k 5 60 "$WRAP" run --project volk -- bash -c 'touch "$1"' _ "$MARK"
   [ "$status" -eq 0 ] || { echo "rc $status: $stderr"; return 1; }
   [ "$(poll_after 'reset gap')" = 2 ] || { cat "$TRACE"; return 1; }
   [ "$(poll_at 'break done')" -ge 5 ] || { cat "$TRACE"; return 1; }
@@ -345,6 +350,9 @@ bgw() {
 
 @test "suspend: a live holder across a forward jump is not broken" {
   local rc=0
+  # The bound is 3660 s, past the +3600 s jump: a run that never breaks
+  # refuses about 60 s after it rather than at the jump or after 7200 s.
+  cfg 3660
   export DEVAGENT_SUITE_SLOT_CLOCK_SKEW=2:3600
   live_fixture
   bgw w run --project volk -- bash -c 'touch "$1"' _ "$MARK"
@@ -394,6 +402,9 @@ bgw() {
 }
 
 @test "break lock: a gap restarts its count too" {
+  # The bound is 3660 s, past the +3600 s jump: a run that never breaks
+  # refuses about 60 s after it rather than at the jump or after 7200 s.
+  cfg 3660
   export DEVAGENT_SUITE_SLOT_CLOCK_SKEW=2:3600
   stale_fixture
   mkdir "$LOCK.break"
