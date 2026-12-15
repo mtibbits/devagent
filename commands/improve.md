@@ -47,8 +47,9 @@ from step 8 on it is the `run=` that `record` printed.
    grant has raised it), do not dispatch: when no triage section cites run
    `<run>`'s report, go to 9 first; then take 10's exit-3 route.
 4. **Resume from disk**, the first that applies:
-   - The last round line is clean and a triage section cites its run's report:
-     go to the Completion handoff (clean). No dispatch.
+   - The last round line is clean, no `revise:` or `redraft:` entry follows it,
+     and a triage section cites its run's report: go to the Completion handoff
+     (clean). No dispatch.
    - `analysis/*-improve-run<next_run>.md` exists (never a `.candidate.md`; a
      legacy `-improve-r<N>.md` is not one): an adopted report never recorded
      (an at-once hold, or an interrupted run). No dispatch: lint it as in 6,

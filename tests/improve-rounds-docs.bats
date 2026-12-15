@@ -401,9 +401,16 @@ _spec52() { awk '/^### 5\.2 /{on=1} /^### 5\.3 /{on=0} on' "$SPEC" | tr -s '[:sp
 @test "final: an inline re-draft reads the run's report too" {
   local three
   three="$(awk '/^3\. \*\*Check for pending review comments/{on=1} /^4\. /{exit} on' "$DR" | tr -s '[:space:]' ' ')"
-  grep -qF -- '--saved' <<< "$three"
+  grep -qF "while a \`redraft:\` Log entry follows improve's last \`round:\` entry" <<< "$three"
+  grep -qF 'in every draft round, not only the first' <<< "$three"
   grep -qF 'improve-run<R>.md' <<< "$three"
-  tr -s '[:space:]' ' ' < "$DDC" | grep -qF 'when `redraft.sh <project> <issue> --saved` exits 0'
+  tr -s '[:space:]' ' ' < "$DDC" | grep -qF "while a \`redraft:\` Log entry follows improve's last \`round:\` entry, in every dispatch round"
+}
+
+@test "final: improve's clean resume rule stops at a reset marker" {
+  local four
+  four="$(awk '/^4\. \*\*Resume from disk/{on=1} /^5\. /{exit} on' "$R/commands/improve.md" | tr -s '[:space:]' ' ')"
+  grep -qF 'The last round line is clean, no `revise:` or `redraft:` entry follows it, and a triage section cites' <<< "$four"
 }
 
 @test "final: spec 5.2 names the saved file and the refusals as the script does" {

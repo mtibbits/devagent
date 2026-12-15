@@ -98,9 +98,9 @@ conversation".
    rule) — and, when
    `pending_comments_file` is set in state, that file's path as a
    REQUIRED input (the Phase-6 revision flow; a re-draft that omits
-   it silently drops reviewer feedback). After improve's re-draft (when
-   `redraft.sh <project> <issue> --saved` exits 0; spec §5.2), the report of the
-   run it names, `analysis/<date>-improve-run<R>.md`, is a REQUIRED input
+   it silently drops reviewer feedback). After improve's re-draft (while a `redraft:` Log entry follows improve's
+   last `round:` entry, in every dispatch round, not only the first; spec
+   §5.2), the report of the run that line names, `analysis/<date>-improve-run<R>.md`, is a REQUIRED input
    too: its findings are why the plan is drafted again.
 3. **Question-return protocol (ask-don't-guess, dispatched).** A
    dispatched planner cannot ask the operator anything. If packaged
