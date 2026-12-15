@@ -52,9 +52,10 @@ teardown() {
     [ -f "$f" ] || continue
     while read -r p; do [ -z "$p" ] || kill -9 "$p" 2>/dev/null || true; done < "$f"
   done
-  if [ -f "$TRACE" ]; then
-    for p in $(sed -n 's/^beat-child //p' "$TRACE"); do kill -9 "$p" 2>/dev/null || true; done
-  fi
+  for f in "$TRACE" "$BATS_TEST_TMPDIR"/*.trace; do
+    [ -f "$f" ] || continue
+    for p in $(sed -n 's/^beat-child //p' "$f"); do kill -9 "$p" 2>/dev/null || true; done
+  done
   teardown_tmp_devagent_home
   true
 }
@@ -345,6 +346,8 @@ bgw() {
   nb="$(grep -n 'suite slot: broke a stale slot held by ' <<< "$stderr" | cut -d: -f1)"
   [ -n "$nl" ] && [ -n "$nb" ] && [ "$nl" -lt "$nb" ] || { echo "$stderr"; return 1; }
   [ "$(poll_at breaklock-removed)" -ge 7 ] || { cat "$TRACE"; return 1; }
+  # the poll that removed it does not also try the break (review M1)
+  [ "$(poll_at 'break done')" -gt "$(poll_at breaklock-removed)" ] || { cat "$TRACE"; return 1; }
   [ "$(kind_lines broken)" -eq 1 ] && [ "$(kind_lines held)" -eq 1 ]
   [ -e "$MARK" ]
   no_break_lock
@@ -385,16 +388,38 @@ bgw() {
 
 # ---- the break race ----
 
+# wbg <tag> <wrapper args...> — the wrapper in the background with its own
+# trace (<tag>.trace) and RECHECK_GATE (<tag>.gate); WPID its pid.
+wbg() {
+  local tag="$1" d="$BATS_TEST_TMPDIR"; shift
+  DEVAGENT_SUITE_SLOT_TRACE="$d/$tag.trace" DEVAGENT_SUITE_SLOT_RECHECK_GATE="$d/$tag.gate" \
+    "$WRAP" "$@" </dev/null >"$d/$tag.out" 2>"$d/$tag.err" 3>&- &
+  WPID=$!
+  echo "$WPID" >> "$KILL"
+}
+
 @test "race: two waiters on one stale slot break it once" {
   local d="$BATS_TEST_TMPDIR" pa pb ra=0 rb=0
   # shellcheck disable=SC2016  # expanded by the command's own shell
   local cmd='date +%s.%N > "$1"; sleep 2; date +%s.%N >> "$1"'
   stale_fixture
-  bgw a run --project volk -- bash -c "$cmd" _ "$d/a.t"; pa=$WPID
-  bgw b run --project volk -- bash -c "$cmd" _ "$d/b.t"; pb=$WPID
+  # A reaches the break first and is parked under the break lock ...
+  wbg a run --project volk -- bash -c "$cmd" _ "$d/a.t"; pa=$WPID
+  wait_for 20 test -e "$d/a.gate.reached"
+  [ -d "$LOCK.break" ]
+  # ... while B reaches its own break attempt: B must find the break lock
+  # busy, never enter the section (its gate is never reached)
+  wbg b run --project volk -- bash -c "$cmd" _ "$d/b.t"; pb=$WPID
+  b_attempted() { grep -qx 'break busy' "$d/b.trace" 2>/dev/null || [ -e "$d/b.gate.reached" ]; }
+  wait_for 20 b_attempted || { cat "$d/b.trace"; return 1; }
+  [ ! -e "$d/b.gate.reached" ] || { echo "B entered the break's critical section while A held it"; cat "$d/b.trace"; return 1; }
+  grep -q '^poll [0-9]* count=3$' "$d/b.trace"     # B judged the slot stale too
+  touch "$d/b.gate" "$d/a.gate"
   wait "$pa" || ra=$?
   wait "$pb" || rb=$?
   [ "$ra" -eq 0 ] && [ "$rb" -eq 0 ] || { cat "$d/a.err" "$d/b.err"; return 1; }
+  [ "$(grep -c '^break done$' "$d/a.trace")" -eq 1 ]
+  ! grep -q '^break done$' "$d/b.trace"
   [ "$(kind_lines broken)" -eq 1 ] && [ "$(kind_lines held)" -eq 2 ] || { cat "$LOG"; return 1; }
   [ "$(cat "$d/a.err" "$d/b.err" | grep -c 'suite slot: broke a stale slot')" -eq 1 ]
   # the two runs' intervals are disjoint
@@ -402,6 +427,25 @@ bgw() {
        END{ if (a[2] <= b[1] || b[2] <= a[1]) exit 0; print "overlap: " a[1] "-" a[2] " " b[1] "-" b[2]; exit 1 }' \
     "$d/a.t" "$d/b.t"
   [ ! -e "$LOCK" ]
+  no_break_lock
+}
+
+@test "race: a suite.lock gone under the break lock prevents the break" {
+  local rc=0
+  export DEVAGENT_SUITE_SLOT_RECHECK_GATE="$GATE"
+  stale_fixture empty                    # watched: no token, absent beat
+  bgw w run --project volk -- bash -c 'touch "$1"' _ "$MARK"
+  wait_for 20 test -e "$GATE.reached"
+  [ -d "$LOCK.break" ]
+  rmdir "$LOCK"                          # another breaker removed it (review M2)
+  touch "$GATE"
+  wait "$WPID" || rc=$?
+  [ "$rc" -eq 0 ] || { cat "$BATS_TEST_TMPDIR/w.err"; echo "rc $rc"; return 1; }
+  traced 'break skip-beat' || { cat "$TRACE"; return 1; }
+  ! traced 'break done'
+  [ "$(kind_lines broken)" -eq 0 ] && [ "$(kind_lines held)" -eq 1 ] || { cat "$LOG"; return 1; }
+  ! grep -q 'broke a stale slot\|cannot remove' "$BATS_TEST_TMPDIR/w.err"
+  [ -e "$MARK" ]
   no_break_lock
 }
 

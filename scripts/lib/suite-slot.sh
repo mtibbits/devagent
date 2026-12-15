@@ -41,7 +41,14 @@
 #   - an acquirer between its mkdir of suite.lock and its holder write shows
 #     "no token, no beat"; a waiter that watched exactly that on an earlier,
 #     empty suite.lock, and whose stale poll and re-check land in that
-#     millisecond, breaks the new slot.
+#     millisecond, breaks the new slot;
+#   - two waiters that both count one stale break lock to its window: if the
+#     first removes it and takes a new break lock between the second's stat
+#     and rmdir, the second removes that live break lock, and two breakers
+#     are in the critical section at once (each still re-checks the beat and
+#     token). The poll that removes a stale break lock does not also try the
+#     break, which spaces the new break lock a poll after the old one for two
+#     waiters; a third waiter can still land in the window.
 #
 # Nothing here dies: each function reports through setter globals and its
 # return code, and the caller owns the failure policy. Only acquire (its
@@ -633,7 +640,8 @@ _suite_slot_break_release() {
 #   0  broken and taken: <lock> is this process's new slot
 #      (SUITE_SLOT_STAGE=made), the deferral is still on and the break lock
 #      still held; the caller writes the record and beat, then releases both
-#   1  not now (count kept): another holds the break lock, a signal arrived,
+#   1  not now (count kept): another holds the break lock (traced
+#      `break busy`), a signal arrived,
 #      or <lock> holds a file the slot never writes (named once, by
 #      _SUITE_SLOT_EXTRA_SAID)
 #   2  refused: SUITE_SLOT_MSG says why (a symbolic link, a create error)
@@ -646,7 +654,10 @@ _suite_slot_try_break() {
   _suite_slot_mkdir "$brk" || rc=$?
   if [ "$rc" -ne 0 ]; then
     _suite_slot_defer_off
-    [ "$rc" -ne 1 ] || return 1
+    if [ "$rc" -eq 1 ]; then
+      _suite_slot_trace "break busy"
+      return 1
+    fi
     SUITE_SLOT_MSG="suite slot: cannot create $brk: $_SUITE_SLOT_MKDIR_ERR; nothing was run or written"
     return 2
   fi
@@ -658,9 +669,12 @@ _suite_slot_try_break() {
     return 2
   fi
   # (2) the re-check: absent equals absent; a missing token matches only a
-  # missing token
+  # missing token. A suite.lock that is gone (or no longer a directory) has
+  # moved, even when the watched state was an empty lock.
   _suite_slot_sig "$lock/beat"
-  if [ "$_SUITE_SLOT_SIG" != "$sig" ]; then
+  if [ ! -d "$lock" ] || [ -L "$lock" ]; then
+    why=skip-beat
+  elif [ "$_SUITE_SLOT_SIG" != "$sig" ]; then
     why=skip-beat
   else
     _suite_slot_holder "$lock" || true
@@ -815,7 +829,7 @@ _suite_slot_beat_loop() {
 suite_slot_acquire() {
   local project="${1:-}" issue="${2:--}" cmd="${3:-}" dir lock p tok rc poll=0 count=0 \
         prev_sig="" prev_tok="" prev_us=0 now t0 deadline note_us="" touch_us="" secs \
-        gap bcount=0 prev_bsig=""
+        gap bcount=0 prev_bsig="" bremoved
   SUITE_SLOT_MSG=""
   if [ "${SUITE_SLOT_ON:-0}" != 1 ] || [ -z "${SUITE_SLOT_DIR:-}" ]; then
     SUITE_SLOT_MSG="suite slot: suite_slot_acquire needs suite_slot_resolve to have turned the slot on"
@@ -882,7 +896,9 @@ suite_slot_acquire() {
     prev_us="$now" prev_sig="$_SUITE_SLOT_SIG" prev_tok="$_SH_TOKEN"
     _suite_slot_trace "poll $poll count=$count"
     # I7: a break lock someone else holds is counted like the beat, with the
-    # same resets, and removed after twice STALE_POLLS unchanged polls.
+    # same resets, and removed after twice STALE_POLLS unchanged polls. The
+    # poll that removes one does not also try the break (see the header).
+    bremoved=0
     if [ ! -e "$lock.break" ] && [ ! -L "$lock.break" ]; then
       bcount=0 prev_bsig=""
     else
@@ -897,11 +913,12 @@ suite_slot_acquire() {
         if ( trap '' TERM INT HUP; rmdir -- "$lock.break" ) 2>/dev/null; then
           info "suite slot: removed a stale break lock $lock.break (unchanged for $bcount polls)" || true
           _suite_slot_trace breaklock-removed
+          bremoved=1
         fi
         bcount=0 prev_bsig=""
       fi
     fi
-    if [ "$count" -ge "$SUITE_SLOT_STALE_POLLS" ]; then
+    if [ "$count" -ge "$SUITE_SLOT_STALE_POLLS" ] && [ "$bremoved" = 0 ]; then
       rc=0
       _suite_slot_try_break "$lock" "$prev_sig" "$prev_tok" "$count" || rc=$?
       case "$rc" in
