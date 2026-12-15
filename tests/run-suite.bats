@@ -1099,6 +1099,10 @@ _stub_bad_parallel() { devagent_stub parallel '' 1; }
     t="$(printf '%s\n' "$cl" | awk '/^- \*\*Fixed: .*#873/{on=1; print; next} on&&(/^- \*\*/||/^## /){exit} on' | _n873)"
     [ -n "$t" ] || { echo "no **Fixed: … #873 changelog entry"; return 1; }
     [[ "$t" == *"must unset it instead"* ]]
+    # The sentence rule: at the default 1 bats gets no --jobs at all, so the entry says
+    # the artifact records the effective value, never that every value reaches --jobs.
+    [[ "$t" == *"records the effective value"* ]]
+    [[ "$t" != *"Every accepted value now reaches bats --jobs"* ]]
 }
 
 @test "#873 empty: suite_jobs = \"\" in config dies before any suite runs, naming the key and the remedy" {
