@@ -18,6 +18,10 @@ here are listed as not measured on this host and stay uncovered, for a review on
 ran them. Coverage is shared through devDoc: a closed review reaches other hosts with the next
 devDoc push.
 
+`efficiency.sh <project> --due <issue>` is cleanup's mode (#1169), not a review run: it records
+a close and prints the `efficiency review due for …` lines `commands/cleanup.md` describes. This
+command never runs it.
+
 ## Workflow
 
 1. Write the review. Run, with `run_in_background` (a scan of a large transcript store can

@@ -3,11 +3,15 @@
 #
 #   efficiency.sh [project] [--last N]
 #   efficiency.sh [project] --close <file>
+#   efficiency.sh <project> --due <Issue-N>
 #
 # Write mode: one `cost-report --project <p> --time --json` run, then scripts/lib/efficiency.py
 # writes <devdoc>/EfficiencyReviews/<host>/<UTC date>.md with the window's tables and four
 # "(answer here)" lines for core-efficiency. Write mode never commits. --close checks the
 # answers, marks the review closed and commits it to devDoc under the lock.
+# --due is cleanup's mode (#1169): it records the closed issue in this host's [efficiency_closed_here]
+# list of the project's state file and prints one "efficiency review due for <q>: ..." line per
+# project that is due; it runs no review.
 #
 # DEVAGENT_COST_REPORT, when set and non-empty, replaces the whole cost-report command (a test
 # seam); DEVAGENT_HOST_ID overrides [archive].host_id.
@@ -36,11 +40,12 @@ usage() {
   cat >&2 <<'EOF'
 usage: efficiency.sh [project] [--last N]
        efficiency.sh [project] --close <file>
+       efficiency.sh <project> --due <Issue-N>
 EOF
   exit 2
 }
 
-project_arg="" last="" last_set=0 close_file=""
+project_arg="" last="" last_set=0 close_file="" due_id=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --last)
@@ -49,6 +54,14 @@ while [[ $# -gt 0 ]]; do
     --close)
       [[ $# -ge 2 && -n "$2" ]] || usage "--close needs a file"
       close_file="$2"; shift 2 ;;
+    --due)
+      [[ $# -ge 2 ]] || usage "--due needs an issue id"
+      due_id="$2"; shift 2
+      # checked before trust: the id becomes a dotted state-file key
+      if ! _state_issue_id_ok "$due_id"; then
+        echo "$(basename "$0"): --due needs an issue id of letters, digits, _ and -: '$due_id'" >&2
+        exit 2
+      fi ;;
     --*) usage "unknown flag '$1'" ;;
     *)
       [[ -z "$project_arg" ]] || usage "unexpected argument '$1'"
@@ -57,6 +70,9 @@ while [[ $# -gt 0 ]]; do
 done
 if [[ "$last_set" -eq 1 && -n "$close_file" ]]; then
   usage "--last and --close do not go together"
+fi
+if [[ -n "$due_id" && ( "$last_set" -eq 1 || -n "$close_file" ) ]]; then
+  usage "--due does not go with --last or --close"
 fi
 if [[ "$last_set" -eq 1 ]]; then
   if ! [[ "$last" =~ ^[1-9][0-9]{0,8}$ ]]; then
@@ -74,6 +90,14 @@ active_guard_scope efficiency
 devdoc_dir="$(expand_tilde "$(config_get_project_field "$project" devdoc_dir)")"
 [[ -n "$devdoc_dir" ]] || die "devdoc_dir not configured for $project"
 trust_entry_check "efficiency" "$project"
+
+if [[ -n "$due_id" ]]; then
+  # #1169: under a trust policy on this host (trust's own locator result), count this project only.
+  scope=all
+  [[ "${TRUST_HOST:-0}" != 1 ]] || scope=own
+  exec python3 "$LIB" due --config "$(config_path)" --state-dir "$(devagent_home)/state" \
+    --project "$project" --issue "$due_id" --scope "$scope"
+fi
 
 if [[ -n "$close_file" ]]; then
   commit_devdoc="$(permission_value "$project" commit_devdoc)"

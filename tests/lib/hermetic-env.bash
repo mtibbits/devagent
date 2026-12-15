@@ -20,6 +20,10 @@ unset DEVAGENT_TEST_SCREEN_CLI DEVAGENT_TEST_SCREEN_TIMEOUT DEVAGENT_TEST_SCREEN
 unset DEVAGENT_UNATTENDED   # #961: a launcher's unattended marker; unset on EVERY source, so a test that needs it sets it after its fixtures
 unset CLAUDE_CODE_SESSION_ID DEVAGENT_WATCHDOG_TRANSCRIPT DEVAGENT_WATCHDOG_WRAP   # #932: the session id the heartbeat is keyed by, check's transcript path and the launcher's wrapping opt-in; on every source, like the marker
 unset DEVAGENT_HOST_ID DEVAGENT_COST_REPORT   # #1168: efficiency's host override and its test-only cost-report seam
+# #1278: the suite slot's reentrancy token (a test run under the slot must not reenter
+# it) and its test seams (honoured only under DEVAGENT_SUITE_SLOT_TEST_SEAMS=1), on
+# every source: a test that needs one sets it after its fixtures.
+unset DEVAGENT_SUITE_SLOT_TOKEN DEVAGENT_SUITE_SLOT_TEST_SEAMS DEVAGENT_SUITE_SLOT_BEAT_SECS DEVAGENT_SUITE_SLOT_POLL_SECS DEVAGENT_SUITE_SLOT_STALE_POLLS DEVAGENT_SUITE_SLOT_NOTE_SECS DEVAGENT_SUITE_SLOT_TOUCH_SECS DEVAGENT_SUITE_SLOT_GAP_SECS DEVAGENT_SUITE_SLOT_CLOCK_SKEW DEVAGENT_SUITE_SLOT_TRACE DEVAGENT_SUITE_SLOT_RECHECK_GATE DEVAGENT_SUITE_SLOT_MKDIR_GATE
 # #731: cleanup runs the transcript archiver, which reads ${CLAUDE_CONFIG_DIR:-~/.claude}
 # and ${DA_HOME}/config.toml. An inherited DA_HOME would archive fixture transcripts
 # into the operator's real archive, an inherited CLAUDE_CONFIG_DIR the operator's

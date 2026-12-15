@@ -731,3 +731,208 @@ def test_cli_write_refusal_after_create_removes_its_file(cli_env, capsys, tmp_pa
                        str(figs)], capsys)
     assert rc == 1 and "injected" in err
     assert list((cli_env / "EfficiencyReviews" / "h").iterdir()) == []
+
+
+# ---- #1169: --due ------------------------------------------------------------
+
+def _log(devdoc: Path, issue: str, *entries):
+    """A checklist whose ## Log holds (step, when) entries, written as tests/efficiency.bats' _closed does."""
+    d = devdoc / issue
+    d.mkdir(exist_ok=True)
+    lines = "".join(f"- {when:%Y-%m-%d %H:%M}  {step}: x\n" for step, when in entries)
+    (d / "checklist.md").write_text(f"# {issue}\n\n## Log\n{lines}", encoding="utf-8")
+
+
+def _ago(days):
+    return NOW - timedelta(days=days)
+
+
+def test_due_every_default_is_10_when_absent():
+    assert eff.due_every({}) == 10
+    assert eff.due_every(None) == 10
+
+
+@pytest.mark.parametrize("v,want", [(0, 0), (3, 3), ("3", 3), (999999999, 999999999), ("999999999", 999999999)])
+def test_due_every_accepts(v, want):
+    assert eff.due_every({"efficiency_review_every": v}) == want
+
+
+@pytest.mark.parametrize("v", ["x", True, False, -1, 1000000000, "01", "", 3.0, " 3"])
+def test_due_every_refuses(v):
+    with pytest.raises(eff.Refusal) as e:
+        eff.due_every({"efficiency_review_every": v})
+    assert "efficiency_review_every must be a whole number" in str(e.value)
+
+
+def test_due_every_names_the_value():
+    with pytest.raises(eff.Refusal) as e:
+        eff.due_every({"efficiency_review_every": "x"})
+    assert str(e.value).endswith('(a quoted one too), not "x"')
+
+
+def test_due_line_one_issue_one_day():
+    assert eff.due_line("p", 1, 1) == ("efficiency review due for p: 1 issue(s) closed on this host are not yet "
+                                       "reviewed, the oldest 1 day(s) ago; run /devagent:efficiency p")
+
+
+def test_due_line_last_only_above_ten():
+    assert eff.due_line("p", 10, 0).endswith("run /devagent:efficiency p")
+    assert eff.due_line("p", 11, 0).endswith("run /devagent:efficiency p --last 11")
+    assert "the oldest 0 day(s) ago" in eff.due_line("p", 1, -1)        # clock skew reads 0
+
+
+def test_due_classify_live_and_stale(tmp_path):
+    _log(tmp_path, "Issue-1", ("cleanup", _ago(2)))
+    _log(tmp_path, "Issue-2", ("cleanup", _ago(31)))
+    _log(tmp_path, "Issue-3", ("cleanup", _ago(3)), ("cleanup_open", _ago(2)))
+    _log(tmp_path, "Issue-5", ("cleanup", _ago(25)), ("cleanup_open", _ago(24)), ("cleanup", _ago(2)))
+    ids = ["Issue-1", "Issue-2", "Issue-3", "Issue-4", "Issue-5"]
+    live, stale = eff.due_classify(tmp_path, ids, NOW)
+    assert live == {"Issue-1": _ago(2).replace(second=0, microsecond=0),
+                    "Issue-5": _ago(2).replace(second=0, microsecond=0)}
+    assert stale == ["Issue-2", "Issue-3", "Issue-4"]                   # 31 days, reopened, no dir
+
+
+def test_due_entries_true_keys_only():
+    t = {"Issue-2": True, "Issue-1": True, "Issue-3": "x", "Issue-4": False, "notes": True}
+    assert eff.due_entries({eff.DUE_TABLE: t}) == ["Issue-1", "Issue-2"]
+    assert eff.due_entries({}) == []
+    with pytest.raises(eff.Refusal):
+        eff.due_entries({eff.DUE_TABLE: "x"})
+
+
+def test_due_junk_keys():
+    t = {"Issue-1": True, "Issue-3": "x", "notes": True, "a.b": True, "--set": True}
+    assert eff.due_junk({eff.DUE_TABLE: t}) == ["--set", "Issue-3", "notes"]
+    assert eff.due_junk({}) == []
+
+
+def _state_file(tmp_path, text):
+    f = tmp_path / "p.toml"
+    f.write_text(text, encoding="utf-8")
+    return f
+
+
+def test_due_record_sets_and_unsets(tmp_path):
+    f = _state_file(tmp_path, 'active_issue = ""\n\n[efficiency_closed_here]\nIssue-3 = true\n')
+    assert eff.due_record(f, "Issue-1", ["Issue-3"]) is None
+    assert eff.TOML._load(f)[eff.DUE_TABLE] == {"Issue-1": True}
+
+
+def test_due_record_refuses_commented_state_byte_identical(tmp_path, capsys):
+    f = _state_file(tmp_path, '# note\nactive_issue = ""\n')
+    before = f.read_bytes()
+    reason = eff.due_record(f, "Issue-1", [])
+    assert "holds a comment" in reason
+    assert f.read_bytes() == before
+    assert "refusing to mutate comment-bearing file" in capsys.readouterr().err
+
+
+def test_due_record_missing_state_writes_nothing(tmp_path):
+    f = tmp_path / "p.toml"
+    assert eff.due_record(f, "Issue-1", []).startswith("no state file")
+    assert sorted(p.name for p in tmp_path.iterdir()) == []
+
+
+@pytest.fixture
+def due_env(tmp_path, monkeypatch):
+    """(config, state dir, devdoc, state file) of one project p, host h, no archive."""
+    monkeypatch.setenv("DEVAGENT_HOST_ID", "h")
+    home = tmp_path / "home"
+    (home / "state").mkdir(parents=True)
+    monkeypatch.setenv("DA_HOME", str(home))
+    devdoc = tmp_path / "devdoc"
+    devdoc.mkdir()
+    cfg = home / "config.toml"
+    cfg.write_text(f'[project.p]\ndevdoc_dir = "{devdoc.as_posix()}"\nefficiency_review_every = 1\n', encoding="utf-8")
+    state = home / "state" / "p.toml"
+    state.write_text('active_issue = ""\n', encoding="utf-8")
+    return cfg, home / "state", devdoc, state
+
+
+def _due(env, issue, capsys, scope="all"):
+    cfg, sd, _devdoc, _state = env
+    rc = eff.main(["due", "--config", str(cfg), "--state-dir", str(sd), "--project", "p", "--issue", issue,
+                   "--scope", scope], NOW)
+    out = capsys.readouterr()
+    return rc, out.out, out.err
+
+
+def _listed(state):
+    return eff.TOML._load(state).get(eff.DUE_TABLE, {})
+
+
+def test_cmd_due_records_and_prints(due_env, capsys):
+    _log(due_env[2], "Issue-1", ("cleanup", _ago(1)))
+    rc, out, err = _due(due_env, "Issue-1", capsys)
+    assert (rc, err) == (0, "")
+    assert out == eff.due_line("p", 1, 1) + "\n"
+    assert _listed(due_env[3]) == {"Issue-1": True}
+
+
+def test_cmd_due_records_despite_a_bad_checklist_on_the_list(due_env, capsys):
+    _cfg, _sd, devdoc, state = due_env
+    state.write_text('active_issue = ""\n\n[efficiency_closed_here]\nIssue-9 = true\n', encoding="utf-8")
+    (devdoc / "Issue-9").mkdir()
+    (devdoc / "Issue-9" / "checklist.md").write_bytes(b"## Log\n- \xff\xfe\n")
+    _log(devdoc, "Issue-1", ("cleanup", _ago(1)))
+    rc, _out, err = _due(due_env, "Issue-1", capsys)
+    assert rc == 0
+    assert "efficiency: --due: p: stale entries not pruned:" in err
+    assert _listed(state) == {"Issue-9": True, "Issue-1": True}
+
+
+def test_cmd_due_unparseable_own_state_warns_and_returns_1(due_env, capsys):
+    state = due_env[3]
+    state.write_text("active_issue = \n", encoding="utf-8")
+    before = state.read_bytes()
+    rc, out, err = _due(due_env, "Issue-1", capsys)
+    assert rc == 1 and out == ""
+    assert "efficiency: --due: p: stale entries not pruned:" in err
+    assert "efficiency: --due: Issue-1 not recorded for p: _toml transact exit 2" in err
+    assert "efficiency: --due: p not counted:" in err
+    assert state.read_bytes() == before
+
+
+def test_cmd_due_non_table_own_list_warns_and_returns_1(due_env, capsys):
+    state = due_env[3]
+    state.write_text('active_issue = ""\nefficiency_closed_here = "x"\n', encoding="utf-8")
+    rc, _out, err = _due(due_env, "Issue-1", capsys)
+    assert rc == 1
+    assert "[efficiency_closed_here] is not a table" in err
+    assert "Issue-1 not recorded for p" in err
+
+
+def test_cmd_due_missing_own_state_records_nothing(due_env, capsys):
+    state = due_env[3]
+    state.unlink()
+    rc, out, err = _due(due_env, "Issue-1", capsys)
+    assert (rc, out) == (1, "")
+    assert f"efficiency: --due: Issue-1 not recorded for p: no state file {state}" in err
+    assert not state.exists() and not state.with_name("p.toml.lock").exists()
+
+
+def test_cmd_due_non_issue_id_neither_recorded_nor_counted(due_env, capsys):
+    _log(due_env[2], "Foo-1", ("cleanup", _ago(1)))
+    rc, out, err = _due(due_env, "Foo-1", capsys)
+    assert (rc, out, err) == (0, "", "")
+    assert _listed(due_env[3]) == {}
+
+
+def test_cmd_due_bad_id_exits_2(due_env, capsys):
+    rc, _out, err = _due(due_env, "Issue-1.x", capsys)
+    assert rc == 2
+    assert "--due needs an issue id of letters, digits, _ and -: 'Issue-1.x'" in err
+
+
+def test_cmd_due_prunes_junk_and_stale_keys(due_env, capsys):
+    _cfg, _sd, devdoc, state = due_env
+    state.write_text('active_issue = ""\n\n[efficiency_closed_here]\nIssue-3 = "x"\nnotes = true\n'
+                     'Issue-4 = true\nIssue-5 = true\n', encoding="utf-8")
+    _log(devdoc, "Issue-4", ("cleanup", _ago(40)))
+    _log(devdoc, "Issue-5", ("cleanup", _ago(2)))
+    _log(devdoc, "Issue-1", ("cleanup", _ago(1)))
+    rc, out, _err = _due(due_env, "Issue-1", capsys)
+    assert rc == 0
+    assert _listed(state) == {"Issue-5": True, "Issue-1": True}
+    assert out == eff.due_line("p", 2, 2) + "\n"

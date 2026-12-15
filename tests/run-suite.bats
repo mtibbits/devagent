@@ -948,6 +948,261 @@ _stub_bad_parallel() { devagent_stub parallel '' 1; }
     grep -q '^bats_jobs: (none)$' "$(_art)"
 }
 
+# --- #873: suite_jobs bound, empty override, shape ---
+#
+# B = 9223372036854775807 (2^63-1) is the largest value run-suite's `[ -gt 1 ]` compares
+# as a number; at 2^63 that test errors inside the `if`, the serial branch runs, and the
+# artifact records a bats_jobs: that bats never got. B and B+1 are LITERALS here, never
+# read from the script (a check that shares its source with the value is a tautology).
+# Fail-closed legs assert in the #593 order (_refused873): no bats argv first (red at
+# its first line at base, Issue-123), then no artifact, the status and that no reader
+# stderr was spliced into the output; then the message. Five legs are CONTROLS, green
+# at base by construction: B from the env, B from config, B-8 (the prefix accept side),
+# the stray-stderr reader and the memo-answered absent key. The other eleven are born
+# red (analysis/2026-12-15-873-red-legs-final.txt: this file against the base script).
+
+# _refused873 — the fail-closed legs, negative first (bats never ran, no artifact),
+# then the status and no reader stderr spliced into the message.
+_refused873() {
+    [ ! -e "$DEVAGENT_TMP/seen-bats-argv" ]
+    [ -z "$(_art 2>/dev/null)" ]
+    [ "$status" -ne 0 ]
+    [[ "$output" != *'Traceback'* ]]
+    [[ "$output" != *'_toml:'* ]]
+}
+
+@test "#873 bound: DEVAGENT_SUITE_JOBS=9223372036854775807 (B) reaches bats as --jobs B and is recorded" {
+    # CONTROL: green at base by construction (the largest accepted value works today).
+    _stub_bats_record_argv
+    _stub_gnu_parallel
+    DEVAGENT_SUITE_JOBS=9223372036854775807 _run_rs
+    [ "$status" -eq 0 ]
+    [[ "$(cat "$DEVAGENT_TMP/seen-bats-argv")" == *"[--jobs][9223372036854775807]"* ]]
+    grep -qx 'bats_jobs: 9223372036854775807' "$(_art)"
+}
+
+@test "#873 bound: suite_jobs = 9223372036854775807 (B) in config reaches bats as --jobs B and is recorded" {
+    # CONTROL: green at base by construction.
+    _set_suite_jobs 9223372036854775807
+    _stub_bats_record_argv
+    _stub_gnu_parallel
+    _run_rs
+    [ "$status" -eq 0 ]
+    [[ "$(cat "$DEVAGENT_TMP/seen-bats-argv")" == *"[--jobs][9223372036854775807]"* ]]
+    grep -qx 'bats_jobs: 9223372036854775807' "$(_art)"
+}
+
+@test "#873 bound: DEVAGENT_SUITE_JOBS=9223372036854775808 (B+1) dies before any suite runs, naming value, source and bound" {
+    _stub_bats_record_argv
+    _stub_gnu_parallel
+    DEVAGENT_SUITE_JOBS=9223372036854775808 _run_rs
+    _refused873
+    [[ "$output" == *"9223372036854775808"* ]]
+    [[ "$output" == *"DEVAGENT_SUITE_JOBS"* ]]
+    [[ "$output" == *"9223372036854775807"* ]]
+    devagent_refute_logged parallel
+}
+
+@test "#873 bound: suite_jobs = 9223372036854775808 (B+1) in config dies before any suite runs, naming value, source and bound" {
+    _set_suite_jobs 9223372036854775808
+    _stub_bats_record_argv
+    _stub_gnu_parallel
+    _run_rs
+    _refused873
+    [[ "$output" == *"9223372036854775808"* ]]
+    [[ "$output" == *"[project.$TEST_PROJECT] suite_jobs"* ]]
+    [[ "$output" == *"9223372036854775807"* ]]
+    devagent_refute_logged parallel
+}
+
+@test "#873 bound: the issue's 20-digit suite_jobs dies and writes no bats_jobs line" {
+    # The LENGTH arm of the bound check; the B+1 legs above and the two PREFIX legs below
+    # cover the equal-length arms.
+    _set_suite_jobs 99999999999999999999
+    _stub_bats_record_argv
+    _stub_gnu_parallel
+    _run_rs
+    _refused873
+    [[ "$output" == *"99999999999999999999"* ]]
+    [[ "$output" == *"[project.$TEST_PROJECT] suite_jobs"* ]]
+    [[ "$output" == *"9223372036854775807"* ]]
+    devagent_refute_logged parallel
+}
+
+@test "#873 bound: 9223372036854775810 (B+3) dies, decided by the 18-digit prefix" {
+    # Same length as B, last digit 0 < 7: only the prefix comparison refuses it.
+    _stub_bats_record_argv
+    _stub_gnu_parallel
+    DEVAGENT_SUITE_JOBS=9223372036854775810 _run_rs
+    _refused873
+    [[ "$output" == *"9223372036854775810 from DEVAGENT_SUITE_JOBS is above the bound"* ]]
+    devagent_refute_logged parallel
+}
+
+@test "#873 bound: 9223372036854775799 (B-8) reaches bats as --jobs and is recorded, decided by the prefix" {
+    # CONTROL: same length as B, last digit 9 > 7: only the prefix comparison accepts it.
+    _stub_bats_record_argv
+    _stub_gnu_parallel
+    DEVAGENT_SUITE_JOBS=9223372036854775799 _run_rs
+    [ "$status" -eq 0 ]
+    [[ "$(cat "$DEVAGENT_TMP/seen-bats-argv")" == *"[--jobs][9223372036854775799]"* ]]
+    grep -qx 'bats_jobs: 9223372036854775799' "$(_art)"
+}
+
+@test "#873 locale: a fullwidth digit under en_US.UTF-8 dies at the shape check, before any suite runs" {
+    # At base a UTF-8 locale lets bash's [0-9] match U+FF14, [ -gt ] then errors inside
+    # the if, the serial branch runs and the artifact records bats_jobs: <U+FF14>. The
+    # locale is set on the invocation itself: the suite runs under C.UTF-8, where the
+    # value is already refused.
+    locale -a 2>/dev/null | grep -qix 'en_US\.utf-\?8' \
+        || skip "en_US.UTF-8 is not installed: the leg needs a locale whose [0-9] matches U+FF14"
+    _stub_bats_record_argv
+    _stub_gnu_parallel
+    LC_ALL=en_US.UTF-8 DEVAGENT_SUITE_JOBS='４' _run_rs
+    _refused873
+    [[ "$output" == *"suite_jobs must be a positive integer"*"DEVAGENT_SUITE_JOBS"* ]]
+    devagent_refute_logged parallel
+}
+
+@test "#873 empty: DEVAGENT_SUITE_JOBS= with suite_jobs = 4 dies naming the variable and the remedy" {
+    # At base the empty override reads as unset, and bats gets the config's --jobs 4.
+    _set_suite_jobs 4
+    _stub_bats_record_argv
+    _stub_gnu_parallel
+    DEVAGENT_SUITE_JOBS='' _run_rs
+    _refused873
+    [[ "$output" == *"DEVAGENT_SUITE_JOBS"* ]]
+    [[ "$output" == *"empty"* ]]
+    [[ "$output" == *"unset"* ]]
+    [[ "$output" == *"positive integer"* ]]
+    devagent_refute_logged parallel
+}
+
+@test "#873 empty: DEVAGENT_SUITE_JOBS= with no config key dies too (empty is never unset)" {
+    _stub_bats_record_argv
+    _stub_gnu_parallel
+    DEVAGENT_SUITE_JOBS='' _run_rs
+    _refused873
+    [[ "$output" == *"DEVAGENT_SUITE_JOBS"* ]]
+    [[ "$output" == *"empty"* ]]
+    [[ "$output" == *"unset"* ]]
+    [[ "$output" == *"positive integer"* ]]
+    devagent_refute_logged parallel
+}
+
+@test "#873 shape: a [project.<p>.suite_jobs] table dies as a table, not a value, before any suite runs" {
+    local cfg="$HOME/.claude/devagent/config.toml"
+    devagent_config_set_int "$cfg" "project.$TEST_PROJECT.suite_jobs.n" 4
+    grep -qx "\[project\.$TEST_PROJECT\.suite_jobs\]" "$cfg"
+    _stub_bats_record_argv
+    _run_rs
+    _refused873
+    [[ "$output" == *"[project.$TEST_PROJECT] suite_jobs is a table, not a value"* ]]
+}
+
+@test "#873 docs: README, the run-suite header, the config skel and the changelog entry state the bound and the empty-override rule" {
+    # Prose IS the subject: each home's paragraph is comment-stripped, de-backticked and
+    # whitespace-normalised before matching, so it may wrap anywhere (the #659 AC4 shape).
+    . "${BATS_TEST_DIRNAME}/lib/changelog-text.bash"
+    _n873() { sed 's/^#[ \t]*//' | tr -d '`' | tr -s '[:space:]' ' '; }   # [ \t]: mawk/BSD-safe
+    local t cl
+    t="$(awk '/^\*\*Parallel bats \(optional\)\.\*\*/{on=1} on&&/^$/{exit} on' "$DEVAGENT_ROOT/README.md" | _n873)"
+    [ -n "$t" ] || { echo "README paragraph not found"; return 1; }
+    [[ "$t" == *"9223372036854775807"* ]]
+    [[ "$t" == *"DEVAGENT_SUITE_JOBS set but empty is refused"* ]]
+    t="$(awk '/^# The optional \[project\.<name>\] suite_jobs key/{on=1} /^# ISSUE PRECEDENCE/{exit} on' \
+        "$DEVAGENT_ROOT/scripts/run-suite.sh" | _n873)"
+    [ -n "$t" ] || { echo "run-suite header paragraph not found"; return 1; }
+    [[ "$t" == *"9223372036854775807"* ]]
+    [[ "$t" == *"DEVAGENT_SUITE_JOBS set but empty is refused"* ]]
+    t="$(awk '/^# suite_jobs:/{on=1} on; /^# suite_jobs = 1$/{exit}' "$DEVAGENT_ROOT/templates/config.toml.skel" | _n873)"
+    [ -n "$t" ] || { echo "config skel paragraph not found"; return 1; }
+    [[ "$t" == *"9223372036854775807"* ]]
+    [[ "$t" == *"set but empty is refused"* ]]
+    cl="$(changelog_text "$DEVAGENT_ROOT")"
+    t="$(printf '%s\n' "$cl" | awk '/^- \*\*Fixed: .*#873/{on=1; print; next} on&&(/^- \*\*/||/^## /){exit} on' | _n873)"
+    [ -n "$t" ] || { echo "no **Fixed: … #873 changelog entry"; return 1; }
+    [[ "$t" == *"must unset it instead"* ]]
+    # The sentence rule: at the default 1 bats gets no --jobs at all, so the entry says
+    # the artifact records the effective value, never that every value reaches --jobs.
+    [[ "$t" == *"records the effective value"* ]]
+    [[ "$t" != *"Every accepted value now reaches bats --jobs"* ]]
+}
+
+@test "#873 empty: suite_jobs = \"\" in config dies before any suite runs, naming the key and the remedy" {
+    local cfg="$HOME/.claude/devagent/config.toml"
+    devagent_config_set "$cfg" "project.$TEST_PROJECT.suite_jobs" ""
+    grep -qx 'suite_jobs = ""' "$cfg"
+    _stub_bats_record_argv
+    _run_rs
+    _refused873
+    [[ "$output" == *"[project.$TEST_PROJECT] suite_jobs"* ]]
+    [[ "$output" == *"empty"* ]]
+    [[ "$output" == *"remove the key"* ]]
+}
+
+@test "#873 shape: an array-of-tables suite_jobs dies as not a value, with no traceback" {
+    # get exits 1 (with a traceback on stderr) and list-keys exits 3 for this spelling
+    # (probed at implement); the decision keys on list-keys' status alone.
+    cat >> "$HOME/.claude/devagent/config.toml" <<EOF
+
+[[project.$TEST_PROJECT.suite_jobs]]
+n = 4
+EOF
+    _stub_bats_record_argv
+    _run_rs
+    _refused873
+    [[ "$output" == *"[project.$TEST_PROJECT] suite_jobs is not a single value"* ]]
+    [[ "$output" != *"is a table"* ]]
+}
+
+@test "#873 stray stderr: a reader that also writes stderr does not refuse an absent key or suite_jobs = 1" {
+    # CONTROL (green at base, where the read discards stderr): guards the hardened read
+    # against capturing stderr into the value. A TAB-bearing key makes `_toml.py dump`
+    # exit 3, so the #1199 run memo is not stored and every read spawns python3. It is
+    # appended LAST, after any set: the _toml.py writer cannot round-trip it.
+    local real_py3 cfg="$HOME/.claude/devagent/config.toml"
+    real_py3="$(command -v python3)"
+    cp "$cfg" "$DEVAGENT_TMP/config.873.base"
+    _tab873() { printf '\n[tabprobe873]\n"a\\tb" = 1\n' >> "$cfg"; }
+    cat > "$DEVAGENT_TMP/binstub/python3" <<EOF
+#!/usr/bin/env bash
+echo 'python3: interpreter notice' >&2
+printf '%s\n' "\$*" >> "$DEVAGENT_TMP/py3.argv"
+exec "$real_py3" "\$@"
+EOF
+    chmod +x "$DEVAGENT_TMP/binstub/python3"
+    # Leg (a): no key.
+    _tab873
+    _run_rs
+    [ "$status" -eq 0 ]
+    # The read path really started a per-key get (no memo), through the noisy stub.
+    grep -q "get .*project\.$TEST_PROJECT\.suite_jobs\$" "$DEVAGENT_TMP/py3.argv"
+    [[ "$output" == *"python3: interpreter notice"* ]]
+    grep -qx 'bats_jobs: 1' "$(_art)"
+    # Leg (b): suite_jobs = 1.
+    rm -f "$(_art)" "$DEVAGENT_TMP/py3.argv"
+    cp "$DEVAGENT_TMP/config.873.base" "$cfg"
+    _set_suite_jobs 1
+    _tab873
+    _run_rs
+    [ "$status" -eq 0 ]
+    grep -q "get .*project\.$TEST_PROJECT\.suite_jobs\$" "$DEVAGENT_TMP/py3.argv"
+    grep -qx 'bats_jobs: 1' "$(_art)"
+}
+
+@test "#873 absent key: the #1199 run memo answers it, and no suite_jobs list-keys starts" {
+    # Reads per key only when the memo cannot answer (a table, an array of tables, or
+    # no live memo: the stray-stderr test above).
+    . "${BATS_TEST_DIRNAME}/lib/python3-spawn-log.bash"
+    python3_spawn_log_install "$DEVAGENT_TMP/binstub" "$DEVAGENT_TMP/py3.log"
+    _run_rs
+    [ "$status" -eq 0 ]
+    grep -qx 'bats_jobs: 1' "$(_art)"
+    grep -q '^py' "$DEVAGENT_TMP/py3.log"   # the shim really saw the run's starts
+    ! grep -q $'list-keys\t.*\tproject\.'"$TEST_PROJECT"$'\.suite_jobs$' "$DEVAGENT_TMP/py3.log" || false
+}
+
 # --- #659: run-suite takes its ISSUE from the argument or the pin, never shared state ---
 #
 # The fixture's SHARED slot (devagent_test_setup) names Issue-1 in BOTH active_issue

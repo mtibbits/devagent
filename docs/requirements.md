@@ -476,6 +476,10 @@ tracker.
   it then syncs the devdoc repository with it (fetch, merge, push, #1148),
   carrying commits it did not make; a failed or skipped sync warns once, is
   shown by the status dashboard, and does not change the close's outcome.
+  After the sync, the step records the close for this host and prints one
+  line per project whose unreviewed closes on this host reach
+  `efficiency_review_every` or include one 21 or more days old; that check
+  never changes the close's outcome (#1169).
   {refines: SR-1}
 
 ### Parking, switching and resuming
@@ -735,6 +739,16 @@ tracker.
   opt-in takes effect only when the issue's tree has a bats or pytest suite
   and the project's MR template has an Evidence block; otherwise devagent logs
   why it was ignored and keeps the default. {refines: SR-18}
+- FR-149: On a machine that names a suite slot directory, a project that
+  opts in runs one heavy suite at a time. Its suite runner, after its local
+  refusals, waits for a held slot up to a configured bound and, if it is
+  still held, refuses having run and written nothing; on any exit it
+  releases the slot, prints how long it waited and held it, and appends one
+  line to the slot's log. A wrapper takes the same slot for any other heavy
+  command and returns that command's exit code. Without the opt-in both run
+  as before, and the wrapper says so in one line. A holder whose heartbeat
+  stops is broken only after a window of the waiter's own polls.
+  {refines: SR-18}
 - FR-96: An unattended sync over every project executes and deletes nothing,
   and leaves pending closeout as checklist state. {refines: SR-13}
 - FR-97: devagent's opt-in hooks deny a reflexive destructive git command on

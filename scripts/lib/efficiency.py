@@ -10,6 +10,7 @@ every host's folder, so hosts that share devDoc share it.
     efficiency.py write  --devdoc <dir> --project <p> --last <N> --figures <file> [--no-calls]
     efficiency.py close  --devdoc <dir> --file <path>
     efficiency.py reopen --devdoc <dir> --file <path>
+    efficiency.py due    --config <file> --state-dir <dir> --project <p> --issue <Issue-N> --scope own|all
 
 Exits: 0 done (or nothing to do), 1 refused or failed, 2 usage.
 """
@@ -40,6 +41,7 @@ def _load(name: str, file: str):
 
 AT = _load("_efficiency_archive", "archive-transcripts.py")         # the host rule and the [archive] table
 DETECT = AT._lib("_efficiency_detect", "statusreport-detect.py")    # the closed-issue rule (completing_cleanup)
+TOML = AT._lib("_archive_toml", "_toml.py")                         # the state-file loader and its transact verb (AT's cached copy)
 
 WINDOW_DAYS = 30
 REPLACE_TRIES = 5
@@ -103,14 +105,17 @@ def archive_dir(table) -> str:
 
 # ---- closed issues -----------------------------------------------------------
 
+def _closed_at(d: Path, now: datetime) -> datetime | None:
+    """d's close stamp (the imported completing_cleanup rule) when within WINDOW_DAYS of now, else None."""
+    ts = DETECT.completion_timestamp(d)
+    return ts if ts and now - ts <= timedelta(days=WINDOW_DAYS) else None
+
+
 def closed_issues(devdoc: Path, now: datetime) -> dict[str, datetime]:
-    """Issue dirs closed by cleanup (the imported completing_cleanup rule) within WINDOW_DAYS of now."""
+    """Issue dirs closed by cleanup within WINDOW_DAYS of now."""
     out = {}
     for d in sorted(Path(devdoc).iterdir()):
-        if not d.is_dir() or not ISSUE_DIR_RE.fullmatch(d.name):
-            continue
-        ts = DETECT.completion_timestamp(d)
-        if ts and now - ts <= timedelta(days=WINDOW_DAYS):
+        if d.is_dir() and ISSUE_DIR_RE.fullmatch(d.name) and (ts := _closed_at(d, now)):
             out[d.name] = ts
     return out
 
@@ -545,6 +550,187 @@ def reopen(devdoc: Path, file: Path, host: str):
         set_status(path, "open")
 
 
+# ---- due (#1169): the review nudge cleanup prints ----------------------------
+
+DUE_TABLE = "efficiency_closed_here"   # [efficiency_closed_here] in <state-dir>/<p>.toml: Issue-N = true
+DUE_AGE_DAYS = 21
+DUE_EVERY_DEFAULT = 10
+DUE_EVERY_MAX = 999_999_999            # 9 digits, the bound --last uses
+DUE_EVERY_RE = re.compile(r"0|[1-9][0-9]{0,8}")
+REVIEW_LAST_DEFAULT = 10               # must equal efficiency.sh's last=10
+ISSUE_ID_RE = re.compile(r"[A-Za-z0-9_-]+")   # the shape state.sh's _state_issue_id_ok checks
+
+
+def _bare(e: Exception) -> str:
+    """An exception's text without a leading "efficiency: " (the due warnings carry their own prefix)."""
+    text = str(e)
+    return text[len("efficiency: "):] if text.startswith("efficiency: ") else text
+
+
+def due_every(table: dict | None) -> int:
+    """[project.<q>].efficiency_review_every: absent 10; an int (not a bool) or a quoted one, 0..999999999."""
+    if not table or "efficiency_review_every" not in table:
+        return DUE_EVERY_DEFAULT
+    v = table["efficiency_review_every"]
+    if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= DUE_EVERY_MAX:
+        return v
+    if isinstance(v, str) and DUE_EVERY_RE.fullmatch(v):
+        return int(v)
+    try:
+        shown = TOML._emit_value(v)
+    except TypeError:
+        shown = f"a {type(v).__name__}"
+    raise Refusal(f"efficiency_review_every must be a whole number from 0 to 999999999 (a quoted one too), "
+                  f"not {shown}")
+
+
+def _due_table(data: dict) -> dict:
+    t = data.get(DUE_TABLE, {})
+    if not isinstance(t, dict):
+        raise Refusal(f"[{DUE_TABLE}] is not a table")
+    return t
+
+
+def due_entries(data: dict) -> list[str]:
+    """The listed ids: keys of [efficiency_closed_here] valued true that a review can cover (Issue-N), sorted."""
+    return sorted(k for k, v in _due_table(data).items() if v is True and ISSUE_DIR_RE.fullmatch(k))
+
+
+def due_junk(data: dict) -> list[str]:
+    """Keys --due never writes (a value other than true, or not an Issue-N id), to prune. A dotted key
+    cannot be addressed through _toml's dotted paths: it is left alone, ignored and never counted."""
+    return sorted(k for k, v in _due_table(data).items()
+                  if (v is not True or not ISSUE_DIR_RE.fullmatch(k)) and "." not in k)
+
+
+def due_classify(devdoc: Path, ids, now: datetime) -> tuple[dict[str, datetime], list[str]]:
+    """(live, stale) over due_entries ids: live holds those _closed_at dates (so a later cleanup_open
+    undoes a close and the newest cleanup wins); stale holds every other id (no dir, no stamp, or older)."""
+    live, stale = {}, []
+    for i in ids:
+        d = Path(devdoc) / i
+        ts = _closed_at(d, now) if d.is_dir() else None
+        if ts:
+            live[i] = ts
+        else:
+            stale.append(i)
+    return live, stale
+
+
+def due_line(q: str, n: int, oldest_days: int) -> str:
+    line = (f"efficiency review due for {q}: {n} issue(s) closed on this host are not yet reviewed, "
+            f"the oldest {max(0, oldest_days)} day(s) ago; run /devagent:efficiency {q}")
+    return line + (f" --last {n}" if n > REVIEW_LAST_DEFAULT else "")
+
+
+def due_record(state: Path, issue: str, stale: list[str]) -> str | None:
+    """Set [efficiency_closed_here].<issue> = true and unset the stale ids, in one locked _toml transact
+    (which keeps its refusal to rewrite a commented file). None on success, else the reason."""
+    if not Path(state).is_file():
+        return f"no state file {state}"    # transact would raise and leave a stray .lock
+    argv = ["transact", str(state), "--set", "bool", f"{DUE_TABLE}.{issue}", "true"]
+    if stale:
+        argv += ["--unset", *[f"{DUE_TABLE}.{s}" for s in stale]]
+    try:
+        rc = TOML.main(argv)
+    except (OSError, ValueError) as e:
+        return f"_toml transact failed: {e}"
+    if rc == 1:
+        return f"{state} holds a comment (see above)"
+    return None if rc == 0 else f"_toml transact exit {rc}"
+
+
+def _devdoc_of(table: dict | None) -> Path:
+    d = (table or {}).get("devdoc_dir")
+    if not isinstance(d, str) or not d:
+        raise Refusal("no devdoc_dir")
+    return Path(os.path.expanduser(d))
+
+
+def _due_record_close(a, projects: dict, now: datetime) -> int:
+    """Record a.issue in a.project's list, pruning stale and junk entries. 0 recorded or skipped, 1 failed.
+    An id that is not Issue-N or Issue-Fork-N (a JIRA key, another dir_prefix) is skipped silently: no
+    review can cover it, and a warning at every close would be one nobody can act on."""
+    p, issue = a.project, a.issue
+    if not ISSUE_DIR_RE.fullmatch(issue):
+        return 0
+    state = Path(a.state_dir) / f"{p}.toml"
+    stale = []
+    if state.is_file():
+        # Accepted race (register L337): stale is decided here, outside the lock, because transact cannot
+        # decide inside it. The only possible loss is an entry another session re-adds, for an id this run
+        # judged stale, between this read and the lock. The closing issue itself is never unset.
+        try:
+            data = TOML._load(state, retry=True)
+            ids = [i for i in due_entries(data) if i != issue]
+            devdoc = _devdoc_of(projects.get(p))
+            if devdoc.is_dir():
+                stale = due_classify(devdoc, ids, now)[1]
+            stale += [k for k in due_junk(data) if k != issue]
+        except (Refusal, OSError, ValueError) as e:
+            warn(f"efficiency: --due: {p}: stale entries not pruned: {_bare(e)}")
+            stale = []
+    reason = due_record(state, issue, stale)
+    if reason is None:
+        return 0
+    warn(f"efficiency: --due: {issue} not recorded for {p}: {reason}")
+    return 1
+
+
+def _due_count(q: str, table: dict | None, state_dir: Path, host: str, now: datetime) -> str | None:
+    """q's due line, or None. Reads q's list first: a project with no entries is skipped unread."""
+    state = Path(state_dir) / f"{q}.toml"
+    if not state.is_file():
+        return None
+    ids = due_entries(TOML._load(state, retry=True))
+    if not ids:
+        return None
+    every = due_every(table)
+    if every == 0:
+        return None
+    devdoc = _devdoc_of(table)
+    if not devdoc.is_dir():
+        raise Refusal(f"devdoc_dir {devdoc} is not a directory")
+    live, _stale = due_classify(devdoc, ids, now)
+    # coverage only removes entries, so a project not due before it is not due after: skip the scan
+    if len(live) < every and (not live or (now - min(live.values())).days < DUE_AGE_DAYS):
+        return None
+    done = covered(reviews(devdoc, host))
+    counted = [ts for i, ts in live.items() if i not in done]
+    if not counted:
+        return None
+    n, oldest = len(counted), (now - min(counted)).days
+    return due_line(q, n, oldest) if n >= every or oldest >= DUE_AGE_DAYS else None
+
+
+def cmd_due(a, now) -> int:
+    if not ISSUE_ID_RE.fullmatch(a.issue):   # belt and braces: efficiency.sh checks first
+        warn(f"efficiency.sh: --due needs an issue id of letters, digits, _ and -: '{a.issue}'")
+        return 2
+    try:
+        config = TOML._load(Path(a.config), retry=True)
+    except (OSError, ValueError) as e:
+        raise Refusal(f"efficiency: --due: cannot read {a.config}: {e}") from None
+    table = config.get("project")
+    projects = {k: v for k, v in table.items() if isinstance(v, dict)} if isinstance(table, dict) else {}
+    # The close is recorded before any efficiency_review_every read: a bad or 0 value never blocks it.
+    rc = _due_record_close(a, projects, now)
+    try:
+        _table, host = _host()
+    except Refusal as e:
+        warn(f"efficiency: --due: nothing counted: {_bare(e)}")
+        return 1
+    for q in ([a.project] if a.scope == "own" else sorted(projects)):
+        try:
+            line = _due_count(q, projects.get(q), Path(a.state_dir), host, now)
+        except (Refusal, OSError, ValueError, KeyError) as e:
+            warn(f"efficiency: --due: {q} not counted: {_bare(e)}")
+            continue
+        if line:   # printed only once the project has been read whole (register L343)
+            print(line)
+    return rc
+
+
 # ---- CLI -----------------------------------------------------------------------
 
 def _open_refusal(r: Review, project: str) -> Refusal:
@@ -641,6 +827,12 @@ def _parser():
         s.add_argument("--file", type=Path, required=True)
     sub.choices["close"].add_argument("--check", action="store_true",
                                       help="run the close checks and print the path; change nothing")
+    d = sub.add_parser("due")
+    d.add_argument("--config", type=Path, required=True)
+    d.add_argument("--state-dir", type=Path, required=True)
+    d.add_argument("--project", required=True)
+    d.add_argument("--issue", required=True)
+    d.add_argument("--scope", choices=("own", "all"), required=True)
     return ap
 
 
@@ -651,7 +843,8 @@ def main(argv, now: datetime | None = None) -> int:
         return 2 if e.code else 0
     now = now or datetime.now(timezone.utc)
     try:
-        return {"check": cmd_check, "write": cmd_write, "close": cmd_close, "reopen": cmd_reopen}[a.cmd](a, now)
+        return {"check": cmd_check, "write": cmd_write, "close": cmd_close, "reopen": cmd_reopen,
+                "due": cmd_due}[a.cmd](a, now)
     except Refusal as e:
         print(str(e), file=sys.stderr)
         return 1

@@ -2,7 +2,7 @@
 # SIBLING: tests/prompt-size-canary.bats (#531) guards the other per-invocation
 # prompt files (agents/*.md, checking-command wrappers, capture/ship skills) on
 # this SAME frontmatter-stripped-body measure. This file keeps next.md's own
-# tight 2,709/800 pins (its proven-doubler history earns them); do not merge.
+# tight 2,923/800 pins (its proven-doubler history earns them); do not merge.
 #
 # #439 size canary: next.md doubled in three weeks (2,961 → 5,659 chars,
 # 06-18 → 07-10) before the thinning; the operative body of its successor
@@ -20,9 +20,13 @@
 # QUESTION: are stops too, and the session never runs the printed Finish: line),
 # which must load on every invocation for the same reason: measured body after
 # #1244 = 2669 chars (+129); ceiling = 2580 + 129 = 2709.
+# #1169 added the efficiency-due relay line (an efficiency review due for … line is
+# information; repeat it word for word, run nothing; an efficiency warning after the close
+# never re-runs cleanup), which must load on every invocation: measured body before
+# #1169 = 2700 chars, after = 2914 (+214); ceiling = 2709 + 214 = 2923.
 # The floor is an ANTI-VACUOUS guard, not a contract guard: it catches a
 # missing/emptied file (0 chars would otherwise satisfy the ceiling), but at a
-# 2669-char body it only fires once ~70% of the text is gone. The contracts themselves are pinned by the
+# 2914-char body it only fires once ~70% of the text is gone. The contracts themselves are pinned by the
 # #125/#116 literal greps in tests/command-usage-docs.bats.
 
 . "${BATS_TEST_DIRNAME}/lib/hermetic-env.bash"
@@ -34,11 +38,11 @@ SKILL="$REPO/skills/next/SKILL.md"
   [ -f "$SKILL" ]
 }
 
-@test "operative body (frontmatter-stripped) is 800..2709 chars (#439, #782, #962, #1244)" {
+@test "operative body (frontmatter-stripped) is 800..2923 chars (#439, #782, #962, #1244, #1169)" {
   # Body-side complement of the frontmatter extractor idiom in
   # tests/lib/skill-fixture-check.sh (`next` skips the --- delimiters).
   body_chars="$(awk '/^---$/{c++; next} c>=2{print}' "$SKILL" | wc -c)"
   echo "body_chars=$body_chars" >&2
-  [ "$body_chars" -le 2709 ]
+  [ "$body_chars" -le 2923 ]
   [ "$body_chars" -ge 800 ]
 }

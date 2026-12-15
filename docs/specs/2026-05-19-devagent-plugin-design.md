@@ -277,6 +277,7 @@ branch_prefix_map = { bug = "fix", feature = "feat", docs = "docs", perf = "perf
 # merge_checks   = "required"            # #885: or "if-present" for a repo without CI (§6.3 row 20)
 # required_checks = ["Git Bash tagged files"]  # #1097: CI checks step 20 merges only on success
 # required_checks_paths = ["scripts/ci/"]      # #1097: more self-certifying paths
+# efficiency_review_every = 10           # #1169: cleanup's efficiency-due threshold; 0..999999999, 0 = off (closes still recorded); no [defaults] layer
 
 [project.volk.permissions]
 push_mr            = true
@@ -442,7 +443,20 @@ updated_at     = "2026-05-19T14:32:00-04:00"
 [parked]                                  # explicitly parked, distinct from idle
 "Issue-Fork-12" = true
 "Issue-203"     = true
+
+[efficiency_closed_here]                  # #1169: issues cleanup closed on this host
+"Issue-670" = true
 ```
+
+`[efficiency_closed_here]` holds boolean-true keys like `[parked]`: the
+issues this host's cleanup closed, which an efficiency review has not
+necessarily covered yet. Only `efficiency.sh <project> --due <issue>` writes
+it, in one `transact` that adds the closing issue and prunes entries with no
+close stamp or one older than 30 days. Other projects' `--due` runs read it
+lock-free, with the Windows sharing retry. A project is due when its counted
+entries reach `[project.<name>].efficiency_review_every` (default 10, 0 = no
+line; a per-project key with no `[defaults]` layer) or one closed 21 or more
+days ago.
 
 Parked issues are represented as boolean-true keys under a `[parked]`
 table rather than a TOML array. Rationale: per-issue add/remove is a
@@ -1890,7 +1904,7 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 | 21 | `/devagent:updatewbs` | skill | alias to `/devagent:wbs update` |
 | 22 | `/devagent:impact` | skill | `core-impact` — quantify and record |
 | 23 | `/devagent:lessonslearned` | skill | `core-lessons-learned` |
-| 24 | `/devagent:cleanup` | script | `cleanup.sh` — restore tree, commit devdoc and sync it with origin (#1148), clear `active_issue`; drains pending pothole promotions (#586); on a oneshot-tier issue refuses before any side effect when `oneshot-zerodiff.sh` reports the tree carries unpublished change or cannot classify it (#595); restores the tree with `git checkout --no-overwrite-ignore`, so it refuses, row unmarked and nothing recorded, when the base branch tracks an ignored file in `source_dir` (#1075); runs `archive-transcripts.sh --if-configured` when `[archive].transcripts_dir` is set, non-fatal (#731); inside the same gate, when `<devagent_home>/actuals.json` is stale, starts `actuals.sh --if-stale` detached and does not wait (#735) |
+| 24 | `/devagent:cleanup` | script | `cleanup.sh` — restore tree, commit devdoc and sync it with origin (#1148), clear `active_issue`; drains pending pothole promotions (#586); on a oneshot-tier issue refuses before any side effect when `oneshot-zerodiff.sh` reports the tree carries unpublished change or cannot classify it (#595); restores the tree with `git checkout --no-overwrite-ignore`, so it refuses, row unmarked and nothing recorded, when the base branch tracks an ignored file in `source_dir` (#1075); runs `archive-transcripts.sh --if-configured` when `[archive].transcripts_dir` is set, non-fatal (#731); inside the same gate, when `<devagent_home>/actuals.json` is stale, starts `actuals.sh --if-stale` detached and does not wait (#735); after the sync, runs `efficiency.sh <project> --due <issue>`, which records the close in `[efficiency_closed_here]` and prints one `efficiency review due for …` line per due project, non-fatal (#1169) |
 
 **Numbering & naming.** Step numbers are POSITIONS, not permanent IDs — assigned once, in the standard template's execution order, so the checklist's FILE order and its numbers agree by construction (#558). Numbered 0–24 top-to-bottom: 25 numbered step commands, 22 of them mandatory, with research (1), spike (3), and mergetoall (19) optional and off by default. Reduced tiers show a monotonic SUBSET with gaps — numbering is global, never per-tier, so step identity survives across templates. Inserting a future step renumbers the templates, the number-keyed logic sites, and the doc surface (~200 files); that cost is accepted deliberately (#558 D2) in exchange for a checklist a new reader can follow top-to-bottom. The research STEP (the `research: required` flag, this row) is DISTINCT from the research checklist TEMPLATE (`checklist_template = research`, a research-shaped issue type) — the flag flips a row; the template selects a whole checklist.
 
@@ -2031,7 +2045,7 @@ omits.
 | `/devagent:template list\|show <name>` | Inspect resolved artifact templates |
 | `/devagent:sync [project\|--all]` | Async merge detection; transitions issues whose MRs were merged outside our session, unblocks `[?]` closeout steps, and prints a `CLOSEOUT:` nudge routing to `/devagent:next --auto` (#363; executes no closeout steps itself) |
 | `/devagent:statusreport [project]` | Generates status report, advances pin, commits to devdoc |
-| `/devagent:efficiency [project] [--last N] \| [project] --close <file>` | Writes a per-host review of the uncovered closed issues' per-step figures (`EfficiencyReviews/<host>/<date>.md`, #1168), has `core-efficiency` answer its four Findings questions, then `--close` checks them, marks the review closed and commits it to devdoc |
+| `/devagent:efficiency [project] [--last N] \| [project] --close <file>` | Writes a per-host review of the uncovered closed issues' per-step figures (`EfficiencyReviews/<host>/<date>.md`, #1168), has `core-efficiency` answer its four Findings questions, then `--close` checks them, marks the review closed and commits it to devdoc; cleanup runs `efficiency.sh <project> --due <issue>` (#1169) |
 | `/devagent:wbs <init\|update\|order\|exclude\|show>` | WBS authoring/render (see §13) |
 | `/devagent:portfolio [--out PATH \| --ready]` | Writes one portfolio JSON document over every configured project's WBS, with a parse report; `--ready` prints the ready leaves of every project instead; read-only (see §13.4) |
 | `/devagent:milestones [project] [--issue <issue> [--origin\|--fork] \| --all] [--json]` | Prints each issue's dated milestones (tracker opened/closed, linked MRs opened/merged, checklist steps, parks, revisions) and spans; read-only (see §13.5) |
@@ -3770,8 +3784,10 @@ variable the table exists to supply). The artifact gains a trailing
 values, since the block is quoted into MR bodies — appended after `python:` so every
 prefix-anchored consumer of `head:`/`tree:`/`bats:`/`pytest:` is unmoved.
 
-Since #593 the optional `[project.<name>]` `suite_jobs` key (integer ≥ 1,
-default 1) runs bats test FILES N at a time — `bats --tap --jobs N
+Since #593 the optional `[project.<name>]` `suite_jobs` key (integer 1 to
+9223372036854775807, 2^63-1 since #873: the largest value the runner's `[ -gt ]`
+compares as a number, so the bound keeps `bats_jobs:` true and is not a resource
+limit; default 1) runs bats test FILES N at a time — `bats --tap --jobs N
 --no-parallelize-within-files tests/` — with `DEVAGENT_SUITE_JOBS` as the
 one-run override (the `analyze_timeout` / `DEVAGENT_ANALYZE_TIMEOUT` shape),
 scrubbed from both suite children like the #240 session pins so a test that
@@ -3779,7 +3795,9 @@ itself invokes the runner cannot inherit it. Tests inside a file still run in
 order: the safety audit is at FILE granularity, the granularity that runs, and
 at that granularity "keep this one file serial" has no mechanism (bats 1.10.0
 offers a per-file WITHIN-file opt-out only) — the serial unit is the whole
-suite. The value is validated before either suite runs, and N > 1 first proves
+suite. The value is validated before either suite runs, and since #873 a set-but-empty
+`DEVAGENT_SUITE_JOBS`, a `suite_jobs` table, an empty string and a key that is not a
+single value each die by name rather than reading as unset or absent; N > 1 first proves
 GNU parallel is on PATH by its `--version` banner — bats 1.10.0's own probe is
 miswired, so an absent binary would otherwise surface inside the TAP stream as
 `parallel: command not found` and be reported as a truncated suite; the die
@@ -3793,6 +3811,37 @@ parallel run is distinguishable from a serial one and every prefix-anchored
 consumer stays unmoved (`^bats:` cannot match `bats_jobs:`). Position is never
 contractual: a consumer anchors on a line's prefix, never on its line number, so
 the next line appended moves nothing.
+
+Since #1278 a machine can run one heavy suite at a time. `[defaults] suite_slot_dir`
+names the slot's directory (absent: no slot anywhere, and every run is unchanged),
+`[project.<name>] suite_slot = true` opts a project in (a TOML boolean; a `[defaults]
+suite_slot` and a non-boolean are refused even with the slot off), and `[defaults]
+suite_slot_wait_secs` (0-86400, default 7200, 0 = one attempt) bounds the wait. Two
+environments on one machine share the slot by naming the same physical directory.
+The slot is a directory lock, `<dir>/suite.lock`, made by `mkdir(2)` through python3
+(uutils' `mkdir` lets two racing calls both succeed, #1009), holding a `holder` record
+(`token pid env project issue cmd start`) for messages only and a `beat` that a child
+rewrites every 30 s while the holder lives. The child closes every inherited fd above 2
+and holds 0-2 on `/dev/null`, so no `$( … )` caller or bats waits on it (#1213). A
+waiter polls every 30 s and breaks the slot only after ten consecutive polls of its own
+in which the beat's mtime did not move; a poll gap over twice the interval restarts the
+count, and no pid or clock is compared across environments. The break runs under a
+second lock, `suite.lock.break`, re-checks the watched beat and token, and removes only
+`holder`, `beat` and the directory, naming any other file it finds instead. Symbolic
+links at the lock, the break lock, `beat` or `slot.log` are refused. A wait past the
+bound refuses with SUITE SLOT BUSY, having run and written nothing. `run-suite.sh` takes
+the slot after its local refusals and before the HEAD read, and releases it in its one
+EXIT handler; `scripts/suite-slot.sh run [--project <p>] [--] <command> [<arg>…]` takes
+it for any other heavy run and returns the command's exit code (64 usage, 75 busy, 78
+refused), and with the slot off it runs the command after one `off` note. The holder
+exports `DEVAGENT_SUITE_SLOT_TOKEN`, which is in `SUITE_CHILD_UNSET`; a run started
+with the holder's token takes the slot once, without waiting or releasing. At release
+the holder prints `<script>: suite slot: waited <w>s, held <h>s` and appends a
+tab-separated `held` line (`start end waited_s held_s project issue cmd env`) to
+`<dir>/slot.log`; a breaker appends a `broken` line. The suite-count artifact gains no
+line. The timing seams (`DEVAGENT_SUITE_SLOT_BEAT_SECS`, `…_POLL_SECS`,
+`…_STALE_POLLS`, `…_NOTE_SECS` and the others `tests/README.md` lists) are read only
+when `DEVAGENT_SUITE_SLOT_TEST_SEAMS=1`; production ignores them.
 
 Since #1265 every run that starts a suite appends one line to
 `<issue-dir>/analysis/suite-runs.log`, on every project:
