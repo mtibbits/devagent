@@ -260,3 +260,92 @@ CP="$R/skills/core-prune/SKILL.md"
   _has "$PR" 'every triage section has no `[defer]` item'
   _has "$CP" 'every triage section has no `[defer]` item'
 }
+
+# ---- Task 6: spec, requirements, README, site, changelog ---------------------
+
+SPEC="$R/docs/specs/2026-05-19-devagent-plugin-design.md"
+REQ="$R/docs/requirements.md"
+SITE="$R/docs-site/workflow.md"
+README="$R/README.md"
+OQ="$R/skills/next/references/operator-questions.md"
+
+# _spec52: spec §5.2, joined to one line.
+_spec52() { awk '/^### 5\.2 /{on=1} /^### 5\.3 /{on=0} on' "$SPEC" | tr -s '[:space:]' ' '; }
+
+@test "spec 5.2: the redraft entry and the #930 sentence" {
+  local s
+  s="$(_spec52)"
+  grep -qF '**The re-draft (#929).**' <<< "$s"
+  grep -qF 'scripts/redraft.sh' <<< "$s"
+  grep -qF 'redraft: run <R>: plan saved as analysis/<file>; draft, scope and improve pending' <<< "$s"
+  grep -qF '#930' <<< "$s"
+  grep -qF 'review and redmr' <<< "$s"
+}
+
+@test "spec 5.2: the redraft name is reserved and its two gates are stated" {
+  local s
+  s="$(_spec52)"
+  grep -qF 'step names grant, round and redraft' <<< "$s"
+  grep -qF 'can only make a run full' <<< "$s"
+  grep -qF -- '--saved' <<< "$s"
+  grep -qF 'short-circuit' <<< "$s"
+  grep -qF 'improve-run<N>.md' <<< "$s"
+  grep -qF 'imPlan-run<N>.md' <<< "$s"
+  grep -qF -- '-r<N>' <<< "$s"
+}
+
+@test "spec 6.3: the improve row names the loop and the ruling's date" {
+  local row
+  row="$(grep -E '^\| 5 \| `/devagent:improve`' "$SPEC")"
+  grep -qF 'fix-and-recheck' <<< "$row"
+  grep -qF '2026-11-08' <<< "$row"
+  grep -qF '§5.2' <<< "$row"
+}
+
+@test "spec 7.6: improve's standing answer and the guards name redraft" {
+  local s g
+  s="$(awk '/^### 7\.6 /{on=1} /^### 7\.7 |^## 8\. /{on=0} on' "$SPEC" | tr -s '[:space:]' ' ')"
+  grep -qF '**Improve rounds (#929, operator ruling of 2026-11-08).**' <<< "$s"
+  grep -qF 'three rounds' <<< "$s"
+  grep -qF 'Improvements (revision N)' <<< "$s" || grep -qF 'Scope evaluation (revision N)' <<< "$s"
+  g="$(grep -A8 '^\*\*Guards (#963).\*\*' "$SPEC" | tr -s '[:space:]' ' ')"
+  grep -qF 'redraft' <<< "$g"
+  grep -qF 'redraft.sh' "$SPEC"
+  grep -qF 'checklist-{init,advance,mark,log,round,stuck,unstuck}.sh' "$SPEC"
+  grep -qE '├── redraft\.sh|redraft\.sh \(#929' "$SPEC"
+}
+
+@test "requirements and the site describe rounds, not the ten-bug halt" {
+  local fr row
+  fr="$(awk '/^- FR-21:/{on=1; print; next} on && /^- FR-/{exit} on' "$REQ" | tr -s '[:space:]' ' ')"
+  grep -qF 'rounds' <<< "$fr"
+  grep -qF 'three' <<< "$fr"
+  row="$(grep -E '^\| 5 +\| `improve`' "$SITE")"
+  grep -qF 'rounds' <<< "$row"
+  _lacks "$REQ" 'more than 10 bugs'
+}
+
+@test "requirements: FR-37, FR-123, FR-124 describe the improve class and rounds" {
+  local f
+  f="$(awk '/^- FR-37:/{on=1; print; next} on && /^- FR-|^#/{exit} on' "$REQ" | tr -s '[:space:]' ' ')"
+  grep -qF 'improve report' <<< "$f"
+  f="$(awk '/^- FR-123:/{on=1; print; next} on && /^- FR-|^#/{exit} on' "$REQ" | tr -s '[:space:]' ' ')"
+  grep -qF '#929' <<< "$f"
+  f="$(awk '/^- FR-124:/{on=1; print; next} on && /^- FR-|^#/{exit} on' "$REQ" | tr -s '[:space:]' ' ')"
+  grep -qF 'improve' <<< "$f"
+  grep -qF '#929' <<< "$f"
+  grep -qF '#930' <<< "$f"
+}
+
+@test "README names redraft.sh; the hold-guarded lists name redraft" {
+  grep -qF 'redraft.sh' "$README"
+  tr -s '[:space:]' ' ' < "$README" | grep -qF 'checklist-unstuck, stuck, checklist-stuck, redraft)'
+  tr -s '[:space:]' ' ' < "$README" | grep -qF 'refuses the step names `grant`, `round` and `redraft`'
+  tr -s '[:space:]' ' ' < "$OQ" | grep -qF 'stuck, checklist-stuck and redraft exit `operator-question`'
+}
+
+@test "changelog.d/929.md is the fragment for this issue" {
+  [ -s "$R/changelog.d/929.md" ]
+  grep -qF '#929' "$R/changelog.d/929.md"
+  grep -qF 'redraft.sh' "$R/changelog.d/929.md"
+}

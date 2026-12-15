@@ -196,7 +196,10 @@ All commands live under the `/devagent:` namespace.
 ### Checklist primitives
 Low-level building blocks the workflow commands use; you rarely call them
 directly. `checklist-init`, `checklist-mark`, `checklist-advance`,
-`checklist-log`, `checklist-stuck`, `checklist-unstuck`.
+`checklist-log`, `checklist-stuck`, `checklist-unstuck`. Two scripts with no
+slash command sit beside them: `scripts/checklist-round.sh`, the round counter
+of the fix-and-recheck loops (#1297), and `scripts/redraft.sh`, improve's
+re-draft and its saved copies (#929).
 
 > The 25 numbered step commands above (22 mandatory + the optional `1 research`,
 > `3 spike`, and `19 mergetoall` steps), plus `next` / `revise` / `comments`, together with the tables in this
@@ -245,7 +248,7 @@ STUCK, the step `[?]`, the issue parked, one `hold` line — and
 table) until the answer is recorded. Rules for the session:
 `skills/next/references/operator-questions.md`. While an issue is held, the
 commands that could undo the hold (pull, switch, resume, revise, unstuck,
-checklist-unstuck, stuck, checklist-stuck) refuse it with the same exit, sync
+checklist-unstuck, stuck, checklist-stuck, redraft) refuse it with the same exit, sync
 leaves its held row `[?]`, reap skips it, and `/devagent:portfolio --ready`
 leaves it out (#963). The operator answers with `/devagent:answer <project> <issue> [NN] [<option-id>] [--text-file <path>]`:
 it records the reply in the question's `## Answer` block, performs the chosen
@@ -266,9 +269,10 @@ it), the operator answers with
 `/devagent:answer <project> --capture <slug> [NN] [<option-id>]`, and
 `/devagent:file` does not file the capture until the question is done. An
 option tagged `[grant: <scope> +<N>]` grants more rounds to a capped loop when
-the operator chooses it: only the answer writes the grant line,
-`checklist-log` refuses the step names `grant` and `round`, and
-`scripts/checklist-round.sh` is the only writer of `round` lines.
+the operator chooses it — improve's cap question offers `[grant: improve +3]`
+(#929) — only the answer writes the grant line, `checklist-log` refuses the
+step names `grant`, `round` and `redraft`, `scripts/checklist-round.sh` is the
+only writer of `round` lines, and `scripts/redraft.sh` of `redraft` lines.
 
 **What waits on the operator (#1244).** `/devagent:where` and
 `/devagent:status` list it for the active issue and for each parked one:

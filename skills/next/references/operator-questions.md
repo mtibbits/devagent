@@ -124,8 +124,8 @@ recorded (`/devagent:answer`):
   `/devagent:next` writes it too.
 
 The commands that could undo the hold refuse it (#963): pull, switch, resume,
-revise (with or without `--retier`), unstuck, checklist-unstuck, stuck and
-checklist-stuck exit `operator-question`, change nothing, and print the STUCK
+revise (with or without `--retier`), unstuck, checklist-unstuck, stuck,
+checklist-stuck and redraft exit `operator-question`, change nothing, and print the STUCK
 path and its answer line. Treat that exit like `/devagent:next`'s: relay and
 stop. Sync leaves the held row `[?]`, reap skips the question STUCK, and
 `/devagent:portfolio --ready` does not offer the issue.
@@ -313,7 +313,7 @@ id and `(recommended)` and before its text:
 When the operator chooses the option, the answer writes the grant: one
 `grant:` entry in the issue's checklist log, or one line of the capture's
 `grants.log`. Nothing else may write one. Never write a grant yourself, with
-`checklist-log.sh` (it refuses the step names `grant` and `round`, exit `2`)
+`checklist-log.sh` (it refuses the step names `grant`, `round` and `redraft`, exit `2`)
 or by editing either file, and never record an option the operator did not
 choose. The granted total is read by the step's script through
 `question_grant_total` (spec §5.2); do not count the lines yourself.

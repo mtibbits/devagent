@@ -184,6 +184,7 @@ devAgent/
 │   │   wbs-estimate.sh (#754; lib/wbs-estimate.py) — the step-7 copy onto the WBS leaf (§13.8), ...
 │   ├── analyze-static.sh    # wraps existing static_analysis_diff.py
 │   ├── analyze-sanitizers.sh
+│   ├── redraft.sh           # #929: improve's re-draft, --save, --saved, --adopt (§5.2)
 │   └── checklist-{init,advance,mark,log,round,stuck,unstuck}.sh
 ├── templates/               # plugin-shipped default artifacts
 │   ├── coding_standards.md
@@ -1326,8 +1327,37 @@ writes it, and the counter only reads it) or `revise` (a new revision block:
 `revise.sh` writes one on each of its two paths), with any message. So the
 next run is full before the scope's first run, after a re-draft, in a new
 revision block, and after a clean run. A marker changes the kind only, never N
-or A, so a marker read in error can only make a run full. A revision block
-opened by hand, with no `revise` entry, is not seen.
+or A, so a marker read in error can only make a run full. A `redraft` marker
+also gates two things the re-draft does (below): `redraft.sh --saved` and the
+re-draft's short-circuit read it, and `checklist-log.sh` reserves the name, so
+only `redraft.sh` writes one. A revision block opened by hand, with no
+`revise` entry, is not seen.
+
+**The re-draft (#929).** `scripts/redraft.sh <project> <issue>` sends a plan
+whose improve run tripped back to draft. It saves the plan as
+`analysis/<date>-imPlan-run<R>-redraft.md` (R the tripped run), sets draft,
+scope and improve pending, resets the issue's step pointer (with
+`pending_comments_file` for a revision past the first), and appends one Log
+entry under the reserved step name `redraft`:
+
+    - <YYYY-MM-DD HH:MM>  redraft: run <R>: plan saved as analysis/<file>; draft, scope and improve pending
+
+It refuses, exit 2 as `redraft.sh: refused (<id>): <rule>`, with nothing
+written: when the last improve round is not tripped, when improve is not the
+current step (draft or scope after an interrupted re-draft is allowed), and
+when the issue is held or stalled. When the Log already has the run's
+`redraft` entry it writes nothing and prints the saved path: the
+short-circuit. `--save` writes the byte-exact copy
+`analysis/<date>-imPlan-run<R>.md` a fixed plan's re-check compares against;
+`--saved` tells draft whether the existing plan is the one a completed
+re-draft saved (exit 0), an unfinished re-draft's (3), or neither (1); and
+`--adopt <candidate> <R> <pass|reject>` renames improve's staged report to
+`analysis/<date>-improve-run<R>.md`, or to the rejected archive. Improve's
+files carry `-run<N>` in their names (`improve-run<N>.md`,
+`imPlan-run<N>.md`); a legacy `-r<N>` file is ignored, because nothing
+recorded a round for it and reading it as one would count a run that never
+ran. The improve loop that calls all of this is §6.3's step 5. The review and
+redmr loops, and their lint strictness, arrive with #930.
 
 **The subject** is what `unchanged` compares: a hash of what the run checked.
 The script computes it, and `--subject` is refused for improve, review and
@@ -1484,7 +1514,7 @@ could undo the hold refuse it through one guard, `hold_guard` (which calls
 `hold_refuse`) in `scripts/lib/checklist.sh`: pull (after its trust and quarantine checks,
 before any fetch), switch (a held target, before the park), resume, revise
 (with or without `--retier`), unstuck and checklist-unstuck (even with a `[!]`
-in an older revision block), stuck and checklist-stuck. Each changes nothing,
+in an older revision block), stuck and checklist-stuck, and redraft (#929). Each changes nothing,
 prints the STUCK path and its answer line (for an answered STUCK, the finish
 line of "Open, unfinished, done" below, which ends `--finish`), and exits
 `operator-question` (§3.8). sync
@@ -1839,7 +1869,7 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 | 2 | `/devagent:draft` | skill | `superpowers:writing-plans` (inline) or a dispatched planner (the `devagent:plan-drafter` agent, #1221) per the #284 contract; writes `imPlan.md`; triggers `on_draft_start`; superpowers absent ⇒ built-in template-contract fallback + nudge (#541) |
 | 3 | `/devagent:spike` | command | **OPTIONAL, off by default** — the post-draft spike step, flow-order between 2 and 4. Ships `[-]` in checklist-standard/perf; flipped by `spike: required` in `## Workflow flags` (pull.sh table-driven flip) or a manual escape-hatch flip. Runs the plan's `## Load-bearing unknowns` in a THROWAWAY worktree cut at the RESOLVED baseline (`scripts/spike.sh create|teardown`; never the issue branch, never HEAD — #72), records per-unknown VERIFIED/FALSIFIED/INCONCLUSIVE verdicts with evidence in `spike.md`, and destroys the worktree + temp branch on completion AND failure. Spike code is evidence, never product; a FALSIFIED core bet routes back to draft via `revise`. `scripts/spike.sh` is a helper the command calls, not this row's entry point, so `next.sh` dispatches the row skill-backed (#812). |
 | 4 | `/devagent:scope` | skill | `core-scope` — 6-question evaluation, edits imPlan |
-| 5 | `/devagent:improve` | skill | `core-improve` (fork → `devagent:plan-improver`, #527) — bugs, side effects, ambiguities; the #286 pothole tripwire lives in the agent, which self-resolves the register |
+| 5 | `/devagent:improve` | skill | `core-improve` (fork → `devagent:plan-improver`, #527) — bugs, side effects, ambiguities; the #286 pothole tripwire lives in the agent, which self-resolves the register. A run that finds more than ten bugs starts the fix-and-recheck loop (#929, operator ruling of 2026-11-08): the session fixes the plan and the checker re-checks it, three rounds plus grants, counted by `checklist-round.sh` (§5.2), with a re-draft by `redraft.sh` when a finding overturns the approach; the operator is asked at the cap, on no change, or on a finding that needs an AC or scope change (§7.6) |
 | 6 | `/devagent:prune` | skill | `core-prune` — moves extras to `imPlan-potentialFutureEnhancements.md` |
 | 7 | `/devagent:tighten` | skill | `core-tighten` — final review pass on pruned plan |
 | 8 | `/devagent:branch` | script + skill | `branch.sh` (prefix from `branch_prefix_map`); `superpowers:using-git-worktrees` |
@@ -4460,6 +4490,18 @@ The readers, the door and the stops (§5.3, §7.2) take any record with a
 `## Answer` block and a `Done:` line as the operator's; nothing checks who
 wrote it. Like the guards (§5.3), they keep a model from asking or acting
 twice by accident; they are not a security boundary.
+
+**Improve rounds (#929, operator ruling of 2026-11-08).** Improve's ten-bug
+halt is a standing answer: a run that finds more than ten bugs is a tripped
+round, the session fixes the plan, and the checker re-checks the fixed plan,
+for three rounds plus the operator's grants (§5.2). A finding that overturns
+the approach sends the plan back to draft (`redraft.sh`); draft then
+overwrites the plan the re-draft saved with no prompt, and scope appends
+`## Scope evaluation (revision N)` with no prompt. Prune reads every triage
+section. The limit is the cap or no change: improve asks whether to grant
+three more rounds (`[grant: improve +3]`), re-draft, continue to prune with
+the open findings deferred, or abort. A finding that only an AC or scope
+change can resolve is asked about at once, never fixed silently.
 
 ## 8. Permission gates
 

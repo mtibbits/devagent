@@ -30,7 +30,7 @@ Rows in execution order.
 | 2  | `draft` | Plan | Draft the implementation plan | A written plan is cheaper to fix than code, and it gives every later check something to check against. |
 | 3  | `spike` | Plan | _(optional, off by default)_ Run the plan's load-bearing bets in a throwaway worktree; record verdicts | A quick throwaway test of the plan's riskiest guess shows whether the plan stands before anything is built on it. |
 | 4  | `scope` | Plan | Structured scope evaluation appended to the plan | Asking whether the plan does too much or too little catches scope creep before any work is done. |
-| 5  | `improve` | Plan | Fresh-context check for latent bugs, side effects, and ambiguities | A fresh reader with none of the author's assumptions looks for bugs in the plan, where they are cheapest to fix. |
+| 5  | `improve` | Plan | Fresh-context check for latent bugs, side effects, and ambiguities; more than ten bugs starts fix-and-recheck rounds (three, then the operator is asked) | A fresh reader with none of the author's assumptions looks for bugs in the plan, where they are cheapest to fix. |
 | 6  | `prune` | Plan | Move non-load-bearing items to the future-enhancements file | Moving the nice-to-haves out of the plan keeps the change small enough to review well. |
 | 7  | `tighten` | Plan | Final pre-implementation review: lock ordering, paths, and test plan | Locking the order, the files and the tests means the build follows a fixed plan, not a moving one. |
 | 8  | `branch` | Build | Create the issue branch from the configured baseline (without a worktree, a revision's re-run checks out the recorded branch) | Its own branch keeps each issue's change apart from everything else. |
