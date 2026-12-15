@@ -956,9 +956,10 @@ _stub_bad_parallel() { devagent_stub parallel '' 1; }
 # read from the script (a check that shares its source with the value is a tautology).
 # Fail-closed legs assert in the #593 order (_refused873): no bats argv first (red at
 # its first line at base, Issue-123), then no artifact, the status and that no reader
-# stderr was spliced into the output; then the message. Tests 1, 2, 12 and 13 are
-# CONTROLS (green at base by construction); the rest are born red. The two PREFIX legs
-# (review, 2026-12-15) came after the red run: B+3 is red at base, B-8 is a control.
+# stderr was spliced into the output; then the message. Five legs are CONTROLS, green
+# at base by construction: B from the env, B from config, B-8 (the prefix accept side),
+# the stray-stderr reader and the memo-answered absent key. The other ten are born red
+# (analysis/2026-12-15-873-red-legs-final.txt: this file against the base script).
 
 # _refused873 — the fail-closed legs, negative first (bats never ran, no artifact),
 # then the status and no reader stderr spliced into the message.
@@ -1152,6 +1153,7 @@ EOF
     cat > "$DEVAGENT_TMP/binstub/python3" <<EOF
 #!/usr/bin/env bash
 echo 'python3: interpreter notice' >&2
+printf '%s\n' "\$*" >> "$DEVAGENT_TMP/py3.argv"
 exec "$real_py3" "\$@"
 EOF
     chmod +x "$DEVAGENT_TMP/binstub/python3"
@@ -1159,15 +1161,18 @@ EOF
     _tab873
     _run_rs
     [ "$status" -eq 0 ]
-    [[ "$output" == *"python3: interpreter notice"* ]]   # the stub really ran on the read path
+    # The read path really started a per-key get (no memo), through the noisy stub.
+    grep -q "get .*project\.$TEST_PROJECT\.suite_jobs\$" "$DEVAGENT_TMP/py3.argv"
+    [[ "$output" == *"python3: interpreter notice"* ]]
     grep -qx 'bats_jobs: 1' "$(_art)"
     # Leg (b): suite_jobs = 1.
-    rm -f "$(_art)"
+    rm -f "$(_art)" "$DEVAGENT_TMP/py3.argv"
     cp "$DEVAGENT_TMP/config.873.base" "$cfg"
     _set_suite_jobs 1
     _tab873
     _run_rs
     [ "$status" -eq 0 ]
+    grep -q "get .*project\.$TEST_PROJECT\.suite_jobs\$" "$DEVAGENT_TMP/py3.argv"
     grep -qx 'bats_jobs: 1' "$(_art)"
 }
 
@@ -1180,7 +1185,7 @@ EOF
     [ "$status" -eq 0 ]
     grep -qx 'bats_jobs: 1' "$(_art)"
     grep -q '^py' "$DEVAGENT_TMP/py3.log"   # the shim really saw the run's starts
-    ! grep -q $'list-keys\t.*\tproject\.'"$TEST_PROJECT"$'\.suite_jobs$' "$DEVAGENT_TMP/py3.log"
+    ! grep -q $'list-keys\t.*\tproject\.'"$TEST_PROJECT"$'\.suite_jobs$' "$DEVAGENT_TMP/py3.log" || false
 }
 
 # --- #659: run-suite takes its ISSUE from the argument or the pin, never shared state ---
