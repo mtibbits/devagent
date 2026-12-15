@@ -29,6 +29,10 @@
 # functions and constants only: it sets no shell option, reads no config and
 # uses no bash >= 4 construct.
 #
+# Test seams: every DEVAGENT_SUITE_SLOT_* timing or hook variable (listed at
+# _suite_slot_seams) is honoured only when DEVAGENT_SUITE_SLOT_TEST_SEAMS=1
+# (exactly "1"); otherwise each is ignored and the production value holds.
+#
 # Nothing here prints or dies: each function reports through setter globals and
 # its return code, and the caller owns the failure policy. Call them bare, with
 # `rc=0; suite_slot_resolve "$p" || rc=$?` under set -e; never inside $( … ).
@@ -49,14 +53,11 @@ SUITE_SLOT_WAIT_RE='^(0|[1-9][0-9]{0,4})$'
 SUITE_SLOT_SEAM_RE='^[1-9][0-9]{0,4}$'
 SUITE_SLOT_SKEW_RE='^[1-9][0-9]{0,5}:-?[1-9][0-9]{0,6}$'
 
-# _suite_slot_seams_on — 0 iff the test seams are honoured: the screen
-# precedent's gate (scripts/lib/screen.sh _screen_seams_on), a trust policy in
-# scope with test_seams = true. TRUST_VAL must be the associative array
-# trust_load declares, so an inherited scalar cannot open the gate.
+# _suite_slot_seams_on — 0 iff the test seams are honoured: the one switch
+# DEVAGENT_SUITE_SLOT_TEST_SEAMS is exactly 1. Production never sets it, so it
+# reads none of the seams.
 _suite_slot_seams_on() {
-  [ "${TRUST_IN_SCOPE:-0}" = 1 ] || return 1
-  case "$(declare -p TRUST_VAL 2>/dev/null)" in "declare -A"*) ;; *) return 1 ;; esac
-  [ "${TRUST_VAL[test_seams]:-false}" = true ]
+  [ "${DEVAGENT_SUITE_SLOT_TEST_SEAMS:-}" = 1 ]
 }
 
 # _suite_slot_show <text> — sets _SUITE_SLOT_SHOWN: <text> fit for one message
@@ -208,7 +209,8 @@ _suite_slot_dir_why() {
 }
 
 # _suite_slot_seams [on] — sets the seam globals. Without `on` (the slot is
-# off, or the seams are not honoured) they hold the production values. With it,
+# off, or DEVAGENT_SUITE_SLOT_TEST_SEAMS is not exactly 1) they hold the
+# production values and no seam is read. With it,
 # each DEVAGENT_SUITE_SLOT_* seam that is set and non-empty replaces its value
 # when valid; the first invalid one returns 2 with SUITE_SLOT_ERR naming it.
 #   SUITE_SLOT_BEAT_SECS 30   POLL_SECS 30   STALE_POLLS 10   NOTE_SECS 300

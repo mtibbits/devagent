@@ -55,12 +55,8 @@ res() {
   PRINTED="$(cat "$BATS_TEST_TMPDIR/res.out")"
 }
 
-# seams_on — the screen precedent's gate (scripts/lib/screen.sh): a trust
-# policy in scope with test_seams = true.
-seams_on() {
-  TRUST_IN_SCOPE=1
-  declare -gA TRUST_VAL=([test_seams]=true)
-}
+# seams_on — the seams' one switch: DEVAGENT_SUITE_SLOT_TEST_SEAMS=1, exactly.
+seams_on() { export DEVAGENT_SUITE_SLOT_TEST_SEAMS=1; }
 
 on_cfg() { write_cfg "suite_slot_dir = \"$SLOT\"${1:+$'\n'$1}" "suite_slot = true"; }
 
@@ -181,28 +177,27 @@ doctor() { run "$PLUGIN_ROOT/scripts/doctor.sh" "$@"; }
   [ "$SUITE_SLOT_ERR" = "[defaults] suite_slot_dir holds a value that cannot be printed" ]
 }
 
-@test "resolve: exported seams are ignored without test_seams = true" {
+@test "resolve: exported seams are ignored without DEVAGENT_SUITE_SLOT_TEST_SEAMS=1" {
   on_cfg
   export DEVAGENT_SUITE_SLOT_POLL_SECS=1 DEVAGENT_SUITE_SLOT_BEAT_SECS=2 DEVAGENT_SUITE_SLOT_TRACE="$BATS_TEST_TMPDIR/trace"
   res
   [ "$RC" -eq 0 ] && [ "$SUITE_SLOT_ON" = 1 ]
   [ "$SUITE_SLOT_POLL_SECS" = 30 ] && [ "$SUITE_SLOT_BEAT_SECS" = 30 ] && [ -z "$SUITE_SLOT_TRACE" ]
-  # in scope with test_seams = false: still ignored
+  # only exactly "1" opens the switch
+  local v
+  for v in "" 0 true yes " 1" "1 " 01; do
+    export DEVAGENT_SUITE_SLOT_TEST_SEAMS="$v"
+    res
+    [ "$RC" -eq 0 ] && [ "$SUITE_SLOT_POLL_SECS" = 30 ] || { echo "switch '$v' opened the seams"; return 1; }
+  done
+  # a trust policy's test_seams = true is not the switch
+  unset DEVAGENT_SUITE_SLOT_TEST_SEAMS
   TRUST_IN_SCOPE=1
-  declare -gA TRUST_VAL=([test_seams]=false)
+  declare -gA TRUST_VAL=([test_seams]=true)
   res
   [ "$SUITE_SLOT_POLL_SECS" = 30 ]
-  # test_seams = true but out of scope: ignored
-  TRUST_IN_SCOPE=0 TRUST_VAL[test_seams]=true
-  res
-  [ "$SUITE_SLOT_POLL_SECS" = 30 ]
-  # an inherited scalar TRUST_VAL is not a loaded policy: ignored
-  unset TRUST_VAL
-  TRUST_IN_SCOPE=1 TRUST_VAL=true
-  res
-  [ "$SUITE_SLOT_POLL_SECS" = 30 ]
-  # control: in scope with test_seams = true they are honoured; GAP follows POLL
-  unset TRUST_VAL
+  # control: with the switch the seams are honoured; GAP follows POLL
+  unset TRUST_IN_SCOPE TRUST_VAL
   seams_on
   res
   [ "$RC" -eq 0 ]
