@@ -1,0 +1,202 @@
+#!/usr/bin/env bats
+# tests/improve-rounds-docs.bats — #929: the homes of improve's fix-and-recheck
+# loop pin its claims, not its phrasings: commands/improve.md (the loop, the
+# questions, the answers, the handoff), agents/plan-improver.md (the re-check
+# brief), skills/core-improve/SKILL.md (the fork prompt's branch),
+# docs/checking-dispatch-contract.md (the run, the re-check dispatch, the
+# improve lint), and, for the standing answers, draft, scope and prune.
+# Not tagged for Git Bash: it reads documents.
+bats_require_minimum_version 1.5.0
+
+load 'lib/bats-helpers'
+
+R="$PLUGIN_ROOT"
+IMP="$R/commands/improve.md"
+AG="$R/agents/plan-improver.md"
+SK="$R/skills/core-improve/SKILL.md"
+CT="$R/docs/checking-dispatch-contract.md"
+
+setup() { setup_tmp_devagent_home; }
+teardown() { teardown_tmp_devagent_home; }
+
+# _flat <file>: the file with runs of white space made one space, so a
+# re-wrapped sentence still matches.
+_flat() { tr -s '[:space:]' ' ' < "$1"; }
+
+# _has <file> <fixed text>...: each text is in the flattened file.
+_has() {
+  local f="$1" t flat
+  shift
+  flat="$(_flat "$f")"
+  for t in "$@"; do
+    grep -qF -- "$t" <<< "$flat" || { echo "${f#"$R/"} lacks: $t" >&2; return 1; }
+  done
+}
+
+# _lacks <file> <fixed text>...
+_lacks() {
+  local f="$1" t flat
+  shift
+  flat="$(_flat "$f")"
+  for t in "$@"; do
+    ! grep -qF -- "$t" <<< "$flat" || { echo "${f#"$R/"} still has: $t" >&2; return 1; }
+  done
+}
+
+# _section <file> <heading>: the lines of a "## " section, without its heading.
+_section() { awk -v h="$2" '$0 == h {on = 1; next} on && /^## / {exit} on {print}' "$1"; }
+
+# _block <file> <marker>: the first indented block after the line holding
+# <marker>, up to the next unindented non-blank line, its four-space indent removed.
+_block() {
+  awk -v m="$2" 'index($0, m) {seen = 1; next}
+    seen && !on && /^    / {on = 1}
+    on && /^[^ ]/ && NF {exit}
+    on {sub(/^    /, ""); print}' "$1"
+}
+
+# _validate <file> <step>: question_validate's verdict on <file>, as hold.sh asks it.
+_validate() {
+  bash -c 'for l in paths io config checklist question-actions; do source "$1/scripts/lib/$l.sh"; done
+    question_validate "$2" "$3" issue' _ "$R" "$1" "$2"
+}
+
+@test "improve.md: no ten-bug halt, no Improvements halt; status, the improve lint, then record before triage" {
+  _lacks "$IMP" 'More than 10 bugs surface' 'Plan already has an `## Improvements` section'
+  _has "$IMP" 'checklist-round.sh" "$ISSUE_DIR" improve status' '--class improve --kind' 'improve record'
+  local st rec tri
+  st="$(grep -nF 'improve status' "$IMP" | head -1 | cut -d: -f1)"
+  rec="$(grep -nF 'improve record' "$IMP" | head -1 | cut -d: -f1)"
+  tri="$(grep -nE '^[0-9]+\. \*\*Triage' "$IMP" | head -1 | cut -d: -f1)"
+  [ -n "$st" ] && [ -n "$rec" ] && [ -n "$tri" ]
+  [ "$st" -lt "$rec" ] && [ "$rec" -lt "$tri" ]
+}
+
+@test "improve.md: record's exit table is complete; only 0, 3 and 4 continue" {
+  local rec
+  rec="$(awk '/^[0-9]+\. \*\*Record/ {on = 1} on && /^[0-9]+\. \*\*Triage/ {exit} on {print}' "$IMP" | tr -s '[:space:]' ' ')"
+  [ -n "$rec" ]
+  grep -qF '0, 3 and 4 continue' <<< "$rec"
+  grep -qF 'any other exit' <<< "$rec"
+  grep -qF 'never a hold' <<< "$rec"
+  grep -qF '§5.2' <<< "$rec"
+}
+
+@test "improve.md: the question example passes question_validate for step improve, with four options, two grant tags and both lead sentences" {
+  _block "$IMP" '**The cap and no-change question**' > "$BATS_TEST_TMPDIR/q.md"
+  [ "$(grep -c '^- `[a-d]` ' "$BATS_TEST_TMPDIR/q.md")" -eq 4 ]
+  [ "$(grep -c '\[grant: improve +3\]' "$BATS_TEST_TMPDIR/q.md")" -eq 2 ]
+  run _validate "$BATS_TEST_TMPDIR/q.md" improve
+  [ "$status" -eq 0 ] || { echo "rc=$status out=$output" >&2; cat "$BATS_TEST_TMPDIR/q.md" >&2; return 1; }
+  _has "$IMP" 'The fixes for the previous round made no change.' 'Improve has used its allowed rounds.'
+}
+
+@test "improve.md: F7b passes question_validate" {
+  _block "$IMP" '**The at-once question**' > "$BATS_TEST_TMPDIR/q.md"
+  [ "$(grep -c '^- `[ab]` ' "$BATS_TEST_TMPDIR/q.md")" -eq 2 ]
+  ! grep -qF '[grant:' "$BATS_TEST_TMPDIR/q.md"
+  run _validate "$BATS_TEST_TMPDIR/q.md" improve
+  [ "$status" -eq 0 ] || { echo "rc=$status out=$output" >&2; cat "$BATS_TEST_TMPDIR/q.md" >&2; return 1; }
+  _has "$IMP" 'resolved <K>'
+}
+
+@test "improve.md: each answer's first action, the acted-on template by pointer, no self-grant, no /devagent:answer" {
+  local ans
+  ans="$(_section "$IMP" '## Answers' | tr -s '[:space:]' ' ')"
+  [ -n "$ans" ]
+  grep -qF '`a`' <<< "$ans"
+  grep -qF 'redraft.sh <project> <issue>' <<< "$ans"
+  grep -qF '[defer]' <<< "$ans"
+  grep -qF 'deferred <K> open findings to prune (question <NN>)' <<< "$ans"
+  grep -qF 'checklist-stuck.sh --name improve' <<< "$ans"
+  grep -qF 'operator aborted at improve run <R>' <<< "$ans"
+  grep -qF 'skills/next/references/operator-questions.md' <<< "$ans"
+  grep -qF 'never grant yourself rounds' <<< "$ans"
+  grep -qF 'never write a `grant:` or `round:` line' <<< "$ans"
+  _lacks "$IMP" '/devagent:answer'
+}
+
+@test "improve.md: a re-check dispatch names the previous report and the saved plan, by F8's names" {
+  _has "$IMP" 'analysis/*-improve-run<run>.md' 'analysis/*-imPlan-run<run>.md' 'mode: recheck' \
+    'redraft.sh <project> <issue> --save' 'redraft.sh <project> <issue> --adopt'
+  _has "$IMP" 'never a `.candidate.md`'
+}
+
+@test "improve.md: the handoff runs per exit" {
+  local h
+  h="$(_section "$IMP" '## Completion handoff' | tr -s '[:space:]' ' ')"
+  grep -qF 'Clean:' <<< "$h"
+  grep -qF 'Re-draft' <<< "$h"
+  grep -qF 'no mark' <<< "$h"
+  grep -qF 'never follow `CHAIN:`' <<< "$h"
+  grep -qF 'checklist-mark.sh" --by-name "$ISSUE_DIR" improve x' <<< "$h"
+}
+
+@test "plan-improver.md: the re-check brief limits new bugs to changed Tasks, asks for no register read, and its ledger example passes the lint; the count line, the hint and cannot-ask stay" {
+  local re
+  re="$(_section "$AG" '## Re-check (mode: recheck)' | tr -s '[:space:]' ' ')"
+  [ -n "$re" ]
+  grep -qF 'saved plan' <<< "$re"
+  grep -qF 'differs from the saved plan' <<< "$re"
+  grep -qF 'Do not resolve the pothole register' <<< "$re"
+  grep -qF '## Previous bugs' <<< "$re"
+  grep -qF 'new-only' <<< "$re"
+  _has "$AG" 'B bugs, S side-effects, A ambiguities' 'You cannot ask.' 'recommend returning to draft'
+  # The example ledger, in a re-check report against a previous report of 2 bugs.
+  local ex
+  ex="$(_section "$AG" '## Re-check (mode: recheck)' | grep -E '^ *- (P|N)[0-9]+: ' | sed 's/^ *//')"
+  [ "$(grep -c '' <<< "$ex")" -ge 3 ]
+  local open new b
+  open="$(grep -c ': open' <<< "$ex")"
+  new="$(grep -c ': new' <<< "$ex")"
+  b=$(( open + new ))
+  {
+    printf 'context: subagent\nmodel: fable\n\n# Improve findings\n\n## Summary\n%s bugs, 0 side-effects, 0 ambiguities\n\n## Previous bugs\n%s\n\n### Bugs\n' "$b" "$ex"
+    for ((i = 1; i <= b; i++)); do echo "- bug $i: Task 2"; done
+  } > "$BATS_TEST_TMPDIR/r.md"
+  local np
+  np="$(grep -c '^- P' <<< "$ex")"
+  {
+    printf 'context: subagent\nmodel: fable\n\n# Improve findings\n\n## Summary\n%s bugs, 0 side-effects, 0 ambiguities\n\n### Bugs\n' "$np"
+    for ((i = 1; i <= np; i++)); do echo "- old bug $i: Task 2"; done
+    printf -- '- filler a\n- filler b\n- filler c\n'
+  } > "$BATS_TEST_TMPDIR/p.md"
+  sed -i "s/^\([0-9]*\) bugs, 0 side-effects/$((np)) bugs, 0 side-effects/" "$BATS_TEST_TMPDIR/p.md"
+  # filler lines are not ### Bugs items of p.md's count: put them under another heading
+  sed -i 's/^- filler a$/### Ambiguities\n- filler a/' "$BATS_TEST_TMPDIR/p.md"
+  run --separate-stderr "$R/scripts/dispatch-lint.sh" "$BATS_TEST_TMPDIR/r.md" subagent --class improve --kind recheck --prev "$BATS_TEST_TMPDIR/p.md"
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "bugs=$b" ]
+}
+
+@test "core-improve: the per-run name and the recheck branch, still a pure fork prompt" {
+  _has "$SK" 'improve-run<R>.md' 'mode: recheck'
+  _lacks "$SK" 'YYYY-MM-DD-improve.md'
+  grep -qx 'context: fork' "$SK"
+  grep -qx 'agent: devagent:plan-improver' "$SK"
+}
+
+@test "checking-dispatch-contract.md: what a run is, the re-check dispatch, inline improve reports linted, one bash fence" {
+  _has "$CT" 'A run is' '§5.2' 'mode: recheck' 'pastes neither'
+  _has "$CT" 'whose `<CLASS>` delta lints its inline reports'
+  [ "$(grep -c '^ *```bash' "$CT")" -eq 1 ]
+}
+
+@test "the contract's CLASS row and rung 6 name improve" {
+  local row
+  row="$(grep -F '| `<CLASS>` |' "$CT")"
+  grep -qF -- '--class improve --kind' <<< "$row"
+  _has "$CT" 'appending `<CLASS>` whenever this step'"'"'s delta names one'
+  # The redmr and preship readings are unchanged.
+  _has "$R/commands/redmr.md" '--class redmr'
+  _has "$R/commands/preship.md" '--class preship'
+}
+
+@test "the report name has one spelling in its five homes" {
+  local f
+  for f in "$IMP" "$AG" "$SK"; do
+    _lacks "$f" 'YYYY-MM-DD-improve.md' '<date>-improve.md'
+    _has "$f" 'improve-run<'
+  done
+  [ "$(grep -c 'improve-run<' "$IMP")" -ge 3 ]
+}
