@@ -3751,8 +3751,10 @@ variable the table exists to supply). The artifact gains a trailing
 values, since the block is quoted into MR bodies — appended after `python:` so every
 prefix-anchored consumer of `head:`/`tree:`/`bats:`/`pytest:` is unmoved.
 
-Since #593 the optional `[project.<name>]` `suite_jobs` key (integer ≥ 1,
-default 1) runs bats test FILES N at a time — `bats --tap --jobs N
+Since #593 the optional `[project.<name>]` `suite_jobs` key (integer 1 to
+9223372036854775807, 2^63-1 since #873: the largest value the runner's `[ -gt ]`
+compares as a number, so the bound keeps `bats_jobs:` true and is not a resource
+limit; default 1) runs bats test FILES N at a time — `bats --tap --jobs N
 --no-parallelize-within-files tests/` — with `DEVAGENT_SUITE_JOBS` as the
 one-run override (the `analyze_timeout` / `DEVAGENT_ANALYZE_TIMEOUT` shape),
 scrubbed from both suite children like the #240 session pins so a test that
@@ -3760,7 +3762,9 @@ itself invokes the runner cannot inherit it. Tests inside a file still run in
 order: the safety audit is at FILE granularity, the granularity that runs, and
 at that granularity "keep this one file serial" has no mechanism (bats 1.10.0
 offers a per-file WITHIN-file opt-out only) — the serial unit is the whole
-suite. The value is validated before either suite runs, and N > 1 first proves
+suite. The value is validated before either suite runs, and since #873 a set-but-empty
+`DEVAGENT_SUITE_JOBS`, a `suite_jobs` table, an empty string and a key that is not a
+single value each die by name rather than reading as unset or absent; N > 1 first proves
 GNU parallel is on PATH by its `--version` banner — bats 1.10.0's own probe is
 miswired, so an absent binary would otherwise surface inside the TAP stream as
 `parallel: command not found` and be reported as a truncated suite; the die

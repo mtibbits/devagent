@@ -9,8 +9,9 @@
 #     pytest: <passed> passed, <failed> failed, <errors> errors | (none) | (error)
 #     python: <interpreter that ran pytest> | (none)
 #     suite_env: <NAMES…> | (none)
-#     bats_jobs: <N> | (none)   (#593: effective `suite_jobs`; (none) when the tree has no
-#                              bats suite — a MISSING bats binary dies at the plan-line check)
+#     bats_jobs: <N> | (none)   (#593: effective `suite_jobs`, <N> ≤ 2^63-1 (#873); (none) when
+#                              the tree has no bats suite — a MISSING bats binary dies at the
+#                              plan-line check)
 #     file_modes: posix | no-op; no test file references a file mode (scanned: tests/ + root
 #                 conftest.py) | (none)   (#600: which #565 branch ran; (none) = no suite)
 #     branch: <HEAD's branch>   (#660: run-suite refuses a detached HEAD, so never empty)
@@ -41,10 +42,13 @@
 # lives outside git by design). Declaring it in config rather than inheriting it
 # from the invoking shell is what keeps the artifact a function of the TREE and
 # not of the operator's session (#458).
-# The optional [project.<name>] suite_jobs key (#593, integer ≥ 1, default 1)
+# The optional [project.<name>] suite_jobs key (#593, integer 1 to 9223372036854775807
+# (2^63-1, the bound that keeps `bats_jobs:` true; not a resource limit), default 1)
 # runs bats test FILES N at a time (`bats --jobs N --no-parallelize-within-files`,
 # GNU parallel required); DEVAGENT_SUITE_JOBS overrides it for one run and is
-# scrubbed from both suite children. The effective value is the artifact's
+# scrubbed from both suite children. DEVAGENT_SUITE_JOBS set but empty is refused
+# (unset it to use the config), and a key that is a table, an empty string or not a
+# single value is refused (#873). The effective value is the artifact's
 # bats_jobs: line.
 # ISSUE PRECEDENCE (#659). Usage: run-suite.sh <project> <Issue-N>, or
 # run-suite.sh [project] in a session that pins DEVAGENT_ACTIVE_ISSUE. The project is
@@ -215,20 +219,61 @@ work_dir="$ACTIVE_TREE_DIR"
 # before any artifact exists to be half-written. Setter-globals; never $( … ).
 config_suite_env_resolve "$project"
 
-# #593: [project.<name>] suite_jobs (integer ≥ 1; default 1 = the pre-#593 serial
+# #593: [project.<name>] suite_jobs (integer 1..2^63-1; default 1 = the pre-#593 serial
 # behaviour for a project that has not audited its suite), overridden for ONE run
 # by DEVAGENT_SUITE_JOBS (the A/B seam; the analyze_timeout shape, as branches so
 # the die can name its source). Validated here, before either suite runs, for the
 # same reason as suite_env above; the effective value lands in the artifact.
-if [ -n "${DEVAGENT_SUITE_JOBS:-}" ]; then
-  suite_jobs="$DEVAGENT_SUITE_JOBS"; suite_jobs_src="DEVAGENT_SUITE_JOBS"
+# #873: the override is tested with ${…+x}, so a SET-but-empty one dies instead of
+# reading as unset. The config read keeps its exit status (stdout alone is the value;
+# its stderr is discarded): rc 0 is a value (an empty one dies), rc 1 is absent or not
+# a value, told apart by list-keys' status alone (1 absent → the default, 0 a table,
+# 3 not a single value), and anything else dies unreadable. A live #1199 run memo
+# with no record for the key already means absent, so the default path starts no
+# list-keys. No reader message is matched or printed. Then the shape regex, then the
+# bound below.
+_suite_jobs_max=9223372036854775807   # 2^63-1: the largest value [ -gt ] (below) compares as a number (#873)
+_suite_jobs_is_posint() {   # ASCII digits only: under a UTF-8 locale bash's [0-9] also matches ４ or ² (#873)
+  local LC_ALL=C
+  [[ "$1" =~ ^[1-9][0-9]*$ ]]
+}
+_suite_jobs_within_bound() {   # digits only, no leading zero (checked first); no arithmetic on >18 digits
+  local v="$1" m="$_suite_jobs_max"
+  [ "${#v}" -lt "${#m}" ] && return 0
+  [ "${#v}" -eq "${#m}" ] || return 1
+  [ "${v:0:18}" -lt "${m:0:18}" ] && return 0
+  [ "${v:0:18}" -eq "${m:0:18}" ] && [ "${v:18}" -le "${m:18}" ]
+}
+if [ -n "${DEVAGENT_SUITE_JOBS+x}" ]; then
+  suite_jobs_src="DEVAGENT_SUITE_JOBS"
+  [ -n "$DEVAGENT_SUITE_JOBS" ] \
+    || die "run-suite: DEVAGENT_SUITE_JOBS set but empty is refused — unset it to use [project.$project] suite_jobs (or the default, 1), or give a positive integer (DEVAGENT_SUITE_JOBS=1 forces one serial run). An empty override is never read as unset (#873). Nothing was run or written."
+  suite_jobs="$DEVAGENT_SUITE_JOBS"
 else
-  suite_jobs="$(config_get_project_field "$project" suite_jobs 2>/dev/null || true)"
   suite_jobs_src="[project.$project] suite_jobs"
+  _sj_rc=0 _sj_lk=-
+  suite_jobs="$(config_get_project_field "$project" suite_jobs 2>/dev/null)" || _sj_rc=$?
+  if [ "$_sj_rc" = 1 ]; then
+    if _config_prime_all_get "project.$project.suite_jobs" && [ "$_CONFIG_ALL_RC" = 1 ]; then
+      _sj_lk=1
+    else
+      _sj_lk=0
+      config_list_keys "$(config_path)" "project.$project.suite_jobs" >/dev/null 2>&1 || _sj_lk=$?
+    fi
+  fi
+  case "$_sj_rc/$_sj_lk" in
+    0/-) [ -n "$suite_jobs" ] \
+           || die "run-suite: [project.$project] suite_jobs is empty — remove the key for the default, 1, or give a positive integer, e.g. suite_jobs = 1 (#873). An empty value is never read as absent. Nothing was run or written." ;;
+    1/1) suite_jobs=1 ;;
+    1/0) die "run-suite: [project.$project] suite_jobs is a table, not a value — write suite_jobs = <N> (a positive integer) directly under [project.$project], or remove the table for the default, 1: a [project.$project.suite_jobs] header, an inline suite_jobs = { … } or a dotted suite_jobs.<key> = … line (#873). Nothing was run or written." ;;
+    1/3) die "run-suite: [project.$project] suite_jobs is not a single value (the config reader cannot print it, e.g. an array of tables) — write suite_jobs = <N>, a positive integer, or remove the key for the default, 1 (#873). Nothing was run or written." ;;
+    *)   die "run-suite: could not read [project.$project] suite_jobs from $(config_path) (reader exit $_sj_rc, list-keys exit $_sj_lk) — run python3 \"\$CLAUDE_PLUGIN_ROOT/scripts/lib/_toml.py\" get \"$(config_path)\" project.$project.suite_jobs to see the reader's own message (#873). Nothing was run or written." ;;
+  esac
 fi
-: "${suite_jobs:=1}"
-[[ "$suite_jobs" =~ ^[1-9][0-9]*$ ]] \
+_suite_jobs_is_posint "$suite_jobs" \
   || die "run-suite: suite_jobs must be a positive integer, got '$suite_jobs' from $suite_jobs_src — 1 runs bats serially, N>1 runs test files N at a time via bats --jobs (#593)"
+_suite_jobs_within_bound "$suite_jobs" \
+  || die "run-suite: suite_jobs $suite_jobs from $suite_jobs_src is above the bound, $_suite_jobs_max (2^63-1, the largest job count bash compares as a number) — a larger value cannot reach bats as the number bats_jobs: records (#873). Give a positive integer up to the bound; the bound keeps the artifact true and is not a resource limit. Nothing was run or written."
 # #660: the bound on the FRESHNESS fetch (header). An env var with a constant default,
 # not a config key: how long an origin may take to answer is a fact about the session's
 # network, not the tree. Tests set it tiny. Validated here, before any network call or

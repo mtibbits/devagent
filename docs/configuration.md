@@ -75,7 +75,7 @@ analyze          = "none"                      # step-13 analyzer family; defaul
                                                # legal: cmake | shellcheck | none; shellcheck needs
                                                # shellcheck on PATH, tested against
                                                # shellcheck 0.9.0 or newer (commands/analyze.md)
-suite_jobs       = 1                           # bats test files run N at a time (#593)
+suite_jobs       = 1                           # bats test files run N at a time, 1..2^63-1 (#593, #873)
                                                # needs GNU parallel on PATH; raise only after
                                                # auditing the suite at file granularity
                                                # (README "Parallel bats")
