@@ -522,8 +522,9 @@ has_waiting() { [ "$(waiting_lines)" -ge "${1:-1}" ]; }
   local t0 el bats_bin
   bats_bin="$(command -v bats)"
   export DEVAGENT_SUITE_SLOT_BEAT_SECS=30
-  cat > "$BATS_TEST_TMPDIR/nested.bats" <<'EOF'
-@test "nested: the command SIGKILLs the wrapper" {
+  # No line of this file may start with the nested test's header: bats 1.10.0
+  # (CI's apt bats) rewrites such a line even inside a heredoc.
+  { printf '@test "%s" {\n' 'nested: the command SIGKILLs the wrapper'; cat <<'EOF'; } > "$BATS_TEST_TMPDIR/nested.bats"
   run "$WRAP" run --project volk -- bash -c 'kill -9 $PPID'
   [ "$status" -eq 137 ]
 }

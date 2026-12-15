@@ -616,8 +616,9 @@ _MENTION_ONLY=(tests/locale-registration.bats tests/skill_core_preship.bats test
     bats_bin="$(command -v bats)"
     export DEVAGENT_SUITE_SLOT_BEAT_SECS=30 RS
     slot_on
-    cat > "$DEVAGENT_TMP/nested.bats" <<'EOF'
-@test "nested: run-suite under the slot" {
+    # No line of this file may start with the nested test's header: bats 1.10.0
+    # (CI's apt bats) rewrites such a line even inside a heredoc.
+    { printf '@test "%s" {\n' 'nested: run-suite under the slot'; cat <<'EOF'; } > "$DEVAGENT_TMP/nested.bats"
   PATH="$DEVAGENT_TMP/binstub:$PATH" run "$RS" "$TEST_PROJECT" Issue-1
   [ "$status" -eq 0 ]
 }
