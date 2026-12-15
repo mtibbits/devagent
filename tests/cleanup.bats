@@ -1263,20 +1263,16 @@ _archive_cfg() {
         >> "$HOME/.claude/devagent/config.toml"
 }
 
-# _actuals_file <hours-ago>: a usable all-projects actuals.json that old.
 # _actuals_file <hours-ago> [actuals_version]: the version defaults to the
 # reader's own (ACTUALS_READER), so a freshness test is not a version test (#1281).
 _actuals_file() {
-    python3 - "$HOME/.claude/devagent/actuals.json" "$1" "${2:-}" "$DEVAGENT_ROOT/scripts/lib/portfolio-check.py" <<'PY'
-import importlib.util, json, sys
+    local version="${2:-}"
+    [ -n "$version" ] ||
+        version="$(sed -n 's/^ACTUALS_READER = "\(.*\)"$/\1/p' "$DEVAGENT_ROOT/scripts/lib/portfolio-check.py")"
+    python3 - "$HOME/.claude/devagent/actuals.json" "$1" "$version" <<'PY'
+import json, sys
 from datetime import datetime, timedelta, timezone
 version = sys.argv[3]
-if not version:
-    spec = importlib.util.spec_from_file_location("_pc", sys.argv[4])
-    pc = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = pc   # its dataclasses look their module up there
-    spec.loader.exec_module(pc)
-    version = pc.ACTUALS_READER
 at = (datetime.now(timezone.utc) - timedelta(hours=float(sys.argv[2]))).strftime("%Y-%m-%dT%H:%M:%SZ")
 doc = {"actuals_version": version, "generated_at": at, "inputs": {"archive": None, "hosts": [], "project": None},
        "issues": [], "projects": [], "unassigned": [], "sources": [],

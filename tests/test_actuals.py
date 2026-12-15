@@ -154,7 +154,8 @@ def _weighted(raw):
 
 
 def _transposed(busy_by_kind_s):
-    """cost-report's {"main": {kind: s}, "subagents": {kind: s}} as {kind: {"main": s, "subagents": s}}."""
+    """cost-report's {"main": {kind: s}, "subagents": {kind: s}} as {kind: {"main": s, "subagents": s}}.
+    Kept apart from actuals._kinds on purpose: an independent oracle, keyed on the input, not cr.KINDS."""
     return {k: {"main": busy_by_kind_s["main"][k], "subagents": busy_by_kind_s["subagents"][k]}
             for k in busy_by_kind_s["main"]}
 
@@ -336,7 +337,7 @@ def test_by_model_weighs_each_raw_row(tmp_path):
     assert tokens["by_model"] == {"claude-a": 20.0, "claude-b": 10.0}
     assert len(tokens["by_model"]) == len(tokens["raw"])
     for r in tokens["raw"]:
-        assert tokens["by_model"][r["model"]] == round(ac.cr.weighted([r[c] for c in ac.cr.RAW_CLASSES]), 2)
+        assert tokens["by_model"][r["model"]] == round(_weighted([r]), 2)
     assert abs(sum(tokens["by_model"].values()) - tokens["total"]) <= 1
 
 

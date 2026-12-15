@@ -313,9 +313,8 @@ Shared shapes, at each place they appear (`<P>` is the path of the holder):
   live dir), `cwd_slug` (the transcript dir name) and `session`, all strings.
 
 Since schema 1.5 (#1281, `actuals_version` 1.1) an issue slot may carry
-`time.kinds` and `tokens.by_model`. Both are absent in a slot copied from a
-file below `actuals_version` 1.1, even in a 1.5 document: absent means not
-measured, never 0. The `kinds` set follows cost-report's and is open, and its
+`time.kinds` and `tokens.by_model` (rows below; absent, even in a 1.5
+document, when copied from an older actuals file). The `kinds`
 `devagent`/`other` split is version-dependent (`devagent` is matched against
 the running plugin's `scripts/` tree, so a rebuild over old transcripts after
 a script is renamed or removed moves its waits to `other`).
