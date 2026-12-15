@@ -350,3 +350,71 @@ _spec52() { awk '/^### 5\.2 /{on=1} /^### 5\.3 /{on=0} on' "$SPEC" | tr -s '[:sp
   grep -qF '#929' "$R/changelog.d/929.md"
   grep -qF 'redraft.sh' "$R/changelog.d/929.md"
 }
+
+# ---- Final review fix pass (#929) -------------------------------------------
+
+@test "final: improve.md checks improve is the current step before any dispatch" {
+  local one
+  one="$(awk '/^1\. Resolve/{on=1} /^2\. /{exit} on' "$IMP" | tr -s '[:space:]' ' ')"
+  grep -qF 'improve is the current step' <<< "$one"
+}
+
+@test "final: a resumed cap hold never calls --save again and triages first" {
+  local three ten
+  three="$(awk '/^3\. \*\*Status/{on=1} /^4\. /{exit} on' "$IMP" | tr -s '[:space:]' ' ')"
+  grep -qF 'go to 9 first' <<< "$three"
+  ten="$(awk '/^10\. \*\*Route/{on=1} /^## Questions/{exit} on' "$IMP" | tr -s '[:space:]' ' ')"
+  grep -qF 'unless a saved copy of run `<run>` is already on disk' <<< "$ten"
+  grep -qF 'saved-differs' <<< "$ten"
+}
+
+@test "final: <run> is record's run from step 8 on" {
+  tr -s '[:space:]' ' ' < "$IMP" | grep -qF 'from step 8 on it is the `run=` that `record` printed'
+}
+
+@test "final: the answer is read against status, so at-once b is never the cap's b" {
+  local two
+  two="$(awk '/^2\. \*\*Answer first/{on=1} /^3\. /{exit} on' "$IMP" | tr -s '[:space:]' ' ')"
+  grep -qF 'run step 3' <<< "$two"
+  grep -qF 'at-once answer' <<< "$two"
+}
+
+@test "final: the cap route re-tags applied findings [merged]" {
+  local ten
+  ten="$(awk '/^ *- Exit 3 or 4:/{on=1} on&&/^ *Every `redraft.sh` call/{exit} on' "$IMP" | tr -s '[:space:]' ' ')"
+  grep -qF '[merged]' <<< "$ten"
+}
+
+@test "final: the brief rules the Bugs list shape the lint counts" {
+  _has "$AG" 'exactly B top-level list items' 'with none, write a plain line' 'prose under `## Summary`'
+}
+
+@test "final: lint - a zero-bug report with a plain line passes, a 'None' bullet is rejected" {
+  local d="$BATS_TEST_TMPDIR"
+  printf 'context: subagent\nmodel: opus\n\n# Improve findings\n\n## Summary\n0 bugs, 0 side-effects, 0 ambiguities\n\n### Bugs\nNone.\n\n### Unintended side effects\nNone.\n\n### Ambiguities\nNone.\n' > "$d/ok.md"
+  run bash "$R/scripts/dispatch-lint.sh" "$d/ok.md" subagent --class improve --kind full
+  [ "$status" -eq 0 ]
+  [ "${lines[${#lines[@]}-1]}" = "bugs=0" ]
+  sed 's/^None\.$/- None found./' "$d/ok.md" > "$d/bullet.md"
+  run bash "$R/scripts/dispatch-lint.sh" "$d/bullet.md" subagent --class improve --kind full
+  [ "$status" -eq 1 ]
+}
+
+@test "final: an inline re-draft reads the run's report too" {
+  local three
+  three="$(awk '/^3\. \*\*Check for pending review comments/{on=1} /^4\. /{exit} on' "$DR" | tr -s '[:space:]' ' ')"
+  grep -qF -- '--saved' <<< "$three"
+  grep -qF 'improve-run<R>.md' <<< "$three"
+  tr -s '[:space:]' ' ' < "$DDC" | grep -qF 'when `redraft.sh <project> <issue> --saved` exits 0'
+}
+
+@test "final: spec 5.2 names the saved file and the refusals as the script does" {
+  local s
+  s="$(_spec52)"
+  grep -qF 'saves the plan as `analysis/<date>-imPlan-run<R>.md`' <<< "$s"
+  grep -qF 'other bytes' <<< "$s"
+  grep -qF 'a held issue exits `operator-question`' <<< "$s"
+  grep -qF -- '--adopt <candidate> <N> <pass|reject>' <<< "$s"
+  ! grep -qF 'only `redraft.sh` writes one' <<< "$s" || false
+  grep -qF 'step names `grant`, `round` and `redraft` ("Reserved step names")' <<< "$s"
+}

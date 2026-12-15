@@ -1329,13 +1329,14 @@ next run is full before the scope's first run, after a re-draft, in a new
 revision block, and after a clean run. A marker changes the kind only, never N
 or A, so a marker read in error can only make a run full. A `redraft` marker
 also gates two things the re-draft does (below): `redraft.sh --saved` and the
-re-draft's short-circuit read it, and `checklist-log.sh` reserves the name, so
-only `redraft.sh` writes one. A revision block opened by hand, with no
+re-draft's short-circuit read it. `checklist-log.sh` refuses the bare step
+name; the prefixed-name gap below applies to it as to `round`, and `--saved`
+still answers 0 only for a byte-identical saved copy. A revision block opened by hand, with no
 `revise` entry, is not seen.
 
 **The re-draft (#929).** `scripts/redraft.sh <project> <issue>` sends a plan
-whose improve run tripped back to draft. It saves the plan as
-`analysis/<date>-imPlan-run<R>-redraft.md` (R the tripped run), sets draft,
+whose improve run tripped back to draft. It saves the plan as `analysis/<date>-imPlan-run<R>.md` (R the tripped run; the
+`-imPlan-run<R>-redraft.md` name when that one holds other bytes), sets draft,
 scope and improve pending, resets the issue's step pointer (with
 `pending_comments_file` for a revision past the first), and appends one Log
 entry under the reserved step name `redraft`:
@@ -1345,14 +1346,14 @@ entry under the reserved step name `redraft`:
 It refuses, exit 2 as `redraft.sh: refused (<id>): <rule>`, with nothing
 written: when the last improve round is not tripped, when improve is not the
 current step (draft or scope after an interrupted re-draft is allowed), and
-when the issue is held or stalled. When the Log already has the run's
+when the issue is stalled; a held issue exits `operator-question`. When the Log already has the run's
 `redraft` entry it writes nothing and prints the saved path: the
 short-circuit. `--save` writes the byte-exact copy
 `analysis/<date>-imPlan-run<R>.md` a fixed plan's re-check compares against;
 `--saved` tells draft whether the existing plan is the one a completed
 re-draft saved (exit 0), an unfinished re-draft's (3), or neither (1); and
-`--adopt <candidate> <R> <pass|reject>` renames improve's staged report to
-`analysis/<date>-improve-run<R>.md`, or to the rejected archive. Improve's
+`--adopt <candidate> <N> <pass|reject>` renames improve's staged report to
+`analysis/<date>-improve-run<N>.md` (N the next run), or to the rejected archive. Improve's
 files carry `-run<N>` in their names (`improve-run<N>.md`,
 `imPlan-run<N>.md`); a legacy `-r<N>` file is ignored, because nothing
 recorded a round for it and reading it as one would count a run that never
@@ -1442,8 +1443,9 @@ entries carry one run number, which every later call refuses (`sequence`)
 until the Log is repaired by hand. `hold.sh`, `answer.sh`, `stuck.sh`,
 `checklist-stuck.sh` and the grant perform take `questions/.lock`; `record`
 does not. One gap remains: `checklist-log.sh` refuses only the exact step
-names `grant` and `round` ("Reserved step names"), so a step name that itself
-begins `round: ` is written by it and read here as a `round` entry. Such an
+names `grant`, `round` and `redraft` ("Reserved step names"), so a step name that itself
+begins `round: ` is written by it and read here as a `round` entry (and one
+that begins `redraft: ` as a re-draft marker). Such an
 entry cannot lower N or raise A. It can add a run or a round, and it can
 change what the next call reads from the scope's last entry: the head that
 `status` prints as `prev_head`, the subject a tripped run is compared with,

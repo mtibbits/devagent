@@ -28,18 +28,24 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
 
 Questions, holds, answers and grants follow
 `skills/next/references/operator-questions.md`; this command does not repeat
-them. `<run>` below is `status`'s `run`, the last recorded run.
+them. `<run>` below is `status`'s `run`, the last recorded run, until step 8;
+from step 8 on it is the `run=` that `record` printed.
 
 1. Resolve `project`, `issue-dir`, `$NOTE`. Verify `imPlan.md` exists and has a
    `## Scope evaluation` section; if not, halt and tell the operator to run
-   scope first.
+   scope first. Verify improve is the current step: the active revision
+   block's first row not marked `[x]` or `[-]`. If not (an improve row already
+   done, or an earlier row pending), halt and say which, before any dispatch.
 2. **Answer first.** `bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer-for-step.sh" <project> <issue> improve --blocking`.
-   Exit 1 or 2: print stderr and stop. A line: act on it (## Answers), then log
-   the acted-on entry by the reference's template.
+   Exit 1 or 2: print stderr and stop. A line: run step 3's `status` first, then
+   act on it (## Answers) and log the acted-on entry by the reference's
+   template. It is an at-once answer when an adopted report of `next_run` is on
+   disk (step 4's second case), and otherwise the cap question's.
 3. **Status.** `bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-round.sh" "$ISSUE_DIR" improve status`
    gives `run`, `rounds`, `allowance`, `next_run` and `kind`. Non-zero: print stderr
    and stop. When `kind` is `recheck` and `rounds` is not below `allowance` (no
-   grant has raised it), do not dispatch: go to 10's exit-3 route.
+   grant has raised it), do not dispatch: when no triage section cites run
+   `<run>`'s report, go to 9 first; then take 10's exit-3 route.
 4. **Resume from disk**, the first that applies:
    - The last round line is clean and a triage section cites its run's report:
      go to the Completion handoff (clean). No dispatch.
@@ -108,9 +114,12 @@ them. `<run>` below is `status`'s `run`, the last recorded run.
     - Tripped, exit 0, a finding overturns the approach (the checker's
       return-to-draft hint is evidence; the judgement is yours):
       `redraft.sh <project> <issue>`, then the re-draft handoff.
-    - Exit 3 or 4: `redraft.sh <project> <issue> --save`, rewrite the Tasks for
-      the local findings (never re-draft here), write the question's "Still
-      open", then hold with the cap question and stop.
+    - Exit 3 or 4: `redraft.sh <project> <issue> --save` unless a saved copy of run `<run>` is already on disk
+      (a resumed hold: once the Tasks differ, a second `--save` refuses with
+      `saved-differs`), rewrite the Tasks for the local findings unless they
+      already differ from that copy (never re-draft here), re-tag each applied
+      `[merge]` entry `[merged]`, write the question's "Still open", then hold
+      with the cap question and stop.
 
     Every `redraft.sh` call: exit 0 continues; 2 (any refusal id),
     `operator-question`, 1 and a guard code print stderr and stop.

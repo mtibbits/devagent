@@ -134,7 +134,10 @@ B bugs, S side-effects, A ambiguities
 ```
 
 The `## Summary` count line matches the wrapper's checklist-log format —
-keep its wording. There is no severity taxonomy and no verdict line here:
+keep its wording. `### Bugs` holds exactly B top-level list items, one per
+bug (the lint counts them); with none, write a plain line such as `None.`, not
+a list item. A return-to-draft hint or the tripwire's status is prose under
+`## Summary`, never a Bugs item. There is no severity taxonomy and no verdict line here:
 improve is not a verdict class; the plan's defects are triaged by the main
 session, not gated by a SHIP/BLOCK token.
 

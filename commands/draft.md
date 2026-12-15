@@ -158,7 +158,11 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    `~/.claude/devagent/state/<project>.toml`. If set and the file
    exists, read it and include its content as additional user-intent
    context alongside `$NOTE`, framed as "Reviewer feedback from the
-   previous revision that the new plan must address:".
+   previous revision that the new plan must address:". Likewise, when
+   `redraft.sh <project> <issue> --saved` exits 0 (improve's re-draft), read
+   the report of the run its `redraft:` Log line names,
+   `analysis/<date>-improve-run<R>.md`, framed as "Improve findings the new
+   plan must resolve:", inline or dispatched.
 4. **Resolve the step-2 tier first** (see the conditionally-loaded
    Dispatch contract stub below — READ the referenced contract file
    when either load condition holds): a non-empty tier — or an explicit
