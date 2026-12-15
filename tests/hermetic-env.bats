@@ -67,3 +67,16 @@ REPO="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   [ -z "${DEVAGENT_TEST_SCREEN_TIMEOUT+set}" ]
   [ -z "${DEVAGENT_TEST_SCREEN_MANAGED+set}" ]
 }
+
+@test "every source of hermetic-env unsets the suite slot's token and seams (#1278)" {
+  local n names=(DEVAGENT_SUITE_SLOT_TOKEN DEVAGENT_SUITE_SLOT_TEST_SEAMS
+    DEVAGENT_SUITE_SLOT_BEAT_SECS DEVAGENT_SUITE_SLOT_POLL_SECS DEVAGENT_SUITE_SLOT_STALE_POLLS
+    DEVAGENT_SUITE_SLOT_NOTE_SECS DEVAGENT_SUITE_SLOT_TOUCH_SECS DEVAGENT_SUITE_SLOT_GAP_SECS
+    DEVAGENT_SUITE_SLOT_CLOCK_SKEW DEVAGENT_SUITE_SLOT_TRACE DEVAGENT_SUITE_SLOT_RECHECK_GATE
+    DEVAGENT_SUITE_SLOT_MKDIR_GATE)
+  for n in "${names[@]}"; do export "$n=1"; done
+  . "$REPO/tests/lib/hermetic-env.bash"
+  for n in "${names[@]}"; do
+    [ -z "${!n+set}" ] || { echo "still set: $n"; return 1; }
+  done
+}
