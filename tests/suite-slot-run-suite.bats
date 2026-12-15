@@ -299,6 +299,66 @@ OVER_CAP="printf '# '; head -c 6000000 /dev/zero | tr '\\0' x; echo"
     [ ! -e "$LOCK" ]
 }
 
+@test "on: an unwritable run log with stderr on /dev/full still releases" {
+    [ -c /dev/full ] || skip "no /dev/full on this host"
+    local st=0
+    slot_on
+    _stub_bats 'some error, no plan'
+    mkdir -p "$(_log)"   # a directory at the run log's path: the append fails, and so does its warn
+    PATH="$DEVAGENT_TMP/binstub:$PATH" "$RS" "$TEST_PROJECT" Issue-1 > /dev/null 2> /dev/full || st=$?
+    [ "$st" -ne 0 ]
+    check_held
+    [ ! -e "$LOCK" ]
+}
+
+# pgid_of <pid> — field 5 of /proc/<pid>/stat.
+pgid_of() { local s; read -r s < "/proc/$1/stat"; s="${s##*) }"; set -- $s; printf '%s\n' "$3"; }
+
+@test "off: the suite legs run in run-suite's process group, and no leg file is made" {
+    [ -r /proc/self/stat ] || skip "no /proc/<pid>/stat here (Linux only)"
+    local mine leg real_py3
+    mine="$(pgid_of "$BASHPID")"
+    mkdir -p "$DEVAGENT_TMP/tmpd"
+    # Each leg records its own process group and whether a run-suite-leg.* file exists.
+    _stub_raw "read -r s < /proc/\$\$/stat; s=\"\${s##*) }\"; set -- \$s; echo \"\$3\" > '$DEVAGENT_TMP/bats.pgid'" \
+        "compgen -G '$DEVAGENT_TMP/tmpd/run-suite-leg.*' > '$DEVAGENT_TMP/bats.legf' || true" \
+        'echo "1..1"' 'echo "ok 1 a"'
+    echo 'def test_ok(): pass' > tests/test_stub.py; git add -A && git commit -q -m "a pytest leg"
+    real_py3="$(command -v python3)"
+    cat > "$DEVAGENT_TMP/binstub/python3" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+  *pytest*) read -r s < /proc/\$\$/stat; s="\${s##*) }"; set -- \$s; echo "\$3" > '$DEVAGENT_TMP/py.pgid'
+            compgen -G '$DEVAGENT_TMP/tmpd/run-suite-leg.*' > '$DEVAGENT_TMP/py.legf' || true
+            echo "1 passed in 0.01s"; exit 0 ;;
+  *) exec $real_py3 "\$@" ;;
+esac
+EOF
+    chmod +x "$DEVAGENT_TMP/binstub/python3"
+    for leg in off on; do
+        [ "$leg" = off ] || slot_on
+        rm -f "$DEVAGENT_TMP"/*.pgid "$DEVAGENT_TMP"/*.legf
+        TMPDIR="$DEVAGENT_TMP/tmpd" PATH="$DEVAGENT_TMP/binstub:$PATH" run --separate-stderr "$RS" "$TEST_PROJECT" Issue-1
+        [ "$status" -eq 0 ] || { echo "$leg: $stderr"; return 1; }
+        grep -q 'pytest=1,0,0 outcome=green' "$(_log)"
+        if [ "$leg" = off ]; then
+            # HEAD's captures: the legs share run-suite's group (here, this test's).
+            [ "$(cat "$DEVAGENT_TMP/bats.pgid")" = "$mine" ] || { echo "off bats pgid $(cat "$DEVAGENT_TMP/bats.pgid") != $mine"; return 1; }
+            [ "$(cat "$DEVAGENT_TMP/py.pgid")" = "$mine" ] || { echo "off pytest pgid $(cat "$DEVAGENT_TMP/py.pgid") != $mine"; return 1; }
+            [ ! -s "$DEVAGENT_TMP/bats.legf" ] && [ ! -s "$DEVAGENT_TMP/py.legf" ] || { echo "off: a leg file existed"; return 1; }
+        else
+            # The positive control: with the slot on each leg is a group of its own,
+            # and the handler's leg file exists while it runs.
+            [ "$(cat "$DEVAGENT_TMP/bats.pgid")" != "$mine" ]
+            [ "$(cat "$DEVAGENT_TMP/py.pgid")" != "$mine" ]
+            [ -s "$DEVAGENT_TMP/bats.legf" ] && [ -s "$DEVAGENT_TMP/py.legf" ]
+        fi
+        run compgen -G "$DEVAGENT_TMP/tmpd/run-suite-leg.*"
+        [ "$status" -ne 0 ] || { echo "$leg: leg file left: $output"; return 1; }
+        rm -f "$(_log)"
+    done
+}
+
 # ---- order -------------------------------------------------------------------
 
 @test "order: with the slot held, the local refusals fire without waiting" {

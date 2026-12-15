@@ -155,13 +155,25 @@
 # handler (_run_suite_on_exit, the only EXIT trap here), installed at the slot's
 # acquisition or at the start mark, whichever comes first, does in order: ignore TERM,
 # INT and HUP; append `aborted` for a run that started and reached no append (#1265);
-# TERM the running suite's process group and wait for it (_run_suite_stop_legs), so
-# the slot is never free under a running suite; release the slot, which appends its
-# slot.log line and prints `run-suite.sh: suite slot: waited <w>s, held <h>s`; cut a
-# kept stream for that same unlogged run (#857); and keep the exit status. A SIGKILL
+# with the slot on, TERM the running suite's process group and wait for it
+# (_run_suite_stop_legs), so the slot is never free under a running suite; release the
+# slot, which appends its slot.log line and prints `run-suite.sh: suite slot: waited
+# <w>s, held <h>s`; cut a kept stream for that same unlogged run (#857); and keep the
+# exit status. TERM, INT and HUP stay ignored to the end, so a repeated Ctrl-C does
+# nothing while the handler stops the legs (up to 15 s with the slot on). A SIGKILL
 # skips it all: the slot is then broken by the next waiter once its beat stops. wall_s
-# starts at the start mark, after the wait. With the slot off nothing of this prints,
-# nothing is created under any slot directory, and the artifact is unchanged.
+# starts at the start mark, after the wait.
+# With the slot ON, each suite leg (the bats and the pytest capture) runs as a process
+# group of its own (_run_suite_leg_lead), whose id a temp file run-suite-leg.* under
+# TMPDIR holds while it runs. That costs five things the slot-off run does not have: a
+# Ctrl-C from a terminal reaches run-suite, not the suite, and the handler then stops
+# the suite; a Ctrl-Z stops run-suite while the suite runs on; a SIGKILL or SIGSTOP sent
+# to run-suite's process group misses the suite (a SIGKILL still stops it through the
+# capture's pipe); a suite that reads the controlling terminal is stopped (SIGTTIN); and
+# a SIGTERM to run-suite holds its exit until the suite is gone, up to 15 s. A SIGKILLed
+# run-suite leaves its run-suite-leg.* file behind. With the slot OFF the captures are
+# exactly as before #1278, no leg file is made, nothing of this prints, nothing is
+# created under any slot directory, and the artifact is unchanged.
 set -euo pipefail
 
 DEVAGENT_ROOT="${DEVAGENT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
@@ -269,7 +281,7 @@ fetch_timeout="${DEVAGENT_FETCH_TIMEOUT:-30}"
 _suite_runs_started=false   # #1265: set by the start mark (_suite_runs_start)
 _suite_runs_logged=false    # #1265: set by the append (_suite_runs_append)
 _run_suite_exit_armed=false
-_run_suite_leg_pidf=""      # the file holding the running suite leg's process group id
+_run_suite_leg_pidf=""      # slot on: the file holding the running suite leg's process group id
 # _run_suite_arm_exit: idempotent; whichever of the slot's acquisition and the start
 # mark comes first installs the handler.
 _run_suite_arm_exit() {
@@ -278,8 +290,8 @@ _run_suite_arm_exit() {
   trap _run_suite_on_exit EXIT
 }
 # _run_suite_stop_legs: TERM the process group of a suite leg that is still running
-# (_run_suite_leg) and wait until none of it is left, KILLing it after 10 s and giving
-# up after 15 s. Never fails.
+# (_run_suite_leg_lead; slot on only) and wait until none of it is left, KILLing it
+# after 10 s and giving up after 15 s. Never fails; with the slot off it does nothing.
 _run_suite_stop_legs() {
   local pg="" i=0
   [ -n "$_run_suite_leg_pidf" ] || return 0
@@ -303,7 +315,9 @@ _run_suite_on_exit() {
   local rc=$? pending=false
   trap '' TERM INT HUP
   if $_suite_runs_started && ! $_suite_runs_logged; then pending=true; fi
-  if $pending; then _suite_runs_append aborted; fi
+  # || true: with the log unwritable and stderr too, the append's warn fails, and under
+  # set -e that would end the handler before the release.
+  if $pending; then _suite_runs_append aborted || true; fi
   _run_suite_stop_legs || true
   suite_slot_release || true
   # After the append and the release, with its status ignored: the cut's warn fails
@@ -457,6 +471,9 @@ if [ -n "$("$DEVAGENT_GIT" status --porcelain 2>/dev/null)" ]; then dirty=yes; e
 # #932: the wrapper both suite captures run under (see the bats capture).
 watchdog_long_run_argv "$project" --merge
 long_run=("${WATCHDOG_LONG_RUN[@]}" --)
+# #1278: with the slot on, each suite leg is a process group the EXIT handler can stop
+# before the release (_run_suite_leg_lead). With the slot off the captures are as before.
+[ "$SUITE_SLOT_ON" != 1 ] || long_run=(_run_suite_leg_lead "${long_run[@]}")
 
 # #1265 RUN LOG (header). _suite_runs_start is the start mark: idempotent, so the bats
 # and the pytest capture can both call it. From the first call on, the EXIT handler
@@ -517,10 +534,13 @@ _suite_runs_start() {
   if $has_bats; then _suite_runs_bats="(incomplete)"; else _suite_runs_bats="(none)"; fi
   if $has_pytest; then _suite_runs_pytest="(incomplete)"; else _suite_runs_pytest="(none)"; fi
   _run_suite_arm_exit
-  # #1278: the file a running leg's process group id goes to (_run_suite_leg), so the
-  # handler can stop that leg; the handler removes it. No file: the handler stops none.
-  _run_suite_leg_pidf="$(mktemp "${TMPDIR:-/tmp}/run-suite-leg.XXXXXX" 2>/dev/null)" \
-    || _run_suite_leg_pidf=""
+  # #1278, slot on only: the file a running leg's process group id goes to
+  # (_run_suite_leg_lead), so the handler can stop that leg; the handler removes it.
+  # No file (the slot off, or mktemp failed): the handler stops none.
+  if [ "$SUITE_SLOT_ON" = 1 ]; then
+    _run_suite_leg_pidf="$(mktemp "${TMPDIR:-/tmp}/run-suite-leg.XXXXXX" 2>/dev/null)" \
+      || _run_suite_leg_pidf=""
+  fi
 }
 _suite_runs_append() {
   _suite_runs_logged=true
@@ -534,29 +554,23 @@ _suite_runs_append() {
   fi
   return 0
 }
-# _run_suite_leg <tee file|-> <command…> — #1278: one suite leg, for a $( … ) capture.
-# The leg runs as a process group of its own (set -m, here inside the capture's
-# subshell only), and its id goes to _run_suite_leg_pidf, so the EXIT handler can stop
-# the whole leg before the slot is released. With a tee file the leg's output is also
-# copied there as it runs (#857). Its status is the leg's (the pipeline's, pipefail).
-# Its stdin is run-suite's, as before.
-_run_suite_leg() {
-  local t="$1"
-  shift
+# _run_suite_leg_lead <command…> — #1278, slot on only: the first word of long_run
+# (below), so both captures run it without a change to their own lines. It starts
+# <command…> (long-run.sh and the suite) as a process group of its own (set -m, inside
+# the capture's subshell only), writes that group's id to _run_suite_leg_pidf for the
+# EXIT handler, waits, and then empties the file, so the handler never signals a group
+# id a later process could reuse. Its status is the command's; stdin and stdout are
+# the capture's, as before. The bats capture's tee stays outside the group: it exits
+# at the end of its input once the group is gone.
+_run_suite_leg_lead() {
+  local leg_rc=0
   set -m
-  if [ "$t" = - ]; then
-    ( "$@" ) <&0 &
-  else
-    ( "$@" | tee -- "$t" ) <&0 &
-  fi
+  ( "$@" ) <&0 &
   { printf '%s\n' "$!" > "$_run_suite_leg_pidf"; } 2>/dev/null || true
   set +m
-  wait "$!"
-}
-# _run_suite_leg_done: the leg ended; forget its group, so the handler never signals a
-# group id that a later process could reuse.
-_run_suite_leg_done() {
-  [ -z "$_run_suite_leg_pidf" ] || { : > "$_run_suite_leg_pidf"; } 2>/dev/null || true
+  wait "$!" || leg_rc=$?
+  { : > "$_run_suite_leg_pidf"; } 2>/dev/null || true
+  return "$leg_rc"
 }
 
 bats_line="bats: (none)"
@@ -623,9 +637,9 @@ if $has_bats; then
   # #857: tee copies that merged stream to the stream file as bats runs. The
   # substitution still reads it, so a killed run-suite still stops the suite: the
   # pipe closes, tee dies on its next write, and the wrapper and bats follow.
-  # #1278: the capture runs as its own process group (_run_suite_leg), which the EXIT
-  # handler TERMs and waits for, so a stopped run-suite frees the slot only once the
-  # suite is gone; a SIGKILLed one still stops it through the pipe, as above.
+  # #1278: with the slot on, long_run starts with _run_suite_leg_lead, so the suite is
+  # a process group the EXIT handler TERMs and waits for: a stopped run-suite frees the
+  # slot only once the suite is gone; a SIGKILLed one still stops it through the pipe.
   # The file is created as the last act before the start mark, after an rm, so each
   # launch writes a fresh inode and a failure here starts no bats and logs no run.
   _tap_path="$issue_dir/analysis/$(date_tag)-suite.tap"
@@ -633,13 +647,12 @@ if $has_bats; then
     || die "run-suite: could not create the bats stream file $_tap_path (#857) — bats was not started and no run was logged. Make $issue_dir/analysis writable, remove whatever sits at that path, and re-run."
   tap_file="$_tap_path"
   _suite_runs_start   # #1265: the start mark (after the UTF-8 and GNU parallel refusals)
-  tap="$(_run_suite_leg "$tap_file" "${long_run[@]}" env "${SUITE_CHILD_UNSET[@]}" \
+  tap="$("${long_run[@]}" env "${SUITE_CHILD_UNSET[@]}" \
            -u BATS_NUMBER_OF_PARALLEL_JOBS -u BATS_NO_PARALLELIZE_ACROSS_FILES \
            -u BATS_PARALLEL_BINARY_NAME \
            "${SUITE_ENV_ASSIGNMENTS[@]+"${SUITE_ENV_ASSIGNMENTS[@]}"}" \
            LC_ALL="$UTF8_LOCALE" LANG="$UTF8_LOCALE" \
-           bats --tap "${bats_flags[@]+"${bats_flags[@]}"}" tests/)" || bats_rc=$?
-  _run_suite_leg_done
+           bats --tap "${bats_flags[@]+"${bats_flags[@]}"}" tests/ | tee -- "$tap_file")" || bats_rc=$?
   ok="$(printf '%s\n' "$tap"    | grep -c '^ok '     || true)"
   notok="$(printf '%s\n' "$tap" | grep -c '^not ok ' || true)"
   plan="$(printf '%s\n' "$tap"  | sed -n 's/^1\.\.\([0-9][0-9]*\)$/\1/p' | tail -1)"
@@ -703,11 +716,9 @@ if $has_pytest; then
   _suite_runs_start   # #1265: the start mark when there is no bats suite (idempotent)
   pout=""; prc=0
   # #932: wrapped like the bats capture above; the wrapper's exit code is pytest's.
-  # #1278: a process group of its own too, for the EXIT handler (_run_suite_leg).
-  pout="$(_run_suite_leg - "${long_run[@]}" env "${SUITE_CHILD_UNSET[@]}" \
+  pout="$("${long_run[@]}" env "${SUITE_CHILD_UNSET[@]}" \
             "${SUITE_ENV_ASSIGNMENTS[@]+"${SUITE_ENV_ASSIGNMENTS[@]}"}" \
             "$py" -m pytest tests/ -q)" || prc=$?
-  _run_suite_leg_done
   # `grep -oE '[0-9]+ passed'` matches the count wherever it sits — including at
   # column 0, which pytest -q's summary ("285 passed, 9 skipped in Xs") always
   # is. The prior sed required a non-digit BEFORE the digits and so recorded 0
