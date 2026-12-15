@@ -954,10 +954,20 @@ _stub_bad_parallel() { devagent_stub parallel '' 1; }
 # as a number; at 2^63 that test errors inside the `if`, the serial branch runs, and the
 # artifact records a bats_jobs: that bats never got. B and B+1 are LITERALS here, never
 # read from the script (a check that shares its source with the value is a tautology).
-# Fail-closed legs assert in the #593 order: no bats argv first (red at its first line
-# at base, Issue-123), then no artifact, the status, the message, and that no reader
-# stderr was spliced into it. Tests 1, 2 and 12 are CONTROLS (green at base by
-# construction); the rest are born red.
+# Fail-closed legs assert in the #593 order (_refused873): no bats argv first (red at
+# its first line at base, Issue-123), then no artifact, the status and that no reader
+# stderr was spliced into the output; then the message. Tests 1, 2, 12 and 13 are
+# CONTROLS (green at base by construction); the rest are born red.
+
+# _refused873 — the fail-closed legs, negative first (bats never ran, no artifact),
+# then the status and no reader stderr spliced into the message.
+_refused873() {
+    [ ! -e "$DEVAGENT_TMP/seen-bats-argv" ]
+    [ -z "$(_art 2>/dev/null)" ]
+    [ "$status" -ne 0 ]
+    [[ "$output" != *'Traceback'* ]]
+    [[ "$output" != *'_toml:'* ]]
+}
 
 @test "#873 bound: DEVAGENT_SUITE_JOBS=9223372036854775807 (B) reaches bats as --jobs B and is recorded" {
     # CONTROL: green at base by construction (the largest accepted value works today).
@@ -984,14 +994,10 @@ _stub_bad_parallel() { devagent_stub parallel '' 1; }
     _stub_bats_record_argv
     _stub_gnu_parallel
     DEVAGENT_SUITE_JOBS=9223372036854775808 _run_rs
-    [ ! -e "$DEVAGENT_TMP/seen-bats-argv" ]
-    [ -z "$(_art 2>/dev/null)" ]
-    [ "$status" -ne 0 ]
+    _refused873
     [[ "$output" == *"9223372036854775808"* ]]
     [[ "$output" == *"DEVAGENT_SUITE_JOBS"* ]]
     [[ "$output" == *"9223372036854775807"* ]]
-    [[ "$output" != *'Traceback'* ]]
-    [[ "$output" != *'_toml:'* ]]
     devagent_refute_logged parallel
 }
 
@@ -1000,14 +1006,10 @@ _stub_bad_parallel() { devagent_stub parallel '' 1; }
     _stub_bats_record_argv
     _stub_gnu_parallel
     _run_rs
-    [ ! -e "$DEVAGENT_TMP/seen-bats-argv" ]
-    [ -z "$(_art 2>/dev/null)" ]
-    [ "$status" -ne 0 ]
+    _refused873
     [[ "$output" == *"9223372036854775808"* ]]
     [[ "$output" == *"[project.$TEST_PROJECT] suite_jobs"* ]]
     [[ "$output" == *"9223372036854775807"* ]]
-    [[ "$output" != *'Traceback'* ]]
-    [[ "$output" != *'_toml:'* ]]
     devagent_refute_logged parallel
 }
 
@@ -1017,14 +1019,10 @@ _stub_bad_parallel() { devagent_stub parallel '' 1; }
     _stub_bats_record_argv
     _stub_gnu_parallel
     _run_rs
-    [ ! -e "$DEVAGENT_TMP/seen-bats-argv" ]
-    [ -z "$(_art 2>/dev/null)" ]
-    [ "$status" -ne 0 ]
+    _refused873
     [[ "$output" == *"99999999999999999999"* ]]
     [[ "$output" == *"[project.$TEST_PROJECT] suite_jobs"* ]]
     [[ "$output" == *"9223372036854775807"* ]]
-    [[ "$output" != *'Traceback'* ]]
-    [[ "$output" != *'_toml:'* ]]
     devagent_refute_logged parallel
 }
 
@@ -1034,15 +1032,11 @@ _stub_bad_parallel() { devagent_stub parallel '' 1; }
     _stub_bats_record_argv
     _stub_gnu_parallel
     DEVAGENT_SUITE_JOBS= _run_rs
-    [ ! -e "$DEVAGENT_TMP/seen-bats-argv" ]
-    [ -z "$(_art 2>/dev/null)" ]
-    [ "$status" -ne 0 ]
+    _refused873
     [[ "$output" == *"DEVAGENT_SUITE_JOBS"* ]]
     [[ "$output" == *"empty"* ]]
     [[ "$output" == *"unset"* ]]
     [[ "$output" == *"positive integer"* ]]
-    [[ "$output" != *'Traceback'* ]]
-    [[ "$output" != *'_toml:'* ]]
     devagent_refute_logged parallel
 }
 
@@ -1050,15 +1044,11 @@ _stub_bad_parallel() { devagent_stub parallel '' 1; }
     _stub_bats_record_argv
     _stub_gnu_parallel
     DEVAGENT_SUITE_JOBS= _run_rs
-    [ ! -e "$DEVAGENT_TMP/seen-bats-argv" ]
-    [ -z "$(_art 2>/dev/null)" ]
-    [ "$status" -ne 0 ]
+    _refused873
     [[ "$output" == *"DEVAGENT_SUITE_JOBS"* ]]
     [[ "$output" == *"empty"* ]]
     [[ "$output" == *"unset"* ]]
     [[ "$output" == *"positive integer"* ]]
-    [[ "$output" != *'Traceback'* ]]
-    [[ "$output" != *'_toml:'* ]]
     devagent_refute_logged parallel
 }
 
@@ -1068,12 +1058,8 @@ _stub_bad_parallel() { devagent_stub parallel '' 1; }
     grep -qx "\[project\.$TEST_PROJECT\.suite_jobs\]" "$cfg"
     _stub_bats_record_argv
     _run_rs
-    [ ! -e "$DEVAGENT_TMP/seen-bats-argv" ]
-    [ -z "$(_art 2>/dev/null)" ]
-    [ "$status" -ne 0 ]
+    _refused873
     [[ "$output" == *"[project.$TEST_PROJECT] suite_jobs is a table, not a value"* ]]
-    [[ "$output" != *'Traceback'* ]]
-    [[ "$output" != *'_toml:'* ]]
 }
 
 @test "#873 docs: README, the run-suite header, the config skel and the changelog entry state the bound and the empty-override rule" {
@@ -1111,14 +1097,10 @@ _stub_bad_parallel() { devagent_stub parallel '' 1; }
     grep -qx 'suite_jobs = ""' "$cfg"
     _stub_bats_record_argv
     _run_rs
-    [ ! -e "$DEVAGENT_TMP/seen-bats-argv" ]
-    [ -z "$(_art 2>/dev/null)" ]
-    [ "$status" -ne 0 ]
+    _refused873
     [[ "$output" == *"[project.$TEST_PROJECT] suite_jobs"* ]]
     [[ "$output" == *"empty"* ]]
     [[ "$output" == *"remove the key"* ]]
-    [[ "$output" != *'Traceback'* ]]
-    [[ "$output" != *'_toml:'* ]]
 }
 
 @test "#873 shape: an array-of-tables suite_jobs dies as not a value, with no traceback" {
@@ -1131,13 +1113,9 @@ n = 4
 EOF
     _stub_bats_record_argv
     _run_rs
-    [ ! -e "$DEVAGENT_TMP/seen-bats-argv" ]
-    [ -z "$(_art 2>/dev/null)" ]
-    [ "$status" -ne 0 ]
+    _refused873
     [[ "$output" == *"[project.$TEST_PROJECT] suite_jobs is not a single value"* ]]
     [[ "$output" != *"is a table"* ]]
-    [[ "$output" != *'Traceback'* ]]
-    [[ "$output" != *'_toml:'* ]]
 }
 
 @test "#873 stray stderr: a reader that also writes stderr does not refuse an absent key or suite_jobs = 1" {
@@ -1169,6 +1147,18 @@ EOF
     _run_rs
     [ "$status" -eq 0 ]
     grep -qx 'bats_jobs: 1' "$(_art)"
+}
+
+@test "#873 absent key: the #1199 run memo answers it, and no suite_jobs list-keys starts" {
+    # Reads per key only when the memo cannot answer (a table, an array of tables, or
+    # no live memo: the stray-stderr test above).
+    . "${BATS_TEST_DIRNAME}/lib/python3-spawn-log.bash"
+    python3_spawn_log_install "$DEVAGENT_TMP/binstub" "$DEVAGENT_TMP/py3.log"
+    _run_rs
+    [ "$status" -eq 0 ]
+    grep -qx 'bats_jobs: 1' "$(_art)"
+    grep -q '^py' "$DEVAGENT_TMP/py3.log"   # the shim really saw the run's starts
+    ! grep -q $'list-keys\t.*\tproject\.'"$TEST_PROJECT"$'\.suite_jobs$' "$DEVAGENT_TMP/py3.log"
 }
 
 # --- #659: run-suite takes its ISSUE from the argument or the pin, never shared state ---

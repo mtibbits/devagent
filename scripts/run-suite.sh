@@ -228,8 +228,10 @@ config_suite_env_resolve "$project"
 # reading as unset. The config read keeps its exit status (stdout alone is the value;
 # its stderr is discarded): rc 0 is a value (an empty one dies), rc 1 is absent or not
 # a value, told apart by list-keys' status alone (1 absent → the default, 0 a table,
-# 3 not a single value), and anything else dies unreadable. No reader message is
-# matched or printed. Then the shape regex, then the bound below.
+# 3 not a single value), and anything else dies unreadable. A live #1199 run memo
+# with no record for the key already means absent, so the default path starts no
+# list-keys. No reader message is matched or printed. Then the shape regex, then the
+# bound below.
 _suite_jobs_max=9223372036854775807   # 2^63-1: the largest value [ -gt ] (below) compares as a number (#873)
 _suite_jobs_within_bound() {   # digits only, no leading zero (checked first); no arithmetic on >18 digits
   local v="$1" m="$_suite_jobs_max"
@@ -245,32 +247,29 @@ if [ -n "${DEVAGENT_SUITE_JOBS+x}" ]; then
   suite_jobs="$DEVAGENT_SUITE_JOBS"
 else
   suite_jobs_src="[project.$project] suite_jobs"
-  _sj_rc=0
+  _sj_rc=0 _sj_lk=-
   suite_jobs="$(config_get_project_field "$project" suite_jobs 2>/dev/null)" || _sj_rc=$?
-  case "$_sj_rc" in
-    0)
-      [ -n "$suite_jobs" ] \
-        || die "run-suite: [project.$project] suite_jobs is empty — remove the key for the default, 1, or give a positive integer, e.g. suite_jobs = 1 (#873). An empty value is never read as absent. Nothing was run or written."
-      ;;
-    1)
+  if [ "$_sj_rc" = 1 ]; then
+    if _config_prime_all_get "project.$project.suite_jobs" && [ "$_CONFIG_ALL_RC" = 1 ]; then
+      _sj_lk=1
+    else
       _sj_lk=0
-      _config_toml list-keys "$(config_path)" "project.$project.suite_jobs" >/dev/null 2>&1 || _sj_lk=$?
-      case "$_sj_lk" in
-        1) suite_jobs=1 ;;
-        0) die "run-suite: [project.$project] suite_jobs is a table, not a value — write suite_jobs = <N> (a positive integer) directly under [project.$project], or remove the table for the default, 1: a [project.$project.suite_jobs] header, an inline suite_jobs = { … } or a dotted suite_jobs.<key> = … line (#873). Nothing was run or written." ;;
-        3) die "run-suite: [project.$project] suite_jobs is not a single value (the config reader cannot print it, e.g. an array) — write suite_jobs = <N>, a positive integer, or remove the key for the default, 1 (#873). Nothing was run or written." ;;
-        *) die "run-suite: could not read [project.$project] suite_jobs from $(config_path) (reader exit $_sj_rc, list-keys exit ${_sj_lk:--}) — run python3 scripts/lib/_toml.py get \"$(config_path)\" project.$project.suite_jobs to see the reader's own message (#873). Nothing was run or written." ;;
-      esac
-      ;;
-    *)
-      die "run-suite: could not read [project.$project] suite_jobs from $(config_path) (reader exit $_sj_rc, list-keys exit ${_sj_lk:--}) — run python3 scripts/lib/_toml.py get \"$(config_path)\" project.$project.suite_jobs to see the reader's own message (#873). Nothing was run or written."
-      ;;
+      config_list_keys "$(config_path)" "project.$project.suite_jobs" >/dev/null 2>&1 || _sj_lk=$?
+    fi
+  fi
+  case "$_sj_rc/$_sj_lk" in
+    0/-) [ -n "$suite_jobs" ] \
+           || die "run-suite: [project.$project] suite_jobs is empty — remove the key for the default, 1, or give a positive integer, e.g. suite_jobs = 1 (#873). An empty value is never read as absent. Nothing was run or written." ;;
+    1/1) suite_jobs=1 ;;
+    1/0) die "run-suite: [project.$project] suite_jobs is a table, not a value — write suite_jobs = <N> (a positive integer) directly under [project.$project], or remove the table for the default, 1: a [project.$project.suite_jobs] header, an inline suite_jobs = { … } or a dotted suite_jobs.<key> = … line (#873). Nothing was run or written." ;;
+    1/3) die "run-suite: [project.$project] suite_jobs is not a single value (the config reader cannot print it, e.g. an array of tables) — write suite_jobs = <N>, a positive integer, or remove the key for the default, 1 (#873). Nothing was run or written." ;;
+    *)   die "run-suite: could not read [project.$project] suite_jobs from $(config_path) (reader exit $_sj_rc, list-keys exit $_sj_lk) — run python3 scripts/lib/_toml.py get \"$(config_path)\" project.$project.suite_jobs to see the reader's own message (#873). Nothing was run or written." ;;
   esac
 fi
 [[ "$suite_jobs" =~ ^[1-9][0-9]*$ ]] \
   || die "run-suite: suite_jobs must be a positive integer, got '$suite_jobs' from $suite_jobs_src — 1 runs bats serially, N>1 runs test files N at a time via bats --jobs (#593)"
 _suite_jobs_within_bound "$suite_jobs" \
-  || die "run-suite: suite_jobs $suite_jobs from $suite_jobs_src is above the bound, 9223372036854775807 (2^63-1, the largest job count bash compares as a number) — a larger value cannot reach bats as the number bats_jobs: records (#873). Give a positive integer up to the bound; the bound keeps the artifact true and is not a resource limit. Nothing was run or written."
+  || die "run-suite: suite_jobs $suite_jobs from $suite_jobs_src is above the bound, $_suite_jobs_max (2^63-1, the largest job count bash compares as a number) — a larger value cannot reach bats as the number bats_jobs: records (#873). Give a positive integer up to the bound; the bound keeps the artifact true and is not a resource limit. Nothing was run or written."
 # #660: the bound on the FRESHNESS fetch (header). An env var with a constant default,
 # not a config key: how long an origin may take to answer is a fact about the session's
 # network, not the tree. Tests set it tiny. Validated here, before any network call or
