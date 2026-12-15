@@ -958,8 +958,8 @@ _stub_bad_parallel() { devagent_stub parallel '' 1; }
 # its first line at base, Issue-123), then no artifact, the status and that no reader
 # stderr was spliced into the output; then the message. Five legs are CONTROLS, green
 # at base by construction: B from the env, B from config, B-8 (the prefix accept side),
-# the stray-stderr reader and the memo-answered absent key. The other ten are born red
-# (analysis/2026-12-15-873-red-legs-final.txt: this file against the base script).
+# the stray-stderr reader and the memo-answered absent key. The other eleven are born
+# red (analysis/2026-12-15-873-red-legs-final.txt: this file against the base script).
 
 # _refused873 — the fail-closed legs, negative first (bats never ran, no artifact),
 # then the status and no reader stderr spliced into the message.
@@ -1047,6 +1047,21 @@ _refused873() {
     [ "$status" -eq 0 ]
     [[ "$(cat "$DEVAGENT_TMP/seen-bats-argv")" == *"[--jobs][9223372036854775799]"* ]]
     grep -qx 'bats_jobs: 9223372036854775799' "$(_art)"
+}
+
+@test "#873 locale: a fullwidth digit under en_US.UTF-8 dies at the shape check, before any suite runs" {
+    # At base a UTF-8 locale lets bash's [0-9] match U+FF14, [ -gt ] then errors inside
+    # the if, the serial branch runs and the artifact records bats_jobs: <U+FF14>. The
+    # locale is set on the invocation itself: the suite runs under C.UTF-8, where the
+    # value is already refused.
+    locale -a 2>/dev/null | grep -qix 'en_US\.utf-\?8' \
+        || skip "en_US.UTF-8 is not installed: the leg needs a locale whose [0-9] matches U+FF14"
+    _stub_bats_record_argv
+    _stub_gnu_parallel
+    LC_ALL=en_US.UTF-8 DEVAGENT_SUITE_JOBS='４' _run_rs
+    _refused873
+    [[ "$output" == *"suite_jobs must be a positive integer"*"DEVAGENT_SUITE_JOBS"* ]]
+    devagent_refute_logged parallel
 }
 
 @test "#873 empty: DEVAGENT_SUITE_JOBS= with suite_jobs = 4 dies naming the variable and the remedy" {

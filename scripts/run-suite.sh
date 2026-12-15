@@ -233,6 +233,10 @@ config_suite_env_resolve "$project"
 # list-keys. No reader message is matched or printed. Then the shape regex, then the
 # bound below.
 _suite_jobs_max=9223372036854775807   # 2^63-1: the largest value [ -gt ] (below) compares as a number (#873)
+_suite_jobs_is_posint() {   # ASCII digits only: under a UTF-8 locale bash's [0-9] also matches ４ or ² (#873)
+  local LC_ALL=C
+  [[ "$1" =~ ^[1-9][0-9]*$ ]]
+}
 _suite_jobs_within_bound() {   # digits only, no leading zero (checked first); no arithmetic on >18 digits
   local v="$1" m="$_suite_jobs_max"
   [ "${#v}" -lt "${#m}" ] && return 0
@@ -266,7 +270,7 @@ else
     *)   die "run-suite: could not read [project.$project] suite_jobs from $(config_path) (reader exit $_sj_rc, list-keys exit $_sj_lk) — run python3 \"\$CLAUDE_PLUGIN_ROOT/scripts/lib/_toml.py\" get \"$(config_path)\" project.$project.suite_jobs to see the reader's own message (#873). Nothing was run or written." ;;
   esac
 fi
-[[ "$suite_jobs" =~ ^[1-9][0-9]*$ ]] \
+_suite_jobs_is_posint "$suite_jobs" \
   || die "run-suite: suite_jobs must be a positive integer, got '$suite_jobs' from $suite_jobs_src — 1 runs bats serially, N>1 runs test files N at a time via bats --jobs (#593)"
 _suite_jobs_within_bound "$suite_jobs" \
   || die "run-suite: suite_jobs $suite_jobs from $suite_jobs_src is above the bound, $_suite_jobs_max (2^63-1, the largest job count bash compares as a number) — a larger value cannot reach bats as the number bats_jobs: records (#873). Give a positive integer up to the bound; the bound keeps the artifact true and is not a resource limit. Nothing was run or written."

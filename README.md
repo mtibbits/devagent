@@ -843,9 +843,8 @@ refused: unset it to use the config, or give an integer. A `suite_jobs` that is 
 table, an empty string or not a single value is refused too (#873). Opt a project in
 only after auditing its suite at file granularity (shared HOME, `/tmp`, ports, git
 state — `tests/README.md` "Parallel execution" has the rules for this repo); a test
-that fails only under
-`suite_jobs > 1` is a hermeticity defect in that test, never a reason to go back to
-serial. Invoking bats directly:
+that fails only under `suite_jobs > 1` is a hermeticity defect in that test, never a
+reason to go back to serial. Invoking bats directly:
 
 ```sh
 LC_ALL=C.UTF-8 bats --jobs 4 --no-parallelize-within-files tests/
