@@ -316,7 +316,7 @@ def _example():
 
 
 def test_schema_version_matches_live_schema():
-    assert pf.SCHEMA_VERSION == pf.pc.load_schema()["version"] == "1.4"
+    assert pf.SCHEMA_VERSION == pf.pc.load_schema()["version"] == "1.5"
 
 
 def test_compat_both_directions():
@@ -2041,7 +2041,7 @@ def test_platform_kept_as_written_not_unknown(tmp_path):
         assert node["meta_unknown_keys"] == []
     assert [r for r in doc["parse_report"] if "platform" in r["message"]] == []
     assert _report_of(doc, "unknown_meta_key") == []
-    assert doc["schema_version"] == "1.4"
+    assert doc["schema_version"] == "1.5"
     assert pf.pc.check(doc) == []
     assert pf.invariant_violations(doc) == []
 

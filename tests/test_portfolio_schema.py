@@ -21,7 +21,7 @@ HISTORY = REPO / "tests" / "fixtures" / "portfolio" / "schema-history"
 EXAMPLE = REPO / "tests" / "fixtures" / "portfolio" / "example-1.0.json"
 # The reader's own version: the live schema's. A "1.0" elsewhere names a
 # document or a snapshot, not the reader.
-READER = "1.4"
+READER = "1.5"
 
 
 def _load(name, path):
@@ -53,7 +53,7 @@ def test_schema_loads_and_is_reader_version():
     schema = pc.load_schema()
     assert "schema_version" in schema["properties"]
     assert schema["version"] == READER
-    assert pc.parse_version(schema["version"]) == (1, 4)
+    assert pc.parse_version(schema["version"]) == (1, 5)
 
 
 def test_ready_via_parent_row_is_optional_boolean_or_null():
@@ -163,7 +163,11 @@ def test_inventory_pins_reserved_slots():
 # and the top-level object 23 (itself, actuals_version, generated_at,
 # unassigned + `unassigned[]`, cwd, sessions 5, tokens 12). #963, schema 1.4:
 # issue entry 9 (`parked`), stuck 4 (`kind`).
-INVENTORY_SIZE = 6 + 10 + 23 + 8 + 5 + 11 + 4 + 2 + 35 + 8 + 5 + 7 + 29 + 22 + 23
+INVENTORY_SIZE = (6 + 10 + 23 + 8 + 5 + 11 + 4 + 2 + 35 + 8 + 5 + 7 + 29 + 22 + 23
+                  # #1281, schema 1.5: time.kinds, kinds{}, kinds{}.main, kinds{}.subagents,
+                  # tokens.by_model, by_model{} (issue slots only). Its own term, so a sibling
+                  # branch's +N merges beside it rather than into the same literal.
+                  + 6)
 
 
 def test_inventory_path_count():
@@ -529,6 +533,7 @@ HISTORY_SHA256 = {
     "1.2": "e5cf0848e8973acbe7fb99d2a95c3046a9066ec5ce73104b805d7a0bdb6fdb0a",
     "1.3": "d09bcac49a609a8319b900de8ac3030c362fc53b89b573339e20c842460d7dd6",
     "1.4": "7a669b01dc808b292b05be2317a95aad67c6d3b9e2d0181460d2bb0546629df2",
+    "1.5": "a4fe8218ee0faf45b1f9694a3f80aef32f443abf09668c112cfccc0d9e84ca23",
 }
 
 
@@ -852,11 +857,16 @@ def test_actuals_slot_is_defined():
         assert spec.additional is False, path
     objects = [p for p, sp in inv.items()
                if p.startswith((SLOT, PFIELD, "actuals")) and "object" in sp.types]
-    assert all(inv[p].additional is False for p in objects), objects
-    # slot: itself, milestones[], sessions[], time, tokens, tokens.raw[];
+    maps = {f"{SLOT}.time.kinds", f"{SLOT}.tokens.by_model"}
+    assert {inv[p].additional for p in maps} == {"schema"}
+    assert inv[f"{SLOT}.time.kinds{{}}"].additional is False
+    assert all(inv[p].required is False for p in maps)
+    assert all(inv[p].additional is False for p in objects if p not in maps), objects
+    # slot: itself, milestones[], sessions[], time, tokens, tokens.raw[], and since 1.5
+    # (#1281) time.kinds, time.kinds{}, tokens.by_model;
     # project: itself, overhead, rules, sessions[], tokens, raw[];
     # top: itself, unassigned[], its sessions[], tokens, raw[].
-    assert len(objects) == 17
+    assert len(objects) == 20
     assert inv[f"{SLOT}.milestones"].types == frozenset({"array", "null"})
     assert inv[f"{SLOT}.tokens.raw[].input"].types == frozenset({"integer"})
     assert inv[f"{SLOT}.tokens.raw[].input"].minimum == 0
@@ -911,6 +921,83 @@ def test_check_at():
     assert pc.check_at({"x": 1}, PFIELD) == ["$: missing required field overhead", "$.x: unknown field"]
     with pytest.raises(pc.SchemaError):
         pc.check_at({}, "projects[].nope")
+
+
+# --- #1281, schema 1.5: time.kinds and tokens.by_model on issue slots only
+
+KIND_NAMES = ("model", "tests", "ci", "devagent", "git", "agents", "other")
+
+
+def _kinds_slot():
+    slot = _filled_slot()
+    slot["time"]["kinds"] = {k: {"main": 1.0, "subagents": 0.0} for k in KIND_NAMES}
+    slot["tokens"]["by_model"] = {"claude-a": 12.5}
+    return slot
+
+
+def test_issue_tokens_def_extends_shared():
+    """IssueActualsTokens is ActualsTokens plus by_model (the dialect has no allOf, so it is a copy)."""
+    defs = pc.load_schema()["$defs"]
+    shared, issue = defs["ActualsTokens"], defs["IssueActualsTokens"]
+    for key in ("type", "required", "additionalProperties"):
+        assert issue[key] == shared[key], key
+
+    def bare(node):
+        if isinstance(node, dict):
+            return {k: bare(v) for k, v in node.items() if k != "description"}
+        if isinstance(node, list):
+            return [bare(v) for v in node]
+        return node
+
+    props = dict(issue["properties"])
+    assert "by_model" in props
+    del props["by_model"]
+    assert bare(props) == bare(shared["properties"])
+    inv = pc.inventory(pc.load_schema())
+    assert f"{SLOT}.tokens.by_model" in inv
+    assert f"{PFIELD}.overhead.tokens.by_model" not in inv
+    assert "actuals.unassigned[].tokens.by_model" not in inv
+    assert not any(p.endswith(".kinds") for p in inv if not p.startswith(SLOT))
+
+
+def test_issue_kinds_and_by_model_shapes():
+    slot = _kinds_slot()
+    assert pc.check_at(slot, SLOT) == []
+    doc = _filled_doc()
+    doc["projects"][0]["issues"][0]["actuals"] = _kinds_slot()
+    assert pc.check(doc) == []
+    open_set = _kinds_slot()
+    open_set["time"]["kinds"]["warp"] = {"main": 2.0, "subagents": 1.0}
+    assert pc.check_at(open_set, SLOT) == []
+    cases = [
+        (lambda s: s["time"]["kinds"]["tests"].pop("subagents"), "$.time.kinds.tests: missing required field subagents"),
+        (lambda s: s["time"]["kinds"]["model"].update(main=-1), "$.time.kinds.model.main: -1 is outside 0.."),
+        (lambda s: s["time"]["kinds"]["model"].update(x=1), "$.time.kinds.model.x: unknown field"),
+        (lambda s: s["time"].update(kinds=None), "$.time.kinds: expected object, got null"),
+        (lambda s: s["tokens"]["by_model"].update({"claude-a": "5"}), "$.tokens.by_model.claude-a: expected number, got string"),
+    ]
+    for change, message in cases:
+        bad = _kinds_slot()
+        change(bad)
+        errors = pc.check_at(bad, SLOT)
+        assert len(errors) == 1 and errors[0].startswith(message), (message, errors)
+
+
+def test_compat_kinds_by_model_both_directions():
+    old = pc.load_schema(HISTORY / "1.4.json")
+    new_doc = _filled_doc()
+    new_doc["projects"][0]["issues"][0]["actuals"] = _kinds_slot()
+    # The 1.4 reader reads a 1.5 document carrying both fields (a newer minor's fields are ignored).
+    assert pc.check(new_doc, old) == []
+    # The live reader reads a slot with neither key (a 1.0-era actuals file) and an old document.
+    assert pc.check_at(_filled_slot(), SLOT) == []
+    assert pc.check(_example()) == []
+    mislabelled = _filled_doc("1.4")
+    mislabelled["projects"][0]["issues"][0]["actuals"] = _kinds_slot()
+    errors = pc.check(mislabelled, old)
+    assert len(errors) == 2, errors
+    assert all(e.endswith(": unknown field") for e in errors), errors
+    assert any(".time.kinds:" in e for e in errors) and any(".tokens.by_model:" in e for e in errors), errors
 
 
 def _actuals_doc():
@@ -968,6 +1055,7 @@ def test_doc_actuals_example_validates():
     assert len(blocks) == 2
     filled, null_form = (json.loads(b) for b in blocks)
     assert filled["tokens"] is not None and filled["milestones"]
+    assert "kinds" in filled["time"] and "by_model" in filled["tokens"]
     assert null_form == {"milestones": None, "sessions": [], "time": None, "tokens": None}
     for slot in (filled, null_form):
         assert pc.check_at(slot, SLOT) == []
