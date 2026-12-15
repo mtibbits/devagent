@@ -775,11 +775,14 @@ _suite_slot_ppid() {
 # (#1213). It leaves its cwd for /. Every <secs> it rewrites <lock>/beat with a
 # counter, and it exits when the holder's pid no longer answers kill -0, when
 # its parent is no longer the holder (pid reuse), or when the record's token
-# is not its holder's (it never beats for a newer holder). TERM kills its
-# sleep first. A subshell does not inherit the caller's EXIT trap, so it never
-# runs a release.
+# is not its holder's (it never beats for a newer holder). A record it cannot
+# read while the file is still there, or a beat it cannot write while the lock
+# is still there (a sharing violation, an indexer, a drvfs hiccup), skips that
+# beat only: it exits when the record or the lock is gone, so a false break
+# needs STALE_POLLS failed beats in a row. TERM kills its sleep first. A
+# subshell does not inherit the caller's EXIT trap, so it never runs a release.
 _suite_slot_beat_loop() {
-  local hp="$1" lock="$2" tok="$3" secs="$4" n=0 f fd t line
+  local hp="$1" lock="$2" tok="$3" secs="$4" n=0 f fd t line rd
   set +e
   exec </dev/null >/dev/null 2>&1
   if [ -d "/proc/$BASHPID/fd" ]; then
@@ -802,13 +805,19 @@ _suite_slot_beat_loop() {
     kill -0 "$hp" || exit 0
     _suite_slot_ppid
     [ -z "$_SUITE_SLOT_PPID" ] || [ "$_SUITE_SLOT_PPID" = "$hp" ] || exit 0
-    t=""
+    t="" rd=0
     while IFS= read -r line; do
       case "$line" in token=*) t="${line#token=}"; break ;; esac
-    done < "$lock/holder" || exit 0
+    done < "$lock/holder" || rd=1
+    if [ "$rd" = 1 ]; then
+      [ -e "$lock/holder" ] || exit 0
+      continue
+    fi
     [ "$t" = "$tok" ] || exit 0
     n=$((n + 1))
-    printf '%s\n' "$n" > "$lock/beat" || exit 0
+    if ! printf '%s\n' "$n" > "$lock/beat"; then
+      [ -d "$lock" ] || exit 0
+    fi
   done
 }
 

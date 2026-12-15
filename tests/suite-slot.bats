@@ -495,6 +495,79 @@ EOF
   [ -n "$(beat_pid)" ]
 }
 
+# ---- the beat child through a transient I/O error (H3) ----
+
+# gated_holder — the wrapper holds the slot for a command that waits until
+# $GATE exists; HPID is the wrapper, B its beat child.
+gated_holder() {
+  local started="$BATS_TEST_TMPDIR/started"
+  GATE="$BATS_TEST_TMPDIR/gate"
+  bg_wrap run --project volk -- bash -c 'touch "$1"; while [ ! -e "$2" ]; do sleep 0.1; done' _ "$started" "$GATE"
+  HPID=$WPID
+  wait_for 10 test -e "$started"
+  B="$(beat_pid)"
+  [ -n "$B" ]
+}
+# beat_moved_from <v> — suite.lock/beat is a file whose value is not <v>.
+beat_moved_from() { [ -f "$LOCK/beat" ] && [ "$(cat "$LOCK/beat" 2>/dev/null)" != "$1" ]; }
+
+# beat_resumes_unbroken — after the fault: the beat child is alive and the
+# beat moves again; a waiter started now polls past STALE_POLLS without
+# breaking the holder; the gate opens and both finish 0, the waiter after.
+beat_resumes_unbroken() {
+  local v tok rc=0 wpid err2="$BATS_TEST_TMPDIR/err2"
+  alive "$B" || { echo "beat child $B ended on the fault"; return 1; }
+  v="$(cat "$LOCK/beat" 2>/dev/null)" || v=""
+  wait_for 4 beat_moved_from "$v" || { echo "the beat did not move again (still '$v')"; return 1; }
+  tok="$(sed -n 's/^token=//p' "$LOCK/holder")"
+  "$WRAP" run --project volk -- touch "$MARK" </dev/null >/dev/null 2>"$err2" 3>&- &
+  wpid=$!
+  echo "$wpid" >> "$KILL"
+  sleep 6                              # STALE_POLLS (3) + 1 polls of 1 s, and margin
+  [ ! -e "$MARK" ] || { echo "the waiter ran: the live holder was broken"; cat "$err2"; return 1; }
+  [ "$(sed -n 's/^token=//p' "$LOCK/holder")" = "$tok" ]
+  touch "$GATE"
+  bwait 30 "$HPID" || rc=$?
+  [ "$rc" -eq 0 ]
+  bwait 30 "$wpid" || rc=$?
+  [ "$rc" -eq 0 ]
+  [ -e "$MARK" ]
+  [[ "$(cat "$err2")" != *"broke"* ]]
+}
+
+@test "beat: a beat that cannot be written for a few beats does not stop the beat child" {
+  local i=0
+  gated_holder
+  wait_for 5 beat_moved_from 0 || { echo "no first beat"; return 1; }
+  # suite.lock/beat is a directory for 2.5 beats: every write fails
+  until mkdir "$LOCK/beat" 2>/dev/null; do
+    rm -f "$LOCK/beat"
+    i=$((i + 1))
+    [ "$i" -lt 100 ] || { echo "cannot plant the directory"; return 1; }
+  done
+  sleep 2.5
+  rmdir "$LOCK/beat"
+  beat_resumes_unbroken
+}
+
+@test "beat: a holder record unreadable for a few beats does not stop the beat child" {
+  local probe="$BATS_TEST_TMPDIR/probe"
+  : > "$probe"
+  chmod 000 "$probe"
+  if [ -r "$probe" ]; then
+    chmod 644 "$probe"
+    skip "a mode-000 file stays readable here (noacl or root)"
+  fi
+  chmod 644 "$probe"
+  gated_holder
+  wait_for 5 beat_moved_from 0 || { echo "no first beat"; return 1; }
+  # the record is there but cannot be read for 2.5 beats
+  chmod 000 "$LOCK/holder"
+  sleep 2.5
+  chmod 644 "$LOCK/holder"
+  beat_resumes_unbroken
+}
+
 # ---- release ----
 
 @test "release: SIGTERM to the wrapper stops the command, releases and logs" {
