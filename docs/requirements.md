@@ -793,15 +793,17 @@ Partly delivered. A requirement here that is not built yet starts with
 Partly delivered. A requirement here that is not built yet starts with
 "(Planned.)", and a part not built yet is marked "(planned)".
 
-- FR-109: devagent attributes token cost to a project and issue, and to each
-  workflow step, across worktrees, and places cost that belongs to no issue
-  by a stated rule with an explicit unassigned remainder. {refines: SR-19}
+- FR-109: devagent attributes token cost to a project and issue, to each
+  workflow step and to each model, across worktrees, and places cost that
+  belongs to no issue by a stated rule with an explicit unassigned remainder.
+  {refines: SR-19}
 - FR-110: devagent archives session transcripts into a durable, append-only
   store partitioned by host, so its actuals outlive the transcripts' own
   retention. {refines: SR-19}
-- FR-111: devagent reports agent time and operator time per issue, apart from
-  calendar time, and records each issue's milestones from
-  checklists, the tracker and MRs. {refines: SR-19}
+- FR-111: devagent reports agent time and operator time per issue, and how
+  its agent busy time divides by kind, apart from calendar time, and records
+  each issue's milestones from checklists, the tracker and MRs.
+  {refines: SR-19}
 - FR-112: devagent publishes per-issue actuals as a source the portfolio
   document reads. {refines: SR-19}
 - FR-113: devagent's work-breakdown key contract classifies every `est`

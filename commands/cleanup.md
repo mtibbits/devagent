@@ -356,9 +356,11 @@ it, every host partition at once, counting each API call once.
 
 **Actuals rebuild (#735).** Inside the same `[archive]` gate, after the
 archive run, cleanup checks the age of `<devagent_home>/actuals.json` (one
-interpreter, no network). While it is a usable document younger than
+interpreter, no network). While it is a usable document, written by this
+`actuals_version` or newer and younger than
 `[archive].actuals_max_age_hours` (default 24) cleanup says nothing. When it is
-older, missing or unusable, cleanup starts `actuals.sh --if-stale` in the
+older, missing or unusable, or written by an older `actuals_version`
+(#1281), cleanup starts `actuals.sh --if-stale` in the
 background, prints `rebuilding actuals.json in the background (log:
 <devagent_home>/actuals-rebuild.log)` and does not wait: a build makes one
 milestones run per project (about a minute of tracker calls), longer than a

@@ -296,7 +296,7 @@ not given the file (`portfolio.sh ready` builds without it). A slot whose
 issue the file has no row for is null too.
 
 The file has its own `actuals_version` (MAJOR.MINOR, under the version rules
-above). This reader takes minors up to its own (`1.0`); a newer minor is an
+above). This reader takes minors up to its own (`1.1`); a newer minor is an
 unusable file, not one read with fields ignored. An `actuals_version` minor
 ships with a portfolio schema minor.
 
@@ -306,9 +306,19 @@ Shared shapes, at each place they appear (`<P>` is the path of the holder):
   `total` = `main` + `subagents`, the headline) and `raw`, one object per
   `message.model` sorted by model, with integer ≥ 0 counts `input`,
   `cache_read`, `cache_write_5m`, `cache_write_1h` and `output` (`(unknown)`
-  when a call named no model). Null when no call was charged.
+  when a call named no model). Null when no call was charged. An issue slot's
+  Tokens may also carry `by_model` (1.5, #1281); overhead and unassigned
+  Tokens do not.
 - **Session** (`<P>.sessions[]`): `host` (the archive partition, `local` for a
   live dir), `cwd_slug` (the transcript dir name) and `session`, all strings.
+
+Since schema 1.5 (#1281, `actuals_version` 1.1) an issue slot may carry
+`time.kinds` and `tokens.by_model`. Both are absent in a slot copied from a
+file below `actuals_version` 1.1, even in a 1.5 document: absent means not
+measured, never 0. The `kinds` set follows cost-report's and is open, and its
+`devagent`/`other` split is version-dependent (`devagent` is matched against
+the running plugin's `scripts/` tree, so a rebuild over old transcripts after
+a script is renamed or removed moves its waits to `other`).
 
 | Path | Type | Req | Meaning |
 |---|---|---|---|
