@@ -294,7 +294,7 @@ _records() { ( cd "$D/questions" && printf '%s ' *.md ); }
     [ "$(_snap)" = "$before" ]
     n=$((n + 1))
   done
-  [ "$n" -eq 6 ]
+  [ "$n" -eq 7 ]
   _nq reap
   [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
   [ "$output" = "$rec" ]
