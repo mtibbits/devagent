@@ -45,7 +45,7 @@ EOF
   exit 2
 }
 
-project_arg="" last="" last_set=0 close_file="" due_set=0 due_id=""
+project_arg="" last="" last_set=0 close_file="" due_id=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --last)
@@ -56,7 +56,7 @@ while [[ $# -gt 0 ]]; do
       close_file="$2"; shift 2 ;;
     --due)
       [[ $# -ge 2 ]] || usage "--due needs an issue id"
-      due_id="$2"; due_set=1; shift 2
+      due_id="$2"; shift 2
       # checked before trust: the id becomes a dotted state-file key
       if ! _state_issue_id_ok "$due_id"; then
         echo "$(basename "$0"): --due needs an issue id of letters, digits, _ and -: '$due_id'" >&2
@@ -71,7 +71,7 @@ done
 if [[ "$last_set" -eq 1 && -n "$close_file" ]]; then
   usage "--last and --close do not go together"
 fi
-if [[ "$due_set" -eq 1 && ( "$last_set" -eq 1 || -n "$close_file" ) ]]; then
+if [[ -n "$due_id" && ( "$last_set" -eq 1 || -n "$close_file" ) ]]; then
   usage "--due does not go with --last or --close"
 fi
 if [[ "$last_set" -eq 1 ]]; then
@@ -91,7 +91,7 @@ devdoc_dir="$(expand_tilde "$(config_get_project_field "$project" devdoc_dir)")"
 [[ -n "$devdoc_dir" ]] || die "devdoc_dir not configured for $project"
 trust_entry_check "efficiency" "$project"
 
-if [[ "$due_set" -eq 1 ]]; then
+if [[ -n "$due_id" ]]; then
   # #1169: under a trust policy on this host (trust's own locator result), count this project only.
   scope=all
   [[ "${TRUST_HOST:-0}" != 1 ]] || scope=own

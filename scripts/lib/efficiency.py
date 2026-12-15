@@ -41,7 +41,7 @@ def _load(name: str, file: str):
 
 AT = _load("_efficiency_archive", "archive-transcripts.py")         # the host rule and the [archive] table
 DETECT = AT._lib("_efficiency_detect", "statusreport-detect.py")    # the closed-issue rule (completing_cleanup)
-TOML = _load("_efficiency_toml", "_toml.py")                        # the state-file loader and its transact verb
+TOML = AT._lib("_archive_toml", "_toml.py")                         # the state-file loader and its transact verb (AT's cached copy)
 
 WINDOW_DAYS = 30
 REPLACE_TRIES = 5
@@ -105,14 +105,17 @@ def archive_dir(table) -> str:
 
 # ---- closed issues -----------------------------------------------------------
 
+def _closed_at(d: Path, now: datetime) -> datetime | None:
+    """d's close stamp (the imported completing_cleanup rule) when within WINDOW_DAYS of now, else None."""
+    ts = DETECT.completion_timestamp(d)
+    return ts if ts and now - ts <= timedelta(days=WINDOW_DAYS) else None
+
+
 def closed_issues(devdoc: Path, now: datetime) -> dict[str, datetime]:
-    """Issue dirs closed by cleanup (the imported completing_cleanup rule) within WINDOW_DAYS of now."""
+    """Issue dirs closed by cleanup within WINDOW_DAYS of now."""
     out = {}
     for d in sorted(Path(devdoc).iterdir()):
-        if not d.is_dir() or not ISSUE_DIR_RE.fullmatch(d.name):
-            continue
-        ts = DETECT.completion_timestamp(d)
-        if ts and now - ts <= timedelta(days=WINDOW_DAYS):
+        if d.is_dir() and ISSUE_DIR_RE.fullmatch(d.name) and (ts := _closed_at(d, now)):
             out[d.name] = ts
     return out
 
@@ -604,14 +607,13 @@ def due_junk(data: dict) -> list[str]:
 
 
 def due_classify(devdoc: Path, ids, now: datetime) -> tuple[dict[str, datetime], list[str]]:
-    """(live, stale): live holds the ids whose close stamp (the closed-issue rule closed_issues uses, so a
-    later cleanup_open undoes a close and the newest cleanup wins) is within WINDOW_DAYS of now; stale
-    holds every other id (no dir, no stamp, or older)."""
+    """(live, stale) over due_entries ids: live holds those _closed_at dates (so a later cleanup_open
+    undoes a close and the newest cleanup wins); stale holds every other id (no dir, no stamp, or older)."""
     live, stale = {}, []
     for i in ids:
         d = Path(devdoc) / i
-        ts = DETECT.completion_timestamp(d) if ISSUE_DIR_RE.fullmatch(i) and d.is_dir() else None
-        if ts and now - ts <= timedelta(days=WINDOW_DAYS):
+        ts = _closed_at(d, now) if d.is_dir() else None
+        if ts:
             live[i] = ts
         else:
             stale.append(i)
@@ -693,6 +695,9 @@ def _due_count(q: str, table: dict | None, state_dir: Path, host: str, now: date
     if not devdoc.is_dir():
         raise Refusal(f"devdoc_dir {devdoc} is not a directory")
     live, _stale = due_classify(devdoc, ids, now)
+    # coverage only removes entries, so a project not due before it is not due after: skip the scan
+    if len(live) < every and (not live or (now - min(live.values())).days < DUE_AGE_DAYS):
+        return None
     done = covered(reviews(devdoc, host))
     counted = [ts for i, ts in live.items() if i not in done]
     if not counted:
