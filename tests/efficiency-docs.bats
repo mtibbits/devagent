@@ -55,3 +55,10 @@ CLOSE_CALL='bash "${CLAUDE_PLUGIN_ROOT}/scripts/efficiency.sh" <project> --close
 @test "#1169 docs: the --due usage line" {
   grep -qxF '       efficiency.sh <project> --due <Issue-N>' "$SCRIPT"
 }
+
+@test "#1169 docs: efficiency_review_every in the skeleton and the configuration reference, and the changelog names the due line" {
+  grep -qxF '# efficiency_review_every = 10' "$REPO/templates/config.toml.skel"
+  grep -qF 'efficiency_review_every' "$REPO/docs/configuration.md"
+  local cl; cl="$(changelog_text "$REPO")"
+  [[ "$cl" == *"efficiency review due for"* ]]
+}

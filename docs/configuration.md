@@ -102,6 +102,13 @@ suite_jobs       = 1                           # bats test files run N at a time
                                                # an unfilled template line fails preship.
                                                # (tests/suite-platform.bats runs the example
                                                # line as written.)
+# efficiency_review_every = 10                 # optional (#1169): cleanup prints "efficiency
+                                               # review due for <project>: ..." once this many
+                                               # of this project's closes on this host (last 30
+                                               # days) are not covered by a closed efficiency
+                                               # review, or one was closed 21 or more days ago.
+                                               # 0..999999999 (quoted accepted); 0 = off, closes
+                                               # still recorded. Per project only, no [defaults].
 branch_prefix_map = { bug = "fix", feature = "feat", docs = "docs", perf = "perf", chore = "chore" }
 # required_checks = ["Git Bash tagged files"]  # optional (#1097): CI checks step 20
                                                # merges only on success; see "Required
