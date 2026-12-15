@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from test_cost_report import _call, _dispatch, _gz, _in, _sid, _tool, _usage, _write
+from test_cost_report import _call, _dispatch, _gz, _in, _sf_two_steps, _sid, _tool, _usage, _write
 
 REPO = Path(__file__).resolve().parent.parent
 LIB = REPO / "scripts" / "lib"
@@ -153,6 +153,12 @@ def _weighted(raw):
     return sum(W[k] * r[k] for r in raw for k in W)
 
 
+def _transposed(busy_by_kind_s):
+    """cost-report's {"main": {kind: s}, "subagents": {kind: s}} as {kind: {"main": s, "subagents": s}}."""
+    return {k: {"main": busy_by_kind_s["main"][k], "subagents": busy_by_kind_s["subagents"][k]}
+            for k in busy_by_kind_s["main"]}
+
+
 # --- U1 and the document's shape ---------------------------------------------------
 
 def test_one_pass_matches_cost_report_cli(tmp_path):
@@ -170,11 +176,13 @@ def test_one_pass_matches_cost_report_cli(tmp_path):
         if (o["project"], o["issue"]) == ("(no project)", "(no issue)"):
             continue
         got = _issue(doc, o["project"], o["issue"])
-        assert got["tokens"] == {k: o[k] for k in ("main", "subagents", "total", "raw")}
+        assert {k: v for k, v in got["tokens"].items() if k != "by_model"} == {
+            k: o[k] for k in ("main", "subagents", "total", "raw")}
         assert got["sessions"] == o["sources"]
-        assert got["time"] == {k: o[k] for k in ("agent_busy_s", "agent_wall_s", "operator_s",
-                                                  "operator_events", "returns_after_absence",
-                                                  "fallback_events")}
+        assert {k: v for k, v in got["time"].items() if k != "kinds"} == {
+            k: o[k] for k in ("agent_busy_s", "agent_wall_s", "operator_s", "operator_events",
+                              "returns_after_absence", "fallback_events")}
+        assert got["time"]["kinds"] == _transposed(o["busy_by_kind_s"])
         assert doc["time_rule"] == o["time_rule"]
         seen += 1
     assert seen == 3
@@ -195,7 +203,7 @@ def test_document_top_level_keys(tmp_path):
     _config(tmp_path)
     doc = _build(tmp_path, archive=_archive(tmp_path))
     assert set(doc) == TOP_KEYS
-    assert doc["actuals_version"] == "1.0"
+    assert doc["actuals_version"] == "1.1"
     datetime.strptime(doc["generated_at"], STAMP)
     assert doc["inputs"] == {"archive": str(tmp_path / "A"), "hosts": ["h1", "h2"], "project": None}
     assert doc["time_rule"] == {"attention_cap_s": 900.0, "idle_gap_s": 300.0, "tool_gap_s": 3600.0}
@@ -282,6 +290,79 @@ def test_no_inputs_gives_an_empty_document(tmp_path):
 
 
 # --- inputs ------------------------------------------------------------------------
+
+# --- #1281: time.kinds and tokens.by_model (actuals_version 1.1) ----------------------
+
+def _two_step_doc(tmp_path):
+    """cost-report's two-step fixture as a live project dir: alpha/Issue-4, busy 780 s."""
+    s = _sf_two_steps(Path(os.environ["CLAUDE_CONFIG_DIR"]) / "projects")
+    _config(tmp_path)
+    return s, ac.build_document(None, None, {"ACTUALS_MS_COUNT": "0"})
+
+
+def test_kinds_match_cost_report_two_step_fixture(tmp_path):
+    s, doc = _two_step_doc(tmp_path)
+    time = _issue(doc, "alpha", "Issue-4")["time"]
+    zero = {"main": 0.0, "subagents": 0.0}
+    assert time["kinds"] == {"model": {"main": 300.0, "subagents": 240.0},
+                             "tests": {"main": 180.0, "subagents": 0.0},
+                             "other": {"main": 60.0, "subagents": 0.0},
+                             "ci": zero, "devagent": zero, "git": zero, "agents": zero}
+    cli = subprocess.run([sys.executable, str(LIB / "cost-report.py"), "--transcripts", str(s), "--json", "--time"],
+                         capture_output=True, encoding="utf-8")
+    assert cli.returncode == 0, cli.stderr
+    (o,) = [o for o in map(json.loads, cli.stdout.splitlines()) if (o["project"], o["issue"]) == ("alpha", "Issue-4")]
+    assert time["kinds"] == _transposed(o["busy_by_kind_s"])
+    assert sum(v["main"] + v["subagents"] for v in time["kinds"].values()) == time["agent_busy_s"] == 780.0
+
+
+def test_kinds_hold_every_defined_kind(tmp_path):
+    """Every kind cost-report defines is written (read at run time: a new kind keeps this green)."""
+    _, doc = _two_step_doc(tmp_path)
+    time = _issue(doc, "alpha", "Issue-4")["time"]
+    assert time["agent_busy_s"] > 0
+    assert set(time["kinds"]) == set(ac.cr.KINDS)
+    for kind, v in time["kinds"].items():
+        assert set(v) == {"main", "subagents"}, kind
+        assert all(isinstance(x, (int, float)) and x >= 0 for x in v.values()), kind
+    total = sum(v["main"] + v["subagents"] for v in time["kinds"].values())
+    assert abs(total - time["agent_busy_s"]) <= 0.005 * (2 * len(ac.cr.KINDS) + 1)
+
+
+def test_by_model_weighs_each_raw_row(tmp_path):
+    _config(tmp_path)
+    tokens = _issue(_build(tmp_path, archive=_archive(tmp_path)), "alpha", "Issue-4")["tokens"]
+    # claude-a: input 10 + 5 x output 2; claude-b: 0.1 x cache_read 100.
+    assert tokens["by_model"] == {"claude-a": 20.0, "claude-b": 10.0}
+    assert len(tokens["by_model"]) == len(tokens["raw"])
+    for r in tokens["raw"]:
+        assert tokens["by_model"][r["model"]] == round(ac.cr.weighted([r[c] for c in ac.cr.RAW_CLASSES]), 2)
+    assert abs(sum(tokens["by_model"].values()) - tokens["total"]) <= 1
+
+
+def test_by_model_zero_counts_and_unknown_model(tmp_path):
+    _config(tmp_path)
+    a = tmp_path / "A"
+    _gz(a / "h1" / "-work-alpha" / "S1.jsonl.gz", [
+        *_dispatch("n1", "alpha", "Issue-4", 9, "implement", "d1"),
+        _call("u1", _usage(inp=3)),
+        _m("z1", _usage(), "claude-z"),
+        _m("a1", _usage(out=1), "claude-a"),
+    ], mtime=1_000_000)
+    tokens = _issue(_build(tmp_path, archive=a), "alpha", "Issue-4")["tokens"]
+    assert tokens["by_model"] == {"(unknown)": 3.0, "claude-a": 5.0}
+    assert "claude-z" not in {r["model"] for r in tokens["raw"]}
+
+
+def test_overhead_and_unassigned_tokens_keep_their_shape(tmp_path):
+    _config(tmp_path)
+    doc = _build(tmp_path, archive=_archive(tmp_path))
+    rows = [r["actuals"]["overhead"]["tokens"] for r in doc["projects"] if r["actuals"]["overhead"]]
+    rows += [u["tokens"] for u in doc["unassigned"]]
+    assert len(rows) >= 2
+    for tokens in rows:
+        assert set(tokens) == {"main", "subagents", "total", "raw"}
+
 
 def _live(tmp_path, slug, name, records, mtime=1_000_000):
     root = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "projects"

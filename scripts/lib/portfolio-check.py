@@ -57,7 +57,7 @@ MSG_NOT_PORTFOLIO = 'not a devagent portfolio document (schema is {value!r})'
 # The actuals file (#735) has its own MAJOR.MINOR, under the same version
 # rules; this is the newest minor this reader (and the builder that writes it)
 # knows. An actuals_version minor ships with a portfolio schema minor.
-ACTUALS_READER = "1.0"
+ACTUALS_READER = "1.1"
 ACTUALS_STAMP_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 ACTUALS_STAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 # A file this much older than the portfolio document is stale: its rows are not

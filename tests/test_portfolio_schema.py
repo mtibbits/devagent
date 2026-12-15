@@ -1012,14 +1012,14 @@ def _actuals_doc():
 
 
 def test_actuals_usable():
-    assert pc.ACTUALS_READER == "1.0"
+    assert pc.ACTUALS_READER == "1.1"
     assert pc.actuals_usable(_actuals_doc()) is None
     assert pc.actuals_usable(None) == "not a JSON object"
     assert pc.actuals_usable([]) == "not a JSON object"
     cases = [
         (lambda d: d.update(actuals_version="1"), "actuals_version '1' is not MAJOR.MINOR"),
         (lambda d: d.update(actuals_version="2.0"), "actuals_version 2.0 is not major 1"),
-        (lambda d: d.update(actuals_version="1.1"), "actuals_version 1.1 is newer than this reader (1.0)"),
+        (lambda d: d.update(actuals_version="1.2"), "actuals_version 1.2 is newer than this reader (1.1)"),
         (lambda d: d.update(generated_at="2026-11-23 06:20:00"),
          "generated_at '2026-11-23 06:20:00' is not YYYY-MM-DDTHH:MM:SSZ"),
         (lambda d: d["inputs"].update(project="alpha"), "inputs.project is 'alpha': a one-project document"),

@@ -2351,8 +2351,8 @@ UNAVAILABLE = "actuals are empty"
              "run /devagent:actuals"),
     ("major-2", "{path} is not a usable actuals document: actuals_version 2.0 is not major 1; "
                 "actuals are empty; run /devagent:actuals"),
-    ("newer-minor", "{path} is not a usable actuals document: actuals_version 1.1 is newer than this "
-                    "reader (1.0); actuals are empty; run /devagent:actuals"),
+    ("newer-minor", "{path} is not a usable actuals document: actuals_version 1.2 is newer than this "
+                    "reader (1.1); actuals are empty; run /devagent:actuals"),
     ("bad-slot", "{path} is not a usable actuals document: issues[1].actuals.tokens.total: expected number, "
                  "got string; actuals are empty; run /devagent:actuals"),
     ("one-project", "{path} is not a usable actuals document: inputs.project is 'alpha': a one-project "
@@ -2366,7 +2366,7 @@ def test_actuals_unavailable_states(tmp_path, monkeypatch, capsys, state, messag
     bad = _actuals()
     bad["issues"][1]["actuals"]["tokens"]["total"] = "30"
     body = {"directory": None, "torn": '{"actuals_version": "1.0", ', "null": "null",
-            "major-2": _actuals(actuals_version="2.0"), "newer-minor": _actuals(actuals_version="1.1"),
+            "major-2": _actuals(actuals_version="2.0"), "newer-minor": _actuals(actuals_version="1.2"),
             "bad-slot": bad, "one-project": _actuals(inputs={"archive": None, "hosts": [], "project": "alpha"}),
             "8-days": _actuals(at="2026-10-28T23:59:59Z")}
     if state == "directory":
