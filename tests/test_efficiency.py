@@ -803,7 +803,7 @@ def test_due_entries_true_keys_only():
 
 def test_due_junk_keys():
     t = {"Issue-1": True, "Issue-3": "x", "notes": True, "a.b": True, "--set": True}
-    assert eff.due_junk({eff.DUE_TABLE: t}) == ["Issue-3", "notes"]
+    assert eff.due_junk({eff.DUE_TABLE: t}) == ["--set", "Issue-3", "notes"]
     assert eff.due_junk({}) == []
 
 
@@ -915,8 +915,7 @@ def test_cmd_due_missing_own_state_records_nothing(due_env, capsys):
 def test_cmd_due_non_issue_id_neither_recorded_nor_counted(due_env, capsys):
     _log(due_env[2], "Foo-1", ("cleanup", _ago(1)))
     rc, out, err = _due(due_env, "Foo-1", capsys)
-    assert (rc, out) == (0, "")
-    assert "Foo-1 not recorded for p: no review can cover an id that is not Issue-N or Issue-Fork-N" in err
+    assert (rc, out, err) == (0, "", "")
     assert _listed(due_env[3]) == {}
 
 

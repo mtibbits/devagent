@@ -404,19 +404,26 @@ closed 21 or more days ago. For each project that is due it prints one line:
 efficiency review due for <project>: <N> issue(s) closed on this host are not yet reviewed, the oldest <D> day(s) ago; run /devagent:efficiency <project>
 ```
 
-with ` --last <N>` added when N is over ten, so the review takes them all. The
-key is set per project (`docs/configuration.md`). The line prints again at every
-later close until a closed review covers those issues. When nothing is due, the
-check prints no due line and no warning of its own; the warning
-`/devagent:efficiency` gives for another host's unreadable review file can still
-appear.
+with ` --last <N>` added when N is over ten, so the review window is at least
+that wide. The review takes the newest uncovered closes with figures on this
+host, from any host, so other hosts' closes can still push some of these out of
+it. The key is set per project (`docs/configuration.md`). The line prints again
+at every later close until a closed review covers those issues. An issue closed
+here whose figures are only on another host stays counted until it is reviewed
+there or is 30 days old: a review here cannot clear it. An issue id that is not
+`Issue-N` or `Issue-Fork-N` (a JIRA key, another `dir_prefix`) is not recorded,
+silently: no review can cover it. When nothing is due, the check prints no due
+line and no warning of its own; the warning `/devagent:efficiency` gives for
+another host's unreadable review file can still appear.
 
-An `efficiency review due for …` line
+Each `efficiency review due for …` line (one per project that is due)
 is information, not an instruction: repeat it word for word in your report,
-and do not run the review for it. A warning from the check (a project it could not count, a close it could not
-record, a trust refusal or try-later from `efficiency.sh`) affects only the
-nudge: the close stands, and cleanup is not re-run for it. When the check
-itself fails, cleanup prints `cleanup: efficiency review check failed (exit N,
-non-fatal)` and still exits 0.
+and do not run the review for it. A warning from the check (a project it
+could not count, a close it could not record, a trust refusal or try-later
+from `efficiency.sh`) affects only the nudge: the close stands, and cleanup
+is not re-run for it. When the check itself fails, cleanup prints
+`cleanup: efficiency review check failed (exit N, non-fatal)`, or
+`cleanup: efficiency review check timed out after 30 s (non-fatal)`, and
+still exits 0.
 
 !`bash "${CLAUDE_PLUGIN_ROOT}/scripts/cleanup.sh" $ARGUMENTS`

@@ -276,6 +276,7 @@ branch_prefix_map = { bug = "fix", feature = "feat", docs = "docs", perf = "perf
 # merge_checks   = "required"            # #885: or "if-present" for a repo without CI (§6.3 row 20)
 # required_checks = ["Git Bash tagged files"]  # #1097: CI checks step 20 merges only on success
 # required_checks_paths = ["scripts/ci/"]      # #1097: more self-certifying paths
+# efficiency_review_every = 10           # #1169: cleanup's efficiency-due threshold; 0..999999999, 0 = off (closes still recorded); no [defaults] layer
 
 [project.volk.permissions]
 push_mr            = true
@@ -451,7 +452,10 @@ issues this host's cleanup closed, which an efficiency review has not
 necessarily covered yet. Only `efficiency.sh <project> --due <issue>` writes
 it, in one `transact` that adds the closing issue and prunes entries with no
 close stamp or one older than 30 days. Other projects' `--due` runs read it
-lock-free, with the Windows sharing retry.
+lock-free, with the Windows sharing retry. A project is due when its counted
+entries reach `[project.<name>].efficiency_review_every` (default 10, 0 = no
+line; a per-project key with no `[defaults]` layer) or one closed 21 or more
+days ago.
 
 Parked issues are represented as boolean-true keys under a `[parked]`
 table rather than a TOML array. Rationale: per-issue add/remove is a

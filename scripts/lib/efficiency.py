@@ -559,7 +559,6 @@ DUE_EVERY_MAX = 999_999_999            # 9 digits, the bound --last uses
 DUE_EVERY_RE = re.compile(r"0|[1-9][0-9]{0,8}")
 REVIEW_LAST_DEFAULT = 10               # must equal efficiency.sh's last=10
 ISSUE_ID_RE = re.compile(r"[A-Za-z0-9_-]+")   # the shape state.sh's _state_issue_id_ok checks
-TRANSACT_GROUPS = ("--print-old", "--snapshot", "--restore", "--set", "--unset")
 
 
 def _bare(e: Exception) -> str:
@@ -599,11 +598,9 @@ def due_entries(data: dict) -> list[str]:
 
 def due_junk(data: dict) -> list[str]:
     """Keys --due never writes (a value other than true, or not an Issue-N id), to prune. A dotted key
-    cannot be addressed through _toml's dotted paths, and a transact group token would switch its
-    argument bucket: both are left alone, ignored and never counted."""
+    cannot be addressed through _toml's dotted paths: it is left alone, ignored and never counted."""
     return sorted(k for k, v in _due_table(data).items()
-                  if (v is not True or not ISSUE_DIR_RE.fullmatch(k))
-                  and "." not in k and k not in TRANSACT_GROUPS)
+                  if (v is not True or not ISSUE_DIR_RE.fullmatch(k)) and "." not in k)
 
 
 def due_classify(devdoc: Path, ids, now: datetime) -> tuple[dict[str, datetime], list[str]]:
@@ -651,11 +648,11 @@ def _devdoc_of(table: dict | None) -> Path:
 
 
 def _due_record_close(a, projects: dict, now: datetime) -> int:
-    """Record a.issue in a.project's list, pruning stale and junk entries. 0 recorded, 1 not."""
+    """Record a.issue in a.project's list, pruning stale and junk entries. 0 recorded or skipped, 1 failed.
+    An id that is not Issue-N or Issue-Fork-N (a JIRA key, another dir_prefix) is skipped silently: no
+    review can cover it, and a warning at every close would be one nobody can act on."""
     p, issue = a.project, a.issue
     if not ISSUE_DIR_RE.fullmatch(issue):
-        warn(f"efficiency: --due: {issue} not recorded for {p}: no review can cover an id that is not "
-             f"Issue-N or Issue-Fork-N")
         return 0
     state = Path(a.state_dir) / f"{p}.toml"
     stale = []

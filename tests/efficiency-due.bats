@@ -26,6 +26,12 @@ setup() {
 }
 
 teardown() {
+  # the concurrency test's lock holder and blocked writers, if an assertion stopped it before the release
+  if [ -f "$TMPROOT/pids" ]; then
+    touch "$TMPROOT/release"
+    # shellcheck disable=SC2046  # one pid per word
+    kill $(cat "$TMPROOT/pids") 2>/dev/null || true
+  fi
   rm -rf "$TMPROOT"
 }
 
@@ -271,12 +277,11 @@ _close_due() { _closed "$1" "$2" "$3"; _due "$1" "$2"; }
   cmp "$(_sfile p)" "$TMPROOT/p.before"
 }
 
-@test "due: an id that is not Issue-N is neither recorded nor counted" {
+@test "due: an id that is not Issue-N is neither recorded nor counted, silently" {
   _every p 1
   _closed p Foo-1 0
   _due p Foo-1
-  [ "$status" -eq 0 ] && [ "$output" = "" ]
-  [[ "$stderr" == *"Foo-1 not recorded for p: no review can cover an id that is not Issue-N or Issue-Fork-N"* ]]
+  [ "$status" -eq 0 ] && [ "$output" = "" ] && [ "$stderr" = "" ]
   [ "$(_list p)" = "" ]
 }
 
@@ -360,6 +365,7 @@ open(sys.argv[2], "w").close()
 while not os.path.exists(sys.argv[3]):
     time.sleep(0.05)' "$f.lock" "$TMPROOT/holding" "$TMPROOT/release" 3>&- &
   local holder=$! n=0
+  echo "$holder" > "$TMPROOT/pids"
   until [ -e "$TMPROOT/holding" ]; do
     n=$((n + 1)); [ "$n" -lt 200 ] || false
     sleep 0.05
@@ -371,11 +377,13 @@ while not os.path.exists(sys.argv[3]):
   bash -c '. "$1/scripts/lib/paths.sh"; . "$1/scripts/lib/io.sh"; . "$1/scripts/lib/state.sh"; state_set p other_key v2' \
     _ "$REPO" > "$TMPROOT/s.out" 2>&1 3>&- &
   local s=$!
+  echo "$d1 $d2 $s" >> "$TMPROOT/pids"
   sleep 2
   cmp "$f" "$TMPROOT/p.before"
   kill -0 "$d1"
   kill -0 "$d2"
   touch "$TMPROOT/release"
+  rm -f "$TMPROOT/pids"                            # released: nothing is left blocked for teardown to stop
   wait "$holder"
   local rc
   rc=0; wait "$d1" || rc=$?; [ "$rc" -eq 0 ] || { cat "$TMPROOT/d1.out"; false; }

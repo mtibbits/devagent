@@ -52,6 +52,13 @@ CLOSE_CALL='bash "${CLAUDE_PLUGIN_ROOT}/scripts/efficiency.sh" <project> --close
   [[ "$cl" == *"/devagent:efficiency"* ]]
 }
 
+@test "#1169: efficiency.py's REVIEW_LAST_DEFAULT equals efficiency.sh's default --last" {
+  local sh_last py_last
+  sh_last="$(sed -n 's/^  last=\([0-9][0-9]*\)$/\1/p' "$SCRIPT")"
+  py_last="$(sed -n 's/^REVIEW_LAST_DEFAULT = \([0-9][0-9]*\).*/\1/p' "$REPO/scripts/lib/efficiency.py")"
+  [ -n "$sh_last" ] && [ "$sh_last" = "$py_last" ]
+}
+
 @test "#1169 docs: the --due usage line" {
   grep -qxF '       efficiency.sh <project> --due <Issue-N>' "$SCRIPT"
 }
