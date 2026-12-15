@@ -19,6 +19,7 @@
 # Every background process a leg starts (the trace's beat-child lines) is
 # killed in teardown, so nothing outlives the test.
 
+# shellcheck disable=SC2154,SC2016  # $stderr is set by `run --separate-stderr`; the bash -c bodies expand in the child
 bats_require_minimum_version 1.5.0
 
 load 'lib/bats-helpers'
@@ -27,8 +28,8 @@ TS='[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z'
 T=$'\t'
 REL_RE='^suite-slot\.sh: suite slot: waited (0|[1-9][0-9]*)s, held (0|[1-9][0-9]*)s$'
 OFF_RE='^suite-slot\.sh: suite slot: off \((.+)\); running without it$'
-HELD_RE="^held$T$TS$T$TS$T(0|[1-9][0-9]*)$T(0|[1-9][0-9]*)($T[^$T]+){4}\$"
-BROKEN_RE="^broken$T($TS|-)$T$TS$T-$T-($T[^$T]+){5}\$"
+HELD_RE="^held${T}${TS}${T}${TS}${T}(0|[1-9][0-9]*)${T}(0|[1-9][0-9]*)(${T}[^${T}]+){4}\$"
+BROKEN_RE="^broken${T}(${TS}|-)${T}${TS}${T}-${T}-(${T}[^${T}]+){5}\$"
 FIX_TOKEN=4242.1700000000.7
 FIX_WHO='fixproj/Issue-9 (fixture cmd, FixtureEnv, since 2026-12-14T00:00:00Z)'
 FIX_REC="fixproj/Issue-9 (fixture cmd, FixtureEnv, since 2026-12-14T00:00:00Z, token $FIX_TOKEN)"
@@ -56,7 +57,7 @@ setup() {
 teardown() {
   local p
   if [ -f "$TRACE" ]; then
-    for p in $(sed -n 's/^beat-child //p' "$TRACE"); do kill -9 "$p" 2>/dev/null || true; done
+    while read -r p; do kill -9 "$p" 2>/dev/null || true; done < <(sed -n 's/^beat-child //p' "$TRACE")
   fi
   teardown_tmp_devagent_home
   true
