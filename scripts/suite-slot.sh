@@ -91,7 +91,9 @@ on_signal() {   # <signal> <exit code>
   fi
   exit "$2"
 }
-trap 'suite_slot_release' EXIT
+# The EXIT handler ignores further TERM/INT/HUP first: the process is ending,
+# and a signal must not cut the release short.
+trap 'trap "" TERM INT HUP; suite_slot_release' EXIT
 trap 'on_signal TERM 143' TERM
 trap 'on_signal INT 130' INT
 trap 'on_signal HUP 129' HUP
@@ -111,11 +113,14 @@ if [ "$SUITE_SLOT_OWNED" != 1 ]; then
 fi
 
 # Its own process group (job control on), so SIGINT is not ignored in it and
-# a signal reaches the whole group.
+# a signal reaches the whole group. A signal between the spawn and CMD_PID is
+# only recorded, and re-raised once CMD_PID is set.
+_suite_slot_defer_on
 set -m
 "$@" <&0 &
 CMD_PID=$!
 set +m
+_suite_slot_defer_off
 rc=0
 wait "$CMD_PID" || rc=$?
 CMD_PID=""

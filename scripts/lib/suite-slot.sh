@@ -218,14 +218,14 @@ _suite_slot_dir_why() {
 # when valid; the first invalid one returns 2 with SUITE_SLOT_ERR naming it.
 #   SUITE_SLOT_BEAT_SECS 30   POLL_SECS 30   STALE_POLLS 10   NOTE_SECS 300
 #   TOUCH_SECS 60   GAP_SECS 2 x POLL_SECS   (each ^[1-9][0-9]{0,4}$)
-#   CLOCK_SKEW, TRACE, RECHECK_GATE: empty unless set (a skew <poll>:<secs>;
-#   TRACE and RECHECK_GATE absolute file paths)
+#   CLOCK_SKEW, TRACE, RECHECK_GATE, MKDIR_GATE: empty unless set (a skew
+#   <poll>:<secs>; the others absolute file paths)
 # shellcheck disable=SC2034  # setter globals
 _suite_slot_seams() {
   local n v
   SUITE_SLOT_BEAT_SECS=30 SUITE_SLOT_POLL_SECS=30 SUITE_SLOT_STALE_POLLS=10
   SUITE_SLOT_NOTE_SECS=300 SUITE_SLOT_TOUCH_SECS=60 SUITE_SLOT_GAP_SECS=""
-  SUITE_SLOT_CLOCK_SKEW="" SUITE_SLOT_TRACE="" SUITE_SLOT_RECHECK_GATE=""
+  SUITE_SLOT_CLOCK_SKEW="" SUITE_SLOT_TRACE="" SUITE_SLOT_RECHECK_GATE="" SUITE_SLOT_MKDIR_GATE=""
   if [ "${1:-}" = on ]; then
     for n in BEAT_SECS POLL_SECS STALE_POLLS NOTE_SECS TOUCH_SECS GAP_SECS; do
       v="DEVAGENT_SUITE_SLOT_$n"
@@ -247,7 +247,7 @@ _suite_slot_seams() {
       fi
       SUITE_SLOT_CLOCK_SKEW="$v"
     fi
-    for n in TRACE RECHECK_GATE; do
+    for n in TRACE RECHECK_GATE MKDIR_GATE; do
       v="DEVAGENT_SUITE_SLOT_$n"
       v="${!v:-}"
       [ -n "$v" ] || continue
@@ -376,7 +376,8 @@ except OSError as e:
     sys.exit(11)
 ' "$name" 2>&1 >/dev/null)" || rc=$?
   case "$rc" in
-    0) return 0 ;;
+    0) [ -z "${SUITE_SLOT_MKDIR_GATE:-}" ] || _suite_slot_gate "$SUITE_SLOT_MKDIR_GATE"
+       return 0 ;;
     10) return 1 ;;
   esac
   out="${out//$'\r'/}"
@@ -388,6 +389,63 @@ except OSError as e:
   esac
   [ -n "$_SUITE_SLOT_MKDIR_ERR" ] || _SUITE_SLOT_MKDIR_ERR="mkdir failed ($rc)"
   return 2
+}
+
+# _suite_slot_defer_on / _suite_slot_defer_off — a critical section. Between
+# them TERM, INT and HUP are only recorded; defer_off puts the caller's own
+# traps back exactly as `trap -p` showed them (a signal with none goes back to
+# its default) and re-raises each recorded signal once, in arrival order, so
+# the caller's handler then runs as it would have. The caller's traps are
+# never replaced for longer than the section. Pairs nest; only the outermost
+# acts. The capture costs one fork: a signal during it reaches the caller's
+# trap before the section starts (a caller whose EXIT handler releases should
+# ignore TERM, INT and HUP first, as scripts/suite-slot.sh does).
+_suite_slot_defer_on() {
+  _SUITE_SLOT_DEFER_DEPTH=$(( ${_SUITE_SLOT_DEFER_DEPTH:-0} + 1 ))
+  [ "$_SUITE_SLOT_DEFER_DEPTH" -eq 1 ] || return 0
+  _SUITE_SLOT_DEFER_SAVED="$(trap -p TERM INT HUP)"
+  _SUITE_SLOT_DEFER_SIGS=""
+  trap '_suite_slot_defer_note TERM' TERM
+  trap '_suite_slot_defer_note INT' INT
+  trap '_suite_slot_defer_note HUP' HUP
+}
+
+# shellcheck disable=SC2317,SC2329  # invoked by defer_on's traps
+_suite_slot_defer_note() {
+  case " ${_SUITE_SLOT_DEFER_SIGS:-} " in
+    *" $1 "*) ;;
+    *) _SUITE_SLOT_DEFER_SIGS="${_SUITE_SLOT_DEFER_SIGS:+$_SUITE_SLOT_DEFER_SIGS }$1" ;;
+  esac
+}
+
+_suite_slot_defer_off() {
+  local sig line had sigs
+  [ "${_SUITE_SLOT_DEFER_DEPTH:-0}" -gt 0 ] || return 0
+  _SUITE_SLOT_DEFER_DEPTH=$(( _SUITE_SLOT_DEFER_DEPTH - 1 ))
+  [ "$_SUITE_SLOT_DEFER_DEPTH" -eq 0 ] || return 0
+  eval "$_SUITE_SLOT_DEFER_SAVED"
+  for sig in TERM INT HUP; do
+    had=0
+    while IFS= read -r line; do
+      case "$line" in *" SIG$sig") had=1 ;; esac
+    done <<< "$_SUITE_SLOT_DEFER_SAVED"
+    [ "$had" = 1 ] || trap - "$sig"
+  done
+  sigs="$_SUITE_SLOT_DEFER_SIGS"
+  _SUITE_SLOT_DEFER_SIGS=""
+  for sig in $sigs; do kill -s "$sig" "$BASHPID" 2>/dev/null || true; done
+  return 0
+}
+
+# _suite_slot_gate <file> — a test seam's pause: touch <file>.reached, then
+# wait up to 60 s for <file> to exist.
+_suite_slot_gate() {
+  local i=0
+  { : > "$1.reached"; } 2>/dev/null || true
+  while [ ! -e "$1" ] && [ "$i" -lt 600 ]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
 }
 
 # _suite_slot_sig <path> — sets _SUITE_SLOT_SIG: the `stat -c %y` string,
@@ -624,12 +682,17 @@ suite_slot_acquire() {
   t0="$_SUITE_SLOT_NOW_US"
   deadline=$(( t0 + SUITE_SLOT_WAIT * 1000000 ))
   while :; do
+    # From the mkdir to the exported token a signal is only recorded, so the
+    # stage, the record, the beat child's pid and the token are all set
+    # before any handler can run a release (I1).
+    _suite_slot_defer_on
     if _suite_slot_mkdir "$lock"; then
       SUITE_SLOT_STAGE=made
       break
     else
       rc=$?
     fi
+    _suite_slot_defer_off
     if [ "$rc" -ne 1 ]; then
       SUITE_SLOT_MSG="suite slot: cannot create $lock: $_SUITE_SLOT_MKDIR_ERR; nothing was run or written"
       return 2
@@ -697,6 +760,7 @@ suite_slot_acquire() {
     rmdir -- "$lock" 2>/dev/null || true
     SUITE_SLOT_STAGE=""
     SUITE_SLOT_MSG="suite slot: cannot write $lock/holder; nothing was run or written"
+    _suite_slot_defer_off
     return 2
   fi
   SUITE_SLOT_STAGE=recorded
@@ -707,6 +771,7 @@ suite_slot_acquire() {
   _suite_slot_trace "beat-child $SUITE_SLOT_BEAT_PID"
   export DEVAGENT_SUITE_SLOT_TOKEN="$tok"
   SUITE_SLOT_OWNED=1
+  _suite_slot_defer_off
   return 0
 }
 
@@ -719,18 +784,29 @@ suite_slot_acquire() {
 # one), remove holder and beat, and rmdir (a failure warns with the path); if
 # the token is not ours, warn and touch nothing; print the release line last.
 suite_slot_release() {
-  local stage="${SUITE_SLOT_STAGE:-}" lock="${SUITE_SLOT_LOCK:-}" pid end_us waited held log
+  local stage lock="${SUITE_SLOT_LOCK:-}" pid end_us waited held log i=0
+  # A signal during the release is only recorded, then re-raised at its end.
+  _suite_slot_defer_on
+  stage="${SUITE_SLOT_STAGE:-}"
   if [ -n "${_SUITE_SLOT_SLEEP_PID:-}" ]; then
     kill "$_SUITE_SLOT_SLEEP_PID" 2>/dev/null || true
     wait "$_SUITE_SLOT_SLEEP_PID" 2>/dev/null || true
     _SUITE_SLOT_SLEEP_PID=""
   fi
-  [ -n "$stage" ] || return 0
+  if [ -z "$stage" ]; then
+    _suite_slot_defer_off
+    return 0
+  fi
   SUITE_SLOT_STAGE=""
   pid="${SUITE_SLOT_BEAT_PID:-}"
   if [ -n "$pid" ]; then
     kill -TERM "$pid" 2>/dev/null || true
+    # a recorded signal can end a wait early: wait until the child is reaped
     wait "$pid" 2>/dev/null || true
+    while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 50 ]; do
+      wait "$pid" 2>/dev/null || true
+      i=$((i + 1))
+    done
     SUITE_SLOT_BEAT_PID=""
   fi
   _suite_slot_break_release || true
@@ -762,5 +838,6 @@ suite_slot_release() {
   SUITE_SLOT_OWNED=0
   unset DEVAGENT_SUITE_SLOT_TOKEN
   info "suite slot: waited ${waited}s, held ${held}s" || true
+  _suite_slot_defer_off
   return 0
 }

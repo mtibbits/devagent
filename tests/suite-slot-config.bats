@@ -108,7 +108,7 @@ doctor() { run "$PLUGIN_ROOT/scripts/doctor.sh" "$@"; }
   # the production seam values
   [ "$SUITE_SLOT_BEAT_SECS $SUITE_SLOT_POLL_SECS $SUITE_SLOT_STALE_POLLS" = "30 30 10" ]
   [ "$SUITE_SLOT_NOTE_SECS $SUITE_SLOT_TOUCH_SECS $SUITE_SLOT_GAP_SECS" = "300 60 60" ]
-  [ -z "$SUITE_SLOT_CLOCK_SKEW$SUITE_SLOT_TRACE$SUITE_SLOT_RECHECK_GATE" ]
+  [ -z "$SUITE_SLOT_CLOCK_SKEW$SUITE_SLOT_TRACE$SUITE_SLOT_RECHECK_GATE$SUITE_SLOT_MKDIR_GATE" ]
 }
 
 @test "resolve: suite_slot_wait_secs bounds" {
@@ -205,12 +205,14 @@ doctor() { run "$PLUGIN_ROOT/scripts/doctor.sh" "$@"; }
   [ "$SUITE_SLOT_TRACE" = "$BATS_TEST_TMPDIR/trace" ]
   export DEVAGENT_SUITE_SLOT_STALE_POLLS=3 DEVAGENT_SUITE_SLOT_NOTE_SECS=4 DEVAGENT_SUITE_SLOT_TOUCH_SECS=5 \
          DEVAGENT_SUITE_SLOT_GAP_SECS=9 DEVAGENT_SUITE_SLOT_CLOCK_SKEW=3:-3600 \
-         DEVAGENT_SUITE_SLOT_RECHECK_GATE="$BATS_TEST_TMPDIR/gate"
+         DEVAGENT_SUITE_SLOT_RECHECK_GATE="$BATS_TEST_TMPDIR/gate" \
+         DEVAGENT_SUITE_SLOT_MKDIR_GATE="$BATS_TEST_TMPDIR/mkgate"
   res
   [ "$RC" -eq 0 ]
   [ "$SUITE_SLOT_STALE_POLLS $SUITE_SLOT_NOTE_SECS $SUITE_SLOT_TOUCH_SECS $SUITE_SLOT_GAP_SECS" = "3 4 5 9" ]
   [ "$SUITE_SLOT_CLOCK_SKEW" = 3:-3600 ]
   [ "$SUITE_SLOT_RECHECK_GATE" = "$BATS_TEST_TMPDIR/gate" ]
+  [ "$SUITE_SLOT_MKDIR_GATE" = "$BATS_TEST_TMPDIR/mkgate" ]
 }
 
 @test "resolve: [defaults] suite_slot is refused even with the dir unset" {
@@ -278,7 +280,7 @@ doctor() { run "$PLUGIN_ROOT/scripts/doctor.sh" "$@"; }
     [ "$SUITE_SLOT_ERR" = "DEVAGENT_SUITE_SLOT_CLOCK_SKEW must be <poll>:<seconds> (poll 1-999999, seconds a non-zero integer of up to 7 digits), got '$v'" ]
   done
   unset DEVAGENT_SUITE_SLOT_CLOCK_SKEW
-  for name in TRACE RECHECK_GATE; do
+  for name in TRACE RECHECK_GATE MKDIR_GATE; do
     export "DEVAGENT_SUITE_SLOT_$name=rel/file"
     res
     [ "$RC" -eq 2 ]

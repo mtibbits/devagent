@@ -38,7 +38,7 @@ setup() {
     DEVAGENT_SUITE_SLOT_NOTE_SECS=300 DEVAGENT_SUITE_SLOT_TOUCH_SECS=60 \
     DEVAGENT_SUITE_SLOT_TRACE="$TRACE"
   unset DEVAGENT_SUITE_SLOT_GAP_SECS DEVAGENT_SUITE_SLOT_CLOCK_SKEW \
-    DEVAGENT_SUITE_SLOT_RECHECK_GATE DEVAGENT_SUITE_SLOT_TOKEN \
+    DEVAGENT_SUITE_SLOT_RECHECK_GATE DEVAGENT_SUITE_SLOT_MKDIR_GATE DEVAGENT_SUITE_SLOT_TOKEN \
     DEVAGENT_ACTIVE_PROJECT DEVAGENT_ACTIVE_ISSUE DEVAGENT_UNATTENDED \
     CLAUDE_CODE_SESSION_ID
   cfg on
@@ -537,4 +537,75 @@ EOF
   cut="$(awk -F'\t' '{print $8}' "$LOG")"
   [ "$cut" = "true $x194" ]
   [ "$(LC_ALL=C; printf '%s' "$cut" | wc -c)" -eq 199 ]
+}
+
+# ---- signals inside the critical sections (fix round 1) ----
+
+# lib_script <file> <body> — a bash script that sources the slot's libraries
+# and resolves volk, then runs <body>.
+lib_script() {
+  {
+    printf '%s\n' 'set -euo pipefail' \
+      "for l in paths io config upstream suite-slot; do source \"$PLUGIN_ROOT/scripts/lib/\$l.sh\"; done" \
+      'suite_slot_resolve volk'
+    printf '%s\n' "$2"
+  } > "$1"
+}
+
+@test "signal: SIGTERM between the mkdir and the record leaves no orphan suite.lock" {
+  local gate="$BATS_TEST_TMPDIR/mkgate" rc=0 b
+  export DEVAGENT_SUITE_SLOT_MKDIR_GATE="$gate"
+  bg_wrap run --project volk -- bash -c 'touch "$1"' _ "$MARK"
+  wait_for 10 test -e "$gate.reached"
+  [ -d "$LOCK" ] && [ ! -e "$LOCK/holder" ]     # made, not yet recorded
+  kill -TERM "$WPID"
+  sleep 0.3                                      # the signal lands inside the window
+  touch "$gate"
+  wait "$WPID" || rc=$?
+  [ "$rc" -eq 143 ] || { cat "$ERR"; echo "rc $rc"; return 1; }
+  [ ! -e "$LOCK" ] || { ls -la "$LOCK"; return 1; }
+  [ ! -e "$MARK" ]
+  b="$(beat_pid)"
+  if [ -n "$b" ]; then wait_for 3 eval '! alive '"$b"; fi
+}
+
+@test "signal: SIGTERM during release lets it finish, then the caller's trap runs" {
+  local order="$BATS_TEST_TMPDIR/order" s="$BATS_TEST_TMPDIR/rel.sh"
+  export ORDER="$order"
+  lib_script "$s" '
+trap '\''echo trap >> "$ORDER"; exit 143'\'' TERM
+suite_slot_acquire volk Issue-4 "x"
+# the break-lock hook runs mid-release: the signal lands there
+_suite_slot_break_release() { kill -TERM "$BASHPID"; echo mid-release >> "$ORDER"; }
+suite_slot_release
+echo after-release >> "$ORDER"'
+  run --separate-stderr bash "$s"
+  [ "$status" -eq 143 ] || { echo "rc $status: $stderr"; return 1; }
+  [ "$(tr '\n' ' ' < "$order")" = "mid-release trap " ]
+  [ ! -e "$LOCK" ]
+  [ "$(held_lines)" -eq 1 ]
+  # the release line, under this script's own name
+  [[ "$(tail -n 1 <<< "$stderr")" =~ ^rel\.sh:\ suite\ slot:\ waited\ [0-9]+s,\ held\ [0-9]+s$ ]]
+}
+
+@test "signal: the deferral restores the caller's traps exactly and re-raises each signal once" {
+  local s="$BATS_TEST_TMPDIR/defer.sh"
+  lib_script "$s" '
+trap '\''echo caller-term'\'' TERM
+trap '\'''\'' HUP
+before="$(trap -p TERM INT HUP)"
+_suite_slot_defer_on
+_suite_slot_defer_on                 # nested: only the outer pair acts
+[ "$(trap -p TERM INT HUP)" != "$before" ]
+kill -TERM "$BASHPID"; kill -HUP "$BASHPID"; kill -TERM "$BASHPID"
+echo deferred
+_suite_slot_defer_off
+[ "$(trap -p TERM INT HUP)" != "$before" ]
+echo inner-off
+_suite_slot_defer_off
+[ "$(trap -p TERM INT HUP)" = "$before" ] || { echo "traps: $(trap -p TERM INT HUP)"; exit 9; }
+echo done'
+  run --separate-stderr bash "$s"
+  [ "$status" -eq 0 ] || { echo "rc $status: $output $stderr"; return 1; }
+  [ "$output" = "$(printf 'deferred\ninner-off\ncaller-term\ndone')" ]
 }
