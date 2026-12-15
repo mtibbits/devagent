@@ -797,6 +797,30 @@ boolean and a project-level `suite_slot_dir` or `suite_slot_wait_secs`, and it
 warns when `suite_slot = true` is set with no `suite_slot_dir`: that project
 never waits.
 
+Who may write `suite_slot_dir`: only accounts trusted to run suites on the
+machine. The slot refuses a symbolic link at `suite.lock`, `suite.lock.break`,
+`slot.log` or `suite.lock/beat`, at acquisition, on each waiter poll and before
+each beat, and never writes through one. A holder's `cmd` is the wrapped
+command line as typed, kept in `suite.lock/holder` and `slot.log` and shown in
+other lanes' waiting and SUITE SLOT BUSY lines, so keep secrets out of a
+wrapped command's arguments (pass them in the environment).
+
+Known limits with the slot on:
+
+- A Ctrl-Z or SIGSTOP stops the holder and its beat child but not the suite,
+  whose legs (or the wrapper's command) run in their own process group. After
+  ten polls a waiter breaks the slot under the still-running suite.
+- A holder whose beat child dies or stalls for ten polls is broken while it
+  runs. The holder learns of it only at release (`taken while held`).
+- The wrapper releases the slot once the command's leader exits, after one
+  more TERM to its group. It does not wait for the group to empty, so a group
+  member that ignores TERM runs on outside the slot.
+- The wrapper's command runs as a background process group with the terminal
+  as its stdin. A command that reads the terminal stops on SIGTTIN and holds
+  the slot while it waits.
+- On a host whose `stat` has no `-c %y` (BSD stat), a dead holder's slot is
+  never broken: each waiter refuses with SUITE SLOT BUSY at its bound.
+
 ## The backend verb contract
 
 Backends are plain scripts; four issue backends ship out of the box

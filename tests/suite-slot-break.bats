@@ -570,6 +570,34 @@ wbg() {
   done
 }
 
+@test "symlink: a beat link planted during the hold is never written through" {
+  local tgt="$BATS_TEST_TMPDIR/target" bp
+  ln -s "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR/probe" 2>/dev/null || true
+  [ -L "$BATS_TEST_TMPDIR/probe" ] || skip "no real symlinks here (ln -s copies)"
+  printf 'keep\n' > "$tgt"
+  # BEAT_SECS=1: the command outlives three beats after it plants the link.
+  run --separate-stderr "$WRAP" run --project volk -- \
+    bash -c 'rm -f "$1/beat" && ln -s "$2" "$1/beat" && sleep 3.5 && touch "$3"' _ "$LOCK" "$tgt" "$MARK"
+  [ "$status" -eq 0 ] || { echo "rc $status: $stderr"; return 1; }
+  [ -e "$MARK" ]
+  [ "$(cat "$tgt")" = keep ] || { echo "target now: $(cat "$tgt")"; return 1; }
+  bp="$(beat_pid)"
+  [ -n "$bp" ] && ! kill -0 "$bp" 2>/dev/null
+  [ ! -e "$LOCK" ] && [ ! -L "$LOCK" ]
+}
+
+@test "display: control characters in another lane's holder record print as ?" {
+  cfg 2
+  live_fixture
+  sed -i "s/^cmd=.*/cmd=red $(printf '\033')[31m title $(printf '\033')]0;x$(printf '\007')/" "$LOCK/holder"
+  grep -q "$(printf '\033')" "$LOCK/holder"   # positive control: the record holds ESC
+  run --separate-stderr "$WRAP" run --project volk -- bash -c 'touch "$1"' _ "$MARK"
+  [ "$status" -eq 75 ] || { echo "rc $status: $stderr"; return 1; }
+  [[ "$stderr" == *"SUITE SLOT BUSY"*"(red ?[31m title ?]0;x?, FixtureEnv,"* ]] || { echo "$stderr"; return 1; }
+  ! printf '%s' "$stderr" | LC_ALL=C grep -q "$(printf '[\001-\010\013-\037\177]')" || { echo "control bytes in: $stderr" | od -c | head; return 1; }
+  [ ! -e "$MARK" ]
+}
+
 @test "symlink: a slot.log planted while the breaker is parked is refused, nothing written through it" {
   local tgt="$BATS_TEST_TMPDIR/target" rc=0
   ln -s "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR/probe" 2>/dev/null || true

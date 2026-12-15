@@ -527,6 +527,10 @@ _suite_slot_holder() {
       start=*)   [ -n "$_SH_START" ]   || _SH_START="${line#*=}" ;;
     esac
   done 2>/dev/null < "$1/holder"
+  # Another process wrote these; they reach this lane's terminal and slot.log.
+  _SH_ENV="${_SH_ENV//[[:cntrl:]]/?}" _SH_PROJECT="${_SH_PROJECT//[[:cntrl:]]/?}"
+  _SH_ISSUE="${_SH_ISSUE//[[:cntrl:]]/?}" _SH_CMD="${_SH_CMD//[[:cntrl:]]/?}"
+  _SH_START="${_SH_START//[[:cntrl:]]/?}"
   [ -n "$_SH_TOKEN" ]
 }
 
@@ -813,6 +817,9 @@ _suite_slot_beat_loop() {
     fi
     [ "$t" = "$tok" ] || exit 0
     n=$((n + 1))
+    # A link planted during the hold is never written through: the beat stops,
+    # and every waiter refuses the link (_suite_slot_links).
+    [ ! -L "$lock" ] && [ ! -L "$lock/beat" ] || exit 0
     if ! printf '%s\n' "$n" > "$lock/beat"; then
       [ -d "$lock" ] || exit 0
     fi
