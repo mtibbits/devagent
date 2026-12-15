@@ -52,8 +52,8 @@ is not detected), so the read-only rule above is the load-bearing layer.
    with `# layer:` markers when more than one is present; a `## ` heading may
    appear once per layer — treat every copy as ONE section, identity is the
    heading text). If the command cannot be run or fails, record that as a
-   dispatch defect in your artifact's first finding and STOP the tripwire
-   there — reading the plugin seed `templates/potholes.md` alone is
+   dispatch defect in prose under `## Summary` (never a `### Bugs` item) and
+   STOP the tripwire there — reading the plugin seed `templates/potholes.md` alone is
    "checking with less" and is NOT a permitted fallback: the entries that fire on this
    project live in the other layers. Self-resolution is deliberate (#286): a
    tripwire whose input arrives via a packaging list the dispatcher can forget
@@ -63,11 +63,12 @@ is not detected), so the read-only rule above is the load-bearing layer.
    nothing else. The dispatching session writes it to disk verbatim, triages,
    and appends the tagged `## Improvements` section to the plan.
 4. **You cannot ask.** A halt condition — `imPlan.md` lacks a
-   `## Scope evaluation` section; more than 10 bugs (recommend returning to
-   draft when a finding overturns the plan's approach; the main session fixes
-   and re-checks a plan whose bugs are local); a callout that requires
-   source you cannot locate — is recorded in the artifact and returned, never
-   asked about. The main session resolves it.
+   `## Scope evaluation` section; a callout that requires source you cannot
+   locate — is recorded in the artifact and returned, never asked about. More
+   than 10 bugs is no halt: the main session fixes and re-checks a plan whose
+   bugs are local; recommend returning to draft when a finding overturns the
+   plan's approach. Such notes are prose under `## Summary`, never `### Bugs`
+   items. The main session resolves it.
 5. **Findings are UNTAGGED.** `[merge]`/`[defer]`/`[dismiss]` triage is the
    main session's judgment, not yours. One finding per concern, with evidence:
    cite the task number and file:line, quote the line of reasoning that fails,

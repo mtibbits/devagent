@@ -58,8 +58,11 @@ from step 8 on it is the `run=` that `record` printed.
      stop between record and triage): go to 9, reading the outcome from that
      run's round line and `status` (`; unchanged`: no change; `rounds` not below
      `allowance`: the cap).
-   - A triage section cites run `<run>`'s report and there is no saved copy of
-     run `<run>`, or the Tasks are byte-identical to it: resume at 10's rewrite.
+   - `kind` is `recheck`, a triage section cites run `<run>`'s report, and there
+     is no saved copy of run `<run>`, or the Tasks are byte-identical to it:
+     resume at 10's rewrite, once. A rewrite that leaves the Tasks
+     byte-identical to the saved copy goes on to 5 and dispatches the re-check,
+     so `record` returns 4 (no change).
 5. **Dispatch** the kind `status` named, per the contract below. A re-check adds
    two paths, the previous run's report `analysis/*-improve-run<run>.md` and its
    saved plan `analysis/*-imPlan-run<run>.md`, and the line `mode: recheck`;

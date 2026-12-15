@@ -411,6 +411,10 @@ _spec52() { awk '/^### 5\.2 /{on=1} /^### 5\.3 /{on=0} on' "$SPEC" | tr -s '[:sp
   local four
   four="$(awk '/^4\. \*\*Resume from disk/{on=1} /^5\. /{exit} on' "$R/commands/improve.md" | tr -s '[:space:]' ' ')"
   grep -qF 'The last round line is clean, no `revise:` or `redraft:` entry follows it, and a triage section cites' <<< "$four"
+  # The rewrite rule is a re-check's only, and a rewrite that changes nothing
+  # still reaches record's no-change exit.
+  grep -qF "\`kind\` is \`recheck\`, a triage section cites run \`<run>\`'s report" <<< "$four"
+  grep -qF 'goes on to 5 and dispatches the re-check, so `record` returns 4 (no change)' <<< "$four"
 }
 
 @test "final: spec 5.2 names the saved file and the refusals as the script does" {

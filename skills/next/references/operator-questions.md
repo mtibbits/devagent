@@ -170,7 +170,7 @@ and run:
 
 `<name>` is a row of the active revision block, whatever its mark, or any
 other step name (a lower-case letter, then lower-case letters, digits or
-`-`, other than `grant` and `round`), such as `reap`. The call writes a new
+`-`, other than `grant`, `round` and `redraft`), such as `reap`. The call writes a new
 record `questions/<NN>-<name>.md`, marked `Blocking: no`, and prints its path.
 
 A step has one notify-only question at a time, until you have acted on its
@@ -342,7 +342,7 @@ takes no lock. Branch on its exit:
 - `2`: a wrong call, a step the issue's checklist does not name included; the
   usage line is on stderr. With `--notify-only` a step that is no row of the
   checklist is read too, when it is a step name (a lower-case letter, then
-  lower-case letters, digits or `-`, other than `grant` and `round`): a
+  lower-case letters, digits or `-`, other than `grant`, `round` and `redraft`): a
   notify-only question can be asked at such a step.
 
 After acting, log it, so that the answer is not returned again:
