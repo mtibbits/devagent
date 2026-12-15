@@ -58,11 +58,11 @@ teardown() {
 }
 
 # cfg <on|off> [<wait secs>] — volk opts in, other does not; `off` leaves
-# suite_slot_dir unset.
+# suite_slot_dir unset. The wait defaults to 60 s, not 7200.
 cfg() {
   local dirline="suite_slot_dir = \"$SLOT\"" waitline=""
   [ "${1:-on}" = on ] || dirline=""
-  [ -z "${2:-}" ] || waitline="suite_slot_wait_secs = $2"
+  waitline="suite_slot_wait_secs = ${2:-60}"   # finite: a regression fails, never waits 7200 s
   cat > "$DA_HOME/config.toml" <<TOML
 [defaults]
 $dirline
@@ -96,6 +96,23 @@ alive() {
   if [ -r "/proc/$1/stat" ]; then read -r s < "/proc/$1/stat" || true; fi
   s="${s##*) }"
   [ "${s%% *}" != Z ]
+}
+
+# bwait <secs> <pid> — wait for the background <pid> and return its exit
+# status, but SIGKILL it past <secs>: a regression then fails red (137 and a
+# note on stderr) in bounded time instead of hanging the file.
+bwait() {
+  local end=$(( EPOCHSECONDS + $1 )) rc=0
+  while alive "$2"; do
+    if [ "$EPOCHSECONDS" -ge "$end" ]; then
+      echo "bwait: pid $2 still running after $1 s; SIGKILLed" >&2
+      kill -9 "$2" 2>/dev/null || true
+      break
+    fi
+    sleep 0.1
+  done
+  wait "$2" || rc=$?
+  return "$rc"
 }
 
 lines() { local n=0; [ -z "$1" ] || n="$(printf '%s\n' "$1" | grep -c '')" || true; echo "$n"; }
@@ -162,7 +179,8 @@ has_waiting() { [ "$(waiting_lines)" -ge "${1:-1}" ]; }
   # the project may come from DEVAGENT_ACTIVE_PROJECT
   run --separate-stderr env DEVAGENT_ACTIVE_PROJECT=other "$WRAP" run true
   [ "$status" -eq 0 ]
-  [[ "$stderr" =~ $OFF_RE ]] && [ "${BASH_REMATCH[1]}" = "project other has not set suite_slot = true" ]
+  [[ "$stderr" =~ $OFF_RE ]]
+  [ "${BASH_REMATCH[1]}" = "project other has not set suite_slot = true" ]
   [ -z "$(ls -A "$SLOT")" ]
 }
 
@@ -210,7 +228,9 @@ has_waiting() { [ "$(waiting_lines)" -ge "${1:-1}" ]; }
   [ "$(grep -c '' "$LOG")" -eq 1 ]
   [[ "$(cat "$LOG")" =~ $HELD_RE ]]
   IFS="$T" read -r -a f < "$LOG"
-  [ "${f[5]}" = volk ] && [ "${f[6]}" = Issue-5 ] && [ "${f[8]}" = "$(env_field)" ]
+  [ "${f[5]}" = volk ]
+  [ "${f[6]}" = Issue-5 ]
+  [ "${f[8]}" = "$(env_field)" ]
   [[ "${f[7]}" == "bash -c cp "* ]]
   [ "$(lines "$stderr")" -eq 1 ]
   [[ "$(tail -n 1 <<< "$stderr")" =~ $REL_RE ]]
@@ -243,10 +263,10 @@ has_waiting() { [ "$(waiting_lines)" -ge "${1:-1}" ]; }
   wait_for 8 has_waiting 2
   [ ! -e "$MARK" ]
   free_fixture
-  wait "$WPID"
+  bwait 60 "$WPID"
   [ -e "$MARK" ]
   [ "$(held_lines)" -eq 1 ]
-  ! grep -q 'broke' "$ERR"
+  ! grep -q 'broke' "$ERR" || false
   [ ! -e "$LOCK" ]
   [[ "$(tail -n 1 "$ERR")" =~ $REL_RE ]]
 }
@@ -313,7 +333,7 @@ has_waiting() { [ "$(waiting_lines)" -ge "${1:-1}" ]; }
   [ ! -s "$BATS_TEST_TMPDIR/lib.err" ]
   [ "${SUITE_SLOT_OWNED:-0}" = 0 ]
   [ ! -e "$SLOT" ]
-  ! grep -q '^poll ' "$TRACE" 2>/dev/null
+  ! grep -q '^poll ' "$TRACE" 2>/dev/null || false
   suite_slot_release            # nothing owned: a quiet no-op
   # through the wrapper: an unwritable slot directory
   mkdir "$SLOT"
@@ -340,7 +360,7 @@ has_waiting() { [ "$(waiting_lines)" -ge "${1:-1}" ]; }
   wait_for 10 has_waiting 1
   now_ms; t0=$NOW_MS
   kill -TERM "$WPID"
-  wait "$WPID" || rc=$?
+  bwait 60 "$WPID" || rc=$?
   now_ms
   echo "# margin: $(( NOW_MS - t0 )) ms of 3000" >&3
   [ "$rc" -eq 143 ]
@@ -365,7 +385,7 @@ has_waiting() { [ "$(waiting_lines)" -ge "${1:-1}" ]; }
   two() { [ "$(grep -c '' "$pids" 2>/dev/null)" = 2 ]; }
   wait_for 10 two
   kill -INT "$WPID"
-  wait "$WPID" || rc=$?
+  bwait 60 "$WPID" || rc=$?
   [ "$rc" -eq 130 ]
   for p in $(cat "$pids"); do
     wait_for 3 eval '! alive '"$p" || { echo "child $p survived"; return 1; }
@@ -428,7 +448,7 @@ has_waiting() { [ "$(waiting_lines)" -ge "${1:-1}" ]; }
     [ "$t" = /dev/null ] || bad+=" $f->$t"
   done
   touch "$gate"
-  wait "$WPID" || rc=$?
+  bwait 60 "$WPID" || rc=$?
   [ "$got" = "0 1 2 " ] || { echo "beat child $pid fds: $got"; return 1; }
   [ -z "$bad" ] || { echo "beat child $pid:$bad"; return 1; }
   [ "$rc" -eq 0 ]
@@ -483,11 +503,11 @@ EOF
   wait_for 10 test -s "$cpid"
   c="$(cat "$cpid")"
   kill -TERM "$WPID"
-  wait "$WPID" || rc=$?
+  bwait 60 "$WPID" || rc=$?
   [ "$rc" -eq 143 ]
   [ "$(held_lines)" -eq 1 ]
   [ ! -e "$LOCK" ]
-  ! alive "$c"
+  ! alive "$c" || false
   [[ "$(tail -n 1 "$ERR")" =~ $REL_RE ]]
 }
 
@@ -496,7 +516,8 @@ EOF
   bg_wrap run --project volk -- bash -c 'echo $$ > "$1"; exec sleep 300' _ "$cpid"
   wait_for 10 test -s "$cpid"
   b="$(beat_pid)"
-  [ -n "$b" ] && alive "$b"
+  [ -n "$b" ]
+  alive "$b"
   now_ms; t0=$NOW_MS
   kill -9 "$WPID"
   wait "$WPID" || true
@@ -557,11 +578,12 @@ lib_script() {
   export DEVAGENT_SUITE_SLOT_MKDIR_GATE="$gate"
   bg_wrap run --project volk -- bash -c 'touch "$1"' _ "$MARK"
   wait_for 10 test -e "$gate.reached"
-  [ -d "$LOCK" ] && [ ! -e "$LOCK/holder" ]     # made, not yet recorded
+  [ -d "$LOCK" ]  # made, not yet recorded
+  [ ! -e "$LOCK/holder" ]
   kill -TERM "$WPID"
   sleep 0.3                                      # the signal lands inside the window
   touch "$gate"
-  wait "$WPID" || rc=$?
+  bwait 60 "$WPID" || rc=$?
   [ "$rc" -eq 143 ] || { cat "$ERR"; echo "rc $rc"; return 1; }
   [ ! -e "$LOCK" ] || { ls -la "$LOCK"; return 1; }
   [ ! -e "$MARK" ]
@@ -624,11 +646,12 @@ echo done'
   WPID=$!
   echo "$WPID" >> "$KILL"
   wait_for 10 test -e "$gate.reached"        # python3 has made suite.lock and waits
-  [ -d "$LOCK" ] && [ ! -e "$LOCK/holder" ]
+  [ -d "$LOCK" ]
+  [ ! -e "$LOCK/holder" ]
   kill -TERM -- "-$WPID"
   sleep 0.3
   touch "$gate"
-  wait "$WPID" || rc=$?
+  bwait 60 "$WPID" || rc=$?
   [ "$rc" -eq 143 ] || { cat "$ERR"; echo "rc $rc"; return 1; }
   [ ! -e "$LOCK" ] || { ls -la "$LOCK"; cat "$ERR"; return 1; }
   [ ! -e "$MARK" ]

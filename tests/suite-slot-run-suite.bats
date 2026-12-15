@@ -61,11 +61,12 @@ _stub_raw() {    # each argument is one line of the stub's body
     printf '%s\n' '#!/usr/bin/env bash' "$@" > "$DEVAGENT_TMP/binstub/bats"
     chmod +x "$DEVAGENT_TMP/binstub/bats"
 }
-# slot_on [<wait secs>] — the project opts in and suite_slot_dir names $SLOT.
+# slot_on [<wait secs>] — the project opts in and suite_slot_dir names $SLOT;
+# the wait defaults to 60 s, not 7200.
 slot_on() {
     devagent_config_set "$CFG" defaults.suite_slot_dir "$SLOT"
     devagent_config_set_bool "$CFG" "project.$TEST_PROJECT.suite_slot" true
-    [ -z "${1:-}" ] || devagent_config_set_int "$CFG" defaults.suite_slot_wait_secs "$1"
+    devagent_config_set_int "$CFG" defaults.suite_slot_wait_secs "${1:-60}"   # finite: a regression fails, never waits 7200 s
 }
 _rs() { PATH="$DEVAGENT_TMP/binstub:$PATH" run --separate-stderr "$RS" "$TEST_PROJECT" Issue-1; }
 # bg_rs — run-suite in the background, stdout/stderr to $OUT/$ERR, fd 3 closed; RSPID.
@@ -107,6 +108,22 @@ alive() {      # <pid>: the process exists and is not a zombie
     if [ -r "/proc/$1/stat" ]; then read -r s < "/proc/$1/stat" || true; fi
     s="${s##*) }"
     [ "${s%% *}" != Z ]
+}
+# bwait <secs> <pid> — wait for the background <pid> and return its exit
+# status, but SIGKILL it past <secs>: a regression then fails red (137 and a
+# note on stderr) in bounded time instead of hanging the file.
+bwait() {
+    local end=$(( EPOCHSECONDS + $1 )) rc=0
+    while alive "$2"; do
+        if [ "$EPOCHSECONDS" -ge "$end" ]; then
+            echo "bwait: pid $2 still running after $1 s; SIGKILLed" >&2
+            kill -9 "$2" 2>/dev/null || true
+            break
+        fi
+        sleep 0.1
+    done
+    wait "$2" || rc=$?
+    return "$rc"
 }
 # hold_fixture — a hand-made live holder (tests/suite-slot.bats); free_fixture
 # releases it.
@@ -256,7 +273,7 @@ OVER_CAP="printf '# '; head -c 6000000 /dev/zero | tr '\\0' x; echo"
     wait_for 10 test -e "$DEVAGENT_TMP/started"
     wait_for 5 grep -qx 'ok 1 a' "$TAP"
     kill -TERM "$RSPID"
-    wait "$RSPID" || st=$?
+    bwait 120 "$RSPID" || st=$?
     [ "$st" -eq 143 ] || { echo "st=$st"; cat "$ERR"; return 1; }
     check_held
     [ "$(outcome_lines aborted)" -eq 1 ]
@@ -281,7 +298,7 @@ OVER_CAP="printf '# '; head -c 6000000 /dev/zero | tr '\\0' x; echo"
     # The moment the slot is free, the suite is gone.
     run alive "$spid"
     [ "$status" -ne 0 ] || { echo "stub $spid outlived the release"; return 1; }
-    wait "$RSPID" || st=$?
+    bwait 120 "$RSPID" || st=$?
     [ "$st" -eq 143 ]
     check_held
 }
@@ -351,7 +368,8 @@ EOF
             # and the handler's leg file exists while it runs.
             [ "$(cat "$DEVAGENT_TMP/bats.pgid")" != "$mine" ]
             [ "$(cat "$DEVAGENT_TMP/py.pgid")" != "$mine" ]
-            [ -s "$DEVAGENT_TMP/bats.legf" ] && [ -s "$DEVAGENT_TMP/py.legf" ]
+            [ -s "$DEVAGENT_TMP/bats.legf" ]
+            [ -s "$DEVAGENT_TMP/py.legf" ]
         fi
         run compgen -G "$DEVAGENT_TMP/tmpd/run-suite-leg.*"
         [ "$status" -ne 0 ] || { echo "$leg: leg file left: $output"; return 1; }
@@ -412,7 +430,7 @@ EOF
     git -C "$SOURCE_DIR" commit -q --allow-empty -m "made during the wait"
     new="$(git -C "$SOURCE_DIR" rev-parse HEAD)"
     free_fixture
-    wait "$RSPID" || st=$?
+    bwait 120 "$RSPID" || st=$?
     [ "$st" -eq 0 ] || { cat "$ERR"; return 1; }
     grep -q "^head: $new  dirty: no\$" "$(_art)"
     grep -q " head=$new " "$(_log)"
@@ -429,7 +447,7 @@ EOF
     mkdir -p tests && echo '# placeholder' > tests/x.bats
     git add -A && git commit -q -m "the first test file"
     free_fixture
-    wait "$RSPID" || st=$?
+    bwait 120 "$RSPID" || st=$?
     [ "$st" -eq 0 ] || { cat "$ERR"; return 1; }
     run grep -x 'bats: (none)' "$(_art)"
     [ "$status" -ne 0 ]

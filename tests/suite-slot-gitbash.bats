@@ -13,7 +13,9 @@
 # DEVAGENT_SUITE_SLOT_TEST_SEAMS=1. Each time bound is one-sided, prints its
 # measured margin (# margin: on fd 3), and leaves Git Bash headroom: a poll
 # there takes about 1.5 s (python3 start-up), so a stale break at STALE 3
-# takes about 6 s against about 3 s on Linux. Test names are ASCII: a Git
+# takes about 6 s against about 3 s on Linux. GAP is 10 s: at the default
+# (2 x POLL = 2 s) one slow Git Bash poll would restart the stale count. The
+# wait bound is 60 s, so a break that never comes fails rather than hangs. Test names are ASCII: a Git
 # Bash shell with no UTF-8 locale would drop a non-ASCII name unseen.
 #
 # Every background process a leg starts (the trace's beat-child lines, and
@@ -47,8 +49,8 @@ setup() {
   export DEVAGENT_SUITE_SLOT_TEST_SEAMS=1 DEVAGENT_SUITE_SLOT_POLL_SECS=1 \
     DEVAGENT_SUITE_SLOT_BEAT_SECS=1 DEVAGENT_SUITE_SLOT_STALE_POLLS=3 \
     DEVAGENT_SUITE_SLOT_NOTE_SECS=300 DEVAGENT_SUITE_SLOT_TOUCH_SECS=60 \
-    DEVAGENT_SUITE_SLOT_TRACE="$TRACE"
-  unset DEVAGENT_SUITE_SLOT_GAP_SECS DEVAGENT_SUITE_SLOT_CLOCK_SKEW \
+    DEVAGENT_SUITE_SLOT_GAP_SECS=10 DEVAGENT_SUITE_SLOT_TRACE="$TRACE"
+  unset DEVAGENT_SUITE_SLOT_CLOCK_SKEW \
     DEVAGENT_SUITE_SLOT_RECHECK_GATE DEVAGENT_SUITE_SLOT_MKDIR_GATE DEVAGENT_SUITE_SLOT_TOKEN \
     DEVAGENT_ACTIVE_PROJECT DEVAGENT_ACTIVE_ISSUE DEVAGENT_UNATTENDED \
     CLAUDE_CODE_SESSION_ID
@@ -70,10 +72,12 @@ teardown() {
 }
 
 # cfg <on|off> [<wait secs>] — volk opts in; `off` leaves suite_slot_dir unset.
+# The wait defaults to 60 s, not 7200, so a stale break that never comes fails
+# red in bounded time.
 cfg() {
   local dirline="suite_slot_dir = \"$SLOT\"" waitline=""
   [ "${1:-on}" = on ] || dirline=""
-  [ -z "${2:-}" ] || waitline="suite_slot_wait_secs = $2"
+  waitline="suite_slot_wait_secs = ${2:-60}"   # finite: a regression fails, never waits 7200 s
   cat > "$DA_HOME/config.toml" <<TOML
 [defaults]
 $dirline
@@ -131,7 +135,9 @@ dead_fixture() {
   [ "$(grep -c '' "$LOG")" -eq 1 ]
   [[ "$(cat "$LOG")" =~ $HELD_RE ]] || { cat "$LOG"; return 1; }
   IFS="$T" read -r -a f < "$LOG"
-  [ "${f[5]}" = volk ] && [ "${f[6]}" = Issue-5 ] && [ "${f[8]}" = "$(env_field)" ]
+  [ "${f[5]}" = volk ]
+  [ "${f[6]}" = Issue-5 ]
+  [ "${f[8]}" = "$(env_field)" ]
   [ "$(lines "$stderr")" -eq 1 ]
   [[ "$stderr" =~ $REL_RE ]] || { echo "$stderr"; return 1; }
 }
@@ -196,7 +202,9 @@ dead_fixture() {
   [[ "$(sed -n 1p "$LOG")" =~ $BROKEN_RE ]] || { cat "$LOG"; return 1; }
   [[ "$(sed -n 2p "$LOG")" =~ $HELD_RE ]] || { cat "$LOG"; return 1; }
   IFS="$T" read -r -a f < "$LOG"
-  [ "${f[5]}" = fixproj ] && [ "${f[9]}" = "$(env_field)" ]
+  [ "${f[5]}" = fixproj ]
+  [ "${f[9]}" = "$(env_field)" ]
   [ "$(poll_at 'break done')" -ge 4 ]
-  [ ! -e "$LOCK" ] && [ ! -e "$LOCK.break" ]
+  [ ! -e "$LOCK" ]
+  [ ! -e "$LOCK.break" ]
 }

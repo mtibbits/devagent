@@ -73,7 +73,8 @@ doctor() { run "$PLUGIN_ROOT/scripts/doctor.sh" "$@"; }
   # a config with none of the keys is off for the same reason
   seed_doctor_project
   res
-  [ "$RC" -eq 0 ] && [ "$SUITE_SLOT_ON" = 0 ]
+  [ "$RC" -eq 0 ]
+  [ "$SUITE_SLOT_ON" = 0 ]
   [ "$SUITE_SLOT_OFF_WHY" = "suite_slot_dir is not set" ]
   [ -z "$PRINTED" ]
 }
@@ -91,7 +92,8 @@ doctor() { run "$PLUGIN_ROOT/scripts/doctor.sh" "$@"; }
   # the directory and the wait are checked only for an opted-in project
   write_cfg "suite_slot_dir = \"rel/missing\""$'\n'"suite_slot_wait_secs = 86401" ""
   res
-  [ "$RC" -eq 0 ] && [ "$SUITE_SLOT_ON" = 0 ]
+  [ "$RC" -eq 0 ]
+  [ "$SUITE_SLOT_ON" = 0 ]
   [ "$SUITE_SLOT_OFF_WHY" = "project volk has not set suite_slot = true" ]
 }
 
@@ -156,7 +158,8 @@ doctor() { run "$PLUGIN_ROOT/scripts/doctor.sh" "$@"; }
 @test "resolve: a table or unprintable suite_slot_wait_secs or suite_slot_dir is refused, not defaulted" {
   write_cfg "suite_slot_dir = \"$SLOT\"" "suite_slot = true" $'[defaults.suite_slot_wait_secs]\nx = 1'
   res
-  [ "$RC" -eq 2 ] && [ "$SUITE_SLOT_ON" = 0 ]
+  [ "$RC" -eq 2 ]
+  [ "$SUITE_SLOT_ON" = 0 ]
   [ "$SUITE_SLOT_ERR" = "[defaults] suite_slot_wait_secs is a table, not a value" ]
   on_cfg 'suite_slot_wait_secs = [{ a = 1 }]'
   res
@@ -164,7 +167,8 @@ doctor() { run "$PLUGIN_ROOT/scripts/doctor.sh" "$@"; }
   [ "$SUITE_SLOT_ERR" = "[defaults] suite_slot_wait_secs holds a value that cannot be printed" ]
   write_cfg "" "suite_slot = true" $'[defaults.suite_slot_dir]\nx = 1'
   res
-  [ "$RC" -eq 2 ] && [ "$SUITE_SLOT_ON" = 0 ]
+  [ "$RC" -eq 2 ]
+  [ "$SUITE_SLOT_ON" = 0 ]
   [ "$SUITE_SLOT_ERR" = "[defaults] suite_slot_dir is a table, not a value" ]
   write_cfg 'suite_slot_dir = [{ a = 1 }]' "suite_slot = true"
   res
@@ -181,8 +185,11 @@ doctor() { run "$PLUGIN_ROOT/scripts/doctor.sh" "$@"; }
   on_cfg
   export DEVAGENT_SUITE_SLOT_POLL_SECS=1 DEVAGENT_SUITE_SLOT_BEAT_SECS=2 DEVAGENT_SUITE_SLOT_TRACE="$BATS_TEST_TMPDIR/trace"
   res
-  [ "$RC" -eq 0 ] && [ "$SUITE_SLOT_ON" = 1 ]
-  [ "$SUITE_SLOT_POLL_SECS" = 30 ] && [ "$SUITE_SLOT_BEAT_SECS" = 30 ] && [ -z "$SUITE_SLOT_TRACE" ]
+  [ "$RC" -eq 0 ]
+  [ "$SUITE_SLOT_ON" = 1 ]
+  [ "$SUITE_SLOT_POLL_SECS" = 30 ]
+  [ "$SUITE_SLOT_BEAT_SECS" = 30 ]
+  [ -z "$SUITE_SLOT_TRACE" ]
   # only exactly "1" opens the switch
   local v
   for v in "" 0 true yes " 1" "1 " 01; do
@@ -220,7 +227,8 @@ doctor() { run "$PLUGIN_ROOT/scripts/doctor.sh" "$@"; }
   for v in true false; do
     write_cfg "suite_slot = $v" ""
     res
-    [ "$RC" -eq 2 ] && [ "$SUITE_SLOT_ON" = 0 ]
+    [ "$RC" -eq 2 ]
+    [ "$SUITE_SLOT_ON" = 0 ]
     [ "$SUITE_SLOT_ERR" = "[defaults] suite_slot is refused: the opt-in is per project; set [project.<name>] suite_slot = true instead" ]
     [ -z "$PRINTED" ]
   done
@@ -229,7 +237,8 @@ doctor() { run "$PLUGIN_ROOT/scripts/doctor.sh" "$@"; }
 @test "resolve: a relative or missing suite_slot_dir is refused; ~ is expanded" {
   write_cfg 'suite_slot_dir = "rel/slot"' "suite_slot = true"
   res
-  [ "$RC" -eq 2 ] && [ "$SUITE_SLOT_ON" = 0 ]
+  [ "$RC" -eq 2 ]
+  [ "$SUITE_SLOT_ON" = 0 ]
   [ "$SUITE_SLOT_ERR" = "[defaults] suite_slot_dir must be an absolute path, got 'rel/slot'" ]
   write_cfg "suite_slot_dir = \"$BATS_TEST_TMPDIR/nope\"" "suite_slot = true"
   res
@@ -291,8 +300,10 @@ doctor() { run "$PLUGIN_ROOT/scripts/doctor.sh" "$@"; }
   export DEVAGENT_SUITE_SLOT_BEAT_SECS=0 DEVAGENT_SUITE_SLOT_POLL_SECS=abc DEVAGENT_SUITE_SLOT_CLOCK_SKEW=bad
   write_cfg "suite_slot_dir = \"$SLOT\"" ""
   res
-  [ "$RC" -eq 0 ] && [ "$SUITE_SLOT_ON" = 0 ]
-  [ "$SUITE_SLOT_BEAT_SECS $SUITE_SLOT_POLL_SECS" = "30 30" ] && [ -z "$SUITE_SLOT_CLOCK_SKEW" ]
+  [ "$RC" -eq 0 ]
+  [ "$SUITE_SLOT_ON" = 0 ]
+  [ "$SUITE_SLOT_BEAT_SECS $SUITE_SLOT_POLL_SECS" = "30 30" ]
+  [ -z "$SUITE_SLOT_CLOCK_SKEW" ]
 }
 
 @test "resolve: sourcing suite-slot.sh leaves set +o and shopt -p unchanged and prints nothing" {

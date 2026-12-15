@@ -60,10 +60,11 @@ teardown() {
   true
 }
 
-# cfg [<wait secs>] — volk opts in to the slot at $SLOT.
+# cfg [<wait secs>] — volk opts in to the slot at $SLOT; the wait defaults to
+# 60 s, not 7200.
 cfg() {
   local waitline=""
-  [ -z "${1:-}" ] || waitline="suite_slot_wait_secs = $1"
+  waitline="suite_slot_wait_secs = ${1:-60}"   # finite: a regression fails, never waits 7200 s
   cat > "$DA_HOME/config.toml" <<TOML
 [defaults]
 suite_slot_dir = "$SLOT"
@@ -92,6 +93,23 @@ alive() {
   if [ -r "/proc/$1/stat" ]; then read -r s < "/proc/$1/stat" || true; fi
   s="${s##*) }"
   [ "${s%% *}" != Z ]
+}
+
+# bwait <secs> <pid> — wait for the background <pid> and return its exit
+# status, but SIGKILL it past <secs>: a regression then fails red (137 and a
+# note on stderr) in bounded time instead of hanging the file.
+bwait() {
+  local end=$(( EPOCHSECONDS + $1 )) rc=0
+  while alive "$2"; do
+    if [ "$EPOCHSECONDS" -ge "$end" ]; then
+      echo "bwait: pid $2 still running after $1 s; SIGKILLed" >&2
+      kill -9 "$2" 2>/dev/null || true
+      break
+    fi
+    sleep 0.1
+  done
+  wait "$2" || rc=$?
+  return "$rc"
 }
 
 kind_lines() { local n=0; [ ! -f "$LOG" ] || n="$(grep -c "^$1$T" "$LOG")" || true; echo "$n"; }
@@ -146,15 +164,21 @@ bgw() {
   [ -e "$MARK" ]
   grep -qxF "suite-slot.sh: suite slot: broke a stale slot held by $FIX_REC: its beat did not move for 3 polls" <<< "$stderr" \
     || { echo "$stderr"; return 1; }
-  [ "$(kind_lines broken)" -eq 1 ] && [ "$(kind_lines held)" -eq 1 ]
+  [ "$(kind_lines broken)" -eq 1 ]
+  [ "$(kind_lines held)" -eq 1 ]
   [ "$(grep -c '' "$LOG")" -eq 2 ]
   [[ "$(sed -n 1p "$LOG")" =~ $BROKEN_RE ]] || { cat "$LOG"; return 1; }
   [[ "$(sed -n 2p "$LOG")" =~ $HELD_RE ]]
   IFS="$T" read -r -a f < "$LOG"
   [ "${#f[@]}" -eq 10 ]
-  [ "${f[1]}" = 2026-12-14T00:00:00Z ] && [ "${f[3]}" = - ] && [ "${f[4]}" = - ]
-  [ "${f[5]}" = fixproj ] && [ "${f[6]}" = Issue-9 ] && [ "${f[7]}" = "fixture cmd" ]
-  [ "${f[8]}" = FixtureEnv ] && [ "${f[9]}" = "$(env_field)" ]
+  [ "${f[1]}" = 2026-12-14T00:00:00Z ]
+  [ "${f[3]}" = - ]
+  [ "${f[4]}" = - ]
+  [ "${f[5]}" = fixproj ]
+  [ "${f[6]}" = Issue-9 ]
+  [ "${f[7]}" = "fixture cmd" ]
+  [ "${f[8]}" = FixtureEnv ]
+  [ "${f[9]}" = "$(env_field)" ]
   [ "$(poll_at 'break done')" -ge 4 ]
   [ ! -e "$LOCK" ]
   no_break_lock
@@ -168,10 +192,15 @@ bgw() {
   [ -e "$MARK" ]
   grep -qxF "suite-slot.sh: suite slot: broke a stale slot held by -/- (-, -, since -, token -): its beat did not move for 3 polls" <<< "$stderr" \
     || { echo "$stderr"; return 1; }
-  [ "$(kind_lines broken)" -eq 1 ] && [ "$(kind_lines held)" -eq 1 ]
+  [ "$(kind_lines broken)" -eq 1 ]
+  [ "$(kind_lines held)" -eq 1 ]
   [[ "$(sed -n 1p "$LOG")" =~ $BROKEN_RE ]]
   IFS="$T" read -r -a f < "$LOG"
-  [ "${f[1]}" = - ] && [ "${f[5]}" = - ] && [ "${f[6]}" = - ] && [ "${f[7]}" = - ] && [ "${f[8]}" = - ]
+  [ "${f[1]}" = - ]
+  [ "${f[5]}" = - ]
+  [ "${f[6]}" = - ]
+  [ "${f[7]}" = - ]
+  [ "${f[8]}" = - ]
   [ "${f[9]}" = "$(env_field)" ]
   [ "$(poll_at 'break done')" -ge 4 ]
   [ ! -e "$LOCK" ]
@@ -184,7 +213,8 @@ bgw() {
   [ "$status" -eq 0 ] || { echo "rc $status: $stderr"; return 1; }
   [ -e "$MARK" ]
   grep -qxF "suite-slot.sh: suite slot: broke a stale slot held by $FIX_REC: its beat did not move for 3 polls" <<< "$stderr"
-  [ "$(kind_lines broken)" -eq 1 ] && [ "$(kind_lines held)" -eq 1 ]
+  [ "$(kind_lines broken)" -eq 1 ]
+  [ "$(kind_lines held)" -eq 1 ]
   [ "$(poll_at 'break done')" -ge 4 ]
   [ ! -e "$LOCK" ]
   no_break_lock
@@ -196,7 +226,8 @@ bgw() {
   wait_for 10 test -s "$apid"
   tok="$(sed -n 's/^token=//p' "$LOCK/holder")"
   b="$(beat_pid)"
-  [ -n "$tok" ] && [ -n "$b" ]
+  [ -n "$tok" ]
+  [ -n "$b" ]
   kill -9 "$WPID"
   wait "$WPID" || true
   wait_for 3 eval '! alive '"$b" || { echo "beat child $b still alive"; return 1; }
@@ -208,7 +239,8 @@ bgw() {
   [ "$el" -lt $(( (3 + 3) * 1000 )) ]
   [ -e "$MARK" ]
   [[ "$stderr" == *"suite slot: broke a stale slot held by volk/- (bash -c "*", token $tok): its beat did not move for 3 polls"* ]]
-  [ "$(kind_lines broken)" -eq 1 ] && [ "$(kind_lines held)" -eq 1 ]
+  [ "$(kind_lines broken)" -eq 1 ]
+  [ "$(kind_lines held)" -eq 1 ]
   [ ! -e "$LOCK" ]
   no_break_lock
 }
@@ -224,7 +256,7 @@ bgw() {
   [ "$(grep -c '^poll ' "$TRACE")" -eq 9 ] || { cat "$TRACE"; return 1; }
   ! grep -q '^poll [2-8] count=[1-9]' "$TRACE" || { cat "$TRACE"; return 1; }
   [ "$(kind_lines broken)" -eq 0 ]
-  ! grep -q '^break ' "$TRACE"
+  ! grep -q '^break ' "$TRACE" || false
   [[ "$stderr" != *"broke a stale slot"* ]]
   [ "$(sed -n 's/^token=//p' "$LOCK/holder")" = "$FIX_TOKEN" ]
   [ ! -e "$MARK" ]
@@ -242,7 +274,10 @@ bgw() {
   [ "$(grep -cxF "suite-slot.sh: suite slot: not breaking $LOCK: it holds junk, which the slot never writes; the operator removes it by hand once no suite runs in either environment" <<< "$stderr")" -eq 1 ] \
     || { echo "$stderr"; return 1; }
   traced 'break skip-extra'
-  [ -d "$LOCK" ] && [ -f "$LOCK/holder" ] && [ -f "$LOCK/junk" ] && [ -f "$LOCK/beat" ]
+  [ -d "$LOCK" ]
+  [ -f "$LOCK/holder" ]
+  [ -f "$LOCK/junk" ]
+  [ -f "$LOCK/beat" ]
   [ "$(sed -n 's/^token=//p' "$LOCK/holder")" = "$FIX_TOKEN" ]
   [ "$(kind_lines broken)" -eq 0 ]
   [ ! -e "$MARK" ]
@@ -258,7 +293,9 @@ bgw() {
   [ "$status" -eq 75 ]
   [[ "$stderr" == *"suite slot: not breaking $LOCK: it holds "*", which the slot never writes"* ]]
   [[ "$stderr" == *".hidden"* && "$stderr" == *"junk2"* ]]
-  [ -f "$LOCK/.hidden" ] && [ -f "$LOCK/junk2" ] && [ -f "$LOCK/holder" ]
+  [ -f "$LOCK/.hidden" ]
+  [ -f "$LOCK/junk2" ]
+  [ -f "$LOCK/holder" ]
   no_break_lock
 }
 
@@ -276,7 +313,8 @@ bgw() {
   [ "$status" -eq 0 ] || { echo "rc $status: $stderr"; return 1; }
   grep -qxF "suite-slot.sh: suite slot: broke a stale slot held by $FIX_REC: its beat did not move for 3 polls" <<< "$stderr"
   [ -e "$MARK" ]
-  [ "$(kind_lines broken)" -eq 1 ] && [ "$(kind_lines held)" -eq 1 ]
+  [ "$(kind_lines broken)" -eq 1 ]
+  [ "$(kind_lines held)" -eq 1 ]
   [ ! -e "$LOCK" ]
   no_break_lock
 }
@@ -313,12 +351,13 @@ bgw() {
   # released once the waiter has polled 6 times across the jump
   wait_for 60 traced 'poll 6 count=0' || { cat "$TRACE"; return 1; }
   free_live_after 0
-  wait "$WPID" || rc=$?
+  bwait 60 "$WPID" || rc=$?
   [ "$rc" -eq 0 ] || { cat "$BATS_TEST_TMPDIR/w.err"; echo "rc $rc"; return 1; }
   [ -e "$MARK" ]
   ! grep -q '^poll [0-9]* count=[1-9]' "$TRACE" || { cat "$TRACE"; return 1; }
-  [ "$(kind_lines broken)" -eq 0 ] && [ "$(kind_lines held)" -eq 1 ]
-  ! grep -q '^break ' "$TRACE"
+  [ "$(kind_lines broken)" -eq 0 ]
+  [ "$(kind_lines held)" -eq 1 ]
+  ! grep -q '^break ' "$TRACE" || false
   no_break_lock
 }
 
@@ -348,7 +387,8 @@ bgw() {
   [ "$(poll_at breaklock-removed)" -ge 7 ] || { cat "$TRACE"; return 1; }
   # the poll that removed it does not also try the break (review M1)
   [ "$(poll_at 'break done')" -gt "$(poll_at breaklock-removed)" ] || { cat "$TRACE"; return 1; }
-  [ "$(kind_lines broken)" -eq 1 ] && [ "$(kind_lines held)" -eq 1 ]
+  [ "$(kind_lines broken)" -eq 1 ]
+  [ "$(kind_lines held)" -eq 1 ]
   [ -e "$MARK" ]
   no_break_lock
 }
@@ -374,7 +414,7 @@ bgw() {
   [ -d "$LOCK.break" ]                     # parked under the break lock
   now_ms; t0=$NOW_MS
   kill -TERM "$WPID"
-  wait "$WPID" || rc=$?
+  bwait 60 "$WPID" || rc=$?
   now_ms
   echo "# margin: $(( NOW_MS - t0 )) ms of 3000" >&3
   [ "$rc" -eq 143 ] || { cat "$BATS_TEST_TMPDIR/w.err"; echo "rc $rc"; return 1; }
@@ -383,7 +423,7 @@ bgw() {
   [ "$(cat "$LOCK/holder"; stat -c %y "$LOCK/beat")" = "$before" ]
   [ ! -e "$LOG" ]
   [ ! -e "$MARK" ]
-  ! grep -q '^break done' "$TRACE"
+  ! grep -q '^break done' "$TRACE" || false
 }
 
 # ---- the break race ----
@@ -415,11 +455,11 @@ wbg() {
   [ ! -e "$d/b.gate.reached" ] || { echo "B entered the break's critical section while A held it"; cat "$d/b.trace"; return 1; }
   grep -q '^poll [0-9]* count=3$' "$d/b.trace"     # B judged the slot stale too
   touch "$d/b.gate" "$d/a.gate"
-  wait "$pa" || ra=$?
-  wait "$pb" || rb=$?
+  bwait 60 "$pa" || ra=$?
+  bwait 60 "$pb" || rb=$?
   [ "$ra" -eq 0 ] && [ "$rb" -eq 0 ] || { cat "$d/a.err" "$d/b.err"; return 1; }
   [ "$(grep -c '^break done$' "$d/a.trace")" -eq 1 ]
-  ! grep -q '^break done$' "$d/b.trace"
+  ! grep -q '^break done$' "$d/b.trace" || false
   [ "$(kind_lines broken)" -eq 1 ] && [ "$(kind_lines held)" -eq 2 ] || { cat "$LOG"; return 1; }
   [ "$(cat "$d/a.err" "$d/b.err" | grep -c 'suite slot: broke a stale slot')" -eq 1 ]
   # the two runs' intervals are disjoint
@@ -439,12 +479,12 @@ wbg() {
   [ -d "$LOCK.break" ]
   rmdir "$LOCK"                          # another breaker removed it (review M2)
   touch "$GATE"
-  wait "$WPID" || rc=$?
+  bwait 60 "$WPID" || rc=$?
   [ "$rc" -eq 0 ] || { cat "$BATS_TEST_TMPDIR/w.err"; echo "rc $rc"; return 1; }
   traced 'break skip-beat' || { cat "$TRACE"; return 1; }
-  ! traced 'break done'
+  ! traced 'break done' || false
   [ "$(kind_lines broken)" -eq 0 ] && [ "$(kind_lines held)" -eq 1 ] || { cat "$LOG"; return 1; }
-  ! grep -q 'broke a stale slot\|cannot remove' "$BATS_TEST_TMPDIR/w.err"
+  ! grep -q 'broke a stale slot\|cannot remove' "$BATS_TEST_TMPDIR/w.err" || false
   [ -e "$MARK" ]
   no_break_lock
 }
@@ -463,10 +503,10 @@ wbg() {
   rm -f "$GATE"                          # a later attempt parks again
   wait_for 3 no_break_lock
   kill -TERM "$WPID"
-  wait "$WPID" || rc=$?
+  bwait 60 "$WPID" || rc=$?
   [ "$rc" -eq 143 ]
   [ "$(sed -n 's/^token=//p' "$LOCK/holder")" = "$new" ]
-  ! traced 'break done'
+  ! traced 'break done' || false
   [ "$(kind_lines broken)" -eq 0 ]
   [ ! -e "$MARK" ]
   no_break_lock
@@ -486,10 +526,10 @@ wbg() {
   rm -f "$GATE"
   wait_for 3 no_break_lock
   kill -TERM "$WPID"
-  wait "$WPID" || rc=$?
+  bwait 60 "$WPID" || rc=$?
   [ "$rc" -eq 143 ]
   [ "$(sed -n 's/^token=//p' "$LOCK/holder")" = "$FIX_TOKEN" ]
-  ! traced 'break done'
+  ! traced 'break done' || false
   [ "$(kind_lines broken)" -eq 0 ]
   [ ! -e "$MARK" ]
   no_break_lock
@@ -530,7 +570,7 @@ wbg() {
   wait_for 20 test -e "$GATE.reached"
   ln -s "$tgt" "$LOG"
   touch "$GATE"
-  wait "$WPID" || rc=$?
+  bwait 60 "$WPID" || rc=$?
   [ "$rc" -eq 78 ] || { cat "$BATS_TEST_TMPDIR/w.err"; echo "rc $rc"; return 1; }
   grep -qF "suite-slot.sh: suite slot: refusing $LOG: it is a symbolic link (#1278); nothing was run or written" "$BATS_TEST_TMPDIR/w.err"
   [ "$(cat "$tgt")" = keep ]
@@ -547,7 +587,8 @@ wbg() {
   [ "$status" -eq 0 ]
   [[ "$stderr" == *"suite-slot.sh: WARNING: suite slot: not appending to $LOG: it is not a regular file"* ]]
   [ ! -e "$LOCK" ]
-  [ -d "$LOG" ] && [ -z "$(ls -A "$LOG")" ]
+  [ -d "$LOG" ]
+  [ -z "$(ls -A "$LOG")" ]
   # and a break with it: the warning, then the slot is broken and taken
   rm -f "$MARK"
   stale_fixture
@@ -557,6 +598,7 @@ wbg() {
   [ "$(grep -c "not appending to $LOG" <<< "$stderr")" -eq 2 ]
   [ -e "$MARK" ]
   [ ! -e "$LOCK" ]
-  [ -d "$LOG" ] && [ -z "$(ls -A "$LOG")" ]
+  [ -d "$LOG" ]
+  [ -z "$(ls -A "$LOG")" ]
   no_break_lock
 }
