@@ -3779,6 +3779,37 @@ consumer stays unmoved (`^bats:` cannot match `bats_jobs:`). Position is never
 contractual: a consumer anchors on a line's prefix, never on its line number, so
 the next line appended moves nothing.
 
+Since #1278 a machine can run one heavy suite at a time. `[defaults] suite_slot_dir`
+names the slot's directory (absent: no slot anywhere, and every run is unchanged),
+`[project.<name>] suite_slot = true` opts a project in (a TOML boolean; a `[defaults]
+suite_slot` and a non-boolean are refused even with the slot off), and `[defaults]
+suite_slot_wait_secs` (0-86400, default 7200, 0 = one attempt) bounds the wait. Two
+environments on one machine share the slot by naming the same physical directory.
+The slot is a directory lock, `<dir>/suite.lock`, made by `mkdir(2)` through python3
+(uutils' `mkdir` lets two racing calls both succeed, #1009), holding a `holder` record
+(`token pid env project issue cmd start`) for messages only and a `beat` that a child
+rewrites every 30 s while the holder lives. The child closes every inherited fd above 2
+and holds 0-2 on `/dev/null`, so no `$( … )` caller or bats waits on it (#1213). A
+waiter polls every 30 s and breaks the slot only after ten consecutive polls of its own
+in which the beat's mtime did not move; a poll gap over twice the interval restarts the
+count, and no pid or clock is compared across environments. The break runs under a
+second lock, `suite.lock.break`, re-checks the watched beat and token, and removes only
+`holder`, `beat` and the directory, naming any other file it finds instead. Symbolic
+links at the lock, the break lock, `beat` or `slot.log` are refused. A wait past the
+bound refuses with SUITE SLOT BUSY, having run and written nothing. `run-suite.sh` takes
+the slot after its local refusals and before the HEAD read, and releases it in its one
+EXIT handler; `scripts/suite-slot.sh run [--project <p>] [--] <command> [<arg>…]` takes
+it for any other heavy run and returns the command's exit code (64 usage, 75 busy, 78
+refused), and with the slot off it runs the command after one `off` note. The holder
+exports `DEVAGENT_SUITE_SLOT_TOKEN`, which is in `SUITE_CHILD_UNSET`; a run started
+with the holder's token takes the slot once, without waiting or releasing. At release
+the holder prints `<script>: suite slot: waited <w>s, held <h>s` and appends a
+tab-separated `held` line (`start end waited_s held_s project issue cmd env`) to
+`<dir>/slot.log`; a breaker appends a `broken` line. The suite-count artifact gains no
+line. The timing seams (`DEVAGENT_SUITE_SLOT_BEAT_SECS`, `…_POLL_SECS`,
+`…_STALE_POLLS`, `…_NOTE_SECS` and the others `tests/README.md` lists) are read only
+when `DEVAGENT_SUITE_SLOT_TEST_SEAMS=1`; production ignores them.
+
 Since #1265 every run that starts a suite appends one line to
 `<issue-dir>/analysis/suite-runs.log`, on every project:
 `<start> head=<sha> bats=<B> pytest=<P> outcome=<O> wall_s=<N>`. `<start>` is UTC to

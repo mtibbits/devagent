@@ -64,7 +64,15 @@ a new file inherits:
   `BC_MAX_PAGES`, `DEVAGENT_DEVDOC_LOCK_DEADLINE`, `DEVAGENT_DEVDOC_SYNC_SECS`,
   `DEVAGENT_LAUNCH_QUERY_SECS`, the launcher's `DEVAGENT_UNATTENDED` marker, and
   the watchdog's `CLAUDE_CODE_SESSION_ID` and `DEVAGENT_WATCHDOG_TRANSCRIPT` (those
-  three on every source, so a test that needs one sets it after its fixtures). It also
+  three on every source, so a test that needs one sets it after its fixtures). On
+  every source it also unsets the suite slot's (#1278) reentrancy token
+  `DEVAGENT_SUITE_SLOT_TOKEN` and its test seams, which the slot reads only under
+  `DEVAGENT_SUITE_SLOT_TEST_SEAMS=1`: `DEVAGENT_SUITE_SLOT_TEST_SEAMS`,
+  `DEVAGENT_SUITE_SLOT_BEAT_SECS`, `DEVAGENT_SUITE_SLOT_POLL_SECS`,
+  `DEVAGENT_SUITE_SLOT_STALE_POLLS`, `DEVAGENT_SUITE_SLOT_NOTE_SECS`,
+  `DEVAGENT_SUITE_SLOT_TOUCH_SECS`, `DEVAGENT_SUITE_SLOT_GAP_SECS`,
+  `DEVAGENT_SUITE_SLOT_CLOCK_SKEW`, `DEVAGENT_SUITE_SLOT_TRACE`,
+  `DEVAGENT_SUITE_SLOT_RECHECK_GATE` and `DEVAGENT_SUITE_SLOT_MKDIR_GATE`. It also
   unsets `CLAUDE_CONFIG_DIR` and `DA_HOME`, but only the first time a shell
   sources it (`_DEVAGENT_HERMETIC_HOMES`), so a harness that re-sources it
   inside a test keeps the `DA_HOME` its `setup()` exported.
@@ -407,6 +415,7 @@ for m in $(find tests -name 'test_*.py' | LC_ALL=C sort); do
   scripts/ci/suite-timing.sh mem-run --mem cgroup <out>/py "$m" -- \
     env -u DEVAGENT_ACTIVE_PROJECT -u DEVAGENT_ACTIVE_ISSUE -u DEVAGENT_SUITE_JOBS \
       -u DEVAGENT_FETCH_TIMEOUT -u DEVAGENT_COLLECT_TIMEOUT -u DEVAGENT_UNATTENDED \
+      -u DEVAGENT_SUITE_SLOT_TOKEN \
       LC_ALL=C.UTF-8 LANG=C.UTF-8 "$py" -m pytest -q -p no:cacheprovider "$m"
 done
 scripts/ci/suite-timing.sh memreport <out>/py

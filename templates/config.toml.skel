@@ -82,6 +82,21 @@ ship_as_draft = false
 # watchdog_telemetry_secs = 180
 # watchdog_silent_max_secs = 3600
 
+# The suite slot (#1278): one full test suite per machine at a time
+# (docs/configuration.md "Suite slot"). suite_slot_dir names the slot's
+# directory: absolute, ~ expanded, existing. Unset, there is no slot and every
+# run behaves as without it; CI never sets it. A machine with two environments
+# (Git Bash and WSL) sets it in both configs to one physical directory, C:/...
+# in one and /mnt/c/... in the other (not a ~ path: ~ is a different
+# directory in each environment). suite_slot_wait_secs: how long a run
+# waits for a held slot before it refuses with SUITE SLOT BUSY, whole seconds
+# 0 to 86400 (0 = one attempt); keep it under the shortest timeout of any
+# launcher that runs the suite. Both are [defaults] ONLY: a project-level key
+# is never read and doctor fails it. Projects opt in with suite_slot = true
+# (below); a [defaults] suite_slot is refused.
+# suite_slot_dir = "C:/Users/you/suite-slot"   # WSL config: "/mnt/c/Users/you/suite-slot" (the same directory)
+# suite_slot_wait_secs = 7200
+
 # Shared WORKFLOW pothole register (#611): one absolute path, read by every
 # project as a union with the plugin seed and the project's own
 # <devdoc>/templates/potholes.md. Global table; a [project.<name>.paths]
@@ -206,6 +221,13 @@ branch_prefix_map = { bug = "fix", feature = "feat", docs = "docs", perf = "perf
 # Opt in only after auditing the suite at file granularity — README
 # "Parallel bats" has the rules (#593).
 # suite_jobs = 1
+#
+# suite_slot (#1278): true makes this project's runs (run-suite.sh, and
+# `scripts/suite-slot.sh run` for any other heavy run) take the machine's suite
+# slot, so they never overlap another slot-taking suite. A TOML boolean,
+# unquoted; anything else is refused. Default false. It does nothing unless
+# [defaults] suite_slot_dir is set (doctor warns: the project never waits).
+# suite_slot = true
 #
 # suite_schedule: "every-commit" (the default) or "final-head" (#1265). Under
 # final-head the whole suite runs before ship only at draftmr and at redmr's
