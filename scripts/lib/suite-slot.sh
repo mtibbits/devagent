@@ -364,9 +364,15 @@ _suite_slot_mkdir() {
   parent="${path%/*}" name="${path##*/}"
   [ "$parent" != "$path" ] || parent=.
   [ -n "$parent" ] || parent=/
-  out="$(cd -- "$parent" 2>&1 || exit 12
+  # TERM/INT/HUP are ignored in the substitution and so in python3 (an ignored
+  # disposition survives exec; Python leaves an ignored SIGINT alone): a
+  # group-directed signal cannot kill it between os.mkdir and its exit. The
+  # caller's deferral records that signal and re-raises it once the stage is
+  # set. (A native Windows python3 under Git Bash does not inherit this.)
+  out="$(trap '' TERM INT HUP
+         cd -- "$parent" 2>&1 || exit 12
          python3 -I -c '
-import os, sys
+import os, sys, time
 try:
     os.mkdir(sys.argv[1])
 except FileExistsError:
@@ -374,10 +380,15 @@ except FileExistsError:
 except OSError as e:
     sys.stderr.buffer.write(((e.strerror or type(e).__name__) + "\n").encode("utf-8", "replace"))
     sys.exit(11)
-' "$name" 2>&1 >/dev/null)" || rc=$?
+if sys.argv[2]:
+    open(sys.argv[2] + ".reached", "a").close()
+    for _ in range(600):
+        if os.path.exists(sys.argv[2]):
+            break
+        time.sleep(0.1)
+' "$name" "${SUITE_SLOT_MKDIR_GATE:-}" 2>&1 >/dev/null)" || rc=$?
   case "$rc" in
-    0) [ -z "${SUITE_SLOT_MKDIR_GATE:-}" ] || _suite_slot_gate "$SUITE_SLOT_MKDIR_GATE"
-       return 0 ;;
+    0) return 0 ;;
     10) return 1 ;;
   esac
   out="${out//$'\r'/}"
@@ -397,17 +408,24 @@ except OSError as e:
 # its default) and re-raises each recorded signal once, in arrival order, so
 # the caller's handler then runs as it would have. The caller's traps are
 # never replaced for longer than the section. Pairs nest; only the outermost
-# acts. The capture costs one fork: a signal during it reaches the caller's
+# acts. A signal the caller ignores stays ignored, so the section's external
+# children inherit the ignore (a trapped signal is reset to its default in a
+# child). The capture costs one fork: a signal during it reaches the caller's
 # trap before the section starts (a caller whose EXIT handler releases should
 # ignore TERM, INT and HUP first, as scripts/suite-slot.sh does).
 _suite_slot_defer_on() {
+  local sig
   _SUITE_SLOT_DEFER_DEPTH=$(( ${_SUITE_SLOT_DEFER_DEPTH:-0} + 1 ))
   [ "$_SUITE_SLOT_DEFER_DEPTH" -eq 1 ] || return 0
   _SUITE_SLOT_DEFER_SAVED="$(trap -p TERM INT HUP)"
   _SUITE_SLOT_DEFER_SIGS=""
-  trap '_suite_slot_defer_note TERM' TERM
-  trap '_suite_slot_defer_note INT' INT
-  trap '_suite_slot_defer_note HUP' HUP
+  # shellcheck disable=SC2064  # the signal's name is meant to expand now
+  for sig in TERM INT HUP; do
+    case $'\n'"$_SUITE_SLOT_DEFER_SAVED"$'\n' in
+      *$'\n'"trap -- '' SIG$sig"$'\n'*) ;;
+      *) trap "_suite_slot_defer_note $sig" "$sig" ;;
+    esac
+  done
 }
 
 # shellcheck disable=SC2317,SC2329  # invoked by defer_on's traps
@@ -435,17 +453,6 @@ _suite_slot_defer_off() {
   _SUITE_SLOT_DEFER_SIGS=""
   for sig in $sigs; do kill -s "$sig" "$BASHPID" 2>/dev/null || true; done
   return 0
-}
-
-# _suite_slot_gate <file> — a test seam's pause: touch <file>.reached, then
-# wait up to 60 s for <file> to exist.
-_suite_slot_gate() {
-  local i=0
-  { : > "$1.reached"; } 2>/dev/null || true
-  while [ ! -e "$1" ] && [ "$i" -lt 600 ]; do
-    sleep 0.1
-    i=$((i + 1))
-  done
 }
 
 # _suite_slot_sig <path> — sets _SUITE_SLOT_SIG: the `stat -c %y` string,
@@ -557,7 +564,7 @@ _suite_slot_clock() {
 
 # _suite_slot_utc — sets _SUITE_SLOT_UTC to now, UTC, as 2026-12-14T22:00:00Z.
 _suite_slot_utc() {
-  _SUITE_SLOT_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" || _SUITE_SLOT_UTC=""
+  _SUITE_SLOT_UTC="$(trap '' TERM INT HUP; date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" || _SUITE_SLOT_UTC=""
   [[ "$_SUITE_SLOT_UTC" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] \
     || _SUITE_SLOT_UTC="-"
 }
@@ -756,8 +763,7 @@ suite_slot_acquire() {
   if ! { printf 'token=%s\npid=%s\nenv=%s\nproject=%s\nissue=%s\ncmd=%s\nstart=%s\n' \
            "$tok" "$$" "${_SUITE_SLOT_F[3]}" "${_SUITE_SLOT_F[0]}" "${_SUITE_SLOT_F[1]}" \
            "${_SUITE_SLOT_F[2]}" "$_SUITE_SLOT_START" > "$lock/holder"; } 2>/dev/null; then
-    rm -f -- "$lock/holder" 2>/dev/null || true
-    rmdir -- "$lock" 2>/dev/null || true
+    ( trap '' TERM INT HUP; rm -f -- "$lock/holder"; rmdir -- "$lock" ) 2>/dev/null || true
     SUITE_SLOT_STAGE=""
     SUITE_SLOT_MSG="suite slot: cannot write $lock/holder; nothing was run or written"
     _suite_slot_defer_off
@@ -828,8 +834,9 @@ suite_slot_release() {
                "${_SUITE_SLOT_F[3]:--}" >> "$log"; } 2>/dev/null; then
       warn "suite slot: cannot append to $log" || true
     fi
-    rm -f -- "$lock/holder" "$lock/beat" 2>/dev/null || true
-    rmdir -- "$lock" 2>/dev/null \
+    # rm and rmdir as one child that ignores TERM/INT/HUP: a group-directed
+    # signal cannot stop it between them and leave an empty suite.lock.
+    ( trap '' TERM INT HUP; rm -f -- "$lock/holder" "$lock/beat"; rmdir -- "$lock" ) 2>/dev/null \
       || warn "suite slot: cannot remove $lock (rmdir failed); remove it by hand once no suite runs in either environment" \
       || true
   else

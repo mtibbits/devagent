@@ -609,3 +609,63 @@ echo done'
   [ "$status" -eq 0 ] || { echo "rc $status: $output $stderr"; return 1; }
   [ "$output" = "$(printf 'deferred\ninner-off\ncaller-term\ndone')" ]
 }
+
+# ---- group-directed signals and the section's children (fix round 2) ----
+
+@test "signal: a group-directed TERM while python3 holds the new suite.lock leaves no orphan" {
+  local gate="$BATS_TEST_TMPDIR/mkgate" rc=0
+  [ "$(python3 -c 'import os; print(os.name)')" = posix ] \
+    || skip "python3 here is a native Windows process: an ignored disposition does not pass to it"
+  export DEVAGENT_SUITE_SLOT_MKDIR_GATE="$gate"
+  OUT="$BATS_TEST_TMPDIR/out" ERR="$BATS_TEST_TMPDIR/err"
+  # the wrapper leads its own process group, so the TERM reaches python3 too
+  perl -e 'setpgrp(0, 0); exec @ARGV or die' "$WRAP" run --project volk -- bash -c 'touch "$1"' _ "$MARK" \
+    </dev/null >"$OUT" 2>"$ERR" 3>&- &
+  WPID=$!
+  echo "$WPID" >> "$KILL"
+  wait_for 10 test -e "$gate.reached"        # python3 has made suite.lock and waits
+  [ -d "$LOCK" ] && [ ! -e "$LOCK/holder" ]
+  kill -TERM -- "-$WPID"
+  sleep 0.3
+  touch "$gate"
+  wait "$WPID" || rc=$?
+  [ "$rc" -eq 143 ] || { cat "$ERR"; echo "rc $rc"; return 1; }
+  [ ! -e "$LOCK" ] || { ls -la "$LOCK"; cat "$ERR"; return 1; }
+  [ ! -e "$MARK" ]
+}
+
+@test "signal: a signal the caller ignores stays ignored in the section and its children" {
+  local s="$BATS_TEST_TMPDIR/ign.sh"
+  lib_script "$s" '
+trap '\'''\'' TERM
+_suite_slot_defer_on
+[ "$(trap -p TERM)" = "trap -- '\'''\'' SIGTERM" ] || { echo "in section: $(trap -p TERM)"; exit 9; }
+bash -c '\''kill -TERM $$; echo child-survived'\''
+_suite_slot_defer_off
+[ "$(trap -p TERM)" = "trap -- '\'''\'' SIGTERM" ] || exit 8
+echo done'
+  run --separate-stderr bash "$s"
+  [ "$status" -eq 0 ] || { echo "rc $status: $output $stderr"; return 1; }
+  [ "$output" = "$(printf 'child-survived\ndone')" ]
+}
+
+@test "signal: a TERM that reaches release's rmdir does not leave an empty suite.lock" {
+  local s="$BATS_TEST_TMPDIR/rmd.sh" stub="$BATS_TEST_TMPDIR/stub" real
+  real="$(command -v rmdir)"
+  mkdir -p "$stub"
+  # an rmdir that the signal reaches first (as a group-directed TERM would)
+  printf '#!/bin/sh\nkill -TERM $$\nexec %s "$@"\n' "$real" > "$stub/rmdir"
+  chmod +x "$stub/rmdir"
+  export STUB="$stub"
+  lib_script "$s" '
+trap '\''echo trap; exit 143'\'' TERM
+suite_slot_acquire volk Issue-4 "x"
+PATH="$STUB:$PATH"
+suite_slot_release
+echo released'
+  run --separate-stderr bash "$s"
+  [ "$status" -eq 0 ] || { echo "rc $status: $output $stderr"; return 1; }
+  [ "$output" = released ]
+  [ ! -e "$LOCK" ] || { ls -la "$LOCK"; echo "$stderr"; return 1; }
+  [ "$(held_lines)" -eq 1 ]
+}
