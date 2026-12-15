@@ -14,7 +14,7 @@
 #   --out PATH     write there instead of <devagent_home>/actuals.json
 #   --stdout       print the document instead of writing it
 #   --if-stale     cleanup's call: do nothing when the default file is usable,
-#                  written by this actuals_version or newer, and younger than
+#                  written by this actuals_version, and younger than
 #                  [archive].actuals_max_age_hours (default 24)
 #
 # Runs `milestones.sh <p> --all --json` once per project (P alone with

@@ -55,11 +55,11 @@ and stop.
 - **`--stdout`** prints the document instead of writing it.
 - **`--if-stale`** is cleanup's call: it does nothing (exit 0, no output, no
   milestones call) while `<devagent_home>/actuals.json` is a usable document
-  written by this `actuals_version` or newer and younger than
+  written by this `actuals_version` and younger than
   `[archive].actuals_max_age_hours` (default 24), and rebuilds it otherwise:
   missing, unreadable, not an actuals document, a one-project document, dated
-  in the future, or written by an older `actuals_version` (#1281). It takes no `--out`, `--stdout` or
-  `--project`.
+  in the future, or written by an older `actuals_version` (#1281). It takes
+  no `--out`, `--stdout` or `--project`.
 
 Flags take `--flag value` or `--flag=value`. An empty value, an unknown flag
 or a positional argument is a usage error.

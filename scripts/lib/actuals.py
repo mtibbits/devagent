@@ -25,7 +25,7 @@ when every file in it is still live. A source that cannot be read is a `sources`
 row, never a failure.
 
 preflight exits 0 go, 3 fresh (--if-stale: <devagent_home>/actuals.json is a
-usable document written at this actuals_version or newer and younger than
+usable document written at this actuals_version and younger than
 [archive].actuals_max_age_hours), 1 the config
 cannot be read, 2 refused (--archive not a directory, an --out under a
 project's dir or inside a git work tree, a refused actuals_max_age_hours).
@@ -112,7 +112,7 @@ def _now() -> datetime:
 
 def gate() -> int:
     """--if-stale: EXIT_FRESH when the default file is usable, written at this writer's actuals_version
-    or newer, and 0 <= age < max age; else EXIT_GO."""
+    (an older one is stale), and 0 <= age < max age; else EXIT_GO."""
     try:
         table = at.load_table(at.config_path())
     except at.Refusal as e:

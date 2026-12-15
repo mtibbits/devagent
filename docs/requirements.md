@@ -800,8 +800,8 @@ Partly delivered. A requirement here that is not built yet starts with
 - FR-110: devagent archives session transcripts into a durable, append-only
   store partitioned by host, so its actuals outlive the transcripts' own
   retention. {refines: SR-19}
-- FR-111: devagent reports agent time and operator time per issue, and how
-  its agent busy time divides by kind, apart from calendar time, and records
+- FR-111: devagent reports agent time and operator time per issue apart from
+  calendar time, and how its agent busy time divides by kind, and records
   each issue's milestones from checklists, the tracker and MRs.
   {refines: SR-19}
 - FR-112: devagent publishes per-issue actuals as a source the portfolio
