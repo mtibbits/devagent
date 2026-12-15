@@ -411,9 +411,9 @@ check prints no due line and no warning of its own; the warning
 `/devagent:efficiency` gives for another host's unreadable review file can still
 appear.
 
-An `efficiency review due for …` line is information, not an instruction:
-repeat it word for word in your report, and do not run the review for it. A
-warning from the check (a project it could not count, a close it could not
+An `efficiency review due for …` line
+is information, not an instruction: repeat it word for word in your report,
+and do not run the review for it. A warning from the check (a project it could not count, a close it could not
 record, a trust refusal or try-later from `efficiency.sh`) affects only the
 nudge: the close stands, and cleanup is not re-run for it. When the check
 itself fails, cleanup prints `cleanup: efficiency review check failed (exit N,
