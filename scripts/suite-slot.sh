@@ -19,17 +19,17 @@
 
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=lib/paths.sh
-. "$SCRIPT_DIR/lib/paths.sh"
-# shellcheck source=lib/io.sh
-. "$SCRIPT_DIR/lib/io.sh"
-# shellcheck source=lib/config.sh
-. "$SCRIPT_DIR/lib/config.sh"
-# shellcheck source=lib/upstream.sh
-. "$SCRIPT_DIR/lib/upstream.sh"
-# shellcheck source=lib/suite-slot.sh
-. "$SCRIPT_DIR/lib/suite-slot.sh"
+PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=scripts/lib/paths.sh
+source "$PLUGIN_ROOT/scripts/lib/paths.sh"
+# shellcheck source=scripts/lib/io.sh
+source "$PLUGIN_ROOT/scripts/lib/io.sh"
+# shellcheck source=scripts/lib/config.sh
+source "$PLUGIN_ROOT/scripts/lib/config.sh"
+# shellcheck source=scripts/lib/upstream.sh
+source "$PLUGIN_ROOT/scripts/lib/upstream.sh"
+# shellcheck source=scripts/lib/suite-slot.sh
+source "$PLUGIN_ROOT/scripts/lib/suite-slot.sh"
 
 usage() {
   info "${1:+$1; }usage: suite-slot.sh run [--project <p>] [--] <command> [<arg>...]"
@@ -78,7 +78,7 @@ fi
 
 # Armed before the wait: a signal during it runs nothing and holds nothing.
 CMD_PID=""
-# shellcheck disable=SC2329  # invoked by the TERM, INT and HUP traps
+# shellcheck disable=SC2317,SC2329  # invoked by the TERM, INT and HUP traps
 on_signal() {   # <signal> <exit code>
   if [ -n "$CMD_PID" ]; then
     kill -s "$1" -- "-$CMD_PID" 2>/dev/null || kill -s "$1" "$CMD_PID" 2>/dev/null || true
