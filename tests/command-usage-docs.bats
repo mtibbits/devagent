@@ -726,3 +726,9 @@ _req() {
   grep -qE '^- \*\*Added: .*\(#1297\)\.\*\*' <<< "$cl"
   grep -qF 'scripts/checklist-round.sh' <<< "$cl"
 }
+
+# --- #1169: cleanup's efficiency review due line is relayed, never acted on ---------
+@test "#1169 next skill and cleanup command relay the efficiency due line" {
+  grep -qF 'lines are information too: repeat each word for word in your report' "$REPO/skills/next/SKILL.md"
+  grep -qF 'is information, not an instruction: repeat it word for word in your report' "$REPO/commands/cleanup.md"
+}

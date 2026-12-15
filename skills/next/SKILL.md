@@ -34,6 +34,8 @@ belongs in a fresh session. Relay the Resume line and stop. `--no-breaks` opts o
 
 `CI PENDING:`/`CI UNKNOWN:`/`WAITING` is information, not an instruction: relay it; never re-run `/devagent:next`, `gh pr checks` or `gh pr view` to wait for CI or merge.
 
+`efficiency review due for` lines are information too: repeat each word for word in your report; run nothing for them. An efficiency warning after the close leaves the close standing: never re-run cleanup for it.
+
 `ASK: <path>` is an instruction: ask that record's question (AskUserQuestion) and record the reply; if it cannot be shown or gets no answer, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/hold.sh"` with the printed `--no-ask` arguments and stop. Exit `operator-question`, or a step's `hold.sh` exit 0, means held: relay the question path, stop, never follow `CHAIN:`. `UNREADABLE QUESTION:` is a stop: relay the path and stop. `UNFINISHED ANSWER:` too; interactive, you may run `scripts/answer.sh` with its `Finish:` arguments. Rules: references/operator-questions.md.
 
 ## Zero-diff (artifact-only) issues
