@@ -51,3 +51,21 @@ CLOSE_CALL='bash "${CLAUDE_PLUGIN_ROOT}/scripts/efficiency.sh" <project> --close
   [[ "$cl" == *"(#1168)"* ]]
   [[ "$cl" == *"/devagent:efficiency"* ]]
 }
+
+@test "#1169: efficiency.py's REVIEW_LAST_DEFAULT equals efficiency.sh's default --last" {
+  local sh_last py_last
+  sh_last="$(sed -n 's/^  last=\([0-9][0-9]*\)$/\1/p' "$SCRIPT")"
+  py_last="$(sed -n 's/^REVIEW_LAST_DEFAULT = \([0-9][0-9]*\).*/\1/p' "$REPO/scripts/lib/efficiency.py")"
+  [ -n "$sh_last" ] && [ "$sh_last" = "$py_last" ]
+}
+
+@test "#1169 docs: the --due usage line" {
+  grep -qxF '       efficiency.sh <project> --due <Issue-N>' "$SCRIPT"
+}
+
+@test "#1169 docs: efficiency_review_every in the skeleton and the configuration reference, and the changelog names the due line" {
+  grep -qxF '# efficiency_review_every = 10' "$REPO/templates/config.toml.skel"
+  grep -qF 'efficiency_review_every' "$REPO/docs/configuration.md"
+  local cl; cl="$(changelog_text "$REPO")"
+  [[ "$cl" == *"efficiency review due for"* ]]
+}

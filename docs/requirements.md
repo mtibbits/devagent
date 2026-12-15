@@ -467,6 +467,10 @@ tracker.
   it then syncs the devdoc repository with it (fetch, merge, push, #1148),
   carrying commits it did not make; a failed or skipped sync warns once, is
   shown by the status dashboard, and does not change the close's outcome.
+  After the sync, the step records the close for this host and prints one
+  line per project whose unreviewed closes on this host reach
+  `efficiency_review_every` or include one 21 or more days old; that check
+  never changes the close's outcome (#1169).
   {refines: SR-1}
 
 ### Parking, switching and resuming

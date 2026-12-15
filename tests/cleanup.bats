@@ -1480,3 +1480,93 @@ _stamp() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["gene
     [ "$(git -C "$SOURCE_DIR" rev-parse --abbrev-ref HEAD)" = "main" ]
     assert_step "$cl" 23 x cleanup
 }
+
+# ---- #1169 the efficiency review nudge: cleanup runs efficiency.sh --due last ----
+
+_due_line() {
+    printf 'efficiency review due for %s: %s issue(s) closed on this host are not yet reviewed, the oldest 0 day(s) ago; run /devagent:efficiency %s' \
+        "$TEST_PROJECT" "$1" "$TEST_PROJECT"
+}
+_due_list() {
+    local keys
+    keys="$(python3 "$DEVAGENT_ROOT/scripts/lib/_toml.py" list-keys "$(_state_file)" efficiency_closed_here || true)"
+    echo $keys
+}
+# _due_shim <log>: a python3 on PATH that appends `due<TAB>held|free` (the devDoc lock) to <log>
+# for `efficiency.py due` (exiting 1 there when SHIM_FAIL=1) and `archive` for the transcript
+# archive helper, then runs the real python3.
+_due_shim() {
+    local real lp
+    real="$(command -v python3)"
+    lp="$(devdoc_lock_test_path "$DEVDOC_DIR")"
+    mkdir -p "$DEVAGENT_TMP/pyshim"
+    cat > "$DEVAGENT_TMP/pyshim/python3" <<EOF
+#!/usr/bin/env bash
+case " \$* " in
+  *"efficiency.py due "*)
+    if [ -e "$lp" ]; then s=held; else s=free; fi
+    printf 'due\t%s\n' "\$s" >> "$1"
+    [ "\${SHIM_FAIL:-0}" != 1 ] || exit 1 ;;
+  *archive-transcripts.py*) printf 'archive\n' >> "$1" ;;
+esac
+exec "$real" "\$@"
+EOF
+    chmod +x "$DEVAGENT_TMP/pyshim/python3"
+    export PATH="$DEVAGENT_TMP/pyshim:$PATH"
+}
+
+@test "#1169: cleanup records its issue and prints the due line once the count is reached" {
+    devagent_config_set_int "$HOME/.claude/devagent/config.toml" "project.$TEST_PROJECT.efficiency_review_every" 1
+    run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    printf '%s\n' "$output" | grep -qxF "$(_due_line 1)"
+    [ "$(_due_list)" = "Issue-1" ]
+}
+
+@test "#1169: the due check runs after the devDoc lock is released and after the push" {
+    unset DEVAGENT_DEVDOC_LOCK_TOKEN
+    _stub_backends
+    git init -q --bare "$DEVAGENT_TMP/remote.git"
+    git -C "$DEVDOC_DIR" remote add origin "$DEVAGENT_TMP/remote.git"
+    printf '\n[archive]\ntranscripts_dir = "%s"\nhost_id = "h1"\n' "$DEVAGENT_TMP/archive" \
+        >> "$HOME/.claude/devagent/config.toml"
+    w="$(devdoc_git_logging_wrapper "$DEVAGENT_TMP/git.log")"
+    _due_shim "$DEVAGENT_TMP/git.log"
+    DEVAGENT_GIT="$w" run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    local log="$DEVAGENT_TMP/git.log" due last_push last_archive
+    [ "$(grep -c '^due' "$log")" -eq 1 ]
+    grep -qx "due	free" "$log"
+    due="$(grep -n '^due' "$log" | cut -d: -f1)"
+    last_push="$(awk -F'\t' '$1 == "push" { n = NR } END { print n + 0 }' "$log")"
+    last_archive="$(grep -n '^archive$' "$log" | tail -n 1 | cut -d: -f1)"
+    [ "$last_push" -gt 0 ] && [ -n "$last_archive" ]
+    [ "$due" -gt "$last_push" ]
+    [ "$due" -gt "$last_archive" ]
+}
+
+@test "#1169: with commit_devdoc false the due check still runs" {
+    devagent_config_set_bool "$HOME/.claude/devagent/config.toml" "project.$TEST_PROJECT.permissions.commit_devdoc" false
+    run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    [ "$(git -C "$DEVDOC_DIR" rev-list --count HEAD)" -eq 1 ]
+    [ "$(_due_list)" = "Issue-1" ]
+}
+
+@test "#1169: a pinned session records its own issue, not the shared slot's" {
+    mkdir -p "$DEVDOC_DIR/Issue-2"
+    sed 's/Issue-1/Issue-2/' "$DEVDOC_DIR/Issue-1/checklist.md" > "$DEVDOC_DIR/Issue-2/checklist.md"
+    seed_lessons_learned "$DEVDOC_DIR/Issue-2"
+    DEVAGENT_ACTIVE_ISSUE=Issue-2 run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT"
+    [ "$status" -eq 0 ]
+    [ "$(_due_list)" = "Issue-2" ]
+}
+
+@test "#1169: a failing due check warns and the close still exits 0" {
+    _due_shim "$DEVAGENT_TMP/due.log"
+    SHIM_FAIL=1 run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    grep -qx "due	free" "$DEVAGENT_TMP/due.log"
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 23 x cleanup
+    [[ "$output" == *"cleanup: efficiency review check failed (exit 1, non-fatal)"* ]]
+}

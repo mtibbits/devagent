@@ -456,3 +456,17 @@ if grep -Eq '^[[:space:]]*(\[[[:space:]]*archive[[:space:]]*[].]|archive[[:space
         warn "cleanup: transcript archive failed (non-fatal)"
     _actuals_rebuild
 fi
+
+# #1169: the efficiency review nudge - last, after the lock release, the sync and the
+# archive, whatever commit_devdoc is, with the closed dir's own id (the shared slot is
+# cleared by now and, in a pinned session, may name another issue). Silent when nothing
+# is due; bounded; never fails the close.
+_due_id="${issue_dir%/}"; _due_id="${_due_id##*/}"
+_due=("$DEVAGENT_ROOT/scripts/efficiency.sh" "$project" --due "$_due_id")
+command -v timeout >/dev/null 2>&1 && _due=(timeout 30 "${_due[@]}")
+_due_rc=0; "${_due[@]}" || _due_rc=$?
+if [ "$_due_rc" -eq 124 ]; then
+    warn "cleanup: efficiency review check timed out after 30 s (non-fatal) - the issue is closed"
+elif [ "$_due_rc" -ne 0 ]; then
+    warn "cleanup: efficiency review check failed (exit $_due_rc, non-fatal) - the issue is closed; see the lines above"
+fi

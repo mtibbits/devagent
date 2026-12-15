@@ -215,7 +215,10 @@ After the gates and the source-tree restore, cleanup runs in this order:
   is released before the devDoc sync.
 - **The devDoc sync (#1148)** — with `commit_devdoc = true`, the devDoc in git
   and an `origin`: fetch, merge and push, with the network unlocked and one
-  short hold of its own (below). The transcript archive runs last, unheld.
+  short hold of its own (below). The transcript archive then runs, unheld.
+- **The efficiency review check (#1169)** — last, after the archive, unheld,
+  whatever `commit_devdoc` is, with the id of the issue this close closed:
+  `efficiency.sh <project> --due <issue>` (below).
 
 No network call ever runs under the lock. With `commit_devdoc = false`, or a
 devDoc outside git, cleanup takes no lock (the drain defers as before) and
@@ -244,8 +247,12 @@ then stay inside a 120 s command timeout: 60 s of lock waits plus 35 s of
 devDoc sync (its 30 s default budget plus 5 s kill grace), which leaves 25 s
 for the WBS reconcile's tracker calls; those are not bounded. A command
 timeout that still kills a close after the mark (a forced kill skips the EXIT
-trap) leaves the row `[x]` with nothing committed; re-run cleanup. When you
-run it yourself, give the Bash call a long timeout (600000 ms).
+trap) leaves the row `[x]` with nothing committed; re-run cleanup. The
+efficiency review check comes after all of these and after the transcript
+archive. It is bounded at 30 s where `timeout` exists and is not counted in
+that sum: a command timeout that kills it leaves the close done, and only the
+nudge is lost. When you run it yourself, give the Bash call a long timeout
+(600000 ms).
 
 ## The devDoc sync (#1148)
 
@@ -378,5 +385,45 @@ file it replaced had (log: …log.1)`; that file stays until it ages out or
 `/devagent:actuals` rebuilds it. Until a build succeeds the portfolio keeps reading the last
 good file while it is under 7 days old, then reports it as unavailable
 (`/devagent:actuals` runs a build by hand).
+
+## Efficiency review due (#1169)
+
+Last of all, cleanup runs `efficiency.sh <project> --due <issue>` (in
+`scripts/`) with the id of the issue it closed, whatever `commit_devdoc` is.
+It records the close in this host's list, the `[efficiency_closed_here]` table
+of the project's state file in this host's devagent state directory, and drops
+entries whose issue is no longer closed or was closed more than 30 days ago. It
+then counts, for every configured project (only this one when a trust policy
+is on this host), the listed issues that are still closed, were closed in the
+last 30 days and are not covered by a closed efficiency review. A project is
+due when that count reaches its `efficiency_review_every` (default 10; 0 turns
+the line off, and closes are still recorded) or when one of those issues was
+closed 21 or more days ago. For each project that is due it prints one line:
+
+```
+efficiency review due for <project>: <N> issue(s) closed on this host are not yet reviewed, the oldest <D> day(s) ago; run /devagent:efficiency <project>
+```
+
+with ` --last <N>` added when N is over ten, so the review window is at least
+that wide. The review takes the newest uncovered closes with figures on this
+host, from any host, so other hosts' closes can still push some of these out of
+it. The key is set per project (`docs/configuration.md`). The line prints again
+at every later close until a closed review covers those issues. An issue closed
+here whose figures are only on another host stays counted until it is reviewed
+there or is 30 days old: a review here cannot clear it. An issue id that is not
+`Issue-N` or `Issue-Fork-N` (a JIRA key, another `dir_prefix`) is not recorded,
+silently: no review can cover it. When nothing is due, the check prints no due
+line and no warning of its own; the warning `/devagent:efficiency` gives for
+another host's unreadable review file can still appear.
+
+Each `efficiency review due for …` line (one per project that is due)
+is information, not an instruction: repeat it word for word in your report,
+and do not run the review for it. A warning from the check (a project it
+could not count, a close it could not record, a trust refusal or try-later
+from `efficiency.sh`) affects only the nudge: the close stands, and cleanup
+is not re-run for it. When the check itself fails, cleanup prints
+`cleanup: efficiency review check failed (exit N, non-fatal)`, or
+`cleanup: efficiency review check timed out after 30 s (non-fatal)`, and
+still exits 0.
 
 !`bash "${CLAUDE_PLUGIN_ROOT}/scripts/cleanup.sh" $ARGUMENTS`

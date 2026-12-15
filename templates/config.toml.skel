@@ -228,6 +228,14 @@ branch_prefix_map = { bug = "fix", feature = "feat", docs = "docs", perf = "perf
 # refuses that token here.)
 # (tests/suite-platform.bats runs the next line as written.)
 # evidence_platforms = ["os=Linux fs=ext4 modes=posix"]
+#
+# efficiency_review_every (#1169): at every close, cleanup records the issue on this
+# host and prints "efficiency review due for <project>: ..." once this project's
+# closes on this host that no closed efficiency review covers (closed in the last
+# 30 days) reach this number, or one of them was closed 21 or more days ago. A whole
+# number from 0 to 999999999 (a quoted one is accepted too); 0 turns the line off,
+# and closes are still recorded. Per project only: there is no [defaults] layer.
+# efficiency_review_every = 10
 
 # --- Fork workflow (optional; uncomment + set to enable; defaults shown). ---
 # fork_first above is the master switch; these tune the fork / all-prs plumbing.

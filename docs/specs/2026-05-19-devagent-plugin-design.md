@@ -276,6 +276,7 @@ branch_prefix_map = { bug = "fix", feature = "feat", docs = "docs", perf = "perf
 # merge_checks   = "required"            # #885: or "if-present" for a repo without CI (§6.3 row 20)
 # required_checks = ["Git Bash tagged files"]  # #1097: CI checks step 20 merges only on success
 # required_checks_paths = ["scripts/ci/"]      # #1097: more self-certifying paths
+# efficiency_review_every = 10           # #1169: cleanup's efficiency-due threshold; 0..999999999, 0 = off (closes still recorded); no [defaults] layer
 
 [project.volk.permissions]
 push_mr            = true
@@ -441,7 +442,20 @@ updated_at     = "2026-05-19T14:32:00-04:00"
 [parked]                                  # explicitly parked, distinct from idle
 "Issue-Fork-12" = true
 "Issue-203"     = true
+
+[efficiency_closed_here]                  # #1169: issues cleanup closed on this host
+"Issue-670" = true
 ```
+
+`[efficiency_closed_here]` holds boolean-true keys like `[parked]`: the
+issues this host's cleanup closed, which an efficiency review has not
+necessarily covered yet. Only `efficiency.sh <project> --due <issue>` writes
+it, in one `transact` that adds the closing issue and prunes entries with no
+close stamp or one older than 30 days. Other projects' `--due` runs read it
+lock-free, with the Windows sharing retry. A project is due when its counted
+entries reach `[project.<name>].efficiency_review_every` (default 10, 0 = no
+line; a per-project key with no `[defaults]` layer) or one closed 21 or more
+days ago.
 
 Parked issues are represented as boolean-true keys under a `[parked]`
 table rather than a TOML array. Rationale: per-issue add/remove is a
@@ -1857,7 +1871,7 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 | 21 | `/devagent:updatewbs` | skill | alias to `/devagent:wbs update` |
 | 22 | `/devagent:impact` | skill | `core-impact` — quantify and record |
 | 23 | `/devagent:lessonslearned` | skill | `core-lessons-learned` |
-| 24 | `/devagent:cleanup` | script | `cleanup.sh` — restore tree, commit devdoc and sync it with origin (#1148), clear `active_issue`; drains pending pothole promotions (#586); on a oneshot-tier issue refuses before any side effect when `oneshot-zerodiff.sh` reports the tree carries unpublished change or cannot classify it (#595); restores the tree with `git checkout --no-overwrite-ignore`, so it refuses, row unmarked and nothing recorded, when the base branch tracks an ignored file in `source_dir` (#1075); runs `archive-transcripts.sh --if-configured` when `[archive].transcripts_dir` is set, non-fatal (#731); inside the same gate, when `<devagent_home>/actuals.json` is stale, starts `actuals.sh --if-stale` detached and does not wait (#735) |
+| 24 | `/devagent:cleanup` | script | `cleanup.sh` — restore tree, commit devdoc and sync it with origin (#1148), clear `active_issue`; drains pending pothole promotions (#586); on a oneshot-tier issue refuses before any side effect when `oneshot-zerodiff.sh` reports the tree carries unpublished change or cannot classify it (#595); restores the tree with `git checkout --no-overwrite-ignore`, so it refuses, row unmarked and nothing recorded, when the base branch tracks an ignored file in `source_dir` (#1075); runs `archive-transcripts.sh --if-configured` when `[archive].transcripts_dir` is set, non-fatal (#731); inside the same gate, when `<devagent_home>/actuals.json` is stale, starts `actuals.sh --if-stale` detached and does not wait (#735); after the sync, runs `efficiency.sh <project> --due <issue>`, which records the close in `[efficiency_closed_here]` and prints one `efficiency review due for …` line per due project, non-fatal (#1169) |
 
 **Numbering & naming.** Step numbers are POSITIONS, not permanent IDs — assigned once, in the standard template's execution order, so the checklist's FILE order and its numbers agree by construction (#558). Numbered 0–24 top-to-bottom: 25 numbered step commands, 22 of them mandatory, with research (1), spike (3), and mergetoall (19) optional and off by default. Reduced tiers show a monotonic SUBSET with gaps — numbering is global, never per-tier, so step identity survives across templates. Inserting a future step renumbers the templates, the number-keyed logic sites, and the doc surface (~200 files); that cost is accepted deliberately (#558 D2) in exchange for a checklist a new reader can follow top-to-bottom. The research STEP (the `research: required` flag, this row) is DISTINCT from the research checklist TEMPLATE (`checklist_template = research`, a research-shaped issue type) — the flag flips a row; the template selects a whole checklist.
 
@@ -1998,7 +2012,7 @@ omits.
 | `/devagent:template list\|show <name>` | Inspect resolved artifact templates |
 | `/devagent:sync [project\|--all]` | Async merge detection; transitions issues whose MRs were merged outside our session, unblocks `[?]` closeout steps, and prints a `CLOSEOUT:` nudge routing to `/devagent:next --auto` (#363; executes no closeout steps itself) |
 | `/devagent:statusreport [project]` | Generates status report, advances pin, commits to devdoc |
-| `/devagent:efficiency [project] [--last N] \| [project] --close <file>` | Writes a per-host review of the uncovered closed issues' per-step figures (`EfficiencyReviews/<host>/<date>.md`, #1168), has `core-efficiency` answer its four Findings questions, then `--close` checks them, marks the review closed and commits it to devdoc |
+| `/devagent:efficiency [project] [--last N] \| [project] --close <file>` | Writes a per-host review of the uncovered closed issues' per-step figures (`EfficiencyReviews/<host>/<date>.md`, #1168), has `core-efficiency` answer its four Findings questions, then `--close` checks them, marks the review closed and commits it to devdoc; cleanup runs `efficiency.sh <project> --due <issue>` (#1169) |
 | `/devagent:wbs <init\|update\|order\|exclude\|show>` | WBS authoring/render (see §13) |
 | `/devagent:portfolio [--out PATH \| --ready]` | Writes one portfolio JSON document over every configured project's WBS, with a parse report; `--ready` prints the ready leaves of every project instead; read-only (see §13.4) |
 | `/devagent:milestones [project] [--issue <issue> [--origin\|--fork] \| --all] [--json]` | Prints each issue's dated milestones (tracker opened/closed, linked MRs opened/merged, checklist steps, parks, revisions) and spans; read-only (see §13.5) |
