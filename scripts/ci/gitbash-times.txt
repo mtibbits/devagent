@@ -40,6 +40,8 @@
 # checklist-round.bats (#1297): an estimate on the same rule (Linux 29.6 s, scaled by
 # 248/65 and rounded up), not a run's `done:` line. Nothing in #1297 replaces it: it
 # stays an estimate until a refresh from a green run, as below, does.
+# redraft.bats (#929): an estimate on the same rule (Linux 16.4 s, scaled by 248/65 and
+# rounded up); improve-rounds.bats joins it in Task 4 of the same issue.
 #
 # Refresh, from a green run of this workflow (every shard's log at once):
 #   gh run view <run-id> -R mtibbits/devagent --log | tr -d '\r' \
@@ -81,6 +83,7 @@ preship-deferred.bats 220
 preship-evidence.bats 563
 preship-preflight.bats 54
 question-state.bats 210
+redraft.bats 63
 session-rehydrate-equiv.bats 151
 staging.bats 48
 suite-platform.bats 410
