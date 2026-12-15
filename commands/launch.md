@@ -175,10 +175,11 @@ value from the target is printed with control characters shown as `?`.
 - The pin holds across `claude stop <id>` and `claude attach <id>`: an attached
   session still works its launched issue.
 - `claude stop <id>` ends a session; the next launch then starts.
-- A session left waiting after a phase break reads `done` with a live process,
-  and a session that finished its work looks the same: either stays counted
-  until it is stopped (`claude stop <id>`) or Claude Code ends it for idling.
-  A session waiting on a question reads `blocked` and is counted too.
+- A session left waiting after a phase break reads `done` with a live process
+  on Claude Code 2.1.346 and `blocked` on 2.1.348; a session that finished its
+  work reads `done`. Either stays counted until it is stopped
+  (`claude stop <id>`) or Claude Code ends it for idling. A session waiting on
+  a question reads `blocked` and is counted too.
 - Idle end (Claude Code 2.1.346): a `done` session with a live process is ended
   after about an hour idle and then reads `done` with no process, so launch no
   longer counts it and a new launch for the tree starts; `claude attach <id>`
