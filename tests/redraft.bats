@@ -25,7 +25,8 @@ setup() {
   printf '%s\n' '# Plan' '' '## Tasks' '' '- Task 2: the copy' > "$D/imPlan.md"
   _tset last_step 4
   _tset last_step_name '"scope"'
-  TODAY="$(date +%F)"
+  export DEVAGENT_DATE_OVERRIDE=2026-12-12
+  TODAY="$DEVAGENT_DATE_OVERRIDE"
   P1="$D/analysis/$TODAY-imPlan-run1.md"
 }
 teardown() { teardown_tmp_devagent_home; }

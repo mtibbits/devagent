@@ -28,7 +28,8 @@ Active revision: 1
 - 2026-12-12 09:00  round: improve run 1; tripped; rounds 1/3; subject 1111111111111111111111111111111111111111111111111111111111111111; 14 bugs
 EOF
   printf '# Plan\n' > "$FIX_ISSUE_DIR/imPlan.md"
-  sed -i -e 's/^last_step *=.*/last_step = 4/' -e 's/^last_step_name *=.*/last_step_name = "scope"/' "$FIX_STATE_FILE"
+  python3 "$DEVAGENT_ROOT/scripts/lib/_toml.py" set-int "$FIX_STATE_FILE" last_step 4
+  python3 "$DEVAGENT_ROOT/scripts/lib/_toml.py" set "$FIX_STATE_FILE" last_step_name '"scope"'
 }
 
 @test "doctor's step-coherence check passes after redraft" {

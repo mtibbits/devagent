@@ -160,11 +160,9 @@ _validate() {
   {
     printf 'context: subagent\nmodel: fable\n\n# Improve findings\n\n## Summary\n%s bugs, 0 side-effects, 0 ambiguities\n\n### Bugs\n' "$np"
     for ((i = 1; i <= np; i++)); do echo "- old bug $i: Task 2"; done
-    printf -- '- filler a\n- filler b\n- filler c\n'
+    # filler items under another heading are not ### Bugs items of p.md's count
+    printf -- '### Ambiguities\n- filler a\n- filler b\n- filler c\n'
   } > "$BATS_TEST_TMPDIR/p.md"
-  sed -i "s/^\([0-9]*\) bugs, 0 side-effects/$((np)) bugs, 0 side-effects/" "$BATS_TEST_TMPDIR/p.md"
-  # filler lines are not ### Bugs items of p.md's count: put them under another heading
-  sed -i 's/^- filler a$/### Ambiguities\n- filler a/' "$BATS_TEST_TMPDIR/p.md"
   run --separate-stderr "$R/scripts/dispatch-lint.sh" "$BATS_TEST_TMPDIR/r.md" subagent --class improve --kind recheck --prev "$BATS_TEST_TMPDIR/p.md"
   [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
   [ "$output" = "bugs=$b" ]

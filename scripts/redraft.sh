@@ -143,28 +143,23 @@ hold_guard redraft "$issue_dir"
 
 round_scan "$ck" improve || _cannot "$ROUND_ERR_TEXT ($ROUND_ERR_ID)"
 R="$ROUND_RUNS"
-TODAY="$(date +%F)"
 
-# _copies <run> [-redraft]: the saved plans of <run> under any date, one path a
-# line. The exact suffix: run1 never matches run10, nor a -redraft sibling.
-_copies() {
+# _tripped: improve's last run in this block tripped, and no reset but a
+# re-draft followed it.
+_tripped() { [[ "$ROUND_LAST" == tripped ]] && ! (( ROUND_RESET && ! ROUND_REDRAFT )); }
+
+# _find <run> [-redraft]: over the saved plans of <run> under that name and any
+# date, FOUND is the first that holds imPlan.md's bytes (empty when none does)
+# and ANY is 1 when there is one at all. The exact suffix: run1 never matches
+# run10, nor a -redraft sibling.
+_find() {
   local f
+  FOUND="" ANY=0
   for f in "$issue_dir/analysis/"[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-imPlan-run"$1${2-}".md; do
-    if [[ -f "$f" ]]; then printf '%s\n' "$f"; fi
+    [[ -f "$f" ]] || continue
+    ANY=1
+    if cmp -s -- "$f" "$plan"; then FOUND="$f"; return 0; fi
   done
-  return 0
-}
-
-# _same <file>: 0 iff <file> holds imPlan.md's bytes.
-_same() { cmp -s -- "$1" "$plan"; }
-
-# _match <run>: the first copy of <run>, under either name, that holds
-# imPlan.md's bytes; empty when none does.
-_match() {
-  local f
-  while IFS= read -r f; do
-    if _same "$f"; then printf '%s\n' "$f"; return 0; fi
-  done < <(_copies "$1"; _copies "$1" -redraft)
   return 0
 }
 
@@ -182,33 +177,28 @@ _copy_to() {
 
 # _save <allow-redraft>: step 1. Sets SAVED; never called inside $( ).
 _save() {
-  local f any=0
-  SAVED=""
-  while IFS= read -r f; do
-    any=1
-    if _same "$f"; then SAVED="$f"; return 0; fi
-  done < <(_copies "$R")
-  if (( ! any )); then
-    SAVED="$issue_dir/analysis/$TODAY-imPlan-run$R.md"
+  local today
+  today="$(date_tag)"
+  _find "$R"
+  if [[ -n "$FOUND" ]]; then SAVED="$FOUND"; return 0; fi
+  if (( ! ANY )); then
+    SAVED="$issue_dir/analysis/$today-imPlan-run$R.md"
     _copy_to "$SAVED"
     return 0
   fi
   # The run's name holds other bytes, and stays as it is.
   (( $1 )) || _refuse saved-differs
-  any=0
-  while IFS= read -r f; do
-    any=1
-    if _same "$f"; then SAVED="$f"; return 0; fi
-  done < <(_copies "$R" -redraft)
-  (( ! any )) || _refuse saved-differs
-  SAVED="$issue_dir/analysis/$TODAY-imPlan-run$R-redraft.md"
+  _find "$R" -redraft
+  if [[ -n "$FOUND" ]]; then SAVED="$FOUND"; return 0; fi
+  (( ! ANY )) || _refuse saved-differs
+  SAVED="$issue_dir/analysis/$today-imPlan-run$R-redraft.md"
   _copy_to "$SAVED"
 }
 
 # ---- --saved: read-only -------------------------------------------------------
 
 if [[ "$mode" == saved ]]; then
-  if [[ "$ROUND_LAST" != tripped ]] || (( ROUND_RESET && ! ROUND_REDRAFT )); then
+  if ! _tripped; then
     printf 'redraft.sh: improve has no tripped run to re-draft in this block\n' >&2
     exit 1
   fi
@@ -216,7 +206,9 @@ if [[ "$mode" == saved ]]; then
     printf 'redraft.sh: imPlan.md is missing or empty\n' >&2
     exit 1
   fi
-  match="$(_match "$R")"
+  _find "$R"
+  if [[ -z "$FOUND" ]]; then _find "$R" -redraft; fi
+  match="$FOUND"
   if (( ROUND_REDRAFT )); then
     if [[ -n "$match" ]]; then printf '%s\n' "$match"; exit 0; fi
     printf 'redraft.sh: no saved copy of improve run %s holds the bytes of imPlan.md\n' "$R" >&2
@@ -269,9 +261,7 @@ if [[ "$mode" == adopt ]]; then
 fi
 
 # The re-draft and --save: improve's last run in this block tripped.
-if [[ "$ROUND_LAST" != tripped ]] || (( ROUND_RESET && ! ROUND_REDRAFT )); then
-  _refuse no-tripped-run
-fi
+_tripped || _refuse no-tripped-run
 
 # A completed re-draft: the path its Log line names, and nothing written.
 if [[ "$mode" == redraft ]] && (( ROUND_REDRAFT )); then

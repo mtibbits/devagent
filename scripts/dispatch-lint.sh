@@ -38,7 +38,7 @@ _usage() { echo "dispatch-lint: usage: $1" >&2; exit 2; }
 
 artifact="${1:-}"
 expected_context="${2:-}"
-class="" kind="" prev="" have_class=0 have_kind=0 have_prev=0
+class="" kind="" prev="" have_class=0
 shift $(( $# >= 2 ? 2 : $# )) || true
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -46,8 +46,8 @@ while [ $# -gt 0 ]; do
       [ $# -ge 2 ] && [ -n "$2" ] || _usage "$1 takes a value"
       case "$1" in
         --class) class="$2"; have_class=1 ;;
-        --kind) kind="$2"; have_kind=1 ;;
-        --prev) prev="$2"; have_prev=1 ;;
+        --kind) kind="$2" ;;
+        --prev) prev="$2" ;;
       esac
       shift 2 ;;
     --class=*) class="${1#--class=}"; have_class=1; shift ;;
@@ -65,16 +65,16 @@ if [ "$have_class" = 1 ]; then
   case "$class" in review|redmr|preship|improve) ;; *) _usage "--class is one of review, redmr, preship and improve" ;; esac
 fi
 if [ "$class" = improve ]; then
-  [ "$have_kind" = 1 ] || _usage "--class improve takes --kind full|recheck"
+  [ -n "$kind" ] || _usage "--class improve takes --kind full|recheck"
   case "$kind" in full|recheck) ;; *) _usage "--kind is full or recheck" ;; esac
   if [ "$kind" = recheck ]; then
-    [ "$have_prev" = 1 ] || _usage "--kind recheck takes --prev <report>"
+    [ -n "$prev" ] || _usage "--kind recheck takes --prev <report>"
     [ -f "$prev" ] && [ -r "$prev" ] || _usage "--prev is not a readable file: $prev"
   else
-    [ "$have_prev" = 0 ] || _usage "--prev is for --kind recheck only"
+    [ -z "$prev" ] || _usage "--prev is for --kind recheck only"
   fi
 else
-  [ "$have_kind" = 0 ] && [ "$have_prev" = 0 ] || _usage "--kind and --prev are for --class improve only"
+  [ -z "$kind" ] && [ -z "$prev" ] || _usage "--kind and --prev are for --class improve only"
 fi
 
 # Fail-closed: an unreadable/absent/empty file is a reject, not a pass.

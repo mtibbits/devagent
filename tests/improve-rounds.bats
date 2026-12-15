@@ -24,7 +24,8 @@ setup() {
   _toy
   unset DEVAGENT_UNATTENDED
   printf '%s\n' '# Plan' '' '## Tasks' '' '### Task 2' '' '- the copy' '' '## Scope evaluation' '' 'ok' > "$D/imPlan.md"
-  TODAY="$(date +%F)"
+  export DEVAGENT_DATE_OVERRIDE=2026-12-12
+  TODAY="$DEVAGENT_DATE_OVERRIDE"
   mkdir -p "$D/analysis"
 }
 teardown() { teardown_tmp_devagent_home; }
