@@ -16,8 +16,9 @@
 # takes about 6 s against about 3 s on Linux. Test names are ASCII: a Git
 # Bash shell with no UTF-8 locale would drop a non-ASCII name unseen.
 #
-# Every background process a leg starts (the trace's beat-child lines) is
-# killed in teardown, so nothing outlives the test.
+# Every background process a leg starts (the trace's beat-child lines, and
+# through its TERM trap the child's sleep) is killed in teardown, so nothing
+# outlives the test.
 
 # shellcheck disable=SC2154,SC2016  # $stderr is set by `run --separate-stderr`; the bash -c bodies expand in the child
 bats_require_minimum_version 1.5.0
@@ -55,10 +56,15 @@ setup() {
 }
 
 teardown() {
-  local p
+  local p pids=()
   if [ -f "$TRACE" ]; then
-    while read -r p; do kill -9 "$p" 2>/dev/null || true; done < <(sed -n 's/^beat-child //p' "$TRACE")
+    mapfile -t pids < <(sed -n 's/^beat-child //p' "$TRACE")
   fi
+  # TERM first: the beat child's TERM trap kills its sleep, which a KILL
+  # would leave running for up to a beat.
+  for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done
+  [ "${#pids[@]}" -eq 0 ] || sleep 0.3
+  for p in "${pids[@]}"; do kill -9 "$p" 2>/dev/null || true; done
   teardown_tmp_devagent_home
   true
 }

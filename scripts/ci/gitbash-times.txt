@@ -40,8 +40,8 @@
 # checklist-round.bats (#1297): an estimate on the same rule (Linux 29.6 s, scaled by
 # 248/65 and rounded up), not a run's `done:` line. Nothing in #1297 replaces it: it
 # stays an estimate until a refresh from a green run, as below, does.
-# suite-slot-gitbash.bats (#1278): PROVISIONAL, no CI time yet. One laptop Git Bash run took
-# 18s; divided by 2.65 as watchdog-fire.bats's row is, and rounded up. Its polls sleep 1 s
+# suite-slot-gitbash.bats (#1278): PROVISIONAL, no CI time yet. Three laptop Git Bash runs took
+# 18-19s; 19s divided by 2.65 as watchdog-fire.bats's row is, and rounded up. Its polls sleep 1 s
 # each, which a faster runner does not shorten, so it may read low. The PR's own first
 # run replaces it.
 #
@@ -88,7 +88,7 @@ question-state.bats 210
 session-rehydrate-equiv.bats 151
 staging.bats 48
 suite-platform.bats 410
-suite-slot-gitbash.bats 7
+suite-slot-gitbash.bats 8
 watchdog-check.bats 118
 watchdog-dispatch.bats 46
 watchdog-fire.bats 165
