@@ -311,7 +311,7 @@ OVER_CAP="printf '# '; head -c 6000000 /dev/zero | tr '\\0' x; echo"
     [ ! -e "$LOCK" ]
 }
 
-# pgid_of <pid> — field 5 of /proc/<pid>/stat.
+# pgid_of <pid> â€” field 5 of /proc/<pid>/stat.
 pgid_of() { local s; read -r s < "/proc/$1/stat"; s="${s##*) }"; set -- $s; printf '%s\n' "$3"; }
 
 @test "off: the suite legs run in run-suite's process group, and no leg file is made" {
