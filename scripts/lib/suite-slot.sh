@@ -34,6 +34,15 @@
 # _suite_slot_seams) is honoured only when DEVAGENT_SUITE_SLOT_TEST_SEAMS=1
 # (exactly "1"); otherwise each is ignored and the production value holds.
 #
+# Residual risks, stated rather than designed out (I8):
+#   - a breaker stalled for more than 2 x STALE_POLLS polls (600 s) inside its
+#     critical section, whose break lock another waiter then removes as stale,
+#     could remove a newer holder's slot;
+#   - an acquirer between its mkdir of suite.lock and its holder write shows
+#     "no token, no beat"; a waiter that watched exactly that on an earlier,
+#     empty suite.lock, and whose stale poll and re-check land in that
+#     millisecond, breaks the new slot.
+#
 # Nothing here dies: each function reports through setter globals and its
 # return code, and the caller owns the failure policy. Only acquire (its
 # waiting lines) and release (its release line and warnings) print, through
@@ -336,14 +345,34 @@ suite_slot_resolve() {
 #   <dir>/suite.lock/beat      a counter the holder's beat child rewrites
 #   <dir>/slot.log             one TAB-separated line per hold (and per break)
 #
+#   <dir>/suite.lock.break/    the break lock (_suite_slot_try_break): held
+#                              only for a break's critical section
+#
 # The record is for messages only: no decision reads its pid across
 # environments. A waiter judges the holder by its own polls of the beat's
-# signature and the record's token (I2); the break itself is Task 3's
-# (_suite_slot_try_break). Lines go out through io.sh's info/warn, so each
-# carries the entry script's name.
+# signature and the record's token (I2), and judges a break lock someone else
+# holds by its own polls of that directory's signature (I7). Every write is
+# made under the slot or the break lock, and nothing is removed recursively.
+# Lines go out through io.sh's info/warn, so each carries the entry script's
+# name.
 
 SUITE_SLOT_TOKEN_RE='^[0-9]+\.[0-9]+\.[0-9]+$'
-: "${SUITE_SLOT_OWNED:=0}" "${SUITE_SLOT_STAGE:=}" "${SUITE_SLOT_BEAT_PID:=}" "${_SUITE_SLOT_SLEEP_PID:=}"
+: "${SUITE_SLOT_OWNED:=0}" "${SUITE_SLOT_STAGE:=}" "${SUITE_SLOT_BEAT_PID:=}" "${_SUITE_SLOT_SLEEP_PID:=}" \
+  "${_SUITE_SLOT_BREAK_HELD:=}"
+
+# _suite_slot_links <dir> — rc 1 with SUITE_SLOT_MSG naming the first of
+# suite.lock, suite.lock.break, slot.log and suite.lock/beat under <dir> that
+# is a symbolic link; nothing is ever written through one.
+_suite_slot_links() {
+  local p
+  for p in "$1/suite.lock" "$1/suite.lock.break" "$1/slot.log" "$1/suite.lock/beat"; do
+    if [ -L "$p" ]; then
+      SUITE_SLOT_MSG="suite slot: refusing $p: it is a symbolic link (#1278); nothing was run or written"
+      return 1
+    fi
+  done
+  return 0
+}
 
 # _suite_slot_trace <line> — one line to DEVAGENT_SUITE_SLOT_TRACE (a seam).
 _suite_slot_trace() {
@@ -569,17 +598,143 @@ _suite_slot_utc() {
     || _SUITE_SLOT_UTC="-"
 }
 
-# _suite_slot_try_break <lock> <sig> <token> <count> — the stale break, at
-# STALE_POLLS unchanged polls. rc 0 when this waiter removed a stale slot
-# (the caller then retries the mkdir at once), else 1. Task 3 fills it in.
-_suite_slot_try_break() {
-  return 1
+# _suite_slot_gate — DEVAGENT_SUITE_SLOT_RECHECK_GATE (a seam): under the
+# break lock, just before the re-check, touch <file>.reached and wait up to
+# 60 s for <file>. A signal the section recorded ends the wait at once. A
+# failed touch is ignored, so the seam cannot abort the section.
+_suite_slot_gate() {
+  local g="${SUITE_SLOT_RECHECK_GATE:-}" i=0
+  [ -n "$g" ] || return 0
+  { : >> "$g.reached"; } 2>/dev/null || true
+  while [ ! -e "$g" ] && [ "$i" -lt 600 ] && [ -z "${_SUITE_SLOT_DEFER_SIGS:-}" ]; do
+    sleep 0.1 2>/dev/null || true
+    i=$((i + 1))
+  done
+  return 0
 }
 
-# _suite_slot_break_release — release a suite.lock.break this process holds.
-# Task 3 fills it in; nothing takes the break lock yet.
+# _suite_slot_break_release — remove the suite.lock.break this process holds
+# (a no-op when it holds none). The rmdir runs in a child deaf to TERM, INT
+# and HUP, as release's is.
 _suite_slot_break_release() {
+  local brk="${_SUITE_SLOT_BREAK_HELD:-}"
+  [ -n "$brk" ] || return 0
+  ( trap '' TERM INT HUP; rmdir -- "$brk" ) 2>/dev/null || true
+  _SUITE_SLOT_BREAK_HELD=""
   return 0
+}
+
+# _suite_slot_try_break <lock> <sig> <token> <count> — the stale break (I6),
+# called at STALE_POLLS unchanged polls with the watched beat signature and
+# token. Its critical section runs deferred (_suite_slot_defer_on) and holds
+# <lock>.break; every return but 0 releases the break lock and ends the
+# deferral, and a signal or die that ends the process releases it through
+# suite_slot_release. Returns
+#   0  broken and taken: <lock> is this process's new slot
+#      (SUITE_SLOT_STAGE=made), the deferral is still on and the break lock
+#      still held; the caller writes the record and beat, then releases both
+#   1  not now (count kept): another holds the break lock, a signal arrived,
+#      or <lock> holds a file the slot never writes (named once, by
+#      _SUITE_SLOT_EXTRA_SAID)
+#   2  refused: SUITE_SLOT_MSG says why (a symbolic link, a create error)
+#   3  the count restarts: the beat or token differs from the watched one, or
+#      the slot was broken but another took it first
+_suite_slot_try_break() {
+  local lock="$1" sig="$2" tok="$3" k="$4" brk="$1.break" rc=0 why="" f name extra="" \
+        start log
+  _suite_slot_defer_on
+  _suite_slot_mkdir "$brk" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    _suite_slot_defer_off
+    [ "$rc" -ne 1 ] || return 1
+    SUITE_SLOT_MSG="suite slot: cannot create $brk: $_SUITE_SLOT_MKDIR_ERR; nothing was run or written"
+    return 2
+  fi
+  _SUITE_SLOT_BREAK_HELD="$brk"
+  _suite_slot_gate
+  if ! _suite_slot_links "${lock%/*}"; then
+    _suite_slot_break_release
+    _suite_slot_defer_off
+    return 2
+  fi
+  # (2) the re-check: absent equals absent; a missing token matches only a
+  # missing token
+  _suite_slot_sig "$lock/beat"
+  if [ "$_SUITE_SLOT_SIG" != "$sig" ]; then
+    why=skip-beat
+  else
+    _suite_slot_holder "$lock" || true
+    [ "$_SH_TOKEN" = "$tok" ] || why=skip-token
+  fi
+  if [ -n "$why" ]; then
+    _suite_slot_break_release
+    _suite_slot_trace "break $why"
+    _suite_slot_defer_off
+    return 3
+  fi
+  # (3) bounded removal: anything besides holder and beat stops the break
+  for f in "$lock"/* "$lock"/.[!.]* "$lock"/..?*; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    name="${f##*/}"
+    case "$name" in holder|beat) continue ;; esac
+    extra="${extra:+$extra, }$name"
+  done
+  if [ -n "$extra" ]; then
+    _suite_slot_break_release
+    _suite_slot_trace "break skip-extra"
+    if [ "${_SUITE_SLOT_EXTRA_SAID:-}" != 1 ]; then
+      _SUITE_SLOT_EXTRA_SAID=1
+      _suite_slot_show "$extra"
+      info "suite slot: not breaking $lock: it holds $_SUITE_SLOT_SHOWN, which the slot never writes; the operator removes it by hand once no suite runs in either environment" || true
+    fi
+    _suite_slot_defer_off
+    return 1
+  fi
+  # A signal recorded so far leaves the slot as it is: the process is ending.
+  if [ -n "${_SUITE_SLOT_DEFER_SIGS:-}" ]; then
+    _suite_slot_break_release
+    _suite_slot_defer_off
+    return 1
+  fi
+  # (4) the break line, the broken line, then holder, beat and the rmdir
+  start="${_SH_START:-}"
+  [[ "$start" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || start=-
+  _suite_slot_clean "${_SH_PROJECT:-}" "${_SH_ISSUE:-}" "${_SH_CMD:-}" "${_SH_ENV:-}" "${_SH_TOKEN:-}"
+  info "suite slot: broke a stale slot held by ${_SUITE_SLOT_C[0]}/${_SUITE_SLOT_C[1]} (${_SUITE_SLOT_C[2]}, ${_SUITE_SLOT_C[3]}, since $start, token ${_SUITE_SLOT_C[4]}): its beat did not move for $k polls" || true
+  _suite_slot_utc
+  log="${lock%/*}/slot.log"
+  if [ -L "$log" ] || { [ -e "$log" ] && [ ! -f "$log" ]; }; then
+    warn "suite slot: not appending to $log: it is not a regular file" || true
+  elif ! { printf 'broken\t%s\t%s\t-\t-\t%s\t%s\t%s\t%s\t%s\n' "$start" "$_SUITE_SLOT_UTC" \
+             "${_SUITE_SLOT_C[0]}" "${_SUITE_SLOT_C[1]}" "${_SUITE_SLOT_C[2]}" "${_SUITE_SLOT_C[3]}" \
+             "${_SUITE_SLOT_F[3]:--}" >> "$log"; } 2>/dev/null; then
+    warn "suite slot: cannot append to $log" || true
+  fi
+  if ! ( trap '' TERM INT HUP; rm -f -- "$lock/holder" "$lock/beat"; rmdir -- "$lock" ) 2>/dev/null; then
+    warn "suite slot: cannot remove $lock (rmdir failed); remove it by hand once no suite runs in either environment" || true
+    _suite_slot_break_release
+    _suite_slot_defer_off
+    return 3
+  fi
+  _suite_slot_trace "break done"
+  if [ -n "${_SUITE_SLOT_DEFER_SIGS:-}" ]; then
+    _suite_slot_break_release
+    _suite_slot_defer_off
+    return 1
+  fi
+  # (5) take the slot; the caller writes holder and beat before (6) the
+  # break lock goes, so the next breaker's re-check sees the new token
+  rc=0
+  _suite_slot_mkdir "$lock" || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    SUITE_SLOT_STAGE=made
+    return 0
+  fi
+  _suite_slot_break_release
+  _suite_slot_defer_off
+  [ "$rc" -ne 1 ] || return 3
+  SUITE_SLOT_MSG="suite slot: cannot create $lock: $_SUITE_SLOT_MKDIR_ERR; nothing was run or written"
+  return 2
 }
 
 # _suite_slot_ppid — sets _SUITE_SLOT_PPID to this process's real parent
@@ -652,14 +807,15 @@ _suite_slot_beat_loop() {
 #   1  busy: the wait bound passed; SUITE_SLOT_MSG holds the Busy text
 #   2  refused: a symbolic link, or a create error other than EEXIST;
 #      SUITE_SLOT_MSG says which
-# It prints the waiting lines itself (and Task 3's break lines). The poll's
+# It prints the waiting lines itself (and the break's lines). The poll's
 # sleep runs in the background and is waited for, so a trapped signal runs
 # its handler at once; suite_slot_release kills that sleep. A caller arms its
 # EXIT trap (suite_slot_release) before calling this.
 # shellcheck disable=SC2034  # setter globals
 suite_slot_acquire() {
   local project="${1:-}" issue="${2:--}" cmd="${3:-}" dir lock p tok rc poll=0 count=0 \
-        prev_sig="" prev_tok="" prev_us=0 now t0 deadline note_us="" touch_us="" secs
+        prev_sig="" prev_tok="" prev_us=0 now t0 deadline note_us="" touch_us="" secs \
+        gap bcount=0 prev_bsig=""
   SUITE_SLOT_MSG=""
   if [ "${SUITE_SLOT_ON:-0}" != 1 ] || [ -z "${SUITE_SLOT_DIR:-}" ]; then
     SUITE_SLOT_MSG="suite slot: suite_slot_acquire needs suite_slot_resolve to have turned the slot on"
@@ -668,12 +824,7 @@ suite_slot_acquire() {
   dir="$SUITE_SLOT_DIR"
   [ "$dir" = / ] || dir="${dir%/}"
   lock="$dir/suite.lock"
-  for p in "$lock" "$lock.break" "$dir/slot.log" "$lock/beat"; do
-    if [ -L "$p" ]; then
-      SUITE_SLOT_MSG="suite slot: refusing $p: it is a symbolic link (#1278); nothing was run or written"
-      return 2
-    fi
-  done
+  _suite_slot_links "$dir" || return 2
   tok="${DEVAGENT_SUITE_SLOT_TOKEN:-}"
   if [[ "$tok" =~ $SUITE_SLOT_TOKEN_RE ]] && _suite_slot_holder "$lock" && [ "$_SH_TOKEN" = "$tok" ]; then
     SUITE_SLOT_OWNED=0
@@ -683,6 +834,7 @@ suite_slot_acquire() {
     "$(uname -s 2>/dev/null)${WSL_DISTRO_NAME:+/$WSL_DISTRO_NAME}"
   _SUITE_SLOT_F=("${_SUITE_SLOT_C[@]}")
   _SUITE_SLOT_LOCK_DIR="$dir" SUITE_SLOT_LOCK="$lock" _SUITE_SLOT_TAKEN_US="" _SUITE_SLOT_START=""
+  _SUITE_SLOT_EXTRA_SAID=""
   bounded_now_us
   _SUITE_SLOT_T0_US="$BOUNDED_NOW_US"
   _suite_slot_clock 0
@@ -704,9 +856,15 @@ suite_slot_acquire() {
       SUITE_SLOT_MSG="suite slot: cannot create $lock: $_SUITE_SLOT_MKDIR_ERR; nothing was run or written"
       return 2
     fi
+    _suite_slot_links "$dir" || return 2
     poll=$((poll + 1))
     _suite_slot_clock "$poll"
     now="$_SUITE_SLOT_NOW_US"
+    gap=0
+    if [ "$poll" -gt 1 ] && { [ $(( now - prev_us )) -lt 0 ] \
+         || [ $(( now - prev_us )) -gt $(( SUITE_SLOT_GAP_SECS * 1000000 )) ]; }; then
+      gap=1
+    fi
     _suite_slot_holder "$lock" || true
     _suite_slot_sig "$lock/beat"
     if [ "$poll" -gt 1 ]; then
@@ -714,7 +872,7 @@ suite_slot_acquire() {
          || [ "$_SH_TOKEN" != "$prev_tok" ]; then
         count=0
         _suite_slot_trace "reset moved"
-      elif [ $(( now - prev_us )) -lt 0 ] || [ $(( now - prev_us )) -gt $(( SUITE_SLOT_GAP_SECS * 1000000 )) ]; then
+      elif [ "$gap" = 1 ]; then
         count=0
         _suite_slot_trace "reset gap"
       else
@@ -723,10 +881,34 @@ suite_slot_acquire() {
     fi
     prev_us="$now" prev_sig="$_SUITE_SLOT_SIG" prev_tok="$_SH_TOKEN"
     _suite_slot_trace "poll $poll count=$count"
-    if [ "$count" -ge "$SUITE_SLOT_STALE_POLLS" ] \
-       && _suite_slot_try_break "$lock" "$prev_sig" "$prev_tok" "$count"; then
-      poll=0 count=0
-      continue
+    # I7: a break lock someone else holds is counted like the beat, with the
+    # same resets, and removed after twice STALE_POLLS unchanged polls.
+    if [ ! -e "$lock.break" ] && [ ! -L "$lock.break" ]; then
+      bcount=0 prev_bsig=""
+    else
+      _suite_slot_sig "$lock.break"
+      if [ "$_SUITE_SLOT_SIG" = unreadable ] || [ "$_SUITE_SLOT_SIG" != "$prev_bsig" ] || [ "$gap" = 1 ]; then
+        bcount=0
+      else
+        bcount=$((bcount + 1))
+      fi
+      prev_bsig="$_SUITE_SLOT_SIG"
+      if [ "$bcount" -ge $(( 2 * SUITE_SLOT_STALE_POLLS )) ]; then
+        if ( trap '' TERM INT HUP; rmdir -- "$lock.break" ) 2>/dev/null; then
+          info "suite slot: removed a stale break lock $lock.break (unchanged for $bcount polls)" || true
+          _suite_slot_trace breaklock-removed
+        fi
+        bcount=0 prev_bsig=""
+      fi
+    fi
+    if [ "$count" -ge "$SUITE_SLOT_STALE_POLLS" ]; then
+      rc=0
+      _suite_slot_try_break "$lock" "$prev_sig" "$prev_tok" "$count" || rc=$?
+      case "$rc" in
+        0) break ;;                  # taken: the record is written below
+        2) return 2 ;;
+        3) count=0 ;;
+      esac
     fi
     _suite_slot_who
     secs=$(( (now - t0) / 1000000 ))
@@ -766,11 +948,13 @@ suite_slot_acquire() {
     ( trap '' TERM INT HUP; rm -f -- "$lock/holder"; rmdir -- "$lock" ) 2>/dev/null || true
     SUITE_SLOT_STAGE=""
     SUITE_SLOT_MSG="suite slot: cannot write $lock/holder; nothing was run or written"
+    _suite_slot_break_release
     _suite_slot_defer_off
     return 2
   fi
   SUITE_SLOT_STAGE=recorded
   { printf '0\n' > "$lock/beat"; } 2>/dev/null || true
+  _suite_slot_break_release          # after a break: holder and beat are written
   p="$BASHPID"
   ( _suite_slot_beat_loop "$p" "$lock" "$tok" "$SUITE_SLOT_BEAT_SECS" ) &
   SUITE_SLOT_BEAT_PID=$!
@@ -785,7 +969,8 @@ suite_slot_acquire() {
 # owned, and is safe as (or inside) an EXIT handler under set -e, so a caller
 # arms it before suite_slot_acquire. In order (I4): stop the poll's sleep;
 # kill and wait the beat child, then forget its pid; release a break lock this
-# process holds; if the record's token is ours (or the slot was made but not
+# process holds (also when no slot is owned: a signal or die inside a break's
+# critical section); if the record's token is ours (or the slot was made but not
 # yet recorded), append the held line to slot.log (only a regular or absent
 # one), remove holder and beat, and rmdir (a failure warns with the path); if
 # the token is not ours, warn and touch nothing; print the release line last.
@@ -800,6 +985,7 @@ suite_slot_release() {
     _SUITE_SLOT_SLEEP_PID=""
   fi
   if [ -z "$stage" ]; then
+    _suite_slot_break_release
     _suite_slot_defer_off
     return 0
   fi
