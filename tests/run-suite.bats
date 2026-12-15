@@ -957,7 +957,8 @@ _stub_bad_parallel() { devagent_stub parallel '' 1; }
 # Fail-closed legs assert in the #593 order (_refused873): no bats argv first (red at
 # its first line at base, Issue-123), then no artifact, the status and that no reader
 # stderr was spliced into the output; then the message. Tests 1, 2, 12 and 13 are
-# CONTROLS (green at base by construction); the rest are born red.
+# CONTROLS (green at base by construction); the rest are born red. The two PREFIX legs
+# (review, 2026-12-15) came after the red run: B+3 is red at base, B-8 is a control.
 
 # _refused873 — the fail-closed legs, negative first (bats never ran, no artifact),
 # then the status and no reader stderr spliced into the message.
@@ -1014,7 +1015,8 @@ _refused873() {
 }
 
 @test "#873 bound: the issue's 20-digit suite_jobs dies and writes no bats_jobs line" {
-    # The LENGTH arm of the bound check; the two B+1 legs above cover the equal-length arm.
+    # The LENGTH arm of the bound check; the B+1 legs above and the two PREFIX legs below
+    # cover the equal-length arms.
     _set_suite_jobs 99999999999999999999
     _stub_bats_record_argv
     _stub_gnu_parallel
@@ -1024,6 +1026,26 @@ _refused873() {
     [[ "$output" == *"[project.$TEST_PROJECT] suite_jobs"* ]]
     [[ "$output" == *"9223372036854775807"* ]]
     devagent_refute_logged parallel
+}
+
+@test "#873 bound: 9223372036854775810 (B+3) dies, decided by the 18-digit prefix" {
+    # Same length as B, last digit 0 < 7: only the prefix comparison refuses it.
+    _stub_bats_record_argv
+    _stub_gnu_parallel
+    DEVAGENT_SUITE_JOBS=9223372036854775810 _run_rs
+    _refused873
+    [[ "$output" == *"9223372036854775810 from DEVAGENT_SUITE_JOBS is above the bound"* ]]
+    devagent_refute_logged parallel
+}
+
+@test "#873 bound: 9223372036854775799 (B-8) reaches bats as --jobs and is recorded, decided by the prefix" {
+    # CONTROL: same length as B, last digit 9 > 7: only the prefix comparison accepts it.
+    _stub_bats_record_argv
+    _stub_gnu_parallel
+    DEVAGENT_SUITE_JOBS=9223372036854775799 _run_rs
+    [ "$status" -eq 0 ]
+    [[ "$(cat "$DEVAGENT_TMP/seen-bats-argv")" == *"[--jobs][9223372036854775799]"* ]]
+    grep -qx 'bats_jobs: 9223372036854775799' "$(_art)"
 }
 
 @test "#873 empty: DEVAGENT_SUITE_JOBS= with suite_jobs = 4 dies naming the variable and the remedy" {

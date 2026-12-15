@@ -263,7 +263,7 @@ else
     1/1) suite_jobs=1 ;;
     1/0) die "run-suite: [project.$project] suite_jobs is a table, not a value — write suite_jobs = <N> (a positive integer) directly under [project.$project], or remove the table for the default, 1: a [project.$project.suite_jobs] header, an inline suite_jobs = { … } or a dotted suite_jobs.<key> = … line (#873). Nothing was run or written." ;;
     1/3) die "run-suite: [project.$project] suite_jobs is not a single value (the config reader cannot print it, e.g. an array of tables) — write suite_jobs = <N>, a positive integer, or remove the key for the default, 1 (#873). Nothing was run or written." ;;
-    *)   die "run-suite: could not read [project.$project] suite_jobs from $(config_path) (reader exit $_sj_rc, list-keys exit $_sj_lk) — run python3 scripts/lib/_toml.py get \"$(config_path)\" project.$project.suite_jobs to see the reader's own message (#873). Nothing was run or written." ;;
+    *)   die "run-suite: could not read [project.$project] suite_jobs from $(config_path) (reader exit $_sj_rc, list-keys exit $_sj_lk) — run python3 \"\$CLAUDE_PLUGIN_ROOT/scripts/lib/_toml.py\" get \"$(config_path)\" project.$project.suite_jobs to see the reader's own message (#873). Nothing was run or written." ;;
   esac
 fi
 [[ "$suite_jobs" =~ ^[1-9][0-9]*$ ]] \

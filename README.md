@@ -840,9 +840,10 @@ is never inherited by the suite itself), and the artifact's `bats_jobs:` line re
 the effective value. `N` runs from 1 to 9223372036854775807 (2^63-1): the bound keeps
 `bats_jobs:` true and is not a resource limit. `DEVAGENT_SUITE_JOBS` set but empty is
 refused: unset it to use the config, or give an integer. A `suite_jobs` that is a
-table, an empty string or not a single value is refused too (#873). Opt a project in only after auditing its suite at file
-granularity (shared HOME, `/tmp`, ports, git state — `tests/README.md` "Parallel
-execution" has the rules for this repo); a test that fails only under
+table, an empty string or not a single value is refused too (#873). Opt a project in
+only after auditing its suite at file granularity (shared HOME, `/tmp`, ports, git
+state — `tests/README.md` "Parallel execution" has the rules for this repo); a test
+that fails only under
 `suite_jobs > 1` is a hermeticity defect in that test, never a reason to go back to
 serial. Invoking bats directly:
 
