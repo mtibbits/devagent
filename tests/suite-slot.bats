@@ -565,7 +565,8 @@ beat_resumes_unbroken() {
   "$WRAP" run --project volk -- touch "$MARK" </dev/null >/dev/null 2>"$err2" 3>&- &
   wpid=$!
   echo "$wpid" >> "$KILL"
-  sleep 6                              # STALE_POLLS (3) + 1 polls of 1 s, and margin
+  # poll 4 reaches STALE_POLLS (3); poll 5 comes after its break decision
+  wait_for 10 grep -q '^poll 5 ' "$TRACE" || { echo "the waiter did not poll 5 times"; return 1; }
   [ ! -e "$MARK" ] || { echo "the waiter ran: the live holder was broken"; cat "$err2"; return 1; }
   [ "$(sed -n 's/^token=//p' "$LOCK/holder")" = "$tok" ]
   touch "$GATE"

@@ -71,6 +71,9 @@ SUITE_SLOT_WAIT_MAX=86400
 SUITE_SLOT_WAIT_RE='^(0|[1-9][0-9]{0,4})$'
 SUITE_SLOT_SEAM_RE='^[1-9][0-9]{0,4}$'
 SUITE_SLOT_SKEW_RE='^[1-9][0-9]{0,5}:-?[1-9][0-9]{0,6}$'
+# A line whose first non-blank is not # and that holds suite_slot, or a TOML
+# \u or \U escape (which could spell it in a quoted key).
+_SUITE_SLOT_PREFILTER_RE=$'(^|\n)[ \t]*([^#\n \t][^\n]*)?(suite_slot|\\\\[uU][0-9A-Fa-f]{4})'
 
 # _suite_slot_seams_on — 0 iff the test seams are honoured: the one switch
 # DEVAGENT_SUITE_SLOT_TEST_SEAMS is exactly 1. Production never sets it, so it
@@ -96,8 +99,9 @@ _suite_slot_show() {
 #   s  a string, verbatim        o  any other value, as its TOML literal
 #   u  a value that cannot be printed on one line (a control character, or a
 #      type get cannot emit); its text is empty
-# A config with no "suite_slot" in its text (and no \u escape that could spell
-# one) reads every key absent without a start; so does a missing config.
+# A config with no "suite_slot" on an uncommented line (and no \u or \U escape
+# that could spell one) reads every key absent without a start; so does a
+# missing config.
 # Returns 0, or 2 when the config cannot be parsed (_SUITE_SLOT_READ_ERR holds
 # the reader's first line).
 _suite_slot_read() {
@@ -113,11 +117,13 @@ _suite_slot_read() {
     cfg="$(config_path)"
   fi
   if [ -f "$cfg" ]; then { text="$(<"$cfg")"; } 2>/dev/null || text=""; fi
-  case "$text" in
-    *suite_slot*|*'\u'*|*'\U'*) ;;
-    *) for line in "$@"; do _SUITE_SLOT_KINDS+=(-) _SUITE_SLOT_TEXTS+=(""); done
-       return 0 ;;
-  esac
+  # Only an uncommented line counts: the skeleton's commented examples, and a
+  # Windows path's \U, must not start python on every slot-off run. The glob
+  # goes first: the regex takes ~50 ms on a 47 KB config in Git Bash.
+  if ! case "$text" in *suite_slot*|*'\u'*|*'\U'*) [[ "$text" =~ $_SUITE_SLOT_PREFILTER_RE ]] ;; *) false ;; esac; then
+    for line in "$@"; do _SUITE_SLOT_KINDS+=(-) _SUITE_SLOT_TEXTS+=(""); done
+    return 0
+  fi
   # The reader's refusal comes on stdout with rc 2, so no temp file is needed.
   out="$(python3 -X utf8 -c '
 import sys
@@ -454,9 +460,13 @@ _suite_slot_defer_on() {
   _SUITE_SLOT_DEFER_DEPTH=$(( ${_SUITE_SLOT_DEFER_DEPTH:-0} + 1 ))
   [ "$_SUITE_SLOT_DEFER_DEPTH" -eq 1 ] || return 0
   _SUITE_SLOT_DEFER_SAVED="$(trap -p TERM INT HUP)"
-  _SUITE_SLOT_DEFER_SIGS=""
+  _SUITE_SLOT_DEFER_SIGS="" _SUITE_SLOT_DEFER_UNSET=""
   # shellcheck disable=SC2064  # the signal's name is meant to expand now
   for sig in TERM INT HUP; do
+    case $'\n'"$_SUITE_SLOT_DEFER_SAVED"$'\n' in
+      *" SIG$sig"$'\n'*) ;;
+      *) _SUITE_SLOT_DEFER_UNSET="$_SUITE_SLOT_DEFER_UNSET $sig" ;;
+    esac
     case $'\n'"$_SUITE_SLOT_DEFER_SAVED"$'\n' in
       *$'\n'"trap -- '' SIG$sig"$'\n'*) ;;
       *) trap "_suite_slot_defer_note $sig" "$sig" ;;
@@ -473,18 +483,12 @@ _suite_slot_defer_note() {
 }
 
 _suite_slot_defer_off() {
-  local sig line had sigs
+  local sig sigs
   [ "${_SUITE_SLOT_DEFER_DEPTH:-0}" -gt 0 ] || return 0
   _SUITE_SLOT_DEFER_DEPTH=$(( _SUITE_SLOT_DEFER_DEPTH - 1 ))
   [ "$_SUITE_SLOT_DEFER_DEPTH" -eq 0 ] || return 0
   eval "$_SUITE_SLOT_DEFER_SAVED"
-  for sig in TERM INT HUP; do
-    had=0
-    while IFS= read -r line; do
-      case "$line" in *" SIG$sig") had=1 ;; esac
-    done <<< "$_SUITE_SLOT_DEFER_SAVED"
-    [ "$had" = 1 ] || trap - "$sig"
-  done
+  for sig in $_SUITE_SLOT_DEFER_UNSET; do trap - "$sig"; done
   sigs="$_SUITE_SLOT_DEFER_SIGS"
   _SUITE_SLOT_DEFER_SIGS=""
   for sig in $sigs; do kill -s "$sig" "$BASHPID" 2>/dev/null || true; done
@@ -506,17 +510,16 @@ _suite_slot_sig() {
   fi
 }
 
-# _suite_slot_holder <lock> — reads <lock>/holder into _SH_TOKEN _SH_PID
-# _SH_ENV _SH_PROJECT _SH_ISSUE _SH_CMD _SH_START (the first value per key).
+# _suite_slot_holder <lock> — reads <lock>/holder into _SH_TOKEN _SH_ENV
+# _SH_PROJECT _SH_ISSUE _SH_CMD _SH_START (the first value per key).
 # rc 1 when there is no readable record (no file, or no token in it).
 _suite_slot_holder() {
   local line
-  _SH_TOKEN="" _SH_PID="" _SH_ENV="" _SH_PROJECT="" _SH_ISSUE="" _SH_CMD="" _SH_START=""
+  _SH_TOKEN="" _SH_ENV="" _SH_PROJECT="" _SH_ISSUE="" _SH_CMD="" _SH_START=""
   [ -f "$1/holder" ] || return 1
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in
       token=*)   [ -n "$_SH_TOKEN" ]   || _SH_TOKEN="${line#*=}" ;;
-      pid=*)     [ -n "$_SH_PID" ]     || _SH_PID="${line#*=}" ;;
       env=*)     [ -n "$_SH_ENV" ]     || _SH_ENV="${line#*=}" ;;
       project=*) [ -n "$_SH_PROJECT" ] || _SH_PROJECT="${line#*=}" ;;
       issue=*)   [ -n "$_SH_ISSUE" ]   || _SH_ISSUE="${line#*=}" ;;
@@ -631,6 +634,36 @@ _suite_slot_break_release() {
   return 0
 }
 
+# _suite_slot_rmlock <lock> — remove holder, beat and <lock> as one child that
+# ignores TERM/INT/HUP: a group-directed signal cannot stop it between them
+# and leave an empty suite.lock. rc non-zero when any step failed.
+_suite_slot_rmlock() {
+  ( trap '' TERM INT HUP; rm -f -- "$1/holder" "$1/beat"; rmdir -- "$1" ) 2>/dev/null
+}
+
+# _suite_slot_log <lock> <field>... — append the fields, tab-joined, as one
+# line of the slot.log beside <lock>: only to a regular or absent file, and a
+# failure warns.
+_suite_slot_log() {
+  local log="${1%/*}/slot.log" line
+  shift
+  printf -v line '%s\t' "$@"
+  if [ -L "$log" ] || { [ -e "$log" ] && [ ! -f "$log" ]; }; then
+    warn "suite slot: not appending to $log: it is not a regular file" || true
+  elif ! { printf '%s\n' "${line%$'\t'}" >> "$log"; } 2>/dev/null; then
+    warn "suite slot: cannot append to $log" || true
+  fi
+}
+
+# _suite_slot_break_out <rc> [<trace>] — every return of _suite_slot_try_break
+# but 0: release the break lock, trace, end the deferral, and return <rc>.
+_suite_slot_break_out() {
+  _suite_slot_break_release
+  [ -z "${2:-}" ] || _suite_slot_trace "$2"
+  _suite_slot_defer_off
+  return "$1"
+}
+
 # _suite_slot_try_break <lock> <sig> <token> <count> — the stale break (I6),
 # called at STALE_POLLS unchanged polls with the watched beat signature and
 # token. Its critical section runs deferred (_suite_slot_defer_on) and holds
@@ -649,43 +682,29 @@ _suite_slot_break_release() {
 #      the slot was broken but another took it first
 _suite_slot_try_break() {
   local lock="$1" sig="$2" tok="$3" k="$4" brk="$1.break" rc=0 why="" f name extra="" \
-        start log
+        start
   _suite_slot_defer_on
   _suite_slot_mkdir "$brk" || rc=$?
-  if [ "$rc" -ne 0 ]; then
-    _suite_slot_defer_off
-    if [ "$rc" -eq 1 ]; then
-      _suite_slot_trace "break busy"
-      return 1
-    fi
+  if [ "$rc" -eq 1 ]; then
+    _suite_slot_break_out 1 "break busy" || return
+  elif [ "$rc" -ne 0 ]; then
     SUITE_SLOT_MSG="suite slot: cannot create $brk: $_SUITE_SLOT_MKDIR_ERR; nothing was run or written"
-    return 2
+    _suite_slot_break_out 2 || return
   fi
   _SUITE_SLOT_BREAK_HELD="$brk"
   _suite_slot_gate
-  if ! _suite_slot_links "${lock%/*}"; then
-    _suite_slot_break_release
-    _suite_slot_defer_off
-    return 2
-  fi
+  _suite_slot_links "${lock%/*}" || { _suite_slot_break_out 2 || return; }
   # (2) the re-check: absent equals absent; a missing token matches only a
   # missing token. A suite.lock that is gone (or no longer a directory) has
   # moved, even when the watched state was an empty lock.
   _suite_slot_sig "$lock/beat"
-  if [ ! -d "$lock" ] || [ -L "$lock" ]; then
-    why=skip-beat
-  elif [ "$_SUITE_SLOT_SIG" != "$sig" ]; then
+  if [ ! -d "$lock" ] || [ -L "$lock" ] || [ "$_SUITE_SLOT_SIG" != "$sig" ]; then
     why=skip-beat
   else
     _suite_slot_holder "$lock" || true
     [ "$_SH_TOKEN" = "$tok" ] || why=skip-token
   fi
-  if [ -n "$why" ]; then
-    _suite_slot_break_release
-    _suite_slot_trace "break $why"
-    _suite_slot_defer_off
-    return 3
-  fi
+  [ -z "$why" ] || { _suite_slot_break_out 3 "break $why" || return; }
   # (3) bounded removal: anything besides holder and beat stops the break
   for f in "$lock"/* "$lock"/.[!.]* "$lock"/..?*; do
     [ -e "$f" ] || [ -L "$f" ] || continue
@@ -694,48 +713,29 @@ _suite_slot_try_break() {
     extra="${extra:+$extra, }$name"
   done
   if [ -n "$extra" ]; then
-    _suite_slot_break_release
-    _suite_slot_trace "break skip-extra"
     if [ "${_SUITE_SLOT_EXTRA_SAID:-}" != 1 ]; then
       _SUITE_SLOT_EXTRA_SAID=1
       _suite_slot_show "$extra"
       info "suite slot: not breaking $lock: it holds $_SUITE_SLOT_SHOWN, which the slot never writes; the operator removes it by hand once no suite runs in either environment" || true
     fi
-    _suite_slot_defer_off
-    return 1
+    _suite_slot_break_out 1 "break skip-extra" || return
   fi
   # A signal recorded so far leaves the slot as it is: the process is ending.
-  if [ -n "${_SUITE_SLOT_DEFER_SIGS:-}" ]; then
-    _suite_slot_break_release
-    _suite_slot_defer_off
-    return 1
-  fi
+  [ -z "${_SUITE_SLOT_DEFER_SIGS:-}" ] || { _suite_slot_break_out 1 || return; }
   # (4) the break line, the broken line, then holder, beat and the rmdir
   start="${_SH_START:-}"
   [[ "$start" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || start=-
   _suite_slot_clean "${_SH_PROJECT:-}" "${_SH_ISSUE:-}" "${_SH_CMD:-}" "${_SH_ENV:-}" "${_SH_TOKEN:-}"
   info "suite slot: broke a stale slot held by ${_SUITE_SLOT_C[0]}/${_SUITE_SLOT_C[1]} (${_SUITE_SLOT_C[2]}, ${_SUITE_SLOT_C[3]}, since $start, token ${_SUITE_SLOT_C[4]}): its beat did not move for $k polls" || true
   _suite_slot_utc
-  log="${lock%/*}/slot.log"
-  if [ -L "$log" ] || { [ -e "$log" ] && [ ! -f "$log" ]; }; then
-    warn "suite slot: not appending to $log: it is not a regular file" || true
-  elif ! { printf 'broken\t%s\t%s\t-\t-\t%s\t%s\t%s\t%s\t%s\n' "$start" "$_SUITE_SLOT_UTC" \
-             "${_SUITE_SLOT_C[0]}" "${_SUITE_SLOT_C[1]}" "${_SUITE_SLOT_C[2]}" "${_SUITE_SLOT_C[3]}" \
-             "${_SUITE_SLOT_F[3]:--}" >> "$log"; } 2>/dev/null; then
-    warn "suite slot: cannot append to $log" || true
-  fi
-  if ! ( trap '' TERM INT HUP; rm -f -- "$lock/holder" "$lock/beat"; rmdir -- "$lock" ) 2>/dev/null; then
+  _suite_slot_log "$lock" broken "$start" "$_SUITE_SLOT_UTC" - - "${_SUITE_SLOT_C[@]:0:4}" \
+    "${_SUITE_SLOT_F[3]:--}"
+  if ! _suite_slot_rmlock "$lock"; then
     warn "suite slot: cannot remove $lock (rmdir failed); remove it by hand once no suite runs in either environment" || true
-    _suite_slot_break_release
-    _suite_slot_defer_off
-    return 3
+    _suite_slot_break_out 3 || return
   fi
   _suite_slot_trace "break done"
-  if [ -n "${_SUITE_SLOT_DEFER_SIGS:-}" ]; then
-    _suite_slot_break_release
-    _suite_slot_defer_off
-    return 1
-  fi
+  [ -z "${_SUITE_SLOT_DEFER_SIGS:-}" ] || { _suite_slot_break_out 1 || return; }
   # (5) take the slot; the caller writes holder and beat before (6) the
   # break lock goes, so the next breaker's re-check sees the new token
   rc=0
@@ -744,11 +744,9 @@ _suite_slot_try_break() {
     SUITE_SLOT_STAGE=made
     return 0
   fi
-  _suite_slot_break_release
-  _suite_slot_defer_off
-  [ "$rc" -ne 1 ] || return 3
+  [ "$rc" -ne 1 ] || { _suite_slot_break_out 3 || return; }
   SUITE_SLOT_MSG="suite slot: cannot create $lock: $_SUITE_SLOT_MKDIR_ERR; nothing was run or written"
-  return 2
+  _suite_slot_break_out 2
 }
 
 # _suite_slot_ppid — sets _SUITE_SLOT_PPID to this process's real parent
@@ -856,12 +854,11 @@ suite_slot_acquire() {
   _suite_slot_clean "$project" "$issue" "$cmd" \
     "$(uname -s 2>/dev/null)${WSL_DISTRO_NAME:+/$WSL_DISTRO_NAME}"
   _SUITE_SLOT_F=("${_SUITE_SLOT_C[@]}")
-  _SUITE_SLOT_LOCK_DIR="$dir" SUITE_SLOT_LOCK="$lock" _SUITE_SLOT_TAKEN_US="" _SUITE_SLOT_START=""
+  SUITE_SLOT_LOCK="$lock" _SUITE_SLOT_TAKEN_US="" _SUITE_SLOT_START=""
   _SUITE_SLOT_EXTRA_SAID=""
-  bounded_now_us
-  _SUITE_SLOT_T0_US="$BOUNDED_NOW_US"
-  _suite_slot_clock 0
+  _suite_slot_clock 0                # a skew starts at poll 1 at the earliest
   t0="$_SUITE_SLOT_NOW_US"
+  _SUITE_SLOT_T0_US="$t0"
   deadline=$(( t0 + SUITE_SLOT_WAIT * 1000000 ))
   while :; do
     # From the mkdir to the exported token a signal is only recorded, so the
@@ -971,7 +968,7 @@ suite_slot_acquire() {
   if ! { printf 'token=%s\npid=%s\nenv=%s\nproject=%s\nissue=%s\ncmd=%s\nstart=%s\n' \
            "$tok" "$$" "${_SUITE_SLOT_F[3]}" "${_SUITE_SLOT_F[0]}" "${_SUITE_SLOT_F[1]}" \
            "${_SUITE_SLOT_F[2]}" "$_SUITE_SLOT_START" > "$lock/holder"; } 2>/dev/null; then
-    ( trap '' TERM INT HUP; rm -f -- "$lock/holder"; rmdir -- "$lock" ) 2>/dev/null || true
+    _suite_slot_rmlock "$lock" || true
     SUITE_SLOT_STAGE=""
     SUITE_SLOT_MSG="suite slot: cannot write $lock/holder; nothing was run or written"
     _suite_slot_break_release
@@ -1001,7 +998,7 @@ suite_slot_acquire() {
 # one), remove holder and beat, and rmdir (a failure warns with the path); if
 # the token is not ours, warn and touch nothing; print the release line last.
 suite_slot_release() {
-  local stage lock="${SUITE_SLOT_LOCK:-}" pid end_us waited held log i=0
+  local stage lock="${SUITE_SLOT_LOCK:-}" pid end_us waited held i=0
   # A signal during the release is only recorded, then re-raised at its end.
   _suite_slot_defer_on
   stage="${SUITE_SLOT_STAGE:-}"
@@ -1020,7 +1017,6 @@ suite_slot_release() {
   if [ -n "$pid" ]; then
     kill -TERM "$pid" 2>/dev/null || true
     # a recorded signal can end a wait early: wait until the child is reaped
-    wait "$pid" 2>/dev/null || true
     while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 50 ]; do
       wait "$pid" 2>/dev/null || true
       i=$((i + 1))
@@ -1037,18 +1033,10 @@ suite_slot_release() {
   [ "$held" -ge 0 ] || held=0
   if [ "$stage" = made ] || { _suite_slot_holder "$lock" && [ "$_SH_TOKEN" = "${_SUITE_SLOT_MINE:-}" ]; }; then
     _suite_slot_utc
-    log="${_SUITE_SLOT_LOCK_DIR:-${lock%/*}}/slot.log"
-    if [ -L "$log" ] || { [ -e "$log" ] && [ ! -f "$log" ]; }; then
-      warn "suite slot: not appending to $log: it is not a regular file" || true
-    elif ! { printf 'held\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-               "${_SUITE_SLOT_START:-$_SUITE_SLOT_UTC}" "$_SUITE_SLOT_UTC" "$waited" "$held" \
-               "${_SUITE_SLOT_F[0]:--}" "${_SUITE_SLOT_F[1]:--}" "${_SUITE_SLOT_F[2]:--}" \
-               "${_SUITE_SLOT_F[3]:--}" >> "$log"; } 2>/dev/null; then
-      warn "suite slot: cannot append to $log" || true
-    fi
-    # rm and rmdir as one child that ignores TERM/INT/HUP: a group-directed
-    # signal cannot stop it between them and leave an empty suite.lock.
-    ( trap '' TERM INT HUP; rm -f -- "$lock/holder" "$lock/beat"; rmdir -- "$lock" ) 2>/dev/null \
+    _suite_slot_log "$lock" held "${_SUITE_SLOT_START:-$_SUITE_SLOT_UTC}" "$_SUITE_SLOT_UTC" \
+      "$waited" "$held" "${_SUITE_SLOT_F[0]:--}" "${_SUITE_SLOT_F[1]:--}" "${_SUITE_SLOT_F[2]:--}" \
+      "${_SUITE_SLOT_F[3]:--}"
+    _suite_slot_rmlock "$lock" \
       || warn "suite slot: cannot remove $lock (rmdir failed); remove it by hand once no suite runs in either environment" \
       || true
   else
