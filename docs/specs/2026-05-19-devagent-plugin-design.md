@@ -1232,16 +1232,17 @@ one home: `crrf` is never read from a checklist, and no other scope from a
 `grants.log`.
 
 **Reserved step names (#965).** `grant` and `round` are step names no caller
-may choose: `grant` is written only by the answer, and `round` is kept for the
-round counter of a capped loop (#1297, below), which writes through `log_append` as
-the grant does. `scripts/checklist-log.sh` is the one door to the Log with a
-free step name and a free message, so it refuses both names, compared with
+may choose, and so is `redraft` (#929): `grant` is written only by the answer,
+`round` is kept for the round counter of a capped loop (#1297, below), and
+`redraft` for improve's re-draft (`scripts/redraft.sh`, below), each through
+`log_append` as the grant is. `scripts/checklist-log.sh` is the one door to the Log with a
+free step name and a free message, so it refuses the three names, compared with
 their outer blanks removed and in lower case (` Grant ` is refused too). It
 also refuses a step name or a message that holds a line feed or a carriage
 return, which would open a second line under a name of the caller's choosing.
 Both refusals exit 2 before the entry check, with nothing written:
 
-    checklist-log.sh: refused (reserved): the step names grant and round are written only by the answer command and the round counter
+    checklist-log.sh: refused (reserved): the step names grant, round and redraft are written only by the answer command, the round counter and the re-draft
     checklist-log.sh: refused (line-break): a step name or message holds a line break or a carriage return
 
 A backslash followed by `n` or `r` is two characters, not a line break, and is
