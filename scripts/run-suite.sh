@@ -101,7 +101,8 @@
 # (none) | (error) | (incomplete). <O> is green, red (any notok, failed or error count,
 # or pytest (error)) or aborted: any exit after the start mark that reached no append
 # (no plan line, a truncated suite, HEAD MOVED, a die anywhere later, or a SIGTERM/
-# SIGINT, which runs the EXIT trap; a SIGKILL leaves no line). The refusals above all
+# SIGINT, which runs the EXIT handler; a SIGKILL leaves no line). The append marks the
+# run logged, so the handler appends only for a run that reached none. The refusals above all
 # fire before the start mark and write nothing; a tree with neither framework never
 # starts, so it gets no line. A failed append only warns: the exit code and the
 # artifact are unchanged.
@@ -128,7 +129,8 @@
 # can be the wrapper's, env's or tee's as well as bats', and it is never a verdict:
 # the plan line and ok + notok == plan decide.
 # A kept stream over 5242880 bytes (_stream_cap_bytes) is cut to its head and closed
-# with a marker line, on the red path and in the EXIT trap; a SIGKILL skips the cut.
+# with a marker line, on the red path and in the EXIT handler for a run the append has
+# not marked logged (so a red run's stream is cut once); a SIGKILL skips the cut.
 # The stream is raw output: it can hold a suite_env value or a fixture token, which
 # the artifact never records. No script reads an issue's analysis/*.tap. Ship and
 # cleanup commit the file to the devdoc repo, and cleanup pushes it. For authors: do
@@ -137,6 +139,29 @@
 # shipped a tail-derived false count). The stream file and the dies' quoted tail are
 # for reading only; no count reads them. preship-evidence.sh cross-checks mr.md
 # against this artifact (verification #4).
+# SUITE SLOT (#1278). When [defaults] suite_slot_dir is set and the project sets
+# suite_slot = true (scripts/lib/suite-slot.sh, docs/configuration.md "Suite slot"),
+# run-suite takes the machine's one suite slot before it runs anything. Order: a bad slot
+# key or seam refuses with the other config refusals (after DEVAGENT_FETCH_TIMEOUT's);
+# the slot is taken after every local refusal (ISSUE UNSTATED, TREE MISMATCH, the
+# config and #565 refusals, which so never wait) and before the HEAD read, so the
+# freshness check, head:, dirty: and the suites all see the tree as it is after the
+# wait. While another holder has it, run-suite prints `suite slot: waiting` lines and
+# waits up to suite_slot_wait_secs, then refuses SUITE SLOT BUSY (exit 1; nothing run
+# or written). When HEAD moved during the wait, the presence probe and the #565 gate
+# run again against it. Reentrancy: under `suite-slot.sh run` (the same
+# DEVAGENT_SUITE_SLOT_TOKEN) the wrapper holds the slot, and run-suite takes none and
+# prints no slot line; SUITE_CHILD_UNSET keeps the token from the suites. ONE EXIT
+# handler (_run_suite_on_exit, the only EXIT trap here), installed at the slot's
+# acquisition or at the start mark, whichever comes first, does in order: ignore TERM,
+# INT and HUP; append `aborted` for a run that started and reached no append (#1265);
+# TERM the running suite's process group and wait for it (_run_suite_stop_legs), so
+# the slot is never free under a running suite; release the slot, which appends its
+# slot.log line and prints `run-suite.sh: suite slot: waited <w>s, held <h>s`; cut a
+# kept stream for that same unlogged run (#857); and keep the exit status. A SIGKILL
+# skips it all: the slot is then broken by the next waiter once its beat stops. wall_s
+# starts at the start mark, after the wait. With the slot off nothing of this prints,
+# nothing is created under any slot directory, and the artifact is unchanged.
 set -euo pipefail
 
 DEVAGENT_ROOT="${DEVAGENT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
@@ -166,6 +191,8 @@ DEVAGENT_ROOT="${DEVAGENT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 . "$DEVAGENT_ROOT/scripts/lib/platform.sh"
 # shellcheck source=lib/suite-presence.sh
 . "$DEVAGENT_ROOT/scripts/lib/suite-presence.sh"
+# shellcheck source=lib/suite-slot.sh
+. "$DEVAGENT_ROOT/scripts/lib/suite-slot.sh"
 
 : "${DEVAGENT_GIT:=git}"
 
@@ -237,10 +264,68 @@ fetch_timeout="${DEVAGENT_FETCH_TIMEOUT:-30}"
 [[ "$fetch_timeout" =~ ^[1-9][0-9]*$ ]] \
   || die "run-suite: DEVAGENT_FETCH_TIMEOUT must be a positive integer (seconds), got '$fetch_timeout' — it bounds the fetch that decides whether the measured tree is behind origin (#660). Unset it for the default, 30."
 
+# #1278 THE ONE EXIT HANDLER (header "SUITE SLOT"). Its state starts here, before the
+# slot can arm it: a die between the acquisition and the start mark runs it too.
+_suite_runs_started=false   # #1265: set by the start mark (_suite_runs_start)
+_suite_runs_logged=false    # #1265: set by the append (_suite_runs_append)
+_run_suite_exit_armed=false
+_run_suite_leg_pidf=""      # the file holding the running suite leg's process group id
+# _run_suite_arm_exit: idempotent; whichever of the slot's acquisition and the start
+# mark comes first installs the handler.
+_run_suite_arm_exit() {
+  $_run_suite_exit_armed && return 0
+  _run_suite_exit_armed=true
+  trap _run_suite_on_exit EXIT
+}
+# _run_suite_stop_legs: TERM the process group of a suite leg that is still running
+# (_run_suite_leg) and wait until none of it is left, KILLing it after 10 s and giving
+# up after 15 s. Never fails.
+_run_suite_stop_legs() {
+  local pg="" i=0
+  [ -n "$_run_suite_leg_pidf" ] || return 0
+  { read -r pg < "$_run_suite_leg_pidf"; } 2>/dev/null || pg=""
+  rm -f -- "$_run_suite_leg_pidf" 2>/dev/null || true
+  [[ "$pg" =~ ^[1-9][0-9]*$ ]] || return 0
+  kill -TERM -- "-$pg" 2>/dev/null || return 0
+  while kill -0 -- "-$pg" 2>/dev/null && [ "$i" -lt 150 ]; do
+    i=$((i + 1))
+    [ "$i" -ne 100 ] || kill -KILL -- "-$pg" 2>/dev/null || true
+    sleep 0.1 || true
+  done
+  return 0
+}
+# _run_suite_on_exit: the order is the header's. TERM, INT and HUP are ignored first:
+# the release opens a deferred-signal section whose set-up is one fork, and a signal
+# landing there would abandon the release (scripts/lib/suite-slot.sh,
+# _suite_slot_defer_on). The ignore is inherited by the release's own children. The
+# #857 cut is gated like the append: a red run's stream was already cut once.
+_run_suite_on_exit() {
+  local rc=$? pending=false
+  trap '' TERM INT HUP
+  if $_suite_runs_started && ! $_suite_runs_logged; then pending=true; fi
+  if $pending; then _suite_runs_append aborted; fi
+  _run_suite_stop_legs || true
+  suite_slot_release || true
+  # After the append and the release, with its status ignored: the cut's warn fails
+  # when stderr cannot be written, and that must not cost a durable line.
+  if $pending; then _stream_cap || true; fi
+  return "$rc"
+}
+# #1278: resolve the slot's config with the other config refusals; a bad key or seam
+# refuses here, before anything waits or runs. Setter-globals; never $( … ).
+_suite_slot_rc=0
+suite_slot_resolve "$project" || _suite_slot_rc=$?
+[ "$_suite_slot_rc" -eq 0 ] \
+  || die "run-suite: suite slot: $SUITE_SLOT_ERR — nothing was run or written (#1278)."
+
 cd "$work_dir"
 
 # Suite presence: scripts/lib/suite-presence.sh holds the predicate (#1265), so
 # suite-schedule.sh reads the same answer. Setter-global; never $( … ).
+# #1278: with the slot on, the HEAD it probed is kept, so a commit made while
+# run-suite waits for the slot is probed again after the wait.
+_probe_head=""
+[ "$SUITE_SLOT_ON" != 1 ] || _probe_head="$("$DEVAGENT_GIT" rev-parse HEAD 2>/dev/null || true)"
 suite_presence_probe
 has_bats="$SUITE_HAS_BATS"
 has_pytest="$SUITE_HAS_PYTEST"
@@ -277,24 +362,51 @@ if [ -z "$_noop_dir" ]; then platform_modes="posix"; else platform_modes="no-op"
 # #654: the stamp, taken before any suite runs: it describes the environment, and a probe
 # that fails records (unknown) instead of refusing, so it can never stop the run.
 platform_stamp_resolve "$work_dir" "$platform_modes"   # setter-global PLATFORM_BODY; never $( … )
-file_modes_line="file_modes: (none)"
-if $has_bats || $has_pytest; then
-  if [ -z "$_noop_dir" ]; then
-    file_modes_line="file_modes: posix"
-  else
-    _mode_scan=(tests); [ -f conftest.py ] && _mode_scan+=(conftest.py)
-    _mode_rc=0; suite_mode_reference "${_mode_scan[@]}" || _mode_rc=$?
-    case "$_mode_rc" in
-      0) die "run-suite: chmod is a NO-OP under '$_noop_dir' and this suite references a file mode ($SUITE_MODE_COUNT lines; first: ${SUITE_MODE_HIT:0:200}) — it cannot pass on this filesystem, so any artifact written here would be false evidence (#565). Run the suite on a native POSIX filesystem; on Windows that means a WSL clone on ext4 with its own ~/.claude/devagent/config.toml, not a /mnt/c checkout or native Git Bash. See README 'Running the test suite'." ;;
-      1) warn "run-suite: chmod is a no-op under '$_noop_dir', but no test file references a file mode — proceeding; the artifact records file_modes: no-op (#600)."
-         file_modes_line="file_modes: no-op; no test file references a file mode (scanned: tests/ + root conftest.py)" ;;
-      *) die "run-suite: chmod is a NO-OP under '$_noop_dir' and run-suite could not scan ${_mode_scan[*]} for file-mode references (${SUITE_MODE_ERR:0:200}) — it cannot tell whether this suite asserts modes, so it refuses rather than risk false evidence (#565/#600). Fix the unreadable file or broken grep, or run the suite on a native POSIX filesystem (see README 'Running the test suite')." ;;
-    esac
+# The gate, as a function so the slot hook below can run it again (#1278).
+_run_suite_modes_gate() {
+  file_modes_line="file_modes: (none)"
+  if $has_bats || $has_pytest; then
+    if [ -z "$_noop_dir" ]; then
+      file_modes_line="file_modes: posix"
+    else
+      _mode_scan=(tests); [ -f conftest.py ] && _mode_scan+=(conftest.py)
+      _mode_rc=0; suite_mode_reference "${_mode_scan[@]}" || _mode_rc=$?
+      case "$_mode_rc" in
+        0) die "run-suite: chmod is a NO-OP under '$_noop_dir' and this suite references a file mode ($SUITE_MODE_COUNT lines; first: ${SUITE_MODE_HIT:0:200}) — it cannot pass on this filesystem, so any artifact written here would be false evidence (#565). Run the suite on a native POSIX filesystem; on Windows that means a WSL clone on ext4 with its own ~/.claude/devagent/config.toml, not a /mnt/c checkout or native Git Bash. See README 'Running the test suite'." ;;
+        1) warn "run-suite: chmod is a no-op under '$_noop_dir', but no test file references a file mode — proceeding; the artifact records file_modes: no-op (#600)."
+           file_modes_line="file_modes: no-op; no test file references a file mode (scanned: tests/ + root conftest.py)" ;;
+        *) die "run-suite: chmod is a NO-OP under '$_noop_dir' and run-suite could not scan ${_mode_scan[*]} for file-mode references (${SUITE_MODE_ERR:0:200}) — it cannot tell whether this suite asserts modes, so it refuses rather than risk false evidence (#565/#600). Fix the unreadable file or broken grep, or run the suite on a native POSIX filesystem (see README 'Running the test suite')." ;;
+      esac
+    fi
   fi
+}
+_run_suite_modes_gate
+
+# #1278 SUITE SLOT (header): taken here, after every local refusal above and before
+# the HEAD read below. The handler is armed first, so a signal during the wait and a
+# die after the acquisition both release. Busy (rc 1) and refused (rc 2) wrote nothing.
+if [ "$SUITE_SLOT_ON" = 1 ]; then
+  _run_suite_arm_exit
+  _suite_slot_rc=0
+  suite_slot_acquire "$project" "$issue" run-suite.sh || _suite_slot_rc=$?
+  case "$_suite_slot_rc" in
+    0) ;;
+    1) die "run-suite: $SUITE_SLOT_MSG" ;;
+    *) die "$SUITE_SLOT_MSG" ;;
+  esac
 fi
 
 head="$("$DEVAGENT_GIT" rev-parse HEAD 2>/dev/null || true)"
 [ -n "$head" ] || die "run-suite: could not resolve HEAD in $work_dir"
+# #1278: a HEAD that moved while run-suite waited for the slot is probed again, so the
+# bats:/pytest: and file_modes: lines describe the HEAD the artifact stamps. The gate's
+# own refusals still fire before the wait; this runs it again only for the new HEAD.
+if [ "$SUITE_SLOT_ON" = 1 ] && [ "$head" != "$_probe_head" ]; then
+  suite_presence_probe
+  has_bats="$SUITE_HAS_BATS"
+  has_pytest="$SUITE_HAS_PYTEST"
+  _run_suite_modes_gate
+fi
 # #660 FRESHNESS (header). After every local refusal above; before the dirty stamp, the
 # suites and the write; and against the SAME $head the artifact stamps, so the SHA it
 # compared is the SHA it vouches for. upstream_branch_tip is setter-global: never $( … ).
@@ -347,10 +459,10 @@ watchdog_long_run_argv "$project" --merge
 long_run=("${WATCHDOG_LONG_RUN[@]}" --)
 
 # #1265 RUN LOG (header). _suite_runs_start is the start mark: idempotent, so the bats
-# and the pytest capture can both call it. From the first call on, the EXIT trap appends
-# `aborted` for any exit that reached no append; the append clears the trap, so a run
-# logs one line. _suite_runs_append never dies.
-_suite_runs_started=false
+# and the pytest capture can both call it. From the first call on, the EXIT handler
+# (_run_suite_on_exit, above) appends `aborted` for any exit that reached no append; the
+# append marks the run logged, so a run logs one line. _suite_runs_append never dies.
+# _suite_runs_started and _suite_runs_logged start false with the handler, above.
 # The outcome reads these after the suites; a framework that does not run never sets
 # its own, so clear them: an inherited `errors=2` must not turn a green run red.
 notok=""; failed=""; errors=""
@@ -380,7 +492,7 @@ _bats_die() {
 }
 # _stream_cap: cut a kept stream over _stream_cap_bytes to its head, closed with a
 # marker line. None of its own commands can stop the run and it returns 0, but its
-# warn fails when stderr cannot be written; the EXIT trap allows for that.
+# warn fails when stderr cannot be written; the EXIT handler allows for that.
 _stream_cap() {
   local size
   [ -n "$tap_file" ] && [ -f "$tap_file" ] || return 0
@@ -404,10 +516,14 @@ _suite_runs_start() {
   _suite_runs_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"   # date -u: a TZ prefix on printf's %()T is unverified on bash 4.4
   if $has_bats; then _suite_runs_bats="(incomplete)"; else _suite_runs_bats="(none)"; fi
   if $has_pytest; then _suite_runs_pytest="(incomplete)"; else _suite_runs_pytest="(none)"; fi
-  trap _suite_runs_on_exit EXIT
+  _run_suite_arm_exit
+  # #1278: the file a running leg's process group id goes to (_run_suite_leg), so the
+  # handler can stop that leg; the handler removes it. No file: the handler stops none.
+  _run_suite_leg_pidf="$(mktemp "${TMPDIR:-/tmp}/run-suite-leg.XXXXXX" 2>/dev/null)" \
+    || _run_suite_leg_pidf=""
 }
 _suite_runs_append() {
-  trap - EXIT
+  _suite_runs_logged=true
   local log="$issue_dir/analysis/suite-runs.log"
   bounded_now_us
   if ! { mkdir -p "$issue_dir/analysis" \
@@ -418,14 +534,29 @@ _suite_runs_append() {
   fi
   return 0
 }
-_suite_runs_on_exit() {
-  local rc=$?
-  _suite_runs_append aborted
-  # #857: a die or a signal after the start mark keeps the stream, cut to the cap.
-  # After the append and with its status ignored: the cut's warn fails when stderr
-  # cannot be written, and that must not cost the run-log line.
-  _stream_cap || true
-  return "$rc"
+# _run_suite_leg <tee file|-> <command…> — #1278: one suite leg, for a $( … ) capture.
+# The leg runs as a process group of its own (set -m, here inside the capture's
+# subshell only), and its id goes to _run_suite_leg_pidf, so the EXIT handler can stop
+# the whole leg before the slot is released. With a tee file the leg's output is also
+# copied there as it runs (#857). Its status is the leg's (the pipeline's, pipefail).
+# Its stdin is run-suite's, as before.
+_run_suite_leg() {
+  local t="$1"
+  shift
+  set -m
+  if [ "$t" = - ]; then
+    ( "$@" ) <&0 &
+  else
+    ( "$@" | tee -- "$t" ) <&0 &
+  fi
+  { printf '%s\n' "$!" > "$_run_suite_leg_pidf"; } 2>/dev/null || true
+  set +m
+  wait "$!"
+}
+# _run_suite_leg_done: the leg ended; forget its group, so the handler never signals a
+# group id that a later process could reuse.
+_run_suite_leg_done() {
+  [ -z "$_run_suite_leg_pidf" ] || { : > "$_run_suite_leg_pidf"; } 2>/dev/null || true
 }
 
 bats_line="bats: (none)"
@@ -492,6 +623,9 @@ if $has_bats; then
   # #857: tee copies that merged stream to the stream file as bats runs. The
   # substitution still reads it, so a killed run-suite still stops the suite: the
   # pipe closes, tee dies on its next write, and the wrapper and bats follow.
+  # #1278: the capture runs as its own process group (_run_suite_leg), which the EXIT
+  # handler TERMs and waits for, so a stopped run-suite frees the slot only once the
+  # suite is gone; a SIGKILLed one still stops it through the pipe, as above.
   # The file is created as the last act before the start mark, after an rm, so each
   # launch writes a fresh inode and a failure here starts no bats and logs no run.
   _tap_path="$issue_dir/analysis/$(date_tag)-suite.tap"
@@ -499,12 +633,13 @@ if $has_bats; then
     || die "run-suite: could not create the bats stream file $_tap_path (#857) — bats was not started and no run was logged. Make $issue_dir/analysis writable, remove whatever sits at that path, and re-run."
   tap_file="$_tap_path"
   _suite_runs_start   # #1265: the start mark (after the UTF-8 and GNU parallel refusals)
-  tap="$("${long_run[@]}" env "${SUITE_CHILD_UNSET[@]}" \
+  tap="$(_run_suite_leg "$tap_file" "${long_run[@]}" env "${SUITE_CHILD_UNSET[@]}" \
            -u BATS_NUMBER_OF_PARALLEL_JOBS -u BATS_NO_PARALLELIZE_ACROSS_FILES \
            -u BATS_PARALLEL_BINARY_NAME \
            "${SUITE_ENV_ASSIGNMENTS[@]+"${SUITE_ENV_ASSIGNMENTS[@]}"}" \
            LC_ALL="$UTF8_LOCALE" LANG="$UTF8_LOCALE" \
-           bats --tap "${bats_flags[@]+"${bats_flags[@]}"}" tests/ | tee -- "$tap_file")" || bats_rc=$?
+           bats --tap "${bats_flags[@]+"${bats_flags[@]}"}" tests/)" || bats_rc=$?
+  _run_suite_leg_done
   ok="$(printf '%s\n' "$tap"    | grep -c '^ok '     || true)"
   notok="$(printf '%s\n' "$tap" | grep -c '^not ok ' || true)"
   plan="$(printf '%s\n' "$tap"  | sed -n 's/^1\.\.\([0-9][0-9]*\)$/\1/p' | tail -1)"
@@ -568,9 +703,11 @@ if $has_pytest; then
   _suite_runs_start   # #1265: the start mark when there is no bats suite (idempotent)
   pout=""; prc=0
   # #932: wrapped like the bats capture above; the wrapper's exit code is pytest's.
-  pout="$("${long_run[@]}" env "${SUITE_CHILD_UNSET[@]}" \
+  # #1278: a process group of its own too, for the EXIT handler (_run_suite_leg).
+  pout="$(_run_suite_leg - "${long_run[@]}" env "${SUITE_CHILD_UNSET[@]}" \
             "${SUITE_ENV_ASSIGNMENTS[@]+"${SUITE_ENV_ASSIGNMENTS[@]}"}" \
             "$py" -m pytest tests/ -q)" || prc=$?
+  _run_suite_leg_done
   # `grep -oE '[0-9]+ passed'` matches the count wherever it sits — including at
   # column 0, which pytest -q's summary ("285 passed, 9 skipped in Xs") always
   # is. The prior sed required a non-digit BEFORE the digits and so recorded 0
