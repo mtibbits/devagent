@@ -9,8 +9,9 @@
 #     pytest: <passed> passed, <failed> failed, <errors> errors | (none) | (error)
 #     python: <interpreter that ran pytest> | (none)
 #     suite_env: <NAMES…> | (none)
-#     bats_jobs: <N> | (none)   (#593: effective `suite_jobs`; (none) when the tree has no
-#                              bats suite — a MISSING bats binary dies at the plan-line check)
+#     bats_jobs: <N> | (none)   (#593: effective `suite_jobs`, <N> ≤ 2^63-1 (#873); (none) when
+#                              the tree has no bats suite — a MISSING bats binary dies at the
+#                              plan-line check)
 #     file_modes: posix | no-op; no test file references a file mode (scanned: tests/ + root
 #                 conftest.py) | (none)   (#600: which #565 branch ran; (none) = no suite)
 #     branch: <HEAD's branch>   (#660: run-suite refuses a detached HEAD, so never empty)
@@ -41,10 +42,13 @@
 # lives outside git by design). Declaring it in config rather than inheriting it
 # from the invoking shell is what keeps the artifact a function of the TREE and
 # not of the operator's session (#458).
-# The optional [project.<name>] suite_jobs key (#593, integer ≥ 1, default 1)
+# The optional [project.<name>] suite_jobs key (#593, integer 1 to 9223372036854775807
+# (2^63-1, the bound that keeps `bats_jobs:` true; not a resource limit), default 1)
 # runs bats test FILES N at a time (`bats --jobs N --no-parallelize-within-files`,
 # GNU parallel required); DEVAGENT_SUITE_JOBS overrides it for one run and is
-# scrubbed from both suite children. The effective value is the artifact's
+# scrubbed from both suite children. DEVAGENT_SUITE_JOBS set but empty is refused
+# (unset it to use the config), and a key that is a table, an empty string or not a
+# single value is refused (#873). The effective value is the artifact's
 # bats_jobs: line.
 # ISSUE PRECEDENCE (#659). Usage: run-suite.sh <project> <Issue-N>, or
 # run-suite.sh [project] in a session that pins DEVAGENT_ACTIVE_ISSUE. The project is
