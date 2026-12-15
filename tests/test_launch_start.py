@@ -185,14 +185,16 @@ def test_claude_argv_exact():
     argv = LS.claude_argv("devagent", "42", "Issue-42", "PROMPT")
     assert argv == ["claude", "--bg", "-n", "devagent-42", "--settings",
                     '{"env":{"DEVAGENT_ACTIVE_PROJECT":"devagent",'
-                    '"DEVAGENT_ACTIVE_ISSUE":"Issue-42"}}', "--", "PROMPT"]
+                    '"DEVAGENT_ACTIVE_ISSUE":"Issue-42"},'
+                    '"worktree":{"bgIsolation":"none"}}', "--", "PROMPT"]
     assert argv[-2] == "--"
     banned = {"--dangerously-skip-permissions", "--allow-dangerously-skip-permissions",
               "--permission-mode", "--allowedTools", "--allowed-tools", "--disallowedTools",
               "--disallowed-tools", "--tools"}
     assert not banned & set(argv)
     assert json.loads(argv[5]) == {"env": {"DEVAGENT_ACTIVE_PROJECT": "devagent",
-                                           "DEVAGENT_ACTIVE_ISSUE": "Issue-42"}}
+                                           "DEVAGENT_ACTIVE_ISSUE": "Issue-42"},
+                                   "worktree": {"bgIsolation": "none"}}
 
 
 # ---- confirmation ------------------------------------------------------------

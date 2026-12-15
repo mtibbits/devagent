@@ -126,7 +126,11 @@ digits, `.`, `_` and `-`, or starting with `-`, is never put in a command line: 
    `stopped`.
 7. It starts `claude --bg -n <project>-<n> --settings <pin> -- <prompt>` in
    `source_dir`. The `--settings` value sets `DEVAGENT_ACTIVE_PROJECT` and
-   `DEVAGENT_ACTIVE_ISSUE` for that session only. The prompt first checks that
+   `DEVAGENT_ACTIVE_ISSUE` for that session only, and sets
+   `"worktree": {"bgIsolation": "none"}`: from Claude Code 2.1.346 a background
+   session's edits in a shared checkout are refused until it enters a worktree,
+   and the busy check already keeps other sessions out of the tree. No file in
+   the project changes. The prompt first checks that
    the pin took, then runs the first command and keeps chaining with
    `/devagent:next <project> --auto` until devagent stops: at a phase break, a
    STUCK step or a question for the operator. It states the worktree
@@ -174,9 +178,14 @@ value from the target is printed with control characters shown as `?`.
 - A session left waiting after a phase break reads `done` with a live process,
   and a session that finished its work looks the same: either stays counted
   until it is stopped (`claude stop <id>`) or Claude Code ends it for idling.
-- What Claude Code does to an idle background session after about an hour is
-  not yet recorded. If an idle end leaves it `done` with no process, launch no
-  longer sees the waiting session; attach it by id.
+  A session waiting on a question reads `blocked` and is counted too.
+- Idle end (Claude Code 2.1.346): a `done` session with a live process is ended
+  after about an hour idle and then reads `done` with no process, so launch no
+  longer counts it and a new launch for the tree starts; `claude attach <id>`
+  still reaches it. A `blocked` session waiting on a question was not ended,
+  even after six hours: it stays counted until it is answered or stopped.
+- `claude stop <id>` on a `done` session leaves it `done` with no process, not
+  `stopped`; it leaves the counted set either way.
 - After a phase break, the busy refusal is the normal answer. To go on in the
   same context, `claude attach <id>`; for the fresh session the phase break
   intends, `claude stop <id>` and launch again, which picks
@@ -196,10 +205,11 @@ value from the target is printed with control characters shown as `?`.
   another folder is not seen.
 - Windows targets are refused (exit 6); start a session there by hand.
 - The variables dropped from the environment are a fixed list, last measured on
-  Claude Code 2.1.339. A per-session variable that a newer Claude Code adds
+  Claude Code 2.1.346 (a Linux background session, and a VS Code extension
+  session on Windows). A per-session variable that a newer Claude Code adds
   reaches the started session until devagent lists it.
-- Launching from a Windows machine (Git Bash) is unverified: the real locator
-  command has not yet crossed Git Bash and Windows OpenSSH to a Linux target.
+- Launching from a Windows machine (Git Bash) to a Linux target was recorded
+  once: Claude Code 2.1.346 with Windows OpenSSH 9.5p2.
 - The started session is not marked unattended (`DEVAGENT_UNATTENDED`, #961):
   it asks its questions in the session instead of holding them, the watchdog
   does not watch it, and the commands that refuse in a marked session run.
