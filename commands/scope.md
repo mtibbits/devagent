@@ -32,8 +32,9 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
 ## Halt and ask if
 
 - `imPlan.md` is missing (run draft first).
-- A `## Scope evaluation` section already exists (overwrite? new
-  sub-section? abort?).
+A `## Scope evaluation` section that already exists is no halt: the skill
+appends `## Scope evaluation (revision N)` with no prompt, N being the number
+of headings starting `## Scope evaluation` already in the plan plus one.
 
 ## Skipping policy
 

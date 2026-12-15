@@ -98,7 +98,10 @@ conversation".
    rule) — and, when
    `pending_comments_file` is set in state, that file's path as a
    REQUIRED input (the Phase-6 revision flow; a re-draft that omits
-   it silently drops reviewer feedback).
+   it silently drops reviewer feedback). After improve's re-draft (a
+   `redraft:` line in the checklist's Log; spec §5.2), the report of the
+   run it names, `analysis/<date>-improve-run<R>.md`, is a REQUIRED input
+   too: its findings are why the plan is drafted again.
 3. **Question-return protocol (ask-don't-guess, dispatched).** A
    dispatched planner cannot ask the operator anything. If packaged
    intent leaves a load-bearing gap, the planner writes the plan with
@@ -119,7 +122,10 @@ conversation".
    invocation. The round number is DERIVED, not remembered: count the
    `## Open questions (dispatch round N)` headings already answered in
    intent.md's `## Answers` — that makes the bound enforceable across
-   sessions.
+   sessions. A re-draft starts the count again: before its first dispatch
+   the main session appends the line `Re-draft after improve run <R>.` to
+   `## Answers`, and the count takes only the headings answered below the
+   last such line.
 5. **Provenance header.** A DISPATCHED imPlan.md carries the #151
    grammar as its first two lines, BEFORE the `# Issue-N:` title:
    `context: subagent` and `model: <tier>` (or

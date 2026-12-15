@@ -119,13 +119,11 @@ ask.
 ## Halt and ask if
 
 - `<issue-dir>/imPlan.md` does not exist (no plan to evaluate).
-- The plan already has a `## Scope evaluation` section (ask whether to
-  overwrite, append a new revision sub-section, or abort). On "append a
-  new revision sub-section", the new evaluation carries its own
-  `### Size estimate` and estimate line, and earlier estimate lines are
-  never edited. On "overwrite", the rewritten section carries a fresh
-  `Estimate (scope)` line, and any earlier `Estimate (confirmed)` line is
-  gone with the old section.
+A plan that already has a `## Scope evaluation` section is no halt: append
+`## Scope evaluation (revision N)` with no prompt, N being the number of
+headings starting `## Scope evaluation` already in the plan plus one, so it
+cannot collide. The new evaluation carries its own `### Size estimate` and
+estimate line, and earlier estimate lines are never edited.
 - Size estimate exceeds 1 day / 300 LOC — propose splitting the issue.
 - More than 3 ambiguities surface — propose a clarifying comment on
   the upstream issue before continuing.

@@ -200,3 +200,63 @@ _validate() {
   done
   [ "$(grep -c 'improve-run<' "$IMP")" -ge 3 ]
 }
+
+# ---- Task 5: the standing answers in draft, scope and prune ------------------
+
+DR="$R/commands/draft.md"
+DDC="$R/docs/draft-dispatch-contract.md"
+SC="$R/commands/scope.md"
+CS="$R/skills/core-scope/SKILL.md"
+PR="$R/commands/prune.md"
+CP="$R/skills/core-prune/SKILL.md"
+
+@test "draft.md: an existing plan is overwritten only when redraft.sh --saved exits 0" {
+  local h
+  h="$(_section "$DR" '## Halt and ask if' | tr -s '[:space:]' ' ')"
+  grep -qF 'redraft.sh" <project> <issue> --saved' <<< "$h"
+  grep -qF 'Exit 0' <<< "$h"
+  grep -qF 'overwrite it with no prompt' <<< "$h"
+  grep -qF 'Exit 1: ask whether to overwrite, start a new revision, or abort' <<< "$h"
+  grep -qF 'Any other exit: print stderr and stop' <<< "$h"
+  grep -qF 'Dispatch contract rule 4' <<< "$h"
+}
+
+@test "draft.md: --saved exit 3 finishes the re-draft" {
+  local h
+  h="$(_section "$DR" '## Halt and ask if' | tr -s '[:space:]' ' ')"
+  grep -qF 'Exit 3' <<< "$h"
+  grep -qF 'run `redraft.sh <project> <issue>`, then `--saved` again' <<< "$h"
+}
+
+@test "draft contract: a re-draft names the run-R report and counts rounds after the marker" {
+  _has "$DDC" 'analysis/<date>-improve-run<R>.md' 'REQUIRED input' 'Re-draft after improve run <R>.' \
+    'below the last such line'
+}
+
+@test "scope.md and core-scope: a second evaluation is appended as (revision N) with no prompt, N counted from the headings" {
+  local f
+  for f in "$SC" "$CS"; do
+    _has "$f" '## Scope evaluation (revision N)' 'with no prompt' 'plus one'
+  done
+  _lacks "$SC" 'overwrite? new sub-section? abort?'
+  _lacks "$CS" 'ask whether to overwrite, append a new revision sub-section, or abort'
+  # The estimate-line rules for an appended section stay.
+  _has "$CS" 'earlier estimate lines are never edited'
+}
+
+@test "prune.md and core-prune: every Improvements section is read" {
+  _has "$PR" '## Improvements (round N)'
+  _has "$CP" '## Improvements (round N)' 'every triage section'
+  _lacks "$PR" '2. Verify `imPlan.md` exists with `## Improvements` section.'
+}
+
+@test "prune: a round-only plan passes verify and moves its [defer] items" {
+  local v h
+  v="$(grep -E '^2\. Verify' "$PR" | tr -s '[:space:]' ' ')"
+  grep -qF '## Improvements (round N)' <<< "$v"
+  h="$(_section "$PR" '## Halt and ask if' | tr -s '[:space:]' ' ')"
+  grep -qF '## Improvements (round N)' <<< "$h"
+  # The one-task exception reads every triage section.
+  _has "$PR" 'every triage section has no `[defer]` item'
+  _has "$CP" 'every triage section has no `[defer]` item'
+}
