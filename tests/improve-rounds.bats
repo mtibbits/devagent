@@ -165,7 +165,8 @@ _three_tripped() {
   [ "$status" -eq 0 ]
   local saved="$output"
   _fix "fix 3"
-  ! cmp -s "$saved" "$D/imPlan.md"
+  run cmp -s "$saved" "$D/imPlan.md"
+  [ "$status" -eq 1 ]
   _f7 "Improve has used its allowed rounds." 3 14
   _hold 0
   [ -f "$D/STUCK" ]

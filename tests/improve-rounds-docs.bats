@@ -94,7 +94,8 @@ _validate() {
 @test "improve.md: F7b passes question_validate" {
   _block "$IMP" '**The at-once question**' > "$BATS_TEST_TMPDIR/q.md"
   [ "$(grep -c '^- `[ab]` ' "$BATS_TEST_TMPDIR/q.md")" -eq 2 ]
-  ! grep -qF '[grant:' "$BATS_TEST_TMPDIR/q.md"
+  run grep -qF '[grant:' "$BATS_TEST_TMPDIR/q.md"
+  [ "$status" -eq 1 ]
   run _validate "$BATS_TEST_TMPDIR/q.md" improve
   [ "$status" -eq 0 ] || { echo "rc=$status out=$output" >&2; cat "$BATS_TEST_TMPDIR/q.md" >&2; return 1; }
   _has "$IMP" 'resolved <K>'
