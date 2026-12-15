@@ -1,5 +1,6 @@
 #!/usr/bin/env bats
 # #360 dispatch-lint.sh — the dispatched-checker report gate.
+bats_require_minimum_version 1.5.0   # run --separate-stderr (#929)
 load 'lib/bats-helpers'
 
 setup() { setup_tmp_devagent_home; D="$BATS_TEST_TMPDIR"; }
@@ -252,4 +253,169 @@ _routes() {
     _routes "superpowers path" "$sp"
     _routes "fallback path" "$fb"
     _routes "5a retry" "$rt"
+}
+
+# ---- #929: --class improve (F5, the count line) and --kind recheck (F6, the
+# ledger). On PASS the class prints bugs=<B> on stdout; on a reject or a usage
+# error stdout is empty. A reject exits 1, a usage error 2.
+
+# _items <n> <word>: n top-level list items.
+_items() { local i; for ((i = 1; i <= $1; i++)); do printf -- '- %s %s: Task 2 breaks here\n' "$2" "$i"; done; }
+
+# _imp <ctx> <count line> <bugs listed> [<line after Summary>...]: an improve report.
+_imp() {
+    local ctx="$1" count="$2" nb="$3"; shift 3
+    printf 'context: %s\nmodel: fable (per-issue)\n\n# Improve findings — 2026-12-14\n\n## Summary\n%s\n\n' "$ctx" "$count"
+    if [ "$#" -gt 0 ]; then printf '%s\n' "$@"; echo; fi
+    echo '### Bugs'; _items "$nb" bug; echo
+    echo '### Unintended side effects'; _items 2 effect; echo
+    echo '### Ambiguities'; _items 1 question
+}
+
+_rej() {  # the last run --separate-stderr rejected: exit 1, nothing on stdout
+    [ "$status" -eq 1 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
+    [ -z "$output" ] || { echo "out=$output" >&2; return 1; }
+}
+
+@test "class improve: a report with its count line passes in either context and prints bugs=B (#929)" {
+    local ctx
+    for ctx in subagent inline; do
+        _imp "$ctx" '14 bugs, 2 side-effects, 1 ambiguity' 14 > "$D/r.md"
+        run --separate-stderr LINT "$D/r.md" "$ctx" --class improve --kind full
+        [ "$status" -eq 0 ] || { echo "$ctx: rc=$status err=$stderr" >&2; false; }
+        [ "$output" = "bugs=14" ]
+    done
+    _imp subagent '1 bug, 1 side-effect, 1 ambiguity' 1 > "$D/r.md"
+    run --separate-stderr LINT "$D/r.md" subagent --class improve --kind full
+    [ "$status" -eq 0 ]
+    [ "$output" = "bugs=1" ]
+    _imp subagent '0 bugs, 2 side-effects, 3 ambiguities' 0 > "$D/r.md"
+    run --separate-stderr LINT "$D/r.md" subagent --class improve --kind full
+    [ "$status" -eq 0 ]
+    [ "$output" = "bugs=0" ]
+}
+
+@test "class improve: no count line, two, or one outside Summary is rejected and prints nothing (#929)" {
+    _imp subagent 'Fourteen bugs found' 14 > "$D/r.md"
+    run --separate-stderr LINT "$D/r.md" subagent --class improve --kind full
+    _rej
+    _imp subagent '2 bugs, 2 side-effects, 1 ambiguity' 2 '2 bugs, 2 side-effects, 1 ambiguity' > "$D/r.md"
+    run --separate-stderr LINT "$D/r.md" subagent --class improve --kind full
+    _rej
+    { _imp subagent 'see below' 2; echo; echo '2 bugs, 2 side-effects, 1 ambiguity'; } > "$D/r.md"
+    run --separate-stderr LINT "$D/r.md" subagent --class improve --kind full
+    _rej
+    { _imp subagent '2 bugs, 2 side-effects, 1 ambiguity' 2; echo '## Summary'; echo '3 bugs, 0 side-effects, 0 ambiguities'; } > "$D/r.md"
+    run --separate-stderr LINT "$D/r.md" subagent --class improve --kind full
+    _rej
+}
+
+@test "class improve: a count/list mismatch is rejected (#929)" {
+    _imp subagent '11 bugs, 2 side-effects, 1 ambiguity' 10 > "$D/r.md"
+    run --separate-stderr LINT "$D/r.md" subagent --class improve --kind full
+    _rej
+    [[ "$stderr" == *"### Bugs"* ]]
+    # Indented continuation lines and nested items are not top-level items.
+    { _imp subagent '2 bugs, 2 side-effects, 1 ambiguity' 2; } | sed 's/^- bug 1: Task 2 breaks here$/&\n  - a nested point\n  more of bug 1/' > "$D/r.md"
+    run --separate-stderr LINT "$D/r.md" subagent --class improve --kind full
+    [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; false; }
+    [ "$output" = "bugs=2" ]
+}
+
+@test "class improve: a count line quoted inside a fence passes (#929)" {
+    { _imp subagent '2 bugs, 2 side-effects, 1 ambiguity' 2; printf '%s\n' '' '```' '9 bugs, 0 side-effects, 0 ambiguities' '```'; } > "$D/r.md"
+    run --separate-stderr LINT "$D/r.md" subagent --class improve --kind full
+    [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; false; }
+    [ "$output" = "bugs=2" ]
+}
+
+@test "class improve: a trailing space rejects, a CR is stripped (#929)" {
+    _imp subagent '2 bugs, 2 side-effects, 1 ambiguity ' 2 > "$D/r.md"
+    run --separate-stderr LINT "$D/r.md" subagent --class improve --kind full
+    _rej
+    _imp subagent '2 bugs, 2 side-effects, 1 ambiguity' 2 | sed 's/$/\r/' > "$D/r.md"
+    sed -i '1,2s/\r$//' "$D/r.md"
+    run --separate-stderr LINT "$D/r.md" subagent --class improve --kind full
+    [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; false; }
+    [ "$output" = "bugs=2" ]
+}
+
+@test "class improve: --kind is mandatory, recheck needs --prev, a misspelt flag or class is refused; usage errors exit 2 with empty stdout (#929)" {
+    _imp subagent '2 bugs, 2 side-effects, 1 ambiguity' 2 > "$D/r.md"
+    local -a legs=(
+        "--class improve"
+        "--class improve --kind recheck"
+        "--class improve --kind bogus"
+        "--class improve --kind full --prev"
+        "--clas improve --kind full"
+        "--class imrpove --kind full"
+        "--class review --kind full"
+        "--class review --prev $D/r.md"
+        "--kind full"
+        "--class improve --kind recheck --prev $D/absent.md"
+        "--class"
+    )
+    local leg
+    for leg in "${legs[@]}"; do
+        # shellcheck disable=SC2086  # the leg's words
+        run --separate-stderr LINT "$D/r.md" subagent $leg
+        [ "$status" -eq 2 ] || { echo "[$leg]: rc=$status err=$stderr" >&2; false; }
+        [ -z "$output" ] || { echo "[$leg]: out=$output" >&2; false; }
+    done
+}
+
+# _prev <B>: a previous full report with B bugs, at $D/prev.md.
+_prev() { _imp subagent "$1 bugs, 1 side-effect, 1 ambiguity" "$1" > "$D/prev.md"; }
+
+# _re <count line> <bugs listed> <ledger line>...: a re-check report at $D/r.md.
+_re() {
+    local count="$1" nb="$2"; shift 2
+    _imp subagent "$count" "$nb" '## Previous bugs' "$@" > "$D/r.md"
+}
+
+_recheck() { run --separate-stderr LINT "$D/r.md" subagent --class improve --kind recheck --prev "$D/prev.md"; }
+
+@test "recheck: a complete ledger passes and B is open plus new (#929)" {
+    _prev 3
+    _re '2 bugs, 0 side-effects, 0 ambiguities' 2 \
+        '- P1: resolved - Task 2 now bounds the copy' \
+        '- P2: open - the test still asserts nothing' \
+        '- P3: resolved' \
+        '- N1: new - the rewritten Task 4 drops the nul terminator'
+    _recheck
+    [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; false; }
+    [ "$output" = "bugs=2" ]
+    # No new bug: no N line.
+    _re '0 bugs, 0 side-effects, 0 ambiguities' 0 '- P1: resolved' '- P2: resolved' '- P3: resolved'
+    _recheck
+    [ "$status" -eq 0 ]
+    [ "$output" = "bugs=0" ]
+}
+
+@test "recheck: a previous bug left out or listed twice, an unknown state, a gap in the N ids, or a count that is not open plus new is rejected (#929)" {
+    _prev 2
+    _re '1 bug, 0 side-effects, 0 ambiguities' 1 '- P1: open'
+    _recheck; _rej                                                     # P2 left out
+    _re '1 bug, 0 side-effects, 0 ambiguities' 1 '- P1: open' '- P2: resolved' '- P2: resolved'
+    _recheck; _rej                                                     # P2 twice
+    _re '1 bug, 0 side-effects, 0 ambiguities' 1 '- P1: open' '- P2: fixed'
+    _recheck; _rej                                                     # unknown state
+    _re '2 bugs, 0 side-effects, 0 ambiguities' 2 '- P1: resolved' '- P2: resolved' '- N1: new' '- N3: new'
+    _recheck; _rej                                                     # a gap in the N ids
+    _re '2 bugs, 0 side-effects, 0 ambiguities' 2 '- P1: open' '- P2: resolved' '- N1: new' '- N2: new'
+    _recheck; _rej                                                     # 2 is not 1 open + 2 new
+    _re '0 bugs, 0 side-effects, 0 ambiguities' 0 '- P1: resolved' '- P2: resolved' '- P3: resolved'
+    _recheck; _rej                                                     # P3 is not a previous bug
+    _re '0 bugs, 0 side-effects, 0 ambiguities' 0 '- P1: resolved' 'and P2 too'
+    _recheck; _rej                                                     # a line that is no ledger line
+    # The ledger must follow Summary directly.
+    { _imp subagent '0 bugs, 0 side-effects, 0 ambiguities' 0; printf '%s\n' '' '## Previous bugs' '- P1: resolved' '- P2: resolved'; } > "$D/r.md"
+    _recheck; _rej
+}
+
+@test "recheck: a previous report without its count line is rejected (#929)" {
+    _imp subagent 'no count here' 2 > "$D/prev.md"
+    _re '0 bugs, 0 side-effects, 0 ambiguities' 0 '- P1: resolved' '- P2: resolved'
+    _recheck; _rej
+    [[ "$stderr" == *prev* ]]
 }
