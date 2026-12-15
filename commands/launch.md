@@ -104,7 +104,7 @@ digits, `.`, `_` and `-`, or starting with `-`, is never put in a command line: 
 3. On the target, it drops the launching session's identity from the
    environment (Claude Code's per-session variables, `DEVAGENT_ACTIVE_*`, the
    unattended and watchdog markers), so none of those reaches the new one. The
-   list names what Claude Code 2.1.339 sets; see "Stated limits".
+   list names what Claude Code 2.1.346 sets; see "Stated limits".
 4. It refuses a Windows target before reading anything there, then reads the
    target's own `config.toml` for the project's `source_dir`, `devdoc_dir` and
    worktree root.
@@ -175,11 +175,12 @@ value from the target is printed with control characters shown as `?`.
 - The pin holds across `claude stop <id>` and `claude attach <id>`: an attached
   session still works its launched issue.
 - `claude stop <id>` ends a session; the next launch then starts.
-- A session left waiting after a phase break reads `done` with a live process
-  on Claude Code 2.1.346 and `blocked` on 2.1.348; a session that finished its
-  work reads `done`. Either stays counted until it is stopped
-  (`claude stop <id>`) or Claude Code ends it for idling. A session waiting on
-  a question reads `blocked` and is counted too.
+- A session left waiting after a phase break has read `done` with a live
+  process (Claude Code 2.1.346 and 2.1.348) and once `blocked` with a live
+  process (2.1.348); a session that finished its work reads `done` with a live
+  process too. A session waiting on a question reads `blocked`. Every one of
+  them is counted until it is stopped (`claude stop <id>`); only the `done`
+  case has been seen to end for idling (below).
 - Idle end (Claude Code 2.1.346): a `done` session with a live process is ended
   after about an hour idle and then reads `done` with no process, so launch no
   longer counts it and a new launch for the tree starts; `claude attach <id>`
@@ -193,6 +194,12 @@ value from the target is printed with control characters shown as `?`.
   `/devagent:next <project> --auto` from the held state.
 - Two launches at the same moment for one project on one machine are not
   serialised: both can pass the busy check.
+- The worktree guard is off only for the launched session, and the busy check
+  keeps other sessions out of the tree only when it runs. After an idle end a
+  new launch starts while the old session can still be attached, and two
+  launches at the same moment can both start: either way two sessions can then
+  edit one checkout. The setting holds across `claude stop` and
+  `claude attach` (recorded on Claude Code 2.1.348).
 - Logouts and reboots: a background session survives the ssh session that
   started it when that logs out. It does not come back by itself after a
   reboot; `claude attach <id>` and `claude respawn` are the ways back, untested
