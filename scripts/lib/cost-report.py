@@ -1540,7 +1540,8 @@ def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | No
     deferred when a filter or printed is given and overhead is not: every session file is
     scanned and replayed first, then a subagent file is read only when its own session charges
     it to a kept pair (printed, else the filters), when any read session launched its id under
-    a kept pair, or when a copy of it (the same copy key) is read for either reason. A file
+    a kept pair, or when a copy of it is read for either reason (copies: files linked by a
+    shared launch id or copy key, read as one group). A file
     not read is never opened, so it is never reported skipped or truncated; under timing its
     launch id still counts as having a subagent file (the presence rule), so a wait on it is
     not main busy. The rows, times and step_times returned, and when deferred the sources,
@@ -1581,10 +1582,23 @@ def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | No
         # here only when START is printed; resolve its pair before this decision when #1053 attributes it.
         want = [[keep(launches.get(i, START)[0]) or i in load_ids for _, i, _ in t.pending]
                 for (t, _), (_, launches, _, _) in zip(tapes, replays)]
-        load_keys = {k for (t, _), w in zip(tapes, want) for (_, _, k), y in zip(t.pending, w) if y}
+        # Copies load together: files that share a launch id or a copy key form one group, read whole.
+        group: dict = {}
+
+        def root(x):
+            while group.setdefault(x, x) != x:
+                x = group[x]
+            return x
+
+        for t, _ in tapes:
+            for _, i, k in t.pending:
+                a, b = root(("key", k)), root(("id", i) if i is not None else ("key", k))
+                if a != b:
+                    group[a] = b
+        load_roots = {root(("key", k)) for (t, _), w in zip(tapes, want) for (_, _, k), y in zip(t.pending, w) if y}
         for (t, _), w in zip(tapes, want):
             for (sub, i, k), y in zip(t.pending, w):
-                if y or k in load_keys:
+                if y or root(("key", k)) in load_roots:
                     _read_sub(sub, i, t, seen, clocks, skipped)
                 elif clocks is not None and i is not None:
                     present.add(i)

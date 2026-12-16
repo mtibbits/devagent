@@ -3839,3 +3839,23 @@ def test_nested_agent_is_skipped_under_a_filter(tmp_path, monkeypatch):
     cr.collect([d], "Issue-4", "alpha", timing=cr.TimeRules(), times=t)
     assert _agent_names(opened) == {"agent-a"}
     assert t[("alpha", "Issue-4")].busy == 1860
+
+
+def test_copies_of_one_launch_under_two_sessions_load_together(monkeypatch):
+    """Final review: B launches a1 under beta/Issue-4; a later session A holds a copy of agent-q (the same
+    launch id and message) but never launches a1, so its own tape charges the copy to START. Under a
+    START-printing filter, A's copy alone must not be read: B's copy claims x1 first, as inline reads do."""
+    d = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "projects" / _cwd_slug()
+    _write(d / "B.jsonl", [*_dispatch("b1", "beta", "Issue-4", 9, "implement", "d1"),
+                           _call("m1", _usage(inp=1), _tool("a1", "Agent", description="x"))], mtime=1_000_000)
+    _write(d / "A.jsonl", [_call("m2", _usage(inp=2))], mtime=2_000_000)
+    for s in ("B", "A"):
+        _subagent(d / f"{s}.jsonl", "agent-q", "a1", [_call("x1", _usage(inp=1_000_000))])
+    opened = _spy_open(monkeypatch)
+    rc, out, err = _main("--transcripts", d, "--issue", NI, "--summary")
+    assert rc == 0, err
+    assert sorted(str(p.relative_to(d)) for p in opened if p.name == "agent-q.jsonl") == [
+        str(Path("A/subagents/agent-q.jsonl")), str(Path("B/subagents/agent-q.jsonl"))]
+    _, every, _ = _main("--transcripts", d, "--summary")
+    assert _line(out, f"{NP}/{NI}:") == _line(every, f"{NP}/{NI}:")
+    assert _line(out, f"{NP}/{NI}:").endswith("subagents 0.0M)")
