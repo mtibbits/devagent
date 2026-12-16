@@ -2376,53 +2376,134 @@ def test_actuals_1_0_file_gives_valid_portfolio_without_new_keys(tmp_path):
 UNAVAILABLE = "actuals are empty"
 
 
-@pytest.mark.parametrize("state, message", [
-    ("missing", "{path} does not exist; actuals are empty; run /devagent:actuals"),
-    ("directory", "{path} could not be read: "),
-    ("torn", "{path} could not be read: "),
-    ("null", "{path} is not a usable actuals document: not a JSON object; actuals are empty; "
-             "run /devagent:actuals"),
-    ("major-2", "{path} is not a usable actuals document: actuals_version 2.0 is not major 1; "
-                "actuals are empty; run /devagent:actuals"),
-    ("newer-minor", "{path} is not a usable actuals document: actuals_version 1.2 is newer than this "
-                    "reader (1.1); actuals are empty; run /devagent:actuals"),
-    ("bad-slot", "{path} is not a usable actuals document: issues[1].actuals.tokens.total: expected number, "
-                 "got string; actuals are empty; run /devagent:actuals"),
-    ("one-project", "{path} is not a usable actuals document: inputs.project is 'alpha': a one-project "
-                    "document; actuals are empty; run /devagent:actuals"),
-    ("8-days", "{path} was generated at 2026-10-28T23:59:59Z, more than 7 days before this document; "
-               "actuals are empty; run /devagent:actuals"),
-])
-def test_actuals_unavailable_states(tmp_path, monkeypatch, capsys, state, message):
-    _, projects = _multi(tmp_path)
-    target = tmp_path / "a" / "actuals.json"
+_UNUSABLE = "actuals.json is not a usable actuals document: {}; actuals are empty; run /devagent:actuals"
+_UNREADABLE = "actuals.json could not be read: {}; actuals are empty"
+_PERMISSION = _UNREADABLE.format("PermissionError: Permission denied")
+_NOT_REGULAR = _UNREADABLE.format("not a regular file")
+# (state, cause, message). A message ending ": " is a prefix: the rest is
+# toolchain text (a JSON or codec error) and must end "; actuals are empty".
+# #1271: expected strings are hand literals, never built from pf.ACTUALS_*.
+UNAVAILABLE_STATES = [
+    ("missing", "missing", "actuals.json does not exist; actuals are empty; run /devagent:actuals"),
+    ("directory", "unreadable", _NOT_REGULAR),
+    ("torn", "unreadable", "actuals.json could not be read: "),
+    ("null", "unusable", _UNUSABLE.format("not a JSON object")),
+    ("major-2", "unusable", _UNUSABLE.format("actuals_version 2.0 is not major 1")),
+    ("newer-minor", "unusable", _UNUSABLE.format("actuals_version 1.2 is newer than this reader (1.1)")),
+    ("bad-slot", "unusable", _UNUSABLE.format("issues[1].actuals.tokens.total: expected number, got string")),
+    ("one-project", "unusable", _UNUSABLE.format("inputs.project is 'alpha': a one-project document")),
+    ("8-days", "stale", "actuals.json was generated at 2026-10-28T23:59:59Z, more than 7 days before this "
+                        "document; actuals are empty; run /devagent:actuals"),
+    ("stat-denied", "unreadable", _PERMISSION),
+    ("read-oserror", "unreadable", _PERMISSION),
+    ("non-utf8", "unreadable", "actuals.json could not be read: "),
+    ("duplicate-key", "unreadable", _UNREADABLE.format("duplicate key 'a'")),
+    pytest.param("fifo", "unreadable", _NOT_REGULAR,
+                 marks=pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no os.mkfifo on this host")),
+    ("dangling-symlink", "unreadable", _NOT_REGULAR),
+]
+
+
+def _unavailable_causes(doc):
+    return [r.get("cause", "<absent>") for r in doc["parse_report"] if r["kind"] == "actuals_unavailable"]
+
+
+def _fail_read(monkeypatch, target):
+    """pathlib.Path.read_bytes raises PermissionError for this one path (after a stat that succeeds)."""
+    deny = os.path.normcase(os.path.abspath(str(target)))
+    real = Path.read_bytes
+
+    def fake(self):
+        if os.path.normcase(os.path.abspath(os.fspath(self))) == deny:
+            raise PermissionError(13, "Permission denied", os.fspath(self))
+        return real(self)
+    monkeypatch.setattr(Path, "read_bytes", fake)
+
+
+def _make_state(tmp_path, monkeypatch, state, target):
     bad = _actuals()
     bad["issues"][1]["actuals"]["tokens"]["total"] = "30"
-    body = {"directory": None, "torn": '{"actuals_version": "1.0", ', "null": "null",
+    body = {"torn": '{"actuals_version": "1.0", ', "null": "null",
             "major-2": _actuals(actuals_version="2.0"), "newer-minor": _actuals(actuals_version="1.2"),
             "bad-slot": bad, "one-project": _actuals(inputs={"archive": None, "hosts": [], "project": "alpha"}),
-            "8-days": _actuals(at="2026-10-28T23:59:59Z")}
+            "8-days": _actuals(at="2026-10-28T23:59:59Z"), "duplicate-key": '{"a": 1, "a": 2}'}
     if state == "directory":
         target.mkdir(parents=True)
+    elif state == "fifo":
+        target.parent.mkdir(parents=True)
+        os.mkfifo(target)
+    elif state == "dangling-symlink":
+        target.parent.mkdir(parents=True)
+        try:
+            target.symlink_to(target.parent / "nowhere.json")
+        except OSError as e:
+            pytest.skip(f"cannot make a symlink here: {e}")
+    elif state == "non-utf8":
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b"\xff")
+    elif state in ("stat-denied", "read-oserror"):
+        _write_actuals(target, _actuals())   # readable content; the OS error must still win
+        (_deny if state == "stat-denied" else _fail_read)(monkeypatch, target)
     elif state != "missing":
         _write_actuals(target, body[state])
+
+
+@pytest.mark.parametrize("state, cause, message", UNAVAILABLE_STATES,
+                         ids=[(r.values if hasattr(r, "values") else r)[0] for r in UNAVAILABLE_STATES])
+def test_actuals_unavailable_states(tmp_path, monkeypatch, capsys, state, cause, message):
+    _, projects = _multi(tmp_path)
+    target = tmp_path / "a" / "actuals.json"
+    _make_state(tmp_path, monkeypatch, state, target)
     path = str(target)
     doc = pf.build_document(projects, GENERATED_AT, path)
     assert all(v is None for v in _slots(doc).values()) and len(_slots(doc)) == 16
     assert all(p["actuals"] is None for p in doc["projects"]) and doc["actuals"] is None
     got = _unavailable(doc)
     assert [p for p, _, _ in got] == CONFIG_ORDER   # one per project, in config order
-    expected = message.format(path=path)
+    assert _unavailable_causes(doc) == [cause] * len(CONFIG_ORDER)
     for _, line, text in got:
         assert line is None
-        assert text == expected if not expected.endswith(": ") else (
-            text.startswith(expected) and text.endswith("; actuals are empty") and "\n" not in text)
+        if message.endswith(": "):
+            assert text.startswith(message) and text.endswith("; actuals are empty") and "\n" not in text, text
+            detail = text[len(message):]
+            assert not detail.startswith(("JSONDecodeError:", "UnicodeDecodeError:", "DocumentError")), text
+        else:
+            assert text == message
+        assert path not in text and str(target.parent) not in text and str(tmp_path) not in text
     assert pf._self_check(doc) is None
     root = tmp_path / "multi"
     _manifest(monkeypatch, [(n, str(root / n)) for n in ("alpha", "beta")], actuals=path)
     out = tmp_path / "out" / "p.json"
     assert pf.main(["build", "--out", str(out)]) == pf.EXIT_OK
     capsys.readouterr()
+
+
+def test_actuals_causes_cover_every_branch():
+    """B6: the causes the state rows expect are exactly pf.ACTUALS_CAUSES."""
+    rows = [r.values if hasattr(r, "values") else r for r in UNAVAILABLE_STATES]
+    assert {cause for _, cause, _ in rows} == set(pf.ACTUALS_CAUSES)
+
+
+def test_actuals_no_cause_when_available_or_not_wired(tmp_path):
+    """AC2: a usable file, or no actuals at all (ready), gives no cause anywhere."""
+    _, projects = _multi(tmp_path)
+    path = _write_actuals(tmp_path / "a" / "actuals.json", _actuals())
+    for doc in (pf.build_document(projects, GENERATED_AT, path),
+                pf.build_document(projects, GENERATED_AT, None)):
+        assert len(doc["parse_report"]) >= 10   # a thinned fixture must fail, not pass vacuously
+        assert _keys_named(doc["parse_report"], "cause") == 0
+        assert pf._self_check(doc) is None
+
+
+def test_actuals_cause_only_on_actuals_entries(tmp_path):
+    """AC3: in a mixed report only actuals_unavailable carries cause."""
+    _, projects = _multi(tmp_path)
+    doc = pf.build_document(projects, GENERATED_AT, str(tmp_path / "a" / "actuals.json"))
+    report = doc["parse_report"]
+    others = [r for r in report if r["kind"] != "actuals_unavailable"]
+    assert len({r["kind"] for r in others}) >= 5
+    assert not any("cause" in r for r in others)
+    assert _unavailable_causes(doc) == ["missing"] * len(CONFIG_ORDER)
 
 
 @pytest.mark.parametrize("at", ["2026-10-30T00:00:00Z", "2026-11-06T01:00:00Z"], ids=["7-days", "future-1h"])
@@ -2532,9 +2613,11 @@ def test_actuals_with_a_lone_surrogate_is_unusable_not_a_crash(tmp_path, monkeyp
     assert pf.main(["build", "--out", str(out)]) == pf.EXIT_OK
     capsys.readouterr()
     doc = json.loads(out.read_bytes().decode("utf-8"))
-    assert _unavailable(doc) == [("alpha", None, f"{path} is not a usable actuals document: a string is not "
+    assert _unavailable(doc) == [("alpha", None, "actuals.json is not a usable actuals document: a string is not "
                                                  "valid UTF-8 (a lone surrogate); actuals are empty; run "
                                                  "/devagent:actuals")]
+    assert _unavailable_causes(doc) == ["unusable"]
+    assert str(path) not in _unavailable(doc)[0][2]
     assert doc["actuals"] is None
 
 

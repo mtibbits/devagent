@@ -1184,50 +1184,58 @@ def _build_read_project(name: str, devdoc: Path, text: str, next_id, report,
 
 # --- actuals (#735) ---------------------------------------------------------------
 
-ACTUALS_MISSING = "{path} does not exist; actuals are empty; run /devagent:actuals"
-ACTUALS_UNREADABLE = "{path} could not be read: {detail}; actuals are empty"
-ACTUALS_UNUSABLE = "{path} is not a usable actuals document: {detail}; actuals are empty; run /devagent:actuals"
-ACTUALS_STALE = ("{path} was generated at {at}, more than {days} days before this document; "
+ACTUALS_MISSING = "actuals.json does not exist; actuals are empty; run /devagent:actuals"
+ACTUALS_UNREADABLE = "actuals.json could not be read: {detail}; actuals are empty"
+ACTUALS_UNUSABLE = "actuals.json is not a usable actuals document: {detail}; actuals are empty; run /devagent:actuals"
+ACTUALS_STALE = ("actuals.json was generated at {at}, more than {days} days before this document; "
                  "actuals are empty; run /devagent:actuals")
+# #1271: the cause each read_actuals branch reports; docs/portfolio-schema.md "Actuals" lists them.
+ACTUALS_CAUSES = ("missing", "unreadable", "unusable", "stale")
+CAUSE_MISSING, CAUSE_UNREADABLE, CAUSE_UNUSABLE, CAUSE_STALE = ACTUALS_CAUSES
 
 
 def _one_line(text: str) -> str:
     return " ".join(str(text).split())
 
 
-def read_actuals(path: str, generated_at: str) -> tuple[dict | None, str | None]:
-    """(the actuals document, None) when it is usable, else (None, why): the
-    actuals_unavailable message. Never raises; reads one file, opens nothing
-    that is not a regular file, and starts no process."""
+def read_actuals(path: str, generated_at: str) -> tuple[dict | None, str | None, str | None]:
+    """(the actuals document, None, None) when it is usable, else (None, cause,
+    why): the actuals_unavailable cause (a member of ACTUALS_CAUSES) and
+    message, picked by the same branch. The message names neither the actuals
+    file's path nor the devagent home (#1271). Never raises; reads one file,
+    opens nothing that is not a regular file, and starts no process."""
     state, detail = _regular_file(path)
     if state == "absent":
-        return None, ACTUALS_MISSING.format(path=path)
+        return None, CAUSE_MISSING, ACTUALS_MISSING
     if state != "regular":
-        return None, ACTUALS_UNREADABLE.format(path=path, detail=detail)
+        return None, CAUSE_UNREADABLE, ACTUALS_UNREADABLE.format(detail=detail)
     try:
         doc = pc.read_document(path)
     except pc.DocumentError as e:
-        return None, ACTUALS_UNREADABLE.format(path=path, detail=_one_line(e.__cause__ or e))
+        c = e.__cause__ or e
+        # An OSError's text names the path; JSON, codec and recursion errors do not.
+        detail = _err_detail(c) if isinstance(c, OSError) else _one_line(c)
+        return None, CAUSE_UNREADABLE, ACTUALS_UNREADABLE.format(detail=detail)
     why = pc.actuals_usable(doc)
     if why is not None:
-        return None, ACTUALS_UNUSABLE.format(path=path, detail=_one_line(why))
+        return None, CAUSE_UNUSABLE, ACTUALS_UNUSABLE.format(detail=_one_line(why))
     at = doc["generated_at"]
     age = (datetime.strptime(generated_at, pc.ACTUALS_STAMP_FORMAT)
            - datetime.strptime(at, pc.ACTUALS_STAMP_FORMAT))
     if age > timedelta(days=pc.ACTUALS_STALE_DAYS):
-        return None, ACTUALS_STALE.format(path=path, at=at, days=pc.ACTUALS_STALE_DAYS)
-    return doc, None
+        return None, CAUSE_STALE, ACTUALS_STALE.format(at=at, days=pc.ACTUALS_STALE_DAYS)
+    return doc, None, None
 
 
 def apply_actuals(out: list[dict], path: str, generated_at: str, report_for) -> dict | None:
     """Copy the file's objects into every IssueEntry slot and project field
     (null where it has no row, or everywhere when it is unavailable, with one
     actuals_unavailable entry per project); return the top-level object."""
-    doc, why = read_actuals(path, generated_at)
+    doc, cause, why = read_actuals(path, generated_at)
     issues, fields = {}, {}
     if doc is None:
         for p in out:
-            report_for(p["project"])(None, "actuals_unavailable", why)
+            report_for(p["project"])(None, "actuals_unavailable", why, cause=cause)
     else:
         issues = {(r["project"], r["issue"]): r["actuals"] for r in doc["issues"]}
         fields = {r["project"]: r["actuals"] for r in doc["projects"]}
@@ -1253,9 +1261,13 @@ def build_document(projects: list[ProjectInput], generated_at: str, actuals: str
     entries: list[dict] = []
 
     def report_for(project: str):
-        def report(line: int | None, kind: str, message: str) -> None:
-            entries.append({"project": project, "source_line": line, "kind": kind,
-                            "message": message})
+        def report(line: int | None, kind: str, message: str, cause: str | None = None) -> None:
+            # #1271: cause only when given (actuals_unavailable); absent, never null,
+            # on every other kind. I18 catches an actuals_unavailable without it.
+            entry = {"project": project, "source_line": line, "kind": kind, "message": message}
+            if cause is not None:
+                entry["cause"] = cause
+            entries.append(entry)
         return report
 
     out: list[dict] = []
