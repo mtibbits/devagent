@@ -7272,6 +7272,9 @@ Since schema 1.4 (#963) the producer also reads each project's state file,
 keys: each IssueEntry carries `parked` (null when the file cannot be read,
 with one `state_unreadable` report entry) and `stuck.kind`, the STUCK header's
 kind by `stuck_kind`'s rule.
+Since schema 1.5 (#1281) an issue's `actuals` slot may also carry
+`time.kinds` and `tokens.by_model`, copied from an actuals file at
+`actuals_version` 1.1 (§13.6).
 
 #727 fills the readiness fields (`ready`, `ready_via_parent_row`,
 `depends_on[].resolved`) by the rule in `commands/portfolio.md`, whose rule 1
@@ -7431,8 +7434,10 @@ draft; the command doc gives the Bash call the longest tool timeout
 (`scripts/actuals.sh`, core `scripts/lib/actuals.py`) builds one versioned JSON
 document, `<devagent_home>/actuals.json`, that joins per `(project, issue)` what
 `cost-report.sh` charges (tokens in input-token equivalents with raw per-model
-counts beside them, agent and operator time, the sessions they came from) with
-the rows `milestones.sh --all --json` reports (§13.5). It reuses both producers'
+counts beside them and, since `actuals_version` 1.1 (#1281), weighted
+per-model totals on issue rows; agent and operator time, with an issue's agent
+busy time by kind; the sessions they came from) with the rows
+`milestones.sh --all --json` reports (§13.5). It reuses both producers'
 machine output: one cost-report `collect()` pass, read as the same row
 objects cost-report's `--json` prints, and one milestones run per project (up
 to 6 at once).
@@ -7450,7 +7455,8 @@ each row's object unchanged into the matching slot and field, and when the
 file is missing, unreadable, unusable or more than 7 days older than the
 document it leaves them null with one `actuals_unavailable` entry per project.
 Cleanup refreshes the file inside its `[archive]` gate: an age check against
-`[archive].actuals_max_age_hours` (default 24, at most 168), and when stale a
+`[archive].actuals_max_age_hours` (default 24, at most 168) or an
+`actuals_version` below the writer's (#1281), and when stale a
 detached `actuals.sh --if-stale` it does not wait for; the next close warns
 once when that run failed, timed out, or wrote a document missing a source the
 file it replaced had (a tracker outage; exit 4). The rebuild's files sit beside

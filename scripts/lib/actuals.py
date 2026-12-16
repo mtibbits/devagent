@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """actuals.py — #735. Build the per-issue actuals document: cost-report's tokens,
 time and overhead joined with milestones.sh's dated events, per (project, issue),
-in one versioned, deterministic JSON file the portfolio reads.
+in one versioned, deterministic JSON file the portfolio reads. Since
+actuals_version 1.1 (#1281) each issue row's time also has `kinds` (busy seconds
+per cost-report --time kind, main/subagents) and its tokens `by_model` (weighted
+tokens per raw row's model); overhead and unassigned rows are unchanged.
 
     actuals.py preflight [--archive DIR] [--project P] [--out PATH | --stdout] [--if-stale]
     actuals.py build     [--archive DIR] [--project P] [--out PATH | --stdout]
@@ -22,7 +25,8 @@ when every file in it is still live. A source that cannot be read is a `sources`
 row, never a failure.
 
 preflight exits 0 go, 3 fresh (--if-stale: <devagent_home>/actuals.json is a
-usable document younger than [archive].actuals_max_age_hours), 1 the config
+usable document written at this actuals_version and younger than
+[archive].actuals_max_age_hours), 1 the config
 cannot be read, 2 refused (--archive not a directory, an --out under a
 project's dir or inside a git work tree, a refused actuals_max_age_hours).
 build exits 0 written or printed, 1 or 2 likewise; nothing is written on 1 or 2.
@@ -107,7 +111,8 @@ def _now() -> datetime:
 
 
 def gate() -> int:
-    """--if-stale: EXIT_FRESH when the default file is usable and 0 <= age < max age, else EXIT_GO."""
+    """--if-stale: EXIT_FRESH when the default file is usable, written at this writer's actuals_version
+    (an older one is stale), and 0 <= age < max age; else EXIT_GO."""
     try:
         table = at.load_table(at.config_path())
     except at.Refusal as e:
@@ -125,6 +130,8 @@ def gate() -> int:
         return EXIT_GO
     if pc.actuals_usable(doc) is not None:
         return EXIT_GO
+    if pc.parse_version(doc["actuals_version"]) < pc.parse_version(ACTUALS_VERSION):
+        return EXIT_GO   # #1281: written by an older writer, so it lacks this minor's fields
     stamp = datetime.strptime(doc["generated_at"], STAMP).replace(tzinfo=timezone.utc)
     age = (_now() - stamp).total_seconds()
     return EXIT_FRESH if 0 <= age < hours * 3600 else EXIT_GO
@@ -317,6 +324,19 @@ def _tokens(o: dict) -> dict:
     return {k: o[k] for k in TOKEN_KEYS}
 
 
+def _kinds(o: dict) -> dict:
+    """busy_by_kind_s ({"main": {kind: s}, "subagents": {kind: s}}) as {kind: {"main": s, "subagents": s}},
+    every cr.KINDS kind, values unchanged (#1281)."""
+    b = o["busy_by_kind_s"]
+    return {k: {"main": b["main"][k], "subagents": b["subagents"][k]} for k in cr.KINDS}
+
+
+def _by_model(raw: list) -> dict:
+    """Each raw row's model to its weighted total (cost-report's weighted(), rounded to 2 decimals like
+    every figure; #1281)."""
+    return {r["model"]: round(cr.weighted([r[c] for c in cr.RAW_CLASSES]), 2) for r in raw}
+
+
 def build_document(archive: Path | None, project: str | None, env: Mapping) -> dict:
     """The actuals document (see docs/portfolio-schema.md, "Actuals", for the slot shapes)."""
     src = Sources()
@@ -340,7 +360,9 @@ def build_document(archive: Path | None, project: str | None, env: Mapping) -> d
         key = (o["project"], o["issue"])
         if key == NO_PAIR:
             continue   # its calls are the overhead and unassigned rows
-        issues[key] = {"sessions": o["sources"], "time": {k: o[k] for k in TIME_KEYS}, "tokens": _tokens(o)}
+        issues[key] = {"sessions": o["sources"],
+                       "time": {**{k: o[k] for k in TIME_KEYS}, "kinds": _kinds(o)},
+                       "tokens": {**_tokens(o), "by_model": _by_model(o["raw"])}}
     for key in events:
         issues.setdefault(key, {"sessions": [], "time": None, "tokens": None})
     for key, a in issues.items():

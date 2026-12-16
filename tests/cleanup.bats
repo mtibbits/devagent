@@ -1263,13 +1263,18 @@ _archive_cfg() {
         >> "$HOME/.claude/devagent/config.toml"
 }
 
-# _actuals_file <hours-ago>: a usable all-projects actuals.json that old.
+# _actuals_file <hours-ago> [actuals_version]: the version defaults to the
+# reader's own (ACTUALS_READER), so a freshness test is not a version test (#1281).
 _actuals_file() {
-    python3 - "$HOME/.claude/devagent/actuals.json" "$1" <<'PY'
+    local version="${2:-}"
+    [ -n "$version" ] ||
+        version="$(sed -n 's/^ACTUALS_READER = "\(.*\)"$/\1/p' "$DEVAGENT_ROOT/scripts/lib/portfolio-check.py")"
+    python3 - "$HOME/.claude/devagent/actuals.json" "$1" "$version" <<'PY'
 import json, sys
 from datetime import datetime, timedelta, timezone
+version = sys.argv[3]
 at = (datetime.now(timezone.utc) - timedelta(hours=float(sys.argv[2]))).strftime("%Y-%m-%dT%H:%M:%SZ")
-doc = {"actuals_version": "1.0", "generated_at": at, "inputs": {"archive": None, "hosts": [], "project": None},
+doc = {"actuals_version": version, "generated_at": at, "inputs": {"archive": None, "hosts": [], "project": None},
        "issues": [], "projects": [], "unassigned": [], "sources": [],
        "time_rule": {"attention_cap_s": 900.0, "idle_gap_s": 300.0, "tool_gap_s": 3600.0}}
 open(sys.argv[1], "w").write(json.dumps(doc))
@@ -1290,6 +1295,24 @@ _stamp() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["gene
     [[ "$output" != *"actuals"* ]]
     [ ! -e "$HOME/.claude/devagent/actuals-rebuild.pid" ]
     [ "$(sha256sum "$HOME/.claude/devagent/actuals.json")" = "$before" ]
+}
+
+@test "cleanup.sh rebuilds a fresh actuals.json written at an older actuals_version (#1281)" {
+    _seed_transcript
+    _stub_backends
+    _archive_cfg
+    _actuals_file 1 1.0
+    run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    [ "$(grep -c '^cleanup.sh: rebuilding actuals.json in the background (log: ' <<<"$output")" -eq 1 ]
+    _wait_rebuild
+    # the rebuild ran and replaced the 1.0 file with one at the reader's version
+    # (its status is 4 here: the stubs lack sources the 1.0 fixture did not list)
+    grep -q "^actuals: wrote $HOME/.claude/devagent/actuals.json (" "$HOME/.claude/devagent/actuals-rebuild.log"
+    local want
+    want="$(sed -n 's/^ACTUALS_READER = "\(.*\)"$/\1/p' "$DEVAGENT_ROOT/scripts/lib/portfolio-check.py")"
+    [ -n "$want" ]
+    [ "$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["actuals_version"])' "$HOME/.claude/devagent/actuals.json")" = "$want" ]
 }
 
 @test "cleanup.sh rebuilds actuals.json in the background when it is missing, and when it is older (#735)" {

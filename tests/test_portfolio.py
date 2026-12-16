@@ -316,7 +316,7 @@ def _example():
 
 
 def test_schema_version_matches_live_schema():
-    assert pf.SCHEMA_VERSION == pf.pc.load_schema()["version"] == "1.4"
+    assert pf.SCHEMA_VERSION == pf.pc.load_schema()["version"] == "1.5"
 
 
 def test_compat_both_directions():
@@ -2041,7 +2041,7 @@ def test_platform_kept_as_written_not_unknown(tmp_path):
         assert node["meta_unknown_keys"] == []
     assert [r for r in doc["parse_report"] if "platform" in r["message"]] == []
     assert _report_of(doc, "unknown_meta_key") == []
-    assert doc["schema_version"] == "1.4"
+    assert doc["schema_version"] == "1.5"
     assert pf.pc.check(doc) == []
     assert pf.invariant_violations(doc) == []
 
@@ -2340,6 +2340,39 @@ def test_actuals_fill_slots_and_project_field(tmp_path):
     assert pf._self_check(doc) is None
 
 
+KINDS_1_1 = {k: {"main": 1.0, "subagents": 0.5} for k in ("model", "tests", "ci", "devagent", "git", "agents",
+                                                           "other")}
+
+
+def test_actuals_1_1_fields_copied_unchanged(tmp_path):
+    """#1281: an actuals_version 1.1 row's time.kinds and tokens.by_model reach the slot unchanged."""
+    _, projects = _multi(tmp_path)
+    row = _slot(10.0)
+    row["time"] = {**row["time"], "kinds": KINDS_1_1}
+    row["tokens"] = {**row["tokens"], "by_model": {"m": 10.0}}
+    file_doc = _actuals(actuals_version="1.1")
+    file_doc["issues"][0]["actuals"] = row
+    path = _write_actuals(tmp_path / "a" / "actuals.json", file_doc)
+    doc = pf.build_document(projects, GENERATED_AT, path)
+    assert _slots(doc)[("alpha", "Issue-1")] == row
+    assert doc["actuals"]["actuals_version"] == "1.1"
+    assert _unavailable(doc) == []
+    assert pf._self_check(doc) is None
+    assert doc["schema_version"] == "1.5"
+
+
+def test_actuals_1_0_file_gives_valid_portfolio_without_new_keys(tmp_path):
+    """#1281: a 1.0 file still gives a valid 1.5 document, and no slot gains kinds or by_model."""
+    _, projects = _multi(tmp_path)
+    path = _write_actuals(tmp_path / "a" / "actuals.json", _actuals())
+    doc = pf.build_document(projects, GENERATED_AT, path)
+    assert pf._self_check(doc) is None and _unavailable(doc) == []
+    filled = [v for v in _slots(doc).values() if v is not None]
+    assert len(filled) >= 3
+    for slot in filled:
+        assert "kinds" not in (slot["time"] or {}) and "by_model" not in (slot["tokens"] or {})
+
+
 UNAVAILABLE = "actuals are empty"
 
 
@@ -2351,8 +2384,8 @@ UNAVAILABLE = "actuals are empty"
              "run /devagent:actuals"),
     ("major-2", "{path} is not a usable actuals document: actuals_version 2.0 is not major 1; "
                 "actuals are empty; run /devagent:actuals"),
-    ("newer-minor", "{path} is not a usable actuals document: actuals_version 1.1 is newer than this "
-                    "reader (1.0); actuals are empty; run /devagent:actuals"),
+    ("newer-minor", "{path} is not a usable actuals document: actuals_version 1.2 is newer than this "
+                    "reader (1.1); actuals are empty; run /devagent:actuals"),
     ("bad-slot", "{path} is not a usable actuals document: issues[1].actuals.tokens.total: expected number, "
                  "got string; actuals are empty; run /devagent:actuals"),
     ("one-project", "{path} is not a usable actuals document: inputs.project is 'alpha': a one-project "
@@ -2366,7 +2399,7 @@ def test_actuals_unavailable_states(tmp_path, monkeypatch, capsys, state, messag
     bad = _actuals()
     bad["issues"][1]["actuals"]["tokens"]["total"] = "30"
     body = {"directory": None, "torn": '{"actuals_version": "1.0", ', "null": "null",
-            "major-2": _actuals(actuals_version="2.0"), "newer-minor": _actuals(actuals_version="1.1"),
+            "major-2": _actuals(actuals_version="2.0"), "newer-minor": _actuals(actuals_version="1.2"),
             "bad-slot": bad, "one-project": _actuals(inputs={"archive": None, "hosts": [], "project": "alpha"}),
             "8-days": _actuals(at="2026-10-28T23:59:59Z")}
     if state == "directory":

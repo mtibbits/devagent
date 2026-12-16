@@ -1,4 +1,4 @@
-# Portfolio document schema (v1.4)
+# Portfolio document schema (v1.5)
 
 The portfolio document is one generated JSON file that describes every
 configured project: its WBS nodes, the issues those nodes name, and a
@@ -109,6 +109,7 @@ declaring its properties.
 - `1.3` (#735): defines the `projects[].issues[].actuals` slot and adds the
   optional `projects[].actuals` and top-level `actuals` objects.
 - `1.4` (#963): adds optional `projects[].issues[].parked` and `projects[].issues[].stuck.kind`, and version rule 7.
+- `1.5` (#1281): adds optional `projects[].issues[].actuals.time.kinds` and `projects[].issues[].actuals.tokens.by_model`.
 
 ## Field reference
 
@@ -295,7 +296,7 @@ not given the file (`portfolio.sh ready` builds without it). A slot whose
 issue the file has no row for is null too.
 
 The file has its own `actuals_version` (MAJOR.MINOR, under the version rules
-above). This reader takes minors up to its own (`1.0`); a newer minor is an
+above). This reader takes minors up to its own (`1.1`); a newer minor is an
 unusable file, not one read with fields ignored. An `actuals_version` minor
 ships with a portfolio schema minor.
 
@@ -305,9 +306,18 @@ Shared shapes, at each place they appear (`<P>` is the path of the holder):
   `total` = `main` + `subagents`, the headline) and `raw`, one object per
   `message.model` sorted by model, with integer ≥ 0 counts `input`,
   `cache_read`, `cache_write_5m`, `cache_write_1h` and `output` (`(unknown)`
-  when a call named no model). Null when no call was charged.
+  when a call named no model). Null when no call was charged. An issue slot's
+  Tokens may also carry `by_model` (1.5, #1281); overhead and unassigned
+  Tokens do not.
 - **Session** (`<P>.sessions[]`): `host` (the archive partition, `local` for a
   live dir), `cwd_slug` (the transcript dir name) and `session`, all strings.
+
+Since schema 1.5 (#1281, `actuals_version` 1.1) an issue slot may carry
+`time.kinds` and `tokens.by_model` (rows below; absent, even in a 1.5
+document, when copied from an older actuals file). The `kinds`
+`devagent`/`other` split is version-dependent (`devagent` is matched against
+the running plugin's `scripts/` tree, so a rebuild over old transcripts after
+a script is renamed or removed moves its waits to `other`).
 
 | Path | Type | Req | Meaning |
 |---|---|---|---|
@@ -318,7 +328,13 @@ Shared shapes, at each place they appear (`<P>` is the path of the holder):
 | `projects[].issues[].actuals.milestones[].source` | string | req | Where it was read, as milestones.sh reports it: the issue's tracker URL, the MR's URL (its ref when the backend gives none), or the checklist line as `<issue-dir>/checklist.md:<line>`. |
 | `projects[].issues[].actuals.sessions` | array | req | The sessions the figures came from; `[]` when none. |
 | `projects[].issues[].actuals.time` | object\|null | req | Seconds under `actuals.json`'s `time_rule` (read it there; the portfolio does not copy it): `agent_busy_s`, `agent_wall_s` (the headline), `operator_s` (numbers ≥ 0), and the integer counts `operator_events`, `returns_after_absence`, `fallback_events`. Null when the issue has no transcript calls. |
-| `projects[].issues[].actuals.tokens` | Tokens | req | The issue's token cost. |
+| `projects[].issues[].actuals.time.kinds` | object | opt | Added in 1.5 (#1281): busy seconds per kind of `cost-report --time` (#1167), one key per kind cost-report defines (`model`, `tests`, `ci`, `devagent`, `git`, `agents`, `other`), each present and 0 when none. The set is open: a reader ignores a kind name it does not know. Absent in a slot copied from an actuals file below `actuals_version` 1.1: not measured, never 0. |
+| `projects[].issues[].actuals.time.kinds{}` | object | — | One kind: its busy seconds in the main session and in subagents, values unchanged from cost-report's `busy_by_kind_s`. |
+| `projects[].issues[].actuals.time.kinds{}.main` | number ≥ 0 | req | Seconds in the main session. |
+| `projects[].issues[].actuals.time.kinds{}.subagents` | number ≥ 0 | req | Seconds in subagents. |
+| `projects[].issues[].actuals.tokens` | Tokens | req | The issue's token cost; an issue slot's Tokens may also carry `by_model`. |
+| `projects[].issues[].actuals.tokens.by_model` | object | opt | Added in 1.5 (#1281), issue slots only: each `raw` row's model to that row's weighted total (cost-report's weights, the same for every model: a share of weighted tokens, not of cost). Sums to `total` to rounding. Absent in a slot copied from an actuals file below `actuals_version` 1.1: not measured, never 0. |
+| `projects[].issues[].actuals.tokens.by_model{}` | number ≥ 0 | — | One model's weighted tokens, rounded to 2 decimals. |
 | `projects[].actuals.overhead` | object\|null | req | Calls with no issue that the cost report placed on this project; null when none. |
 | `projects[].actuals.overhead.rules` | object | req | Calls placed per rule: `projects[].actuals.overhead.rules.hint` (a session hint naming the project) and `projects[].actuals.overhead.rules.cwd` (the call's working directory under one of its dirs), integers ≥ 0. |
 | `projects[].actuals.overhead.sessions` | array | req | Sessions. |
@@ -359,14 +375,21 @@ milestones source was missing and that no transcript call was charged to.
   ],
   "time": {
     "agent_busy_s": 5400.0, "agent_wall_s": 4980.5, "fallback_events": 0,
-    "operator_events": 12, "operator_s": 610.0, "returns_after_absence": 2
+    "operator_events": 12, "operator_s": 610.0, "returns_after_absence": 2,
+    "kinds": {
+      "agents": {"main": 0.0, "subagents": 0.0}, "ci": {"main": 0.0, "subagents": 0.0},
+      "devagent": {"main": 300.0, "subagents": 0.0}, "git": {"main": 100.0, "subagents": 0.0},
+      "model": {"main": 3000.0, "subagents": 900.0}, "other": {"main": 500.0, "subagents": 0.0},
+      "tests": {"main": 600.0, "subagents": 0.0}
+    }
   },
   "tokens": {
     "main": 1700000.0, "subagents": 329120.0, "total": 2029120.0,
     "raw": [
       {"cache_read": 15800000, "cache_write_1h": 120000, "cache_write_5m": 0,
        "input": 3120, "model": "claude-opus-5-5", "output": 41200}
-    ]
+    ],
+    "by_model": {"claude-opus-5-5": 2029120.0}
   }
 }
 ```
@@ -470,7 +493,7 @@ one per line, prefixed `portfolio-check: `. stdout stays silent.
 | `0` | Valid. At a newer minor, also prints "document is schema X, newer than this reader's Y; fields this reader does not know are ignored". |
 | `1` | Invalid: not a JSON object, not a portfolio document, a malformed `schema_version`, or structural errors. |
 | `2` | Could not run: a usage error, an unreadable file, input that is not strict JSON, or a schema load error. |
-| `3` | Unsupported major version. The message names both versions: `unsupported portfolio schema_version "2.0": this reader supports major 1 (schema 1.4)`. |
+| `3` | Unsupported major version. The message names both versions: `unsupported portfolio schema_version "2.0": this reader supports major 1 (schema 1.5)`. |
 
 Structural errors name a JSONPath-like location, such as
 `$.projects[0].nodes[2].est.class: 'quantity' is not one of ...`,

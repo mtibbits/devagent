@@ -536,8 +536,10 @@ PY
   row="$(_q "$DA_HOME/actuals.json" 'json.dumps(next(r for r in d["issues"] if (r["project"], r["issue"]) == ("alpha", "Issue-1"))["actuals"], sort_keys=True)')"
   [ "$slot" = "$row" ]
   [[ "$slot" == *'"total": 12.0'* ]]
+  [[ "$slot" == *'"by_model": {"claude-a": 12.0}'* ]]
+  [[ "$slot" == *'"kinds": {'* ]]
   [ "$(_q "$T/p.json" 'sum(1 for r in d["parse_report"] if r["kind"] == "actuals_unavailable")')" -eq 0 ]
-  [ "$(_q "$T/p.json" 'd["actuals"]["actuals_version"]')" = "1.0" ]
+  [ "$(_q "$T/p.json" 'd["actuals"]["actuals_version"]')" = "1.1" ]
 }
 
 # --- #963: devagent state, parked and stuck.kind ---------------------------------
