@@ -156,21 +156,19 @@ Each item links the first published release that has it.
 
 These are directions, not promises.
 
-- **Safer shared queues.** Coming: screening of an issue's text before it can
-  steer devagent, and limits on what it can make devagent write or push.
-- **Fewer stops on long runs.** Coming: standing answers for the questions that
-  keep recurring, so an unattended run can hold, tell you, and carry on.
-- **Forecasts you can score.** Coming: estimates compared with what the work
-  really cost, and completion forecasts for a project.
+- **Safer shared queues.** Coming: limits on what an issue's text can make
+  devagent write or push.
+- **Fewer stops on long runs.** Coming: standing answers for more of the
+  questions that keep recurring, so an unattended run carries on instead of
+  stopping to ask.
+- **Forecasts you can score.** Coming: a likely and a cautious completion date
+  for each project, each recorded and later compared with what happened.
 - **Parallel lanes.** Coming: one command to give a second issue of the same
   project its own worktree and session, with every step working in that tree.
 - **PowerShell projects.** Coming: first-class analysis for PowerShell code.
 - **Issues that carry their own plan.** Coming: on trackers you opt in, the
   issue becomes the one place its dependencies, parent, estimate and model
   tiers are kept, and the work breakdown copies them from there.
-- **Work across your machines.** Coming: one command to start a background
-  session on an issue on any of your machines, with the sessions that are
-  waiting on you flagged.
 - **One issue, several small merge requests.** Coming: the plan splits a large
   issue into slices that each land as their own reviewable merge request,
   while the design and close-out happen once.
@@ -180,4 +178,4 @@ These are directions, not promises.
 - **Faster, cheaper steps.** Coming: fewer calls and a smaller context for each
   step, and a cheaper re-check before ship when only a little has changed.
 
-Roadmap last checked against the open epics on 2026-12-08.
+Roadmap last checked against the open epics on 2026-12-15.

@@ -9,6 +9,7 @@
 bats_require_minimum_version 1.5.0
 
 load 'lib/bats-helpers'
+. "${BATS_TEST_DIRNAME}/lib/changelog-text.bash"
 
 R="$PLUGIN_ROOT"
 IMP="$R/commands/improve.md"
@@ -348,10 +349,10 @@ _spec52() { awk '/^### 5\.2 /{on=1} /^### 5\.3 /{on=0} on' "$SPEC" | tr -s '[:sp
   tr -s '[:space:]' ' ' < "$OQ" | grep -qF 'stuck, checklist-stuck and redraft exit `operator-question`'
 }
 
-@test "changelog.d/929.md is the fragment for this issue" {
-  [ -s "$R/changelog.d/929.md" ]
-  grep -qF '#929' "$R/changelog.d/929.md"
-  grep -qF 'redraft.sh' "$R/changelog.d/929.md"
+@test "the changelog has this issue's entry (#929)" {
+  local cl; cl="$(changelog_text "$R")"
+  [[ "$cl" == *"- **Changed: improve's ten-bug halt becomes fix-and-recheck rounds (#929).**"* ]]
+  [[ "$cl" == *'redraft.sh'* ]]
 }
 
 # ---- Final review fix pass (#929) -------------------------------------------
