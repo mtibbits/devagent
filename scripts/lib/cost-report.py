@@ -27,9 +27,9 @@ every file read, so a session archived on two hosts and still live counts
 once; a session is its sessionId. Under a pair filter, a subagent transcript
 is read only when the report prints the pair it is charged to or a pair a read
 session launched it under, or when a copy of it is read for that reason; its
-.meta.json is read regardless (--overhead reads every one, #1084). --json prints
-one JSON object per (project, issue) with the transcript files it came from and,
-under "raw" (#735), its
+.meta.json is read regardless (--overhead reads every transcript, #1084). --json
+prints one JSON object per (project, issue) with the transcript files it came
+from and, under "raw" (#735), its
 unweighted token counts per message.model and class, main and subagent calls
 together (a call with no model is "(unknown)"; an all-zero model has no entry):
 the weighted sum of raw is total, to rounding.
@@ -1290,8 +1290,8 @@ def _transcripts(paths: Iterable[Path]) -> list[Path]:
 def _sub_files(path: Path, tape: Tape) -> list[tuple[Path, str | None, tuple[str, str]]]:
     """A session's subagent files as [(path, launch id, copy key)], in read order; no .jsonl is opened.
 
-    The launch id is the .meta.json toolUseId (None when the meta cannot be read or is not an
-    object), else for a workflow agent the run map's Workflow tool_use id (tape.runs). The copy
+    The launch id is the .meta.json toolUseId (None when the meta cannot be read, is not an
+    object, or its toolUseId is not a string), else for a workflow agent the run map's Workflow tool_use id (tape.runs). The copy
     key is (session key of path, session key of the agent file): every copy of one subagent
     transcript, live or archived, has the same one.
     """
@@ -1304,6 +1304,8 @@ def _sub_files(path: Path, tape: Tape) -> list[tuple[Path, str | None, tuple[str
         except (OSError, ValueError, RecursionError):
             meta = {}
         tool_use_id = meta.get("toolUseId") if isinstance(meta, dict) else None
+        if not isinstance(tool_use_id, str):   # a list or object id would sink the copy grouping
+            tool_use_id = None
         if tool_use_id is None and sub.parent.parent.name == "workflows":
             tool_use_id = tape.runs.get(sub.parent.name)
         out.append((sub, tool_use_id, (key, sub_key)))
@@ -1389,7 +1391,9 @@ def _read_pending(tapes: list, replays: list, keep: Callable[[tuple], bool], see
             if a != b:
                 group[a] = b
     # #1053: a nested agent's launch is in no main tape's launches, so it is charged to START and read
-    # here only when START is printed; resolve its pair before this decision when #1053 attributes it.
+    # here only when START is printed; resolve its pair before this decision when #1053 attributes it,
+    # and re-run Issue-1084's shared-message-id probe: a nested file sharing an id with another pair's
+    # file is the one case where a skipped read changes which file claims the id.
     load_roots = {root(("key", k)) for (t, _), (_, launches, _, _) in zip(tapes, replays)
                   for _, i, k in t.pending if keep(launches.get(i, START)[0]) or i in load_ids}
     present: set = set()
@@ -1582,7 +1586,9 @@ def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | No
     launch id still counts as having a subagent file (the presence rule), so a wait on it is
     not main busy. The rows, times and step_times returned, and when deferred the sources,
     cover only the kept pairs that are printed. With no filter, or with overhead, every
-    subagent file is read as its session is scanned.
+    subagent file is read as its session is scanned. The printed lines match an inline read
+    provided no two subagent files in different copy groups share a message id or record uuid:
+    a file left unread no longer claims one first (Issue-1084 U2; one real store had none).
     """
     hosts = hosts or {}
     sources = {} if sources is None else sources

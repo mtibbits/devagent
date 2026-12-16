@@ -3608,6 +3608,15 @@ def test_unopenable_subagent_of_another_pair_prints_no_skipped_line():
     assert len(_skipped_lines(control.stderr, "agent-x")) == 1
 
 
+def test_unhashable_launch_id_does_not_sink_a_filtered_report():
+    """A .meta.json whose toolUseId is not a string is treated as having none, as one bad file must not sink a report."""
+    d = _pairs_store()
+    _subagent(d / "S3.jsonl", "agent-y", ["not", "an", "id"], [_call("y1", _usage(inp=1))])
+    rc, out, err = _main("--transcripts", d, *SHAPES_1084["pn"], "--summary")
+    assert rc == 0, err
+    assert _line(out, "alpha/Issue-4: ")
+
+
 def test_skipped_unreadable_subagent_counts_as_present_for_waits():
     """The presence rule's one divergence: a skipped file is never read, so its launch counts as having one."""
     d = _pairs_store()
