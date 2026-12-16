@@ -322,11 +322,10 @@ major change. Below 1.6 no entry carries it.
 <!-- actuals-causes:end -->
 
 From 1.6 the message names neither the actuals file's path nor the devagent
-home, in its lead or its detail; below 1.6 it begins with the file's absolute
-path. A detail may still quote the file's own content, such as a repeated
-`unassigned` row's `cwd`. The rest of the message's wording is not a contract
-and may change in any release; that it names neither the actuals file's path
-nor the devagent home does not change.
+home, in its lead or its detail, and that does not change; below 1.6 it begins
+with the file's absolute path. A detail may still quote the file's own content,
+such as a repeated `unassigned` row's `cwd`. The rest of the message's wording
+is not a contract and may change in any release.
 
 Shared shapes, at each place they appear (`<P>` is the path of the holder):
 - **Tokens** (`<P>.tokens`, object\|null): `main`, `subagents` and `total`

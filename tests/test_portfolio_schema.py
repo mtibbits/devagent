@@ -1024,10 +1024,10 @@ def test_cause_is_an_open_string():
     assert spec.enum is None
     assert "cause" not in schema["$defs"]["ReportEntry"]["required"]
     for cause in ("missing", "unreadable", "unusable", "stale", "a-later-cause", ""):
-        doc = _doc_with_entry(pc.load_schema()["version"], _unavailable_entry(cause=cause))
-        assert pc.check(doc) == [], cause
+        doc = _doc_with_entry(schema["version"], _unavailable_entry(cause=cause))
+        assert pc.check(doc, schema) == [], cause
     for bad, got in ((1, "integer"), (None, "null")):
-        errors = pc.check(_doc_with_entry(pc.load_schema()["version"], _unavailable_entry(cause=bad)))
+        errors = pc.check(_doc_with_entry(schema["version"], _unavailable_entry(cause=bad)), schema)
         assert len(errors) == 1 and errors[0].endswith(f".cause: expected string, got {got}"), errors
 
 
@@ -1043,7 +1043,8 @@ def _before_cause():
 
 
 def test_compat_cause_both_directions():
-    live = pc.load_schema()["version"]
+    schema = pc.load_schema()
+    live = schema["version"]
     prev_v, prev_path = _before_cause()
     assert prev_v != live
     old = pc.load_schema(prev_path)
@@ -1053,8 +1054,8 @@ def test_compat_cause_both_directions():
     # AC5's literal limb: the 1.4 snapshot's reader also reads it.
     assert pc.check(new_doc, pc.load_schema(HISTORY / "1.4.json")) == []
     # The live reader reads its own document, and an older one without cause.
-    assert pc.check(new_doc) == []
-    assert pc.check(_doc_with_entry(prev_v, _unavailable_entry())) == []
+    assert pc.check(new_doc, schema) == []
+    assert pc.check(_doc_with_entry(prev_v, _unavailable_entry()), schema) == []
     # Negative control: the same entry labelled below cause's minor is an unknown field there.
     mislabelled = _doc_with_entry(prev_v, _unavailable_entry(cause="missing"))
     assert pc.check(mislabelled, old) == ["$.parse_report[0].cause: unknown field"]

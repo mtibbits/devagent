@@ -484,16 +484,6 @@ def _call(fn):
 RU = ("projects", 0, "rollup")
 
 
-def _at_own_minor(d):
-    """#963: label the example at the producer's minor, where I16 recomputes
-    `ready` (rule 7), with the null leaf models that minor requires (I17)."""
-    d["schema_version"] = pf.SCHEMA_VERSION
-    for p in d["projects"]:
-        for n in p["nodes"]:
-            if n["leaf"]:
-                n.setdefault("models", {"thinking": None, "checking": None})
-
-
 def _at_minor(version):
     """#1271: label the example at `version`, with the null leaf models every
     minor from 2 requires (I17)."""
@@ -504,6 +494,12 @@ def _at_minor(version):
                 if n["leaf"]:
                     n.setdefault("models", {"thinking": None, "checking": None})
     return f
+
+
+def _at_own_minor(d):
+    """#963: label the example at the producer's minor, where I16 recomputes
+    `ready` (rule 7), with the null leaf models that minor requires (I17)."""
+    _at_minor(pf.SCHEMA_VERSION)(d)
 
 
 def _report(kind, **extra):
@@ -2525,7 +2521,7 @@ def _fail_read(monkeypatch, target):
     monkeypatch.setattr(Path, "read_bytes", fake)
 
 
-def _make_state(tmp_path, monkeypatch, state, target):
+def _make_state(monkeypatch, state, target):
     bad = _actuals()
     bad["issues"][1]["actuals"]["tokens"]["total"] = "30"
     body = {"torn": '{"actuals_version": "1.0", ', "null": "null",
@@ -2558,7 +2554,7 @@ def _make_state(tmp_path, monkeypatch, state, target):
 def test_actuals_unavailable_states(tmp_path, monkeypatch, capsys, state, cause, message):
     _, projects = _multi(tmp_path)
     target = tmp_path / "a" / "actuals.json"
-    _make_state(tmp_path, monkeypatch, state, target)
+    _make_state(monkeypatch, state, target)
     path = str(target)
     doc = pf.build_document(projects, GENERATED_AT, path)
     assert all(v is None for v in _slots(doc).values()) and len(_slots(doc)) == 16

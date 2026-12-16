@@ -1272,13 +1272,9 @@ def build_document(projects: list[ProjectInput], generated_at: str, actuals: str
     entries: list[dict] = []
 
     def report_for(project: str):
-        def report(line: int | None, kind: str, message: str, cause: str | None = None) -> None:
-            # #1271: cause only when given (actuals_unavailable); absent, never null,
-            # on every other kind. I18 catches an actuals_unavailable without it.
-            entry = {"project": project, "source_line": line, "kind": kind, "message": message}
-            if cause is not None:
-                entry["cause"] = cause
-            entries.append(entry)
+        def report(line: int | None, kind: str, message: str, **extra) -> None:
+            entries.append({"project": project, "source_line": line, "kind": kind,
+                            "message": message, **extra})
         return report
 
     out: list[dict] = []
