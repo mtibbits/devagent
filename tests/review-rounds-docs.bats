@@ -314,3 +314,57 @@ CRS="$R/skills/core-redmr/SKILL.md"
   # The halt bullet names the call's none.
   _section "$P" '## Halt and ask if' | tr -s '[:space:]' ' ' | grep -qF 'prints none'
 }
+
+# ---- Task 7: spec, requirements, README, site, changelog -------------------------
+
+SPEC930="$R/docs/specs/2026-05-19-devagent-plugin-design.md"
+
+@test "spec 5.2, 6.3 and 7.6 describe the review and redmr rounds with both ruling dates" {
+  local s r15 r16 p l
+  s="$(awk '/^### 5\.2 /{on=1} /^### 5\.3 /{on=0} on' "$SPEC930" | tr -s '[:space:]' ' ')"
+  for t in 'review-run<N>.md' 'redmr-run<N>.md' 'ignored by all three loops' 'final suite red' '--class review' '--class redmr'; do
+    grep -qF -- "$t" <<< "$s" || { echo "5.2 lacks: $t" >&2; return 1; }
+  done
+  ! grep -qF 'arrive with #930' <<< "$s"
+  r15="$(grep -E '^\| 15 \| ' "$SPEC930" | head -1)"
+  r16="$(grep -E '^\| 16 \| ' "$SPEC930" | head -1)"
+  for r in "$r15" "$r16"; do
+    for t in 'docs/fix-recheck-rounds.md' '2026-11-08' '2026-12-11' '#930'; do
+      grep -qF -- "$t" <<< "$r" || { echo "6.3 row lacks: $t" >&2; return 1; }
+    done
+  done
+  p="$(awk '/^\*\*Review and red-team rounds \(#930/{on=1} on && /^$/{exit} on' "$SPEC930" | tr -s '[:space:]' ' ')"
+  for t in '2026-11-08' '2026-12-11' 'three rounds' '[grant: review +3]' '[grant: redmr +3]' 'override' 'no change' '[UNCLASSIFIED]'; do
+    grep -qF -- "$t" <<< "$p" || { echo "7.6 paragraph lacks: $t" >&2; return 1; }
+  done
+  l="$(awk '/^### 7\.5 Dispatch contract/{on=1} /^### 7\.5 Wrong-scope/{on=0} on' "$SPEC930" | tr -s '[:space:]' ' ')"
+  for t in '--class review' '--class redmr' '[UNCLASSIFIED]' 'mode: recheck'; do
+    grep -qF -- "$t" <<< "$l" || { echo "7.5 lacks: $t" >&2; return 1; }
+  done
+}
+
+@test "requirements, README and the site describe the rounds; FR-124 is no longer in part" {
+  local REQ="$R/docs/requirements.md" f n
+  _fr() { awk -v id="$1" '$0 ~ "^- "id":" {on=1; print; next} on && /^- FR-|^#/{exit} on' "$REQ" | tr -s '[:space:]' ' '; }
+  f="$(_fr FR-124)"
+  ! grep -qF 'Shipped in part' <<< "$f"
+  grep -qF '#929' <<< "$f" && grep -qF '#930' <<< "$f"
+  grep -qF '#930' <<< "$(_fr FR-123)"
+  for n in FR-34 FR-35; do grep -qF 'rounds' <<< "$(_fr "$n")" || { echo "$n lacks rounds" >&2; return 1; }; done
+  f="$(_fr FR-37)"
+  grep -qF 'review report' <<< "$f" && grep -qF 'redmr report' <<< "$f"
+  _has "$R/README.md" '[grant: review +3]' '[grant: redmr +3]' 'docs/fix-recheck-rounds.md'
+  for n in 15 16; do
+    grep -E "^\| $n +\| " "$R/docs-site/workflow.md" | grep -qF 're-check' || { echo "site row $n lacks re-check" >&2; return 1; }
+  done
+}
+
+@test "changelog.d/930.md is the fragment for this issue" {
+  local c="$R/changelog.d/930.md"
+  [ -f "$c" ]
+  [ "$(grep -c '' "$c")" -eq 1 ]
+  grep -qE '^- \*\*Changed: .*\(#930\)\.\*\* ' "$c"
+  for t in 'docs/fix-recheck-rounds.md' '--class review' '--class redmr' '[UNCLASSIFIED]' 'preship-preflight.sh reports' 'Spec §5.2'; do
+    grep -qF -- "$t" "$c" || { echo "fragment lacks: $t" >&2; return 1; }
+  done
+}
