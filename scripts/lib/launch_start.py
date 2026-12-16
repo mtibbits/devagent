@@ -206,9 +206,9 @@ def session_name(project, n):
 
 def claude_argv(project, n, issue_id, text):
     # bgIsolation "none": Claude Code 2.1.346 and later refuse a background session's
-    # edits in a shared checkout until it enters a worktree. The busy check already
-    # keeps every other session out of the tree, so the launched session works in
-    # place, as its prompt says. Measured on 2.1.347 (#1154, Task 7).
+    # edits in a shared checkout until it enters a worktree. At launch time the busy
+    # check keeps every other session out of the tree, so the launched session works
+    # in place, as its prompt says. Measured on 2.1.347 and 2.1.348 (#1154, Task 7).
     pin = json.dumps({"env": {"DEVAGENT_ACTIVE_PROJECT": project,
                               "DEVAGENT_ACTIVE_ISSUE": issue_id},
                       "worktree": {"bgIsolation": "none"}}, separators=(",", ":"))

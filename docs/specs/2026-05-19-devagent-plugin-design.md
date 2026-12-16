@@ -1838,7 +1838,7 @@ omits.
 | `/devagent:use <project>` | Deliberately switches the global active-project pointer (`state/_active.toml`), then prints the resolved state (#349). The one arg-driven pointer writer; warns when a `DEVAGENT_ACTIVE_PROJECT` env pin shadows the change (env beats the pointer for this session, #434) |
 | `/devagent:status [project\|--all]` | Multi-project dashboard: active, stuck, parked, idle, and what waits on the operator in each active and parked issue (#1244, below) and in the project's capture drafts (#965, below); then one line per devDoc repository with commits not on origin (#1148, below) |
 | `/devagent:launch --list` | One table of every Claude session (interactive and background) on this machine and each `[hosts.<name>]` machine, queried in parallel over one hardened ssh call; blocked/failed background sessions flagged first, with the resume/remove commands to run by hand. `--watch [SECS]` redraws in a terminal only (#1152) |
-| `/devagent:launch <project> <issue> <host>` | Start one background session for the issue on that machine, pinned to the project and issue through `claude --bg --settings`; arguments refused before connecting; the target's own config, state and checklist pick the first command; refused when a session already sits in the project's tree there (#1154) |
+| `/devagent:launch <project> <issue> <host>` | Start one background session for the issue on that machine, pinned to the project and issue through `claude --bg --settings`, which also turns off Claude Code's background-session worktree guard for that session (`"worktree": {"bgIsolation": "none"}`) so it works in place; arguments refused before connecting; the target's own config, state and checklist pick the first command; refused when a session already sits in the project's tree there (#1154) |
 | `/devagent:catchup [issue [--origin\|--fork]]` | Synthesizes issue.md + imPlan + actualWork + last comments + last 5 log entries into one-screen rehydration |
 | `/devagent:park [issue [--origin\|--fork]] [--reason "<text>"]` | Marks `[P]`, saves state, clears `active_issue`. `--reason` (#962) is appended to the park's log entry, which also records the marked row and its earlier mark: `park: issue parked (row 5 improve was [~]): <reason>`. An issue held on an operator question keeps its `[?]` row (no `[P]`) |
 | `/devagent:resume <issue> [--origin\|--fork]` | Reactivates a parked issue as `active_issue`; a bare number counts only parked issues |
@@ -2360,7 +2360,9 @@ after a failure is that writer's rule.
 
 **The unattended marker.** A launcher that starts a session without a person
 at the keyboard sets `DEVAGENT_UNATTENDED` in that session's environment, and
-only there. An interactive session never sets it, even one the operator started
+only there. `/devagent:launch` is not such a launcher yet: it removes the
+marker, and its sessions run unmarked until #961 decides how a launched
+session holds its questions. An interactive session never sets it, even one the operator started
 by hand with `--auto`. Any non-empty value means unattended; devagent does not
 read the value, and never sets the variable itself. Every reader asks
 `devagent_unattended` (`scripts/lib/paths.sh`), never its own test of the

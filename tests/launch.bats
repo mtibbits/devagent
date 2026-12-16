@@ -758,8 +758,11 @@ PY
   [ "$(grep -c '^- FR-148:' "$PLUGIN_ROOT/docs/requirements.md")" -eq 1 ]
   tr '\n' ' ' < "$PLUGIN_ROOT/changelog.d/1154.md" | grep -qE '^- \*\*Added: [^*]*\(#1154\)\.\*\*'
   grep -qF '/devagent:launch <project> <issue> <host>' "$PLUGIN_ROOT/changelog.d/1154.md"
+  grep -qF '"worktree": {"bgIsolation": "none"}' "$PLUGIN_ROOT/changelog.d/1154.md"
   local spec="$PLUGIN_ROOT/docs/specs/2026-05-19-devagent-plugin-design.md"
   grep -qF '| `/devagent:launch <project> <issue> <host>` |' "$spec"
+  grep -qF 'bgIsolation' "$spec"
+  grep -qF 'bgIsolation' "$PLUGIN_ROOT/commands/launch.md"
   grep -qF 'launch-target.sh' "$spec"
   grep -qF 'launch_start.py' "$spec"
   grep -qF '<project> <issue> <host>' "$PLUGIN_ROOT/README.md"

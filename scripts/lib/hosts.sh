@@ -25,7 +25,7 @@ _DEVAGENT_HOSTS_SH=1
 # updated, a bounded connect, no tty. Nothing here relaxes host-key checking.
 readonly HOSTS_SSH_OPTS=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no
   -o CheckHostIP=no -o ConnectTimeout=5 -T)
-# The only remote command. Appending ~/.local/bin keeps any existing claude first,
+# The list command. Appending ~/.local/bin keeps any existing claude first,
 # and sh -c makes it work under any login shell that reads single quotes.
 # shellcheck disable=SC2016,SC2034  # expanded by the remote sh; read by launch.sh
 readonly HOSTS_REMOTE_LIST_CMD='sh -c '\''PATH="$PATH:$HOME/.local/bin"; export PATH; exec claude agents --json --all'\'''

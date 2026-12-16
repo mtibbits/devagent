@@ -590,7 +590,7 @@ the others, but none of them can ask it.
 
 ### The ssh call
 
-Every other machine is asked with one fixed command and these options, and no
+Every other machine is listed with one fixed command and these options, and no
 config value reaches the command:
 
 ```
@@ -598,6 +598,13 @@ config value reaches the command:
 -o CheckHostIP=no -o ConnectTimeout=5 -T <ssh> \
   "sh -c 'PATH=\"$PATH:$HOME/.local/bin\"; export PATH; exec claude agents --json --all'"
 ```
+
+`/devagent:launch <project> <issue> <host>` uses the same program and options
+with a second fixed command: a short `python3` program that finds the highest
+installed devagent there and runs its `scripts/launch-target.sh` with the
+project, the issue number and a time budget. Those three values are checked on
+both sides and each is quoted for `sh`; no other config value reaches the
+command (`commands/launch.md`, "What a target needs").
 
 Host keys must already be in `known_hosts`, and the login must need no
 password or prompt. Each query is bounded (20 s; `DEVAGENT_LAUNCH_QUERY_SECS`,

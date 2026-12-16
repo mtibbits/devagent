@@ -73,7 +73,8 @@ After the table come:
 
 - for each flagged `blocked (no process)` session, the command that resumes it
   (`to resume <id> on <host>: ssh <dest>, then claude attach <id>`), then once a
-  note that Claude Code stops an idle background session after about an hour;
+  note that Claude Code stops an idle background session after about an hour
+  (seen for a finished session; one waiting on a question kept running);
 - for each flagged `failed` session, the command that removes it
   (`to remove <id> on <host>: … claude rm <id>`);
 - one line for each machine that gave no rows: `no sessions`, `not reachable
@@ -129,8 +130,8 @@ digits, `.`, `_` and `-`, or starting with `-`, is never put in a command line: 
    `DEVAGENT_ACTIVE_ISSUE` for that session only, and sets
    `"worktree": {"bgIsolation": "none"}`: from Claude Code 2.1.346 a background
    session's edits in a shared checkout are refused until it enters a worktree,
-   and the busy check already keeps other sessions out of the tree. No file in
-   the project changes. The prompt first checks that
+   and at launch time the busy check keeps other sessions out of the tree (see
+   "Stated limits" for when it does not). No file in the project changes. The prompt first checks that
    the pin took, then runs the first command and keeps chaining with
    `/devagent:next <project> --auto` until devagent stops: at a phase break, a
    STUCK step or a question for the operator. It states the worktree
@@ -163,7 +164,10 @@ value from the target is printed with control characters shown as `?`.
 - This devagent or later, installed (an older one is refused, naming its
   version and path).
 - `python3` on the `PATH` of a non-login ssh command (`~/.local/bin` is added).
-- Claude Code with `claude --bg`.
+- Claude Code with `claude --bg`. The worktree-guard setting was measured on
+  2.1.346 to 2.1.348; how an older Claude Code treats it is not recorded.
+- `python3` with a TOML reader (`tomllib`, Python 3.11 or later, or `tomli`),
+  and `timeout`.
 - The project's folder trusted by Claude Code once: run `claude` in it and
   accept the trust prompt. Trust is per git root, so one acceptance covers the
   project's worktrees in that repository.
@@ -228,8 +232,10 @@ value from the target is printed with control characters shown as `?`.
 
 The command runs `ssh` with `BatchMode=yes` and `StrictHostKeyChecking=yes`, so
 each `ssh` destination must already be in `known_hosts` and log in with a key
-and no prompt. The far side runs `claude agents --json --all` through `sh`,
-with `~/.local/bin` added to the end of `PATH`. On Windows the default program
+and no prompt. For `--list` the far side runs `claude agents --json --all`
+through `sh`, with `~/.local/bin` added to the end of `PATH`; a start runs
+`python3`, `bash` and the installed `launch-target.sh` there (see "What a
+target needs"). On Windows the default program
 is Windows' own OpenSSH (`%SystemRoot%\System32\OpenSSH\ssh.exe`) when it
 exists; `[launch] ssh_program` overrides it. A Windows machine cannot be
 queried remotely: give its entry no `ssh`.
