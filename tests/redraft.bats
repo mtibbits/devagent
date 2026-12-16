@@ -380,6 +380,10 @@ $(_rl 1 tripped 1 "$S1")
 EOF
   _rd
   [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
-  [ "$(_sget pending_comments_file)" = "$D/revisions/r1/comments.md" ]
+  # State is written by a native python under Git Bash, whose argv MSYS converts
+  # to the C:/ form (as revise.sh's write is), so compare the native path.
+  local got
+  got="$(_sget pending_comments_file)"
+  [ "$got" = "$(_native "$D/revisions/r1/comments.md")" ] || { echo "pending_comments_file=$got" >&2; return 1; }
   [ "$(_sget last_step_name)" = "" ]
 }
