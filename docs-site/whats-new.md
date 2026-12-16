@@ -10,6 +10,15 @@ is the [changelog](../CHANGELOG.md).
 Each item links the first published release that has it.
 
 ### Plan from your tracker
+- **Where each issue's time and tokens went.** The cost report splits busy
+  time into the model, tests, CI and the rest, step by step, and each issue's
+  actuals carry that split and its tokens by model.
+  [Release 5.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v5.0.0)
+- **A review of where the workflow can get faster.** One command reviews the
+  figures of recently closed issues for steps that could be faster or cheaper,
+  and the close-out says when a review is due.
+  [Release 5.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v5.0.0)
+
 - **Estimates checked against what the work cost.** Each plan records an
   estimate of agent time and tokens, the work breakdown carries it, and the
   close-out compares it with the actuals.
@@ -42,6 +51,14 @@ Each item links the first published release that has it.
   [Release 3.4.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v3.4.0)
 
 ### Ship on evidence
+- **Plan checks that fix and re-check.** When the plan check finds many
+  problems, the plan is fixed and checked again, for a few rounds, before
+  devagent asks you.
+  [Release 5.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v5.0.0)
+- **The failing tests named.** A red test run keeps its output and names the
+  tests that failed.
+  [Release 5.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v5.0.0)
+
 - **Required CI checks as evidence at merge.** A project names the CI checks
   it requires, and devagent merges only when each one passed on the exact
   commit that was verified.
@@ -107,6 +124,13 @@ Each item links the first published release that has it.
   [Release 3.2.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v3.2.0)
 
 ### Several machines
+- **Start work on any of your machines.** One command starts a background
+  session for an issue on a named machine, in the project's own folder.
+  [Release 5.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v5.0.0)
+- **One full test suite per machine at a time.** Projects that opt in share a
+  per-machine slot, so two full test suites never run at once on one machine.
+  [Release 5.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v5.0.0)
+
 - **Every session on every machine in one table.** One command lists the
   Claude sessions running on each of your machines.
   [Release 4.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v4.0.0)
@@ -117,6 +141,13 @@ Each item links the first published release that has it.
   [Release 3.4.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v3.4.0)
 
 ### Cost and rules
+- **Answer a held issue in one command.** When an issue waits on your
+  answer, one command records it, acts on it and lets the issue resume.
+  [Release 5.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v5.0.0)
+- **Bare issue numbers.** Every command that takes an issue also takes just
+  its number.
+  [Release 5.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v5.0.0)
+
 - **What waits on you, in where and status.** For the active issue and each
   parked one, the where and status commands list what is waiting on your
   answer.
