@@ -1,4 +1,4 @@
-# Portfolio document schema (v1.5)
+# Portfolio document schema (v1.6)
 
 The portfolio document is one generated JSON file that describes every
 configured project: its WBS nodes, the issues those nodes name, and a
@@ -110,6 +110,7 @@ declaring its properties.
   optional `projects[].actuals` and top-level `actuals` objects.
 - `1.4` (#963): adds optional `projects[].issues[].parked` and `projects[].issues[].stuck.kind`, and version rule 7.
 - `1.5` (#1281): adds optional `projects[].issues[].actuals.time.kinds` and `projects[].issues[].actuals.tokens.by_model`.
+- `1.6` (#1271): adds optional `parse_report[].cause`, set on `actuals_unavailable` entries only; from 1.6 their message names neither the actuals file's path nor the devagent home.
 
 ## Field reference
 
@@ -291,14 +292,41 @@ actuals document `scripts/actuals.sh` builds (`commands/actuals.md`). The
 producer copies the file's objects unchanged and never computes a figure. Each
 is null when the file is missing, unreadable, not a usable actuals document, or
 more than 7 days older than this document; an `actuals_unavailable` report
-entry per project then says which. All three are absent when the producer was
-not given the file (`portfolio.sh ready` builds without it). A slot whose
-issue the file has no row for is null too.
+entry per project then says which, in its `cause` field from 1.6 (below).
+All three are absent when the producer was not given the file
+(`portfolio.sh ready` builds without it). A slot whose issue the file has no
+row for is null too.
 
 The file has its own `actuals_version` (MAJOR.MINOR, under the version rules
 above). This reader takes minors up to its own (`1.1`); a newer minor is an
 unusable file, not one read with fields ignored. An `actuals_version` minor
 ships with a portfolio schema minor.
+
+**Why actuals are unavailable: `cause`** (1.6, #1271). From schema 1.6 each
+`actuals_unavailable` entry carries `cause`, the field a consumer should read to
+learn why. The producer sets it in the same branch that picks the message, so
+the two never disagree. It is a string, not an enum: a later minor may add a
+value, and a reader that meets a value it does not know treats the actuals as
+unavailable for an unstated reason. Changing what an existing value means is a
+major change. Below 1.6 no entry carries it.
+
+<!-- editor: tests/test_portfolio.py::test_doc_lists_every_cause requires the
+     rows between these markers to equal ACTUALS_CAUSES in scripts/lib/portfolio.py,
+     in order. -->
+<!-- actuals-causes:start -->
+| Cause | Condition |
+|---|---|
+| `missing` | The file does not exist. |
+| `unreadable` | The path is not a regular file (a directory, a FIFO, a dangling symlink), an OS error stops the read, or the bytes are not strict UTF-8 JSON: invalid UTF-8 or a BOM, a syntax error, a duplicate key, NaN or Infinity (or a number that overflows to it), or nesting too deep to parse. A torn or half-written file is `unreadable`, not `unusable`. |
+| `unusable` | The file is strict JSON but not a usable actuals document (the first reason is in the message), including a newer `actuals_version` minor and a one-project document. |
+| `stale` | The file was generated more than 7 days before this document. |
+<!-- actuals-causes:end -->
+
+From 1.6 the message names neither the actuals file's path nor the devagent
+home, in its lead or its detail, and that does not change; below 1.6 it begins
+with the file's absolute path. A detail may still quote the file's own content,
+such as a repeated `unassigned` row's `cwd`. The rest of the message's wording
+is not a contract and may change in any release.
 
 Shared shapes, at each place they appear (`<P>` is the path of the holder):
 - **Tokens** (`<P>.tokens`, object\|null): `main`, `subagents` and `total`
@@ -410,6 +438,7 @@ Its `raw` weighs back to `total`: 3120 + 0.1 × 15800000 + 2 × 120000 + 5 × 41
 | `parse_report[].source_line` | integer\|null, ≥ 1 | req | The `WBS.md` line; null when not tied to a line. |
 | `parse_report[].kind` | string | req | An **open vocabulary** defined by #726. Readers accept unknown kinds. |
 | `parse_report[].message` | string | req | Human-readable text. |
+| `parse_report[].cause` | string | opt | Added in 1.6 (#1271). Set on `actuals_unavailable` entries only and absent (never null) on every other kind: why the actuals are unavailable. The values in use are `missing`, `unreadable`, `unusable` and `stale` ("Actuals" above). A string, not an enum. |
 
 ## Semantics
 
@@ -472,6 +501,7 @@ dispatch is read.
 | `parked` | #963, from the `[parked]` keys of `<devagent_home>/state/<project>.toml`, read by `portfolio.sh` with `_toml.py list-keys`' rules (batched in one `list-keys-many` since #1046; never written) |
 | `checklist`, `next_step`, `next_step_number` | #726, from the issue dir's `checklist.md` |
 | `parse_report[].kind` | #726 (open vocabulary) |
+| `parse_report[].cause` | #1271, from the `read_actuals` branch that picks the `actuals_unavailable` message |
 | `projects[].issues[].actuals`, `projects[].actuals`, top-level `actuals` | #735, copied from `<devagent_home>/actuals.json` (`scripts/actuals.sh`) |
 | `lanes`, `forecast`, `estimates` slots | #748, #742, #736 — null until each defines its slot |
 
@@ -493,7 +523,7 @@ one per line, prefixed `portfolio-check: `. stdout stays silent.
 | `0` | Valid. At a newer minor, also prints "document is schema X, newer than this reader's Y; fields this reader does not know are ignored". |
 | `1` | Invalid: not a JSON object, not a portfolio document, a malformed `schema_version`, or structural errors. |
 | `2` | Could not run: a usage error, an unreadable file, input that is not strict JSON, or a schema load error. |
-| `3` | Unsupported major version. The message names both versions: `unsupported portfolio schema_version "2.0": this reader supports major 1 (schema 1.5)`. |
+| `3` | Unsupported major version. The message names both versions: `unsupported portfolio schema_version "2.0": this reader supports major 1 (schema 1.6)`. |
 
 Structural errors name a JSONPath-like location, such as
 `$.projects[0].nodes[2].est.class: 'quantity' is not one of ...`,
@@ -509,7 +539,7 @@ with an import walk and a `python -I -S` run), so no dependency manifest exists.
 Exit `0` means **structurally well-formed**, nothing more. Cross-field
 consistency belongs to the producer, whose own correctness check cannot rest on
 this exit code: `invariant_violations` in `scripts/lib/portfolio.py` checks the
-rules below (I1–I17), and the producer writes a document only when both pass.
+rules below (I1–I18), and the producer writes a document only when both pass.
 The checker does not verify that:
 
 - node ids are unique, nodes ascend by `source_line`, and `parent` names an
@@ -531,7 +561,9 @@ The checker does not verify that:
   #963); at another minor it is taken as written;
 - `models` sits on leaves only (on every leaf from minor 2) and agrees with
   the leaf's `thinking`/`checking` keys (I17). The project rung is not
-  re-derivable from the document, since `step_models` is not in it.
+  re-derivable from the document, since `step_models` is not in it;
+- from minor 6, an `actuals_unavailable` report entry carries `cause` and no
+  other kind does (I18, #1271); a document below minor 6 is not checked for it.
 
 ### Report kinds (#726, #727)
 
@@ -567,7 +599,7 @@ they do not know. A project's status is not repeated in the report.
 | `directive_warning` | line | A malformed `wbs-exclude` or `wbs-scope` directive line. |
 | `checklist_unreadable` | null | An issue dir or its `checklist.md` cannot be read, `checklist.md` is not a regular file (a FIFO, a directory, a dangling symlink; it is never opened), it holds a step number beyond the interpreter's integer-string limit, it has no step rows in its active revision block, or the issue dir is present but its spelling cannot be verified because the devdoc listing failed (`checklist` reads `absent`). |
 | `stuck_unreadable` | null | An issue dir or its `STUCK` cannot be read, `STUCK` is not a regular file (a FIFO, a directory, a dangling symlink; it is never opened), or the issue dir is present but its spelling cannot be verified because the devdoc listing failed (`stuck` has all-null fields). |
-| `actuals_unavailable` | null | One per project when `<devagent_home>/actuals.json` (#735) does not exist, cannot be read, is not a usable actuals document (the first reason), or was generated more than 7 days before the document; every `actuals` slot, project field and the top-level `actuals` are then null. |
+| `actuals_unavailable` | null | One per project when `<devagent_home>/actuals.json` (#735) does not exist, cannot be read, is not a usable actuals document (the first reason), or was generated more than 7 days before the document; every `actuals` slot, project field and the top-level `actuals` are then null. From 1.6 it carries `cause`, which says which ("Actuals"), and its message names neither the actuals file's path nor the devagent home; read `cause`, not the message, whose wording is not a contract. |
 | `state_unreadable` | null | One per project whose devagent state file exists but cannot be loaded or whose `[parked]` is not a table (`_toml.py list-keys` exit 2 or 3); its issues carry `parked: null` and its leaves with an issue are not ready. The message does not name the state path. |
 <!-- report-kinds:end -->
 

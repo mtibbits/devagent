@@ -9,7 +9,7 @@ argument-hint: "[--out PATH | --ready]"
 **Usage:** `/devagent:portfolio [--out PATH | --ready]`
 
 Writes one document that describes every configured project's `WBS.md`
-(#726). The document conforms to the portfolio schema v1.5; its contract is
+(#726). The document conforms to the portfolio schema v1.6; its contract is
 [`docs/portfolio-schema.md`](../docs/portfolio-schema.md), and spec §13.4
 introduces it. The command is read-only. It writes the one document and
 nothing else: no `WBS.md`, no state, and no devdoc file. With `--ready` it
@@ -42,8 +42,10 @@ writes nothing and prints every project's ready leaves instead (#727; see
   document's top-level `actuals`. A row whose issue is on no node is ignored.
   When the file is missing, unreadable, not a usable actuals document, or
   generated more than 7 days before the document, every one of them is null
-  and each project gets one `actuals_unavailable` entry saying why; the run
-  still writes and exits 0.
+  and each project gets one `actuals_unavailable` entry saying why, with a
+  `cause` (`missing`, `unreadable`, `unusable` or `stale`) and a message that
+  names neither the actuals file's path nor the devagent home (a detail may
+  still quote the file's own content); the run still writes and exits 0.
 
 ## Output
 
@@ -66,7 +68,7 @@ cannot answer), and under any configured `devdoc_dir`, `source_dir` or
 
 Before writing, the command checks its own document. It runs the structural
 checker (`portfolio-check.py`) and the producer's cross-field invariants
-I1–I17 (`invariant_violations` in `scripts/lib/portfolio.py`). If either
+I1–I18 (`invariant_violations` in `scripts/lib/portfolio.py`). If either
 fails, nothing is written. Under `--ready` the same check runs before anything
 is printed, and if it fails, nothing is printed.
 
@@ -79,9 +81,9 @@ rows (`dep_skipped`), dependency cycles (`dep_cycle`), parents marked done
 with pending leaves under them (`parent_done_leaf_pending`), duplicate issues,
 unparseable estimates, unknown or unreadable metadata, lines shaped like nodes
 that are not nodes, parser warnings, and an actuals file that could not be
-used (`actuals_unavailable`, one per project), and a devagent state file that
-could not be read (`state_unreadable`, one per project). The kinds are listed in the
-schema doc's "Report kinds" table.
+used (`actuals_unavailable`, one per project, whose `cause` says why), and a
+devagent state file that could not be read (`state_unreadable`, one per
+project). The kinds are listed in the schema doc's "Report kinds" table.
 
 ## Ready leaves (`--ready`)
 

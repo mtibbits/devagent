@@ -506,6 +506,8 @@ _model_value() {
   [ "$status" -eq 0 ]
   [ "$(_q "$T/p.json" 'sum(1 for r in d["parse_report"] if r["kind"] == "actuals_unavailable")')" -eq 9 ]
   [ "$(_q "$T/p.json" '[r["project"] for r in d["parse_report"] if r["kind"] == "actuals_unavailable"]')" = "['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta', 'eta', 'theta', 'iota']" ]
+  [ "$(_q "$T/p.json" 'set(r["cause"] for r in d["parse_report"] if r["kind"] == "actuals_unavailable")')" = "{'missing'}" ]
+  [ "$(DA_HOME="$DA_HOME" _q "$T/p.json" 'any(__import__("os").environ["DA_HOME"] in r["message"] for r in d["parse_report"] if r["kind"] == "actuals_unavailable")')" = False ]
   [ "$(_q "$T/p.json" 'd["actuals"]')" = None ]
   [ "$(_q "$T/p.json" 'set(e["actuals"] for p in d["projects"] for e in p["issues"]) | set(p["actuals"] for p in d["projects"])')" = "{None}" ]
 }
