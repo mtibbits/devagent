@@ -3,6 +3,7 @@
 # every machine, read-only, whether it has the issue, and launches on the one that
 # does, or refuses naming each machine. The rules and text are pinned in
 # tests/test_launch_start.py (ask_reading, where); this file pins the processes.
+# shellcheck disable=SC2154  # $stderr is set by `run --separate-stderr` (bats idiom)
 bats_require_minimum_version 1.5.0   # run --separate-stderr
 
 load 'lib/bats-helpers'
