@@ -21,7 +21,7 @@ HISTORY = REPO / "tests" / "fixtures" / "portfolio" / "schema-history"
 EXAMPLE = REPO / "tests" / "fixtures" / "portfolio" / "example-1.0.json"
 # The reader's own version: the live schema's. A "1.0" elsewhere names a
 # document or a snapshot, not the reader.
-READER = "1.5"
+READER = "1.6"
 
 
 def _load(name, path):
@@ -53,7 +53,7 @@ def test_schema_loads_and_is_reader_version():
     schema = pc.load_schema()
     assert "schema_version" in schema["properties"]
     assert schema["version"] == READER
-    assert pc.parse_version(schema["version"]) == (1, 5)
+    assert pc.parse_version(schema["version"]) == (1, 6)
 
 
 def test_ready_via_parent_row_is_optional_boolean_or_null():
@@ -167,7 +167,9 @@ INVENTORY_SIZE = (6 + 10 + 23 + 8 + 5 + 11 + 4 + 2 + 35 + 8 + 5 + 7 + 29 + 22 + 
                   # #1281, schema 1.5: time.kinds, kinds{}, kinds{}.main, kinds{}.subagents,
                   # tokens.by_model, by_model{} (issue slots only). Its own term, so a sibling
                   # branch's +N merges beside it rather than into the same literal.
-                  + 6)
+                  + 6
+                  # #1271, schema 1.6: parse_report[].cause
+                  + 1)
 
 
 def test_inventory_path_count():
@@ -534,6 +536,7 @@ HISTORY_SHA256 = {
     "1.3": "d09bcac49a609a8319b900de8ac3030c362fc53b89b573339e20c842460d7dd6",
     "1.4": "7a669b01dc808b292b05be2317a95aad67c6d3b9e2d0181460d2bb0546629df2",
     "1.5": "a4fe8218ee0faf45b1f9694a3f80aef32f443abf09668c112cfccc0d9e84ca23",
+    "1.6": "d3e32123fb09ed67e599be3993be1c1c6be226e1d75e69e10c599940eb92a982",
 }
 
 
@@ -998,6 +1001,52 @@ def test_compat_kinds_by_model_both_directions():
     assert len(errors) == 2, errors
     assert all(e.endswith(": unknown field") for e in errors), errors
     assert any(".time.kinds:" in e for e in errors) and any(".tokens.by_model:" in e for e in errors), errors
+
+
+# --- #1271, schema 1.6: parse_report[].cause, an open string on actuals_unavailable
+
+def _unavailable_entry(**extra):
+    return {"project": "alpha", "source_line": None, "kind": "actuals_unavailable",
+            "message": "m", **extra}
+
+
+def _doc_with_entry(version, entry):
+    doc = _minimal_doc(version)
+    doc["parse_report"].append(entry)
+    return doc
+
+
+def test_cause_is_an_open_string():
+    schema = pc.load_schema()
+    spec = pc.inventory(schema)["parse_report[].cause"]
+    assert spec.types == frozenset({"string"})
+    assert spec.required is False
+    assert spec.enum is None
+    assert "cause" not in schema["$defs"]["ReportEntry"]["required"]
+    for cause in ("missing", "unreadable", "unusable", "stale", "a-later-cause", ""):
+        doc = _doc_with_entry(pc.load_schema()["version"], _unavailable_entry(cause=cause))
+        assert pc.check(doc) == [], cause
+    for bad, got in ((1, "integer"), (None, "null")):
+        errors = pc.check(_doc_with_entry(pc.load_schema()["version"], _unavailable_entry(cause=bad)))
+        assert len(errors) == 1 and errors[0].endswith(f".cause: expected string, got {got}"), errors
+
+
+def test_compat_cause_both_directions():
+    live = pc.load_schema()["version"]
+    prev_v, prev_path = _snapshots()[-2]
+    assert prev_v != live
+    old = pc.load_schema(prev_path)
+    new_doc = _doc_with_entry(live, _unavailable_entry(cause="missing"))
+    # The previous-minor reader reads a newer document carrying cause (its fields are ignored).
+    assert pc.check(new_doc, old) == []
+    # AC5's literal limb: the 1.4 snapshot's reader also reads it.
+    assert pc.check(new_doc, pc.load_schema(HISTORY / "1.4.json")) == []
+    # The live reader reads its own document, and a previous-minor one without cause.
+    assert pc.check(new_doc) == []
+    assert pc.check(_doc_with_entry(prev_v, _unavailable_entry())) == []
+    # Negative control: the same entry labelled the previous minor is an unknown field there.
+    mislabelled = _doc_with_entry(prev_v, _unavailable_entry(cause="missing"))
+    assert pc.check(mislabelled, old) == ["$.parse_report[0].cause: unknown field"]
 
 
 def _actuals_doc():

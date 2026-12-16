@@ -316,7 +316,7 @@ def _example():
 
 
 def test_schema_version_matches_live_schema():
-    assert pf.SCHEMA_VERSION == pf.pc.load_schema()["version"] == "1.5"
+    assert pf.SCHEMA_VERSION == pf.pc.load_schema()["version"] == "1.6"
 
 
 def test_compat_both_directions():
@@ -2041,7 +2041,7 @@ def test_platform_kept_as_written_not_unknown(tmp_path):
         assert node["meta_unknown_keys"] == []
     assert [r for r in doc["parse_report"] if "platform" in r["message"]] == []
     assert _report_of(doc, "unknown_meta_key") == []
-    assert doc["schema_version"] == "1.5"
+    assert doc["schema_version"] == pf.SCHEMA_VERSION
     assert pf.pc.check(doc) == []
     assert pf.invariant_violations(doc) == []
 
@@ -2358,7 +2358,7 @@ def test_actuals_1_1_fields_copied_unchanged(tmp_path):
     assert doc["actuals"]["actuals_version"] == "1.1"
     assert _unavailable(doc) == []
     assert pf._self_check(doc) is None
-    assert doc["schema_version"] == "1.5"
+    assert doc["schema_version"] == pf.SCHEMA_VERSION
 
 
 def test_actuals_1_0_file_gives_valid_portfolio_without_new_keys(tmp_path):

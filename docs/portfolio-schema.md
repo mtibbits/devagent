@@ -410,6 +410,7 @@ Its `raw` weighs back to `total`: 3120 + 0.1 × 15800000 + 2 × 120000 + 5 × 41
 | `parse_report[].source_line` | integer\|null, ≥ 1 | req | The `WBS.md` line; null when not tied to a line. |
 | `parse_report[].kind` | string | req | An **open vocabulary** defined by #726. Readers accept unknown kinds. |
 | `parse_report[].message` | string | req | Human-readable text. |
+| `parse_report[].cause` | string | opt | Added in 1.6 (#1271). Set on `actuals_unavailable` entries only and absent (never null) on every other kind: why the actuals are unavailable. The values in use are `missing`, `unreadable`, `unusable` and `stale` ("Actuals" above). A string, not an enum. |
 
 ## Semantics
 

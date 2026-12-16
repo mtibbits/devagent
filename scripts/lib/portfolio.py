@@ -856,7 +856,7 @@ STATE_STATUSES = ("absent", "unreadable", "read")
 STATE_UNREADABLE = ("devagent state could not be read; its issues have parked: null and its "
                     "leaves with an issue are not ready")
 
-SCHEMA_VERSION = "1.5"
+SCHEMA_VERSION = "1.6"
 
 REASON_UNSET = "no devdoc dir is configured"
 REASON_EMPTY = "devdoc_dir is set but empty"
