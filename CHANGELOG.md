@@ -28,6 +28,272 @@ compiles the files into its dated section.
 
 ## [Unreleased]
 
+## [5.0.0] — 2026-12-15
+
+A major release because one change to the command contract is breaking
+(#1098): a step command now reads a leading number as the issue, so a note
+that starts with a number needs `--` before it, as in
+`/devagent:draft <p> -- 42 tests fail`. That entry is marked `Changed
+(breaking)` below. An empty `suite_jobs` or `DEVAGENT_SUITE_JOBS` is now
+refused too (#873): remove the key, or unset the variable. Also changed:
+improve's ten-bug halt becomes fix-and-recheck rounds; a session starts
+within the SessionStart hook's budget in Git Bash; a step command that
+`next.sh` has just dispatched no longer repeats the quarantine check; and a
+project can opt in to running its whole suite before ship only at draftmr and
+at redmr's final pass. Added: `/devagent:launch <project> <issue> <host>`,
+which starts a background session for an issue on a named machine;
+`/devagent:answer`, which records the operator's answer to a question that
+held an issue, so the issue can resume; notices and questions that do not
+stop an issue, and extra rounds that only the operator can grant; bare issue
+numbers wherever a command takes an issue; `/devagent:efficiency`, with a line
+at cleanup when a review is due; busy time by step and kind in `cost-report
+--time`, and each issue's busy time by kind and tokens by model in the actuals
+document and portfolio schema 1.5; one full test suite per machine at a time;
+a red run's bats output and the names of its failing tests; a suite run log
+and a suite memory tool; and each preship run's verdict, recorded with the
+head it read. Fixed: the quarantine guard checks the issue the step will act
+on.
+
+- **Added: the round counter for fix-and-recheck loops (#1297).** `scripts/checklist-round.sh <issue-dir> <scope> status` and `… record (--tripped | --clean) [--repo <dir>] [--subject <sha256>] [--note <text>]` count the checker runs of one scope (`improve`, `review`, `redmr` or `split`) in the checklist's `## Log`, with no model judgement. A run is one `record` call and a round is a run recorded `--tripped`. `record` appends one entry under the reserved step name `round` (`<scope> run <R>; <tripped|clean>; rounds <N>/<A>; subject <sha256>[; <note>][; unchanged][; head <commit>]`) through `log_append`, prints `run=R rounds=N allowance=A`, and exits 3 at the cap (the run tripped and N ≥ A) and 4 on no change (the run tripped and its subject is the scope's previous tripped subject; 4 wins over 3). `status` prints `run=R rounds=N allowance=A next_run=R+1 kind=full|recheck`, with ` prev_head=<commit>` before a review or redmr re-check, and writes nothing. The next run is a re-check only after a tripped run with no `redraft` or `revise` entry after it; N is recounted from the whole Log at every call, so a revision keeps the count; and the allowance is 3 plus the scope's grants, read through `question_grant_total`. The script computes the subject: for improve, the sha256 of `imPlan.md` with every CR, each `## Improvements` triage section and the blank lines that end at one removed, so appended triage is no change and a Task edit is one; for review and redmr, the sha256 of `git -C <repo> ls-tree -r -z --full-tree HEAD` with the records under the devdoc directory removed when the devdoc lives inside the source repository, so an empty commit and a devdoc-only commit are no change; split's caller passes `--subject`. A usage error exits 2 before anything is read; a missing or unreadable checklist, a checklist with no `## Log`, a damaged or out-of-sequence `round` entry of any scope, a failed grant read and a subject that cannot be computed exit 1 with nothing written. Both verbs run the trust and quarantine guards as `checklist-log.sh` does. `scripts/lib/round.sh` holds the line regexes and the one scan of the Log. Improve's loop calls the script (#929); the loops of #930 and #970 will. Spec §3.1 and §5.2.
+
+- **Added: the actuals document carries busy time by kind and tokens by model (#1281).**
+  Each issue row of `actuals.json` gains `time.kinds` (cost-report `--time`
+  busy seconds per kind, split main session and subagents) and
+  `tokens.by_model` (weighted tokens per model), at `actuals_version` 1.1;
+  the portfolio copies both into each issue's `actuals` slot under portfolio
+  schema 1.5. What an operator can see:
+  - `/devagent:actuals` writes the two keys on issue rows; overhead and
+    unassigned rows are unchanged. A file below 1.1 has neither key, which
+    means not measured, never 0.
+  - `actuals.sh --if-stale` (cleanup's rebuild) now also rebuilds a fresh
+    file written by an older `actuals_version`, so the first close after an
+    upgrade refreshes it.
+  - A portfolio reader older than this release treats a 1.1 file as unusable
+    (its actuals slots are null) until it is upgraded.
+
+- **Changed: a session starts within the SessionStart hook's budget in Git Bash (#1279).** With `session_rehydrate` on, the hook ran `where.sh`, which started `python3` four times (twice when pinned) plus about fifty other processes, so on a loaded Windows laptop it took 3 to 7 seconds against a 5-second timeout. The hook now renders the same report itself, in `hooks/lib/rehydrate.sh`, with bash builtins and one `python3` start (`_toml.py where-read`, a new read-only verb that answers every config and state read the report needs in one call). Its output is `where.sh`'s, byte for byte. Any input it does not fully understand (a test devdoc override, a malformed pin, a file with a NUL or without a final newline, a non-ASCII step row, an unusual `questions` entry, and the other triggers its header lists) makes it run `where.sh` exactly as before (usually after its own `python3` read, so such an input costs one start more than it did), and nothing is kept between runs, so every change shows at the next session start. `tests/session-rehydrate-equiv.bats` compares the two on every case at run time. In Git Bash under the usual working load, against a copy of a 47 KB host config, the hook's median fell from 3276 to 631 ms (working, unpinned), 2573 to 479 ms (pinned) and 2891 to 692 ms (idle), and the worst of 40 hooks started four at a time from 7160 to 976 ms. On Linux it starts 1 `python3`, 5 forks and 4 programs where it started 4, 50 and 18. `where.sh` and every step command are unchanged; `tests/tools/session-bench.sh` measures the hook. In an unattended session, session start no longer moves the watchdog's `script` heartbeat (`where.sh` did, as every script sourcing `paths.sh` does); the session's first step command still does.
+
+- **Added: one full test suite per machine at a time (#1278).** Set
+  `[defaults] suite_slot_dir` and opt a project in with `[project.<name>]
+  suite_slot = true`, and its `run-suite.sh` runs take a per-machine slot
+  after their local refusals: a run that finds it held waits up to
+  `[defaults] suite_slot_wait_secs` (default 7200), then refuses with SUITE
+  SLOT BUSY having run and written nothing. Two environments on one machine,
+  such as the laptop's Git Bash and WSL, share the slot by naming the same
+  folder. `scripts/suite-slot.sh run [--project <p>] [--] <command> [<arg>…]`
+  takes the same slot for any other heavy run, such as one bats file or the
+  Git Bash tagged set, and returns the command's exit code. A holder that
+  stops beating is broken after ten of the waiter's polls. On release the
+  holder prints `suite slot: waited <w>s, held <h>s` and appends a line to
+  `<suite_slot_dir>/slot.log`. With the keys unset nothing changes, and
+  `/devagent:doctor` checks them. `docs/configuration.md`, "Suite slot", and
+  `README.md`, "Running the test suite", have the setup.
+
+- **Added: per-file memory and leftover-process measurement (#1268).** For
+  contributors: `scripts/ci/suite-timing.sh profile --mem` records each bats
+  file's peak and anonymous memory, the page cache charged to it and the bytes
+  in its scratch directory, and names each process tree it left running (by its
+  topmost process), with how long it outlived the file. `mem-run` does the same for any command, such as a
+  whole `run-suite.sh` run or a pytest module, and `memreport` and `memtable`
+  rank and record the results. On a box with a delegated memory cgroup the
+  numbers come from the kernel's cgroup counters, elsewhere from sampled PSS;
+  each instrument's blind spots are stated. The tool only observes: it changes
+  no test, shard or gate, and ends leftovers only for its own measurement. The
+  recipe is in `tests/README.md`, "Suite memory". Linux only.
+
+- **Added: `scripts/suite-schedule.sh` and a suite run log (#1265).**
+  `suite-schedule.sh <project> <Issue-N>` prints a project's effective
+  `suite_schedule`: `every-commit` (the default) or `final-head`. An opt-in
+  is ignored, with a logged reason, when the issue's tree has no bats or
+  pytest suite or `mr_template` has no `## Evidence` block. `run-suite.sh` now
+  appends one line per run it starts to `<issue-dir>/analysis/suite-runs.log`,
+  on every project: start time, head, counts, outcome (`green`, `red` or
+  `aborted`) and wall seconds. A failed append only warns.
+
+- **Changed: steps 2-16 under `suite_schedule = "final-head"` (#1265).** A
+  project that opts in runs its whole suite before ship only at draftmr and at
+  redmr's final pass. Plans schedule no earlier whole-suite run, steps 9-11 and
+  review fixes run only their affected tests (`docs/affected-tests.md`), and a
+  red final run stops step 16 with its own log line. Projects that do not opt
+  in are unchanged.
+
+- **Added: each preship run records its verdict with the head it read (#1240).**
+  A later run, and #1062's `record`, can now check what an earlier run decided
+  and about which commit. What an operator can see:
+  - `preship-verified-head.sh pin` also stores the tree state (`clean` or
+    `dirty`), the baseline and a digest of the run's inputs (`issue.md`,
+    `imPlan.md`, the review and redmr artifacts, `evidence/`, the required
+    checks, the plugin version and the verifier's prompt).
+  - A new `verdict` verb records `pass`, `fail` or `unknown` with the pinned
+    head, the failed sections, the report's sha256, the model, the baseline and
+    the tree. It records `unknown` when the report does not parse, names
+    another head, HEAD has moved off the pin, or the inputs changed since `pin`; `verdict --unknown`
+    records a lint double reject. `verdict-show` prints the record in eight
+    lines, with `inputs match` or `inputs changed`.
+  - `preship-preflight.sh supersede` moves an older `preship.md` to
+    `analysis/<date>-<HHMMSS>-preship-superseded.md` once per run, before dispatch, so
+    every earlier report stays reachable by its hash. It, and the evidence stop,
+    now refuse to overwrite an existing destination.
+  - The verifier writes a grammar one shared parser reads
+    (`scripts/lib/preship-report.sh`): numbered `## <n>.` headings with a
+    status after `: ` or ` — `, `### ` entries for criteria and findings with
+    `tests:` and `fix files:` lines, and `Pinned head:` and `Tree at end:`
+    lines above `Verdict:`.
+  - `revise` clears the record; pull and cleanup reset it, and park and resume
+    carry it. #1163 and #1164 add writers that must clear it too.
+
+- **Changed: a step command that next.sh just dispatched no longer runs its own quarantine check (#1228).**
+  When an in-process script step ran earlier in the same call, `next.sh`
+  re-runs the trust and quarantine checks right before it prints a
+  skill-backed dispatch line; the scope check is not repeated, because its
+  inputs cannot change within a call. The first dispatch of a call already
+  follows next.sh's entry check. A refusal exits 11 (quarantine) or 9/10
+  (trust) with no dispatch, tier, `→ Run` or `CHAIN:` line, so the chain
+  stops. The 17 skill-backed step commands skip `quarantine-check.sh` only
+  when loaded, in the same turn and with no operator message or tool call
+  since, straight from a matching `next.sh` dispatch line for their project,
+  step and issue (a `libexec/long-run.sh`-wrapped `next.sh` call counts); the
+  exact rule is in the commands' lead and FR-91. A typed command, an operator
+  message or a line for another issue or step still runs the check. The
+  remaining window, a tracker hold applied during the one turn that loads the
+  command, is caught by the next `next.sh` call (accepted by #714's owner).
+
+- **Added: cleanup says when an efficiency review is due (#1169).** At every close, cleanup (step 24) runs `efficiency.sh <project> --due <issue>` last, after the devDoc sync and the transcript archive, whatever `commit_devdoc` is. It records the closed issue in this host's list, the `[efficiency_closed_here]` table of the project's state file, and prints one line per project that is due: `efficiency review due for <project>: <N> issue(s) closed on this host are not yet reviewed, the oldest <D> day(s) ago; run /devagent:efficiency <project>`, with ` --last <N>` added when N is over ten. A project is due when its listed issues that are still closed, closed in the last 30 days and not covered by a closed review reach `[project.<name>].efficiency_review_every` (default 10; 0 turns the line off and still records closes) or include one closed 21 or more days ago. The list is per host: closes on another host are not counted here. Under a trust policy on this host only the closing project is counted. When nothing is due there is no due line and no warning of its own. The line is information: `/devagent:next` and `/devagent:cleanup` repeat it word for word and run nothing for it, and a failure of the check only warns; the close stands.
+
+- **Added: `/devagent:efficiency` reviews where the workflow can get faster or cheaper, from the per-step figures of recently closed issues (#1168).** `/devagent:efficiency [project] [--last N]` (`scripts/efficiency.sh`, with its python in `scripts/lib/efficiency.py`) runs `cost-report --project <p> --time --json` once and writes `<devdoc>/EfficiencyReviews/<host>/<UTC date>.md`: a header (host, written time, the issues it covers, the previous review, `status: open`), a per-step table and totals by kind over the window, and four Findings questions. The window is the issues closed in the last 30 days that no closed review covers and that have figures on this host, newest first, at most `--last` (default 10); the rest are listed as not measured on this host and stay uncovered for the host that ran them. The hidden `core-efficiency` skill answers the questions from the figures alone, and `efficiency.sh <project> --close <file>` checks the answers, marks the review closed and, with `commit_devdoc = true`, commits that file alone under the devDoc lock; an exit trap reopens the review if the commit fails or the run is interrupted before the commit lands. Coverage is the closed reviews' headers in devDoc, shared by every host; each host has one open review at most. cost-report's documented no-calls exit (rc 1, `no calls attributed to project <p>`) counts as a host with no figures: nothing is written and the run exits 0. Per-step figures come from #1167's `steps` object; a cost-report object missing one of its keys is refused by name.
+
+- **Added: `cost-report.sh --time` reports busy time per step and what it went on (#1167).**
+  Each busy interval now has one kind: the model generating, a test suite, CI,
+  a devagent script, git or gh, an agent, or other, tagged main session or
+  subagent. Agent wall, agent busy and operator time are unchanged. What an
+  operator can see:
+  - The full report adds a second per-step table under each pair's cost table:
+    `busy h`, `main model h`, `sub model h`, `tests h`, `ci h`, `devagent h`,
+    `git h`, `agents h`, `other h` and `M/busy h` (tokens per busy hour, `-`
+    under 0.05 h). A step with time but no API call gets a row.
+  - `--summary --time` adds a `<pair> busy by kind: …` line after each time
+    line.
+  - `--json --time` adds `busy_by_kind_s` (seconds per kind, `main` and
+    `subagents`) to each pair, and `steps` with each step's calls, tokens, busy
+    seconds and seconds per kind. Without `--time` nothing changes.
+  - The impact step records the new line as `- Workflow busy by kind: …`
+    beside `- Workflow time`.
+  - The kinds come from a heuristic over each call's command and description,
+    stated in `cost-report.py`'s docstring: a command it does not know counts
+    as `other`, never guessed.
+
+- **Added: `/devagent:launch <project> <issue> <host>`, a pinned background
+  session for an issue on a named machine (#1154).** It checks the three values
+  against this machine's config and `[hosts]` before connecting, then, on the
+  target, reads that machine's own config, state file and checklist to pick the
+  first command (pull, resume or next), refuses when a session already sits in
+  the project's tree there (one session per project per machine) or the issue
+  is finished, and starts `claude --bg` in the project's folder with the
+  project and issue pinned to that session alone. None of the launching
+  session's identity reaches the new one. It prints the new session's id and
+  how to attach to it; refusals exit 6, 7 or 8 and name the host, the problem
+  and the remedy. The started session has Claude Code's background-session
+  worktree guard turned off (`"worktree": {"bgIsolation": "none"}` in its
+  `--settings`), so it works in the issue's own tree. Windows targets are
+  refused for now.
+
+- **Changed (breaking): a command's leading number is the issue, not the start of the note (#1098).**
+  Every step command with an issue slot (31 command files and the `ship` skill,
+  32 slots; the operator-only `answer` still takes the full id) reads its first word after the project as the issue when it is an
+  issue token: all digits (`42`, a bare issue number), or a full issue id (a
+  configured `dir_prefix` plus a rest that fits its backend: digits on GitHub,
+  GitLab and disk; digits or a `KEY-N` key on JIRA; only digits on any other
+  backend; or the `Issue-N` / `Issue-Fork-N` shape). Any other first word
+  starts the note, as before. What an operator can see:
+  - A note that starts with a number now needs `--`:
+    `/devagent:draft <p> -- 42 tests fail`. Before, a leading `42` started the
+    note. A measurement of 5,136 past invocations on two machines found no
+    note that started with a number.
+  - Three new exit codes, rows of the one exit registry: `14`
+    (`issue-not-found`, the number names no issue; the ids tried are listed),
+    `15` (`issue-ambiguous`, it names more than one; attended, ask which and
+    re-run with the full id; unattended, stop and write no STUCK) and `16`
+    (`issue-not-token`, emitted only by `issue-resolve.sh`: the token starts
+    the note). Usage errors stay `2`.
+  - `--origin` or `--fork` right after a bare number picks that source. After
+    a full id, or with no number before it, it is a usage error (`2`); so is
+    any other `--word` right after a bare number in the script-backed
+    commands (`branch 42 --frok`); a lone `--` there is ignored, as after a
+    full id.
+  - `catchup` and `history` refuse an issue id outside `A-Za-z0-9 _ -`
+    (`../x`) before reading anything, as `park` does.
+  - `revise` refuses an unknown `--x` option and `history` any unknown
+    option word (`-x` or `--x`), with exit 2, instead of taking it as the
+    issue.
+
+- **Added: bare issue numbers wherever a command takes an issue (#1098).**
+  `resume 42`, `park 42`, `branch 42`, `/devagent:draft <p> 42` and every other
+  covered command act exactly as with the full id. The number resolves to the
+  one existing `<dir_prefix><number>` issue directory (for `resume` and
+  `switch`, the one parked issue), before any quarantine check, so state,
+  logs and branch names only ever hold full ids and a quarantined issue is
+  refused for its number as for its id. `depends` and `milestones --issue`
+  name the default source's issue when no directory exists, so an issue not
+  yet pulled can be named. Model-driven step commands call the new
+  `scripts/issue-resolve.sh <project> <token> [--origin|--fork]`; scripts use
+  `scripts/lib/issue-resolve.sh`. A full id adds no `python3` start. The
+  `checklist-*` commands (they take a path), `pull` (its own number form) and
+  `answer` (operator-only, the full id) are unchanged.
+
+- **Fixed: the quarantine guard checks the issue the step will act on (#1047).**
+  `quarantine_guard` and `quarantine_guard_marker` now resolve through the
+  shared issue resolver (`active_resolve_issue_try`, a new non-dying form of
+  `active_resolve_issue_src`) instead of their own copy. What an operator can
+  see:
+  - An unmapped issue id (one with no tracker prefix, such as a local directory)
+    is the issue checked, under its own key: `park <p> local-1` is refused when
+    `local-1` is quarantined, and no longer refused because the active issue is.
+    On a case-insensitive filesystem (Git Bash, macOS), an id that differs from
+    a mapped one only in case (`issue-7`) and names its directory is checked as
+    that issue, tracker included.
+  - `revise` keeps refusing a quarantined issue that its resolver picked by
+    scanning the devdoc (empty slot), now with one guard instead of two; the
+    check reads the marker only, never the tracker, so a scan-guessed issue is
+    still never acted on for a tracker read.
+  - `sync` no longer checks the session pin when the project's shared slot is
+    empty after cleanup, so a pinned quarantined issue no longer stops it.
+  - `park` and `spike` refuse a malformed issue id such as `./Issue-7` before
+    writing anything.
+
+- **Added: notices, notify-only questions, capture questions and operator-only grants (#965).** `scripts/hold.sh` gains four forms beside the hold, and none of them stops an issue (no STUCK of the issue, no row mark, no park, no checklist log entry). `hold.sh <project> <issue> --notify-only --reason <text>` is a notice: unattended, or with `--no-ask`, it appends one `notify` line to the launcher notifications file, and in an interactive session it prints the text. `hold.sh <project> <issue> --notify-only --step <name> --reason <one line> --question-file <path>` asks a question the issue does not wait for: a record `questions/<NN>-<name>.md` marked `Blocking: no`, with one `notify` line when unattended and an ask in the session (exit 3) otherwise. `<name>` may be a step with no checklist row, such as `reap`, and `answer-for-step.sh … --notify-only` reads the answer at such a step. A step has one notify-only question at a time: until its answer is acted on, the same question re-asks its record and any other is refused (`refused (notify-pending)`), so no answer is passed over. `hold.sh <project> --capture <slug> --step <name> [--run r<N>] --reason <one line> --question-file <path>` asks about a capture draft, and `hold.sh <project> --capture <slug> --reason <text>` sends a notice about one. The question is the capture's own `STUCK` (an open record under its `questions/` when the session asks it), numbered within the capture. The operator answers it with `/devagent:answer <project> --capture <slug> [NN] [<option-id>] [--text-file <path>]` (`NN --finish` completes an answer that stopped part-way); the answer returns no row, writes no log entry and resumes nothing, and its `answered` line names the capture and ends `; no resume`. `/devagent:file` now refuses, with exit 3 and nothing created, a capture that has an operator question that is not done or a `STUCK` that is no readable question, and `/devagent:status` lists such captures under `Capture questions:`. A step reads a capture's answer with `answer-for-step.sh <project> --capture <slug> <step>` and, before the capture is filed, marks it acted on with `answer-for-step.sh <project> --capture <slug> --acted <NN>`, which appends one `Acted:` line to the record; that form is the door's one write, and it runs the trust entry check. An option tagged `[grant: <scope> +<N>]` (`improve`, `review`, `redmr`, `split` or `crrf`; `N` from 1 to 9; accepted only on its own question) grants more rounds to a capped loop when the operator chooses it: the answer writes `grant: <scope> +<N> (question <NN>)` once, to the checklist's `## Log` or, for `crrf`, to the capture's `grants.log`, and `question_grant_total` is the one reader. Nothing else writes a grant: `checklist-log.sh` now refuses the step names `grant` and `round` (`refused (reserved)`) and a step name or message that holds a line feed or a carriage return (`refused (line-break)`), both with exit 2 and nothing written, `log_append` writes a carriage return in a message as a space, and `preship-preflight.sh` drops every carriage return from what it logs. Spec §3.6, §5.2, §5.3, §6.5, §7.3 and §7.6.
+
+- **Added: `/devagent:answer` records the operator's answer to an operator question and resumes the held issue (#964).** `/devagent:answer <project> <issue> [NN] [<option-id>] [--text-file <path>]` (`scripts/answer.sh`) answers a question STUCK left by a hold, or an open in-session record, in one `## Answer` block (`Option:`, `Text:`, `Answered:`, `By:`, then `Action:`, `Done:` and `Notified:`). Under the issue's question lock and in this order it appends the block, performs the chosen option's action once and records it, returns the held row to `[P]` (or `[~]` when the issue was not parked) and logs `answered question <NN> (<option>|text); resume|no resume`, moves the STUCK to `questions/<NN>-<step>.md`, appends `Done:`, appends one `answered` line to the launcher notifications file, and appends `Notified:`; for a parked issue it prints `/devagent:resume <project> <issue>`. Free text comes only from a file. A re-run of the same answer, or `--finish`, completes one that stopped part-way, and a different answer to an answered question is refused. Exits: 0 done, 2 refused, 3 could not run, 4 lock wait ran out, 5 unfinished (`--finish`), 1 the `answered` line was not appended (`--finish`). Only the operator answers: the command carries `disable-model-invocation: true`, `answer.sh` refuses in an unattended session, and a session records a reply the operator gave in it with `--in-session`. Spec §5.3, §7.3 and §7.6.
+
+- **Changed: an interactive session may finish an unfinished answer (#964).** On `UNFINISHED ANSWER:`, an interactive session may now run `scripts/answer.sh` with the printed `Finish:` line's arguments (`<project> <issue> <NN> --finish`), which records nothing new; unattended, it still relays and stops. The hand remedies remain for a question dropped unanswered and for an answer `--finish` cannot complete.
+
+- **Changed: improve's ten-bug halt becomes fix-and-recheck rounds (#929).** A run of `/devagent:improve` that finds more than ten bugs no longer halts. The session fixes the plan and the checker re-checks it, for three rounds plus the operator's grants, counted by `scripts/checklist-round.sh` (#1297). A re-check names the previous report and the plan it saw, and the checker reports each previous bug as resolved or open. Improve asks the operator only at the cap or when a fix changes nothing. That question offers `[grant: improve +3]`, a re-draft, prune with the open findings deferred, or abort. A finding that needs an AC or scope change is asked about at once. Reports are named `analysis/<date>-improve-run<R>.md`. `scripts/dispatch-lint.sh --class improve --kind full|recheck [--prev <report>]` checks the count line and the re-check ledger, inline reports included, and prints `bugs=<B>`. New `scripts/redraft.sh <project> <issue>` sends a tripped plan back to draft: it saves the plan, sets draft, scope and improve pending, and logs one entry under the new reserved step name `redraft`. Its `--save`, `--saved` and `--adopt` forms keep improve's saved copies and adopt its reports. The script is hold-guarded and runs the trust and quarantine checks. After a re-draft, draft overwrites the plan the re-draft saved without asking. Scope appends `## Scope evaluation (revision N)` without asking. Prune reads every `## Improvements` triage section. `checklist-log.sh` now refuses the step names `grant`, `round` and `redraft`. The review and MR red-team loops follow in #930. Spec §5.2, §6.3 and §7.6.
+
+- **Fixed: run-suite refuses a suite_jobs it cannot record truthfully (#873).**
+  The artifact's `bats_jobs:` line now always records the effective value. Each
+  refusal fires before any suite runs:
+  - A value above 9223372036854775807 (2^63-1), from `suite_jobs` or
+    `DEVAGENT_SUITE_JOBS`, dies naming the value, its source and the bound. The
+    bound keeps the artifact true; it is not a resource limit.
+  - `DEVAGENT_SUITE_JOBS` set but empty dies; it is no longer read as unset.
+  - A `suite_jobs` that is a table (a `[project.<name>.suite_jobs]` header, an inline
+    table or a dotted key) or not a single value (an array of tables) dies by shape; a table is
+    no longer read as an absent key.
+  - `suite_jobs = ""` dies; it is no longer read as the default, 1.
+
+  **Migration:** a script that exports DEVAGENT_SUITE_JOBS empty to mean "use the
+  config" must unset it instead; a config holding suite_jobs = "" must remove the key.
+
+- **Added: run-suite keeps a red run's bats output and names the failing tests (#857).**
+  `run-suite.sh` writes bats' merged output to
+  `<issue-dir>/analysis/<date>-suite.tap` as bats runs. A run with a failing
+  bats test, or one that dies after bats starts, keeps the file, cut to its
+  first 5 MB; a run in which no bats test fails removes it. The name is
+  reserved for run-suite. A red run prints `run-suite: failing: <names>` on
+  stderr: the first 10 names, then `+K more` and the file's path. The no-plan
+  and truncated dies now quote the capture's exit status, the file's path and
+  its last 15 lines. The suite-count artifact is unchanged. The file is raw
+  output: do not paste it into `mr.md`.
+
 ## [4.0.0] — 2026-12-08
 
 A major release because two trust-policy changes are breaking (#716, #717):

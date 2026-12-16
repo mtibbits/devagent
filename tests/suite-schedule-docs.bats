@@ -4,6 +4,7 @@
 # text. One file holds every home to its claim.
 
 . "${BATS_TEST_DIRNAME}/lib/hermetic-env.bash"
+. "${BATS_TEST_DIRNAME}/lib/changelog-text.bash"
 
 ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
 AT="$ROOT/docs/affected-tests.md"
@@ -262,7 +263,9 @@ SPEC="$ROOT/docs/specs/2026-05-19-devagent-plugin-design.md"
     _has "$ROOT/README.md" 'suite-runs.log' 'suite_schedule' 'every-commit' 'final-head'
 }
 
-@test "#1265 changelog fragment names the helper and the log" {
-    f="$ROOT/changelog.d/1265.md"
-    _has "$f" '- **Added: ' '- **Changed: ' 'suite-schedule.sh' 'suite-runs.log' '(#1265)'
+@test "#1265 changelog entries name the helper and the log" {
+    local cl; cl="$(changelog_text "$ROOT")"
+    _rhas "$cl" '- **Added: `scripts/suite-schedule.sh` and a suite run log (#1265).**' \
+        '- **Changed: steps 2-16 under `suite_schedule = "final-head"` (#1265).**' \
+        'suite-runs.log'
 }
