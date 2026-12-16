@@ -23,11 +23,11 @@ teardown() { teardown_tmp_devagent_home; }
 load 'lib/rounds-docs'
 
 # _r <N>: the loop's item R<N>, from its bold label to the next item or heading.
-_r() { awk -v n="$1" 'index($0, "**R" n " ") == 1 {on = 1; print; next} on && (/^\*\*R[0-9]+ / || /^## /) {exit} on {print}' "$LOOP" | tr -s '[:space:]' ' '; }
+_r() { awk -v n="$1" 'index($0, "**R" n " ") == 1 {on = 1; print; next} on && (/^\*\*R[0-9]+ / || /^## /) {exit} on {print}' "$LOOP" | _flat; }
 
 # _item <file> <start> <end>: the lines from the first one starting <start>
 # up to the next one starting <end>, flattened.
-_item() { awk -v s="$2" -v e="$3" 'index($0, s) == 1 && !on {on = 1; print; next} on && index($0, e) == 1 {exit} on {print}' "$1" | tr -s '[:space:]' ' '; }
+_item() { awk -v s="$2" -v e="$3" 'index($0, s) == 1 && !on {on = 1; print; next} on && index($0, e) == 1 {exit} on {print}' "$1" | _flat; }
 
 # _q <marker> <step> <Step>: the question block after <marker>, for that step.
 _q() { _block "$LOOP" "$1" | sed -e "s/<step>/$2/g" -e "s/<Step>/$3/g" > "$BATS_TEST_TMPDIR/q.md"; }
@@ -48,9 +48,7 @@ _q() { _block "$LOOP" "$1" | sed -e "s/<step>/$2/g" -e "s/<Step>/$3/g" > "$BATS_
 @test "record's exit table: only 0, 3 and 4 continue; 3 and 4 fix, commit and re-stamp before the hold" {
   local r8 r9 r10
   r8="$(_r 8)"; r9="$(_r 9)"; r10="$(_r 10)"
-  for t in '0, 3 and 4 continue' 'any other exit' 'never a hold' '§5.2' '--repo <tree>'; do
-    grep -qF -- "$t" <<< "$r8" || { echo "R8 lacks: $t" >&2; return 1; }
-  done
+  _in 'R8' "$r8" '0, 3 and 4 continue' 'any other exit' 'never a hold' '§5.2' '--repo <tree>'
   grep -qF 'signed-off commit' <<< "$r9"
   grep -qF 're-stamp' <<< "$r9"
   grep -qF 'Exit 3 or 4: R9, then hold with the cap question' <<< "$r10"
@@ -60,7 +58,7 @@ _q() { _block "$LOOP" "$1" | sed -e "s/<step>/$2/g" -e "s/<Step>/$3/g" > "$BATS_
 @test "the cap question passes question_validate for review and for redmr, with one grant tag and both leads" {
   local s S
   for s in review redmr; do
-    S="$(tr '[:lower:]' '[:upper:]' <<< "${s:0:1}")${s:1}"
+    S="${s^}"
     _q '**The cap question.**' "$s" "$S"
     [ "$(grep -c '^- `[a-c]` ' "$BATS_TEST_TMPDIR/q.md")" -eq 3 ]
     [ "$(grep -c "\[grant: $s +3\]" "$BATS_TEST_TMPDIR/q.md")" -eq 1 ]
@@ -102,14 +100,12 @@ _q() { _block "$LOOP" "$1" | sed -e "s/<step>/$2/g" -e "s/<Step>/$3/g" > "$BATS_
 
 @test "the answers: grant goes to status, override writes the usual line and marks done, abort names the step and run; no self-grant" {
   local ans
-  ans="$(_section "$LOOP" '## Answers' | tr -s '[:space:]' ' ')"
+  ans="$(_section "$LOOP" '## Answers' | _flat)"
   [ -n "$ans" ]
-  for t in 'go to R3' 'note: overridden by operator answer <NN>: <open findings>' 'mark the step `[x]`' \
+  _in '## Answers' "$ans" 'go to R3' 'note: overridden by operator answer <NN>: <open findings>' 'mark the step `[x]`' \
            'checklist-stuck.sh" --name <step> "$ISSUE_DIR" "operator aborted at <step> run <R>"' \
            'never grant yourself rounds' 'never write a `round:` or `grant:` line' 'operator-questions.md' \
-           'never edit issue.md or the tracker' 'quotes the text'; do
-    grep -qF -- "$t" <<< "$ans" || { echo "## Answers lacks: $t" >&2; return 1; }
-  done
+           'never edit issue.md or the tracker' 'quotes the text'
   _lacks "$LOOP" '/devagent:answer' '#964'
 }
 
@@ -123,7 +119,7 @@ _q() { _block "$LOOP" "$1" | sed -e "s/<step>/$2/g" -e "s/<Step>/$3/g" > "$BATS_
   _has "$REV" 'docs/fix-recheck-rounds.md' 'Important and Minor findings never trip' 'first row not marked `[x]` or `[-]`'
   _lacks "$REV" 'The wrapped skill returns blocking findings' 'Inline runs skip the lint'
   local halt
-  halt="$(_section "$REV" '## Halt and ask if' | tr -s '[:space:]' ' ')"
+  halt="$(_section "$REV" '## Halt and ask if' | _flat)"
   grep -qF 'the holds of docs/fix-recheck-rounds.md' <<< "$halt"
 }
 
@@ -131,9 +127,7 @@ _q() { _block "$LOOP" "$1" | sed -e "s/<step>/$2/g" -e "s/<Step>/$3/g" > "$BATS_
   local a
   a="$(_item "$REV" '5a. ' '6. ')"
   [ -n "$a" ]
-  for t in 'not a run' '§5.2' 'exit 2' 'stop' 'inline' 'redraft.sh" <project> <issue> --adopt'; do
-    grep -qF -- "$t" <<< "$a" || { echo "5a lacks: $t" >&2; return 1; }
-  done
+  _in '5a' "$a" 'not a run' '§5.2' 'exit 2' 'stop' 'inline' 'redraft.sh" <project> <issue> --adopt'
   grep -qF 'are not runs (spec §5.2)' <<< "$(_r 6)"
 }
 
@@ -141,21 +135,15 @@ _q() { _block "$LOOP" "$1" | sed -e "s/<step>/$2/g" -e "s/<Step>/$3/g" > "$BATS_
   local a
   a="$(_item "$REV" '4a. ' '5. ')"
   [ -n "$a" ]
-  for t in 'subagent_type: devagent:branch-reviewer' '<prev_head>..HEAD' 'mode: recheck' 'previous report' 'Report contract' 'merge commits'; do
-    grep -qF -- "$t" <<< "$a" || { echo "4a lacks: $t" >&2; return 1; }
-  done
-  for t in '<prev_head>..HEAD' 'mode: recheck' 'first parent' 'redraft.sh" <project> <issue> --ancestor <prev_head>'; do
-    grep -qF -- "$t" <<< "$(_r 5)" || { echo "R5 lacks: $t" >&2; return 1; }
-  done
+  _in '4a' "$a" 'subagent_type: devagent:branch-reviewer' '<prev_head>..HEAD' 'mode: recheck' 'previous report' 'Report contract' 'merge commits'
+  _in 'R5' "$(_r 5)" '<prev_head>..HEAD' 'mode: recheck' 'first parent' 'redraft.sh" <project> <issue> --ancestor <prev_head>'
 }
 
 @test "branch-reviewer: the re-check brief limits new findings to the fix range and its ledger example passes the lint" {
   local re
-  re="$(_section "$BR" '## Re-check' | tr -s '[:space:]' ' ')"
+  re="$(_section "$BR" '## Re-check' | _flat)"
   [ -n "$re" ]
-  for t in 'mode: recheck' 'only in what the fix range changed' 'first parent' 'in full' 'by answer <NN>' 'not in the ledger'; do
-    grep -qF -- "$t" <<< "$re" || { echo "## Re-check lacks: $t" >&2; return 1; }
-  done
+  _in '## Re-check' "$re" 'mode: recheck' 'only in what the fix range changed' 'first parent' 'in full' 'by answer <NN>' 'not in the ledger'
   # The example, under a two-blocking previous report, passes the real lint.
   { printf 'context: subagent\nmodel: fable\n\n# Review\n\n## Summary\n2 blocking, 1 important\n\n### Critical\n- one\n- two\n'; } > "$BATS_TEST_TMPDIR/prev.md"
   { printf 'context: subagent\nmodel: fable\n\n# Re-check of run 1\n\n'; _block "$BR" 'Example'; } > "$BATS_TEST_TMPDIR/r.md"
@@ -241,18 +229,14 @@ CRS="$R/skills/core-redmr/SKILL.md"
 @test "redmr.md's deltas name the note with both counts" {
   local d
   d="$(_item "$RED" '2a. ' '3. ')"
-  for t in '<B> blocking, <M> major' '`<TRIPS>`' '`<AT-ONCE>`' 'unclassified=' 'final suite red'; do
-    grep -qF -- "$t" <<< "$d" || { echo "2a lacks: $t" >&2; return 1; }
-  done
+  _in '2a' "$d" '<B> blocking, <M> major' '`<TRIPS>`' '`<AT-ONCE>`' 'unclassified=' 'final suite red'
 }
 
 @test "redmr 7b: a red final run is logged, then recorded as a round with its own note" {
   local b
   b="$(_item "$RED" '7b. ' '## Dispatch contract')"
-  for t in 'step 16 not advanced"' 'checklist-round.sh" "$ISSUE_DIR" redmr record --tripped --repo <tree> --note "final suite red (bats notok=<n>, pytest failed=<f> errors=<e>)"' \
-           'The final suite run is red at <sha7>.' 'handled as exit 0' 'MAJORs only'; do
-    grep -qF -- "$t" <<< "$b" || { echo "7b lacks: $t" >&2; return 1; }
-  done
+  _in '7b' "$b" 'step 16 not advanced"' 'checklist-round.sh" "$ISSUE_DIR" redmr record --tripped --repo <tree> --note "final suite red (bats notok=<n>, pytest failed=<f> errors=<e>)"' \
+           'The final suite run is red at <sha7>.' 'handled as exit 0' 'MAJORs only'
   _lacks "$RED" 'Whichever of this issue and #930 lands second'
   # The red line's log text precedes the record call.
   [ "$(grep -bo 'step 16 not advanced' <<< "$b" | head -1 | cut -d: -f1)" -lt "$(grep -bo 'record --tripped' <<< "$b" | head -1 | cut -d: -f1)" ]
@@ -261,12 +245,10 @@ CRS="$R/skills/core-redmr/SKILL.md"
 @test "redteam-reviewer: the re-check brief owes BLOCKING, MAJOR and UNCLASSIFIED, limits new findings to the fix range, and its example passes the lint" {
   local re
   _has "$RTA" '### [UNCLASSIFIED] <title>' '## Chain analysis' 'B blocking, M major, m minor, I info'
-  re="$(_section "$RTA" '## Re-check' | tr -s '[:space:]' ' ')"
+  re="$(_section "$RTA" '## Re-check' | _flat)"
   [ -n "$re" ]
-  for t in 'mode: recheck' 'BLOCKING, then MAJOR, then UNCLASSIFIED' 'keeps its severity' 'only in what the fix range changed' \
-           'first parent' 'answered record' 'spec-touch question' 'mr.md'; do
-    grep -qF -- "$t" <<< "$re" || { echo "## Re-check lacks: $t" >&2; return 1; }
-  done
+  _in '## Re-check' "$re" 'mode: recheck' 'BLOCKING, then MAJOR, then UNCLASSIFIED' 'keeps its severity' 'only in what the fix range changed' \
+           'first parent' 'answered record' 'spec-touch question' 'mr.md'
   printf 'context: subagent\nmodel: fable\n\n# Red-team review\n\n## Summary\n1 blocking, 1 major, 0 minor, 0 info\n\n## Findings\n### [BLOCKING] p1\nx\n### [MAJOR] p2\ny\n' > "$BATS_TEST_TMPDIR/prev.md"
   { printf 'context: subagent\nmodel: fable\n\n'; _block "$RTA" 'Example'; } > "$BATS_TEST_TMPDIR/r.md"
   run --separate-stderr "$LINT" "$BATS_TEST_TMPDIR/r.md" subagent --class redmr --kind recheck --prev "$BATS_TEST_TMPDIR/prev.md"
@@ -286,10 +268,8 @@ CRS="$R/skills/core-redmr/SKILL.md"
   _has "$CT" 'docs/fix-recheck-rounds.md' 'fix range `<prev_head>..HEAD`'
   row="$(grep -F '| `<CLASS>` |' "$CT")"
   grep -qF -- '--class redmr --kind <kind>' <<< "$row"
-  r6="$(awk '/^6\. \*\*Report validation/{on=1} on' "$CT" | tr -s '[:space:]' ' ')"
-  for t in 'not a run (spec §5.2)' 'exit 2' 'stop' '(improve, redmr)'; do
-    grep -qF -- "$t" <<< "$r6" || { echo "rung 6 lacks: $t" >&2; return 1; }
-  done
+  r6="$(awk '/^6\. \*\*Report validation/{on=1} on' "$CT" | _flat)"
+  _in 'rung 6' "$r6" 'not a run (spec §5.2)' 'exit 2' 'stop' '(improve, redmr)'
   [ "$(grep -c '^ *```bash' "$CT")" -eq 1 ]
   _has "$RED" '--class redmr --kind <kind>'
 }
@@ -314,7 +294,7 @@ CRS="$R/skills/core-redmr/SKILL.md"
   run grep -n 'latest-dated' "$CP" "$V"
   [ "$status" -eq 1 ] || { echo "still latest-dated: $output" >&2; return 1; }
   # The halt bullet names the call's none.
-  _section "$P" '## Halt and ask if' | tr -s '[:space:]' ' ' | grep -qF 'prints none'
+  _section "$P" '## Halt and ask if' | _flat | grep -qF 'prints none'
 }
 
 # ---- Task 7: spec, requirements, README, site, changelog -------------------------
@@ -323,31 +303,23 @@ SPEC930="$R/docs/specs/2026-05-19-devagent-plugin-design.md"
 
 @test "spec 5.2, 6.3 and 7.6 describe the review and redmr rounds with both ruling dates" {
   local s r15 r16 p l
-  s="$(awk '/^### 5\.2 /{on=1} /^### 5\.3 /{on=0} on' "$SPEC930" | tr -s '[:space:]' ' ')"
-  for t in 'review-run<N>.md' 'redmr-run<N>.md' 'ignored by all three loops' 'final suite red' '--class review' '--class redmr'; do
-    grep -qF -- "$t" <<< "$s" || { echo "5.2 lacks: $t" >&2; return 1; }
-  done
+  s="$(awk '/^### 5\.2 /{on=1} /^### 5\.3 /{on=0} on' "$SPEC930" | _flat)"
+  _in '5.2' "$s" 'review-run<N>.md' 'redmr-run<N>.md' 'ignored by all three loops' 'final suite red' '--class review' '--class redmr'
   if grep -qF 'arrive with #930' <<< "$s"; then echo "5.2 still says the loops arrive with #930" >&2; return 1; fi
   r15="$(grep -E '^\| 15 \| ' "$SPEC930" | head -1)"
   r16="$(grep -E '^\| 16 \| ' "$SPEC930" | head -1)"
   for r in "$r15" "$r16"; do
-    for t in 'docs/fix-recheck-rounds.md' '2026-11-08' '2026-12-11' '#930'; do
-      grep -qF -- "$t" <<< "$r" || { echo "6.3 row lacks: $t" >&2; return 1; }
-    done
+    _in '6.3 row' "$r" 'docs/fix-recheck-rounds.md' '2026-11-08' '2026-12-11' '#930'
   done
-  p="$(awk '/^\*\*Review and red-team rounds \(#930/{on=1} on && /^$/{exit} on' "$SPEC930" | tr -s '[:space:]' ' ')"
-  for t in '2026-11-08' '2026-12-11' 'three rounds' '[grant: review +3]' '[grant: redmr +3]' 'override' 'no change' '[UNCLASSIFIED]'; do
-    grep -qF -- "$t" <<< "$p" || { echo "7.6 paragraph lacks: $t" >&2; return 1; }
-  done
-  l="$(awk '/^### 7\.5 Dispatch contract/{on=1} /^### 7\.5 Wrong-scope/{on=0} on' "$SPEC930" | tr -s '[:space:]' ' ')"
-  for t in '--class review' '--class redmr' '[UNCLASSIFIED]' 'mode: recheck'; do
-    grep -qF -- "$t" <<< "$l" || { echo "7.5 lacks: $t" >&2; return 1; }
-  done
+  p="$(awk '/^\*\*Review and red-team rounds \(#930/{on=1} on && /^$/{exit} on' "$SPEC930" | _flat)"
+  _in '7.6 paragraph' "$p" '2026-11-08' '2026-12-11' 'three rounds' '[grant: review +3]' '[grant: redmr +3]' 'override' 'no change' '[UNCLASSIFIED]'
+  l="$(awk '/^### 7\.5 Dispatch contract/{on=1} /^### 7\.5 Wrong-scope/{on=0} on' "$SPEC930" | _flat)"
+  _in '7.5' "$l" '--class review' '--class redmr' '[UNCLASSIFIED]' 'mode: recheck'
 }
 
 @test "requirements, README and the site describe the rounds; FR-124 is no longer in part" {
   local REQ="$R/docs/requirements.md" f n
-  _fr() { awk -v id="$1" '$0 ~ "^- "id":" {on=1; print; next} on && /^- FR-|^#/{exit} on' "$REQ" | tr -s '[:space:]' ' '; }
+  _fr() { awk -v id="$1" '$0 ~ "^- "id":" {on=1; print; next} on && /^- FR-|^#/{exit} on' "$REQ" | _flat; }
   f="$(_fr FR-124)"
   if grep -qF 'Shipped in part' <<< "$f"; then echo "FR-124 still says Shipped in part" >&2; return 1; fi
   grep -qF '#929' <<< "$f"
@@ -377,7 +349,7 @@ SPEC930="$R/docs/specs/2026-05-19-devagent-plugin-design.md"
 
 @test "R10: a clean run fixes what the step fixes today before its clean items" {
   local r10
-  r10="$(awk '/^\*\*R10 Route\.\*\*/{on=1} /^## The questions/{exit} on' "$R/docs/fix-recheck-rounds.md" | tr -s '[:space:]' ' ')"
+  r10="$(awk '/^\*\*R10 Route\.\*\*/{on=1} /^## The questions/{exit} on' "$R/docs/fix-recheck-rounds.md" | _flat)"
   grep -qF 'Clean: fix what the step fixes today' <<< "$r10"
   grep -qF '<FIX-ITEMS>' <<< "$r10"
   [ "$(grep -bo 'fix what the step fixes today' <<< "$r10" | cut -d: -f1)" -lt "$(grep -bo '<CLEAN-ITEMS>' <<< "$r10" | cut -d: -f1)" ]
@@ -385,7 +357,7 @@ SPEC930="$R/docs/specs/2026-05-19-devagent-plugin-design.md"
 
 @test "Answers: an at-once answer's entry is logged before R7 and R8; every redmr entry ends with the open count" {
   local a
-  a="$(awk '/^## Answers/{on=1} on' "$R/docs/fix-recheck-rounds.md" | tr -s '[:space:]' ' ')"
+  a="$(awk '/^## Answers/{on=1} on' "$R/docs/fix-recheck-rounds.md" | _flat)"
   grep -qF 'log their entry first, then R7, then R8' <<< "$a"
   grep -qF 'Every redmr acted-on entry, cap and text answers included, ends' <<< "$a"
 }

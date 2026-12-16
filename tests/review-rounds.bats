@@ -96,9 +96,8 @@ _adopt() {
   if [ -n "$prev" ]; then pv=(--prev "$prev"); fi
   out="$("$S/dispatch-lint.sh" "$c" "$ctx" --class "$step" --kind "$kind" "${pv[@]}" 2>/dev/null)" || rc=$?
   if [ "$rc" -eq 0 ]; then
-    LB="$(sed -n 's/^blocking=\([0-9]*\).*/\1/p' <<< "$out")"
-    LM="$(sed -n 's/.* major=\([0-9]*\).*/\1/p' <<< "$out")"
-    LU="$(sed -n 's/.* unclassified=\([0-9]*\)$/\1/p' <<< "$out")"
+    [[ "$out" =~ ^blocking=([0-9]*)( major=([0-9]*) unclassified=([0-9]*))?$ ]]
+    LB="${BASH_REMATCH[1]}" LM="${BASH_REMATCH[3]}" LU="${BASH_REMATCH[4]}"
     "$S/redraft.sh" toy Issue-7 --adopt "$c" "$run" pass > /dev/null
   elif [ "$rc" -eq 1 ]; then
     "$S/redraft.sh" toy Issue-7 --adopt "$c" "$run" reject > /dev/null
@@ -106,15 +105,15 @@ _adopt() {
   return "$rc"
 }
 
-# _tree: R8's --repo, from redraft.sh --tree.
-_tree() { local t; t="$("$S/redraft.sh" toy Issue-7 --tree)"; t="${t#tree=}"; printf '%s' "${t% head=*}"; }
+# _repo_tree: R8's --repo, from redraft.sh --tree (hold-fixture's _tree is another thing).
+_repo_tree() { local t; t="$("$S/redraft.sh" toy Issue-7 --tree)"; t="${t#tree=}"; printf '%s' "${t% head=*}"; }
 
 # _record <step> <B> [<M>] [<note>]: R8: tripped when B is above 0.
 _record() {
   local step="$1" b="$2" mj="${3:-0}" o=--clean note
   if [ "$b" -gt 0 ]; then o=--tripped; fi
   if [ "$step" = redmr ]; then note="${4:-$b blocking, $mj major}"; else note="${4:-$b blocking}"; fi
-  run --separate-stderr "$S/checklist-round.sh" "$D" "$step" record "$o" --repo "$(_tree)" --note "$note"
+  run --separate-stderr "$S/checklist-round.sh" "$D" "$step" record "$o" --repo "$(_repo_tree)" --note "$note"
 }
 
 _status() { run --separate-stderr "$S/checklist-round.sh" "$D" "$1" status; }
@@ -246,7 +245,7 @@ _three() {
 }
 
 # _cur: the checklist's current step number.
-_cur() { bash -c 'source "$1/scripts/lib/paths.sh"; source "$1/scripts/lib/io.sh"; source "$1/scripts/lib/checklist.sh"; checklist_current_step "$2"' _ "$PLUGIN_ROOT" "$CK"; }
+_cur() { ( _lib; checklist_current_step "$CK" ); }
 
 # _detect <fn>: statusreport-detect.py's <fn> on Issue-7.
 _detect() {
@@ -484,7 +483,7 @@ EOF
 @test "at once: an approach finding holds with no round line, in review and in redmr" {
   local step Step
   for step in review redmr; do
-    Step="$(tr '[:lower:]' '[:upper:]' <<< "${step:0:1}")${step:1}"
+    Step="${step^}"
     _ckr "$step"
     rm -rf "$D/questions" "$D/STUCK"
     if [ "$step" = redmr ]; then _mrep "$(_cand redmr 1)" subagent 1 0; else _rrep "$(_cand review 1)" subagent 1; fi
@@ -570,7 +569,7 @@ EOF
 @test "a re-check after a keep-the-approach answer does not count the ruled-out finding" {
   local step Step
   for step in review redmr; do
-    Step="$(tr '[:lower:]' '[:upper:]' <<< "${step:0:1}")${step:1}"
+    Step="${step^}"
     _ckr "$step"
     rm -rf "$D/questions" "$D/STUCK"
     # Run 1: two blocking findings; P1 is the approach finding.
@@ -636,7 +635,7 @@ EOF
   local wt="$BATS_TEST_TMPDIR/wt"
   _git "$SRC" worktree add -q -b feat "$wt"
   _tset worktree_path "\"$wt\""
-  [ "$(_tree)" = "$wt" ]
+  [ "$(_repo_tree)" = "$wt" ]
   _trip review 1
   [ "$status" -eq 0 ]
   _fix "in the worktree" "$wt"

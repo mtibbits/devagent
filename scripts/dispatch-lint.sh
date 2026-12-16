@@ -168,18 +168,13 @@ distinct="${_body_stats##* }"
 # catch) does not carry. The `## Blocking` pattern deliberately does NOT match
 # redmr's bracketed `### [BLOCKING]` finding header; the `Verdict:` pattern is
 # line-anchored so it does not match mid-prose.
-case "$class" in
-  preship)
-    if grep -Eq '\b(SHIP|SHIP-WITH-NITS|FIX-BEFORE-SHIP|NO-SHIP|PASS|FAIL)\b' "$artifact" \
-       || grep -Eq '[0-9]+[[:space:]]+blocking\b' "$artifact" \
-       || grep -Eq '^#{1,6}[[:space:]]+Blocking\b' "$artifact" \
-       || grep -Eqi '^#{0,6}[[:space:]]*verdict:' "$artifact"; then
-      :
-    else
-      _reject "no verdict signal for --class $class (need a SHIP/PASS/FAIL token, a house count line 'N blocking, …', a '## Blocking' review section, or a 'Verdict:' line)"
-    fi
-    ;;
-esac
+if [ "$class" = preship ] \
+   && ! { grep -Eq '\b(SHIP|SHIP-WITH-NITS|FIX-BEFORE-SHIP|NO-SHIP|PASS|FAIL)\b' "$artifact" \
+          || grep -Eq '[0-9]+[[:space:]]+blocking\b' "$artifact" \
+          || grep -Eq '^#{1,6}[[:space:]]+Blocking\b' "$artifact" \
+          || grep -Eqi '^#{0,6}[[:space:]]*verdict:' "$artifact"; }; then
+  _reject "no verdict signal for --class $class (need a SHIP/PASS/FAIL token, a house count line 'N blocking, …', a '## Blocking' review section, or a 'Verdict:' line)"
+fi
 
 # --class improve (#929) and --class review (#930): the count line, improve's
 # bug list, and a re-check's ledger.
@@ -362,7 +357,7 @@ _redmr_scan() {
 # with any). N1..N<n> are new, with no gap. B, M and U are open plus new.
 _redmr_ledger() {
   local LC_ALL=C b="$1" m="$2" u="$3" pb="$4" pm="$5" pu="$6" l id num sev want
-  local ob=0 om=0 nb=0 nm=0 nu=0 new=0 maxn=0 owed=$(( $4 + $5 + $6 ))
+  local ob=0 om=0 nb=0 nm=0 nu=0 new=0 maxn=0 owed=$(( pb + pm + pu ))
   local -A seen_p=() seen_n=()
   for l in "${LEDGER[@]+"${LEDGER[@]}"}"; do
     [[ "$l" =~ $REDMR_LEDGER_RE ]] || _reject "## Previous findings: not a ledger line: '$l'"

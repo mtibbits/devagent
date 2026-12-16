@@ -518,17 +518,15 @@ _rrecheck() { run --separate-stderr LINT "$D/r.md" subagent --class review --kin
 }
 
 @test "class preship keeps the four signals (#930)" {
-    local cls s
-    for cls in preship; do
-        for s in 'Verdict: PASS' '## Blocking' 'FAIL' '0 blocking, 0 major, 0 minor, 0 info'; do
-            { echo 'context: subagent'; echo 'model: opus'; _body; echo "$s"; } > "$D/a.md"
-            run --separate-stderr LINT "$D/a.md" subagent --class "$cls"
-            [ "$status" -eq 0 ] || { echo "$cls [$s]: rc=$status err=$stderr" >&2; false; }
-        done
-        { echo 'context: subagent'; echo 'model: opus'; _body; } > "$D/a.md"
-        run --separate-stderr LINT "$D/a.md" subagent --class "$cls"
-        [ "$status" -eq 1 ]
+    local s
+    for s in 'Verdict: PASS' '## Blocking' 'FAIL' '0 blocking, 0 major, 0 minor, 0 info'; do
+        { echo 'context: subagent'; echo 'model: opus'; _body; echo "$s"; } > "$D/a.md"
+        run --separate-stderr LINT "$D/a.md" subagent --class preship
+        [ "$status" -eq 0 ] || { echo "preship [$s]: rc=$status err=$stderr" >&2; false; }
     done
+    { echo 'context: subagent'; echo 'model: opus'; _body; } > "$D/a.md"
+    run --separate-stderr LINT "$D/a.md" subagent --class preship
+    [ "$status" -eq 1 ]
 }
 
 @test "recheck review: a count line written after the ledger, in its section, is the count line (#930)" {

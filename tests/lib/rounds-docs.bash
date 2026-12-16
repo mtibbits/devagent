@@ -4,19 +4,22 @@
 # shellcheck shell=bash
 . "$(dirname "${BASH_SOURCE[0]}")/hermetic-env.bash"   # idempotent (#322, #338)
 
-# _flat <file>: the file with runs of white space made one space, so a
-# re-wrapped sentence still matches.
-_flat() { tr -s '[:space:]' ' ' < "$1"; }
+# _flat [<file>]: the file (or stdin) with runs of white space made one space,
+# so a re-wrapped sentence still matches.
+_flat() { if [ "$#" -gt 0 ]; then tr -s '[:space:]' ' ' < "$1"; else tr -s '[:space:]' ' '; fi; }
 
-# _has <file> <fixed text>...: each text is in the flattened file.
-_has() {
-  local f="$1" t flat
-  shift
-  flat="$(_flat "$f")"
+# _in <label> <text> <fixed text>...: each fixed text is in <text>; a miss says
+# "<label> lacks: <fixed text>".
+_in() {
+  local label="$1" text="$2" t
+  shift 2
   for t in "$@"; do
-    grep -qF -- "$t" <<< "$flat" || { echo "${f#"$R/"} lacks: $t" >&2; return 1; }
+    [[ "$text" == *"$t"* ]] || { echo "$label lacks: $t" >&2; return 1; }
   done
 }
+
+# _has <file> <fixed text>...: each text is in the flattened file.
+_has() { local f="$1"; shift; _in "${f#"$R/"}" "$(_flat "$f")" "$@"; }
 
 # _lacks <file> <fixed text>...
 _lacks() {
@@ -24,7 +27,7 @@ _lacks() {
   shift
   flat="$(_flat "$f")"
   for t in "$@"; do
-    ! grep -qF -- "$t" <<< "$flat" || { echo "${f#"$R/"} still has: $t" >&2; return 1; }
+    [[ "$flat" != *"$t"* ]] || { echo "${f#"$R/"} still has: $t" >&2; return 1; }
   done
 }
 

@@ -493,8 +493,9 @@ _lit() { printf '%s\0%s\0%s' "$1" "$(printf '%s' "$2" | wc -c | tr -d ' ')" "$2"
 
 # ---- #930: preship_latest_report <issue-dir> review|redmr ----------------------
 
-# _lr <dir> <step>: preship_latest_report, sourced fresh.
-_lr() { run --separate-stderr bash -c 'source "$1"; preship_latest_report "$2" "$3"' _ "$LIB" "$1" "$2"; }
+# _fresh <fn> [args...]: <fn> with the lib alone sourced, so it needs no other lib.
+_fresh() { run --separate-stderr bash -c 'source "$1"; shift; "$@"' _ "$LIB" "$@"; }
+_lr() { _fresh preship_latest_report "$@"; }
 
 @test "#930 latest report: run 10 beats run 9, the later date beats the higher run, legacy -r<N> and unsuffixed names are still read" {
   local d="$BATS_TEST_TMPDIR/Issue-7" a
@@ -555,8 +556,7 @@ _lr() { run --separate-stderr bash -c 'source "$1"; preship_latest_report "$2" "
   [ "$output" = "$prev" ]
 }
 
-# _chain <dir> <step>: preship_report_chain, sourced fresh.
-_chain() { run --separate-stderr bash -c 'source "$1"; preship_report_chain "$2" "$3"' _ "$LIB" "$1" "$2"; }
+_chain() { _fresh preship_report_chain "$@"; }
 
 @test "#930 report chain: the runs since the last full run, highest last; a legacy latest is alone; none returns 1" {
   local d="$BATS_TEST_TMPDIR/Issue-7" a
