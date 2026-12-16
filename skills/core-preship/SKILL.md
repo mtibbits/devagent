@@ -43,8 +43,9 @@ disk and state:
 3. Read the review and redmr reports whose paths the invoking session gave
    you (the findings input). Invoked directly, run
    `bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-preflight.sh" reports <project> <Issue-N> <issue-dir>`
-   and read the paths it prints, each step's highest run of the latest date;
-   `none` means that step has no report.
+   and read every path it prints: each step's chain since its last full run,
+   highest last, the last being the verdict input; `none` means that step has
+   no report.
 4. Get the push content: `branch` and `baseline_sha` from state, then work the
    literal diff spec `<baseline_sha>..<SHA>` in the project's `source_dir`, where
    `<SHA>` is the 40-hex head the invoking session pinned and wrote into your

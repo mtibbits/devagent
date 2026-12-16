@@ -304,12 +304,14 @@ CRS="$R/skills/core-redmr/SKILL.md"
 
 @test "preship, core-preship, the verifier and lessons-learned read per-run and legacy names" {
   local P="$R/commands/preship.md" CP="$R/skills/core-preship/SKILL.md" V="$R/agents/preship-verifier.md" LL="$R/skills/core-lessons-learned/SKILL.md"
-  _has "$P" 'preship-preflight.sh" reports <project> <Issue-N> "$ISSUE_DIR"' 'review: <path>|none'
-  _has "$CP" 'preship-preflight.sh" reports <project> <Issue-N> <issue-dir>'
-  _has "$V" 'the highest run of the latest date'
+  _has "$P" 'preship-preflight.sh" reports <project> <Issue-N> "$ISSUE_DIR"' 'review: <path> [<path> ...]|none' 'chain since its last full run'
+  # <INPUTS> keeps its sentence byte for byte (skill_core_preship.bats pins it) and adds one naming the call.
+  _has "$P" 'and the latest-dated review/redmr artifacts, plus the diff spec' 'step 2'"'"'s `reports` call'
+  _has "$CP" 'preship-preflight.sh" reports <project> <Issue-N> <issue-dir>' 'chain'
+  _has "$V" 'the highest run of the latest date' 'chain since its last full run'
   [ "$(_flat "$V" | grep -o 'the highest run of the latest date' | wc -l)" -ge 2 ]
   _has "$LL" '*-redmr-run<N>.md' '*-redmr.md' '*-redmr-r<N>.md'
-  run grep -n 'latest-dated' "$P" "$CP" "$V"
+  run grep -n 'latest-dated' "$CP" "$V"
   [ "$status" -eq 1 ] || { echo "still latest-dated: $output" >&2; return 1; }
   # The halt bullet names the call's none.
   _section "$P" '## Halt and ask if' | tr -s '[:space:]' ' ' | grep -qF 'prints none'

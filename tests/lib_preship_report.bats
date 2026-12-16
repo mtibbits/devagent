@@ -539,3 +539,40 @@ _lr() { run --separate-stderr bash -c 'source "$1"; preship_latest_report "$2" "
   _lr "$d" preship
   [ "$status" -eq 2 ]
 }
+
+@test "#930 digest: a leftover candidate does not change the inputs digest" {
+  _proj
+  printf 'issue\n' > "$ISSUE_DIR/issue.md"
+  printf 'review\n' > "$ISSUE_DIR/analysis/2026-12-15-review-run1.md"
+  _digest; [ "$status" -eq 0 ]; local prev=$output
+  printf 'staged\n' > "$ISSUE_DIR/analysis/2026-12-15-review-run2.candidate.md"
+  printf 'staged\n' > "$ISSUE_DIR/analysis/2026-12-15-redmr-run1.candidate.md"
+  _digest; [ "$status" -eq 0 ]
+  [ "$output" = "$prev" ]
+}
+
+# _chain <dir> <step>: preship_report_chain, sourced fresh.
+_chain() { run --separate-stderr bash -c 'source "$1"; preship_report_chain "$2" "$3"' _ "$LIB" "$1" "$2"; }
+
+@test "#930 report chain: the runs since the last full run, highest last; a legacy latest is alone; none returns 1" {
+  local d="$BATS_TEST_TMPDIR/Issue-7" a
+  a="$d/analysis"; mkdir -p "$a"
+  _chain "$d" review
+  [ "$status" -eq 1 ] && [ -z "$output" ]
+  printf '## Summary\n1 blocking\n' > "$a/2026-12-14-review-run1.md"
+  printf '## Summary\n1 blocking\n\n## Previous findings\n- P1: open\n' > "$a/2026-12-14-review-run2.md"
+  printf '## Summary\n1 blocking\n' > "$a/2026-12-15-review-run3.md"
+  printf '## Summary\n0 blocking\n\n## Previous findings\n- P1: resolved\n' > "$a/2026-12-15-review-run4.md"
+  printf '## Summary\n0 blocking\n\n## Previous findings\n- P1: resolved\n' > "$a/2026-12-16-review-run5.md"
+  _chain "$d" review
+  [ "$status" -eq 0 ]
+  [ "$output" = "analysis/2026-12-15-review-run3.md analysis/2026-12-15-review-run4.md analysis/2026-12-16-review-run5.md" ]
+  # A fenced '## Previous findings' is not a ledger: run 5 is then a full run.
+  printf '## Summary\n0 blocking\n\n~~~\n## Previous findings\n~~~\n' > "$a/2026-12-16-review-run5.md"
+  _chain "$d" review
+  [ "$output" = "analysis/2026-12-16-review-run5.md" ]
+  # A legacy report of a later date is alone.
+  printf 'legacy\n' > "$a/2026-12-17-review-r2.md"
+  _chain "$d" review
+  [ "$output" = "analysis/2026-12-17-review-r2.md" ]
+}

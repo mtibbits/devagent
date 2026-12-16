@@ -24,9 +24,10 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
 1. Resolve `project`, `issue-dir`, `$NOTE`.
 2. Verify `mr.md` exists (draftmr ran), then find the findings reports (#930):
    `bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-preflight.sh" reports <project> <Issue-N> "$ISSUE_DIR"`
-   prints `review: <path>|none` and `redmr: <path>|none`, each step's
-   highest run of the latest date (`-run<N>`, or a legacy `-r<N>` or
-   unsuffixed name). A step absent from the issue's checklist (docs-only has
+   prints `review: <path> [<path> ...]|none` and the same for redmr: each
+   step's chain since its last full run (the full run, then each re-check),
+   highest last, the last being the highest run of the latest date
+   (`-run<N>`; a legacy `-r<N>` or unsuffixed name stands alone). A step absent from the issue's checklist (docs-only has
    no step 16) is **N/A**: the other report alone is the findings input. Do not
    halt on the absent step; DO halt when the step is present and its line is
    `none`.
@@ -126,11 +127,12 @@ verbatim, substituting this step's per-step deltas:
   and stamps `agent-default (preship-verifier)`.
 - **`<SKILL>`** (rc-2 fork-prompt skill) — `core-preship`.
 - **`<INPUTS>`** (rung-3 path packaging) — the absolute paths of `issue.md`,
-  `mr.md`, and the review and redmr reports step 2's `reports` call printed
-  (each the highest run of the latest date; a `none` is left out), plus the diff spec
+  `mr.md`, and the latest-dated review/redmr artifacts, plus the diff spec
   `<baseline_sha>..<SHA>`, `<SHA>` being step 2a's printed SHA, literally.
   Only when step 2b printed a required check, also the absolute path of
   `imPlan.md`, named as where the verifier's rule 1a finds a test's name.
+  Those artifacts are every path step 2's `reports` call printed (#930): each
+  step's chain since its last full run, highest last; a `none` is left out.
 - **`<TEMPLATE-RES>`** (rung-3 self-resolution) — This step resolves no template.
 - **`<CLASS>`** (rung-6 dispatch-lint class) — `--class preship`.
 - **`<REJECT-SLUG>`** (rung-6 rejected-artifact slug) — `preship`.

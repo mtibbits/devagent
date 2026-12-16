@@ -31,10 +31,11 @@
 #                       preship.md to <rel>". The destination exists: exit 1, nothing moved.
 #                       DEVAGENT_TIME_OVERRIDE (HHMMSS) freezes the time, as
 #                       DEVAGENT_DATE_OVERRIDE freezes the date.
-#     reports           (#930) print "review: <path>|none" and "redmr: <path>|none", each
-#                       step's findings report as preship_latest_report finds it (the
-#                       highest run of the latest date, or a legacy name). Takes no args,
-#                       exit 0, and writes nothing: it runs before the state dir is made.
+#     reports           (#930) print "review: <path> [<path> ...]|none" and the same for
+#                       redmr: each step's chain since its last full run, highest last, as
+#                       preship_report_chain finds it (its last is the highest run of the
+#                       latest date; a legacy name stands alone). Takes no args, exit 0,
+#                       and writes nothing: it runs before the state dir is made.
 #     log <kind> [<L>]  append the one spelling for <kind> through checklist-log.sh:
 #                       corrected <L> | named-commit <L> | left-as-written <L> (the reason is
 #                       the first line of <issue-dir>/.preflight-reason, which the session
@@ -122,7 +123,7 @@ if [ "$sub" = reports ]; then
   # shellcheck source=lib/preship-report.sh
   . "$DEVAGENT_ROOT/scripts/lib/preship-report.sh"
   for _s in review redmr; do
-    _p=$(preship_latest_report "$issue_dir" "$_s") || _p=none
+    _p=$(preship_report_chain "$issue_dir" "$_s") || _p=none
     printf '%s: %s\n' "$_s" "$_p"
   done
   exit 0
