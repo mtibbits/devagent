@@ -1031,20 +1031,31 @@ def test_cause_is_an_open_string():
         assert len(errors) == 1 and errors[0].endswith(f".cause: expected string, got {got}"), errors
 
 
+def _before_cause():
+    """(version, path) of the last snapshot without parse_report[].cause: the reader just
+    below the minor that added it. Derived from the history, so neither a later bump nor a
+    re-bump of #1271 moves it onto a snapshot that already declares cause."""
+    snaps = _snapshots()
+    first = next(i for i, (_, f) in enumerate(snaps)
+                 if "parse_report[].cause" in pc.inventory(pc.load_schema(f)))
+    assert first > 0
+    return snaps[first - 1]
+
+
 def test_compat_cause_both_directions():
     live = pc.load_schema()["version"]
-    prev_v, prev_path = _snapshots()[-2]
+    prev_v, prev_path = _before_cause()
     assert prev_v != live
     old = pc.load_schema(prev_path)
     new_doc = _doc_with_entry(live, _unavailable_entry(cause="missing"))
-    # The previous-minor reader reads a newer document carrying cause (its fields are ignored).
+    # The reader just below cause's minor reads a newer document carrying it (its fields are ignored).
     assert pc.check(new_doc, old) == []
     # AC5's literal limb: the 1.4 snapshot's reader also reads it.
     assert pc.check(new_doc, pc.load_schema(HISTORY / "1.4.json")) == []
-    # The live reader reads its own document, and a previous-minor one without cause.
+    # The live reader reads its own document, and an older one without cause.
     assert pc.check(new_doc) == []
     assert pc.check(_doc_with_entry(prev_v, _unavailable_entry())) == []
-    # Negative control: the same entry labelled the previous minor is an unknown field there.
+    # Negative control: the same entry labelled below cause's minor is an unknown field there.
     mislabelled = _doc_with_entry(prev_v, _unavailable_entry(cause="missing"))
     assert pc.check(mislabelled, old) == ["$.parse_report[0].cause: unknown field"]
 
