@@ -619,3 +619,100 @@ _fake_install() {
   done
   [ "$(ssh_calls)" -eq 0 ]
 }
+
+# ---- #1155: the ask -----------------------------------------------------------
+
+# _target_ask [<project>] — the target half in ask mode, as the locator would run it.
+_target_ask() {
+  run --separate-stderr env HOME="$TGT_HOME" DA_HOME="$TGT_DA" \
+    bash "$TARGET" --ask "${1:-devagent}" 42 5
+}
+
+_asked() {   # <places-json> <checklist>
+  [ "$status" -eq 0 ]
+  [ "$(_j reason)" = asked ]
+  [ "$(_j mode)" = ask ]
+  [ "$(_j places)" = "$1" ]
+  [ "$(_j checklist)" = "$2" ]
+  [ "$(agents_calls)" -eq 0 ]
+  [ "$(bg_calls)" -eq 0 ]
+}
+
+@test "ask: each of the four places names the issue while the checklist is open; none once cleanup is done" {
+  _start_fix; _checklist " "
+  _state 'active_issue = "Issue-42"'
+  _target_ask; _asked '["active"]' open
+  _state '[parked]' '"Issue-42" = true'
+  _target_ask; _asked '["parked"]' open
+  _state '[context."Issue-42"]' 'branch = "b"'
+  _target_ask; _asked '["context"]' open
+  _state '[pulled]' '"Issue-42" = true'
+  _target_ask; _asked '["pulled"]' open
+  _checklist x
+  _target_ask; _asked '["pulled"]' finished
+  rm -f "$TGT_DEVDOC/Issue-42/checklist.md"
+  _target_ask; _asked '["pulled"]' none
+}
+
+@test "ask: a missing state file has no places; an unreadable one answers state-unreadable" {
+  _start_fix; _checklist " "
+  _target_ask; _asked '[]' open
+  _state 'this is = = not toml'
+  _target_ask
+  [ "$(_j reason)" = state-unreadable ]
+  [ "$(_j mode)" = ask ]
+  [ "$(_j path)" = "$TGT_DA/state/devagent.toml" ]
+  rm -f "$TGT_DA/state/devagent.toml"; mkdir "$TGT_DA/state/devagent.toml"
+  _target_ask
+  [ "$(_j reason)" = state-unreadable ]
+  [ "$(_j mode)" = ask ]
+}
+
+@test "ask: no source_dir, no session list, no start, and a Windows target still answers" {
+  _start_fix; _checklist " "
+  _state '[pulled]' '"Issue-42" = true'
+  TP_NO_SRC=1 target_project
+  stub_uname MINGW64_NT-10.0
+  _target_ask; _asked '["pulled"]' open
+  [ ! -e "$LOG/claude.count" ]
+  [ -z "$(ls -A "$TMPDIR")" ]
+}
+
+@test "rows: an issue only [pulled] names starts with next, not a second pull" {
+  _start_fix; _checklist " "
+  _state '[pulled]' '"Issue-42" = true'
+  _target; _started_with "/devagent:next devagent --auto"
+}
+
+@test "ask: config refusals carry mode ask" {
+  _start_fix
+  _target_ask other
+  [ "$(_j reason)" = not-configured ]; [ "$(_j mode)" = ask ]
+  printf '[project.devagent]\nsource_dir = "%s"\ndevdoc_dir = "%s"\n' "$TGT_SRC" "$TGT_DEVDOC" \
+    > "$TGT_DA/config.toml"
+  _target_ask
+  [ "$(_j reason)" = no-origin ]; [ "$(_j mode)" = ask ]
+  echo 'x = = y' > "$TGT_DA/config.toml"
+  _target_ask
+  [ "$(_j reason)" = config ]; [ "$(_j mode)" = ask ]
+  TP_PREFIX="Is sue-" target_project
+  _target_ask
+  [ "$(_j reason)" = bad-issue-id ]; [ "$(_j mode)" = ask ]
+  run --separate-stderr env HOME="$TGT_HOME" DA_HOME="$TGT_DA" bash "$TARGET" --ask devagent 42
+  [ "$(_j reason)" = config ]; [ "$(_j mode)" = ask ]
+  [ "$(agents_calls)" -eq 0 ]
+}
+
+@test "ask: a missing or unsearchable devdoc_dir is no answer" {
+  _start_fix
+  _state '[pulled]' '"Issue-42" = true'
+  rm -rf "$TGT_DEVDOC"
+  _target_ask
+  [ "$(_j reason)" = config ]; [ "$(_j mode)" = ask ]
+  [[ "$(_j detail)" == *"devdoc_dir"* ]]
+  mkdir -p "$TGT_DEVDOC"; chmod a-x "$TGT_DEVDOC"
+  if [[ -x "$TGT_DEVDOC" ]]; then chmod u+x "$TGT_DEVDOC"; skip "a dir stays searchable after chmod a-x (root)"; fi
+  _target_ask
+  chmod u+x "$TGT_DEVDOC"
+  [ "$(_j reason)" = config ]; [ "$(_j mode)" = ask ]
+}

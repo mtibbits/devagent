@@ -133,7 +133,7 @@ def test_busy_line_bad_id():
 # ---- the state file and the first command ------------------------------------
 
 def test_state_missing_vs_unreadable(tmp_path):
-    assert LS.state_facts(str(tmp_path / "nope.toml"), "Issue-1") == (False, False, False)
+    assert LS.state_facts(str(tmp_path / "nope.toml"), "Issue-1") == (False, False, False, False)
     bad = tmp_path / "bad.toml"
     bad.write_text("this is = = not toml\n")
     with pytest.raises(LS.Unreadable):
@@ -146,26 +146,102 @@ def test_state_facts_reads_active_parked_context(tmp_path):
     f = tmp_path / "s.toml"
     f.write_text('active_issue = "Issue-1"\n[parked]\n"Issue-2" = true\n'
                  '[context."Issue-3"]\nbranch = "b"\n')
-    assert LS.state_facts(str(f), "Issue-1") == (True, False, False)
-    assert LS.state_facts(str(f), "Issue-2") == (False, True, False)
-    assert LS.state_facts(str(f), "Issue-3") == (False, False, True)
-    assert LS.state_facts(str(f), "Issue-4") == (False, False, False)
+    assert LS.state_facts(str(f), "Issue-1") == (True, False, False, False)
+    assert LS.state_facts(str(f), "Issue-2") == (False, True, False, False)
+    assert LS.state_facts(str(f), "Issue-3") == (False, False, True, False)
+    assert LS.state_facts(str(f), "Issue-4") == (False, False, False, False)
+
+
+def test_state_facts_reads_pulled(tmp_path):
+    f = tmp_path / "s.toml"
+    f.write_text('[pulled]\n"Issue-42" = true\n')
+    assert LS.state_facts(str(f), "Issue-42") == (False, False, False, True)
+    assert LS.state_facts(str(f), "Issue-4") == (False, False, False, False)
+    assert LS.state_facts(str(tmp_path / "nope.toml"), "Issue-42") == (False,) * 4
 
 
 @pytest.mark.parametrize("facts,glyph,want", [
-    ((True, False, False), "x", "finished"),
-    ((False, False, False), "x", "finished"),         # no state file
-    ((False, True, False), "x", "finished"),          # leftover [parked] + cleanup done
-    ((False, False, False), None, "/devagent:pull devagent 42 --origin"),
-    ((True, False, False), None, "/devagent:pull devagent 42 --origin"),   # no checklist
-    ((False, False, False), " ", "/devagent:pull devagent 42 --origin"),   # not named
-    ((False, True, False), " ", "/devagent:resume devagent Issue-42"),
-    ((False, False, True), " ", "/devagent:next devagent --auto"),
-    ((True, False, False), "-", "/devagent:next devagent --auto"),
-    ((True, False, False), "~", "/devagent:next devagent --auto"),
+    ((True, False, False, False), "x", "finished"),
+    ((False, False, False, False), "x", "finished"),         # no state file
+    ((False, True, False, False), "x", "finished"),          # leftover [parked] + cleanup done
+    ((False, False, False, False), None, "/devagent:pull devagent 42 --origin"),
+    ((True, False, False, False), None, "/devagent:pull devagent 42 --origin"),   # no checklist
+    ((False, False, False, False), " ", "/devagent:pull devagent 42 --origin"),   # not named
+    ((False, True, False, False), " ", "/devagent:resume devagent Issue-42"),
+    ((False, False, True, False), " ", "/devagent:next devagent --auto"),
+    ((True, False, False, False), "-", "/devagent:next devagent --auto"),
+    ((True, False, False, False), "~", "/devagent:next devagent --auto"),
+    ((False, False, False, True), " ", "/devagent:next devagent --auto"),   # #1155: pulled only
+    ((False, False, False, True), None, "/devagent:pull devagent 42 --origin"),
+    ((False, False, False, True), "x", "finished"),
 ])
 def test_first_command_rows(facts, glyph, want):
     assert LS.first_command("devagent", "42", "Issue-42", facts, glyph) == want
+
+
+def test_first_command_agrees_with_has_issue():
+    """#1155: pull or finished exactly when has_issue is false."""
+    import itertools
+    for facts in itertools.product((False, True), repeat=4):
+        for glyph in (None, "x", " ", "-", "~"):
+            first = LS.first_command("devagent", "42", "Issue-42", facts, glyph)
+            places = [p for p, f in zip(LS.PLACES, facts) if f]
+            has = LS.has_issue(places, LS.checklist_state(glyph))
+            assert (first in ("finished", "/devagent:pull devagent 42 --origin")) == (not has), (
+                facts, glyph, first)
+
+
+# ---- #1155: the ask answer -----------------------------------------------------
+
+ASK_KEYS = {"v", "mode", "result", "code", "reason", "project", "issue", "places", "checklist"}
+SEEDS = {
+    "active": 'active_issue = "Issue-42"\n',
+    "parked": '[parked]\n"Issue-42" = true\n',
+    "context": '[context."Issue-42"]\nbranch = "b"\n',
+    "pulled": '[pulled]\n"Issue-42" = true\n',
+}
+
+
+@pytest.mark.parametrize("places", [["active"], ["parked"], ["context"], ["pulled"],
+                                    ["active", "parked", "context", "pulled"]])
+@pytest.mark.parametrize("glyph,checklist,has", [
+    (" ", "open", True), ("x", "finished", False), (None, "none", False), ("-", "open", True)])
+def test_ask_answer_places_and_checklist(tmp_path, places, glyph, checklist, has):
+    f = tmp_path / "s.toml"
+    top = SEEDS["active"] if "active" in places else ""
+    f.write_text(top + "".join(SEEDS[p] for p in places if p != "active"))
+    a = LS.ask_answer("devagent", "Issue-42", str(f), glyph)
+    assert set(a) == ASK_KEYS
+    assert a == {"v": 1, "mode": "ask", "result": "asked", "code": 0, "reason": "asked",
+                 "project": "devagent", "issue": "Issue-42", "places": places,
+                 "checklist": checklist}
+    assert LS.has_issue(a["places"], a["checklist"]) is has
+
+
+def test_ask_answer_missing_state_has_no_places(tmp_path):
+    a = LS.ask_answer("devagent", "Issue-42", str(tmp_path / "nope.toml"), " ")
+    assert (a["places"], a["checklist"]) == ([], "open")
+    assert LS.has_issue(a["places"], a["checklist"]) is False
+
+
+def test_ask_answer_unreadable_is_not_missing(tmp_path):
+    bad = tmp_path / "bad.toml"
+    bad.write_text("this is = = not toml\n")
+    for path in (bad, tmp_path):
+        a = LS.ask_answer("devagent", "Issue-42", str(path), " ")
+        assert (a["reason"], a["mode"], a["code"]) == ("state-unreadable", "ask", 6)
+        assert a["path"] == str(path) and a["detail"]
+
+
+def test_cli_ask(tmp_path):
+    f = tmp_path / "s.toml"
+    f.write_text(SEEDS["pulled"])
+    p = subprocess.run([sys.executable, str(START), "ask", "devagent", "Issue-42", str(f), "none"],
+                       capture_output=True)
+    assert p.returncode == 0
+    assert json.loads(p.stdout) == {
+        "v": 1, "mode": "ask", "result": "asked", "code": 0, "reason": "asked",
+        "project": "devagent", "issue": "Issue-42", "places": ["pulled"], "checklist": "none"}
 
 
 # ---- the prompt and the argv --------------------------------------------------
@@ -452,7 +528,7 @@ def test_state_unreadable_dir_is_not_missing(tmp_path, monkeypatch):
     monkeypatch.setattr(LS.os, "lstat", denied)
     with pytest.raises(LS.Unreadable):
         LS.state_facts(str(tmp_path / "s.toml"), "Issue-1")
-    assert LS.state_facts(str(tmp_path / "nope" / "x.toml"), "Issue-1") == (False, False, False)
+    assert LS.state_facts(str(tmp_path / "nope" / "x.toml"), "Issue-1") == (False,) * 4
 
 
 def test_confirm_failed_poll_is_retried_not_read_as_unlisted():

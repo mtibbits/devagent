@@ -6,7 +6,11 @@
 # checklist and session list, decides, starts one pinned `claude --bg` session in
 # the project's source_dir, confirms it is listed, and prints one D8 JSON line.
 #
-#   usage: launch-target.sh <project> <n> <secs>
+#   usage: launch-target.sh [--ask] <project> <n> <secs>
+#
+# --ask (#1155) only answers whether this machine has the issue: the places in its
+# state file that name it and its checklist's state, as one line. It reads config,
+# state and that checklist row, and writes and starts nothing.
 #
 # <secs> is the one time budget (imPlan D9): the session query, the start (at most
 # 45 s of it) and the confirmation poll all draw on what is left of it. Exit 0
@@ -52,13 +56,20 @@ source "$PLUGIN_ROOT/scripts/lib/checklist.sh" || exit 5
 PATH="$PATH:${HOME:-}/.local/bin"
 export PATH
 
+ask=0
+if [[ "${1:-}" == --ask ]]; then
+  ask=1
+  shift
+fi
 project="${1:-}" n="${2:-}" secs="${3:-}" issue_id=""
 START="$PLUGIN_ROOT/scripts/lib/launch_start.py"
 
-# _answer <reason> [key=value …] — print the D8 line for <reason> and exit 0.
+# _answer <reason> [key=value …] — print the D8 line for <reason> and exit 0; an
+# ask's refusal carries mode=ask (#1155).
 _answer() {
   local reason="$1"
   shift
+  (( ask == 0 )) || set -- "$@" mode=ask
   python3 "$START" result "$reason" "project=$project" "issue=$issue_id" "$@" || exit "$?"
   exit 0
 }
@@ -84,10 +95,13 @@ fi
 secs=$(( 10#$secs ))
 
 # Branch B (imPlan U4): Windows targets are refused, whatever claude --bg does there.
-sys="$(uname -s 2>/dev/null)" || sys=""
-case "$sys" in
-  MINGW*|MSYS*|CYGWIN*) _answer windows "detail=$sys" ;;
-esac
+# Asking is read-only, so an ask is answered there too (#1155).
+if (( ask == 0 )); then
+  sys="$(uname -s 2>/dev/null)" || sys=""
+  case "$sys" in
+    MINGW*|MSYS*|CYGWIN*) _answer windows "detail=$sys" ;;
+  esac
+fi
 
 # --- this machine's config --------------------------------------------------------
 cfg="$(config_path)"
@@ -108,18 +122,26 @@ for key in backend repo dir_prefix; do
   prefix="$val"   # dir_prefix, the last key
 done
 
-rc=0
-src="$(config_get_project_field "$project" source_dir 2>/dev/null)" || rc=$?
-[[ $rc -eq 0 && -n "$src" ]] || _answer config "detail=source_dir is not set"
-[[ -d "$src" ]] || _answer config "detail=source_dir $src is not a folder"
+if (( ask == 0 )); then
+  rc=0
+  src="$(config_get_project_field "$project" source_dir 2>/dev/null)" || rc=$?
+  [[ $rc -eq 0 && -n "$src" ]] || _answer config "detail=source_dir is not set"
+  [[ -d "$src" ]] || _answer config "detail=source_dir $src is not a folder"
+fi
 rc=0
 devdoc="$(project_devdoc_dir "$project" 2>/dev/null)" || rc=$?
 [[ $rc -eq 0 && -n "$devdoc" ]] || _answer config "detail=devdoc_dir is not set"
-rc=0
-wt_cfg="$(config_get_project_field "$project" worktree_root 2>/dev/null)" || rc=$?
-(( rc == 0 || rc == 1 )) || _answer config "detail=worktree_root cannot be read"
-(( rc == 0 )) || wt_cfg=""
-wt="$(worktree_root_rule "$wt_cfg" "$src")" || wt="-"
+if (( ask == 1 )); then
+  # An unreadable devdoc_dir is no answer, never "no checklist" (#1155).
+  [[ -d "$devdoc" && -r "$devdoc" && -x "$devdoc" ]] \
+    || _answer config "detail=devdoc_dir $devdoc is not a readable folder"
+else
+  rc=0
+  wt_cfg="$(config_get_project_field "$project" worktree_root 2>/dev/null)" || rc=$?
+  (( rc == 0 || rc == 1 )) || _answer config "detail=worktree_root cannot be read"
+  (( rc == 0 )) || wt_cfg=""
+  wt="$(worktree_root_rule "$wt_cfg" "$src")" || wt="-"
+fi
 
 issue_id="$prefix$n"
 # The pin rule (scripts/lib/active.sh): an id the session can be pinned to.
@@ -135,6 +157,10 @@ if [[ -f "$checklist" ]]; then
   [[ -n "$glyph" ]] || glyph=-
 fi
 state="$(state_path "$project")" || exit 5
+if (( ask == 1 )); then
+  python3 "$START" ask "$project" "$issue_id" "$state" "$glyph" || exit "$?"
+  exit 0
+fi
 
 # --- decide -------------------------------------------------------------------------
 d="$(mktemp -d)" || exit 5

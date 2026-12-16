@@ -4,12 +4,15 @@
     launch_start.py sanitize <text>
     launch_start.py header <plugin-root>
     launch_start.py result <reason> [key=value ...]
+    launch_start.py ask <project> <issue-id> <state> <glyph|none>
     launch_start.py decide <dir> <project> <n> <issue-id> <state> <glyph|none>
                            <agents-rc> <source_dir> <worktree-root|->
     launch_start.py confirm <dir> <bg-rc> <poll-rc> <more|last>
     launch_start.py render <host> <local|ssh> <dest|-> <rc> <out> <err> <secs>
 
-result prints one D8 line. decide reads <dir>/agents.1.{out,err}; it prints a
+result prints one D8 line. ask (#1155) prints the ask's one line: the places in
+the state file that name the issue and the checklist's state, or a refusal; it
+writes and starts nothing. decide reads <dir>/agents.1.{out,err}; it prints a
 refusal's D8 line, or writes <dir>/plan.json and <dir>/argv (the claude argv,
 NUL-separated) and prints nothing. confirm reads plan.json, agents.1.out (the
 ids listed before the start), bg.{out,err} and poll.out; it prints the D8 line
@@ -46,7 +49,7 @@ _last_line = _table._last_line   # of bytes
 ID_RE = _table.ID_RE
 NO_ID = _table.NO_ID
 
-USAGE = "usage: launch_start.py sanitize|header|result|decide|confirm|render ..."
+USAGE = "usage: launch_start.py sanitize|header|result|ask|decide|confirm|render ..."
 
 # D8: every reason the target answers, its exit code (D7) and the keys it needs.
 CODES = {
@@ -69,6 +72,10 @@ HEADER = "devagent-launch v1 "
 OUTPUT_MAX = 400
 TIMED_OUT = (124, 137)   # timeout(1)'s exits: the timer fired
 MAY_HAVE_STARTED = "a session may have started there, so check /devagent:launch --list"
+
+
+# #1155: the state-file places that name an issue, in the ask answer's order.
+PLACES = ("active", "parked", "context", "pulled")
 
 
 class Unreadable(Exception):
@@ -146,11 +153,12 @@ def busy_line(rec, reach):
 # ---- the state file and the first command ------------------------------------
 
 def state_facts(path, issue_id):
-    """(active, parked, has_context) for <issue_id>; all False when there is no file."""
+    """(active, parked, has_context, pulled) for <issue_id>, in PLACES order; all
+    False when there is no file."""
     try:
         os.lstat(path)
     except (FileNotFoundError, NotADirectoryError):
-        return (False, False, False)
+        return (False, False, False, False)
     except OSError as e:  # EACCES on the folder: unreadable, never "not held"
         raise Unreadable(str(e))
     try:
@@ -166,22 +174,51 @@ def state_facts(path, issue_id):
         raise Unreadable("not a table")
     parked = data.get("parked")
     context = data.get("context")
+    pulled = data.get("pulled")
     return (data.get("active_issue") == issue_id,
             isinstance(parked, dict) and issue_id in parked,
-            isinstance(context, dict) and issue_id in context)
+            isinstance(context, dict) and issue_id in context,
+            isinstance(pulled, dict) and issue_id in pulled)
+
+
+def checklist_state(glyph):
+    """#1155: "none" (no checklist file), "finished" (cleanup [x]) or "open"; a
+    checklist with no cleanup row reads open."""
+    if glyph is None:
+        return "none"
+    return "finished" if glyph == "x" else "open"
+
+
+def has_issue(places, checklist):
+    """#1155: a machine has the issue when a place names it and its checklist is open."""
+    return bool(places) and checklist == "open"
 
 
 def first_command(project, n, issue_id, facts, glyph):
     """The first command, or "finished". <glyph> is the active block's cleanup
     glyph, "-" when the checklist has no cleanup row, None when there is no
     checklist file."""
-    if glyph == "x":
+    checklist = checklist_state(glyph)
+    if checklist == "finished":
         return "finished"
-    if not any(facts) or glyph is None:
+    if not has_issue([p for p, f in zip(PLACES, facts) if f], checklist):
         return "/devagent:pull %s %s --origin" % (project, n)
     if facts[1]:
         return "/devagent:resume %s %s" % (project, issue_id)
     return "/devagent:next %s --auto" % project
+
+
+def ask_answer(project, issue_id, state, glyph):
+    """#1155 D3: the ask's answer, from raw facts; the launcher applies has_issue."""
+    keys = dict(project=project, issue=issue_id, mode="ask")
+    try:
+        facts = state_facts(state, issue_id)
+    except Unreadable as e:
+        return result("state-unreadable", path=state, detail=str(e), **keys)
+    return {"v": 1, "mode": "ask", "result": "asked", "code": 0, "reason": "asked",
+            "project": project, "issue": issue_id,
+            "places": [p for p, f in zip(PLACES, facts) if f],
+            "checklist": checklist_state(glyph)}
 
 
 # ---- the prompt and the argv (D5, D6) ------------------------------------------
@@ -458,6 +495,10 @@ def main(argv):
     if cmd == "result" and len(argv) >= 2:
         keys = dict(a.split("=", 1) for a in argv[2:] if "=" in a)
         _print(result(argv[1], **keys))
+        return 0
+    if cmd == "ask" and len(argv) == 5:
+        project, issue_id, state, glyph = argv[1:]
+        _print(ask_answer(project, issue_id, state, None if glyph == "none" else glyph))
         return 0
     if cmd == "decide" and len(argv) == 10:
         d, project, n, issue_id, state, glyph, agents_rc, src, wt = argv[1:]
