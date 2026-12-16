@@ -495,10 +495,10 @@ _refuse() {
   [ "$(claude_calls)" -eq 0 ]
 }
 
-USAGE_BLOCK='usage: launch.sh --list | --watch [SECS] | <project> <issue> <host>
-  --list                     print one table of the Claude sessions on this machine and every [hosts] machine
-  --watch [SECS]             print it again SECS seconds after each table (a whole number from 1 up; default 30) until Ctrl+C
-  <project> <issue> <host>   start a background session for that issue on that machine'
+USAGE_BLOCK='usage: launch.sh --list | --watch [SECS] | <project> <issue> [<host>]
+  --list                       print one table of the Claude sessions on this machine and every [hosts] machine
+  --watch [SECS]               print it again SECS seconds after each table (a whole number from 1 up; default 30) until Ctrl+C
+  <project> <issue> [<host>]   start a background session for that issue on the machine that has it, or on <host>'
 
 @test "usage: no arguments, a host name and --frobnicate print usage and exit 2" {
   _stubs lap
@@ -509,7 +509,7 @@ USAGE_BLOCK='usage: launch.sh --list | --watch [SECS] | <project> <issue> <host>
   run --separate-stderr "$LAUNCH" nuc 3>&-
   [ "$status" -eq 2 ]
   [ -z "$output" ]
-  [ "$stderr" = "launch: starting a session needs <project> <issue> <host> (got 1 argument)
+  [ "$stderr" = "launch: starting a session needs <project> <issue> [<host>] (got 1 argument)
 $USAGE_BLOCK" ]
   run --separate-stderr "$LAUNCH" --frobnicate 3>&-
   [ "$status" -eq 2 ]

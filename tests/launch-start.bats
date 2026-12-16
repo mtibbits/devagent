@@ -153,22 +153,6 @@ lines=sys.stdin.read().splitlines(); assert len(lines)==1, lines
 v=json.loads(lines[0]).get(sys.argv[1]); print(v if isinstance(v,str) else json.dumps(v))' "$1"
 }
 
-# _checklist <rev1-cleanup-glyph> [<rev2-cleanup-glyph>|norow] — Issue-42's checklist.
-_checklist() {
-  mkdir -p "$TGT_DEVDOC/Issue-42"
-  {
-    printf '# Issue-42\n\n## Revision 1\n\n- [x]  0. pull\n- [%s] 24. cleanup\n' "$1"
-    case "${2:-}" in
-      "") ;;
-      norow) printf '\n## Revision 2\n\n- [ ]  9. implement\n' ;;
-      *) printf '\n## Revision 2\n\n- [ ]  9. implement\n- [%s] 24. cleanup\n' "$2" ;;
-    esac
-    printf '\n## Log\n'
-  } > "$TGT_DEVDOC/Issue-42/checklist.md"
-}
-
-_state() { printf '%s\n' "$@" > "$TGT_DA/state/devagent.toml"; }
-
 _started_with() {   # <first command>
   [ "$status" -eq 0 ]
   [ "$(_j reason)" = started ]
@@ -193,47 +177,47 @@ _refused() {   # <reason> <code>
 }
 
 @test "rows: a finished checklist refuses, with or without state" {
-  _start_fix; _checklist x
+  _start_fix; tgt_checklist x
   _target; _refused finished 7
-  _state 'active_issue = "Issue-42"'
+  tgt_state 'active_issue = "Issue-42"'
   _target; _refused finished 7
 }
 
 @test "rows: a leftover [parked] entry whose cleanup is done refuses finished" {
-  _start_fix; _checklist x
-  _state '[parked]' '"Issue-42" = true'
+  _start_fix; tgt_checklist x
+  tgt_state '[parked]' '"Issue-42" = true'
   _target; _refused finished 7
 }
 
 @test "rows: a revised checklist reads only its active block" {
-  _start_fix; _state 'active_issue = "Issue-42"'
-  _checklist x " "
+  _start_fix; tgt_state 'active_issue = "Issue-42"'
+  tgt_checklist x " "
   _target; _started_with "/devagent:next devagent --auto"
-  _reset_log; _checklist " " x
+  _reset_log; tgt_checklist " " x
   _target; _refused finished 7
 }
 
 @test "rows: an active block with no cleanup row reads not done (Q2)" {
-  _start_fix; _state 'active_issue = "Issue-42"'
-  _checklist x norow
+  _start_fix; tgt_state 'active_issue = "Issue-42"'
+  tgt_checklist x norow
   _target; _started_with "/devagent:next devagent --auto"
 }
 
 @test "rows: held and parked gives resume; held gives next; named without checklist gives pull" {
-  _start_fix; _checklist " "
-  _state '[parked]' '"Issue-42" = true'
+  _start_fix; tgt_checklist " "
+  tgt_state '[parked]' '"Issue-42" = true'
   _target; _started_with "/devagent:resume devagent Issue-42"
-  _reset_log; _state 'active_issue = "Issue-42"'
+  _reset_log; tgt_state 'active_issue = "Issue-42"'
   _target; _started_with "/devagent:next devagent --auto"
-  _reset_log; _state '[context."Issue-42"]' 'branch = "b"'
+  _reset_log; tgt_state '[context."Issue-42"]' 'branch = "b"'
   _target; _started_with "/devagent:next devagent --auto"
-  _reset_log; rm -f "$TGT_DEVDOC/Issue-42/checklist.md"; _state 'active_issue = "Issue-42"'
+  _reset_log; rm -f "$TGT_DEVDOC/Issue-42/checklist.md"; tgt_state 'active_issue = "Issue-42"'
   _target; _started_with "/devagent:pull devagent 42 --origin"
 }
 
 @test "rows: an unreadable state file refuses, naming its path" {
   _start_fix
-  _state 'this is = = not toml'
+  tgt_state 'this is = = not toml'
   _target; _refused state-unreadable 6
   [ "$(_j path)" = "$TGT_DA/state/devagent.toml" ]
   rm -f "$TGT_DA/state/devagent.toml"; mkdir "$TGT_DA/state/devagent.toml"
@@ -422,19 +406,6 @@ EOF
   stub_hostname lap
 }
 
-# _timeout_logger — `timeout` logs its first four arguments to $LOG/timeout.XXXXXX,
-# then runs the real one.
-_timeout_logger() {
-  local real
-  real="$(command -v timeout)"
-  cat > "$STUBBIN/timeout" <<EOF
-#!/usr/bin/env bash
-printf '%s\n' "\$1 \$2 \$3 \$4" > "\$(mktemp $(printf '%q' "$LOG")/timeout.XXXXXX)"
-exec $(printf '%q' "$real") "\$@"
-EOF
-  chmod +x "$STUBBIN/timeout"
-}
-
 @test "pre: each refused argument prints one line, exits 2 and calls nothing" {
   _launcher_cfg
   stub_ssh_at "$STUBBIN/ssh"
@@ -473,9 +444,9 @@ EOF
   stub_ssh_at "$STUBBIN/ssh"
   run --separate-stderr "$LAUNCH" devagent 3>&-
   [ "$status" -eq 2 ]
-  [ "${stderr%%$'\n'*}" = "launch: starting a session needs <project> <issue> <host> (got 1 argument)" ]
+  [ "${stderr%%$'\n'*}" = "launch: starting a session needs <project> <issue> [<host>] (got 1 argument)" ]
   run --separate-stderr "$LAUNCH" devagent 42 nuc extra 3>&-
-  [ "${stderr%%$'\n'*}" = "launch: starting a session needs <project> <issue> <host> (got 4 arguments)" ]
+  [ "${stderr%%$'\n'*}" = "launch: starting a session needs <project> <issue> [<host>] (got 4 arguments)" ]
   run --separate-stderr "$LAUNCH" devagent 42 nuc --x 3>&-
   [ "$status" -eq 2 ]
   [ "${stderr%%$'\n'*}" = "launch: unexpected argument '--x'" ]
@@ -494,15 +465,20 @@ EOF
   run --separate-stderr "$LAUNCH" devagent 42 nuc 3>&-
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
-  [ "$output" = "launch: started devagent-42 on nuc
+  [ "$output" = "launch: note: desk was not asked (its [hosts] entry has no ssh)
+launch: started devagent-42 on nuc
   id:     new22222
   first:  /devagent:pull devagent 42 --origin
   reach:  ssh nuc, then on that machine: claude attach new22222" ]
-  [ "$(ssh_calls)" -eq 1 ]
+  [ "$(ssh_calls)" -eq 2 ]   # #1155: the ask, then the start
   [ "$(bg_calls)" -eq 1 ]
-  # the one ssh call is bounded at 90 s (75 + 15), and its last word names the values
+  # the start's ssh call is bounded at 90 s (75 + 15), and its last word names the values
   grep -qx -- "-k 2 90 ssh" "$LOG"/timeout.*
-  [[ "$(tr '\0' '\n' < "$(ls "$LOG"/ssh.*)" | tail -n 3 | tr '\n' ' ')" == *"devagent-launch 'devagent' '42' '75'"* ]]
+  local f start_log=""
+  for f in "$LOG"/ssh.*; do
+    tr '\0' '\n' < "$f" | tail -n 1 | grep -q "'--ask'" || start_log="$f"
+  done
+  [[ "$(tr '\0' '\n' < "$start_log" | tail -n 3 | tr '\n' ' ')" == *"devagent-launch 'devagent' '42' '75'"* ]]
 }
 
 @test "e2e local: this machine starts without ssh" {
@@ -510,41 +486,40 @@ EOF
   _start_fix
   cp "$DA_HOME/config.toml" "$TGT_DA/config.toml"
   stub_ssh_at "$STUBBIN/ssh"
+  ask_fix nuc '[]' open
   run --separate-stderr "$LAUNCH" devagent 42 lap 3>&-
   [ "$status" -eq 0 ]
-  [ "$(ssh_calls)" -eq 0 ]
-  [ "${lines[0]}" = "launch: started devagent-42 on lap" ]
-  [ "${lines[3]}" = "  reach:  claude attach new22222" ]
+  [ "$(ssh_calls)" -eq 1 ]   # #1155: nuc's ask only; this machine starts without ssh
+  [[ "$output" == *$'\nlaunch: started devagent-42 on lap\n'* ]]
+  [[ "$output" == *$'\n  reach:  claude attach new22222' ]]
 }
 
-# _fake_install <version> <launch-target body | -> — an install dir at
-# $BATS_TEST_TMPDIR/inst/<version>; "-" leaves out launch-target.sh.
-_fake_install() {
-  local dir="$BATS_TEST_TMPDIR/inst/$1"
-  mkdir -p "$dir/scripts"
-  [[ "$2" == - ]] || printf '#!/usr/bin/env bash\n%s\n' "$2" > "$dir/scripts/launch-target.sh"
-  target_home "$dir" "$1"
-  FAKE="$dir"
+# _silent_nuc <reason> — #1155: the ask's refusal when the named nuc gives no answer.
+_silent_nuc() {
+  printf '%s\n' "launch: nuc gave no answer ($1), so nothing was started" \
+    "  lap: does not have it" "  nuc: no answer ($1)" \
+    "  desk: no answer (not reachable from here (its [hosts] entry has no ssh))"
 }
 
 @test "target: not installed, an older devagent, newer, and a crash each refuse 6" {
   _launcher_cfg
   stub_ssh_exec "$STUBBIN/ssh"
+  # #1155: the ask meets each first; the start-phase messages are pinned by test_render_*.
   run --separate-stderr "$LAUNCH" devagent 42 nuc 3>&-
   [ "$status" -eq 6 ]
-  [ "$stderr" = "launch: devagent is not installed on nuc (no devagent entry in its installed_plugins.json)" ]
+  [ "$stderr" = "$(_silent_nuc "devagent is not installed there")" ]
   _fake_install 3.4.0 -
   run --separate-stderr "$LAUNCH" devagent 42 nuc 3>&-
   [ "$status" -eq 6 ]
-  [ "$stderr" = "launch: devagent 3.4.0 at $FAKE on nuc has no launch-target.sh; update devagent there" ]
+  [ "$stderr" = "$(_silent_nuc "devagent 3.4.0 at $FAKE has no launch-target.sh; update devagent there")" ]
   _fake_install 9.0.0 "echo '{\"v\":2,\"result\":\"started\"}'"
   run --separate-stderr "$LAUNCH" devagent 42 nuc 3>&-
   [ "$status" -eq 6 ]
-  [ "$stderr" = "launch: nuc runs a newer devagent (9.0.0, answer v2); update devagent on this machine" ]
+  [ "$stderr" = "$(_silent_nuc "it runs a newer devagent (9.0.0, answer v2); update devagent on this machine")" ]
   _fake_install 9.1.0 "echo 'Traceback' >&2; echo 'KeyError: boom' >&2; exit 1"
   run --separate-stderr "$LAUNCH" devagent 42 nuc 3>&-
   [ "$status" -eq 6 ]
-  [ "$stderr" = "launch: launch-target failed on nuc (devagent 9.1.0, exit 1): KeyError: boom" ]
+  [ "$stderr" = "$(_silent_nuc "launch-target failed (devagent 9.1.0, exit 1): KeyError: boom")" ]
 }
 
 @test "target: not configured, no origin and an unusable config there refuse 6 with each remedy" {
@@ -555,15 +530,15 @@ _fake_install() {
   printf '[project.other]\nsource_dir = "/x"\n' > "$TGT_DA/config.toml"
   run --separate-stderr "$LAUNCH" devagent 42 nuc 3>&-
   [ "$status" -eq 6 ]
-  [ "$stderr" = "launch: project 'devagent' is not configured on nuc" ]
+  [ "$stderr" = "$(_silent_nuc "project 'devagent' is not configured there")" ]
   printf '[project.devagent]\nsource_dir = "%s"\ndevdoc_dir = "%s"\n' "$TGT_SRC" "$TGT_DEVDOC" \
     > "$TGT_DA/config.toml"
   run --separate-stderr "$LAUNCH" devagent 42 nuc 3>&-
-  [ "$stderr" = "launch: project 'devagent' has no origin issue source on nuc" ]
+  [ "$stderr" = "$(_silent_nuc "project 'devagent' has no origin issue source there")" ]
   echo 'x = = y' > "$TGT_DA/config.toml"
   run --separate-stderr "$LAUNCH" devagent 42 nuc 3>&-
   [ "$status" -eq 6 ]
-  [ "$stderr" = "launch: the config of devagent 9.0.0 on nuc is unusable (config.toml is not valid TOML); fix it there" ]
+  [ "$stderr" = "$(_silent_nuc "its config is unusable (config.toml is not valid TOML)")" ]
   [ "$(bg_calls)" -eq 0 ]
 }
 
@@ -575,12 +550,14 @@ _fake_install() {
   run --separate-stderr "$LAUNCH" devagent 42 nuc 3>&-
   [ "$status" -eq 7 ]
   [ "$stderr" = "launch: nuc already has a session in devagent's tree, so nothing was started: background blk11111 (done): to continue it, ssh nuc, then claude attach blk11111; to end it, ssh nuc, then claude stop blk11111" ]
+  [ "$output" = "launch: note: desk was not asked (its [hosts] entry has no ssh)" ]
   [ "$(bg_calls)" -eq 0 ]
 }
 
 @test "ssh: exit 255 refuses 6 with ssh's last line; a timeout may have started" {
   _launcher_cfg
   stub_ssh_at "$STUBBIN/ssh"
+  ask_fix nuc '[]' none   # #1155: the ask answers, so the 255 and 124 reach the start
   echo 255 > "$FIX/nuc.rc"
   printf 'debug1: x\nssh: connect to host nuc-1 port 22: Connection refused\n' > "$FIX/nuc.err"
   run --separate-stderr "$LAUNCH" devagent 42 nuc 3>&-
@@ -595,6 +572,7 @@ _fake_install() {
 @test "interrupt: TERM during a launch kills the call and exits 143 promptly" {
   _launcher_cfg
   stub_ssh_at "$STUBBIN/ssh"
+  ask_fix nuc '[]' none   # #1155: the ask answers, so the hang is the start's
   touch "$FIX/nuc.hang"
   local start=$SECONDS
   run --separate-stderr timeout --preserve-status -s TERM 2 "$LAUNCH" devagent 42 nuc 3>&-
@@ -639,25 +617,25 @@ _asked() {   # <places-json> <checklist>
 }
 
 @test "ask: each of the four places names the issue while the checklist is open; none once cleanup is done" {
-  _start_fix; _checklist " "
-  _state 'active_issue = "Issue-42"'
+  _start_fix; tgt_checklist " "
+  tgt_state 'active_issue = "Issue-42"'
   _target_ask; _asked '["active"]' open
-  _state '[parked]' '"Issue-42" = true'
+  tgt_state '[parked]' '"Issue-42" = true'
   _target_ask; _asked '["parked"]' open
-  _state '[context."Issue-42"]' 'branch = "b"'
+  tgt_state '[context."Issue-42"]' 'branch = "b"'
   _target_ask; _asked '["context"]' open
-  _state '[pulled]' '"Issue-42" = true'
+  tgt_state '[pulled]' '"Issue-42" = true'
   _target_ask; _asked '["pulled"]' open
-  _checklist x
+  tgt_checklist x
   _target_ask; _asked '["pulled"]' finished
   rm -f "$TGT_DEVDOC/Issue-42/checklist.md"
   _target_ask; _asked '["pulled"]' none
 }
 
 @test "ask: a missing state file has no places; an unreadable one answers state-unreadable" {
-  _start_fix; _checklist " "
+  _start_fix; tgt_checklist " "
   _target_ask; _asked '[]' open
-  _state 'this is = = not toml'
+  tgt_state 'this is = = not toml'
   _target_ask
   [ "$(_j reason)" = state-unreadable ]
   [ "$(_j mode)" = ask ]
@@ -669,8 +647,8 @@ _asked() {   # <places-json> <checklist>
 }
 
 @test "ask: no source_dir, no session list, no start, and a Windows target still answers" {
-  _start_fix; _checklist " "
-  _state '[pulled]' '"Issue-42" = true'
+  _start_fix; tgt_checklist " "
+  tgt_state '[pulled]' '"Issue-42" = true'
   TP_NO_SRC=1 target_project
   stub_uname MINGW64_NT-10.0
   _target_ask; _asked '["pulled"]' open
@@ -679,8 +657,8 @@ _asked() {   # <places-json> <checklist>
 }
 
 @test "rows: an issue only [pulled] names starts with next, not a second pull" {
-  _start_fix; _checklist " "
-  _state '[pulled]' '"Issue-42" = true'
+  _start_fix; tgt_checklist " "
+  tgt_state '[pulled]' '"Issue-42" = true'
   _target; _started_with "/devagent:next devagent --auto"
 }
 
@@ -705,7 +683,7 @@ _asked() {   # <places-json> <checklist>
 
 @test "ask: a missing or unsearchable devdoc_dir is no answer" {
   _start_fix
-  _state '[pulled]' '"Issue-42" = true'
+  tgt_state '[pulled]' '"Issue-42" = true'
   rm -rf "$TGT_DEVDOC"
   _target_ask
   [ "$(_j reason)" = config ]; [ "$(_j mode)" = ask ]

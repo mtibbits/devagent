@@ -11,8 +11,9 @@
 #   hosts_ssh_start <secs> <dest> <cmd> <out> <err>   the same call in the background;
 #                                            setter: HOSTS_SSH_PID (timeout's own pid)
 #   hosts_quote <s>                          prints <s> quoted for sh (#1154)
-#   hosts_remote_launch_cmd <project> <n> <secs>   setter: HOSTS_REMOTE_CMD, the
-#                                            locator command for a start (#1154)
+#   hosts_remote_launch_cmd [--ask] <project> <n> <secs>   setter: HOSTS_REMOTE_CMD,
+#                                            the locator command for a start (#1154)
+#                                            or an ask (#1155)
 #
 # Setters are called bare, never in $( … ), so the globals they set survive. No other
 # code builds an ssh argv, and callers pass only constants as <remote-cmd>, or
@@ -70,11 +71,17 @@ hosts_quote() {
   printf "'%s'" "${1//\'/$q}"
 }
 
-# hosts_remote_launch_cmd <project> <n> <secs> — setter: HOSTS_REMOTE_CMD, the one
-# remote command of a start: the locator under sh -c, each value quoted.
+# hosts_remote_launch_cmd [--ask] <project> <n> <secs> — setter: HOSTS_REMOTE_CMD,
+# the one remote command of a start or an ask: the locator under sh -c, each word
+# quoted.
 hosts_remote_launch_cmd() {
+  local w cmd
+  cmd="sh -c $(hosts_quote "$HOSTS_REMOTE_LAUNCH_PROG") devagent-launch"
+  for w in "$@"; do
+    cmd+=" $(hosts_quote "$w")"
+  done
   # shellcheck disable=SC2034  # read by launch.sh
-  HOSTS_REMOTE_CMD="sh -c $(hosts_quote "$HOSTS_REMOTE_LAUNCH_PROG") devagent-launch $(hosts_quote "$1") $(hosts_quote "$2") $(hosts_quote "$3")"
+  HOSTS_REMOTE_CMD="$cmd"
 }
 
 hosts_resolve() {
