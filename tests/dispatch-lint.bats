@@ -530,3 +530,11 @@ _rrecheck() { run --separate-stderr LINT "$D/r.md" subagent --class review --kin
         [ "$status" -eq 1 ]
     done
 }
+
+@test "recheck review: a count line written after the ledger, in its section, is the count line (#930)" {
+    _rprev 2
+    _rev subagent '## Previous findings' '- P1: resolved' '- P2: open - still unquoted' '' '1 blocking, 0 important' > "$D/r.md"
+    _rrecheck
+    [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; false; }
+    [ "$output" = "blocking=1" ]
+}

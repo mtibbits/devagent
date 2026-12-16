@@ -69,6 +69,7 @@ devAgent/
 │   ├── disk-issues.md               # #1008: the disk issue file format (<N>.md), its writer rules, JSON fields, exit codes
 │   ├── requirements.md              # #915: devagent's requirements in Gantry's format (IDs for satisfies:)
 │   ├── affected-tests.md            # #1265: which tests a fix runs under suite_schedule = "final-head"
+│   ├── fix-recheck-rounds.md        # #930: review's and redmr's fix-and-recheck loop, its questions and answers
 │   ├── configuration.md             # #997: config.toml, the backend verb contract, the template registry (moved from docs-site/)
 │   ├── concurrency.md               # #997: several projects and sessions on one machine (moved from docs-site/)
 │   └── pages-deployment.md          # #465: how docs-site/ is built and published; flip-day runbook

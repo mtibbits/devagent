@@ -1,0 +1,283 @@
+# Fix-and-recheck rounds: review and redmr
+
+This page is the one home of the loop that review (step 15) and redmr (step 16)
+run when their checker reports a tripping finding (#930). `commands/review.md`
+and `commands/redmr.md` point here and name their deltas; neither copies the
+loop. The counter, its `round:` and `grant:` lines, the run kinds and the exits
+of `record` are spec §5.2's ("Round entries"); holds, answers and grants follow
+`skills/next/references/operator-questions.md`. This page repeats neither.
+
+The session fixes each tripping finding on the issue branch, commits, re-stamps
+the evidence, and has a fresh checker **re-check** the fixes. It asks the
+operator only at the cap (three tripped runs, plus grants), after a round that
+changed nothing, or at once for a finding the session may not decide.
+
+<!-- Editor note (#930): tests/review-rounds-docs.bats checks every scripts call
+     on this page against its script's usage (flags and arity), and validates
+     each question block with question_validate. Edit them together. -->
+
+## Names
+
+- `<step>` is `review` or `redmr`; `<Step>` is `Review` or `Redmr`.
+- The adopted report of run n is `analysis/<date>-<step>-run<n>.md`. Its staging
+  copy is `analysis/<date>-<step>-run<next_run>.candidate.md`. A legacy
+  `-<step>-r<N>.md` or unsuffixed `-<step>.md` report is never one of the
+  loop's runs; preship and lessons-learned still read them.
+- `<run>` is `status`'s `run`, the last recorded run, until R8; from R8 on it is
+  the `run=` that `record` printed.
+- `<tree>` is the `tree=` value that
+  `bash "${CLAUDE_PLUGIN_ROOT}/scripts/redraft.sh" <project> <issue> --tree` prints:
+  the issue's recorded worktree, else the project's `source_dir`. It is the
+  `--repo` of every `record`, so a fix committed in a worktree moves the subject.
+- A **tripping finding** is one `<TRIPS>` counts.
+
+## The deltas
+
+Each step names these; the loop below uses them.
+
+| Delta | What the step names |
+|---|---|
+| `<STEP>` | its step name |
+| `<TRIPS>` | the count that trips a run |
+| `<NOTE-FORM>` | the `--note` of its round line |
+| `<USUAL-LINE>` | its usual log line, wording unchanged |
+| `<DISPATCH>` | how it dispatches a full run and a re-check |
+| `<FIX-ITEMS>` | its commit and re-stamp items |
+| `<CLEAN-ITEMS>` | what runs after a clean run, before the Completion handoff |
+| `<AT-ONCE>` | its at-once causes beyond the two below |
+
+## The loop
+
+**R1 Current step.** `<step>` must be the active revision block's first row not
+marked `[x]` or `[-]`. If it is not, halt before any dispatch and say which row
+is.
+
+**R2 Answer first.**
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer-for-step.sh" <project> <issue> <step> --blocking`.
+Exit 1 or 2: print stderr and stop. Given a line, run R3's `status` first, then
+act on the answer (## Answers). It is an at-once answer when the adopted report
+of `next_run` is on disk (R4.1), and otherwise the cap question's.
+
+**R3 Status.** `bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-round.sh" "$ISSUE_DIR" <step> status`
+prints `run`, `rounds`, `allowance`, `next_run`, `kind` and, before a re-check,
+`prev_head`. Non-zero: print stderr and stop.
+
+**R4 Resume from disk**, the first case that applies. When the last recorded
+run has no `<USUAL-LINE>` after its round line, write that line first.
+
+1. The adopted report of `next_run` exists: it was adopted and never recorded
+   (an at-once hold, or an interrupted run). No dispatch: lint it as in R6,
+   then go to R7.
+2. `kind` is `recheck`, and the last round line ends `; unchanged` with no
+   acted-on entry after it, or `rounds` is not below `allowance`: never
+   dispatch. Finish R9, then hold (R10's exit-3 or exit-4 route).
+3. `kind` is `recheck` otherwise: check each tripping finding of run `<run>`'s
+   report against `<prev_head>..HEAD` and the working tree, and fix and commit
+   what is still missing (R9), once. Then R5, even when nothing was left to
+   commit (`record` then returns 4). R5's ancestry rule applies to `<prev_head>`.
+
+**R5 Dispatch** the kind `status` named, by `<DISPATCH>`. First run
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/redraft.sh" <project> <issue> --ancestor <prev_head>`
+for a re-check; exit 1 prints stderr and stops. A re-check prompt adds, as paths
+and a range, with no findings pasted:
+
+- the previous report: the newest adopted report of a run at or below `<run>`;
+- the fix range `<prev_head>..HEAD`, and the merge commits in it, each judged by
+  its diff against its first parent (what came in from the base is not the fix);
+- the line `mode: recheck`;
+- every answered at-once record `questions/<NN>-<step>.md` about a report since
+  the last full run.
+
+On `ancestor=no` (a rebase or reset moved the base) the range is
+`<baseline_sha>..HEAD`, the ledger is still owed, and the prompt says why.
+
+**R6 Adopt.** Write the body verbatim to
+`analysis/<date>-<step>-run<next_run>.candidate.md` under the two header lines,
+and lint it in the context it ran in, dispatched or inline:
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch-lint.sh" <candidate> <subagent|inline> --class <step> --kind <kind>`,
+plus `--prev <previous report>` for a re-check.
+
+- Exit 0: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/redraft.sh" <project> <issue> --adopt <candidate> <next_run> pass`.
+- Exit 1: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/redraft.sh" <project> <issue> --adopt <candidate> <next_run> reject`,
+  then one re-dispatch whose nudge names the rule the lint printed (an inline
+  report is rewritten once against that rule). A second reject marks the step
+  `[!]` with the reason.
+- Exit 2: stop and show stderr. No archive, no re-dispatch, no `[!]`.
+
+A reject, its re-dispatch, a crashed attempt and a dispatch that failed before
+rung 5's retry are not runs (spec §5.2): they record nothing. Never rewrite
+the checker's findings in place. `redraft.sh` exit 0 continues; any other exit
+prints stderr and stops.
+
+**R7 At once**, before any `record`. Hold now, one question per finding, on the
+first cause that applies:
+
+1. a finding that only a change to the acceptance criteria or the scope can
+   resolve;
+2. a finding that overturns the approach of the implementation;
+3. `<AT-ONCE>`.
+
+Causes 1 and 2 apply to every finding the step would fix: a tripping finding,
+and a redmr MAJOR. A review Important, or a redmr MINOR or INFO, finding of
+that kind is tagged and named in `<USUAL-LINE>`'s note, and never holds. Skip a
+finding an acted-on entry already names. After each answer R7 runs again.
+
+**R8 Record**, before any fix, so the round line's head is the commit the
+checker read. B (and M, for redmr) are the lint's counts, less the findings
+at-once answers resolved, plus the ones they classed: the totals of the
+acted-on entries after the step's last round line.
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-round.sh" "$ISSUE_DIR" <step> record --tripped --repo <tree> --note "<NOTE-FORM>"`
+when `<TRIPS>` is above zero, else the same with `--clean`. Its exits are spec
+§5.2's: 0 recorded, 3 the cap, 4 no change. Exits 0, 3 and 4 continue; any
+other exit prints stderr and stops, and is never a hold. Then write
+`<USUAL-LINE>` with the recorded numbers.
+
+**R9 Fix** every tripping finding, and what the step fixes today, then
+`<FIX-ITEMS>`: a new signed-off commit, then the re-stamp. Under `final-head`
+the re-stamp stays deferred as the step's item says, also before a hold. A
+finding about the MR body is fixed in `mr.md`: no commit, and the subject does
+not move, so a next run that still trips makes `record` return 4.
+
+**R10 Route.**
+
+- Clean: `<CLEAN-ITEMS>`, then the Completion handoff.
+- Tripped, exit 0: R9, then R3.
+- Exit 3 or 4: R9, then hold with the cap question, and stop.
+
+## The questions
+
+Hold with
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/hold.sh" <project> <issue> --step <step> --reason "<one line>" --question-file <path>`,
+as `operator-questions.md` says, and stop after the hold.
+
+**The cap question.** The lead is `The fixes for the previous round made no change.`
+after exit 4, and `<Step> has used its allowed rounds.` after exit 3. After a
+red final suite run (redmr) the lead is `The final suite run is red at <sha7>.`,
+whatever the exit. The per-run counts are the notes of the `round:` lines, not
+from the report files. `## Evidence` lists every run's report, one path per
+line, run 1 to run <R>, each under its own date; a red final run is listed by
+its suite-count artifact's path.
+
+    ## Question
+
+    <lead> <Step> run <R> still found blocking findings. Grant three more rounds, override and advance, or abort?
+
+    ## Impediment
+
+    Per run, from the round lines: run 1: <note>; run <R>: <note>.
+    Fixes: <sha7 subject>, one per line, and each mr.md edit; or none.
+    Open findings: one line each.
+
+    ## Options
+
+    - `a` (recommended) [grant: <step> +3] Grant three more rounds: the checker re-checks the fixed HEAD.
+    - `b` Override: log the open findings, mark <step> done and advance. Preship still checks the reports.
+    - `c` Abort <step>.
+
+    ## Evidence
+
+    analysis/<date>-<step>-run1.md
+    analysis/<date>-<step>-run<R>.md
+
+The at-once questions carry no grant tag, and each names one finding: its
+heading, or its P or N id.
+
+**At once: AC or scope.** The question states the exact change; option `a`
+approves that text.
+
+    ## Question
+
+    <Step> run <R> found a finding that only this change to the acceptance criteria or the scope can resolve: <the exact change>. Apply it?
+
+    ## Impediment
+
+    <the finding, and why no fix within the criteria resolves it>
+
+    ## Options
+
+    - `a` (recommended) Apply the stated change and continue.
+    - `b` Abort <step>.
+
+    ## Evidence
+
+    analysis/<date>-<step>-run<R>.md
+
+**At once: approach.**
+
+    ## Question
+
+    <Step> run <R> found a finding that overturns the approach of the implementation: <the finding>. Keep the approach, or abort so the plan is revised first?
+
+    ## Impediment
+
+    <the finding, and the approach it overturns>
+
+    ## Options
+
+    - `a` Keep the approach: the finding does not count, and <step> continues.
+    - `b` (recommended) Abort <step>; the plan is revised first.
+
+    ## Evidence
+
+    analysis/<date>-<step>-run<R>.md
+
+**At once: unclassified (redmr).** One question per `[UNCLASSIFIED]` finding.
+BLOCKING is recommended because it is the class that gets a fix and a re-check.
+
+    ## Question
+
+    <Step> run <R> carries a finding the checker could not classify: <heading>. Class it BLOCKING, MAJOR or MINOR?
+
+    ## Impediment
+
+    <the finding>. BLOCKING is recommended: it is the class that gets a fix and a re-check.
+
+    ## Options
+
+    - `a` (recommended) BLOCKING.
+    - `b` MAJOR.
+    - `c` MINOR.
+    - `d` Abort <step>.
+
+    ## Evidence
+
+    analysis/<date>-<step>-run<R>.md
+
+## Answers
+
+Each answer's action runs first; then log the acted-on entry
+(`operator-questions.md`, "Reading the answer"), so a repeated start redoes
+nothing. Read the option letter by the question it answers: the record's
+`Step:` and its cause.
+
+- Cap `a`: nothing to do, since the answer wrote the grant; go to R3.
+- Cap `b`: for redmr, run item 7b's measurement and stamp first, recording no
+  round from it. When 7b is red, do not mark the step: write 7b's red line,
+  record the run as a red final run (redmr's deltas), and the loop goes on.
+  Otherwise write `<USUAL-LINE>` with
+  `note: overridden by operator answer <NN>: <open findings>`, mark the step
+  `[x]` and go to the Completion handoff.
+- Cap `c`, and every abort:
+  `bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-stuck.sh" --name <step> "$ISSUE_DIR" "operator aborted at <step> run <R>"`,
+  then stop.
+- AC or scope `a`: R7, then R8 on the held report, with no dispatch; after
+  `record`, write the stated change into `mr.md`'s Summary ("operator-approved
+  change to the acceptance criteria, answer <NN>") and into `imPlan.md`. You
+  never edit issue.md or the tracker; they stay the operator's.
+- Approach `a`: the finding does not count. R7, then R8 on the held report.
+- Unclassified `a`, `b` or `c`: the finding takes that class. R7, then R8 on
+  the held report, with no second dispatch.
+- A text answer (`(none)`): log the acted-on entry with `text`, then hold
+  again with a question that quotes the text. It grants nothing and overrides
+  nothing.
+
+The acted-on entry names the finding and ends with the totals after the answer:
+`resolved B=<b>` or `classed B=<b>` for review; `resolved B=<b> M=<m>` or
+`classed B=<b> M=<m>`, then `; <B> blocking open`, for redmr, so
+`failed_redteam`, which reads the last `redmr:` entry, reads the open count.
+Apart from that suffix no entry spells a count before the word blocking. An
+override's usual line keeps B, so `failed_redteam` reads True for an issue
+advanced over open BLOCKING findings.
+
+You never grant yourself rounds, never write a `round:` or `grant:` line, and
+never record an option the operator did not choose.

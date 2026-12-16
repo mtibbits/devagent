@@ -22,3 +22,32 @@ worktree add`, checkout, stash or reset, even where the template suggests one:
 read other revisions with `git show <sha>:<path>` or `git diff <a>..<b>`. A
 probe script you need goes under `mktemp -d` through a Bash heredoc, never into
 the repository.
+
+## Re-check
+
+When the prompt says `mode: recheck`, it names the previous report, the fix
+range `<prev_head>..HEAD` and any answered operator records. This is not a full
+review:
+
+1. Read the previous report. Number its blocking findings P1, P2, … in report
+   order.
+2. Judge each at HEAD: `resolved` when the fix range resolves it, `open` when it
+   does not. A finding an answered record ruled out, or whose AC or scope change
+   was applied, is `resolved by answer <NN>`. Restate an open finding in full in
+   the body, not by reference.
+3. Report new findings only in what the fix range changed. Judge a merge commit
+   in the range by its diff against its first parent: what came in from the
+   base is not the fix.
+4. Write a `## Previous findings` ledger: one line per P, and one `N<j>: new`
+   line per new blocking finding, numbered from 1. New Important and Minor
+   findings go in the body, not in the ledger.
+5. The count line counts the open and the new blocking findings.
+
+Example (two previous blocking findings, one fixed, one new):
+
+    ## Previous findings
+    - P1: resolved by 1a2b3c4
+    - P2: open - the guard still runs after the sed
+    - N1: new - the fix drops the quotes around "$dir"
+
+    2 blocking, 1 important, 0 minor

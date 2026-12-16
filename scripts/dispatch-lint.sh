@@ -251,10 +251,12 @@ _review_scan() {
       if [[ "$line" == '## Previous findings' ]]; then sec=ledger REV_LEDGERS=$(( REV_LEDGERS + 1 )); fi
       continue
     fi
+    # The count line may follow the ledger in its section; it is no ledger line.
     if [[ "$line" =~ $REVIEW_COUNT_RE ]]; then
       REV_COUNTS=$(( REV_COUNTS + 1 )) REV_B=$(( 10#${BASH_REMATCH[1]} ))
+    elif [[ "$sec" == ledger && "$line" == *[![:space:]]* ]]; then
+      LEDGER+=("$line")
     fi
-    if [[ "$sec" == ledger && "$line" == *[![:space:]]* ]]; then LEDGER+=("$line"); fi
   done
 }
 
