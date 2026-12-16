@@ -63,14 +63,19 @@ prints `run`, `rounds`, `allowance`, `next_run`, `kind` and, before a re-check,
 `prev_head`. Non-zero: print stderr and stop.
 
 **R4 Resume from disk**, the first case that applies. When the last recorded
-run has no `<USUAL-LINE>` after its round line, write that line first.
+run has no `<USUAL-LINE>` after its round line, write that line first. A red
+final run (redmr item 7b) has no report and owes none: its red line comes
+before its round line.
 
 1. The adopted report of `next_run` exists: it was adopted and never recorded
-   (an at-once hold, or an interrupted run). No dispatch: lint it as in R6,
-   then go to R7.
+   (an at-once hold still open or answered to go on, or an interrupted run).
+   No dispatch: lint it as in R6, then go to R7. An abort retires that report
+   (## Answers), so the start after the rework dispatches a full run.
 2. `kind` is `recheck`, and the last round line ends `; unchanged` with no
    acted-on entry after it, or `rounds` is not below `allowance`: never
-   dispatch. Finish R9, then hold (R10's exit-3 or exit-4 route).
+   dispatch. Finish R9, then hold (R10's exit-3 or exit-4 route). A red final
+   run's `; unchanged` that redmr item 7b handles as exit 0 is not this case:
+   go to 3.
 3. `kind` is `recheck` otherwise: check each tripping finding of run `<run>`'s
    report against `<prev_head>..HEAD` and the working tree, and fix and commit
    what is still missing (R9), once. Then R5, even when nothing was left to
@@ -78,7 +83,10 @@ run has no `<USUAL-LINE>` after its round line, write that line first.
 
 **R5 Dispatch** the kind `status` named, by `<DISPATCH>`. First run
 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/redraft.sh" <project> <issue> --ancestor <prev_head>`
-for a re-check; exit 1 prints stderr and stops. A re-check prompt adds, as paths
+for a re-check. Exit 1 means git cannot read `<prev_head>` in `<tree>` (a
+pruned object, or a run recorded in another clone): fetch it into `<tree>` and
+run the call again; if it still exits 1, go on as on `ancestor=no`, and the
+prompt says why. Exit 2 prints stderr and stops. A re-check prompt adds, as paths
 and a range, with no findings pasted:
 
 - the previous report: the newest adopted report of a run at or below `<run>`;
@@ -262,9 +270,15 @@ from those entries. Read the option letter by the question it answers: the recor
   Otherwise write `<USUAL-LINE>` with
   `note: overridden by operator answer <NN>: <open findings>`, mark the step
   `[x]` and go to the Completion handoff.
-- Cap `c`, and every abort:
+- Cap `c`, and every abort: first retire the report the hold left adopted and
+  unrecorded,
+  `bash "${CLAUDE_PLUGIN_ROOT}/scripts/redraft.sh" <project> <issue> --retire <step>`
+  (it prints each report it moved to `analysis/rejected/`, and nothing after a
+  cap, where the run is recorded), then
   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-stuck.sh" --name <step> "$ISSUE_DIR" "operator aborted at <step> run <R>"`,
-  then stop.
+  then stop. Without the retire, the start after the rework would take the old
+  report as `next_run`'s (R4.1) and record the reworked HEAD as the commit it
+  read.
 - AC or scope `a`: R7, then R8 on the held report, with no dispatch; after
   `record`, write the stated change into `mr.md`'s Summary ("operator-approved
   change to the acceptance criteria, answer <NN>") and into `imPlan.md`. You
@@ -279,8 +293,9 @@ from those entries. Read the option letter by the question it answers: the recor
 The acted-on entry names the finding and ends with the totals after the answer:
 `resolved B=<b>` or `classed B=<b>` for review; `resolved B=<b> M=<m>` or
 `classed B=<b> M=<m>` for redmr. Every redmr acted-on entry, cap and text answers included, ends `; <B> blocking open`, B the BLOCKING findings still open
-after the answer, so `failed_redteam`, which reads the last `redmr:` entry,
-reads the open count.
+after the answer, so `failed_redteam`, which reads the last `redmr:` entry
+that carries a count, reads the open count. Entries without one, such as
+hold.sh's hold line, do not hide it.
 Apart from that suffix no entry spells a count before the word blocking. An
 override's usual line keeps B, so `failed_redteam` reads True for an issue
 advanced over open BLOCKING findings.

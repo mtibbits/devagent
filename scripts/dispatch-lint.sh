@@ -19,7 +19,7 @@
 # archives + re-dispatches once, then marks [!]). Unreadable file = FAIL (fail-closed).
 # rc 2 = a usage error (#929): nothing was read, and a carrier stops and shows
 # stderr instead of archiving a report it never linted. An unknown class or
-# --* flag, --class improve without --kind, --kind recheck without --prev,
+# --* flag, --class improve, review or redmr without --kind, --kind recheck without --prev,
 # --kind or --prev with another class, and an unreadable --prev are usage errors.
 # --class improve (#929; spec §5.2) also checks the count line (one, inside
 # ## Summary, and ### Bugs holding that many top-level items) and, for --kind
@@ -157,12 +157,12 @@ distinct="${_body_stats##* }"
 [ "${distinct:-0}" -ge 5 ] \
   || _reject "body has ${distinct:-0} distinct substantive lines (need ≥5 — a garbled/relayed report)"
 
-# A verdict SIGNAL is required for the preship class (#405); the review and
-# redmr classes require their count lines instead (#930, below). The house skills
-# emit different-but-legitimate shapes: preship writes per-criterion PASS/FAIL;
-# redmr's mandated Summary is the count line "B blocking, M major, m minor, I info"
-# (core-redmr §; no SHIP token); review uses a "## Blocking" section header (or an
-# older "Verdict:" line) with no count and no token. Accept any of these four —
+# A verdict SIGNAL is required for the preship class only (#405); the review and
+# redmr classes require their own count lines instead (#930, below), and a
+# "## Blocking" header or a "Verdict:" line alone no longer passes them. A preship
+# report may carry any of four shapes: a per-criterion PASS/FAIL (or SHIP) token,
+# a house count line "N blocking, …", a "## Blocking" section header, or a
+# "Verdict:" line. Accept any of these four —
 # each is a human-recognizable "the checker reached a verdict" marker that a
 # garbled/no-work report (the #117/#122/#76/#315 misfire class this gate exists to
 # catch) does not carry. The `## Blocking` pattern deliberately does NOT match
@@ -176,8 +176,8 @@ if [ "$class" = preship ] \
   _reject "no verdict signal for --class $class (need a SHIP/PASS/FAIL token, a house count line 'N blocking, …', a '## Blocking' review section, or a 'Verdict:' line)"
 fi
 
-# --class improve (#929) and --class review (#930): the count line, improve's
-# bug list, and a re-check's ledger.
+# --class improve (#929), --class review and --class redmr (#930): the count
+# line, improve's bug list, redmr's tagged headings, and a re-check's ledger.
 # Every match is bash [[ =~ ]] in the C locale on a line with its CR removed,
 # never an awk interval (mawk). A line inside a ``` or ~~~ fence is quoted
 # text: it is no count line, no item, no ledger line and no heading.
@@ -192,7 +192,7 @@ REDMR_LEDGER_RE='^- (P[1-9][0-9]{0,3}: (resolved|open (blocking|major|minor))|N[
 
 # _unfenced <file>: UNFENCED holds <file>'s lines outside fences, CR removed,
 # in order; the fence lines themselves are dropped. Shared by every class that
-# reads a count line or a ledger (improve, review).
+# reads a count line or a ledger (improve, review, redmr).
 _unfenced() {
   local LC_ALL=C line fence=0
   local -a body=()
@@ -276,7 +276,7 @@ _ledger() {
   local LC_ALL=C b="$1" bprev="$2" sect="$3" noun="$4" l id num open=0 new=0 maxn=0
   local -A seen_p=() seen_n=()
   for l in "${LEDGER[@]}"; do
-    [[ "$l" =~ $LEDGER_RE ]] || _reject "$sect: not a ledger line: '$l'"
+    [[ "$l" =~ $LEDGER_RE ]] || _reject "$sect: not a ledger line: '$l' (each line is '- P<i>: resolved' or '- P<i>: open', or '- N<j>: new', then any text)"
     id="${l#- }" id="${id%%:*}"
     num=$(( 10#${id:1} ))
     if [[ "$id" == P* ]]; then
@@ -360,7 +360,7 @@ _redmr_ledger() {
   local ob=0 om=0 nb=0 nm=0 nu=0 new=0 maxn=0 owed=$(( pb + pm + pu ))
   local -A seen_p=() seen_n=()
   for l in "${LEDGER[@]+"${LEDGER[@]}"}"; do
-    [[ "$l" =~ $REDMR_LEDGER_RE ]] || _reject "## Previous findings: not a ledger line: '$l'"
+    [[ "$l" =~ $REDMR_LEDGER_RE ]] || _reject "## Previous findings: not a ledger line: '$l' (each line is '- P<i>: resolved', '- P<i>: open blocking|major|minor', or '- N<j>: new blocking|major|unclassified', then any text)"
     id="${l#- }" id="${id%%:*}"
     num=$(( 10#${id:1} ))
     if [[ "$id" == P* ]]; then

@@ -40,7 +40,10 @@ review:
    base is not the fix.
 4. Write a `## Previous findings` ledger: one line per P, and one `N<j>: new`
    line per new blocking finding, numbered from 1. New Important and Minor
-   findings go in the body, not in the ledger.
+   findings go in the body, not in the ledger. Each ledger line starts `- `
+   (never `* `), then the id, a colon, a space and the status word, and any
+   text after a space: `- P1: resolved by 1a2b3c4`. The lint rejects any other
+   shape, such as `- P1: resolved.` or `* P1: resolved`.
 5. The count line counts the open and the new blocking findings.
 
 Example (two previous blocking findings, one fixed, one new):

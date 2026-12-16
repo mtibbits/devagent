@@ -172,7 +172,9 @@ marking `-`.
 
 Mark only after a clean run and a green item 7b, or on an override answer
 (docs/fix-recheck-rounds.md, ## Answers). At a hold or an abort do not mark:
-stop, and never follow `CHAIN:`.
+stop, and never follow `CHAIN:`. R8 (or the override answer) has already
+written item 5's `Red-team:` line, so the Logging command named below is
+done: do not write it a second time.
 
 First, **mark this step done** — `next.sh` keys off the checklist mark
 (not the log), so without it an `--auto`/`--through` chain re-dispatches

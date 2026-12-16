@@ -204,6 +204,8 @@ Never auto-skip; review is a quality gate.
 
 Mark only after a clean run, or on an override answer (docs/fix-recheck-rounds.md,
 ## Answers). At a hold or an abort do not mark: stop, and never follow `CHAIN:`.
+R8 (or the override answer) has already written item 7's log line, so the
+Logging command named below is done: do not write it a second time.
 
 First, **mark this step done** — `next.sh` keys off the checklist mark
 (not the log), so without it an `--auto`/`--through` chain re-dispatches

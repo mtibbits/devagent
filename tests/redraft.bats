@@ -482,6 +482,41 @@ _rrl() { printf '%sround: %s run %s; %s; rounds %s/3; subject %s; 1 blocking; he
   _refused candidate "$before"
 }
 
+@test "redraft --retire: the unrecorded report of the next run moves to rejected/, a recorded one stays, and a repeat prints nothing" {
+  local before step
+  mkdir -p "$D/analysis"
+  for step in review redmr; do
+    _ckrev "$step" "$(_rrl "$step" 1 tripped 1)"
+    printf 'run 1\n' > "$D/analysis/2026-12-01-$step-run1.md"
+    printf 'run 2, held\n' > "$D/analysis/$TODAY-$step-run2.md"
+    _rd --retire "$step"
+    [ "$status" -eq 0 ] || { echo "$step: rc=$status err=$stderr" >&2; return 1; }
+    [ "$output" = "$D/analysis/rejected/$TODAY-$step-run2-retired1.md" ]
+    [ "$(cat "$output")" = 'run 2, held' ]
+    [ ! -e "$D/analysis/$TODAY-$step-run2.md" ]
+    # The recorded run's report stays where it is.
+    [ "$(cat "$D/analysis/2026-12-01-$step-run1.md")" = 'run 1' ]
+    # Nothing left to retire: nothing printed, nothing written.
+    before="$(_snap)"
+    _rd --retire "$step"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+    [ "$(_snap)" = "$before" ]
+    # A second abort of the same run takes the next free number.
+    printf 'run 2, held again\n' > "$D/analysis/$TODAY-$step-run2.md"
+    _rd --retire "$step"
+    [ "$output" = "$D/analysis/rejected/$TODAY-$step-run2-retired2.md" ]
+  done
+  # Another step than the current one, or one that is not a loop step, is refused.
+  before="$(_snap)"
+  _rd --retire review
+  _refused not-current "$before"
+  _rd --retire preship
+  _refused usage "$before"
+  _rd --retire
+  _refused usage "$before"
+}
+
 # _git <dir> <args>: git with a fixed identity.
 _git() { local d="$1"; shift; git -C "$d" -c user.email=t@example.invalid -c user.name=t "$@"; }
 

@@ -442,6 +442,41 @@ PY
   grep -qF 'operator aborted at review run 3' "$D/STUCK"
 }
 
+@test "at-once abort: --retire takes the held report away, so the start after the rework dispatches a full run and records the head it read" {
+  local h
+  _rrep "$(_cand review 1)" subagent 1
+  _adopt review 1 subagent full
+  _atq approach review Review
+  _ihold review
+  _answer toy Issue-7 01 b --in-session
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  # Every abort: retire, then stuck.
+  run --separate-stderr "$S/redraft.sh" toy Issue-7 --retire review
+  [ "$status" -eq 0 ] || { echo "retire rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$D/analysis/rejected/$TODAY-review-run1-retired1.md" ]
+  [ ! -e "$(_name review 1)" ]
+  run "$S/checklist-stuck.sh" --name review "$D" "operator aborted at review run 1"
+  [ "$status" -eq 0 ] || { echo "stuck rc=$status out=$output" >&2; return 1; }
+  _acted review 01 b
+  # The plan is revised and the code reworked; the operator unsticks the step.
+  run "$S/checklist-unstuck.sh" --pending "$D"
+  [ "$status" -eq 0 ] || { echo "unstuck rc=$status out=$output" >&2; return 1; }
+  printf 'a different approach\n' > "$SRC/f.sh"
+  _git "$SRC" commit -q -s -am rework
+  h="$(_head)"
+  # R4.1 does not apply: no adopted report of next_run is on disk.
+  _status review
+  [ "$output" = "run=0 rounds=0 allowance=3 next_run=1 kind=full" ]
+  [ -z "$(find "$D/analysis" -maxdepth 1 -name '*-review-run1.md')" ]
+  # A fresh full run of the reworked code is adopted and recorded at that head.
+  _rrep "$(_cand review 1)" subagent 0
+  _adopt review 1 subagent full
+  [ "$LB" = 0 ]
+  _record review 0
+  [ "$status" -eq 0 ] || { echo "record rc=$status err=$stderr" >&2; return 1; }
+  grep -qE "  round: review run 1; clean; rounds 0/3; .*; head $h\$" "$CK"
+}
+
 @test "no change: a devdoc-only commit, and no commit, each make record exit 4; the question leads with that" {
   # The devdoc lives inside the source repository: its commits are not the fix.
   local dd="$SRC/devdoc"
@@ -670,6 +705,10 @@ EOF
   run _detect failed_redteam
   [ "$output" = False ]
   _acted redmr 01 a "classed B=1 M=1; 1 blocking open"
+  run _detect failed_redteam
+  [ "$output" = True ]
+  # hold.sh's hold line carries no count, and does not hide the last one.
+  "$S/checklist-log.sh" "$D" redmr "hold line written for question 02"
   run _detect failed_redteam
   [ "$output" = True ]
   _usual redmr 1 1 "overridden by operator answer 02: blocker 1"

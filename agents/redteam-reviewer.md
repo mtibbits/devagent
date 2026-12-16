@@ -149,7 +149,11 @@ answered operator records. This is not a full attack:
 4. Write `## Previous findings` after `## Summary`: one line per P, then one
    `N<j>: new blocking|major|unclassified` line per new finding of those
    classes, numbered from 1. New MINOR and INFO findings are not ledgered. The
-   section may be empty when nothing is owed or new.
+   section may be empty when nothing is owed or new. Each ledger line starts
+   `- ` (never `* `), then the id, a colon, a space and the status words, and
+   any text after a space: `- P2: open major - the message still names it`.
+   The lint rejects any other shape, such as `- P1: resolved.` or
+   `* P1: resolved`.
 5. The Summary line counts the open and the new findings, as on a full run.
 
 Example (the previous report had one BLOCKING and one MAJOR finding):

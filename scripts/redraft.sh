@@ -8,6 +8,7 @@
 #   redraft.sh <project> <issue> --adopt <candidate> <run> <pass|reject> move a linted candidate report; prints where
 #   redraft.sh <project> <issue> --tree                                  read-only: tree=<dir> head=<sha>
 #   redraft.sh <project> <issue> --ancestor <commit>                     read-only: ancestor=yes|no
+#   redraft.sh <project> <issue> --retire <step>                         archive an unrecorded report; prints where
 #
 # <issue> is a full issue id, as for hold.sh; a bare number is refused. R is
 # improve's last run, read from its round lines through round_scan; the
@@ -48,6 +49,13 @@
 # (active_tree_resolve), the --repo of every review and redmr round line.
 # --ancestor <commit> (#930) writes nothing and prints ancestor=yes|no: is
 # <commit> an ancestor of HEAD in that tree. Any other git exit is 1, never no.
+# --retire <step> (#930) moves each adopted report of <step>'s next run, one
+# that was adopted and never recorded (an at-once hold answered with an abort),
+# to analysis/rejected/<date>-<step>-run<run>-retired<N>.md, N the next free
+# number, and prints each new path. <step> is improve, review or redmr, and must
+# be current. With no such report it prints nothing and exits 0, so a repeated
+# abort is harmless. The step's next start then finds no adopted report of its
+# next run and dispatches a full run of the reworked code.
 #
 # Exits: 0; 2 refused (`redraft.sh: refused (<id>): <rule>` on stderr, nothing
 # written); 1 cannot tell, or a write failed; 9, 10 and 11 from the trust and
@@ -81,7 +89,7 @@ source "$PLUGIN_ROOT/scripts/lib/quarantine.sh"
 
 # The rule printed with each refusal id.
 declare -A RD_RULE=(
-  [usage]='redraft.sh <project> <issue> [--save | --saved | --tree | --ancestor <commit> | --adopt <candidate> <run> <pass|reject>]'
+  [usage]='redraft.sh <project> <issue> [--save | --saved | --tree | --ancestor <commit> | --retire <step> | --adopt <candidate> <run> <pass|reject>]'
   [bad-issue]='<issue> is a full issue id: letters, digits, _ and -, and not a bare number'
   [project]='<project> is not a configured project'
   [no-issue-dir]='the issue has no directory with a checklist'
@@ -89,7 +97,7 @@ declare -A RD_RULE=(
   [no-row]='draft, scope and improve must each be a row of the active revision block'
   [no-tripped-run]='improve has no run in this block, or its last run was clean'
   [no-plan]='imPlan.md is missing or empty'
-  [not-current]='the step is not the current step of the active revision block: improve for a re-draft or --save (draft is, too, only for an unfinished re-draft), the candidate'"'"'s step for --adopt'
+  [not-current]='the step is not the current step of the active revision block: improve for a re-draft or --save (draft is, too, only for an unfinished re-draft), the candidate'"'"'s step for --adopt, <step> for --retire'
   [saved-differs]='a saved plan of the run holds other bytes than imPlan.md'
   [candidate]='the candidate is this issue'"'"'s analysis/<date>-<step>-run<run>.candidate.md, <step> is improve, review or redmr, and <run> is that step'"'"'s next run'
   [run-taken]='a report of the run is already adopted'
@@ -109,7 +117,7 @@ _cannot() {
 
 # ---- usage: nothing is read here ----------------------------------------------
 
-mode=redraft cand="" arun="" verdict="" acommit=""
+mode=redraft cand="" arun="" verdict="" acommit="" rstep=""
 _pos=()
 while (( $# )); do
   case "$1" in
@@ -121,6 +129,11 @@ while (( $# )); do
       [[ "$mode" == redraft ]] || _refuse usage
       (( $# >= 2 )) || _refuse usage
       mode=ancestor acommit="$2"
+      shift 2 ;;
+    --retire)
+      [[ "$mode" == redraft ]] || _refuse usage
+      (( $# >= 2 )) || _refuse usage
+      mode=retire rstep="$2"
       shift 2 ;;
     --adopt)
       [[ "$mode" == redraft ]] || _refuse usage
@@ -139,6 +152,9 @@ if [[ "$mode" == adopt ]]; then
 fi
 if [[ "$mode" == ancestor ]]; then
   [[ "$acommit" =~ ^[0-9a-f]{7,64}$ ]] || _refuse usage
+fi
+if [[ "$mode" == retire ]]; then
+  [[ "$rstep" =~ ^(improve|review|redmr)$ ]] || _refuse usage
 fi
 # The id the quarantine guard checks is the directory acted on: no path, no dot.
 if ! [[ "$ISSUE" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]] || [[ "$ISSUE" =~ ^[0-9]+$ ]]; then
@@ -176,6 +192,29 @@ if [[ "$mode" == tree || "$mode" == ancestor ]]; then
     1) printf 'ancestor=no\n' ;;
     *) _cannot "git merge-base --is-ancestor $acommit HEAD in $ACTIVE_TREE_DIR exited $rc: ${err:-no message}" ;;
   esac
+  exit 0
+fi
+
+# ---- --retire: the step's unrecorded report of its next run (#930) ------------
+
+if [[ "$mode" == retire ]]; then
+  cur="$(checklist_current_step "$ck")"
+  step_num="$(checklist_step_num_by_name "$ck" "$rstep" 2>/dev/null)" || step_num=""
+  [[ -n "$step_num" && "$cur" == "$step_num" ]] || _refuse not-current
+  round_scan "$ck" "$rstep" || _cannot "$ROUND_ERR_TEXT ($ROUND_ERR_ID)"
+  rrun=$(( ROUND_RUNS + 1 ))
+  for f in "$issue_dir/analysis/"[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-"$rstep"-run"$rrun".md; do
+    [[ -f "$f" ]] || continue
+    base="${f##*/}"
+    mkdir -p -- "$issue_dir/analysis/rejected"
+    n=1
+    while [[ -e "$issue_dir/analysis/rejected/${base%.md}-retired$n.md" ]]; do n=$(( n + 1 )); done
+    dest="$issue_dir/analysis/rejected/${base%.md}-retired$n.md"
+    if ! mv -n -- "$f" "$dest" || [[ -e "$f" ]]; then
+      _cannot "the report could not be moved to $dest"
+    fi
+    printf '%s\n' "$dest"
+  done
   exit 0
 fi
 

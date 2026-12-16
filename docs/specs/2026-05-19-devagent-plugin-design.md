@@ -1397,7 +1397,10 @@ re-draft saved (exit 0), an unfinished re-draft's (3), or neither (1); and
 report (improve, review or redmr; #930) to `analysis/<date>-<step>-run<N>.md`
 (N the next run of that step), or to the rejected archive; `--tree` and
 `--ancestor <commit>` give review and redmr the recorded tree and whether a
-previous run's head is still on the branch. The loops' files carry `-run<N>`
+previous run's head is still on the branch; `--retire <step>` moves an
+adopted, never-recorded report of the step's next run to
+`analysis/rejected/` when an at-once hold is answered with an abort, so the
+start after the rework dispatches a full run. The loops' files carry `-run<N>`
 in their names (`improve-run<N>.md`, `imPlan-run<N>.md`, `review-run<N>.md`,
 `redmr-run<N>.md`); a legacy `-r<N>` file is ignored by all three loops,
 because nothing recorded a round for it and reading it as one would count a

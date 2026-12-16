@@ -172,13 +172,13 @@ usage = {  # script: (positional count, a fragment of its usage text)
     "answer-for-step.sh": (3, "<project> <issue> <step> [--blocking | --notify-only]"),
     "checklist-round.sh": (3, "checklist-round.sh <issue-dir> <scope> status"),
     "dispatch-lint.sh": (2, "dispatch-lint.sh <artifact> <expected-context>"),
-    "redraft.sh": (2, "redraft.sh <project> <issue> [--save | --saved | --tree | --ancestor <commit> | --adopt <candidate> <run> <pass|reject>]"),
+    "redraft.sh": (2, "redraft.sh <project> <issue> [--save | --saved | --tree | --ancestor <commit> | --retire <step> | --adopt <candidate> <run> <pass|reject>]"),
     "hold.sh": (2, "hold.sh <project> <issue> --step <step-name>"),
     "checklist-stuck.sh": (2, "[--step <N> <name> | --name <step-name>] [--] <issue-dir> <reason...>"),
     "checklist-log.sh": (3, "checklist-log.sh <issue-dir> <step-name> <message...>"),
 }
 takes = {"--step": 1, "--reason": 1, "--question-file": 1, "--repo": 1, "--note": 1, "--class": 1,
-         "--kind": 1, "--prev": 1, "--adopt": 3, "--ancestor": 1, "--name": 1}
+         "--kind": 1, "--prev": 1, "--adopt": 3, "--ancestor": 1, "--retire": 1, "--name": 1}
 text = open(doc, encoding="utf-8").read()
 calls = re.findall(r'bash "\$\{CLAUDE_PLUGIN_ROOT\}/scripts/([a-z-]+\.sh)"([^`\n]*)', text)
 bad = []
