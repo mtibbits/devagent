@@ -164,7 +164,7 @@ All commands live under the `/devagent:` namespace.
 | `pull` | Fetch an issue (origin or fork) and scaffold its workflow directory |
 | `where` / `catchup` | Show / one-screen-rehydrate the active issue's state |
 | `status` | Multi-project dashboard of active issues, STUCK, and parked |
-| `launch` | One table of every Claude session on this machine and the `[hosts]` machines, waiting ones first (`--list`; `--watch [SECS]` in a terminal) |
+| `launch` | One table of every Claude session on this machine and the `[hosts]` machines, waiting ones first (`--list`; `--watch [SECS]` in a terminal), or start a pinned background session for an issue on one of them (`<project> <issue> <host>`) |
 | `history` / `grep` | Chronological log / search across per-issue artifacts |
 | `depends` | Record or list issue dependencies |
 | `park` / `resume` / `switch` | Park, reactivate, or swap the active issue in one step; `park --reason "<text>"` logs why |

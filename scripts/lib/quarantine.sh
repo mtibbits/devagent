@@ -73,6 +73,7 @@ declare -gA QUARANTINE_UNGUARDED=(
   [capture/file]="captures, not issue dirs"
   [efficiency]="writes only <devdoc>/EfficiencyReviews/ (--close commits one review there) and, with --due, the [efficiency_closed_here] table of the project's state file; no issue dir (#1168, #1169)"
   [watchdog]="writes only through the guarded checklist-stuck and checklist-log; reads the rest (#972)"
+  [launch-target]="reader; reads the checklist's cleanup row to pick the first command; the session it starts runs the guarded steps (#1154)"
 )
 
 # ---- the marker (the local cache) ------------------------------------------

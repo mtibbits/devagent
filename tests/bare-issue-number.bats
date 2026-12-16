@@ -663,6 +663,7 @@ declare -gA SLOT_CLASS=(
   [commands/checklist-log.md]="out:a path" [commands/checklist-mark.md]="out:a path"
   [commands/checklist-stuck.md]="out:a path" [commands/checklist-unstuck.md]="out:a path"
   [commands/pull.md]="out:its own number form"
+  [commands/launch.md]="out:its own number form, an origin issue on the target (#1154)"
   [commands/answer.md]="out:operator-only, a full id (#964)"
 )
 
