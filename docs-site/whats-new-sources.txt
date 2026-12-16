@@ -44,3 +44,11 @@ Pulled issues read first by an isolated model call | kw:tool-less model call
 Every session on every machine in one table | #1152
 What waits on you, in where and status | #1244
 Fewer processes per command | #1199
+Where each issue's time and tokens went | #1281
+A review of where the workflow can get faster | #1168
+Plan checks that fix and re-check | #929
+The failing tests named | #857
+Start work on any of your machines | #1154
+One full test suite per machine at a time | #1278
+Answer a held issue in one command | kw:`/devagent:answer`
+Bare issue numbers | kw:bare issue numbers
