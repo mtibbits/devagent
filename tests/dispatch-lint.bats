@@ -655,3 +655,11 @@ _mrecheck() { run --separate-stderr LINT "$D/r.md" subagent --class redmr --kind
     [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; false; }
     [ "$output" = "blocking=0 major=0 unclassified=0" ]
 }
+
+@test "class redmr: a tagged finding heading outside ## Findings is rejected, not counted as nothing (#930)" {
+  { _red subagent '0 blocking, 0 major, 0 minor, 0 info'; printf '\n## Notes\n### [BLOCKING] hidden outside Findings\nx\n'; } > "$D/r.md"
+  _mcheck; _rej
+  [[ "$stderr" == *"hidden outside Findings"* ]]
+  { _red subagent '0 blocking, 0 major, 0 minor, 0 info' | sed 's/^## Summary$/### [UNCLASSIFIED] above the summary\n\n## Summary/'; } > "$D/r.md"
+  _mcheck; _rej
+}

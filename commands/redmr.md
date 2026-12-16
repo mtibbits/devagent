@@ -36,7 +36,7 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    - `<STEP>`: `redmr`.
    - `<TRIPS>`: the lint's `blocking=`, B. MAJOR does not trip.
    - `<NOTE-FORM>`: `<B> blocking, <M> major`; for a red final run (item 7b)
-     `final suite red (<bats line>, <pytest line>)`.
+     `final suite red (bats notok=<n>, pytest failed=<f> errors=<e>)`.
    - `<USUAL-LINE>`: item 5's `Red-team:` line, one per run.
    - `<DISPATCH>`: item 3, per the contract below; a re-check adds its inputs
      (the second `<INPUTS>` sentence).
@@ -110,8 +110,10 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    **A red final run is a round (#930).** It no longer waits for another pass
    or `/devagent:stuck`. After that line, record a run of its own, with no
    report:
-   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-round.sh" "$ISSUE_DIR" redmr record --tripped --repo <tree> --note "final suite red (<bats line>, <pytest line>)"`
-   (no `;` in the note). Then R9, with the suite-count artifact as the
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-round.sh" "$ISSUE_DIR" redmr record --tripped --repo <tree> --note "final suite red (bats notok=<n>, pytest failed=<f> errors=<e>)"`
+   (`<n>` from the `bats:` line's `notok=`, `<f>` and `<e>` from the `pytest:`
+   line, or `pytest error` in their place when it reads `(error)`: the
+   counter takes at most 80 bytes and no `;`). Then R9, with the suite-count artifact as the
    findings, then R10, whose cap question leads with
    `The final suite run is red at <sha7>.` An exit 4 on a red run whose
    previous tripped round line was not itself a red run is handled as exit 0:

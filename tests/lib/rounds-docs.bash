@@ -2,6 +2,7 @@
 # share (tests/improve-rounds-docs.bats, tests/review-rounds-docs.bats). They
 # read documents under $R, which the loading file sets to the plugin root.
 # shellcheck shell=bash
+. "$(dirname "${BASH_SOURCE[0]}")/hermetic-env.bash"   # idempotent (#322, #338)
 
 # _flat <file>: the file with runs of white space made one space, so a
 # re-wrapped sentence still matches.

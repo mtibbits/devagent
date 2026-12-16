@@ -501,7 +501,8 @@ _lr() { run --separate-stderr bash -c 'source "$1"; preship_latest_report "$2" "
   a="$d/analysis"; mkdir -p "$a"
   touch "$a/2026-12-15-review-run9.md" "$a/2026-12-15-review-run10.md"
   _lr "$d" review
-  [ "$status" -eq 0 ] && [ "$output" = analysis/2026-12-15-review-run10.md ]
+  [ "$status" -eq 0 ]
+  [ "$output" = analysis/2026-12-15-review-run10.md ]
   touch "$a/2026-12-16-review-run1.md"
   _lr "$d" review
   [ "$output" = analysis/2026-12-16-review-run1.md ]
@@ -523,7 +524,8 @@ _lr() { run --separate-stderr bash -c 'source "$1"; preship_latest_report "$2" "
   # Review falls back to the legacy root review.md.
   printf 'r\n' > "$d/review.md"
   _lr "$d" review
-  [ "$status" -eq 0 ] && [ "$output" = review.md ]
+  [ "$status" -eq 0 ]
+  [ "$output" = review.md ]
 }
 
 @test "#930 latest report: review-redmr.md, a candidate, a rejected report and comment-1.review.md never match; none returns 1" {
@@ -533,9 +535,11 @@ _lr() { run --separate-stderr bash -c 'source "$1"; preship_latest_report "$2" "
         "$a/rejected/2026-12-16-review-run3.md" "$a/rejected/2026-12-16-redmr-run3.md" "$a/comment-1.review.md" \
         "$a/2026-12-15-redmr-run0.md" "$a/2026-12-15-redmr-runx.md"
   _lr "$d" review
-  [ "$status" -eq 1 ] && [ -z "$output" ]
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
   _lr "$d" redmr
-  [ "$status" -eq 1 ] && [ -z "$output" ]
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
   _lr "$d" preship
   [ "$status" -eq 2 ]
 }
@@ -558,7 +562,8 @@ _chain() { run --separate-stderr bash -c 'source "$1"; preship_report_chain "$2"
   local d="$BATS_TEST_TMPDIR/Issue-7" a
   a="$d/analysis"; mkdir -p "$a"
   _chain "$d" review
-  [ "$status" -eq 1 ] && [ -z "$output" ]
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
   printf '## Summary\n1 blocking\n' > "$a/2026-12-14-review-run1.md"
   printf '## Summary\n1 blocking\n\n## Previous findings\n- P1: open\n' > "$a/2026-12-14-review-run2.md"
   printf '## Summary\n1 blocking\n' > "$a/2026-12-15-review-run3.md"

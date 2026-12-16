@@ -249,7 +249,7 @@ CRS="$R/skills/core-redmr/SKILL.md"
 @test "redmr 7b: a red final run is logged, then recorded as a round with its own note" {
   local b
   b="$(_item "$RED" '7b. ' '## Dispatch contract')"
-  for t in 'step 16 not advanced"' 'checklist-round.sh" "$ISSUE_DIR" redmr record --tripped --repo <tree> --note "final suite red (<bats line>, <pytest line>)"' \
+  for t in 'step 16 not advanced"' 'checklist-round.sh" "$ISSUE_DIR" redmr record --tripped --repo <tree> --note "final suite red (bats notok=<n>, pytest failed=<f> errors=<e>)"' \
            'The final suite run is red at <sha7>.' 'handled as exit 0' 'MAJORs only'; do
     grep -qF -- "$t" <<< "$b" || { echo "7b lacks: $t" >&2; return 1; }
   done
@@ -350,11 +350,13 @@ SPEC930="$R/docs/specs/2026-05-19-devagent-plugin-design.md"
   _fr() { awk -v id="$1" '$0 ~ "^- "id":" {on=1; print; next} on && /^- FR-|^#/{exit} on' "$REQ" | tr -s '[:space:]' ' '; }
   f="$(_fr FR-124)"
   if grep -qF 'Shipped in part' <<< "$f"; then echo "FR-124 still says Shipped in part" >&2; return 1; fi
-  grep -qF '#929' <<< "$f" && grep -qF '#930' <<< "$f"
+  grep -qF '#929' <<< "$f"
+  grep -qF '#930' <<< "$f"
   grep -qF '#930' <<< "$(_fr FR-123)"
   for n in FR-34 FR-35; do grep -qF 'rounds' <<< "$(_fr "$n")" || { echo "$n lacks rounds" >&2; return 1; }; done
   f="$(_fr FR-37)"
-  grep -qF 'review report' <<< "$f" && grep -qF 'redmr report' <<< "$f"
+  grep -qF 'review report' <<< "$f"
+  grep -qF 'redmr report' <<< "$f"
   _has "$R/README.md" '[grant: review +3]' '[grant: redmr +3]' 'docs/fix-recheck-rounds.md'
   for n in 15 16; do
     grep -E "^\| $n +\| " "$R/docs-site/workflow.md" | grep -qF 're-check' || { echo "site row $n lacks re-check" >&2; return 1; }
@@ -369,4 +371,21 @@ SPEC930="$R/docs/specs/2026-05-19-devagent-plugin-design.md"
   for t in 'docs/fix-recheck-rounds.md' '--class review' '--class redmr' '[UNCLASSIFIED]' 'preship-preflight.sh reports' 'Spec §5.2'; do
     grep -qF -- "$t" "$c" || { echo "fragment lacks: $t" >&2; return 1; }
   done
+}
+
+# ---- final review fixes ------------------------------------------------------------
+
+@test "R10: a clean run fixes what the step fixes today before its clean items" {
+  local r10
+  r10="$(awk '/^\*\*R10 Route\.\*\*/{on=1} /^## The questions/{exit} on' "$R/docs/fix-recheck-rounds.md" | tr -s '[:space:]' ' ')"
+  grep -qF 'Clean: fix what the step fixes today' <<< "$r10"
+  grep -qF '<FIX-ITEMS>' <<< "$r10"
+  [ "$(grep -bo 'fix what the step fixes today' <<< "$r10" | cut -d: -f1)" -lt "$(grep -bo '<CLEAN-ITEMS>' <<< "$r10" | cut -d: -f1)" ]
+}
+
+@test "Answers: an at-once answer's entry is logged before R7 and R8; every redmr entry ends with the open count" {
+  local a
+  a="$(awk '/^## Answers/{on=1} on' "$R/docs/fix-recheck-rounds.md" | tr -s '[:space:]' ' ')"
+  grep -qF 'log their entry first, then R7, then R8' <<< "$a"
+  grep -qF 'Every redmr acted-on entry, cap and text answers included, ends' <<< "$a"
 }

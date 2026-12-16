@@ -140,7 +140,9 @@ not move, so a next run that still trips makes `record` return 4.
 
 **R10 Route.**
 
-- Clean: `<CLEAN-ITEMS>`, then the Completion handoff.
+- Clean: fix what the step fixes today (its findings that did not trip) as R9
+  does, with `<FIX-ITEMS>` when that made a commit; then `<CLEAN-ITEMS>`, then
+  the Completion handoff.
 - Tripped, exit 0: R9, then R3.
 - Exit 3 or 4: R9, then hold with the cap question, and stop.
 
@@ -247,7 +249,10 @@ BLOCKING is recommended because it is the class that gets a fix and a re-check.
 
 Each answer's action runs first; then log the acted-on entry
 (`operator-questions.md`, "Reading the answer"), so a repeated start redoes
-nothing. Read the option letter by the question it answers: the record's
+nothing. The three at-once answers (AC or scope `a`, approach `a`,
+unclassified `a` to `c`) are the exception: log their entry first, then R7,
+then R8, since R7 skips the findings an entry names and R8 takes its totals
+from those entries. Read the option letter by the question it answers: the record's
 `Step:` and its cause.
 
 - Cap `a`: nothing to do, since the answer wrote the grant; go to R3.
@@ -273,8 +278,9 @@ nothing. Read the option letter by the question it answers: the record's
 
 The acted-on entry names the finding and ends with the totals after the answer:
 `resolved B=<b>` or `classed B=<b>` for review; `resolved B=<b> M=<m>` or
-`classed B=<b> M=<m>`, then `; <B> blocking open`, for redmr, so
-`failed_redteam`, which reads the last `redmr:` entry, reads the open count.
+`classed B=<b> M=<m>` for redmr. Every redmr acted-on entry, cap and text answers included, ends `; <B> blocking open`, B the BLOCKING findings still open
+after the answer, so `failed_redteam`, which reads the last `redmr:` entry,
+reads the open count.
 Apart from that suffix no entry spells a count before the word blocking. An
 override's usual line keeps B, so `failed_redteam` reads True for an issue
 advanced over open BLOCKING findings.

@@ -1408,7 +1408,7 @@ or `--class redmr` (the Summary count line and its tagged headings), each with
 loop that calls all of this is §6.3's step 5; the review and redmr loops
 (#930), in `docs/fix-recheck-rounds.md`, are steps 15 and 16. A red final
 suite run at redmr is a round of its own, recorded with no report and the
-note `final suite red (<bats line>, <pytest line>)`.
+note `final suite red (bats notok=<n>, pytest failed=<f> errors=<e>)`.
 
 **The subject** is what `unchanged` compares: a hash of what the run checked.
 The script computes it, and `--subject` is refused for improve, review and

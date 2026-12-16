@@ -195,6 +195,14 @@ _door() { run --separate-stderr "$S/answer-for-step.sh" toy Issue-7 "$1" --block
 # _acted <step> <NN> <option> [<suffix>]: the acted-on entry, by the loop document's form.
 _acted() { "$S/checklist-log.sh" "$D" "$1" "acted on question $2 ($3)${4:+ $4}"; }
 
+# _redsuffix <B>: the ending every redmr acted-on entry takes, read from the loop document.
+_redsuffix() {
+  local f
+  f="$(tr -s '[:space:]' ' ' < "$PLUGIN_ROOT/docs/fix-recheck-rounds.md" | grep -oE 'Every redmr acted-on entry[^.]*ends `[^`]*`' | grep -oE '`[^`]*`$' | tr -d '`')"
+  [ -n "$f" ] || { echo "no redmr suffix rule in the loop document" >&2; return 1; }
+  printf '%s' "${f//<B>/$1}"
+}
+
 # _usual <step> <B> [<M>] [<note>]: the step's usual log line (R8).
 _usual() {
   if [ "$1" = redmr ]; then
@@ -320,7 +328,9 @@ PY
   _ckr redmr
   _mrep "$(_cand redmr 1)" subagent 1 2
   _adopt redmr 1 subagent full
-  [ "$LB" = 1 ] && [ "$LM" = 2 ] && [ "$LU" = 0 ]
+  [ "$LB" = 1 ]
+  [ "$LM" = 2 ]
+  [ "$LU" = 0 ]
   _record redmr "$LB" "$LM"
   [ "$status" -eq 0 ]
   grep -qE '  round: redmr run 1; tripped; rounds 1/3; subject [0-9a-f]{64}; 1 blocking, 2 major; head [0-9a-f]{40}$' "$CK"
@@ -523,7 +533,7 @@ EOF
   run _detect failed_redteam
   [ "$output" = False ]
   # A round line after the Red-team line does not change it.
-  run "$S/checklist-round.sh" "$D" redmr record --tripped --repo "$SRC" --note "final suite red (bats: 1 not ok, pytest: 3 passed)"
+  run "$S/checklist-round.sh" "$D" redmr record --tripped --repo "$SRC" --note "final suite red (bats notok=1, pytest failed=0 errors=0)"
   grep -qE '  round: redmr run 3; tripped; ' "$CK"
   run _detect failed_redteam
   [ "$output" = False ]
@@ -536,9 +546,9 @@ EOF
   _record redmr "$LB" "$LM"
   _usual redmr 0 1
   "$S/checklist-log.sh" "$D" redmr "final suite run red at $(_head | cut -c1-7) (bats: 10 ok, 1 not ok; pytest: 5 passed); step 16 not advanced"
-  _record redmr 1 0 "final suite red (bats: 10 ok, 1 not ok, pytest: 5 passed)"
+  _record redmr 1 0 "final suite red (bats notok=1, pytest failed=0 errors=0)"
   [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
-  grep -qE '  round: redmr run 2; tripped; rounds 1/3; .*; final suite red \(bats: 10 ok, 1 not ok, pytest: 5 passed\); head ' "$CK"
+  grep -qE '  round: redmr run 2; tripped; rounds 1/3; .*; final suite red \(bats notok=1, pytest failed=0 errors=0\); head ' "$CK"
   [ -z "$(find "$D/analysis" -name '*-redmr-run2*')" ]
   _status redmr
   [[ "$output" == "run=2 rounds=1 allowance=3 next_run=3 kind=recheck prev_head="* ]]
@@ -597,7 +607,7 @@ EOF
   _adopt redmr 2 subagent recheck "$(_name redmr 1)"
   _record redmr 0 0
   # 7b is red at the same tree: record says no change (4) ...
-  _record redmr 1 0 "final suite red (bats: 1 not ok, pytest: 3 passed)"
+  _record redmr 1 0 "final suite red (bats notok=1, pytest failed=0 errors=0)"
   [ "$status" -eq 4 ]
   # ... but the previous tripped line was not a red run, so it is handled as 0.
   local prev
@@ -617,7 +627,7 @@ EOF
   [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
   # 7b runs first and is red: no mark; its red line, then a red-run round.
   "$S/checklist-log.sh" "$D" redmr "final suite run red at $(_head | cut -c1-7) (bats: 1 not ok; pytest: 3 passed); step 16 not advanced"
-  _record redmr 1 0 "final suite red (bats: 1 not ok, pytest: 3 passed)"
+  _record redmr 1 0 "final suite red (bats notok=1, pytest failed=0 errors=0)"
   _rows "$CK" | grep -qxF -- '- [~] 16. redmr'
   grep -qE '  round: redmr run 4; tripped; .*final suite red' "$CK"
 }
@@ -666,4 +676,22 @@ EOF
   _usual redmr 1 1 "overridden by operator answer 02: blocker 1"
   run _detect failed_redteam
   [ "$output" = True ]
+  # The override's own acted-on entry is logged last, in the loop document's form.
+  _acted redmr 02 "b$(_redsuffix 1)"
+  run _detect failed_redteam
+  [ "$output" = True ]
+}
+
+@test "the red final run's note, filled as redmr.md writes it, fits the counter at five-digit counts" {
+  local t note
+  t="$(grep -oE -- '--note "final suite red \([^"]*\)"' "$PLUGIN_ROOT/commands/redmr.md" | head -n 1)"
+  [ -n "$t" ]
+  note="${t#--note \"}"; note="${note%\"}"
+  note="${note//<bats line>/bats: 99999/99999 notok=99999}"
+  note="${note//<pytest line>/pytest: 99999 passed, 99999 failed, 99999 errors}"
+  note="${note//<n>/99999}"; note="${note//<f>/99999}"; note="${note//<e>/99999}"
+  [[ "$note" != *"<"* ]] || { echo "unfilled: $note" >&2; return 1; }
+  _ckr redmr
+  run --separate-stderr "$S/checklist-round.sh" "$D" redmr record --tripped --repo "$SRC" --note "$note"
+  [ "$status" -eq 0 ] || { echo "rc=$status note=$note (${#note} bytes) err=$stderr" >&2; return 1; }
 }

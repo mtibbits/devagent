@@ -305,13 +305,14 @@ _ledger() {
 #   RED_COUNTS  count lines inside a ## Summary section; RED_OUTSIDE elsewhere
 #   RED_B RED_M the B and M of the last Summary count line
 #   RED_HB RED_HM RED_HU  the [BLOCKING], [MAJOR] and [UNCLASSIFIED] headings
-#               under ## Findings, in report order in RED_PSEV (b, m, u)
+#               under ## Findings
 #   RED_BAD     the first other ### heading under ## Findings, or empty
+#   RED_STRAY   the first tagged ### heading outside ## Findings, or empty
 #   RED_LEDGERS the number of ## Previous findings sections; LEDGER their lines
 # ### Chain analysis and ### Gut check (templates/redteam_mr.md) count for nothing.
 _redmr_scan() {
   local LC_ALL=C line sec=""
-  RED_COUNTS=0 RED_OUTSIDE=0 RED_B="" RED_M="" RED_HB=0 RED_HM=0 RED_HU=0 RED_BAD="" RED_LEDGERS=0
+  RED_COUNTS=0 RED_OUTSIDE=0 RED_B="" RED_M="" RED_HB=0 RED_HM=0 RED_HU=0 RED_BAD="" RED_STRAY="" RED_LEDGERS=0
   LEDGER=()
   _unfenced "$1" || return 1
   for line in "${UNFENCED[@]}"; do
@@ -335,8 +336,10 @@ _redmr_scan() {
         elif [[ "$line" != '### Chain analysis' && "$line" != '### Gut check' && -z "$RED_BAD" ]]; then
           RED_BAD="$line"
         fi
-      elif [[ "$sec" == ledger ]]; then
-        sec=""
+      else
+        # A tagged finding anywhere else would be counted as nothing (#930).
+        if [[ "$line" =~ $REDMR_HEAD_RE && -z "$RED_STRAY" ]]; then RED_STRAY="$line"; fi
+        if [[ "$sec" == ledger ]]; then sec=""; fi
       fi
       continue
     fi
@@ -438,6 +441,8 @@ case "$class" in
     _redmr_scan "$artifact" || _reject "artifact cannot be read"
     [ "$RED_COUNTS" -eq 1 ] && [ "$RED_OUTSIDE" -eq 0 ] \
       || _reject "--class redmr needs exactly one count line '<B> blocking, <M> major, <m> minor, <I> info' inside ## Summary and none elsewhere (found $RED_COUNTS inside, $RED_OUTSIDE outside)"
+    [ -z "$RED_STRAY" ] \
+      || _reject "a tagged finding heading belongs under ## Findings; this one is outside it: '$RED_STRAY'"
     [ -z "$RED_BAD" ] \
       || _reject "under ## Findings every ### heading is a tagged finding ([BLOCKING], [MAJOR], [MINOR], [INFO] or [UNCLASSIFIED]); this one is not: '$RED_BAD'"
     [ "$RED_HB" -eq "$RED_B" ] || _reject "the count line says $RED_B blocking but ## Findings holds $RED_HB [BLOCKING] headings"
