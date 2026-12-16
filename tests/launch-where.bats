@@ -295,3 +295,45 @@ EOF
   [ "$(agents_calls)" -eq 0 ]
   [[ "$stderr" != *MACHINE* ]]
 }
+
+# _crlf_python — python3 that, after launch_start.py where succeeds, rewrites
+# where.idx with a CRLF ending, as a native Windows python writes text (review C1).
+_crlf_python() {
+  local real; real="$(command -v python3)"
+  cat > "$STUBBIN/python3" <<EOF2
+#!/usr/bin/env bash
+"$real" "\$@"; rc=\$?
+if [[ \$rc -eq 0 && "\${2:-}" == where && -f "\$3/where.idx" ]]; then
+  printf '%s\r\n' "\$(tr -d '\r\n' < "\$3/where.idx")" > "\$3/where.idx"
+fi
+exit \$rc
+EOF2
+  chmod +x "$STUBBIN/python3"
+}
+
+@test "review: a CRLF where.idx (native Windows python) still launches" {
+  stub_ssh_at "$STUBBIN/ssh"
+  ask_fix nuc '["pulled"]' open; ask_fix desk '[]' open; start_fix nuc
+  _crlf_python
+  _launch
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "launch: nuc has Issue-42 (pulled); launching there" ]
+  [ "${lines[1]}" = "launch: started devagent-42 on nuc" ]
+}
+
+@test "review: a where that fails after deciding prints no go-ahead line" {
+  stub_ssh_at "$STUBBIN/ssh"
+  ask_fix nuc '["pulled"]' open; ask_fix desk '[]' open; start_fix nuc
+  local real; real="$(command -v python3)"
+  cat > "$STUBBIN/python3" <<EOF2
+#!/usr/bin/env bash
+if [[ "\${2:-}" == where ]]; then mkdir -p "\$3/where.idx"; fi
+exec "$real" "\$@"
+EOF2
+  chmod +x "$STUBBIN/python3"
+  _launch
+  [ "$status" -ne 0 ]
+  [ "$status" -ne 7 ] && [ "$status" -ne 6 ]
+  [[ "$output" != *"launching there"* ]]
+  [ "$(ssh_calls)" -eq 2 ]
+}

@@ -665,11 +665,13 @@ def main(argv):
                 _read(os.path.join(d, "%d.err" % i)), int(secs))))
         code, o, e, index = where(machines, project, n, issue_id,
                                   None if host == "-" else host)
+        if code == 0:
+            # Bytes, never text mode: a native Windows python would write CRLF.
+            # Written before any line, so a failed write prints no go-ahead.
+            with open(os.path.join(d, "where.idx"), "wb") as fh:
+                fh.write(b"%d\n" % index)
         sys.stdout.write(o)
         sys.stderr.write(e)
-        if code == 0:
-            with open(os.path.join(d, "where.idx"), "w", encoding="utf-8") as fh:
-                fh.write("%d\n" % index)
         return code
     if cmd == "header" and len(argv) == 2:
         sys.stdout.write(header(argv[1]) + "\n")

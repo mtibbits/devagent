@@ -791,7 +791,7 @@ def test_cli_where_writes_index(tmp_path):
                               (0, AHDR + _ask_line(places=[]))])
     assert (p.returncode, p.stderr) == (0, "")
     assert p.stdout == "launch: nuc has Issue-42 (pulled); launching there\n"
-    assert (tmp_path / "where.idx").read_text().strip() == "1"
+    assert (tmp_path / "where.idx").read_bytes() == b"1\n"   # never CRLF (review C1)
     (tmp_path / "where.idx").unlink()
     (tmp_path / "2.rc").unlink()
     p = _cli_where(tmp_path, [(0, AHDR + _ask_line(places=[])), (0, AHDR + _ask_line(places=[])),
@@ -813,3 +813,12 @@ def test_render_rejects_ask_answers():
     assert (o, code) == ("", 6)
     assert e == ("launch: launch-target failed on nuc (devagent 4.2.0, exit 0): unexpected "
                  "answer asked\n")
+
+
+def test_cli_where_failed_index_write_prints_no_go_ahead(tmp_path):
+    """Review I2: the index is written before any go-ahead line."""
+    (tmp_path / "where.idx").mkdir()
+    p = _cli_where(tmp_path, [(0, AHDR + _ask_line(places=[])), (0, AHDR + _ask_line()),
+                              (0, AHDR + _ask_line(places=[]))])
+    assert p.returncode == 1
+    assert p.stdout == ""

@@ -257,8 +257,13 @@ ask_all() {
     echo "$rc" > "$dir/${job_idx[$k]}.rc"
   done
   JOB_PIDS=()
-  python3 "$START_PY" where "$dir" "$project" "$n" "$issue_id" "$named" "$A" || exit "$?"
+  # The go-ahead lines are printed only once the chosen index has been read.
+  python3 "$START_PY" where "$dir" "$project" "$n" "$issue_id" "$named" "$A" \
+    >"$dir/where.out" || { rc=$?; cat "$dir/where.out"; exit "$rc"; }
   ASK_IDX="$(cat "$dir/where.idx")" || exit 5
+  ASK_IDX="${ASK_IDX%$'\r'}"   # a native Windows python's line ending
+  [[ "$ASK_IDX" =~ ^[0-9]+$ ]] && (( ASK_IDX < ${#HOSTS_NAMES[@]} )) || exit 5
+  cat "$dir/where.out" || exit 5
 }
 
 # start <project> <issue> [<host>] — check the arguments against this machine's
