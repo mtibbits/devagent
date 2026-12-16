@@ -177,7 +177,7 @@ import zlib
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterable, Iterator
+from typing import Callable, Iterable, Iterator
 
 WEIGHTS = {
     "input": 1.0,
@@ -1128,13 +1128,16 @@ class Tape:
     next pair-moving event: each record's time goes to the pair in force BEFORE
     the record's own events.
     sub_time: [(toolUseId, TimeAcc)], one per subagent file read, under --time.
+    pending: [(path, toolUseId, copy key)], the subagent files listed but not yet read
+             (scan_session(defer=True)); collect() reads or skips each, then empties it.
     """
-    __slots__ = ("events", "dispatched", "subs", "session", "runs", "sub_time")
+    __slots__ = ("events", "dispatched", "subs", "session", "runs", "sub_time", "pending")
 
     def __init__(self):
         self.events, self.dispatched, self.subs = [], set(), []
         self.session, self.runs = None, {}
         self.sub_time = []
+        self.pending: list[tuple[Path, str | None, tuple[str, str]]] = []
 
 
 def scan(records: Iterable[dict], seen: set[str], timing: Timing | None = None) -> Tape:
@@ -1277,58 +1280,83 @@ def _transcripts(paths: Iterable[Path]) -> list[Path]:
     return sorted(p for p in paths if p.name.endswith((".jsonl", ".jsonl.gz")))
 
 
-def scan_session(path: Path, seen: set[str], timing: Timing | None = None, skipped: list | None = None) -> Tape:
+def _sub_files(path: Path, tape: Tape) -> list[tuple[Path, str | None, tuple[str, str]]]:
+    """A session's subagent files as [(path, launch id, copy key)], in read order; no .jsonl is opened.
+
+    The launch id is the .meta.json toolUseId (None when the meta cannot be read or is not an
+    object), else for a workflow agent the run map's Workflow tool_use id (tape.runs). The copy
+    key is (session key of path, session key of the agent file): every copy of one subagent
+    transcript, live or archived, has the same one.
+    """
+    key = session_key(path)
+    out = []
+    for sub in _transcripts(_subagent_dir(path).rglob("agent-*.jsonl*")):
+        try:
+            meta = json.loads((sub.parent / f"{session_key(sub)}.meta.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError):
+            meta = {}
+        tool_use_id = meta.get("toolUseId") if isinstance(meta, dict) else None
+        if tool_use_id is None and sub.parent.parent.name == "workflows":
+            tool_use_id = tape.runs.get(sub.parent.name)
+        out.append((sub, tool_use_id, (key, session_key(sub))))
+    return out
+
+
+def _read_sub(sub: Path, tool_use_id: str | None, tape: Tape, seen: set[str], timing: Timing | None = None,
+              skipped: list | None = None) -> None:
+    """Sum one subagent file into tape (last usage per message id wins); an unreadable file adds nothing."""
+    last: dict[str, tuple[dict, str]] = {}   # message id -> (usage, model), last wins
+    sub_cwd = None
+    # Like last for cost, a subagent file's uuids join the shared set only once it reads whole.
+    added: set = set()
+    clock, acc = (timing.clock(main=False, added=added), TimeAcc()) if timing else (None, None)
+    try:
+        for d in load(sub, SUB_MARKERS + TIME_MARKERS if timing else SUB_MARKERS, skipped):
+            msg = d.get("message") or {}
+            if sub_cwd is None and isinstance(d.get("cwd"), str):
+                sub_cwd = d["cwd"]
+            if d.get("type") == "assistant" and isinstance(msg, dict) and msg.get("id") and isinstance(msg.get("usage"), dict):
+                last[msg["id"]] = (msg["usage"], call_model(msg))
+            if clock is not None:
+                t = _timed(d)
+                if t is not None:
+                    clock.tick(d, t, acc)
+    except OSError as e:
+        _skipped(sub, e, skipped)
+        return
+    if acc is not None:
+        timing.uuids |= added
+        tape.sub_time.append((tool_use_id, acc))
+    if last:
+        fresh = [um for mid, um in last.items() if mid not in seen]
+        seen.update(last)
+        raw: dict = {}
+        cost = 0
+        for u, model in fresh:
+            counts = raw_counts(u)
+            cost += weighted(counts)
+            add_raw(raw, model, counts)
+        tape.subs.append((tool_use_id, cost, bool(fresh), sub_cwd, raw))
+
+
+def scan_session(path: Path, seen: set[str], timing: Timing | None = None, skipped: list | None = None, *,
+                 defer: bool = False) -> Tape:
     """scan() one session file, then sum each of its subagent files (last usage per message id wins).
 
     Subagent files are every agent-*.jsonl[.gz] under <dir>/<session>/subagents/,
     workflow agents included (journal.jsonl never matches). seen is shared
     across every file collect() reads: an id counted anywhere else adds nothing.
     With timing, each subagent file also runs its own Clock (no operator events).
+    With defer, no subagent file is read here: they wait in tape.pending for collect().
     """
     key = session_key(path)
     tape = scan(load(path, MARKERS + TIME_MARKERS if timing else MARKERS, skipped), seen, timing)
     tape.session = tape.session or key
-    base = _subagent_dir(path)
-    for sub in _transcripts(base.rglob("agent-*.jsonl*")):
-        try:
-            meta = json.loads((sub.parent / f"{session_key(sub)}.meta.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError, RecursionError):
-            meta = {}
-        last: dict[str, tuple[dict, str]] = {}   # message id -> (usage, model), last wins
-        sub_cwd = None
-        # Like last for cost, a subagent file's uuids join the shared set only once it reads whole.
-        added: set = set()
-        clock, acc = (timing.clock(main=False, added=added), TimeAcc()) if timing else (None, None)
-        try:
-            for d in load(sub, SUB_MARKERS + TIME_MARKERS if timing else SUB_MARKERS, skipped):
-                msg = d.get("message") or {}
-                if sub_cwd is None and isinstance(d.get("cwd"), str):
-                    sub_cwd = d["cwd"]
-                if d.get("type") == "assistant" and isinstance(msg, dict) and msg.get("id") and isinstance(msg.get("usage"), dict):
-                    last[msg["id"]] = (msg["usage"], call_model(msg))
-                if clock is not None:
-                    t = _timed(d)
-                    if t is not None:
-                        clock.tick(d, t, acc)
-        except OSError as e:
-            _skipped(sub, e, skipped)
-            continue
-        tool_use_id = meta.get("toolUseId") if isinstance(meta, dict) else None
-        if tool_use_id is None and sub.parent.parent.name == "workflows":
-            tool_use_id = tape.runs.get(sub.parent.name)
-        if acc is not None:
-            timing.uuids |= added
-            tape.sub_time.append((tool_use_id, acc))
-        if last:
-            fresh = [um for mid, um in last.items() if mid not in seen]
-            seen.update(last)
-            raw: dict = {}
-            cost = 0
-            for u, model in fresh:
-                counts = raw_counts(u)
-                cost += weighted(counts)
-                add_raw(raw, model, counts)
-            tape.subs.append((tool_use_id, cost, bool(fresh), sub_cwd, raw))
+    tape.pending = _sub_files(path, tape)
+    if not defer:
+        for sub, tool_use_id, _ in tape.pending:
+            _read_sub(sub, tool_use_id, tape, seen, timing, skipped)
+        tape.pending = []
     return tape
 
 
@@ -1481,7 +1509,7 @@ def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | No
             timing: TimeRules | None = None, times: dict | None = None,
             overhead: dict | None = None, skipped: list | None = None,
             written_since: float | None = None, unread: list | None = None,
-            step_times: dict | None = None):
+            step_times: dict | None = None, printed: Callable[[tuple], bool] | None = None):
     """Return ({(project, issue): {step: Row}}, {(project, issue): {sessionId}}), each filter an exact match.
 
     Every session is scanned before any is replayed: a typed command names a
@@ -1501,6 +1529,17 @@ def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | No
     With written_since (#1229, epoch seconds), a session whose file and every file under its
     subagents dir were last written before it is not read at all; a list passed as unread
     receives each such path. Those files are neither scanned, nor counted as skipped.
+
+    printed is the set of pairs the caller prints, as a predicate (#1084). Subagent reads are
+    deferred when a filter or printed is given and overhead is not: every session file is
+    scanned and replayed first, then a subagent file is read only when its own session charges
+    it to a kept pair (printed, else the filters), when any read session launched its id under
+    a kept pair, or when a copy of it (the same copy key) is read for either reason. A file
+    not read is never opened, so it is never reported skipped or truncated; under timing its
+    launch id still counts as having a subagent file (the presence rule), so a wait on it is
+    not main busy. The rows, times and step_times returned, and when deferred the sources,
+    cover only the kept pairs that are printed. With no filter, or with overhead, every
+    subagent file is read as its session is scanned.
     """
     hosts = hosts or {}
     sources = {} if sources is None else sources
@@ -1512,20 +1551,42 @@ def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | No
             unread.extend(p for p, _, _ in found if p in old)
         found = [t for t in found if t[0] not in old]
     files = [(p, d) for p, d, _ in sorted(found, key=lambda t: (t[2] or 0.0, session_key(t[0]), str(t[0])))]
+
+    def wanted(pair):
+        return (not issue_filter or pair[1] == issue_filter) and (not project_filter or pair[0] == project_filter)
+
+    defer = overhead is None and (printed is not None or bool(issue_filter) or bool(project_filter))
+    keep = printed or wanted
     # One unreadable file is skipped with a warning, not allowed to sink a report over every dir.
     tapes = []
     seen: set[str] = set()
     for p, d in files:
         try:
-            tapes.append((scan_session(p, seen, clocks, skipped), (hosts.get(d, "local"), d.name)))
+            tapes.append((scan_session(p, seen, clocks, skipped, defer=defer), (hosts.get(d, "local"), d.name)))
         except OSError as e:
             _skipped(p, e, skipped)
     tables = _project_tables()
     known = set(tables).union(*(t.dispatched for t, _ in tapes))
+    replays = [replay(t, known) for t, _ in tapes]
+    present: set = set()
+    if defer:
+        load_ids = {i for _, launches, _, _ in replays for i, (pair, _) in launches.items() if keep(pair)}
+        # #1053: a nested agent's launch is in no main tape's launches, so it is charged to START and read
+        # here only when START is printed; resolve its pair before this decision when #1053 attributes it.
+        want = [[keep(launches.get(i, START)[0]) or i in load_ids for _, i, _ in t.pending]
+                for (t, _), (_, launches, _, _) in zip(tapes, replays)]
+        load_keys = {k for (t, _), w in zip(tapes, want) for (_, _, k), y in zip(t.pending, w) if y}
+        for (t, _), w in zip(tapes, want):
+            for (sub, i, k), y in zip(t.pending, w):
+                if y or k in load_keys:
+                    _read_sub(sub, i, t, seen, clocks, skipped)
+                elif clocks is not None and i is not None:
+                    present.add(i)
+            t.pending = []
     pdirs, cache = (project_dirs(tables), {}) if overhead is not None else ([], {})
     # A wait on a launched agent is not main busy when a subagent file under its id was read and is charged
     # through this tape's launches (its records carry the work); a nested agent's file is charged elsewhere.
-    sub_ids = {i for t, _ in tapes for i, _ in t.sub_time if i is not None}
+    sub_ids = {i for t, _ in tapes for i, _ in t.sub_time if i is not None} | present
     rows: dict[tuple, dict[str, Row]] = defaultdict(dict)
     sessions: dict[tuple, set[str]] = defaultdict(set)
     acc: dict[tuple, TimeAcc] = defaultdict(TimeAcc)
@@ -1540,8 +1601,7 @@ def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | No
                 acc[pair].add_busy(start, end, kind_slot("agents", main))
                 st.add(start, end, kind_slot("agents", main))
 
-    for tape, where in tapes:
-        buckets, launches, timed, places = replay(tape, known)
+    for (tape, where), (buckets, launches, timed, places) in zip(tapes, replays):
         origin = (*where, tape.session)
         for pair, step, b, (hint, cwd) in buckets:
             if b.calls:
@@ -1567,14 +1627,17 @@ def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | No
         for tool_use_id, a in tape.sub_time:
             charge(*launches.get(tool_use_id, START), a, launches, False)
 
-    def wanted(pair):
-        return (not issue_filter or pair[1] == issue_filter) and (not project_filter or pair[0] == project_filter)
+    def shown(pair):
+        return wanted(pair) and (printed is None or printed(pair))
 
+    if defer:
+        for k in [k for k in sources if not keep(k)]:
+            del sources[k]
     if times is not None:
-        times.update((k, v) for k, v in acc.items() if wanted(k))
+        times.update((k, v) for k, v in acc.items() if shown(k))
     if step_times is not None:
-        step_times.update((k, v) for k, v in per_step.items() if wanted(k))
-    return {k: v for k, v in rows.items() if wanted(k)}, sessions
+        step_times.update((k, v) for k, v in per_step.items() if shown(k))
+    return {k: v for k, v in rows.items() if shown(k)}, sessions
 
 
 def label(pair: tuple) -> str:
@@ -1985,10 +2048,11 @@ def main(argv: list[str]) -> int:
         return 0
     if a.project and issue:
         # P/N first, then the (no project)/N calls that may be P's too.
-        rows, sessions = collect(dirs, issue, hosts=hosts, sources=sources, timing=rules, times=times,
-                                 written_since=cutoff, unread=unread, step_times=step_times)
-        since_line()
         target, side = (a.project, issue), (NO_PROJECT, issue)
+        rows, sessions = collect(dirs, issue, hosts=hosts, sources=sources, timing=rules, times=times,
+                                 written_since=cutoff, unread=unread, step_times=step_times,
+                                 printed=lambda pair: pair in (target, side))
+        since_line()
         if target not in rows:
             print(f"cost-report: no calls attributed to {label(target)}", file=sys.stderr)
             if side in rows:
