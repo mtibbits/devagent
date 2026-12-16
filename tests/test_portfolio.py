@@ -689,7 +689,8 @@ def test_i18_messages():
 
 
 def test_i18_catches_actuals_unavailable_emitted_without_cause(tmp_path, monkeypatch, capsys):
-    """B3: report(..., cause=None) defaults to the unsafe value; I18 is the backstop."""
+    """B3: an emitter that omits cause gets no such field (report() adds only what
+    it is given); I18 is the backstop."""
     _, projects = _multi(tmp_path)
     missing = str(tmp_path / "a" / "actuals.json")
     doc = pf.build_document(projects, GENERATED_AT, missing)
@@ -2605,6 +2606,20 @@ def test_actuals_cause_only_on_actuals_entries(tmp_path):
     assert len({r["kind"] for r in others}) >= 5
     assert not any("cause" in r for r in others)
     assert _unavailable_causes(doc) == ["missing"] * len(CONFIG_ORDER)
+
+
+def test_actuals_unchained_document_error_names_no_path(tmp_path, monkeypatch):
+    """Review: a DocumentError with no __cause__ (read_document always chains today)
+    still gives an unreadable cause and a path-free message."""
+    _, projects = _multi(tmp_path)
+    path = _write_actuals(tmp_path / "a" / "actuals.json", _actuals())
+
+    def unchained(p):
+        raise pf.pc.DocumentError(f"cannot read {p}: boom")
+    monkeypatch.setattr(pf.pc, "read_document", unchained)
+    doc = pf.build_document(projects, GENERATED_AT, path)
+    assert _unavailable_causes(doc) == ["unreadable"] * len(CONFIG_ORDER)
+    assert {t for _, _, t in _unavailable(doc)} == {"actuals.json could not be read: DocumentError; actuals are empty"}
 
 
 @pytest.mark.parametrize("at", ["2026-10-30T00:00:00Z", "2026-11-06T01:00:00Z"], ids=["7-days", "future-1h"])

@@ -1223,9 +1223,13 @@ def read_actuals(path: str, generated_at: str) -> tuple[dict | None, str | None,
     try:
         doc = pc.read_document(path)
     except pc.DocumentError as e:
-        c = e.__cause__ or e
-        # An OSError's text names the path; JSON, codec and recursion errors do not.
-        detail = _err_detail(c) if isinstance(c, OSError) else _one_line(c)
+        c = e.__cause__
+        # An OSError's text names the path, as does an unchained DocumentError's
+        # own; JSON, codec and recursion errors do not.
+        if c is None:
+            detail = type(e).__name__
+        else:
+            detail = _err_detail(c) if isinstance(c, OSError) else _one_line(c)
         return None, CAUSE_UNREADABLE, ACTUALS_UNREADABLE.format(detail=detail)
     why = pc.actuals_usable(doc)
     if why is not None:

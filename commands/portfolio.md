@@ -44,8 +44,8 @@ writes nothing and prints every project's ready leaves instead (#727; see
   generated more than 7 days before the document, every one of them is null
   and each project gets one `actuals_unavailable` entry saying why, with a
   `cause` (`missing`, `unreadable`, `unusable` or `stale`) and a message that
-  names neither the actuals file's path nor the devagent home; the run
-  still writes and exits 0.
+  names neither the actuals file's path nor the devagent home (a detail may
+  still quote the file's own content); the run still writes and exits 0.
 
 ## Output
 
