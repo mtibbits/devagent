@@ -57,15 +57,16 @@ _body() { printf '# Report\n## Section\n- point one\n- point two\n- point three\
     [[ "$output" == *"body"* ]]
 }
 
-@test "dispatch-lint: --class review needs a verdict token (#360)" {
+@test "dispatch-lint: --class review needs its count line; a Verdict line alone is rejected (#360, #930)" {
     { echo 'context: subagent'; echo 'model: opus'; _body; } > "$D/noverdict.md"
-    run LINT "$D/noverdict.md" subagent --class review
-    [ "$status" -ne 0 ]
-    [[ "$output" == *"verdict"* ]]
+    run LINT "$D/noverdict.md" subagent --class review --kind full
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"count line"* ]]
 
     { echo 'context: subagent'; echo 'model: opus'; _body; echo 'Verdict: SHIP-WITH-NITS'; } > "$D/verdict.md"
-    run LINT "$D/verdict.md" subagent --class review
-    [ "$status" -eq 0 ]
+    run LINT "$D/verdict.md" subagent --class review --kind full
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"count line"* ]]
 }
 
 @test "dispatch-lint: accepts the house verdict shapes redmr/review actually emit (#405)" {
@@ -75,11 +76,12 @@ _body() { printf '# Report\n## Section\n- point one\n- point two\n- point three\
     run LINT "$D/redmr-count.md" subagent --class redmr
     [ "$status" -eq 0 ]
 
-    # review's "## Blocking" section header (the in-window house format).
+    # review's "## Blocking" section header alone no longer passes (#930): the
+    # review class requires its count line.
     { echo 'context: subagent'; echo 'model: opus'; _body
       echo '## Blocking'; echo 'None.'; } > "$D/review-blocking.md"
-    run LINT "$D/review-blocking.md" subagent --class review
-    [ "$status" -eq 0 ]
+    run LINT "$D/review-blocking.md" subagent --class review --kind full
+    [ "$status" -eq 1 ]
 
     # A body with NONE of the four verdict signals still FAILs (guard the guard).
     { echo 'context: subagent'; echo 'model: opus'; _body; } > "$D/nosignal.md"
@@ -169,65 +171,30 @@ _body() { printf '# Report\n## Section\n- point one\n- point two\n- point three\
     [ "$status" -eq 0 ] || { echo "redmr class rejected -- $output" >&2; false; }
 }
 
-# ---- #598: the review wrapper's Report contract (commands/review.md) is a
-# SECOND home of this lint's --class review verdict-signal set: the main session
-# pastes it into the dispatched reviewer's prompt, so a drift between the two
-# homes makes a reviewer that obeys its prompt fail this lint. These two tests
-# are the sweep over both homes. The token set is DERIVED from the lint's own
-# grep, never re-spelled here (register: Issue-585). Declared blind spots and
-# couplings, each held by a row in the #598 mutation transcript:
-#  - a PARTIAL restatement elsewhere in review.md (fewer than every token) is
-#    not caught, and the contract must name each token in backticks;
-#  - comment lines in dispatch-lint.sh are ignored by both derivations: a
-#    commented alternation is not read, a commented alternative is not counted;
-#  - the alternative count is bounded by the case label `review|redmr|preship)`
-#    and the arm's `;;` line: renaming or reflowing those reddens the count,
-#    and its message names that remedy;
-#  - disabled code (an `if false` around the arm) keeps both tests green. The
-#    behaviour tests above catch that direction (lines 59-94 at 943a80e:
-#    "--class review needs a verdict token (#360)" and "accepts the house
-#    verdict shapes redmr/review actually emit (#405)").
-_review_contract_paras() {  # <count|print> <space-separated tokens>
-    awk -v mode="$1" -v toks="$2" 'BEGIN { RS = ""; n = split(toks, T, " ") }
-        { ok = 1
-          for (i = 1; i <= n; i++) if ($0 !~ ("(^|[^A-Za-z-])" T[i] "([^A-Za-z-]|$)")) ok = 0
-          if (ok) { c++; if (mode == "print") print } }
-        END { if (mode == "count") print c + 0 }' "$PLUGIN_ROOT/commands/review.md"
-}
-
-@test "review.md's Report contract names exactly the lint's --class review signal set, once (#598)" {
-    local lint="$PLUGIN_ROOT/scripts/dispatch-lint.sh" alts toks n_alt n para want got
-    alts="$(grep -v '^[[:space:]]*#' "$lint" | grep -oE '[\]b[(][A-Z|-]+[)][\]b' || true)"
-    [ -n "$alts" ] && [ "$(printf '%s\n' "$alts" | wc -l)" -eq 1 ] \
-        || { echo "expected ONE token alternation in dispatch-lint.sh's code lines, got: [$alts]" >&2; false; }
-    toks="$(printf '%s\n' "$alts" | sed -E 's/^[\]b[(]//; s/[)][\]b$//' | tr '|' ' ')"
-    # The three non-token signals cannot be derived as a set; count the arm's
-    # quiet `grep` calls instead (any flag spelling: -Eq, -qE, -q -E, -Eqi;
-    # occurrences, not lines, comment lines excluded), so a new or dropped
-    # signal reddens here.
-    n_alt="$(sed -n '/^  review|redmr|preship)/,/^    ;;/p' "$lint" \
-        | grep -v '^[[:space:]]*#' | grep -oE 'grep -[A-Za-z]*q[A-Za-z]*' | wc -l)"
-    [ "$n_alt" -eq 4 ] \
-        || { echo "dispatch-lint --class review has $n_alt signal alternatives, not 4: if the lint gained or lost a signal, update review.md's Report contract and this test together; if the lint's case arm was only reflowed or renamed, re-derive this count" >&2; false; }
-    # Stated ONCE (AC2): exactly one paragraph of review.md names every token.
-    n="$(_review_contract_paras count "$toks")"
-    [ "$n" -eq 1 ] \
-        || { echo "review.md paragraphs naming every lint token [$toks]: $n (want exactly 1)" >&2; false; }
-    para="$(_review_contract_paras print "$toks")"
-    # ...and names exactly the lint's tokens: a lint narrowing, or a token the
-    # lint does not accept, reddens in either direction.
-    want="$(tr ' ' '\n' <<<"$toks" | sort -u | tr '\n' ' ')"
-    # The backticks below are literal markdown code markup, not an expansion.
+# ---- #598, #930: the review wrapper's Report contract (commands/review.md) is
+# pasted into the dispatched reviewer's prompt, so a reviewer that copies its
+# example count line must pass this lint. The test feeds the block's one example
+# line through the real dispatch-lint.sh --class review, so a drift between the
+# block and the lint reddens here (register: Issue-232, two parts agree on one
+# format). The block is found by its heading line, once in review.md.
+@test "review.md's Report contract example passes the real lint, once (#598, #930)" {
+    local review="$PLUGIN_ROOT/commands/review.md" n block ex
+    n="$(grep -c '^ *## Report contract (devAgent)' "$review")"
+    [ "$n" -eq 1 ] || { echo "review.md states the Report contract $n times (want 1)" >&2; false; }
+    # The block runs from its heading to the closing fence.
+    # The backticks below are literal markdown fence markup, not an expansion.
     # shellcheck disable=SC2016
-    got="$(grep -oE '`[A-Z][A-Z-]*[A-Z]`' <<<"$para" | tr -d '`' | sort -u | tr '\n' ' ')"
-    [ "$got" = "$want" ] \
-        || { echo "contract's backticked token set [$got] != the lint's [$want]" >&2; false; }
-    # The three shape signals, matched over whitespace-normalised text so a
-    # re-wrap of the block cannot split a fragment (register: Issue-612).
-    para="$(tr -s '[:space:]' ' ' <<<"$para")"
-    grep -qE '[0-9]+ blocking' <<<"$para" || { echo "contract lacks the digit-led count-line signal" >&2; false; }
-    grep -qF '## Blocking' <<<"$para"     || { echo "contract lacks the '## Blocking' signal" >&2; false; }
-    grep -qF 'Verdict:' <<<"$para"        || { echo "contract lacks the 'Verdict:' signal" >&2; false; }
+    block="$(sed -n '/^ *## Report contract (devAgent)/,/^ *```$/p' "$review" | sed -E 's/^ +//')"
+    if grep -q '^$' <<<"$block"; then echo "the contract block holds a blank line" >&2; false; fi
+    ex="$(grep -E '^[0-9]{1,4} blocking(, .*)?$' <<<"$block" || true)"
+    [ -n "$ex" ] && [ "$(wc -l <<<"$ex")" -eq 1 ] \
+        || { echo "the contract block needs exactly one example count line, got: [$ex]" >&2; false; }
+    grep -qF 'dispatch-lint.sh --class review' <<<"$block" || { echo "the block does not name the lint" >&2; false; }
+    grep -qF 'Critical' <<<"$block" || { echo "the block does not count Critical findings as blocking" >&2; false; }
+    { echo 'context: subagent'; echo 'model: fable'; _body; echo "$ex"; } > "$D/r.md"
+    run --separate-stderr LINT "$D/r.md" subagent --class review --kind full
+    [ "$status" -eq 0 ] || { echo "the example line [$ex] fails the lint: $stderr" >&2; false; }
+    [[ "$output" == blocking=* ]]
 }
 
 # _routes <label> <region>: the region names the Report contract and routes it
@@ -349,7 +316,6 @@ _rej() {  # the last run --separate-stderr rejected: exit 1, nothing on stdout
         "--class improve --kind full --prev"
         "--clas improve --kind full"
         "--class imrpove --kind full"
-        "--class review --kind full"
         "--class review --prev $D/r.md"
         "--kind full"
         "--class improve --kind recheck --prev $D/absent.md"
@@ -418,4 +384,149 @@ _recheck() { run --separate-stderr LINT "$D/r.md" subagent --class improve --kin
     _re '0 bugs, 0 side-effects, 0 ambiguities' 0 '- P1: resolved' '- P2: resolved'
     _recheck; _rej
     [[ "$stderr" == *prev* ]]
+}
+
+# ---- #930: --class review (the count line) and --kind recheck (the ledger of
+# the previous report's blocking findings). On PASS it prints blocking=<B>.
+
+# _rev <ctx> <line>...: a review report; the lines follow its Strengths section.
+_rev() {
+    local ctx="$1"; shift
+    printf 'context: %s\nmodel: fable (per-issue)\n\n# Code review: Issue-930\n\n## Strengths\n- the lint keeps its exits\n\n' "$ctx"
+    if [ "$#" -gt 0 ]; then printf '%s\n' "$@"; fi
+    printf '\n### Important\n- a message names the wrong flag\n\n### Minor\n- a comment typo\n'
+}
+
+_rcheck() { run --separate-stderr LINT "$D/r.md" subagent --class review --kind full; }
+
+@test "class review: one count line passes in either context and prints blocking=B (#930)" {
+    local ctx
+    for ctx in subagent inline; do
+        _rev "$ctx" '## Summary' '1 blocking, 2 important, 3 minor' > "$D/r.md"
+        run --separate-stderr LINT "$D/r.md" "$ctx" --class review --kind full
+        [ "$status" -eq 0 ] || { echo "$ctx: rc=$status err=$stderr" >&2; false; }
+        [ "$output" = "blocking=1" ]
+    done
+    _rev subagent '0 blocking' > "$D/r.md"
+    _rcheck
+    [ "$status" -eq 0 ]
+    [ "$output" = "blocking=0" ]
+    # CRLF line ends are stripped.
+    _rev subagent '12 blocking, 0 important' | sed 's/$/\r/' > "$D/r.md"
+    sed -i '1,2s/\r$//' "$D/r.md"
+    _rcheck
+    [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; false; }
+    [ "$output" = "blocking=12" ]
+    # A second count line quoted inside a fence is not a count line.
+    _rev subagent '2 blocking, 1 minor' '' '```text' '9 blocking, 0 important' '```' > "$D/r.md"
+    _rcheck
+    [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; false; }
+    [ "$output" = "blocking=2" ]
+}
+
+@test "class review: a ## Blocking header, a Verdict line or a PASS token without a count line is rejected (#930)" {
+    local -a shapes=('## Blocking|None.' 'Verdict: SHIP' 'PASS: nothing blocks' '1 blocking finding below' '12345 blocking')
+    local s
+    for s in "${shapes[@]}"; do
+        _rev subagent "${s%%|*}" "${s#*|}" > "$D/r.md"
+        _rcheck
+        _rej || { echo "shape [$s]" >&2; false; }
+        [[ "$stderr" == *"count line"* ]]
+    done
+}
+
+@test "class review: two count lines are rejected, stdout empty (#930)" {
+    _rev subagent '## Summary' '1 blocking, 2 important' '' '## Totals' '1 blocking' > "$D/r.md"
+    _rcheck
+    _rej
+    [[ "$stderr" == *"found 2"* ]]
+}
+
+@test "class review: --kind is mandatory, recheck needs --prev; usage exits 2 with empty stdout (#930)" {
+    _rev subagent '0 blocking' > "$D/r.md"
+    local -a legs=(
+        "--class review"
+        "--class review --kind recheck"
+        "--class review --kind bogus"
+        "--class review --kind full --prev $D/r.md"
+        "--class review --prev $D/r.md"
+        "--class review --kind recheck --prev $D/absent.md"
+    )
+    local leg
+    for leg in "${legs[@]}"; do
+        # shellcheck disable=SC2086  # the leg's words
+        run --separate-stderr LINT "$D/r.md" subagent $leg
+        [ "$status" -eq 2 ] || { echo "[$leg]: rc=$status err=$stderr" >&2; false; }
+        [ -z "$output" ] || { echo "[$leg]: out=$output" >&2; false; }
+    done
+}
+
+# _rprev <B>: a previous full review report with B blocking findings.
+_rprev() { _rev subagent "$1 blocking, 1 important" > "$D/prev.md"; }
+# _rre <count line> <ledger line>...: a review re-check report at $D/r.md.
+_rre() { local c="$1"; shift; _rev subagent '## Summary' "$c" '' '## Previous findings' "$@" > "$D/r.md"; }
+_rrecheck() { run --separate-stderr LINT "$D/r.md" subagent --class review --kind recheck --prev "$D/prev.md"; }
+
+@test "recheck review: every previous blocking finding is resolved or open, once; a missing or doubled one, a gap in N, or a count that is not open plus new is rejected (#930)" {
+    _rprev 2
+    _rre '2 blocking, 1 important' '- P1: resolved by 1a2b3c4' '- P2: open - the guard is still unquoted' '- N1: new - the fix drops a quote'
+    _rrecheck
+    [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; false; }
+    [ "$output" = "blocking=2" ]
+    _rre '0 blocking' '- P1: resolved' '- P2: resolved by answer 03'
+    _rrecheck
+    [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; false; }
+    [ "$output" = "blocking=0" ]
+    _rre '1 blocking' '- P1: open'
+    _rrecheck; _rej                                                     # P2 left out
+    _rre '1 blocking' '- P1: open' '- P2: resolved' '- P2: resolved'
+    _rrecheck; _rej                                                     # P2 twice
+    _rre '1 blocking' '- P1: open' '- P2: fixed'
+    _rrecheck; _rej                                                     # unknown state
+    _rre '2 blocking' '- P1: resolved' '- P2: resolved' '- N1: new' '- N3: new'
+    _rrecheck; _rej                                                     # a gap in the N ids
+    _rre '2 blocking' '- P1: open' '- P2: resolved' '- N1: new' '- N2: new'
+    _rrecheck; _rej                                                     # 2 is not 1 open + 2 new
+    _rre '0 blocking' '- P1: resolved' '- P2: resolved' '- P3: resolved'
+    _rrecheck; _rej                                                     # P3 is not a previous finding
+    _rre '0 blocking' '- P1: resolved' 'and P2 too'
+    _rrecheck; _rej                                                     # a line that is no ledger line
+    _rev subagent '0 blocking' > "$D/r.md"
+    _rrecheck; _rej                                                     # no ledger at all
+    [[ "$stderr" == *"## Previous findings"* ]]
+    _rev subagent '0 blocking' '## Previous findings' '- P1: resolved' '- P2: resolved' '## Previous findings' '- P1: resolved' > "$D/r.md"
+    _rrecheck; _rej                                                     # two ledgers
+}
+
+@test "class review: a ledger N line is counted as blocking; non-blocking findings outside the ledger pass (#930)" {
+    _rprev 1
+    # One new blocking finding is ledgered; the new Important and Minor findings
+    # of _rev's body are not, and the report passes.
+    _rre '1 blocking, 1 important, 1 minor' '- P1: resolved' '- N1: new - a second unquoted path'
+    _rrecheck
+    [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; false; }
+    [ "$output" = "blocking=1" ]
+    _rre '0 blocking, 1 important' '- P1: resolved' '- N1: new - an Important finding ledgered'
+    _rrecheck; _rej
+}
+
+@test "recheck review: a previous report without its count line is rejected (#930)" {
+    _rev subagent 'Verdict: FIX-BEFORE-SHIP' > "$D/prev.md"
+    _rre '0 blocking' '- P1: resolved'
+    _rrecheck; _rej
+    [[ "$stderr" == *prev* ]]
+}
+
+@test "class redmr and class preship keep the four signals (#930)" {
+    local cls s
+    for cls in redmr preship; do
+        for s in 'Verdict: PASS' '## Blocking' 'FAIL' '0 blocking, 0 major, 0 minor, 0 info'; do
+            { echo 'context: subagent'; echo 'model: opus'; _body; echo "$s"; } > "$D/a.md"
+            run --separate-stderr LINT "$D/a.md" subagent --class "$cls"
+            [ "$status" -eq 0 ] || { echo "$cls [$s]: rc=$status err=$stderr" >&2; false; }
+        done
+        { echo 'context: subagent'; echo 'model: opus'; _body; } > "$D/a.md"
+        run --separate-stderr LINT "$D/a.md" subagent --class "$cls"
+        [ "$status" -eq 1 ]
+    done
 }

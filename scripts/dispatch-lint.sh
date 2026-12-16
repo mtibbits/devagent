@@ -24,7 +24,15 @@
 # --class improve (#929; spec §5.2) also checks the count line (one, inside
 # ## Summary, and ### Bugs holding that many top-level items) and, for --kind
 # recheck, the ## Previous bugs ledger against the --prev report's count. On
-# PASS it prints bugs=<B> on stdout, the only class that prints there.
+# PASS it prints bugs=<B> on stdout.
+# --class review (#930; spec §5.2) needs --kind full|recheck too, and --prev for
+# a re-check. It requires exactly one count line outside fences,
+# "<B> blocking[, ...]", and prints blocking=<B> on PASS. A re-check carries one
+# ## Previous findings ledger: P<i> for each blocking finding of the --prev
+# report (resolved or open, once each) and N<j> for each NEW blocking finding;
+# new Important and Minor findings stay in the body and are not ledgered. Known
+# limit: a must-fix finding written under a "0 blocking" count goes unseen.
+# --class redmr and --class preship keep the four verdict signals (#405).
 set -euo pipefail
 
 DEVAGENT_ROOT="${DEVAGENT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
@@ -64,8 +72,8 @@ case "$expected_context" in subagent|inline) ;; *) _usage "expected-context must
 if [ "$have_class" = 1 ]; then
   case "$class" in review|redmr|preship|improve) ;; *) _usage "--class is one of review, redmr, preship and improve" ;; esac
 fi
-if [ "$class" = improve ]; then
-  [ -n "$kind" ] || _usage "--class improve takes --kind full|recheck"
+if [ "$class" = improve ] || [ "$class" = review ]; then
+  [ -n "$kind" ] || _usage "--class $class takes --kind full|recheck"
   case "$kind" in full|recheck) ;; *) _usage "--kind is full or recheck" ;; esac
   if [ "$kind" = recheck ]; then
     [ -n "$prev" ] || _usage "--kind recheck takes --prev <report>"
@@ -74,7 +82,7 @@ if [ "$class" = improve ]; then
     [ -z "$prev" ] || _usage "--prev is for --kind recheck only"
   fi
 else
-  [ -z "$kind" ] && [ -z "$prev" ] || _usage "--kind and --prev are for --class improve only"
+  [ -z "$kind" ] && [ -z "$prev" ] || _usage "--kind and --prev are for --class improve and review only"
 fi
 
 # Fail-closed: an unreadable/absent/empty file is a reject, not a pass.
@@ -138,7 +146,8 @@ distinct="${_body_stats##* }"
 [ "${distinct:-0}" -ge 5 ] \
   || _reject "body has ${distinct:-0} distinct substantive lines (need ≥5 — a garbled/relayed report)"
 
-# A verdict SIGNAL is required for the judgement classes (#405). The house skills
+# A verdict SIGNAL is required for the redmr and preship classes (#405); the
+# review class requires its count line instead (#930, below). The house skills
 # emit different-but-legitimate shapes: preship writes per-criterion PASS/FAIL;
 # redmr's mandated Summary is the count line "B blocking, M major, m minor, I info"
 # (core-redmr §; no SHIP token); review uses a "## Blocking" section header (or an
@@ -149,7 +158,7 @@ distinct="${_body_stats##* }"
 # redmr's bracketed `### [BLOCKING]` finding header; the `Verdict:` pattern is
 # line-anchored so it does not match mid-prose.
 case "$class" in
-  review|redmr|preship)
+  redmr|preship)
     if grep -Eq '\b(SHIP|SHIP-WITH-NITS|FIX-BEFORE-SHIP|NO-SHIP|PASS|FAIL)\b' "$artifact" \
        || grep -Eq '[0-9]+[[:space:]]+blocking\b' "$artifact" \
        || grep -Eq '^#{1,6}[[:space:]]+Blocking\b' "$artifact" \
@@ -161,7 +170,8 @@ case "$class" in
     ;;
 esac
 
-# --class improve (#929): the count line, the bug list, and a re-check's ledger.
+# --class improve (#929) and --class review (#930): the count line, improve's
+# bug list, and a re-check's ledger.
 # Every match is bash [[ =~ ]] in the C locale on a line with its CR removed,
 # never an awk interval (mawk). A line inside a ``` or ~~~ fence is quoted
 # text: it is no count line, no item, no ledger line and no heading.
@@ -169,25 +179,38 @@ COUNT_RE='^([0-9]{1,4}) bugs?, [0-9]{1,4} side-effects?, [0-9]{1,4} ambigu(ity|i
 LEDGER_RE='^- (P[1-9][0-9]{0,3}: (resolved|open)|N[1-9][0-9]{0,3}: new)( .*)?$'
 FENCE_RE='^[[:space:]]*(```|~~~)'
 ITEM_RE='^([-*]|[0-9]+\.) '
+REVIEW_COUNT_RE='^([0-9]{1,4}) blocking(, .*)?$'
 
-# _improve_scan <file>: one pass over <file>. Sets
-#   IMP_COUNTS  count lines inside the first ## Summary section
-#   IMP_OUTSIDE count lines anywhere else
-#   IMP_B       B of the last Summary count line (the one, when IMP_COUNTS is 1)
-#   IMP_ITEMS   top-level items of ### Bugs: a line starting "- ", "* " or "<n>. "
-#   IMP_AFTER   the heading that ends the ## Summary section
-#   IMP_LEDGER  the non-blank lines of ## Previous bugs, one per element
-# A section ends at the next "## " or "### " heading.
-_improve_scan() {
-  local LC_ALL=C line sec="" fence=0 summary_seen=0
+# _unfenced <file>: UNFENCED holds <file>'s lines outside fences, CR removed,
+# in order; the fence lines themselves are dropped. Shared by every class that
+# reads a count line or a ledger (improve, review).
+_unfenced() {
+  local LC_ALL=C line fence=0
   local -a body=()
-  IMP_COUNTS=0 IMP_OUTSIDE=0 IMP_B="" IMP_ITEMS=0 IMP_AFTER=""
-  IMP_LEDGER=()
+  UNFENCED=()
   mapfile -t body < "$1" || return 1
   for line in "${body[@]}"; do
     line="${line%$'\r'}"
     if [[ "$line" =~ $FENCE_RE ]]; then fence=$(( ! fence )); continue; fi
     if (( fence )); then continue; fi
+    UNFENCED+=("$line")
+  done
+}
+
+# _improve_scan <file>: one pass over <file>'s unfenced lines. Sets
+#   IMP_COUNTS  count lines inside the first ## Summary section
+#   IMP_OUTSIDE count lines anywhere else
+#   IMP_B       B of the last Summary count line (the one, when IMP_COUNTS is 1)
+#   IMP_ITEMS   top-level items of ### Bugs: a line starting "- ", "* " or "<n>. "
+#   IMP_AFTER   the heading that ends the ## Summary section
+#   LEDGER      the non-blank lines of ## Previous bugs, one per element
+# A section ends at the next "## " or "### " heading.
+_improve_scan() {
+  local LC_ALL=C line sec="" summary_seen=0
+  IMP_COUNTS=0 IMP_OUTSIDE=0 IMP_B="" IMP_ITEMS=0 IMP_AFTER=""
+  LEDGER=()
+  _unfenced "$1" || return 1
+  for line in "${UNFENCED[@]}"; do
     if [[ "$line" == '## '* || "$line" == '### '* ]]; then
       if [[ "$sec" == summary ]]; then IMP_AFTER="$line"; fi
       sec=""
@@ -206,35 +229,60 @@ _improve_scan() {
     fi
     case "$sec" in
       bugs) if [[ "$line" =~ $ITEM_RE ]]; then IMP_ITEMS=$(( IMP_ITEMS + 1 )); fi ;;
-      ledger) if [[ "$line" == *[![:space:]]* ]]; then IMP_LEDGER+=("$line"); fi ;;
+      ledger) if [[ "$line" == *[![:space:]]* ]]; then LEDGER+=("$line"); fi ;;
     esac
   done
 }
 
-# _improve_ledger <B> <Bprev>: F6 over IMP_LEDGER. P1..P<Bprev> each once,
-# called resolved or open; N1..N<n> each once, with no gap; B = open + n.
-_improve_ledger() {
-  local LC_ALL=C b="$1" bprev="$2" l id num open=0 new=0 maxn=0
+# _review_scan <file>: one pass over <file>'s unfenced lines (#930). Sets
+#   REV_COUNTS  count lines "<B> blocking[, ...]" anywhere in the report
+#   REV_B       B of the last of them (the one, when REV_COUNTS is 1)
+#   REV_LEDGERS the number of ## Previous findings sections
+#   LEDGER      the non-blank lines of those sections, one per element
+# A section ends at the next "## " or "### " heading.
+_review_scan() {
+  local LC_ALL=C line sec=""
+  REV_COUNTS=0 REV_B="" REV_LEDGERS=0
+  LEDGER=()
+  _unfenced "$1" || return 1
+  for line in "${UNFENCED[@]}"; do
+    if [[ "$line" == '## '* || "$line" == '### '* ]]; then
+      sec=""
+      if [[ "$line" == '## Previous findings' ]]; then sec=ledger REV_LEDGERS=$(( REV_LEDGERS + 1 )); fi
+      continue
+    fi
+    if [[ "$line" =~ $REVIEW_COUNT_RE ]]; then
+      REV_COUNTS=$(( REV_COUNTS + 1 )) REV_B=$(( 10#${BASH_REMATCH[1]} ))
+    fi
+    if [[ "$sec" == ledger && "$line" == *[![:space:]]* ]]; then LEDGER+=("$line"); fi
+  done
+}
+
+# _ledger <B> <Bprev> <section> <noun>: F6 over LEDGER, shared by improve and
+# review. P1..P<Bprev> each once, called resolved or open; N1..N<n> each once,
+# with no gap; B = open + n. <section> and <noun> name them in a reject.
+_ledger() {
+  local LC_ALL=C b="$1" bprev="$2" sect="$3" noun="$4" l id num open=0 new=0 maxn=0
   local -A seen_p=() seen_n=()
-  for l in "${IMP_LEDGER[@]}"; do
-    [[ "$l" =~ $LEDGER_RE ]] || _reject "## Previous bugs: not a ledger line: '$l'"
+  for l in "${LEDGER[@]}"; do
+    [[ "$l" =~ $LEDGER_RE ]] || _reject "$sect: not a ledger line: '$l'"
     id="${l#- }" id="${id%%:*}"
     num=$(( 10#${id:1} ))
     if [[ "$id" == P* ]]; then
-      (( num <= bprev )) || _reject "## Previous bugs: $id is not one of the previous report's $bprev bugs"
-      [[ -z "${seen_p[$num]:-}" ]] || _reject "## Previous bugs: $id is listed twice"
+      (( num <= bprev )) || _reject "$sect: $id is not one of the previous report's $bprev $noun"
+      [[ -z "${seen_p[$num]:-}" ]] || _reject "$sect: $id is listed twice"
       seen_p[$num]=1
       if [[ "$l" == "- $id: open"* ]]; then open=$(( open + 1 )); fi
     else
-      [[ -z "${seen_n[$num]:-}" ]] || _reject "## Previous bugs: $id is listed twice"
+      [[ -z "${seen_n[$num]:-}" ]] || _reject "$sect: $id is listed twice"
       seen_n[$num]=1 new=$(( new + 1 ))
       if (( num > maxn )); then maxn=$num; fi
     fi
   done
   (( ${#seen_p[@]} == bprev )) \
-    || _reject "## Previous bugs names ${#seen_p[@]} of the previous report's $bprev bugs; each is called resolved or open once"
-  (( maxn == new )) || _reject "## Previous bugs: the N ids are not N1..N$new"
-  (( b == open + new )) || _reject "the count line says $b bugs, but the ledger has $open open and $new new"
+    || _reject "$sect names ${#seen_p[@]} of the previous report's $bprev $noun; each is called resolved or open once"
+  (( maxn == new )) || _reject "$sect: the N ids are not N1..N$new"
+  (( b == open + new )) || _reject "the count line says $b $noun, but the ledger has $open open and $new new"
 }
 
 case "$class" in
@@ -248,16 +296,36 @@ case "$class" in
     if [ "$kind" = recheck ]; then
       [ "$IMP_AFTER" = '## Previous bugs' ] \
         || _reject "a re-check puts ## Previous bugs right after ## Summary (found: '${IMP_AFTER:-<none>}')"
-      ledger=("${IMP_LEDGER[@]}")
+      ledger=("${LEDGER[@]}")
       _improve_scan "$prev" || _reject "--prev cannot be read"
       [ "$IMP_COUNTS" -eq 1 ] && [ "$IMP_OUTSIDE" -eq 0 ] \
         || _reject "--prev ($prev) has no single count line inside ## Summary, so its bugs cannot be numbered"
       bprev="$IMP_B"
-      IMP_LEDGER=("${ledger[@]}")
-      _improve_ledger "$bugs" "$bprev"
+      LEDGER=("${ledger[@]}")
+      _ledger "$bugs" "$bprev" '## Previous bugs' bugs
     fi
     echo "dispatch-lint: PASS ($artifact)" >&2
     printf 'bugs=%s\n' "$bugs"
+    exit 0
+    ;;
+  review)
+    _review_scan "$artifact" || _reject "artifact cannot be read"
+    [ "$REV_COUNTS" -eq 1 ] \
+      || _reject "--class review needs exactly one count line '<B> blocking[, ...]' outside fences (found $REV_COUNTS); count Critical and must-fix findings as blocking"
+    blocking="$REV_B"
+    if [ "$kind" = recheck ]; then
+      [ "$REV_LEDGERS" -eq 1 ] \
+        || _reject "a re-check carries exactly one ## Previous findings section (found $REV_LEDGERS)"
+      ledger=("${LEDGER[@]+"${LEDGER[@]}"}")
+      _review_scan "$prev" || _reject "--prev cannot be read"
+      [ "$REV_COUNTS" -eq 1 ] \
+        || _reject "--prev ($prev) has no single count line, so its blocking findings cannot be numbered"
+      bprev="$REV_B"
+      LEDGER=("${ledger[@]+"${ledger[@]}"}")
+      _ledger "$blocking" "$bprev" '## Previous findings' 'blocking findings'
+    fi
+    echo "dispatch-lint: PASS ($artifact)" >&2
+    printf 'blocking=%s\n' "$blocking"
     exit 0
     ;;
 esac
