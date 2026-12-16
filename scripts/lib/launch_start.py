@@ -9,6 +9,7 @@
                            <agents-rc> <source_dir> <worktree-root|->
     launch_start.py confirm <dir> <bg-rc> <poll-rc> <more|last>
     launch_start.py render <host> <local|ssh> <dest|-> <rc> <out> <err> <secs>
+    launch_start.py where <dir> <project> <n> <issue-id> <host|-> <secs>
 
 result prints one D8 line. ask (#1155) prints the ask's one line: the places in
 the state file that name the issue and the checklist's state, or a refusal; it
@@ -18,9 +19,12 @@ NUL-separated) and prints nothing. confirm reads plan.json, agents.1.out (the
 ids listed before the start), bg.{out,err} and poll.out; it prints the D8 line
 once the start is decided, else nothing (poll again). render prints the
 launcher's lines for one target answer and exits D7: 0 started (stdout), 2-8
-refused or failed (stderr).
+refused or failed (stderr). where (#1155) reads <dir>/hosts.tsv and each
+machine's ask answer <dir>/<i>.{out,err,rc}, and either writes the chosen
+index to <dir>/where.idx and prints the go-ahead lines (exit 0), or refuses
+(6 when a missing answer decided it, 7 when the answers did; stderr).
 
-Exits: 0; 2 bad argv; 1 a crash. render's own bad argv is 1, never 2, so it
+Exits: 0; 2 bad argv; 1 a crash. render's and where's own bad argv is 1, never 2, so it
 cannot pass for D7's 2. The decisions are imPlan D4-D9 and Task 1; the
 control-character class is hosts.py's sanitize().
 """
@@ -49,7 +53,7 @@ _last_line = _table._last_line   # of bytes
 ID_RE = _table.ID_RE
 NO_ID = _table.NO_ID
 
-USAGE = "usage: launch_start.py sanitize|header|result|ask|decide|confirm|render ..."
+USAGE = "usage: launch_start.py sanitize|header|result|ask|where|decide|confirm|render ..."
 
 # D8: every reason the target answers, its exit code (D7) and the keys it needs.
 CODES = {
@@ -334,6 +338,22 @@ def decide(d, project, n, issue_id, state, glyph, agents_rc, source_dir, wt_root
 
 # ---- render (the launcher's lines and exit, D7) ---------------------------------
 
+def _header_of(lines):
+    """The locator header's "<version> <path>", or None."""
+    return next((l.rstrip("\r")[len(HEADER):] for l in lines if l.startswith(HEADER)), None)
+
+
+def _last_json(lines):
+    """The last line starting "{", parsed; None when it does not parse."""
+    for l in reversed(lines):
+        if l.startswith("{"):
+            try:
+                return json.loads(l)
+            except ValueError:
+                return None
+    return None
+
+
 def _shown_output(text):
     lines = [l.rstrip("\r") for l in text.split("\n") if l.strip()]
     return sanitize(" / ".join(lines))[:OUTPUT_MAX]
@@ -354,7 +374,7 @@ def render(host, mode, dest, rc, out, err, secs):
     if rc in TIMED_OUT:
         return fail("%s gave no answer within %d s; %s" % (h, secs, MAY_HAVE_STARTED))
     lines = text.split("\n")
-    header = next((l.rstrip("\r")[len(HEADER):] for l in lines if l.startswith(HEADER)), None)
+    header = _header_of(lines)
     if header is None:
         if mode == "ssh" and rc == 255:
             return fail("ssh to %s failed (exit %d): %s" % (h, rc, _last_line(err)))
@@ -371,14 +391,7 @@ def render(host, mode, dest, rc, out, err, secs):
     if mode == "ssh" and rc == 255:
         return fail("ssh to %s dropped after devagent %s answered (exit %d): %s; %s"
                     % (h, version, rc, _last_line(err), MAY_HAVE_STARTED))
-    answer = None
-    for l in reversed(lines):
-        if l.startswith("{"):
-            try:
-                answer = json.loads(l)
-            except ValueError:
-                answer = None
-            break
+    answer = _last_json(lines)
     if rc != 0 or not isinstance(answer, dict):
         return fail("launch-target failed on %s (devagent %s, exit %d): %s"
                     % (h, version, rc, _last_line(err)))
@@ -438,6 +451,154 @@ def render(host, mode, dest, rc, out, err, secs):
     return fail(messages[reason], code)
 
 
+# ---- #1155: which machine has the issue (the ask) -------------------------------
+
+NO_SSH = "not reachable from here (its [hosts] entry has no ssh)"
+ASK_REASONS = ("not-configured", "no-origin", "config", "state-unreadable", "bad-issue-id")
+CHECKLISTS = ("none", "open", "finished")
+
+
+def ask_reading(mode, rc, out, err, secs):
+    """("has"|"not", (places, checklist, issue)) or ("silent", reason) for one
+    machine's ask (its mode, exit, stdout and stderr bytes)."""
+    def silent(reason):
+        return "silent", reason
+
+    if mode == "none":
+        return silent(NO_SSH)
+    if rc in TIMED_OUT:
+        return silent("no answer within %d s" % secs)
+    lines = out.decode("utf-8", errors="replace").split("\n")
+    last = _last_line(err)
+    head = _header_of(lines)
+    if head is None:
+        if mode == "ssh" and rc == 255:
+            return silent("ssh exit 255: %s" % last)
+        return silent("could not run launch's locator (exit %d: %s); it needs python3 and "
+                      "devagent there" % (rc, last))
+    version, _, path = head.partition(" ")
+    version, path = sanitize(version) or "?", sanitize(path) or "?"
+    if version == "-":
+        return silent("devagent is not installed there")
+    if rc == 127:
+        return silent("devagent %s at %s has no launch-target.sh; update devagent there"
+                      % (version, path))
+    if mode == "ssh" and rc == 255:
+        return silent("ssh dropped after devagent %s answered (exit 255): %s" % (version, last))
+    answer = _last_json(lines)
+    if rc != 0 or not isinstance(answer, dict):
+        return silent("launch-target failed (devagent %s, exit %d): %s" % (version, rc, last))
+    v = answer.get("v")
+    if isinstance(v, int) and not isinstance(v, bool) and v > 1:
+        return silent("it runs a newer devagent (%s, answer v%d); update devagent on this "
+                      "machine" % (version, v))
+    reason = answer.get("reason")
+    if v == 1 and answer.get("mode") != "ask":
+        return silent("devagent %s at %s there is too old to answer; update devagent there"
+                      % (version, path))
+    detail = _s(answer.get("detail"))
+    if v == 1 and reason in ASK_REASONS:
+        return silent({
+            "not-configured": "project '%s' is not configured there" % _s(answer.get("project")),
+            "no-origin": "project '%s' has no origin issue source there"
+                         % _s(answer.get("project")),
+            "config": "its config is unusable (%s)" % detail,
+            "state-unreadable": "devagent %s cannot read its state file %s (%s)"
+                                % (version, _s(answer.get("path")), detail),
+            "bad-issue-id": "'%s' is not a usable issue id there (%s)"
+                            % (_s(answer.get("issue")), detail),
+        }[reason])
+    places, checklist = answer.get("places"), answer.get("checklist")
+    if (v != 1 or reason != "asked" or not isinstance(places, list)
+            or not all(p in PLACES for p in places) or checklist not in CHECKLISTS):
+        return silent("unexpected answer %s" % sanitize(str(reason))[:40])
+    issue = _s(answer.get("issue"))
+    return ("has" if has_issue(places, checklist) else "not"), (places, checklist, issue)
+
+
+def _and(names):
+    """"a", "a and b", "a, b and c"."""
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def _machine_line(name, reading):
+    kind, info = reading
+    if kind == "silent":
+        return "  %s: no answer (%s)" % (name, info)
+    places, checklist, _ = info
+    shown = ", ".join(places)
+    if kind == "has":
+        return "  %s: has it (%s)" % (name, shown)
+    if not places:
+        return "  %s: does not have it" % name
+    why = "its checklist is finished" if checklist == "finished" else "it has no checklist"
+    return "  %s: does not have it (named in %s, but %s)" % (name, shown, why)
+
+
+def where(machines, project, n, issue_id, named):
+    """#1155 D7: (code, stdout, stderr, index or None). <machines> is
+    [(name, mode, reading)] in [hosts] order, this machine first; <named> is the
+    host given, or None."""
+    names = [sanitize(m[0]) for m in machines]
+    holders = [i for i, m in enumerate(machines) if m[2][0] == "has"]
+    silent = [i for i, m in enumerate(machines) if m[2][0] == "silent"]
+
+    def refuse(line, code):
+        body = "".join(_machine_line(names[i], m[2]) + "\n" for i, m in enumerate(machines))
+        return code, "", "launch: " + line + "\n" + body, None
+
+    def places(i):
+        return ", ".join(machines[i][2][1][0])
+
+    def go(index, lines):
+        for i in silent:
+            if i == index:
+                continue
+            if machines[i][1] == "none":
+                lines.append("launch: note: %s was not asked (its [hosts] entry has no ssh)"
+                             % names[i])
+            else:
+                lines.append("launch: warning: %s gave no answer (%s); %s may also be there"
+                             % (names[i], machines[i][2][1], issue_id))
+        return 0, "".join(l + "\n" for l in lines), "", index
+
+    def many(found):
+        who = [names[i] for i in found]
+        both = " both" if len(who) == 2 else " all"
+        one = "one of them" if len(who) == 2 else "all but one of them"
+        return refuse("%s%s have %s, so nothing was started; remove the stale entries by hand "
+                      "on %s (see \"A stale record\" in /devagent:launch). Do not run cleanup."
+                      % (_and(who), both, issue_id, one), 7)
+
+    if named is not None:
+        h = next(i for i, m in enumerate(machines) if m[0] == named)
+        others = [i for i in holders if i != h]
+        if others:
+            if len(holders) >= 2:
+                return many(holders)
+            o = others[0]
+            return refuse("%s has %s (%s), so nothing was started on %s; launch it there: "
+                          "/devagent:launch %s %s %s" % (names[o], issue_id, places(o),
+                                                         names[h], project, n, names[o]), 7)
+        if h in silent:
+            return refuse("%s gave no answer (%s), so nothing was started"
+                          % (names[h], machines[h][2][1]), 6)
+        return go(h, [])
+    if len(holders) >= 2:
+        return many(holders)
+    if len(holders) == 1:
+        o = holders[0]
+        return go(o, ["launch: %s has %s (%s); launching there" % (names[o], issue_id, places(o))])
+    if silent:
+        return refuse("no machine that answered has %s, and %s gave no answer, so nothing was "
+                      "started: %s may be there. Fix that, or name the machine: "
+                      "/devagent:launch %s %s <host>"
+                      % (issue_id, _and([names[i] for i in silent]), issue_id, project, n), 6)
+    return refuse("no machine has %s, so nothing was started; name the machine to start it "
+                  "on: /devagent:launch %s %s <host>, with <host> one of %s"
+                  % (issue_id, project, n, ", ".join(names)), 7)
+
+
 def header(root):
     """The locator's header line (hosts.sh) for this machine's own install at <root>."""
     try:
@@ -485,6 +646,30 @@ def main(argv):
         o, e, code = render(argv[1], argv[2], argv[3], int(argv[4]), out, err, int(argv[7]))
         sys.stdout.write(o)
         sys.stderr.write(e)
+        return code
+    if cmd == "where":
+        # A bad where argv is a crash (1), as render's is.
+        if (len(argv) != 7 or not re.fullmatch(r"[1-9][0-9]{0,9}", argv[3])
+                or not re.fullmatch(r"[0-9]{1,4}", argv[6])):
+            print(USAGE, file=sys.stderr)
+            return 1
+        d, project, n, issue_id, host, secs = argv[1:]
+        with open(os.path.join(d, "hosts.tsv"), encoding="utf-8") as fh:
+            hosts = _hosts.parse_records(fh.read())
+        machines = []
+        for i, (name, mode, _dest) in enumerate(hosts):
+            rc_text = _read(os.path.join(d, "%d.rc" % i)).decode("ascii", errors="replace").strip()
+            rc = int(rc_text) if re.fullmatch(r"[0-9]{1,3}", rc_text) else 1
+            machines.append((name, mode, ask_reading(
+                mode, rc, _read(os.path.join(d, "%d.out" % i)),
+                _read(os.path.join(d, "%d.err" % i)), int(secs))))
+        code, o, e, index = where(machines, project, n, issue_id,
+                                  None if host == "-" else host)
+        sys.stdout.write(o)
+        sys.stderr.write(e)
+        if code == 0:
+            with open(os.path.join(d, "where.idx"), "w", encoding="utf-8") as fh:
+                fh.write("%d\n" % index)
         return code
     if cmd == "header" and len(argv) == 2:
         sys.stdout.write(header(argv[1]) + "\n")

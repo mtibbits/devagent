@@ -576,3 +576,240 @@ def test_header_reads_and_cleans_the_version(tmp_path):
     (tmp_path / ".claude-plugin" / "plugin.json").write_text('{"version": "3.6.0 x"}')
     assert LS.header(str(tmp_path)) == "devagent-launch v1 3.6.0?x " + str(tmp_path)
     assert LS.header(str(tmp_path / "none")) == "devagent-launch v1 ? " + str(tmp_path / "none")
+
+
+# ---- #1155: the launcher reads the ask answers and decides ----------------------
+
+AHDR = b"devagent-launch v1 4.2.0 /p\n"
+
+
+def _ask_line(**over):
+    a = {"v": 1, "mode": "ask", "result": "asked", "code": 0, "reason": "asked",
+         "project": "devagent", "issue": "Issue-42", "places": ["pulled"], "checklist": "open"}
+    a.update(over)
+    return (json.dumps(a) + "\n").encode()
+
+
+def _refusal(reason, **keys):
+    return (json.dumps(LS.result(reason, project="devagent", issue="Issue-42", mode="ask",
+                                 **keys)) + "\n").encode()
+
+
+@pytest.mark.parametrize("mode,rc,out,err,want", [
+    ("none", 0, b"", b"", "not reachable from here (its [hosts] entry has no ssh)"),
+    ("ssh", 124, AHDR, b"", "no answer within 20 s"),
+    ("local", 137, b"", b"", "no answer within 20 s"),
+    ("ssh", 255, b"", b"ssh: connect to host nuc port 22: Connection refused\n",
+     "ssh exit 255: ssh: connect to host nuc port 22: Connection refused"),
+    ("local", 1, b"", b"sh: python3: not found\n",
+     "could not run launch's locator (exit 1: sh: python3: not found); it needs python3 and "
+     "devagent there"),
+    ("ssh", 0, b"devagent-launch v1 -\n", b"", "devagent is not installed there"),
+    ("ssh", 127, AHDR, b"bash: launch-target.sh: No such file\n",
+     "devagent 4.2.0 at /p has no launch-target.sh; update devagent there"),
+    ("ssh", 255, AHDR, b"Connection reset\n",
+     "ssh dropped after devagent 4.2.0 answered (exit 255): Connection reset"),
+    ("ssh", 1, AHDR, b"Traceback\nKeyError: boom\n",
+     "launch-target failed (devagent 4.2.0, exit 1): KeyError: boom"),
+    ("ssh", 0, AHDR + b"not json\n", b"",
+     "launch-target failed (devagent 4.2.0, exit 0): (no message)"),
+    ("ssh", 0, AHDR + b'{"v":2,"result":"asked"}\n', b"",
+     "it runs a newer devagent (4.2.0, answer v2); update devagent on this machine"),
+    ("ssh", 0, AHDR + (json.dumps(LS.result("finished", project="devagent", issue="Issue-42",
+                                           detail="cleanup [x]")) + "\n").encode(), b"",
+     "devagent 4.2.0 at /p there is too old to answer; update devagent there"),
+    ("ssh", 0, AHDR + _refusal("not-configured", detail="-"), b"",
+     "project 'devagent' is not configured there"),
+    ("ssh", 0, AHDR + _refusal("no-origin", detail="issue_source.repo is not set"), b"",
+     "project 'devagent' has no origin issue source there"),
+    ("ssh", 0, AHDR + _refusal("config", detail="no config.toml at /x"), b"",
+     "its config is unusable (no config.toml at /x)"),
+    ("ssh", 0, AHDR + _refusal("state-unreadable", path="/s.toml", detail="bad"), b"",
+     "devagent 4.2.0 cannot read its state file /s.toml (bad)"),
+    ("ssh", 0, AHDR + (json.dumps(LS.result("bad-issue-id", project="devagent",
+                                           issue="Is sue-42", mode="ask",
+                                           detail="an issue id must match [A-Za-z0-9_-]+"))
+                      + "\n").encode(), b"",
+     "'Is sue-42' is not a usable issue id there (an issue id must match [A-Za-z0-9_-]+)"),
+    ("ssh", 0, AHDR + _refusal("windows", detail="MINGW64"), b"", "unexpected answer windows"),
+    ("ssh", 0, AHDR + _ask_line(places="pulled"), b"", "unexpected answer asked"),
+    ("ssh", 0, AHDR + _ask_line(places=["pulled", "elsewhere"]), b"", "unexpected answer asked"),
+    ("ssh", 0, AHDR + _ask_line(checklist="done"), b"", "unexpected answer asked"),
+])
+def test_ask_reading_silent_reasons(mode, rc, out, err, want):
+    assert LS.ask_reading(mode, rc, out, err, 20) == ("silent", want)
+
+
+def test_ask_reading_control_characters_shown_as_question_marks():
+    assert LS.ask_reading("ssh", 255, b"", b"bad\x1b[2Jline\n", 20) == (
+        "silent", "ssh exit 255: bad?[2Jline")
+
+
+def test_ask_reading_too_old_1154_reply():
+    p = subprocess.run([sys.executable, str(START), "result", "config", "project=--ask", "issue=",
+                        "detail=launch-target.sh takes <project> <n> <secs> (got 4 arguments)"],
+                       capture_output=True, check=True)
+    assert LS.ask_reading("ssh", 0, b"devagent-launch v1 4.1.0 /p\n" + p.stdout, b"", 20) == (
+        "silent", "devagent 4.1.0 at /p there is too old to answer; update devagent there")
+
+
+def test_ask_reading_has_and_not():
+    assert LS.ask_reading("ssh", 0, AHDR + _ask_line(), b"", 20) == (
+        "has", (["pulled"], "open", "Issue-42"))
+    assert LS.ask_reading("local", 0, AHDR + _ask_line(places=[]), b"", 20) == (
+        "not", ([], "open", "Issue-42"))
+    assert LS.ask_reading("ssh", 0, AHDR + _ask_line(places=["parked"], checklist="finished"),
+                          b"", 20) == ("not", (["parked"], "finished", "Issue-42"))
+
+
+def H(*places):
+    return ("has", (list(places) or ["pulled"], "open", "Issue-42"))
+
+
+def N(places=(), checklist="open"):
+    return ("not", (list(places), checklist, "Issue-42"))
+
+
+def S(reason="ssh exit 255: down"):
+    return ("silent", reason)
+
+
+def _where(readings, named=None, modes=("local", "ssh", "ssh"), names=("lap", "nuc", "desk")):
+    machines = [(n, m, r) for n, m, r in zip(names, modes, readings)]
+    return LS.where(machines, "devagent", "42", "Issue-42", named)
+
+
+NO_HOLDER = ("launch: no machine has Issue-42, so nothing was started; name the machine to "
+             "start it on: /devagent:launch devagent 42 <host>, with <host> one of lap, nuc, desk")
+BOTH = ("launch: %s both have Issue-42, so nothing was started; remove the stale entries by "
+        "hand on one of them (see \"A stale record\" in /devagent:launch). Do not run cleanup.")
+
+
+@pytest.mark.parametrize("readings,code,first,index,silent", [
+    ((N(), H("pulled"), N()), 0, "launch: nuc has Issue-42 (pulled); launching there", 1, []),
+    ((N(), N(), N()), 7, NO_HOLDER, None, []),
+    ((N(), H(), H()), 7, BOTH % "nuc and desk", None, []),
+    ((N(), H(), S()), 0, "launch: nuc has Issue-42 (pulled); launching there", 1, ["desk"]),
+    ((N(), N(), S()), 6,
+     "launch: no machine that answered has Issue-42, and desk gave no answer, so nothing was "
+     "started: Issue-42 may be there. Fix that, or name the machine: /devagent:launch devagent "
+     "42 <host>", None, ["desk"]),
+    ((H(), H(), S()), 7, BOTH % "lap and nuc", None, ["desk"]),
+])
+def test_where_no_host(readings, code, first, index, silent):
+    c, out, err, idx = _where(readings)
+    assert (c, idx) == (code, index)
+    text = out if code == 0 else err
+    assert text.split("\n")[0] == first
+    for s in silent:
+        assert "%s: no answer (ssh exit 255: down)" % s in err or (
+            "launch: warning: %s gave no answer (ssh exit 255: down); Issue-42 may also be there"
+            % s in out)
+    if code == 0:
+        assert err == ""
+
+
+def test_where_no_host_three_holders_and_two_silent():
+    c, _, err, _ = _where((H(), H(), H()))
+    assert c == 7
+    assert err.split("\n")[0] == (
+        "launch: lap, nuc and desk all have Issue-42, so nothing was started; remove the stale "
+        "entries by hand on all but one of them (see \"A stale record\" in /devagent:launch). "
+        "Do not run cleanup.")
+    c, _, err, _ = _where((N(), S(), S()))
+    assert c == 6
+    assert err.startswith("launch: no machine that answered has Issue-42, and nuc and desk gave "
+                          "no answer, so nothing was started")
+
+
+def test_where_named_host():
+    one = ("launch: nuc has Issue-42 (pulled), so nothing was started on desk; launch it there: "
+           "/devagent:launch devagent 42 nuc")
+    c, out, err, idx = _where((N(), H(), N()), named="desk")
+    assert (c, err.split("\n")[0], idx, out) == (7, one, None, "")
+    c, _, err, _ = _where((N(), H(), H()), named="desk")
+    assert (c, err.split("\n")[0]) == (7, BOTH % "nuc and desk")
+    c, _, err, _ = _where((N(), N(), S()), named="desk")
+    assert (c, err.split("\n")[0]) == (
+        6, "launch: desk gave no answer (ssh exit 255: down), so nothing was started")
+    c, _, err, _ = _where((N(), H(), S()), named="desk")
+    assert (c, err.split("\n")[0]) == (7, one)
+    c, out, err, idx = _where((N(), S(), N()), named="desk")
+    assert (c, idx, err) == (0, 2, "")
+    assert out == ("launch: warning: nuc gave no answer (ssh exit 255: down); Issue-42 may "
+                   "also be there\n")
+    c, out, err, idx = _where((N(), N(), H()), named="desk")
+    assert (c, idx, out, err) == (0, 2, "", "")
+    # H without the issue, two others with it: every holder, H not among them.
+    c, _, err, _ = _where((H(), H(), N()), named="desk")
+    assert (c, err.split("\n")[0]) == (7, BOTH % "lap and nuc")
+
+
+def test_where_lines_list_every_entry():
+    c, _, err, _ = _where((H("active", "context", "pulled"), N(["parked"], "finished"),
+                           N(["pulled"], "none")))
+    assert c == 0
+    c, _, err, _ = _where((H("active", "context", "pulled"), H(), S()))
+    assert c == 7
+    assert err.split("\n")[1:] == [
+        "  lap: has it (active, context, pulled)",
+        "  nuc: has it (pulled)",
+        "  desk: no answer (ssh exit 255: down)", ""]
+    c, _, err, _ = _where((N(), N(["parked"], "finished"), N(["pulled"], "none")))
+    assert c == 7
+    assert err.split("\n")[1:] == [
+        "  lap: does not have it",
+        "  nuc: does not have it (named in parked, but its checklist is finished)",
+        "  desk: does not have it (named in pulled, but it has no checklist)", ""]
+
+
+def test_where_sshless_entry_is_noted_not_warned():
+    nossh = S("not reachable from here (its [hosts] entry has no ssh)")
+    c, out, err, idx = _where((H(), N(), nossh), modes=("local", "ssh", "none"))
+    assert (c, idx, err) == (0, 0, "")
+    assert out == ("launch: lap has Issue-42 (pulled); launching there\n"
+                   "launch: note: desk was not asked (its [hosts] entry has no ssh)\n")
+    c, _, err, _ = _where((N(), N(), nossh), modes=("local", "ssh", "none"))
+    assert c == 6
+    assert "  desk: no answer (not reachable from here (its [hosts] entry has no ssh))" in err
+
+
+def _cli_where(tmp_path, answers, host="-"):
+    (tmp_path / "hosts.tsv").write_text(
+        "P\tssh\nH\tlap\tlocal\t-\nH\tnuc\tssh\tnuc\nH\tdesk\tssh\tdesk\n")
+    for i, (rc, out) in enumerate(answers):
+        (tmp_path / ("%d.out" % i)).write_bytes(out)
+        (tmp_path / ("%d.err" % i)).write_bytes(b"")
+        if rc is not None:
+            (tmp_path / ("%d.rc" % i)).write_text("%d\n" % rc)
+    return subprocess.run([sys.executable, str(START), "where", str(tmp_path), "devagent", "42",
+                           "Issue-42", host, "20"], capture_output=True, text=True)
+
+
+def test_cli_where_writes_index(tmp_path):
+    p = _cli_where(tmp_path, [(0, AHDR + _ask_line(places=[])), (0, AHDR + _ask_line()),
+                              (0, AHDR + _ask_line(places=[]))])
+    assert (p.returncode, p.stderr) == (0, "")
+    assert p.stdout == "launch: nuc has Issue-42 (pulled); launching there\n"
+    assert (tmp_path / "where.idx").read_text().strip() == "1"
+    (tmp_path / "where.idx").unlink()
+    (tmp_path / "2.rc").unlink()
+    p = _cli_where(tmp_path, [(0, AHDR + _ask_line(places=[])), (0, AHDR + _ask_line(places=[])),
+                              (None, b"")])   # a missing rc reads 1
+    assert p.returncode == 6
+    assert "  desk: no answer (could not run launch's locator (exit 1: (no message))" in p.stderr
+    assert not (tmp_path / "where.idx").exists()
+
+
+def test_cli_where_bad_argv_exits_1(tmp_path):
+    for argv in (["where"], ["where", str(tmp_path), "devagent", "42", "Issue-42", "-"],
+                 ["where", str(tmp_path), "devagent", "42", "Issue-42", "-", "x"]):
+        p = subprocess.run([sys.executable, str(START)] + argv, capture_output=True)
+        assert p.returncode == 1, argv
+
+
+def test_render_rejects_ask_answers():
+    o, e, code = LS.render("nuc", "ssh", "nuc", 0, AHDR + _ask_line(), b"", 90)
+    assert (o, code) == ("", 6)
+    assert e == ("launch: launch-target failed on nuc (devagent 4.2.0, exit 0): unexpected "
+                 "answer asked\n")
