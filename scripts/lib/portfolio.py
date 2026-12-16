@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""portfolio.py — #726. Build the portfolio document (schema v1.5, #725) over
+"""portfolio.py — #726. Build the portfolio document (schema v1.6, #725) over
 every configured project's WBS.md, with a parse report that drops nothing
 silently, and write it only when it passes both the structural checker
-(portfolio-check.py) and this module's own cross-field invariants I1–I17.
+(portfolio-check.py) and this module's own cross-field invariants I1–I18.
 
     portfolio.py build --out PATH
     portfolio.py ready
@@ -338,9 +338,11 @@ def leaf_models(meta: dict, rung: dict) -> tuple[dict, list[str]]:
     return models, messages
 
 
-# --- invariants I1–I17 ---------------------------------------------------------
+# --- invariants I1–I18 ---------------------------------------------------------
 
-INVARIANTS: tuple[str, ...] = tuple(f"I{i}" for i in range(1, 18))
+INVARIANTS: tuple[str, ...] = tuple(f"I{i}" for i in range(1, 19))
+# #1271: the schema minor that added parse_report[].cause (I18's floor).
+ACTUALS_CAUSE_MINOR = 6
 
 
 def _is_num(v) -> bool:
@@ -443,7 +445,7 @@ def _models_violations(node: dict, minor: int, add) -> None:
 def invariant_violations(doc: dict) -> list[str]:
     """The cross-field rules the structural checker does not decide (#725).
 
-    Each entry is `"I<n>: <message>"`. Reads known v1.5 fields only, so a
+    Each entry is `"I<n>: <message>"`. Reads known v1.6 fields only, so a
     document at a newer minor is checked on what this producer knows; `ready`
     is recomputed only at the producer's own minor (version rule 7).
     Assumes `portfolio-check.check(doc)` already passed.
@@ -527,6 +529,15 @@ def invariant_violations(doc: dict) -> list[str]:
     for r in doc["parse_report"]:
         if r["project"] not in known:
             add("I15", f"report entry names project {r['project']!r}, not in the document")
+    # I18 (#1271): from the minor that added it, actuals_unavailable carries cause
+    # and no other kind does. The value is an open string and is not checked.
+    if minor >= ACTUALS_CAUSE_MINOR:
+        for i, r in enumerate(doc["parse_report"]):
+            if r["kind"] == "actuals_unavailable":
+                if "cause" not in r:
+                    add("I18", f"parse_report[{i}]: actuals_unavailable without cause at schema minor {minor}")
+            elif "cause" in r:
+                add("I18", f"parse_report[{i}]: cause on kind {r['kind']!r}; only actuals_unavailable carries it")
     _readiness_violations(projects, add, minor)
     return out
 

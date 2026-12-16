@@ -408,7 +408,7 @@ def test_rollup_matches_example():
         assert pf.rollup(p["nodes"]) == p["rollup"], p["project"]
 
 
-# --- invariants I1–I17 ---------------------------------------------------------
+# --- invariants I1–I18 ---------------------------------------------------------
 
 def test_example_satisfies_invariants():
     assert pf.invariant_violations(_example()) == []
@@ -492,6 +492,30 @@ def _at_own_minor(d):
         for n in p["nodes"]:
             if n["leaf"]:
                 n.setdefault("models", {"thinking": None, "checking": None})
+
+
+def _at_minor(version):
+    """#1271: label the example at `version`, with the null leaf models every
+    minor from 2 requires (I17)."""
+    def f(d):
+        d["schema_version"] = version
+        for p in d["projects"]:
+            for n in p["nodes"]:
+                if n["leaf"]:
+                    n.setdefault("models", {"thinking": None, "checking": None})
+    return f
+
+
+def _report(kind, **extra):
+    """#1271: append a report entry for the example's first project (so I15 stays quiet)."""
+    def f(d):
+        d["parse_report"].append({"project": d["projects"][0]["project"], "source_line": None,
+                                  "kind": kind, "message": "m", **extra})
+    return f
+
+
+_FLOOR = f"1.{pf.ACTUALS_CAUSE_MINOR}"
+_ABOVE_FLOOR = f"1.{pf.ACTUALS_CAUSE_MINOR + 1}"
 
 
 def _computed(*fs):
@@ -608,6 +632,13 @@ MUTATION_ROWS = [
     ("I17", "project-source-with-legal-key",
      _many(_meta("n2", "thinking", "opus"), _nset("n2", "models", _models(("opus", "project"))))),
     ("I17", "value-not-a-token", _nset("n2", "models", _models(("gpt", "project")))),
+    # #1271: versions derive from pf.ACTUALS_CAUSE_MINOR (I18's floor), never literals.
+    ("I18", "unavailable-without-cause-at-floor",
+     _many(_at_minor(_FLOOR), _report("actuals_unavailable"))),
+    ("I18", "cause-on-other-kind-at-floor",
+     _many(_at_minor(_FLOOR), _report("dep_unresolved", cause="missing"))),
+    ("I18", "unavailable-without-cause-above-floor",
+     _many(_at_minor(_ABOVE_FLOOR), _report("actuals_unavailable"))),
 ]
 
 # Rows that must NOT fire.
@@ -617,6 +648,10 @@ SURVIVE_ROWS = [
     ("I17", "models-consistent", _many(_meta("n2", "thinking", "opus"),
                                        _nset("n2", "models", _models(("opus", "wbs"),
                                                                      ("haiku", "project"))))),
+    *[("I18", f"unavailable-without-cause-below-floor-1.{m}",
+       _many(_at_minor(f"1.{m}"), _report("actuals_unavailable"))) for m in range(3, pf.ACTUALS_CAUSE_MINOR)],
+    ("I18", "unavailable-with-cause-at-floor",
+     _many(_at_minor(_FLOOR), _report("actuals_unavailable", cause="missing"), _report("dep_unresolved"))),
 ]
 
 
@@ -640,9 +675,46 @@ def test_invariant_must_not_fire(tag, row, mutate):
 def test_invariant_rows_total():
     tags = {t for t, _, _ in MUTATION_ROWS}
     assert tags == set(pf.INVARIANTS)
-    assert pf.INVARIANTS == tuple(f"I{i}" for i in range(1, 18))
-    assert len(MUTATION_ROWS) == 59 + 5
+    assert pf.INVARIANTS == tuple(f"I{i}" for i in range(1, 19))
+    assert len(MUTATION_ROWS) == (59 + 5
+                                  # #1271: the three I18 rows. Its own term, so a sibling's +N merges beside it.
+                                  + 3)
     assert len({(t, r) for t, r, _ in MUTATION_ROWS}) == len(MUTATION_ROWS)
+
+
+def test_i18_messages():
+    d = _example()
+    n = len(d["parse_report"])
+    _many(_at_minor(_FLOOR), _report("actuals_unavailable"), _report("dep_unresolved", cause="missing"))(d)
+    assert sorted(pf.invariant_violations(d)) == sorted([
+        f"I18: parse_report[{n}]: actuals_unavailable without cause at schema minor {pf.ACTUALS_CAUSE_MINOR}",
+        f"I18: parse_report[{n + 1}]: cause on kind 'dep_unresolved'; only actuals_unavailable carries it",
+    ])
+
+
+def test_i18_catches_actuals_unavailable_emitted_without_cause(tmp_path, monkeypatch, capsys):
+    """B3: report(..., cause=None) defaults to the unsafe value; I18 is the backstop."""
+    _, projects = _multi(tmp_path)
+    missing = str(tmp_path / "a" / "actuals.json")
+    doc = pf.build_document(projects, GENERATED_AT, missing)
+    first = next(r for r in doc["parse_report"] if r["kind"] == "actuals_unavailable")
+    del first["cause"]
+    assert pf._self_check(doc) == pf.EXIT_SELF_CHECK
+    assert "I18" in capsys.readouterr().err
+    real = pf.apply_actuals
+
+    def forgetful(out, path, generated_at, report_for):
+        def rf(project):
+            report = report_for(project)
+            return lambda line, kind, message, cause=None: report(line, kind, message)
+        return real(out, path, generated_at, rf)
+    monkeypatch.setattr(pf, "apply_actuals", forgetful)
+    root = tmp_path / "multi"
+    _manifest(monkeypatch, [(n, str(root / n)) for n in ("alpha", "beta")], actuals=missing)
+    out = tmp_path / "out" / "p.json"
+    assert pf.main(["build", "--out", str(out)]) == pf.EXIT_SELF_CHECK
+    assert "I18" in capsys.readouterr().err
+    assert not out.exists()
 
 
 def test_i16_duplicate_id_reports_without_raising():
