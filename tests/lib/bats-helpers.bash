@@ -16,11 +16,32 @@ setup_tmp_devagent_home() {
 teardown_tmp_devagent_home() {
   # #106 (F10): mktemp -d honors $TMPDIR, so on macOS / sandboxed TMPDIR the temp
   # home is not under /tmp and would leak. Accept ${TMPDIR:-/tmp} too (normalized).
-  local tmp="${TMPDIR:-/tmp}"; tmp="${tmp%/}"
+  local tmp="${TMPDIR:-/tmp}" rc=0; tmp="${tmp%/}"
   if [[ -n "${DA_HOME:-}" && -d "$DA_HOME" \
         && ( "$DA_HOME" == /tmp/* || "$DA_HOME" == "$tmp"/* ) ]]; then
-    rm -rf "$DA_HOME"
+    rm -rf "$DA_HOME" || rc=$?
   fi
+  # #1275: then release a passing test's scratch, unless the home's removal failed.
+  [ "$rc" -ne 0 ] || release_test_scratch
+  return "$rc"
+}
+
+# #1275: bats removes test scratch only when the whole run exits, so a
+# `bats --jobs N` run held every test's $BATS_TEST_TMPDIR (about 0.8 GB) to the
+# end. Release the dir of a test whose body passed (a skipped test's too) as its
+# teardown ends; kept when the body failed or under --no-tempdir-cleanup. A
+# teardown statement failing after this call fails a test whose dir is gone.
+# Kept, too, when PATH reaches into it: bash may have hashed a command there that
+# bats itself runs after teardown (doctor-harness's shadow dirs hold an rm).
+# Never fails a teardown. The cd keeps the subshell's own cwd out of the dir.
+release_test_scratch() {
+  [ "${BATS_TEST_COMPLETED:-}" = 1 ] || return 0
+  [ -n "${BATS_TEMPDIR_CLEANUP:-}" ] || return 0
+  local run="${BATS_RUN_TMPDIR:-}" d="${BATS_TEST_TMPDIR:-}"
+  [ -n "$run" ] && [ -d "$d" ] || return 0
+  case "$d" in "$run"/test/*/*|*/../*|*/..) return 0 ;; "$run"/test/?*) ;; *) return 0 ;; esac
+  case ":$PATH:" in *":$d:"*|*":$d/"*) return 0 ;; esac
+  ( cd "$run" && exec rm -rf -- "$d" ) 2>/dev/null || true
 }
 
 fixtures_dir() {
