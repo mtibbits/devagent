@@ -1951,6 +1951,39 @@ def test_doc_lists_every_kind():
     assert tuple(rows) == pf.KINDS
 
 
+CAUSES_START = "<!-- actuals-causes:start -->"
+CAUSES_END = "<!-- actuals-causes:end -->"
+DESIGN_SPEC = REPO / "docs" / "specs" / "2026-05-19-devagent-plugin-design.md"
+
+
+def test_doc_lists_every_cause():
+    """#1271 AC7: the causes block lists pf.ACTUALS_CAUSES in order, outside the
+    report-kinds markers, and states the three prose limbs."""
+    text = SCHEMA_DOC.read_text(encoding="utf-8")
+    assert text.count(CAUSES_START) == text.count(CAUSES_END) == 1
+    start, end = text.index(CAUSES_START), text.index(CAUSES_END)
+    kinds_start, kinds_end = text.index(KINDS_START), text.index(KINDS_END)
+    assert end < kinds_start or start > kinds_end   # never inside the report-kinds table
+    block = text[start:end]
+    rows = re.findall(r"^\| `([a-z]+)` \|", block, re.MULTILINE)
+    assert tuple(rows) == pf.ACTUALS_CAUSES
+    # The claims: from the block's bold lead through the paragraph after the end marker.
+    lead = text.index("**Why actuals are unavailable: `cause`**")
+    assert lead < start
+    after = text.index("\n\n", end) + 2
+    prose = " ".join(text[lead:text.index("\n\n", after)].split())
+    for claim in ("unstated reason", "names neither the actuals file's path nor the devagent home",
+                  "not a contract"):
+        assert claim in prose, claim
+
+
+def test_invariant_range_named_in_every_home():
+    """#1271: the invariant range is spelled the same in every home."""
+    want = f"I1–I{len(pf.INVARIANTS)}"
+    for path in (REPO / "scripts" / "lib" / "portfolio.py", SCHEMA_DOC, COMMAND_DOC, DESIGN_SPEC):
+        assert want in path.read_text(encoding="utf-8"), path
+
+
 def test_command_doc_exit_map():
     text = COMMAND_DOC.read_text(encoding="utf-8")
     rows = [int(n) for n in re.findall(r"^\| `([0-9])` \|", text, re.MULTILINE)]
