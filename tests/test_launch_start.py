@@ -808,6 +808,23 @@ def test_cli_where_bad_argv_exits_1(tmp_path):
         assert p.returncode == 1, argv
 
 
+def test_review_a_malformed_answer_is_one_machines_no_answer():
+    """#1155 review: a non-string reason or too-deep JSON never crashes the decision."""
+    assert LS.ask_reading("ssh", 0, AHDR + _ask_line(reason=[]), b"", 20) == (
+        "silent", "unexpected answer []")
+    deep = b"[" * 100000 + b"]" * 100000
+    assert LS._last_json([("{\"v\": " + deep.decode() + "}")]) is None
+    o, e, code = LS.render("nuc", "ssh", "nuc", 0, AHDR + _ask_line(mode=None, reason={}),
+                           b"", 90)
+    assert (o, code) == ("", 6) and "unexpected answer {}" in e
+
+
+def test_review_a_finished_issue_no_place_names_says_finished():
+    assert LS._machine_line("nuc", ("not", ([], "finished"))) == (
+        "  nuc: does not have it (its checklist is finished)")
+    assert LS._machine_line("nuc", ("not", ([], "none"))) == "  nuc: does not have it"
+
+
 def test_render_rejects_ask_answers():
     o, e, code = LS.render("nuc", "ssh", "nuc", 0, AHDR + _ask_line(), b"", 90)
     assert (o, code) == ("", 6)

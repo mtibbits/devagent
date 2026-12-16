@@ -349,7 +349,7 @@ def _last_json(lines):
         if l.startswith("{"):
             try:
                 return json.loads(l)
-            except ValueError:
+            except (ValueError, RecursionError):   # RecursionError: nesting too deep
                 return None
     return None
 
@@ -418,7 +418,8 @@ def render(host, mode, dest, rc, out, err, secs):
         }[kind])
     v = answer.get("v")
     reason = answer.get("reason")
-    if v != 1 or reason not in CODES or any(k not in answer for k in REQUIRED.get(reason, ())):
+    if (v != 1 or not isinstance(reason, str) or reason not in CODES
+            or any(k not in answer for k in REQUIRED.get(reason, ()))):
         return fail("launch-target failed on %s (devagent %s, exit %d): unexpected answer %s"
                     % (h, version, rc, sanitize(str(reason))[:40]))
     code = CODES[reason]
@@ -513,7 +514,7 @@ def ask_reading(mode, rc, out, err, secs):
         "bad-issue-id": "'%s' is not a usable issue id there (%s)"
                         % (_s(answer.get("issue")), detail),
     }
-    if v == 1 and reason in refused:
+    if v == 1 and isinstance(reason, str) and reason in refused:
         return silent(refused[reason])
     places, checklist = answer.get("places"), answer.get("checklist")
     if (v != 1 or reason != "asked" or not isinstance(places, list)
@@ -536,6 +537,8 @@ def _machine_line(name, reading):
     if kind == "has":
         return "  %s: has it (%s)" % (name, shown)
     if not places:
+        if checklist == "finished":
+            return "  %s: does not have it (its checklist is finished)" % name
         return "  %s: does not have it" % name
     why = "its checklist is finished" if checklist == "finished" else "it has no checklist"
     return "  %s: does not have it (named in %s, but %s)" % (name, shown, why)

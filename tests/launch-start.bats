@@ -575,7 +575,7 @@ _silent_nuc() {
   ask_fix nuc '[]' none   # #1155: the ask answers, so the hang is the start's
   touch "$FIX/nuc.hang"
   local start=$SECONDS
-  run --separate-stderr timeout --preserve-status -s TERM 2 "$LAUNCH" devagent 42 nuc 3>&-
+  run --separate-stderr timeout --preserve-status -s TERM 4 "$LAUNCH" devagent 42 nuc 3>&-
   [ "$status" -eq 143 ]
   (( SECONDS - start < 10 ))
   [ "$stderr" = "launch: interrupted; a session may have started on nuc, so check /devagent:launch --list" ]
@@ -679,6 +679,21 @@ _asked() {   # <places-json> <checklist>
   run --separate-stderr env HOME="$TGT_HOME" DA_HOME="$TGT_DA" bash "$TARGET" --ask devagent 42
   [ "$(_j reason)" = config ]; [ "$(_j mode)" = ask ]
   [ "$(agents_calls)" -eq 0 ]
+}
+
+@test "ask: an unsearchable issue folder is no answer, never \"no checklist\"" {
+  _start_fix
+  tgt_state '[pulled]' '"Issue-42" = true'
+  mkdir -p "$TGT_DEVDOC/Issue-42"; chmod a-rx "$TGT_DEVDOC/Issue-42"
+  if [[ -x "$TGT_DEVDOC/Issue-42" ]]; then chmod u+rx "$TGT_DEVDOC/Issue-42"; skip "a dir stays searchable after chmod a-rx (root)"; fi
+  _target_ask
+  chmod u+rx "$TGT_DEVDOC/Issue-42"
+  [ "$status" -eq 0 ]
+  [ "$(_j reason)" = config ]; [ "$(_j mode)" = ask ]
+  [[ "$(_j detail)" == *"Issue-42's folder"* ]]
+  rmdir "$TGT_DEVDOC/Issue-42"
+  _target_ask
+  [ "$(_j reason)" = asked ]; [ "$(_j checklist)" = none ]
 }
 
 @test "ask: a missing or unsearchable devdoc_dir is no answer" {

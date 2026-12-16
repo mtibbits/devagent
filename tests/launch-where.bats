@@ -278,7 +278,7 @@ EOF
   stub_ssh_at "$STUBBIN/ssh"
   touch "$FIX/nuc.ask.hang"; ask_fix desk '[]' open
   local start=$SECONDS
-  run --separate-stderr timeout --preserve-status -s TERM 2 "$LAUNCH" devagent 42 3>&-
+  run --separate-stderr timeout --preserve-status -s TERM 4 "$LAUNCH" devagent 42 3>&-
   [ "$status" -eq 143 ]
   (( SECONDS - start < 10 ))
   [[ "$stderr" != *"may have started"* ]]
@@ -319,6 +319,23 @@ EOF2
   [ "$status" -eq 0 ]
   [ "${lines[0]}" = "launch: nuc has Issue-42 (pulled); launching there" ]
   [ "${lines[1]}" = "launch: started devagent-42 on nuc" ]
+}
+
+@test "review: an index that is not a [hosts] row exits 5 with a line, and no go-ahead" {
+  stub_ssh_at "$STUBBIN/ssh"
+  ask_fix nuc '["pulled"]' open; ask_fix desk '[]' open; start_fix nuc
+  local real; real="$(command -v python3)"
+  cat > "$STUBBIN/python3" <<EOF2
+#!/usr/bin/env bash
+if [[ "\${2:-}" == where ]]; then "$real" "\$@"; rc=\$?; printf '9\n' > "\$3/where.idx"; exit \$rc; fi
+exec "$real" "\$@"
+EOF2
+  chmod +x "$STUBBIN/python3"
+  _launch
+  [ "$status" -eq 5 ]
+  [ "$stderr" = "launch: the chosen machine's index is not a [hosts] row" ]
+  [[ "$output" != *"launching there"* ]]
+  [ "$(ssh_calls)" -eq 2 ]
 }
 
 @test "review: a where that fails after deciding prints no go-ahead line" {

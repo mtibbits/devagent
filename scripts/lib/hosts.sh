@@ -35,7 +35,7 @@ readonly HOSTS_REMOTE_LIST_CMD='sh -c '\''PATH="$PATH:$HOME/.local/bin"; export 
 # finds the installed devagent with the highest version in installed_plugins.json
 # (ties: the first), prints the header `devagent-launch v1 <version> <installPath>`
 # (`devagent-launch v1 -` when there is none) and runs that install's
-# launch-target.sh with the three values. No header means python3 is missing; an
+# launch-target.sh with its arguments ([--ask] <project> <n> <secs>). No header means python3 is missing; an
 # install without launch-target.sh is bash's exit 127.
 IFS= read -r -d '' HOSTS_REMOTE_LAUNCH_PROG <<'PROG' || true
 PATH="$PATH:$HOME/.local/bin"; export PATH

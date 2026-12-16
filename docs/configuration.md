@@ -616,9 +616,8 @@ config value reaches the command:
 
 `/devagent:launch <project> <issue> [<host>]` uses the same program and options
 with a second fixed command: a short `python3` program that finds the highest
-installed devagent there and runs its `scripts/launch-target.sh` with `--ask`
-and those three values for the ask (#1155), or with the project, the issue
-number and a time budget for the start. Those values are checked on both sides
+installed devagent there and runs its `scripts/launch-target.sh` with the project, the issue number and
+a time budget: after `--ask` for the ask (#1155), alone for the start. Those values are checked on both sides
 and each is quoted for `sh`; no other config value reaches the command
 (`commands/launch.md`, "What a target needs" and "Which machine has the
 issue").

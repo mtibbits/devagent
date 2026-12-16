@@ -155,6 +155,10 @@ glyph=none
 if [[ -f "$checklist" ]]; then
   glyph="$(checklist_active_step_state_by_name "$checklist" cleanup 2>/dev/null)" || glyph=-
   [[ -n "$glyph" ]] || glyph=-
+elif (( ask == 1 )) && [[ -e "${checklist%/*}" ]]; then
+  # An issue folder that cannot be searched is no answer, never "no checklist".
+  [[ -d "${checklist%/*}" && -r "${checklist%/*}" && -x "${checklist%/*}" ]] \
+    || _answer config "detail=$issue_id's folder in devdoc_dir is not readable"
 fi
 state="$(state_path "$project")" || exit 5
 if (( ask == 1 )); then

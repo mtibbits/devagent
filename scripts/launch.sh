@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/launch.sh — #1152: one table of every Claude session (interactive and
 # background) on this machine and on each machine in config.toml's [hosts] table.
-# #1154: <project> <issue> <host> starts a pinned background session for that issue
+# #1154: <project> <issue> [<host>] starts a pinned background session for that issue
 # on that machine (the start mode, at the end of this file). #1155: with no host,
 # every machine is asked first, read-only, whether it has the issue, and the start
 # runs on the one that does; with a host, the ask still refuses when another
@@ -246,10 +246,14 @@ ask_all() {
   # The go-ahead lines are printed only once the chosen index has been read.
   python3 "$START_PY" where "$dir" "$project" "$n" "$issue_id" "$named" "$A" \
     >"$dir/where.out" || { rc=$?; cat "$dir/where.out"; exit "$rc"; }
-  ASK_IDX="$(cat "$dir/where.idx")" || exit 5
+  ASK_IDX="$(cat "$dir/where.idx")" \
+    || { echo "launch: cannot read the chosen machine from $dir/where.idx" >&2; exit 5; }
   ASK_IDX="${ASK_IDX%$'\r'}"   # a native Windows python's line ending
-  [[ "$ASK_IDX" =~ ^[0-9]+$ ]] && (( ASK_IDX < ${#HOSTS_NAMES[@]} )) || exit 5
-  cat "$dir/where.out" || exit 5
+  if [[ ! "$ASK_IDX" =~ ^[0-9]+$ ]] || (( ASK_IDX >= ${#HOSTS_NAMES[@]} )); then
+    echo "launch: the chosen machine's index is not a [hosts] row" >&2
+    exit 5
+  fi
+  cat "$dir/where.out" || { echo "launch: cannot print the ask's answer" >&2; exit 5; }
 }
 
 # start <project> <issue> [<host>] — check the arguments against this machine's

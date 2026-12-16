@@ -110,8 +110,8 @@ for `<issue>` of `<project>` on the machine that has it, or on `<host>`:
    has the issue"): this machine directly, every `[hosts]` entry with `ssh`
    over the one hardened ssh call, which finds that machine's installed
    devagent (the highest version in its `installed_plugins.json`) and runs that
-   copy's `launch-target.sh --ask`. Asking reads and writes nothing else. The
-   answers pick the machine, or refuse.
+   copy's `launch-target.sh --ask`. An ask only reads: it writes and starts
+   nothing. The answers pick the machine, or refuse.
 3. It runs the target half on that machine the same way. Only the project,
    the issue number and the time budget (with `--ask` before them for the ask)
    cross the remote shell, each quoted for it.
@@ -226,8 +226,8 @@ With a host named:
 - else the start runs there, each silent machine named as above.
 
 Every refusal ends with one line per machine: `has it (<places>)`, `does not
-have it`, `does not have it (named in <places>, but its checklist is
-finished)`, `does not have it (named in <places>, but it has no checklist)`,
+have it`, `does not have it (its checklist is finished)`, `does not have it
+(named in <places>, but its checklist is finished)`, `does not have it (named in <places>, but it has no checklist)`,
 or `no answer (<reason>)`. Print these lines for the operator; never run them.
 
 ## A stale record
@@ -238,6 +238,10 @@ machine, with no session for the project running there, without devagent's
 lock: in `~/.claude/devagent/state/<project>.toml`, delete the issue's entries
 in `[pulled]`, `[parked]` and `[displaced]`, its `[context.<issue-id>]` table,
 and `active_issue` if it names the issue.
+
+If the two names are one machine (a `[hosts]` entry that reaches this machine
+under another hostname, beside its own row), there is only one copy: fix the
+hostname in `[hosts]` and delete nothing.
 
 Do not run cleanup to clear it: cleanup marks the issue's checklist finished
 and commits that to the devDoc, so every machine would then read the issue as
