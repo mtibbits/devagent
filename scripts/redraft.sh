@@ -6,6 +6,8 @@
 #   redraft.sh <project> <issue> --save                                  copy the plan for run R; prints the path
 #   redraft.sh <project> <issue> --saved                                 read-only: does a completed re-draft cover the plan?
 #   redraft.sh <project> <issue> --adopt <candidate> <run> <pass|reject> move a linted candidate report; prints where
+#   redraft.sh <project> <issue> --tree                                  read-only: tree=<dir> head=<sha>
+#   redraft.sh <project> <issue> --ancestor <commit>                     read-only: ancestor=yes|no
 #
 # <issue> is a full issue id, as for hold.sh; a bare number is refused. R is
 # improve's last run, read from its round lines through round_scan; the
@@ -34,10 +36,18 @@
 # byte-identical to imPlan.md; 3 when the re-draft is unfinished (no redraft
 # line, improve's last run tripped, and such a copy exists); else 1 with the
 # reason on stderr.
-# --adopt moves analysis/<date>-improve-run<run>.candidate.md, where <run> is
-# improve's next run: on pass to analysis/<date>-improve-run<run>.md, never over
-# a report of that run under any date (run-taken); on reject to
-# analysis/rejected/<date>-improve-attempt<N>.md, N the next free number.
+# --adopt moves analysis/<date>-<step>-run<run>.candidate.md, where <step> is
+# improve, review or redmr (#930), read from the candidate's name, the current
+# step of the active revision block, and <run> is that step's next run: on pass
+# to analysis/<date>-<step>-run<run>.md, never over a report of that run under
+# any date (run-taken); on reject to analysis/rejected/<date>-<step>-attempt<N>.md,
+# N the next free number. It needs no draft, scope or improve row, so the tiers
+# with review and no improve row adopt too.
+# --tree (#930) writes nothing and prints tree=<dir> head=<sha>: <dir> is the
+# issue's recorded worktree_path, else the project's source_dir
+# (active_tree_resolve), the --repo of every review and redmr round line.
+# --ancestor <commit> (#930) writes nothing and prints ancestor=yes|no: is
+# <commit> an ancestor of HEAD in that tree. Any other git exit is 1, never no.
 #
 # Exits: 0; 2 refused (`redraft.sh: refused (<id>): <rule>` on stderr, nothing
 # written); 1 cannot tell, or a write failed; 9, 10 and 11 from the trust and
@@ -71,7 +81,7 @@ source "$PLUGIN_ROOT/scripts/lib/quarantine.sh"
 
 # The rule printed with each refusal id.
 declare -A RD_RULE=(
-  [usage]='redraft.sh <project> <issue> [--save | --saved | --adopt <candidate> <run> <pass|reject>]'
+  [usage]='redraft.sh <project> <issue> [--save | --saved | --tree | --ancestor <commit> | --adopt <candidate> <run> <pass|reject>]'
   [bad-issue]='<issue> is a full issue id: letters, digits, _ and -, and not a bare number'
   [project]='<project> is not a configured project'
   [no-issue-dir]='the issue has no directory with a checklist'
@@ -79,9 +89,9 @@ declare -A RD_RULE=(
   [no-row]='draft, scope and improve must each be a row of the active revision block'
   [no-tripped-run]='improve has no run in this block, or its last run was clean'
   [no-plan]='imPlan.md is missing or empty'
-  [not-current]='improve is not the current step of the active revision block (draft is, too, only for an unfinished re-draft)'
+  [not-current]='the step is not the current step of the active revision block: improve for a re-draft or --save (draft is, too, only for an unfinished re-draft), the candidate'"'"'s step for --adopt'
   [saved-differs]='a saved plan of the run holds other bytes than imPlan.md'
-  [candidate]='the candidate is this issue'"'"'s analysis/<date>-improve-run<run>.candidate.md, and <run> is improve'"'"'s next run'
+  [candidate]='the candidate is this issue'"'"'s analysis/<date>-<step>-run<run>.candidate.md, <step> is improve, review or redmr, and <run> is that step'"'"'s next run'
   [run-taken]='a report of the run is already adopted'
 )
 
@@ -99,14 +109,19 @@ _cannot() {
 
 # ---- usage: nothing is read here ----------------------------------------------
 
-mode=redraft cand="" arun="" verdict=""
+mode=redraft cand="" arun="" verdict="" acommit=""
 _pos=()
 while (( $# )); do
   case "$1" in
-    --save|--saved)
+    --save|--saved|--tree)
       [[ "$mode" == redraft ]] || _refuse usage
       mode="${1#--}"
       shift ;;
+    --ancestor)
+      [[ "$mode" == redraft ]] || _refuse usage
+      (( $# >= 2 )) || _refuse usage
+      mode=ancestor acommit="$2"
+      shift 2 ;;
     --adopt)
       [[ "$mode" == redraft ]] || _refuse usage
       (( $# >= 4 )) || _refuse usage
@@ -121,6 +136,9 @@ PROJECT="${_pos[0]}" ISSUE="${_pos[1]}"
 [[ -n "$PROJECT" && -n "$ISSUE" ]] || _refuse usage
 if [[ "$mode" == adopt ]]; then
   [[ -n "$cand" && "$arun" =~ ^[1-9][0-9]{0,5}$ && "$verdict" =~ ^(pass|reject)$ ]] || _refuse usage
+fi
+if [[ "$mode" == ancestor ]]; then
+  [[ "$acommit" =~ ^[0-9a-f]{7,64}$ ]] || _refuse usage
 fi
 # The id the quarantine guard checks is the directory acted on: no path, no dot.
 if ! [[ "$ISSUE" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]] || [[ "$ISSUE" =~ ^[0-9]+$ ]]; then
@@ -140,6 +158,60 @@ plan="$issue_dir/imPlan.md"
 # #963: the re-draft would move the held row; #880: and leave a [!] behind.
 hold_guard redraft "$issue_dir"
 [[ -z "$(checklist_sentinel_stall "$issue_dir")" ]] || _refuse stalled
+
+# ---- --tree and --ancestor: read-only (#930) ----------------------------------
+
+if [[ "$mode" == tree || "$mode" == ancestor ]]; then
+  active_tree_resolve "$PROJECT" "$ISSUE"
+  head="$(git -C "$ACTIVE_TREE_DIR" rev-parse --verify -q HEAD)" \
+    || _cannot "the tree $ACTIVE_TREE_DIR has no HEAD commit"
+  if [[ "$mode" == tree ]]; then
+    printf 'tree=%s head=%s\n' "$ACTIVE_TREE_DIR" "$head"
+    exit 0
+  fi
+  rc=0
+  err="$(git -C "$ACTIVE_TREE_DIR" merge-base --is-ancestor "$acommit" HEAD 2>&1)" || rc=$?
+  case "$rc" in
+    0) printf 'ancestor=yes\n' ;;
+    1) printf 'ancestor=no\n' ;;
+    *) _cannot "git merge-base --is-ancestor $acommit HEAD in $ACTIVE_TREE_DIR exited $rc: ${err:-no message}" ;;
+  esac
+  exit 0
+fi
+
+# ---- --adopt: the candidate's step, which must be current (#930) --------------
+
+if [[ "$mode" == adopt ]]; then
+  # The candidate is a file of this issue's analysis directory, by the staging
+  # name of its step's next run.
+  base="${cand##*/}"
+  [[ "$base" =~ ^([0-9]{4}-[0-9]{2}-[0-9]{2})-(improve|review|redmr)-run([1-9][0-9]{0,5})\.candidate\.md$ ]] \
+    || _refuse candidate
+  cdate="${BASH_REMATCH[1]}" astep="${BASH_REMATCH[2]}"
+  [[ "${BASH_REMATCH[3]}" == "$arun" ]] || _refuse candidate
+  cur="$(checklist_current_step "$ck")"
+  step_num="$(checklist_step_num_by_name "$ck" "$astep" 2>/dev/null)" || step_num=""
+  [[ -n "$step_num" && "$cur" == "$step_num" ]] || _refuse not-current
+  round_scan "$ck" "$astep" || _cannot "$ROUND_ERR_TEXT ($ROUND_ERR_ID)"
+  [[ "$arun" == "$(( ROUND_RUNS + 1 ))" ]] || _refuse candidate
+  [[ -f "$cand" && "$cand" -ef "$issue_dir/analysis/$base" ]] || _refuse candidate
+  if [[ "$verdict" == pass ]]; then
+    for f in "$issue_dir/analysis/"[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-"$astep"-run"$arun".md; do
+      [[ ! -e "$f" ]] || _refuse run-taken
+    done
+    dest="$issue_dir/analysis/$cdate-$astep-run$arun.md"
+  else
+    mkdir -p -- "$issue_dir/analysis/rejected"
+    n=1
+    while compgen -G "$issue_dir/analysis/rejected/*-$astep-attempt$n.md" > /dev/null; do n=$(( n + 1 )); done
+    dest="$issue_dir/analysis/rejected/$cdate-$astep-attempt$n.md"
+  fi
+  if ! mv -n -- "$cand" "$dest" || [[ -e "$cand" ]]; then
+    _cannot "the candidate could not be moved to $dest"
+  fi
+  printf '%s\n' "$dest"
+  exit 0
+fi
 
 round_scan "$ck" improve || _cannot "$ROUND_ERR_TEXT ($ROUND_ERR_ID)"
 R="$ROUND_RUNS"
@@ -232,33 +304,6 @@ cur="$(checklist_current_step "$ck")"
 improve_num="$(checklist_step_num_by_name "$ck" improve)"
 draft_num="$(checklist_step_num_by_name "$ck" draft)"
 scope_num="$(checklist_step_num_by_name "$ck" scope)"
-
-if [[ "$mode" == adopt ]]; then
-  [[ "$cur" == "$improve_num" ]] || _refuse not-current
-  # The candidate is a file of this issue's analysis directory, by the staging
-  # name of the next run.
-  base="${cand##*/}"
-  [[ "$arun" == "$(( R + 1 ))" && "$base" =~ ^([0-9]{4}-[0-9]{2}-[0-9]{2})-improve-run${arun}\.candidate\.md$ ]] \
-    || _refuse candidate
-  cdate="${BASH_REMATCH[1]}"
-  [[ -f "$cand" && "$cand" -ef "$issue_dir/analysis/$base" ]] || _refuse candidate
-  if [[ "$verdict" == pass ]]; then
-    for f in "$issue_dir/analysis/"[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-improve-run"$arun".md; do
-      [[ ! -e "$f" ]] || _refuse run-taken
-    done
-    dest="$issue_dir/analysis/$cdate-improve-run$arun.md"
-  else
-    mkdir -p -- "$issue_dir/analysis/rejected"
-    n=1
-    while compgen -G "$issue_dir/analysis/rejected/*-improve-attempt$n.md" > /dev/null; do n=$(( n + 1 )); done
-    dest="$issue_dir/analysis/rejected/$cdate-improve-attempt$n.md"
-  fi
-  if ! mv -n -- "$cand" "$dest" || [[ -e "$cand" ]]; then
-    _cannot "the candidate could not be moved to $dest"
-  fi
-  printf '%s\n' "$dest"
-  exit 0
-fi
 
 # The re-draft and --save: improve's last run in this block tripped.
 _tripped || _refuse no-tripped-run
