@@ -3,6 +3,7 @@
 # temp dir is not /tmp (macOS / sandboxed TMPDIR). Uses /var/tmp as a real non-/tmp
 # base to prove the ${TMPDIR:-/tmp} clause.
 
+# shellcheck disable=SC2016  # #1275: the child scripts and the rm stub are single-quoted on purpose
 load 'lib/bats-helpers'
 
 @test "teardown_tmp_devagent_home removes a home under a non-/tmp TMPDIR (#106)" {
