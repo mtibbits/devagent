@@ -211,3 +211,40 @@ _shared_view() {  # A's shared slot, as another session would read it
   run state_list_parked volk
   [[ "$output" == *"Issue-2"* ]]
 }
+
+@test "#1155: pinned pull records [pulled] and changes nothing else" {
+  local f="$DA_HOME/state/volk.toml" before
+  before="$(state_canon "$f")"
+  DEVAGENT_ACTIVE_ISSUE=Issue-2 run bash "$PLUGIN_ROOT/scripts/pull.sh" volk origin 2
+  [ "$status" -eq 0 ]
+  state_is_pulled volk Issue-2
+  [ "$(state_canon "$f")" = "$before" ]
+  # With no state file the pinned pull creates it, holding only [pulled].
+  rm -f "$f"
+  DEVAGENT_ACTIVE_ISSUE=Issue-2 run bash "$PLUGIN_ROOT/scripts/pull.sh" volk origin 2
+  [ "$status" -eq 0 ]
+  [ -f "$f" ]
+  state_is_pulled volk Issue-2
+  [ -z "$(state_get volk active_issue)" ]
+}
+
+@test "#1155: unpinned pull records [pulled] and promotes as before" {
+  run bash "$PLUGIN_ROOT/scripts/pull.sh" volk origin 2
+  [ "$status" -eq 0 ]
+  [ "$(state_get volk active_issue)" = "Issue-2" ]
+  state_is_pulled volk Issue-2
+  [ "$(state_get volk context.Issue-1.branch)" = "feat/1-a" ]
+}
+
+@test "#1155: pinned pull of an operator-parked issue drops its context as today and keeps [pulled]" {
+  local f="$DA_HOME/state/volk.toml"
+  state_add_parked volk Issue-2
+  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$f" context.Issue-2.branch "feat/2-old"
+  DEVAGENT_ACTIVE_ISSUE=Issue-2 run bash "$PLUGIN_ROOT/scripts/pull.sh" volk origin 2
+  [ "$status" -eq 0 ]
+  run state_list_parked volk
+  [[ "$output" != *"Issue-2"* ]]
+  run python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" get "$f" context.Issue-2.branch
+  [ "$status" -ne 0 ]
+  state_is_pulled volk Issue-2
+}

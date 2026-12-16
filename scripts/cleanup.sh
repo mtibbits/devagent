@@ -317,7 +317,8 @@ fi
 
 # State GC — AFTER the devdoc commit (#749): a close whose commit failed keeps
 # the issue's context so the re-run has it. Clear the per-issue context and GC
-# any leftover snapshot for this issue (#98).
+# any leftover snapshot for this issue (#98), with its displaced, parked and
+# pulled entries (#1155: launch reads [pulled] to find the machine that has it).
 
 # #240: GC the ISSUE BEING CLEANED, and touch the shared slot only when that
 # issue owns it. A pinned session finishing Issue-2 while the shared pointer
@@ -335,8 +336,9 @@ if [ -z "$gc_issue" ] || [ "$gc_issue" = "null" ]; then
 fi
 shared_active="$(state_get "$project" active_issue 2>/dev/null || true)"
 if [ -n "$gc_issue" ] && [ "$gc_issue" != "--" ]; then
-    state_unset "$project" "context.${gc_issue}"
-    state_remove_displaced "$project" "$gc_issue"   # #415: don't leak the marker
+    # #1155: the issue's context, displaced (#415), parked and pulled entries
+    # go in ONE transaction: all four or none.
+    state_issue_forget "$project" "$gc_issue"
 fi
 # #417: touch the shared slot ONLY when the issue being cleaned actually OWNS it
 # (shared_active == gc_issue). The old guard keyed on pin-ABSENCE (a session

@@ -436,6 +436,35 @@ state_is_displaced() {
   _state_toml get "$(state_path "$project")" "displaced.${issue}" >/dev/null 2>&1
 }
 
+# #1155: the [pulled] table names every issue pulled on this machine, pinned or
+# not, until its cleanup runs here. launch asks it (with active, parked and
+# context) to find the machine that has an issue. It touches nothing else.
+state_add_pulled() {
+  local project="$1" issue="$2"
+  _state_issue_id_ok "$issue" || die "state_add_pulled: invalid issue id '$issue'"
+  state_init "$project"
+  _state_toml set-bool "$(state_path "$project")" "pulled.${issue}" true
+}
+
+# Returns 0 iff [pulled] names the issue (1 with no state file).
+state_is_pulled() {
+  local project="$1" issue="$2"
+  state_exists "$project" || return 1
+  _state_toml get "$(state_path "$project")" "pulled.${issue}" >/dev/null 2>&1
+}
+
+# state_issue_forget <project> <issue> — #1155: cleanup's GC of one issue's
+# context, displaced, parked and pulled entries, in ONE transaction (all four
+# or none). No state file: rc 0, nothing created.
+state_issue_forget() {
+  local project="$1" issue="$2"
+  _state_issue_id_ok "$issue" || die "state_issue_forget: invalid issue id '$issue'"
+  state_exists "$project" || return 0
+  _state_toml transact "$(state_path "$project")" \
+      --set str updated_at "$(_state_now)" \
+      --unset "context.${issue}" "displaced.${issue}" "parked.${issue}" "pulled.${issue}"
+}
+
 # (#330: state_active_project deleted — zero production callers; project
 # resolution is active.sh's job now. _state_list_projects stays: live via sync.)
 

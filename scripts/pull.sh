@@ -716,6 +716,9 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
     state_remove_displaced "$project" "$issue_id"
     state_unset "$project" "context.${issue_id}"
   fi
+  # #1155: record the pull on this machine, pinned or not, so launch can find
+  # the machine that has the issue; cleanup removes it (state_issue_forget).
+  state_add_pulled "$project" "$issue_id"
 
   # #247: targeted feedback when this pull set aside a different in-flight issue.
   # The #98 snapshot already preserved it; without this the operator only sees
