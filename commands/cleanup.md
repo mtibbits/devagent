@@ -186,13 +186,18 @@ Register layer files (the drain's to commit) and devagent's own `WBS.md`
 lock and temp files are never listed, and with nothing unowned no line is
 printed. The line is information unless a unit is stale: no file in it changed
 in the last 7 days and it is not in flight (a capture without `filed.toml`, or
-an issue dir with a `[context]` table, a parked entry, or the shared
-`active_issue`). Then it is a warning that names the stale units — commit or
+an issue dir with a `[context]` table, a parked entry, a `[pulled]` entry, or
+the shared `active_issue`). Then it is a warning that names the stale units — commit or
 remove them by hand. Cleanup never commits a capture: filing commits a filed
 capture's folder and ship commits the issue folder first (#1055), so a stale
 filed capture was edited after filing, filed with `commit_devdoc` off or with
 no single owning project, filed before #1055, or its filing commit was skipped
 (the filing printed a `devdoc commit … skipped` warning).
+
+An issue pulled here and finished on another machine keeps its `[pulled]`
+entry here, so its folder counts as in flight here, until cleanup runs here
+or the entry is removed by hand. Cleanup is not a way to clear a stale record:
+see `/devagent:launch`, "A stale record".
 
 ## Order, the repository lock, and a failed close (#749)
 
@@ -211,7 +216,8 @@ After the gates and the source-tree restore, cleanup runs in this order:
   candidate resolves as it always has at close (a pin still wins).
 - **The devdoc commit and the state GC** — under the lock again: the
   register-layer lookup, the unowned report, the owned-path commit, then the
-  state GC (the issue's `[context]` table, the shared slot it owns). The lock
+  state GC (the issue's context, displaced, parked and pulled entries in one
+  transaction, #1155; the shared slot it owns). The lock
   is released before the devDoc sync.
 - **The devDoc sync (#1148)** — with `commit_devdoc = true`, the devDoc in git
   and an `origin`: fetch, merge and push, with the network unlocked and one

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The rules and text of /devagent:launch <project> <issue> <host> (#1154).
+"""The rules and text of /devagent:launch <project> <issue> [<host>] (#1154, #1155).
 
     launch_start.py sanitize <text>
     launch_start.py header <plugin-root>

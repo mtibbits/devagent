@@ -71,6 +71,16 @@ checkout that is not on a branch (`DETACHED HEAD`) or is behind its origin's tip
 its branch (`BEHIND ORIGIN`). `preship-evidence.sh` fails an artifact produced on a
 branch other than the issue's.
 
+## Which machine has an issue
+
+Every pull, pinned or not, records the issue in the `[pulled]` table of the
+project's state file on that machine, and cleanup removes it there (#1155).
+`/devagent:launch <project> <issue>` with no host asks every machine, read-only,
+whether its state names the issue (`active_issue`, `[parked]`,
+`[context.<issue-id>]` or `[pulled]`) with its checklist still open, and starts
+the session on the one that does; it refuses when two or more do. See
+`commands/launch.md`, "Which machine has the issue" and "A stale record".
+
 ## Parking
 
 Issues pause and resume without losing place:

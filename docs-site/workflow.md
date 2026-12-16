@@ -25,7 +25,7 @@ Rows in execution order.
 
 | #  | Command | Phase | Purpose | Why |
 |----|---------|-------|---------|-----|
-| 0  | `pull` | Plan | Fetch the issue and scaffold its workflow directory | Every issue starts from the tracker's own words, saved on disk, so every later check compares against what was asked. |
+| 0  | `pull` | Plan | Fetch the issue, scaffold its workflow directory, and record the issue on this machine | Every issue starts from the tracker's own words, saved on disk, so every later check compares against what was asked. |
 | 1  | `research` | Plan | _(optional, off by default)_ Measure code/docs/upstream before drafting; record cited findings and open unknowns | Measuring the code before planning keeps the plan from resting on guesses. |
 | 2  | `draft` | Plan | Draft the implementation plan | A written plan is cheaper to fix than code, and it gives every later check something to check against. |
 | 3  | `spike` | Plan | _(optional, off by default)_ Run the plan's load-bearing bets in a throwaway worktree; record verdicts | A quick throwaway test of the plan's riskiest guess shows whether the plan stands before anything is built on it. |
@@ -49,7 +49,7 @@ Rows in execution order.
 | 21 | `updatewbs` | Learn | Update the work-breakdown structure | Updating the plan of work keeps the list of what is left true after each merge. |
 | 22 | `impact` | Learn | Measure and record the real-world impact of the merged change | Measuring what the merged change really did shows whether it solved the problem. |
 | 23 | `lessonslearned` | Learn | Extract reusable lessons from the completed issue | Writing down what went wrong feeds the next plan, so the same mistake is not made twice. |
-| 24 | `cleanup` | Learn | Restore the tree, commit the devdoc and sync it with origin, clear the active issue, and say when an efficiency review is due | Restoring the tree and saving the record gives the next issue a clean start. |
+| 24 | `cleanup` | Learn | Restore the tree, commit the devdoc and sync it with origin, clear the active issue and the issue's entries, and say when an efficiency review is due | Restoring the tree and saving the record gives the next issue a clean start. |
 
 Every issue's `checklist.md` tracks step state with this key:
 

@@ -708,7 +708,7 @@ PY
   grep -qF 'Print these lines for the operator; never run them.' "$DOC_LAUNCH"
   grep -qF -- '--watch 30' "$DOC_LAUNCH"
   grep -qF 'description: List every Claude session on this machine and the machines in [hosts], or start a background session for an issue on one of them' "$DOC_LAUNCH"
-  grep -qF 'argument-hint: "--list | <project> <issue> <host>"' "$DOC_LAUNCH"
+  grep -qF 'argument-hint: "--list | <project> <issue> [<host>]"' "$DOC_LAUNCH"
 }
 
 # --- #1154: the start mode in the docs ---
@@ -763,12 +763,12 @@ PY
   [[ "$cl" == *'/devagent:launch <project> <issue> <host>'* ]]
   [[ "$cl" == *'"worktree": {"bgIsolation": "none"}'* ]]
   local spec="$PLUGIN_ROOT/docs/specs/2026-05-19-devagent-plugin-design.md"
-  grep -qF '| `/devagent:launch <project> <issue> <host>` |' "$spec"
+  grep -qF '| `/devagent:launch <project> <issue> [<host>]` |' "$spec"
   grep -qF 'bgIsolation' "$spec"
   grep -qF 'bgIsolation' "$PLUGIN_ROOT/commands/launch.md"
   grep -qF 'launch-target.sh' "$spec"
   grep -qF 'launch_start.py' "$spec"
-  grep -qF '<project> <issue> <host>' "$PLUGIN_ROOT/README.md"
+  grep -qF '<project> <issue> [<host>]' "$PLUGIN_ROOT/README.md"
 }
 
 # _plant_install <config-dir> <json> — installed_plugins.json under <config-dir> and a
@@ -870,4 +870,33 @@ _hosts_section() {
   # The bold title may wrap, as other entries' do.
   local flat="${cl//$'\n'/ }" re='- \*\*Added: [^*]*\(#1152\)\.\*\*'
   [[ "$flat" =~ $re ]]
+}
+
+# --- #1155: which machine has the issue, in the docs ---
+
+@test "command doc: which machine has the issue, the stale record and the cleanup warning" {
+  grep -qF '## Which machine has the issue' "$DOC_LAUNCH"
+  grep -qF '## A stale record' "$DOC_LAUNCH"
+  grep -qF 'Do not run cleanup' "$DOC_LAUNCH"
+  grep -qF '[pulled]' "$DOC_LAUNCH"
+  grep -qF 'has no ssh' "$DOC_LAUNCH"
+  grep -qF 'timeout: 150000' "$DOC_LAUNCH"
+  grep -qF 'up to about 115' "$DOC_LAUNCH"
+}
+
+@test "docs: the new FR, the changelog, pull, cleanup, concurrency and the spec name [pulled]" {
+  run grep -A6 -E '^- FR-150:' "$PLUGIN_ROOT/docs/requirements.md"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"{refines: SR-12}"* ]]
+  [ "$(grep -c '^- FR-150:' "$PLUGIN_ROOT/docs/requirements.md")" -eq 1 ]
+  . "${BATS_TEST_DIRNAME}/lib/changelog-text.bash"
+  local cl; cl="$(changelog_text "$PLUGIN_ROOT")"
+  tr '\n' ' ' <<<"$cl" | grep -qE -- '- \*\*Added: [^*]*\(#1155\)\.\*\*'
+  local spec="$PLUGIN_ROOT/docs/specs/2026-05-19-devagent-plugin-design.md" f
+  for f in commands/pull.md commands/cleanup.md docs/concurrency.md \
+           docs/specs/2026-05-19-devagent-plugin-design.md templates/config.toml.skel; do
+    grep -qF '[pulled]' "$PLUGIN_ROOT/$f" || { echo "$f lacks [pulled]" >&2; false; }
+  done
+  grep -qF -- '--ask' "$spec"
+  grep -qF -- '[--ask]' "$spec"
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # scripts/launch-target.sh — #1154: the target half of
-# /devagent:launch <project> <issue> <host>. It runs on the target machine, under
+# /devagent:launch <project> <issue> [<host>]. It runs on the target machine, under
 # that machine's installed devagent (the locator in scripts/lib/hosts.sh runs it,
 # or launch.sh directly for this machine), reads that machine's config, state file,
 # checklist and session list, decides, starts one pinned `claude --bg` session in

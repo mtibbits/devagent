@@ -231,8 +231,9 @@ tracker.
 - FR-1: devagent's pull fetches a tracker issue and its comments from the
   origin or the fork into the issue dir's `issue.md` (under a trust policy,
   only the trusted comments, and the rest as their count: FR-102), scaffolds the issue dir and its
-  checklist, and makes the issue the project's active issue. A re-pull keeps
-  the existing checklist. {refines: SR-1}
+  checklist, makes the issue the project's active issue, and records it among
+  the issues pulled on this machine. A re-pull keeps the existing checklist.
+  {refines: SR-1}
 - FR-2: devagent picks the steps an issue runs from a named tier: the issue
   body's workflow flags, else the project's default, else the standard tier.
   It reads workflow flags only from the issue body's `## Workflow flags`
@@ -468,8 +469,9 @@ tracker.
 - FR-51: The cleanup step restores the source tree, applies staged register
   changes with one path-scoped commit per register file, commits the devdoc
   when permitted (or defers with a stated reason), archives session
-  transcripts when an archive is configured, and clears the active issue; an
-  archive failure does not stop it. Its devdoc commit carries only the paths
+  transcripts when an archive is configured, and clears the active issue and
+  the issue's context, parked and pulled entries; an archive failure does not
+  stop it. Its devdoc commit carries only the paths
   the cleanup owns, reports the rest, and is serialised with every other
   session's devdoc writes; a close whose lock or commit fails leaves the step
   in progress with the issue's state kept, ready to re-run. With an `origin`,
@@ -689,6 +691,11 @@ tracker.
   refusing when a session already sits in the project's tree there, carries
   none of the launching session's identity into the new one, and prints the
   new session's id and how to attach to it. {refines: SR-12}
+- FR-150: devagent launches an issue with no machine named on the one machine
+  whose state has it, asking every machine read-only, and refuses, naming each
+  machine and its entries, when two or more have it, when none has it, or when
+  a machine that could not answer may; with a machine named it refuses when
+  another machine has the issue. {refines: SR-12}
 
 ### Gates, trust and unattended callers
 

@@ -561,10 +561,12 @@ checks and prints a `[capacity]` header, then:
 
 `/devagent:launch --list` (#1152) prints one table of the Claude sessions on
 this machine and on every machine named in a `[hosts.<name>]` table, and
-`/devagent:launch <project> <issue> <host>` (#1154) starts a background session
-on one of them. Both tables are optional; with no `[hosts]` table (or no
-`config.toml` at all) `--list` lists this machine alone and says no other
-machines are configured, and a start can name only this machine. No other
+`/devagent:launch <project> <issue> [<host>]` (#1154, #1155) starts a background
+session on one of them: with no host, on the one machine that has the issue
+(every machine is asked first), else on the named one. Both tables are
+optional; with no `[hosts]` table (or no `config.toml` at all) `--list` lists
+this machine alone and says no other machines are configured, and a start can
+reach only this machine. No other
 command reads them. The same `[hosts]` tables can be copied to every
 machine: each machine finds its own entry by its hostname.
 `[launch]` is per machine: set it only where the default ssh program below is
@@ -575,7 +577,7 @@ the wrong one.
 | Key | Type | Meaning |
 |---|---|---|
 | `[hosts.<name>] hostname` | string, required | What `hostname` prints on that machine, compared ignoring case and surrounding space. |
-| `[hosts.<name>] ssh` | string, optional | The `ssh` destination that reaches it (`nuc`, `me@nuc.lan`, an `~/.ssh/config` alias). Used both to list that machine's sessions and to start a session there (a constant locator command plus the project, issue number and time budget, each quoted). |
+| `[hosts.<name>] ssh` | string, optional | The `ssh` destination that reaches it (`nuc`, `me@nuc.lan`, an `~/.ssh/config` alias). Used to list that machine's sessions, to ask whether that machine has an issue, and to start a session there (a constant locator command plus `--ask` for the ask, and the project, issue number and time budget, each quoted). |
 | `[launch] ssh_program` | string, optional | The ssh program to run, overriding the default below. |
 
 `<name>` is what the table prints in its HOST column. It must match
@@ -612,12 +614,14 @@ config value reaches the command:
   "sh -c 'PATH=\"$PATH:$HOME/.local/bin\"; export PATH; exec claude agents --json --all'"
 ```
 
-`/devagent:launch <project> <issue> <host>` uses the same program and options
+`/devagent:launch <project> <issue> [<host>]` uses the same program and options
 with a second fixed command: a short `python3` program that finds the highest
-installed devagent there and runs its `scripts/launch-target.sh` with the
-project, the issue number and a time budget. Those three values are checked on
-both sides and each is quoted for `sh`; no other config value reaches the
-command (`commands/launch.md`, "What a target needs").
+installed devagent there and runs its `scripts/launch-target.sh` with `--ask`
+and those three values for the ask (#1155), or with the project, the issue
+number and a time budget for the start. Those values are checked on both sides
+and each is quoted for `sh`; no other config value reaches the command
+(`commands/launch.md`, "What a target needs" and "Which machine has the
+issue").
 
 Host keys must already be in `known_hosts`, and the login must need no
 password or prompt. Each query is bounded (20 s; `DEVAGENT_LAUNCH_QUERY_SECS`,
