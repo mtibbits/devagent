@@ -412,11 +412,11 @@ def test_unreadable_transcript_is_skipped_not_fatal(tmp_path):
     run = _cli("--project", "alpha", "--issue", "Issue-4", "--summary")
     assert run.returncode == 0, run.stderr
     assert _lines(run.stdout)[0].startswith("alpha/Issue-4: ")
-    skipped = [line for line in run.stderr.splitlines() if line.startswith("cost-report: skipped ")]
+    skipped = _skipped_lines(run.stderr)
     # agent-bad has no .meta.json: charged to (no project)/(no issue), unprinted, so never opened (#1084).
     assert len(skipped) == 1 and "broken.jsonl" in skipped[0]
     every = _cli("--all-dirs", "--summary")
-    assert len([line for line in every.stderr.splitlines() if line.startswith("cost-report: skipped ")]) == 2
+    assert len(_skipped_lines(every.stderr)) == 2
 
 
 def test_malformed_usage_or_input_is_skipped_not_fatal(tmp_path):
@@ -2639,8 +2639,7 @@ def test_collect_since_never_opens_a_skipped_file(tmp_path, monkeypatch):
     _with_agent(d / "O.jsonl", _pair_records("o", "Issue-1", "o1"), "a1", "agent-o", [_call("os", _usage(out=1))], A - 3 * DAY)
     _with_agent(d / "P.jsonl", _pair_records("p", "Issue-1", "p1"), "a2", "agent-p", [_call("ps", _usage(out=1))],
                 A - 3 * DAY, recent=["agent-p.jsonl"])
-    opened, real = [], cr._open
-    monkeypatch.setattr(cr, "_open", lambda p: (opened.append(Path(p)), real(p))[1])
+    opened = _spy_open(monkeypatch)
     cr.collect([d], None, written_since=CUT, unread=[])
     assert d / "O.jsonl" not in opened and d / "O" / "subagents" / "agent-o.jsonl" not in opened
     assert d / "P.jsonl" in opened and d / "P" / "subagents" / "agent-p.jsonl" in opened
@@ -3564,6 +3563,11 @@ def _spy_open(monkeypatch):
     return opened
 
 
+def _skipped_lines(stderr, name=""):
+    """stderr's `cost-report: skipped` lines that mention name."""
+    return [ln for ln in stderr.splitlines() if ln.startswith("cost-report: skipped ") and name in ln]
+
+
 def _agent_names(paths):
     return {cr.session_key(p) for p in paths if p.name.startswith("agent-")}
 
@@ -3599,10 +3603,9 @@ def test_unopenable_subagent_of_another_pair_prints_no_skipped_line():
     x.with_suffix(".meta.json").write_text(json.dumps({"toolUseId": "a3"}), encoding="utf-8")   # beta/Issue-4
     run = _cli("--project", "alpha", "--issue", "Issue-4", "--summary")
     assert run.returncode == 0, run.stderr
-    assert not [ln for ln in run.stderr.splitlines() if ln.startswith("cost-report: skipped ") and "agent-x" in ln]
+    assert not _skipped_lines(run.stderr, "agent-x")
     control = _cli("--all-dirs", "--summary")
-    assert len([ln for ln in control.stderr.splitlines()
-                if ln.startswith("cost-report: skipped ") and "agent-x" in ln]) == 1
+    assert len(_skipped_lines(control.stderr, "agent-x")) == 1
 
 
 def test_skipped_unreadable_subagent_counts_as_present_for_waits():
@@ -3645,6 +3648,11 @@ def _copies_store(t, meta=True):
     return live, t / "archive"
 
 
+def _copies_argv(t, meta=True):
+    live, arch = _copies_store(t, meta)
+    return ["--transcripts", live, "--archive", arch]
+
+
 # Test 4's fixtures as cost-report source arguments; _kf_nested is left out (no usage, no row).
 GRID_FIXTURES = {
     "session": lambda t: ["--transcripts", _session(t)],
@@ -3656,8 +3664,8 @@ GRID_FIXTURES = {
     "workflow-unmatched": lambda t: ["--transcripts", _wf(t, gz=False, run_id="wf_00000000-000", stamp=True)],
     "overhead": lambda t: ["--transcripts", _overhead_fixture(t)],
     "pairs": lambda t: ["--transcripts", _pairs_store()],
-    "copies-same-id": lambda t: (lambda la: ["--transcripts", la[0], "--archive", la[1]])(_copies_store(t)),
-    "copies-no-meta": lambda t: (lambda la: ["--transcripts", la[0], "--archive", la[1]])(_copies_store(t, False)),
+    "copies-same-id": lambda t: _copies_argv(t),
+    "copies-no-meta": lambda t: _copies_argv(t, False),
 }
 
 
@@ -3732,7 +3740,7 @@ def _collect_full(dirs, hosts, issue=None, **kw):
     rules = cr.TimeRules()
     rows, sessions = cr.collect(dirs, issue, hosts=hosts, sources=sources, timing=rules, times=times,
                                 step_times=step_times, **kw)
-    return rows, sessions, sources, times, step_times, rules
+    return rows, sessions, sources, times, rules, step_times   # pair_objects' argument order
 
 
 @pytest.mark.parametrize("fixture", list(GRID_FIXTURES))
@@ -3740,12 +3748,12 @@ def test_deferred_read_alone_changes_nothing(tmp_path, fixture):
     dirs, hosts = _src_dirs(GRID_FIXTURES[fixture](tmp_path))
     a = _collect_full(dirs, hosts)
     b = _collect_full(dirs, hosts, printed=lambda p: True)
-    assert json.dumps(cr.pair_objects(*b[:3], b[3], b[5], b[4])) == json.dumps(cr.pair_objects(*a[:3], a[3], a[5], a[4]))
+    assert json.dumps(cr.pair_objects(*b)) == json.dumps(cr.pair_objects(*a))
     assert list(b[0]) == list(a[0])
     assert dict(b[1]) == dict(a[1]) and b[2] == a[2]
     if fixture == "pairs":
         target = ("alpha", "Issue-4")
-        rows, _, sources, times, step_times, _ = _collect_full(dirs, hosts, "Issue-4", printed=lambda p: p == target)
+        rows, _, sources, times, _, step_times = _collect_full(dirs, hosts, "Issue-4", printed=lambda p: p == target)
         assert set(rows) == set(times) == set(step_times) == {target}
         assert set(sources) == {target}
 

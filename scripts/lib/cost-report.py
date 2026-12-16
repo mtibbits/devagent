@@ -28,7 +28,8 @@ once; a session is its sessionId. Under a pair filter, a subagent transcript
 is read only when the report prints the pair it is charged to or a pair a read
 session launched it under, or when a copy of it is read for that reason; its
 .meta.json is read regardless (--overhead reads every one, #1084). --json prints
-one JSON object per (project, issue) with the transcript files it came from and, under "raw" (#735), its
+one JSON object per (project, issue) with the transcript files it came from and,
+under "raw" (#735), its
 unweighted token counts per message.model and class, main and subagent calls
 together (a call with no model is "(unknown)"; an all-zero model has no entry):
 the weighted sum of raw is total, to rounding.
@@ -1135,7 +1136,7 @@ class Tape:
     the record's own events.
     sub_time: [(toolUseId, TimeAcc)], one per subagent file read, under --time.
     pending: [(path, toolUseId, copy key)], the subagent files listed but not yet read
-             (scan_session(defer=True)); collect() reads or skips each, then empties it.
+             (scan_session(defer=True)); collect() reads or skips each.
     """
     __slots__ = ("events", "dispatched", "subs", "session", "runs", "sub_time", "pending")
 
@@ -1297,14 +1298,15 @@ def _sub_files(path: Path, tape: Tape) -> list[tuple[Path, str | None, tuple[str
     key = session_key(path)
     out = []
     for sub in _transcripts(_subagent_dir(path).rglob("agent-*.jsonl*")):
+        sub_key = session_key(sub)
         try:
-            meta = json.loads((sub.parent / f"{session_key(sub)}.meta.json").read_text(encoding="utf-8"))
+            meta = json.loads((sub.parent / f"{sub_key}.meta.json").read_text(encoding="utf-8"))
         except (OSError, ValueError, RecursionError):
             meta = {}
         tool_use_id = meta.get("toolUseId") if isinstance(meta, dict) else None
         if tool_use_id is None and sub.parent.parent.name == "workflows":
             tool_use_id = tape.runs.get(sub.parent.name)
-        out.append((sub, tool_use_id, (key, session_key(sub))))
+        out.append((sub, tool_use_id, (key, sub_key)))
     return out
 
 
@@ -1358,12 +1360,46 @@ def scan_session(path: Path, seen: set[str], timing: Timing | None = None, skipp
     key = session_key(path)
     tape = scan(load(path, MARKERS + TIME_MARKERS if timing else MARKERS, skipped), seen, timing)
     tape.session = tape.session or key
-    tape.pending = _sub_files(path, tape)
-    if not defer:
-        for sub, tool_use_id, _ in tape.pending:
+    if defer:
+        tape.pending = _sub_files(path, tape)
+    else:
+        for sub, tool_use_id, _ in _sub_files(path, tape):
             _read_sub(sub, tool_use_id, tape, seen, timing, skipped)
-        tape.pending = []
     return tape
+
+
+def _read_pending(tapes: list, replays: list, keep: Callable[[tuple], bool], seen: set[str],
+                  timing: Timing | None, skipped: list | None) -> set:
+    """Read the deferred subagent files collect() keeps; return the launch ids, under timing, of those left unread.
+
+    A file is kept when its own session charges it to a kept pair or any session launched its id under
+    one. Copies load together: files that share a launch id or a copy key form one group, read whole.
+    """
+    load_ids = {i for _, launches, _, _ in replays for i, (pair, _) in launches.items() if keep(pair)}
+    group: dict = {}
+
+    def root(x):
+        while group.setdefault(x, x) != x:
+            x = group[x]
+        return x
+
+    for t, _ in tapes:
+        for _, i, k in t.pending:
+            a, b = root(("key", k)), root(("id", i) if i is not None else ("key", k))
+            if a != b:
+                group[a] = b
+    # #1053: a nested agent's launch is in no main tape's launches, so it is charged to START and read
+    # here only when START is printed; resolve its pair before this decision when #1053 attributes it.
+    load_roots = {root(("key", k)) for (t, _), (_, launches, _, _) in zip(tapes, replays)
+                  for _, i, k in t.pending if keep(launches.get(i, START)[0]) or i in load_ids}
+    present: set = set()
+    for t, _ in tapes:
+        for sub, i, k in t.pending:
+            if root(("key", k)) in load_roots:
+                _read_sub(sub, i, t, seen, timing, skipped)
+            elif timing is not None and i is not None:
+                present.add(i)
+    return present
 
 
 def _typed_names(args: tuple, known: set[str]):
@@ -1574,35 +1610,9 @@ def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | No
             _skipped(p, e, skipped)
     tables = _project_tables()
     known = set(tables).union(*(t.dispatched for t, _ in tapes))
-    replays = [replay(t, known) for t, _ in tapes]
-    present: set = set()
-    if defer:
-        load_ids = {i for _, launches, _, _ in replays for i, (pair, _) in launches.items() if keep(pair)}
-        # #1053: a nested agent's launch is in no main tape's launches, so it is charged to START and read
-        # here only when START is printed; resolve its pair before this decision when #1053 attributes it.
-        want = [[keep(launches.get(i, START)[0]) or i in load_ids for _, i, _ in t.pending]
-                for (t, _), (_, launches, _, _) in zip(tapes, replays)]
-        # Copies load together: files that share a launch id or a copy key form one group, read whole.
-        group: dict = {}
-
-        def root(x):
-            while group.setdefault(x, x) != x:
-                x = group[x]
-            return x
-
-        for t, _ in tapes:
-            for _, i, k in t.pending:
-                a, b = root(("key", k)), root(("id", i) if i is not None else ("key", k))
-                if a != b:
-                    group[a] = b
-        load_roots = {root(("key", k)) for (t, _), w in zip(tapes, want) for (_, _, k), y in zip(t.pending, w) if y}
-        for (t, _), w in zip(tapes, want):
-            for (sub, i, k), y in zip(t.pending, w):
-                if y or root(("key", k)) in load_roots:
-                    _read_sub(sub, i, t, seen, clocks, skipped)
-                elif clocks is not None and i is not None:
-                    present.add(i)
-            t.pending = []
+    # Deferred reads need every replay first; otherwise each session replays in the charge loop, one held at a time.
+    replays = [replay(t, known) for t, _ in tapes] if defer else (replay(t, known) for t, _ in tapes)
+    present = _read_pending(tapes, replays, keep, seen, clocks, skipped) if defer else set()
     pdirs, cache = (project_dirs(tables), {}) if overhead is not None else ([], {})
     # A wait on a launched agent is not main busy when a subagent file under its id was read and is charged
     # through this tape's launches (its records carry the work); a nested agent's file is charged elsewhere.
