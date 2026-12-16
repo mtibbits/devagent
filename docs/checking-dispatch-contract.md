@@ -21,15 +21,17 @@ Per-step deltas each wrapper supplies (nothing else varies):
 | `<SKILL>` | rc-2 fork-prompt skill — `core-improve` / `core-redmr` / `core-preship` |
 | `<INPUTS>` | rung-3 path-packaging list (the artifacts the prompt names) |
 | `<TEMPLATE-RES>` | rung-3 self-resolution clause (potholes / `redteam_mr` / none) |
-| `<CLASS>` | rung-6 `dispatch-lint` class flag (`--class improve --kind <kind>`, with `--prev` for a re-check / `--class redmr` / `--class preship`) |
+| `<CLASS>` | rung-6 `dispatch-lint` class flag (`--class improve --kind <kind>`, with `--prev` for a re-check / `--class redmr --kind <kind>`, with `--prev` for a re-check / `--class preship`) |
 | `<REJECT-SLUG>` | rung-6 rejected-artifact filename slug (`improve` / `redmr` / `preship`) |
 
-**Runs and re-checks (improve, spec §5.2).** A run is one checker report
+**Runs and re-checks (improve and redmr, spec §5.2).** A run is one checker report
 adopted and recorded with `checklist-round.sh … record`; a reject, a crash and
 a failed tier dispatch before its retry are not runs. A re-check is the
 dispatch after a tripped run: the prompt carries `mode: recheck`, and the
 checker reads the fixed plan against the previous run's report and that run's
-saved plan, and reports a ledger of the previous bugs (spec §5.2).
+saved plan, and reports a ledger of the previous bugs (spec §5.2). Redmr's
+re-check reads the fix range against the previous report and ledgers its
+BLOCKING, MAJOR and UNCLASSIFIED findings; its loop is docs/fix-recheck-rounds.md.
 
 ## Dispatch contract
 
@@ -93,7 +95,8 @@ saved plan, and reports a ledger of the previous bugs (spec §5.2).
    everything from disk is exactly what the dispatch exists to enforce (a
    stranded fix, a report/branch divergence, or re-imported author bias is what
    it catches). A re-check names the previous report and the saved plan as
-   paths and pastes neither.
+   paths and pastes neither. A redmr re-check names the previous report and
+   the fix range `<prev_head>..HEAD` the same way.
 
 4. **Mandatory artifact header.** First lines: `context: subagent` (always —
    a fork IS a subagent context; `context: inline` only on the degraded path
@@ -126,6 +129,9 @@ saved plan, and reports a ledger of the previous bugs (spec §5.2).
    re-dispatch ONCE with an explicit "your previous response did no work —
    actually do the work with tools" nudge, and if it FAILs again mark the step
    `[!]` with the lint reason. Never adopt a garbled report as a verdict (the
-   #315 lesson). Inline runs skip the lint (the operator sees the artifact
-   directly), except a step whose `<CLASS>` delta lints its inline reports
-   (improve), which runs it with `inline` as the context.
+   #315 lesson). A lint reject and its re-dispatch are not a run (spec §5.2)
+   and record nothing. Lint exit 2 is a usage error: stop and show stderr,
+   with no archive, no re-dispatch and no `[!]`. Inline runs skip the lint
+   (the operator sees the artifact directly), except a step whose `<CLASS>`
+   delta lints its inline reports (improve, redmr), which runs it with
+   `inline` as the context.

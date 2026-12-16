@@ -32,7 +32,18 @@
 # report (resolved or open, once each) and N<j> for each NEW blocking finding;
 # new Important and Minor findings stay in the body and are not ledgered. Known
 # limit: a must-fix finding written under a "0 blocking" count goes unseen.
-# --class redmr and --class preship keep the four verdict signals (#405).
+# --class redmr (#930) takes --kind and --prev as review does. It requires
+# exactly one count line, inside ## Summary, "<B> blocking, <M> major, <m> minor,
+# <I> info"; every ### heading under ## Findings is a tagged finding,
+# [BLOCKING|MAJOR|MINOR|INFO|UNCLASSIFIED], or ### Chain analysis or ### Gut
+# check, which count for nothing; the BLOCKING headings equal B and the MAJOR
+# ones M. U counts the UNCLASSIFIED headings, which are not in the count line.
+# A re-check's ## Previous findings ledger numbers the --prev report's BLOCKING,
+# then MAJOR, then UNCLASSIFIED headings P1.., each resolved or open with its
+# severity kept (an UNCLASSIFIED one takes any), and N<j> new blocking, major
+# or unclassified; B, M and U are open plus new of each. On PASS it prints
+# blocking=<B> major=<M> unclassified=<U>.
+# --class preship keeps the four verdict signals (#405).
 set -euo pipefail
 
 DEVAGENT_ROOT="${DEVAGENT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
@@ -72,7 +83,7 @@ case "$expected_context" in subagent|inline) ;; *) _usage "expected-context must
 if [ "$have_class" = 1 ]; then
   case "$class" in review|redmr|preship|improve) ;; *) _usage "--class is one of review, redmr, preship and improve" ;; esac
 fi
-if [ "$class" = improve ] || [ "$class" = review ]; then
+if [ "$class" = improve ] || [ "$class" = review ] || [ "$class" = redmr ]; then
   [ -n "$kind" ] || _usage "--class $class takes --kind full|recheck"
   case "$kind" in full|recheck) ;; *) _usage "--kind is full or recheck" ;; esac
   if [ "$kind" = recheck ]; then
@@ -82,7 +93,7 @@ if [ "$class" = improve ] || [ "$class" = review ]; then
     [ -z "$prev" ] || _usage "--prev is for --kind recheck only"
   fi
 else
-  [ -z "$kind" ] && [ -z "$prev" ] || _usage "--kind and --prev are for --class improve and review only"
+  [ -z "$kind" ] && [ -z "$prev" ] || _usage "--kind and --prev are for --class improve, review and redmr only"
 fi
 
 # Fail-closed: an unreadable/absent/empty file is a reject, not a pass.
@@ -146,8 +157,8 @@ distinct="${_body_stats##* }"
 [ "${distinct:-0}" -ge 5 ] \
   || _reject "body has ${distinct:-0} distinct substantive lines (need ≥5 — a garbled/relayed report)"
 
-# A verdict SIGNAL is required for the redmr and preship classes (#405); the
-# review class requires its count line instead (#930, below). The house skills
+# A verdict SIGNAL is required for the preship class (#405); the review and
+# redmr classes require their count lines instead (#930, below). The house skills
 # emit different-but-legitimate shapes: preship writes per-criterion PASS/FAIL;
 # redmr's mandated Summary is the count line "B blocking, M major, m minor, I info"
 # (core-redmr §; no SHIP token); review uses a "## Blocking" section header (or an
@@ -158,7 +169,7 @@ distinct="${_body_stats##* }"
 # redmr's bracketed `### [BLOCKING]` finding header; the `Verdict:` pattern is
 # line-anchored so it does not match mid-prose.
 case "$class" in
-  redmr|preship)
+  preship)
     if grep -Eq '\b(SHIP|SHIP-WITH-NITS|FIX-BEFORE-SHIP|NO-SHIP|PASS|FAIL)\b' "$artifact" \
        || grep -Eq '[0-9]+[[:space:]]+blocking\b' "$artifact" \
        || grep -Eq '^#{1,6}[[:space:]]+Blocking\b' "$artifact" \
@@ -180,6 +191,9 @@ LEDGER_RE='^- (P[1-9][0-9]{0,3}: (resolved|open)|N[1-9][0-9]{0,3}: new)( .*)?$'
 FENCE_RE='^[[:space:]]*(```|~~~)'
 ITEM_RE='^([-*]|[0-9]+\.) '
 REVIEW_COUNT_RE='^([0-9]{1,4}) blocking(, .*)?$'
+REDMR_COUNT_RE='^([0-9]{1,4}) blocking, ([0-9]{1,4}) major, ([0-9]{1,4}) minor, ([0-9]{1,4}) info$'
+REDMR_HEAD_RE='^### \[(BLOCKING|MAJOR|MINOR|INFO|UNCLASSIFIED)\] .'
+REDMR_LEDGER_RE='^- (P[1-9][0-9]{0,3}: (resolved|open (blocking|major|minor))|N[1-9][0-9]{0,3}: new (blocking|major|unclassified))( .*)?$'
 
 # _unfenced <file>: UNFENCED holds <file>'s lines outside fences, CR removed,
 # in order; the fence lines themselves are dropped. Shared by every class that
@@ -287,6 +301,96 @@ _ledger() {
   (( b == open + new )) || _reject "the count line says $b $noun, but the ledger has $open open and $new new"
 }
 
+# _redmr_scan <file>: one pass over <file>'s unfenced lines (#930). Sets
+#   RED_COUNTS  count lines inside a ## Summary section; RED_OUTSIDE elsewhere
+#   RED_B RED_M the B and M of the last Summary count line
+#   RED_HB RED_HM RED_HU  the [BLOCKING], [MAJOR] and [UNCLASSIFIED] headings
+#               under ## Findings, in report order in RED_PSEV (b, m, u)
+#   RED_BAD     the first other ### heading under ## Findings, or empty
+#   RED_LEDGERS the number of ## Previous findings sections; LEDGER their lines
+# ### Chain analysis and ### Gut check (templates/redteam_mr.md) count for nothing.
+_redmr_scan() {
+  local LC_ALL=C line sec=""
+  RED_COUNTS=0 RED_OUTSIDE=0 RED_B="" RED_M="" RED_HB=0 RED_HM=0 RED_HU=0 RED_BAD="" RED_LEDGERS=0
+  LEDGER=()
+  _unfenced "$1" || return 1
+  for line in "${UNFENCED[@]}"; do
+    if [[ "$line" == '## '* ]]; then
+      sec=""
+      case "$line" in
+        '## Summary') sec=summary ;;
+        '## Findings') sec=findings ;;
+        '## Previous findings') sec=ledger RED_LEDGERS=$(( RED_LEDGERS + 1 )) ;;
+      esac
+      continue
+    fi
+    if [[ "$line" == '### '* ]]; then
+      if [[ "$sec" == findings ]]; then
+        if [[ "$line" =~ $REDMR_HEAD_RE ]]; then
+          case "${BASH_REMATCH[1]}" in
+            BLOCKING) RED_HB=$(( RED_HB + 1 )) ;;
+            MAJOR) RED_HM=$(( RED_HM + 1 )) ;;
+            UNCLASSIFIED) RED_HU=$(( RED_HU + 1 )) ;;
+          esac
+        elif [[ "$line" != '### Chain analysis' && "$line" != '### Gut check' && -z "$RED_BAD" ]]; then
+          RED_BAD="$line"
+        fi
+      elif [[ "$sec" == ledger ]]; then
+        sec=""
+      fi
+      continue
+    fi
+    if [[ "$line" =~ $REDMR_COUNT_RE ]]; then
+      if [[ "$sec" == summary ]]; then
+        RED_COUNTS=$(( RED_COUNTS + 1 )) RED_B=$(( 10#${BASH_REMATCH[1]} )) RED_M=$(( 10#${BASH_REMATCH[2]} ))
+      else
+        RED_OUTSIDE=$(( RED_OUTSIDE + 1 ))
+      fi
+      continue
+    fi
+    if [[ "$sec" == ledger && "$line" == *[![:space:]]* ]]; then LEDGER+=("$line"); fi
+  done
+}
+
+# _redmr_ledger <B> <M> <U> <Bprev> <Mprev> <Uprev>: the re-check ledger over
+# LEDGER. P1..P<Bprev> are the previous BLOCKING findings, the next <Mprev> its
+# MAJOR ones, the last <Uprev> its UNCLASSIFIED ones; each is listed once,
+# resolved or open, an open one with its own severity (an UNCLASSIFIED one
+# with any). N1..N<n> are new, with no gap. B, M and U are open plus new.
+_redmr_ledger() {
+  local LC_ALL=C b="$1" m="$2" u="$3" pb="$4" pm="$5" pu="$6" l id num sev want
+  local ob=0 om=0 nb=0 nm=0 nu=0 new=0 maxn=0 owed=$(( $4 + $5 + $6 ))
+  local -A seen_p=() seen_n=()
+  for l in "${LEDGER[@]+"${LEDGER[@]}"}"; do
+    [[ "$l" =~ $REDMR_LEDGER_RE ]] || _reject "## Previous findings: not a ledger line: '$l'"
+    id="${l#- }" id="${id%%:*}"
+    num=$(( 10#${id:1} ))
+    if [[ "$id" == P* ]]; then
+      (( num <= owed )) || _reject "## Previous findings: $id is not one of the previous report's $owed BLOCKING, MAJOR and UNCLASSIFIED findings"
+      [[ -z "${seen_p[$num]:-}" ]] || _reject "## Previous findings: $id is listed twice"
+      seen_p[$num]=1
+      sev="${BASH_REMATCH[3]}"
+      if [[ -n "$sev" ]]; then
+        if (( num <= pb )); then want=blocking; elif (( num <= pb + pm )); then want=major; else want=""; fi
+        [[ -z "$want" || "$sev" == "$want" ]] \
+          || _reject "## Previous findings: $id was $want; an open finding keeps its severity (it says $sev)"
+        case "$sev" in blocking) ob=$(( ob + 1 )) ;; major) om=$(( om + 1 )) ;; esac
+      fi
+    else
+      [[ -z "${seen_n[$num]:-}" ]] || _reject "## Previous findings: $id is listed twice"
+      seen_n[$num]=1 new=$(( new + 1 ))
+      if (( num > maxn )); then maxn=$num; fi
+      case "${BASH_REMATCH[4]}" in blocking) nb=$(( nb + 1 )) ;; major) nm=$(( nm + 1 )) ;; unclassified) nu=$(( nu + 1 )) ;; esac
+    fi
+  done
+  (( ${#seen_p[@]} == owed )) \
+    || _reject "## Previous findings names ${#seen_p[@]} of the previous report's $owed BLOCKING, MAJOR and UNCLASSIFIED findings; each is called resolved or open once"
+  (( maxn == new )) || _reject "## Previous findings: the N ids are not N1..N$new"
+  (( b == ob + nb )) || _reject "the count line says $b blocking, but the ledger has $ob open and $nb new"
+  (( m == om + nm )) || _reject "the count line says $m major, but the ledger has $om open and $nm new"
+  (( u == nu )) || _reject "the report has $u [UNCLASSIFIED] headings, but the ledger has $nu new unclassified"
+}
+
 case "$class" in
   improve)
     _improve_scan "$artifact" || _reject "artifact cannot be read"
@@ -328,6 +432,29 @@ case "$class" in
     fi
     echo "dispatch-lint: PASS ($artifact)" >&2
     printf 'blocking=%s\n' "$blocking"
+    exit 0
+    ;;
+  redmr)
+    _redmr_scan "$artifact" || _reject "artifact cannot be read"
+    [ "$RED_COUNTS" -eq 1 ] && [ "$RED_OUTSIDE" -eq 0 ] \
+      || _reject "--class redmr needs exactly one count line '<B> blocking, <M> major, <m> minor, <I> info' inside ## Summary and none elsewhere (found $RED_COUNTS inside, $RED_OUTSIDE outside)"
+    [ -z "$RED_BAD" ] \
+      || _reject "under ## Findings every ### heading is a tagged finding ([BLOCKING], [MAJOR], [MINOR], [INFO] or [UNCLASSIFIED]); this one is not: '$RED_BAD'"
+    [ "$RED_HB" -eq "$RED_B" ] || _reject "the count line says $RED_B blocking but ## Findings holds $RED_HB [BLOCKING] headings"
+    [ "$RED_HM" -eq "$RED_M" ] || _reject "the count line says $RED_M major but ## Findings holds $RED_HM [MAJOR] headings"
+    blocking="$RED_B" major="$RED_M" unclassified="$RED_HU"
+    if [ "$kind" = recheck ]; then
+      [ "$RED_LEDGERS" -eq 1 ] \
+        || _reject "a re-check carries exactly one ## Previous findings section (found $RED_LEDGERS)"
+      ledger=("${LEDGER[@]+"${LEDGER[@]}"}")
+      _redmr_scan "$prev" || _reject "--prev cannot be read"
+      [ "$RED_COUNTS" -eq 1 ] && [ -z "$RED_BAD" ] \
+        || _reject "--prev ($prev) has no single Summary count line or has an untagged finding heading, so its findings cannot be numbered"
+      LEDGER=("${ledger[@]+"${ledger[@]}"}")
+      _redmr_ledger "$blocking" "$major" "$unclassified" "$RED_HB" "$RED_HM" "$RED_HU"
+    fi
+    echo "dispatch-lint: PASS ($artifact)" >&2
+    printf 'blocking=%s major=%s unclassified=%s\n' "$blocking" "$major" "$unclassified"
     exit 0
     ;;
 esac

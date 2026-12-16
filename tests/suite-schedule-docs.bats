@@ -171,7 +171,7 @@ RED_LOG='bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" "$ISSUE_DIR" redm
     _rhas "$(tr -s '[:space:]' ' ' <<< "$r7a")" 'deferred as `commands/review.md` item 6b says'
 }
 
-@test "#1265 redmr: a red final run stops step 16 with its own line" {
+@test "#1265 redmr: a red final run is a round (#930) with its own line" {
     _has "$ROOT/commands/redmr.md" "$RED_LOG"
     msg='final suite run red at <sha7> (<counts>); step 16 not advanced'
     run grep -qE '[0-9]+[[:space:]]+blocking' <<< "$msg"
@@ -179,7 +179,7 @@ RED_LOG='bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" "$ISSUE_DIR" redm
     [[ "$msg" != *blocking* ]]
     r="$(_region "$ROOT/commands/redmr.md" '7b. ' '## Dispatch contract')"
     flat="$(tr -s '[:space:]' ' ' <<< "$r")"
-    _rhas "$flat" 'failed_redteam' '/devagent:stuck' '#930'
+    _rhas "$flat" 'failed_redteam' '/devagent:stuck' '#930' 'record --tripped'
 }
 
 @test "#1265 redmr: skipping runs 6a's procedure" {

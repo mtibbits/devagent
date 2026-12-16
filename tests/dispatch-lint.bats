@@ -73,7 +73,7 @@ _body() { printf '# Report\n## Section\n- point one\n- point two\n- point three\
     # redmr's mandated Summary count line (no SHIP token) — the 41/79 false-FAIL class.
     { echo 'context: subagent'; echo 'model: inherit'; _body
       echo '## Summary'; echo '0 blocking, 0 major, 1 minor, 3 info'; } > "$D/redmr-count.md"
-    run LINT "$D/redmr-count.md" subagent --class redmr
+    run LINT "$D/redmr-count.md" subagent --class redmr --kind full
     [ "$status" -eq 0 ]
 
     # review's "## Blocking" section header alone no longer passes (#930): the
@@ -85,15 +85,15 @@ _body() { printf '# Report\n## Section\n- point one\n- point two\n- point three\
 
     # A body with NONE of the four verdict signals still FAILs (guard the guard).
     { echo 'context: subagent'; echo 'model: opus'; _body; } > "$D/nosignal.md"
-    run LINT "$D/nosignal.md" subagent --class redmr
-    [ "$status" -ne 0 ]
+    run LINT "$D/nosignal.md" subagent --class redmr --kind full
+    [ "$status" -eq 1 ]
 
     # The '## Blocking' accept must NOT be triggered by redmr's bracketed finding
     # header alone — a bracketed-only body with no count line still FAILs.
     { echo 'context: subagent'; echo 'model: inherit'; _body
       echo '### [BLOCKING] something'; } > "$D/bracketed.md"
-    run LINT "$D/bracketed.md" subagent --class redmr
-    [ "$status" -ne 0 ]
+    run LINT "$D/bracketed.md" subagent --class redmr --kind full
+    [ "$status" -eq 1 ]
 }
 
 @test "dispatch-lint: unreadable/absent artifact → FAIL (fail-closed) (#360)" {
@@ -133,7 +133,7 @@ _body() { printf '# Report\n## Section\n- point one\n- point two\n- point three\
 
     { echo 'context: subagent'; echo 'model: agent-default (redteam-reviewer)'; _body
       echo '## Summary'; echo '0 blocking, 0 major, 1 minor, 3 info'; } > "$D/redmr.md"
-    run LINT "$D/redmr.md" subagent --class redmr
+    run LINT "$D/redmr.md" subagent --class redmr --kind full
     [ "$status" -eq 0 ] || { echo "redmr class rejected -- $output" >&2; false; }
 }
 
@@ -167,7 +167,7 @@ _body() { printf '# Report\n## Section\n- point one\n- point two\n- point three\
 
     { echo 'context: subagent'; echo 'model: inherit (per-issue)'; _body
       echo '## Summary'; echo '0 blocking, 0 major, 0 minor, 0 info'; } > "$D/r.md"
-    run LINT "$D/r.md" subagent --class redmr
+    run LINT "$D/r.md" subagent --class redmr --kind full
     [ "$status" -eq 0 ] || { echo "redmr class rejected -- $output" >&2; false; }
 }
 
@@ -517,9 +517,9 @@ _rrecheck() { run --separate-stderr LINT "$D/r.md" subagent --class review --kin
     [[ "$stderr" == *prev* ]]
 }
 
-@test "class redmr and class preship keep the four signals (#930)" {
+@test "class preship keeps the four signals (#930)" {
     local cls s
-    for cls in redmr preship; do
+    for cls in preship; do
         for s in 'Verdict: PASS' '## Blocking' 'FAIL' '0 blocking, 0 major, 0 minor, 0 info'; do
             { echo 'context: subagent'; echo 'model: opus'; _body; echo "$s"; } > "$D/a.md"
             run --separate-stderr LINT "$D/a.md" subagent --class "$cls"
@@ -537,4 +537,121 @@ _rrecheck() { run --separate-stderr LINT "$D/r.md" subagent --class review --kin
     _rrecheck
     [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; false; }
     [ "$output" = "blocking=1" ]
+}
+
+# ---- #930: --class redmr (the Summary count line and the tagged headings) and
+# --kind recheck (the ledger owes BLOCKING, MAJOR and UNCLASSIFIED). On PASS it
+# prints blocking=<B> major=<M> unclassified=<U>.
+
+# _red <ctx> <Summary line> <finding heading>...: a redmr report.
+_red() {
+    local ctx="$1" count="$2" h; shift 2
+    printf 'context: %s\nmodel: fable (per-issue)\n\n# Red-team review — 2026-12-15\n\n## Summary\n%s\n\n## Findings\n' "$ctx" "$count"
+    for h in "$@"; do printf '%s\nevidence: scripts/x.sh:1, the quoted line\n\n' "$h"; done
+    printf '## Chain analysis\nNo two findings combine.\n'
+}
+_mcheck() { run --separate-stderr LINT "$D/r.md" subagent --class redmr --kind full; }
+
+@test "class redmr: the Summary count line is required and must equal the tagged headings (#930)" {
+    local ctx
+    for ctx in subagent inline; do
+        _red "$ctx" '1 blocking, 1 major, 0 minor, 0 info' '### [BLOCKING] a guard runs late' '### [MAJOR] a message misleads' > "$D/r.md"
+        run --separate-stderr LINT "$D/r.md" "$ctx" --class redmr --kind full
+        [ "$status" -eq 0 ] || { echo "$ctx: rc=$status err=$stderr" >&2; false; }
+        [ "$output" = "blocking=1 major=1 unclassified=0" ]
+    done
+    _red subagent 'Nothing blocks.' > "$D/r.md"
+    _mcheck; _rej                                                       # no count line
+    { _red subagent 'Nothing blocks.'; echo '0 blocking, 0 major, 0 minor, 0 info'; } > "$D/r.md"
+    _mcheck; _rej                                                       # outside Summary
+    _red subagent 'Summary: 0 blocking, 0 major, 1 minor, 2 info.' > "$D/r.md"
+    _mcheck; _rej                                                       # prose, not the line
+    _red subagent '2 blocking, 0 major, 0 minor, 0 info' '### [BLOCKING] one' > "$D/r.md"
+    _mcheck; _rej; [[ "$stderr" == *BLOCKING* ]]                        # B one above
+    _red subagent '0 blocking, 0 major, 0 minor, 0 info' '### [BLOCKING] one' > "$D/r.md"
+    _mcheck; _rej                                                       # B one below
+    _red subagent '0 blocking, 2 major, 0 minor, 0 info' '### [MAJOR] one' > "$D/r.md"
+    _mcheck; _rej; [[ "$stderr" == *MAJOR* ]]                           # M one above
+    _red subagent '0 blocking, 0 major, 0 minor, 0 info' '### [MAJOR] one' > "$D/r.md"
+    _mcheck; _rej                                                       # M one below
+}
+
+@test "class redmr: [UNCLASSIFIED] is counted apart; any other ### heading under Findings is rejected and named; --kind is mandatory (#930)" {
+    _red subagent '1 blocking, 0 major, 0 minor, 0 info' '### [BLOCKING] a' '### [UNCLASSIFIED] cannot tell' > "$D/r.md"
+    _mcheck
+    [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; false; }
+    [ "$output" = "blocking=1 major=0 unclassified=1" ]
+    _red subagent '0 blocking, 0 major, 0 minor, 0 info' '### A finding with no tag' > "$D/r.md"
+    _mcheck; _rej
+    [[ "$stderr" == *"### A finding with no tag"* ]]
+    _red subagent '1 blocking, 0 major, 0 minor, 0 info' '### [blocking] lower case' > "$D/r.md"
+    _mcheck; _rej
+    local leg
+    for leg in "--class redmr" "--class redmr --kind recheck" "--class redmr --kind full --prev $D/r.md" "--class redmr --prev $D/r.md"; do
+        # shellcheck disable=SC2086  # the leg's words
+        run --separate-stderr LINT "$D/r.md" subagent $leg
+        [ "$status" -eq 2 ] || { echo "[$leg]: rc=$status err=$stderr" >&2; false; }
+        [ -z "$output" ]
+    done
+}
+
+@test "class redmr: Gut check and Chain analysis headings are not findings (#930)" {
+    _red subagent '0 blocking, 1 major, 0 minor, 0 info' '### Gut check' '### [MAJOR] one' '### Chain analysis' > "$D/r.md"
+    _mcheck
+    [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; false; }
+    [ "$output" = "blocking=0 major=1 unclassified=0" ]
+}
+
+# _mprev: a previous redmr report: P1 BLOCKING, P2 MAJOR, P3 UNCLASSIFIED (the
+# P order: BLOCKING, then MAJOR, then UNCLASSIFIED, each in report order).
+_mprev() { _red subagent '1 blocking, 1 major, 0 minor, 0 info' '### [MAJOR] p2' '### [UNCLASSIFIED] p3' '### [BLOCKING] p1' > "$D/prev.md"; }
+# _mre <count line> <headings, comma-free, | separated> <ledger line>...
+_mre() {
+    local count="$1" heads="$2" h; shift 2
+    { printf 'context: subagent\nmodel: fable\n\n# Red-team re-check\n\n## Summary\n%s\n\n## Previous findings\n' "$count"
+      printf '%s\n' "$@"
+      printf '\n## Findings\n'
+      IFS='|' read -ra hs <<< "$heads"
+      for h in "${hs[@]}"; do [ -z "$h" ] || printf '%s\nevidence: the quoted line\n\n' "$h"; done
+      printf '## Chain analysis\nNone.\n'; } > "$D/r.md"
+}
+_mrecheck() { run --separate-stderr LINT "$D/r.md" subagent --class redmr --kind recheck --prev "$D/prev.md"; }
+
+@test "recheck redmr: MAJOR and UNCLASSIFIED are owed too; a lowered severity, a gap in N, or counts that differ from open plus new are rejected (#930)" {
+    _mprev
+    _mre '1 blocking, 1 major, 1 minor, 0 info' '### [BLOCKING] n1|### [MAJOR] p2|### [MINOR] p3' \
+        '- P1: resolved by 1a2b3c4' '- P2: open major - still misleads' '- P3: open minor - classed by answer 04' '- N1: new blocking - the fix quotes nothing'
+    _mrecheck
+    [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; false; }
+    [ "$output" = "blocking=1 major=1 unclassified=0" ]
+    _mre '0 blocking, 0 major, 0 minor, 0 info' '### [UNCLASSIFIED] n1' '- P1: resolved' '- P2: resolved' '- P3: resolved by answer 04' '- N1: new unclassified'
+    _mrecheck
+    [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; false; }
+    [ "$output" = "blocking=0 major=0 unclassified=1" ]
+    _mre '0 blocking, 0 major, 0 minor, 0 info' '' '- P1: resolved' '- P3: resolved'
+    _mrecheck; _rej                                                     # P2, a MAJOR, left out
+    _mre '0 blocking, 0 major, 0 minor, 0 info' '' '- P1: resolved' '- P2: resolved'
+    _mrecheck; _rej                                                     # P3, the UNCLASSIFIED, left out
+    _mre '0 blocking, 1 major, 0 minor, 0 info' '### [MAJOR] p1' '- P1: open major' '- P2: resolved' '- P3: resolved'
+    _mrecheck; _rej; [[ "$stderr" == *P1* ]]                            # a BLOCKING lowered to major
+    _mre '0 blocking, 0 major, 1 minor, 0 info' '### [MINOR] p2' '- P1: resolved' '- P2: open minor' '- P3: resolved'
+    _mrecheck; _rej                                                     # a MAJOR lowered to minor
+    _mre '0 blocking, 0 major, 0 minor, 0 info' '' '- P1: open' '- P2: resolved' '- P3: resolved'
+    _mrecheck; _rej                                                     # an open finding with no severity
+    _mre '2 blocking, 0 major, 0 minor, 0 info' '### [BLOCKING] a|### [BLOCKING] b' '- P1: resolved' '- P2: resolved' '- P3: resolved' '- N1: new blocking' '- N3: new blocking'
+    _mrecheck; _rej                                                     # a gap in the N ids
+    _mre '1 blocking, 0 major, 0 minor, 0 info' '### [BLOCKING] a' '- P1: resolved' '- P2: open major' '- P3: resolved' '- N1: new blocking'
+    _mrecheck; _rej                                                     # M is 0, the ledger has 1 open major
+    _mre '0 blocking, 0 major, 0 minor, 0 info' '### [UNCLASSIFIED] a' '- P1: resolved' '- P2: resolved' '- P3: resolved'
+    _mrecheck; _rej                                                     # U is 1, the ledger has no new unclassified
+    _red subagent '0 blocking, 0 major, 0 minor, 0 info' > "$D/r.md"
+    _mrecheck; _rej                                                     # no ledger
+}
+
+@test "recheck redmr: an empty ledger passes when nothing is owed or new (#930)" {
+    _red subagent '0 blocking, 0 major, 1 minor, 0 info' '### [MINOR] a nit' > "$D/prev.md"
+    _mre '0 blocking, 0 major, 0 minor, 0 info' ''
+    _mrecheck
+    [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; false; }
+    [ "$output" = "blocking=0 major=0 unclassified=0" ]
 }

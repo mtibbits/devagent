@@ -20,13 +20,13 @@
 #
 #   file                          body   floor  ceiling
 #   agents/preship-verifier.md   10034   5000  12600   (re-pinned by #1097: rule 1a, a criterion a required CI check meets; floor 50 %, ceiling 126 %)
-#   agents/redteam-reviewer.md    5407   2600   6800
+#   agents/redteam-reviewer.md    8291   4150  10450   (re-pinned by #930: the [UNCLASSIFIED] tag, ## Chain analysis and the ## Re-check brief with its example; 5,407 before; floor 50 %, ceiling 126 %)
 #   agents/plan-improver.md       8515   4200  10700   (re-pinned by #929: the re-check brief and its ledger form; 6,130 before; floor 50 %, ceiling 126 %)
 #   agents/branch-reviewer.md     2265   1130   2860   (re-pinned by #930: the ## Re-check brief and its ledger example; 1,013 at #1222; floor 50 %, ceiling 126 %)
 #   agents/plan-drafter.md         753    250    830   (#1221: a pointer body; the ceiling keeps it one; 541 until redmr; re-pinned by #1265: one standing rule)
 #   commands/preship.md          15185   7600  19100   (re-pinned by #1098: the shared bare-number LEAD on top of #1287's preship verdict record; 11,763 at #1122; floor 50 %, ceiling 126 %)
 #   commands/review.md           14410   7200  18200   (added by #930: the pointer to docs/fix-recheck-rounds.md, its deltas, the re-check dispatch and 5a's lint; 11,879 before; floor 50 %, ceiling 126 %)
-#   commands/redmr.md             9133   4500  11500   (re-pinned by #1265: item 7b, the final suite run under final-head, on top of #1098's bare-number LEAD; 8,643 before the merge; floor 50 %, ceiling 126 %)
+#   commands/redmr.md            12374   6200  15600   (re-pinned by #930: the pointer to docs/fix-recheck-rounds.md, its deltas and 7b's red-run round, on top of #1265's item 7b; 9,133 before; floor 50 %, ceiling 126 %)
 #   commands/improve.md          15257   7600  19200   (re-pinned by #929: the fix-and-recheck loop, its two questions, the answers and the per-exit handoff replace the two halts; pointers to spec §5.2 and operator-questions.md carry the mechanics; 8,368 before; floor 50 %, ceiling 126 %)
 #   skills/capture/SKILL.md       4453   2100   5400   (re-pinned by #1101: Propose model tiers)
 #   skills/ship/SKILL.md          3389   1700   4300   (re-pinned by #1098: the bare-number sentence; 2,981 before; floor 50 %, ceiling 126 %)
@@ -41,13 +41,13 @@ REPO="${BATS_TEST_DIRNAME}/.."
 # commands are thin, most skills are not per-invocation prompts).
 _ROWS=(
   "agents/preship-verifier.md:5000:12600"
-  "agents/redteam-reviewer.md:2600:6800"
+  "agents/redteam-reviewer.md:4150:10450"
   "agents/plan-improver.md:4200:10700"
   "agents/branch-reviewer.md:1130:2860"
   "agents/plan-drafter.md:250:830"
   "commands/preship.md:7600:19100"
   "commands/review.md:7200:18200"
-  "commands/redmr.md:4500:11500"
+  "commands/redmr.md:6200:15600"
   "commands/improve.md:7600:19200"
   "skills/capture/SKILL.md:2100:5400"
   "skills/ship/SKILL.md:1700:4300"
