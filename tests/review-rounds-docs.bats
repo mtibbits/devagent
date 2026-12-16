@@ -327,7 +327,7 @@ SPEC930="$R/docs/specs/2026-05-19-devagent-plugin-design.md"
   for t in 'review-run<N>.md' 'redmr-run<N>.md' 'ignored by all three loops' 'final suite red' '--class review' '--class redmr'; do
     grep -qF -- "$t" <<< "$s" || { echo "5.2 lacks: $t" >&2; return 1; }
   done
-  ! grep -qF 'arrive with #930' <<< "$s"
+  if grep -qF 'arrive with #930' <<< "$s"; then echo "5.2 still says the loops arrive with #930" >&2; return 1; fi
   r15="$(grep -E '^\| 15 \| ' "$SPEC930" | head -1)"
   r16="$(grep -E '^\| 16 \| ' "$SPEC930" | head -1)"
   for r in "$r15" "$r16"; do
@@ -349,7 +349,7 @@ SPEC930="$R/docs/specs/2026-05-19-devagent-plugin-design.md"
   local REQ="$R/docs/requirements.md" f n
   _fr() { awk -v id="$1" '$0 ~ "^- "id":" {on=1; print; next} on && /^- FR-|^#/{exit} on' "$REQ" | tr -s '[:space:]' ' '; }
   f="$(_fr FR-124)"
-  ! grep -qF 'Shipped in part' <<< "$f"
+  if grep -qF 'Shipped in part' <<< "$f"; then echo "FR-124 still says Shipped in part" >&2; return 1; fi
   grep -qF '#929' <<< "$f" && grep -qF '#930' <<< "$f"
   grep -qF '#930' <<< "$(_fr FR-123)"
   for n in FR-34 FR-35; do grep -qF 'rounds' <<< "$(_fr "$n")" || { echo "$n lacks rounds" >&2; return 1; }; done
