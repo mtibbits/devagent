@@ -119,6 +119,19 @@ lines() { local n=0; [ -z "$1" ] || n="$(printf '%s\n' "$1" | grep -c '')" || tr
 held_lines() { local n=0; [ ! -f "$LOG" ] || n="$(grep -c '^held'"$T" "$LOG")" || true; echo "$n"; }
 beat_pid() { sed -n 's/^beat-child //p' "$TRACE" 2>/dev/null | tail -n 1; }
 has_beat_pid() { [ -n "$(beat_pid)" ]; }
+# stop_orphan_beat — #1275: after its holder is SIGKILLed, the last beat child
+# lives on by design until its next beat (30 s here). Check that it is alive and
+# is the slot's (its cmdline names suite-slot.sh), then stop it with TERM, whose
+# trap ends its sleep; teardown's kill -9 would leave that sleep running.
+stop_orphan_beat() {
+  local b
+  b="$(beat_pid)"
+  [ -n "$b" ]
+  alive "$b"
+  tr '\0' ' ' <"/proc/$b/cmdline" | grep -q 'suite-slot\.sh'
+  kill -TERM "$b"
+  wait_for 3 eval '! alive '"$b"
+}
 env_field() { printf '%s' "$(uname -s)${WSL_DISTRO_NAME:+/$WSL_DISTRO_NAME}"; }
 
 # hold_fixture — a hand-made holder whose beat a background loop rewrites
@@ -516,6 +529,7 @@ has_waiting() { [ "$(waiting_lines)" -ge "${1:-1}" ]; }
   [ "$el" -lt 5000 ]
   [ -d "$LOCK" ]                       # SIGKILL leaves the slot held
   [ "$(grep -c '^beat-child ' "$TRACE")" -eq 2 ]
+  stop_orphan_beat
 }
 
 @test "fd: a nested bats test whose command SIGKILLs the wrapper finishes under 10 s" {
@@ -536,14 +550,7 @@ EOF
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   [ "$el" -lt 10000 ]
   [ -n "$(beat_pid)" ]
-  # #1275: the orphaned beat child is alive by design (it sees the dead holder at
-  # its next 30 s beat). Identify it, then stop it with TERM, whose trap ends its
-  # sleep; teardown's kill -9 would leave that sleep running for up to 30 s.
-  local b; b="$(beat_pid)"
-  alive "$b"
-  tr '\0' ' ' <"/proc/$b/cmdline" | grep -q 'suite-slot\.sh'
-  kill -TERM "$b"
-  wait_for 3 eval '! alive '"$b"
+  stop_orphan_beat
 }
 
 # ---- the beat child through a transient I/O error (H3) ----
