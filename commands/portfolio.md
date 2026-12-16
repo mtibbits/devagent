@@ -81,9 +81,9 @@ rows (`dep_skipped`), dependency cycles (`dep_cycle`), parents marked done
 with pending leaves under them (`parent_done_leaf_pending`), duplicate issues,
 unparseable estimates, unknown or unreadable metadata, lines shaped like nodes
 that are not nodes, parser warnings, and an actuals file that could not be
-used (`actuals_unavailable`, one per project, whose `cause` says why), and a devagent state file that
-could not be read (`state_unreadable`, one per project). The kinds are listed in the
-schema doc's "Report kinds" table.
+used (`actuals_unavailable`, one per project, whose `cause` says why), and a
+devagent state file that could not be read (`state_unreadable`, one per
+project). The kinds are listed in the schema doc's "Report kinds" table.
 
 ## Ready leaves (`--ready`)
 

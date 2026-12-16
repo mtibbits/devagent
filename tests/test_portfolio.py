@@ -714,6 +714,15 @@ def test_i18_catches_actuals_unavailable_emitted_without_cause(tmp_path, monkeyp
     assert not out.exists()
 
 
+def test_i18_floor_is_the_minor_that_added_cause():
+    """Red-team: I18's floor is the first schema-history snapshot that declares
+    parse_report[].cause, so a re-bump cannot move one without the other."""
+    hist = Path(__file__).resolve().parent / "fixtures" / "portfolio" / "schema-history"
+    snaps = sorted((pf.pc.parse_version(p.stem), p) for p in hist.glob("*.json"))
+    first = next(v for v, p in snaps if "parse_report[].cause" in pf.pc.inventory(pf.pc.load_schema(p)))
+    assert first == (1, pf.ACTUALS_CAUSE_MINOR)
+
+
 def test_i16_duplicate_id_reports_without_raising():
     d = _example()
     _computed(_nset("n9", "id", "n1"))(d)

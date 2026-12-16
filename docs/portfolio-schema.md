@@ -292,9 +292,10 @@ actuals document `scripts/actuals.sh` builds (`commands/actuals.md`). The
 producer copies the file's objects unchanged and never computes a figure. Each
 is null when the file is missing, unreadable, not a usable actuals document, or
 more than 7 days older than this document; an `actuals_unavailable` report
-entry per project then says which, in its `cause` field from 1.6 (below). All three are absent when the producer was
-not given the file (`portfolio.sh ready` builds without it). A slot whose
-issue the file has no row for is null too.
+entry per project then says which, in its `cause` field from 1.6 (below).
+All three are absent when the producer was not given the file
+(`portfolio.sh ready` builds without it). A slot whose issue the file has no
+row for is null too.
 
 The file has its own `actuals_version` (MAJOR.MINOR, under the version rules
 above). This reader takes minors up to its own (`1.1`); a newer minor is an
