@@ -168,23 +168,24 @@ trap '_stop_draw' EXIT
 trap '_on_signal 130' INT
 trap '_on_signal 143' TERM
 
-draw() {
-  local i k rc job_idx=()
-  DRAW_TMP="$(mktemp -d)" || { echo "launch: cannot create a temporary directory" >&2; exit 5; }
-  printf '%s\n' "$HOSTS_RECORDS" > "$DRAW_TMP/hosts.tsv" || exit 5
+# fan_out <dir> <secs> <remote-cmd> <local argv…> — run <local argv> here and
+# <remote-cmd> over ssh on every [hosts] entry with ssh, all at once, each bounded
+# by <secs>; append each machine's output to <dir>/<i>.out and .err and write its
+# exit to <dir>/<i>.rc (2 when ssh could not start). An entry with no ssh is skipped.
+fan_out() {
+  local dir="$1" secs="$2" remote="$3" i k rc job_idx=()
+  shift 3
   for i in "${!HOSTS_MODES[@]}"; do
     case "${HOSTS_MODES[$i]}" in
       local)
-        PATH="$PATH:${HOME:-}/.local/bin" timeout -k 2 "$QUERY_SECS" claude agents --json --all \
-          </dev/null >"$DRAW_TMP/$i.out" 2>"$DRAW_TMP/$i.err" &
+        "$@" </dev/null >>"$dir/$i.out" 2>"$dir/$i.err" &
         JOB_PIDS+=("$!"); job_idx+=("$i")
         ;;
       ssh)
-        if hosts_ssh_start "$QUERY_SECS" "${HOSTS_DESTS[$i]}" "$HOSTS_REMOTE_LIST_CMD" \
-             "$DRAW_TMP/$i.out" "$DRAW_TMP/$i.err"; then
+        if hosts_ssh_start "$secs" "${HOSTS_DESTS[$i]}" "$remote" "$dir/$i.out" "$dir/$i.err"; then
           JOB_PIDS+=("$HOSTS_SSH_PID"); job_idx+=("$i")
         else
-          echo 2 > "$DRAW_TMP/$i.rc"
+          echo 2 > "$dir/$i.rc"
         fi
         ;;
     esac
@@ -193,9 +194,16 @@ draw() {
     rc=0
     wait "${JOB_PIDS[$k]}" || rc=$?
     JOB_PIDS[k]=""   # reaped: an interrupt must not signal a reused pid
-    echo "$rc" > "$DRAW_TMP/${job_idx[$k]}.rc"
+    echo "$rc" > "$dir/${job_idx[$k]}.rc"
   done
   JOB_PIDS=()
+}
+
+draw() {
+  DRAW_TMP="$(mktemp -d)" || { echo "launch: cannot create a temporary directory" >&2; exit 5; }
+  printf '%s\n' "$HOSTS_RECORDS" > "$DRAW_TMP/hosts.tsv" || exit 5
+  fan_out "$DRAW_TMP" "$QUERY_SECS" "$HOSTS_REMOTE_LIST_CMD" \
+    env PATH="$PATH:${HOME:-}/.local/bin" timeout -k 2 "$QUERY_SECS" claude agents --json --all
   python3 "$PLUGIN_ROOT/scripts/lib/launch_table.py" render "$DRAW_TMP" "$QUERY_SECS" \
     >"$DRAW_TMP/table" || exit "$?"
   # --watch clears only once the table is ready, so the old one stays up meanwhile.
@@ -226,37 +234,15 @@ refuse_arg() {
 # exits 6 or 7; a go-ahead prints its lines and sets ASK_IDX. A [hosts] entry with
 # no ssh is never contacted.
 ask_all() {
-  local project="$1" n="$2" issue_id="$3" named="$4" i k rc A=20 job_idx=() dir
+  local project="$1" n="$2" issue_id="$3" named="$4" rc A=20 dir
   dir="$DRAW_TMP/ask"
   mkdir "$dir" || exit 5
-  printf '%s
-' "$HOSTS_RECORDS" > "$dir/hosts.tsv" || exit 5
-  for i in "${!HOSTS_MODES[@]}"; do
-    case "${HOSTS_MODES[$i]}" in
-      local)
-        python3 "$START_PY" header "$PLUGIN_ROOT" > "$dir/$i.out" || exit 5
-        timeout -k 2 "$A" bash "$PLUGIN_ROOT/scripts/launch-target.sh" --ask "$project" "$n" "$A" \
-          </dev/null >>"$dir/$i.out" 2>"$dir/$i.err" &
-        JOB_PIDS+=("$!"); job_idx+=("$i")
-        ;;
-      ssh)
-        hosts_remote_launch_cmd --ask "$project" "$n" "$A"
-        if hosts_ssh_start "$A" "${HOSTS_DESTS[$i]}" "$HOSTS_REMOTE_CMD" \
-             "$dir/$i.out" "$dir/$i.err"; then
-          JOB_PIDS+=("$HOSTS_SSH_PID"); job_idx+=("$i")
-        else
-          echo 2 > "$dir/$i.rc"
-        fi
-        ;;
-    esac
-  done
-  for k in "${!job_idx[@]}"; do
-    rc=0
-    wait "${JOB_PIDS[$k]}" || rc=$?
-    JOB_PIDS[k]=""   # reaped: an interrupt must not signal a reused pid
-    echo "$rc" > "$dir/${job_idx[$k]}.rc"
-  done
-  JOB_PIDS=()
+  printf '%s\n' "$HOSTS_RECORDS" > "$dir/hosts.tsv" || exit 5
+  # Row 0 is this machine (hosts.py): its answer follows the header the locator prints.
+  python3 "$START_PY" header "$PLUGIN_ROOT" > "$dir/0.out" || exit 5
+  hosts_remote_launch_cmd --ask "$project" "$n" "$A"
+  fan_out "$dir" "$A" "$HOSTS_REMOTE_CMD" \
+    timeout -k 2 "$A" bash "$PLUGIN_ROOT/scripts/launch-target.sh" --ask "$project" "$n" "$A"
   # The go-ahead lines are printed only once the chosen index has been read.
   python3 "$START_PY" where "$dir" "$project" "$n" "$issue_id" "$named" "$A" \
     >"$dir/where.out" || { rc=$?; cat "$dir/where.out"; exit "$rc"; }
@@ -300,8 +286,9 @@ start() {
   mode="${HOSTS_MODES[$idx]}" dest="${HOSTS_DESTS[$idx]}"
   LAUNCH_HOST="$host"
   if [[ "$mode" == local ]]; then
-    # This machine's own launch-target.sh, under the header the locator prints.
-    python3 "$START_PY" header "$PLUGIN_ROOT" > "$DRAW_TMP/out" || exit 5
+    # This machine's own launch-target.sh, under the header the locator prints
+    # (ask_all's, the same line).
+    head -n 1 "$DRAW_TMP/ask/$idx.out" > "$DRAW_TMP/out" || exit 5
     timeout -k 2 "$B" bash "$PLUGIN_ROOT/scripts/launch-target.sh" "$project" "$n" "$T" \
       </dev/null >>"$DRAW_TMP/out" 2>"$DRAW_TMP/err" &
     pid=$!

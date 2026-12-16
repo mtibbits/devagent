@@ -254,11 +254,6 @@ ask_fix() {
     "$2" "$3" > "$FIX/$1.ask.out"
 }
 
-# ask_fix_raw <key> <text> — <text> as <key>'s whole ask stdout.
-ask_fix_raw() {
-  printf '%s\n' "$2" > "$FIX/$1.ask.out"
-}
-
 # start_fix <key> — stub_ssh_at's start answer for <key>: a header and a started line
 # for devagent-42 with id new22222.
 start_fix() {

@@ -133,7 +133,7 @@ def test_busy_line_bad_id():
 # ---- the state file and the first command ------------------------------------
 
 def test_state_missing_vs_unreadable(tmp_path):
-    assert LS.state_facts(str(tmp_path / "nope.toml"), "Issue-1") == (False, False, False, False)
+    assert LS.state_facts(str(tmp_path / "nope.toml"), "Issue-1") == []
     bad = tmp_path / "bad.toml"
     bad.write_text("this is = = not toml\n")
     with pytest.raises(LS.Unreadable):
@@ -146,37 +146,37 @@ def test_state_facts_reads_active_parked_context(tmp_path):
     f = tmp_path / "s.toml"
     f.write_text('active_issue = "Issue-1"\n[parked]\n"Issue-2" = true\n'
                  '[context."Issue-3"]\nbranch = "b"\n')
-    assert LS.state_facts(str(f), "Issue-1") == (True, False, False, False)
-    assert LS.state_facts(str(f), "Issue-2") == (False, True, False, False)
-    assert LS.state_facts(str(f), "Issue-3") == (False, False, True, False)
-    assert LS.state_facts(str(f), "Issue-4") == (False, False, False, False)
+    assert LS.state_facts(str(f), "Issue-1") == ['active']
+    assert LS.state_facts(str(f), "Issue-2") == ['parked']
+    assert LS.state_facts(str(f), "Issue-3") == ['context']
+    assert LS.state_facts(str(f), "Issue-4") == []
 
 
 def test_state_facts_reads_pulled(tmp_path):
     f = tmp_path / "s.toml"
     f.write_text('[pulled]\n"Issue-42" = true\n')
-    assert LS.state_facts(str(f), "Issue-42") == (False, False, False, True)
-    assert LS.state_facts(str(f), "Issue-4") == (False, False, False, False)
-    assert LS.state_facts(str(tmp_path / "nope.toml"), "Issue-42") == (False,) * 4
+    assert LS.state_facts(str(f), "Issue-42") == ['pulled']
+    assert LS.state_facts(str(f), "Issue-4") == []
+    assert LS.state_facts(str(tmp_path / "nope.toml"), "Issue-42") == []
 
 
-@pytest.mark.parametrize("facts,glyph,want", [
-    ((True, False, False, False), "x", "finished"),
-    ((False, False, False, False), "x", "finished"),         # no state file
-    ((False, True, False, False), "x", "finished"),          # leftover [parked] + cleanup done
-    ((False, False, False, False), None, "/devagent:pull devagent 42 --origin"),
-    ((True, False, False, False), None, "/devagent:pull devagent 42 --origin"),   # no checklist
-    ((False, False, False, False), " ", "/devagent:pull devagent 42 --origin"),   # not named
-    ((False, True, False, False), " ", "/devagent:resume devagent Issue-42"),
-    ((False, False, True, False), " ", "/devagent:next devagent --auto"),
-    ((True, False, False, False), "-", "/devagent:next devagent --auto"),
-    ((True, False, False, False), "~", "/devagent:next devagent --auto"),
-    ((False, False, False, True), " ", "/devagent:next devagent --auto"),   # #1155: pulled only
-    ((False, False, False, True), None, "/devagent:pull devagent 42 --origin"),
-    ((False, False, False, True), "x", "finished"),
+@pytest.mark.parametrize("places,glyph,want", [
+    (['active'], "x", "finished"),
+    ([], "x", "finished"),         # no state file
+    (['parked'], "x", "finished"),          # leftover [parked] + cleanup done
+    ([], None, "/devagent:pull devagent 42 --origin"),
+    (['active'], None, "/devagent:pull devagent 42 --origin"),   # no checklist
+    ([], " ", "/devagent:pull devagent 42 --origin"),   # not named
+    (['parked'], " ", "/devagent:resume devagent Issue-42"),
+    (['context'], " ", "/devagent:next devagent --auto"),
+    (['active'], "-", "/devagent:next devagent --auto"),
+    (['active'], "~", "/devagent:next devagent --auto"),
+    (['pulled'], " ", "/devagent:next devagent --auto"),   # #1155: pulled only
+    (['pulled'], None, "/devagent:pull devagent 42 --origin"),
+    (['pulled'], "x", "finished"),
 ])
-def test_first_command_rows(facts, glyph, want):
-    assert LS.first_command("devagent", "42", "Issue-42", facts, glyph) == want
+def test_first_command_rows(places, glyph, want):
+    assert LS.first_command("devagent", "42", "Issue-42", places, glyph) == want
 
 
 def test_first_command_agrees_with_has_issue():
@@ -184,8 +184,8 @@ def test_first_command_agrees_with_has_issue():
     import itertools
     for facts in itertools.product((False, True), repeat=4):
         for glyph in (None, "x", " ", "-", "~"):
-            first = LS.first_command("devagent", "42", "Issue-42", facts, glyph)
             places = [p for p, f in zip(LS.PLACES, facts) if f]
+            first = LS.first_command("devagent", "42", "Issue-42", places, glyph)
             has = LS.has_issue(places, LS.checklist_state(glyph))
             assert (first in ("finished", "/devagent:pull devagent 42 --origin")) == (not has), (
                 facts, glyph, first)
@@ -528,7 +528,7 @@ def test_state_unreadable_dir_is_not_missing(tmp_path, monkeypatch):
     monkeypatch.setattr(LS.os, "lstat", denied)
     with pytest.raises(LS.Unreadable):
         LS.state_facts(str(tmp_path / "s.toml"), "Issue-1")
-    assert LS.state_facts(str(tmp_path / "nope" / "x.toml"), "Issue-1") == (False,) * 4
+    assert LS.state_facts(str(tmp_path / "nope" / "x.toml"), "Issue-1") == []
 
 
 def test_confirm_failed_poll_is_retried_not_read_as_unlisted():
@@ -655,19 +655,19 @@ def test_ask_reading_too_old_1154_reply():
 
 def test_ask_reading_has_and_not():
     assert LS.ask_reading("ssh", 0, AHDR + _ask_line(), b"", 20) == (
-        "has", (["pulled"], "open", "Issue-42"))
+        "has", (["pulled"], "open"))
     assert LS.ask_reading("local", 0, AHDR + _ask_line(places=[]), b"", 20) == (
-        "not", ([], "open", "Issue-42"))
+        "not", ([], "open"))
     assert LS.ask_reading("ssh", 0, AHDR + _ask_line(places=["parked"], checklist="finished"),
-                          b"", 20) == ("not", (["parked"], "finished", "Issue-42"))
+                          b"", 20) == ("not", (["parked"], "finished"))
 
 
 def H(*places):
-    return ("has", (list(places) or ["pulled"], "open", "Issue-42"))
+    return ("has", (list(places) or ["pulled"], "open"))
 
 
 def N(places=(), checklist="open"):
-    return ("not", (list(places), checklist, "Issue-42"))
+    return ("not", (list(places), checklist))
 
 
 def S(reason="ssh exit 255: down"):
