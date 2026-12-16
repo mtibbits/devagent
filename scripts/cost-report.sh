@@ -11,6 +11,8 @@
 # --archive alone reads only the archive; --all-dirs, --project, --overhead or
 # --transcripts add the live dirs. One API call is counted once across every
 # file read.
+# With --project or --issue, a subagent transcript charged to and launched
+# under only pairs the report will not print is not read.
 # --json prints one JSON object per (project, issue) with its transcript sources
 # and, under "raw", its unweighted token counts per model and class (#735).
 # --time adds a time line per pair: agent wall time (the headline: the union of

@@ -24,8 +24,11 @@ them. --archive <dir> reads a scripts/archive-transcripts.sh archive
 live dirs are added by --all-dirs, --project, --overhead or --transcripts. A transcript is
 read as .jsonl or .jsonl.gz. One API call (message id) is counted once across
 every file read, so a session archived on two hosts and still live counts
-once; a session is its sessionId. --json prints one JSON object per (project,
-issue) with the transcript files it came from and, under "raw" (#735), its
+once; a session is its sessionId. Under a pair filter, a subagent transcript
+is read only when the report prints the pair it is charged to or a pair a read
+session launched it under, or when a copy of it is read for that reason; its
+.meta.json is read regardless (--overhead reads every one, #1084). --json prints
+one JSON object per (project, issue) with the transcript files it came from and, under "raw" (#735), its
 unweighted token counts per message.model and class, main and subagent calls
 together (a call with no model is "(unknown)"; an all-zero model has no entry):
 the weighted sum of raw is total, to rounding.
@@ -62,8 +65,9 @@ the previous record's) or is a task-notification hand-back; a wait counts as
 agent time when it is at most tool_gap, any other interval when it is at
 most idle_gap, all or nothing (a peer message is not a wait). An interval
 ending in an operator event is never agent time. A wait on an agent launch
-whose subagent transcript was read and charged to a pair is not main time:
-the subagent's own records carry the work. Agent busy time sums every transcript's busy
+whose subagent transcript was read and charged to a pair, or was not read and
+charged to nothing because the report prints no pair it belongs to, is not main
+time: the subagent's own records carry the work. Agent busy time sums every transcript's busy
 intervals (parallel subagents add); agent wall time, the headline, is the
 length of their union. Operator events come from main sessions only: a
 message with origin human, a user_temporary permission decision, the answer
@@ -88,9 +92,10 @@ with time but no API call still gets a row. The kinds, by how the interval ends:
   ci        the result or hand-back of a call that waits on CI;
   devagent  the result or hand-back of a call that runs a devagent script;
   git       the result or hand-back of a git or gh call not classed as ci;
-  agents    a wait on an agent counted as busy here: a launch whose subagent file
-            was not read or is charged elsewhere (a nested agent), an id-less
-            agent hand-back, and a SendMessage's hand-back;
+  agents    a wait on an agent counted as busy here: a launch with no subagent
+            file, or one whose read was attempted and failed, or one charged
+            elsewhere (a nested agent), an id-less agent hand-back, and a
+            SendMessage's hand-back;
   other     anything else: other tools, a Bash, PowerShell or Monitor call that
             matches no row, a hand-back matched by no id, and a non-wait gap
             that is busy under idle_gap.
@@ -866,7 +871,8 @@ class TimeAcc(StepTime):
 
     spans: busy intervals as (start, end), a contiguous busy run kept as one span.
     linked_waits: [(closing tool_use id, start, end)], busy waits on a launched
-    agent; collect() adds one only when no subagent file under that id was read.
+    agent; collect() adds one only when no subagent file under that id was read or
+    skipped as unprinted.
     """
     __slots__ = ("spans", "operator", "events", "returns", "fallback", "linked_waits")
 
@@ -1586,6 +1592,7 @@ def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | No
     pdirs, cache = (project_dirs(tables), {}) if overhead is not None else ([], {})
     # A wait on a launched agent is not main busy when a subagent file under its id was read and is charged
     # through this tape's launches (its records carry the work); a nested agent's file is charged elsewhere.
+    # A file skipped as unprinted counts as present (the presence rule): it is never opened, even to fail.
     sub_ids = {i for t, _ in tapes for i, _ in t.sub_time if i is not None} | present
     rows: dict[tuple, dict[str, Row]] = defaultdict(dict)
     sessions: dict[tuple, set[str]] = defaultdict(set)
