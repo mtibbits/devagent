@@ -89,6 +89,11 @@ _validate() {
   run _validate "$BATS_TEST_TMPDIR/q.md" improve
   [ "$status" -eq 0 ] || { echo "rc=$status out=$output" >&2; cat "$BATS_TEST_TMPDIR/q.md" >&2; return 1; }
   _has "$IMP" 'The fixes for the previous round made no change.' 'Improve has used its allowed rounds.'
+  # AC8: the Evidence lists every run's report, not only the last.
+  awk '/^## Evidence$/{on=1; next} on' "$BATS_TEST_TMPDIR/q.md" > "$BATS_TEST_TMPDIR/ev.txt"
+  grep -qxF 'analysis/<date>-improve-run1.md' "$BATS_TEST_TMPDIR/ev.txt"
+  grep -qxF 'analysis/<date>-improve-run<R>.md' "$BATS_TEST_TMPDIR/ev.txt"
+  tr -s '[:space:]' ' ' < "$IMP" | grep -qF "lists every run's report, one path per line, run 1 to run \`<R>\`"
 }
 
 @test "improve.md: F7b passes question_validate" {

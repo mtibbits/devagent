@@ -137,7 +137,9 @@ when every open finding is local, on `b` when one overturns the approach). The
 lead is `The fixes for the previous round made no change.` after exit 4 and
 `Improve has used its allowed rounds.` after exit 3. "Bugs per run" comes from
 each run's report through the lint's `bugs=`, not from round-line notes;
-"Still open" lists the bugs the hold-time rewrite did not address.
+"Still open" lists the bugs the hold-time rewrite did not address. `## Evidence`
+lists every run's report, one path per line, run 1 to run `<R>`, each under its
+own date (the F8 glob `analysis/*-improve-run<run>.md` finds it).
 
     ## Question
 
@@ -156,6 +158,8 @@ each run's report through the lint's `bugs=`, not from round-line notes;
 
     ## Evidence
 
+    analysis/<date>-improve-run1.md
+    …
     analysis/<date>-improve-run<R>.md
 
 **The at-once question** (no grant tags; a text answer is followed as written):

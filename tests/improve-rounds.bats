@@ -81,8 +81,11 @@ _status() { run --separate-stderr "$S/checklist-round.sh" "$D" improve status; }
 # _fix <text>: a Task rewrite (changes the improve subject).
 _fix() { sed -i "s/^- the copy.*/- the copy, $1/" "$D/imPlan.md"; }
 
-# _f7 <lead> <R> <B>: the cap and no-change question (F7) at $BATS_TEST_TMPDIR/q.md.
+# _f7 <lead> <R> <B>: the cap and no-change question (F7) at $BATS_TEST_TMPDIR/q.md;
+# its Evidence lists every run's report, run 1 to run <R>.
 _f7() {
+  local ev="" r
+  for ((r = 1; r <= $2; r++)); do ev+="analysis/$TODAY-improve-run$r.md"$'\n'; done
   cat > "$BATS_TEST_TMPDIR/q.md" <<Q
 ## Question
 
@@ -101,7 +104,7 @@ Bugs per run: 14, 13, $3. Fixes applied: Task 2. Still open: bug 1.
 
 ## Evidence
 
-analysis/$TODAY-improve-run$2.md
+${ev%$'\n'}
 Q
 }
 
