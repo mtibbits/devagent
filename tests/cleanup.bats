@@ -1306,6 +1306,13 @@ _stamp() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["gene
     [ "$status" -eq 0 ]
     [ "$(grep -c '^cleanup.sh: rebuilding actuals.json in the background (log: ' <<<"$output")" -eq 1 ]
     _wait_rebuild
+    # the rebuild ran and replaced the 1.0 file with one at the reader's version
+    # (its status is 4 here: the stubs lack sources the 1.0 fixture did not list)
+    grep -q "^actuals: wrote $HOME/.claude/devagent/actuals.json (" "$HOME/.claude/devagent/actuals-rebuild.log"
+    local want
+    want="$(sed -n 's/^ACTUALS_READER = "\(.*\)"$/\1/p' "$DEVAGENT_ROOT/scripts/lib/portfolio-check.py")"
+    [ -n "$want" ]
+    [ "$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["actuals_version"])' "$HOME/.claude/devagent/actuals.json")" = "$want" ]
 }
 
 @test "cleanup.sh rebuilds actuals.json in the background when it is missing, and when it is older (#735)" {
