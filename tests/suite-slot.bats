@@ -536,6 +536,14 @@ EOF
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   [ "$el" -lt 10000 ]
   [ -n "$(beat_pid)" ]
+  # #1275: the orphaned beat child is alive by design (it sees the dead holder at
+  # its next 30 s beat). Identify it, then stop it with TERM, whose trap ends its
+  # sleep; teardown's kill -9 would leave that sleep running for up to 30 s.
+  local b; b="$(beat_pid)"
+  alive "$b"
+  tr '\0' ' ' <"/proc/$b/cmdline" | grep -q 'suite-slot\.sh'
+  kill -TERM "$b"
+  wait_for 3 eval '! alive '"$b"
 }
 
 # ---- the beat child through a transient I/O error (H3) ----
