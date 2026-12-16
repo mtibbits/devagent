@@ -28,6 +28,10 @@ body only resolves the inputs and hands off.
 
 ## Resolve your inputs, then execute
 
+Under `mode: recheck` (a re-check of a fixed plan) skip steps 3 and 4 and
+follow your system prompt's `## Re-check (mode: recheck)` section: its inputs
+are the previous run's report and saved plan your invoker names.
+
 You have no conversation history — that is what makes the check real. Resolve
 everything from disk and state:
 
@@ -67,7 +71,7 @@ everything from disk and state:
 6. Write nothing. Produce the three finding categories + the pothole tripwire
    per your system prompt and RETURN the complete artifact body as your final
    message. The invoking session writes it to
-   `<issue-dir>/analysis/YYYY-MM-DD-improve.md` verbatim, triages
+   `<issue-dir>/analysis/<date>-improve-run<R>.md` verbatim, triages
    (`[merge]`/`[defer]`/`[dismiss]` is the main session's judgment), appends
    the tagged `## Improvements` section to `imPlan.md`, and enforces the
    halt rules — it never rewrites your findings in place.

@@ -300,6 +300,9 @@ tracker.
 - FR-18: When a thinking-class model tier is configured, devagent hands the
   operator's intent to a dispatched planner through `intent.md`, answers its
   open questions for a bounded number of rounds, and otherwise drafts inline.
+  After improve sends a plan back (`redraft.sh`, #929), the draft step
+  overwrites the plan the re-draft saved without asking and names the
+  improve report as an input.
   {refines: SR-1}
 - FR-19: The spike step, when the issue flags it, runs each load-bearing
   unknown in a throwaway worktree, records a verified, falsified or
@@ -307,15 +310,20 @@ tracker.
   falsified core bet sends the issue back to drafting. {refines: SR-1}
 - FR-20: The scope step appends a scope evaluation to the plan (in and out
   of scope, size, ambiguities, preconditions, success criteria) and proposes
-  a split when the size or the ambiguity count is too large.
+  a split when the size or the ambiguity count is too large. A second
+  evaluation after a re-draft is appended as a new revision without asking.
   {refines: SR-1}
 - FR-21: The improve step checks the plan in a fresh context for latent
   bugs, side effects, ambiguities and missed potholes, saves the report as
   written, and appends each finding to the plan tagged merge, defer or
-  dismiss. {refines: SR-15}
+  dismiss. A run that finds more than ten bugs starts fix-and-recheck
+  rounds: the plan is fixed and checked again, for three rounds plus the
+  operator's grants; the step asks the operator at the cap, when a fix
+  changes nothing, and at once for a finding that needs an AC or scope
+  change (#929). {refines: SR-15}
 - FR-22: The prune step moves deferred and off-scope items from the plan to
   a future-enhancements file with their source, and refuses to prune the plan
-  to no tasks. {refines: SR-1}
+  to no tasks. It reads every triage section improve's rounds appended. {refines: SR-1}
 - FR-23: The tighten step puts the plan's tasks in dependency order with
   exact file paths and a test plan each, adds a Definition of done that maps
   every success criterion to a task, and halts on a task cycle.
@@ -382,7 +390,8 @@ tracker.
   that cannot write files and return their report for devagent to save. It
   heads each checking step's report with its provenance (subagent or inline,
   and the model), rejects a garbled report, re-dispatches once, and then
-  marks the step stuck.
+  marks the step stuck. An improve report is linted for its count line and,
+  on a re-check, its ledger of the previous bugs, in either context (#929).
   {refines: SR-15}
 - FR-38: The preship step pins the branch head and checks in a fresh
   context that the committed branch meets every acceptance criterion,
@@ -863,10 +872,13 @@ Partly delivered. A requirement here that is not built yet starts with
 
 - FR-123: At a recurring halt that has a settled operator answer, devagent
   applies the answer and logs it in the checklist instead of asking.
+  Shipped in part: improve's rounds and the draft, scope and prune answers
+  that follow a re-draft (#929).
   {refines: SR-21}
 - FR-124: devagent fixes blocking findings from the review and MR red-team
   steps on the branch in rounds, and caps every fix-and-recheck loop at three
-  rounds before it asks. {refines: SR-21}
+  rounds before it asks. Shipped in part: the improve loop and its cap
+  (#929); the review and MR red-team loops follow (#930). {refines: SR-21}
 - FR-125: In a session a launcher started, devagent holds an issue on a
   pending question: it writes a self-contained question to the STUCK file,
   marks the step waiting, parks the issue and appends one line to a

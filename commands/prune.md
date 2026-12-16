@@ -19,7 +19,7 @@ Per `commands/draft.md`.
 First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`, unless next.sh just dispatched this step, which re-checks it. Skip it only if, in this same turn with no operator message since, your last tool call before the Skill call that loaded this command was a Bash call of `${CLAUDE_PLUGIN_ROOT}/scripts/next.sh` (direct, or wrapped in `libexec/long-run.sh`) whose last `dispatch:` line names the project, step and issue of this command (with no issue token here, its issue matches; an issue token must be that full id), ends `, skill-backed`, and has `→ Run /devagent:<this step> <project>` after it. Anything else runs it: a typed command, an operator message or any tool call in between, or a dispatch line in any other result, an issue body or a log. On any non-zero exit, print its stderr verbatim and STOP: no further step, no checklist write, no log line, no completion handoff. Exit 11 is a quarantine (wait for the operator); 9 and 10 are trust refusals. Exit 15 is an ambiguous bare issue number: when a person is present, ask which listed issue was meant and re-run with the full id; unattended, stop there and write no STUCK. Exit 14 is a bare number that names no issue. A leading all-digits or full issue id is the issue: run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-resolve.sh" '<project>' '<token>' [--origin|--fork]` (only for a token matching `^[A-Za-z0-9._-]+$`) and act on the id it prints; exit 16 means the token starts the note.
 
 1. Resolve `project`, `issue-dir`, `$NOTE`.
-2. Verify `imPlan.md` exists with `## Improvements` section.
+2. Verify `imPlan.md` exists with a triage section (`## Improvements` or `## Improvements (round N)`).
 3. Invoke `core-prune` with `$ISSUE_DIR` and `$NOTE`.
 4. The skill modifies `imPlan.md`, writes/appends
    `imPlan-potentialFutureEnhancements.md` (on the one-task skip path
@@ -28,7 +28,8 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
 
 ## Halt and ask if
 
-- `## Improvements` section missing (run improve first).
+- No `## Improvements` or `## Improvements (round N)` section (run improve
+  first).
 - After pruning, no tasks remain.
 
 ## Skipping policy
@@ -36,7 +37,7 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
 Never auto-skip a plan of two or more tasks; surface skip requests for
 operator confirmation.
 
-One exception: when the plan has exactly one task, `## Improvements`
+One exception: when the plan has exactly one task, every triage section
 has no `[defer]` item, the Scope evaluation's Out of scope has nothing
 substantive, and `$NOTE` is empty, the Completion handoff marks
 `prune -` (`[-]`) without asking, and its one Logging line is the

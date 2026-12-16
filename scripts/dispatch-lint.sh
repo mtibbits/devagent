@@ -5,7 +5,8 @@
 # and NO artifact recorded the failure. This validates, fail-loud, that "a real
 # report came back" — deliberately MINIMAL (templates own full structure, #134).
 #
-#   dispatch-lint.sh <artifact> <expected-context> [--class review|redmr|preship]
+#   dispatch-lint.sh <artifact> <expected-context> [--class review|redmr|preship|improve]
+#                    [--kind full|recheck] [--prev <report>]
 #
 # PRIMARY MECHANISM (#458, register PR #524): the producer or relay WRITEs the
 # artifact to a FILE, never echoes it through a prose relay — a relayed report
@@ -14,8 +15,16 @@
 # marker line, or padding with no distinct substance — #530), not a substitute
 # for file-carrying.
 #
-# rc 0 = looks real; rc≠0 + a one-line reason on stderr = reject (the carrier then
+# rc 0 = looks real; rc 1 + a one-line reason on stderr = reject (the carrier then
 # archives + re-dispatches once, then marks [!]). Unreadable file = FAIL (fail-closed).
+# rc 2 = a usage error (#929): nothing was read, and a carrier stops and shows
+# stderr instead of archiving a report it never linted. An unknown class or
+# --* flag, --class improve without --kind, --kind recheck without --prev,
+# --kind or --prev with another class, and an unreadable --prev are usage errors.
+# --class improve (#929; spec §5.2) also checks the count line (one, inside
+# ## Summary, and ### Bugs holding that many top-level items) and, for --kind
+# recheck, the ## Previous bugs ledger against the --prev report's count. On
+# PASS it prints bugs=<B> on stdout, the only class that prints there.
 set -euo pipefail
 
 DEVAGENT_ROOT="${DEVAGENT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
@@ -24,23 +33,49 @@ DEVAGENT_ROOT="${DEVAGENT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 # shellcheck source=lib/io.sh
 . "$DEVAGENT_ROOT/scripts/lib/io.sh"
 
+# _usage <text>: a usage error, exit 2 (#929). Nothing was read.
+_usage() { echo "dispatch-lint: usage: $1" >&2; exit 2; }
+
 artifact="${1:-}"
 expected_context="${2:-}"
-class=""
+class="" kind="" prev="" have_class=0
 shift $(( $# >= 2 ? 2 : $# )) || true
 while [ $# -gt 0 ]; do
   case "$1" in
-    --class) class="${2:-}"; shift 2 ;;
-    --class=*) class="${1#--class=}"; shift ;;
+    --class|--kind|--prev)
+      [ $# -ge 2 ] && [ -n "$2" ] || _usage "$1 takes a value"
+      case "$1" in
+        --class) class="$2"; have_class=1 ;;
+        --kind) kind="$2" ;;
+        --prev) prev="$2" ;;
+      esac
+      shift 2 ;;
+    --class=*) class="${1#--class=}"; have_class=1; shift ;;
+    --*) _usage "unknown flag $1" ;;
     *) shift ;;
   esac
 done
 
 _reject() { echo "dispatch-lint: FAIL ($artifact): $1" >&2; exit 1; }
 
-[ -n "$artifact" ] || die "dispatch-lint: <artifact> required"
-[ -n "$expected_context" ] || die "dispatch-lint: <expected-context> required (subagent|inline)"
-case "$expected_context" in subagent|inline) ;; *) die "dispatch-lint: expected-context must be subagent|inline" ;; esac
+[ -n "$artifact" ] || _usage "<artifact> required"
+[ -n "$expected_context" ] || _usage "<expected-context> required (subagent|inline)"
+case "$expected_context" in subagent|inline) ;; *) _usage "expected-context must be subagent|inline" ;; esac
+if [ "$have_class" = 1 ]; then
+  case "$class" in review|redmr|preship|improve) ;; *) _usage "--class is one of review, redmr, preship and improve" ;; esac
+fi
+if [ "$class" = improve ]; then
+  [ -n "$kind" ] || _usage "--class improve takes --kind full|recheck"
+  case "$kind" in full|recheck) ;; *) _usage "--kind is full or recheck" ;; esac
+  if [ "$kind" = recheck ]; then
+    [ -n "$prev" ] || _usage "--kind recheck takes --prev <report>"
+    [ -f "$prev" ] && [ -r "$prev" ] || _usage "--prev is not a readable file: $prev"
+  else
+    [ -z "$prev" ] || _usage "--prev is for --kind recheck only"
+  fi
+else
+  [ -z "$kind" ] && [ -z "$prev" ] || _usage "--kind and --prev are for --class improve only"
+fi
 
 # Fail-closed: an unreadable/absent/empty file is a reject, not a pass.
 [ -f "$artifact" ] && [ -r "$artifact" ] || _reject "artifact missing or unreadable"
@@ -123,6 +158,107 @@ case "$class" in
     else
       _reject "no verdict signal for --class $class (need a SHIP/PASS/FAIL token, a house count line 'N blocking, …', a '## Blocking' review section, or a 'Verdict:' line)"
     fi
+    ;;
+esac
+
+# --class improve (#929): the count line, the bug list, and a re-check's ledger.
+# Every match is bash [[ =~ ]] in the C locale on a line with its CR removed,
+# never an awk interval (mawk). A line inside a ``` or ~~~ fence is quoted
+# text: it is no count line, no item, no ledger line and no heading.
+COUNT_RE='^([0-9]{1,4}) bugs?, [0-9]{1,4} side-effects?, [0-9]{1,4} ambigu(ity|ities)$'
+LEDGER_RE='^- (P[1-9][0-9]{0,3}: (resolved|open)|N[1-9][0-9]{0,3}: new)( .*)?$'
+FENCE_RE='^[[:space:]]*(```|~~~)'
+ITEM_RE='^([-*]|[0-9]+\.) '
+
+# _improve_scan <file>: one pass over <file>. Sets
+#   IMP_COUNTS  count lines inside the first ## Summary section
+#   IMP_OUTSIDE count lines anywhere else
+#   IMP_B       B of the last Summary count line (the one, when IMP_COUNTS is 1)
+#   IMP_ITEMS   top-level items of ### Bugs: a line starting "- ", "* " or "<n>. "
+#   IMP_AFTER   the heading that ends the ## Summary section
+#   IMP_LEDGER  the non-blank lines of ## Previous bugs, one per element
+# A section ends at the next "## " or "### " heading.
+_improve_scan() {
+  local LC_ALL=C line sec="" fence=0 summary_seen=0
+  local -a body=()
+  IMP_COUNTS=0 IMP_OUTSIDE=0 IMP_B="" IMP_ITEMS=0 IMP_AFTER=""
+  IMP_LEDGER=()
+  mapfile -t body < "$1" || return 1
+  for line in "${body[@]}"; do
+    line="${line%$'\r'}"
+    if [[ "$line" =~ $FENCE_RE ]]; then fence=$(( ! fence )); continue; fi
+    if (( fence )); then continue; fi
+    if [[ "$line" == '## '* || "$line" == '### '* ]]; then
+      if [[ "$sec" == summary ]]; then IMP_AFTER="$line"; fi
+      sec=""
+      if [[ "$line" == '## Summary' ]] && (( ! summary_seen )); then sec=summary summary_seen=1
+      elif [[ "$line" == '### Bugs' ]]; then sec=bugs
+      elif [[ "$line" == '## Previous bugs' ]]; then sec=ledger
+      fi
+      continue
+    fi
+    if [[ "$line" =~ $COUNT_RE ]]; then
+      if [[ "$sec" == summary ]]; then
+        IMP_COUNTS=$(( IMP_COUNTS + 1 )) IMP_B=$(( 10#${BASH_REMATCH[1]} ))
+      else
+        IMP_OUTSIDE=$(( IMP_OUTSIDE + 1 ))
+      fi
+    fi
+    case "$sec" in
+      bugs) if [[ "$line" =~ $ITEM_RE ]]; then IMP_ITEMS=$(( IMP_ITEMS + 1 )); fi ;;
+      ledger) if [[ "$line" == *[![:space:]]* ]]; then IMP_LEDGER+=("$line"); fi ;;
+    esac
+  done
+}
+
+# _improve_ledger <B> <Bprev>: F6 over IMP_LEDGER. P1..P<Bprev> each once,
+# called resolved or open; N1..N<n> each once, with no gap; B = open + n.
+_improve_ledger() {
+  local LC_ALL=C b="$1" bprev="$2" l id num open=0 new=0 maxn=0
+  local -A seen_p=() seen_n=()
+  for l in "${IMP_LEDGER[@]}"; do
+    [[ "$l" =~ $LEDGER_RE ]] || _reject "## Previous bugs: not a ledger line: '$l'"
+    id="${l#- }" id="${id%%:*}"
+    num=$(( 10#${id:1} ))
+    if [[ "$id" == P* ]]; then
+      (( num <= bprev )) || _reject "## Previous bugs: $id is not one of the previous report's $bprev bugs"
+      [[ -z "${seen_p[$num]:-}" ]] || _reject "## Previous bugs: $id is listed twice"
+      seen_p[$num]=1
+      if [[ "$l" == "- $id: open"* ]]; then open=$(( open + 1 )); fi
+    else
+      [[ -z "${seen_n[$num]:-}" ]] || _reject "## Previous bugs: $id is listed twice"
+      seen_n[$num]=1 new=$(( new + 1 ))
+      if (( num > maxn )); then maxn=$num; fi
+    fi
+  done
+  (( ${#seen_p[@]} == bprev )) \
+    || _reject "## Previous bugs names ${#seen_p[@]} of the previous report's $bprev bugs; each is called resolved or open once"
+  (( maxn == new )) || _reject "## Previous bugs: the N ids are not N1..N$new"
+  (( b == open + new )) || _reject "the count line says $b bugs, but the ledger has $open open and $new new"
+}
+
+case "$class" in
+  improve)
+    _improve_scan "$artifact" || _reject "artifact cannot be read"
+    [ "$IMP_COUNTS" -eq 1 ] && [ "$IMP_OUTSIDE" -eq 0 ] \
+      || _reject "--class improve needs exactly one count line 'B bugs, S side-effects, A ambiguities' inside ## Summary and none elsewhere (found $IMP_COUNTS inside, $IMP_OUTSIDE outside)"
+    [ "$IMP_ITEMS" -eq "$IMP_B" ] \
+      || _reject "the count line says $IMP_B bugs but ### Bugs holds $IMP_ITEMS top-level items"
+    bugs="$IMP_B"
+    if [ "$kind" = recheck ]; then
+      [ "$IMP_AFTER" = '## Previous bugs' ] \
+        || _reject "a re-check puts ## Previous bugs right after ## Summary (found: '${IMP_AFTER:-<none>}')"
+      ledger=("${IMP_LEDGER[@]}")
+      _improve_scan "$prev" || _reject "--prev cannot be read"
+      [ "$IMP_COUNTS" -eq 1 ] && [ "$IMP_OUTSIDE" -eq 0 ] \
+        || _reject "--prev ($prev) has no single count line inside ## Summary, so its bugs cannot be numbered"
+      bprev="$IMP_B"
+      IMP_LEDGER=("${ledger[@]}")
+      _improve_ledger "$bugs" "$bprev"
+    fi
+    echo "dispatch-lint: PASS ($artifact)" >&2
+    printf 'bugs=%s\n' "$bugs"
+    exit 0
     ;;
 esac
 

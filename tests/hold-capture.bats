@@ -203,8 +203,8 @@ _block() {
   _refused step-name
   [ -z "$output" ]
   [ "$(_snap)" = "$before" ]
-  # The two names checklist-log.sh reserves.
-  for s in grant round; do
+  # The names checklist-log.sh reserves.
+  for s in grant round redraft; do
     _cu --capture idea --step "$s" --run r3 --reason r --question-file "$(Q)"
     _refused step-name || { echo "step=$s" >&2; return 1; }
     [ -z "$output" ]

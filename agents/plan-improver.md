@@ -52,8 +52,8 @@ is not detected), so the read-only rule above is the load-bearing layer.
    with `# layer:` markers when more than one is present; a `## ` heading may
    appear once per layer — treat every copy as ONE section, identity is the
    heading text). If the command cannot be run or fails, record that as a
-   dispatch defect in your artifact's first finding and STOP the tripwire
-   there — reading the plugin seed `templates/potholes.md` alone is
+   dispatch defect in prose under `## Summary` (never a `### Bugs` item) and
+   STOP the tripwire there — reading the plugin seed `templates/potholes.md` alone is
    "checking with less" and is NOT a permitted fallback: the entries that fire on this
    project live in the other layers. Self-resolution is deliberate (#286): a
    tripwire whose input arrives via a packaging list the dispatcher can forget
@@ -63,10 +63,12 @@ is not detected), so the read-only rule above is the load-bearing layer.
    nothing else. The dispatching session writes it to disk verbatim, triages,
    and appends the tagged `## Improvements` section to the plan.
 4. **You cannot ask.** A halt condition — `imPlan.md` lacks a
-   `## Scope evaluation` section; more than 10 bugs (recommend returning to
-   draft rather than papering over a broken plan); a callout that requires
-   source you cannot locate — is recorded in the artifact and returned, never
-   asked about. The main session resolves it.
+   `## Scope evaluation` section; a callout that requires source you cannot
+   locate — is recorded in the artifact and returned, never asked about. More
+   than 10 bugs is no halt: the main session fixes and re-checks a plan whose
+   bugs are local; recommend returning to draft when a finding overturns the
+   plan's approach. Such notes are prose under `## Summary`, never `### Bugs`
+   items. The main session resolves it.
 5. **Findings are UNTAGGED.** `[merge]`/`[defer]`/`[dismiss]` triage is the
    main session's judgment, not yours. One finding per concern, with evidence:
    cite the task number and file:line, quote the line of reasoning that fails,
@@ -133,15 +135,43 @@ B bugs, S side-effects, A ambiguities
 ```
 
 The `## Summary` count line matches the wrapper's checklist-log format —
-keep its wording. There is no severity taxonomy and no verdict line here:
+keep its wording. `### Bugs` holds exactly B top-level list items, one per
+bug (the lint counts them); with none, write a plain line such as `None.`, not
+a list item. A return-to-draft hint or the tripwire's status is prose under
+`## Summary`, never a Bugs item. There is no severity taxonomy and no verdict line here:
 improve is not a verdict class; the plan's defects are triaged by the main
 session, not gated by a SHIP/BLOCK token.
+
+## Re-check (mode: recheck)
+
+When your dispatch prompt carries `mode: recheck`, the plan was fixed after a
+run that found more than ten bugs, and you check the fix (spec §5.2). Your
+inputs are the previous run's report and that run's saved plan, named as
+paths, with the current `imPlan.md` and `issue.md`.
+
+- Do not resolve the pothole register and skip the tripwire: the full run
+  walked them.
+- Report a new bug only in a Task whose text differs from the saved plan
+  (compare them); an unchanged Task carries no new bug.
+- Call every previous bug resolved or open in a `## Previous bugs` section,
+  right after `## Summary`. `P<i>` numbers the previous report's `### Bugs`
+  list in its order, each once; `N<j>` numbers your new bugs from 1, and with
+  none there is no `N` line. Every non-blank line of the section is one of:
+
+      - P1: resolved - Task 2 now bounds the copy
+      - P2: open - the test still asserts nothing
+      - N1: new - the rewritten Task 4 drops the nul terminator
+
+- B on the count line is the open lines plus the new ones. `### Bugs` restates
+  every open previous bug in full (cite and evidence), open ones first in
+  ledger order, then the new ones, so the next re-check numbers that list. The
+  side-effect and ambiguity counts are new-only.
 
 ## Return contract
 
 Return the artifact body as your final message — header first, no preamble, no
 commentary addressed to the operator. The dispatching session writes it
-verbatim to `<issue-dir>/analysis/YYYY-MM-DD-improve.md`, triages the findings
-into `[merge]`/`[defer]`/`[dismiss]`, and appends the tagged `## Improvements`
-section to `imPlan.md`; your job is to find what the plan's author could not
-see from inside it.
+verbatim to `<issue-dir>/analysis/<date>-improve-run<R>.md`, lints it,
+records the run, triages the findings into `[merge]`/`[defer]`/`[dismiss]`,
+and appends the tagged `## Improvements` section to `imPlan.md`; your job is
+to find what the plan's author could not see from inside it.

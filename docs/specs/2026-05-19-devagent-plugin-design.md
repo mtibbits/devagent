@@ -184,6 +184,7 @@ devAgent/
 │   │   wbs-estimate.sh (#754; lib/wbs-estimate.py) — the step-7 copy onto the WBS leaf (§13.8), ...
 │   ├── analyze-static.sh    # wraps existing static_analysis_diff.py
 │   ├── analyze-sanitizers.sh
+│   ├── redraft.sh           # #929: improve's re-draft, --save, --saved, --adopt (§5.2)
 │   └── checklist-{init,advance,mark,log,round,stuck,unstuck}.sh
 ├── templates/               # plugin-shipped default artifacts
 │   ├── coding_standards.md
@@ -1246,16 +1247,17 @@ one home: `crrf` is never read from a checklist, and no other scope from a
 `grants.log`.
 
 **Reserved step names (#965).** `grant` and `round` are step names no caller
-may choose: `grant` is written only by the answer, and `round` is kept for the
-round counter of a capped loop (#1297, below), which writes through `log_append` as
-the grant does. `scripts/checklist-log.sh` is the one door to the Log with a
-free step name and a free message, so it refuses both names, compared with
+may choose, and so is `redraft` (#929): `grant` is written only by the answer,
+`round` is kept for the round counter of a capped loop (#1297, below), and
+`redraft` for improve's re-draft (`scripts/redraft.sh`, below), each through
+`log_append` as the grant is. `scripts/checklist-log.sh` is the one door to the Log with a
+free step name and a free message, so it refuses the three names, compared with
 their outer blanks removed and in lower case (` Grant ` is refused too). It
 also refuses a step name or a message that holds a line feed or a carriage
 return, which would open a second line under a name of the caller's choosing.
 Both refusals exit 2 before the entry check, with nothing written:
 
-    checklist-log.sh: refused (reserved): the step names grant and round are written only by the answer command and the round counter
+    checklist-log.sh: refused (reserved): the step names grant, round and redraft are written only by the answer command, the round counter and the re-draft
     checklist-log.sh: refused (line-break): a step name or message holds a line break or a carriage return
 
 A backslash followed by `n` or `r` is two characters, not a line break, and is
@@ -1339,8 +1341,38 @@ writes it, and the counter only reads it) or `revise` (a new revision block:
 `revise.sh` writes one on each of its two paths), with any message. So the
 next run is full before the scope's first run, after a re-draft, in a new
 revision block, and after a clean run. A marker changes the kind only, never N
-or A, so a marker read in error can only make a run full. A revision block
-opened by hand, with no `revise` entry, is not seen.
+or A, so a marker read in error can only make a run full. A `redraft` marker
+also gates two things the re-draft does (below): `redraft.sh --saved` and the
+re-draft's short-circuit read it. `checklist-log.sh` refuses the bare step
+name; the prefixed-name gap below applies to it as to `round`, and `--saved`
+still answers 0 only for a byte-identical saved copy. A revision block opened by hand, with no
+`revise` entry, is not seen.
+
+**The re-draft (#929).** `scripts/redraft.sh <project> <issue>` sends a plan
+whose improve run tripped back to draft. It saves the plan as `analysis/<date>-imPlan-run<R>.md` (R the tripped run; the
+`-imPlan-run<R>-redraft.md` name when that one holds other bytes), sets draft,
+scope and improve pending, resets the issue's step pointer (with
+`pending_comments_file` for a revision past the first), and appends one Log
+entry under the reserved step name `redraft`:
+
+    - <YYYY-MM-DD HH:MM>  redraft: run <R>: plan saved as analysis/<file>; draft, scope and improve pending
+
+It refuses, exit 2 as `redraft.sh: refused (<id>): <rule>`, with nothing
+written: when the last improve round is not tripped, when improve is not the
+current step (draft or scope after an interrupted re-draft is allowed), and
+when the issue is stalled; a held issue exits `operator-question`. When the Log already has the run's
+`redraft` entry it writes nothing and prints the saved path: the
+short-circuit. `--save` writes the byte-exact copy
+`analysis/<date>-imPlan-run<R>.md` a fixed plan's re-check compares against;
+`--saved` tells draft whether the existing plan is the one a completed
+re-draft saved (exit 0), an unfinished re-draft's (3), or neither (1); and
+`--adopt <candidate> <N> <pass|reject>` renames improve's staged report to
+`analysis/<date>-improve-run<N>.md` (N the next run), or to the rejected archive. Improve's
+files carry `-run<N>` in their names (`improve-run<N>.md`,
+`imPlan-run<N>.md`); a legacy `-r<N>` file is ignored, because nothing
+recorded a round for it and reading it as one would count a run that never
+ran. The improve loop that calls all of this is §6.3's step 5. The review and
+redmr loops, and their lint strictness, arrive with #930.
 
 **The subject** is what `unchanged` compares: a hash of what the run checked.
 The script computes it, and `--subject` is refused for improve, review and
@@ -1425,8 +1457,9 @@ entries carry one run number, which every later call refuses (`sequence`)
 until the Log is repaired by hand. `hold.sh`, `answer.sh`, `stuck.sh`,
 `checklist-stuck.sh` and the grant perform take `questions/.lock`; `record`
 does not. One gap remains: `checklist-log.sh` refuses only the exact step
-names `grant` and `round` ("Reserved step names"), so a step name that itself
-begins `round: ` is written by it and read here as a `round` entry. Such an
+names `grant`, `round` and `redraft` ("Reserved step names"), so a step name that itself
+begins `round: ` is written by it and read here as a `round` entry (and one
+that begins `redraft: ` as a re-draft marker). Such an
 entry cannot lower N or raise A. It can add a run or a round, and it can
 change what the next call reads from the scope's last entry: the head that
 `status` prints as `prev_head`, the subject a tripped run is compared with,
@@ -1497,7 +1530,7 @@ could undo the hold refuse it through one guard, `hold_guard` (which calls
 `hold_refuse`) in `scripts/lib/checklist.sh`: pull (after its trust and quarantine checks,
 before any fetch), switch (a held target, before the park), resume, revise
 (with or without `--retier`), unstuck and checklist-unstuck (even with a `[!]`
-in an older revision block), stuck and checklist-stuck. Each changes nothing,
+in an older revision block), stuck and checklist-stuck, and redraft (#929). Each changes nothing,
 prints the STUCK path and its answer line (for an answered STUCK, the finish
 line of "Open, unfinished, done" below, which ends `--finish`), and exits
 `operator-question` (§3.8). sync
@@ -1647,7 +1680,7 @@ rendered, in both modes:
 It stops nothing: it has no STUCK, no row is marked, the issue is not parked
 and the checklist log gets no entry. Its step is a row of the active revision
 block, whatever the row's mark, written `Step:        <N> <name>` as a hold's
-is, or any other name that matches `^[a-z][a-z0-9-]{0,63}$` other than `grant` and `round` (a step with no
+is, or any other name that matches `^[a-z][a-z0-9-]{0,63}$` other than `grant`, `round` and `redraft` (a step with no
 row, such as `reap`), written with `-` for the number and no last good row:
 
     Step:        - reap
@@ -1664,7 +1697,7 @@ open one.
 directory, `<devdoc>/Captures/<slug>/` (§3.6): as its `STUCK` when it is
 raised the unattended way, and as the open record `questions/<NN>-<name>.md`
 when an interactive session asks it. Either is the question STUCK's text with
-three differences. The step is a name that matches `^[a-z][a-z0-9-]{0,63}$` other than `grant` and `round`,
+three differences. The step is a name that matches `^[a-z][a-z0-9-]{0,63}$` other than `grant`, `round` and `redraft`,
 written `Step:        - <name>[ r<N>]`: `-` for the number and, when `--run`
 gives one, the run (`^r[0-9]+$`) after the name. There is no last good row.
 And the answer line names the capture in the issue's place:
@@ -1852,7 +1885,7 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 | 2 | `/devagent:draft` | skill | `superpowers:writing-plans` (inline) or a dispatched planner (the `devagent:plan-drafter` agent, #1221) per the #284 contract; writes `imPlan.md`; triggers `on_draft_start`; superpowers absent ⇒ built-in template-contract fallback + nudge (#541) |
 | 3 | `/devagent:spike` | command | **OPTIONAL, off by default** — the post-draft spike step, flow-order between 2 and 4. Ships `[-]` in checklist-standard/perf; flipped by `spike: required` in `## Workflow flags` (pull.sh table-driven flip) or a manual escape-hatch flip. Runs the plan's `## Load-bearing unknowns` in a THROWAWAY worktree cut at the RESOLVED baseline (`scripts/spike.sh create|teardown`; never the issue branch, never HEAD — #72), records per-unknown VERIFIED/FALSIFIED/INCONCLUSIVE verdicts with evidence in `spike.md`, and destroys the worktree + temp branch on completion AND failure. Spike code is evidence, never product; a FALSIFIED core bet routes back to draft via `revise`. `scripts/spike.sh` is a helper the command calls, not this row's entry point, so `next.sh` dispatches the row skill-backed (#812). |
 | 4 | `/devagent:scope` | skill | `core-scope` — 6-question evaluation, edits imPlan |
-| 5 | `/devagent:improve` | skill | `core-improve` (fork → `devagent:plan-improver`, #527) — bugs, side effects, ambiguities; the #286 pothole tripwire lives in the agent, which self-resolves the register |
+| 5 | `/devagent:improve` | skill | `core-improve` (fork → `devagent:plan-improver`, #527) — bugs, side effects, ambiguities; the #286 pothole tripwire lives in the agent, which self-resolves the register. A run that finds more than ten bugs starts the fix-and-recheck loop (#929, operator ruling of 2026-11-08): the session fixes the plan and the checker re-checks it, three rounds plus grants, counted by `checklist-round.sh` (§5.2), with a re-draft by `redraft.sh` when a finding overturns the approach; the operator is asked at the cap, on no change, or on a finding that needs an AC or scope change (§7.6) |
 | 6 | `/devagent:prune` | skill | `core-prune` — moves extras to `imPlan-potentialFutureEnhancements.md` |
 | 7 | `/devagent:tighten` | skill | `core-tighten` — final review pass on pruned plan |
 | 8 | `/devagent:branch` | script + skill | `branch.sh` (prefix from `branch_prefix_map`); `superpowers:using-git-worktrees` |
@@ -4141,7 +4174,7 @@ and `--question-file` come together, and each flag is given once. It runs the
 hold's entry checks and its `issue` and `no-log` refusals, then checks, in
 this order: the reason (`reason`); the step, which is a row of the active
 revision block, whatever its mark, or else a name that matches
-`^[a-z][a-z0-9-]{0,63}$` other than `grant` and `round` (`step-name`), so the hold's `step` and `step-done`
+`^[a-z][a-z0-9-]{0,63}$` other than `grant`, `round` and `redraft` (`step-name`), so the hold's `step` and `step-done`
 refusals do not apply; the question file, as the hold checks it; and, the
 unattended way, the line (`notify`). Then, inside the question lock:
 
@@ -4194,7 +4227,7 @@ each flag is given once. It runs the entry check and no quarantine guard, and
 no issue is read: it never marks a row, parks an issue or writes a checklist
 log entry. It checks, in this order: the capture, through
 `question_capture_dir` (`capture`, §5.3); the step, a name that matches
-`^[a-z][a-z0-9-]{0,63}$` other than `grant` and `round` (`step-name`); the run, `r` and digits (`run`); the
+`^[a-z][a-z0-9-]{0,63}$` other than `grant`, `round` and `redraft` (`step-name`); the run, `r` and digits (`run`); the
 reason (`reason`); the question file, as the hold checks it, with an option
 tag checked for a capture's question; and, the unattended way, the line
 (`notify`). Then, inside the question lock of the capture's directory, in
@@ -4489,7 +4522,7 @@ capture, so that the `Acted:` line is in the commit that files it.
   checklist does not name. The one exception is `--notify-only` (#965): a
   notify-only question may be asked at a step that is no row (§5.3), so there
   a step the checklist does not name is read when it matches
-  `^[a-z][a-z0-9-]{0,63}$` other than `grant` and `round`, and is a usage error only when it does not.
+  `^[a-z][a-z0-9-]{0,63}$` other than `grant`, `round` and `redraft`, and is a usage error only when it does not.
   `--blocking` and the form with no flag keep the row check. For a capture
   form: `--blocking` or `--notify-only`, a step beside `--acted` or none
   without it, `--acted` with no `--capture`, either flag given twice or with
@@ -4508,6 +4541,18 @@ The readers, the door and the stops (§5.3, §7.2) take any record with a
 `## Answer` block and a `Done:` line as the operator's; nothing checks who
 wrote it. Like the guards (§5.3), they keep a model from asking or acting
 twice by accident; they are not a security boundary.
+
+**Improve rounds (#929, operator ruling of 2026-11-08).** Improve's ten-bug
+halt is a standing answer: a run that finds more than ten bugs is a tripped
+round, the session fixes the plan, and the checker re-checks the fixed plan,
+for three rounds plus the operator's grants (§5.2). A finding that overturns
+the approach sends the plan back to draft (`redraft.sh`); draft then
+overwrites the plan the re-draft saved with no prompt, and scope appends
+`## Scope evaluation (revision N)` with no prompt. Prune reads every triage
+section. The limit is the cap or no change: improve asks whether to grant
+three more rounds (`[grant: improve +3]`), re-draft, continue to prune with
+the open findings deferred, or abort. A finding that only an AC or scope
+change can resolve is asked about at once, never fixed silently.
 
 ## 8. Permission gates
 

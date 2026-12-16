@@ -28,7 +28,8 @@ to other contributors; one issue → one minimal change.
 ## Inputs
 
 - `$ISSUE_DIR`, `$NOTE`.
-- Reads: `<issue-dir>/imPlan.md` (Tasks + Improvements sections).
+- Reads: `<issue-dir>/imPlan.md` (Tasks + every triage section:
+  `## Improvements` and each `## Improvements (round N)`).
 - Writes:
   - Modifies `<issue-dir>/imPlan.md` (removes pruned tasks/items;
     leaves a trail comment "moved to imPlan-potentialFutureEnhancements.md")
@@ -42,7 +43,9 @@ to other contributors; one issue → one minimal change.
 2. **Walk Tasks top-to-bottom.** For each, ask: "does this serve the
    single goal?" If no, mark for pruning. If "kind of, also serves a
    bigger refactor", prune — that bigger refactor is its own issue.
-3. **Walk Improvements.** Every `[defer]` item migrates. Every
+3. **Walk every triage section** (`## Improvements` and each
+   `## Improvements (round N)`). Every `[defer]` item migrates; a `[merged]`
+   item was applied by improve and stays. Every
    `[dismiss]` item stays in `imPlan.md` as a brief footnote
    explaining the dismissal reasoning.
 4. **Walk Scope evaluation > Out of scope.** Anything substantive
@@ -86,12 +89,12 @@ minimal (verified by re-reading and confirming every task is
 load-bearing), surface "nothing to prune; mark step `[-]` skipped?" for
 operator confirmation.
 
-Exception: when the plan has exactly one task, `## Improvements` has no
+Exception: when the plan has exactly one task, every triage section has no
 `[defer]` item, the Scope evaluation's Out of scope has nothing
 substantive (the word Checklist step 4 uses), and `$NOTE` is empty, do
 not ask. Write nothing to `imPlan-potentialFutureEnhancements.md`;
 create it empty if it is absent, because tighten requires the file. The
-triaged `[dismiss]` entries in `## Improvements` stand as their own
+triaged `[dismiss]` entries in the triage sections stand as their own
 dismissal record. Log `nothing to prune: one-task plan` (Logging, skip
 line) and report that the step is skipped: the command marks it `[-]`.
 A one-task plan that does carry a `[defer]` item or a substantive

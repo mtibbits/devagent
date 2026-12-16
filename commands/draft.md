@@ -158,7 +158,12 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    `~/.claude/devagent/state/<project>.toml`. If set and the file
    exists, read it and include its content as additional user-intent
    context alongside `$NOTE`, framed as "Reviewer feedback from the
-   previous revision that the new plan must address:".
+   previous revision that the new plan must address:". Likewise, while
+   a `redraft:` Log entry follows improve's last `round:` entry (improve's
+   re-draft, in every draft round, not only the first), read the report of
+   the run that `redraft:` line names,
+   `analysis/<date>-improve-run<R>.md`, framed as "Improve findings the new
+   plan must resolve:", inline or dispatched.
 4. **Resolve the step-2 tier first** (see the conditionally-loaded
    Dispatch contract stub below — READ the referenced contract file
    when either load condition holds): a non-empty tier — or an explicit
@@ -279,8 +284,12 @@ on dispatch-disabled projects; #441 moved it out of the common load path).
 ## Halt and ask if
 
 - `<issue-dir>/issue.md` does not exist (operator must run pull first).
-- `<issue-dir>/imPlan.md` already exists and is non-empty — ask whether
-  to overwrite, start a new revision, or abort. (Exception: an
+- `<issue-dir>/imPlan.md` already exists and is non-empty — first run
+  `bash "${CLAUDE_PLUGIN_ROOT}/scripts/redraft.sh" <project> <issue> --saved`.
+  Exit 0 (improve's completed re-draft saved this very plan): overwrite it with
+  no prompt. Exit 3 (an unfinished re-draft): run `redraft.sh <project> <issue>`,
+  then `--saved` again. Exit 1: ask whether to overwrite, start a new revision,
+  or abort. Any other exit: print stderr and stop. (Exception: an
   in-progress dispatch round sequence — Dispatch contract rule 4.)
 - Active project cannot be inferred and `config.toml` has multiple
   projects.
