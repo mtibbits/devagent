@@ -316,6 +316,31 @@ preship_inputs_digest() {
   printf '%s\n' "$h"
 }
 
+# preship_latest_report <issue-dir> review|redmr: the issue-dir-relative path of
+# the step's findings report preship reads (#930), or return 1 when there is none
+# (2 on a bad step). Names, directly in analysis/: <date>-<step>.md,
+# <date>-<step>-r<N>.md (legacy) and <date>-<step>-run<N>.md (an adopted run).
+# The latest date wins; within a date -run<N> beats -r<N> beats the unsuffixed
+# name; then the highest N, as a number. Review falls back to a legacy root
+# review.md. A *.candidate.md, analysis/rejected/, review-redmr.md and
+# comment-1.review.md never match.
+preship_latest_report() {
+  local dir=$1 step=$2 f key best="" bkey="" rank n
+  case "$step" in review|redmr) ;; *) echo "preship_latest_report: the step is review or redmr, not '$step'" >&2; return 2 ;; esac
+  while IFS= read -r -d '' f; do
+    [[ "$f" =~ ^([0-9]{4}-[0-9]{2}-[0-9]{2})-$step(-run([0-9]{1,9})|-r([0-9]{1,9}))?\.md$ ]] || continue
+    if [ -n "${BASH_REMATCH[3]}" ]; then rank=2 n=$(( 10#${BASH_REMATCH[3]} ))
+    elif [ -n "${BASH_REMATCH[4]}" ]; then rank=1 n=$(( 10#${BASH_REMATCH[4]} ))
+    else rank=0 n=0; fi
+    [ -z "${BASH_REMATCH[2]}" ] || [ "$n" -gt 0 ] || continue
+    key=$(printf '%s %d %010d' "${BASH_REMATCH[1]}" "$rank" "$n")
+    if [ -z "$best" ] || [[ "$key" > "$bkey" ]]; then best=$f bkey=$key; fi
+  done < <(_preship_ls_z "$dir/analysis" "*-$step.md" "*-$step-r*.md")
+  if [ -n "$best" ]; then printf 'analysis/%s\n' "$best"; return 0; fi
+  if [ "$step" = review ] && [ -f "$dir/review.md" ]; then printf 'review.md\n'; return 0; fi
+  return 1
+}
+
 # preship_report_locate <issue-dir> <sha256>: the issue-dir-relative path of the
 # first report whose sha256 matches: preship.md, then analysis/*preship*.md in
 # LC_ALL=C order. Never analysis/rejected/. Returns 1 when none matches.

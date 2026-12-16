@@ -244,7 +244,7 @@ RC_CALL='bash "${CLAUDE_PLUGIN_ROOT}/scripts/required-checks.sh" <project>'
   # <INPUTS>: imPlan.md under that condition, and no other change to the list
   inputs="$(_flat '/^- [*][*]`<INPUTS>`[*][*]/{f=1; print; next} f && /^- [*][*]`</{exit} f' "$CMD")"
   [ -n "$inputs" ]
-  [[ "$inputs" == *'the absolute paths of `issue.md`, `mr.md`, and the latest-dated review/redmr artifacts, plus the diff spec `<baseline_sha>..<SHA>`'* ]]
+  [[ "$inputs" == *'the absolute paths of `issue.md`, `mr.md`, and the review and redmr reports step 2'"'"'s `reports` call printed (each the highest run of the latest date; a `none` is left out), plus the diff spec `<baseline_sha>..<SHA>`'* ]]   # #930: the reports call
   [[ "$inputs" == *'Only when step 2b printed a required check'*'`imPlan.md`'* ]] || { echo "<INPUTS> does not name imPlan.md under the condition: $inputs" >&2; return 1; }
   [ "$(grep -c 'imPlan\.md' "$CMD")" -eq "$(awk '/^2b[.] /{f=1} /^3[.] /{f=0} f; /^- [*][*]`<INPUTS>`[*][*]/{g=1; print; next} g && /^- [*][*]`</{g=0} g' "$CMD" | grep -c 'imPlan\.md')" ]   # named nowhere unconditionally
   # the fork's list (core-preship step 2): the same condition, read off rule 1a's own first line

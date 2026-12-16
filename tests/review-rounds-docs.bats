@@ -299,3 +299,18 @@ CRS="$R/skills/core-redmr/SKILL.md"
   run grep -nE 'YYYY-MM-DD-redmr\.md|redmr-r<' "$RED" "$CRS"
   [ "$status" -eq 1 ] || { echo "an old name: $output" >&2; return 1; }
 }
+
+# ---- Task 6: the report readers -------------------------------------------------
+
+@test "preship, core-preship, the verifier and lessons-learned read per-run and legacy names" {
+  local P="$R/commands/preship.md" CP="$R/skills/core-preship/SKILL.md" V="$R/agents/preship-verifier.md" LL="$R/skills/core-lessons-learned/SKILL.md"
+  _has "$P" 'preship-preflight.sh" reports <project> <Issue-N> "$ISSUE_DIR"' 'review: <path>|none'
+  _has "$CP" 'preship-preflight.sh" reports <project> <Issue-N> <issue-dir>'
+  _has "$V" 'the highest run of the latest date'
+  [ "$(_flat "$V" | grep -o 'the highest run of the latest date' | wc -l)" -ge 2 ]
+  _has "$LL" '*-redmr-run<N>.md' '*-redmr.md' '*-redmr-r<N>.md'
+  run grep -n 'latest-dated' "$P" "$CP" "$V"
+  [ "$status" -eq 1 ] || { echo "still latest-dated: $output" >&2; return 1; }
+  # The halt bullet names the call's none.
+  _section "$P" '## Halt and ask if' | tr -s '[:space:]' ' ' | grep -qF 'prints none'
+}

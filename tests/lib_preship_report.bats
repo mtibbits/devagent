@@ -490,3 +490,52 @@ _lit() { printf '%s\0%s\0%s' "$1" "$(printf '%s' "$2" | wc -c | tr -d ' ')" "$2"
   done < <(bash -c 'source "$1" && printf "%s\n" "${PRESHIP_RECORD_KEYS[@]}"' _ "$LIB")
   [ "$n" -eq 11 ]
 }
+
+# ---- #930: preship_latest_report <issue-dir> review|redmr ----------------------
+
+# _lr <dir> <step>: preship_latest_report, sourced fresh.
+_lr() { run --separate-stderr bash -c 'source "$1"; preship_latest_report "$2" "$3"' _ "$LIB" "$1" "$2"; }
+
+@test "#930 latest report: run 10 beats run 9, the later date beats the higher run, legacy -r<N> and unsuffixed names are still read" {
+  local d="$BATS_TEST_TMPDIR/Issue-7" a
+  a="$d/analysis"; mkdir -p "$a"
+  touch "$a/2026-12-15-review-run9.md" "$a/2026-12-15-review-run10.md"
+  _lr "$d" review
+  [ "$status" -eq 0 ] && [ "$output" = analysis/2026-12-15-review-run10.md ]
+  touch "$a/2026-12-16-review-run1.md"
+  _lr "$d" review
+  [ "$output" = analysis/2026-12-16-review-run1.md ]
+  # Within a date: -run<N> over -r<N> over unsuffixed, then the highest N.
+  touch "$a/2026-12-17-redmr.md"
+  _lr "$d" redmr
+  [ "$output" = analysis/2026-12-17-redmr.md ]
+  touch "$a/2026-12-17-redmr-r2.md" "$a/2026-12-17-redmr-r10.md"
+  _lr "$d" redmr
+  [ "$output" = analysis/2026-12-17-redmr-r10.md ]
+  touch "$a/2026-12-17-redmr-run1.md"
+  _lr "$d" redmr
+  [ "$output" = analysis/2026-12-17-redmr-run1.md ]
+  # An older date's legacy name only: still read.
+  rm -f "$a"/*
+  touch "$a/2026-10-01-redmr-r3.md"
+  _lr "$d" redmr
+  [ "$output" = analysis/2026-10-01-redmr-r3.md ]
+  # Review falls back to the legacy root review.md.
+  printf 'r\n' > "$d/review.md"
+  _lr "$d" review
+  [ "$status" -eq 0 ] && [ "$output" = review.md ]
+}
+
+@test "#930 latest report: review-redmr.md, a candidate, a rejected report and comment-1.review.md never match; none returns 1" {
+  local d="$BATS_TEST_TMPDIR/Issue-7" a
+  a="$d/analysis"; mkdir -p "$a/rejected"
+  touch "$a/2026-12-15-review-redmr.md" "$a/2026-12-15-review-run2.candidate.md" "$a/2026-12-15-redmr-run1.candidate.md" \
+        "$a/rejected/2026-12-16-review-run3.md" "$a/rejected/2026-12-16-redmr-run3.md" "$a/comment-1.review.md" \
+        "$a/2026-12-15-redmr-run0.md" "$a/2026-12-15-redmr-runx.md"
+  _lr "$d" review
+  [ "$status" -eq 1 ] && [ -z "$output" ]
+  _lr "$d" redmr
+  [ "$status" -eq 1 ] && [ -z "$output" ]
+  _lr "$d" preship
+  [ "$status" -eq 2 ]
+}

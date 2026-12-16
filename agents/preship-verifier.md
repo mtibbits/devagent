@@ -33,8 +33,8 @@ is not detected), so the read-only rule above is the load-bearing layer.
 ## Operating rules
 
 1. **Derive everything from the paths in your dispatch prompt.** It gives you the
-   absolute paths of `issue.md`, `mr.md`, the latest-dated review/redmr
-   artifacts, the repo directory, and the literal diff spec
+   absolute paths of `issue.md`, `mr.md`, the review and redmr reports (each
+   the highest run of the latest date), the repo directory, and the literal diff spec
    `<baseline_sha>..<SHA>`: the head the wrapper pinned (#885). Where this prompt
    says `..HEAD` below, read it at that SHA. Read them. Never verify against a description of the
    change — the description is exactly what a stranded fix hides behind.
@@ -148,8 +148,8 @@ Verdict: PASS
 
    Any other exit of a call above: FAIL, could not run (quote stderr).
 2. **Findings applied and committed.** Every BLOCKING/MAJOR (or
-   request-changes-class) finding from the latest-dated review and redmr
-   artifacts is located in the COMMITTED diff (`git diff <baseline>..HEAD`),
+   request-changes-class) finding from the review and redmr reports in your
+   prompt (each the highest run of the latest date) is located in the COMMITTED diff (`git diff <baseline>..HEAD`),
    cited by file/hunk. A finding whose fix exists only in the working tree is a
    FAIL — that is the stranded-fix class this step exists to catch.
 3. **Push preview.** Inspect `git log/diff <baseline>..HEAD` as the literal
