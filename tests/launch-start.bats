@@ -310,14 +310,14 @@ SCRUB=(AI_AGENT CLAUDECODE CLAUDE_CODE_BRIDGE_SESSION_ID CLAUDE_CODE_CHILD_NOTES
   CLAUDE_CODE_SESSION_KIND DEVAGENT_CHAIN_ACTIVE GIT_EDITOR
   CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS
   CLAUDE_AGENT_SDK_VERSION CLAUDE_CODE_EMIT_STARTUP_TIMING CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING
-  CLAUDE_CODE_ENABLE_TASKS CLAUDE_CODE_HOST_HONORS_DEFAULT_TO_NO_IN_DIFF
-  CLAUDE_CODE_QUESTION_PREVIEW_FORMAT CLAUDE_CODE_STARTUP_FAILURE_RESULTS)
+  CLAUDE_CODE_HOST_HONORS_DEFAULT_TO_NO_IN_DIFF CLAUDE_CODE_QUESTION_PREVIEW_FORMAT)
 
 @test "env: the launching session's variables never reach claude" {
   _start_fix
   local v envs=()
   for v in "${SCRUB[@]}"; do envs+=("$v=leak-$v"); done
-  envs+=(DEVAGENT_ACTIVE_ISSUE=Issue-999 CLAUDE_CONFIG_DIR=/keep/cfg CLAUDE_CODE_GIT_BASH_PATH=/keep/bash)
+  envs+=(DEVAGENT_ACTIVE_ISSUE=Issue-999 CLAUDE_CONFIG_DIR=/keep/cfg CLAUDE_CODE_GIT_BASH_PATH=/keep/bash
+         CLAUDE_CODE_ENABLE_TASKS=0 CLAUDE_CODE_STARTUP_FAILURE_RESULTS=/keep/results)
   run --separate-stderr env "${envs[@]}" HOME="$TGT_HOME" DA_HOME="$TGT_DA" bash "$TARGET" devagent 42 5
   _started_with "/devagent:pull devagent 42 --origin"
   local f dump
@@ -329,6 +329,8 @@ SCRUB=(AI_AGENT CLAUDECODE CLAUDE_CODE_BRIDGE_SESSION_ID CLAUDE_CODE_CHILD_NOTES
     [ "$(grep -c '^DEVAGENT_ACTIVE_' <<<"$dump")" -eq 0 ]
     grep -qx 'CLAUDE_CONFIG_DIR=/keep/cfg' <<<"$dump"
     grep -qx 'CLAUDE_CODE_GIT_BASH_PATH=/keep/bash' <<<"$dump"
+    grep -qx 'CLAUDE_CODE_ENABLE_TASKS=0' <<<"$dump"
+    grep -qx 'CLAUDE_CODE_STARTUP_FAILURE_RESULTS=/keep/results' <<<"$dump"
   done
   # the pin is in the argv's --settings, for the launched issue only
   f="$(grep -l -- '--bg' "$LOG"/claude.*.argv)"
