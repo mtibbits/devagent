@@ -3608,13 +3608,64 @@ def test_unopenable_subagent_of_another_pair_prints_no_skipped_line():
     assert len(_skipped_lines(control.stderr, "agent-x")) == 1
 
 
-def test_unhashable_launch_id_does_not_sink_a_filtered_report():
-    """A .meta.json whose toolUseId is not a string is treated as having none, as one bad file must not sink a report."""
+@pytest.mark.parametrize("shape", [(), SHAPES_1084["pn"]], ids=["unfiltered", "pn"])
+def test_unhashable_launch_id_does_not_sink_a_report(shape):
+    """A .meta.json whose toolUseId is not a string is treated as having none (base raised TypeError on a list)."""
     d = _pairs_store()
     _subagent(d / "S3.jsonl", "agent-y", ["not", "an", "id"], [_call("y1", _usage(inp=1))])
-    rc, out, err = _main("--transcripts", d, *SHAPES_1084["pn"], "--summary")
+    rc, out, err = _main("--transcripts", d, *shape, "--summary")
     assert rc == 0, err
     assert _line(out, "alpha/Issue-4: ")
+
+
+def test_file_launched_only_in_another_session_is_read(tmp_path):
+    """The second read reason: B launches a1 under a printed pair but holds no agent file; A never launches a1
+    and holds the only file, which its own tape charges to START. It is read (here: tried, and reported
+    unreadable, as base does) because a read session launched its id under a printed pair."""
+    d = tmp_path / "d"
+    _write(d / "B.jsonl", [*_dispatch("b1", "alpha", "Issue-4", 9, "implement", "d1"),
+                           _call("m1", _usage(inp=11), _tool("a1", "Agent", description="x"))], mtime=2_000_000)
+    _write(d / "A.jsonl", [_call("m2", _usage(inp=2))], mtime=1_000_000)
+    (d / "A" / "subagents" / "agent-q.jsonl").mkdir(parents=True)
+    (d / "A" / "subagents" / "agent-q.meta.json").write_text(json.dumps({"toolUseId": "a1"}), encoding="utf-8")
+    rc, _, err = _main("--transcripts", d, *SHAPES_1084["pn"], "--summary")
+    assert rc == 0, err
+    assert len(_skipped_lines(err, "agent-q")) == 1
+
+
+def test_accepted_divergence_subagent_id_in_a_later_main_file(tmp_path):
+    """Accepted divergence (the first stated condition): a message id in an earlier session's subagent file and
+    a later session's main file. Inline reads let the subagent file claim it; deferred reads give it to the
+    later main file. Pinned so a change that widens or narrows the divergence fails here."""
+    d = tmp_path / "d"
+    _write(d / "A.jsonl", [*_dispatch("b1", "alpha", "Issue-4", 9, "implement", "d1"),
+                           _call("m1", _usage(inp=11), _tool("a1", "Agent", description="x")),
+                           _result("a1", "done")], mtime=1_000_000)
+    _subagent(d / "A.jsonl", "agent-a", "a1", [_call("X", _usage(inp=1_000_000))])
+    _write(d / "B.jsonl", [*_dispatch("b2", "alpha", "Issue-4", 9, "implement", "d2"),
+                           _call("X", _usage(inp=1_000_000))], mtime=2_000_000)
+    _, every, _ = _main("--transcripts", d, "--summary")
+    _, pn, _ = _main("--transcripts", d, *SHAPES_1084["pn"], "--summary")
+    assert "1 calls, peak context 0K (main 0.0M, subagents 1.0M)" in _line(every, "alpha/Issue-4: ")
+    assert "2 calls, peak context 1000K (main 1.0M, subagents 0.0M)" in _line(pn, "alpha/Issue-4: ")
+
+
+def test_accepted_divergence_subagent_files_of_two_pairs_share_an_id(tmp_path):
+    """Accepted divergence (the second stated condition): one session chains Issue-4 and Issue-5, and Issue-5's
+    agent file repeats a message id of Issue-4's. Under --issue Issue-5, Issue-4's file is not read, so
+    Issue-5's file keeps the id. Pinned so a change that widens or narrows the divergence fails here."""
+    d = tmp_path / "d"
+    _write(d / "A.jsonl", [*_dispatch("b1", "alpha", "Issue-4", 9, "implement", "d1"),
+                           _call("m1", _usage(inp=11), _tool("a1", "Agent", description="x")), _result("a1", "done"),
+                           *_dispatch("b2", "alpha", "Issue-5", 9, "implement", "d2"),
+                           _call("m2", _usage(inp=12), _tool("a2", "Agent", description="x")), _result("a2", "done")],
+           mtime=1_000_000)
+    _subagent(d / "A.jsonl", "agent-a", "a1", [_call("x1", _usage(inp=1_000_000))])
+    _subagent(d / "A.jsonl", "agent-b", "a2", [_call("x1", _usage(inp=1_000_000)), _call("x2", _usage(inp=200_000))])
+    _, every, _ = _main("--transcripts", d, "--summary")
+    _, five, _ = _main("--transcripts", d, "--project", "alpha", "--issue", "Issue-5", "--summary")
+    assert "(main 0.0M, subagents 0.2M)" in _line(every, "alpha/Issue-5: ")
+    assert "(main 0.0M, subagents 1.2M)" in _line(five, "alpha/Issue-5: ")
 
 
 def test_skipped_unreadable_subagent_counts_as_present_for_waits():
@@ -3702,12 +3753,15 @@ def _verdict(run):
 
 
 @pytest.mark.parametrize("fixture", list(GRID_FIXTURES))
-def test_filtered_output_matches_unfiltered(tmp_path, monkeypatch, fixture):
+def test_filtered_output_matches_inline_read(tmp_path, monkeypatch, fixture):
     """Every filtered shape prints what today's inline read prints (the oracle: scan_session without defer)."""
     src = GRID_FIXTURES[fixture](tmp_path)
     cases = _grid_argvs(src)
     real = cr.scan_session
-    inline = lambda *a, defer=False, **k: real(*a, **k)   # noqa: E731
+
+    def inline(*a, defer=False, **k):
+        return real(*a, **k)
+
     bad = []
     for argv in cases:
         monkeypatch.setattr(cr, "scan_session", real)
@@ -3753,10 +3807,14 @@ def _collect_full(dirs, hosts, issue=None, **kw):
 
 
 @pytest.mark.parametrize("fixture", list(GRID_FIXTURES))
-def test_deferred_read_alone_changes_nothing(tmp_path, fixture):
+def test_deferred_read_alone_changes_nothing(tmp_path, monkeypatch, fixture):
     dirs, hosts = _src_dirs(GRID_FIXTURES[fixture](tmp_path))
     a = _collect_full(dirs, hosts)
+    opened = _spy_open(monkeypatch)
     b = _collect_full(dirs, hosts, printed=lambda p: True)
+    # printed alone defers: every session file is opened before any subagent file.
+    kinds = [p.name.startswith("agent-") for p in opened]
+    assert kinds == sorted(kinds)
     assert json.dumps(cr.pair_objects(*b)) == json.dumps(cr.pair_objects(*a))
     assert list(b[0]) == list(a[0])
     assert dict(b[1]) == dict(a[1]) and b[2] == a[2]

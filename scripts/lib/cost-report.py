@@ -1392,8 +1392,8 @@ def _read_pending(tapes: list, replays: list, keep: Callable[[tuple], bool], see
                 group[a] = b
     # #1053: a nested agent's launch is in no main tape's launches, so it is charged to START and read
     # here only when START is printed; resolve its pair before this decision when #1053 attributes it,
-    # and re-run Issue-1084's shared-message-id probe: a nested file sharing an id with another pair's
-    # file is the one case where a skipped read changes which file claims the id.
+    # and re-check collect()'s two conditions on a real store: a nested file sharing a message id with
+    # a file of another pair is where a skipped read changes which file claims the id.
     load_roots = {root(("key", k)) for (t, _), (_, launches, _, _) in zip(tapes, replays)
                   for _, i, k in t.pending if keep(launches.get(i, START)[0]) or i in load_ids}
     present: set = set()
@@ -1587,8 +1587,10 @@ def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | No
     not main busy. The rows, times and step_times returned, and when deferred the sources,
     cover only the kept pairs that are printed. With no filter, or with overhead, every
     subagent file is read as its session is scanned. The printed lines match an inline read
-    provided no two subagent files in different copy groups share a message id or record uuid:
-    a file left unread no longer claims one first (Issue-1084 U2; one real store had none).
+    under two conditions: no message id or record uuid is shared by two subagent files that are
+    not copies of each other, and none is shared by a subagent file and the main file of a
+    session read after it. Otherwise a file left unread, or read after the later main file, no
+    longer claims the id first (both cases are pinned as accepted divergences in the tests).
     """
     hosts = hosts or {}
     sources = {} if sources is None else sources
