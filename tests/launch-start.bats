@@ -452,6 +452,10 @@ EOF
   [ "${stderr%%$'\n'*}" = "launch: unexpected argument '--x'" ]
   run --separate-stderr "$LAUNCH" --list devagent 3>&-
   [ "${stderr%%$'\n'*}" = "launch: unexpected argument 'devagent'" ]
+  # #1155 red-team: an empty host is refused, never read as "no host".
+  run --separate-stderr "$LAUNCH" devagent 42 "" 3>&-
+  [ "$status" -eq 2 ]
+  [ "$stderr" = "launch: the host must not be empty; leave it out to ask every machine" ]
   [ "$(ssh_calls)" -eq 0 ]
 }
 
@@ -681,6 +685,21 @@ _asked() {   # <places-json> <checklist>
   [ "$(agents_calls)" -eq 0 ]
 }
 
+@test "ask: an unreadable checklist is no answer, never \"open\"" {
+  _start_fix
+  tgt_state '[pulled]' '"Issue-42" = true'
+  tgt_checklist x
+  chmod a-r "$TGT_DEVDOC/Issue-42/checklist.md"
+  if [[ -r "$TGT_DEVDOC/Issue-42/checklist.md" ]]; then chmod u+r "$TGT_DEVDOC/Issue-42/checklist.md"; skip "a file stays readable after chmod a-r (root)"; fi
+  _target_ask
+  chmod u+r "$TGT_DEVDOC/Issue-42/checklist.md"
+  [ "$status" -eq 0 ]
+  [ "$(_j reason)" = config ]; [ "$(_j mode)" = ask ]
+  [[ "$(_j detail)" == *"Issue-42's checklist"* ]]
+  _target_ask
+  _asked '["pulled"]' finished
+}
+
 @test "ask: an unsearchable issue folder is no answer, never \"no checklist\"" {
   _start_fix
   tgt_state '[pulled]' '"Issue-42" = true'
@@ -696,13 +715,17 @@ _asked() {   # <places-json> <checklist>
   [ "$(_j reason)" = asked ]; [ "$(_j checklist)" = none ]
 }
 
-@test "ask: a missing or unsearchable devdoc_dir is no answer" {
+@test "ask: a missing devdoc_dir has no checklist; an unsearchable one is no answer" {
   _start_fix
   tgt_state '[pulled]' '"Issue-42" = true'
   rm -rf "$TGT_DEVDOC"
   _target_ask
+  _asked '["pulled"]' none
+  printf 'x\n' > "$TGT_DEVDOC"
+  _target_ask
   [ "$(_j reason)" = config ]; [ "$(_j mode)" = ask ]
   [[ "$(_j detail)" == *"devdoc_dir"* ]]
+  rm -f "$TGT_DEVDOC"
   mkdir -p "$TGT_DEVDOC"; chmod a-x "$TGT_DEVDOC"
   if [[ -x "$TGT_DEVDOC" ]]; then chmod u+x "$TGT_DEVDOC"; skip "a dir stays searchable after chmod a-x (root)"; fi
   _target_ask

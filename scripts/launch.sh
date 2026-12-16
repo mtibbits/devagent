@@ -234,12 +234,14 @@ refuse_arg() {
 # exits 6 or 7; a go-ahead prints its lines and sets ASK_IDX. A [hosts] entry with
 # no ssh is never contacted.
 ask_all() {
-  local project="$1" n="$2" issue_id="$3" named="$4" rc A=20 dir
+  local project="$1" n="$2" issue_id="$3" named="$4" i rc A=20 dir
   dir="$DRAW_TMP/ask"
   mkdir "$dir" || exit 5
   printf '%s\n' "$HOSTS_RECORDS" > "$dir/hosts.tsv" || exit 5
-  # Row 0 is this machine (hosts.py): its answer follows the header the locator prints.
-  python3 "$START_PY" header "$PLUGIN_ROOT" > "$dir/0.out" || exit 5
+  # This machine's answer follows the header the locator prints.
+  for i in "${!HOSTS_MODES[@]}"; do
+    [[ "${HOSTS_MODES[$i]}" != local ]] || python3 "$START_PY" header "$PLUGIN_ROOT" > "$dir/$i.out" || exit 5
+  done
   hosts_remote_launch_cmd --ask "$project" "$n" "$A"
   fan_out "$dir" "$A" "$HOSTS_REMOTE_CMD" \
     timeout -k 2 "$A" bash "$PLUGIN_ROOT/scripts/launch-target.sh" --ask "$project" "$n" "$A"
@@ -263,6 +265,7 @@ ask_all() {
 # leaves 15 s for ssh and the locator.
 start() {
   local project="$1" n="$2" host="${3:-}" i idx="" mode dest rc v T=75 B=90 pid issue_id
+  (( $# < 3 )) || [[ -n "$host" ]] || refuse_arg "the host must not be empty; leave it out to ask every machine"
   [[ "$project" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] \
     || refuse_arg "project '$project' must match [A-Za-z0-9][A-Za-z0-9._-]{0,63}"
   config_is_project "$project" 2>/dev/null \

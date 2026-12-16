@@ -132,8 +132,9 @@ rc=0
 devdoc="$(project_devdoc_dir "$project" 2>/dev/null)" || rc=$?
 [[ $rc -eq 0 && -n "$devdoc" ]] || _answer config "detail=devdoc_dir is not set"
 if (( ask == 1 )); then
-  # An unreadable devdoc_dir is no answer, never "no checklist" (#1155).
-  [[ -d "$devdoc" && -r "$devdoc" && -x "$devdoc" ]] \
+  # #1155: a devdoc_dir not made yet holds no checklist; one that exists but
+  # cannot be read is no answer, never "no checklist".
+  [[ ! -e "$devdoc" ]] || [[ -d "$devdoc" && -r "$devdoc" && -x "$devdoc" ]] \
     || _answer config "detail=devdoc_dir $devdoc is not a readable folder"
 else
   rc=0
@@ -152,7 +153,10 @@ issue_id="$prefix$n"
 # file is "none"; a file with no cleanup row in its active block reads "-", not done.
 checklist="${devdoc%/}/$issue_id/checklist.md"
 glyph=none
-if [[ -f "$checklist" ]]; then
+if (( ask == 1 )) && [[ -e "$checklist" && ! -r "$checklist" ]]; then
+  # An ask never reads a checklist it cannot open as "open".
+  _answer config "detail=$issue_id's checklist in devdoc_dir is not readable"
+elif [[ -f "$checklist" ]]; then
   glyph="$(checklist_active_step_state_by_name "$checklist" cleanup 2>/dev/null)" || glyph=-
   [[ -n "$glyph" ]] || glyph=-
 elif (( ask == 1 )) && [[ -e "${checklist%/*}" ]]; then

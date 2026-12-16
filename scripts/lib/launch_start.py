@@ -474,6 +474,7 @@ def render(host, mode, dest, rc, out, err, secs):
 
 NO_SSH = "not reachable from here (its [hosts] entry has no ssh)"
 CHECKLISTS = ("none", "open", "finished")
+ASK_TEXT_MAX = 200
 
 
 def ask_reading(mode, rc, out, err, secs):
@@ -503,16 +504,17 @@ def ask_reading(mode, rc, out, err, secs):
     if v == 1 and answer.get("mode") != "ask":
         return silent("devagent %s at %s there is too old to answer; update devagent there"
                       % (version, path))
-    detail = _s(answer.get("detail"))
+    def cap(key):   # every machine's text reaches every launch: keep each value short
+        return _s(answer.get(key))[:ASK_TEXT_MAX]
+
+    detail = cap("detail")
     refused = {
-        "not-configured": "project '%s' is not configured there" % _s(answer.get("project")),
-        "no-origin": "project '%s' has no origin issue source there"
-                     % _s(answer.get("project")),
+        "not-configured": "project '%s' is not configured there" % cap("project"),
+        "no-origin": "project '%s' has no origin issue source there" % cap("project"),
         "config": "its config is unusable (%s)" % detail,
         "state-unreadable": "devagent %s cannot read its state file %s (%s)"
-                            % (version, _s(answer.get("path")), detail),
-        "bad-issue-id": "'%s' is not a usable issue id there (%s)"
-                        % (_s(answer.get("issue")), detail),
+                            % (version, cap("path"), detail),
+        "bad-issue-id": "'%s' is not a usable issue id there (%s)" % (cap("issue"), detail),
     }
     if v == 1 and isinstance(reason, str) and reason in refused:
         return silent(refused[reason])

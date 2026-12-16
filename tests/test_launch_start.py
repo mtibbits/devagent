@@ -819,6 +819,14 @@ def test_review_a_malformed_answer_is_one_machines_no_answer():
     assert (o, code) == ("", 6) and "unexpected answer {}" in e
 
 
+def test_redteam_target_text_is_capped():
+    line = (json.dumps(LS.result("config", project="devagent", issue="Issue-42", mode="ask",
+                                 detail="x" * 5000)) + "\n").encode()
+    kind, reason = LS.ask_reading("ssh", 0, AHDR + line, b"", 20)
+    assert kind == "silent"
+    assert reason == "its config is unusable (%s)" % ("x" * LS.ASK_TEXT_MAX)
+
+
 def test_review_a_finished_issue_no_place_names_says_finished():
     assert LS._machine_line("nuc", ("not", ([], "finished"))) == (
         "  nuc: does not have it (its checklist is finished)")

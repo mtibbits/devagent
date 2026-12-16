@@ -623,8 +623,9 @@ and each is quoted for `sh`; no other config value reaches the command
 issue").
 
 Host keys must already be in `known_hosts`, and the login must need no
-password or prompt. Each query is bounded (20 s; `DEVAGENT_LAUNCH_QUERY_SECS`,
-1 to 600, overrides it for one run), and all machines are asked at once.
+password or prompt. Each `--list` query is bounded (20 s; `DEVAGENT_LAUNCH_QUERY_SECS`,
+1 to 600, overrides it for one run), the ask before a start is a fixed 20 s, and
+all machines are asked at once.
 
 The program is `[launch] ssh_program` when set (it may not start with `-`).
 Otherwise, under Git Bash, MSYS2 or Cygwin it is Windows' own OpenSSH,

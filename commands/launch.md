@@ -187,8 +187,9 @@ cleanup row is not `[x]`; a block with no cleanup row is open):
 
 A machine answers one of three ways: it **has** the issue, it **does not
 have** it (no place names it, or its checklist is finished, or there is no
-checklist), or it gives **no answer**. A missing state file is "does not have
-it"; an unreadable one is no answer. No answer has one reason each: no ssh in
+checklist), or it gives **no answer**. A missing state file, `devdoc_dir` or
+issue folder is "does not have it"; an unreadable one, or an unreadable
+checklist, is no answer. No answer has one reason each: no ssh in
 its `[hosts]` entry (`not reachable from here (its [hosts] entry has no ssh)`),
 no answer within 20 s, an ssh failure, devagent not installed there, a
 devagent without `launch-target.sh`, a devagent too old to answer (#1154's,
@@ -339,7 +340,8 @@ queried remotely: give its entry no `ssh`.
 
 Each machine's query is cut off after 20 seconds. Set
 `DEVAGENT_LAUNCH_QUERY_SECS` (a whole number from 1 to 600) for one run to
-change that bound.
+change that bound. It changes `--list` only: the ask before a start is a fixed
+20 seconds.
 
 ## Watching in a terminal
 

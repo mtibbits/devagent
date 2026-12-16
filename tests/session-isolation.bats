@@ -228,6 +228,14 @@ _shared_view() {  # A's shared slot, as another session would read it
   [ -z "$(state_get volk active_issue)" ]
 }
 
+@test "#1155: a pinned pull on an unparseable state file says so, with no traceback" {
+  printf 'this is = = not toml\n' > "$DA_HOME/state/volk.toml"
+  DEVAGENT_ACTIVE_ISSUE=Issue-2 run bash "$PLUGIN_ROOT/scripts/pull.sh" volk origin 2
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"state_add_pulled: state file for 'volk' is unparseable and needs repair:"* ]]
+  [[ "$output" != *"Traceback"* ]]
+}
+
 @test "#1155: unpinned pull records [pulled] and promotes as before" {
   run bash "$PLUGIN_ROOT/scripts/pull.sh" volk origin 2
   [ "$status" -eq 0 ]

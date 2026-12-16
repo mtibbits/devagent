@@ -442,6 +442,12 @@ state_is_displaced() {
 state_add_pulled() {
   local project="$1" issue="$2"
   _state_issue_id_ok "$issue" || die "state_add_pulled: invalid issue id '$issue'"
+  if state_exists "$project"; then
+    local rc=0
+    _state_toml get "$(state_path "$project")" pulled >/dev/null 2>&1 || rc=$?
+    (( rc != 2 )) \
+      || die "state_add_pulled: state file for '$project' is unparseable and needs repair: $(state_path "$project")"
+  fi
   state_init "$project"
   _state_toml set-bool "$(state_path "$project")" "pulled.${issue}" true
 }
