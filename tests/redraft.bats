@@ -544,7 +544,7 @@ _repo() {
   before="$(_snap)"
   _rd --tree
   [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
-  [ "$output" = "tree=$wt head=$C1" ]
+  [ "$output" = "tree=$(_native "$wt") head=$C1" ]
   [ "$(_snap)" = "$before" ]
 }
 

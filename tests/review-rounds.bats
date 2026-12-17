@@ -670,7 +670,7 @@ EOF
   local wt="$BATS_TEST_TMPDIR/wt"
   _git "$SRC" worktree add -q -b feat "$wt"
   _tset worktree_path "\"$wt\""
-  [ "$(_repo_tree)" = "$wt" ]
+  [ "$(_repo_tree)" = "$(_native "$wt")" ]
   _trip review 1
   [ "$status" -eq 0 ]
   _fix "in the worktree" "$wt"

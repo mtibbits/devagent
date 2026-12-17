@@ -8,6 +8,11 @@
 _tset() { python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/state/toy.toml" "$1" "$2"; }
 _tunset() { python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" unset "$DA_HOME/state/toy.toml" "$1"; }
 
+# _native <path>: <path> as a state value set by _tset reads back. On Git Bash,
+# MSYS converts a /tmp path argument to Windows python3 into its C:/ form
+# (`cygpath -m`), as it does for the scripts' own state writes (#930 U4).
+_native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m -- "$1"; else printf '%s\n' "$1"; fi; }
+
 # _toy: project `toy`, active Issue-7 (rows 0 pull, 2 draft, 4 scope done; 5
 # improve in progress; 6 prune and 12 commit pending; a Log), and Issue-8.
 _toy() {
