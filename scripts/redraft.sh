@@ -55,7 +55,8 @@
 # number, and prints each new path. <step> is improve, review or redmr, and must
 # be current. With no such report it prints nothing and exits 0, so a repeated
 # abort is harmless. The step's next start then finds no adopted report of its
-# next run and dispatches a full run of the reworked code.
+# next run and dispatches the kind checklist-round.sh status names: a full run
+# when no run is recorded, else a re-check whose range holds the rework.
 #
 # Exits: 0; 2 refused (`redraft.sh: refused (<id>): <rule>` on stderr, nothing
 # written); 1 cannot tell, or a write failed; 9, 10 and 11 from the trust and

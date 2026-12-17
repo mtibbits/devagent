@@ -109,6 +109,14 @@ _q() { _block "$LOOP" "$1" | sed -e "s/<step>/$2/g" -e "s/<Step>/$3/g" > "$BATS_
   _lacks "$LOOP" '/devagent:answer' '#964'
 }
 
+@test "an answer is read by its record, not by the files on disk; an abort's answers do not reach the fresh run (#930 redmr)" {
+  _in 'R2' "$(_r 2)" 'never from the files on disk' 'Step:'
+  [[ "$(_r 2)" != *'otherwise the cap question'* ]]
+  _in 'R7' "$(_r 7)" "after its last abort's entry"
+  _in 'R8' "$(_r 8)" 'the totals of the acted-on entries R7 reads'
+  _in 'Answers' "$(_flat < "$LOOP")" 'redraft.sh" <project> <issue> --retire <step>'
+}
+
 @test "an acted-on form never holds a digit before blocking" {
   run grep -nE '[0-9]+[[:space:]]+blocking' "$LOOP"
   [ "$status" -eq 1 ] || { echo "a digit before blocking: $output" >&2; return 1; }

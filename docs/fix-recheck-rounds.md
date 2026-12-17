@@ -55,8 +55,9 @@ is.
 **R2 Answer first.**
 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer-for-step.sh" <project> <issue> <step> --blocking`.
 Exit 1 or 2: print stderr and stop. Given a line, run R3's `status` first, then
-act on the answer (## Answers). It is an at-once answer when the adopted report
-of `next_run` is on disk (R4.1), and otherwise the cap question's.
+act on the answer (## Answers). Which question it answers is read from its
+record (`Step:` and the question's cause), never from the files on disk: an
+abort that retired its report is still that question's abort.
 
 **R3 Status.** `bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-round.sh" "$ISSUE_DIR" <step> status`
 prints `run`, `rounds`, `allowance`, `next_run`, `kind` and, before a re-check,
@@ -70,7 +71,9 @@ before its round line.
 1. The adopted report of `next_run` exists: it was adopted and never recorded
    (an at-once hold still open or answered to go on, or an interrupted run).
    No dispatch: lint it as in R6, then go to R7. An abort retires that report
-   (## Answers), so the start after the rework dispatches a full run.
+   (## Answers), so the start after the rework dispatches the kind `status`
+   names: a full run when no run of the step is recorded, else a re-check of
+   the last recorded run, whose fix range holds the whole rework.
 2. `kind` is `recheck`, and the last round line ends `; unchanged` with no
    acted-on entry after it, or `rounds` is not below `allowance`: never
    dispatch. Finish R9, then hold (R10's exit-3 or exit-4 route). A red final
@@ -84,9 +87,8 @@ before its round line.
 **R5 Dispatch** the kind `status` named, by `<DISPATCH>`. First run
 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/redraft.sh" <project> <issue> --ancestor <prev_head>`
 for a re-check. Exit 1 means git cannot read `<prev_head>` in `<tree>` (a
-pruned object, or a run recorded in another clone): fetch it into `<tree>` and
-run the call again; if it still exits 1, go on as on `ancestor=no`, and the
-prompt says why. Exit 2 prints stderr and stops. A re-check prompt adds, as paths
+pruned object, or a run recorded in another clone): go on as on `ancestor=no`,
+and the prompt says why. Exit 2 prints stderr and stops. A re-check prompt adds, as paths
 and a range, with no findings pasted:
 
 - the previous report: the newest adopted report of a run at or below `<run>`;
@@ -129,11 +131,14 @@ Causes 1 and 2 apply to every finding the step would fix: a tripping finding,
 and a redmr MAJOR. A review Important, or a redmr MINOR or INFO, finding of
 that kind is tagged and named in `<USUAL-LINE>`'s note, and never holds. Skip a
 finding an acted-on entry already names. After each answer R7 runs again.
+The acted-on entries R7 and R8 read are those after the step's last round line
+and after its last abort's entry: an abort's answers were about a report it
+retired, and never apply to the fresh run.
 
 **R8 Record**, before any fix, so the round line's head is the commit the
 checker read. B (and M, for redmr) are the lint's counts, less the findings
 at-once answers resolved, plus the ones they classed: the totals of the
-acted-on entries after the step's last round line.
+acted-on entries R7 reads.
 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-round.sh" "$ISSUE_DIR" <step> record --tripped --repo <tree> --note "<NOTE-FORM>"`
 when `<TRIPS>` is above zero, else the same with `--clean`. Its exits are spec
 §5.2's: 0 recorded, 3 the cap, 4 no change. Exits 0, 3 and 4 continue; any

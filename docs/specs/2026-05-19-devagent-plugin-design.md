@@ -1400,7 +1400,8 @@ report (improve, review or redmr; #930) to `analysis/<date>-<step>-run<N>.md`
 previous run's head is still on the branch; `--retire <step>` moves an
 adopted, never-recorded report of the step's next run to
 `analysis/rejected/` when an at-once hold is answered with an abort, so the
-start after the rework dispatches a full run. The loops' files carry `-run<N>`
+start after the rework dispatches a fresh run of the reworked code (a full run,
+or a re-check of the last recorded run when one is recorded). The loops' files carry `-run<N>`
 in their names (`improve-run<N>.md`, `imPlan-run<N>.md`, `review-run<N>.md`,
 `redmr-run<N>.md`); a legacy `-r<N>` file is ignored by all three loops,
 because nothing recorded a round for it and reading it as one would count a
@@ -4017,9 +4018,10 @@ targeted and affected tests (`docs/affected-tests.md`); draftmr's run stays. Whi
 16 is pending, review defers its re-run and re-stamp: a fix runs its affected tests, and
 a merge-forward runs `rebaseline.sh` at once. The redmr pass about to mark step 16 runs
 the stamper and, when it refuses on the artifact or the newest artifact is red, re-runs
-the suite and stamps again. A red final run stops step 16 and logs
-`final suite run red at <sha7> (<counts>); step 16 not advanced`; statusreport's
-`failed_redteam` detector does not see that line. preship does not stamp: it checks this block, and a check
+the suite and stamps again. A red final run does not mark step 16: it logs
+`final suite run red at <sha7> (<counts>); step 16 not advanced` and is a round of
+its own (#930), fixed and re-checked; statusreport's `failed_redteam` detector reads
+no count from that line. preship does not stamp: it checks this block, and a check
 that rewrote its own input would pass on its own output; the preship verifier is
 forbidden to run the stamper. A commit made by hand elsewhere is still failed by
 preship, whose suite-line mismatch names the stamper (a CRLF line names #849
@@ -4049,7 +4051,9 @@ edits the `## Evidence` block, re-runs at most three times, and logs every outco
 spelling. The preflight never passes the step: a check it cannot run is logged and the
 verifier is dispatched anyway. Every preflight call is `scripts/preship-preflight.sh`
 (`evidence`, `claims`, `prior`, `save`, `log`; #1240 adds `supersede`, the evidence stop's
-mover, run once per run before dispatch so the prior report is kept), written as single-line script calls that
+mover, run once per run before dispatch so the prior report is kept; #930 adds `reports`,
+which names each of review's and redmr's reports the verifier reads: the chain of runs
+since the step's last full run, highest last, or the legacy report), written as single-line script calls that
 match the plugin's `allowed-tools` grant (a "left as written" reason travels in a file the
 session writes, not a heredoc); none had yet run under the grant when #1122 shipped.
 Script stderr and `mr.md` text never enter a command line; the script holds the evidence
