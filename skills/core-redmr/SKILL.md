@@ -49,11 +49,16 @@ everything from disk and state:
 4. Get the code under attack: `branch` and `baseline_sha` from state, then work
    the literal diff spec `<baseline_sha>..HEAD` in the project's `source_dir`.
    Attack the diff itself, never a description of it.
-5. Write nothing. Produce the severity-classified findings per your system
+5. **A re-check.** When the invoking session says `mode: recheck`, it also
+   names the previous report, the fix range `<prev_head>..HEAD` and any
+   answered operator records: follow your system prompt's `## Re-check`, not a
+   full attack.
+6. Write nothing. Produce the severity-classified findings per your system
    prompt and RETURN the complete artifact body as your final message. The
    invoking session writes it to
-   `<issue-dir>/analysis/YYYY-MM-DD-redmr.md` verbatim, triages, applies fixes,
-   and enforces the blocking gate — it never rewrites your findings in place.
+   `<issue-dir>/analysis/<date>-redmr-run<next_run>.candidate.md` verbatim, lints
+   and adopts it, triages, applies fixes, and enforces the blocking gate — it
+   never rewrites your findings in place.
 
 Stamp the header your system prompt specifies. The wrapper normally tells you
 what to stamp (its rc-2 path — the #291 inherit escape — rides this skill and

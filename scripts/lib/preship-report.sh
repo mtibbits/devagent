@@ -269,6 +269,7 @@ _preship_digest_frames() {
   _preship_frame_file issue.md "$dir/issue.md" "$tmp" || return 1
   _preship_frame_file imPlan.md "$dir/imPlan.md" "$tmp" || return 1
   while IFS= read -r -d '' f; do
+    case "$f" in *.candidate.md) continue ;; esac   # #930: a staged report is not an input
     _preship_frame_file "analysis/$f" "$dir/analysis/$f" "$tmp" || return 1
   done < <(_preship_ls_z "$dir/analysis" '*review*.md' '*redmr*.md')
   if [ -d "$dir/evidence" ]; then
@@ -300,7 +301,7 @@ _preship_digest_frames() {
 # preship_inputs_digest <project> <issue-dir> <plugin-root>: the 64-hex sha256 of
 # the run's inputs, framed per entry (issue-dir-relative names, so it is the same
 # in any checkout): issue.md; imPlan.md; analysis/ files matching *review*.md or
-# *redmr*.md (each once, LC_ALL=C order, no recursion); every regular file under
+# *redmr*.md (each once, LC_ALL=C order, no recursion; never a *.candidate.md, #930); every regular file under
 # evidence/ (recursive, LC_ALL=C order); then always: required-checks.sh's stdout,
 # the code backend line (only when there are required checks), <plugin-root>'s
 # plugin.json version, and the sha256 of its agents/preship-verifier.md.
@@ -314,6 +315,68 @@ preship_inputs_digest() {
   rm -f "$tmp" "$tmp.list" "$tmp.sorted"
   [ "$rc" -eq 0 ] || return 1
   printf '%s\n' "$h"
+}
+
+# preship_latest_report <issue-dir> review|redmr: the issue-dir-relative path of
+# the step's findings report preship reads (#930), or return 1 when there is none
+# (2 on a bad step). Names, directly in analysis/: <date>-<step>.md,
+# <date>-<step>-r<N>.md (legacy) and <date>-<step>-run<N>.md (an adopted run).
+# The latest date wins; within a date -run<N> beats -r<N> beats the unsuffixed
+# name; then the highest N, as a number. Review falls back to a legacy root
+# review.md. A *.candidate.md, analysis/rejected/, review-redmr.md and
+# comment-1.review.md never match.
+preship_latest_report() {
+  local dir=$1 step=$2
+  _preship_scan "$dir" "$step" || return 2
+  if [ -n "$_PRESHIP_BEST" ]; then printf 'analysis/%s\n' "$_PRESHIP_BEST"; return 0; fi
+  if [ "$step" = review ] && [ -f "$dir/review.md" ]; then printf 'review.md\n'; return 0; fi
+  return 1
+}
+
+# _preship_scan <issue-dir> review|redmr: one listing of the step's report names
+# in analysis/, by preship_latest_report's rules. Sets _PRESHIP_BEST (its pick in
+# analysis/, or empty) and _PRESHIP_RUNS ("<N> <name>" per -run<N> report).
+_preship_scan() {
+  local dir=$1 step=$2 f key bkey="" rank n
+  _PRESHIP_BEST="" _PRESHIP_RUNS=()
+  case "$step" in review|redmr) ;; *) echo "preship_latest_report: the step is review or redmr, not '$step'" >&2; return 2 ;; esac
+  while IFS= read -r -d '' f; do
+    [[ "$f" =~ ^([0-9]{4}-[0-9]{2}-[0-9]{2})-$step(-run([0-9]{1,9})|-r([0-9]{1,9}))?\.md$ ]] || continue
+    if [ -n "${BASH_REMATCH[3]}" ]; then rank=2 n=$(( 10#${BASH_REMATCH[3]} ))
+    elif [ -n "${BASH_REMATCH[4]}" ]; then rank=1 n=$(( 10#${BASH_REMATCH[4]} ))
+    else rank=0 n=0; fi
+    [ -z "${BASH_REMATCH[2]}" ] || [ "$n" -gt 0 ] || continue
+    if [ "$rank" -eq 2 ]; then _PRESHIP_RUNS+=("$n $f"); fi
+    printf -v key '%s %d %010d' "${BASH_REMATCH[1]}" "$rank" "$n"
+    if [ -z "$_PRESHIP_BEST" ] || [[ "$key" > "$bkey" ]]; then _PRESHIP_BEST=$f bkey=$key; fi
+  done < <(_preship_ls_z "$dir/analysis" "*-$step.md" "*-$step-r*.md")
+}
+
+# _preship_is_recheck <file>: 0 iff <file> has a '## Previous findings' heading
+# outside a fence: a re-check's report (#930).
+_preship_is_recheck() {
+  LC_ALL=C awk '{ sub(/\r$/, "") } /^ ? ? ?(\140\140\140|~~~)/ { f = !f; next } !f && /^## Previous findings[ \t]*$/ { found = 1; exit } END { exit !found }' "$1"
+}
+
+# preship_report_chain <issue-dir> review|redmr: the reports preship reads for a
+# step (#930), on one line, space-separated, highest last: when
+# preship_latest_report's report is an adopted run, every -run<N> report since
+# the step's last full run (the full run, then each re-check; a run with no
+# report, such as a red final suite run, is skipped); a legacy name alone.
+# Returns 1 when there is none, 2 on a bad step.
+preship_report_chain() {
+  local dir=$1 step=$2 i chain
+  local -a runs=()
+  _preship_scan "$dir" "$step" || return 2
+  case "$_PRESHIP_BEST" in *-"$step"-run*.md) ;; *) preship_latest_report "$dir" "$step"; return $? ;; esac
+  mapfile -t runs < <(printf '%s\n' "${_PRESHIP_RUNS[@]}" | LC_ALL=C sort -k1,1n -k2,2 | cut -d' ' -f2)
+  i=$(( ${#runs[@]} - 1 ))
+  chain="analysis/${runs[i]}"
+  while (( i > 0 )) && _preship_is_recheck "$dir/analysis/${runs[i]}"; do
+    i=$(( i - 1 ))
+    chain="analysis/${runs[i]} $chain"
+  done
+  printf '%s\n' "$chain"
 }
 
 # preship_report_locate <issue-dir> <sha256>: the issue-dir-relative path of the

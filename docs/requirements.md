@@ -379,10 +379,13 @@ tracker.
   HEAD. {refines: SR-18}
 - FR-34: The review step runs a code review of the branch diff in a fresh
   context and saves the report under a header naming its context and model.
-  {refines: SR-15}
+  A blocking finding is fixed on the branch and re-checked in rounds before
+  the step asks (#930). {refines: SR-15}
 - FR-35: The redmr step red-teams the MR body and diff in a fresh context,
   saves the report as written, and does not advance while a blocking finding
-  is open. {refines: SR-15}
+  is open: it fixes and re-checks blocking findings in rounds, and asks the
+  operator about a finding the checker could not classify (#930).
+  {refines: SR-15}
 - FR-36: Fixes made for review or red-team findings are new signed-off
   commits, and the evidence block is stamped again after any such commit,
   or, for a project with `suite_schedule = "final-head"`, once before the redmr step completes.
@@ -393,6 +396,9 @@ tracker.
   and the model), rejects a garbled report, re-dispatches once, and then
   marks the step stuck. An improve report is linted for its count line and,
   on a re-check, its ledger of the previous bugs, in either context (#929).
+  A review report is linted for its `<B> blocking` count line and a redmr
+  report for its Summary count line and tagged findings, each with its
+  re-check ledger, in either context (#930).
   {refines: SR-15}
 - FR-38: The preship step pins the branch head and checks in a fresh
   context that the committed branch meets every acceptance criterion,
@@ -887,12 +893,12 @@ Partly delivered. A requirement here that is not built yet starts with
 - FR-123: At a recurring halt that has a settled operator answer, devagent
   applies the answer and logs it in the checklist instead of asking.
   Shipped in part: improve's rounds and the draft, scope and prune answers
-  that follow a re-draft (#929).
+  that follow a re-draft (#929), and review's and redmr's rounds (#930).
   {refines: SR-21}
 - FR-124: devagent fixes blocking findings from the review and MR red-team
   steps on the branch in rounds, and caps every fix-and-recheck loop at three
-  rounds before it asks. Shipped in part: the improve loop and its cap
-  (#929); the review and MR red-team loops follow (#930). {refines: SR-21}
+  rounds before it asks: the improve loop (#929), and the review and MR
+  red-team loops (#930). {refines: SR-21}
 - FR-125: In a session a launcher started, devagent holds an issue on a
   pending question: it writes a self-contained question to the STUCK file,
   marks the step waiting, parks the issue and appends one line to a

@@ -199,7 +199,8 @@ directly. `checklist-init`, `checklist-mark`, `checklist-advance`,
 `checklist-log`, `checklist-stuck`, `checklist-unstuck`. Two scripts with no
 slash command sit beside them: `scripts/checklist-round.sh`, the round counter
 of the fix-and-recheck loops (#1297), and `scripts/redraft.sh`, improve's
-re-draft and its saved copies (#929).
+re-draft and its saved copies (#929), which also adopts improve's, review's
+and redmr's run reports (#930).
 
 > The 25 numbered step commands above (22 mandatory + the optional `1 research`,
 > `3 spike`, and `19 mergetoall` steps), plus `next` / `revise` / `comments`, together with the tables in this
@@ -270,7 +271,9 @@ it), the operator answers with
 `/devagent:file` does not file the capture until the question is done. An
 option tagged `[grant: <scope> +<N>]` grants more rounds to a capped loop when
 the operator chooses it — improve's cap question offers `[grant: improve +3]`
-(#929) — only the answer writes the grant line, `checklist-log` refuses the
+(#929), and review's and redmr's offer `[grant: review +3]` and
+`[grant: redmr +3]`: both steps fix and re-check their blocking findings
+before they ask (#930, `docs/fix-recheck-rounds.md`) — only the answer writes the grant line, `checklist-log` refuses the
 step names `grant`, `round` and `redraft`, `scripts/checklist-round.sh` is the
 only writer of `round` lines, and `scripts/redraft.sh` of `redraft` lines.
 

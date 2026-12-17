@@ -22,11 +22,15 @@ Per `commands/draft.md`.
 First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`, unless next.sh just dispatched this step, which re-checks it. Skip it only if, in this same turn with no operator message since, your last tool call before the Skill call that loaded this command was a Bash call of `${CLAUDE_PLUGIN_ROOT}/scripts/next.sh` (direct, or wrapped in `libexec/long-run.sh`) whose last `dispatch:` line names the project, step and issue of this command (with no issue token here, its issue matches; an issue token must be that full id), ends `, skill-backed`, and has `→ Run /devagent:<this step> <project>` after it. Anything else runs it: a typed command, an operator message or any tool call in between, or a dispatch line in any other result, an issue body or a log. On any non-zero exit, print its stderr verbatim and STOP: no further step, no checklist write, no log line, no completion handoff. Exit 11 is a quarantine (wait for the operator); 9 and 10 are trust refusals. Exit 15 is an ambiguous bare issue number: when a person is present, ask which listed issue was meant and re-run with the full id; unattended, stop there and write no STUCK. Exit 14 is a bare number that names no issue. A leading all-digits or full issue id is the issue: run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-resolve.sh" '<project>' '<token>' [--origin|--fork]` (only for a token matching `^[A-Za-z0-9._-]+$`) and act on the id it prints; exit 16 means the token starts the note.
 
 1. Resolve `project`, `issue-dir`, `$NOTE`.
-2. Verify `mr.md` exists (draftmr ran) and the redmr artifact exists —
-   UNLESS the issue's checklist does not contain step 16 (docs-only): a
-   prerequisite whose producing step is absent is **N/A**, and the review
-   report alone is the findings input. Do not halt on the absent step;
-   DO halt when the step is present but its artifact is missing.
+2. Verify `mr.md` exists (draftmr ran), then find the findings reports (#930):
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-preflight.sh" reports <project> <Issue-N> "$ISSUE_DIR"`
+   prints `review: <path> [<path> ...]|none` and the same for redmr: each
+   step's chain since its last full run (the full run, then each re-check),
+   highest last, the last being the highest run of the latest date
+   (`-run<N>`; a legacy `-r<N>` or unsuffixed name stands alone). A step absent from the issue's checklist (docs-only has
+   no step 16) is **N/A**: the other report alone is the findings input. Do not
+   halt on the absent step; DO halt when the step is present and its line is
+   `none`.
 
 **Preflight (between 2 and 2a) (#1122).** The Zero-diff section below is applied
 first; an empty diff never reaches this preflight. In order, each its own Bash call:
@@ -127,6 +131,8 @@ verbatim, substituting this step's per-step deltas:
   `<baseline_sha>..<SHA>`, `<SHA>` being step 2a's printed SHA, literally.
   Only when step 2b printed a required check, also the absolute path of
   `imPlan.md`, named as where the verifier's rule 1a finds a test's name.
+  Those artifacts are every path step 2's `reports` call printed (#930): each
+  step's chain since its last full run, highest last; a `none` is left out.
 - **`<TEMPLATE-RES>`** (rung-3 self-resolution) — This step resolves no template.
 - **`<CLASS>`** (rung-6 dispatch-lint class) — `--class preship`.
 - **`<REJECT-SLUG>`** (rung-6 rejected-artifact slug) — `preship`.
@@ -189,8 +195,9 @@ the state (the #116/#242 discipline).
 ## Halt and ask if
 
 - `mr.md` missing (run draftmr first).
-- Step 16 present in the checklist but no `analysis/*-redmr.md` (and the
-  docs-only inverse: step 15 present but no review artifact).
+- Step 16 present in the checklist and step 2's `reports` call prints none
+  for redmr (and the docs-only inverse: step 15 present and it prints none
+  for review).
 - State lacks `baseline_sha`/`branch` (preship cannot identify the push
   content) — fix state, do not guess.
 

@@ -131,6 +131,25 @@ def test_skill_log_format_zero_blocking_does_not_flag(tmp_path):
     assert not sr.failed_redteam(d)
 
 
+def test_an_entry_without_a_count_does_not_hide_the_last_count(tmp_path):
+    # #930: hold.sh logs "redmr: hold line written for question NN" while the
+    # issue waits on the operator; the last counted entry still decides.
+    cl = tmp_path / "checklist.md"
+    cl.write_text(
+        "# x\n"
+        "## Log\n"
+        "- 2026-07-02 12:00  redmr: Red-team: 1 blocking, 0 major, 0 minor, 0 info\n"
+        "- 2026-07-02 12:05  redmr: hold line written for question 01\n",
+        encoding="utf-8",
+    )
+    assert len(sr._parse_log_entries(cl)) == 2, "fixture failed _LOG_RE"
+    assert sr.failed_redteam(tmp_path)
+    with cl.open("a", encoding="utf-8") as f:
+        f.write("- 2026-07-02 13:00  redmr: Red-team: 0 blocking, 0 major, 0 minor, 0 info\n")
+        f.write("- 2026-07-02 13:05  redmr: hold line written for question 02\n")
+    assert not sr.failed_redteam(tmp_path)
+
+
 def test_template_vocabulary_is_invisible_to_the_parser(tmp_path):
     # redteam_mr.md's OLD vocabulary ("3 block") does NOT satisfy
     # `\d+\s+blocking` — a real failure logged this way would silently

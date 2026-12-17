@@ -490,3 +490,94 @@ _lit() { printf '%s\0%s\0%s' "$1" "$(printf '%s' "$2" | wc -c | tr -d ' ')" "$2"
   done < <(bash -c 'source "$1" && printf "%s\n" "${PRESHIP_RECORD_KEYS[@]}"' _ "$LIB")
   [ "$n" -eq 11 ]
 }
+
+# ---- #930: preship_latest_report <issue-dir> review|redmr ----------------------
+
+# _fresh <fn> [args...]: <fn> with the lib alone sourced, so it needs no other lib.
+_fresh() { run --separate-stderr bash -c 'source "$1"; shift; "$@"' _ "$LIB" "$@"; }
+_lr() { _fresh preship_latest_report "$@"; }
+
+@test "#930 latest report: run 10 beats run 9, the later date beats the higher run, legacy -r<N> and unsuffixed names are still read" {
+  local d="$BATS_TEST_TMPDIR/Issue-7" a
+  a="$d/analysis"; mkdir -p "$a"
+  touch "$a/2026-12-15-review-run9.md" "$a/2026-12-15-review-run10.md"
+  _lr "$d" review
+  [ "$status" -eq 0 ]
+  [ "$output" = analysis/2026-12-15-review-run10.md ]
+  touch "$a/2026-12-16-review-run1.md"
+  _lr "$d" review
+  [ "$output" = analysis/2026-12-16-review-run1.md ]
+  # Within a date: -run<N> over -r<N> over unsuffixed, then the highest N.
+  touch "$a/2026-12-17-redmr.md"
+  _lr "$d" redmr
+  [ "$output" = analysis/2026-12-17-redmr.md ]
+  touch "$a/2026-12-17-redmr-r2.md" "$a/2026-12-17-redmr-r10.md"
+  _lr "$d" redmr
+  [ "$output" = analysis/2026-12-17-redmr-r10.md ]
+  touch "$a/2026-12-17-redmr-run1.md"
+  _lr "$d" redmr
+  [ "$output" = analysis/2026-12-17-redmr-run1.md ]
+  # An older date's legacy name only: still read.
+  rm -f "$a"/*
+  touch "$a/2026-10-01-redmr-r3.md"
+  _lr "$d" redmr
+  [ "$output" = analysis/2026-10-01-redmr-r3.md ]
+  # Review falls back to the legacy root review.md.
+  printf 'r\n' > "$d/review.md"
+  _lr "$d" review
+  [ "$status" -eq 0 ]
+  [ "$output" = review.md ]
+}
+
+@test "#930 latest report: review-redmr.md, a candidate, a rejected report and comment-1.review.md never match; none returns 1" {
+  local d="$BATS_TEST_TMPDIR/Issue-7" a
+  a="$d/analysis"; mkdir -p "$a/rejected"
+  touch "$a/2026-12-15-review-redmr.md" "$a/2026-12-15-review-run2.candidate.md" "$a/2026-12-15-redmr-run1.candidate.md" \
+        "$a/rejected/2026-12-16-review-run3.md" "$a/rejected/2026-12-16-redmr-run3.md" "$a/comment-1.review.md" \
+        "$a/2026-12-15-redmr-run0.md" "$a/2026-12-15-redmr-runx.md"
+  _lr "$d" review
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+  _lr "$d" redmr
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+  _lr "$d" preship
+  [ "$status" -eq 2 ]
+}
+
+@test "#930 digest: a leftover candidate does not change the inputs digest" {
+  _proj
+  printf 'issue\n' > "$ISSUE_DIR/issue.md"
+  printf 'review\n' > "$ISSUE_DIR/analysis/2026-12-15-review-run1.md"
+  _digest; [ "$status" -eq 0 ]; local prev=$output
+  printf 'staged\n' > "$ISSUE_DIR/analysis/2026-12-15-review-run2.candidate.md"
+  printf 'staged\n' > "$ISSUE_DIR/analysis/2026-12-15-redmr-run1.candidate.md"
+  _digest; [ "$status" -eq 0 ]
+  [ "$output" = "$prev" ]
+}
+
+_chain() { _fresh preship_report_chain "$@"; }
+
+@test "#930 report chain: the runs since the last full run, highest last; a legacy latest is alone; none returns 1" {
+  local d="$BATS_TEST_TMPDIR/Issue-7" a
+  a="$d/analysis"; mkdir -p "$a"
+  _chain "$d" review
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+  printf '## Summary\n1 blocking\n' > "$a/2026-12-14-review-run1.md"
+  printf '## Summary\n1 blocking\n\n## Previous findings\n- P1: open\n' > "$a/2026-12-14-review-run2.md"
+  printf '## Summary\n1 blocking\n' > "$a/2026-12-15-review-run3.md"
+  printf '## Summary\n0 blocking\n\n## Previous findings\n- P1: resolved\n' > "$a/2026-12-15-review-run4.md"
+  printf '## Summary\n0 blocking\n\n## Previous findings\n- P1: resolved\n' > "$a/2026-12-16-review-run5.md"
+  _chain "$d" review
+  [ "$status" -eq 0 ]
+  [ "$output" = "analysis/2026-12-15-review-run3.md analysis/2026-12-15-review-run4.md analysis/2026-12-16-review-run5.md" ]
+  # A fenced '## Previous findings' is not a ledger: run 5 is then a full run.
+  printf '## Summary\n0 blocking\n\n~~~\n## Previous findings\n~~~\n' > "$a/2026-12-16-review-run5.md"
+  _chain "$d" review
+  [ "$output" = "analysis/2026-12-16-review-run5.md" ]
+  # A legacy report of a later date is alone.
+  printf 'legacy\n' > "$a/2026-12-17-review-r2.md"
+  _chain "$d" review
+  [ "$output" = "analysis/2026-12-17-review-r2.md" ]
+}

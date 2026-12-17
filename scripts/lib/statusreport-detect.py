@@ -60,15 +60,17 @@ def is_stuck(issue_dir: Path | str) -> bool:
 
 
 def failed_redteam(issue_dir: Path | str) -> bool:
+    """True when the last `redmr` entry that carries an `N blocking` count
+    has N above 0. #930: entries without a count (hold.sh's hold line, the
+    red final run's line) do not hide the last count."""
     entries = _parse_log_entries(Path(issue_dir) / "checklist.md")
-    redmr = [e for e in entries if e["step"] == "redmr"]
-    if not redmr:
-        return False
-    last = redmr[-1]
-    m = _BLOCKING_RE.search(last["message"])
-    if not m:
-        return False
-    return int(m.group("count")) > 0
+    for e in reversed(entries):
+        if e["step"] != "redmr":
+            continue
+        m = _BLOCKING_RE.search(e["message"])
+        if m:
+            return int(m.group("count")) > 0
+    return False
 
 
 def poorly_scoped(issue_dir: Path | str) -> bool:

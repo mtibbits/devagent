@@ -40,6 +40,7 @@
 # checklist-round.bats (#1297): an estimate on the same rule (Linux 29.6 s, scaled by
 # 248/65 and rounded up), not a run's `done:` line. Nothing in #1297 replaces it: it
 # stays an estimate until a refresh from a green run, as below, does.
+# review-rounds.bats (#930): an estimate on the same rule (Linux 41 s, scaled by 248/65).
 # redraft.bats and improve-rounds.bats (#929): estimates on the same rule (Linux 16.4 s
 # and 41.2 s, scaled by 248/65 and rounded up), not a run's `done:` line.
 # suite-slot-gitbash.bats (#1278): PROVISIONAL, no CI time yet. Six laptop Git Bash runs took
@@ -89,6 +90,7 @@ preship-evidence.bats 563
 preship-preflight.bats 54
 question-state.bats 210
 redraft.bats 63
+review-rounds.bats 156
 session-rehydrate-equiv.bats 151
 staging.bats 48
 suite-platform.bats 410

@@ -27,7 +27,9 @@ issues, not at the end of the current one.
   - `<issue-dir>/checklist.md` (the Log section — chronology of
     decisions).
   - `<issue-dir>/actualWork.md` (the Deviations section).
-  - `<issue-dir>/analysis/*-redmr.md` (what red-team caught).
+  - Every redmr report of the issue (what red-team caught, and what each fix
+    round left): `<issue-dir>/analysis/*-redmr-run<N>.md`, one per run, and
+    the legacy `*-redmr.md` and `*-redmr-r<N>.md` of older issues.
   - `<issue-dir>/impact.md` (what actually mattered).
   - Resolved `lessonsLearned_template.md` (§12 registry: project paths → devdoc → plugin default).
 - Writes: `<issue-dir>/lessonsLearned.md`.

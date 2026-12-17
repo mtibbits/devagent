@@ -69,6 +69,7 @@ devAgent/
 │   ├── disk-issues.md               # #1008: the disk issue file format (<N>.md), its writer rules, JSON fields, exit codes
 │   ├── requirements.md              # #915: devagent's requirements in Gantry's format (IDs for satisfies:)
 │   ├── affected-tests.md            # #1265: which tests a fix runs under suite_schedule = "final-head"
+│   ├── fix-recheck-rounds.md        # #930: review's and redmr's fix-and-recheck loop, its questions and answers
 │   ├── configuration.md             # #997: config.toml, the backend verb contract, the template registry (moved from docs-site/)
 │   ├── concurrency.md               # #997: several projects and sessions on one machine (moved from docs-site/)
 │   └── pages-deployment.md          # #465: how docs-site/ is built and published; flip-day runbook
@@ -1421,13 +1422,26 @@ short-circuit. `--save` writes the byte-exact copy
 `analysis/<date>-imPlan-run<R>.md` a fixed plan's re-check compares against;
 `--saved` tells draft whether the existing plan is the one a completed
 re-draft saved (exit 0), an unfinished re-draft's (3), or neither (1); and
-`--adopt <candidate> <N> <pass|reject>` renames improve's staged report to
-`analysis/<date>-improve-run<N>.md` (N the next run), or to the rejected archive. Improve's
-files carry `-run<N>` in their names (`improve-run<N>.md`,
-`imPlan-run<N>.md`); a legacy `-r<N>` file is ignored, because nothing
-recorded a round for it and reading it as one would count a run that never
-ran. The improve loop that calls all of this is §6.3's step 5. The review and
-redmr loops, and their lint strictness, arrive with #930.
+`--adopt <candidate> <N> <pass|reject>` renames the current step's staged
+report (improve, review or redmr; #930) to `analysis/<date>-<step>-run<N>.md`
+(N the next run of that step), or to the rejected archive; `--tree` and
+`--ancestor <commit>` give review and redmr the recorded tree and whether a
+previous run's head is still on the branch; `--retire <step>` moves an
+adopted, never-recorded report of the step's next run to
+`analysis/rejected/` when an at-once hold is answered with an abort, so the
+start after the rework dispatches a fresh run of the reworked code (a full run,
+or a re-check of the last recorded run when one is recorded). The loops' files carry `-run<N>`
+in their names (`improve-run<N>.md`, `imPlan-run<N>.md`, `review-run<N>.md`,
+`redmr-run<N>.md`); a legacy `-r<N>` file is ignored by all three loops,
+because nothing recorded a round for it and reading it as one would count a
+run that never ran. A report is adopted only after `dispatch-lint.sh` passes
+its class: `--class improve`, `--class review` (the `<B> blocking` count line)
+or `--class redmr` (the Summary count line and its tagged headings), each with
+`--kind full|recheck` and, on a re-check, `--prev` and its ledger. The improve
+loop that calls all of this is §6.3's step 5; the review and redmr loops
+(#930), in `docs/fix-recheck-rounds.md`, are steps 15 and 16. A red final
+suite run at redmr is a round of its own, recorded with no report and the
+note `final suite red (bats notok=<n>, pytest failed=<f> errors=<e>)`.
 
 **The subject** is what `unchanged` compares: a hash of what the run checked.
 The script computes it, and `--subject` is refused for improve, review and
@@ -1950,8 +1964,8 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 | 12 | `/devagent:commit` | script | `commit.sh` — `commit_template.md`, `-s` (DCO), strips `(1M context)` |
 | 13 | `/devagent:analyze` | script | the project's `analyze` family — `cmake` \| `shellcheck` \| `none` (§18); depends on commit per §11 |
 | 14 | `/devagent:draftmr` | skill | `core-draft-mr`, fills `mr_template.md` |
-| 15 | `/devagent:review` | skill | `superpowers:requesting-code-review` (superpowers absent ⇒ the wrapper's own dispatched-review fallback + nudge, #541); the reviewer is dispatched as `devagent:branch-reviewer` on both paths (#1222) |
-| 16 | `/devagent:redmr` | skill | `core-redmr` using `templates/redteam_mr.md`; also carries the always-run **spec-touch question** (#435) — a diff that adds/renames/removes a config key, command, hook, or top-level directory with no matching spec change is flagged `[MAJOR]` |
+| 15 | `/devagent:review` | skill | `superpowers:requesting-code-review` (superpowers absent ⇒ the wrapper's own dispatched-review fallback + nudge, #541); the reviewer is dispatched as `devagent:branch-reviewer` on both paths (#1222); a blocking finding starts the fix-and-recheck loop (#930, operator ruling of 2026-11-08, re-scoped 2026-12-11; `docs/fix-recheck-rounds.md`): the session fixes it in a new signed-off commit and a fresh reviewer re-checks the fix range against the previous report, three rounds plus grants, counted by `checklist-round.sh` (§5.2); the operator is asked at the cap, on no change, or on an AC, scope or approach finding (§7.6) |
+| 16 | `/devagent:redmr` | skill | `core-redmr` using `templates/redteam_mr.md`; also carries the always-run **spec-touch question** (#435) — a diff that adds/renames/removes a config key, command, hook, or top-level directory with no matching spec change is flagged `[MAJOR]`; a `[BLOCKING]` finding, or a red final suite run, starts the fix-and-recheck loop (#930, operator ruling of 2026-11-08, re-scoped 2026-12-11; `docs/fix-recheck-rounds.md`): fixes are new signed-off commits and a fresh red-teamer re-checks the fix range, three rounds plus grants (§5.2); MAJOR does not trip; the operator is asked at the cap, on no change, on an AC, scope or approach finding, or on a finding tagged `[UNCLASSIFIED]` (§7.6) |
 | 17 | `/devagent:preship` | skill | `core-preship` — fresh-context AC/findings/push-preview verification + the **spec-touch verification** (#435; adds/renames/removes of a spec-relevant surface must carry a spec change or FAIL); ordering enforced by next.sh dispatch AND a ship.sh hard gate on non-terminal preship (absent step ⇒ no gate) (#149); main-session preflight (#1122): `preship-evidence.sh --attestable-exit` stops pre-dispatch; `claims-check.sh` reports stale `mr.md` claims for correction; never passes; rule 1a (#1097): the verifier runs `preship-deferred.sh`, quotes its `self-certification warning:` line (it fails nothing), and verifies a criterion a required check meets at the merged head by its static half, recorded as `deferred to CI at merge: <check>`; a hand Git Bash transcript stands in only where `issue.md` says the job cannot exercise the behaviour or the backend has no `mr-checks`; `commands/preship.md` packages `imPlan.md` only for a project with `required_checks`; #1240: `preship-preflight.sh supersede` moves an older `preship.md` into `analysis/` before dispatch (the prior report is kept), and `preship-verified-head.sh verdict` records the run's verdict with the head, baseline, tree, inputs, model and report hash it read (`verdict --unknown` after a lint double reject), in a report grammar `scripts/lib/preship-report.sh` parses: numbered `## <n>.` headings, `### ` entries for each criterion and finding ending in `tests: <path>::<name>; …` (a criterion shown only by named suite tests) or `fix files: <path>, …` (a blocking finding's fix and named files), and `Pinned head:`/`Tree at end:` above `Verdict:`; a missing evidence line fails nothing, it only makes that item ineligible to carry |
 | 18 | `/devagent:ship` | script | `ship.sh` — honors `permissions.push_mr` and `ship_as_draft`; triggers `on_ship`; if `fork_first=true`, fork first then reference upstream. On the local code backend (#1016) it pushes nothing, asks no `push_mr`, prints its plan at every ship and writes a local MR record (§9.2) |
 | 19 | `/devagent:mergetoall` | script | **OPTIONAL, off by default** — ships `[-]` in every plugin checklist template that carries the row (and revision blocks); a devdoc override template is the author's responsibility. Flipped to `[ ]` at scaffold when the project configures `all_prs_branch` (`checklist_filter_mergetoall` in checklist_init / revision_block_text / retier). `mergetoall.sh` — honors `permissions.merge_to_all_prs` only (#885 retired the `merge_mr` fallback; `doctor` warns on `merge_mr` without it); squash-on-merge; keeps its unconfigured/zero-diff runtime auto-skip as backstop; requires green CI (§7.2) |
@@ -3580,7 +3594,14 @@ mechanism is the file-carried artifact contract (#458 — a relay through anothe
 model session is not verbatim); as a narrow backstop it rejects the ELISION
 shape class (#530): an elision/omission marker line outside a code fence, or a
 body with fewer than 5 DISTINCT substantive lines (replacing the older raw
-non-empty-line floor, which padding could clear). Normative detail:
+non-empty-line floor, which padding could clear). Each checking step's report also passes its own
+class (#929, #930): improve's count line (`--class improve`); review's
+`<B> blocking` count line (`--class review`); redmr's `## Summary` count line
+(`--class redmr`), equal to its tagged `###` finding headings,
+with `[UNCLASSIFIED]` (a finding the checker could not class, for the operator)
+counted apart. A re-check, dispatched with `mode: recheck`, carries a
+`## Previous findings` ledger the lint checks against the previous report
+(`--kind recheck --prev`). Preship keeps the four verdict signals. Normative detail:
 `docs/draft-dispatch-contract.md` for the thinking path (#441: extracted from
 `commands/draft.md`, which now carries a conditional-load stub — the contract is
 read only when the step-2 tier is non-empty OR the operator instructs dispatch)
@@ -4026,9 +4047,10 @@ targeted and affected tests (`docs/affected-tests.md`); draftmr's run stays. Whi
 16 is pending, review defers its re-run and re-stamp: a fix runs its affected tests, and
 a merge-forward runs `rebaseline.sh` at once. The redmr pass about to mark step 16 runs
 the stamper and, when it refuses on the artifact or the newest artifact is red, re-runs
-the suite and stamps again. A red final run stops step 16 and logs
-`final suite run red at <sha7> (<counts>); step 16 not advanced`; statusreport's
-`failed_redteam` detector does not see that line. preship does not stamp: it checks this block, and a check
+the suite and stamps again. A red final run does not mark step 16: it logs
+`final suite run red at <sha7> (<counts>); step 16 not advanced` and is a round of
+its own (#930), fixed and re-checked; statusreport's `failed_redteam` detector reads
+no count from that line. preship does not stamp: it checks this block, and a check
 that rewrote its own input would pass on its own output; the preship verifier is
 forbidden to run the stamper. A commit made by hand elsewhere is still failed by
 preship, whose suite-line mismatch names the stamper (a CRLF line names #849
@@ -4058,7 +4080,9 @@ edits the `## Evidence` block, re-runs at most three times, and logs every outco
 spelling. The preflight never passes the step: a check it cannot run is logged and the
 verifier is dispatched anyway. Every preflight call is `scripts/preship-preflight.sh`
 (`evidence`, `claims`, `prior`, `save`, `log`; #1240 adds `supersede`, the evidence stop's
-mover, run once per run before dispatch so the prior report is kept), written as single-line script calls that
+mover, run once per run before dispatch so the prior report is kept; #930 adds `reports`,
+which names each of review's and redmr's reports the verifier reads: the chain of runs
+since the step's last full run, highest last, or the legacy report), written as single-line script calls that
 match the plugin's `allowed-tools` grant (a "left as written" reason travels in a file the
 session writes, not a heredoc); none had yet run under the grant when #1122 shipped.
 Script stderr and `mr.md` text never enter a command line; the script holds the evidence
@@ -4611,6 +4635,23 @@ section. The limit is the cap or no change: improve asks whether to grant
 three more rounds (`[grant: improve +3]`), re-draft, continue to prune with
 the open findings deferred, or abort. A finding that only an AC or scope
 change can resolve is asked about at once, never fixed silently.
+
+**Review and red-team rounds (#930, operator ruling of 2026-11-08, re-scoped
+2026-12-11).** Review and redmr fix their blocking findings on the branch in
+rounds instead of stopping: a review run with a blocking (Critical) finding, or
+a redmr run with a `[BLOCKING]` one, is a tripped round; the session fixes each
+finding in a new signed-off commit, and a fresh checker re-checks the fix range
+`<prev_head>..HEAD` against the previous report, ledgering each previous
+finding, for three rounds plus the operator's grants (§5.2). Important and
+MAJOR findings never trip. A red final suite run at redmr is a round of its
+own. The limit is the cap or no change (fixes that left the recorded tree as it
+was): the step asks whether to grant three more rounds (`[grant: review +3]`,
+`[grant: redmr +3]`), override (log the open findings, mark the step done and
+advance; preship still reads the reports), or abort. A finding that needs an AC
+or scope change, one that overturns the approach, and a redmr finding the
+checker tagged `[UNCLASSIFIED]` are asked about at once, never fixed or classed
+silently. The loop, its questions and their answers are
+`docs/fix-recheck-rounds.md`.
 
 ## 8. Permission gates
 

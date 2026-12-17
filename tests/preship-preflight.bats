@@ -245,6 +245,9 @@ HOSTILE='  - Evidence suite line mismatch — write it with `bash "$CLAUDE_PLUGI
 @test "usage: unknown subcommand, a non-numeric line, or an issue dir that is not <Issue-N> → 2" {
   _pf bogus
   [ "$status" -eq 2 ]; [[ "$stderr" == *"usage: preship-preflight.sh"* ]]
+  [[ "$stderr" == *"| reports"* ]]                                          # #930
+  _pf reports extra
+  [ "$status" -eq 2 ]
   _pf save 2x
   [ "$status" -eq 2 ]
   run --separate-stderr bash "$ROOT/scripts/preship-preflight.sh" evidence fake Issue-8 "$ISSUE_DIR"
@@ -406,4 +409,21 @@ _loglines() { _log | grep -c '  preship: ' || true; }
   [ -f "$ISSUE_DIR/STUCK" ]
   grep -qF 'preship: evidence preflight: x' "$ISSUE_DIR/STUCK"
   [ "$(cat "$ISSUE_DIR/preship.md")" = 'run 2 report' ]
+}
+
+@test "#930 reports: prints each step's chain or none, and writes nothing" {
+  local base="$TMPDIR/devagent-preflight-$(id -u)" before after
+  _pf reports
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = $'review: none\nredmr: none' ]
+  printf '## Summary\n1 blocking\n' > "$ISSUE_DIR/analysis/2026-12-15-review-run1.md"
+  printf '## Summary\n0 blocking\n\n## Previous findings\n- P1: resolved\n' > "$ISSUE_DIR/analysis/2026-12-15-review-run2.md"
+  touch "$ISSUE_DIR/analysis/2026-12-15-redmr-run1.md" "$ISSUE_DIR/analysis/2026-12-15-redmr-run2.candidate.md"
+  before="$(find "$ISSUE_DIR" "$TMPDIR" -newer "$ISSUE_DIR/checklist.md" -o -print | LC_ALL=C sort | cksum; cksum < "$ISSUE_DIR/checklist.md")"
+  _pf reports
+  [ "$status" -eq 0 ]
+  [ "$output" = $'review: analysis/2026-12-15-review-run1.md analysis/2026-12-15-review-run2.md\nredmr: analysis/2026-12-15-redmr-run1.md' ]
+  after="$(find "$ISSUE_DIR" "$TMPDIR" -newer "$ISSUE_DIR/checklist.md" -o -print | LC_ALL=C sort | cksum; cksum < "$ISSUE_DIR/checklist.md")"
+  [ "$before" = "$after" ]
+  [ ! -e "$base" ]
 }

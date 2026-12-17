@@ -118,6 +118,10 @@ PENDING="$(printf '%s\n' '- [ ]  2. draft' '- [ ]  4. scope' '- [ ]  5. improve'
   _refused usage "$before"
   _rd --adopt x 2
   _refused usage "$before"
+  _rd --ancestor
+  _refused usage "$before"
+  _rd --tree --save
+  _refused usage "$before"
   run --separate-stderr "$RD" toy
   _refused usage "$before"
   # no-plan: empty, then missing.
@@ -386,4 +390,186 @@ EOF
   got="$(_sget pending_comments_file)"
   [ "$got" = "$(_native "$D/revisions/r1/comments.md")" ] || { echo "pending_comments_file=$got" >&2; return 1; }
   [ "$(_sget last_step_name)" = "" ]
+}
+
+# ---- #930: --adopt for review and redmr, and the read-only --tree and --ancestor.
+
+# _ckrev <step>: Issue-7's checklist with the docs-only rows (no scope or improve
+# row), <step> in progress and the rows before it done; the Log holds the rest
+# of the arguments.
+_ckrev() {
+  local cur="$1" s n mark seen=0; shift
+  { printf '%s\n' '# Issue-7 — Workflow checklist' '' 'Template: docs-only' 'Active revision: 1' '' '## Revision 1' ''
+    for s in '9 implement' '14 draftmr' '15 review' '16 redmr' '17 preship' '18 ship'; do
+      n="${s%% *}" s="${s#* }"
+      if [ "$s" = "$cur" ]; then mark='~' seen=1; elif (( seen )); then mark=' '; else mark=x; fi
+      printf -- '- [%s] %2d. %s\n' "$mark" "$n" "$s"
+    done
+    printf '\n## Log\n'
+    [ "$#" -eq 0 ] || printf '%s\n' "$@"; } > "$CK"
+}
+
+# _rrl <step> <run> <tripped|clean> <rounds>: a hand-written review or redmr round line.
+_rrl() { printf '%sround: %s run %s; %s; rounds %s/3; subject %s; 1 blocking; head %s\n' "$T" "$1" "$2" "$3" "$4" "$S1" 1234567890abcdef1234567890abcdef12345678; }
+
+@test "redraft --adopt: a review and a redmr candidate move to the per-run name; run-taken and not-current refuse" {
+  local step c before
+  mkdir -p "$D/analysis"
+  for step in review redmr; do
+    _ckrev "$step" "$(_rrl "$step" 1 tripped 1)"
+    c="$D/analysis/$TODAY-$step-run2.candidate.md"
+    printf '%s report\n' "$step" > "$c"
+    _rd --adopt "$c" 2 pass
+    [ "$status" -eq 0 ] || { echo "$step: rc=$status err=$stderr" >&2; return 1; }
+    [ "$output" = "$D/analysis/$TODAY-$step-run2.md" ]
+    [ ! -e "$c" ]
+    [ "$(cat "$output")" = "$step report" ]
+    printf 'another\n' > "$c"
+    before="$(_snap)"
+    _rd --adopt "$c" 2 pass
+    _refused run-taken "$before"
+    # The run's number is the step's own next run, not improve's.
+    printf 'x\n' > "$D/analysis/$TODAY-$step-run3.candidate.md"
+    before="$(_snap)"
+    _rd --adopt "$D/analysis/$TODAY-$step-run3.candidate.md" 3 pass
+    _refused candidate "$before"
+    rm "$D/analysis/$TODAY-$step-run3.candidate.md"
+    # The step is done: its candidate is refused.
+    sed -i "s/^- \[~\] \(1[56]\)\. $step\$/- [x] \1. $step/" "$CK"
+    before="$(_snap)"
+    _rd --adopt "$c" 2 reject
+    _refused not-current "$before"
+    rm "$c"
+  done
+}
+
+@test "redraft --adopt: a reject archives under the step's own slug, numbered from 1" {
+  mkdir -p "$D/analysis/rejected"
+  printf 'old\n' > "$D/analysis/rejected/2026-12-01-improve-attempt1.md"
+  _ckrev review
+  local c="$D/analysis/$TODAY-review-run1.candidate.md"
+  printf 'garbled\n' > "$c"
+  _rd --adopt "$c" 1 reject
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$D/analysis/rejected/$TODAY-review-attempt1.md" ]
+  printf 'garbled again\n' > "$c"
+  _rd --adopt "$c" 1 reject
+  [ "$output" = "$D/analysis/rejected/$TODAY-review-attempt2.md" ]
+  [ "$(cat "$output")" = 'garbled again' ]
+}
+
+@test "redraft --adopt: a checklist with a review row and no scope or improve row is accepted" {
+  _ckrev redmr
+  mkdir -p "$D/analysis"
+  printf 'report\n' > "$D/analysis/$TODAY-redmr-run1.candidate.md"
+  _rd --adopt "$D/analysis/$TODAY-redmr-run1.candidate.md" 1 pass
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$D/analysis/$TODAY-redmr-run1.md" ]
+}
+
+@test "redraft --adopt: a candidate of another step than the current one is refused" {
+  local before f
+  _ckrev review
+  mkdir -p "$D/analysis"
+  for f in redmr-run1 improve-run1; do printf 'x\n' > "$D/analysis/$TODAY-$f.candidate.md"; done
+  printf 'x\n' > "$D/analysis/$TODAY-preship-run1.candidate.md"
+  before="$(_snap)"
+  _rd --adopt "$D/analysis/$TODAY-redmr-run1.candidate.md" 1 pass
+  _refused not-current "$before"
+  _rd --adopt "$D/analysis/$TODAY-improve-run1.candidate.md" 1 pass
+  _refused not-current "$before"
+  _rd --adopt "$D/analysis/$TODAY-preship-run1.candidate.md" 1 pass
+  _refused candidate "$before"
+}
+
+@test "redraft --retire: the unrecorded report of the next run moves to rejected/, a recorded one stays, and a repeat prints nothing" {
+  local before step
+  mkdir -p "$D/analysis"
+  for step in review redmr; do
+    _ckrev "$step" "$(_rrl "$step" 1 tripped 1)"
+    printf 'run 1\n' > "$D/analysis/2026-12-01-$step-run1.md"
+    printf 'run 2, held\n' > "$D/analysis/$TODAY-$step-run2.md"
+    _rd --retire "$step"
+    [ "$status" -eq 0 ] || { echo "$step: rc=$status err=$stderr" >&2; return 1; }
+    [ "$output" = "$D/analysis/rejected/$TODAY-$step-run2-retired1.md" ]
+    [ "$(cat "$output")" = 'run 2, held' ]
+    [ ! -e "$D/analysis/$TODAY-$step-run2.md" ]
+    # The recorded run's report stays where it is.
+    [ "$(cat "$D/analysis/2026-12-01-$step-run1.md")" = 'run 1' ]
+    # Nothing left to retire: nothing printed, nothing written.
+    before="$(_snap)"
+    _rd --retire "$step"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+    [ "$(_snap)" = "$before" ]
+    # A second abort of the same run takes the next free number.
+    printf 'run 2, held again\n' > "$D/analysis/$TODAY-$step-run2.md"
+    _rd --retire "$step"
+    [ "$output" = "$D/analysis/rejected/$TODAY-$step-run2-retired2.md" ]
+  done
+  # Another step than the current one, or one that is not a loop step, is refused.
+  before="$(_snap)"
+  _rd --retire review
+  _refused not-current "$before"
+  _rd --retire preship
+  _refused usage "$before"
+  _rd --retire
+  _refused usage "$before"
+}
+
+# _git <dir> <args>: git with a fixed identity.
+_git() { local d="$1"; shift; git -C "$d" -c user.email=t@example.invalid -c user.name=t "$@"; }
+
+# _repo <dir>: a repository with two commits on its branch; C1 and C2 name them.
+_repo() {
+  mkdir -p "$1"
+  _git "$1" init -q
+  printf 'a\n' > "$1/f"; _git "$1" add f; _git "$1" commit -q -m one
+  C1="$(_git "$1" rev-parse HEAD)"
+  printf 'b\n' >> "$1/f"; _git "$1" commit -q -am two
+  C2="$(_git "$1" rev-parse HEAD)"
+}
+
+@test "redraft --tree prints the recorded worktree, else source_dir" {
+  local before wt
+  _repo "$SRC"
+  before="$(_snap)"
+  _rd --tree
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "tree=$SRC head=$C2" ]
+  [ "$(_snap)" = "$before" ]
+  wt="$BATS_TEST_TMPDIR/wt"
+  _git "$SRC" worktree add -q -b feat "$wt" "$C1"
+  _tset worktree_path "\"$wt\""
+  before="$(_snap)"
+  _rd --tree
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "tree=$(_native "$wt") head=$C1" ]
+  [ "$(_snap)" = "$before" ]
+}
+
+@test "redraft --ancestor: yes, no, and an unknown commit exits 1" {
+  local before side
+  _repo "$SRC"
+  _git "$SRC" checkout -q -b side "$C1"
+  printf 'c\n' > "$SRC/g"; _git "$SRC" add g; _git "$SRC" commit -q -m side
+  side="$(_git "$SRC" rev-parse HEAD)"
+  _git "$SRC" checkout -q -
+  before="$(_snap)"
+  _rd --ancestor "$C1"
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = ancestor=yes ]
+  _rd --ancestor "$side"
+  [ "$status" -eq 0 ]
+  [ "$output" = ancestor=no ]
+  _rd --ancestor 0123456789abcdef0123456789abcdef01234567
+  [ "$status" -eq 1 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
+  [ -z "$output" ]
+  [[ "$stderr" == "redraft.sh: cannot tell: "* ]]
+  [ "$(_snap)" = "$before" ]
+  # Not a commit id: usage.
+  _rd --ancestor --tree
+  _refused usage "$before"
+  _rd --ancestor HEAD
+  _refused usage "$before"
 }

@@ -31,6 +31,11 @@
 #                       preship.md to <rel>". The destination exists: exit 1, nothing moved.
 #                       DEVAGENT_TIME_OVERRIDE (HHMMSS) freezes the time, as
 #                       DEVAGENT_DATE_OVERRIDE freezes the date.
+#     reports           (#930) print "review: <path> [<path> ...]|none" and the same for
+#                       redmr: each step's chain since its last full run, highest last, as
+#                       preship_report_chain finds it (its last is the highest run of the
+#                       latest date; a legacy name stands alone). Takes no args, exit 0,
+#                       and writes nothing: it runs before the state dir is made.
 #     log <kind> [<L>]  append the one spelling for <kind> through checklist-log.sh:
 #                       corrected <L> | named-commit <L> | left-as-written <L> (the reason is
 #                       the first line of <issue-dir>/.preflight-reason, which the session
@@ -61,7 +66,7 @@ SCRIPTS="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=lib/utf8-locale.sh
 . "$DEVAGENT_ROOT/scripts/lib/utf8-locale.sh"
 
-usage="usage: preship-preflight.sh <subcommand> <project> <Issue-N> <issue-dir> [args], where <subcommand> [args] is evidence | claims | prior <L> | save <L> | log <kind> [<L>] | supersede"
+usage="usage: preship-preflight.sh <subcommand> <project> <Issue-N> <issue-dir> [args], where <subcommand> [args] is evidence | claims | prior <L> | save <L> | log <kind> [<L>] | reports | supersede"
 _usage() { printf 'preship-preflight: %s\n%s\n' "$1" "$usage" >&2; exit 2; }
 
 # `log <kind> <project> …` is read like `log <project> … <kind>`: the doc's `… log corrected <L>`
@@ -111,6 +116,18 @@ _first() {
   done < "$1"
 }
 _log() { bash "$SCRIPTS/checklist-log.sh" "$issue_dir" preship "$1"; }
+
+# reports (#930) reads two names and writes nothing, not even the state dir.
+if [ "$sub" = reports ]; then
+  [ "$#" -eq 0 ] || _usage "reports takes no arguments"
+  # shellcheck source=lib/preship-report.sh
+  . "$DEVAGENT_ROOT/scripts/lib/preship-report.sh"
+  for _s in review redmr; do
+    _p=$(preship_report_chain "$issue_dir" "$_s") || _p=none
+    printf '%s: %s\n' "$_s" "$_p"
+  done
+  exit 0
+fi
 
 base="${TMPDIR:-/tmp}/devagent-preflight-$(id -u)"
 state="$base/$project/$issue"
