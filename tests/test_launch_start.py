@@ -133,7 +133,7 @@ def test_busy_line_bad_id():
 # ---- the state file and the first command ------------------------------------
 
 def test_state_missing_vs_unreadable(tmp_path):
-    assert LS.state_facts(str(tmp_path / "nope.toml"), "Issue-1") == (False, False, False)
+    assert LS.state_facts(str(tmp_path / "nope.toml"), "Issue-1") == []
     bad = tmp_path / "bad.toml"
     bad.write_text("this is = = not toml\n")
     with pytest.raises(LS.Unreadable):
@@ -146,26 +146,102 @@ def test_state_facts_reads_active_parked_context(tmp_path):
     f = tmp_path / "s.toml"
     f.write_text('active_issue = "Issue-1"\n[parked]\n"Issue-2" = true\n'
                  '[context."Issue-3"]\nbranch = "b"\n')
-    assert LS.state_facts(str(f), "Issue-1") == (True, False, False)
-    assert LS.state_facts(str(f), "Issue-2") == (False, True, False)
-    assert LS.state_facts(str(f), "Issue-3") == (False, False, True)
-    assert LS.state_facts(str(f), "Issue-4") == (False, False, False)
+    assert LS.state_facts(str(f), "Issue-1") == ['active']
+    assert LS.state_facts(str(f), "Issue-2") == ['parked']
+    assert LS.state_facts(str(f), "Issue-3") == ['context']
+    assert LS.state_facts(str(f), "Issue-4") == []
 
 
-@pytest.mark.parametrize("facts,glyph,want", [
-    ((True, False, False), "x", "finished"),
-    ((False, False, False), "x", "finished"),         # no state file
-    ((False, True, False), "x", "finished"),          # leftover [parked] + cleanup done
-    ((False, False, False), None, "/devagent:pull devagent 42 --origin"),
-    ((True, False, False), None, "/devagent:pull devagent 42 --origin"),   # no checklist
-    ((False, False, False), " ", "/devagent:pull devagent 42 --origin"),   # not named
-    ((False, True, False), " ", "/devagent:resume devagent Issue-42"),
-    ((False, False, True), " ", "/devagent:next devagent --auto"),
-    ((True, False, False), "-", "/devagent:next devagent --auto"),
-    ((True, False, False), "~", "/devagent:next devagent --auto"),
+def test_state_facts_reads_pulled(tmp_path):
+    f = tmp_path / "s.toml"
+    f.write_text('[pulled]\n"Issue-42" = true\n')
+    assert LS.state_facts(str(f), "Issue-42") == ['pulled']
+    assert LS.state_facts(str(f), "Issue-4") == []
+    assert LS.state_facts(str(tmp_path / "nope.toml"), "Issue-42") == []
+
+
+@pytest.mark.parametrize("places,glyph,want", [
+    (['active'], "x", "finished"),
+    ([], "x", "finished"),         # no state file
+    (['parked'], "x", "finished"),          # leftover [parked] + cleanup done
+    ([], None, "/devagent:pull devagent 42 --origin"),
+    (['active'], None, "/devagent:pull devagent 42 --origin"),   # no checklist
+    ([], " ", "/devagent:pull devagent 42 --origin"),   # not named
+    (['parked'], " ", "/devagent:resume devagent Issue-42"),
+    (['context'], " ", "/devagent:next devagent --auto"),
+    (['active'], "-", "/devagent:next devagent --auto"),
+    (['active'], "~", "/devagent:next devagent --auto"),
+    (['pulled'], " ", "/devagent:next devagent --auto"),   # #1155: pulled only
+    (['pulled'], None, "/devagent:pull devagent 42 --origin"),
+    (['pulled'], "x", "finished"),
 ])
-def test_first_command_rows(facts, glyph, want):
-    assert LS.first_command("devagent", "42", "Issue-42", facts, glyph) == want
+def test_first_command_rows(places, glyph, want):
+    assert LS.first_command("devagent", "42", "Issue-42", places, glyph) == want
+
+
+def test_first_command_agrees_with_has_issue():
+    """#1155: pull or finished exactly when has_issue is false."""
+    import itertools
+    for facts in itertools.product((False, True), repeat=4):
+        for glyph in (None, "x", " ", "-", "~"):
+            places = [p for p, f in zip(LS.PLACES, facts) if f]
+            first = LS.first_command("devagent", "42", "Issue-42", places, glyph)
+            has = LS.has_issue(places, LS.checklist_state(glyph))
+            assert (first in ("finished", "/devagent:pull devagent 42 --origin")) == (not has), (
+                facts, glyph, first)
+
+
+# ---- #1155: the ask answer -----------------------------------------------------
+
+ASK_KEYS = {"v", "mode", "result", "code", "reason", "project", "issue", "places", "checklist"}
+SEEDS = {
+    "active": 'active_issue = "Issue-42"\n',
+    "parked": '[parked]\n"Issue-42" = true\n',
+    "context": '[context."Issue-42"]\nbranch = "b"\n',
+    "pulled": '[pulled]\n"Issue-42" = true\n',
+}
+
+
+@pytest.mark.parametrize("places", [["active"], ["parked"], ["context"], ["pulled"],
+                                    ["active", "parked", "context", "pulled"]])
+@pytest.mark.parametrize("glyph,checklist,has", [
+    (" ", "open", True), ("x", "finished", False), (None, "none", False), ("-", "open", True)])
+def test_ask_answer_places_and_checklist(tmp_path, places, glyph, checklist, has):
+    f = tmp_path / "s.toml"
+    top = SEEDS["active"] if "active" in places else ""
+    f.write_text(top + "".join(SEEDS[p] for p in places if p != "active"))
+    a = LS.ask_answer("devagent", "Issue-42", str(f), glyph)
+    assert set(a) == ASK_KEYS
+    assert a == {"v": 1, "mode": "ask", "result": "asked", "code": 0, "reason": "asked",
+                 "project": "devagent", "issue": "Issue-42", "places": places,
+                 "checklist": checklist}
+    assert LS.has_issue(a["places"], a["checklist"]) is has
+
+
+def test_ask_answer_missing_state_has_no_places(tmp_path):
+    a = LS.ask_answer("devagent", "Issue-42", str(tmp_path / "nope.toml"), " ")
+    assert (a["places"], a["checklist"]) == ([], "open")
+    assert LS.has_issue(a["places"], a["checklist"]) is False
+
+
+def test_ask_answer_unreadable_is_not_missing(tmp_path):
+    bad = tmp_path / "bad.toml"
+    bad.write_text("this is = = not toml\n")
+    for path in (bad, tmp_path):
+        a = LS.ask_answer("devagent", "Issue-42", str(path), " ")
+        assert (a["reason"], a["mode"], a["code"]) == ("state-unreadable", "ask", 6)
+        assert a["path"] == str(path) and a["detail"]
+
+
+def test_cli_ask(tmp_path):
+    f = tmp_path / "s.toml"
+    f.write_text(SEEDS["pulled"])
+    p = subprocess.run([sys.executable, str(START), "ask", "devagent", "Issue-42", str(f), "none"],
+                       capture_output=True)
+    assert p.returncode == 0
+    assert json.loads(p.stdout) == {
+        "v": 1, "mode": "ask", "result": "asked", "code": 0, "reason": "asked",
+        "project": "devagent", "issue": "Issue-42", "places": ["pulled"], "checklist": "none"}
 
 
 # ---- the prompt and the argv --------------------------------------------------
@@ -452,7 +528,7 @@ def test_state_unreadable_dir_is_not_missing(tmp_path, monkeypatch):
     monkeypatch.setattr(LS.os, "lstat", denied)
     with pytest.raises(LS.Unreadable):
         LS.state_facts(str(tmp_path / "s.toml"), "Issue-1")
-    assert LS.state_facts(str(tmp_path / "nope" / "x.toml"), "Issue-1") == (False, False, False)
+    assert LS.state_facts(str(tmp_path / "nope" / "x.toml"), "Issue-1") == []
 
 
 def test_confirm_failed_poll_is_retried_not_read_as_unlisted():
@@ -500,3 +576,274 @@ def test_header_reads_and_cleans_the_version(tmp_path):
     (tmp_path / ".claude-plugin" / "plugin.json").write_text('{"version": "3.6.0 x"}')
     assert LS.header(str(tmp_path)) == "devagent-launch v1 3.6.0?x " + str(tmp_path)
     assert LS.header(str(tmp_path / "none")) == "devagent-launch v1 ? " + str(tmp_path / "none")
+
+
+# ---- #1155: the launcher reads the ask answers and decides ----------------------
+
+AHDR = b"devagent-launch v1 4.2.0 /p\n"
+
+
+def _ask_line(**over):
+    a = {"v": 1, "mode": "ask", "result": "asked", "code": 0, "reason": "asked",
+         "project": "devagent", "issue": "Issue-42", "places": ["pulled"], "checklist": "open"}
+    a.update(over)
+    return (json.dumps(a) + "\n").encode()
+
+
+def _refusal(reason, **keys):
+    return (json.dumps(LS.result(reason, project="devagent", issue="Issue-42", mode="ask",
+                                 **keys)) + "\n").encode()
+
+
+@pytest.mark.parametrize("mode,rc,out,err,want", [
+    ("none", 0, b"", b"", "not reachable from here (its [hosts] entry has no ssh)"),
+    ("ssh", 124, AHDR, b"", "no answer within 20 s"),
+    ("local", 137, b"", b"", "no answer within 20 s"),
+    ("ssh", 255, b"", b"ssh: connect to host nuc port 22: Connection refused\n",
+     "ssh exit 255: ssh: connect to host nuc port 22: Connection refused"),
+    ("local", 1, b"", b"sh: python3: not found\n",
+     "could not run launch's locator (exit 1: sh: python3: not found); it needs python3 and "
+     "devagent there"),
+    ("ssh", 0, b"devagent-launch v1 -\n", b"", "devagent is not installed there"),
+    ("ssh", 127, AHDR, b"bash: launch-target.sh: No such file\n",
+     "devagent 4.2.0 at /p has no launch-target.sh; update devagent there"),
+    ("ssh", 255, AHDR, b"Connection reset\n",
+     "ssh dropped after devagent 4.2.0 answered (exit 255): Connection reset"),
+    ("ssh", 1, AHDR, b"Traceback\nKeyError: boom\n",
+     "launch-target failed (devagent 4.2.0, exit 1): KeyError: boom"),
+    ("ssh", 0, AHDR + b"not json\n", b"",
+     "launch-target failed (devagent 4.2.0, exit 0): (no message)"),
+    ("ssh", 0, AHDR + b'{"v":2,"result":"asked"}\n', b"",
+     "it runs a newer devagent (4.2.0, answer v2); update devagent on this machine"),
+    ("ssh", 0, AHDR + (json.dumps(LS.result("finished", project="devagent", issue="Issue-42",
+                                           detail="cleanup [x]")) + "\n").encode(), b"",
+     "devagent 4.2.0 at /p there is too old to answer; update devagent there"),
+    ("ssh", 0, AHDR + _refusal("not-configured", detail="-"), b"",
+     "project 'devagent' is not configured there"),
+    ("ssh", 0, AHDR + _refusal("no-origin", detail="issue_source.repo is not set"), b"",
+     "project 'devagent' has no origin issue source there"),
+    ("ssh", 0, AHDR + _refusal("config", detail="no config.toml at /x"), b"",
+     "its config is unusable (no config.toml at /x)"),
+    ("ssh", 0, AHDR + _refusal("state-unreadable", path="/s.toml", detail="bad"), b"",
+     "devagent 4.2.0 cannot read its state file /s.toml (bad)"),
+    ("ssh", 0, AHDR + (json.dumps(LS.result("bad-issue-id", project="devagent",
+                                           issue="Is sue-42", mode="ask",
+                                           detail="an issue id must match [A-Za-z0-9_-]+"))
+                      + "\n").encode(), b"",
+     "'Is sue-42' is not a usable issue id there (an issue id must match [A-Za-z0-9_-]+)"),
+    ("ssh", 0, AHDR + _refusal("windows", detail="MINGW64"), b"", "unexpected answer windows"),
+    ("ssh", 0, AHDR + _ask_line(places="pulled"), b"", "unexpected answer asked"),
+    ("ssh", 0, AHDR + _ask_line(places=["pulled", "elsewhere"]), b"", "unexpected answer asked"),
+    ("ssh", 0, AHDR + _ask_line(checklist="done"), b"", "unexpected answer asked"),
+])
+def test_ask_reading_silent_reasons(mode, rc, out, err, want):
+    assert LS.ask_reading(mode, rc, out, err, 20) == ("silent", want)
+
+
+def test_ask_reading_control_characters_shown_as_question_marks():
+    assert LS.ask_reading("ssh", 255, b"", b"bad\x1b[2Jline\n", 20) == (
+        "silent", "ssh exit 255: bad?[2Jline")
+
+
+def test_ask_reading_too_old_1154_reply():
+    p = subprocess.run([sys.executable, str(START), "result", "config", "project=--ask", "issue=",
+                        "detail=launch-target.sh takes <project> <n> <secs> (got 4 arguments)"],
+                       capture_output=True, check=True)
+    assert LS.ask_reading("ssh", 0, b"devagent-launch v1 4.1.0 /p\n" + p.stdout, b"", 20) == (
+        "silent", "devagent 4.1.0 at /p there is too old to answer; update devagent there")
+
+
+def test_ask_reading_has_and_not():
+    assert LS.ask_reading("ssh", 0, AHDR + _ask_line(), b"", 20) == (
+        "has", (["pulled"], "open"))
+    assert LS.ask_reading("local", 0, AHDR + _ask_line(places=[]), b"", 20) == (
+        "not", ([], "open"))
+    assert LS.ask_reading("ssh", 0, AHDR + _ask_line(places=["parked"], checklist="finished"),
+                          b"", 20) == ("not", (["parked"], "finished"))
+
+
+def H(*places):
+    return ("has", (list(places) or ["pulled"], "open"))
+
+
+def N(places=(), checklist="open"):
+    return ("not", (list(places), checklist))
+
+
+def S(reason="ssh exit 255: down"):
+    return ("silent", reason)
+
+
+def _where(readings, named=None, modes=("local", "ssh", "ssh"), names=("lap", "nuc", "desk")):
+    machines = [(n, m, r) for n, m, r in zip(names, modes, readings)]
+    return LS.where(machines, "devagent", "42", "Issue-42", named)
+
+
+NO_HOLDER = ("launch: no machine has Issue-42, so nothing was started; name the machine to "
+             "start it on: /devagent:launch devagent 42 <host>, with <host> one of lap, nuc, desk")
+BOTH = ("launch: %s both have Issue-42, so nothing was started; remove the stale entries by "
+        "hand on one of them (see \"A stale record\" in /devagent:launch). Do not run cleanup.")
+
+
+@pytest.mark.parametrize("readings,code,first,index,silent", [
+    ((N(), H("pulled"), N()), 0, "launch: nuc has Issue-42 (pulled); launching there", 1, []),
+    ((N(), N(), N()), 7, NO_HOLDER, None, []),
+    ((N(), H(), H()), 7, BOTH % "nuc and desk", None, []),
+    ((N(), H(), S()), 0, "launch: nuc has Issue-42 (pulled); launching there", 1, ["desk"]),
+    ((N(), N(), S()), 6,
+     "launch: no machine that answered has Issue-42, and desk gave no answer, so nothing was "
+     "started: Issue-42 may be there. Fix that, or name the machine: /devagent:launch devagent "
+     "42 <host>", None, ["desk"]),
+    ((H(), H(), S()), 7, BOTH % "lap and nuc", None, ["desk"]),
+])
+def test_where_no_host(readings, code, first, index, silent):
+    c, out, err, idx = _where(readings)
+    assert (c, idx) == (code, index)
+    text = out if code == 0 else err
+    assert text.split("\n")[0] == first
+    for s in silent:
+        assert "%s: no answer (ssh exit 255: down)" % s in err or (
+            "launch: warning: %s gave no answer (ssh exit 255: down); Issue-42 may also be there"
+            % s in out)
+    if code == 0:
+        assert err == ""
+
+
+def test_where_no_host_three_holders_and_two_silent():
+    c, _, err, _ = _where((H(), H(), H()))
+    assert c == 7
+    assert err.split("\n")[0] == (
+        "launch: lap, nuc and desk all have Issue-42, so nothing was started; remove the stale "
+        "entries by hand on all but one of them (see \"A stale record\" in /devagent:launch). "
+        "Do not run cleanup.")
+    c, _, err, _ = _where((N(), S(), S()))
+    assert c == 6
+    assert err.startswith("launch: no machine that answered has Issue-42, and nuc and desk gave "
+                          "no answer, so nothing was started")
+
+
+def test_where_named_host():
+    one = ("launch: nuc has Issue-42 (pulled), so nothing was started on desk; launch it there: "
+           "/devagent:launch devagent 42 nuc")
+    c, out, err, idx = _where((N(), H(), N()), named="desk")
+    assert (c, err.split("\n")[0], idx, out) == (7, one, None, "")
+    c, _, err, _ = _where((N(), H(), H()), named="desk")
+    assert (c, err.split("\n")[0]) == (7, BOTH % "nuc and desk")
+    c, _, err, _ = _where((N(), N(), S()), named="desk")
+    assert (c, err.split("\n")[0]) == (
+        6, "launch: desk gave no answer (ssh exit 255: down), so nothing was started")
+    c, _, err, _ = _where((N(), H(), S()), named="desk")
+    assert (c, err.split("\n")[0]) == (7, one)
+    c, out, err, idx = _where((N(), S(), N()), named="desk")
+    assert (c, idx, err) == (0, 2, "")
+    assert out == ("launch: warning: nuc gave no answer (ssh exit 255: down); Issue-42 may "
+                   "also be there\n")
+    c, out, err, idx = _where((N(), N(), H()), named="desk")
+    assert (c, idx, out, err) == (0, 2, "", "")
+    # H without the issue, two others with it: every holder, H not among them.
+    c, _, err, _ = _where((H(), H(), N()), named="desk")
+    assert (c, err.split("\n")[0]) == (7, BOTH % "lap and nuc")
+
+
+def test_where_lines_list_every_entry():
+    c, _, err, _ = _where((H("active", "context", "pulled"), N(["parked"], "finished"),
+                           N(["pulled"], "none")))
+    assert c == 0
+    c, _, err, _ = _where((H("active", "context", "pulled"), H(), S()))
+    assert c == 7
+    assert err.split("\n")[1:] == [
+        "  lap: has it (active, context, pulled)",
+        "  nuc: has it (pulled)",
+        "  desk: no answer (ssh exit 255: down)", ""]
+    c, _, err, _ = _where((N(), N(["parked"], "finished"), N(["pulled"], "none")))
+    assert c == 7
+    assert err.split("\n")[1:] == [
+        "  lap: does not have it",
+        "  nuc: does not have it (named in parked, but its checklist is finished)",
+        "  desk: does not have it (named in pulled, but it has no checklist)", ""]
+
+
+def test_where_sshless_entry_is_noted_not_warned():
+    nossh = S("not reachable from here (its [hosts] entry has no ssh)")
+    c, out, err, idx = _where((H(), N(), nossh), modes=("local", "ssh", "none"))
+    assert (c, idx, err) == (0, 0, "")
+    assert out == ("launch: lap has Issue-42 (pulled); launching there\n"
+                   "launch: note: desk was not asked (its [hosts] entry has no ssh)\n")
+    c, _, err, _ = _where((N(), N(), nossh), modes=("local", "ssh", "none"))
+    assert c == 6
+    assert "  desk: no answer (not reachable from here (its [hosts] entry has no ssh))" in err
+
+
+def _cli_where(tmp_path, answers, host="-"):
+    (tmp_path / "hosts.tsv").write_text(
+        "P\tssh\nH\tlap\tlocal\t-\nH\tnuc\tssh\tnuc\nH\tdesk\tssh\tdesk\n")
+    for i, (rc, out) in enumerate(answers):
+        (tmp_path / ("%d.out" % i)).write_bytes(out)
+        (tmp_path / ("%d.err" % i)).write_bytes(b"")
+        if rc is not None:
+            (tmp_path / ("%d.rc" % i)).write_text("%d\n" % rc)
+    return subprocess.run([sys.executable, str(START), "where", str(tmp_path), "devagent", "42",
+                           "Issue-42", host, "20"], capture_output=True, text=True)
+
+
+def test_cli_where_writes_index(tmp_path):
+    p = _cli_where(tmp_path, [(0, AHDR + _ask_line(places=[])), (0, AHDR + _ask_line()),
+                              (0, AHDR + _ask_line(places=[]))])
+    assert (p.returncode, p.stderr) == (0, "")
+    assert p.stdout == "launch: nuc has Issue-42 (pulled); launching there\n"
+    assert (tmp_path / "where.idx").read_bytes() == b"1\n"   # never CRLF (review C1)
+    (tmp_path / "where.idx").unlink()
+    (tmp_path / "2.rc").unlink()
+    p = _cli_where(tmp_path, [(0, AHDR + _ask_line(places=[])), (0, AHDR + _ask_line(places=[])),
+                              (None, b"")])   # a missing rc reads 1
+    assert p.returncode == 6
+    assert "  desk: no answer (could not run launch's locator (exit 1: (no message))" in p.stderr
+    assert not (tmp_path / "where.idx").exists()
+
+
+def test_cli_where_bad_argv_exits_1(tmp_path):
+    for argv in (["where"], ["where", str(tmp_path), "devagent", "42", "Issue-42", "-"],
+                 ["where", str(tmp_path), "devagent", "42", "Issue-42", "-", "x"]):
+        p = subprocess.run([sys.executable, str(START)] + argv, capture_output=True)
+        assert p.returncode == 1, argv
+
+
+def test_review_a_malformed_answer_is_one_machines_no_answer():
+    """#1155 review: a non-string reason or too-deep JSON never crashes the decision."""
+    assert LS.ask_reading("ssh", 0, AHDR + _ask_line(reason=[]), b"", 20) == (
+        "silent", "unexpected answer []")
+    deep = b"[" * 100000 + b"]" * 100000
+    assert LS._last_json([("{\"v\": " + deep.decode() + "}")]) is None
+    o, e, code = LS.render("nuc", "ssh", "nuc", 0, AHDR + _ask_line(mode=None, reason={}),
+                           b"", 90)
+    assert (o, code) == ("", 6) and "unexpected answer {}" in e
+
+
+def test_redteam_target_text_is_capped():
+    line = (json.dumps(LS.result("config", project="devagent", issue="Issue-42", mode="ask",
+                                 detail="x" * 5000)) + "\n").encode()
+    kind, reason = LS.ask_reading("ssh", 0, AHDR + line, b"", 20)
+    assert kind == "silent"
+    assert reason == "its config is unusable (%s)" % ("x" * LS.ASK_TEXT_MAX)
+
+
+def test_review_a_finished_issue_no_place_names_says_finished():
+    assert LS._machine_line("nuc", ("not", ([], "finished"))) == (
+        "  nuc: does not have it (its checklist is finished)")
+    assert LS._machine_line("nuc", ("not", ([], "none"))) == "  nuc: does not have it"
+
+
+def test_render_rejects_ask_answers():
+    o, e, code = LS.render("nuc", "ssh", "nuc", 0, AHDR + _ask_line(), b"", 90)
+    assert (o, code) == ("", 6)
+    assert e == ("launch: launch-target failed on nuc (devagent 4.2.0, exit 0): unexpected "
+                 "answer asked\n")
+
+
+def test_cli_where_failed_index_write_prints_no_go_ahead(tmp_path):
+    """Review I2: the index is written before any go-ahead line."""
+    (tmp_path / "where.idx").mkdir()
+    p = _cli_where(tmp_path, [(0, AHDR + _ask_line(places=[])), (0, AHDR + _ask_line()),
+                              (0, AHDR + _ask_line(places=[]))])
+    assert p.returncode == 1
+    assert p.stdout == ""

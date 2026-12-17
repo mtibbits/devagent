@@ -377,3 +377,60 @@ CFG
   [ "$(state_get volk ci_seen_head)" = "" ]
   [ "$(state_get volk ci_seen_at)" = "" ]
 }
+
+@test "#1155: state_add_pulled is idempotent, writes only [pulled], and refuses a bad id" {
+  state_init volk
+  state_set volk active_issue Issue-3
+  state_add_parked volk Issue-5
+  local f="$DA_HOME/state/volk.toml" before after
+  before="$(state_canon "$f")"
+  state_add_pulled volk Issue-7
+  state_add_pulled volk Issue-7
+  run python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" list-keys "$f" pulled
+  [ "$status" -eq 0 ]
+  [ "$output" = "Issue-7" ]
+  after="$(state_canon "$f")"
+  [ "$before" = "$after" ]
+  local sum; sum="$(sha256sum "$f")"
+  run state_add_pulled volk 'a.b'
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"state_add_pulled: invalid issue id 'a.b'"* ]]
+  [ "$(sha256sum "$f")" = "$sum" ]
+}
+
+@test "#1155: state_issue_forget drops context, displaced, parked and pulled for one issue in one transaction" {
+  state_init volk
+  local f="$DA_HOME/state/volk.toml" T="$PLUGIN_ROOT/scripts/lib/_toml.py"
+  state_set volk updated_at "2000-01-01T00:00:00+00:00"
+  python3 "$T" set "$f" context.Issue-7.branch b7
+  state_add_displaced volk Issue-7
+  state_add_parked volk Issue-7
+  state_add_pulled volk Issue-7
+  state_add_parked volk Issue-8
+  state_add_pulled volk Issue-8
+  state_set volk updated_at "2000-01-01T00:00:00+00:00"
+  REAL_PY="$(command -v python3)"
+  mkdir -p "$BATS_TEST_TMPDIR/shim"
+  cat > "$BATS_TEST_TMPDIR/shim/python3" <<SH
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$BATS_TEST_TMPDIR/toml-calls.log"
+exec "$REAL_PY" "\$@"
+SH
+  chmod +x "$BATS_TEST_TMPDIR/shim/python3"
+  : > "$BATS_TEST_TMPDIR/toml-calls.log"
+  PATH="$BATS_TEST_TMPDIR/shim:$PATH" state_issue_forget volk Issue-7
+  muts="$(awk '{print $2}' "$BATS_TEST_TMPDIR/toml-calls.log" | grep -cE '^(set|set-int|set-bool|set-many|set-many-if|set-if|unset|transact)$')"
+  [ "$muts" -eq 1 ]
+  grep -q ' transact ' "$BATS_TEST_TMPDIR/toml-calls.log"
+  for k in context.Issue-7 displaced.Issue-7 parked.Issue-7 pulled.Issue-7; do
+    run python3 "$T" get "$f" "$k"
+    [ "$status" -ne 0 ]
+  done
+  python3 "$T" get "$f" parked.Issue-8 >/dev/null
+  python3 "$T" get "$f" pulled.Issue-8 >/dev/null
+  [ "$(state_get volk updated_at)" != "2000-01-01T00:00:00+00:00" ]
+  # No state file: rc 0, none created.
+  run state_issue_forget nofile Issue-7
+  [ "$status" -eq 0 ]
+  [ ! -e "$DA_HOME/state/nofile.toml" ]
+}

@@ -1,12 +1,12 @@
 ---
 description: List every Claude session on this machine and the machines in [hosts], or start a background session for an issue on one of them
 allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*" *)
-argument-hint: "--list | <project> <issue> <host>"
+argument-hint: "--list | <project> <issue> [<host>]"
 ---
 
 # /devagent:launch
 
-**Usage:** `/devagent:launch --list` | `/devagent:launch <project> <issue> <host>`
+**Usage:** `/devagent:launch --list` | `/devagent:launch <project> <issue> [<host>]`
 
 `--list` prints one table of every Claude Code session, interactive and
 background, on this machine and on each machine named in a `[hosts.<name>]`
@@ -14,9 +14,11 @@ table of `config.toml` (see `docs/configuration.md`, "Hosts"). Every machine is
 asked at the same time, so the slowest one sets the wait. The listing is
 read-only: it starts, stops and resumes nothing.
 
-`<project> <issue> <host>` starts one background session for that issue on that
-machine, pinned to the project and issue (see "Start a session" below). Any
-other argument prints the usage.
+`<project> <issue> [<host>]` starts one background session for that issue,
+pinned to the project and issue (see "Start a session" below). With no host it
+starts on the one machine that has the issue (see "Which machine has the
+issue"); with a host it starts there, unless another machine has the issue.
+Any other argument prints the usage.
 
 ## Run the script
 
@@ -24,8 +26,9 @@ other argument prints the usage.
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/launch.sh" --slash $ARGUMENTS
 ```
 
-Run it with the Bash tool's `timeout: 150000`: a start may take up to 92
-seconds (its 90-second bound plus a 2-second grace), close to the tool's
+Run it with the Bash tool's `timeout: 150000`: a start may take up to about 115
+seconds: a 20-second ask of every machine at once, plus a 2-second grace, then
+the start's 90-second bound plus its grace. That is close to the tool's
 120-second default.
 
 Relay by exit status:
@@ -41,14 +44,19 @@ Relay by exit status:
 - **6**: a start could not use the target: ssh failed or gave no answer in
   time, devagent is not installed there or too old to answer, the project is
   not configured there or has no origin issue source, devagent's config, state
-  file or session list there cannot be read, or the target runs Windows. Print
-  stderr, then stop.
+  file or session list there cannot be read, or the target runs Windows. Also
+  when the named machine gave no answer to the ask, or no machine that
+  answered has the issue while some gave none. Print stdout (the ask's lines),
+  then stderr, then stop.
 - **7**: the target refused for its state: a session already sits in the
-  project's tree there, or the issue's checklist there is finished. Print
-  stderr, then stop.
+  project's tree there, or the issue's checklist there is finished. Also when
+  two or more machines have the issue, a machine other than the named one has
+  it, or none has it and no host was named. Print stdout (the ask's lines),
+  then stderr, then stop.
 - **8**: the start failed: Claude Code there does not trust the folder,
   `claude --bg` exited with an error, or the new session did not appear in the
-  session list or appeared as `failed`. Print stderr, then stop.
+  session list or appeared as `failed`. Print stdout (the ask's lines), then
+  stderr, then stop.
 
 ## The table
 
@@ -89,43 +97,49 @@ digits, `.`, `_` and `-`, or starting with `-`, is never put in a command line: 
 
 ## Start a session
 
-`/devagent:launch <project> <issue> <host>` starts one background session for
-`<issue>` of `<project>` on the machine `<host>`:
+`/devagent:launch <project> <issue> [<host>]` starts one background session
+for `<issue>` of `<project>` on the machine that has it, or on `<host>`:
 
 1. On this machine, before any connection, it checks that `<project>` is
    configured here with an origin issue source (`issue_source.backend`, `.repo`
-   and `.dir_prefix`), that `<issue>` is a positive whole number, and that
-   `<host>` names this machine or a `[hosts]` entry with `ssh`. Each refusal
-   is one line, exit 2 (a wrong argument count also prints the usage block).
-2. It runs the target half: here directly for this machine, else over the one
-   hardened ssh call, which finds the target's installed devagent (the highest
-   version in its `installed_plugins.json`) and runs that copy's
-   `launch-target.sh`. Only the project, the issue number and the time budget
+   and `.dir_prefix`), that `<issue>` is a positive whole number, and, when a
+   host is given, that `<host>` names this machine or a `[hosts]` entry with
+   `ssh`. Each refusal is one line, exit 2 (a wrong argument count also prints
+   the usage block).
+2. It asks every machine at once whether it has the issue (see "Which machine
+   has the issue"): this machine directly, every `[hosts]` entry with `ssh`
+   over the one hardened ssh call, which finds that machine's installed
+   devagent (the highest version in its `installed_plugins.json`) and runs that
+   copy's `launch-target.sh --ask`. An ask only reads: it writes and starts
+   nothing. The answers pick the machine, or refuse.
+3. It runs the target half on that machine the same way. Only the project,
+   the issue number and the time budget (with `--ask` before them for the ask)
    cross the remote shell, each quoted for it.
-3. On the target, it drops the launching session's identity from the
+4. On the target, it drops the launching session's identity from the
    environment (Claude Code's per-session variables, `DEVAGENT_ACTIVE_*`, the
    unattended and watchdog markers), so none of those reaches the new one. The
    list names what Claude Code 2.1.346 sets; see "Stated limits".
-4. It refuses a Windows target before reading anything there, then reads the
-   target's own `config.toml` for the project's `source_dir`, `devdoc_dir` and
-   worktree root.
-5. It reads the target's state file and the cleanup row of the issue's active
+5. The start refuses a Windows target before reading anything further (the
+   ask reads config, state and checklist there), then reads the target's own
+   `config.toml` for the project's `source_dir`, `devdoc_dir` and worktree
+   root.
+6. It reads the target's state file and the cleanup row of the issue's active
    revision block in its checklist, and picks the first command:
 
    | The target shows | First command |
    |---|---|
    | cleanup `[x]` in the active block | refused: finished (exit 7) |
-   | the issue held (active, parked or with saved context) and a checklist, parked | `/devagent:resume <project> <issue-id>` |
+   | the issue held (active, parked, with saved context, or in `[pulled]`) and a checklist, parked | `/devagent:resume <project> <issue-id>` |
    | the issue held and a checklist | `/devagent:next <project> --auto` |
    | anything else (no state, not named, no checklist) | `/devagent:pull <project> <n> --origin` |
 
    An unreadable state file is refused (exit 6).
-6. It lists the target's sessions (`claude agents --json --all`) and refuses
+7. It lists the target's sessions (`claude agents --json --all`) and refuses
    (exit 7) when any sits in the project's tree (its `source_dir` or worktree
    root, compared by whole path parts): every interactive session, and every
    background session with a live process or a state other than `done` or
    `stopped`.
-7. It starts `claude --bg -n <project>-<n> --settings <pin> -- <prompt>` in
+8. It starts `claude --bg -n <project>-<n> --settings <pin> -- <prompt>` in
    `source_dir`. The `--settings` value sets `DEVAGENT_ACTIVE_PROJECT` and
    `DEVAGENT_ACTIVE_ISSUE` for that session only, and sets
    `"worktree": {"bgIsolation": "none"}`: from Claude Code 2.1.346 a background
@@ -137,18 +151,18 @@ digits, `.`, `_` and `-`, or starting with `-`, is never put in a command line: 
    STUCK step or a question for the operator. It states the worktree
    preference: work in place in the issue's recorded tree. No permission flag
    is passed.
-8. It waits for the new session to appear in the session list, by its name and
+9. It waits for the new session to appear in the session list, by its name and
    an id that was not listed before.
-9. It prints how to reach it:
+10. It prints how to reach it:
 
-   ```
-   launch: started <project>-<n> on <host>
-     id:     <id>
-     first:  <first command>
-     reach:  ssh <dest>, then on that machine: claude attach <id>
-   ```
+    ```
+    launch: started <project>-<n> on <host>
+      id:     <id>
+      first:  <first command>
+      reach:  ssh <dest>, then on that machine: claude attach <id>
+    ```
 
-   (for this machine, `reach:  claude attach <id>`).
+    (for this machine, `reach:  claude attach <id>`).
 
 A busy refusal names each session in the tree. For a background session it says
 how to continue it (`ssh <dest>, then claude attach <id>`) and how to end it
@@ -158,6 +172,81 @@ how to continue it (`ssh <dest>, then claude attach <id>`) and how to end it
 Print every start-mode refusal and remedy line for the operator; never run them.
 `claude attach`, `claude stop` and `claude rm` are the operator's to run. Every
 value from the target is printed with control characters shown as `?`.
+
+## Which machine has the issue
+
+A machine has the issue when its state file names the issue in one of four
+places and the issue's checklist there is open (its active revision block's
+cleanup row is not `[x]`; a block with no cleanup row is open):
+
+- `active_issue`;
+- `[parked]`;
+- `[context.<issue-id>]`;
+- `[pulled]`: every pull, pinned or not, records the issue there, and cleanup
+  removes it.
+
+A machine answers one of three ways: it **has** the issue, it **does not
+have** it (no place names it, or its checklist is finished, or there is no
+checklist), or it gives **no answer**. A missing state file, `devdoc_dir` or
+issue folder is "does not have it"; an unreadable one, or an unreadable
+checklist, is no answer. No answer has one reason each: no ssh in
+its `[hosts]` entry (`not reachable from here (its [hosts] entry has no ssh)`),
+no answer within 20 s, an ssh failure, devagent not installed there, a
+devagent without `launch-target.sh`, a devagent too old to answer (#1154's,
+which answers the four words with a config refusal; update it), a newer one,
+the project not configured there or with no origin issue source, its config,
+state file or `devdoc_dir` unusable, an issue id it cannot use, or an
+unexpected answer.
+
+This machine is always asked, directly. A `[hosts]` entry with no `ssh` that is
+not this machine is never contacted and reads as no answer.
+
+With no host:
+
+- exactly one machine has the issue: the start runs there
+  (`launch: nuc has Issue-42 (pulled); launching there`), and each machine
+  that gave no answer is named (`launch: warning: desk gave no answer (…);
+  Issue-42 may also be there`; an entry with no ssh gets
+  `launch: note: desk was not asked (its [hosts] entry has no ssh)`);
+- two or more have it: nothing starts, exit 7, and every holder is named
+  (`launch: nuc and desk both have Issue-42, so nothing was started; remove the
+  stale entries by hand on one of them (see "A stale record" in
+  /devagent:launch). Do not run cleanup.`);
+- none has it and some gave no answer: nothing starts, exit 6, and the silent
+  ones are named: the issue may be there;
+- none has it and every machine answered: nothing starts, exit 7, and the line
+  asks for a host, listing every machine.
+
+With a host named:
+
+- another machine has the issue (whether or not the named one does): nothing
+  starts, exit 7, naming every holder (`launch: nuc has Issue-42 (pulled), so
+  nothing was started on desk; launch it there: /devagent:launch devagent 42
+  nuc`);
+- else the named machine gave no answer: exit 6, with its reason;
+- else the start runs there, each silent machine named as above.
+
+Every refusal ends with one line per machine: `has it (<places>)`, `does not
+have it`, `does not have it (its checklist is finished)`, `does not have it
+(named in <places>, but its checklist is finished)`, `does not have it (named in <places>, but it has no checklist)`,
+or `no answer (<reason>)`. Print these lines for the operator; never run them.
+
+## A stale record
+
+When two machines have an issue, one of them holds a stale record: say, the
+issue was pulled there once and finished elsewhere. Remove it by hand, on that
+machine, with no session for the project running there, without devagent's
+lock: in `~/.claude/devagent/state/<project>.toml`, delete the issue's entries
+in `[pulled]`, `[parked]` and `[displaced]`, its `[context.<issue-id>]` table,
+and `active_issue` if it names the issue.
+
+If the two names are one machine (a `[hosts]` entry that reaches this machine
+under another hostname, beside its own row), there is only one copy: fix the
+hostname in `[hosts]` and delete nothing.
+
+Do not run cleanup to clear it: cleanup marks the issue's checklist finished
+and commits that to the devDoc, so every machine would then read the issue as
+finished.
 
 ## What a target needs
 
@@ -208,8 +297,17 @@ value from the target is printed with control characters shown as `?`.
   started it when that logs out. It does not come back by itself after a
   reboot; `claude attach <id>` and `claude respawn` are the ways back, untested
   after a reboot.
-- Other machines: launch does not look at another machine, so an issue already
-  pulled there can be pulled a second time here.
+- Launches on different machines at the same moment can both pass the ask.
+  The window runs from the ask until the started session's pull writes
+  `[pulled]` on the target, and stays open if that pull never finishes
+  (quarantine, hold, a tracker failure, a waiting prompt): meanwhile a launch
+  for another machine passes the ask, which does not list sessions.
+- An issue pulled before #1155 counts only through `active_issue`, `[parked]`
+  and `[context]`; another machine with such a copy reads as not having it
+  once those are gone.
+- A machine that gives no answer may hold another copy; a warning names it.
+- A `[hosts]` entry that reaches this machine under another hostname is asked
+  twice and reads as a second copy.
 - Only the target's tree is checked. A launch for this machine from a Claude
   session inside the project's tree is refused, and that refusal names
   the session running launch itself (`interactive …`): launch from outside the
@@ -242,7 +340,8 @@ queried remotely: give its entry no `ssh`.
 
 Each machine's query is cut off after 20 seconds. Set
 `DEVAGENT_LAUNCH_QUERY_SECS` (a whole number from 1 to 600) for one run to
-change that bound.
+change that bound. It changes `--list` only: the ask before a start is a fixed
+20 seconds.
 
 ## Watching in a terminal
 

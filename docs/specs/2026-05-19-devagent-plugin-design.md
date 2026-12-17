@@ -177,7 +177,7 @@ devAgent/
 │   │   capacity.sh (#743; lib/capacity.py) — the capacity reader: [capacity] resolved and checked,
 │   │   watchdog.sh (#932, #972) — the no-progress watchdog: `check` and `fire` (the kill record) for a launcher, `heartbeat` for a session (§7.3),
 │   │   launch.sh (#1152; lib/hosts.sh, lib/hosts.py, lib/launch_table.py) — every Claude session on every [hosts] machine, one table,
-│   │   launch-target.sh (#1154; lib/launch_start.py) — the target half of /devagent:launch <project> <issue> <host>: decides, starts and confirms one pinned background session,
+│   │   launch-target.sh (#1154, #1155; lib/launch_start.py) — the target half of /devagent:launch <project> <issue> [<host>]: answers the read-only ask (--ask), or decides, starts and confirms one pinned background session,
 │   │   cost-report.sh (#730), archive-transcripts.sh (#731; lib/archive-transcripts.py),
 │   │   milestones.sh (#734; lib/milestones.py) — read-only milestone rows and spans,
 │   │   issue-resolve.sh (#1098; lib/issue-resolve.sh) — the issue a command's leading token names, for the model (§6.1), read-only,
@@ -407,12 +407,13 @@ The types, ranges, rule strings and document are pinned in `docs/configuration.m
 optional `ssh` destination; `[launch] ssh_program` overrides the ssh program (default:
 Windows OpenSSH under Git Bash when present, else `ssh`). `scripts/lib/hosts.py` refuses an
 invalid table before anything runs (exit 3, one `launch: config: …` line per violation); a
-missing config is no table. An `ssh` destination serves two uses, each one ssh call with
+missing config is no table. An `ssh` destination serves three uses, each one ssh call with
 host-key checking enforced. `--list` asks each machine once, in parallel, with one fixed
-remote command. `<project> <issue> <host>` (#1154) starts a session there with a second
-remote command: a constant locator program under `sh -c`, followed by three values (the
-project name, the issue number and a time budget), each validated to a safe alphabet on
-this machine and quoted for `sh`. Copying `[hosts]` to a machine therefore lets it list
+remote command. `<project> <issue> [<host>]` (#1154, #1155) first asks every machine, in
+parallel, whether it has the issue, then starts a session on the chosen one, both with a
+second remote command: a constant locator program under `sh -c`, followed by `[--ask]`
+and three values (the project name, the issue number and a time budget), each validated to
+a safe alphabet on this machine and quoted for `sh`. Copying `[hosts]` to a machine therefore lets it list
 sessions on the named machines and start them there. The keys, rules and lines are pinned
 in `docs/configuration.md` "Hosts".
 
@@ -434,6 +435,23 @@ are reported as "cannot answer" (exit 6): an answer with `v` above 1, which mean
 target's devagent is newer, and a missing header. Every reason, its required keys and
 every message live in `scripts/lib/launch_start.py`; `commands/launch.md` gives the
 operator's view.
+
+**The ask (#1155).** `launch-target.sh --ask <project> <n> <secs>` reads the target's
+config, `devdoc_dir`, state file and the cleanup row of the issue's checklist, and writes
+and starts nothing (not even on Windows, which it answers). Its one line carries
+`"mode": "ask"`:
+`{"v": 1, "mode": "ask", "result": "asked", "code": 0, "reason": "asked", "project",
+"issue", "places": [...], "checklist": "none|open|finished"}`, where `places` lists, in
+the order `active`, `parked`, `context`, `pulled`, each state-file place that names the
+issue. Its refusals (`config`, `not-configured`, `no-origin`, `bad-issue-id`,
+`state-unreadable`) carry `"mode": "ask"` too. The launcher applies the rule itself: a
+machine has the issue when `places` is not empty and `checklist` is `open`. A #1154
+target, given the four words, answers a v1 `config` line with no `mode` key, which the
+launcher reads as "too old to answer" (no answer), as it does an answer with `v` above
+1; `render` never accepts an `asked` line as a start. `launch_start.py where` decides:
+start on the one machine that has the issue; else refuse 7 when the answers decided it
+(two or more have it, another machine than the named one has it, or none has it and no
+host was named) or 6 when a missing answer did.
 
 ### 3.3 Per-project state (`~/.claude/devagent/state/<project>.toml`)
 
@@ -470,9 +488,20 @@ updated_at     = "2026-05-19T14:32:00-04:00"
 "Issue-Fork-12" = true
 "Issue-203"     = true
 
+[pulled]                                  # #1155: every issue pulled on this machine
+"Issue-676" = true
+"Issue-203" = true
+
 [efficiency_closed_here]                  # #1169: issues cleanup closed on this host
 "Issue-670" = true
 ```
+
+`[pulled]` (#1155) holds boolean-true keys like `[parked]`: every issue pulled on this
+machine, pinned or not. `pull.sh` adds the key after its promote (`state_add_pulled`,
+creating the file if needed); cleanup removes it with the issue's `[context.<issue>]`,
+`[displaced]` and `[parked]` entries in one transaction (`state_issue_forget`). Nothing
+else writes it; `/devagent:launch`'s ask reads it, and an issue dir it names counts as in
+flight for cleanup's unowned report.
 
 `[efficiency_closed_here]` holds boolean-true keys like `[parked]`: the
 issues this host's cleanup closed, which an efficiency review has not
@@ -2056,7 +2085,7 @@ omits.
 | `/devagent:use <project>` | Deliberately switches the global active-project pointer (`state/_active.toml`), then prints the resolved state (#349). The one arg-driven pointer writer; warns when a `DEVAGENT_ACTIVE_PROJECT` env pin shadows the change (env beats the pointer for this session, #434) |
 | `/devagent:status [project\|--all]` | Multi-project dashboard: active, stuck, parked, idle, and what waits on the operator in each active and parked issue (#1244, below) and in the project's capture drafts (#965, below); then one line per devDoc repository with commits not on origin (#1148, below) |
 | `/devagent:launch --list` | One table of every Claude session (interactive and background) on this machine and each `[hosts.<name>]` machine, queried in parallel over one hardened ssh call; blocked/failed background sessions flagged first, with the resume/remove commands to run by hand. `--watch [SECS]` redraws in a terminal only (#1152) |
-| `/devagent:launch <project> <issue> <host>` | Start one background session for the issue on that machine, pinned to the project and issue through `claude --bg --settings`, which also turns off Claude Code's background-session worktree guard for that session (`"worktree": {"bgIsolation": "none"}`) so it works in place; arguments refused before connecting; the target's own config, state and checklist pick the first command; refused when a session already sits in the project's tree there (#1154) |
+| `/devagent:launch <project> <issue> [<host>]` | Start one background session for the issue on the one machine whose state has it (every machine is asked first, read-only; refused when two or more have it, or none does, #1155) or on the named machine (refused when another machine has it), pinned to the project and issue through `claude --bg --settings`, which also turns off Claude Code's background-session worktree guard for that session (`"worktree": {"bgIsolation": "none"}`) so it works in place; arguments refused before connecting; the target's own config, state and checklist pick the first command; refused when a session already sits in the project's tree there (#1154) |
 | `/devagent:catchup [issue [--origin\|--fork]]` | Synthesizes issue.md + imPlan + actualWork + last comments + last 5 log entries into one-screen rehydration |
 | `/devagent:park [issue [--origin\|--fork]] [--reason "<text>"]` | Marks `[P]`, saves state, clears `active_issue`. `--reason` (#962) is appended to the park's log entry, which also records the marked row and its earlier mark: `park: issue parked (row 5 improve was [~]): <reason>`. An issue held on an operator question keeps its `[?]` row (no `[P]`) |
 | `/devagent:resume <issue> [--origin\|--fork]` | Reactivates a parked issue as `active_issue`; a bare number counts only parked issues |

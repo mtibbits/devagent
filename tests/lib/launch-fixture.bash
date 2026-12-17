@@ -46,7 +46,9 @@ EOF
 # "$LOG/<log-prefix>.XXXXXX" (default prefix ssh), so parallel calls never share a log.
 # It answers from $FIX/<key>.out, .err and .rc (default empty, empty, 0), where <key>
 # defaults to the argument before the remote command (the dest); with $FIX/<key>.hang
-# it writes its pid to $LOG/hang.pid and sleeps 30 s.
+# it writes its pid to $LOG/hang.pid and sleeps 30 s. #1155: when the remote command
+# is an ask (it holds `devagent-launch '--ask' `) and any $FIX/<key>.ask.* exists, it
+# answers from <key>.ask.{out,err,rc,hang} the same way instead.
 stub_ssh_at() {
   # shellcheck disable=SC2016  # expanded by the stub, not here
   local path="$1" prefix="${2:-ssh}" key='"${@: -2:1}"'
@@ -60,6 +62,9 @@ log="\$(mktemp $(printf '%q' "$LOG/$prefix").XXXXXX)"
 printf '%s\0' "\$@" > "\$log"
 fix=$(printf '%q' "$FIX")
 dest=$key
+if [[ "\${@: -1}" == *"devagent-launch '--ask' "* ]] && compgen -G "\$fix/\$dest.ask.*" >/dev/null; then
+  dest="\$dest.ask"
+fi
 if [[ -e "\$fix/\$dest.hang" ]]; then
   echo "\$\$" > $(printf '%q' "$LOG/hang.pid")
   exec sleep 30
@@ -195,4 +200,63 @@ repo = "acme/devagent"
 dir_prefix = "${TP_PREFIX:-Issue-}"
 ${1:-}
 EOF
+}
+
+# ---- #1155: moved from tests/launch-start.bats, shared with launch-where.bats ----
+
+# tgt_checklist <rev1-cleanup-glyph> [<rev2-cleanup-glyph>|norow] — Issue-42's checklist.
+tgt_checklist() {
+  mkdir -p "$TGT_DEVDOC/Issue-42"
+  {
+    printf '# Issue-42\n\n## Revision 1\n\n- [x]  0. pull\n- [%s] 24. cleanup\n' "$1"
+    case "${2:-}" in
+      "") ;;
+      norow) printf '\n## Revision 2\n\n- [ ]  9. implement\n' ;;
+      *) printf '\n## Revision 2\n\n- [ ]  9. implement\n- [%s] 24. cleanup\n' "$2" ;;
+    esac
+    printf '\n## Log\n'
+  } > "$TGT_DEVDOC/Issue-42/checklist.md"
+}
+
+# tgt_state <line>… — the target's state file for project devagent: these lines.
+tgt_state() { printf '%s\n' "$@" > "$TGT_DA/state/devagent.toml"; }
+
+# _timeout_logger — `timeout` logs its first four arguments to $LOG/timeout.XXXXXX,
+# then runs the real one.
+_timeout_logger() {
+  local real
+  real="$(command -v timeout)"
+  cat > "$STUBBIN/timeout" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$1 \$2 \$3 \$4" > "\$(mktemp $(printf '%q' "$LOG")/timeout.XXXXXX)"
+exec $(printf '%q' "$real") "\$@"
+EOF
+  chmod +x "$STUBBIN/timeout"
+}
+
+# _fake_install <version> <launch-target body | -> — an install dir at
+# $BATS_TEST_TMPDIR/inst/<version>; "-" leaves out launch-target.sh.
+_fake_install() {
+  local dir="$BATS_TEST_TMPDIR/inst/$1"
+  mkdir -p "$dir/scripts"
+  [[ "$2" == - ]] || printf '#!/usr/bin/env bash\n%s\n' "$2" > "$dir/scripts/launch-target.sh"
+  target_home "$dir" "$1"
+  # shellcheck disable=SC2034  # read by the tests
+  FAKE="$dir"
+}
+
+# ---- #1155: the ask --------------------------------------------------------------
+
+# ask_fix <key> <places-json> <none|open|finished> — stub_ssh_at's ask answer for
+# <key>: a locator header and the ask's one line.
+ask_fix() {
+  printf 'devagent-launch v1 9.9.9 /fake\n{"v":1,"mode":"ask","result":"asked","code":0,"reason":"asked","project":"devagent","issue":"Issue-42","places":%s,"checklist":"%s"}\n' \
+    "$2" "$3" > "$FIX/$1.ask.out"
+}
+
+# start_fix <key> — stub_ssh_at's start answer for <key>: a header and a started line
+# for devagent-42 with id new22222.
+start_fix() {
+  printf 'devagent-launch v1 9.9.9 /fake\n{"v":1,"result":"started","code":0,"reason":"started","project":"devagent","issue":"Issue-42","name":"devagent-42","id":"new22222","first":"/devagent:next devagent --auto","folder":"/s","output":"","detail":"-"}\n' \
+    > "$FIX/$1.out"
 }

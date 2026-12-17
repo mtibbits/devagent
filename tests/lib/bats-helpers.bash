@@ -61,3 +61,16 @@ canonical_steps() {
     sed -nE 's/^- \[.\][[:space:]]+([0-9]+)\.[[:space:]]+([a-z]+).*$/\1 \2/p' \
         "$PLUGIN_ROOT/templates/checklist-standard.md"
 }
+
+# state_canon <file> — #1155: a state file as sorted JSON, minus [pulled] and
+# updated_at, so a test can show that a write changed nothing else.
+state_canon() {
+  python3 -c '
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from pathlib import Path
+from _toml import _load
+d = _load(Path(sys.argv[2]))
+d.pop("pulled", None); d.pop("updated_at", None)
+print(json.dumps(d, sort_keys=True, default=str))' "$PLUGIN_ROOT/scripts/lib" "$1"
+}

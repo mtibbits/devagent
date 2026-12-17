@@ -4,7 +4,8 @@
 # tagged so the `Git Bash tagged files` check runs them on Windows: the table drawn
 # through the native python with stubbed machines (a session name outside cp1252,
 # so the UTF-8 output path is exercised), the real Windows OpenSSH default, and
-# (#1154) hosts_ssh's arguments reaching a native program unchanged. The full
+# (#1154) hosts_ssh's arguments reaching a native program unchanged, and (#1155)
+# this machine's ask read through the native python. The full
 # behaviour is pinned, untagged, in tests/launch.bats and tests/launch-start.bats.
 bats_require_minimum_version 1.5.0   # run --separate-stderr
 
@@ -124,4 +125,21 @@ _argv_exe() {
   run --separate-stderr env -u MSYS_NO_PATHCONV -u MSYS2_ARG_CONV_EXCL "$exe" /dest/x "$cmd"
   mapfile -t got < <(printf '%s\n' "$output" | tr -d '\r')
   [ "${got[0]}" != /dest/x ]
+}
+
+@test "gitbash: this machine's ask reads its state through the native python; a no-host launch picks it and the start refuses Windows (6)" {
+  # #1155 (U2): on windows-2025 the native python reads real /c/… paths here.
+  launch_target_setup
+  target_project
+  cp "$TGT_DA/config.toml" "$DA_HOME/config.toml"
+  stub_hostname lap
+  stub_uname MINGW64_NT-10.0
+  stub_claude_launch
+  printf '[pulled]\n"Issue-42" = true\n' > "$DA_HOME/state/devagent.toml"
+  tgt_checklist " "
+  run --separate-stderr "$LAUNCH" devagent 42 3>&-
+  [ "$status" -eq 6 ]
+  [ "${lines[0]}" = "launch: local has Issue-42 (pulled); launching there" ]
+  [[ "$stderr" == "launch: local runs Windows, "* ]]
+  [ "$(bg_calls)" -eq 0 ]
 }

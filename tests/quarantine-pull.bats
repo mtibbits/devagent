@@ -217,8 +217,10 @@ event 2026-11-02T10:00:00Z 1" ]
   grep -qE '^branch *= *"feat/7-widgets"' "$STATE"
   run grep -E '^\[context\.Issue-7\]' "$STATE"
   [ "$status" -eq 1 ]
-  run grep -E '^Issue-7 *=' "$STATE"
+  # Not parked (#1155: [pulled] names it, so read the [parked] key, not any line).
+  run python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" get "$STATE" parked.Issue-7
   [ "$status" -eq 1 ]
+  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" get "$STATE" pulled.Issue-7 >/dev/null
   grep -qE '^Issue-8 *= *true' "$STATE"
   [ "$(grep '^- \[' "$DEVDOC/Issue-7/checklist.md")" = "$rows" ]
 }

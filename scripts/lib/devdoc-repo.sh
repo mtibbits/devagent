@@ -91,7 +91,8 @@ DEVDOC_UNOWNED_WARN_DAYS=7
 
 # _devdoc_unit_in_flight <project> <devdoc_dir> <unit> — rc 0 when <unit> is
 # work some session still owns: a capture not yet filed (no filed.toml), or an
-# issue dir with a [context] table, a parked entry, or the shared active_issue.
+# issue dir with a [context] table, a parked or [pulled] entry (#1155), or the
+# shared active_issue.
 # Top-level files are never in flight. Needs state.sh.
 _devdoc_unit_in_flight() {
     local project="$1" devdoc_dir="$2" unit="$3" name
@@ -102,6 +103,7 @@ _devdoc_unit_in_flight() {
     esac
     state_context_has "$project" "$name" && return 0
     state_list_parked "$project" | grep -qxF -- "$name" && return 0
+    state_is_pulled "$project" "$name" && return 0
     [ "$(state_get "$project" active_issue 2>/dev/null || true)" = "$name" ]
 }
 

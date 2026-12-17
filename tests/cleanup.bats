@@ -1593,3 +1593,32 @@ EOF
     assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 23 x cleanup
     [[ "$output" == *"cleanup: efficiency review check failed (exit 1, non-fatal)"* ]]
 }
+
+# --- #1155: [pulled] --------------------------------------------------------
+
+@test "#1155: cleanup removes the issue's [pulled] and [parked] entries and keeps another issue's" {
+    f="$HOME/.claude/devagent/state/$TEST_PROJECT.toml"
+    T="$DEVAGENT_ROOT/scripts/lib/_toml.py"
+    python3 "$T" set-bool "$f" parked.Issue-1 true
+    python3 "$T" set-bool "$f" pulled.Issue-1 true
+    python3 "$T" set-bool "$f" pulled.Issue-2 true
+    run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    run python3 "$T" get "$f" parked.Issue-1
+    [ "$status" -eq 1 ]
+    run python3 "$T" get "$f" pulled.Issue-1
+    [ "$status" -eq 1 ]
+    run python3 "$T" get "$f" pulled.Issue-2
+    [ "$status" -eq 0 ]
+}
+
+@test "#1155: an issue dir only [pulled] names is in flight" {
+    mkdir -p "$DEVDOC_DIR/Issue-2"
+    printf 'x\n' > "$DEVDOC_DIR/Issue-2/checklist.md"
+    _age15 "$DEVDOC_DIR/Issue-2"
+    printf '\n[pulled]\n"Issue-2" = true\n' >> "$HOME/.claude/devagent/state/$TEST_PROJECT.toml"
+    run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"cleanup: 1 unowned path(s)"*"Issue-2/"* ]]
+    [[ "$output" != *"WARNING:"* ]]
+}
