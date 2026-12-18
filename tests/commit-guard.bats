@@ -266,3 +266,69 @@ _case_insensitive_or_skip() {
   _src "$T/plink"
   _deny "$T/x/proj/sub"
 }
+
+# --- #1073: verdict pins, green on the base hook (characterisation) ---
+
+# _expect_rc <want-rc> <label> <hook-input> - feed one hook input; non-zero with the
+# leg named when the exit status differs, so a loop can collect every failing leg.
+_expect_rc() {
+  _feed "$3"
+  [ "$status" -eq "$1" ] || { echo "leg [$2]: want status $1, got $status" >&2; return 1; }
+}
+# _jraw <command-as-JSON-text> - the hook input with the command written as JSON string
+# text by hand (escapes such as \r stay escapes): a CR never goes through _js, whose
+# text-mode stdin turns it into LF on every host (#1073).
+_jraw() { printf '{"tool_input":{"command":"%s"},"cwd":%s}' "$1" "$(_js "$SRC")"; }
+
+@test "multi-line commands keep their line-by-line verdicts (#1073)" {
+  local -a allow=($'echo git\ncommit -m x' $'git\ncommit -m x' $'git -C\n/x commit -m y'
+                  $'git -C /x\ncommit' $'git commit\n-s' $'git commit -m "a\n-s b"')
+  local -a deny=($'echo x\ngit commit -m fix' $'git commit -m "\n-s"' $'git commit -m x\n\n')
+  local c n=0 bad=""
+  for c in "${allow[@]}"; do _expect_rc 0 "$c" "$(_j "$c")" || bad+="[$c] "; n=$((n + 1)); done
+  for c in "${deny[@]}"; do _expect_rc 2 "$c" "$(_j "$c")" || bad+="[$c] "; n=$((n + 1)); done
+  [ -z "$bad" ] || { echo "verdict changed: $bad" >&2; return 1; }
+  [ "$n" -eq 9 ] || { echo "ran $n legs, want 9" >&2; return 1; }
+}
+
+@test "CR-bearing commands keep their verdicts (#1073)" {
+  # Each leg: <want-rc> TAB <command as JSON string text>.
+  local legs='2	git commit -m x\r\n
+0	git\r\ncommit -m x
+2	git\rcommit -m x
+0	git commit\r-s
+2	echo x\r\ngit commit -m y
+0	git commit -m y\r\n-s'
+  local want c n=0 bad=""
+  while IFS=$'\t' read -r want c; do
+    _expect_rc "$want" "$c" "$(_jraw "$c")" || bad+="[$c] "
+    n=$((n + 1))
+  done <<< "$legs"
+  [ -z "$bad" ] || { echo "verdict changed: $bad" >&2; return 1; }
+  [ "$n" -eq 6 ] || { echo "ran $n legs, want 6" >&2; return 1; }
+}
+
+@test "inherited locale: verdicts hold with the locale unset or C (#1073)" {
+  # hermetic-env exports LC_ALL=C.UTF-8; the hook can inherit no locale, or C. Each leg:
+  # <want-rc> TAB <command as JSON string text> (raw UTF-8 or a JSON escape).
+  local legs='2	git -C /c/voilàx commit -m x
+2	git -C C:/Users/Роман/proj commit -m x
+2	git -C a\u00a0b commit -m x
+0	git\u00a0commit -m x
+2	git commit -m x -s\u00a0'
+  local want c in loc n=0 bad=""
+  while IFS=$'\t' read -r want c; do
+    in="$(_jraw "$c")"
+    for loc in unset C; do
+      if [ "$loc" = unset ]; then
+        run env -u LC_ALL -u LANG -u LC_CTYPE bash -c 'printf "%s" "$1" | bash "$2"' _ "$in" "$HOOK"
+      else
+        run env LC_ALL=C bash -c 'printf "%s" "$1" | bash "$2"' _ "$in" "$HOOK"
+      fi
+      [ "$status" -eq "$want" ] || { echo "leg [$c] locale $loc: want $want, got $status" >&2; bad+="[$c/$loc] "; }
+      n=$((n + 1))
+    done
+  done <<< "$legs"
+  [ -z "$bad" ] || { echo "verdict changed: $bad" >&2; return 1; }
+  [ "$n" -eq 10 ] || { echo "ran $n legs, want 10" >&2; return 1; }
+}
