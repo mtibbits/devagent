@@ -264,7 +264,7 @@ windows). Every row that names the issue is read, group rows included.
 | `devdoc_dir` is not set here: `launch: warning: devdoc_dir is not set for devagent on this machine, so Issue-42's platform is not checked` | the launch goes on |
 
 The same check applies to a named host and to the holder chosen with no host.
-A refusal starts nothing: only the read-only asks have run. Nothing from
+A refusal starts nothing: at most the read-only asks have run. Nothing from
 `WBS.md` is sent to any machine. There is no flag to skip the check: fix the
 row, or launch on a machine of the right platform.
 

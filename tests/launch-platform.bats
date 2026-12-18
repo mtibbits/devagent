@@ -223,6 +223,22 @@ EOF
   _nothing_started
 }
 
+# _no_wbs_over_ssh — nothing from WBS.md crossed ssh: no ssh argv logged since the
+# last _reset_log names platform, windows or WBS. Each file fails on its own: a
+# `!`-negated command inside a loop is exempt from set -e, so it cannot fail a test.
+_no_wbs_over_ssh() {
+  local f n=0
+  for f in "$LOG"/ssh.*; do
+    [ -f "$f" ] || continue
+    n=$((n + 1))
+    if tr '\0' '\n' < "$f" | grep -Eq 'platform|windows|WBS'; then
+      echo "WBS.md content crossed ssh in $f" >&2
+      return 1
+    fi
+  done
+  [ "$n" -gt 0 ]
+}
+
 @test "platform: the launching machine's WBS.md decides, not the target's" {
   local lapdoc="$BATS_TEST_TMPDIR/lap-devdoc"
   mkdir -p "$lapdoc"
@@ -249,17 +265,14 @@ EOF
   [ "$status" -eq 7 ]
   [ "${stderr%%$'\n'*}" = "launch: Issue-42 needs windows; nuc is linux, so nothing was started" ]
   _nothing_started
+  _no_wbs_over_ssh
   wbs_row "$lapdoc" 'platform: linux'
   wbs_row "$TGT_DEVDOC" 'platform: windows'
   _reset_log
   _launch nuc
   [ "$status" -eq 0 ]
   [[ "$output" == *"launch: started devagent-42 on nuc"* ]]
-  # Nothing from WBS.md crosses ssh.
-  local f
-  for f in "$LOG"/ssh.*; do
-    ! tr '\0' '\n' < "$f" | grep -Eq 'platform|windows|WBS'
-  done
+  _no_wbs_over_ssh
 }
 
 @test "platform: a target that does not report its platform refuses 6 only when the key is present" {
