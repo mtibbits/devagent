@@ -8046,6 +8046,8 @@ Pin: 2026-05-19T14:30 → 2026-05-26T09:00 (6d 18h)
 - **Dispatch-lint rejects** (#438) — count of `*.md` under the issue's
   `analysis/rejected/` archive (dispatched checker reports the linter rejected,
   #360). Issues with zero rejects are omitted from the list — no added noise.
+  A `*-preship-delta-refused<N>.md` there is not counted (#1241): the linter
+  passed that report, and preship's delta-check refused it.
 
 ### 14.5 Velocity & estimate
 

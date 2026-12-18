@@ -201,6 +201,23 @@ EOF
   [ "$status" -ne 0 ]
 }
 
+@test "#1241 statusreport: a delta-check refusal is not counted as a lint reject" {
+  # analysis/rejected/ also holds the artifacts preship's delta-check refused;
+  # the lint passed those, so they are no dispatch-lint reject.
+  mkdir -p "$TMPDEV/Issue-100/analysis/rejected" "$TMPDEV/Issue-103/analysis/rejected"
+  : > "$TMPDEV/Issue-100/analysis/rejected/2026-07-01-preship-attempt1.md"
+  : > "$TMPDEV/Issue-100/analysis/rejected/2026-07-02-preship-delta-refused1.md"
+  : > "$TMPDEV/Issue-103/analysis/rejected/2026-07-02-preship-delta-refused1.md"
+  : > "$TMPDEV/Issue-103/analysis/rejected/2026-07-02-preship-delta-refused2.md"
+  run bash "$REPO/scripts/statusreport.sh" testproj
+  [ "$status" -eq 0 ]
+  report="$(find "$TMPDEV/StatusReports" -name '*.md' | head -n1)"
+  grep -q "Dispatch-lint rejects (1)" "$report"        # Issue-100 alone
+  grep -q "Issue-100 (1)" "$report"                    # its one lint reject
+  run grep -E "^- Issue-103 \(" "$report"
+  [ "$status" -ne 0 ]
+}
+
 @test "statusreport with no reject archives renders the section as (none), no noise (#438)" {
   run bash "$REPO/scripts/statusreport.sh" testproj
   [ "$status" -eq 0 ]

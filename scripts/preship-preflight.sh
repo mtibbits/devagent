@@ -49,6 +49,22 @@
 #                       verified_head|merge of <b7>)" or "mode full (<reason>)". A condition
 #                       it cannot check is full, never delta. Like reports, it runs before
 #                       the state dir is made.
+#     delta-check       (#1241) the post-check of a delta run: judge the preship.md the
+#                       verifier wrote against the bound report and the .preship-delta
+#                       that mode left (the rules and the reasons: scripts/lib/
+#                       preship-delta-check.py). Takes no args. Like mode, it runs before
+#                       the state dir is made. Every exit below removes .preship-delta.
+#                         0  accepted: logs and prints "delta carried <c>/<n> criteria,
+#                            <f>/<m> findings"; preship.md stays.
+#                         3  refused: moves preship.md to analysis/rejected/
+#                            <date>-preship-delta-refused<N>.md (N the next free number),
+#                            logs "mode full (delta-check: <reason>)", then prints
+#                            "delta-check: refused: <reason>". The command falls back to
+#                            one full dispatch. Whatever it could not read or run (git,
+#                            python3) is a refusal too, "could not check: <why>".
+#                         2  usage, or no .preship-delta, or no preship.md.
+#                         1  the refused artifact could not be moved, or the log line could
+#                            not be written (stderr says which); nothing is logged or printed.
 #     log <kind> [<L>]  append the one spelling for <kind> through checklist-log.sh:
 #                       corrected <L> | named-commit <L> | left-as-written <L> (the reason is
 #                       the first line of <issue-dir>/.preflight-reason, which the session
@@ -171,6 +187,48 @@ if [ "$sub" = mode ]; then
     printf 'full %s\n' "$PRESHIP_DELTA_REASON"
   fi
   exit 0
+fi
+
+# delta-check (#1241) reads .preship-delta, the artifact and the bound report; it writes
+# one log line and, on a refusal, moves the artifact. No exit of it leaves .preship-delta.
+if [ "$sub" = delta-check ]; then
+  _stored="$issue_dir/.preship-delta"
+  if [ "$#" -ne 0 ]; then
+    rm -f -- "$_stored" 2>/dev/null || true
+    _usage "delta-check takes no arguments"
+  fi
+  [ -f "$_stored" ] || _usage "delta-check: no .preship-delta in '$issue_dir'"
+  trap 'rm -f -- "$_stored" 2>/dev/null || true' EXIT
+  [ -f "$issue_dir/preship.md" ] || _usage "delta-check: no preship.md in '$issue_dir'"
+  # shellcheck source=lib/config.sh
+  . "$DEVAGENT_ROOT/scripts/lib/config.sh"
+  # shellcheck source=lib/state.sh
+  . "$DEVAGENT_ROOT/scripts/lib/state.sh"
+  # shellcheck source=lib/active.sh
+  . "$DEVAGENT_ROOT/scripts/lib/active.sh"
+  # shellcheck source=lib/preship-report.sh
+  . "$DEVAGENT_ROOT/scripts/lib/preship-report.sh"
+  # shellcheck source=lib/preship-delta.sh
+  . "$DEVAGENT_ROOT/scripts/lib/preship-delta.sh"
+  : "${DEVAGENT_GIT:=git}"
+  preship_delta_check "$project" "$issue" "$issue_dir" || true   # setter-globals; never $( … )
+  [ -z "$PRESHIP_DELTA_CHECK_ERR" ] || printf 'preship-preflight: delta-check: %s\n' "$PRESHIP_DELTA_CHECK_ERR" >&2
+  if [ "$PRESHIP_DELTA_CHECK" = accepted ]; then
+    _log "$PRESHIP_DELTA_CHECK_LINE" || exit 1   # the logger says why; an unlogged acceptance is none
+    printf '%s\n' "$PRESHIP_DELTA_CHECK_LINE"
+    rm -f -- "$_stored"
+    exit 0
+  fi
+  # Refused. The move and the log line come before the print: a caller that reads
+  # "refused" finds the artifact archived and the fallback already on the log.
+  if ! preship_delta_archive "$issue_dir" "$(date_tag)"; then
+    printf 'preship-preflight: delta-check refused the artifact (%s) but could not move preship.md into analysis/rejected/; nothing is logged\n' "$PRESHIP_DELTA_CHECK_LINE" >&2
+    exit 1
+  fi
+  _log "mode full (delta-check: $PRESHIP_DELTA_CHECK_LINE)" || exit 1
+  rm -f -- "$_stored"
+  printf 'delta-check: refused: %s\n' "$PRESHIP_DELTA_CHECK_LINE"
+  exit 3
 fi
 
 base="${TMPDIR:-/tmp}/devagent-preflight-$(id -u)"
