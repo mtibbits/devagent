@@ -425,6 +425,22 @@ check_suite_slot() {
   fi
 }
 
+# check_size_bins <devdoc> — #937: the project's line-bin override
+# <devdoc>/size-bins.toml, through `size-bins.sh check --devdoc` (no second config
+# read). No file prints nothing; a valid one is an OK line with its entry count in the
+# label (ok drops its detail); a malformed one fails with the checker's line.
+check_size_bins() {
+  local devdoc="$1" out rc=0
+  out="$(bash "$PLUGIN_ROOT/scripts/size-bins.sh" check --devdoc "$devdoc" 2>/dev/null)" || rc=$?
+  if [[ "$rc" -eq 0 ]]; then
+    [[ -z "$out" ]] || check "${out/ ok:/:}" ok
+  elif [[ "$rc" -eq 3 ]]; then
+    check "size-bins.toml" fail "$out"
+  else
+    check "size-bins.toml" fail "the size-bins check could not run (exit $rc)"
+  fi
+}
+
 check_one_project() {
   local project="$1"
   echo "[project: $project]"
@@ -553,6 +569,7 @@ check_one_project() {
   check_merge_step "$project"
   check_merge_forward "$project" "$src"
   check_watchdog "$project"
+  check_size_bins "$devdoc"     # #937
   check_suite_slot "$project"   # #1278
 
   # Phase 8 auth hook.
