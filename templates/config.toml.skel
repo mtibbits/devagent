@@ -239,6 +239,17 @@ branch_prefix_map = { bug = "fix", feature = "feat", docs = "docs", perf = "perf
 # (docs/affected-tests.md). scripts/suite-schedule.sh prints the effective value.
 # suite_schedule = "every-commit"
 #
+# Size bins (#937): the scope step's four line bins (production, tests, docs,
+# other) come from scripts/size-bins.sh, which reads an optional per-project
+# override at <devdoc_dir>/size-bins.toml (not a key in this file): one key,
+# `bins`, a list of [pattern, bin] pairs, first match wins, then the shipped
+# defaults. doctor reports a malformed file. docs/configuration.md "Size bins".
+# Example <devdoc_dir>/size-bins.toml (never paste this into config.toml):
+# bins = [
+#   ["commands/**", "production"],
+#   ["evals/**", "tests"],
+# ]
+#
 # evidence_platforms (#654): the platforms whose suite evidence THIS config's preship
 # accepts. Every run-suite artifact records a `platform:` line of key=value pairs: the
 # OS (os=), its release, the filesystem type of the measured tree (fs=), and whether

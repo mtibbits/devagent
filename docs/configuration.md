@@ -841,6 +841,57 @@ Known limits with the slot on:
 - On a host whose `stat` has no `-c %y` (BSD stat), a dead holder's slot is
   never broken: each waiter refuses with SUITE SLOT BUSY at its bound.
 
+## Size bins
+
+The scope step's size report (#937) splits an issue's estimated lines into
+four bins: `prod` production (source, scripts, executable prompt logic),
+`tests` (tests, fixtures, harnesses), `docs` (README, spec, notes, prose) and
+`other` (generated files, sample data, lock files). Scope writes one line per
+file it expects to change, `<N|N-M> <path>`, and `scripts/size-bins.sh total`
+classes each path and sums the bins. Spec §13.7 has the whole contract.
+
+The file is `<devdoc_dir>/size-bins.toml`, one per project, beside `WBS.md`.
+It is optional: with no file every path goes through the defaults below. It is
+not a `config.toml` key.
+
+```toml
+bins = [
+  ["commands/**", "production"],
+  ["evals/**", "tests"],
+]
+```
+
+- **Grammar.** Exactly one top-level key, `bins`: an array of at most 500
+  `[pattern, bin]` pairs of strings. `bins = []` is valid (0 entries). `bin`
+  is `production`, `tests`, `docs` or `other`. A pattern is non-empty, at most
+  200 characters, does not start with `/` and has no control character.
+- **Patterns.** `**/` is any number of directories, `**` anything, `*` any run
+  of characters but `/`, `?` one character but `/`; everything else is
+  literal. A pattern with a `/` must match the whole path; one without matches
+  the path's last component. A leading `./` on a path is dropped.
+- **Order.** The file's entries in order, then the defaults; the first match
+  wins, and a path nothing matches is production.
+- **Defaults.** tests: `tests/**`, `test/**`, `test_*`, `*_test.*`,
+  `*.test.*`, `*.spec.*`, `*.bats`. docs: `docs/**`, `*.md`. other: `*.lock`,
+  `package-lock.json`, `pnpm-lock.yaml`, `go.sum`, `*.min.js`, `*.min.css`.
+- **devagent's override.** devagent's commands, skills, agents and templates
+  are Markdown, but they are executable prompt logic, not prose, so its devdoc
+  carries seven entries: `commands/**`, `skills/**`, `agents/**`,
+  `scripts/**`, `hooks/**` and `templates/**` are production and `evals/**`
+  are tests (the shipped copy is `tests/fixtures/size-bins/devagent.toml`).
+- **A malformed file** (a missing `bins`, a bad entry, an unknown key, more
+  than 500 entries, or a file that is not valid TOML) is refused, never
+  replaced by the defaults: `size-bins.sh` exits 3 with one line,
+  `size-bins.toml is malformed: <path>: <detail>`, and the scope step stops
+  and reports it.
+- **Doctor** runs `size-bins.sh check --devdoc <devdoc_dir>` for each project:
+  no file prints nothing, a valid file prints
+  `OK   size-bins.toml: <n> entries`, and a malformed one is a FAIL line
+  carrying the message above.
+
+To see how a path is classed, and by which rule:
+`bash scripts/size-bins.sh classify --project <name> <path>...`.
+
 ## The backend verb contract
 
 Backends are plain scripts; four issue backends ship out of the box
