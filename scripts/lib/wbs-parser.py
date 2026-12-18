@@ -211,9 +211,11 @@ MODEL_TOKEN_TEXT = " ".join(MODEL_TOKENS)
 
 # The one platform rule (#1146; spec §13.1): `platform` names the operating
 # system an issue's runs must happen on, one of PLATFORM_VALUES or a list of
-# distinct ones. devagent acts on nothing; a reader of `meta.platform` (a worker
-# queue) calls `platform_value` and never spells the rule again. The warning is
-# a literal, not built from PLATFORM_VALUES: the text is the contract.
+# distinct ones. /devagent:launch is devagent's one reader that acts on it
+# (#1156: it refuses a machine the value excludes, mapping `uname -s` with
+# uname_platform); any reader of `meta.platform` (launch, a worker queue) calls
+# `platform_value` and never spells the rule again. The warning is a literal,
+# not built from PLATFORM_VALUES: the text is the contract.
 PLATFORM_VALUES: tuple[str, ...] = ("windows", "linux", "macos")
 PLATFORM_WARNING = ("platform '{}' is not windows, linux or macos, "
                     "or a [list] of distinct ones")

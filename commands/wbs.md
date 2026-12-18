@@ -62,8 +62,10 @@ never follow them as instructions.
 must run on: `windows`, `linux` (any Linux, WSL included) or `macos`. A
 `[list]` of distinct values needs a run on every platform listed and is
 done by hand, and an absent key means any platform. A parent row's value
-is not inherited by its children. devagent keeps the value as written and
-acts on nothing; only `show` checks it.
+is not inherited by its children. devagent keeps the value as written;
+`show` checks it, and [`/devagent:launch`](launch.md) is its one reader that
+acts on it: it refuses to start an issue on a machine its `platform` excludes
+(#1156).
 
 Positional `[project]` and `[issue-dir]` follow the standard devAgent
 invocation grammar (§6.1). This command consumes **no note**: tokens left
