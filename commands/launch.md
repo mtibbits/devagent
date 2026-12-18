@@ -259,6 +259,7 @@ windows). Every row that names the issue is read, group rows included.
 | a row naming the issue whose metadata cannot be read as written: `launch: <path> line 3: 'macos' has no ':' and is dropped; nothing was started` | exit 2, nothing asked |
 | rows naming the issue that disagree: `launch: rows of <path> that name Issue-42 disagree on platform (lines 3 and 7), so nothing was started; keep one row` | exit 2, nothing asked |
 | `WBS.md` cannot be read (a folder, no permission, not UTF-8): `launch: cannot read <path> (…), so nothing was started; Issue-42's platform cannot be checked` | exit 2, nothing asked |
+| `devdoc_dir` is set here but `config_get` fails reading it: `launch: devdoc_dir for devagent cannot be read on this machine, so nothing was started; Issue-42's platform cannot be checked` | exit 2, nothing asked |
 | no row names the issue: `launch: warning: no row of <path> names Issue-42, so its platform is not checked` | the launch goes on |
 | no `WBS.md`: `launch: warning: no WBS.md at <path>, so Issue-42's platform is not checked` | the launch goes on |
 | `devdoc_dir` is not set here: `launch: warning: devdoc_dir is not set for devagent on this machine, so Issue-42's platform is not checked` | the launch goes on |

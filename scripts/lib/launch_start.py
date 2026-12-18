@@ -652,14 +652,14 @@ def _read(path):
 
 # ---- #1156: the issue's platform in this machine's WBS.md ---------------------
 
-@functools.cache
+@functools.lru_cache(maxsize=None)
 def _wbs_parser():
     """wbs-parser.py, loaded on first use only (and once): the target imports
     this module for every ask, and never reads a WBS."""
     return _load("_launch_start_wbs_parser", "wbs-parser.py")
 
 
-@functools.cache
+@functools.lru_cache(maxsize=None)
 def _wbs_modules():
     """wbs-parser.py and wbs-tracker.py, loaded as _wbs_parser is."""
     return _wbs_parser(), _load("_launch_start_wbs_tracker", "wbs-tracker.py")
@@ -703,7 +703,7 @@ def wbs_platform(wbs, project, issue_id, sources):
     for line, code, message in problems:
         if code == wp.META_UNREADABLE:
             unreadable.setdefault(line, message)
-    resolve = functools.cache(lambda iid: trk.parse_leaf(sources, iid))
+    resolve = functools.lru_cache(maxsize=None)(lambda iid: trk.parse_leaf(sources, iid))
     rows = [n for n in _walk(tree)
             if trk.same_issue(sources, n["meta"].get("issue"), issue_id, resolve)]
     if not rows:

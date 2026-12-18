@@ -8,6 +8,7 @@ expected line is a literal.
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -1108,3 +1109,19 @@ def test_cli_where_need_argv(tmp_path):
         assert p.stderr.startswith("usage: ")
     p = _cli_where(tmp_path, _three())
     assert p.returncode == 0
+
+
+# #1156 redmr: launch runs this module on every machine, and the README supports
+# python 3.8. functools.cache is 3.9+, and a module-level use fails the import
+# itself, so every launch and every ask would crash there. ast.parse's
+# feature_version checks grammar only, so pin the name in the launch path.
+LAUNCH_PATH_MODULES = ("launch_start.py", "hosts.py", "launch_table.py",
+                       "_toml.py", "wbs-parser.py", "wbs-tracker.py")
+
+
+@pytest.mark.parametrize("name", LAUNCH_PATH_MODULES)
+def test_launch_path_has_no_functools_cache(name):
+    text = (REPO / "scripts" / "lib" / name).read_text(encoding="utf-8")
+    hits = [n for n, line in enumerate(text.splitlines(), 1)
+            if re.search(r"\bfunctools\.cache\b", line)]
+    assert hits == [], f"{name} lines {hits}: use functools.lru_cache(maxsize=None) (3.8)"

@@ -6949,8 +6949,9 @@ stray copy of an issue field. The values are not the evidence stamp's
 stamp records where a suite ran and this key where an issue must run, and
 `os=Linux` maps to `linux`, `os=Darwin` to `macos`, and `os=MINGW*`,
 `MSYS*` or `CYGWIN*` to `windows`; `uname_platform` in
-`scripts/lib/wbs-parser.py`, beside `platform_value`, is that mapping's one
-home. `/devagent:launch` reads `platform` from the launching machine's
+`scripts/lib/wbs-parser.py`, beside `platform_value`, is the full mapping's
+Python home; the bash Windows checks keep their own `case`, and
+`launch-target.sh`'s is pinned to it by a parity test. `/devagent:launch` reads `platform` from the launching machine's
 `WBS.md` and refuses a launch on a machine it excludes (#1156; §3.2); nothing
 else in devagent acts on it. `meta` keeps the value as written, the portfolio
 publishes it there and reports nothing for a malformed one, and any other
