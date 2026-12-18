@@ -342,7 +342,8 @@ tracker.
   being checked out tracks (#1075).
   {refines: SR-3}
 - FR-25: The implement step executes the plan task by task, with one
-  signed-off commit per task, and leaves no uncommitted work.
+  signed-off commit per task, and leaves no uncommitted work. Its final
+  review owns the whole branch and is saved with the range it read (#669).
   {refines: SR-1}
 - FR-26: The quality step runs a simplification pass and a coding-standards
   pass over the changed code and commits any fixes as their own commit.
@@ -378,7 +379,9 @@ tracker.
   test-suite record; it refuses to stamp evidence that does not describe
   HEAD. {refines: SR-18}
 - FR-34: The review step runs a code review of the branch diff in a fresh
-  context and saves the report under a header naming its context and model.
+  context and saves the report under a header naming its context, model and
+  range. The range is what came after implement's saved whole-branch review,
+  else the whole branch (#669); the reviewer also reads the MR body.
   A blocking finding is fixed on the branch and re-checked in rounds before
   the step asks (#930). {refines: SR-15}
 - FR-35: The redmr step red-teams the MR body and diff in a fresh context,

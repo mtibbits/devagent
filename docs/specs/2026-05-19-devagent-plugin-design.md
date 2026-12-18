@@ -98,9 +98,10 @@ devAgent/
 │                            #   allowlist (#1220) + disallowedTools, bound by the core-preship/
 │                            #   core-redmr/core-improve skills' `context: fork` + `agent:`. NB plugin.json
 │                            #   must NOT gain an "agents" key — it REPLACES this default scan
-│                            #   rather than adding. #1222: + branch-reviewer (step 15), same
+│                            #   rather than adding. #1222: + branch-reviewer (steps 9, 15), same
 │                            #   `tools:` + disallowedTools lines but NO effort pin, bound at
-│                            #   dispatch by commands/review.md's `subagent_type`, not by a skill.
+│                            #   dispatch by commands/review.md's `subagent_type`, not by a skill;
+│                            #   #669: implement.md dispatches it too, for the whole-branch review.
 │                            #   #1221: + plan-drafter, the step-2 planner the draft dispatch
 │                            #   contract names: a WRITING agent (`tools:` = the checkers' list
 │                            #   + Write, Edit), with no model, effort or disallowedTools line.
@@ -188,6 +189,7 @@ devAgent/
 │   ├── analyze-static.sh    # wraps existing static_analysis_diff.py
 │   ├── analyze-sanitizers.sh
 │   ├── redraft.sh           # #929: improve's re-draft, --save, --saved, --adopt (§5.2)
+│   ├── review-wave.sh       # #669: step 15's range after implement's whole-branch review
 │   └── checklist-{init,advance,mark,log,round,stuck,unstuck}.sh
 ├── templates/               # plugin-shipped default artifacts
 │   ├── coding_standards.md
@@ -1958,13 +1960,13 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 | 6 | `/devagent:prune` | skill | `core-prune` — moves extras to `imPlan-potentialFutureEnhancements.md` |
 | 7 | `/devagent:tighten` | skill | `core-tighten` — final review pass on pruned plan |
 | 8 | `/devagent:branch` | script + skill | `branch.sh` (prefix from `branch_prefix_map`); `superpowers:using-git-worktrees` |
-| 9 | `/devagent:implement` | skill | `superpowers:executing-plans` (superpowers absent ⇒ direct imPlan execution fallback + nudge, #541) |
+| 9 | `/devagent:implement` | skill | `superpowers:executing-plans` (superpowers absent ⇒ direct imPlan execution fallback + nudge, #541); its final review is the whole-branch review (#669, shape (a)): dispatched as `devagent:branch-reviewer` at the most capable model named on the call and saved as `analysis/<date>-implement-review.md` under a third header line `range: <baseline>..<reviewed> (whole branch)` |
 | 10 | `/devagent:quality` | skill | `simplify` + project's `coding_standards.md` |
 | 11 | `/devagent:document` | skill | `core-document-actual-work` — terse when no deviation |
 | 12 | `/devagent:commit` | script | `commit.sh` — `commit_template.md`, `-s` (DCO), strips `(1M context)` |
 | 13 | `/devagent:analyze` | script | the project's `analyze` family — `cmake` \| `shellcheck` \| `none` (§18); depends on commit per §11 |
 | 14 | `/devagent:draftmr` | skill | `core-draft-mr`, fills `mr_template.md` |
-| 15 | `/devagent:review` | skill | `superpowers:requesting-code-review` (superpowers absent ⇒ the wrapper's own dispatched-review fallback + nudge, #541); the reviewer is dispatched as `devagent:branch-reviewer` on both paths (#1222); a blocking finding starts the fix-and-recheck loop (#930, operator ruling of 2026-11-08, re-scoped 2026-12-11; `docs/fix-recheck-rounds.md`): the session fixes it in a new signed-off commit and a fresh reviewer re-checks the fix range against the previous report, three rounds plus grants, counted by `checklist-round.sh` (§5.2); the operator is asked at the cap, on no change, or on an AC, scope or approach finding (§7.6) |
+| 15 | `/devagent:review` | skill | `superpowers:requesting-code-review` (superpowers absent ⇒ the wrapper's own dispatched-review fallback + nudge, #541); the full run reviews the range `review-wave.sh range` prints, what came after implement's saved whole-branch review, else the whole branch with the reason (#669), plus `mr.md`, and its report carries that `range:` as header line 3; the reviewer is dispatched as `devagent:branch-reviewer` on both paths (#1222); a blocking finding starts the fix-and-recheck loop (#930, operator ruling of 2026-11-08, re-scoped 2026-12-11; `docs/fix-recheck-rounds.md`): the session fixes it in a new signed-off commit and a fresh reviewer re-checks the fix range against the previous report, three rounds plus grants, counted by `checklist-round.sh` (§5.2); the operator is asked at the cap, on no change, or on an AC, scope or approach finding (§7.6) |
 | 16 | `/devagent:redmr` | skill | `core-redmr` using `templates/redteam_mr.md`; also carries the always-run **spec-touch question** (#435) — a diff that adds/renames/removes a config key, command, hook, or top-level directory with no matching spec change is flagged `[MAJOR]`; a `[BLOCKING]` finding, or a red final suite run, starts the fix-and-recheck loop (#930, operator ruling of 2026-11-08, re-scoped 2026-12-11; `docs/fix-recheck-rounds.md`): fixes are new signed-off commits and a fresh red-teamer re-checks the fix range, three rounds plus grants (§5.2); MAJOR does not trip; the operator is asked at the cap, on no change, on an AC, scope or approach finding, or on a finding tagged `[UNCLASSIFIED]` (§7.6) |
 | 17 | `/devagent:preship` | skill | `core-preship` — fresh-context AC/findings/push-preview verification + the **spec-touch verification** (#435; adds/renames/removes of a spec-relevant surface must carry a spec change or FAIL); ordering enforced by next.sh dispatch AND a ship.sh hard gate on non-terminal preship (absent step ⇒ no gate) (#149); main-session preflight (#1122): `preship-evidence.sh --attestable-exit` stops pre-dispatch; `claims-check.sh` reports stale `mr.md` claims for correction; never passes; rule 1a (#1097): the verifier runs `preship-deferred.sh`, quotes its `self-certification warning:` line (it fails nothing), and verifies a criterion a required check meets at the merged head by its static half, recorded as `deferred to CI at merge: <check>`; a hand Git Bash transcript stands in only where `issue.md` says the job cannot exercise the behaviour or the backend has no `mr-checks`; `commands/preship.md` packages `imPlan.md` only for a project with `required_checks`; #1240: `preship-preflight.sh supersede` moves an older `preship.md` into `analysis/` before dispatch (the prior report is kept), and `preship-verified-head.sh verdict` records the run's verdict with the head, baseline, tree, inputs, model and report hash it read (`verdict --unknown` after a lint double reject), in a report grammar `scripts/lib/preship-report.sh` parses: numbered `## <n>.` headings, `### ` entries for each criterion and finding ending in `tests: <path>::<name>; …` (a criterion shown only by named suite tests) or `fix files: <path>, …` (a blocking finding's fix and named files), and `Pinned head:`/`Tree at end:` above `Verdict:`; a missing evidence line fails nothing, it only makes that item ineligible to carry |
 | 18 | `/devagent:ship` | script | `ship.sh` — honors `permissions.push_mr` and `ship_as_draft`; triggers `on_ship`; if `fork_first=true`, fork first then reference upstream. On the local code backend (#1016) it pushes nothing, asks no `push_mr`, prints its plan at every ship and writes a local MR record (§9.2) |
@@ -3463,7 +3465,8 @@ A step's tier is resolved in this order (first hit wins):
    resolves. The property is the binding, not the step number: converting a
    further step needs no edit here. For every other step, an unresolved tier
    still means "inherit the session model". Step 15 (review) binds its agent
-   at dispatch (`subagent_type: devagent:branch-reviewer`, #1222), not through
+   at dispatch (`subagent_type: devagent:branch-reviewer`, #1222), as step 9's
+   whole-branch review does (#669, at the most capable model named on the call), not through
    a `context: fork` + `agent:` skill, so this rung does not apply to it: an
    unresolved review tier still inherits.
 
@@ -3623,7 +3626,8 @@ boundary, not an oversight:
   require vendoring that contract. Since #1222, review.md overrides only the
   skill's dispatch line: the reviewer runs as `devagent:branch-reviewer`
   (read-only, tool-limited, no model or effort pin) on the upstream path, the
-  fallback and the 5a re-dispatch, while the upstream template still fills the
+  fallback and the 5a re-dispatch, and implement.md dispatches it for step 9's
+  whole-branch review (#669), while the upstream template still fills the
   prompt. The boundary now sits at the prompt, not at the dispatch. A
   devAgent-authored degraded review path is NOT vendoring (#541): nothing is
   copied from superpowers; the upstream skill remains the preferred
