@@ -69,8 +69,8 @@ round_subject_ok() {
 #   ROUND_PREV_SUBJECT  the subject of the scope's last tripped line
 #   ROUND_LAST_HEAD     the head of the scope's last line (review and redmr)
 #   ROUND_NOTES         element R-1 is run R's note, or empty
-#   ROUND_LINES         element R-1 is the file line number of run R's round
-#                       line (#669: review-wave.sh orders wave lines by it)
+#   ROUND_LAST_LINE     the file line number of the scope's last round line,
+#                       0 with none (#669: review-wave.sh orders wave lines by it)
 #   ROUND_RESET         1 when a reset marker follows the scope's last round
 #                       line; 0 with no round line
 #   ROUND_REDRAFT       1 when one of those markers is a `redraft` line
@@ -92,7 +92,7 @@ round_scan() {
   local -a body=()
   local -A seen=()
   ROUND_RUNS=0 ROUND_TRIPPED=0 ROUND_LAST="" ROUND_PREV_SUBJECT="" ROUND_LAST_HEAD=""
-  ROUND_NOTES=() ROUND_LINES=() ROUND_RESET=0 ROUND_REDRAFT=0 ROUND_ERR_ID="" ROUND_ERR_TEXT=""
+  ROUND_NOTES=() ROUND_LAST_LINE=0 ROUND_RESET=0 ROUND_REDRAFT=0 ROUND_ERR_ID="" ROUND_ERR_TEXT=""
   if [[ ! -f "$file" || ! -r "$file" ]] || ! mapfile -t body 2>/dev/null < "$file"; then
     _round_err no-checklist "the checklist is missing or cannot be read"
     return 1
@@ -158,9 +158,8 @@ round_scan() {
     seen[$l_scope]=$want
 
     if [[ "$l_scope" != "$scope" ]]; then continue; fi
-    ROUND_RUNS=$want ROUND_LAST="$l_outcome" ROUND_LAST_HEAD="$l_head"
+    ROUND_RUNS=$want ROUND_LAST="$l_outcome" ROUND_LAST_HEAD="$l_head" ROUND_LAST_LINE=$n
     ROUND_NOTES+=("$l_note")
-    ROUND_LINES+=("$n")
     ROUND_RESET=0 ROUND_REDRAFT=0
     if [[ "$l_outcome" == tripped ]]; then
       ROUND_TRIPPED=$(( ROUND_TRIPPED + 1 ))

@@ -344,17 +344,16 @@ Q
   "$CLOG" "$D" "$s" "acted on question 01 (a)"
 }
 
-@test "round_scan: ROUND_LINES holds each run's Log line number" {
+@test "round_scan: ROUND_LAST_LINE is the scope's last run's Log line number" {
   _rec review 1
   _fix a
   _rec review 0
   _rec redmr 0
   local want got
-  want="$(grep -n '  round: review run' "$CK" | cut -d: -f1 | paste -sd' ')"
+  want="$(grep -n '  round: review run' "$CK" | tail -n 1 | cut -d: -f1)"
   got="$(bash -c 'for l in paths io config state active round; do source "$1/scripts/lib/$l.sh"; done
-    round_scan "$2" review; echo "${ROUND_LINES[*]}"' _ "$PLUGIN_ROOT" "$CK")"
-  [ "$got" = "$want" ] || { echo "want=$want got=$got" >&2; return 1; }
-  [ "$(wc -w <<< "$got")" -eq 2 ]
+    round_scan "$2" review; echo "$ROUND_LAST_LINE"' _ "$PLUGIN_ROOT" "$CK")"
+  [ -n "$want" ] && [ "$got" = "$want" ] || { echo "want=$want got=$got" >&2; return 1; }
 }
 
 @test "mode: alone with no redmr row, or redmr [x] or [-]" {
