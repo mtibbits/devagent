@@ -190,7 +190,6 @@ EOF
     [ "$status" -eq 7 ]
     [ -z "$output" ]
     [ "${stderr%%$'\n'*}" = "launch: Issue-42 needs linux; lap is not windows, linux or macos (uname -s: ${leg#*|}), so nothing was started" ]
-    [ "$(bg_calls)" -eq 0 ]
     _nothing_started
   done
 }

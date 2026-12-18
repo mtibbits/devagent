@@ -885,15 +885,7 @@ def test_cli_where_failed_index_write_prints_no_go_ahead(tmp_path):
 
 # ---- #1156: the issue's platform in the launching machine's WBS.md ------------
 
-def _wbs_parser():
-    spec = importlib.util.spec_from_file_location(
-        "_t_wbs_parser", REPO / "scripts" / "lib" / "wbs-parser.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-WP = _wbs_parser()
+WP = LS._wbs_parser()
 SOURCES = [{"prefix": "Issue-", "backend": "github", "keyprefix": ""}]
 
 

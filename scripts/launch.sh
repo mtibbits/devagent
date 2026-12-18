@@ -298,8 +298,8 @@ start() {
   fi
 
   # #1156: the issue's platform, from this machine's WBS.md, before any connection.
-  # devdoc_dir is read as launch-target.sh reads it: unset (1) is a warning, any
-  # other failure refuses.
+  # devdoc_dir is read from config.toml with its exit code kept (config.sh's devdoc
+  # resolver dies on any failure): unset (1) is a warning, any other failure refuses.
   rc=0
   devdoc="$(config_get_project_field "$project" devdoc_dir 2>/dev/null)" || rc=$?
   if (( rc > 1 )); then

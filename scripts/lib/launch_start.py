@@ -37,6 +37,7 @@ control-character class is hosts.py's sanitize().
 """
 
 import contextlib
+import functools
 import importlib.util
 import io
 import json
@@ -376,6 +377,12 @@ def _s(x):
     return sanitize(x) if isinstance(x, str) else "?"
 
 
+def _cap(x):
+    """_s, cut to ASK_TEXT_MAX: every machine's text, and every WBS.md text,
+    reaches every launch, so each value stays short."""
+    return _s(x)[:ASK_TEXT_MAX]
+
+
 def _target_outcome(mode, rc, out, err):
     """The transport checks render and ask_reading share, in order, on one target
     call: (kind, version, path, answer, last stderr line). <kind> is "ok" or one of
@@ -517,8 +524,8 @@ def ask_reading(mode, rc, out, err, secs):
     if v == 1 and answer.get("mode") != "ask":
         return silent("devagent %s at %s there is too old to answer; update devagent there"
                       % (version, path))
-    def cap(key):   # every machine's text reaches every launch: keep each value short
-        return _s(answer.get(key))[:ASK_TEXT_MAX]
+    def cap(key):
+        return _cap(answer.get(key))
 
     detail = cap("detail")
     refused = {
@@ -645,12 +652,14 @@ def _read(path):
 
 # ---- #1156: the issue's platform in this machine's WBS.md ---------------------
 
+@functools.cache
 def _wbs_parser():
-    """wbs-parser.py, loaded on first use only: the target imports this module
-    for every ask, and never reads a WBS."""
+    """wbs-parser.py, loaded on first use only (and once): the target imports
+    this module for every ask, and never reads a WBS."""
     return _load("_launch_start_wbs_parser", "wbs-parser.py")
 
 
+@functools.cache
 def _wbs_modules():
     """wbs-parser.py and wbs-tracker.py, loaded as _wbs_parser is."""
     return _wbs_parser(), _load("_launch_start_wbs_tracker", "wbs-tracker.py")
@@ -661,10 +670,6 @@ def _walk(node):
     for child in node.get("children", []):
         yield child
         yield from _walk(child)
-
-
-def _cap(text):
-    return sanitize(text)[:ASK_TEXT_MAX]
 
 
 def wbs_platform(wbs, project, issue_id, sources):
@@ -682,12 +687,15 @@ def wbs_platform(wbs, project, issue_id, sources):
         return ("warn", "no WBS.md at %s, so %s's platform is not checked" % (path, issue_id))
     except OSError as e:  # EACCES on a parent: unreadable, never missing
         return _wbs_unreadable(path, e, issue_id)
-    try:
+    wp, trk = _wbs_modules()
+
+    def read():   # as wbs-parser's parse_file reads, its Windows retry included
         with open(wbs, encoding="utf-8", newline="") as fh:
-            text = fh.read()
+            return fh.read()
+    try:
+        text = wp._retry_windows_share(read) if os.name == "nt" else read()
     except (OSError, UnicodeDecodeError) as e:
         return _wbs_unreadable(path, e, issue_id)
-    wp, trk = _wbs_modules()
     with contextlib.redirect_stderr(io.StringIO()):  # an unclosed fence's notice
         tree = wp.parse_text(text, project=project)
         problems = wp.diagnose_text(text)["meta_problems"]
@@ -695,8 +703,9 @@ def wbs_platform(wbs, project, issue_id, sources):
     for line, code, message in problems:
         if code == wp.META_UNREADABLE:
             unreadable.setdefault(line, message)
+    resolve = functools.cache(lambda iid: trk.parse_leaf(sources, iid))
     rows = [n for n in _walk(tree)
-            if trk.same_issue(sources, n["meta"].get("issue"), issue_id)]
+            if trk.same_issue(sources, n["meta"].get("issue"), issue_id, resolve)]
     if not rows:
         tail = ""
         if unreadable:
@@ -705,15 +714,13 @@ def wbs_platform(wbs, project, issue_id, sources):
         return ("warn", "no row of %s names %s, so its platform is not checked%s"
                 % (path, issue_id, tail))
     values = []
-    for n in rows:
+    for n in rows:   # every row's own problem first, then any disagreement
         line = n["source_line"]
-        if line in unreadable:
+        value, warning = wp.platform_value(n["meta"])   # pure: safe before the check
+        problem = unreadable.get(line, warning)
+        if problem is not None:
             return ("refuse", "%s line %d: %s; nothing was started"
-                    % (path, line, _cap(unreadable[line])))
-        value, warning = wp.platform_value(n["meta"])
-        if warning is not None:
-            return ("refuse", "%s line %d: %s; nothing was started"
-                    % (path, line, _cap(warning)))
+                    % (path, line, _cap(problem)))
         values.append(value)
     first = frozenset(values[0] or ())
     for n, value in zip(rows[1:], values[1:]):
@@ -797,16 +804,16 @@ def main(argv):
                     for (name, mode, _dest), r in zip(hosts, results)]
         code, o, e, index = where(machines, project, n, issue_id,
                                   None if host == "-" else host)
-        if code == 0 and need != "-":
-            # #1156: the chosen machine's platform, from its own answer.
-            name, mode, _dest = hosts[index]
-            answer = _target_outcome(mode, *results[index])[3] if results[index] else None
-            os_value = answer.get("os") if isinstance(answer, dict) else None
-            refused = platform_refusal(issue_id, need, name, os_value)
-            if refused is not None:
-                sys.stderr.write("launch: %s\n%s" % (refused[1], _machine_lines(machines)))
-                return refused[0]
         if code == 0:
+            if need != "-":
+                # #1156: the chosen machine's platform, from its own answer.
+                name, mode, _dest = hosts[index]
+                answer = _target_outcome(mode, *results[index])[3] if results[index] else None
+                os_value = answer.get("os") if isinstance(answer, dict) else None
+                refused = platform_refusal(issue_id, need, name, os_value)
+                if refused is not None:
+                    sys.stderr.write("launch: %s\n%s" % (refused[1], _machine_lines(machines)))
+                    return refused[0]
             # Bytes, never text mode: a native Windows python would write CRLF.
             # Written before any line, so a failed write prints no go-ahead.
             with open(os.path.join(d, "where.idx"), "wb") as fh:
