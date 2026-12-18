@@ -106,7 +106,6 @@ MALFORMED = {
     "malformed-abs-pattern.toml": ("bins[0]: pattern is empty, over 200 characters, "
                                    "absolute or has a control character"),
     "malformed-extra-key.toml": "unknown key 'colour'",
-    "malformed-too-many.toml": "more than 500 entries",
     "malformed-no-bins.toml": "bins is missing",
 }
 

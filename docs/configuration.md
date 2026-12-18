@@ -881,7 +881,8 @@ bins = [
   `scripts/**`, `hooks/**` and `templates/**` are production and `evals/**`
   are tests (the shipped copy is `tests/fixtures/size-bins/devagent.toml`).
 - **A malformed file** (a missing `bins`, a bad entry, an unknown key, more
-  than 500 entries, or a file that is not valid TOML) is refused, never
+  than 500 entries, a file that is not valid TOML, or a path that exists but
+  cannot be read, such as a dangling symlink or a directory) is refused, never
   replaced by the defaults: `size-bins.sh` exits 3 with one line,
   `size-bins.toml is malformed: <path>: <detail>`, and the scope step stops
   and reports it.

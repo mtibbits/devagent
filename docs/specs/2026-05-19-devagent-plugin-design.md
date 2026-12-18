@@ -7722,8 +7722,9 @@ root; `total` refuses an absolute one, exit 2) to
   `package-lock.json`, `pnpm-lock.yaml`, `go.sum`, `*.min.js`, `*.min.css`;
   anything else production. `**/` is any directories, `**` anything, `*` any
   run without `/`, `?` one character but `/`; a pattern with a `/` matches the
-  whole path, one without the last component. A malformed override is
-  refused by all three modes (exit 3), never replaced by the defaults. Exit 0
+  whole path, one without the last component. A malformed override (also one
+  that exists but cannot be read: `cannot be read: <reason>`) is refused by
+  all three modes (exit 3), never replaced by the defaults. Exit 0
   ok, 1 the devdoc does not resolve, 2 usage or a bad listing line (its number
   named), 3 malformed override, 4 internal. Doctor runs `check --devdoc` per
   project and fails a malformed file.

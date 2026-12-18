@@ -24,7 +24,8 @@ part of the plan so reviewers see them too.
 - `$ISSUE_DIR` — absolute path to the issue directory.
 - `$NOTE` — free-form operator intent passed from the slash command.
 - Reads: `<issue-dir>/issue.md`, `<issue-dir>/imPlan.md`.
-- Writes: appends `## Scope evaluation` to `<issue-dir>/imPlan.md`.
+- Writes: appends `## Scope evaluation` to `<issue-dir>/imPlan.md`, and the
+  size listing `<issue-dir>/analysis/<date>-size-listing.txt` (question 3).
 
 Read the plan by its outline, not whole. Start with `grep -n '^#'
 imPlan.md`, then read Goal, Approach, the acceptance-criteria map,
@@ -84,9 +85,10 @@ ask.
      midpoints, `other` included, rounded to an integer.
    - Exit map for `size-bins.sh total`: exit 0 → use its output; exit 3
      (malformed override) → stop and report its message, never class the
-     paths by hand; exit 1 (the devdoc does not resolve), exit 2 (usage, or a
-     bad listing line, named by number) and exit 4 (internal) → stop and
-     report.
+     paths by hand; exit 2 naming a listing line (a bad line or an absolute
+     path) → fix that line in this run's listing and run it once more, then
+     stop and report if it fails again; exit 1 (the devdoc does not resolve),
+     exit 2 (usage) and exit 4 (internal) → stop and report.
    - Before logging, check the line:
      `bash "${CLAUDE_PLUGIN_ROOT}/scripts/plan-estimate.sh" --size-check "$ISSUE_DIR/imPlan.md"`.
      Exit 0 prints `size: prod:<P> tests:<T> docs:<D> other:<O> hours:<H>`:

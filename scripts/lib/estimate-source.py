@@ -18,6 +18,7 @@ key:
      with a row for the issue, in a pipe table whose header's first cell is `#`
      and which has an `hours` column. The first such row in a file decides; an
      empty cell falls through to the next file. A bare number or range is hours.
+     A file that cannot be read or is not UTF-8 stops the walk (`unreadable`).
 Every value goes through wbs-parser.py's `classify_estimate` (#737). A class
 other than `time` (est) or `tokens` (tok) is `unevaluated` with that class and
 source; nothing anywhere is `unevaluated`, source null, class `absent` (or
@@ -176,10 +177,12 @@ def _from_estimates(devdoc, issue, key):
     for _date, name in sorted(found, reverse=True):
         path = Path(devdoc) / name
         try:
-            with open(path, encoding="utf-8", errors="replace", newline="") as fh:
+            with open(path, encoding="utf-8", newline="") as fh:
                 text = fh.read()
-        except OSError:
-            continue
+        except (OSError, UnicodeDecodeError):
+            # Stop, never fall through to an older file: its figure would read
+            # as this source's value (spec §13.7).
+            return _result(key, "unevaluated", "estimates", path, None, "unreadable")
         row = _row_in(text, number)
         if row is None or not row[1]:
             continue

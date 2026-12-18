@@ -87,6 +87,22 @@ def test_falls_through_to_estimates_file(tmp_path):
     assert r["line"] == 8
 
 
+def test_unreadable_newest_estimates_file_stops_the_walk(tmp_path):
+    issue_dir, devdoc = _tree(tmp_path, estimates={"estimates-2026-12-02-old.md": "estimates-new.md"})
+    (devdoc / "estimates-2026-12-10-new.md").mkdir()
+    r = es.read_source(issue_dir, devdoc, ISSUE, "est")
+    assert _got(r) == ("unevaluated", "estimates", "unreadable", None)
+    assert r["path"].endswith("estimates-2026-12-10-new.md")
+
+
+def test_non_utf8_estimates_file_is_unreadable(tmp_path):
+    issue_dir, devdoc = _tree(tmp_path, estimates={"estimates-2026-12-02-old.md": "estimates-new.md"})
+    (devdoc / "estimates-2026-12-10-new.md").write_bytes(
+        b"| # | hours |\n|---|---|\n| #937 | 3\xff |\n")
+    r = es.read_source(issue_dir, devdoc, ISSUE, "est")
+    assert _got(r) == ("unevaluated", "estimates", "unreadable", None)
+
+
 def test_scale_boundary_date(tmp_path):
     r = _read(tmp_path / "a", estimates={"estimates-2026-11-08-x.md": "estimates-new.md"})
     assert _got(r) == ("unevaluated", None, "absent", None)
