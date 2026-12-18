@@ -363,7 +363,7 @@ _fs_want_cmd() {
   [ "${HOOK_JSON_FIELDS[0]-}" = $'a\rb\r' ] || { echo "leg cr: command is not a<CR>b<CR>" >&2; bad+="[cr] "; }
   n=$((n + 1))
   # A 300 KB value ending in LFs comes back whole, minus the LFs.
-  printf -v want '%*s' 307200 ''; want="${want// /y}"
+  want=y; while [ "${#want}" -lt 307200 ]; do want+=$want; done; want=${want:0:307200}
   hook_json_fields_set '{"tool_input":{"command":"'"$want"'\n\n"},"cwd":"/w"}' tool_input.command cwd
   [ "${HOOK_JSON_FIELDS[0]-}" = "$want" ] && [ "${HOOK_JSON_FIELDS[1]-}" = /w ] ||
     { echo "leg big: ${#HOOK_JSON_FIELDS[0]} bytes back, cwd '${HOOK_JSON_FIELDS[1]-}'" >&2; bad+="[big] "; }
@@ -381,7 +381,8 @@ _fs_want_cmd() {
     n=$((n + 1))
   done
   mkdir -p "$BATS_TEST_TMPDIR/empty"
-  printf -v big '%*s' 204800 ''; big='{"tool_input":{"command":"'"${big// /x}"'"}}'
+  big=x; while [ "${#big}" -lt 204800 ]; do big+=$big; done   # doubling: linear, where
+  big='{"tool_input":{"command":"'"${big:0:204800}"'"}}'          # ${x// /y} is quadratic
   for in in '{"a":"b"}' "$big"; do
     got="$( ( PATH="$BATS_TEST_TMPDIR/empty"; hook_json_fields_set "$in" a b; echo "rc=$? n=${#HOOK_JSON_FIELDS[@]}" ) 2>&1 )"
     [ "$got" = "rc=0 n=0" ] || { echo "no python3, input of ${#in} bytes: got '$got'" >&2; bad+="[nopy ${#in}] "; }

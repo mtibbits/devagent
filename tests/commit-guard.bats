@@ -308,9 +308,11 @@ _jraw() { printf '{"tool_input":{"command":"%s"},"cwd":%s}' "$1" "$(_js "$SRC")"
   [ "$n" -eq 6 ] || { echo "ran $n legs, want 6" >&2; return 1; }
 }
 
-@test "inherited locale: verdicts hold with the locale unset or C (#1073)" {
-  # hermetic-env exports LC_ALL=C.UTF-8; the hook can inherit no locale, or C. Each leg:
-  # <want-rc> TAB <command as JSON string text> (raw UTF-8 or a JSON escape).
+@test "inherited locale: verdicts hold with the locale unset, C, or only LANG UTF-8 (#1073)" {
+  # hermetic-env exports LC_ALL=C.UTF-8; the hook can inherit no locale, C, or (the
+  # common session shape) LC_ALL unset with LANG=C.UTF-8. Each leg:
+  # <want-rc> TAB <command as JSON string text> (raw UTF-8 or a JSON escape). The
+  # LANG leg runs the raw UTF-8 commands only.
   local legs='2	git -C /c/voilàx commit -m x
 2	git -C C:/Users/Роман/proj commit -m x
 2	git -C a\u00a0b commit -m x
@@ -319,9 +321,12 @@ _jraw() { printf '{"tool_input":{"command":"%s"},"cwd":%s}' "$1" "$(_js "$SRC")"
   local want c in loc n=0 bad=""
   while IFS=$'\t' read -r want c; do
     in="$(_jraw "$c")"
-    for loc in unset C; do
+    for loc in unset C lang; do
       if [ "$loc" = unset ]; then
         run env -u LC_ALL -u LANG -u LC_CTYPE bash -c 'printf "%s" "$1" | bash "$2"' _ "$in" "$HOOK"
+      elif [ "$loc" = lang ]; then
+        [[ $c == *'\u'* ]] && continue
+        run env -u LC_ALL -u LC_CTYPE LANG=C.UTF-8 bash -c 'printf "%s" "$1" | bash "$2"' _ "$in" "$HOOK"
       else
         run env LC_ALL=C bash -c 'printf "%s" "$1" | bash "$2"' _ "$in" "$HOOK"
       fi
@@ -330,7 +335,7 @@ _jraw() { printf '{"tool_input":{"command":"%s"},"cwd":%s}' "$1" "$(_js "$SRC")"
     done
   done <<< "$legs"
   [ -z "$bad" ] || { echo "verdict changed: $bad" >&2; return 1; }
-  [ "$n" -eq 10 ] || { echo "ran $n legs, want 10" >&2; return 1; }
+  [ "$n" -eq 12 ] || { echo "ran $n legs, want 12" >&2; return 1; }
 }
 
 # --- #1073: start counts and the raw-input test ---

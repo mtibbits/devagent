@@ -27,8 +27,9 @@ input="$(hook_read_input)"
 # Fast path (#1073): a call whose raw input holds neither "commit" nor a JSON NUL escape
 # cannot be a commit, so it exits here, before any parse, having started no python3 and
 # no grep. A parse drops a decoded NUL (as $(...) did), so "com\u0000mit" reads as
-# "commit": that input takes the full path. Only a JSON escape of the word's own letters ("\u0063ommit")
-# passes unparsed, and it is allowed: the string-match KNOWN GAPS direction (spec 8.1).
+# "commit": that input takes the full path. Only a JSON escape of the word's own
+# letters ("\u0063ommit") passes unparsed, and it is allowed: the string-match KNOWN
+# GAPS direction (spec 8.1).
 case $input in *commit* | *'\u0000'*) ;; *) exit 0 ;; esac
 
 hook_json_fields_set "$input" tool_input.command cwd   # one python3 start, both fields
