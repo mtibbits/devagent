@@ -271,7 +271,7 @@ except Exception:
 # Always rc 0 and silent (stderr is redirected for the whole pipeline); with python3
 # missing or failing, or output that does not add up, the array is EMPTY, so read
 # ${HOOK_JSON_FIELDS[i]:-}. tests/hooks-scaffold.bats pins the two helpers as twins
-# (T2.4): change both or neither.
+# ("agrees with hook_json_field, CR before LF aside"): change both or neither.
 # Mechanism, for size: one $(...) capture holding a header line of byte lengths, the
 # values, and a final "." that keeps $(...) from stripping a value's bytes. Bash cuts
 # the values by byte offset under a function-local LC_ALL=C (set after python3 ran,

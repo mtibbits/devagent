@@ -44,19 +44,22 @@ case "$cmd" in
 esac
 
 # >>> cg-match: the two string matches, bash builtins (no grep, #1073). The patterns are
-# byte for byte the ones grep -qE used; Issue-1073's differential sources this block.
+# byte for byte the ones grep -qE used; the markers let a differential test source this
+# block alone.
 #
-# cg_utf8_locale - is the inherited locale UTF-8? grep matched
-# in the inherited locale, and so do the functions below, with one exception: under a
-# locale that is not UTF-8 (unset, C, POSIX), grep's [[:space:]] is the six ASCII
-# whitespace bytes and every byte >= 0x80 is a non-space non-letter, while Git Bash's
-# bash regex classes 0xA0 as [[:space:]]. There each function matches under its own
-# function-local LC_ALL=C with the two classes spelled out as those six bytes, which is
-# grep's answer on every host, in time linear in the command (a byte rewrite of the
-# command was quadratic).
+# cg_utf8_locale - does the inherited locale handle characters as UTF-8? Asked of bash
+# itself (a two-byte UTF-8 character has length 1), not of the variable's name: a UTF-8
+# name the system lacks (LC_CTYPE=UTF-8, xx_YY.UTF-8) leaves bash and grep in C.
+# grep matched in the inherited locale, and so do the functions below, with one
+# exception: under a locale that is not UTF-8 (unset, C, POSIX, an unknown name),
+# grep's [[:space:]] is the six ASCII whitespace bytes and every byte >= 0x80 is a
+# non-space non-letter, while Git Bash's bash regex classes 0xA0 as [[:space:]]. There
+# each function matches under its own function-local LC_ALL=C with the two classes
+# spelled out as those six bytes, which is grep's answer on every host, in time linear
+# in the command (a byte rewrite of the command was quadratic).
 cg_utf8_locale() {
-  case ${LC_ALL:-${LC_CTYPE:-${LANG:-}}} in *[Uu][Tt][Ff]-8* | *[Uu][Tt][Ff]8*) return 0 ;; esac
-  return 1
+  local c=$'\xc3\xa9'
+  [ "${#c}" -eq 1 ]
 }
 # cg_c_classes <var> - rewrite the regex in the caller's variable <var> for a caller
 # that has set a function-local LC_ALL=C: both whitespace classes become the six bytes.
