@@ -624,7 +624,7 @@ _release() { : > "$BATS_TEST_TMPDIR/stop-$1"; wait "$HOLD_PID" || true; }   # by
     grep -q '^end push .* term$' "$BATS_TEST_TMPDIR/w/calls"
     [ "$(git -C "$SYNC_ORIGIN" rev-parse refs/heads/main)" = "$o" ]
     sync_fixture "$R/b"; sync_commit "$SYNC_B" b.txt b 'B: b'      # leg b: under 1 s left, no push starts
-    # leg b: left at the push gate = 3 - sleep - overhead, under 1 s for any sleep
+    # left at the push gate = 3 - sleep - overhead, under 1 s for any sleep
     # >= 2, so more overhead only makes the budget skip more certain; a bigger budget
     # or a shorter sleep lets the push start (#1294)
     o="$(git -C "$SYNC_ORIGIN" rev-parse refs/heads/main)"
@@ -633,7 +633,7 @@ _release() { : > "$BATS_TEST_TMPDIR/stop-$1"; wait "$HOLD_PID" || true; }   # by
     if [ -r /proc/uptime ]; then read -r m0 _ < /proc/uptime || m0=""; fi
     sr=0; sync_run "$SYNC_B_DOC" Issue-7 3 || sr=$?
     w1="${EPOCHREALTIME:-}"; w1="${w1//[.,]/}"; m1=""
-    if [ -n "$m0" ] && [ -r /proc/uptime ]; then read -r m1 _ < /proc/uptime || m1=""; fi
+    if [ -r /proc/uptime ]; then read -r m1 _ < /proc/uptime || m1=""; fi
     if [ -n "$w0" ]; then                                            # counted: dl stand-in (as leg c) to _devdoc_sync_track's rev-parse after cat-file; wall vs mono shows a clock step
         awk -v b=3 -v rc="${SYNC_RC:--}" -v reason="${SYNC_REASON:--}" -v outcome="${SYNC_OUTCOME:--}" \
             -v w0="$w0" -v w1="$w1" -v m0="$m0" -v m1="$m1" '$1 != "call" { next }
