@@ -299,9 +299,8 @@ for path in sys.argv[1:]:
         if isinstance(cur, str):
             b = cur.replace("\0", "").rstrip("\n").encode(enc, errs)
     except Exception:
-        b = b""
+        pass
     vals.append(b)
-sys.stdout.flush()
 out = sys.stdout.buffer
 out.write(" ".join(str(len(b)) for b in vals).encode("ascii") + b"\n")
 for b in vals:
