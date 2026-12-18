@@ -409,3 +409,21 @@ _counted() {
   [ "$status" -eq 0 ] || { echo "rc $status, want 0" >&2; return 1; }
   [[ "$STARTS" == py=1\ * ]] || { echo "starts: $STARTS, want py=1" >&2; return 1; }
 }
+
+@test "non-UTF-8 locale: a large non-ASCII command keeps its verdict well inside the hook budget (#1073)" {
+  # The 5 s hook timeout fails open, so a slow match turns a deny into an allow. Under a
+  # non-UTF-8 inherited locale the matches must stay linear in the high bytes.
+  local f="$BATS_TEST_TMPDIR/big-nonascii.json" t0 t1 ms
+  printf '%s' "$SRC" | python3 -c '
+import json, sys
+src = sys.stdin.read()
+cmd = "git commit -m " + chr(0xe9) * 150000
+with open(sys.argv[1], "w", encoding="utf-8", newline="") as fh:
+    fh.write(json.dumps({"tool_input": {"command": cmd}, "cwd": src}, ensure_ascii=False))
+' "$f"
+  t0=$(date +%s%N)
+  run env -u LC_ALL -u LANG -u LC_CTYPE bash "$HOOK" < "$f"
+  t1=$(date +%s%N); ms=$(( (t1 - t0) / 1000000 ))
+  [ "$status" -eq 2 ] || { echo "rc $status, want 2 (deny), after $ms ms" >&2; return 1; }
+  [ "$ms" -lt 4000 ] || { echo "took $ms ms; the hook budget is 5000" >&2; return 1; }
+}
