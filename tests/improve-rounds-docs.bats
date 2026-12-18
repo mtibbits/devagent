@@ -252,7 +252,7 @@ _spec52() { awk '/^### 5\.2 /{on=1} /^### 5\.3 /{on=0} on' "$SPEC" | tr -s '[:sp
 @test "spec 5.2: the redraft name is reserved and its two gates are stated" {
   local s
   s="$(_spec52)"
-  grep -qF 'step names grant, round and redraft' <<< "$s"
+  grep -qF 'step names grant, round, redraft and wave' <<< "$s"
   grep -qF 'can only make a run full' <<< "$s"
   grep -qF -- '--saved' <<< "$s"
   grep -qF 'short-circuit' <<< "$s"
@@ -307,7 +307,7 @@ _spec52() { awk '/^### 5\.2 /{on=1} /^### 5\.3 /{on=0} on' "$SPEC" | tr -s '[:sp
 @test "README names redraft.sh; the hold-guarded lists name redraft" {
   grep -qF 'redraft.sh' "$README"
   tr -s '[:space:]' ' ' < "$README" | grep -qF 'checklist-unstuck, stuck, checklist-stuck, redraft)'
-  tr -s '[:space:]' ' ' < "$README" | grep -qF 'refuses the step names `grant`, `round` and `redraft`'
+  tr -s '[:space:]' ' ' < "$README" | grep -qF 'refuses the step names `grant`, `round`, `redraft` and `wave`'
   tr -s '[:space:]' ' ' < "$OQ" | grep -qF 'stuck, checklist-stuck and redraft exit `operator-question`'
 }
 
@@ -393,5 +393,5 @@ _spec52() { awk '/^### 5\.2 /{on=1} /^### 5\.3 /{on=0} on' "$SPEC" | tr -s '[:sp
   grep -qF 'a held issue exits `operator-question`' <<< "$s"
   grep -qF -- '--adopt <candidate> <N> <pass|reject>' <<< "$s"
   ! grep -qF 'only `redraft.sh` writes one' <<< "$s" || false
-  grep -qF 'step names `grant`, `round` and `redraft` ("Reserved step names")' <<< "$s"
+  grep -qF 'step names `grant`, `round`, `redraft` and `wave` ("Reserved step names")' <<< "$s"
 }

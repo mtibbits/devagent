@@ -721,7 +721,7 @@ _req() {
 
   # README and the changelog entry (read through changelog_text: a release moves it).
   # #929 added redraft to the reserved names and the writers.
-  grep -qF '`checklist-log` refuses the step names `grant`, `round` and `redraft`, `scripts/checklist-round.sh` is the only writer of `round` lines,' <<< "$(_flat < "$REPO/README.md")"
+  grep -qF '`checklist-log` refuses the step names `grant`, `round`, `redraft` and `wave`, `scripts/checklist-round.sh` is the only writer of `round` lines,' <<< "$(_flat < "$REPO/README.md")"
   cl="$(changelog_text "$REPO")"
   [ "$(grep -cF '(#1297).**' <<< "$cl")" -eq 1 ]
   grep -qE '^- \*\*Added: .*\(#1297\)\.\*\*' <<< "$cl"

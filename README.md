@@ -275,8 +275,9 @@ the operator chooses it — improve's cap question offers `[grant: improve +3]`
 (#929), and review's and redmr's offer `[grant: review +3]` and
 `[grant: redmr +3]`: both steps fix and re-check their blocking findings
 before they ask (#930, `docs/fix-recheck-rounds.md`) — only the answer writes the grant line, `checklist-log` refuses the
-step names `grant`, `round` and `redraft`, `scripts/checklist-round.sh` is the
-only writer of `round` lines, and `scripts/redraft.sh` of `redraft` lines.
+step names `grant`, `round`, `redraft` and `wave`, `scripts/checklist-round.sh` is the
+only writer of `round` lines, `scripts/redraft.sh` of `redraft` lines, and
+`scripts/review-wave.sh` of `wave` lines (#669).
 
 **What waits on the operator (#1244).** `/devagent:where` and
 `/devagent:status` list it for the active issue and for each parked one:

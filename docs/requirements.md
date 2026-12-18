@@ -387,10 +387,13 @@ tracker.
 - FR-35: The redmr step red-teams the MR body and diff in a fresh context,
   saves the report as written, and does not advance while a blocking finding
   is open: it fixes and re-checks blocking findings in rounds, and asks the
-  operator about a finding the checker could not classify (#930).
+  operator about a finding the checker could not classify (#930). While the
+  redmr step is pending, review's findings wait for it, and one joint fix
+  pass fixes both reports; a pass that committed is re-checked (#669).
   {refines: SR-15}
 - FR-36: Fixes made for review or red-team findings are new signed-off
-  commits, and the evidence block is stamped again after any such commit,
+  commits (one per joint pass in a review wave, #669), and the evidence
+  block is stamped again after any such commit,
   or, for a project with `suite_schedule = "final-head"`, once before the redmr step completes.
   {refines: SR-18}
 - FR-37: devagent runs the improve, redmr and preship checks as bound agents
