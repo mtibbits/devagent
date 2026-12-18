@@ -319,7 +319,7 @@ _jraw() { printf '{"tool_input":{"command":"%s"},"cwd":%s}' "$1" "$(_js "$SRC")"
 2	git -C a\u00a0b commit -m x
 0	git\u00a0commit -m x
 2	git commit -m x -s\u00a0
-2	git commit -m 'vis-à-vis the reviewer'
+2	git commit -m vis-à-vis'
   local want c in loc n=0 bad=""
   while IFS=$'\t' read -r want c; do
     in="$(_jraw "$c")"
