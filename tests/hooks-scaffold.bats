@@ -283,3 +283,136 @@ _norm_is() {
   run hook_path_under /c/Users "$G"
   [ "$status" -eq 1 ]
 }
+
+# --- #1073: hook_json_fields_set, one python3 start for several fields ---
+
+# _fs_fixtures <dir> - write each T2.2 fixture as a FILE (UTF-8, no newline translation):
+# python never prints fixture JSON to stdout (cp1252 on Git Bash), and no CR-bearing
+# value crosses a bash argument. The CR leg is hand-written JSON text in the test.
+_fs_fixtures() {
+  python3 - "$1" <<'PY'
+import json, os, sys
+d = sys.argv[1]
+vals = {
+    "lf": ("l1\nl2", "/w"),
+    "win": ("C:\\x\\proj", "/c/x/proj"),
+    "quotes": ("\"q\" 's' $HOME `x` \\n \\\\", "/w"),
+    "utf8": ("café → 日本", "/w"),
+    "tab": ("a\tb", "/w"),
+    "strip": ("x\n\n", "/w"),
+    "nl": ("\n", "/w"),
+    "nul": ("a\x00b", "/w"),
+}
+for name, (cmd, cwd) in vals.items():
+    with open(os.path.join(d, name + ".json"), "w", encoding="utf-8", newline="") as fh:
+        fh.write(json.dumps({"tool_input": {"command": cmd}, "cwd": cwd}, ensure_ascii=False))
+PY
+}
+# The T2.2 legs: each fixture's expected command, as a bash literal (cwd is /w, or
+# /c/x/proj for win).
+_fs_names=(lf win quotes utf8 tab strip nl nul)
+_fs_want_cmd() {
+  case $1 in
+    lf) printf '%s' $'l1\nl2' ;;           win) printf '%s' 'C:\x\proj' ;;
+    quotes) printf '%s' $'"q" \'s\' $HOME `x` \\n \\\\' ;;
+    utf8) printf '%s' 'café → 日本' ;;     tab) printf '%s' $'a\tb' ;;
+    strip) printf '%s' x ;;                nl) : ;;
+    nul) printf '%s' ab ;;
+  esac
+}
+
+@test "hook_json_fields_set: one python3 start answers every path, in order (#1073)" {
+  . "$BATS_TEST_DIRNAME/lib/python3-spawn-log.bash"
+  local bin="$BATS_TEST_TMPDIR/bin" log="$BATS_TEST_TMPDIR/py.log" line n=0 bad="" lc0="${LC_ALL-unset}"
+  python3_spawn_log_install "$bin" "$log"
+  PATH="$bin:$PATH" hook_json_fields_set '{"tool_input":{"command":"git status","n":null,"k":42},"cwd":"/w"}' \
+    tool_input.command cwd tool_input.n tool_input.k tool_input.missing
+  [ "${#HOOK_JSON_FIELDS[@]}" -eq 5 ] || bad+="[count ${#HOOK_JSON_FIELDS[@]}, want 5] "
+  [ "${HOOK_JSON_FIELDS[0]-}" = "git status" ] || bad+="[0 '${HOOK_JSON_FIELDS[0]-}'] "
+  [ "${HOOK_JSON_FIELDS[1]-}" = "/w" ] || bad+="[1 '${HOOK_JSON_FIELDS[1]-}'] "
+  [ -z "${HOOK_JSON_FIELDS[2]-}" ] || bad+="[2 '${HOOK_JSON_FIELDS[2]-}' for null] "
+  [ -z "${HOOK_JSON_FIELDS[3]-}" ] || bad+="[3 '${HOOK_JSON_FIELDS[3]-}' for 42] "
+  [ -z "${HOOK_JSON_FIELDS[4]-}" ] || bad+="[4 '${HOOK_JSON_FIELDS[4]-}' for missing] "
+  # A -c script spans several log lines: count only the lines that begin a call.
+  while IFS= read -r line; do [[ $line == py$'\t'* ]] && n=$((n + 1)); done < "$log"
+  [ "$n" -eq 1 ] || bad+="[python3 starts $n, want 1] "
+  # The byte-offset split runs under a function-local LC_ALL=C: the caller's locale is back.
+  local s='é'
+  [ "${LC_ALL-unset}" = "$lc0" ] && [ "${#s}" -eq 1 ] || bad+="[caller locale now '${LC_ALL-unset}', len(é)=${#s}] "
+  [ -z "$bad" ] || { echo "wrong: $bad" >&2; return 1; }
+}
+
+@test "hook_json_fields_set: values arrive intact on every host (#1073)" {
+  local d="$BATS_TEST_TMPDIR/fx" name json got want nocr n=0 bad=""
+  mkdir -p "$d"; _fs_fixtures "$d"
+  for name in "${_fs_names[@]}"; do
+    json="$(< "$d/$name.json")"
+    hook_json_fields_set "$json" tool_input.command cwd
+    got="${HOOK_JSON_FIELDS[0]-}"; want="$(_fs_want_cmd "$name"; printf .)"; want="${want%.}"
+    [ "$got" = "$want" ] || { echo "leg $name: command '$got', want '$want'" >&2; bad+="[$name] "; }
+    case $name in win) want=/c/x/proj ;; *) want=/w ;; esac
+    [ "${HOOK_JSON_FIELDS[1]-}" = "$want" ] || { echo "leg $name: cwd '${HOOK_JSON_FIELDS[1]-}', want '$want'" >&2; bad+="[$name/cwd] "; }
+    nocr="${got//$'\r'/}"
+    if [ "$name" = lf ] && [ "${#got}" -ne "${#nocr}" ]; then
+      echo "leg lf: a CR is present" >&2; bad+="[lf/CR] "
+    fi
+    n=$((n + 1))
+  done
+  # CR leg, JSON text by hand: CRs inside a value are kept; only trailing LFs go.
+  hook_json_fields_set '{"tool_input":{"command":"a\rb\r\n"},"cwd":"/w"}' tool_input.command cwd
+  [ "${HOOK_JSON_FIELDS[0]-}" = $'a\rb\r' ] || { echo "leg cr: command is not a<CR>b<CR>" >&2; bad+="[cr] "; }
+  n=$((n + 1))
+  # A 300 KB value ending in LFs comes back whole, minus the LFs.
+  printf -v want '%*s' 307200 ''; want="${want// /y}"
+  hook_json_fields_set '{"tool_input":{"command":"'"$want"'\n\n"},"cwd":"/w"}' tool_input.command cwd
+  [ "${HOOK_JSON_FIELDS[0]-}" = "$want" ] && [ "${HOOK_JSON_FIELDS[1]-}" = /w ] ||
+    { echo "leg big: ${#HOOK_JSON_FIELDS[0]} bytes back, cwd '${HOOK_JSON_FIELDS[1]-}'" >&2; bad+="[big] "; }
+  n=$((n + 1))
+  [ -z "$bad" ] || { echo "not intact: $bad" >&2; return 1; }
+  [ "$n" -eq 10 ] || { echo "ran $n legs, want 10" >&2; return 1; }
+}
+
+@test "hook_json_fields_set: bad input or no python3 leaves every field empty, rc 0 (#1073)" {
+  [ "$(type -t hook_json_fields_set)" = function ]
+  local in got n=0 bad="" big
+  for in in 'not json' '' '{"tool_input":'; do
+    got="$(hook_json_fields_set "$in" a b 2>&1; echo "rc=$? n=${#HOOK_JSON_FIELDS[@]} [${HOOK_JSON_FIELDS[0]-unset}] [${HOOK_JSON_FIELDS[1]-unset}]")"
+    [ "$got" = "rc=0 n=2 [] []" ] || { echo "input '$in': got '$got'" >&2; bad+="[$in] "; }
+    n=$((n + 1))
+  done
+  mkdir -p "$BATS_TEST_TMPDIR/empty"
+  printf -v big '%*s' 204800 ''; big='{"tool_input":{"command":"'"${big// /x}"'"}}'
+  for in in '{"a":"b"}' "$big"; do
+    got="$( ( PATH="$BATS_TEST_TMPDIR/empty"; hook_json_fields_set "$in" a b; echo "rc=$? n=${#HOOK_JSON_FIELDS[@]}" ) 2>&1 )"
+    [ "$got" = "rc=0 n=0" ] || { echo "no python3, input of ${#in} bytes: got '$got'" >&2; bad+="[nopy ${#in}] "; }
+    n=$((n + 1))
+  done
+  # A field ending in an escaped lead byte still leaves the next field intact (Issue-600).
+  hook_json_fields_set '{"tool_input":{"command":"a\u00c3"},"cwd":"/x"}' tool_input.command cwd
+  [ "${#HOOK_JSON_FIELDS[@]}" -eq 2 ] && [ "${HOOK_JSON_FIELDS[1]-}" = /x ] ||
+    { echo "lead byte: n=${#HOOK_JSON_FIELDS[@]} [1]='${HOOK_JSON_FIELDS[1]-}'" >&2; bad+="[leadbyte] "; }
+  n=$((n + 1))
+  [ -z "$bad" ] || { echo "wrong: $bad" >&2; return 1; }
+  [ "$n" -eq 6 ] || { echo "ran $n legs, want 6" >&2; return 1; }
+}
+
+@test "hook_json_fields_set: agrees with hook_json_field, CR before LF aside (#1073)" {
+  # The twin pin: a change to either helper's extraction rule fails here. Today's
+  # hook_json_field writes text-mode output, so on Git Bash each LF arrives as CRLF;
+  # the new helper is LF-only. The replacement below changes nothing on Linux.
+  local d="$BATS_TEST_TMPDIR/fx" name json p i old n=0 bad=""
+  mkdir -p "$d"; _fs_fixtures "$d"
+  for name in "${_fs_names[@]}"; do
+    json="$(< "$d/$name.json")"
+    hook_json_fields_set "$json" tool_input.command cwd
+    i=0
+    for p in tool_input.command cwd; do
+      old="$(hook_json_field "$json" "$p" 2>/dev/null)"; old="${old//$'\r\n'/$'\n'}"
+      [ "${HOOK_JSON_FIELDS[i]-}" = "$old" ] ||
+        { echo "leg $name/$p: new '${HOOK_JSON_FIELDS[i]-}', old '$old'" >&2; bad+="[$name/$p] "; }
+      i=$((i + 1)); n=$((n + 1))
+    done
+  done
+  [ -z "$bad" ] || { echo "twins disagree: $bad" >&2; return 1; }
+  [ "$n" -eq 16 ] || { echo "ran $n legs, want 16" >&2; return 1; }
+}
