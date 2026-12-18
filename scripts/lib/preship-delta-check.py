@@ -49,7 +49,8 @@ words; `miscarried from` holds them). A carried item holds exactly one, its
 item holds none: an item that claims a carry in any other way (`PASS, carried
 from the last full run.`, an indented or bulleted line, a suffix on its `### `
 line, a test named with the words) has no entry. Only a fence keeps the words
-from claiming.
+from claiming. In an artifact the words claim outside an item too: check's rule
+2 refuses them on any line that no item holds. list reads items only.
 
 carriable(section, entry, ctx) is the one judge: list calls it here and check
 calls it on the entries an artifact carries. It returns None, or the first
@@ -98,6 +99,12 @@ before the next rule is; the first failure is the reason. <label> is the item's
                               from`, read as a carry claim's are (the parser's
                               grammar takes a `(carried from <sha7>)` suffix):
                               a delta run carries by item, never by section
+     artifact: line <n> claims a carry outside an item
+                              line <n> of the artifact, counted from 1, holds
+                              the words, outside a fence and outside every
+                              item: above section 1, in a section's text above
+                              its first item, in sections 3 to 5, or below
+                              them. The first such line is named
   3. model <a> is not the bound report's <b>
   4. <label>: no closed excerpt
                               the item is not: its `### ` line, `carried from
@@ -630,6 +637,18 @@ def _carry(text):
     return read[0], b"\n".join(read[1])
 
 
+def claim_outside(artifact, items):
+    """The number, from 1, of the artifact's first line that claims a carry
+    outside every item (and outside a fence), or None."""
+    at = 0
+    for start, end in sorted((i.start, i.end) for i in items) + [(len(artifact),) * 2]:
+        marks = claims(_lines(artifact[at:start]))
+        if marks:
+            return artifact[:at].count(b"\n") + marks[0] + 1
+        at = end
+    return None
+
+
 def batched_block(artifact, section, items):
     """The lines of the batched run's block in the artifact, or None when it has
     no such block. section is section 1's (start, end); the block lies between
@@ -686,12 +705,15 @@ def check_artifact(artifact, artifact_records, bound, bound_records, ctx):
         heading = artifact[art["sections"][number][0]:].split(b"\n", 1)[0]
         if claim(heading):
             return False, "artifact: section %d heading claims a carry" % number
+    items = read_items(artifact, artifact_records)
+    line = claim_outside(artifact, items)
+    if line is not None:
+        return False, "artifact: line %d claims a carry outside an item" % line
     was = read_summary(bound_records)
     if art["model"] != was["model"]:
         return False, "model %s is not the bound report's %s" % (
             _show(art["model"]), _show(was["model"]))
 
-    items = read_items(artifact, artifact_records)
     entries = [b for b in read_items(bound, bound_records) if b.entry is not None]
     carried = []
     for item in items:

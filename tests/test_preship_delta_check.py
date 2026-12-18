@@ -910,6 +910,15 @@ def _with(block, entry=AC_ENTRY):
     return _report(block + _carry(entry), F)
 
 
+def _outside(name, artifact, line, **given):
+    """A row: the artifact is refused for the claim its line <line> makes."""
+    return (name, BOUND, artifact, given,
+            _refused("artifact: line %d claims a carry outside an item" % line))
+
+
+NOTE = b"AC1 carried from the bound report; AC2 re-run.\n"
+
+
 CHECK_CASES = [
     # accepted, and what the two counts hold
     ("a criterion and a finding carried", BOUND,
@@ -970,6 +979,53 @@ CHECK_CASES = [
      BOUND.replace(b"## 1. Acceptance criteria executed: PASS\n",
                    b"## 1. Acceptance criteria executed: PASS (carried\xc2\xa0from 0123456)\n"),
      {}, _refused("artifact: section 1 heading claims a carry")),
+    # rule 2: a claim outside every item. A report's line 7 is the first line of
+    # section 1's text, and BOUND's line 21 is section 4's `Green.`
+    _outside("a claim on the line above the item it names",
+             _report(b"AC1 carried from 0123456.\n" + AC, F), 7, changes=[b"tests/a.bats"]),
+    _outside("a claim above an item with no tests: line",
+             _report(b"AC1 carried from the last full run.\n\n### AC1. Reader\nPASS.\n", F),
+             7, changes=[b"tests/a.bats"]),
+    _outside("a claim in section 4's text", BOUND.replace(b"Green.\n", NOTE), 21,
+             changes=[b"tests/a.bats"]),
+    _outside("a claim between the batched block and the first item",
+             _report(RAN + NOTE + b"\n" + AC, F), 14, changes=[b"tests/a.bats"]),
+    _outside("a claim above section 2's items",
+             _report(AC, b"F1 carried from 0123456.\n\n" + F), 13, changes=[b"scripts/x.sh"]),
+    _outside("a claim in a section 1 with no item",
+             _report(b"All criteria carried from 0123456.\n", F), 7,
+             changes=[b"tests/a.bats"]),
+    _outside("a claim above items that are carried in form",
+             _report(RAN + NOTE + b"\n" + _carry(AC_ENTRY), _carry(F_ENTRY)), 14),
+    _outside("a claim on the title line",
+             BOUND.replace(b"Issue-7\n", b"Issue-7 (carried from 0123456)\n"), 3),
+    _outside("a claim below the verdict line",
+             BOUND + b"\nEvery criterion was carried from 0123456.\n", 30),
+    _outside("a claim in section 5's text, in capitals with a no-break space",
+             BOUND.replace(b"Matches.\n", b"ALL CARRIED\xc2\xa0FROM 0123456.\n"), 24),
+    _outside("the first of two claims outside an item",
+             _report(AC, b"F1 carried from 0123456.\n\n" + F).replace(b"Green.\n", NOTE), 13),
+    _outside("the first of two claims in one stretch of text",
+             BOUND.replace(b"Green.\n", NOTE).replace(b"Matches.\n", NOTE), 21),
+    _outside("a claim outside an item in a CRLF artifact",
+             _report(RAN + _carry(AC_ENTRY), _carry(F_ENTRY)).replace(b"Green.\n", NOTE)
+             .replace(b"\n", b"\r\n"), 36),
+    ("a section heading's claim is named before a line's", BOUND,
+     _report(b"AC1 carried from 0123456.\n" + AC, F).replace(
+         b"## 3. Push preview: PASS\n", b"## 3. Push preview: PASS (carried from 0123456)\n"),
+     {}, _refused("artifact: section 3 heading claims a carry")),
+    ("a claim outside an item is named before the model", BOUND,
+     BOUND.replace(b"model: fable\n", b"model: sonnet\n").replace(b"Green.\n", NOTE),
+     {}, _refused("artifact: line 21 claims a carry outside an item")),
+    ("a CRLF artifact with a long block above its carried items", BOUND,
+     _report(_block(b"1..1", b"ok 1 reads", *[b"# note %d" % n for n in range(30)])
+             + _carry(AC_ENTRY), _carry(F_ENTRY)).replace(b"\n", b"\r\n"),
+     {}, _took(1, 1, 1, 1)),
+    ("the words in the batched block's fence are test output", BOUND,
+     _with(_block(b"1..2", b"ok 1 reads", b"ok 2 carried from the list")),
+     {}, _took(1, 1, 0, 1)),
+    ("the words in a fence in section 4 are quoted text", BOUND,
+     BOUND.replace(b"Green.\n", b"```\n" + NOTE + b"```\n"), {}, _took(0, 1, 0, 1)),
     # rule 3: the model
     ("another model", BOUND, BOUND.replace(b"model: fable\n", b"model: sonnet (per-issue)\n"),
      {}, _refused("model sonnet (per-issue) is not the bound report's fable")),

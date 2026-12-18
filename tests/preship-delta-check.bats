@@ -310,7 +310,7 @@ _state() {
     _refused "AC1. The tool keeps its state: carried from 0123456, not ${VH:0:7}"
 }
 
-@test "#1241 delta-check refuses: an indented carried from line" {
+@test "#1241 delta-check refuses: an indented carry line" {
     # AC3's test file is in the change list. The line that carries it is indented:
     # that is still a carry, and it is not in the one form a carry has.
     BLOCK=""
@@ -331,7 +331,19 @@ _state() {
     _refused "AC3. The tool moves a file: no closed excerpt"
 }
 
-@test "#1241 delta-check refuses: a section heading with a carried from suffix" {
+@test "#1241 delta-check refuses: a carry claimed outside an item" {
+    # AC3's test file is in the change list. The claim stands on the line above
+    # the item, which is a plain entry: no rule for an item reads that line.
+    BLOCK=""
+    S1='AC3 carried from 0123456.'$'\n\n'"$(_entry 'AC3. The tool moves a file')"
+    _artifact
+    [ "$(sed -n 8p "$ART")" = 'AC3 carried from 0123456.' ]
+    [ "$(sed -n 10p "$ART")" = '### AC3. The tool moves a file' ]
+    _run "$BOUND" "$ART"
+    _refused "artifact: line 8 claims a carry outside an item"
+}
+
+@test "#1241 delta-check refuses: a section heading with a carry suffix" {
     # The parser's grammar takes the suffix (D5: a delta run has none).
     _artifact
     sed -i 's/^\(## 1\. .*: PASS\)$/\1 (carried from 0123456)/' "$ART"
