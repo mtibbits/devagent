@@ -14,9 +14,10 @@
 # collection; an invalid value is COULD NOT RUN. Like run-suite's one-run knobs it is
 # scrubbed from every suite child (SUITE_CHILD_UNSET).
 #
-# OPT-IN CONTEXT. Only the main-session preflight runs it, after preship-evidence.sh and
-# before the head pin; the preship verifier never does, and nothing from it enters the
-# dispatch prompt. It is also safe to run by hand (draftmr's dogfood run does).
+# OPT-IN CONTEXT. The preship preflight and redmr's wave pass run it (#669,
+# docs/fix-recheck-rounds.md W4): the preflight after preship-evidence.sh and
+# before the head pin. The preship verifier never does, and nothing from it
+# enters the dispatch prompt. It is also safe to run by hand (draftmr's dogfood run does).
 #
 # EXITS
 #   0   no mismatch (NOT CHECKED lines may still print)

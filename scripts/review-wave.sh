@@ -42,16 +42,17 @@
 # mode prints `mode: alone` when the active block has no redmr row or it is
 # [x] or [-]; `mode: wave, run <r> waits` when review's last run was recorded
 # after the last reset, no pass line names it and HEAD is its head; else
-# `mode: wave`. next prints `next: <answer>`, with S the first wait line:
-#   1. no wait line: alone;
-#   2. redmr has a round line after S and after the newest pass:
-#      triage review run <r|none>, redmr run <m>;
-#   3. a wait line follows the newest pass: when redmr owes a run, reopen
-#      review (HEAD moved after review run <r>) if HEAD is not review's head,
-#      else that run; when redmr owes nothing, triage review run <r>, redmr
-#      run none, whatever HEAD is (a commit after it is the pass in progress);
-#   4. else: reopen review (review run <r> tripped) when review's last run
-#      tripped and the newest pass names it; else what redmr owes; else done.
+# `mode: wave`. next prints `next: <answer>`, with S the first wait line, by
+# the first rule that applies:
+#   (a) no wait line: alone;
+#   (b) a redmr round line after S and after the newest pass:
+#       triage review run <r|none>, redmr run <m>;
+#   (c) a wait line follows the newest pass: when redmr owes a run, reopen
+#       review (HEAD moved after review run <r>) if HEAD is not review's head,
+#       else that run; when redmr owes nothing, triage review run <r>, redmr
+#       run none, whatever HEAD is (a commit after it is the pass in progress);
+#   (d) else: reopen review (review run <r> tripped) when review's last run
+#       tripped and the newest pass names it; else what redmr owes; else done.
 # redmr owes `dispatch full` with no run after S; `dispatch recheck <its head>`
 # when its last run tripped, or when the newest pass committed (fixes not
 # none) and no redmr round line follows it (the forced re-check, operator

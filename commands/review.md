@@ -37,6 +37,16 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    - `<FIX-ITEMS>`: items 6, 6a and 6b.
    - `<CLEAN-ITEMS>`: none.
    - `<AT-ONCE>`: none.
+   - `<WAVE>` (#669): the loop's `## The wave`, W1 and W2. After R4.1 and
+     R4.2 run
+     `bash "${CLAUDE_PLUGIN_ROOT}/scripts/review-wave.sh" <project> <Issue-N> mode`.
+     Under `mode: alone` the loop runs as written. Under `mode: wave` a run's
+     findings wait for redmr's joint pass: items 6 to 6b are not run, save at
+     R8's exit 3 or 4, where R9 runs before the cap hold. W2 writes the wait
+     line with
+     `bash "${CLAUDE_PLUGIN_ROOT}/scripts/review-wave.sh" <project> <Issue-N> wait`
+     and marks the step. Exit 1 or 2 of either call: print stderr, STOP; 9, 10
+     or 11: the quarantine rule above.
 2. Verify mr.md exists (proves draftmr ran) and branch is set.
 3. Resolve coding_standards artifact per spec §12 and pass its path
    to the wrapped skill as context.
@@ -224,8 +234,8 @@ Never auto-skip; review is a quality gate.
 
 ## Completion handoff
 
-Mark only after a clean run, or on an override answer (docs/fix-recheck-rounds.md,
-## Answers). At a hold or an abort do not mark: stop, and never follow `CHAIN:`.
+Mark only after a clean run, after W2 (the wave's wait), or on an override
+answer (docs/fix-recheck-rounds.md, ## Answers). At a hold or an abort do not mark: stop, and never follow `CHAIN:`.
 R8 (or the override answer) has already written item 7's log line, so the
 Logging command named below is done: do not write it a second time.
 

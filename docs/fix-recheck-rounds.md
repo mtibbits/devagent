@@ -307,3 +307,74 @@ advanced over open BLOCKING findings.
 
 You never grant yourself rounds, never write a `round:` or `grant:` line, and
 never record an option the operator did not choose.
+
+## The wave
+
+Since #669, review (step 15) and redmr (step 16) read one head before either
+report is triaged, and one joint fix pass fixes both, with one commit, one
+suite run and one stamp. R1 to R10 still run for each report; the wave
+changes only how the two steps enter and share them. `scripts/review-wave.sh`
+is the only writer and reader of the `wave:` Log lines, and each answer below
+is one of its printed lines. A checklist with no redmr row, or one marked
+`[x]` or `[-]`, runs R1 to R10 as written (`mode: alone`), and so does a step
+16 whose review finished before this section existed (`next: alone`).
+
+**W1 Mode (review).** After R4.1 and R4.2,
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/review-wave.sh" <project> <Issue-N> mode`.
+`mode: alone`: R4.3 as written, and on. `mode: wave`: R4.3 checks and does not
+fix; then R5 to R8. At R8's exit 3 or 4, run R9 (fix, commit, re-stamp) and
+then the cap hold (R10), as for a step alone, so an override advances over
+fixed code. Otherwise go to W2: the findings wait for the joint pass.
+`mode: wave, run <r> waits`: run `<r>` is already recorded at HEAD; no
+dispatch; go to W2.
+
+**W2 Wait (review).**
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/review-wave.sh" <project> <Issue-N> wait`,
+then mark review `[x]` and take the Completion handoff. Review makes no commit,
+suite run or stamp here, and runs none of its fix items. `next.sh --through review` stops
+here by design, with review's findings open until redmr's joint pass.
+
+**W3 Next (redmr).** After R4.1 and R4.2,
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/review-wave.sh" <project> <Issue-N> next`
+replaces R3's kind and `prev_head`, and R4.3. Its answers:
+
+- `alone`: R3 and R4.3 as written, and on.
+- `dispatch full` or `dispatch recheck <prev_head>`: R5 to R8 with that kind
+  and range (R5's ancestry rule applies), then W3 again. A red final run
+  (redmr item 7b) is recorded as a run too.
+- `triage review run <r|none>, redmr run <m|none>`: W4.
+- `reopen review (<reason>)`:
+  `bash "${CLAUDE_PLUGIN_ROOT}/scripts/review-wave.sh" <project> <Issue-N> reopen`.
+  It marks review pending and logs why. Redmr is not marked; take the
+  Completion handoff, whose `CHAIN:` goes to review, which re-checks its own
+  report by R3 to R8 and waits again (W2).
+- `done`: `<CLEAN-ITEMS>`, then the claims check of W4, then mark the step.
+- `hold cap`: the committed passes have used redmr's allowance. R10's exit-3
+  route: the cap question, and stop. A grant raises the allowance.
+
+**W4 The joint pass (redmr).** Read the reports `triage` named together, and
+look for a shared cause first: one fix may close findings of both. After a red
+final run (item 7b) the suite-count artifact is the findings. Fix every
+tripping finding of each report, and what each step fixes today; a finding
+about the MR body is fixed in `mr.md`; a deferral is named by its finding's
+title. Make one signed-off commit for the whole pass (a merge-forward stays
+its own commit). Correct `mr.md`: every claim the commit changed. Then
+`<FIX-ITEMS>`' re-stamp once: redmr item 7a, or deferred as review item 6b
+says under final-head. Then
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/claims-check.sh" <project> <Issue-N>`,
+after the stamp under every-commit and after 7b under final-head. On exit 3,
+correct in `mr.md` each MISMATCH the pass caused; on exit 1, show its stderr
+and go on; on exit 2, 9, 10 or 11, stop. Then
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/review-wave.sh" <project> <Issue-N> pass`.
+Then, when R8 exited 3 or 4 for the run triaged, the cap hold (R10); else W3.
+
+**The forced re-check (operator, 2026-12-17).** In a wave redmr no longer
+reads review's fixes, and R10's clean route fixes what nothing re-reads. So
+every committed pass gets a fresh redmr re-check of its fix range, even when
+neither report tripped: `next` answers `dispatch recheck <redmr's head>`
+after a pass whose fixes are not `none`. Redmr runs it (it reads the head
+after both reports' fixes), and review's own rounds after a pass run by
+re-opening step 15, as improve's re-draft re-opens step 2. Each forced
+re-check counts as a round under redmr's allowance: once the committed passes
+since the last reset reach it, `next` answers `hold cap`. A round line's head
+is the head at `record`, not at dispatch (#1315, open).
