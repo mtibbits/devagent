@@ -355,3 +355,153 @@ PVH='bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-verified-head.sh"'
   [ "$(grep -cF 'carried from' "$SKILL/SKILL.md")" -eq 0 ]
   [ "$(grep -cF 'Batched carried tests' "$SKILL/SKILL.md")" -eq 0 ]
 }
+
+# The command's half (#1241 Task 6): step 2d decides the mode, <INPUTS> adds the three
+# delta inputs, step 5b post-checks. The order is the operator's answer Q1 (intent.md):
+# pin, supersede, mode, dispatch, write, lint, delta-check. What the two subcommands do
+# is tests/preship-delta.bats and tests/preship-delta-check.bats; these legs pin the doc
+# the main session executes, and its tie to the script.
+_inputs_delta() { _flat '/^- [*][*]`<INPUTS>`[*][*]/{f=1; print; next} f && /^- [*][*]`</{exit} f' "$CMD"; }
+_step2d() { _flat '/^2d[.] /{f=1} /^3[.] /{f=0} f' "$CMD"; }
+_step5b() { _flat '/^5b[.] /{f=1} /^5a[.] /{f=0} f' "$CMD"; }
+_step5a() { _flat '/^5a[.] /{f=1} /^## /{f=0} f' "$CMD"; }
+# _has_all <what> <text> <phrase>... - every phrase is in the text; names the first that is not.
+_has_all() {
+  local what="$1" t="$2" p; shift 2
+  for p in "$@"; do [[ "$t" == *"$p"* ]] || { echo "$what lacks: $p" >&2; return 1; }; done
+}
+
+@test "#1241 commands/preship.md runs mode after supersede and before dispatch, and delta-check after the lint and before verdict" {
+  local c d disp w five b v mc dc s
+  # The step headings by their numbers (not by 5b's wording), and 5a's verdict call.
+  c="$(_line_of '2c. **')"
+  d="$(_line_of '2d. **')"
+  disp="$(_line_of '3. **Dispatch**')"
+  w="$(_line_of '4. **Write the returned body')"
+  five="$(_line_of '5. Validate (rung 6)')"
+  b="$(_line_of '5b. **')"
+  v="$(_line_of "$PVH verdict <project>\`")"
+  [ "$c" -lt "$d" ]
+  [ "$d" -lt "$disp" ]
+  [ "$disp" -lt "$w" ]
+  [ "$w" -lt "$five" ]
+  [ "$five" -lt "$b" ]
+  [ "$b" -lt "$v" ]
+  # Each is one step of its own, at column 0.
+  for s in 2c 2d 5 5b 5a; do
+    [ "$(grep -c "^$s[.] " "$CMD")" -eq 1 ] || { echo "not one step heading: $s." >&2; return 1; }
+  done
+  # Each call sits inside its step.
+  mc="$(_line_of "$PF mode <project> <Issue-N>")"
+  dc="$(_line_of "$PF delta-check <project> <Issue-N>")"
+  [ "$d" -lt "$mc" ]
+  [ "$mc" -lt "$disp" ]
+  [ "$b" -lt "$dc" ]
+  [ "$dc" -lt "$v" ]
+  # Step 5 names the order, and 5a's sentence waits for 5b on both paths.
+  s="$(_flat '/^5[.] /{f=1} /^5b[.] /{f=0} f' "$CMD")"
+  _has_all 'step 5' "$s" '5. Validate (rung 6), post-check a delta dispatch (5b), record the verdict (5a), then enforce the failure protocol.'
+  _has_all 'step 5a' "$(_step5a)" 'dispatched, after the rung-6 lint passes; inline, right after step 4; after a delta dispatch, on both paths, only once 5b exits 0:'
+}
+
+@test "#1241 the mode and delta-check calls are single-line script calls under the grant and match the usage grammar" {
+  local script="$BATS_TEST_DIRNAME/../scripts/preship-preflight.sh" usage sub call
+  usage="$(grep -m1 '^usage=' "$script")"
+  [[ "$usage" == *'| reports | mode | delta-check | supersede"' ]]   # bare words: neither takes [args]
+  # The grant both calls run under is the command's own.
+  grep -qF 'allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*" *)' "$CMD"
+  for sub in mode delta-check; do
+    grep -qF "_usage \"$sub takes no arguments\"" "$script"
+    # grep -o cannot cross a newline: a match is one whole backticked span on one line.
+    call="$(grep -oE '`[^`]*preship-preflight\.sh" '"$sub"'( [^`]*)?`' "$CMD" || true)"
+    [ -n "$call" ] || { echo "no single-line $sub call in $CMD" >&2; return 1; }
+    [ "$(wc -l <<<"$call")" -eq 1 ] || { echo "not one $sub call: $call" >&2; return 1; }
+    [ "$call" = "\`$PF $sub <project> <Issue-N> \"\$ISSUE_DIR\"\`" ] || { echo "the $sub call is not the usage's: $call" >&2; return 1; }
+    [[ "$call" == '`bash "${CLAUDE_PLUGIN_ROOT}/scripts/'* ]] || { echo "outside the grant: $call" >&2; return 1; }
+    # no second spelling of it, and no shorthand
+    [ "$(grep -oF "preship-preflight.sh\" $sub" "$CMD" | wc -l)" -eq 1 ] || { echo "$sub is called more than once" >&2; return 1; }
+    [ "$(grep -cF "… $sub" "$CMD")" -eq 0 ] || { echo "$sub is called by shorthand" >&2; return 1; }
+  done
+  # What mode prints is what step 2d reads, and every exit of it is mapped.
+  _has_all 'step 2d' "$(_step2d)" 'as its own Bash call' '`delta`, then `report <path>`' 'the dispatch is a delta one' \
+    '`full <reason>`, or any non-zero exit but 9, 10 or 11 (the quarantine rule): dispatch in full, with no delta input.'
+  grep -qF "printf 'delta\nreport %s\n'" "$script"
+  grep -qF "printf 'full %s\n'" "$script"
+}
+
+@test "#1241 a delta-check exit 3 dispatches in full once; any other non-zero exit stops [!]" {
+  local script="$BATS_TEST_DIRNAME/../scripts/preship-preflight.sh" t branch
+  t="$(_step5b)"
+  [ -n "$t" ] || { echo "no step 5b in $CMD" >&2; return 1; }
+  # when it runs: a delta dispatch only, after the lint, before 5a, dispatched or inline
+  _has_all 'step 5b' "$t" "only after a delta dispatch, on both paths: after step 5's lint (an inline run has none) and before 5a, as its own Bash call:"
+  # accept; the one fall-back; the hard stop: in that order
+  [[ "$t" == *'Exit 0: go on to 5a.'*'Exit 3:'*'Any other exit:'* ]] || { echo "step 5b does not map exit 0, exit 3 and any other exit, in that order: $t" >&2; return 1; }
+  _has_all 'step 5b' "$t" \
+    'Exit 3: the artifact is archived and the fall-back is logged; dispatch once more in full (no `mode:` line, no delta inputs), then steps 4, 5 and 5a as for any run, with the normal lint retry (at most four dispatches per run).' \
+    "A first lint reject of a delta dispatch re-dispatches in delta mode; a second is 5a's double reject." \
+    "Any other exit: run 5a's \`--unknown\` call, mark the step \`[!]\` (\`preship: delta-check failed (exit <rc>)\`) and STOP"
+  # after the hard stop nothing adopts the artifact: exit 1 leaves a refused one at preship.md
+  [[ "${t##*Any other exit:}" == *'never the plain `verdict` call, never `record`'* ]] || { echo "step 5b's hard stop does not rule out verdict and record: $t" >&2; return 1; }
+  # the fall-back is not a loop: one refusal exit in the script, and 5b runs after a delta dispatch only
+  branch="$(awk '/^if \[ "\$sub" = delta-check \]; then$/{f=1} f; f && /^fi$/{exit}' "$script")"
+  [ "$(grep -c '^  exit 3$' <<<"$branch")" -eq 1 ]
+  grep -qF "printf 'delta-check: refused: %s\n'" <<<"$branch"
+  # the [!] reason has one home
+  [ "$(grep -cF 'preship: delta-check failed (exit <rc>)' "$CMD")" -eq 1 ]
+}
+
+@test "#1241 the three delta log spellings are each present once" {
+  local script="$BATS_TEST_DIRNAME/../scripts/preship-preflight.sh" s block
+  block="$(awk '/^## Logging$/{f=1; next} /^## /{f=0} f' "$CMD")"
+  [ -n "$block" ]
+  for s in 'mode <delta|full> (<reason>)' \
+           'mode full (delta-check: <reason>)' \
+           'delta carried <c>/<n> criteria, <f>/<m> findings'; do
+    [ "$(grep -cF -- "$s" "$CMD")" -eq 1 ] || { echo "not exactly once: $s" >&2; return 1; }
+    [ "$(grep -cxF -- "$s" <<<"$block")" -eq 1 ] || { echo "not a line of the Logging block: $s" >&2; return 1; }
+  done
+  _has_all 'Logging' "$(tr -s '[:space:]' ' ' <<<"$block")" "A run's last \`mode\` line names the mode that produced its verdict."
+  # each is the script's own spelling
+  grep -qF '_log "mode delta ($PRESHIP_DELTA_SUMMARY)"' "$script"
+  grep -qF '_log "mode full ($PRESHIP_DELTA_REASON)"' "$script"
+  grep -qF '_log "mode full (delta-check: $PRESHIP_DELTA_CHECK_LINE)"' "$script"
+  grep -qF 'b"delta carried %d/%d criteria, %d/%d findings\n"' "$BATS_TEST_DIRNAME/../scripts/lib/preship-delta-check.py"
+}
+
+@test "#1241 the tier is resolved by one step-model.sh call, whatever the mode" {
+  # One call site: neither a delta dispatch nor its full fall-back resolves a second time.
+  [ "$(grep -oF 'step-model.sh' "$CMD" | wc -l)" -eq 1 ]
+  grep -qF '`bash "${CLAUDE_PLUGIN_ROOT}/scripts/step-model.sh" <project> 17`' "$CMD"
+  _has_all '<INPUTS>' "$(_inputs_delta)" "The tier is resolved once per run, whatever the mode; 5b's full fall-back reuses it."
+}
+
+@test "#1241 the dispatch contract names the delta inputs as paths" {
+  local doc="$BATS_TEST_DIRNAME/../docs/checking-dispatch-contract.md" r3 inputs
+  r3="$(_flat '/^3[.] [*][*]Package inputs as paths/{f=1} /^4[.] /{f=0} f' "$doc")"
+  [ -n "$r3" ] || { echo "no rung 3 in $doc" >&2; return 1; }
+  _has_all 'rung 3' "$r3" 'A delta preship (a project with `[project.<name>.preship] delta = true`) names `.preship-delta` and the bound report as paths and pastes neither.'
+  [ "$(grep -oF '.preship-delta' "$doc" | wc -l)" -eq 1 ]             # one sentence, and rung 3 holds it
+  # The wrapper's <INPUTS> delta supplies the three, only for a delta dispatch, on every dispatch shape.
+  inputs="$(_inputs_delta)"
+  _has_all '<INPUTS>' "$inputs" \
+    'Only when step 2d printed `delta` (#1241), also the line `mode: delta`, the absolute path of `<issue-dir>/.preship-delta`, and the absolute path of the bound report' \
+    "(the last passing run's report: 2d's \`report\` line, under the issue dir)" \
+    "on the rc-2 path the same three go in the skill's args, and an inline run reads the same three."
+  [ "$(grep -oF 'mode: delta' "$CMD" | wc -l)" -eq 1 ]                 # named under that condition only
+  # They are the three the agent and the fork prompt wait for, under the names used there.
+  grep -qF 'Only when your dispatch prompt says `mode: delta`' "$AGENT"
+  grep -qF '`[project.<name>.preship] delta = true`' "$AGENT"
+  _has_all 'core-preship' "$(tr -s '[:space:]' ' ' < "$SKILL/SKILL.md")" \
+    "passes \`mode: delta\` with the path of \`.preship-delta\` and the path of the bound report (the last passing run's report)"
+}
+
+@test "#1241 re-verifying after ship: the re-run is a delta run when mode says so, and the recipes before it do not change" {
+  local t
+  t="$(_flat '/^## Re-verifying after ship$/{f=1; next} /^## /{f=0} f' "$CMD")"
+  [ -n "$t" ]
+  _has_all 'Re-verifying after ship' "$t" \
+    "With \`[project.<name>.preship] delta = true\` (#1241), that preship is a delta run when step 2d's \`mode\` says so; the recipes before it (\`run-suite.sh\`, \`evidence-stamp.sh\`, \`rebaseline.sh\`, push) do not change." \
+    're-run `scripts/run-suite.sh` and `scripts/evidence-stamp.sh` (`commands/review.md` 6a), push, then preship.' \
+    'run `scripts/rebaseline.sh` first, then the same pair, push, then preship.'
+}
