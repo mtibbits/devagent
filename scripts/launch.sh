@@ -5,7 +5,9 @@
 # on that machine (the start mode, at the end of this file). #1155: with no host,
 # every machine is asked first, read-only, whether it has the issue, and the start
 # runs on the one that does; with a host, the ask still refuses when another
-# machine has it.
+# machine has it. #1156: the issue's `platform` key in this machine's WBS.md is
+# read first, before any connection, and the chosen machine is refused when its
+# answered platform (its cleaned `uname -s`) is not the one the key names.
 #
 #   usage: launch.sh --list | --watch [SECS] | <project> <issue> [<host>]
 #                                                 (-h | --help prints the usage block)
@@ -21,7 +23,10 @@
 # not on PATH, or python3 has no TOML parser; 130/143 interrupted (INT/TERM). The
 # start mode adds 6 the target is unusable, 7 the target refuses for its state, 8
 # the start failed (scripts/lib/launch_start.py holds every start message); #1155's
-# ask refuses 6 when a missing answer decided it and 7 when the answers did. Exit 1
+# ask refuses 6 when a missing answer decided it and 7 when the answers did. #1156:
+# 2 also covers this machine's WBS.md refusing the issue's platform (two or more
+# platforms, a malformed value, rows that disagree, unreadable), 7 a chosen machine
+# of another platform, 6 one that does not report its platform. Exit 1
 # is never chosen: it is what a crash looks like, so there is no die, and every
 # fallible command has an explicit exit. The [hosts] rules and their messages live in
 # scripts/lib/hosts.py, the table in scripts/lib/launch_table.py.
@@ -228,13 +233,14 @@ refuse_arg() {
   exit 2
 }
 
-# ask_all <project> <n> <issue-id> <host|-> — #1155: ask every machine at once,
-# each bounded by A (+2), whether it has the issue (launch-target.sh --ask: it
-# writes and starts nothing), then let launch_start.py where decide. A refusal
-# exits 6 or 7; a go-ahead prints its lines and sets ASK_IDX. A [hosts] entry with
-# no ssh is never contacted.
+# ask_all <project> <n> <issue-id> <host|-> <need|-> — #1155: ask every machine at
+# once, each bounded by A (+2), whether it has the issue (launch-target.sh --ask: it
+# writes and starts nothing), then let launch_start.py where decide, refusing a
+# chosen machine whose platform is not <need> (#1156). A refusal exits 6 or 7; a
+# go-ahead prints its lines and sets ASK_IDX. A [hosts] entry with no ssh is never
+# contacted.
 ask_all() {
-  local project="$1" n="$2" issue_id="$3" named="$4" i rc A=20 dir
+  local project="$1" n="$2" issue_id="$3" named="$4" need="$5" i rc A=20 dir
   dir="$DRAW_TMP/ask"
   mkdir "$dir" || exit 5
   printf '%s\n' "$HOSTS_RECORDS" > "$dir/hosts.tsv" || exit 5
@@ -246,7 +252,7 @@ ask_all() {
   fan_out "$dir" "$A" "$HOSTS_REMOTE_CMD" \
     timeout -k 2 "$A" bash "$PLUGIN_ROOT/scripts/launch-target.sh" --ask "$project" "$n" "$A"
   # The go-ahead lines are printed only once the chosen index has been read.
-  python3 "$START_PY" where "$dir" "$project" "$n" "$issue_id" "$named" "$A" \
+  python3 "$START_PY" where "$dir" "$project" "$n" "$issue_id" "$named" "$A" "$need" \
     >"$dir/where.out" || { rc=$?; cat "$dir/where.out"; exit "$rc"; }
   ASK_IDX="$(cat "$dir/where.idx")" \
     || { echo "launch: cannot read the chosen machine from $dir/where.idx" >&2; exit 5; }
@@ -265,6 +271,7 @@ ask_all() {
 # leaves 15 s for ssh and the locator.
 start() {
   local project="$1" n="$2" host="${3:-}" i idx="" mode dest rc v T=75 B=90 pid issue_id
+  local backend="" repo="" devdoc="" wbs=- need=- plat
   (( $# < 3 )) || [[ -n "$host" ]] || refuse_arg "the host must not be empty; leave it out to ask every machine"
   [[ "$project" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] \
     || refuse_arg "project '$project' must match [A-Za-z0-9][A-Za-z0-9._-]{0,63}"
@@ -273,6 +280,10 @@ start() {
   for i in backend repo dir_prefix; do
     v="$(config_get_project_field "$project" "issue_source.$i" 2>/dev/null)" || v=""
     [[ -n "$v" ]] || refuse_arg "project '$project' has no origin issue source (issue_source.backend, .repo and .dir_prefix) in this machine's config.toml"
+    case "$i" in
+      backend) backend="$v" ;;
+      repo) repo="$v" ;;
+    esac
   done
   issue_id="$v$n"   # v holds dir_prefix, the loop's last key
   [[ "$n" =~ ^[1-9][0-9]{0,9}$ ]] || refuse_arg "the issue must be a positive whole number (got '$n')"
@@ -286,8 +297,30 @@ start() {
       || refuse_arg "[hosts.$host] has no ssh, so it cannot be reached from here"
   fi
 
+  # #1156: the issue's platform, from this machine's WBS.md, before any connection.
+  # devdoc_dir is read as launch-target.sh reads it: unset (1) is a warning, any
+  # other failure refuses.
+  rc=0
+  devdoc="$(config_get_project_field "$project" devdoc_dir 2>/dev/null)" || rc=$?
+  if (( rc > 1 )); then
+    printf "launch: devdoc_dir for %s cannot be read on this machine, so nothing was started; %s's platform cannot be checked\n" \
+      "$project" "$issue_id" >&2
+    exit 2
+  fi
+  (( rc != 0 )) || [[ -z "$devdoc" ]] || wbs="${devdoc%/}/WBS.md"
+  plat="$(env LAUNCH_WBS_ORIGIN_BACKEND="$backend" LAUNCH_WBS_ORIGIN_REPO="$repo" \
+    LAUNCH_WBS_ORIGIN_PREFIX="$v" python3 "$START_PY" platform "$wbs" "$project" "$issue_id")" \
+    || exit "$?"
+  plat="${plat%$'\r'}"   # a native Windows python's line ending
+  case "$plat" in
+    any) ;;
+    "need "*) need="${plat#need }" ;;
+    "warn "*) printf 'launch: warning: %s\n' "${plat#warn }" ;;
+    *) echo "launch: the issue's platform check gave no answer" >&2; exit 5 ;;
+  esac
+
   DRAW_TMP="$(mktemp -d)" || { echo "launch: cannot create a temporary directory" >&2; exit 5; }
-  ask_all "$project" "$n" "$issue_id" "${host:--}"
+  ask_all "$project" "$n" "$issue_id" "${host:--}" "$need"
   idx="$ASK_IDX"
   host="${HOSTS_NAMES[$idx]}"
   mode="${HOSTS_MODES[$idx]}" dest="${HOSTS_DESTS[$idx]}"
