@@ -547,6 +547,7 @@ declare -gA HELPER_ARGV=(
   [run-suite]="wid %s" [spike]="create wid %s" [wbs-estimate]="confirm wid %s"
   [born-red]="wid %s" [record-scope]="wid %s" [transition-draft-start]="wid %s"
   [redraft]="wid %s"
+  [review-wave]="wid %s range"
 )
 
 @test "the helper scripts refuse a bare number and write nothing" {
@@ -557,7 +558,7 @@ declare -gA HELPER_ARGV=(
     | xargs -n1 basename | sed 's/\.sh$//' | sort)"
   want="$( { _points | grep -vxE "$(echo $PT_READERS depends | tr ' ' '|')"; printf '%s\n' "${!HELPER_ARGV[@]}"; echo sync; } | sort)"
   [ "$derived" = "$want" ] || { diff <(echo "$want") <(echo "$derived") >&2; false; }
-  [ "$(echo "$want" | wc -l)" -eq 34 ]   # 13 converted + 20 helpers + sync
+  [ "$(echo "$want" | wc -l)" -eq 35 ]   # 13 converted + 21 helpers + sync
   _snap
   h0="$(_hash)"
   for s in $(printf '%s\n' "${!HELPER_ARGV[@]}" | sort); do
@@ -571,7 +572,7 @@ declare -gA HELPER_ARGV=(
     n=$((n + 1))
   done
   [ -z "$bad" ] || { echo "rows:$bad" >&2; false; }
-  [ "$n" -eq 20 ]
+  [ "$n" -eq 21 ]
 }
 
 # _no_stuck: no STUCK under the devdoc, and state/watchdog holds at most the
