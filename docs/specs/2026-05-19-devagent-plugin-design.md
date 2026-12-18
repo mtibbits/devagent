@@ -442,9 +442,10 @@ config, `devdoc_dir`, state file and the cleanup row of the issue's checklist, a
 and starts nothing (not even on Windows, which it answers). Its one line carries
 `"mode": "ask"`:
 `{"v": 1, "mode": "ask", "result": "asked", "code": 0, "reason": "asked", "project",
-"issue", "places": [...], "checklist": "none|open|finished"}`, where `places` lists, in
+"issue", "places": [...], "checklist": "none|open|finished", "os"}`, where `places` lists, in
 the order `active`, `parked`, `context`, `pulled`, each state-file place that names the
-issue. Its refusals (`config`, `not-configured`, `no-origin`, `bad-issue-id`,
+issue, and `os` (#1156) is the target's `uname -s` cleaned by `platform.sh`'s
+`_platform_token` (`(unknown)` when empty or failed). Its refusals (`config`, `not-configured`, `no-origin`, `bad-issue-id`,
 `state-unreadable`) carry `"mode": "ask"` too. The launcher applies the rule itself: a
 machine has the issue when `places` is not empty and `checklist` is `open`. A #1154
 target, given the four words, answers a v1 `config` line with no `mode` key, which the
@@ -452,7 +453,13 @@ launcher reads as "too old to answer" (no answer), as it does an answer with `v`
 1; `render` never accepts an `asked` line as a start. `launch_start.py where` decides:
 start on the one machine that has the issue; else refuse 7 when the answers decided it
 (two or more have it, another machine than the named one has it, or none has it and no
-host was named) or 6 when a missing answer did.
+host was named) or 6 when a missing answer did. #1156: before any connection the
+launcher reads the issue's `platform` key (§13.1) from its own `WBS.md`, refusing (2) two
+or more platforms, a malformed value, rows that disagree or an unreadable file, and
+warning on stdout when `devdoc_dir`, `WBS.md` or a row naming the issue is missing; with
+a platform, `where` then refuses the machine it chose when that machine's `os` maps to
+another platform or to none (7), or when its answer carries no `os` (6), before any
+start is sent.
 
 ### 3.3 Per-project state (`~/.claude/devagent/state/<project>.toml`)
 
@@ -6941,10 +6948,14 @@ stray copy of an issue field. The values are not the evidence stamp's
 `uname -s` values (`platform: os=...`, `scripts/lib/platform.sh`): the
 stamp records where a suite ran and this key where an issue must run, and
 `os=Linux` maps to `linux`, `os=Darwin` to `macos`, and `os=MINGW*`,
-`MSYS*` or `CYGWIN*` to `windows`. devagent never acts on the value:
-`meta` keeps it as written, the portfolio publishes it there and reports
-nothing for a malformed one, and a reader such as a worker queue decides
-its use. A value that is not one of the three, or a list that is empty,
+`MSYS*` or `CYGWIN*` to `windows`; `uname_platform` in
+`scripts/lib/wbs-parser.py`, beside `platform_value`, is the full mapping's
+Python home; the bash Windows checks keep their own `case`, and
+`launch-target.sh`'s is pinned to it by a parity test. `/devagent:launch` reads `platform` from the launching machine's
+`WBS.md` and refuses a launch on a machine it excludes (#1156; §3.2); nothing
+else in devagent acts on it. `meta` keeps the value as written, the portfolio
+publishes it there and reports nothing for a malformed one, and any other
+reader, such as a worker queue, decides its own use. A value that is not one of the three, or a list that is empty,
 repeats a value or holds another value, is a node parse warning that
 `wbs show` prints once (`wbs update` and `wbs order` neither check nor
 print it):

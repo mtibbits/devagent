@@ -30,6 +30,7 @@ stub_hostname() {
 }
 
 # stub_uname <sysname> — `uname`, `uname -s` and `uname -n` answer for <sysname>.
+# `stub_uname ""` prints an empty line for `uname -s` (#1156 reads it as `(unknown)`).
 stub_uname() {
   cat > "$STUBBIN/uname" <<EOF
 #!/usr/bin/env bash
@@ -38,6 +39,15 @@ case "\${1:-}" in
   *) printf '%s\n' $(printf '%q' "$1") ;;
 esac
 EOF
+  chmod +x "$STUBBIN/uname"
+}
+
+# stub_uname_fail — `uname` and `uname -s` exit 1 and print nothing; `uname -n` still
+# answers stubnode (#1156).
+stub_uname_fail() {
+  # shellcheck disable=SC2016  # expanded by the stub, not here
+  printf '%s\n' '#!/usr/bin/env bash' 'case "${1:-}" in' '  -n) echo stubnode ;;' \
+    '  *) exit 1 ;;' 'esac' > "$STUBBIN/uname"
   chmod +x "$STUBBIN/uname"
 }
 
@@ -114,6 +124,14 @@ launch_target_setup() {
   TGT_DEVDOC="$BATS_TEST_TMPDIR/devdoc"
   mkdir -p "$TGT_DA/state" "$TGT_SRC" "$TGT_DEVDOC"
   export TGT_HOME TGT_DA TGT_SRC TGT_DEVDOC
+  wbs_row "$TGT_DEVDOC"
+}
+
+# wbs_row <devdoc> [<extra meta>] — <devdoc>/WBS.md holds one row naming Issue-42, on
+# line 3, with no `platform` unless <extra meta> adds one (#1156). launch_target_setup
+# writes the keyless row, so a launch finds its row and prints no warning.
+wbs_row() {
+  printf '# devagent WBS\n\n- [ ] Issue-42 {issue: Issue-42%s}\n' "${2:+, $2}" > "$1/WBS.md"
 }
 
 # stub_ssh_exec <path> — an ssh stand-in that logs its argv as stub_ssh_at does, then
@@ -247,11 +265,14 @@ _fake_install() {
 
 # ---- #1155: the ask --------------------------------------------------------------
 
-# ask_fix <key> <places-json> <none|open|finished> — stub_ssh_at's ask answer for
-# <key>: a locator header and the ask's one line.
+# ask_fix <key> <places-json> <none|open|finished> [<os>] — stub_ssh_at's ask answer
+# for <key>: a locator header and the ask's one line. With <os> the line carries
+# "os":"<os>" (#1156); without it the line has the shape from before #1156.
 ask_fix() {
-  printf 'devagent-launch v1 9.9.9 /fake\n{"v":1,"mode":"ask","result":"asked","code":0,"reason":"asked","project":"devagent","issue":"Issue-42","places":%s,"checklist":"%s"}\n' \
-    "$2" "$3" > "$FIX/$1.ask.out"
+  local os=""
+  [[ $# -lt 4 ]] || os="$(printf ',"os":"%s"' "$4")"
+  printf 'devagent-launch v1 9.9.9 /fake\n{"v":1,"mode":"ask","result":"asked","code":0,"reason":"asked","project":"devagent","issue":"Issue-42","places":%s,"checklist":"%s"%s}\n' \
+    "$2" "$3" "$os" > "$FIX/$1.ask.out"
 }
 
 # start_fix <key> — stub_ssh_at's start answer for <key>: a header and a started line

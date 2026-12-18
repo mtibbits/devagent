@@ -35,7 +35,10 @@ Relay by exit status:
 
 - **0**: print stdout verbatim.
 - **2**: print stderr, then stop. A `--watch` request lands here: the line
-  names the installed script to run in a terminal (see below).
+  names the installed script to run in a terminal (see below). So does an
+  issue whose `WBS.md` row here lists two or more platforms, holds a malformed
+  `platform` or unreadable metadata, or disagrees with another row naming it,
+  or a `WBS.md` that cannot be read (see "The issue's platform").
 - **3** or **4**: print stderr, then stop. The config has a bad `[hosts]` or
   `[launch]` value (3), or is unreadable or not valid TOML (4); see
   `docs/configuration.md`, "Hosts".
@@ -46,12 +49,14 @@ Relay by exit status:
   not configured there or has no origin issue source, devagent's config, state
   file or session list there cannot be read, or the target runs Windows. Also
   when the named machine gave no answer to the ask, or no machine that
-  answered has the issue while some gave none. Print stdout (the ask's lines),
+  answered has the issue while some gave none, or when the issue has a
+  `platform` and the chosen machine is too old to report its platform. Print stdout (the ask's lines),
   then stderr, then stop.
 - **7**: the target refused for its state: a session already sits in the
   project's tree there, or the issue's checklist there is finished. Also when
   two or more machines have the issue, a machine other than the named one has
-  it, or none has it and no host was named. Print stdout (the ask's lines),
+  it, or none has it and no host was named, or when the issue's platform
+  excludes the chosen machine. Print stdout (the ask's lines),
   then stderr, then stop.
 - **8**: the start failed: Claude Code there does not trust the folder,
   `claude --bg` exited with an error, or the new session did not appear in the
@@ -105,7 +110,9 @@ for `<issue>` of `<project>` on the machine that has it, or on `<host>`:
    and `.dir_prefix`), that `<issue>` is a positive whole number, and, when a
    host is given, that `<host>` names this machine or a `[hosts]` entry with
    `ssh`. Each refusal is one line, exit 2 (a wrong argument count also prints
-   the usage block).
+   the usage block). It then reads the issue's `platform` from this machine's
+   `WBS.md` (see "The issue's platform"): a refusal there is exit 2 too, and a
+   missing `devdoc_dir`, `WBS.md` or row prints a warning and goes on.
 2. It asks every machine at once whether it has the issue (see "Which machine
    has the issue"): this machine directly, every `[hosts]` entry with `ssh`
    over the one hardened ssh call, which finds that machine's installed
@@ -231,6 +238,37 @@ have it`, `does not have it (its checklist is finished)`, `does not have it
 (named in <places>, but its checklist is finished)`, `does not have it (named in <places>, but it has no checklist)`,
 or `no answer (<reason>)`. Print these lines for the operator; never run them.
 
+## The issue's platform
+
+An issue's row in `WBS.md` may carry `platform` (#1146): `windows`, `linux` or
+`macos`, or a `[list]` of them. Launch reads it from this machine's `WBS.md`
+(`<devdoc_dir>/WBS.md`), before any connection, and checks it against the
+platform the chosen machine reports in its answer to the ask (its `uname -s`:
+`Linux` is linux, `Darwin` is macos, `MINGW…`, `MSYS…` and `CYGWIN…` are
+windows). Every row that names the issue is read, group rows included.
+
+| What launch finds | What happens |
+|---|---|
+| no `platform` on the row | the launch goes on, unchecked |
+| one platform (`linux` or `[linux]`), and the machine is that platform | the launch goes on |
+| one platform, and the machine is another: `launch: Issue-42 needs windows; nuc is linux, so nothing was started` | exit 7 |
+| one platform, and the machine's `uname -s` is none of the three, empty or failed: `… nuc is not windows, linux or macos (uname -s: FreeBSD), so nothing was started` | exit 7 |
+| one platform, and the machine is too old to report its platform: `… nuc does not report its platform, so nothing was started; update devagent there` | exit 6 |
+| two or more platforms: `launch: Issue-42 needs a run on windows and linux, so nothing was started; run it by hand` | exit 2, nothing asked |
+| a malformed value: `launch: <path> line 3: platform 'Linux' is not windows, linux or macos, or a [list] of distinct ones; nothing was started` | exit 2, nothing asked |
+| a row naming the issue whose metadata cannot be read as written: `launch: <path> line 3: 'macos' has no ':' and is dropped; nothing was started` | exit 2, nothing asked |
+| rows naming the issue that disagree: `launch: rows of <path> that name Issue-42 disagree on platform (lines 3 and 7), so nothing was started; keep one row` | exit 2, nothing asked |
+| `WBS.md` cannot be read (a folder, no permission, not UTF-8): `launch: cannot read <path> (…), so nothing was started; Issue-42's platform cannot be checked` | exit 2, nothing asked |
+| `devdoc_dir` is set here but `config_get` fails reading it: `launch: devdoc_dir for devagent cannot be read on this machine, so nothing was started; Issue-42's platform cannot be checked` | exit 2, nothing asked |
+| no row names the issue: `launch: warning: no row of <path> names Issue-42, so its platform is not checked` | the launch goes on |
+| no `WBS.md`: `launch: warning: no WBS.md at <path>, so Issue-42's platform is not checked` | the launch goes on |
+| `devdoc_dir` is not set here: `launch: warning: devdoc_dir is not set for devagent on this machine, so Issue-42's platform is not checked` | the launch goes on |
+
+The same check applies to a named host and to the holder chosen with no host.
+A refusal starts nothing: at most the read-only asks have run. Nothing from
+`WBS.md` is sent to any machine. There is no flag to skip the check: fix the
+row, or launch on a machine of the right platform.
+
 ## A stale record
 
 When two machines have an issue, one of them holds a stale record: say, the
@@ -251,7 +289,8 @@ finished.
 ## What a target needs
 
 - This devagent or later, installed (an older one is refused, naming its
-  version and path).
+  version and path). When the issue has a `platform`, a machine needs this
+  devagent or later to report its platform; an older one is refused (exit 6).
 - `python3` on the `PATH` of a non-login ssh command (`~/.local/bin` is added).
 - Claude Code with `claude --bg`. The worktree-guard setting was measured on
   2.1.346 to 2.1.348; how an older Claude Code treats it is not recorded.
@@ -313,7 +352,18 @@ finished.
   the session running launch itself (`interactive …`): launch from outside the
   tree, or for another machine. A session working on the project from
   another folder is not seen.
-- Windows targets are refused (exit 6); start a session there by hand.
+- Windows targets are refused (exit 6); start a session there by hand. So an
+  issue whose `platform` is `windows` cannot be launched at all: on Windows it
+  passes the platform check and the Windows refusal stops it.
+- The platform check reads this machine's copy of `WBS.md`: a `platform` added
+  on another machine and not yet pulled here is not seen (#1148).
+- An issue held on a machine of the wrong platform cannot be launched
+  anywhere: the holder is refused, and another machine is refused because the
+  holder has it. Finish it by hand on that machine.
+- A row naming the issue whose metadata the parser cannot read as written
+  (`meta_unreadable`, such as a missing comma) refuses. A missing comma that
+  swallows the `issue` key itself leaves no row naming the issue, so launch
+  warns, names the unreadable line, and goes on unchecked.
 - The variables dropped from the environment are a fixed list, last measured on
   Claude Code 2.1.346 (a Linux background session, and a VS Code extension
   session on Windows). A per-session variable that a newer Claude Code adds

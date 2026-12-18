@@ -143,3 +143,22 @@ _argv_exe() {
   [[ "$stderr" == "launch: local runs Windows, "* ]]
   [ "$(bg_calls)" -eq 0 ]
 }
+
+@test "gitbash: a platform: windows row is read through the native python and matches this machine; the start then refuses Windows (6)" {
+  # #1156: this machine's WBS.md is read by the native python on windows-2025, and
+  # its MINGW uname -s maps to windows, so the platform check passes.
+  launch_target_setup
+  target_project
+  cp "$TGT_DA/config.toml" "$DA_HOME/config.toml"
+  wbs_row "$TGT_DEVDOC" 'platform: windows'
+  stub_hostname lap
+  stub_uname MINGW64_NT-10.0
+  stub_claude_launch
+  printf '[pulled]\n"Issue-42" = true\n' > "$DA_HOME/state/devagent.toml"
+  tgt_checklist " "
+  run --separate-stderr "$LAUNCH" devagent 42 3>&-
+  [ "$status" -eq 6 ]
+  [ "${lines[0]}" = "launch: local has Issue-42 (pulled); launching there" ]
+  [[ "$stderr" == "launch: local runs Windows, "* ]]
+  [ "$(bg_calls)" -eq 0 ]
+}

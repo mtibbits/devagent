@@ -751,7 +751,7 @@ PY
 }
 
 @test "docs: FR-148, the changelog and the spec name the start mode" {
-  run grep -A6 -E '^- FR-148:' "$PLUGIN_ROOT/docs/requirements.md"
+  run grep -A10 -E '^- FR-148:' "$PLUGIN_ROOT/docs/requirements.md"
   [ "$status" -eq 0 ]
   [[ "$output" == *"one session per project per machine"* ]]
   [[ "$output" == *"{refines: SR-12}"* ]]
@@ -769,6 +769,34 @@ PY
   grep -qF 'launch-target.sh' "$spec"
   grep -qF 'launch_start.py' "$spec"
   grep -qF '<project> <issue> [<host>]' "$PLUGIN_ROOT/README.md"
+}
+
+@test "docs: spec §13.1, FR-143, FR-148 and the changelog name launch as the one reader that acts on platform" {
+  # #1156: the "acts on nothing" stance of #1146 is amended in every home.
+  local spec="$PLUGIN_ROOT/docs/specs/2026-05-19-devagent-plugin-design.md" s131
+  s131="$(awk '/^### 13\.1/ { on = 1 } on && /^### 13\.2/ { exit } on' "$spec")"
+  [[ "$s131" == *'/devagent:launch'* ]]
+  [[ "$s131" != *'devagent never acts on the value'* ]]
+  [[ "$s131" == *'uname_platform'* ]]
+  local req="$PLUGIN_ROOT/docs/requirements.md"
+  [[ "$(grep -A8 '^- FR-148:' "$req")" == *platform* ]]
+  [[ "$(grep -A8 '^- FR-150:' "$req")" == *platform* ]]
+  [[ "$(grep -A3 '^- FR-143:' "$req")" == *'/devagent:launch'* ]]
+  [[ "$(grep -A8 'The ask (#1155)' "$spec")" == *'"os"'* ]]
+  local cl; cl="$(changelog_text "$PLUGIN_ROOT")"
+  local flat="${cl//$'\n'/ }" re='- \*\*Added: [^*]*\(#1156\)\.\*\*'
+  [[ "$flat" =~ $re ]]
+}
+
+@test "command doc: the platform section, the relay map and the stated limits" {
+  grep -qx "## The issue's platform" "$DOC_LAUNCH"
+  grep -qF 'run it by hand' "$DOC_LAUNCH"
+  grep -qF 'does not report its platform' "$DOC_LAUNCH"
+  local limits
+  limits="$(awk '/^## Stated limits$/ { on = 1; next } on && /^## / { exit } on' "$DOC_LAUNCH")"
+  [[ "$limits" == *'WBS.md'* ]]
+  [[ "$limits" == *'#1148'* ]]
+  [[ "$limits" == *'Finish it by hand'* ]]
 }
 
 # _plant_install <config-dir> <json> — installed_plugins.json under <config-dir> and a

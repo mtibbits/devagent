@@ -897,6 +897,57 @@ def test_module_docstring_names_platform_api():
     assert model < platform < dep
 
 
+# --- #1156: the `uname -s` mapping -------------------------------------------
+
+@pytest.mark.parametrize("token,want", [
+    ("Linux", "linux"),
+    ("Darwin", "macos"),
+    ("MINGW64_NT-10.0", "windows"),
+    ("MSYS_NT-10.0", "windows"),
+    ("CYGWIN_NT-10.0", "windows"),
+    ("FreeBSD", None),
+], ids=["Linux", "Darwin", "MINGW64", "MSYS", "CYGWIN", "unknown"])
+def test_uname_platform_maps_each_row(token, want):
+    assert wbs_parser.uname_platform(token) == want
+
+
+@pytest.mark.parametrize("token,want", [
+    ("", None), ("(unknown)", None), ("linux", None), ("LINUX", None),
+    ("Linux2", None), ("XMINGW64", None), ("darwin", None),
+    ("MINGW32_NT-6.1", "windows"),
+])
+def test_uname_platform_edges(token, want):
+    assert wbs_parser.uname_platform(token) == want
+
+
+def test_uname_platform_values_are_platform_values():
+    tokens = ["Linux", "Darwin", "MINGW64_NT-10.0", "MSYS_NT-10.0", "CYGWIN_NT-10.0",
+              "FreeBSD", "", "(unknown)", "MINGW32_NT-6.1"]
+    got = {wbs_parser.uname_platform(t) for t in tokens} - {None}
+    assert got == set(wbs_parser.PLATFORM_VALUES)
+
+
+def test_uname_platform_in_module_docstring():
+    doc = " ".join(wbs_parser.__doc__.split())
+    assert "`uname_platform`" in doc
+
+
+_PARITY_TOKENS = ["Linux", "Darwin", "MINGW64_NT-10.0", "MSYS_NT-10.0", "CYGWIN_NT-10.0",
+                  "FreeBSD", "MINGW32_NT-6.1", "linux", "(unknown)", ""]
+
+
+def test_uname_platform_windows_parity_with_launch_target():
+    # The Windows rule launch-target.sh refuses on, copied from its `case` (#1154);
+    # the test also checks that copy is still the one in the script.
+    rule = "MINGW*|MSYS*|CYGWIN*)"
+    assert rule in (REPO / "scripts" / "launch-target.sh").read_text(encoding="utf-8")
+    script = f'case "$1" in {rule} echo w;; *) echo -;; esac'
+    for t in _PARITY_TOKENS:
+        bash = subprocess.run(["bash", "-c", script, "x", t], capture_output=True,
+                              text=True, check=True).stdout.strip()
+        assert (wbs_parser.uname_platform(t) == "windows") == (bash == "w"), t
+
+
 def test_satisfies_objective_h_are_known_meta_keys():
     # #888: known keys, values as written, byte-for-byte round trip.
     text = (

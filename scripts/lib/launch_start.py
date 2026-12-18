@@ -4,12 +4,13 @@
     launch_start.py sanitize <text>
     launch_start.py header <plugin-root>
     launch_start.py result <reason> [key=value ...]
-    launch_start.py ask <project> <issue-id> <state> <glyph|none>
+    launch_start.py ask <project> <issue-id> <state> <glyph|none> <os>
     launch_start.py decide <dir> <project> <n> <issue-id> <state> <glyph|none>
                            <agents-rc> <source_dir> <worktree-root|->
     launch_start.py confirm <dir> <bg-rc> <poll-rc> <more|last>
     launch_start.py render <host> <local|ssh> <dest|-> <rc> <out> <err> <secs>
-    launch_start.py where <dir> <project> <n> <issue-id> <host|-> <secs>
+    launch_start.py where <dir> <project> <n> <issue-id> <host|-> <secs> [<need|->]
+    launch_start.py platform <wbs-path|-> <project> <issue-id>
 
 result prints one D8 line. ask (#1155) prints the ask's one line: the places in
 the state file that name the issue and the checklist's state, or a refusal; it
@@ -22,14 +23,23 @@ launcher's lines for one target answer and exits D7: 0 started (stdout), 2-8
 refused or failed (stderr). where (#1155) reads <dir>/hosts.tsv and each
 machine's ask answer <dir>/<i>.{out,err,rc}, and either writes the chosen
 index to <dir>/where.idx and prints the go-ahead lines (exit 0), or refuses
-(6 when a missing answer decided it, 7 when the answers did; stderr).
+(6 when a missing answer decided it, 7 when the answers did; stderr). With
+<need>, a platform value (#1156), where also refuses a chosen machine whose
+answer's `os` is not that platform (7), or carries no `os` (6), writing no
+where.idx. platform (#1156) reads the issue's `platform` from this machine's
+WBS.md (`-`: devdoc_dir is not set), with the origin source from the env words
+LAUNCH_WBS_ORIGIN_{BACKEND,REPO,PREFIX}; it prints one line, `any`, `need <p>`
+or `warn <text>` (exit 0), or refuses with `launch: <text>` on stderr (exit 2).
 
-Exits: 0; 2 bad argv; 1 a crash. render's and where's own bad argv is 1, never 2, so it
-cannot pass for D7's 2. The decisions are imPlan D4-D9 and Task 1; the
+Exits: 0; 2 bad argv; 1 a crash. render's, where's and platform's own bad argv is 1,
+never 2, so it cannot pass for D7's 2 or platform's refusal. The decisions are imPlan D4-D9 and Task 1; the
 control-character class is hosts.py's sanitize().
 """
 
+import contextlib
+import functools
 import importlib.util
+import io
 import json
 import os
 import re
@@ -53,7 +63,8 @@ _last_line = _table._last_line   # of bytes
 ID_RE = _table.ID_RE
 NO_ID = _table.NO_ID
 
-USAGE = "usage: launch_start.py sanitize|header|result|ask|where|decide|confirm|render ..."
+USAGE = ("usage: launch_start.py sanitize|header|result|ask|where|platform|decide|confirm|"
+         "render ...")
 
 # D8: every reason the target answers, its exit code (D7) and the keys it needs.
 CODES = {
@@ -212,8 +223,10 @@ def first_command(project, n, issue_id, places, glyph):
     return "/devagent:next %s --auto" % project
 
 
-def ask_answer(project, issue_id, state, glyph):
-    """#1155 D3: the ask's answer, from raw facts; the launcher applies has_issue."""
+def ask_answer(project, issue_id, state, glyph, os_token):
+    """#1155 D3: the ask's answer, from raw facts; the launcher applies has_issue.
+    <os_token> is this machine's `uname -s`, cleaned by platform.sh's
+    _platform_token (#1156); a refusal does not carry it."""
     keys = dict(project=project, issue=issue_id, mode="ask")
     try:
         places = state_facts(state, issue_id)
@@ -222,7 +235,8 @@ def ask_answer(project, issue_id, state, glyph):
     return {"v": 1, "mode": "ask", "result": "asked", "code": 0, "reason": "asked",
             "project": project, "issue": issue_id,
             "places": places,
-            "checklist": checklist_state(glyph)}
+            "checklist": checklist_state(glyph),
+            "os": os_token}
 
 
 # ---- the prompt and the argv (D5, D6) ------------------------------------------
@@ -361,6 +375,12 @@ def _shown_output(text):
 
 def _s(x):
     return sanitize(x) if isinstance(x, str) else "?"
+
+
+def _cap(x):
+    """_s, cut to ASK_TEXT_MAX: every machine's text, and every WBS.md text,
+    reaches every launch, so each value stays short."""
+    return _s(x)[:ASK_TEXT_MAX]
 
 
 def _target_outcome(mode, rc, out, err):
@@ -504,8 +524,8 @@ def ask_reading(mode, rc, out, err, secs):
     if v == 1 and answer.get("mode") != "ask":
         return silent("devagent %s at %s there is too old to answer; update devagent there"
                       % (version, path))
-    def cap(key):   # every machine's text reaches every launch: keep each value short
-        return _s(answer.get(key))[:ASK_TEXT_MAX]
+    def cap(key):
+        return _cap(answer.get(key))
 
     detail = cap("detail")
     refused = {
@@ -546,6 +566,11 @@ def _machine_line(name, reading):
     return "  %s: does not have it (named in %s, but %s)" % (name, shown, why)
 
 
+def _machine_lines(machines):
+    """One line per machine, as every where refusal ends."""
+    return "".join(_machine_line(sanitize(m[0]), m[2]) + "\n" for m in machines)
+
+
 def where(machines, project, n, issue_id, named):
     """#1155 D7: (code, stdout, stderr, index or None). <machines> is
     [(name, mode, reading)] in [hosts] order, this machine first; <named> is the
@@ -555,8 +580,7 @@ def where(machines, project, n, issue_id, named):
     silent = [i for i, m in enumerate(machines) if m[2][0] == "silent"]
 
     def refuse(line, code):
-        body = "".join(_machine_line(names[i], m[2]) + "\n" for i, m in enumerate(machines))
-        return code, "", "launch: " + line + "\n" + body, None
+        return code, "", "launch: " + line + "\n" + _machine_lines(machines), None
 
     def places(i):
         return ", ".join(machines[i][2][1][0])
@@ -626,6 +650,117 @@ def _read(path):
         return b""
 
 
+# ---- #1156: the issue's platform in this machine's WBS.md ---------------------
+
+@functools.lru_cache(maxsize=None)
+def _wbs_parser():
+    """wbs-parser.py, loaded on first use only (and once): the target imports
+    this module for every ask, and never reads a WBS."""
+    return _load("_launch_start_wbs_parser", "wbs-parser.py")
+
+
+@functools.lru_cache(maxsize=None)
+def _wbs_modules():
+    """wbs-parser.py and wbs-tracker.py, loaded as _wbs_parser is."""
+    return _wbs_parser(), _load("_launch_start_wbs_tracker", "wbs-tracker.py")
+
+
+def _walk(node):
+    """Every node under <node>, group rows included, in document order."""
+    for child in node.get("children", []):
+        yield child
+        yield from _walk(child)
+
+
+def wbs_platform(wbs, project, issue_id, sources):
+    """#1156 D4/D5: what this machine's WBS.md says about <issue_id>'s platform.
+    ("any",), ("need", <p>), ("warn", <text>) or ("refuse", <text>). <wbs> "-"
+    means devdoc_dir is not set; <sources> are the origin source as
+    wbs-tracker's config_sources reads it. Checks run in D5's order."""
+    if wbs == "-":
+        return ("warn", "devdoc_dir is not set for %s on this machine, so %s's platform is "
+                        "not checked" % (project, issue_id))
+    path = _cap(wbs)
+    try:
+        os.lstat(wbs)
+    except (FileNotFoundError, NotADirectoryError):
+        return ("warn", "no WBS.md at %s, so %s's platform is not checked" % (path, issue_id))
+    except OSError as e:  # EACCES on a parent: unreadable, never missing
+        return _wbs_unreadable(path, e, issue_id)
+    wp, trk = _wbs_modules()
+
+    def read():   # as wbs-parser's parse_file reads, its Windows retry included
+        with open(wbs, encoding="utf-8", newline="") as fh:
+            return fh.read()
+    try:
+        text = wp._retry_windows_share(read) if os.name == "nt" else read()
+    except (OSError, UnicodeDecodeError) as e:
+        return _wbs_unreadable(path, e, issue_id)
+    with contextlib.redirect_stderr(io.StringIO()):  # an unclosed fence's notice
+        tree = wp.parse_text(text, project=project)
+        problems = wp.diagnose_text(text)["meta_problems"]
+    unreadable = {}
+    for line, code, message in problems:
+        if code == wp.META_UNREADABLE:
+            unreadable.setdefault(line, message)
+    resolve = functools.lru_cache(maxsize=None)(lambda iid: trk.parse_leaf(sources, iid))
+    rows = [n for n in _walk(tree)
+            if trk.same_issue(sources, n["meta"].get("issue"), issue_id, resolve)]
+    if not rows:
+        tail = ""
+        if unreadable:
+            tail = " (lines %s have unreadable metadata)" % ", ".join(
+                str(line) for line in sorted(unreadable))
+        return ("warn", "no row of %s names %s, so its platform is not checked%s"
+                % (path, issue_id, tail))
+    values = []
+    for n in rows:   # every row's own problem first, then any disagreement
+        line = n["source_line"]
+        value, warning = wp.platform_value(n["meta"])   # pure: safe before the check
+        problem = unreadable.get(line, warning)
+        if problem is not None:
+            return ("refuse", "%s line %d: %s; nothing was started"
+                    % (path, line, _cap(problem)))
+        values.append(value)
+    first = frozenset(values[0] or ())
+    for n, value in zip(rows[1:], values[1:]):
+        if frozenset(value or ()) != first:
+            return ("refuse", "rows of %s that name %s disagree on platform (lines %d and %d), "
+                              "so nothing was started; keep one row"
+                    % (path, issue_id, rows[0]["source_line"], n["source_line"]))
+    value = values[0]
+    if value is None:
+        return ("any",)
+    if len(value) == 1:
+        return ("need", value[0])
+    return ("refuse", "%s needs a run on %s, so nothing was started; run it by hand"
+            % (issue_id, _and(value)))
+
+
+def platform_refusal(issue_id, need, name, os_value):
+    """#1156 D5's after-ask rows: None when the chosen machine's `os` (its cleaned
+    `uname -s`, None when its answer carries none) maps to <need>, else (code,
+    text): 7 for another platform or a token outside the mapping, 6 for no `os`."""
+    h = sanitize(name)
+    if not isinstance(os_value, str):
+        return (6, "%s needs %s; %s does not report its platform, so nothing was started; "
+                   "update devagent there" % (issue_id, need, h))
+    got = _wbs_parser().uname_platform(os_value)
+    if got == need:
+        return None
+    if got is None:
+        return (7, "%s needs %s; %s is not windows, linux or macos (uname -s: %s), so nothing "
+                   "was started" % (issue_id, need, h, _cap(os_value) or "(unknown)"))
+    return (7, "%s needs %s; %s is %s, so nothing was started" % (issue_id, need, h, got))
+
+
+def _wbs_unreadable(path, e, issue_id):
+    why = "not UTF-8" if isinstance(e, UnicodeDecodeError) else (
+        getattr(e, "strerror", None) or type(e).__name__)
+    return ("refuse", "cannot read %s (%s), so nothing was started; %s's platform cannot "
+                      "be checked" % (path, _cap(why), issue_id))
+
+
 def _print(answer):
     sys.stdout.write(json.dumps(answer, ensure_ascii=True) + "\n")
 
@@ -656,11 +791,13 @@ def main(argv):
         return code
     if cmd == "where":
         # A bad where argv is a crash (1), as render's is.
-        if (len(argv) != 7 or not re.fullmatch(r"[1-9][0-9]{0,9}", argv[3])
-                or not re.fullmatch(r"[0-9]{1,4}", argv[6])):
+        need = argv[7] if len(argv) == 8 else "-"
+        if (len(argv) not in (7, 8) or not re.fullmatch(r"[1-9][0-9]{0,9}", argv[3])
+                or not re.fullmatch(r"[0-9]{1,4}", argv[6])
+                or (need != "-" and need not in _wbs_parser().PLATFORM_VALUES)):
             print(USAGE, file=sys.stderr)
             return 1
-        d, project, n, issue_id, host, secs = argv[1:]
+        d, project, n, issue_id, host, secs = argv[1:7]
         hosts, results = _table._load_dir(d)
         # No answer files (no ssh, or an unreadable .rc) reads as a crash, exit 1.
         machines = [(name, mode, ask_reading(mode, *(r or (1, b"", b"")), int(secs)))
@@ -668,6 +805,15 @@ def main(argv):
         code, o, e, index = where(machines, project, n, issue_id,
                                   None if host == "-" else host)
         if code == 0:
+            if need != "-":
+                # #1156: the chosen machine's platform, from its own answer.
+                name, mode, _dest = hosts[index]
+                answer = _target_outcome(mode, *results[index])[3] if results[index] else None
+                os_value = answer.get("os") if isinstance(answer, dict) else None
+                refused = platform_refusal(issue_id, need, name, os_value)
+                if refused is not None:
+                    sys.stderr.write("launch: %s\n%s" % (refused[1], _machine_lines(machines)))
+                    return refused[0]
             # Bytes, never text mode: a native Windows python would write CRLF.
             # Written before any line, so a failed write prints no go-ahead.
             with open(os.path.join(d, "where.idx"), "wb") as fh:
@@ -675,6 +821,19 @@ def main(argv):
         sys.stdout.write(o)
         sys.stderr.write(e)
         return code
+    if cmd == "platform":
+        # A bad platform argv is a crash (1), never its refusal's 2.
+        if len(argv) != 4:
+            print(USAGE, file=sys.stderr)
+            return 1
+        _wp, trk = _wbs_modules()
+        got = wbs_platform(argv[1], argv[2], argv[3],
+                           trk.config_sources(os.environ, "LAUNCH_WBS"))
+        if got[0] == "refuse":
+            sys.stderr.write("launch: %s\n" % got[1])
+            return 2
+        sys.stdout.write(" ".join(got) + "\n")
+        return 0
     if cmd == "header" and len(argv) == 2:
         sys.stdout.write(header(argv[1]) + "\n")
         return 0
@@ -685,9 +844,10 @@ def main(argv):
         keys = dict(a.split("=", 1) for a in argv[2:] if "=" in a)
         _print(result(argv[1], **keys))
         return 0
-    if cmd == "ask" and len(argv) == 5:
-        project, issue_id, state, glyph = argv[1:]
-        _print(ask_answer(project, issue_id, state, None if glyph == "none" else glyph))
+    if cmd == "ask" and len(argv) == 6:
+        project, issue_id, state, glyph, os_token = argv[1:]
+        _print(ask_answer(project, issue_id, state, None if glyph == "none" else glyph,
+                          os_token))
         return 0
     if cmd == "decide" and len(argv) == 10:
         d, project, n, issue_id, state, glyph, agents_rc, src, wt = argv[1:]

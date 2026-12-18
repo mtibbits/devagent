@@ -592,7 +592,8 @@ tracker.
   `<project>:<issue>`. {refines: SR-9}
 - FR-143: devagent keeps a `WBS.md` node's `platform` key as written,
   warns when its value is not `windows`, `linux` or `macos` or a list of
-  distinct ones, and makes no workflow decision from it. {refines: SR-9}
+  distinct ones, and makes no workflow decision from it except
+  `/devagent:launch`'s refusal (FR-148, FR-150). {refines: SR-9}
 - FR-70: devagent's status report covers the time since the last pin in a
   dated file under the devdoc's `StatusReports/`, lists work done, stuck,
   idle and poorly scoped issues, failed red-teams, dispatch-lint rejects, a
@@ -696,12 +697,17 @@ tracker.
   pick the first command, keeps one session per project per machine by
   refusing when a session already sits in the project's tree there, carries
   none of the launching session's identity into the new one, and prints the
-  new session's id and how to attach to it. {refines: SR-12}
+  new session's id and how to attach to it. Before starting, it refuses a
+  machine whose platform the issue's `platform` key in the launching machine's
+  `WBS.md` excludes, and an issue whose key gives two or more platforms or a
+  malformed value. {refines: SR-12}
 - FR-150: devagent launches an issue with no machine named on the one machine
   whose state has it, asking every machine read-only, and refuses, naming each
   machine and its entries, when two or more have it, when none has it, or when
   a machine that could not answer may; with a machine named it refuses when
-  another machine has the issue. {refines: SR-12}
+  another machine has the issue. It refuses the holding machine, as FR-148
+  does a named one, when the issue's `platform` key in the launching machine's
+  `WBS.md` excludes its platform. {refines: SR-12}
 
 ### Gates, trust and unattended callers
 
