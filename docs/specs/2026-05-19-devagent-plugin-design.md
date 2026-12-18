@@ -4787,6 +4787,11 @@ identity, never string comparison), which is unchanged and governs scripts until
   above, so the Windows spellings listed there are in scope (#950); DCO is this
   operator's per-project policy, not universal. A signed `git commit -s` outside
   commit.sh is ALLOWED (ship.sh's #148 recovery path); `-S` gpg-sign is NOT a DCO sign-off.
+  It reads the raw hook input first and allows at once when the word `commit` appears
+  nowhere in it (a JSON NUL escape also takes the full path), so a command that spells
+  `commit` only through JSON escapes of its letters, such as `\u0063ommit`, is allowed
+  (#1073), an instance of the string-match gap above. A multi-line command is matched
+  line by line, as before.
 - `session-rehydrate.sh` (`session_rehydrate`, #456) — **SessionStart** (matchers
   `startup|resume|clear`; `compact` EXCLUDED — compaction already carries a summary).
   A NON-guard hook: prints where.sh's one-screen "active issue + last/next step" as

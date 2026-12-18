@@ -311,6 +311,7 @@ out.write(b".")
   local LC_ALL=C IFS=' '
   hdr=${out%%$'\n'*}
   case $hdr in '' | *[!0-9\ ]*) return 0 ;; esac
+  # shellcheck disable=SC2206  # digits and spaces only (checked above); IFS is a space
   local -a lens=($hdr)
   [ "${#lens[@]}" -eq "$#" ] || return 0
   end=${#hdr}; off=$((end + 1))
