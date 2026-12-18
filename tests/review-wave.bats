@@ -486,7 +486,7 @@ Q
   local m1; m1="$(_rh redmr 1)"
   _pass
   _ok "wave: pass over review run 1, redmr run 1; fixes none"
-  _next done
+  _next 'done'
   # The same, with a commit in the pass.
   _ckw
   _wave1 0
@@ -550,7 +550,7 @@ Q
   _wave1 0
   _rec redmr 0
   _pass
-  _next done
+  _next 'done'
   _rec redmr 1 "final suite red (bats notok=1, pytest failed=0 errors=0)"
   _next 'triage review run none, redmr run 2'
 }
@@ -719,7 +719,7 @@ _adopt1() {
   _next 'triage review run none, redmr run 2'
   _pass
   _ok 'wave: pass over review run none, redmr run 2; fixes none'
-  _next done
+  _next 'done'
   run --separate-stderr "$PLUGIN_ROOT/scripts/preship-preflight.sh" reports toy Issue-7 "$D"
   [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
   [[ "$output" == *"$TODAY-review-run1.md"* ]]
