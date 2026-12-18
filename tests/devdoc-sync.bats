@@ -628,7 +628,7 @@ _release() { : > "$BATS_TEST_TMPDIR/stop-$1"; wait "$HOLD_PID" || true; }   # by
     # >= 2, so more overhead only makes the budget skip more certain; a bigger budget
     # or a shorter sleep lets the push start (#1294)
     o="$(git -C "$SYNC_ORIGIN" rev-parse refs/heads/main)"
-    DEVAGENT_GIT="$(sync_git_wrapper "$R/b/w" slow:ls-remote=2.2)"
+    DEVAGENT_GIT="$(sync_git_wrapper "$R/b/w" slow:ls-remote=2.5)"   # 2.5, not 2.2: a wall-clock step back of up to ~0.5 s still leaves under 1 s (#1294)
     w0="${EPOCHREALTIME:-}"; w0="${w0//[.,]/}"; m0=""
     if [ -r /proc/uptime ]; then read -r m0 _ < /proc/uptime || m0=""; fi
     sr=0; sync_run "$SYNC_B_DOC" Issue-7 3 || sr=$?
