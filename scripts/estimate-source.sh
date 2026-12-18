@@ -21,6 +21,8 @@ source "$PLUGIN_ROOT/scripts/lib/io.sh"
 # shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/config.sh"
 # shellcheck source=/dev/null
+source "$PLUGIN_ROOT/scripts/lib/state.sh"
+# shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/quarantine.sh"
 
 _usage() {
@@ -34,8 +36,10 @@ case "${1:-}" in
   --project)
     [ "$#" -eq 4 ] || _usage
     project="$2"; issue="$3"; key="$4"
-    [[ "$issue" =~ ^[A-Za-z0-9._-]+$ ]] || _usage "bad issue id '$issue'"
-    # Resolved outside a `$( )` death: the failure is this script's exit 3.
+    _state_issue_id_ok "$issue" || _usage "bad issue id '$issue'"
+    # Resolved outside a `$( )` death: the failure is this script's exit 3. Not
+    # issue_dir_for: under `||` its inner set -e is off and a failed lookup
+    # still prints `/<issue>`.
     devdoc="$(project_devdoc_dir "$project")" || exit 3
     issue_dir="${devdoc%/}/$issue"
     ;;
@@ -50,6 +54,4 @@ case "$key" in est|tok) ;; *) _usage "key '$key' is not est or tok" ;; esac
 
 flags=()
 quarantine_marked "$issue_dir" && flags=(--quarantined)
-rc=0
-python3 "$PLUGIN_ROOT/scripts/lib/estimate-source.py" --issue-dir "$issue_dir" ${flags[@]+"${flags[@]}"} "$key" || rc=$?
-exit "$rc"
+exec python3 "$PLUGIN_ROOT/scripts/lib/estimate-source.py" --issue-dir "$issue_dir" ${flags[@]+"${flags[@]}"} "$key"

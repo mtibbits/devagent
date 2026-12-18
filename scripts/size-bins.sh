@@ -64,15 +64,10 @@ elif [ "$have_project" -eq 1 ]; then
   # Resolved outside a `$( )` death: the failure is this script's exit 1.
   devdoc="$(project_devdoc_dir "$project")" || exit 1
 elif [ "$have_issue_dir" -eq 1 ]; then
-  if [ ! -d "$issue_dir" ]; then
-    printf 'size-bins.sh: the issue dir %s is not a directory\n' "$issue_dir" >&2
-    exit 1
-  fi
+  [ -d "$issue_dir" ] || die "the issue dir $issue_dir is not a directory"
   devdoc="$(cd "$issue_dir/.." && pwd)"
 else
   _usage "one of --project or --issue-dir is required"
 fi
 
-rc=0
-python3 "$PLUGIN_ROOT/scripts/lib/size-bins.py" "$mode" --devdoc "$devdoc" -- ${rest[@]+"${rest[@]}"} || rc=$?
-exit "$rc"
+exec python3 "$PLUGIN_ROOT/scripts/lib/size-bins.py" "$mode" --devdoc "$devdoc" -- ${rest[@]+"${rest[@]}"}

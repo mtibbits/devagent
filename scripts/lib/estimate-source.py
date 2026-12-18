@@ -41,7 +41,6 @@ import json
 import os
 import re
 import sys
-from decimal import Context, Decimal
 from pathlib import Path
 
 SCHEMA = 1
@@ -52,7 +51,6 @@ ESTIMATES_SCALE_FROM = "2026-11-09"
 ESTIMATES_NAME_RE = re.compile(r"estimates-([0-9]{4}-[0-9]{2}-[0-9]{2})-[^/]*\.md")
 ISSUE_NUMBER_RE = re.compile(r"Issue-([0-9]+)")
 BARE_HOURS_RE = re.compile(r"[0-9]+(?:\.[0-9]+)?(?:-[0-9]+(?:\.[0-9]+)?)?")
-_MID_CONTEXT = Context(prec=28)
 
 
 def _load(name: str, filename: str):
@@ -77,10 +75,7 @@ except BaseException as exc:  # reported as exit 4 by main(); a library import r
 
 def _result(key, status, source=None, path=None, line=None, cls="absent", raw=None,
             low=None, high=None) -> dict:
-    mid = None
-    if status == "value":
-        total = _MID_CONTEXT.add(Decimal(str(low)), Decimal(str(high)))
-        mid = wbs_parser.est_num(_MID_CONTEXT.divide(total, Decimal(2)))
+    mid = wbs_parser.est_num(plan_estimate.mid(low, high)) if status == "value" else None
     return {"schema": SCHEMA, "key": key, "status": status, "source": source,
             "path": None if path is None else str(path), "line": line, "class": cls,
             "raw": raw, "low": low, "high": high, "mid": mid}
@@ -147,7 +142,7 @@ def _cells(line: str) -> list:
 def _row_in(text: str, number: str):
     """(line number, hours cell) of the first row for `#<number>` in a
     qualifying table, or None."""
-    hours_at = None  # the hours column of the table being read, or None
+    hours_at = None
     in_table = False
     for lineno, line in enumerate(text.split("\n"), 1):
         line = line[:-1] if line.endswith("\r") else line
@@ -171,7 +166,7 @@ def _row_in(text: str, number: str):
 def _from_estimates(devdoc, issue, key):
     m = ISSUE_NUMBER_RE.fullmatch(issue)
     if m is None:
-        return "unsupported-id"
+        return _result(key, "unevaluated", cls="unsupported-id")
     number = str(int(m.group(1)))
     found = []
     for name in os.listdir(devdoc):
@@ -198,13 +193,11 @@ def read_source(issue_dir, devdoc, issue: str, key: str) -> dict:
     """The issue's `key` estimate from the first source carrying it."""
     if key not in KEYS:
         raise ValueError(f"estimate-source: key '{key}' is not est or tok")
-    for found in (_from_plan(issue_dir, key), _from_wbs(devdoc, issue, key)):
-        if found is not None:
-            return found
+    sources = [lambda: _from_plan(issue_dir, key), lambda: _from_wbs(devdoc, issue, key)]
     if key == "est":
-        found = _from_estimates(devdoc, issue, key)
-        if found == "unsupported-id":
-            return _result(key, "unevaluated", cls="unsupported-id")
+        sources.append(lambda: _from_estimates(devdoc, issue, key))
+    for source in sources:
+        found = source()
         if found is not None:
             return found
     return _result(key, "unevaluated")

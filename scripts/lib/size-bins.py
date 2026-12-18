@@ -38,8 +38,6 @@ from pathlib import Path
 
 OVERRIDE_NAME = "size-bins.toml"
 BINS = ("production", "tests", "docs", "other")
-# The scope line's key for each bin (plan-estimate.py's BIN_KEYS order).
-BIN_KEYS = {"production": "prod", "tests": "tests", "docs": "docs", "other": "other"}
 MAX_ENTRIES = 500
 MAX_PATTERN = 200
 NAME_CUT = 40
@@ -65,12 +63,11 @@ def _load(name: str, filename: str):
 
 try:
     _toml = _load("_size_bins_toml", "_toml.py")
-    plan_estimate = _load("_size_bins_plan_estimate", "plan-estimate.py")
     _LOAD_ERROR: BaseException | None = None
 except BaseException as exc:  # reported as exit 4 by main(); a library import raises
     if __name__ != "__main__":
         raise
-    _toml = plan_estimate = None
+    _toml = None
     _LOAD_ERROR = exc
 
 
@@ -78,7 +75,6 @@ class Malformed(Exception):
     """The override file is malformed; `detail` is the message's last part."""
     def __init__(self, path, detail: str):
         super().__init__(f"size-bins.toml is malformed: {path}: {detail}")
-        self.path = path
         self.detail = detail
 
 
@@ -198,6 +194,10 @@ def _range(lo: int, hi: int) -> str:
 def total(listing: str, rules) -> str:
     """The four bins' totals for a `<N|N-M> <path>` listing, in the scope
     line's form. Blank lines and lines starting `#` are skipped."""
+    # Loaded here, not at import: only `total` needs it, and `check` runs on
+    # every doctor pass.
+    plan_estimate = _load("_size_bins_plan_estimate", "plan-estimate.py")
+    keys = dict(zip(BINS, plan_estimate.BIN_KEYS))
     sums = {kind: [0, 0] for kind in BINS}
     for lineno, line in enumerate(listing.split("\n"), 1):
         line = line[:-1] if line.endswith("\r") else line
@@ -210,7 +210,7 @@ def total(listing: str, rules) -> str:
         kind, _rule = classify(m.group("path"), rules)
         sums[kind][0] += value["low"]
         sums[kind][1] += value["high"]
-    return ", ".join(f"{BIN_KEYS[k]}: {_range(*sums[k])}" for k in BINS)
+    return ", ".join(f"{keys[k]}: {_range(*sums[k])}" for k in BINS)
 
 
 def _out(text: str, stream) -> None:

@@ -252,13 +252,18 @@ def classify_lines(value) -> dict:
     return out
 
 
+def mid(low, high) -> Decimal:
+    """The exact midpoint of two bounds."""
+    lo, hi = Decimal(str(low)), Decimal(str(high))
+    return _MID_CONTEXT.divide(_MID_CONTEXT.add(lo, hi), Decimal(2))
+
+
 def mid_text(low, high) -> str:
     """The midpoint of two bounds as text: `625`, `6.5`, `7.25` (no exponent)."""
-    lo, hi = Decimal(str(low)), Decimal(str(high))
-    mid = _MID_CONTEXT.divide(_MID_CONTEXT.add(lo, hi), Decimal(2))
-    if mid == mid.to_integral_value():
-        return str(int(mid))
-    return format(mid.normalize(_MID_CONTEXT), "f")
+    m = mid(low, high)
+    if m == m.to_integral_value():
+        return str(int(m))
+    return format(m.normalize(_MID_CONTEXT), "f")
 
 
 def size_check(result: dict) -> tuple[int, str]:

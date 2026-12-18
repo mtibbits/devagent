@@ -425,12 +425,12 @@ check_suite_slot() {
   fi
 }
 
-# check_size_bins <devdoc> — #937: the project's line-bin override
-# <devdoc>/size-bins.toml, through `size-bins.sh check --devdoc` (no second config
-# read). No file prints nothing; a valid one is an OK line with its entry count in the
-# label (ok drops its detail); a malformed one fails with the checker's line.
+# check_size_bins <devdoc> — #937: validates <devdoc>/size-bins.toml through
+# size-bins.sh, so the checker stays the only parser. No file, no line and no
+# subprocess; the entry count rides in the label because `check ... ok` drops detail.
 check_size_bins() {
   local devdoc="$1" out rc=0
+  [[ -e "$devdoc/size-bins.toml" || -L "$devdoc/size-bins.toml" ]] || return 0
   out="$(bash "$PLUGIN_ROOT/scripts/size-bins.sh" check --devdoc "$devdoc" 2>/dev/null)" || rc=$?
   if [[ "$rc" -eq 0 ]]; then
     [[ -z "$out" ]] || check "${out/ ok:/:}" ok
