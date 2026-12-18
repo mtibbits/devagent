@@ -108,7 +108,8 @@ The Python API (used by tests and by sibling scripts via importlib) is
 also reads `_dep_ids`, `h_value` and `as_list`, #888, `split_dep`, #887, and
 `model_value`, `MODEL_TOKENS` and `MODEL_KEYS`, #890), `read_model_tokens` (#890),
 `platform_value` and `PLATFORM_VALUES` (#1146; the rule readers of
-`meta.platform` copy),
+`meta.platform` copy), `uname_platform` (#1156; a machine's `uname -s` as a
+`PLATFORM_VALUES` entry),
 `priority_rank` and `collect_parse_warnings` (#865), `H_RE` (#888),
 `classify_estimate` with `ESTIMATE_KEYS`, `HOUR_FACTORS`, `TOKEN_FACTORS`,
 `EST_CLASSES`, `TOK_CLASSES`, `est_num`, `ESTIMATE_PLACEHOLDER_RE`,
@@ -275,6 +276,20 @@ def platform_value(meta: dict) -> tuple[list[str] | None, str | None]:
         return list(candidate), None
     shown = [str(e) for e in v] if isinstance(v, list) else str(v)
     return None, PLATFORM_WARNING.format(_shown(shown))
+
+
+def uname_platform(token: str) -> str | None:
+    """The PLATFORM_VALUES entry a machine's `uname -s` token names (#1156):
+    exactly `Linux` is linux, exactly `Darwin` is macos, a token starting
+    `MINGW`, `MSYS` or `CYGWIN` is windows; anything else ('' and `(unknown)`
+    included) is None. Case-sensitive. Pure; never raises on a str."""
+    if token == "Linux":
+        return "linux"
+    if token == "Darwin":
+        return "macos"
+    if token.startswith(("MINGW", "MSYS", "CYGWIN")):
+        return "windows"
+    return None
 
 
 # The one estimate rule (#737; spec §13.1): `est` is agent time and `tok` the
