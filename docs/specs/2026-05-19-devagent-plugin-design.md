@@ -385,12 +385,18 @@ value dies naming the key in `mergemr.sh` (at start, whatever `merge_mr` says) a
 `forward`; `doctor` reports it, and warns on an entry naming no tracked file and on
 `verify = "ci"` with `merge_checks = "if-present"`.
 
-`[project.<name>.preship] delta` (#1322) is a TOML boolean, default `false`, per project
-with no `[defaults]` layer (a `[defaults.preship]` table is never read). It is reserved
-for delta-mode re-verification (#1241) and changes no workflow step until that lands.
-`doctor` prints `FAIL project.<name>.preship.delta` for any value that is not a boolean, a
-quoted `"true"` included, and `OK` for a boolean; an absent key prints no line.
-`scripts/lib/preship-delta.sh` holds the key's one typed read, `preship_delta_enabled`.
+`[project.<name>.preship] delta` (#1241) is a TOML boolean, default `false`, per project
+with no `[defaults]` layer (a `[defaults.preship]` table is never read). `true` opts the
+project in to delta-mode re-verification (§7.5, **Delta mode**): a preship run on a head
+that moved after a passing preship verifies it by its delta from `verified_head` when
+`preship-preflight.sh mode` finds every condition met, and in full otherwise. Any other
+value, a quoted `"true"` included, opts the project in to nothing: `mode` prints
+`full preship.delta is not a boolean`, and `doctor` prints
+`FAIL project.<name>.preship.delta` (an absent key prints no line).
+`scripts/lib/preship-delta.sh` holds the key's one typed read, which `mode` (through
+`preship_delta_enabled`) and doctor's check share. The key meets `merge_forward` in
+`verified_by`: `mode` takes delta only from a head that `record` recorded, so after
+`forward` records a head (`verified_by = forward`), the next preship is a full run.
 
 `[capacity]` and `[project.<name>.capacity]` (#743) declare operator capacity: a shared
 top-level table (operator hours, lane hours, the lane pool `max_lanes`, and a token budget
@@ -2019,7 +2025,7 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 | 14 | `/devagent:draftmr` | skill | `core-draft-mr`, fills `mr_template.md` |
 | 15 | `/devagent:review` | skill | `superpowers:requesting-code-review` (superpowers absent ⇒ the wrapper's own dispatched-review fallback + nudge, #541); while redmr is pending its findings wait for redmr's joint pass (#669, `review-wave.sh mode` and `wait`: no commit, suite run or stamp at step 15 save before a cap hold); the reviewer is dispatched as `devagent:branch-reviewer` on both paths (#1222); a blocking finding starts the fix-and-recheck loop (#930, operator ruling of 2026-11-08, re-scoped 2026-12-11; `docs/fix-recheck-rounds.md`): the session fixes it in a new signed-off commit and a fresh reviewer re-checks the fix range against the previous report, three rounds plus grants, counted by `checklist-round.sh` (§5.2); the operator is asked at the cap, on no change, or on an AC, scope or approach finding (§7.6) |
 | 16 | `/devagent:redmr` | skill | `core-redmr` using `templates/redteam_mr.md`; also carries the always-run **spec-touch question** (#435) — a diff that adds/renames/removes a config key, command, hook, or top-level directory with no matching spec change is flagged `[MAJOR]`; review and redmr run as one wave (#669, `review-wave.sh next`): redmr's joint pass fixes both steps' reports in one commit with one suite run and stamp, and a committed pass always gets a forced re-check; a `[BLOCKING]` finding, or a red final suite run, starts the fix-and-recheck loop (#930, operator ruling of 2026-11-08, re-scoped 2026-12-11; `docs/fix-recheck-rounds.md`): fixes are new signed-off commits and a fresh red-teamer re-checks the fix range, three rounds plus grants (§5.2); MAJOR does not trip; the operator is asked at the cap, on no change, on an AC, scope or approach finding, or on a finding tagged `[UNCLASSIFIED]` (§7.6) |
-| 17 | `/devagent:preship` | skill | `core-preship` — fresh-context AC/findings/push-preview verification + the **spec-touch verification** (#435; adds/renames/removes of a spec-relevant surface must carry a spec change or FAIL); ordering enforced by next.sh dispatch AND a ship.sh hard gate on non-terminal preship (absent step ⇒ no gate) (#149); main-session preflight (#1122): `preship-evidence.sh --attestable-exit` stops pre-dispatch; `claims-check.sh` reports stale `mr.md` claims for correction; never passes; rule 1a (#1097): the verifier runs `preship-deferred.sh`, quotes its `self-certification warning:` line (it fails nothing), and verifies a criterion a required check meets at the merged head by its static half, recorded as `deferred to CI at merge: <check>`; a hand Git Bash transcript stands in only where `issue.md` says the job cannot exercise the behaviour or the backend has no `mr-checks`; `commands/preship.md` packages `imPlan.md` only for a project with `required_checks`; #1240: `preship-preflight.sh supersede` moves an older `preship.md` into `analysis/` before dispatch (the prior report is kept), and `preship-verified-head.sh verdict` records the run's verdict with the head, baseline, tree, inputs, model and report hash it read (`verdict --unknown` after a lint double reject), in a report grammar `scripts/lib/preship-report.sh` parses: numbered `## <n>.` headings, `### ` entries for each criterion and finding ending in `tests: <path>::<name>; …` (a criterion shown only by named suite tests) or `fix files: <path>, …` (a blocking finding's fix and named files), and `Pinned head:`/`Tree at end:` above `Verdict:`; a missing evidence line fails nothing, it only makes that item ineligible to carry |
+| 17 | `/devagent:preship` | skill | `core-preship` — fresh-context AC/findings/push-preview verification + the **spec-touch verification** (#435; adds/renames/removes of a spec-relevant surface must carry a spec change or FAIL); ordering enforced by next.sh dispatch AND a ship.sh hard gate on non-terminal preship (absent step ⇒ no gate) (#149); main-session preflight (#1122): `preship-evidence.sh --attestable-exit` stops pre-dispatch; `claims-check.sh` reports stale `mr.md` claims for correction; never passes; rule 1a (#1097): the verifier runs `preship-deferred.sh`, quotes its `self-certification warning:` line (it fails nothing), and verifies a criterion a required check meets at the merged head by its static half, recorded as `deferred to CI at merge: <check>`; a hand Git Bash transcript stands in only where `issue.md` says the job cannot exercise the behaviour or the backend has no `mr-checks`; `commands/preship.md` packages `imPlan.md` only for a project with `required_checks`; #1240: `preship-preflight.sh supersede` moves an older `preship.md` into `analysis/` before dispatch (the prior report is kept), and `preship-verified-head.sh verdict` records the run's verdict with the head, baseline, tree, inputs, model and report hash it read (`verdict --unknown` after a lint double reject), in a report grammar `scripts/lib/preship-report.sh` parses: numbered `## <n>.` headings, `### ` entries for each criterion and finding ending in `tests: <path>::<name>; …` (a criterion shown only by named suite tests) or `fix files: <path>, …` (a blocking finding's fix and named files), and `Pinned head:`/`Tree at end:` above `Verdict:`; a missing evidence line fails nothing, it only makes that item ineligible to carry; #1241: with `[project.<name>.preship] delta = true`, `preship-preflight.sh mode` decides after `supersede` whether this run verifies the pinned head by its delta from `verified_head` (the new code reviewed, the items the change leaves untouched carried from the last passing report) or in full, and `preship-preflight.sh delta-check` judges a delta run's report before `verdict`: a carry it cannot confirm moves the report into `analysis/rejected/`, and the verifier is dispatched once more in full (§7.5, **Delta mode**) |
 | 18 | `/devagent:ship` | script | `ship.sh` — honors `permissions.push_mr` and `ship_as_draft`; triggers `on_ship`; if `fork_first=true`, fork first then reference upstream. On the local code backend (#1016) it pushes nothing, asks no `push_mr`, prints its plan at every ship and writes a local MR record (§9.2); any other backend pushes from the issue's tree (`worktree_path`, else `source_dir`, the #148 gate's tree), so client-side hooks see the branch (#1251) |
 | 19 | `/devagent:mergetoall` | script | **OPTIONAL, off by default** — ships `[-]` in every plugin checklist template that carries the row (and revision blocks); a devdoc override template is the author's responsibility. Flipped to `[ ]` at scaffold when the project configures `all_prs_branch` (`checklist_filter_mergetoall` in checklist_init / revision_block_text / retier). `mergetoall.sh` — honors `permissions.merge_to_all_prs` only (#885 retired the `merge_mr` fallback; `doctor` warns on `merge_mr` without it); squash-on-merge; keeps its unconfigured/zero-diff runtime auto-skip as backstop; requires green CI (§7.2) |
 | 20 | `/devagent:mergemr` | script | `mergemr.sh` (#885) — reads the PR ship recorded (`mr_url`) and decides at once, never polling; merges only when `permissions.merge_mr = true` and only at the head the last passing preship recorded as `verified_head` (a head `preship-verified-head.sh forward` re-recorded, #1125, only on green CI); otherwise marks `[?]` until the PR is merged elsewhere (`/devagent:next` re-checks on its next run); a stop is `[!]` + `STUCK` (`mergemr rule <N>: …`); `[-]` when ship was skipped; with `required_checks` set (#1097) it merges only when each is `success` at that head (rule 15 stops on one that ended otherwise or is not reported after the grace; a passing preship clears it), stops `[!]` `CI NOT CHECKED` where the code backend cannot report checks (rule 20) and on an unacknowledged self-certifying diff (rule 21, `.devagent-selfcert-ack`, operator only), both whatever `merge_mr` says save that rule 21 only reports on rule 8's `[?]` line under `merge_mr = false`; rule 12 turns forge auto-merge off while a required check is not `success` or a self-certifying diff is unacknowledged |
@@ -4142,15 +4148,7 @@ verifier is dispatched anyway. Every preflight call is `scripts/preship-prefligh
 mover, run once per run before dispatch so the prior report is kept; #930 adds `reports`,
 which names each of review's and redmr's reports the verifier reads: the chain of runs
 since the step's last full run, highest last, or the legacy report; #1323 adds `mode` and
-#1324 `delta-check`, both reserved for delta-mode re-verification (#1241) and called by no
-step until that lands. `mode` prints `delta` or `full <reason>` and on delta writes
-`<issue-dir>/.preship-delta`, whose format `scripts/lib/preship-delta.sh` holds.
-`delta-check` judges the delta run's `preship.md` against the bound report, by the rules in
-`scripts/lib/preship-delta-check.py`: exit 0 accepts it; exit 3 refuses it, after moving it
-to `analysis/rejected/<date>-preship-delta-refused<N>.md` and logging the reason; exit 2 is
-usage or a missing file; exit 1 is a report it could not move or a line it could not log.
-Exits 1 and 2 can leave an unaccepted `preship.md` in place, so a caller stops on both),
-written as single-line script calls that
+#1324 `delta-check`, the two ends of a delta run), written as single-line script calls that
 match the plugin's `allowed-tools` grant (a "left as written" reason travels in a file the
 session writes, not a heredoc); none had yet run under the grant when #1122 shipped.
 Script stderr and `mr.md` text never enter a command line; the script holds the evidence
@@ -4160,6 +4158,66 @@ interpreter other than the suite run's, and any count in a sentence holding a no
 `at <word>` (read as an earlier run) are NOT CHECKED, and stay with verification 3. A
 pytest count is compared with the collected ids, so a true pass count on a file with skips
 is reported, with a basis that names that reading.
+
+**Delta mode (#1241).** With `[project.<name>.preship] delta = true` (§3.2), a preship run
+on a head that moved after a passing preship may verify that head by its delta from
+`verified_head`, not in full. `preship-preflight.sh mode` decides, after the head pin and
+`supersede` and before the dispatch: it prints `delta` and `report <path>` (the bound
+report, which is the last passing run's, relative to the issue directory) or the one line
+`full <reason>`, exits 0 for both, and logs
+`mode delta (from <vh7>, <N> paths, <K> carriable, base verified_head|merge of <b7>)` or
+`mode full (<reason>)`. The script's header names `scripts/lib/preship-delta.sh` as the one
+home of the conditions and of each reason's spelling. In outline: the project has opted in;
+`verified_head` was recorded by `record` (`verified_by` is exactly `preship`, so after
+`forward` records a head the next preship is a full run, `full verified_by is forward`), is
+an ancestor of the pin and is not the pin; the verdict record (#1240) is a pass of that head
+on a tree that was clean then and is clean now, by the model this dispatch will stamp, on
+inputs that still match, with its report at hand; a baseline that moved since then moved
+forward, is an ancestor of the pin, and merges with `verified_head` by git's own merge, with
+text conflicts only and no merge driver; `mr.md` names no merge gate and has an Evidence
+block; and the change list holds none of the files that decide, run or instruct a delta run,
+which would judge their own edit. Whatever `mode` cannot read or run is a full run, never a
+delta one: `no usable tree` and `cannot write .preship-delta` are two of those reasons.
+
+Two diffs serve two uses. The new code the verifier reviews is `git diff <base> <pin>`:
+`<base>` is `verified_head` when the baseline did not move, and otherwise the tree of git's
+merge of `verified_head` and `baseline_sha`, so the diff holds every commit the branch
+gained and every conflict resolution, and is empty for a clean merge-forward. The change
+list is every path that differs between `verified_head` and the pin,
+`git diff --name-only -z --no-renames --ignore-submodules=none <from> <pin>`: a rename shows
+both paths, the files of a merged base commit are in it, and every carry decision uses it.
+The carry list is the items of the bound report's sections 1 and 2 (criteria and blocking
+findings) that a delta run may carry, as `scripts/lib/preship-delta-check.py list` prints
+them; that script's docstring holds the carry rules. In outline, an item has exactly one
+evidence line of its section's kind (`tests:` or `fix files:`, #1240), every path on it is
+tracked at both commits, lies outside the issue directory and is absent from the change
+list, a criterion holds nothing more than a one-line `PASS.`, and a finding names no file
+its `fix files:` line leaves out. With no such item `mode` prints `full nothing to carry`.
+On delta, `mode` writes `<issue-dir>/.preship-delta` (version 1; the lib holds its format)
+before it prints: the two commits, the base, the bound report's sha256 (no path: a reader
+finds the report by its hash), the carry list, the change list and the issue directory's
+file set, through a temp file and one `mv`. It removes any older `.preship-delta` first, so
+a leftover file is never read.
+
+The verifier is dispatched with `mode: delta` and the paths of `.preship-delta` and the
+bound report (`docs/checking-dispatch-contract.md`, rung 3), at the tier a full run
+resolves. `agents/preship-verifier.md` `## Delta mode` holds its rules: it reviews the new
+code, carries only the listed items, each as `carried from <sha40>` and a fenced excerpt of
+the bound entry, runs the carried tests in one batched call at the pin, re-runs every other
+item, and runs verifications 3 to 5 in full.
+
+`preship-preflight.sh delta-check` is the post-check, after the lint and before `verdict`:
+it judges the report the run wrote against the bound report and `.preship-delta`
+(`preship-delta-check.py check`). Exit 0 logs
+`delta carried <c>/<n> criteria, <f>/<m> findings`, and `verdict` and `record` run as for
+any run, so `verified_by` stays `preship`. Exit 3 is the fall-back: a carry it cannot
+confirm, or anything it could not read or run, moves the report to
+`analysis/rejected/<date>-preship-delta-refused<N>.md` (§14.4) and logs
+`mode full (delta-check: <reason>)`, and the verifier is dispatched once more in full. Exit
+2 is usage or a missing file; exit 1 is a report it could not move or a line it could not
+log. Either can leave an unaccepted `preship.md` in place, so on any other exit the command
+records `verdict --unknown` and stops the step `[!]`. A run's last `mode` line names the mode
+that produced its verdict. `commands/preship.md` steps 2d and 5b are the main session's half.
 
 Interpreter resolution is single-sourced in `scripts/lib/python-interp.sh`
 (`python_interp_resolve <primary_tree> [<fallback_tree>]`, a setter-global). All three pytest-invoking scripts use it: `run-suite.sh`, `born-red.sh` and

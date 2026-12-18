@@ -505,3 +505,149 @@ _has_all() {
     're-run `scripts/run-suite.sh` and `scripts/evidence-stamp.sh` (`commands/review.md` 6a), push, then preship.' \
     'run `scripts/rebaseline.sh` first, then the same pair, push, then preship.'
 }
+
+# ---- #1241 Task 7: the spec, the config docs and the changelog ----------------------
+# Each doc that describes delta mode names its one config key in one spelling, and the
+# spec's claims are tied to the scripts that own them: the reasons to the decider's
+# spellings, the change list's flags to the decider's call, the log lines to the
+# command's Logging block. The two files an operator copies from carry the table
+# commented out: the key ships off.
+SPEC1241="$BATS_TEST_DIRNAME/../docs/specs/2026-05-19-devagent-plugin-design.md"
+# _para_with <file> <literal> - the blank-line-delimited block of <file> that holds
+# <literal>, every '#' dropped and whitespace-normalised: a commented TOML table as prose.
+_para_with() { awk -v RS= -v want="$2" 'index($0, want)' "$1" | tr '#' ' ' | tr -s '[:space:]' ' '; }
+# _table_after <file> <header> - the table header that follows <header> in <file>, as
+# written at the start of its line, commented out or not.
+_table_after() { grep -oE '^(# )?\[[^]]+\]' "$1" | grep -A1 -xF -- "$2" | sed -n 2p; }
+
+@test "#1241 docs: the spec, commands/preship.md, the agent, the dispatch contract, configuration.md and the skeleton each name [project.<name>.preship] and delta" {
+  local root="$BATS_TEST_DIRNAME/.." cfg skel f mf ps nx para b
+  cfg="$root/docs/configuration.md"; skel="$root/templates/config.toml.skel"
+  # The four that describe the mode name the key in its one spelling.
+  for f in "$SPEC1241" "$CMD" "$AGENT" "$root/docs/checking-dispatch-contract.md"; do
+    grep -qF '[project.<name>.preship] delta' "$f" || { echo "${f##*/} does not name [project.<name>.preship] delta" >&2; return 1; }
+  done
+
+  # The spec's config paragraph sits between merge_forward's and capacity's.
+  mf="$(grep -n -m1 -F '`[project.<name>.merge_forward]` (#1125) is per project' "$SPEC1241" | cut -d: -f1)"
+  ps="$(grep -n -m1 -F '`[project.<name>.preship] delta` (#1241) is ' "$SPEC1241" | cut -d: -f1)"
+  nx="$(grep -n -m1 -F '`[capacity]` and `[project.<name>.capacity]` (#743)' "$SPEC1241" | cut -d: -f1)"
+  [ -n "$mf" ] && [ -n "$ps" ] && [ -n "$nx" ] || { echo "the spec lacks a config paragraph: merge_forward '$mf', preship '$ps', capacity '$nx'" >&2; return 1; }
+  [ "$mf" -lt "$ps" ] && [ "$ps" -lt "$nx" ] || { echo "the preship paragraph (line $ps) is not between merge_forward's ($mf) and capacity's ($nx)" >&2; return 1; }
+  # It gives the type, the default, the missing [defaults] layer, what any other value
+  # does in mode and in doctor, and where the key meets merge_forward.
+  para="$(_flat "NR >= $ps && /^\$/ {exit} NR >= $ps" "$SPEC1241")"
+  _has_all "the spec's config paragraph" "$para" \
+    'is a TOML boolean, default `false`, per project with no `[defaults]` layer' \
+    '`full preship.delta is not a boolean`' \
+    '`FAIL project.<name>.preship.delta`' \
+    'after `forward` records a head (`verified_by = forward`), the next preship is a full run'
+  # The reason it quotes is the decider's own spelling. Doctor's FAIL row is pinned where
+  # doctor runs under its harness: tests/preship-delta-config.bats.
+  grep -qF '_preship_delta_full "preship.delta is not a boolean"' "$root/scripts/lib/preship-delta.sh"
+
+  # The layout tree gains the two lib files, and both are files.
+  for f in preship-delta.sh preship-delta-check.py; do
+    [ -f "$root/scripts/lib/$f" ]
+    grep -F "#   $f " "$SPEC1241" | grep -qF '#1241 ' || { echo "the spec's layout tree does not name $f under #1241" >&2; return 1; }
+  done
+
+  # configuration.md and the skeleton: the table beside merge_forward's, commented out,
+  # its sample an unquoted TOML boolean, and neither file turns the key on.
+  [ "$(_table_after "$cfg" '[project.myproj.merge_forward]')" = '# [project.myproj.preship]' ] || { echo "configuration.md: [project.myproj.preship] does not follow merge_forward's table" >&2; return 1; }
+  [ "$(_table_after "$skel" '# [project.{{PROJECT}}.merge_forward]')" = '# [project.{{PROJECT}}.preship]' ] || { echo "the skeleton: [project.{{PROJECT}}.preship] does not follow merge_forward's table" >&2; return 1; }
+  grep -A1 -F '# [project.myproj.preship]' "$cfg" | sed -n 2p | grep -qE '^# delta = true( |$)'
+  grep -A1 -xF '# [project.{{PROJECT}}.preship]' "$skel" | sed -n 2p | grep -qE '^# delta = true( |$)'
+  for f in "$cfg" "$skel"; do
+    [ "$(grep -cE '^[[:space:]]*delta[[:space:]]*=' "$f")" -eq 0 ] || { echo "${f##*/} sets delta in a live line" >&2; return 1; }
+    [ "$(grep -cE '^[[:space:]]*\[project\.[^]]*\.preship\]' "$f")" -eq 0 ] || { echo "${f##*/} has a live preship table" >&2; return 1; }
+  done
+  # Each says what the key does, its default and form, and how it meets merge_forward.
+  b="$(_para_with "$cfg" '[project.myproj.preship]')"
+  _has_all 'configuration.md' "$b" 'delta = true' 'by its delta from verified_head' \
+    'Absent or false: every preship is a full run' 'no [defaults] layer' \
+    'after `forward` records a head, the next preship is a full run'
+  b="$(_para_with "$skel" '[project.{{PROJECT}}.preship]')"
+  _has_all 'the skeleton' "$b" 'delta = true' 'by its delta from verified_head' \
+    'Absent or false: every preship is a full run' 'no [defaults] layer' \
+    'after `forward` records a head, the next preship is a full run'
+}
+
+@test "#1241 docs: FR-38 and the workflow row name the delta re-verification" {
+  local root="$BATS_TEST_DIRNAME/.." req row
+  [ "$(grep -c '^- FR-38: ' "$root/docs/requirements.md")" -eq 1 ]
+  req="$(_flat '/^- FR-38: /{f=1} f{print} f && /[}]$/{exit}' "$root/docs/requirements.md")"
+  _has_all 'FR-38' "$req" \
+    'A project may also opt in to re-verifying a head that moved after a pass by its delta from the verified head' \
+    'a script refuses a carry it cannot confirm, after which the check runs in full.' \
+    'A pass records the verified head; a failure marks the step stuck.' \
+    'A project may opt in to re-recording the head without a fresh check after a merge-forward' \
+    'Each run records its verdict with the head, baseline, tree state, inputs, model and report it read, and keeps the earlier report.' \
+    '{refines: SR-15}'
+  row="$(grep -E '^\| 17 \| `preship` \| Verify \| ' "$root/docs-site/workflow.md")"
+  [ "$(printf '%s\n' "$row" | grep -c .)" -eq 1 ]
+  _has_all 'workflow row 17' "$row" \
+    'each run records its verdict with the head it read and keeps the earlier report' \
+    'a project that opts in re-verifies a head that moved after a pass by its delta' \
+    'a script refuses a carry it cannot confirm'
+  # The site page shows no issue number, and the row keeps its five cells.
+  [[ "$row" != *'#'[0-9]* ]] || { echo "workflow row 17 shows an issue number" >&2; return 1; }
+  [ "$(printf '%s\n' "$row" | awk -F'|' '{print NF - 2}')" -eq 5 ]
+}
+
+@test "#1241 docs: the spec's preflight paragraph names mode and delta-check" {
+  local root="$BATS_TEST_DIRNAME/.." lib pre delta row subs sub n=0 r p1 p2 p3
+  lib="$root/scripts/lib/preship-delta.sh"
+  pre="$(_flat '/^Before the verifier is dispatched, `\/devagent:preship` runs a main-session preflight/{f=1} f && /^$/{exit} f' "$SPEC1241")"
+  [ -n "$pre" ] || { echo "no preflight paragraph in the spec" >&2; return 1; }
+  _has_all "the spec's preflight paragraph" "$pre" '#1241 adds `mode` and `delta-check`'
+  # Its list is the script's: every subcommand of the usage line is named there.
+  subs="$(sed -n 's/^usage="usage: .* is \(.*\)"$/\1/p' "$root/scripts/preship-preflight.sh" | awk -F' [|] ' '{for (i = 1; i <= NF; i++) print $i}')"
+  while IFS= read -r sub; do
+    sub="${sub%% *}"; n=$((n + 1))
+    [[ "$pre" == *"\`$sub\`"* ]] || { echo "the spec's preflight paragraph lacks the subcommand $sub" >&2; return 1; }
+  done <<< "$subs"
+  [ "$n" -eq 9 ] || { echo "read $n subcommands from the usage line, want 9" >&2; return 1; }
+
+  # The delta paragraphs follow it, before the next topic.
+  p1="$(grep -n -m1 -F 'Before the verifier is dispatched, `/devagent:preship` runs a main-session preflight' "$SPEC1241" | cut -d: -f1)"
+  p2="$(grep -n -m1 '^[*][*]Delta mode (#1241)[.][*][*] ' "$SPEC1241" | cut -d: -f1)"
+  p3="$(grep -n -m1 '^Interpreter resolution is single-sourced' "$SPEC1241" | cut -d: -f1)"
+  [ -n "$p1" ] && [ -n "$p2" ] && [ -n "$p3" ] && [ "$p1" -lt "$p2" ] && [ "$p2" -lt "$p3" ] || { echo "no Delta mode paragraph between the preflight paragraph and the next topic (lines '$p1' '$p2' '$p3')" >&2; return 1; }
+  # Its paragraphs, down to the next topic: the two subcommands, the conditions' home, the
+  # two diffs, the carry list, the file and the fall-back.
+  delta="$(_flat "NR >= $p2 && NR < $p3" "$SPEC1241")"
+  _has_all "the spec's Delta mode text" "$delta" \
+    '`[project.<name>.preship] delta = true`' \
+    '`preship-preflight.sh mode` decides' \
+    "The script's header names \`scripts/lib/preship-delta.sh\` as the one home of the conditions and of each reason's spelling." \
+    '`git diff <base> <pin>`' \
+    '`git diff --name-only -z --no-renames --ignore-submodules=none <from> <pin>`' \
+    'The carry list is ' '`full nothing to carry`' \
+    '`<issue-dir>/.preship-delta`' \
+    '`preship-preflight.sh delta-check` is the post-check' \
+    'Exit 3 is the fall-back' \
+    '`analysis/rejected/<date>-preship-delta-refused<N>.md`' \
+    'the verifier is dispatched once more in full'
+  # What it quotes is what the scripts spell: the header's pointer, the change list's
+  # flags, each reason, and the log lines of the command's Logging block.
+  grep -qF 'scripts/lib/preship-delta.sh, which also holds the conditions and' "$root/scripts/preship-preflight.sh"
+  grep -qF 'diff --name-only -z --no-renames --ignore-submodules=none' "$lib"
+  for r in 'nothing to carry' 'no usable tree' 'cannot write .preship-delta' 'verified_by is forward'; do
+    [[ "$delta" == *"$r"* ]] || { echo "the spec's Delta mode text lacks the reason: $r" >&2; return 1; }
+    grep -qF "_preship_delta_full \"${r% forward}" "$lib" || { echo "the decider has no reason: $r" >&2; return 1; }
+  done
+  for r in 'mode full (delta-check: <reason>)' 'delta carried <c>/<n> criteria, <f>/<m> findings'; do
+    [[ "$delta" == *"\`$r\`"* ]] || { echo "the spec's Delta mode text lacks the log line: $r" >&2; return 1; }
+    grep -qxF "$r" "$CMD" || { echo "commands/preship.md's Logging block lacks: $r" >&2; return 1; }
+  done
+
+  # Step 17's row carries the clause.
+  row="$(grep -E '^\| 17 \| `/devagent:preship` \|' "$SPEC1241")"
+  [ "$(printf '%s\n' "$row" | grep -c .)" -eq 1 ]
+  _has_all "the spec's step-17 row" "$row" \
+    '#1241: with `[project.<name>.preship] delta = true`, `preship-preflight.sh mode` decides' \
+    'by its delta from `verified_head`' \
+    '`preship-preflight.sh delta-check`' \
+    'the verifier is dispatched once more in full'
+}

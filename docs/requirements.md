@@ -412,7 +412,11 @@ tracker.
   git's own merge of the base, plus keeping both sides of a conflict in a
   declared append-only file. Each run records its verdict with the head,
   baseline, tree state, inputs, model and report it read, and keeps the
-  earlier report. {refines: SR-15}
+  earlier report. A project may also opt in to re-verifying a head that
+  moved after a pass by its delta from the verified head: the fresh check
+  reviews the new changes and carries the earlier results whose evidence
+  they did not touch, and a script refuses a carry it cannot confirm, after
+  which the check runs in full. {refines: SR-15}
 - FR-142: Before dispatching the preship verifier, devagent stops on evidence the verifier would fail and reports MR-body claims that differ from the branch, so the session can correct them; the preflight never passes the step. {refines: SR-18}
 - FR-39: Preship fails evidence from a platform the operator did not
   declare, a suite that could not be run, and an evidence block whose lines

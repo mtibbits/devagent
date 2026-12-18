@@ -341,9 +341,16 @@ branch_prefix_map = { bug = "fix", feature = "feat", docs = "docs", perf = "perf
 # verify      = "ci"                # absent or "preship": today's behaviour
 # append_only = ["CHANGELOG.md"]    # exact repo-relative file paths (no globs)
 
-# Reserved for delta-mode preship re-verification (#1241, not yet landed): until then the
-# key changes no workflow step. A TOML boolean, unquoted; per project only, no [defaults]
-# layer; /devagent:doctor reports any other value.
+# Re-verifying a moved head by its delta (#1241). With delta = true, a /devagent:preship
+# run on a head that moved after a passing preship (a fix push, a merge-forward) verifies
+# that head by its delta from verified_head, not in full: the verifier reviews the new
+# changes and carries the criteria and findings whose tests or fix files did not change.
+# `preship-preflight.sh mode` decides, and anything it cannot confirm is a full run;
+# `preship-preflight.sh delta-check` refuses a carry it cannot confirm, and the run is
+# repeated in full. Absent or false: every preship is a full run. A TOML boolean,
+# unquoted; per project only, no [defaults] layer; /devagent:doctor reports any other
+# value. With merge_forward above: after `forward` records a head, the next preship is a
+# full run.
 # [project.{{PROJECT}}.preship]
 # delta = true                      # absent or false: every preship is a full run
 
