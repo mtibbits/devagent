@@ -72,7 +72,8 @@ ask.
      `other` (generated files, sample data, lock files). Each is a line count,
      one number or a `low-high` range, with no unit.
    - Fill them from per-file line estimates, never by hand. Write one line per
-     file, `<N|N-M> <path>`, with the Write tool to
+     file, `<N|N-M> <path>`, the path relative to the repo root (an absolute
+     path, as a plan's Files lines often give, is refused), with the Write tool to
      `$ISSUE_DIR/analysis/<date>-size-listing.txt` (no `mktemp`, heredoc or
      bare shell write), then run once
      `bash "${CLAUDE_PLUGIN_ROOT}/scripts/size-bins.sh" total --issue-dir "$ISSUE_DIR" "$ISSUE_DIR/analysis/<date>-size-listing.txt"`.

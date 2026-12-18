@@ -191,6 +191,26 @@ def test_total_bad_line_names_its_number(tmp_path):
         assert e.value.lineno == 2, bad
 
 
+def test_total_refuses_an_absolute_path(tmp_path):
+    rules = _rules(_devdoc(tmp_path, "devagent.toml"))
+    with pytest.raises(sb.ListingError) as e:
+        sb.total("10 commands/a.md\n20 /home/u/src/devAgent/skills/x/SKILL.md\n", rules)
+    assert e.value.lineno == 2
+    assert "absolute path" in str(e.value)
+
+
+def test_unreadable_override_is_malformed_not_absent(tmp_path):
+    dangling = tmp_path / "dangling"
+    dangling.mkdir()
+    (dangling / sb.OVERRIDE_NAME).symlink_to(tmp_path / "missing.toml")
+    as_dir = tmp_path / "as-dir"
+    (as_dir / sb.OVERRIDE_NAME).mkdir(parents=True)
+    for devdoc in (dangling, as_dir):
+        with pytest.raises(sb.Malformed) as e:
+            sb.load_override(devdoc)
+        assert "cannot be read" in str(e.value), devdoc
+
+
 def test_cli_classify_and_total(tmp_path):
     d = _devdoc(tmp_path, "devagent.toml")
     p = _cli("classify", "--devdoc", d, "commands/foo.md", "src/a.py")

@@ -7701,7 +7701,8 @@ with stdout empty and a `plan-estimate: ` line on stderr.
 what they are: `prod` production (source, scripts, executable prompt logic),
 `tests` (tests, fixtures, harnesses), `docs` (README, spec, notes, prose) and
 `other` (generated files, sample data, lock files). The scope step writes its
-per-file estimates (`<N|N-M> <path>` per line) to
+per-file estimates (`<N|N-M> <path>` per line, the path relative to the repo
+root; `total` refuses an absolute one, exit 2) to
 `<issue-dir>/analysis/<date>-size-listing.txt` and copies the output of
 `size-bins.sh total --issue-dir <issue-dir> <listing>` into the line verbatim;
 `est` and every bin must be measured, `tok` may be `?`.

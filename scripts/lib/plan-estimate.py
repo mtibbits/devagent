@@ -31,7 +31,8 @@ a deciding line whose `est` is agent time and whose four bins are measured
 (`tok` may be `?` or a token value), and prints their midpoints.
 
 API: `read_estimate(text)`, `read_file(path)`, `impact_line(result)`,
-`classify_lines(value)`, `mid_text(low, high)`, `size_check(result)`.
+`classify_lines(value)`, `mid(low, high)`, `mid_text(low, high)`,
+`size_check(result)`.
 CLI: `plan-estimate.sh [--json | --impact-line | --size-check] <imPlan.md>`,
 exit 0 present, 1 absent, 3 unreadable (one stdout line each), 2 usage or
 unreadable file, 4 internal error. `--size-check` prints `size: prod:<P>

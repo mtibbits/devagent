@@ -79,9 +79,9 @@ class Malformed(Exception):
 
 
 class ListingError(Exception):
-    """A listing line that is not `<N|N-M> <path>`."""
-    def __init__(self, lineno: int, text: str):
-        super().__init__(f"listing line {lineno} is not `<N|N-M> <path>`: {text}")
+    """A listing line that is not `<N|N-M> <path>` with a repo-relative path."""
+    def __init__(self, lineno: int, text: str, why: str = "is not `<N|N-M> <path>`"):
+        super().__init__(f"listing line {lineno} {why}: {text}")
         self.lineno = lineno
 
 
@@ -147,12 +147,15 @@ def _validate(path, data) -> list:
 
 def load_override(devdoc):
     """The override's rules, [] for `bins = []`, None when there is no file.
-    Raises Malformed; OSError when an existing file cannot be read."""
+    Raises Malformed, also for a path that exists but cannot be read (a
+    dangling symlink, a directory): never a silent fall back to the defaults."""
     path = Path(devdoc) / OVERRIDE_NAME
-    if not path.exists():
+    if not os.path.lexists(path):
         return None
     try:
         data = _toml._load(path, retry=True)
+    except OSError as e:
+        raise Malformed(path, f"cannot be read: {e.strerror or type(e).__name__}") from None
     except (_toml.tomllib.TOMLDecodeError, UnicodeDecodeError, RecursionError) as e:
         first = (str(e).splitlines() or [type(e).__name__])[0]
         raise Malformed(path, f"not valid TOML: {first}") from None
@@ -207,6 +210,11 @@ def total(listing: str, rules) -> str:
         value = plan_estimate.classify_lines(m.group("value")) if m else None
         if value is None or value["class"] != "lines":
             raise ListingError(lineno, _shown(line))
+        # An absolute path misses every rule with a `/` in it, the whole
+        # devagent override included, and would class silently wrong.
+        if m.group("path").startswith("/"):
+            raise ListingError(lineno, _shown(line),
+                               "has an absolute path; write it relative to the repo root")
         kind, _rule = classify(m.group("path"), rules)
         sums[kind][0] += value["low"]
         sums[kind][1] += value["high"]

@@ -847,8 +847,9 @@ The scope step's size report (#937) splits an issue's estimated lines into
 four bins: `prod` production (source, scripts, executable prompt logic),
 `tests` (tests, fixtures, harnesses), `docs` (README, spec, notes, prose) and
 `other` (generated files, sample data, lock files). Scope writes one line per
-file it expects to change, `<N|N-M> <path>`, and `scripts/size-bins.sh total`
-classes each path and sums the bins. Spec §13.7 has the whole contract.
+file it expects to change, `<N|N-M> <path>` with the path relative to the repo
+root, and `scripts/size-bins.sh total` classes each path and sums the bins (it
+refuses an absolute path). Spec §13.7 has the whole contract.
 
 The file is `<devdoc_dir>/size-bins.toml`, one per project, beside `WBS.md`.
 It is optional: with no file every path goes through the defaults below. It is
