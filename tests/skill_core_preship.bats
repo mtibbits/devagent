@@ -340,3 +340,18 @@ PVH='bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-verified-head.sh"'
   grep -qF 'fix files: <path>' "$spec"
   [[ "$(tr '\n' ' ' < "$spec" | tr -s ' ')" == *'a missing evidence line fails nothing'* ]]
 }
+
+# ---- #1241: delta mode ------------------------------------------------------------
+@test "#1241 core-preship points at the agent's delta mode and names its inputs" {
+  local item
+  grep -qxF '## Delta mode' "$AGENT"                    # the section the pointer names is there
+  # Item 5 of the fork prompt, from its number to the paragraph after the list.
+  item="$(awk '/^5[.] /{f=1} f && /^Stamp the header/{exit} f' "$SKILL/SKILL.md" | tr -s '[:space:]' ' ')"
+  [ -n "$item" ]
+  # The three inputs the invoking session passes, then the pointer, in one sentence.
+  [[ "$item" == *'When the invoking session passes `mode: delta` with the path of `.preship-delta` and the path of the bound report'*'follow your system prompt'*'`## Delta mode` (#1241).'* ]] || { echo "item 5 does not point at delta mode with its three inputs" >&2; return 1; }
+  # A pointer: the rules stay in the agent, their single source.
+  [ "$(grep -oF 'Delta mode' "$SKILL/SKILL.md" | wc -l)" -eq 1 ]
+  [ "$(grep -cF 'carried from' "$SKILL/SKILL.md")" -eq 0 ]
+  [ "$(grep -cF 'Batched carried tests' "$SKILL/SKILL.md")" -eq 0 ]
+}

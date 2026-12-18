@@ -56,6 +56,9 @@ disk and state:
    Keep to the report grammar in your system prompt's Artifact format (#1240):
    headings, `### ` items with their `tests:`/`fix files:` lines, and the
    `Pinned head:`/`Tree at end:` lines above `Verdict:`.
+   When the invoking session passes `mode: delta` with the path of
+   `.preship-delta` and the path of the bound report (the last passing run's
+   report), also follow your system prompt's `## Delta mode` (#1241).
 
 Stamp the header your system prompt specifies. The wrapper normally tells you
 what to stamp (its rc-2 path — the #291 inherit escape — rides this skill and

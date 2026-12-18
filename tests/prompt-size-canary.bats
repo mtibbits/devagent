@@ -19,7 +19,7 @@
 # file below (measured at baseline 090d1a5; tests-only, so identical at HEAD).
 #
 #   file                          body   floor  ceiling
-#   agents/preship-verifier.md   10034   5000  12600   (re-pinned by #1097: rule 1a, a criterion a required CI check meets; floor 50 %, ceiling 126 %)
+#   agents/preship-verifier.md   15450   7720  19450   (re-pinned by #1241: delta mode with its rendered example, the mode line, the tests-only form and the full-run example's run block; 12,457 before; floor 50 %, ceiling 126 %)
 #   agents/redteam-reviewer.md    8291   4150  10450   (re-pinned by #930: the [UNCLASSIFIED] tag, ## Chain analysis and the ## Re-check brief with its example; 5,407 before; floor 50 %, ceiling 126 %)
 #   agents/plan-improver.md       8515   4200  10700   (re-pinned by #929: the re-check brief and its ledger form; 6,130 before; floor 50 %, ceiling 126 %)
 #   agents/branch-reviewer.md     2265   1130   2860   (re-pinned by #930: the ## Re-check brief and its ledger example; 1,013 at #1222; floor 50 %, ceiling 126 %)
@@ -40,7 +40,7 @@ REPO="${BATS_TEST_DIRNAME}/.."
 # skills/ entries are curated (only the heavy per-invocation files qualify — most
 # commands are thin, most skills are not per-invocation prompts).
 _ROWS=(
-  "agents/preship-verifier.md:5000:12600"
+  "agents/preship-verifier.md:7720:19450"
   "agents/redteam-reviewer.md:4150:10450"
   "agents/plan-improver.md:4200:10700"
   "agents/branch-reviewer.md:1130:2860"
