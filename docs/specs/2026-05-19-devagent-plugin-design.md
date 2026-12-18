@@ -183,7 +183,9 @@ devAgent/
 │   │   milestones.sh (#734; lib/milestones.py) — read-only milestone rows and spans,
 │   │   issue-resolve.sh (#1098; lib/issue-resolve.sh) — the issue a command's leading token names, for the model (§6.1), read-only,
 │   │   actuals.sh (#735; lib/actuals.py) — the per-issue actuals document the portfolio reads,
-│   │   plan-estimate.sh (#738; lib/plan-estimate.py) — the plan's structured estimate, read-only,
+│   │   plan-estimate.sh (#738; lib/plan-estimate.py) — the plan's structured estimate, read-only (`--size-check`, #937: scope's gate),
+│   │   size-bins.sh (#937; lib/size-bins.py) — the four line bins: classify paths, total a per-file listing, check <devdoc>/size-bins.toml, read-only,
+│   │   estimate-source.sh (#937; lib/estimate-source.py) — one issue's est or tok, from the plan, the WBS leaf or the newest estimates file, read-only,
 │   │   wbs-estimate.sh (#754; lib/wbs-estimate.py) — the step-7 copy onto the WBS leaf (§13.8), ...
 │   ├── analyze-static.sh    # wraps existing static_analysis_diff.py
 │   ├── analyze-sanitizers.sh
@@ -7639,8 +7641,8 @@ and `skills/core-impact`; the reader is `scripts/plan-estimate.sh` (core
 
 ```text
 ### Size estimate
-- ~XXX LOC across N files; ~Y hours.
-- Estimate (scope): {est: 3-5h, tok: 8-12M}
+- ~1250 LOC across N files; ~Y hours.
+- Estimate (scope): {est: 3-5h, tok: 8-12M, prod: 400-600, tests: 500-700, docs: 100-200, other: 0}
 - Estimate (confirmed): {est: 4-6h, tok: 10-14M}
 ```
 
@@ -7653,7 +7655,9 @@ with the same values when the estimate stands. Nothing follows the closing
 be given. `est` is agent wall time as `cost-report.sh --time` reports it and
 `tok` price-weighted input-token equivalents; both cover the whole issue,
 pull to cleanup, and on a revision what is already spent plus what remains.
-Other keys are legal and kept. A revision that appends a scope evaluation
+The scope line also carries the four line bins (#937), `prod`, `tests`,
+`docs` and `other`, each a line count (one number or a `low-high` range, no
+unit); see **The size report** below. Other keys are legal and kept. A revision that appends a scope evaluation
 carries its own size section and lines; a re-draft that overwrites the plan
 overwrites an earlier revision's estimate, which then survives only in the
 devdoc's git history.
@@ -7703,6 +7707,64 @@ project, issue or state. Exit 0 `present`, 1 `absent` and 3 `unreadable` each
 print one LF-terminated line on stdout and nothing on stderr; exit 2 is a
 usage error or a file that cannot be read, and exit 4 an internal error, both
 with stdout empty and a `plan-estimate: ` line on stderr.
+
+**The size report (#937).** The four bins split an issue's changed lines by
+what they are: `prod` production (source, scripts, executable prompt logic),
+`tests` (tests, fixtures, harnesses), `docs` (README, spec, notes, prose) and
+`other` (generated files, sample data, lock files). The scope step writes its
+per-file estimates (`<N|N-M> <path>` per line, the path relative to the repo
+root; `total` refuses an absolute one, exit 2) to
+`<issue-dir>/analysis/<date>-size-listing.txt` and copies the output of
+`size-bins.sh total --issue-dir <issue-dir> <listing>` into the line verbatim;
+`est` and every bin must be measured, `tok` may be `?`.
+
+- *The classifier*, `scripts/size-bins.sh` (core `scripts/lib/size-bins.py`),
+  read-only: `classify (--project <p> | --issue-dir <d>) <path>...` prints
+  `<bin>\t<path>\t<rule>` per path (rule `override:<i>`, `default:<pattern>`
+  or `fallback`); `total (…) <listing>` prints
+  `prod: <a>, tests: <b>, docs: <c>, other: <d>`, each `lo-hi` or one number
+  when lo = hi; `check (… | --devdoc <dir>)` is silent with no override, prints
+  `size-bins.toml ok: <n> entries` for a valid one and the malformed line for
+  a broken one. Rules, first match wins: the project's override
+  `<devdoc>/size-bins.toml` (one key, `bins`, an array of at most 500
+  `[pattern, bin]` pairs; docs/configuration.md "Size bins"), then the
+  defaults: tests `tests/**`, `test/**`, `test_*`, `*_test.*`, `*.test.*`,
+  `*.spec.*`, `*.bats`; docs `docs/**`, `*.md`; other `*.lock`,
+  `package-lock.json`, `pnpm-lock.yaml`, `go.sum`, `*.min.js`, `*.min.css`;
+  anything else production. `**/` is any directories, `**` anything, `*` any
+  run without `/`, `?` one character but `/`; a pattern with a `/` matches the
+  whole path, one without the last component. A malformed override (also one
+  that exists but cannot be read: `cannot be read: <reason>`) is refused by
+  all three modes (exit 3), never replaced by the defaults. Exit 0
+  ok, 1 the devdoc does not resolve, 2 usage or a bad listing line (its number
+  named), 3 malformed override, 4 internal. Doctor runs `check --devdoc` per
+  project and fails a malformed file.
+- *The gate*, `plan-estimate.sh --size-check <imPlan.md>`, reads the deciding
+  line and prints exactly one line: exit 0
+  `size: prod:<P> tests:<T> docs:<D> other:<O> hours:<H>` (Decimal midpoints,
+  `H` from `est` with `d` as 8 hours and `w` as 40; an integral midpoint prints
+  with no point); exit 1 `size absent: no structured estimate`; exit 3
+  `size incomplete: <reason>[; <reason>…]` (reasons for `est`, then the bins
+  in order, then `tok`, which fails only when unparseable), or
+  `estimate line unreadable at plan line <N>`, or
+  `block problem at plan line <N>: <message>`. Scope runs it before logging:
+  exit 1 or 3 rewrites that run's line once, a second failure halts.
+- *The estimate source reader*, `scripts/estimate-source.sh (--project <p>
+  <issue> | --issue-dir <d>) <est|tok>` (core `scripts/lib/estimate-source.py`,
+  `read_source(issue_dir, devdoc, issue, key)`), read-only, prints one JSON
+  line (`schema`, `key`, `status` `value` or `unevaluated`, `source` `plan`,
+  `wbs`, `estimates` or null, `path`, `line`, `class`, `raw`, `low`, `high`,
+  `mid`). It walks three sources and stops at the first that carries the key:
+  the plan's deciding estimate line; the issue's WBS leaf
+  (`<devdoc>/WBS.md`); for `est` only, and only for an `Issue-<digits>` id,
+  the newest `<devdoc>/estimates-<YYYY-MM-DD>-*.md` dated 2026-11-09 or later
+  whose table (first header cell `#`, a cell `hours`) has a `#<n>` row, a bare
+  number taking `h`. A placeholder, an unreadable source, a block problem or
+  conflicting WBS leaves stop the walk as `unevaluated` with that class;
+  nothing anywhere is `unevaluated`, class `absent`; a quarantined issue dir
+  is `unevaluated`, class `quarantined`, unread. An unevaluated answer never
+  carries a number. Exit 0 value, 1 unevaluated, 2 usage, 3 the devdoc does
+  not resolve, 4 internal.
 
 **The comparison line**, in `impact.md` under Quantifiable after the Workflow
 lines. `--impact-line` prints one of:

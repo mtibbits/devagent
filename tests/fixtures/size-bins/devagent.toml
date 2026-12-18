@@ -1,0 +1,12 @@
+# devagent's line-bin override (#937): <devdoc>/size-bins.toml. First match
+# wins, then the shipped defaults. Prompt logic (commands, skills, agents,
+# templates) is executable, so it counts as production; evals are harnesses.
+bins = [
+  ["commands/**", "production"],
+  ["skills/**", "production"],
+  ["agents/**", "production"],
+  ["scripts/**", "production"],
+  ["hooks/**", "production"],
+  ["templates/**", "production"],
+  ["evals/**", "tests"],
+]

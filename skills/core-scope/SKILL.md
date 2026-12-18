@@ -24,7 +24,8 @@ part of the plan so reviewers see them too.
 - `$ISSUE_DIR` — absolute path to the issue directory.
 - `$NOTE` — free-form operator intent passed from the slash command.
 - Reads: `<issue-dir>/issue.md`, `<issue-dir>/imPlan.md`.
-- Writes: appends `## Scope evaluation` to `<issue-dir>/imPlan.md`.
+- Writes: appends `## Scope evaluation` to `<issue-dir>/imPlan.md`, and the
+  size listing `<issue-dir>/analysis/<date>-size-listing.txt` (question 3).
 
 Read the plan by its outline, not whole. Start with `grep -n '^#'
 imPlan.md`, then read Goal, Approach, the acceptance-criteria map,
@@ -49,8 +50,8 @@ ask.
    work. If size > 1 day or > 300 LOC, halt and ask whether the
    issue should be split.
    Then record the issue's estimate as one structured line, directly
-   below that prose line under `### Size estimate` (#738):
-   `- Estimate (scope): {est: <agent time>, tok: <tokens>}`.
+   below that prose line under `### Size estimate` (#738, #937):
+   `- Estimate (scope): {est: <agent time>, tok: <tokens>, prod: <lines>, tests: <lines>, docs: <lines>, other: <lines>}`.
    - It covers the whole issue, pull to cleanup; on a revision, what is
      already spent plus what remains.
    - `est` is agent wall time, the `agent wall` figure `cost-report.sh
@@ -58,13 +59,43 @@ ask.
    - `tok` is price-weighted input-token equivalents, the unit
      `cost-report.sh` counts in, in `k` or `M`.
    - Each takes one value or a `low-high` range with one trailing unit:
-     `est: 3-5h`, `est: 2d`, `tok: 8-12M`, `tok: 500k`. Write `?` when no
-     estimate can be given, and give the reason in the prose line.
+     `est: 3-5h`, `est: 2d`, `tok: 8-12M`, `tok: 500k`. Write `tok: ?` when no
+     token estimate can be given, and give the reason in the prose line.
+     `est` and every bin must be measured: `?` there fails the check below.
    - `est` is not the "hours of work" figure above, and it is not an input
      to the split threshold.
    - A closed issue of similar size is the reference: its `impact.md`
      records `- Workflow cost:` and `- Workflow time:` lines (and, since
      #1167, `- Workflow busy by kind:`).
+   - The four line bins split the issue's changed lines by what they are:
+     `prod` production (source, scripts, executable prompt logic), `tests`
+     (tests, fixtures, harnesses), `docs` (README, spec, notes, prose) and
+     `other` (generated files, sample data, lock files). Each is a line count,
+     one number or a `low-high` range, with no unit.
+   - Fill them from per-file line estimates, never by hand. Write one line per
+     file, `<N|N-M> <path>`, the path relative to the repo root (an absolute
+     path, as a plan's Files lines often give, is refused), with the Write tool to
+     `$ISSUE_DIR/analysis/<date>-size-listing.txt` (no `mktemp`, heredoc or
+     bare shell write), then run once
+     `bash "${CLAUDE_PLUGIN_ROOT}/scripts/size-bins.sh" total --issue-dir "$ISSUE_DIR" "$ISSUE_DIR/analysis/<date>-size-listing.txt"`.
+     It classes each path by the project's `<devdoc>/size-bins.toml` override,
+     then the shipped defaults, and prints
+     `prod: <a>, tests: <b>, docs: <c>, other: <d>`: copy that output into the
+     line verbatim. `XXX` in the prose line is the sum of the four bins'
+     midpoints, `other` included, rounded to an integer.
+   - Exit map for `size-bins.sh total`: exit 0 → use its output; exit 3
+     (malformed override) → stop and report its message, never class the
+     paths by hand; exit 2 naming a listing line (a bad line or an absolute
+     path) → fix that line in this run's listing and run it once more, then
+     stop and report if it fails again; exit 1 (the devdoc does not resolve),
+     exit 2 (usage) and exit 4 (internal) → stop and report.
+   - Before logging, check the line:
+     `bash "${CLAUDE_PLUGIN_ROOT}/scripts/plan-estimate.sh" --size-check "$ISSUE_DIR/imPlan.md"`.
+     Exit 0 prints `size: prod:<P> tests:<T> docs:<D> other:<O> hours:<H>`:
+     log. Exit 1 (no structured estimate) or 3 (`size incomplete: …` or a
+     block problem, naming what is wrong) → rewrite this run's line (earlier
+     lines are never edited) and run it once more. Exit 2 or 4 → stop and
+     report.
    - The label is exactly `Estimate (scope)`, and nothing follows the
      closing `}`. The impact step reads this line back through
      `scripts/plan-estimate.sh`; any other form reads as unreadable.
@@ -104,7 +135,7 @@ ask.
 
 ### Size estimate
 - ~XXX LOC across N files; ~Y hours.
-- Estimate (scope): {est: <agent time>, tok: <tokens>}
+- Estimate (scope): {est: <agent time>, tok: <tokens>, prod: <lines>, tests: <lines>, docs: <lines>, other: <lines>}
 
 ### Ambiguities
 - ...
@@ -125,6 +156,7 @@ headings starting `## Scope evaluation` already in the plan plus one, so it
 cannot collide. The new evaluation carries its own `### Size estimate` and
 estimate line, and earlier estimate lines are never edited.
 - Size estimate exceeds 1 day / 300 LOC — propose splitting the issue.
+- `--size-check` still fails after one rewrite: show its line and ask.
 - More than 3 ambiguities surface — propose a clarifying comment on
   the upstream issue before continuing.
 

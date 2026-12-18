@@ -1,0 +1,4 @@
+bins = [
+  ["commands/**", "production"],
+  ["skills/**", "prd"],
+]

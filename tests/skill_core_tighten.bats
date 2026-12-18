@@ -40,7 +40,7 @@ _tighten_size_block() {
 }
 
 @test "core-tighten output block shows the confirmed line directly below the scope line (#738)" {
-  got="$(_tighten_size_block | awk 'p { print; exit } $0 == "- Estimate (scope): {est: <agent time>, tok: <tokens>}" { p = 1 }')"
+  got="$(_tighten_size_block | awk 'p { print; exit } $0 == "- Estimate (scope): {est: <agent time>, tok: <tokens>, prod: <lines>, tests: <lines>, docs: <lines>, other: <lines>}" { p = 1 }')"
   [ "$got" = '- Estimate (confirmed): {est: <agent time>, tok: <tokens>}' ]
 }
 
