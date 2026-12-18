@@ -310,6 +310,26 @@ _state() {
     _refused "AC1. The tool keeps its state: carried from 0123456, not ${VH:0:7}"
 }
 
+@test "#1241 delta-check refuses: an indented carried from line" {
+    # AC3's test file is in the change list. The line that carries it is indented:
+    # that is still a carry, and it is not in the one form a carry has.
+    BLOCK=""
+    S1="$(_carry @VH@ 'AC3. The tool moves a file' | sed '2s/^/ /')"
+    _artifact
+    grep -q '^ carried from @VH@$' "$ART"
+    _run "$BOUND" "$ART"
+    _refused "AC3. The tool moves a file: no closed excerpt"
+}
+
+@test "#1241 delta-check refuses: a section heading with a carried from suffix" {
+    # The parser's grammar takes the suffix (D5: a delta run has none).
+    _artifact
+    sed -i 's/^\(## 1\. .*: PASS\)$/\1 (carried from 0123456)/' "$ART"
+    grep -q '^## 1\. Acceptance criteria executed: PASS (carried from 0123456)$' "$ART"
+    _run "$BOUND" "$ART"
+    _refused "artifact: section 1 heading claims a carry"
+}
+
 # ---- refused: what it could not read or run -------------------------------------------
 
 @test "#1241 delta-check refuses: a git failure is could not check" {

@@ -40,6 +40,17 @@ Any other item has no entry and is never carried. An entry is its lines joined b
 LF, each without its one trailing CR, and with no final LF; on an LF report a
 plain entry is the report's own bytes.
 
+A carry claim is a line of an item outside a fence, its `### ` line included,
+on which the words `carried from` (in any case)
+  - open the line, behind nothing but blanks and punctuation, or
+  - are followed by a commit id (7 to 64 hex digits), with nothing but blanks
+    and punctuation between.
+A carried item holds exactly one, its `carried from <sha40>` line (its excerpt,
+an entry, holds none), and a plain item holds none: an item that claims a carry
+in any other way (an indented or bulleted line, another case, `PASS (carried
+from <sha7>)`, a suffix on its `### ` line) has no entry. The words inside a
+sentence claim nothing.
+
 carriable(section, entry, ctx) is the one judge: list calls it here and check
 calls it on the entries an artifact carries. It returns None, or the first
 reason in this order:
@@ -74,20 +85,26 @@ taken again for those two commits. It prints one line and exits
 and 2, with nothing on stdout, as list does. c and f count the section 1 and 2
 items the artifact carries. n and m count those and the items it ran again that
 have an entry: a heading with no evidence line (`### Rule 1a ...`) is not
-counted. An artifact item is carried when a line of it at column 0, outside a
-fence, starts with `carried from`; any other item was run again and is not
-judged. The rules, in this order (the caller has found the bound report by the
+counted. An artifact item is carried when it holds a carry claim (above), in
+whatever form; an item that holds none was run again and is not judged. The
+rules, in this order (the caller has found the bound report by the
 file's hash, its rule 1). Each rule is put to every carried item, in file order,
 before the next rule is; the first failure is the reason. <label> is the item's
 `### ` text cut to 60 characters.
   2. artifact: <why>          the parser reads the artifact as unknown, or
                               records no section <k> for a k of 1 to 5
+     artifact: section <k> heading claims a carry
+                              a section's heading holds the words `carried
+                              from` (the parser's grammar takes a `(carried
+                              from <sha7>)` suffix): a delta run carries by
+                              item, never by section
   3. model <a> is not the bound report's <b>
   4. <label>: no closed excerpt
                               the item is not: its `### ` line, `carried from
-                              <sha40>`, then a closed fence that starts with that
-                              `### ` line (blank lines between); or it holds a
-                              second `carried from` line
+                              <sha40>` at column 0, then a closed fence that
+                              starts with that `### ` line (blank lines
+                              between); or it holds a carry claim besides that
+                              line. So a claim in any other form is refused
   5. <label>: excerpt is not a whole entry of section <n>
                               the fence's content is, byte for byte, no entry of
                               the bound report's section <n> (each side without
@@ -139,7 +156,11 @@ LABEL_MAX = 60          # a label in a reason of check
 
 BLANK = re.compile(rb"[ \t]*")
 CARRIED = re.compile(rb"carried from ([0-9a-f]{40})")
-CARRIED_LINE = re.compile(rb"carried from\b")
+# A carry claim, by its form (the module docstring): the words open the line
+# behind blanks and punctuation, or a commit id follows them.
+CLAIM = re.compile(rb"(?i)[^0-9a-z]*carried\s+from(?![0-9a-z])"
+                   rb"|.*(?<![0-9a-z])carried\s+from[^0-9a-z]+[0-9a-f]{7,64}(?![0-9a-z])")
+CLAIM_WORDS = re.compile(rb"(?i)(?<![0-9a-z])carried\s+from(?![0-9a-z])")
 BATCHED = re.compile(rb"Batched carried tests:[ \t]*")
 DIGITS = re.compile(rb"[0-9]+")
 # scripts/lib/preship-report.sh's fence opener: up to three spaces, then a run
@@ -237,6 +258,11 @@ def unfenced(lines):
 
 # ---- the entry reader -------------------------------------------------------------
 
+def claims(lines):
+    """The indexes of the lines, outside a fence, that claim a carry."""
+    return [at for at, line in unfenced(lines) if CLAIM.match(line)]
+
+
 def read_records(data):
     """The item and evidence records of preship_report_parse's output.
 
@@ -287,16 +313,19 @@ def carried_excerpt(item):
 def _entry(report, section, start, end, own):
     """(entry or None, carried-from sha or None) for one item."""
     kind, prefix = EVIDENCE[section]
+    lines = _lines(report[start:end])
+    marks = claims(lines)
     carried = carried_excerpt(report[start:end])
     if carried is not None:
         sha, excerpt, rest = carried
-        heading = _lines(report[start:end])[0]
-        if (excerpt is None or len(excerpt) < 2 or excerpt[0] != heading
-                or not excerpt[-1].startswith(prefix)
-                or not all(_blank(ln) for ln in rest)):
+        # len(marks) is 1 when the carried from line is the item's one claim;
+        # the excerpt, an entry, holds none.
+        if (excerpt is None or len(excerpt) < 2 or excerpt[0] != lines[0]
+                or not excerpt[-1].startswith(prefix) or len(marks) != 1
+                or claims(excerpt) or not all(_blank(ln) for ln in rest)):
             return None, sha
         return b"\n".join(excerpt), sha
-    if len(own) != 1:
+    if marks or len(own) != 1:
         return None, None
     e_section, e_kind, e_start, e_end, _item = own[0]
     if e_section != section or e_kind != kind:
@@ -589,7 +618,7 @@ def _carry(text):
     """How an artifact item (its bytes) carries: None when it was run again, else
     (sha, excerpt); the excerpt is None when the item is not in the carried form."""
     lines = _lines(text)
-    marks = [at for at, line in unfenced(lines[1:]) if CARRIED_LINE.match(line)]
+    marks = claims(lines)
     if not marks:
         return None
     read = carried_excerpt(text)
@@ -650,6 +679,10 @@ def check_artifact(artifact, artifact_records, bound, bound_records, ctx):
     for number in range(1, 6):
         if number not in art["sections"]:
             return False, "artifact: missing section %d" % number
+    for number in range(1, 6):
+        heading = artifact[art["sections"][number][0]:].split(b"\n", 1)[0]
+        if CLAIM_WORDS.search(heading):
+            return False, "artifact: section %d heading claims a carry" % number
     was = read_summary(bound_records)
     if art["model"] != was["model"]:
         return False, "model %s is not the bound report's %s" % (

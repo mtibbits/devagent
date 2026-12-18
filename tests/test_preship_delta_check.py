@@ -112,6 +112,12 @@ F_LABEL = b"F1. MAJOR: stale"
 F_ENTRY = b"### F1. MAJOR: stale\nLocated in `scripts/x.sh`.\nfix files: scripts/x.sh"
 F = F_ENTRY + b"\n"
 INDENTED = b"### AC1. Reader\n carried from " + SHA + b"\ntests: tests/a.bats::reads"
+SENTENCE = b"The count is carried from the first read."
+
+
+def _claim(line):
+    """A criterion that runs its own test and holds this line above it."""
+    return b"### AC1. Reader\n" + line + b"\ntests: tests/a.bats::reads\n"
 
 
 def _carried(entry, fence=b"````", close=None, after=b""):
@@ -172,8 +178,44 @@ ENTRY_CASES = [
     ("no fence after the carried from line",
      b"### AC1. Reader\ncarried from " + SHA + b"\ntests: tests/a.bats::reads\n", b"",
      [(1, AC_LABEL, None, SHA)]),
-    ("an indented carried from line is the item's own text", INDENTED + b"\n", b"",
-     [(1, AC_LABEL, INDENTED, None)]),
+    # A carry claim that is not in the carried form gives the item no entry.
+    ("an indented carried from line", INDENTED + b"\n", b"", [(1, AC_LABEL, None, None)]),
+    ("a capitalised carried from line", _claim(b"Carried from " + SHA), b"",
+     [(1, AC_LABEL, None, None)]),
+    ("a bulleted carried from line", _claim(b"- carried from " + SHA), b"",
+     [(1, AC_LABEL, None, None)]),
+    ("a quoted carried from line", _claim(b"> carried from " + SHA), b"",
+     [(1, AC_LABEL, None, None)]),
+    ("a bold carried from line", _claim(b"**carried from** " + SHA), b"",
+     [(1, AC_LABEL, None, None)]),
+    ("the words open a line and name no commit", _claim(b"CARRIED  FROM the last full run"),
+     b"", [(1, AC_LABEL, None, None)]),
+    ("a status line that names the commit", _claim(b"PASS (carried from 89abcde)."), b"",
+     [(1, AC_LABEL, None, None)]),
+    ("the commit in backticks after the words", _claim(b"PASS. Carried from `89abcde`."),
+     b"", [(1, AC_LABEL, None, None)]),
+    ("a carried from suffix on the item's heading",
+     b"### AC1. Reader (carried from 89abcde)\nPASS.\ntests: tests/a.bats::reads\n", b"",
+     [(1, b"AC1. Reader (carried from 89abcde)", None, None)]),
+    ("a carried item whose heading claims the carry too",
+     _carried(b"### AC1. Reader (carried from 89abcde)\nPASS.\ntests: tests/a.bats::reads"),
+     b"", [(1, b"AC1. Reader (carried from 89abcde)", None, SHA)]),
+    ("a carried finding whose excerpt holds a claim", b"",
+     b"### F1. MAJOR: stale\ncarried from " + SHA + b"\n````\n### F1. MAJOR: stale\n"
+     b"  carried from " + SHA + b"\nfix files: scripts/x.sh\n````\n",
+     [(2, F_LABEL, None, SHA)]),
+    ("a claim in a finding", b"",
+     b"### F1. MAJOR: stale\n  carried from " + SHA + b"\nfix files: scripts/x.sh\n",
+     [(2, F_LABEL, None, None)]),
+    # The words alone, inside a line or inside a fence, claim nothing.
+    ("the words in a sentence are the item's own text", _claim(SENTENCE), b"",
+     [(1, AC_LABEL, _claim(SENTENCE)[:-1], None)]),
+    ("the words before a word that is no commit id", _claim(b"Not carried from abc123 here."),
+     b"", [(1, AC_LABEL, _claim(b"Not carried from abc123 here.")[:-1], None)]),
+    ("a longer word before is not the words", _claim(b"It miscarried from 89abcde on."),
+     b"", [(1, AC_LABEL, _claim(b"It miscarried from 89abcde on.")[:-1], None)]),
+    ("a longer word after is not the words", _claim(b"carried fromage"), b"",
+     [(1, AC_LABEL, _claim(b"carried fromage")[:-1], None)]),
 ]
 
 
@@ -719,6 +761,18 @@ def test_1241_list_check_agree(tmp_path):
                     item.label.decode() + ": " + want[item.label])
 
 
+def test_1241_list_and_check_agree_on_a_claim_out_of_form(tmp_path):
+    # A bound item that claims a carry out of form has no entry: list does not
+    # print it, and check takes no excerpt for it, however the artifact quotes it.
+    claimed = b"### F1. MAJOR: stale\n  carried from " + SHA + b"\nfix files: scripts/x.sh"
+    bound = _report(AC, claimed + b"\n")
+    listed = _list(tmp_path, bound)
+    assert (listed.returncode, listed.stdout, listed.stderr) == (0, b"1 AC1. Reader\n", b"")
+    run = _check(tmp_path, bound, _report(AC, _carry(claimed)))
+    assert (run.returncode, run.stdout) == _refused(
+        "F1. MAJOR: stale: excerpt is not a whole entry of section 2")
+
+
 def test_1241_list_skips_what_the_batched_run_cannot_show(tmp_path):
     report = _report(_crit(b"scripts/tool.sh::runs") + b"\n\n### AC2. Second\n"
                      b"tests: tests/b.bats\n", F)
@@ -855,11 +909,11 @@ CHECK_CASES = [
      _report(RAN + _carry(AC_ENTRY, fence=b"~~~"), F), {}, _took(1, 1, 0, 1)),
     ("a finding carried alone needs no block", BOUND,
      _report(AC, _carry(F_ENTRY)), {}, _took(0, 1, 1, 1)),
-    ("an indented carried from line is the item's own text", BOUND,
-     _report(INDENTED + b"\n", F), {}, _took(0, 1, 0, 1)),
     ("a carried from line inside a fence is quoted text", BOUND,
      _report(b"### AC1. Reader\n```\ncarried from " + PINNED + b"\n```\n"
              b"tests: tests/a.bats::reads\n", F), {}, _took(0, 1, 0, 1)),
+    ("the words in a sentence are the item's own text", BOUND,
+     _report(_claim(SENTENCE), F), {}, _took(0, 1, 0, 1)),
     # rule 2: the artifact
     ("an artifact with no verdict line", BOUND, BOUND.replace(b"Verdict: PASS\n", b""),
      {}, _refused("artifact: no verdict line")),
@@ -868,6 +922,24 @@ CHECK_CASES = [
      {}, _refused("artifact: missing section 4")),
     ("an artifact with an unclosed fence", BOUND,
      _report(RAN + _carry(AC_ENTRY), b"````\n" + F), {}, _refused("artifact: unclosed fence")),
+    ("a carried from suffix on section 1's heading", BOUND,
+     _report(RAN + _carry(AC_ENTRY), F).replace(
+         b"## 1. Acceptance criteria executed: PASS\n",
+         b"## 1. Acceptance criteria executed: PASS (carried from 0123456)\n"),
+     {}, _refused("artifact: section 1 heading claims a carry")),
+    ("a carried from suffix after section 2's counts", BOUND,
+     BOUND.replace(b"## 2. Findings applied and committed: PASS\n",
+                   b"## 2. Findings applied and committed: PASS (1 PASS, 0 FAIL)"
+                   b" (carried from 0123456)\n"),
+     {}, _refused("artifact: section 2 heading claims a carry")),
+    ("a carried from suffix on section 3's heading", BOUND,
+     BOUND.replace(b"## 3. Push preview: PASS\n",
+                   b"## 3. Push preview: PASS (Carried From 0123456)\n"),
+     {}, _refused("artifact: section 3 heading claims a carry")),
+    ("a count after a section's status claims nothing", BOUND,
+     BOUND.replace(b"## 1. Acceptance criteria executed: PASS\n",
+                   b"## 1. Acceptance criteria executed: PASS (1 PASS, 0 FAIL)\n"),
+     {}, _took(0, 1, 0, 1)),
     # rule 3: the model
     ("another model", BOUND, BOUND.replace(b"model: fable\n", b"model: sonnet (per-issue)\n"),
      {}, _refused("model sonnet (per-issue) is not the bound report's fable")),
@@ -887,6 +959,30 @@ CHECK_CASES = [
     ("a carried from line below the item's own text", BOUND,
      _with(RAN).replace(b"\ncarried from", b"\nPASS.\ncarried from", 1),
      {}, _refused(NO_EXCERPT)),
+    ("an indented carried from line", BOUND, _report(INDENTED + b"\n", F),
+     {}, _refused(NO_EXCERPT)),
+    ("an indented carry of a criterion whose test file changed", BOUND,
+     _report(_carry(AC_ENTRY).replace(b"\ncarried from", b"\n carried from", 1), F),
+     {"changes": [b"tests/a.bats"]}, _refused(NO_EXCERPT)),
+    ("an indented carry of a finding whose fix file changed", BOUND,
+     _report(AC, _carry(F_ENTRY).replace(b"\ncarried from", b"\n  carried from", 1)),
+     {"changes": [b"scripts/x.sh"]}, _refused("F1. MAJOR: stale: no closed excerpt")),
+    ("a capitalised carried from line", BOUND,
+     _report(_claim(b"Carried from " + PINNED), F), {}, _refused(NO_EXCERPT)),
+    ("a bulleted carried from line", BOUND,
+     _report(_claim(b"- carried from " + PINNED), F), {}, _refused(NO_EXCERPT)),
+    ("a quoted carried from line", BOUND,
+     _report(_claim(b"> carried from " + PINNED), F), {}, _refused(NO_EXCERPT)),
+    ("a bold carried from line", BOUND,
+     _report(_claim(b"**carried from** " + PINNED), F), {}, _refused(NO_EXCERPT)),
+    ("the words open a line and name no commit", BOUND,
+     _report(_claim(b"carried from the last full run"), F), {}, _refused(NO_EXCERPT)),
+    ("a status line that names the commit", BOUND,
+     _report(_claim(b"PASS (carried from 0123456)."), F), {}, _refused(NO_EXCERPT)),
+    ("a carried from suffix on the item's heading", BOUND,
+     _report(b"### AC1. Reader (carried from 0123456)\nPASS.\n"
+             b"tests: tests/a.bats::reads\n", F),
+     {}, _refused("AC1. Reader (carried from 0123456): no closed excerpt")),
     ("a carried from line with a short SHA", BOUND,
      _report(RAN + _carry(AC_ENTRY, PINNED[:7]), F), {}, _refused(NO_EXCERPT)),
     ("a carried from line with text after the SHA", BOUND,
