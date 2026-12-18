@@ -23,10 +23,21 @@ fence that never closes (a problem names the opener); with none at all it is
 `changed` compares the classes and bounds of both values with the nearest
 earlier scope line.
 
-API: `read_estimate(text)`, `read_file(path)`, `impact_line(result)`.
-CLI: `plan-estimate.sh [--json | --impact-line] <imPlan.md>`, exit 0 present,
-1 absent, 3 unreadable (one stdout line each), 2 usage or unreadable file,
-4 internal error. Stdlib only; reads nothing but the one path it is given.
+Line bins (#937): the scope line also carries four line counts, `prod`,
+`tests`, `docs` and `other` (BIN_KEYS), each a bare `N` or `N-M`
+(`classify_lines`); the reader passes them through in `meta` and its eleven
+result keys are unchanged. `size_check(result)` is scope's gate: it passes only
+a deciding line whose `est` is agent time and whose four bins are measured
+(`tok` may be `?` or a token value), and prints their midpoints.
+
+API: `read_estimate(text)`, `read_file(path)`, `impact_line(result)`,
+`classify_lines(value)`, `mid_text(low, high)`, `size_check(result)`.
+CLI: `plan-estimate.sh [--json | --impact-line | --size-check] <imPlan.md>`,
+exit 0 present, 1 absent, 3 unreadable (one stdout line each), 2 usage or
+unreadable file, 4 internal error. `--size-check` prints `size: prod:<P>
+tests:<T> docs:<D> other:<O> hours:<H>` (exit 0), `size absent: …` (1) or
+`size incomplete: <reason>[; <reason>…]` (3). Stdlib only; reads nothing but
+the one path it is given.
 """
 from __future__ import annotations
 
@@ -35,6 +46,7 @@ import importlib.util
 import json
 import re
 import sys
+from decimal import Context, Decimal
 from pathlib import Path
 
 
@@ -82,8 +94,17 @@ OUTSIDE_MESSAGE = "estimate-shaped line outside a `### Size estimate` section"
 UNCLOSED_MESSAGE = "code fence opened here never closes; it hides an estimate-shaped line"
 # `{key}` is est or tok; only est classifies as non-time.
 REASONS = {"absent": "no {key} value", "placeholder": "{key} is a placeholder",
-           "non-time": "{key} is not in h, d or w"}
+           "non-time": "{key} is not in h, d or w", "unparseable": "{key} is unparseable"}
 MEASURED = {"est": "time", "tok": "tokens"}
+
+# #937: the scope line's four line bins, each a bare line count or `N-M` range
+# (no thousands comma: it would split the block). `[0-9]`, never `\d`.
+BIN_KEYS = ("prod", "tests", "docs", "other")
+LINES_VALUE_RE = re.compile(r"(?P<lo>[0-9]{1,7})(?:-(?P<hi>[0-9]{1,7}))?")
+SIZE_ABSENT = "size absent: no structured estimate"
+SIZE_INCOMPLETE = "size incomplete: "
+# Midpoints are computed under this context, never the caller's.
+_MID_CONTEXT = Context(prec=28)
 
 
 def _lines(text: str) -> list[str]:
@@ -205,6 +226,77 @@ def _value(key: str, c: dict, block_problem_at: int | None) -> str:
     return f"not measured ({reason})"
 
 
+def classify_lines(value) -> dict:
+    """The class of one line-bin value: {"raw", "class", "low", "high"}.
+
+    absent (None), placeholder (`?` or `?<unit>`), lines (`N` or `N-M` after a
+    strip, low <= high, ints) or unparseable (anything else, a non-str too)."""
+    out = {"raw": value, "class": "unparseable", "low": None, "high": None}
+    if value is None:
+        out["class"] = "absent"
+        return out
+    if not isinstance(value, str):
+        return out
+    text = value.strip()
+    if wbs_parser.ESTIMATE_PLACEHOLDER_RE.fullmatch(text):
+        out["class"] = "placeholder"
+        return out
+    m = LINES_VALUE_RE.fullmatch(text)
+    if m is None:
+        return out
+    lo = int(m.group("lo"))
+    hi = lo if m.group("hi") is None else int(m.group("hi"))
+    if lo > hi:
+        return out
+    out.update({"class": "lines", "low": lo, "high": hi})
+    return out
+
+
+def mid_text(low, high) -> str:
+    """The midpoint of two bounds as text: `625`, `6.5`, `7.25` (no exponent)."""
+    lo, hi = Decimal(str(low)), Decimal(str(high))
+    mid = _MID_CONTEXT.divide(_MID_CONTEXT.add(lo, hi), Decimal(2))
+    if mid == mid.to_integral_value():
+        return str(int(mid))
+    return format(mid.normalize(_MID_CONTEXT), "f")
+
+
+def size_check(result: dict) -> tuple[int, str]:
+    """Scope's gate on the deciding line (#937): (exit code, one line of text).
+
+    0 with `size: prod:<P> tests:<T> docs:<D> other:<O> hours:<H>` (midpoints);
+    1 `size absent: …` when the plan has no structured estimate; 3 `size
+    incomplete: …` naming the unreadable line, the deciding line's first block
+    problem, or every unmeasured value in the order est, the bins, tok."""
+    status = result["status"]
+    if status == "absent":
+        return 1, SIZE_ABSENT
+    if status == "unreadable":
+        return 3, f"{SIZE_INCOMPLETE}estimate line unreadable at plan line {result['line']}"
+    at = result["line"]
+    hit = next((p for p in result["problems"] if p["line"] == at), None)
+    if hit is not None:
+        return 3, f"{SIZE_INCOMPLETE}block problem at plan line {at}: {hit['message']}"
+    reasons = []
+    est = result["est"]
+    if est.get("class") != MEASURED["est"]:
+        reasons.append(REASONS[est.get("class")].format(key="est"))
+    meta = result["meta"] or {}
+    bins = {}
+    for key in BIN_KEYS:
+        c = classify_lines(meta.get(key))
+        bins[key] = c
+        if c["class"] != "lines":
+            reasons.append(REASONS[c["class"]].format(key=key))
+    if result["tok"].get("class") == "unparseable":
+        reasons.append("tok unparseable")
+    if reasons:
+        return 3, SIZE_INCOMPLETE + "; ".join(reasons)
+    parts = [f"{k}:{mid_text(bins[k]['low'], bins[k]['high'])}" for k in BIN_KEYS]
+    parts.append(f"hours:{mid_text(est['low'], est['high'])}")
+    return 0, "size: " + " ".join(parts)
+
+
 def impact_line(result: dict) -> str:
     """The impact step's comparison line, with `<agent wall>` and `<cost>` slots."""
     status = result["status"]
@@ -235,6 +327,8 @@ def _parse_args(argv):
     mode.add_argument("--json", action="store_true", help="print the result as JSON (default)")
     mode.add_argument("--impact-line", action="store_true",
                       help="print the impact step's comparison line")
+    mode.add_argument("--size-check", action="store_true",
+                      help="check the deciding line's four line bins and hours (#937)")
     ap.add_argument("path", help="the plan file")
     return ap.parse_args(argv)
 
@@ -249,12 +343,17 @@ def main(argv=None) -> int:
         except OSError as e:
             sys.stderr.write(f"plan-estimate: cannot read {args.path}: {e.strerror or e}\n")
             return 2
-        out = impact_line(result) if args.impact_line else json.dumps(
-            result, ensure_ascii=False)
+        code = EXIT_CODES[result["status"]]
+        if args.size_check:
+            code, out = size_check(result)
+        elif args.impact_line:
+            out = impact_line(result)
+        else:
+            out = json.dumps(result, ensure_ascii=False)
         sys.stdout.reconfigure(encoding="utf-8", newline="\n")
         sys.stdout.write(out + "\n")
         sys.stdout.flush()
-        return EXIT_CODES[result["status"]]
+        return code
     except SystemExit:
         raise
     except BaseException as e:  # never let a crash read as `absent` (exit 1)

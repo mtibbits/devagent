@@ -264,7 +264,10 @@ def test_impact_line_forms():
 
 EXITS = {"confirmed-changed.md": 0, "confirmed-same.md": 0, "scope-only.md": 0,
          "two-revisions.md": 0, "legacy-prose.md": 1, "quoted-format.md": 1,
-         "near-miss.md": 3, "unanchored.md": 3}
+         "near-miss.md": 3, "unanchored.md": 3,
+         # #937: the four-bin fixtures read as `present` (a duplicate key included).
+         "bins-ok.md": 0, "bins-total-only.md": 0, "bins-placeholder-est.md": 0,
+         "bins-block-problem.md": 0}
 
 
 def _main(capsys, *args):
@@ -440,3 +443,124 @@ def test_spec_example_lines_are_read():
     near = pe.impact_line(_fix("near-miss.md"))
     assert near.endswith("plan line 1)")
     assert near[: -len("1)")] in section
+
+
+# #937: four line bins on the scope line, and --size-check
+
+BINS_LINE = ("- Estimate (scope): {est: 5-9h, tok: ?, prod: 500-750, tests: 600-900, "
+             "docs: 80-160, other: 0}")
+OK_SIZE = "size: prod:625 tests:750 docs:120 other:0 hours:7"
+
+
+def _bins(est="5-9h", tok="?", bins="prod: 500-750, tests: 600-900, docs: 80-160, other: 0"):
+    return pe.read_estimate(_section(f"- Estimate (scope): {{est: {est}, tok: {tok}, {bins}}}"))
+
+
+def test_bins_line_reads_without_problems():
+    r = pe.read_estimate(_section(BINS_LINE))
+    assert r["status"] == "present"
+    assert r["problems"] == []
+
+
+def test_classify_lines_classes():
+    def c(v):
+        x = pe.classify_lines(v)
+        return (x["class"], x["low"], x["high"])
+    assert c("0") == ("lines", 0, 0)
+    assert c(" 500-750 ") == ("lines", 500, 750)
+    assert c("?")[0] == "placeholder"
+    for bad in ("750-500", "1,200", "12345678", "5h", "\u0661\u0662", 5):
+        assert c(bad) == ("unparseable", None, None), bad
+    assert c(None) == ("absent", None, None)
+    assert pe.classify_lines(" 500-750 ")["raw"] == " 500-750 "
+    assert pe.BIN_KEYS == ("prod", "tests", "docs", "other")
+
+
+def test_mid_text_forms():
+    assert pe.mid_text(500, 750) == "625"
+    assert pe.mid_text(6, 7) == "6.5"
+    assert pe.mid_text(7, 7.5) == "7.25"
+    assert pe.mid_text(0, 0) == "0"
+
+
+def test_size_check_ok_line():
+    assert pe.size_check(_fix("bins-ok.md")) == (0, OK_SIZE)
+
+
+def test_size_check_days_convert_to_hours():
+    assert pe.size_check(_bins(est="1-2d")) == (
+        0, "size: prod:625 tests:750 docs:120 other:0 hours:12")
+
+
+def test_size_check_decimal_midpoints():
+    assert pe.size_check(_bins(est="4.2-6.3h"))[1].endswith(" hours:5.25")
+    assert pe.size_check(_bins(est="0.3-0.5d"))[1].endswith(" hours:3.2")
+
+
+def test_size_check_tok_unparseable():
+    assert pe.size_check(_bins(tok="lots")) == (3, "size incomplete: tok unparseable")
+
+
+def test_size_check_total_only_rejected():
+    assert pe.size_check(_fix("bins-total-only.md")) == (
+        3, "size incomplete: no prod value; no tests value; no docs value; no other value")
+
+
+def test_size_check_placeholder_est_rejected():
+    assert pe.size_check(_fix("bins-placeholder-est.md")) == (
+        3, "size incomplete: est is a placeholder")
+
+
+def test_size_check_bin_placeholder_and_unparseable_rejected():
+    assert pe.size_check(_bins(bins="prod: ?, tests: 1.5, docs: 0, other: 0")) == (
+        3, "size incomplete: prod is a placeholder; tests is unparseable")
+
+
+def test_size_check_tok_placeholder_allowed():
+    assert _fix("bins-ok.md")["tok"]["class"] == "placeholder"
+    assert pe.size_check(_bins(tok="8M")) == (0, OK_SIZE)
+
+
+def test_size_check_absent_and_unreadable():
+    assert pe.size_check(_fix("legacy-prose.md")) == (1, "size absent: no structured estimate")
+    near = _fix("near-miss.md")
+    assert pe.size_check(near) == (
+        3, f"size incomplete: estimate line unreadable at plan line {near['line']}")
+
+
+def test_size_check_block_problem():
+    code, text = pe.size_check(_fix("bins-block-problem.md"))
+    assert code == 3
+    assert text.startswith("size incomplete: block problem at plan line 7: ")
+    assert "more than once" in text
+
+
+def test_size_check_cli_one_line():
+    p = subprocess.run(["bash", str(SH), "--size-check", str(FIX / "bins-ok.md")],
+                       capture_output=True, check=False)
+    assert p.returncode == 0
+    assert p.stderr == b""
+    assert p.stdout == (OK_SIZE + "\n").encode()
+
+
+def test_size_check_cli_exits(capsys):
+    for name, code in (("bins-total-only.md", 3), ("legacy-prose.md", 1),
+                       ("near-miss.md", 3), ("bins-ok.md", 0)):
+        got, out, err = _main(capsys, "--size-check", FIX / name)
+        assert (got, err) == (code, ""), name
+        assert out == pe.size_check(_fix(name))[1] + "\n"
+    got, out, _err = _main(capsys, "--size-check", "--json", FIX / "bins-ok.md")
+    assert (got, out) == (2, "")
+    got, out, _err = _main(capsys, "--size-check", FIX / "missing.md")
+    assert (got, out) == (2, "")
+
+
+def test_json_keys_unchanged_with_bins():
+    r = _fix("bins-ok.md")
+    assert set(r) == KEYS
+    assert set(r["meta"]) == {"est", "tok", "prod", "tests", "docs", "other"}
+
+
+def test_impact_line_unchanged_with_bins():
+    bare = pe.read_estimate(_section("- Estimate (scope): {est: 5-9h, tok: ?}"))
+    assert pe.impact_line(_fix("bins-ok.md")) == pe.impact_line(bare)
