@@ -807,7 +807,7 @@ def test_where_sshless_entry_is_noted_not_warned():
     assert "  desk: no answer (not reachable from here (its [hosts] entry has no ssh))" in err
 
 
-def _cli_where(tmp_path, answers, host="-"):
+def _cli_where(tmp_path, answers, host="-", need=None):
     (tmp_path / "hosts.tsv").write_text(
         "P\tssh\nH\tlap\tlocal\t-\nH\tnuc\tssh\tnuc\nH\tdesk\tssh\tdesk\n")
     for i, (rc, out) in enumerate(answers):
@@ -816,7 +816,8 @@ def _cli_where(tmp_path, answers, host="-"):
         if rc is not None:
             (tmp_path / ("%d.rc" % i)).write_text("%d\n" % rc)
     return subprocess.run([sys.executable, str(START), "where", str(tmp_path), "devagent", "42",
-                           "Issue-42", host, "20"], capture_output=True, text=True)
+                           "Issue-42", host, "20"] + ([] if need is None else [need]),
+                          capture_output=True, text=True)
 
 
 def test_cli_where_writes_index(tmp_path):
@@ -1042,3 +1043,76 @@ def test_platform_cli_lines_and_exits(tmp_path):
     p = _platform_cli("-", "devagent")
     assert (p.returncode, p.stdout) == (1, b"")
     assert p.stderr.startswith(b"usage: ")
+
+
+# ---- #1156: deciding on the chosen machine ------------------------------------
+
+def test_platform_refusal_match_and_mismatch():
+    assert LS.platform_refusal("Issue-42", "linux", "nuc", "Linux") is None
+    assert LS.platform_refusal("Issue-42", "macos", "nuc", "Linux") == (
+        7, "Issue-42 needs macos; nuc is linux, so nothing was started")
+    assert LS.platform_refusal("Issue-42", "windows", "nuc", "MSYS_NT-10.0") is None
+
+
+def test_platform_refusal_unmapped():
+    for token, shown in (("FreeBSD", "FreeBSD"), ("(unknown)", "(unknown)"), ("", "(unknown)")):
+        assert LS.platform_refusal("Issue-42", "linux", "nuc", token) == (
+            7, "Issue-42 needs linux; nuc is not windows, linux or macos (uname -s: %s), so "
+               "nothing was started" % shown)
+
+
+def test_platform_refusal_no_os():
+    assert LS.platform_refusal("Issue-42", "linux", "nuc", None) == (
+        6, "Issue-42 needs linux; nuc does not report its platform, so nothing was started; "
+           "update devagent there")
+
+
+def test_platform_refusal_hostile_os():
+    code, text = LS.platform_refusal("Issue-42", "linux", "nuc", "Free\x1bBSD\x07")
+    assert code == 7 and "(uname -s: Free?BSD?)" in text
+    code, text = LS.platform_refusal("Issue-42", "linux", "nuc", "B" * 5000)
+    assert code == 7 and "(uname -s: %s)" % ("B" * LS.ASK_TEXT_MAX) in text
+
+
+def _three(os_value="Linux"):
+    over = {} if os_value is None else {"os": os_value}
+    return [(0, AHDR + _ask_line(places=[], **over)), (0, AHDR + _ask_line(**over)),
+            (0, AHDR + _ask_line(places=[], **over))]
+
+
+def test_cli_where_platform_refusal_writes_no_idx(tmp_path):
+    p = _cli_where(tmp_path, _three(), need="macos")
+    assert (p.returncode, p.stdout) == (7, "")
+    assert p.stderr == ("launch: Issue-42 needs macos; nuc is linux, so nothing was started\n"
+                        "  lap: does not have it\n  nuc: has it (pulled)\n"
+                        "  desk: does not have it\n")
+    assert not (tmp_path / "where.idx").exists()
+    p = _cli_where(tmp_path, _three(), need="linux")
+    assert (p.returncode, p.stderr) == (0, "")
+    assert p.stdout == "launch: nuc has Issue-42 (pulled); launching there\n"
+    assert (tmp_path / "where.idx").read_bytes() == b"1\n"
+    (tmp_path / "where.idx").unlink()
+    p = _cli_where(tmp_path, _three(None), need="linux")
+    assert (p.returncode, p.stdout) == (6, "")
+    assert p.stderr.startswith("launch: Issue-42 needs linux; nuc does not report its "
+                               "platform, so nothing was started; update devagent there\n")
+    assert not (tmp_path / "where.idx").exists()
+    p = _cli_where(tmp_path, _three(None), need="-")
+    assert p.returncode == 0 and (tmp_path / "where.idx").exists()
+
+
+def test_cli_where_platform_named_host(tmp_path):
+    p = _cli_where(tmp_path, [(0, AHDR + _ask_line(places=[], os="Linux"))] * 3,
+                   host="desk", need="windows")
+    assert (p.returncode, p.stdout) == (7, "")
+    assert p.stderr.startswith("launch: Issue-42 needs windows; desk is linux, so nothing "
+                               "was started\n")
+
+
+def test_cli_where_need_argv(tmp_path):
+    for need in ("Linux", "bsd", ""):
+        p = _cli_where(tmp_path, _three(), need=need)
+        assert p.returncode == 1, need
+        assert p.stderr.startswith("usage: ")
+    p = _cli_where(tmp_path, _three())
+    assert p.returncode == 0

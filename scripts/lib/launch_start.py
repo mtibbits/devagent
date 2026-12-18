@@ -559,6 +559,11 @@ def _machine_line(name, reading):
     return "  %s: does not have it (named in %s, but %s)" % (name, shown, why)
 
 
+def _machine_lines(machines):
+    """One line per machine, as every where refusal ends."""
+    return "".join(_machine_line(sanitize(m[0]), m[2]) + "\n" for m in machines)
+
+
 def where(machines, project, n, issue_id, named):
     """#1155 D7: (code, stdout, stderr, index or None). <machines> is
     [(name, mode, reading)] in [hosts] order, this machine first; <named> is the
@@ -568,8 +573,7 @@ def where(machines, project, n, issue_id, named):
     silent = [i for i, m in enumerate(machines) if m[2][0] == "silent"]
 
     def refuse(line, code):
-        body = "".join(_machine_line(names[i], m[2]) + "\n" for i, m in enumerate(machines))
-        return code, "", "launch: " + line + "\n" + body, None
+        return code, "", "launch: " + line + "\n" + _machine_lines(machines), None
 
     def places(i):
         return ", ".join(machines[i][2][1][0])
@@ -641,11 +645,15 @@ def _read(path):
 
 # ---- #1156: the issue's platform in this machine's WBS.md ---------------------
 
+def _wbs_parser():
+    """wbs-parser.py, loaded on first use only: the target imports this module
+    for every ask, and never reads a WBS."""
+    return _load("_launch_start_wbs_parser", "wbs-parser.py")
+
+
 def _wbs_modules():
-    """wbs-parser.py and wbs-tracker.py, loaded on first use only: the target
-    imports this module for every ask, and never reads a WBS."""
-    return (_load("_launch_start_wbs_parser", "wbs-parser.py"),
-            _load("_launch_start_wbs_tracker", "wbs-tracker.py"))
+    """wbs-parser.py and wbs-tracker.py, loaded as _wbs_parser is."""
+    return _wbs_parser(), _load("_launch_start_wbs_tracker", "wbs-tracker.py")
 
 
 def _walk(node):
@@ -722,6 +730,23 @@ def wbs_platform(wbs, project, issue_id, sources):
             % (issue_id, _and(value)))
 
 
+def platform_refusal(issue_id, need, name, os_value):
+    """#1156 D5's after-ask rows: None when the chosen machine's `os` (its cleaned
+    `uname -s`, None when its answer carries none) maps to <need>, else (code,
+    text): 7 for another platform or a token outside the mapping, 6 for no `os`."""
+    h = sanitize(name)
+    if not isinstance(os_value, str):
+        return (6, "%s needs %s; %s does not report its platform, so nothing was started; "
+                   "update devagent there" % (issue_id, need, h))
+    got = _wbs_parser().uname_platform(os_value)
+    if got == need:
+        return None
+    if got is None:
+        return (7, "%s needs %s; %s is not windows, linux or macos (uname -s: %s), so nothing "
+                   "was started" % (issue_id, need, h, _cap(os_value) or "(unknown)"))
+    return (7, "%s needs %s; %s is %s, so nothing was started" % (issue_id, need, h, got))
+
+
 def _wbs_unreadable(path, e, issue_id):
     why = "not UTF-8" if isinstance(e, UnicodeDecodeError) else (
         getattr(e, "strerror", None) or type(e).__name__)
@@ -759,17 +784,28 @@ def main(argv):
         return code
     if cmd == "where":
         # A bad where argv is a crash (1), as render's is.
-        if (len(argv) != 7 or not re.fullmatch(r"[1-9][0-9]{0,9}", argv[3])
-                or not re.fullmatch(r"[0-9]{1,4}", argv[6])):
+        need = argv[7] if len(argv) == 8 else "-"
+        if (len(argv) not in (7, 8) or not re.fullmatch(r"[1-9][0-9]{0,9}", argv[3])
+                or not re.fullmatch(r"[0-9]{1,4}", argv[6])
+                or (need != "-" and need not in _wbs_parser().PLATFORM_VALUES)):
             print(USAGE, file=sys.stderr)
             return 1
-        d, project, n, issue_id, host, secs = argv[1:]
+        d, project, n, issue_id, host, secs = argv[1:7]
         hosts, results = _table._load_dir(d)
         # No answer files (no ssh, or an unreadable .rc) reads as a crash, exit 1.
         machines = [(name, mode, ask_reading(mode, *(r or (1, b"", b"")), int(secs)))
                     for (name, mode, _dest), r in zip(hosts, results)]
         code, o, e, index = where(machines, project, n, issue_id,
                                   None if host == "-" else host)
+        if code == 0 and need != "-":
+            # #1156: the chosen machine's platform, from its own answer.
+            name, mode, _dest = hosts[index]
+            answer = _target_outcome(mode, *results[index])[3] if results[index] else None
+            os_value = answer.get("os") if isinstance(answer, dict) else None
+            refused = platform_refusal(issue_id, need, name, os_value)
+            if refused is not None:
+                sys.stderr.write("launch: %s\n%s" % (refused[1], _machine_lines(machines)))
+                return refused[0]
         if code == 0:
             # Bytes, never text mode: a native Windows python would write CRLF.
             # Written before any line, so a failed write prints no go-ahead.
