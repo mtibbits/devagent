@@ -7,6 +7,7 @@ expected line is a literal.
 """
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -879,3 +880,165 @@ def test_cli_where_failed_index_write_prints_no_go_ahead(tmp_path):
                               (0, AHDR + _ask_line(places=[]))])
     assert p.returncode == 1
     assert p.stdout == ""
+
+
+# ---- #1156: the issue's platform in the launching machine's WBS.md ------------
+
+def _wbs_parser():
+    spec = importlib.util.spec_from_file_location(
+        "_t_wbs_parser", REPO / "scripts" / "lib" / "wbs-parser.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+WP = _wbs_parser()
+SOURCES = [{"prefix": "Issue-", "backend": "github", "keyprefix": ""}]
+
+
+def _wbs(tmp_path, *rows):
+    """A WBS.md whose rows start on line 3."""
+    f = tmp_path / "WBS.md"
+    f.write_text("# devagent WBS\n\n" + "".join(r + "\n" for r in rows), encoding="utf-8")
+    return str(f)
+
+
+def _wp(path):
+    return LS.wbs_platform(path, "devagent", "Issue-42", SOURCES)
+
+
+def test_wbs_platform_absent_bare_and_one_entry_list(tmp_path):
+    assert _wp(_wbs(tmp_path, "- [ ] T {issue: Issue-42}")) == ("any",)
+    assert _wp(_wbs(tmp_path, "- [ ] T {issue: Issue-42, platform: linux}")) == ("need", "linux")
+    assert _wp(_wbs(tmp_path, "- [ ] T {issue: Issue-42, platform: [linux]}")) == ("need", "linux")
+
+
+def test_wbs_platform_two_or_more_refuse_by_hand(tmp_path):
+    assert _wp(_wbs(tmp_path, "- [ ] T {issue: Issue-42, platform: [windows, linux]}")) == (
+        "refuse", "Issue-42 needs a run on windows and linux, so nothing was started; "
+                  "run it by hand")
+    assert _wp(_wbs(tmp_path, "- [ ] T {issue: Issue-42, platform: [windows, linux, macos]}")) == (
+        "refuse", "Issue-42 needs a run on windows, linux and macos, so nothing was started; "
+                  "run it by hand")
+
+
+def test_wbs_platform_malformed_uses_1146_text(tmp_path):
+    path = _wbs(tmp_path, "- [ ] T {issue: Issue-42, platform: Linux}")
+    want = "%s line 3: %s; nothing was started" % (path, WP.PLATFORM_WARNING.format("Linux"))
+    assert _wp(path) == ("refuse", want)
+    assert want == ("%s line 3: platform 'Linux' is not windows, linux or macos, or a [list] "
+                    "of distinct ones; nothing was started" % path)
+    for value, shown in (("[windows, windows]", "[windows, windows]"), ("ubuntu", "ubuntu")):
+        path = _wbs(tmp_path, "- [ ] T {issue: Issue-42, platform: %s}" % value)
+        assert _wp(path) == ("refuse", "%s line 3: %s; nothing was started"
+                             % (path, WP.PLATFORM_WARNING.format(shown)))
+
+
+def test_wbs_platform_missing_inputs_warn(tmp_path):
+    assert LS.wbs_platform("-", "devagent", "Issue-42", SOURCES) == (
+        "warn", "devdoc_dir is not set for devagent on this machine, so Issue-42's platform "
+                "is not checked")
+    missing = str(tmp_path / "nope" / "WBS.md")
+    assert _wp(missing) == ("warn", "no WBS.md at %s, so Issue-42's platform is not checked"
+                            % missing)
+    path = _wbs(tmp_path, "- [ ] T {issue: Issue-9, platform: windows}")
+    assert _wp(path) == ("warn", "no row of %s names Issue-42, so its platform is not checked"
+                         % path)
+
+
+def test_wbs_platform_unreadable_refuses(tmp_path):
+    d = tmp_path / "dir" / "WBS.md"
+    d.mkdir(parents=True)
+    kind, text = _wp(str(d))
+    assert kind == "refuse"
+    assert text.startswith("cannot read %s (" % d)
+    assert text.endswith("), so nothing was started; Issue-42's platform cannot be checked")
+    bad = tmp_path / "bad"
+    bad.mkdir()
+    (bad / "WBS.md").write_bytes(b"\xff")
+    assert _wp(str(bad / "WBS.md")) == (
+        "refuse", "cannot read %s (not UTF-8), so nothing was started; Issue-42's platform "
+                  "cannot be checked" % (bad / "WBS.md"))
+    if os.geteuid() == 0:
+        pytest.skip("root reads through a chmod a-x folder")
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    (locked / "WBS.md").write_text("# t\n")
+    locked.chmod(0o600)
+    try:
+        kind, text = _wp(str(locked / "WBS.md"))
+    finally:
+        locked.chmod(0o700)
+    assert kind == "refuse"
+    assert text.startswith("cannot read %s (" % (locked / "WBS.md"))
+
+
+def test_wbs_platform_meta_unreadable(tmp_path):
+    path = _wbs(tmp_path, "- [ ] T {issue: Issue-42, platform: linux, macos}")
+    msg = WP.diagnose_text(open(path).read())["meta_problems"][0][2]
+    assert msg == "'macos' has no ':' and is dropped"
+    assert _wp(path) == ("refuse", "%s line 3: %s; nothing was started" % (path, msg))
+    path = _wbs(tmp_path, "- [ ] T {issue: Issue-42 platform: linux}")
+    assert _wp(path) == ("warn", "no row of %s names Issue-42, so its platform is not checked "
+                                 "(lines 3 have unreadable metadata)" % path)
+
+
+def test_wbs_platform_parser_stderr_is_captured(tmp_path, capsys):
+    path = _wbs(tmp_path, "- [ ] T {issue: Issue-42, platform: linux}", "```", "text")
+    assert _wp(path) == ("need", "linux")
+    assert capsys.readouterr().err == ""
+
+
+def test_wbs_platform_sanitizes_path(tmp_path):
+    d = tmp_path / "a\x1bb"
+    d.mkdir()
+    kind, text = _wp(str(d / "WBS.md"))
+    assert kind == "warn"
+    assert "a?b" in text and "\x1b" not in text
+
+
+def test_wbs_platform_rows(tmp_path):
+    row = "- [ ] T {issue: Issue-42%s}"
+    assert _wp(_wbs(tmp_path, row % ", platform: linux", row % ", platform: [linux]")) == (
+        "need", "linux")
+    path = _wbs(tmp_path, row % ", platform: linux", row % "")
+    assert _wp(path) == ("refuse", "rows of %s that name Issue-42 disagree on platform "
+                                   "(lines 3 and 4), so nothing was started; keep one row" % path)
+    assert _wp(_wbs(tmp_path, "- [ ] Group {issue: Issue-42, platform: macos}",
+                    "  - [ ] Child {issue: Issue-7}")) == ("need", "macos")
+    assert _wp(_wbs(tmp_path, "- [ ] T {issue: Issue-420, platform: linux}"))[0] == "warn"
+    path = _wbs(tmp_path, row % ", platform: [linux, windows]",
+                row % ", platform: [windows, linux]")
+    assert _wp(path)[0] == "refuse" and "run it by hand" in _wp(path)[1]
+    path = _wbs(tmp_path, row % ", platform: linux", row % ", platform: linux",
+                row % ", platform: macos")
+    assert _wp(path) == ("refuse", "rows of %s that name Issue-42 disagree on platform "
+                                   "(lines 3 and 5), so nothing was started; keep one row" % path)
+    assert _wp(_wbs(tmp_path, "- [ ] T {issue: Issue-9, platform: Linux}",
+                    row % ", platform: linux")) == ("need", "linux")
+
+
+def _platform_cli(*args):
+    return subprocess.run([sys.executable, str(START), "platform", *args], capture_output=True,
+                          env=dict(os.environ, LAUNCH_WBS_ORIGIN_BACKEND="github",
+                                   LAUNCH_WBS_ORIGIN_REPO="acme/devagent",
+                                   LAUNCH_WBS_ORIGIN_PREFIX="Issue-"))
+
+
+def test_platform_cli_lines_and_exits(tmp_path):
+    p = _platform_cli(_wbs(tmp_path, "- [ ] T {issue: Issue-42}"), "devagent", "Issue-42")
+    assert (p.returncode, p.stdout, p.stderr) == (0, b"any\n", b"")
+    p = _platform_cli(_wbs(tmp_path, "- [ ] T {issue: Issue-42, platform: linux}"),
+                      "devagent", "Issue-42")
+    assert (p.returncode, p.stdout, p.stderr) == (0, b"need linux\n", b"")
+    p = _platform_cli("-", "devagent", "Issue-42")
+    assert p.returncode == 0 and p.stdout.startswith(b"warn devdoc_dir is not set")
+    assert p.stdout.endswith(b"checked\n") and p.stdout.count(b"\n") == 1
+    p = _platform_cli(_wbs(tmp_path, "- [ ] T {issue: Issue-42, platform: [windows, linux]}"),
+                      "devagent", "Issue-42")
+    assert (p.returncode, p.stdout) == (2, b"")
+    assert p.stderr == (b"launch: Issue-42 needs a run on windows and linux, so nothing was "
+                        b"started; run it by hand\n")
+    p = _platform_cli("-", "devagent")
+    assert (p.returncode, p.stdout) == (1, b"")
+    assert p.stderr.startswith(b"usage: ")

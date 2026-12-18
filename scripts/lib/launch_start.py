@@ -9,7 +9,8 @@
                            <agents-rc> <source_dir> <worktree-root|->
     launch_start.py confirm <dir> <bg-rc> <poll-rc> <more|last>
     launch_start.py render <host> <local|ssh> <dest|-> <rc> <out> <err> <secs>
-    launch_start.py where <dir> <project> <n> <issue-id> <host|-> <secs>
+    launch_start.py where <dir> <project> <n> <issue-id> <host|-> <secs> [<need|->]
+    launch_start.py platform <wbs-path|-> <project> <issue-id>
 
 result prints one D8 line. ask (#1155) prints the ask's one line: the places in
 the state file that name the issue and the checklist's state, or a refusal; it
@@ -22,14 +23,22 @@ launcher's lines for one target answer and exits D7: 0 started (stdout), 2-8
 refused or failed (stderr). where (#1155) reads <dir>/hosts.tsv and each
 machine's ask answer <dir>/<i>.{out,err,rc}, and either writes the chosen
 index to <dir>/where.idx and prints the go-ahead lines (exit 0), or refuses
-(6 when a missing answer decided it, 7 when the answers did; stderr).
+(6 when a missing answer decided it, 7 when the answers did; stderr). With
+<need>, a platform value (#1156), where also refuses a chosen machine whose
+answer's `os` is not that platform (7), or carries no `os` (6), writing no
+where.idx. platform (#1156) reads the issue's `platform` from this machine's
+WBS.md (`-`: devdoc_dir is not set), with the origin source from the env words
+LAUNCH_WBS_ORIGIN_{BACKEND,REPO,PREFIX}; it prints one line, `any`, `need <p>`
+or `warn <text>` (exit 0), or refuses with `launch: <text>` on stderr (exit 2).
 
-Exits: 0; 2 bad argv; 1 a crash. render's and where's own bad argv is 1, never 2, so it
-cannot pass for D7's 2. The decisions are imPlan D4-D9 and Task 1; the
+Exits: 0; 2 bad argv; 1 a crash. render's, where's and platform's own bad argv is 1,
+never 2, so it cannot pass for D7's 2 or platform's refusal. The decisions are imPlan D4-D9 and Task 1; the
 control-character class is hosts.py's sanitize().
 """
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -53,7 +62,8 @@ _last_line = _table._last_line   # of bytes
 ID_RE = _table.ID_RE
 NO_ID = _table.NO_ID
 
-USAGE = "usage: launch_start.py sanitize|header|result|ask|where|decide|confirm|render ..."
+USAGE = ("usage: launch_start.py sanitize|header|result|ask|where|platform|decide|confirm|"
+         "render ...")
 
 # D8: every reason the target answers, its exit code (D7) and the keys it needs.
 CODES = {
@@ -629,6 +639,96 @@ def _read(path):
         return b""
 
 
+# ---- #1156: the issue's platform in this machine's WBS.md ---------------------
+
+def _wbs_modules():
+    """wbs-parser.py and wbs-tracker.py, loaded on first use only: the target
+    imports this module for every ask, and never reads a WBS."""
+    return (_load("_launch_start_wbs_parser", "wbs-parser.py"),
+            _load("_launch_start_wbs_tracker", "wbs-tracker.py"))
+
+
+def _walk(node):
+    """Every node under <node>, group rows included, in document order."""
+    for child in node.get("children", []):
+        yield child
+        yield from _walk(child)
+
+
+def _cap(text):
+    return sanitize(text)[:ASK_TEXT_MAX]
+
+
+def wbs_platform(wbs, project, issue_id, sources):
+    """#1156 D4/D5: what this machine's WBS.md says about <issue_id>'s platform.
+    ("any",), ("need", <p>), ("warn", <text>) or ("refuse", <text>). <wbs> "-"
+    means devdoc_dir is not set; <sources> are the origin source as
+    wbs-tracker's config_sources reads it. Checks run in D5's order."""
+    if wbs == "-":
+        return ("warn", "devdoc_dir is not set for %s on this machine, so %s's platform is "
+                        "not checked" % (project, issue_id))
+    path = _cap(wbs)
+    try:
+        os.lstat(wbs)
+    except (FileNotFoundError, NotADirectoryError):
+        return ("warn", "no WBS.md at %s, so %s's platform is not checked" % (path, issue_id))
+    except OSError as e:  # EACCES on a parent: unreadable, never missing
+        return _wbs_unreadable(path, e, issue_id)
+    try:
+        with open(wbs, encoding="utf-8", newline="") as fh:
+            text = fh.read()
+    except (OSError, UnicodeDecodeError) as e:
+        return _wbs_unreadable(path, e, issue_id)
+    wp, trk = _wbs_modules()
+    with contextlib.redirect_stderr(io.StringIO()):  # an unclosed fence's notice
+        tree = wp.parse_text(text, project=project)
+        problems = wp.diagnose_text(text)["meta_problems"]
+    unreadable = {}
+    for line, code, message in problems:
+        if code == wp.META_UNREADABLE:
+            unreadable.setdefault(line, message)
+    rows = [n for n in _walk(tree)
+            if trk.same_issue(sources, n["meta"].get("issue"), issue_id)]
+    if not rows:
+        tail = ""
+        if unreadable:
+            tail = " (lines %s have unreadable metadata)" % ", ".join(
+                str(line) for line in sorted(unreadable))
+        return ("warn", "no row of %s names %s, so its platform is not checked%s"
+                % (path, issue_id, tail))
+    values = []
+    for n in rows:
+        line = n["source_line"]
+        if line in unreadable:
+            return ("refuse", "%s line %d: %s; nothing was started"
+                    % (path, line, _cap(unreadable[line])))
+        value, warning = wp.platform_value(n["meta"])
+        if warning is not None:
+            return ("refuse", "%s line %d: %s; nothing was started"
+                    % (path, line, _cap(warning)))
+        values.append(value)
+    first = frozenset(values[0] or ())
+    for n, value in zip(rows[1:], values[1:]):
+        if frozenset(value or ()) != first:
+            return ("refuse", "rows of %s that name %s disagree on platform (lines %d and %d), "
+                              "so nothing was started; keep one row"
+                    % (path, issue_id, rows[0]["source_line"], n["source_line"]))
+    value = values[0]
+    if value is None:
+        return ("any",)
+    if len(value) == 1:
+        return ("need", value[0])
+    return ("refuse", "%s needs a run on %s, so nothing was started; run it by hand"
+            % (issue_id, _and(value)))
+
+
+def _wbs_unreadable(path, e, issue_id):
+    why = "not UTF-8" if isinstance(e, UnicodeDecodeError) else (
+        getattr(e, "strerror", None) or type(e).__name__)
+    return ("refuse", "cannot read %s (%s), so nothing was started; %s's platform cannot "
+                      "be checked" % (path, _cap(why), issue_id))
+
+
 def _print(answer):
     sys.stdout.write(json.dumps(answer, ensure_ascii=True) + "\n")
 
@@ -678,6 +778,19 @@ def main(argv):
         sys.stdout.write(o)
         sys.stderr.write(e)
         return code
+    if cmd == "platform":
+        # A bad platform argv is a crash (1), never its refusal's 2.
+        if len(argv) != 4:
+            print(USAGE, file=sys.stderr)
+            return 1
+        _wp, trk = _wbs_modules()
+        got = wbs_platform(argv[1], argv[2], argv[3],
+                           trk.config_sources(os.environ, "LAUNCH_WBS"))
+        if got[0] == "refuse":
+            sys.stderr.write("launch: %s\n" % got[1])
+            return 2
+        sys.stdout.write(" ".join(got) + "\n")
+        return 0
     if cmd == "header" and len(argv) == 2:
         sys.stdout.write(header(argv[1]) + "\n")
         return 0
