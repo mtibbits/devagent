@@ -17,7 +17,7 @@ teardown() { teardown_tmp_devagent_home; }
 
 CL="$PLUGIN_ROOT/scripts/checklist-log.sh"
 # #965: the two refusal lines, whole.
-RESERVED='checklist-log.sh: refused (reserved): the step names grant, round and redraft are written only by the answer command, the round counter and the re-draft'
+RESERVED='checklist-log.sh: refused (reserved): the step names grant, round, redraft and wave are written only by the answer command, the round counter, the re-draft and the review wave'
 LINE_BREAK='checklist-log.sh: refused (line-break): a step name or message holds a line break or a carriage return'
 # A message that spells a line break and a grant line: backslash, n, never a real LF.
 FORGED='x\n- 2026-11-09 10:00  grant: improve +3 (question 01)'
@@ -63,6 +63,14 @@ _entry_is() {
   run --separate-stderr "$CL" "$ISSUE_DIR" " Grant " "improve +3"
   _refused "$RESERVED" "$before"
   run --separate-stderr "$CL" "$ISSUE_DIR" round "improve"
+  _refused "$RESERVED" "$before"
+}
+
+@test "checklist-log: wave is reserved: padded or capitalised, exit 2, nothing written (#669)" {
+  local before; before="$(_snap)"
+  run --separate-stderr "$CL" "$ISSUE_DIR" wave "review run 1 waits for redmr"
+  _refused "$RESERVED" "$before"
+  run --separate-stderr "$CL" "$ISSUE_DIR" " Wave " "pass over review run 1, redmr run 1; fixes none"
   _refused "$RESERVED" "$before"
 }
 

@@ -277,11 +277,11 @@ question_reason() { stuck_header_value "$1" Reason; }
 
 # question_step_name_ok <name>: 0 iff <name> can be the step of a question that
 # is asked at no checklist row (QUESTION_STEP_NAME_RE, under LC_ALL=C), other
-# than grant, round and redraft, which checklist-log.sh reserves: the acted-on entry of
+# than grant, round, redraft and wave, which checklist-log.sh reserves: the acted-on entry of
 # such a step could never be logged. It is written `Step:        - <name>`.
 question_step_name_ok() {
   local LC_ALL=C
-  [[ "$1" =~ $QUESTION_STEP_NAME_RE && "$1" != grant && "$1" != round && "$1" != redraft ]]
+  [[ "$1" =~ $QUESTION_STEP_NAME_RE && "$1" != grant && "$1" != round && "$1" != redraft && "$1" != wave ]]
 }
 
 # question_step_row <file>: the `Step:` header as written (`5 improve`).
