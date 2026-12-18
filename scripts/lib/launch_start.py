@@ -4,7 +4,7 @@
     launch_start.py sanitize <text>
     launch_start.py header <plugin-root>
     launch_start.py result <reason> [key=value ...]
-    launch_start.py ask <project> <issue-id> <state> <glyph|none>
+    launch_start.py ask <project> <issue-id> <state> <glyph|none> <os>
     launch_start.py decide <dir> <project> <n> <issue-id> <state> <glyph|none>
                            <agents-rc> <source_dir> <worktree-root|->
     launch_start.py confirm <dir> <bg-rc> <poll-rc> <more|last>
@@ -212,8 +212,10 @@ def first_command(project, n, issue_id, places, glyph):
     return "/devagent:next %s --auto" % project
 
 
-def ask_answer(project, issue_id, state, glyph):
-    """#1155 D3: the ask's answer, from raw facts; the launcher applies has_issue."""
+def ask_answer(project, issue_id, state, glyph, os_token):
+    """#1155 D3: the ask's answer, from raw facts; the launcher applies has_issue.
+    <os_token> is this machine's `uname -s`, cleaned by platform.sh's
+    _platform_token (#1156); a refusal does not carry it."""
     keys = dict(project=project, issue=issue_id, mode="ask")
     try:
         places = state_facts(state, issue_id)
@@ -222,7 +224,8 @@ def ask_answer(project, issue_id, state, glyph):
     return {"v": 1, "mode": "ask", "result": "asked", "code": 0, "reason": "asked",
             "project": project, "issue": issue_id,
             "places": places,
-            "checklist": checklist_state(glyph)}
+            "checklist": checklist_state(glyph),
+            "os": os_token}
 
 
 # ---- the prompt and the argv (D5, D6) ------------------------------------------
@@ -685,9 +688,10 @@ def main(argv):
         keys = dict(a.split("=", 1) for a in argv[2:] if "=" in a)
         _print(result(argv[1], **keys))
         return 0
-    if cmd == "ask" and len(argv) == 5:
-        project, issue_id, state, glyph = argv[1:]
-        _print(ask_answer(project, issue_id, state, None if glyph == "none" else glyph))
+    if cmd == "ask" and len(argv) == 6:
+        project, issue_id, state, glyph, os_token = argv[1:]
+        _print(ask_answer(project, issue_id, state, None if glyph == "none" else glyph,
+                          os_token))
         return 0
     if cmd == "decide" and len(argv) == 10:
         d, project, n, issue_id, state, glyph, agents_rc, src, wt = argv[1:]

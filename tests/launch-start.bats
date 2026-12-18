@@ -636,6 +636,21 @@ _asked() {   # <places-json> <checklist>
   _target_ask; _asked '["pulled"]' none
 }
 
+@test "ask: the answer carries the target's uname -s, cleaned by _platform_token" {
+  # #1156: the launcher checks the issue's platform against this value.
+  _start_fix
+  local leg
+  for leg in "Linux|Linux" "FreeBSD|FreeBSD" "|(unknown)" "MINGW64_NT-10.0|MINGW64_NT-10.0" \
+    $' Li nux\x01|Li_nux_'; do
+    stub_uname "${leg%%|*}"
+    _target_ask; _asked '[]' none
+    [ "$(_j os)" = "${leg#*|}" ]
+  done
+  stub_uname_fail
+  _target_ask; _asked '[]' none
+  [ "$(_j os)" = "(unknown)" ]
+}
+
 @test "ask: a missing state file has no places; an unreadable one answers state-unreadable" {
   _start_fix; tgt_checklist " "
   _target_ask; _asked '[]' open

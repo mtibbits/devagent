@@ -52,6 +52,8 @@ source "$PLUGIN_ROOT/scripts/lib/io.sh" || exit 5
 # shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/config.sh" || exit 5
 # shellcheck source=/dev/null
+source "$PLUGIN_ROOT/scripts/lib/platform.sh" || exit 5
+# shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/checklist.sh" || exit 5
 PATH="$PATH:${HOME:-}/.local/bin"
 export PATH
@@ -95,9 +97,11 @@ fi
 secs=$(( 10#$secs ))
 
 # Branch B (imPlan U4): Windows targets are refused, whatever claude --bg does there.
-# Asking is read-only, so an ask is answered there too (#1155).
+# Asking is read-only, so an ask is answered there too (#1155), and it reports this
+# machine's platform, the cleaned `uname -s` (#1156).
+sys="$(uname -s 2>/dev/null)" || sys=""
+os_tok="$(_platform_token "$sys")"
 if (( ask == 0 )); then
-  sys="$(uname -s 2>/dev/null)" || sys=""
   case "$sys" in
     MINGW*|MSYS*|CYGWIN*) _answer windows "detail=$sys" ;;
   esac
@@ -166,7 +170,7 @@ elif (( ask == 1 )) && [[ -e "${checklist%/*}" ]]; then
 fi
 state="$(state_path "$project")" || exit 5
 if (( ask == 1 )); then
-  python3 "$START" ask "$project" "$issue_id" "$state" "$glyph" || exit "$?"
+  python3 "$START" ask "$project" "$issue_id" "$state" "$glyph" "$os_tok" || exit "$?"
   exit 0
 fi
 

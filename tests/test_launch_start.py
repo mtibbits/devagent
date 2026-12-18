@@ -193,7 +193,8 @@ def test_first_command_agrees_with_has_issue():
 
 # ---- #1155: the ask answer -----------------------------------------------------
 
-ASK_KEYS = {"v", "mode", "result", "code", "reason", "project", "issue", "places", "checklist"}
+ASK_KEYS = {"v", "mode", "result", "code", "reason", "project", "issue", "places", "checklist",
+            "os"}
 SEEDS = {
     "active": 'active_issue = "Issue-42"\n',
     "parked": '[parked]\n"Issue-42" = true\n',
@@ -210,16 +211,16 @@ def test_ask_answer_places_and_checklist(tmp_path, places, glyph, checklist, has
     f = tmp_path / "s.toml"
     top = SEEDS["active"] if "active" in places else ""
     f.write_text(top + "".join(SEEDS[p] for p in places if p != "active"))
-    a = LS.ask_answer("devagent", "Issue-42", str(f), glyph)
+    a = LS.ask_answer("devagent", "Issue-42", str(f), glyph, "Linux")
     assert set(a) == ASK_KEYS
     assert a == {"v": 1, "mode": "ask", "result": "asked", "code": 0, "reason": "asked",
                  "project": "devagent", "issue": "Issue-42", "places": places,
-                 "checklist": checklist}
+                 "checklist": checklist, "os": "Linux"}
     assert LS.has_issue(a["places"], a["checklist"]) is has
 
 
 def test_ask_answer_missing_state_has_no_places(tmp_path):
-    a = LS.ask_answer("devagent", "Issue-42", str(tmp_path / "nope.toml"), " ")
+    a = LS.ask_answer("devagent", "Issue-42", str(tmp_path / "nope.toml"), " ", "Linux")
     assert (a["places"], a["checklist"]) == ([], "open")
     assert LS.has_issue(a["places"], a["checklist"]) is False
 
@@ -228,7 +229,7 @@ def test_ask_answer_unreadable_is_not_missing(tmp_path):
     bad = tmp_path / "bad.toml"
     bad.write_text("this is = = not toml\n")
     for path in (bad, tmp_path):
-        a = LS.ask_answer("devagent", "Issue-42", str(path), " ")
+        a = LS.ask_answer("devagent", "Issue-42", str(path), " ", "Linux")
         assert (a["reason"], a["mode"], a["code"]) == ("state-unreadable", "ask", 6)
         assert a["path"] == str(path) and a["detail"]
 
@@ -236,12 +237,43 @@ def test_ask_answer_unreadable_is_not_missing(tmp_path):
 def test_cli_ask(tmp_path):
     f = tmp_path / "s.toml"
     f.write_text(SEEDS["pulled"])
-    p = subprocess.run([sys.executable, str(START), "ask", "devagent", "Issue-42", str(f), "none"],
-                       capture_output=True)
+    p = subprocess.run([sys.executable, str(START), "ask", "devagent", "Issue-42", str(f), "none",
+                        "Darwin"], capture_output=True)
     assert p.returncode == 0
     assert json.loads(p.stdout) == {
         "v": 1, "mode": "ask", "result": "asked", "code": 0, "reason": "asked",
-        "project": "devagent", "issue": "Issue-42", "places": ["pulled"], "checklist": "none"}
+        "project": "devagent", "issue": "Issue-42", "places": ["pulled"], "checklist": "none",
+        "os": "Darwin"}
+
+
+def test_ask_answer_carries_os(tmp_path):
+    # #1156: the asked line carries the target's cleaned `uname -s` as `os`.
+    f = tmp_path / "s.toml"
+    f.write_text(SEEDS["pulled"])
+    a = LS.ask_answer("devagent", "Issue-42", str(f), " ", "Linux")
+    assert a["os"] == "Linux"
+    assert {k: v for k, v in a.items() if k != "os"} == {
+        "v": 1, "mode": "ask", "result": "asked", "code": 0, "reason": "asked",
+        "project": "devagent", "issue": "Issue-42", "places": ["pulled"], "checklist": "open"}
+
+
+def test_ask_answer_refusal_has_no_os(tmp_path):
+    a = LS.ask_answer("devagent", "Issue-42", str(tmp_path), " ", "Linux")
+    assert a["reason"] == "state-unreadable" and "os" not in a
+
+
+def test_ask_reading_ignores_os_key():
+    # #1156 U2: a launcher built before #1156 reads an answer carrying `os` the same.
+    base = {"v": 1, "mode": "ask", "result": "asked", "code": 0, "reason": "asked",
+            "project": "devagent", "issue": "Issue-42", "checklist": "open"}
+    for places in (["pulled"], []):
+        plain = dict(base, places=places)
+        with_os = dict(plain, os="Linux")
+        def out(a):
+            return (b"devagent-launch v1 9.9.9 /fake\n" + json.dumps(a).encode() + b"\n")
+        reading = LS.ask_reading("ssh", 0, out(plain), b"", 20)
+        assert reading[0] == ("has" if places else "not")
+        assert LS.ask_reading("ssh", 0, out(with_os), b"", 20) == reading
 
 
 # ---- the prompt and the argv --------------------------------------------------
