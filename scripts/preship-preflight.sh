@@ -36,6 +36,17 @@
 #                       preship_report_chain finds it (its last is the highest run of the
 #                       latest date; a legacy name stands alone). Takes no args, exit 0,
 #                       and writes nothing: it runs before the state dir is made.
+#     mode              (#1241) decide how this run verifies the pinned head: by its delta
+#                       from verified_head, or in full. Takes no args. Prints "delta" then
+#                       "report <issue-dir-relative path of the bound report>", or the one
+#                       line "full <reason>"; exit 0 for both. It first removes any
+#                       <issue-dir>/.preship-delta; on delta it writes that file (version 1,
+#                       scripts/lib/preship-delta.sh, which also holds the conditions and
+#                       the reasons) through a temp file and one mv, before it prints. Logs
+#                       one line: "mode delta (from <vh7>, <N> paths, <K> carriable, base
+#                       verified_head|merge of <b7>)" or "mode full (<reason>)". A condition
+#                       it cannot check is full, never delta. Like reports, it runs before
+#                       the state dir is made.
 #     log <kind> [<L>]  append the one spelling for <kind> through checklist-log.sh:
 #                       corrected <L> | named-commit <L> | left-as-written <L> (the reason is
 #                       the first line of <issue-dir>/.preflight-reason, which the session
@@ -66,7 +77,7 @@ SCRIPTS="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=lib/utf8-locale.sh
 . "$DEVAGENT_ROOT/scripts/lib/utf8-locale.sh"
 
-usage="usage: preship-preflight.sh <subcommand> <project> <Issue-N> <issue-dir> [args], where <subcommand> [args] is evidence | claims | prior <L> | save <L> | log <kind> [<L>] | reports | supersede"
+usage="usage: preship-preflight.sh <subcommand> <project> <Issue-N> <issue-dir> [args], where <subcommand> [args] is evidence | claims | prior <L> | save <L> | log <kind> [<L>] | reports | mode | delta-check | supersede"
 _usage() { printf 'preship-preflight: %s\n%s\n' "$1" "$usage" >&2; exit 2; }
 
 # `log <kind> <project> …` is read like `log <project> … <kind>`: the doc's `… log corrected <L>`
@@ -126,6 +137,36 @@ if [ "$sub" = reports ]; then
     _p=$(preship_report_chain "$issue_dir" "$_s") || _p=none
     printf '%s: %s\n' "$_s" "$_p"
   done
+  exit 0
+fi
+
+# mode (#1241) reads the issue's state and tree and writes only .preship-delta and one
+# log line. Its libs are sourced here alone: no other subcommand needs them.
+if [ "$sub" = mode ]; then
+  [ "$#" -eq 0 ] || _usage "mode takes no arguments"
+  # shellcheck source=lib/config.sh
+  . "$DEVAGENT_ROOT/scripts/lib/config.sh"
+  # shellcheck source=lib/state.sh
+  . "$DEVAGENT_ROOT/scripts/lib/state.sh"
+  # shellcheck source=lib/active.sh
+  . "$DEVAGENT_ROOT/scripts/lib/active.sh"
+  # shellcheck source=lib/merge-forward.sh
+  . "$DEVAGENT_ROOT/scripts/lib/merge-forward.sh"
+  # shellcheck source=lib/preship-report.sh
+  . "$DEVAGENT_ROOT/scripts/lib/preship-report.sh"
+  # shellcheck source=lib/preship-delta.sh
+  . "$DEVAGENT_ROOT/scripts/lib/preship-delta.sh"
+  : "${DEVAGENT_GIT:=git}"
+  rm -f -- "$issue_dir/.preship-delta" 2>/dev/null || true
+  preship_delta_mode "$project" "$issue" "$issue_dir" "$SCRIPTS" || true   # setter-globals; never $( … )
+  if [ "$PRESHIP_DELTA_MODE" = delta ]; then
+    # The file is written; a log line that cannot be is no delta run.
+    _log "mode delta ($PRESHIP_DELTA_SUMMARY)" || { _rc=$?; rm -f -- "$issue_dir/.preship-delta"; exit "$_rc"; }
+    printf 'delta\nreport %s\n' "$PRESHIP_DELTA_REPORT"
+  else
+    _log "mode full ($PRESHIP_DELTA_REASON)"
+    printf 'full %s\n' "$PRESHIP_DELTA_REASON"
+  fi
   exit 0
 fi
 
