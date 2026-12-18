@@ -309,7 +309,7 @@ TOKEN_CASES = [
     (2, b"e.g.", None),
     (2, b"acme/widgets", None),
     (2, b"v5.0.0", None),
-    (2, b"row.late_share", None),
+    (2, b"job.attempts", None),
     (2, b"/", None),
     (2, b"...", None),
     # refused
@@ -382,9 +382,8 @@ def test_1241_real_shapes(tmp_path):
     # that quotes a diff line; one that cites mr.md.
     report = (FIX / "real-shapes.md").read_bytes()
     assert _reasons(report, tmp_path, _ctx()) == {
-        b"AC3. Shares": MORE,
-        b"F1. IMPORTANT (review 1): the unrounded limb of the figures criterion"
-        b" was not pinned for `late_pct`": None,
+        b"AC3. Retry limit": MORE,
+        b"F1. MAJOR (review 2): a job retried past its limit was logged as done": None,
         b"F2. Review Important 1: the second-platform leg was not run and the new"
         b" files are untimed": _names("+issue-resolve.bats", 0),
         b"F3. Redmr MAJOR 2: the new tagged tests have never run on the second"

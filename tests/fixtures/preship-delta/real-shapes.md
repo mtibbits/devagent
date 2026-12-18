@@ -4,21 +4,21 @@ model: fable
 
 ## 1. Acceptance criteria executed: PASS (1 PASS, 0 FAIL)
 
-### AC3. Shares
-PASS. The fixture `PAIR` (tests/test_views.py:205-210) carries the figures the criterion names: open 3600 and 1800, closed 1800 and 0, units 1,000,000 and 3,000,000.
-- `test_share_line_on_page` checks that the page prints one second line for that week, `open 33%, closed 17% of the total; late 25% of units`.
-- `test_shares_pool_the_totals` checks the unrounded shares, and that the open share is not the 25 a mean of per-row shares would give.
+### AC3. Retry limit
+PASS. Two tests cover the limit, and both ran against the queue fixture at the pin.
+- `test_retry_stops_at_limit` enqueues a job that always fails and counts four attempts.
+- `test_retry_resets_after_success` shows the counter back at zero once a job succeeds.
 
-Both ran green. The probe prints the same line from the same figures.
-tests: tests/test_views.py::test_share_line_on_page; tests/test_views.py::test_shares_pool_the_totals
+Neither test was skipped.
+tests: tests/test_views.py::test_retry_stops_at_limit; tests/test_views.py::test_retry_resets_after_success
 
 ## 2. Findings applied and committed: PASS
 
-### F1. IMPORTANT (review 1): the unrounded limb of the figures criterion was not pinned for `late_pct`
-Located in commit `4c1d9aa` ("Pin the unrounded late share"), `tests/test_views.py` hunk `@@ -310,6 +312,13 @@`. The hunk adds a `thirds` fixture (late 1,000,000 of 3,000,000 units) and asserts that `late_pct` equals `pytest.approx(100 / 3)` in the weekly entry and in `totals`. At head that is tests/test_views.py:315-321.
+### F1. MAJOR (review 2): a job retried past its limit was logged as done
+Commit `9be02f7` moves the limit check ahead of the requeue (`src/app/views.py` hunk `@@ -41,7 +41,9 @@`). The check now sits at src/app/views.py:44, and tests/test_views.py:118-131 feeds it 12,500 queued jobs with the limit set to 3.
 
-I replayed the review's mutant on a scratch export of the head. `src/app/views.py:88` was edited to round `row.late_share`, and `python3 -m pytest -p no:cacheprovider tests/test_views.py -q -k test_weekly_block` then failed at line 321 with `assert [33.0, 33.0] == [33.333333333...336 +- 3.3e-05]` (1 failed, 40 deselected). On the unmutated export the same command printed `1 passed, 40 deselected`, so the committed fix kills the mutant.
-fix files: tests/test_views.py, src/app/views.py
+To confirm the finding is closed I ran `python3 -m pytest tests/test_views.py -q -k retry_limit` at the pin; both selected tests passed.
+fix files: src/app/views.py, tests/test_views.py
 
 ### F2. Review Important 1: the second-platform leg was not run and the new files are untimed
 Located. `scripts/ci/times.txt` hunks `@@ -24,0 +25,2` and `@@ -36,0 +39` (`+issue-resolve.bats 10`). The values are measured, not estimated: run 30000000001 (head `0a1b2c3d`, conclusion `success`) logs `done: tests/a.bats rc=0 10s`.
