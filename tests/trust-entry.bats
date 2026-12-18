@@ -112,7 +112,7 @@ _argv_for() {
     hold)                        ARGS=(wid Issue-7 --step draft --reason r --question-file "$BATS_TEST_TMPDIR/q.md") ;;
     answer)                      ARGS=(wid Issue-7 01 a) ;;
     redraft)                     ARGS=(wid Issue-7) ;;
-    review-wave)                 ARGS=(wid Issue-7 range) ;;
+    review-wave)                 ARGS=(wid Issue-7 mode) ;;
     answer-for-step)             ARGS=(wid --capture idea --acted 01) ;;
     stuck)                       ARGS=(wid "a reason") ;;
     revise)                      ARGS=(wid --no-chain) ;;

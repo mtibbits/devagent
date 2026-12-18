@@ -102,7 +102,7 @@ On `ancestor=no` (a rebase or reset moved the base) the range is
 `<baseline_sha>..HEAD`, the ledger is still owed, and the prompt says why.
 
 **R6 Adopt.** Write the body verbatim to
-`analysis/<date>-<step>-run<next_run>.candidate.md` under its header lines (review's third is `range:`, commands/review.md item 5),
+`analysis/<date>-<step>-run<next_run>.candidate.md` under the two header lines,
 and lint it in the context it ran in, dispatched or inline:
 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch-lint.sh" <candidate> <subagent|inline> --class <step> --kind <kind>`,
 plus `--prev <previous report>` for a re-check.

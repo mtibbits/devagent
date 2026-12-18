@@ -50,26 +50,8 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
 2. Verify mr.md exists (proves draftmr ran) and branch is set.
 3. Resolve coding_standards artifact per spec §12 and pass its path
    to the wrapped skill as context.
-4. **The range (#669).** Implement's final review owns the whole branch
-   (`commands/implement.md`, saved as `analysis/<date>-implement-review.md`);
-   this run reviews what came after it. The preship digest covers that saved
-   review too, as intended. First run
-   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/review-wave.sh" <project> <Issue-N> range`.
-   It prints one line, `range: <a>..<b> (since implement review)` (delta mode)
-   or `range: <a>..<b> (whole branch: <reason>)`; keep it for item 5. On rc 1
-   or 2 print its stderr and STOP; on 9, 10 or 11 follow the quarantine rule
-   above (no further step, no write).
-   Invoke `superpowers:requesting-code-review` with the diff scope
-   = the printed `<a>..<b>` on the issue's branch, and the dispatch
-   description `whole-branch review <Issue-N>` (whole branch) or
-   `step-15 delta review <Issue-N>` (delta mode). Fill the template's
-   `[DESCRIPTION]` with `mr.md`'s absolute path and the line "a claim in it
-   that the branch contradicts is a finding". In delta mode add the implement
-   review's path and: "for each Critical or Important finding there, say
-   whether this range resolved it; a finding its `## Rulings` decides is
-   reported again only if the ruling is wrong". When `<a>` is `<b>` (an empty
-   range) say instead: "review `mr.md` and the implement review's open
-   findings". This wrapper already
+4. Invoke `superpowers:requesting-code-review` with the diff scope
+   = `baseline_sha..HEAD` on the issue's branch. This wrapper already
    dispatches a fresh-context subagent; per #151, resolve the model
    override first —
    `tier="$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/step-model.sh" <project> 15 || true)"`
@@ -100,9 +82,9 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
 
    ```text
    ## Report contract (devAgent) — in addition to any output format above
-   Your report is saved beneath three header lines that the dispatching
-   session writes itself: `context: subagent`, a `model:` line and a
-   `range:` line. Do not write them; begin with the report.
+   Your report is saved beneath two header lines that the dispatching
+   session writes itself: `context: subagent`, then a `model:` line. Do
+   not write them; begin with the report.
    The report must carry exactly one count line: a line of its own that
    starts with the number of blocking findings and the word `blocking`.
    Count your Critical and must-fix findings as blocking. For example:
@@ -123,14 +105,13 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    (`Unknown skill: superpowers:requesting-code-review`, #541), run the
    review exactly as this wrapper already specifies — dispatch the
    fresh-context reviewer (`subagent_type: devagent:branch-reviewer`, tier as
-   above, the same description) over the printed range, with `mr.md` and the
-   coding-standards context as above, and the Report contract block appended
+   above) over `baseline_sha..HEAD` with the
+   coding-standards context and the Report contract block above appended
    to its prompt — without the upstream skill's framing. Print the nudge
    line verbatim and continue:
    `recommended: claude plugin install superpowers@claude-plugins-official`
 4a. **The re-check (#930).** When `status` says `kind=recheck`, dispatch the
-   Agent tool directly, `subagent_type: devagent:branch-reviewer`, description
-   `step-15 re-check <Issue-N>`, with the
+   Agent tool directly, `subagent_type: devagent:branch-reviewer`, with the
    tier of item 4 as its `model` (or none, to inherit), and without the
    upstream skill or its template, whose text asks for a full review. The
    prompt names, as paths and a range: the coding-standards artifact of item 3,
@@ -144,10 +125,7 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    headed by the #151 artifact lines, which YOU write above the returned
    report (the Report contract leaves them to you): `context: subagent` (or
    `context: inline` when no subagent mechanism exists) and
-   `model: <tier>|inherit|inherit (fallback from <tier>)|<tier> (per-issue)|inherit (per-issue)`,
-   then, as header line 3, `range:`: for a full run the line item 4 printed;
-   for a re-check `range: <prev_head>..<head> (fix range)`, with `<baseline>`
-   for `<prev_head>` when R5 printed `ancestor=no` (#669).
+   `model: <tier>|inherit|inherit (fallback from <tier>)|<tier> (per-issue)|inherit (per-issue)`.
 5a. **Report validation — retry-then-stuck (#360, #930).** Lint every
    report before adopting it, dispatched or inline, in the context it ran in:
    `bash "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch-lint.sh" "<candidate>" <subagent|inline> --class review --kind <kind>`,

@@ -547,7 +547,7 @@ declare -gA HELPER_ARGV=(
   [run-suite]="wid %s" [spike]="create wid %s" [wbs-estimate]="confirm wid %s"
   [born-red]="wid %s" [record-scope]="wid %s" [transition-draft-start]="wid %s"
   [redraft]="wid %s"
-  [review-wave]="wid %s range"
+  [review-wave]="wid %s mode"
 )
 
 @test "the helper scripts refuse a bare number and write nothing" {

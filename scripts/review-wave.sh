@@ -6,29 +6,14 @@
 #
 #   usage: review-wave.sh <project> <Issue-N> <verb> [--skip]
 #
-#   review-wave.sh <project> <Issue-N> range           read-only: the diff range step 15's full run reviews
 #   review-wave.sh <project> <Issue-N> mode            read-only: step 15's wave mode
 #   review-wave.sh <project> <Issue-N> next            read-only: step 16's next move in the wave
 #   review-wave.sh <project> <Issue-N> wait            log that review's run waits for redmr
 #   review-wave.sh <project> <Issue-N> pass [--skip]   log the joint fix pass
 #   review-wave.sh <project> <Issue-N> reopen [--skip] mark review pending and log why
 #
-# range prints one line:
-#   range: <reviewed>..<head> (since implement review)
-#   range: <baseline>..<head> (whole branch: <reason>)
-# <reviewed> is the head implement's saved whole-branch review read: line 3 of
-# the newest analysis/<YYYY-MM-DD>-implement-review.md, `range: <baseline>..
-# <reviewed> (whole branch)` (commands/implement.md). <head> is HEAD of the
-# issue's tree (active_tree_resolve: worktree_path, else source_dir) and
-# <baseline> its baseline_sha. Any defect of that review answers the whole
-# branch, never less review; the reasons, checked in this order:
-#   no implement review                                no file by the canonical name
-#   implement review was inline                        line 1 is `context: inline`
-#   implement review rejected by dispatch-lint         --class review --kind full exits 1
-#   implement review has no range line                 line 3 is not the range form
-#   implement review does not start at baseline_sha    its left side is another commit
-#   reviewed head is not an ancestor of HEAD           a reset or rebase dropped it
-# A head is 40 or 64 hex digits (ROUND_HEAD_RE's alternation).
+# <head> is HEAD of the issue's tree (active_tree_resolve: worktree_path, else
+# source_dir). A head is 40 or 64 hex digits (ROUND_HEAD_RE's alternation).
 #
 # The wave lines are Log lines under the reserved step name `wave`; this
 # script is their only writer (log_append) and reader. Only the lines after
@@ -74,14 +59,14 @@
 # re-draft does, and logs the reason; a repeat of the same re-open prints
 # `already`.
 #
-# Exits: 0; 1 cannot tell (`review-wave.sh: cannot tell: <detail>`: no
-# baseline_sha, no HEAD, a git, lint or round failure that is not an answer),
+# Exits: 0; 1 cannot tell (`review-wave.sh: cannot tell: <detail>`: no HEAD, a
+# round or grant read failure that is not an answer),
 # could not run (`review-wave: COULD NOT RUN — <reason>`: no issue directory or
 # checklist) or a damaged wave line; 2 refused (`review-wave.sh: refused
 # (<id>): <rule>`, nothing written); 9, 10 and 11 from the trust and
 # quarantine guards; operator-question when reopen finds the issue held. Usage
 # is checked before the guards, and the guards run before any read of the
-# issue directory. range, mode and next write nothing.
+# issue directory. mode and next write nothing.
 set -euo pipefail
 
 PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -111,7 +96,7 @@ source "$PLUGIN_ROOT/scripts/lib/quarantine.sh"
 # The rule printed with each refusal id. The backticks are text, not expansions.
 # shellcheck disable=SC2016
 declare -A RW_RULE=(
-  [usage]='review-wave.sh <project> <Issue-N> <range|mode|next|wait|pass|reopen> (--skip with pass and reopen only)'
+  [usage]='review-wave.sh <project> <Issue-N> <mode|next|wait|pass|reopen> (--skip with pass and reopen only)'
   [bad-issue]='<Issue-N> is a full issue id: letters, digits, _ and -, and not a bare number'
   [project]='<project> is not a configured project'
   [not-waiting]='wait needs `mode: wave, run <r> waits`: review'"'"'s last run recorded at HEAD and named by no pass'
@@ -151,7 +136,7 @@ done
 (( ${#_pos[@]} == 3 )) || _refuse usage
 PROJECT="${_pos[0]}" ISSUE="${_pos[1]}" VERB="${_pos[2]}"
 [[ -n "$PROJECT" && -n "$ISSUE" ]] || _refuse usage
-case "$VERB" in range|mode|next|wait|pass|reopen) ;; *) _refuse usage ;; esac
+case "$VERB" in mode|next|wait|pass|reopen) ;; *) _refuse usage ;; esac
 if (( SKIP )) && [[ "$VERB" != reopen && "$VERB" != pass ]]; then _refuse usage; fi
 if ! [[ "$ISSUE" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]] || [[ "$ISSUE" =~ ^[0-9]+$ ]]; then
   _refuse bad-issue
@@ -174,62 +159,6 @@ _git() { "${DEVAGENT_GIT:-git}" -C "$TREE" "$@"; }
 
 head="$(_git rev-parse --verify -q 'HEAD^{commit}' 2>/dev/null)" \
   || _cannot "the tree $TREE has no HEAD commit"
-
-# ---- range ---------------------------------------------------------------------
-
-# _range: print step 15's diff range and exit; it shares no state with the wave verbs.
-_range() {
-  base_ref="$(state_ctx_get "$PROJECT" baseline_sha "$ISSUE" 2>/dev/null || true)"
-  case "$base_ref" in null|'""') base_ref="" ;; esac
-  [[ -n "$base_ref" ]] || _cannot "$ISSUE has no baseline_sha in state"
-  base="$(_git rev-parse --verify -q "$base_ref^{commit}" 2>/dev/null)" \
-    || _cannot "baseline_sha $base_ref names no commit in $TREE"
-
-  _whole() {
-    printf 'range: %s..%s (whole branch: %s)\n' "$base" "$head" "$1"
-    exit 0
-  }
-
-  # The newest canonical name: names sort by date, so the last one wins.
-  f=""
-  for c in "$issue_dir/analysis/"[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-implement-review.md; do
-    [[ -f "$c" && "${c##*/}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}-implement-review\.md$ ]] && f="$c"
-  done
-  [[ -n "$f" ]] || _whole 'no implement review'
-
-  line1="" line3=""
-  { IFS= read -r line1 || true; IFS= read -r _ || true; IFS= read -r line3 || true; } < "$f"
-  line1="${line1%$'\r'}" line3="${line3%$'\r'}"
-  [[ "$line1" != 'context: inline' ]] || _whole 'implement review was inline'
-
-  rc=0
-  "$PLUGIN_ROOT/scripts/dispatch-lint.sh" "$f" subagent --class review --kind full > /dev/null 2>&1 || rc=$?
-  case "$rc" in
-    0) ;;
-    1) _whole 'implement review rejected by dispatch-lint' ;;
-    *) _cannot "dispatch-lint.sh $f subagent --class review --kind full exited $rc" ;;
-  esac
-
-  LC_ALL=C
-  [[ "$line3" =~ ^range:\ ($RW_H)\.\.($RW_H)\ \(whole\ branch\)$ ]] || _whole 'implement review has no range line'
-  left="${BASH_REMATCH[1]}" reviewed="${BASH_REMATCH[2]}"
-  [[ "$left" == "$base" ]] || _whole 'implement review does not start at baseline_sha'
-
-  rc=0
-  err="$(_git merge-base --is-ancestor "$reviewed" HEAD 2>&1)" || rc=$?
-  case "$rc" in
-    0) printf 'range: %s..%s (since implement review)\n' "$reviewed" "$head" ;;
-    1) _whole 'reviewed head is not an ancestor of HEAD' ;;
-    *)
-      # A head the object store never held is no ancestor; any other git exit cannot tell.
-      if ! _git cat-file -e "$reviewed^{commit}" 2>/dev/null; then
-        _whole 'reviewed head is not an ancestor of HEAD'
-      fi
-      _cannot "git merge-base --is-ancestor $reviewed HEAD in $TREE exited $rc: ${err:-no message}" ;;
-  esac
-  exit 0
-}
-[[ "$VERB" != range ]] || _range
 
 # ---- the wave verbs ------------------------------------------------------------
 

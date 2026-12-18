@@ -86,33 +86,6 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
      integration. At the executing skill's Finish stage, report its result, then continue with item 6
      and this command's Completion handoff in the same turn; do not end
      the turn at the skill's report.
-   - **The final review is the whole-branch review (#669).** The final
-     review of `executing-plans` or `subagent-driven-development` owns the
-     whole branch (shape (a)); step 15's full run reviews only what came
-     after it, this review's own fix pass included.
-     1. Dispatch it with the Agent tool, `subagent_type: devagent:branch-reviewer`,
-        description `whole-branch review <Issue-N>`, at the most capable
-        available model, named on the call and never resolved by step-model.sh.
-        The prompt is the skill's code-reviewer text and package path, then
-        the Report contract block of `commands/review.md` item 4, verbatim,
-        so Critical findings count as blocking.
-     2. `MERGE_BASE` is the issue's `baseline_sha`. Record `git rev-parse HEAD`
-        (`<reviewed>`) before the dispatch.
-     3. On receipt, before any triage, write the report verbatim to
-        `<issue-dir>/analysis/<date>-implement-review.md` under three header
-        lines: `context: subagent`, `model: <model>`,
-        `range: <baseline>..<reviewed> (whole branch)`, both full commits.
-        A same-day re-run overwrites it. After triage append `## Rulings`:
-        one line per finding not fixed, with its reason.
-     4. Lint it: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch-lint.sh" <file> subagent --class review --kind full`.
-        Exit 1 moves the file to `<issue-dir>/analysis/rejected/` and logs
-        `whole-branch review rejected by dispatch-lint; step 15 reviews the whole branch`;
-        exit 2 is a usage error: STOP. On exit 0 log
-        `whole-branch review at <reviewed7> saved to analysis/<date>-implement-review.md`
-        (both with `checklist-log.sh "$ISSUE_DIR" implement`).
-     5. A self-review (no subagent tool) is saved the same way under
-        `context: inline`, linted as `inline` and kept; step 15 then reviews
-        the whole branch. Superpowers absent: write nothing.
    - **Suite schedule (#1265).** Run
      `bash "${CLAUDE_PLUGIN_ROOT}/scripts/suite-schedule.sh" <project> <Issue-N>`.
      When its stderr is not empty, log it verbatim with `checklist-log.sh`. A

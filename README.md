@@ -200,8 +200,8 @@ directly. `checklist-init`, `checklist-mark`, `checklist-advance`,
 slash command sit beside them: `scripts/checklist-round.sh`, the round counter
 of the fix-and-recheck loops (#1297); `scripts/redraft.sh`, improve's
 re-draft and its saved copies (#929), which also adopts improve's, review's
-and redmr's run reports (#930); and `scripts/review-wave.sh`, which prints the
-range step 15 reviews after implement's whole-branch review (#669).
+and redmr's run reports (#930); and `scripts/review-wave.sh`, which says how
+review and redmr share one review wave (#669).
 
 > The 25 numbered step commands above (22 mandatory + the optional `1 research`,
 > `3 spike`, and `19 mergetoall` steps), plus `next` / `revise` / `comments`, together with the tables in this

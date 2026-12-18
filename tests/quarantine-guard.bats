@@ -675,7 +675,7 @@ _refusal() {
     [rederive]="wid %s" [ship]="wid %s" [switch]="wid %s" [wbs-estimate]="confirm wid %s"
     [born-red]="wid %s" [record-scope]="wid %s" [transition-draft-start]="wid %s"
     [redraft]="wid %s"
-    [review-wave]="wid %s range"
+    [review-wave]="wid %s mode"
   )
   local derived classified
   derived="$(_guarded '^quarantine_(guard|guard_marker) "[^"]+" "[^"]+" "[^"]+')"
