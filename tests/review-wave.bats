@@ -626,9 +626,9 @@ Q
   _rows "$CK" | grep -qxF -- '- [ ] 15. review'
 }
 
-@test "--skip and --other on any verb but reopen are usage errors, rc 2" {
+@test "--skip on any verb but pass and reopen, and --other, are usage errors, rc 2" {
   local before v; before="$(_snap)"
-  for v in range mode next wait pass; do
+  for v in range mode next wait; do
     _rw "$v" --skip
     _refused_rw usage 2 "$before"
   done
@@ -744,4 +744,68 @@ _adopt1() {
   stub_claude_cli enabled
   run "$PLUGIN_ROOT/scripts/doctor.sh" toy
   if grep -E 'step coherence' <<< "$output" | grep -qiE 'fail'; then echo "$output" >&2; return 1; fi
+}
+
+# ---- final review's fix pass (implement review 2026-12-17, Important 1-3) -----
+
+@test "skip: the policy's own sequence: pass --skip over the waiting review report, then reopen --skip, repeatable" {
+  _wave1 1
+  local r1; r1="$(_rh review 1)"
+  _fix 'the joint pass over the review report'
+  _rw pass --skip
+  _ok "wave: pass over review run 1, redmr run none; fixes $r1..$(_head)"
+  _rw reopen --skip
+  _ok 'wave: review re-opened: redmr skipped'
+  local before; before="$(_snap)"
+  _rw reopen --skip
+  _ok already
+  [ "$(_snap)" = "$before" ]
+}
+
+@test "pass --skip is refused (not-triage) when no review report waits" {
+  _rec review 0
+  _mk review x
+  local before; before="$(_snap)"
+  _rw pass --skip
+  _refused_rw not-triage 2 "$before"
+}
+
+@test "next: an override after a HEAD-moved re-open advances to redmr, never re-opens again" {
+  _wave1 0
+  _fix stray
+  _next 'reopen review (HEAD moved after review run 1)'
+  _rw reopen
+  _rec review 1
+  _fix r9
+  "$CLOG" "$D" review "acted on question 01 (b)"
+  _mk review x
+  _next 'dispatch full'
+}
+
+@test "next: a fix R9 committed at review's hold is re-checked by redmr after a fixes-none pass (grant)" {
+  _wave1 1
+  _rec redmr 0
+  local m1; m1="$(_rh redmr 1)"
+  _pass
+  _rw reopen
+  _rec review 1
+  _fix r9
+  _grant review
+  _rec review 0
+  _rw wait
+  _mk review x
+  _next "dispatch recheck $m1"
+}
+
+@test "next: a fix R9 committed at review's hold is re-checked by redmr after a fixes-none pass (override)" {
+  _wave1 1
+  _rec redmr 0
+  local m1; m1="$(_rh redmr 1)"
+  _pass
+  _rw reopen
+  _rec review 1
+  _fix r9
+  "$CLOG" "$D" review "acted on question 01 (b)"
+  _mk review x
+  _next "dispatch recheck $m1"
 }

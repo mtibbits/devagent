@@ -10,7 +10,7 @@
 #   review-wave.sh <project> <Issue-N> mode            read-only: step 15's wave mode
 #   review-wave.sh <project> <Issue-N> next            read-only: step 16's next move in the wave
 #   review-wave.sh <project> <Issue-N> wait            log that review's run waits for redmr
-#   review-wave.sh <project> <Issue-N> pass            log the joint fix pass
+#   review-wave.sh <project> <Issue-N> pass [--skip]   log the joint fix pass
 #   review-wave.sh <project> <Issue-N> reopen [--skip] mark review pending and log why
 #
 # range prints one line:
@@ -47,7 +47,8 @@
 #   (a) no wait line: alone;
 #   (b) a redmr round line after S and after the newest pass:
 #       triage review run <r|none>, redmr run <m>;
-#   (c) a wait line follows the newest pass: when redmr owes a run, reopen
+#   (c) a wait line after the newest pass names review's last run (a run
+#       overridden at its cap never waited): when redmr owes a run, reopen
 #       review (HEAD moved after review run <r>) if HEAD is not review's head,
 #       else that run; when redmr owes nothing, triage review run <r>, redmr
 #       run none, whatever HEAD is (a commit after it is the pass in progress);
@@ -56,16 +57,22 @@
 # redmr owes `dispatch full` with no run after S; `dispatch recheck <its head>`
 # when its last run tripped, or when the newest pass committed (fixes not
 # none) and no redmr round line follows it (the forced re-check, operator
-# 2026-12-17); a forced re-check while the committed passes since the last
-# reset number at least `checklist-round.sh status`'s allowance is `hold cap`.
+# 2026-12-17), or when a checker read code redmr never read: under (c)
+# review's waiting run's head, under (d) HEAD, is not redmr's last head (R9's
+# commit at review's hold); a forced re-check while the committed passes since
+# the last reset number at least `checklist-round.sh status`'s allowance is
+# `hold cap`.
 # In a triage answer review is named when a wait line for its last run follows
 # the newest pass.
 # wait needs mode `wave, run <r> waits` and is idempotent (`already`). pass
 # needs next `triage`: its base is the newest run head of the runs it covers,
-# its tip HEAD, `fixes none` when they are equal. reopen needs next `reopen`,
+# its tip HEAD, `fixes none` when they are equal. pass --skip (a confirmed
+# skip of redmr) covers the waiting review run alone, `redmr run none`, while
+# redmr is the current step and has no run to triage. reopen needs next `reopen`,
 # or --skip while a wait line exists and redmr is the current step (reason
 # `redmr skipped`); it marks review pending, clears the step pointer, as the
-# re-draft does, and logs the reason; a repeat prints `already`.
+# re-draft does, and logs the reason; a repeat of the same re-open prints
+# `already`.
 #
 # Exits: 0; 1 cannot tell (`review-wave.sh: cannot tell: <detail>`: no
 # baseline_sha, no HEAD, a git, lint or round failure that is not an answer),
@@ -102,11 +109,11 @@ source "$PLUGIN_ROOT/scripts/lib/quarantine.sh"
 # The rule printed with each refusal id. The backticks are text, not expansions.
 # shellcheck disable=SC2016
 declare -A RW_RULE=(
-  [usage]='review-wave.sh <project> <Issue-N> <range|mode|next|wait|pass|reopen> (--skip with reopen only)'
+  [usage]='review-wave.sh <project> <Issue-N> <range|mode|next|wait|pass|reopen> (--skip with pass and reopen only)'
   [bad-issue]='<Issue-N> is a full issue id: letters, digits, _ and -, and not a bare number'
   [project]='<project> is not a configured project'
   [not-waiting]='wait needs `mode: wave, run <r> waits`: review'"'"'s last run recorded at HEAD and named by no pass'
-  [not-triage]='pass needs `next: triage ...`: a run of either step that no pass has covered'
+  [not-triage]='pass needs `next: triage ...`: a run of either step that no pass has covered; pass --skip needs a waiting review report and redmr as the current step'
   [not-reopen]='reopen needs `next: reopen review (...)`, or --skip while review waits and redmr is the current step'
   [damaged-wave-line]='a wave: Log line after the last reset is not one review-wave.sh writes; fix or remove that Log line by hand, then re-run'
 )
@@ -143,7 +150,7 @@ done
 PROJECT="${_pos[0]}" ISSUE="${_pos[1]}" VERB="${_pos[2]}"
 [[ -n "$PROJECT" && -n "$ISSUE" ]] || _refuse usage
 case "$VERB" in range|mode|next|wait|pass|reopen) ;; *) _refuse usage ;; esac
-if (( SKIP )) && [[ "$VERB" != reopen ]]; then _refuse usage; fi
+if (( SKIP )) && [[ "$VERB" != reopen && "$VERB" != pass ]]; then _refuse usage; fi
 if ! [[ "$ISSUE" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]] || [[ "$ISSUE" =~ ^[0-9]+$ ]]; then
   _refuse bad-issue
 fi
@@ -221,7 +228,7 @@ if [[ "$VERB" != range ]]; then
 
   # S, the first wait line; the newest pass; the committed passes; the last
   # wait line after the newest pass, and whether one names review's last run.
-  S=0 P_LINE=0 P_REV="" P_FIX="" COMMITTED=0 WAIT_AFTER_P=0 REV_WAITING=""
+  S=0 P_LINE=0 P_REV="" P_FIX="" COMMITTED=0 REV_WAITING=""
   LAST_KIND="" LAST_REASON=""
   for _i in "${!W_KIND[@]}"; do
     case "${W_KIND[_i]}" in
@@ -233,9 +240,8 @@ if [[ "$VERB" != range ]]; then
     LAST_KIND="${W_KIND[_i]}" LAST_REASON="${W_A[_i]}"
   done
   for _i in "${!W_KIND[@]}"; do
-    if [[ "${W_KIND[_i]}" == wait ]] && (( W_LINE[_i] > P_LINE )); then
-      WAIT_AFTER_P=1
-      if [[ "${W_A[_i]}" == "$RV_RUNS" ]]; then REV_WAITING="$RV_RUNS"; fi
+    if [[ "${W_KIND[_i]}" == wait ]] && (( W_LINE[_i] > P_LINE )) && [[ "${W_A[_i]}" == "$RV_RUNS" ]]; then
+      REV_WAITING="$RV_RUNS"
     fi
   done
   _named_by_pass() {
@@ -259,19 +265,31 @@ if [[ "$VERB" != range ]]; then
   }
 
   # ---- next ----------------------------------------------------------------------
-  # _owes: what redmr owes, into OWE (empty: nothing).
+  # _owes <read>: what redmr owes, into OWE (empty: nothing). <read> is the
+  # newest head a checker read that redmr must also have read: review's
+  # waiting run's head under rule (c), HEAD under rule (d).
   _owes() {
-    local out allowance
+    local read="$1"
     OWE=""
     if (( RM_LINE <= S )); then OWE='dispatch full'; return; fi
     if [[ "$RM_LAST" == tripped ]]; then OWE="dispatch recheck $RM_HEAD"; return; fi
-    if (( P_LINE > 0 )) && [[ "$P_FIX" != none ]] && (( RM_LINE < P_LINE )); then
-      out="$("$PLUGIN_ROOT/scripts/checklist-round.sh" "$issue_dir" redmr status 2>/dev/null)" \
-        || _cannot "checklist-round.sh $issue_dir redmr status failed"
-      [[ "$out" =~ (^| )allowance=([0-9]+)( |$) ]] || _cannot "checklist-round.sh status printed no allowance: $out"
-      allowance="${BASH_REMATCH[2]}"
-      if (( COMMITTED < allowance )); then OWE="dispatch recheck $RM_HEAD"; else OWE='hold cap'; fi
+    # The forced re-check: a committed pass no redmr run has followed, or code
+    # redmr never read, such as R9's commit at review's hold (#669 review).
+    if { (( P_LINE > 0 )) && [[ "$P_FIX" != none ]] && (( RM_LINE < P_LINE )); } \
+      || [[ "$read" != "$RM_HEAD" ]]; then
+      if (( COMMITTED < $(_allowance) )); then OWE="dispatch recheck $RM_HEAD"; else OWE='hold cap'; fi
     fi
+  }
+  _allowance() {
+    local out err rc=0
+    err="$(mktemp)"
+    out="$("$PLUGIN_ROOT/scripts/checklist-round.sh" "$issue_dir" redmr status 2> "$err")" || rc=$?
+    if (( rc != 0 )); then
+      _cannot "checklist-round.sh $issue_dir redmr status exited $rc: $(head -c 300 "$err")"
+    fi
+    rm -f -- "$err"
+    [[ "$out" =~ (^| )allowance=([0-9]+)( |$) ]] || _cannot "checklist-round.sh status printed no allowance: $out"
+    printf '%s\n' "${BASH_REMATCH[2]}"
   }
   _next() {
     local rv
@@ -281,12 +299,14 @@ if [[ "$VERB" != range ]]; then
       NEXT="triage review run $rv, redmr run $RM_RUNS"
       return
     fi
-    _owes
-    if (( WAIT_AFTER_P )); then
+    # Rule (c): review waits only when a wait line after the newest pass names
+    # its last run; a run overridden at its cap never waited.
+    if [[ -n "$REV_WAITING" ]]; then
+      _owes "$RV_HEAD"
       if [[ -n "$OWE" ]]; then
         if [[ "$head" != "$RV_HEAD" ]]; then NEXT="reopen review (HEAD moved after review run $RV_RUNS)"; else NEXT="$OWE"; fi
       else
-        NEXT="triage review run $rv, redmr run none"
+        NEXT="triage review run $REV_WAITING, redmr run none"
       fi
       return
     fi
@@ -294,7 +314,16 @@ if [[ "$VERB" != range ]]; then
       NEXT="reopen review (review run $RV_RUNS tripped)"
       return
     fi
+    _owes "$head"
     NEXT="${OWE:-done}"
+  }
+
+  # _redmr_current: 0 iff redmr is the current step of the active block.
+  _redmr_current() {
+    local cur red_num
+    cur="$(checklist_current_step "$ck")"
+    red_num="$(checklist_step_num_by_name "$ck" redmr 2>/dev/null)" || red_num=""
+    [[ -n "$red_num" && "$cur" == "$red_num" ]]
   }
 
   case "$VERB" in
@@ -318,9 +347,18 @@ if [[ "$VERB" != range ]]; then
       printf 'wave: %s\n' "$msg" ;;
     pass)
       _next
-      [[ "$NEXT" =~ ^triage\ review\ run\ ([0-9]+|none),\ redmr\ run\ ([0-9]+|none)$ ]] \
-        || _refuse not-triage "next: $NEXT"
-      p_rev="${BASH_REMATCH[1]}" p_red="${BASH_REMATCH[2]}"
+      if (( SKIP )); then
+        # A confirmed skip of redmr: the joint pass over the waiting review
+        # report alone (commands/redmr.md, Skipping policy).
+        if [[ -z "$REV_WAITING" ]] || ! _redmr_current || (( RM_LINE > S && RM_LINE > P_LINE )); then
+          _refuse not-triage "next: $NEXT"
+        fi
+        p_rev="$REV_WAITING" p_red=none
+      else
+        [[ "$NEXT" =~ ^triage\ review\ run\ ([0-9]+|none),\ redmr\ run\ ([0-9]+|none)$ ]] \
+          || _refuse not-triage "next: $NEXT"
+        p_rev="${BASH_REMATCH[1]}" p_red="${BASH_REMATCH[2]}"
+      fi
       # The base: the newest run head of the runs the pass covers.
       base_head="" base_line=0
       if [[ "$p_rev" != none ]]; then base_head="$RV_HEAD" base_line="$RV_LINE"; fi
@@ -332,11 +370,13 @@ if [[ "$VERB" != range ]]; then
       printf 'wave: %s\n' "$msg" ;;
     reopen)
       if (( SKIP )); then
-        cur="$(checklist_current_step "$ck")"
-        red_num="$(checklist_step_num_by_name "$ck" redmr 2>/dev/null)" || red_num=""
-        _next
-        (( S > 0 )) && [[ -n "$red_num" && "$cur" == "$red_num" ]] || _refuse not-reopen "next: $NEXT"
         reason='redmr skipped'
+        if [[ "$LAST_KIND" == reopen && "$LAST_REASON" == "$reason" ]]; then
+          printf 'already\n'
+          exit 0
+        fi
+        _next
+        if (( S == 0 )) || ! _redmr_current; then _refuse not-reopen "next: $NEXT"; fi
       else
         _next
         [[ "$NEXT" =~ ^reopen\ review\ \((.+)\)$ ]] || _refuse not-reopen "next: $NEXT"

@@ -179,8 +179,9 @@ means shipping un-red-teamed; confirm?" and require acknowledgement. Under
 final-head (item 7b), a confirmed skip runs review.md 6a's procedure before
 marking `-`. In an open wave (a review report waits, `## The wave`), a
 confirmed skip first runs W4's joint pass over the waiting review report
-alone (triage, fix, one commit, `pass`), so its findings are triaged and stay
-in preship's chain; then
+alone (triage, fix, one commit, then
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/review-wave.sh" <project> <Issue-N> pass --skip`),
+so its findings are triaged and stay in preship's chain; then
 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/review-wave.sh" <project> <Issue-N> reopen --skip`;
 then mark `-`.
 

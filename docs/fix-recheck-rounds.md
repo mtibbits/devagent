@@ -374,7 +374,9 @@ every committed pass gets a fresh redmr re-check of its fix range, even when
 neither report tripped: `next` answers `dispatch recheck <redmr's head>`
 after a pass whose fixes are not `none`. Redmr runs it (it reads the head
 after both reports' fixes), and review's own rounds after a pass run by
-re-opening step 15, as improve's re-draft re-opens step 2. Each forced
+re-opening step 15, as improve's re-draft re-opens step 2. The same re-check is owed when a checker read code redmr
+never read, such as R9's commit at review's cap hold after a pass that fixed
+nothing. Each forced
 re-check counts as a round under redmr's allowance: once the committed passes
 since the last reset reach it, `next` answers `hold cap`. A round line's head
 is the head at `record`, not at dispatch (#1315, open).

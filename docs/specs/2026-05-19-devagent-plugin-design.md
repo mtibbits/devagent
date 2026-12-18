@@ -1561,8 +1561,11 @@ step 16: `alone` (no wait entry: a review finished under the old text),
 `dispatch full`, `dispatch recheck <head>`, `triage review run <r|none>, redmr
 run <m|none>`, `reopen review (<reason>)`, `done` or `hold cap`. After any
 pass whose fixes are not `none`, `next` owes a forced redmr re-check of that
-range even when neither report tripped (operator, 2026-12-17), counted
-against redmr's allowance; at the allowance it answers `hold cap`. `reopen`
+range even when neither report tripped (operator, 2026-12-17), and so it
+does when a checker read code redmr never read (R9's commit at review's
+hold), counted against redmr's allowance; at the allowance it answers
+`hold cap`. A confirmed skip of redmr records its pass over the waiting review
+report with `pass --skip`. `reopen`
 marks review pending, clears the step pointer as the re-draft does, and logs
 its reason; review's own rounds after a pass run there. A round entry's head
 is the head at `record`, not at dispatch (#1315, open).
