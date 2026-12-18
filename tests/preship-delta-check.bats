@@ -321,6 +321,16 @@ _state() {
     _refused "AC3. The tool moves a file: no closed excerpt"
 }
 
+@test "#1241 delta-check refuses: a status line that claims a carry" {
+    # AC3's test file is in the change list, and the item says in its own words
+    # that it was carried: the words anywhere on an item's line are a carry.
+    BLOCK=""
+    S1='### AC3. The tool moves a file'$'\n''PASS: carried from the last full run'$'\n''tests: tests/moves.bats::moves'
+    _artifact
+    _run "$BOUND" "$ART"
+    _refused "AC3. The tool moves a file: no closed excerpt"
+}
+
 @test "#1241 delta-check refuses: a section heading with a carried from suffix" {
     # The parser's grammar takes the suffix (D5: a delta run has none).
     _artifact

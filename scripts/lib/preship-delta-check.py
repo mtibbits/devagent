@@ -40,16 +40,16 @@ Any other item has no entry and is never carried. An entry is its lines joined b
 LF, each without its one trailing CR, and with no final LF; on an LF report a
 plain entry is the report's own bytes.
 
-A carry claim is a line of an item outside a fence, its `### ` line included,
-on which the words `carried from` (in any case)
-  - open the line, behind nothing but blanks and punctuation, or
-  - are followed by a commit id (7 to 64 hex digits), with nothing but blanks
-    and punctuation between.
-A carried item holds exactly one, its `carried from <sha40>` line (its excerpt,
-an entry, holds none), and a plain item holds none: an item that claims a carry
-in any other way (an indented or bulleted line, another case, `PASS (carried
-from <sha7>)`, a suffix on its `### ` line) has no entry. The words inside a
-sentence claim nothing.
+A carry claim is a line of an item outside a fence, its `### ` line and its
+evidence line included, that holds the words `carried from` anywhere on it: in
+any case, with any run of white space between the two words (a no-break space
+too), and no letter or digit right after them (`carried fromage` is not the
+words; `miscarried from` holds them). A carried item holds exactly one, its
+`carried from <sha40>` line (its excerpt, an entry, holds none), and a plain
+item holds none: an item that claims a carry in any other way (`PASS, carried
+from the last full run.`, an indented or bulleted line, a suffix on its `### `
+line, a test named with the words) has no entry. Only a fence keeps the words
+from claiming.
 
 carriable(section, entry, ctx) is the one judge: list calls it here and check
 calls it on the entries an artifact carries. It returns None, or the first
@@ -95,9 +95,9 @@ before the next rule is; the first failure is the reason. <label> is the item's
                               records no section <k> for a k of 1 to 5
      artifact: section <k> heading claims a carry
                               a section's heading holds the words `carried
-                              from` (the parser's grammar takes a `(carried
-                              from <sha7>)` suffix): a delta run carries by
-                              item, never by section
+                              from`, read as a carry claim's are (the parser's
+                              grammar takes a `(carried from <sha7>)` suffix):
+                              a delta run carries by item, never by section
   3. model <a> is not the bound report's <b>
   4. <label>: no closed excerpt
                               the item is not: its `### ` line, `carried from
@@ -156,11 +156,9 @@ LABEL_MAX = 60          # a label in a reason of check
 
 BLANK = re.compile(rb"[ \t]*")
 CARRIED = re.compile(rb"carried from ([0-9a-f]{40})")
-# A carry claim, by its form (the module docstring): the words open the line
-# behind blanks and punctuation, or a commit id follows them.
-CLAIM = re.compile(rb"(?i)[^0-9a-z]*carried\s+from(?![0-9a-z])"
-                   rb"|.*(?<![0-9a-z])carried\s+from[^0-9a-z]+[0-9a-f]{7,64}(?![0-9a-z])")
-CLAIM_WORDS = re.compile(rb"(?i)(?<![0-9a-z])carried\s+from(?![0-9a-z])")
+# The words of a carry claim (the module docstring), put to a line read as
+# UTF-8: a str pattern's \s is every Unicode space, the no-break ones too.
+CLAIM = re.compile(r"(?i)carried\s+from(?![0-9a-z])")
 BATCHED = re.compile(rb"Batched carried tests:[ \t]*")
 DIGITS = re.compile(rb"[0-9]+")
 # scripts/lib/preship-report.sh's fence opener: up to three spaces, then a run
@@ -258,9 +256,14 @@ def unfenced(lines):
 
 # ---- the entry reader -------------------------------------------------------------
 
+def claim(line):
+    """True when the line holds the words of a carry claim, anywhere on it."""
+    return CLAIM.search(line.decode("utf-8", "replace")) is not None
+
+
 def claims(lines):
     """The indexes of the lines, outside a fence, that claim a carry."""
-    return [at for at, line in unfenced(lines) if CLAIM.match(line)]
+    return [at for at, line in unfenced(lines) if claim(line)]
 
 
 def read_records(data):
@@ -681,7 +684,7 @@ def check_artifact(artifact, artifact_records, bound, bound_records, ctx):
             return False, "artifact: missing section %d" % number
     for number in range(1, 6):
         heading = artifact[art["sections"][number][0]:].split(b"\n", 1)[0]
-        if CLAIM_WORDS.search(heading):
+        if claim(heading):
             return False, "artifact: section %d heading claims a carry" % number
     was = read_summary(bound_records)
     if art["model"] != was["model"]:
