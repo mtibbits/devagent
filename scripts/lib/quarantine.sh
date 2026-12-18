@@ -67,6 +67,7 @@ declare -gA QUARANTINE_UNGUARDED=(
   [where]=reader [catchup]=reader [history]=reader [grep]=reader [status]=reader
   [statusreport]=reader [wbs-update]="reader; also reads the active issue's imPlan.md for the auto-add's estimate, never a quarantined one's (#754)" [doctor]=reader [wbs-init]=reader
   [milestones]=reader
+  [size-bins]="reader; reads <devdoc>/size-bins.toml (#937)"
   [answer-for-step]="reader; --acted writes one line to a capture record, and a capture is no issue dir (#965)"
   [suite-schedule]="reader; prints the effective suite_schedule (#1265)"
   [issue-resolve]="reader: prints the id a bare number names; the step that acts on it is guarded (#1098)"
