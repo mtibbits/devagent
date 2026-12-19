@@ -624,10 +624,34 @@ _release() { : > "$BATS_TEST_TMPDIR/stop-$1"; wait "$HOLD_PID" || true; }   # by
     grep -q '^end push .* term$' "$BATS_TEST_TMPDIR/w/calls"
     [ "$(git -C "$SYNC_ORIGIN" rev-parse refs/heads/main)" = "$o" ]
     sync_fixture "$R/b"; sync_commit "$SYNC_B" b.txt b 'B: b'      # leg b: under 1 s left, no push starts
-    DEVAGENT_GIT="$(sync_git_wrapper "$R/b/w" slow:ls-remote=2.2)"
-    sync_run "$SYNC_B_DOC" Issue-7 3
-    [ "$SYNC_REASON" = budget ]
-    [ "$(_calls "$R/b/w" push)" = 0 ]
+    # left at the push gate = 3 - sleep - overhead, under 1 s for any sleep
+    # >= 2, so more overhead only makes the budget skip more certain; a bigger budget
+    # or a shorter sleep lets the push start (#1294)
+    o="$(git -C "$SYNC_ORIGIN" rev-parse refs/heads/main)"
+    DEVAGENT_GIT="$(sync_git_wrapper "$R/b/w" slow:ls-remote=2.5)"   # 2.5, not 2.2: a wall-clock step back of up to ~0.5 s still leaves under 1 s (#1294)
+    w0="${EPOCHREALTIME:-}"; w0="${w0//[.,]/}"; m0=""
+    if [ -r /proc/uptime ]; then read -r m0 _ < /proc/uptime || m0=""; fi
+    sr=0; sync_run "$SYNC_B_DOC" Issue-7 3 || sr=$?
+    w1="${EPOCHREALTIME:-}"; w1="${w1//[.,]/}"; m1=""
+    if [ -r /proc/uptime ]; then read -r m1 _ < /proc/uptime || m1=""; fi
+    if [ -n "$w0" ]; then                                            # counted: dl stand-in (as leg c) to _devdoc_sync_track's rev-parse after cat-file; wall vs mono shows a clock step
+        awk -v b=3 -v rc="${SYNC_RC:--}" -v reason="${SYNC_REASON:--}" -v outcome="${SYNC_OUTCOME:--}" \
+            -v w0="$w0" -v w1="$w1" -v m0="$m0" -v m1="$m1" '$1 != "call" { next }
+             $2 == "rev-parse" && r < 2 { e = $4 }
+             $2 == "remote" { if (++r == 2) d = e }
+             $2 == "cat-file" && !c { c = 1; next }
+             $2 == "rev-parse" && c && h == "" { h = $4 }
+             END { cs = "-"; ls = "-"; if (d != "" && h != "") { cs = sprintf("%.3f", (h - d) / 1e6); ls = sprintf("%.3f", b - (h - d) / 1e6) }
+                   ms = "-"; if (m0 != "" && m1 != "") ms = sprintf("%.2f", m1 - m0)
+                   printf "# leg b: rc=%s reason=%s outcome=%s counted=%s left_at_gate=%s wall=%.3f mono=%s\n", rc, reason, outcome, cs, ls, (w1 - w0) / 1e6, ms }' \
+            "$R/b/w/calls" >&3 || true
+    fi
+    [ "$sr" = 0 ] || _sync_fail "$R/b/w"
+    [ "$SYNC_REASON" = budget ] || _sync_fail "$R/b/w"
+    [ "$SYNC_OUTCOME" = skipped ] || _sync_fail "$R/b/w"
+    [ "$(_calls "$R/b/w" ls-remote)" = 1 ] || _sync_fail "$R/b/w"
+    [ "$(_calls "$R/b/w" push)" = 0 ] || _sync_fail "$R/b/w"
+    [ "$(git -C "$SYNC_ORIGIN" rev-parse refs/heads/main)" = "$o" ] || _sync_fail "$R/b/w"
     sync_fixture "$R/c"; sync_other a.txt 'from A' 'A: a.txt'       # leg c: diverged, no time left to push
     sync_commit "$SYNC_B" b.txt b 'B: b'
     # leg c: diverged; cat-file -e, the one unbounded call between the fetch and
