@@ -633,6 +633,103 @@ _adopt1() {
   _next "dispatch recheck $m1"
 }
 
+# ---- the joint fix pass (review and redmr run 1, 2026-12-18) -----------------
+
+@test "next: a waiting review run at redmr's allowance answers triage ..., redmr run none, not hold cap; the cap holds after its pass" {
+  _wave1 1
+  _rec redmr 0
+  _fix a; _pass
+  _rw reopen
+  [ "$status" -eq 0 ] || { echo "reopen rc=$status err=$stderr" >&2; return 1; }
+  _rec review 1
+  _rw wait
+  _mk review x
+  _next "dispatch recheck $(_rh redmr 1)"
+  _rec redmr 0
+  _fix b; _pass
+  _rw reopen
+  [ "$status" -eq 0 ] || { echo "reopen rc=$status err=$stderr" >&2; return 1; }
+  # Review's third tripped run would be its cap; a grant keeps the rounds going.
+  _grant review
+  _rec review 1
+  [ "$status" -eq 0 ]
+  _rw wait
+  _mk review x
+  _next "dispatch recheck $(_rh redmr 2)"
+  _rec redmr 0
+  _fix c; _pass
+  _next 'reopen review (review run 3 tripped)'
+  _rw reopen
+  _rec review 0
+  _rw wait
+  _mk review x
+  # Three committed passes: redmr's forced re-check is at its allowance, and
+  # review run 4 waits. A pass triages it first, also after a commit of it.
+  _next 'triage review run 4, redmr run none'
+  _fix d
+  _next 'triage review run 4, redmr run none'
+  _pass
+  _next 'hold cap'
+}
+
+@test "reopen under an operator-question hold exits operator-question and changes nothing" {
+  local oq; oq="$(bash -c 'source "$1"; trust_exit_code operator-question' _ "$PLUGIN_ROOT/scripts/lib/refusals.sh")"
+  _wave1 1
+  _rec redmr 0
+  _fix a; _pass
+  _next 'reopen review (review run 1 tripped)'
+  _question_stuck redmr 16
+  local before; before="$(_snap)"
+  _rw reopen
+  [ "$status" -eq "$oq" ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
+  [ -z "$output" ]
+  [[ "$stderr" == *'is held on an operator question; nothing was changed.'* ]]
+  [ "$(_snap)" = "$before" ]
+}
+
+@test "reopen --skip is refused (not-reopen) with no wait line" {
+  _rec review 0
+  _mk review x
+  local before; before="$(_snap)"
+  _rw reopen --skip
+  _refused_rw not-reopen 2 "$before"
+}
+
+@test "reopen --skip and pass --skip are refused while redmr is not the current step" {
+  _rec review 1
+  _rw wait
+  [ "$status" -eq 0 ]
+  local before; before="$(_snap)"
+  _rw reopen --skip
+  _refused_rw not-reopen 2 "$before"
+  _rw pass --skip
+  _refused_rw not-triage 2 "$before"
+  [[ "$stderr" == *'no redmr run waiting for triage (run plain pass then)'* ]]
+}
+
+@test "reopen repeated prints already and writes nothing" {
+  _wave1 1
+  _rec redmr 0
+  _fix a; _pass
+  _rw reopen
+  _ok 'wave: review re-opened: review run 1 tripped'
+  local before; before="$(_snap)"
+  _rw reopen
+  _ok already
+  [ "$(_snap)" = "$before" ]
+}
+
+@test "next: a foreign GIT_DIR in the environment does not change the answer" {
+  _wave1 0
+  _repo "$BATS_TEST_TMPDIR/other"
+  _next 'dispatch full'
+  # Another repository whose HEAD is not review's head.
+  printf 'two\n' >> "$BATS_TEST_TMPDIR/other/f.sh"
+  _git "$BATS_TEST_TMPDIR/other" commit -q -s -am other
+  GIT_DIR="$BATS_TEST_TMPDIR/other/.git" _rw next
+  _ok 'next: dispatch full'
+}
+
 @test "next: a fix R9 committed at review's hold is re-checked by redmr after a fixes-none pass (override)" {
   _wave1 1
   _rec redmr 0

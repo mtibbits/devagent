@@ -1530,8 +1530,9 @@ until the Log is repaired by hand. `hold.sh`, `answer.sh`, `stuck.sh`,
 `checklist-stuck.sh` and the grant perform take `questions/.lock`; `record`
 does not. One gap remains: `checklist-log.sh` refuses only the exact step
 names `grant`, `round`, `redraft` and `wave` ("Reserved step names"), so a step name that itself
-begins `round: ` is written by it and read here as a `round` entry (and one
-that begins `redraft: ` as a re-draft marker). Such an
+begins `round: ` is written by it and read here as a `round` entry (one
+that begins `redraft: ` as a re-draft marker, and one that begins `wave: ` as
+a `wave` entry). Such an
 entry cannot lower N or raise A. It can add a run or a round, and it can
 change what the next call reads from the scope's last entry: the head that
 `status` prints as `prev_head`, the subject a tripped run is compared with,
@@ -1551,10 +1552,10 @@ forms:
     - <YYYY-MM-DD HH:MM>  wave: pass over review run <r|none>, redmr run <m|none>; fixes <a>..<b>|none
     - <YYYY-MM-DD HH:MM>  wave: review re-opened: <reason>
 
-Any other `wave` entry there is damaged: every verb but `range` exits 1 and
-names the remedy (fix or remove the line by hand). Round data comes only from
-`round_scan`, which also gives each run's Log line number, so a wave entry is
-ordered against the round entries. `mode` answers step 15: `alone` (no redmr
+Any other `wave` entry there is damaged: every verb exits 1 and names the
+remedy (fix or remove the line by hand). Round data comes only from
+`round_scan`, which also gives the Log line number of each scope's last run
+(`ROUND_LAST_LINE`), so a wave entry is ordered against the round entries. `mode` answers step 15: `alone` (no redmr
 row, or one `[x]` or `[-]`), `wave`, or `wave, run <r> waits`. `next` answers
 step 16: `alone` (no wait entry: a review finished under the old text),
 `dispatch full`, `dispatch recheck <head>`, `triage review run <r|none>, redmr
@@ -1632,7 +1633,8 @@ could undo the hold refuse it through one guard, `hold_guard` (which calls
 `hold_refuse`) in `scripts/lib/checklist.sh`: pull (after its trust and quarantine checks,
 before any fetch), switch (a held target, before the park), resume, revise
 (with or without `--retier`), unstuck and checklist-unstuck (even with a `[!]`
-in an older revision block), stuck and checklist-stuck, and redraft (#929). Each changes nothing,
+in an older revision block), stuck and checklist-stuck, redraft (#929), and
+`review-wave.sh reopen` (#669). Each changes nothing,
 prints the STUCK path and its answer line (for an answered STUCK, the finish
 line of "Open, unfinished, done" below, which ends `--finish`), and exits
 `operator-question` (§3.8). sync
@@ -1782,7 +1784,7 @@ rendered, in both modes:
 It stops nothing: it has no STUCK, no row is marked, the issue is not parked
 and the checklist log gets no entry. Its step is a row of the active revision
 block, whatever the row's mark, written `Step:        <N> <name>` as a hold's
-is, or any other name that matches `^[a-z][a-z0-9-]{0,63}$` other than `grant`, `round` and `redraft` (a step with no
+is, or any other name that matches `^[a-z][a-z0-9-]{0,63}$` other than `grant`, `round`, `redraft` and `wave` (a step with no
 row, such as `reap`), written with `-` for the number and no last good row:
 
     Step:        - reap
@@ -1799,7 +1801,7 @@ open one.
 directory, `<devdoc>/Captures/<slug>/` (§3.6): as its `STUCK` when it is
 raised the unattended way, and as the open record `questions/<NN>-<name>.md`
 when an interactive session asks it. Either is the question STUCK's text with
-three differences. The step is a name that matches `^[a-z][a-z0-9-]{0,63}$` other than `grant`, `round` and `redraft`,
+three differences. The step is a name that matches `^[a-z][a-z0-9-]{0,63}$` other than `grant`, `round`, `redraft` and `wave`,
 written `Step:        - <name>[ r<N>]`: `-` for the number and, when `--run`
 gives one, the run (`^r[0-9]+$`) after the name. There is no last good row.
 And the answer line names the capture in the issue's place:
@@ -4289,7 +4291,7 @@ and `--question-file` come together, and each flag is given once. It runs the
 hold's entry checks and its `issue` and `no-log` refusals, then checks, in
 this order: the reason (`reason`); the step, which is a row of the active
 revision block, whatever its mark, or else a name that matches
-`^[a-z][a-z0-9-]{0,63}$` other than `grant`, `round` and `redraft` (`step-name`), so the hold's `step` and `step-done`
+`^[a-z][a-z0-9-]{0,63}$` other than `grant`, `round`, `redraft` and `wave` (`step-name`), so the hold's `step` and `step-done`
 refusals do not apply; the question file, as the hold checks it; and, the
 unattended way, the line (`notify`). Then, inside the question lock:
 
@@ -4342,7 +4344,7 @@ each flag is given once. It runs the entry check and no quarantine guard, and
 no issue is read: it never marks a row, parks an issue or writes a checklist
 log entry. It checks, in this order: the capture, through
 `question_capture_dir` (`capture`, §5.3); the step, a name that matches
-`^[a-z][a-z0-9-]{0,63}$` other than `grant`, `round` and `redraft` (`step-name`); the run, `r` and digits (`run`); the
+`^[a-z][a-z0-9-]{0,63}$` other than `grant`, `round`, `redraft` and `wave` (`step-name`); the run, `r` and digits (`run`); the
 reason (`reason`); the question file, as the hold checks it, with an option
 tag checked for a capture's question; and, the unattended way, the line
 (`notify`). Then, inside the question lock of the capture's directory, in
@@ -4573,7 +4575,7 @@ step is the name in the `Step:` header, without the run beside it
 (`- crrf r3` is `crrf`). This form takes neither `--blocking` nor
 `--notify-only`: a capture's record has no `Blocking:` line. It returns 0; 2,
 printing nothing, for any other shape, a `<step>` that does not match
-`^[a-z][a-z0-9-]{0,63}$` or is `grant` or `round` included; 1, printing nothing, when the list fails,
+`^[a-z][a-z0-9-]{0,63}$` or is `grant`, `round`, `redraft` or `wave` included; 1, printing nothing, when the list fails,
 when the record cannot be read or when its `Option:` value is not an option
 id.
 
@@ -4637,11 +4639,11 @@ capture, so that the `Acted:` line is in the commit that files it.
   checklist does not name. The one exception is `--notify-only` (#965): a
   notify-only question may be asked at a step that is no row (§5.3), so there
   a step the checklist does not name is read when it matches
-  `^[a-z][a-z0-9-]{0,63}$` other than `grant`, `round` and `redraft`, and is a usage error only when it does not.
+  `^[a-z][a-z0-9-]{0,63}$` other than `grant`, `round`, `redraft` and `wave`, and is a usage error only when it does not.
   `--blocking` and the form with no flag keep the row check. For a capture
   form: `--blocking` or `--notify-only`, a step beside `--acted` or none
   without it, `--acted` with no `--capture`, either flag given twice or with
-  no value, a step that does not match `^[a-z][a-z0-9-]{0,63}$` or is `grant` or `round`, an `<NN>`
+  no value, a step that does not match `^[a-z][a-z0-9-]{0,63}$` or is `grant`, `round`, `redraft` or `wave`, an `<NN>`
   that is not two to four digits, and a `<slug>` that `question_capture_dir`
   refuses (for `--acted`, after the entry check). The three lines
 
@@ -4675,8 +4677,10 @@ rounds instead of stopping: a review run with a blocking (Critical) finding, or
 a redmr run with a `[BLOCKING]` one, is a tripped round; the session fixes each
 finding in a new signed-off commit, and a fresh checker re-checks the fix range
 `<prev_head>..HEAD` against the previous report, ledgering each previous
-finding, for three rounds plus the operator's grants (§5.2). Important and
-MAJOR findings never trip. A red final suite run at redmr is a round of its
+finding, for three rounds plus the operator's grants (§5.2). In a wave,
+redmr's re-check is also the forced re-check after a committed joint pass
+(`docs/fix-recheck-rounds.md`, "The wave"). Important and MAJOR findings
+never trip. A red final suite run at redmr is a round of its
 own. The limit is the cap or no change (fixes that left the recorded tree as it
 was): the step asks whether to grant three more rounds (`[grant: review +3]`,
 `[grant: redmr +3]`), override (log the open findings, mark the step done and

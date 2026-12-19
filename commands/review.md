@@ -204,7 +204,8 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
   in rounds. The step holds only by the holds of docs/fix-recheck-rounds.md:
   the cap or no change (the cap question), a finding that only an AC or scope
   change can resolve, and a finding that overturns the approach. Never
-  advance past open blocking findings without the operator's override answer.
+  advance past open blocking findings without the operator's override answer,
+  save in a wave, where they wait for redmr's joint pass (W2).
 
 ## Skipping policy
 

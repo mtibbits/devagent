@@ -12,8 +12,9 @@
 #   review-wave.sh <project> <Issue-N> pass [--skip]   log the joint fix pass
 #   review-wave.sh <project> <Issue-N> reopen [--skip] mark review pending and log why
 #
-# <head> is HEAD of the issue's tree (active_tree_resolve: worktree_path, else
-# source_dir). A head is 40 or 64 hex digits (ROUND_HEAD_RE's alternation).
+# The head the verbs compare with the run heads is HEAD of the issue's tree
+# (active_tree_resolve: worktree_path, else source_dir). A head is 40 or 64 hex
+# digits (ROUND_HEAD_RE's alternation).
 #
 # The wave lines are Log lines under the reserved step name `wave`; this
 # script is their only writer (log_append) and reader. Only the lines after
@@ -33,10 +34,12 @@
 #   (b) a redmr round line after S and after the newest pass:
 #       triage review run <r|none>, redmr run <m>;
 #   (c) a wait line after the newest pass names review's last run (a run
-#       overridden at its cap never waited): when redmr owes a run, reopen
+#       overridden at its cap never waited): when redmr owes nothing, or owes
+#       `hold cap`, triage review run <r>, redmr run none, whatever HEAD is (a
+#       commit after it is the pass in progress), so a pass triages the
+#       waiting report before the cap holds; when redmr owes a run, reopen
 #       review (HEAD moved after review run <r>) if HEAD is not review's head,
-#       else that run; when redmr owes nothing, triage review run <r>, redmr
-#       run none, whatever HEAD is (a commit after it is the pass in progress);
+#       else that run;
 #   (d) else: reopen review (review run <r> tripped) when review's last run
 #       tripped and the newest pass names it; else what redmr owes; else done.
 # redmr owes `dispatch full` with no run after S; `dispatch recheck <its head>`
@@ -68,6 +71,10 @@
 # is checked before the guards, and the guards run before any read of the
 # issue directory. mode and next write nothing.
 set -euo pipefail
+# The issue's tree alone names the repository: an exported GIT_DIR overrides
+# `git -C`. And no ceiling: one at the root would hide the tree's repository
+# from a call made inside it.
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CEILING_DIRECTORIES
 
 PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=/dev/null
@@ -100,7 +107,7 @@ declare -A RW_RULE=(
   [bad-issue]='<Issue-N> is a full issue id: letters, digits, _ and -, and not a bare number'
   [project]='<project> is not a configured project'
   [not-waiting]='wait needs `mode: wave, run <r> waits`: review'"'"'s last run recorded at HEAD and named by no pass'
-  [not-triage]='pass needs `next: triage ...`: a run of either step that no pass has covered; pass --skip needs a waiting review report and redmr as the current step'
+  [not-triage]='pass needs `next: triage ...`: a run of either step that no pass has covered; pass --skip needs a waiting review report, redmr as the current step and no redmr run waiting for triage (run plain pass then)'
   [not-reopen]='reopen needs `next: reopen review (...)`, or --skip while review waits and redmr is the current step'
   [damaged-wave-line]='a wave: Log line after the last reset is not one review-wave.sh writes; fix or remove that Log line by hand, then re-run'
 )
@@ -159,8 +166,6 @@ _git() { "${DEVAGENT_GIT:-git}" -C "$TREE" "$@"; }
 
 head="$(_git rev-parse --verify -q 'HEAD^{commit}' 2>/dev/null)" \
   || _cannot "the tree $TREE has no HEAD commit"
-
-# ---- the wave verbs ------------------------------------------------------------
 
 LC_ALL=C
 
@@ -285,12 +290,16 @@ _next() {
   fi
   # Rule (c): review waits only when a wait line after the newest pass names
   # its last run; a run overridden at its cap never waited.
+  # At redmr's cap the waiting report is triaged first: a pass covers it
+  # before the cap holds (#669 review).
   if [[ -n "$REV_WAITING" ]]; then
     _owes "$RV_HEAD"
-    if [[ -n "$OWE" ]]; then
-      if [[ "$head" != "$RV_HEAD" ]]; then NEXT="reopen review (HEAD moved after review run $RV_RUNS)"; else NEXT="$OWE"; fi
-    else
+    if [[ -z "$OWE" || "$OWE" == 'hold cap' ]]; then
       NEXT="triage review run $REV_WAITING, redmr run none"
+    elif [[ "$head" != "$RV_HEAD" ]]; then
+      NEXT="reopen review (HEAD moved after review run $RV_RUNS)"
+    else
+      NEXT="$OWE"
     fi
     return
   fi

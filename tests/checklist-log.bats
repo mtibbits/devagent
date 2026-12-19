@@ -120,7 +120,7 @@ _entry_is() {
   local doc="$PLUGIN_ROOT/commands/checklist-log.md"
   grep -qF 'exit 2' "$doc"
   grep -qF 'checklist-log.sh: refused (<id>): <rule>' "$doc"
-  grep -qF '`reserved`: the step name is `grant` or `round`' "$doc"
+  tr -s '[:space:]' ' ' < "$doc" | grep -qF '`reserved`: the step name is `grant`, `round`, `redraft` or `wave`'
   grep -qF '`line-break`: the step name or the message holds a real line feed or' "$doc"
   grep -qF 'A backslash followed by `n` or `r`' "$doc"
 }

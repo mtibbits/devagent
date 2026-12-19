@@ -250,7 +250,8 @@ STUCK, the step `[?]`, the issue parked, one `hold` line — and
 table) until the answer is recorded. Rules for the session:
 `skills/next/references/operator-questions.md`. While an issue is held, the
 commands that could undo the hold (pull, switch, resume, revise, unstuck,
-checklist-unstuck, stuck, checklist-stuck, redraft) refuse it with the same exit, sync
+checklist-unstuck, stuck, checklist-stuck, redraft, `review-wave.sh reopen`)
+refuse it with the same exit, sync
 leaves its held row `[?]`, reap skips it, and `/devagent:portfolio --ready`
 leaves it out (#963). The operator answers with `/devagent:answer <project> <issue> [NN] [<option-id>] [--text-file <path>]`:
 it records the reply in the question's `## Answer` block, performs the chosen

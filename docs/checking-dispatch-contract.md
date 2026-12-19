@@ -32,6 +32,8 @@ checker reads the fixed plan against the previous run's report and that run's
 saved plan, and reports a ledger of the previous bugs (spec §5.2). Redmr's
 re-check reads the fix range against the previous report and ledgers its
 BLOCKING, MAJOR and UNCLASSIFIED findings; its loop is docs/fix-recheck-rounds.md.
+In a wave, redmr's re-check is also the forced re-check after a committed joint
+pass (docs/fix-recheck-rounds.md, The wave).
 
 ## Dispatch contract
 

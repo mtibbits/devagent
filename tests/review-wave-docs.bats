@@ -94,6 +94,51 @@ _w() { awk -v n="$1" 'index($0, "**W" n " ") == 1 {on = 1; print; next} on && (/
   [ "$(grep -ohE 'review-wave\.sh"' "$R"/commands/*.md "$LOOP" | wc -l)" -ge 8 ]
 }
 
+@test "in a wave every route out of R8 goes to W1 or W3; R10 only alone; <WAVE> is in the deltas table (#669 fix pass)" {
+  local wv; wv="$(_section "$LOOP" '## The wave' | _flat)"
+  _in 'The wave' "$wv" "every route out of R8 goes to W1's routing for review, or back to W3 for redmr" \
+    "R4.1's resume" 'an at-once answer' "item 7b's red final run" "R10's routes apply as written only under \`mode: alone\` or \`next: alone\`"
+  _has "$LOOP" '| `<WAVE>` |'
+}
+
+@test "redmr.md: in a wave the handoff marks only at next: done, 7b goes to W3, and exits 9 to 11 are quarantine" {
+  local c b h
+  c="$(_section "$RED" '## Completion handoff' | _flat)"
+  _in 'redmr.md handoff' "$c" 'In a wave, mark only at `next: done` (W3) or on an override answer'
+  b="$(_item "$RED" '7b. ' '## ')"
+  _in 'redmr.md item 7b' "$b" 'In a wave, W3 instead of R9 and R10'
+  h="$(_section "$RED" '## Halt and ask if' | _flat)"
+  _in 'redmr.md halt' "$h" '9, 10 or 11: the quarantine rule above'
+}
+
+@test "redmr.md skip policy: plain pass when next already answers triage, and the cost of reopen --skip" {
+  local k; k="$(_section "$RED" '## Skipping policy' | _flat)"
+  _in 'redmr.md skip' "$k" 'ends with plain `pass`, not `pass --skip`' 'even when its run was clean and the pass fixed nothing' 'second full review'
+}
+
+@test "review.md: the never-advance rule names the wave's wait" {
+  local h; h="$(_section "$REV" '## Halt and ask if' | _flat)"
+  _in 'review.md halt' "$h" "save in a wave, where they wait for redmr's joint pass (W2)"
+}
+
+@test "hold cap has its own question: lead, option b, and it passes question_validate; W3 points to it" {
+  _block "$LOOP" "**The wave's cap question.**" > "$BATS_TEST_TMPDIR/q.md"
+  grep -qF 'The joint passes have committed <n> times; the last pass <a>..<b> has had no re-check.' "$BATS_TEST_TMPDIR/q.md"
+  grep -qF "advance with the last pass's commit never re-checked" "$BATS_TEST_TMPDIR/q.md"
+  [ "$(grep -c '\[grant: redmr +3\]' "$BATS_TEST_TMPDIR/q.md")" -eq 1 ]
+  run _validate "$BATS_TEST_TMPDIR/q.md" redmr
+  [ "$status" -eq 0 ] || { echo "rc=$status out=$output" >&2; cat "$BATS_TEST_TMPDIR/q.md" >&2; return 1; }
+  _in 'W3' "$(_w 3)" "the wave's cap question"
+}
+
+@test "the spec and the dispatch contract: no range verb, the last run's line, the forced re-check is a re-check" {
+  local S="$R/docs/specs/2026-05-19-devagent-plugin-design.md"
+  _lacks "$S" 'every verb but `range`' "gives each run's Log line number"
+  _has "$S" "the Log line number of each scope's last run" 'one that begins `wave: ` as a `wave` entry' \
+    "In a wave, redmr's re-check is also the forced re-check after a committed joint pass"
+  _has "$R/docs/checking-dispatch-contract.md" "In a wave, redmr's re-check is also the forced re-check after a committed joint pass"
+}
+
 @test "claims-check.sh names redmr's wave pass among its callers" {
   _has "$R/scripts/claims-check.sh" "The preship preflight and redmr's wave pass run it"
 }

@@ -304,11 +304,21 @@ _spec52() { awk '/^### 5\.2 /{on=1} /^### 5\.3 /{on=0} on' "$SPEC" | tr -s '[:sp
   grep -qF '#930' <<< "$f"
 }
 
-@test "README names redraft.sh; the hold-guarded lists name redraft" {
+@test "README names redraft.sh; the hold-guarded lists name redraft and review-wave.sh reopen" {
   grep -qF 'redraft.sh' "$README"
-  tr -s '[:space:]' ' ' < "$README" | grep -qF 'checklist-unstuck, stuck, checklist-stuck, redraft)'
+  tr -s '[:space:]' ' ' < "$README" | grep -qF 'checklist-unstuck, stuck, checklist-stuck, redraft, `review-wave.sh reopen`)'
   tr -s '[:space:]' ' ' < "$README" | grep -qF 'refuses the step names `grant`, `round`, `redraft` and `wave`'
-  tr -s '[:space:]' ' ' < "$OQ" | grep -qF 'stuck, checklist-stuck and redraft exit `operator-question`'
+  tr -s '[:space:]' ' ' < "$OQ" | grep -qF 'stuck, checklist-stuck, redraft and `review-wave.sh reopen` exit `operator-question`'
+  _has "$SPEC" 'stuck and checklist-stuck, redraft (#929), and `review-wave.sh reopen` (#669)'
+}
+
+@test "the reserved question step names include wave in every home (#669)" {
+  _has "$OQ" 'it refuses the step names `grant`, `round`, `redraft` and `wave`, exit `2`'
+  [ "$(_flat "$OQ" | grep -oF 'other than `grant`, `round`, `redraft` and `wave`' | wc -l)" -eq 2 ]
+  [ "$(_flat "$SPEC" | grep -oF 'other than `grant`, `round`, `redraft` and `wave`' | wc -l)" -eq 5 ]
+  _lacks "$OQ" 'other than `grant`, `round` and `redraft`' 'step names `grant`, `round` and `redraft`'
+  _lacks "$SPEC" 'other than `grant`, `round` and `redraft`' 'or is `grant` or `round`'
+  _has "$R/commands/checklist-log.md" '`reserved`: the step name is `grant`, `round`, `redraft` or `wave`'
 }
 
 @test "the changelog has this issue's entry (#929)" {

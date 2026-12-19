@@ -45,6 +45,7 @@ Each step names these; the loop below uses them.
 | `<FIX-ITEMS>` | its commit and re-stamp items |
 | `<CLEAN-ITEMS>` | what runs after a clean run, before the Completion handoff |
 | `<AT-ONCE>` | its at-once causes beyond the two below |
+| `<WAVE>` | how it enters and shares the loop in a wave (## The wave) |
 
 ## The loop
 
@@ -194,6 +195,32 @@ its suite-count artifact's path.
     analysis/<date>-<step>-run1.md
     analysis/<date>-<step>-run<R>.md
 
+**The wave's cap question.** At W3's `hold cap` no run tripped: the last
+committed pass is what no checker has read. Its lead names the passes, and
+option `b` says what an override gives up. `<n>` is the count of committed
+passes since the last reset, and `<a>..<b>` the newest one's fix range. Its
+answers are the cap question's (## Answers).
+
+    ## Question
+
+    The joint passes have committed <n> times; the last pass <a>..<b> has had no re-check. Grant three more rounds, override and advance, or abort?
+
+    ## Impediment
+
+    Per pass, from the wave lines: the fix range of each committed pass, one per line.
+    Open findings: one line each, or none.
+
+    ## Options
+
+    - `a` (recommended) [grant: redmr +3] Grant three more rounds: redmr re-checks <a>..<b>.
+    - `b` Override: advance with the last pass's commit never re-checked, and mark redmr done. Preship still checks the reports.
+    - `c` Abort redmr.
+
+    ## Evidence
+
+    analysis/<date>-redmr-run1.md
+    analysis/<date>-redmr-run<R>.md
+
 The at-once questions carry no grant tag, and each names one finding: its
 heading, or its P or N id.
 
@@ -319,6 +346,11 @@ is one of its printed lines. A checklist with no redmr row, or one marked
 `[x]` or `[-]`, runs R1 to R10 as written (`mode: alone`), and so does a step
 16 whose review finished before this section existed (`next: alone`).
 
+In a wave, every route out of R8 goes to W1's routing for review, or back to
+W3 for redmr, whatever led there: R4.1's resume, an at-once answer, or redmr
+item 7b's red final run. R10's routes apply as written only under
+`mode: alone` or `next: alone`.
+
 **W1 Mode (review).** After R4.1 and R4.2,
 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/review-wave.sh" <project> <Issue-N> mode`.
 `mode: alone`: R4.3 as written, and on. `mode: wave`: R4.3 checks and does not
@@ -349,8 +381,9 @@ replaces R3's kind and `prev_head`, and R4.3. Its answers:
   Completion handoff, whose `CHAIN:` goes to review, which re-checks its own
   report by R3 to R8 and waits again (W2).
 - `done`: `<CLEAN-ITEMS>`, then the claims check of W4, then mark the step.
-- `hold cap`: the committed passes have used redmr's allowance. R10's exit-3
-  route: the cap question, and stop. A grant raises the allowance.
+- `hold cap`: the committed passes have used redmr's allowance. Hold with
+  the wave's cap question (## The questions), and stop. A grant raises the
+  allowance.
 
 **W4 The joint pass (redmr).** Read the reports `triage` named together, and
 look for a shared cause first: one fix may close findings of both. After a red
