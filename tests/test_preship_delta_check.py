@@ -323,6 +323,19 @@ TOKEN_CASES = [
     (2, b"analysis/2026-01-01-review.md", _idir("analysis/2026-01-01-review.md")),
     (2, b".../devdoc/Issue-7/checklist.md", _idir(".../devdoc/Issue-7/checklist.md")),
     (2, b"commands/preship.md", _idir("commands/preship.md")),
+    # decorated basenames: a possessive, a multi-part line reference, a #L anchor,
+    # curly quotes and a dash around the token are cut before the token is read
+    (2, b"mr.md's", _idir("mr.md")),
+    (2, b"`mr.md`'s", _idir("mr.md")),
+    (2, b"mr.md\xe2\x80\x99s", _idir("mr.md")),
+    (2, b"`mr.md:21,30`", _idir("mr.md")),
+    (2, b"preship.md's", _idir("preship.md")),
+    (2, b"tool.sh's", "mentions scripts/tool.sh, which fix files omits"),
+    (2, b"tool.sh:12:5", "mentions scripts/tool.sh, which fix files omits"),
+    (2, b"tool.sh#L12", "mentions scripts/tool.sh, which fix files omits"),
+    (2, b"tool.sh#L12-L20", "mentions scripts/tool.sh, which fix files omits"),
+    (2, b"\xe2\x80\x9ctool.sh\xe2\x80\x9d", "mentions scripts/tool.sh, which fix files omits"),
+    (2, b"tool.sh\xe2\x80\x94", "mentions scripts/tool.sh, which fix files omits"),
     # resolved
     (2, b"`scripts/x.sh:320`,", None),
     (2, b"(docs/a.md).", None),
@@ -330,6 +343,8 @@ TOKEN_CASES = [
     (2, b"./scripts/x.sh", None),
     (2, b"**x.sh**:", None),
     (2, b"scripts/x.sh::reads_once", None),
+    (2, b"x.sh's", None),
+    (2, b"x.sh:12\xe2\x80\x9314", None),
     # a criterion's heading is read too; a resolved mention needs no fix files line
     (1, b"`tool.sh`", None),
     (1, b"tests/b.bats", None),
@@ -384,10 +399,10 @@ def test_1241_real_shapes(tmp_path):
     assert _reasons(report, tmp_path, _ctx()) == {
         b"AC3. Retry limit": MORE,
         b"F1. MAJOR (review 2): a job retried past its limit was logged as done": None,
-        b"F2. Review Important 1: the second-platform leg was not run and the new"
-        b" files are untimed": _names("+issue-resolve.bats", 0),
-        b"F3. Redmr MAJOR 2: the new tagged tests have never run on the second"
-        b" platform": _idir("mr.md"),
+        b"F2. Review Important 1: the cache warm-up step has no timing rows":
+            _names("+issue-resolve.bats", 0),
+        b"F3. Redmr MAJOR 2: one runner alone produced the warm-up figures":
+            _idir("mr.md"),
     }
 
 

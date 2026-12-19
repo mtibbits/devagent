@@ -77,7 +77,14 @@ CARRIED = re.compile(rb"carried from ([0-9a-f]{40})")
 FENCE = re.compile(rb" ? ? ?(`{3,}|~{3,})")
 PASS_LINE = re.compile(rb"PASS\.")
 VERDICT = re.compile(rb"(\*\*)?Verdict:")
-LINE_REF = re.compile(rb":[0-9]+(-[0-9]+)?\Z")
+# a line reference after a path: :12, :12-14 (or an en dash), :12,30, :12:5, or a
+# #L12 / #L12-L20 anchor
+LINE_REF = re.compile(rb"(:[0-9]+((-|\xe2\x80\x93)[0-9]+|(,[0-9]+)+|:[0-9]+)?"
+                      rb"|#L[0-9]+(-L?[0-9]+)?)\Z")
+# curly quotes and en/em dashes at either end of a token (UTF-8)
+EDGE = re.compile(rb"\A(\xe2\x80[\x93\x94\x98\x99\x9c\x9d])+"
+                  rb"|(\xe2\x80[\x93\x94\x98\x99\x9c\x9d])+\Z")
+POSSESSIVE = re.compile(rb"('|\xe2\x80\x99)s\Z")
 SHA = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
 CTL = re.compile(rb"[\x00-\x1f\x7f]")
 STRIP = b"`'\"()[]{}<>,;:!?*"
@@ -296,9 +303,14 @@ def split_tests(payload):
 
 
 def clean_token(token):
-    """A whitespace-split token, as the mention rule reads it."""
+    """A whitespace-split token, as the mention rule reads it.
+
+    Punctuation, curly quotes, dashes, a possessive 's and a trailing period are
+    cut from its ends until none is left, then a test name and a line reference.
+    """
     while True:
-        cut = token.strip(STRIP)
+        cut = EDGE.sub(b"", token.strip(STRIP))
+        cut = POSSESSIVE.sub(b"", cut)
         if cut.endswith(b"."):
             cut = cut[:-1]
         if cut == token:
