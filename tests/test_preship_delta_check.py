@@ -336,6 +336,27 @@ TOKEN_CASES = [
     (2, b"tool.sh#L12-L20", "mentions scripts/tool.sh, which fix files omits"),
     (2, b"\xe2\x80\x9ctool.sh\xe2\x80\x9d", "mentions scripts/tool.sh, which fix files omits"),
     (2, b"tool.sh\xe2\x80\x94", "mentions scripts/tool.sh, which fix files omits"),
+    # any other decoration: a tracked-extension file name inside the token is a
+    # mention, so an unrecognised form refuses rather than carries
+    (2, b"_tool.sh_", "mentions scripts/tool.sh, which fix files omits"),
+    (2, b"|tool.sh|", "mentions scripts/tool.sh, which fix files omits"),
+    (2, b"tool.sh-based", "mentions scripts/tool.sh, which fix files omits"),
+    (2, b"tool.sh#L12C5", "mentions scripts/tool.sh, which fix files omits"),
+    (2, b"tool.sh@a59269b", "mentions scripts/tool.sh, which fix files omits"),
+    (2, b"<code>tool.sh</code>", "mentions scripts/tool.sh, which fix files omits"),
+    (2, b"~~tool.sh~~", "mentions scripts/tool.sh, which fix files omits"),
+    (2, b"tool.sh\xe2\x80\xa6", "mentions scripts/tool.sh, which fix files omits"),
+    (2, b"tool.sh/", "mentions scripts/tool.sh, which fix files omits"),
+    (2, b"tool.sh:12:5-9", "mentions scripts/tool.sh, which fix files omits"),
+    (2, b"tool.sh:12-14,20-22", "mentions scripts/tool.sh, which fix files omits"),
+    (2, b"tool.sh\xe2\x80\x94which", "mentions scripts/tool.sh, which fix files omits"),
+    (2, b"tool.sh:12\xe2\x80\x9314", "mentions scripts/tool.sh, which fix files omits"),
+    (2, b"|mr.md|", _idir("mr.md")),
+    (2, b"mr.md#testing", _idir("mr.md")),
+    (2, b"mr.md-only", _idir("mr.md")),
+    (2, b"mr.md:21-25,30-34", _idir("mr.md")),
+    (2, b"_mr.md_", _idir("mr.md")),
+    (2, b"preship.md#L3C2", _idir("preship.md")),
     # resolved
     (2, b"`scripts/x.sh:320`,", None),
     (2, b"(docs/a.md).", None),
@@ -382,6 +403,33 @@ FINDING_CASES = [
     ("the evidence line itself is not read for mentions",
      _find(b"scripts/x.sh, commands/preship.md"), None),
 ]
+
+
+def test_1241_idir_names_without_tracked_md():
+    # an issue-directory name is a mention even when no tracked file shares its
+    # extension
+    ctx = _ctx(from_paths=[b"src/a.c", b"README.rst"], pin_paths=[b"src/a.c", b"README.rst"])
+    entry = _find(b"src/a.c", b"Located. mr.md keeps the box unchecked; preship.md too.\n")
+    assert pdc.carriable(2, entry, ctx) == _idir("mr.md")
+
+
+@pytest.mark.parametrize("side", ["from", "pin"])
+def test_1241_mention_tracked_at_one_side(side):
+    # a basename tracked at only one of the two commits still resolves
+    extra = list(TREE) + [b"scripts/old.sh"]
+    ctx = (_ctx(from_paths=extra) if side == "from" else _ctx(pin_paths=extra))
+    entry = _find(b"scripts/x.sh", b"Located in x.sh; old.sh calls it.\n")
+    assert pdc.carriable(2, entry, ctx) == "mentions scripts/old.sh, which fix files omits"
+
+
+def test_1241_reason_shows_control_bytes():
+    entry = _find(b"scripts/\x01x.sh", b"Located.\n")
+    assert pdc.carriable(2, entry, _ctx()) == "scripts/?x.sh is not tracked at 1111111"
+
+
+def test_1241_issue_directory_path_itself():
+    entry = _find(b"docs/a.md", b"Located.\n")
+    assert pdc.carriable(2, entry, _ctx(prefix=b"docs/a.md")) == "docs/a.md is in the issue directory"
 
 
 @pytest.mark.parametrize("entry,want", [c[1:] for c in FINDING_CASES],

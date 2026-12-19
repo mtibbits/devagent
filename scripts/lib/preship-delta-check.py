@@ -7,7 +7,7 @@ Usage: python3 -I preship-delta-check.py list --report <file> --records <file>
 Every option is required, once, in any order:
   --report     the bound report;
   --records    preship_report_parse's stdout for that report;
-  --changes    the change list, `git diff --name-only -z` from <from> to <pin>;
+  --changes    the caller's change list from <from> to <pin>;
   --from-tree  `git ls-tree -r -z --full-tree --name-only <from>`;
   --pin-tree   the same listing for <pin>;
   --idir       the files under the issue directory, relative paths, NUL-ended;
@@ -49,7 +49,9 @@ first reason in this order:
      holds more than its tests line         (section 1: between the `### ` line and
                                              the tests line, at most one non-blank
                                              line, and it is exactly `PASS.`)
-  3. mentions, each token of the entry above its evidence line, in text order:
+  3. mentions, in each token of the entry above its evidence line, in text order
+     (Context.mentions: a token that is no mention whole is split on characters
+     a path never holds, and any tracked-extension file name inside is one):
        mentions the issue-directory file <token>
        <token> names <k> tracked paths      (k is 0, or 2 and more)
        mentions <path>, which fix files omits      (section 2)
@@ -85,6 +87,8 @@ LINE_REF = re.compile(rb"(:[0-9]+((-|\xe2\x80\x93)[0-9]+|(,[0-9]+)+|:[0-9]+)?"
 EDGE = re.compile(rb"\A(\xe2\x80[\x93\x94\x98\x99\x9c\x9d])+"
                   rb"|(\xe2\x80[\x93\x94\x98\x99\x9c\x9d])+\Z")
 POSSESSIVE = re.compile(rb"('|\xe2\x80\x99)s\Z")
+# what can't sit in a path piece; a token is split on it when it is no mention whole
+NON_PATH = re.compile(rb"[^A-Za-z0-9_./+-]+")
 SHA = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
 CTL = re.compile(rb"[\x00-\x1f\x7f]")
 STRIP = b"`'\"()[]{}<>,;:!?*"
@@ -267,6 +271,12 @@ class Context(object):
             self.by_name.setdefault(name, []).append(path)
             if _ext(name):
                 self.exts.add(_ext(name))
+        # a file name with a tracked extension inside a path piece, not followed
+        # by a letter or digit: tool.sh in tool.sh-based, _tool.sh_ or tool.sh/
+        self.named = re.compile(
+            rb"[A-Za-z0-9_+./-]*[A-Za-z0-9_+-]\.(?:"
+            + b"|".join(re.escape(e) for e in sorted(self.exts, key=len, reverse=True))
+            + rb")(?![A-Za-z0-9])") if self.exts else None
 
     def in_issue_dir(self, path):
         return bool(self.prefix) and (path == self.prefix
@@ -277,6 +287,46 @@ class Context(object):
         if _ext(token.rsplit(b"/", 1)[-1]) in self.exts:
             return True
         return b"/" in token and token.split(b"/", 1)[0] in self.tops
+
+    def _named(self, token):
+        return (self.is_mention(token)
+                or token.rsplit(b"/", 1)[-1] in self.idir_names)
+
+    def mentions(self, raw):
+        """The mentions in a whitespace-split token, in text order.
+
+        The cleaned token, when it is a mention or an issue-directory name.
+        Otherwise it fails closed: the token is split on characters a path
+        never holds, and each piece that is a mention, or each tracked-extension
+        file name inside a piece, is one (a name cut of its leading _ when only
+        that form resolves).
+        """
+        token = clean_token(raw)
+        if not token:
+            return []
+        if self._named(token):
+            return [token]
+        found = []
+        for piece in NON_PATH.split(token):
+            piece = clean_token(piece)
+            if not piece:
+                continue
+            if self._named(piece):
+                found.append(piece)
+                continue
+            for m in (self.named.finditer(piece) if self.named else ()):
+                name = m.group(0)
+                bare = name.lstrip(b"_-.")
+                if bare != name and not self._named_resolves(name) and (
+                        self._named_resolves(bare)
+                        or bare.rsplit(b"/", 1)[-1] in self.idir_names):
+                    name = bare
+                found.append(name)
+        return found
+
+    def _named_resolves(self, token):
+        return (token.rsplit(b"/", 1)[-1] in self.idir_names
+                or self.resolve(token)[1] > 0)
 
     def resolve(self, token):
         """(path or None, how many tracked paths the mention names)."""
@@ -358,10 +408,7 @@ def carriable(section, entry, ctx):
             return "holds more than its tests line"
 
     for line in lines[:-1]:
-        for raw in line.split():
-            token = clean_token(raw)
-            if not token or not ctx.is_mention(token):
-                continue
+        for token in (t for raw in line.split() for t in ctx.mentions(raw)):
             if token.rsplit(b"/", 1)[-1] in ctx.idir_names:
                 return "mentions the issue-directory file %s" % _show(token)
             path, count = ctx.resolve(token)
