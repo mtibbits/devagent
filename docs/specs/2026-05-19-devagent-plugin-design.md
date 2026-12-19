@@ -190,6 +190,7 @@ devAgent/
 │   ├── analyze-static.sh    # wraps existing static_analysis_diff.py
 │   ├── analyze-sanitizers.sh
 │   ├── redraft.sh           # #929: improve's re-draft, --save, --saved, --adopt (§5.2)
+│   ├── review-wave.sh       # #669: review and redmr as one wave: mode, next, wait, pass, reopen (§5.2)
 │   └── checklist-{init,advance,mark,log,round,stuck,unstuck}.sh
 ├── templates/               # plugin-shipped default artifacts
 │   ├── coding_standards.md
@@ -1312,17 +1313,19 @@ one home: `crrf` is never read from a checklist, and no other scope from a
 `grants.log`.
 
 **Reserved step names (#965).** `grant` and `round` are step names no caller
-may choose, and so is `redraft` (#929): `grant` is written only by the answer,
-`round` is kept for the round counter of a capped loop (#1297, below), and
-`redraft` for improve's re-draft (`scripts/redraft.sh`, below), each through
-`log_append` as the grant is. `scripts/checklist-log.sh` is the one door to the Log with a
-free step name and a free message, so it refuses the three names, compared with
+may choose, and so are `redraft` (#929) and `wave` (#669): `grant` is written
+only by the answer, `round` is kept for the round counter of a capped loop
+(#1297, below), `redraft` for improve's re-draft (`scripts/redraft.sh`,
+below), and `wave` for the review wave (`scripts/review-wave.sh`, "Wave
+entries", below), each through `log_append` as the grant is.
+`scripts/checklist-log.sh` is the one door to the Log with a
+free step name and a free message, so it refuses the four names, compared with
 their outer blanks removed and in lower case (` Grant ` is refused too). It
 also refuses a step name or a message that holds a line feed or a carriage
 return, which would open a second line under a name of the caller's choosing.
 Both refusals exit 2 before the entry check, with nothing written:
 
-    checklist-log.sh: refused (reserved): the step names grant, round and redraft are written only by the answer command, the round counter and the re-draft
+    checklist-log.sh: refused (reserved): the step names grant, round, redraft and wave are written only by the answer command, the round counter, the re-draft and the review wave
     checklist-log.sh: refused (line-break): a step name or message holds a line break or a carriage return
 
 A backslash followed by `n` or `r` is two characters, not a line break, and is
@@ -1535,15 +1538,46 @@ entries carry one run number, which every later call refuses (`sequence`)
 until the Log is repaired by hand. `hold.sh`, `answer.sh`, `stuck.sh`,
 `checklist-stuck.sh` and the grant perform take `questions/.lock`; `record`
 does not. One gap remains: `checklist-log.sh` refuses only the exact step
-names `grant`, `round` and `redraft` ("Reserved step names"), so a step name that itself
-begins `round: ` is written by it and read here as a `round` entry (and one
-that begins `redraft: ` as a re-draft marker). Such an
+names `grant`, `round`, `redraft` and `wave` ("Reserved step names"), so a step name that itself
+begins `round: ` is written by it and read here as a `round` entry (one
+that begins `redraft: ` as a re-draft marker, and one that begins `wave: ` as
+a `wave` entry). Such an
 entry cannot lower N or raise A. It can add a run or a round, and it can
 change what the next call reads from the scope's last entry: the head that
 `status` prints as `prev_head`, the subject a tripped run is compared with,
 and the kind of the next run. One that does not match the line form stops
 every scope (`malformed`). A follow-up issue closes the gap in
 `checklist-log.sh`.
+
+**Wave entries (#669).** Review (step 15) and redmr (step 16) read one head
+before either report is triaged, and one joint fix pass, run by redmr, fixes
+both (`docs/fix-recheck-rounds.md`, "The wave"). The wave keeps its state in
+the Log, under the step name `wave`, and `scripts/review-wave.sh` is its one
+writer and reader (`review-wave.sh <project> <Issue-N> <verb>`). Only the
+entries after the last reset marker (`revise` or `redraft`) count, in three
+forms:
+
+    - <YYYY-MM-DD HH:MM>  wave: review run <r> waits for redmr
+    - <YYYY-MM-DD HH:MM>  wave: pass over review run <r|none>, redmr run <m|none>; fixes <a>..<b>|none
+    - <YYYY-MM-DD HH:MM>  wave: review re-opened: <reason>
+
+Any other `wave` entry there is damaged: every verb exits 1 and names the
+remedy (fix or remove the line by hand). Round data comes only from
+`round_scan`, which also gives the Log line number of each scope's last run
+(`ROUND_LAST_LINE`), so a wave entry is ordered against the round entries. `mode` answers step 15: `alone` (no redmr
+row, or one `[x]` or `[-]`), `wave`, or `wave, run <r> waits`. `next` answers
+step 16: `alone` (no wait entry: a review finished under the old text),
+`dispatch full`, `dispatch recheck <head>`, `triage review run <r|none>, redmr
+run <m|none>`, `reopen review (<reason>)`, `done` or `hold cap`. After any
+pass whose fixes are not `none`, `next` owes a forced redmr re-check of that
+range even when neither report tripped (operator, 2026-12-17), and so it
+does when a checker read code redmr never read (R9's commit at review's
+hold), counted against redmr's allowance; at the allowance it answers
+`hold cap`. A confirmed skip of redmr records its pass over the waiting review
+report with `pass --skip`. `reopen`
+marks review pending, clears the step pointer as the re-draft does, and logs
+its reason; review's own rounds after a pass run there. A round entry's head
+is the head at `record`, not at dispatch (#1315, open).
 
 ### 5.3 STUCK file
 
@@ -1608,7 +1642,8 @@ could undo the hold refuse it through one guard, `hold_guard` (which calls
 `hold_refuse`) in `scripts/lib/checklist.sh`: pull (after its trust and quarantine checks,
 before any fetch), switch (a held target, before the park), resume, revise
 (with or without `--retier`), unstuck and checklist-unstuck (even with a `[!]`
-in an older revision block), stuck and checklist-stuck, and redraft (#929). Each changes nothing,
+in an older revision block), stuck and checklist-stuck, redraft (#929), and
+`review-wave.sh reopen` (#669). Each changes nothing,
 prints the STUCK path and its answer line (for an answered STUCK, the finish
 line of "Open, unfinished, done" below, which ends `--finish`), and exits
 `operator-question` (§3.8). sync
@@ -1758,7 +1793,7 @@ rendered, in both modes:
 It stops nothing: it has no STUCK, no row is marked, the issue is not parked
 and the checklist log gets no entry. Its step is a row of the active revision
 block, whatever the row's mark, written `Step:        <N> <name>` as a hold's
-is, or any other name that matches `^[a-z][a-z0-9-]{0,63}$` other than `grant`, `round` and `redraft` (a step with no
+is, or any other name that matches `^[a-z][a-z0-9-]{0,63}$` other than `grant`, `round`, `redraft` and `wave` (a step with no
 row, such as `reap`), written with `-` for the number and no last good row:
 
     Step:        - reap
@@ -1775,7 +1810,7 @@ open one.
 directory, `<devdoc>/Captures/<slug>/` (§3.6): as its `STUCK` when it is
 raised the unattended way, and as the open record `questions/<NN>-<name>.md`
 when an interactive session asks it. Either is the question STUCK's text with
-three differences. The step is a name that matches `^[a-z][a-z0-9-]{0,63}$` other than `grant`, `round` and `redraft`,
+three differences. The step is a name that matches `^[a-z][a-z0-9-]{0,63}$` other than `grant`, `round`, `redraft` and `wave`,
 written `Step:        - <name>[ r<N>]`: `-` for the number and, when `--run`
 gives one, the run (`^r[0-9]+$`) after the name. There is no last good row.
 And the answer line names the capture in the issue's place:
@@ -1973,8 +2008,8 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 | 12 | `/devagent:commit` | script | `commit.sh` — `commit_template.md`, `-s` (DCO), strips `(1M context)` |
 | 13 | `/devagent:analyze` | script | the project's `analyze` family — `cmake` \| `shellcheck` \| `none` (§18); depends on commit per §11 |
 | 14 | `/devagent:draftmr` | skill | `core-draft-mr`, fills `mr_template.md` |
-| 15 | `/devagent:review` | skill | `superpowers:requesting-code-review` (superpowers absent ⇒ the wrapper's own dispatched-review fallback + nudge, #541); the reviewer is dispatched as `devagent:branch-reviewer` on both paths (#1222); a blocking finding starts the fix-and-recheck loop (#930, operator ruling of 2026-11-08, re-scoped 2026-12-11; `docs/fix-recheck-rounds.md`): the session fixes it in a new signed-off commit and a fresh reviewer re-checks the fix range against the previous report, three rounds plus grants, counted by `checklist-round.sh` (§5.2); the operator is asked at the cap, on no change, or on an AC, scope or approach finding (§7.6) |
-| 16 | `/devagent:redmr` | skill | `core-redmr` using `templates/redteam_mr.md`; also carries the always-run **spec-touch question** (#435) — a diff that adds/renames/removes a config key, command, hook, or top-level directory with no matching spec change is flagged `[MAJOR]`; a `[BLOCKING]` finding, or a red final suite run, starts the fix-and-recheck loop (#930, operator ruling of 2026-11-08, re-scoped 2026-12-11; `docs/fix-recheck-rounds.md`): fixes are new signed-off commits and a fresh red-teamer re-checks the fix range, three rounds plus grants (§5.2); MAJOR does not trip; the operator is asked at the cap, on no change, on an AC, scope or approach finding, or on a finding tagged `[UNCLASSIFIED]` (§7.6) |
+| 15 | `/devagent:review` | skill | `superpowers:requesting-code-review` (superpowers absent ⇒ the wrapper's own dispatched-review fallback + nudge, #541); while redmr is pending its findings wait for redmr's joint pass (#669, `review-wave.sh mode` and `wait`: no commit, suite run or stamp at step 15 save before a cap hold); the reviewer is dispatched as `devagent:branch-reviewer` on both paths (#1222); a blocking finding starts the fix-and-recheck loop (#930, operator ruling of 2026-11-08, re-scoped 2026-12-11; `docs/fix-recheck-rounds.md`): the session fixes it in a new signed-off commit and a fresh reviewer re-checks the fix range against the previous report, three rounds plus grants, counted by `checklist-round.sh` (§5.2); the operator is asked at the cap, on no change, or on an AC, scope or approach finding (§7.6) |
+| 16 | `/devagent:redmr` | skill | `core-redmr` using `templates/redteam_mr.md`; also carries the always-run **spec-touch question** (#435) — a diff that adds/renames/removes a config key, command, hook, or top-level directory with no matching spec change is flagged `[MAJOR]`; review and redmr run as one wave (#669, `review-wave.sh next`): redmr's joint pass fixes both steps' reports in one commit with one suite run and stamp, and a committed pass always gets a forced re-check; a `[BLOCKING]` finding, or a red final suite run, starts the fix-and-recheck loop (#930, operator ruling of 2026-11-08, re-scoped 2026-12-11; `docs/fix-recheck-rounds.md`): fixes are new signed-off commits and a fresh red-teamer re-checks the fix range, three rounds plus grants (§5.2); MAJOR does not trip; the operator is asked at the cap, on no change, on an AC, scope or approach finding, or on a finding tagged `[UNCLASSIFIED]` (§7.6) |
 | 17 | `/devagent:preship` | skill | `core-preship` — fresh-context AC/findings/push-preview verification + the **spec-touch verification** (#435; adds/renames/removes of a spec-relevant surface must carry a spec change or FAIL); ordering enforced by next.sh dispatch AND a ship.sh hard gate on non-terminal preship (absent step ⇒ no gate) (#149); main-session preflight (#1122): `preship-evidence.sh --attestable-exit` stops pre-dispatch; `claims-check.sh` reports stale `mr.md` claims for correction; never passes; rule 1a (#1097): the verifier runs `preship-deferred.sh`, quotes its `self-certification warning:` line (it fails nothing), and verifies a criterion a required check meets at the merged head by its static half, recorded as `deferred to CI at merge: <check>`; a hand Git Bash transcript stands in only where `issue.md` says the job cannot exercise the behaviour or the backend has no `mr-checks`; `commands/preship.md` packages `imPlan.md` only for a project with `required_checks`; #1240: `preship-preflight.sh supersede` moves an older `preship.md` into `analysis/` before dispatch (the prior report is kept), and `preship-verified-head.sh verdict` records the run's verdict with the head, baseline, tree, inputs, model and report hash it read (`verdict --unknown` after a lint double reject), in a report grammar `scripts/lib/preship-report.sh` parses: numbered `## <n>.` headings, `### ` entries for each criterion and finding ending in `tests: <path>::<name>; …` (a criterion shown only by named suite tests) or `fix files: <path>, …` (a blocking finding's fix and named files), and `Pinned head:`/`Tree at end:` above `Verdict:`; a missing evidence line fails nothing, it only makes that item ineligible to carry |
 | 18 | `/devagent:ship` | script | `ship.sh` — honors `permissions.push_mr` and `ship_as_draft`; triggers `on_ship`; if `fork_first=true`, fork first then reference upstream. On the local code backend (#1016) it pushes nothing, asks no `push_mr`, prints its plan at every ship and writes a local MR record (§9.2) |
 | 19 | `/devagent:mergetoall` | script | **OPTIONAL, off by default** — ships `[-]` in every plugin checklist template that carries the row (and revision blocks); a devdoc override template is the author's responsibility. Flipped to `[ ]` at scaffold when the project configures `all_prs_branch` (`checklist_filter_mergetoall` in checklist_init / revision_block_text / retier). `mergetoall.sh` — honors `permissions.merge_to_all_prs` only (#885 retired the `merge_mr` fallback; `doctor` warns on `merge_mr` without it); squash-on-merge; keeps its unconfigured/zero-diff runtime auto-skip as backstop; requires green CI (§7.2) |
@@ -4047,7 +4082,7 @@ it records `pytest: (error)` or an unparseable framework line. It does not judge
 green: a red, well-formed artifact is stamped as measured and preship fails it.
 draftmr (core-draft-mr step 6) runs it. Under `suite_schedule = "every-commit"`, the
 default, review and redmr re-run `run-suite.sh`
-and then the stamper after any commit they make, because those are the `--auto` steps
+and then the stamper after any commit they make (in a wave, redmr's joint pass runs it once for both, #669), because those are the `--auto` steps
 that commit after draftmr. Under `"final-head"` (#1265), `scripts/suite-schedule.sh
 <project> <Issue-N>` prints the effective value, and an opt-in on a tree with no bats or
 pytest suite, or whose `mr_template` has no `## Evidence` block, is ignored with a logged
@@ -4265,7 +4300,7 @@ and `--question-file` come together, and each flag is given once. It runs the
 hold's entry checks and its `issue` and `no-log` refusals, then checks, in
 this order: the reason (`reason`); the step, which is a row of the active
 revision block, whatever its mark, or else a name that matches
-`^[a-z][a-z0-9-]{0,63}$` other than `grant`, `round` and `redraft` (`step-name`), so the hold's `step` and `step-done`
+`^[a-z][a-z0-9-]{0,63}$` other than `grant`, `round`, `redraft` and `wave` (`step-name`), so the hold's `step` and `step-done`
 refusals do not apply; the question file, as the hold checks it; and, the
 unattended way, the line (`notify`). Then, inside the question lock:
 
@@ -4318,7 +4353,7 @@ each flag is given once. It runs the entry check and no quarantine guard, and
 no issue is read: it never marks a row, parks an issue or writes a checklist
 log entry. It checks, in this order: the capture, through
 `question_capture_dir` (`capture`, §5.3); the step, a name that matches
-`^[a-z][a-z0-9-]{0,63}$` other than `grant`, `round` and `redraft` (`step-name`); the run, `r` and digits (`run`); the
+`^[a-z][a-z0-9-]{0,63}$` other than `grant`, `round`, `redraft` and `wave` (`step-name`); the run, `r` and digits (`run`); the
 reason (`reason`); the question file, as the hold checks it, with an option
 tag checked for a capture's question; and, the unattended way, the line
 (`notify`). Then, inside the question lock of the capture's directory, in
@@ -4549,7 +4584,7 @@ step is the name in the `Step:` header, without the run beside it
 (`- crrf r3` is `crrf`). This form takes neither `--blocking` nor
 `--notify-only`: a capture's record has no `Blocking:` line. It returns 0; 2,
 printing nothing, for any other shape, a `<step>` that does not match
-`^[a-z][a-z0-9-]{0,63}$` or is `grant` or `round` included; 1, printing nothing, when the list fails,
+`^[a-z][a-z0-9-]{0,63}$` or is `grant`, `round`, `redraft` or `wave` included; 1, printing nothing, when the list fails,
 when the record cannot be read or when its `Option:` value is not an option
 id.
 
@@ -4613,11 +4648,11 @@ capture, so that the `Acted:` line is in the commit that files it.
   checklist does not name. The one exception is `--notify-only` (#965): a
   notify-only question may be asked at a step that is no row (§5.3), so there
   a step the checklist does not name is read when it matches
-  `^[a-z][a-z0-9-]{0,63}$` other than `grant`, `round` and `redraft`, and is a usage error only when it does not.
+  `^[a-z][a-z0-9-]{0,63}$` other than `grant`, `round`, `redraft` and `wave`, and is a usage error only when it does not.
   `--blocking` and the form with no flag keep the row check. For a capture
   form: `--blocking` or `--notify-only`, a step beside `--acted` or none
   without it, `--acted` with no `--capture`, either flag given twice or with
-  no value, a step that does not match `^[a-z][a-z0-9-]{0,63}$` or is `grant` or `round`, an `<NN>`
+  no value, a step that does not match `^[a-z][a-z0-9-]{0,63}$` or is `grant`, `round`, `redraft` or `wave`, an `<NN>`
   that is not two to four digits, and a `<slug>` that `question_capture_dir`
   refuses (for `--acted`, after the entry check). The three lines
 
@@ -4651,8 +4686,10 @@ rounds instead of stopping: a review run with a blocking (Critical) finding, or
 a redmr run with a `[BLOCKING]` one, is a tripped round; the session fixes each
 finding in a new signed-off commit, and a fresh checker re-checks the fix range
 `<prev_head>..HEAD` against the previous report, ledgering each previous
-finding, for three rounds plus the operator's grants (§5.2). Important and
-MAJOR findings never trip. A red final suite run at redmr is a round of its
+finding, for three rounds plus the operator's grants (§5.2). In a wave,
+redmr's re-check is also the forced re-check after a committed joint pass
+(`docs/fix-recheck-rounds.md`, "The wave"). Important and MAJOR findings
+never trip. A red final suite run at redmr is a round of its
 own. The limit is the cap or no change (fixes that left the recorded tree as it
 was): the step asks whether to grant three more rounds (`[grant: review +3]`,
 `[grant: redmr +3]`), override (log the open findings, mark the step done and

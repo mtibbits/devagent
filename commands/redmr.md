@@ -44,6 +44,14 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    - `<CLEAN-ITEMS>`: item 7b.
    - `<AT-ONCE>`: an `[UNCLASSIFIED]` finding (the lint's `unclassified=` above
      0), one question per finding.
+   - `<WAVE>` (#669): the loop's `## The wave`, W3 and W4. After R4.1 and
+     R4.2 run
+     `bash "${CLAUDE_PLUGIN_ROOT}/scripts/review-wave.sh" <project> <Issue-N> next`
+     in place of R3's kind and R4.3, and act on its answer: `alone`, `dispatch`,
+     `triage` (W4's joint pass over both reports, closed by
+     `bash "${CLAUDE_PLUGIN_ROOT}/scripts/review-wave.sh" <project> <Issue-N> pass`),
+     `reopen` (`bash "${CLAUDE_PLUGIN_ROOT}/scripts/review-wave.sh" <project> <Issue-N> reopen`),
+     `done` or `hold cap`. The `<INPUTS>` of item 3 still name `mr.md`.
 3. **Dispatch** per the contract below (R5). The checker authors the report and
    returns it; it cannot write files.
 4. **Write the returned body VERBATIM** to
@@ -115,7 +123,8 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    line, or `pytest error` in their place when it reads `(error)`: the
    counter takes at most 80 bytes and no `;`). Then R9, with the suite-count artifact as the
    findings, then R10, whose cap question leads with
-   `The final suite run is red at <sha7>.` An exit 4 on a red run whose
+   `The final suite run is red at <sha7>.` In a wave, W3 instead of R9 and
+   R10: its triage runs the joint pass over that run. An exit 4 on a red run whose
    previous tripped round line was not itself a red run is handled as exit 0:
    fix, then re-check. The re-check after a red run takes the newest adopted
    report as its previous report and its range from that run's `head`, so the
@@ -158,6 +167,10 @@ verbatim, substituting this step's per-step deltas:
 - A red final suite run (item 7b) is a round, never a mark of step 16.
 - A finding the checker could not classify (`[UNCLASSIFIED]`) is the loop's
   at-once unclassified hold: never invent a severity.
+- A `review-wave.sh` call (`next`, `pass` or `reopen`) exits rc 1 or 2: print
+  its stderr and STOP; 9, 10 or 11: the quarantine rule above. `reopen`
+  exiting operator-question means the issue is held: print its stderr and
+  stop, as at any hold.
 
 ## Skipping policy
 
@@ -166,12 +179,24 @@ spec §6.3 principle and the operator's principal value prop. If the operator
 insists on skipping (private fork-only experimentation, etc.), surface "this
 means shipping un-red-teamed; confirm?" and require acknowledgement. Under
 final-head (item 7b), a confirmed skip runs review.md 6a's procedure before
-marking `-`.
+marking `-`. In an open wave (a review report waits, `## The wave`), a
+confirmed skip first runs W4's joint pass over the waiting review report
+alone (triage, fix, one commit, then
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/review-wave.sh" <project> <Issue-N> pass --skip`),
+so its findings are triaged and stay in preship's chain; then
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/review-wave.sh" <project> <Issue-N> reopen --skip`;
+then mark `-`. When `next` already answers `triage` (a redmr run waits too),
+that joint pass covers both reports and ends with plain `pass`, not
+`pass --skip`. The skip has a cost: `reopen --skip` re-opens review even when
+its run was clean and the pass fixed nothing, so step 15 runs a second full
+review.
 
 ## Completion handoff
 
 Mark only after a clean run and a green item 7b, or on an override answer
-(docs/fix-recheck-rounds.md, ## Answers). At a hold or an abort do not mark:
+(docs/fix-recheck-rounds.md, ## Answers). In a wave, mark only at `next: done`
+(W3) or on an override answer: a clean run goes back to W3. At a wave's `reopen` (W3) do not mark:
+follow `CHAIN:`, or, with no chain, ask to continue to `/devagent:review`. At a hold or an abort do not mark:
 stop, and never follow `CHAIN:`. R8 (or the override answer) has already
 written item 5's `Red-team:` line, so the Logging command named below is
 done: do not write it a second time.

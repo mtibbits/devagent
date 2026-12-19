@@ -72,5 +72,6 @@ With the empty set, the clause reads
 `; affected tests at <sha7>: none (not run); whole suite deferred to draftmr (suite_schedule: final-head)`.
 
 A red result is a failing test, as it is today. Fix it before the next task (steps
-9-11) or before the step's next commit (steps 15 and 16). It never passes on to the
+9-11) or before the step's next commit (steps 15 and 16; in a review wave only step 16
+commits, #669). It never passes on to the
 next step.

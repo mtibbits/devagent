@@ -40,8 +40,8 @@ Rows in execution order.
 | 12 | `commit` | Build | Commit with DCO sign-off using the commit template | A signed-off commit in a fixed format ties the change to its issue and its author. |
 | 13 | `analyze` | Build | Run the project's analyzer family against the changed lines | Static checks on the changed lines catch mistakes that people and tests miss. |
 | 14 | `draftmr` | Verify | Draft the merge-request body | The merge request says what changed and why, so reviewers do not have to rebuild the story. |
-| 15 | `review` | Verify | Run code review on the branch; a blocking finding is fixed and re-checked in rounds (three, then the operator is asked) | A code review reads the whole change against the plan before anyone else has to. |
-| 16 | `redmr` | Verify | Red-team adversarial review of the MR before shipping; a blocking finding is fixed and re-checked in rounds (three, then the operator is asked) | A hostile reader tries to break the change before a real reviewer or user does. |
+| 15 | `review` | Verify | Run code review on the branch; its findings wait for redmr's joint fix pass (the wave), so `--through review` stops at a waiting review by design; a blocking finding is fixed and re-checked in rounds (three, then the operator is asked) | A code review reads the whole change against the plan before anyone else has to. |
+| 16 | `redmr` | Verify | Red-team adversarial review of the MR before shipping, on the head review read; one joint pass fixes both reports, and a committed pass is re-checked; a review re-check re-opens step 15; a blocking finding is fixed and re-checked in rounds (three, then the operator is asked) | A hostile reader tries to break the change before a real reviewer or user does. |
 | 17 | `preship` | Verify | Fresh-context verification that the committed branch satisfies the acceptance criteria, after a main-session preflight checks the suite evidence and the MR body's claims; each run records its verdict with the head it read and keeps the earlier report | A fresh reader checks the committed branch against the issue's goals, so nothing ships on the author's word alone. |
 | 18 | `ship` | Ship | Push the branch, open the MR and commit the issue's devDoc folder | The merge request opens only once the fresh preship check has finished or been deliberately skipped, so reviewers see finished work. |
 | 19 | `mergetoall` | Ship | _(optional, off by default; on when the project configures `all_prs_branch`)_ Squash-merge the branch into the local all-PRs branch; requires green CI on the MR | Merging every open change into one local branch shows early whether they work together. |
@@ -92,6 +92,10 @@ stop a chain early on purpose, give it an end:
 `/devagent:next --through <step>` runs up to and including that step, then
 stops. It still stops at any phase break on the way.
 `/devagent:next --auto --no-breaks` runs a chain without them.
+In a review wave (#669) `--through review` stops at a review that waits for
+redmr's joint pass, by design, and each time redmr re-opens review the chain
+re-enters any break you set on review. How that meets a parked issue's
+resume (#1224) is an open risk.
 
 ## The revision loop
 
