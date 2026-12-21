@@ -52,3 +52,8 @@ Start work on any of your machines | #1154
 One full test suite per machine at a time | #1278
 Answer a held issue in one command | kw:`/devagent:answer`
 Bare issue numbers | kw:bare issue numbers
+Size measured in four kinds of lines | kw:four line bins
+Review findings fixed and re-checked | kw:fix and re-check their blocking findings in rounds
+One fix pass for both checks | #669
+Launch finds the machine that has the issue | #1155
+Launch respects an issue's platform | #1156

@@ -10,6 +10,11 @@ is the [changelog](../CHANGELOG.md).
 Each item links the first published release that has it.
 
 ### Plan from your tracker
+- **Size measured in four kinds of lines.** Scope sizes each plan in
+  production, test, doc and other lines, with an hours range, and checks the
+  figures before it records them.
+  [Release 5.1.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v5.1.0)
+
 - **Where each issue's time and tokens went.** The cost report splits busy
   time into the model, tests, CI and the rest, step by step, and each issue's
   actuals carry that split and its tokens by model.
@@ -51,6 +56,15 @@ Each item links the first published release that has it.
   [Release 3.4.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v3.4.0)
 
 ### Ship on evidence
+- **Review findings fixed and re-checked.** When the code review or the
+  red team finds a blocking problem, it is fixed and checked again, for a few
+  rounds, before devagent asks you.
+  [Release 5.1.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v5.1.0)
+- **One fix pass for both checks.** The code review and the red team read the
+  same commit, and one pass fixes what both found, with one commit and one
+  test run.
+  [Release 5.1.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v5.1.0)
+
 - **Plan checks that fix and re-check.** When the plan check finds many
   problems, the plan is fixed and checked again, for a few rounds, before
   devagent asks you.
@@ -124,6 +138,13 @@ Each item links the first published release that has it.
   [Release 3.2.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v3.2.0)
 
 ### Several machines
+- **Launch finds the machine that has the issue.** Name just the issue, and
+  the session starts on the machine that is working on it.
+  [Release 5.1.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v5.1.0)
+- **Launch respects an issue's platform.** A launch on a machine whose
+  operating system the issue excludes is refused before anything starts.
+  [Release 5.1.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v5.1.0)
+
 - **Start work on any of your machines.** One command starts a background
   session for an issue on a named machine, in the project's own folder.
   [Release 5.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v5.0.0)
