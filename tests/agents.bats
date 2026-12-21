@@ -29,6 +29,7 @@
 load 'lib/bats-helpers'
 load 'helpers/common'
 load 'helpers/preship-delta-check'   # #1241: pdc_run, for the rendered delta example
+load 'lib/rounds-docs'               # #1241: _flat and _in
 bats_require_minimum_version 1.5.0
 
 REPO="${BATS_TEST_DIRNAME}/.."
@@ -581,31 +582,24 @@ _n_of() { local n; n="$(grep -nE -m1 -- "$1" "$PRESHIP" | cut -d: -f1)"; [ -n "$
 # shared parser, the rung-6 lint, Task 2's `list` and Task 4's `delta-check`.
 
 # _flat_of <awk program> - the prompt lines the program prints, whitespace-normalised.
-_flat_of() { awk "$1" "$PRESHIP" | tr -s '[:space:]' ' '; }
+_flat_of() { awk "$1" "$PRESHIP" | _flat; }
 # _delta_mode - the `## Delta mode` section, to the next section of the prompt
 # (its example holds `## ` lines of its own, so the end is named).
 _delta_mode() { awk '/^## Delta mode$/{f=1; next} /^## Return contract$/{f=0} f' "$PRESHIP"; }
-# _example <marker> - the fence right after the line `<!-- <marker> -->`, without
-# its own two fence lines. It closes on the line equal to its opener, so a shorter
-# fence inside it is content. Fails when there is no such closed fence.
-_example() {
-  awk -v m="<!-- $1 -->" '
-    f == 0 && $0 == m { f = 1; next }
-    f == 1 { if ($0 !~ /^````+$/) exit; open = $0; f = 2; next }
-    f == 2 && $0 == open { ok = 1; exit }
-    f == 2 { print }
-    END { exit !ok }' "$PRESHIP"
-}
-# _fence_after <line> <file> - the content of the three-backtick fence that is
-# the line after the first line equal to <line>.
+# _fence_after <line> <file> - the content of the fence that is the line after the
+# first line equal to <line>, without its own two fence lines. It closes on the line
+# equal to its opener, so a shorter fence inside it is content. Fails when there is
+# no such closed fence.
 _fence_after() {
   awk -v at="$1" '
     f == 0 && $0 == at { f = 1; next }
-    f == 1 { if ($0 != "```") exit; f = 2; next }
-    f == 2 && $0 == "```" { ok = 1; exit }
+    f == 1 { if ($0 !~ /^```+$/) exit; open = $0; f = 2; next }
+    f == 2 && $0 == open { ok = 1; exit }
     f == 2 { print }
     END { exit !ok }' "$2"
 }
+# _example <marker> - the fence right after the prompt's line `<!-- <marker> -->`.
+_example() { _fence_after "<!-- $1 -->" "$PRESHIP"; }
 # _example_files <example> <dir> - the two files the example names, written under
 # <dir>: the bats file of its tests: line, holding that one passing test, and the
 # file of its fix files: line. Sets EX_TEST and EX_FIX, the two paths.
@@ -633,7 +627,7 @@ _runs_as_written() {
 }
 
 @test "#1241 agent: delta mode states the mode header, the carried-item form and the batched block" {
-  local lit n t p
+  local lit n t
   # The three literals the scripts read, each stated once; the examples hold them filled in.
   for lit in '`mode: delta from <the from SHA, 40 hex>`' '`carried from <sha40>`' '`Batched carried tests:`'; do
     n="$(grep -cF -- "$lit" "$PRESHIP" || true)"
@@ -643,9 +637,10 @@ _runs_as_written() {
   t="$(_flat_of '/^## Artifact format$/{f=1} /^## The five verifications$/{f=0} f')"
   [[ "$t" == *'Line 3 is `mode: delta from <the from SHA, 40 hex>` in a delta run and absent otherwise.'* ]]
   # The rest is the section a delta dispatch reads, placed before the return contract.
-  t="$(_delta_mode | tr -s '[:space:]' ' ')"
+  t="$(_delta_mode | _flat)"
   [ -n "$t" ] || { echo "no ## Delta mode section before ## Return contract" >&2; return 1; }
-  for p in 'Only when your dispatch prompt says `mode: delta`' \
+  _in 'delta mode' "$t" \
+           'Only when your dispatch prompt says `mode: delta`' \
            '`[project.<name>.preship] delta = true`' \
            'both by path: the bound report, and `.preship-delta`' \
            $'`tr \'\\0\' \'\\n\' < <path>`' \
@@ -668,9 +663,7 @@ _runs_as_written() {
            $'the SHA is the bound report\'s `Pinned head`' \
            'itself carried, copy its `carried from` line and fence content unchanged' \
            'The words `carried from` go nowhere else outside a fence: no re-run item, no note, no heading (no ` (carried from <sha7>)` suffix).' \
-           'With nothing carried: no block, no `carried from` line.'; do
-    [[ "$t" == *"$p"* ]] || { echo "delta mode lacks: $p" >&2; return 1; }
-  done
+           'With nothing carried: no block, no `carried from` line.'
   # Each flag it names is one this bats has.
   run bats --help
   [[ "$output" == *'--filter'* && "$output" == *'--timing'* ]]
@@ -683,7 +676,7 @@ _runs_as_written() {
   # The amendment follows rule 4 and ends the operating rules; it is stated once.
   rules="${rules% }"
   [[ "$rules" == *'never as PASS, and never as a question. '"$am" ]] || { echo "the operating rules do not end with the amendment" >&2; return 1; }
-  [ "$(tr -s '[:space:]' ' ' < "$PRESHIP" | grep -oF -- "$am" | wc -l)" -eq 1 ]
+  [ "$(_flat "$PRESHIP" | grep -oF -- "$am" | wc -l)" -eq 1 ]
   # For carried items only: both rules still read as they did, and nothing else in
   # the operating rules speaks of carrying or of delta mode.
   rest="${rules/"$am"/}"
@@ -763,7 +756,7 @@ _runs_as_written() {
   t="$(_flat_of '/^## Artifact format$/{f=1} /^## The five verifications$/{f=0} f')"
   [[ "$t" == *'Write a tests-only criterion as its `### ` line, at most one line `PASS.`, and its `tests:` line, nothing else.'* ]] || { echo "the artifact format does not state the tests-only form" >&2; return 1; }
   [[ "$t" == *'Its command and output go in a fenced run block at the start of section 1, before the first `### ` entry, so rule 3 and verification 1 hold unamended.'* ]]
-  [ "$(tr -s '[:space:]' ' ' < "$PRESHIP" | grep -oF 'at most one line `PASS.`' | wc -l)" -eq 1 ]
+  [ "$(_flat "$PRESHIP" | grep -oF 'at most one line `PASS.`' | wc -l)" -eq 1 ]
   _example example-report > "$ex"
   [ "$(grep -c '^mode:' "$ex")" -eq 0 ]
   run bash -c '. "$1/scripts/lib/preship-report.sh" && preship_report_parse "$2"' _ "$REPO" "$ex"
