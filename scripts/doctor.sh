@@ -43,6 +43,8 @@ source "$PLUGIN_ROOT/scripts/lib/ci.sh"   # #1125: _ci_key_resolve (merge_checks
 source "$PLUGIN_ROOT/scripts/lib/watchdog-limits.sh"   # #932: check_watchdog
 # shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/suite-slot.sh"   # #1278: check_suite_slot
+# shellcheck source=/dev/null
+source "$PLUGIN_ROOT/scripts/lib/preship-delta.sh"   # #1241: check_preship_delta
 
 # check <label> <status> [detail] lives in scripts/lib/prereqs.sh (#986), so the
 # bash gate can print through it before any other library loads.
@@ -196,6 +198,25 @@ check_merge_forward() {
     if [[ "$_CI_KEY_VAL" == if-present ]]; then
       check "project.$project.merge_forward.verify" warn 'verify = "ci" with merge_checks = "if-present": a project without CI can never merge a forwarded head (rule 17)'
     fi
+  fi
+}
+
+# check_preship_delta <project> (#1241): [project.<p>.preship] delta, the delta
+# re-verification opt-in, in one typed read. Absent: no line at all. A TOML
+# boolean: ok. Anything else, a quoted "true" included, is FAIL in suite_slot's
+# words: preship_delta_enabled refuses it, so it opts the project in to nothing.
+check_preship_delta() {
+  local project="$1" label="project.$1.preship.delta"
+  if ! _preship_delta_read "$project"; then
+    check "$label" fail "could not be read from $_PRESHIP_DELTA_CFG: $_PRESHIP_DELTA_READ_ERR"
+    return 0
+  fi
+  [[ "$_PRESHIP_DELTA_KIND" != - ]] || return 0
+  _preship_delta_bool_why "$_PRESHIP_DELTA_KIND" "$_PRESHIP_DELTA_TEXT"
+  if [[ -n "$_PRESHIP_DELTA_BOOL_WHY" ]]; then
+    check "$label" fail "$_PRESHIP_DELTA_BOOL_WHY"
+  else
+    check "$label" ok
   fi
 }
 
@@ -568,6 +589,7 @@ check_one_project() {
   check_tracker_mapping "$project"
   check_merge_step "$project"
   check_merge_forward "$project" "$src"
+  check_preship_delta "$project"   # #1241
   check_watchdog "$project"
   check_size_bins "$devdoc"     # #937
   check_suite_slot "$project"   # #1278

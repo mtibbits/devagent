@@ -1,0 +1,14 @@
+CHANGELOG.md
+README.md
+commands/preship.md
+docs/a.md
+docs/guide.md
+scripts/ci/times.txt
+scripts/lib/wbs-parser.py
+scripts/tool.sh
+scripts/x.sh
+src/app/views.py
+tests/a.bats
+tests/b.bats
+tests/test_views.py
+tools/wbs-parser.py
