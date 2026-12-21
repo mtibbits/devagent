@@ -183,6 +183,12 @@ append_only = ["CHANGELOG.md"] # in these exact files) without a full preship:
                                # stops step 20 and forward naming the key; doctor
                                # reports it.
 
+# [project.myproj.preship]     # optional (#1322): reserved for delta-mode
+# delta = true                 # re-verification (#1241); until that lands it changes
+                               # no workflow step. A TOML boolean, unquoted; per
+                               # project only, no [defaults] layer; doctor reports
+                               # any other value.
+
 # [project.myproj.capacity]
 # priority = 5                          # example
 # max_lanes = 2                         # example

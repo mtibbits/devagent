@@ -114,6 +114,8 @@ devAgent/
 │   │                        #   ci.sh — #782 MR CI read/line/gate; #1097 required-check evaluation,
 │   │                        #   selfcert.sh — #1097 self-certifying-diff scan + ack reader,
 │   │                        #   preship-report.sh — #1240 the preship report parser, input digest, tree predicate, report locator, record keys,
+│   │                        #   preship-delta.sh — #1322 the delta opt-in's typed read (preship_delta_enabled),
+│   │                        #   preship-delta-check.py — #1322 the carry rules: list (the items a delta run may carry),
 │   │                        #   portfolio-schema.json + portfolio-check.py — #725,
 │   │                        #   portfolio.py — #726 portfolio producer,
 │   │                        #   milestones.py — #734 milestone rows,
@@ -379,6 +381,13 @@ other than `T`. "The base" is `default_baseline`'s ref, so a project whose
 value dies naming the key in `mergemr.sh` (at start, whatever `merge_mr` says) and in
 `forward`; `doctor` reports it, and warns on an entry naming no tracked file and on
 `verify = "ci"` with `merge_checks = "if-present"`.
+
+`[project.<name>.preship] delta` (#1322) is a TOML boolean, default `false`, per project
+with no `[defaults]` layer (a `[defaults.preship]` table is never read). It is reserved
+for delta-mode re-verification (#1241) and changes no workflow step until that lands.
+`doctor` prints `FAIL project.<name>.preship.delta` for any value that is not a boolean, a
+quoted `"true"` included, and `OK` for a boolean; an absent key prints no line.
+`scripts/lib/preship-delta.sh` holds the key's one typed read, `preship_delta_enabled`.
 
 `[capacity]` and `[project.<name>.capacity]` (#743) declare operator capacity: a shared
 top-level table (operator hours, lane hours, the lane pool `max_lanes`, and a token budget

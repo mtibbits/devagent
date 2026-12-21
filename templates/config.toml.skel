@@ -330,6 +330,12 @@ branch_prefix_map = { bug = "fix", feature = "feat", docs = "docs", perf = "perf
 # verify      = "ci"                # absent or "preship": today's behaviour
 # append_only = ["CHANGELOG.md"]    # exact repo-relative file paths (no globs)
 
+# Reserved for delta-mode preship re-verification (#1241, not yet landed): until then the
+# key changes no workflow step. A TOML boolean, unquoted; per project only, no [defaults]
+# layer; /devagent:doctor reports any other value.
+# [project.{{PROJECT}}.preship]
+# delta = true                      # absent or false: every preship is a full run
+
 # Optional model-tier map (#150 surfacing, #151 dispatch consumer). next.sh prints one hint at dispatch and
 # catchup shows the current step's tier; tier names (not model IDs) are
 # forward-compatible. An absent table changes nothing; when set, next/catchup
