@@ -12,6 +12,7 @@
 # The globals set here are read by the suites that load this file.
 # shellcheck shell=bash disable=SC2034,SC2154
 
+. "$(dirname "${BASH_SOURCE[0]}")/hermetic-env.bash"   # idempotent (#322)
 # shellcheck source=tests/lib/post-gate-fixture.bash
 . "$(dirname "${BASH_SOURCE[0]}")/post-gate-fixture.bash"
 # shellcheck source=tests/lib/hold-fixture.bash
