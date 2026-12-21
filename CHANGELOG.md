@@ -28,6 +28,104 @@ compiles the files into its dated section.
 
 ## [Unreleased]
 
+## [5.1.0] — 2026-12-20
+
+A minor release: changed checks between implement and ship, and new options,
+with no change that breaks an existing project's `config.toml`, devdoc layout
+or command contract. Update every machine: a launch with no host reads a
+machine still on 5.0.0 as too old to answer, and refuses a launch naming it
+(#1155). Changed: review and redmr fix and re-check their blocking findings
+in rounds before they ask the operator (#930), and run as one wave whose
+joint fix pass makes one commit, one suite run and one Evidence stamp (#669);
+`cost-report --project`/`--issue` reads fewer subagent transcripts; and
+`commit_guard` starts no process on a Bash call that cannot be a commit.
+Added: `/devagent:launch <project> <issue>` with no host starts the session
+on the machine that has the issue, and launch refuses a machine the issue's
+`platform` excludes; scope's size in four line bins and an hours range,
+checked before it logs; and portfolio schema 1.6, which says why actuals are
+unavailable. Fixed: a subagent `.meta.json` whose `toolUseId` is not a string
+no longer stops a `cost-report` run.
+
+- **Added: the portfolio says why actuals are unavailable in a field, and its message names neither the actuals file's path nor the devagent home (#1271).**
+  Portfolio schema 1.6 adds `parse_report[].cause` to each `actuals_unavailable` entry:
+  `missing`, `unreadable`, `unusable` or `stale`, set by the same check that picks the
+  message. What an operator or a consumer can see:
+  - The message no longer begins with the absolute path of `<devagent_home>/actuals.json`;
+    it begins `actuals.json`, and an OS read error reads as the other file kinds' do
+    (`PermissionError: Permission denied`). A detail may still quote the file's own
+    content, such as a repeated `unassigned` row's `cwd`. The rest of the wording is
+    unchanged here, but it is no longer a contract: read `cause`.
+  - No other report kind carries `cause`, and a document whose actuals were read, or
+    that was built without them (`--ready`), has none.
+  - The producer's self-check adds I18: from schema 1.6 an `actuals_unavailable` entry
+    carries `cause` and no other kind does.
+  - A reader at schema 1.3 to 1.5 reads a 1.6 document and ignores `cause`; its checker
+    exits 0 with its newer-minor note.
+  - Gantry: its runtime match still works, but its fixture tool, equivalence tests and
+    two docs need updating at its next devagent pin bump (mtibbits/gantry#260).
+
+- **Added: `/devagent:launch` refuses a launch on a machine the issue's
+  `platform` excludes (#1156).** Before any connection, launch reads the
+  issue's `platform` key (#1146) from this machine's `WBS.md`. A machine whose
+  `uname -s` is another platform, or none of `windows`, `linux` and `macos`, is
+  refused (exit 7), and so is one too old to report its platform (exit 6), for
+  a named host and for the holder chosen with no host alike; nothing starts.
+  Two or more platforms (run it by hand), a malformed value, unreadable
+  metadata on the issue's row, rows that disagree, or an unreadable `WBS.md`
+  refuse with exit 2 before any machine is asked. No row naming the issue, no
+  `WBS.md` or no `devdoc_dir` prints a warning on stdout and the launch goes on
+  unchecked. Compatibility: the ask (new in this release, #1155) now carries
+  `os`, the target's cleaned `uname -s`.
+
+- **Added: `/devagent:launch <project> <issue>` with no host starts the session
+  on the machine that has the issue (#1155).** Every machine is asked at once,
+  read-only, whether its state names the issue (`active_issue`, `[parked]`,
+  `[context]` or the new `[pulled]` table, which every pull now writes and
+  cleanup removes) with its checklist still open. One machine has it: the
+  session starts there, and any machine that gave no answer is named. Two or
+  more have it, or none does: nothing starts, and each machine is listed with
+  its entries (exit 7, or 6 when a machine that gave no answer may have it).
+  A named host is still refused when another machine has the issue. A machine
+  on devagent 5.0.0 reads as too old to answer, so a launch naming it refuses
+  (exit 6) until devagent is updated there: update the other machines first.
+
+- **Changed: `cost-report.sh --project`/`--issue` reads fewer subagent transcripts (#1084).**
+  A subagent transcript is now read only when the report prints the (project, issue) pair
+  it is charged to, or a pair that launched it in any session, or when a copy of it is read
+  for that reason. The impact step's run gets faster by the share of subagent files of other
+  pairs (about half on one 8 GB store, measured in the PR). Runs with neither flag, and
+  `--overhead`, still read every file as before. Printed lines are unchanged, except:
+  - an unreadable or truncated subagent file of an unprinted pair is no longer opened, so
+    its `cost-report: skipped` or `truncated` line is gone (the impact step's undercount
+    note and `efficiency.sh` see fewer), and a `--time` busy figure can drop, because the
+    file now counts as present, so a wait on its launch is no longer main busy time;
+  - in a filtered run, every session-file warning now prints before every subagent-file
+    warning;
+  - a figure can change when a message id is shared by two subagent files that are not
+    copies of each other, or by a subagent file and the main file of a later session: the
+    id goes to the other file. One real store had neither case across pairs.
+
+- **Fixed: a subagent `.meta.json` whose `toolUseId` is not a string (#1084).** It is now
+  treated as having no launch id; a list or object id stopped a `cost-report.sh` run with a
+  `TypeError` once that file had usage to charge.
+
+- **Changed: `commit_guard` starts no `python3` and no `grep` on a Bash call that cannot be
+  a commit (#1073).** The hook now reads the raw input first and allows at once when the
+  word `commit` appears nowhere in it.
+  - An unsigned commit in scope now parses the hook input once, not twice, and its two
+    matches are bash builtins, so it starts one `python3` and no `grep`.
+  - A command that spells `commit` only through JSON escapes of its letters
+    (`\u0063ommit`) is now allowed, an instance of the documented string-match gap.
+  - Every other verdict is unchanged in the locales the differential covered (unset, C,
+    POSIX, C.UTF-8, en_US.UTF-8). Under a named non-UTF-8 locale such as `LANG=en_US`,
+    an unsigned commit with a non-ASCII argument that was allowed may now be denied.
+
+- **Added: scope reports the size in four line bins and an hours range, checked before it logs (#937).** The scope step's structured line is now `- Estimate (scope): {est: <agent time>, tok: <tokens>, prod: <lines>, tests: <lines>, docs: <lines>, other: <lines>}`: production (source, scripts, executable prompt logic), tests (tests, fixtures, harnesses), docs (README, spec, notes, prose) and other (generated files, sample data, lock files). Scope writes a per-file listing to `analysis/<date>-size-listing.txt` and copies the bins from the new read-only `scripts/size-bins.sh total` (core `scripts/lib/size-bins.py`; also `classify` and `check`), which classes each path by the project's optional `<devdoc>/size-bins.toml` override, then shipped defaults; a malformed override is refused (exit 3), never replaced by the defaults, and doctor fails it. `est` and every bin must be measured (`tok` may still be `?`): before logging, scope runs the new `plan-estimate.sh --size-check`, which prints `size: prod:<P> tests:<T> docs:<D> other:<O> hours:<H>` (exit 0) or says what is missing (exit 1 or 3), and rewrites its line once before halting. The new read-only `scripts/estimate-source.sh` (core `scripts/lib/estimate-source.py`) reads one issue's `est` or `tok` from the plan, then the WBS leaf, then the newest on-scale estimates file, and answers unevaluated, never zero, when none carries it. The 300-LOC split threshold and the `size=X LOC` log field are unchanged (#1318 replaces them). Spec §13.7; docs/configuration.md "Size bins".
+
+- **Changed: review and redmr fix and re-check their blocking findings in rounds before they ask (#930).** A review run with a blocking (Critical) finding, or a redmr run with a `[BLOCKING]` one, no longer stops the step: the session fixes each finding in a new signed-off commit and a fresh checker re-checks the fix range against the previous report, for three rounds plus the operator's grants, counted by `checklist-round.sh`. The operator is asked only at the cap or when the fixes made no change (grant three more rounds with `[grant: review +3]` or `[grant: redmr +3]`, override, or abort), and at once on a finding that needs an AC or scope change, one that overturns the approach, or a redmr finding tagged `[UNCLASSIFIED]`. The loop, its questions and their answers are `docs/fix-recheck-rounds.md`. A red final suite run at redmr is a round of its own. `dispatch-lint.sh --class review` now requires the `<B> blocking` count line (a `## Blocking` header or a Verdict line alone is rejected) and `--class redmr` the `## Summary` count line, equal to its tagged `###` finding headings; both take `--kind full|recheck` and, for a re-check, `--prev`, and check its `## Previous findings` ledger. Each run's report is adopted by `redraft.sh --adopt` as `analysis/<date>-review-run<N>.md` or `analysis/<date>-redmr-run<N>.md` (a legacy `-r<N>` file is ignored); `redraft.sh --tree` and `--ancestor <commit>` give the loop its tree and range, and `redraft.sh --retire <step>` archives the report an at-once hold left unrecorded when the operator aborts, so the next start checks the reworked code with a fresh run. Statusreport's `failed_redteam` now reads the last `redmr` entry that carries a blocking count, so the hold line does not hide an open BLOCKING finding. Preship reads each step's chain of runs since its last full run, highest last, through `preship-preflight.sh reports` (`preship_inputs_digest` leaves out a staged `*.candidate.md`), and lessons-learned reads every redmr run. The red-team agent tags a finding it cannot class `[UNCLASSIFIED]` and writes chain analysis in a section of its own. Spec §5.2, §6.3, §7.5 and §7.6.
+
+- **Changed: review and redmr run as one wave, with one joint fix pass (#669).** While step 16 is pending, step 15's findings wait for it: review records its run, logs `wave: review run <r> waits for redmr` and marks itself done, with no commit, suite run or stamp (save R9 before a cap hold). Redmr asks `scripts/review-wave.sh <project> <Issue-N> next` and, at `triage`, fixes both reports in one joint pass: one signed-off commit, `mr.md` corrected, one suite run and stamp, a `claims-check.sh` run, then `review-wave.sh … pass`. A pass that committed always gets a fresh redmr re-check of its fix range, even when neither report tripped, counted against redmr's allowance (`hold cap` at it). Review's own re-check after a pass runs by re-opening step 15 (`review-wave.sh … reopen`). A checklist with no redmr row, or one whose review finished before this change, takes #930's rounds as written. The wave's Log lines sit under the reserved step name `wave`, which `checklist-log.sh` now refuses. `docs/fix-recheck-rounds.md` gains `## The wave` (W1-W4). Spec §5.2 and §6.3.
+
 ## [5.0.0] — 2026-12-15
 
 A major release because one change to the command contract is breaking

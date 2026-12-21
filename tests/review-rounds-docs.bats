@@ -8,6 +8,7 @@
 bats_require_minimum_version 1.5.0
 
 load 'lib/bats-helpers'
+. "${BATS_TEST_DIRNAME}/lib/changelog-text.bash"
 
 R="$PLUGIN_ROOT"
 LOOP="$R/docs/fix-recheck-rounds.md"
@@ -346,13 +347,12 @@ SPEC930="$R/docs/specs/2026-05-19-devagent-plugin-design.md"
   done
 }
 
-@test "changelog.d/930.md is the fragment for this issue" {
-  local c="$R/changelog.d/930.md"
-  [ -f "$c" ]
-  [ "$(grep -c '' "$c")" -eq 1 ]
-  grep -qE '^- \*\*Changed: .*\(#930\)\.\*\* ' "$c"
+@test "the changelog has this issue's entry (#930)" {
+  local e
+  e="$(changelog_text "$R" | grep -E '^- \*\*Changed: .*\(#930\)\.\*\* ')"
+  [ "$(grep -c '' <<< "$e")" -eq 1 ]
   for t in 'docs/fix-recheck-rounds.md' '--class review' '--class redmr' '[UNCLASSIFIED]' 'preship-preflight.sh reports' 'Spec §5.2'; do
-    grep -qF -- "$t" "$c" || { echo "fragment lacks: $t" >&2; return 1; }
+    grep -qF -- "$t" <<< "$e" || { echo "entry lacks: $t" >&2; return 1; }
   done
 }
 
