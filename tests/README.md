@@ -81,6 +81,17 @@ a new file inherits:
   binding it is a known residual (unobserved so far); a `server did not come up`
   failure under `suite_jobs > 1` is the shape to suspect.
 - A nested `bats` inside a test stays serial (bats does not export its job count).
+- A test stops every harness process it starts (a probe, a holder, a fixture
+  server) in its own teardown, after its assertions, by PID or by a process group
+  it created. A product-started process is never killed silently (#1275).
+- `teardown_tmp_devagent_home` removes the `$BATS_TEST_TMPDIR` of a test whose
+  body passed, a skipped test's too (#1275). It keeps the dir when the body
+  failed, under `--no-tempdir-cleanup`, when removing `DA_HOME` failed, and when
+  `PATH` reaches into it (a stub dir there: bats still runs commands after the
+  teardown). A teardown reads nothing under it after that call, and a later test
+  never reads an earlier test's. State shared across tests goes in
+  `$BATS_FILE_TMPDIR`. A test whose cwd is its scratch is released too, on Git
+  Bash as on Linux (`tests/fixtures/scratch-release/release.bats`, t4).
 
 A test that passes serially and fails only under `suite_jobs > 1` is a
 hermeticity defect in that test; fix the test, do not set `suite_jobs = 1`.
@@ -116,8 +127,9 @@ scripts/ci/suite-timing.sh host
 
 # 2. The whole suite as devagent runs it, at 6 jobs, timed. The run writes the
 #    issue's <date>-suite-count.txt and replaces that day's kept <date>-suite.tap
-#    (#857): copy the issue's existing *-suite-count.txt and *-suite.tap files aside
-#    first, and put them back afterwards.
+#    (#857) and appends to its suite-runs.log (#1293): copy the issue's existing
+#    *-suite-count.txt and *-suite.tap files and suite-runs.log aside first, and
+#    put them back afterwards.
 s=$(date +%s); env DEVAGENT_SUITE_JOBS=6 bash scripts/run-suite.sh devagent <Issue-N>; rc=$?
 echo "wall=$(( $(date +%s) - s ))s rc=$rc"
 
@@ -421,7 +433,8 @@ done
 scripts/ci/suite-timing.sh memreport <out>/py
 
 # 3. Whole runs at 3 and then 6 jobs, sampled once a second (the issue's
-#    *-suite-count.txt and *-suite.tap files set aside first, as above).
+#    *-suite-count.txt and *-suite.tap files and suite-runs.log set aside first,
+#    as above).
 for n in 3 6; do
   SUITE_TIMING_SAMPLE_MS=1000 scripts/ci/suite-timing.sh mem-run --mem cgroup \
     --series <out>/j$n.series <out>/runs native-j$n -- \
@@ -437,8 +450,11 @@ The memory per worker is the slope between these two single runs,
 
 - over the whole run, from `memreport`'s `peak` and `anon`;
 - over the bats leg alone, from the `--series` files (so step 3 needs them): the
-  leg is every sample up to the last one whose `file` column is above 500 MB,
-  and its `peak` and `anon` are that span's largest `tree` and `anon`. The
+  leg is every sample before the largest one-step fall of the `file` column
+  (bats removing its run dir as it exits), and its `peak` and `anon` are that
+  span's largest `tree` and `anon`. (Until #1275 the rule was "up to the last
+  sample whose `file` is above 500 MB", which selects nothing once a passing
+  test's scratch is released at its teardown.) The
   pytest leg, which does not take `DEVAGENT_SUITE_JOBS`, holds the whole run's
   `anon` peak, so the bats-leg slope is the one that measures a worker.
 
@@ -481,8 +497,9 @@ wsl.exe -e cat /proc/meminfo
 ```bash
 # WSL suite run (twice), inside WSL in a worktree of the branch under test, with
 # fd 7 closed (wsl.exe leaks it) and the run detached from the launching shell.
-# run-suite writes the issue's <date>-suite-count.txt and replaces that day's kept
-# <date>-suite.tap: set the existing ones aside first, as in the native recipe.
+# run-suite writes the issue's <date>-suite-count.txt, replaces that day's kept
+# <date>-suite.tap and appends to suite-runs.log: set the existing ones aside
+# first, as in the native recipe.
 exec 7<&-
 setsid env SUITE_TIMING_SAMPLE_MS=1000 scripts/ci/suite-timing.sh mem-run --mem cgroup \
   --series <out>/wsl.series <out>/runs wsl-j3 -- \
@@ -594,7 +611,10 @@ process, and neither whole native run did.
 left` is 2.0 MB (top: plugin-validate.bats 1.4 MB, actuals.bats 0.4 MB); the
 scratch proxy sums to 779.8 MB (top: sow-release.bats 110.9 MB,
 question-state.bats 103.7 MB, preship-preflight.bats 99.2 MB). The files' page
-cache is their own scratch writes, and it is released when they end.
+cache is their own scratch writes, and it is released when each file's bats
+process ends. In a whole run (one `bats --jobs N` over every file) it was held
+until bats exited, so the run held every test's scratch at once; #1275 releases
+a passing test's scratch at its teardown (see Cuts).
 
 **pytest:** the leg in a whole run peaked at 292.7 MB (jobs 3) and 317.2 MB
 (jobs 6), `anon` 247.4 / 294.4 MB. Heaviest modules run alone:
@@ -609,3 +629,69 @@ peaks at 17.4 MB (`self_kb` 17824).
 **Instruments, as used:** native cgroup at 200 ms (profile) and 1000 ms (whole
 runs); WSL cgroup at 1000 ms; the Windows sampler at 2 s, its own working set
 peaking at 115-148 MB. Their blind spots are listed above.
+
+### Cuts (#1275)
+
+Measured at master 8f51cc9 (B) and at B plus #1275 (1eeb84e); records under the
+issue's `analysis/`. The per-file tables are
+`scripts/ci/suite-memory-1275-base.txt` and `scripts/ci/suite-memory-1275-after.txt`
+(`profile --mem cgroup`, 200 ms, skullforge); `scripts/ci/suite-memory.txt` stays
+#1268's table at ac7e763, which Results above cites. Their header is `memtable`'s
+own. The after table's `scratch` under-reads: it is sampled at 1 s or slower, and a
+released test's scratch can come and go between samples.
+
+**What the numbers said, and what was cut:**
+
+| Hypothesis | Verdict | Deciding number |
+|---|---|---|
+| Page cache from test scratch | **Cut** | B's whole-run peak was page cache (j3: 1339.5 of 1622.8 MB); bats removes `$BATS_TEST_TMPDIR` only when the whole run exits, so a run held every test's scratch (1087.7 MB). |
+| Workers | Ruled out | The bats-leg peak is flat from 3 to 6 jobs at B (1614.2 / 1613.3 MB); about 12.5 MB per added worker after the cut. |
+| Leaked processes | Two found, fixed | At B, `suite-slot.bats` left two orphaned beat children (`sleep 30`); each test now stops its own after its assertions. None left at the head. |
+| Heavy files (anon) | Ruled out | Heavy by design (`lib_active.bats`, `plugin-validate.bats`, `suite-timing.bats`); the bats leg's `anon` stays about 100-220 MB. |
+| pytest | Ruled out | The pytest leg is never the run's peak, before or after (native after: 287 vs 780 MB). `test_chars.py` alone is ~290 MB of one derivation. |
+
+**The cut:** `teardown_tmp_devagent_home` (117 test files call it) releases the
+test's scratch as its teardown ends (Parallel execution states when it keeps it).
+No test changes what it asserts; nothing in `scripts/run-suite.sh` changes, so other
+projects' suites are unaffected.
+
+**Native (skullforge, cgroup, whole `run-suite.sh` runs):**
+
+| run | peak MB | page cache MB | scratch MB | wall s |
+|---|--:|--:|--:|--:|
+| B, 3 jobs | 1622.8 | 1339.5 | 1087.7 | 2994 |
+| B, 6 jobs | 1624.1 | 1320.8 | 1086.9 | 2079 |
+| after, 3 jobs | 797.7 | 559.3 | 419.3 | 2564 |
+| after, 6 jobs | 834.5 | 564.5 | 413.4 | 1660 |
+
+Mean peak 1623.5 → 816.1 MB (0.50 of B). Walls are context only: the after side
+ran beside other sessions' suites. Per file, covered scratch fell 909.2 → 397.0 MB;
+most of what remains is in files whose stubs sit on `PATH` inside the scratch
+(`sow-release.bats` 119.4 MB, kept by design).
+
+**WSL on a Windows laptop (jobs 6, one campaign interleaved B, after, B, after, one
+controlled host state):**
+
+| run | inside-Linux tree peak MB | `vmmemWSL` peak MB | share MB | wall s |
+|---|--:|--:|--:|--:|
+| B1 | 2021.9 | 3299 | 1519 | 3139 |
+| B2 | 2029.3 | 3195 | 1415 | 3125 |
+| after 1 | 1121.2 | 2431 | 651 | 3129 |
+| after 2 | 1163.4 | 2458 | 678 | 3150 |
+
+Linux: mean tree peak 2025.6 → 1142.3 MB (0.56 of B; target ≤ 2/3). Windows: the
+share (peak minus the 1780 MB idle VM) fell 1467 → 665 MB in means, more than the
+spread S = 520 MB, so the fall is shown. A probe first confirmed that a lower Linux
+peak lowers `vmmemWSL`: 800 MB of files kept vs deleted moved the peak by 746 MB.
+Median wall 3132 → 3140 s (+0.2%).
+
+**Git Bash (the tagged set, 47 files, jobs 2):** wall 7253 → 6986 s; the run's
+peak working set 334 → 371 MB. Reported with no target: each tagged file is its own
+bats process, which already freed its run dir when it ended.
+
+**Not built: a leftover gate.** CI workflow changes were out of scope, CI's shards
+run no subreaper or cgroup, a gate in `run-suite.sh` would change every project's
+runner, and `profile --mem` finds leftovers on demand. Revisit if a leftover appears.
+
+**Job count:** a wall-time choice. A worker costs about 3-13 MB of peak, so there is
+no job-count table by free memory.
