@@ -21,8 +21,8 @@ load 'lib/bats-helpers'
 # Each unit case runs the helper in a child bash with the bats variables it reads set
 # explicitly; this test's own shell never sets BATS_TEST_COMPLETED (bats reads it).
 # The child first proves the function exists (exit 97 otherwise), so a case cannot
-# pass at a base that lacks it.
-_SR_CHILD='. "$1"; [ "$(type -t release_test_scratch)" = function ] || exit 97; release_test_scratch'
+# pass at a base that lacks it. The child then runs $_sr_body (default: the helper).
+_SR_CHILD='. "$1"; [ "$(type -t release_test_scratch)" = function ] || exit 97; '
 
 # _sr_root: a run root R with a numbered test dir R/test/7 holding a file and a subdir,
 # and a sibling name file and a sibling test dir.
@@ -33,12 +33,13 @@ _sr_root() {
 }
 
 # _sr_run <completed> <cleanup> <run|-> <tmp> [env-args...]: the helper in a child;
-# a <run> of - unsets BATS_RUN_TMPDIR (the outer bats exports the real one).
+# a <run> of - unsets BATS_RUN_TMPDIR (the outer bats exports the real one). A caller
+# sets _sr_body to run another script after the existence check.
 _sr_run() {
   local c="$1" k="$2" r="$3" t="$4" rv; shift 4
   if [ "$r" = - ]; then rv=(-u BATS_RUN_TMPDIR); else rv=(BATS_RUN_TMPDIR="$r"); fi
   run env "$@" "${rv[@]}" BATS_TEST_COMPLETED="$c" BATS_TEMPDIR_CLEANUP="$k" \
-    BATS_TEST_TMPDIR="$t" bash -c "$_SR_CHILD" _ "$PLUGIN_ROOT/tests/lib/bats-helpers.bash"
+    BATS_TEST_TMPDIR="$t" bash -c "$_SR_CHILD${_sr_body:-release_test_scratch}" _ "$PLUGIN_ROOT/tests/lib/bats-helpers.bash"
 }
 
 @test "release_test_scratch removes a passing test's scratch dir (#1275)" {
@@ -102,8 +103,6 @@ _sr_run() {
   [[ "$output" =~ (^|$'\n')"ok 4 " ]]
   [[ "$output" =~ (^|$'\n')"ok 5 " ]]
   [ -f "$rec/checked" ]
-  # Git Bash only: whether a test whose cwd is its scratch got released (Task 5 record).
-  if [ -f "$rec/cwd-state" ]; then echo "# cwd-state=$(cat "$rec/cwd-state")" >&3; fi
   # --no-tempdir-cleanup keeps every test's scratch: t1's dir survives.
   rm -f "$rec/checked"
   run env SR_REC="$rec" SR_MODE=keep TMPDIR="$BATS_TEST_TMPDIR/inner" bats --tap --no-tempdir-cleanup "$fx"
@@ -127,11 +126,10 @@ _sr_run() {
 @test "teardown_tmp_devagent_home removes DA_HOME and then a passing test's scratch (#1275)" {
   _sr_root
   mkdir -p "$R/tmp"
-  run env TMPDIR="$R/tmp" BATS_TEST_COMPLETED=1 BATS_TEMPDIR_CLEANUP=1 BATS_RUN_TMPDIR="$R" \
-    BATS_TEST_TMPDIR="$R/test/7" bash -c '. "$1"; DA_HOME="$(mktemp -d)"; export DA_HOME
-      [ "$(type -t release_test_scratch)" = function ] || exit 97
-      teardown_tmp_devagent_home || exit 95
-      [ ! -e "$DA_HOME" ] || exit 96' _ "$PLUGIN_ROOT/tests/lib/bats-helpers.bash"
+  local _sr_body='DA_HOME="$(mktemp -d)"; export DA_HOME
+    teardown_tmp_devagent_home || exit 95
+    [ ! -e "$DA_HOME" ] || exit 96'
+  _sr_run 1 1 "$R" "$R/test/7" TMPDIR="$R/tmp"
   [ "$status" -eq 0 ]
   [ ! -e "$R/test/7" ]
 }
@@ -142,10 +140,8 @@ _sr_run() {
   # an rm that fails only on DA_HOME; every other rm is the real one
   printf '#!/bin/sh\ncase "$*" in *"$DA_HOME"*) exit 3 ;; esac\nexec %s "$@"\n' "$(command -v rm)" >"$R/bin/rm"
   chmod +x "$R/bin/rm"
-  run env PATH="$R/bin:$PATH" TMPDIR="$R/tmp" BATS_TEST_COMPLETED=1 BATS_TEMPDIR_CLEANUP=1 \
-    BATS_RUN_TMPDIR="$R" BATS_TEST_TMPDIR="$R/test/7" bash -c '. "$1"; DA_HOME="$(mktemp -d)"; export DA_HOME
-      [ "$(type -t release_test_scratch)" = function ] || exit 97
-      teardown_tmp_devagent_home' _ "$PLUGIN_ROOT/tests/lib/bats-helpers.bash"
+  local _sr_body='DA_HOME="$(mktemp -d)"; export DA_HOME; teardown_tmp_devagent_home'
+  _sr_run 1 1 "$R" "$R/test/7" PATH="$R/bin:$PATH" TMPDIR="$R/tmp"
   [ "$status" -eq 3 ]
   [ -f "$R/test/7/f" ]
 }

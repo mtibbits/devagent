@@ -39,10 +39,7 @@ teardown() { teardown_tmp_devagent_home; }
   else
     [ ! -e "$t1" ]
     [ -f "$t2/blob" ]
-    case "$(uname -s)" in
-      MINGW*|MSYS*) if [ -e "$t4" ]; then echo present; else echo gone; fi >"$SR_REC/cwd-state" ;;
-      *) [ ! -e "$t4" ] ;;
-    esac
+    [ ! -e "$t4" ]
   fi
   touch "$SR_REC/checked"
 }
