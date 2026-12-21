@@ -209,4 +209,4 @@ These are directions, not promises.
 - **Faster, cheaper steps.** Coming: fewer calls and a smaller context for each
   step, and a cheaper re-check before ship when only a little has changed.
 
-Roadmap last checked against the open epics on 2026-12-15.
+Roadmap last checked against the open epics on 2026-12-20.
