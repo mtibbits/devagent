@@ -1,0 +1,75 @@
+#!/usr/bin/env bats
+# bats file_tags=gitbash
+# #927: scripts/post.sh's send, end to end: a post that passes, the staging,
+# and (Task 4) the holds an operator meets. Tagged for the Git Bash shard; the
+# rest of the post suite is tests/post-holds.bats. Every test runs under
+# post_setup (tests/lib/post-fixture.bash): its own DA_HOME and HOME, a
+# fixture denylist, a canary at the default path, the gh-stub first on PATH.
+# No test posts to a real tracker.
+
+bats_require_minimum_version 1.5.0   # run --separate-stderr
+load 'lib/bats-helpers'
+load 'lib/post-fixture'
+
+setup() {
+  post_setup
+}
+
+# _log_posts: the checklist log's `post` entries, without their time stamps.
+_log_posts() { sed -nE 's/^- [0-9-]+ [0-9:]+  (improve: post .*)$/\1/p' "$CK"; }
+
+@test "post: a clean comment to an owned tracker is posted with no prompt" {
+  post_send
+  [ "$status" -eq 0 ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "$output" = "01 posted $POST_URL" ]
+  [ "$(_log_posts)" = "improve: post 01 post-gate: permission pass
+improve: post 01 post-gate: tracker pass
+improve: post 01 post-gate: names pass
+improve: post 01 post-gate: review pass
+improve: post 01 posted $POST_URL" ]
+  [ "$(post_posts)" -eq 1 ]
+  cmp "$POST" "$GH_STUB_GATE_DIR/comment.body"
+  [ "$(post_state 01 State)" = posted ]
+  [ "$(post_state 01 Url)" = "$POST_URL" ]
+  [ "$(post_state 01 Step)" = improve ]
+  [ ! -e "$D/posts/01-comment.pending" ]
+  [ ! -e "$D/questions" ]
+  [ ! -e "$D/STUCK" ]
+  post_clean
+}
+
+@test "post: the text and the record are staged byte for byte" {
+  printf 'zzqcanary marker\r\n\r\nA CRLF comment.\r\nNo final newline' > "$POST"
+  pg_record
+  post_send
+  [ "$status" -eq 0 ] || { echo "rc=$status: $stderr" >&2; false; }
+  cmp "$POST" "$D/posts/01-comment.md"
+  cmp "$RECORD" "$D/posts/01-comment.review.md"
+  [ "$(post_state 01 Sha256)" = "$("$PG" hash "$POST")" ]
+  [ "$(post_state 01 Kind)" = comment ]
+  [ "$(post_state 01 Target)" = "$POST_TARGET" ]
+  cmp "$POST" "$GH_STUB_GATE_DIR/comment.body"
+}
+
+@test "post: eight sends at once get eight numbers" {
+  # the first-use record of the denylist path, seeded, so the eight runs race
+  # only on the post numbers.
+  pg_resolved "$PG_LIST" > "$PG_RECORDED"
+  local i pids=() rc=0
+  for i in 1 2 3 4 5 6 7 8; do
+    printf 'zzqcanary marker\n\nComment number %s.\n' "$i" > "$BATS_TEST_TMPDIR/p$i.md"
+    pg_record "$BATS_TEST_TMPDIR/p$i.md" "$BATS_TEST_TMPDIR/r$i.md"
+  done
+  for i in 1 2 3 4 5 6 7 8; do
+    "$POST_SH" alpha Issue-7 --kind comment --target "$POST_TARGET" \
+      --file "$BATS_TEST_TMPDIR/p$i.md" --review "$BATS_TEST_TMPDIR/r$i.md" \
+      > "$BATS_TEST_TMPDIR/o$i" 2> "$BATS_TEST_TMPDIR/e$i" &
+    pids+=("$!")
+  done
+  for i in "${pids[@]}"; do wait "$i" || rc=$?; done
+  [ "$rc" -eq 0 ] || { cat "$BATS_TEST_TMPDIR"/e* >&2; false; }
+  [ "$(find "$D/posts" -name '*-comment.state' | wc -l | tr -d ' ')" -eq 8 ]
+  [ "$(cat "$BATS_TEST_TMPDIR"/o* | cut -d' ' -f1 | sort -u | wc -l | tr -d ' ')" -eq 8 ]
+  [ "$(for i in 01 02 03 04 05 06 07 08; do post_state "$i" Sha256; done | sort -u | wc -l | tr -d ' ')" -eq 8 ]
+  [ "$(post_posts)" -eq 8 ]
+}

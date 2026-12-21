@@ -115,3 +115,98 @@ _refused() {
   [ "$(_snap)" = "$before" ]
   [ ! -e "$GH_STUB_GATE_DIR/comment.posts" ]
 }
+
+# _seed <NN> <state> [<sha256> [<target>]]: a sidecar for the fixture post (its
+# hash unless one is given), and its staged copies.
+_seed() {
+  local sha="${3:-}"
+  [ -n "$sha" ] || sha="$("$PG" hash "$POST")"
+  mkdir -p "$D/posts"
+  printf '%-13s%s\n' State: "$2" Step: improve Kind: comment Target: "${4:-$POST_TARGET}" \
+    Sha256: "$sha" > "$D/posts/$1-comment.state"
+  cp "$POST" "$D/posts/$1-comment.md"
+  cp "$RECORD" "$D/posts/$1-comment.review.md"
+}
+ZEROS=0000000000000000000000000000000000000000000000000000000000000000
+
+@test "post: a taken number is never reused" {
+  _seed 01 posted "$ZEROS"
+  _seed 02 held "${ZEROS//0/a}"
+  local before
+  before="$(sha256sum "$D"/posts/0[12]-comment.*)"
+  post_send
+  [ "$status" -eq 0 ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "$output" = "03 posted $POST_URL" ]
+  [ "$(sha256sum "$D"/posts/0[12]-comment.*)" = "$before" ]
+  [ "$(post_posts)" -eq 1 ]
+}
+
+@test "post: a posted, hand-posted or dropped post is unchanged" {
+  local st before
+  for st in posted posted-by-hand dropped; do
+    post_reset
+    _seed 01 "$st"
+    before="$(_snap)"
+    post_send
+    [ "$status" -eq 0 ] || { echo "$st: rc=$status: $stderr" >&2; false; }
+    [ "$output" = "01 $st unchanged" ]
+    [ "$(_snap)" = "$before" ]
+    [ "$(pg_gh_calls)" -eq 0 ]
+  done
+}
+
+@test "post: a superseded post does not match, and a staged one is sent" {
+  _seed 01 superseded
+  post_send
+  [ "$status" -eq 0 ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "$output" = "02 posted $POST_URL" ]
+  [ "$(post_state 01 State)" = superseded ]
+  post_reset
+  _seed 01 staged
+  rm "$D/posts/01-comment.md"
+  post_send
+  [ "$status" -eq 0 ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "$output" = "01 posted $POST_URL" ]
+  [ ! -e "$D/posts/02-comment.state" ]
+  cmp "$POST" "$D/posts/01-comment.md"
+  [ "$(post_posts)" -eq 1 ]
+}
+
+@test "post: a failed log line or a closed stdout leaves the post posted" {
+  if [ -w /dev/full ]; then
+    run --separate-stderr bash -c '"$0" alpha Issue-7 --kind comment --target "$1" --file "$2" --review "$3" > /dev/full' \
+      "$POST_SH" "$POST_TARGET" "$POST" "$RECORD"
+    [ "$status" -eq 0 ] || { echo "rc=$status: $stderr" >&2; false; }
+    [ "$(post_state 01 State)" = posted ]
+    [ "$(post_state 01 Url)" = "$POST_URL" ]
+    [ ! -e "$D/posts/01-comment.pending" ]
+    post_send
+    [ "$output" = "01 posted unchanged" ]
+  fi
+  skip_on_git_bash "a directory that refuses a temp file"
+  skip_if_root
+  post_reset
+  mkdir -p "$D/posts"
+  chmod a-w "$D"
+  post_send
+  chmod u+w "$D"
+  [ "$status" -eq 0 ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "$output" = "01 posted $POST_URL" ]
+  [[ "$stderr" == *"post.sh: could not log"* ]]
+  [ "$(post_state 01 State)" = posted ]
+  [ "$(post_state 01 Url)" = "$POST_URL" ]
+  [ ! -e "$D/posts/01-comment.pending" ]
+  post_send
+  [ "$output" = "01 posted unchanged" ]
+  [ "$(post_posts)" -eq 1 ]
+}
+
+@test "post: a malformed repo is refused at the door" {
+  local t
+  for t in 'acme#7' 'a/b/c/d#7' $'acme/widgets#\xd9\xa5'; do
+    pg_run "$POST_SH" alpha Issue-7 --kind comment --target "$t" --file "$POST" --review "$RECORD"
+    _refused usage || { echo "target: $t" >&2; false; }
+  done
+  [ ! -e "$D/posts" ]
+  [ "$(pg_gh_calls)" -eq 0 ]
+}

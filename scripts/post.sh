@@ -111,5 +111,165 @@ step="$(checklist_step_name "$checklist" "$step_num" 2>/dev/null)" || _refuse no
 [[ -n "$step" ]] || _refuse no-step
 [[ -f "$file" && -r "$file" && -f "$review" && -r "$review" ]] || _refuse file
 
-echo "post.sh: not implemented" >&2
-exit 1
+# ---- the post's record (C2) -------------------------------------------------
+posts_dir="$issue_dir/posts"
+issue_name="${issue_dir##*/}"
+num="${target##*#}"
+
+# The private temps (a copy of the text, the verb's stderr), removed on every
+# exit by the one EXIT trap.
+_POST_TMPD=""
+# shellcheck disable=SC2317  # run by the EXIT trap
+_post_exit() {
+  set +e
+  [[ -z "$_POST_TMPD" ]] || rm -rf "$_POST_TMPD" 2>/dev/null
+}
+trap _post_exit EXIT
+_POST_TMPD="$(mktemp -d "${TMPDIR:-/tmp}/post.XXXXXX")" \
+  || { echo "post.sh: cannot make a private temp directory" >&2; exit 1; }
+
+# The text, copied once: the bytes hashed are the bytes staged.
+text_copy="$_POST_TMPD/text"
+cp -- "$file" "$text_copy" || { echo "post.sh: cannot copy $file" >&2; exit 1; }
+sha="$(bash "$PLUGIN_ROOT/scripts/lib/post-gate.sh" hash "$text_copy")" \
+  || { echo "post.sh: cannot hash $file" >&2; exit 1; }
+
+# _paths <NN>: the post's files.
+_paths() {
+  nn="$1"
+  sidecar="$posts_dir/$nn-$kind.state"
+  staged_text="$posts_dir/$nn-$kind.md"
+  staged_record="$posts_dir/$nn-$kind.review.md"
+  pending="$posts_dir/$nn-$kind.pending"
+}
+
+# _sc <Key>: a header value of the post's sidecar, or nothing.
+_sc() { stuck_header_value "$sidecar" "$1"; }
+
+# _sidecar_lines <state> <cause> <question> <url>: the sidecar's whole header;
+# a key with no value is left out.
+_sidecar_lines() {
+  local k v
+  local -a kv=(State "$1" Step "$step" Kind "$kind" Target "$target" Sha256 "$sha"
+               Cause "$2" Question "$3" Url "$4")
+  while (( ${#kv[@]} )); do
+    k="${kv[0]}" v="${kv[1]}"
+    kv=("${kv[@]:2}")
+    [[ -z "$v" ]] || { question_kv "$k" "$v"; printf '\n'; }
+  done
+}
+
+# _sidecar_write <state> [<cause> [<question> [<url>]]]: replace the sidecar
+# whole, through a temp file beside it and question_move. 1 on a failed write.
+_sidecar_write() {
+  local tmp
+  tmp="$(mktemp "$posts_dir/.state.XXXXXX")" || return 1
+  if ! _sidecar_lines "$1" "${2:-}" "${3:-}" "${4:-}" > "$tmp" \
+     || ! chmod "$(stuck_umask_mode)" "$tmp" || ! question_move "$tmp" "$sidecar"; then
+    rm -f "$tmp"
+    return 1
+  fi
+}
+
+# _stage: take the first free number with an exclusive create of its sidecar,
+# which writes the whole `staged` header in that one redirection; then the
+# staged copies. Sets the post's paths.
+_stage() {
+  local n
+  mkdir -p "$posts_dir" || { echo "post.sh: cannot create $posts_dir" >&2; exit 1; }
+  for (( n = 1; n <= 9999; n++ )); do
+    _paths "$(printf '%02d' "$n")"
+    [[ ! -e "$sidecar" && ! -L "$sidecar" ]] || continue
+    if ( set -C; _sidecar_lines staged "" "" "" > "$sidecar" ) 2>/dev/null; then
+      if ! cp -- "$text_copy" "$staged_text" || ! cp -- "$review" "$staged_record"; then
+        echo "post.sh: cannot stage post $nn in $posts_dir" >&2
+        exit 1
+      fi
+      return 0
+    fi
+    [[ -e "$sidecar" || -L "$sidecar" ]] \
+      || { echo "post.sh: cannot write $sidecar" >&2; exit 1; }
+  done
+  _refuse posts-full
+}
+
+# ---- the same post (C3) -------------------------------------------------------
+# _same_post: set match to the NN of the post with this kind, target and hash
+# that decides (state order, then the lowest NN), or leave it empty. A sidecar
+# with no State, or `superseded`, never matches.
+declare -A _RANK=([posted]=1 [posted-by-hand]=2 [dropped]=3 [held]=4 [staged]=5)
+_same_post() {
+  local f n st best=99 r
+  match=""
+  [[ -d "$posts_dir" ]] || return 0
+  for f in "$posts_dir"/*-"$kind".state; do
+    [[ -f "$f" ]] || continue
+    n="${f##*/}"; n="${n%%-*}"
+    [[ "$n" =~ ^[0-9]{2,4}$ ]] || continue
+    st="$(stuck_header_value "$f" State)"
+    r="${_RANK[$st]:-}"
+    [[ -n "$r" ]] || continue
+    [[ "$(stuck_header_value "$f" Kind)" == "$kind" \
+       && "$(stuck_header_value "$f" Target)" == "$target" \
+       && "$(stuck_header_value "$f" Sha256)" == "$sha" ]] || continue
+    # The glob lists in name order, so the first of a rank is its lowest NN.
+    if (( r < best )); then best="$r" match="$n"; fi
+  done
+}
+
+# ---- the log and stdout (C5) ---------------------------------------------------
+# _log <message>: one checklist log entry; a failed write is reported and never
+# changes the exit (the sidecar is the record of a post).
+_log() {
+  ( log_append "$issue_dir" "$step" "$1" ) 2>/dev/null \
+    || echo "post.sh: could not log post $nn to $checklist" >&2
+}
+
+# _say <line>: one stdout line; a closed stdout is reported where it can be.
+_say() {
+  printf '%s\n' "$1" 2>/dev/null || echo "post.sh: could not print: $1" >&2 || true
+}
+
+# ---- the send (C4) -------------------------------------------------------------
+_send() {
+  local rc=0 out errf line url
+  errf="$_POST_TMPD/verb.err"
+  ( set -C; printf 'pid %s\nhost %s\n' "$$" "$(_host)" > "$pending" ) 2>/dev/null \
+    || { echo "post.sh: cannot write $pending" >&2; exit 1; }
+  out="$(bash "$PLUGIN_ROOT/scripts/issue/$backend.sh" post-comment "$repo" "$num" \
+    --project "$project" --issue "$issue_name" --file "$staged_text" --review "$staged_record" 2>"$errf")" || rc=$?
+  cat -- "$errf" >&2 2>/dev/null || true
+  url="${out%%$'\n'*}"
+  if (( rc == 0 )) && [[ "$url" == https://* ]]; then
+    _sidecar_write posted "" "" "$url" || { echo "post.sh: post $nn was posted at $url, but $sidecar could not be written" >&2; exit 1; }
+    rm -f "$pending"
+    while IFS= read -r line; do
+      if [[ "$line" == post-gate:* ]]; then _log "post $nn $line"; fi
+    done < "$errf"
+    _log "post $nn posted $url"
+    _say "$nn posted $url"
+    exit 0
+  fi
+  echo "post.sh: not implemented (verb exit $rc)" >&2
+  exit 1
+}
+
+_host() { uname -n; }
+
+# ---- main ----------------------------------------------------------------------
+_same_post
+if [[ -n "$match" ]]; then
+  _paths "$match"
+  st="$(_sc State)"
+  case "$st" in
+    posted|posted-by-hand|dropped) _say "$nn $st unchanged"; exit 0 ;;
+    staged)
+      cp -- "$review" "$staged_record" || { echo "post.sh: cannot copy $review" >&2; exit 1; }
+      [[ -e "$staged_text" ]] || cp -- "$text_copy" "$staged_text" || { echo "post.sh: cannot copy $file" >&2; exit 1; }
+      [[ "$(_sc Step)" == "$step" ]] || _sidecar_write staged || { echo "post.sh: cannot write $sidecar" >&2; exit 1; }
+      ;;
+  esac
+else
+  _stage
+fi
+_send
