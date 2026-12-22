@@ -3,8 +3,11 @@
 Usage: python3 -I preship-delta-check.py list --report <file> --records <file>
            --changes <file> --from-tree <file> --pin-tree <file> --idir <file>
            --prefix <path> --from <sha> --pin <sha>
+       python3 -I preship-delta-check.py check --delta <file> --artifact <file>
+           --artifact-records <file> --report <file> --records <file>
+           --from-tree <file> --pin-tree <file> --prefix <path>
 
-Every option is required, once, in any order:
+list's options. Every option is required, once, in any order:
   --report     the bound report;
   --records    preship_report_parse's stdout for that report;
   --changes    the caller's change list from <from> to <pin>;
@@ -37,13 +40,29 @@ Any other item has no entry and is never carried. An entry is its lines joined b
 LF, each without its one trailing CR, and with no final LF; on an LF report a
 plain entry is the report's own bytes.
 
-carriable(section, entry, ctx) is the one judge: list calls it here and the
-post-check calls it on the entries an artifact carries. It returns None, or the
-first reason in this order:
+A carry claim is a line of an item outside a fence, its `### ` line and its
+evidence line included, that holds the words `carried from` anywhere on it: in
+any case, with any run of white space between the two words (a no-break space
+too), and no letter or digit right after them (`carried fromage` is not the
+words; `miscarried from` holds them). A carried item holds exactly one, its
+`carried from <sha40>` line (its excerpt, an entry, holds none), and a plain
+item holds none: an item that claims a carry in any other way (`PASS, carried
+from the last full run.`, an indented or bulleted line, a suffix on its `### `
+line, a test named with the words) has no entry. Only a fence keeps the words
+from claiming. In an artifact the words claim outside an item too: check's rule
+2 refuses them on any line that no item holds. list reads items only.
+
+carriable(section, entry, ctx) is the one judge: list calls it here and check
+calls it on the entries an artifact carries. It returns None, or the first
+reason in this order:
   1. paths, each in the evidence line's order:
        <path> is not tracked at <sha7>      (<from> first, then <pin>)
        <path> is in the issue directory
        <path> changed since <from7>
+     then, section 1, each test in that order: what the batched run can never
+     show (check's rule 8), so list prints no item check must refuse:
+       unknown test kind <path>             (neither .bats nor .py)
+       no test name for <path>              (nothing after <path>::)
   2. holds a fence                          (a line the parser opens a fence on)
      holds a Verdict line                   (`Verdict:` or `**Verdict:` at column 0)
      holds more than its tests line         (section 1: between the `### ` line and
@@ -55,6 +74,70 @@ first reason in this order:
        mentions the issue-directory file <token>
        <token> names <k> tracked paths      (k is 0, or 2 and more)
        mentions <path>, which fix files omits      (section 2)
+
+check is the post-check of a delta run. --artifact is the report the run wrote
+and --artifact-records the parser's records for it; --report and --records are
+the bound report's; --delta is the .preship-delta the mode decider wrote
+(scripts/lib/preship-delta.sh), whose two commits, change list and
+issue-directory file set are the ones list judged with; the two listings are
+taken again for those two commits. It prints one line and exits
+  0  delta carried <c>/<n> criteria, <f>/<m> findings
+  3  the reason the artifact is refused
+and 2, with nothing on stdout, as list does. c and f count the section 1 and 2
+items the artifact carries. n and m count those and the items it ran again that
+have an entry: a heading with no evidence line (`### Rule 1a ...`) is not
+counted. An artifact item is carried when it holds a carry claim (above), in
+whatever form; an item that holds none was run again and is not judged. The
+rules, in this order (the caller has found the bound report by the
+file's hash, its rule 1). Each rule is put to every carried item, in file order,
+before the next rule is; the first failure is the reason. <label> is the item's
+`### ` text cut to 60 characters.
+  2. artifact: <why>          the parser reads the artifact as unknown, or
+                              records no section <k> for a k of 1 to 5
+     artifact: section <k> heading claims a carry
+                              a section's heading holds the words `carried
+                              from`, read as a carry claim's are (the parser's
+                              grammar takes a `(carried from <sha7>)` suffix):
+                              a delta run carries by item, never by section
+     artifact: line <n> claims a carry outside an item
+                              line <n> of the artifact, counted from 1, holds
+                              the words, outside a fence and outside every
+                              item: above section 1, in a section's text above
+                              its first item, in sections 3 to 5, or below
+                              them. The first such line is named
+  3. model <a> is not the bound report's <b>
+  4. <label>: no closed excerpt
+                              the item is not: its `### ` line, `carried from
+                              <sha40>` at column 0, then a closed fence that
+                              starts with that `### ` line (blank lines
+                              between); or it holds a carry claim besides that
+                              line. So a claim in any other form is refused
+  5. <label>: excerpt is not a whole entry of section <n>
+                              the fence's content is, byte for byte, no entry of
+                              the bound report's section <n> (each side without
+                              its CRs and its final LF)
+  6. <label>: carried from <x7>, not <y7>
+                              y is the bound report's Pinned head when the bound
+                              item is plain, and that item's own `carried from`
+                              SHA when it is carried: a carry of a carry keeps
+                              the first SHA. An entry the bound report holds more
+                              than once may be carried from any of its SHAs
+  7. <label>: <reason>        carriable refuses the entry
+  8. the batched run, for carried criteria:
+     no Batched carried tests block
+                              section 1 does not hold exactly one line `Batched
+                              carried tests:` at column 0 outside a fence, above
+                              its first `### ` line, with a closed fence on the
+                              next non-blank line
+     <label>: no passing line for <path>::<name>
+                              .bats: of the block's lines that fully match
+                              `(not )?ok <digits> <name>( # .*)?`, the name taken
+                              literally, there is none, or one that is not the
+                              plain `ok <digits> <name>`; .py: the same for
+                              `<path>::<name> <WORD>( .*)?`, WORD one of pytest's
+                              six result words, and any word but PASSED
+     A test of any other kind is refused in rule 7: carriable names it,
+     `<label>: unknown test kind <path>`.
 """
 
 import collections
@@ -64,16 +147,27 @@ import sys
 
 USAGE = ("usage: preship-delta-check.py list --report <file> --records <file>"
          " --changes <file> --from-tree <file> --pin-tree <file> --idir <file>"
-         " --prefix <path> --from <sha> --pin <sha>")
+         " --prefix <path> --from <sha> --pin <sha>\n"
+         "       preship-delta-check.py check --delta <file> --artifact <file>"
+         " --artifact-records <file> --report <file> --records <file>"
+         " --from-tree <file> --pin-tree <file> --prefix <path>")
 LIST_OPTIONS = ("report", "records", "changes", "from-tree", "pin-tree", "idir",
                 "prefix", "from", "pin")
+CHECK_OPTIONS = ("delta", "artifact", "artifact-records", "report", "records",
+                 "from-tree", "pin-tree", "prefix")
 
 # section -> (the parser's evidence kind, the evidence line's prefix)
 EVIDENCE = {1: (b"tests", b"tests: "), 2: (b"fix-files", b"fix files: ")}
 ALWAYS_IDIR = b"preship.md"
+LABEL_MAX = 60          # a label in a reason of check
 
 BLANK = re.compile(rb"[ \t]*")
 CARRIED = re.compile(rb"carried from ([0-9a-f]{40})")
+# The words of a carry claim (the module docstring), put to a line read as
+# UTF-8: a str pattern's \s is every Unicode space, the no-break ones too.
+CLAIM = re.compile(r"(?i)carried\s+from(?![0-9a-z])")
+BATCHED = re.compile(rb"Batched carried tests:[ \t]*")
+DIGITS = re.compile(rb"[0-9]+")
 # scripts/lib/preship-report.sh's fence opener: up to three spaces, then a run
 # of three or more backticks or tildes.
 FENCE = re.compile(rb" ? ? ?(`{3,}|~{3,})")
@@ -94,6 +188,7 @@ CTL = re.compile(rb"[\x00-\x1f\x7f]")
 STRIP = b"`'\"()[]{}<>,;:!?*"
 
 Item = collections.namedtuple("Item", "section label start end entry carried_from")
+Delta = collections.namedtuple("Delta", "from_sha pin_sha base report carry changes idir")
 
 
 class Usage(Exception):
@@ -140,7 +235,50 @@ def fence_close(line, char, length):
     return len(line) - n - len(rest) >= length and _blank(rest)
 
 
+def skip_blank(lines, at):
+    """The index of the first non-blank line from lines[at] on, or len(lines)."""
+    while at < len(lines) and _blank(lines[at]):
+        at += 1
+    return at
+
+
+def fence_at(lines, at):
+    """The fence that lines[at] opens: (its content, the index after its closing
+    line). None when that line opens no fence, or no later line closes it."""
+    opened = fence_open(lines[at]) if at < len(lines) else None
+    if opened is not None:
+        for end in range(at + 1, len(lines)):
+            if fence_close(lines[end], opened[0], opened[1]):
+                return lines[at + 1:end], end + 1
+    return None
+
+
+def unfenced(lines):
+    """(index, line) for each line outside a fence; a fence's own two lines are
+    inside it, and so is every line after an opener that nothing closes."""
+    at = 0
+    while at < len(lines):
+        if fence_open(lines[at]) is None:
+            yield at, lines[at]
+            at += 1
+        else:
+            fence = fence_at(lines, at)
+            if fence is None:
+                return
+            at = fence[1]
+
+
 # ---- the entry reader -------------------------------------------------------------
+
+def claim(line):
+    """True when the line holds the words of a carry claim, anywhere on it."""
+    return CLAIM.search(line.decode("utf-8", "replace")) is not None
+
+
+def claims(lines):
+    """The indexes of the lines, outside a fence, that claim a carry."""
+    return [at for at, line in unfenced(lines) if claim(line)]
+
 
 def read_records(data):
     """The item and evidence records of preship_report_parse's output.
@@ -174,33 +312,40 @@ def carried_excerpt(item):
     the closing line.
     """
     lines = _lines(item)
-    at = 1
-    while at < len(lines) and _blank(lines[at]):
-        at += 1
+    at = skip_blank(lines, 1)
     m = CARRIED.fullmatch(lines[at]) if at < len(lines) else None
     if m is None:
         return None
-    at += 1
-    while at < len(lines) and _blank(lines[at]):
-        at += 1
-    opened = fence_open(lines[at]) if at < len(lines) else None
-    if opened is not None:
-        for end in range(at + 1, len(lines)):
-            if fence_close(lines[end], opened[0], opened[1]):
-                return m.group(1), lines[at + 1:end], lines[end + 1:]
-    return m.group(1), None, []
+    fence = fence_at(lines, skip_blank(lines, at + 1))
+    if fence is None:
+        return m.group(1), None, []
+    return m.group(1), fence[0], lines[fence[1]:]
+
+
+def _carry(item):
+    """How an item (its bytes) carries: None when it holds no carry claim, else
+    (sha, excerpt, rest) as carried_excerpt reads them. The excerpt is None when
+    the item is not in the carried form with that one claim, and the sha is None
+    too when it has no `carried from <sha40>` line in its place."""
+    lines = _lines(item)
+    marks = claims(lines)
+    if not marks:
+        return None
+    sha, excerpt, rest = carried_excerpt(item) or (None, None, [])
+    if len(marks) != 1 or not excerpt or excerpt[0] != lines[0]:
+        return sha, None, []
+    return sha, excerpt, rest
 
 
 def _entry(report, section, start, end, own):
     """(entry or None, carried-from sha or None) for one item."""
     kind, prefix = EVIDENCE[section]
-    carried = carried_excerpt(report[start:end])
-    if carried is not None:
-        sha, excerpt, rest = carried
-        heading = _lines(report[start:end])[0]
-        if (excerpt is None or len(excerpt) < 2 or excerpt[0] != heading
-                or not excerpt[-1].startswith(prefix)
-                or not all(_blank(ln) for ln in rest)):
+    carry = _carry(report[start:end])
+    if carry is not None:
+        sha, excerpt, rest = carry
+        # The excerpt is an entry, so it holds no claim of its own.
+        if (excerpt is None or len(excerpt) < 2 or not excerpt[-1].startswith(prefix)
+                or claims(excerpt) or not all(_blank(ln) for ln in rest)):
             return None, sha
         return b"\n".join(excerpt), sha
     if len(own) != 1:
@@ -352,6 +497,15 @@ def split_tests(payload):
     return [t.partition(b"::")[::2] for t in tests]
 
 
+def test_kind(path):
+    """b"bats" or b"py", the two kinds of test whose result lines the batched
+    run's block is read for (check's rule 8); None for any other path."""
+    for kind in (b"bats", b"py"):
+        if path.endswith(b"." + kind):
+            return kind
+    return None
+
+
 def clean_token(token):
     """A whitespace-split token, as the mention rule reads it.
 
@@ -383,8 +537,9 @@ def carriable(section, entry, ctx):
             or not lines[-1].startswith(prefix)):
         raise ValueError("not an entry of section %d" % section)
     payload = lines[-1][len(prefix):]
+    tests = split_tests(payload) if section == 1 else []
     if section == 1:
-        paths = [path for path, _name in split_tests(payload)]
+        paths = [path for path, _name in tests]
     else:
         paths = payload.split(b", ")
     for path in paths:
@@ -396,6 +551,11 @@ def carriable(section, entry, ctx):
             return "%s is in the issue directory" % _show(path)
         if path in ctx.changes:
             return "%s changed since %s" % (_show(path), ctx.from7)
+    for path, name in tests:
+        if test_kind(path) is None:
+            return "unknown test kind %s" % _show(path)
+        if not name:
+            return "no test name for %s" % _show(path)
 
     inner = lines[1:-1]
     if any(fence_open(ln) for ln in inner):
@@ -417,6 +577,174 @@ def carriable(section, entry, ctx):
             if section == 2 and path not in paths:
                 return "mentions %s, which fix files omits" % _show(path)
     return None
+
+
+# ---- the post-check ---------------------------------------------------------------
+
+def read_delta(data):
+    """The parts of a .preship-delta, version 1 (scripts/lib/preship-delta.sh)."""
+    head = data.split(b"\n", 7)
+    if len(head) != 8 or head[0] != b"preship-delta 1":
+        raise ValueError(".preship-delta is not version 1")
+    values = []
+    for key, line in zip((b"from", b"pin", b"base", b"report", b"carry", b"paths"),
+                         head[1:7]):
+        name, _space, value = line.partition(b" ")
+        if name != key or not value:
+            raise ValueError(".preship-delta is not version 1")
+        values.append(value)
+    from_sha, pin_sha, base, report, carry, paths = values
+    for key, sha in (("from", from_sha), ("pin", pin_sha)):
+        if SHA.fullmatch(sha.decode("ascii", "replace")) is None:
+            raise ValueError(".preship-delta's %s line names no commit" % key)
+    for key, count in (("carry", carry), ("paths", paths)):
+        if DIGITS.fullmatch(count) is None:
+            raise ValueError(".preship-delta's %s line holds no count" % key)
+    k, n = int(carry), int(paths)
+    rest = head[7].split(b"\n", k)
+    fields = rest[-1][:-1].split(b"\0")
+    if (len(rest) != k + 1 or not rest[-1].endswith(b"\0") or len(fields) <= n
+            or not fields[n].startswith(b"idir ")
+            or DIGITS.fullmatch(fields[n][5:]) is None
+            or len(fields) != n + 1 + int(fields[n][5:])):
+        raise ValueError(".preship-delta's lists do not match its counts")
+    return Delta(from_sha, pin_sha, base, report, rest[:k], fields[:n], fields[n + 1:])
+
+
+def read_summary(data):
+    """What check reads of preship_report_parse's output besides the items: the
+    verdict, why, pinned and model values (each field's first line; pinned and
+    model are - when absent) and {section number: (start, end)}."""
+    out = {"pinned": b"-", "model": b"-", "sections": {}}
+    seen = set()
+    for line in data.split(b"\n"):
+        key, _space, value = line.partition(b" ")
+        if key in (b"verdict", b"why", b"pinned", b"model"):
+            if key not in seen:
+                seen.add(key)
+                out[key.decode("ascii")] = value
+        elif key == b"section":
+            f = value.split(b" ")
+            if len(f) != 4:
+                raise ValueError("unreadable section record")
+            out["sections"].setdefault(int(f[0]), (int(f[2]), int(f[3])))
+    if "verdict" not in out:
+        raise ValueError("the records hold no verdict line")
+    return out
+
+
+def _label(item):
+    return _show(item.label)[:LABEL_MAX]
+
+
+def claim_outside(artifact, items):
+    """The number, from 1, of the artifact's first line that claims a carry
+    outside every item (and outside a fence), or None."""
+    at = 0
+    for start, end in sorted((i.start, i.end) for i in items) + [(len(artifact),) * 2]:
+        marks = claims(_lines(artifact[at:start]))
+        if marks:
+            return artifact[:at].count(b"\n") + marks[0] + 1
+        at = end
+    return None
+
+
+def batched_block(artifact, section, items):
+    """The lines of the batched run's block in the artifact, or None when it does
+    not have exactly one, above section 1's first item. section is that section's
+    (start, end). A block below an item is counted too: its lines may show a
+    carried test failing."""
+    start, end = section
+    first = min([item.start for item in items if item.section == 1] + [end])
+    lines = _lines(artifact[start:end])[1:]
+    marks = [at for at, line in unfenced(lines) if BATCHED.fullmatch(line)]
+    if len(marks) != 1 or marks[0] >= artifact[start:first].count(b"\n") - 1:
+        return None
+    fence = fence_at(lines, skip_blank(lines, marks[0] + 1))
+    return None if fence is None else fence[0]
+
+
+def passed(block, path, name):
+    """True when the batched run's block shows the test passing: at least one
+    result line of the test, and every one a plain pass. The path's kind is one
+    of test_kind's two (carriable has refused any other)."""
+    if test_kind(path) == b"bats":
+        result = rb"(not )?ok [0-9]+ " + re.escape(name) + rb"( # .*)?"
+        plain = rb"ok [0-9]+ " + re.escape(name)
+    else:
+        node = re.escape(path + b"::" + name)
+        result = node + rb" (PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)( .*)?"
+        plain = node + rb" PASSED( .*)?"
+    results = [line for line in block if re.fullmatch(result, line)]
+    return bool(results) and all(re.fullmatch(plain, line) for line in results)
+
+
+def check_artifact(artifact, artifact_records, bound, bound_records, ctx):
+    """Judge a delta run's artifact against the bound report (module docstring,
+    rules 2 to 8). Returns (True, (c, n, f, m)) or (False, the reason)."""
+    art = read_summary(artifact_records)
+    if art["verdict"] == b"unknown":
+        return False, "artifact: %s" % _show(art.get("why", b"unknown"))
+    for number in range(1, 6):
+        if number not in art["sections"]:
+            return False, "artifact: missing section %d" % number
+    for number in range(1, 6):
+        heading = artifact[art["sections"][number][0]:].split(b"\n", 1)[0]
+        if claim(heading):
+            return False, "artifact: section %d heading claims a carry" % number
+    items = read_items(artifact, artifact_records)
+    line = claim_outside(artifact, items)
+    if line is not None:
+        return False, "artifact: line %d claims a carry outside an item" % line
+    was = read_summary(bound_records)
+    if art["model"] != was["model"]:
+        return False, "model %s is not the bound report's %s" % (
+            _show(art["model"]), _show(was["model"]))
+
+    entries = [b for b in read_items(bound, bound_records) if b.entry is not None]
+    carried = []
+    for item in items:
+        carry = _carry(artifact[item.start:item.end])
+        if carry is None:
+            continue
+        sha, excerpt, _rest = carry
+        if excerpt is None:
+            return False, "%s: no closed excerpt" % _label(item)
+        carried.append((item, sha, b"\n".join(excerpt)))
+    stands = []
+    for item, _sha, excerpt in carried:
+        same = [b for b in entries if b.section == item.section and b.entry == excerpt]
+        if not same:
+            return False, "%s: excerpt is not a whole entry of section %d" % (
+                _label(item), item.section)
+        stands.append([b.carried_from or was["pinned"] for b in same])
+    for (item, sha, _excerpt), shas in zip(carried, stands):
+        if sha not in shas:
+            return False, "%s: carried from %s, not %s" % (
+                _label(item), _sha7(sha), _sha7(shas[0]))
+    for item, _sha, excerpt in carried:
+        reason = carriable(item.section, excerpt, ctx)
+        if reason is not None:
+            return False, "%s: %s" % (_label(item), reason)
+    criteria = [c for c in carried if c[0].section == 1]
+    if criteria:
+        block = batched_block(artifact, art["sections"][1], items)
+        if block is None:
+            return False, "no Batched carried tests block"
+        for item, _sha, excerpt in criteria:
+            payload = _lines(excerpt)[-1][len(EVIDENCE[1][1]):]
+            for path, name in split_tests(payload):
+                if not passed(block, path, name):
+                    return False, "%s: no passing line for %s" % (
+                        _label(item), _show(path + b"::" + name))
+
+    took = set(item.start for item, _sha, _excerpt in carried)
+    counts = []
+    for section in (1, 2):
+        mine = [i for i in items if i.section == section]
+        counts.append(sum(1 for i in mine if i.start in took))
+        counts.append(sum(1 for i in mine if i.start in took or i.entry is not None))
+    return True, tuple(counts)
 
 
 # ---- the command line -------------------------------------------------------------
@@ -463,18 +791,35 @@ def list_carriable(opts):
     return b"".join(out)
 
 
+def check(opts):
+    """The check entry: (exit code, the one stdout line)."""
+    delta = read_delta(_read(opts["delta"]))
+    ctx = Context(delta.from_sha, delta.pin_sha,
+                  nul_list(_read(opts["from-tree"]), "--from-tree"),
+                  nul_list(_read(opts["pin-tree"]), "--pin-tree"),
+                  delta.changes, delta.idir, os.fsencode(opts["prefix"]))
+    ok, said = check_artifact(_read(opts["artifact"]), _read(opts["artifact-records"]),
+                              _read(opts["report"]), _read(opts["records"]), ctx)
+    if ok:
+        return 0, b"delta carried %d/%d criteria, %d/%d findings\n" % said
+    return 3, CTL.sub(b"?", said.encode("utf-8", "replace")) + b"\n"
+
+
 def main(argv):
     try:
-        if argv[:1] != ["list"]:
+        if argv[:1] == ["list"]:
+            code, out = 0, list_carriable(_options(argv[1:], LIST_OPTIONS))
+        elif argv[:1] == ["check"]:
+            code, out = check(_options(argv[1:], CHECK_OPTIONS))
+        else:
             raise Usage()
-        out = list_carriable(_options(argv[1:], LIST_OPTIONS))
         sys.stdout.buffer.write(out)
         sys.stdout.buffer.flush()
-        return 0
+        return code
     except Usage:
         print(USAGE, file=sys.stderr)
         return 2
-    except Exception as e:  # noqa: BLE001 - any failure is "could not list"
+    except Exception as e:  # noqa: BLE001 - any failure is "could not list" or "could not check"
         print("preship-delta-check: %s: %s" % (type(e).__name__, e), file=sys.stderr)
         return 2
 

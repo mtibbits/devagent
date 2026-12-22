@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # scripts/lib/preship-delta.sh — #1241: delta-mode preship re-verification.
 #
-# This file holds the opt-in's read (preship_delta_enabled) and the mode decider
-# (preship_delta_mode, with the .preship-delta writer; its section is below).
+# This file holds the opt-in's read (preship_delta_enabled), the mode decider
+# (preship_delta_mode, with the .preship-delta writer; its section is below) and
+# the post-check of a delta run (preship_delta_check and preship_delta_archive;
+# the last section).
 # The opt-in is one key:
 #
 #   [project.<p>.preship] delta   a TOML boolean; true opts the project in.
@@ -214,6 +216,35 @@ _preship_delta_state() {
 # tree below it, or diff.relative, cannot shorten a listing to that directory.
 _preship_delta_git() { "$DEVAGENT_GIT" -C "$_PRESHIP_DELTA_TOP" "$@" 2>/dev/null; }
 
+# _preship_delta_tree <project> <Issue-N> — sets _PRESHIP_DELTA_TREE to the issue's
+# tree and _PRESHIP_DELTA_TOP to its top level. Returns 1, with why in
+# _PRESHIP_DELTA_WHY, when it cannot. active_tree_resolve dies on a recorded tree
+# that is not usable: the command substitution takes that exit.
+_preship_delta_tree() {
+  local rc=0
+  _PRESHIP_DELTA_TOP="" _PRESHIP_DELTA_WHY=""
+  _PRESHIP_DELTA_TREE="$(active_tree_resolve "$1" "$2" >/dev/null 2>&1 && printf '%s' "$ACTIVE_TREE_DIR")" || rc=$?
+  if [ "$rc" -ne 0 ] || [ -z "$_PRESHIP_DELTA_TREE" ]; then
+    _PRESHIP_DELTA_WHY="no usable tree"; return 1
+  fi
+  _PRESHIP_DELTA_TOP="$("$DEVAGENT_GIT" -C "$_PRESHIP_DELTA_TREE" rev-parse --show-toplevel 2>/dev/null)" || rc=$?
+  if [ "$rc" -ne 0 ] || [ -z "$_PRESHIP_DELTA_TOP" ]; then
+    _PRESHIP_DELTA_WHY="git rev-parse exited $rc"; return 1
+  fi
+}
+
+# _preship_delta_listings <from> <pin> <work> — writes the tracked paths of the two
+# commits, NUL-ended, to <work>/from-tree and <work>/pin-tree: the listings that
+# `list` and `check` judge with. Returns 1, with why in _PRESHIP_DELTA_WHY, when
+# git cannot.
+_preship_delta_listings() {
+  local rc=0
+  _PRESHIP_DELTA_WHY=""
+  { _preship_delta_git ls-tree -r -z --full-tree --name-only "$1" > "$3/from-tree" \
+      && _preship_delta_git ls-tree -r -z --full-tree --name-only "$2" > "$3/pin-tree"; } || rc=$?
+  [ "$rc" -eq 0 ] || { _PRESHIP_DELTA_WHY="git ls-tree exited $rc"; return 1; }
+}
+
 # _preship_delta_commit <rev> — sets _PRESHIP_DELTA_SHA to the full id of the
 # commit <rev> names and returns 0; returns 1 when it names none, with
 # _PRESHIP_DELTA_SHA_RC git's exit.
@@ -376,7 +407,7 @@ _preship_delta_write() {
 # preship_delta_mode's body: #1241's conditions in order, then the carry list
 # and the file. Returns 0 with the delta globals set, or 1 with the reason of the
 # first condition that does not hold or could not be checked.
-# shellcheck disable=SC2034,SC2154  # the PRESHIP_DELTA_* globals are the return channel; the MF_* and ACTIVE_TREE_DIR ones are set by the libs called here
+# shellcheck disable=SC2034,SC2154  # the PRESHIP_DELTA_* globals are the return channel; the MF_* ones are set by the libs called here
 _preship_delta_decide() {
   local project="$1" issue="$2" dir="${3%/}" scripts="$4"
   local rc=0 pin="" pin40="" by="" vh="" vh40="" tree="" st="" rel="" work=""
@@ -408,18 +439,10 @@ _preship_delta_decide() {
   _preship_delta_state "$project" verified_head "$issue"
   vh="$_PRESHIP_DELTA_VALUE"
   if [ -z "$vh" ]; then _preship_delta_full "no verified_head"; return 1; fi
-  # active_tree_resolve dies on a recorded tree that is not usable. The subshell
-  # takes that exit; the bare call that follows sets the globals.
-  if ! ( active_tree_resolve "$project" "$issue" ) >/dev/null 2>&1; then
-    _preship_delta_full "no usable tree"; return 1
+  if ! _preship_delta_tree "$project" "$issue"; then
+    _preship_delta_full "$_PRESHIP_DELTA_WHY"; return 1
   fi
-  active_tree_resolve "$project" "$issue"
-  tree="$ACTIVE_TREE_DIR"
-  rc=0
-  _PRESHIP_DELTA_TOP="$("$DEVAGENT_GIT" -C "$tree" rev-parse --show-toplevel 2>/dev/null)" || rc=$?
-  if [ "$rc" -ne 0 ] || [ -z "$_PRESHIP_DELTA_TOP" ]; then
-    _preship_delta_full "git rev-parse exited $rc"; return 1
-  fi
+  tree="$_PRESHIP_DELTA_TREE"
   if ! _preship_delta_commit "$vh"; then
     _preship_delta_full "verified_head ${vh:0:7} is not a commit"; return 1
   fi
@@ -556,10 +579,9 @@ _preship_delta_decide() {
   if [ "$rc" -ne 0 ]; then
     _preship_delta_full "cannot list carriable items (exit $rc)"; return 1
   fi
-  rc=0
-  { _preship_delta_git ls-tree -r -z --full-tree --name-only "$vh40" > "$work/from-tree" \
-      && _preship_delta_git ls-tree -r -z --full-tree --name-only "$pin40" > "$work/pin-tree"; } || rc=$?
-  if [ "$rc" -ne 0 ]; then _preship_delta_full "git ls-tree exited $rc"; return 1; fi
+  if ! _preship_delta_listings "$vh40" "$pin40" "$work"; then
+    _preship_delta_full "$_PRESHIP_DELTA_WHY"; return 1
+  fi
   if ! _preship_delta_idir "$dir" "$work/idir"; then
     _preship_delta_full "cannot list carriable items (exit 1)"; return 1
   fi
@@ -616,4 +638,164 @@ preship_delta_mode() {
   _preship_delta_decide "$@" || rc=$?
   [ -z "$_PRESHIP_DELTA_WORK" ] || rm -rf -- "$_PRESHIP_DELTA_WORK"
   return "$rc"
+}
+
+# ---- the post-check (#1241 Task 4) -----------------------------------------------
+#
+# preship_delta_check judges the report a delta run wrote, <issue-dir>/preship.md,
+# against the bound report and the .preship-delta that preship_delta_mode left.
+# scripts/preship-preflight.sh's `delta-check` is its one caller; it needs
+# config.sh, state.sh, active.sh and preship-report.sh sourced as well, and
+# DEVAGENT_GIT set. The rules and their reasons are preship-delta-check.py's
+# `check` (its docstring, rules 2 to 8); this side finds the bound report by the
+# file's hash (rule 1), runs the parser on both reports and takes the two
+# listings again, at the file's own two commits. Anything it cannot read or run
+# is a refusal, `could not check: <why>`, never an acceptance.
+
+# _preship_delta_refuse <reason> — the post-check's refusal. Sets
+# PRESHIP_DELTA_CHECK to refused and PRESHIP_DELTA_CHECK_LINE to <reason> on one
+# line (a control character becomes ?). Returns 0; the caller returns 1.
+# shellcheck disable=SC2034  # both are preship_delta_check's return channel
+_preship_delta_refuse() {
+  PRESHIP_DELTA_CHECK=refused
+  PRESHIP_DELTA_CHECK_LINE="${1//[[:cntrl:]]/?}"
+}
+
+# _preship_delta_hex <text> <length> — returns 0 iff <text> is <length> lowercase
+# hex digits.
+_preship_delta_hex() {
+  case "$1" in
+    ''|*[!0-9a-f]*) return 1 ;;
+  esac
+  [ "${#1}" -eq "$2" ]
+}
+
+# _preship_delta_header <file> — reads the five lines that open a .preship-delta,
+# version 1, into _PRESHIP_DELTA_H_FROM, _PIN and _REPORT (the two commits and
+# the bound report's sha256). Returns 1 when the file does not open with them.
+_preship_delta_header() {
+  local line="" n=0 ok=1
+  _PRESHIP_DELTA_H_FROM="" _PRESHIP_DELTA_H_PIN="" _PRESHIP_DELTA_H_REPORT=""
+  while [ "$n" -lt 5 ] && IFS= read -r line; do
+    n=$((n + 1))
+    case "$n:$line" in
+      1:"preship-delta 1") ;;
+      2:"from "*)   _PRESHIP_DELTA_H_FROM="${line#from }" ;;
+      3:"pin "*)    _PRESHIP_DELTA_H_PIN="${line#pin }" ;;
+      4:"base "*)   ;;
+      5:"report "*) _PRESHIP_DELTA_H_REPORT="${line#report }" ;;
+      *) ok=0 ;;
+    esac
+  done 2>/dev/null < "$1"
+  if [ "$ok" -ne 1 ] || [ "$n" -ne 5 ]; then return 1; fi
+  _preship_delta_hex "$_PRESHIP_DELTA_H_FROM" 40 || _preship_delta_hex "$_PRESHIP_DELTA_H_FROM" 64 || return 1
+  _preship_delta_hex "$_PRESHIP_DELTA_H_PIN" 40 || _preship_delta_hex "$_PRESHIP_DELTA_H_PIN" 64 || return 1
+  _preship_delta_hex "$_PRESHIP_DELTA_H_REPORT" 64
+}
+
+# _preship_delta_judge <project> <Issue-N> <issue-dir> — preship_delta_check's
+# body. Returns 0 with the acceptance set, or 1 with the first refusal.
+# shellcheck disable=SC2034  # the PRESHIP_DELTA_* globals are the return channel
+_preship_delta_judge() {
+  local project="$1" issue="$2" dir="${3%/}"
+  local stored="" artifact="" rel="" work="" rc=0 out="" err=""
+  stored="$dir/.preship-delta"
+  artifact="$dir/preship.md"
+
+  if ! _preship_delta_header "$stored"; then
+    _preship_delta_refuse "could not check: .preship-delta is not version 1"; return 1
+  fi
+
+  # Rule 1: the bound report is the file whose sha256 the decider stored.
+  rel="$(preship_report_locate "$dir" "$_PRESHIP_DELTA_H_REPORT" 2>/dev/null)" || rel=""
+  case "$rel" in
+    ''|*[[:cntrl:]]*) _preship_delta_refuse "no report matches the stored hash"; return 1 ;;
+  esac
+
+  work="$(mktemp -d "${TMPDIR:-/tmp}/preship-delta.XXXXXX" 2>/dev/null)" || work=""
+  if [ -z "$work" ]; then _preship_delta_refuse "could not check: no work directory"; return 1; fi
+  _PRESHIP_DELTA_WORK="$work"
+
+  preship_report_parse "$artifact" > "$work/artifact-records" 2>/dev/null || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    preship_report_parse "$dir/$rel" > "$work/records" 2>/dev/null || rc=$?
+  fi
+  if [ "$rc" -ne 0 ]; then
+    _preship_delta_refuse "could not check: preship_report_parse exited $rc"; return 1
+  fi
+
+  # The two listings, taken again at the file's two commits.
+  if ! _preship_delta_tree "$project" "$issue" \
+      || ! _preship_delta_listings "$_PRESHIP_DELTA_H_FROM" "$_PRESHIP_DELTA_H_PIN" "$work"; then
+    _preship_delta_refuse "could not check: $_PRESHIP_DELTA_WHY"; return 1
+  fi
+  _preship_delta_prefix "$_PRESHIP_DELTA_TOP" "$dir" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    _preship_delta_refuse "could not check: cannot place the issue directory (exit $rc)"; return 1
+  fi
+
+  # Rules 2 to 8. Exit 0 prints the acceptance and 3 the reason; any other exit
+  # (2 from the script, 127 with no python3) could not check.
+  out="$(python3 -I "$_PRESHIP_DELTA_LIB_DIR/preship-delta-check.py" check \
+    --delta "$stored" --artifact "$artifact" --artifact-records "$work/artifact-records" \
+    --report "$dir/$rel" --records "$work/records" \
+    --from-tree "$work/from-tree" --pin-tree "$work/pin-tree" \
+    --prefix "$_PRESHIP_DELTA_PREFIX" 2>"$work/check.err")" || rc=$?
+  out="${out//$'\r'/}"
+  case "$rc:$out" in
+    *$'\n'*) ;;
+    0:"delta carried "*)
+      PRESHIP_DELTA_CHECK=accepted
+      PRESHIP_DELTA_CHECK_LINE="${out//[[:cntrl:]]/?}"
+      return 0 ;;
+    3:?*) _preship_delta_refuse "$out"; return 1 ;;
+  esac
+  IFS= read -r err < "$work/check.err" 2>/dev/null || true
+  _preship_delta_show "$err"
+  PRESHIP_DELTA_CHECK_ERR="$_PRESHIP_DELTA_SHOWN"
+  _preship_delta_refuse "could not check: preship-delta-check.py exited $rc"
+  return 1
+}
+
+# preship_delta_check <project> <Issue-N> <issue-dir> — SETTER-GLOBAL: call it
+# bare, as `preship_delta_check … || true`. Sets
+#   PRESHIP_DELTA_CHECK       accepted | refused
+#   PRESHIP_DELTA_CHECK_LINE  accepted: `delta carried <c>/<n> criteria, <f>/<m>
+#                             findings`; refused: the reason, on one line
+#   PRESHIP_DELTA_CHECK_ERR   the first stderr line of a check script that
+#                             failed, else empty
+# Returns 0 on accepted and 1 on refused. It reads <issue-dir>/.preship-delta and
+# <issue-dir>/preship.md and writes nothing in the issue directory: the caller
+# archives a refused artifact (preship_delta_archive) and removes .preship-delta.
+# It never dies and prints nothing.
+# shellcheck disable=SC2034  # the PRESHIP_DELTA_CHECK* globals are the return channel
+preship_delta_check() {
+  local rc=0
+  PRESHIP_DELTA_CHECK=refused PRESHIP_DELTA_CHECK_LINE="" PRESHIP_DELTA_CHECK_ERR=""
+  _PRESHIP_DELTA_WORK="" _PRESHIP_DELTA_TOP="" _PRESHIP_DELTA_PREFIX=""
+  _preship_delta_judge "$@" || rc=$?
+  [ -z "$_PRESHIP_DELTA_WORK" ] || rm -rf -- "$_PRESHIP_DELTA_WORK"
+  return "$rc"
+}
+
+# preship_delta_archive <issue-dir> <date> — moves a refused
+# <issue-dir>/preship.md to analysis/rejected/<date>-preship-delta-refused<N>.md,
+# N the next number no file there has under any date (the reject archive's
+# numbering, scripts/redraft.sh). Returns 0, or 1 with the artifact where it was
+# when it cannot. Never dies, prints nothing.
+preship_delta_archive() {
+  local dir="${1%/}" day="$2" artifact="" rej="" f="" n=1 taken=1
+  artifact="$dir/preship.md"
+  rej="$dir/analysis/rejected"
+  mkdir -p -- "$rej" 2>/dev/null || return 1
+  while [ "$taken" -eq 1 ]; do
+    taken=0
+    for f in "$rej"/*-preship-delta-refused"$n".md; do
+      if [ -e "$f" ] || [ -L "$f" ]; then taken=1; n=$((n + 1)); break; fi
+    done
+  done
+  # mv -n never writes over a file that took the name meanwhile; it can leave the
+  # artifact and still exit 0, so the artifact's absence is the test.
+  mv -n -- "$artifact" "$rej/$day-preship-delta-refused$n.md" 2>/dev/null || return 1
+  [ ! -e "$artifact" ]
 }

@@ -260,12 +260,7 @@ fix files: src/other.sh'
     _passed
     _fix src/fix.sh
     _moved
-    local real
-    real="$(command -v python3)"
-    printf '%s\n' '#!/usr/bin/env bash' \
-        'case " $* " in *preship-delta-check.py*) exit 3 ;; esac' \
-        "exec '$real' \"\$@\"" > "$DEVAGENT_STUB_BIN/python3"
-    chmod +x "$DEVAGENT_STUB_BIN/python3"
+    _python3_stub 3
     _mode
     _full 'cannot list carriable items (exit 3)'
 }
