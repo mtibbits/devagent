@@ -41,6 +41,7 @@ declare -A POST_RULE=(
   [file]='--file and --review must name readable regular files'
   [posts-full]='no post number is left (9999 used)'
   [busy]='another session is sending this post'
+  [step-held]='the step has a live question; answer it first'
 )
 
 # _refuse <id> [<rule>]: the refusal line, exit 2. A rule given replaces the
@@ -236,6 +237,7 @@ _say() {
 LEAK_HELD="$(trust_exit_code leak-held)"
 HOST_CODE="$(trust_exit_code host)"
 QUARANTINE_CODE="$(trust_exit_code quarantine-refused)"
+TRY_LATER="$(trust_exit_code try-later)"
 errf="$_POST_TMPD/verb.err"
 
 _host() { uname -n; }
@@ -269,8 +271,182 @@ _hold_post() {
   [[ "${2:-0}" == 1 ]] || rm -f "$pending"
   _log_gate
   _log "post $nn held $token"
+  _ask "$cause"
+}
+
+# ---- the hold (C6, C7) ----------------------------------------------------------
+# _options <token>: the option ids of a cause, the recommended one first.
+_options() {
+  case "$1" in
+    names-hit) echo "recompose release drop" ;;
+    review-missing|review-stale|review-blocking) echo "recompose drop" ;;
+    unowned|push-mr|trust) echo "posted-by-hand drop" ;;
+    post-unconfirmed) echo "posted-by-hand resend drop" ;;
+    # denylist-missing, denylist-missing-unrecorded, denylist-empty,
+    # no-utf8-locale, tracker-unavailable, gate-error, cannot-run, and
+    # denylist-moved (#968 changes its row); a cause outside the vocabulary is
+    # a gate error.
+    *) echo "release drop" ;;
+  esac
+}
+
+# _option_text <id> <token>: the sentence of an option.
+_option_text() {
+  case "$1:$2" in
+    recompose:*) echo "Rewrite the text, review it afresh and post it as a new post; this post closes as superseded." ;;
+    release:names-hit) echo "Send this text as it is: only for a false positive, once the name is on a \`# public:\` line." ;;
+    release:denylist-moved) echo "Send this text as it is, once the denylist path is settled." ;;
+    release:*) echo "Send this text as it is, once the cause is fixed outside the text." ;;
+    posted-by-hand:post-unconfirmed) echo "The comment is on the tracker; the post closes as posted-by-hand." ;;
+    posted-by-hand:*) echo "You made the write yourself; the post closes as posted-by-hand." ;;
+    resend:*) echo "The comment is not on the tracker; send it once more." ;;
+    drop:*) echo "Do not post this text; the post closes as dropped." ;;
+  esac
+}
+
+# shellcheck disable=SC2016  # the backticks are the question's markdown
+# _question_text <cause>: the question file. The Impediment holds the cause and
+# the gate's detail, never a name; the Evidence names the post's text alone.
+_question_text() {
+  local token="${1%% *}" id rec=" (recommended)"
+  printf '## Question\n\nPost %s, a %s to %s, was not sent: %s. What should be done with it?\n\n' \
+    "$nn" "$kind" "$target" "$token"
+  printf '## Impediment\n\n'
+  case "$token" in
+    post-unconfirmed) printf 'The tracker may already hold this comment, and no URL was recorded: `%s`.\n\n' "$1" ;;
+    cannot-run) printf 'The %s backend cannot post this comment: `%s`.\n\n' "${backend:-configured}" "$1" ;;
+    *) printf 'The leak gate held the post: `%s`.\n\n' "$1" ;;
+  esac
+  printf '## Options\n\n'
+  for id in $(_options "$token"); do
+    printf -- '- `%s`%s %s\n' "$id" "$rec" "$(_option_text "$id" "$token")"
+    rec=""
+  done
+  printf '\n## Evidence\n\nposts/%s-%s.md\n' "$nn" "$kind"
+}
+
+# _live_question: 0 iff the step has a live question: its open blocking record
+# (a notify-only record never counts), or an unanswered question STUCK of the
+# step. Sets _LQ_NN (its number, or empty) and _LQ_PATH.
+_live_question() {
+  local rec stuck="$issue_dir/STUCK"
+  _LQ_NN="" _LQ_PATH=""
+  rec="$(question_open_record "$issue_dir" "$step")"
+  if [[ -n "$rec" ]]; then
+    _LQ_PATH="$rec" _LQ_NN="${rec##*/}"
+    _LQ_NN="${_LQ_NN%%-*}"
+    return 0
+  fi
+  if [[ "$(stuck_kind "$issue_dir")" == question ]] \
+     && [[ "$(question_step "$stuck" 2>/dev/null)" == "$step" ]] \
+     && ! question_answered "$stuck"; then
+    _LQ_PATH="$stuck"
+    _LQ_NN="$(question_number "$stuck" 2>/dev/null)" || _LQ_NN=""
+    return 0
+  fi
+  return 1
+}
+
+# _step_held: refuse to stage while the step has a live question (one live
+# question per step: hold.sh would rewrite it), naming the post held on it,
+# else the question.
+_step_held() {
+  local f n=""
+  _live_question || return 0
+  if [[ -n "$_LQ_NN" && -d "$posts_dir" ]]; then
+    for f in "$posts_dir"/*.state; do
+      [[ -f "$f" ]] || continue
+      if [[ "$(stuck_header_value "$f" State)" == held \
+            && "$(stuck_header_value "$f" Question)" == "$_LQ_NN" ]]; then
+        n="${f##*/}"; n="${n%%-*}"
+        break
+      fi
+    done
+  fi
+  if [[ -n "$n" ]]; then
+    _refuse step-held "post $n is held on question $_LQ_NN of step $step ($_LQ_PATH); answer it first"
+  fi
+  _refuse step-held "question ${_LQ_NN:-(unnumbered)} of step $step is unanswered ($_LQ_PATH); answer it first"
+}
+
+# _stuck_is_ours: 0 iff STUCK is an unanswered question STUCK of the step
+# whose `## Evidence` names this post's text. Sets _SQ_NN.
+_stuck_is_ours() {
+  local stuck="$issue_dir/STUCK"
+  _SQ_NN=""
+  [[ "$(stuck_kind "$issue_dir")" == question ]] || return 1
+  [[ "$(question_step "$stuck" 2>/dev/null)" == "$step" ]] || return 1
+  ! question_answered "$stuck" || return 1
+  question_body "$stuck" 2>/dev/null \
+    | awk '/^## Evidence$/ { on = 1; next } /^## / { on = 0 } on' \
+    | grep -qxF "posts/$nn-$kind.md" || return 1
+  _SQ_NN="$(question_number "$stuck" 2>/dev/null)" || return 1
+}
+
+# _ask_lines <record> <step>: the ASK block (next.sh's, less the line #1331
+# adds).
+_ask_lines() {
+  _say "ASK: $1"
+  _say "  No answer in the session: hold.sh $project $issue --step $2 --no-ask"
+}
+
+# _held_no_question [<rc>]: the post stays held with no question: say so, print
+# its line, and exit 1, or <rc> when it is a trust or quarantine code.
+_held_no_question() {
+  local rc="${1:-1}"
+  echo "post.sh: post $nn is held with no question" >&2
   _say "$nn held $token"
+  if (( rc == HOST_CODE || rc == TRY_LATER || rc == QUARANTINE_CODE )); then exit "$rc"; fi
   exit 1
+}
+
+# _ask <cause>: one operator question for the held post, through hold.sh.
+_ask() {
+  local cause="$1" qf out rc=0 rec qq
+  token="${cause%% *}"
+  # A live question that appeared after staging: hold.sh would rewrite it, so
+  # no question is written.
+  if _live_question; then
+    echo "post.sh: question ${_LQ_NN:-(unnumbered)} of step $step is live ($_LQ_PATH)" >&2
+    _held_no_question
+  fi
+  qf="$_POST_TMPD/question.md"
+  _question_text "$cause" > "$qf" || { echo "post.sh: cannot write the question" >&2; _held_no_question; }
+  out="$(bash "$PLUGIN_ROOT/scripts/hold.sh" "$project" "$issue" --step "$step" \
+    --reason "post $nn held: $token" --question-file "$qf")" || rc=$?
+  if (( rc == 3 )); then
+    rec="${out##*$'\n'}"
+    qq="${rec##*/}"; qq="${qq%%-*}"
+    _sidecar_write held "$cause" "$qq" || { echo "post.sh: cannot write $sidecar" >&2; exit 1; }
+    _say "$nn held $token"
+    _ask_lines "$rec" "$step"
+    exit 3
+  fi
+  if _stuck_is_ours; then
+    _sidecar_write held "$cause" "$_SQ_NN" || { echo "post.sh: cannot write $sidecar" >&2; exit 1; }
+    echo "post.sh: issue $issue is held on question $_SQ_NN ($issue_dir/STUCK)" >&2
+    _say "$nn held $token"
+    exit "$LEAK_HELD"
+  fi
+  echo "post.sh: hold.sh exited $rc and no question of this post was written" >&2
+  _held_no_question "$rc"
+}
+
+# _held_again: a held post sent again (C7): nothing is sent, asked or logged.
+_held_again() {
+  local cause qq qstep rec
+  cause="$(_sc Cause)" qq="$(_sc Question)" qstep="$(_sc Step)"
+  token="${cause%% *}"
+  [[ -n "$qq" ]] || _held_no_question
+  _say "$nn held $token"
+  rec="$issue_dir/questions/$qq-$qstep.md"
+  if [[ -f "$rec" && "$(stuck_header_value "$rec" Blocking)" != no ]] \
+     && [[ "$(question_state "$rec" 2>/dev/null)" == open ]]; then
+    _ask_lines "$rec" "$qstep"
+    exit 3
+  fi
+  echo "post.sh: issue $issue is held on question $qq" >&2
+  exit "$LEAK_HELD"
 }
 
 # _pending_check: a marker this post already has. Its sender alive on this
@@ -334,7 +510,7 @@ if [[ -n "$match" ]]; then
   st="$(_sc State)"
   case "$st" in
     posted|posted-by-hand|dropped) _say "$nn $st unchanged"; exit 0 ;;
-    held) _st="$(_sc Cause)"; _say "$nn held ${_st%% *}"; exit 1 ;;
+    held) _held_again ;;
     staged)
       _pending_check
       cp -- "$review" "$staged_record" || { echo "post.sh: cannot copy $review" >&2; exit 1; }
@@ -343,6 +519,7 @@ if [[ -n "$match" ]]; then
       ;;
   esac
 else
+  _step_held
   _stage
 fi
 _send

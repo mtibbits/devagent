@@ -258,7 +258,7 @@ _dead_pid() { sleep 0 & local p=$!; wait "$p"; printf '%s\n' "$p"; }
     post_reset
     _backend "$b"
     post_send
-    [ "$output" = "01 held cannot-run" ] || { echo "$b: rc=$status out=$output err=$stderr" >&2; false; }
+    [ "${output%%$'\n'*}" = "01 held cannot-run" ] || { echo "$b: rc=$status out=$output err=$stderr" >&2; false; }
     [ "$(post_state 01 State)" = held ]
     [ "$(post_state 01 Cause)" = cannot-run ]
     [ ! -e "$D/posts/01-comment.pending" ]
@@ -270,7 +270,7 @@ _dead_pid() { sleep 0 & local p=$!; wait "$p"; printf '%s\n' "$p"; }
 @test "post: a gh that records the comment and then fails holds post-unconfirmed" {
   echo 1 > "$GH_STUB_GATE_DIR/comment.rc"
   post_send
-  [ "$output" = "01 held post-unconfirmed" ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "${output%%$'\n'*}" = "01 held post-unconfirmed" ] || { echo "rc=$status: $stderr" >&2; false; }
   [ "$(post_state 01 Cause)" = post-unconfirmed ]
   [ -e "$D/posts/01-comment.pending" ]
   [ "$(post_posts)" -eq 1 ]
@@ -278,7 +278,7 @@ _dead_pid() { sleep 0 & local p=$!; wait "$p"; printf '%s\n' "$p"; }
   post_reset
   echo '{"id": 1}' > "$GH_STUB_GATE_DIR/comment.json"
   post_send
-  [ "$output" = "01 held post-unconfirmed" ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "${output%%$'\n'*}" = "01 held post-unconfirmed" ] || { echo "rc=$status: $stderr" >&2; false; }
   [ -e "$D/posts/01-comment.pending" ]
   [ "$(post_posts)" -eq 1 ]
 }
@@ -295,7 +295,7 @@ _dead_pid() { sleep 0 & local p=$!; wait "$p"; printf '%s\n' "$p"; }
   post_reset
   _stub_verb 'exit 2'
   _tree_send
-  [ "$output" = "01 held cannot-run" ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "${output%%$'\n'*}" = "01 held cannot-run" ] || { echo "rc=$status: $stderr" >&2; false; }
   [ ! -e "$D/posts/01-comment.pending" ]
   # the verb exits 9: the post stays staged and post.sh exits 9
   post_reset
@@ -312,7 +312,7 @@ _dead_pid() { sleep 0 & local p=$!; wait "$p"; printf '%s\n' "$p"; }
   _seed 01 staged
   printf 'pid %s\nhost %s\n' "$(_dead_pid)" "$(uname -n)" > "$D/posts/01-comment.pending"
   post_send
-  [ "$output" = "01 held post-unconfirmed" ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "${output%%$'\n'*}" = "01 held post-unconfirmed" ] || { echo "rc=$status: $stderr" >&2; false; }
   [ "$(post_state 01 Cause)" = post-unconfirmed ]
   [ -e "$D/posts/01-comment.pending" ]
   [ "$(pg_gh_calls)" -eq 0 ]
@@ -333,7 +333,7 @@ _dead_pid() { sleep 0 & local p=$!; wait "$p"; printf '%s\n' "$p"; }
   # the same marker with a dead pid holds
   printf 'pid %s\nhost %s\n' "$(_dead_pid)" "$(uname -n)" > "$D/posts/01-comment.pending"
   post_send
-  [ "$output" = "01 held post-unconfirmed" ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "${output%%$'\n'*}" = "01 held post-unconfirmed" ] || { echo "rc=$status: $stderr" >&2; false; }
   [ "$(pg_gh_calls)" -eq 0 ]
 }
 
@@ -344,4 +344,292 @@ _dead_pid() { sleep 0 & local p=$!; wait "$p"; printf '%s\n' "$p"; }
   grep -qE '^- [0-9-]+ [0-9:]+  improve: post 01 post-gate: names hold names-hit hits=1 lines=3$' "$CK"
   grep -qE '^- [0-9-]+ [0-9:]+  improve: post 01 held names-hit$' "$CK"
   post_clean
+}
+
+# _events <event>: the notifications file's lines with that event.
+_events() {
+  python3 -c 'import json, sys
+n = 0
+try:
+    for l in open(sys.argv[1], encoding="utf-8"):
+        if l.strip() and json.loads(l).get("event") == sys.argv[2]:
+            n += 1
+except (FileNotFoundError, IsADirectoryError):
+    pass
+print(n)' "$PG_NOTIFY" "$1"
+}
+
+# _ids <question file>: its option ids in order, the recommended one marked *.
+_ids() {
+  sed -nE 's/^- `([a-z0-9-]+)`( \(recommended\))? .*$/\1\2/p' "$1" \
+    | sed 's/ (recommended)/*/' | tr '\n' ' ' | sed 's/ $//'
+}
+
+# _fresh: every knob of the options loop back to the fixture's.
+_fresh() {
+  post_reset
+  unset PG_ALPHA_PUSH PG_EXTRA
+  pg_config
+  printf '%s\n' '# the fixture denylist' "$PG_SENTINEL" > "$PG_LIST"
+  rm -f "$PG_RECORDED"
+  rm -rf "$HOME/.config/devagent"
+  printf '%s\n' '{"name":"widgets","owner":{"login":"acme","id":1001}}' > "$GH_STUB_GATE_DIR/repo.json"
+  pg_post
+  pg_record
+  TREE=""
+}
+
+@test "post: each cause offers its options" {
+  local cause want proj
+  local -A ids=(
+    [names-hit]='recompose* release drop'
+    [review-missing]='recompose* drop' [review-stale]='recompose* drop' [review-blocking]='recompose* drop'
+    [denylist-missing]='release* drop' [denylist-missing-unrecorded]='release* drop'
+    [denylist-empty]='release* drop' [no-utf8-locale]='release* drop'
+    [tracker-unavailable]='release* drop' [gate-error]='release* drop' [cannot-run]='release* drop'
+    [denylist-moved]='release* drop'
+    [unowned]='posted-by-hand* drop' [push-mr]='posted-by-hand* drop' [trust]='posted-by-hand* drop'
+    [post-unconfirmed]='posted-by-hand* resend drop'
+  )
+  # the stub verb's hold lines, in the contract's form.
+  local -A line=(
+    [review-missing]='post-gate: review hold review-missing'
+    [denylist-missing-unrecorded]='post-gate: names hold denylist-missing-unrecorded'
+    [no-utf8-locale]='post-gate: names hold no-utf8-locale'
+    [tracker-unavailable]='post-gate: tracker hold tracker-unavailable'
+    [gate-error]='post-gate: names hold gate-error scan-failed'
+    [denylist-moved]='post-gate: names hold denylist-moved'
+  )
+  [ "${#ids[@]}" -eq 16 ]
+  for cause in "${!ids[@]}"; do
+    _fresh
+    proj=alpha
+    case "$cause" in
+      names-hit) printf '%s\n' "$PG_CANARY marker" '' "A note on $PG_SENTINEL here." > "$POST"; pg_record ;;
+      review-stale) printf 'Another text.\n' > "$BATS_TEST_TMPDIR/other.md"; pg_record "$BATS_TEST_TMPDIR/other.md" ;;
+      review-blocking) pg_record "$POST" "$RECORD" 1 ;;
+      unowned) printf '%s\n' '{"name":"widgets","owner":{"login":"acme","id":2002}}' > "$GH_STUB_GATE_DIR/repo.json" ;;
+      push-mr) PG_ALPHA_PUSH=false pg_config ;;
+      trust)
+        # beta, out of scope (its own tracker is unscoped), names the scoped repo.
+        trust_fixture_policy "$HOME/.config/devagent/trust"
+        PG_EXTRA=$'[project.beta.permissions]\npush_mr = true\n\n[project.beta.issue_source]\nbackend = "github"\nrepo = "acme/gadgets"' pg_config
+        mkdir -p "$BATS_TEST_TMPDIR/devDoc/beta/Issue-7" "$BATS_TEST_TMPDIR/src/beta"
+        cp "$CK" "$BATS_TEST_TMPDIR/devDoc/beta/Issue-7/checklist.md"
+        proj=beta ;;
+      denylist-missing) pg_resolved "$PG_LIST" > "$PG_RECORDED"; rm "$PG_LIST" ;;
+      denylist-empty) : > "$PG_LIST" ;;
+      cannot-run) _stub_verb 'exit 2' ;;
+      post-unconfirmed) _stub_verb 'exit 1' ;;
+      *) _stub_verb "echo '${line[$cause]}' >&2; exit $(pg_held)" ;;
+    esac
+    pg_run "${TREE:-$PLUGIN_ROOT}/scripts/post.sh" "$proj" Issue-7 --kind comment --target "$POST_TARGET" \
+      --file "$POST" --review "$RECORD"
+    [ "$status" -eq 3 ] || { echo "$cause: rc=$status out=$output err=$stderr" >&2; false; }
+    [ "${output%%$'\n'*}" = "01 held $cause" ] || { echo "$cause: $output" >&2; false; }
+    want="$BATS_TEST_TMPDIR/devDoc/$proj/Issue-7/questions/01-improve.md"
+    [ "$(_ids "$want")" = "${ids[$cause]}" ] || { echo "$cause: got $(_ids "$want")" >&2; false; }
+    grep -qxF 'posts/01-comment.md' "$want"
+    rm -rf "$BATS_TEST_TMPDIR/devDoc/beta" "$TREE"
+  done
+}
+
+@test "post: under a policy in scope a comment holds and is not written" {
+  trust_fixture_policy "$HOME/.config/devagent/trust" 'scopes = ["github:github.com/acme/widgets"]' \
+    'worker_identities = ["github:1001"]' "$TRUST_FIXTURE_QUARANTINE"
+  PG_ALPHA_PUSH=$'true\ntransition_issue = true' pg_config
+  trust_fixture_quarantine_shim
+  post_send
+  [ "$status" -eq 3 ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "${output%%$'\n'*}" = "01 held trust" ]
+  [ "$(post_state 01 Cause)" = trust ]
+  [ "$(post_posts)" -eq 0 ]
+}
+
+@test "post: a hold whose notification line fails still binds its question" {
+  pg_resolved "$PG_LIST" > "$PG_RECORDED"
+  mkdir -p "$PG_NOTIFY"
+  _hit
+  DEVAGENT_UNATTENDED=1 post_send
+  [ "$status" -eq "$(pg_held)" ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ -f "$D/STUCK" ]
+  [ "$(post_state 01 Question)" = "$(question_number_of "$D/STUCK")" ]
+  [ -n "$(post_state 01 Question)" ]
+}
+
+# _crash: post.sh run by a launcher that records its pid, with a gh wrapper
+# that runs the stub and then kills post.sh once a comment is recorded.
+_crash() {
+  local w="$BATS_TEST_TMPDIR/wrap"
+  mkdir -p "$w"
+  printf '%s\n' '#!/usr/bin/env bash' \
+    "\"$STUB_BIN/gh\" \"\$@\"; rc=\$?" \
+    "if [ -e \"$GH_STUB_GATE_DIR/comment.posts\" ]; then kill -9 \"\$(cat \"$BATS_TEST_TMPDIR/post.pid\")\"; fi" \
+    'exit "$rc"' > "$w/gh"
+  chmod +x "$w/gh"
+  run --separate-stderr env PATH="$w:$PATH" bash -c 'echo "$$" > "$0"; exec "$@"' \
+    "$BATS_TEST_TMPDIR/post.pid" "$POST_SH" alpha Issue-7 --kind comment --target "$POST_TARGET" \
+    --file "$POST" --review "$RECORD"
+  [ "$status" -eq 137 ] || { echo "crash: rc=$status: $stderr" >&2; return 1; }
+  [ -e "$D/posts/01-comment.pending" ]
+  [ -z "$(post_state 01 Url)" ]
+  [ "$(post_state 01 State)" = staged ]
+}
+
+@test "post: a crash after the write holds post-unconfirmed and is not sent again" {
+  _crash
+  post_send
+  [ "$status" -eq 3 ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "${output%%$'\n'*}" = "01 held post-unconfirmed" ]
+  [ "$(_ids "$D/questions/01-improve.md")" = 'posted-by-hand* resend drop' ]
+  [ "$(post_posts)" -eq 1 ]
+  [ "$(find "$D/questions" -name '*.md' | wc -l | tr -d ' ')" -eq 1 ]
+  # unattended, from the same crash
+  post_reset
+  _crash
+  DEVAGENT_UNATTENDED=1 post_send
+  [ "$status" -eq "$(pg_held)" ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "$(_ids "$D/STUCK")" = 'posted-by-hand* resend drop' ]
+  [ "$(post_posts)" -eq 1 ]
+  [ "$(_events hold)" -eq 1 ]
+}
+
+@test "post: a second post of the step is refused while the first is held on a live question" {
+  local mode
+  for mode in interactive unattended; do
+    post_reset
+    _hit
+    if [ "$mode" = unattended ]; then DEVAGENT_UNATTENDED=1 post_send; else post_send; fi
+    [ "$(post_state 01 State)" = held ]
+    pg_post "$BATS_TEST_TMPDIR/second.md"
+    printf 'A second comment.\n' >> "$BATS_TEST_TMPDIR/second.md"
+    pg_record "$BATS_TEST_TMPDIR/second.md" "$BATS_TEST_TMPDIR/second.review.md"
+    if [ "$mode" = unattended ]; then export DEVAGENT_UNATTENDED=1; fi
+    pg_run "$POST_SH" alpha Issue-7 --kind comment --target "$POST_TARGET" \
+      --file "$BATS_TEST_TMPDIR/second.md" --review "$BATS_TEST_TMPDIR/second.review.md"
+    unset DEVAGENT_UNATTENDED
+    _refused step-held || { echo "$mode" >&2; false; }
+    [[ "$stderr" == *"post 01"* ]]
+    [ ! -e "$D/posts/02-comment.state" ]
+  done
+}
+
+@test "post: a post is refused while the step's own question is unanswered" {
+  local before
+  _q "$BATS_TEST_TMPDIR/q.md"
+  run --separate-stderr "$PLUGIN_ROOT/scripts/hold.sh" alpha Issue-7 --step improve --reason r \
+    --question-file "$BATS_TEST_TMPDIR/q.md"
+  [ "$status" -eq 3 ]
+  before="$(sha256sum "$D/questions/01-improve.md")"
+  post_send
+  _refused step-held
+  [[ "$stderr" == *"question 01"* ]]
+  [ "$(sha256sum "$D/questions/01-improve.md")" = "$before" ]
+  [ ! -e "$D/posts" ]
+  # the same question as a STUCK
+  post_reset
+  DEVAGENT_UNATTENDED=1 run --separate-stderr "$PLUGIN_ROOT/scripts/hold.sh" alpha Issue-7 --step improve \
+    --reason r --question-file "$BATS_TEST_TMPDIR/q.md"
+  [ "$status" -eq 0 ]
+  before="$(sha256sum "$D/STUCK")"
+  DEVAGENT_UNATTENDED=1 post_send
+  _refused step-held
+  [[ "$stderr" == *"question 01"* ]]
+  [ "$(sha256sum "$D/STUCK")" = "$before" ]
+  [ ! -e "$D/posts" ]
+}
+
+# _qfiles: the question files' names and checksums.
+_qfiles() { find "$D" -maxdepth 2 \( -name STUCK -o -path '*/questions/*.md' \) -exec sha256sum {} + | sort; }
+
+@test "post: the same text held again reports the hold and asks nothing new" {
+  local before
+  _hit
+  post_send
+  [ "$status" -eq 3 ]
+  before="$(_qfiles)"
+  post_send
+  [ "$status" -eq 3 ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "$output" = "01 held names-hit
+ASK: $D/questions/01-improve.md
+  No answer in the session: hold.sh alpha Issue-7 --step improve --no-ask" ]
+  [ "$(_qfiles)" = "$before" ]
+  # once the answer is recorded: leak-held, and nothing is sent.
+  run --separate-stderr post_answer 01 drop
+  [ "$status" -eq 0 ] || { echo "answer: rc=$status: $stderr" >&2; false; }
+  post_send
+  [ "$status" -eq "$(pg_held)" ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "$output" = "01 held names-hit" ]
+  [ "$(post_posts)" -eq 0 ]
+  # unattended
+  post_reset
+  DEVAGENT_UNATTENDED=1 post_send
+  [ "$status" -eq "$(pg_held)" ]
+  before="$(_qfiles)"
+  DEVAGENT_UNATTENDED=1 post_send
+  [ "$status" -eq "$(pg_held)" ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "$output" = "01 held names-hit" ]
+  [ "$(_qfiles)" = "$before" ]
+  [ "$(_events hold)" -eq 1 ]
+  # a post held with no question
+  post_reset
+  _seed 01 held
+  printf '%-13s%s\n' Cause: 'names-hit hits=1 lines=3' >> "$D/posts/01-comment.state"
+  post_send
+  [ "$status" -eq 1 ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "$output" = "01 held names-hit" ]
+  [ ! -e "$D/questions" ]
+}
+
+@test "post: a failed hold leaves the post held with no question" {
+  printf 'Step:        2 draft\nReason:      fixture\n' > "$D/STUCK"
+  _hit
+  post_send
+  [ "$status" -eq 1 ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "$output" = "01 held names-hit" ]
+  [ "$(post_state 01 State)" = held ]
+  [ -z "$(post_state 01 Question)" ]
+  [[ "$stderr" == *"held with no question"* ]]
+  post_send
+  [ "$status" -eq 1 ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "$output" = "01 held names-hit" ]
+}
+
+@test "post: a STUCK that is not this post's is never bound" {
+  _question_stuck improve 5
+  sed -i 's/toy/alpha/g' "$D/STUCK"
+  printf '\n## Answer\n\nOption:      a\n' >> "$D/STUCK"
+  local before
+  before="$(sha256sum "$D/STUCK")"
+  _hit
+  DEVAGENT_UNATTENDED=1 post_send
+  [ "$status" -eq 1 ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "$(post_state 01 State)" = held ]
+  [ -z "$(post_state 01 Question)" ]
+  [ "$(sha256sum "$D/STUCK")" = "$before" ]
+}
+
+@test "post: the printed no-answer line turns the ask into a hold" {
+  _hit
+  post_send
+  [ "$status" -eq 3 ]
+  local cmd
+  cmd="$(sed -n 's/^  No answer in the session: //p' <<<"$output")"
+  [ "$cmd" = "hold.sh alpha Issue-7 --step improve --no-ask" ]
+  # shellcheck disable=SC2086  # the printed line's words
+  run --separate-stderr "$PLUGIN_ROOT/scripts/"$cmd
+  [ "$status" -eq 0 ] || { echo "hold: rc=$status: $stderr" >&2; false; }
+  [ -f "$D/STUCK" ]
+  post_send
+  [ "$status" -eq "$(pg_held)" ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "$output" = "01 held names-hit" ]
+  [ "$(post_state 01 Question)" = 01 ]
+  [ "$(question_number_of "$D/STUCK")" = 01 ]
+}
+
+@test "post: the default-path canary trips a run that reads it" {
+  PG_PATHS=none pg_config
+  post_send
+  [ "${output%%$'\n'*}" = "01 held names-hit" ] || { echo "rc=$status: $output $stderr" >&2; false; }
+  [ "$(post_state 01 Cause)" = "names-hit hits=1 lines=1" ]
 }

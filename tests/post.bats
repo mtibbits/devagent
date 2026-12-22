@@ -73,3 +73,63 @@ improve: post 01 posted $POST_URL" ]
   [ "$(for i in 01 02 03 04 05 06 07 08; do post_state "$i" Sha256; done | sort -u | wc -l | tr -d ' ')" -eq 8 ]
   [ "$(post_posts)" -eq 8 ]
 }
+
+# _hit: a fixture post whose line 3 holds the fixture denylist's entry, and its
+# record.
+_hit() {
+  printf '%s\n' "$PG_CANARY marker" '' "A note on $PG_SENTINEL here." > "$POST"
+  pg_record
+}
+
+# _events <event>: the notifications file's lines with that event.
+_events() {
+  python3 -c 'import json, sys
+n = 0
+try:
+    for l in open(sys.argv[1], encoding="utf-8"):
+        if l.strip() and json.loads(l).get("event") == sys.argv[2]:
+            n += 1
+except FileNotFoundError:
+    pass
+print(n)' "$PG_NOTIFY" "$1"
+}
+
+# _options_of <file>: the option lines of a question file.
+_options_of() { grep -E '^- `' "$1"; }
+
+@test "post: unattended, a denylisted name holds on a question STUCK" {
+  _hit
+  DEVAGENT_UNATTENDED=1 post_send
+  [ "$status" -eq "$(pg_held)" ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "$output" = "01 held names-hit" ]
+  [ "$( _lib; stuck_kind "$D" )" = question ]
+  grep -qE '^- \[\?\]  5\. improve$' "$CK"
+  [ "$(_events hold)" -eq 1 ]
+  grep -qE '^- [0-9-]+ [0-9:]+  improve: post 01 post-gate: names hold names-hit hits=1 lines=3$' "$CK"
+  [ "$(post_state 01 Cause)" = "names-hit hits=1 lines=3" ]
+  sed -n '/^## Impediment$/,/^## Options$/p' "$D/STUCK" | grep -q 'hits=1 lines=3'
+  [ "$(post_state 01 Question)" = "$(question_number_of "$D/STUCK")" ]
+  [[ "$stderr" == *"held on question $(post_state 01 Question)"* ]]
+  post_clean
+  [ "$(post_posts)" -eq 0 ]
+}
+
+@test "post: interactive, the refusal asks in the session" {
+  _hit
+  post_send
+  [ "$status" -eq 3 ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "$output" = "01 held names-hit
+ASK: $D/questions/01-improve.md
+  No answer in the session: hold.sh alpha Issue-7 --step improve --no-ask" ]
+  [ ! -e "$D/STUCK" ]
+  [ "$(_parks)" -eq 0 ]
+  [ "$(post_state 01 Question)" = 01 ]
+  local asked
+  asked="$(_options_of "$D/questions/01-improve.md")"
+  # the same refusal, unattended: the STUCK carries the same options.
+  post_reset
+  DEVAGENT_UNATTENDED=1 post_send
+  [ "$status" -eq "$(pg_held)" ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "$(_options_of "$D/STUCK")" = "$asked" ]
+  post_clean
+}
