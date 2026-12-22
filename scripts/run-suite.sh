@@ -25,8 +25,8 @@
 #               no override: nothing sets, suppresses or edits this line.)
 # On the framework lines, `(none)` means the framework is ABSENT from the measured tree
 # and `(error)` means its tests exist but were not MEASURED: pytest could not be run, or
-# it exited 0 and named no test outcome (#709). A suite that ran and had nothing to
-# count — all skipped, or nothing collected — records a truthful 0/0. preship-evidence.sh treats
+# it printed no summary line that names a test outcome (#709). A suite that ran and had
+# nothing to count — all skipped, or nothing collected — records a truthful 0/0. preship-evidence.sh treats
 # those differently and refuses to ship on `(error)` (#466). bats has no `(error)` state
 # by construction: a bats run with no `1..N` plan line dies below rather than reaching
 # the artifact, so the asymmetry is deliberate.
@@ -817,7 +817,7 @@ if $has_pytest; then
     _suite_runs_pytest="(error)"
     # The refusals downstream blame the interpreter first; name this cause where it happens.
     # On exit 1, only when pytest printed something: a missing module writes to stderr alone.
-    if [ "$prc" -eq 0 ] || { [ "$prc" -eq 1 ] && [ -n "$pout" ]; }; then
+    if [ -z "$summary" ] && { [ "$prc" -eq 0 ] || { [ "$prc" -eq 1 ] && [ -n "$pout" ]; }; }; then
       warn "run-suite: pytest exited $prc but printed no summary line that names a test outcome, so the suite was not measured (#709). Look in the project's addopts and in PYTEST_ADDOPTS for --co, --setup-plan, -p no:terminal, or a plugin that replaces the summary line (--force-sugar). To drop the project's addopts for this run, set PYTEST_ADDOPTS = \"-o addopts=\" in [project.<name>.suite_env] (README, #709)."
     fi
   fi

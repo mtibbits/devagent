@@ -807,9 +807,10 @@ A suite that RAN and had nothing to count is a different thing and stays shippab
 tests skipped, or nothing collected, records a truthful `pytest: 0 passed, 0 failed`.
 `(error)` means *not measured*, never *ran and found nothing*: pytest could not run, or it
 printed no summary line that names a test outcome, as with `--co`, `-p no:terminal` or
-pytest-sugar's `--force-sugar` in the project's `addopts` (#709). For the second case, set `PYTEST_ADDOPTS = "-o addopts="` in
-`[project.<name>.suite_env]`: it drops the project's `addopts` for the evidence run. It
-drops all of them, so restate after it any flag that selects tests (`-m`, `--ignore`).
+pytest-sugar's `--force-sugar` in the project's `addopts` (#709). For the second case, set
+`PYTEST_ADDOPTS = "-o addopts="` in `[project.<name>.suite_env]`: it drops the project's
+`addopts` for the evidence run. It drops all of them, so restate after it any flag that
+selects tests (`-m`, `--ignore`).
 Only the `.venv/` spelling is searched, so for any other layout — `venv/`,
 `.venv/Scripts/`, conda, uv, pyenv, or a linked worktree, where an untracked virtualenv
 never travels — point `DEVAGENT_PYTEST_PYTHON` at the interpreter instead:

@@ -861,11 +861,15 @@ _records_709() {
     _stub_python3_pytest_rc "$(printf '%s\n' 'Results (0.08s):' '       3 passed' '       1 failed')" 1
     _records_709 'pytest: (error)'
     [[ "$output" == *"pytest exited 1"*"no summary line that names a test outcome"* ]]
-    # A missing module prints nothing on stdout: that one is the interpreter's fault.
-    rm -f "$DEVDOC_DIR/Issue-1/analysis/"*-suite-count.txt
-    _stub_python3_pytest_rc "" 1
-    _records_709 'pytest: (error)'
-    [[ "$output" != *"names a test outcome"* ]]
+    # No warning for a missing module, which prints nothing on stdout, nor when the line
+    # does name an outcome and something else set the exit code (a coverage gate).
+    local out
+    for out in "" "1 skipped in 0.01s"; do
+        rm -f "$DEVDOC_DIR/Issue-1/analysis/"*-suite-count.txt
+        _stub_python3_pytest_rc "$out" 1
+        _records_709 'pytest: (error)'
+        [[ "$output" != *"names a test outcome"* ]]
+    done
 }
 
 # --- #593: suite_jobs → bats --jobs N (test FILES in parallel, tests in a file in order) ---
