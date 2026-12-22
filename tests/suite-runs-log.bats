@@ -53,6 +53,31 @@ _assert_lines() {
     [ "$(wc -l < "$log")" -eq "$n" ]
     [ "$(grep -cE "$LOG_RE" "$log")" -eq "$n" ]
 }
+alive() {      # <pid>: the process exists and is not a zombie
+    local s=""
+    kill -0 "$1" 2>/dev/null || return 1
+    if [ -r "/proc/$1/stat" ]; then read -r s < "/proc/$1/stat" || true; fi
+    s="${s##*) }"
+    [ "${s%% *}" != Z ]
+}
+# #1317: with the slot off a TERM-stopped run-suite returns before its long-run.sh
+# wrapper has ended (run-suite.sh header, "SUITE SLOT"), and the wrapper's pump and
+# `end` line write under watchdog/logs once the suite ends. Wait, by elapsed time, until
+# the wrapper named in its own log (logs/no-session.<epoch>-<pid>.log) is gone (a zombie
+# counts as gone), then pin that it closed its log.
+_wait_wrapper_gone() {
+    local f rid wpid deadline=$(( EPOCHSECONDS + 15 ))
+    f="$(compgen -G "$HOME/.claude/devagent/state/watchdog/logs/no-session.*.log")"
+    [ "$(printf '%s\n' "$f" | wc -l)" -eq 1 ]   # one run, one log
+    rid="${f##*/no-session.}"; rid="${rid%.log}"; wpid="${rid#*-}"
+    [[ "$wpid" =~ ^[1-9][0-9]*$ ]]
+    while alive "$wpid"; do
+        [ "$EPOCHSECONDS" -lt "$deadline" ] \
+            || { echo "#1317: wrapper $wpid still running after 15 s" >&2; return 1; }
+        sleep 0.1
+    done
+    tail -n1 "$f" | grep -qE "^\[long-run\] end [0-9TZ:-]+ run=$rid rc=(0|[1-9][0-9]*)\$"
+}
 
 @test "#1265 log: green run appends one green line" {
     _stub_bats '1..2' 'ok 1 a' 'ok 2 b'
@@ -195,6 +220,11 @@ _assert_lines() {
     [ -e "$DEVAGENT_TMP/started" ]
     kill -TERM "$pid"
     st=0; wait "$pid" || st=$?
+    # #1317: the stub prints nothing more, so nothing else ends the suite; stop it, then wait
+    # for its wrapper's last write before teardown removes the home.
+    kill "$(cat "$DEVAGENT_TMP/stub.pid")"
+    rm -f "$DEVAGENT_TMP/stub.pid"   # teardown then signals no reused pid
+    _wait_wrapper_gone
     [ "$st" -eq 143 ]
     _assert_lines 1
     grep -q ' bats=(incomplete) pytest=(none) outcome=aborted ' "$(_log)"
@@ -222,6 +252,10 @@ _assert_lines() {
     kill -0 "$spid"
     kill -TERM "$pid"
     st=0; wait "$pid" || st=$?
+    # #1317: the stub dies by SIGPIPE on its next tick; wait for its wrapper's last write
+    # before teardown removes the home.
+    _wait_wrapper_gone
+    rm -f "$DEVAGENT_TMP/stub.pid"   # the stub is gone: teardown then signals no reused pid
     [ "$st" -eq 143 ]
     grep -qx 'ok 1 a' "$tap"                                          # and the stream is kept
     for _ in $(seq 1 150); do kill -0 "$spid" 2>/dev/null || break; sleep 0.1; done
