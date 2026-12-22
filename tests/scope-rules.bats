@@ -257,7 +257,7 @@ _cannot() {
   _ask "$(_reason)"; _reply 01 retry; _acted 01 retry
   _rules
   [ "$status" -eq 6 ]
-  sed -i 's/^split_r2_code_lines = 0/split_r2_code_lines = 1500/' "$DA_HOME/config.toml"
+  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/config.toml" project.toy.split_r2_code_lines 1500
   _rules
   [ "$status" -eq 0 ]
 }

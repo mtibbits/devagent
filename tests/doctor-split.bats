@@ -17,10 +17,18 @@ teardown() { teardown_tmp_devagent_home; }
 
 RULE="must be a number above 0 and at most 9999999, with at most 20 decimal places, got"
 
-# _keys <table> <toml line>...: add the lines at the top of [<table>].
+# _keys <table> <toml line>...: add the lines at the top of [<table>], fail-loud
+# on a missing table (#335). _toml.py set cannot write every malformed value.
 _keys() {
-  local table="$1" line; shift
-  for line in "$@"; do sed -i "s|^\[${table//./\\.}\]\$|&\n$line|" "$DA_HOME/config.toml"; done
+  python3 - "$DA_HOME/config.toml" "$@" <<'PY'
+import sys
+path, table, *lines = sys.argv[1:]
+text = open(path, encoding="utf-8").read()
+head = f"[{table}]\n"
+assert text.count(head) == 1, f"no single [{table}] in {path}"
+with open(path, "w", encoding="utf-8") as f:
+    f.write(text.replace(head, head + "".join(line + "\n" for line in lines)))
+PY
 }
 _has() { printf '%s\n' "$output" | grep -qxF -- "$1"; }
 
