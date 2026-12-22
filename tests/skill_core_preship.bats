@@ -436,13 +436,13 @@ _has_all() {
   # when it runs: a delta dispatch only, after the lint, before 5a, dispatched or inline
   _has_all 'step 5b' "$t" "only after a delta dispatch, on both paths: after step 5's lint (an inline run has none) and before 5a, as its own Bash call:"
   # accept; the one fall-back; the hard stop: in that order
-  [[ "$t" == *'Exit 0: go on to 5a.'*'Exit 3:'*'Any other exit:'* ]] || { echo "step 5b does not map exit 0, exit 3 and any other exit, in that order: $t" >&2; return 1; }
+  [[ "$t" == *'Exit 0: go on to 5a.'*'Exit 3:'*'Any other exit but 9, 10 or 11 (the quarantine rule):'* ]] || { echo "step 5b does not map exit 0, exit 3 and any other exit, in that order: $t" >&2; return 1; }
   _has_all 'step 5b' "$t" \
     'Exit 3: the artifact is archived and the fall-back is logged; dispatch once more in full (no `mode:` line, no delta inputs), then steps 4, 5 and 5a as for any run, with the normal lint retry (at most four dispatches per run).' \
     "A first lint reject of a delta dispatch re-dispatches in delta mode; a second is 5a's double reject." \
-    "Any other exit: run 5a's \`--unknown\` call, mark the step \`[!]\` (\`preship: delta-check failed (exit <rc>)\`) and STOP"
+    "Any other exit but 9, 10 or 11 (the quarantine rule): run 5a's \`--unknown\` call, mark the step \`[!]\` (\`preship: delta-check failed (exit <rc>)\`) and STOP"
   # after the hard stop nothing adopts the artifact: exit 1 leaves a refused one at preship.md
-  [[ "${t##*Any other exit:}" == *'never the plain `verdict` call, never `record`'* ]] || { echo "step 5b's hard stop does not rule out verdict and record: $t" >&2; return 1; }
+  [[ "${t##*Any other exit but}" == *'never the plain `verdict` call, never `record`'* ]] || { echo "step 5b's hard stop does not rule out verdict and record: $t" >&2; return 1; }
   # the fall-back is not a loop: one refusal exit in the script, and 5b runs after a delta dispatch only
   branch="$(awk '/^if \[ "\$sub" = delta-check \]; then$/{f=1} f; f && /^fi$/{exit}' "$script")"
   [ "$(grep -c '^  exit 3$' <<<"$branch")" -eq 1 ]
@@ -461,7 +461,7 @@ _has_all() {
     [ "$(grep -cF -- "$s" "$CMD")" -eq 1 ] || { echo "not exactly once: $s" >&2; return 1; }
     [ "$(grep -cxF -- "$s" <<<"$block")" -eq 1 ] || { echo "not a line of the Logging block: $s" >&2; return 1; }
   done
-  _has_all 'Logging' "$(tr -s '[:space:]' ' ' <<<"$block")" "A run's last \`mode\` line names the mode that produced its verdict."
+  _has_all 'Logging' "$(tr -s '[:space:]' ' ' <<<"$block")" "A run's last \`mode\` line names the mode that produced its verdict. After a 5b hard stop the \`verdict unknown\` line still says the lint rejected the report; the STUCK line has the true reason."
   # each is the script's own spelling
   grep -qF '_log "mode delta ($PRESHIP_DELTA_SUMMARY)"' "$script"
   grep -qF '_log "mode full ($PRESHIP_DELTA_REASON)"' "$script"
@@ -469,11 +469,11 @@ _has_all() {
   grep -qF 'b"delta carried %d/%d criteria, %d/%d findings\n"' "$BATS_TEST_DIRNAME/../scripts/lib/preship-delta-check.py"
 }
 
-@test "#1241 the tier is resolved by one step-model.sh call, whatever the mode" {
+@test "#1241 the command resolves the tier by one step-model.sh call, whatever the mode" {
   # One call site: neither a delta dispatch nor its full fall-back resolves a second time.
   [ "$(grep -oF 'step-model.sh' "$CMD" | wc -l)" -eq 1 ]
   grep -qF '`bash "${CLAUDE_PLUGIN_ROOT}/scripts/step-model.sh" <project> 17`' "$CMD"
-  _has_all '<INPUTS>' "$(_inputs_delta)" "The tier is resolved once per run, whatever the mode; 5b's full fall-back reuses it."
+  _has_all '<INPUTS>' "$(_inputs_delta)" "This command resolves the tier once per run, whatever the mode; 5b's full fall-back reuses it."
 }
 
 @test "#1241 the dispatch contract names the delta inputs as paths" {

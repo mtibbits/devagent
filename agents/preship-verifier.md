@@ -253,12 +253,13 @@ Only when your dispatch prompt says `mode: delta` (key
 
 **Inputs**, both by path: the bound report, and `.preship-delta`, read with
 `tr '\0' '\n' < <path>`: `from`, `pin` and `base`, then after `carry <K>` and
-`paths <N>` the K lines `<section> <label>`, then the changed paths. Carry an
-item only when its section and label are one of those K lines; re-run every
-other item in full.
+`paths <N>` the K lines `<section> <label>`, then the N changed paths; ignore
+the `idir` list after them. Carry an item only when its section and label are
+one of those K lines; re-run every other item in full.
 
 **New code** is `git diff <base> <pin>`, reviewed under section 2: a problem
-found there is a new finding, blocking or not by the usual rules, and never
+found there is a new finding. One that breaks a criterion, loses data or opens
+a security hole is blocking and fails section 2; any other is noted there. None
 fails a carried item (only `delta-check` judges those). Rule 1a's first call,
 verifications 3 to 5 and any later section run in full.
 

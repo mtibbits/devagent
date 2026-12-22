@@ -4202,7 +4202,7 @@ a leftover file is never read.
 The verifier is dispatched with `mode: delta` and the paths of `.preship-delta` and the
 bound report (`docs/checking-dispatch-contract.md`, rung 3), at the tier a full run
 resolves. `agents/preship-verifier.md` `## Delta mode` holds its rules: it reviews the new
-code, carries only the listed items, each as `carried from <sha40>` and a fenced excerpt of
+code (a blocking problem there fails section 2), carries only the listed items, each as `carried from <sha40>` and a fenced excerpt of
 the bound entry, runs the carried tests in one batched call at the pin, re-runs every other
 item, and runs verifications 3 to 5 in full.
 
@@ -4215,8 +4215,9 @@ confirm, or anything it could not read or run, moves the report to
 `analysis/rejected/<date>-preship-delta-refused<N>.md` (§14.4) and logs
 `mode full (delta-check: <reason>)`, and the verifier is dispatched once more in full. Exit
 2 is usage or a missing file; exit 1 is a report it could not move or a line it could not
-log. Either can leave an unaccepted `preship.md` in place, so on any other exit the command
-records `verdict --unknown` and stops the step `[!]`. A run's last `mode` line names the mode
+log. Either can leave an unaccepted `preship.md` in place, so on any other exit but a
+quarantine refusal (9, 10, 11) the command records `verdict --unknown` and stops the step
+`[!]`. No script enforces that `delta-check` ran before `verdict`; the command's order does. A run's last `mode` line names the mode
 that produced its verdict. `commands/preship.md` steps 2d and 5b are the main session's half.
 
 Interpreter resolution is single-sourced in `scripts/lib/python-interp.sh`

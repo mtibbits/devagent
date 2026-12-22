@@ -647,12 +647,12 @@ _runs_as_written() {
            'both by path: the bound report, and `.preship-delta`' \
            $'`tr \'\\0\' \'\\n\' < <path>`' \
            '`from`, `pin` and `base`' \
-           'after `carry <K>` and `paths <N>` the K lines `<section> <label>`, then the changed paths' \
+           'after `carry <K>` and `paths <N>` the K lines `<section> <label>`, then the N changed paths; ignore the `idir` list after them' \
            'only when its section and label are one of those K lines' \
            're-run every other item in full' \
            '`git diff <base> <pin>`, reviewed under section 2' \
-           'a new finding, blocking or not by the usual rules' \
-           'never fails a carried item (only `delta-check` judges those)' \
+           'a problem found there is a new finding. One that breaks a criterion, loses data or opens a security hole is blocking and fails section 2; any other is noted there.' \
+           'None fails a carried item (only `delta-check` judges those)' \
            $'Rule 1a\'s first call, verifications 3 to 5 and any later section run in full' \
            'One Bash call at the pin for every carried test' \
            '`bats --filter` or the files whole' \
@@ -801,4 +801,48 @@ _runs_as_written() {
   _example_files "$ex" "$dir"
   _runs_as_written "$block" "$dir"
   [[ "$block" == *"ok 1 $(grep -m1 '^tests: ' "$ex" | sed 's/^.*:://')" ]]
+}
+
+# The shape a real delta run writes most often: a re-run criterion's run block and the
+# batched block share the slot before the first `### ` entry, in either order.
+# _mixed <first> <second>: such a report, with its two blocks in that order.
+_mixed() {
+  local bound="$BATS_TEST_TMPDIR/bound.md" art="$BATS_TEST_TMPDIR/artifact.md" b
+  # shellcheck disable=SC2034  # both blocks are read by name, through ${!b}
+  local run_block=$'```\n$ bats tests/moves.bats\n1..1\nok 1 moves\n```'
+  # shellcheck disable=SC2034
+  local batched=$'Batched carried tests:\n```\n$ bats tests/keep.bats\n1..1\nok 1 keeps its state\n```'
+  local ac1=$'### AC1. keeps\nPASS.\ntests: tests/keep.bats::keeps its state'
+  local ac2=$'### AC2. moves\nPASS.\ntests: tests/moves.bats::moves'
+  local rest=$'## 2. Findings applied and committed: PASS\n## 3. Push preview: PASS\n## 4. Evidence cross-check: PASS\n## 5. Spec-touch: PASS'
+  {
+    printf 'context: subagent\nmodel: opus\n## 1. Acceptance criteria executed: PASS\n'
+    printf '%s\n%s\n%s\nPinned head: @VH@\nTree at end: clean\nVerdict: PASS\n' "$ac1" "$ac2" "$rest"
+  } > "$bound"
+  {
+    printf 'context: subagent\nmodel: opus\nmode: delta from @VH@\n## 1. Acceptance criteria executed: PASS\n'
+    for b in "$1" "$2"; do printf '%s\n' "${!b}"; done
+    printf '### AC1. keeps\ncarried from @VH@\n````\n%s\n````\n' "$ac1"
+    printf '%s\n%s\nPinned head: @PIN@\nTree at end: clean\nVerdict: PASS\n' "$ac2" "$rest"
+  } > "$art"
+  devagent_test_setup
+  pdc_setup
+  printf '\n[project.%s.step_models]\nchecking = "opus"\n' "$TEST_PROJECT" >> "$CFG"
+  # The fix commit touches AC2's test file, so only AC1 may be carried.
+  # shellcheck disable=SC2329  # called by pdc_run
+  pdc_move() { ( cd "$SOURCE_DIR" && echo '# touched' >> tests/moves.bats && git commit -q -a -m fix ); }
+  pdc_run "$bound" "$art"
+  [ "$status" -eq 0 ] || { echo "status $status"; echo "stdout: $output"; echo "stderr: $stderr"; return 1; }
+  [ "$output" = "delta carried 1/2 criteria, 0/0 findings" ] || { echo "stdout: $output"; return 1; }
+  run pd_pvh verdict
+  [ "$status" -eq 0 ]
+  [ "$output" = "verdict pass $PIN" ] || { echo "$output"; return 1; }
+}
+
+@test "#1241 agent: a delta report with a run block before its batched block is accepted" {
+  _mixed run_block batched
+}
+
+@test "#1241 agent: a delta report with a run block after its batched block is accepted" {
+  _mixed batched run_block
 }

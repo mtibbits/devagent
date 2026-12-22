@@ -111,8 +111,8 @@ command; the script reads them from files, and a reason from a file you write.
    logged; dispatch once more in full (no `mode:` line, no delta inputs), then
    steps 4, 5 and 5a as for any run, with the normal lint retry (at most four
    dispatches per run). A first lint reject of a delta dispatch re-dispatches
-   in delta mode; a second is 5a's double reject. Any other exit: run 5a's
-   `--unknown` call, mark the step `[!]`
+   in delta mode; a second is 5a's double reject. Any other exit but 9, 10 or 11
+   (the quarantine rule): run 5a's `--unknown` call, mark the step `[!]`
    (`preship: delta-check failed (exit <rc>)`) and STOP: a refused artifact
    may still be `preship.md`, so never the plain `verdict` call, never `record`.
 5a. **Record the verdict (#1240)**; the report grammar, `tests: <path>::<name>` and
@@ -156,8 +156,8 @@ verbatim, substituting this step's per-step deltas:
   absolute path of `<issue-dir>/.preship-delta`, and the absolute path of the
   bound report (the last passing run's report: 2d's `report` line, under the
   issue dir); on the rc-2 path the same three go in the skill's args, and an
-  inline run reads the same three. The tier is resolved once per run, whatever
-  the mode; 5b's full fall-back reuses it.
+  inline run reads the same three. This command resolves the tier once per run,
+  whatever the mode; 5b's full fall-back reuses it.
 - **`<TEMPLATE-RES>`** (rung-3 self-resolution) — This step resolves no template.
 - **`<CLASS>`** (rung-6 dispatch-lint class) — `--class preship`.
 - **`<REJECT-SLUG>`** (rung-6 rejected-artifact slug) — `preship`.
@@ -263,7 +263,8 @@ delta carried <c>/<n> criteria, <f>/<m> findings
 
 Step 2d's call logs the first `mode` line; 5b's logs the second on a refusal,
 or `delta carried` on an accept. A run's last `mode` line names the mode that
-produced its verdict.
+produced its verdict. After a 5b hard stop the `verdict unknown` line still
+says the lint rejected the report; the STUCK line has the true reason.
 
 ## Completion handoff
 

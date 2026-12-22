@@ -19,12 +19,12 @@
 # file below (measured at baseline 090d1a5; tests-only, so identical at HEAD).
 #
 #   file                          body   floor  ceiling
-#   agents/preship-verifier.md   15450   7720  19450   (re-pinned by #1241: delta mode with its rendered example, the mode line, the tests-only form and the full-run example's run block; 12,457 before; floor 50 %, ceiling 126 %)
+#   agents/preship-verifier.md   15445   7720  19450   (re-pinned by #1241: delta mode with its rendered example, the mode line, the tests-only form and the full-run example's run block; 12,457 before; floor 50 %, ceiling 126 %)
 #   agents/redteam-reviewer.md    8291   4150  10450   (re-pinned by #930: the [UNCLASSIFIED] tag, ## Chain analysis and the ## Re-check brief with its example; 5,407 before; floor 50 %, ceiling 126 %)
 #   agents/plan-improver.md       8515   4200  10700   (re-pinned by #929: the re-check brief and its ledger form; 6,130 before; floor 50 %, ceiling 126 %)
 #   agents/branch-reviewer.md     2265   1130   2860   (re-pinned by #930: the ## Re-check brief and its ledger example; 1,013 at #1222; floor 50 %, ceiling 126 %)
 #   agents/plan-drafter.md         753    250    830   (#1221: a pointer body; the ceiling keeps it one; 541 until redmr; re-pinned by #1265: one standing rule)
-#   commands/preship.md          15185   7600  19100   (re-pinned by #1098: the shared bare-number LEAD on top of #1287's preship verdict record; 11,763 at #1122; floor 50 %, ceiling 126 %)
+#   commands/preship.md          18891   7600  19100   (#1241 added steps 2d and 5b and kept the ceiling: about 200 chars are left, so the next addition thins or re-pins; the pin is from 15,185, re-pinned by #1098: the shared bare-number LEAD on top of #1287's preship verdict record; 11,763 at #1122; floor 50 %, ceiling 126 %)
 #   commands/review.md           14410   7200  18200   (added by #930: the pointer to docs/fix-recheck-rounds.md, its deltas, the re-check dispatch and 5a's lint; 11,879 before; floor 50 %, ceiling 126 %)
 #   commands/redmr.md            12374   6200  15600   (re-pinned by #930: the pointer to docs/fix-recheck-rounds.md, its deltas and 7b's red-run round, on top of #1265's item 7b; 9,133 before; floor 50 %, ceiling 126 %)
 #   commands/improve.md          15257   7600  19200   (re-pinned by #929: the fix-and-recheck loop, its two questions, the answers and the per-exit handoff replace the two halts; pointers to spec §5.2 and operator-questions.md carry the mechanics; 8,368 before; floor 50 %, ceiling 126 %)
