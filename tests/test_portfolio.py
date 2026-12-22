@@ -316,7 +316,7 @@ def _example():
 
 
 def test_schema_version_matches_live_schema():
-    assert pf.SCHEMA_VERSION == pf.pc.load_schema()["version"] == "1.6"
+    assert pf.SCHEMA_VERSION == pf.pc.load_schema()["version"] == "1.7"
 
 
 def test_compat_both_directions():
@@ -1981,6 +1981,34 @@ def test_doc_lists_every_cause():
     for claim in ("unstated reason", "names neither the actuals file's path nor the devagent home",
                   "not a contract"):
         assert claim in prose, claim
+
+
+# Every home of the live schema version, and the spelling each one uses.
+VERSION_HOMES = [
+    ("scripts/portfolio.sh", r"schema v(\d+\.\d+)"),
+    ("scripts/lib/portfolio.py", r"schema v(\d+\.\d+)"),
+    ("scripts/lib/portfolio.py", r"known v(\d+\.\d+) fields"),
+    ("commands/portfolio.md", r"portfolio schema v(\d+\.\d+)"),
+    ("docs/portfolio-schema.md", r"(?m)^# Portfolio document schema \(v(\d+\.\d+)\)$"),
+    ("docs/portfolio-schema.md", r"this reader supports major 1 \(schema (\d+\.\d+)\)"),
+]
+
+
+def _names_only_live_version(path, regex):
+    found = re.findall(regex, path.read_text(encoding="utf-8"))
+    return bool(found) and set(found) == {pf.SCHEMA_VERSION}
+
+
+@pytest.mark.parametrize("home, regex", VERSION_HOMES, ids=[f"{h}-{i}" for i, (h, _) in enumerate(VERSION_HOMES)])
+def test_live_version_named_in_every_home(tmp_path, home, regex):
+    assert _names_only_live_version(REPO / home, regex)
+    # Planted control: the same home left at the previous minor fails.
+    major, minor = pf.pc.parse_version(pf.SCHEMA_VERSION)
+    stale = tmp_path / "home"
+    text = (REPO / home).read_text(encoding="utf-8")
+    stale.write_text(re.sub(regex, lambda m: m.group(0).replace(m.group(1), f"{major}.{minor - 1}"), text),
+                     encoding="utf-8")
+    assert not _names_only_live_version(stale, regex)
 
 
 def test_invariant_range_named_in_every_home():

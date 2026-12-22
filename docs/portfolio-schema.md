@@ -1,4 +1,4 @@
-# Portfolio document schema (v1.6)
+# Portfolio document schema (v1.7)
 
 The portfolio document is one generated JSON file that describes every
 configured project: its WBS nodes, the issues those nodes name, and a
@@ -111,6 +111,7 @@ declaring its properties.
 - `1.4` (#963): adds optional `projects[].issues[].parked` and `projects[].issues[].stuck.kind`, and version rule 7.
 - `1.5` (#1281): adds optional `projects[].issues[].actuals.time.kinds` and `projects[].issues[].actuals.tokens.by_model`.
 - `1.6` (#1271): adds optional `parse_report[].cause`, set on `actuals_unavailable` entries only; from 1.6 their message names neither the actuals file's path nor the devagent home.
+- `1.7` (#1272): adds optional `actuals.sources` and `actuals.hosts`.
 
 ## Field reference
 
@@ -374,6 +375,13 @@ a script is renamed or removed moves its waits to `other`).
 | `actuals.unassigned[].cwd` | string | req | The normalised working directory; `(no cwd)` when none was recorded. |
 | `actuals.unassigned[].sessions` | array | req | Sessions. |
 | `actuals.unassigned[].tokens` | Tokens | req | The row's token cost. |
+| `actuals.sources` | array | opt | Added in 1.7 (#1272); written whenever `actuals` is an object, from 1.7. What the actuals build consulted: the file's `sources` rows reduced to their distinct (source, project, status), without `detail`, sorted by source, then project (null first), then status. A row naming a project not in `projects[]` is dropped. `[]` when no row is left. |
+| `actuals.sources[]` | object | — | One distinct row. |
+| `actuals.sources[].source` | string | req | The source's label. An open string: a later build may add one. |
+| `actuals.sources[].project` | string\|null | req | The project the row is about; null when it is about the whole build. |
+| `actuals.sources[].status` | string | req | `ok` or `missing`; closed (a third value is a major change). `ok`: the source was read. `missing`: it was not, or for `transcript` not fully. |
+| `actuals.hosts` | array | opt | Added in 1.7 (#1272); written whenever `actuals` is an object, from 1.7. The file's `inputs.hosts`: the hosts whose transcripts were read. |
+| `actuals.hosts[]` | string | — | One host name: an archive partition, or `local` for the building machine's live dir. |
 
 | Shape | Paths |
 |---|---|
@@ -523,7 +531,7 @@ one per line, prefixed `portfolio-check: `. stdout stays silent.
 | `0` | Valid. At a newer minor, also prints "document is schema X, newer than this reader's Y; fields this reader does not know are ignored". |
 | `1` | Invalid: not a JSON object, not a portfolio document, a malformed `schema_version`, or structural errors. |
 | `2` | Could not run: a usage error, an unreadable file, input that is not strict JSON, or a schema load error. |
-| `3` | Unsupported major version. The message names both versions: `unsupported portfolio schema_version "2.0": this reader supports major 1 (schema 1.6)`. |
+| `3` | Unsupported major version. The message names both versions: `unsupported portfolio schema_version "2.0": this reader supports major 1 (schema 1.7)`. |
 
 Structural errors name a JSONPath-like location, such as
 `$.projects[0].nodes[2].est.class: 'quantity' is not one of ...`,

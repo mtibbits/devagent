@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "devagent portfolio document",
-  "version": "1.6",
+  "version": "1.7",
   "description": "One generated JSON document describing every configured project's WBS, issues and rollup (#725). Written in a declared subset of JSON Schema 2020-12; docs/portfolio-schema.md is the prose contract. Version rules: (1) schema_version is MAJOR.MINOR: two non-negative integers, no leading zeros. (2) A MINOR bump adds optional fields, defines the contents of a reserved slot, or adds a condition to the ready rule under rule 7. Nothing else. (3) A MAJOR bump is needed to remove or rename a field, or to change its type, nullability, required-ness, enum values, bounds or meaning, except as rule 7 allows. MINOR resets to 0. Enums are closed, so adding a value is a MAJOR change. (4) A reader refuses a document whose MAJOR differs from its own, with a message naming both versions. (5) A reader that meets its own MAJOR with a newer MINOR reads the document and ignores fields it does not know. At its own or an older MINOR, an unknown field is an error. (6) The document is regenerated on every run. A slot is filled at generation time from a source its owning epic defines, never by editing the output. A defined slot stays optional and object-or-null; making a slot required or non-nullable is a MAJOR bump. (7) `ready` is the producer's verdict. A MINOR bump may add a condition to the ready rule only when every field the condition reads is in the document. A reader at a MINOR other than the document's takes `ready` as written and does not recompute it.",
   "type": "object",
   "required": ["schema", "schema_version", "generated_at", "projects", "parse_report"],
@@ -49,6 +49,35 @@
         "generated_at": {
           "description": "When the file was built, YYYY-MM-DDTHH:MM:SSZ.",
           "type": "string"
+        },
+        "sources": {
+          "description": "Optional (#1272, schema 1.7): the actuals file's sources rows reduced to their distinct (source, project, status), without detail, sorted by source, then project (null first), then status; rows naming a project not in this document are dropped. Written whenever actuals is an object.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["source", "project", "status"],
+            "additionalProperties": false,
+            "properties": {
+              "source": {
+                "description": "The source label (docs/portfolio-schema.md, Actuals). An open string.",
+                "type": "string"
+              },
+              "project": {
+                "description": "The project the row is about; null for a row about the whole build.",
+                "type": ["string", "null"]
+              },
+              "status": {
+                "description": "ok: read. missing: not read, or for transcript not fully read.",
+                "type": "string",
+                "enum": ["ok", "missing"]
+              }
+            }
+          }
+        },
+        "hosts": {
+          "description": "Optional (#1272, schema 1.7): the actuals file's inputs.hosts, the host names whose transcripts were read (local: the building machine's live dir). Written whenever actuals is an object.",
+          "type": "array",
+          "items": {"type": "string"}
         },
         "unassigned": {
           "description": "Overhead calls that no project claims, one row per working directory.",
