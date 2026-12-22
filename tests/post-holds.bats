@@ -210,3 +210,138 @@ ZEROS=0000000000000000000000000000000000000000000000000000000000000000
   [ ! -e "$D/posts" ]
   [ "$(pg_gh_calls)" -eq 0 ]
 }
+
+# _backend <name>: alpha's issue_source.backend.
+_backend() { sed -i -E "s/^backend = \"[a-z]+\"/backend = \"$1\"/" "$DA_HOME/config.toml"; }
+
+# _stub_verb <body>: a _tree copy whose github.sh runs <body> for post-comment
+# and is the real backend for every other verb, sourced or run. Sets TREE.
+_stub_verb() {
+  _tree
+  mv "$TREE/scripts/issue/github.sh" "$TREE/scripts/issue/github.real.sh"
+  {
+    printf '%s\n' '#!/usr/bin/env bash' \
+      "source \"$TREE/scripts/issue/github.real.sh\"" \
+      'if [ "${BASH_SOURCE[0]}" = "$0" ]; then' \
+      '  if [ "${1:-}" = post-comment ]; then'
+    printf '    %s\n' "$1"
+    printf '%s\n' '  fi' '  main "$@"' 'fi'
+  } > "$TREE/scripts/issue/github.sh"
+  chmod +x "$TREE/scripts/issue/github.sh"
+}
+
+# _tree_send: post_send through the _tree copy's post.sh.
+_tree_send() {
+  pg_run "$TREE/scripts/post.sh" alpha Issue-7 --kind comment --target "$POST_TARGET" \
+    --file "$POST" --review "$RECORD"
+}
+
+# _hit: a fixture post whose line 3 holds the fixture denylist's entry, and its
+# record.
+_hit() {
+  printf '%s\n' "$PG_CANARY marker" '' "A note on $PG_SENTINEL here." > "$POST"
+  pg_record
+}
+
+# _dead_pid: a pid that was this test's child and has ended.
+_dead_pid() { sleep 0 & local p=$!; wait "$p"; printf '%s\n' "$p"; }
+
+@test "post: gitlab, jira, disk and custom trackers hold cannot-run and no outside backend runs" {
+  local ext="$BATS_TEST_TMPDIR/ext" b n
+  mkdir -p "$ext"
+  for n in github gitlab jira disk custom; do
+    printf '%s\n' '#!/usr/bin/env bash' "printf '%s\n' \"\$*\" >> \"$ext/record\"" > "$ext/$n.sh"
+    chmod +x "$ext/$n.sh"
+  done
+  export DEVAGENT_ISSUE_BACKEND_DIR="$ext"
+  for b in gitlab jira disk custom; do
+    post_reset
+    _backend "$b"
+    post_send
+    [ "$output" = "01 held cannot-run" ] || { echo "$b: rc=$status out=$output err=$stderr" >&2; false; }
+    [ "$(post_state 01 State)" = held ]
+    [ "$(post_state 01 Cause)" = cannot-run ]
+    [ ! -e "$D/posts/01-comment.pending" ]
+  done
+  [ ! -e "$ext/record" ]
+  [ "$(post_posts)" -eq 0 ]
+}
+
+@test "post: a gh that records the comment and then fails holds post-unconfirmed" {
+  echo 1 > "$GH_STUB_GATE_DIR/comment.rc"
+  post_send
+  [ "$output" = "01 held post-unconfirmed" ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "$(post_state 01 Cause)" = post-unconfirmed ]
+  [ -e "$D/posts/01-comment.pending" ]
+  [ "$(post_posts)" -eq 1 ]
+  # gh exits 0 with no html_url: the verb's exit 5, the same cause.
+  post_reset
+  echo '{"id": 1}' > "$GH_STUB_GATE_DIR/comment.json"
+  post_send
+  [ "$output" = "01 held post-unconfirmed" ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ -e "$D/posts/01-comment.pending" ]
+  [ "$(post_posts)" -eq 1 ]
+}
+
+@test "post: a refusal that wrote nothing leaves no marker" {
+  # the gate holds
+  _hit
+  post_send
+  [ "$(post_state 01 State)" = held ]
+  [ ! -e "$D/posts/01-comment.pending" ]
+  [ "$(post_posts)" -eq 0 ]
+  # the verb exits 2
+  pg_post; pg_record
+  post_reset
+  _stub_verb 'exit 2'
+  _tree_send
+  [ "$output" = "01 held cannot-run" ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ ! -e "$D/posts/01-comment.pending" ]
+  # the verb exits 9: the post stays staged and post.sh exits 9
+  post_reset
+  _stub_verb 'exit 9'
+  _tree_send
+  [ "$status" -eq 9 ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ -z "$output" ]
+  [ "$(post_state 01 State)" = staged ]
+  [ ! -e "$D/posts/01-comment.pending" ]
+  [ "$(post_posts)" -eq 0 ]
+}
+
+@test "post: a marker with no URL is never sent again" {
+  _seed 01 staged
+  printf 'pid %s\nhost %s\n' "$(_dead_pid)" "$(uname -n)" > "$D/posts/01-comment.pending"
+  post_send
+  [ "$output" = "01 held post-unconfirmed" ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "$(post_state 01 Cause)" = post-unconfirmed ]
+  [ -e "$D/posts/01-comment.pending" ]
+  [ "$(pg_gh_calls)" -eq 0 ]
+}
+
+@test "post: a post another session is sending is refused, not held" {
+  _seed 01 staged
+  sleep 30 &
+  local live=$! before
+  printf 'pid %s\nhost %s\n' "$live" "$(uname -n)" > "$D/posts/01-comment.pending"
+  before="$(_snap)"
+  post_send
+  kill "$live" 2>/dev/null || true
+  _refused busy
+  [[ "$stderr" == *"post 01"* ]]
+  [ "$(_snap)" = "$before" ]
+  [ "$(pg_gh_calls)" -eq 0 ]
+  # the same marker with a dead pid holds
+  printf 'pid %s\nhost %s\n' "$(_dead_pid)" "$(uname -n)" > "$D/posts/01-comment.pending"
+  post_send
+  [ "$output" = "01 held post-unconfirmed" ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "$(pg_gh_calls)" -eq 0 ]
+}
+
+@test "post: the gate's lines reach the log and no name does" {
+  _hit
+  post_send
+  [ "$(post_state 01 Cause)" = "names-hit hits=1 lines=3" ]
+  grep -qE '^- [0-9-]+ [0-9:]+  improve: post 01 post-gate: names hold names-hit hits=1 lines=3$' "$CK"
+  grep -qE '^- [0-9-]+ [0-9:]+  improve: post 01 held names-hit$' "$CK"
+  post_clean
+}

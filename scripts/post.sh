@@ -40,6 +40,7 @@ declare -A POST_RULE=(
   [no-step]='the checklist has no open row'
   [file]='--file and --review must name readable regular files'
   [posts-full]='no post number is left (9999 used)'
+  [busy]='another session is sending this post'
 )
 
 # _refuse <id> [<rule>]: the refusal line, exit 2. A rule given replaces the
@@ -231,9 +232,72 @@ _say() {
 }
 
 # ---- the send (C4) -------------------------------------------------------------
+# The verb's exits, read by id.
+LEAK_HELD="$(trust_exit_code leak-held)"
+HOST_CODE="$(trust_exit_code host)"
+QUARANTINE_CODE="$(trust_exit_code quarantine-refused)"
+errf="$_POST_TMPD/verb.err"
+
+_host() { uname -n; }
+
+# _log_gate: each `post-gate:` line the verb printed, logged verbatim.
+_log_gate() {
+  local line
+  [[ -f "$errf" ]] || return 0
+  while IFS= read -r line; do
+    if [[ "$line" == post-gate:* ]]; then _log "post $nn $line"; fi
+  done < "$errf"
+}
+
+# _gate_cause: the cause and detail of the verb's last `post-gate: <check>
+# hold …` line, or nothing.
+_gate_cause() {
+  local line cause=""
+  [[ -f "$errf" ]] || return 0
+  while IFS= read -r line; do
+    if [[ "$line" =~ ^post-gate:\ [a-z]+\ hold\ (.+)$ ]]; then cause="${BASH_REMATCH[1]}"; fi
+  done < "$errf"
+  printf '%s\n' "$cause"
+}
+
+# _hold_post <cause> [keep]: the post is held on <cause> (the token, then the
+# gate's detail): the sidecar first, then the marker (removed unless <keep> is
+# 1), then the log, then stdout.
+_hold_post() {
+  local cause="$1" token="${1%% *}"
+  _sidecar_write held "$cause" || { echo "post.sh: cannot write $sidecar" >&2; exit 1; }
+  [[ "${2:-0}" == 1 ]] || rm -f "$pending"
+  _log_gate
+  _log "post $nn held $token"
+  _say "$nn held $token"
+  exit 1
+}
+
+# _pending_check: a marker this post already has. Its sender alive on this
+# host is another session sending it (`busy`, nothing written); otherwise the
+# post may be on the tracker, and holds `post-unconfirmed` with no call.
+_pending_check() {
+  local k v pid="" host=""
+  [[ -e "$pending" || -L "$pending" ]] || return 0
+  [[ -z "$(_sc Url)" ]] || return 0
+  while read -r k v; do
+    case "$k" in pid) pid="$v" ;; host) host="$v" ;; esac
+  done < "$pending" 2>/dev/null || true
+  if [[ "$host" == "$(_host)" && "$pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null; then
+    _refuse busy "post $nn is being sent by process $pid on this host; wait for it to end"
+  fi
+  _hold_post post-unconfirmed 1
+}
+
+# _send: the one call of the verb, for a staged post whose marker check passed.
 _send() {
-  local rc=0 out errf line url
-  errf="$_POST_TMPD/verb.err"
+  local rc=0 out url
+  # Only a built-in backend whose script is readable is called; the verb is
+  # always the plugin's own.
+  if ! stage_map_builtin "$backend" || [[ ! -f "$PLUGIN_ROOT/scripts/issue/$backend.sh" \
+       || ! -r "$PLUGIN_ROOT/scripts/issue/$backend.sh" ]]; then
+    _hold_post cannot-run
+  fi
   ( set -C; printf 'pid %s\nhost %s\n' "$$" "$(_host)" > "$pending" ) 2>/dev/null \
     || { echo "post.sh: cannot write $pending" >&2; exit 1; }
   out="$(bash "$PLUGIN_ROOT/scripts/issue/$backend.sh" post-comment "$repo" "$num" \
@@ -243,18 +307,25 @@ _send() {
   if (( rc == 0 )) && [[ "$url" == https://* ]]; then
     _sidecar_write posted "" "" "$url" || { echo "post.sh: post $nn was posted at $url, but $sidecar could not be written" >&2; exit 1; }
     rm -f "$pending"
-    while IFS= read -r line; do
-      if [[ "$line" == post-gate:* ]]; then _log "post $nn $line"; fi
-    done < "$errf"
+    _log_gate
     _log "post $nn posted $url"
     _say "$nn posted $url"
     exit 0
   fi
-  echo "post.sh: not implemented (verb exit $rc)" >&2
-  exit 1
+  if (( rc == LEAK_HELD )); then
+    url="$(_gate_cause)"
+    _hold_post "${url:-gate-error}"
+  fi
+  if (( rc == HOST_CODE || rc == QUARANTINE_CODE )); then
+    # Nothing was written: the post stays staged, and a later run sends it.
+    rm -f "$pending"
+    _log_gate
+    exit "$rc"
+  fi
+  (( rc != 2 )) || _hold_post cannot-run
+  # Any other exit, or 0 with no URL: the comment may be on the tracker.
+  _hold_post post-unconfirmed 1
 }
-
-_host() { uname -n; }
 
 # ---- main ----------------------------------------------------------------------
 _same_post
@@ -263,7 +334,9 @@ if [[ -n "$match" ]]; then
   st="$(_sc State)"
   case "$st" in
     posted|posted-by-hand|dropped) _say "$nn $st unchanged"; exit 0 ;;
+    held) _st="$(_sc Cause)"; _say "$nn held ${_st%% *}"; exit 1 ;;
     staged)
+      _pending_check
       cp -- "$review" "$staged_record" || { echo "post.sh: cannot copy $review" >&2; exit 1; }
       [[ -e "$staged_text" ]] || cp -- "$text_copy" "$staged_text" || { echo "post.sh: cannot copy $file" >&2; exit 1; }
       [[ "$(_sc Step)" == "$step" ]] || _sidecar_write staged || { echo "post.sh: cannot write $sidecar" >&2; exit 1; }
