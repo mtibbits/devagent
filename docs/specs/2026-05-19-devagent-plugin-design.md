@@ -4035,14 +4035,16 @@ reconstructs the Evidence `suite:` line from framework PRESENCE rather than assu
 both. `(none)` means the framework is absent from the measured tree; `(error)` means
 its tests exist but were not MEASURED: pytest could not be run (a missing interpreter, a
 venv without pytest, an import/collection error), or it exited 0 and its summary line named
-no test outcome (#709: `--co`, `-p no:terminal`). A suite that ran and had nothing to count — all skipped, all
+no test outcome (#709: `--co`, `-p no:terminal`). A suite that ran and had nothing to
+count — all skipped, all
 xpassed, or nothing collected — is a MEASUREMENT of zero, so a routine `skipif` suite
 stays shippable. The two are told apart by pytest's EXIT CODE first, not by its prose: 5 is
 a measurement; 0 is one when the summary line names at least one outcome (passed, failed,
-error, skipped, xfailed, xpassed; `deselected` and warnings are not outcomes); 1 is ambiguous (tests failed and no-pytest-module share it) and is
+error, skipped, xfailed, xpassed; `deselected` and warnings are not outcomes); 1 is
+ambiguous (tests failed and no-pytest-module share it) and is
 resolved by whether any category count was parsed; anything else is unmeasured. run-suite
 passes `--color=no --verbosity=-1` last, so neither the project's `addopts` nor an inherited
-`PYTEST_ADDOPTS` can hide the summary (#709). An
+`PYTEST_ADDOPTS` can hide the summary (#709), and reads every count from that line. An
 earlier draft grepped the summary text instead and recorded a clean zero for
 `1 skipped, 1 error` while refusing a healthy `1 xpassed`.
 
