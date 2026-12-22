@@ -212,7 +212,7 @@ ZEROS=0000000000000000000000000000000000000000000000000000000000000000
 }
 
 # _backend <name>: alpha's issue_source.backend.
-_backend() { sed -i -E "s/^backend = \"[a-z]+\"/backend = \"$1\"/" "$DA_HOME/config.toml"; }
+_backend() { python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/config.toml" project.alpha.issue_source.backend "\"$1\""; }
 
 # _stub_verb <body>: a _tree copy whose github.sh runs <body> for post-comment
 # and is the real backend for every other verb, sourced or run. Sets TREE.
