@@ -542,6 +542,18 @@ PY
   [[ "$slot" == *'"kinds": {'* ]]
   [ "$(_q "$T/p.json" 'sum(1 for r in d["parse_report"] if r["kind"] == "actuals_unavailable")')" -eq 0 ]
   [ "$(_q "$T/p.json" 'd["actuals"]["actuals_version"]')" = "1.1" ]
+  # #1272: hosts, and sources reduced to three keys, with no archive path.
+  [ "$(_q "$T/p.json" 'd["actuals"]["hosts"]')" = "['h1']" ]
+  [ "$(_q "$T/p.json" 'all(set(r) == {"source", "project", "status"} for r in d["actuals"]["sources"])')" = "True" ]
+  [ "$(_q "$T/p.json" '{"source": "archive", "project": None, "status": "ok"} in d["actuals"]["sources"]')" = "True" ]
+  run python3 - "$DA_HOME/actuals.json" "$T/p.json" <<'PY'
+import json, sys
+built, doc = (json.load(open(p, encoding="utf-8")) for p in sys.argv[1:3])
+archive = built["inputs"]["archive"]
+assert archive and any(s["detail"] == archive for s in built["sources"]), built["sources"]
+assert json.dumps(archive)[1:-1] not in json.dumps(doc["actuals"])
+PY
+  [ "$status" -eq 0 ]
 }
 
 # --- #963: devagent state, parked and stuck.kind ---------------------------------

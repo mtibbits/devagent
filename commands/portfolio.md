@@ -9,7 +9,7 @@ argument-hint: "[--out PATH | --ready]"
 **Usage:** `/devagent:portfolio [--out PATH | --ready]`
 
 Writes one document that describes every configured project's `WBS.md`
-(#726). The document conforms to the portfolio schema v1.6; its contract is
+(#726). The document conforms to the portfolio schema v1.7; its contract is
 [`docs/portfolio-schema.md`](../docs/portfolio-schema.md), and spec §13.4
 introduces it. The command is read-only. It writes the one document and
 nothing else: no `WBS.md`, no state, and no devdoc file. With `--ready` it
@@ -39,7 +39,9 @@ writes nothing and prints every project's ready leaves instead (#727; see
   `/devagent:actuals` (and by cleanup when it is stale), is read, never run:
   each issue's row fills its `actuals` slot, each project's row its `actuals`
   field, and the file's `actuals_version`, `generated_at` and `unassigned` the
-  document's top-level `actuals`. A row whose issue is on no node is ignored.
+  document's top-level `actuals`, with `hosts` (the hosts with a transcript
+  dir the build opened) and `sources` (each source's read status, without its
+  detail; #1272). A row whose issue is on no node is ignored.
   When the file is missing, unreadable, not a usable actuals document, or
   generated more than 7 days before the document, every one of them is null
   and each project gets one `actuals_unavailable` entry saying why, with a
@@ -57,8 +59,11 @@ owner only (mode 0600); any directory the command creates is 0700. `--out PATH` 
 **Privacy.** The document names every configured project, private ones
 included, and since schema 1.3 (#735) its actuals slots carry transcript
 session ids, host names, cwd slugs and, in the top-level `actuals.unassigned`
-rows, the working directories of work no project claimed. Keep it outside every
-devdoc and every repository: every devdoc commit reaches origin at the next
+rows, the working directories of work no project claimed. Since schema 1.7
+(#1272) the top-level `actuals` also names the hosts whose transcript dirs were
+opened and gives each source's read status, for the whole build or for one
+configured project, with no path or error text from those rows. Keep it outside
+every devdoc and every repository: every devdoc commit reaches origin at the next
 cleanup (#1148). The command refuses an `--out` inside any git work tree (by
 git's own answer for the nearest existing directory; it fails closed when git
 cannot answer), and under any configured `devdoc_dir`, `source_dir` or
@@ -68,7 +73,7 @@ cannot answer), and under any configured `devdoc_dir`, `source_dir` or
 
 Before writing, the command checks its own document. It runs the structural
 checker (`portfolio-check.py`) and the producer's cross-field invariants
-I1–I18 (`invariant_violations` in `scripts/lib/portfolio.py`). If either
+I1–I19 (`invariant_violations` in `scripts/lib/portfolio.py`). If either
 fails, nothing is written. Under `--ready` the same check runs before anything
 is printed, and if it fails, nothing is printed.
 

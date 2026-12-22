@@ -157,15 +157,24 @@ reconciliation.
 
 `sources` has one row per source consulted, `ok` or `missing`, with a detail:
 
-| `source` | Rows |
+<!-- editor: tests/test_portfolio.py::test_doc_lists_every_source_label checks the
+     first column between these markers. -->
+<!-- actuals-sources:start -->
+| Source | Rows |
 |---|---|
 | `archive` | The archive read (`ok`, its dir) or why none was (`missing`: no `[archive].transcripts_dir`, a refused `[archive]` table, an unreadable dir). |
 | `live` | The live transcript root, without `--archive` only. |
 | `transcript` | One `missing` row per transcript file skipped or truncated, and per unreadable archive host dir; the rest is still read. |
 | `milestones` | One per project: `ok`, or `missing` as `exit <N>: <last stderr line>` (or `output is not whole JSON Lines`). Each stderr line of a successful run adds an `ok` row with that line. |
 | `tracker`, `fork tracker`, `mr`, `fork mr` | milestones.sh's own `missing` header entries, detail verbatim, per project. |
+<!-- actuals-sources:end -->
 
 A missing source is a row, never a failure.
+
+The portfolio document carries these rows without their detail, one per distinct
+`source`, `project` and `status`, and `inputs.hosts` beside them. A row that
+names a project not in that document is dropped
+([`docs/portfolio-schema.md`](../docs/portfolio-schema.md), "Actuals").
 
 ## Exit status
 
