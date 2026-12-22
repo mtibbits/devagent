@@ -82,6 +82,18 @@ ship_as_draft = false
 # watchdog_telemetry_secs = 180
 # watchdog_silent_max_secs = 3600
 
+# Scope's split rules (#1318; docs/configuration.md "Split thresholds"). Each is
+# compared with the midpoint of the plan's estimate; docs and other lines never
+# count. A [project.<name>] value wins. Each is a number above 0.
+# split_r1_prod_lines: scope holds when production lines are over this.
+# split_r2_code_lines: scope holds when production plus tests is at or over this.
+# split_t1_hours: over this many agent hours an issue is flagged, never held.
+# A malformed R1 or R2 value holds the issue; a malformed T1 warns and the next
+# value applies. /devagent:doctor fails both, and any other split_ key.
+# split_r1_prod_lines = 1000
+# split_r2_code_lines = 1500
+# split_t1_hours = 7
+
 # The suite slot (#1278): one full test suite per machine at a time
 # (docs/configuration.md "Suite slot"). suite_slot_dir names the slot's
 # directory: absolute, ~ expanded, existing. Unset, there is no slot and every
