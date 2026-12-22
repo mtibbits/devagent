@@ -38,8 +38,9 @@
 # only system-wide is a routine shape that measured fine before #466 and must not be
 # turned into an unshippable `(error)`. Arm 1 is deliberately NOT probed — an operator's
 # explicit choice must fail loudly, never fall through to an interpreter they did not
-# name. `(error)` therefore means "no candidate could run pytest", not "the first
-# candidate could not".
+# name. An `(error)` from this search therefore means "no candidate could run pytest", not
+# "the first candidate could not". (run-suite also records `(error)` when pytest ran but
+# exited 0 and named no test outcome, #709.)
 #
 # Deliberately only the `.venv/` spelling is probed. Broadening the search list is a
 # follow-up; the seam above already covers every other layout, and an unfound

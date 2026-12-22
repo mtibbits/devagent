@@ -329,9 +329,10 @@ EOF
     echo 'def test_ok(): pass' > tests/test_stub.py
     git add -A && git commit -q -m "add py test"
     # A collection error: pytest exits non-zero and prints no category count. (The
-    # original form of this test stubbed rc 0 with unparseable output — a combination
-    # real pytest never produces, since a 0 exit always carries a summary. The tri-state
-    # now keys on the exit code, so the stub has to be a shape that can actually occur.)
+    # original form of this test stubbed rc 0 with unparseable output. A 0 exit does not
+    # always carry a summary: below verbosity -1, under --co or under -p no:terminal it has
+    # none, and the #709 tests cover that. This one keeps exit 4 because a collection error
+    # is the case it pins.)
     _stub_python3_pytest_rc "ImportError while loading conftest: no module named pytest" 4
     PATH="$DEVAGENT_TMP/binstub:$PATH" run "$DEVAGENT_ROOT/scripts/run-suite.sh" "$TEST_PROJECT" Issue-1
     [ "$status" -eq 0 ]
