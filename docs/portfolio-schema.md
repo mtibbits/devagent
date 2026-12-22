@@ -292,10 +292,10 @@ Three optional fields carry `<devagent_home>/actuals.json`, the per-issue
 actuals document `scripts/actuals.sh` builds (`commands/actuals.md`). The
 producer computes no figure. It copies the file's objects unchanged, except its
 `sources` rows, which it reduces (below); it copies neither the rows' `detail`
-nor `inputs.archive`. Each is null when the file is missing, unreadable, not a
-usable actuals document, or more than 7 days older than this document; an
-`actuals_unavailable` report entry per project then says which, in its `cause`
-field from 1.6 (below). All three are absent when the producer was not given
+nor `inputs.archive`. Each of the three fields is null when the file is
+missing, unreadable, not a usable actuals document, or more than 7 days older
+than this document; an `actuals_unavailable` report entry per project then says
+which, in its `cause` field from 1.6 (below). All three are absent when the producer was not given
 the file (`portfolio.sh ready` builds without it). A slot whose issue the file
 has no row for is null too.
 
@@ -356,12 +356,9 @@ How to read the rows:
   no origin tracker, or when no issue of that tracker was in scope; and `live`
   when the file was built with `actuals.sh --archive`.
 - A project with no row at all had no milestones run in that build.
-- A row that names a project not in `projects[]` is dropped; a row with a null
-  project is always kept.
 - The rows cannot tell an outage from a standing gap (a source that is not
   configured, say): the reason is in `detail`, which is not copied because it
   can hold paths and error text.
-- `source` is an open string: ignore a label you do not know. `status` is closed.
 - `hosts` is copied unchanged (`actuals.sh` writes it sorted). `local` is the
   building machine's live dir, but an archive partition can have that name too.
 
@@ -411,9 +408,9 @@ a script is renamed or removed moves its waits to `other`).
 | `actuals.unassigned[].cwd` | string | req | The normalised working directory; `(no cwd)` when none was recorded. |
 | `actuals.unassigned[].sessions` | array | req | Sessions. |
 | `actuals.unassigned[].tokens` | Tokens | req | The row's token cost. |
-| `actuals.sources` | array | opt | Added in 1.7 (#1272); written whenever `actuals` is an object, from 1.7. What the actuals build consulted: the file's `sources` rows reduced to their distinct (source, project, status), without `detail`, sorted by source, then project (null first), then status. A row naming a project not in `projects[]` is dropped. `[]` when no row is left. |
+| `actuals.sources` | array | opt | Added in 1.7 (#1272); written whenever `actuals` is an object, from 1.7. What the actuals build consulted: the file's `sources` rows reduced to their distinct (source, project, status), without `detail`, sorted by source, then project (null first), then status. A row naming a project not in `projects[]` is dropped; a row with a null project is always kept. `[]` when no row is left. |
 | `actuals.sources[]` | object | — | One distinct row. |
-| `actuals.sources[].source` | string | req | The source's label. An open string: a later build may add one. |
+| `actuals.sources[].source` | string | req | The source's label. An open string: a later build may add one, so ignore a label you do not know. |
 | `actuals.sources[].project` | string\|null | req | The project the row is about; null when it is about the whole build. |
 | `actuals.sources[].status` | string | req | `ok` or `missing`; closed (a third value is a major change). `ok`: the source was read. `missing`: it was not, or for `transcript` not fully. |
 | `actuals.hosts` | array | opt | Added in 1.7 (#1272); written whenever `actuals` is an object, from 1.7. The file's `inputs.hosts`: each host of which at least one transcript dir was opened, whether or not a transcript in it could be read. |

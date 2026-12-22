@@ -760,7 +760,7 @@ def test_i19_messages():
 
 def test_i19_catches_a_producer_that_drops_sources(tmp_path, monkeypatch, capsys):
     root, _ = _multi(tmp_path)
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    now = datetime.now(timezone.utc).strftime(pf.pc.ACTUALS_STAMP_FORMAT)
     path = _write_actuals(tmp_path / "a" / "actuals.json", _actuals(at=now))
     real = pf.apply_actuals
 
@@ -777,21 +777,17 @@ def test_i19_catches_a_producer_that_drops_sources(tmp_path, monkeypatch, capsys
     assert not out.exists()
 
 
-def test_i19_floor_is_the_minor_that_added_sources():
-    """As I18's: the floor is the first history snapshot that declares actuals.sources."""
-    hist = Path(__file__).resolve().parent / "fixtures" / "portfolio" / "schema-history"
-    versions = sorted(pf.pc.parse_version(f.stem) for f in hist.glob("*.json")
-                      if "actuals.sources" in pf.pc.inventory(pf.pc.load_schema(f)))
-    assert versions and versions[0] == (1, pf.ACTUALS_SOURCES_MINOR)
-
-
-def test_i18_floor_is_the_minor_that_added_cause():
-    """Red-team: I18's floor is the first schema-history snapshot that declares
-    parse_report[].cause, so a re-bump cannot move one without the other."""
-    hist = Path(__file__).resolve().parent / "fixtures" / "portfolio" / "schema-history"
-    snaps = sorted((pf.pc.parse_version(p.stem), p) for p in hist.glob("*.json"))
-    first = next(v for v, p in snaps if "parse_report[].cause" in pf.pc.inventory(pf.pc.load_schema(p)))
-    assert first == (1, pf.ACTUALS_CAUSE_MINOR)
+@pytest.mark.parametrize("path, floor", [
+    ("parse_report[].cause", pf.ACTUALS_CAUSE_MINOR),
+    ("actuals.sources", pf.ACTUALS_SOURCES_MINOR),
+    ("actuals.hosts", pf.ACTUALS_SOURCES_MINOR),
+], ids=["I18-cause", "I19-sources", "I19-hosts"])
+def test_invariant_floor_is_the_minor_that_added_the_field(path, floor):
+    """Red-team: the floor is the first schema-history snapshot that declares the field,
+    so a re-bump cannot move one without the other."""
+    snaps = sorted((pf.pc.parse_version(f.stem), f) for f in (FIXTURES / "schema-history").glob("*.json"))
+    first = next(v for v, f in snaps if path in pf.pc.inventory(pf.pc.load_schema(f)))
+    assert first == (1, floor)
 
 
 def test_i16_duplicate_id_reports_without_raising():
@@ -2094,9 +2090,10 @@ def _milestones_labels():
     return labels
 
 
-def test_doc_lists_every_source_label():
-    """#1272 AC6: the sources block documents exactly the labels an actuals build can write."""
-    text = SCHEMA_DOC.read_text(encoding="utf-8")
+@pytest.mark.parametrize("doc", [SCHEMA_DOC, REPO / "commands" / "actuals.md"], ids=lambda p: p.name)
+def test_doc_lists_every_source_label(doc):
+    """#1272 AC6: each sources table documents exactly the labels an actuals build can write."""
+    text = doc.read_text(encoding="utf-8")
     assert text.count(SOURCES_START) == text.count(SOURCES_END) == 1
     block = text[text.index(SOURCES_START):text.index(SOURCES_END)]
     first_cells = re.findall(r"^\|([^|]*)\|", block, re.MULTILINE)
@@ -2114,7 +2111,6 @@ def test_doc_does_not_overstate_sources_and_hosts():
     assert "No row does not prove that a source was read" in prose
     for case in ("no fork tracker", "no origin tracker", "no issue", "`actuals.sh --archive`"):
         assert case in prose, case
-    assert "It never means that no transcript was read" not in prose
     (hosts,) = [line for line in text.splitlines() if line.startswith("| `actuals.hosts` |")]
     assert "at least one transcript dir was opened" in hosts
 
@@ -2127,8 +2123,8 @@ def test_doc_milestones_row_points_at_actuals_sources():
 
 
 def test_doc_actuals_intro_names_the_reduction():
-    text = SCHEMA_DOC.read_text(encoding="utf-8")
-    intro = " ".join(text.split("### Actuals (#735)\n\n", 1)[1].split("\n\n", 1)[0].split())
+    section = _doc_section(SCHEMA_DOC.read_text(encoding="utf-8"), "### Actuals (#735)")
+    intro = " ".join(section.split("\n\n")[1].split())
     assert "copies the file's objects unchanged and never computes a figure" not in intro
     assert "`sources`" in intro and "computes no figure" in intro
 
@@ -2679,10 +2675,10 @@ def test_actuals_hosts_copied_and_no_private_strings(tmp_path):
     """#1272 AC2: hosts is inputs.hosts; no archive path, detail or unconfigured project is published."""
     _, projects = _multi(tmp_path)
     file_doc = _actuals_with_sources(
-        inputs={"archive": "/zz-root-7f3a", "hosts": ["h-zz1-7f3a", "local"], "project": None})
+        inputs={"archive": "/zz-root-7f3a", "hosts": ["local", "h-zz1-7f3a", "local"], "project": None})
     path = _write_actuals(tmp_path / "a" / "actuals.json", file_doc)
     doc = pf.build_document(projects, GENERATED_AT, path)
-    assert doc["actuals"]["hosts"] == ["h-zz1-7f3a", "local"]
+    assert doc["actuals"]["hosts"] == ["local", "h-zz1-7f3a", "local"]   # neither sorted nor deduplicated
     needles = ["/zz-root-7f3a", _UNCONFIGURED, *(s["detail"] for s in file_doc["sources"] if s["detail"])]
     assert len(needles) == 8
     in_file, published = Path(path).read_text(encoding="utf-8"), pf.dumps(doc).decode("utf-8")

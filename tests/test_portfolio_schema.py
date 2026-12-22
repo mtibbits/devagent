@@ -1038,13 +1038,12 @@ def test_cause_is_an_open_string():
         assert len(errors) == 1 and errors[0].endswith(f".cause: expected string, got {got}"), errors
 
 
-def _before_cause():
-    """(version, path) of the last snapshot without parse_report[].cause: the reader just
+def _before(path):
+    """(version, file) of the last snapshot that does not declare `path`: the reader just
     below the minor that added it. Derived from the history, so neither a later bump nor a
-    re-bump of #1271 moves it onto a snapshot that already declares cause."""
+    re-bump moves it onto a snapshot that already declares it."""
     snaps = _snapshots()
-    first = next(i for i, (_, f) in enumerate(snaps)
-                 if "parse_report[].cause" in pc.inventory(pc.load_schema(f)))
+    first = next(i for i, (_, f) in enumerate(snaps) if path in pc.inventory(pc.load_schema(f)))
     assert first > 0
     return snaps[first - 1]
 
@@ -1052,7 +1051,7 @@ def _before_cause():
 def test_compat_cause_both_directions():
     schema = pc.load_schema()
     live = schema["version"]
-    prev_v, prev_path = _before_cause()
+    prev_v, prev_path = _before("parse_report[].cause")
     assert prev_v != live
     old = pc.load_schema(prev_path)
     new_doc = _doc_with_entry(live, _unavailable_entry(cause="missing"))
@@ -1104,19 +1103,9 @@ def test_sources_and_hosts_shape():
     assert error.endswith(".hosts[0]: expected string, got integer")
 
 
-def _before_sources():
-    """(version, path) of the last snapshot without actuals.sources, derived from the history
-    so that no bump moves it (as _before_cause)."""
-    snaps = _snapshots()
-    first = next(i for i, (_, f) in enumerate(snaps)
-                 if "actuals.sources" in pc.inventory(pc.load_schema(f)))
-    assert first > 0
-    return snaps[first - 1]
-
-
 def test_compat_sources_hosts_both_directions():
     live = pc.load_schema()["version"]
-    prev_v, prev_path = _before_sources()
+    prev_v, prev_path = _before("actuals.sources")
     assert prev_v != live
     old = pc.load_schema(prev_path)
     new_doc = _filled_doc_with_sources(live)
@@ -1175,14 +1164,13 @@ def test_actuals_usable():
 
 
 def _with_source_row(**changes):
-    """An edit that gives the document one valid sources row, changed; a _DROP value removes the key."""
+    """An edit that gives the document one valid sources row, changed; a MISSING value removes the key."""
     def edit(d):
         row = {"source": "archive", "project": None, "status": "ok", "detail": "/x", **changes}
-        d["sources"] = [{k: v for k, v in row.items() if v is not _DROP}]
+        d["sources"] = [{k: v for k, v in row.items() if v is not MISSING}]
     return edit
 
 
-_DROP = object()
 _HOSTS_BAD = "inputs.hosts is not a list of strings"
 _SOURCES_BAD = "sources is not a list of objects"
 _STATUS_BAD = "sources[0]: status must be ok or missing"
@@ -1195,9 +1183,9 @@ _STATUS_BAD = "sources[0]: status must be ok or missing"
     pytest.param(lambda d: d.update(sources={}), _SOURCES_BAD, id="sources-object"),
     pytest.param(lambda d: d.update(sources=[3]), _SOURCES_BAD, id="sources-int-item"),
     pytest.param(lambda d: d.pop("sources"), _SOURCES_BAD, id="sources-absent"),
-    pytest.param(_with_source_row(source=_DROP), "sources[0]: missing source", id="no-source"),
-    pytest.param(_with_source_row(project=_DROP), "sources[0]: missing project", id="no-project"),
-    pytest.param(_with_source_row(status=_DROP), "sources[0]: missing status", id="no-status"),
+    pytest.param(_with_source_row(source=MISSING), "sources[0]: missing source", id="no-source"),
+    pytest.param(_with_source_row(project=MISSING), "sources[0]: missing project", id="no-project"),
+    pytest.param(_with_source_row(status=MISSING), "sources[0]: missing status", id="no-status"),
     pytest.param(_with_source_row(source=1), "sources[0]: source must be a string", id="source-int"),
     pytest.param(_with_source_row(project=2), "sources[0]: project must be a string or null", id="project-int"),
     pytest.param(_with_source_row(status="read"), _STATUS_BAD, id="status-other"),
@@ -1212,8 +1200,15 @@ def test_actuals_usable_sources_hosts(edit, reason):
     assert pc.actuals_usable(doc) == reason
 
 
+def test_actuals_usable_names_the_bad_source_row():
+    doc = _actuals_doc()
+    good = {"source": "archive", "project": None, "status": "ok"}
+    doc["sources"] = [good, {**good, "status": "read"}]
+    assert pc.actuals_usable(doc) == "sources[1]: status must be ok or missing"
+
+
 @pytest.mark.parametrize("changes", [
-    {"detail": _DROP}, {"detail": None}, {"detail": 3}, {"detail": {"a": 1}}, {"detail": ["x"]},
+    {"detail": MISSING}, {"detail": None}, {"detail": 3}, {"detail": {"a": 1}}, {"detail": ["x"]},
     {"project": "alpha"}, {"project": None},
 ], ids=["no-detail", "null", "int", "object", "list", "string-project", "null-project"])
 def test_actuals_usable_ignores_detail(changes):

@@ -5,6 +5,7 @@ input-token equivalents: input 1, cache read 0.1, output 5); none is derived
 by calling the code under test. Hermetic: DA_HOME, CLAUDE_CONFIG_DIR and HOME
 point into tmp_path.
 """
+import gzip
 import importlib.util
 import json
 import os
@@ -458,11 +459,17 @@ def _sources(doc, source=None):
     return [s for s in doc["sources"] if source is None or s["source"] == source]
 
 
+def _torn_transcript(archive):
+    """Add a transcript with a torn gzip tail to host h1; return its path."""
+    path = archive / "h1" / "-work-alpha" / "Z.jsonl.gz"
+    path.write_bytes(gzip.compress(b'{"type":"assistant"}\n' * 50)[:-12])
+    return path
+
+
 def test_sources_rows(tmp_path):
     _config(tmp_path, archive=tmp_path / "relative-is-fine", extra_archive="actuals_max_age_hours = 0\n")
     a = _archive(tmp_path)
-    p = a / "h1" / "-work-alpha" / "Z.jsonl.gz"
-    p.write_bytes(__import__("gzip").compress(b'{"type":"assistant"}\n' * 50)[:-12])   # a torn tail
+    p = _torn_transcript(a)
     env = _manifest(tmp_path, [
         ("alpha", 1, "", "some noise\nmilestones: devdoc_dir /x does not exist\n\n"),
         ("beta", 0, _jsonl([_header("beta", [("tracker", "exit 1: boom")]), *BETA_MS[1:]], torn=True), ""),
@@ -656,8 +663,7 @@ def test_built_document_with_sources_and_hosts_is_usable(tmp_path):
     """#1272: a real built document, with ok and missing rows and hosts, passes the reader's predicate."""
     _config(tmp_path)
     a = _archive(tmp_path)
-    torn = a / "h1" / "-work-alpha" / "Z.jsonl.gz"
-    torn.write_bytes(__import__("gzip").compress(b'{"type":"assistant"}\n' * 50)[:-12])
+    _torn_transcript(a)
     env = _manifest(tmp_path, [
         ("alpha", 0, _jsonl([_header("alpha", [("tracker", "exit 1: boom")]), *ALPHA_MS[1:]]),
          "milestones: WARNING: skipped Issue-3/checklist.md line 4\n"),

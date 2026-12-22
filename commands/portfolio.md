@@ -39,9 +39,9 @@ writes nothing and prints every project's ready leaves instead (#727; see
   `/devagent:actuals` (and by cleanup when it is stale), is read, never run:
   each issue's row fills its `actuals` slot, each project's row its `actuals`
   field, and the file's `actuals_version`, `generated_at` and `unassigned` the
-  document's top-level `actuals`, with `hosts` (the hosts whose transcripts
-  were read) and `sources` (each source's read status, without its detail;
-  #1272). A row whose issue is on no node is ignored.
+  document's top-level `actuals`, with `hosts` (the hosts with a transcript
+  dir the build opened) and `sources` (each source's read status, without its
+  detail; #1272). A row whose issue is on no node is ignored.
   When the file is missing, unreadable, not a usable actuals document, or
   generated more than 7 days before the document, every one of them is null
   and each project gets one `actuals_unavailable` entry saying why, with a
@@ -60,10 +60,10 @@ owner only (mode 0600); any directory the command creates is 0700. `--out PATH` 
 included, and since schema 1.3 (#735) its actuals slots carry transcript
 session ids, host names, cwd slugs and, in the top-level `actuals.unassigned`
 rows, the working directories of work no project claimed. Since schema 1.7
-(#1272) the top-level `actuals` also names the hosts read and gives each
-source's read status per configured project, with no path or error text from
-those rows. Keep it outside every
-devdoc and every repository: every devdoc commit reaches origin at the next
+(#1272) the top-level `actuals` also names the hosts whose transcript dirs were
+opened and gives each source's read status, for the whole build or for one
+configured project, with no path or error text from those rows. Keep it outside
+every devdoc and every repository: every devdoc commit reaches origin at the next
 cleanup (#1148). The command refuses an `--out` inside any git work tree (by
 git's own answer for the nearest existing directory; it fails closed when git
 cannot answer), and under any configured `devdoc_dir`, `source_dir` or
