@@ -545,7 +545,9 @@ _n_of() { local n; n="$(grep -nE -m1 -- "$1" "$PRESHIP" | cut -d: -f1)"; [ -n "$
   local a="$PRESHIP"
   grep -qF '## 3. Push preview: FAIL' "$a"
   grep -qF '## 3. Push preview — FAIL' "$a"
-  grep -qF '(carried from <sha7>)' "$a"
+  # delta-check refuses a heading that claims a carry (#1324), so none is offered.
+  run grep -cF '(carried from' "$a"
+  [ "$output" = 0 ]
   grep -qF 'N/A never contradicts PASS' "$a"
   grep -qF 'Pinned head: ' "$a"
   grep -qF 'Tree at end: clean|dirty' "$a"
@@ -662,7 +664,7 @@ _runs_as_written() {
            'byte for byte from its `### ` line through its evidence line' \
            $'the SHA is the bound report\'s `Pinned head`' \
            'itself carried, copy its `carried from` line and fence content unchanged' \
-           'The words `carried from` go nowhere else outside a fence: no re-run item, no note, no heading (no ` (carried from <sha7>)` suffix).' \
+           'The words `carried from` go nowhere else outside a fence: no re-run item, no note, no heading.' \
            'With nothing carried: no block, no `carried from` line.'
   # Each flag it names is one this bats has.
   run bats --help
@@ -725,7 +727,7 @@ _runs_as_written() {
   [ "$output" = "delta carried 1/1 criteria, 1/1 findings" ] || { echo "stdout: $output"; return 1; }
   [ -z "$stderr" ]
   cmp "$PDC_ARTIFACT" "$ISSUE_DIR/preship.md"            # accepted as written
-  run pdc_pvh verdict                                    # and the run goes on as any run does
+  run pd_pvh verdict                                     # and the run goes on as any run does
   [ "$status" -eq 0 ]
   [ "$output" = "verdict pass $PIN" ] || { echo "$output"; return 1; }
 

@@ -75,11 +75,9 @@ parses it (#1240), so keep to this grammar.
 
 **Headings.** `## <n>. <name>`, then `: ` or ` — `, then `PASS`, `FAIL` or `N/A`:
 `## 3. Push preview: FAIL` or `## 3. Push preview — FAIL`. After the status, at
-most one parenthetical (`PASS (4 PASS, 0 FAIL)`) and at most one
-` (carried from <sha7>)` (only when your dispatch prompt says to carry),
-nothing else. Sections 1 to 5, once each; rule 1a is part of section 1, with no
-`## 1a.` heading. N/A never contradicts PASS; a FAIL verdict needs a FAIL
-section.
+most one parenthetical (`PASS (4 PASS, 0 FAIL)`), nothing else. Sections 1 to 5,
+once each; rule 1a is part of section 1, with no `## 1a.` heading.
+N/A never contradicts PASS; a FAIL verdict needs a FAIL section.
 
 **Items.** Write each section-1 criterion and each section-2 finding as its own
 `### ` entry (no tables), ending with its evidence line, at column 0, unbulleted:
@@ -276,7 +274,7 @@ fence holds it byte for byte from its `### ` line through its evidence line,
 and the SHA is the bound report's `Pinned head`. For one the bound report
 itself carried, copy its `carried from` line and fence content unchanged. The
 words `carried from` go nowhere else outside a fence: no re-run item, no note,
-no heading (no ` (carried from <sha7>)` suffix).
+no heading.
 
 <!-- example-delta-report -->
 `````

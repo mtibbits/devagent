@@ -389,7 +389,7 @@ _has_all() {
   [ "$b" -lt "$v" ]
   # Each is one step of its own, at column 0.
   for s in 2c 2d 5 5b 5a; do
-    [ "$(grep -c "^$s[.] " "$CMD")" -eq 1 ] || { echo "not one step heading: $s." >&2; return 1; }
+    [ "$(grep -c "^${s}[.] " "$CMD")" -eq 1 ] || { echo "not one step heading: $s." >&2; return 1; }
   done
   # Each call sits inside its step.
   mc="$(_line_of "$PF mode <project> <Issue-N>")"
@@ -546,10 +546,11 @@ _table_after() { grep -oE '^(# )?\[[^]]+\]' "$1" | grep -A1 -xF -- "$2" | sed -n
   # doctor runs under its harness: tests/preship-delta-config.bats.
   grep -qF '_preship_delta_full "preship.delta is not a boolean"' "$root/scripts/lib/preship-delta.sh"
 
-  # The layout tree gains the two lib files, and both are files.
+  # The layout tree names the two lib files, each under the first and the last of
+  # #1241's slices that wrote it, and both are files.
   for f in preship-delta.sh preship-delta-check.py; do
     [ -f "$root/scripts/lib/$f" ]
-    grep -F "#   $f " "$SPEC1241" | grep -qF '#1241 ' || { echo "the spec's layout tree does not name $f under #1241" >&2; return 1; }
+    grep -F "#   $f " "$SPEC1241" | grep -F '#1322 ' | grep -qF '#1324 ' || { echo "the spec's layout tree does not name $f under #1322 and #1324" >&2; return 1; }
   done
 
   # configuration.md and the skeleton: the table beside merge_forward's, commented out,
@@ -600,7 +601,7 @@ _table_after() { grep -oE '^(# )?\[[^]]+\]' "$1" | grep -A1 -xF -- "$2" | sed -n
   lib="$root/scripts/lib/preship-delta.sh"
   pre="$(_flat '/^Before the verifier is dispatched, `\/devagent:preship` runs a main-session preflight/{f=1} f && /^$/{exit} f' "$SPEC1241")"
   [ -n "$pre" ] || { echo "no preflight paragraph in the spec" >&2; return 1; }
-  _has_all "the spec's preflight paragraph" "$pre" '#1241 adds `mode` and `delta-check`'
+  _has_all "the spec's preflight paragraph" "$pre" '#1323 adds `mode` and #1324 `delta-check`'
   # Its list is the script's: every subcommand of the usage line is named there.
   subs="$(sed -n 's/^usage="usage: .* is \(.*\)"$/\1/p' "$root/scripts/preship-preflight.sh" | awk -F' [|] ' '{for (i = 1; i <= NF; i++) print $i}')"
   while IFS= read -r sub; do
@@ -631,11 +632,11 @@ _table_after() { grep -oE '^(# )?\[[^]]+\]' "$1" | grep -A1 -xF -- "$2" | sed -n
     'the verifier is dispatched once more in full'
   # What it quotes is what the scripts spell: the header's pointer, the change list's
   # flags, each reason, and the log lines of the command's Logging block.
-  grep -qF 'scripts/lib/preship-delta.sh, which also holds the conditions and' "$root/scripts/preship-preflight.sh"
+  [[ "$(sed 's/^#//' "$root/scripts/preship-preflight.sh" | tr -s ' \n' ' ')" == *'scripts/lib/preship-delta.sh, which also holds the conditions and the reasons'* ]]
   grep -qF 'diff --name-only -z --no-renames --ignore-submodules=none' "$lib"
   for r in 'nothing to carry' 'no usable tree' 'cannot write .preship-delta' 'verified_by is forward'; do
     [[ "$delta" == *"$r"* ]] || { echo "the spec's Delta mode text lacks the reason: $r" >&2; return 1; }
-    grep -qF "_preship_delta_full \"${r% forward}" "$lib" || { echo "the decider has no reason: $r" >&2; return 1; }
+    grep -qE "(_preship_delta_full |_PRESHIP_DELTA_WHY=)\"${r% forward}" "$lib" || { echo "the decider has no reason: $r" >&2; return 1; }
   done
   for r in 'mode full (delta-check: <reason>)' 'delta carried <c>/<n> criteria, <f>/<m> findings'; do
     [[ "$delta" == *"\`$r\`"* ]] || { echo "the spec's Delta mode text lacks the log line: $r" >&2; return 1; }
