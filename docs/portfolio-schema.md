@@ -547,7 +547,7 @@ with an import walk and a `python -I -S` run), so no dependency manifest exists.
 Exit `0` means **structurally well-formed**, nothing more. Cross-field
 consistency belongs to the producer, whose own correctness check cannot rest on
 this exit code: `invariant_violations` in `scripts/lib/portfolio.py` checks the
-rules below (I1–I18), and the producer writes a document only when both pass.
+rules below (I1–I19), and the producer writes a document only when both pass.
 The checker does not verify that:
 
 - node ids are unique, nodes ascend by `source_line`, and `parent` names an
@@ -571,7 +571,10 @@ The checker does not verify that:
   the leaf's `thinking`/`checking` keys (I17). The project rung is not
   re-derivable from the document, since `step_models` is not in it;
 - from minor 6, an `actuals_unavailable` report entry carries `cause` and no
-  other kind does (I18, #1271); a document below minor 6 is not checked for it.
+  other kind does (I18, #1271); a document below minor 6 is not checked for it;
+- from minor 7, a non-null top-level `actuals` carries `sources` and `hosts`,
+  and every non-null `sources[].project` names a project in the document (I19,
+  #1272); a document below minor 7 is not checked for it.
 
 ### Report kinds (#726, #727)
 

@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
+from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 
@@ -408,7 +409,7 @@ def test_rollup_matches_example():
         assert pf.rollup(p["nodes"]) == p["rollup"], p["project"]
 
 
-# --- invariants I1–I18 ---------------------------------------------------------
+# --- invariants I1–I19 ---------------------------------------------------------
 
 def test_example_satisfies_invariants():
     assert pf.invariant_violations(_example()) == []
@@ -512,6 +513,24 @@ def _report(kind, **extra):
 
 _FLOOR = f"1.{pf.ACTUALS_CAUSE_MINOR}"
 _ABOVE_FLOOR = f"1.{pf.ACTUALS_CAUSE_MINOR + 1}"
+
+
+_SOURCES_FLOOR = f"1.{pf.ACTUALS_SOURCES_MINOR}"
+
+
+def _top_actuals(drop=(), extra_rows=()):
+    """#1272: give the example a top-level actuals with valid sources and hosts, less the `drop` keys."""
+    def f(d):
+        top = {"actuals_version": "1.1", "generated_at": "2026-11-05T00:00:00Z", "unassigned": [],
+               "sources": [{"source": "archive", "project": None, "status": "ok"},
+                           {"source": "milestones", "project": d["projects"][0]["project"], "status": "ok"},
+                           *extra_rows],
+               "hosts": ["h1"]}
+        d["actuals"] = {k: v for k, v in top.items() if k not in drop}
+    return f
+
+
+_UNKNOWN_ROW = {"source": "tracker", "project": "nosuch", "status": "missing"}
 
 
 def _computed(*fs):
@@ -635,6 +654,10 @@ MUTATION_ROWS = [
      _many(_at_minor(_FLOOR), _report("dep_unresolved", cause="missing"))),
     ("I18", "unavailable-without-cause-above-floor",
      _many(_at_minor(_ABOVE_FLOOR), _report("actuals_unavailable"))),
+    ("I19", "no-sources-at-floor", _many(_at_minor(_SOURCES_FLOOR), _top_actuals(drop=("sources",)))),
+    ("I19", "no-hosts-at-floor", _many(_at_minor(_SOURCES_FLOOR), _top_actuals(drop=("hosts",)))),
+    ("I19", "unknown-project-at-floor",
+     _many(_at_minor(_SOURCES_FLOOR), _top_actuals(extra_rows=(_UNKNOWN_ROW,)))),
 ]
 
 # Rows that must NOT fire.
@@ -648,6 +671,12 @@ SURVIVE_ROWS = [
        _many(_at_minor(f"1.{m}"), _report("actuals_unavailable"))) for m in range(3, pf.ACTUALS_CAUSE_MINOR)],
     ("I18", "unavailable-with-cause-at-floor",
      _many(_at_minor(_FLOOR), _report("actuals_unavailable", cause="missing"), _report("dep_unresolved"))),
+    *[("I19", f"below-floor-1.{m}",
+       _many(_at_minor(f"1.{m}"), _top_actuals(drop=("sources", "hosts"))))
+      for m in range(3, pf.ACTUALS_SOURCES_MINOR)],
+    ("I19", "null-actuals-at-floor", _many(_at_minor(_SOURCES_FLOOR), _set(("actuals",), None))),
+    ("I19", "absent-actuals-at-floor", _many(_at_minor(_SOURCES_FLOOR), lambda d: d.pop("actuals", None))),
+    ("I19", "complete-at-floor", _many(_at_minor(_SOURCES_FLOOR), _top_actuals())),
 ]
 
 
@@ -671,9 +700,11 @@ def test_invariant_must_not_fire(tag, row, mutate):
 def test_invariant_rows_total():
     tags = {t for t, _, _ in MUTATION_ROWS}
     assert tags == set(pf.INVARIANTS)
-    assert pf.INVARIANTS == tuple(f"I{i}" for i in range(1, 19))
+    assert pf.INVARIANTS == tuple(f"I{i}" for i in range(1, 20))
     assert len(MUTATION_ROWS) == (59 + 5
                                   # #1271: the three I18 rows. Its own term, so a sibling's +N merges beside it.
+                                  + 3
+                                  # #1272: the three I19 rows.
                                   + 3)
     assert len({(t, r) for t, r, _ in MUTATION_ROWS}) == len(MUTATION_ROWS)
 
@@ -712,6 +743,46 @@ def test_i18_catches_actuals_unavailable_emitted_without_cause(tmp_path, monkeyp
     assert pf.main(["build", "--out", str(out)]) == pf.EXIT_SELF_CHECK
     assert "I18" in capsys.readouterr().err
     assert not out.exists()
+
+
+def test_i19_messages():
+    m = pf.ACTUALS_SOURCES_MINOR
+    d = _example()
+    _many(_at_minor(_SOURCES_FLOOR), _top_actuals(drop=("sources", "hosts")))(d)
+    assert sorted(pf.invariant_violations(d)) == [f"I19: actuals: no hosts at schema minor {m}",
+                                                  f"I19: actuals: no sources at schema minor {m}"]
+    d = _example()
+    _many(_at_minor(_SOURCES_FLOOR), _top_actuals(drop=("hosts",), extra_rows=(_UNKNOWN_ROW,)))(d)
+    assert sorted(pf.invariant_violations(d)) == [
+        "I19: actuals.sources[2]: project 'nosuch' is not in the document",
+        f"I19: actuals: no hosts at schema minor {m}"]
+
+
+def test_i19_catches_a_producer_that_drops_sources(tmp_path, monkeypatch, capsys):
+    root, _ = _multi(tmp_path)
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    path = _write_actuals(tmp_path / "a" / "actuals.json", _actuals(at=now))
+    real = pf.apply_actuals
+
+    def forgetful(*args):
+        top = real(*args)
+        if isinstance(top, dict):
+            del top["sources"]
+        return top
+    monkeypatch.setattr(pf, "apply_actuals", forgetful)
+    _manifest(monkeypatch, [(n, str(root / n)) for n in ("alpha", "beta")], actuals=path)
+    out = tmp_path / "out" / "p.json"
+    assert pf.main(["build", "--out", str(out)]) == pf.EXIT_SELF_CHECK
+    assert "I19" in capsys.readouterr().err
+    assert not out.exists()
+
+
+def test_i19_floor_is_the_minor_that_added_sources():
+    """As I18's: the floor is the first history snapshot that declares actuals.sources."""
+    hist = Path(__file__).resolve().parent / "fixtures" / "portfolio" / "schema-history"
+    versions = sorted(pf.pc.parse_version(f.stem) for f in hist.glob("*.json")
+                      if "actuals.sources" in pf.pc.inventory(pf.pc.load_schema(f)))
+    assert versions and versions[0] == (1, pf.ACTUALS_SOURCES_MINOR)
 
 
 def test_i18_floor_is_the_minor_that_added_cause():
@@ -2012,10 +2083,10 @@ def test_live_version_named_in_every_home(tmp_path, home, regex):
 
 
 def test_invariant_range_named_in_every_home():
-    """#1271: the invariant range is spelled the same in every home."""
-    want = f"I1–I{len(pf.INVARIANTS)}"
+    """#1271: the invariant range is spelled the same in every home, and no home keeps an older one."""
+    want = {str(len(pf.INVARIANTS))}
     for path in (REPO / "scripts" / "lib" / "portfolio.py", SCHEMA_DOC, COMMAND_DOC, DESIGN_SPEC):
-        assert want in path.read_text(encoding="utf-8"), path
+        assert set(re.findall(r"I1–I(\d+)", path.read_text(encoding="utf-8"))) == want, path
 
 
 def test_command_doc_exit_map():
@@ -2461,7 +2532,8 @@ def _unavailable(doc):
 
 
 def test_actuals_fill_slots_and_project_field(tmp_path):
-    """AC6: each slot and project field is its row's object; the top level carries the file's three fields."""
+    """AC6: each slot and project field is its row's object; the top level carries the file's
+    version, stamp, unassigned rows, reduced sources and hosts."""
     _, projects = _multi(tmp_path)
     path = _write_actuals(tmp_path / "a" / "actuals.json", _actuals())
     doc = pf.build_document(projects, GENERATED_AT, path)
@@ -2474,9 +2546,98 @@ def test_actuals_fill_slots_and_project_field(tmp_path):
     fields = {p["project"]: p["actuals"] for p in doc["projects"]}
     assert fields == {**{n: None for n in CONFIG_ORDER}, "alpha": ALPHA_OVERHEAD, "gamma": {"overhead": None}}
     assert doc["actuals"] == {"actuals_version": "1.0", "generated_at": "2026-11-05T00:00:00Z",
-                              "unassigned": UNASSIGNED}
+                              "unassigned": UNASSIGNED, "sources": [], "hosts": ["local"]}
     assert _unavailable(doc) == []
     assert pf._self_check(doc) is None
+
+
+_UNCONFIGURED = "zz-projc-7f3a"
+
+
+def _src(source, project, status, detail=None):
+    return {"source": source, "project": project, "status": status, "detail": detail}
+
+
+def _actuals_with_sources(**changes):
+    """An actuals file whose sources rows are unsorted, repeat, and name a project not in the config."""
+    assert _UNCONFIGURED not in CONFIG_ORDER
+    return _actuals(sources=[
+        _src("transcript", None, "missing", "truncated /zz/a-7f3a (x)"),
+        _src("milestones", "beta", "ok"),
+        _src("tracker", "alpha", "missing", "zz-trk-7f3a"),
+        _src("milestones", _UNCONFIGURED, "ok"),
+        _src("transcript", None, "missing", "truncated /zz/b-7f3b (x)"),
+        _src("milestones", "beta", "ok", "zz-stderr-7f3a"),
+        _src("archive", None, "ok", "/zz-arch-7f3a"),
+        _src("milestones", "alpha", "ok"),
+        _src("transcript", None, "missing", "truncated /zz/c-7f3c (x)"),
+    ], **changes)
+
+
+def test_actuals_sources_reduced(tmp_path):
+    """#1272 AC1: distinct (source, project, status), sorted, no detail, no unconfigured project."""
+    _, projects = _multi(tmp_path)
+    path = _write_actuals(tmp_path / "a" / "actuals.json", _actuals_with_sources())
+    doc = pf.build_document(projects, GENERATED_AT, path)
+    assert doc["actuals"]["sources"] == [
+        {"source": "archive", "project": None, "status": "ok"},
+        {"source": "milestones", "project": "alpha", "status": "ok"},
+        {"source": "milestones", "project": "beta", "status": "ok"},
+        {"source": "tracker", "project": "alpha", "status": "missing"},
+        {"source": "transcript", "project": None, "status": "missing"}]
+    assert pf._self_check(doc) is None
+
+
+def test_reduce_sources_order_within_a_source():
+    """#1272: null project first (before an empty name), then code point order, then status."""
+    rows = [_src("s", p, st) for p in ("b", "B", "", None) for st in ("ok", "missing")]
+    got = pf._reduce_sources(rows, {"b", "B", ""})
+    assert [(r["project"], r["status"]) for r in got] == [
+        (p, st) for p in (None, "", "B", "b") for st in ("missing", "ok")]
+
+
+def test_actuals_hosts_copied_and_no_private_strings(tmp_path):
+    """#1272 AC2: hosts is inputs.hosts; no archive path, detail or unconfigured project is published."""
+    _, projects = _multi(tmp_path)
+    file_doc = _actuals_with_sources(
+        inputs={"archive": "/zz-root-7f3a", "hosts": ["h-zz1-7f3a", "local"], "project": None})
+    path = _write_actuals(tmp_path / "a" / "actuals.json", file_doc)
+    doc = pf.build_document(projects, GENERATED_AT, path)
+    assert doc["actuals"]["hosts"] == ["h-zz1-7f3a", "local"]
+    needles = ["/zz-root-7f3a", _UNCONFIGURED, *(s["detail"] for s in file_doc["sources"] if s["detail"])]
+    assert len(needles) == 8
+    in_file, published = Path(path).read_text(encoding="utf-8"), pf.dumps(doc).decode("utf-8")
+    for needle in needles:
+        assert needle in in_file, needle
+        assert needle not in published, needle
+
+
+def test_actuals_empty_sources(tmp_path):
+    """#1272 AC3: a file that consulted nothing gives an empty list, not an absent key."""
+    _, projects = _multi(tmp_path)
+    path = _write_actuals(tmp_path / "a" / "actuals.json", _actuals(sources=[]))
+    top = pf.build_document(projects, GENERATED_AT, path)["actuals"]
+    assert top["sources"] == [] and top["hosts"] == ["local"]
+
+
+@pytest.mark.parametrize("state", ["missing", "8-days", "bad-sources"])
+def test_actuals_unavailable_has_no_sources_or_hosts(tmp_path, monkeypatch, state):
+    """#1272 AC4, guard: an unavailable file leaves the top level null and neither key anywhere."""
+    _, projects = _multi(tmp_path)
+    target = tmp_path / "a" / "actuals.json"
+    _make_state(monkeypatch, state, target)
+    doc = pf.build_document(projects, GENERATED_AT, str(target))
+    assert doc["actuals"] is None
+    assert _keys_named(doc, "sources") == _keys_named(doc, "hosts") == 0
+
+
+def test_ready_document_has_no_sources_or_hosts(tmp_path):
+    """#1272 AC4, guard: the document `ready` builds carries no actuals at all."""
+    _, projects = _multi(tmp_path)
+    doc, failed = pf._checked_document(projects)
+    assert failed is None
+    assert "actuals" not in doc
+    assert _keys_named(doc, "sources") == _keys_named(doc, "hosts") == 0
 
 
 KINDS_1_1 = {k: {"main": 1.0, "subagents": 0.5} for k in ("model", "tests", "ci", "devagent", "git", "agents",

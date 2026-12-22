@@ -7468,7 +7468,7 @@ and `WBS.md`, writes the document owner-only under `devagent_home` (never
 under a devdoc, source checkout or worktree root), and lists everything the
 parser reads silently in `parse_report`. It writes (or, under `--ready`,
 prints) only when the document passes both the structural checker and its own
-cross-field invariants I1–I18; the checker's exit 0 alone is not correctness.
+cross-field invariants I1–I19; the checker's exit 0 alone is not correctness.
 Since schema 1.2 (#890) the document also publishes each leaf's planned
 `models`, from its `thinking`/`checking` keys, else the project's
 `step_models`; it records the plan, not the model a step ran on.

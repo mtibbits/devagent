@@ -68,7 +68,7 @@ cannot answer), and under any configured `devdoc_dir`, `source_dir` or
 
 Before writing, the command checks its own document. It runs the structural
 checker (`portfolio-check.py`) and the producer's cross-field invariants
-I1–I18 (`invariant_violations` in `scripts/lib/portfolio.py`). If either
+I1–I19 (`invariant_violations` in `scripts/lib/portfolio.py`). If either
 fails, nothing is written. Under `--ready` the same check runs before anything
 is printed, and if it fails, nothing is printed.
 
