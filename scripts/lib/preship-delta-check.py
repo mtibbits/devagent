@@ -125,10 +125,10 @@ before the next rule is; the first failure is the reason. <label> is the item's
   7. <label>: <reason>        carriable refuses the entry
   8. the batched run, for carried criteria:
      no Batched carried tests block
-                              between section 1's heading and its first `### `
-                              line there is not exactly one line `Batched carried
-                              tests:` at column 0 outside a fence, with a closed
-                              fence on the next non-blank line
+                              section 1 does not hold exactly one line `Batched
+                              carried tests:` at column 0 outside a fence, above
+                              its first `### ` line, with a closed fence on the
+                              next non-blank line
      <label>: no passing line for <path>::<name>
                               .bats: of the block's lines that fully match
                               `(not )?ok <digits> <name>( # .*)?`, the name taken
@@ -650,13 +650,15 @@ def claim_outside(artifact, items):
 
 
 def batched_block(artifact, section, items):
-    """The lines of the batched run's block in the artifact, or None when it has
-    no such block. section is section 1's (start, end); the block lies between
-    that section's heading and the first of its items."""
-    first = min([item.start for item in items if item.section == 1] + [section[1]])
-    lines = _lines(artifact[section[0]:first])[1:]
+    """The lines of the batched run's block in the artifact, or None when it does
+    not have exactly one, above section 1's first item. section is that section's
+    (start, end). A block below an item is counted too: its lines may show a
+    carried test failing."""
+    start, end = section
+    first = min([item.start for item in items if item.section == 1] + [end])
+    lines = _lines(artifact[start:end])[1:]
     marks = [at for at, line in unfenced(lines) if BATCHED.fullmatch(line)]
-    if len(marks) != 1:
+    if len(marks) != 1 or marks[0] >= artifact[start:first].count(b"\n") - 1:
         return None
     fence = fence_at(lines, skip_blank(lines, marks[0] + 1))
     return None if fence is None else fence[0]

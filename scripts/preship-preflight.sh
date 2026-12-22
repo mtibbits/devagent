@@ -53,7 +53,8 @@
 #                       verifier wrote against the bound report and the .preship-delta
 #                       that mode left (the rules and the reasons: scripts/lib/
 #                       preship-delta-check.py). Takes no args. Like mode, it runs before
-#                       the state dir is made. Every exit below removes .preship-delta.
+#                       the state dir is made. Each exit below removes .preship-delta; the
+#                       argument checks every subcommand shares come first and leave it.
 #                         0  accepted: logs and prints "delta carried <c>/<n> criteria,
 #                            <f>/<m> findings"; preship.md stays.
 #                         3  refused: moves preship.md to analysis/rejected/
@@ -190,7 +191,8 @@ if [ "$sub" = mode ]; then
 fi
 
 # delta-check (#1241) reads .preship-delta, the artifact and the bound report; it writes
-# one log line and, on a refusal, moves the artifact. No exit of it leaves .preship-delta.
+# one log line and, on a refusal, moves the artifact. No exit of this branch leaves
+# .preship-delta; the shared argument checks above run before it and leave the file.
 if [ "$sub" = delta-check ]; then
   _stored="$issue_dir/.preship-delta"
   trap 'rm -f -- "$_stored" 2>/dev/null || true' EXIT

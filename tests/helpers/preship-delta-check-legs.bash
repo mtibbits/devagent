@@ -10,8 +10,8 @@
 #
 # delta-check accepts the artifact (logs and prints `delta carried <c>/<n> criteria,
 # <f>/<m> findings`, exit 0) or refuses it (moves it to analysis/rejected/, logs `mode full
-# (delta-check: <reason>)`, prints `delta-check: refused: <reason>`, exit 3); every exit
-# removes .preship-delta. Every leg goes through pdc_run, which runs the real steps in the
+# (delta-check: <reason>)`, prints `delta-check: refused: <reason>`, exit 3); every exit of
+# its branch removes .preship-delta. Every leg goes through pdc_run, which runs the real steps in the
 # command's order. The bound reports and the two accepted artifacts are fixture files; a
 # refusal leg writes its artifact from the frame in _artifact, so the leg shows the one
 # part that is refused beside its reason.

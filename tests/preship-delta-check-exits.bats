@@ -23,6 +23,18 @@ bats_require_minimum_version 1.5.0
     _refused "could not check: git ls-tree exited 3"
 }
 
+@test "#1241 delta-check refuses: a recorded tree that is not one is could not check" {
+    pdc_before_check() { devagent_state_set "$STATE" worktree_path "$DEVAGENT_TMP/not-a-tree"; }
+    pdc_run "$BOUND" "$PDC_FIX/check-artifact.md"
+    _refused "could not check: no usable tree"
+}
+
+@test "#1241 delta-check refuses: no place for its work files is could not check" {
+    pdc_before_check() { export TMPDIR="$DEVAGENT_TMP/none"; }
+    pdc_run "$BOUND" "$PDC_FIX/check-artifact.md"
+    _refused "could not check: no work directory"
+}
+
 @test "#1241 delta-check refuses: a .preship-delta of another version is could not check" {
     pdc_before_check() { sed -i '1s/.*/preship-delta 2/' "$ISSUE_DIR/.preship-delta"; }
     pdc_run "$BOUND" "$PDC_FIX/check-artifact.md"
@@ -105,7 +117,8 @@ bats_require_minimum_version 1.5.0
     [ -z "$output" ]
     [ "$stderr" = "preship-preflight: delta-check refused the artifact (no Batched carried tests block) but could not move preship.md into analysis/rejected/; nothing is logged" ] || { _show; return 1; }
     cmp "$PDC_ARTIFACT" "$ISSUE_DIR/preship.md"
-    [ -f "$REJ" ] && [ ! -s "$REJ" ]
+    [ -f "$REJ" ]
+    [ ! -s "$REJ" ]
     [ -z "$(_newlog)" ]
     [ ! -e "$ISSUE_DIR/.preship-delta" ]
 }

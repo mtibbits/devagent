@@ -1162,6 +1162,13 @@ CHECK_CASES = [
      {}, _refused(NO_BLOCK)),
     ("the block in section 2", BOUND, _report(_carry(AC_ENTRY), RAN + F),
      {}, _refused(NO_BLOCK)),
+    ("a second block, in an item that was run again", BOUND,
+     _report(RAN + _carry(AC_ENTRY) + b"\n### AC2. Writer\n" + _block(b"not ok 1 reads")
+             + b"tests: tests/b.bats::writes\n", F),
+     {}, _refused(NO_BLOCK)),
+    ("a second block's line quoted in a fence after the first item", BOUND,
+     _report(RAN + _carry(AC_ENTRY) + b"\n```\nBatched carried tests:\n```\n", F),
+     {}, _took(1, 1, 0, 1)),
     ("the block's line with no fence after it", BOUND,
      _with(b"Batched carried tests:\nok 1 reads\n\n"), {}, _refused(NO_BLOCK)),
     ("the block's line inside a fence", BOUND,
