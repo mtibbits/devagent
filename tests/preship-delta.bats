@@ -46,7 +46,7 @@ setup() {
     devagent_state_set "$STATE" branch "feat/1-x"
     devagent_state_set "$STATE" baseline_sha "$C0"
     printf '# Issue-1 MR\n\nA change.\n\n## Evidence\nsuite: 1/1 bats\n' > "$ISSUE_DIR/mr.md"
-    printf '\n[project.%s.preship]\ndelta = true\n' "$TEST_PROJECT" >> "$CFG"
+    devagent_config_set_bool "$CFG" "project.$TEST_PROJECT.preship.delta" true
 }
 teardown() { devagent_test_teardown; }
 
@@ -720,8 +720,8 @@ fix files: src/other.sh'
     # merge-forward.bats's directory-rename split: merge-tree exits 1 with no conflicted path
     ( cd "$UPWC" && mkdir a && for i in 1 2 3 4; do echo "file $i content line" > "a/f$i"; done \
       && git add a && git commit -q -m dir && git push -q origin main )
-    ( cd "$SOURCE_DIR" && git fetch -q origin && git merge -q --no-edit origin/main \
-      && mkdir b c && git mv a/f1 b/f1 && git mv a/f2 b/f2 && git mv a/f3 c/f3 && git mv a/f4 c/f4 \
+    _merge_forward
+    ( cd "$SOURCE_DIR" && mkdir b c && git mv a/f1 b/f1 && git mv a/f2 b/f2 && git mv a/f3 c/f3 && git mv a/f4 c/f4 \
       && git commit -q -m split )
     _rebaseline
     _passed
@@ -735,10 +735,7 @@ fix files: src/other.sh'
 @test "#1241 mode full: non-text conflict in <path> (a modify/delete conflict)" {
     _passed
     ( cd "$UPWC" && git rm -q shared.txt && git commit -q -m drop && git push -q origin main )
-    ( cd "$SOURCE_DIR" && git fetch -q origin \
-      && { git merge -q --no-edit origin/main >/dev/null 2>&1 || true; } \
-      && git add shared.txt && git commit -q --no-edit )
-    _rebaseline
+    _merge_forward_as_is; _rebaseline
     _moved
     _mode
     _full 'non-text conflict in shared.txt'
@@ -891,8 +888,8 @@ fix files: src/other.sh'
 
 # _marker <text>: the per-issue marker.
 _marker() { printf '%s' "$1" > "$ISSUE_DIR/.devagent-step-models"; }
-# _tier <toml value>: [project.<p>.step_models] checking.
-_tier() { printf '\n[project.%s.step_models]\nchecking = %s\n' "$TEST_PROJECT" "$1" >> "$CFG"; }
+# _tier <tier>: [project.<p>.step_models] checking.
+_tier() { devagent_config_set "$CFG" "project.$TEST_PROJECT.step_models.checking" "$1"; }
 
 @test "#1241 mode: a fable marker stamps \"fable (per-issue)\", as step-model.sh 17 resolves fable" {
     _marker fable
@@ -912,7 +909,7 @@ _tier() { printf '\n[project.%s.step_models]\nchecking = %s\n' "$TEST_PROJECT" "
 }
 
 @test "#1241 mode: a configured tier stamps the plain tier" {
-    _tier '"sonnet"'
+    _tier sonnet
     _passed sonnet
     _fix src/fix.sh
     _moved
@@ -921,7 +918,7 @@ _tier() { printf '\n[project.%s.step_models]\nchecking = %s\n' "$TEST_PROJECT" "
 }
 
 @test "#1241 mode: an inherit marker stamps \"inherit (per-issue)\"" {
-    _tier '"sonnet"'
+    _tier sonnet
     _marker inherit
     _passed 'inherit (per-issue)'
     _fix src/fix.sh
@@ -931,7 +928,7 @@ _tier() { printf '\n[project.%s.step_models]\nchecking = %s\n' "$TEST_PROJECT" "
 }
 
 @test "#1241 mode: a configured inherit tier stamps \"inherit\"" {
-    _tier '"inherit"'
+    _tier inherit
     _passed inherit
     _fix src/fix.sh
     _moved

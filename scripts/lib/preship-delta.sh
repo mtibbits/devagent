@@ -223,17 +223,19 @@ _preship_delta_commit() {
   [ "$_PRESHIP_DELTA_SHA_RC" -eq 0 ] && [ -n "$_PRESHIP_DELTA_SHA" ]
 }
 
-# _preship_delta_ancestor <a> <b> — returns 0 when commit <a> is an ancestor of
-# <b>, 1 when it is not, and 2, with the reason set, when git could not say. So
-# a rebased branch is 1: its verified_head is no ancestor of the pin.
+# _preship_delta_ancestor <a> <b> <reason> — returns 0 when commit <a> is an
+# ancestor of <b>. Returns 1 with the reason set otherwise: <reason> when it is
+# not one, or git's exit when git could not say. So a rebased branch is 1: its
+# verified_head is no ancestor of the pin.
 _preship_delta_ancestor() {
   local rc=0
   _preship_delta_git merge-base --is-ancestor "$1" "$2" || rc=$?
   case "$rc" in
-    0|1) return "$rc" ;;
+    0) return 0 ;;
+    1) _preship_delta_full "$3" ;;
+    *) _preship_delta_full "git merge-base exited $rc" ;;
   esac
-  _preship_delta_full "git merge-base exited $rc"
-  return 2
+  return 1
 }
 
 # _preship_delta_self_path <path> — returns 0 iff <path> is one of the files that
@@ -418,8 +420,7 @@ _preship_delta_decide() {
     _preship_delta_full "git rev-parse exited $rc"; return 1
   fi
   if ! _preship_delta_commit "$vh"; then
-    _preship_delta_show "${vh:0:7}"
-    _preship_delta_full "verified_head $_PRESHIP_DELTA_SHOWN is not a commit"; return 1
+    _preship_delta_full "verified_head ${vh:0:7} is not a commit"; return 1
   fi
   vh40="$_PRESHIP_DELTA_SHA"
   if ! _preship_delta_commit "$pin"; then
@@ -427,13 +428,8 @@ _preship_delta_decide() {
   fi
   pin40="$_PRESHIP_DELTA_SHA"
   if [ "$pin40" = "$vh40" ]; then _preship_delta_full "the pin is verified_head"; return 1; fi
-  rc=0
-  _preship_delta_ancestor "$vh40" "$pin40" || rc=$?
-  case "$rc" in
-    0) ;;
-    1) _preship_delta_full "verified_head ${vh40:0:7} is not an ancestor of the pin"; return 1 ;;
-    *) return 1 ;;
-  esac
+  _preship_delta_ancestor "$vh40" "$pin40" \
+    "verified_head ${vh40:0:7} is not an ancestor of the pin" || return 1
 
   # 4. verdict-show reports a pass of verified_head, on inputs that still match
   # and a clean tree (clean now too), by the model this dispatch will stamp, and
@@ -487,20 +483,10 @@ _preship_delta_decide() {
   b40="$_PRESHIP_DELTA_SHA"
   base="$vh40"
   if [ "$r40" != "$b40" ]; then
-    rc=0
-    _preship_delta_ancestor "$r40" "$b40" || rc=$?
-    case "$rc" in
-      0) ;;
-      1) _preship_delta_full "recorded baseline ${r40:0:7} is not an ancestor of baseline_sha ${b40:0:7}"; return 1 ;;
-      *) return 1 ;;
-    esac
-    rc=0
-    _preship_delta_ancestor "$b40" "$pin40" || rc=$?
-    case "$rc" in
-      0) ;;
-      1) _preship_delta_full "baseline_sha ${b40:0:7} is not an ancestor of the pin"; return 1 ;;
-      *) return 1 ;;
-    esac
+    _preship_delta_ancestor "$r40" "$b40" \
+      "recorded baseline ${r40:0:7} is not an ancestor of baseline_sha ${b40:0:7}" || return 1
+    _preship_delta_ancestor "$b40" "$pin40" \
+      "baseline_sha ${b40:0:7} is not an ancestor of the pin" || return 1
 
     # 6. The baseline moved: git's own merge of verified_head and baseline_sha
     # exits 0 or 1, every conflict in it is a text conflict, and no merge driver
@@ -569,10 +555,8 @@ _preship_delta_decide() {
     _preship_delta_full "cannot list carriable items (exit $rc)"; return 1
   fi
   rc=0
-  _preship_delta_git ls-tree -r -z --full-tree --name-only "$vh40" > "$work/from-tree" || rc=$?
-  if [ "$rc" -eq 0 ]; then
-    _preship_delta_git ls-tree -r -z --full-tree --name-only "$pin40" > "$work/pin-tree" || rc=$?
-  fi
+  { _preship_delta_git ls-tree -r -z --full-tree --name-only "$vh40" > "$work/from-tree" \
+      && _preship_delta_git ls-tree -r -z --full-tree --name-only "$pin40" > "$work/pin-tree"; } || rc=$?
   if [ "$rc" -ne 0 ]; then _preship_delta_full "git ls-tree exited $rc"; return 1; fi
   if ! _preship_delta_idir "$dir" "$work/idir"; then
     _preship_delta_full "cannot list carriable items (exit 1)"; return 1
