@@ -24,6 +24,8 @@
 # estimates: summed test seconds on the maintainer's box (93, 125, 143 and 74 s, four files
 # at a time), times 0.76, which puts their total at the 330 s estimated for one CI job from
 # merge-forward.bats' local and CI times. A refresh from a run that has them drops this.
+# Hand-derived (#1324): the three preship-delta-check parts, the same way: summed test
+# seconds on that box (78, 88 and 78 s, one file at a time), times 0.76.
 _toml.bats 7
 active-pointer-guard.bats 2
 active-pointer-isolation.bats 1
@@ -212,6 +214,9 @@ potholes-postcondition.bats 1
 potholes-seed-canary.bats 1
 preship-deferred-parse.bats 101
 preship-deferred.bats 35
+preship-delta-check-exits.bats 60
+preship-delta-check-rules.bats 67
+preship-delta-check.bats 60
 preship-delta-merge.bats 109
 preship-delta-stamp.bats 57
 preship-delta-state.bats 95

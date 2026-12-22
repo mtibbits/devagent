@@ -1,7 +1,7 @@
 # tests/helpers/preship-delta-check.bash - #1241: the delta-check legs' fixture.
 # shellcheck disable=SC2034,SC2154  # the variables are read by the bats files that load this helper; $status, $output and $stderr are set by bats `run`
 # It holds the fixture and the one helper every leg goes through, pdc_run.
-# Loaded by tests/preship-delta-check.bats; a later test file that needs a delta
+# Loaded by tests/preship-delta-check{,-rules,-exits}.bats; a later test file that needs a delta
 # run checked (the agent's rendered example) loads it too.
 #
 #   setup() { devagent_test_setup; pdc_setup; }
