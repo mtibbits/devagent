@@ -633,3 +633,118 @@ ASK: $D/questions/01-improve.md
   [ "${output%%$'\n'*}" = "01 held names-hit" ] || { echo "rc=$status: $output $stderr" >&2; false; }
   [ "$(post_state 01 Cause)" = "names-hit hits=1 lines=1" ]
 }
+
+# _writer: post.sh's sidecar writer, its two functions taken from the script
+# as written (post.sh runs on load, so it is not sourced whole).
+_writer() {
+  _lib
+  eval "$(sed -n '/^_sidecar_lines() {$/,/^}$/p' "$POST_SH")"
+  eval "$(sed -n '/^_sidecar_write() {$/,/^}$/p' "$POST_SH")"
+  step=improve kind=comment target="$POST_TARGET" sha="$ZEROS"
+  posts_dir="$D/posts" sidecar="$D/posts/01-comment.state"
+  mkdir -p "$posts_dir"
+}
+
+@test "post: a sidecar write that fails reports it and keeps the record" {
+  _writer
+  [ "$(type -t _sidecar_write)" = function ]
+  _sidecar_write staged
+  local before rc=0
+  before="$(cat "$sidecar")"
+  # every write fails (EFBIG): the held write must say so, and leave the
+  # staged record as it was.
+  ( trap '' XFSZ; ulimit -f 0; _sidecar_write held post-unconfirmed ) 2>/dev/null || rc=$?
+  [ "$rc" -ne 0 ] || { echo "a failed write returned 0" >&2; false; }
+  [ "$(cat "$sidecar")" = "$before" ]
+  [ "$(post_state 01 State)" = staged ]
+}
+
+@test "post: a staged post that holds over the step's live question writes no question" {
+  local before mode
+  _q "$BATS_TEST_TMPDIR/q.md"
+  for mode in record stuck; do
+    post_reset
+    _hit
+    _seed 01 staged
+    if [ "$mode" = record ]; then
+      run --separate-stderr "$PLUGIN_ROOT/scripts/hold.sh" alpha Issue-7 --step improve --reason r \
+        --question-file "$BATS_TEST_TMPDIR/q.md"
+      [ "$status" -eq 3 ]
+    else
+      DEVAGENT_UNATTENDED=1 run --separate-stderr "$PLUGIN_ROOT/scripts/hold.sh" alpha Issue-7 --step improve \
+        --reason r --question-file "$BATS_TEST_TMPDIR/q.md"
+      [ "$status" -eq 0 ]
+    fi
+    before="$(_qfiles)"
+    post_send
+    [ "$status" -eq 1 ] || { echo "$mode: rc=$status: $stderr" >&2; false; }
+    [ "$output" = "01 held names-hit" ]
+    [ -z "$(post_state 01 Question)" ]
+    [ "$(_qfiles)" = "$before" ]
+  done
+}
+
+# _stub_hold <file> <rc>: a _tree copy whose hold.sh copies <file> to the
+# issue's STUCK (when <file> is not -) and exits <rc>. Sets TREE.
+_stub_hold() {
+  _tree
+  printf '%s\n' '#!/usr/bin/env bash' \
+    "[ \"$1\" = - ] || cp \"$1\" \"$D/STUCK\"" "exit $2" > "$TREE/scripts/hold.sh"
+  chmod +x "$TREE/scripts/hold.sh"
+}
+
+# _stuck_src <out> <step> <N> <evidence> [answered]: a rendered question STUCK.
+_stuck_src() {
+  ( _lib
+    _q "$BATS_TEST_TMPDIR/sq.md"
+    sed -i "s|^analysis/2026-11-20-improve.md\$|$4|" "$BATS_TEST_TMPDIR/sq.md"
+    question_render "$BATS_TEST_TMPDIR/sq.md" alpha Issue-7 "$2" "$3" r "4 scope" 07 \
+      2026-12-22T10:00:00-05:00 > "$1" )
+  [ -z "${5:-}" ] || printf '\n## Answer\n\nOption:      a\n' >> "$1"
+}
+
+@test "post: a STUCK is bound only when it is this post's unanswered question of the step" {
+  local s="$BATS_TEST_TMPDIR/stuck.src" leg
+  for leg in ours foreign answered other-step; do
+    post_reset
+    _hit
+    case "$leg" in
+      ours) _stuck_src "$s" improve 5 posts/01-comment.md ;;
+      foreign) _stuck_src "$s" improve 5 posts/09-comment.md ;;
+      answered) _stuck_src "$s" improve 5 posts/01-comment.md answered ;;
+      other-step) _stuck_src "$s" prune 6 posts/01-comment.md ;;
+    esac
+    _stub_hold "$s" 1
+    _tree_send
+    if [ "$leg" = ours ]; then
+      [ "$status" -eq "$(pg_held)" ] || { echo "$leg: rc=$status: $stderr" >&2; false; }
+      [ "$(post_state 01 Question)" = 07 ]
+    else
+      [ "$status" -eq 1 ] || { echo "$leg: rc=$status: $stderr" >&2; false; }
+      [ -z "$(post_state 01 Question)" ] || { echo "$leg: bound" >&2; false; }
+    fi
+    rm -rf "$TREE"
+  done
+}
+
+@test "post: a trust or quarantine code from hold.sh passes through" {
+  local id
+  for id in host try-later quarantine-refused; do
+    post_reset
+    _hit
+    _stub_hold - "$(_code "$id")"
+    _tree_send
+    [ "$status" -eq "$(_code "$id")" ] || { echo "$id: rc=$status: $stderr" >&2; false; }
+    [ "$output" = "01 held names-hit" ]
+    rm -rf "$TREE"
+  done
+}
+
+@test "post: of two matching posts, a posted one decides before a staged one" {
+  _seed 01 staged
+  _seed 02 posted
+  post_send
+  [ "$status" -eq 0 ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "$output" = "02 posted unchanged" ]
+  [ "$(pg_gh_calls)" -eq 0 ]
+}

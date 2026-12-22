@@ -149,16 +149,21 @@ _paths() {
 _sc() { stuck_header_value "$sidecar" "$1"; }
 
 # _sidecar_lines <state> <cause> <question> <url>: the sidecar's whole header;
-# a key with no value is left out.
+# a key with no value is left out. The header is built first and written by
+# one printf, so the status is the write's.
 _sidecar_lines() {
-  local k v
+  local k v line text=""
   local -a kv=(State "$1" Step "$step" Kind "$kind" Target "$target" Sha256 "$sha"
                Cause "$2" Question "$3" Url "$4")
   while (( ${#kv[@]} )); do
     k="${kv[0]}" v="${kv[1]}"
     kv=("${kv[@]:2}")
-    [[ -z "$v" ]] || { question_kv "$k" "$v"; printf '\n'; }
+    if [[ -n "$v" ]]; then
+      line="$(question_kv "$k" "$v")"
+      text+="$line"$'\n'
+    fi
   done
+  printf '%s' "$text"
 }
 
 # _sidecar_write <state> [<cause> [<question> [<url>]]]: replace the sidecar
