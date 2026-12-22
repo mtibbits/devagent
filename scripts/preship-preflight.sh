@@ -39,10 +39,12 @@
 #     mode              (#1241) decide how this run verifies the pinned head: by its delta
 #                       from verified_head, or in full. Takes no args. Prints "delta" then
 #                       "report <issue-dir-relative path of the bound report>", or the one
-#                       line "full <reason>"; exit 0 for both. It first removes any
-#                       <issue-dir>/.preship-delta; on delta it writes that file (version 1,
-#                       scripts/lib/preship-delta.sh, which also holds the conditions and
-#                       the reasons) through a temp file and one mv, before it prints. Logs
+#                       line "full <reason>"; exit 0 for both, or the log writer's code with
+#                       nothing printed when the log line cannot be written. It first removes
+#                       any <issue-dir>/.preship-delta it can; on delta it writes that file
+#                       (version 1, scripts/lib/preship-delta.sh, which also holds the
+#                       conditions and the reasons) through a temp file and one mv, before it
+#                       prints. Logs
 #                       one line: "mode delta (from <vh7>, <N> paths, <K> carriable, base
 #                       verified_head|merge of <b7>)" or "mode full (<reason>)". A condition
 #                       it cannot check is full, never delta. Like reports, it runs before
@@ -140,8 +142,9 @@ if [ "$sub" = reports ]; then
   exit 0
 fi
 
-# mode (#1241) reads the issue's state and tree and writes only .preship-delta and one
-# log line. Its libs are sourced here alone: no other subcommand needs them.
+# mode (#1241) reads the issue's state and tree and writes .preship-delta and one log
+# line (git's trial merge also adds loose objects to the tree's repository). Its libs are
+# sourced here alone: no other subcommand needs them.
 if [ "$sub" = mode ]; then
   [ "$#" -eq 0 ] || _usage "mode takes no arguments"
   # shellcheck source=lib/config.sh

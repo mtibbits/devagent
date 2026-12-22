@@ -114,7 +114,7 @@ devAgent/
 │   │                        #   ci.sh — #782 MR CI read/line/gate; #1097 required-check evaluation,
 │   │                        #   selfcert.sh — #1097 self-certifying-diff scan + ack reader,
 │   │                        #   preship-report.sh — #1240 the preship report parser, input digest, tree predicate, report locator, record keys,
-│   │                        #   preship-delta.sh — #1322 the delta opt-in's typed read (preship_delta_enabled),
+│   │                        #   preship-delta.sh — #1322 the delta opt-in's typed read (preship_delta_enabled); #1323 the mode decider (preship_delta_mode) and its .preship-delta writer,
 │   │                        #   preship-delta-check.py — #1322 the carry rules: list (the items a delta run may carry),
 │   │                        #   portfolio-schema.json + portfolio-check.py — #725,
 │   │                        #   portfolio.py — #726 portfolio producer,
@@ -4135,7 +4135,10 @@ verifier is dispatched anyway. Every preflight call is `scripts/preship-prefligh
 (`evidence`, `claims`, `prior`, `save`, `log`; #1240 adds `supersede`, the evidence stop's
 mover, run once per run before dispatch so the prior report is kept; #930 adds `reports`,
 which names each of review's and redmr's reports the verifier reads: the chain of runs
-since the step's last full run, highest last, or the legacy report), written as single-line script calls that
+since the step's last full run, highest last, or the legacy report; #1323 adds `mode`,
+reserved for delta-mode re-verification (#1241) and called by no step until that lands:
+it prints `delta` or `full <reason>` and on delta writes `<issue-dir>/.preship-delta`,
+whose format `scripts/lib/preship-delta.sh` holds), written as single-line script calls that
 match the plugin's `allowed-tools` grant (a "left as written" reason travels in a file the
 session writes, not a heredoc); none had yet run under the grant when #1122 shipped.
 Script stderr and `mr.md` text never enter a command line; the script holds the evidence

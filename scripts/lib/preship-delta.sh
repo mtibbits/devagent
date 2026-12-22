@@ -239,10 +239,11 @@ _preship_delta_ancestor() {
 }
 
 # _preship_delta_self_path <path> — returns 0 iff <path> is one of the files that
-# decide, run or instruct a delta re-verification (issue.md's condition 9; D8
-# added the last four). A change list that holds one is a full run: with the
+# decide, run or instruct a delta re-verification (#1323's condition 9, which
+# fixes these twelve). A change list that holds one is a full run: with the
 # plugin run from the working clone, the changed file would judge its own edit
-# (#839). Matched by whole repo-relative path, on every project (D1).
+# (#839). The general libraries they source (state.sh, active.sh, _toml.py) are
+# not listed. Matched by whole repo-relative path, on every project.
 _preship_delta_self_path() {
   case "$1" in
     scripts/preship-preflight.sh|scripts/preship-verified-head.sh) return 0 ;;
@@ -372,7 +373,7 @@ _preship_delta_write() {
 }
 
 # _preship_delta_decide <project> <Issue-N> <issue-dir> <scripts-dir> —
-# preship_delta_mode's body: issue.md's conditions in order, then the carry list
+# preship_delta_mode's body: #1241's conditions in order, then the carry list
 # and the file. Returns 0 with the delta globals set, or 1 with the reason of the
 # first condition that does not hold or could not be checked.
 # shellcheck disable=SC2034,SC2154  # the PRESHIP_DELTA_* globals are the return channel; the MF_* and ACTIVE_TREE_DIR ones are set by the libs called here
@@ -451,6 +452,7 @@ _preship_delta_decide() {
   st="$(preship_tree_state "$tree" 2>/dev/null)" || st=dirty
   if [ "$st" != clean ]; then _preship_delta_full "tree dirty now"; return 1; fi
   work="$(mktemp -d "${TMPDIR:-/tmp}/preship-delta.XXXXXX" 2>/dev/null)" || work=""
+  # No scratch directory, no file: under TMPDIR, not in the issue directory.
   if [ -z "$work" ]; then _preship_delta_full "cannot write .preship-delta"; return 1; fi
   _PRESHIP_DELTA_WORK="$work"
   if ! _preship_delta_stamp "$project" "$dir" "$scripts" "$work/stamp.err"; then
@@ -516,7 +518,7 @@ _preship_delta_decide() {
 
   # 7. mr.md names no merge gate (#911's one home).
   rc=0
-  merge_forward_gate "$dir" || rc=$?
+  merge_forward_gate "$dir" 2>/dev/null || rc=$?
   case "$rc" in
     0) _preship_delta_full "merge gate at mr.md:$MF_GATE_LINE"; return 1 ;;
     1) ;;
@@ -547,7 +549,7 @@ _preship_delta_decide() {
     fi
   done < "$work/changes"
 
-  # The carry list (answer Q5): the bound report's items that the static rules
+  # The carry list: the bound report's items that the static rules
   # let a delta run carry, judged against the same listings the post-check reads.
   rc=0
   preship_report_parse "$dir/$rel" > "$work/records" 2>/dev/null || rc=$?
@@ -592,7 +594,7 @@ _preship_delta_decide() {
 
 # preship_delta_mode <project> <Issue-N> <issue-dir> <scripts-dir> —
 # SETTER-GLOBAL: call it bare, as `preship_delta_mode … || true`. It checks
-# issue.md's conditions in order and stops at the first that does not hold;
+# #1241's conditions in order and stops at the first that does not hold;
 # anything it cannot read or run is a full run, never a delta one. Sets
 #   PRESHIP_DELTA_MODE     delta | full
 #   PRESHIP_DELTA_REASON   full: why, on one line (the spellings are the
@@ -600,6 +602,7 @@ _preship_delta_decide() {
 #   PRESHIP_DELTA_REPORT   delta: the bound report's issue-dir-relative path
 #   PRESHIP_DELTA_SUMMARY  delta: "from <vh7>, <N> paths, <K> carriable, base
 #                          verified_head|merge of <b7>", for the log line
+#   PRESHIP_DELTA_STAMP    the model stamp it compared, empty when it got none
 # and on delta has written <issue-dir>/.preship-delta. Returns 0 on delta and 1
 # on full. <scripts-dir> holds preship-verified-head.sh and step-model.sh. It
 # never dies and prints nothing; it does not remove an older .preship-delta
