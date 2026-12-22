@@ -4033,12 +4033,18 @@ routine cause).
 Since #466 the artifact's framework lines are a TRI-STATE, and `preship-evidence.sh`
 reconstructs the Evidence `suite:` line from framework PRESENCE rather than assuming
 both. `(none)` means the framework is absent from the measured tree; `(error)` means
-its tests exist but could not be RUN (a missing interpreter, a venv without pytest, an
-import/collection error). A suite that ran and had nothing to count — all skipped, all
+its tests exist but were not MEASURED: pytest could not be run (a missing interpreter, a
+venv without pytest, an import/collection error), or it printed no summary line that names
+a test outcome (#709: `--co`, `-p no:terminal`, a plugin that replaces the line). A suite that ran and had nothing to
+count — all skipped, all
 xpassed, or nothing collected — is a MEASUREMENT of zero, so a routine `skipif` suite
-stays shippable. The two are told apart by pytest's EXIT CODE, not by its prose: 0 and 5
-are measurements; 1 is ambiguous (tests failed and no-pytest-module share it) and is
-resolved by whether any category count was parsed; anything else is unmeasured. An
+stays shippable. The two are told apart by pytest's EXIT CODE first, not by its prose: 5 is
+a measurement; 0 is one when the summary line names at least one outcome (passed, failed,
+error, skipped, xfailed, xpassed; `deselected` and warnings are not outcomes); 1 is
+ambiguous (tests failed and no-pytest-module share it) and is
+resolved by whether any category count was parsed; anything else is unmeasured. run-suite
+passes `--color=no --verbosity=-1` last, so neither the project's `addopts` nor an inherited
+`PYTEST_ADDOPTS` can hide the summary (#709), and reads every count from that line. An
 earlier draft grepped the summary text instead and recorded a clean zero for
 `1 skipped, 1 error` while refusing a healthy `1 xpassed`.
 
