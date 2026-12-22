@@ -7,7 +7,7 @@
 # cycle. CI remains the authoritative, enforcing gate — this is a faster mirror.
 #
 # Enable with:  scripts/install-git-hooks.sh   (sets core.hooksPath -> .githooks)
-# Bypass once with:  git push --no-verify
+# Bypass once with:  git push --no-verify   (manual pushes only, not /devagent:ship)
 #
 # Deliberately SC2314-SPECIFIC, not a blanket shellcheck: tests/*.bats has known
 # non-SC2314 findings that the CI gate tolerates. Verdict matches CI in both
@@ -26,7 +26,7 @@ fi
 
 if ! command -v shellcheck >/dev/null 2>&1; then
   echo "pre-push: shellcheck not found — cannot run the SC2314 bats gate." >&2
-  echo "pre-push: install shellcheck >= 0.9.0, or bypass once with 'git push --no-verify'." >&2
+  echo "pre-push: install shellcheck >= 0.9.0, or bypass once with 'git push --no-verify' (manual pushes only; /devagent:ship cannot pass it)." >&2
   exit 1
 fi
 
