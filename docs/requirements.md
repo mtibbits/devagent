@@ -310,10 +310,11 @@ tracker.
   inconclusive verdict with evidence, and always removes the worktree. A
   falsified core bet sends the issue back to drafting. {refines: SR-1}
 - FR-20: The scope step appends a scope evaluation to the plan (in and out
-  of scope, size, ambiguities, preconditions, success criteria) and proposes
-  a split when the size or the ambiguity count is too large. A second
-  evaluation after a re-draft is appended as a new revision without asking.
-  {refines: SR-1}
+  of scope, size, ambiguities, preconditions, success criteria). It holds the
+  issue with a proposed split when production, or production plus tests, is
+  over its threshold, and proposes a clarifying comment when more than three
+  ambiguities remain. A second evaluation after a re-draft is appended as a
+  new revision without asking. {refines: SR-1}
 - FR-21: The improve step checks the plan in a fresh context for latent
   bugs, side effects, ambiguities and missed potholes, saves the report as
   written, and appends each finding to the plan tagged merge, defer or
@@ -935,7 +936,8 @@ Partly delivered. A requirement here that is not built yet starts with
   code plus tests, exceeds the configured size thresholds, files the pieces
   through the capture pipeline, and holds when no split works; an issue is
   also flagged as a split candidate by its token estimate and the operator
-  attention it needs. {refines: SR-21}
+  attention it needs. Shipped in part: the size thresholds, the hold with a
+  proposed split, the waiver and the hours flag (#1318). {refines: SR-21}
 - FR-127: devagent refreshes stale counts and golden files without asking
   only when an intended change explains the drift, and never refreshes an
   integrity pin by itself. {refines: SR-21}
