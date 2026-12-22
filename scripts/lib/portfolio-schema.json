@@ -75,7 +75,7 @@
           }
         },
         "hosts": {
-          "description": "Optional (#1272, schema 1.7): the actuals file's inputs.hosts, the host names whose transcripts were read (local: the building machine's live dir). Written whenever actuals is an object.",
+          "description": "Optional (#1272, schema 1.7): the actuals file's inputs.hosts, the hosts of which at least one transcript dir was opened (local: the building machine's live dir). Written whenever actuals is an object.",
           "type": "array",
           "items": {"type": "string"}
         },

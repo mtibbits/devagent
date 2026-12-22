@@ -342,7 +342,7 @@ top-level `actuals` object also carries `sources`, one row per distinct
 |---|---|---|
 | `archive` | null | `ok`: the transcript archive was read. `missing`: it was not. |
 | `live` | null | `ok`: the building machine's live transcript dir was read. `missing`: it was not. |
-| `transcript` | null | Only ever `missing`: at least one transcript file or archive host dir was skipped or cut short, and the rest was read. It never means that no transcript was read. |
+| `transcript` | null | Only ever `missing`: at least one transcript file or archive host dir was skipped or cut short; any others were still read. It does not say how many. |
 | `milestones` | set | `ok`: the project's milestones run completed. `missing`: it did not, and the project's `milestones` slots are null. |
 | `tracker`, `fork tracker`, `mr`, `fork mr` | set | Only ever `missing`: the project's milestones run could not read that source. |
 <!-- actuals-sources:end -->
@@ -351,6 +351,10 @@ How to read the rows:
 - With an `ok` `milestones` row for a project, no `tracker`, `fork tracker`,
   `mr` or `fork mr` row means that the run reported no problem with that source.
   With a `missing` `milestones` row, the state of those four is not known.
+- No row does not prove that a source was read. These leave no row: `fork
+  tracker` and `fork mr` when the project has no fork tracker; `mr` when it has
+  no origin tracker, or when no issue of that tracker was in scope; and `live`
+  when the file was built with `actuals.sh --archive`.
 - A project with no row at all had no milestones run in that build.
 - A row that names a project not in `projects[]` is dropped; a row with a null
   project is always kept.
@@ -412,7 +416,7 @@ a script is renamed or removed moves its waits to `other`).
 | `actuals.sources[].source` | string | req | The source's label. An open string: a later build may add one. |
 | `actuals.sources[].project` | string\|null | req | The project the row is about; null when it is about the whole build. |
 | `actuals.sources[].status` | string | req | `ok` or `missing`; closed (a third value is a major change). `ok`: the source was read. `missing`: it was not, or for `transcript` not fully. |
-| `actuals.hosts` | array | opt | Added in 1.7 (#1272); written whenever `actuals` is an object, from 1.7. The file's `inputs.hosts`: the hosts whose transcripts were read. |
+| `actuals.hosts` | array | opt | Added in 1.7 (#1272); written whenever `actuals` is an object, from 1.7. The file's `inputs.hosts`: each host of which at least one transcript dir was opened, whether or not a transcript in it could be read. |
 | `actuals.hosts[]` | string | — | One host name: an archive partition, or `local` for the building machine's live dir. |
 
 | Shape | Paths |

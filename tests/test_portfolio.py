@@ -2105,6 +2105,20 @@ def test_doc_lists_every_source_label():
     assert set(documented) == _builder_labels() | _milestones_labels()
 
 
+def test_doc_does_not_overstate_sources_and_hosts():
+    """#1272 review: a source can go unread and leave no row, and a listed host or a
+    transcript row does not say how much was read."""
+    text = SCHEMA_DOC.read_text(encoding="utf-8")
+    section = text[text.index("**What the build read:"):text.index("Shared shapes, at each place they appear")]
+    prose = " ".join(section.split())
+    assert "No row does not prove that a source was read" in prose
+    for case in ("no fork tracker", "no origin tracker", "no issue", "`actuals.sh --archive`"):
+        assert case in prose, case
+    assert "It never means that no transcript was read" not in prose
+    (hosts,) = [line for line in text.splitlines() if line.startswith("| `actuals.hosts` |")]
+    assert "at least one transcript dir was opened" in hosts
+
+
 def test_doc_milestones_row_points_at_actuals_sources():
     (row,) = [line for line in SCHEMA_DOC.read_text(encoding="utf-8").splitlines()
               if line.startswith("| `projects[].issues[].actuals.milestones` |")]
