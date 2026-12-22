@@ -8,10 +8,6 @@ model: agent-default (preship-verifier)
 PASS.
 tests: tests/keep.bats::keeps its state
 
-### AC2. The tool reads a plain view
-PASS.
-tests: tests/test_tool.py::test_plain
-
 ### AC3. The tool moves a file
 PASS.
 tests: tests/moves.bats::moves

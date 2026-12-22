@@ -193,12 +193,9 @@ fi
 # one log line and, on a refusal, moves the artifact. No exit of it leaves .preship-delta.
 if [ "$sub" = delta-check ]; then
   _stored="$issue_dir/.preship-delta"
-  if [ "$#" -ne 0 ]; then
-    rm -f -- "$_stored" 2>/dev/null || true
-    _usage "delta-check takes no arguments"
-  fi
-  [ -f "$_stored" ] || _usage "delta-check: no .preship-delta in '$issue_dir'"
   trap 'rm -f -- "$_stored" 2>/dev/null || true' EXIT
+  [ "$#" -eq 0 ] || _usage "delta-check takes no arguments"
+  [ -f "$_stored" ] || _usage "delta-check: no .preship-delta in '$issue_dir'"
   [ -f "$issue_dir/preship.md" ] || _usage "delta-check: no preship.md in '$issue_dir'"
   # shellcheck source=lib/config.sh
   . "$DEVAGENT_ROOT/scripts/lib/config.sh"
@@ -216,7 +213,6 @@ if [ "$sub" = delta-check ]; then
   if [ "$PRESHIP_DELTA_CHECK" = accepted ]; then
     _log "$PRESHIP_DELTA_CHECK_LINE" || exit 1   # the logger says why; an unlogged acceptance is none
     printf '%s\n' "$PRESHIP_DELTA_CHECK_LINE"
-    rm -f -- "$_stored"
     exit 0
   fi
   # Refused. The move and the log line come before the print: a caller that reads
@@ -226,7 +222,6 @@ if [ "$sub" = delta-check ]; then
     exit 1
   fi
   _log "mode full (delta-check: $PRESHIP_DELTA_CHECK_LINE)" || exit 1
-  rm -f -- "$_stored"
   printf 'delta-check: refused: %s\n' "$PRESHIP_DELTA_CHECK_LINE"
   exit 3
 fi

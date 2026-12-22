@@ -29,18 +29,11 @@
 
 # #338: every loaded setup layer sources the hermetic-env guard (pins / git config / TZ / locale).
 . "$(dirname "${BASH_SOURCE[0]}")/../lib/hermetic-env.bash"
+# shellcheck source=tests/helpers/preship-delta-env.bash
+. "$(dirname "${BASH_SOURCE[0]}")/preship-delta-env.bash"
 
 pdc_setup() {
-    export CFG="$HOME/.claude/devagent/config.toml"
-    export STATE="$HOME/.claude/devagent/state/$TEST_PROJECT.toml"
-    export ISSUE_DIR="$DEVDOC_DIR/Issue-1"
-    export CL="$ISSUE_DIR/checklist.md"
-    export PVH="$DEVAGENT_ROOT/scripts/preship-verified-head.sh"
-    export PF="$DEVAGENT_ROOT/scripts/preship-preflight.sh"
-    # supersede's preflight state and the scripts' work files stay in the fixture
-    export TMPDIR="$DEVAGENT_TMP/tmp"
-    mkdir -p "$TMPDIR"
-    export DEVAGENT_DATE_OVERRIDE=2026-07-09
+    pd_env
     PDC_FIX="$DEVAGENT_ROOT/tests/fixtures/preship-delta"
     PDC_ORIG=89abcdef0123456789abcdef0123456789abcdef
     PDC_ARTIFACT="$DEVAGENT_TMP/artifact.md"
@@ -50,15 +43,11 @@ pdc_setup() {
       && printf '@test "keeps its state" { true; }\n' > tests/keep.bats \
       && printf '@test "moves" { true; }\n' > tests/moves.bats \
       && printf '@test "drops" { true; }\n' > tests/gone.bats \
-      && printf 'def test_plain():\n    pass\n' > tests/test_tool.py \
       && echo tool > src/tool.sh && echo other > src/other.sh \
       && echo guide > docs/guide.md \
       && echo one > src/wbs-parser.py && echo two > tools/wbs-parser.py \
       && git add -A && git commit -q -m f1 )
-    devagent_state_set "$STATE" branch "feat/1-x"
-    devagent_state_set "$STATE" baseline_sha "$(git -C "$SOURCE_DIR" rev-parse main)"
-    printf '# Issue-1 MR\n\nA change.\n\n## Evidence\nsuite: 1/1 bats\n' > "$ISSUE_DIR/mr.md"
-    printf '\n[project.%s.preship]\ndelta = true\n' "$TEST_PROJECT" >> "$CFG"
+    pd_state
 }
 
 # pdc_move: the commit between the two runs. It changes tests/moves.bats and
@@ -71,9 +60,6 @@ pdc_move() {
       && git add -A && git commit -q -m fix )
 }
 
-# pdc_pvh <verb> [args]: the real preship-verified-head.sh, with the issue named.
-pdc_pvh() { local verb="$1"; shift; bash "$PVH" "$verb" "$TEST_PROJECT" Issue-1 "$@"; }
-
 # pdc_render <template> <out>: the fixture with its tokens filled in.
 pdc_render() {
     sed -e "s/@VH@/${VH:-}/g" -e "s/@PIN@/${PIN:-}/g" -e "s/@ORIG@/$PDC_ORIG/g" "$1" > "$2"
@@ -83,13 +69,13 @@ pdc_run() {
     local bound="$1" artifact="$2"
     shift 2
     PIN=""
-    pdc_pvh pin >/dev/null || return 1
+    pd_pvh pin >/dev/null || return 1
     VH="$(git -C "$SOURCE_DIR" rev-parse HEAD)"
     pdc_render "$bound" "$ISSUE_DIR/preship.md"
-    pdc_pvh verdict >/dev/null || return 1
-    pdc_pvh record >/dev/null || return 1
+    pd_pvh verdict >/dev/null || return 1
+    pd_pvh record >/dev/null || return 1
     pdc_move || return 1
-    pdc_pvh pin >/dev/null || return 1
+    pd_pvh pin >/dev/null || return 1
     PIN="$(git -C "$SOURCE_DIR" rev-parse HEAD)"
     DEVAGENT_TIME_OVERRIDE=101112 bash "$PF" supersede "$TEST_PROJECT" Issue-1 "$ISSUE_DIR" >/dev/null || return 1
     PDC_BOUND_REL="analysis/2026-07-09-101112-preship-superseded.md"

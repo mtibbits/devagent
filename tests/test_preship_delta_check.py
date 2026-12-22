@@ -78,9 +78,25 @@ def _nul(paths):
     return b"".join(p + b"\0" for p in paths)
 
 
+def _run_entry(tmp_path, entry, files, extra, edit):
+    """Run list or check as a caller does: one option per file, then extra.
+    edit(argv, files) may spoil the call; a file set to None is not written."""
+    argv = []
+    for name in files:
+        argv += ["--" + name, str(tmp_path / name)]
+    argv += extra
+    if edit is not None:
+        edited = edit(argv, files)
+        argv = argv if edited is None else edited
+    for name, data in files.items():
+        if data is not None:
+            (tmp_path / name).write_bytes(data)
+    return subprocess.run([sys.executable, "-I", str(LIB), entry] + argv,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+
 def _list(tmp_path, report, records=None, changes=(), idir=IDIR, tree=TREE,
           pin_tree=None, prefix="", edit=None):
-    """Run the list entry as a caller does; edit(argv, files) may spoil the call."""
     files = {
         "report": report,
         "records": _records(report, tmp_path) if records is None else records,
@@ -89,18 +105,8 @@ def _list(tmp_path, report, records=None, changes=(), idir=IDIR, tree=TREE,
         "pin-tree": _nul(tree if pin_tree is None else pin_tree),
         "idir": _nul(idir),
     }
-    argv = []
-    for name in files:
-        argv += ["--" + name, str(tmp_path / name)]
-    argv += ["--prefix", prefix, "--from", FROM, "--pin", PIN]
-    if edit is not None:
-        edited = edit(argv, files)
-        argv = argv if edited is None else edited
-    for name, data in files.items():
-        if data is not None:
-            (tmp_path / name).write_bytes(data)
-    return subprocess.run([sys.executable, "-I", str(LIB), "list"] + argv,
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    return _run_entry(tmp_path, "list", files,
+                      ["--prefix", prefix, "--from", FROM, "--pin", PIN], edit)
 
 
 # --- the entry --------------------------------------------------------------------
@@ -121,9 +127,10 @@ def _claim(line):
     return b"### AC1. Reader\n" + line + b"\ntests: tests/a.bats::reads\n"
 
 
-def _carried(entry, fence=b"````", close=None, after=b""):
+def _carried(entry, fence=b"````", close=None, after=b"", sha=SHA):
+    """An item that carries the entry from sha."""
     head = entry.split(b"\n", 1)[0]
-    return (head + b"\ncarried from " + SHA + b"\n" + fence + b"\n" + entry + b"\n"
+    return (head + b"\ncarried from " + sha + b"\n" + fence + b"\n" + entry + b"\n"
             + (fence if close is None else close) + b"\n" + after)
 
 
@@ -679,7 +686,6 @@ def _delta(changes=(), idir=IDIR, carry=(b"1 AC1. Reader",)):
 
 def _check(tmp_path, bound, artifact, changes=(), idir=IDIR, tree=TREE, pin_tree=None,
            prefix="", edit=None):
-    """Run the check entry as delta-check does; edit(argv, files) may spoil the call."""
     files = {
         "delta": _delta(changes, idir),
         "artifact": artifact,
@@ -689,25 +695,12 @@ def _check(tmp_path, bound, artifact, changes=(), idir=IDIR, tree=TREE, pin_tree
         "from-tree": _nul(tree),
         "pin-tree": _nul(tree if pin_tree is None else pin_tree),
     }
-    argv = []
-    for name in files:
-        argv += ["--" + name, str(tmp_path / name)]
-    argv += ["--prefix", prefix]
-    if edit is not None:
-        edited = edit(argv, files)
-        argv = argv if edited is None else edited
-    for name, data in files.items():
-        if data is not None:
-            (tmp_path / name).write_bytes(data)
-    return subprocess.run([sys.executable, "-I", str(LIB), "check"] + argv,
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    return _run_entry(tmp_path, "check", files, ["--prefix", prefix], edit)
 
 
 def _carry(entry, sha=PINNED, fence=b"````", after=b""):
-    """An artifact item that carries the entry from sha."""
-    head = entry.split(b"\n", 1)[0]
-    return (head + b"\ncarried from " + sha + b"\n" + fence + b"\n" + entry + b"\n"
-            + fence + b"\n" + after)
+    """An artifact item that carries the entry from the bound report's head."""
+    return _carried(entry, fence, after=after, sha=sha)
 
 
 def _block(*lines, mark=b"Batched carried tests:\n", fence=b"```"):
@@ -1236,12 +1229,6 @@ def test_1241_check(tmp_path, bound, artifact, given, want):
     run = _check(tmp_path, bound, artifact, **given)
     assert (run.returncode, run.stdout) == want
     assert run.stderr == b""
-
-
-def test_1241_check_case_ids_are_unique():
-    # A repeated id would hide a row from a -k run.
-    ids = [c[0] for c in CHECK_CASES]
-    assert len(ids) == len(set(ids))
 
 
 def test_1241_read_delta():

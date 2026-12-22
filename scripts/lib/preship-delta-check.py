@@ -235,6 +235,13 @@ def fence_close(line, char, length):
     return len(line) - n - len(rest) >= length and _blank(rest)
 
 
+def skip_blank(lines, at):
+    """The index of the first non-blank line from lines[at] on, or len(lines)."""
+    while at < len(lines) and _blank(lines[at]):
+        at += 1
+    return at
+
+
 def fence_at(lines, at):
     """The fence that lines[at] opens: (its content, the index after its closing
     line). None when that line opens no fence, or no later line closes it."""
@@ -305,37 +312,43 @@ def carried_excerpt(item):
     the closing line.
     """
     lines = _lines(item)
-    at = 1
-    while at < len(lines) and _blank(lines[at]):
-        at += 1
+    at = skip_blank(lines, 1)
     m = CARRIED.fullmatch(lines[at]) if at < len(lines) else None
     if m is None:
         return None
-    at += 1
-    while at < len(lines) and _blank(lines[at]):
-        at += 1
-    fence = fence_at(lines, at)
+    fence = fence_at(lines, skip_blank(lines, at + 1))
     if fence is None:
         return m.group(1), None, []
     return m.group(1), fence[0], lines[fence[1]:]
 
 
+def _carry(item):
+    """How an item (its bytes) carries: None when it holds no carry claim, else
+    (sha, excerpt, rest) as carried_excerpt reads them. The excerpt is None when
+    the item is not in the carried form with that one claim, and the sha is None
+    too when it has no `carried from <sha40>` line in its place."""
+    lines = _lines(item)
+    marks = claims(lines)
+    if not marks:
+        return None
+    sha, excerpt, rest = carried_excerpt(item) or (None, None, [])
+    if len(marks) != 1 or not excerpt or excerpt[0] != lines[0]:
+        return sha, None, []
+    return sha, excerpt, rest
+
+
 def _entry(report, section, start, end, own):
     """(entry or None, carried-from sha or None) for one item."""
     kind, prefix = EVIDENCE[section]
-    lines = _lines(report[start:end])
-    marks = claims(lines)
-    carried = carried_excerpt(report[start:end])
-    if carried is not None:
-        sha, excerpt, rest = carried
-        # len(marks) is 1 when the carried from line is the item's one claim;
-        # the excerpt, an entry, holds none.
-        if (excerpt is None or len(excerpt) < 2 or excerpt[0] != lines[0]
-                or not excerpt[-1].startswith(prefix) or len(marks) != 1
+    carry = _carry(report[start:end])
+    if carry is not None:
+        sha, excerpt, rest = carry
+        # The excerpt is an entry, so it holds no claim of its own.
+        if (excerpt is None or len(excerpt) < 2 or not excerpt[-1].startswith(prefix)
                 or claims(excerpt) or not all(_blank(ln) for ln in rest)):
             return None, sha
         return b"\n".join(excerpt), sha
-    if marks or len(own) != 1:
+    if len(own) != 1:
         return None, None
     e_section, e_kind, e_start, e_end, _item = own[0]
     if e_section != section or e_kind != kind:
@@ -624,19 +637,6 @@ def _label(item):
     return _show(item.label)[:LABEL_MAX]
 
 
-def _carry(text):
-    """How an artifact item (its bytes) carries: None when it was run again, else
-    (sha, excerpt); the excerpt is None when the item is not in the carried form."""
-    lines = _lines(text)
-    marks = claims(lines)
-    if not marks:
-        return None
-    read = carried_excerpt(text)
-    if read is None or len(marks) != 1 or not read[1] or read[1][0] != lines[0]:
-        return None, None
-    return read[0], b"\n".join(read[1])
-
-
 def claim_outside(artifact, items):
     """The number, from 1, of the artifact's first line that claims a carry
     outside every item (and outside a fence), or None."""
@@ -658,38 +658,23 @@ def batched_block(artifact, section, items):
     marks = [at for at, line in unfenced(lines) if BATCHED.fullmatch(line)]
     if len(marks) != 1:
         return None
-    at = marks[0] + 1
-    while at < len(lines) and _blank(lines[at]):
-        at += 1
-    fence = fence_at(lines, at)
+    fence = fence_at(lines, skip_blank(lines, marks[0] + 1))
     return None if fence is None else fence[0]
 
 
 def passed(block, path, name):
     """True when the batched run's block shows the test passing: at least one
-    result line of the test, and none of them any other result. A test of no
-    known kind, or with no name, never passes (carriable has refused it)."""
-    kind = test_kind(path)
-    if kind is None or not name:
-        return False
-    if kind == b"bats":
-        line = re.compile(rb"(not )?ok [0-9]+ " + re.escape(name) + rb"( # .*)?")
+    result line of the test, and every one a plain pass. The path's kind is one
+    of test_kind's two (carriable has refused any other)."""
+    if test_kind(path) == b"bats":
+        result = rb"(not )?ok [0-9]+ " + re.escape(name) + rb"( # .*)?"
+        plain = rb"ok [0-9]+ " + re.escape(name)
     else:
-        line = re.compile(re.escape(path + b"::" + name)
-                          + rb" (PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)( .*)?")
-    seen = 0
-    for text in block:
-        m = line.fullmatch(text)
-        if m is None:
-            continue
-        if kind == b"bats":
-            plain = m.group(1) is None and m.group(2) is None
-        else:
-            plain = m.group(1) == b"PASSED"
-        if not plain:
-            return False
-        seen += 1
-    return seen > 0
+        node = re.escape(path + b"::" + name)
+        result = node + rb" (PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)( .*)?"
+        plain = node + rb" PASSED( .*)?"
+    results = [line for line in block if re.fullmatch(result, line)]
+    return bool(results) and all(re.fullmatch(plain, line) for line in results)
 
 
 def check_artifact(artifact, artifact_records, bound, bound_records, ctx):
@@ -720,9 +705,10 @@ def check_artifact(artifact, artifact_records, bound, bound_records, ctx):
         carry = _carry(artifact[item.start:item.end])
         if carry is None:
             continue
-        if carry[1] is None:
+        sha, excerpt, _rest = carry
+        if excerpt is None:
             return False, "%s: no closed excerpt" % _label(item)
-        carried.append((item, carry[0], carry[1]))
+        carried.append((item, sha, b"\n".join(excerpt)))
     stands = []
     for item, _sha, excerpt in carried:
         same = [b for b in entries if b.section == item.section and b.entry == excerpt]

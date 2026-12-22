@@ -216,6 +216,35 @@ _preship_delta_state() {
 # tree below it, or diff.relative, cannot shorten a listing to that directory.
 _preship_delta_git() { "$DEVAGENT_GIT" -C "$_PRESHIP_DELTA_TOP" "$@" 2>/dev/null; }
 
+# _preship_delta_tree <project> <Issue-N> — sets _PRESHIP_DELTA_TREE to the issue's
+# tree and _PRESHIP_DELTA_TOP to its top level. Returns 1, with why in
+# _PRESHIP_DELTA_WHY, when it cannot. active_tree_resolve dies on a recorded tree
+# that is not usable: the command substitution takes that exit.
+_preship_delta_tree() {
+  local rc=0
+  _PRESHIP_DELTA_TOP="" _PRESHIP_DELTA_WHY=""
+  _PRESHIP_DELTA_TREE="$(active_tree_resolve "$1" "$2" >/dev/null 2>&1 && printf '%s' "$ACTIVE_TREE_DIR")" || rc=$?
+  if [ "$rc" -ne 0 ] || [ -z "$_PRESHIP_DELTA_TREE" ]; then
+    _PRESHIP_DELTA_WHY="no usable tree"; return 1
+  fi
+  _PRESHIP_DELTA_TOP="$("$DEVAGENT_GIT" -C "$_PRESHIP_DELTA_TREE" rev-parse --show-toplevel 2>/dev/null)" || rc=$?
+  if [ "$rc" -ne 0 ] || [ -z "$_PRESHIP_DELTA_TOP" ]; then
+    _PRESHIP_DELTA_WHY="git rev-parse exited $rc"; return 1
+  fi
+}
+
+# _preship_delta_listings <from> <pin> <work> — writes the tracked paths of the two
+# commits, NUL-ended, to <work>/from-tree and <work>/pin-tree: the listings that
+# `list` and `check` judge with. Returns 1, with why in _PRESHIP_DELTA_WHY, when
+# git cannot.
+_preship_delta_listings() {
+  local rc=0
+  _PRESHIP_DELTA_WHY=""
+  { _preship_delta_git ls-tree -r -z --full-tree --name-only "$1" > "$3/from-tree" \
+      && _preship_delta_git ls-tree -r -z --full-tree --name-only "$2" > "$3/pin-tree"; } || rc=$?
+  [ "$rc" -eq 0 ] || { _PRESHIP_DELTA_WHY="git ls-tree exited $rc"; return 1; }
+}
+
 # _preship_delta_commit <rev> — sets _PRESHIP_DELTA_SHA to the full id of the
 # commit <rev> names and returns 0; returns 1 when it names none, with
 # _PRESHIP_DELTA_SHA_RC git's exit.
@@ -378,7 +407,7 @@ _preship_delta_write() {
 # preship_delta_mode's body: #1241's conditions in order, then the carry list
 # and the file. Returns 0 with the delta globals set, or 1 with the reason of the
 # first condition that does not hold or could not be checked.
-# shellcheck disable=SC2034,SC2154  # the PRESHIP_DELTA_* globals are the return channel; the MF_* and ACTIVE_TREE_DIR ones are set by the libs called here
+# shellcheck disable=SC2034,SC2154  # the PRESHIP_DELTA_* globals are the return channel; the MF_* ones are set by the libs called here
 _preship_delta_decide() {
   local project="$1" issue="$2" dir="${3%/}" scripts="$4"
   local rc=0 pin="" pin40="" by="" vh="" vh40="" tree="" st="" rel="" work=""
@@ -410,18 +439,10 @@ _preship_delta_decide() {
   _preship_delta_state "$project" verified_head "$issue"
   vh="$_PRESHIP_DELTA_VALUE"
   if [ -z "$vh" ]; then _preship_delta_full "no verified_head"; return 1; fi
-  # active_tree_resolve dies on a recorded tree that is not usable. The subshell
-  # takes that exit; the bare call that follows sets the globals.
-  if ! ( active_tree_resolve "$project" "$issue" ) >/dev/null 2>&1; then
-    _preship_delta_full "no usable tree"; return 1
+  if ! _preship_delta_tree "$project" "$issue"; then
+    _preship_delta_full "$_PRESHIP_DELTA_WHY"; return 1
   fi
-  active_tree_resolve "$project" "$issue"
-  tree="$ACTIVE_TREE_DIR"
-  rc=0
-  _PRESHIP_DELTA_TOP="$("$DEVAGENT_GIT" -C "$tree" rev-parse --show-toplevel 2>/dev/null)" || rc=$?
-  if [ "$rc" -ne 0 ] || [ -z "$_PRESHIP_DELTA_TOP" ]; then
-    _preship_delta_full "git rev-parse exited $rc"; return 1
-  fi
+  tree="$_PRESHIP_DELTA_TREE"
   if ! _preship_delta_commit "$vh"; then
     _preship_delta_full "verified_head ${vh:0:7} is not a commit"; return 1
   fi
@@ -558,10 +579,9 @@ _preship_delta_decide() {
   if [ "$rc" -ne 0 ]; then
     _preship_delta_full "cannot list carriable items (exit $rc)"; return 1
   fi
-  rc=0
-  { _preship_delta_git ls-tree -r -z --full-tree --name-only "$vh40" > "$work/from-tree" \
-      && _preship_delta_git ls-tree -r -z --full-tree --name-only "$pin40" > "$work/pin-tree"; } || rc=$?
-  if [ "$rc" -ne 0 ]; then _preship_delta_full "git ls-tree exited $rc"; return 1; fi
+  if ! _preship_delta_listings "$vh40" "$pin40" "$work"; then
+    _preship_delta_full "$_PRESHIP_DELTA_WHY"; return 1
+  fi
   if ! _preship_delta_idir "$dir" "$work/idir"; then
     _preship_delta_full "cannot list carriable items (exit 1)"; return 1
   fi
@@ -675,7 +695,7 @@ _preship_delta_header() {
 
 # _preship_delta_judge <project> <Issue-N> <issue-dir> — preship_delta_check's
 # body. Returns 0 with the acceptance set, or 1 with the first refusal.
-# shellcheck disable=SC2034,SC2154  # the PRESHIP_DELTA_* globals are the return channel; ACTIVE_TREE_DIR is set by active_tree_resolve
+# shellcheck disable=SC2034  # the PRESHIP_DELTA_* globals are the return channel
 _preship_delta_judge() {
   local project="$1" issue="$2" dir="${3%/}"
   local stored="" artifact="" rel="" work="" rc=0 out="" err=""
@@ -704,22 +724,10 @@ _preship_delta_judge() {
     _preship_delta_refuse "could not check: preship_report_parse exited $rc"; return 1
   fi
 
-  # The two listings, taken again at the file's two commits. active_tree_resolve
-  # dies on a recorded tree that is not usable: the subshell takes that exit.
-  if ! ( active_tree_resolve "$project" "$issue" ) >/dev/null 2>&1; then
-    _preship_delta_refuse "could not check: no usable tree"; return 1
-  fi
-  active_tree_resolve "$project" "$issue"
-  _PRESHIP_DELTA_TOP="$("$DEVAGENT_GIT" -C "$ACTIVE_TREE_DIR" rev-parse --show-toplevel 2>/dev/null)" || rc=$?
-  if [ "$rc" -ne 0 ] || [ -z "$_PRESHIP_DELTA_TOP" ]; then
-    _preship_delta_refuse "could not check: git rev-parse exited $rc"; return 1
-  fi
-  _preship_delta_git ls-tree -r -z --full-tree --name-only "$_PRESHIP_DELTA_H_FROM" > "$work/from-tree" || rc=$?
-  if [ "$rc" -eq 0 ]; then
-    _preship_delta_git ls-tree -r -z --full-tree --name-only "$_PRESHIP_DELTA_H_PIN" > "$work/pin-tree" || rc=$?
-  fi
-  if [ "$rc" -ne 0 ]; then
-    _preship_delta_refuse "could not check: git ls-tree exited $rc"; return 1
+  # The two listings, taken again at the file's two commits.
+  if ! _preship_delta_tree "$project" "$issue" \
+      || ! _preship_delta_listings "$_PRESHIP_DELTA_H_FROM" "$_PRESHIP_DELTA_H_PIN" "$work"; then
+    _preship_delta_refuse "could not check: $_PRESHIP_DELTA_WHY"; return 1
   fi
   _preship_delta_prefix "$_PRESHIP_DELTA_TOP" "$dir" || rc=$?
   if [ "$rc" -ne 0 ]; then

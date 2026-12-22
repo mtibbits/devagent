@@ -16,20 +16,13 @@
 
 # #338: every loaded setup layer sources the hermetic-env guard (pins / git config / TZ / locale).
 . "$(dirname "${BASH_SOURCE[0]}")/../lib/hermetic-env.bash"
+# shellcheck source=tests/helpers/preship-delta-env.bash
+. "$(dirname "${BASH_SOURCE[0]}")/preship-delta-env.bash"
 
 setup() {
     devagent_test_setup
     export ORIGIN="$DEVAGENT_TMP/origin.git" UPWC="$DEVAGENT_TMP/upstream-wc"
-    export CFG="$HOME/.claude/devagent/config.toml"
-    export STATE="$HOME/.claude/devagent/state/$TEST_PROJECT.toml"
-    export ISSUE_DIR="$DEVDOC_DIR/Issue-1"
-    export CL="$ISSUE_DIR/checklist.md"
-    export PVH="$DEVAGENT_ROOT/scripts/preship-verified-head.sh"
-    export PF="$DEVAGENT_ROOT/scripts/preship-preflight.sh"
-    # supersede's preflight state and the decider's work files stay in the fixture
-    export TMPDIR="$DEVAGENT_TMP/tmp"
-    mkdir -p "$TMPDIR"
-    export DEVAGENT_DATE_OVERRIDE=2026-07-09
+    pd_env
     D="$DEVAGENT_TMP/delta"
     git -c init.defaultBranch=main init -q --bare "$ORIGIN"
     ( cd "$SOURCE_DIR" \
@@ -49,10 +42,7 @@ setup() {
     git -C "$UPWC" config user.email up@example.com
     git -C "$UPWC" config user.name Upstream
     C0="$(git -C "$SOURCE_DIR" rev-parse main)"
-    devagent_state_set "$STATE" branch "feat/1-x"
-    devagent_state_set "$STATE" baseline_sha "$C0"
-    printf '# Issue-1 MR\n\nA change.\n\n## Evidence\nsuite: 1/1 bats\n' > "$ISSUE_DIR/mr.md"
-    devagent_config_set_bool "$CFG" "project.$TEST_PROJECT.preship.delta" true
+    pd_state
 }
 teardown() { devagent_test_teardown; }
 
@@ -85,8 +75,8 @@ _report() {
     } > "$ISSUE_DIR/preship.md"
 }
 
-# _pvh <verb> [args]: the real preship-verified-head.sh, with the issue named.
-_pvh() { local verb="$1"; shift; bash "$PVH" "$verb" "$TEST_PROJECT" Issue-1 "$@" >/dev/null; }
+# _pvh <verb> [args]: pd_pvh, its stdout dropped.
+_pvh() { pd_pvh "$@" >/dev/null; }
 
 # _passed [model] [tree]: a passing preship of HEAD by the real pin, verdict and
 # record. Sets VH (the verified head) and REPORT_SHA (the bound report's sha256).
@@ -148,16 +138,6 @@ _merge_forward_as_is() {
 _rebaseline() {
     run "$DEVAGENT_ROOT/scripts/rebaseline.sh" "$TEST_PROJECT" Issue-1
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-}
-
-# _gitwrap <subcommand> <rc>: GITWRAP, a DEVAGENT_GIT that prints nothing and
-# exits <rc> for <subcommand>, and is git for every other call.
-_gitwrap() {
-    GITWRAP="$DEVAGENT_TMP/gitwrap"
-    printf '%s\n' '#!/usr/bin/env bash' \
-        "for a in \"\$@\"; do [ \"\$a\" != '$1' ] || exit $2; done" \
-        'exec git "$@"' > "$GITWRAP"
-    chmod +x "$GITWRAP"
 }
 
 # ---- what a run left ---------------------------------------------------------------

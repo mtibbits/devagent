@@ -4,7 +4,7 @@
 # prints `delta carried <c>/<n> criteria, <f>/<m> findings`, exit 0) or refuses it
 # (moves it to analysis/rejected/, logs `mode full (delta-check: <reason>)`, prints
 # `delta-check: refused: <reason>`, exit 3); every exit removes .preship-delta.
-# Every leg goes through _run, which runs the real steps in the command's order
+# Every leg goes through pdc_run, which runs the real steps in the command's order
 # (tests/helpers/preship-delta-check.bash). The bound reports and the two accepted
 # artifacts are fixture files; a refusal leg writes its artifact from the frame in
 # _artifact, so the leg shows the one part that is refused beside its reason.
@@ -32,8 +32,6 @@ setup() {
     ERR=""                                     # what delta-check says on stderr
 }
 teardown() { devagent_test_teardown; }
-
-_run() { pdc_run "$@"; }
 
 # ---- the artifact ------------------------------------------------------------------
 
@@ -123,13 +121,13 @@ _state() {
 @test "#1241 delta-check: a correct carry of one criterion and one finding is accepted" {
     # The fixture also holds a criterion run again (counted), and a `### Rule 1a`
     # and a `### What neither report has read` heading (no entry: not counted).
-    _run "$BOUND" "$PDC_FIX/check-artifact.md"
+    pdc_run "$BOUND" "$PDC_FIX/check-artifact.md"
     _accepted 1/2 1/1
     # The run goes on as any run does.
-    run pdc_pvh verdict
+    run pd_pvh verdict
     [ "$status" -eq 0 ]
     [ "$output" = "verdict pass $PIN" ]
-    run pdc_pvh record
+    run pd_pvh record
     [ "$status" -eq 0 ]
     [ "$(_state verified_head)" = "$PIN" ]
     [ "$(_state verified_by)" = preship ]
@@ -139,7 +137,7 @@ _state() {
     BLOCK=""
     S1="$(_entry "$AC1")"$'\n\n'"$(_entry 'AC3. The tool moves a file')"
     _artifact
-    _run "$BOUND" "$ART"
+    pdc_run "$BOUND" "$ART"
     _accepted 0/2 0/1
 }
 
@@ -147,7 +145,7 @@ _state() {
     # The bound report is a delta report: its AC1 was carried from @ORIG@, and the
     # artifact repeats that line and the fence's content; its F1 is plain there, so
     # the artifact carries it from the bound report's own pinned head.
-    _run "$PDC_FIX/check-bound-carried.md" "$PDC_FIX/check-artifact-carried.md"
+    pdc_run "$PDC_FIX/check-bound-carried.md" "$PDC_FIX/check-artifact-carried.md"
     _accepted 1/2 1/1
 }
 
@@ -156,7 +154,7 @@ _state() {
 @test "#1241 delta-check refuses: a criterion whose batched line is ok 3 <name> # skip" {
     BLOCK='ok 3 keeps its state # skip'
     _artifact
-    _run "$BOUND" "$ART"
+    pdc_run "$BOUND" "$ART"
     _refused "AC1. The tool keeps its state: no passing line for tests/keep.bats::keeps its state"
 }
 
@@ -164,28 +162,28 @@ _state() {
     BLOCK='ok 1 moves'
     S1="$(_carry @VH@ 'AC3. The tool moves a file')"
     _artifact
-    _run "$BOUND" "$ART"
+    pdc_run "$BOUND" "$ART"
     _refused "AC3. The tool moves a file: tests/moves.bats changed since ${VH:0:7}"
 }
 
 @test "#1241 delta-check refuses: a criterion whose excerpt holds a deferred to CI at merge: line" {
     S1="$(_carry @VH@ 'AC4. The unit check is green at the merged head')"
     _artifact
-    _run "$BOUND" "$ART"
+    pdc_run "$BOUND" "$ART"
     _refused "AC4. The unit check is green at the merged head: holds more than its tests line"
 }
 
 @test "#1241 delta-check refuses: a finding whose fix file is in the change list" {
     S2="$(_carry @VH@ 'F2. MAJOR: the other tool kept a stale count')"
     _artifact
-    _run "$BOUND" "$ART"
+    pdc_run "$BOUND" "$ART"
     _refused "F2. MAJOR: the other tool kept a stale count: src/other.sh changed since ${VH:0:7}"
 }
 
 @test "#1241 delta-check refuses: a finding whose excerpt mentions a file its fix files: line omits" {
     S2="$(_carry @VH@ 'F3. MAJOR: the guide and the tool disagreed about which listing is read first')"
     _artifact
-    _run "$BOUND" "$ART"
+    pdc_run "$BOUND" "$ART"
     # the label is cut to 60 characters
     _refused "F3. MAJOR: the guide and the tool disagreed about which list: mentions docs/guide.md, which fix files omits"
 }
@@ -196,34 +194,34 @@ _state() {
     # the excerpt ends one line early
     [ "$(grep -c '^Located in' "$ART")" -eq 1 ]
     [ "$(grep -c '^fix files: ' "$ART")" -eq 0 ]
-    _run "$BOUND" "$ART"
+    pdc_run "$BOUND" "$ART"
     _refused "F1. MAJOR: the tool read a stale listing: excerpt is not a whole entry of section 2"
 }
 
 @test "#1241 delta-check refuses: an excerpt naming wbs-parser.py when two tracked files have that name" {
     S2="$(_carry @VH@ "F4. MINOR: the parser's name was ambiguous")"
     _artifact
-    _run "$BOUND" "$ART"
+    pdc_run "$BOUND" "$ART"
     _refused "F4. MINOR: the parser's name was ambiguous: wbs-parser.py names 2 tracked paths"
 }
 
 @test "#1241 delta-check refuses: an excerpt naming mr.md" {
     S2="$(_carry @VH@ 'F5. MINOR: the MR body named a stale count')"
     _artifact
-    _run "$BOUND" "$ART"
+    pdc_run "$BOUND" "$ART"
     _refused "F5. MINOR: the MR body named a stale count: mentions the issue-directory file mr.md"
 }
 
 @test "#1241 delta-check refuses: an item with no tests: or fix files: line" {
     S1="$(_carry @VH@ 'AC5. The tool prints its usage')"
     _artifact
-    _run "$BOUND" "$ART"
+    pdc_run "$BOUND" "$ART"
     _refused "AC5. The tool prints its usage: excerpt is not a whole entry of section 1"
 }
 
 @test "#1241 delta-check refuses: no file matches the stored hash" {
     pdc_before_check() { rm -- "$ISSUE_DIR/$PDC_BOUND_REL"; }
-    _run "$BOUND" "$PDC_FIX/check-artifact.md"
+    pdc_run "$BOUND" "$PDC_FIX/check-artifact.md"
     _refused "no report matches the stored hash"
 }
 
@@ -233,14 +231,14 @@ _state() {
     _artifact
     sed -i '/^## 4\. /,/^$/d' "$ART"
     [ "$(grep -c '^## [0-9]\. ' "$ART")" -eq 4 ]
-    _run "$BOUND" "$ART"
+    pdc_run "$BOUND" "$ART"
     _refused "artifact: missing section 4"
 }
 
 @test "#1241 delta-check refuses: an excerpt taken from the other section" {
     S1="$(_carry @VH@ "$F1")"
     _artifact
-    _run "$BOUND" "$ART"
+    pdc_run "$BOUND" "$ART"
     _refused "F1. MAJOR: the tool read a stale listing: excerpt is not a whole entry of section 1"
 }
 
@@ -248,7 +246,7 @@ _state() {
     BLOCK='ok 1 drops'
     S1="$(_carry @VH@ 'AC6. The tool drops a stale file')"
     _artifact
-    _run "$BOUND" "$ART"
+    pdc_run "$BOUND" "$ART"
     _refused "AC6. The tool drops a stale file: tests/gone.bats is not tracked at ${PIN:0:7}"
 }
 
@@ -256,28 +254,28 @@ _state() {
     # check-bound-carried.md carried AC1 from @ORIG@; S1 says @VH@, that report's
     # own pinned head.
     _artifact
-    _run "$PDC_FIX/check-bound-carried.md" "$ART"
+    pdc_run "$PDC_FIX/check-bound-carried.md" "$ART"
     _refused "AC1. The tool keeps its state: carried from ${VH:0:7}, not 89abcde"
 }
 
 @test "#1241 delta-check refuses: a not ok line" {
     BLOCK='not ok 1 keeps its state'
     _artifact
-    _run "$BOUND" "$ART"
+    pdc_run "$BOUND" "$ART"
     _refused "AC1. The tool keeps its state: no passing line for tests/keep.bats::keeps its state"
 }
 
 @test "#1241 delta-check refuses: no line" {
     BLOCK='ok 1 moves'
     _artifact
-    _run "$BOUND" "$ART"
+    pdc_run "$BOUND" "$ART"
     _refused "AC1. The tool keeps its state: no passing line for tests/keep.bats::keeps its state"
 }
 
 @test "#1241 delta-check refuses: no block" {
     BLOCK=""
     _artifact
-    _run "$BOUND" "$ART"
+    pdc_run "$BOUND" "$ART"
     _refused "no Batched carried tests block"
 }
 
@@ -285,28 +283,28 @@ _state() {
     BLOCK=""
     S1+=$'\n\nBatched carried tests:\n```\n$ bats tests/keep.bats\nok 1 keeps its state\n```'
     _artifact
-    _run "$BOUND" "$ART"
+    pdc_run "$BOUND" "$ART"
     _refused "no Batched carried tests block"
 }
 
 @test "#1241 delta-check refuses: a same-named test failing in a second file" {
     BLOCK=$'ok 1 keeps its state\nnot ok 2 keeps its state'
     _artifact
-    _run "$BOUND" "$ART"
+    pdc_run "$BOUND" "$ART"
     _refused "AC1. The tool keeps its state: no passing line for tests/keep.bats::keeps its state"
 }
 
 @test "#1241 delta-check refuses: another model" {
     MODEL=sonnet
     _artifact
-    _run "$BOUND" "$ART"
+    pdc_run "$BOUND" "$ART"
     _refused "model sonnet is not the bound report's agent-default (preship-verifier)"
 }
 
 @test "#1241 delta-check refuses: another carried SHA" {
     S1="$(_carry 0123456789abcdef0123456789abcdef01234567 "$AC1")"
     _artifact
-    _run "$BOUND" "$ART"
+    pdc_run "$BOUND" "$ART"
     _refused "AC1. The tool keeps its state: carried from 0123456, not ${VH:0:7}"
 }
 
@@ -317,7 +315,7 @@ _state() {
     S1="$(_carry @VH@ 'AC3. The tool moves a file' | sed '2s/^/ /')"
     _artifact
     grep -q '^ carried from @VH@$' "$ART"
-    _run "$BOUND" "$ART"
+    pdc_run "$BOUND" "$ART"
     _refused "AC3. The tool moves a file: no closed excerpt"
 }
 
@@ -327,7 +325,7 @@ _state() {
     BLOCK=""
     S1='### AC3. The tool moves a file'$'\n''PASS: carried from the last full run'$'\n''tests: tests/moves.bats::moves'
     _artifact
-    _run "$BOUND" "$ART"
+    pdc_run "$BOUND" "$ART"
     _refused "AC3. The tool moves a file: no closed excerpt"
 }
 
@@ -339,7 +337,7 @@ _state() {
     _artifact
     [ "$(sed -n 8p "$ART")" = 'AC3 carried from 0123456.' ]
     [ "$(sed -n 10p "$ART")" = '### AC3. The tool moves a file' ]
-    _run "$BOUND" "$ART"
+    pdc_run "$BOUND" "$ART"
     _refused "artifact: line 8 claims a carry outside an item"
 }
 
@@ -348,28 +346,24 @@ _state() {
     _artifact
     sed -i 's/^\(## 1\. .*: PASS\)$/\1 (carried from 0123456)/' "$ART"
     grep -q '^## 1\. Acceptance criteria executed: PASS (carried from 0123456)$' "$ART"
-    _run "$BOUND" "$ART"
+    pdc_run "$BOUND" "$ART"
     _refused "artifact: section 1 heading claims a carry"
 }
 
 # ---- refused: what it could not read or run -------------------------------------------
 
 @test "#1241 delta-check refuses: a git failure is could not check" {
-    # DEVAGENT_GIT prints nothing and exits 3 for ls-tree, and is git otherwise.
     pdc_before_check() {
-        printf '%s\n' '#!/usr/bin/env bash' \
-            'for a in "$@"; do [ "$a" != ls-tree ] || exit 3; done' \
-            'exec git "$@"' > "$DEVAGENT_TMP/gitwrap"
-        chmod +x "$DEVAGENT_TMP/gitwrap"
-        export DEVAGENT_GIT="$DEVAGENT_TMP/gitwrap"
+        _gitwrap ls-tree 3
+        export DEVAGENT_GIT="$GITWRAP"
     }
-    _run "$BOUND" "$PDC_FIX/check-artifact.md"
+    pdc_run "$BOUND" "$PDC_FIX/check-artifact.md"
     _refused "could not check: git ls-tree exited 3"
 }
 
 @test "#1241 delta-check refuses: a .preship-delta of another version is could not check" {
     pdc_before_check() { sed -i '1s/.*/preship-delta 2/' "$ISSUE_DIR/.preship-delta"; }
-    _run "$BOUND" "$PDC_FIX/check-artifact.md"
+    pdc_run "$BOUND" "$PDC_FIX/check-artifact.md"
     _refused "could not check: .preship-delta is not version 1"
 }
 
@@ -379,30 +373,19 @@ _state() {
         mv "$DEVAGENT_TMP/cut" "$ISSUE_DIR/.preship-delta"
     }
     ERR="preship-preflight: delta-check: preship-delta-check: ValueError: .preship-delta's lists do not match its counts"
-    _run "$BOUND" "$PDC_FIX/check-artifact.md"
+    pdc_run "$BOUND" "$PDC_FIX/check-artifact.md"
     _refused "could not check: preship-delta-check.py exited 2"
-}
-
-# _python3_stub <exit>: a python3 that exits <exit>, printing nothing, when it is
-# given the check script, and is the real python3 otherwise.
-_python3_stub() {
-    local real
-    real="$(command -v python3)"
-    printf '%s\n' '#!/usr/bin/env bash' \
-        "case \" \$* \" in *preship-delta-check.py*) exit $1 ;; esac" \
-        "exec '$real' \"\$@\"" > "$DEVAGENT_STUB_BIN/python3"
-    chmod +x "$DEVAGENT_STUB_BIN/python3"
 }
 
 @test "#1241 delta-check refuses: a check script that cannot run is could not check" {
     pdc_before_check() { _python3_stub 127; }   # the shell's exit with no python3
-    _run "$BOUND" "$PDC_FIX/check-artifact.md"
+    pdc_run "$BOUND" "$PDC_FIX/check-artifact.md"
     _refused "could not check: preship-delta-check.py exited 127"
 }
 
 @test "#1241 delta-check refuses: a check script that exits 0 and prints no line is could not check" {
     pdc_before_check() { _python3_stub 0; }
-    _run "$BOUND" "$PDC_FIX/check-artifact.md"
+    pdc_run "$BOUND" "$PDC_FIX/check-artifact.md"
     _refused "could not check: preship-delta-check.py exited 0"
 }
 
@@ -410,7 +393,7 @@ _python3_stub() {
 
 @test "#1241 delta-check: no .preship-delta is usage and moves nothing" {
     pdc_before_check() { rm -- "$ISSUE_DIR/.preship-delta"; }
-    _run "$BOUND" "$PDC_FIX/check-artifact.md"
+    pdc_run "$BOUND" "$PDC_FIX/check-artifact.md"
     [ "$status" -eq 2 ] || { _show; return 1; }
     [ -z "$output" ]
     [[ "$stderr" == "preship-preflight: delta-check: no .preship-delta in '$ISSUE_DIR'"* ]] || { _show; return 1; }
@@ -420,7 +403,7 @@ _python3_stub() {
 }
 
 @test "#1241 delta-check: an extra argument is usage, and .preship-delta is removed" {
-    _run "$BOUND" "$PDC_FIX/check-artifact.md" now
+    pdc_run "$BOUND" "$PDC_FIX/check-artifact.md" now
     [ "$status" -eq 2 ] || { _show; return 1; }
     [ -z "$output" ]
     [[ "$stderr" == "preship-preflight: delta-check takes no arguments"* ]] || { _show; return 1; }
@@ -432,7 +415,7 @@ _python3_stub() {
 
 @test "#1241 delta-check: no preship.md is usage, and .preship-delta is removed" {
     pdc_before_check() { rm -- "$ISSUE_DIR/preship.md"; }
-    _run "$BOUND" "$PDC_FIX/check-artifact.md"
+    pdc_run "$BOUND" "$PDC_FIX/check-artifact.md"
     [ "$status" -eq 2 ] || { _show; return 1; }
     [ -z "$output" ]
     [[ "$stderr" == "preship-preflight: delta-check: no preship.md in '$ISSUE_DIR'"* ]] || { _show; return 1; }
@@ -445,7 +428,7 @@ _python3_stub() {
     pdc_before_check() { mkdir -p "$REJ" && echo older > "$REJ/2026-07-09-preship-delta-refused1.md"; }
     BLOCK=""
     _artifact
-    _run "$BOUND" "$ART"
+    pdc_run "$BOUND" "$ART"
     _refused "no Batched carried tests block" 2
     [ "$(cat "$REJ/2026-07-09-preship-delta-refused1.md")" = older ]
     [ "$(find "$REJ" -type f | wc -l)" -eq 2 ]
@@ -455,7 +438,7 @@ _python3_stub() {
     pdc_before_check() { : > "$REJ"; }   # a file where the directory goes
     BLOCK=""
     _artifact
-    _run "$BOUND" "$ART"
+    pdc_run "$BOUND" "$ART"
     [ "$status" -eq 1 ] || { _show; return 1; }
     [ -z "$output" ]
     [ "$stderr" = "preship-preflight: delta-check refused the artifact (no Batched carried tests block) but could not move preship.md into analysis/rejected/; nothing is logged" ] || { _show; return 1; }
@@ -467,7 +450,7 @@ _python3_stub() {
 
 @test "#1241 delta-check: an acceptance that cannot be logged exits 1 and prints nothing" {
     pdc_before_check() { sed -i 's/^## Log.*/## Notes/' "$CL"; }   # log_append needs the section
-    _run "$BOUND" "$PDC_FIX/check-artifact.md"
+    pdc_run "$BOUND" "$PDC_FIX/check-artifact.md"
     [ "$status" -eq 1 ] || { _show; return 1; }
     [ -z "$output" ]
     [[ "$stderr" == *"'## Log' section missing"* ]] || { _show; return 1; }
@@ -481,7 +464,7 @@ _python3_stub() {
     pdc_before_check() { sed -i 's/^## Log.*/## Notes/' "$CL"; }
     BLOCK=""
     _artifact
-    _run "$BOUND" "$ART"
+    pdc_run "$BOUND" "$ART"
     [ "$status" -eq 1 ] || { _show; return 1; }
     [ -z "$output" ]
     [[ "$stderr" == *"'## Log' section missing"* ]] || { _show; return 1; }
@@ -494,14 +477,14 @@ _python3_stub() {
 # ---- the gate is unchanged -------------------------------------------------------------
 
 @test "#1241 record still refuses a moved HEAD after an accepted delta-check" {
-    _run "$BOUND" "$PDC_FIX/check-artifact.md"
+    pdc_run "$BOUND" "$PDC_FIX/check-artifact.md"
     _accepted 1/2 1/1
-    run pdc_pvh verdict
+    run pd_pvh verdict
     [ "$output" = "verdict pass $PIN" ]
     ( cd "$SOURCE_DIR" && echo later > src/later.sh && git add src/later.sh && git commit -q -m later )
     local now
     now="$(git -C "$SOURCE_DIR" rev-parse HEAD)"
-    run pdc_pvh record
+    run pd_pvh record
     [ "$status" -ne 0 ]
     [[ "$output" == *"preship-verified-head: HEAD moved during preship (${PIN:0:7} "*" ${now:0:7}); nothing recorded"* ]]
     [ "$(_state verified_head)" = "$VH" ]
