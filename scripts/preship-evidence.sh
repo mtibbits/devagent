@@ -344,7 +344,7 @@ if ! grep -q '^## Evidence' "$mr"; then
     _early_pytest_body="$EVIDENCE_PYTEST_BODY"
   fi
   if [ "$_early_pytest_body" = "(error)" ]; then
-    die "preship-evidence: artifact records 'pytest: (error)' — tests/test_*.py exist in the measured tree but pytest did not measure them (missing interpreter, a venv without pytest, an import/collection error, or a pytest that exited 0 and named no test outcome: see run-suite's warning, #709). The suite was NOT measured, so nothing can honestly describe it, and removing the '## Evidence' block does not make it shippable (#466). Point DEVAGENT_PYTEST_PYTHON at an interpreter that can run the suite, then re-run run-suite."
+    die "preship-evidence: artifact records 'pytest: (error)' — tests/test_*.py exist in the measured tree but pytest did not measure them (missing interpreter, a venv without pytest, an import/collection error, or a pytest that printed no summary line naming a test outcome: run-suite's warning gives the remedy, #709). The suite was NOT measured, so nothing can honestly describe it, and removing the '## Evidence' block does not make it shippable (#466). Point DEVAGENT_PYTEST_PYTHON at an interpreter that can run the suite, then re-run run-suite."
   fi
   # #654 (D5, D10): under a declaration this exit FAILS whenever an artifact exists. The
   # missing disclosure is reported FIRST: b' (intent.md ## Answers) requires an Evidence

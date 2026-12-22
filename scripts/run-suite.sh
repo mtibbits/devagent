@@ -769,15 +769,18 @@ if $has_pytest; then
   pout="$("${long_run[@]}" env "${SUITE_CHILD_UNSET[@]}" \
             "${SUITE_ENV_ASSIGNMENTS[@]+"${SUITE_ENV_ASSIGNMENTS[@]}"}" \
             "$py" -m pytest tests/ --color=no --verbosity=-1)" || prc=$?
-  # Every count is read from the SUMMARY LINE, the last line that starts with a count and
-  # reaches an outcome through comma-separated counts ("285 passed, 9 skipped in Xs", which
-  # begins at column 0: #555). Other output is free text (#709): a failure message can say
-  # "expected 3 passed", and --co prints node ids such as `test_p[expects 3 passed]`.
+  # Every count is read from the SUMMARY LINE, the last line that starts with a count,
+  # reaches an outcome through comma-separated counts, and ends in the duration ("285
+  # passed, 9 skipped in Xs", which begins at column 0: #555). Other output is free text
+  # (#709): a failure message can say "expected 3 passed", and --co prints node ids such as
+  # `test_p[expects 3 passed]`. The duration is what tells pytest's one line, which holds
+  # every count, from a reporter that prints one outcome per line (pytest-sugar): the last
+  # of those lines alone would drop the other counts.
   # `deselected` and `warnings` are not outcomes. This is NOT the header's forbidden
   # tail-derived count (#85), which is about the bats `1..N`/`^ok ` counting.
   # `|| true`: no match makes grep exit 1, which under this script's `set -euo pipefail`
   # would kill run-suite. No match means a zero count.
-  summary="$(printf '%s\n' "$pout" | grep -E '^[= ]*([0-9]+ [^,]+, )*[0-9]+ (passed|failed|errors?|skipped|xfailed|xpassed)' | tail -1 || true)"
+  summary="$(printf '%s\n' "$pout" | grep -E '^[= ]*([0-9]+ [^,]+, )*[0-9]+ (passed|failed|errors?|skipped|xfailed|xpassed).* in [0-9.]+ ?s' | tail -1 || true)"
   # ` passed` is matched with its leading space so `1 xpassed` is not read as `1 passed`.
   passed="$(printf '%s\n' "$summary" | grep -oE '(^| )[0-9]+ passed' | grep -oE '[0-9]+' || true)"
   failed="$(printf '%s\n' "$summary" | grep -oE '(^| )[0-9]+ failed' | grep -oE '[0-9]+' || true)"
@@ -790,7 +793,8 @@ if $has_pytest; then
   #      all-xpassed suites, which are measurements OF ZERO and must stay shippable (the
   #      point of the original MAJOR-1 fix).
   #   0  with none named (#709): pytest was told not to run or not to report (--co,
-  #      --setup-plan, -p no:terminal). Nothing was measured.
+  #      -p no:terminal), or a plugin replaced the summary line. Nothing was measured.
+  #      --setup-plan lands here too, unless a skipped test gives it an outcome to name.
   #   5  no tests collected — also a measurement of zero (a standalone-script suite).
   #   1  AMBIGUOUS: "tests failed" and "python3 -m pytest with no pytest module" BOTH
   #      exit 1. Discriminate on whether any count was actually parsed — a real run
@@ -812,8 +816,10 @@ if $has_pytest; then
     pytest_line="pytest: (error)"
     _suite_runs_pytest="(error)"
     # The refusals downstream blame the interpreter first; name this cause where it happens.
-    [ "$prc" -ne 0 ] \
-      || warn "run-suite: pytest exited 0 but its output names no test outcome, so the suite was not measured (#709). Look for --co, --setup-plan or -p no:terminal in the project's addopts or in PYTEST_ADDOPTS."
+    # On exit 1, only when pytest printed something: a missing module writes to stderr alone.
+    if [ "$prc" -eq 0 ] || { [ "$prc" -eq 1 ] && [ -n "$pout" ]; }; then
+      warn "run-suite: pytest exited $prc but printed no summary line that names a test outcome, so the suite was not measured (#709). Look in the project's addopts and in PYTEST_ADDOPTS for --co, --setup-plan, -p no:terminal, or a plugin that replaces the summary line (--force-sugar). To drop the project's addopts for this run, set PYTEST_ADDOPTS = \"-o addopts=\" in [project.<name>.suite_env] (README, #709)."
+    fi
   fi
 fi
 

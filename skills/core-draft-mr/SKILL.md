@@ -130,7 +130,7 @@ re-typed.
    measured zero and an absent framework are different facts, and the first is a false
    green (#572 MINOR-5). An artifact reading `pytest: (error)` means `tests/test_*.py`
    exist but produced no counts: the suite was NOT measured, the stamper refuses it,
-   and preship fails on it — fix the cause run-suite's warning names, else the interpreter, and re-run run-suite.
+   and preship fails on it — fix the cause run-suite's warning names, else the interpreter, and re-run run-suite before continuing.
    The stamper copies the artifact's `platform:` line (#654: where the suite ran) into
    the Evidence block whole and unchanged, on its own line after `files:`.
    `preship-evidence.sh` compares it with the artifact byte for byte and fails a

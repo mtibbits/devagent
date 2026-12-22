@@ -750,6 +750,7 @@ for w in $ini \${PYTEST_ADDOPTS:-} "\$@"; do
     -q)  level=\$((level - 1)) ;;
     -qq) level=\$((level - 2)) ;;
     -v)  level=\$((level + 1)) ;;
+    -vv) level=\$((level + 2)) ;;
     --verbosity=*) level="\${w#--verbosity=}" ;;
     --color=no) color="" ;;
   esac
@@ -822,24 +823,29 @@ _records_709() {
     _stub857 'echo "1..1"' 'echo "ok 1 a"'
     _seed_py; _stub_python3_pytest_rc "5 tests collected in 0.04s" 0
     _records_709 'pytest: (error)'
-    [[ "$output" == *"names no test outcome"* ]]
+    [[ "$output" == *"no summary line that names a test outcome"* ]]
+    [[ "$output" == *'PYTEST_ADDOPTS = "-o addopts="'* ]]
     grep -qF ' pytest=(error) outcome=red ' "$DEVDOC_DIR/Issue-1/analysis/suite-runs.log"
 }
 
 @test "#709 exit 0 naming no outcome records (error)" {
-    # The last row is --co over a parametrized test: a node id is free text, so an
-    # outcome counts only on a line that starts with a count.
+    # The fourth row is --co over a parametrized test: a node id is free text, so an
+    # outcome counts only on a line that starts with a count. The last is a reporter that
+    # prints one outcome per line (pytest-sugar): its last line alone would lose the 2.
     _rc0_rows_709 \
         '|pytest: (error)' \
         'no tests ran in 0.01s|pytest: (error)' \
         '1 deselected, 1 warning in 0.01s|pytest: (error)' \
-        'tests/test_a.py::test_p[expects 3 passed]\n1 test collected in 0.01s|pytest: (error)'
+        'tests/test_a.py::test_p[3 passed in 2s]\n1 test collected in 0.01s|pytest: (error)' \
+        'Results (0.08s):\n       2 passed\n       1 skipped|pytest: (error)'
 }
 
 @test "#709 exit 0 naming any one outcome is measured" {
     # passed, skipped and xpassed alone are covered by the tests above (#466).
     _rc0_rows_709 \
         '1 xfailed in 0.01s|pytest: 0 passed, 0 failed, 0 errors' \
+        '1 deselected, 1 xfailed in 0.01s|pytest: 0 passed, 0 failed, 0 errors' \
+        '=== 3 passed in 75.23 seconds ===|pytest: 3 passed, 0 failed, 0 errors' \
         '1 failed in 0.01s|pytest: 0 passed, 1 failed, 0 errors' \
         '1 error in 0.01s|pytest: 0 passed, 0 failed, 1 errors'
 }
@@ -848,6 +854,18 @@ _records_709() {
     _seed_py
     _stub_python3_pytest_rc "$(printf '%s\n' 'E   AssertionError: expected 3 passed, 2 errors' '1 failed in 0.01s')" 1
     _records_709 'pytest: 0 passed, 1 failed, 0 errors'
+}
+
+@test "#709 exit 1 under a reporter with no summary line records (error) and says why" {
+    _seed_py
+    _stub_python3_pytest_rc "$(printf '%s\n' 'Results (0.08s):' '       3 passed' '       1 failed')" 1
+    _records_709 'pytest: (error)'
+    [[ "$output" == *"pytest exited 1"*"no summary line that names a test outcome"* ]]
+    # A missing module prints nothing on stdout: that one is the interpreter's fault.
+    rm -f "$DEVDOC_DIR/Issue-1/analysis/"*-suite-count.txt
+    _stub_python3_pytest_rc "" 1
+    _records_709 'pytest: (error)'
+    [[ "$output" != *"names a test outcome"* ]]
 }
 
 # --- #593: suite_jobs → bats --jobs N (test FILES in parallel, tests in a file in order) ---

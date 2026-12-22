@@ -806,8 +806,8 @@ as a green (#466).
 A suite that RAN and had nothing to count is a different thing and stays shippable: all
 tests skipped, or nothing collected, records a truthful `pytest: 0 passed, 0 failed`.
 `(error)` means *not measured*, never *ran and found nothing*: pytest could not run, or it
-exited 0 without naming one test outcome, as with `--co` or `-p no:terminal` in the
-project's `addopts` (#709). For the second case, set `PYTEST_ADDOPTS = "-o addopts="` in
+printed no summary line that names a test outcome, as with `--co`, `-p no:terminal` or
+pytest-sugar's `--force-sugar` in the project's `addopts` (#709). For the second case, set `PYTEST_ADDOPTS = "-o addopts="` in
 `[project.<name>.suite_env]`: it drops the project's `addopts` for the evidence run. It
 drops all of them, so restate after it any flag that selects tests (`-m`, `--ignore`).
 Only the `.venv/` spelling is searched, so for any other layout — `venv/`,
