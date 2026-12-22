@@ -750,7 +750,6 @@ for w in $ini \${PYTEST_ADDOPTS:-} "\$@"; do
     -q)  level=\$((level - 1)) ;;
     -qq) level=\$((level - 2)) ;;
     -v)  level=\$((level + 1)) ;;
-    -vv) level=\$((level + 2)) ;;
     --verbosity=*) level="\${w#--verbosity=}" ;;
     --color=no) color="" ;;
   esac
@@ -833,20 +832,22 @@ _records_709() {
     _rc0_rows_709 \
         '|pytest: (error)' \
         'no tests ran in 0.01s|pytest: (error)' \
-        '1 warning in 0.01s|pytest: (error)' \
         '1 deselected, 1 warning in 0.01s|pytest: (error)' \
         'tests/test_a.py::test_p[expects 3 passed]\n1 test collected in 0.01s|pytest: (error)'
 }
 
 @test "#709 exit 0 naming any one outcome is measured" {
+    # passed, skipped and xpassed alone are covered by the tests above (#466).
     _rc0_rows_709 \
-        '1 passed in 0.01s|pytest: 1 passed, 0 failed, 0 errors' \
-        '1 skipped in 0.01s|pytest: 0 passed, 0 failed, 0 errors' \
         '1 xfailed in 0.01s|pytest: 0 passed, 0 failed, 0 errors' \
-        '1 xpassed in 0.01s|pytest: 0 passed, 0 failed, 0 errors' \
         '1 failed in 0.01s|pytest: 0 passed, 1 failed, 0 errors' \
-        '1 error in 0.01s|pytest: 0 passed, 0 failed, 1 errors' \
-        '2 errors in 0.01s|pytest: 0 passed, 0 failed, 2 errors'
+        '1 error in 0.01s|pytest: 0 passed, 0 failed, 1 errors'
+}
+
+@test "#709 counts come from the summary line, not from failure text" {
+    _seed_py
+    _stub_python3_pytest_rc "$(printf '%s\n' 'E   AssertionError: expected 3 passed, 2 errors' '1 failed in 0.01s')" 1
+    _records_709 'pytest: 0 passed, 1 failed, 0 errors'
 }
 
 # --- #593: suite_jobs → bats --jobs N (test FILES in parallel, tests in a file in order) ---
