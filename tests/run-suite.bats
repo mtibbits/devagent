@@ -727,6 +727,127 @@ _run_rs() { PATH="$DEVAGENT_TMP/binstub:$PATH" run "$DEVAGENT_ROOT/scripts/run-s
     grep -q '^python: (none)$' "$(_art)"
 }
 
+# --- #709: configured verbosity and colour must not hide the summary ---
+#
+# A python3 stub that prints a pytest summary only when real pytest would. It ENCODES
+# pytest's behaviour (additive -q/-v from addopts, then PYTEST_ADDOPTS, then argv;
+# --verbosity=N sets the level; no summary below -1; colour codes around the counts
+# unless --color=no), so it cannot check that behaviour: the PR's manual run against
+# real pytest does. $1 = the project's ini addopts.
+_stub_python3_pytest_verbosity() {
+    local ini="$1" real_py3
+    real_py3="$(command -v python3)"
+    cat > "$DEVAGENT_TMP/binstub/python3" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+  *pytest*) ;;
+  *) exec "$real_py3" "\$@" ;;
+esac
+level=0; color="\${FORCE_COLOR:-}"
+for w in $ini \${PYTEST_ADDOPTS:-} "\$@"; do
+  case "\$w" in
+    -q)  level=\$((level - 1)) ;;
+    -qq) level=\$((level - 2)) ;;
+    -v)  level=\$((level + 1)) ;;
+    -vv) level=\$((level + 2)) ;;
+    --verbosity=*) level="\${w#--verbosity=}" ;;
+    --color=no) color="" ;;
+  esac
+done
+echo "...                                                      [100%]"
+[ "\$level" -ge -1 ] || exit 0
+if [ -n "\$color" ]; then printf '\033[32m3 passed\033[0m in 0.02s\n'; else echo "3 passed in 0.02s"; fi
+EOF
+    chmod +x "$DEVAGENT_TMP/binstub/python3"
+}
+
+# Each row is "<stub output>|<expected pytest: line>", with \n for a line break. Every
+# row runs before the assertion, so one wrong row cannot hide another. The artifact is
+# removed between rows, so a row can never read its predecessor's.
+_rc0_rows_709() {
+    local row want got bad=""
+    _seed_py
+    for row in "$@"; do
+        want="${row##*|}"
+        _stub_python3_pytest_rc "$(printf '%b' "${row%|*}")" 0
+        rm -f "$DEVDOC_DIR/Issue-1/analysis/"*-suite-count.txt
+        _run_rs
+        got="$(grep '^pytest: ' "$(_art)" || true)"
+        [ "$got" = "$want" ] || bad+="[${row%|*}] want '$want' got '$got' (rc $status)"$'\n'
+    done
+    printf '%s' "$bad"
+    [ -z "$bad" ]
+}
+
+# The recorded line is printed first, so a red run shows what was recorded instead.
+_records_709() {
+    _run_rs
+    [ "$status" -eq 0 ]
+    grep '^pytest: ' "$(_art)"
+    grep -qxF "$1" "$(_art)"
+}
+
+@test "#709 an exported PYTEST_ADDOPTS=-q still records the real pytest count" {
+    unset FORCE_COLOR; export PYTEST_ADDOPTS=-q
+    _seed_py; _stub_python3_pytest_verbosity ""
+    _records_709 'pytest: 3 passed, 0 failed, 0 errors'
+}
+
+@test "#709 addopts = -q still records the real pytest count" {
+    unset FORCE_COLOR PYTEST_ADDOPTS
+    _seed_py; _stub_python3_pytest_verbosity "-q"
+    _records_709 'pytest: 3 passed, 0 failed, 0 errors'
+}
+
+@test "#709 addopts = -qq still records the real pytest count" {
+    unset FORCE_COLOR PYTEST_ADDOPTS
+    _seed_py; _stub_python3_pytest_verbosity "-qq"
+    _records_709 'pytest: 3 passed, 0 failed, 0 errors'
+}
+
+@test "#709 addopts = -v still records the real pytest count" {
+    unset FORCE_COLOR PYTEST_ADDOPTS
+    _seed_py; _stub_python3_pytest_verbosity "-v"
+    _records_709 'pytest: 3 passed, 0 failed, 0 errors'
+}
+
+@test "#709 FORCE_COLOR still records the real pytest count" {
+    unset PYTEST_ADDOPTS; export FORCE_COLOR=1
+    _seed_py; _stub_python3_pytest_verbosity ""
+    _records_709 'pytest: 3 passed, 0 failed, 0 errors'
+}
+
+@test "#709 exit 0 with only a collected line records (error)" {
+    # bats is all green here, so only the pytest leg can make the logged run red.
+    _stub857 'echo "1..1"' 'echo "ok 1 a"'
+    _seed_py; _stub_python3_pytest_rc "5 tests collected in 0.04s" 0
+    _records_709 'pytest: (error)'
+    [[ "$output" == *"names no test outcome"* ]]
+    grep -qF ' pytest=(error) outcome=red ' "$DEVDOC_DIR/Issue-1/analysis/suite-runs.log"
+}
+
+@test "#709 exit 0 naming no outcome records (error)" {
+    # The last row is --co over a parametrized test: a node id is free text, so an
+    # outcome counts only on a line that starts with a count.
+    _rc0_rows_709 \
+        '|pytest: (error)' \
+        'no tests ran in 0.01s|pytest: (error)' \
+        '1 warning in 0.01s|pytest: (error)' \
+        '1 deselected, 1 warning in 0.01s|pytest: (error)' \
+        'tests/test_a.py::test_p[expects 3 passed]\n1 test collected in 0.01s|pytest: (error)'
+}
+
+@test "#709 exit 0 naming any one outcome is measured" {
+    _rc0_rows_709 \
+        '1 passed in 0.01s|pytest: 1 passed, 0 failed, 0 errors' \
+        '1 skipped in 0.01s|pytest: 0 passed, 0 failed, 0 errors' \
+        '1 xfailed in 0.01s|pytest: 0 passed, 0 failed, 0 errors' \
+        '1 xpassed in 0.01s|pytest: 0 passed, 0 failed, 0 errors' \
+        '1 failed in 0.01s|pytest: 0 passed, 1 failed, 0 errors' \
+        '1 error in 0.01s|pytest: 0 passed, 0 failed, 1 errors' \
+        '2 errors in 0.01s|pytest: 0 passed, 0 failed, 2 errors'
+}
+
 # --- #593: suite_jobs → bats --jobs N (test FILES in parallel, tests in a file in order) ---
 #
 # The knob is config-owned (a project opts in after auditing its suite) with a
