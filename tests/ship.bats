@@ -909,3 +909,119 @@ _ship_head_only_issue1() {
     [ "$(_ship_count)" -eq "$before" ]
     cmp "$hp/holder" "$DEVAGENT_TMP/holder.before"
 }
+
+# ---- #1251: the issue-branch push runs from the issue's tree ----
+# These tests push for real, to a bare remote: git resolves by name (no stub, no
+# absolute path, #680) and only gh stays stubbed. git runs client-side hooks at the
+# top of the tree the push is invoked from, so the hook's own --show-toplevel says
+# which tree ship pushed from. Sets REMOTE and HOOK_LOG.
+_real_push_fixture() {
+    local hook="$DEVAGENT_TMP/hooks/pre-push"
+    REMOTE="$DEVAGENT_TMP/remote.git"
+    HOOK_LOG="$DEVAGENT_TMP/hook.log"
+    rm -f "$DEVAGENT_STUB_BIN/git"
+    hash -r
+    [[ "$(command -v git)" != "$DEVAGENT_STUB_BIN"/* ]]
+    # Every ship run below starts in DEVAGENT_TMP. Outside any repository, a push
+    # that lost its cd fails there instead of reaching the developer's clone.
+    run git -C "$DEVAGENT_TMP" rev-parse --git-dir
+    [ "$status" -ne 0 ]
+    git -c init.defaultBranch=main init -q --bare "$REMOTE"
+    git -C "$SOURCE_DIR" remote add origin "$REMOTE"
+    git -C "$SOURCE_DIR" push -q origin main
+    # The hooksPath is absolute, so one hook copy serves both trees and only the
+    # push's cwd differs. The log path is a single-quoted literal in the hook.
+    [[ "$HOOK_LOG" != *\'* ]]
+    mkdir -p "$DEVAGENT_TMP/hooks"
+    # shellcheck disable=SC2016  # the hook expands $top when it runs, not here
+    {
+        printf '%s\n' '#!/bin/sh'
+        printf '%s\n' 'top="$(git rev-parse --show-toplevel)" || exit 3'
+        printf '%s\n' "printf '%s\\n' \"\$top\" >> '$HOOK_LOG'"
+        printf '%s\n' 'if [ -e "$top/.push-marker" ]; then echo "fixture pre-push: rejected (marker)" >&2; exit 1; fi'
+        printf '%s\n' 'exit 0'
+    } > "$hook"
+    chmod +x "$hook"
+    git -C "$SOURCE_DIR" config core.hooksPath "$DEVAGENT_TMP/hooks"
+    : > "$HOOK_LOG"
+    devagent_state_set "$HOME/.claude/devagent/state/$TEST_PROJECT.toml" \
+        baseline_sha "$(git -C "$SOURCE_DIR" rev-parse main)"
+}
+
+# After _real_push_fixture: feat/1-x moves to a linked worktree recorded in state;
+# the main checkout stays on main, which never holds the marker. Sets WT.
+_wt_fixture() {
+    WT="$DEVAGENT_TMP/wt"
+    git -C "$SOURCE_DIR" checkout -q main
+    git -C "$SOURCE_DIR" worktree add -q "$WT" feat/1-x
+    devagent_state_set "$HOME/.claude/devagent/state/$TEST_PROJECT.toml" worktree_path "$WT"
+}
+
+# Run ship from DEVAGENT_TMP, outside any repository. The subshell keeps the test's
+# own cwd out of the directory teardown removes.
+_ship_from_tmp() {
+    ( cd "$DEVAGENT_TMP" && "$DEVAGENT_ROOT/scripts/ship.sh" "$TEST_PROJECT" Issue-1 )
+}
+
+# _commit_marker <tree>: commit the file the fixture hook rejects.
+_commit_marker() {
+    : > "$1/.push-marker"
+    git -C "$1" add .push-marker
+    git -C "$1" commit -q -m marker
+}
+
+@test "ship.sh pushes from the worktree: the pre-push hook sees the worktree (#1251)" {
+    _real_push_fixture
+    _wt_fixture
+    expected="$(git -C "$WT" rev-parse --show-toplevel)"
+    tip="$(git -C "$WT" rev-parse feat/1-x)"
+    run _ship_from_tmp
+    [ "$status" -eq 0 ]
+    # The push landed: the positive control for the next test's "nothing pushed".
+    [ "$(git --git-dir="$REMOTE" rev-parse refs/heads/feat/1-x)" = "$tip" ]
+    devagent_assert_logged "gh pr create --repo acme/testproj"
+    grep -qE "gh pr create .* --base main( |$)" "$DEVAGENT_STUB_LOG"
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 18 x ship
+    [ "$(cat "$HOOK_LOG")" = "$expected" ]
+}
+
+@test "ship.sh under a worktree stops when the branch fails the pre-push hook; nothing pushed, step 18 unmarked (#1251)" {
+    _real_push_fixture
+    _wt_fixture
+    _commit_marker "$WT"
+    expected="$(git -C "$WT" rev-parse --show-toplevel)"
+    run _ship_from_tmp
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"fixture pre-push: rejected (marker)"* ]]
+    [[ "$output" == *"fix the branch and re-run ship"* ]]
+    run git --git-dir="$REMOTE" rev-parse -q --verify refs/heads/feat/1-x
+    [ "$status" -eq 1 ]
+    devagent_refute_logged "gh pr create"
+    run grep -q '^mr_url' "$HOME/.claude/devagent/state/$TEST_PROJECT.toml"
+    [ "$status" -eq 1 ]
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 18 ' ' ship
+    [ "$(cat "$HOOK_LOG")" = "$expected" ]
+
+    # The recovery the message names: fix the branch, re-run ship.
+    git -C "$WT" rm -q .push-marker
+    git -C "$WT" commit -q -m "drop marker"
+    : > "$HOOK_LOG"
+    run _ship_from_tmp
+    [ "$status" -eq 0 ]
+    [ "$(git --git-dir="$REMOTE" rev-parse refs/heads/feat/1-x)" = "$(git -C "$WT" rev-parse HEAD)" ]
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 18 x ship
+}
+
+@test "ship.sh without a worktree pushes from source_dir and the hook checks it (#1251)" {
+    _real_push_fixture
+    _commit_marker "$SOURCE_DIR"
+    expected="$(git -C "$SOURCE_DIR" rev-parse --show-toplevel)"
+    run _ship_from_tmp
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"fixture pre-push: rejected (marker)"* ]]
+    [ "$(cat "$HOOK_LOG")" = "$expected" ]
+    run git --git-dir="$REMOTE" rev-parse -q --verify refs/heads/feat/1-x
+    [ "$status" -eq 1 ]
+    devagent_refute_logged "gh pr create"
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 18 ' ' ship
+}

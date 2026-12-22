@@ -304,9 +304,15 @@ else
     permission_gate "$project" push_mr "$plan"
 fi
 
-# Push branch.
+# Push the branch from work_dir, the tree the #148 gate checked. git runs
+# client-side hooks at the top of the tree the push is invoked from (githooks(5)),
+# so from source_dir a worktree issue's pre-push hook checked the wrong branch.
+# Refs are shared between worktrees: only the hooks' view changes (#1251).
 source_dir="$(config_get_project_field "$project" source_dir)"
-( cd "$source_dir" && "$code_sh" push-branch "$push_remote" "$branch" )
+( cd "$work_dir" && "$code_sh" push-branch "$push_remote" "$branch" ) || {
+    warn "ship: pushing $branch from $work_dir failed (a pre-push hook may have rejected it): fix the branch and re-run ship; 'git push --no-verify' cannot reach ship's push (#1251)"
+    exit 1
+}
 
 # #26 Defect A: FF the fork base so the PR diff shows only this branch's work.
 if [ -n "$ff_src" ]; then
