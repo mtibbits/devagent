@@ -5,6 +5,7 @@
 bats_require_minimum_version 1.5.0   # run --separate-stderr
 load 'lib/bats-helpers'
 load 'lib/hold-fixture'
+load 'lib/rounds-docs'
 
 setup() {
   setup_tmp_devagent_home
@@ -23,27 +24,13 @@ _plan_bins() {
 # _threshold <toml line>...: keys of the project's own table.
 _threshold() { printf '%s\n' "$@" >> "$DA_HOME/config.toml"; }
 
-_split_q() {
-  cat > "$Q" <<'EOQ'
-## Question
-
-Split Issue-7?
-
-## Impediment
-
-A split rule fired.
-
-## Options
-
-- `split-by-hand` (recommended) Split it by hand.
-- `keep-whole` Keep it whole.
-
-## Evidence
-
-imPlan.md
-EOQ
+# The skill's own question blocks, so what the operator reads is what is tested.
+_skill_q() {
+  _block "$PLUGIN_ROOT/skills/core-scope/SKILL.md" "$1" | sed 's/<issue>/Issue-7/g' > "$Q"
+  [ -s "$Q" ]
 }
-_retry_q() { _split_q; sed -i -e '/split-by-hand/d' -e 's/^- `keep-whole`.*/- `retry` (recommended) Read it again./' "$Q"; }
+_split_q() { _skill_q '**The split question.**'; }
+_retry_q() { _skill_q '**The threshold question.**'; }
 
 _rules() { run --separate-stderr "$PLUGIN_ROOT/scripts/scope-rules.sh" toy Issue-7; }
 _row() { sed -n 's/^- \[\(.\)\]  4\. scope$/\1/p' "$CK"; }

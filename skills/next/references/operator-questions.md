@@ -38,6 +38,10 @@ A script-backed step's ask reaches the session through next.sh, which prints:
       After the reply is recorded, continue: /devagent:next <project> <flags>
       No answer in the session: hold.sh <project> <issue> --step <step> --no-ask
 
+A record with one option (scope's `retry`) is shown with a second choice,
+`Leave it held`, since AskUserQuestion takes two to four. That choice is not in
+the record and is no answer: run the `--no-ask` fallback below.
+
 Ask the record's question; continue with the printed command only after the
 reply is recorded. A subagent that runs a step hands back `ASK: <record path>`
 the same way and does not ask itself.
@@ -52,7 +56,8 @@ Run the `--no-ask` fallback, and record nothing, when:
   unanswered dialog and submits any option that was already selected, telling
   Claude the user may be away — a pre-selected option is not the operator's
   choice);
-- the operator dismisses the dialog without choosing.
+- the operator dismisses the dialog without choosing, or chooses
+  `Leave it held`.
 
 ## Recording a reply in the session
 

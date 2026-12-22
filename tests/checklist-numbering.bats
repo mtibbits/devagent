@@ -166,6 +166,8 @@ CFG
     local n=0 bad=0 hit f base name
     while IFS= read -r hit; do
         f="${hit%%:*}"; base="$(basename "$f" .md)"
+        # skills/core-<step>/SKILL.md belongs to <step> (#1318).
+        [ "$base" != SKILL ] || { base="$(basename "$(dirname "$f")")"; base="${base#core-}"; }
         name="$(sed -E 's/.*--by-name +\S+ +([A-Za-z][A-Za-z0-9_-]*) .*/\1/' <<<"$hit")"
         n=$((n + 1))
         [ "$name" = "$base" ] \
