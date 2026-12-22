@@ -2503,6 +2503,8 @@ UNAVAILABLE_STATES = [
     ("newer-minor", "unusable", _UNUSABLE.format("actuals_version 1.2 is newer than this reader (1.1)")),
     ("bad-slot", "unusable", _UNUSABLE.format("issues[1].actuals.tokens.total: expected number, got string")),
     ("one-project", "unusable", _UNUSABLE.format("inputs.project is 'alpha': a one-project document")),
+    ("bad-sources", "unusable", _UNUSABLE.format("sources[0]: missing status")),
+    ("bad-hosts", "unusable", _UNUSABLE.format("inputs.hosts is not a list of strings")),
     ("8-days", "stale", "actuals.json was generated at 2026-10-28T23:59:59Z, more than 7 days before this "
                         "document; actuals are empty; run /devagent:actuals"),
     ("stat-denied", "unreadable", _PERMISSION),
@@ -2537,6 +2539,8 @@ def _make_state(monkeypatch, state, target):
     body = {"torn": '{"actuals_version": "1.0", ', "null": "null",
             "major-2": _actuals(actuals_version="2.0"), "newer-minor": _actuals(actuals_version="1.2"),
             "bad-slot": bad, "one-project": _actuals(inputs={"archive": None, "hosts": [], "project": "alpha"}),
+            "bad-sources": _actuals(sources=[{"source": "archive", "project": None}]),
+            "bad-hosts": _actuals(inputs={"archive": None, "hosts": "local", "project": None}),
             "8-days": _actuals(at="2026-10-28T23:59:59Z"), "duplicate-key": '{"a": 1, "a": 2}'}
     if state == "directory":
         target.mkdir(parents=True)

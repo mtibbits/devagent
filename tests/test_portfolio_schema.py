@@ -1104,6 +1104,54 @@ def test_actuals_usable():
         assert pc.actuals_usable(doc) == detail, detail
 
 
+def _with_source_row(**changes):
+    """An edit that gives the document one valid sources row, changed; a _DROP value removes the key."""
+    def edit(d):
+        row = {"source": "archive", "project": None, "status": "ok", "detail": "/x", **changes}
+        d["sources"] = [{k: v for k, v in row.items() if v is not _DROP}]
+    return edit
+
+
+_DROP = object()
+_HOSTS_BAD = "inputs.hosts is not a list of strings"
+_SOURCES_BAD = "sources is not a list of objects"
+_STATUS_BAD = "sources[0]: status must be ok or missing"
+
+
+@pytest.mark.parametrize("edit, reason", [
+    pytest.param(lambda d: d["inputs"].update(hosts="h1"), _HOSTS_BAD, id="hosts-string"),
+    pytest.param(lambda d: d["inputs"].update(hosts=["h1", 2]), _HOSTS_BAD, id="hosts-int-item"),
+    pytest.param(lambda d: d["inputs"].pop("hosts"), _HOSTS_BAD, id="hosts-absent"),
+    pytest.param(lambda d: d.update(sources={}), _SOURCES_BAD, id="sources-object"),
+    pytest.param(lambda d: d.update(sources=[3]), _SOURCES_BAD, id="sources-int-item"),
+    pytest.param(lambda d: d.pop("sources"), _SOURCES_BAD, id="sources-absent"),
+    pytest.param(_with_source_row(source=_DROP), "sources[0]: missing source", id="no-source"),
+    pytest.param(_with_source_row(project=_DROP), "sources[0]: missing project", id="no-project"),
+    pytest.param(_with_source_row(status=_DROP), "sources[0]: missing status", id="no-status"),
+    pytest.param(_with_source_row(source=1), "sources[0]: source must be a string", id="source-int"),
+    pytest.param(_with_source_row(project=2), "sources[0]: project must be a string or null", id="project-int"),
+    pytest.param(_with_source_row(status="read"), _STATUS_BAD, id="status-other"),
+    pytest.param(_with_source_row(status=None), _STATUS_BAD, id="status-null"),
+    pytest.param(_with_source_row(status=[]), _STATUS_BAD, id="status-list"),
+    pytest.param(_with_source_row(status={}), _STATUS_BAD, id="status-object"),
+])
+def test_actuals_usable_sources_hosts(edit, reason):
+    """#1272: the shapes the portfolio reads from sources and inputs.hosts."""
+    doc = _actuals_doc()
+    edit(doc)
+    assert pc.actuals_usable(doc) == reason
+
+
+@pytest.mark.parametrize("changes", [
+    {"detail": _DROP}, {"detail": None}, {"detail": 3}, {"detail": {"a": 1}}, {"detail": ["x"]},
+    {"project": "alpha"}, {"project": None},
+], ids=["no-detail", "null", "int", "object", "list", "string-project", "null-project"])
+def test_actuals_usable_ignores_detail(changes):
+    doc = _actuals_doc()
+    _with_source_row(**changes)(doc)
+    assert pc.actuals_usable(doc) is None
+
+
 def _example_block():
     text = _doc_text()
     start, end = "<!-- actuals-example:start -->", "<!-- actuals-example:end -->"

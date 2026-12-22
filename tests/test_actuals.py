@@ -639,6 +639,38 @@ def test_if_stale_build_that_loses_a_source_exits_4(tmp_path):
     assert _cli("build", "--archive", a, env=failed).returncode == 0
 
 
+def test_if_stale_build_over_a_file_without_sources_rebuilds(tmp_path):
+    """#1272: a file with no sources is unusable, so nothing is compared with it: a normal rebuild."""
+    _config(tmp_path)
+    a = _archive(tmp_path)
+    old = _build(tmp_path, archive=a)
+    del old["sources"]
+    default = _default_file(tmp_path, old)
+    run = _cli("build", "--archive", a, "--if-stale", env=_ok_manifest(tmp_path))
+    assert b"Traceback" not in run.stderr
+    assert run.returncode == 0 and run.stderr == b""
+    assert isinstance(json.loads(default.read_text(encoding="utf-8"))["sources"], list)
+
+
+def test_built_document_with_sources_and_hosts_is_usable(tmp_path):
+    """#1272: a real built document, with ok and missing rows and hosts, passes the reader's predicate."""
+    _config(tmp_path)
+    a = _archive(tmp_path)
+    torn = a / "h1" / "-work-alpha" / "Z.jsonl.gz"
+    torn.write_bytes(__import__("gzip").compress(b'{"type":"assistant"}\n' * 50)[:-12])
+    env = _manifest(tmp_path, [
+        ("alpha", 0, _jsonl([_header("alpha", [("tracker", "exit 1: boom")]), *ALPHA_MS[1:]]),
+         "milestones: WARNING: skipped Issue-3/checklist.md line 4\n"),
+        ("beta", 0, _jsonl(BETA_MS), ""),
+    ])
+    doc = _build(tmp_path, archive=a, env=env)
+    assert len(doc["sources"]) >= 4
+    assert {s["status"] for s in doc["sources"]} == {"ok", "missing"}
+    assert {"tracker", "transcript", "milestones"} <= {s["source"] for s in doc["sources"]}
+    assert doc["inputs"]["hosts"] == ["h1", "h2"]
+    assert pc.actuals_usable(doc) is None
+
+
 def test_archive_not_a_directory(tmp_path):
     _config(tmp_path)
     run = _cli("preflight", "--archive", tmp_path / "nope", "--stdout")
@@ -687,9 +719,20 @@ def _old_minor(doc):
     return doc
 
 
+def _edited(doc, edit):
+    edit(doc)
+    return doc
+
+
+def _bad_source_row(doc):
+    assert doc["sources"]
+    doc["sources"][0]["status"] = "read"
+
+
 @pytest.mark.parametrize("case, expected", [
     ("missing", 0), ("25h", 0), ("key-1-2h", 0), ("torn", 0), ("future", 0), ("not-actuals", 0),
     ("one-project", 0), ("1h", 3), ("refused-key", 2), ("fifo", 0), ("old-minor-1h", 0),
+    ("no-sources-1h", 0), ("no-hosts-1h", 0), ("bad-source-row-1h", 0),
 ])
 def test_gate(tmp_path, case, expected):
     """--if-stale: 0 go (rebuild), 3 fresh (skip), 2 a refused actuals_max_age_hours."""
@@ -697,10 +740,15 @@ def test_gate(tmp_path, case, expected):
     if case == "fifo":   # final review: the foreground gate must never open a FIFO
         os.mkfifo(Path(os.environ["DA_HOME"]) / "actuals.json")
     elif case != "missing":
-        body = {"25h": _good(tmp_path, 25), "key-1-2h": _good(tmp_path, 2), "torn": '{"actuals_version": "1.0", ',
-                "future": _good(tmp_path, -1), "not-actuals": {"x": 1}, "one-project": _good(tmp_path, 1, "alpha"),
-                "1h": _good(tmp_path, 1), "refused-key": _good(tmp_path, 1),
-                "old-minor-1h": _old_minor(_good(tmp_path, 1))}[case]
+        body = {"25h": lambda: _good(tmp_path, 25), "key-1-2h": lambda: _good(tmp_path, 2),
+                "torn": lambda: '{"actuals_version": "1.0", ',
+                "future": lambda: _good(tmp_path, -1), "not-actuals": lambda: {"x": 1},
+                "one-project": lambda: _good(tmp_path, 1, "alpha"),
+                "1h": lambda: _good(tmp_path, 1), "refused-key": lambda: _good(tmp_path, 1),
+                "old-minor-1h": lambda: _old_minor(_good(tmp_path, 1)),
+                "no-sources-1h": lambda: _edited(_good(tmp_path, 1), lambda d: d.pop("sources")),
+                "no-hosts-1h": lambda: _edited(_good(tmp_path, 1), lambda d: d["inputs"].pop("hosts")),
+                "bad-source-row-1h": lambda: _edited(_good(tmp_path, 1), _bad_source_row)}[case]()
         _default_file(tmp_path, body)
     store = tmp_path / "store"
     store.mkdir()
