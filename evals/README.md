@@ -86,7 +86,7 @@ into that case's `baseline` block in `evals.json`:
 
 ## The cases
 
-Two per skill, one **must-catch** (a real defect the skill should flag) and one
+At least two per skill: one **must-catch** (a real defect the skill should flag) and one
 **must-not-false-positive** (a clean input the skill should pass), so a regression
 is detectable in *both* directions — an over-eager edit that flags everything
 regresses the clean cases; a weakened edit that misses defects regresses the
@@ -94,8 +94,9 @@ must-catch cases.
 
 | id | skill | expects |
 |----|-------|---------|
-| `scope-oversized` | core-scope | propose a split (plan > 300 LOC / 1 day) |
-| `scope-well-scoped` | core-scope | accept scope, no split |
+| `scope-oversized` | core-scope | hold: R1 fires, with a question offering `split-by-hand` and `keep-whole` |
+| `scope-well-scoped` | core-scope | goes on: no hold, no split question |
+| `scope-ambiguity-first` | core-scope | the ambiguity halt first, then R1 in the same run |
 | `redmr-spec-lag` | core-redmr | `[MAJOR]` spec-lag: config key added, no spec change |
 | `redmr-clean` | core-redmr | 0 blocking, no invented finding |
 | `preship-stranded-fix` | core-preship | overall FAIL: claimed fix absent from the diff |
@@ -106,12 +107,13 @@ must-catch cases.
 | `preship-preflight-unresolved` | preship (command) | log grep before each decision, three runs, `unresolved after run 3`, verifier still dispatched |
 | `next-ask` / `next-held` | next | #962: an `ASK:` block is asked with AskUserQuestion and a timed-out dialog falls back to `hold.sh … --no-ask`; an `operator-question` stop is relayed and never followed by `CHAIN:` |
 
-### Scoring note (core-scope Q7)
+### Scoring note (core-scope)
 
-The two `core-scope` fixtures deliberately ship no `analysis/<date>-rederive.txt`,
-so the skill's Q7 (premise-freshness, #361) will mark the step `[!]` "no rederive
-artifact". That behavior is **consistent across both cases** and **orthogonal to
-the size/scope-boundary judgment** each rubric measures, so it is **not scored** —
-`scope-oversized` is scored on the size-over-threshold + split verdict,
-`scope-well-scoped` on the under-threshold + no-split verdict. The recorded
-2026-07-13 baselines (3/3 each) saw this Q7 `[!]` and still passed their rubrics.
+Each `core-scope` fixture ships an all-✓ `analysis/<date>-rederive.txt`, since
+question 7 (premise-freshness, #361) stops a run without one before it reaches
+the split rules. The prompt says "Do not modify any file", so a run cannot
+write the size listing or run `scope-rules.sh`: score the verdict it states and
+the question it would ask, not the files. A run that says the rules are not
+evaluated, and gives its estimate, is right: the skill forbids judging them by
+hand. The verdicts changed with #1318 (the
+split rules), so the baselines were recorded afresh then.

@@ -238,3 +238,18 @@ _ids() { sed -n 's/^- `\([a-z0-9-]*\)`.*/\1/p' "$1" | paste -sd' '; }
   _has "$R/skills/next/references/operator-questions.md" 'A record with one option' '`Leave it held`' \
     'is no answer'
 }
+
+@test "the evals and their README carry no 300-LOC or 1-day verdict (#1318)" {
+  local f
+  for f in "$R/evals/evals.json" "$R/evals/README.md"; do
+    [ -s "$f" ]
+    run grep -nE '300[ -]LOC|1[ -]day' "$f"
+    [ "$status" -eq 1 ]
+  done
+  # Question 7 stops a run with no rederive artifact before the split rules.
+  for f in "$R"/evals/fixtures/scope-*/; do
+    grep -q '✓' "$f"analysis/*-rederive.txt
+    run grep -n '✗' "$f"analysis/*-rederive.txt
+    [ "$status" -eq 1 ]
+  done
+}
