@@ -939,6 +939,8 @@ Partly delivered. A requirement here that is not built yet starts with
 - FR-128: devagent posts tracker comments and issue-body edits only after a
   leak gate (the permission gate, a private-name scan, a red-team record bound
   to the exact text, and the tracker's owner) that fails closed.
+  Shipped in part: comments, through `scripts/post.sh` (#927), which no step
+  uses until #1331.
   {refines: SR-21}
 - FR-129: devagent files follow-up issues through the capture pipeline
   without filing one twice, and keeps the harvest's ledger in step.

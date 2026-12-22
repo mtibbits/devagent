@@ -823,6 +823,7 @@ Issue-676/
 ├── evidence/                            # #1097: <YYYY-MM-DD>-gitbash-<stem>-<sha>.txt, a hand-run Git Bash transcript (line 1 the pinned head), the fallback preship rule 1a accepts
 ├── revisions/                           # populated by /devagent:revise
 │   └── r2/comments.md
+├── posts/                               # #927: tracker posts (<NN>-<kind>.md, .review.md, .state, .pending), staged and sent by scripts/post.sh (§9.1)
 ├── questions/                           # #962, #1244, #965: question records (<NN>-<step>.md: in-session asks, answered questions, notify-only questions), the .performed-<NN>-<tag> markers of options whose action has run (§7.6), and .lock
 ├── STUCK                                # sentinel; present iff a step is [!] or the issue is held on an operator question (§5.3)
 └── QUARANTINE                           # #714: cache of a tracker-anchored hold (scripts/lib/quarantine.sh)
@@ -1146,7 +1147,8 @@ stop's first line on stdout, `UNFINISHED ANSWER: <path>` or
 registry is `scripts/lib/refusals.sh`; `commands/pull.md` carries the table and
 each code's consumer action. Two rows are emitted with no trust policy and no
 quarantine marker: `operator-question`, and `leak-held` (#966), the leak gate's
-hold (§9.1), emitted by `post-gate.sh` and `post-comment` and never by pull.
+hold (§9.1), emitted by `post-gate.sh`, `post-comment` and `post.sh` (#927,
+which exits it for a `post-unconfirmed` hold too) and never by pull.
 `leak-held` is not a trust refusal. Rows 14-16 (#1098) are not trust refusals
 either: `issue-not-found`, `issue-ambiguous` and `issue-not-token` are the
 bare issue number's exits (§6.1), emitted by `scripts/lib/issue-resolve.sh`
@@ -5806,10 +5808,10 @@ caller reads 2 as "no such verb"; a folder fault is always 1):
 
 devagent writes a tracker comment only through `post-comment`, and
 `post-comment` writes only after the leak gate passes. The gate is a library
-and an executable in one file. `post.sh` (#927), the `edit-body` verb (#967)
-and the `file.sh` gate and `doctor` (#968) call it; this section is the
-contract they build on. Nothing in #966 calls `post-comment`: #927 makes the
-first post.
+and an executable in one file. `post.sh` (#927, below) posts through
+`post-comment`; the `edit-body` verb (#967) and the `file.sh` gate and
+`doctor` (#968) call the gate too. This section is the contract they build
+on.
 
 ```
 post-gate.sh run   <common> --repo <repo> --backend <name> --backend-script <path> --record <record> [--draft] [--names-file <records>] [--no-record]
@@ -6053,7 +6055,7 @@ malformed record has a way out). It refuses with `gate-error` when the list
 is missing, unreadable or has no entry; with exit 1 in a session marked
 unattended (`devagent_unattended`); and with exit 1, recording nothing, when
 `--expect <path>` does not name the current list (the same identity rule; a
-path whose directory is missing matches nothing). #927 registers it as the
+path whose directory is missing matches nothing). #968 registers it as the
 action of the operator's `rerecord` answer.
 
 *Status.* `denylist-status` prints one token and never records anything:
@@ -6123,10 +6125,10 @@ absence included, is hashed unchanged. The check takes the same `--draft`.
   denylisted name removes that name from the roster. A record deleted and a
   config repointed shows through the audit line. In an interactive session
   nothing technically stops a model running `record-denylist`; the standing
-  answer (#927) forbids it and the audit line shows it. Preventing these is
+  answer (#1331) forbids it and the audit line shows it. Preventing these is
   the trust policy's job.
 - With trust off, a bare `gh` post typed by the model, or a direct call to a
-  backend verb that has no gate, bypasses the gate. #927 writes the rule that
+  backend verb that has no gate, bypasses the gate. #1331 writes the rule that
   forbids it.
 - The gate checks private names only. Secrets in an outward write are #936's,
   under trust.
@@ -6147,6 +6149,135 @@ absence included, is hashed unchanged. The check takes the same `--draft`.
   would still hold on (no UTF-8 locale, invalid UTF-8); `check names` reports
   those (#968's `doctor` may run both).
 - An `auto_post_owners` entry is host-blind, as above.
+
+#### `post.sh`: a tracker comment through the gate — #927
+
+`scripts/post.sh` stages a tracker comment, sends it through `post-comment`
+without asking, turns every refusal into one operator question (§5.3), and
+never sends a text twice on its own. No step uses it until #1331, which acts
+on its answers (`--resume`) and writes the rule that steps post through it.
+
+    post.sh <project> <issue> --kind comment --target <repo>#<n> --file <post> --review <record>
+
+**The door.** `--flag value` only, each flag once, no empty value; an unknown
+`--*` (`--resume` included, until #1331) or an extra positional is usage.
+`--kind` takes `comment` only (#967 adds `edit-body`). The target matches
+`^[^[:space:]#]+#[1-9][0-9]{0,9}$` under `LC_ALL=C`; for the `github` backend
+its repo part must also pass the verb's own shape (`[HOST/]OWNER/REPO`), so a
+malformed target is refused here and never becomes a hold. `<issue>` has
+`hold.sh`'s id shape. Then, in order: the trust entry check and the
+quarantine guard (`post` is in both registries); the issue's checklist, its
+`## Log` and its first open row, which is the post's step; and a readable
+regular `--file` and `--review`. A refusal is `post.sh: refused (<id>): <rule>`
+on stderr, exit 2, nothing written: `usage`, `issue`, `no-log`, `no-step`,
+`file`, `step-held`, `busy`, `posts-full`.
+
+**The record.** `<issue-dir>/posts/<NN>-<kind>.md` (the text) and
+`<NN>-<kind>.review.md` (the review record), each staged byte for byte, beside
+the sidecar `<NN>-<kind>.state` and, while a send is out, the marker
+`<NN>-<kind>.pending`. `NN` is the first free number from 01, printed `%02d`,
+at most 9999 (then `posts-full`), taken by an exclusive create of the sidecar
+that writes its whole `staged` header in one redirection, so two sessions
+never take one number. The sidecar is header lines (`question_kv`, read with
+`stuck_header_value`), replaced whole through a temp file: `State` (`staged`,
+`held`, `posted`, `posted-by-hand`, `dropped` or `superseded`), `Step`,
+`Kind`, `Target`, `Sha256` (`post-gate.sh hash` of the text, the value the
+gate compares), `Cause` (the token, then the gate's detail, such as
+`names-hit hits=2 lines=3,7`), `Question` and `Url`. A key with no value is
+left out; a sidecar with no `State:` is skipped. The text is copied once
+before it is hashed, so the bytes hashed are the bytes staged.
+
+**The same post.** Before staging, a post with the same kind, target (as
+written) and hash that is not `superseded` decides; of several, the first of
+`posted`, `posted-by-hand`, `dropped`, `held`, `staged`, then the lowest `NN`.
+`posted`, `posted-by-hand` or `dropped` prints `<NN> <state> unchanged`, exits
+0 and writes nothing. `staged` re-copies the review record (and a missing
+text) and is sent under its number, its `Step` now the current one. `held` is
+reported again (below). While the step has a live question, a new post is
+refused staging (`step-held`, naming the post held on it, else the question):
+a live question is the step's open blocking record, or an unanswered question
+STUCK of the step, a post's or the step's own. `hold.sh` would rewrite it.
+
+**The send.** The verb is always the plugin's own:
+`scripts/issue/<backend>.sh post-comment <repo> <n> --project <p> --issue <issue-dir-name> --file <staged text> --review <staged record>`,
+for the project's `issue_source.backend` when it is built in and its script is
+readable; any other backend holds `cannot-run` with no call. The write verb
+never reads `DEVAGENT_ISSUE_BACKEND_DIR`; the trust and quarantine checks read
+it as they do for every script. Before every call the marker is created
+exclusively with the sender's pid and host. A marker already there on a post
+with no `Url`: its sender alive on this host is another session sending it
+(`busy`, exit 2); otherwise the post holds `post-unconfirmed` with no call. The
+verb's stderr is replayed; its exit decides:
+
+| verb exit | post | marker |
+|---|---|---|
+| 0, a URL on stdout | `posted`, `Url` written | removed after the sidecar holds the URL |
+| `leak-held` | `held`; cause and detail from the last `post-gate: <check> hold …` line (none: `gate-error`) | removed |
+| `host` or `quarantine-refused` | `staged`; post.sh exits that code | removed |
+| 2 | `held`, `cannot-run` | removed |
+| any other, or 0 with no URL | `held`, `post-unconfirmed` | kept |
+
+After the verb, the sidecar is written first, then the marker, then the
+checklist log, then stdout; a failed log line or a closed stdout is reported
+on stderr and never changes the exit. The log has
+`<step>: post <NN> <post-gate line>` for each of the verb's gate lines, then
+`<step>: post <NN> posted <url>` or `<step>: post <NN> held <cause>`.
+
+**The hold.** A held post asks one question through `hold.sh`
+(`--reason "post <NN> held: <cause>"`): its `## Impediment` holds the cause
+and the gate's detail, never a name; its `## Options` are the cause's, the
+first recommended; its `## Evidence` is `posts/<NN>-<kind>.md` alone.
+
+| cause | options |
+|---|---|
+| `names-hit` | `recompose`, `release`, `drop` |
+| `review-missing`, `review-stale`, `review-blocking` | `recompose`, `drop` |
+| `denylist-missing`, `denylist-missing-unrecorded`, `denylist-empty`, `no-utf8-locale`, `tracker-unavailable`, `gate-error`, `cannot-run` | `release`, `drop` |
+| `denylist-moved` | `release`, `drop` (#968 changes this row) |
+| `unowned`, `push-mr`, `trust` | `posted-by-hand`, `drop` |
+| `post-unconfirmed` | `posted-by-hand`, `resend`, `drop` |
+
+`hold.sh` exit 3 (interactive): the record's number goes in the sidecar's
+`Question`, and post.sh prints the ASK lines and exits 3. Any other exit: an
+unanswered question STUCK of the step whose `## Evidence` names this post is
+bound (`Question` is its number) and post.sh exits `leak-held`; nothing else
+is bound, and the post is held with no question: exit 1, or a trust or
+quarantine code of `hold.sh`'s, which passes through. A live question that
+appeared after staging is never rewritten: the post is held with no question,
+exit 1.
+
+**A held post sent again** sends, asks and logs nothing. It prints
+`<NN> held <cause>`, then exits 3 with the ASK lines while its question's
+record is open; `leak-held` when that question is an unanswered STUCK, its
+answer is unfinished, unreadable or done (#1331 acts on it), or it is gone; 1
+when the post has no question.
+
+**Output and exits.** Stdout has one line for the post acted on:
+`<NN> posted <url>`, `<NN> held <cause>` or `<NN> <state> unchanged`. With
+exit 3 two lines of the block `next.sh` prints follow (#1331 adds the third,
+which names `--resume`):
+
+    ASK: <record path>
+      No answer in the session: hold.sh <project> <issue> --step <step> --no-ask
+
+Stderr has the verb's stderr as it came, then a line naming the question
+the issue is held on, or saying the post is held with no question. Exits: 0
+posted or unchanged (callers read the state word); 3 ask now; `leak-held` a
+held post (stop); 2 a refusal that wrote nothing; a trust or quarantine code;
+1 a post held with no question, which prints its `<NN> held <cause>` line (an
+abort prints none). post.sh's `leak-held` also covers `post-unconfirmed`, where
+the tracker may hold the comment: "nothing was posted" in the exit table is the
+gate's case.
+
+**Residuals (accepted).** Two sessions that stage the same text at the same
+moment send it twice; the exclusive marker covers two senders of one post
+only. The checklist log is rewritten with no lock, as by every devagent
+script, so two sessions on one issue can lose a log line: the sidecar is the
+record of a post. A marker whose pid was reused on the same host reads as
+`busy` until that process ends. Two spellings of one target are two posts.
+An empty or oversized text fails at the tracker and holds `post-unconfirmed`.
+A held post stays held until #1331; a checklist with no open row cannot post.
+`NN` is unique within a kind; #967 keeps it unique across kinds.
 
 ### 9.2 Code backend contract (`scripts/code/<backend>.sh`)
 
