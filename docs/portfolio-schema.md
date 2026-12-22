@@ -290,13 +290,14 @@ both "pending" and "remaining" views without guessing.
 
 Three optional fields carry `<devagent_home>/actuals.json`, the per-issue
 actuals document `scripts/actuals.sh` builds (`commands/actuals.md`). The
-producer copies the file's objects unchanged and never computes a figure. Each
-is null when the file is missing, unreadable, not a usable actuals document, or
-more than 7 days older than this document; an `actuals_unavailable` report
-entry per project then says which, in its `cause` field from 1.6 (below).
-All three are absent when the producer was not given the file
-(`portfolio.sh ready` builds without it). A slot whose issue the file has no
-row for is null too.
+producer computes no figure. It copies the file's objects unchanged, except its
+`sources` rows, which it reduces (below); it copies neither the rows' `detail`
+nor `inputs.archive`. Each is null when the file is missing, unreadable, not a
+usable actuals document, or more than 7 days older than this document; an
+`actuals_unavailable` report entry per project then says which, in its `cause`
+field from 1.6 (below). All three are absent when the producer was not given
+the file (`portfolio.sh ready` builds without it). A slot whose issue the file
+has no row for is null too.
 
 The file has its own `actuals_version` (MAJOR.MINOR, under the version rules
 above). This reader takes minors up to its own (`1.1`); a newer minor is an
@@ -329,6 +330,37 @@ with the file's absolute path. A detail may still quote the file's own content,
 such as a repeated `unassigned` row's `cwd`. The rest of the message's wording
 is not a contract and may change in any release.
 
+**What the build read: `sources` and `hosts`** (1.7, #1272). From schema 1.7 a
+top-level `actuals` object also carries `sources`, one row per distinct
+(source, project, status) in the file, and `hosts`, the file's `inputs.hosts`.
+
+<!-- editor: tests/test_portfolio.py::test_doc_lists_every_source_label requires
+     the first column between these markers to name exactly the labels that
+     scripts/lib/actuals.py and scripts/lib/milestones.py can write. -->
+<!-- actuals-sources:start -->
+| Source | `project` | What a row says |
+|---|---|---|
+| `archive` | null | `ok`: the transcript archive was read. `missing`: it was not. |
+| `live` | null | `ok`: the building machine's live transcript dir was read. `missing`: it was not. |
+| `transcript` | null | Only ever `missing`: at least one transcript file or archive host dir was skipped or cut short, and the rest was read. It never means that no transcript was read. |
+| `milestones` | set | `ok`: the project's milestones run completed. `missing`: it did not, and the project's `milestones` slots are null. |
+| `tracker`, `fork tracker`, `mr`, `fork mr` | set | Only ever `missing`: the project's milestones run could not read that source. |
+<!-- actuals-sources:end -->
+
+How to read the rows:
+- With an `ok` `milestones` row for a project, no `tracker`, `fork tracker`,
+  `mr` or `fork mr` row means that the run reported no problem with that source.
+  With a `missing` `milestones` row, the state of those four is not known.
+- A project with no row at all had no milestones run in that build.
+- A row that names a project not in `projects[]` is dropped; a row with a null
+  project is always kept.
+- The rows cannot tell an outage from a standing gap (a source that is not
+  configured, say): the reason is in `detail`, which is not copied because it
+  can hold paths and error text.
+- `source` is an open string: ignore a label you do not know. `status` is closed.
+- `hosts` is copied unchanged (`actuals.sh` writes it sorted). `local` is the
+  building machine's live dir, but an archive partition can have that name too.
+
 Shared shapes, at each place they appear (`<P>` is the path of the holder):
 - **Tokens** (`<P>.tokens`, object\|null): `main`, `subagents` and `total`
   (number ≥ 0, input-token equivalents weighted as cost-report weights them;
@@ -350,7 +382,7 @@ a script is renamed or removed moves its waits to `other`).
 
 | Path | Type | Req | Meaning |
 |---|---|---|---|
-| `projects[].issues[].actuals.milestones` | array\|null | req | Dated events in the milestones report's order. Null when that project's milestones run failed outright: not the same as `[]`, no events. A run that completed with one of its own sources missing (a tracker outage) still gives an array of the events it read; `actuals.json`'s `sources` rows name the missing source. |
+| `projects[].issues[].actuals.milestones` | array\|null | req | Dated events in the milestones report's order. Null when that project's milestones run failed outright: not the same as `[]`, no events. A run that completed with one of its own sources missing (a tracker outage) still gives an array of the events it read; from 1.7 the top-level `actuals.sources` has a `missing` row for that source and project. |
 | `projects[].issues[].actuals.milestones[]` | object | — | One event. |
 | `projects[].issues[].actuals.milestones[].at` | string | req | The event time as its source wrote it. |
 | `projects[].issues[].actuals.milestones[].event` | string | req | The milestones vocabulary (`opened`, `step_done`, `mr_merged`, ...). A plain string: the vocabulary can grow. |

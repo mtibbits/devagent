@@ -2054,6 +2054,71 @@ def test_doc_lists_every_cause():
         assert claim in prose, claim
 
 
+SOURCES_START = "<!-- actuals-sources:start -->"
+SOURCES_END = "<!-- actuals-sources:end -->"
+
+
+def _parse(name):
+    return ast.parse((LIB / name).read_text(encoding="utf-8"))
+
+
+def _builder_labels():
+    """Every source label actuals.py can write, read from its src.add(...) calls. The one
+    label it does not spell is a milestones header's, which milestones.py names."""
+    calls = [n for n in ast.walk(_parse("actuals.py"))
+             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "add"
+             and isinstance(n.func.value, ast.Name) and n.func.value.id == "src"]
+    assert len(calls) >= 10   # an emptied subject set must fail, not pass
+    labels, relayed = set(), []
+    for call in calls:
+        source, status = call.args[0], call.args[1]
+        assert isinstance(status, ast.Constant) and status.value in pf.pc.ACTUALS_SOURCE_STATUSES, ast.dump(call)
+        if isinstance(source, ast.Constant):
+            labels.add(source.value)
+        else:
+            relayed.append(ast.unparse(source))
+    assert relayed == ["m['source']"]
+    return labels
+
+
+def _milestones_labels():
+    tree = _parse("milestones.py")
+    (table,) = [ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
+                and [getattr(t, "id", None) for t in n.targets] == ["LABELS"]]
+    labels = {label for pair in table.values() for label in pair}
+    literal = [n.args[0].elts[0].value for n in ast.walk(tree)
+               if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "append"
+               and isinstance(n.func.value, ast.Name) and n.func.value.id == "missing"
+               and isinstance(n.args[0], ast.Tuple) and isinstance(n.args[0].elts[0], ast.Constant)]
+    assert literal and set(literal) <= labels
+    return labels
+
+
+def test_doc_lists_every_source_label():
+    """#1272 AC6: the sources block documents exactly the labels an actuals build can write."""
+    text = SCHEMA_DOC.read_text(encoding="utf-8")
+    assert text.count(SOURCES_START) == text.count(SOURCES_END) == 1
+    block = text[text.index(SOURCES_START):text.index(SOURCES_END)]
+    first_cells = re.findall(r"^\|([^|]*)\|", block, re.MULTILINE)
+    documented = [label for cell in first_cells for label in re.findall(r"`([^`]+)`", cell)]
+    assert len(documented) == len(set(documented))
+    assert set(documented) == _builder_labels() | _milestones_labels()
+
+
+def test_doc_milestones_row_points_at_actuals_sources():
+    (row,) = [line for line in SCHEMA_DOC.read_text(encoding="utf-8").splitlines()
+              if line.startswith("| `projects[].issues[].actuals.milestones` |")]
+    assert "`actuals.sources`" in row
+    assert "`actuals.json`'s `sources`" not in row
+
+
+def test_doc_actuals_intro_names_the_reduction():
+    text = SCHEMA_DOC.read_text(encoding="utf-8")
+    intro = " ".join(text.split("### Actuals (#735)\n\n", 1)[1].split("\n\n", 1)[0].split())
+    assert "copies the file's objects unchanged and never computes a figure" not in intro
+    assert "`sources`" in intro and "computes no figure" in intro
+
+
 # Every home of the live schema version, and the spelling each one uses.
 VERSION_HOMES = [
     ("scripts/portfolio.sh", r"schema v(\d+\.\d+)"),

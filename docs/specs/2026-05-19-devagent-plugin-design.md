@@ -7487,6 +7487,9 @@ Since schema 1.6 (#1271) each `actuals_unavailable` report entry carries
 `cause` (`missing`, `unreadable`, `unusable` or `stale`), set by the branch
 that picks its message, and the message names neither the actuals file's path
 nor the devagent home.
+Since schema 1.7 (#1272) the top-level `actuals` also carries `sources`, the
+actuals file's source rows reduced to their distinct source, project and status,
+and `hosts`, the hosts whose transcripts were read (§13.6).
 
 #727 fills the readiness fields (`ready`, `ready_via_parent_row`,
 `depends_on[].resolved`) by the rule in `commands/portfolio.md`, whose rule 1
@@ -7663,9 +7666,10 @@ over unchanged inputs apart from `generated_at`. The file carries its own
 ships with a portfolio schema minor.
 
 The portfolio (§13.4) only reads the file: it never runs a build. It copies
-each row's object unchanged into the matching slot and field, and when the
-file is missing, unreadable, unusable or more than 7 days older than the
-document it leaves them null with one `actuals_unavailable` entry per project,
+each row's object unchanged into the matching slot and field, and the file's
+`sources` (reduced, without `detail`) and `inputs.hosts` into the top-level
+`actuals`. When the file is missing, unreadable, unusable or more than 7 days older than the
+document it leaves them all null with one `actuals_unavailable` entry per project,
 whose `cause` says which.
 Cleanup refreshes the file inside its `[archive]` gate: an age check against
 `[archive].actuals_max_age_hours` (default 24, at most 168) or an
