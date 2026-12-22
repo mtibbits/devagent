@@ -172,7 +172,8 @@ reconciliation.
 A missing source is a row, never a failure.
 
 The portfolio document carries these rows without their detail, one per distinct
-`source`, `project` and `status`, and `inputs.hosts` beside them
+`source`, `project` and `status`, and `inputs.hosts` beside them. A row that
+names a project not in that document is dropped
 ([`docs/portfolio-schema.md`](../docs/portfolio-schema.md), "Actuals").
 
 ## Exit status

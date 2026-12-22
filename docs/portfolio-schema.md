@@ -295,9 +295,9 @@ producer computes no figure. It copies the file's objects unchanged, except its
 nor `inputs.archive`. Each of the three fields is null when the file is
 missing, unreadable, not a usable actuals document, or more than 7 days older
 than this document; an `actuals_unavailable` report entry per project then says
-which, in its `cause` field from 1.6 (below). All three are absent when the producer was not given
-the file (`portfolio.sh ready` builds without it). A slot whose issue the file
-has no row for is null too.
+which, in its `cause` field from 1.6 (below). All three are absent when the
+producer was not given the file (`portfolio.sh ready` builds without it). A slot
+whose issue the file has no row for is null too.
 
 The file has its own `actuals_version` (MAJOR.MINOR, under the version rules
 above). This reader takes minors up to its own (`1.1`); a newer minor is an
@@ -353,14 +353,17 @@ How to read the rows:
   With a `missing` `milestones` row, the state of those four is not known.
 - No row does not prove that a source was read. These leave no row: `fork
   tracker` and `fork mr` when the project has no fork tracker; `mr` when it has
-  no origin tracker, or when no issue of that tracker was in scope; and `live`
-  when the file was built with `actuals.sh --archive`.
+  no origin tracker; `mr` or `fork mr` when no issue of its tracker was in
+  scope; and `live` when the file was built with `actuals.sh --archive`.
 - A project with no row at all had no milestones run in that build.
 - The rows cannot tell an outage from a standing gap (a source that is not
   configured, say): the reason is in `detail`, which is not copied because it
   can hold paths and error text.
 - `hosts` is copied unchanged (`actuals.sh` writes it sorted). `local` is the
   building machine's live dir, but an archive partition can have that name too.
+  The building machine can also be listed under its own partition's name, when
+  that partition holds transcripts that are no longer live, so the number of
+  entries is not a number of machines.
 
 Shared shapes, at each place they appear (`<P>` is the path of the holder):
 - **Tokens** (`<P>.tokens`, object\|null): `main`, `subagents` and `total`
