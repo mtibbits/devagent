@@ -57,6 +57,25 @@ _has() { printf '%s\n' "$output" | grep -qxF -- "$1"; }
   _has "  FAIL project.volk.split_r2_code_line — unknown key; the split thresholds are split_r1_prod_lines, split_r2_code_lines and split_t1_hours"
 }
 
+@test "doctor names a split key with a space whole" {
+  _keys defaults '"split_a b" = 1'
+  run "$SCRIPTS/doctor.sh"
+  [ "$status" -eq 1 ]
+  _has '  FAIL defaults."split_a b" — unknown key; the split thresholds are split_r1_prod_lines, split_r2_code_lines and split_t1_hours'
+}
+
+@test "doctor fails when the split check itself cannot run" {
+  _keys defaults 'split_t1_hours = 7'
+  local real bin="$BATS_TEST_TMPDIR/bin"
+  real="$(command -v python3)"
+  mkdir -p "$bin"
+  printf '#!/usr/bin/env bash\n[[ "$1" != */scope-rules.py ]] || exit 4\nexec "%s" "$@"\n' "$real" > "$bin/python3"
+  chmod +x "$bin/python3"
+  PATH="$bin:$PATH" run "$SCRIPTS/doctor.sh"
+  [ "$status" -eq 1 ]
+  _has "  FAIL split thresholds — the check could not run (exit 4)"
+}
+
 @test "doctor prints OK for a valid split threshold and nothing when unset" {
   run "$SCRIPTS/doctor.sh"
   [ "$status" -eq 0 ]

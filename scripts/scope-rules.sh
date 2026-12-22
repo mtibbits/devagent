@@ -66,7 +66,11 @@ waivers="$(scope_waivers "$issue_dir")" || _cannot "list the questions in $issue
 waived=()
 # The last --waived of a rule wins, so the record named is the newest.
 while IFS= read -r waiver; do
-  [ -z "$waiver" ] || waived+=(--waived "$waiver")
+  case "$waiver" in
+    "") ;;
+    none=*) printf 'warning: %s answers keep-whole, but its Reason: names no fired rule, so it waives nothing\n' "${waiver#none=}" ;;
+    *) waived+=(--waived "$waiver") ;;
+  esac
 done <<< "$waivers"
 exec python3 "$PLUGIN_ROOT/scripts/lib/scope-rules.py" decide --config "$(config_path)" \
   --project "$project" --issue-dir "$issue_dir" ${waived[@]+"${waived[@]}"}

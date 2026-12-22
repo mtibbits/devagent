@@ -26,8 +26,9 @@ part of the plan so reviewers see them too.
   is the issue id, written `<issue>` below.
 - `$NOTE` — free-form operator intent passed from the slash command.
 - Reads: `<issue-dir>/issue.md`, `<issue-dir>/imPlan.md`.
-- Writes: appends `## Scope evaluation` to `<issue-dir>/imPlan.md`, and the
-  size listing `<issue-dir>/analysis/<date>-size-listing.txt` (question 3).
+- Writes: appends `## Scope evaluation` to `<issue-dir>/imPlan.md`; the size
+  listing `<issue-dir>/analysis/<date>-size-listing.txt` (question 3); and, to
+  hold, `<issue-dir>/analysis/<date>-scope-question-r<N>.md` (Split rules, 5).
 
 Read the plan by its outline, not whole. Start with `grep -n '^#'
 imPlan.md`, then read Goal, Approach, the acceptance-criteria map,
@@ -90,13 +91,13 @@ ask.
      path) → fix that line in this run's listing and run it once more, then
      stop and report if it fails again; exit 1 (the devdoc does not resolve),
      exit 2 (usage) and exit 4 (internal) → stop and report.
-   - Before logging, check the line:
+   - Then check the line:
      `bash "${CLAUDE_PLUGIN_ROOT}/scripts/plan-estimate.sh" --size-check "$ISSUE_DIR/imPlan.md"`.
      Exit 0 prints `size: prod:<P> tests:<T> docs:<D> other:<O> hours:<H>`:
-     log. Exit 1 (no structured estimate) or 3 (`size incomplete: …` or a
-     block problem, naming what is wrong) → rewrite this run's line (earlier
-     lines are never edited) and run it once more. Exit 2 or 4 → stop and
-     report.
+     go on to Split rules, step 3. Exit 1 (no structured estimate) or 3 (`size
+     incomplete: …` or a block problem, naming what is wrong) → rewrite this
+     run's line (earlier lines are never edited) and run it once more. Exit 2 or
+     4 → stop and report.
    - The label is exactly `Estimate (scope)`, and nothing follows the
      closing `}`. The impact step reads this line back through
      `scripts/plan-estimate.sh`; any other form reads as unreadable.
@@ -173,32 +174,38 @@ answers follow `skills/next/references/operator-questions.md`.
    - `(none)`, a text answer: log it as `(text)` and go on to 3. It waives
      nothing; if 3 holds again, quote it in the new question's `## Evidence`.
 2. Question 7's `[!]` stops the run here. **Ambiguity halt**, when it applies:
-   raise it now, before the split rules. Once it is answered in the session, the
-   same run goes on to 3. Scope never completes without step 3.
+   raise it now, before the split rules. State the production and the test lines
+   the plan's figures give so far, each as its own total, so the operator sees
+   the size the answers may change. Once it is answered in the session, the same
+   run goes on to 3. Scope never completes without step 3.
 3. After `--size-check` passes, run
-   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/scope-rules.sh" "$PROJECT" <issue>`
-   and append its output lines, verbatim, to this run's evaluation as
-   `### Split rules`.
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/scope-rules.sh" "$PROJECT" <issue>`.
+   On exit 0, 5 or 6, append its output lines, verbatim, to this run's
+   evaluation as `### Split rules`.
 4. Act on its exit:
    - 0 → log (Logging, below) and mark the step done.
    - 3 → as `--size-check`'s exits 1 and 3 above.
    - 5 → R1 or R2 fired. Add the proposed partition, or `No seam: <why>`, to
      `### Split rules`, then hold with the split question.
    - 6 → a threshold is malformed. Hold with the threshold question.
-   - 7 → an answer waits: go back to 1.
+   - 7 → an answer waits: go back to 1. On a second 7 for the same record, stop
+     and report: its acted-on line does not match.
    - 1, 2, 4 → stop and report its stderr; never complete.
+   - any other exit → the same.
 5. **Hold.** When the scope row is `[x]` or `[-]` (a re-scope), first run
    `bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-mark.sh" --by-name "$ISSUE_DIR" scope '~'`,
    since `hold.sh` refuses a done row. Write the question with the Write tool to
    `$ISSUE_DIR/analysis/<date>-scope-question-r<N>.md`, N being this
    evaluation's revision number (1 for the first). No line of it starts with
    `## ` except the four headings; put a heading it cites in backticks. Then run
-   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/hold.sh" "$PROJECT" <issue> --step scope --reason "<the reason: value>" --question-file <path>`:
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/hold.sh" "$PROJECT" <issue> --step scope --reason "$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/scope-rules.sh" "$PROJECT" <issue> | sed -n 's/^reason: //p')" --question-file <path>`
+   as written: it takes the reason from the script, and a waiver is read back
+   from that text, so never type or reword it.
    - Exit 0: held. Stop: no mark, no completion log line, no `CHAIN:`.
    - Exit 3: ask the record's question, record the reply with
      `answer.sh … --in-session`, then act on it as in 1, in this same run.
-   - Exit 2 naming `heading`, `section`, `option` or `reason`: correct the file
-     or the reason once and run it again.
+   - Exit 2 naming `heading`, `section` or `option`: correct the file once and
+     run it again.
    - Any other exit, or a second 2: relay stderr and stop.
 
 **Seam.** A seam is two or more non-empty groups of the issue's acceptance
@@ -216,7 +223,8 @@ files nothing and edits no tracker issue.
 
     ## Impediment
 
-    <the reason: value>. Size: <the four bins and the hours>.
+    <the value after `reason: `, unchanged>. Size: <the four bins and the hours>.
+    <any `warning:` line that names a record>
     <the partition, remainder first, or the no-seam reason>
 
     ## Options

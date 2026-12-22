@@ -475,7 +475,7 @@ check_split_thresholds() {
     check "split thresholds" fail "the check could not run (exit $rc)"
     return 0
   fi
-  while read -r state key message; do
+  while IFS=$'\t' read -r state key message; do
     [[ -z "$state" ]] || check "$key" "$state" "$message"
   done <<< "$out"
 }

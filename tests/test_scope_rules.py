@@ -254,6 +254,15 @@ def test_unreadable_config_or_plan_exits_1(tmp_path):
     assert r.stderr.startswith("scope-rules: cannot read the plan ")
 
 
+def test_a_crash_exits_4(tmp_path):
+    lone = tmp_path / LIB.name  # without the modules it imports
+    lone.write_bytes(LIB.read_bytes())
+    r = subprocess.run([sys.executable, str(lone), "thresholds", "--config", "x"],
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
+    assert (r.returncode, r.stdout) == (4, "")
+    assert r.stderr.startswith("scope-rules: internal error: ")
+
+
 RULE = "must be a number above 0 and at most 9999999, with at most 20 decimal places"
 
 
@@ -262,11 +271,11 @@ def test_thresholds_cli(tmp_path):
                           f'{R2} = 0\nsplit_r2_code_line = 5\n[project.bare]\n')
     r = _run("thresholds", "--config", cfg, "--project", "toy")
     assert (r.returncode, r.stdout) == (
-        3, f"ok project.toy.{R1}\nfail project.toy.{R2} {RULE}, got 0\n"
-           "fail project.toy.split_r2_code_line unknown key; the split thresholds are "
+        3, f"ok\tproject.toy.{R1}\nfail\tproject.toy.{R2}\t{RULE}, got 0\n"
+           "fail\tproject.toy.split_r2_code_line\tunknown key; the split thresholds are "
            f"{R1}, {R2} and {T1}\n")
     r = _run("thresholds", "--config", cfg)
-    assert (r.returncode, r.stdout) == (3, f'fail defaults.{T1} {RULE}, got "x"\n')
+    assert (r.returncode, r.stdout) == (3, f'fail\tdefaults.{T1}\t{RULE}, got "x"\n')
     r = _run("thresholds", "--config", cfg, "--project", "bare")
     assert (r.returncode, r.stdout) == (0, "")
 

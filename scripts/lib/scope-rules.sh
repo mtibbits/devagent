@@ -9,11 +9,12 @@
 # A waiver is an answered blocking `scope` record under questions/, whatever its
 # age: its state is `done`, its `Option:` is `keep-whole` and its `By:` is one of
 # the two values answer.sh writes. It covers the rules its `Reason:` names as
-# fired. Every record is scanned, so a newer answer to another scope question
-# hides nothing. checklist.md is never read: a log line is no waiver.
+# fired; one that names none gives `none=<record>`, so the door can say that the
+# operator's answer has no effect. Every record is scanned, so a newer answer to
+# another scope question hides nothing. checklist.md is never read: a log line is no waiver.
 # Returns 1 when the questions cannot be listed: "cannot tell" is never "none".
 scope_waivers() {
-  local d="$1" list state step kind path by reason rule
+  local d="$1" list state step kind path by reason rule hit
   list="$(question_list "$d")" || return 1
   while IFS=$'\t' read -r state _ step kind path; do
     [[ "$state" == "done" && "$step" == scope && "$kind" == blocking && "${path##*/}" != STUCK ]] || continue
@@ -21,12 +22,14 @@ scope_waivers() {
     by="$(question_answer_value "$path" By)"
     [[ "$by" == operator || "$by" == "in session" ]] || continue
     # scope-rules.py's line: `scope: R1 fired, …[; R2 fired, …]`.
-    reason="$(question_reason "$path")" || continue
-    [[ "$reason" == "scope: "* ]] || continue
+    reason="$(question_reason "$path")" || reason=""
+    hit=0
     for rule in R1 R2; do
-      [[ "; ${reason#scope: }" != *"; $rule fired, "* ]] \
-        || printf '%s=%s\n' "$rule" "${path#"${d%/}/"}"
+      [[ "$reason" == "scope: "* && "; ${reason#scope: }" == *"; $rule fired, "* ]] || continue
+      hit=1
+      printf '%s=%s\n' "$rule" "${path#"${d%/}/"}"
     done
+    (( hit )) || printf 'none=%s\n' "${path#"${d%/}/"}"
   done <<< "$list"
   return 0
 }

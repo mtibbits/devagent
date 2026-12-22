@@ -8029,10 +8029,11 @@ evaluates the plan:
 and its layer), any `warning:`, one `R1:`, `R2:` and `T1:` line with its figures,
 a `waived: <rule> (<record>)` line per waived rule, `flags:` (`none`, or from
 `R1:waived`, `R2:waived`, `T1`), and then `log:` on exit 0 or `reason:` on exit 5.
-Exit 6 prints `threshold:` lines and a `reason:`. Scope copies the lines into its
-evaluation under `### Split rules`, puts the `log:` value in its checklist log
-line (`size=prod:150 tests:200 docs:40 other:0 hours:3, flags=none`) and gives
-`hold.sh` the `reason:` value. A held run prints no `log:` line and logs no
+Exit 6 prints `threshold:` lines and a `reason:`. On these three exits scope
+copies the lines into its evaluation under `### Split rules`. It puts the `log:`
+value in its checklist log line
+(`size=prod:150 tests:200 docs:40 other:0 hours:3, flags=none`), and its
+`hold.sh` call reads the `reason:` value from the script, never retyped. A held run prints no `log:` line and logs no
 completion.
 
 **The questions** (§5.3's format, through `hold.sh`). The split question names
@@ -8052,7 +8053,9 @@ dialog shows `Leave it held` beside it, which is no answer.
 **The waiver** is the answered question record itself: a blocking `scope` record
 under `questions/` whose state is `done`, whose `Option:` is `keep-whole` and
 whose `By:` is a value `answer.sh` writes. It covers the rules its `Reason:`
-names as fired, for the life of the issue: a re-draft, a larger size or a newer
+names as fired, and one that names none waives nothing: the script then prints a
+`warning:` line naming the record, before its other lines. A waiver lasts for
+the life of the issue: a re-draft, a larger size or a newer
 answer to another scope question does not end it. A waiver of R1 does not cover
 R2. A checklist log line is never a waiver.
 

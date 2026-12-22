@@ -51,7 +51,8 @@ silently advancing.
 
 ## Completion handoff
 
-This section applies only when `scope-rules.sh` exited 0. A hold, or a step 4
+This section applies only when `scope-rules.sh` exited 0, or the operator
+confirmed a skip. A hold, or a step 4
 (scope) marked `[!]`, marks nothing done and follows no `CHAIN:` line: relay
 the question path or the reason, and stop.
 

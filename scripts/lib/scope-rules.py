@@ -21,7 +21,7 @@ CLI (scripts/scope-rules.sh is the entry point; doctor runs `thresholds`):
       waiver), 6 a malformed R1 or R2
   thresholds --config <f> [--project <p>]
       one row per split_* key of one table (the project's, or [defaults]):
-      `ok <key>` or `fail <key> <message>`; 0 all ok, else 3
+      tab-separated `ok <key>` or `fail <key> <message>`; 0 all ok, else 3
 Both: 1 the config or the plan cannot be read, 2 usage, 4 internal error. Reads
 only; stdlib only, Python 3.8.
 """
@@ -177,6 +177,8 @@ def decide(issue_dir, resolved, waived: dict):
     lines.append(f"flags: {flags}")
     holding = [f"{rule} fired, {fired[rule]}" for rule in RULES
                if rule in fired and rule not in waived]
+    # A stored format: scope_waivers (scope-rules.sh) reads `scope: `, `; ` and
+    # `<rule> fired, ` back out of old records, so a rewording ends their waivers.
     if holding:
         return 5, lines + ["reason: scope: " + "; ".join(holding)]
     # size_check's figures, so the log line and the gate never disagree.
@@ -192,13 +194,13 @@ def threshold_rows(cfg: dict, project):
             continue
         shown = key if re.fullmatch(r"[A-Za-z0-9_-]+", key) else json.dumps(key)
         if key not in SHIPPED:
-            rows.append(f"fail {name}.{shown} unknown key; the split thresholds are "
+            rows.append(f"fail\t{name}.{shown}\tunknown key; the split thresholds are "
                         f"{R1}, {R2} and {T1}")
         elif _number(value) is None:
-            rows.append(f"fail {name}.{shown} must be a number above 0 and at most {VALUE_MAX}, "
+            rows.append(f"fail\t{name}.{shown}\tmust be a number above 0 and at most {VALUE_MAX}, "
                         f"with at most {DECIMALS_MAX} decimal places, got {_shown(value)}")
         else:
-            rows.append(f"ok {name}.{shown}")
+            rows.append(f"ok\t{name}.{shown}")
             continue
         code = 3
     return code, rows

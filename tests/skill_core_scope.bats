@@ -157,7 +157,8 @@ _ids() { sed -n 's/^- `\([a-z0-9-]*\)`.*/\1/p' "$1" | paste -sd' '; }
 }
 
 @test "core-scope raises the ambiguity halt before it runs scope-rules.sh (#1318)" {
-  _in "step 2" "$(_step 2)" 'Ambiguity halt' 'before the split rules' 'never completes without step 3'
+  _in "step 2" "$(_step 2)" 'Ambiguity halt' 'before the split rules' 'never completes without step 3' \
+    'the production and the test lines'
   _in "step 3" "$(_step 3)" 'scripts/scope-rules.sh" "$PROJECT" <issue>' '### Split rules'
   [[ "$(_step 1)$(_step 2)" != *'scripts/scope-rules.sh'* ]]
   _section "$CS" '## Halt and ask if' | _flat | grep -qF 'More than 3 ambiguities surface'
@@ -169,7 +170,10 @@ _ids() { sed -n 's/^- `\([a-z0-9-]*\)`.*/\1/p' "$1" | paste -sd' '; }
   for e in 0 1 2 3 4 5 6 7; do
     grep -qE "(- |, )$e( →|, )" <<< "$m" || { echo "exit $e is not mapped" >&2; return 1; }
   done
-  _in "step 4" "$m" '1, 2, 4 → stop and report' 'never complete'
+  _in "step 4" "$m" '1, 2, 4 → stop and report' 'never complete' 'any other exit → the same' \
+    'a second 7 for the same record'
+  _in "step 3" "$(_step 3)" 'On exit 0, 5 or 6, append'
+  _in "Size" "$(_scope_size_question)" 'go on to Split rules, step 3'
 }
 
 @test "core-scope logs the acted-on line before it marks [!] (#1318)" {
@@ -193,7 +197,8 @@ _ids() { sed -n 's/^- `\([a-z0-9-]*\)`.*/\1/p' "$1" | paste -sd' '; }
 @test "a held run marks nothing, logs no completion and follows no CHAIN line (#1318)" {
   _in "step 5" "$(_step 5)" 'Exit 0: held. Stop: no mark, no completion log line, no `CHAIN:`' 'Exit 3:' '--in-session'
   _in "scope.md handoff" "$(_section "$SC" '## Completion handoff' | _flat)" \
-    'only when `scope-rules.sh` exited 0' 'marks nothing done' 'no `CHAIN:` line'
+    'only when `scope-rules.sh` exited 0' 'or the operator confirmed a skip' 'marks nothing done' \
+    'no `CHAIN:` line'
 }
 
 @test "the seam statement puts the remainder first and drops or duplicates no AC (#1318)" {

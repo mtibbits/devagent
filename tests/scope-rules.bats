@@ -95,7 +95,11 @@ _waive() { _split_q; _rules; _ask "$(_reason)"; _reply "$1" keep-whole; _acted "
 
 @test "one keep-whole on a two-rule reason waives both rules" {
   _plan 1200 600
-  _waive 01
+  _split_q
+  # Typed out, not relayed: records in the field hold this text, so a rewording
+  # of scope-rules.py's reason must keep reading it.
+  _ask "scope: R1 fired, production 1200 > 1000; R2 fired, production+tests 1800 >= 1500"
+  _reply 01 keep-whole; _acted 01 keep-whole
   _rules
   [ "$status" -eq 0 ]
   [[ "$output" == *"waived: R1 (questions/01-scope.md)"* ]]
@@ -127,6 +131,27 @@ _waive() { _split_q; _rules; _ask "$(_reason)"; _reply "$1" keep-whole; _acted "
   sed 's/^Option: .*/Option:      split-by-hand/' "$BATS_TEST_TMPDIR/good.md" > "$D/questions/01-scope.md"
   _rules
   [ "$status" -eq 5 ]
+}
+
+@test "a keep-whole record whose reason names no rule waives nothing, and the door names it" {
+  local r
+  _plan 1200 0
+  _split_q
+  for r in "reason: scope: R1 fired, production 1200 > 1000" "scope: R1 fired (production 1200 > 1000)"; do
+    _ask "$r"; _reply 01 keep-whole; _acted 01 keep-whole
+    _rules
+    [ "$status" -eq 5 ]
+    [ "${lines[0]}" = "warning: questions/01-scope.md answers keep-whole, but its Reason: names no fired rule, so it waives nothing" ]
+    rm -r "${D:?}/questions"
+  done
+}
+
+@test "a threshold in [defaults] decides when the project has none" {
+  _plan 200 0
+  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/config.toml" defaults.split_r1_prod_lines 100
+  _rules
+  [ "$status" -eq 5 ]
+  [ "$(_reason)" = "scope: R1 fired, production 200 > 100" ]
 }
 
 @test "devagent override: 1,200 lines under commands/, skills/ and templates/ fire R1" {
@@ -235,6 +260,18 @@ _cannot() {
   _rules
   [ "$status" -eq 0 ]
   [[ "$output" == *"flags=R1:waived" ]]
+}
+
+@test "e2e the skill's own hold line gives hold.sh the door's reason unchanged" {
+  local cmd
+  _plan 1200 600
+  _split_q; _rules
+  cmd="$(sed -n 's/^.*`\(bash "${CLAUDE_PLUGIN_ROOT}\/scripts\/hold\.sh" .* <path>\)`.*$/\1/p' "$PLUGIN_ROOT/skills/core-scope/SKILL.md")"
+  [ "$(wc -l <<< "$cmd")" -eq 1 ]
+  cmd="${cmd//<issue>/Issue-7}"
+  CLAUDE_PLUGIN_ROOT="$PLUGIN_ROOT" PROJECT=toy run bash -c "${cmd//<path>/\"$Q\"}"
+  [ "$status" -eq 3 ]
+  grep -qxF "Reason:      $("$PLUGIN_ROOT/scripts/scope-rules.sh" toy Issue-7 | sed -n 's/^reason: //p')" "$D/questions/01-scope.md"
 }
 
 @test "e2e split-by-hand: marked once with the record, and an over-threshold plan holds again" {
