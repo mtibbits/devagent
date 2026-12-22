@@ -66,7 +66,9 @@ ship again.
 
 Ship pushes from the issue's tree (its worktree, else `source_dir`), so
 pre-push hooks run there. A failing hook stops ship with nothing pushed and
-step 18 unmarked, including under `--auto`: fix the branch and re-run ship.
+step 18 unmarked, including under `--auto`: fix the branch, re-run
+`run-suite.sh`, `evidence-stamp.sh` and `/devagent:preship` on the new head,
+then re-run ship.
 
 ## devDoc commit (#1055)
 

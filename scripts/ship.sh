@@ -307,9 +307,9 @@ fi
 # Push the branch from work_dir, the tree the #148 gate checked. git runs
 # client-side hooks at the top of the tree the push is invoked from (githooks(5)),
 # so from source_dir a worktree issue's pre-push hook checked the wrong branch.
-# Refs are shared between worktrees: only the hooks' view changes (#1251).
+# Refs are shared between worktrees, so the same commits are pushed (#1251).
 ( cd "$work_dir" && "$code_sh" push-branch "$push_remote" "$branch" ) \
-    || die "pushing $branch from $work_dir failed; git's error is above. If a pre-push hook rejected it, fix the branch and re-run ship; 'git push --no-verify' cannot reach ship's push (#1251)"
+    || die "pushing $branch from $work_dir failed; git's error is above. If a pre-push hook rejected it: fix the branch, re-verify the new head (run-suite.sh, evidence-stamp.sh, /devagent:preship), then re-run ship; 'git push --no-verify' cannot reach ship's push (#1251)"
 
 # #26 Defect A: FF the fork base so the PR diff shows only this branch's work.
 if [ -n "$ff_src" ]; then

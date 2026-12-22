@@ -993,7 +993,8 @@ _commit_marker() {
     run _ship_from_tmp
     [ "$status" -ne 0 ]
     [[ "$output" == *"fixture pre-push: rejected (marker)"* ]]
-    [[ "$output" == *"fix the branch and re-run ship"* ]]
+    # The fix moves HEAD past the preship-verified commit, so the message names preship.
+    [[ "$output" == *"fix the branch, re-verify the new head"*"/devagent:preship"*"then re-run ship"* ]]
     run git --git-dir="$REMOTE" rev-parse -q --verify refs/heads/feat/1-x
     [ "$status" -eq 1 ]
     devagent_refute_logged "gh pr create"

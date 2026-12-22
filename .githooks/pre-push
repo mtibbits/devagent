@@ -7,7 +7,7 @@
 # cycle. CI remains the authoritative, enforcing gate — this is a faster mirror.
 #
 # Enable with:  scripts/install-git-hooks.sh   (sets core.hooksPath -> .githooks)
-# Bypass once with:  git push --no-verify
+# Bypass once with:  git push --no-verify   (manual pushes only, not /devagent:ship)
 #
 # Deliberately SC2314-SPECIFIC, not a blanket shellcheck: tests/*.bats has known
 # non-SC2314 findings that the CI gate tolerates. Verdict matches CI in both
