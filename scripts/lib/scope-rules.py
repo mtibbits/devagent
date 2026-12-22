@@ -4,8 +4,8 @@
 R1 fires when the production midpoint is over split_r1_prod_lines, R2 when the
 production plus tests midpoints are at or over split_r2_code_lines. T1 flags a
 split candidate when the agent-hours midpoint is over split_t1_hours, and never
-holds. Docs and other lines enter no rule. The bins come from the plan's checked
-size line (plan-estimate.py), the hours through estimate-source.py.
+holds. Docs and other lines enter no rule. The bins and the hours come from the
+plan's checked size line (plan-estimate.py).
 
 Each threshold is read from [project.<name>], then [defaults], then SHIPPED; the
 first layer that has the key decides. A value is a TOML integer or float, or a
@@ -21,7 +21,7 @@ CLI (scripts/scope-rules.sh is the entry point; doctor runs `thresholds`):
       waiver), 6 a malformed R1 or R2
   thresholds --config <f> [--project <p>]
       one row per split_* key of one table (the project's, or [defaults]):
-      `ok <key>`, `malformed <key> <json>` or `unknown <key>`; 0 all ok, else 3
+      `ok <key>` or `fail <key> <message>`; 0 all ok, else 3
 Both: 1 the config or the plan cannot be read, 2 usage, 4 internal error. Reads
 only; stdlib only, Python 3.8.
 """
@@ -46,13 +46,12 @@ def _load(name: str, filename: str):
 
 try:
     toml = _load("_scope_rules_toml", "_toml.py")
-    estimate_source = _load("_scope_rules_estimate_source", "estimate-source.py")
-    plan_estimate = estimate_source.plan_estimate
+    plan_estimate = _load("_scope_rules_plan_estimate", "plan-estimate.py")
     _LOAD_ERROR: BaseException | None = None
 except BaseException as exc:  # reported as exit 4 by main(); a library import raises
     if __name__ != "__main__":
         raise
-    toml = estimate_source = plan_estimate = None
+    toml = plan_estimate = None
     _LOAD_ERROR = exc
 
 R1, R2, T1 = "split_r1_prod_lines", "split_r2_code_lines", "split_t1_hours"
@@ -94,7 +93,7 @@ def _text(number) -> str:
 
 
 def _table(cfg: dict, project):
-    """One layer's table; {} when the config has none."""
+    """(name, table) of one layer; the table is {} when the config has none."""
     if project is None:
         name, table = "defaults", cfg.get("defaults", {})
     else:
@@ -102,14 +101,14 @@ def _table(cfg: dict, project):
         table = projects.get(project, {}) if isinstance(projects, dict) else projects
     if not isinstance(table, dict):
         raise Unreadable(f"the config: [{name}] is not a table")
-    return table
+    return name, table
 
 
 def resolve(cfg: dict, project: str):
     """(values, faults, warnings): `values[key]` is (Decimal, layer), `faults` the
     malformed R1 and R2 values as (key, layer, value), `warnings` T1's lines."""
-    layers = [(f"[project.{project}]", _table(cfg, project)),
-              ("[defaults]", _table(cfg, None))]
+    layers = [(f"[{name}]", table)
+              for name, table in (_table(cfg, project), _table(cfg, None))]
     values, faults, bad_t1 = {}, [], []
     for key in SHIPPED:
         values[key] = (SHIPPED[key], "shipped")
@@ -130,14 +129,6 @@ def resolve(cfg: dict, project: str):
     return values, faults, warnings
 
 
-def _hours(issue_dir: Path) -> Decimal:
-    """The hours midpoint. Past the size gate the plan always answers."""
-    r = estimate_source.read_source(issue_dir, issue_dir.parent, issue_dir.name, "est")
-    if (r["status"], r["source"]) != ("value", "plan"):
-        raise RuntimeError(f"no measured est in the plan ({r['source']}, {r['class']})")
-    return plan_estimate.mid(r["low"], r["high"])
-
-
 def decide(issue_dir, resolved, waived: dict):
     """(exit code, record lines) for one plan. `waived` maps a rule to the record
     that waives it. The size line is checked before the thresholds."""
@@ -155,9 +146,10 @@ def decide(issue_dir, resolved, waived: dict):
                    for key, layer, value in faults] + [
                   "reason: scope: malformed threshold " + ", ".join(f[0] for f in faults)]
 
-    bins = {k: plan_estimate.classify_lines(plan["meta"][k]) for k in plan_estimate.BIN_KEYS}
-    prod, tests = (plan_estimate.mid(bins[k]["low"], bins[k]["high"]) for k in ("prod", "tests"))
-    hours = _hours(issue_dir)
+    prod, tests, hours = (
+        plan_estimate.mid(v["low"], v["high"])
+        for v in (plan_estimate.classify_lines(plan["meta"]["prod"]),
+                  plan_estimate.classify_lines(plan["meta"]["tests"]), plan["est"]))
     r1, r2, t1 = (values[k][0] for k in (R1, R2, T1))
     code_lines = prod + tests
     p, s, h = _text(prod), _text(code_lines), _text(hours)
@@ -193,16 +185,18 @@ def decide(issue_dir, resolved, waived: dict):
 
 def threshold_rows(cfg: dict, project):
     """(exit code, rows) over one table's split_* keys, for doctor."""
-    name = "defaults" if project is None else f"project.{project}"
+    name, table = _table(cfg, project)
     rows, code = [], 0
-    for key, value in _table(cfg, project).items():
+    for key, value in table.items():
         if not key.startswith("split_"):
             continue
         shown = key if re.fullmatch(r"[A-Za-z0-9_-]+", key) else json.dumps(key)
         if key not in SHIPPED:
-            rows.append(f"unknown {name}.{shown}")
+            rows.append(f"fail {name}.{shown} unknown key; the split thresholds are "
+                        f"{R1}, {R2} and {T1}")
         elif _number(value) is None:
-            rows.append(f"malformed {name}.{shown} {_shown(value)}")
+            rows.append(f"fail {name}.{shown} must be a number above 0 and at most {VALUE_MAX}, "
+                        f"with at most {DECIMALS_MAX} decimal places, got {_shown(value)}")
         else:
             rows.append(f"ok {name}.{shown}")
             continue

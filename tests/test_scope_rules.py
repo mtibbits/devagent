@@ -96,13 +96,13 @@ MALFORMED = [
 ]
 
 
-@pytest.mark.parametrize("key", [R1, R2])
 @pytest.mark.parametrize("value,shown", MALFORMED)
-def test_malformed_r1_r2_is_a_fault(tmp_path, key, value, shown):
-    code, lines = _decide(_issue(tmp_path), {key: value})
+def test_malformed_r1_is_a_fault(tmp_path, value, shown):
+    # One grammar for every key: R2's fault and T1's warning have a case each below.
+    code, lines = _decide(_issue(tmp_path), {R1: value})
     assert code == 6
-    assert lines == [f"threshold: {key} in [project.toy] is malformed: {shown}",
-                     f"reason: scope: malformed threshold {key}"]
+    assert lines == [f"threshold: {R1} in [project.toy] is malformed: {shown}",
+                     f"reason: scope: malformed threshold {R1}"]
 
 
 def test_both_malformed_are_named_in_one_reason(tmp_path):
@@ -126,12 +126,11 @@ def test_malformed_default_under_a_valid_override_does_not_hold(tmp_path):
     assert _decide(_issue(tmp_path), {R1: 1200}, {R1: "abc"})[0] == 0
 
 
-@pytest.mark.parametrize("value,shown", MALFORMED)
-def test_malformed_t1_warns_and_uses_the_next_layer(tmp_path, value, shown):
-    code, lines = _decide(_issue(tmp_path), {T1: value}, {T1: 9})
+def test_malformed_t1_warns_and_uses_the_next_layer(tmp_path):
+    code, lines = _decide(_issue(tmp_path), {T1: "abc"}, {T1: 9})
     assert code == 0
     assert _line(lines, "warning: ") == (
-        f"warning: {T1} in [project.toy] is malformed: {shown}; using 9 ([defaults])")
+        f"warning: {T1} in [project.toy] is malformed: \"abc\"; using 9 ([defaults])")
     assert _line(lines, "T1: ") == "T1: clear, hours 3 <= 9"
 
 
@@ -255,15 +254,19 @@ def test_unreadable_config_or_plan_exits_1(tmp_path):
     assert r.stderr.startswith("scope-rules: cannot read the plan ")
 
 
+RULE = "must be a number above 0 and at most 9999999, with at most 20 decimal places"
+
+
 def test_thresholds_cli(tmp_path):
     cfg = _toml(tmp_path, f'[defaults]\n{T1} = "x"\n[project.toy]\n{R1} = 1300\n'
                           f'{R2} = 0\nsplit_r2_code_line = 5\n[project.bare]\n')
     r = _run("thresholds", "--config", cfg, "--project", "toy")
     assert (r.returncode, r.stdout) == (
-        3, f"ok project.toy.{R1}\nmalformed project.toy.{R2} 0\n"
-           "unknown project.toy.split_r2_code_line\n")
+        3, f"ok project.toy.{R1}\nfail project.toy.{R2} {RULE}, got 0\n"
+           "fail project.toy.split_r2_code_line unknown key; the split thresholds are "
+           f"{R1}, {R2} and {T1}\n")
     r = _run("thresholds", "--config", cfg)
-    assert (r.returncode, r.stdout) == (3, f'malformed defaults.{T1} "x"\n')
+    assert (r.returncode, r.stdout) == (3, f'fail defaults.{T1} {RULE}, got "x"\n')
     r = _run("thresholds", "--config", cfg, "--project", "bare")
     assert (r.returncode, r.stdout) == (0, "")
 

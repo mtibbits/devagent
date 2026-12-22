@@ -62,10 +62,11 @@ if [ -n "$answer" ]; then
   exit 7
 fi
 
-scope_waivers "$issue_dir" || _cannot "list the questions in $issue_dir"
+waivers="$(scope_waivers "$issue_dir")" || _cannot "list the questions in $issue_dir"
 waived=()
-for rule in R1 R2; do
-  [ -z "${SCOPE_WAIVED[$rule]:-}" ] || waived+=(--waived "$rule=${SCOPE_WAIVED[$rule]}")
-done
+# The last --waived of a rule wins, so the record named is the newest.
+while IFS= read -r waiver; do
+  [ -z "$waiver" ] || waived+=(--waived "$waiver")
+done <<< "$waivers"
 exec python3 "$PLUGIN_ROOT/scripts/lib/scope-rules.py" decide --config "$(config_path)" \
   --project "$project" --issue-dir "$issue_dir" ${waived[@]+"${waived[@]}"}

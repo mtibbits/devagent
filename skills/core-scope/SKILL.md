@@ -150,7 +150,8 @@ ask.
 
 ## Split rules
 
-The thresholds are config keys (`docs/configuration.md`, "Split thresholds"):
+The thresholds are config keys (`docs/configuration.md`, "Split thresholds"). The
+figures here are the shipped defaults; the script prints the ones in force:
 
 - R1: production over 1,000 lines (`split_r1_prod_lines`). Holds.
 - R2: production plus tests at 1,500 lines or more (`split_r2_code_lines`). Holds.

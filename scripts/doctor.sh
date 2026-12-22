@@ -464,22 +464,19 @@ check_size_bins() {
 
 # check_split_thresholds [<project>] — #1318: scope's split_* keys in one table,
 # [defaults] with no argument or [project.<project>], through scope-rules.py, so
-# scope and doctor share one parser. A config with no split_ key costs no python3.
+# scope and doctor share one parser and its messages. A config with no split_ key
+# (the skeleton's comments are none) costs no python3.
 check_split_thresholds() {
-  local cfg out rc=0 state key shown
+  local cfg out rc=0 state key message
   cfg="$(config_path)"
-  grep -q 'split_' "$cfg" 2>/dev/null || return 0
+  grep -q '^[^#]*split_' "$cfg" 2>/dev/null || return 0
   out="$(python3 "$PLUGIN_ROOT/scripts/lib/scope-rules.py" thresholds --config "$cfg" ${1:+--project "$1"} 2>/dev/null)" || rc=$?
   if [[ "$rc" != 0 && "$rc" != 3 ]]; then
     check "split thresholds" fail "the check could not run (exit $rc)"
     return 0
   fi
-  while read -r state key shown; do
-    case "$state" in
-      ok) check "$key" ok ;;
-      malformed) check "$key" fail "must be a number above 0 and at most 9999999, with at most 20 decimal places, got $shown" ;;
-      unknown) check "$key" fail "unknown key; the split thresholds are split_r1_prod_lines, split_r2_code_lines and split_t1_hours" ;;
-    esac
+  while read -r state key message; do
+    [[ -z "$state" ]] || check "$key" "$state" "$message"
   done <<< "$out"
 }
 

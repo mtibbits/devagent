@@ -33,7 +33,7 @@ _split_q() { _skill_q '**The split question.**'; }
 _retry_q() { _skill_q '**The threshold question.**'; }
 
 _rules() { run --separate-stderr "$PLUGIN_ROOT/scripts/scope-rules.sh" toy Issue-7; }
-_row() { sed -n 's/^- \[\(.\)\]  4\. scope$/\1/p' "$CK"; }
+_row() { ( _lib; checklist_step_state_by_name "$CK" scope ); }
 _reason() { printf '%s\n' "$output" | sed -n 's/^reason: //p'; }
 _acted() { "$PLUGIN_ROOT/scripts/checklist-log.sh" "$D" scope "acted on question $1 ($2)"; }
 # _ask <reason> and _reply <NN> <option>: an in-session question, answered.
@@ -72,7 +72,7 @@ _waive() { _split_q; _rules; _ask "$(_reason)"; _reply "$1" keep-whole; _acted "
   _plan 1200 0
   _waive 01
   _retry_q; _ask "scope: malformed threshold split_r1_prod_lines"; _reply 02 retry; _acted 02 retry
-  _plan 1900 0 && sed -i 's/tests: 0/tests: 100/' "$D/imPlan.md"
+  _plan 1900 100
   _threshold 'split_r2_code_lines = 9000'
   _rules
   [ "$status" -eq 0 ]
