@@ -148,30 +148,33 @@ _paths() {
 # _sc <Key>: a header value of the post's sidecar, or nothing.
 _sc() { stuck_header_value "$sidecar" "$1"; }
 
-# _sidecar_lines <state> <cause> <question> <url>: the sidecar's whole header;
-# a key with no value is left out. The header is built first and written by
-# one printf, so the status is the write's.
+# _sidecar_lines <state> <cause> <question> <url>: set _SC_TEXT to the
+# sidecar's whole header; a key with no value is left out. It is built before
+# any file is opened, and a writer puts it down with one printf, so the
+# write's status is the printf's and a new sidecar is empty for as short a
+# time as can be.
 _sidecar_lines() {
-  local k v line text=""
+  local k v line
   local -a kv=(State "$1" Step "$step" Kind "$kind" Target "$target" Sha256 "$sha"
                Cause "$2" Question "$3" Url "$4")
+  _SC_TEXT=""
   while (( ${#kv[@]} )); do
     k="${kv[0]}" v="${kv[1]}"
     kv=("${kv[@]:2}")
     if [[ -n "$v" ]]; then
       line="$(question_kv "$k" "$v")"
-      text+="$line"$'\n'
+      _SC_TEXT+="$line"$'\n'
     fi
   done
-  printf '%s' "$text"
 }
 
 # _sidecar_write <state> [<cause> [<question> [<url>]]]: replace the sidecar
 # whole, through a temp file beside it and question_move. 1 on a failed write.
 _sidecar_write() {
   local tmp
+  _sidecar_lines "$1" "${2:-}" "${3:-}" "${4:-}"
   tmp="$(mktemp "$posts_dir/.state.XXXXXX")" || return 1
-  if ! _sidecar_lines "$1" "${2:-}" "${3:-}" "${4:-}" > "$tmp" \
+  if ! printf '%s' "$_SC_TEXT" > "$tmp" \
      || ! chmod "$(stuck_umask_mode)" "$tmp" || ! question_move "$tmp" "$sidecar"; then
     rm -f "$tmp"
     return 1
@@ -187,7 +190,8 @@ _stage() {
   for (( n = 1; n <= 9999; n++ )); do
     _paths "$(printf '%02d' "$n")"
     [[ ! -e "$sidecar" && ! -L "$sidecar" ]] || continue
-    if ( set -C; _sidecar_lines staged "" "" "" > "$sidecar" ) 2>/dev/null; then
+    _sidecar_lines staged "" "" ""
+    if ( set -C; printf '%s' "$_SC_TEXT" > "$sidecar" ) 2>/dev/null; then
       if ! cp -- "$text_copy" "$staged_text" || ! cp -- "$review" "$staged_record"; then
         echo "post.sh: cannot stage post $nn in $posts_dir" >&2
         exit 1
@@ -213,7 +217,9 @@ _same_post() {
     [[ -f "$f" ]] || continue
     n="${f##*/}"; n="${n%%-*}"
     [[ "$n" =~ ^[0-9]{2,4}$ ]] || continue
+    # A sidecar another session is still writing has no State yet.
     st="$(stuck_header_value "$f" State)"
+    [[ -n "$st" ]] || continue
     r="${_RANK[$st]:-}"
     [[ -n "$r" ]] || continue
     [[ "$(stuck_header_value "$f" Kind)" == "$kind" \
