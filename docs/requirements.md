@@ -418,9 +418,12 @@ tracker.
   declare, a suite that could not be run, and an evidence block whose lines
   differ from the ones rebuilt from the newest record. {refines: SR-18}
 - FR-40: The ship step refuses while preship is unfinished or tracked files
-  are modified; otherwise it pushes the branch and opens the MR against the
-  upstream or the fork, as a draft when the project or the issue asks, and,
-  when permitted, commits the issue's devDoc folder alone.
+  are modified; otherwise it pushes the branch from the issue's tree (its
+  recorded worktree, else `source_dir`), so for a worktree issue, or a
+  `source_dir` with the branch checked out, the project's pre-push hooks check
+  the branch being pushed, and opens the MR against the upstream or the fork,
+  as a draft when the project or the issue asks, and, when permitted, commits
+  the issue's devDoc folder alone.
   {refines: SR-1}
 - FR-41: devagent resolves each step's model from the per-issue marker, then
   a per-step override, then the step class's tier, then the default tier,

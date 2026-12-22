@@ -62,6 +62,12 @@ refuses; ship from a new branch: create it, set `branch` to it by hand in
 the state file's `[context.<issue>]` table and top-level mirror, and run
 ship again.
 
+## Pre-push hooks (#1251)
+
+Ship pushes from the issue's tree (its worktree, else `source_dir`), so
+pre-push hooks run there. A failing hook stops ship with nothing pushed and
+step 18 unmarked, including under `--auto`: fix the branch and re-run ship.
+
 ## devDoc commit (#1055)
 
 With `commit_devdoc = true` and the devDoc in git, ship's last action
