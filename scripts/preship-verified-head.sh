@@ -20,13 +20,11 @@
 #           it with HEAD: no pin refuses; a moved HEAD refuses and records
 #           nothing (the verifier read a different commit than HEAD is now).
 #           Then it checks preship.md's verdict and age (#1062): a missing report,
-#           one unchanged since pin, one that does not end with a PASS verdict
-#           (preship_report_parse's `closing` line), or a pin with no
-#           preship_pin_report refuses, and a refusal writes nothing. It judges the
-#           file, not the verdict record. It catches a mis-sequenced session: not
-#           one that writes its own passing report, nor a report the lint or
-#           delta-check refused, which commands/preship.md stops on. It then writes `verified_head` and `verified_by = preship`, clears the
-#           pin, logs `preship: verified_head <sha40>`.
+#           one unchanged since pin, or one that does not end with PASS refuses and
+#           writes nothing. It cannot tell that the lint or delta-check refused the
+#           report (commands/preship.md stops there), nor that a session wrote its
+#           own. It then writes `verified_head` and `verified_by = preship`, clears
+#           the pin, logs `preship: verified_head <sha40>`.
 #   forward (#1125; [project.<p>.merge_forward] verify = "ci") re-records
 #           `verified_head` (`verified_by = forward`) after a merge-forward that
 #           only re-applies git's own merge of the base: HEAD's first-parent path
@@ -509,8 +507,7 @@ report_sha="$(_preship_sha256 "$report" 2>/dev/null)" \
     || die "preship-verified-head: preship.md is unchanged since pin ran, so this run did not write it; nothing recorded; run preship again"
 parsed="$(preship_report_parse "$report" 2>/dev/null)" \
     || die "preship-verified-head: could not parse $report; nothing recorded"
-closing="$(sed -n '/^closing /{s///p;q;}' <<<"$parsed")"
-[ "$closing" = pass ] \
+[[ $'\n'"$parsed"$'\n' == *$'\nclosing pass\n'* ]] \
     || die "preship-verified-head: preship.md does not end with a PASS verdict; nothing recorded"
 
 state_ctx_set_many "$project" "$issue_arg" str verified_head "$head" str preship_pin_head "" str verified_by preship

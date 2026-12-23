@@ -399,11 +399,7 @@ EOF2
 @test "#885 unverified: a commit after preship, pushed by ship, is R11" {
     devagent_state_set "$STATE" verified_head ""
     devagent_state_set "$STATE" mr_url ""
-    run "$DEVAGENT_ROOT/scripts/preship-verified-head.sh" pin "$TEST_PROJECT"
-    [ "$status" -eq 0 ]
-    _pass_report
-    run "$DEVAGENT_ROOT/scripts/preship-verified-head.sh" record "$TEST_PROJECT"
-    [ "$status" -eq 0 ]
+    _preship
     ( cd "$SOURCE_DIR" && echo late > late.txt && git add late.txt && git commit -q -m late )
     local h2; h2="$(git -C "$SOURCE_DIR" rev-parse HEAD)"
     # ship pushes the branch tip and records the PR
@@ -415,10 +411,7 @@ EOF2
 }
 
 @test "#885 unverified: a commit pushed after ship is R11" {
-    run "$DEVAGENT_ROOT/scripts/preship-verified-head.sh" pin "$TEST_PROJECT"
-    _pass_report
-    run "$DEVAGENT_ROOT/scripts/preship-verified-head.sh" record "$TEST_PROJECT"
-    [ "$status" -eq 0 ]
+    _preship
     _setb permissions.merge_mr false
     _run
     _wait_is 8 "waiting for merge (green, MERGEABLE/CLEAN)"

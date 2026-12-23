@@ -513,8 +513,8 @@ other|Verdict: PASS\n## Verdict: FAIL\n
 other|Verdict: PASS\n  Verdict: FAIL\n
 other|```\nVerdict: SHIP\n```\n
 other|Verdict: PASS\n```\nVerdict: SHIP\n```\n
-none|no verdict here\n
-none|
+other|no verdict here\n
+other|
 EOF
   done
   [ "$n" -ge 20 ]

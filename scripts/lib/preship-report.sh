@@ -13,7 +13,7 @@
 #     pinned <hex40|hex64>|-
 #     tree clean|dirty|-
 #     model <value>|-
-#     closing pass|other|none             (#1062: whether the report ends with a PASS
+#     closing pass|other                  (#1062: whether the report ends with a PASS
 #                                         verdict; printed whatever `verdict` says)
 #     item <section> <start> <end> <label>         (sections 1 and 2 only)
 #     evidence <section> tests|fix-files <start> <end> <item-start|-> <payload>
@@ -48,7 +48,7 @@ BEGIN {
   fsize = ENVIRON["_PRESHIP_FSIZE"] + 0
   off = 0; infence = 0; cur = ""; nsec = 0; nb = 0; nh3 = 0; nev = 0
   vfound = 0; model = "-"
-  cseen = 0; cany = 0; cout = -1; cfail = 0
+  cany = 0; cout = -1; cfail = 0
 }
 {
   raw = $0; line = clean(raw); start = off; off += length(raw) + 1
@@ -57,8 +57,7 @@ BEGIN {
   # near-miss after a PASS refuses. cany is the last one anywhere, cout the last one
   # outside a fence; a fenced FAIL verdict refuses whatever follows it.
   isv = line ~ /^[ \t#*>_-]*[Vv]erdict:/
-  isp = line ~ /^(\*\*)?Verdict:(\*\*)?[ \t]+(\*\*)?PASS(\*\*)?([ \t*.)].*)?$/
-  if (isv) { cseen = 1; cany = isp }
+  if (isv) cany = isp = (line ~ /^(\*\*)?Verdict:(\*\*)?[ \t]+(\*\*)?PASS(\*\*)?([ \t*.)].*)?$/)
   # Fences (CommonMark): an opener of 3+ backticks or tildes, up to 3 spaces in;
   # it closes on the same character at least as long, with only blanks after.
   if (infence) {
@@ -165,7 +164,7 @@ END {
   print "pinned " pinned
   print "tree " tree
   print "model " (model == "" ? "-" : model)
-  print "closing " (!cseen ? "none" : (cany && cout != 0 && !cfail) ? "pass" : "other")
+  print "closing " (cany && cout != 0 && !cfail ? "pass" : "other")
   # Items: a ### line inside section 1 or 2, to the next ### line or its section end.
   ni = 0
   for (i = 1; i <= nh3; i++) {
@@ -211,8 +210,8 @@ preship_report_parse() {
 # as the step scripts source them).
 
 # The twelve state keys of the preship record: the eight verdict keys, then the
-# four pin keys beside preship_pin_head (#1062 added preship_pin_report). revise.sh, sow.sh and state.sh's reset
-# and snapshot lists clear or carry exactly these.
+# four pin keys beside preship_pin_head. revise.sh, sow.sh and state.sh's reset and
+# snapshot lists clear or carry exactly these.
 # shellcheck disable=SC2034  # read by preship-verified-head.sh, revise.sh, sow.sh and state.sh
 PRESHIP_RECORD_KEYS=(preship_verdict preship_verdict_head preship_verdict_failed
   preship_verdict_report preship_verdict_model preship_verdict_inputs
