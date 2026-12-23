@@ -411,17 +411,17 @@ _record_state() {
     esac
   ' _ "$DEVAGENT_ROOT" "$@"
 }
-# _record_cleared: all eleven keys read empty (and there are eleven).
+# _record_cleared: all twelve keys read empty (and there are twelve).
 _record_cleared() {
   local keys k
   keys="$(_record_state keys)"
-  [ "$(wc -l <<<"$keys")" -eq 11 ]
+  [ "$(wc -l <<<"$keys")" -eq 12 ]
   for k in $keys; do
     [ -z "$(_record_state get "$k")" ] || { echo "$k=$(_record_state get "$k")" >&2; return 1; }
   done
 }
 
-@test "#1240 revise clears the eight verdict keys and the three pin keys" {
+@test "#1240 revise clears the eight verdict keys and the four pin keys" {
   _record_state set
   [ "$(_record_state get preship_verdict)" = seeded-preship_verdict ]
   [ "$(_record_state get preship_pin_inputs)" = seeded-preship_pin_inputs ]
@@ -430,7 +430,7 @@ _record_cleared() {
   _record_cleared
 }
 
-@test "#1240 revise --retier clears the eight verdict keys and the three pin keys" {
+@test "#1240 revise --retier clears the eight verdict keys and the four pin keys" {
   _record_state set
   [ "$(_record_state get preship_verdict_tree)" = seeded-preship_verdict_tree ]
   run_revise --retier standard volk Issue-676 --no-chain
