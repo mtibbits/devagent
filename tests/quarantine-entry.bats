@@ -56,7 +56,7 @@ _names() { sed -e "s|^$PLUGIN_ROOT/scripts/||" -e 's|\.sh$||' | sort; }
   found="$(MSYS_NO_PATHCONV=1 grep -lE "$GUARD_RE" "$PLUGIN_ROOT"/scripts/*.sh "$PLUGIN_ROOT"/scripts/capture/*.sh "$PLUGIN_ROOT"/libexec/*.sh | _names)"
   want="$(printf '%s\n' "${QUARANTINE_GUARD_POINTS[@]}" | sort)"
   [ "$found" = "$want" ] || { diff <(echo "$want") <(echo "$found") >&2; false; }
-  [ "${#QUARANTINE_GUARD_POINTS[@]}" -eq 51 ]   # #1122: claims-check, preship-preflight; #1097: preship-deferred; #962: hold; #754: wbs-estimate; #964: answer; #1297: checklist-round; #929: redraft; #669: review-wave
+  [ "${#QUARANTINE_GUARD_POINTS[@]}" -eq 52 ]   # #1122: claims-check, preship-preflight; #1097: preship-deferred; #962: hold; #754: wbs-estimate; #964: answer; #1297: checklist-round; #929: redraft; #669: review-wave; #927: post
 }
 
 @test "census: every script calling issue_context_dir|issue_dir_for|active_resolve_issue is guarded or on the unguarded allow-list" {
@@ -175,6 +175,7 @@ _matrix() {
     "hold wid Issue-7 --step draft --reason r --question-file $BATS_TEST_TMPDIR/q.md"
     "wbs-estimate confirm wid Issue-7"
     "answer wid Issue-7 01 a"
+    "post wid Issue-7 --kind comment --target acme/widget#5 --file x --review y"
     "checklist-round $D split status"
     "checklist-round $D split record --tripped --subject aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   )

@@ -773,3 +773,26 @@ _tier_calls() {
   # wbs.sh reads its first word as the project
   grep -qF 'update <project> $ISSUE_ID [args]' "$C/updatewbs.md"
 }
+
+# --- #927: post.sh's form, stdout lines and hold causes, in the spec -----------------
+@test "#927 the spec states post.sh's form, lines and causes" {
+  local s91 s35 opts t miss=""
+  s91="$(_spec_sec 9.1)"
+  s35="$(_spec_sec 3.5)"
+  # the form, as an indented line, and the script's own usage says the same
+  grep -qxF '    post.sh <project> <issue> --kind comment --target <repo>#<n> --file <post> --review <record>' <<< "$s91"
+  grep -qF "POST_USAGE='post.sh <project> <issue> --kind comment --target <repo>#<n> --file <post> --review <record>'" \
+    "$REPO/scripts/post.sh"
+  for t in '`<NN> posted <url>`' '`<NN> held <cause>`' '`<NN> <state> unchanged`'; do
+    grep -qF "$t" <<< "$s91" || miss+=" $t"
+  done
+  grep -qF '├── posts/' <<< "$s35" || miss+=" §3.5:posts/"
+  # the options table: every cause the gate raises, and post.sh's own two
+  opts="$(awk '/^\*\*The hold\.\*\*/ { on = 1 } on && /^\| `/' <<< "$s91")"
+  [ -n "$opts" ]
+  for t in $(bash -c 'source "$1"; printf "%s\n" "${POST_GATE_CAUSES[@]}"' _ "$REPO/scripts/lib/post-gate.sh") \
+           cannot-run post-unconfirmed; do
+    grep -qF "\`$t\`" <<< "$opts" || miss+=" cause:$t"
+  done
+  [ -z "$miss" ] || { echo "missing:$miss" >&2; false; }
+}
