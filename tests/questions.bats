@@ -470,9 +470,7 @@ parked: -" ]
   _tree
   printf '#!/usr/bin/env bash\nexit 11\n' > "$TREE/scripts/park.sh"
   chmod +x "$TREE/scripts/park.sh"
-  local S="$TREE/scripts"
-  _ask 11 DEVAGENT_UNATTENDED=1 toy Issue-7 --step improve
-  S="$PLUGIN_ROOT/scripts"
+  S="$TREE/scripts" _ask 11 DEVAGENT_UNATTENDED=1 toy Issue-7 --step improve
   _list --show toy Issue-7 01
   [ "$status" -eq 0 ]
   printf '%s\n' "$output" | grep -qxF 'parked: no'
@@ -531,4 +529,45 @@ parked: -" ]
   _list --show toy Issue-7 01
   [ "$status" -eq 0 ]
   [ "$(_snap_all)" = "$before" ]
+}
+
+# The two below tie what repeats this script: the readers' own report, which
+# where and status print, and the walk eval's hand-written fixtures.
+
+@test "list: agrees with the report where and status print, question by question" {
+  local report
+  _cap idea
+  _held toy Issue-7
+  _cheld
+  _notify toy Issue-8
+  _ask 3 "" toy Issue-8 --step improve
+  _notify toy Issue-8
+  printf '\n## Answer\n\nOption:      a\n' >> "$DEVDOC/Issue-8/questions/03-reap.md"
+  mkdir "$DEVDOC/Issue-8/questions/04-commit.md"
+  _lib
+  # The report has one word for the two kinds of open record.
+  report="$({ question_report toy Issue-7 "$D" ""; question_report toy Issue-8 "$DEVDOC/Issue-8" ""
+    question_report_capture toy idea "$CAP" ""; } \
+    | sed -nE 's/^(held|open|unfinished|unreadable)( question| answer)?: .*: (\/.*)$/\1 \3/p' | sort)"
+  [ "$(wc -l <<< "$report")" -eq 6 ]
+  _list
+  [ "$status" -eq 3 ]
+  [ "$(_rows | awk -F'\t' '{ sub(/^(notify-only|in-session)$/, "open", $1); print $1, $7 }' | sort)" = "$report" ]
+}
+
+@test "eval fixtures: the questions-walk files have the shape this script prints" {
+  local fx="$PLUGIN_ROOT/evals/fixtures/questions-walk" f want n=0
+  _shape() { sed -E 's/^([a-z]+): .+/\1/; s/^\| .*/|/' | uniq; }
+  _held toy Issue-7
+  _list --show toy Issue-7 01
+  want="$(printf '%s\n' "$output" | _shape)"
+  for f in "$fx"/show-*.txt; do
+    diff <(printf '%s\n' "$want") <(_shape < "$f") || { echo "$f differs" >&2; return 1; }
+    n=$((n + 1))
+  done
+  [ "$n" -eq 4 ]
+  _list
+  [ "$(printf '%s\n' "$output" | tail -1)" = "$(tail -1 "$fx/list.txt")" ]
+  # the list's rows, and those of the second list, which scenario.md indents
+  [ "$({ cat "$fx/list.txt"; sed 's/^    //' "$fx/scenario.md"; } | grep "$T" | awk -F'\t' '{ print NF }' | sort | uniq -c | xargs)" = "8 8" ]
 }

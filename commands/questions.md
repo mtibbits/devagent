@@ -117,7 +117,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer.sh" <PROJECT> <SUBJECT> <NN> --text-f
 | Exit of `answer.sh` | What to do |
 |---|---|
 | `0` | recorded: say so in one line, take the next question |
-| `1` or `5` | recorded, not finished: run `answer.sh <PROJECT> <SUBJECT> <NN> --finish` once; if it fails again, relay it and take the next question |
+| `1` or `5` | recorded, not finished: show the operator the `Option:`, `Text:` and `By:` lines of the answer, then run `answer.sh <PROJECT> <SUBJECT> <NN> --finish` once; if it fails again, relay it and take the next question |
 | `2` | refused, nothing recorded: relay the line, never try another option, take the next question |
 | `11` | the issue is quarantined: relay it, take the next question |
 | `3`, `4`, `9` or `10` | it cannot record here now: relay it and go to 5 |

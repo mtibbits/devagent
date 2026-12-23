@@ -772,22 +772,28 @@ _q1334() { _flat < "$C/questions.md"; }
   grep -qE "$calls" "$REPO/skills/next/references/operator-questions.md"
   run grep -nE "$calls" "$C/questions.md"
   [ "$status" -eq 1 ] || { echo "$output" >&2; false; }
+  # --finish comes after the operator has seen what was recorded, as the reference says
+  grep -qF 'show the operator the `Option:`, `Text:` and `By:` lines of the answer, then run `answer.sh <PROJECT> <SUBJECT> <NN> --finish`' "$C/questions.md"
 }
 
 @test "questions command: documents every kind and exit the script prints (#1334)" {
-  local kinds k n miss=""
-  # the kinds, from the script's own table; done has no row
+  local kinds k n codes sec miss=""
+  # the kinds, from the script's own table
   kinds="$(sed -nE 's/^declare -A KIND_RANK=\((.*)\)$/\1/p' "$REPO/scripts/questions.sh" | grep -oE '\[[a-z-]+\]' | tr -d '[]')"
-  [ "$(wc -l <<< "$kinds")" -eq 7 ]
+  [ "$(wc -l <<< "$kinds")" -eq 6 ]
   for k in $kinds; do
-    [ "$k" != "done" ] || continue
     grep -qF "| \`$k\` |" "$C/questions.md" || miss+=" kind:$k"
   done
-  for n in $(grep -oE '\bexit [0-9]+' "$REPO/scripts/questions.sh" | awk '{print $2}' | sort -un); do
-    grep -qF "\`$n\`" "$C/questions.md" || miss+=" exit:$n"
-  done
-  # each exit of answer.sh has an action in the walk's own table
-  for n in 0 1 2 3 4 5 9 10 11; do
+  # its exits, the list's in section 1 and --show's in section 2
+  [ "$(grep -oE '\bexit [0-9]+' "$REPO/scripts/questions.sh" | awk '{print $2}' | sort -un | xargs)" = "0 2 3 4" ]
+  sec="$(sed -n '/^## 1\. /,/^## 2\. /p' "$C/questions.md")"
+  for n in 0 2 3; do grep -qF "\`$n\`" <<< "$sec" || miss+=" list-exit:$n"; done
+  sec="$(sed -n '/^## 2\. /,/^## 3\. /p' "$C/questions.md")"
+  for n in 0 3 4; do grep -qF "\`$n\`" <<< "$sec" || miss+=" show-exit:$n"; done
+  # each exit in answer.md's table has an action in the walk's own table
+  codes="$(sed -n '/^## Exits/,/^## Only/p' "$C/answer.md" | grep '^|' | cut -d'|' -f2 | grep -oE '[0-9]+')"
+  [ "$(wc -l <<< "$codes")" -ge 9 ]
+  for n in $codes; do
     awk '/^\| Exit of .answer\.sh./ { on = 1 } on && !/^\|/ { exit } on' "$C/questions.md" \
       | cut -d'|' -f2 | grep -qF "\`$n\`" || miss+=" answer-exit:$n"
   done
@@ -817,7 +823,7 @@ _q1334() { _flat < "$C/questions.md"; }
 }
 
 @test "answer-from-phone: names the setup, the command and both ways to type an answer (#1334)" {
-  local p f miss=""
+  local p f t sec miss=""
   f="$REPO/docs/answer-from-phone.md"
   [ -f "$f" ]
   p="$(_flat < "$f")"
@@ -831,10 +837,18 @@ _q1334() { _flat < "$C/questions.md"; }
   grep -qF 'answer-from-phone.md' <<< "$(_spec_sec 3.1)"
   grep -qF 'docs/answer-from-phone.md' "$C/questions.md"
   [ "$(grep -c '^- FR-151:' "$REPO/docs/requirements.md")" -eq 1 ]
-  # §7.6 states the list's exits as the script does
-  for t in 'questions.sh --show' 'not asked:' 'nothing is waiting'; do
-    grep -qF -- "$t" <<< "$(_spec_sec 7.6)" || { echo "§7.6 lacks: $t" >&2; false; }
+  # §7.6 states the script's kinds and exits
+  sec="$(_spec_sec 7.6 | sed -n '/^Its reader, .scripts\/questions\.sh/,/^\*\*/p')"
+  for t in $(sed -nE 's/^declare -A KIND_RANK=\((.*)\)$/\1/p' "$REPO/scripts/questions.sh" | grep -oE '\[[a-z-]+\]' | tr -d '[]'); do
+    grep -qF "\`$t\`" <<< "$sec" || miss+=" kind:$t"
   done
+  for t in $(grep -oE '\bexit [0-9]+' "$REPO/scripts/questions.sh" | awk '{print $2}' | sort -un); do
+    grep -qF -- "- \`$t\`: " <<< "$sec" || miss+=" exit:$t"
+  done
+  for t in 'questions.sh --show' 'not asked:' 'nothing is waiting'; do
+    grep -qF -- "$t" <<< "$sec" || miss+=" [$t]"
+  done
+  [ -z "$miss" ] || { echo "§7.6 lacks:$miss" >&2; false; }
 }
 
 @test "questions command: the dialog carries the title, step, wait and impediment itself (#1334)" {

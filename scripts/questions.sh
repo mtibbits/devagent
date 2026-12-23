@@ -75,8 +75,8 @@ source "$PLUGIN_ROOT/scripts/lib/quarantine.sh"
 # shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/question-actions.sh"
 
-# The kinds, in print order. "done" is internal: an answered question has no row.
-declare -A KIND_RANK=([held]=1 [notify-only]=2 [unfinished]=3 [unreadable]=4 [in-session]=5 [skipped]=6 [done]=7)
+# The kinds, in print order. An answered question ("done") gets no row.
+declare -A KIND_RANK=([held]=1 [notify-only]=2 [unfinished]=3 [unreadable]=4 [in-session]=5 [skipped]=6)
 ROWS=() UNREAD=0 PROJECTS_READ=0
 # The same questions by field, for --show.
 Q_KIND=() Q_NN=() Q_STEP=() Q_WAITED=() Q_PATH=() Q_WHY=()
@@ -114,15 +114,17 @@ _title_of() {
 # keep one row. A control character in a field becomes a space here, so that no
 # field can end a field or a line; _print_rows does the rest.
 _emit() {
-  local LC_ALL=C kind="$1" f row=""
+  local LC_ALL=C f row="" age=0
   _waited "${8-}"
   Q_KIND+=("$1") Q_NN+=("$4") Q_STEP+=("$5") Q_WAITED+=("$WAITED") Q_PATH+=("$6") Q_WHY+=("$7")
+  [[ "$1" != "done" ]] || return 0
+  # Only held and notify-only rows are ordered by age.
+  case "$1" in held|notify-only) age="$WAITED_KEY" ;; esac
   for f in "$1" "$2" "$3" "$4" "$5" "$WAITED" "$6" "$7"; do
-    f="${f//[[:cntrl:]]/ }"
-    row+=$'\t'"${f:--}"
+    row+=$'\t'"${f//[[:cntrl:]]/ }"
   done
-  [[ "$kind" != unreadable ]] || UNREAD=$((UNREAD + 1))
-  ROWS+=("${KIND_RANK[$kind]}"$'\t'"$WAITED_KEY"$'\t'"${#ROWS[@]}$row")
+  [[ "$1" != unreadable ]] || UNREAD=$((UNREAD + 1))
+  ROWS+=("${KIND_RANK[$1]}"$'\t'"$age"$'\t'"${#ROWS[@]}$row")
 }
 
 # The one cleaner of what is printed: no format character, and a space for a
@@ -144,9 +146,7 @@ def clean(s, text=False):
 # _print_rows: the kept rows in order, cleaned, titles cut at 120 characters.
 _print_rows() {
   (( ${#ROWS[@]} )) || return 0
-  # Only held and notify-only rows are ordered by age.
   printf '%s\n' "${ROWS[@]}" \
-    | awk -F'\t' -v OFS='\t' '$1 > 2 { $2 = 0 } $1 < 7' \
     | LC_ALL=C sort -t $'\t' -k1,1n -k2,2n -k3,3n | cut -f4- \
     | python3 -X utf8 -c "$CLEAN_PY"'
 for raw in sys.stdin.buffer.read().split(b"\n")[:-1]:
@@ -157,25 +157,26 @@ for raw in sys.stdin.buffer.read().split(b"\n")[:-1]:
 '
 }
 
-# _load_state <project>: the issues this machine's state file knows, once per
-# project: STATE_KNOWN, one per line between newlines, and STATE_BAD=1 when the
-# file cannot be read. An issue is known when it is the active one or has a
-# parked, context or pulled entry; every pull writes the last (#1155).
-STATE_OF="" STATE_KNOWN="" STATE_BAD=0
+# _load_state <project>: read its state file, once per project: STATE_ACTIVE,
+# STATE_PARKED (one issue per line), and STATE_BAD=1 when it cannot be read.
+STATE_OF="" STATE_ACTIVE="" STATE_PARKED="" STATE_BAD=0
 _load_state() {
-  local rc=0 active f t
+  local rc=0
   [[ "$STATE_OF" != "$1" ]] || return 0
-  STATE_OF="$1" STATE_KNOWN=$'\n' STATE_BAD=0
-  state_exists "$1" || return 0
-  active="$(state_get "$1" active_issue 2>/dev/null)" || rc=$?
+  STATE_OF="$1" STATE_PARKED="" STATE_BAD=0
+  STATE_ACTIVE="$(state_get "$1" active_issue 2>/dev/null)" || rc=$?
   if (( rc > 1 )); then STATE_BAD=1; return 0; fi
-  STATE_KNOWN+="$active"$'\n'
-  f="$(state_path "$1")"
-  for t in parked pulled; do
-    STATE_KNOWN+="$(_state_toml list-keys "$f" "$t" 2>/dev/null || true)"$'\n'
-  done
-  # A saved context is a table of its own, [context.<issue>].
-  STATE_KNOWN+="$(_state_toml list-tables "$f" 2>/dev/null | sed -n 's/^context\.//p' || true)"$'\n'
+  STATE_PARKED="$(state_list_parked "$1")"
+}
+
+# _parked <issue>: 0 when the loaded state has it parked.
+_parked() { [[ $'\n'"$STATE_PARKED"$'\n' == *$'\n'"$1"$'\n'* ]]; }
+
+# _state_knows <project> <issue>: 0 when the loaded state knows the issue: it is
+# the active one, or has a parked, pulled (every pull writes it, #1155) or
+# context entry.
+_state_knows() {
+  [[ "$2" == "$STATE_ACTIVE" ]] || _parked "$2" || state_is_pulled "$1" "$2" || state_context_has "$1" "$2"
 }
 
 # _issue_id_ok <name>: the two checks answer.sh makes of an issue's id.
@@ -261,14 +262,24 @@ _scan_dir() {
         _load_state "$project"
         if (( STATE_BAD )); then
           k=unreadable why="this machine's state file cannot be read"
-        elif [[ "$STATE_KNOWN" != *$'\n'"$name"$'\n'* ]]; then
+        elif ! _state_knows "$project" "$name"; then
           k=skipped why="not in this machine's state"
         fi
       fi
     fi
-    created="$(stuck_header_value "$path" Created)" || created=""
+    created=""
+    [[ "$k" == "done" ]] || created="$(stuck_header_value "$path" Created)" || created=""
     _emit "$k" "$project" "$subject" "$nn" "$step" "$path" "${why:--}" "$created"
   done <<< "$list"
+}
+
+# _devdoc_of <project>: set PDIR to its devdoc directory. 1 when that cannot be
+# read: PDIR_WHY is the reason, and PDIR the path ("" when there is none).
+_devdoc_of() {
+  PDIR_WHY="its devdoc directory does not resolve"
+  PDIR="$(project_devdoc_dir "$1" 2>/dev/null)" || { PDIR=""; return 1; }
+  PDIR="${PDIR%/}" PDIR_WHY="its devdoc directory is missing or cannot be read"
+  [[ -d "$PDIR" && -r "$PDIR" && -x "$PDIR" ]]
 }
 
 # _scan_project <project>: every directory directly under its devdoc, not only
@@ -276,15 +287,11 @@ _scan_dir() {
 # then its capture drafts.
 _scan_project() {
   local project="$1" devdoc d name
-  devdoc="$(project_devdoc_dir "$project" 2>/dev/null)" || {
-    _emit unreadable "$project" - - - - "its devdoc directory does not resolve"
-    return 0
-  }
-  devdoc="${devdoc%/}"
-  if [[ ! -d "$devdoc" || ! -r "$devdoc" || ! -x "$devdoc" ]]; then
-    _emit unreadable "$project" - - - "$devdoc" "its devdoc directory is missing or cannot be read"
+  if ! _devdoc_of "$project"; then
+    _emit unreadable "$project" - - - "$PDIR" "$PDIR_WHY"
     return 0
   fi
+  devdoc="$PDIR"
   PROJECTS_READ=$((PROJECTS_READ + 1))
   for d in "$devdoc"/*/; do
     d="${d%/}" name="${d##*/}"
@@ -307,9 +314,6 @@ _scan_project() {
 # _list: every row, the closing line, and the exit.
 _list() {
   local names p rows
-  # Bash ends the script inside the prime when config.toml cannot be read, and
-  # that case has a row of its own below.
-  [[ ! -r "$(config_path)" ]] || config_prime_all
   if ! names="$(config_list_projects 2>/dev/null)"; then
     _emit unreadable - - - - "$(config_path)" "config.toml is missing or cannot be read"
   elif [[ -z "$names" ]]; then
@@ -343,7 +347,7 @@ _unreadable() {
 
 # _show <project> (<issue> | --capture <slug>) <NN>: one question to ask.
 _show() {
-  local type=issue project="${1-}" name nn devdoc d i pick=-1 kind parked=- h line n=0 out
+  local type=issue project="${1-}" name nn d i pick=-1 kind parked=- h line n=0 out
   if [[ "${2-}" == --capture ]]; then
     type=capture
     shift
@@ -358,12 +362,9 @@ _show() {
   fi
   config_list_projects > /dev/null 2>&1 || _unreadable "$(config_path)" "config.toml is missing or cannot be read"
   config_is_project "$project" || _refuse usage
-  devdoc="$(project_devdoc_dir "$project" 2>/dev/null)" || _unreadable "$project" "its devdoc directory does not resolve"
-  devdoc="${devdoc%/}"
-  [[ -d "$devdoc" && -r "$devdoc" && -x "$devdoc" ]] \
-    || _unreadable "$devdoc" "its devdoc directory is missing or cannot be read"
-  d="$devdoc/$name"
-  [[ "$type" == issue ]] || d="$devdoc/Captures/$name"
+  _devdoc_of "$project" || _unreadable "${PDIR:-$project}" "$PDIR_WHY"
+  d="$PDIR/$name"
+  [[ "$type" == issue ]] || d="$PDIR/Captures/$name"
   [[ ! -d "$d" ]] || _scan_dir "$type" "$project" "$name" "$d"
 
   # The STUCK first, then a question that is not done, then a done one.
@@ -390,7 +391,7 @@ _show() {
   esac
   if [[ "$kind" == held && "$type" == issue ]]; then
     parked=no
-    ! grep -qxF -- "$name" <<< "$(state_list_parked "$project")" || parked=yes
+    ! _parked "$name" || parked=yes
   fi
   # Called bare: it leaves the sections in _QL_BODY.
   question_body "${Q_PATH[$pick]}" > /dev/null || _unreadable "${Q_PATH[$pick]}" "the question cannot be read"
@@ -414,6 +415,9 @@ for raw in sys.stdin.buffer.read().split(b"\n")[:-1]:
 }
 
 NOW="$(date +%s)"
+# Bash ends the script inside the prime when config.toml cannot be read, and
+# both forms name that case themselves.
+[[ ! -r "$(config_path)" ]] || config_prime_all
 case "${1-}" in
   "") (( $# == 0 )) || _refuse usage
       _list ;;
