@@ -834,11 +834,13 @@ def command_kind(command: str, description: str, powershell: bool = False, monit
 
 
 def _pull_projects(command: str) -> set[str]:
-    """The project argument of every pull.sh the command runs (#891). A shape it does not read (ssh, `{ …; }`,
-    bash -x, exec, a redirect before the project) gives nothing, so the typed key stands."""
+    """The project argument of every pull.sh the command runs (#891). A shape it does not read (such as ssh, sudo,
+    `{ …; }`, bash -x, exec, a redirect before the project) gives nothing, so the typed key stands."""
     segments, _, sub_segments = _scan(command)
     expanded: list[list[str]] = []
-    for seg in segments + sub_segments:
+    for seg in segments:
+        _expand(seg, 0, expanded, sub_segments)
+    for seg in sub_segments:   # now with the substitutions inside a bash -c string
         _expand(seg, 0, expanded, [])
     out = set()
     for seg in expanded:
@@ -1276,7 +1278,7 @@ def scan(records: Iterable[dict], seen: set[str], timing: Timing | None = None) 
     next_calls: set[str] = set()
     workflow_calls: set[str] = set()
     pull_calls: dict[str, set[str]] = {}   # {Bash tool_use id: the projects its pull.sh runs name}
-    open_pull = None    # (event index, args, "-N") of the last typed pull with no pulled line yet (#891)
+    open_pull = None    # (event indexes, args, "-N") of the last typed pull with no pulled line yet (#891)
     local: set[str] = set()
     clock = timing.clock(main=True) if timing else None
     row = tacc = None   # the open calls and time buckets; a pair-moving event closes both
@@ -1313,17 +1315,20 @@ def scan(records: Iterable[dict], seen: set[str], timing: Timing | None = None) 
                         name, args = m.group(1), tuple((m.group(2) or "").split())
                         issue = _pull_issue(args) if name == "pull" else None
                         if issue is not None:
-                            open_pull = (len(ev), args, issue[issue.rindex("-"):])
+                            # the same pull typed again (after a failure) keeps its earlier attempts
+                            tries = open_pull[0] if open_pull and open_pull[1] == args else []
+                            open_pull = ([*tries, len(ev)], args, issue[issue.rindex("-"):])
                         move(("typed", name, args))
                     continue
                 if b.get("type") != "tool_result":
                     continue
                 tid = b.get("tool_use_id")
                 if open_pull and tid in pull_calls:   # beside the chain below: one command can run pull.sh and next.sh
-                    i, args, suffix = open_pull
+                    tries, args, suffix = open_pull
                     pulled = _pulled_id(d, b)
                     if pulled and args[0] in pull_calls[tid] and pulled.endswith(suffix):
-                        ev[i] = ("typed", "pull", args, pulled)   # in place: no pair moves here
+                        for i in tries:
+                            ev[i] = ("typed", "pull", args, pulled)   # in place: no pair moves here
                         open_pull = None
                 if tid in next_calls:
                     hits = DISPATCH.findall(_text(b.get("content")))
@@ -1332,7 +1337,7 @@ def scan(records: Iterable[dict], seen: set[str], timing: Timing | None = None) 
                         move(("dispatch", *hits[-1]))
                         project, issue, _ = hits[-1]
                         if open_pull and project == open_pull[1][0] and issue.endswith(open_pull[2]):
-                            open_pull = None   # the dispatch confirms this pull; a later run is another one
+                            open_pull = None   # ends the wait; the typed key stands, even if the ids differ
                 elif tid in workflow_calls:
                     for run in RUN_ID.findall(_text(b.get("content"))):
                         tape.runs.setdefault(run, tid)

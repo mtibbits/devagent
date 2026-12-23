@@ -743,6 +743,20 @@ def test_later_typed_pull_replaces_the_pending_one(tmp_path):
     assert got == {("alpha", "Issue-42"): 1, ("alpha", "Issue-Fork-43"): 2}
 
 
+def test_retyped_pull_keys_every_attempt(tmp_path):
+    """The same pull typed again after a failure: the line keys both attempts, not the issue worked on in between."""
+    got = _keyed(tmp_path, _typed("pull", "alpha 42"), *_pull_run("b1", "c1", text="pull.sh: gh failed"),
+                 _typed("switch", "alpha 7"), _call("c2", _usage(inp=1)),
+                 _typed("pull", "alpha 42"), *_pull_run("b2", "c3"), _call("c4", _usage(inp=1)))
+    assert got == {("alpha", "Issue-Fork-42"): 3, ("alpha", "Issue-7"): 1}
+
+
+def test_retyped_pull_with_another_flag_is_another_pull(tmp_path):
+    got = _keyed(tmp_path, _typed("pull", "alpha 42 --origin"), _call("c1", _usage(inp=1)),
+                 _typed("pull", "alpha 42"), *_pull_run("b1", "c2"))
+    assert got == {("alpha", "Issue-42"): 1, ("alpha", "Issue-Fork-42"): 1}
+
+
 @pytest.mark.parametrize("cmd,projects", [
     ('bash "${CLAUDE_PLUGIN_ROOT}/scripts/pull.sh" alpha 42', {"alpha"}),
     ('"x/scripts/pull.sh" "alpha" 42', {"alpha"}),
@@ -751,6 +765,7 @@ def test_later_typed_pull_replaces_the_pending_one(tmp_path):
     ("out=$(bash x/pull.sh alpha 42)", {"alpha"}),
     ("cd /y && bash x/pull.sh alpha 42 | tail -3", {"alpha"}),
     ('bash -c "x/pull.sh alpha 42"', {"alpha"}),
+    ("bash -c 'out=$(x/pull.sh alpha 42); echo $out'", {"alpha"}),
     ('grep "pull.sh alpha" f', set()),
     ("echo pull.sh alpha 42", set()),
     ("cat x/pull.sh", set()),

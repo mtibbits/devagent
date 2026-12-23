@@ -95,8 +95,9 @@ numbers are not available or honest).
    The `since` line is not an undercount: it is never a `cost-report: skipped`
    line and never earns the undercount suffix below. Calls charged to
    `<Issue-N>` before its Created date minus one day (a fork issue #N pooled
-   into the same pair by a typed bare number without `--fork`, or a failed
-   tokenless pull of #N before it existed, #1099) fall outside the window.
+   into the same pair by a typed bare number without `--fork` or by a flagless
+   pull whose result has no `pulled` line, or a failed tokenless pull of #N
+   before it existed, #1099) fall outside the window.
 
    It reads every Claude Code transcript directory on this machine, so run
    it from any directory. Pick its lines by label, not position: the rule
