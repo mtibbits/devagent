@@ -362,7 +362,7 @@ _sow_note() {
 #     pending_comments_file is unset (revise.sh appended its block and
 #     failed before its state write), the rest of that write: pending_comments_file
 #     set to that file, and last_step, last_step_name, verified_head,
-#     preship_pin_head, verified_by and the preship record (#1240's eleven
+#     preship_pin_head, verified_by and the preship record (#1240's twelve
 #     PRESHIP_RECORD_KEYS) reset as revise.sh resets them;
 #     then H' written.
 #   5 anchor draft [x]: state `revision` set to N; the change line appended

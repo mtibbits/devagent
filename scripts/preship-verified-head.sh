@@ -161,9 +161,16 @@ if [ "$verb" = pin ]; then
     }
     pin_base="$(state_ctx_get "$project" baseline_sha "$issue_arg" 2>/dev/null || true)"
     pin_base="${pin_base//$'\r'/}"
+    # #1062: the preship.md already here, which `record` must not take for this run's.
+    pin_report=none
+    if [ -e "$issue_dir/preship.md" ] || [ -L "$issue_dir/preship.md" ]; then
+        pin_report="$(_preship_sha256 "$issue_dir/preship.md" 2>/dev/null)" \
+            || die "preship-verified-head: cannot hash $issue_dir/preship.md; nothing pinned"
+    fi
     _inputs_now || warn "preship-verified-head: could not compute the input digest ($INPUTS_WHY); this run's verdict will be unknown"
     state_ctx_set_many "$project" "$issue_arg" str preship_pin_head "$head" \
-        str preship_pin_tree "$pin_tree" str preship_pin_baseline "$pin_base" str preship_pin_inputs "$INPUTS"
+        str preship_pin_tree "$pin_tree" str preship_pin_baseline "$pin_base" str preship_pin_inputs "$INPUTS" \
+        str preship_pin_report "$pin_report"
     printf '%s\n' "$head"
     exit 0
 fi

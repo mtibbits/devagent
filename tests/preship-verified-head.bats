@@ -630,3 +630,30 @@ _issue2() {
     [ "$status" -ne 0 ] || { echo "stdout: $output"; return 1; }
     [ -z "$output" ]
 }
+
+# ---- #1062: pin fingerprints the preship.md it finds -------------------------------
+
+@test "#1062 pin stores none when there is no preship.md, and its sha256 when there is one" {
+    local h; h="$(_head)"
+    run --separate-stderr bash "$PVH" pin "$TEST_PROJECT"
+    [ "$status" -eq 0 ]; [ "$output" = "$h" ]
+    [ "$(_key preship_pin_report)" = none ]
+    _report "$h"
+    run --separate-stderr bash "$PVH" pin "$TEST_PROJECT"
+    [ "$status" -eq 0 ]; [ "$output" = "$h" ]
+    [ "$(_key preship_pin_report)" = "$(_sha "$ISSUE_DIR/preship.md")" ]
+}
+
+@test "#1062 pin refuses when preship.md cannot be hashed and keeps the earlier pin" {
+    local h; h="$(_head)"
+    _report "$h"
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null
+    local was; was="$(_sha "$ISSUE_DIR/preship.md")"
+    rm "$ISSUE_DIR/preship.md"; ln -s nowhere "$ISSUE_DIR/preship.md"   # a dangling link fails for root too
+    git -C "$SOURCE_DIR" commit -q --allow-empty -m moved
+    run --separate-stderr bash "$PVH" pin "$TEST_PROJECT"
+    [ "$status" -eq 1 ]; [ -z "$output" ]
+    [[ "$stderr" == *": preship-verified-head: cannot hash $ISSUE_DIR/preship.md; nothing pinned" ]] && [[ "$stderr" != *$'\n'* ]] || { echo "$stderr"; return 1; }
+    [ "$(_key preship_pin_head)" = "$h" ]
+    [ "$(_key preship_pin_report)" = "$was" ]
+}

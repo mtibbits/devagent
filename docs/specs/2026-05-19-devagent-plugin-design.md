@@ -558,17 +558,18 @@ head preship's `pin` handed the verifier) and `verified_head` (that head, record
 `record` after every verification passed; `mergemr.sh` merges only at it). #1125 adds
 `verified_by` beside them, in the same transaction: `preship` from `record`, `forward`
 from `forward`, empty for a legacy record; mergemr reads any other value as `forward`.
-`revise` clears all three. #1240 adds the preship record, eleven keys (`PRESHIP_RECORD_KEYS`,
+`revise` clears all three. #1240 adds the preship record, twelve keys with #1062's one (`PRESHIP_RECORD_KEYS`,
 `scripts/lib/preship-report.sh`; also in `STATE_ISSUE_KEYS`, so pull and cleanup reset them
 and park/resume carry them). `pin` writes `preship_pin_tree` (`clean`|`dirty` by
 `git status --porcelain --untracked-files=no`), `preship_pin_baseline` and
 `preship_pin_inputs` (the input digest; empty when it cannot be computed) beside
-`preship_pin_head`. `verdict` writes `preship_verdict` (`pass`|`fail`|`unknown`),
+`preship_pin_head`, and `preship_pin_report` (#1062: the sha256 of the `preship.md` it
+found, so an earlier run's, or `none`). `verdict` writes `preship_verdict` (`pass`|`fail`|`unknown`),
 `preship_verdict_head`, `preship_verdict_failed`, `preship_verdict_report` (the report's
 sha256), `preship_verdict_model`, `preship_verdict_inputs`, `preship_verdict_baseline` and
 `preship_verdict_tree`: first `unknown` at the pin, then all eight in one transaction.
 `verdict-show` reads them. `revise`, and sow's rule-4 recovery of its write, clear all
-eleven; `record` clears only the pin head, and `forward` leaves the record. A consumer
+twelve; `record` clears only the pin head, and `forward` leaves the record. A consumer
 reads report content only from the file whose sha256 is `preship_verdict_report`, in
 `preship.md` or `analysis/*preship*.md`, never `analysis/rejected/`. A run that never
 reaches `verdict` leaves the older record, which consumers re-check by head, inputs,

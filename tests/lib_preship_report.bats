@@ -473,11 +473,11 @@ _lit() { printf '%s\0%s\0%s' "$1" "$(printf '%s' "$2" | wc -c | tr -d ' ')" "$2"
   [ "$status" -eq 1 ]; [ -z "$output" ]
 }
 
-@test "#1240 keys: PRESHIP_RECORD_KEYS lists the eleven record keys in order" {
+@test "#1240 keys: PRESHIP_RECORD_KEYS lists the twelve record keys in order" {
   run bash -c 'source "$1" && printf "%s\n" "${PRESHIP_RECORD_KEYS[@]}"' _ "$LIB"
   [ "$status" -eq 0 ]
-  [ "${#lines[@]}" -eq 11 ]
-  [ "$output" = "$(printf '%s\n' preship_verdict preship_verdict_head preship_verdict_failed preship_verdict_report preship_verdict_model preship_verdict_inputs preship_verdict_baseline preship_verdict_tree preship_pin_tree preship_pin_baseline preship_pin_inputs)" ]
+  [ "${#lines[@]}" -eq 12 ]
+  [ "$output" = "$(printf '%s\n' preship_verdict preship_verdict_head preship_verdict_failed preship_verdict_report preship_verdict_model preship_verdict_inputs preship_verdict_baseline preship_verdict_tree preship_pin_tree preship_pin_baseline preship_pin_inputs preship_pin_report)" ]
 }
 
 @test "#1240 the spec's state-key paragraph names every key in PRESHIP_RECORD_KEYS" {
@@ -488,7 +488,7 @@ _lit() { printf '%s\0%s\0%s' "$1" "$(printf '%s' "$2" | wc -c | tr -d ' ')" "$2"
     n=$((n + 1))
     [[ "$para" == *"\`$k\`"* ]] || { echo "the spec paragraph lacks \`$k\`"; return 1; }
   done < <(bash -c 'source "$1" && printf "%s\n" "${PRESHIP_RECORD_KEYS[@]}"' _ "$LIB")
-  [ "$n" -eq 11 ]
+  [ "$n" -eq 12 ]
 }
 
 # ---- #930: preship_latest_report <issue-dir> review|redmr ----------------------

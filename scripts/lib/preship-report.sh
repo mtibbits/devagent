@@ -198,14 +198,14 @@ preship_report_parse() {
 # the backend line need config.sh and ci.sh sourced (and their own prerequisites,
 # as the step scripts source them).
 
-# The eleven state keys of the preship record: the eight verdict keys, then the
-# three pin keys beside preship_pin_head. revise.sh, sow.sh and state.sh's reset
+# The twelve state keys of the preship record: the eight verdict keys, then the
+# four pin keys beside preship_pin_head (#1062 added preship_pin_report). revise.sh, sow.sh and state.sh's reset
 # and snapshot lists clear or carry exactly these.
 # shellcheck disable=SC2034  # read by preship-verified-head.sh, revise.sh, sow.sh and state.sh
 PRESHIP_RECORD_KEYS=(preship_verdict preship_verdict_head preship_verdict_failed
   preship_verdict_report preship_verdict_model preship_verdict_inputs
   preship_verdict_baseline preship_verdict_tree
-  preship_pin_tree preship_pin_baseline preship_pin_inputs)
+  preship_pin_tree preship_pin_baseline preship_pin_inputs preship_pin_report)
 
 # preship_code_backend_line <project>: the `code backend:` line preship-deferred.sh
 # prints, from the same predicate (ci_checks_capable) and spelling.
