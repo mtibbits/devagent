@@ -1350,9 +1350,9 @@ def _read_sub(sub: Path, tool_use_id: str | None, tape: Tape, seen: set[str], ti
             msg = d.get("message") or {}
             if sub_cwd is None and isinstance(d.get("cwd"), str):
                 sub_cwd = d["cwd"]
-            if d.get("type") == "assistant" and isinstance(msg, dict) and msg.get("id") and isinstance(msg.get("usage"), dict):
-                last[msg["id"]] = (msg["usage"], call_model(msg))
             if d.get("type") == "assistant" and isinstance(msg, dict):
+                if msg.get("id") and isinstance(msg.get("usage"), dict):
+                    last[msg["id"]] = (msg["usage"], call_model(msg))
                 launched += [b["id"] for b in msg.get("content") or [] if isinstance(b, dict) and b.get("type") == "tool_use"
                              and b.get("name") in LAUNCH_TOOLS and isinstance(b.get("id"), str)]
             if clock is not None:
@@ -1424,7 +1424,7 @@ def _nest(tape: Tape, launches: dict) -> None:
 
 def _read_pending(tapes: list, replays: list, keep: Callable[[tuple], bool], seen: set[str],
                   timing: Timing | None, skipped: list | None) -> set:
-    """Read the deferred subagent files collect() keeps; return the launch ids, under timing, of those left unread.
+    """Read the deferred subagent files collect() keeps; return the launch ids of those left unread.
 
     A file is kept when its own session charges it to a kept pair or any session launched its id under
     one. Copies load together: files that share a launch id or a copy key form one group, read whole.
@@ -1462,8 +1462,6 @@ def _read_pending(tapes: list, replays: list, keep: Callable[[tuple], bool], see
                 if root(("key", k)) in roots:
                     _read_sub(sub, i, t, seen, timing, skipped)
         done |= roots
-    if timing is None:
-        return set()
     return {i for t, _ in paired for _, i, k in t.pending if i is not None and root(("key", k)) not in done}
 
 
@@ -1667,8 +1665,7 @@ def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | No
     it to a kept pair (printed, else the filters), when any read session launched its id under
     a kept pair, a launch made by a subagent included (#1053), or when a copy of it is read for
     either reason (copies: files linked by a shared launch id or copy key, read as one group).
-    When (no project)/(no issue) is kept, a session with a launch id its main file lacks has
-    every subagent file read. A file
+    _read_pending says when (no project)/(no issue) being kept widens that. A file
     not read is never opened, so it is never reported skipped or truncated; under timing its
     launch id still counts as having a subagent file (the presence rule), so a wait on it is
     not main busy. The rows, times and step_times returned, and when deferred the sources,

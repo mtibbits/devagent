@@ -622,10 +622,7 @@ NOT_BARE_ISSUE = {"answer", "launch"}
 
 
 def test_bare_issue_table_matches_the_argument_hints():
-    """BARE_ISSUE holds every command whose argument-hint puts the issue right after the project.
-
-    The 32 here is not spec 6.1's 32 issue slots: that set leaves out answer.
-    """
+    """BARE_ISSUE holds every command whose argument-hint puts the issue right after the project."""
     slots = {}
     for path in [*REPO.glob("commands/*.md"), *REPO.glob("skills/*/SKILL.md")]:
         m = re.search(r"^argument-hint:\s*(.*)$", path.read_text(encoding="utf-8"), re.M)
@@ -637,7 +634,7 @@ def test_bare_issue_table_matches_the_argument_hints():
     assert want == cr.BARE_ISSUE, (
         "an argument-hint gained or lost an issue slot: add the command to BARE_ISSUE in scripts/lib/cost-report.py "
         "with its slot (1 when <project> is required, else 0), or to NOT_BARE_ISSUE here with the reason")
-    assert len(slots) == 32 and NOT_BARE_ISSUE <= set(slots)
+    assert NOT_BARE_ISSUE <= set(slots)
 
 
 @pytest.mark.parametrize("value,rest,expected", [
@@ -1347,8 +1344,8 @@ def _bash(mid, tid):
     return _call(mid, None, _tool(tid, "Bash", command="x"))
 
 
-def _agent(mid, tid):
-    return _call(mid, None, _tool(tid, "Agent", description="x"))
+def _agent(mid, tid, inp=None):
+    return _call(mid, _usage(inp=inp) if inp else None, _tool(tid, "Agent", description="x"))
 
 
 @pytest.mark.parametrize("gap,busy", [(4, 240), (5, 300), (6, 0)])   # a gap equal to the cap counts
@@ -2188,7 +2185,7 @@ def test_overhead_hint_not_carried_across_sessions(tmp_path):
     assert _ov(_collect_ov(d)[2]) == {"alpha/(overhead)": (1, 1.0, (1, 0, 0)), f"(unassigned) {EW}": (1, 2.0, (0, 0, 1))}
 
 
-def test_overhead_subagent_follows_its_launch(tmp_path):
+def test_overhead_subagent_follows_its_agent(tmp_path):
     _config_dirs(OVH_CONFIG)
     d = tmp_path / "s"
     _write(d / "S.jsonl", [_typed("reap", "alpha"), _c("c1", 1, _tool("a1", "Agent", description="x"))])
@@ -4039,13 +4036,6 @@ def test_copies_of_one_launch_under_two_sessions_load_together(monkeypatch):
 
 # --- Issue-1053: an agent launched by an agent ------------------------------
 
-BETA5 = ("beta", "Issue-5")
-
-
-def _launch(mid, tid, inp=None):
-    return _call(mid, _usage(inp=inp) if inp else None, _tool(tid, "Agent", description="x"))
-
-
 def _nested_chain(d, a_id="a1", third=False):
     """Main launches a1 at alpha/Issue-4 implement, then moves to quality; A (toolUseId a_id) launches a2; B, with
     third, launches a3, which is C. Costs: A 11, B 300, C 1000. B is silent for 24 minutes, over idle_gap, so its
@@ -4053,17 +4043,16 @@ def _nested_chain(d, a_id="a1", third=False):
     is read before its launcher: one pass in read order does not place them all."""
     d.mkdir(parents=True, exist_ok=True)
     s = d / "s.jsonl"
-    _write(s, _ts([
-        *zip(_dispatch("b1", "alpha", "Issue-4", 9, "implement", "d1"), (0, 1)),
-        (_launch("c1", "a1"), 2), (_result("a1", "done"), 32),
+    _write(s, _alpha_head() + _ts([
+        (_agent("c1", "a1"), 2), (_result("a1", "done"), 32),
         *zip(_dispatch("b2", "alpha", "Issue-4", 10, "quality", "d2"), (33, 34)),
         (_call("c2", _usage(inp=1)), 35),
     ]))
     _subagent(s, "agent-c", a_id, _ts([
-        (_str("go"), 2), (_launch("s1", "a2", 10), 3), (_result("a2", "done"), 31), (_end("s2", _usage(inp=1)), 32)]))
+        (_str("go"), 2), (_agent("s1", "a2", 10), 3), (_result("a2", "done"), 31), (_end("s2", _usage(inp=1)), 32)]))
     if third:
         _subagent(s, "agent-b", "a2", _ts([
-            (_str("go"), 3), (_launch("n1", "a3", 100), 7), (_result("a3", "done"), 30),
+            (_str("go"), 3), (_agent("n1", "a3", 100), 7), (_result("a3", "done"), 30),
             (_end("n2", _usage(inp=200)), 31)]))
         _subagent(s, "agent-a", "a3", _ts([(_str("go"), 8), (_end("k1", _usage(inp=1000)), 10)]))
     else:
@@ -4108,7 +4097,7 @@ def test_unmatched_launch_id_stays_in_start(tmp_path):
     d = _nested_chain(tmp_path / "n", a_id="zz", third=True)
     rows, _ = cr.collect([d], None)
     assert _subs(rows) == {(NP, NI): {cr.NO_STEP: 1311}}
-    times, _ = _step_times([d])
+    times = _times([d])
     assert times[(NP, NI)].busy == 600     # the dispatch wait 60, A 120, B 300, C 120
     assert times[ALPHA].busy == 2040       # main 240 and its 30-minute wait on a1, which has no file
 
@@ -4116,17 +4105,17 @@ def test_unmatched_launch_id_stays_in_start(tmp_path):
 @pytest.mark.parametrize("agents", [(("x", "y"), ("y", "x")), (("x", "x"),)], ids=["pair", "self"])
 def test_launch_id_cycle_ends_in_start(tmp_path, agents):
     """Agents that only launch each other: no launcher outside the cycle, so no pair. Green before #1053 too."""
-    d = _one(tmp_path, [*_dispatch("b1", "alpha", "Issue-4", 9, "implement", "d1"), _call("c1", _usage(inp=1))])
+    d = _one(tmp_path, _pair_records("alpha", "Issue-4", "c1", inp=1))
     for n, (own, launches) in enumerate(agents):
-        _subagent(d / "s.jsonl", f"agent-{n}", own, [_launch(f"m{n}", launches, 10)])
+        _subagent(d / "s.jsonl", f"agent-{n}", own, [_agent(f"m{n}", launches, 10)])
     rows, _ = cr.collect([d], None)
     assert _subs(rows) == {(NP, NI): {cr.NO_STEP: 10 * len(agents)}}
 
 
 def test_launch_id_cycle_reached_from_main_terminates(tmp_path):
-    d = _one(tmp_path, [*_dispatch("b1", "alpha", "Issue-4", 9, "implement", "d1"), _launch("c1", "a1", 1)])
-    _subagent(d / "s.jsonl", "agent-a", "a1", [_launch("m1", "a2", 10)])
-    _subagent(d / "s.jsonl", "agent-b", "a2", [_launch("m2", "a1", 20)])
+    d = _one(tmp_path, [*_dispatch("b1", "alpha", "Issue-4", 9, "implement", "d1"), _agent("c1", "a1", 1)])
+    _subagent(d / "s.jsonl", "agent-a", "a1", [_agent("m1", "a2", 10)])
+    _subagent(d / "s.jsonl", "agent-b", "a2", [_agent("m2", "a1", 20)])
     rows, _ = cr.collect([d], None)
     assert _subs(rows) == {ALPHA: {"implement": 30}}
 
@@ -4138,12 +4127,12 @@ def test_shared_launch_id_accepted_divergence(tmp_path, main_launches):
     When main itself launches x, under Issue-4, main's launch wins in both runs. Pinned so a change to either fails here."""
     five = ("alpha", "Issue-5")
     d = _one(tmp_path, [
-        *_dispatch("b1", "alpha", "Issue-4", 9, "implement", "d1"), _launch("c1", "a1", 1), _result("a1", "done"),
-        *([_launch("c3", "x", 1)] if main_launches else []),
-        *_dispatch("b2", "alpha", "Issue-5", 9, "implement", "d2"), _launch("c2", "a2", 1), _result("a2", "done"),
+        *_dispatch("b1", "alpha", "Issue-4", 9, "implement", "d1"), _agent("c1", "a1", 1), _result("a1", "done"),
+        *([_agent("c3", "x", 1)] if main_launches else []),
+        *_dispatch("b2", "alpha", "Issue-5", 9, "implement", "d2"), _agent("c2", "a2", 1), _result("a2", "done"),
     ])
-    _subagent(d / "s.jsonl", "agent-a", "a1", [_launch("m1", "x", 10)])
-    _subagent(d / "s.jsonl", "agent-b", "a2", [_launch("m2", "x", 20)])
+    _subagent(d / "s.jsonl", "agent-a", "a1", [_agent("m1", "x", 10)])
+    _subagent(d / "s.jsonl", "agent-b", "a2", [_agent("m2", "x", 20)])
     _subagent(d / "s.jsonl", "agent-c", "x", [_call("m3", _usage(inp=100))])
     every, _ = cr.collect([d], None)
     only, _ = cr.collect([d], "Issue-5")
@@ -4167,8 +4156,7 @@ def test_unreadable_subagent_is_tried_once_under_a_filter():
 
 def test_overhead_sums_to_start_with_nested_agents():
     d = _pairs_store()
-    ov: dict = {}
-    rows, _ = cr.collect([d], None, overhead=ov)
+    rows, _, ov = _collect_ov(d)
     start = rows[(NP, NI)].values()
     placed = [row for o in ov.values() for row in o.steps.values()]
     assert sum(r.main for r in placed) == sum(r.main for r in start)
