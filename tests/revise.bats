@@ -322,7 +322,7 @@ EOF
   [ "$(grep -A1 -E '^- \[.\] +19\. mergetoall' <<<"$blk" | tail -1)" = '- [ ] 20. mergemr' ]
 }
 
-@test "revise's chain continuation carries the resolved project (#578)" {
+@test "revise's chain continuation carries the resolved project and issue (#578, #884)" {
   # Deliberately NOT run_revise: setup()'s stub_chain_recorder EXPORTS
   # DEVAGENT_CHAIN_CMD at an executable stub, which takes the exec branch and
   # emits no CHAIN: line at all. Scrub it to reach the printf branch.
@@ -331,7 +331,7 @@ EOF
     DEVAGENT_ROOT="$DEVAGENT_ROOT" \
     bash "$DEVAGENT_ROOT/scripts/revise.sh" volk Issue-676
   [ "$status" -eq 0 ]
-  [[ "$output" == *"CHAIN: /devagent:next volk"* ]]
+  grep -qxF "CHAIN: /devagent:next volk Issue-676" <<<"$output"
 }
 
 @test "revise leaves a custom DEVAGENT_CHAIN_CMD unscoped (#578)" {

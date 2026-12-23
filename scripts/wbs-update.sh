@@ -110,8 +110,9 @@
 # (`<id> not found on <backend> <repo> (MR lookup)`). The tracker phase's
 # abort skips the MR phase.
 #
-# Plus: if the project's active_issue is set and is not yet present in
-# the WBS (a leaf is present when it spells the issue exactly, or when the
+# Plus: if the project's active_issue is set (or an issue is given as the
+# second positional: a full id with a directory under devdoc_dir, which then
+# stands in for active_issue, #884) and is not yet present in the WBS (a leaf is present when it spells the issue exactly, or when the
 # rule above (`same_issue`) reads both as the same source's same key, online
 # or --offline), append it under a synthetic "Unassigned" top-level node so
 # newly-pulled issues auto-appear. Its glyph goes through the same
@@ -205,6 +206,7 @@ skip_state_slot=0
 sync_devdoc=0
 [[ "${DEVAGENT_WBS_OFFLINE:-}" == 1 ]] && offline=1
 project_arg=""
+issue_arg=""
 for arg in "$@"; do
   case "$arg" in
     --if-exists) if_exists=1 ;;
@@ -215,6 +217,8 @@ for arg in "$@"; do
     *)
       if [[ -z "$project_arg" ]]; then
         project_arg="$arg"
+      elif [[ -z "$issue_arg" ]]; then
+        issue_arg="$arg"   # judged below, once devdoc_dir is known
       else
         warn "wbs update: ignoring extra arg '$arg'"
       fi
@@ -229,6 +233,11 @@ active_guard_scope "wbs update"
 devdoc_dir="$(expand_tilde "$(config_get_project_field "$project" devdoc_dir)")"
 [[ -n "$devdoc_dir" ]] || die "wbs update: devdoc_dir not configured for $project"
 trust_entry_check "wbs-update" "$project"
+# #884: step 21 is handed its issue as a full id; it replaces the slot's below.
+if [[ -n "$issue_arg" ]] && { ! _state_issue_id_ok "$issue_arg" || [[ ! -d "$devdoc_dir/$issue_arg" ]]; }; then
+  warn "wbs update: ignoring extra arg '$issue_arg'"
+  issue_arg=""
+fi
 
 wbs="$devdoc_dir/WBS.md"
 if [[ ! -f "$wbs" ]]; then
@@ -252,7 +261,9 @@ parser="$PLUGIN_ROOT/scripts/lib/wbs-parser.py"
 tracker_lib="$PLUGIN_ROOT/scripts/lib/wbs-tracker.py"
 [[ -f "$tracker_lib" ]] || die "wbs-tracker.py not found at $tracker_lib"
 
-if (( skip_state_slot == 1 )); then
+if [[ -n "$issue_arg" ]]; then
+  active_issue="$issue_arg"
+elif (( skip_state_slot == 1 )); then
   # #749: the resolver in a subshell (an invalid pin dies there, as the
   # unflagged call's $(...) swallows it); a state-slot answer falls through to
   # the scan rung.

@@ -478,6 +478,35 @@ EOF
   _update_expecting '$a- [ ] Unassigned\n  - [ ] Issue-7 {issue: Issue-7, est: ?w}'
 }
 
+@test "wbs update: an explicit issue replaces the slot's (#884)" {
+  # Step 21 is handed the issue its chain is on; the slot may have moved since.
+  mkdir -p "$TMPDEV/Issue-7" "$TMPDEV/Issue-8"
+  printf '# testproj WBS\n\n- [ ] Existing milestone {est: 2w, milestone: M1}\n' > "$TMPDEV/WBS.md"
+  _init_state
+  _state_set active_issue "Issue-8"
+  run bash "$REPO/scripts/wbs.sh" update testproj Issue-7
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [[ "$output" != *"ignoring extra arg"* ]]
+  grep -qF '{issue: Issue-7, est: ?w}' "$TMPDEV/WBS.md"
+  ! grep -qF 'Issue-8' "$TMPDEV/WBS.md" || false
+}
+
+@test "wbs update: an extra arg that is no issue still warns (#884)" {
+  mkdir -p "$TMPDEV/Issue-7" "$TMPDEV/Issue-8"
+  _init_state
+  _state_set active_issue "Issue-8"
+  local a
+  # no such directory, a path, and a second issue after the first
+  for a in "Issue-99" "./Issue-7" "Issue-8 Issue-7"; do
+    printf '# testproj WBS\n\n- [ ] Existing milestone {est: 2w, milestone: M1}\n' > "$TMPDEV/WBS.md"
+    # shellcheck disable=SC2086
+    run bash "$REPO/scripts/wbs.sh" update testproj $a
+    [ "$status" -eq 0 ] || { echo "$a: $output"; false; }
+    [[ "$output" == *"wbs update: ignoring extra arg '${a##* }'"* ]] || { echo "$a: $output"; false; }
+    grep -qF '{issue: Issue-8, est: ?w}' "$TMPDEV/WBS.md" || { echo "$a"; cat "$TMPDEV/WBS.md"; false; }
+  done
+}
+
 # #700 — active revision block decides [x]
 #
 # A leaf is [x] when checklist_current_step reports done (the differences

@@ -548,6 +548,8 @@ REAL_SHAPES = [
     ("park", "beta 8", ("beta", "Issue-8")),              # a bare number in the grammar's issue slot (#1053)
     ("resume", "beta 8", ("beta", "Issue-8")),
     ("unstuck", "beta 8", ("alpha", "Issue-4")),
+    ("updatewbs", "beta Issue-8", ("beta", "Issue-8")),
+    ("updatewbs", "beta 8", ("beta", "Issue-8")),         # step 21 takes the issue it is handed (#884)
     ("wbs", "update beta", ("alpha", "Issue-4")),         # a known project only as a later argument
     ("ship", "", ("alpha", "Issue-4")),
 ]

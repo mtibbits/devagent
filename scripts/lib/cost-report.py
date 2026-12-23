@@ -228,7 +228,7 @@ BARE_ISSUE = {
     **dict.fromkeys((
         "analyze", "branch", "cleanup", "comments", "commit", "document", "draft", "draftmr", "history", "impact",
         "implement", "improve", "lessonslearned", "mergemr", "mergetoall", "next", "preship", "prune", "quality", "redmr",
-        "research", "review", "revise", "scope", "ship", "spike", "tighten"), 0),
+        "research", "review", "revise", "scope", "ship", "spike", "tighten", "updatewbs"), 0),
 }
 # Commands that drive steps rather than being one.
 DRIVERS = {"next"}

@@ -306,7 +306,7 @@ _spec_sec() {
 }
 
 # #1098 Task 10: the 31 covered command files + skills/ship and skills/next (33 issue slots).
-COVERED_HINTS="analyze branch catchup cleanup comments commit depends history mergemr mergetoall milestones park resume revise switch document draft draftmr impact implement improve lessonslearned preship prune quality redmr research review scope spike tighten"
+COVERED_HINTS="analyze branch catchup cleanup comments commit depends history mergemr mergetoall milestones park resume revise switch document draft draftmr impact implement improve lessonslearned preship prune quality redmr research review scope spike tighten updatewbs"
 SCRIPT_DOCS="analyze branch catchup cleanup comments commit depends history mergemr mergetoall milestones park resume revise switch"
 
 @test "#1098 every covered hint spells the slot issue with [--origin|--fork]" {
@@ -322,7 +322,7 @@ SCRIPT_DOCS="analyze branch catchup cleanup comments commit depends history merg
     n=$((n + 1))
   done
   [ -z "$bad" ] || { echo "hints:$bad" >&2; false; }
-  [ "$n" -eq 33 ]
+  [ "$n" -eq 34 ]
 }
 
 @test "#1098 the script-backed docs carry the bare-number sentence" {

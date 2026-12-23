@@ -204,7 +204,8 @@ if [[ "$NO_CHAIN" -eq 0 ]]; then
     # chain (pothole Issue-559). revise is the entry point to a whole revision
     # pass and its hop 1 is pointer-resolved, which made it the remaining
     # pointer-first entry into that path.
-    printf 'CHAIN: %s %s\n' "$chain_cmd" "$PROJECT"
+    issue_scope_words "$PROJECT" "$ISSUE"   # #884: and the issue, for the same reason
+    printf 'CHAIN: %s %s\n' "$chain_cmd" "$IRES_SCOPE"
   else
     # A custom DEVAGENT_CHAIN_CMD is an operator string whose grammar this
     # script does not control - emit it verbatim rather than assuming it

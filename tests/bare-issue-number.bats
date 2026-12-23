@@ -661,7 +661,7 @@ declare -gA SLOT_CLASS=(
   [commands/lessonslearned.md]=model [commands/preship.md]=model [commands/prune.md]=model
   [commands/quality.md]=model [commands/redmr.md]=model [commands/review.md]=model
   [commands/scope.md]=model [commands/tighten.md]=model [commands/spike.md]=model
-  [commands/research.md]=model
+  [commands/research.md]=model [commands/updatewbs.md]=model
   [commands/checklist-advance.md]="out:a path" [commands/checklist-init.md]="out:a path"
   [commands/checklist-log.md]="out:a path" [commands/checklist-mark.md]="out:a path"
   [commands/checklist-stuck.md]="out:a path" [commands/checklist-unstuck.md]="out:a path"
@@ -698,7 +698,7 @@ declare -gA SLOT_CLASS=(
   # the table names only files that exist
   for f in "${!SLOT_CLASS[@]}"; do [ -f "$PLUGIN_ROOT/$f" ] || bad+=" $f:missing"; done
   [ -z "$bad" ] || { echo "rows:$bad" >&2; false; }
-  [ "$ns" -eq 17 ] && [ "$nm" -eq 16 ]
+  [ "$ns" -eq 17 ] && [ "$nm" -eq 17 ]
 }
 
 @test "a refused host keeps exit 9 for a bare number" {
