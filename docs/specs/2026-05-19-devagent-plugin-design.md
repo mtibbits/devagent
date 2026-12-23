@@ -559,7 +559,7 @@ head preship's `pin` handed the verifier) and `verified_head` (that head, record
 `preship.md`'s verdict and age (#1062): it refuses, writing nothing, when the report is
 missing or unreadable, unchanged since pin, or does not end with a PASS verdict outside a code
 fence (`preship_report_parse`'s `closing` line, printed also for a report whose verdict it
-calls `unknown`; a `Verdict: FAIL` quoted in a fence refuses too), or when the pin
+calls `unknown`; a `Verdict: FAIL` quoted in a fence and an unclosed fence refuse too), or when the pin
 has no `preship_pin_report`. #1125 adds
 `verified_by` beside them, in the same transaction: `preship` from `record`, `forward`
 from `forward`, empty for a legacy record; mergemr reads any other value as `forward`.

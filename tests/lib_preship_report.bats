@@ -515,7 +515,14 @@ other|Verdict: PASS\n> Verdict: FAIL\n
 other|Verdict: PASS\n- Verdict: FAIL\n
 other|Verdict: PASS\n_Verdict: FAIL_\n
 other|Verdict: PASS\n| Verdict: FAIL |\n
+other|Verdict: PASS\n+ Verdict: FAIL\n
 other|Verdict: PASS\n1. Verdict: FAIL\n
+other|Verdict: PASS\n1) Verdict: FAIL\n
+other|Verdict: PASS\n\tVerdict: FAIL\n
+other|Verdict: PASS\nVerdict\t: FAIL\n
+other|Verdict: PASS\nVerdict\t-\tFAIL\n
+other|Verdict: PASS\n**Final** verdict: FAIL\n
+other|Verdict: PASS\nFinal **verdict**: FAIL\n
 other|Verdict: PASS\nverdict: fail\n
 other|Verdict: PASS\nVERDICT: FAIL\n
 other|Verdict: PASS\n**Verdict**: FAIL\n
@@ -533,13 +540,15 @@ other|```\nVerdict: SHIP\n```\n
 other|```\nVerdict: PASS\n```\n
 other|```\nVerdict: PASS\n```\ncut off mid-sen
 other|## 1. x: FAIL\n```\nVerdict: PASS\n
+other|x\nVerdict: PASS\n```\na stray opener after the verdict\n
+other|## 1. x: FAIL\n```sh\nrun\n## 2. y: FAIL\nThe earlier report ended:\n```\nVerdict: PASS\n```\ncut off mid-sen
 pass|```\nVerdict: PASS\n```\nVerdict: PASS\n
 other|Verdict: PASS\n```\nVerdict: SHIP\n```\n
 other|no verdict here\n
 other|
 EOF
   done
-  [ "$n" -ge 42 ]
+  [ "$n" -ge 51 ]
 }
 
 @test "#1062 closing: a FAIL then a fenced PASS is other, whatever else is missing" {

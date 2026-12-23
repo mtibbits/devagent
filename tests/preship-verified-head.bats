@@ -703,12 +703,13 @@ _recorded() {
 }
 
 @test "#1062 record names a code fence as a possible cause" {
-    # Both end with a line that reads Verdict: PASS, so the message must not only say they do not.
+    # Each has a line that reads Verdict: PASS, so the message must not only say it does not end with one.
     local v
     _pin
-    for v in $'```\nVerdict: FAIL\n```\nVerdict: PASS' $'```\nan unclosed fence\nVerdict: PASS'; do
+    for v in $'```\nVerdict: FAIL\n```\nVerdict: PASS' $'```\nan unclosed fence\nVerdict: PASS' \
+        $'Verdict: PASS\n```\na stray opener'; do
         _pass_report "$v"; _record
-        _refused "or a code fence hides one or quotes a FAIL verdict" || { echo "verdict: $v"; return 1; }
+        _refused "or a code fence is unclosed, hides it or quotes a FAIL verdict" || { echo "verdict: $v"; return 1; }
     done
 }
 

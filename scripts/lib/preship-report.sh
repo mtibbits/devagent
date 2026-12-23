@@ -54,12 +54,14 @@ BEGIN {
 {
   raw = $0; line = clean(raw); start = off; off += length(raw) + 1
   if (NR == 2 && substr(line, 1, 7) == "model: ") model = ctl(substr(line, 8))
-  # closing (#1062): a verdict line is located loosely (any case, list, quote, table
-  # or bold marks, one leading word, a spaced dash for the colon) and accepted
-  # strictly, so a near-miss after a PASS refuses. cany is the last one anywhere, cout
-  # the last one outside a fence: both must be PASS, so a PASS that is only quoted never
-  # passes a report. A fenced FAIL verdict refuses whatever follows it.
-  isv = tolower(line) ~ /^[ \t#*>_|0-9.)-]*([a-z]+[*_]*[ \t]+)?[*_]*verdict[*_]*([ \t]*:|[ \t]+(-|–|—)[ \t])/
+  # closing (#1062): a verdict line is located loosely and accepted strictly, so a
+  # near-miss after a PASS refuses. Located: any case; list, quote, table, heading or
+  # bold marks; one leading word; a spaced dash for the colon. That is a chosen list, not
+  # every spelling: each one added also refuses more prose after a real PASS. cany is
+  # the last one anywhere, cout the last one outside a fence, and both must be PASS. A
+  # fenced FAIL verdict refuses whatever follows it, and so does a fence left open at
+  # the end, which would make a quoted line read as the report itself.
+  isv = tolower(line) ~ /^[ \t#*+>_|0-9.)-]*([a-z]+[*_]*[ \t]+)?[*_]*verdict[*_]*([ \t]*:|[ \t]+(-|–|—)[ \t])/
   if (isv) cany = isp = (line ~ /^(\*\*)?Verdict:(\*\*)?[ \t]+(\*\*)?PASS(\*\*)?([ \t*.)].*)?$/)
   # Fences (CommonMark): an opener of 3+ backticks or tildes, up to 3 spaces in;
   # it closes on the same character at least as long, with only blanks after.
@@ -167,7 +169,7 @@ END {
   print "pinned " pinned
   print "tree " tree
   print "model " (model == "" ? "-" : model)
-  print "closing " (cany && cout && !cfail ? "pass" : "other")
+  print "closing " (cany && cout && !cfail && !infence ? "pass" : "other")
   # Items: a ### line inside section 1 or 2, to the next ### line or its section end.
   ni = 0
   for (i = 1; i <= nh3; i++) {

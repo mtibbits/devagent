@@ -21,12 +21,13 @@
 #           nothing (the verifier read a different commit than HEAD is now).
 #           Then it checks preship.md's verdict and age (#1062): a missing or
 #           unreadable report, one unchanged since pin, one that does not end with a
-#           PASS verdict outside a code fence, or a pin by an older devagent (no
-#           preship_pin_report) refuses and writes nothing. It judges the file, not
-#           the verdict record. It cannot tell that the lint or delta-check refused
-#           the report (commands/preship.md stops there), nor that a session wrote
-#           its own. It then writes `verified_head` and `verified_by = preship`, clears
-#           the pin, logs `preship: verified_head <sha40>`.
+#           PASS verdict outside a code fence, one that leaves a fence open, or a pin
+#           by an older devagent (no preship_pin_report) refuses and writes nothing.
+#           It judges the file, not the verdict record. It cannot tell that the lint
+#           or delta-check refused the report (commands/preship.md stops there), nor
+#           that a session wrote its own. It then writes `verified_head` and
+#           `verified_by = preship`, clears the pin, logs
+#           `preship: verified_head <sha40>`.
 #   forward (#1125; [project.<p>.merge_forward] verify = "ci") re-records
 #           `verified_head` (`verified_by = forward`) after a merge-forward that
 #           only re-applies git's own merge of the base: HEAD's first-parent path
@@ -511,7 +512,7 @@ report_sha="$(_preship_sha256 "$report" 2>/dev/null)" \
 parsed="$(preship_report_parse "$report" 2>/dev/null)" \
     || die "preship-verified-head: could not parse $report; nothing recorded"
 [[ $'\n'"$parsed"$'\n' == *$'\nclosing pass\n'* ]] \
-    || die "preship-verified-head: preship.md does not end with a PASS verdict, or a code fence hides one or quotes a FAIL verdict; nothing recorded"
+    || die "preship-verified-head: preship.md does not end with a PASS verdict, or a later line reads as another verdict, or a code fence is unclosed, hides it or quotes a FAIL verdict; nothing recorded"
 
 state_ctx_set_many "$project" "$issue_arg" str verified_head "$head" str preship_pin_head "" str verified_by preship
 log_append "$issue_dir" preship "verified_head $head"
