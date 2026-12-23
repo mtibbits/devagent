@@ -12,14 +12,16 @@
 #   * it returns FOUR values, and side-channel vars do not survive `$(...)` (Issue-282).
 # Choose the shape before writing the code — that is the pothole both issues record.
 #
-# CONTRACT: `baseline_resolve <project> <issue_dir>` sets
+# CONTRACT: `baseline_resolve <project> <issue_dir> [no-fallback]` sets
 #   BASELINE_REF         the ref that was resolved (default_baseline or the #162 override)
 #   BASELINE_SHA         its resolved commit SHA
 #   BASELINE_OVERRIDE    1 when the per-issue .devagent-baseline override supplied the ref, else 0
-#   BASELINE_SOURCE_DIR  the project's source_dir (callers use it AFTER this call —
-#                        branch.sh's worktree_root fallback is `$source_dir-wt`, #536 B1)
+#   BASELINE_SOURCE_DIR  the project's source_dir (callers use it AFTER this call)
 # and leaves CWD at the source dir (branch.sh has always depended on that `cd`;
 # preserved exactly rather than "cleaned up", so the extraction stays behavior-preserving).
+# `no-fallback` (#944) changes one outcome: where the default mode falls back to source_dir's
+# HEAD with a warning, it dies. For an issue whose recorded worktree is not source_dir, that
+# HEAD is some other work's.
 #
 # `baseline_ref_name <project> <issue_dir>` (#1122) is the no-fetch half: it sets
 #   BASELINE_REF and BASELINE_OVERRIDE (as above) and nothing else, with NO git call and
@@ -65,9 +67,10 @@ baseline_ref_name() {
 }
 
 baseline_resolve() {
-  local project="$1" issue_dir="$2"
+  local project="$1" issue_dir="$2" mode="${3:-}"
   local baseline source_dir baseline_override
   local base_remote fetch_failed fetch_err baseline_sha cause
+  case "$mode" in ''|no-fallback) ;; *) die "baseline_resolve: unknown mode '$mode'" ;; esac
 
   source_dir="$(config_get_project_field "$project" source_dir)"
   baseline_ref_name "$project" "$issue_dir"     # setter-globals; never $( … )
@@ -132,6 +135,8 @@ baseline_resolve() {
           fi
           die "default_baseline '$baseline' does not resolve though remote '$base_remote' was reached and fetched (pruned, typo'd, or deleted ref?); refusing to fall back to HEAD — fix default_baseline or restore the ref (#72)"
       fi
+      [ "$mode" != no-fallback ] \
+          || die "default_baseline '$baseline' is unresolvable and remote '$base_remote' is not configured; refusing to fall back to the HEAD of $source_dir, because the issue has its own recorded worktree (#72, #944) — configure the remote, fix default_baseline, or name a ref in $issue_dir/.devagent-baseline"
       warn "default_baseline '$baseline' unresolvable and remote '$base_remote' is not configured; falling back to HEAD ($("$DEVAGENT_GIT" rev-parse --short HEAD)) — the new branch will stack on the current checkout (#72)"
       baseline_sha="$("$DEVAGENT_GIT" rev-parse HEAD)"
   fi

@@ -617,6 +617,57 @@ _brn() {
     [ ! -e "$DEVAGENT_TMP/git.log" ]
 }
 
+# ---- #944: baseline_resolve's no-fallback mode ----
+
+# _brs [<mode>]: baseline_resolve in a fresh shell; prints REF|SHA|OVERRIDE|SOURCE_DIR|PWD.
+_brs() {
+    run bash -c 'set -euo pipefail
+        r="$1"; for l in paths io config conn-diag baseline; do . "$r/scripts/lib/$l.sh"; done
+        : "${DEVAGENT_GIT:=git}"
+        baseline_resolve "$2" "$3" ${4+"$4"}
+        printf "%s|%s|%s|%s|%s\n" "$BASELINE_REF" "$BASELINE_SHA" "$BASELINE_OVERRIDE" "$BASELINE_SOURCE_DIR" "$PWD"' \
+        _ "$DEVAGENT_ROOT" "$TEST_PROJECT" "$DEVDOC_DIR/Issue-1" "$@"
+}
+
+@test "#944 baseline_resolve no-fallback dies where the default mode uses HEAD" {
+    local head; head="$(git -C "$SOURCE_DIR" rev-parse HEAD)"
+    _brs                                                       # control: today's fallback
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"falling back to HEAD"* ]]
+    [[ "$output" == *"origin/main|$head|0|$SOURCE_DIR|"* ]]
+    _brs no-fallback
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"default_baseline 'origin/main' is unresolvable and remote 'origin' is not configured; refusing to fall back to the HEAD of $SOURCE_DIR"* ]]
+    [[ "$output" == *"$DEVDOC_DIR/Issue-1/.devagent-baseline"* ]]
+    [[ "$output" != *"falling back to HEAD"* ]]
+    [[ "$output" != *"$head"* ]]
+}
+
+@test "#944 baseline_resolve no-fallback resolves a marker and a remote ref as the default mode does" {
+    local want
+    echo main > "$DEVDOC_DIR/Issue-1/.devagent-baseline"
+    _brs; [ "$status" -eq 0 ]; want="$output"
+    [[ "$want" == "main|"*"|1|"* ]]
+    _brs no-fallback
+    [ "$status" -eq 0 ]
+    [ "$output" = "$want" ]
+    rm "$DEVDOC_DIR/Issue-1/.devagent-baseline"
+    git init -q --bare "$DEVAGENT_TMP/r.git"
+    git -C "$SOURCE_DIR" remote add origin "$DEVAGENT_TMP/r.git"
+    git -C "$SOURCE_DIR" push -q origin main
+    _brs; [ "$status" -eq 0 ]; want="$output"
+    [[ "$want" == "origin/main|"*"|0|"* ]]
+    _brs no-fallback
+    [ "$status" -eq 0 ]
+    [ "$output" = "$want" ]
+}
+
+@test "#944 baseline_resolve refuses a mode it does not know" {
+    _brs no-fallbak
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"baseline_resolve: unknown mode 'no-fallbak'"* ]]
+}
+
 # ---- #1075 an ignored file the checked-out commit tracks is refused, not overwritten ----
 
 @test "#1075 branch refuses to overwrite an ignored file the baseline tracks, and a re-run after moving it aside cuts the branch" {
