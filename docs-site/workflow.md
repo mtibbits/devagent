@@ -33,7 +33,7 @@ Rows in execution order.
 | 5  | `improve` | Plan | Fresh-context check for latent bugs, side effects, and ambiguities; more than ten bugs starts fix-and-recheck rounds (three, then the operator is asked) | A fresh reader with none of the author's assumptions looks for bugs in the plan, where they are cheapest to fix. |
 | 6  | `prune` | Plan | Move non-load-bearing items to the future-enhancements file | Moving the nice-to-haves out of the plan keeps the change small enough to review well. |
 | 7  | `tighten` | Plan | Final pre-implementation review: lock ordering, paths, and test plan | Locking the order, the files and the tests means the build follows a fixed plan, not a moving one. |
-| 8  | `branch` | Build | Create the issue branch from the configured baseline (without a worktree, a revision's re-run checks out the recorded branch) | Its own branch keeps each issue's change apart from everything else. |
+| 8  | `branch` | Build | Create the issue branch from the configured baseline (without a worktree, a revision's re-run checks out the recorded branch; with a recorded worktree, the step works in that tree) | Its own branch keeps each issue's change apart from everything else. |
 | 9  | `implement` | Build | Execute the plan task-by-task | The plan is carried out one task at a time, each with its own test plan run before the next, so each piece is checked as it lands. |
 | 10 | `quality` | Build | Review and tighten code quality on the branch | A second pass over working code catches the mess that passing tests let through. |
 | 11 | `document` | Build | Record what was actually built versus planned | Writing down what was built, and where it differs from the plan, keeps the record honest. |
@@ -49,7 +49,7 @@ Rows in execution order.
 | 21 | `updatewbs` | Learn | Update the work-breakdown structure | Updating the plan of work keeps the list of what is left true after each merge. |
 | 22 | `impact` | Learn | Measure and record the real-world impact of the merged change | Measuring what the merged change really did shows whether it solved the problem. |
 | 23 | `lessonslearned` | Learn | Extract reusable lessons from the completed issue | Writing down what went wrong feeds the next plan, so the same mistake is not made twice. |
-| 24 | `cleanup` | Learn | Restore the tree, commit the devdoc and sync it with origin, clear the active issue and the issue's entries, and say when an efficiency review is due | Restoring the tree and saving the record gives the next issue a clean start. |
+| 24 | `cleanup` | Learn | Restore the tree (left alone when the issue has its own worktree), commit the devdoc and sync it with origin, clear the active issue and the issue's entries, and say when an efficiency review is due | Restoring the tree and saving the record gives the next issue a clean start. |
 
 Every issue's `checklist.md` tracks step state with this key:
 
