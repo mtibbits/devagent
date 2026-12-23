@@ -32,7 +32,8 @@ source "$PLUGIN_ROOT/scripts/lib/question-actions.sh"
 
 POST_USAGE='post.sh <project> <issue> --kind comment --target <repo>#<n> --file <post> --review <record>'
 
-# The rule printed with each refusal id; busy and step-held pass their own.
+# The rule printed with each refusal id; busy, state and step-held pass their
+# own.
 declare -A POST_RULE=(
   [usage]="$POST_USAGE"
   [issue]='the issue has no checklist'
@@ -49,10 +50,11 @@ _refuse() {
   exit 2
 }
 
-# _target_ok <target>: 0 iff <target> is <repo>#<n> (bytes, under LC_ALL=C).
+# _target_ok <target>: 0 iff <target> is <repo>#<n>, the repo in printable
+# ASCII with no space or # (it is shown to the operator in a terminal).
 _target_ok() {
-  local LC_ALL=C
-  [[ "$1" =~ ^[^[:space:]#]+#[1-9][0-9]{0,9}$ ]]
+  local LC_ALL=C re='^[!-"$-~]+#[1-9][0-9]{0,9}$'
+  [[ "$1" =~ $re ]]
 }
 
 # _gh_repo_ok <repo>: 0 iff the GitHub verb would take <repo>: its own shape
@@ -178,31 +180,39 @@ _sidecar_write() {
 _sidecar_save() { _sidecar_write "$@" || die "cannot write $sidecar"; }
 
 # _stage: take the first free number with an exclusive create of its sidecar,
-# which writes the whole `staged` header in that one redirection; then the
-# staged copies. Sets the post's paths.
+# which writes the whole `staged` header in that one redirection. Sets the
+# post's paths. The staged copies are _copy_in's, under the marker.
 _stage() {
-  local n
+  local n rc
   mkdir -p "$posts_dir" || die "cannot create $posts_dir"
   for (( n = 1; n <= 9999; n++ )); do
     printf -v nn '%02d' "$n"
     _paths "$nn"
     [[ ! -e "$sidecar" && ! -L "$sidecar" ]] || continue
     _sidecar_lines staged "" "" ""
-    if ( set -C; printf '%s\n' "$_SC_TEXT" > "$sidecar" ) 2>/dev/null; then
-      if ! cp -- "$text_copy" "$staged_text" || ! cp -- "$review" "$staged_record"; then
-        die "cannot stage post $nn in $posts_dir"
-      fi
-      return 0
-    fi
+    rc=0
+    # 8: the file is this run's and the write failed. Any other failure is the
+    # create's: another session took the number, or nothing can be created.
+    ( set -C; { printf '%s\n' "$_SC_TEXT" || exit 8; } > "$sidecar" ) 2>/dev/null || rc=$?
+    (( rc != 0 )) || return 0
+    if (( rc == 8 )); then rm -f "$sidecar"; die "cannot write $sidecar"; fi
     [[ -e "$sidecar" || -L "$sidecar" ]] || die "cannot write $sidecar"
   done
   _refuse posts-full
 }
 
+# _copy_in: the staged copies, from the text hashed and from --review, which
+# may itself be the staged record.
+_copy_in() {
+  cat -- "$text_copy" > "$staged_text" || return 1
+  [[ "$review" -ef "$staged_record" ]] || cat -- "$review" > "$staged_record"
+}
+
 # ---- the same post (C3) -------------------------------------------------------
 # _same_post: set match to the NN of the post with this kind, target and hash
 # that decides (state order, then the lowest NN), or leave it empty. A sidecar
-# with no State, or `superseded`, never matches.
+# with no State, or `superseded`, never matches; a State this version does not
+# know matches last, and _settle refuses it.
 declare -A _RANK=([posted]=1 [posted-by-hand]=2 [dropped]=3 [held]=4 [staged]=5)
 _same_post() {
   local f n st best=99 r
@@ -212,11 +222,11 @@ _same_post() {
     [[ -f "$f" ]] || continue
     n="${f##*/}"; n="${n%%-*}"
     [[ "$n" =~ ^[0-9]{2,4}$ ]] || continue
+    [[ -r "$f" ]] || die "cannot read $f"
     # A sidecar another session is still writing has no State yet.
     st="$(stuck_header_value "$f" State)"
-    [[ -n "$st" ]] || continue
-    r="${_RANK[$st]:-}"
-    [[ -n "$r" ]] || continue
+    [[ -n "$st" && "$st" != superseded ]] || continue
+    r="${_RANK[$st]:-6}"
     [[ "$(stuck_header_value "$f" Kind)" == "$kind" \
        && "$(stuck_header_value "$f" Target)" == "$target" \
        && "$(stuck_header_value "$f" Sha256)" == "$sha" ]] || continue
@@ -233,9 +243,12 @@ _log() {
     || echo "post.sh: could not log post $nn to $checklist" >&2
 }
 
-# _say <line>: one stdout line; a closed stdout is reported where it can be.
+# _say <line>: one stdout line; a closed stdout, a pipe's included, is reported
+# where it can be and never changes the exit.
 _say() {
+  trap '' PIPE
   printf '%s\n' "$1" 2>/dev/null || echo "post.sh: could not print: $1" >&2 || true
+  trap - PIPE
 }
 
 # ---- the send (C4) -------------------------------------------------------------
@@ -313,9 +326,11 @@ _option_text() {
 # _question_text <cause>: the question file. The Impediment holds the cause and
 # the gate's detail, never a name; the Evidence names the post's text alone.
 _question_text() {
-  local token="${1%% *}" id rec=" (recommended)"
-  printf '## Question\n\nPost %s, a %s to %s, was not sent: %s. What should be done with it?\n\n' \
-    "$nn" "$kind" "$target" "$token"
+  local token="${1%% *}" id rec=" (recommended)" what
+  what="was not sent: $token"
+  [[ "$token" != post-unconfirmed ]] || what="may already be on the tracker, and no URL was recorded"
+  printf '## Question\n\nPost %s, a %s to %s, %s. What should be done with it?\n\n' \
+    "$nn" "$kind" "$target" "$what"
   printf '## Impediment\n\n'
   case "$token" in
     post-unconfirmed) printf 'The tracker may already hold this comment, and no URL was recorded: `%s`.\n\n' "$1" ;;
@@ -442,48 +457,86 @@ _ask() {
 
 # _held_again: a held post sent again (C7): nothing is sent, asked or logged.
 _held_again() {
-  local token qq qstep rec
+  local token qq qstep rec qstate
   token="$(_sc Cause)" qq="$(_sc Question)" qstep="$(_sc Step)"
   token="${token%% *}"
   [[ -n "$qq" ]] || _held_no_question "$token"
   _say "$nn held $token"
   rec="$issue_dir/questions/$qq-$qstep.md"
-  if [[ -f "$rec" && "$(stuck_header_value "$rec" Blocking)" != no ]] \
-     && [[ "$(question_state "$rec" 2>/dev/null)" == open ]]; then
+  qstate="$(question_state "$rec" 2>/dev/null)" || qstate=""
+  if [[ "$qstate" == open && "$(stuck_header_value "$rec" Blocking)" != no ]]; then
     _ask_lines "$rec" "$qstep"
     exit 3
   fi
-  echo "post.sh: issue $issue is held on question $qq" >&2
+  if [[ "$qstate" == "done" ]]; then
+    echo "post.sh: question $qq is answered; post $nn stays held until the answer is acted on (#1331)" >&2
+  else
+    echo "post.sh: issue $issue is held on question $qq" >&2
+  fi
   exit "$LEAK_HELD"
 }
 
+# _settle <state>: report a post that is not `staged`, and exit.
+_settle() {
+  case "$1" in
+    posted|posted-by-hand|dropped) _say "$nn $1 unchanged"; exit 0 ;;
+    held) _held_again ;;
+  esac
+  _refuse state "post $nn has a state this version does not know; look at $sidecar"
+}
+
 # _pending_check: a marker this post already has. Its sender alive on this
-# host is another session sending it (`busy`, nothing written); otherwise the
-# post may be on the tracker, and holds `post-unconfirmed` with no call.
+# host is another session sending it (`busy`, nothing written). Otherwise the
+# sender has ended, and it wrote the sidecar before it removed the marker: so
+# the State read after the marker is its last word. Still `staged`, with the
+# marker there, the post may be on the tracker, and holds `post-unconfirmed`
+# with no call.
 _pending_check() {
-  local k v pid="" host=""
+  local k v pid="" host="" st
   [[ -e "$pending" || -L "$pending" ]] || return 0
-  [[ -z "$(_sc Url)" ]] || return 0
   while read -r k v; do
     case "$k" in pid) pid="$v" ;; host) host="$v" ;; esac
   done < "$pending" 2>/dev/null || true
   if [[ "$host" == "$(_host)" && "$pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null; then
     _refuse busy "post $nn is being sent by process $pid on this host; wait for it to end"
   fi
+  st="$(_sc State)"
+  [[ "$st" == staged ]] || _settle "$st"
+  [[ -e "$pending" || -L "$pending" ]] || return 0
   _hold_post post-unconfirmed
 }
 
-# _send: the one call of the verb, for a staged post whose marker check passed.
+# _take_marker: create the marker, whole or not at all, never over one that is
+# there: a marker read half-written would name no live sender. 1 when it is not
+# this run's.
+_take_marker() {
+  local tmp
+  tmp="$(mktemp "$posts_dir/.pending.XXXXXX")" || return 1
+  printf 'pid %s\nhost %s\n' "$$" "$(_host)" > "$tmp" || { rm -f "$tmp"; return 1; }
+  question_publish "$tmp" "$pending"
+}
+
+# _send: the one call of the verb. Everything a send changes is changed under
+# the marker, after the State is read again: another session may have sent the
+# post since it was found.
 _send() {
-  local rc=0 out url
+  local rc=0 out url st
+  if ! _take_marker; then
+    [[ -e "$pending" || -L "$pending" ]] || die "cannot write $pending"
+    _refuse busy "another session has just started to send post $nn; wait for it to end"
+  fi
+  st="$(_sc State)" || st=""
+  [[ "$st" == staged ]] || { rm -f "$pending"; _settle "$st"; }
+  if ! _copy_in || ! { [[ "$(_sc Step)" == "$step" ]] || _sidecar_write staged; }; then
+    rm -f "$pending"
+    die "cannot stage post $nn in $posts_dir"
+  fi
   # Only a built-in backend whose script is readable is called; the verb is
   # always the plugin's own.
   if ! stage_map_builtin "$backend" || [[ ! -f "$PLUGIN_ROOT/scripts/issue/$backend.sh" \
        || ! -r "$PLUGIN_ROOT/scripts/issue/$backend.sh" ]]; then
     _hold_post cannot-run
   fi
-  ( set -C; printf 'pid %s\nhost %s\n' "$$" "$(_host)" > "$pending" ) 2>/dev/null \
-    || die "cannot write $pending"
   out="$(bash "$PLUGIN_ROOT/scripts/issue/$backend.sh" post-comment "$repo" "$num" \
     --project "$project" --issue "$issue_name" --file "$staged_text" --review "$staged_record" 2>"$errf")" || rc=$?
   cat -- "$errf" >&2 2>/dev/null || true
@@ -513,16 +566,8 @@ _same_post
 if [[ -n "$match" ]]; then
   _paths "$match"
   st="$(_sc State)"
-  case "$st" in
-    posted|posted-by-hand|dropped) _say "$nn $st unchanged"; exit 0 ;;
-    held) _held_again ;;
-    staged)
-      _pending_check
-      cp -- "$review" "$staged_record" || die "cannot copy $review"
-      [[ -e "$staged_text" ]] || cp -- "$text_copy" "$staged_text" || die "cannot copy $file"
-      [[ "$(_sc Step)" == "$step" ]] || _sidecar_save staged
-      ;;
-  esac
+  [[ "$st" == staged ]] || _settle "$st"
+  _pending_check
 else
   _step_held
   _stage

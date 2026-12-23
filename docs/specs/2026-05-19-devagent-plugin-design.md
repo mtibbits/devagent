@@ -6153,24 +6153,25 @@ absence included, is hashed unchanged. The check takes the same `--draft`.
 #### `post.sh`: a tracker comment through the gate — #927
 
 `scripts/post.sh` stages a tracker comment, sends it through `post-comment`
-without asking, turns every refusal into one operator question (§5.3), and
-never sends a text twice on its own. No step uses it until #1331, which acts
-on its answers (`--resume`) and writes the rule that steps post through it.
+without asking, turns every hold into one operator question (§5.3), and
+does not send a text twice on its own, save the first residual below. No step
+uses it until #1331, which acts on its answers (`--resume`) and writes the
+rule that steps post through it.
 
     post.sh <project> <issue> --kind comment --target <repo>#<n> --file <post> --review <record>
 
 **The door.** `--flag value` only, each flag once, no empty value; an unknown
 `--*` (`--resume` included, until #1331) or an extra positional is usage.
-`--kind` takes `comment` only (#967 adds `edit-body`). The target matches
-`^[^[:space:]#]+#[1-9][0-9]{0,9}$` under `LC_ALL=C`; for the `github` backend
-its repo part must also pass the verb's own shape (`[HOST/]OWNER/REPO`), so a
-malformed target is refused here and never becomes a hold. `<issue>` has
+`--kind` takes `comment` only (#967 adds `edit-body`). The target is
+`<repo>#<n>`, `<n>` from 1 to 10 digits with no leading 0 and `<repo>`
+printable ASCII with no space or `#`; for the `github` backend its repo part
+must also pass the verb's own shape (`[HOST/]OWNER/REPO`), so a malformed target is refused here and never becomes a hold. `<issue>` has
 `hold.sh`'s id shape. Then, in order: the trust entry check and the
 quarantine guard (`post` is in both registries); the issue's checklist, its
 `## Log` and its first open row, which is the post's step; and a readable
 regular `--file` and `--review`. A refusal is `post.sh: refused (<id>): <rule>`
 on stderr, exit 2, nothing written: `usage`, `issue`, `no-log`, `no-step`,
-`file`, `step-held`, `busy`, `posts-full`.
+`file`, `step-held`, `busy`, `state`, `posts-full`.
 
 **The record.** `<issue-dir>/posts/<NN>-<kind>.md` (the text) and
 `<NN>-<kind>.review.md` (the review record), each staged byte for byte, beside
@@ -6184,17 +6185,18 @@ never take one number. The sidecar is header lines (`question_kv`, read with
 `Kind`, `Target`, `Sha256` (`post-gate.sh hash` of the text, the value the
 gate compares), `Cause` (the token, then the gate's detail, such as
 `names-hit hits=2 lines=3,7`), `Question` and `Url`. A key with no value is
-left out; a sidecar with no `State:` is skipped. The text is copied once
-before it is hashed, so the bytes hashed are the bytes staged.
+left out; a sidecar with no `State:` is skipped, and one that cannot be read
+ends the run (exit 1, nothing sent). The text is copied once before it is
+hashed, so the bytes hashed are the bytes staged.
 
 **The same post.** Before staging, a post with the same kind, target (as
 written) and hash that is not `superseded` decides; of several, the first of
 `posted`, `posted-by-hand`, `dropped`, `held`, `staged`, then the lowest `NN`.
+A state this version does not know comes last and is refused (`state`).
 `posted`, `posted-by-hand` or `dropped` prints `<NN> <state> unchanged`, exits
-0 and writes nothing. `staged` re-copies the review record (and a missing
-text) and is sent under its number, its `Step` now the current one. `held` is
-reported again (below). While the step has a live question, a new post is
-refused staging (`step-held`, naming the post held on it, else the question):
+0 and writes nothing. `staged` is sent under its number, its `Step` now the
+current one. `held` is reported again (below). While the step has a live
+question, a new post is refused staging (`step-held`, naming the post held on it, else the question):
 a live question is the step's open blocking record, or an unanswered question
 STUCK of the step, a post's or the step's own. `hold.sh` would rewrite it.
 
@@ -6203,10 +6205,13 @@ STUCK of the step, a post's or the step's own. `hold.sh` would rewrite it.
 for the project's `issue_source.backend` when it is built in and its script is
 readable; any other backend holds `cannot-run` with no call. The write verb
 never reads `DEVAGENT_ISSUE_BACKEND_DIR`; the trust and quarantine checks read
-it as they do for every script. Before every call the marker is created
-exclusively with the sender's pid and host. A marker already there on a post
-with no `Url`: its sender alive on this host is another session sending it
-(`busy`, exit 2); otherwise the post holds `post-unconfirmed` with no call. The
+it as they do for every script. Before every call the marker is published
+whole and exclusively, with the sender's pid and host. Under it the `State` is
+read again, and a post that is no longer `staged` is reported, not sent; then
+the staged text and record are written, from the text hashed and from
+`--review`. A marker already there: its sender alive on this host, or a marker
+taken just before this run's, is another session sending the post (`busy`, exit
+2); otherwise a post still `staged` holds `post-unconfirmed` with no call. The
 verb's stderr is replayed; its exit decides:
 
 | verb exit | post | marker |
@@ -6226,7 +6231,9 @@ on stderr and never changes the exit. The log has
 **The hold.** A held post asks one question through `hold.sh`
 (`--reason "post <NN> held: <cause>"`): its `## Impediment` holds the cause
 and the gate's detail, never a name; its `## Options` are the cause's, the
-first recommended; its `## Evidence` is `posts/<NN>-<kind>.md` alone.
+first recommended; its `## Evidence` is `posts/<NN>-<kind>.md` alone. The
+question of a `post-unconfirmed` hold says that the comment may already be on
+the tracker; every other one says that it was not sent.
 
 | cause | options |
 |---|---|
@@ -6270,9 +6277,11 @@ the tracker may hold the comment: "nothing was posted" in the exit table is the
 gate's case.
 
 **Residuals (accepted).** Two sessions that stage the same text at the same
-moment send it twice; the exclusive marker covers two senders of one post
-only. The checklist log is rewritten with no lock, as by every devagent
-script, so two sessions on one issue can lose a log line: the sidecar is the
+moment stage two posts and send it twice; the marker covers two senders of one
+post only. A killed post.sh leaves its private temp directory, with a copy of
+the text, in `$TMPDIR`. A run that stages a post and loses its marker to
+another session is refused `busy` with its sidecar written. The checklist log
+is rewritten with no lock, as by every devagent script, so two sessions on one issue can lose a log line: the sidecar is the
 record of a post. A marker whose pid was reused on the same host reads as
 `busy` until that process ends. Two spellings of one target are two posts.
 An empty or oversized text fails at the tracker and holds `post-unconfirmed`.

@@ -41,6 +41,7 @@ _refused() {
     "alpha Issue-7 --kind comment --target acme/widgets ${f[*]}"
     "alpha Issue-7 --kind comment --target acme/widgets#0 ${f[*]}"
     "alpha Issue-7 --kind comment --target acme/wid#gets#7 ${f[*]}"
+    "alpha Issue-7 --kind comment --target "$'ac\033[31mme/widgets#7'" ${f[*]}"
     "alpha Issue-7 --kind comment --target acme/widgets#7 --frob x ${f[*]}"
     "alpha Issue-7 --kind comment --kind comment --target acme/widgets#7 ${f[*]}"
     "alpha Issue-7 --kind comment --target acme/widgets#7 --resume ${f[*]}"
@@ -161,15 +162,50 @@ ZEROS=0000000000000000000000000000000000000000000000000000000000000000
   [ "$status" -eq 0 ] || { echo "rc=$status: $stderr" >&2; false; }
   [ "$output" = "02 posted $POST_URL" ]
   [ "$(post_state 01 State)" = superseded ]
+  local cut
+  for cut in "rm" "truncate -s 5"; do
+    post_reset
+    _seed 01 staged
+    $cut "$D/posts/01-comment.md"
+    post_send
+    [ "$status" -eq 0 ] || { echo "$cut: rc=$status: $stderr" >&2; false; }
+    [ "$output" = "01 posted $POST_URL" ]
+    [ ! -e "$D/posts/02-comment.state" ]
+    cmp "$POST" "$D/posts/01-comment.md"
+    [ "$(post_posts)" -eq 1 ]
+  done
+  # from its own staged copies, the originals being gone
   post_reset
   _seed 01 staged
-  rm "$D/posts/01-comment.md"
+  POST="$D/posts/01-comment.md" RECORD="$D/posts/01-comment.review.md" post_send
+  [ "$output" = "01 posted $POST_URL" ] || { echo "rc=$status: $stderr" >&2; false; }
+}
+
+@test "post: the target is part of the key, and only a readable, known sidecar decides" {
   post_send
-  [ "$status" -eq 0 ] || { echo "rc=$status: $stderr" >&2; false; }
-  [ "$output" = "01 posted $POST_URL" ]
-  [ ! -e "$D/posts/02-comment.state" ]
-  cmp "$POST" "$D/posts/01-comment.md"
-  [ "$(post_posts)" -eq 1 ]
+  POST_TARGET='acme/widgets#8' post_send
+  [ "$output" = "02 posted ${POST_URL/7#/8#}" ] || { echo "rc=$status: $output $stderr" >&2; false; }
+  # a sidecar another session has just created is empty: skipped, not a crash
+  post_reset
+  mkdir -p "$D/posts"
+  : > "$D/posts/01-comment.state"
+  post_send
+  [ "$output" = "02 posted $POST_URL" ] || { echo "rc=$status: $output $stderr" >&2; false; }
+  # a state this version does not know is refused, never sent again
+  post_reset
+  _seed 01 released
+  post_send
+  _refused state
+  [ "$(pg_gh_calls)" -eq 0 ]
+  skip_on_git_bash "a file with no read permission"
+  skip_if_root
+  post_reset
+  _seed 01 posted
+  chmod a-r "$D/posts/01-comment.state"
+  post_send
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"cannot read $D/posts/01-comment.state"* ]]
+  [ "$(pg_gh_calls)" -eq 0 ]
 }
 
 @test "post: a failed log line or a closed stdout leaves the post posted" {
@@ -183,6 +219,12 @@ ZEROS=0000000000000000000000000000000000000000000000000000000000000000
     post_send
     [ "$output" = "01 posted unchanged" ]
   fi
+  # a pipe whose reader has gone
+  post_reset
+  run --separate-stderr bash -c 'set -o pipefail; { sleep 1; exec "$0" alpha Issue-7 --kind comment --target "$1" --file "$2" --review "$3"; } | :' \
+    "$POST_SH" "$POST_TARGET" "$POST" "$RECORD"
+  [ "$status" -eq 0 ] || { echo "pipe: rc=$status: $stderr" >&2; false; }
+  [ "$(post_state 01 State)" = posted ]
   skip_on_git_bash "a directory that refuses a temp file"
   skip_if_root
   post_reset
@@ -264,6 +306,8 @@ _dead_pid() { sleep 0 & local p=$!; wait "$p"; printf '%s\n' "$p"; }
   [ "$(post_state 01 Cause)" = post-unconfirmed ]
   [ -e "$D/posts/01-comment.pending" ]
   [ "$(post_posts)" -eq 1 ]
+  grep -qF 'may already be on the tracker, and no URL was recorded. What' "$D/questions/01-improve.md"
+  [ "$(grep -c 'was not sent' "$D/questions/01-improve.md")" -eq 0 ]
   # gh exits 0 with no html_url: the verb's exit 5, the same cause.
   post_reset
   echo '{"id": 1}' > "$GH_STUB_GATE_DIR/comment.json"
@@ -287,15 +331,17 @@ _dead_pid() { sleep 0 & local p=$!; wait "$p"; printf '%s\n' "$p"; }
   _tree_send
   [ "${output%%$'\n'*}" = "01 held cannot-run" ] || { echo "rc=$status: $stderr" >&2; false; }
   [ ! -e "$D/posts/01-comment.pending" ]
-  # the verb exits 9: the post stays staged and post.sh exits 9
+  # the verb exits 9: the post stays staged and post.sh exits 9. While it ran,
+  # the marker named this host and a live sender.
   post_reset
-  _stub_verb 'exit 9'
+  _stub_verb "cp '$D/posts/01-comment.pending' '$BATS_TEST_TMPDIR/seen'; kill -0 \"\$(sed -n 's/^pid //p' '$BATS_TEST_TMPDIR/seen')\" || exit 2; exit 9"
   _tree_send
   [ "$status" -eq 9 ] || { echo "rc=$status: $stderr" >&2; false; }
   [ -z "$output" ]
   [ "$(post_state 01 State)" = staged ]
   [ ! -e "$D/posts/01-comment.pending" ]
   [ "$(post_posts)" -eq 0 ]
+  grep -qxF "host $(uname -n)" "$BATS_TEST_TMPDIR/seen"
 }
 
 @test "post: a marker with no URL is never sent again" {
@@ -315,16 +361,65 @@ _dead_pid() { sleep 0 & local p=$!; wait "$p"; printf '%s\n' "$p"; }
   printf 'pid %s\nhost %s\n' "$live" "$(uname -n)" > "$D/posts/01-comment.pending"
   before="$(_snap)"
   post_send
-  kill "$live" 2>/dev/null || true
   _refused busy
   [[ "$stderr" == *"post 01"* ]]
   [ "$(_snap)" = "$before" ]
   [ "$(pg_gh_calls)" -eq 0 ]
+  # a pid of another host says nothing about this one's
+  printf 'pid %s\nhost %s\n' "$live" "not-$(uname -n)" > "$D/posts/01-comment.pending"
+  post_send
+  kill "$live" 2>/dev/null || true
+  [ "${output%%$'\n'*}" = "01 held post-unconfirmed" ] || { echo "rc=$status: $stderr" >&2; false; }
+  post_reset
+  _seed 01 staged
   # the same marker with a dead pid holds
   printf 'pid %s\nhost %s\n' "$(_dead_pid)" "$(uname -n)" > "$D/posts/01-comment.pending"
   post_send
   [ "${output%%$'\n'*}" = "01 held post-unconfirmed" ] || { echo "rc=$status: $stderr" >&2; false; }
   [ "$(pg_gh_calls)" -eq 0 ]
+}
+
+# _shim <command> <body>: a wrapper of <command>, first on PATH in SHIM, that
+# runs <body> and then the command. ${@: -1} is the target of an ln or mv.
+_shim() {
+  SHIM="$BATS_TEST_TMPDIR/shim-$1"
+  mkdir -p "$SHIM"
+  printf '%s\n' '#!/usr/bin/env bash' "$2" "exec \"$(command -v "$1")\" \"\$@\"" > "$SHIM/$1"
+  chmod +x "$SHIM/$1"
+}
+
+@test "post: a post sent by another session just before the marker is not sent again" {
+  # the other session's last writes land after this run read `staged`
+  _seed 01 staged
+  sed "s|^State:.*|State:       posted|; \$a Url:         $POST_URL" "$D/posts/01-comment.state" > "$BATS_TEST_TMPDIR/posted.state"
+  _shim ln "[[ \"\${@: -1}\" != *.pending ]] || cp '$BATS_TEST_TMPDIR/posted.state' '$D/posts/01-comment.state'"
+  PATH="$SHIM:$PATH" post_send
+  [ "$status" -eq 0 ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "$output" = "01 posted unchanged" ]
+  [ "$(pg_gh_calls)" -eq 0 ]
+  [ "$(post_state 01 Url)" = "$POST_URL" ]
+  [ ! -e "$D/posts/01-comment.pending" ]
+  # the other session takes the marker first: busy, and its marker stays
+  post_reset
+  _seed 01 staged
+  _shim ln "[[ \"\${@: -1}\" != *.pending ]] || echo theirs > '$D/posts/01-comment.pending'"
+  PATH="$SHIM:$PATH" post_send
+  _refused busy
+  [ "$(cat "$D/posts/01-comment.pending")" = theirs ]
+  [ "$(pg_gh_calls)" -eq 0 ]
+}
+
+@test "post: a posted comment whose record cannot be written is never sent again" {
+  _shim mv "if [[ \"\${@: -1}\" == *-comment.state && -e '$GH_STUB_GATE_DIR/comment.posts' ]]; then exit 1; fi"
+  PATH="$SHIM:$PATH" post_send
+  [ "$status" -eq 1 ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ -z "$output" ]
+  [[ "$stderr" == *"post 01 was posted at $POST_URL"* ]]
+  [ -e "$D/posts/01-comment.pending" ]
+  [ "$(post_state 01 State)" = staged ]
+  post_send
+  [ "${output%%$'\n'*}" = "01 held post-unconfirmed" ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "$(post_posts)" -eq 1 ]
 }
 
 @test "post: the gate's lines reach the log and no name does" {
@@ -445,7 +540,8 @@ _crash() {
     "if [ -e \"$GH_STUB_GATE_DIR/comment.posts\" ]; then kill -9 \"\$(cat \"$BATS_TEST_TMPDIR/post.pid\")\"; fi" \
     'exit "$rc"' > "$w/gh"
   chmod +x "$w/gh"
-  run --separate-stderr env PATH="$w:$PATH" bash -c 'echo "$$" > "$0"; exec "$@"' \
+  # TMPDIR: a killed post.sh leaves its private directory behind.
+  run --separate-stderr env PATH="$w:$PATH" TMPDIR="$BATS_TEST_TMPDIR" bash -c 'echo "$$" > "$0"; exec "$@"' \
     "$BATS_TEST_TMPDIR/post.pid" "$POST_SH" alpha Issue-7 --kind comment --target "$POST_TARGET" \
     --file "$POST" --review "$RECORD"
   [ "$status" -eq 137 ] || { echo "crash: rc=$status: $stderr" >&2; return 1; }
@@ -537,6 +633,7 @@ ASK: $D/questions/01-improve.md
   post_send
   [ "$status" -eq "$(pg_held)" ] || { echo "rc=$status: $stderr" >&2; false; }
   [ "$output" = "01 held names-hit" ]
+  [[ "$stderr" == *"question 01 is answered"* ]]
   [ "$(post_posts)" -eq 0 ]
   # unattended
   post_reset
@@ -611,12 +708,16 @@ ASK: $D/questions/01-improve.md
   [ "$(post_state 01 Cause)" = "names-hit hits=1 lines=1" ]
 }
 
-# _writer: post.sh's sidecar writer, its two functions taken from the script
-# as written (post.sh runs on load, so it is not sourced whole).
+# _writer: post.sh's sidecar writers, their functions taken from the script as
+# written (post.sh runs on load, so it is not sourced whole).
 _writer() {
+  local fn
   _lib
-  eval "$(sed -n '/^_sidecar_lines() {$/,/^}$/p' "$POST_SH")"
-  eval "$(sed -n '/^_sidecar_write() {$/,/^}$/p' "$POST_SH")"
+  . "$PLUGIN_ROOT/scripts/lib/io.sh"
+  for fn in _refuse _paths _sidecar_lines _sidecar_write _stage; do
+    eval "$(sed -n "/^$fn() {\$/,/^}\$/p" "$POST_SH")"
+  done
+  declare -gA POST_RULE=([posts-full]=full)
   step=improve kind=comment target="$POST_TARGET" sha="$ZEROS"
   posts_dir="$D/posts" sidecar="$D/posts/01-comment.state"
   mkdir -p "$posts_dir"
@@ -634,6 +735,12 @@ _writer() {
   [ "$rc" -ne 0 ] || { echo "a failed write returned 0" >&2; false; }
   [ "$(cat "$sidecar")" = "$before" ]
   [ "$(post_state 01 State)" = staged ]
+  # staging: the number is given back, and no other is tried
+  rm "$sidecar"
+  rc=0
+  ( trap '' XFSZ; ulimit -f 0; _stage ) 2>/dev/null || rc=$?
+  [ "$rc" -eq 1 ] || { echo "a failed stage returned $rc" >&2; false; }
+  [ -z "$(ls -A "$posts_dir")" ]
 }
 
 @test "post: a staged post that holds over the step's live question writes no question" {
