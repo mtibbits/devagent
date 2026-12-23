@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 
 load 'lib/bats-helpers'
+. "${BATS_TEST_DIRNAME}/lib/printed-command.bash"
 
 setup() {
   setup_tmp_devagent_home
@@ -232,8 +233,7 @@ CTX
   [ "$status" -eq 0 ]
   [[ "$output" == *"WARNING"*"$dead"* ]]
   [[ "$output" != *"or re-run /devagent:branch before"* ]]
-  local cmd; cmd="$(grep -oE "git -C '[^']*' worktree add[^;]*" <<<"$output")"
-  bash -c "$cmd"
+  run_printed "$output" "git -C '[^']*' worktree add[^;]*"
   [ "$(git -C "$dead" symbolic-ref --short HEAD)" = fix/676-foo ]
 }
 

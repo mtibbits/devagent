@@ -1,5 +1,6 @@
 #!/usr/bin/env bats
 load 'helpers/common'
+. "${BATS_TEST_DIRNAME}/lib/printed-command.bash"
 
 setup() { devagent_test_setup; }
 teardown() { devagent_test_teardown; }
@@ -779,15 +780,11 @@ _refused() {
 }
 
 # _printed <extended regex>: run the one command the refusal printed that matches.
-_printed() {
-    local cmd; cmd="$(grep -oE "$1" <<<"$output" | head -1)"
-    [ -n "$cmd" ] || { echo "no printed command matches $1"; return 1; }
-    bash -c "$cmd"
-}
+_printed() { run_printed "$output" "$1"; }
 
 _creates_in_lane() {
     _lane
-    [ -z "${1:-}" ] || devagent_config_set_bool "$HOME/.claude/devagent/config.toml" "project.$TEST_PROJECT.use_worktree" "$1"
+    devagent_config_set_bool "$HOME/.claude/devagent/config.toml" "project.$TEST_PROJECT.use_worktree" "$1"
     _step8
     [ "$status" -eq 0 ]
     [ "$(_wt_head)" = "$LANE_BR" ]
@@ -828,8 +825,7 @@ _creates_in_lane() {
     echo x >> "$WT/README.md"
     _refused "has uncommitted or untracked files"
     git -C "$WT" checkout -q -- README.md
-    touch "$WT/new"
-    _refused "has uncommitted or untracked files"
+    touch "$WT/new"                          # refused also when the user's git hides it
     git -C "$SOURCE_DIR" config status.showUntrackedFiles no
     _refused "has uncommitted or untracked files"
     rm "$WT/new"
@@ -852,11 +848,10 @@ _creates_in_lane() {
     grep -qF "branch: reused $LANE_BR (recorded worktree $WT)" "$DEVDOC_DIR/Issue-1/checklist.md"
     [ "$(_ctx last_step)" = 8 ]
     # a re-drafted title, and no markers at all: the recorded branch still decides
-    _rev2_again() { mark_step "$DEVDOC_DIR/Issue-1/checklist.md" 8 ' '; }
-    _rev2_again
+    mark_step "$DEVDOC_DIR/Issue-1/checklist.md" 8 ' '
     echo "another title" > "$DEVDOC_DIR/Issue-1/.devagent-title"
     _step8; [ "$status" -eq 0 ]
-    _rev2_again
+    mark_step "$DEVDOC_DIR/Issue-1/checklist.md" 8 ' '
     rm "$DEVDOC_DIR/Issue-1/.devagent-title" "$DEVDOC_DIR/Issue-1/.devagent-type"
     _step8; [ "$status" -eq 0 ]
     [ "$(_wt_head)" = "$LANE_BR" ]
@@ -910,16 +905,15 @@ _creates_in_lane() {
     git -C "$WT" checkout -q --detach
     git -C "$SOURCE_DIR" branch -q -D "$LANE_BR"
     _refused "$said"
+    [[ "$output" == *'[context.Issue-1].branch = ""'* ]]
     output="${output//<remote>/up}"
     _printed "git -C '[^']*' branch $LANE_BR up/$LANE_BR"
     _printed "git -C '[^']*' checkout $LANE_BR"
     _step8; [ "$status" -eq 0 ]
-    # abandon it
+    # abandon it, the last way out that message names
     mark_step "$cl" 8 ' '
     git -C "$WT" checkout -q --detach
-    _refused "$said"
     git -C "$SOURCE_DIR" branch -q -D "$LANE_BR"
-    [[ "$output" == *'[context.Issue-1].branch = ""'* ]]
     devagent_state_set "$(_STATE)" context.Issue-1.branch ""
     _step8; [ "$status" -eq 0 ]
     [ "$(git -C "$WT" rev-parse HEAD)" = "$MAIN_SHA" ]

@@ -160,7 +160,8 @@ wt_rc=0
 recorded_wt="$(worktree_recorded "$project" "$issue_arg")" || wt_rc=$?
 case "$wt_rc" in
     0)
-        src_on="$(worktree_git "$source_dir" symbolic-ref --quiet --short HEAD 2>/dev/null)" || src_on="a detached HEAD"
+        src_on="$(worktree_head_branch "$source_dir" 2>/dev/null)" || src_on="an unreadable HEAD"
+        src_on="${src_on:-a detached HEAD}"
         listed_rc=0; worktree_listed "$source_dir" "$recorded_wt" || listed_rc=$?
         if [ "$listed_rc" -eq 0 ]; then
             # No --force: git's refusal of a dirty tree protects unsaved work.

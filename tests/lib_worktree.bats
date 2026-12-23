@@ -3,6 +3,7 @@
 # The tests that need Windows git's own porcelain are in lib_worktree_gitbash.bats, which
 # carries the gitbash tag; this file does not.
 load 'helpers/common'
+. "${BATS_TEST_DIRNAME}/lib/printed-command.bash"
 
 setup() {
     devagent_test_setup
@@ -29,14 +30,7 @@ _remedy() { REMEDY="$(worktree_dead_remedy "$TEST_PROJECT" Issue-1 "$WT")"; echo
 
 # _run_printed <extended regex>: run the one printed command that matches it (up to the
 # clause separator), with <remote> filled in.
-_run_printed() {
-    local cmd
-    cmd="$(grep -oE "$1" <<<"$REMEDY" | head -1)"
-    [ -n "$cmd" ] || { echo "no printed command matches: $1"; return 1; }
-    cmd="${cmd//<remote>/origin}"
-    echo "running: $cmd"
-    bash -c "$cmd"
-}
+_run_printed() { run_printed "${REMEDY//<remote>/origin}" "$1"; }
 ADD_RE="git -C '[^']*' worktree add[^;]*"
 REMOVE_RE="git -C '[^']*' worktree remove '[^']*'"
 
@@ -243,6 +237,20 @@ _both() {
     [ "$listed" -eq 0 ]
 }
 
+@test "#944 head_branch: a branch, also beside a same-named tag; empty when detached; rc 2 when unreadable" {
+    _mk_wt
+    run worktree_head_branch "$WT"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+    git -C "$WT" checkout -q -b feat/x
+    git -C "$WT" tag feat/x
+    run worktree_head_branch "$WT"
+    [ "$status" -eq 0 ]
+    [ "$output" = feat/x ]
+    run worktree_head_branch "$DEVAGENT_TMP/nowhere"
+    [ "$status" -eq 2 ]
+}
+
 @test "#944 a failing worktree list is rc 2, and not live" {
     _mk_wt
     cat > "$DEVAGENT_TMP/fakegit" <<'SH'
@@ -310,7 +318,7 @@ SH
     git -C "$SOURCE_DIR" push -q origin fix/1-x
     git -C "$SOURCE_DIR" branch -q -D fix/1-x
     _remedy
-    _run_printed "git -C '[^']*' branch fix/1-x <remote>/fix/1-x"
+    _run_printed "git -C '[^']*' branch fix/1-x origin/fix/1-x"
     _run_printed "$ADD_RE"
     _live "$WT"; [ "$LIVE_RC" -eq 0 ]
 }

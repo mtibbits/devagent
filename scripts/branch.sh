@@ -82,15 +82,16 @@ _warn_markers_not_applied() {
     fi
 }
 
-# _finish_reused <branch> <where> [<type key value>...]: the end of every run that cuts no
-# branch. Writes the step pointer (and any extra state), marks the row, and exits 0.
-_finish_reused() {
-    local on="$1" where="$2"; shift 2
+# _finish <branch> <log text> [<type key value>...]: the end of every run. Writes the step
+# pointer and any extra state in one transaction, so a concurrent session never sees this
+# issue's branch beside another's baseline_sha (#96); marks the row, and exits 0.
+_finish() {
+    local on="$1" text="$2"; shift 2
     state_ctx_set_many "$project" "$issue_arg" "$@" \
       str last_step      "$self_num" \
       str last_step_name "branch"
     checklist_mark_by_name "$issue_dir/checklist.md" branch x
-    log_append "$issue_dir" branch "reused $on ($where)${NOTE:+ — $NOTE}"
+    log_append "$issue_dir" branch "$text${NOTE:+ — $NOTE}"
     echo "$on"
     checklist_print_next_hint "$issue_dir/checklist.md"
     exit 0
@@ -133,7 +134,7 @@ if [ "$reuse" = true ]; then
     # an ignored file the branch tracks (#1075).
     "$DEVAGENT_GIT" checkout --no-overwrite-ignore --no-guess "$recorded_branch" -- >&2 \
         || checkout_refused $?
-    _finish_reused "$recorded_branch" recorded
+    _finish "$recorded_branch" "reused $recorded_branch (recorded)"
 fi
 
 # #944: with a recorded worktree, step 8 acts in that tree whatever use_worktree says, and
@@ -148,7 +149,7 @@ _wt_decide() {
         case "$baseline_sha" in ''|null|'""')
             warn "$wt_is on branch '$expected', but no baseline_sha is recorded and later steps need one; compute it with: bash $DEVAGENT_ROOT/scripts/rebaseline.sh $project $issue_arg" ;;
         esac
-        _finish_reused "$expected" "recorded worktree $recorded_wt" str branch "$expected"
+        _finish "$expected" "reused $expected (recorded worktree $recorded_wt)" str branch "$expected"
     elif [ -n "$wt_head" ]; then
         die "$wt_is on branch '$wt_head', not the issue branch '$expected'; refusing to switch it (#944) — if nothing else uses that tree, run: git -C '$recorded_wt' checkout ${recorded_branch:---detach}, then re-run"
     elif [ -n "$recorded_branch" ]; then
@@ -166,14 +167,8 @@ if [ -n "$recorded_wt" ]; then
         || die "could not read the state of recorded worktree '$recorded_wt' for $issue_arg (git status failed); refusing to guess"
     [ -z "$wt_dirty" ] \
         || die "recorded worktree '$recorded_wt' for $issue_arg has uncommitted or untracked files; refusing to branch over them (#944). They may be the operator's: do not delete or overwrite them. Commit or move them (git -C '$recorded_wt' status lists them), then re-run"
-    # The full ref, stripped by hand: --short prints heads/<b> when a tag shares the name.
-    rc=0
-    wt_head="$(worktree_git "$recorded_wt" symbolic-ref --quiet HEAD)" || rc=$?
-    case "$rc:$wt_head" in
-        0:refs/heads/?*) wt_head="${wt_head#refs/heads/}" ;;
-        1:)              wt_head="" ;;
-        *) die "could not read which branch recorded worktree '$recorded_wt' for $issue_arg is on (git symbolic-ref exited $rc); refusing to guess" ;;
-    esac
+    wt_head="$(worktree_head_branch "$recorded_wt")" \
+        || die "could not read which branch recorded worktree '$recorded_wt' for $issue_arg is on; refusing to guess"
     # A recorded branch settles it here: a revision needs no type or title marker.
     [ -z "$recorded_branch" ] || _wt_decide "$recorded_branch"
 fi
@@ -221,7 +216,7 @@ if [ -n "$recorded_wt" ]; then
     worktree_dir="$recorded_wt"
     # A separate clone does not share source_dir's objects, and the baseline was just
     # fetched there. This brings the commit over and moves no ref in the clone.
-    if ! worktree_git "$worktree_dir" cat-file -e "$baseline_sha^{commit}" 2>/dev/null; then
+    if [ "$WORKTREE_KIND" = clone ] && ! worktree_git "$worktree_dir" cat-file -e "$baseline_sha^{commit}" 2>/dev/null; then
         worktree_git "$worktree_dir" fetch --quiet --no-tags --no-write-fetch-head "$source_dir" "$baseline_sha" \
             || die "the baseline commit $baseline_sha is not in the clone '$worktree_dir' and could not be fetched from $source_dir; run git -C '$worktree_dir' fetch, then re-run"
     fi
@@ -237,16 +232,7 @@ else
         || checkout_refused $?
 fi
 
-# #96: one atomic transaction — a concurrent session can no longer observe
-# branch from this issue paired with baseline_sha from another.
-state_ctx_set_many "$project" "$issue_arg" \
+_finish "$branch" "created $branch from $baseline$([ "$baseline_override" -eq 1 ] && printf ' (per-issue override)') ($baseline_sha)" \
   str branch         "$branch" \
   str baseline_sha   "$baseline_sha" \
-  str worktree_path  "$worktree_dir" \
-  str last_step      "$self_num" \
-  str last_step_name "branch"
-
-checklist_mark_by_name "$issue_dir/checklist.md" branch x
-log_append "$issue_dir" branch "created $branch from $baseline$([ "$baseline_override" -eq 1 ] && printf ' (per-issue override)') ($baseline_sha)${NOTE:+ — $NOTE}"
-echo "$branch"
-checklist_print_next_hint "$issue_dir/checklist.md"
+  str worktree_path  "$worktree_dir"

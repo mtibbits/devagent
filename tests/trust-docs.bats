@@ -419,24 +419,6 @@ _first_col() {
     on { exit }'
 }
 
-# _cl_entry <want>…: stdin changelog text → every entry (from its `- **` line
-# up to the next entry or heading) that holds each <want>, a fixed string,
-# wherever the entry wraps.
-_cl_entry() {
-  _CW="$(printf '%s\n' "$@")" awk '
-    function flush(   flat, i, n, w, ok) {
-      if (block == "") return
-      flat = block; gsub(/[ \n]+/, " ", flat)
-      n = split(ENVIRON["_CW"], w, "\n"); ok = 1
-      for (i = 1; i <= n; i++) if (w[i] != "" && !index(flat, w[i])) ok = 0
-      if (ok) printf "%s", block
-      block = ""
-    }
-    /^- \*\*/ || /^## / { flush(); on = /^- \*\*/ }
-    on { block = block $0 "\n" }
-    END { flush() }'
-}
-
 # _prov_rules: the five rule names, one per line, in the order the detail
 # grammar (refusals.sh, sourced by the caller) names them.
 _prov_rules() {

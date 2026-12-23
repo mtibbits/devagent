@@ -2,6 +2,7 @@
 load 'helpers/common'
 load 'helpers/devdoc-repo'
 load 'helpers/devdoc-sync'
+. "${BATS_TEST_DIRNAME}/lib/printed-command.bash"
 
 setup() {
     devagent_test_setup
@@ -1656,9 +1657,8 @@ _left_alone() {
     [[ "$output" == *"Worktree: $WT."* ]]
     assert_step "$CL" 23 x cleanup
     ! grep -q '^\[context\.Issue-1\]' "$(_state_file)" || false
-    local cmd; cmd="$(grep -oE "git -C '[^']*' worktree remove '[^']*'" <<<"$output")"
     [ -d "$WT" ]
-    bash -c "$cmd"
+    run_printed "$output" "git -C '[^']*' worktree remove '[^']*'"
     [ ! -e "$WT" ]
 }
 
@@ -1668,7 +1668,7 @@ _left_alone() {
     _close
     [ "$status" -eq 0 ]
     _left_alone "$WT"
-    bash -c "$(grep -oE "git -C '[^']*' worktree remove '[^']*'" <<<"$output")"
+    run_printed "$output" "git -C '[^']*' worktree remove '[^']*'"
     [ "$(git -C "$SOURCE_DIR" worktree list | wc -l)" -eq 1 ]
 }
 

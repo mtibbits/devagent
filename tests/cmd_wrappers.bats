@@ -472,25 +472,24 @@ S
 
 @test "#944 the branch and cleanup docs and the changelog state the recorded-worktree rules" {
   . "$BATS_TEST_DIRNAME/lib/changelog-text.bash"
-  local root="$BATS_TEST_DIRNAME/.." br cl log brk p
-  br="$(tr -s ' \n' ' ' < "$CMD_DIR/branch.md")"
-  cl="$(tr -s ' \n' ' ' < "$CMD_DIR/cleanup.md")"
-  log="$(changelog_text "$root" | awk '/^- \*\*/{f=0} /^- \*\*.*\(#944\)\.\*\*/{f=1} f' | tr -s ' \n' ' ')"
+  . "$BATS_TEST_DIRNAME/lib/rounds-docs.bash"
+  local br cl all log
+  br="$(_flat "$CMD_DIR/branch.md")"
+  cl="$(_flat "$CMD_DIR/cleanup.md")"
+  all="$(changelog_text "$BATS_TEST_DIRNAME/..")"
+  log="$(_cl_entry '(#944).**' <<<"$all")"
   # The five places where the rule departs from the issue's wording (operator, 2026-12-22).
-  for p in "that is \`source_dir\` itself counts as not recorded" \
-           "a separate clone counts when" \
-           "the expected branch is the recorded one" \
-           "a detached worktree with a recorded branch is refused" \
-           "only remedies that work in the state found"; do
-    grep -qF -- "$p" <<<"$br" || { echo "branch.md lacks: $p"; return 1; }
-    grep -qF -- "$p" <<<"$log" || { echo "the #944 changelog entries lack: $p"; return 1; }
-  done
-  grep -qF "that is \`source_dir\` itself counts as not recorded" <<<"$cl"
-  grep -qF 'source tree not restored (recorded worktree <path>); devdoc commit and state GC follow' <<<"$cl"
-  grep -qF 'It never falls back to `HEAD`' <<<"$br"
-  brk="$(changelog_text "$root" | grep -cE '^- \*\*Changed \(breaking\): .*\(#944\)\.\*\*')"
-  [ "$brk" -eq 1 ]
-  changelog_text "$root" | grep -qE '^- \*\*Changed: .*\(#944\)\.\*\*'
-  run grep -F "keep today's behaviour on a re-run (#944)" <<<"$br"
-  [ "$status" -eq 1 ]
+  local -a rules=(
+    "that is \`source_dir\` itself counts as not recorded"
+    "a separate clone counts when"
+    "the expected branch is the recorded one"
+    "a detached worktree with a recorded branch is refused"
+    "only remedies that work in the state found")
+  _in branch.md "$br" "${rules[@]}" 'It never falls back to `HEAD`'
+  _in "the #944 changelog entries" "$(_flat <<<"$log")" "${rules[@]}"
+  _in cleanup.md "$cl" "${rules[0]}" \
+    'source tree not restored (recorded worktree <path>); devdoc commit and state GC follow'
+  [ "$(grep -c '^- \*\*Changed (breaking): ' <<<"$log")" -eq 1 ]
+  [ "$(grep -c '^- \*\*Changed: ' <<<"$log")" -eq 1 ]
+  [[ "$br" != *"keep today's behaviour on a re-run (#944)"* ]]
 }

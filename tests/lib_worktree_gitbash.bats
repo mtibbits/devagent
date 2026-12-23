@@ -6,6 +6,7 @@
 # Paths are recorded as git prints them: a deleted path recorded through an MSYS mount
 # (/tmp/...) does not match git's C:/... entry (a documented limit).
 load 'helpers/common'
+. "${BATS_TEST_DIRNAME}/lib/printed-command.bash"
 
 setup() {
     devagent_test_setup
@@ -30,20 +31,17 @@ _spellings() {
 @test "#944 real porcelain: a worktree is listed and live in every spelling" {
     local p
     while IFS= read -r p; do
-        worktree_listed "$SOURCE_DIR" "$p" || { echo "not listed: $p"; return 1; }
         worktree_live "$SOURCE_DIR" "$p" || { echo "not live: $p ($WORKTREE_WHY)"; return 1; }
-        [ "$WORKTREE_KIND" = linked ]
+        [ "$WORKTREE_KIND" = linked ] || { echo "not listed: $p"; return 1; }
     done < <(_spellings "$WT")
 }
 
 @test "#944 real porcelain: a deleted worktree is still listed, and the printed restore works" {
     rm -rf "$DEVAGENT_TMP/wt"
-    local p remedy cmd
+    local p
     while IFS= read -r p; do
         worktree_listed "$SOURCE_DIR" "$p" || { echo "not listed: $p"; return 1; }
     done < <(_spellings "$WT")
-    remedy="$(worktree_dead_remedy "$TEST_PROJECT" Issue-1 "$WT")"
-    cmd="$(grep -oE "git -C '[^']*' worktree add -f [^;]*" <<<"$remedy")"
-    bash -c "$cmd"
+    run_printed "$(worktree_dead_remedy "$TEST_PROJECT" Issue-1 "$WT")" "git -C '[^']*' worktree add -f [^;]*"
     worktree_live "$SOURCE_DIR" "$WT"
 }

@@ -136,7 +136,7 @@ baseline_resolve() {
           die "default_baseline '$baseline' does not resolve though remote '$base_remote' was reached and fetched (pruned, typo'd, or deleted ref?); refusing to fall back to HEAD — fix default_baseline or restore the ref (#72)"
       fi
       [ "$mode" != no-fallback ] \
-          || die "default_baseline '$baseline' is unresolvable and remote '$base_remote' is not configured; refusing to fall back to the HEAD of $source_dir, because the issue has its own recorded worktree (#72, #944) — configure the remote, fix default_baseline, or name a ref in $issue_dir/.devagent-baseline"
+          || die "default_baseline '$baseline' is unresolvable and remote '$base_remote' is not configured; refusing to fall back to the HEAD of $source_dir, whose checkout is not this issue's (#72, #944) — configure the remote, fix default_baseline, or name a ref in $issue_dir/.devagent-baseline"
       warn "default_baseline '$baseline' unresolvable and remote '$base_remote' is not configured; falling back to HEAD ($("$DEVAGENT_GIT" rev-parse --short HEAD)) — the new branch will stack on the current checkout (#72)"
       baseline_sha="$("$DEVAGENT_GIT" rev-parse HEAD)"
   fi
