@@ -1624,6 +1624,8 @@ these four lines in this order and spacing. An optional `Kind:` line comes
 first (the question STUCK's, #962; `checklist-stuck.sh --kind`, #972), and an
 optional body follows the header after exactly one blank line (the question
 STUCK's sections; `checklist-stuck.sh --body-file`, #972).
+`checklist-stuck.sh --unattended-only` (#1339) writes a STUCK only when
+`devagent_unattended` holds (§7.3); without the marker it writes nothing and exits 0.
 `Last good:` is the nearest earlier `[x]` step as `<N> <name>`, or `(none)`
 when there is none. The walk goes down by step number and reads each number
 from the active revision block when it is there, else from its first row in the
@@ -2711,7 +2713,8 @@ The answer command (#964) refuses to run in a marked session, with or
 without `--in-session`; a grant (#965, §7.6) is written only by the answer
 command, so never in a marked session. The other readers: the watchdog
 watches only marked sessions (#932), and the leak gate's re-record command
-(#966, §9.1) refuses to run in one. Whether a line is written does not depend on the marker unless a
+(#966, §9.1) refuses to run in one, and `checklist-stuck.sh --unattended-only`
+(#1339, §5.3) writes a STUCK only in one. Whether a line is written does not depend on the marker unless a
 writer says so: the hold writes a `hold` line in an unattended session, and in
 an interactive one only when it falls back to holding (`--no-ask`, or an ask
 that could not be shown or got no answer); notify-only questions, capture
