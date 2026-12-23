@@ -5,7 +5,7 @@ load 'lib/rounds-docs'
 
 setup() {
   HARNESS="$BATS_TEST_DIRNAME/lib/skill-fixture-check.sh"
-  SKILL="$BATS_TEST_DIRNAME/../skills/core-tighten"
+  SKILL="$R/skills/core-tighten"
   FIXT="$BATS_TEST_DIRNAME/fixtures/issue-tighten"
 }
 

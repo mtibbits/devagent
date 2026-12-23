@@ -100,7 +100,7 @@ _q_rows() {
 _q_doc() { _block "$R/commands/$1.md" "$2" > "$3"; }
 
 @test "#1339 each documented question has its options, the first recommended, and its Evidence line" {
-  local row step marker ids ev got f="$BATS_TEST_TMPDIR/q.md" n=0
+  local step marker ids ev got f="$BATS_TEST_TMPDIR/q.md" n=0
   while IFS='|' read -r step marker ids ev; do
     n=$((n + 1))
     _q_doc "$step" "$marker" "$f"
@@ -124,7 +124,7 @@ _at() {
   _toy
   rm -f "$CK"
   "$S/checklist-init.sh" --project toy "$D" > /dev/null
-  local n row num
+  local n num
   n="$(sed -nE "s/^- \[.\] +([0-9]+)\. $1\$/\1/p" "$CK")"
   [ -n "$n" ]
   while read -r num; do
