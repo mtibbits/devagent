@@ -545,8 +545,8 @@ REAL_SHAPES = [
     ("where", "beta", ("alpha", "Issue-4")),
     ("sync", "beta", ("alpha", "Issue-4")),
     ("park", "beta Issue-8", ("beta", "Issue-8")),
-    ("park", "beta 8", ("alpha", "Issue-4")),             # a bare number is not ISSUE_TOKEN (deferred)
-    ("resume", "beta 8", ("alpha", "Issue-4")),
+    ("park", "beta 8", ("beta", "Issue-8")),              # a bare number in the grammar's issue slot (#1053)
+    ("resume", "beta 8", ("beta", "Issue-8")),
     ("unstuck", "beta 8", ("alpha", "Issue-4")),
     ("wbs", "update beta", ("alpha", "Issue-4")),         # a known project only as a later argument
     ("ship", "", ("alpha", "Issue-4")),
@@ -570,6 +570,92 @@ def test_real_typed_shapes(tmp_path, cmd, args, expected):
         assert set(rows) == {prior, expected}
         assert _calls(rows, prior) == 1
         assert _calls(rows, expected) == 1
+
+
+# --- Issue-1053: bare issue numbers and --project= ---------------------------
+
+KNOWN_1053 = {"devagent", "gantry"}
+PRIOR_1053 = ("p0", "Issue-1")
+
+
+def _pair_after(name, args):
+    """The pair after a typed command, from the current pair (p0, Issue-1)."""
+    args = tuple(args.split()) if isinstance(args, str) else args
+    return cr._typed_pair(name, args, PRIOR_1053, "s0", KNOWN_1053)[0]
+
+
+@pytest.mark.parametrize("name,args,expected", [
+    ("resume", "devagent 700", ("devagent", "Issue-700")),
+    ("switch", "devagent 700", ("devagent", "Issue-700")),
+    ("resume", "devagent 249 --fork", ("devagent", "Issue-249")),      # as pull reads it; fork ids are #891
+    ("history", "--project devagent 700", ("devagent", "Issue-700")),
+    ("history", "--project=devagent 700", ("devagent", "Issue-700")),
+    ("history", "700 --project devagent", ("devagent", "Issue-700")),
+    ("draft", "devagent 42 like Issue-40", ("devagent", "Issue-42")),  # the slot beats a later token
+    ("draft", "devagent 1053 read --project=NAME", ("devagent", "Issue-1053")),
+    ("park", "devagent 8 --reason waiting on --project=x", ("devagent", "Issue-8")),
+    ("draft", "devagent Issue-42 support --project=gantry", ("devagent", "Issue-42")),
+    ("resume", "zz 700", (NP, "Issue-700")),
+    ("draft", "700", (NP, "Issue-700")),
+    # Must not trip: no issue slot there, note text, or a command outside the table.
+    ("resume", "700", PRIOR_1053),
+    ("draft", "zz 700", PRIOR_1053),
+    ("draft", "devagent -- 42 fail", PRIOR_1053),
+    ("draft", "devagent fix 42", PRIOR_1053),
+    ("draft", "devagent \u0664\u0662", PRIOR_1053),                    # digits, but not ASCII ones
+    ("park", "devagent --reason 42", PRIOR_1053),
+    ("where", "devagent 7", PRIOR_1053),
+    ("stuck", "devagent 42", PRIOR_1053),
+    ("answer", "devagent 42", PRIOR_1053),
+    ("launch", "devagent 700", PRIOR_1053),
+    ("depends", "5 on 7", PRIOR_1053),
+    ("draft", "1", PRIOR_1053),                                        # the current issue
+])
+def test_typed_pair_bare_number(name, args, expected):
+    assert _pair_after(name, args) == expected
+
+
+ISSUE_SLOT_HINT = re.compile(r"(\[project\]|<project>|\[--project P\]) (?:\[issue[ \]]|<issue>)")
+# The slot is there, but a bare number does not name this session's issue: answer refuses one (spec 6.1),
+# and launch starts another session, so this one stays on its own issue.
+NOT_BARE_ISSUE = {"answer", "launch"}
+
+
+def test_bare_issue_table_matches_the_argument_hints():
+    """BARE_ISSUE holds every command whose argument-hint puts the issue right after the project.
+
+    The 32 here is not spec 6.1's 32 issue slots: that set leaves out answer.
+    """
+    slots = {}
+    for path in [*REPO.glob("commands/*.md"), *REPO.glob("skills/*/SKILL.md")]:
+        m = re.search(r"^argument-hint:\s*(.*)$", path.read_text(encoding="utf-8"), re.M)
+        for alt in m.group(1).strip().strip("\"'").split(" | ") if m else ():
+            hit = ISSUE_SLOT_HINT.match(alt)
+            if hit:
+                slots[path.parent.name if path.name == "SKILL.md" else path.stem] = int(hit.group(1) == "<project>")
+    want = {k: v for k, v in slots.items() if k not in NOT_BARE_ISSUE}
+    assert want == cr.BARE_ISSUE, (
+        "an argument-hint gained or lost an issue slot: add the command to BARE_ISSUE in scripts/lib/cost-report.py "
+        "with its slot (1 when <project> is required, else 0), or to NOT_BARE_ISSUE here with the reason")
+    assert len(slots) == 32 and NOT_BARE_ISSUE <= set(slots)
+
+
+@pytest.mark.parametrize("value,rest,expected", [
+    ("devagent", ("Issue-700",), ("devagent", "Issue-700")),
+    ("devagent", (), PRIOR_1053),
+    ("zz", ("Issue-700",), (NP, "Issue-700")),
+    ("foo-2", (), (NP, "foo-2")),            # an unknown project shaped like an issue: both forms read it as one
+    ("", ("Issue-700",), (NP, "Issue-700")),
+], ids=["known+issue", "known", "unknown", "issue-shaped", "empty"])
+def test_project_equals_form_reads_as_two_words(value, rest, expected):
+    one, two = (f"--project={value}", *rest), ("--project", value, *rest)
+    assert _pair_after("resume", one) == _pair_after("resume", two) == expected
+    assert cr._typed_hint("resume", one, KNOWN_1053) == cr._typed_hint("resume", two, KNOWN_1053)
+
+
+def test_docstring_states_the_pair_rules():
+    doc = " ".join(cr.__doc__.split())
+    assert "bare issue number" in doc and "--project=NAME" in doc
 
 
 PULL_FORMS = Path(__file__).resolve().parent / "fixtures" / "pull-forms.tsv"
@@ -1959,6 +2045,8 @@ def test_project_assign_shapes(cmd, values):
     ("capture", "alpha beta notes", "alpha"),
     ("wbs", "update alpha Issue-3", None),
     ("reap", "gamma", None),
+    ("resume", "alpha 7", None),              # a bare number in the issue slot names the issue (#1053)
+    ("reap", "--project=beta", "beta"),
     ("where", "", None),
 ])
 def test_typed_hint_shapes(name, args, hint):

@@ -7,7 +7,10 @@ step running when it was made. The pair is set, project and issue together,
 by a next.sh `dispatch:` header, a typed `/devagent:pull <project> <N>
 [--origin|--fork]` (the older positional source token too), or a typed command
 naming a known project and an issue; a typed issue with no project keeps the
-pair only for the same issue, else it is `(no project)`. The step is the last
+pair only for the same issue, else it is `(no project)`. --project=NAME reads
+as --project NAME. A bare issue number N is Issue-N, with either source flag
+(#891), only right where the command's grammar puts the issue (BARE_ISSUE),
+never in note text. The step is the last
 header's, or a step invoked directly (a typed /devagent:<step>, or a Skill
 call to devagent:<step>). A subagent is
 charged to the pair and step that launched it, through the toolUseId in its
@@ -203,6 +206,16 @@ ISSUE_TOKEN = re.compile(r"(?:^|/)([A-Za-z]+-\d+)/?$")
 # A Workflow tool call's result names the run whose agents write
 # subagents/workflows/<run>/ (their .meta.json carries no toolUseId).
 RUN_ID = re.compile(r"Run ID: (wf_[0-9a-f]{8}-[0-9a-f]{3})")
+# Commands whose grammar puts the issue right after the project, so a bare number there is Issue-N (#1053):
+# {command: the issue's position when no known project is named}, 1 where <project> is required, else 0.
+# test_bare_issue_table_matches_the_argument_hints holds this equal to the commands' argument-hints.
+BARE_ISSUE = {
+    **dict.fromkeys(("catchup", "park", "resume", "switch"), 1),
+    **dict.fromkeys((
+        "analyze", "branch", "cleanup", "comments", "commit", "document", "draft", "draftmr", "history", "impact",
+        "implement", "improve", "lessonslearned", "mergemr", "mergetoall", "preship", "prune", "quality", "redmr",
+        "research", "review", "revise", "scope", "ship", "spike", "tighten"), 0),
+}
 # Commands that drive steps rather than being one.
 DRIVERS = {"next"}
 # A Bash command setting DEVAGENT_PROJECT to a literal value; a $-expansion never matches.
@@ -1406,8 +1419,30 @@ def _read_pending(tapes: list, replays: list, keep: Callable[[tuple], bool], see
     return present
 
 
-def _typed_names(args: tuple, known: set[str]):
-    """(project, issue) a typed command's args name: the project after --project or first, the last issue token."""
+def _split_project(args: tuple, known: set[str]) -> tuple:
+    """args with each --project=X as the two words --project X; after a leading known project it is note text."""
+    if args and args[0] in known:
+        return args
+    return tuple(w for a in args for w in (a.split("=", 1) if a.startswith("--project=") else (a,)))
+
+
+def _bare_issue(name: str, args: tuple, known: set[str]) -> str | None:
+    """Issue-N when the args hold a bare number in the issue slot of name's grammar (BARE_ISSUE), else None."""
+    slot = BARE_ISSUE.get(name)
+    if slot is None:
+        return None
+    if args and args[0] in known:
+        slot = 1
+    elif "--project" in args:
+        j = args.index("--project")
+        args, slot = args[:j] + args[j + 2:], 0
+    return f"Issue-{args[slot]}" if len(args) > slot and re.fullmatch(r"[0-9]+", args[slot]) else None
+
+
+def _typed_names(name: str, args: tuple, known: set[str]):
+    """(project, issue) a typed command's args name: the project after --project or first; the bare number in
+    the command's issue slot, else the last issue token."""
+    args = _split_project(args, known)
     project, used = None, None
     if "--project" in args:
         j = args.index("--project") + 1
@@ -1415,7 +1450,9 @@ def _typed_names(args: tuple, known: set[str]):
             project, used = args[j], j
     if project is None and args and args[0] in known:
         project, used = args[0], 0
-    issue = None
+    issue = _bare_issue(name, args, known)
+    if issue is not None:
+        return project, issue
     for j, a in enumerate(args):
         m = ISSUE_TOKEN.search(a) if j != used and a not in known else None   # a project never doubles as the issue
         if m:
@@ -1428,10 +1465,10 @@ def _typed_hint(name: str, args: tuple, known: set[str]) -> str | None:
 
     A hint only places overhead; it never changes the pair. pull never hints.
     """
-    project, issue = _typed_names(args, known)
+    project, issue = _typed_names(name, args, known)
     if name == "pull" or issue is not None:
         return None
-    return project or next((a for a in args if a in known), None)
+    return project or next((a for a in _split_project(args, known) if a in known), None)
 
 
 def _assigned_projects(cmd: str) -> tuple[str, ...]:
@@ -1481,7 +1518,7 @@ def _typed_pair(name: str, args: tuple, pair: tuple, step: str, known: set[str])
         if n is not None:
             return (args[0], f"Issue-{n}"), name   # the Issue- dir_prefix default, either source (#891)
         return pair, step                          # a shape pull.sh rejects
-    project, issue = _typed_names(args, known)
+    project, issue = _typed_names(name, args, known)
     if issue is None:
         return pair, name
     if project is not None:
