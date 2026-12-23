@@ -370,3 +370,28 @@ PY
   run "$REPO/evals/screen/run-corpus.sh" --all
   [ "$status" -eq 2 ]
 }
+
+@test "the questions-walk case has a three-run baseline and run-eval prints commands/questions.md (#1334)" {
+  run python3 - "$EVALS" <<'PY'
+import json, sys
+c = {c["id"]: c for c in json.load(open(sys.argv[1], encoding="utf-8"))["cases"]}.get("questions-walk")
+errs = []
+if not c:
+    errs.append("questions-walk: absent")
+else:
+    if c["skill"] != "questions": errs.append(f"skill {c['skill']}")
+    if c["inputs"] != ["scenario.md", "list.txt", "show-1.txt", "show-2.txt", "show-3.txt", "show-4.txt"]:
+        errs.append(f"inputs {c['inputs']}")
+    b = c["baseline"]
+    if not all(b.get(k) for k in ("date", "model", "pass_rate")) or len(b.get("runs", [])) != 3:
+        errs.append("baseline needs date, model, pass_rate and 3 runs")
+    elif b["pass_rate"] != f"{b['runs'].count('pass')}/3":
+        errs.append(f"pass_rate {b['pass_rate']} does not match the runs")
+if errs: sys.stderr.write("\n".join(errs) + "\n"); sys.exit(1)
+PY
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  [ ! -e "$REPO/skills/questions/SKILL.md" ]                            # run-eval's fallback target
+  run bash "$REPO/evals/run-eval.sh" questions-walk
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Skill body: $(cd "$REPO" && pwd)/commands/questions.md"* ]]
+}
