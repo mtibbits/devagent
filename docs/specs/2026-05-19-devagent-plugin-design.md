@@ -132,6 +132,7 @@ devAgent/
 │   │                        #   notify.sh + _notify.py — #961 launcher notifications appender,
 │   │                        #   question-actions.sh — #962 operator-question format: grammar, renderer,
 │   │                        #     number, open-record finder, questions/.lock, no-clobber publish, option tags,
+│   │                        #   scope-rules.sh — #1318 the split-rule waivers in an issue's answered scope questions (§13.9),
 │   │                        #   round.sh — #1297 the round counter's line regexes, Log scan and subjects,
 │   │                        #   heartbeat.sh — #932 per-session progress files (the one reader of the session id),
 │   │                        #   _watchdog_fire.py — #972 watchdog.sh fire's reason cleaner and transcript scan,
@@ -187,6 +188,8 @@ devAgent/
 │   │   actuals.sh (#735; lib/actuals.py) — the per-issue actuals document the portfolio reads,
 │   │   plan-estimate.sh (#738; lib/plan-estimate.py) — the plan's structured estimate, read-only (`--size-check`, #937: scope's gate),
 │   │   size-bins.sh (#937; lib/size-bins.py) — the four line bins: classify paths, total a per-file listing, check <devdoc>/size-bins.toml, read-only,
+│   │   scope-rules.sh (#1318; lib/scope-rules.py) — scope's door to the split rules R1, R2 and T1 (§13.9), read-only,
+│   │   scope-hold.sh (#1318) — holds scope through hold.sh with that door's own reason,
 │   │   estimate-source.sh (#937; lib/estimate-source.py) — one issue's est or tok, from the plan, the WBS leaf or the newest estimates file, read-only,
 │   │   wbs-estimate.sh (#754; lib/wbs-estimate.py) — the step-7 copy onto the WBS leaf (§13.8), ...
 │   ├── analyze-static.sh    # wraps existing static_analysis_diff.py
@@ -2012,7 +2015,7 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 | 1 | `/devagent:research` | command | **OPTIONAL, off by default** — the pre-draft research step, flow-order between 0 and 2. Ships `[-]` in checklist-standard/perf; flipped to `[ ]` when the fetched body carries `research: required` in `## Workflow flags` (pull.sh table-driven flip, #535) or by a manual escape-hatch flip. Read-only: measures the world (cites file:line / URL / command output), builds nothing; writes `research.md` (Questions / Findings / Open unknowns). Draft consumes it via `## Pre-plan inputs`. |
 | 2 | `/devagent:draft` | skill | `superpowers:writing-plans` (inline) or a dispatched planner (the `devagent:plan-drafter` agent, #1221) per the #284 contract; writes `imPlan.md`; triggers `on_draft_start`; superpowers absent ⇒ built-in template-contract fallback + nudge (#541) |
 | 3 | `/devagent:spike` | command | **OPTIONAL, off by default** — the post-draft spike step, flow-order between 2 and 4. Ships `[-]` in checklist-standard/perf; flipped by `spike: required` in `## Workflow flags` (pull.sh table-driven flip) or a manual escape-hatch flip. Runs the plan's `## Load-bearing unknowns` in a THROWAWAY worktree cut at the RESOLVED baseline (`scripts/spike.sh create|teardown`; never the issue branch, never HEAD — #72), records per-unknown VERIFIED/FALSIFIED/INCONCLUSIVE verdicts with evidence in `spike.md`, and destroys the worktree + temp branch on completion AND failure. Spike code is evidence, never product; a FALSIFIED core bet routes back to draft via `revise`. `scripts/spike.sh` is a helper the command calls, not this row's entry point, so `next.sh` dispatches the row skill-backed (#812). |
-| 4 | `/devagent:scope` | skill | `core-scope` — 6-question evaluation, edits imPlan |
+| 4 | `/devagent:scope` | skill | `core-scope` — 6-question evaluation, edits imPlan; then the split rules (§13.9, #1318), which can hold the issue on a question or, on the answer `split-by-hand`, mark the step `[!]` |
 | 5 | `/devagent:improve` | skill | `core-improve` (fork → `devagent:plan-improver`, #527) — bugs, side effects, ambiguities; the #286 pothole tripwire lives in the agent, which self-resolves the register. A run that finds more than ten bugs starts the fix-and-recheck loop (#929, operator ruling of 2026-11-08): the session fixes the plan and the checker re-checks it, three rounds plus grants, counted by `checklist-round.sh` (§5.2), with a re-draft by `redraft.sh` when a finding overturns the approach; the operator is asked at the cap, on no change, or on a finding that needs an AC or scope change (§7.6) |
 | 6 | `/devagent:prune` | skill | `core-prune` — moves extras to `imPlan-potentialFutureEnhancements.md` |
 | 7 | `/devagent:tighten` | skill | `core-tighten` — final review pass on pruned plan |
@@ -4762,6 +4765,11 @@ section. The limit is the cap or no change: improve asks whether to grant
 three more rounds (`[grant: improve +3]`), re-draft, continue to prune with
 the open findings deferred, or abort. A finding that only an AC or scope
 change can resolve is asked about at once, never fixed silently.
+
+**Split rules (#1318, 2026-12-22).** Scope's 300-LOC / 1-day halt is gone. A plan
+under the split thresholds completes with no question. A plan over R1 or R2 holds
+on one question, `split-by-hand` (recommended) or `keep-whole`, and `keep-whole`
+is a standing waiver of the rules it names for the life of the issue (§13.9).
 
 **Review and red-team rounds (#930, operator ruling of 2026-11-08, re-scoped
 2026-12-11).** Review and redmr fix their blocking findings on the branch in
@@ -7877,7 +7885,8 @@ root; `total` refuses an absolute one, exit 2) to
   in order, then `tok`, which fails only when unparseable), or
   `estimate line unreadable at plan line <N>`, or
   `block problem at plan line <N>: <message>`. Scope runs it before logging:
-  exit 1 or 3 rewrites that run's line once, a second failure halts.
+  exit 1 or 3 rewrites that run's line once, a second failure halts. The split
+  rules read the same line next (§13.9).
 - *The estimate source reader*, `scripts/estimate-source.sh (--project <p>
   <issue> | --issue-dir <d>) <est|tok>` (core `scripts/lib/estimate-source.py`,
   `read_source(issue_dir, devdoc, issue, key)`), read-only, prints one JSON
@@ -8056,6 +8065,82 @@ is unchanged (a plain re-run).
 **Commit window.** Only cleanup commits `WBS.md` and its ownership record,
 so the two stay uncommitted from step 7 until the project's next cleanup; a
 devDoc sync meanwhile can be refused `in-the-way` (§13.2 `update`).
+
+### 13.9 Split rules at scope (#1318)
+
+After `--size-check` passes (§13.7), the scope step runs
+`scripts/scope-rules.sh <project> <issue>` (cores `scripts/lib/scope-rules.py`
+and `scripts/lib/scope-rules.sh`). It is read-only, and it compares the Decimal
+midpoints of the plan's deciding estimate line with three thresholds:
+
+| Rule | Fires when | Key, shipped value | Effect |
+|---|---|---|---|
+| R1 | production > threshold | `split_r1_prod_lines`, 1000 | hold |
+| R2 | production + tests >= threshold | `split_r2_code_lines`, 1500 | hold |
+| T1 | hours > threshold | `split_t1_hours`, 7 | the flag `T1`, a split candidate; no hold |
+
+`docs` and `other` lines never count. A key is read from `[project.<name>]`, then
+`[defaults]`, then the shipped value, and the first layer that has it decides. A
+value is a TOML number or a numeric string, above 0, at most 9999999, with at
+most 20 decimal places; anything else is malformed. A malformed R1 or R2 value
+holds, and the next layer is never used in its place. A malformed T1 value
+prints a `warning:` line and the next layer applies. `/devagent:doctor` checks
+both tables (docs/configuration.md "Split thresholds").
+
+**Exits.** The script looks for a waiting answer first, then for waivers, then
+evaluates the plan:
+
+| Exit | Meaning | What scope does |
+|---|---|---|
+| 0 | no rule fired, or every fired rule is waived | logs and marks the step done |
+| 1 | cannot tell: the devdoc, the questions, the config or the plan cannot be read, or the issue is quarantined | stops and reports |
+| 2 | usage, or no such issue dir | stops and reports |
+| 3 | the size line is absent or incomplete (`--size-check`'s line) | rewrites this run's line once |
+| 4 | internal error | stops and reports |
+| 5 | R1 or R2 fired with no waiver | holds on the split question |
+| 6 | a malformed R1 or R2 threshold | holds on the threshold question |
+| 7 | an answered scope question is not acted on yet | acts on it, then runs the script again |
+
+**The record.** On exits 0 and 5 stdout is, in order: `thresholds:` (each value
+and its layer), any `warning:`, one `R1:`, `R2:` and `T1:` line with its figures,
+a `waived: <rule> (<record>)` line per waived rule, `flags:` (`none`, or from
+`R1:waived`, `R2:waived`, `T1`), and then `log:` on exit 0 or `reason:` on exit 5.
+Exit 6 prints `threshold:` lines and a `reason:`. On these three exits scope
+copies the lines into its evaluation under `### Split rules`. It puts the `log:`
+value in its checklist log line (`size=prod:150 tests:200 docs:40 other:0 hours:3,
+flags=none`), and it holds through `scripts/scope-hold.sh <project> <issue>
+<question-file>`, which runs the script again and gives `hold.sh` its `reason:`
+value, so the model never types it. That script exits as `hold.sh` does, or 4 when
+nothing holds any more. A held run prints no `log:` line and logs no completion.
+
+**The questions** (§5.3's format, through `hold.sh`). The split question names
+the fired rules and carries a proposed partition, or the reason no seam exists.
+A seam is two or more non-empty groups of the issue's acceptance criteria, each
+with its own tests, each mergeable given the earlier ones, with no AC dropped or
+duplicated; the remainder keeps the issue number and comes first. Scope files
+nothing and edits no tracker issue. Its options:
+
+- `split-by-hand` (recommended): scope marks its step `[!]`, naming the record,
+  until the operator has narrowed the issue, re-pulled it and re-drafted.
+- `keep-whole`: a waiver.
+
+The threshold question has one option, `retry`: the rules are read again. The
+dialog shows `Leave it held` beside it, which is no answer.
+
+**The waiver** is the answered question record itself: a blocking `scope` record
+under `questions/` whose state is `done`, whose `Option:` is `keep-whole` and
+whose `By:` is a value `answer.sh` writes. It covers the rules its `Reason:` names
+as fired, and one that names none waives nothing: while a rule still holds, a
+`warning:` line before the `reason:` names that record. A waiver lasts for the
+life of the issue: a re-draft, a larger size or a newer answer to another scope
+question does not end it. A waiver of R1 does not cover R2. A checklist log line
+is never a waiver.
+
+**Acting on an answer.** The run appends `## Scope evaluation (revision N)`,
+logs `acted on question <NN> (<option>)`, then acts. The revision is short when
+the plan still carries the evaluation the question names. A text-only answer
+waives nothing. The ambiguity halt (more than three) comes before the split
+rules, and the same run evaluates them once it is answered.
 
 ## 14. Status reports
 

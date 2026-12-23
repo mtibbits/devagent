@@ -64,6 +64,14 @@ def test_not_poorly_scoped_at_threshold_or_below(tmp_path):
     )
 
 
+def test_poorly_scoped_new_log_format(tmp_path):
+    # #1318: the size and flags fields hold integers too; only N counts.
+    line = ("Scope evaluation appended; {} ambiguities, 2 preconditions, "
+            "size=prod:1200 tests:200 docs:40 other:0 hours:3, flags=R1:waived; note: x")
+    assert sr.poorly_scoped(_scope_log(tmp_path, line.format(5)))
+    assert not sr.poorly_scoped(_scope_log(tmp_path, line.format(3)))
+
+
 def test_not_poorly_scoped_single_ambiguity(tmp_path):
     # #132: "1 ambiguity" must NOT mis-flag a well-scoped issue.
     assert not sr.poorly_scoped(

@@ -41,6 +41,10 @@ merge_checks = "required"   # the default: step 20 merges only on green CI and s
 # watchdog_telemetry_secs = 180      # the wrapping line's "longer than"; the quiet-note threshold
 # watchdog_silent_max_secs = 3600    # the longest silent window a session may declare;
                                      # [defaults] only, never per project
+# Scope's split rules (#1318), optional: see "Split thresholds" below. The shipped values.
+# split_r1_prod_lines = 1000         # production lines over this hold the issue at scope
+# split_r2_code_lines = 1500         # production plus tests at or over this hold it
+# split_t1_hours = 7                 # agent hours over this flag a split candidate
 # One full test suite per machine at a time (#1278), optional: see "Suite slot" below.
 # suite_slot_dir = "C:/Users/you/suite-slot"   # WSL config: "/mnt/c/Users/you/suite-slot" (the same
                                               # directory, not a ~ path); unset: no slot; [defaults] only
@@ -908,6 +912,48 @@ bins = [
 
 To see how a path is classed, and by which rule:
 `bash scripts/size-bins.sh classify --project <name> <path>...`.
+
+## Split thresholds
+
+The scope step reads three thresholds and decides whether an issue should be
+split (#1318; spec §13.9 has the rules, the hold and the waiver). It compares
+each with the midpoint of the plan's estimate. Docs and other lines never count.
+
+What counts as production is `size-bins.sh`'s answer ("Size bins" above). Its
+shipped directory patterns match at the repo root only, so a test file under a
+nested `tests/` directory, or under `spec/`, counts as production and can fire R1,
+unless its name matches a shipped test pattern such as `test_*`. Check with
+`size-bins.sh classify`, and add a `<devdoc>/size-bins.toml`, before answering
+`keep-whole`.
+
+| Key | Shipped | Rule | Effect |
+|---|---|---|---|
+| `split_r1_prod_lines` | 1000 | R1: production is over it | scope holds the issue on a question |
+| `split_r2_code_lines` | 1500 | R2: production plus tests is at or over it | scope holds the issue on a question |
+| `split_t1_hours` | 7 | T1: agent hours are over it | scope flags a split candidate and goes on |
+
+```toml
+[defaults]
+split_r1_prod_lines = 1000
+
+[project.myproject]
+split_r1_prod_lines = 600
+```
+
+- **Layers.** `[project.<name>]`, then `[defaults]`, then the shipped value. The
+  first layer that has the key decides.
+- **Grammar.** A number, bare or quoted: above 0, at most 9999999 and with at
+  most 20 decimal places. The two upper bounds keep the figures short enough to
+  print in the question.
+- **A malformed `split_r1_prod_lines` or `split_r2_code_lines`** holds the issue
+  on a question whose one option is `retry`: fix the value, then answer. The rule
+  is never skipped and the next layer is never used in its place. A malformed
+  `[defaults]` value under a valid project value is not read, so it holds nothing.
+- **A malformed `split_t1_hours`** warns in the scope evaluation, naming the key
+  and the value, and the next layer applies.
+- **Doctor** prints `OK` for each valid key, fails a malformed one in either
+  table, and fails any other key that starts with `split_`. An unset key prints
+  nothing.
 
 ## The backend verb contract
 

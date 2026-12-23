@@ -462,6 +462,24 @@ check_size_bins() {
   fi
 }
 
+# check_split_thresholds [<project>] — #1318: scope's split_* keys in one table,
+# [defaults] with no argument or [project.<project>], through scope-rules.py, so
+# scope and doctor share one parser and its messages. A config with no split_ key
+# (the skeleton's comments are none) costs no python3.
+check_split_thresholds() {
+  local cfg out rc=0 state key message
+  cfg="$(config_path)"
+  grep -q '^[^#]*split_' "$cfg" 2>/dev/null || return 0
+  out="$(python3 "$PLUGIN_ROOT/scripts/lib/scope-rules.py" thresholds --config "$cfg" ${1:+--project "$1"} 2>/dev/null)" || rc=$?
+  if [[ "$rc" != 0 && "$rc" != 3 ]]; then
+    check "split thresholds" fail "the check could not run (exit $rc)"
+    return 0
+  fi
+  while IFS=$'\t' read -r state key message; do
+    [[ -z "$state" ]] || check "$key" "$state" "$message"
+  done <<< "$out"
+}
+
 check_one_project() {
   local project="$1"
   echo "[project: $project]"
@@ -591,6 +609,7 @@ check_one_project() {
   check_merge_forward "$project" "$src"
   check_preship_delta "$project"   # #1241
   check_watchdog "$project"
+  check_split_thresholds "$project"   # #1318
   check_size_bins "$devdoc"     # #937
   check_suite_slot "$project"   # #1278
 
@@ -825,6 +844,7 @@ fi
 
 check_transition_env
 check_watchdog   # #932: the [defaults] limits
+check_split_thresholds   # #1318: the [defaults] thresholds
 check_suite_slot   # #1278: the suite slot's [defaults] keys
 
 # #731 (global, warn-only): transcript retention (cleanupPeriodDays) and the

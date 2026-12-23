@@ -23,9 +23,10 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
 1. Resolve `project`, `issue-dir`, `$NOTE`.
 2. Verify `<issue-dir>/imPlan.md` exists. If not, halt: operator must
    run `/devagent:draft` first.
-3. Invoke the `core-scope` skill with `$ISSUE_DIR=<issue-dir>`
-   and `$NOTE` as user intent.
-4. The skill appends `## Scope evaluation` to `imPlan.md`.
+3. Invoke the `core-scope` skill with `$PROJECT=<project>`,
+   `$ISSUE_DIR=<issue-dir>` and `$NOTE` as user intent.
+4. The skill appends `## Scope evaluation` to `imPlan.md` and evaluates the
+   split rules with `scripts/scope-rules.sh`.
 5. The skill itself appends the log entry via
    `scripts/checklist-log.sh`.
 
@@ -35,6 +36,12 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
 A `## Scope evaluation` section that already exists is no halt: the skill
 appends `## Scope evaluation (revision N)` with no prompt, N being the number
 of headings starting `## Scope evaluation` already in the plan plus one.
+- The plan has more than 3 ambiguities. The ambiguity halt comes first, before
+  the split rules.
+- Split rule R1 or R2 fires with no waiver: the skill holds the issue and offers
+  `split-by-hand` or `keep-whole`.
+- An R1 or R2 threshold in `config.toml` is malformed: the skill holds until it
+  is fixed.
 
 ## Skipping policy
 
@@ -43,6 +50,11 @@ don't apply, surface the skip request to the operator rather than
 silently advancing.
 
 ## Completion handoff
+
+This section applies only when `scope-rules.sh` exited 0, or the operator
+confirmed a skip. A hold, or a step 4
+(scope) marked `[!]`, marks nothing done and follows no `CHAIN:` line: relay
+the question path or the reason, and stop.
 
 First, **mark this step done** — `next.sh` keys off the checklist mark
 (not the log), so without it an `--auto`/`--through` chain re-dispatches
