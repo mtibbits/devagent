@@ -626,11 +626,15 @@ quarantine_guard "next" "$project" "$issue_arg"
       # asked or held stops here first; a failing step otherwise still returns
       # its own status, as before. #1244: it also keeps that status when the
       # stop is for an unfinished answer or an unreadable record.
+      # #884: the step gets the issue this loop drives, or a slot that moved since
+      # would send it to another one. An id no script reads back stays out.
       local step_rc=0
+      local -a step_args=("$project")
+      [[ "$scope" == "$project" ]] || step_args+=("$active")
       if (( chain_intends_continue == 1 )); then
-        DEVAGENT_CHAIN_ACTIVE=1 NOTE="$note" "$script_path" "$project" || step_rc=$?
+        DEVAGENT_CHAIN_ACTIVE=1 NOTE="$note" "$script_path" "${step_args[@]}" || step_rc=$?
       else
-        NOTE="$note" "$script_path" "$project" || step_rc=$?
+        NOTE="$note" "$script_path" "${step_args[@]}" || step_rc=$?
       fi
       reguard=1
       question_stop "$name" "$step_rc" || return 0

@@ -1742,3 +1742,48 @@ ROWS
   [ "$status" -eq 0 ]
   [[ "$output" == *"dispatch: alpha/Issue-8 — step 5 (improve)"* ]]
 }
+
+# _alpha_stubs: a copied plugin root ($root) whose branch and commit steps are
+# stubs. Like the real scripts, a stub acts on $2 and falls back to the slot. It
+# logs `<step>: <argv>|<NOTE>` and marks its row; with STUB_SLOT set, branch
+# first moves the slot there, as a concurrent session would.
+_alpha_stubs() {
+  root="$BATS_TEST_TMPDIR/alpha-root"
+  export ALPHA STUB_LOG="$BATS_TEST_TMPDIR/stub.log"
+  mkdir -p "$root"
+  cp -r "$PLUGIN_ROOT/scripts" "$PLUGIN_ROOT/templates" "$root/"
+  cat > "$root/scripts/branch.sh" <<'STUB'
+#!/usr/bin/env bash
+n="$(basename "$0" .sh)" st="$DA_HOME/state/alpha.toml"
+echo "$n: $*|${NOTE:-}" >> "$STUB_LOG"
+issue="${2:-$(sed -n 's/^active_issue = "\(.*\)"$/\1/p' "$st")}"
+sed -i -E "s/^- \[ \]( +[0-9]+\. $n)\$/- [x]\1/" "$ALPHA/$issue/checklist.md"
+[ "$n" != branch ] || [ -z "${STUB_SLOT:-}" ] || sed -i "s/Issue-[0-9]*/$STUB_SLOT/g" "$st"
+STUB
+  cp "$root/scripts/branch.sh" "$root/scripts/commit.sh"
+}
+
+@test "next: a script-backed step gets the issue, and the note with it (#884)" {
+  _alpha; _alpha_stubs
+  _alpha_at Issue-7 branch
+  _alpha_at Issue-8 branch
+  local before; before="$(sha256sum < "$ALPHA/Issue-8/checklist.md")"
+  run bash "$root/scripts/next.sh" alpha Issue-7 -- skip the lint
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  [ "$(head -n 1 "$STUB_LOG")" = "branch: alpha Issue-7|skip the lint" ] || { cat "$STUB_LOG" >&2; return 1; }
+  grep -qE '^- \[x\] +8\. branch$' "$ALPHA/Issue-7/checklist.md"
+  [ "$(sha256sum < "$ALPHA/Issue-8/checklist.md")" = "$before" ]
+}
+
+@test "next: a slot moved during a script step does not redirect the next one (#884)" {
+  _alpha; _alpha_stubs
+  _alpha_slot Issue-7
+  _alpha_at Issue-7 branch
+  _alpha_at Issue-8 branch
+  sed -i 's/^- \[ \]  9\. implement$/- [x]  9. implement/' "$ALPHA"/Issue-?/checklist.md
+  # a bare run: the issue comes from the slot, once, and then stays
+  run env STUB_SLOT=Issue-8 bash "$root/scripts/next.sh" alpha --through commit
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  [ "$(cat "$STUB_LOG")" = $'branch: alpha Issue-7|\ncommit: alpha Issue-7|' ] || { cat "$STUB_LOG" >&2; return 1; }
+  grep -qE '^- \[ \] +12\. commit$' "$ALPHA/Issue-8/checklist.md"
+}
