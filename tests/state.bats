@@ -359,7 +359,7 @@ CFG
   # state.sh spells the preship record keys out (it does not source the lib), so a
   # key added to the lib but not here would leak across issues and be lost on park.
   source "$PLUGIN_ROOT/scripts/lib/preship-report.sh"
-  [ "${#PRESHIP_RECORD_KEYS[@]}" -eq 11 ]
+  [ "${#PRESHIP_RECORD_KEYS[@]}" -eq 12 ]
   local k i found
   for k in "${PRESHIP_RECORD_KEYS[@]}"; do
     [[ " $STATE_ISSUE_KEYS " == *" $k "* ]] || { echo "$k not in STATE_ISSUE_KEYS" >&2; return 1; }

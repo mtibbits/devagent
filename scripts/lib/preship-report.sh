@@ -13,6 +13,9 @@
 #     pinned <hex40|hex64>|-
 #     tree clean|dirty|-
 #     model <value>|-
+#     closing pass|other                  (#1062: whether the report ends with a PASS
+#                                         verdict outside a fence; printed whatever
+#                                         `verdict` says)
 #     item <section> <start> <end> <label>         (sections 1 and 2 only)
 #     evidence <section> tests|fix-files <start> <end> <item-start|-> <payload>
 #   Offsets are 0-based bytes into the raw file, CR included; end is exclusive.
@@ -46,17 +49,28 @@ BEGIN {
   fsize = ENVIRON["_PRESHIP_FSIZE"] + 0
   off = 0; infence = 0; cur = ""; nsec = 0; nb = 0; nh3 = 0; nev = 0
   vfound = 0; model = "-"
+  cany = 0; cout = 0; cfail = 0
 }
 {
   raw = $0; line = clean(raw); start = off; off += length(raw) + 1
   if (NR == 2 && substr(line, 1, 7) == "model: ") model = ctl(substr(line, 8))
+  # closing (#1062): a verdict line is located loosely and accepted strictly, so a
+  # near-miss after a PASS refuses. Located: any case; list, quote, table, heading or
+  # bold marks; one leading word; a spaced dash for the colon. That is a chosen list, not
+  # every spelling: each one added also refuses more prose after a real PASS. cany is
+  # the last one anywhere, cout the last one outside a fence, and both must be PASS. A
+  # fenced FAIL verdict refuses whatever follows it, and so does a fence left open at
+  # the end, which would make a quoted line read as the report itself.
+  isv = tolower(line) ~ /^[ \t#*+>_|0-9.)-]*([a-z]+[*_]*[ \t]+)?[*_]*verdict[*_]*([ \t]*:|[ \t]+(-|–|—)[ \t])/
+  if (isv) cany = isp = (line ~ /^(\*\*)?Verdict:(\*\*)?[ \t]+(\*\*)?PASS(\*\*)?([ \t*.)].*)?$/)
   # Fences (CommonMark): an opener of 3+ backticks or tildes, up to 3 spaces in;
   # it closes on the same character at least as long, with only blanks after.
   if (infence) {
     t = line; sub(/^ ? ? ?/, "", t)
     k = 0; while (substr(t, k + 1, 1) == fch) k++
     if (k >= flen && substr(t, k + 1) ~ /^[ \t]*$/) infence = 0
-    else if (t ~ /^(\*\*)?Verdict:(\*\*)?[ \t]+(\*\*)?FAIL/ || hfail(t)) ffail = 1
+    else if (t ~ /^(\*\*)?Verdict:(\*\*)?[ \t]+(\*\*)?FAIL/) ffail = cfail = 1
+    else if (hfail(t)) ffail = 1
     next
   }
   if (match(line, /^ ? ? ?(```|~~~)/)) {
@@ -66,6 +80,7 @@ BEGIN {
     if (!(fch == "`" && index(substr(t, flen + 1), "`"))) { infence = 1; next }
   }
   if (line ~ /^[ \t]*$/) next
+  if (isv) cout = isp
   # The two nearest non-blank, non-fenced lines above each verdict line.
   if (line ~ /^(\*\*)?Verdict:(\*\*)?[ \t]+(\*\*)?(PASS|FAIL)(\*\*)?([ \t*.)].*)?$/) {
     match(line, /PASS|FAIL/); vfound = 1; v = (substr(line, RSTART, 4) == "PASS") ? "pass" : "fail"
@@ -154,6 +169,7 @@ END {
   print "pinned " pinned
   print "tree " tree
   print "model " (model == "" ? "-" : model)
+  print "closing " (cany && cout && !cfail && !infence ? "pass" : "other")
   # Items: a ### line inside section 1 or 2, to the next ### line or its section end.
   ni = 0
   for (i = 1; i <= nh3; i++) {
@@ -198,14 +214,14 @@ preship_report_parse() {
 # the backend line need config.sh and ci.sh sourced (and their own prerequisites,
 # as the step scripts source them).
 
-# The eleven state keys of the preship record: the eight verdict keys, then the
-# three pin keys beside preship_pin_head. revise.sh, sow.sh and state.sh's reset
-# and snapshot lists clear or carry exactly these.
+# The twelve state keys of the preship record: the eight verdict keys, then the
+# four pin keys beside preship_pin_head. revise.sh, sow.sh and state.sh's reset and
+# snapshot lists clear or carry exactly these.
 # shellcheck disable=SC2034  # read by preship-verified-head.sh, revise.sh, sow.sh and state.sh
 PRESHIP_RECORD_KEYS=(preship_verdict preship_verdict_head preship_verdict_failed
   preship_verdict_report preship_verdict_model preship_verdict_inputs
   preship_verdict_baseline preship_verdict_tree
-  preship_pin_tree preship_pin_baseline preship_pin_inputs)
+  preship_pin_tree preship_pin_baseline preship_pin_inputs preship_pin_report)
 
 # preship_code_backend_line <project>: the `code backend:` line preship-deferred.sh
 # prints, from the same predicate (ci_checks_capable) and spelling.

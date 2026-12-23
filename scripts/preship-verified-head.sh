@@ -12,13 +12,22 @@
 #           #1240: also stores preship_pin_tree (clean|dirty), preship_pin_baseline
 #           and preship_pin_inputs (the input digest; "" when it cannot be
 #           computed, which makes this run's verdict unknown).
+#           #1062: also stores preship_pin_report, the sha256 of the preship.md it
+#           found (an earlier run's) or `none`; one it cannot hash refuses.
 #   verdict / verdict --unknown / verdict-show (#1240): the preship verdict record
 #           (the eight preship_verdict* keys) and its reader; see each verb below.
 #   record  (after all five verifications PASS) reads the pin back and compares
 #           it with HEAD: no pin refuses; a moved HEAD refuses and records
-#           nothing (the verifier read a different commit than HEAD is now);
-#           else writes `verified_head` and `verified_by = preship`, clears the
-#           pin, logs `preship: verified_head <sha40>`.
+#           nothing (the verifier read a different commit than HEAD is now).
+#           Then it checks preship.md's verdict and age (#1062): a missing or
+#           unreadable report, one unchanged since pin, one that does not end with a
+#           PASS verdict outside a code fence, one that leaves a fence open, or a pin
+#           by an older devagent (no preship_pin_report) refuses and writes nothing.
+#           It judges the file, not the verdict record. It cannot tell that the lint
+#           or delta-check refused the report (commands/preship.md stops there), nor
+#           that a session wrote its own. It then writes `verified_head` and
+#           `verified_by = preship`, clears the pin, logs
+#           `preship: verified_head <sha40>`.
 #   forward (#1125; [project.<p>.merge_forward] verify = "ci") re-records
 #           `verified_head` (`verified_by = forward`) after a merge-forward that
 #           only re-applies git's own merge of the base: HEAD's first-parent path
@@ -161,9 +170,16 @@ if [ "$verb" = pin ]; then
     }
     pin_base="$(state_ctx_get "$project" baseline_sha "$issue_arg" 2>/dev/null || true)"
     pin_base="${pin_base//$'\r'/}"
+    # #1062: the preship.md already here, which `record` must not take for this run's.
+    pin_report=none
+    if [ -e "$issue_dir/preship.md" ] || [ -L "$issue_dir/preship.md" ]; then
+        pin_report="$(_preship_sha256 "$issue_dir/preship.md" 2>/dev/null)" \
+            || die "preship-verified-head: cannot hash $issue_dir/preship.md; nothing pinned"
+    fi
     _inputs_now || warn "preship-verified-head: could not compute the input digest ($INPUTS_WHY); this run's verdict will be unknown"
     state_ctx_set_many "$project" "$issue_arg" str preship_pin_head "$head" \
-        str preship_pin_tree "$pin_tree" str preship_pin_baseline "$pin_base" str preship_pin_inputs "$INPUTS"
+        str preship_pin_tree "$pin_tree" str preship_pin_baseline "$pin_base" str preship_pin_inputs "$INPUTS" \
+        str preship_pin_report "$pin_report"
     printf '%s\n' "$head"
     exit 0
 fi
@@ -478,6 +494,25 @@ pin="${pin//$'\r'/}"
 [ -n "$pin" ] || die "preship-verified-head: no pin recorded; run pin first"
 [ "$pin" = "$head" ] \
     || die "preship-verified-head: HEAD moved during preship (${pin:0:7} → ${head:0:7}); nothing recorded"
+
+# #1062: this run's own preship.md must end with PASS. It judges the file, not the
+# verdict record: a PASS that `verdict` called unknown still records (#1240), unless an
+# unclosed fence or a fenced FAIL verdict is why. Each refusal is one line with no
+# quote, backtick or $ of its own (some name the issue dir): the session passes it on
+# as the stuck reason inside double quotes.
+report="$issue_dir/preship.md"
+pin_report="$(_get preship_pin_report)"
+[ -n "$pin_report" ] \
+    || die "preship-verified-head: the pin does not say which preship.md it found (it was written by an older devagent); nothing recorded; run preship again"
+[ -f "$report" ] || die "preship-verified-head: no preship.md in $issue_dir; nothing recorded"
+report_sha="$(_preship_sha256 "$report" 2>/dev/null)" \
+    || die "preship-verified-head: cannot hash $report; nothing recorded"
+[ "$report_sha" != "$pin_report" ] \
+    || die "preship-verified-head: preship.md is unchanged since pin ran, so this run did not write it; nothing recorded; run preship again"
+parsed="$(preship_report_parse "$report" 2>/dev/null)" \
+    || die "preship-verified-head: could not parse $report; nothing recorded"
+[[ $'\n'"$parsed"$'\n' == *$'\nclosing pass\n'* ]] \
+    || die "preship-verified-head: preship.md does not end with a PASS verdict, or a later line reads as another verdict, or a code fence is unclosed, hides it or quotes a FAIL verdict; nothing recorded"
 
 state_ctx_set_many "$project" "$issue_arg" str verified_head "$head" str preship_pin_head "" str verified_by preship
 log_append "$issue_dir" preship "verified_head $head"

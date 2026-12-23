@@ -238,7 +238,7 @@ WRAP
   _lib 'state_ctx_set_many wid Issue-7 int last_step 9 str last_step_name implement \
     str verified_head abc123 str preship_pin_head def456 str verified_by forward'
   [ "$(_state Issue-7 verified_head)" = abc123 ]
-  # #1240: and the preship record, all eleven keys.
+  # #1240: and the preship record, all twelve keys.
   _lib 'a=(); for k in "${PRESHIP_RECORD_KEYS[@]}"; do a+=(str "$k" "seeded-$k"); done
     state_ctx_set_many wid Issue-7 "${a[@]}"'
   [ "$(_state Issue-7 preship_verdict)" = seeded-preship_verdict ]
@@ -258,7 +258,7 @@ WRAP
   done
   # #1240: sow rule 4's recovered revise write clears the verdict record.
   local rk; rk="$(_lib 'printf "%s\n" "${PRESHIP_RECORD_KEYS[@]}"')"
-  [ "$(wc -l <<<"$rk")" -eq 11 ]
+  [ "$(wc -l <<<"$rk")" -eq 12 ]
   for k in $rk; do
     [ -z "$(_state Issue-7 "$k")" ] || { echo "$k=$(_state Issue-7 "$k")" >&2; return 1; }
   done

@@ -34,7 +34,7 @@ _key() {
         . "$DEVAGENT_ROOT/scripts/lib/config.sh"
         . "$DEVAGENT_ROOT/scripts/lib/state.sh"
         . "$DEVAGENT_ROOT/scripts/lib/active.sh"
-        state_ctx_get "$2" "$3" Issue-1
+        state_ctx_get "$2" "$3" Issue-1 || exit   # as the scripts guard it: a bare call dies on a table miss
     ' _ "$DEVAGENT_ROOT" "$TEST_PROJECT" "$1"
 }
 
@@ -79,11 +79,13 @@ _stop() {
     [ -f "$ISSUE_DIR/STUCK" ]
 }
 
-# _pin_record: one passing preship's two calls, plain `bash <script> <verb> <project>`.
+# _pin_record: one passing preship's two calls around the report the session writes,
+# plain `bash <script> <verb> <project>`.
 _pin_record() {
     run bash "$PVH" pin "$TEST_PROJECT"
     echo "$output" >&2
     [ "$status" -eq 0 ]
+    _pass_report
     run bash "$PVH" record "$TEST_PROJECT"
     echo "$output" >&2
 }
@@ -629,4 +631,179 @@ _issue2() {
     run --separate-stderr env PATH="$shim:$PATH" bash "$PVH" verdict-show "$TEST_PROJECT"
     [ "$status" -ne 0 ] || { echo "stdout: $output"; return 1; }
     [ -z "$output" ]
+}
+
+# ---- #1062: pin fingerprints the preship.md it finds -------------------------------
+
+@test "#1062 pin stores none when there is no preship.md, and its sha256 when there is one" {
+    local h; h="$(_head)"
+    run --separate-stderr bash "$PVH" pin "$TEST_PROJECT"
+    [ "$status" -eq 0 ]; [ "$output" = "$h" ]
+    [ "$(_key preship_pin_report)" = none ]
+    _report "$h"
+    run --separate-stderr bash "$PVH" pin "$TEST_PROJECT"
+    [ "$status" -eq 0 ]; [ "$output" = "$h" ]
+    [ "$(_key preship_pin_report)" = "$(_sha "$ISSUE_DIR/preship.md")" ]
+}
+
+@test "#1062 pin refuses when preship.md cannot be hashed and keeps the earlier pin" {
+    local h; h="$(_head)"
+    _report "$h"
+    bash "$PVH" pin "$TEST_PROJECT" >/dev/null
+    local was; was="$(_sha "$ISSUE_DIR/preship.md")"
+    rm "$ISSUE_DIR/preship.md"; ln -s nowhere "$ISSUE_DIR/preship.md"   # a dangling link fails for root too
+    git -C "$SOURCE_DIR" commit -q --allow-empty -m moved
+    run --separate-stderr bash "$PVH" pin "$TEST_PROJECT"
+    [ "$status" -eq 1 ]; [ -z "$output" ]
+    [[ "$stderr" == *": preship-verified-head: cannot hash $ISSUE_DIR/preship.md; nothing pinned" ]] && [[ "$stderr" != *$'\n'* ]] || { echo "$stderr"; return 1; }
+    [ "$(_key preship_pin_head)" = "$h" ]
+    [ "$(_key preship_pin_report)" = "$was" ]
+}
+
+# ---- #1062: record needs this run's passing preship.md -----------------------------
+
+_pin() { bash "$PVH" pin "$TEST_PROJECT" >/dev/null; }
+_record() { run --separate-stderr bash "$PVH" record "$TEST_PROJECT"; }
+# _refused <text>: the last _record refused with one stderr line that holds <text> and
+# names preship.md, is safe inside a double-quoted argument, and wrote nothing.
+_refused() {
+    [ "$status" -eq 1 ] || { echo "status $status: $output $stderr"; return 1; }
+    [ -z "$output" ]
+    [[ "$stderr" == *"$1"* && "$stderr" == *preship.md* && "$stderr" == *"; nothing recorded"* ]] || { echo "stderr: $stderr"; return 1; }
+    [[ "$stderr" != *[$'\n`$"\'']* ]] || { echo "unsafe or more than one line: $stderr"; return 1; }
+    [ -z "$(_key verified_head)" ]
+    [ "$(_key preship_pin_head)" = "$(_head)" ]
+    ! grep -q 'preship: verified_head' "$CL" || return 1
+}
+_recorded() {
+    [ "$status" -eq 0 ] || { echo "status $status: $stderr"; return 1; }
+    [ "$(_key verified_head)" = "$(_head)" ]
+    [ -z "$(_key preship_pin_head)" ]
+    [ "$(_key verified_by)" = preship ]
+}
+
+@test "#1062 record refuses without a passing preship.md" {
+    _pin; _record
+    _refused "no preship.md in $ISSUE_DIR"
+}
+
+@test "#1062 record refuses a FAIL verdict" {
+    _pin; _pass_report "Verdict: FAIL"; _record
+    _refused "preship.md does not end with a PASS verdict"
+}
+
+@test "#1062 record refuses any other verdict" {
+    local v
+    _pin
+    for v in "Verdict: SHIP" "no verdict line" $'Verdict: FAIL\n```\nVerdict: PASS\n```' \
+        $'```\nVerdict: PASS\n```\ncut off mid-sen' $'Verdict: PASS\nVERDICT: FAIL'; do
+        _pass_report "$v"; _record
+        _refused "preship.md does not end with a PASS verdict" || { echo "verdict: $v"; return 1; }
+    done
+}
+
+@test "#1062 record names a code fence as a possible cause" {
+    # Each has a line that reads Verdict: PASS, so the message must not only say it does not end with one.
+    local v
+    _pin
+    for v in $'```\nVerdict: FAIL\n```\nVerdict: PASS' $'```\nan unclosed fence\nVerdict: PASS' \
+        $'Verdict: PASS\n```\na stray opener'; do
+        _pass_report "$v"; _record
+        _refused "or a code fence is unclosed, hides it or quotes a FAIL verdict" || { echo "verdict: $v"; return 1; }
+    done
+}
+
+@test "#1062 record refuses a preship.md older than the pin" {
+    _pass_report; _pin; _record
+    _refused "preship.md is unchanged since pin ran"
+    touch "$ISSUE_DIR/preship.md"; _record        # the bytes count, not the time
+    _refused "preship.md is unchanged since pin ran"
+    # The message says to run preship again: that records.
+    _pin; _pass_report; _record
+    _recorded
+}
+
+@test "#1062 record refuses an archived report copied back" {
+    _pass_report; _pin
+    bash "$DEVAGENT_ROOT/scripts/preship-preflight.sh" supersede "$TEST_PROJECT" Issue-1 "$ISSUE_DIR"
+    _record; _refused "no preship.md in $ISSUE_DIR"
+    cp "$ISSUE_DIR"/analysis/*-preship-superseded.md "$ISSUE_DIR/preship.md"
+    _record; _refused "preship.md is unchanged since pin ran"
+}
+
+@test "#1062 record refuses a pin that carries no report fingerprint" {
+    # The key in neither home, as a pin by an older devagent leaves it.
+    devagent_state_set "$STATE" preship_pin_head "$(_head)"
+    ! grep -q preship_pin_report "$STATE" || return 1
+    _pass_report; _record
+    _refused "written by an older devagent"
+    # The message says to run preship again: that records.
+    _pin; _pass_report; _record
+    _recorded
+}
+
+@test "#1062 record refuses a pin whose report fingerprint is empty" {
+    _pin; _pass_report
+    _st state_ctx_set_many "$TEST_PROJECT" Issue-1 str preship_pin_report ""
+    _record; _refused "written by an older devagent"
+}
+
+# _broken <tool>: a PATH dir whose <tool> exits 1 with a message on stderr.
+_broken() {
+    local d="$BATS_TEST_TMPDIR/broken-$1"
+    mkdir -p "$d"
+    printf '#!/usr/bin/env bash\necho "%s: broken" >&2\nexit 1\n' "$1" > "$d/$1"
+    chmod +x "$d/$1"
+    printf '%s' "$d"
+}
+
+@test "#1062 record refuses when preship.md cannot be hashed" {
+    _pass_report; _pin                             # unchanged, so a swallowed failure would record it
+    run --separate-stderr env PATH="$(_broken sha256sum):$PATH" bash "$PVH" record "$TEST_PROJECT"
+    _refused "cannot hash $ISSUE_DIR/preship.md"
+}
+
+@test "#1062 record refuses when preship.md cannot be parsed" {
+    _pin; _pass_report
+    # An awk that fails only on the report parser; every other call runs the real one.
+    local d real; d="$(_broken awk)"; real="$(command -v awk)"
+    printf '#!/usr/bin/env bash\ncase "${*: -1}" in */preship.md) echo "awk: broken" >&2; exit 1 ;; esac\nexec %q "$@"\n' "$real" > "$d/awk"
+    run --separate-stderr env PATH="$d:$PATH" bash "$PVH" record "$TEST_PROJECT"
+    _refused "could not parse $ISSUE_DIR/preship.md"
+}
+
+@test "#1062 record accepts Verdict: PASS" {
+    _pin; _pass_report "Verdict: PASS"; _record
+    _recorded
+}
+
+@test "#1062 record accepts Verdict: PASS with a dash explanation" {
+    _pin; _pass_report "Verdict: PASS — all five verifications pass"; _record
+    _recorded
+}
+
+@test "#1062 record accepts Verdict: PASS with a parenthesis" {
+    _pin; _pass_report "Verdict: PASS (gate open)"; _record
+    _recorded
+}
+
+@test "#1062 record goes on when verdict recorded unknown" {
+    _pin; _pass_report; _verdict
+    [[ "$output" == "verdict unknown "* ]]
+    _record
+    _recorded
+}
+
+@test "#1062 a refused record leaves the mergemr stop and STUCK" {
+    _postship_checklist
+    _stop mergemr "mergemr rule 11: PR head abc1234 was not verified; run /devagent:preship on it"
+    cp "$CL" "$BATS_TEST_TMPDIR/cl"; cp "$ISSUE_DIR/STUCK" "$BATS_TEST_TMPDIR/stuck"
+    _pin; _pass_report "Verdict: FAIL"; _record
+    _refused "preship.md does not end with a PASS verdict"
+    cmp "$CL" "$BATS_TEST_TMPDIR/cl"
+    cmp "$ISSUE_DIR/STUCK" "$BATS_TEST_TMPDIR/stuck"
+    _pass_report; _record                          # control: a passing report clears it
+    _recorded
+    assert_step "$CL" 20 ' ' mergemr
+    [ ! -e "$ISSUE_DIR/STUCK" ]
 }

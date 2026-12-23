@@ -417,7 +417,8 @@ tracker.
   git's own merge of the base, plus keeping both sides of a conflict in a
   declared append-only file. Each run records its verdict with the head,
   baseline, tree state, inputs, model and report it read, and keeps the
-  earlier report. A project may also opt in to re-verifying a head that
+  earlier report. The head is recorded only when that run's own report
+  exists and passes. A project may also opt in to re-verifying a head that
   moved after a pass by its delta from the verified head: the fresh check
   reviews the new changes and carries the earlier results whose evidence
   they did not touch, and a script refuses a carry it cannot confirm, after
@@ -868,8 +869,9 @@ Partly delivered. A requirement here that is not built yet starts with
   store partitioned by host, so its actuals outlive the transcripts' own
   retention. {refines: SR-19}
 - FR-111: devagent reports agent time and operator time per issue apart from
-  calendar time, and how its agent busy time divides by kind, and records
-  each issue's milestones from checklists, the tracker and MRs.
+  calendar time, how its agent busy time divides by kind, and when each issue
+  was worked on and waited for the operator, and records each issue's
+  milestones from checklists, the tracker and MRs.
   {refines: SR-19}
 - FR-112: devagent publishes per-issue actuals as a source the portfolio
   document reads. {refines: SR-19}

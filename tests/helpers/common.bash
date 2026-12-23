@@ -188,6 +188,15 @@ STUB
     chmod +x "$DEVAGENT_STUB_BIN/$cmd"
 }
 
+# _pass_report [<verdict line>]: what `record` needs of a run's preship.md (#1062): new
+# bytes on every call (the counter), ending in the verdict line. It has no sections, so
+# `verdict` would call it unknown. Call it in the test's own shell: in a subshell or
+# under `run` the counter does not advance. The test file sets ISSUE_DIR.
+_pass_report() {
+    PASS_REPORTS=$((${PASS_REPORTS:-0} + 1))
+    printf 'report %s\n%s\n' "$PASS_REPORTS" "${1-Verdict: PASS}" > "${ISSUE_DIR:?}/preship.md"
+}
+
 # Assert the stub log contains a line matching the given fixed substring.
 devagent_assert_logged() {
     local needle="$1"

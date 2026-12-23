@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "devagent portfolio document",
-  "version": "1.7",
+  "version": "1.8",
   "description": "One generated JSON document describing every configured project's WBS, issues and rollup (#725). Written in a declared subset of JSON Schema 2020-12; docs/portfolio-schema.md is the prose contract. Version rules: (1) schema_version is MAJOR.MINOR: two non-negative integers, no leading zeros. (2) A MINOR bump adds optional fields, defines the contents of a reserved slot, or adds a condition to the ready rule under rule 7. Nothing else. (3) A MAJOR bump is needed to remove or rename a field, or to change its type, nullability, required-ness, enum values, bounds or meaning, except as rule 7 allows. MINOR resets to 0. Enums are closed, so adding a value is a MAJOR change. (4) A reader refuses a document whose MAJOR differs from its own, with a message naming both versions. (5) A reader that meets its own MAJOR with a newer MINOR reads the document and ignores fields it does not know. At its own or an older MINOR, an unknown field is an error. (6) The document is regenerated on every run. A slot is filled at generation time from a source its owning epic defines, never by editing the output. A defined slot stays optional and object-or-null; making a slot required or non-nullable is a MAJOR bump. (7) `ready` is the producer's verdict. A MINOR bump may add a condition to the ready rule only when every field the condition reads is in the document. A reader at a MINOR other than the document's takes `ready` as written and does not recompute it.",
   "type": "object",
   "required": ["schema", "schema_version", "generated_at", "projects", "parse_report"],
@@ -407,7 +407,9 @@
                 "properties": {
                   "at": {"description": "The event time as the source wrote it.", "type": "string"},
                   "event": {"description": "The milestones vocabulary (open: a plain string).", "type": "string"},
-                  "source": {"description": "Where the event was read, as milestones.sh reports it: the issue's tracker URL, the MR's URL (its ref when the backend gives none), or the checklist line as <issue-dir>/checklist.md:<line>.", "type": "string"}
+                  "source": {"description": "Where the event was read, as milestones.sh reports it: the issue's tracker URL, the MR's URL (its ref when the backend gives none), or the checklist line as <issue-dir>/checklist.md:<line>.", "type": "string"},
+                  "step": {"description": "Optional (#1343, schema 1.8): the checklist step the event is about, a name from the checklist's own step rows; on the events milestones.sh gives one. Absent otherwise, and in a slot copied from a file before actuals_version 1.2.", "type": "string"},
+                  "revision": {"description": "Optional (#1343, schema 1.8): the checklist revision the event belongs to; on every event read from a checklist. Absent otherwise, and in a slot copied from a file before actuals_version 1.2.", "type": "integer", "minimum": 0}
                 }
               }
             },
@@ -599,7 +601,28 @@
               "subagents": {"type": "number", "minimum": 0}
             }
           }
+        },
+        "spans": {
+          "description": "Optional (#1343, schema 1.8): when a session was busy on the issue, and when a main session waited for the operator. Each list is sorted by start, end, host; one host's spans of one kind do not overlap. A wait shorter than three minutes is left out. Absent (nothing timed, or a file before actuals_version 1.2) means not measured, never zero.",
+          "type": "object",
+          "required": ["busy", "waiting"],
+          "additionalProperties": false,
+          "properties": {
+            "busy": {"type": "array", "items": {"$ref": "#/$defs/ActualsSpan"}},
+            "waiting": {"type": "array", "items": {"$ref": "#/$defs/ActualsSpan"}}
+          }
         }
+      }
+    },
+    "ActualsSpan": {
+      "description": "One span of time on one machine (#1343, schema 1.8): UTC, both ends cut to the whole second. host is the archive partition, or the machine's own archive name for a live transcript (never the local placeholder).",
+      "type": "object",
+      "required": ["host", "start", "end"],
+      "additionalProperties": false,
+      "properties": {
+        "host": {"type": "string"},
+        "start": {"type": "string"},
+        "end": {"type": "string"}
       }
     },
     "ReportEntry": {

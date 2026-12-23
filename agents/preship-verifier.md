@@ -94,7 +94,8 @@ verification 1 hold unamended.
 Evidence outside a `### ` entry, or inside a fence, is never carried: a missing
 line fails nothing; it makes the item ineligible to carry. Close every fence, and
 quote no FAIL heading or `Verdict:` line inside one: either makes the report
-unknown.
+unknown, and an unclosed fence or a quoted `Verdict: FAIL` also stops `record`
+(#1062).
 
 **Closing lines.** Last, run `git status --porcelain --untracked-files=no` in the
 tree the criteria ran in (empty output is `clean`), then end with exactly:
