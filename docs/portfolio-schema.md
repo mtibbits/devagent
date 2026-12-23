@@ -431,7 +431,7 @@ a script is renamed or removed moves its waits to `other`).
 | `projects[].issues[].actuals.time.spans.waiting[]` | object | — | One span. |
 | `projects[].issues[].actuals.time.spans.waiting[].host` | string | req | The machine, as for every span (see above). |
 | `projects[].issues[].actuals.time.spans.waiting[].start` | string | req | `YYYY-MM-DDTHH:MM:SSZ`, cut to the second. |
-| `projects[].issues[].actuals.time.spans.waiting[].end` | string | req | Likewise; it can equal `start` for a span under a second. |
+| `projects[].issues[].actuals.time.spans.waiting[].end` | string | req | Likewise. |
 | `projects[].issues[].actuals.tokens` | Tokens | req | The issue's token cost; an issue slot's Tokens may also carry `by_model`. |
 | `projects[].issues[].actuals.tokens.by_model` | object | opt | Added in 1.5 (#1281), issue slots only: each `raw` row's model to that row's weighted total (cost-report's weights, the same for every model: a share of weighted tokens, not of cost). Sums to `total` to rounding. Absent in a slot copied from an actuals file below `actuals_version` 1.1: not measured, never 0. |
 | `projects[].issues[].actuals.tokens.by_model{}` | number ≥ 0 | — | One model's weighted tokens, rounded to 2 decimals. |

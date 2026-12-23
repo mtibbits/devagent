@@ -846,12 +846,13 @@ def test_spans_one_session_sum_matches_wall(tmp_path):
 def test_spans_name_the_archive_host(tmp_path):
     _config(tmp_path)
     a = tmp_path / "A"
-    _gz(a / "h1" / "-work-alpha" / "S1.jsonl.gz", _worked())
-    _gz(a / "h2" / "-work-alpha" / "S2.jsonl.gz", _worked(5, 8, 20, "m2"))
+    # h1 is read first and ends last, so the expected order comes from the sort.
+    _gz(a / "h1" / "-work-alpha" / "S1.jsonl.gz", _worked(5, 8, 20))
+    _gz(a / "h2" / "-work-alpha" / "S2.jsonl.gz", _worked(4, 5, 15, "m2"))
     doc = _build(tmp_path, archive=a)
     assert _issue(doc, "alpha", "Issue-4")["time"]["spans"] == {
-        "busy": [_span("h1", "00:01:00", "00:05:00"), _span("h2", "00:01:00", "00:08:00")],
-        "waiting": [_span("h1", "00:05:00", "00:15:00"), _span("h2", "00:08:00", "00:20:00")]}
+        "busy": [_span("h2", "00:01:00", "00:05:00"), _span("h1", "00:01:00", "00:08:00")],
+        "waiting": [_span("h2", "00:05:00", "00:15:00"), _span("h1", "00:08:00", "00:20:00")]}
 
 
 def test_spans_live_and_own_partition_share_one_host(tmp_path):

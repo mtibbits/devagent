@@ -4276,6 +4276,9 @@ def test_wait_permission_prompt(tmp_path):
     # A decision the operator did not make is the tool's own run.
     recs = [_at(_bash("c1", "t1"), 0), _at(_perm("t1", "config"), 10), _at(_end("e1"), 11), _at(_human("ok"), 21)]
     assert _bw(tmp_path, recs, "b") == ([(0, 660)], [(660, 1260)])
+    # Nor is a "don't ask again" approval an operator event: its gap stays the tool's run.
+    recs = [_at(_bash("c1", "t1"), 0), _at(_perm("t1", "user_permanent"), 20), _at(_end("e1"), 21), _at(_human("ok"), 31)]
+    assert _bw(tmp_path, recs, "c") == ([(0, 1260)], [(1260, 1860)])
 
 
 def test_wait_open_across_a_parallel_result(tmp_path):
@@ -4298,6 +4301,24 @@ def test_wait_typed_input_ends_an_open_question(tmp_path):
     recs = [_at(_ask("c1", "q1"), 0), _at(INTERRUPT, 10), _at(_human("instead"), 30), _at(_end("e1"), 31),
             _at(_human("ok"), 41)]
     assert _bw(tmp_path, recs, "c")[1] == [(0, 600), (1860, 2460)]
+
+
+def test_wait_answered_question_is_no_longer_open(tmp_path):
+    recs = [_at(_ask("c1", "q1"), 0), _at(_result("q1", "a"), 1), _at(_bash("c2", "t1"), 2), _at(_human("also"), 40),
+            _at(_end("e1"), 41), _at(_human("ok"), 51)]
+    assert _bw(tmp_path, recs)[1] == [(2460, 3060)]
+
+
+def test_wait_starts_at_the_ended_turn_not_an_older_question(tmp_path):
+    recs = [_at(_ask("c1", "q1"), 0), _at(_end("e1"), 1), _at(_human("ok"), 11)]
+    assert _bw(tmp_path, recs)[1] == [(60, 660)]
+
+
+def test_wait_after_a_command_no_turn_answers(tmp_path):
+    compact = "<command-name>/compact</command-name>\n<command-args></command-args>"
+    recs = [_at(_end("e1"), 0), _at(_human(compact), 5), _at(_human("ok"), 1500), _at(_end("e2"), 1501),
+            _at(_human("and"), 1511)]
+    assert _bw(tmp_path, recs)[1] == [(0, 300), (90060, 90660)]
 
 
 def test_wait_two_questions_answered_in_turn(tmp_path):

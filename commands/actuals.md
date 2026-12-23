@@ -146,12 +146,20 @@ unchanged inputs differ only in `generated_at`. UTF-8, LF, 2-space indent.
     the record before the answer, and it includes the tool's own run. A
     question can be open while another call still runs, so a waiting span can
     overlap a busy one.
-  - What leaves no wait: a turn nobody answered later in the same transcript
-    (it cannot say whether the session still waited or had been left, for
-    example at a phase break continued in a new session); a message typed
-    after an interrupt or an API error; a denied tool prompt, whose gap counts
-    as busy; and a gap that ends in an automated message (a task notification,
-    a hand-back, a peer message).
+  - What leaves no wait, so that the time can be missing from both lists:
+    - a turn nobody answered later in the same transcript (it cannot say
+      whether the session still waited or had been left, for example at a
+      phase break continued in a new session);
+    - the time after a typed command that no turn answers, such as
+      `/compact`: the wait ends at the command, and a night after it is not
+      recorded;
+    - a message typed after an interrupt or an API error;
+    - a gap that ends in an automated message (a task notification, a
+      hand-back, a peer message), and a message typed after one that the
+      session had not answered yet;
+    - a tool prompt that was denied, or approved with "don't ask again", and
+      any prompt from a subagent's tool: those gaps count as busy, up to
+      `time_rule`'s limits.
   - A wait belongs to the issue in force when it starts. A session left open
     after its issue finished adds waiting to that issue until the operator
     types again; a reader that wants only the time before the finish cuts it
