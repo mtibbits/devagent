@@ -8,9 +8,10 @@ by a next.sh `dispatch:` header, a typed `/devagent:pull <project> <N>
 [--origin|--fork]` (the older positional source token too), or a typed command
 naming a known project and an issue; a typed issue with no project keeps the
 pair only for the same issue, else it is `(no project)`. --project=NAME reads
-as --project NAME. A bare issue number N is Issue-N, with either source flag
-(#891), only right where the command's grammar puts the issue (BARE_ISSUE),
-never in note text. The step is the last
+as --project NAME. A bare issue number N counts only right where the command's
+grammar puts the issue (BARE_ISSUE), never in note text. It is Issue-N, with
+--fork too (#891), unless the project's issue in force ends in -N, as
+Issue-Fork-N does: that one stays, save after --origin. The step is the last
 header's, or a step invoked directly (a typed /devagent:<step>, or a Skill
 call to devagent:<step>). A subagent is
 charged to the pair and step that launched it, through the toolUseId in its
@@ -19,7 +20,8 @@ meta has none) through the Workflow tool call whose result names its run id.
 A subagent's own Agent and Task launches carry its pair and step, to any depth
 (#1053). An id no read transcript launched is (no project)/(no issue), and so
 are the agents of a Workflow that a subagent launched: run ids are read from
-the main transcript only.
+the main transcript only. Under --time, a subagent's
+wait on a Workflow it launched stays busy, beside those agents' own time.
 Since #1099 a tokenless pull attributes, reversing #730's no-op: a past
 transcript's failed tokenless pull now charges to `Issue-N`.
 
@@ -106,8 +108,9 @@ with time but no API call still gets a row. The kinds, by how the interval ends:
   devagent  the result or hand-back of a call that runs a devagent script;
   git       the result or hand-back of a git or gh call not classed as ci;
   agents    a wait on an agent counted as busy here: a launch with no subagent
-            file, or one whose read was attempted and failed, an id-less agent
-            hand-back, and a SendMessage's hand-back;
+            file, or one whose read was attempted and failed, a Workflow that a
+            subagent launched, an id-less agent hand-back, and a SendMessage's
+            hand-back;
   other     anything else: other tools, a Bash, PowerShell or Monitor call that
             matches no row, a hand-back matched by no id, and a non-wait gap
             that is busy under idle_gap.
@@ -1465,15 +1468,21 @@ def _read_pending(tapes: list, replays: list, keep: Callable[[tuple], bool], see
     return {i for t, _ in paired for _, i, k in t.pending if i is not None and root(("key", k)) not in done}
 
 
-def _split_project(args: tuple, known: set[str]) -> tuple:
-    """args with each --project=X as the two words --project X; after a leading known project it is note text."""
-    if args and args[0] in known:
+def _split_project(name: str, args: tuple, known: set[str]) -> tuple:
+    """args with each --project=X as the two words --project X; after a leading known project, or after a leading
+    issue where name's grammar has no --project option, it is note text."""
+    if args and (args[0] in known or name in BARE_ISSUE and name != "history"
+                 and (re.fullmatch(r"[0-9]+", args[0]) or ISSUE_TOKEN.search(args[0]))):
         return args
     return tuple(w for a in args for w in (a.split("=", 1) if a.startswith("--project=") else (a,)))
 
 
-def _bare_issue(name: str, args: tuple, known: set[str]) -> str | None:
-    """Issue-N when the args hold a bare number in the issue slot of name's grammar (BARE_ISSUE), else None."""
+def _bare_issue(name: str, args: tuple, known: set[str], current: str) -> str | None:
+    """The issue a bare number N in the issue slot of name's grammar (BARE_ISSUE) names, or None with no such N:
+    current, the project's issue in force, when it ends in -N, else Issue-N.
+
+    So a fork issue a dispatch header set (Issue-Fork-N) stays in force; --origin after N names Issue-N.
+    """
     slot = BARE_ISSUE.get(name)
     if slot is None:
         return None
@@ -1482,13 +1491,17 @@ def _bare_issue(name: str, args: tuple, known: set[str]) -> str | None:
     elif "--project" in args:
         j = args.index("--project")
         args, slot = args[:j] + args[j + 2:], 0
-    return f"Issue-{args[slot]}" if len(args) > slot and re.fullmatch(r"[0-9]+", args[slot]) else None
+    if len(args) <= slot or not re.fullmatch(r"[0-9]+", args[slot]):
+        return None
+    if current.endswith(f"-{args[slot]}") and args[slot + 1:slot + 2] != ("--origin",):
+        return current
+    return f"Issue-{args[slot]}"
 
 
-def _typed_names(name: str, args: tuple, known: set[str]):
+def _typed_names(name: str, args: tuple, known: set[str], pair: tuple = (None, "")):
     """(project, issue) a typed command's args name: the project after --project or first; the bare number in
-    the command's issue slot, else the last issue token."""
-    args = _split_project(args, known)
+    the command's issue slot (pair, the one in force, can say which issue that is), else the last issue token."""
+    args = _split_project(name, args, known)
     project, used = None, None
     if "--project" in args:
         j = args.index("--project") + 1
@@ -1496,7 +1509,7 @@ def _typed_names(name: str, args: tuple, known: set[str]):
             project, used = args[j], j
     if project is None and args and args[0] in known:
         project, used = args[0], 0
-    issue = _bare_issue(name, args, known)
+    issue = _bare_issue(name, args, known, pair[1] if project in (None, pair[0]) else "")
     if issue is not None:
         return project, issue
     for j, a in enumerate(args):
@@ -1514,7 +1527,7 @@ def _typed_hint(name: str, args: tuple, known: set[str]) -> str | None:
     project, issue = _typed_names(name, args, known)
     if name == "pull" or issue is not None:
         return None
-    return project or next((a for a in _split_project(args, known) if a in known), None)
+    return project or next((a for a in _split_project(name, args, known) if a in known), None)
 
 
 def _assigned_projects(cmd: str) -> tuple[str, ...]:
@@ -1564,7 +1577,7 @@ def _typed_pair(name: str, args: tuple, pair: tuple, step: str, known: set[str])
         if n is not None:
             return (args[0], f"Issue-{n}"), name   # the Issue- dir_prefix default, either source (#891)
         return pair, step                          # a shape pull.sh rejects
-    project, issue = _typed_names(name, args, known)
+    project, issue = _typed_names(name, args, known, pair)
     if issue is None:
         return pair, name
     if project is not None:
@@ -1668,7 +1681,7 @@ def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | No
     _read_pending says when (no project)/(no issue) being kept widens that. A file
     not read is never opened, so it is never reported skipped or truncated; under timing its
     launch id still counts as having a subagent file (the presence rule), so a wait on it is
-    not main busy. The rows, times and step_times returned, and when deferred the sources,
+    not busy, in main or in a subagent. The rows, times and step_times returned, and when deferred the sources,
     cover only the kept pairs that are printed. With no filter, or with overhead, every
     subagent file is read as its session is scanned. The printed lines match an inline read
     under three conditions: no message id or record uuid is shared by two subagent files that are

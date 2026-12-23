@@ -591,10 +591,14 @@ def _pair_after(name, args):
     ("history", "--project devagent 700", ("devagent", "Issue-700")),
     ("history", "--project=devagent 700", ("devagent", "Issue-700")),
     ("history", "700 --project devagent", ("devagent", "Issue-700")),
+    ("history", "700 --project=devagent", ("devagent", "Issue-700")),  # its grammar has the option
     ("draft", "devagent 42 like Issue-40", ("devagent", "Issue-42")),  # the slot beats a later token
     ("draft", "devagent 1053 read --project=NAME", ("devagent", "Issue-1053")),
     ("park", "devagent 8 --reason waiting on --project=x", ("devagent", "Issue-8")),
     ("draft", "devagent Issue-42 support --project=gantry", ("devagent", "Issue-42")),
+    ("draft", "42 support --project=gantry", (NP, "Issue-42")),        # note text after a leading issue too
+    ("draft", "Issue-42 support --project=gantry", (NP, "Issue-42")),
+    ("draft", "Issue-42 support --project=foo-2", (NP, "Issue-42")),
     ("resume", "zz 700", (NP, "Issue-700")),
     ("draft", "700", (NP, "Issue-700")),
     # Must not trip: no issue slot there, note text, or a command outside the table.
@@ -613,6 +617,28 @@ def _pair_after(name, args):
 ])
 def test_typed_pair_bare_number(name, args, expected):
     assert _pair_after(name, args) == expected
+
+
+FORK_1053 = ("devagent", "Issue-Fork-249")
+
+
+@pytest.mark.parametrize("name,args,expected", [
+    ("redmr", "devagent 249 --fork", FORK_1053),
+    ("implement", "devagent 249", FORK_1053),       # issue-resolve.sh refuses a number that both sources have
+    ("draft", "249 --fork", FORK_1053),
+    ("draft", "249", FORK_1053),
+    ("history", "249 --project=devagent", FORK_1053),
+    # Another issue than the one in force.
+    ("redmr", "devagent 249 --origin", ("devagent", "Issue-249")),
+    ("draft", "249 --origin", (NP, "Issue-249")),
+    ("redmr", "gantry 249 --fork", ("gantry", "Issue-249")),
+    ("redmr", "devagent 49 --fork", ("devagent", "Issue-49")),
+    ("redmr", "devagent 1249", ("devagent", "Issue-1249")),
+    ("redmr", "devagent Issue-249", ("devagent", "Issue-249")),
+])
+def test_bare_number_keeps_the_pair_that_has_it(name, args, expected):
+    """A bare number that is the number of the project's issue in force does not move a fork issue's pair."""
+    assert cr._typed_pair(name, tuple(args.split()), FORK_1053, "s0", KNOWN_1053)[0] == expected
 
 
 ISSUE_SLOT_HINT = re.compile(r"(\[project\]|<project>|\[--project P\]) (?:\[issue[ \]]|<issue>)")
@@ -2185,7 +2211,7 @@ def test_overhead_hint_not_carried_across_sessions(tmp_path):
     assert _ov(_collect_ov(d)[2]) == {"alpha/(overhead)": (1, 1.0, (1, 0, 0)), f"(unassigned) {EW}": (1, 2.0, (0, 0, 1))}
 
 
-def test_overhead_subagent_follows_its_agent(tmp_path):
+def test_overhead_subagent_follows_its_launch(tmp_path):
     _config_dirs(OVH_CONFIG)
     d = tmp_path / "s"
     _write(d / "S.jsonl", [_typed("reap", "alpha"), _c("c1", 1, _tool("a1", "Agent", description="x"))])
@@ -4140,6 +4166,23 @@ def test_shared_launch_id_accepted_divergence(tmp_path, main_launches):
     assert _subs(only) == {five: {"implement": 20 if main_launches else 120}}
 
 
+def test_nested_workflow_agent_stays_in_start(tmp_path):
+    """A documented limit: run ids are read from main only, so the agents of a Workflow that a subagent launched
+    are START's, and the subagent's wait on it is busy beside their own time."""
+    d = _one(tmp_path, _alpha_head() + _ts([(_agent("c1", "a1"), 2), (_result("a1", "done"), 32)]))
+    _subagent(d / "s.jsonl", "agent-a", "a1", _ts([
+        (_str("go"), 2), (_call("s1", _usage(inp=10), _tool("w1", "Workflow", script="x")), 3),
+        (_result("w1", f"Workflow started.\nRun ID: {WF}\nTask: t1"), 31), (_end("s2", _usage(inp=1)), 32)]))
+    wdir = d / "s" / "subagents" / "workflows" / WF
+    _write(wdir / "agent-w.jsonl", _ts([(_str("go"), 4), (_end("w-1", _usage(inp=100)), 6)]))
+    (wdir / "agent-w.meta.json").write_text(json.dumps({"agentType": "general-purpose"}), encoding="utf-8")
+    rows, _ = cr.collect([d], None)
+    assert _subs(rows) == {ALPHA: {"implement": 11}, (NP, NI): {cr.NO_STEP: 100}}
+    times = _times([d])
+    assert times[ALPHA].busy == 60 + 1800          # main 1-2; A 2-32, its 28-minute wait included
+    assert times[(NP, NI)].busy == 60 + 120        # the dispatch wait 0-1; the Workflow's agent 4-6
+
+
 def test_unreadable_subagent_is_tried_once_under_a_filter():
     """The filtered read repeats in rounds; a file that cannot be opened is tried in one of them only."""
     d = _pairs_store()
@@ -4166,3 +4209,4 @@ def test_overhead_sums_to_start_with_nested_agents():
 def test_docstring_states_the_nesting_rule():
     doc = " ".join(cr.__doc__.split())
     assert "to any depth" in doc and "a Workflow that a subagent launched" in doc
+    assert "wait on a Workflow it launched stays busy" in doc
