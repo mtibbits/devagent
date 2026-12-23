@@ -183,11 +183,20 @@ append_only = ["CHANGELOG.md"] # in these exact files) without a full preship:
                                # stops step 20 and forward naming the key; doctor
                                # reports it.
 
-# [project.myproj.preship]     # optional (#1322): reserved for delta-mode
-# delta = true                 # re-verification (#1241); until that lands it changes
-                               # no workflow step. A TOML boolean, unquoted; per
-                               # project only, no [defaults] layer; doctor reports
-                               # any other value.
+# [project.myproj.preship]     # optional (#1241): delta = true re-verifies a head
+# delta = true                 # that moved after a passing preship (a fix push, a
+                               # merge-forward) by its delta from verified_head, not
+                               # in full: the verifier reviews the new changes and
+                               # carries the criteria and findings whose tests or fix
+                               # files did not change. `preship-preflight.sh mode`
+                               # decides, and anything it cannot confirm is a full
+                               # run; `preship-preflight.sh delta-check` refuses a
+                               # carry it cannot confirm, and the run is repeated in
+                               # full. Absent or false: every preship is a full run.
+                               # A TOML boolean, unquoted; per project only, no
+                               # [defaults] layer; doctor reports any other value.
+                               # With merge_forward above: after `forward` records a
+                               # head, the next preship is a full run.
 
 # [project.myproj.capacity]
 # priority = 5                          # example

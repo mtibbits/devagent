@@ -98,7 +98,9 @@ pass (docs/fix-recheck-rounds.md, The wave).
    stranded fix, a report/branch divergence, or re-imported author bias is what
    it catches). A re-check names the previous report and the saved plan as
    paths and pastes neither. A redmr re-check names the previous report and
-   the fix range `<prev_head>..HEAD` the same way.
+   the fix range `<prev_head>..HEAD` the same way. A delta preship (a project
+   with `[project.<name>.preship] delta = true`) names `.preship-delta` and
+   the bound report as paths and pastes neither.
 
 4. **Mandatory artifact header.** First lines: `context: subagent` (always —
    a fork IS a subagent context; `context: inline` only on the degraded path

@@ -90,16 +90,35 @@ command; the script reads them from files, and a reason from a file you write.
    `bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-preflight.sh" supersede <project> <Issue-N> "$ISSUE_DIR"`
    moves an older `preship.md` into `analysis/`. Non-zero: mark the step `[!]`
    (`preship: supersede failed (exit <rc>)`) and STOP before any dispatch.
+2d. **Decide the mode (#1241)**, as its own Bash call:
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-preflight.sh" mode <project> <Issue-N> "$ISSUE_DIR"`.
+   It prints `delta`, then `report <path>` (the bound report's path, relative
+   to the issue dir): the dispatch is a delta one. `full <reason>`, or any
+   non-zero exit but 9, 10 or 11 (the quarantine rule): dispatch in full, with
+   no delta input.
 3. **Dispatch** per the contract below. The checker authors the artifact and
    returns it; it cannot write files.
 4. **Write the returned body to `<issue-dir>/preship.md` VERBATIM.** Do not
    edit, summarize, or "fix" it — authorship stays with the checker, and a
    main session that rewrites a verdict it dislikes is the failure this step
    exists to prevent.
-5. Validate (rung 6), record the verdict (5a), then enforce the failure protocol.
+5. Validate (rung 6), post-check a delta dispatch (5b), record the verdict (5a),
+   then enforce the failure protocol.
+5b. **Post-check (#1241)**, only after a delta dispatch, on both paths: after
+   step 5's lint (an inline run has none) and before 5a, as its own Bash call:
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-preflight.sh" delta-check <project> <Issue-N> "$ISSUE_DIR"`.
+   Exit 0: go on to 5a. Exit 3: the artifact is archived and the fall-back is
+   logged; dispatch once more in full (no `mode:` line, no delta inputs), then
+   steps 4, 5 and 5a as for any run, with the normal lint retry (at most four
+   dispatches per run). A first lint reject of a delta dispatch re-dispatches
+   in delta mode; a second is 5a's double reject. Any other exit but 9, 10 or 11
+   (the quarantine rule): run 5a's `--unknown` call, mark the step `[!]`
+   (`preship: delta-check failed (exit <rc>)`) and STOP: a refused artifact
+   may still be `preship.md`, so never the plain `verdict` call, never `record`.
 5a. **Record the verdict (#1240)**; the report grammar, `tests: <path>::<name>` and
    `fix files: <path>` lines too, is the agent's Artifact format. Once per run, own Bash call:
-   dispatched, after the rung-6 lint passes; inline, right after step 4:
+   dispatched, after the rung-6 lint passes; inline, right after step 4; after a
+   delta dispatch, on both paths, only once 5b exits 0:
    `bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-verified-head.sh" verdict <project>`.
    After a lint double reject, instead
    `bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-verified-head.sh" verdict <project> --unknown`,
@@ -133,6 +152,12 @@ verbatim, substituting this step's per-step deltas:
   `imPlan.md`, named as where the verifier's rule 1a finds a test's name.
   Those artifacts are every path step 2's `reports` call printed (#930): each
   step's chain since its last full run, highest last; a `none` is left out.
+  Only when step 2d printed `delta` (#1241), also the line `mode: delta`, the
+  absolute path of `<issue-dir>/.preship-delta`, and the absolute path of the
+  bound report (the last passing run's report: 2d's `report` line, under the
+  issue dir); on the rc-2 path the same three go in the skill's args, and an
+  inline run reads the same three. This command resolves the tier once per run,
+  whatever the mode; 5b's full fall-back reuses it.
 - **`<TEMPLATE-RES>`** (rung-3 self-resolution) — This step resolves no template.
 - **`<CLASS>`** (rung-6 dispatch-lint class) — `--class preship`.
 - **`<REJECT-SLUG>`** (rung-6 rejected-artifact slug) — `preship`.
@@ -165,6 +190,9 @@ re-run `scripts/run-suite.sh` and `scripts/evidence-stamp.sh` (`commands/review.
 `scripts/rebaseline.sh` first, then the same pair, push, then preship. The
 preflight runs on this re-run too; its evidence stop is a failed post-ship preship,
 and a claims correction changes `mr.md` only, never the posted MR body.
+With `[project.<name>.preship] delta = true` (#1241), that preship is a delta
+run when step 2d's `mode` says so; the recipes before it (`run-suite.sh`,
+`evidence-stamp.sh`, `rebaseline.sh`, push) do not change.
 
 A passing `record` clears a mergemr stop of rule 10, 11, 14, 15 or forward's 17,
 or a `preship: …` stop on the mergemr row (row back to `[ ]`, STUCK removed, logged
@@ -213,7 +241,7 @@ machine.
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" "$ISSUE_DIR" preship "Preship: A/B ACs pass, F findings located, push-preview MATCH|MISMATCH; note: $NOTE"
 ```
 
-The preflight and the record (#1240) log each outcome in exactly one spelling (Issue-586), through
+The preflight, the record (#1240) and delta mode (#1241) log each outcome in exactly one spelling (Issue-586), through
 `scripts/preship-preflight.sh` and `preship-verified-head.sh`; `<old>`, `<new>` and `<text>` are the whole `mr.md` line, truncated
 to 200 characters plus `…`. An evidence stop's reason is its STUCK line,
 `preship: evidence preflight: <first failure line>`.
@@ -228,7 +256,15 @@ preflight: moved preship.md to analysis/<date>-<HHMMSS>-preship-superseded.md
 preflight: evidence exit <rc>; claims runs <n>, last exit <rc>; <the last claims summary line, or (none)>
 verdict <pass|fail|unknown> <head40|->[ (<why>)]
 verdict: exited <rc>; continuing
+mode <delta|full> (<reason>)
+mode full (delta-check: <reason>)
+delta carried <c>/<n> criteria, <f>/<m> findings
 ```
+
+Step 2d's call logs the first `mode` line; 5b's logs the second on a refusal,
+or `delta carried` on an accept. A run's last `mode` line names the mode that
+produced its verdict. After a 5b hard stop the `verdict unknown` line still
+says the lint rejected the report; the STUCK line has the true reason.
 
 ## Completion handoff
 
