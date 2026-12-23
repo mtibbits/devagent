@@ -262,7 +262,8 @@ _mark() {
   # is the first call after it.
   cat >> "$root/scripts/lib/active.sh" <<SHIM
 active_guard_scope() {
-  sed -i 's/Issue-7/Issue-8/g' "$DA_HOME/state/wid.toml"
+  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/state/wid.toml" active_issue '"Issue-8"'
+  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/state/wid.toml" issue_dir '"$DEVDOC/Issue-8"'
 }
 SHIM
   run --separate-stderr env D="$D" bash "$root/scripts/next.sh" wid

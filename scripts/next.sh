@@ -291,7 +291,7 @@ stuck_line() {
   echo "STUCK: $1 is marked [!]. Run /devagent:unstuck to clear." >&2
   [[ -n "$issue_arg" ]] || return 0
   ! _is_session_issue || return 0
-  local other="/devagent:unstuck acts on ${ACTIVE_RESOLVED_ISSUE:+$project/}${ACTIVE_RESOLVED_ISSUE:-no issue} here, not on $project/$issue_arg: run"
+  local other="/devagent:unstuck acts on ${SESSION_ISSUE:+$project/}${SESSION_ISSUE:-no issue} here, not on $project/$issue_arg: run"
   if [[ -z "${DEVAGENT_ACTIVE_ISSUE:-}" ]] && _is_parked; then
     echo "$other /devagent:resume $scope first, then /devagent:unstuck $project." >&2
   else
@@ -300,10 +300,12 @@ stuck_line() {
 }
 
 # _is_session_issue (#884): the issue passed in is the one a command given no
-# issue acts on: the pin, else the slot. Leaves that one in ACTIVE_RESOLVED_ISSUE.
+# issue acts on: the pin, else the slot. Leaves that one in SESSION_ISSUE.
 _is_session_issue() {
-  active_resolve_issue_try "$project" "" noscan || true
-  [[ "$ACTIVE_RESOLVED_ISSUE" == "$issue_arg" ]]
+  SESSION_ISSUE="${DEVAGENT_ACTIVE_ISSUE:-}"
+  [[ -n "$SESSION_ISSUE" ]] || SESSION_ISSUE="$(state_get "$project" active_issue 2>/dev/null || true)"
+  [[ "$SESSION_ISSUE" != null ]] || SESSION_ISSUE=""
+  [[ "$SESSION_ISSUE" == "$issue_arg" ]]
 }
 
 # _is_parked (#884): the issue passed in was parked by `park` or `switch`. One
