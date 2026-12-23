@@ -24,7 +24,8 @@ After prune, the plan is minimal. Tighten makes it executable:
 
 ## Inputs
 
-- `$ISSUE_DIR`, `$NOTE`.
+- `$ISSUE_DIR`, `$NOTE`, and the line `answer-for-step.sh` printed for tighten,
+  if any.
 - Reads: full `<issue-dir>/imPlan.md`, scope evaluation, any
   `<issue-dir>/issue.md` clarifications.
 - Writes: modifies `<issue-dir>/imPlan.md` in place; may append a
@@ -37,10 +38,23 @@ After prune, the plan is minimal. Tighten makes it executable:
 
 ## Checklist
 
+Decide before you edit. First read the plan once for a dependency cycle, for a
+success criterion with no task or a need for more than one round of
+restructuring, and for a task with no test plan, in that order, and edit
+nothing until every question is answered. The questions, their options and what
+each answer does are in `commands/tighten.md`, `## Questions`; the calls are in
+`skills/next/references/operator-questions.md`. When the caller passed no line,
+first run
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer-for-step.sh" <project> <issue> tighten --blocking`
+yourself. The first answer is found again in its record after the second one,
+so the accepted lines of both are written once, in the editing pass. A resumed
+run takes the note from its question's `Note:` line. Log the acted-on entry
+after the edit.
+
 1. **Task ordering.** Are tasks listed in dependency order? Smallest
    first? Reorder if not. Number tasks 1..N after reordering.
 2. **Task dependencies.** Mark explicit cross-references with
-   `(depends on task N)` notation. If a cycle appears, halt.
+   `(depends on task N)` notation. A cycle is a Stop.
 3. **File paths.** Every task names the absolute file path(s) it
    modifies or creates. "Update the parser" → "Update
    `/abs/path/to/foo_module.c:142-160`". Verify a cited path or range
@@ -49,7 +63,8 @@ After prune, the plan is minimal. Tighten makes it executable:
    scripts to check a handful of anchors, and the session re-read them on
    every call after.
 4. **Test plan.** Every task has a one-line test plan or an explicit
-   "no test, because…" justification. Halt if any task lacks both.
+   "no test, because…" justification. Write the one it lacks; when you can
+   write neither, ask "A task has no test plan".
    When tighten passes `final-head` (#1265), each task's test plan names its
    targeted tests, the Definition of done names draftmr's run and redmr's final
    run as the whole-suite check, and no whole-suite run goes before step 14.
@@ -87,20 +102,20 @@ The scope step wrote the first two lines; this step adds the third:
 
 ## Halt and ask if
 
-- A dependency cycle exists between tasks.
-- A task cannot have a test plan AND lacks a "no test, because…"
-  justification.
-- Success criteria from the Scope section are not fulfilled by any
-  task.
-- The plan needs more than one round of restructuring — surface that
-  the plan should arguably go back to `/devagent:draft` rather than
-  be patched here.
+- Stop: the tasks have a dependency cycle. The reason names its tasks, for
+  example `cycle: task 3 -> task 5 -> task 3`, and the repair is to edit
+  imPlan.md. Stop as operator-questions.md says.
+- Ask: a success criterion of the Scope section has no task, or the plan needs
+  more than one round of restructuring ("The plan falls short",
+  `commands/tighten.md`).
+- Ask: a task has no test plan and no "no test, because…", and you can write
+  neither ("A task has no test plan", `commands/tighten.md`).
 
 ## Skipping policy
 
-Never auto-skip. If the plan is already tight (ordering, paths, tests
-all present), surface "plan is already tight; mark step `[-]`
-skipped?" for operator confirmation.
+Never auto-skip. This step does not ask to be skipped, in either mode: it
+runs. The operator skips it by saying so in the note; then mark it `[-]` and
+log the note.
 A skipped tighten leaves the estimate unconfirmed, and the impact step
 reports it as `estimate not confirmed`. A skipped or hand-marked tighten
 also copies nothing onto the `WBS.md` leaf: its checklist log shows no

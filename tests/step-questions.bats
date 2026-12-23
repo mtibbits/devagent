@@ -78,6 +78,8 @@ _Q=(
   'draft|**An existing plan**|overwrite keep stop|- imPlan.md blob <hash>'
   'prune|**No task left**|keep-all stop|- <task heading>'
   'prune|**The note keeps an off-scope item**|keep defer|- <item>'
+  'tighten|**The plan falls short**|stop continue|- criterion: <text>'
+  'tighten|**A task has no test plan**|stop continue|- <task heading>'
 )
 
 # _q_rows [<step>]: the rows of _Q, or those of one step.
@@ -188,9 +190,12 @@ _cycle() {
 
 @test "#1339 prune's questions are held, answered, returned until logged, and stop marks the step" { _cycle prune; }
 
+@test "#1339 tighten's questions are held, answered, returned until logged, and stop marks the step" { _cycle tighten; }
+
 # ---- the Skipping policy -------------------------------------------------------
 
-SKIP_FILES=(commands/draft.md commands/prune.md skills/core-prune/SKILL.md)
+SKIP_FILES=(commands/draft.md commands/prune.md skills/core-prune/SKILL.md
+  commands/tighten.md skills/core-tighten/SKILL.md)
 
 @test "#1339 no converted step asks to be skipped" {
   local f p
