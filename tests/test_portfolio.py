@@ -317,7 +317,7 @@ def _example():
 
 
 def test_schema_version_matches_live_schema():
-    assert pf.SCHEMA_VERSION == pf.pc.load_schema()["version"] == "1.7"
+    assert pf.SCHEMA_VERSION == pf.pc.load_schema()["version"] == "1.8"
 
 
 def test_compat_both_directions():
