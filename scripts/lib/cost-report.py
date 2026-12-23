@@ -10,9 +10,13 @@ naming a known project and an issue; a typed issue with no project keeps the
 pair only for the same issue, else it is `(no project)`. --project=NAME reads
 as --project NAME, except in note text after the project or the issue. A bare
 issue number N counts only right where the command's
-grammar puts the issue (BARE_ISSUE), never in note text. It is Issue-N, with
---fork too (#891), unless the project's issue in force ends in -N, as
-Issue-Fork-N does: that one stays, save after --origin. The step is the last
+grammar puts the issue (BARE_ISSUE), never in note text. It is Issue-Fork-N
+when --fork follows it; else the project's issue in force when that ends in -N,
+as Issue-Fork-N does (save after --origin); else Issue-N. A typed pull is
+Issue-Fork-N for --fork or the older `fork` token, else Issue-N; a `pulled <id>`
+line replaces that from the typed pull on, when it is the only one in the result
+of a Bash call running pull.sh with the same project and names the same number
+(#891). A pull with no typed command moves nothing. The step is the last
 header's, or a step invoked directly (a typed /devagent:<step>, or a Skill
 call to devagent:<step>). A subagent is
 charged to the pair and step that launched it, through the toolUseId in its
@@ -224,7 +228,7 @@ ISSUE_WORD = re.compile(r"(?:^|/)(?:[A-Za-z]+-)*[0-9]+/?$")
 RUN_ID = re.compile(r"Run ID: (wf_[0-9a-f]{8}-[0-9a-f]{3})")
 # pull.sh's one stdout line (commands/pull.md, a machine-read contract).
 PULLED = re.compile(r"^pulled (Issue-[A-Za-z-]*[0-9]+)\r?$", re.M)
-# Commands whose grammar puts the issue right after the project, so a bare number there is Issue-N (#1053):
+# Commands whose grammar puts the issue right after the project, so a bare number there names an issue (#1053), see _bare_issue:
 # {command: the issue's position when no known project is named}, 1 where <project> is required, else 0.
 # test_bare_issue_table_matches_the_argument_hints holds this equal to the commands' argument-hints.
 BARE_ISSUE = {
@@ -2232,7 +2236,7 @@ def main(argv: list[str]) -> int:
                          "default: the current directory's")
     ap.add_argument("--project", type=_nonempty,
                     help="report only this project (exact match); reads every transcript dir")
-    ap.add_argument("--issue", help="report only this issue (Issue-N or N)")
+    ap.add_argument("--issue", help="report only this issue (Issue-N, Issue-Fork-N, or N, which means Issue-N)")
     ap.add_argument("--all-dirs", action="store_true",
                     help="read every transcript dir under <CLAUDE_CONFIG_DIR or ~/.claude>/projects")
     ap.add_argument("--archive", type=Path,

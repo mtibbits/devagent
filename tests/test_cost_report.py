@@ -871,6 +871,7 @@ def test_docstring_states_the_pair_rules():
     doc = " ".join(cr.__doc__.split())
     assert "bare issue number" in doc and "--project=NAME" in doc
     assert "except in note text after the project or the issue" in doc
+    assert "It is Issue-Fork-N when --fork follows it" in doc and "`pulled <id>` line" in doc   # #891
 
 
 PULL_FORMS = Path(__file__).resolve().parent / "fixtures" / "pull-forms.tsv"
