@@ -58,6 +58,13 @@
 # tests/trust-golden.bats`; ship.out/.err/.rc keep 891254c. As with #1099, the
 # @test name carries no SHA.
 #
+# 2026-12-23 (#884): the commands next.sh prints name the issue as well as the
+# project. Only next.out's `→ Run` line and its captured-at line moved,
+# re-captured with `TRUST_GOLDEN_CAPTURE_SHA=<branch HEAD>
+# TRUST_GOLDEN_CAPTURE_KINDS=out bats -f 'trust-golden: next'
+# tests/trust-golden.bats`; next.err/.rc/.argv keep 891254c. As with #1099, the
+# @test name carries no SHA.
+#
 # Retirement: the four #713 fixtures stay until #902 merges (#902's AC reuses them).
 # After that, only "no-policy runs make no whoami/events call" is the standing
 # guard and the fixture comparisons may be deleted.
@@ -99,7 +106,7 @@ teardown() {
   _golden_check ship "$GOLDEN_ARGV"
 }
 
-@test "trust-golden: next no-policy output is byte-identical to the 891254c golden" {
+@test "trust-golden: next no-policy output is byte-identical to its golden (#713, re-captured #884)" {
   _scenario_next
   _golden_check next "$GOLDEN_ARGV"
 }
