@@ -305,13 +305,13 @@ _spec_sec() {
   [ "$n" -eq 17 ]
 }
 
-# #1098 Task 10: the 31 covered command files + skills/ship (32 issue slots).
+# #1098 Task 10: the 31 covered command files + skills/ship and skills/next (33 issue slots).
 COVERED_HINTS="analyze branch catchup cleanup comments commit depends history mergemr mergetoall milestones park resume revise switch document draft draftmr impact implement improve lessonslearned preship prune quality redmr research review scope spike tighten"
 SCRIPT_DOCS="analyze branch catchup cleanup comments commit depends history mergemr mergetoall milestones park resume revise switch"
 
 @test "#1098 every covered hint spells the slot issue with [--origin|--fork]" {
   local v f h n=0 bad=""
-  for f in $(for v in $COVERED_HINTS; do echo "$C/$v.md"; done) "$REPO/skills/ship/SKILL.md"; do
+  for f in $(for v in $COVERED_HINTS; do echo "$C/$v.md"; done) "$REPO/skills/ship/SKILL.md" "$REPO/skills/next/SKILL.md"; do
     h="$(sed -n 's/^argument-hint: *//p' "$f" | head -n 1)"
     case "$h" in
       *'[issue [--origin|--fork]]'*|*'<issue> [--origin|--fork]'*) ;;
@@ -322,7 +322,7 @@ SCRIPT_DOCS="analyze branch catchup cleanup comments commit depends history merg
     n=$((n + 1))
   done
   [ -z "$bad" ] || { echo "hints:$bad" >&2; false; }
-  [ "$n" -eq 32 ]
+  [ "$n" -eq 33 ]
 }
 
 @test "#1098 the script-backed docs carry the bare-number sentence" {

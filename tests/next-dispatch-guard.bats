@@ -222,14 +222,52 @@ _guard_calls() {
   local main helper
   main="$(awk '/^main\(\) \{/{on=1} on && /^  while :; do$/{exit} on' "$PLUGIN_ROOT/scripts/next.sh" \
     | _guard_calls | grep -v '^active_guard_scope' | tr '\n' '|')"
-  # The helper's $1 is main's $project: its one call site passes it.
-  grep -qF 'then dispatch_reguard "$project"; fi' "$PLUGIN_ROOT/scripts/next.sh"
+  # The helper's $1 is main's $project and its $2 the dispatched issue, which
+  # main's guard was given as $issue_arg (#884); both call sites pass them.
+  [ "$(grep -cF 'dispatch_reguard "$project" "$active"' "$PLUGIN_ROOT/scripts/next.sh")" -eq 2 ]
   helper="$(awk '/^dispatch_reguard\(\) \{/{on=1; next} on && /^\}/{exit} on' "$PLUGIN_ROOT/scripts/next.sh" \
-    | _guard_calls | sed 's/"\$1"/"$project"/g' | tr '\n' '|')"
+    | _guard_calls | sed 's/"\$1"/"$project"/g; s/"\$2"/"$issue_arg"/g' | tr '\n' '|')"
   # positive control: main's entry guards, exactly, arguments included
-  [ "$main" = 'trust_entry_check "next" "$project"|quarantine_guard "next" "$project"|' ] || { echo "main: $main" >&2; return 1; }
+  [ "$main" = 'trust_entry_check "next" "$project"|quarantine_guard "next" "$project" "$issue_arg"|' ] || { echo "main: $main" >&2; return 1; }
   [ -n "$helper" ] || { echo "no dispatch_reguard guard calls" >&2; return 1; }
   [ "$helper" = "$main" ] || { echo "helper: $helper main: $main" >&2; return 1; }
+}
+
+# _mark <issue>: the quarantine marker, out of trust scope.
+_mark() {
+  printf 'devagent-quarantine 1\nkey github:github.com/acme/widgets#%s\nreason screen\nevent ? ?\n' "${1#Issue-}" \
+    > "$DEVDOC/$1/QUARANTINE"
+}
+
+@test "guard: next judges the dispatched issue, not the slot's (#884)" {
+  # the slot names Issue-7
+  _mark Issue-8
+  run --separate-stderr "$PLUGIN_ROOT/scripts/next.sh" wid Issue-8
+  [ "$status" -eq 11 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
+  [[ "$output" != *"dispatch:"* ]]
+  rm "$DEVDOC/Issue-8/QUARANTINE"
+  _mark Issue-7
+  run --separate-stderr "$PLUGIN_ROOT/scripts/next.sh" wid Issue-8
+  [ "$status" -eq 0 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
+  [[ "$output" == *"dispatch: wid/Issue-8 "* ]]
+  run --separate-stderr "$PLUGIN_ROOT/scripts/next.sh" wid
+  [ "$status" -eq 11 ]
+}
+
+@test "guard: a slot moved between the guard and the read is re-guarded (#884)" {
+  _tree
+  _mark Issue-8
+  # The slot moves right after the entry guard judged Issue-7: active_guard_scope
+  # is the first call after it.
+  cat >> "$root/scripts/lib/active.sh" <<SHIM
+active_guard_scope() {
+  sed -i 's/Issue-7/Issue-8/g' "$DA_HOME/state/wid.toml"
+}
+SHIM
+  run --separate-stderr env D="$D" bash "$root/scripts/next.sh" wid
+  [ "$status" -eq 11 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
+  [[ "$stderr" == *"widgets#8"* ]]
+  [[ "$output" != *"dispatch:"* ]]
 }
 
 @test "docs: FR-91 names the next.sh dispatch exception (#1228)" {

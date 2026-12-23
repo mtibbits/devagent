@@ -653,6 +653,7 @@ _refusal() {
   round-2:claims-check|round-2:evidence-stamp|round-2:preship-deferred|round-2:run-suite) echo '*no issue directory for round-2*' ;;
   round-2:hold|round-2:answer) echo '*the issue has no checklist*' ;;
   round-2:oneshot-zerodiff) echo '*no issue to check*round-2*' ;;
+  *:next) echo "next: '$1' is not an issue (a note goes after --)" ;;
   *:resume) echo "*'$1' not parked for wid*" ;;
   *:wbs-estimate) echo '*no issue resolved for wid*' ;;
   *) echo "<no refusal recorded for $1:$2>" ;;
@@ -676,6 +677,7 @@ _refusal() {
     [born-red]="wid %s" [record-scope]="wid %s" [transition-draft-start]="wid %s"
     [redraft]="wid %s"
     [review-wave]="wid %s mode"
+    [next]="wid %s"
   )
   local derived classified
   derived="$(_guarded '^quarantine_(guard|guard_marker) "[^"]+" "[^"]+" "[^"]+')"
@@ -700,7 +702,7 @@ _refusal() {
     done
   done
   [ -z "$bad" ] || { echo "census:$bad" >&2; return 1; }
-  [ "$ran" -eq 68 ]
+  [ "$ran" -eq 70 ]
 }
 
 @test "guard: a slot value outside the id charset is checked, not skipped (#1047)" {

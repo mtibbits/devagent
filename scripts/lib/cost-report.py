@@ -227,7 +227,7 @@ BARE_ISSUE = {
     **dict.fromkeys(("catchup", "park", "resume", "switch"), 1),
     **dict.fromkeys((
         "analyze", "branch", "cleanup", "comments", "commit", "document", "draft", "draftmr", "history", "impact",
-        "implement", "improve", "lessonslearned", "mergemr", "mergetoall", "preship", "prune", "quality", "redmr",
+        "implement", "improve", "lessonslearned", "mergemr", "mergetoall", "next", "preship", "prune", "quality", "redmr",
         "research", "review", "revise", "scope", "ship", "spike", "tighten"), 0),
 }
 # Commands that drive steps rather than being one.
@@ -1524,10 +1524,11 @@ def _typed_names(name: str, args: tuple, known: set[str], pair: tuple = (None, "
 def _typed_hint(name: str, args: tuple, known: set[str]) -> str | None:
     """The project a typed /devagent:<name> <args> hints: the first known project, when no issue is named.
 
-    A hint only places overhead; it never changes the pair. pull never hints.
+    A hint only places overhead; it never changes the pair. pull never hints. A driver hints even when it
+    names an issue: it does not move the pair, so nothing else would place the calls before its dispatch (#884).
     """
     project, issue = _typed_names(name, args, known)
-    if name == "pull" or issue is not None:
+    if name == "pull" or (issue is not None and name not in DRIVERS):
         return None
     return project or next((a for a in _split_project(name, args, known) if a in known), None)
 

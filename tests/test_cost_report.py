@@ -2062,7 +2062,7 @@ def test_project_assign_shapes(cmd, values):
     ("next", "alpha 7 --auto", "alpha"),
     ("history", "--project beta", "beta"),
     ("reap", "alpha Issue-4", None),
-    ("next", "alpha Issue-8 --auto", None),
+    ("next", "alpha Issue-8 --auto", "alpha"),  # a driver never moves the pair, so it still hints (#884)
     ("pull", "alpha origin 7", None),
     ("pull", "alpha", None),
     ("wbs", "update alpha", "alpha"),

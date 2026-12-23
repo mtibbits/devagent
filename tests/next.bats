@@ -1595,3 +1595,150 @@ EOC
   [[ "$output" == *"dispatch: volk/Issue-676 — step 15 (review)"* ]]
   [[ "$stderr" != *"WARNING:"* ]]
 }
+
+# --- #884: [project] [issue], and commands that carry both ------------------
+
+# _alpha: project alpha, named by the pointer, with Issue-7 (at scope) and
+# Issue-8 (at improve). The slot names Issue-8, so anything that reads it instead
+# of the issue it was given shows as `alpha/Issue-8 - step 5 (improve)`.
+_alpha() {
+  ALPHA="$BATS_TEST_TMPDIR/devDoc/alpha"
+  mkdir -p "$ALPHA/Issue-7" "$ALPHA/Issue-8" "$BATS_TEST_TMPDIR/alpha"
+  cat >> "$DA_HOME/config.toml" <<CFG
+
+[project.alpha]
+source_dir = "$BATS_TEST_TMPDIR/alpha"
+devdoc_dir = "$ALPHA"
+phase_breaks = "implement"
+
+[project.alpha.issue_source]
+backend = "github"
+repo = "acme/alpha"
+dir_prefix = "Issue-"
+CFG
+  _alpha_slot Issue-8
+  printf 'active_project = "alpha"\n' > "$DA_HOME/state/_active.toml"
+  local i
+  for i in 7 8; do
+    cat > "$ALPHA/Issue-$i/checklist.md" <<CL
+# Issue-$i - Workflow checklist
+
+## Revision 1
+
+- [x]  0. pull
+- [x]  2. draft
+- [ ]  4. scope
+- [ ]  5. improve
+- [ ]  8. branch
+- [ ]  9. implement
+- [ ] 12. commit
+- [ ] 24. cleanup
+
+## Log
+CL
+  done
+  sed -i 's/^- \[ \]  4\. scope$/- [x]  4. scope/' "$ALPHA/Issue-8/checklist.md"
+}
+
+# _alpha_slot <issue>: what a concurrent pull or resume leaves in the slot.
+_alpha_slot() {
+  printf 'active_issue = "%s"\nissue_dir = "%s"\n' "$1" "$ALPHA/$1" > "$DA_HOME/state/alpha.toml"
+}
+
+# _alpha_at <issue> <step>: every row before <step> done.
+_alpha_at() {
+  sed -i -E "/^- \[ \] +[0-9]+\. $2\$/,\$!s/^- \[ \]/- [x]/" "$ALPHA/$1/checklist.md"
+}
+
+@test "next: an explicit issue wins over the slot (#884)" {
+  _alpha
+  local before; before="$(sha256sum < "$DA_HOME/state/alpha.toml")"
+  run --separate-stderr "$PLUGIN_ROOT/scripts/next.sh" alpha Issue-7
+  [ "$status" -eq 0 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
+  [[ "$output" == *"dispatch: alpha/Issue-7 — step 4 (scope), skill-backed"* ]]
+  [ "$(sha256sum < "$DA_HOME/state/alpha.toml")" = "$before" ]
+}
+
+@test "next: an issue-shaped first token takes the project from the pointer (#884)" {
+  _alpha
+  local tok
+  for tok in Issue-7 7; do
+    run --separate-stderr "$PLUGIN_ROOT/scripts/next.sh" "$tok"
+    [ "$status" -eq 0 ] || { echo "$tok: rc=$status out=$output err=$stderr" >&2; return 1; }
+    [[ "$output" == *"dispatch: alpha/Issue-7 — step 4 (scope)"* ]] || { echo "$tok: $output" >&2; return 1; }
+  done
+}
+
+@test "next: issue-token refusals dispatch nothing (#884)" {
+  _alpha
+  local want args rc text
+  while IFS='|' read -r args rc text; do
+    # shellcheck disable=SC2086  # argv words
+    run --separate-stderr "$PLUGIN_ROOT/scripts/next.sh" $args
+    [ "$status" -eq "$rc" ] || { echo "$args: rc=$status want $rc: $stderr" >&2; return 1; }
+    [[ "$stderr" == *"$text"* ]] || { echo "$args: $stderr" >&2; return 1; }
+    [[ "$output" != *"dispatch:"* ]] || { echo "$args dispatched: $output" >&2; return 1; }
+  done <<'ROWS'
+alpha 99|14|next: '99' names no issue
+alpha --fork|2|next: --origin and --fork need a bare issue number before them
+alpha Issue-7 --fork|2|apply only to a bare issue number
+alpha isue-7|2|next: 'isue-7' is not an issue (a note goes after --)
+alpha ./Issue-7|2|next: './Issue-7' is not an issue (a note goes after --)
+alpha Issue-7 junk|2|next: 'junk' is not an issue (a note goes after --)
+alpha 7 --origin junk|2|next: 'junk' is not an issue (a note goes after --)
+nosuch|1|unknown project 'nosuch'
+ROWS
+}
+
+@test "next: an issue parked by a real switch is not driven (#884)" {
+  _alpha
+  _alpha_slot Issue-7
+  printf '\n[parked]\nIssue-8 = true\n' >> "$DA_HOME/state/alpha.toml"
+  run "$PLUGIN_ROOT/scripts/switch.sh" alpha Issue-8
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  grep -qE '^- \[P\] +4\. scope' "$ALPHA/Issue-7/checklist.md"
+  run --separate-stderr "$PLUGIN_ROOT/scripts/next.sh" alpha Issue-7 --auto
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"step 4 (scope) of alpha/Issue-7 is parked. Run /devagent:resume alpha Issue-7 to continue it."* ]]
+  [[ "$output" != *"dispatch:"* ]]
+  # Follow the remedy: the same command then dispatches.
+  run "$PLUGIN_ROOT/scripts/resume.sh" alpha Issue-7
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  run "$PLUGIN_ROOT/scripts/next.sh" alpha Issue-7
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"dispatch: alpha/Issue-7 — step 4 (scope)"* ]]
+}
+
+@test "next: an issue displaced by another session keeps its chain (#884)" {
+  _alpha
+  # pull.sh's displacement: parked and displaced entries, no [P] row
+  printf '\n[parked]\nIssue-7 = true\n\n[displaced]\nIssue-7 = true\n' >> "$DA_HOME/state/alpha.toml"
+  run "$PLUGIN_ROOT/scripts/next.sh" alpha Issue-7 --auto
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  [[ "$output" == *"dispatch: alpha/Issue-7 — step 4 (scope)"* ]]
+}
+
+@test "next: a stuck issue outside the slot names resume first (#884)" {
+  _alpha
+  sed -i 's/^- \[ \]  4\. scope$/- [!]  4. scope/' "$ALPHA/Issue-7/checklist.md"
+  echo "Reason: blocked" > "$ALPHA/Issue-7/STUCK"
+  local more="This is alpha/Issue-7, not the project's active issue: run /devagent:resume alpha Issue-7 first, then /devagent:unstuck alpha."
+  run --separate-stderr "$PLUGIN_ROOT/scripts/next.sh" alpha Issue-7
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"STUCK: step 4 (scope) is marked [!]. Run /devagent:unstuck to clear."*"$more"* ]] || { echo "$stderr" >&2; return 1; }
+  _alpha_slot Issue-7
+  run --separate-stderr "$PLUGIN_ROOT/scripts/next.sh" alpha Issue-7
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"STUCK: step 4 (scope)"* ]]
+  [[ "$stderr" != *"not the project's active issue"* ]]
+}
+
+@test "next: the pinned session and the bare run are unchanged (#884)" {
+  _alpha
+  run env DEVAGENT_ACTIVE_ISSUE=Issue-7 "$PLUGIN_ROOT/scripts/next.sh" alpha
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"dispatch: alpha/Issue-7 — step 4 (scope)"* ]]
+  run "$PLUGIN_ROOT/scripts/next.sh" alpha
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"dispatch: alpha/Issue-8 — step 5 (improve)"* ]]
+}

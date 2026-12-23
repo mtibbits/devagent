@@ -2,7 +2,7 @@
 name: next
 description: Execute the next actionable step on the active issue
 when_to_use: To advance the active issue's 25-step checklist; --auto chains steps.
-argument-hint: "[project] [--auto] [--through <step>] [--no-breaks] [-- <note>]"
+argument-hint: "[project] [issue [--origin|--fork]] [--auto] [--through <step>] [--no-breaks] [-- <note>]"
 allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*" *)
 ---
 

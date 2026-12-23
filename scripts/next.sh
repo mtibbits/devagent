@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/next.sh — execute the next actionable step on the active issue.
 # Spec §6.5, §7 (chaining), §8 (gates).
-# Usage: next.sh [project] [--auto] [--through <step-name>] [--no-breaks] [-- <note...>]
+# Usage: next.sh [project] [issue [--origin|--fork]] [--auto] [--through <step-name>] [--no-breaks] [-- <note...>]
 #   (--chained is appended by next.sh itself to every CHAIN: line; see phase breaks)
 #
 # Authority is the issue's own checklist.md, not a hardcoded step table.
@@ -54,6 +54,8 @@ source "$PLUGIN_ROOT/scripts/lib/ci.sh"
 source "$PLUGIN_ROOT/scripts/lib/trust.sh"
 # shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/quarantine.sh"
+# shellcheck source=/dev/null
+source "$PLUGIN_ROOT/scripts/lib/issue-resolve.sh"
 # shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/question-actions.sh"
 # shellcheck source=/dev/null
@@ -131,18 +133,19 @@ dispatch_wrap_line() {
   echo "long-run: this session is watched for progress; with the Bash tool (not PowerShell), run any command that finishes (not servers, watchers or \`tail -f\`) and may take longer than ${secs} s, in the foreground or the background, as: ${wrapper} <command> [args]   (for a pipeline, a \`cd … &&\` chain or a loop: ${wrapper} bash -c '<the whole line>'; if the plan's \`## Declared silent windows\` names this command, put \`--silent <window>\` before it)"
 }
 
-# dispatch_reguard <project> — #1228: main's trust and quarantine entry guards,
+# dispatch_reguard <project> <issue> — #1228: main's trust and quarantine entry guards,
 # re-run right before a skill-backed dispatch line once an in-process script step
 # has run in this call, so the line always follows a fresh check; a step command
 # loaded straight from it skips its own quarantine-check.sh (the 17 commands' lead).
 # Call it BARE: a refusal exits (11 quarantine, 9/10 trust). The scope guard is not
 # re-run: its inputs (the resolved project and how, $PWD, config) cannot change
 # within one call, and FR-94 warns once. tests/next-dispatch-guard.bats pins this
-# call list against main's entry block.
+# call list against main's entry block. main also calls it once before the loop
+# when the slot moved between its guard and its read of the slot (#884).
 dispatch_reguard() {
   quarantine_events_forget
   trust_entry_check "next" "$1"
-  quarantine_guard "next" "$1"
+  quarantine_guard "next" "$1" "$2"
 }
 
 # #812: scripts that carry a workflow step's NAME but are helpers its slash
@@ -279,8 +282,14 @@ _stuck_current_step() {
 }
 
 # stuck_line <row>: the one STUCK halt line, shared by gates (a) and (b).
+# unstuck acts on the project's active issue, so for an issue that was passed in
+# and is not that one, a second line says what to run first (#884). Reads main's
+# project, issue_arg and scope.
 stuck_line() {
   echo "STUCK: $1 is marked [!]. Run /devagent:unstuck to clear." >&2
+  [[ -n "$issue_arg" ]] || return 0
+  [[ "$(state_get "$project" active_issue 2>/dev/null || true)" != "$issue_arg" ]] || return 0
+  echo "This is $project/$issue_arg, not the project's active issue: run /devagent:resume $scope first, then /devagent:unstuck $project." >&2
 }
 
 # stall_stop (#880): gate (b), "is this issue stuck anywhere?". Reads main's
@@ -325,6 +334,12 @@ stall_stop() {
   return 0
 }
 
+# not_an_issue <token>: refuse a positional that names no issue (#884).
+not_an_issue() {
+  echo "next: '$1' is not an issue (a note goes after --)" >&2
+  exit 2
+}
+
 main() {
   local project="" auto=0 through="" note="" chained=0 breaks_on=1
   local -a rest=()
@@ -344,14 +359,35 @@ main() {
     set --
   fi
 
-  active_resolve_project_src "${1:-}"
+  # #884: `next <issue>`. A first token that names no project is the issue when
+  # the pin or the pointer gives a project and the token reads as an issue there;
+  # otherwise it stays the project, for the refusal below.
+  local project_tok="${1:-}"
+  if [[ -n "$project_tok" ]] && ! config_is_project "$project_tok" \
+      && active_resolve_project_try "" 2>/dev/null \
+      && issue_token_class "$ACTIVE_RESOLVED_PROJECT" "$project_tok" \
+      && [[ "$IRES_CLASS" == digits || "$IRES_CLASS" == full ]]; then
+    project_tok=""
+  elif (( $# > 0 )); then
+    shift
+  fi
+  active_resolve_project_src "$project_tok"
   project="$ACTIVE_RESOLVED_PROJECT"
   config_is_project "$project" || die "unknown project '$project'"
 trust_entry_check "next" "$project"
-quarantine_guard "next" "$project"
+  # A note goes after `--`, so any other token here is a mistyped issue. Refuse
+  # it: ignoring it would drive the slot's issue through commit, ship and merge.
+  issue_token_class "$project" "${1:-}" || { echo "next: $IRES_ERR" >&2; exit 2; }
+  [[ "$IRES_CLASS" != flag ]] || { echo "next: --origin and --fork need a bare issue number before them" >&2; exit 2; }
+  [[ "$IRES_CLASS" != other || -z "${1:-}" ]] || not_an_issue "$1"
+issue_resolve_or_exit "next" "$project" "" "${1:-}" "${2:-}" dir strict
+  local issue_arg="$IRES_ID"
+  shift $(( $# < 1 + IRES_TOOK_FLAG ? $# : 1 + IRES_TOOK_FLAG ))
+  (( $# == 0 )) || not_an_issue "$1"
+quarantine_guard "next" "$project" "$issue_arg"
   # #572: refuse a wrong-scope chain BEFORE the pointer refresh below — a
   # mismatched bare invocation must neither dispatch nor move the pointer.
-  active_guard_scope next
+  active_guard_scope next "$issue_arg"
   # #282: only pointer/fallback-resolved runs refresh the pointer (rationale
   # at active_resolve_project_src).
   case "$ACTIVE_RESOLVED_FROM" in pointer|fallback) active_set_project "$project" ;; esac
@@ -380,8 +416,11 @@ quarantine_guard "next" "$project"
   fi
 
   # #240: session view — an env-pinned session's bare `next` drives ITS issue.
+  # #884: an issue given as an argument is the issue for the whole call.
   local active issue_dir
-  if [[ -n "${DEVAGENT_ACTIVE_ISSUE:-}" ]]; then
+  if [[ -n "$issue_arg" ]]; then
+    active="$issue_arg"
+  elif [[ -n "${DEVAGENT_ACTIVE_ISSUE:-}" ]]; then
     active="$(active_resolve_issue "$project" 2>/dev/null || true)"
   else
     active="$(state_get "$project" active_issue 2>/dev/null || true)"
@@ -389,7 +428,14 @@ quarantine_guard "next" "$project"
   if [[ -z "$active" || "$active" == "null" ]]; then
     die "No active issue for project '$project'"
   fi
-  issue_dir="$(issue_context_dir "$project")"
+  # The entry guard and the read above are separate reads of the slot; when it
+  # moved between them, the issue about to be driven has not been judged yet.
+  [[ "$active" == "${QG_ISSUE:-}" ]] || dispatch_reguard "$project" "$active"
+  issue_dir="$(issue_context_dir "$project" "$issue_arg")"
+  # #884: what every printed command carries, so that it still means this issue
+  # when it runs.
+  issue_scope_words "$project" "$active"
+  local scope="$IRES_SCOPE"
   local checklist="$issue_dir/checklist.md"
   [[ -f "$checklist" ]] || die "checklist.md missing at $checklist"
 
@@ -442,6 +488,13 @@ quarantine_guard "next" "$project"
     if [[ "$cur_state" == "!" ]]; then
       stuck_line "step $cur ($name)"
       [[ -f "$issue_dir/STUCK" ]] && sed 's/^/  /' "$issue_dir/STUCK" >&2
+      return 1
+    fi
+    # #884: `park` and `switch` mark the row [P]. A session that still holds this
+    # issue's chain must not drive it on. An issue displaced by another session's
+    # pull or resume has no [P] row, and its chain goes on.
+    if [[ "$cur_state" == "P" && -n "$issue_arg" ]]; then
+      echo "step $cur ($name) of $project/$active is parked. Run /devagent:resume $scope to continue it." >&2
       return 1
     fi
     # #962 rule 2: an open in-session question for this step is asked (or, in
@@ -525,7 +578,7 @@ quarantine_guard "next" "$project"
     # that mutate the repo hardest were the silent ones.
     local _backing
     _backing="$(step_backing "$name" "$script_path")"
-    if [[ "$_backing" == skill-backed ]] && (( reguard == 1 )); then dispatch_reguard "$project"; fi
+    if [[ "$_backing" == skill-backed ]] && (( reguard == 1 )); then dispatch_reguard "$project" "$active"; fi
 
     # #150: advisory model-tier hint for the dispatched step. Prints only when the
     # optional [project.<name>.step_models] table resolves a tier; absent ⇒ silent.
