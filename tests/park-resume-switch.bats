@@ -210,6 +210,31 @@ CTX
   [[ "$output" == *"$dead"* ]]        # names the dead path
   [[ "$output" == *"Issue-676"* ]]    # names the issue
   [[ "$output" == *"worktree"* ]]     # signals the worktree is the problem
+  # #944: re-running step 8 dies on a dead record, so the warning says what works. With no
+  # source_dir configured (this fixture) that is clearing the record.
+  [[ "$output" == *"clear the record: set [context.Issue-676].worktree_path = \"\""*"$DA_HOME/state/volk.toml"* ]]
+  [[ "$output" != *"or re-run /devagent:branch before"* ]]
+}
+
+@test "#944 a pinned resume prints the same remedy, and with a source_dir the restore command works" {
+  local src="$BATS_TEST_TMPDIR/src" dead="$BATS_TEST_TMPDIR/gone-worktree"
+  git -c init.defaultBranch=main init -q "$src"
+  git -C "$src" -c user.email=t@example.com -c user.name=T commit -q --allow-empty -m init
+  git -C "$src" branch fix/676-foo
+  printf 'source_dir = "%s"\n' "$src" >> "$DA_HOME/config.toml"
+  cat >> "$DA_HOME/state/volk.toml" <<CTX
+branch = "fix/676-foo"
+worktree_path = "$dead"
+CTX
+  run "$PLUGIN_ROOT/scripts/park.sh" volk
+  [ "$status" -eq 0 ]
+  DEVAGENT_ACTIVE_PROJECT=volk DEVAGENT_ACTIVE_ISSUE=Issue-676 run "$PLUGIN_ROOT/scripts/resume.sh" volk Issue-676
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"WARNING"*"$dead"* ]]
+  [[ "$output" != *"or re-run /devagent:branch before"* ]]
+  local cmd; cmd="$(grep -oE "git -C '[^']*' worktree add[^;]*" <<<"$output")"
+  bash -c "$cmd"
+  [ "$(git -C "$dead" symbolic-ref --short HEAD)" = fix/676-foo ]
 }
 
 @test "resume does NOT warn when worktree_path points at a live git tree (#248)" {

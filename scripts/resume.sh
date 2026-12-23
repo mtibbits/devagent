@@ -25,6 +25,8 @@ source "$PLUGIN_ROOT/scripts/lib/trust.sh"
 source "$PLUGIN_ROOT/scripts/lib/quarantine.sh"
 # shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/issue-resolve.sh"
+# shellcheck source=/dev/null
+source "$PLUGIN_ROOT/scripts/lib/worktree.sh"      # #944: after quarantine.sh, which loads active.sh
 
 main() {
   local project="${1:-}"
@@ -81,7 +83,7 @@ quarantine_guard "resume" "$project" "$IRES_ID"
     wt_pin="$(state_issue_get "$project" "$issue" worktree_path 2>/dev/null || true)"
     if [[ -n "$wt_pin" ]] \
        && ! "${DEVAGENT_GIT:-git}" -C "$wt_pin" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-      warn "$issue: worktree_path is no longer a usable git working tree: $wt_pin (removed out-of-band? left recorded — recreate it or re-run /devagent:branch before committing)"
+      warn "$issue: worktree_path is no longer a usable git working tree: $wt_pin (removed out-of-band? left recorded). Before committing: $(worktree_dead_remedy "$project" "$issue" "$wt_pin")"
       note_pin=" (worktree_path stale — see warning)"
     fi
     info "resumed $issue (issue-pinned session; shared active_issue untouched)${note_pin}"
@@ -127,7 +129,8 @@ quarantine_guard "resume" "$project" "$IRES_ID"
   # resume reports clean success and the dead path only surfaces later at the
   # unguarded commit.sh:57-58 as a raw git error that doesn't name the cause.
   # Warn now (naming path + issue) and qualify the success line; leave the value
-  # active so the issue still resumes (recreating/clearing it is out of scope).
+  # active so the issue still resumes; the remedy printed is one that works in
+  # the state found (#944: step 8 refuses a dead record, so "re-run it" was wrong).
   # Mirrors ship.sh's #148 `--is-inside-work-tree` check (catches a missing dir
   # AND a path that exists but is not a git tree). Empty worktree_path
   # (non-worktree projects) and live trees resume silently.
@@ -135,7 +138,7 @@ quarantine_guard "resume" "$project" "$IRES_ID"
   worktree_path="$(state_get "$project" worktree_path 2>/dev/null || true)"
   if [[ -n "$worktree_path" ]] \
      && ! "${DEVAGENT_GIT:-git}" -C "$worktree_path" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    warn "$issue: worktree_path is no longer a usable git working tree: $worktree_path (removed out-of-band? left active — recreate it or re-run /devagent:branch before committing)"
+    warn "$issue: worktree_path is no longer a usable git working tree: $worktree_path (removed out-of-band? left active). Before committing: $(worktree_dead_remedy "$project" "$issue" "$worktree_path")"
     resume_note=" (worktree_path stale — see warning)"
   fi
   info "resumed $issue${resume_note}"
