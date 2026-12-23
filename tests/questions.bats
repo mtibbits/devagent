@@ -150,6 +150,11 @@ skipped${T}Issue-8${T}not in this machine's state" ]
   _list
   [ "$status" -eq 0 ]
   [ "$(_rows | cut -f1,3,8)" = "skipped${T}Issue-8${T}not in this machine's state" ]
+  # Out of the STUCK it keeps its finish line: a closed issue has no state entry.
+  mkdir -p "$DEVDOC/Issue-8/questions"
+  mv "$DEVDOC/Issue-8/STUCK" "$DEVDOC/Issue-8/questions/01-improve.md"
+  _list
+  [ "$(_rows | cut -f1,3)" = "unfinished${T}Issue-8" ]
 }
 
 @test "list: a capture whose name is not safe in a command is skipped" {

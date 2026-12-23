@@ -4654,9 +4654,11 @@ STEP WAITED PATH DETAIL`, and one closing line. The kinds, in their order:
 `held` and `notify-only` (oldest first), `unfinished`, `unreadable`,
 `in-session` (an open record another session may be asking) and `skipped`
 (a question that cannot be answered here, with the reason: `answer.sh` would
-refuse it, or a capture's name is not safe in a command). A held issue is
-checked against this machine's state, an unfinished answer to it too; a capture's question and a notify-only
-one carry no machine and are not. The closing line is
+refuse it, or a capture's name is not safe in a command). An issue's question
+STUCK, answered in part or not at all, is checked against this machine's state.
+A capture's question and a notify-only one carry no machine and are not. Nor is
+an unfinished answer that has left the STUCK for `questions/`: a closed issue
+has no state entry, and its row must keep the finish line. The closing line is
 `nothing is waiting (<N> projects read)` only when every project was read and
 no row was printed.
 
