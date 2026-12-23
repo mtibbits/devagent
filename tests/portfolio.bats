@@ -541,7 +541,7 @@ PY
   [[ "$slot" == *'"by_model": {"claude-a": 12.0}'* ]]
   [[ "$slot" == *'"kinds": {'* ]]
   [ "$(_q "$T/p.json" 'sum(1 for r in d["parse_report"] if r["kind"] == "actuals_unavailable")')" -eq 0 ]
-  [ "$(_q "$T/p.json" 'd["actuals"]["actuals_version"]')" = "1.1" ]
+  [ "$(_q "$T/p.json" 'd["actuals"]["actuals_version"]')" = "1.2" ]
   # #1272: hosts, and sources reduced to three keys, with no archive path.
   [ "$(_q "$T/p.json" 'd["actuals"]["hosts"]')" = "['h1']" ]
   [ "$(_q "$T/p.json" 'all(set(r) == {"source", "project", "status"} for r in d["actuals"]["sources"])')" = "True" ]

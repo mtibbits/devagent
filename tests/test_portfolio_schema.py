@@ -21,7 +21,7 @@ HISTORY = REPO / "tests" / "fixtures" / "portfolio" / "schema-history"
 EXAMPLE = REPO / "tests" / "fixtures" / "portfolio" / "example-1.0.json"
 # The reader's own version: the live schema's. A "1.0" elsewhere names a
 # document or a snapshot, not the reader.
-READER = "1.7"
+READER = "1.8"
 
 
 def _load(name, path):
@@ -53,7 +53,7 @@ def test_schema_loads_and_is_reader_version():
     schema = pc.load_schema()
     assert "schema_version" in schema["properties"]
     assert schema["version"] == READER
-    assert pc.parse_version(schema["version"]) == (1, 7)
+    assert pc.parse_version(schema["version"]) == (1, 8)
 
 
 def test_ready_via_parent_row_is_optional_boolean_or_null():
@@ -172,7 +172,10 @@ INVENTORY_SIZE = (6 + 10 + 23 + 8 + 5 + 11 + 4 + 2 + 35 + 8 + 5 + 7 + 29 + 22 + 
                   + 1
                   # #1272, schema 1.7: actuals.sources, sources[], its source/project/status,
                   # actuals.hosts, hosts[]
-                  + 7)
+                  + 7
+                  # #1343, schema 1.8: time.spans, its busy and waiting, each one's items and
+                  # their host/start/end (11), milestones[].step and .revision (issue slots only)
+                  + 13)
 
 
 def test_inventory_path_count():
@@ -544,6 +547,7 @@ HISTORY_SHA256 = {
     "1.5": "a4fe8218ee0faf45b1f9694a3f80aef32f443abf09668c112cfccc0d9e84ca23",
     "1.6": "d3e32123fb09ed67e599be3993be1c1c6be226e1d75e69e10c599940eb92a982",
     "1.7": "dbc22b022099a9e50bf897af76e14a93bafb51adcf101072583671756cc14ef8",
+    "1.8": "3ac3775afba1305472f2daff45c871a2278df009810d6f3065fab140870020a9",
 }
 
 
@@ -875,8 +879,11 @@ def test_actuals_slot_is_defined():
     # slot: itself, milestones[], sessions[], time, tokens, tokens.raw[], and since 1.5
     # (#1281) time.kinds, time.kinds{}, tokens.by_model;
     # project: itself, overhead, rules, sessions[], tokens, raw[];
-    # top: itself, unassigned[], its sessions[], tokens, raw[], and since 1.7 (#1272) sources[].
-    assert len(objects) == 21
+    # top: itself, unassigned[], its sessions[], tokens, raw[], and since 1.7 (#1272) sources[];
+    # slot since 1.8 (#1343): time.spans, its busy[] and waiting[].
+    assert len(objects) == 24
+    for path in ("time.spans", "milestones[].step", "milestones[].revision"):
+        assert inv[f"{SLOT}.{path}"].required is False, path
     assert inv[f"{SLOT}.milestones"].types == frozenset({"array", "null"})
     assert inv[f"{SLOT}.tokens.raw[].input"].types == frozenset({"integer"})
     assert inv[f"{SLOT}.tokens.raw[].input"].minimum == 0
@@ -1120,6 +1127,62 @@ def test_compat_sources_hosts_both_directions():
         "$.actuals.sources: unknown field", "$.actuals.hosts: unknown field"]
 
 
+# --- #1343, schema 1.8: time.spans, and step and revision on milestone rows
+
+def _spans_slot():
+    slot = _filled_slot()
+    slot["time"]["spans"] = {
+        "busy": [{"host": "h1", "start": "2026-11-02T14:02:11Z", "end": "2026-11-02T14:40:03Z"}],
+        "waiting": [{"host": "h2", "start": "2026-11-02T14:40:03Z", "end": "2026-11-02T15:10:30Z"}]}
+    slot["milestones"].append({"at": "2026-11-02 09:15", "event": "step_done", "source": "Issue-4/checklist.md:31",
+                               "step": "draft", "revision": 2})
+    return slot
+
+
+def _spans_doc(version=READER):
+    doc = _filled_doc(version)
+    doc["projects"][0]["issues"][0]["actuals"] = _spans_slot()
+    return doc
+
+
+def test_issue_spans_and_step_shapes():
+    assert pc.check(_spans_doc()) == []
+    empty = _spans_slot()
+    empty["time"]["spans"] = {"busy": [], "waiting": []}
+    assert pc.check_at(empty, SLOT) == []
+    n = len(_spans_slot()["milestones"]) - 1
+    cases = [
+        (lambda s: s["time"]["spans"]["busy"][0].pop("host"), "$.time.spans.busy[0]: missing required field host"),
+        (lambda s: s["time"]["spans"]["waiting"][0].update(text="x"), "$.time.spans.waiting[0].text: unknown field"),
+        (lambda s: s["time"]["spans"].pop("waiting"), "$.time.spans: missing required field waiting"),
+        (lambda s: s["time"].update(spans=None), "$.time.spans: expected object, got null"),
+        (lambda s: s["time"]["spans"]["busy"][0].update(start=1), "$.time.spans.busy[0].start: expected string, got integer"),
+        (lambda s: s["milestones"][n].update(revision="2"), f"$.milestones[{n}].revision: expected integer, got string"),
+        (lambda s: s["milestones"][n].update(revision=-1), f"$.milestones[{n}].revision: -1 is outside 0.."),
+    ]
+    for change, message in cases:
+        bad = _spans_slot()
+        change(bad)
+        errors = pc.check_at(bad, SLOT)
+        assert len(errors) == 1 and errors[0].startswith(message), (message, errors)
+
+
+def test_compat_spans_both_directions():
+    live = pc.load_schema()["version"]
+    prev_v, prev_path = _before(f"{SLOT}.time.spans")
+    assert prev_v != live
+    old = pc.load_schema(prev_path)
+    # The reader just below ignores the new fields of a newer minor.
+    assert pc.check(_spans_doc(live), old) == []
+    # The live reader reads its own document, and an older one without them.
+    assert pc.check(_spans_doc(live)) == []
+    assert pc.check(_filled_doc(prev_v)) == []
+    # Negative control: labelled below their minor, all three are unknown fields there.
+    errors = pc.check(_spans_doc(prev_v), old)
+    assert len(errors) == 3 and all(e.endswith(": unknown field") for e in errors), errors
+    assert {e.rsplit(":", 1)[0].rsplit(".", 1)[1] for e in errors} == {"spans", "step", "revision"}, errors
+
+
 def _actuals_doc():
     return {
         "actuals_version": "1.0", "generated_at": "2026-11-23T06:20:00Z",
@@ -1132,14 +1195,14 @@ def _actuals_doc():
 
 
 def test_actuals_usable():
-    assert pc.ACTUALS_READER == "1.1"
+    assert pc.ACTUALS_READER == "1.2"
     assert pc.actuals_usable(_actuals_doc()) is None
     assert pc.actuals_usable(None) == "not a JSON object"
     assert pc.actuals_usable([]) == "not a JSON object"
     cases = [
         (lambda d: d.update(actuals_version="1"), "actuals_version '1' is not MAJOR.MINOR"),
         (lambda d: d.update(actuals_version="2.0"), "actuals_version 2.0 is not major 1"),
-        (lambda d: d.update(actuals_version="1.2"), "actuals_version 1.2 is newer than this reader (1.1)"),
+        (lambda d: d.update(actuals_version="1.3"), "actuals_version 1.3 is newer than this reader (1.2)"),
         (lambda d: d.update(generated_at="2026-11-23 06:20:00"),
          "generated_at '2026-11-23 06:20:00' is not YYYY-MM-DDTHH:MM:SSZ"),
         (lambda d: d["inputs"].update(project="alpha"), "inputs.project is 'alpha': a one-project document"),
@@ -1230,6 +1293,8 @@ def test_doc_actuals_example_validates():
     filled, null_form = (json.loads(b) for b in blocks)
     assert filled["tokens"] is not None and filled["milestones"]
     assert "kinds" in filled["time"] and "by_model" in filled["tokens"]
+    assert filled["time"]["spans"]["busy"] and filled["time"]["spans"]["waiting"]
+    assert any("step" in m and "revision" in m for m in filled["milestones"])
     assert null_form == {"milestones": None, "sessions": [], "time": None, "tokens": None}
     for slot in (filled, null_form):
         assert pc.check_at(slot, SLOT) == []

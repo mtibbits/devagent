@@ -192,6 +192,14 @@ def max_age_hours(table: dict) -> float:
     return hours
 
 
+def host_id(table: dict) -> str:
+    """The [archive] table's host_id, else this machine's default; Refusal unless it can name a partition."""
+    host = table["host_id"] if "host_id" in table else default_host_id(socket.gethostname(), OSRELEASE)
+    if not isinstance(host, str) or not HOST_ID.fullmatch(host):
+        raise Refusal(f'[archive].host_id must match [A-Za-z0-9._-]+, without ".." and not ".": {host}')
+    return host
+
+
 def resolve(table: dict):
     """(transcripts_dir, host_id, exclude) of a configured() table, or Refusal; checks run in a fixed order, before any write."""
     raw = table.get("transcripts_dir")
@@ -202,9 +210,7 @@ def resolve(table: dict):
     if not isinstance(tdir, str) or not Path(tdir).is_absolute():
         raise Refusal(f"[archive].transcripts_dir must be an absolute path: {raw} "
                       "(on Windows use a drive-letter path, e.g. C:/Users/me/archive)")
-    host = table["host_id"] if "host_id" in table else default_host_id(socket.gethostname(), OSRELEASE)
-    if not isinstance(host, str) or not HOST_ID.fullmatch(host):
-        raise Refusal(f'[archive].host_id must match [A-Za-z0-9._-]+, without ".." and not ".": {host}')
+    host = host_id(table)
     exclude = table.get("exclude", [])
     if not isinstance(exclude, list) or not all(isinstance(g, str) for g in exclude):
         raise Refusal("[archive].exclude must be a list of strings")

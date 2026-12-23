@@ -7583,6 +7583,10 @@ nor the devagent home.
 Since schema 1.7 (#1272) the top-level `actuals` also carries `sources`, the
 actuals file's source rows reduced to their distinct source, project and status,
 and `hosts`, the hosts with a transcript dir the build opened (§13.6).
+Since schema 1.8 (#1343) an issue's `actuals` slot may also carry `time.spans`
+(when a session was busy on it and when it waited for the operator, per
+machine), and `step` and `revision` on its milestone rows, copied from an
+actuals file at `actuals_version` 1.2 (§13.6).
 
 #727 fills the readiness fields (`ready`, `ready_via_parent_row`,
 `depends_on[].resolved`) by the rule in `commands/portfolio.md`, whose rule 1
@@ -7744,7 +7748,8 @@ document, `<devagent_home>/actuals.json`, that joins per `(project, issue)` what
 `cost-report.sh` charges (tokens in input-token equivalents with raw per-model
 counts beside them and, since `actuals_version` 1.1 (#1281), weighted
 per-model totals on issue rows; agent and operator time, with an issue's agent
-busy time by kind; the sessions they came from) with the rows
+busy time by kind and, since 1.2 (#1343), its busy and waiting spans per
+machine; the sessions they came from) with the rows
 `milestones.sh --all --json` reports (§13.5). It reuses both producers'
 machine output: one cost-report `collect()` pass, read as the same row
 objects cost-report's `--json` prints, and one milestones run per project (up
