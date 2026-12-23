@@ -252,3 +252,130 @@ PY
   [ "$(_rows | wc -l)" -eq 3 ]
   [ "$(_snap_all)" = "$before" ]
 }
+
+# ---- the exits and the closing line ------------------------------------------
+
+# _closing: the last line of $output.
+_closing() { printf '%s\n' "$output" | tail -n 1; }
+
+# _unread <path> <reason>: the list exits 3, names that path with that reason,
+# still prints toy2's held row, and never says that nothing is waiting.
+_unread() {
+  _list
+  [ "$status" -eq 3 ] || { echo "$2: rc=$status $output $stderr" >&2; return 1; }
+  _rows | cut -f1,7,8 | grep -qxF "unreadable${T}$1${T}$2" || { echo "no row '$2' in: $output" >&2; return 1; }
+  [[ "$output" != *"nothing is waiting"* ]]
+  _rows | cut -f1-3 | grep -qxF "held${T}toy2${T}Issue-3"
+  [[ "$(_closing)" =~ ^'# '[12]' projects read, 1 things could not be read'$ ]] || { echo "closing: $(_closing)" >&2; return 1; }
+}
+
+@test "usage: an unknown flag or an extra argument is refused 2" {
+  local args
+  for args in --all toy "--show" "--show toy Issue-7"; do
+    # shellcheck disable=SC2086  # the words are the arguments
+    _list $args
+    [ "$status" -eq 2 ] || { echo "$args: rc=$status $output" >&2; return 1; }
+    [ -z "$output" ]
+    [[ "$stderr" == "questions.sh: refused (usage): questions.sh"* ]]
+  done
+}
+
+@test "exit: nothing waiting is printed only when every project was read" {
+  _toy2
+  _list
+  [ "$status" -eq 0 ]
+  [ "$output" = "nothing is waiting (2 projects read)" ]
+  [ -z "$stderr" ]
+  _held toy2 Issue-3
+  _list
+  [ "$status" -eq 0 ]
+  [ "$(_closing)" = "# 2 projects read" ]
+  [[ "$output" != *"nothing is waiting"* ]]
+}
+
+@test "exit: a project whose devdoc is missing is named and exits 3" {
+  _toy2
+  _held toy2 Issue-3
+  mv "$DEVDOC" "$DEVDOC.gone"
+  _unread "$DEVDOC" "its devdoc directory is missing or cannot be read"
+  [ "$(_closing)" = "# 1 projects read, 1 things could not be read" ]
+}
+
+@test "exit: an unparsable or missing config.toml and a config with no project exit 3, each with its reason" {
+  local why
+  printf '[project.toy\n' > "$DA_HOME/config.toml"
+  why="config.toml is missing or cannot be read"
+  _list
+  [ "$status" -eq 3 ]
+  [ "$output" = "unreadable${T}-${T}-${T}-${T}-${T}-${T}$DA_HOME/config.toml${T}$why
+# 0 projects read, 1 things could not be read" ]
+  rm "$DA_HOME/config.toml"
+  _list
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"$why"* ]]
+  : > "$DA_HOME/config.toml"
+  _list
+  [ "$status" -eq 3 ]
+  [ "$output" = "unreadable${T}-${T}-${T}-${T}-${T}-${T}$DA_HOME/config.toml${T}no project is configured
+# 0 projects read, 1 things could not be read" ]
+}
+
+@test "exit: an unreadable record and an unlistable questions entry are named with their paths and exit 3" {
+  _toy2
+  _held toy2 Issue-3
+  mkdir -p "$D/questions/01-commit.md"
+  _unread "$D/questions/01-commit.md" "the question cannot be read"
+  rm -r "$D/questions"
+  : > "$D/questions"
+  _unread "$D/questions" "its questions cannot be listed"
+  rm "$D/questions"
+  _cap idea
+  printf 'Reason: x\n' > "$CAP/STUCK"
+  _unread "$CAP/STUCK" "the STUCK is not a question"
+  rm -r "$DEVDOC/Captures"
+  : > "$DEVDOC/Captures"
+  _unread "$DEVDOC/Captures" "its Captures directory cannot be read"
+}
+
+@test "exit: a held question whose state file does not parse is unreadable and exits 3" {
+  _toy2
+  _held toy2 Issue-3
+  _held toy Issue-7
+  printf 'active_issue = \n' > "$DA_HOME/state/toy.toml"
+  _unread "$D/STUCK" "this machine's state file cannot be read"
+}
+
+@test "exit: a directory or a STUCK that mode 000 closes exits 3" {
+  _toy2
+  _held toy2 Issue-3
+  chmod 000 "$DEVDOC/Issue-8"
+  if [ -r "$DEVDOC/Issue-8" ]; then
+    chmod 755 "$DEVDOC/Issue-8"
+    skip "mode 000 denies nothing here (Git Bash, or root)"
+  fi
+  _list
+  chmod 755 "$DEVDOC/Issue-8"
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"${T}$DEVDOC/Issue-8${T}the directory cannot be read"* ]]
+  [[ "$output" != *"nothing is waiting"* ]]
+  printf 'Reason: x\n' > "$D/STUCK"
+  chmod 000 "$D/STUCK"
+  _list
+  chmod 644 "$D/STUCK"
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"${T}$D/STUCK${T}the STUCK cannot be read"* ]]
+}
+
+@test "refuse: with the unattended marker the list and --show exit 2 and write nothing" {
+  _held toy Issue-7
+  local before args
+  before="$(_snap_all)"
+  for args in "" "--show toy Issue-7 01"; do
+    # shellcheck disable=SC2086  # the words are the arguments
+    run --separate-stderr env DEVAGENT_UNATTENDED=1 CLAUDE_CODE_SESSION_ID=0b0e7c1a-1334-4000-8000-000000001334 "$S/questions.sh" $args
+    [ "$status" -eq 2 ]
+    [ -z "$output" ]
+    [ "$stderr" = "questions.sh: refused (unattended): an unattended session answers no question" ]
+  done
+  [ "$(_snap_all)" = "$before" ]
+}

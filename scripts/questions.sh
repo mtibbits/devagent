@@ -20,15 +20,37 @@
 # "--capture idea". WAITED is read from the question's Created: line ("12m",
 # "5h", "3d"), "-" when it has none.
 #
+# The last line of stdout closes the list:
+#   nothing is waiting (<N> projects read)                     exit 0, no row
+#   # <N> projects read                                        exit 0
+#   # <N> projects read, <M> things could not be read          exit 3
+#
+# Exits: 0 everything was read; 3 at least one unreadable row, or the rows
+# could not be printed; 2 refused, stdout empty: a usage error, or an
+# unattended session (the marker DEVAGENT_UNATTENDED), which answers nothing.
+#
 # The questions are read through scripts/lib/question-actions.sh, which owns
 # their format. This script writes nothing, takes no lock and makes no trust
 # call: answer.sh makes its own when a reply is recorded.
 
 set -euo pipefail
 
+# No script-entry heartbeat: a refusal in an unattended session writes nothing.
+_DEVAGENT_NO_ENTRY_BEAT=1
+
 PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/paths.sh"
+
+# _refuse usage|unattended: the refusal line, exit 2.
+_refuse() {
+  local rule="an unattended session answers no question"
+  [[ "$1" != usage ]] || rule="questions.sh"
+  printf 'questions.sh: refused (%s): %s\n' "$1" "$rule" >&2
+  exit 2
+}
+if devagent_unattended; then _refuse unattended; fi
+
 # shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/io.sh"
 # shellcheck source=/dev/null
@@ -44,7 +66,7 @@ source "$PLUGIN_ROOT/scripts/lib/question-actions.sh"
 
 # The kinds, in print order. "done" is internal: an answered question has no row.
 declare -A KIND_RANK=([held]=1 [notify-only]=2 [unfinished]=3 [unreadable]=4 [in-session]=5 [skipped]=6 [done]=7)
-ROWS=()
+ROWS=() UNREAD=0 PROJECTS_READ=0
 
 # _waited <Created: value>: set WAITED (12m, 5h, 3d, or -) and WAITED_KEY, the
 # sort key (epoch seconds; 0, which sorts first, when the time is not known).
@@ -85,6 +107,7 @@ _emit() {
     f="${f//[[:cntrl:]]/ }"
     row+=$'\t'"${f:--}"
   done
+  [[ "$kind" != unreadable ]] || UNREAD=$((UNREAD + 1))
   ROWS+=("${KIND_RANK[$kind]}"$'\t'"$WAITED_KEY"$'\t'"${#ROWS[@]}$row")
 }
 
@@ -238,6 +261,7 @@ _scan_project() {
     _emit unreadable "$project" - - - "$devdoc" "its devdoc directory is missing or cannot be read"
     return 0
   fi
+  PROJECTS_READ=$((PROJECTS_READ + 1))
   for d in "$devdoc"/*/; do
     d="${d%/}" name="${d##*/}"
     [[ -d "$d" && "$name" != Captures ]] || continue
@@ -256,16 +280,37 @@ _scan_project() {
   done
 }
 
-_main_list() {
-  local names p
-  config_prime_all
-  names="$(config_list_projects 2>/dev/null)"
+# _list: every row, the closing line, and the exit.
+_list() {
+  local names p rows
+  # Bash ends the script inside the prime when config.toml cannot be read, and
+  # that case has a row of its own below.
+  [[ ! -r "$(config_path)" ]] || config_prime_all
+  if ! names="$(config_list_projects 2>/dev/null)"; then
+    _emit unreadable - - - - "$(config_path)" "config.toml is missing or cannot be read"
+  elif [[ -z "$names" ]]; then
+    _emit unreadable - - - - "$(config_path)" "no project is configured"
+  fi
   while IFS= read -r p; do
-    [[ -n "$p" ]] || continue
-    _scan_project "$p"
+    [[ -z "$p" ]] || _scan_project "$p"
   done <<< "$names"
-  _print_rows
+  # Read whole before anything is printed: a printer that failed part-way must
+  # not be followed by a closing line.
+  if ! rows="$(_print_rows)"; then
+    printf 'questions.sh: cannot print the questions\n' >&2
+    exit 3
+  fi
+  [[ -z "$rows" ]] || printf '%s\n' "$rows"
+  if (( UNREAD )); then
+    printf '# %s projects read, %s things could not be read\n' "$PROJECTS_READ" "$UNREAD"
+    exit 3
+  elif [[ -z "$rows" ]]; then
+    printf 'nothing is waiting (%s projects read)\n' "$PROJECTS_READ"
+  else
+    printf '# %s projects read\n' "$PROJECTS_READ"
+  fi
 }
 
+(( $# == 0 )) || _refuse usage
 NOW="$(date +%s)"
-_main_list
+_list
