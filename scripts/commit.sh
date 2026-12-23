@@ -127,7 +127,7 @@ finish_step() {
     state_ctx_set_many "$project" "$issue_arg" str last_step "$self_num" str last_step_name "commit"
     checklist_mark_by_name "$issue_dir/checklist.md" commit x
     log_append "$issue_dir" commit "$1"
-    checklist_print_next_hint "$issue_dir/checklist.md"
+    checklist_print_next_hint "$issue_dir/checklist.md" "$project" "$issue_arg"
 }
 
 # #69: commit on the issue branch only. This guard runs BEFORE the zero-diff
