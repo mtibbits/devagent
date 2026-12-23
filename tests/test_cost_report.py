@@ -1639,10 +1639,11 @@ def test_time_wait_on_nested_agent_counts_for_the_parent_pair(tmp_path):
     _subagent(d / "s.jsonl", "agent-n", "a2",
               [_at(_str("go"), 3)] + [_at(_call(f"n{m}", None), m) for m in (7, 11, 15, 19, 23, 27, 31)])
     t = _times([d])
-    # alpha: main 1-2 (60) + a1's 2-3, 3-31 (its wait on a2, which no launch here charges) and 31-32: 1860.
+    # alpha: main 1-2 (60) + a1's 2-3 and 31-32 (120) + a2's own 3-31 (1680). a1's wait on a2 would give the same
+    # 1860; test_nested_agent_charged_to_its_launchers_pair_and_step tells the two apart.
     assert (t[("alpha", "Issue-4")].busy, t[("alpha", "Issue-4")].wall()) == (1860, 1860)
-    # The dispatch wait 0-1 (60) and the nested agent's own 3-31 (1680) have no pair.
-    assert t[(NP, NI)].busy == 1740
+    # Only the dispatch wait 0-1 has no pair.
+    assert t[(NP, NI)].busy == 60
 
 
 def test_time_command_after_local_caveat_counts_latency(tmp_path):
@@ -3320,12 +3321,12 @@ def test_kind_monitor_rows(tmp_path, command, description, kind):
     assert _kinds(_times([d])[(NP, NI)]) == {(kind, "main"): 120}
 
 
-def test_kind_nested_agent_wait_is_agents_subagent(tmp_path):
+def test_kind_nested_agent_is_model_subagent(tmp_path):
     t = _times([_kf_nested(tmp_path / "k")])
-    assert _kinds(t[("alpha", "Issue-4")]) == {("agents", "sub"): 1680, ("model", "sub"): 120, ("model", "main"): 60}
+    assert _kinds(t[("alpha", "Issue-4")]) == {("model", "sub"): 1800, ("model", "main"): 60}
     assert t[("alpha", "Issue-4")].busy == 1860
-    # The dispatch wait (a next.sh call) and the nested agent's own records have no pair.
-    assert _kinds(t[(NP, NI)]) == {("devagent", "main"): 60, ("model", "sub"): 1680}
+    # Only the dispatch wait (a next.sh call) has no pair.
+    assert _kinds(t[(NP, NI)]) == {("devagent", "main"): 60}
 
 
 def test_kinds_sum_to_busy_on_time_fixtures(tmp_path):
@@ -3573,7 +3574,7 @@ def _ts(pairs):
 def _pairs_store(root=None):
     """Four sessions in <root>/<cwd slug> (root: CLAUDE_CONFIG_DIR/projects); return that dir (#1084).
 
-    S1 alpha/Issue-4 launches a1 (agent-a, 1.1M), which launches a5 (agent-n, 0.2M: nested, START).
+    S1 alpha/Issue-4 launches a1 (agent-a, 1.1M), which launches a5 (agent-n, 0.2M: nested, so alpha/Issue-4 too).
     S2 typed draft Issue-4, so (no project)/Issue-4, launches a2 (agent-b, 0.3M).
     S3 beta/Issue-4 launches a3 (agent-c, 0.4M); agent-e (0.5M) names toolUseId "nobody" (START).
     S4 alpha/Issue-5 launches a4 (agent-d, 0.6M); a typed pull alpha 4 moves the session to
@@ -3615,7 +3616,7 @@ def _pairs_store(root=None):
     return d
 
 
-ALPHA4_BUSY_1084 = 600.0      # S1 main 180 + agent-a 120 + agent-a's nested wait 300; S4's a4 wait is linked
+ALPHA4_BUSY_1084 = 540.0      # S1 main 180 + agent-a 120 + agent-n 240; the waits on a1, a5 and a4 are linked
 SHAPES_1084 = {
     "pn": ("--project", "alpha", "--issue", "Issue-4"),
     "p": ("--project", "alpha"),
@@ -3623,16 +3624,16 @@ SHAPES_1084 = {
     "ni": ("--issue", NI),
 }
 OPENED_1084 = {
-    "pn": {"agent-a", "agent-b"},
-    "p": {"agent-a", "agent-d"},
-    "n": {"agent-a", "agent-b", "agent-c"},
-    "ni": {"agent-e", "agent-n"},
+    "pn": {"agent-a", "agent-b", "agent-n"},
+    "p": {"agent-a", "agent-d", "agent-n"},
+    "n": {"agent-a", "agent-b", "agent-c", "agent-n"},
+    "ni": {"agent-a", "agent-c", "agent-e", "agent-n"},   # S1 and S3 hold an id main never launched: read whole
 }
 SUB_1084 = {   # the subagents figure each shape's pair lines report
-    "pn": {"alpha/Issue-4": "1.1M", f"{NP}/Issue-4": "0.3M"},
-    "p": {"alpha/Issue-4": "1.1M", "alpha/Issue-5": "0.6M"},
-    "n": {"alpha/Issue-4": "1.1M", f"{NP}/Issue-4": "0.3M", "beta/Issue-4": "0.4M"},
-    "ni": {f"{NP}/{NI}": "0.7M"},
+    "pn": {"alpha/Issue-4": "1.3M", f"{NP}/Issue-4": "0.3M"},
+    "p": {"alpha/Issue-4": "1.3M", "alpha/Issue-5": "0.6M"},
+    "n": {"alpha/Issue-4": "1.3M", f"{NP}/Issue-4": "0.3M", "beta/Issue-4": "0.4M"},
+    "ni": {f"{NP}/{NI}": "0.5M"},
 }
 
 
@@ -3801,6 +3802,17 @@ def _copies_argv(t, meta=True):
     return ["--transcripts", live, "--archive", arch]
 
 
+def _nested_store(t):
+    """The third-level chain, beside a beta/Issue-5 session with an agent of its own."""
+    d = _nested_chain(t / "nested", third=True)
+    _write(d / "b.jsonl", _ts([
+        *zip(_dispatch("b5", "beta", "Issue-5", 9, "implement", "d5"), (0, 1)),
+        (_call("bm1", _usage(inp=5), _tool("ba1", "Agent", description="x")), 2), (_result("ba1", "done"), 6),
+    ]))
+    _subagent(d / "b.jsonl", "agent-ba", "ba1", _ts([(_str("go"), 2), (_end("bs1", _usage(inp=7000)), 5)]))
+    return d
+
+
 # Test 4's fixtures as cost-report source arguments; _kf_nested is left out (no usage, no row).
 GRID_FIXTURES = {
     "session": lambda t: ["--transcripts", _session(t)],
@@ -3814,6 +3826,7 @@ GRID_FIXTURES = {
     "pairs": lambda t: ["--transcripts", _pairs_store()],
     "copies-same-id": lambda t: _copies_argv(t),
     "copies-no-meta": lambda t: _copies_argv(t, False),
+    "nested": lambda t: ["--transcripts", _nested_store(t)],
 }
 
 
@@ -3994,13 +4007,13 @@ def test_since_and_pair_filter_compose(tmp_path, monkeypatch):
     assert set(u) == {Z / "O.jsonl", Z / "R.jsonl.gz", Z / "F.jsonl"}
 
 
-def test_nested_agent_is_skipped_under_a_filter(tmp_path, monkeypatch):
-    """#1053 will flip this: a nested agent's launch is in no main tape, so it is START and skipped here."""
+def test_nested_agent_is_read_under_a_filter(tmp_path, monkeypatch):
+    """agent-n's launch is known only once agent-a, which made it, is read (#1053)."""
     d = _kf_nested(tmp_path / "k")
     opened = _spy_open(monkeypatch)
     t: dict = {}
     cr.collect([d], "Issue-4", "alpha", timing=cr.TimeRules(), times=t)
-    assert _agent_names(opened) == {"agent-a"}
+    assert _agent_names(opened) == {"agent-a", "agent-n"}
     assert t[("alpha", "Issue-4")].busy == 1860
 
 
@@ -4022,3 +4035,146 @@ def test_copies_of_one_launch_under_two_sessions_load_together(monkeypatch):
     _, every, _ = _main("--transcripts", d, "--summary")
     assert _line(out, f"{NP}/{NI}:") == _line(every, f"{NP}/{NI}:")
     assert _line(out, f"{NP}/{NI}:").endswith("subagents 0.0M)")
+
+
+# --- Issue-1053: an agent launched by an agent ------------------------------
+
+BETA5 = ("beta", "Issue-5")
+
+
+def _launch(mid, tid, inp=None):
+    return _call(mid, _usage(inp=inp) if inp else None, _tool(tid, "Agent", description="x"))
+
+
+def _nested_chain(d, a_id="a1", third=False):
+    """Main launches a1 at alpha/Issue-4 implement, then moves to quality; A (toolUseId a_id) launches a2; B, with
+    third, launches a3, which is C. Costs: A 11, B 300, C 1000. B is silent for 24 minutes, over idle_gap, so its
+    own time, A's wait on it and the sum of both are three different figures. The files are named so that each agent
+    is read before its launcher: one pass in read order does not place them all."""
+    d.mkdir(parents=True, exist_ok=True)
+    s = d / "s.jsonl"
+    _write(s, _ts([
+        *zip(_dispatch("b1", "alpha", "Issue-4", 9, "implement", "d1"), (0, 1)),
+        (_launch("c1", "a1"), 2), (_result("a1", "done"), 32),
+        *zip(_dispatch("b2", "alpha", "Issue-4", 10, "quality", "d2"), (33, 34)),
+        (_call("c2", _usage(inp=1)), 35),
+    ]))
+    _subagent(s, "agent-c", a_id, _ts([
+        (_str("go"), 2), (_launch("s1", "a2", 10), 3), (_result("a2", "done"), 31), (_end("s2", _usage(inp=1)), 32)]))
+    if third:
+        _subagent(s, "agent-b", "a2", _ts([
+            (_str("go"), 3), (_launch("n1", "a3", 100), 7), (_result("a3", "done"), 30),
+            (_end("n2", _usage(inp=200)), 31)]))
+        _subagent(s, "agent-a", "a3", _ts([(_str("go"), 8), (_end("k1", _usage(inp=1000)), 10)]))
+    else:
+        _subagent(s, "agent-b", "a2", _ts([
+            (_str("go"), 3), (_call("n1", _usage(inp=100)), 7), (_end("n2", _usage(inp=200)), 31)]))
+    return d
+
+
+def _subs(rows):
+    """{pair: {step: subagent cost}}, the zero ones left out."""
+    return {p: got for p, steps in rows.items() if (got := {k: r.sub for k, r in steps.items() if r.sub})}
+
+
+def _step_busy(steps, pair):
+    return {k: st.busy for k, st in steps[pair].items()}
+
+
+def test_nested_agent_charged_to_its_launchers_pair_and_step(tmp_path):
+    d = _nested_chain(tmp_path / "n")
+    rows, _ = cr.collect([d], None)
+    assert _subs(rows) == {ALPHA: {"implement": 311}}
+    assert (NP, NI) not in rows
+    times, steps = _step_times([d])
+    # implement: main 1-2 and 32-34 (180), A 2-3 and 31-32 (120), B 3-7 (240). quality: main 34-35.
+    assert _step_busy(steps, ALPHA) == {"implement": 540, "quality": 60}
+    assert times[ALPHA].busy == 600
+    assert times[(NP, NI)].busy == 60      # the dispatch wait 0-1
+
+
+def test_third_level_agent_is_charged_the_same_way(tmp_path):
+    d = _nested_chain(tmp_path / "n", third=True)
+    rows, _ = cr.collect([d], None)
+    assert _subs(rows) == {ALPHA: {"implement": 1311}}
+    times, steps = _step_times([d])
+    # As above, with B 3-7 and 30-31 (300) and C 8-10 (120).
+    assert _step_busy(steps, ALPHA) == {"implement": 720, "quality": 60}
+    assert times[(NP, NI)].busy == 60
+
+
+def test_unmatched_launch_id_stays_in_start(tmp_path):
+    """No read transcript launched A, so A and all it launched are START's; their waits are still not counted twice."""
+    d = _nested_chain(tmp_path / "n", a_id="zz", third=True)
+    rows, _ = cr.collect([d], None)
+    assert _subs(rows) == {(NP, NI): {cr.NO_STEP: 1311}}
+    times, _ = _step_times([d])
+    assert times[(NP, NI)].busy == 600     # the dispatch wait 60, A 120, B 300, C 120
+    assert times[ALPHA].busy == 2040       # main 240 and its 30-minute wait on a1, which has no file
+
+
+@pytest.mark.parametrize("agents", [(("x", "y"), ("y", "x")), (("x", "x"),)], ids=["pair", "self"])
+def test_launch_id_cycle_ends_in_start(tmp_path, agents):
+    """Agents that only launch each other: no launcher outside the cycle, so no pair. Green before #1053 too."""
+    d = _one(tmp_path, [*_dispatch("b1", "alpha", "Issue-4", 9, "implement", "d1"), _call("c1", _usage(inp=1))])
+    for n, (own, launches) in enumerate(agents):
+        _subagent(d / "s.jsonl", f"agent-{n}", own, [_launch(f"m{n}", launches, 10)])
+    rows, _ = cr.collect([d], None)
+    assert _subs(rows) == {(NP, NI): {cr.NO_STEP: 10 * len(agents)}}
+
+
+def test_launch_id_cycle_reached_from_main_terminates(tmp_path):
+    d = _one(tmp_path, [*_dispatch("b1", "alpha", "Issue-4", 9, "implement", "d1"), _launch("c1", "a1", 1)])
+    _subagent(d / "s.jsonl", "agent-a", "a1", [_launch("m1", "a2", 10)])
+    _subagent(d / "s.jsonl", "agent-b", "a2", [_launch("m2", "a1", 20)])
+    rows, _ = cr.collect([d], None)
+    assert _subs(rows) == {ALPHA: {"implement": 30}}
+
+
+@pytest.mark.parametrize("main_launches", [False, True])
+def test_shared_launch_id_accepted_divergence(tmp_path, main_launches):
+    """Accepted divergence (collect()'s third stated condition): A under Issue-4 and B under Issue-5 both launch id
+    x. An unfiltered run charges x's agent to A, the first read; under --issue Issue-5, A is not read, so B gets it.
+    When main itself launches x, under Issue-4, main's launch wins in both runs. Pinned so a change to either fails here."""
+    five = ("alpha", "Issue-5")
+    d = _one(tmp_path, [
+        *_dispatch("b1", "alpha", "Issue-4", 9, "implement", "d1"), _launch("c1", "a1", 1), _result("a1", "done"),
+        *([_launch("c3", "x", 1)] if main_launches else []),
+        *_dispatch("b2", "alpha", "Issue-5", 9, "implement", "d2"), _launch("c2", "a2", 1), _result("a2", "done"),
+    ])
+    _subagent(d / "s.jsonl", "agent-a", "a1", [_launch("m1", "x", 10)])
+    _subagent(d / "s.jsonl", "agent-b", "a2", [_launch("m2", "x", 20)])
+    _subagent(d / "s.jsonl", "agent-c", "x", [_call("m3", _usage(inp=100))])
+    every, _ = cr.collect([d], None)
+    only, _ = cr.collect([d], "Issue-5")
+    assert _subs(every) == {ALPHA: {"implement": 110}, five: {"implement": 20}}
+    assert _subs(only) == {five: {"implement": 20 if main_launches else 120}}
+
+
+def test_unreadable_subagent_is_tried_once_under_a_filter():
+    """The filtered read repeats in rounds; a file that cannot be opened is tried in one of them only."""
+    d = _pairs_store()
+    sub = d / "S1" / "subagents" / "agent-n.jsonl"
+    sub.unlink()
+    sub.mkdir()
+    rc, pn, err = _main("--transcripts", d, *SHAPES_1084["pn"], "--json", "--time")
+    assert rc == 0, err
+    assert len(_skipped_lines(err, "agent-n")) == 1
+    _, every, _ = _main("--transcripts", d, "--json", "--time")
+    # It was tried and failed, so it is not "present": agent-a's wait on it (300) is busy, agent-n's own 240 is gone.
+    assert _busy(pn, ALPHA) == _busy(every, ALPHA) == ALPHA4_BUSY_1084 - 240 + 300
+
+
+def test_overhead_sums_to_start_with_nested_agents():
+    d = _pairs_store()
+    ov: dict = {}
+    rows, _ = cr.collect([d], None, overhead=ov)
+    start = rows[(NP, NI)].values()
+    placed = [row for o in ov.values() for row in o.steps.values()]
+    assert sum(r.main for r in placed) == sum(r.main for r in start)
+    assert sum(r.sub for r in placed) == sum(r.sub for r in start) == 500_000     # agent-e; agent-n is alpha's
+
+
+def test_docstring_states_the_nesting_rule():
+    doc = " ".join(cr.__doc__.split())
+    assert "to any depth" in doc and "a Workflow that a subagent launched" in doc

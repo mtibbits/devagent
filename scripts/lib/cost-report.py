@@ -16,6 +16,10 @@ call to devagent:<step>). A subagent is
 charged to the pair and step that launched it, through the toolUseId in its
 .meta.json; a workflow agent (subagents/workflows/<run>/agent-*.jsonl, whose
 meta has none) through the Workflow tool call whose result names its run id.
+A subagent's own Agent and Task launches carry its pair and step, to any depth
+(#1053). An id no read transcript launched is (no project)/(no issue), and so
+are the agents of a Workflow that a subagent launched: run ids are read from
+the main transcript only.
 Since #1099 a tokenless pull attributes, reversing #730's no-op: a past
 transcript's failed tokenless pull now charges to `Issue-N`.
 
@@ -30,7 +34,10 @@ every file read, so a session archived on two hosts and still live counts
 once; a session is its sessionId. Under a pair filter, a subagent transcript
 is read only when the report prints the pair it is charged to or a pair a read
 session launched it under, or when a copy of it is read for that reason; its
-.meta.json is read regardless (--overhead reads every transcript, #1084). --json
+.meta.json is read regardless (--overhead reads every transcript, #1084). A
+report that prints (no project)/(no issue) also reads every subagent transcript
+of a session holding a launch id its main transcript lacks: only they can tell
+a nested agent from an unmatched one. --json
 prints one JSON object per (project, issue) with the transcript files it came
 from and, under "raw" (#735), its
 unweighted token counts per message.model and class, main and subagent calls
@@ -44,7 +51,8 @@ issue, or a Bash call assigning DEVAGENT_PROJECT a known project; a hint
 never moves the pair), else the project whose source_dir, worktree_root
 (default <source_dir>-wt) or devdoc_dir holds the record's cwd (longest
 match, spec 8.1 path containment; a tie between projects is unassigned),
-else (unassigned) <cwd>. A subagent follows its launch's placement. Calls
+else (unassigned) <cwd>. A subagent follows its launch's placement; one launched
+by a subagent is placed by its own cwd. Calls
 and totals sum to the (no project)/(no issue) pair; session counts can
 overlap across lines.
 
@@ -53,6 +61,7 @@ not grow with transcript size; under --time it grows by one 16-byte uuid key
 per user/assistant record (about 150 bytes with set overhead) and one span
 per busy run, and, per transcript while it is read, one kind per tool call and
 one call id per task id a result names; per pair, one small accumulator per step.
+Each agent a subagent launches adds one launch id.
 
 Cost is in input-token equivalents: each token class weighted by its price
 relative to the base input price (WEIGHTS). A session re-reads its whole
@@ -69,9 +78,9 @@ the previous record's) or is a task-notification hand-back; a wait counts as
 agent time when it is at most tool_gap, any other interval when it is at
 most idle_gap, all or nothing (a peer message is not a wait). An interval
 ending in an operator event is never agent time. A wait on an agent launch
-whose subagent transcript was read and charged to a pair, or was not read and
-charged to nothing because the report prints no pair it belongs to, is not main
-time: the subagent's own records carry the work. Agent busy time sums every transcript's busy
+whose subagent transcript was read, or was not read because the report prints no
+pair it belongs to, is not busy time of the transcript that launched it, main or
+subagent: the launched agent's own records carry the work. Agent busy time sums every transcript's busy
 intervals (parallel subagents add); agent wall time, the headline, is the
 length of their union. Operator events come from main sessions only: a
 message with origin human, a user_temporary permission decision, the answer
@@ -97,9 +106,8 @@ with time but no API call still gets a row. The kinds, by how the interval ends:
   devagent  the result or hand-back of a call that runs a devagent script;
   git       the result or hand-back of a git or gh call not classed as ci;
   agents    a wait on an agent counted as busy here: a launch with no subagent
-            file, or one whose read was attempted and failed, or one charged
-            elsewhere (a nested agent), an id-less agent hand-back, and a
-            SendMessage's hand-back;
+            file, or one whose read was attempted and failed, an id-less agent
+            hand-back, and a SendMessage's hand-back;
   other     anything else: other tools, a Bash, PowerShell or Monitor call that
             matches no row, a hand-back matched by no id, and a non-wait gap
             that is busy under idle_gap.
@@ -232,7 +240,7 @@ START = ((NO_PROJECT, NO_ISSUE), NO_STEP)
 # result matters only when it holds a dispatch header or a run id, which
 # "dispatch: " and "Run ID: " already match.
 MARKERS = ('"usage"', '"tool_use"', "dispatch: ", "<command-name>", "Run ID: ")
-# A subagent file contributes only its calls.
+# A subagent file contributes its calls and the agents it launches; a record that launches one carries "usage" too.
 SUB_MARKERS = ('"usage"',)
 # Under --time every user/assistant record is read: operator and idle records carry no cost marker.
 # Both separator styles: Claude Code writes compact JSON, Python's json.dumps does not.
@@ -1148,15 +1156,17 @@ class Tape:
     next pair-moving event: each record's time goes to the pair in force BEFORE
     the record's own events.
     sub_time: [(toolUseId, TimeAcc)], one per subagent file read, under --time.
+    nested: [(toolUseId, [launch ids])], one per subagent file read that launches an agent (#1053); _nest() uses it.
     pending: [(path, toolUseId, copy key)], the subagent files listed but not yet read
              (scan_session(defer=True)); collect() reads or skips each.
     """
-    __slots__ = ("events", "dispatched", "subs", "session", "runs", "sub_time", "pending")
+    __slots__ = ("events", "dispatched", "subs", "session", "runs", "sub_time", "nested", "pending")
 
     def __init__(self):
         self.events, self.dispatched, self.subs = [], set(), []
         self.session, self.runs = None, {}
         self.sub_time = []
+        self.nested: list[tuple[str | None, list[str]]] = []
         self.pending: list[tuple[Path, str | None, tuple[str, str]]] = []
 
 
@@ -1327,9 +1337,11 @@ def _sub_files(path: Path, tape: Tape) -> list[tuple[Path, str | None, tuple[str
 
 def _read_sub(sub: Path, tool_use_id: str | None, tape: Tape, seen: set[str], timing: Timing | None = None,
               skipped: list | None = None) -> None:
-    """Sum one subagent file into tape (last usage per message id wins); an unreadable file adds nothing."""
+    """Sum one subagent file into tape (last usage per message id wins) and note the agents it launches;
+    an unreadable file adds nothing."""
     last: dict[str, tuple[dict, str]] = {}   # message id -> (usage, model), last wins
     sub_cwd = None
+    launched: list[str] = []
     # Like last for cost, a subagent file's uuids join the shared set only once it reads whole.
     added: set = set()
     clock, acc = (timing.clock(main=False, added=added), TimeAcc()) if timing else (None, None)
@@ -1340,6 +1352,9 @@ def _read_sub(sub: Path, tool_use_id: str | None, tape: Tape, seen: set[str], ti
                 sub_cwd = d["cwd"]
             if d.get("type") == "assistant" and isinstance(msg, dict) and msg.get("id") and isinstance(msg.get("usage"), dict):
                 last[msg["id"]] = (msg["usage"], call_model(msg))
+            if d.get("type") == "assistant" and isinstance(msg, dict):
+                launched += [b["id"] for b in msg.get("content") or [] if isinstance(b, dict) and b.get("type") == "tool_use"
+                             and b.get("name") in LAUNCH_TOOLS and isinstance(b.get("id"), str)]
             if clock is not None:
                 t = _timed(d)
                 if t is not None:
@@ -1350,6 +1365,8 @@ def _read_sub(sub: Path, tool_use_id: str | None, tape: Tape, seen: set[str], ti
     if acc is not None:
         timing.uuids |= added
         tape.sub_time.append((tool_use_id, acc))
+    if launched:
+        tape.nested.append((tool_use_id, launched))
     if last:
         fresh = [um for mid, um in last.items() if mid not in seen]
         seen.update(last)
@@ -1383,14 +1400,40 @@ def scan_session(path: Path, seen: set[str], timing: Timing | None = None, skipp
     return tape
 
 
+def _nest(tape: Tape, launches: dict) -> None:
+    """Add to launches the ids tape's subagents launched, each at its launcher's (pair, step), to any depth (#1053).
+
+    An id already present is never replaced, so a main-transcript launch wins. A launcher that is itself in no
+    launch yet is retried until a pass places none; its ids then stay absent, which charges them to START. Safe to
+    repeat as more of the tape's subagent files are read.
+    """
+    todo = tape.nested
+    while todo:
+        left = []
+        for tool_use_id, ids in todo:
+            at = launches.get(tool_use_id)
+            if at is None:
+                left.append((tool_use_id, ids))
+            else:
+                for i in ids:
+                    launches.setdefault(i, at)
+        if len(left) == len(todo):
+            return
+        todo = left
+
+
 def _read_pending(tapes: list, replays: list, keep: Callable[[tuple], bool], seen: set[str],
                   timing: Timing | None, skipped: list | None) -> set:
     """Read the deferred subagent files collect() keeps; return the launch ids, under timing, of those left unread.
 
     A file is kept when its own session charges it to a kept pair or any session launched its id under
     one. Copies load together: files that share a launch id or a copy key form one group, read whole.
+
+    Reading a file can place the agents it launched (_nest), so this repeats until a round adds no group; a group
+    is tried once, whether or not its files open. A nested agent has its launcher's pair, so the launchers of a
+    kept one are kept too and no other file is needed, except when START is kept: a launch id main lacks may be
+    nested under a pair that is not, and only the session's other subagent files can tell, so all are read.
     """
-    load_ids = {i for _, launches, _, _ in replays for i, (pair, _) in launches.items() if keep(pair)}
     group: dict = {}
 
     def root(x):
@@ -1403,20 +1446,25 @@ def _read_pending(tapes: list, replays: list, keep: Callable[[tuple], bool], see
             a, b = root(("key", k)), root(("id", i) if i is not None else ("key", k))
             if a != b:
                 group[a] = b
-    # #1053: a nested agent's launch is in no main tape's launches, so it is charged to START and read
-    # here only when START is printed; resolve its pair before this decision when #1053 attributes it,
-    # and re-check collect()'s two conditions on a real store: a nested file sharing a message id with
-    # a file of another pair is where a skipped read changes which file claims the id.
-    load_roots = {root(("key", k)) for (t, _), (_, launches, _, _) in zip(tapes, replays)
-                  for _, i, k in t.pending if keep(launches.get(i, START)[0]) or i in load_ids}
-    present: set = set()
-    for t, _ in tapes:
-        for sub, i, k in t.pending:
-            if root(("key", k)) in load_roots:
-                _read_sub(sub, i, t, seen, timing, skipped)
-            elif timing is not None and i is not None:
-                present.add(i)
-    return present
+    paired = [(t, launches) for (t, _), (_, launches, _, _) in zip(tapes, replays)]
+    whole = [keep(START[0]) and any(i is not None and i not in launches for _, i, _ in t.pending) for t, launches in paired]
+    done: set = set()
+    while True:
+        for t, launches in paired:
+            _nest(t, launches)
+        load_ids = {i for _, launches in paired for i, (pair, _) in launches.items() if keep(pair)}
+        roots = {root(("key", k)) for (t, launches), every in zip(paired, whole) for _, i, k in t.pending
+                 if every or keep(launches.get(i, START)[0]) or i in load_ids} - done
+        if not roots:
+            break
+        for t, _ in paired:
+            for sub, i, k in t.pending:
+                if root(("key", k)) in roots:
+                    _read_sub(sub, i, t, seen, timing, skipped)
+        done |= roots
+    if timing is None:
+        return set()
+    return {i for t, _ in paired for _, i, k in t.pending if i is not None and root(("key", k)) not in done}
 
 
 def _split_project(args: tuple, known: set[str]) -> tuple:
@@ -1617,17 +1665,20 @@ def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | No
     deferred when a filter or printed is given and overhead is not: every session file is
     scanned and replayed first, then a subagent file is read only when its own session charges
     it to a kept pair (printed, else the filters), when any read session launched its id under
-    a kept pair, or when a copy of it is read for either reason (copies: files linked by a
-    shared launch id or copy key, read as one group). A file
+    a kept pair, a launch made by a subagent included (#1053), or when a copy of it is read for
+    either reason (copies: files linked by a shared launch id or copy key, read as one group).
+    When (no project)/(no issue) is kept, a session with a launch id its main file lacks has
+    every subagent file read. A file
     not read is never opened, so it is never reported skipped or truncated; under timing its
     launch id still counts as having a subagent file (the presence rule), so a wait on it is
     not main busy. The rows, times and step_times returned, and when deferred the sources,
     cover only the kept pairs that are printed. With no filter, or with overhead, every
     subagent file is read as its session is scanned. The printed lines match an inline read
-    under two conditions: no message id or record uuid is shared by two subagent files that are
-    not copies of each other, and none is shared by a subagent file and the main file of a
-    session read after it. Otherwise a file left unread, or read after the later main file, no
-    longer claims the id first (both cases are pinned as accepted divergences in the tests).
+    under three conditions: no message id or record uuid is shared by two subagent files that are
+    not copies of each other, none is shared by a subagent file and the main file of a
+    session read after it, and no launch id is made by two subagent files charged to different
+    pairs. Otherwise a file left unread, or read after the later main file, no
+    longer claims the id first (each case is pinned as an accepted divergence in the tests).
     """
     hosts = hosts or {}
     sources = {} if sources is None else sources
@@ -1659,8 +1710,8 @@ def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | No
     replays = [replay(t, known) for t, _ in tapes] if defer else (replay(t, known) for t, _ in tapes)
     present = _read_pending(tapes, replays, keep, seen, clocks, skipped) if defer else set()
     pdirs, cache = (project_dirs(tables), {}) if overhead is not None else ([], {})
-    # A wait on a launched agent is not main busy when a subagent file under its id was read and is charged
-    # through this tape's launches (its records carry the work); a nested agent's file is charged elsewhere.
+    # A wait on a launched agent is not busy, in main or in a subagent, when a subagent file under its id was
+    # read: that file's records carry the work, whichever pair they are charged to.
     # A file skipped as unprinted counts as present (the presence rule): it is never opened, even to fail.
     sub_ids = {i for t, _ in tapes for i, _ in t.sub_time if i is not None} | present
     rows: dict[tuple, dict[str, Row]] = defaultdict(dict)
@@ -1668,17 +1719,18 @@ def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | No
     acc: dict[tuple, TimeAcc] = defaultdict(TimeAcc)
     per_step: dict[tuple, dict[str, StepTime]] = defaultdict(dict)
 
-    def charge(pair, step, a: TimeAcc, launches, main: bool):
+    def charge(pair, step, a: TimeAcc, main: bool):
         acc[pair].merge(a)
         st = per_step[pair].setdefault(step, StepTime())
         st.merge(a)
         for i, start, end in a.linked_waits:
-            if i not in sub_ids or i not in launches:
+            if i not in sub_ids:
                 acc[pair].add_busy(start, end, kind_slot("agents", main))
                 st.add(start, end, kind_slot("agents", main))
 
     for (tape, where), (buckets, launches, timed, places) in zip(tapes, replays):
         origin = (*where, tape.session)
+        _nest(tape, launches)
         for pair, step, b, (hint, cwd) in buckets:
             if b.calls:
                 rows[pair].setdefault(step, Row()).add(b.calls, b.peak, b.main, b.raw)
@@ -1699,9 +1751,9 @@ def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | No
                     _charge_overhead(overhead, place, step, tape.session, origin)[1].add_sub(cost, sub_raw)
             sources.setdefault(pair, set()).add(origin)
         for pair, step, a in timed:
-            charge(pair, step, a, launches, True)
+            charge(pair, step, a, True)
         for tool_use_id, a in tape.sub_time:
-            charge(*launches.get(tool_use_id, START), a, launches, False)
+            charge(*launches.get(tool_use_id, START), a, False)
 
     def shown(pair):
         return wanted(pair) and (printed is None or printed(pair))
