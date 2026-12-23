@@ -32,7 +32,7 @@ source "$PLUGIN_ROOT/scripts/lib/question-actions.sh"
 
 POST_USAGE='post.sh <project> <issue> --kind comment --target <repo>#<n> --file <post> --review <record>'
 
-# The rule printed with each refusal id.
+# The rule printed with each refusal id; busy and step-held pass their own.
 declare -A POST_RULE=(
   [usage]="$POST_USAGE"
   [issue]='the issue has no checklist'
@@ -40,8 +40,6 @@ declare -A POST_RULE=(
   [no-step]='the checklist has no open row'
   [file]='--file and --review must name readable regular files'
   [posts-full]='no post number is left (9999 used)'
-  [busy]='another session is sending this post'
-  [step-held]='the step has a live question; answer it first'
 )
 
 # _refuse <id> [<rule>]: the refusal line, exit 2. A rule given replaces the
@@ -128,13 +126,13 @@ _post_exit() {
 }
 trap _post_exit EXIT
 _POST_TMPD="$(mktemp -d "${TMPDIR:-/tmp}/post.XXXXXX")" \
-  || { echo "post.sh: cannot make a private temp directory" >&2; exit 1; }
+  || die "cannot make a private temp directory"
 
 # The text, copied once: the bytes hashed are the bytes staged.
 text_copy="$_POST_TMPD/text"
-cp -- "$file" "$text_copy" || { echo "post.sh: cannot copy $file" >&2; exit 1; }
+cp -- "$file" "$text_copy" || die "cannot copy $file"
 sha="$(bash "$PLUGIN_ROOT/scripts/lib/post-gate.sh" hash "$text_copy")" \
-  || { echo "post.sh: cannot hash $file" >&2; exit 1; }
+  || die "cannot hash $file"
 
 # _paths <NN>: the post's files.
 _paths() {
@@ -149,23 +147,18 @@ _paths() {
 _sc() { stuck_header_value "$sidecar" "$1"; }
 
 # _sidecar_lines <state> <cause> <question> <url>: set _SC_TEXT to the
-# sidecar's whole header; a key with no value is left out. It is built before
-# any file is opened, and a writer puts it down with one printf, so the
-# write's status is the printf's and a new sidecar is empty for as short a
-# time as can be.
+# sidecar's whole header, less its last newline; a key with no value is left
+# out. It is built before any file is opened, and a writer puts it down with
+# one printf, so the write's status is the printf's and a new sidecar is empty
+# for as short a time as can be.
 _sidecar_lines() {
-  local k v line
-  local -a kv=(State "$1" Step "$step" Kind "$kind" Target "$target" Sha256 "$sha"
-               Cause "$2" Question "$3" Url "$4")
-  _SC_TEXT=""
-  while (( ${#kv[@]} )); do
-    k="${kv[0]}" v="${kv[1]}"
-    kv=("${kv[@]:2}")
-    if [[ -n "$v" ]]; then
-      line="$(question_kv "$k" "$v")"
-      _SC_TEXT+="$line"$'\n'
-    fi
-  done
+  set -- State "$1" Step "$step" Kind "$kind" Target "$target" Sha256 "$sha" \
+    Cause "$2" Question "$3" Url "$4"
+  _SC_TEXT="$(
+    while (( $# )); do
+      if [[ -n "$2" ]]; then question_kv "$1" "$2"; printf '\n'; fi
+      shift 2
+    done)"
 }
 
 # _sidecar_write <state> [<cause> [<question> [<url>]]]: replace the sidecar
@@ -174,32 +167,34 @@ _sidecar_write() {
   local tmp
   _sidecar_lines "$1" "${2:-}" "${3:-}" "${4:-}"
   tmp="$(mktemp "$posts_dir/.state.XXXXXX")" || return 1
-  if ! printf '%s' "$_SC_TEXT" > "$tmp" \
+  if ! printf '%s\n' "$_SC_TEXT" > "$tmp" \
      || ! chmod "$(stuck_umask_mode)" "$tmp" || ! question_move "$tmp" "$sidecar"; then
     rm -f "$tmp"
     return 1
   fi
 }
 
+# _sidecar_save <the arguments of _sidecar_write>: the same, or die.
+_sidecar_save() { _sidecar_write "$@" || die "cannot write $sidecar"; }
+
 # _stage: take the first free number with an exclusive create of its sidecar,
 # which writes the whole `staged` header in that one redirection; then the
 # staged copies. Sets the post's paths.
 _stage() {
   local n
-  mkdir -p "$posts_dir" || { echo "post.sh: cannot create $posts_dir" >&2; exit 1; }
+  mkdir -p "$posts_dir" || die "cannot create $posts_dir"
   for (( n = 1; n <= 9999; n++ )); do
-    _paths "$(printf '%02d' "$n")"
+    printf -v nn '%02d' "$n"
+    _paths "$nn"
     [[ ! -e "$sidecar" && ! -L "$sidecar" ]] || continue
     _sidecar_lines staged "" "" ""
-    if ( set -C; printf '%s' "$_SC_TEXT" > "$sidecar" ) 2>/dev/null; then
+    if ( set -C; printf '%s\n' "$_SC_TEXT" > "$sidecar" ) 2>/dev/null; then
       if ! cp -- "$text_copy" "$staged_text" || ! cp -- "$review" "$staged_record"; then
-        echo "post.sh: cannot stage post $nn in $posts_dir" >&2
-        exit 1
+        die "cannot stage post $nn in $posts_dir"
       fi
       return 0
     fi
-    [[ -e "$sidecar" || -L "$sidecar" ]] \
-      || { echo "post.sh: cannot write $sidecar" >&2; exit 1; }
+    [[ -e "$sidecar" || -L "$sidecar" ]] || die "cannot write $sidecar"
   done
   _refuse posts-full
 }
@@ -263,23 +258,22 @@ _log_gate() {
 }
 
 # _gate_cause: the cause and detail of the verb's last `post-gate: <check>
-# hold …` line, or nothing.
+# hold …` line, or gate-error.
 _gate_cause() {
-  local line cause=""
-  [[ -f "$errf" ]] || return 0
+  local line cause=gate-error
   while IFS= read -r line; do
     if [[ "$line" =~ ^post-gate:\ [a-z]+\ hold\ (.+)$ ]]; then cause="${BASH_REMATCH[1]}"; fi
   done < "$errf"
   printf '%s\n' "$cause"
 }
 
-# _hold_post <cause> [keep]: the post is held on <cause> (the token, then the
-# gate's detail): the sidecar first, then the marker (removed unless <keep> is
-# 1), then the log, then stdout.
+# _hold_post <cause>: the post is held on <cause> (the token, then the gate's
+# detail): the sidecar first, then the marker (kept on post-unconfirmed), then
+# the log, then stdout.
 _hold_post() {
   local cause="$1" token="${1%% *}"
-  _sidecar_write held "$cause" || { echo "post.sh: cannot write $sidecar" >&2; exit 1; }
-  [[ "${2:-0}" == 1 ]] || rm -f "$pending"
+  _sidecar_save held "$cause"
+  [[ "$token" == post-unconfirmed ]] || rm -f "$pending"
   _log_gate
   _log "post $nn held $token"
   _ask "$cause"
@@ -336,6 +330,14 @@ _question_text() {
   printf '\n## Evidence\n\nposts/%s-%s.md\n' "$nn" "$kind"
 }
 
+# _stuck_waits: 0 iff STUCK is an unanswered question STUCK of the step.
+_stuck_waits() {
+  local stuck="$issue_dir/STUCK"
+  [[ "$(stuck_kind "$issue_dir")" == question ]] \
+    && [[ "$(question_step "$stuck" 2>/dev/null)" == "$step" ]] \
+    && ! question_answered "$stuck"
+}
+
 # _live_question: 0 iff the step has a live question: its open blocking record
 # (a notify-only record never counts), or an unanswered question STUCK of the
 # step. Sets _LQ_NN (its number, or empty) and _LQ_PATH.
@@ -348,9 +350,7 @@ _live_question() {
     _LQ_NN="${_LQ_NN%%-*}"
     return 0
   fi
-  if [[ "$(stuck_kind "$issue_dir")" == question ]] \
-     && [[ "$(question_step "$stuck" 2>/dev/null)" == "$step" ]] \
-     && ! question_answered "$stuck"; then
+  if _stuck_waits; then
     _LQ_PATH="$stuck"
     _LQ_NN="$(question_number "$stuck" 2>/dev/null)" || _LQ_NN=""
     return 0
@@ -385,9 +385,7 @@ _step_held() {
 _stuck_is_ours() {
   local stuck="$issue_dir/STUCK"
   _SQ_NN=""
-  [[ "$(stuck_kind "$issue_dir")" == question ]] || return 1
-  [[ "$(question_step "$stuck" 2>/dev/null)" == "$step" ]] || return 1
-  ! question_answered "$stuck" || return 1
+  _stuck_waits || return 1
   question_body "$stuck" 2>/dev/null \
     | awk '/^## Evidence$/ { on = 1; next } /^## / { on = 0 } on' \
     | grep -qxF "posts/$nn-$kind.md" || return 1
@@ -401,10 +399,10 @@ _ask_lines() {
   _say "  No answer in the session: hold.sh $project $issue --step $2 --no-ask"
 }
 
-# _held_no_question [<rc>]: the post stays held with no question: say so, print
-# its line, and exit 1, or <rc> when it is a trust or quarantine code.
+# _held_no_question <token> [<rc>]: the post stays held with no question: say
+# so, print its line, and exit 1, or <rc> when it is a trust or quarantine code.
 _held_no_question() {
-  local rc="${1:-1}"
+  local token="$1" rc="${2:-1}"
   echo "post.sh: post $nn is held with no question" >&2
   _say "$nn held $token"
   if (( rc == HOST_CODE || rc == TRY_LATER || rc == QUARANTINE_CODE )); then exit "$rc"; fi
@@ -413,42 +411,41 @@ _held_no_question() {
 
 # _ask <cause>: one operator question for the held post, through hold.sh.
 _ask() {
-  local cause="$1" qf out rc=0 rec qq
-  token="${cause%% *}"
+  local cause="$1" token="${1%% *}" qf out rc=0 rec qq
   # A live question that appeared after staging: hold.sh would rewrite it, so
   # no question is written.
   if _live_question; then
     echo "post.sh: question ${_LQ_NN:-(unnumbered)} of step $step is live ($_LQ_PATH)" >&2
-    _held_no_question
+    _held_no_question "$token"
   fi
   qf="$_POST_TMPD/question.md"
-  _question_text "$cause" > "$qf" || { echo "post.sh: cannot write the question" >&2; _held_no_question; }
+  _question_text "$cause" > "$qf" || { echo "post.sh: cannot write the question" >&2; _held_no_question "$token"; }
   out="$(bash "$PLUGIN_ROOT/scripts/hold.sh" "$project" "$issue" --step "$step" \
     --reason "post $nn held: $token" --question-file "$qf")" || rc=$?
   if (( rc == 3 )); then
     rec="${out##*$'\n'}"
     qq="${rec##*/}"; qq="${qq%%-*}"
-    _sidecar_write held "$cause" "$qq" || { echo "post.sh: cannot write $sidecar" >&2; exit 1; }
+    _sidecar_save held "$cause" "$qq"
     _say "$nn held $token"
     _ask_lines "$rec" "$step"
     exit 3
   fi
   if _stuck_is_ours; then
-    _sidecar_write held "$cause" "$_SQ_NN" || { echo "post.sh: cannot write $sidecar" >&2; exit 1; }
+    _sidecar_save held "$cause" "$_SQ_NN"
     echo "post.sh: issue $issue is held on question $_SQ_NN ($issue_dir/STUCK)" >&2
     _say "$nn held $token"
     exit "$LEAK_HELD"
   fi
   echo "post.sh: hold.sh exited $rc and no question of this post was written" >&2
-  _held_no_question "$rc"
+  _held_no_question "$token" "$rc"
 }
 
 # _held_again: a held post sent again (C7): nothing is sent, asked or logged.
 _held_again() {
-  local cause qq qstep rec
-  cause="$(_sc Cause)" qq="$(_sc Question)" qstep="$(_sc Step)"
-  token="${cause%% *}"
-  [[ -n "$qq" ]] || _held_no_question
+  local token qq qstep rec
+  token="$(_sc Cause)" qq="$(_sc Question)" qstep="$(_sc Step)"
+  token="${token%% *}"
+  [[ -n "$qq" ]] || _held_no_question "$token"
   _say "$nn held $token"
   rec="$issue_dir/questions/$qq-$qstep.md"
   if [[ -f "$rec" && "$(stuck_header_value "$rec" Blocking)" != no ]] \
@@ -473,7 +470,7 @@ _pending_check() {
   if [[ "$host" == "$(_host)" && "$pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null; then
     _refuse busy "post $nn is being sent by process $pid on this host; wait for it to end"
   fi
-  _hold_post post-unconfirmed 1
+  _hold_post post-unconfirmed
 }
 
 # _send: the one call of the verb, for a staged post whose marker check passed.
@@ -486,23 +483,20 @@ _send() {
     _hold_post cannot-run
   fi
   ( set -C; printf 'pid %s\nhost %s\n' "$$" "$(_host)" > "$pending" ) 2>/dev/null \
-    || { echo "post.sh: cannot write $pending" >&2; exit 1; }
+    || die "cannot write $pending"
   out="$(bash "$PLUGIN_ROOT/scripts/issue/$backend.sh" post-comment "$repo" "$num" \
     --project "$project" --issue "$issue_name" --file "$staged_text" --review "$staged_record" 2>"$errf")" || rc=$?
   cat -- "$errf" >&2 2>/dev/null || true
   url="${out%%$'\n'*}"
   if (( rc == 0 )) && [[ "$url" == https://* ]]; then
-    _sidecar_write posted "" "" "$url" || { echo "post.sh: post $nn was posted at $url, but $sidecar could not be written" >&2; exit 1; }
+    _sidecar_write posted "" "" "$url" || die "post $nn was posted at $url, but $sidecar could not be written"
     rm -f "$pending"
     _log_gate
     _log "post $nn posted $url"
     _say "$nn posted $url"
     exit 0
   fi
-  if (( rc == LEAK_HELD )); then
-    url="$(_gate_cause)"
-    _hold_post "${url:-gate-error}"
-  fi
+  if (( rc == LEAK_HELD )); then _hold_post "$(_gate_cause)"; fi
   if (( rc == HOST_CODE || rc == QUARANTINE_CODE )); then
     # Nothing was written: the post stays staged, and a later run sends it.
     rm -f "$pending"
@@ -511,7 +505,7 @@ _send() {
   fi
   (( rc != 2 )) || _hold_post cannot-run
   # Any other exit, or 0 with no URL: the comment may be on the tracker.
-  _hold_post post-unconfirmed 1
+  _hold_post post-unconfirmed
 }
 
 # ---- main ----------------------------------------------------------------------
@@ -524,9 +518,9 @@ if [[ -n "$match" ]]; then
     held) _held_again ;;
     staged)
       _pending_check
-      cp -- "$review" "$staged_record" || { echo "post.sh: cannot copy $review" >&2; exit 1; }
-      [[ -e "$staged_text" ]] || cp -- "$text_copy" "$staged_text" || { echo "post.sh: cannot copy $file" >&2; exit 1; }
-      [[ "$(_sc Step)" == "$step" ]] || _sidecar_write staged || { echo "post.sh: cannot write $sidecar" >&2; exit 1; }
+      cp -- "$review" "$staged_record" || die "cannot copy $review"
+      [[ -e "$staged_text" ]] || cp -- "$text_copy" "$staged_text" || die "cannot copy $file"
+      [[ "$(_sc Step)" == "$step" ]] || _sidecar_save staged
       ;;
   esac
 else

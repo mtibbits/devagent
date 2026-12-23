@@ -83,9 +83,9 @@ _refused() {
 @test "post: an unreadable --file or --review is refused before staging" {
   local before
   before="$(_snap)"
-  pg_run "$POST_SH" alpha Issue-7 --kind comment --target "$POST_TARGET" --file "$BATS_TEST_TMPDIR/none.md" --review "$RECORD"
+  POST="$BATS_TEST_TMPDIR/none.md" post_send
   _refused file
-  pg_run "$POST_SH" alpha Issue-7 --kind comment --target "$POST_TARGET" --file "$POST" --review "$BATS_TEST_TMPDIR"
+  RECORD="$BATS_TEST_TMPDIR" post_send
   _refused file
   [ "$(_snap)" = "$before" ]
   [ ! -e "$D/posts" ]
@@ -204,7 +204,7 @@ ZEROS=0000000000000000000000000000000000000000000000000000000000000000
 @test "post: a malformed repo is refused at the door" {
   local t
   for t in 'acme#7' 'a/b/c/d#7' $'acme/widgets#\xd9\xa5'; do
-    pg_run "$POST_SH" alpha Issue-7 --kind comment --target "$t" --file "$POST" --review "$RECORD"
+    POST_TARGET="$t" post_send
     _refused usage || { echo "target: $t" >&2; false; }
   done
   [ ! -e "$D/posts" ]
@@ -231,17 +231,7 @@ _stub_verb() {
 }
 
 # _tree_send: post_send through the _tree copy's post.sh.
-_tree_send() {
-  pg_run "$TREE/scripts/post.sh" alpha Issue-7 --kind comment --target "$POST_TARGET" \
-    --file "$POST" --review "$RECORD"
-}
-
-# _hit: a fixture post whose line 3 holds the fixture denylist's entry, and its
-# record.
-_hit() {
-  printf '%s\n' "$PG_CANARY marker" '' "A note on $PG_SENTINEL here." > "$POST"
-  pg_record
-}
+_tree_send() { POST_SH="$TREE/scripts/post.sh" post_send; }
 
 # _dead_pid: a pid that was this test's child and has ended.
 _dead_pid() { sleep 0 & local p=$!; wait "$p"; printf '%s\n' "$p"; }
@@ -346,19 +336,6 @@ _dead_pid() { sleep 0 & local p=$!; wait "$p"; printf '%s\n' "$p"; }
   post_clean
 }
 
-# _events <event>: the notifications file's lines with that event.
-_events() {
-  python3 -c 'import json, sys
-n = 0
-try:
-    for l in open(sys.argv[1], encoding="utf-8"):
-        if l.strip() and json.loads(l).get("event") == sys.argv[2]:
-            n += 1
-except (FileNotFoundError, IsADirectoryError):
-    pass
-print(n)' "$PG_NOTIFY" "$1"
-}
-
 # _ids <question file>: its option ids in order, the recommended one marked *.
 _ids() {
   sed -nE 's/^- `([a-z0-9-]+)`( \(recommended\))? .*$/\1\2/p' "$1" \
@@ -400,12 +377,13 @@ _fresh() {
     [gate-error]='post-gate: names hold gate-error scan-failed'
     [denylist-moved]='post-gate: names hold denylist-moved'
   )
-  [ "${#ids[@]}" -eq 16 ]
+  # every cause of the gate's list, and post.sh's own two.
+  [ "$(printf '%s\n' "${!ids[@]}" | sort)" = "$(bash -c '. "$1"; printf "%s\n" "${POST_GATE_CAUSES[@]}" cannot-run post-unconfirmed' _ "$PG" | sort)" ]
   for cause in "${!ids[@]}"; do
     _fresh
     proj=alpha
     case "$cause" in
-      names-hit) printf '%s\n' "$PG_CANARY marker" '' "A note on $PG_SENTINEL here." > "$POST"; pg_record ;;
+      names-hit) _hit ;;
       review-stale) printf 'Another text.\n' > "$BATS_TEST_TMPDIR/other.md"; pg_record "$BATS_TEST_TMPDIR/other.md" ;;
       review-blocking) pg_record "$POST" "$RECORD" 1 ;;
       unowned) printf '%s\n' '{"name":"widgets","owner":{"login":"acme","id":2002}}' > "$GH_STUB_GATE_DIR/repo.json" ;;
@@ -505,8 +483,7 @@ _crash() {
     printf 'A second comment.\n' >> "$BATS_TEST_TMPDIR/second.md"
     pg_record "$BATS_TEST_TMPDIR/second.md" "$BATS_TEST_TMPDIR/second.review.md"
     if [ "$mode" = unattended ]; then export DEVAGENT_UNATTENDED=1; fi
-    pg_run "$POST_SH" alpha Issue-7 --kind comment --target "$POST_TARGET" \
-      --file "$BATS_TEST_TMPDIR/second.md" --review "$BATS_TEST_TMPDIR/second.review.md"
+    POST="$BATS_TEST_TMPDIR/second.md" RECORD="$BATS_TEST_TMPDIR/second.review.md" post_send
     unset DEVAGENT_UNATTENDED
     _refused step-held || { echo "$mode" >&2; false; }
     [[ "$stderr" == *"post 01"* ]]

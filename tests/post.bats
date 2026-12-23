@@ -74,26 +74,6 @@ improve: post 01 posted $POST_URL" ]
   [ "$(post_posts)" -eq 8 ]
 }
 
-# _hit: a fixture post whose line 3 holds the fixture denylist's entry, and its
-# record.
-_hit() {
-  printf '%s\n' "$PG_CANARY marker" '' "A note on $PG_SENTINEL here." > "$POST"
-  pg_record
-}
-
-# _events <event>: the notifications file's lines with that event.
-_events() {
-  python3 -c 'import json, sys
-n = 0
-try:
-    for l in open(sys.argv[1], encoding="utf-8"):
-        if l.strip() and json.loads(l).get("event") == sys.argv[2]:
-            n += 1
-except FileNotFoundError:
-    pass
-print(n)' "$PG_NOTIFY" "$1"
-}
-
 # _options_of <file>: the option lines of a question file.
 _options_of() { grep -E '^- `' "$1"; }
 

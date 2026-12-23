@@ -59,12 +59,34 @@ post_setup() {
   pg_record
 }
 
-# post_send [<flags>…]: post.sh's send form for the fixture post, through
-# pg_run (stdout and stderr apart; a gate line outside the contract or a
-# sentinel on stderr fails the test). Extra flags are appended.
+# post_send: post.sh's send form for the fixture post, through pg_run (stdout
+# and stderr apart; a gate line outside the contract or a sentinel on stderr
+# fails the test). A prefix assignment varies POST_SH, POST_TARGET, POST or
+# RECORD for one call.
 post_send() {
   pg_run "$POST_SH" alpha Issue-7 --kind comment --target "$POST_TARGET" \
-    --file "$POST" --review "$RECORD" "$@"
+    --file "$POST" --review "$RECORD"
+}
+
+# _hit: a fixture post whose line 3 holds the fixture denylist's entry, and its
+# record.
+_hit() {
+  printf '%s\n' "$PG_CANARY marker" '' "A note on $PG_SENTINEL here." > "$POST"
+  # shellcheck disable=SC2119
+  pg_record
+}
+
+# _events <event>: the notifications file's lines with that event.
+_events() {
+  python3 -c 'import json, sys
+n = 0
+try:
+    for l in open(sys.argv[1], encoding="utf-8"):
+        if l.strip() and json.loads(l).get("event") == sys.argv[2]:
+            n += 1
+except (FileNotFoundError, IsADirectoryError):
+    pass
+print(n)' "$PG_NOTIFY" "$1"
 }
 
 # post_state <NN> <Key>: a header value of post <NN>'s sidecar, or nothing.
