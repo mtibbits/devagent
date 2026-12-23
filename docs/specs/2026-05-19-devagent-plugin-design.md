@@ -2179,7 +2179,7 @@ omits.
 | `/devagent:resume <issue> [--origin\|--fork]` | Reactivates a parked issue as `active_issue`; a bare number counts only parked issues |
 | `/devagent:switch <issue> [--origin\|--fork]` | Sugar: park current + resume target in one call; a bare number counts only parked issues |
 | `/devagent:answer <project> <issue> [NN] [<option-id>] [--text-file <path>]`, `/devagent:answer <project> <issue> NN --finish`, `/devagent:answer <project> --capture <slug> [NN] [<option-id>] [--text-file <path>]`, `/devagent:answer <project> --capture <slug> NN --finish` | Records the operator's answer to an operator question (a question STUCK or an open record) and puts the held step back in line; with `--capture <slug>` in the issue's place the question is a capture draft's, and no step is held (#965); operator-only (`disable-model-invocation: true`, refused when unattended). Grammar, order and exits: §7.6 Standing answers (#964) |
-| `/devagent:questions` | Walks the operator through every held operator question, then every open notify-only one, of every configured project's issues and captures, oldest first, one dialog each, and records each reply with `answer.sh --in-session` (#1334, §7.6). A dismissed or skipped question stays as it is. Refused in an unattended session; run only when the operator asks |
+| `/devagent:questions` | Walks the operator through every held operator question, then every open notify-only one, of every configured project's issues and captures, oldest first, one at a time, and records each reply with `answer.sh --in-session` (#1334, §7.6). A dismissed or skipped question stays as it is. Refused in an unattended session; run only when the operator asks |
 | `/devagent:stuck "reason"` | Marks `[!]`, writes STUCK file |
 | `/devagent:unstuck` | Removes STUCK, flips `[!]` to operator's choice of `[~]` or `[ ]` |
 | `/devagent:doctor [project]` | Validates prerequisites (bash, git, python3, jq), `config.toml`, backend auth, reachability; reports issues; its only state change is clearing the hook stamps (§8.1) |
@@ -4653,8 +4653,9 @@ The list prints one TAB-separated row per question, `KIND PROJECT SUBJECT NN
 STEP WAITED PATH DETAIL`, and one closing line. The kinds, in their order:
 `held` and `notify-only` (oldest first), `unfinished`, `unreadable`,
 `in-session` (an open record another session may be asking) and `skipped`
-(a question `answer.sh` would refuse here, with the reason). A held issue is
-checked against this machine's state; a capture's question and a notify-only
+(a question that cannot be answered here, with the reason: `answer.sh` would
+refuse it, or a capture's name is not safe in a command). A held issue is
+checked against this machine's state, an unfinished answer to it too; a capture's question and a notify-only
 one carry no machine and are not. The closing line is
 `nothing is waiting (<N> projects read)` only when every project was read and
 no row was printed.

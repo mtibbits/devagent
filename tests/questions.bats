@@ -141,6 +141,28 @@ skipped${T}Issue-8${T}not in this machine's state" ]
   [[ "$output" != *"SECRET WORDS"* ]]
 }
 
+@test "list: an unfinished answer to another machine's question is skipped, with no finish line" {
+  _held toy Issue-8
+  printf '\n## Answer\n\nOption:      a\n' >> "$DEVDOC/Issue-8/STUCK"
+  _list
+  [ "$(_rows | cut -f1,3)" = "unfinished${T}Issue-8" ]
+  _tunset parked.Issue-8
+  _list
+  [ "$status" -eq 0 ]
+  [ "$(_rows | cut -f1,3,8)" = "skipped${T}Issue-8${T}not in this machine's state" ]
+}
+
+@test "list: a capture whose name is not safe in a command is skipped" {
+  _cap idea
+  _cheld
+  mv "$CAP" "$DEVDOC/Captures/a;echo-x"
+  _list
+  [ "$status" -eq 0 ]
+  [ "$(_rows | cut -f1,3,8)" = "skipped${T}--capture a;echo-x${T}its name is not safe in a command" ]
+  _list --show toy --capture 'a;echo-x' 01
+  [ "$status" -eq 4 ]
+}
+
 @test "list: any one entry of this machine's state is enough to ask a held issue" {
   _held toy Issue-8
   local entry

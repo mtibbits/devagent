@@ -15,7 +15,7 @@
 #   unfinished   an answer that was started, not finished   the line that finishes it
 #   unreadable   a question, directory or project that cannot be read   the reason
 #   in-session   an open record another session may be asking           the title
-#   skipped      a question answer.sh would refuse here     the reason
+#   skipped      a question that cannot be answered here    the reason
 #
 # Rows come in that order of kinds; held and notify-only rows oldest first.
 # SUBJECT is what answer.sh takes in the issue's place: Issue-7, or
@@ -172,10 +172,12 @@ _load_state() {
 # _parked <issue>: 0 when the loaded state has it parked.
 _parked() { [[ $'\n'"$STATE_PARKED"$'\n' == *$'\n'"$1"$'\n'* ]]; }
 
-# _state_knows <project> <issue>: 0 when the loaded state knows the issue: it is
-# the active one, or has a parked, pulled (every pull writes it, #1155) or
-# context entry.
+# _state_knows <project> <issue>: 0 when this machine's state knows the issue: it
+# is the active one, or has a parked, pulled (every pull writes it, #1155) or
+# context entry. 1 when not, also when the state cannot be read (STATE_BAD).
 _state_knows() {
+  _load_state "$1"
+  (( ! STATE_BAD )) || return 1
   [[ "$2" == "$STATE_ACTIVE" ]] || _parked "$2" || state_is_pulled "$1" "$2" || state_context_has "$1" "$2"
 }
 
@@ -189,7 +191,13 @@ _issue_id_ok() {
 _refusal() {
   REFUSAL=""
   if [[ "$1" == capture ]]; then
-    question_capture_dir "$2" "$3" > /dev/null 2>&1 || REFUSAL="not a capture draft"
+    # The name goes into the commands the session runs, so it is held to more
+    # than answer.sh asks of it. capture.sh makes only names that pass.
+    if [[ ! "$3" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+      REFUSAL="its name is not safe in a command"
+    elif ! question_capture_dir "$2" "$3" > /dev/null 2>&1; then
+      REFUSAL="not a capture draft"
+    fi
   elif ! _issue_id_ok "$3"; then
     REFUSAL="not an issue id"
   elif quarantine_marked "$4"; then
@@ -246,6 +254,12 @@ _scan_dir() {
     elif (( blocked )); then
       k=skipped why="blocked by a STUCK with no question number"
       (( ! stuck )) || why="no question number"
+    elif (( stuck )) && [[ "$type" == issue ]] && ! _state_knows "$project" "$name"; then
+      # A question STUCK that devDoc sync brought here is held elsewhere: to
+      # answer or finish it would mark that machine's row and write this one's
+      # line.
+      k=skipped why="not in this machine's state"
+      (( ! STATE_BAD )) || k=unreadable why="this machine's state file cannot be read"
     elif [[ "$state" == unfinished ]]; then
       k=unfinished why="$(question_finish_line "$project" "$subject" "$nn")" || true
     elif (( ! stuck )); then
@@ -256,15 +270,6 @@ _scan_dir() {
       printf -v rec '%s/questions/%02d-%s.md' "$d" "$((10#$nn))" "$step"
       if [[ -e "$rec" && "$(question_state "$rec" 2>/dev/null)" == "done" ]]; then
         k=skipped why="already answered"
-      elif [[ "$type" == issue ]]; then
-        # A question STUCK that devDoc sync brought here is held elsewhere: an
-        # answer would mark that machine's row and write this one's line.
-        _load_state "$project"
-        if (( STATE_BAD )); then
-          k=unreadable why="this machine's state file cannot be read"
-        elif ! _state_knows "$project" "$name"; then
-          k=skipped why="not in this machine's state"
-        fi
       fi
     fi
     created=""

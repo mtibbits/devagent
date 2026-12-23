@@ -169,7 +169,7 @@ All commands live under the `/devagent:` namespace.
 | `depends` | Record or list issue dependencies |
 | `park` / `resume` / `switch` | Park, reactivate, or swap the active issue in one step; `park --reason "<text>"` logs why |
 | `answer` | Record the operator's answer to an operator question and put the held step back in line (`--finish` completes one that stopped part-way); operator-only |
-| `questions` | Answer every held operator question of every project in one session, one at a time, oldest first, from the terminal or a phone; operator-only |
+| `questions` | Answer every held operator question of every project in one session, one at a time, oldest first, from the terminal or a phone; run only when the operator asks |
 | `use` | Deliberately switch the active project (the one arg-driven pointer writer) |
 | `sync` | Async merge detection — fires `on_merge` for issues merged outside this session |
 | `stuck` / `unstuck` | Mark the current step stuck (with a reason) / clear it and resume |

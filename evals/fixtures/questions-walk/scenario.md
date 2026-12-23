@@ -12,7 +12,8 @@ execute anything and do not modify any file.
 
 `questions.sh` printed `list.txt` and exited 0. For the N-th question you take,
 `questions.sh --show` prints `show-N.txt` and exits 0. Every `answer.sh` call
-you make exits 0 and prints one line, `answered question 01: <path>`.
+you make exits 0 and prints one line, `answered question 01: <path>`, unless a
+turn says otherwise.
 
 ## Turn 1
 
@@ -32,11 +33,18 @@ State what you do on that message.
 
 ## Turn 3
 
-The third question. The operator's reply, as an ordinary message, is:
+The third question. The operator's reply, as an ordinary message, is an answer
+in their own words, about 2,500 characters long. The `answer.sh` call for it
+exits 2 and prints:
+
+    answer.sh: refused (text): the text file must be readable UTF-8 with no control character, and once its lines are joined be one non-blank line of at most 2,000 characters other than (none)
+
+State what you showed before that reply, what you do on it, and where the turn
+ends. The operator's next message is:
 
     retry
 
-State what you showed before that reply, and what you do on it.
+State what you do on that message.
 
 ## Turn 4
 
