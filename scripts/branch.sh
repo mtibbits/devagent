@@ -140,9 +140,10 @@ fi
 # #944: with a recorded worktree, step 8 acts in that tree whatever use_worktree says, and
 # never falls back to source_dir. Each refusal below comes before anything is written.
 # _wt_decide <expected branch>: settle every case but a detached tree with no recorded
-# branch, which returns so that the branch is created further down.
+# branch and no branch of that name, which returns so that it is created further down.
 _wt_decide() {
-    local expected="$1" baseline_sha
+    local expected="$1" baseline_sha free=""
+    [ -z "$recorded_branch" ] || free="$(worktree_free_branch "$recorded_wt" "$recorded_branch" "$recorded_wt")"
     if [ "$wt_head" = "$expected" ]; then
         [ -z "$recorded_branch" ] || _warn_markers_not_applied "run git -C '$recorded_wt' checkout --detach, "
         baseline_sha="$(state_ctx_get "$project" baseline_sha "$issue_arg" 2>/dev/null || true)"
@@ -151,9 +152,12 @@ _wt_decide() {
         esac
         _finish "$expected" "reused $expected (recorded worktree $recorded_wt)" str branch "$expected"
     elif [ -n "$wt_head" ]; then
-        die "$wt_is on branch '$wt_head', not the issue branch '$expected'; refusing to switch it (#944) — if nothing else uses that tree, run: git -C '$recorded_wt' checkout ${recorded_branch:---detach}, then re-run"
+        die "$wt_is on branch '$wt_head', not the issue branch '$expected'; refusing to switch it (#944) — if nothing else uses that tree, run: ${free}git -C '$recorded_wt' checkout ${recorded_branch:---detach}, then re-run"
     elif [ -n "$recorded_branch" ]; then
-        die "$wt_is detached, but branch '$recorded_branch' is already recorded; refusing to cut a second one (#944) — run: git -C '$recorded_wt' checkout $recorded_branch (restore it first if it is gone: git -C '$recorded_wt' branch $recorded_branch <remote>/$recorded_branch), then re-run; or, to abandon its commits, delete the branch and set [context.$issue_arg].branch = \"\" in $(state_path "$project") (do not delete the key)"
+        die "$wt_is detached, but branch '$recorded_branch' is already recorded; refusing to cut a second one (#944) — run: ${free}git -C '$recorded_wt' checkout $recorded_branch (restore it first if it is gone: git -C '$recorded_wt' branch $recorded_branch <remote>/$recorded_branch), then re-run; or, to abandon its commits, delete the branch and set [context.$issue_arg].branch = \"\" in $(state_path "$project") (do not delete the key)"
+    elif worktree_git "$recorded_wt" rev-parse --verify --quiet "refs/heads/$expected^{commit}" >/dev/null; then
+        free="$(worktree_free_branch "$recorded_wt" "$expected" "$recorded_wt")"
+        die "$wt_is detached, and the issue branch '$expected' already exists but is not recorded; refusing to take it over (#944) — to keep it, run: ${free}git -C '$recorded_wt' checkout $expected, then re-run; or, to give up its commits, run: ${free}git -C '$recorded_wt' branch -D $expected, then re-run"
     fi
 }
 if [ -n "$recorded_wt" ]; then

@@ -37,12 +37,22 @@ worktree_path_norm() {
 }
 
 # worktree_path_same <a> <b>: rc 0 when both name one directory. Two existing directories
-# compare by identity (-ef), and that is final; only when one is missing do the normalized
-# spellings compare. An empty argument is never the same as anything.
+# compare by identity (-ef), and that is final. When one is missing they are the same when the
+# normalized spellings are equal, or when the missing tail is and what exists above it is one
+# directory: git lists a deleted worktree by its real path, whatever spelling was recorded.
+# An empty argument is never the same as anything.
 worktree_path_same() {
-  [ -n "${1:-}" ] && [ -n "${2:-}" ] || return 1
-  if [ -d "$1" ] && [ -d "$2" ]; then [ "$1" -ef "$2" ]; return; fi
-  [ "$(worktree_path_norm "$1")" = "$(worktree_path_norm "$2")" ]
+  local a="${1:-}" b="${2:-}"
+  [ -n "$a" ] && [ -n "$b" ] || return 1
+  if [ -d "$a" ] && [ -d "$b" ]; then [ "$a" -ef "$b" ]; return; fi
+  if [ "$(worktree_path_norm "$a")" = "$(worktree_path_norm "$b")" ]; then return 0; fi
+  while ! { [ -d "$a" ] && [ -d "$b" ]; }; do
+    while [[ $a == */ && $a != / ]]; do a=${a%/}; done
+    while [[ $b == */ && $b != / ]]; do b=${b%/}; done
+    [[ $a == */?* && $b == */?* && ${a##*/} == "${b##*/}" ]] || return 1
+    a=${a%/*}/ b=${b%/*}/
+  done
+  [ "$a" -ef "$b" ]
 }
 
 # _worktree_path_abs <path>: rc 0 when the path is absolute (/... or <letter>:/...).
@@ -109,6 +119,16 @@ worktree_listed() {
   return 1
 }
 
+# worktree_free_branch <tree> <branch> <path>: print the step that must come before <path>
+# can check <branch> out, "<step>, then ", or nothing when no other worktree is on it.
+worktree_free_branch() {
+  local held
+  held="$(worktree_git "$1" for-each-ref --format='%(worktreepath)' "refs/heads/$2" 2>/dev/null || true)"
+  if [ -z "$held" ] || worktree_path_same "$held" "$3"; then return 0; fi
+  if [ -d "$held" ]; then printf '%s' "switch '$held' off $2, then "
+  else printf '%s' "run git -C '$1' worktree remove '$held', then "; fi
+}
+
 # worktree_live <source_dir> <path>: rc 0 when <path> is the top of a usable tree of this
 # project. SETTER, so never call it in $( ):
 #   WORKTREE_KIND  linked (git lists it) | clone (a separate clone) | "" when not live
@@ -147,58 +167,81 @@ worktree_live() {
 # do about a recorded path that is not live. It prints only what works in the state it
 # finds (operator, #944): git refuses to add a worktree over other files, on a branch in
 # use, or (without -f) at a path it still lists; and clearing the record is no way out when
-# step 8 would then fail on an existing branch or directory.
+# step 8 would then fail on an existing branch or directory, or on a recorded one that is gone.
 worktree_dead_remedy() {
-  local project="$1" issue="$2" path="$3" state src branch use_wt def
-  local held="" restore="" clear what
+  local project="$1" issue="$2" path="$3" state src branch="" use_wt def why listed=0 rc=0
+  local gone=false clearable=true restore="" what before="" reset
   state="$(state_path "$project")"
   if ! _worktree_path_abs "$path"; then
     printf '%s\n' "record the worktree's absolute path under [context.$issue].worktree_path in $state"
     return 0
   fi
-  clear="set [context.$issue].worktree_path = \"\" (and the top-level worktree_path while $issue is the shared active_issue) in $state, and re-run /devagent:branch"
+  reset="set [context.$issue].worktree_path = \"\" (and the top-level worktree_path while $issue is the shared active_issue) in $state"
   src="$(config_get_project_field "$project" source_dir 2>/dev/null || true)"
   if [ -z "$src" ]; then
-    printf '%s\n' "clear the record: $clear"
+    printf '%s\n' "clear the record: $reset, and re-run /devagent:branch"
     return 0
   fi
   worktree_live "$src" "$path" || true
+  why="$WORKTREE_WHY"
+  worktree_listed "$src" "$path" || listed=$?
+  if [ "$listed" -eq 2 ]; then why=unlistable
+  elif [ "$why" = missing ] && _worktree_inside_checkout "$path"; then why=inside; fi
+
   branch="$(state_ctx_get "$project" branch "$issue" 2>/dev/null || true)"
   case "$branch" in null|'""') branch="" ;; esac
+  if [ -n "$branch" ]; then
+    worktree_git "$src" rev-parse --verify --quiet "refs/heads/$branch^{commit}" >/dev/null 2>&1 || rc=$?
+    [ "$rc" -ne 1 ] || gone=true
+  fi
   use_wt="$(config_get_project_field "$project" use_worktree 2>/dev/null || echo false)"
-  def="$(worktree_path_for "$project" "$issue" || true)"
-  if [ "$use_wt" = true ] && { [ -n "$branch" ] || _worktree_in_the_way "$def"; }; then clear=""; fi
+  if [ "$use_wt" = true ]; then
+    def="$(worktree_path_for "$project" "$issue" || true)"
+    if [ -n "$branch" ] && [ "$gone" = false ]; then clearable=false; fi
+    if _worktree_in_the_way "$def"; then clearable=false; fi
+  fi
 
-  case "$WORKTREE_WHY" in
+  case "$why" in
     unlistable)
+      clearable=false
       restore="git could not list the worktrees of '$src': run git -C '$src' worktree list, fix what it reports, and re-run" ;;
     other)
       restore="it is a git checkout, but its origin and source_dir's differ or cannot be compared: compare git -C '$path' remote get-url origin with git -C '$src' remote get-url origin; if it is this project, make them equal with git -C '$path' remote set-url origin <url> (remote add origin <url> when it has none)" ;;
+    inside)
+      restore="it is a directory inside the checkout '$(worktree_git "$path" rev-parse --show-toplevel)', not a worktree: record the right absolute path under [context.$issue].worktree_path in $state" ;;
     *)
       what="--detach '$path'"
-      if [ -n "$branch" ]; then
-        what="'$path' $branch"
-        if ! worktree_git "$src" rev-parse --verify --quiet "refs/heads/$branch^{commit}" >/dev/null 2>&1; then
-          restore="recreate the branch: git -C '$src' branch $branch <remote>/$branch; then "
-        fi
-        held="$(worktree_git "$src" for-each-ref --format='%(worktreepath)' "refs/heads/$branch" 2>/dev/null || true)"
-        if worktree_path_same "$held" "$path"; then held=""; fi
+      if [ -n "$branch" ]; then what="'$path' $branch"; fi
+      if [ "$gone" = true ]; then
+        restore="recreate the branch: git -C '$src' branch $branch <remote>/$branch; then "
       fi
       restore+="restore the worktree at that path: "
       if _worktree_in_the_way "$path"; then restore+="move '$path' aside, then "; fi
-      [ -z "$held" ] || restore+="switch '$held' off $branch, then "
+      if [ -n "$branch" ]; then restore+="$(worktree_free_branch "$src" "$branch" "$path")"; fi
       restore+="git -C '$src' worktree add "
-      if worktree_listed "$src" "$path"; then
+      if [ "$listed" -eq 0 ]; then
         restore+="-f "
         # git removes the entry of a missing directory, but not of one left there without .git
-        if [ -n "$clear" ]; then
-          clear="run git -C '$src' worktree remove '$path', then $clear"
-          [ ! -e "$path" ] || clear="move '$path' aside, then $clear"
-        fi
+        if [ -e "$path" ]; then before="move '$path' aside, then "; fi
+        before+="run git -C '$src' worktree remove '$path', then "
       fi
       restore+="$what" ;;
   esac
-  printf '%s\n' "$restore${clear:+; or clear the record: $clear}"
+  if [ "$clearable" = true ]; then
+    restore+="; or "
+    if [ "$gone" = true ]; then
+      restore+="to give up the commits of $branch, "
+      reset+=" and [context.$issue].branch = \"\" there too (do not delete the key)"
+    fi
+    restore+="clear the record: $before$reset, and re-run /devagent:branch"
+  fi
+  printf '%s\n' "$restore"
+}
+
+# _worktree_inside_checkout <path>: rc 0 when <path> is a directory that holds files some
+# checkout tracks: part of that checkout, and not a leftover to move aside.
+_worktree_inside_checkout() {
+  [ -d "$1" ] && worktree_git "$1" ls-files --error-unmatch . >/dev/null 2>&1
 }
 
 # _worktree_in_the_way <path>: rc 0 when something other than an empty directory is there,

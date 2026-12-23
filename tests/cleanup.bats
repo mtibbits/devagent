@@ -1672,6 +1672,18 @@ _left_alone() {
     [ "$(git -C "$SOURCE_DIR" worktree list | wc -l)" -eq 1 ]
 }
 
+@test "#944 cleanup knows a deleted worktree recorded through a symlink" {
+    _lane_close
+    ln -s "$DEVAGENT_TMP" "$BATS_TEST_TMPDIR/link"
+    _record_lane Issue-1 "$BATS_TEST_TMPDIR/link/lane"
+    rm -rf "$WT"
+    _close
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"git does not list it"* ]]
+    run_printed "$output" "git -C '[^']*' worktree remove '[^']*'"
+    [ "$(git -C "$SOURCE_DIR" worktree list | wc -l)" -eq 1 ]
+}
+
 @test "#944 cleanup of a separate clone prints no git worktree command" {
     _lane_close
     git clone -q "$SOURCE_DIR" "$DEVAGENT_TMP/clone"

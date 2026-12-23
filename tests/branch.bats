@@ -812,6 +812,32 @@ _creates_in_lane() {
     _src_unmoved
 }
 
+# _respelled <worktree_root>: step 8 makes the worktree itself under a root that git spells
+# another way; it is deleted; the printed restore names no impossible step and works.
+_respelled() {
+    local cfg="$HOME/.claude/devagent/config.toml"
+    _markers
+    devagent_config_set_bool "$cfg" "project.$TEST_PROJECT.use_worktree" true
+    devagent_config_set "$cfg" "project.$TEST_PROJECT.worktree_root" "$1"
+    _step8; [ "$status" -eq 0 ]
+    WT="$(_ctx worktree_path)"
+    ! git -C "$SOURCE_DIR" worktree list --porcelain | grep -qxF "worktree $WT" || { echo "same spelling: $WT"; return 1; }
+    rm -rf "$WT"
+    _step8; [ "$status" -eq 1 ]
+    [[ "$output" != *"switch '"* ]]
+    _printed "git -C '[^']*' worktree add[^;]*"
+    _step8; [ "$status" -eq 0 ]
+    [ "$(_wt_head)" = "$LANE_BR" ]
+}
+
+@test "#944 the printed restore works when worktree_root ends in a slash" { _respelled "$DEVAGENT_TMP/root/"; }
+
+@test "#944 the printed restore works when worktree_root is a symlink" {
+    mkdir "$DEVAGENT_TMP/real"
+    ln -s "$DEVAGENT_TMP/real" "$DEVAGENT_TMP/link"
+    _respelled "$DEVAGENT_TMP/link"
+}
+
 @test "#944 an empty directory inside another repository is a dead worktree" {
     _lane
     git init -q "$DEVAGENT_TMP/outer"
@@ -918,6 +944,37 @@ _creates_in_lane() {
     _step8; [ "$status" -eq 0 ]
     [ "$(git -C "$WT" rev-parse HEAD)" = "$MAIN_SHA" ]
     _src_unmoved
+}
+
+@test "#944 the printed checkout frees a branch that another tree is on" {
+    _lane
+    git -C "$SOURCE_DIR" branch "$LANE_BR" main
+    git -C "$SOURCE_DIR" worktree add -q "$DEVAGENT_TMP/holder" "$LANE_BR"
+    devagent_state_set "$(_STATE)" context.Issue-1.branch "$LANE_BR"
+    _refused "switch '$DEVAGENT_TMP/holder' off $LANE_BR, then git -C '$WT' checkout $LANE_BR"
+    git -C "$WT" checkout -q -b elsewhere
+    _refused "switch '$DEVAGENT_TMP/holder' off $LANE_BR, then git -C '$WT' checkout $LANE_BR"
+    git -C "$DEVAGENT_TMP/holder" checkout -q --detach
+    _printed "git -C '[^']*' checkout $LANE_BR"
+    _step8; [ "$status" -eq 0 ]
+}
+
+@test "#944 a computed branch that exists but is not recorded is refused by name, and each way out works" {
+    _lane
+    git -C "$SOURCE_DIR" branch "$LANE_BR" main
+    local said="is detached, and the issue branch '$LANE_BR' already exists but is not recorded; refusing to take it over (#944)"
+    _refused "$said"
+    [[ "$output" != *"#1075"* ]]
+    _printed "git -C '[^']*' checkout $LANE_BR"
+    _step8; [ "$status" -eq 0 ]
+    # or delete it
+    mark_step "$DEVDOC_DIR/Issue-1/checklist.md" 8 ' '
+    devagent_state_set "$(_STATE)" context.Issue-1.branch ""
+    git -C "$WT" checkout -q --detach
+    _refused "$said"
+    _printed "git -C '[^']*' branch -D $LANE_BR"
+    _step8; [ "$status" -eq 0 ]
+    [ "$(git -C "$WT" rev-parse HEAD)" = "$MAIN_SHA" ]
 }
 
 @test "#944 no HEAD fallback: an unresolvable baseline creates no branch" {

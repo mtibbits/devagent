@@ -77,6 +77,21 @@ REMOVE_RE="git -C '[^']*' worktree remove '[^']*'"
     [ "$status" -eq 1 ]
 }
 
+@test "#944 a missing path matches through the part of it that exists" {
+    mkdir -p "$DEVAGENT_TMP/real/sub"
+    ln -s "$DEVAGENT_TMP/real" "$DEVAGENT_TMP/link"
+    worktree_path_same "$DEVAGENT_TMP/link/gone" "$DEVAGENT_TMP/real/gone"
+    worktree_path_same "$DEVAGENT_TMP/real//gone/" "$DEVAGENT_TMP/real/gone"
+    worktree_path_same "$DEVAGENT_TMP/link/gone/too" "$DEVAGENT_TMP/real/gone/too"
+    local other
+    for other in real/gone2 real/sub real/sub/gone real/gone/too gone; do
+        run worktree_path_same "$DEVAGENT_TMP/link/gone" "$DEVAGENT_TMP/$other"
+        [ "$status" -eq 1 ] || { echo "status $status: $other"; return 1; }
+    done
+    run worktree_path_same gone "$DEVAGENT_TMP/real/gone"
+    [ "$status" -eq 1 ]
+}
+
 @test "#944 worktree_path_for: the configured root, the default root, and a fork issue's leaf" {
     [ "$(worktree_path_for "$TEST_PROJECT" Issue-1)" = "$SOURCE_DIR-wt/issue-1" ]
     devagent_config_set "$CFG" "project.$TEST_PROJECT.worktree_root" "$DEVAGENT_TMP/root"
@@ -268,6 +283,11 @@ SH
     _remedy
     [[ "$REMEDY" == *"git could not list the worktrees of '$SOURCE_DIR'"* ]]
     [[ "$REMEDY" != *"origin"* ]]
+    rm -rf "$WT"                                        # a missing path gets the same answer
+    _remedy
+    [[ "$REMEDY" == *"git could not list the worktrees of '$SOURCE_DIR'"* ]]
+    [[ "$REMEDY" != *"worktree add"* ]]
+    [[ "$REMEDY" != *"clear the record"* ]]
 }
 
 # --- the remedy: every printed command is run ----------------------------------------
@@ -323,6 +343,29 @@ SH
     _live "$WT"; [ "$LIVE_RC" -eq 0 ]
 }
 
+@test "#944 worktree_dead_remedy: a branch held by another deleted worktree is freed first" {
+    git -C "$SOURCE_DIR" worktree add -q -b fix/1-x "$DEVAGENT_TMP/old"
+    rm -rf "$DEVAGENT_TMP/old"
+    _record_branch fix/1-x
+    _remedy
+    [[ "$REMEDY" != *"switch "* ]]
+    _run_printed "$REMOVE_RE"
+    _run_printed "$ADD_RE"
+    _live "$WT"; [ "$LIVE_RC" -eq 0 ]
+}
+
+@test "#944 worktree_dead_remedy: a directory inside a checkout is never moved" {
+    mkdir "$SOURCE_DIR/sub"
+    touch "$SOURCE_DIR/sub/f"
+    git -C "$SOURCE_DIR" add sub
+    git -C "$SOURCE_DIR" commit -q -m sub
+    WT="$SOURCE_DIR/sub"
+    _remedy
+    [[ "$REMEDY" == *"is a directory inside the checkout '$SOURCE_DIR'"*"[context.Issue-1].worktree_path in $STATE"* ]]
+    [[ "$REMEDY" != *"aside"* ]]
+    [[ "$REMEDY" != *"worktree add"* ]]
+}
+
 # _clear_and_branch: follow the printed clear clause, then step 8.
 _clear_and_branch() {
     [[ "$REMEDY" == *"clear the record: "* ]]
@@ -330,6 +373,7 @@ _clear_and_branch() {
     if grep -qE "$REMOVE_RE" <<<"$REMEDY"; then _run_printed "$REMOVE_RE"; fi
     _record ""
     devagent_state_set "$STATE" worktree_path ""
+    if [[ "$REMEDY" == *"[context.Issue-1].branch = \"\""* ]]; then _record_branch ""; fi
     run "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
     echo "$output"
     [ "$status" -eq 0 ]
@@ -369,6 +413,20 @@ _clear_and_branch() {
     _remedy                                             # branch.sh recorded a branch: it exists
     [[ "$REMEDY" != *"clear the record"* ]]
     [[ "$REMEDY" == *"worktree add"* ]]
+    git -C "$SOURCE_DIR" branch -q -D fix/1-x
+    _record "$WT"
+    _remedy                                             # the recorded branch is gone too
+    [[ "$REMEDY" == *"to give up the commits of fix/1-x"* ]]
+    _clear_and_branch
+}
+
+@test "#944 worktree_dead_remedy: the clear works for a recorded branch that is gone, use_worktree=false" {
+    printf bug > "$DEVDOC_DIR/Issue-1/.devagent-type"; printf x > "$DEVDOC_DIR/Issue-1/.devagent-title"
+    _record "$WT"
+    _record_branch fix/1-x
+    _remedy
+    [[ "$REMEDY" == *"to give up the commits of fix/1-x"* ]]
+    _clear_and_branch
 }
 
 @test "#944 worktree_dead_remedy: a leftover directory git still lists is moved before the clear too" {

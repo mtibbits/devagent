@@ -97,7 +97,7 @@ tree. So does an empty value.
 | has uncommitted or untracked files | any | refuses, even on the expected branch |
 | is on the expected branch | any | changes nothing in the tree, marks the row, logs `reused <branch> (recorded worktree <path>)` |
 | is on another branch | any | refuses, naming both branches |
-| is detached | none | creates the issue branch there, at the baseline |
+| is detached | none | creates the issue branch there, at the baseline; refuses when that branch already exists |
 | is detached | set | refuses |
 
 - **Live** means that the path is the top of a checkout which is either a linked
@@ -110,13 +110,24 @@ tree. So does an empty value.
   title changed in a revision therefore does not make the re-run fail.
 - **Detached:** a detached worktree with a recorded branch is refused, because a
   second branch would strand the recorded one's commits. The message gives the
-  command that checks the recorded branch out.
+  command that checks the recorded branch out, after the step that frees it when
+  another worktree is on it. Step 8 does not look for commits made on the
+  detached `HEAD`, or for a paused rebase: git warns about the commits, and the
+  new branch is created at the baseline.
 - **Dirty:** the files may be the operator's. An agent must not delete or
   overwrite them; it reports them and stops.
 - **Not live:** the message prints only remedies that work in the state found.
-  That is a `git worktree add` command for the recorded path and, when it would
-  let step 8 succeed, how to clear the record. `/devagent:resume` prints the
-  same remedy in its stale-path warning.
+  `/devagent:resume` prints the same text in its stale-path warning. It is one of:
+  - for a path with no checkout, a `git worktree add` command and the steps that
+    must come before it (recreate the branch, free it, move a leftover aside);
+  - for a checkout of something else, how to compare and set its `origin`;
+  - for a directory inside another checkout, or a relative path, to record the
+    right absolute path;
+  - when git cannot list the worktrees, to fix that first.
+
+  Except for a relative path or a failed listing, it adds how to clear the record
+  when step 8 would then succeed. If the recorded branch is gone, clearing gives
+  up its commits, and the text says so.
 - **The baseline**, for a new branch, comes from `default_baseline` or
   `.devagent-baseline`. It never falls back to `HEAD`: that is `source_dir`'s, which may
   be on other work. If a separate clone lacks the baseline commit, the step
@@ -125,9 +136,6 @@ tree. So does an empty value.
 A refusal exits non-zero with nothing written or marked, and stops a
 `/devagent:next --auto` chain. The `.devagent-*` markers are not applied to a
 branch that is already recorded, as in the section above.
-
-Known limit: under Git Bash, a deleted worktree recorded through an MSYS mount
-(`/tmp/…`) does not match the drive path git lists for it.
 
 ## An ignored file in the way (#1075)
 

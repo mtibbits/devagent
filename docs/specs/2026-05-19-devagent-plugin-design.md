@@ -4864,7 +4864,9 @@ The rule a hook uses to decide whether its session cwd lies inside a project's
 `source_dir`. The hooks implement it as `hook_path_under` in
 `hooks/lib/hook-common.sh`. In the scripts, `worktree_path_same` and
 `worktree_path_norm` (`scripts/lib/worktree.sh`, #944) apply the same rule to
-whether two paths are equal. The worktree scope (#943) will conform to this
+whether two paths are equal. There, two paths whose spellings differ are also
+equal when one is missing, their last components match, and what is left of both
+is one existing directory (`-ef`): git lists a deleted worktree by its real path. The worktree scope (#943) will conform to this
 paragraph and test the spellings below. Section 7.5's `active_guard_scope`
 is separate and keeps its own rule (`$PWD` inside `source_dir` by `-ef` identity,
 never string comparison); moving it is not part of #944.
