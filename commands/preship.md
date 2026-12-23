@@ -28,9 +28,8 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    step's chain since its last full run (the full run, then each re-check),
    highest last, the last being the highest run of the latest date
    (`-run<N>`; a legacy `-r<N>` or unsuffixed name stands alone). A step absent from the issue's checklist (docs-only has
-   no step 16) is **N/A**: the other report alone is the findings input. Do not
-   halt on the absent step; DO halt when the step is present and its line is
-   `none`.
+   no step 16) is **N/A**: the other report alone is the findings input.
+   Halt only when the step is present and its line is `none`.
 
 **Preflight (between 2 and 2a) (#1122).** The Zero-diff section below is applied
 first; an empty diff never reaches this preflight. In order, each its own Bash call:
@@ -150,8 +149,8 @@ verbatim, substituting this step's per-step deltas:
   `<baseline_sha>..<SHA>`, `<SHA>` being step 2a's printed SHA, literally.
   Only when step 2b printed a required check, also the absolute path of
   `imPlan.md`, named as where the verifier's rule 1a finds a test's name.
-  Those artifacts are every path step 2's `reports` call printed (#930): each
-  step's chain since its last full run, highest last; a `none` is left out.
+  Those artifacts are every path step 2's `reports` call printed (#930); a
+  `none` is left out.
   Only when step 2d printed `delta` (#1241), also the line `mode: delta`, the
   absolute path of `<issue-dir>/.preship-delta`, and the absolute path of the
   bound report (the last passing run's report: 2d's `report` line, under the
@@ -221,14 +220,13 @@ which only the operator acknowledges, in `<issue-dir>/.devagent-selfcert-ack`);
 Detected via `zero_diff_classify` (lib/zerodiff.sh) on `baseline..HEAD`:
 `empty` means nothing ships (mark `[-]`, log, advance); `indeterminate`
 (missing/stale baseline) NEVER auto-skips — fail loud and let the operator fix
-the state (the #116/#242 discipline).
+the state (#116, #242).
 
 ## Halt and ask if
 
 - `mr.md` missing (run draftmr first).
-- Step 16 present in the checklist and step 2's `reports` call prints none
-  for redmr (and the docs-only inverse: step 15 present and it prints none
-  for review).
+- Step 15 or 16 is present in the checklist and step 2's `reports` call
+  prints none for it.
 - State lacks `baseline_sha`/`branch` (preship cannot identify the push
   content) — fix state, do not guess.
 
