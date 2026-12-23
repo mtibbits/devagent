@@ -79,8 +79,7 @@ command; the script reads them from files, and a reason from a file you write.
    `bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-verified-head.sh" pin <project>`.
    It persists HEAD as `preship_pin_head` and prints its SHA; paste that SHA
    into the `<INPUTS>` diff spec as text (no shell variable survives the
-   verifier's turn, Issue-578). It also notes which `preship.md` is already
-   there, so `record` can refuse an earlier run's (#1062).
+   verifier's turn, Issue-578).
 2b. **Required checks (#1097)**, as its own Bash call:
    `bash "${CLAUDE_PLUGIN_ROOT}/scripts/required-checks.sh" <project>`.
    It prints the CI checks the project requires, one name per line. On a
@@ -179,9 +178,8 @@ verbatim, substituting this step's per-step deltas:
 - All PASS ⇒ run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-verified-head.sh" record <project>`
   as its own Bash call, no SHA argument (it reads the pin back): it writes
   `verified_head`, the head mergemr may merge at. It first checks `preship.md`'s
-  verdict and age (#1062): a missing report, one unchanged since pin, or one that
-  does not end with a PASS verdict refuses and changes nothing. It cannot tell that
-  the lint or `delta-check` refused the report; 5 and 5b stop for those.
+  verdict and age (#1062): one missing, unchanged since pin or not ending in PASS
+  refuses, changing nothing. It cannot see a lint or `delta-check` refusal (5, 5b).
   Non-zero is a FAIL whose
   stderr line is the `preship: …` reason above. Exit 0 ⇒ mark step 17 `[x]`
   per the Completion handoff below.
