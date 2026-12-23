@@ -4368,6 +4368,20 @@ back to the hold with `--no-ask`. `/devagent:next` then exits
 below). The session-side rules
 are `skills/next/references/operator-questions.md`.
 
+**Every halt is an Ask or a Stop (#1339).** Each entry of a step's "Halt and
+ask if" section starts with one of two words. An Ask is a decision only the
+operator can make, with at least two options, and goes through `hold.sh`. A
+Stop is something missing or broken with nothing to choose: the step prints the
+repair and calls `checklist-stuck.sh --unattended-only` (§5.3), so that a
+session a launcher started leaves a STUCK and any other writes nothing. Before
+it asks, a step applies its earlier answers since the last `revise:` entry: an
+answer to the same condition on the same evidence stands, except `stop` and
+`retry`, which cover one stop or one attempt. A step does not ask to be
+skipped. The steps draft, prune, tighten, implement and quality follow this;
+#1340 converts the closeout steps, and `tests/halt-entries.bats` lists every
+file not converted yet. The calls and the evidence rule are in
+`skills/next/references/operator-questions.md`.
+
 **The helper's contract.** Callers branch on `hold.sh`'s exit, so it is fixed
 here. The grammar is five forms, the ones a `usage` refusal prints; anything
 else is `usage`, and each flag is given once:
