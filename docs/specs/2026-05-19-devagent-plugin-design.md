@@ -70,6 +70,7 @@ devAgent/
 │   ├── requirements.md              # #915: devagent's requirements in Gantry's format (IDs for satisfies:)
 │   ├── affected-tests.md            # #1265: which tests a fix runs under suite_schedule = "final-head"
 │   ├── fix-recheck-rounds.md        # #930: review's and redmr's fix-and-recheck loop, its questions and answers
+│   ├── answer-from-phone.md         # #1334: /devagent:questions from the Claude app: setup, ways to answer
 │   ├── configuration.md             # #997: config.toml, the backend verb contract, the template registry (moved from docs-site/)
 │   ├── concurrency.md               # #997: several projects and sessions on one machine (moved from docs-site/)
 │   └── pages-deployment.md          # #465: how docs-site/ is built and published; flip-day runbook
@@ -4637,6 +4638,37 @@ Only the operator answers: `commands/answer.md` carries
 `devagent_unattended` succeeds, and the model runs it only with `--in-session`
 for a reply the operator just gave in the session, or with `--finish`. These
 are guards against accidents, not a security boundary.
+
+**One session for every question (#1334).** `/devagent:questions` walks the
+operator through the questions of every configured project on this machine and
+records each reply with `answer.sh … --in-session`, as above. It holds,
+resumes and unsticks nothing: a question that gets no answer stays as it is.
+Its reader, `scripts/questions.sh`, writes nothing, not even the session's
+heartbeat, and refuses an unattended session:
+
+    questions.sh
+    questions.sh --show <project> (<issue> | --capture <slug>) <NN>
+
+The list prints one TAB-separated row per question, `KIND PROJECT SUBJECT NN
+STEP WAITED PATH DETAIL`, and one closing line. The kinds, in their order:
+`held` and `notify-only` (oldest first), `unfinished`, `unreadable`,
+`in-session` (an open record another session may be asking) and `skipped`
+(a question `answer.sh` would refuse here, with the reason). A held issue is
+checked against this machine's state; a capture's question and a notify-only
+one carry no machine and are not. The closing line is
+`nothing is waiting (<N> projects read)` only when every project was read and
+no row was printed.
+
+`--show` reads one question again at the moment it is asked and prints it with
+every line of its text behind `| `, so that question text cannot pass for the
+script's own. Of two questions with one number it takes the STUCK.
+
+- `0`: everything was read; with `--show`, the question is to be asked.
+- `2`: refused (a wrong call, an unattended session).
+- `3`: something could not be read. The list still prints every row it has,
+  and `# <N> projects read, <M> things could not be read`.
+- `4`: `--show` only: `not asked: <kind>[: <reason>]`, the question is not to
+  be asked now (`done`, `gone`, `in-session`, `unfinished` or `skipped`).
 
 **A step reads its answer (#1244).** `answer_for_step <issue-dir> <step>
 [--blocking | --notify-only]` in `scripts/lib/question-actions.sh` finds the

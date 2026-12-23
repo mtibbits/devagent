@@ -815,3 +815,24 @@ _q1334() { _flat < "$C/questions.md"; }
   grep -qE '^\| ./devagent:questions. \| ' <<< "$(_spec_sec 6.5)"
   grep -qF 'questions.sh' <<< "$(_spec_sec 3.1)"
 }
+
+@test "answer-from-phone: names the setup, the command and both ways to type an answer (#1334)" {
+  local p f miss=""
+  f="$REPO/docs/answer-from-phone.md"
+  [ -f "$f" ]
+  p="$(_flat < "$f")"
+  for t in '/devagent:questions' 'claude --remote-control "questions"' '/remote-control' 'tmux' '**Code**' \
+           '"Other"' 'ordinary message' '/devagent:resume' 'one session on each machine' 'run the devagent questions command'; do
+    grep -qF -- "$t" <<< "$p" || miss+=" [$t]"
+  done
+  [ -z "$miss" ] || { echo "missing:$miss" >&2; false; }
+  # its homes: README links it, the spec's docs list and the command name it
+  grep -qF '(docs/answer-from-phone.md)' "$REPO/README.md"
+  grep -qF 'answer-from-phone.md' <<< "$(_spec_sec 3.1)"
+  grep -qF 'docs/answer-from-phone.md' "$C/questions.md"
+  [ "$(grep -c '^- FR-151:' "$REPO/docs/requirements.md")" -eq 1 ]
+  # §7.6 states the list's exits as the script does
+  for t in 'questions.sh --show' 'not asked:' 'nothing is waiting'; do
+    grep -qF -- "$t" <<< "$(_spec_sec 7.6)" || { echo "§7.6 lacks: $t" >&2; false; }
+  done
+}

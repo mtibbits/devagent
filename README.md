@@ -281,6 +281,11 @@ step names `grant`, `round`, `redraft` and `wave`, `scripts/checklist-round.sh` 
 only writer of `round` lines, `scripts/redraft.sh` of `redraft` lines, and
 `scripts/review-wave.sh` of `wave` lines (#669).
 
+**Answer everything in one session (#1334).** `/devagent:questions` finds the
+held questions of every configured project on this machine, issues and
+captures, asks them one at a time, oldest first, and records each reply. It
+also works from a phone: [Answer held questions from your phone](docs/answer-from-phone.md).
+
 **What waits on the operator (#1244).** `/devagent:where` and
 `/devagent:status` list it for the active issue and for each parked one:
 `held:` for an issue held on a question (its STUCK path, the reason and the
