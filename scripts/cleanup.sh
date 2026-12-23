@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# scripts/cleanup.sh — step 24. Switch source tree back to default_baseline,
-# commit devdoc and sync it with origin (#1148) if permissions.commit_devdoc=true,
-# clear active_issue.
+# scripts/cleanup.sh — step 24. Switch source tree back to default_baseline (an issue
+# with a recorded worktree leaves it alone, #944), commit devdoc and sync it with
+# origin (#1148) if permissions.commit_devdoc=true, clear active_issue.
 set -euo pipefail
 
 DEVAGENT_ROOT="${DEVAGENT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
@@ -22,6 +22,8 @@ source "$DEVAGENT_ROOT/scripts/lib/trust.sh"
 source "$DEVAGENT_ROOT/scripts/lib/quarantine.sh"
 # shellcheck source=/dev/null
 source "$DEVAGENT_ROOT/scripts/lib/issue-resolve.sh"
+# shellcheck source=/dev/null
+source "$DEVAGENT_ROOT/scripts/lib/worktree.sh"      # #944: after quarantine.sh, which loads active.sh
 
 : "${DEVAGENT_GIT:=git}"
 
@@ -151,8 +153,33 @@ fi
 # Restore source tree to base branch. --no-overwrite-ignore (#1075): refuse,
 # never overwrite, an ignored file the base branch tracks; checkout_refused
 # exits here with git's code, before the row mark.
-( cd "$source_dir" && "$DEVAGENT_GIT" checkout --no-overwrite-ignore "$base_branch" ) \
-    || checkout_refused $?
+# #944: an issue with a recorded worktree never had source_dir, so whatever is checked
+# out there is another session's; leave it, whether or not the worktree still exists.
+# The state GC runs much later, so a close that fails keeps the record for its re-run.
+wt_rc=0
+recorded_wt="$(worktree_recorded "$project" "$issue_arg")" || wt_rc=$?
+case "$wt_rc" in
+    0)
+        src_on="$(worktree_git "$source_dir" symbolic-ref --quiet --short HEAD 2>/dev/null)" || src_on="a detached HEAD"
+        listed_rc=0; worktree_listed "$source_dir" "$recorded_wt" || listed_rc=$?
+        if [ "$listed_rc" -eq 0 ]; then
+            # No --force: git's refusal of a dirty tree protects unsaved work.
+            wt_how="Remove it with: git -C '$source_dir' worktree remove '$recorded_wt'"
+        elif [ "$listed_rc" -eq 2 ]; then
+            wt_how="git could not list the worktrees; check it by hand"
+        elif worktree_live "$source_dir" "$recorded_wt"; then
+            wt_how="It is a separate clone, not a git worktree: delete the directory by hand when nothing in it is needed"
+        else
+            wt_how="git does not list it as a worktree; if the directory exists, check it by hand"
+        fi
+        warn "$issue_arg has a recorded worktree, so source_dir $source_dir is left as it is, on $src_on (no checkout of $base_branch). Worktree: $recorded_wt. $wt_how. The recorded path is cleared when this close finishes."
+        tree_note="source tree not restored (recorded worktree $recorded_wt)" ;;
+    1)
+        ( cd "$source_dir" && "$DEVAGENT_GIT" checkout --no-overwrite-ignore "$base_branch" ) \
+            || checkout_refused $?
+        tree_note="tree restored" ;;
+    *) die "cannot read the state of $issue_arg, so whether it has a recorded worktree is unknown; nothing was changed. Fix $(state_path "$project") and re-run" ;;
+esac
 
 # #749: the close, in order — the devDoc repository lock in TWO holds, never
 # across a network call (spec §3.3; commands/cleanup.md has the narrative):
@@ -239,7 +266,7 @@ fi
 # did not complete).
 _cleanup_armed=1
 checklist_mark_by_name "$issue_dir/checklist.md" cleanup x
-log_append "$issue_dir" cleanup "tree restored; devdoc commit and state GC follow${NOTE:+ - $NOTE}"
+log_append "$issue_dir" cleanup "$tree_note; devdoc commit and state GC follow${NOTE:+ - $NOTE}"
 
 # Reconcile the WBS against the now-completed checklist so the leaf for
 # this issue flips to [x]. --if-exists silently no-ops if the project
