@@ -602,7 +602,9 @@ _repo() {
   _rd --save-replaced; [ "$status" -eq 0 ]; [ "$output" = "$a-2.md" ]
   echo three > "$D/imPlan.md"
   _rd --save-replaced; [ "$status" -eq 0 ]; [ "$output" = "$a-3.md" ]
-  [ "$(cat "$a.md")" = one ] && [ "$(cat "$a-2.md")" = two ] && [ "$(cat "$a-3.md")" = three ]
+  [ "$(cat "$a.md")" = one ]
+  [ "$(cat "$a-2.md")" = two ]
+  [ "$(cat "$a-3.md")" = three ]
   cmp "$CK" "$BATS_TEST_TMPDIR/ck"
   # A later step current changes nothing.
   sed -i -e 's/^- \[ \]  2\. draft$/- [x]  2. draft/' "$CK"

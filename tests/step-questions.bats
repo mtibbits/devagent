@@ -81,6 +81,8 @@ _Q=(
   'tighten|**The plan falls short**|stop continue|- criterion: <text>'
   'tighten|**A task has no test plan**|stop continue|- <task heading>'
   'implement|**A task fails**|stop retry|- <failing command>'
+  'quality|**Uncommitted changes at entry**|stop leave-out|- <status line>'
+  'quality|**A change outside the diff**|skip apply|- <file>: <the change>'
 )
 
 # _q_rows [<step>]: the rows of _Q, or those of one step.
@@ -106,7 +108,9 @@ _q_doc() { _block "$R/commands/$1.md" "$2" > "$3"; }
     run _validate "$f" "$step"
     [ "$status" -eq 0 ] || { echo "$step, $marker: rc=$status out=$output" >&2; return 1; }
   done < <(_q_rows)
-  [ "$n" -eq "${#_Q[@]}" ]
+  # Issue #1339's table: eight questions.
+  [ "$n" -eq 8 ]
+  [ "${#_Q[@]}" -eq 8 ]
 }
 
 @test "#1339 each question's Evidence line format is documented" {
@@ -195,11 +199,13 @@ _cycle() {
 
 @test "#1339 implement's question is held, answered, returned until logged, and stop marks the step" { _cycle implement; }
 
+@test "#1339 quality's questions are held, answered, returned until logged, and stop marks the step" { _cycle quality; }
+
 # ---- the Skipping policy -------------------------------------------------------
 
 SKIP_FILES=(commands/draft.md commands/prune.md skills/core-prune/SKILL.md
   commands/tighten.md skills/core-tighten/SKILL.md
-  commands/implement.md)
+  commands/implement.md commands/quality.md)
 
 @test "#1339 no converted step asks to be skipped" {
   local f p
@@ -234,8 +240,11 @@ SKIP_FILES=(commands/draft.md commands/prune.md skills/core-prune/SKILL.md
   a="$(grep -nF 'answer-for-step.sh" <project> <issue> draft --blocking' "$R/commands/draft.md" | head -1 | cut -d: -f1)"
   h="$(grep -nF 'An existing plan' "$R/commands/draft.md" | head -1 | cut -d: -f1)"
   t="$(grep -nF 'transition-draft-start.sh' "$R/commands/draft.md" | head -1 | cut -d: -f1)"
-  [ -n "$a" ] && [ -n "$h" ] && [ -n "$t" ]
-  [ "$a" -lt "$t" ] && [ "$h" -lt "$t" ]
+  [ -n "$a" ]
+  [ -n "$h" ]
+  [ -n "$t" ]
+  [ "$a" -lt "$t" ]
+  [ "$h" -lt "$t" ]
   _has "$R/commands/draft.md" 'redraft.sh" <project> <issue> --save-replaced' 'redraft.sh" <project> <issue> --blob' \
     'never overwrite an unsaved plan'
 }
@@ -251,4 +260,51 @@ SKIP_FILES=(commands/draft.md commands/prune.md skills/core-prune/SKILL.md
     'log the acted-on entry when the attempt ends, passed or failed, and before any new question' \
     'ask again with the new failure'
   _in "Questions" "$q" 'the executing skill or its subagent says to stop and ask'
+}
+
+# ---- quality -------------------------------------------------------------------
+
+QU="$R/commands/quality.md"
+
+@test "#1339 quality checks the recorded tree before the zero-diff gate and before simplify" {
+  local c g s item
+  item="$(awk '/^4\. /{on = 1} /^5\. /{on = 0} on' "$QU")"
+  c="$(grep -nF -- '--untracked-files=all' <<< "$item" | head -1 | cut -d: -f1)"
+  g="$(grep -nF 'rev-list HEAD' <<< "$item" | head -1 | cut -d: -f1)"
+  [ -n "$c" ]
+  [ -n "$g" ]
+  [ "$c" -lt "$g" ]
+  _in "item 4" "$(_flat <<< "$item")" 'redraft.sh" <project> <issue> --tree' 'Uncommitted changes at entry' \
+    'before the zero-diff gate'
+  s="$(grep -nE '^5\. Invoke the `simplify` skill' "$QU" | cut -d: -f1)"
+  [ -n "$s" ]
+  [ "$(grep -nF -- '--untracked-files=all' "$QU" | head -1 | cut -d: -f1)" -lt "$s" ]
+}
+
+@test "#1339 quality keeps left-out files out of its commit and names them in its log line" {
+  local t
+  t="$(_section "$QU" '## Commit your fixes' | _flat)"
+  _in "Commit your fixes" "$t" '`git add -- <new files>`' '`git commit -s -- <paths>`' \
+    'never `git add -A` and never a commit without paths'
+  # No other form of a signed commit is left in the file.
+  run bash -c 'tr -s "[:space:]" " " < "$1" | grep -oE "git commit -s.{11}" | sort -u' _ "$QU"
+  [ "$output" = 'git commit -s -- <paths>' ] || { echo "$output" >&2; return 1; }
+  _has "$QU" '; left out: <files>' '(its committed part was not reviewed)'
+}
+
+@test "#1339 a skipped simplification is a bullet reap reads" {
+  local dv="$BATS_TEST_TMPDIR/reap" line
+  _has "$QU" '## Source: Quality (<date>)'
+  line="$(_section "$QU" '## Questions' | sed -nE 's/^ +(- <the change> \(<file>\), skipped at quality\..*)$/\1/p' | head -1)"
+  [ -n "$line" ] || { echo "no documented bullet" >&2; return 1; }
+  line="${line//<file>/lib/a.sh}"; line="${line//<the change>/share the parser}"
+  mkdir -p "$dv/Issue-7"
+  printf '%s\n' '## Source: Quality (2026-12-23)' "$line" > "$dv/Issue-7/imPlan-potentialFutureEnhancements.md"
+  printf '[project.toy]\nsource_dir = "%s"\ndevdoc_dir = "%s"\n' "$BATS_TEST_TMPDIR" "$dv" > "$DA_HOME/config.toml"
+  mkdir -p "$BATS_TEST_TMPDIR/state"
+  DEVAGENT_PROJECT=toy DEVAGENT_DEVDOC_DIR="$dv" DEVAGENT_PLUGIN_DIR="$R" \
+    DEVAGENT_STATE_DIR="$BATS_TEST_TMPDIR/state" run "$S/capture/reap.sh"
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  [ "$(find "$dv/Captures" -name draft.md | wc -l)" -eq 1 ]
+  grep -qE '^# .*share the parser' "$dv/Captures"/*/draft.md
 }

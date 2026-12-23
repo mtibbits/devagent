@@ -20,8 +20,6 @@ UNCONVERTED=(
   # Left as they are by #1339.
   commands/scope.md commands/improve.md commands/review.md commands/redmr.md commands/preship.md
   skills/core-scope/SKILL.md
-  # converted by #1339's own tasks
-  commands/quality.md
 )
 
 # _halt_files <root>: the commands and skills under <root> with the section.
@@ -131,8 +129,6 @@ _tree_with() {
       | grep '^- Stop:' | grep -vF 'operator-questions.md' || true)"
     [ -z "$out" ] || { echo "$f: $out" >&2; return 1; }
   done < <(_converted)
-  # The seven files #1339 converts, less those its later tasks still list.
-  local pending
-  pending="$(printf '%s\n' "${UNCONVERTED[@]}" | grep -cE '^(commands/(draft|prune|tighten|implement|quality)\.md|skills/core-(prune|tighten)/SKILL\.md)$' || true)"
-  [ "$((n + pending))" -eq 7 ] || { echo "$n converted, $pending pending" >&2; return 1; }
+  # The seven files #1339 converts are a floor: #1340 adds to them.
+  [ "$n" -ge 7 ] || { echo "only $n converted files" >&2; return 1; }
 }
