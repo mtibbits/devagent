@@ -12,12 +12,20 @@
 #           #1240: also stores preship_pin_tree (clean|dirty), preship_pin_baseline
 #           and preship_pin_inputs (the input digest; "" when it cannot be
 #           computed, which makes this run's verdict unknown).
+#           #1062: also stores preship_pin_report, the sha256 of the preship.md it
+#           found (an earlier run's) or `none`; one it cannot hash refuses.
 #   verdict / verdict --unknown / verdict-show (#1240): the preship verdict record
 #           (the eight preship_verdict* keys) and its reader; see each verb below.
 #   record  (after all five verifications PASS) reads the pin back and compares
 #           it with HEAD: no pin refuses; a moved HEAD refuses and records
-#           nothing (the verifier read a different commit than HEAD is now);
-#           else writes `verified_head` and `verified_by = preship`, clears the
+#           nothing (the verifier read a different commit than HEAD is now).
+#           Then it checks preship.md's verdict and age (#1062): a missing report,
+#           one unchanged since pin, one that does not end with a PASS verdict
+#           (preship_report_parse's `closing` line), or a pin with no
+#           preship_pin_report refuses, and a refusal writes nothing. It judges the
+#           file, not the verdict record. It catches a mis-sequenced session: not
+#           one that writes its own passing report, nor a report the lint or
+#           delta-check refused, which commands/preship.md stops on. It then writes `verified_head` and `verified_by = preship`, clears the
 #           pin, logs `preship: verified_head <sha40>`.
 #   forward (#1125; [project.<p>.merge_forward] verify = "ci") re-records
 #           `verified_head` (`verified_by = forward`) after a merge-forward that
