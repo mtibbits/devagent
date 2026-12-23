@@ -108,7 +108,7 @@ _held_lines() {
   local rec="$D/questions/01-commit.md"
   [ -f "$rec" ]
   grep -qxF "ASK: $rec" <<<"$output"
-  grep -qxF "  After the reply is recorded, continue: /devagent:next toy --auto" <<<"$output"
+  grep -qxF "  After the reply is recorded, continue: /devagent:next toy Issue-7 --auto" <<<"$output"
   grep -qxF "  No answer in the session: hold.sh toy Issue-7 --step commit --no-ask" <<<"$output"
   [[ "$output" != *"bash "* ]]
   [[ "$output" != */scripts/* ]]
@@ -227,7 +227,7 @@ _held_lines() {
   sed -i 's/^- \[~\]  5\. improve/- [?]  5. improve/' "$CK"
   run --separate-stderr "$NEXT" toy --auto
   [ "$status" -eq 0 ]
-  [[ "$stderr" == *"Step 5 (improve) is [?] blocked-on-external. Consider /devagent:park."* ]]
+  [[ "$stderr" == *"Step 5 (improve) is [?] blocked-on-external. Consider /devagent:park toy Issue-7."* ]]
 }
 
 @test "next: a failing script step with no hold still exits with its own status" {

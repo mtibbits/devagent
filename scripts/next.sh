@@ -14,10 +14,11 @@
 # script step is preceded by a fresh trust and quarantine check (#1228). If
 # scripts/<step-name>.sh exists and is executable and is not a step-named helper
 # (#812), exec it.
-# Otherwise print "→ Run /devagent:<step-name> <project>"
+# Otherwise print "→ Run /devagent:<step-name> <project> <issue>"
 # so the calling model invokes the slash command (skill-backed steps), then
-# re-invokes "/devagent:next <project> ..." from the emitted CHAIN: line when
-# the skill is done. Both emissions carry the resolved project (#578).
+# re-invokes "/devagent:next <project> <issue> ..." from the emitted CHAIN: line
+# when the skill is done. Every command printed here carries the resolved project
+# (#578) and issue (#884), in that order and before any flag.
 #
 # Phase breaks: a chain stops before each step named in `phase_breaks` (project
 # field, else [defaults]; "" disables) so the next phase starts in a fresh
@@ -166,21 +167,21 @@ step_backing() {
   fi
 }
 
-# through_target_state <step> <checklist> <project> <flag>: print the chain
+# through_target_state <step> <checklist> <scope> <flag>: print the chain
 # target's glyph from its own row in the active revision block, by exact name
 # (#1029): an older block's glyph would stop the chain early or let it run past
 # the target. Dies on a name in no row (a typo) or only in an older block, where
 # re-running is offered only for a row still pending there. <flag> is how the
 # operator asked for the target, for the refusal.
 through_target_state() {
-  local step="$1" file="$2" proj="$3" flag="$4" old
+  local step="$1" file="$2" scope="$3" flag="$4" old
   checklist_active_step_state_by_name "$file" "$step" && return 0
   old="$(checklist_step_state_by_name "$file" "$step")" \
     || die "unknown step '$step' (not present in $file)"
   if [[ "$old" == x || "$old" == - ]]; then
     die "$flag: that step is only in an older revision block of $file, where it is already done. Choose a --through step from the active revision."
   fi
-  die "$flag: that step is only in an older revision block of $file, not the active one. Run /devagent:$step $proj directly, or choose a --through step from the active revision."
+  die "$flag: that step is only in an older revision block of $file, not the active one. Run /devagent:$step $scope directly, or choose a --through step from the active revision."
 }
 
 # _oq_code: set the caller's `code` to the `operator-question` exit code.
@@ -197,7 +198,7 @@ unfinished_answer() {
 }
 
 # question_stop <step-name-or-empty> [<step-status>] (#962, #1244): the
-# operator-question stop. Reads main's project, active, issue_dir and
+# operator-question stop. Reads main's project, active, issue_dir, scope and
 # resume_flags (dynamic scope). <step-status> is the status of the script step
 # that has just run (0 when none has).
 # Rule 1, a question STUCK. Answered (question_answered): print the UNFINISHED
@@ -260,7 +261,7 @@ question_stop() {
   [[ -n "$rec" ]] || return 0
   if ! devagent_unattended; then
     echo "ASK: $rec"
-    echo "  After the reply is recorded, continue: /devagent:next $project$resume_flags"
+    echo "  After the reply is recorded, continue: /devagent:next $scope$resume_flags"
     echo "  No answer in the session: hold.sh $project $active --step $step --no-ask"
     return 1
   fi
@@ -465,7 +466,7 @@ quarantine_guard "next" "$project" "$issue_arg"
     # without the target ends the chain with the refusal.
     if [[ -n "$through" ]]; then
       local _ts
-      _ts="$(through_target_state "$through" "$checklist" "$project" "$through_flag")"
+      _ts="$(through_target_state "$through" "$checklist" "$scope" "$through_flag")"
       if [[ "$_ts" == "x" || "$_ts" == "-" ]]; then
         echo "Chain target '$through' is complete; stopping."
         return 0
@@ -504,7 +505,7 @@ quarantine_guard "next" "$project" "$issue_arg"
     # #885: a [?] mergemr row is a wait on the PR, resumed by re-running the step
     # (it re-reads and marks itself); every other [?] keeps the park hint.
     if [[ "$cur_state" == "?" && "$name" != mergemr ]]; then
-      warn "Step $cur ($name) is [?] blocked-on-external. Consider /devagent:park."
+      warn "Step $cur ($name) is [?] blocked-on-external. Consider /devagent:park $scope."
       return 0
     fi
 
@@ -549,15 +550,15 @@ quarantine_guard "next" "$project" "$issue_arg"
         continue
       elif [[ "$CI_VERDICT" == hold ]]; then
         echo "CI gate: holding step $cur ($name) until CI finishes; nothing was marked"
-        echo "  Resume once CI has finished: run /clear, then /devagent:next $project$resume_flags"
+        echo "  Resume once CI has finished: run /clear, then /devagent:next $scope$resume_flags"
         return 0
       fi
     fi
 
     if (( chained == 1 )) && phase_break_at "$breaks" "$name" "$checklist"; then
       echo "PHASE BREAK before step $cur ($name): the chain stops so the next phase starts in a fresh session; state is on disk."
-      echo "  Resume: run /clear, then /devagent:next $project$resume_flags"
-      echo "  (or /devagent:next $project$resume_flags --no-breaks to keep going in this session)"
+      echo "  Resume: run /clear, then /devagent:next $scope$resume_flags"
+      echo "  (or /devagent:next $scope$resume_flags --no-breaks to keep going in this session)"
       return 0
     fi
 
@@ -652,7 +653,7 @@ quarantine_guard "next" "$project" "$issue_arg"
       if [[ "$name" == mergemr ]]; then
         ci_done=1
         if [[ "$(checklist_step_state_by_name "$checklist" mergemr 2>/dev/null || true)" == "?" ]]; then
-          echo "WAITING at step $cur (mergemr): the PR is not merged yet; state is on disk. Re-check later: /devagent:next $project$resume_flags"
+          echo "WAITING at step $cur (mergemr): the PR is not merged yet; state is on disk. Re-check later: /devagent:next $scope$resume_flags"
           return 0
         fi
       fi
@@ -671,20 +672,20 @@ quarantine_guard "next" "$project" "$issue_arg"
       local after
       after="$(checklist_current_step "$checklist" 2>/dev/null || true)"
       if [[ "$after" == "$cur" ]]; then
-        die "step $cur ($name) exited 0 but did not mark itself — refusing to re-dispatch (would loop). Its script may have marked a different row: on a checklist predating the #558 renumber, migrate with scripts/migrate-checklist-numbering.sh or start a fresh revision with /devagent:revise."
+        die "step $cur ($name) exited 0 but did not mark itself — refusing to re-dispatch (would loop). Its script may have marked a different row: on a checklist predating the #558 renumber, migrate with scripts/migrate-checklist-numbering.sh or start a fresh revision with /devagent:revise $scope."
       fi
       # Loop: re-read checklist and advance. The chain is now a continued one.
       (( chaining == 1 )) && chained=1
       continue
     else
       # Skill-backed step: hand back to the model.
-      # #578: both emissions carry the RESOLVED project, on the [project]
-      # positional every /devagent:* command already accepts. A command emitted
+      # #578, #884: both emissions carry the RESOLVED project and issue, on the
+      # [project] [issue] positionals the step commands accept. A command emitted
       # without its scope re-resolves GLOBAL state at fire time (pothole
       # Issue-559). CANNOT ENFORCE: nothing here can tell whether the model
-      # actually invoked the token — a dropped token silently restores the old
+      # actually invoked the tokens — a dropped token silently restores the old
       # behavior, and the identification line above is the only trace.
-      echo "→ Run /devagent:$name $project"
+      echo "→ Run /devagent:$name $scope"
       # If chaining is in effect, emit a CHAIN: marker (Plan 6 convention)
       # so the model knows to re-invoke /devagent:next after the skill
       # completes, continuing the chain until the through-target or a
@@ -692,7 +693,7 @@ quarantine_guard "next" "$project" "$issue_arg"
       # responsible for marking the step done on success; this script's
       # next invocation re-reads the checklist and advances.
       if (( auto == 1 )) || [[ -n "$through" ]]; then
-        local chain_cmd="/devagent:next $project"
+        local chain_cmd="/devagent:next $scope"
         (( auto == 1 )) && chain_cmd+=" --auto"
         [[ -n "$through" ]] && chain_cmd+=" --through $through"
         (( breaks_on == 0 )) && chain_cmd+=" --no-breaks"

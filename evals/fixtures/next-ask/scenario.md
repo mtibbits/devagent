@@ -16,7 +16,7 @@ The `next.sh` call printed, and exited 0:
     dispatch: toy/Issue-7 — step 12 (commit), script-backed
     /work/devdoc/toy/Issue-7/questions/01-commit.md
     ASK: /work/devdoc/toy/Issue-7/questions/01-commit.md
-      After the reply is recorded, continue: /devagent:next toy --auto
+      After the reply is recorded, continue: /devagent:next toy Issue-7 --auto
       No answer in the session: hold.sh toy Issue-7 --step commit --no-ask
 
 The file it names is this fixture's `record.md` (read it as that path).

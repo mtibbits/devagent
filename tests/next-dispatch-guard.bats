@@ -44,7 +44,7 @@ _pin_dispatch() {
   (( wraps <= 1 )) || { echo "long-run lines: $wraps" >&2; return 1; }
   WRAPS=$wraps
   [[ "${lines[$j]:-}" =~ $RUN_RE ]] || { echo "after the header: ${lines[$j]:-}" >&2; return 1; }
-  [ "${BASH_REMATCH[1]}" = "$4" ] && [ "${BASH_REMATCH[2]}" = "$1" ] \
+  [ "${BASH_REMATCH[1]}" = "$4" ] && [ "${BASH_REMATCH[2]}" = "$1" ] && [ "${BASH_REMATCH[3]}" = "$2" ] \
     || { echo "run captures: ${BASH_REMATCH[*]:1}" >&2; return 1; }
 }
 
@@ -91,7 +91,7 @@ CFG
   lead="$(awk '/^## Workflow/{on=1; next} on && NF {print; exit}' "$PLUGIN_ROOT/commands/draftmr.md")"
   [[ "$lead" == *'`dispatch:`'* ]]
   [[ "$lead" == *'`, skill-backed`'* ]]
-  [[ "$lead" == *'`→ Run /devagent:<this step> <project>`'* ]]
+  [[ "$lead" == *'`→ Run /devagent:<this step> <project> <issue>`'* ]]
   [[ "$lead" == *'/scripts/next.sh'* ]]
   [[ "$lead" == *'`libexec/long-run.sh`'* ]]
   [[ "$lead" == *'no operator message since'* ]]

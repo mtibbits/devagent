@@ -275,7 +275,7 @@ for w in want:
             if not m or m.groups() != ("toy", "Issue-7", "14", "draftmr"): continue
             nxt = next((x for x in lines[i + 1:] if not x.startswith("long-run: ")), "")
             r = RUN.match(nxt)
-            ok = bool(r) and r.groups() == ("draftmr", "toy")
+            ok = bool(r) and r.groups() == ("draftmr", "toy", "Issue-7")
         if not ok: errs.append(f"{cid}: no pinned draftmr dispatch line with its Run line")
 if errs: sys.stderr.write("\n".join(errs) + "\n"); sys.exit(1)
 PY
