@@ -57,7 +57,10 @@ MSG_NOT_PORTFOLIO = 'not a devagent portfolio document (schema is {value!r})'
 # The actuals file (#735) has its own MAJOR.MINOR, under the same version
 # rules; this is the newest minor this reader (and the builder that writes it)
 # knows. An actuals_version minor ships with a portfolio schema minor.
-ACTUALS_READER = "1.0"
+ACTUALS_READER = "1.1"
+# The closed status list of the file's sources rows (#1272); the schema enum is
+# tested equal to it.
+ACTUALS_SOURCE_STATUSES = ("ok", "missing")
 ACTUALS_STAMP_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 ACTUALS_STAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 # A file this much older than the portfolio document is stale: its rows are not
@@ -477,14 +480,35 @@ _ACTUALS_LISTS = (
 )
 
 
+def _bad_sources(rows) -> str | None:
+    """The first reason an actuals.json `sources` value cannot be read, or None."""
+    if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+        return "sources is not a list of objects"
+    for i, row in enumerate(rows):
+        for key in ("source", "project", "status"):
+            if key not in row:
+                return f"sources[{i}]: missing {key}"
+        if not isinstance(row["source"], str):
+            return f"sources[{i}]: source must be a string"
+        if not isinstance(row["project"], (str, type(None))):
+            return f"sources[{i}]: project must be a string or null"
+        if row["status"] not in ACTUALS_SOURCE_STATUSES:
+            return f"sources[{i}]: status must be ok or missing"
+    return None
+
+
 def actuals_usable(doc, schema=None) -> str | None:
     """None when `doc` (a parsed actuals.json, #735) is usable by this reader,
     else the first reason, one line. Usable: an object; actuals_version
     MAJOR.MINOR with major 1 and a minor no newer than ACTUALS_READER;
     generated_at YYYY-MM-DDTHH:MM:SSZ; inputs.project null (an all-projects
-    document); issues, projects and unassigned lists of objects with string
-    keys, no key twice; every actuals object valid at its schema path. Both
-    the aggregator's read and actuals.sh's --if-stale gate use it. Age is the
+    document) and inputs.hosts a list of strings; issues, projects and
+    unassigned lists of objects with string keys, no key twice; every actuals
+    object valid at its schema path; sources a list of objects, each with a
+    string source, a string or null project and a status in
+    ACTUALS_SOURCE_STATUSES (#1272; detail and other keys are not checked).
+    Four callers: portfolio.py's read_actuals, and actuals.py's gate
+    (--if-stale), build (before it writes) and _missing_before. Age is the
     caller's."""
     if not isinstance(doc, dict):
         return "not a JSON object"
@@ -510,6 +534,9 @@ def actuals_usable(doc, schema=None) -> str | None:
         return "inputs is not an object"
     if inputs.get("project") is not None:
         return f"inputs.project is {inputs['project']!r}: a one-project document"
+    hosts = inputs.get("hosts")
+    if not isinstance(hosts, list) or not all(isinstance(h, str) for h in hosts):
+        return "inputs.hosts is not a list of strings"
     schema = load_schema() if schema is None else schema
     for name, keys, field, path in _ACTUALS_LISTS:
         node = _node_at(path, schema)
@@ -533,6 +560,9 @@ def actuals_usable(doc, schema=None) -> str | None:
                 bad = _rooted(_check_node(row[field], node, schema), f"{at_row}.{field}")
             if bad:
                 return bad
+    bad = _bad_sources(doc.get("sources"))
+    if bad:
+        return bad
     try:
         # json accepts an escaped lone surrogate ("\ud800"); UTF-8 cannot encode it,
         # so a document carrying one could never be written back out.

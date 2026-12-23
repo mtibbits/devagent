@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
+from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 
@@ -316,7 +317,7 @@ def _example():
 
 
 def test_schema_version_matches_live_schema():
-    assert pf.SCHEMA_VERSION == pf.pc.load_schema()["version"] == "1.4"
+    assert pf.SCHEMA_VERSION == pf.pc.load_schema()["version"] == "1.7"
 
 
 def test_compat_both_directions():
@@ -408,7 +409,7 @@ def test_rollup_matches_example():
         assert pf.rollup(p["nodes"]) == p["rollup"], p["project"]
 
 
-# --- invariants I1–I17 ---------------------------------------------------------
+# --- invariants I1–I19 ---------------------------------------------------------
 
 def test_example_satisfies_invariants():
     assert pf.invariant_violations(_example()) == []
@@ -484,14 +485,52 @@ def _call(fn):
 RU = ("projects", 0, "rollup")
 
 
+def _at_minor(version):
+    """#1271: label the example at `version`, with the null leaf models every
+    minor from 2 requires (I17)."""
+    def f(d):
+        d["schema_version"] = version
+        for p in d["projects"]:
+            for n in p["nodes"]:
+                if n["leaf"]:
+                    n.setdefault("models", {"thinking": None, "checking": None})
+    return f
+
+
 def _at_own_minor(d):
     """#963: label the example at the producer's minor, where I16 recomputes
     `ready` (rule 7), with the null leaf models that minor requires (I17)."""
-    d["schema_version"] = pf.SCHEMA_VERSION
-    for p in d["projects"]:
-        for n in p["nodes"]:
-            if n["leaf"]:
-                n.setdefault("models", {"thinking": None, "checking": None})
+    _at_minor(pf.SCHEMA_VERSION)(d)
+
+
+def _report(kind, **extra):
+    """#1271: append a report entry for the example's first project (so I15 stays quiet)."""
+    def f(d):
+        d["parse_report"].append({"project": d["projects"][0]["project"], "source_line": None,
+                                  "kind": kind, "message": "m", **extra})
+    return f
+
+
+_FLOOR = f"1.{pf.ACTUALS_CAUSE_MINOR}"
+_ABOVE_FLOOR = f"1.{pf.ACTUALS_CAUSE_MINOR + 1}"
+
+
+_SOURCES_FLOOR = f"1.{pf.ACTUALS_SOURCES_MINOR}"
+
+
+def _top_actuals(drop=(), extra_rows=()):
+    """#1272: give the example a top-level actuals with valid sources and hosts, less the `drop` keys."""
+    def f(d):
+        top = {"actuals_version": "1.1", "generated_at": "2026-11-05T00:00:00Z", "unassigned": [],
+               "sources": [{"source": "archive", "project": None, "status": "ok"},
+                           {"source": "milestones", "project": d["projects"][0]["project"], "status": "ok"},
+                           *extra_rows],
+               "hosts": ["h1"]}
+        d["actuals"] = {k: v for k, v in top.items() if k not in drop}
+    return f
+
+
+_UNKNOWN_ROW = {"source": "tracker", "project": "nosuch", "status": "missing"}
 
 
 def _computed(*fs):
@@ -608,6 +647,17 @@ MUTATION_ROWS = [
     ("I17", "project-source-with-legal-key",
      _many(_meta("n2", "thinking", "opus"), _nset("n2", "models", _models(("opus", "project"))))),
     ("I17", "value-not-a-token", _nset("n2", "models", _models(("gpt", "project")))),
+    # #1271: versions derive from pf.ACTUALS_CAUSE_MINOR (I18's floor), never literals.
+    ("I18", "unavailable-without-cause-at-floor",
+     _many(_at_minor(_FLOOR), _report("actuals_unavailable"))),
+    ("I18", "cause-on-other-kind-at-floor",
+     _many(_at_minor(_FLOOR), _report("dep_unresolved", cause="missing"))),
+    ("I18", "unavailable-without-cause-above-floor",
+     _many(_at_minor(_ABOVE_FLOOR), _report("actuals_unavailable"))),
+    ("I19", "no-sources-at-floor", _many(_at_minor(_SOURCES_FLOOR), _top_actuals(drop=("sources",)))),
+    ("I19", "no-hosts-at-floor", _many(_at_minor(_SOURCES_FLOOR), _top_actuals(drop=("hosts",)))),
+    ("I19", "unknown-project-at-floor",
+     _many(_at_minor(_SOURCES_FLOOR), _top_actuals(extra_rows=(_UNKNOWN_ROW,)))),
 ]
 
 # Rows that must NOT fire.
@@ -617,6 +667,16 @@ SURVIVE_ROWS = [
     ("I17", "models-consistent", _many(_meta("n2", "thinking", "opus"),
                                        _nset("n2", "models", _models(("opus", "wbs"),
                                                                      ("haiku", "project"))))),
+    *[("I18", f"unavailable-without-cause-below-floor-1.{m}",
+       _many(_at_minor(f"1.{m}"), _report("actuals_unavailable"))) for m in range(3, pf.ACTUALS_CAUSE_MINOR)],
+    ("I18", "unavailable-with-cause-at-floor",
+     _many(_at_minor(_FLOOR), _report("actuals_unavailable", cause="missing"), _report("dep_unresolved"))),
+    *[("I19", f"below-floor-1.{m}",
+       _many(_at_minor(f"1.{m}"), _top_actuals(drop=("sources", "hosts"))))
+      for m in range(3, pf.ACTUALS_SOURCES_MINOR)],
+    ("I19", "null-actuals-at-floor", _many(_at_minor(_SOURCES_FLOOR), _set(("actuals",), None))),
+    ("I19", "absent-actuals-at-floor", _many(_at_minor(_SOURCES_FLOOR), lambda d: d.pop("actuals", None))),
+    ("I19", "complete-at-floor", _many(_at_minor(_SOURCES_FLOOR), _top_actuals())),
 ]
 
 
@@ -640,9 +700,94 @@ def test_invariant_must_not_fire(tag, row, mutate):
 def test_invariant_rows_total():
     tags = {t for t, _, _ in MUTATION_ROWS}
     assert tags == set(pf.INVARIANTS)
-    assert pf.INVARIANTS == tuple(f"I{i}" for i in range(1, 18))
-    assert len(MUTATION_ROWS) == 59 + 5
+    assert pf.INVARIANTS == tuple(f"I{i}" for i in range(1, 20))
+    assert len(MUTATION_ROWS) == (59 + 5
+                                  # #1271: the three I18 rows. Its own term, so a sibling's +N merges beside it.
+                                  + 3
+                                  # #1272: the three I19 rows.
+                                  + 3)
     assert len({(t, r) for t, r, _ in MUTATION_ROWS}) == len(MUTATION_ROWS)
+
+
+def test_i18_messages():
+    d = _example()
+    n = len(d["parse_report"])
+    _many(_at_minor(_FLOOR), _report("actuals_unavailable"), _report("dep_unresolved", cause="missing"))(d)
+    assert sorted(pf.invariant_violations(d)) == sorted([
+        f"I18: parse_report[{n}]: actuals_unavailable without cause at schema minor {pf.ACTUALS_CAUSE_MINOR}",
+        f"I18: parse_report[{n + 1}]: cause on kind 'dep_unresolved'; only actuals_unavailable carries it",
+    ])
+
+
+def test_i18_catches_actuals_unavailable_emitted_without_cause(tmp_path, monkeypatch, capsys):
+    """B3: an emitter that omits cause gets no such field (report() adds only what
+    it is given); I18 is the backstop."""
+    _, projects = _multi(tmp_path)
+    missing = str(tmp_path / "a" / "actuals.json")
+    doc = pf.build_document(projects, GENERATED_AT, missing)
+    first = next(r for r in doc["parse_report"] if r["kind"] == "actuals_unavailable")
+    del first["cause"]
+    assert pf._self_check(doc) == pf.EXIT_SELF_CHECK
+    assert "I18" in capsys.readouterr().err
+    real = pf.apply_actuals
+
+    def forgetful(out, path, generated_at, report_for):
+        def rf(project):
+            report = report_for(project)
+            return lambda line, kind, message, cause=None: report(line, kind, message)
+        return real(out, path, generated_at, rf)
+    monkeypatch.setattr(pf, "apply_actuals", forgetful)
+    root = tmp_path / "multi"
+    _manifest(monkeypatch, [(n, str(root / n)) for n in ("alpha", "beta")], actuals=missing)
+    out = tmp_path / "out" / "p.json"
+    assert pf.main(["build", "--out", str(out)]) == pf.EXIT_SELF_CHECK
+    assert "I18" in capsys.readouterr().err
+    assert not out.exists()
+
+
+def test_i19_messages():
+    m = pf.ACTUALS_SOURCES_MINOR
+    d = _example()
+    _many(_at_minor(_SOURCES_FLOOR), _top_actuals(drop=("sources", "hosts")))(d)
+    assert sorted(pf.invariant_violations(d)) == [f"I19: actuals: no hosts at schema minor {m}",
+                                                  f"I19: actuals: no sources at schema minor {m}"]
+    d = _example()
+    _many(_at_minor(_SOURCES_FLOOR), _top_actuals(drop=("hosts",), extra_rows=(_UNKNOWN_ROW,)))(d)
+    assert sorted(pf.invariant_violations(d)) == [
+        "I19: actuals.sources[2]: project 'nosuch' is not in the document",
+        f"I19: actuals: no hosts at schema minor {m}"]
+
+
+def test_i19_catches_a_producer_that_drops_sources(tmp_path, monkeypatch, capsys):
+    root, _ = _multi(tmp_path)
+    now = datetime.now(timezone.utc).strftime(pf.pc.ACTUALS_STAMP_FORMAT)
+    path = _write_actuals(tmp_path / "a" / "actuals.json", _actuals(at=now))
+    real = pf.apply_actuals
+
+    def forgetful(*args):
+        top = real(*args)
+        if isinstance(top, dict):
+            del top["sources"]
+        return top
+    monkeypatch.setattr(pf, "apply_actuals", forgetful)
+    _manifest(monkeypatch, [(n, str(root / n)) for n in ("alpha", "beta")], actuals=path)
+    out = tmp_path / "out" / "p.json"
+    assert pf.main(["build", "--out", str(out)]) == pf.EXIT_SELF_CHECK
+    assert "I19" in capsys.readouterr().err
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("path, floor", [
+    ("parse_report[].cause", pf.ACTUALS_CAUSE_MINOR),
+    ("actuals.sources", pf.ACTUALS_SOURCES_MINOR),
+    ("actuals.hosts", pf.ACTUALS_SOURCES_MINOR),
+], ids=["I18-cause", "I19-sources", "I19-hosts"])
+def test_invariant_floor_is_the_minor_that_added_the_field(path, floor):
+    """Red-team: the floor is the first schema-history snapshot that declares the field,
+    so a re-bump cannot move one without the other."""
+    snaps = sorted((pf.pc.parse_version(f.stem), f) for f in (FIXTURES / "schema-history").glob("*.json"))
+    first = next(v for v, f in snaps if path in pf.pc.inventory(pf.pc.load_schema(f)))
+    assert first == (1, floor)
 
 
 def test_i16_duplicate_id_reports_without_raising():
@@ -1879,6 +2024,146 @@ def test_doc_lists_every_kind():
     assert tuple(rows) == pf.KINDS
 
 
+CAUSES_START = "<!-- actuals-causes:start -->"
+CAUSES_END = "<!-- actuals-causes:end -->"
+DESIGN_SPEC = REPO / "docs" / "specs" / "2026-05-19-devagent-plugin-design.md"
+
+
+def test_doc_lists_every_cause():
+    """#1271 AC7: the causes block lists pf.ACTUALS_CAUSES in order, outside the
+    report-kinds markers, and states the three prose limbs."""
+    text = SCHEMA_DOC.read_text(encoding="utf-8")
+    assert text.count(CAUSES_START) == text.count(CAUSES_END) == 1
+    start, end = text.index(CAUSES_START), text.index(CAUSES_END)
+    kinds_start, kinds_end = text.index(KINDS_START), text.index(KINDS_END)
+    assert end < kinds_start or start > kinds_end   # never inside the report-kinds table
+    block = text[start:end]
+    rows = re.findall(r"^\| `([a-z]+)` \|", block, re.MULTILINE)
+    assert tuple(rows) == pf.ACTUALS_CAUSES
+    # The claims: from the block's bold lead through the paragraph after the end marker.
+    lead = text.index("**Why actuals are unavailable: `cause`**")
+    assert lead < start
+    after = text.index("\n\n", end) + 2
+    prose = " ".join(text[lead:text.index("\n\n", after)].split())
+    for claim in ("unstated reason", "names neither the actuals file's path nor the devagent home",
+                  "not a contract"):
+        assert claim in prose, claim
+
+
+SOURCES_START = "<!-- actuals-sources:start -->"
+SOURCES_END = "<!-- actuals-sources:end -->"
+
+
+def _parse(name):
+    return ast.parse((LIB / name).read_text(encoding="utf-8"))
+
+
+def _builder_labels():
+    """Every source label actuals.py can write, read from its src.add(...) calls. The one
+    label it does not spell is a milestones header's, which milestones.py names."""
+    calls = [n for n in ast.walk(_parse("actuals.py"))
+             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "add"
+             and isinstance(n.func.value, ast.Name) and n.func.value.id == "src"]
+    assert len(calls) >= 10   # an emptied subject set must fail, not pass
+    labels, relayed = set(), []
+    for call in calls:
+        source, status = call.args[0], call.args[1]
+        assert isinstance(status, ast.Constant) and status.value in pf.pc.ACTUALS_SOURCE_STATUSES, ast.dump(call)
+        if isinstance(source, ast.Constant):
+            labels.add(source.value)
+        else:
+            relayed.append(ast.unparse(source))
+    assert relayed == ["m['source']"]
+    return labels
+
+
+def _milestones_labels():
+    tree = _parse("milestones.py")
+    (table,) = [ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
+                and [getattr(t, "id", None) for t in n.targets] == ["LABELS"]]
+    labels = {label for pair in table.values() for label in pair}
+    literal = [n.args[0].elts[0].value for n in ast.walk(tree)
+               if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "append"
+               and isinstance(n.func.value, ast.Name) and n.func.value.id == "missing"
+               and isinstance(n.args[0], ast.Tuple) and isinstance(n.args[0].elts[0], ast.Constant)]
+    assert literal and set(literal) <= labels
+    return labels
+
+
+@pytest.mark.parametrize("doc", [SCHEMA_DOC, REPO / "commands" / "actuals.md"], ids=lambda p: p.name)
+def test_doc_lists_every_source_label(doc):
+    """#1272 AC6: each sources table documents exactly the labels an actuals build can write."""
+    text = doc.read_text(encoding="utf-8")
+    assert text.count(SOURCES_START) == text.count(SOURCES_END) == 1
+    block = text[text.index(SOURCES_START):text.index(SOURCES_END)]
+    first_cells = re.findall(r"^\|([^|]*)\|", block, re.MULTILINE)
+    documented = [label for cell in first_cells for label in re.findall(r"`([^`]+)`", cell)]
+    assert len(documented) == len(set(documented))
+    assert set(documented) == _builder_labels() | _milestones_labels()
+
+
+def test_doc_does_not_overstate_sources_and_hosts():
+    """#1272 review: a source can go unread and leave no row, and a listed host or a
+    transcript row does not say how much was read."""
+    text = SCHEMA_DOC.read_text(encoding="utf-8")
+    section = text[text.index("**What the build read:"):text.index("Shared shapes, at each place they appear")]
+    prose = " ".join(section.split())
+    assert "No row does not prove that a source was read" in prose
+    for case in ("no fork tracker", "no origin tracker", "no issue", "`actuals.sh --archive`"):
+        assert case in prose, case
+    (hosts,) = [line for line in text.splitlines() if line.startswith("| `actuals.hosts` |")]
+    assert "at least one transcript dir was opened" in hosts
+
+
+def test_doc_milestones_row_points_at_actuals_sources():
+    (row,) = [line for line in SCHEMA_DOC.read_text(encoding="utf-8").splitlines()
+              if line.startswith("| `projects[].issues[].actuals.milestones` |")]
+    assert "`actuals.sources`" in row
+    assert "`actuals.json`'s `sources`" not in row
+
+
+def test_doc_actuals_intro_names_the_reduction():
+    section = _doc_section(SCHEMA_DOC.read_text(encoding="utf-8"), "### Actuals (#735)")
+    intro = " ".join(section.split("\n\n")[1].split())
+    assert "copies the file's objects unchanged and never computes a figure" not in intro
+    assert "`sources`" in intro and "computes no figure" in intro
+
+
+# Every home of the live schema version, and the spelling each one uses.
+VERSION_HOMES = [
+    ("scripts/portfolio.sh", r"schema v(\d+\.\d+)"),
+    ("scripts/lib/portfolio.py", r"schema v(\d+\.\d+)"),
+    ("scripts/lib/portfolio.py", r"known v(\d+\.\d+) fields"),
+    ("commands/portfolio.md", r"portfolio schema v(\d+\.\d+)"),
+    ("docs/portfolio-schema.md", r"(?m)^# Portfolio document schema \(v(\d+\.\d+)\)$"),
+    ("docs/portfolio-schema.md", r"this reader supports major 1 \(schema (\d+\.\d+)\)"),
+]
+
+
+def _names_only_live_version(path, regex):
+    found = re.findall(regex, path.read_text(encoding="utf-8"))
+    return bool(found) and set(found) == {pf.SCHEMA_VERSION}
+
+
+@pytest.mark.parametrize("home, regex", VERSION_HOMES, ids=[f"{h}-{i}" for i, (h, _) in enumerate(VERSION_HOMES)])
+def test_live_version_named_in_every_home(tmp_path, home, regex):
+    assert _names_only_live_version(REPO / home, regex)
+    # Planted control: the same home left at the previous minor fails.
+    major, minor = pf.pc.parse_version(pf.SCHEMA_VERSION)
+    stale = tmp_path / "home"
+    text = (REPO / home).read_text(encoding="utf-8")
+    stale.write_text(re.sub(regex, lambda m: m.group(0).replace(m.group(1), f"{major}.{minor - 1}"), text),
+                     encoding="utf-8")
+    assert not _names_only_live_version(stale, regex)
+
+
+def test_invariant_range_named_in_every_home():
+    """#1271: the invariant range is spelled the same in every home, and no home keeps an older one."""
+    want = {str(len(pf.INVARIANTS))}
+    for path in (REPO / "scripts" / "lib" / "portfolio.py", SCHEMA_DOC, COMMAND_DOC, DESIGN_SPEC):
+        assert set(re.findall(r"I1–I(\d+)", path.read_text(encoding="utf-8"))) == want, path
+
+
 def test_command_doc_exit_map():
     text = COMMAND_DOC.read_text(encoding="utf-8")
     rows = [int(n) for n in re.findall(r"^\| `([0-9])` \|", text, re.MULTILINE)]
@@ -2041,7 +2326,7 @@ def test_platform_kept_as_written_not_unknown(tmp_path):
         assert node["meta_unknown_keys"] == []
     assert [r for r in doc["parse_report"] if "platform" in r["message"]] == []
     assert _report_of(doc, "unknown_meta_key") == []
-    assert doc["schema_version"] == "1.4"
+    assert doc["schema_version"] == pf.SCHEMA_VERSION
     assert pf.pc.check(doc) == []
     assert pf.invariant_violations(doc) == []
 
@@ -2322,7 +2607,8 @@ def _unavailable(doc):
 
 
 def test_actuals_fill_slots_and_project_field(tmp_path):
-    """AC6: each slot and project field is its row's object; the top level carries the file's three fields."""
+    """AC6: each slot and project field is its row's object; the top level carries the file's
+    version, stamp, unassigned rows, reduced sources and hosts."""
     _, projects = _multi(tmp_path)
     path = _write_actuals(tmp_path / "a" / "actuals.json", _actuals())
     doc = pf.build_document(projects, GENERATED_AT, path)
@@ -2335,61 +2621,282 @@ def test_actuals_fill_slots_and_project_field(tmp_path):
     fields = {p["project"]: p["actuals"] for p in doc["projects"]}
     assert fields == {**{n: None for n in CONFIG_ORDER}, "alpha": ALPHA_OVERHEAD, "gamma": {"overhead": None}}
     assert doc["actuals"] == {"actuals_version": "1.0", "generated_at": "2026-11-05T00:00:00Z",
-                              "unassigned": UNASSIGNED}
+                              "unassigned": UNASSIGNED, "sources": [], "hosts": ["local"]}
     assert _unavailable(doc) == []
     assert pf._self_check(doc) is None
+
+
+_UNCONFIGURED = "zz-projc-7f3a"
+
+
+def _src(source, project, status, detail=None):
+    return {"source": source, "project": project, "status": status, "detail": detail}
+
+
+def _actuals_with_sources(**changes):
+    """An actuals file whose sources rows are unsorted, repeat, and name a project not in the config."""
+    assert _UNCONFIGURED not in CONFIG_ORDER
+    return _actuals(sources=[
+        _src("transcript", None, "missing", "truncated /zz/a-7f3a (x)"),
+        _src("milestones", "beta", "ok"),
+        _src("tracker", "alpha", "missing", "zz-trk-7f3a"),
+        _src("milestones", _UNCONFIGURED, "ok"),
+        _src("transcript", None, "missing", "truncated /zz/b-7f3b (x)"),
+        _src("milestones", "beta", "ok", "zz-stderr-7f3a"),
+        _src("archive", None, "ok", "/zz-arch-7f3a"),
+        _src("milestones", "alpha", "ok"),
+        _src("transcript", None, "missing", "truncated /zz/c-7f3c (x)"),
+    ], **changes)
+
+
+def test_actuals_sources_reduced(tmp_path):
+    """#1272 AC1: distinct (source, project, status), sorted, no detail, no unconfigured project."""
+    _, projects = _multi(tmp_path)
+    path = _write_actuals(tmp_path / "a" / "actuals.json", _actuals_with_sources())
+    doc = pf.build_document(projects, GENERATED_AT, path)
+    assert doc["actuals"]["sources"] == [
+        {"source": "archive", "project": None, "status": "ok"},
+        {"source": "milestones", "project": "alpha", "status": "ok"},
+        {"source": "milestones", "project": "beta", "status": "ok"},
+        {"source": "tracker", "project": "alpha", "status": "missing"},
+        {"source": "transcript", "project": None, "status": "missing"}]
+    assert pf._self_check(doc) is None
+
+
+def test_reduce_sources_order_within_a_source():
+    """#1272: null project first (before an empty name), then code point order, then status."""
+    rows = [_src("s", p, st) for p in ("b", "B", "", None) for st in ("ok", "missing")]
+    got = pf._reduce_sources(rows, {"b", "B", ""})
+    assert [(r["project"], r["status"]) for r in got] == [
+        (p, st) for p in (None, "", "B", "b") for st in ("missing", "ok")]
+
+
+def test_actuals_hosts_copied_and_no_private_strings(tmp_path):
+    """#1272 AC2: hosts is inputs.hosts; no archive path, detail or unconfigured project is published."""
+    _, projects = _multi(tmp_path)
+    file_doc = _actuals_with_sources(
+        inputs={"archive": "/zz-root-7f3a", "hosts": ["local", "h-zz1-7f3a", "local"], "project": None})
+    path = _write_actuals(tmp_path / "a" / "actuals.json", file_doc)
+    doc = pf.build_document(projects, GENERATED_AT, path)
+    assert doc["actuals"]["hosts"] == ["local", "h-zz1-7f3a", "local"]   # neither sorted nor deduplicated
+    needles = ["/zz-root-7f3a", _UNCONFIGURED, *(s["detail"] for s in file_doc["sources"] if s["detail"])]
+    assert len(needles) == 8
+    in_file, published = Path(path).read_text(encoding="utf-8"), pf.dumps(doc).decode("utf-8")
+    for needle in needles:
+        assert needle in in_file, needle
+        assert needle not in published, needle
+
+
+def test_actuals_empty_sources(tmp_path):
+    """#1272 AC3: a file that consulted nothing gives an empty list, not an absent key."""
+    _, projects = _multi(tmp_path)
+    path = _write_actuals(tmp_path / "a" / "actuals.json", _actuals(sources=[]))
+    top = pf.build_document(projects, GENERATED_AT, path)["actuals"]
+    assert top["sources"] == [] and top["hosts"] == ["local"]
+
+
+@pytest.mark.parametrize("state", ["missing", "8-days", "bad-sources"])
+def test_actuals_unavailable_has_no_sources_or_hosts(tmp_path, monkeypatch, state):
+    """#1272 AC4, guard: an unavailable file leaves the top level null and neither key anywhere."""
+    _, projects = _multi(tmp_path)
+    target = tmp_path / "a" / "actuals.json"
+    _make_state(monkeypatch, state, target)
+    doc = pf.build_document(projects, GENERATED_AT, str(target))
+    assert doc["actuals"] is None
+    assert _keys_named(doc, "sources") == _keys_named(doc, "hosts") == 0
+
+
+def test_ready_document_has_no_sources_or_hosts(tmp_path):
+    """#1272 AC4, guard: the document `ready` builds carries no actuals at all."""
+    _, projects = _multi(tmp_path)
+    doc, failed = pf._checked_document(projects)
+    assert failed is None
+    assert "actuals" not in doc
+    assert _keys_named(doc, "sources") == _keys_named(doc, "hosts") == 0
+
+
+KINDS_1_1 = {k: {"main": 1.0, "subagents": 0.5} for k in ("model", "tests", "ci", "devagent", "git", "agents",
+                                                           "other")}
+
+
+def test_actuals_1_1_fields_copied_unchanged(tmp_path):
+    """#1281: an actuals_version 1.1 row's time.kinds and tokens.by_model reach the slot unchanged."""
+    _, projects = _multi(tmp_path)
+    row = _slot(10.0)
+    row["time"] = {**row["time"], "kinds": KINDS_1_1}
+    row["tokens"] = {**row["tokens"], "by_model": {"m": 10.0}}
+    file_doc = _actuals(actuals_version="1.1")
+    file_doc["issues"][0]["actuals"] = row
+    path = _write_actuals(tmp_path / "a" / "actuals.json", file_doc)
+    doc = pf.build_document(projects, GENERATED_AT, path)
+    assert _slots(doc)[("alpha", "Issue-1")] == row
+    assert doc["actuals"]["actuals_version"] == "1.1"
+    assert _unavailable(doc) == []
+    assert pf._self_check(doc) is None
+    assert doc["schema_version"] == pf.SCHEMA_VERSION
+
+
+def test_actuals_1_0_file_gives_valid_portfolio_without_new_keys(tmp_path):
+    """#1281: a 1.0 file still gives a valid 1.5 document, and no slot gains kinds or by_model."""
+    _, projects = _multi(tmp_path)
+    path = _write_actuals(tmp_path / "a" / "actuals.json", _actuals())
+    doc = pf.build_document(projects, GENERATED_AT, path)
+    assert pf._self_check(doc) is None and _unavailable(doc) == []
+    filled = [v for v in _slots(doc).values() if v is not None]
+    assert len(filled) >= 3
+    for slot in filled:
+        assert "kinds" not in (slot["time"] or {}) and "by_model" not in (slot["tokens"] or {})
 
 
 UNAVAILABLE = "actuals are empty"
 
 
-@pytest.mark.parametrize("state, message", [
-    ("missing", "{path} does not exist; actuals are empty; run /devagent:actuals"),
-    ("directory", "{path} could not be read: "),
-    ("torn", "{path} could not be read: "),
-    ("null", "{path} is not a usable actuals document: not a JSON object; actuals are empty; "
-             "run /devagent:actuals"),
-    ("major-2", "{path} is not a usable actuals document: actuals_version 2.0 is not major 1; "
-                "actuals are empty; run /devagent:actuals"),
-    ("newer-minor", "{path} is not a usable actuals document: actuals_version 1.1 is newer than this "
-                    "reader (1.0); actuals are empty; run /devagent:actuals"),
-    ("bad-slot", "{path} is not a usable actuals document: issues[1].actuals.tokens.total: expected number, "
-                 "got string; actuals are empty; run /devagent:actuals"),
-    ("one-project", "{path} is not a usable actuals document: inputs.project is 'alpha': a one-project "
-                    "document; actuals are empty; run /devagent:actuals"),
-    ("8-days", "{path} was generated at 2026-10-28T23:59:59Z, more than 7 days before this document; "
-               "actuals are empty; run /devagent:actuals"),
-])
-def test_actuals_unavailable_states(tmp_path, monkeypatch, capsys, state, message):
-    _, projects = _multi(tmp_path)
-    target = tmp_path / "a" / "actuals.json"
+_UNUSABLE = "actuals.json is not a usable actuals document: {}; actuals are empty; run /devagent:actuals"
+_UNREADABLE = "actuals.json could not be read: {}; actuals are empty"
+_PERMISSION = _UNREADABLE.format("PermissionError: Permission denied")
+_NOT_REGULAR = _UNREADABLE.format("not a regular file")
+# (state, cause, message). A message ending ": " is a prefix: the rest is
+# toolchain text (a JSON or codec error) and must end "; actuals are empty".
+# #1271: expected strings are hand literals, never built from pf.ACTUALS_*.
+UNAVAILABLE_STATES = [
+    ("missing", "missing", "actuals.json does not exist; actuals are empty; run /devagent:actuals"),
+    ("directory", "unreadable", _NOT_REGULAR),
+    ("torn", "unreadable", "actuals.json could not be read: "),
+    ("null", "unusable", _UNUSABLE.format("not a JSON object")),
+    ("major-2", "unusable", _UNUSABLE.format("actuals_version 2.0 is not major 1")),
+    ("newer-minor", "unusable", _UNUSABLE.format("actuals_version 1.2 is newer than this reader (1.1)")),
+    ("bad-slot", "unusable", _UNUSABLE.format("issues[1].actuals.tokens.total: expected number, got string")),
+    ("one-project", "unusable", _UNUSABLE.format("inputs.project is 'alpha': a one-project document")),
+    ("bad-sources", "unusable", _UNUSABLE.format("sources[0]: missing status")),
+    ("bad-hosts", "unusable", _UNUSABLE.format("inputs.hosts is not a list of strings")),
+    ("8-days", "stale", "actuals.json was generated at 2026-10-28T23:59:59Z, more than 7 days before this "
+                        "document; actuals are empty; run /devagent:actuals"),
+    ("stat-denied", "unreadable", _PERMISSION),
+    ("read-oserror", "unreadable", _PERMISSION),
+    ("non-utf8", "unreadable", "actuals.json could not be read: "),
+    ("duplicate-key", "unreadable", _UNREADABLE.format("duplicate key 'a'")),
+    pytest.param("fifo", "unreadable", _NOT_REGULAR,
+                 marks=pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no os.mkfifo on this host")),
+    ("dangling-symlink", "unreadable", _NOT_REGULAR),
+]
+
+
+def _unavailable_causes(doc):
+    return [r.get("cause", "<absent>") for r in doc["parse_report"] if r["kind"] == "actuals_unavailable"]
+
+
+def _fail_read(monkeypatch, target):
+    """pathlib.Path.read_bytes raises PermissionError for this one path (after a stat that succeeds)."""
+    deny = os.path.normcase(os.path.abspath(str(target)))
+    real = Path.read_bytes
+
+    def fake(self):
+        if os.path.normcase(os.path.abspath(os.fspath(self))) == deny:
+            raise PermissionError(13, "Permission denied", os.fspath(self))
+        return real(self)
+    monkeypatch.setattr(Path, "read_bytes", fake)
+
+
+def _make_state(monkeypatch, state, target):
     bad = _actuals()
     bad["issues"][1]["actuals"]["tokens"]["total"] = "30"
-    body = {"directory": None, "torn": '{"actuals_version": "1.0", ', "null": "null",
-            "major-2": _actuals(actuals_version="2.0"), "newer-minor": _actuals(actuals_version="1.1"),
+    body = {"torn": '{"actuals_version": "1.0", ', "null": "null",
+            "major-2": _actuals(actuals_version="2.0"), "newer-minor": _actuals(actuals_version="1.2"),
             "bad-slot": bad, "one-project": _actuals(inputs={"archive": None, "hosts": [], "project": "alpha"}),
-            "8-days": _actuals(at="2026-10-28T23:59:59Z")}
+            "bad-sources": _actuals(sources=[{"source": "archive", "project": None}]),
+            "bad-hosts": _actuals(inputs={"archive": None, "hosts": "local", "project": None}),
+            "8-days": _actuals(at="2026-10-28T23:59:59Z"), "duplicate-key": '{"a": 1, "a": 2}'}
     if state == "directory":
         target.mkdir(parents=True)
+    elif state == "fifo":
+        target.parent.mkdir(parents=True)
+        os.mkfifo(target)
+    elif state == "dangling-symlink":
+        target.parent.mkdir(parents=True)
+        try:
+            target.symlink_to(target.parent / "nowhere.json")
+        except OSError as e:
+            pytest.skip(f"cannot make a symlink here: {e}")
+    elif state == "non-utf8":
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b"\xff")
+    elif state in ("stat-denied", "read-oserror"):
+        _write_actuals(target, _actuals())   # readable content; the OS error must still win
+        (_deny if state == "stat-denied" else _fail_read)(monkeypatch, target)
     elif state != "missing":
         _write_actuals(target, body[state])
+
+
+@pytest.mark.parametrize("state, cause, message", UNAVAILABLE_STATES,
+                         ids=[(r.values if hasattr(r, "values") else r)[0] for r in UNAVAILABLE_STATES])
+def test_actuals_unavailable_states(tmp_path, monkeypatch, capsys, state, cause, message):
+    _, projects = _multi(tmp_path)
+    target = tmp_path / "a" / "actuals.json"
+    _make_state(monkeypatch, state, target)
     path = str(target)
     doc = pf.build_document(projects, GENERATED_AT, path)
     assert all(v is None for v in _slots(doc).values()) and len(_slots(doc)) == 16
     assert all(p["actuals"] is None for p in doc["projects"]) and doc["actuals"] is None
     got = _unavailable(doc)
     assert [p for p, _, _ in got] == CONFIG_ORDER   # one per project, in config order
-    expected = message.format(path=path)
+    assert _unavailable_causes(doc) == [cause] * len(CONFIG_ORDER)
     for _, line, text in got:
         assert line is None
-        assert text == expected if not expected.endswith(": ") else (
-            text.startswith(expected) and text.endswith("; actuals are empty") and "\n" not in text)
+        if message.endswith(": "):
+            assert text.startswith(message) and text.endswith("; actuals are empty") and "\n" not in text, text
+            detail = text[len(message):]
+            assert not detail.startswith(("JSONDecodeError:", "UnicodeDecodeError:", "DocumentError")), text
+        else:
+            assert text == message
+        assert path not in text and str(target.parent) not in text and str(tmp_path) not in text
     assert pf._self_check(doc) is None
     root = tmp_path / "multi"
     _manifest(monkeypatch, [(n, str(root / n)) for n in ("alpha", "beta")], actuals=path)
     out = tmp_path / "out" / "p.json"
     assert pf.main(["build", "--out", str(out)]) == pf.EXIT_OK
     capsys.readouterr()
+
+
+def test_actuals_causes_cover_every_branch():
+    """B6: the causes the state rows expect are exactly pf.ACTUALS_CAUSES."""
+    rows = [r.values if hasattr(r, "values") else r for r in UNAVAILABLE_STATES]
+    assert {cause for _, cause, _ in rows} == set(pf.ACTUALS_CAUSES)
+
+
+def test_actuals_no_cause_when_available_or_not_wired(tmp_path):
+    """AC2: a usable file, or no actuals at all (ready), gives no cause anywhere."""
+    _, projects = _multi(tmp_path)
+    path = _write_actuals(tmp_path / "a" / "actuals.json", _actuals())
+    for doc in (pf.build_document(projects, GENERATED_AT, path),
+                pf.build_document(projects, GENERATED_AT, None)):
+        assert len(doc["parse_report"]) >= 10   # a thinned fixture must fail, not pass vacuously
+        assert _keys_named(doc["parse_report"], "cause") == 0
+        assert pf._self_check(doc) is None
+
+
+def test_actuals_cause_only_on_actuals_entries(tmp_path):
+    """AC3: in a mixed report only actuals_unavailable carries cause."""
+    _, projects = _multi(tmp_path)
+    doc = pf.build_document(projects, GENERATED_AT, str(tmp_path / "a" / "actuals.json"))
+    report = doc["parse_report"]
+    others = [r for r in report if r["kind"] != "actuals_unavailable"]
+    assert len({r["kind"] for r in others}) >= 5
+    assert not any("cause" in r for r in others)
+    assert _unavailable_causes(doc) == ["missing"] * len(CONFIG_ORDER)
+
+
+def test_actuals_unchained_document_error_names_no_path(tmp_path, monkeypatch):
+    """Review: a DocumentError with no __cause__ (read_document always chains today)
+    still gives an unreadable cause and a path-free message."""
+    _, projects = _multi(tmp_path)
+    path = _write_actuals(tmp_path / "a" / "actuals.json", _actuals())
+
+    def unchained(p):
+        raise pf.pc.DocumentError(f"cannot read {p}: boom")
+    monkeypatch.setattr(pf.pc, "read_document", unchained)
+    doc = pf.build_document(projects, GENERATED_AT, path)
+    assert _unavailable_causes(doc) == ["unreadable"] * len(CONFIG_ORDER)
+    assert {t for _, _, t in _unavailable(doc)} == {"actuals.json could not be read: DocumentError; actuals are empty"}
 
 
 @pytest.mark.parametrize("at", ["2026-10-30T00:00:00Z", "2026-11-06T01:00:00Z"], ids=["7-days", "future-1h"])
@@ -2499,9 +3006,11 @@ def test_actuals_with_a_lone_surrogate_is_unusable_not_a_crash(tmp_path, monkeyp
     assert pf.main(["build", "--out", str(out)]) == pf.EXIT_OK
     capsys.readouterr()
     doc = json.loads(out.read_bytes().decode("utf-8"))
-    assert _unavailable(doc) == [("alpha", None, f"{path} is not a usable actuals document: a string is not "
+    assert _unavailable(doc) == [("alpha", None, "actuals.json is not a usable actuals document: a string is not "
                                                  "valid UTF-8 (a lone surrogate); actuals are empty; run "
                                                  "/devagent:actuals")]
+    assert _unavailable_causes(doc) == ["unusable"]
+    assert str(path) not in _unavailable(doc)[0][2]
     assert doc["actuals"] is None
 
 

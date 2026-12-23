@@ -64,8 +64,8 @@
 #    source_dir — active_tree_resolve, the #571 contract commit.sh, ship.sh,
 #    run-suite.sh and preship-evidence.sh all share. A recorded tree that is a
 #    separate clone is measured INSTEAD of source_dir (source_dir's own state
-#    is then out of scope here, and cleanup.sh's base-branch restore of
-#    source_dir is pre-existing, tier-independent behaviour); a recorded tree
+#    is then out of scope here, and cleanup.sh leaves source_dir as it is for
+#    an issue with a recorded worktree, #944); a recorded tree
 #    that is a LINKED worktree sits on its issue branch by construction, so it
 #    is `indeterminate` with a remedy that fits (below), never `clean`.
 #  * A checklist with NO `Template:` header (pre-#537) reads as not-oneshot:
@@ -227,7 +227,7 @@ if [ "$branch" != "$base_branch" ]; then
     if [ -n "$git_dir" ] && [ "$git_dir" != "$common_dir" ]; then
         indeterminate "$basis" "$branch" "$tree" "the recorded worktree '$tree' is a LINKED git worktree on '$branch', not the base branch '$base_branch'. The base branch is held by the main checkout, so it cannot be checked out here; a linked worktree is the standard tier's branch-step artifact, and a one-shot has no branch step. If '$branch' carries this issue's work the issue is not a one-shot: bash $DEVAGENT_ROOT/scripts/revise.sh $project $issue_label --retier standard. If it carries none, remove the worktree ($DEVAGENT_GIT -C '$tree' worktree remove .) and record the decision in $ack, then re-run"
     fi
-    indeterminate "$basis" "$branch" "$tree" "the source tree is on '$branch', not the base branch '$base_branch' — routine (a sibling issue's branch is checked out; cleanup restores the base only after this gate), but published state cannot be judged from here. Remedy: git -C '$tree' checkout '$base_branch' (stash or commit anything you want to keep first), then re-run"
+    indeterminate "$basis" "$branch" "$tree" "the source tree is on '$branch', not the base branch '$base_branch' — routine (a sibling issue's branch is checked out; cleanup restores the base only after this gate, and only for an issue with no recorded worktree), but published state cannot be judged from here. Remedy: git -C '$tree' checkout '$base_branch' (stash or commit anything you want to keep first), then re-run"
 fi
 
 # The commits half: the SHARED three-verdict contract, called unchanged. Its

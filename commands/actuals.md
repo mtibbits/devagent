@@ -55,10 +55,11 @@ and stop.
 - **`--stdout`** prints the document instead of writing it.
 - **`--if-stale`** is cleanup's call: it does nothing (exit 0, no output, no
   milestones call) while `<devagent_home>/actuals.json` is a usable document
-  younger than `[archive].actuals_max_age_hours` (default 24), and rebuilds it
-  otherwise: missing, unreadable, not an actuals document, a one-project
-  document, or dated in the future. It takes no `--out`, `--stdout` or
-  `--project`.
+  written by this `actuals_version` and younger than
+  `[archive].actuals_max_age_hours` (default 24), and rebuilds it otherwise:
+  missing, unreadable, not an actuals document, a one-project document, dated
+  in the future, or written by an older `actuals_version` (#1281). It takes
+  no `--out`, `--stdout` or `--project`.
 
 Flags take `--flag value` or `--flag=value`. An empty value, an unknown flag
 or a positional argument is a usage error.
@@ -72,7 +73,7 @@ unchanged inputs differ only in `generated_at`. UTF-8, LF, 2-space indent.
 
 ```json
 {
-  "actuals_version": "1.0",
+  "actuals_version": "1.1",
   "generated_at": "2026-11-23T06:20:00Z",
   "inputs": {"archive": "/home/me/private/claude-transcripts", "hosts": ["laptop", "local"], "project": null},
   "issues": [
@@ -80,8 +81,13 @@ unchanged inputs differ only in `generated_at`. UTF-8, LF, 2-space indent.
       "milestones": [{"at": "2026-11-01T14:02:11Z", "event": "opened", "source": "https://github.com/acme/alpha/issues/4"}],
       "sessions": [{"cwd_slug": "-work-alpha", "host": "laptop", "session": "0b7c2f1e-…"}],
       "time": {"agent_busy_s": 5400.0, "agent_wall_s": 4980.5, "fallback_events": 0,
-               "operator_events": 12, "operator_s": 610.0, "returns_after_absence": 2},
+               "operator_events": 12, "operator_s": 610.0, "returns_after_absence": 2,
+               "kinds": {"agents": {"main": 0.0, "subagents": 0.0}, "ci": {"main": 0.0, "subagents": 0.0},
+                         "devagent": {"main": 300.0, "subagents": 0.0}, "git": {"main": 100.0, "subagents": 0.0},
+                         "model": {"main": 3000.0, "subagents": 900.0}, "other": {"main": 500.0, "subagents": 0.0},
+                         "tests": {"main": 600.0, "subagents": 0.0}}},
       "tokens": {"main": 1700000.0, "subagents": 329120.0, "total": 2029120.0,
+                 "by_model": {"claude-opus-5-5": 2029120.0},
                  "raw": [{"cache_read": 15800000, "cache_write_1h": 120000, "cache_write_5m": 0,
                           "input": 3120, "model": "claude-opus-5-5", "output": 41200}]}}}
   ],
@@ -99,14 +105,33 @@ unchanged inputs differ only in `generated_at`. UTF-8, LF, 2-space indent.
   `message.model`, main and subagent calls together; weighted, they sum to
   `total` to rounding. A call with no model is `(unknown)`; a model whose
   counts are all zero has no entry.
+- **`tokens.by_model`** (issue rows only, since 1.1, #1281): each `raw` row's
+  model to that row's weighted total, rounded to 2 decimals; the values sum to
+  `total` to rounding. One set of weights serves every model, so a model's
+  share is a share of weighted tokens, not of cost. Overhead and unassigned
+  rows have no `by_model`.
 - **`time`** is cost-report's `--time` figures in seconds, under `time_rule`.
+- **`time.kinds`** (issue rows only, since 1.1, #1281): cost-report's
+  `--time` busy seconds per kind (`busy_by_kind_s`, #1167), as kind →
+  `{"main": s, "subagents": s}`, values unchanged. Every kind cost-report
+  defines is present (0 when none) and together they sum to `agent_busy_s` to
+  rounding. The kind set follows cost-report's `KINDS` and is open: a reader
+  ignores a kind it does not know, and adding a kind needs no schema change and
+  no `actuals_version` minor. The `devagent`/`other` split is
+  version-dependent: `devagent` is matched against the running plugin's
+  `scripts/` tree, so rebuilding over old transcripts after a script is renamed
+  or removed moves its waits to `other`.
+- **Absent means not measured.** A file below `actuals_version` 1.1 has no
+  `kinds` or `by_model`; a reader treats their absence as not measured,
+  never as 0.
 - **`sessions`** name where each figure came from: the archive host (`local`
   for a live dir), the transcript dir and the session id.
 - **`milestones`** are milestones.sh's rows, `at`, `event` and `source` only,
   in its order.
 
 Empty forms. An issue with milestones but no transcript calls has
-`"sessions": [], "time": null, "tokens": null`. An issue with calls but no
+`"sessions": [], "time": null, "tokens": null` (so no `kinds` or `by_model`
+either). An issue with calls but no
 milestones has `"milestones": []`. **`"milestones": null` means the project's
 milestones run failed outright** (it exited non-zero or printed no whole JSON
 Lines): not known, which is not the same as no events. A run that completed
@@ -132,15 +157,24 @@ reconciliation.
 
 `sources` has one row per source consulted, `ok` or `missing`, with a detail:
 
-| `source` | Rows |
+<!-- editor: tests/test_portfolio.py::test_doc_lists_every_source_label checks the
+     first column between these markers. -->
+<!-- actuals-sources:start -->
+| Source | Rows |
 |---|---|
 | `archive` | The archive read (`ok`, its dir) or why none was (`missing`: no `[archive].transcripts_dir`, a refused `[archive]` table, an unreadable dir). |
 | `live` | The live transcript root, without `--archive` only. |
 | `transcript` | One `missing` row per transcript file skipped or truncated, and per unreadable archive host dir; the rest is still read. |
 | `milestones` | One per project: `ok`, or `missing` as `exit <N>: <last stderr line>` (or `output is not whole JSON Lines`). Each stderr line of a successful run adds an `ok` row with that line. |
 | `tracker`, `fork tracker`, `mr`, `fork mr` | milestones.sh's own `missing` header entries, detail verbatim, per project. |
+<!-- actuals-sources:end -->
 
 A missing source is a row, never a failure.
+
+The portfolio document carries these rows without their detail, one per distinct
+`source`, `project` and `status`, and `inputs.hosts` beside them. A row that
+names a project not in that document is dropped
+([`docs/portfolio-schema.md`](../docs/portfolio-schema.md), "Actuals").
 
 ## Exit status
 
@@ -179,6 +213,12 @@ set it only after every install that reads the config is upgraded.
 ## Versions
 
 `actuals_version` is the file's own MAJOR.MINOR, under the version rules of
-`docs/portfolio-schema.md`. The portfolio reads minors up to its own (`1.0`);
+`docs/portfolio-schema.md`. The portfolio reads minors up to its own (`1.1`);
 a newer minor, or another major, makes the file unusable until the plugin is
-upgraded. A new `actuals_version` minor ships with a portfolio schema minor.
+upgraded. A new `actuals_version` minor ships with a portfolio schema minor:
+`1.1` (#1281, `time.kinds` and `tokens.by_model`) with schema 1.5.
+
+A plugin older than 1.1 treats a 1.1 file as unusable, and `--if-stale`
+rebuilds a file below its own minor however fresh. So two installs on
+different releases that share one `devagent_home` each rebuild the other's
+file on every close: accepted, since that deployment is rare; upgrade both.

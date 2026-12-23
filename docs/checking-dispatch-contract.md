@@ -21,8 +21,19 @@ Per-step deltas each wrapper supplies (nothing else varies):
 | `<SKILL>` | rc-2 fork-prompt skill — `core-improve` / `core-redmr` / `core-preship` |
 | `<INPUTS>` | rung-3 path-packaging list (the artifacts the prompt names) |
 | `<TEMPLATE-RES>` | rung-3 self-resolution clause (potholes / `redteam_mr` / none) |
-| `<CLASS>` | rung-6 `dispatch-lint` class flag (`--class redmr` / `--class preship` / none — improve is not a verdict class) |
+| `<CLASS>` | rung-6 `dispatch-lint` class flag (`--class improve --kind <kind>`, with `--prev` for a re-check / `--class redmr --kind <kind>`, with `--prev` for a re-check / `--class preship`) |
 | `<REJECT-SLUG>` | rung-6 rejected-artifact filename slug (`improve` / `redmr` / `preship`) |
+
+**Runs and re-checks (improve and redmr, spec §5.2).** A run is one checker report
+adopted and recorded with `checklist-round.sh … record`; a reject, a crash and
+a failed tier dispatch before its retry are not runs. A re-check is the
+dispatch after a tripped run: the prompt carries `mode: recheck`, and the
+checker reads the fixed plan against the previous run's report and that run's
+saved plan, and reports a ledger of the previous bugs (spec §5.2). Redmr's
+re-check reads the fix range against the previous report and ledgers its
+BLOCKING, MAJOR and UNCLASSIFIED findings; its loop is docs/fix-recheck-rounds.md.
+In a wave, redmr's re-check is also the forced re-check after a committed joint
+pass (docs/fix-recheck-rounds.md, The wave).
 
 ## Dispatch contract
 
@@ -85,7 +96,11 @@ Per-step deltas each wrapper supplies (nothing else varies):
    the change, prior findings, or summaries into the prompt — deriving
    everything from disk is exactly what the dispatch exists to enforce (a
    stranded fix, a report/branch divergence, or re-imported author bias is what
-   it catches).
+   it catches). A re-check names the previous report and the saved plan as
+   paths and pastes neither. A redmr re-check names the previous report and
+   the fix range `<prev_head>..HEAD` the same way. A delta preship (a project
+   with `[project.<name>.preship] delta = true`) names `.preship-delta` and
+   the bound report as paths and pastes neither.
 
 4. **Mandatory artifact header.** First lines: `context: subagent` (always —
    a fork IS a subagent context; `context: inline` only on the degraded path
@@ -111,12 +126,16 @@ Per-step deltas each wrapper supplies (nothing else varies):
 6. **Report validation — retry-then-stuck (#360).** When this ran DISPATCHED,
    validate before adopting — run
    `bash "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch-lint.sh" "<artifact>" subagent`,
-   appending `<CLASS>` when this step is a verdict class.
+   appending `<CLASS>` whenever this step's delta names one.
    On FAIL (a garbled / no-tool-use report — the #117/#122/#76/#315 misfire
    class): archive the reject to
    `<issue-dir>/analysis/rejected/<date>-<REJECT-SLUG>-attempt<N>.md`,
    re-dispatch ONCE with an explicit "your previous response did no work —
    actually do the work with tools" nudge, and if it FAILs again mark the step
    `[!]` with the lint reason. Never adopt a garbled report as a verdict (the
-   #315 lesson). Inline runs skip the lint (the operator sees the artifact
-   directly).
+   #315 lesson). A lint reject and its re-dispatch are not a run (spec §5.2)
+   and record nothing. Lint exit 2 is a usage error: stop and show stderr,
+   with no archive, no re-dispatch and no `[!]`. Inline runs skip the lint
+   (the operator sees the artifact directly), except a step whose `<CLASS>`
+   delta lints its inline reports (improve, redmr), which runs it with
+   `inline` as the context.

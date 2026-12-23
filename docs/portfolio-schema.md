@@ -1,4 +1,4 @@
-# Portfolio document schema (v1.4)
+# Portfolio document schema (v1.7)
 
 The portfolio document is one generated JSON file that describes every
 configured project: its WBS nodes, the issues those nodes name, and a
@@ -109,6 +109,9 @@ declaring its properties.
 - `1.3` (#735): defines the `projects[].issues[].actuals` slot and adds the
   optional `projects[].actuals` and top-level `actuals` objects.
 - `1.4` (#963): adds optional `projects[].issues[].parked` and `projects[].issues[].stuck.kind`, and version rule 7.
+- `1.5` (#1281): adds optional `projects[].issues[].actuals.time.kinds` and `projects[].issues[].actuals.tokens.by_model`.
+- `1.6` (#1271): adds optional `parse_report[].cause`, set on `actuals_unavailable` entries only; from 1.6 their message names neither the actuals file's path nor the devagent home.
+- `1.7` (#1272): adds optional `actuals.sources` and `actuals.hosts`.
 
 ## Field reference
 
@@ -287,17 +290,80 @@ both "pending" and "remaining" views without guessing.
 
 Three optional fields carry `<devagent_home>/actuals.json`, the per-issue
 actuals document `scripts/actuals.sh` builds (`commands/actuals.md`). The
-producer copies the file's objects unchanged and never computes a figure. Each
-is null when the file is missing, unreadable, not a usable actuals document, or
-more than 7 days older than this document; an `actuals_unavailable` report
-entry per project then says which. All three are absent when the producer was
-not given the file (`portfolio.sh ready` builds without it). A slot whose
-issue the file has no row for is null too.
+producer computes no figure. It copies the file's objects unchanged, except its
+`sources` rows, which it reduces (below); it copies neither the rows' `detail`
+nor `inputs.archive`. Each of the three fields is null when the file is
+missing, unreadable, not a usable actuals document, or more than 7 days older
+than this document; an `actuals_unavailable` report entry per project then says
+which, in its `cause` field from 1.6 (below). All three are absent when the
+producer was not given the file (`portfolio.sh ready` builds without it). A slot
+whose issue the file has no row for is null too.
 
 The file has its own `actuals_version` (MAJOR.MINOR, under the version rules
-above). This reader takes minors up to its own (`1.0`); a newer minor is an
+above). This reader takes minors up to its own (`1.1`); a newer minor is an
 unusable file, not one read with fields ignored. An `actuals_version` minor
 ships with a portfolio schema minor.
+
+**Why actuals are unavailable: `cause`** (1.6, #1271). From schema 1.6 each
+`actuals_unavailable` entry carries `cause`, the field a consumer should read to
+learn why. The producer sets it in the same branch that picks the message, so
+the two never disagree. It is a string, not an enum: a later minor may add a
+value, and a reader that meets a value it does not know treats the actuals as
+unavailable for an unstated reason. Changing what an existing value means is a
+major change. Below 1.6 no entry carries it.
+
+<!-- editor: tests/test_portfolio.py::test_doc_lists_every_cause requires the
+     rows between these markers to equal ACTUALS_CAUSES in scripts/lib/portfolio.py,
+     in order. -->
+<!-- actuals-causes:start -->
+| Cause | Condition |
+|---|---|
+| `missing` | The file does not exist. |
+| `unreadable` | The path is not a regular file (a directory, a FIFO, a dangling symlink), an OS error stops the read, or the bytes are not strict UTF-8 JSON: invalid UTF-8 or a BOM, a syntax error, a duplicate key, NaN or Infinity (or a number that overflows to it), or nesting too deep to parse. A torn or half-written file is `unreadable`, not `unusable`. |
+| `unusable` | The file is strict JSON but not a usable actuals document (the first reason is in the message), including a newer `actuals_version` minor and a one-project document. |
+| `stale` | The file was generated more than 7 days before this document. |
+<!-- actuals-causes:end -->
+
+From 1.6 the message names neither the actuals file's path nor the devagent
+home, in its lead or its detail, and that does not change; below 1.6 it begins
+with the file's absolute path. A detail may still quote the file's own content,
+such as a repeated `unassigned` row's `cwd`. The rest of the message's wording
+is not a contract and may change in any release.
+
+**What the build read: `sources` and `hosts`** (1.7, #1272). From schema 1.7 a
+top-level `actuals` object also carries `sources`, one row per distinct
+(source, project, status) in the file, and `hosts`, the file's `inputs.hosts`.
+
+<!-- editor: tests/test_portfolio.py::test_doc_lists_every_source_label requires
+     the first column between these markers to name exactly the labels that
+     scripts/lib/actuals.py and scripts/lib/milestones.py can write. -->
+<!-- actuals-sources:start -->
+| Source | `project` | What a row says |
+|---|---|---|
+| `archive` | null | `ok`: the transcript archive was read. `missing`: it was not. |
+| `live` | null | `ok`: the building machine's live transcript dir was read. `missing`: it was not. |
+| `transcript` | null | Only ever `missing`: at least one transcript file or archive host dir was skipped or cut short; any others were still read. It does not say how many. |
+| `milestones` | set | `ok`: the project's milestones run completed. `missing`: it did not, and the project's `milestones` slots are null. |
+| `tracker`, `fork tracker`, `mr`, `fork mr` | set | Only ever `missing`: the project's milestones run could not read that source. |
+<!-- actuals-sources:end -->
+
+How to read the rows:
+- With an `ok` `milestones` row for a project, no `tracker`, `fork tracker`,
+  `mr` or `fork mr` row means that the run reported no problem with that source.
+  With a `missing` `milestones` row, the state of those four is not known.
+- No row does not prove that a source was read. These leave no row: `fork
+  tracker` and `fork mr` when the project has no fork tracker; `mr` when it has
+  no origin tracker; `mr` or `fork mr` when no issue of its tracker was in
+  scope; and `live` when the file was built with `actuals.sh --archive`.
+- A project with no row at all had no milestones run in that build.
+- The rows cannot tell an outage from a standing gap (a source that is not
+  configured, say): the reason is in `detail`, which is not copied because it
+  can hold paths and error text.
+- `hosts` is copied unchanged (`actuals.sh` writes it sorted). `local` is the
+  building machine's live dir, but an archive partition can have that name too.
+  The building machine can also be listed under its own partition's name, when
+  that partition holds transcripts that are no longer live, so the number of
+  entries is not a number of machines.
 
 Shared shapes, at each place they appear (`<P>` is the path of the holder):
 - **Tokens** (`<P>.tokens`, object\|null): `main`, `subagents` and `total`
@@ -305,20 +371,35 @@ Shared shapes, at each place they appear (`<P>` is the path of the holder):
   `total` = `main` + `subagents`, the headline) and `raw`, one object per
   `message.model` sorted by model, with integer ≥ 0 counts `input`,
   `cache_read`, `cache_write_5m`, `cache_write_1h` and `output` (`(unknown)`
-  when a call named no model). Null when no call was charged.
+  when a call named no model). Null when no call was charged. An issue slot's
+  Tokens may also carry `by_model` (1.5, #1281); overhead and unassigned
+  Tokens do not.
 - **Session** (`<P>.sessions[]`): `host` (the archive partition, `local` for a
   live dir), `cwd_slug` (the transcript dir name) and `session`, all strings.
 
+Since schema 1.5 (#1281, `actuals_version` 1.1) an issue slot may carry
+`time.kinds` and `tokens.by_model` (rows below; absent, even in a 1.5
+document, when copied from an older actuals file). The `kinds`
+`devagent`/`other` split is version-dependent (`devagent` is matched against
+the running plugin's `scripts/` tree, so a rebuild over old transcripts after
+a script is renamed or removed moves its waits to `other`).
+
 | Path | Type | Req | Meaning |
 |---|---|---|---|
-| `projects[].issues[].actuals.milestones` | array\|null | req | Dated events in the milestones report's order. Null when that project's milestones run failed outright: not the same as `[]`, no events. A run that completed with one of its own sources missing (a tracker outage) still gives an array of the events it read; `actuals.json`'s `sources` rows name the missing source. |
+| `projects[].issues[].actuals.milestones` | array\|null | req | Dated events in the milestones report's order. Null when that project's milestones run failed outright: not the same as `[]`, no events. A run that completed with one of its own sources missing (a tracker outage) still gives an array of the events it read; from 1.7 the top-level `actuals.sources` has a `missing` row for that source and project. |
 | `projects[].issues[].actuals.milestones[]` | object | — | One event. |
 | `projects[].issues[].actuals.milestones[].at` | string | req | The event time as its source wrote it. |
 | `projects[].issues[].actuals.milestones[].event` | string | req | The milestones vocabulary (`opened`, `step_done`, `mr_merged`, ...). A plain string: the vocabulary can grow. |
 | `projects[].issues[].actuals.milestones[].source` | string | req | Where it was read, as milestones.sh reports it: the issue's tracker URL, the MR's URL (its ref when the backend gives none), or the checklist line as `<issue-dir>/checklist.md:<line>`. |
 | `projects[].issues[].actuals.sessions` | array | req | The sessions the figures came from; `[]` when none. |
 | `projects[].issues[].actuals.time` | object\|null | req | Seconds under `actuals.json`'s `time_rule` (read it there; the portfolio does not copy it): `agent_busy_s`, `agent_wall_s` (the headline), `operator_s` (numbers ≥ 0), and the integer counts `operator_events`, `returns_after_absence`, `fallback_events`. Null when the issue has no transcript calls. |
-| `projects[].issues[].actuals.tokens` | Tokens | req | The issue's token cost. |
+| `projects[].issues[].actuals.time.kinds` | object | opt | Added in 1.5 (#1281): busy seconds per kind of `cost-report --time` (#1167), one key per kind cost-report defines (`model`, `tests`, `ci`, `devagent`, `git`, `agents`, `other`), each present and 0 when none. The set is open: a reader ignores a kind name it does not know. Absent in a slot copied from an actuals file below `actuals_version` 1.1: not measured, never 0. |
+| `projects[].issues[].actuals.time.kinds{}` | object | — | One kind: its busy seconds in the main session and in subagents, values unchanged from cost-report's `busy_by_kind_s`. |
+| `projects[].issues[].actuals.time.kinds{}.main` | number ≥ 0 | req | Seconds in the main session. |
+| `projects[].issues[].actuals.time.kinds{}.subagents` | number ≥ 0 | req | Seconds in subagents. |
+| `projects[].issues[].actuals.tokens` | Tokens | req | The issue's token cost; an issue slot's Tokens may also carry `by_model`. |
+| `projects[].issues[].actuals.tokens.by_model` | object | opt | Added in 1.5 (#1281), issue slots only: each `raw` row's model to that row's weighted total (cost-report's weights, the same for every model: a share of weighted tokens, not of cost). Sums to `total` to rounding. Absent in a slot copied from an actuals file below `actuals_version` 1.1: not measured, never 0. |
+| `projects[].issues[].actuals.tokens.by_model{}` | number ≥ 0 | — | One model's weighted tokens, rounded to 2 decimals. |
 | `projects[].actuals.overhead` | object\|null | req | Calls with no issue that the cost report placed on this project; null when none. |
 | `projects[].actuals.overhead.rules` | object | req | Calls placed per rule: `projects[].actuals.overhead.rules.hint` (a session hint naming the project) and `projects[].actuals.overhead.rules.cwd` (the call's working directory under one of its dirs), integers ≥ 0. |
 | `projects[].actuals.overhead.sessions` | array | req | Sessions. |
@@ -330,6 +411,13 @@ Shared shapes, at each place they appear (`<P>` is the path of the holder):
 | `actuals.unassigned[].cwd` | string | req | The normalised working directory; `(no cwd)` when none was recorded. |
 | `actuals.unassigned[].sessions` | array | req | Sessions. |
 | `actuals.unassigned[].tokens` | Tokens | req | The row's token cost. |
+| `actuals.sources` | array | opt | Added in 1.7 (#1272); written whenever `actuals` is an object, from 1.7. What the actuals build consulted: the file's `sources` rows reduced to their distinct (source, project, status), without `detail`, sorted by source, then project (null first), then status. A row naming a project not in `projects[]` is dropped; a row with a null project is always kept. `[]` when no row is left. |
+| `actuals.sources[]` | object | — | One distinct row. |
+| `actuals.sources[].source` | string | req | The source's label. An open string: a later build may add one, so ignore a label you do not know. |
+| `actuals.sources[].project` | string\|null | req | The project the row is about; null when it is about the whole build. |
+| `actuals.sources[].status` | string | req | `ok` or `missing`; closed (a third value is a major change). `ok`: the source was read. `missing`: it was not, or for `transcript` not fully. |
+| `actuals.hosts` | array | opt | Added in 1.7 (#1272); written whenever `actuals` is an object, from 1.7. The file's `inputs.hosts`: each host of which at least one transcript dir was opened, whether or not a transcript in it could be read. |
+| `actuals.hosts[]` | string | — | One host name: an archive partition, or `local` for the building machine's live dir. |
 
 | Shape | Paths |
 |---|---|
@@ -359,14 +447,21 @@ milestones source was missing and that no transcript call was charged to.
   ],
   "time": {
     "agent_busy_s": 5400.0, "agent_wall_s": 4980.5, "fallback_events": 0,
-    "operator_events": 12, "operator_s": 610.0, "returns_after_absence": 2
+    "operator_events": 12, "operator_s": 610.0, "returns_after_absence": 2,
+    "kinds": {
+      "agents": {"main": 0.0, "subagents": 0.0}, "ci": {"main": 0.0, "subagents": 0.0},
+      "devagent": {"main": 300.0, "subagents": 0.0}, "git": {"main": 100.0, "subagents": 0.0},
+      "model": {"main": 3000.0, "subagents": 900.0}, "other": {"main": 500.0, "subagents": 0.0},
+      "tests": {"main": 600.0, "subagents": 0.0}
+    }
   },
   "tokens": {
     "main": 1700000.0, "subagents": 329120.0, "total": 2029120.0,
     "raw": [
       {"cache_read": 15800000, "cache_write_1h": 120000, "cache_write_5m": 0,
        "input": 3120, "model": "claude-opus-5-5", "output": 41200}
-    ]
+    ],
+    "by_model": {"claude-opus-5-5": 2029120.0}
   }
 }
 ```
@@ -387,6 +482,7 @@ Its `raw` weighs back to `total`: 3120 + 0.1 × 15800000 + 2 × 120000 + 5 × 41
 | `parse_report[].source_line` | integer\|null, ≥ 1 | req | The `WBS.md` line; null when not tied to a line. |
 | `parse_report[].kind` | string | req | An **open vocabulary** defined by #726. Readers accept unknown kinds. |
 | `parse_report[].message` | string | req | Human-readable text. |
+| `parse_report[].cause` | string | opt | Added in 1.6 (#1271). Set on `actuals_unavailable` entries only and absent (never null) on every other kind: why the actuals are unavailable. The values in use are `missing`, `unreadable`, `unusable` and `stale` ("Actuals" above). A string, not an enum. |
 
 ## Semantics
 
@@ -449,6 +545,7 @@ dispatch is read.
 | `parked` | #963, from the `[parked]` keys of `<devagent_home>/state/<project>.toml`, read by `portfolio.sh` with `_toml.py list-keys`' rules (batched in one `list-keys-many` since #1046; never written) |
 | `checklist`, `next_step`, `next_step_number` | #726, from the issue dir's `checklist.md` |
 | `parse_report[].kind` | #726 (open vocabulary) |
+| `parse_report[].cause` | #1271, from the `read_actuals` branch that picks the `actuals_unavailable` message |
 | `projects[].issues[].actuals`, `projects[].actuals`, top-level `actuals` | #735, copied from `<devagent_home>/actuals.json` (`scripts/actuals.sh`) |
 | `lanes`, `forecast`, `estimates` slots | #748, #742, #736 — null until each defines its slot |
 
@@ -470,7 +567,7 @@ one per line, prefixed `portfolio-check: `. stdout stays silent.
 | `0` | Valid. At a newer minor, also prints "document is schema X, newer than this reader's Y; fields this reader does not know are ignored". |
 | `1` | Invalid: not a JSON object, not a portfolio document, a malformed `schema_version`, or structural errors. |
 | `2` | Could not run: a usage error, an unreadable file, input that is not strict JSON, or a schema load error. |
-| `3` | Unsupported major version. The message names both versions: `unsupported portfolio schema_version "2.0": this reader supports major 1 (schema 1.4)`. |
+| `3` | Unsupported major version. The message names both versions: `unsupported portfolio schema_version "2.0": this reader supports major 1 (schema 1.7)`. |
 
 Structural errors name a JSONPath-like location, such as
 `$.projects[0].nodes[2].est.class: 'quantity' is not one of ...`,
@@ -486,7 +583,7 @@ with an import walk and a `python -I -S` run), so no dependency manifest exists.
 Exit `0` means **structurally well-formed**, nothing more. Cross-field
 consistency belongs to the producer, whose own correctness check cannot rest on
 this exit code: `invariant_violations` in `scripts/lib/portfolio.py` checks the
-rules below (I1–I17), and the producer writes a document only when both pass.
+rules below (I1–I19), and the producer writes a document only when both pass.
 The checker does not verify that:
 
 - node ids are unique, nodes ascend by `source_line`, and `parent` names an
@@ -508,7 +605,12 @@ The checker does not verify that:
   #963); at another minor it is taken as written;
 - `models` sits on leaves only (on every leaf from minor 2) and agrees with
   the leaf's `thinking`/`checking` keys (I17). The project rung is not
-  re-derivable from the document, since `step_models` is not in it.
+  re-derivable from the document, since `step_models` is not in it;
+- from minor 6, an `actuals_unavailable` report entry carries `cause` and no
+  other kind does (I18, #1271); a document below minor 6 is not checked for it;
+- from minor 7, a non-null top-level `actuals` carries `sources` and `hosts`,
+  and every non-null `sources[].project` names a project in the document (I19,
+  #1272); a document below minor 7 is not checked for it.
 
 ### Report kinds (#726, #727)
 
@@ -544,7 +646,7 @@ they do not know. A project's status is not repeated in the report.
 | `directive_warning` | line | A malformed `wbs-exclude` or `wbs-scope` directive line. |
 | `checklist_unreadable` | null | An issue dir or its `checklist.md` cannot be read, `checklist.md` is not a regular file (a FIFO, a directory, a dangling symlink; it is never opened), it holds a step number beyond the interpreter's integer-string limit, it has no step rows in its active revision block, or the issue dir is present but its spelling cannot be verified because the devdoc listing failed (`checklist` reads `absent`). |
 | `stuck_unreadable` | null | An issue dir or its `STUCK` cannot be read, `STUCK` is not a regular file (a FIFO, a directory, a dangling symlink; it is never opened), or the issue dir is present but its spelling cannot be verified because the devdoc listing failed (`stuck` has all-null fields). |
-| `actuals_unavailable` | null | One per project when `<devagent_home>/actuals.json` (#735) does not exist, cannot be read, is not a usable actuals document (the first reason), or was generated more than 7 days before the document; every `actuals` slot, project field and the top-level `actuals` are then null. |
+| `actuals_unavailable` | null | One per project when `<devagent_home>/actuals.json` (#735) does not exist, cannot be read, is not a usable actuals document (the first reason), or was generated more than 7 days before the document; every `actuals` slot, project field and the top-level `actuals` are then null. From 1.6 it carries `cause`, which says which ("Actuals"), and its message names neither the actuals file's path nor the devagent home; read `cause`, not the message, whose wording is not a contract. |
 | `state_unreadable` | null | One per project whose devagent state file exists but cannot be loaded or whose `[parked]` is not a table (`_toml.py list-keys` exit 2 or 3); its issues carry `parked: null` and its leaves with an issue are not ready. The message does not name the state path. |
 <!-- report-kinds:end -->
 

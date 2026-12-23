@@ -22,4 +22,4 @@ git config core.hooksPath .githooks
 echo "git hooks enabled: core.hooksPath -> .githooks"
 echo "  pre-push now runs the SC2314 bats gate locally (mirrors CI)."
 echo "  disable with: git config --unset core.hooksPath"
-echo "  bypass once with: git push --no-verify"
+echo "  bypass once with: git push --no-verify (manual pushes only, not /devagent:ship)"

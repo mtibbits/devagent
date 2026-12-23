@@ -31,6 +31,41 @@
 #                       preship.md to <rel>". The destination exists: exit 1, nothing moved.
 #                       DEVAGENT_TIME_OVERRIDE (HHMMSS) freezes the time, as
 #                       DEVAGENT_DATE_OVERRIDE freezes the date.
+#     reports           (#930) print "review: <path> [<path> ...]|none" and the same for
+#                       redmr: each step's chain since its last full run, highest last, as
+#                       preship_report_chain finds it (its last is the highest run of the
+#                       latest date; a legacy name stands alone). Takes no args, exit 0,
+#                       and writes nothing: it runs before the state dir is made.
+#     mode              (#1241) decide how this run verifies the pinned head: by its delta
+#                       from verified_head, or in full. Takes no args. Prints "delta" then
+#                       "report <issue-dir-relative path of the bound report>", or the one
+#                       line "full <reason>"; exit 0 for both, or the log writer's code with
+#                       nothing printed when the log line cannot be written. It first removes
+#                       any <issue-dir>/.preship-delta it can; on delta it writes that file
+#                       (version 1, scripts/lib/preship-delta.sh, which also holds the
+#                       conditions and the reasons) through a temp file and one mv, before it
+#                       prints. Logs
+#                       one line: "mode delta (from <vh7>, <N> paths, <K> carriable, base
+#                       verified_head|merge of <b7>)" or "mode full (<reason>)". A condition
+#                       it cannot check is full, never delta. Like reports, it runs before
+#                       the state dir is made.
+#     delta-check       (#1241) the post-check of a delta run: judge the preship.md the
+#                       verifier wrote against the bound report and the .preship-delta
+#                       that mode left (the rules and the reasons: scripts/lib/
+#                       preship-delta-check.py). Takes no args. Like mode, it runs before
+#                       the state dir is made. Each exit below removes .preship-delta; the
+#                       argument checks every subcommand shares come first and leave it.
+#                         0  accepted: logs and prints "delta carried <c>/<n> criteria,
+#                            <f>/<m> findings"; preship.md stays.
+#                         3  refused: moves preship.md to analysis/rejected/
+#                            <date>-preship-delta-refused<N>.md (N the next free number),
+#                            logs "mode full (delta-check: <reason>)", then prints
+#                            "delta-check: refused: <reason>". The command falls back to
+#                            one full dispatch. Whatever it could not read or run (git,
+#                            python3) is a refusal too, "could not check: <why>".
+#                         2  usage, or no .preship-delta, or no preship.md.
+#                         1  the refused artifact could not be moved, or the log line could
+#                            not be written (stderr says which); nothing is logged or printed.
 #     log <kind> [<L>]  append the one spelling for <kind> through checklist-log.sh:
 #                       corrected <L> | named-commit <L> | left-as-written <L> (the reason is
 #                       the first line of <issue-dir>/.preflight-reason, which the session
@@ -61,7 +96,7 @@ SCRIPTS="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=lib/utf8-locale.sh
 . "$DEVAGENT_ROOT/scripts/lib/utf8-locale.sh"
 
-usage="usage: preship-preflight.sh <subcommand> <project> <Issue-N> <issue-dir> [args], where <subcommand> [args] is evidence | claims | prior <L> | save <L> | log <kind> [<L>] | supersede"
+usage="usage: preship-preflight.sh <subcommand> <project> <Issue-N> <issue-dir> [args], where <subcommand> [args] is evidence | claims | prior <L> | save <L> | log <kind> [<L>] | reports | mode | delta-check | supersede"
 _usage() { printf 'preship-preflight: %s\n%s\n' "$1" "$usage" >&2; exit 2; }
 
 # `log <kind> <project> …` is read like `log <project> … <kind>`: the doc's `… log corrected <L>`
@@ -111,6 +146,87 @@ _first() {
   done < "$1"
 }
 _log() { bash "$SCRIPTS/checklist-log.sh" "$issue_dir" preship "$1"; }
+
+# reports (#930) reads two names and writes nothing, not even the state dir.
+if [ "$sub" = reports ]; then
+  [ "$#" -eq 0 ] || _usage "reports takes no arguments"
+  # shellcheck source=lib/preship-report.sh
+  . "$DEVAGENT_ROOT/scripts/lib/preship-report.sh"
+  for _s in review redmr; do
+    _p=$(preship_report_chain "$issue_dir" "$_s") || _p=none
+    printf '%s: %s\n' "$_s" "$_p"
+  done
+  exit 0
+fi
+
+# mode (#1241) reads the issue's state and tree and writes .preship-delta and one log
+# line (git's trial merge also adds loose objects to the tree's repository). Its libs are
+# sourced here alone: no other subcommand needs them.
+if [ "$sub" = mode ]; then
+  [ "$#" -eq 0 ] || _usage "mode takes no arguments"
+  # shellcheck source=lib/config.sh
+  . "$DEVAGENT_ROOT/scripts/lib/config.sh"
+  # shellcheck source=lib/state.sh
+  . "$DEVAGENT_ROOT/scripts/lib/state.sh"
+  # shellcheck source=lib/active.sh
+  . "$DEVAGENT_ROOT/scripts/lib/active.sh"
+  # shellcheck source=lib/merge-forward.sh
+  . "$DEVAGENT_ROOT/scripts/lib/merge-forward.sh"
+  # shellcheck source=lib/preship-report.sh
+  . "$DEVAGENT_ROOT/scripts/lib/preship-report.sh"
+  # shellcheck source=lib/preship-delta.sh
+  . "$DEVAGENT_ROOT/scripts/lib/preship-delta.sh"
+  : "${DEVAGENT_GIT:=git}"
+  rm -f -- "$issue_dir/.preship-delta" 2>/dev/null || true
+  preship_delta_mode "$project" "$issue" "$issue_dir" "$SCRIPTS" || true   # setter-globals; never $( … )
+  if [ "$PRESHIP_DELTA_MODE" = delta ]; then
+    # The file is written; a log line that cannot be is no delta run.
+    _log "mode delta ($PRESHIP_DELTA_SUMMARY)" || { _rc=$?; rm -f -- "$issue_dir/.preship-delta"; exit "$_rc"; }
+    printf 'delta\nreport %s\n' "$PRESHIP_DELTA_REPORT"
+  else
+    _log "mode full ($PRESHIP_DELTA_REASON)"
+    printf 'full %s\n' "$PRESHIP_DELTA_REASON"
+  fi
+  exit 0
+fi
+
+# delta-check (#1241) reads .preship-delta, the artifact and the bound report; it writes
+# one log line and, on a refusal, moves the artifact. No exit of this branch leaves
+# .preship-delta; the shared argument checks above run before it and leave the file.
+if [ "$sub" = delta-check ]; then
+  _stored="$issue_dir/.preship-delta"
+  trap 'rm -f -- "$_stored" 2>/dev/null || true' EXIT
+  [ "$#" -eq 0 ] || _usage "delta-check takes no arguments"
+  [ -f "$_stored" ] || _usage "delta-check: no .preship-delta in '$issue_dir'"
+  [ -f "$issue_dir/preship.md" ] || _usage "delta-check: no preship.md in '$issue_dir'"
+  # shellcheck source=lib/config.sh
+  . "$DEVAGENT_ROOT/scripts/lib/config.sh"
+  # shellcheck source=lib/state.sh
+  . "$DEVAGENT_ROOT/scripts/lib/state.sh"
+  # shellcheck source=lib/active.sh
+  . "$DEVAGENT_ROOT/scripts/lib/active.sh"
+  # shellcheck source=lib/preship-report.sh
+  . "$DEVAGENT_ROOT/scripts/lib/preship-report.sh"
+  # shellcheck source=lib/preship-delta.sh
+  . "$DEVAGENT_ROOT/scripts/lib/preship-delta.sh"
+  : "${DEVAGENT_GIT:=git}"
+  preship_delta_check "$project" "$issue" "$issue_dir" || true   # setter-globals; never $( … )
+  [ -z "$PRESHIP_DELTA_CHECK_ERR" ] || printf 'preship-preflight: delta-check: %s\n' "$PRESHIP_DELTA_CHECK_ERR" >&2
+  if [ "$PRESHIP_DELTA_CHECK" = accepted ]; then
+    _log "$PRESHIP_DELTA_CHECK_LINE" || exit 1   # the logger says why; an unlogged acceptance is none
+    printf '%s\n' "$PRESHIP_DELTA_CHECK_LINE"
+    exit 0
+  fi
+  # Refused. The move and the log line come before the print: a caller that reads
+  # "refused" finds the artifact archived and the fallback already on the log.
+  if ! preship_delta_archive "$issue_dir" "$(date_tag)"; then
+    printf 'preship-preflight: delta-check refused the artifact (%s) but could not move preship.md into analysis/rejected/; nothing is logged\n' "$PRESHIP_DELTA_CHECK_LINE" >&2
+    exit 1
+  fi
+  _log "mode full (delta-check: $PRESHIP_DELTA_CHECK_LINE)" || exit 1
+  printf 'delta-check: refused: %s\n' "$PRESHIP_DELTA_CHECK_LINE"
+  exit 3
+fi
 
 base="${TMPDIR:-/tmp}/devagent-preflight-$(id -u)"
 state="$base/$project/$issue"

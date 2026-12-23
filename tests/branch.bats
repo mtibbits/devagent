@@ -1,5 +1,6 @@
 #!/usr/bin/env bats
 load 'helpers/common'
+. "${BATS_TEST_DIRNAME}/lib/printed-command.bash"
 
 setup() { devagent_test_setup; }
 teardown() { devagent_test_teardown; }
@@ -445,7 +446,7 @@ EOF
     assert_step "$cl" 8 ' ' branch
 }
 
-@test "#1076 branch re-run never takes the reuse path with use_worktree=true (#944 owns it)" {
+@test "#1076 branch re-run never takes the reuse path with use_worktree=true" {
     _first_run
     devagent_config_set_bool "$HOME/.claude/devagent/config.toml" "project.$TEST_PROJECT.use_worktree" true
     devagent_config_set "$HOME/.claude/devagent/config.toml" "project.$TEST_PROJECT.worktree_root" "$DEVAGENT_TMP/wtroot"
@@ -455,12 +456,15 @@ EOF
     [ "$(_ctx branch)" = "$BR0" ]
 }
 
-@test "#1076 branch re-run never takes the reuse path with a recorded worktree_path (#944 owns it)" {
+@test "#1076 #944 branch re-run with a dead recorded worktree_path dies and never takes the reuse path" {
     _first_run
     devagent_state_set "$(_STATE)" context.Issue-1.worktree_path "$DEVAGENT_TMP/handmade"
     run "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"recorded worktree '$DEVAGENT_TMP/handmade' for Issue-1 is not a live worktree"* ]]
     [[ "$output" != *"reused"* ]]
     [ "$(_reused_count)" -eq 0 ]
+    [ "$(_head)" = "main" ]
     [ "$(_ctx branch)" = "$BR0" ]
     [ "$(_ctx worktree_path)" = "$DEVAGENT_TMP/handmade" ]
 }
@@ -617,6 +621,57 @@ _brn() {
     [ ! -e "$DEVAGENT_TMP/git.log" ]
 }
 
+# ---- #944: baseline_resolve's no-fallback mode ----
+
+# _brs [<mode>]: baseline_resolve in a fresh shell; prints REF|SHA|OVERRIDE|SOURCE_DIR|PWD.
+_brs() {
+    run bash -c 'set -euo pipefail
+        r="$1"; for l in paths io config conn-diag baseline; do . "$r/scripts/lib/$l.sh"; done
+        : "${DEVAGENT_GIT:=git}"
+        baseline_resolve "$2" "$3" ${4+"$4"}
+        printf "%s|%s|%s|%s|%s\n" "$BASELINE_REF" "$BASELINE_SHA" "$BASELINE_OVERRIDE" "$BASELINE_SOURCE_DIR" "$PWD"' \
+        _ "$DEVAGENT_ROOT" "$TEST_PROJECT" "$DEVDOC_DIR/Issue-1" "$@"
+}
+
+@test "#944 baseline_resolve no-fallback dies where the default mode uses HEAD" {
+    local head; head="$(git -C "$SOURCE_DIR" rev-parse HEAD)"
+    _brs                                                       # control: today's fallback
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"falling back to HEAD"* ]]
+    [[ "$output" == *"origin/main|$head|0|$SOURCE_DIR|"* ]]
+    _brs no-fallback
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"default_baseline 'origin/main' is unresolvable and remote 'origin' is not configured; refusing to fall back to the HEAD of $SOURCE_DIR"* ]]
+    [[ "$output" == *"$DEVDOC_DIR/Issue-1/.devagent-baseline"* ]]
+    [[ "$output" != *"falling back to HEAD"* ]]
+    [[ "$output" != *"$head"* ]]
+}
+
+@test "#944 baseline_resolve no-fallback resolves a marker and a remote ref as the default mode does" {
+    local want
+    echo main > "$DEVDOC_DIR/Issue-1/.devagent-baseline"
+    _brs; [ "$status" -eq 0 ]; want="$output"
+    [[ "$want" == "main|"*"|1|"* ]]
+    _brs no-fallback
+    [ "$status" -eq 0 ]
+    [ "$output" = "$want" ]
+    rm "$DEVDOC_DIR/Issue-1/.devagent-baseline"
+    git init -q --bare "$DEVAGENT_TMP/r.git"
+    git -C "$SOURCE_DIR" remote add origin "$DEVAGENT_TMP/r.git"
+    git -C "$SOURCE_DIR" push -q origin main
+    _brs; [ "$status" -eq 0 ]; want="$output"
+    [[ "$want" == "origin/main|"*"|0|"* ]]
+    _brs no-fallback
+    [ "$status" -eq 0 ]
+    [ "$output" = "$want" ]
+}
+
+@test "#944 baseline_resolve refuses a mode it does not know" {
+    _brs no-fallbak
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"baseline_resolve: unknown mode 'no-fallbak'"* ]]
+}
+
 # ---- #1075 an ignored file the checked-out commit tracks is refused, not overwritten ----
 
 @test "#1075 branch refuses to overwrite an ignored file the baseline tracks, and a re-run after moving it aside cuts the branch" {
@@ -670,4 +725,403 @@ _brn() {
     [ "$status" -eq 0 ]
     [ "$(_reused_count)" -eq 1 ]
     [ "$(_head)" = "feat/1-make-widgets-faster" ]
+}
+
+# ---- #944: step 8 acts in the issue's recorded worktree, never in source_dir ----
+
+LANE_BR=feat/1-make-widgets-faster
+
+# _markers: type, title and a baseline that resolves with no remote.
+_markers() {
+    echo "feature" > "$DEVDOC_DIR/Issue-1/.devagent-type"
+    echo "make widgets faster" > "$DEVDOC_DIR/Issue-1/.devagent-title"
+    echo main > "$DEVDOC_DIR/Issue-1/.devagent-baseline"
+    export NOTE=""
+}
+
+# _record_wt <path>: in both homes, since Issue-1 is the shared active issue.
+_record_wt() {
+    devagent_state_set "$(_STATE)" context.Issue-1.worktree_path "$1"
+    devagent_state_set "$(_STATE)" worktree_path "$1"
+}
+
+# _lane: a detached linked worktree one commit behind main, recorded for Issue-1, with
+# source_dir on another branch that has its own commit (so its HEAD is never the baseline).
+_lane() {
+    _markers
+    WT="$DEVAGENT_TMP/lane"
+    git -C "$SOURCE_DIR" worktree add -q --detach "$WT"
+    git -C "$SOURCE_DIR" commit -q --allow-empty -m "main moves"
+    MAIN_SHA="$(git -C "$SOURCE_DIR" rev-parse main)"
+    git -C "$SOURCE_DIR" checkout -q -b sib
+    git -C "$SOURCE_DIR" commit -q --allow-empty -m "sibling work"
+    SIB_SHA="$(git -C "$SOURCE_DIR" rev-parse HEAD)"
+    _record_wt "$WT"
+}
+
+_step8() { run "$DEVAGENT_ROOT/scripts/branch.sh" "$TEST_PROJECT" Issue-1; echo "$output"; }
+_wt_head() { git -C "$WT" symbolic-ref --quiet --short HEAD || echo detached; }
+_refs() { git -C "$SOURCE_DIR" for-each-ref --format='%(refname) %(objectname)'; }
+_src_unmoved() { [ "$(_head)" = sib ] && [ "$(git -C "$SOURCE_DIR" rev-parse HEAD)" = "$SIB_SHA" ]; }
+
+# _refused <fragment>: run step 8 and require a refusal that names the path and changed
+# nothing: no ref, no state, no mark, no move of source_dir.
+_refused() {
+    local refs; refs="$(_refs)"
+    cp "$(_STATE)" "$DEVAGENT_TMP/state.before"
+    _step8
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"recorded worktree '"*"' for Issue-1 "*"$1"* ]]
+    [[ "$output" == *"$(_ctx worktree_path)"* ]]
+    [ "$(_refs)" = "$refs" ]
+    cmp "$DEVAGENT_TMP/state.before" "$(_STATE)"
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 8 ' ' branch
+    _src_unmoved
+}
+
+# _printed <extended regex>: run the one command the refusal printed that matches.
+_printed() { run_printed "$output" "$1"; }
+
+_creates_in_lane() {
+    _lane
+    devagent_config_set_bool "$HOME/.claude/devagent/config.toml" "project.$TEST_PROJECT.use_worktree" "$1"
+    _step8
+    [ "$status" -eq 0 ]
+    [ "$(_wt_head)" = "$LANE_BR" ]
+    [ "$(git -C "$WT" rev-parse HEAD)" = "$MAIN_SHA" ]
+    [ "$(_ctx worktree_path)" = "$WT" ]
+    [ "$(_top worktree_path)" = "$WT" ]
+    [ "$(_ctx branch)" = "$LANE_BR" ]
+    [ "$(_ctx baseline_sha)" = "$MAIN_SHA" ]
+    _src_unmoved
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 8 x branch
+    grep -q "branch: created $LANE_BR from main" "$DEVDOC_DIR/Issue-1/checklist.md"
+}
+
+@test "#944 step 8 creates the branch in the recorded worktree (use_worktree=false)" { _creates_in_lane false; }
+@test "#944 step 8 creates the branch in the recorded worktree (use_worktree=true)" { _creates_in_lane true; }
+
+@test "#944 a dead recorded worktree dies naming it, and the printed restore command works" {
+    _lane
+    rm -rf "$WT"
+    _refused "is not a live worktree or recognised clone of $TEST_PROJECT; refusing to branch in source_dir instead (#944)"
+    _printed "git -C '[^']*' worktree add[^;]*"
+    _step8
+    [ "$status" -eq 0 ]
+    [ "$(_wt_head)" = "$LANE_BR" ]
+    _src_unmoved
+}
+
+# _respelled <worktree_root>: step 8 makes the worktree itself under a root that git spells
+# another way; it is deleted; the printed restore names no impossible step and works.
+_respelled() {
+    local cfg="$HOME/.claude/devagent/config.toml"
+    _markers
+    devagent_config_set_bool "$cfg" "project.$TEST_PROJECT.use_worktree" true
+    devagent_config_set "$cfg" "project.$TEST_PROJECT.worktree_root" "$1"
+    _step8; [ "$status" -eq 0 ]
+    WT="$(_ctx worktree_path)"
+    ! git -C "$SOURCE_DIR" worktree list --porcelain | grep -qxF "worktree $WT" || { echo "same spelling: $WT"; return 1; }
+    rm -rf "$WT"
+    _step8; [ "$status" -eq 1 ]
+    [[ "$output" != *"switch '"* ]]
+    _printed "git -C '[^']*' worktree add[^;]*"
+    _step8; [ "$status" -eq 0 ]
+    [ "$(_wt_head)" = "$LANE_BR" ]
+}
+
+@test "#944 the printed restore works when worktree_root ends in a slash" { _respelled "$DEVAGENT_TMP/root/"; }
+
+@test "#944 the printed restore works when worktree_root is a symlink" {
+    mkdir "$DEVAGENT_TMP/real"
+    ln -s "$DEVAGENT_TMP/real" "$DEVAGENT_TMP/link"
+    _respelled "$DEVAGENT_TMP/link"
+}
+
+@test "#944 an empty directory inside another repository is a dead worktree" {
+    _lane
+    git init -q "$DEVAGENT_TMP/outer"
+    mkdir "$DEVAGENT_TMP/outer/left"
+    _record_wt "$DEVAGENT_TMP/outer/left"
+    _refused "is not a live worktree"
+}
+
+@test "#944 a dirty recorded worktree is refused" {
+    _lane
+    echo x >> "$WT/README.md"
+    _refused "has uncommitted or untracked files"
+    git -C "$WT" checkout -q -- README.md
+    touch "$WT/new"                          # refused also when the user's git hides it
+    git -C "$SOURCE_DIR" config status.showUntrackedFiles no
+    _refused "has uncommitted or untracked files"
+    rm "$WT/new"
+    # dirty wins over "already on the branch"
+    git -C "$WT" checkout -q -b "$LANE_BR"
+    echo x >> "$WT/README.md"
+    _refused "has uncommitted or untracked files"
+    [ "$(cat "$WT/README.md")" = x ]
+}
+
+@test "#944 a step-8 re-run on the same branch succeeds and changes nothing but the row" {
+    _lane
+    _step8; [ "$status" -eq 0 ]
+    git -C "$WT" commit -q --allow-empty -m work
+    local work; work="$(git -C "$WT" rev-parse HEAD)"
+    _rev2
+    _step8
+    [ "$status" -eq 0 ]
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 8 x branch
+    grep -qF "branch: reused $LANE_BR (recorded worktree $WT)" "$DEVDOC_DIR/Issue-1/checklist.md"
+    [ "$(_ctx last_step)" = 8 ]
+    # a re-drafted title, and no markers at all: the recorded branch still decides
+    mark_step "$DEVDOC_DIR/Issue-1/checklist.md" 8 ' '
+    echo "another title" > "$DEVDOC_DIR/Issue-1/.devagent-title"
+    _step8; [ "$status" -eq 0 ]
+    mark_step "$DEVDOC_DIR/Issue-1/checklist.md" 8 ' '
+    rm "$DEVDOC_DIR/Issue-1/.devagent-title" "$DEVDOC_DIR/Issue-1/.devagent-type"
+    _step8; [ "$status" -eq 0 ]
+    [ "$(_wt_head)" = "$LANE_BR" ]
+    [ "$(git -C "$WT" rev-parse HEAD)" = "$work" ]
+    [ "$(_ctx branch)" = "$LANE_BR" ]
+    [ "$(_ctx baseline_sha)" = "$MAIN_SHA" ]
+    [ "$(_ctx worktree_path)" = "$WT" ]
+    [ "$(git -C "$SOURCE_DIR" branch --list 'feat/*' | wc -l)" -eq 1 ]
+    _src_unmoved
+}
+
+@test "#944 a re-run succeeds under use_worktree=true after branch.sh made the worktree itself" {
+    _markers
+    devagent_config_set_bool "$HOME/.claude/devagent/config.toml" "project.$TEST_PROJECT.use_worktree" true
+    _step8; [ "$status" -eq 0 ]
+    WT="$(_ctx worktree_path)"
+    [ "$WT" = "$SOURCE_DIR-wt/issue-1" ]
+    _rev2
+    _step8
+    [ "$status" -eq 0 ]
+    [ "$(_wt_head)" = "$LANE_BR" ]
+    [ "$(_ctx worktree_path)" = "$WT" ]
+}
+
+@test "#944 a worktree on another branch is refused, naming both, and the printed command works" {
+    _lane
+    git -C "$WT" checkout -q -b elsewhere
+    _refused "is on branch 'elsewhere', not the issue branch '$LANE_BR'; refusing to switch it (#944)"
+    _printed "git -C '[^']*' checkout --detach"
+    _step8; [ "$status" -eq 0 ]
+    mark_step "$DEVDOC_DIR/Issue-1/checklist.md" 8 ' '
+    git -C "$WT" checkout -q elsewhere
+    _refused "is on branch 'elsewhere', not the issue branch '$LANE_BR'"
+    _printed "git -C '[^']*' checkout $LANE_BR"
+    _step8; [ "$status" -eq 0 ]
+    [ "$(_wt_head)" = "$LANE_BR" ]
+}
+
+@test "#944 a detached worktree with a recorded branch is refused, and each printed way out works" {
+    _lane
+    _step8; [ "$status" -eq 0 ]
+    local cl="$DEVDOC_DIR/Issue-1/checklist.md" said="is detached, but branch '$LANE_BR' is already recorded; refusing to cut a second one (#944)"
+    mark_step "$cl" 8 ' '
+    git -C "$WT" checkout -q --detach
+    _refused "$said"
+    _printed "git -C '[^']*' checkout $LANE_BR"
+    _step8; [ "$status" -eq 0 ]
+    # the branch is gone: restore it first
+    mark_step "$cl" 8 ' '
+    git -C "$SOURCE_DIR" update-ref "refs/remotes/up/$LANE_BR" "$LANE_BR"
+    git -C "$WT" checkout -q --detach
+    git -C "$SOURCE_DIR" branch -q -D "$LANE_BR"
+    _refused "$said"
+    [[ "$output" == *'[context.Issue-1].branch = ""'* ]]
+    output="${output//<remote>/up}"
+    _printed "git -C '[^']*' branch $LANE_BR up/$LANE_BR"
+    _printed "git -C '[^']*' checkout $LANE_BR"
+    _step8; [ "$status" -eq 0 ]
+    # abandon it, the last way out that message names
+    mark_step "$cl" 8 ' '
+    git -C "$WT" checkout -q --detach
+    git -C "$SOURCE_DIR" branch -q -D "$LANE_BR"
+    devagent_state_set "$(_STATE)" context.Issue-1.branch ""
+    _step8; [ "$status" -eq 0 ]
+    [ "$(git -C "$WT" rev-parse HEAD)" = "$MAIN_SHA" ]
+    _src_unmoved
+}
+
+@test "#944 the printed checkout frees a branch that another tree is on" {
+    _lane
+    git -C "$SOURCE_DIR" branch "$LANE_BR" main
+    git -C "$SOURCE_DIR" worktree add -q "$DEVAGENT_TMP/holder" "$LANE_BR"
+    devagent_state_set "$(_STATE)" context.Issue-1.branch "$LANE_BR"
+    _refused "switch '$DEVAGENT_TMP/holder' off $LANE_BR, then git -C '$WT' checkout $LANE_BR"
+    git -C "$WT" checkout -q -b elsewhere
+    _refused "switch '$DEVAGENT_TMP/holder' off $LANE_BR, then git -C '$WT' checkout $LANE_BR"
+    git -C "$DEVAGENT_TMP/holder" checkout -q --detach
+    _printed "git -C '[^']*' checkout $LANE_BR"
+    _step8; [ "$status" -eq 0 ]
+}
+
+@test "#944 a computed branch that exists but is not recorded is refused by name, and each way out works" {
+    _lane
+    git -C "$SOURCE_DIR" branch "$LANE_BR" main
+    local said="is detached, and the issue branch '$LANE_BR' already exists but is not recorded; refusing to take it over (#944)"
+    _refused "$said"
+    [[ "$output" != *"#1075"* ]]
+    _printed "git -C '[^']*' checkout $LANE_BR"
+    _step8; [ "$status" -eq 0 ]
+    # or delete it
+    mark_step "$DEVDOC_DIR/Issue-1/checklist.md" 8 ' '
+    devagent_state_set "$(_STATE)" context.Issue-1.branch ""
+    git -C "$WT" checkout -q --detach
+    _refused "$said"
+    _printed "git -C '[^']*' branch -D $LANE_BR"
+    _step8; [ "$status" -eq 0 ]
+    [ "$(git -C "$WT" rev-parse HEAD)" = "$MAIN_SHA" ]
+}
+
+@test "#944 no HEAD fallback: an unresolvable baseline creates no branch" {
+    _lane
+    rm "$DEVDOC_DIR/Issue-1/.devagent-baseline"
+    local refs; refs="$(_refs)"
+    _step8
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"refusing to fall back to the HEAD of $SOURCE_DIR"* ]]
+    [[ "$output" != *"falling back to HEAD"* ]]
+    [ "$(_refs)" = "$refs" ]
+    [ "$(_wt_head)" = detached ]
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 8 ' ' branch
+}
+
+@test "#944 the checks run before the baseline" {
+    _lane
+    rm "$DEVDOC_DIR/Issue-1/.devagent-baseline"
+    touch "$WT/new"
+    _fetch_shim
+    _refused "has uncommitted or untracked files"
+    [ ! -e "$FETCH_MARKER" ]
+    rm "$WT/new"
+    _step8                                   # control: the shim does see the baseline's fetch
+    [ -e "$FETCH_MARKER" ]
+}
+
+@test "#944 a separate clone gets the branch, also when it lacks the baseline commit" {
+    _markers
+    git -C "$SOURCE_DIR" remote add origin https://example.invalid/acme/testproj.git
+    WT="$DEVAGENT_TMP/clone"
+    git clone -q "$SOURCE_DIR" "$WT"
+    git -C "$WT" remote set-url origin https://example.invalid/acme/testproj
+    git -C "$WT" checkout -q --detach
+    git -C "$SOURCE_DIR" commit -q --allow-empty -m "main moves"
+    MAIN_SHA="$(git -C "$SOURCE_DIR" rev-parse main)"
+    run git -C "$WT" cat-file -e "$MAIN_SHA"
+    [ "$status" -ne 0 ]                      # the fixture: the clone does not have it
+    _record_wt "$WT"
+    _step8
+    [ "$status" -eq 0 ]
+    [ "$(_wt_head)" = "$LANE_BR" ]
+    [ "$(git -C "$WT" rev-parse HEAD)" = "$MAIN_SHA" ]
+    [ -z "$(git -C "$SOURCE_DIR" branch --list 'feat/*')" ]
+    [ "$(_head)" = main ]
+    [ "$(_ctx worktree_path)" = "$WT" ]
+}
+
+@test "#944 step 8 creates the branch in a clone made from source_dir by path" {
+    _markers
+    WT="$DEVAGENT_TMP/clone"
+    git clone -q "$SOURCE_DIR" "$WT"
+    git -C "$WT" checkout -q --detach
+    _record_wt "$WT"
+    _step8
+    [ "$status" -eq 0 ]
+    [ "$(_wt_head)" = "$LANE_BR" ]
+    [ -z "$(git -C "$SOURCE_DIR" branch --list 'feat/*')" ]
+    [ "$(_head)" = main ]
+}
+
+@test "#944 the ignored-file refusal holds in a recorded worktree" {
+    git -C "$SOURCE_DIR" branch withcfg
+    track_and_ignore_local_cfg withcfg main
+    _lane
+    echo withcfg > "$DEVDOC_DIR/Issue-1/.devagent-baseline"
+    git -C "$WT" checkout -q --detach main
+    mv "$SOURCE_DIR/local.cfg" "$WT/local.cfg"
+    git -C "$WT" check-ignore -q local.cfg
+    _step8
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"local.cfg"*"is the operator's: do not move, delete or overwrite it"* ]]
+    [ "$(cat "$WT/local.cfg")" = OPERATOR ]
+    [ "$(_wt_head)" = detached ]
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 8 ' ' branch
+}
+
+@test "#944 a hand-made worktree already on the computed branch records it and warns about baseline_sha" {
+    _lane
+    git init -q --bare "$DEVAGENT_TMP/r.git"
+    git -C "$SOURCE_DIR" remote add origin "$DEVAGENT_TMP/r.git"
+    git -C "$SOURCE_DIR" push -q origin main
+    git -C "$WT" checkout -q -b "$LANE_BR"
+    _step8
+    [ "$status" -eq 0 ]
+    [ "$(_ctx branch)" = "$LANE_BR" ]
+    [ "$(_top branch)" = "$LANE_BR" ]
+    [ -z "$(_ctx baseline_sha 2>/dev/null || true)" ]
+    [[ "$output" == *"no baseline_sha is recorded"*"scripts/rebaseline.sh $TEST_PROJECT Issue-1"* ]]
+    run "$DEVAGENT_ROOT/scripts/rebaseline.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    [ "$(_ctx baseline_sha)" = "$(git -C "$WT" rev-parse HEAD)" ]
+}
+
+@test "#944 an exported GIT_DIR does not redirect step 8 away from the recorded worktree" {
+    _lane
+    git init -q "$DEVAGENT_TMP/other"
+    GIT_DIR="$DEVAGENT_TMP/other/.git" GIT_WORK_TREE="$DEVAGENT_TMP/other" _step8
+    # baseline_resolve's own calls still follow GIT_DIR, as today: main is not in that repository
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"per-issue baseline 'main' does not resolve"* ]]
+    [[ "$output" != *"not a live worktree"* ]]
+    [ "$(_wt_head)" = detached ]
+    git -C "$WT" checkout -q -b "$LANE_BR"
+    GIT_DIR="$DEVAGENT_TMP/other/.git" GIT_WORK_TREE="$DEVAGENT_TMP/other" _step8
+    [ "$status" -eq 0 ]
+    _src_unmoved
+}
+
+# _same_as_unrecorded <path>: step 8 with <path> recorded, then the same run with no record,
+# must end alike (exit code, source_dir's branch, recorded branch, last log line).
+_outcome() {
+    printf '%s|%s|%s|%s\n' "$status" "$(_head)" "$(_ctx branch)" \
+        "$(grep -E '  branch: ' "$DEVDOC_DIR/Issue-1/checklist.md" | tail -1 | sed 's/^.*  branch: //')"
+}
+_same_as_unrecorded() {
+    local want
+    cp -a "$DEVAGENT_TMP" "$BATS_TEST_TMPDIR/before"
+    _step8; want="$(_outcome)"
+    find "$DEVAGENT_TMP" -mindepth 1 -delete
+    cp -a "$BATS_TEST_TMPDIR/before/." "$DEVAGENT_TMP/"
+    rm -rf "$BATS_TEST_TMPDIR/before"
+    _record_wt "$1"
+    _step8
+    [ "$(_outcome)" = "$want" ] || { echo "want $want"; echo "got  $(_outcome)"; return 1; }
+    [ "$status" -eq 0 ]
+}
+
+@test "#944 a record that is source_dir itself branches as with no record" {
+    _markers
+    _same_as_unrecorded "$SOURCE_DIR"
+    [ "$(_head)" = "$LANE_BR" ]
+    [ -z "$(_ctx worktree_path)" ]
+}
+
+@test "#944 a record that is source_dir itself takes the #1076 reuse path as with no record" {
+    _first_run
+    _same_as_unrecorded "$SOURCE_DIR"
+    [ "$(_head)" = "$LANE_BR" ]
+    [ "$(_reused_count)" -eq 1 ]
+    [ "$(_ctx worktree_path)" = "$SOURCE_DIR" ]     # reuse never writes worktree_path (#1076)
+}
+
+@test "#944 a record that is source_dir itself gets a worktree under use_worktree=true, as with no record" {
+    _markers
+    devagent_config_set_bool "$HOME/.claude/devagent/config.toml" "project.$TEST_PROJECT.use_worktree" true
+    _same_as_unrecorded "$SOURCE_DIR"
+    [ "$(_head)" = main ]
+    [ "$(_ctx worktree_path)" = "$SOURCE_DIR-wt/issue-1" ]
 }

@@ -33,8 +33,9 @@ is not detected), so the read-only rule above is the load-bearing layer.
 ## Operating rules
 
 1. **Derive everything from the paths in your dispatch prompt.** It gives you the
-   absolute paths of `issue.md`, `mr.md`, the latest-dated review/redmr
-   artifacts, the repo directory, and the literal diff spec
+   absolute paths of `issue.md`, `mr.md`, the review and redmr reports (each
+   step's chain since its last full run, ending at the highest run of the latest
+   date), the repo directory, and the literal diff spec
    `<baseline_sha>..<SHA>`: the head the wrapper pinned (#885). Where this prompt
    says `..HEAD` below, read it at that SHA. Read them. Never verify against a description of the
    change — the description is exactly what a stranded fix hides behind.
@@ -46,6 +47,10 @@ is not detected), so the read-only rule above is the load-bearing layer.
 4. **You cannot ask.** A verification you cannot execute is recorded as FAIL (or
    N/A where the criterion genuinely cannot be run, e.g. it requires a merge)
    with the reason — never as PASS, and never as a question.
+
+Delta mode amends rules 3 and 4 for carried items only: a carried item's evidence
+is its excerpt plus the checks this run makes on it, and a carried item this run
+cannot confirm is re-run in full.
 
 ## Artifact format
 
@@ -62,16 +67,17 @@ value your dispatch prompt tells you to stamp; it will be one of `<tier>`,
 `<tier> (per-issue)`, `inherit`, `inherit (per-issue)`,
 `inherit (fallback from <tier>)`, or `agent-default (preship-verifier)`.
 
+Line 3 is `mode: delta from <the from SHA, 40 hex>` in a delta run and absent
+otherwise.
+
 Then the report, one section per verification below, evidence inline. A script
 parses it (#1240), so keep to this grammar.
 
 **Headings.** `## <n>. <name>`, then `: ` or ` — `, then `PASS`, `FAIL` or `N/A`:
 `## 3. Push preview: FAIL` or `## 3. Push preview — FAIL`. After the status, at
-most one parenthetical (`PASS (4 PASS, 0 FAIL)`) and at most one
-` (carried from <sha7>)` (only when your dispatch prompt says to carry),
-nothing else. Sections 1 to 5, once each; rule 1a is part of section 1, with no
-`## 1a.` heading. N/A never contradicts PASS; a FAIL verdict needs a FAIL
-section.
+most one parenthetical (`PASS (4 PASS, 0 FAIL)`), nothing else. Sections 1 to 5,
+once each; rule 1a is part of section 1, with no `## 1a.` heading.
+N/A never contradicts PASS; a FAIL verdict needs a FAIL section.
 
 **Items.** Write each section-1 criterion and each section-2 finding as its own
 `### ` entry (no tables), ending with its evidence line, at column 0, unbulleted:
@@ -79,6 +85,11 @@ section.
   full repo paths, a bats `@test` name or a pytest node id as is;
 - `fix files: <path>, …` for each BLOCKING/MAJOR or request-changes-class
   finding verification 2 locates: the files its fix is in, plus those it names.
+
+Write a tests-only criterion as its `### ` line, at most one line `PASS.`, and
+its `tests:` line, nothing else. Its command and output go in a fenced run block
+at the start of section 1, before the first `### ` entry, so rule 3 and
+verification 1 hold unamended.
 
 Evidence outside a `### ` entry, or inside a fence, is never carried: a missing
 line fails nothing; it makes the item ineligible to carry. Close every fence, and
@@ -102,8 +113,14 @@ rendered report:
 context: subagent
 model: opus
 ## 1. Acceptance criteria executed: PASS (1 PASS, 0 FAIL)
-### AC1. verdict-show prints the record
-tests: tests/example.bats::verdict-show prints the record
+```
+$ bats tests/example.bats
+1..1
+ok 1 runs
+```
+### AC1. runs
+PASS.
+tests: tests/example.bats::runs
 ## 2. Findings applied and committed: PASS
 ### F1. MAJOR: the digest hid a failed find
 fix files: scripts/lib/example.sh
@@ -148,8 +165,10 @@ Verdict: PASS
 
    Any other exit of a call above: FAIL, could not run (quote stderr).
 2. **Findings applied and committed.** Every BLOCKING/MAJOR (or
-   request-changes-class) finding from the latest-dated review and redmr
-   artifacts is located in the COMMITTED diff (`git diff <baseline>..HEAD`),
+   request-changes-class) finding from the review and redmr reports in your
+   prompt (read every report of each step's chain since its last full run, so a
+   finding an earlier run raised is not lost; the last, the highest run of the
+   latest date, is the verdict input) is located in the COMMITTED diff (`git diff <baseline>..HEAD`),
    cited by file/hunk. A finding whose fix exists only in the working tree is a
    FAIL — that is the stranded-fix class this step exists to catch.
 3. **Push preview.** Inspect `git log/diff <baseline>..HEAD` as the literal
@@ -226,6 +245,73 @@ Verdict: PASS
    corresponding spec change (the one-generation spec-lag class — flag it before
    ship rather than paying another catch-up batch). A diff touching no
    spec-relevant surface answers the question trivially and PASSes.
+
+## Delta mode
+
+Only when your dispatch prompt says `mode: delta` (key
+`[project.<name>.preship] delta = true`).
+
+**Inputs**, both by path: the bound report, and `.preship-delta`, read with
+`tr '\0' '\n' < <path>`: `from`, `pin` and `base`, then after `carry <K>` and
+`paths <N>` the K lines `<section> <label>`, then the N changed paths; ignore
+the `idir` list after them. Carry an item only when its section and label are
+one of those K lines; re-run every other item in full.
+
+**New code** is `git diff <base> <pin>`, reviewed under section 2: a problem
+found there is a new finding. One that breaks a criterion, loses data or opens
+a security hole is blocking and fails section 2; any other is noted there. None
+fails a carried item (only `delta-check` judges those). Rule 1a's first call,
+verifications 3 to 5 and any later section run in full.
+
+**Batched run.** One Bash call at the pin for every carried test
+(`bats --filter` or the files whole; pytest node ids with `-v`; no `--timing`,
+no other formatter). Section 1 holds, before its first `### ` entry,
+`Batched carried tests:`, then a fence with the command and its raw output. A
+carried test that fails or skips there has its criterion re-run in full.
+
+**A carried item** is its `### ` line, `carried from <sha40>` at column 0, then
+a fence longer than any inside it, nothing else. For a plain bound entry the
+fence holds it byte for byte from its `### ` line through its evidence line,
+and the SHA is the bound report's `Pinned head`. For one the bound report
+itself carried, copy its `carried from` line and fence content unchanged. The
+words `carried from` go nowhere else outside a fence: no re-run item, no note,
+no heading.
+
+<!-- example-delta-report -->
+`````
+context: subagent
+model: opus
+mode: delta from 0123456789abcdef0123456789abcdef01234567
+## 1. Acceptance criteria executed: PASS
+Batched carried tests:
+```
+$ bats tests/example.bats
+1..1
+ok 1 runs
+```
+### AC1. runs
+carried from 0123456789abcdef0123456789abcdef01234567
+````
+### AC1. runs
+PASS.
+tests: tests/example.bats::runs
+````
+## 2. Findings applied and committed: PASS
+### F1. MAJOR: the digest hid a failed find
+carried from 0123456789abcdef0123456789abcdef01234567
+````
+### F1. MAJOR: the digest hid a failed find
+fix files: scripts/lib/example.sh
+````
+## 3. Push preview: PASS
+## 4. Evidence cross-check: PASS
+## 5. Spec-touch: PASS
+Pinned head: 89abcdef0123456789abcdef0123456789abcdef
+Tree at end: clean
+Verdict: PASS
+`````
+
+With nothing carried: no block, no `carried from` line.
 
 ## Return contract
 

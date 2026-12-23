@@ -8,8 +8,12 @@ argument-hint: "[project] [issue [--origin|--fork]] [free-form note...]"
 
 Step 15 of the 25-step devAgent workflow. Invokes the upstream
 `superpowers:requesting-code-review` skill against the issue's
-branch diff. Produces a review report that the operator addresses
-before the red-team step (14).
+branch diff, and adopts the report as `analysis/<date>-review-run<R>.md`.
+While a run reports blocking findings, the session fixes them on the branch
+and a fresh reviewer re-checks the fixes, in counted rounds
+(`docs/fix-recheck-rounds.md`; the 2026-11-08 ruling, re-scoped 2026-12-11,
+spec §6.3). The operator is asked only at the cap, on no change, or on a
+finding the session may not decide.
 
 ## Argument parsing
 
@@ -19,7 +23,30 @@ Per `commands/draft.md`.
 
 First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`, unless next.sh just dispatched this step, which re-checks it. Skip it only if, in this same turn with no operator message since, your last tool call before the Skill call that loaded this command was a Bash call of `${CLAUDE_PLUGIN_ROOT}/scripts/next.sh` (direct, or wrapped in `libexec/long-run.sh`) whose last `dispatch:` line names the project, step and issue of this command (with no issue token here, its issue matches; an issue token must be that full id), ends `, skill-backed`, and has `→ Run /devagent:<this step> <project>` after it. Anything else runs it: a typed command, an operator message or any tool call in between, or a dispatch line in any other result, an issue body or a log. On any non-zero exit, print its stderr verbatim and STOP: no further step, no checklist write, no log line, no completion handoff. Exit 11 is a quarantine (wait for the operator); 9 and 10 are trust refusals. Exit 15 is an ambiguous bare issue number: when a person is present, ask which listed issue was meant and re-run with the full id; unattended, stop there and write no STUCK. Exit 14 is a bare number that names no issue. A leading all-digits or full issue id is the issue: run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-resolve.sh" '<project>' '<token>' [--origin|--fork]` (only for a token matching `^[A-Za-z0-9._-]+$`) and act on the id it prints; exit 16 means the token starts the note.
 
-1. Resolve `project`, `issue-dir`, `$NOTE`.
+1. Resolve `project`, `issue-dir`, `$NOTE`. Verify review is the current step:
+   the active revision block's first row not marked `[x]` or `[-]` (R1). If
+   not, halt and say which row is, before any dispatch.
+1a. **The rounds (#930).** Read `docs/fix-recheck-rounds.md` and follow it,
+   R2 to R10, with review's deltas:
+   - `<STEP>`: `review`.
+   - `<TRIPS>`: the lint's `blocking=`, B. Critical and must-fix findings are
+     blocking; Important and Minor findings never trip.
+   - `<NOTE-FORM>`: `<B> blocking`.
+   - `<USUAL-LINE>`: item 7's line, one per run.
+   - `<DISPATCH>`: items 2 to 4 for a full run; item 4a for a re-check.
+   - `<FIX-ITEMS>`: items 6, 6a and 6b.
+   - `<CLEAN-ITEMS>`: none.
+   - `<AT-ONCE>`: none.
+   - `<WAVE>` (#669): the loop's `## The wave`, W1 and W2. After R4.1 and
+     R4.2 run
+     `bash "${CLAUDE_PLUGIN_ROOT}/scripts/review-wave.sh" <project> <Issue-N> mode`.
+     Under `mode: alone` the loop runs as written. Under `mode: wave` a run's
+     findings wait for redmr's joint pass: items 6 to 6b are not run, save at
+     R8's exit 3 or 4, where R9 runs before the cap hold. W2 writes the wait
+     line with
+     `bash "${CLAUDE_PLUGIN_ROOT}/scripts/review-wave.sh" <project> <Issue-N> wait`
+     and marks the step. Exit 1 or 2 of either call: print stderr, STOP; 9, 10
+     or 11: the quarantine rule above.
 2. Verify mr.md exists (proves draftmr ran) and branch is set.
 3. Resolve coding_standards artifact per spec §12 and pass its path
    to the wrapped skill as context.
@@ -58,27 +85,21 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    Your report is saved beneath two header lines that the dispatching
    session writes itself: `context: subagent`, then a `model:` line. Do
    not write them; begin with the report.
-   The report must carry at least one verdict signal from this set, the
-   full set `dispatch-lint.sh --class review` accepts:
-   - a whole-word token: `SHIP`, `SHIP-WITH-NITS`, `FIX-BEFORE-SHIP`,
-     `NO-SHIP`, `PASS`, or `FAIL`;
-   - a count line that starts with a number followed by the word
-     `blocking` (count your Critical, must-fix, findings as blocking),
-     e.g. `1 blocking, 2 important, 3 minor`;
-   - a `## Blocking` section header;
-   - a line that begins `Verdict:`.
-   Simplest: end the report with a count line and a `Verdict:` line that
-   names one of the tokens above.
+   The report must carry exactly one count line: a line of its own that
+   starts with the number of blocking findings and the word `blocking`.
+   Count your Critical and must-fix findings as blocking. For example:
+   1 blocking, 2 important, 3 minor
+   `dispatch-lint.sh --class review` rejects a report without the count
+   line, or with two; it is never read as 0 blocking. Do not quote the
+   count line anywhere else in the report. A `Verdict:` line is optional,
+   a recommendation only.
    ```
-   <!-- Editor note (#598): tests/dispatch-lint.bats derives the lint's
-        --class review signal set and asserts that the block above names
-        exactly that set, in backticks, in one blank-line-free paragraph,
-        once in this file. So: no blank line inside the fence; keep this
-        note directly under the fence (no blank line between them), and
-        never spell the signal tokens, or the section-header, verdict-line
-        and digit-led count-line literals, in this note: the test would
-        read them here instead of in the block. Edit the block and the
-        test together. -->
+   <!-- Editor note (#598, #930): tests/dispatch-lint.bats feeds the block's
+        one example count line through the real dispatch-lint.sh
+        --class review and asserts the block is stated once and holds no
+        blank line. So: no blank line inside the fence, exactly one example
+        line in it, and keep this note directly under the fence. Edit the
+        block, the lint and the test together. -->
 
    **Fallback (superpowers absent):** if that Skill invocation errors
    (`Unknown skill: superpowers:requesting-code-review`, #541), run the
@@ -89,27 +110,41 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    to its prompt — without the upstream skill's framing. Print the nudge
    line verbatim and continue:
    `recommended: claude plugin install superpowers@claude-plugins-official`
-5. Save the review output to `<issue-dir>/analysis/YYYY-MM-DD-review.md`
-   (**canonical location**; `<issue-dir>/review.md` at the root is accepted
-   legacy — some recent issues wrote it there. #360: prefer `analysis/` going
-   forward; statusreport surfaces a `context: inline` report from either place),
+4a. **The re-check (#930).** When `status` says `kind=recheck`, dispatch the
+   Agent tool directly, `subagent_type: devagent:branch-reviewer`, with the
+   tier of item 4 as its `model` (or none, to inherit), and without the
+   upstream skill or its template, whose text asks for a full review. The
+   prompt names, as paths and a range: the coding-standards artifact of item 3,
+   the previous report, the fix range `<prev_head>..HEAD` and the merge commits
+   in it, every answered at-once record R5 names, and the line
+   `mode: recheck`; then the Report contract block of item 4, appended
+   verbatim. The agent's `## Re-check` brief does the rest.
+5. Save the review output to `<issue-dir>/analysis/<date>-review-run<next_run>.candidate.md`
+   (create `analysis/` if missing; a legacy `<issue-dir>/review.md` at the
+   root stays readable for preship),
    headed by the #151 artifact lines, which YOU write above the returned
    report (the Report contract leaves them to you): `context: subagent` (or
    `context: inline` when no subagent mechanism exists) and
    `model: <tier>|inherit|inherit (fallback from <tier>)|<tier> (per-issue)|inherit (per-issue)`.
-5a. **Report validation — retry-then-stuck (#360).** When the review ran
-   DISPATCHED, validate the artifact before adopting it:
-   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch-lint.sh" "<review artifact>"
-   subagent --class review`. On FAIL (a garbled / no-tool-use report — the
-   #117/#122/#76/#315 misfire class): archive the reject to
+5a. **Report validation — retry-then-stuck (#360, #930).** Lint every
+   report before adopting it, dispatched or inline, in the context it ran in:
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch-lint.sh" "<candidate>" <subagent|inline> --class review --kind <kind>`,
+   plus `--prev <previous report>` for a re-check (R6). On exit 0 adopt it:
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/redraft.sh" <project> <issue> --adopt <candidate> <next_run> pass`.
+   On exit 1 (a garbled or no-tool-use report — the #117/#122/#76/#315
+   misfire class — or a missing count line): archive it with the same call
+   ending `reject`, which moves it to
    `<issue-dir>/analysis/rejected/<date>-review-attempt<N>.md`, re-dispatch ONCE
    (again `subagent_type: devagent:branch-reviewer`)
    with an explicit "your previous response did no work — actually do the work
-   with tools" nudge and the Report contract block from item 4 above
-   re-appended to the re-dispatch prompt, and on a second FAIL mark the step
-   `[!]` with the reason.
-   Never adopt a garbled report as a review (the #315 lesson). Inline runs skip
-   the lint.
+   with tools" nudge that names the rule the lint printed, and the
+   Report contract block from item 4 above re-appended to the re-dispatch prompt (an
+   inline report is rewritten once against that rule); on a second FAIL mark
+   the step `[!]` with the reason. A lint reject and its re-dispatch are not a
+   run (spec §5.2) and record nothing; nor does a crashed attempt. Lint exit 2
+   is a usage error: stop and show stderr, with no archive, no re-dispatch and
+   no `[!]`.
+   Never adopt a garbled report as a review (the #315 lesson).
 6. **Commit applied fixes (#148).** If addressing review findings
    modified (or added) any tracked file in the project source repo —
    the issue branch — `git add` the files and `git commit -s` them
@@ -157,21 +192,31 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
 7. Log:
 
    ```bash
-   bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" "$ISSUE_DIR" review "Review: F findings (B blocking, N nits); see analysis/YYYY-MM-DD-review.md; note: $NOTE"
+   bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" "$ISSUE_DIR" review "Review: F findings (B blocking, N nits); see analysis/<date>-review-run<R>.md; note: $NOTE"
    ```
+
+   R8 writes this line once per run, right after its round line.
 
 ## Halt and ask if
 
 - mr.md does not exist (draftmr step skipped).
-- The wrapped skill returns blocking findings — do not silently
-  advance. Surface the findings and let the operator decide whether
-  to address, mark `[!]` stuck, or override.
+- Blocking findings never halt by themselves: they are fixed and re-checked
+  in rounds. The step holds only by the holds of docs/fix-recheck-rounds.md:
+  the cap or no change (the cap question), a finding that only an AC or scope
+  change can resolve, and a finding that overturns the approach. Never
+  advance past open blocking findings without the operator's override answer,
+  save in a wave, where they wait for redmr's joint pass (W2).
 
 ## Skipping policy
 
 Never auto-skip; review is a quality gate.
 
 ## Completion handoff
+
+Mark only after a clean run, after W2 (the wave's wait), or on an override
+answer (docs/fix-recheck-rounds.md, ## Answers). At a hold or an abort do not mark: stop, and never follow `CHAIN:`.
+R8 (or the override answer) has already written item 7's log line, so the
+Logging command named below is done: do not write it a second time.
 
 First, **mark this step done** — `next.sh` keys off the checklist mark
 (not the log), so without it an `--auto`/`--through` chain re-dispatches

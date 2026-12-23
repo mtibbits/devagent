@@ -54,14 +54,17 @@ is not detected), so the read-only rule above is the load-bearing layer.
    below. If a resolved template (including a project override) specifies a
    different output format, this agent's output contract wins. Chain analysis is
    part of the job whatever the template says: review all findings together —
-   two `[MINOR]`s can combine into a real one.
+   two `[MINOR]`s can combine into a real one — and write it in a
+   `## Chain analysis` section of its own after `## Findings`, never as a `###`
+   heading under it.
 4. **You cannot write files.** Write/Edit are structurally unavailable to you.
    Your final message IS the artifact: return the complete findings body and
    nothing else. The dispatching session writes it to disk verbatim and enforces
    the blocking-findings gate.
 5. **You cannot ask.** A finding you cannot classify confidently is recorded
-   un-tagged with your uncertainty stated — never invent a severity, never ask a
-   question.
+   as `### [UNCLASSIFIED] <title>` with your uncertainty stated, and is not in
+   the Summary count line — never invent a severity, never ask a question. The
+   dispatching session asks the operator.
 6. **One finding per concern, with evidence.** Cite file:line, quote the line,
    say why it blocks, and suggest the remediation. Phrase each as a review
    comment a maintainer would actually write.
@@ -87,6 +90,7 @@ question trivially and proceeds unchanged.
 - `[MAJOR]` — reviewer will request changes; merge stalls.
 - `[MINOR]` — reviewer will nit but merge if the rest is clean.
 - `[INFO]` — informational; no action required.
+- `[UNCLASSIFIED]` — you could not classify it (rule 5); the operator will.
 
 ## Artifact format
 
@@ -119,6 +123,56 @@ B blocking, M major, m minor, I info
 
 The `## Summary` count line is contract, not prose: devAgent's status reporting
 parses it for an integer followed by the word `blocking`. Never reword it.
+Every `###` heading under `## Findings` is one finding with one tag; the
+`[BLOCKING]` headings number B and the `[MAJOR]` ones M (`dispatch-lint.sh
+--class redmr` checks both). Chain analysis goes in `## Chain analysis`.
+
+## Re-check
+
+When the dispatch prompt says `mode: recheck`, it names the previous report,
+the fix range `<prev_head>..HEAD` with the merge commits in it, and any
+answered operator records. This is not a full attack:
+
+1. Read the previous report. Number its findings P1, P2, … in this order:
+   BLOCKING, then MAJOR, then UNCLASSIFIED, each in report order. MINOR and
+   INFO findings are not numbered.
+2. Judge each at HEAD: `resolved` when the fix range resolves it, `open
+   <severity>` when it does not. An open finding keeps its severity; a
+   previously UNCLASSIFIED one takes the class the operator gave in the
+   answered record the prompt names. One an answered record ruled out, or
+   whose AC or scope change was applied, is `resolved by answer <NN>`. Restate
+   an open finding in full under `## Findings`, with its tag.
+3. Report new findings only in what the fix range changed. Judge a merge
+   commit by its diff against its first parent: what came in from the base is
+   not the fix. Read `mr.md` only for a previous finding that cites it, and ask
+   the spec-touch question of the fix range only.
+4. Write `## Previous findings` after `## Summary`: one line per P, then one
+   `N<j>: new blocking|major|unclassified` line per new finding of those
+   classes, numbered from 1. New MINOR and INFO findings are not ledgered. The
+   section may be empty when nothing is owed or new. Each ledger line starts
+   `- ` (never `* `), then the id, a colon, a space and the status words, and
+   any text after a space: `- P2: open major - the message still names it`.
+   The lint rejects any other shape, such as `- P1: resolved.` or
+   `* P1: resolved`.
+5. The Summary line counts the open and the new findings, as on a full run.
+
+Example (the previous report had one BLOCKING and one MAJOR finding):
+
+    # Red-team re-check — 2026-12-15
+
+    ## Summary
+    0 blocking, 1 major, 0 minor, 0 info
+
+    ## Previous findings
+    - P1: resolved by 1a2b3c4
+    - P2: open major - the message still names the old flag
+
+    ## Findings
+    ### [MAJOR] The error message still names the old flag
+    scripts/x.sh:12 prints the old flag; 1a2b3c4 renamed it.
+
+    ## Chain analysis
+    No two findings combine.
 
 ## Return contract
 

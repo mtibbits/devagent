@@ -38,6 +38,10 @@ Implements workflow step 0 per spec §6.3.
 - Existing `checklist.md` is preserved; `issue.md` is overwritten on refetch
   (under a trust policy, only after the floor and the provenance decision
   pass: see below)
+- Every pull, pinned or not, records `[pulled] <issue-id> = true` in the
+  project's state file after the promote (#1155); a pinned pull on a machine
+  with no state file creates it to hold that entry. `/devagent:launch` reads
+  it to find the machine that has the issue; cleanup removes it.
 
 ## A held issue (#963)
 

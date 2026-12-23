@@ -53,6 +53,20 @@ _assert_lines() {
     [ "$(wc -l < "$log")" -eq "$n" ]
     [ "$(grep -cE "$LOG_RE" "$log")" -eq "$n" ]
 }
+# #1317: with the slot off a TERM-stopped run-suite returns before its long-run.sh wrapper
+# has ended, and the wrapper still writes under watchdog/logs, where teardown's rm would
+# race it. Wait for its last write, the `end` line of this run.
+_wait_wrapper_end() {
+    local f rid deadline=$(( EPOCHSECONDS + 15 ))
+    f="$(compgen -G "$HOME/.claude/devagent/state/watchdog/logs/no-session.*.log")"
+    [ "$(printf '%s\n' "$f" | wc -l)" -eq 1 ]   # one run, one log
+    rid="${f##*/no-session.}"; rid="${rid%.log}"
+    until tail -n1 "$f" | grep -qE "^\[long-run\] end [0-9TZ:-]+ run=$rid rc=(0|[1-9][0-9]*)\$"; do
+        [ "$EPOCHSECONDS" -lt "$deadline" ] \
+            || { echo "#1317: no end line in $f after 15 s" >&2; return 1; }
+        sleep 0.1
+    done
+}
 
 @test "#1265 log: green run appends one green line" {
     _stub_bats '1..2' 'ok 1 a' 'ok 2 b'
@@ -195,6 +209,10 @@ _assert_lines() {
     [ -e "$DEVAGENT_TMP/started" ]
     kill -TERM "$pid"
     st=0; wait "$pid" || st=$?
+    # The stub prints nothing more, so nothing else ends the suite (#1317).
+    kill "$(cat "$DEVAGENT_TMP/stub.pid")"
+    rm -f "$DEVAGENT_TMP/stub.pid"   # teardown then signals no reused pid
+    _wait_wrapper_end
     [ "$st" -eq 143 ]
     _assert_lines 1
     grep -q ' bats=(incomplete) pytest=(none) outcome=aborted ' "$(_log)"
@@ -222,6 +240,7 @@ _assert_lines() {
     kill -0 "$spid"
     kill -TERM "$pid"
     st=0; wait "$pid" || st=$?
+    _wait_wrapper_end   # the stub dies by SIGPIPE within a few ticks
     [ "$st" -eq 143 ]
     grep -qx 'ok 1 a' "$tap"                                          # and the stream is kept
     for _ in $(seq 1 150); do kill -0 "$spid" 2>/dev/null || break; sleep 0.1; done

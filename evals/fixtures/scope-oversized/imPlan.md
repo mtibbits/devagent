@@ -13,12 +13,15 @@ to the new API, then add the config section and the three subcommands with tests
 
 ## Tasks
 
-- [ ] Author `lib/core.sh` (~600 LOC merging three layers)
-- [ ] Migrate 55 command files to the new entry points
-- [ ] Migrate 40 scripts to the new entry points
-- [ ] Add `[core]` section with 9 keys to config.toml + spec
-- [ ] Implement core-doctor, core-migrate, core-export (~400 LOC + tests)
-- [ ] Update all affected bats fixtures
+Each figure is lines changed.
+
+- [ ] Author `lib/core.sh`, merging the three layers (~1,100)
+- [ ] Migrate the 95 call sites in 55 command files and 40 scripts to the new
+      entry points, one line each (~95), and delete the three old files
+- [ ] Add the `[core]` section with 9 keys to `docs/spec.md` (~60)
+- [ ] Implement `scripts/core-doctor.sh` (~250), `scripts/core-migrate.sh`
+      (~250) and `scripts/core-export.sh` (~200)
+- [ ] Write `tests/core.bats` (~300) and `tests/core-commands.bats` (~200)
 
 ## Validation
 

@@ -40,6 +40,9 @@
 # checklist-round.bats (#1297): an estimate on the same rule (Linux 29.6 s, scaled by
 # 248/65 and rounded up), not a run's `done:` line. Nothing in #1297 replaces it: it
 # stays an estimate until a refresh from a green run, as below, does.
+# review-rounds.bats (#930): an estimate on the same rule (Linux 41 s, scaled by 248/65).
+# redraft.bats and improve-rounds.bats (#929): estimates on the same rule (Linux 16.4 s
+# and 41.2 s, scaled by 248/65 and rounded up), not a run's `done:` line.
 # suite-slot-gitbash.bats (#1278): PROVISIONAL, no CI time yet. Six laptop Git Bash runs took
 # 18-20s; 20s divided by 2.65 as watchdog-fire.bats's row is, and rounded up. Its polls sleep 1 s
 # each, which a faster runner does not shorten, so it may read low. The PR's own first
@@ -50,6 +53,8 @@
 #     | sed -nE 's/.*done: tests\/([^ ]+\.bats) rc=[0-9]+ ([0-9]+)s$/\1 \2/p' | sort
 # Merge rule: a row from the run replaces the matching row; a file the run did not
 # finish keeps its old row; a row whose file is no longer tagged is dropped.
+# lib_worktree_gitbash.bats (#944): an estimate on the same rule as #1244's (Linux 2.1 s, scaled
+# by 248/65). The PR's own first run replaces it.
 answer-capture.bats 178
 answer-flow.bats 54
 answer.bats 548
@@ -72,11 +77,13 @@ hold-capture.bats 110
 hold-guards.bats 197
 hold.bats 248
 hooks-scaffold.bats 8
+improve-rounds.bats 158
 issue-resolve-lib.bats 74
 issue-resolve.bats 10
 lib_answer.bats 175
 lib_notify.bats 125
 lib_question.bats 31
+lib_worktree_gitbash.bats 9
 long-run.bats 77
 next-hold.bats 133
 notify-only.bats 101
@@ -85,6 +92,8 @@ preship-deferred.bats 220
 preship-evidence.bats 563
 preship-preflight.bats 54
 question-state.bats 210
+redraft.bats 63
+review-rounds.bats 156
 session-rehydrate-equiv.bats 151
 staging.bats 48
 suite-platform.bats 410

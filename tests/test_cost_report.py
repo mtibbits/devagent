@@ -1,6 +1,8 @@
 """Tests for scripts/lib/cost-report.py (per-(project, issue), per-step token cost)."""
+import contextlib
 import gzip
 import importlib.util
+import io
 import itertools
 import json
 import os
@@ -410,8 +412,11 @@ def test_unreadable_transcript_is_skipped_not_fatal(tmp_path):
     run = _cli("--project", "alpha", "--issue", "Issue-4", "--summary")
     assert run.returncode == 0, run.stderr
     assert _lines(run.stdout)[0].startswith("alpha/Issue-4: ")
-    skipped = [line for line in run.stderr.splitlines() if line.startswith("cost-report: skipped ")]
-    assert len(skipped) == 2 and any("broken.jsonl" in line for line in skipped)
+    skipped = _skipped_lines(run.stderr)
+    # agent-bad has no .meta.json: charged to (no project)/(no issue), unprinted, so never opened (#1084).
+    assert len(skipped) == 1 and "broken.jsonl" in skipped[0]
+    every = _cli("--all-dirs", "--summary")
+    assert len(_skipped_lines(every.stderr)) == 2
 
 
 def test_malformed_usage_or_input_is_skipped_not_fatal(tmp_path):
@@ -540,8 +545,8 @@ REAL_SHAPES = [
     ("where", "beta", ("alpha", "Issue-4")),
     ("sync", "beta", ("alpha", "Issue-4")),
     ("park", "beta Issue-8", ("beta", "Issue-8")),
-    ("park", "beta 8", ("alpha", "Issue-4")),             # a bare number is not ISSUE_TOKEN (deferred)
-    ("resume", "beta 8", ("alpha", "Issue-4")),
+    ("park", "beta 8", ("beta", "Issue-8")),              # a bare number in the grammar's issue slot (#1053)
+    ("resume", "beta 8", ("beta", "Issue-8")),
     ("unstuck", "beta 8", ("alpha", "Issue-4")),
     ("wbs", "update beta", ("alpha", "Issue-4")),         # a known project only as a later argument
     ("ship", "", ("alpha", "Issue-4")),
@@ -565,6 +570,117 @@ def test_real_typed_shapes(tmp_path, cmd, args, expected):
         assert set(rows) == {prior, expected}
         assert _calls(rows, prior) == 1
         assert _calls(rows, expected) == 1
+
+
+# --- Issue-1053: bare issue numbers and --project= ---------------------------
+
+KNOWN_1053 = {"devagent", "gantry"}
+PRIOR_1053 = ("p0", "Issue-1")
+
+
+def _pair_after(name, args):
+    """The pair after a typed command, from the current pair (p0, Issue-1)."""
+    args = tuple(args.split()) if isinstance(args, str) else args
+    return cr._typed_pair(name, args, PRIOR_1053, "s0", KNOWN_1053)[0]
+
+
+@pytest.mark.parametrize("name,args,expected", [
+    ("resume", "devagent 700", ("devagent", "Issue-700")),
+    ("switch", "devagent 700", ("devagent", "Issue-700")),
+    ("resume", "devagent 249 --fork", ("devagent", "Issue-249")),      # as pull reads it; fork ids are #891
+    ("history", "--project devagent 700", ("devagent", "Issue-700")),
+    ("history", "--project=devagent 700", ("devagent", "Issue-700")),
+    ("history", "700 --project devagent", ("devagent", "Issue-700")),
+    ("history", "700 --project=devagent", ("devagent", "Issue-700")),  # its grammar has the option
+    ("draft", "devagent 42 like Issue-40", ("devagent", "Issue-42")),  # the slot beats a later token
+    ("draft", "devagent 1053 read --project=NAME", ("devagent", "Issue-1053")),
+    ("park", "devagent 8 --reason waiting on --project=x", ("devagent", "Issue-8")),
+    ("draft", "devagent Issue-42 support --project=gantry", ("devagent", "Issue-42")),
+    ("draft", "42 support --project=gantry", (NP, "Issue-42")),        # note text after a leading issue too
+    ("draft", "Issue-42 support --project=gantry", (NP, "Issue-42")),
+    ("draft", "Issue-42 support --project=foo-2", (NP, "Issue-42")),
+    ("resume", "zz 700", (NP, "Issue-700")),
+    ("draft", "700", (NP, "Issue-700")),
+    # Must not trip: no issue slot there, note text, or a command outside the table.
+    ("resume", "700", PRIOR_1053),
+    ("draft", "zz 700", PRIOR_1053),
+    ("draft", "devagent -- 42 fail", PRIOR_1053),
+    ("draft", "devagent fix 42", PRIOR_1053),
+    ("draft", "devagent \u0664\u0662", PRIOR_1053),                    # digits, but not ASCII ones
+    ("park", "devagent --reason 42", PRIOR_1053),
+    ("where", "devagent 7", PRIOR_1053),
+    ("stuck", "devagent 42", PRIOR_1053),
+    ("answer", "devagent 42", PRIOR_1053),
+    ("launch", "devagent 700", PRIOR_1053),
+    ("depends", "5 on 7", PRIOR_1053),
+    ("draft", "1", PRIOR_1053),                                        # the current issue
+])
+def test_typed_pair_bare_number(name, args, expected):
+    assert _pair_after(name, args) == expected
+
+
+FORK_1053 = ("devagent", "Issue-Fork-249")
+
+
+@pytest.mark.parametrize("name,args,expected", [
+    ("redmr", "devagent 249 --fork", FORK_1053),
+    ("implement", "devagent 249", FORK_1053),       # issue-resolve.sh refuses a number that both sources have
+    ("draft", "249 --fork", FORK_1053),
+    ("draft", "249", FORK_1053),
+    ("history", "249 --project=devagent", FORK_1053),
+    ("draft", "Issue-Fork-249 like --project=foo-2", FORK_1053),   # note text after a full fork id too
+    # Another issue than the one in force.
+    ("redmr", "devagent 249 --origin", ("devagent", "Issue-249")),
+    ("draft", "249 --origin", (NP, "Issue-249")),
+    ("redmr", "gantry 249 --fork", ("gantry", "Issue-249")),
+    ("redmr", "devagent 49 --fork", ("devagent", "Issue-49")),
+    ("redmr", "devagent 1249", ("devagent", "Issue-1249")),
+    ("redmr", "devagent Issue-249", ("devagent", "Issue-249")),
+])
+def test_bare_number_keeps_the_pair_that_has_it(name, args, expected):
+    """A bare number that is the number of the project's issue in force does not move a fork issue's pair."""
+    assert cr._typed_pair(name, tuple(args.split()), FORK_1053, "s0", KNOWN_1053)[0] == expected
+
+
+ISSUE_SLOT_HINT = re.compile(r"(\[project\]|<project>|\[--project P\]) (?:\[issue[ \]]|<issue>)")
+# The slot is there, but a bare number does not name this session's issue: answer refuses one (spec 6.1),
+# and launch starts another session, so this one stays on its own issue.
+NOT_BARE_ISSUE = {"answer", "launch"}
+
+
+def test_bare_issue_table_matches_the_argument_hints():
+    """BARE_ISSUE holds every command whose argument-hint puts the issue right after the project."""
+    slots = {}
+    for path in [*REPO.glob("commands/*.md"), *REPO.glob("skills/*/SKILL.md")]:
+        m = re.search(r"^argument-hint:\s*(.*)$", path.read_text(encoding="utf-8"), re.M)
+        for alt in m.group(1).strip().strip("\"'").split(" | ") if m else ():
+            hit = ISSUE_SLOT_HINT.match(alt)
+            if hit:
+                slots[path.parent.name if path.name == "SKILL.md" else path.stem] = int(hit.group(1) == "<project>")
+    want = {k: v for k, v in slots.items() if k not in NOT_BARE_ISSUE}
+    assert want == cr.BARE_ISSUE, (
+        "an argument-hint gained or lost an issue slot: add the command to BARE_ISSUE in scripts/lib/cost-report.py "
+        "with its slot (1 when <project> is required, else 0), or to NOT_BARE_ISSUE here with the reason")
+    assert NOT_BARE_ISSUE <= set(slots)
+
+
+@pytest.mark.parametrize("value,rest,expected", [
+    ("devagent", ("Issue-700",), ("devagent", "Issue-700")),
+    ("devagent", (), PRIOR_1053),
+    ("zz", ("Issue-700",), (NP, "Issue-700")),
+    ("foo-2", (), (NP, "foo-2")),            # an unknown project shaped like an issue: both forms read it as one
+    ("", ("Issue-700",), (NP, "Issue-700")),
+], ids=["known+issue", "known", "unknown", "issue-shaped", "empty"])
+def test_project_equals_form_reads_as_two_words(value, rest, expected):
+    one, two = (f"--project={value}", *rest), ("--project", value, *rest)
+    assert _pair_after("resume", one) == _pair_after("resume", two) == expected
+    assert cr._typed_hint("resume", one, KNOWN_1053) == cr._typed_hint("resume", two, KNOWN_1053)
+
+
+def test_docstring_states_the_pair_rules():
+    doc = " ".join(cr.__doc__.split())
+    assert "bare issue number" in doc and "--project=NAME" in doc
+    assert "except in note text after the project or the issue" in doc
 
 
 PULL_FORMS = Path(__file__).resolve().parent / "fixtures" / "pull-forms.tsv"
@@ -1256,8 +1372,8 @@ def _bash(mid, tid):
     return _call(mid, None, _tool(tid, "Bash", command="x"))
 
 
-def _agent(mid, tid):
-    return _call(mid, None, _tool(tid, "Agent", description="x"))
+def _agent(mid, tid, inp=None):
+    return _call(mid, _usage(inp=inp) if inp else None, _tool(tid, "Agent", description="x"))
 
 
 @pytest.mark.parametrize("gap,busy", [(4, 240), (5, 300), (6, 0)])   # a gap equal to the cap counts
@@ -1478,6 +1594,9 @@ def test_time_subagent_copy_torn_mid_read_does_not_hide_a_good_copy(tmp_path, mo
     both = _times([x, y])[(NP, NI)]
     assert alone.busy == 360
     assert _tv(both) == _tv(alone)
+    t: dict = {}
+    cr.collect([x, y], NI, timing=cr.TimeRules(), times=t)   # a filter: subagent reads deferred (#1084)
+    assert _tv(t[(NP, NI)]) == _tv(alone)
 
 
 def test_time_workflow_agent_charged_through_run_id(tmp_path):
@@ -1545,10 +1664,11 @@ def test_time_wait_on_nested_agent_counts_for_the_parent_pair(tmp_path):
     _subagent(d / "s.jsonl", "agent-n", "a2",
               [_at(_str("go"), 3)] + [_at(_call(f"n{m}", None), m) for m in (7, 11, 15, 19, 23, 27, 31)])
     t = _times([d])
-    # alpha: main 1-2 (60) + a1's 2-3, 3-31 (its wait on a2, which no launch here charges) and 31-32: 1860.
+    # alpha: main 1-2 (60) + a1's 2-3 and 31-32 (120) + a2's own 3-31 (1680). a1's wait on a2 would give the same
+    # 1860; test_nested_agent_charged_to_its_launchers_pair_and_step tells the two apart.
     assert (t[("alpha", "Issue-4")].busy, t[("alpha", "Issue-4")].wall()) == (1860, 1860)
-    # The dispatch wait 0-1 (60) and the nested agent's own 3-31 (1680) have no pair.
-    assert t[(NP, NI)].busy == 1740
+    # Only the dispatch wait 0-1 has no pair.
+    assert t[(NP, NI)].busy == 60
 
 
 def test_time_command_after_local_caveat_counts_latency(tmp_path):
@@ -1951,6 +2071,8 @@ def test_project_assign_shapes(cmd, values):
     ("capture", "alpha beta notes", "alpha"),
     ("wbs", "update alpha Issue-3", None),
     ("reap", "gamma", None),
+    ("resume", "alpha 7", None),              # a bare number in the issue slot names the issue (#1053)
+    ("reap", "--project=beta", "beta"),
     ("where", "", None),
 ])
 def test_typed_hint_shapes(name, args, hint):
@@ -2631,8 +2753,7 @@ def test_collect_since_never_opens_a_skipped_file(tmp_path, monkeypatch):
     _with_agent(d / "O.jsonl", _pair_records("o", "Issue-1", "o1"), "a1", "agent-o", [_call("os", _usage(out=1))], A - 3 * DAY)
     _with_agent(d / "P.jsonl", _pair_records("p", "Issue-1", "p1"), "a2", "agent-p", [_call("ps", _usage(out=1))],
                 A - 3 * DAY, recent=["agent-p.jsonl"])
-    opened, real = [], cr._open
-    monkeypatch.setattr(cr, "_open", lambda p: (opened.append(Path(p)), real(p))[1])
+    opened = _spy_open(monkeypatch)
     cr.collect([d], None, written_since=CUT, unread=[])
     assert d / "O.jsonl" not in opened and d / "O" / "subagents" / "agent-o.jsonl" not in opened
     assert d / "P.jsonl" in opened and d / "P" / "subagents" / "agent-p.jsonl" in opened
@@ -3225,12 +3346,12 @@ def test_kind_monitor_rows(tmp_path, command, description, kind):
     assert _kinds(_times([d])[(NP, NI)]) == {(kind, "main"): 120}
 
 
-def test_kind_nested_agent_wait_is_agents_subagent(tmp_path):
+def test_kind_nested_agent_is_model_subagent(tmp_path):
     t = _times([_kf_nested(tmp_path / "k")])
-    assert _kinds(t[("alpha", "Issue-4")]) == {("agents", "sub"): 1680, ("model", "sub"): 120, ("model", "main"): 60}
+    assert _kinds(t[("alpha", "Issue-4")]) == {("model", "sub"): 1800, ("model", "main"): 60}
     assert t[("alpha", "Issue-4")].busy == 1860
-    # The dispatch wait (a next.sh call) and the nested agent's own records have no pair.
-    assert _kinds(t[(NP, NI)]) == {("devagent", "main"): 60, ("model", "sub"): 1680}
+    # Only the dispatch wait (a next.sh call) has no pair.
+    assert _kinds(t[(NP, NI)]) == {("devagent", "main"): 60}
 
 
 def test_kinds_sum_to_busy_on_time_fixtures(tmp_path):
@@ -3466,3 +3587,628 @@ def test_docstring_states_the_kind_rules():
     for phrase in (*cr.KINDS, "heuristic", "first in table order", "result is written first",
                    "a devagent script path anywhere", "never guessed", "busy_by_kind_s"):
         assert phrase in doc, phrase
+
+
+# --- Issue-1084: subagent transcripts read under a pair filter --------------
+
+def _ts(pairs):
+    """[_at(record, minute)] for (record, minute) pairs."""
+    return [_at(r, m) for r, m in pairs]
+
+
+def _pairs_store(root=None):
+    """Four sessions in <root>/<cwd slug> (root: CLAUDE_CONFIG_DIR/projects); return that dir (#1084).
+
+    S1 alpha/Issue-4 launches a1 (agent-a, 1.1M), which launches a5 (agent-n, 0.2M: nested, so alpha/Issue-4 too).
+    S2 typed draft Issue-4, so (no project)/Issue-4, launches a2 (agent-b, 0.3M).
+    S3 beta/Issue-4 launches a3 (agent-c, 0.4M); agent-e (0.5M) names toolUseId "nobody" (START).
+    S4 alpha/Issue-5 launches a4 (agent-d, 0.6M); a typed pull alpha 4 moves the session to
+    alpha/Issue-4 before a4's result, so that linked wait sits in an alpha/Issue-4 time bucket.
+    """
+    d = (root or Path(os.environ["CLAUDE_CONFIG_DIR"]) / "projects") / _cwd_slug()
+    s1, s2, s3, s4 = (d / f"S{i}.jsonl" for i in (1, 2, 3, 4))
+    _write(s1, _ts([
+        *zip(_dispatch("b1", "alpha", "Issue-4", 9, "implement", "d1"), (0, 1)),
+        (_call("m1", _usage(inp=11), _tool("a1", "Agent", description="x")), 2),
+        (_result("a1", "done"), 10), (_end("m2", _usage(inp=12)), 11),
+    ]), mtime=1_000_000)
+    _subagent(s1, "agent-a", "a1", _ts([
+        (_str("go"), 2), (_call("sa1", _usage(inp=1_000_000), _tool("a5", "Agent", description="x")), 3),
+        (_result("a5", "done"), 8), (_end("sa2", _usage(inp=100_000)), 9),
+    ]))
+    _subagent(s1, "agent-n", "a5", _ts([
+        (_str("go"), 3), (_call("sn1", _usage(inp=150_000)), 5), (_end("sn2", _usage(inp=50_000)), 7),
+    ]))
+    _write(s2, _ts([
+        (_typed("draft", "Issue-4"), 0), (_call("m3", _usage(inp=13), _tool("a2", "Agent", description="x")), 1),
+        (_result("a2", "done"), 6), (_end("m4", _usage(inp=14)), 7),
+    ]), mtime=2_000_000)
+    _subagent(s2, "agent-b", "a2", _ts([(_str("go"), 1), (_end("sb1", _usage(inp=300_000)), 5)]))
+    _write(s3, _ts([
+        *zip(_dispatch("b3", "beta", "Issue-4", 9, "implement", "d3"), (0, 1)),
+        (_call("m5", _usage(inp=15), _tool("a3", "Agent", description="x")), 2),
+        (_result("a3", "done"), 6), (_end("m6", _usage(inp=17)), 7),
+    ]), mtime=3_000_000)
+    _subagent(s3, "agent-c", "a3", _ts([(_str("go"), 2), (_end("sc1", _usage(inp=400_000)), 5)]))
+    _subagent(s3, "agent-e", "nobody", _ts([(_str("go"), 2), (_end("se1", _usage(inp=500_000)), 4)]))
+    _write(s4, _ts([
+        *zip(_dispatch("b4", "alpha", "Issue-5", 9, "implement", "d4"), (0, 1)),
+        (_call("m7", _usage(inp=18), _tool("a4", "Agent", description="x")), 2),
+        (_typed("pull", "alpha 4"), 3),
+        (_result("a4", "done"), 13), (_end("m8", _usage(inp=19)), 14),
+    ]), mtime=4_000_000)
+    _subagent(s4, "agent-d", "a4", _ts([(_str("go"), 2), (_end("sd1", _usage(inp=600_000)), 12)]))
+    return d
+
+
+ALPHA4_BUSY_1084 = 540.0      # S1 main 180 + agent-a 120 + agent-n 240; the waits on a1, a5 and a4 are linked
+SHAPES_1084 = {
+    "pn": ("--project", "alpha", "--issue", "Issue-4"),
+    "p": ("--project", "alpha"),
+    "n": ("--issue", "Issue-4"),
+    "ni": ("--issue", NI),
+}
+OPENED_1084 = {
+    "pn": {"agent-a", "agent-b", "agent-n"},
+    "p": {"agent-a", "agent-d", "agent-n"},
+    "n": {"agent-a", "agent-b", "agent-c", "agent-n"},
+    "ni": {"agent-a", "agent-c", "agent-e", "agent-n"},   # S1 and S3 hold an id main never launched: read whole
+}
+SUB_1084 = {   # the subagents figure each shape's pair lines report
+    "pn": {"alpha/Issue-4": "1.3M", f"{NP}/Issue-4": "0.3M"},
+    "p": {"alpha/Issue-4": "1.3M", "alpha/Issue-5": "0.6M"},
+    "n": {"alpha/Issue-4": "1.3M", f"{NP}/Issue-4": "0.3M", "beta/Issue-4": "0.4M"},
+    "ni": {f"{NP}/{NI}": "0.5M"},
+}
+
+
+def _main(*argv):
+    """cr.main(argv) in-process: (rc, stdout, stderr)."""
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        rc = cr.main([str(a) for a in argv])
+    return rc, out.getvalue(), err.getvalue()
+
+
+def _spy_open(monkeypatch):
+    """Every path cost-report opens a .jsonl through (the only door: _open)."""
+    opened, real = [], cr._open
+    monkeypatch.setattr(cr, "_open", lambda p: (opened.append(Path(p)), real(p))[1])
+    return opened
+
+
+def _skipped_lines(stderr, name=""):
+    """stderr's `cost-report: skipped` lines that mention name."""
+    return [ln for ln in stderr.splitlines() if ln.startswith("cost-report: skipped ") and name in ln]
+
+
+def _agent_names(paths):
+    return {cr.session_key(p) for p in paths if p.name.startswith("agent-")}
+
+
+def _line(stdout, head):
+    return next(ln for ln in stdout.splitlines() if ln.startswith(head))
+
+
+def _busy(stdout, pair):
+    return next(o["agent_busy_s"] for o in map(json.loads, _lines(stdout)) if (o["project"], o["issue"]) == pair)
+
+
+@pytest.mark.parametrize("shape", list(SHAPES_1084))
+def test_filtered_run_opens_only_printed_subagents(monkeypatch, shape):
+    d = _pairs_store()
+    opened = _spy_open(monkeypatch)
+    rc, out, err = _main("--transcripts", d, *SHAPES_1084[shape], "--summary", "--time")
+    assert rc == 0, err
+    assert _agent_names(opened) == OPENED_1084[shape]
+    for head, sub in SUB_1084[shape].items():
+        assert _line(out, head + ": ").endswith(f"subagents {sub})")
+    if shape != "ni":
+        _, every, _ = _main("--transcripts", d, "--summary", "--time")
+        assert _line(out, "alpha/Issue-4 time:") == _line(every, "alpha/Issue-4 time:")
+        _, js, _ = _main("--transcripts", d, *SHAPES_1084[shape], "--json", "--time")
+        assert _busy(js, ("alpha", "Issue-4")) == ALPHA4_BUSY_1084
+
+
+def test_unopenable_subagent_of_another_pair_prints_no_skipped_line():
+    d = _pairs_store()
+    x = d / "S3" / "subagents" / "agent-x.jsonl"
+    x.mkdir(parents=True)
+    x.with_suffix(".meta.json").write_text(json.dumps({"toolUseId": "a3"}), encoding="utf-8")   # beta/Issue-4
+    run = _cli("--project", "alpha", "--issue", "Issue-4", "--summary")
+    assert run.returncode == 0, run.stderr
+    assert not _skipped_lines(run.stderr, "agent-x")
+    control = _cli("--all-dirs", "--summary")
+    assert len(_skipped_lines(control.stderr, "agent-x")) == 1
+
+
+@pytest.mark.parametrize("shape", [(), SHAPES_1084["pn"]], ids=["unfiltered", "pn"])
+def test_unhashable_launch_id_does_not_sink_a_report(shape):
+    """A .meta.json whose toolUseId is not a string is treated as having none (base raised TypeError on a list)."""
+    d = _pairs_store()
+    _subagent(d / "S3.jsonl", "agent-y", ["not", "an", "id"], [_call("y1", _usage(inp=1))])
+    rc, out, err = _main("--transcripts", d, *shape, "--summary")
+    assert rc == 0, err
+    assert _line(out, "alpha/Issue-4: ")
+
+
+def test_file_launched_only_in_another_session_is_read(tmp_path):
+    """The second read reason: B launches a1 under a printed pair but holds no agent file; A never launches a1
+    and holds the only file, which its own tape charges to START. It is read (here: tried, and reported
+    unreadable, as base does) because a read session launched its id under a printed pair."""
+    d = tmp_path / "d"
+    _write(d / "B.jsonl", [*_dispatch("b1", "alpha", "Issue-4", 9, "implement", "d1"),
+                           _call("m1", _usage(inp=11), _tool("a1", "Agent", description="x"))], mtime=2_000_000)
+    _write(d / "A.jsonl", [_call("m2", _usage(inp=2))], mtime=1_000_000)
+    (d / "A" / "subagents" / "agent-q.jsonl").mkdir(parents=True)
+    (d / "A" / "subagents" / "agent-q.meta.json").write_text(json.dumps({"toolUseId": "a1"}), encoding="utf-8")
+    rc, _, err = _main("--transcripts", d, *SHAPES_1084["pn"], "--summary")
+    assert rc == 0, err
+    assert len(_skipped_lines(err, "agent-q")) == 1
+
+
+def test_accepted_divergence_subagent_id_in_a_later_main_file(tmp_path):
+    """Accepted divergence (the first stated condition): a message id in an earlier session's subagent file and
+    a later session's main file. Inline reads let the subagent file claim it; deferred reads give it to the
+    later main file. Pinned so a change that widens or narrows the divergence fails here."""
+    d = tmp_path / "d"
+    _write(d / "A.jsonl", [*_dispatch("b1", "alpha", "Issue-4", 9, "implement", "d1"),
+                           _call("m1", _usage(inp=11), _tool("a1", "Agent", description="x")),
+                           _result("a1", "done")], mtime=1_000_000)
+    _subagent(d / "A.jsonl", "agent-a", "a1", [_call("X", _usage(inp=1_000_000))])
+    _write(d / "B.jsonl", [*_dispatch("b2", "alpha", "Issue-4", 9, "implement", "d2"),
+                           _call("X", _usage(inp=1_000_000))], mtime=2_000_000)
+    _, every, _ = _main("--transcripts", d, "--summary")
+    _, pn, _ = _main("--transcripts", d, *SHAPES_1084["pn"], "--summary")
+    assert "1 calls, peak context 0K (main 0.0M, subagents 1.0M)" in _line(every, "alpha/Issue-4: ")
+    assert "2 calls, peak context 1000K (main 1.0M, subagents 0.0M)" in _line(pn, "alpha/Issue-4: ")
+
+
+def test_accepted_divergence_subagent_files_of_two_pairs_share_an_id(tmp_path):
+    """Accepted divergence (the second stated condition): one session chains Issue-4 and Issue-5, and Issue-5's
+    agent file repeats a message id of Issue-4's. Under --issue Issue-5, Issue-4's file is not read, so
+    Issue-5's file keeps the id. Pinned so a change that widens or narrows the divergence fails here."""
+    d = tmp_path / "d"
+    _write(d / "A.jsonl", [*_dispatch("b1", "alpha", "Issue-4", 9, "implement", "d1"),
+                           _call("m1", _usage(inp=11), _tool("a1", "Agent", description="x")), _result("a1", "done"),
+                           *_dispatch("b2", "alpha", "Issue-5", 9, "implement", "d2"),
+                           _call("m2", _usage(inp=12), _tool("a2", "Agent", description="x")), _result("a2", "done")],
+           mtime=1_000_000)
+    _subagent(d / "A.jsonl", "agent-a", "a1", [_call("x1", _usage(inp=1_000_000))])
+    _subagent(d / "A.jsonl", "agent-b", "a2", [_call("x1", _usage(inp=1_000_000)), _call("x2", _usage(inp=200_000))])
+    _, every, _ = _main("--transcripts", d, "--summary")
+    _, five, _ = _main("--transcripts", d, "--project", "alpha", "--issue", "Issue-5", "--summary")
+    assert "(main 0.0M, subagents 0.2M)" in _line(every, "alpha/Issue-5: ")
+    assert "(main 0.0M, subagents 1.2M)" in _line(five, "alpha/Issue-5: ")
+
+
+def test_skipped_unreadable_subagent_counts_as_present_for_waits():
+    """The presence rule's one divergence: a skipped file is never read, so its launch counts as having one."""
+    d = _pairs_store()
+    sub = d / "S4" / "subagents" / "agent-d.jsonl"
+    sub.unlink()
+    sub.mkdir()
+    _, pn, _ = _main("--transcripts", d, *SHAPES_1084["pn"], "--json", "--time")
+    _, every, _ = _main("--transcripts", d, "--json", "--time")
+    assert _busy(pn, ("alpha", "Issue-4")) == ALPHA4_BUSY_1084
+    assert _busy(every, ("alpha", "Issue-4")) - ALPHA4_BUSY_1084 == 600.0    # a4's wait, minutes 3-13
+
+
+def _time_draft(t):
+    d = _time_fixture(t / "timefix")
+    _draft_session(d)
+    return d
+
+
+def _wf(t, **kw):
+    _workflow_session(t / "wf", **kw)
+    return t / "wf"
+
+
+def _jsonl(path):
+    return [json.loads(ln) for ln in path.read_text(encoding="utf-8").splitlines() if ln]
+
+
+def _copies_store(t, meta=True):
+    """Test 7's stores: the live _pairs_store, and an archive holding an older S1 cut before a1's launch
+    (its own tape charges its copy of agent-a to START), with or without agent-a's .meta.json."""
+    live = _pairs_store()
+    a = t / "archive" / "h1" / live.name
+    _gz(a / "S1.jsonl.gz", _jsonl(live / "S1.jsonl")[:2], members=1, mtime=500_000)
+    sub = live / "S1" / "subagents"
+    _gz(a / "S1" / "subagents" / "agent-a.jsonl.gz", _jsonl(sub / "agent-a.jsonl"), members=1)
+    if meta:
+        (a / "S1" / "subagents" / "agent-a.meta.json").write_bytes((sub / "agent-a.meta.json").read_bytes())
+    return live, t / "archive"
+
+
+def _copies_argv(t, meta=True):
+    live, arch = _copies_store(t, meta)
+    return ["--transcripts", live, "--archive", arch]
+
+
+def _nested_store(t):
+    """The third-level chain, beside a beta/Issue-5 session with an agent of its own."""
+    d = _nested_chain(t / "nested", third=True)
+    _write(d / "b.jsonl", _ts([
+        *zip(_dispatch("b5", "beta", "Issue-5", 9, "implement", "d5"), (0, 1)),
+        (_call("bm1", _usage(inp=5), _tool("ba1", "Agent", description="x")), 2), (_result("ba1", "done"), 6),
+    ]))
+    _subagent(d / "b.jsonl", "agent-ba", "ba1", _ts([(_str("go"), 2), (_end("bs1", _usage(inp=7000)), 5)]))
+    return d
+
+
+# Test 4's fixtures as cost-report source arguments; _kf_nested is left out (no usage, no row).
+GRID_FIXTURES = {
+    "session": lambda t: ["--transcripts", _session(t)],
+    "single": lambda t: ["--transcripts", _single_project_fixture(t)],
+    "ac1": lambda t: ["--transcripts", _ac1_fixture(t)],
+    "time-draft": lambda t: ["--transcripts", _time_draft(t)],
+    "workflow-live": lambda t: ["--transcripts", _wf(t, gz=False, stamp=True)],
+    "workflow-gz": lambda t: ["--transcripts", _wf(t, gz=True, stamp=True)],
+    "workflow-unmatched": lambda t: ["--transcripts", _wf(t, gz=False, run_id="wf_00000000-000", stamp=True)],
+    "overhead": lambda t: ["--transcripts", _overhead_fixture(t)],
+    "pairs": lambda t: ["--transcripts", _pairs_store()],
+    "copies-same-id": lambda t: _copies_argv(t),
+    "copies-no-meta": lambda t: _copies_argv(t, False),
+    "nested": lambda t: ["--transcripts", _nested_store(t)],
+}
+
+
+def _grid_argvs(src):
+    """Test 4's grid, derived: for each pair the unfiltered --json run prints, the shapes
+    --project P --issue N, --project P and --issue N x {--summary, --json, full} x {plain, --time}."""
+    rc, out, err = _main(*src, "--json")
+    assert rc == 0, err
+    argvs = []
+    for o in map(json.loads, _lines(out)):
+        p, n = o["project"], o["issue"]
+        for shape in (("--project", p, "--issue", n), ("--project", p), ("--issue", n)):
+            for mode in (("--summary",), ("--json",), ()):
+                for t in ((), ("--time",)):
+                    argv = [*map(str, src), *shape, *mode, *t]
+                    if argv not in argvs:
+                        argvs.append(argv)
+    return argvs
+
+
+def _verdict(run):
+    """What AC2 binds: return code, stdout, and the hint / no-calls stderr lines."""
+    rc, out, err = run
+    return rc, out, [ln for ln in err.splitlines() if "hint:" in ln or "no calls attributed" in ln]
+
+
+@pytest.mark.parametrize("fixture", list(GRID_FIXTURES))
+def test_filtered_output_matches_inline_read(tmp_path, monkeypatch, fixture):
+    """Every filtered shape prints what today's inline read prints (the oracle: scan_session without defer)."""
+    src = GRID_FIXTURES[fixture](tmp_path)
+    cases = _grid_argvs(src)
+    real = cr.scan_session
+
+    def inline(*a, defer=False, **k):
+        return real(*a, **k)
+
+    bad = []
+    for argv in cases:
+        monkeypatch.setattr(cr, "scan_session", real)
+        got = _verdict(_main(*argv))
+        monkeypatch.setattr(cr, "scan_session", inline)
+        want = _verdict(_main(*argv))
+        if got != want or not got[1].strip():
+            bad.append((argv, got, want))
+    assert cases and not bad
+
+
+def test_filtered_grid_skips_files(tmp_path, monkeypatch):
+    """Test 4's equivalence is not vacuous: every _pairs_store case opens fewer agent files than it lists."""
+    src = GRID_FIXTURES["pairs"](tmp_path)
+    listed = _agent_names(src[1].rglob("agent-*.jsonl*"))
+    cases = _grid_argvs(src)
+    opened = _spy_open(monkeypatch)
+    for argv in cases:
+        opened.clear()
+        _main(*argv)
+        assert len(_agent_names(opened)) < len(listed), argv
+
+
+def _src_dirs(src):
+    """(dirs, hosts) a source argument list reads, as main builds them."""
+    dirs, hosts = [], {}
+    for flag, value in zip(src[::2], src[1::2]):
+        if flag == "--transcripts":
+            dirs.append(Path(value))
+        else:
+            adirs = cr.archive_dirs(Path(value))
+            dirs += adirs
+            hosts.update({d: d.parent.name for d in adirs})
+    return dirs, hosts
+
+
+def _collect_full(dirs, hosts, issue=None, **kw):
+    times, step_times, sources = {}, {}, {}
+    rules = cr.TimeRules()
+    rows, sessions = cr.collect(dirs, issue, hosts=hosts, sources=sources, timing=rules, times=times,
+                                step_times=step_times, **kw)
+    return rows, sessions, sources, times, rules, step_times   # pair_objects' argument order
+
+
+@pytest.mark.parametrize("fixture", list(GRID_FIXTURES))
+def test_deferred_read_alone_changes_nothing(tmp_path, monkeypatch, fixture):
+    dirs, hosts = _src_dirs(GRID_FIXTURES[fixture](tmp_path))
+    a = _collect_full(dirs, hosts)
+    opened = _spy_open(monkeypatch)
+    b = _collect_full(dirs, hosts, printed=lambda p: True)
+    # printed alone defers: every session file is opened before any subagent file.
+    kinds = [p.name.startswith("agent-") for p in opened]
+    assert kinds == sorted(kinds)
+    assert json.dumps(cr.pair_objects(*b)) == json.dumps(cr.pair_objects(*a))
+    assert list(b[0]) == list(a[0])
+    assert dict(b[1]) == dict(a[1]) and b[2] == a[2]
+    if fixture == "pairs":
+        target = ("alpha", "Issue-4")
+        rows, _, sources, times, _, step_times = _collect_full(dirs, hosts, "Issue-4", printed=lambda p: p == target)
+        assert set(rows) == set(times) == set(step_times) == {target}
+        assert set(sources) == {target}
+
+
+def _archive_copy(src, archive, host="h1"):
+    """gzip every .jsonl under src into <archive>/<host>/<src name>/, other files copied as they are."""
+    for p in src.rglob("*"):
+        if p.is_file():
+            dst = archive / host / src.name / p.relative_to(src)
+            if p.name.endswith(".jsonl"):
+                _gz(dst.with_name(p.name + ".gz"), _jsonl(p), members=1)
+            else:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_bytes(p.read_bytes())
+
+
+@pytest.mark.parametrize("mode", ["--all-dirs", "--transcripts", "--archive", "--archive --all-dirs",
+                                  "--transcripts --archive"])
+def test_unfiltered_runs_open_every_subagent(tmp_path, monkeypatch, mode):
+    d = _pairs_store()
+    wf = _wf(d.parent, gz=False)                   # a workflow agent under subagents/workflows/<run>/
+    arch = tmp_path / "archive"
+    _archive_copy(d, arch)
+    args, read = [], []
+    for flag in mode.split():
+        if flag == "--all-dirs":
+            args, read = args + [flag], read + [d, wf]
+        elif flag == "--transcripts":
+            args, read = args + [flag, d, flag, wf], read + [d, wf]
+        else:
+            args, read = args + [flag, arch], read + [arch]
+    opened = _spy_open(monkeypatch)
+    rc, _, err = _main(*args, "--summary")
+    assert rc == 0, err
+    listed = {p.resolve() for r in read for p in r.rglob("agent-*.jsonl*")}
+    assert len(listed) >= 6 and listed <= {p.resolve() for p in opened}
+
+
+@pytest.mark.parametrize("meta", [True, False], ids=["same-id", "no-meta"])
+def test_copies_of_a_subagent_load_together(tmp_path, monkeypatch, meta):
+    live, arch = _copies_store(tmp_path, meta)
+    src = ("--transcripts", live, "--archive", arch)
+    opened = _spy_open(monkeypatch)
+    rc, out, err = _main(*src, *SHAPES_1084["pn"], "--summary", "--time")
+    assert rc == 0, err
+    assert sorted(p.name for p in opened if cr.session_key(p) == "agent-a") == ["agent-a.jsonl", "agent-a.jsonl.gz"]
+    _, every, _ = _main(*src, "--summary", "--time")
+    for head in ("alpha/Issue-4", f"{NP}/Issue-4"):
+        assert _line(out, head + ":") == _line(every, head + ":")
+        assert _line(out, head + " time:") == _line(every, head + " time:")
+
+
+ALL_1084 = {"agent-a", "agent-b", "agent-c", "agent-d", "agent-e", "agent-n"}
+
+
+def test_overhead_reads_every_subagent(monkeypatch):
+    d = _pairs_store()
+    opened = _spy_open(monkeypatch)
+    _main("--transcripts", d, "--overhead", "--project", "alpha")
+    assert _agent_names(opened) == ALL_1084
+
+
+def test_overhead_collect_ignores_printed(monkeypatch):
+    d = _pairs_store()
+    plain: dict = {}
+    cr.collect([d], "Issue-4", "alpha", overhead=plain)
+    opened = _spy_open(monkeypatch)
+    ov: dict = {}
+    cr.collect([d], "Issue-4", "alpha", overhead=ov, printed=lambda p: False)
+    assert _agent_names(opened) == ALL_1084
+    assert _ov(ov) == _ov(plain)
+
+
+def test_since_and_pair_filter_compose(tmp_path, monkeypatch):
+    X, Y, Z = dirs = _since_store(tmp_path / "since")
+    opened = _spy_open(monkeypatch)
+    u: list = []
+    cr.collect(dirs, "Issue-4", "alpha", written_since=CUT, unread=u)
+    names = _agent_names(opened)
+    assert "agent-o" not in names                          # a wholly old session: never opened, as before
+    assert "agent-p" not in names and "agent-q" not in names   # read sessions, another pair (gamma/Issue-9)
+    assert "agent-x" in names                              # X/S launches it under alpha/Issue-4
+    assert set(u) == {Z / "O.jsonl", Z / "R.jsonl.gz", Z / "F.jsonl"}
+
+
+def test_nested_agent_is_read_under_a_filter(tmp_path, monkeypatch):
+    """agent-n's launch is known only once agent-a, which made it, is read (#1053)."""
+    d = _kf_nested(tmp_path / "k")
+    opened = _spy_open(monkeypatch)
+    t: dict = {}
+    cr.collect([d], "Issue-4", "alpha", timing=cr.TimeRules(), times=t)
+    assert _agent_names(opened) == {"agent-a", "agent-n"}
+    assert t[("alpha", "Issue-4")].busy == 1860
+
+
+def test_copies_of_one_launch_under_two_sessions_load_together(monkeypatch):
+    """Final review: B launches a1 under beta/Issue-4; a later session A holds a copy of agent-q (the same
+    launch id and message) but never launches a1, so its own tape charges the copy to START. Under a
+    START-printing filter, A's copy alone must not be read: B's copy claims x1 first, as inline reads do."""
+    d = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "projects" / _cwd_slug()
+    _write(d / "B.jsonl", [*_dispatch("b1", "beta", "Issue-4", 9, "implement", "d1"),
+                           _call("m1", _usage(inp=1), _tool("a1", "Agent", description="x"))], mtime=1_000_000)
+    _write(d / "A.jsonl", [_call("m2", _usage(inp=2))], mtime=2_000_000)
+    for s in ("B", "A"):
+        _subagent(d / f"{s}.jsonl", "agent-q", "a1", [_call("x1", _usage(inp=1_000_000))])
+    opened = _spy_open(monkeypatch)
+    rc, out, err = _main("--transcripts", d, "--issue", NI, "--summary")
+    assert rc == 0, err
+    assert sorted(str(p.relative_to(d)) for p in opened if p.name == "agent-q.jsonl") == [
+        str(Path("A/subagents/agent-q.jsonl")), str(Path("B/subagents/agent-q.jsonl"))]
+    _, every, _ = _main("--transcripts", d, "--summary")
+    assert _line(out, f"{NP}/{NI}:") == _line(every, f"{NP}/{NI}:")
+    assert _line(out, f"{NP}/{NI}:").endswith("subagents 0.0M)")
+
+
+# --- Issue-1053: an agent launched by an agent ------------------------------
+
+def _nested_chain(d, a_id="a1", third=False):
+    """Main launches a1 at alpha/Issue-4 implement, then moves to quality; A (toolUseId a_id) launches a2; B, with
+    third, launches a3, which is C. Costs: A 11, B 300, C 1000. B is silent for 24 minutes, over idle_gap, so its
+    own time, A's wait on it and the sum of both are three different figures. The files are named so that each agent
+    is read before its launcher: one pass in read order does not place them all."""
+    d.mkdir(parents=True, exist_ok=True)
+    s = d / "s.jsonl"
+    _write(s, _alpha_head() + _ts([
+        (_agent("c1", "a1"), 2), (_result("a1", "done"), 32),
+        *zip(_dispatch("b2", "alpha", "Issue-4", 10, "quality", "d2"), (33, 34)),
+        (_call("c2", _usage(inp=1)), 35),
+    ]))
+    _subagent(s, "agent-c", a_id, _ts([
+        (_str("go"), 2), (_agent("s1", "a2", 10), 3), (_result("a2", "done"), 31), (_end("s2", _usage(inp=1)), 32)]))
+    if third:
+        _subagent(s, "agent-b", "a2", _ts([
+            (_str("go"), 3), (_agent("n1", "a3", 100), 7), (_result("a3", "done"), 30),
+            (_end("n2", _usage(inp=200)), 31)]))
+        _subagent(s, "agent-a", "a3", _ts([(_str("go"), 8), (_end("k1", _usage(inp=1000)), 10)]))
+    else:
+        _subagent(s, "agent-b", "a2", _ts([
+            (_str("go"), 3), (_call("n1", _usage(inp=100)), 7), (_end("n2", _usage(inp=200)), 31)]))
+    return d
+
+
+def _subs(rows):
+    """{pair: {step: subagent cost}}, the zero ones left out."""
+    return {p: got for p, steps in rows.items() if (got := {k: r.sub for k, r in steps.items() if r.sub})}
+
+
+def _step_busy(steps, pair):
+    return {k: st.busy for k, st in steps[pair].items()}
+
+
+def test_nested_agent_charged_to_its_launchers_pair_and_step(tmp_path):
+    d = _nested_chain(tmp_path / "n")
+    rows, _ = cr.collect([d], None)
+    assert _subs(rows) == {ALPHA: {"implement": 311}}
+    assert (NP, NI) not in rows
+    times, steps = _step_times([d])
+    # implement: main 1-2 and 32-34 (180), A 2-3 and 31-32 (120), B 3-7 (240). quality: main 34-35.
+    assert _step_busy(steps, ALPHA) == {"implement": 540, "quality": 60}
+    assert times[ALPHA].busy == 600
+    assert times[(NP, NI)].busy == 60      # the dispatch wait 0-1
+
+
+def test_third_level_agent_is_charged_the_same_way(tmp_path):
+    d = _nested_chain(tmp_path / "n", third=True)
+    rows, _ = cr.collect([d], None)
+    assert _subs(rows) == {ALPHA: {"implement": 1311}}
+    times, steps = _step_times([d])
+    # As above, with B 3-7 and 30-31 (300) and C 8-10 (120).
+    assert _step_busy(steps, ALPHA) == {"implement": 720, "quality": 60}
+    assert times[(NP, NI)].busy == 60
+
+
+def test_unmatched_launch_id_stays_in_start(tmp_path):
+    """No read transcript launched A, so A and all it launched are START's; their waits are still not counted twice."""
+    d = _nested_chain(tmp_path / "n", a_id="zz", third=True)
+    rows, _ = cr.collect([d], None)
+    assert _subs(rows) == {(NP, NI): {cr.NO_STEP: 1311}}
+    times = _times([d])
+    assert times[(NP, NI)].busy == 600     # the dispatch wait 60, A 120, B 300, C 120
+    assert times[ALPHA].busy == 2040       # main 240 and its 30-minute wait on a1, which has no file
+
+
+@pytest.mark.parametrize("agents", [(("x", "y"), ("y", "x")), (("x", "x"),)], ids=["pair", "self"])
+def test_launch_id_cycle_ends_in_start(tmp_path, agents):
+    """Agents that only launch each other: no launcher outside the cycle, so no pair. Green before #1053 too."""
+    d = _one(tmp_path, _pair_records("alpha", "Issue-4", "c1", inp=1))
+    for n, (own, launches) in enumerate(agents):
+        _subagent(d / "s.jsonl", f"agent-{n}", own, [_agent(f"m{n}", launches, 10)])
+    rows, _ = cr.collect([d], None)
+    assert _subs(rows) == {(NP, NI): {cr.NO_STEP: 10 * len(agents)}}
+
+
+def test_launch_id_cycle_reached_from_main_terminates(tmp_path):
+    d = _one(tmp_path, [*_dispatch("b1", "alpha", "Issue-4", 9, "implement", "d1"), _agent("c1", "a1", 1)])
+    _subagent(d / "s.jsonl", "agent-a", "a1", [_agent("m1", "a2", 10)])
+    _subagent(d / "s.jsonl", "agent-b", "a2", [_agent("m2", "a1", 20)])
+    rows, _ = cr.collect([d], None)
+    assert _subs(rows) == {ALPHA: {"implement": 30}}
+
+
+@pytest.mark.parametrize("main_launches", [False, True])
+def test_shared_launch_id_accepted_divergence(tmp_path, main_launches):
+    """Accepted divergence (collect()'s third stated condition): A under Issue-4 and B under Issue-5 both launch id
+    x. An unfiltered run charges x's agent to A, the first read; under --issue Issue-5, A is not read, so B gets it.
+    When main itself launches x, under Issue-4, main's launch wins in both runs. Pinned so a change to either fails here."""
+    five = ("alpha", "Issue-5")
+    d = _one(tmp_path, [
+        *_dispatch("b1", "alpha", "Issue-4", 9, "implement", "d1"), _agent("c1", "a1", 1), _result("a1", "done"),
+        *([_agent("c3", "x", 1)] if main_launches else []),
+        *_dispatch("b2", "alpha", "Issue-5", 9, "implement", "d2"), _agent("c2", "a2", 1), _result("a2", "done"),
+    ])
+    _subagent(d / "s.jsonl", "agent-a", "a1", [_agent("m1", "x", 10)])
+    _subagent(d / "s.jsonl", "agent-b", "a2", [_agent("m2", "x", 20)])
+    _subagent(d / "s.jsonl", "agent-c", "x", [_call("m3", _usage(inp=100))])
+    every, _ = cr.collect([d], None)
+    only, _ = cr.collect([d], "Issue-5")
+    assert _subs(every) == {ALPHA: {"implement": 110}, five: {"implement": 20}}
+    assert _subs(only) == {five: {"implement": 20 if main_launches else 120}}
+
+
+def test_nested_workflow_agent_stays_in_start(tmp_path):
+    """A documented limit: run ids are read from main only, so the agents of a Workflow that a subagent launched
+    are START's, and the subagent's wait on it is busy beside their own time."""
+    d = _one(tmp_path, _alpha_head() + _ts([(_agent("c1", "a1"), 2), (_result("a1", "done"), 32)]))
+    _subagent(d / "s.jsonl", "agent-a", "a1", _ts([
+        (_str("go"), 2), (_call("s1", _usage(inp=10), _tool("w1", "Workflow", script="x")), 3),
+        (_result("w1", f"Workflow started.\nRun ID: {WF}\nTask: t1"), 31), (_end("s2", _usage(inp=1)), 32)]))
+    wdir = d / "s" / "subagents" / "workflows" / WF
+    _write(wdir / "agent-w.jsonl", _ts([(_str("go"), 4), (_end("w-1", _usage(inp=100)), 6)]))
+    (wdir / "agent-w.meta.json").write_text(json.dumps({"agentType": "general-purpose"}), encoding="utf-8")
+    rows, _ = cr.collect([d], None)
+    assert _subs(rows) == {ALPHA: {"implement": 11}, (NP, NI): {cr.NO_STEP: 100}}
+    times = _times([d])
+    assert times[ALPHA].busy == 60 + 1800          # main 1-2; A 2-32, its 28-minute wait included
+    assert times[(NP, NI)].busy == 60 + 120        # the dispatch wait 0-1; the Workflow's agent 4-6
+
+
+def test_unreadable_subagent_is_tried_once_under_a_filter():
+    """The filtered read repeats in rounds; a file that cannot be opened is tried in one of them only."""
+    d = _pairs_store()
+    sub = d / "S1" / "subagents" / "agent-n.jsonl"
+    sub.unlink()
+    sub.mkdir()
+    rc, pn, err = _main("--transcripts", d, *SHAPES_1084["pn"], "--json", "--time")
+    assert rc == 0, err
+    assert len(_skipped_lines(err, "agent-n")) == 1
+    _, every, _ = _main("--transcripts", d, "--json", "--time")
+    # It was tried and failed, so it is not "present": agent-a's wait on it (300) is busy, agent-n's own 240 is gone.
+    assert _busy(pn, ALPHA) == _busy(every, ALPHA) == ALPHA4_BUSY_1084 - 240 + 300
+
+
+def test_overhead_sums_to_start_with_nested_agents():
+    d = _pairs_store()
+    rows, _, ov = _collect_ov(d)
+    start = rows[(NP, NI)].values()
+    placed = [row for o in ov.values() for row in o.steps.values()]
+    assert sum(r.main for r in placed) == sum(r.main for r in start)
+    assert sum(r.sub for r in placed) == sum(r.sub for r in start) == 500_000     # agent-e; agent-n is alpha's
+
+
+def test_docstring_states_the_nesting_rule():
+    doc = " ".join(cr.__doc__.split())
+    assert "to any depth" in doc and "a Workflow that a subagent launched" in doc
+    assert "wait on a Workflow it launched stays busy" in doc

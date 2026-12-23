@@ -164,7 +164,7 @@ All commands live under the `/devagent:` namespace.
 | `pull` | Fetch an issue (origin or fork) and scaffold its workflow directory |
 | `where` / `catchup` | Show / one-screen-rehydrate the active issue's state |
 | `status` | Multi-project dashboard of active issues, STUCK, and parked |
-| `launch` | One table of every Claude session on this machine and the `[hosts]` machines, waiting ones first (`--list`; `--watch [SECS]` in a terminal) |
+| `launch` | One table of every Claude session on this machine and the `[hosts]` machines, waiting ones first (`--list`; `--watch [SECS]` in a terminal), or start a pinned background session for an issue on the machine that has it, or on a named one, unless the issue's WBS `platform` excludes it (`<project> <issue> [<host>]`) |
 | `history` / `grep` | Chronological log / search across per-issue artifacts |
 | `depends` | Record or list issue dependencies |
 | `park` / `resume` / `switch` | Park, reactivate, or swap the active issue in one step; `park --reason "<text>"` logs why |
@@ -196,7 +196,12 @@ All commands live under the `/devagent:` namespace.
 ### Checklist primitives
 Low-level building blocks the workflow commands use; you rarely call them
 directly. `checklist-init`, `checklist-mark`, `checklist-advance`,
-`checklist-log`, `checklist-stuck`, `checklist-unstuck`.
+`checklist-log`, `checklist-stuck`, `checklist-unstuck`. Three scripts with no
+slash command sit beside them: `scripts/checklist-round.sh`, the round counter
+of the fix-and-recheck loops (#1297); `scripts/redraft.sh`, improve's
+re-draft and its saved copies (#929), which also adopts improve's, review's
+and redmr's run reports (#930); and `scripts/review-wave.sh`, which says how
+review and redmr share one review wave (#669).
 
 > The 25 numbered step commands above (22 mandatory + the optional `1 research`,
 > `3 spike`, and `19 mergetoall` steps), plus `next` / `revise` / `comments`, together with the tables in this
@@ -245,7 +250,8 @@ STUCK, the step `[?]`, the issue parked, one `hold` line — and
 table) until the answer is recorded. Rules for the session:
 `skills/next/references/operator-questions.md`. While an issue is held, the
 commands that could undo the hold (pull, switch, resume, revise, unstuck,
-checklist-unstuck, stuck, checklist-stuck) refuse it with the same exit, sync
+checklist-unstuck, stuck, checklist-stuck, redraft, `review-wave.sh reopen`)
+refuse it with the same exit, sync
 leaves its held row `[?]`, reap skips it, and `/devagent:portfolio --ready`
 leaves it out (#963). The operator answers with `/devagent:answer <project> <issue> [NN] [<option-id>] [--text-file <path>]`:
 it records the reply in the question's `## Answer` block, performs the chosen
@@ -266,9 +272,13 @@ it), the operator answers with
 `/devagent:answer <project> --capture <slug> [NN] [<option-id>]`, and
 `/devagent:file` does not file the capture until the question is done. An
 option tagged `[grant: <scope> +<N>]` grants more rounds to a capped loop when
-the operator chooses it: only the answer writes the grant line,
-`checklist-log` refuses the step names `grant` and `round`, and
-`scripts/checklist-round.sh` is the only writer of `round` lines.
+the operator chooses it — improve's cap question offers `[grant: improve +3]`
+(#929), and review's and redmr's offer `[grant: review +3]` and
+`[grant: redmr +3]`: both steps fix and re-check their blocking findings
+before they ask (#930, `docs/fix-recheck-rounds.md`) — only the answer writes the grant line, `checklist-log` refuses the
+step names `grant`, `round`, `redraft` and `wave`, `scripts/checklist-round.sh` is the
+only writer of `round` lines, `scripts/redraft.sh` of `redraft` lines, and
+`scripts/review-wave.sh` of `wave` lines (#669).
 
 **What waits on the operator (#1244).** `/devagent:where` and
 `/devagent:status` list it for the active issue and for each parked one:
@@ -795,7 +805,13 @@ as a green (#466).
 
 A suite that RAN and had nothing to count is a different thing and stays shippable: all
 tests skipped, or nothing collected, records a truthful `pytest: 0 passed, 0 failed`.
-`(error)` means *could not run*, never *ran and found nothing*. Only the `.venv/` spelling is searched, so for any other layout — `venv/`,
+`(error)` means *not measured*, never *ran and found nothing*: pytest could not run, or it
+printed no summary line that names a test outcome, as with `--co`, `-p no:terminal` or
+pytest-sugar's `--force-sugar` in the project's `addopts` (#709). For the second case, set
+`PYTEST_ADDOPTS = "-o addopts="` in `[project.<name>.suite_env]`: it drops the project's
+`addopts` for the evidence run. It drops all of them, so restate after it any flag that
+selects tests (`-m`, `--ignore`).
+Only the `.venv/` spelling is searched, so for any other layout — `venv/`,
 `.venv/Scripts/`, conda, uv, pyenv, or a linked worktree, where an untracked virtualenv
 never travels — point `DEVAGENT_PYTEST_PYTHON` at the interpreter instead:
 
@@ -966,7 +982,28 @@ tolerates). It is **opt-in**: a fresh clone runs no hooks until you run the
 installer. Requires `shellcheck >= 0.9.0`; it fails loudly (never silently
 passes) if shellcheck is missing or too old.
 
-- Bypass once: `git push --no-verify`
+`/devagent:ship` pushes from the issue's tree: its worktree when one is
+recorded, else `source_dir`. So for a worktree issue, or a `source_dir` with the
+branch checked out, the hook checks the branch being shipped. `core.hooksPath`
+is relative, so the hook that runs is that branch's own `.githooks/pre-push`; a
+branch without that file runs no hook, and nothing says so. A failing hook stops
+ship with nothing pushed, including under `--auto`. The fix moves the branch past
+the commit preship verified, so re-verify before shipping: fix the branch, re-run
+`run-suite.sh`, `evidence-stamp.sh` and `/devagent:preship`, then re-run ship. To
+skip the hook for one ship, unset `core.hooksPath` and re-run
+`scripts/install-git-hooks.sh` afterwards (every worktree of the clone shares the
+setting).
+
+In a project whose hook has untracked parts (generated by a hook manager), a
+linked worktree lacks them, so ship's push there can be rejected for unrelated
+reasons or run no hook: install the hook manager in the worktree. This has not
+been measured against any hook manager; this repo uses none. In a linked worktree
+git also exports `GIT_DIR` to the hook, so a hook that runs git in other
+repositories (a test suite with git fixtures, say) must unset it first, or those
+commands act on the issue branch.
+
+- Bypass once, for a manual push: `git push --no-verify` (it cannot reach
+  `/devagent:ship`'s push)
 - Disable: `git config --unset core.hooksPath`
 
 CI (`.github/workflows/shellcheck.yml`) remains the authoritative, enforcing

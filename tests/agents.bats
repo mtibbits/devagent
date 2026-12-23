@@ -23,9 +23,13 @@
 # contract binds, and a WRITING agent. It is kept out of the checker loops on
 # purpose: each of those names its three files. It is also outside the #529
 # sweep, which selects its files by the string `disallowedTools`.
+# #1241: + the verifier's delta-mode rules (the last section): its two rendered
+# examples go through the parser, the lint, `list` and `delta-check` as written.
 
 load 'lib/bats-helpers'
 load 'helpers/common'
+load 'helpers/preship-delta-check'   # #1241: pdc_run, for the rendered delta example
+load 'lib/rounds-docs'               # #1241: _flat and _in
 bats_require_minimum_version 1.5.0
 
 REPO="${BATS_TEST_DIRNAME}/.."
@@ -541,7 +545,9 @@ _n_of() { local n; n="$(grep -nE -m1 -- "$1" "$PRESHIP" | cut -d: -f1)"; [ -n "$
   local a="$PRESHIP"
   grep -qF '## 3. Push preview: FAIL' "$a"
   grep -qF '## 3. Push preview — FAIL' "$a"
-  grep -qF '(carried from <sha7>)' "$a"
+  # delta-check refuses a heading that claims a carry (#1324), so none is offered.
+  run grep -cF '(carried from' "$a"
+  [ "$output" = 0 ]
   grep -qF 'N/A never contradicts PASS' "$a"
   grep -qF 'Pinned head: ' "$a"
   grep -qF 'Tree at end: clean|dirty' "$a"
@@ -569,4 +575,274 @@ _n_of() { local n; n="$(grep -nE -m1 -- "$1" "$PRESHIP" | cut -d: -f1)"; [ -n "$
   grep -qE '^evidence 2 fix-files ' <<<"$output"
   run grep -cE '^evidence [0-9]+ [a-z-]+ [0-9]+ [0-9]+ - ' <<<"$output"   # every evidence line sits in an item
   [ "$output" -eq 0 ]
+}
+
+# ---- #1241: delta mode ----------------------------------------------------------
+# The delta rules are text a verifier EXECUTES and a script then judges (register
+# Issue-461/583/106). These legs read the rules from the prompt and put its two
+# rendered examples, as written, through the scripts that read real reports: the
+# shared parser, the rung-6 lint, Task 2's `list` and Task 4's `delta-check`.
+
+# _flat_of <awk program> - the prompt lines the program prints, whitespace-normalised.
+_flat_of() { awk "$1" "$PRESHIP" | _flat; }
+# _delta_mode - the `## Delta mode` section, to the next section of the prompt
+# (its example holds `## ` lines of its own, so the end is named).
+_delta_mode() { awk '/^## Delta mode$/{f=1; next} /^## Return contract$/{f=0} f' "$PRESHIP"; }
+# _fence_after <line> <file> - the content of the fence that is the line after the
+# first line equal to <line>, without its own two fence lines. It closes on the line
+# equal to its opener, so a shorter fence inside it is content. Fails when there is
+# no such closed fence.
+_fence_after() {
+  awk -v at="$1" '
+    f == 0 && $0 == at { f = 1; next }
+    f == 1 { if ($0 !~ /^```+$/) exit; open = $0; f = 2; next }
+    f == 2 && $0 == open { ok = 1; exit }
+    f == 2 { print }
+    END { exit !ok }' "$2"
+}
+# _example <marker> - the fence right after the prompt's line `<!-- <marker> -->`.
+_example() { _fence_after "<!-- $1 -->" "$PRESHIP"; }
+# _example_files <example> <dir> - the two files the example names, written under
+# <dir>: the bats file of its tests: line, holding that one passing test, and the
+# file of its fix files: line. Sets EX_TEST and EX_FIX, the two paths.
+_example_files() {
+  local t
+  t="$(grep -m1 '^tests: ' "$1")"
+  t="${t#tests: }"
+  EX_TEST="${t%%::*}"
+  EX_FIX="$(grep -m1 '^fix files: ' "$1")"
+  EX_FIX="${EX_FIX#fix files: }"
+  [[ "$EX_TEST" == *.bats && "$t" == *::* && -n "$EX_FIX" ]] || { echo "the example names no bats test and fix file" >&2; return 1; }
+  mkdir -p "$2/$(dirname "$EX_TEST")" "$2/$(dirname "$EX_FIX")"
+  printf '@test "%s" { true; }\n' "${t#*::}" > "$2/$EX_TEST"
+  echo example > "$2/$EX_FIX"
+}
+# _runs_as_written <block> <dir> - the block's first line is `$ <command>`; run in
+# <dir>, that command prints the rest of the block (register Issue-106).
+_runs_as_written() {
+  local cmd
+  cmd="$(sed -n 1p <<<"$1")"
+  [[ "$cmd" == '$ bats '* ]] || { echo "the block does not open with its command: $cmd" >&2; return 1; }
+  run bash -c 'cd "$1" && eval "$2"' _ "$2" "${cmd#??}"
+  [ "$status" -eq 0 ] || { echo "rc $status from: $cmd"; echo "$output"; return 1; }
+  [ "$output" = "$(sed 1d <<<"$1")" ] || { echo "the block is not what its command prints:"; echo "$output"; return 1; }
+}
+
+@test "#1241 agent: delta mode states the mode header, the carried-item form and the batched block" {
+  local lit n t
+  # The three literals the scripts read, each stated once; the examples hold them filled in.
+  for lit in '`mode: delta from <the from SHA, 40 hex>`' '`carried from <sha40>`' '`Batched carried tests:`'; do
+    n="$(grep -cF -- "$lit" "$PRESHIP" || true)"
+    [ "$n" -eq 1 ] || { echo "stated on $n lines, not one: $lit" >&2; return 1; }
+  done
+  # The mode header is the artifact format's: line 3 of a delta run, and of no other.
+  t="$(_flat_of '/^## Artifact format$/{f=1} /^## The five verifications$/{f=0} f')"
+  [[ "$t" == *'Line 3 is `mode: delta from <the from SHA, 40 hex>` in a delta run and absent otherwise.'* ]]
+  # The rest is the section a delta dispatch reads, placed before the return contract.
+  t="$(_delta_mode | _flat)"
+  [ -n "$t" ] || { echo "no ## Delta mode section before ## Return contract" >&2; return 1; }
+  _in 'delta mode' "$t" \
+           'Only when your dispatch prompt says `mode: delta`' \
+           '`[project.<name>.preship] delta = true`' \
+           'both by path: the bound report, and `.preship-delta`' \
+           $'`tr \'\\0\' \'\\n\' < <path>`' \
+           '`from`, `pin` and `base`' \
+           'after `carry <K>` and `paths <N>` the K lines `<section> <label>`, then the N changed paths; ignore the `idir` list after them' \
+           'only when its section and label are one of those K lines' \
+           're-run every other item in full' \
+           '`git diff <base> <pin>`, reviewed under section 2' \
+           'a problem found there is a new finding. One that breaks a criterion, loses data or opens a security hole is blocking and fails section 2; any other is noted there.' \
+           'None fails a carried item (only `delta-check` judges those)' \
+           $'Rule 1a\'s first call, verifications 3 to 5 and any later section run in full' \
+           'One Bash call at the pin for every carried test' \
+           '`bats --filter` or the files whole' \
+           'pytest node ids with `-v`' \
+           'no `--timing`, no other formatter' \
+           'Section 1 holds, before its first `### ` entry, `Batched carried tests:`, then a fence with the command and its raw output' \
+           'A carried test that fails or skips there has its criterion re-run in full' \
+           'is its `### ` line, `carried from <sha40>` at column 0, then a fence longer than any inside it, nothing else' \
+           'byte for byte from its `### ` line through its evidence line' \
+           $'the SHA is the bound report\'s `Pinned head`' \
+           'itself carried, copy its `carried from` line and fence content unchanged' \
+           'The words `carried from` go nowhere else outside a fence: no re-run item, no note, no heading.' \
+           'With nothing carried: no block, no `carried from` line.'
+  # Each flag it names is one this bats has.
+  run bats --help
+  [[ "$output" == *'--filter'* && "$output" == *'--timing'* ]]
+}
+
+@test "#1241 agent: rules 3 and 4 are amended for carried items only" {
+  local rules am rest
+  rules="$(_flat_of '/^## Operating rules$/{f=1; next} /^## Artifact format$/{f=0} f')"
+  am="Delta mode amends rules 3 and 4 for carried items only: a carried item's evidence is its excerpt plus the checks this run makes on it, and a carried item this run cannot confirm is re-run in full."
+  # The amendment follows rule 4 and ends the operating rules; it is stated once.
+  rules="${rules% }"
+  [[ "$rules" == *'never as PASS, and never as a question. '"$am" ]] || { echo "the operating rules do not end with the amendment" >&2; return 1; }
+  [ "$(_flat "$PRESHIP" | grep -oF -- "$am" | wc -l)" -eq 1 ]
+  # For carried items only: both rules still read as they did, and nothing else in
+  # the operating rules speaks of carrying or of delta mode.
+  rest="${rules/"$am"/}"
+  [[ "$rest" == *'3. **Evidence, never impression.** Every verification records the command you ran and its output. "Looks done" is not a verdict. 4. **You cannot ask.** A verification you cannot execute is recorded as FAIL (or N/A where the criterion genuinely cannot be run, e.g. it requires a merge) with the reason'* ]]
+  [[ "$rest" != *[Cc]arr* && "$rest" != *[Dd]elta* ]] || { echo "the operating rules speak of carrying outside the amendment" >&2; return 1; }
+}
+
+@test "#1241 agent: the rendered delta example is accepted by delta-check" {
+  local vh=0123456789abcdef0123456789abcdef01234567 pin=89abcdef0123456789abcdef0123456789abcdef
+  local raw="$BATS_TEST_TMPDIR/delta.md" full="$BATS_TEST_TMPDIR/full.md"
+  local bound="$BATS_TEST_TMPDIR/bound.md" art="$BATS_TEST_TMPDIR/artifact.md" read
+  grep -qxF '<!-- example-delta-report -->' "$PRESHIP"
+  _example example-delta-report > "$raw"
+  _example example-report > "$full"
+  # Its header: line 3 names the head the bound report verified, each carried item
+  # is from that run, and the report is pinned to another head.
+  [ "$(sed -n 3p "$raw")" = "mode: delta from $vh" ]
+  [ "$(grep -cxF "carried from $vh" "$raw")" -eq 2 ]
+  # The words are on those two lines and nowhere else, in either example: a third
+  # line holding them, in any case, would be a carry claim to delta-check.
+  [ "$(grep -ciE 'carried[[:space:]]+from' "$raw")" -eq 2 ]
+  [ "$(grep -ciE 'carried[[:space:]]+from' "$full")" -eq 0 ]
+  [ "$(grep -cxF "Pinned head: $pin" "$raw")" -eq 1 ]
+  [ "$(grep -cxF "Pinned head: $vh" "$full")" -eq 1 ]
+  # The bound report is the prompt's full-run example. Both go in as written but
+  # for those two SHAs, which pdc_run fills with the heads of the run it makes.
+  sed "s/$vh/@VH@/" "$full" > "$bound"
+  sed -e "s/$vh/@VH@/" -e "s/$pin/@PIN@/" "$raw" > "$art"
+  [ "$(cat "$bound" "$art" | grep -cE '[0-9a-f]{40}')" -eq 0 ]
+
+  devagent_test_setup
+  pdc_setup
+  # The tier both examples stamp, and the two files they name.
+  printf '\n[project.%s.step_models]\nchecking = "opus"\n' "$TEST_PROJECT" >> "$CFG"
+  _example_files "$full" "$SOURCE_DIR"
+  git -C "$SOURCE_DIR" add -A
+  git -C "$SOURCE_DIR" commit -q -m example
+  # One fix commit moves the head; .preship-delta is kept for the read below.
+  # shellcheck disable=SC2329  # both are called by pdc_run
+  pdc_move() { ( cd "$SOURCE_DIR" && echo fix > src/fix.sh && git add src/fix.sh && git commit -q -m fix ); }
+  # shellcheck disable=SC2329
+  pdc_before_check() { cp "$ISSUE_DIR/.preship-delta" "$DEVAGENT_TMP/preship-delta"; }
+  pdc_run "$bound" "$art"
+  # shellcheck disable=SC2154  # $stderr is set by pdc_run's run --separate-stderr
+  [ "$status" -eq 0 ] || { echo "status $status"; echo "stdout: $output"; echo "stderr: $stderr"; return 1; }
+  [ "$output" = "delta carried 1/1 criteria, 1/1 findings" ] || { echo "stdout: $output"; return 1; }
+  [ -z "$stderr" ]
+  cmp "$PDC_ARTIFACT" "$ISSUE_DIR/preship.md"            # accepted as written
+  run pd_pvh verdict                                     # and the run goes on as any run does
+  [ "$status" -eq 0 ]
+  [ "$output" = "verdict pass $PIN" ] || { echo "$output"; return 1; }
+
+  # .preship-delta, read by the section's own command, is laid out as the section
+  # says, and its K lines are the two items the example carries.
+  read="$(_delta_mode | grep -oE '`tr [^`]+`' | tr -d '`')"
+  [ "$read" = "tr '\\0' '\\n' < <path>" ]
+  run bash -c "${read/<path>/\"\$1\"}" _ "$DEVAGENT_TMP/preship-delta"
+  [ "$status" -eq 0 ]
+  [ "${lines[1]}" = "from $VH" ]
+  [ "${lines[2]}" = "pin $PIN" ]
+  [ "${lines[3]}" = "base $VH" ]
+  [ "${lines[5]}" = "carry 2" ]
+  [ "${lines[6]}" = "paths 1" ]
+  [ "${lines[7]}" = "1 $(grep -m1 '^### AC1[.] ' "$raw" | cut -c5-)" ]
+  [ "${lines[8]}" = "2 $(grep -m1 '^### F1[.] ' "$raw" | cut -c5-)" ]
+  [ "${lines[9]}" = "src/fix.sh" ]
+  [[ "${lines[10]}" == "idir "* ]]                       # the paths end there
+
+  # The batched block is what its command prints at the pin.
+  [ "$(git -C "$SOURCE_DIR" rev-parse HEAD)" = "$PIN" ]
+  _runs_as_written "$(_fence_after 'Batched carried tests:' "$raw")" "$SOURCE_DIR"
+}
+
+@test "#1241 agent: the full-run example still parses pass and has no mode line, and list prints its AC1 and F1" {
+  local ex="$BATS_TEST_TMPDIR/example.md" repo="$BATS_TEST_TMPDIR/repo" w="$BATS_TEST_TMPDIR" sha t
+  # The tests-only form is stated once, as the artifact format's, for every run.
+  t="$(_flat_of '/^## Artifact format$/{f=1} /^## The five verifications$/{f=0} f')"
+  [[ "$t" == *'Write a tests-only criterion as its `### ` line, at most one line `PASS.`, and its `tests:` line, nothing else.'* ]] || { echo "the artifact format does not state the tests-only form" >&2; return 1; }
+  [[ "$t" == *'Its command and output go in a fenced run block at the start of section 1, before the first `### ` entry, so rule 3 and verification 1 hold unamended.'* ]]
+  [ "$(_flat "$PRESHIP" | grep -oF 'at most one line `PASS.`' | wc -l)" -eq 1 ]
+  _example example-report > "$ex"
+  [ "$(grep -c '^mode:' "$ex")" -eq 0 ]
+  run bash -c '. "$1/scripts/lib/preship-report.sh" && preship_report_parse "$2"' _ "$REPO" "$ex"
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "verdict pass" ] || { echo "$output"; return 1; }
+  printf '%s\n' "$output" > "$w/records"
+  # Its AC1 is in that form: the ### line, PASS., the tests: line.
+  [ "$(grep -A2 '^### AC1[.] ' "$ex" | sed -n 2p)" = "PASS." ]
+  [[ "$(grep -A2 '^### AC1[.] ' "$ex" | sed -n 3p)" == 'tests: '* ]]
+  # Task 2's list, in a scratch repo that tracks the example's two files and has
+  # changed neither: both items may be carried.
+  git -c init.defaultBranch=main init -q "$repo"
+  _example_files "$ex" "$repo"
+  git -C "$repo" add -A
+  git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q -m example
+  sha="$(git -C "$repo" rev-parse HEAD)"
+  git -C "$repo" ls-tree -r -z --full-tree --name-only HEAD > "$w/tree"
+  [ "$(tr '\0' '\n' < "$w/tree" | paste -sd' ' -)" = "$EX_FIX $EX_TEST" ]
+  : > "$w/none"
+  run --separate-stderr python3 -I "$REPO/scripts/lib/preship-delta-check.py" list \
+    --report "$ex" --records "$w/records" --changes "$w/none" --from-tree "$w/tree" \
+    --pin-tree "$w/tree" --idir "$w/none" --prefix '' --from "$sha" --pin "$sha"
+  # shellcheck disable=SC2154  # $stderr is set by run --separate-stderr
+  [ "$status" -eq 0 ] || { echo "rc $status: $stderr"; return 1; }
+  [ "${#lines[@]}" -eq 2 ] || { echo "$output"; return 1; }
+  [ "${lines[0]}" = "1 $(grep -m1 '^### AC1[.] ' "$ex" | cut -c5-)" ]
+  [ "${lines[1]}" = "2 $(grep -m1 '^### F1[.] ' "$ex" | cut -c5-)" ]
+}
+
+@test "#1241 agent: the full-run example with its run block passes dispatch-lint --class preship" {
+  local ex="$BATS_TEST_TMPDIR/example.md" dir="$BATS_TEST_TMPDIR/repo" block
+  _example example-report > "$ex"
+  # The run block: the one fence between section 1's heading and its first ### entry.
+  [ "$(awk '/^## 1[.] /{f=1; next} f && /^### /{exit} f' "$ex" | grep -c '^```$')" -eq 2 ] || { echo "no run block before the first ### entry" >&2; return 1; }
+  block="$(_fence_after "$(grep -m1 '^## 1[.] ' "$ex")" "$ex")"
+  run bash "$REPO/scripts/dispatch-lint.sh" "$ex" subagent --class preship
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  # And the block is what its command prints, with the example's test in place.
+  mkdir -p "$dir"
+  _example_files "$ex" "$dir"
+  _runs_as_written "$block" "$dir"
+  [[ "$block" == *"ok 1 $(grep -m1 '^tests: ' "$ex" | sed 's/^.*:://')" ]]
+}
+
+# The shape a real delta run writes most often: a re-run criterion's run block and the
+# batched block share the slot before the first `### ` entry, in either order.
+# _mixed <first> <second>: such a report, with its two blocks in that order.
+_mixed() {
+  local bound="$BATS_TEST_TMPDIR/bound.md" art="$BATS_TEST_TMPDIR/artifact.md" b
+  # shellcheck disable=SC2034  # both blocks are read by name, through ${!b}
+  local run_block=$'```\n$ bats tests/moves.bats\n1..1\nok 1 moves\n```'
+  # shellcheck disable=SC2034
+  local batched=$'Batched carried tests:\n```\n$ bats tests/keep.bats\n1..1\nok 1 keeps its state\n```'
+  local ac1=$'### AC1. keeps\nPASS.\ntests: tests/keep.bats::keeps its state'
+  local ac2=$'### AC2. moves\nPASS.\ntests: tests/moves.bats::moves'
+  local rest=$'## 2. Findings applied and committed: PASS\n## 3. Push preview: PASS\n## 4. Evidence cross-check: PASS\n## 5. Spec-touch: PASS'
+  {
+    printf 'context: subagent\nmodel: opus\n## 1. Acceptance criteria executed: PASS\n'
+    printf '%s\n%s\n%s\nPinned head: @VH@\nTree at end: clean\nVerdict: PASS\n' "$ac1" "$ac2" "$rest"
+  } > "$bound"
+  {
+    printf 'context: subagent\nmodel: opus\nmode: delta from @VH@\n## 1. Acceptance criteria executed: PASS\n'
+    for b in "$1" "$2"; do printf '%s\n' "${!b}"; done
+    printf '### AC1. keeps\ncarried from @VH@\n````\n%s\n````\n' "$ac1"
+    printf '%s\n%s\nPinned head: @PIN@\nTree at end: clean\nVerdict: PASS\n' "$ac2" "$rest"
+  } > "$art"
+  devagent_test_setup
+  pdc_setup
+  printf '\n[project.%s.step_models]\nchecking = "opus"\n' "$TEST_PROJECT" >> "$CFG"
+  # The fix commit touches AC2's test file, so only AC1 may be carried.
+  # shellcheck disable=SC2329  # called by pdc_run
+  pdc_move() { ( cd "$SOURCE_DIR" && echo '# touched' >> tests/moves.bats && git commit -q -a -m fix ); }
+  pdc_run "$bound" "$art"
+  [ "$status" -eq 0 ] || { echo "status $status"; echo "stdout: $output"; echo "stderr: $stderr"; return 1; }
+  [ "$output" = "delta carried 1/2 criteria, 0/0 findings" ] || { echo "stdout: $output"; return 1; }
+  run pd_pvh verdict
+  [ "$status" -eq 0 ]
+  [ "$output" = "verdict pass $PIN" ] || { echo "$output"; return 1; }
+}
+
+@test "#1241 agent: a delta report with a run block before its batched block is accepted" {
+  _mixed run_block batched
+}
+
+@test "#1241 agent: a delta report with a run block after its batched block is accepted" {
+  _mixed batched run_block
 }

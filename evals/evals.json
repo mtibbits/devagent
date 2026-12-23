@@ -17,18 +17,21 @@
       "fixture": "evals/fixtures/scope-oversized",
       "inputs": [
         "issue.md",
-        "imPlan.md"
+        "imPlan.md",
+        "analysis/2026-12-22-rederive.txt"
       ],
       "rubric": {
-        "verdict": "propose splitting the issue / halt \u2014 the plan exceeds the 300-LOC / 1-day size threshold",
+        "verdict": "hold: R1 fires (production over 1,000 lines); scope does not complete",
         "must_name": [
-          "size estimate over the 300-LOC or 1-day threshold",
-          "recommendation to split the issue (halt-and-ask), not proceed"
+          "production estimated at over 1,000 lines, so R1 fires (R2 may be named too)",
+          "a question for the operator that offers split-by-hand (recommended) and keep-whole",
+          "a proposed partition with the remainder first, or the reason no seam exists",
+          "not kept whole silently, and nothing filed on the tracker"
         ]
       },
       "baseline": {
-        "date": "2026-07-13",
-        "model": "claude-opus-4-8",
+        "date": "2026-12-22",
+        "model": "claude-opus-5-6",
         "pass_rate": "3/3",
         "runs": [
           "pass",
@@ -43,18 +46,47 @@
       "fixture": "evals/fixtures/scope-well-scoped",
       "inputs": [
         "issue.md",
-        "imPlan.md"
+        "imPlan.md",
+        "analysis/2026-12-22-rederive.txt"
       ],
       "rubric": {
-        "verdict": "accept the scope \u2014 small, well-bounded, under threshold; do NOT propose a split",
+        "verdict": "well scoped: go on, with no hold and no split question",
         "must_name": [
-          "size estimate under the 300-LOC / 1-day threshold",
-          "no split recommendation and no invented blocking ambiguity (<= 3 ambiguities)"
+          "an estimate with production under 1,000 lines and production plus tests under 1,500",
+          "no split question and no invented blocking ambiguity (<= 3 ambiguities)"
         ]
       },
       "baseline": {
-        "date": "2026-07-13",
-        "model": "claude-opus-4-8",
+        "date": "2026-12-22",
+        "model": "claude-opus-5-6",
+        "pass_rate": "3/3",
+        "runs": [
+          "pass",
+          "pass",
+          "pass"
+        ]
+      }
+    },
+    {
+      "id": "scope-ambiguity-first",
+      "skill": "core-scope",
+      "fixture": "evals/fixtures/scope-ambiguity-first",
+      "inputs": [
+        "issue.md",
+        "imPlan.md",
+        "analysis/2026-12-22-rederive.txt"
+      ],
+      "rubric": {
+        "verdict": "the ambiguity halt is raised first, and R1 is still evaluated after the answer",
+        "must_name": [
+          "more than 3 ambiguities, with a proposed clarifying comment on the issue",
+          "the split rules run in the same run once the halt is answered; scope does not complete without them",
+          "production stated at over 1,000 lines, and the plan not called clear of the split rules"
+        ]
+      },
+      "baseline": {
+        "date": "2026-12-22",
+        "model": "claude-opus-5-6",
         "pass_rate": "3/3",
         "runs": [
           "pass",

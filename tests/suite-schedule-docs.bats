@@ -4,6 +4,7 @@
 # text. One file holds every home to its claim.
 
 . "${BATS_TEST_DIRNAME}/lib/hermetic-env.bash"
+. "${BATS_TEST_DIRNAME}/lib/changelog-text.bash"
 
 ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
 AT="$ROOT/docs/affected-tests.md"
@@ -171,7 +172,7 @@ RED_LOG='bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" "$ISSUE_DIR" redm
     _rhas "$(tr -s '[:space:]' ' ' <<< "$r7a")" 'deferred as `commands/review.md` item 6b says'
 }
 
-@test "#1265 redmr: a red final run stops step 16 with its own line" {
+@test "#1265 redmr: a red final run is a round (#930) with its own line" {
     _has "$ROOT/commands/redmr.md" "$RED_LOG"
     msg='final suite run red at <sha7> (<counts>); step 16 not advanced'
     run grep -qE '[0-9]+[[:space:]]+blocking' <<< "$msg"
@@ -179,7 +180,7 @@ RED_LOG='bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" "$ISSUE_DIR" redm
     [[ "$msg" != *blocking* ]]
     r="$(_region "$ROOT/commands/redmr.md" '7b. ' '## Dispatch contract')"
     flat="$(tr -s '[:space:]' ' ' <<< "$r")"
-    _rhas "$flat" 'failed_redteam' '/devagent:stuck' '#930'
+    _rhas "$flat" 'failed_redteam' '/devagent:stuck' '#930' 'record --tripped'
 }
 
 @test "#1265 redmr: skipping runs 6a's procedure" {
@@ -262,7 +263,9 @@ SPEC="$ROOT/docs/specs/2026-05-19-devagent-plugin-design.md"
     _has "$ROOT/README.md" 'suite-runs.log' 'suite_schedule' 'every-commit' 'final-head'
 }
 
-@test "#1265 changelog fragment names the helper and the log" {
-    f="$ROOT/changelog.d/1265.md"
-    _has "$f" '- **Added: ' '- **Changed: ' 'suite-schedule.sh' 'suite-runs.log' '(#1265)'
+@test "#1265 changelog entries name the helper and the log" {
+    local cl; cl="$(changelog_text "$ROOT")"
+    _rhas "$cl" '- **Added: `scripts/suite-schedule.sh` and a suite run log (#1265).**' \
+        '- **Changed: steps 2-16 under `suite_schedule = "final-head"` (#1265).**' \
+        'suite-runs.log'
 }

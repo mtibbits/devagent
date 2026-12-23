@@ -43,6 +43,8 @@ source "$PLUGIN_ROOT/scripts/lib/ci.sh"   # #1125: _ci_key_resolve (merge_checks
 source "$PLUGIN_ROOT/scripts/lib/watchdog-limits.sh"   # #932: check_watchdog
 # shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/suite-slot.sh"   # #1278: check_suite_slot
+# shellcheck source=/dev/null
+source "$PLUGIN_ROOT/scripts/lib/preship-delta.sh"   # #1241: check_preship_delta
 
 # check <label> <status> [detail] lives in scripts/lib/prereqs.sh (#986), so the
 # bash gate can print through it before any other library loads.
@@ -196,6 +198,25 @@ check_merge_forward() {
     if [[ "$_CI_KEY_VAL" == if-present ]]; then
       check "project.$project.merge_forward.verify" warn 'verify = "ci" with merge_checks = "if-present": a project without CI can never merge a forwarded head (rule 17)'
     fi
+  fi
+}
+
+# check_preship_delta <project> (#1241): [project.<p>.preship] delta, the delta
+# re-verification opt-in, in one typed read. Absent: no line at all. A TOML
+# boolean: ok. Anything else, a quoted "true" included, is FAIL in suite_slot's
+# words: preship_delta_enabled refuses it, so it opts the project in to nothing.
+check_preship_delta() {
+  local project="$1" label="project.$1.preship.delta"
+  if ! _preship_delta_read "$project"; then
+    check "$label" fail "could not be read from $_PRESHIP_DELTA_CFG: $_PRESHIP_DELTA_READ_ERR"
+    return 0
+  fi
+  [[ "$_PRESHIP_DELTA_KIND" != - ]] || return 0
+  _preship_delta_bool_why "$_PRESHIP_DELTA_KIND" "$_PRESHIP_DELTA_TEXT"
+  if [[ -n "$_PRESHIP_DELTA_BOOL_WHY" ]]; then
+    check "$label" fail "$_PRESHIP_DELTA_BOOL_WHY"
+  else
+    check "$label" ok
   fi
 }
 
@@ -425,6 +446,40 @@ check_suite_slot() {
   fi
 }
 
+# check_size_bins <devdoc> — #937: validates <devdoc>/size-bins.toml through
+# size-bins.sh, so the checker stays the only parser. No file, no line and no
+# subprocess; the entry count rides in the label because `check ... ok` drops detail.
+check_size_bins() {
+  local devdoc="$1" out rc=0
+  [[ -e "$devdoc/size-bins.toml" || -L "$devdoc/size-bins.toml" ]] || return 0
+  out="$(bash "$PLUGIN_ROOT/scripts/size-bins.sh" check --devdoc "$devdoc" 2>/dev/null)" || rc=$?
+  if [[ "$rc" -eq 0 ]]; then
+    [[ -z "$out" ]] || check "${out/ ok:/:}" ok
+  elif [[ "$rc" -eq 3 ]]; then
+    check "size-bins.toml" fail "$out"
+  else
+    check "size-bins.toml" fail "the size-bins check could not run (exit $rc)"
+  fi
+}
+
+# check_split_thresholds [<project>] — #1318: scope's split_* keys in one table,
+# [defaults] with no argument or [project.<project>], through scope-rules.py, so
+# scope and doctor share one parser and its messages. A config with no split_ key
+# (the skeleton's comments are none) costs no python3.
+check_split_thresholds() {
+  local cfg out rc=0 state key message
+  cfg="$(config_path)"
+  grep -q '^[^#]*split_' "$cfg" 2>/dev/null || return 0
+  out="$(python3 "$PLUGIN_ROOT/scripts/lib/scope-rules.py" thresholds --config "$cfg" ${1:+--project "$1"} 2>/dev/null)" || rc=$?
+  if [[ "$rc" != 0 && "$rc" != 3 ]]; then
+    check "split thresholds" fail "the check could not run (exit $rc)"
+    return 0
+  fi
+  while IFS=$'\t' read -r state key message; do
+    [[ -z "$state" ]] || check "$key" "$state" "$message"
+  done <<< "$out"
+}
+
 check_one_project() {
   local project="$1"
   echo "[project: $project]"
@@ -552,7 +607,10 @@ check_one_project() {
   check_tracker_mapping "$project"
   check_merge_step "$project"
   check_merge_forward "$project" "$src"
+  check_preship_delta "$project"   # #1241
   check_watchdog "$project"
+  check_split_thresholds "$project"   # #1318
+  check_size_bins "$devdoc"     # #937
   check_suite_slot "$project"   # #1278
 
   # Phase 8 auth hook.
@@ -786,6 +844,7 @@ fi
 
 check_transition_env
 check_watchdog   # #932: the [defaults] limits
+check_split_thresholds   # #1318: the [defaults] thresholds
 check_suite_slot   # #1278: the suite slot's [defaults] keys
 
 # #731 (global, warn-only): transcript retention (cleanupPeriodDays) and the

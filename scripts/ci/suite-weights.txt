@@ -20,6 +20,13 @@
 #       END { printf "mergemr-%s.bats %d   # %d tests\n", p, int((s + 999) / 1000), c }' n.$p t.tsv
 #   done
 # A refresh from a run that has the four files replaces the whole file and drops this.
+# Hand-derived (#1323): the four preship-delta parts postdate that run, so their rows are
+# estimates: summed test seconds on the maintainer's box (93, 125, 143 and 74 s, four files
+# at a time), times 0.76, which puts their total at the 330 s estimated for one CI job from
+# merge-forward.bats' local and CI times. A refresh from a run that has them drops this.
+# Hand-derived (#1324): the three preship-delta-check parts, the same way: summed test
+# seconds on that box (78, 88 and 90 s, one file at a time), times 0.76.
+# lib_worktree.bats (#944): added by hand, one local serial run (34 s); a refresh replaces it.
 _toml.bats 7
 active-pointer-guard.bats 2
 active-pointer-isolation.bats 1
@@ -174,6 +181,7 @@ lib_stacked.bats 2
 lib_template.bats 1
 lib_template_resolve.bats 2
 lib_upstream.bats 5
+lib_worktree.bats 34
 lib_zerodiff.bats 1
 local-callers.bats 24
 locale-registration.bats 1
@@ -208,6 +216,13 @@ potholes-postcondition.bats 1
 potholes-seed-canary.bats 1
 preship-deferred-parse.bats 101
 preship-deferred.bats 35
+preship-delta-check-exits.bats 68
+preship-delta-check-rules.bats 67
+preship-delta-check.bats 60
+preship-delta-merge.bats 109
+preship-delta-stamp.bats 57
+preship-delta-state.bats 95
+preship-delta.bats 71
 preship-dirty-tree.bats 2
 preship-evidence.bats 75
 preship-preflight.bats 4

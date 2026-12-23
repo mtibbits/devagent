@@ -12,9 +12,10 @@ Forward all arguments verbatim.
 Two refusals exit 2 before anything is written, each with one line on stderr,
 `checklist-log.sh: refused (<id>): <rule>`:
 
-- `reserved`: the step name is `grant` or `round`, compared with its outer
-  blanks removed and in lower case, so ` Grant ` is refused too. Those two
-  names are written only by the answer command and the round counter.
+- `reserved`: the step name is `grant`, `round`, `redraft` or `wave`,
+  compared with its outer blanks removed and in lower case, so ` Grant ` is
+  refused too. Those four names are written only by the answer command, the
+  round counter, the re-draft and the review wave.
 - `line-break`: the step name or the message holds a real line feed or
   carriage return.
 

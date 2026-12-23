@@ -536,7 +536,7 @@ STUB
   [ "$t" -gt "$c" ] || { echo "control: tree=$t copy=$c" >&2; false; }
 }
 
-# The 19 id-taking helpers the model calls with a resolved id (D3), argv as
+# The 20 id-taking helpers the model calls with a resolved id (D3), argv as
 # tests/quarantine-guard.bats's id-taking census. answer (#964) is operator-only
 # and takes the full id.
 declare -gA HELPER_ARGV=(
@@ -546,6 +546,8 @@ declare -gA HELPER_ARGV=(
   [preship-verified-head]="pin wid %s" [rebaseline]="wid %s" [rederive]="wid %s"
   [run-suite]="wid %s" [spike]="create wid %s" [wbs-estimate]="confirm wid %s"
   [born-red]="wid %s" [record-scope]="wid %s" [transition-draft-start]="wid %s"
+  [redraft]="wid %s"
+  [review-wave]="wid %s mode"
 )
 
 @test "the helper scripts refuse a bare number and write nothing" {
@@ -556,7 +558,7 @@ declare -gA HELPER_ARGV=(
     | xargs -n1 basename | sed 's/\.sh$//' | sort)"
   want="$( { _points | grep -vxE "$(echo $PT_READERS depends | tr ' ' '|')"; printf '%s\n' "${!HELPER_ARGV[@]}"; echo sync; } | sort)"
   [ "$derived" = "$want" ] || { diff <(echo "$want") <(echo "$derived") >&2; false; }
-  [ "$(echo "$want" | wc -l)" -eq 33 ]   # 13 converted + 19 helpers + sync
+  [ "$(echo "$want" | wc -l)" -eq 35 ]   # 13 converted + 21 helpers + sync
   _snap
   h0="$(_hash)"
   for s in $(printf '%s\n' "${!HELPER_ARGV[@]}" | sort); do
@@ -570,7 +572,7 @@ declare -gA HELPER_ARGV=(
     n=$((n + 1))
   done
   [ -z "$bad" ] || { echo "rows:$bad" >&2; false; }
-  [ "$n" -eq 19 ]
+  [ "$n" -eq 21 ]
 }
 
 # _no_stuck: no STUCK under the devdoc, and state/watchdog holds at most the
@@ -662,6 +664,7 @@ declare -gA SLOT_CLASS=(
   [commands/checklist-log.md]="out:a path" [commands/checklist-mark.md]="out:a path"
   [commands/checklist-stuck.md]="out:a path" [commands/checklist-unstuck.md]="out:a path"
   [commands/pull.md]="out:its own number form"
+  [commands/launch.md]="out:its own number form, an origin issue on the target (#1154)"
   [commands/answer.md]="out:operator-only, a full id (#964)"
 )
 

@@ -10,6 +10,20 @@ is the [changelog](../CHANGELOG.md).
 Each item links the first published release that has it.
 
 ### Plan from your tracker
+- **Size measured in four kinds of lines.** Scope sizes each plan in
+  production, test, doc and other lines, with an hours range, and checks the
+  figures before it records them.
+  [Release 5.1.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v5.1.0)
+
+- **Where each issue's time and tokens went.** The cost report splits busy
+  time into the model, tests, CI and the rest, step by step, and each issue's
+  actuals carry that split and its tokens by model.
+  [Release 5.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v5.0.0)
+- **A review of where the workflow can get faster.** One command reviews the
+  figures of recently closed issues for steps that could be faster or cheaper,
+  and the close-out says when a review is due.
+  [Release 5.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v5.0.0)
+
 - **Estimates checked against what the work cost.** Each plan records an
   estimate of agent time and tokens, the work breakdown carries it, and the
   close-out compares it with the actuals.
@@ -42,6 +56,23 @@ Each item links the first published release that has it.
   [Release 3.4.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v3.4.0)
 
 ### Ship on evidence
+- **Review findings fixed and re-checked.** When the code review or the
+  red team finds a blocking problem, it is fixed and checked again, for a few
+  rounds, before devagent asks you.
+  [Release 5.1.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v5.1.0)
+- **One fix pass for both checks.** The code review and the red team read the
+  same commit, and one pass fixes what both found, with one commit and one
+  test run.
+  [Release 5.1.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v5.1.0)
+
+- **Plan checks that fix and re-check.** When the plan check finds many
+  problems, the plan is fixed and checked again, for a few rounds, before
+  devagent asks you.
+  [Release 5.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v5.0.0)
+- **The failing tests named.** A red test run keeps its output and names the
+  tests that failed.
+  [Release 5.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v5.0.0)
+
 - **Required CI checks as evidence at merge.** A project names the CI checks
   it requires, and devagent merges only when each one passed on the exact
   commit that was verified.
@@ -107,6 +138,20 @@ Each item links the first published release that has it.
   [Release 3.2.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v3.2.0)
 
 ### Several machines
+- **Launch finds the machine that has the issue.** Name just the issue, and
+  the session starts on the machine that is working on it.
+  [Release 5.1.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v5.1.0)
+- **Launch respects an issue's platform.** A launch on a machine whose
+  operating system the issue excludes is refused before anything starts.
+  [Release 5.1.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v5.1.0)
+
+- **Start work on any of your machines.** One command starts a background
+  session for an issue on a named machine, in the project's own folder.
+  [Release 5.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v5.0.0)
+- **One full test suite per machine at a time.** Projects that opt in share a
+  per-machine slot, so two full test suites never run at once on one machine.
+  [Release 5.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v5.0.0)
+
 - **Every session on every machine in one table.** One command lists the
   Claude sessions running on each of your machines.
   [Release 4.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v4.0.0)
@@ -117,6 +162,13 @@ Each item links the first published release that has it.
   [Release 3.4.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v3.4.0)
 
 ### Cost and rules
+- **Answer a held issue in one command.** When an issue waits on your
+  answer, one command records it, acts on it and lets the issue resume.
+  [Release 5.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v5.0.0)
+- **Bare issue numbers.** Every command that takes an issue also takes just
+  its number.
+  [Release 5.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v5.0.0)
+
 - **What waits on you, in where and status.** For the active issue and each
   parked one, the where and status commands list what is waiting on your
   answer.
@@ -156,21 +208,19 @@ Each item links the first published release that has it.
 
 These are directions, not promises.
 
-- **Safer shared queues.** Coming: screening of an issue's text before it can
-  steer devagent, and limits on what it can make devagent write or push.
-- **Fewer stops on long runs.** Coming: standing answers for the questions that
-  keep recurring, so an unattended run can hold, tell you, and carry on.
-- **Forecasts you can score.** Coming: estimates compared with what the work
-  really cost, and completion forecasts for a project.
+- **Safer shared queues.** Coming: limits on what an issue's text can make
+  devagent write or push.
+- **Fewer stops on long runs.** Coming: standing answers for more of the
+  questions that keep recurring, so an unattended run carries on instead of
+  stopping to ask.
+- **Forecasts you can score.** Coming: a likely and a cautious completion date
+  for each project, each recorded and later compared with what happened.
 - **Parallel lanes.** Coming: one command to give a second issue of the same
   project its own worktree and session, with every step working in that tree.
 - **PowerShell projects.** Coming: first-class analysis for PowerShell code.
 - **Issues that carry their own plan.** Coming: on trackers you opt in, the
   issue becomes the one place its dependencies, parent, estimate and model
   tiers are kept, and the work breakdown copies them from there.
-- **Work across your machines.** Coming: one command to start a background
-  session on an issue on any of your machines, with the sessions that are
-  waiting on you flagged.
 - **One issue, several small merge requests.** Coming: the plan splits a large
   issue into slices that each land as their own reviewable merge request,
   while the design and close-out happen once.
@@ -180,4 +230,4 @@ These are directions, not promises.
 - **Faster, cheaper steps.** Coming: fewer calls and a smaller context for each
   step, and a cheaper re-check before ship when only a little has changed.
 
-Roadmap last checked against the open epics on 2026-12-08.
+Roadmap last checked against the open epics on 2026-12-20.

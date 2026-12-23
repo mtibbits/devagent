@@ -1,0 +1,11 @@
+rederive — 2026-12-22
+issue: Issue-902   filing date: 2026-12-20   age: 2d
+note: assumes the local issue.md is current (pull owns refetch).
+---
+## Checkout vs baseline (is HEAD itself current? #590; base: default_baseline)
+  ✓ HEAD 5d0c1f2e vs origin/main: behind 0, ahead 0 (fetch: ok)
+## Named files (exists at HEAD?)
+  ✓ lib/export.sh
+  ✓ lib/config.sh
+  ✓ tests/export.bats
+---

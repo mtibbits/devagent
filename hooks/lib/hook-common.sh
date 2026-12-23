@@ -259,6 +259,71 @@ except Exception:
 ' "$path" 2>/dev/null || true
 }
 
+# hook_json_fields_set <json> <key-path>... — the twin of hook_json_field for several
+# fields at once (#1073): ONE python3 start answers every path. A SETTER: it fills the
+# global indexed array HOOK_JSON_FIELDS (reset at entry), one element per path in
+# argument order, and is never called inside $(...). Each element is what
+# "$(hook_json_field <json> <path>)" gives on Linux: a string value as it is, empty for
+# a null / missing / non-string value, NULs removed, trailing LFs stripped. The input
+# codec and output encoding are hook_json_field's own, so verdicts match it, but the
+# bytes go out through sys.stdout.buffer: LF-only on every host, so on Git Bash a value
+# keeps its true LFs where hook_json_field's text-mode output puts a CR before each.
+# Always rc 0 and silent (stderr is redirected for the whole pipeline); with python3
+# missing or failing, or output that does not add up, the array is EMPTY, so read
+# ${HOOK_JSON_FIELDS[i]:-}. tests/hooks-scaffold.bats pins the two helpers as twins
+# ("agrees with hook_json_field, CR before LF aside"): change both or neither.
+# Mechanism, for size: one $(...) capture holding a header line of byte lengths, the
+# values, and a final "." that keeps $(...) from stripping a value's bytes. Bash cuts
+# the values by byte offset under a function-local LC_ALL=C (set after python3 ran,
+# restored at return). No pattern removal on the value (${x%%pat*} and ${x#*pat}
+# cost grows with the square of its size), no mapfile -d, no process substitution: bash 4.2.
+hook_json_fields_set() {
+  HOOK_JSON_FIELDS=()
+  local json="${1-}" out hdr off len end i
+  shift || return 0
+  [ "$#" -gt 0 ] || return 0
+  out="$({ printf '%s' "$json" | python3 -c '
+import json, sys
+try:
+    doc = json.load(sys.stdin)
+except Exception:
+    doc = None
+enc, errs = sys.stdout.encoding, sys.stdout.errors
+vals = []
+for path in sys.argv[1:]:
+    b = b""
+    try:
+        cur = doc
+        for part in path.split("."):
+            cur = cur[part]
+        if isinstance(cur, str):
+            b = cur.replace("\0", "").rstrip("\n").encode(enc, errs)
+    except Exception:
+        pass
+    vals.append(b)
+out = sys.stdout.buffer
+out.write(" ".join(str(len(b)) for b in vals).encode("ascii") + b"\n")
+for b in vals:
+    out.write(b)
+out.write(b".")
+' "$@"; } 2>/dev/null)" || return 0
+  local LC_ALL=C IFS=' '
+  hdr=${out%%$'\n'*}
+  case $hdr in '' | *[!0-9\ ]*) return 0 ;; esac
+  # shellcheck disable=SC2206  # digits and spaces only (checked above); IFS is a space
+  local -a lens=($hdr)
+  [ "${#lens[@]}" -eq "$#" ] || return 0
+  end=${#hdr}; off=$((end + 1))
+  for len in "${lens[@]}"; do end=$((end + len)); done
+  [ "${#out}" -eq $((end + 2)) ] && [ "${out: -1}" = . ] || return 0
+  for ((i = 0; i < $#; i++)); do
+    len=${lens[i]}
+    HOOK_JSON_FIELDS+=("${out:off:len}")
+    off=$((off + len))
+  done
+  return 0
+}
+
 # --- Path containment (#950) -------------------------------------------------------
 # The rule lives in the spec, section 8.1 "Path containment"; these two functions are
 # its implementation for HOOKS. Scripts under scripts/ must NOT source this file: the

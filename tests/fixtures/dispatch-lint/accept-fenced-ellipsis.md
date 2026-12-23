@@ -15,3 +15,5 @@ The surrounding logic is unaffected and the tests cover the new branch.
 
 ## Blocking
 None.
+
+0 blocking, 0 important, 1 minor

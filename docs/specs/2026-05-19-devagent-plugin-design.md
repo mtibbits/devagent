@@ -69,6 +69,7 @@ devAgent/
 │   ├── disk-issues.md               # #1008: the disk issue file format (<N>.md), its writer rules, JSON fields, exit codes
 │   ├── requirements.md              # #915: devagent's requirements in Gantry's format (IDs for satisfies:)
 │   ├── affected-tests.md            # #1265: which tests a fix runs under suite_schedule = "final-head"
+│   ├── fix-recheck-rounds.md        # #930: review's and redmr's fix-and-recheck loop, its questions and answers
 │   ├── configuration.md             # #997: config.toml, the backend verb contract, the template registry (moved from docs-site/)
 │   ├── concurrency.md               # #997: several projects and sessions on one machine (moved from docs-site/)
 │   └── pages-deployment.md          # #465: how docs-site/ is built and published; flip-day runbook
@@ -113,12 +114,16 @@ devAgent/
 │   │                        #   ci.sh — #782 MR CI read/line/gate; #1097 required-check evaluation,
 │   │                        #   selfcert.sh — #1097 self-certifying-diff scan + ack reader,
 │   │                        #   preship-report.sh — #1240 the preship report parser, input digest, tree predicate, report locator, record keys,
+│   │                        #   preship-delta.sh — #1322 the delta opt-in's typed read (preship_delta_enabled); #1323 the mode decider (preship_delta_mode) and its .preship-delta writer; #1324 the post-check (preship_delta_check) and its archive (preship_delta_archive),
+│   │                        #   preship-delta-check.py — #1322 the carry rules: list (the items a delta run may carry); #1324 check (whether a delta run's report carried them correctly),
 │   │                        #   portfolio-schema.json + portfolio-check.py — #725,
 │   │                        #   portfolio.py — #726 portfolio producer,
 │   │                        #   milestones.py — #734 milestone rows,
 │   │                        #   hosts.py + hosts.sh — #1152 the [hosts]/[launch] reader and the hardened ssh call,
 │   │                        #   launch_table.py — #1152 the /devagent:launch table renderer,
+│   │                        #   launch_start.py — #1154 the /devagent:launch start rules and messages,
 │   │                        #   devdoc-repo.sh — #749 devDoc owned-path commits + repository lock + #1148 sync with origin + #1055 best-effort folder commit,
+│   │                        #   worktree.sh — #944 an issue's recorded worktree: recorded, live, same path, default path, dead-path remedy,
 │   │                        #   disk-issue.py — #1008 disk issue file reader/writer,
 │   │                        #   issue-source.sh — #1099 --origin/--fork flag parse + default issue source,
 │   │                        #   issue-resolve.sh — #1098 a bare issue number names the one existing full id (§6.1),
@@ -128,6 +133,7 @@ devAgent/
 │   │                        #   notify.sh + _notify.py — #961 launcher notifications appender,
 │   │                        #   question-actions.sh — #962 operator-question format: grammar, renderer,
 │   │                        #     number, open-record finder, questions/.lock, no-clobber publish, option tags,
+│   │                        #   scope-rules.sh — #1318 the split-rule waivers in an issue's answered scope questions (§13.9),
 │   │                        #   round.sh — #1297 the round counter's line regexes, Log scan and subjects,
 │   │                        #   heartbeat.sh — #932 per-session progress files (the one reader of the session id),
 │   │                        #   _watchdog_fire.py — #972 watchdog.sh fire's reason cleaner and transcript scan,
@@ -176,14 +182,21 @@ devAgent/
 │   │   capacity.sh (#743; lib/capacity.py) — the capacity reader: [capacity] resolved and checked,
 │   │   watchdog.sh (#932, #972) — the no-progress watchdog: `check` and `fire` (the kill record) for a launcher, `heartbeat` for a session (§7.3),
 │   │   launch.sh (#1152; lib/hosts.sh, lib/hosts.py, lib/launch_table.py) — every Claude session on every [hosts] machine, one table,
+│   │   launch-target.sh (#1154, #1155; lib/launch_start.py) — the target half of /devagent:launch <project> <issue> [<host>]: answers the read-only ask (--ask), or decides, starts and confirms one pinned background session,
 │   │   cost-report.sh (#730), archive-transcripts.sh (#731; lib/archive-transcripts.py),
 │   │   milestones.sh (#734; lib/milestones.py) — read-only milestone rows and spans,
 │   │   issue-resolve.sh (#1098; lib/issue-resolve.sh) — the issue a command's leading token names, for the model (§6.1), read-only,
 │   │   actuals.sh (#735; lib/actuals.py) — the per-issue actuals document the portfolio reads,
-│   │   plan-estimate.sh (#738; lib/plan-estimate.py) — the plan's structured estimate, read-only,
+│   │   plan-estimate.sh (#738; lib/plan-estimate.py) — the plan's structured estimate, read-only (`--size-check`, #937: scope's gate),
+│   │   size-bins.sh (#937; lib/size-bins.py) — the four line bins: classify paths, total a per-file listing, check <devdoc>/size-bins.toml, read-only,
+│   │   scope-rules.sh (#1318; lib/scope-rules.py) — scope's door to the split rules R1, R2 and T1 (§13.9), read-only,
+│   │   scope-hold.sh (#1318) — holds scope through hold.sh with that door's own reason,
+│   │   estimate-source.sh (#937; lib/estimate-source.py) — one issue's est or tok, from the plan, the WBS leaf or the newest estimates file, read-only,
 │   │   wbs-estimate.sh (#754; lib/wbs-estimate.py) — the step-7 copy onto the WBS leaf (§13.8), ...
 │   ├── analyze-static.sh    # wraps existing static_analysis_diff.py
 │   ├── analyze-sanitizers.sh
+│   ├── redraft.sh           # #929: improve's re-draft, --save, --saved, --adopt (§5.2)
+│   ├── review-wave.sh       # #669: review and redmr as one wave: mode, next, wait, pass, reopen (§5.2)
 │   └── checklist-{init,advance,mark,log,round,stuck,unstuck}.sh
 ├── templates/               # plugin-shipped default artifacts
 │   ├── coding_standards.md
@@ -376,6 +389,19 @@ value dies naming the key in `mergemr.sh` (at start, whatever `merge_mr` says) a
 `forward`; `doctor` reports it, and warns on an entry naming no tracked file and on
 `verify = "ci"` with `merge_checks = "if-present"`.
 
+`[project.<name>.preship] delta` (#1241) is a TOML boolean, default `false`, per project
+with no `[defaults]` layer (a `[defaults.preship]` table is never read). `true` opts the
+project in to delta-mode re-verification (§7.5, **Delta mode**): a preship run on a head
+that moved after a passing preship verifies it by its delta from `verified_head` when
+`preship-preflight.sh mode` finds every condition met, and in full otherwise. Any other
+value, a quoted `"true"` included, opts the project in to nothing: `mode` prints
+`full preship.delta is not a boolean`, and `doctor` prints
+`FAIL project.<name>.preship.delta` (an absent key prints no line).
+`scripts/lib/preship-delta.sh` holds the key's one typed read, which `mode` (through
+`preship_delta_enabled`) and doctor's check share. The key meets `merge_forward` in
+`verified_by`: `mode` takes delta only from a head that `record` recorded, so after
+`forward` records a head (`verified_by = forward`), the next preship is a full run.
+
 `[capacity]` and `[project.<name>.capacity]` (#743) declare operator capacity: a shared
 top-level table (operator hours, lane hours, the lane pool `max_lanes`, and a token budget
 per week and per rolling window, in weighted input-token equivalents) and, per project,
@@ -399,14 +425,63 @@ tokens and operator hours beyond the reservations are shared by weight 1/priorit
 The types, ranges, rule strings and document are pinned in `docs/configuration.md`
 "Capacity"; #957 reproduces the rule strings.
 
-`[hosts.<name>]` (#1152) names the other machines `/devagent:launch --list` reads: a
+`[hosts.<name>]` (#1152) names the other machines `/devagent:launch` reaches: a
 `hostname` (this machine is the entry whose hostname matches its own, ignoring case) and an
 optional `ssh` destination; `[launch] ssh_program` overrides the ssh program (default:
 Windows OpenSSH under Git Bash when present, else `ssh`). `scripts/lib/hosts.py` refuses an
 invalid table before anything runs (exit 3, one `launch: config: …` line per violation); a
-missing config is no table. Each machine is asked once, in parallel, over one ssh call with
-host-key checking enforced and one fixed remote command. The keys, rules and lines are
-pinned in `docs/configuration.md` "Hosts".
+missing config is no table. An `ssh` destination serves three uses, each one ssh call with
+host-key checking enforced. `--list` asks each machine once, in parallel, with one fixed
+remote command. `<project> <issue> [<host>]` (#1154, #1155) first asks every machine, in
+parallel, whether it has the issue, then starts a session on the chosen one, both with a
+second remote command: a constant locator program under `sh -c`, followed by `[--ask]`
+and three values (the project name, the issue number and a time budget), each validated to
+a safe alphabet on this machine and quoted for `sh`. Copying `[hosts]` to a machine therefore lets it list
+sessions on the named machines and start them there. The keys, rules and lines are pinned
+in `docs/configuration.md` "Hosts".
+
+**The launcher-to-target contract (#1154).** The locator reads the target's
+`installed_plugins.json` (under `CLAUDE_CONFIG_DIR`, else `~/.claude`). It picks the
+installed devagent with the highest version and prints one header line,
+`devagent-launch v1 <version> <installPath>`, or `devagent-launch v1 -` when none is
+installed. It then runs that install's `scripts/launch-target.sh <project> <n> <secs>`,
+which prints exactly one JSON answer: `{"v": 1, "result", "code", "reason", "project",
+"issue", …}`. `reason` decides the launcher's exit:
+- `started`: 0;
+- `busy` and `finished`: 7;
+- `config`, `bad-issue-id`, `not-configured`, `no-origin`, `state-unreadable`,
+  `agents-unreadable` and `windows`: 6;
+- `untrusted`, `bg-error`, `not-listed` and `listed-failed`: 8.
+
+The launcher derives the exit from `reason`, never from the answer's `code`. Two cases
+are reported as "cannot answer" (exit 6): an answer with `v` above 1, which means the
+target's devagent is newer, and a missing header. Every reason, its required keys and
+every message live in `scripts/lib/launch_start.py`; `commands/launch.md` gives the
+operator's view.
+
+**The ask (#1155).** `launch-target.sh --ask <project> <n> <secs>` reads the target's
+config, `devdoc_dir`, state file and the cleanup row of the issue's checklist, and writes
+and starts nothing (not even on Windows, which it answers). Its one line carries
+`"mode": "ask"`:
+`{"v": 1, "mode": "ask", "result": "asked", "code": 0, "reason": "asked", "project",
+"issue", "places": [...], "checklist": "none|open|finished", "os"}`, where `places` lists, in
+the order `active`, `parked`, `context`, `pulled`, each state-file place that names the
+issue, and `os` (#1156) is the target's `uname -s` cleaned by `platform.sh`'s
+`_platform_token` (`(unknown)` when empty or failed). Its refusals (`config`, `not-configured`, `no-origin`, `bad-issue-id`,
+`state-unreadable`) carry `"mode": "ask"` too. The launcher applies the rule itself: a
+machine has the issue when `places` is not empty and `checklist` is `open`. A #1154
+target, given the four words, answers a v1 `config` line with no `mode` key, which the
+launcher reads as "too old to answer" (no answer), as it does an answer with `v` above
+1; `render` never accepts an `asked` line as a start. `launch_start.py where` decides:
+start on the one machine that has the issue; else refuse 7 when the answers decided it
+(two or more have it, another machine than the named one has it, or none has it and no
+host was named) or 6 when a missing answer did. #1156: before any connection the
+launcher reads the issue's `platform` key (§13.1) from its own `WBS.md`, refusing (2) two
+or more platforms, a malformed value, rows that disagree or an unreadable file, and
+warning on stdout when `devdoc_dir`, `WBS.md` or a row naming the issue is missing; with
+a platform, `where` then refuses the machine it chose when that machine's `os` maps to
+another platform or to none (7), or when its answer carries no `os` (6), before any
+start is sent.
 
 ### 3.3 Per-project state (`~/.claude/devagent/state/<project>.toml`)
 
@@ -443,9 +518,20 @@ updated_at     = "2026-05-19T14:32:00-04:00"
 "Issue-Fork-12" = true
 "Issue-203"     = true
 
+[pulled]                                  # #1155: every issue pulled on this machine
+"Issue-676" = true
+"Issue-203" = true
+
 [efficiency_closed_here]                  # #1169: issues cleanup closed on this host
 "Issue-670" = true
 ```
+
+`[pulled]` (#1155) holds boolean-true keys like `[parked]`: every issue pulled on this
+machine, pinned or not. `pull.sh` adds the key after its promote (`state_add_pulled`,
+creating the file if needed); cleanup removes it with the issue's `[context.<issue>]`,
+`[displaced]` and `[parked]` entries in one transaction (`state_issue_forget`). Nothing
+else writes it; `/devagent:launch`'s ask reads it, and an issue dir it names counts as in
+flight for cleanup's unowned report.
 
 `[efficiency_closed_here]` holds boolean-true keys like `[parked]`: the
 issues this host's cleanup closed, which an efficiency review has not
@@ -1246,16 +1332,19 @@ one home: `crrf` is never read from a checklist, and no other scope from a
 `grants.log`.
 
 **Reserved step names (#965).** `grant` and `round` are step names no caller
-may choose: `grant` is written only by the answer, and `round` is kept for the
-round counter of a capped loop (#1297, below), which writes through `log_append` as
-the grant does. `scripts/checklist-log.sh` is the one door to the Log with a
-free step name and a free message, so it refuses both names, compared with
+may choose, and so are `redraft` (#929) and `wave` (#669): `grant` is written
+only by the answer, `round` is kept for the round counter of a capped loop
+(#1297, below), `redraft` for improve's re-draft (`scripts/redraft.sh`,
+below), and `wave` for the review wave (`scripts/review-wave.sh`, "Wave
+entries", below), each through `log_append` as the grant is.
+`scripts/checklist-log.sh` is the one door to the Log with a
+free step name and a free message, so it refuses the four names, compared with
 their outer blanks removed and in lower case (` Grant ` is refused too). It
 also refuses a step name or a message that holds a line feed or a carriage
 return, which would open a second line under a name of the caller's choosing.
 Both refusals exit 2 before the entry check, with nothing written:
 
-    checklist-log.sh: refused (reserved): the step names grant and round are written only by the answer command and the round counter
+    checklist-log.sh: refused (reserved): the step names grant, round, redraft and wave are written only by the answer command, the round counter, the re-draft and the review wave
     checklist-log.sh: refused (line-break): a step name or message holds a line break or a carriage return
 
 A backslash followed by `n` or `r` is two characters, not a line break, and is
@@ -1339,8 +1428,51 @@ writes it, and the counter only reads it) or `revise` (a new revision block:
 `revise.sh` writes one on each of its two paths), with any message. So the
 next run is full before the scope's first run, after a re-draft, in a new
 revision block, and after a clean run. A marker changes the kind only, never N
-or A, so a marker read in error can only make a run full. A revision block
-opened by hand, with no `revise` entry, is not seen.
+or A, so a marker read in error can only make a run full. A `redraft` marker
+also gates two things the re-draft does (below): `redraft.sh --saved` and the
+re-draft's short-circuit read it. `checklist-log.sh` refuses the bare step
+name; the prefixed-name gap below applies to it as to `round`, and `--saved`
+still answers 0 only for a byte-identical saved copy. A revision block opened by hand, with no
+`revise` entry, is not seen.
+
+**The re-draft (#929).** `scripts/redraft.sh <project> <issue>` sends a plan
+whose improve run tripped back to draft. It saves the plan as `analysis/<date>-imPlan-run<R>.md` (R the tripped run; the
+`-imPlan-run<R>-redraft.md` name when that one holds other bytes), sets draft,
+scope and improve pending, resets the issue's step pointer (with
+`pending_comments_file` for a revision past the first), and appends one Log
+entry under the reserved step name `redraft`:
+
+    - <YYYY-MM-DD HH:MM>  redraft: run <R>: plan saved as analysis/<file>; draft, scope and improve pending
+
+It refuses, exit 2 as `redraft.sh: refused (<id>): <rule>`, with nothing
+written: when the last improve round is not tripped, when improve is not the
+current step (draft or scope after an interrupted re-draft is allowed), and
+when the issue is stalled; a held issue exits `operator-question`. When the Log already has the run's
+`redraft` entry it writes nothing and prints the saved path: the
+short-circuit. `--save` writes the byte-exact copy
+`analysis/<date>-imPlan-run<R>.md` a fixed plan's re-check compares against;
+`--saved` tells draft whether the existing plan is the one a completed
+re-draft saved (exit 0), an unfinished re-draft's (3), or neither (1); and
+`--adopt <candidate> <N> <pass|reject>` renames the current step's staged
+report (improve, review or redmr; #930) to `analysis/<date>-<step>-run<N>.md`
+(N the next run of that step), or to the rejected archive; `--tree` and
+`--ancestor <commit>` give review and redmr the recorded tree and whether a
+previous run's head is still on the branch; `--retire <step>` moves an
+adopted, never-recorded report of the step's next run to
+`analysis/rejected/` when an at-once hold is answered with an abort, so the
+start after the rework dispatches a fresh run of the reworked code (a full run,
+or a re-check of the last recorded run when one is recorded). The loops' files carry `-run<N>`
+in their names (`improve-run<N>.md`, `imPlan-run<N>.md`, `review-run<N>.md`,
+`redmr-run<N>.md`); a legacy `-r<N>` file is ignored by all three loops,
+because nothing recorded a round for it and reading it as one would count a
+run that never ran. A report is adopted only after `dispatch-lint.sh` passes
+its class: `--class improve`, `--class review` (the `<B> blocking` count line)
+or `--class redmr` (the Summary count line and its tagged headings), each with
+`--kind full|recheck` and, on a re-check, `--prev` and its ledger. The improve
+loop that calls all of this is §6.3's step 5; the review and redmr loops
+(#930), in `docs/fix-recheck-rounds.md`, are steps 15 and 16. A red final
+suite run at redmr is a round of its own, recorded with no report and the
+note `final suite red (bats notok=<n>, pytest failed=<f> errors=<e>)`.
 
 **The subject** is what `unchanged` compares: a hash of what the run checked.
 The script computes it, and `--subject` is refused for improve, review and
@@ -1425,14 +1557,46 @@ entries carry one run number, which every later call refuses (`sequence`)
 until the Log is repaired by hand. `hold.sh`, `answer.sh`, `stuck.sh`,
 `checklist-stuck.sh` and the grant perform take `questions/.lock`; `record`
 does not. One gap remains: `checklist-log.sh` refuses only the exact step
-names `grant` and `round` ("Reserved step names"), so a step name that itself
-begins `round: ` is written by it and read here as a `round` entry. Such an
+names `grant`, `round`, `redraft` and `wave` ("Reserved step names"), so a step name that itself
+begins `round: ` is written by it and read here as a `round` entry (one
+that begins `redraft: ` as a re-draft marker, and one that begins `wave: ` as
+a `wave` entry). Such an
 entry cannot lower N or raise A. It can add a run or a round, and it can
 change what the next call reads from the scope's last entry: the head that
 `status` prints as `prev_head`, the subject a tripped run is compared with,
 and the kind of the next run. One that does not match the line form stops
 every scope (`malformed`). A follow-up issue closes the gap in
 `checklist-log.sh`.
+
+**Wave entries (#669).** Review (step 15) and redmr (step 16) read one head
+before either report is triaged, and one joint fix pass, run by redmr, fixes
+both (`docs/fix-recheck-rounds.md`, "The wave"). The wave keeps its state in
+the Log, under the step name `wave`, and `scripts/review-wave.sh` is its one
+writer and reader (`review-wave.sh <project> <Issue-N> <verb>`). Only the
+entries after the last reset marker (`revise` or `redraft`) count, in three
+forms:
+
+    - <YYYY-MM-DD HH:MM>  wave: review run <r> waits for redmr
+    - <YYYY-MM-DD HH:MM>  wave: pass over review run <r|none>, redmr run <m|none>; fixes <a>..<b>|none
+    - <YYYY-MM-DD HH:MM>  wave: review re-opened: <reason>
+
+Any other `wave` entry there is damaged: every verb exits 1 and names the
+remedy (fix or remove the line by hand). Round data comes only from
+`round_scan`, which also gives the Log line number of each scope's last run
+(`ROUND_LAST_LINE`), so a wave entry is ordered against the round entries. `mode` answers step 15: `alone` (no redmr
+row, or one `[x]` or `[-]`), `wave`, or `wave, run <r> waits`. `next` answers
+step 16: `alone` (no wait entry: a review finished under the old text),
+`dispatch full`, `dispatch recheck <head>`, `triage review run <r|none>, redmr
+run <m|none>`, `reopen review (<reason>)`, `done` or `hold cap`. After any
+pass whose fixes are not `none`, `next` owes a forced redmr re-check of that
+range even when neither report tripped (operator, 2026-12-17), and so it
+does when a checker read code redmr never read (R9's commit at review's
+hold), counted against redmr's allowance; at the allowance it answers
+`hold cap`. A confirmed skip of redmr records its pass over the waiting review
+report with `pass --skip`. `reopen`
+marks review pending, clears the step pointer as the re-draft does, and logs
+its reason; review's own rounds after a pass run there. A round entry's head
+is the head at `record`, not at dispatch (#1315, open).
 
 ### 5.3 STUCK file
 
@@ -1497,7 +1661,8 @@ could undo the hold refuse it through one guard, `hold_guard` (which calls
 `hold_refuse`) in `scripts/lib/checklist.sh`: pull (after its trust and quarantine checks,
 before any fetch), switch (a held target, before the park), resume, revise
 (with or without `--retier`), unstuck and checklist-unstuck (even with a `[!]`
-in an older revision block), stuck and checklist-stuck. Each changes nothing,
+in an older revision block), stuck and checklist-stuck, redraft (#929), and
+`review-wave.sh reopen` (#669). Each changes nothing,
 prints the STUCK path and its answer line (for an answered STUCK, the finish
 line of "Open, unfinished, done" below, which ends `--finish`), and exits
 `operator-question` (§3.8). sync
@@ -1647,7 +1812,7 @@ rendered, in both modes:
 It stops nothing: it has no STUCK, no row is marked, the issue is not parked
 and the checklist log gets no entry. Its step is a row of the active revision
 block, whatever the row's mark, written `Step:        <N> <name>` as a hold's
-is, or any other name that matches `^[a-z][a-z0-9-]{0,63}$` other than `grant` and `round` (a step with no
+is, or any other name that matches `^[a-z][a-z0-9-]{0,63}$` other than `grant`, `round`, `redraft` and `wave` (a step with no
 row, such as `reap`), written with `-` for the number and no last good row:
 
     Step:        - reap
@@ -1664,7 +1829,7 @@ open one.
 directory, `<devdoc>/Captures/<slug>/` (§3.6): as its `STUCK` when it is
 raised the unattended way, and as the open record `questions/<NN>-<name>.md`
 when an interactive session asks it. Either is the question STUCK's text with
-three differences. The step is a name that matches `^[a-z][a-z0-9-]{0,63}$` other than `grant` and `round`,
+three differences. The step is a name that matches `^[a-z][a-z0-9-]{0,63}$` other than `grant`, `round`, `redraft` and `wave`,
 written `Step:        - <name>[ r<N>]`: `-` for the number and, when `--run`
 gives one, the run (`^r[0-9]+$`) after the name. There is no last good row.
 And the answer line names the capture in the issue's place:
@@ -1851,27 +2016,27 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 | 1 | `/devagent:research` | command | **OPTIONAL, off by default** — the pre-draft research step, flow-order between 0 and 2. Ships `[-]` in checklist-standard/perf; flipped to `[ ]` when the fetched body carries `research: required` in `## Workflow flags` (pull.sh table-driven flip, #535) or by a manual escape-hatch flip. Read-only: measures the world (cites file:line / URL / command output), builds nothing; writes `research.md` (Questions / Findings / Open unknowns). Draft consumes it via `## Pre-plan inputs`. |
 | 2 | `/devagent:draft` | skill | `superpowers:writing-plans` (inline) or a dispatched planner (the `devagent:plan-drafter` agent, #1221) per the #284 contract; writes `imPlan.md`; triggers `on_draft_start`; superpowers absent ⇒ built-in template-contract fallback + nudge (#541) |
 | 3 | `/devagent:spike` | command | **OPTIONAL, off by default** — the post-draft spike step, flow-order between 2 and 4. Ships `[-]` in checklist-standard/perf; flipped by `spike: required` in `## Workflow flags` (pull.sh table-driven flip) or a manual escape-hatch flip. Runs the plan's `## Load-bearing unknowns` in a THROWAWAY worktree cut at the RESOLVED baseline (`scripts/spike.sh create|teardown`; never the issue branch, never HEAD — #72), records per-unknown VERIFIED/FALSIFIED/INCONCLUSIVE verdicts with evidence in `spike.md`, and destroys the worktree + temp branch on completion AND failure. Spike code is evidence, never product; a FALSIFIED core bet routes back to draft via `revise`. `scripts/spike.sh` is a helper the command calls, not this row's entry point, so `next.sh` dispatches the row skill-backed (#812). |
-| 4 | `/devagent:scope` | skill | `core-scope` — 6-question evaluation, edits imPlan |
-| 5 | `/devagent:improve` | skill | `core-improve` (fork → `devagent:plan-improver`, #527) — bugs, side effects, ambiguities; the #286 pothole tripwire lives in the agent, which self-resolves the register |
+| 4 | `/devagent:scope` | skill | `core-scope` — 6-question evaluation, edits imPlan; then the split rules (§13.9, #1318), which can hold the issue on a question or, on the answer `split-by-hand`, mark the step `[!]` |
+| 5 | `/devagent:improve` | skill | `core-improve` (fork → `devagent:plan-improver`, #527) — bugs, side effects, ambiguities; the #286 pothole tripwire lives in the agent, which self-resolves the register. A run that finds more than ten bugs starts the fix-and-recheck loop (#929, operator ruling of 2026-11-08): the session fixes the plan and the checker re-checks it, three rounds plus grants, counted by `checklist-round.sh` (§5.2), with a re-draft by `redraft.sh` when a finding overturns the approach; the operator is asked at the cap, on no change, or on a finding that needs an AC or scope change (§7.6) |
 | 6 | `/devagent:prune` | skill | `core-prune` — moves extras to `imPlan-potentialFutureEnhancements.md` |
 | 7 | `/devagent:tighten` | skill | `core-tighten` — final review pass on pruned plan |
-| 8 | `/devagent:branch` | script + skill | `branch.sh` (prefix from `branch_prefix_map`); `superpowers:using-git-worktrees` |
+| 8 | `/devagent:branch` | script + skill | `branch.sh` (prefix from `branch_prefix_map`); an issue with a recorded worktree is branched in that tree, never in `source_dir`, and a dead, dirty or other-branch one is refused (#944); `superpowers:using-git-worktrees` |
 | 9 | `/devagent:implement` | skill | `superpowers:executing-plans` (superpowers absent ⇒ direct imPlan execution fallback + nudge, #541) |
 | 10 | `/devagent:quality` | skill | `simplify` + project's `coding_standards.md` |
 | 11 | `/devagent:document` | skill | `core-document-actual-work` — terse when no deviation |
 | 12 | `/devagent:commit` | script | `commit.sh` — `commit_template.md`, `-s` (DCO), strips `(1M context)` |
 | 13 | `/devagent:analyze` | script | the project's `analyze` family — `cmake` \| `shellcheck` \| `none` (§18); depends on commit per §11 |
 | 14 | `/devagent:draftmr` | skill | `core-draft-mr`, fills `mr_template.md` |
-| 15 | `/devagent:review` | skill | `superpowers:requesting-code-review` (superpowers absent ⇒ the wrapper's own dispatched-review fallback + nudge, #541); the reviewer is dispatched as `devagent:branch-reviewer` on both paths (#1222) |
-| 16 | `/devagent:redmr` | skill | `core-redmr` using `templates/redteam_mr.md`; also carries the always-run **spec-touch question** (#435) — a diff that adds/renames/removes a config key, command, hook, or top-level directory with no matching spec change is flagged `[MAJOR]` |
-| 17 | `/devagent:preship` | skill | `core-preship` — fresh-context AC/findings/push-preview verification + the **spec-touch verification** (#435; adds/renames/removes of a spec-relevant surface must carry a spec change or FAIL); ordering enforced by next.sh dispatch AND a ship.sh hard gate on non-terminal preship (absent step ⇒ no gate) (#149); main-session preflight (#1122): `preship-evidence.sh --attestable-exit` stops pre-dispatch; `claims-check.sh` reports stale `mr.md` claims for correction; never passes; rule 1a (#1097): the verifier runs `preship-deferred.sh`, quotes its `self-certification warning:` line (it fails nothing), and verifies a criterion a required check meets at the merged head by its static half, recorded as `deferred to CI at merge: <check>`; a hand Git Bash transcript stands in only where `issue.md` says the job cannot exercise the behaviour or the backend has no `mr-checks`; `commands/preship.md` packages `imPlan.md` only for a project with `required_checks`; #1240: `preship-preflight.sh supersede` moves an older `preship.md` into `analysis/` before dispatch (the prior report is kept), and `preship-verified-head.sh verdict` records the run's verdict with the head, baseline, tree, inputs, model and report hash it read (`verdict --unknown` after a lint double reject), in a report grammar `scripts/lib/preship-report.sh` parses: numbered `## <n>.` headings, `### ` entries for each criterion and finding ending in `tests: <path>::<name>; …` (a criterion shown only by named suite tests) or `fix files: <path>, …` (a blocking finding's fix and named files), and `Pinned head:`/`Tree at end:` above `Verdict:`; a missing evidence line fails nothing, it only makes that item ineligible to carry |
-| 18 | `/devagent:ship` | script | `ship.sh` — honors `permissions.push_mr` and `ship_as_draft`; triggers `on_ship`; if `fork_first=true`, fork first then reference upstream. On the local code backend (#1016) it pushes nothing, asks no `push_mr`, prints its plan at every ship and writes a local MR record (§9.2) |
+| 15 | `/devagent:review` | skill | `superpowers:requesting-code-review` (superpowers absent ⇒ the wrapper's own dispatched-review fallback + nudge, #541); while redmr is pending its findings wait for redmr's joint pass (#669, `review-wave.sh mode` and `wait`: no commit, suite run or stamp at step 15 save before a cap hold); the reviewer is dispatched as `devagent:branch-reviewer` on both paths (#1222); a blocking finding starts the fix-and-recheck loop (#930, operator ruling of 2026-11-08, re-scoped 2026-12-11; `docs/fix-recheck-rounds.md`): the session fixes it in a new signed-off commit and a fresh reviewer re-checks the fix range against the previous report, three rounds plus grants, counted by `checklist-round.sh` (§5.2); the operator is asked at the cap, on no change, or on an AC, scope or approach finding (§7.6) |
+| 16 | `/devagent:redmr` | skill | `core-redmr` using `templates/redteam_mr.md`; also carries the always-run **spec-touch question** (#435) — a diff that adds/renames/removes a config key, command, hook, or top-level directory with no matching spec change is flagged `[MAJOR]`; review and redmr run as one wave (#669, `review-wave.sh next`): redmr's joint pass fixes both steps' reports in one commit with one suite run and stamp, and a committed pass always gets a forced re-check; a `[BLOCKING]` finding, or a red final suite run, starts the fix-and-recheck loop (#930, operator ruling of 2026-11-08, re-scoped 2026-12-11; `docs/fix-recheck-rounds.md`): fixes are new signed-off commits and a fresh red-teamer re-checks the fix range, three rounds plus grants (§5.2); MAJOR does not trip; the operator is asked at the cap, on no change, on an AC, scope or approach finding, or on a finding tagged `[UNCLASSIFIED]` (§7.6) |
+| 17 | `/devagent:preship` | skill | `core-preship` — fresh-context AC/findings/push-preview verification + the **spec-touch verification** (#435; adds/renames/removes of a spec-relevant surface must carry a spec change or FAIL); ordering enforced by next.sh dispatch AND a ship.sh hard gate on non-terminal preship (absent step ⇒ no gate) (#149); main-session preflight (#1122): `preship-evidence.sh --attestable-exit` stops pre-dispatch; `claims-check.sh` reports stale `mr.md` claims for correction; never passes; rule 1a (#1097): the verifier runs `preship-deferred.sh`, quotes its `self-certification warning:` line (it fails nothing), and verifies a criterion a required check meets at the merged head by its static half, recorded as `deferred to CI at merge: <check>`; a hand Git Bash transcript stands in only where `issue.md` says the job cannot exercise the behaviour or the backend has no `mr-checks`; `commands/preship.md` packages `imPlan.md` only for a project with `required_checks`; #1240: `preship-preflight.sh supersede` moves an older `preship.md` into `analysis/` before dispatch (the prior report is kept), and `preship-verified-head.sh verdict` records the run's verdict with the head, baseline, tree, inputs, model and report hash it read (`verdict --unknown` after a lint double reject), in a report grammar `scripts/lib/preship-report.sh` parses: numbered `## <n>.` headings, `### ` entries for each criterion and finding ending in `tests: <path>::<name>; …` (a criterion shown only by named suite tests) or `fix files: <path>, …` (a blocking finding's fix and named files), and `Pinned head:`/`Tree at end:` above `Verdict:`; a missing evidence line fails nothing, it only makes that item ineligible to carry; #1241: with `[project.<name>.preship] delta = true`, `preship-preflight.sh mode` decides after `supersede` whether this run verifies the pinned head by its delta from `verified_head` (the new code reviewed, the items the change leaves untouched carried from the last passing report) or in full, and `preship-preflight.sh delta-check` judges a delta run's report before `verdict`: a carry it cannot confirm moves the report into `analysis/rejected/`, and the verifier is dispatched once more in full (§7.5, **Delta mode**) |
+| 18 | `/devagent:ship` | script | `ship.sh` — honors `permissions.push_mr` and `ship_as_draft`; triggers `on_ship`; if `fork_first=true`, fork first then reference upstream. On the local code backend (#1016) it pushes nothing, asks no `push_mr`, prints its plan at every ship and writes a local MR record (§9.2); any other backend pushes from the issue's tree (`worktree_path`, else `source_dir`, the #148 gate's tree), so client-side hooks see the branch (#1251) |
 | 19 | `/devagent:mergetoall` | script | **OPTIONAL, off by default** — ships `[-]` in every plugin checklist template that carries the row (and revision blocks); a devdoc override template is the author's responsibility. Flipped to `[ ]` at scaffold when the project configures `all_prs_branch` (`checklist_filter_mergetoall` in checklist_init / revision_block_text / retier). `mergetoall.sh` — honors `permissions.merge_to_all_prs` only (#885 retired the `merge_mr` fallback; `doctor` warns on `merge_mr` without it); squash-on-merge; keeps its unconfigured/zero-diff runtime auto-skip as backstop; requires green CI (§7.2) |
 | 20 | `/devagent:mergemr` | script | `mergemr.sh` (#885) — reads the PR ship recorded (`mr_url`) and decides at once, never polling; merges only when `permissions.merge_mr = true` and only at the head the last passing preship recorded as `verified_head` (a head `preship-verified-head.sh forward` re-recorded, #1125, only on green CI); otherwise marks `[?]` until the PR is merged elsewhere (`/devagent:next` re-checks on its next run); a stop is `[!]` + `STUCK` (`mergemr rule <N>: …`); `[-]` when ship was skipped; with `required_checks` set (#1097) it merges only when each is `success` at that head (rule 15 stops on one that ended otherwise or is not reported after the grace; a passing preship clears it), stops `[!]` `CI NOT CHECKED` where the code backend cannot report checks (rule 20) and on an unacknowledged self-certifying diff (rule 21, `.devagent-selfcert-ack`, operator only), both whatever `merge_mr` says save that rule 21 only reports on rule 8's `[?]` line under `merge_mr = false`; rule 12 turns forge auto-merge off while a required check is not `success` or a self-certifying diff is unacknowledged |
 | 21 | `/devagent:updatewbs` | skill | alias to `/devagent:wbs update` |
 | 22 | `/devagent:impact` | skill | `core-impact` — quantify and record |
 | 23 | `/devagent:lessonslearned` | skill | `core-lessons-learned` |
-| 24 | `/devagent:cleanup` | script | `cleanup.sh` — restore tree, commit devdoc and sync it with origin (#1148), clear `active_issue`; drains pending pothole promotions (#586); on a oneshot-tier issue refuses before any side effect when `oneshot-zerodiff.sh` reports the tree carries unpublished change or cannot classify it (#595); restores the tree with `git checkout --no-overwrite-ignore`, so it refuses, row unmarked and nothing recorded, when the base branch tracks an ignored file in `source_dir` (#1075); runs `archive-transcripts.sh --if-configured` when `[archive].transcripts_dir` is set, non-fatal (#731); inside the same gate, when `<devagent_home>/actuals.json` is stale, starts `actuals.sh --if-stale` detached and does not wait (#735); after the sync, runs `efficiency.sh <project> --due <issue>`, which records the close in `[efficiency_closed_here]` and prints one `efficiency review due for …` line per due project, non-fatal (#1169) |
+| 24 | `/devagent:cleanup` | script | `cleanup.sh` — restore tree, commit devdoc and sync it with origin (#1148), clear `active_issue`; drains pending pothole promotions (#586); on a oneshot-tier issue refuses before any side effect when `oneshot-zerodiff.sh` reports the tree carries unpublished change or cannot classify it (#595); restores the tree with `git checkout --no-overwrite-ignore`, so it refuses, row unmarked and nothing recorded, when the base branch tracks an ignored file in `source_dir` (#1075); for an issue with a recorded worktree it leaves `source_dir` as it is and prints the worktree and how to remove it (#944); runs `archive-transcripts.sh --if-configured` when `[archive].transcripts_dir` is set, non-fatal (#731); inside the same gate, when `<devagent_home>/actuals.json` is stale, starts `actuals.sh --if-stale` detached and does not wait (#735); after the sync, runs `efficiency.sh <project> --due <issue>`, which records the close in `[efficiency_closed_here]` and prints one `efficiency review due for …` line per due project, non-fatal (#1169) |
 
 **Numbering & naming.** Step numbers are POSITIONS, not permanent IDs — assigned once, in the standard template's execution order, so the checklist's FILE order and its numbers agree by construction (#558). Numbered 0–24 top-to-bottom: 25 numbered step commands, 22 of them mandatory, with research (1), spike (3), and mergetoall (19) optional and off by default. Reduced tiers show a monotonic SUBSET with gaps — numbering is global, never per-tier, so step identity survives across templates. Inserting a future step renumbers the templates, the number-keyed logic sites, and the doc surface (~200 files); that cost is accepted deliberately (#558 D2) in exchange for a checklist a new reader can follow top-to-bottom. The research STEP (the `research: required` flag, this row) is DISTINCT from the research checklist TEMPLATE (`checklist_template = research`, a research-shaped issue type) — the flag flips a row; the template selects a whole checklist.
 
@@ -1997,6 +2162,7 @@ omits.
 | `/devagent:use <project>` | Deliberately switches the global active-project pointer (`state/_active.toml`), then prints the resolved state (#349). The one arg-driven pointer writer; warns when a `DEVAGENT_ACTIVE_PROJECT` env pin shadows the change (env beats the pointer for this session, #434) |
 | `/devagent:status [project\|--all]` | Multi-project dashboard: active, stuck, parked, idle, and what waits on the operator in each active and parked issue (#1244, below) and in the project's capture drafts (#965, below); then one line per devDoc repository with commits not on origin (#1148, below) |
 | `/devagent:launch --list` | One table of every Claude session (interactive and background) on this machine and each `[hosts.<name>]` machine, queried in parallel over one hardened ssh call; blocked/failed background sessions flagged first, with the resume/remove commands to run by hand. `--watch [SECS]` redraws in a terminal only (#1152) |
+| `/devagent:launch <project> <issue> [<host>]` | Start one background session for the issue on the one machine whose state has it (every machine is asked first, read-only; refused when two or more have it, or none does, #1155) or on the named machine (refused when another machine has it), pinned to the project and issue through `claude --bg --settings`, which also turns off Claude Code's background-session worktree guard for that session (`"worktree": {"bgIsolation": "none"}`) so it works in place; arguments refused before connecting; the target's own config, state and checklist pick the first command; refused when a session already sits in the project's tree there (#1154) |
 | `/devagent:catchup [issue [--origin\|--fork]]` | Synthesizes issue.md + imPlan + actualWork + last comments + last 5 log entries into one-screen rehydration |
 | `/devagent:park [issue [--origin\|--fork]] [--reason "<text>"]` | Marks `[P]`, saves state, clears `active_issue`. `--reason` (#962) is appended to the park's log entry, which also records the marked row and its earlier mark: `park: issue parked (row 5 improve was [~]): <reason>`. An issue held on an operator question keeps its `[?]` row (no `[P]`) |
 | `/devagent:resume <issue> [--origin\|--fork]` | Reactivates a parked issue as `active_issue`; a bare number counts only parked issues |
@@ -2519,7 +2685,9 @@ after a failure is that writer's rule.
 
 **The unattended marker.** A launcher that starts a session without a person
 at the keyboard sets `DEVAGENT_UNATTENDED` in that session's environment, and
-only there. An interactive session never sets it, even one the operator started
+only there. `/devagent:launch` is not such a launcher yet: it removes the
+marker, and its sessions run unmarked until #961 decides how a launched
+session holds its questions. An interactive session never sets it, even one the operator started
 by hand with `--auto`. Any non-empty value means unattended; devagent does not
 read the value, and never sets the variable itself. Every reader asks
 `devagent_unattended` (`scripts/lib/paths.sh`), never its own test of the
@@ -3489,7 +3657,14 @@ mechanism is the file-carried artifact contract (#458 — a relay through anothe
 model session is not verbatim); as a narrow backstop it rejects the ELISION
 shape class (#530): an elision/omission marker line outside a code fence, or a
 body with fewer than 5 DISTINCT substantive lines (replacing the older raw
-non-empty-line floor, which padding could clear). Normative detail:
+non-empty-line floor, which padding could clear). Each checking step's report also passes its own
+class (#929, #930): improve's count line (`--class improve`); review's
+`<B> blocking` count line (`--class review`); redmr's `## Summary` count line
+(`--class redmr`), equal to its tagged `###` finding headings,
+with `[UNCLASSIFIED]` (a finding the checker could not class, for the operator)
+counted apart. A re-check, dispatched with `mode: recheck`, carries a
+`## Previous findings` ledger the lint checks against the previous report
+(`--kind recheck --prev`). Preship keeps the four verdict signals. Normative detail:
 `docs/draft-dispatch-contract.md` for the thinking path (#441: extracted from
 `commands/draft.md`, which now carries a conditional-load stub — the contract is
 read only when the step-2 tier is non-empty OR the operator instructs dispatch)
@@ -3868,12 +4043,18 @@ routine cause).
 Since #466 the artifact's framework lines are a TRI-STATE, and `preship-evidence.sh`
 reconstructs the Evidence `suite:` line from framework PRESENCE rather than assuming
 both. `(none)` means the framework is absent from the measured tree; `(error)` means
-its tests exist but could not be RUN (a missing interpreter, a venv without pytest, an
-import/collection error). A suite that ran and had nothing to count — all skipped, all
+its tests exist but were not MEASURED: pytest could not be run (a missing interpreter, a
+venv without pytest, an import/collection error), or it printed no summary line that names
+a test outcome (#709: `--co`, `-p no:terminal`, a plugin that replaces the line). A suite that ran and had nothing to
+count — all skipped, all
 xpassed, or nothing collected — is a MEASUREMENT of zero, so a routine `skipif` suite
-stays shippable. The two are told apart by pytest's EXIT CODE, not by its prose: 0 and 5
-are measurements; 1 is ambiguous (tests failed and no-pytest-module share it) and is
-resolved by whether any category count was parsed; anything else is unmeasured. An
+stays shippable. The two are told apart by pytest's EXIT CODE first, not by its prose: 5 is
+a measurement; 0 is one when the summary line names at least one outcome (passed, failed,
+error, skipped, xfailed, xpassed; `deselected` and warnings are not outcomes); 1 is
+ambiguous (tests failed and no-pytest-module share it) and is
+resolved by whether any category count was parsed; anything else is unmeasured. run-suite
+passes `--color=no --verbosity=-1` last, so neither the project's `addopts` nor an inherited
+`PYTEST_ADDOPTS` can hide the summary (#709), and reads every count from that line. An
 earlier draft grepped the summary text instead and recorded a clean zero for
 `1 skipped, 1 error` while refusing a healthy `1 xpassed`.
 
@@ -3926,7 +4107,7 @@ it records `pytest: (error)` or an unparseable framework line. It does not judge
 green: a red, well-formed artifact is stamped as measured and preship fails it.
 draftmr (core-draft-mr step 6) runs it. Under `suite_schedule = "every-commit"`, the
 default, review and redmr re-run `run-suite.sh`
-and then the stamper after any commit they make, because those are the `--auto` steps
+and then the stamper after any commit they make (in a wave, redmr's joint pass runs it once for both, #669), because those are the `--auto` steps
 that commit after draftmr. Under `"final-head"` (#1265), `scripts/suite-schedule.sh
 <project> <Issue-N>` prints the effective value, and an opt-in on a tree with no bats or
 pytest suite, or whose `mr_template` has no `## Evidence` block, is ignored with a logged
@@ -3935,9 +4116,10 @@ targeted and affected tests (`docs/affected-tests.md`); draftmr's run stays. Whi
 16 is pending, review defers its re-run and re-stamp: a fix runs its affected tests, and
 a merge-forward runs `rebaseline.sh` at once. The redmr pass about to mark step 16 runs
 the stamper and, when it refuses on the artifact or the newest artifact is red, re-runs
-the suite and stamps again. A red final run stops step 16 and logs
-`final suite run red at <sha7> (<counts>); step 16 not advanced`; statusreport's
-`failed_redteam` detector does not see that line. preship does not stamp: it checks this block, and a check
+the suite and stamps again. A red final run does not mark step 16: it logs
+`final suite run red at <sha7> (<counts>); step 16 not advanced` and is a round of
+its own (#930), fixed and re-checked; statusreport's `failed_redteam` detector reads
+no count from that line. preship does not stamp: it checks this block, and a check
 that rewrote its own input would pass on its own output; the preship verifier is
 forbidden to run the stamper. A commit made by hand elsewhere is still failed by
 preship, whose suite-line mismatch names the stamper (a CRLF line names #849
@@ -3967,7 +4149,10 @@ edits the `## Evidence` block, re-runs at most three times, and logs every outco
 spelling. The preflight never passes the step: a check it cannot run is logged and the
 verifier is dispatched anyway. Every preflight call is `scripts/preship-preflight.sh`
 (`evidence`, `claims`, `prior`, `save`, `log`; #1240 adds `supersede`, the evidence stop's
-mover, run once per run before dispatch so the prior report is kept), written as single-line script calls that
+mover, run once per run before dispatch so the prior report is kept; #930 adds `reports`,
+which names each of review's and redmr's reports the verifier reads: the chain of runs
+since the step's last full run, highest last, or the legacy report; #1323 adds `mode` and
+#1324 `delta-check`, the two ends of a delta run), written as single-line script calls that
 match the plugin's `allowed-tools` grant (a "left as written" reason travels in a file the
 session writes, not a heredoc); none had yet run under the grant when #1122 shipped.
 Script stderr and `mr.md` text never enter a command line; the script holds the evidence
@@ -3977,6 +4162,67 @@ interpreter other than the suite run's, and any count in a sentence holding a no
 `at <word>` (read as an earlier run) are NOT CHECKED, and stay with verification 3. A
 pytest count is compared with the collected ids, so a true pass count on a file with skips
 is reported, with a basis that names that reading.
+
+**Delta mode (#1241).** With `[project.<name>.preship] delta = true` (§3.2), a preship run
+on a head that moved after a passing preship may verify that head by its delta from
+`verified_head`, not in full. `preship-preflight.sh mode` decides, after the head pin and
+`supersede` and before the dispatch: it prints `delta` and `report <path>` (the bound
+report, which is the last passing run's, relative to the issue directory) or the one line
+`full <reason>`, exits 0 for both, and logs
+`mode delta (from <vh7>, <N> paths, <K> carriable, base verified_head|merge of <b7>)` or
+`mode full (<reason>)`. The script's header names `scripts/lib/preship-delta.sh` as the one
+home of the conditions and of each reason's spelling. In outline: the project has opted in;
+`verified_head` was recorded by `record` (`verified_by` is exactly `preship`, so after
+`forward` records a head the next preship is a full run, `full verified_by is forward`), is
+an ancestor of the pin and is not the pin; the verdict record (#1240) is a pass of that head
+on a tree that was clean then and is clean now, by the model this dispatch will stamp, on
+inputs that still match, with its report at hand; a baseline that moved since then moved
+forward, is an ancestor of the pin, and merges with `verified_head` by git's own merge, with
+text conflicts only and no merge driver; `mr.md` names no merge gate and has an Evidence
+block; and the change list holds none of the files that decide, run or instruct a delta run,
+which would judge their own edit. Whatever `mode` cannot read or run is a full run, never a
+delta one: `no usable tree` and `cannot write .preship-delta` are two of those reasons.
+
+Two diffs serve two uses. The new code the verifier reviews is `git diff <base> <pin>`:
+`<base>` is `verified_head` when the baseline did not move, and otherwise the tree of git's
+merge of `verified_head` and `baseline_sha`, so the diff holds every commit the branch
+gained and every conflict resolution, and is empty for a clean merge-forward. The change
+list is every path that differs between `verified_head` and the pin,
+`git diff --name-only -z --no-renames --ignore-submodules=none <from> <pin>`: a rename shows
+both paths, the files of a merged base commit are in it, and every carry decision uses it.
+The carry list is the items of the bound report's sections 1 and 2 (criteria and blocking
+findings) that a delta run may carry, as `scripts/lib/preship-delta-check.py list` prints
+them; that script's docstring holds the carry rules. In outline, an item has exactly one
+evidence line of its section's kind (`tests:` or `fix files:`, #1240), every path on it is
+tracked at both commits, lies outside the issue directory and is absent from the change
+list, a criterion holds nothing more than a one-line `PASS.`, and a finding names no file
+its `fix files:` line leaves out. With no such item `mode` prints `full nothing to carry`.
+On delta, `mode` writes `<issue-dir>/.preship-delta` (version 1; the lib holds its format)
+before it prints: the two commits, the base, the bound report's sha256 (no path: a reader
+finds the report by its hash), the carry list, the change list and the issue directory's
+file set, through a temp file and one `mv`. It removes any older `.preship-delta` first, so
+a leftover file is never read.
+
+The verifier is dispatched with `mode: delta` and the paths of `.preship-delta` and the
+bound report (`docs/checking-dispatch-contract.md`, rung 3), at the tier a full run
+resolves. `agents/preship-verifier.md` `## Delta mode` holds its rules: it reviews the new
+code (a blocking problem there fails section 2), carries only the listed items, each as `carried from <sha40>` and a fenced excerpt of
+the bound entry, runs the carried tests in one batched call at the pin, re-runs every other
+item, and runs verifications 3 to 5 in full.
+
+`preship-preflight.sh delta-check` is the post-check, after the lint and before `verdict`:
+it judges the report the run wrote against the bound report and `.preship-delta`
+(`preship-delta-check.py check`). Exit 0 logs
+`delta carried <c>/<n> criteria, <f>/<m> findings`, and `verdict` and `record` run as for
+any run, so `verified_by` stays `preship`. Exit 3 is the fall-back: a carry it cannot
+confirm, or anything it could not read or run, moves the report to
+`analysis/rejected/<date>-preship-delta-refused<N>.md` (§14.4) and logs
+`mode full (delta-check: <reason>)`, and the verifier is dispatched once more in full. Exit
+2 is usage or a missing file; exit 1 is a report it could not move or a line it could not
+log. Either can leave an unaccepted `preship.md` in place, so on any other exit but a
+quarantine refusal (9, 10, 11) the command records `verdict --unknown` and stops the step
+`[!]`. No script enforces that `delta-check` ran before `verdict`; the command's order does. A run's last `mode` line names the mode
+that produced its verdict. `commands/preship.md` steps 2d and 5b are the main session's half.
 
 Interpreter resolution is single-sourced in `scripts/lib/python-interp.sh`
 (`python_interp_resolve <primary_tree> [<fallback_tree>]`, a setter-global). All three pytest-invoking scripts use it: `run-suite.sh`, `born-red.sh` and
@@ -4141,7 +4387,7 @@ and `--question-file` come together, and each flag is given once. It runs the
 hold's entry checks and its `issue` and `no-log` refusals, then checks, in
 this order: the reason (`reason`); the step, which is a row of the active
 revision block, whatever its mark, or else a name that matches
-`^[a-z][a-z0-9-]{0,63}$` other than `grant` and `round` (`step-name`), so the hold's `step` and `step-done`
+`^[a-z][a-z0-9-]{0,63}$` other than `grant`, `round`, `redraft` and `wave` (`step-name`), so the hold's `step` and `step-done`
 refusals do not apply; the question file, as the hold checks it; and, the
 unattended way, the line (`notify`). Then, inside the question lock:
 
@@ -4194,7 +4440,7 @@ each flag is given once. It runs the entry check and no quarantine guard, and
 no issue is read: it never marks a row, parks an issue or writes a checklist
 log entry. It checks, in this order: the capture, through
 `question_capture_dir` (`capture`, §5.3); the step, a name that matches
-`^[a-z][a-z0-9-]{0,63}$` other than `grant` and `round` (`step-name`); the run, `r` and digits (`run`); the
+`^[a-z][a-z0-9-]{0,63}$` other than `grant`, `round`, `redraft` and `wave` (`step-name`); the run, `r` and digits (`run`); the
 reason (`reason`); the question file, as the hold checks it, with an option
 tag checked for a capture's question; and, the unattended way, the line
 (`notify`). Then, inside the question lock of the capture's directory, in
@@ -4425,7 +4671,7 @@ step is the name in the `Step:` header, without the run beside it
 (`- crrf r3` is `crrf`). This form takes neither `--blocking` nor
 `--notify-only`: a capture's record has no `Blocking:` line. It returns 0; 2,
 printing nothing, for any other shape, a `<step>` that does not match
-`^[a-z][a-z0-9-]{0,63}$` or is `grant` or `round` included; 1, printing nothing, when the list fails,
+`^[a-z][a-z0-9-]{0,63}$` or is `grant`, `round`, `redraft` or `wave` included; 1, printing nothing, when the list fails,
 when the record cannot be read or when its `Option:` value is not an option
 id.
 
@@ -4489,11 +4735,11 @@ capture, so that the `Acted:` line is in the commit that files it.
   checklist does not name. The one exception is `--notify-only` (#965): a
   notify-only question may be asked at a step that is no row (§5.3), so there
   a step the checklist does not name is read when it matches
-  `^[a-z][a-z0-9-]{0,63}$` other than `grant` and `round`, and is a usage error only when it does not.
+  `^[a-z][a-z0-9-]{0,63}$` other than `grant`, `round`, `redraft` and `wave`, and is a usage error only when it does not.
   `--blocking` and the form with no flag keep the row check. For a capture
   form: `--blocking` or `--notify-only`, a step beside `--acted` or none
   without it, `--acted` with no `--capture`, either flag given twice or with
-  no value, a step that does not match `^[a-z][a-z0-9-]{0,63}$` or is `grant` or `round`, an `<NN>`
+  no value, a step that does not match `^[a-z][a-z0-9-]{0,63}$` or is `grant`, `round`, `redraft` or `wave`, an `<NN>`
   that is not two to four digits, and a `<slug>` that `question_capture_dir`
   refuses (for `--acted`, after the entry check). The three lines
 
@@ -4508,6 +4754,42 @@ The readers, the door and the stops (§5.3, §7.2) take any record with a
 `## Answer` block and a `Done:` line as the operator's; nothing checks who
 wrote it. Like the guards (§5.3), they keep a model from asking or acting
 twice by accident; they are not a security boundary.
+
+**Improve rounds (#929, operator ruling of 2026-11-08).** Improve's ten-bug
+halt is a standing answer: a run that finds more than ten bugs is a tripped
+round, the session fixes the plan, and the checker re-checks the fixed plan,
+for three rounds plus the operator's grants (§5.2). A finding that overturns
+the approach sends the plan back to draft (`redraft.sh`); draft then
+overwrites the plan the re-draft saved with no prompt, and scope appends
+`## Scope evaluation (revision N)` with no prompt. Prune reads every triage
+section. The limit is the cap or no change: improve asks whether to grant
+three more rounds (`[grant: improve +3]`), re-draft, continue to prune with
+the open findings deferred, or abort. A finding that only an AC or scope
+change can resolve is asked about at once, never fixed silently.
+
+**Split rules (#1318, 2026-12-22).** Scope's 300-LOC / 1-day halt is gone. A plan
+under the split thresholds completes with no question. A plan over R1 or R2 holds
+on one question, `split-by-hand` (recommended) or `keep-whole`, and `keep-whole`
+is a standing waiver of the rules it names for the life of the issue (§13.9).
+
+**Review and red-team rounds (#930, operator ruling of 2026-11-08, re-scoped
+2026-12-11).** Review and redmr fix their blocking findings on the branch in
+rounds instead of stopping: a review run with a blocking (Critical) finding, or
+a redmr run with a `[BLOCKING]` one, is a tripped round; the session fixes each
+finding in a new signed-off commit, and a fresh checker re-checks the fix range
+`<prev_head>..HEAD` against the previous report, ledgering each previous
+finding, for three rounds plus the operator's grants (§5.2). In a wave,
+redmr's re-check is also the forced re-check after a committed joint pass
+(`docs/fix-recheck-rounds.md`, "The wave"). Important and MAJOR findings
+never trip. A red final suite run at redmr is a round of its
+own. The limit is the cap or no change (fixes that left the recorded tree as it
+was): the step asks whether to grant three more rounds (`[grant: review +3]`,
+`[grant: redmr +3]`), override (log the open findings, mark the step done and
+advance; preship still reads the reports), or abort. A finding that needs an AC
+or scope change, one that overturns the approach, and a redmr finding the
+checker tagged `[UNCLASSIFIED]` are asked about at once, never fixed or classed
+silently. The loop, its questions and their answers are
+`docs/fix-recheck-rounds.md`.
 
 ## 8. Permission gates
 
@@ -4580,11 +4862,14 @@ behavior, enforce with a hook*). Adding a hook EXTENDS `hooks.json`, never repla
 **Path containment: "is a session's cwd P under a project's `source_dir` R" (#950).**
 The rule a hook uses to decide whether its session cwd lies inside a project's
 `source_dir`. The hooks implement it as `hook_path_under` in
-`hooks/lib/hook-common.sh`; the scripts-side helper (#944) and the worktree scope
-(#943) will conform to this paragraph and test the spellings below. It is separate
-from section 7.5's `active_guard_scope` rule (`$PWD` inside `source_dir` by `-ef`
-identity, never string comparison), which is unchanged and governs scripts until
-#944 brings them onto this paragraph.
+`hooks/lib/hook-common.sh`. In the scripts, `worktree_path_same` and
+`worktree_path_norm` (`scripts/lib/worktree.sh`, #944) apply the same rule to
+whether two paths are equal. There, two paths whose spellings differ are also
+equal when one is missing, their last components match, and what is left of both
+is one existing directory (`-ef`): git lists a deleted worktree by its real path. The worktree scope (#943) will conform to this
+paragraph and test the spellings below. Section 7.5's `active_guard_scope`
+is separate and keeps its own rule (`$PWD` inside `source_dir` by `-ef` identity,
+never string comparison); moving it is not part of #944.
 - **Identity first.** When P and R are both existing directories, P is under R
   exactly when P or one of its parent directories is the same directory as R
   (`test -ef`, walking up from P to the root, at most 64 candidates). Spelling and
@@ -4643,6 +4928,11 @@ identity, never string comparison), which is unchanged and governs scripts until
   above, so the Windows spellings listed there are in scope (#950); DCO is this
   operator's per-project policy, not universal. A signed `git commit -s` outside
   commit.sh is ALLOWED (ship.sh's #148 recovery path); `-S` gpg-sign is NOT a DCO sign-off.
+  It reads the raw hook input first and allows at once when the word `commit` appears
+  nowhere in it (a JSON NUL escape also takes the full path), so a command that spells
+  `commit` only through JSON escapes of its letters, such as `\u0063ommit`, is allowed
+  (#1073), an instance of the string-match gap above. A multi-line command is matched
+  line by line, as before.
 - `session-rehydrate.sh` (`session_rehydrate`, #456) — **SessionStart** (matchers
   `startup|resume|clear`; `compact` EXCLUDED — compaction already carries a summary).
   A NON-guard hook: prints where.sh's one-screen "active issue + last/next step" as
@@ -6797,10 +7087,14 @@ stray copy of an issue field. The values are not the evidence stamp's
 `uname -s` values (`platform: os=...`, `scripts/lib/platform.sh`): the
 stamp records where a suite ran and this key where an issue must run, and
 `os=Linux` maps to `linux`, `os=Darwin` to `macos`, and `os=MINGW*`,
-`MSYS*` or `CYGWIN*` to `windows`. devagent never acts on the value:
-`meta` keeps it as written, the portfolio publishes it there and reports
-nothing for a malformed one, and a reader such as a worker queue decides
-its use. A value that is not one of the three, or a list that is empty,
+`MSYS*` or `CYGWIN*` to `windows`; `uname_platform` in
+`scripts/lib/wbs-parser.py`, beside `platform_value`, is the full mapping's
+Python home; the bash Windows checks keep their own `case`, and
+`launch-target.sh`'s is pinned to it by a parity test. `/devagent:launch` reads `platform` from the launching machine's
+`WBS.md` and refuses a launch on a machine it excludes (#1156; §3.2); nothing
+else in devagent acts on it. `meta` keeps the value as written, the portfolio
+publishes it there and reports nothing for a malformed one, and any other
+reader, such as a worker queue, decides its own use. A value that is not one of the three, or a list that is empty,
 repeats a value or holds another value, is a node parse warning that
 `wbs show` prints once (`wbs update` and `wbs order` neither check nor
 print it):
@@ -7260,7 +7554,7 @@ and `WBS.md`, writes the document owner-only under `devagent_home` (never
 under a devdoc, source checkout or worktree root), and lists everything the
 parser reads silently in `parse_report`. It writes (or, under `--ready`,
 prints) only when the document passes both the structural checker and its own
-cross-field invariants I1–I17; the checker's exit 0 alone is not correctness.
+cross-field invariants I1–I19; the checker's exit 0 alone is not correctness.
 Since schema 1.2 (#890) the document also publishes each leaf's planned
 `models`, from its `thinking`/`checking` keys, else the project's
 `step_models`; it records the plan, not the model a step ran on.
@@ -7272,6 +7566,16 @@ Since schema 1.4 (#963) the producer also reads each project's state file,
 keys: each IssueEntry carries `parked` (null when the file cannot be read,
 with one `state_unreadable` report entry) and `stuck.kind`, the STUCK header's
 kind by `stuck_kind`'s rule.
+Since schema 1.5 (#1281) an issue's `actuals` slot may also carry
+`time.kinds` and `tokens.by_model`, copied from an actuals file at
+`actuals_version` 1.1 (§13.6).
+Since schema 1.6 (#1271) each `actuals_unavailable` report entry carries
+`cause` (`missing`, `unreadable`, `unusable` or `stale`), set by the branch
+that picks its message, and the message names neither the actuals file's path
+nor the devagent home.
+Since schema 1.7 (#1272) the top-level `actuals` also carries `sources`, the
+actuals file's source rows reduced to their distinct source, project and status,
+and `hosts`, the hosts with a transcript dir the build opened (§13.6).
 
 #727 fills the readiness fields (`ready`, `ready_via_parent_row`,
 `depends_on[].resolved`) by the rule in `commands/portfolio.md`, whose rule 1
@@ -7431,8 +7735,10 @@ draft; the command doc gives the Bash call the longest tool timeout
 (`scripts/actuals.sh`, core `scripts/lib/actuals.py`) builds one versioned JSON
 document, `<devagent_home>/actuals.json`, that joins per `(project, issue)` what
 `cost-report.sh` charges (tokens in input-token equivalents with raw per-model
-counts beside them, agent and operator time, the sessions they came from) with
-the rows `milestones.sh --all --json` reports (§13.5). It reuses both producers'
+counts beside them and, since `actuals_version` 1.1 (#1281), weighted
+per-model totals on issue rows; agent and operator time, with an issue's agent
+busy time by kind; the sessions they came from) with the rows
+`milestones.sh --all --json` reports (§13.5). It reuses both producers'
 machine output: one cost-report `collect()` pass, read as the same row
 objects cost-report's `--json` prints, and one milestones run per project (up
 to 6 at once).
@@ -7446,11 +7752,14 @@ over unchanged inputs apart from `generated_at`. The file carries its own
 ships with a portfolio schema minor.
 
 The portfolio (§13.4) only reads the file: it never runs a build. It copies
-each row's object unchanged into the matching slot and field, and when the
-file is missing, unreadable, unusable or more than 7 days older than the
-document it leaves them null with one `actuals_unavailable` entry per project.
+each row's object unchanged into the matching slot and field, and the file's
+`sources` (reduced, without `detail`) and `inputs.hosts` into the top-level
+`actuals`. When the file is missing, unreadable, unusable or more than 7 days
+older than the document it leaves them all null with one `actuals_unavailable`
+entry per project, whose `cause` says which.
 Cleanup refreshes the file inside its `[archive]` gate: an age check against
-`[archive].actuals_max_age_hours` (default 24, at most 168), and when stale a
+`[archive].actuals_max_age_hours` (default 24, at most 168) or an
+`actuals_version` below the writer's (#1281), and when stale a
 detached `actuals.sh --if-stale` it does not wait for; the next close warns
 once when that run failed, timed out, or wrote a document missing a source the
 file it replaced had (a tracker outage; exit 4). The rebuild's files sit beside
@@ -7473,8 +7782,8 @@ and `skills/core-impact`; the reader is `scripts/plan-estimate.sh` (core
 
 ```text
 ### Size estimate
-- ~XXX LOC across N files; ~Y hours.
-- Estimate (scope): {est: 3-5h, tok: 8-12M}
+- ~1250 LOC across N files; ~Y hours.
+- Estimate (scope): {est: 3-5h, tok: 8-12M, prod: 400-600, tests: 500-700, docs: 100-200, other: 0}
 - Estimate (confirmed): {est: 4-6h, tok: 10-14M}
 ```
 
@@ -7487,7 +7796,9 @@ with the same values when the estimate stands. Nothing follows the closing
 be given. `est` is agent wall time as `cost-report.sh --time` reports it and
 `tok` price-weighted input-token equivalents; both cover the whole issue,
 pull to cleanup, and on a revision what is already spent plus what remains.
-Other keys are legal and kept. A revision that appends a scope evaluation
+The scope line also carries the four line bins (#937), `prod`, `tests`,
+`docs` and `other`, each a line count (one number or a `low-high` range, no
+unit); see **The size report** below. Other keys are legal and kept. A revision that appends a scope evaluation
 carries its own size section and lines; a re-draft that overwrites the plan
 overwrites an earlier revision's estimate, which then survives only in the
 devdoc's git history.
@@ -7537,6 +7848,65 @@ project, issue or state. Exit 0 `present`, 1 `absent` and 3 `unreadable` each
 print one LF-terminated line on stdout and nothing on stderr; exit 2 is a
 usage error or a file that cannot be read, and exit 4 an internal error, both
 with stdout empty and a `plan-estimate: ` line on stderr.
+
+**The size report (#937).** The four bins split an issue's changed lines by
+what they are: `prod` production (source, scripts, executable prompt logic),
+`tests` (tests, fixtures, harnesses), `docs` (README, spec, notes, prose) and
+`other` (generated files, sample data, lock files). The scope step writes its
+per-file estimates (`<N|N-M> <path>` per line, the path relative to the repo
+root; `total` refuses an absolute one, exit 2) to
+`<issue-dir>/analysis/<date>-size-listing.txt` and copies the output of
+`size-bins.sh total --issue-dir <issue-dir> <listing>` into the line verbatim;
+`est` and every bin must be measured, `tok` may be `?`.
+
+- *The classifier*, `scripts/size-bins.sh` (core `scripts/lib/size-bins.py`),
+  read-only: `classify (--project <p> | --issue-dir <d>) <path>...` prints
+  `<bin>\t<path>\t<rule>` per path (rule `override:<i>`, `default:<pattern>`
+  or `fallback`); `total (…) <listing>` prints
+  `prod: <a>, tests: <b>, docs: <c>, other: <d>`, each `lo-hi` or one number
+  when lo = hi; `check (… | --devdoc <dir>)` is silent with no override, prints
+  `size-bins.toml ok: <n> entries` for a valid one and the malformed line for
+  a broken one. Rules, first match wins: the project's override
+  `<devdoc>/size-bins.toml` (one key, `bins`, an array of at most 500
+  `[pattern, bin]` pairs; docs/configuration.md "Size bins"), then the
+  defaults: tests `tests/**`, `test/**`, `test_*`, `*_test.*`, `*.test.*`,
+  `*.spec.*`, `*.bats`; docs `docs/**`, `*.md`; other `*.lock`,
+  `package-lock.json`, `pnpm-lock.yaml`, `go.sum`, `*.min.js`, `*.min.css`;
+  anything else production. `**/` is any directories, `**` anything, `*` any
+  run without `/`, `?` one character but `/`; a pattern with a `/` matches the
+  whole path, one without the last component. A malformed override (also one
+  that exists but cannot be read: `cannot be read: <reason>`) is refused by
+  all three modes (exit 3), never replaced by the defaults. Exit 0
+  ok, 1 the devdoc does not resolve, 2 usage or a bad listing line (its number
+  named), 3 malformed override, 4 internal. Doctor runs `check --devdoc` per
+  project and fails a malformed file.
+- *The gate*, `plan-estimate.sh --size-check <imPlan.md>`, reads the deciding
+  line and prints exactly one line: exit 0
+  `size: prod:<P> tests:<T> docs:<D> other:<O> hours:<H>` (Decimal midpoints,
+  `H` from `est` with `d` as 8 hours and `w` as 40; an integral midpoint prints
+  with no point); exit 1 `size absent: no structured estimate`; exit 3
+  `size incomplete: <reason>[; <reason>…]` (reasons for `est`, then the bins
+  in order, then `tok`, which fails only when unparseable), or
+  `estimate line unreadable at plan line <N>`, or
+  `block problem at plan line <N>: <message>`. Scope runs it before logging:
+  exit 1 or 3 rewrites that run's line once, a second failure halts. The split
+  rules read the same line next (§13.9).
+- *The estimate source reader*, `scripts/estimate-source.sh (--project <p>
+  <issue> | --issue-dir <d>) <est|tok>` (core `scripts/lib/estimate-source.py`,
+  `read_source(issue_dir, devdoc, issue, key)`), read-only, prints one JSON
+  line (`schema`, `key`, `status` `value` or `unevaluated`, `source` `plan`,
+  `wbs`, `estimates` or null, `path`, `line`, `class`, `raw`, `low`, `high`,
+  `mid`). It walks three sources and stops at the first that carries the key:
+  the plan's deciding estimate line; the issue's WBS leaf
+  (`<devdoc>/WBS.md`); for `est` only, and only for an `Issue-<digits>` id,
+  the newest `<devdoc>/estimates-<YYYY-MM-DD>-*.md` dated 2026-11-09 or later
+  whose table (first header cell `#`, a cell `hours`) has a `#<n>` row, a bare
+  number taking `h`. A placeholder, an unreadable source, a block problem or
+  conflicting WBS leaves stop the walk as `unevaluated` with that class;
+  nothing anywhere is `unevaluated`, class `absent`; a quarantined issue dir
+  is `unevaluated`, class `quarantined`, unread. An unevaluated answer never
+  carries a number. Exit 0 value, 1 unevaluated, 2 usage, 3 the devdoc does
+  not resolve, 4 internal.
 
 **The comparison line**, in `impact.md` under Quantifiable after the Workflow
 lines. `--impact-line` prints one of:
@@ -7700,6 +8070,82 @@ is unchanged (a plain re-run).
 so the two stay uncommitted from step 7 until the project's next cleanup; a
 devDoc sync meanwhile can be refused `in-the-way` (§13.2 `update`).
 
+### 13.9 Split rules at scope (#1318)
+
+After `--size-check` passes (§13.7), the scope step runs
+`scripts/scope-rules.sh <project> <issue>` (cores `scripts/lib/scope-rules.py`
+and `scripts/lib/scope-rules.sh`). It is read-only, and it compares the Decimal
+midpoints of the plan's deciding estimate line with three thresholds:
+
+| Rule | Fires when | Key, shipped value | Effect |
+|---|---|---|---|
+| R1 | production > threshold | `split_r1_prod_lines`, 1000 | hold |
+| R2 | production + tests >= threshold | `split_r2_code_lines`, 1500 | hold |
+| T1 | hours > threshold | `split_t1_hours`, 7 | the flag `T1`, a split candidate; no hold |
+
+`docs` and `other` lines never count. A key is read from `[project.<name>]`, then
+`[defaults]`, then the shipped value, and the first layer that has it decides. A
+value is a TOML number or a numeric string, above 0, at most 9999999, with at
+most 20 decimal places; anything else is malformed. A malformed R1 or R2 value
+holds, and the next layer is never used in its place. A malformed T1 value
+prints a `warning:` line and the next layer applies. `/devagent:doctor` checks
+both tables (docs/configuration.md "Split thresholds").
+
+**Exits.** The script looks for a waiting answer first, then for waivers, then
+evaluates the plan:
+
+| Exit | Meaning | What scope does |
+|---|---|---|
+| 0 | no rule fired, or every fired rule is waived | logs and marks the step done |
+| 1 | cannot tell: the devdoc, the questions, the config or the plan cannot be read, or the issue is quarantined | stops and reports |
+| 2 | usage, or no such issue dir | stops and reports |
+| 3 | the size line is absent or incomplete (`--size-check`'s line) | rewrites this run's line once |
+| 4 | internal error | stops and reports |
+| 5 | R1 or R2 fired with no waiver | holds on the split question |
+| 6 | a malformed R1 or R2 threshold | holds on the threshold question |
+| 7 | an answered scope question is not acted on yet | acts on it, then runs the script again |
+
+**The record.** On exits 0 and 5 stdout is, in order: `thresholds:` (each value
+and its layer), any `warning:`, one `R1:`, `R2:` and `T1:` line with its figures,
+a `waived: <rule> (<record>)` line per waived rule, `flags:` (`none`, or from
+`R1:waived`, `R2:waived`, `T1`), and then `log:` on exit 0 or `reason:` on exit 5.
+Exit 6 prints `threshold:` lines and a `reason:`. On these three exits scope
+copies the lines into its evaluation under `### Split rules`. It puts the `log:`
+value in its checklist log line (`size=prod:150 tests:200 docs:40 other:0 hours:3,
+flags=none`), and it holds through `scripts/scope-hold.sh <project> <issue>
+<question-file>`, which runs the script again and gives `hold.sh` its `reason:`
+value, so the model never types it. That script exits as `hold.sh` does, or 4 when
+nothing holds any more. A held run prints no `log:` line and logs no completion.
+
+**The questions** (§5.3's format, through `hold.sh`). The split question names
+the fired rules and carries a proposed partition, or the reason no seam exists.
+A seam is two or more non-empty groups of the issue's acceptance criteria, each
+with its own tests, each mergeable given the earlier ones, with no AC dropped or
+duplicated; the remainder keeps the issue number and comes first. Scope files
+nothing and edits no tracker issue. Its options:
+
+- `split-by-hand` (recommended): scope marks its step `[!]`, naming the record,
+  until the operator has narrowed the issue, re-pulled it and re-drafted.
+- `keep-whole`: a waiver.
+
+The threshold question has one option, `retry`: the rules are read again. The
+dialog shows `Leave it held` beside it, which is no answer.
+
+**The waiver** is the answered question record itself: a blocking `scope` record
+under `questions/` whose state is `done`, whose `Option:` is `keep-whole` and
+whose `By:` is a value `answer.sh` writes. It covers the rules its `Reason:` names
+as fired, and one that names none waives nothing: while a rule still holds, a
+`warning:` line before the `reason:` names that record. A waiver lasts for the
+life of the issue: a re-draft, a larger size or a newer answer to another scope
+question does not end it. A waiver of R1 does not cover R2. A checklist log line
+is never a waiver.
+
+**Acting on an answer.** The run appends `## Scope evaluation (revision N)`,
+logs `acted on question <NN> (<option>)`, then acts. The revision is short when
+the plan still carries the evaluation the question names. A text-only answer
+waives nothing. The ambiguity halt (more than three) comes before the split
+rules, and the same run evaluates them once it is answered.
+
 ## 14. Status reports
 
 ### 14.1 Pin
@@ -7764,6 +8210,8 @@ Pin: 2026-05-19T14:30 → 2026-05-26T09:00 (6d 18h)
 - **Dispatch-lint rejects** (#438) — count of `*.md` under the issue's
   `analysis/rejected/` archive (dispatched checker reports the linter rejected,
   #360). Issues with zero rejects are omitted from the list — no added noise.
+  A `*-preship-delta-refused<N>.md` there is not counted (#1241): the linter
+  passed that report, and preship's delta-check refused it.
 
 ### 14.5 Velocity & estimate
 

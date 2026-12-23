@@ -21,7 +21,7 @@ HISTORY = REPO / "tests" / "fixtures" / "portfolio" / "schema-history"
 EXAMPLE = REPO / "tests" / "fixtures" / "portfolio" / "example-1.0.json"
 # The reader's own version: the live schema's. A "1.0" elsewhere names a
 # document or a snapshot, not the reader.
-READER = "1.4"
+READER = "1.7"
 
 
 def _load(name, path):
@@ -53,7 +53,7 @@ def test_schema_loads_and_is_reader_version():
     schema = pc.load_schema()
     assert "schema_version" in schema["properties"]
     assert schema["version"] == READER
-    assert pc.parse_version(schema["version"]) == (1, 4)
+    assert pc.parse_version(schema["version"]) == (1, 7)
 
 
 def test_ready_via_parent_row_is_optional_boolean_or_null():
@@ -163,7 +163,16 @@ def test_inventory_pins_reserved_slots():
 # and the top-level object 23 (itself, actuals_version, generated_at,
 # unassigned + `unassigned[]`, cwd, sessions 5, tokens 12). #963, schema 1.4:
 # issue entry 9 (`parked`), stuck 4 (`kind`).
-INVENTORY_SIZE = 6 + 10 + 23 + 8 + 5 + 11 + 4 + 2 + 35 + 8 + 5 + 7 + 29 + 22 + 23
+INVENTORY_SIZE = (6 + 10 + 23 + 8 + 5 + 11 + 4 + 2 + 35 + 8 + 5 + 7 + 29 + 22 + 23
+                  # #1281, schema 1.5: time.kinds, kinds{}, kinds{}.main, kinds{}.subagents,
+                  # tokens.by_model, by_model{} (issue slots only). Its own term, so a sibling
+                  # branch's +N merges beside it rather than into the same literal.
+                  + 6
+                  # #1271, schema 1.6: parse_report[].cause
+                  + 1
+                  # #1272, schema 1.7: actuals.sources, sources[], its source/project/status,
+                  # actuals.hosts, hosts[]
+                  + 7)
 
 
 def test_inventory_path_count():
@@ -367,16 +376,19 @@ PLANTED_PATHS = [
 ]
 
 
+NEWER = f"1.{pc.parse_version(READER)[1] + 1}"   # one minor above this reader, at every bump
+
+
 def test_newer_minor_ignores_unknown_fields(tmp_path, capsys):
-    doc = _plant_unknown_fields(_minimal_doc("1.7"))
+    doc = _plant_unknown_fields(_minimal_doc(NEWER))
     assert pc.check(doc) == []
     assert _main(capsys, _dump(tmp_path, doc)) == (
         0, "", "portfolio-check: " + pc.MSG_NEWER_MINOR.format(
-            document="1.7", reader=READER) + "\n")
+            document=NEWER, reader=READER) + "\n")
 
 
 def test_newer_minor_still_validates_known_fields():
-    doc = _minimal_doc("1.7")
+    doc = _minimal_doc(NEWER)
     _leaf(doc)["depth"] = "2"
     del doc["projects"][0]["status"]
     assert sorted(pc.check(doc)) == sorted([
@@ -529,6 +541,9 @@ HISTORY_SHA256 = {
     "1.2": "e5cf0848e8973acbe7fb99d2a95c3046a9066ec5ce73104b805d7a0bdb6fdb0a",
     "1.3": "d09bcac49a609a8319b900de8ac3030c362fc53b89b573339e20c842460d7dd6",
     "1.4": "7a669b01dc808b292b05be2317a95aad67c6d3b9e2d0181460d2bb0546629df2",
+    "1.5": "a4fe8218ee0faf45b1f9694a3f80aef32f443abf09668c112cfccc0d9e84ca23",
+    "1.6": "d3e32123fb09ed67e599be3993be1c1c6be226e1d75e69e10c599940eb92a982",
+    "1.7": "dbc22b022099a9e50bf897af76e14a93bafb51adcf101072583671756cc14ef8",
 }
 
 
@@ -852,11 +867,16 @@ def test_actuals_slot_is_defined():
         assert spec.additional is False, path
     objects = [p for p, sp in inv.items()
                if p.startswith((SLOT, PFIELD, "actuals")) and "object" in sp.types]
-    assert all(inv[p].additional is False for p in objects), objects
-    # slot: itself, milestones[], sessions[], time, tokens, tokens.raw[];
+    maps = {f"{SLOT}.time.kinds", f"{SLOT}.tokens.by_model"}
+    assert {inv[p].additional for p in maps} == {"schema"}
+    assert inv[f"{SLOT}.time.kinds{{}}"].additional is False
+    assert all(inv[p].required is False for p in maps)
+    assert all(inv[p].additional is False for p in objects if p not in maps), objects
+    # slot: itself, milestones[], sessions[], time, tokens, tokens.raw[], and since 1.5
+    # (#1281) time.kinds, time.kinds{}, tokens.by_model;
     # project: itself, overhead, rules, sessions[], tokens, raw[];
-    # top: itself, unassigned[], its sessions[], tokens, raw[].
-    assert len(objects) == 17
+    # top: itself, unassigned[], its sessions[], tokens, raw[], and since 1.7 (#1272) sources[].
+    assert len(objects) == 21
     assert inv[f"{SLOT}.milestones"].types == frozenset({"array", "null"})
     assert inv[f"{SLOT}.tokens.raw[].input"].types == frozenset({"integer"})
     assert inv[f"{SLOT}.tokens.raw[].input"].minimum == 0
@@ -913,6 +933,193 @@ def test_check_at():
         pc.check_at({}, "projects[].nope")
 
 
+# --- #1281, schema 1.5: time.kinds and tokens.by_model on issue slots only
+
+KIND_NAMES = ("model", "tests", "ci", "devagent", "git", "agents", "other")
+
+
+def _kinds_slot():
+    slot = _filled_slot()
+    slot["time"]["kinds"] = {k: {"main": 1.0, "subagents": 0.0} for k in KIND_NAMES}
+    slot["tokens"]["by_model"] = {"claude-a": 12.5}
+    return slot
+
+
+def test_issue_tokens_def_extends_shared():
+    """IssueActualsTokens is ActualsTokens plus by_model (the dialect has no allOf, so it is a copy)."""
+    defs = pc.load_schema()["$defs"]
+    shared, issue = defs["ActualsTokens"], defs["IssueActualsTokens"]
+    for key in ("type", "required", "additionalProperties"):
+        assert issue[key] == shared[key], key
+
+    def bare(node):
+        if isinstance(node, dict):
+            return {k: bare(v) for k, v in node.items() if k != "description"}
+        if isinstance(node, list):
+            return [bare(v) for v in node]
+        return node
+
+    props = dict(issue["properties"])
+    assert "by_model" in props
+    del props["by_model"]
+    assert bare(props) == bare(shared["properties"])
+    inv = pc.inventory(pc.load_schema())
+    assert f"{SLOT}.tokens.by_model" in inv
+    assert f"{PFIELD}.overhead.tokens.by_model" not in inv
+    assert "actuals.unassigned[].tokens.by_model" not in inv
+    assert not any(p.endswith(".kinds") for p in inv if not p.startswith(SLOT))
+
+
+def test_issue_kinds_and_by_model_shapes():
+    slot = _kinds_slot()
+    assert pc.check_at(slot, SLOT) == []
+    doc = _filled_doc()
+    doc["projects"][0]["issues"][0]["actuals"] = _kinds_slot()
+    assert pc.check(doc) == []
+    open_set = _kinds_slot()
+    open_set["time"]["kinds"]["warp"] = {"main": 2.0, "subagents": 1.0}
+    assert pc.check_at(open_set, SLOT) == []
+    cases = [
+        (lambda s: s["time"]["kinds"]["tests"].pop("subagents"), "$.time.kinds.tests: missing required field subagents"),
+        (lambda s: s["time"]["kinds"]["model"].update(main=-1), "$.time.kinds.model.main: -1 is outside 0.."),
+        (lambda s: s["time"]["kinds"]["model"].update(x=1), "$.time.kinds.model.x: unknown field"),
+        (lambda s: s["time"].update(kinds=None), "$.time.kinds: expected object, got null"),
+        (lambda s: s["tokens"]["by_model"].update({"claude-a": "5"}), "$.tokens.by_model.claude-a: expected number, got string"),
+    ]
+    for change, message in cases:
+        bad = _kinds_slot()
+        change(bad)
+        errors = pc.check_at(bad, SLOT)
+        assert len(errors) == 1 and errors[0].startswith(message), (message, errors)
+
+
+def test_compat_kinds_by_model_both_directions():
+    old = pc.load_schema(HISTORY / "1.4.json")
+    new_doc = _filled_doc()
+    new_doc["projects"][0]["issues"][0]["actuals"] = _kinds_slot()
+    # The 1.4 reader reads a 1.5 document carrying both fields (a newer minor's fields are ignored).
+    assert pc.check(new_doc, old) == []
+    # The live reader reads a slot with neither key (a 1.0-era actuals file) and an old document.
+    assert pc.check_at(_filled_slot(), SLOT) == []
+    assert pc.check(_example()) == []
+    mislabelled = _filled_doc("1.4")
+    mislabelled["projects"][0]["issues"][0]["actuals"] = _kinds_slot()
+    errors = pc.check(mislabelled, old)
+    assert len(errors) == 2, errors
+    assert all(e.endswith(": unknown field") for e in errors), errors
+    assert any(".time.kinds:" in e for e in errors) and any(".tokens.by_model:" in e for e in errors), errors
+
+
+# --- #1271, schema 1.6: parse_report[].cause, an open string on actuals_unavailable
+
+def _unavailable_entry(**extra):
+    return {"project": "alpha", "source_line": None, "kind": "actuals_unavailable",
+            "message": "m", **extra}
+
+
+def _doc_with_entry(version, entry):
+    doc = _minimal_doc(version)
+    doc["parse_report"].append(entry)
+    return doc
+
+
+def test_cause_is_an_open_string():
+    schema = pc.load_schema()
+    spec = pc.inventory(schema)["parse_report[].cause"]
+    assert spec.types == frozenset({"string"})
+    assert spec.required is False
+    assert spec.enum is None
+    assert "cause" not in schema["$defs"]["ReportEntry"]["required"]
+    for cause in ("missing", "unreadable", "unusable", "stale", "a-later-cause", ""):
+        doc = _doc_with_entry(schema["version"], _unavailable_entry(cause=cause))
+        assert pc.check(doc, schema) == [], cause
+    for bad, got in ((1, "integer"), (None, "null")):
+        errors = pc.check(_doc_with_entry(schema["version"], _unavailable_entry(cause=bad)), schema)
+        assert len(errors) == 1 and errors[0].endswith(f".cause: expected string, got {got}"), errors
+
+
+def _before(path):
+    """(version, file) of the last snapshot that does not declare `path`: the reader just
+    below the minor that added it. Derived from the history, so neither a later bump nor a
+    re-bump moves it onto a snapshot that already declares it."""
+    snaps = _snapshots()
+    first = next(i for i, (_, f) in enumerate(snaps) if path in pc.inventory(pc.load_schema(f)))
+    assert first > 0
+    return snaps[first - 1]
+
+
+def test_compat_cause_both_directions():
+    schema = pc.load_schema()
+    live = schema["version"]
+    prev_v, prev_path = _before("parse_report[].cause")
+    assert prev_v != live
+    old = pc.load_schema(prev_path)
+    new_doc = _doc_with_entry(live, _unavailable_entry(cause="missing"))
+    # The reader just below cause's minor reads a newer document carrying it (its fields are ignored).
+    assert pc.check(new_doc, old) == []
+    # AC5's literal limb: the 1.4 snapshot's reader also reads it.
+    assert pc.check(new_doc, pc.load_schema(HISTORY / "1.4.json")) == []
+    # The live reader reads its own document, and an older one without cause.
+    assert pc.check(new_doc, schema) == []
+    assert pc.check(_doc_with_entry(prev_v, _unavailable_entry()), schema) == []
+    # Negative control: the same entry labelled below cause's minor is an unknown field there.
+    mislabelled = _doc_with_entry(prev_v, _unavailable_entry(cause="missing"))
+    assert pc.check(mislabelled, old) == ["$.parse_report[0].cause: unknown field"]
+
+
+# --- #1272, schema 1.7: the top-level actuals' sources and hosts
+
+def _filled_doc_with_sources(version=READER):
+    doc = _filled_doc(version)
+    doc["actuals"]["sources"] = [{"source": "archive", "project": None, "status": "ok"},
+                                 {"source": "tracker", "project": "alpha", "status": "missing"}]
+    doc["actuals"]["hosts"] = ["h1", "local"]
+    return doc
+
+
+def test_sources_and_hosts_shape():
+    schema = pc.load_schema()
+    inv = pc.inventory(schema)
+    for path in ("actuals.sources", "actuals.hosts"):
+        assert inv[path].types == frozenset({"array"}), path
+        assert inv[path].required is False, path
+        assert path.split(".")[1] not in schema["properties"]["actuals"]["required"], path
+    assert inv["actuals.sources[]"].additional is False
+    assert inv["actuals.sources[].source"].types == frozenset({"string"})
+    assert inv["actuals.sources[].source"].enum is None
+    assert inv["actuals.sources[].project"].types == frozenset({"string", "null"})
+    assert inv["actuals.sources[].status"].enum == pc.ACTUALS_SOURCE_STATUSES
+    assert inv["actuals.hosts[]"].types == frozenset({"string"})
+    assert pc.check(_filled_doc_with_sources()) == []
+    bad = _filled_doc_with_sources()
+    bad["actuals"]["sources"][0]["status"] = "read"
+    assert pc.check(bad) == ['$.actuals.sources[0].status: \'read\' is not one of "ok", "missing"']
+    bad = _filled_doc_with_sources()
+    bad["actuals"]["sources"][0]["detail"] = "/x"
+    assert pc.check(bad) == ["$.actuals.sources[0].detail: unknown field"]
+    bad = _filled_doc_with_sources()
+    bad["actuals"]["hosts"] = [1]
+    (error,) = pc.check(bad)
+    assert error.endswith(".hosts[0]: expected string, got integer")
+
+
+def test_compat_sources_hosts_both_directions():
+    live = pc.load_schema()["version"]
+    prev_v, prev_path = _before("actuals.sources")
+    assert prev_v != live
+    old = pc.load_schema(prev_path)
+    new_doc = _filled_doc_with_sources(live)
+    # The reader just below, and the first reader of a top-level actuals (1.3), ignore the new fields.
+    assert pc.check(new_doc, old) == []
+    assert pc.check(new_doc, pc.load_schema(HISTORY / "1.3.json")) == []
+    # The live reader reads its own document, and an older one without them.
+    assert pc.check(new_doc) == []
+    assert pc.check(_filled_doc(prev_v)) == []
+    # Negative control: labelled below their minor, both are unknown fields there.
+    assert pc.check(_filled_doc_with_sources(prev_v), old) == [
+        "$.actuals.sources: unknown field", "$.actuals.hosts: unknown field"]
+
+
 def _actuals_doc():
     return {
         "actuals_version": "1.0", "generated_at": "2026-11-23T06:20:00Z",
@@ -925,14 +1132,14 @@ def _actuals_doc():
 
 
 def test_actuals_usable():
-    assert pc.ACTUALS_READER == "1.0"
+    assert pc.ACTUALS_READER == "1.1"
     assert pc.actuals_usable(_actuals_doc()) is None
     assert pc.actuals_usable(None) == "not a JSON object"
     assert pc.actuals_usable([]) == "not a JSON object"
     cases = [
         (lambda d: d.update(actuals_version="1"), "actuals_version '1' is not MAJOR.MINOR"),
         (lambda d: d.update(actuals_version="2.0"), "actuals_version 2.0 is not major 1"),
-        (lambda d: d.update(actuals_version="1.1"), "actuals_version 1.1 is newer than this reader (1.0)"),
+        (lambda d: d.update(actuals_version="1.2"), "actuals_version 1.2 is newer than this reader (1.1)"),
         (lambda d: d.update(generated_at="2026-11-23 06:20:00"),
          "generated_at '2026-11-23 06:20:00' is not YYYY-MM-DDTHH:MM:SSZ"),
         (lambda d: d["inputs"].update(project="alpha"), "inputs.project is 'alpha': a one-project document"),
@@ -956,6 +1163,60 @@ def test_actuals_usable():
         assert pc.actuals_usable(doc) == detail, detail
 
 
+def _with_source_row(**changes):
+    """An edit that gives the document one valid sources row, changed; a MISSING value removes the key."""
+    def edit(d):
+        row = {"source": "archive", "project": None, "status": "ok", "detail": "/x", **changes}
+        d["sources"] = [{k: v for k, v in row.items() if v is not MISSING}]
+    return edit
+
+
+_HOSTS_BAD = "inputs.hosts is not a list of strings"
+_SOURCES_BAD = "sources is not a list of objects"
+_STATUS_BAD = "sources[0]: status must be ok or missing"
+
+
+@pytest.mark.parametrize("edit, reason", [
+    pytest.param(lambda d: d["inputs"].update(hosts="h1"), _HOSTS_BAD, id="hosts-string"),
+    pytest.param(lambda d: d["inputs"].update(hosts=["h1", 2]), _HOSTS_BAD, id="hosts-int-item"),
+    pytest.param(lambda d: d["inputs"].pop("hosts"), _HOSTS_BAD, id="hosts-absent"),
+    pytest.param(lambda d: d.update(sources={}), _SOURCES_BAD, id="sources-object"),
+    pytest.param(lambda d: d.update(sources=[3]), _SOURCES_BAD, id="sources-int-item"),
+    pytest.param(lambda d: d.pop("sources"), _SOURCES_BAD, id="sources-absent"),
+    pytest.param(_with_source_row(source=MISSING), "sources[0]: missing source", id="no-source"),
+    pytest.param(_with_source_row(project=MISSING), "sources[0]: missing project", id="no-project"),
+    pytest.param(_with_source_row(status=MISSING), "sources[0]: missing status", id="no-status"),
+    pytest.param(_with_source_row(source=1), "sources[0]: source must be a string", id="source-int"),
+    pytest.param(_with_source_row(project=2), "sources[0]: project must be a string or null", id="project-int"),
+    pytest.param(_with_source_row(status="read"), _STATUS_BAD, id="status-other"),
+    pytest.param(_with_source_row(status=None), _STATUS_BAD, id="status-null"),
+    pytest.param(_with_source_row(status=[]), _STATUS_BAD, id="status-list"),
+    pytest.param(_with_source_row(status={}), _STATUS_BAD, id="status-object"),
+])
+def test_actuals_usable_sources_hosts(edit, reason):
+    """#1272: the shapes the portfolio reads from sources and inputs.hosts."""
+    doc = _actuals_doc()
+    edit(doc)
+    assert pc.actuals_usable(doc) == reason
+
+
+def test_actuals_usable_names_the_bad_source_row():
+    doc = _actuals_doc()
+    good = {"source": "archive", "project": None, "status": "ok"}
+    doc["sources"] = [good, {**good, "status": "read"}]
+    assert pc.actuals_usable(doc) == "sources[1]: status must be ok or missing"
+
+
+@pytest.mark.parametrize("changes", [
+    {"detail": MISSING}, {"detail": None}, {"detail": 3}, {"detail": {"a": 1}}, {"detail": ["x"]},
+    {"project": "alpha"}, {"project": None},
+], ids=["no-detail", "null", "int", "object", "list", "string-project", "null-project"])
+def test_actuals_usable_ignores_detail(changes):
+    doc = _actuals_doc()
+    _with_source_row(**changes)(doc)
+    assert pc.actuals_usable(doc) is None
+
+
 def _example_block():
     text = _doc_text()
     start, end = "<!-- actuals-example:start -->", "<!-- actuals-example:end -->"
@@ -968,6 +1229,7 @@ def test_doc_actuals_example_validates():
     assert len(blocks) == 2
     filled, null_form = (json.loads(b) for b in blocks)
     assert filled["tokens"] is not None and filled["milestones"]
+    assert "kinds" in filled["time"] and "by_model" in filled["tokens"]
     assert null_form == {"milestones": None, "sessions": [], "time": None, "tokens": None}
     for slot in (filled, null_form):
         assert pc.check_at(slot, SLOT) == []

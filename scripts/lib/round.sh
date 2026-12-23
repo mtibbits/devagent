@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # scripts/lib/round.sh — #1297: the reader of the round counter. It holds the
 # line regexes, the note rule and the one scan of a checklist's `## Log`, so
-# that scripts/checklist-round.sh, and the loops that call it, never read the
-# Log a second way.
+# that scripts/checklist-round.sh, scripts/review-wave.sh (#669) and the loops
+# that call them never read round lines a second way.
 # Requires paths.sh, io.sh and active.sh, sourced by the caller before it.
 # This file sets no shell option, prints nothing and never exits. round_scan
 # and the subject functions set globals that belong to the shell that called
@@ -69,6 +69,8 @@ round_subject_ok() {
 #   ROUND_PREV_SUBJECT  the subject of the scope's last tripped line
 #   ROUND_LAST_HEAD     the head of the scope's last line (review and redmr)
 #   ROUND_NOTES         element R-1 is run R's note, or empty
+#   ROUND_LAST_LINE     the file line number of the scope's last round line,
+#                       0 with none (#669: review-wave.sh orders wave lines by it)
 #   ROUND_RESET         1 when a reset marker follows the scope's last round
 #                       line; 0 with no round line
 #   ROUND_REDRAFT       1 when one of those markers is a `redraft` line
@@ -90,7 +92,7 @@ round_scan() {
   local -a body=()
   local -A seen=()
   ROUND_RUNS=0 ROUND_TRIPPED=0 ROUND_LAST="" ROUND_PREV_SUBJECT="" ROUND_LAST_HEAD=""
-  ROUND_NOTES=() ROUND_RESET=0 ROUND_REDRAFT=0 ROUND_ERR_ID="" ROUND_ERR_TEXT=""
+  ROUND_NOTES=() ROUND_LAST_LINE=0 ROUND_RESET=0 ROUND_REDRAFT=0 ROUND_ERR_ID="" ROUND_ERR_TEXT=""
   if [[ ! -f "$file" || ! -r "$file" ]] || ! mapfile -t body 2>/dev/null < "$file"; then
     _round_err no-checklist "the checklist is missing or cannot be read"
     return 1
@@ -156,7 +158,7 @@ round_scan() {
     seen[$l_scope]=$want
 
     if [[ "$l_scope" != "$scope" ]]; then continue; fi
-    ROUND_RUNS=$want ROUND_LAST="$l_outcome" ROUND_LAST_HEAD="$l_head"
+    ROUND_RUNS=$want ROUND_LAST="$l_outcome" ROUND_LAST_HEAD="$l_head" ROUND_LAST_LINE=$n
     ROUND_NOTES+=("$l_note")
     ROUND_RESET=0 ROUND_REDRAFT=0
     if [[ "$l_outcome" == tripped ]]; then

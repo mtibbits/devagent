@@ -82,6 +82,18 @@ ship_as_draft = false
 # watchdog_telemetry_secs = 180
 # watchdog_silent_max_secs = 3600
 
+# Scope's split rules (#1318; docs/configuration.md "Split thresholds"). Each is
+# compared with the midpoint of the plan's estimate; docs and other lines never
+# count. A [project.<name>] value wins. Each is a number above 0.
+# split_r1_prod_lines: scope holds when production lines are over this.
+# split_r2_code_lines: scope holds when production plus tests is at or over this.
+# split_t1_hours: over this many agent hours an issue is flagged, never held.
+# A malformed R1 or R2 value holds the issue; a malformed T1 warns and the next
+# value applies. /devagent:doctor fails both, and any other split_ key.
+# split_r1_prod_lines = 1000
+# split_r2_code_lines = 1500
+# split_t1_hours = 7
+
 # The suite slot (#1278): one full test suite per machine at a time
 # (docs/configuration.md "Suite slot"). suite_slot_dir names the slot's
 # directory: absolute, ~ expanded, existing. Unset, there is no slot and every
@@ -144,10 +156,14 @@ ship_as_draft = false
 # windows_per_week = 10                 # example: windows used a week
 # operator_hours_per_agent_hour = 0.25  # example: optional; your hours per agent hour
 
-# Other machines for /devagent:launch (#1152), optional: one table of every Claude
-# session on this machine and these. Each machine finds its own entry by hostname,
-# so the same table can be copied to every machine. An entry without ssh is
-# listed only on its own machine (a Windows laptop). See docs/configuration.md "Hosts".
+# Other machines for /devagent:launch (#1152, #1154, #1155), optional: one table of
+# every Claude session on this machine and these, and `<project> <issue> [<host>]`
+# starts a session on one of them over the same ssh: with no host, on the one
+# machine whose state ([pulled], [parked], [context] or active_issue) has the
+# issue, as every machine with ssh is asked first. Each machine finds its own entry
+# by hostname, so the same table can be copied to every machine. An entry without
+# ssh is listed only on its own machine (a Windows laptop). See
+# docs/configuration.md "Hosts".
 # [hosts.laptop]
 # hostname = "LAPTOP-1"
 # [hosts.nuc]
@@ -234,6 +250,17 @@ branch_prefix_map = { bug = "fix", feature = "feat", docs = "docs", perf = "perf
 # final pass, and fixes in between run their affected tests
 # (docs/affected-tests.md). scripts/suite-schedule.sh prints the effective value.
 # suite_schedule = "every-commit"
+#
+# Size bins (#937): the scope step's four line bins (production, tests, docs,
+# other) come from scripts/size-bins.sh, which reads an optional per-project
+# override at <devdoc_dir>/size-bins.toml (not a key in this file): one key,
+# `bins`, a list of [pattern, bin] pairs, first match wins, then the shipped
+# defaults. doctor reports a malformed file. docs/configuration.md "Size bins".
+# Example <devdoc_dir>/size-bins.toml (never paste this into config.toml):
+# bins = [
+#   ["commands/**", "production"],
+#   ["evals/**", "tests"],
+# ]
 #
 # evidence_platforms (#654): the platforms whose suite evidence THIS config's preship
 # accepts. Every run-suite artifact records a `platform:` line of key=value pairs: the
@@ -325,6 +352,19 @@ branch_prefix_map = { bug = "fix", feature = "feat", docs = "docs", perf = "perf
 # [project.{{PROJECT}}.merge_forward]
 # verify      = "ci"                # absent or "preship": today's behaviour
 # append_only = ["CHANGELOG.md"]    # exact repo-relative file paths (no globs)
+
+# Re-verifying a moved head by its delta (#1241). With delta = true, a /devagent:preship
+# run on a head that moved after a passing preship (a fix push, a merge-forward) verifies
+# that head by its delta from verified_head, not in full: the verifier reviews the new
+# changes and carries the criteria and findings whose tests or fix files did not change.
+# `preship-preflight.sh mode` decides, and anything it cannot confirm is a full run;
+# `preship-preflight.sh delta-check` refuses a carry it cannot confirm, and the run is
+# repeated in full. Absent or false: every preship is a full run. A TOML boolean,
+# unquoted; per project only, no [defaults] layer; /devagent:doctor reports any other
+# value. With merge_forward above: after `forward` records a head, the next preship is a
+# full run.
+# [project.{{PROJECT}}.preship]
+# delta = true                      # absent or false: every preship is a full run
 
 # Optional model-tier map (#150 surfacing, #151 dispatch consumer). next.sh prints one hint at dispatch and
 # catchup shows the current step's tier; tier names (not model IDs) are

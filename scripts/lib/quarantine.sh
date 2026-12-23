@@ -56,7 +56,7 @@ QUARANTINE_GUARD_POINTS=(
   analyze analyze-static analyze-shellcheck analyze-sanitizers born-red
   oneshot-zerodiff preship-evidence preship-verified-head rebaseline rederive
   record-scope run-suite evidence-stamp quarantine-check claims-check preship-preflight
-  preship-deferred hold wbs-estimate answer
+  preship-deferred hold wbs-estimate answer redraft review-wave
 )
 
 # The scripts the census sweep reaches that act on no issue dir's work: they
@@ -67,12 +67,16 @@ declare -gA QUARANTINE_UNGUARDED=(
   [where]=reader [catchup]=reader [history]=reader [grep]=reader [status]=reader
   [statusreport]=reader [wbs-update]="reader; also reads the active issue's imPlan.md for the auto-add's estimate, never a quarantined one's (#754)" [doctor]=reader [wbs-init]=reader
   [milestones]=reader
+  [size-bins]="reader; reads <devdoc>/size-bins.toml (#937)"
+  [estimate-source]="reader; answers quarantined for a marked issue dir without reading it (#937)"
+  [scope-rules]="reader; refuses a marked issue dir unread (#1318)"
   [answer-for-step]="reader; --acted writes one line to a capture record, and a capture is no issue dir (#965)"
   [suite-schedule]="reader; prints the effective suite_schedule (#1265)"
   [issue-resolve]="reader: prints the id a bare number names; the step that acts on it is guarded (#1098)"
   [capture/file]="captures, not issue dirs"
   [efficiency]="writes only <devdoc>/EfficiencyReviews/ (--close commits one review there) and, with --due, the [efficiency_closed_here] table of the project's state file; no issue dir (#1168, #1169)"
   [watchdog]="writes only through the guarded checklist-stuck and checklist-log; reads the rest (#972)"
+  [launch-target]="reader; reads the checklist's cleanup row to pick the first command; the session it starts runs the guarded steps (#1154); --ask reads the state file and that row and writes nothing (#1155)"
 )
 
 # ---- the marker (the local cache) ------------------------------------------

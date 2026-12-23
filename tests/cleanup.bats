@@ -2,6 +2,7 @@
 load 'helpers/common'
 load 'helpers/devdoc-repo'
 load 'helpers/devdoc-sync'
+. "${BATS_TEST_DIRNAME}/lib/printed-command.bash"
 
 setup() {
     devagent_test_setup
@@ -1263,13 +1264,18 @@ _archive_cfg() {
         >> "$HOME/.claude/devagent/config.toml"
 }
 
-# _actuals_file <hours-ago>: a usable all-projects actuals.json that old.
+# _actuals_file <hours-ago> [actuals_version]: the version defaults to the
+# reader's own (ACTUALS_READER), so a freshness test is not a version test (#1281).
 _actuals_file() {
-    python3 - "$HOME/.claude/devagent/actuals.json" "$1" <<'PY'
+    local version="${2:-}"
+    [ -n "$version" ] ||
+        version="$(sed -n 's/^ACTUALS_READER = "\(.*\)"$/\1/p' "$DEVAGENT_ROOT/scripts/lib/portfolio-check.py")"
+    python3 - "$HOME/.claude/devagent/actuals.json" "$1" "$version" <<'PY'
 import json, sys
 from datetime import datetime, timedelta, timezone
+version = sys.argv[3]
 at = (datetime.now(timezone.utc) - timedelta(hours=float(sys.argv[2]))).strftime("%Y-%m-%dT%H:%M:%SZ")
-doc = {"actuals_version": "1.0", "generated_at": at, "inputs": {"archive": None, "hosts": [], "project": None},
+doc = {"actuals_version": version, "generated_at": at, "inputs": {"archive": None, "hosts": [], "project": None},
        "issues": [], "projects": [], "unassigned": [], "sources": [],
        "time_rule": {"attention_cap_s": 900.0, "idle_gap_s": 300.0, "tool_gap_s": 3600.0}}
 open(sys.argv[1], "w").write(json.dumps(doc))
@@ -1290,6 +1296,24 @@ _stamp() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["gene
     [[ "$output" != *"actuals"* ]]
     [ ! -e "$HOME/.claude/devagent/actuals-rebuild.pid" ]
     [ "$(sha256sum "$HOME/.claude/devagent/actuals.json")" = "$before" ]
+}
+
+@test "cleanup.sh rebuilds a fresh actuals.json written at an older actuals_version (#1281)" {
+    _seed_transcript
+    _stub_backends
+    _archive_cfg
+    _actuals_file 1 1.0
+    run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    [ "$(grep -c '^cleanup.sh: rebuilding actuals.json in the background (log: ' <<<"$output")" -eq 1 ]
+    _wait_rebuild
+    # the rebuild ran and replaced the 1.0 file with one at the reader's version
+    # (its status is 4 here: the stubs lack sources the 1.0 fixture did not list)
+    grep -q "^actuals: wrote $HOME/.claude/devagent/actuals.json (" "$HOME/.claude/devagent/actuals-rebuild.log"
+    local want
+    want="$(sed -n 's/^ACTUALS_READER = "\(.*\)"$/\1/p' "$DEVAGENT_ROOT/scripts/lib/portfolio-check.py")"
+    [ -n "$want" ]
+    [ "$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["actuals_version"])' "$HOME/.claude/devagent/actuals.json")" = "$want" ]
 }
 
 @test "cleanup.sh rebuilds actuals.json in the background when it is missing, and when it is older (#735)" {
@@ -1569,4 +1593,187 @@ EOF
     grep -qx "due	free" "$DEVAGENT_TMP/due.log"
     assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 23 x cleanup
     [[ "$output" == *"cleanup: efficiency review check failed (exit 1, non-fatal)"* ]]
+}
+
+# --- #1155: [pulled] --------------------------------------------------------
+
+@test "#1155: cleanup removes the issue's [pulled] and [parked] entries and keeps another issue's" {
+    f="$HOME/.claude/devagent/state/$TEST_PROJECT.toml"
+    T="$DEVAGENT_ROOT/scripts/lib/_toml.py"
+    python3 "$T" set-bool "$f" parked.Issue-1 true
+    python3 "$T" set-bool "$f" pulled.Issue-1 true
+    python3 "$T" set-bool "$f" pulled.Issue-2 true
+    run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    run python3 "$T" get "$f" parked.Issue-1
+    [ "$status" -eq 1 ]
+    run python3 "$T" get "$f" pulled.Issue-1
+    [ "$status" -eq 1 ]
+    run python3 "$T" get "$f" pulled.Issue-2
+    [ "$status" -eq 0 ]
+}
+
+@test "#1155: an issue dir only [pulled] names is in flight" {
+    mkdir -p "$DEVDOC_DIR/Issue-2"
+    printf 'x\n' > "$DEVDOC_DIR/Issue-2/checklist.md"
+    _age15 "$DEVDOC_DIR/Issue-2"
+    printf '\n[pulled]\n"Issue-2" = true\n' >> "$HOME/.claude/devagent/state/$TEST_PROJECT.toml"
+    run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"cleanup: 1 unowned path(s)"*"Issue-2/"* ]]
+    [[ "$output" != *"WARNING:"* ]]
+}
+
+# --- #944: an issue with a recorded worktree leaves source_dir where it is --------------
+
+# _lane_close: Issue-1 has a linked worktree; source_dir is on another session's branch
+# with an uncommitted edit. Clean apart from that, so a checkout would carry the edit along.
+_lane_close() {
+    CL="$DEVDOC_DIR/Issue-1/checklist.md"
+    git -C "$SOURCE_DIR" checkout -q -b sib
+    echo mine >> "$SOURCE_DIR/README.md"
+    WT="$DEVAGENT_TMP/lane"
+    git -C "$SOURCE_DIR" worktree add -q "$WT" feat/1-x
+    _record_lane Issue-1 "$WT"
+}
+_record_lane() { devagent_state_set "$(_state_file)" "context.$1.worktree_path" "$2"; }
+_src_branch() { git -C "$SOURCE_DIR" symbolic-ref --short HEAD; }
+_close() { run "$DEVAGENT_ROOT/scripts/cleanup.sh" "$TEST_PROJECT" "${1:-Issue-1}"; echo "$output"; }
+
+# _left_alone: source_dir did not move, and the log says so and keeps the path.
+_left_alone() {
+    [ "$(_src_branch)" = sib ]
+    [ "$(tail -1 "$SOURCE_DIR/README.md")" = mine ]
+    grep -qF "cleanup: source tree not restored (recorded worktree $1); devdoc commit and state GC follow" "$CL"
+    ! grep -q 'cleanup: tree restored' "$CL" || false
+}
+
+@test "#944 cleanup leaves source_dir on its branch and prints the worktree and how to remove it" {
+    _lane_close
+    _close
+    [ "$status" -eq 0 ]
+    _left_alone "$WT"
+    [[ "$output" == *"Issue-1 has a recorded worktree, so source_dir $SOURCE_DIR is left as it is, on sib (no checkout of main)"* ]]
+    [[ "$output" == *"Worktree: $WT."* ]]
+    assert_step "$CL" 23 x cleanup
+    ! grep -q '^\[context\.Issue-1\]' "$(_state_file)" || false
+    [ -d "$WT" ]
+    run_printed "$output" "git -C '[^']*' worktree remove '[^']*'"
+    [ ! -e "$WT" ]
+}
+
+@test "#944 cleanup skips the restore for a worktree that is gone, and its command still works" {
+    _lane_close
+    rm -rf "$WT"
+    _close
+    [ "$status" -eq 0 ]
+    _left_alone "$WT"
+    run_printed "$output" "git -C '[^']*' worktree remove '[^']*'"
+    [ "$(git -C "$SOURCE_DIR" worktree list | wc -l)" -eq 1 ]
+}
+
+@test "#944 cleanup knows a deleted worktree recorded through a symlink" {
+    _lane_close
+    ln -s "$DEVAGENT_TMP" "$BATS_TEST_TMPDIR/link"
+    _record_lane Issue-1 "$BATS_TEST_TMPDIR/link/lane"
+    rm -rf "$WT"
+    _close
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"git does not list it"* ]]
+    run_printed "$output" "git -C '[^']*' worktree remove '[^']*'"
+    [ "$(git -C "$SOURCE_DIR" worktree list | wc -l)" -eq 1 ]
+}
+
+@test "#944 cleanup of a separate clone prints no git worktree command" {
+    _lane_close
+    git clone -q "$SOURCE_DIR" "$DEVAGENT_TMP/clone"
+    _record_lane Issue-1 "$DEVAGENT_TMP/clone"
+    _close
+    [ "$status" -eq 0 ]
+    _left_alone "$DEVAGENT_TMP/clone"
+    [[ "$output" == *"It is a separate clone, not a git worktree"* ]]
+    [[ "$output" != *"worktree remove"* ]]
+}
+
+@test "#944 cleanup of a recorded path git does not list says to check it by hand" {
+    _lane_close
+    _record_lane Issue-1 "$DEVAGENT_TMP/never"
+    _close
+    [ "$status" -eq 0 ]
+    _left_alone "$DEVAGENT_TMP/never"
+    [[ "$output" == *"git does not list it as a worktree"* ]]
+    [[ "$output" != *"worktree remove"* ]]
+}
+
+@test "#944 cleanup without a recorded worktree restores the base branch and logs it as today" {
+    CL="$DEVDOC_DIR/Issue-1/checklist.md"
+    _record_lane Issue-1 ""                              # an empty value; the setup's state has no key at all
+    _close
+    [ "$status" -eq 0 ]
+    [ "$(_src_branch)" = main ]
+    grep -qF "cleanup: tree restored; devdoc commit and state GC follow" "$CL"
+    [[ "$output" != *"recorded worktree"* ]]
+}
+
+@test "#944 cleanup reads the closing issue's record, not the shared slot's" {
+    _lane_close
+    git -C "$SOURCE_DIR" checkout -q -- README.md
+    mkdir -p "$DEVDOC_DIR/Issue-2"
+    devagent_state_set "$(_state_file)" active_issue Issue-2
+    devagent_state_set "$(_state_file)" worktree_path "$WT"
+    _record_lane Issue-2 "$WT"
+    _record_lane Issue-1 ""
+    _close Issue-1                                       # the slot's issue has one; this one does not
+    [ "$status" -eq 0 ]
+    [ "$(_src_branch)" = main ]
+}
+
+@test "#944 cleanup skips for the closing issue's record though the shared slot's issue has none" {
+    _lane_close
+    mkdir -p "$DEVDOC_DIR/Issue-2"
+    devagent_state_set "$(_state_file)" active_issue Issue-2
+    _close Issue-1
+    [ "$status" -eq 0 ]
+    _left_alone "$WT"
+}
+
+@test "#944 a close left open keeps the record, and its re-run skips again" {
+    unset DEVAGENT_DEVDOC_LOCK_TOKEN
+    _lane_close
+    printf '#!/bin/sh\nexit 1\n' > "$DEVDOC_DIR/.git/hooks/pre-commit"; chmod +x "$DEVDOC_DIR/.git/hooks/pre-commit"
+    _close
+    [ "$status" -ne 0 ]
+    [ "$(_devagent_toml get "$(_state_file)" context.Issue-1.worktree_path)" = "$WT" ]
+    [ "$(_src_branch)" = sib ]
+    rm -f "$DEVDOC_DIR/.git/hooks/pre-commit"
+    _close
+    [ "$status" -eq 0 ]
+    _left_alone "$WT"
+}
+
+@test "#944 an unreadable state file stops cleanup before source_dir moves" {
+    printf 'this is = not = valid toml\n' >> "$(_state_file)"
+    _close
+    [ "$status" -ne 0 ]
+    [ "$(_src_branch)" = feat/1-x ]
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 23 ' ' cleanup
+}
+
+@test "#944 a record that is source_dir itself is restored as with no record" {
+    CL="$DEVDOC_DIR/Issue-1/checklist.md"
+    _record_lane Issue-1 "$SOURCE_DIR"
+    _close
+    [ "$status" -eq 0 ]
+    [ "$(_src_branch)" = main ]
+    grep -qF "cleanup: tree restored; devdoc commit and state GC follow" "$CL"
+    [[ "$output" != *"worktree remove"* ]]
+}
+
+@test "#944 a clean oneshot whose record is source_dir itself still closes" {
+    make_oneshot_issue
+    _record_lane Issue-1 "$SOURCE_DIR"
+    _close
+    [ "$status" -eq 0 ]
+    [ "$(_src_branch)" = main ]
+    [[ "$output" != *"recorded worktree"* ]]
 }

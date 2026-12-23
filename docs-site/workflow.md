@@ -25,31 +25,31 @@ Rows in execution order.
 
 | #  | Command | Phase | Purpose | Why |
 |----|---------|-------|---------|-----|
-| 0  | `pull` | Plan | Fetch the issue and scaffold its workflow directory | Every issue starts from the tracker's own words, saved on disk, so every later check compares against what was asked. |
+| 0  | `pull` | Plan | Fetch the issue, scaffold its workflow directory, and record the issue on this machine | Every issue starts from the tracker's own words, saved on disk, so every later check compares against what was asked. |
 | 1  | `research` | Plan | _(optional, off by default)_ Measure code/docs/upstream before drafting; record cited findings and open unknowns | Measuring the code before planning keeps the plan from resting on guesses. |
 | 2  | `draft` | Plan | Draft the implementation plan | A written plan is cheaper to fix than code, and it gives every later check something to check against. |
 | 3  | `spike` | Plan | _(optional, off by default)_ Run the plan's load-bearing bets in a throwaway worktree; record verdicts | A quick throwaway test of the plan's riskiest guess shows whether the plan stands before anything is built on it. |
-| 4  | `scope` | Plan | Structured scope evaluation appended to the plan | Asking whether the plan does too much or too little catches scope creep before any work is done. |
-| 5  | `improve` | Plan | Fresh-context check for latent bugs, side effects, and ambiguities | A fresh reader with none of the author's assumptions looks for bugs in the plan, where they are cheapest to fix. |
+| 4  | `scope` | Plan | Structured scope evaluation appended to the plan; an oversized issue is held with a proposed split | Asking whether the plan does too much or too little catches scope creep before any work is done. |
+| 5  | `improve` | Plan | Fresh-context check for latent bugs, side effects, and ambiguities; more than ten bugs starts fix-and-recheck rounds (three, then the operator is asked) | A fresh reader with none of the author's assumptions looks for bugs in the plan, where they are cheapest to fix. |
 | 6  | `prune` | Plan | Move non-load-bearing items to the future-enhancements file | Moving the nice-to-haves out of the plan keeps the change small enough to review well. |
 | 7  | `tighten` | Plan | Final pre-implementation review: lock ordering, paths, and test plan | Locking the order, the files and the tests means the build follows a fixed plan, not a moving one. |
-| 8  | `branch` | Build | Create the issue branch from the configured baseline (without a worktree, a revision's re-run checks out the recorded branch) | Its own branch keeps each issue's change apart from everything else. |
+| 8  | `branch` | Build | Create the issue branch from the configured baseline (without a worktree, a revision's re-run checks out the recorded branch; with a recorded worktree, the step works in that tree) | Its own branch keeps each issue's change apart from everything else. |
 | 9  | `implement` | Build | Execute the plan task-by-task | The plan is carried out one task at a time, each with its own test plan run before the next, so each piece is checked as it lands. |
 | 10 | `quality` | Build | Review and tighten code quality on the branch | A second pass over working code catches the mess that passing tests let through. |
 | 11 | `document` | Build | Record what was actually built versus planned | Writing down what was built, and where it differs from the plan, keeps the record honest. |
 | 12 | `commit` | Build | Commit with DCO sign-off using the commit template | A signed-off commit in a fixed format ties the change to its issue and its author. |
 | 13 | `analyze` | Build | Run the project's analyzer family against the changed lines | Static checks on the changed lines catch mistakes that people and tests miss. |
 | 14 | `draftmr` | Verify | Draft the merge-request body | The merge request says what changed and why, so reviewers do not have to rebuild the story. |
-| 15 | `review` | Verify | Run code review on the branch | A code review reads the whole change against the plan before anyone else has to. |
-| 16 | `redmr` | Verify | Red-team adversarial review of the MR before shipping | A hostile reader tries to break the change before a real reviewer or user does. |
-| 17 | `preship` | Verify | Fresh-context verification that the committed branch satisfies the acceptance criteria, after a main-session preflight checks the suite evidence and the MR body's claims; each run records its verdict with the head it read and keeps the earlier report | A fresh reader checks the committed branch against the issue's goals, so nothing ships on the author's word alone. |
+| 15 | `review` | Verify | Run code review on the branch; its findings wait for redmr's joint fix pass (the wave), so `--through review` stops at a waiting review by design; a blocking finding is fixed and re-checked in rounds (three, then the operator is asked) | A code review reads the whole change against the plan before anyone else has to. |
+| 16 | `redmr` | Verify | Red-team adversarial review of the MR before shipping, on the head review read; one joint pass fixes both reports, and a committed pass is re-checked; a review re-check re-opens step 15; a blocking finding is fixed and re-checked in rounds (three, then the operator is asked) | A hostile reader tries to break the change before a real reviewer or user does. |
+| 17 | `preship` | Verify | Fresh-context verification that the committed branch satisfies the acceptance criteria, after a main-session preflight checks the suite evidence and the MR body's claims; each run records its verdict with the head it read and keeps the earlier report; a project that opts in re-verifies a head that moved after a pass by its delta, carrying over the earlier results the change did not touch, and a script refuses a carry it cannot confirm | A fresh reader checks the committed branch against the issue's goals, so nothing ships on the author's word alone. |
 | 18 | `ship` | Ship | Push the branch, open the MR and commit the issue's devDoc folder | The merge request opens only once the fresh preship check has finished or been deliberately skipped, so reviewers see finished work. |
 | 19 | `mergetoall` | Ship | _(optional, off by default; on when the project configures `all_prs_branch`)_ Squash-merge the branch into the local all-PRs branch; requires green CI on the MR | Merging every open change into one local branch shows early whether they work together. |
 | 20 | `mergemr` | Ship | Merge the PR at the verified head (preship's, or forward's on green CI) when `merge_mr = true`; otherwise wait `[?]` until it is merged | When devAgent merges, it merges only at the verified head: the checked version, or a merge-forward of it that keeps the diff and passes CI. |
 | 21 | `updatewbs` | Learn | Update the work-breakdown structure | Updating the plan of work keeps the list of what is left true after each merge. |
 | 22 | `impact` | Learn | Measure and record the real-world impact of the merged change | Measuring what the merged change really did shows whether it solved the problem. |
 | 23 | `lessonslearned` | Learn | Extract reusable lessons from the completed issue | Writing down what went wrong feeds the next plan, so the same mistake is not made twice. |
-| 24 | `cleanup` | Learn | Restore the tree, commit the devdoc and sync it with origin, clear the active issue, and say when an efficiency review is due | Restoring the tree and saving the record gives the next issue a clean start. |
+| 24 | `cleanup` | Learn | Restore the tree (left alone when the issue has its own worktree), commit the devdoc and sync it with origin, clear the active issue and the issue's entries, and say when an efficiency review is due | Restoring the tree and saving the record gives the next issue a clean start. |
 
 Every issue's `checklist.md` tracks step state with this key:
 
@@ -92,6 +92,10 @@ stop a chain early on purpose, give it an end:
 `/devagent:next --through <step>` runs up to and including that step, then
 stops. It still stops at any phase break on the way.
 `/devagent:next --auto --no-breaks` runs a chain without them.
+In a review wave (#669) `--through review` stops at a review that waits for
+redmr's joint pass, by design, and each time redmr re-opens review the chain
+re-enters any break you set on review. How that meets a parked issue's
+resume (#1224) is an open risk.
 
 ## The revision loop
 

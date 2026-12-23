@@ -33,3 +33,21 @@ changelog_text() {
 
 # _changelog_cat <file>: the file's bytes, plus a newline when they do not end in one.
 _changelog_cat() { cat -- "$1" || return 1; [ -z "$(tail -c 1 -- "$1")" ] || printf '\n'; }
+
+# _cl_entry <want>…: stdin changelog text → every entry (from its `- **` line
+# up to the next entry or heading) that holds each <want>, a fixed string,
+# wherever the entry wraps.
+_cl_entry() {
+  _CW="$(printf '%s\n' "$@")" awk '
+    function flush(   flat, i, n, w, ok) {
+      if (block == "") return
+      flat = block; gsub(/[ \n]+/, " ", flat)
+      n = split(ENVIRON["_CW"], w, "\n"); ok = 1
+      for (i = 1; i <= n; i++) if (w[i] != "" && !index(flat, w[i])) ok = 0
+      if (ok) printf "%s", block
+      block = ""
+    }
+    /^- \*\*/ || /^## / { flush(); on = /^- \*\*/ }
+    on { block = block $0 "\n" }
+    END { flush() }'
+}

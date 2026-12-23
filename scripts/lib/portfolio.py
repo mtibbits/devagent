@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""portfolio.py — #726. Build the portfolio document (schema v1.4, #725) over
+"""portfolio.py — #726. Build the portfolio document (schema v1.7, #725) over
 every configured project's WBS.md, with a parse report that drops nothing
 silently, and write it only when it passes both the structural checker
-(portfolio-check.py) and this module's own cross-field invariants I1–I17.
+(portfolio-check.py) and this module's own cross-field invariants I1–I19.
 
     portfolio.py build --out PATH
     portfolio.py ready
@@ -338,9 +338,13 @@ def leaf_models(meta: dict, rung: dict) -> tuple[dict, list[str]]:
     return models, messages
 
 
-# --- invariants I1–I17 ---------------------------------------------------------
+# --- invariants I1–I19 ---------------------------------------------------------
 
-INVARIANTS: tuple[str, ...] = tuple(f"I{i}" for i in range(1, 18))
+INVARIANTS: tuple[str, ...] = tuple(f"I{i}" for i in range(1, 20))
+# #1271: the schema minor that added parse_report[].cause (I18's floor).
+ACTUALS_CAUSE_MINOR = 6
+# #1272: the schema minor that added actuals.sources and actuals.hosts (I19's floor).
+ACTUALS_SOURCES_MINOR = 7
 
 
 def _is_num(v) -> bool:
@@ -443,7 +447,7 @@ def _models_violations(node: dict, minor: int, add) -> None:
 def invariant_violations(doc: dict) -> list[str]:
     """The cross-field rules the structural checker does not decide (#725).
 
-    Each entry is `"I<n>: <message>"`. Reads known v1.4 fields only, so a
+    Each entry is `"I<n>: <message>"`. Reads known v1.7 fields only, so a
     document at a newer minor is checked on what this producer knows; `ready`
     is recomputed only at the producer's own minor (version rule 7).
     Assumes `portfolio-check.check(doc)` already passed.
@@ -527,6 +531,25 @@ def invariant_violations(doc: dict) -> list[str]:
     for r in doc["parse_report"]:
         if r["project"] not in known:
             add("I15", f"report entry names project {r['project']!r}, not in the document")
+    # I18 (#1271): from the minor that added it, actuals_unavailable carries cause
+    # and no other kind does. The value is an open string and is not checked.
+    if minor >= ACTUALS_CAUSE_MINOR:
+        for i, r in enumerate(doc["parse_report"]):
+            if r["kind"] == "actuals_unavailable":
+                if "cause" not in r:
+                    add("I18", f"parse_report[{i}]: actuals_unavailable without cause at schema minor {minor}")
+            elif "cause" in r:
+                add("I18", f"parse_report[{i}]: cause on kind {r['kind']!r}; only actuals_unavailable carries it")
+    # I19 (#1272): from the minor that added them, a top-level actuals carries
+    # sources and hosts, and no sources row names a project outside the document.
+    top = doc.get("actuals")
+    if minor >= ACTUALS_SOURCES_MINOR and isinstance(top, dict):
+        for key in ("sources", "hosts"):
+            if key not in top:
+                add("I19", f"actuals: no {key} at schema minor {minor}")
+        for i, r in enumerate(top.get("sources", [])):
+            if r["project"] is not None and r["project"] not in known:
+                add("I19", f"actuals.sources[{i}]: project {r['project']!r} is not in the document")
     _readiness_violations(projects, add, minor)
     return out
 
@@ -856,7 +879,7 @@ STATE_STATUSES = ("absent", "unreadable", "read")
 STATE_UNREADABLE = ("devagent state could not be read; its issues have parked: null and its "
                     "leaves with an issue are not ready")
 
-SCHEMA_VERSION = "1.4"
+SCHEMA_VERSION = "1.7"
 
 REASON_UNSET = "no devdoc dir is configured"
 REASON_EMPTY = "devdoc_dir is set but empty"
@@ -1184,50 +1207,74 @@ def _build_read_project(name: str, devdoc: Path, text: str, next_id, report,
 
 # --- actuals (#735) ---------------------------------------------------------------
 
-ACTUALS_MISSING = "{path} does not exist; actuals are empty; run /devagent:actuals"
-ACTUALS_UNREADABLE = "{path} could not be read: {detail}; actuals are empty"
-ACTUALS_UNUSABLE = "{path} is not a usable actuals document: {detail}; actuals are empty; run /devagent:actuals"
-ACTUALS_STALE = ("{path} was generated at {at}, more than {days} days before this document; "
+ACTUALS_MISSING = "actuals.json does not exist; actuals are empty; run /devagent:actuals"
+ACTUALS_UNREADABLE = "actuals.json could not be read: {detail}; actuals are empty"
+ACTUALS_UNUSABLE = "actuals.json is not a usable actuals document: {detail}; actuals are empty; run /devagent:actuals"
+ACTUALS_STALE = ("actuals.json was generated at {at}, more than {days} days before this document; "
                  "actuals are empty; run /devagent:actuals")
+# #1271: the cause each read_actuals branch reports; docs/portfolio-schema.md "Actuals" lists them.
+ACTUALS_CAUSES = ("missing", "unreadable", "unusable", "stale")
+CAUSE_MISSING, CAUSE_UNREADABLE, CAUSE_UNUSABLE, CAUSE_STALE = ACTUALS_CAUSES
 
 
 def _one_line(text: str) -> str:
     return " ".join(str(text).split())
 
 
-def read_actuals(path: str, generated_at: str) -> tuple[dict | None, str | None]:
-    """(the actuals document, None) when it is usable, else (None, why): the
-    actuals_unavailable message. Never raises; reads one file, opens nothing
-    that is not a regular file, and starts no process."""
+def read_actuals(path: str, generated_at: str) -> tuple[dict | None, str | None, str | None]:
+    """(the actuals document, None, None) when it is usable, else (None, cause,
+    why): the actuals_unavailable cause (a member of ACTUALS_CAUSES) and
+    message, picked by the same branch. The message names neither the actuals
+    file's path nor the devagent home (#1271). Never raises; reads one file,
+    opens nothing that is not a regular file, and starts no process."""
     state, detail = _regular_file(path)
     if state == "absent":
-        return None, ACTUALS_MISSING.format(path=path)
+        return None, CAUSE_MISSING, ACTUALS_MISSING
     if state != "regular":
-        return None, ACTUALS_UNREADABLE.format(path=path, detail=detail)
+        return None, CAUSE_UNREADABLE, ACTUALS_UNREADABLE.format(detail=detail)
     try:
         doc = pc.read_document(path)
     except pc.DocumentError as e:
-        return None, ACTUALS_UNREADABLE.format(path=path, detail=_one_line(e.__cause__ or e))
+        c = e.__cause__
+        # An OSError's text names the path, as does an unchained DocumentError's
+        # own; JSON, codec and recursion errors do not.
+        if c is None:
+            detail = type(e).__name__
+        else:
+            detail = _err_detail(c) if isinstance(c, OSError) else _one_line(c)
+        return None, CAUSE_UNREADABLE, ACTUALS_UNREADABLE.format(detail=detail)
     why = pc.actuals_usable(doc)
     if why is not None:
-        return None, ACTUALS_UNUSABLE.format(path=path, detail=_one_line(why))
+        return None, CAUSE_UNUSABLE, ACTUALS_UNUSABLE.format(detail=_one_line(why))
     at = doc["generated_at"]
     age = (datetime.strptime(generated_at, pc.ACTUALS_STAMP_FORMAT)
            - datetime.strptime(at, pc.ACTUALS_STAMP_FORMAT))
     if age > timedelta(days=pc.ACTUALS_STALE_DAYS):
-        return None, ACTUALS_STALE.format(path=path, at=at, days=pc.ACTUALS_STALE_DAYS)
-    return doc, None
+        return None, CAUSE_STALE, ACTUALS_STALE.format(at=at, days=pc.ACTUALS_STALE_DAYS)
+    return doc, None, None
+
+
+def _reduce_sources(rows: list[dict], known: set[str]) -> list[dict]:
+    """#1272: the file's sources rows as their distinct (source, project,
+    status), sorted by source, project (null first) and status. Rows naming a
+    project not in `known` are dropped, and so is `detail`: it can hold paths
+    and error text."""
+    keys = {(r["source"], r["project"], r["status"]) for r in rows
+            if r["project"] is None or r["project"] in known}
+    return [{"source": s, "project": p, "status": st}
+            for s, p, st in sorted(keys, key=lambda k: (k[0], k[1] is not None, k[1] or "", k[2]))]
 
 
 def apply_actuals(out: list[dict], path: str, generated_at: str, report_for) -> dict | None:
     """Copy the file's objects into every IssueEntry slot and project field
     (null where it has no row, or everywhere when it is unavailable, with one
-    actuals_unavailable entry per project); return the top-level object."""
-    doc, why = read_actuals(path, generated_at)
+    actuals_unavailable entry per project); return the top-level object, whose
+    sources are reduced (_reduce_sources) and whose hosts are inputs.hosts."""
+    doc, cause, why = read_actuals(path, generated_at)
     issues, fields = {}, {}
     if doc is None:
         for p in out:
-            report_for(p["project"])(None, "actuals_unavailable", why)
+            report_for(p["project"])(None, "actuals_unavailable", why, cause=cause)
     else:
         issues = {(r["project"], r["issue"]): r["actuals"] for r in doc["issues"]}
         fields = {r["project"]: r["actuals"] for r in doc["projects"]}
@@ -1238,7 +1285,9 @@ def apply_actuals(out: list[dict], path: str, generated_at: str, report_for) -> 
     if doc is None:
         return None
     return {"actuals_version": doc["actuals_version"], "generated_at": doc["generated_at"],
-            "unassigned": doc["unassigned"]}
+            "unassigned": doc["unassigned"],
+            "sources": _reduce_sources(doc["sources"], {p["project"] for p in out}),
+            "hosts": list(doc["inputs"]["hosts"])}
 
 
 def build_document(projects: list[ProjectInput], generated_at: str, actuals: str | None) -> dict:
@@ -1253,9 +1302,9 @@ def build_document(projects: list[ProjectInput], generated_at: str, actuals: str
     entries: list[dict] = []
 
     def report_for(project: str):
-        def report(line: int | None, kind: str, message: str) -> None:
+        def report(line: int | None, kind: str, message: str, **extra) -> None:
             entries.append({"project": project, "source_line": line, "kind": kind,
-                            "message": message})
+                            "message": message, **extra})
         return report
 
     out: list[dict] = []

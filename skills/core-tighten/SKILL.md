@@ -81,7 +81,7 @@ The scope step wrote the first two lines; this step adds the third:
 ```markdown
 ### Size estimate
 - ~XXX LOC across N files; ~Y hours.
-- Estimate (scope): {est: <agent time>, tok: <tokens>}
+- Estimate (scope): {est: <agent time>, tok: <tokens>, prod: <lines>, tests: <lines>, docs: <lines>, other: <lines>}
 - Estimate (confirmed): {est: <agent time>, tok: <tokens>}
 ```
 

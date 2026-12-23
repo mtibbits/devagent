@@ -41,6 +41,10 @@ merge_checks = "required"   # the default: step 20 merges only on green CI and s
 # watchdog_telemetry_secs = 180      # the wrapping line's "longer than"; the quiet-note threshold
 # watchdog_silent_max_secs = 3600    # the longest silent window a session may declare;
                                      # [defaults] only, never per project
+# Scope's split rules (#1318), optional: see "Split thresholds" below. The shipped values.
+# split_r1_prod_lines = 1000         # production lines over this hold the issue at scope
+# split_r2_code_lines = 1500         # production plus tests at or over this hold it
+# split_t1_hours = 7                 # agent hours over this flag a split candidate
 # One full test suite per machine at a time (#1278), optional: see "Suite slot" below.
 # suite_slot_dir = "C:/Users/you/suite-slot"   # WSL config: "/mnt/c/Users/you/suite-slot" (the same
                                               # directory, not a ~ path); unset: no slot; [defaults] only
@@ -182,6 +186,21 @@ append_only = ["CHANGELOG.md"] # in these exact files) without a full preship:
                                # use that phrase for head-tied evidence. A bad value
                                # stops step 20 and forward naming the key; doctor
                                # reports it.
+
+# [project.myproj.preship]     # optional (#1241): delta = true re-verifies a head
+# delta = true                 # that moved after a passing preship (a fix push, a
+                               # merge-forward) by its delta from verified_head, not
+                               # in full: the verifier reviews the new changes and
+                               # carries the criteria and findings whose tests or fix
+                               # files did not change. `preship-preflight.sh mode`
+                               # decides, and anything it cannot confirm is a full
+                               # run; `preship-preflight.sh delta-check` refuses a
+                               # carry it cannot confirm, and the run is repeated in
+                               # full. Absent or false: every preship is a full run.
+                               # A TOML boolean, unquoted; per project only, no
+                               # [defaults] layer; doctor reports any other value.
+                               # With merge_forward above: after `forward` records a
+                               # head, the next preship is a full run.
 
 # [project.myproj.capacity]
 # priority = 5                          # example
@@ -560,10 +579,14 @@ checks and prints a `[capacity]` header, then:
 ## Hosts
 
 `/devagent:launch --list` (#1152) prints one table of the Claude sessions on
-this machine and on every machine named in a `[hosts.<name>]` table. Both
-tables are optional; with no `[hosts]` table (or no `config.toml` at all) the
-command lists this machine alone and says no other machines are configured. No
-other command reads them. The same `[hosts]` tables can be copied to every
+this machine and on every machine named in a `[hosts.<name>]` table, and
+`/devagent:launch <project> <issue> [<host>]` (#1154, #1155) starts a background
+session on one of them: with no host, on the one machine that has the issue
+(every machine is asked first), else on the named one. Both tables are
+optional; with no `[hosts]` table (or no `config.toml` at all) `--list` lists
+this machine alone and says no other machines are configured, and a start can
+reach only this machine. No other
+command reads them. The same `[hosts]` tables can be copied to every
 machine: each machine finds its own entry by its hostname.
 `[launch]` is per machine: set it only where the default ssh program below is
 the wrong one.
@@ -573,7 +596,7 @@ the wrong one.
 | Key | Type | Meaning |
 |---|---|---|
 | `[hosts.<name>] hostname` | string, required | What `hostname` prints on that machine, compared ignoring case and surrounding space. |
-| `[hosts.<name>] ssh` | string, optional | The `ssh` destination that reaches it (`nuc`, `me@nuc.lan`, an `~/.ssh/config` alias). |
+| `[hosts.<name>] ssh` | string, optional | The `ssh` destination that reaches it (`nuc`, `me@nuc.lan`, an `~/.ssh/config` alias). Used to list that machine's sessions, to ask whether that machine has an issue, and to start a session there (a constant locator command plus `--ask` for the ask, and the project, issue number and time budget, each quoted). |
 | `[launch] ssh_program` | string, optional | The ssh program to run, overriding the default below. |
 
 `<name>` is what the table prints in its HOST column. It must match
@@ -601,7 +624,7 @@ the others, but none of them can ask it.
 
 ### The ssh call
 
-Every other machine is asked with one fixed command and these options, and no
+Every other machine is listed with one fixed command and these options, and no
 config value reaches the command:
 
 ```
@@ -610,9 +633,18 @@ config value reaches the command:
   "sh -c 'PATH=\"$PATH:$HOME/.local/bin\"; export PATH; exec claude agents --json --all'"
 ```
 
+`/devagent:launch <project> <issue> [<host>]` uses the same program and options
+with a second fixed command: a short `python3` program that finds the highest
+installed devagent there and runs its `scripts/launch-target.sh` with the project, the issue number and
+a time budget: after `--ask` for the ask (#1155), alone for the start. Those values are checked on both sides
+and each is quoted for `sh`; no other config value reaches the command
+(`commands/launch.md`, "What a target needs" and "Which machine has the
+issue").
+
 Host keys must already be in `known_hosts`, and the login must need no
-password or prompt. Each query is bounded (20 s; `DEVAGENT_LAUNCH_QUERY_SECS`,
-1 to 600, overrides it for one run), and all machines are asked at once.
+password or prompt. Each `--list` query is bounded (20 s; `DEVAGENT_LAUNCH_QUERY_SECS`,
+1 to 600, overrides it for one run), the ask before a start is a fixed 20 s, and
+all machines are asked at once.
 
 The program is `[launch] ssh_program` when set (it may not start with `-`).
 Otherwise, under Git Bash, MSYS2 or Cygwin it is Windows' own OpenSSH,
@@ -827,6 +859,101 @@ Known limits with the slot on:
   the slot while it waits.
 - On a host whose `stat` has no `-c %y` (BSD stat), a dead holder's slot is
   never broken: each waiter refuses with SUITE SLOT BUSY at its bound.
+
+## Size bins
+
+The scope step's size report (#937) splits an issue's estimated lines into
+four bins: `prod` production (source, scripts, executable prompt logic),
+`tests` (tests, fixtures, harnesses), `docs` (README, spec, notes, prose) and
+`other` (generated files, sample data, lock files). Scope writes one line per
+file it expects to change, `<N|N-M> <path>` with the path relative to the repo
+root, and `scripts/size-bins.sh total` classes each path and sums the bins (it
+refuses an absolute path). Spec §13.7 has the whole contract.
+
+The file is `<devdoc_dir>/size-bins.toml`, one per project, beside `WBS.md`.
+It is optional: with no file every path goes through the defaults below. It is
+not a `config.toml` key.
+
+```toml
+bins = [
+  ["commands/**", "production"],
+  ["evals/**", "tests"],
+]
+```
+
+- **Grammar.** Exactly one top-level key, `bins`: an array of at most 500
+  `[pattern, bin]` pairs of strings. `bins = []` is valid (0 entries). `bin`
+  is `production`, `tests`, `docs` or `other`. A pattern is non-empty, at most
+  200 characters, does not start with `/` and has no control character.
+- **Patterns.** `**/` is any number of directories, `**` anything, `*` any run
+  of characters but `/`, `?` one character but `/`; everything else is
+  literal. A pattern with a `/` must match the whole path; one without matches
+  the path's last component. A leading `./` on a path is dropped.
+- **Order.** The file's entries in order, then the defaults; the first match
+  wins, and a path nothing matches is production.
+- **Defaults.** tests: `tests/**`, `test/**`, `test_*`, `*_test.*`,
+  `*.test.*`, `*.spec.*`, `*.bats`. docs: `docs/**`, `*.md`. other: `*.lock`,
+  `package-lock.json`, `pnpm-lock.yaml`, `go.sum`, `*.min.js`, `*.min.css`.
+- **devagent's override.** devagent's commands, skills, agents and templates
+  are Markdown, but they are executable prompt logic, not prose, so its devdoc
+  carries seven entries: `commands/**`, `skills/**`, `agents/**`,
+  `scripts/**`, `hooks/**` and `templates/**` are production and `evals/**`
+  are tests (the shipped copy is `tests/fixtures/size-bins/devagent.toml`).
+- **A malformed file** (a missing `bins`, a bad entry, an unknown key, more
+  than 500 entries, a file that is not valid TOML, or a path that exists but
+  cannot be read, such as a dangling symlink or a directory) is refused, never
+  replaced by the defaults: `size-bins.sh` exits 3 with one line,
+  `size-bins.toml is malformed: <path>: <detail>`, and the scope step stops
+  and reports it.
+- **Doctor** runs `size-bins.sh check --devdoc <devdoc_dir>` for each project:
+  no file prints nothing, a valid file prints
+  `OK   size-bins.toml: <n> entries`, and a malformed one is a FAIL line
+  carrying the message above.
+
+To see how a path is classed, and by which rule:
+`bash scripts/size-bins.sh classify --project <name> <path>...`.
+
+## Split thresholds
+
+The scope step reads three thresholds and decides whether an issue should be
+split (#1318; spec §13.9 has the rules, the hold and the waiver). It compares
+each with the midpoint of the plan's estimate. Docs and other lines never count.
+
+What counts as production is `size-bins.sh`'s answer ("Size bins" above). Its
+shipped directory patterns match at the repo root only, so a test file under a
+nested `tests/` directory, or under `spec/`, counts as production and can fire R1,
+unless its name matches a shipped test pattern such as `test_*`. Check with
+`size-bins.sh classify`, and add a `<devdoc>/size-bins.toml`, before answering
+`keep-whole`.
+
+| Key | Shipped | Rule | Effect |
+|---|---|---|---|
+| `split_r1_prod_lines` | 1000 | R1: production is over it | scope holds the issue on a question |
+| `split_r2_code_lines` | 1500 | R2: production plus tests is at or over it | scope holds the issue on a question |
+| `split_t1_hours` | 7 | T1: agent hours are over it | scope flags a split candidate and goes on |
+
+```toml
+[defaults]
+split_r1_prod_lines = 1000
+
+[project.myproject]
+split_r1_prod_lines = 600
+```
+
+- **Layers.** `[project.<name>]`, then `[defaults]`, then the shipped value. The
+  first layer that has the key decides.
+- **Grammar.** A number, bare or quoted: above 0, at most 9999999 and with at
+  most 20 decimal places. The two upper bounds keep the figures short enough to
+  print in the question.
+- **A malformed `split_r1_prod_lines` or `split_r2_code_lines`** holds the issue
+  on a question whose one option is `retry`: fix the value, then answer. The rule
+  is never skipped and the next layer is never used in its place. A malformed
+  `[defaults]` value under a valid project value is not read, so it holds nothing.
+- **A malformed `split_t1_hours`** warns in the scope evaluation, naming the key
+  and the value, and the next layer applies.
+- **Doctor** prints `OK` for each valid key, fails a malformed one in either
+  table, and fails any other key that starts with `split_`. An unset key prints
+  nothing.
 
 ## The backend verb contract
 

@@ -231,8 +231,9 @@ tracker.
 - FR-1: devagent's pull fetches a tracker issue and its comments from the
   origin or the fork into the issue dir's `issue.md` (under a trust policy,
   only the trusted comments, and the rest as their count: FR-102), scaffolds the issue dir and its
-  checklist, and makes the issue the project's active issue. A re-pull keeps
-  the existing checklist. {refines: SR-1}
+  checklist, makes the issue the project's active issue, and records it among
+  the issues pulled on this machine. A re-pull keeps the existing checklist.
+  {refines: SR-1}
 - FR-2: devagent picks the steps an issue runs from a named tier: the issue
   body's workflow flags, else the project's default, else the standard tier.
   It reads workflow flags only from the issue body's `## Workflow flags`
@@ -300,22 +301,31 @@ tracker.
 - FR-18: When a thinking-class model tier is configured, devagent hands the
   operator's intent to a dispatched planner through `intent.md`, answers its
   open questions for a bounded number of rounds, and otherwise drafts inline.
+  After improve sends a plan back (`redraft.sh`, #929), the draft step
+  overwrites the plan the re-draft saved without asking and names the
+  improve report as an input.
   {refines: SR-1}
 - FR-19: The spike step, when the issue flags it, runs each load-bearing
   unknown in a throwaway worktree, records a verified, falsified or
   inconclusive verdict with evidence, and always removes the worktree. A
   falsified core bet sends the issue back to drafting. {refines: SR-1}
 - FR-20: The scope step appends a scope evaluation to the plan (in and out
-  of scope, size, ambiguities, preconditions, success criteria) and proposes
-  a split when the size or the ambiguity count is too large.
-  {refines: SR-1}
+  of scope, size, ambiguities, preconditions, success criteria). It holds the
+  issue with a proposed split when production, or production plus tests, is
+  over its threshold, and proposes a clarifying comment when more than three
+  ambiguities remain. A second evaluation after a re-draft is appended as a
+  new revision without asking. {refines: SR-1}
 - FR-21: The improve step checks the plan in a fresh context for latent
   bugs, side effects, ambiguities and missed potholes, saves the report as
   written, and appends each finding to the plan tagged merge, defer or
-  dismiss. {refines: SR-15}
+  dismiss. A run that finds more than ten bugs starts fix-and-recheck
+  rounds: the plan is fixed and checked again, for three rounds plus the
+  operator's grants; the step asks the operator at the cap, when a fix
+  changes nothing, and at once for a finding that needs an AC or scope
+  change (#929). {refines: SR-15}
 - FR-22: The prune step moves deferred and off-scope items from the plan to
   a future-enhancements file with their source, and refuses to prune the plan
-  to no tasks. {refines: SR-1}
+  to no tasks. It reads every triage section improve's rounds appended. {refines: SR-1}
 - FR-23: The tighten step puts the plan's tasks in dependency order with
   exact file paths and a test plan each, adds a Definition of done that maps
   every success criterion to a task, and halts on a task cycle.
@@ -330,7 +340,11 @@ tracker.
   branch out unchanged, and fails without a branch when the recorded branch
   is missing locally. Without a worktree, either checkout fails, with nothing
   written or marked, rather than overwrite an ignored file that the commit
-  being checked out tracks (#1075).
+  being checked out tracks (#1075). With a recorded worktree it works only in
+  that tree, never in the configured source tree: it creates the branch there,
+  or keeps the issue branch already checked out, and refuses, with nothing
+  written or marked, a worktree that is gone, has uncommitted or untracked
+  files, or is on another branch (#944).
   {refines: SR-3}
 - FR-25: The implement step executes the plan task by task, with one
   signed-off commit per task, and leaves no uncommitted work.
@@ -370,19 +384,29 @@ tracker.
   HEAD. {refines: SR-18}
 - FR-34: The review step runs a code review of the branch diff in a fresh
   context and saves the report under a header naming its context and model.
-  {refines: SR-15}
+  A blocking finding is fixed on the branch and re-checked in rounds before
+  the step asks (#930). {refines: SR-15}
 - FR-35: The redmr step red-teams the MR body and diff in a fresh context,
   saves the report as written, and does not advance while a blocking finding
-  is open. {refines: SR-15}
+  is open: it fixes and re-checks blocking findings in rounds, and asks the
+  operator about a finding the checker could not classify (#930). While the
+  redmr step is pending, review's findings wait for it, and one joint fix
+  pass fixes both reports; a pass that committed is re-checked (#669).
+  {refines: SR-15}
 - FR-36: Fixes made for review or red-team findings are new signed-off
-  commits, and the evidence block is stamped again after any such commit,
+  commits (one per joint pass in a review wave, #669), and the evidence
+  block is stamped again after any such commit,
   or, for a project with `suite_schedule = "final-head"`, once before the redmr step completes.
   {refines: SR-18}
 - FR-37: devagent runs the improve, redmr and preship checks as bound agents
   that cannot write files and return their report for devagent to save. It
   heads each checking step's report with its provenance (subagent or inline,
   and the model), rejects a garbled report, re-dispatches once, and then
-  marks the step stuck.
+  marks the step stuck. An improve report is linted for its count line and,
+  on a re-check, its ledger of the previous bugs, in either context (#929).
+  A review report is linted for its `<B> blocking` count line and a redmr
+  report for its Summary count line and tagged findings, each with its
+  re-check ledger, in either context (#930).
   {refines: SR-15}
 - FR-38: The preship step pins the branch head and checks in a fresh
   context that the committed branch meets every acceptance criterion,
@@ -393,15 +417,22 @@ tracker.
   git's own merge of the base, plus keeping both sides of a conflict in a
   declared append-only file. Each run records its verdict with the head,
   baseline, tree state, inputs, model and report it read, and keeps the
-  earlier report. {refines: SR-15}
+  earlier report. A project may also opt in to re-verifying a head that
+  moved after a pass by its delta from the verified head: the fresh check
+  reviews the new changes and carries the earlier results whose evidence
+  they did not touch, and a script refuses a carry it cannot confirm, after
+  which the check runs in full. {refines: SR-15}
 - FR-142: Before dispatching the preship verifier, devagent stops on evidence the verifier would fail and reports MR-body claims that differ from the branch, so the session can correct them; the preflight never passes the step. {refines: SR-18}
 - FR-39: Preship fails evidence from a platform the operator did not
   declare, a suite that could not be run, and an evidence block whose lines
   differ from the ones rebuilt from the newest record. {refines: SR-18}
 - FR-40: The ship step refuses while preship is unfinished or tracked files
-  are modified; otherwise it pushes the branch and opens the MR against the
-  upstream or the fork, as a draft when the project or the issue asks, and,
-  when permitted, commits the issue's devDoc folder alone.
+  are modified; otherwise it pushes the branch from the issue's tree (its
+  recorded worktree, else `source_dir`), so for a worktree issue, or a
+  `source_dir` with the branch checked out, the project's pre-push hooks check
+  the branch being pushed, and opens the MR against the upstream or the fork,
+  as a draft when the project or the issue asks, and, when permitted, commits
+  the issue's devDoc folder alone.
   {refines: SR-1}
 - FR-41: devagent resolves each step's model from the per-issue marker, then
   a per-step override, then the step class's tier, then the default tier,
@@ -455,12 +486,16 @@ tracker.
   carries. On a oneshot-tier issue it refuses while the tree carries
   unpublished change or cannot be measured. It refuses, with the close not
   recorded, when restoring the source tree would overwrite an ignored file
-  that the base branch tracks (#1075). {refines: SR-1}
-- FR-51: The cleanup step restores the source tree, applies staged register
+  that the base branch tracks (#1075), and before any change when it cannot
+  read whether the issue has a recorded worktree (#944). {refines: SR-1}
+- FR-51: The cleanup step restores the source tree (for an issue with a
+  recorded worktree it leaves the source tree as it is, and names the worktree
+  and how to remove it, #944), applies staged register
   changes with one path-scoped commit per register file, commits the devdoc
   when permitted (or defers with a stated reason), archives session
-  transcripts when an archive is configured, and clears the active issue; an
-  archive failure does not stop it. Its devdoc commit carries only the paths
+  transcripts when an archive is configured, and clears the active issue and
+  the issue's context, parked and pulled entries; an archive failure does not
+  stop it. Its devdoc commit carries only the paths
   the cleanup owns, reports the rest, and is serialised with every other
   session's devdoc writes; a close whose lock or commit fails leaves the step
   in progress with the issue's state kept, ready to re-run. With an `origin`,
@@ -575,7 +610,8 @@ tracker.
   `<project>:<issue>`. {refines: SR-9}
 - FR-143: devagent keeps a `WBS.md` node's `platform` key as written,
   warns when its value is not `windows`, `linux` or `macos` or a list of
-  distinct ones, and makes no workflow decision from it. {refines: SR-9}
+  distinct ones, and makes no workflow decision from it except
+  `/devagent:launch`'s refusal (FR-148, FR-150). {refines: SR-9}
 - FR-70: devagent's status report covers the time since the last pin in a
   dated file under the devdoc's `StatusReports/`, lists work done, stuck,
   idle and poorly scoped issues, failed red-teams, dispatch-lint rejects, a
@@ -673,6 +709,23 @@ tracker.
   names each machine it could not read, reaches other machines only with
   host-key checking enforced and a fixed command, and refuses an invalid
   machine table before running anything. {refines: SR-12}
+- FR-148: devagent starts one background session for a named issue on a
+  named machine, pinned to that project and issue, refusing invalid arguments
+  before connecting; it reads the target's own config, state and checklist to
+  pick the first command, keeps one session per project per machine by
+  refusing when a session already sits in the project's tree there, carries
+  none of the launching session's identity into the new one, and prints the
+  new session's id and how to attach to it. Before starting, it refuses a
+  machine whose platform the issue's `platform` key in the launching machine's
+  `WBS.md` excludes, and an issue whose key gives two or more platforms or a
+  malformed value. {refines: SR-12}
+- FR-150: devagent launches an issue with no machine named on the one machine
+  whose state has it, asking every machine read-only, and refuses, naming each
+  machine and its entries, when two or more have it, when none has it, or when
+  a machine that could not answer may; with a machine named it refuses when
+  another machine has the issue. It refuses the holding machine, as FR-148
+  does a named one, when the issue's `platform` key in the launching machine's
+  `WBS.md` excludes its platform. {refines: SR-12}
 
 ### Gates, trust and unattended callers
 
@@ -807,15 +860,17 @@ Partly delivered. A requirement here that is not built yet starts with
 Partly delivered. A requirement here that is not built yet starts with
 "(Planned.)", and a part not built yet is marked "(planned)".
 
-- FR-109: devagent attributes token cost to a project and issue, and to each
-  workflow step, across worktrees, and places cost that belongs to no issue
-  by a stated rule with an explicit unassigned remainder. {refines: SR-19}
+- FR-109: devagent attributes token cost to a project and issue, to each
+  workflow step and to each model, across worktrees, and places cost that
+  belongs to no issue by a stated rule with an explicit unassigned remainder.
+  {refines: SR-19}
 - FR-110: devagent archives session transcripts into a durable, append-only
   store partitioned by host, so its actuals outlive the transcripts' own
   retention. {refines: SR-19}
-- FR-111: devagent reports agent time and operator time per issue, apart from
-  calendar time, and records each issue's milestones from
-  checklists, the tracker and MRs. {refines: SR-19}
+- FR-111: devagent reports agent time and operator time per issue apart from
+  calendar time, and how its agent busy time divides by kind, and records
+  each issue's milestones from checklists, the tracker and MRs.
+  {refines: SR-19}
 - FR-112: devagent publishes per-issue actuals as a source the portfolio
   document reads. {refines: SR-19}
 - FR-113: devagent's work-breakdown key contract classifies every `est`
@@ -861,10 +916,13 @@ Partly delivered. A requirement here that is not built yet starts with
 
 - FR-123: At a recurring halt that has a settled operator answer, devagent
   applies the answer and logs it in the checklist instead of asking.
+  Shipped in part: improve's rounds and the draft, scope and prune answers
+  that follow a re-draft (#929), and review's and redmr's rounds (#930).
   {refines: SR-21}
 - FR-124: devagent fixes blocking findings from the review and MR red-team
   steps on the branch in rounds, and caps every fix-and-recheck loop at three
-  rounds before it asks. {refines: SR-21}
+  rounds before it asks: the improve loop (#929), and the review and MR
+  red-team loops (#930). {refines: SR-21}
 - FR-125: In a session a launcher started, devagent holds an issue on a
   pending question: it writes a self-contained question to the STUCK file,
   marks the step waiting, parks the issue and appends one line to a
@@ -889,7 +947,8 @@ Partly delivered. A requirement here that is not built yet starts with
   code plus tests, exceeds the configured size thresholds, files the pieces
   through the capture pipeline, and holds when no split works; an issue is
   also flagged as a split candidate by its token estimate and the operator
-  attention it needs. {refines: SR-21}
+  attention it needs. Shipped in part: the size thresholds, the hold with a
+  proposed split, the waiver and the hours flag (#1318). {refines: SR-21}
 - FR-127: devagent refreshes stale counts and golden files without asking
   only when an intended change explains the drift, and never refreshes an
   integrity pin by itself. {refines: SR-21}

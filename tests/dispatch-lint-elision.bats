@@ -56,13 +56,13 @@ _lint() { run env -u DEVAGENT_ACTIVE_ISSUE DEVAGENT_ROOT="$REPO" bash "$LINT" "$
 }
 
 @test "accepts a terse redmr-class artifact (house count line) (#530)" {
-  _lint "$FX/accept-redmr.md" subagent --class redmr
+  _lint "$FX/accept-redmr.md" subagent --class redmr --kind full
   [ "$status" -eq 0 ]
 }
 
 @test "accepts a report with a standalone ellipsis INSIDE a code fence (#530)" {
   # The checker's own quotation of an elided hunk — not a relay truncation.
-  _lint "$FX/accept-fenced-ellipsis.md" subagent --class review
+  _lint "$FX/accept-fenced-ellipsis.md" subagent --class review --kind full
   [ "$status" -eq 0 ]
 }
 
