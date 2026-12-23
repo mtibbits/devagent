@@ -262,7 +262,7 @@ It is **loaded only when dispatch can fire** — before drafting, READ that file
 follow it verbatim if EITHER condition holds:
 
 1. the step-2 tier resolves — `bash "${CLAUDE_PLUGIN_ROOT}/scripts/step-model.sh"
-   <project> 2` exits **0** (a tier resolved), OR
+   <project> 2 "$ISSUE_DIR"` exits **0** (a tier resolved), OR
 2. the operator explicitly instructs dispatch ("dispatch the draft") — this fires
    even when nothing resolves (the `model: inherit` provenance case), so the
    trigger is BOTH conditions, not tier-alone.

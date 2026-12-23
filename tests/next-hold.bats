@@ -227,7 +227,7 @@ _held_lines() {
   sed -i 's/^- \[~\]  5\. improve/- [?]  5. improve/' "$CK"
   run --separate-stderr "$NEXT" toy --auto
   [ "$status" -eq 0 ]
-  [[ "$stderr" == *"Step 5 (improve) is [?] blocked-on-external. Consider /devagent:park toy Issue-7."* ]]
+  [[ "$stderr" == *"Step 5 (improve) is [?] blocked-on-external. Consider /devagent:park toy Issue-7 to set it aside."* ]]
 }
 
 @test "next: a failing script step with no hold still exits with its own status" {

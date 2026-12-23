@@ -7426,10 +7426,11 @@ exposes `scopes` (`[[line, value-or-null], ...]`).
   `--survey`), a range only the data can check, or a duplicate, malformed
   or nothing-naming `wbs-scope` line (no range flag); `10` no range flag
   and more than 50 issues in the default set.
-- `/devagent:wbs update [--offline]` — invoked by step 21 and by
+- `/devagent:wbs update [<issue-id>] [--offline]` — invoked by step 21 and by
   `planwbs` from capture family; sets each issue leaf's glyph from the
   tracker's issue state, else from its checklist, and adds the active
-  issue; every other line is kept byte-for-byte. The tracker state comes
+  issue, or the one a full id names (#884); every other line is kept
+  byte-for-byte. The tracker state comes
   from one `state-list` call (§9.1) per configured issue source. A leaf
   names the issue that one rule reads it as, shared with `wbs init`
   (`scripts/lib/wbs-tracker.py` `parse_leaf`, #792): `dir_prefix`es are

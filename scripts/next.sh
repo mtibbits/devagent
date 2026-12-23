@@ -293,9 +293,9 @@ stuck_line() {
   ! _is_session_issue || return 0
   local other="/devagent:unstuck acts on ${SESSION_ISSUE:+$project/}${SESSION_ISSUE:-no issue} here, not on $project/$issue_arg: run"
   if [[ -z "${DEVAGENT_ACTIVE_ISSUE:-}" ]] && _is_parked; then
-    echo "$other /devagent:resume $scope first, then /devagent:unstuck $project." >&2
+    echo "$other /devagent:resume $scope first, then /devagent:unstuck $project to clear it." >&2
   else
-    echo "$other it in a session pinned with DEVAGENT_ACTIVE_ISSUE=$issue_arg." >&2
+    echo "$other it with DEVAGENT_ACTIVE_ISSUE=$issue_arg set for the session." >&2
   fi
 }
 
@@ -518,7 +518,7 @@ quarantine_guard "next" "$project" "$issue_arg"
     # #885: a [?] mergemr row is a wait on the PR, resumed by re-running the step
     # (it re-reads and marks itself); every other [?] keeps the park hint.
     if [[ "$cur_state" == "?" && "$name" != mergemr ]]; then
-      warn "Step $cur ($name) is [?] blocked-on-external. Consider /devagent:park $scope."
+      warn "Step $cur ($name) is [?] blocked-on-external. Consider /devagent:park $scope to set it aside."
       return 0
     fi
 
@@ -651,6 +651,9 @@ quarantine_guard "next" "$project" "$issue_arg"
         NOTE="$note" "$script_path" "${step_args[@]}" || step_rc=$?
       fi
       reguard=1
+      # #884: from here a bare run is held to its issue as a named one is, since
+      # another session may have parked it while the step ran.
+      issue_arg="$active"
       question_stop "$name" "$step_rc" || return 0
       (( step_rc == 0 )) || return "$step_rc"
       # #782 (D1): a mergetoall that merged ([x]) passed its own CI gate, which read
@@ -685,7 +688,7 @@ quarantine_guard "next" "$project" "$issue_arg"
       local after
       after="$(checklist_current_step "$checklist" 2>/dev/null || true)"
       if [[ "$after" == "$cur" ]]; then
-        die "step $cur ($name) exited 0 but did not mark itself — refusing to re-dispatch (would loop). Its script may have marked a different row: on a checklist predating the #558 renumber, migrate with scripts/migrate-checklist-numbering.sh or start a fresh revision with /devagent:revise $scope."
+        die "step $cur ($name) exited 0 but did not mark itself — refusing to re-dispatch (would loop). Its script may have marked a different row: on a checklist predating the #558 renumber, migrate with scripts/migrate-checklist-numbering.sh or run /devagent:revise $scope to start a fresh revision."
       fi
       # Loop: re-read checklist and advance. The chain is now a continued one.
       (( chaining == 1 )) && chained=1

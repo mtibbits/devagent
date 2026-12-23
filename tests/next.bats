@@ -1006,7 +1006,7 @@ _mm_two_revisions() {
   local before; before="$(_mm_rows)"
   run "$PLUGIN_ROOT/scripts/next.sh" volk --auto
   [ "$status" -eq 0 ]
-  [[ "$output" == *"Step 21 (updatewbs) is [?] blocked-on-external. Consider /devagent:park volk Issue-676."* ]]
+  [[ "$output" == *"Step 21 (updatewbs) is [?] blocked-on-external. Consider /devagent:park volk Issue-676 to set it aside."* ]]
   [[ "$output" != *"dispatch:"* ]]
   [[ "$output" != *"WAITING"* ]]
   [ "$(_mm_rows)" = "$before" ]
@@ -1761,13 +1761,13 @@ ROWS
   # neither parked nor the slot's: resume would refuse it, so it is not named
   run --separate-stderr "$PLUGIN_ROOT/scripts/next.sh" alpha Issue-7
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *"$stuck"*"/devagent:unstuck acts on alpha/Issue-8 here, not on alpha/Issue-7: run it in a session pinned with DEVAGENT_ACTIVE_ISSUE=Issue-7."* ]] || { echo "$stderr" >&2; return 1; }
+  [[ "$stderr" == *"$stuck"*"/devagent:unstuck acts on alpha/Issue-8 here, not on alpha/Issue-7: run it with DEVAGENT_ACTIVE_ISSUE=Issue-7 set for the session."* ]] || { echo "$stderr" >&2; return 1; }
   [[ "$stderr" != *"/devagent:resume"* ]]
   # parked: resume, then unstuck. Follow the remedy.
   printf '\n[parked]\nIssue-7 = true\n' >> "$DA_HOME/state/alpha.toml"
   run --separate-stderr "$PLUGIN_ROOT/scripts/next.sh" alpha Issue-7
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *"$stuck"*"/devagent:unstuck acts on alpha/Issue-8 here, not on alpha/Issue-7: run /devagent:resume alpha Issue-7 first, then /devagent:unstuck alpha."* ]] || { echo "$stderr" >&2; return 1; }
+  [[ "$stderr" == *"$stuck"*"/devagent:unstuck acts on alpha/Issue-8 here, not on alpha/Issue-7: run /devagent:resume alpha Issue-7 first, then /devagent:unstuck alpha to clear it."* ]] || { echo "$stderr" >&2; return 1; }
   run "$PLUGIN_ROOT/scripts/resume.sh" alpha Issue-7
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
   # the slot's issue now: the plain line only
@@ -1816,6 +1816,7 @@ echo "$n: $*|${NOTE:-}" >> "$STUB_LOG"
 issue="${2:-$(sed -n 's/^active_issue = "\(.*\)"$/\1/p' "$st")}"
 sed -i -E "s/^- \[ \]( +[0-9]+\. $n)\$/- [x]\1/" "$ALPHA/$issue/checklist.md"
 [ "$n" != branch ] || [ -z "${STUB_SLOT:-}" ] || sed -i "s/Issue-[0-9]*/$STUB_SLOT/g" "$st"
+[ "$n" != branch ] || [ -z "${STUB_SWITCH:-}" ] || bash "$(dirname "$0")/switch.sh" alpha "$STUB_SWITCH"
 STUB
   cp "$root/scripts/branch.sh" "$root/scripts/commit.sh"
 }
@@ -1830,6 +1831,19 @@ STUB
   [ "$(head -n 1 "$STUB_LOG")" = "branch: alpha Issue-7|skip the lint" ] || { cat "$STUB_LOG" >&2; return 1; }
   grep -qE '^- \[x\] +8\. branch$' "$ALPHA/Issue-7/checklist.md"
   [ "$(sha256sum < "$ALPHA/Issue-8/checklist.md")" = "$before" ]
+}
+
+@test "next: a bare run stops when its issue is parked during a script step (#884)" {
+  # The later steps commit and ship, so the run must not carry a parked issue on.
+  _alpha; _alpha_stubs
+  _alpha_slot Issue-7
+  _alpha_at Issue-7 branch
+  sed -i 's/^- \[ \]  9\. implement$/- [x]  9. implement/' "$ALPHA/Issue-7/checklist.md"
+  printf '\n[parked]\nIssue-8 = true\n' >> "$DA_HOME/state/alpha.toml"
+  run --separate-stderr env STUB_SWITCH=Issue-8 bash "$root/scripts/next.sh" alpha --auto
+  [ "$status" -eq 1 ] || { echo "rc=$status $output $stderr" >&2; return 1; }
+  [[ "$stderr" == *"alpha/Issue-7 is parked. Run /devagent:resume alpha Issue-7 to continue it."* ]] || { echo "$stderr" >&2; return 1; }
+  [ "$(cat "$STUB_LOG")" = 'branch: alpha Issue-7|' ] || { cat "$STUB_LOG" >&2; return 1; }
 }
 
 @test "next: a slot moved during a script step does not redirect the next one (#884)" {
@@ -1915,6 +1929,9 @@ ROWS
   bad="$(sed -E 's#/devagent:unstuck##g' <<<"$all" | grep -oE '^[0-9]+:|/devagent:(\$?[a-z]+)[^A-Za-z]{0,2}.{0,8}' \
     | awk '/^[0-9]+:$/{l=$0; next} !/^\/devagent:\$?[a-z]+ \$scope/{print l, $0}')"
   [ -z "$bad" ] || { echo "unscoped: $bad" >&2; return 1; }
+  # a full stop touching the command's last word would be copied into it
+  bad="$(grep -nE '^[^#]*(\$scope|\$project|\$issue_arg)\.("|$)|^[^#]*(\$scope|\$project|\$issue_arg)\. ' "$PLUGIN_ROOT/scripts/next.sh" || true)"
+  [ -z "$bad" ] || { echo "full stop on the command: $bad" >&2; return 1; }
   # the sites, so that a pattern matching nothing cannot pass
   [ "$(wc -l <<<"$all")" -eq 16 ] || { echo "$all" >&2; return 1; }
 }

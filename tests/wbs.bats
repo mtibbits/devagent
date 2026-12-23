@@ -492,12 +492,13 @@ EOF
 }
 
 @test "wbs update: an extra arg that is no issue still warns (#884)" {
-  mkdir -p "$TMPDEV/Issue-7" "$TMPDEV/Issue-8"
+  mkdir -p "$TMPDEV/Issue-7" "$TMPDEV/Issue-8" "$TMPDEV/reports"
   _init_state
   _state_set active_issue "Issue-8"
   local a
-  # no such directory, a path, and a second issue after the first
-  for a in "Issue-99" "./Issue-7" "Issue-8 Issue-7"; do
+  # no such directory, a path, a directory that is no issue's, and a second
+  # issue after the first
+  for a in "Issue-99" "./Issue-7" "reports" "Issue-8 Issue-7"; do
     printf '# testproj WBS\n\n- [ ] Existing milestone {est: 2w, milestone: M1}\n' > "$TMPDEV/WBS.md"
     # shellcheck disable=SC2086
     run bash "$REPO/scripts/wbs.sh" update testproj $a

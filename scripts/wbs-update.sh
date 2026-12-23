@@ -192,6 +192,8 @@ source "$SCRIPT_DIR/lib/config.sh"
 source "$SCRIPT_DIR/lib/state.sh"
 # shellcheck source=lib/active.sh
 source "$SCRIPT_DIR/lib/active.sh"
+# shellcheck source=lib/issue-resolve.sh
+source "$SCRIPT_DIR/lib/issue-resolve.sh"   # issue_token_class (#884)
 # shellcheck source=/dev/null
 source "$SCRIPT_DIR/lib/trust.sh"
 # shellcheck source=lib/devdoc-repo.sh
@@ -235,7 +237,7 @@ devdoc_dir="$(expand_tilde "$(config_get_project_field "$project" devdoc_dir)")"
 [[ -n "$devdoc_dir" ]] || die "wbs update: devdoc_dir not configured for $project"
 trust_entry_check "wbs-update" "$project"
 # #884: step 21 is handed its issue as a full id; it replaces the slot's below.
-if [[ -n "$issue_arg" ]] && { ! _state_issue_id_ok "$issue_arg" || [[ ! -d "$devdoc_dir/$issue_arg" ]]; }; then
+if [[ -n "$issue_arg" ]] && { ! issue_token_class "$project" "$issue_arg" || [[ "$IRES_CLASS" != full || ! -d "$devdoc_dir/$issue_arg" ]]; }; then
   warn "wbs update: ignoring extra arg '$issue_arg'"
   issue_arg=""
 fi

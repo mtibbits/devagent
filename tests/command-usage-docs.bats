@@ -743,6 +743,23 @@ _slot_calls() {
     | grep -vE '(<project>|\$(project|PROJECT)"?) ("?\$ISSUE_ID|<Issue-N>|<issue>)' || true
 }
 
+# _tier_calls <file>...: every step-model.sh call as `<project> <step> …`, a call
+# that wraps onto a second line joined first.
+_tier_calls() {
+  local f
+  for f in "$@"; do
+    tr '\n' ' ' < "$f" | tr -s ' ' | grep -oE 'scripts/step-model\.sh" <project> [^ `]+( "\$ISSUE_DIR")?' || true
+  done
+}
+
+@test "#884 every model-tier lookup passes the issue's directory" {
+  # Without it, step-model.sh reads the slot's marker and judges the slot's issue.
+  local all
+  all="$(_tier_calls "$C"/*.md "$REPO"/skills/*/SKILL.md "$REPO"/docs/*dispatch-contract.md)"
+  [ "$(wc -l <<<"$all")" -eq 7 ] || { echo "$all" >&2; false; }
+  [ "$(grep -c ' "\$ISSUE_DIR"$' <<<"$all")" -eq 7 ] || { echo "$all" >&2; false; }
+}
+
 @test "#884 every per-issue helper call in the step commands names the issue" {
   local bad copy="$BATS_TEST_TMPDIR/preship.md"
   bad="$(_slot_calls "$C"/*.md "$REPO"/skills/*/SKILL.md)"

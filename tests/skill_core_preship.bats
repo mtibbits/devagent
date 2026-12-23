@@ -472,7 +472,7 @@ _has_all() {
 @test "#1241 the command resolves the tier by one step-model.sh call, whatever the mode" {
   # One call site: neither a delta dispatch nor its full fall-back resolves a second time.
   [ "$(grep -oF 'step-model.sh' "$CMD" | wc -l)" -eq 1 ]
-  grep -qF '`bash "${CLAUDE_PLUGIN_ROOT}/scripts/step-model.sh" <project> 17`' "$CMD"
+  grep -qF '`bash "${CLAUDE_PLUGIN_ROOT}/scripts/step-model.sh" <project> 17 "$ISSUE_DIR"`' "$CMD"
   _has_all '<INPUTS>' "$(_inputs_delta)" "This command resolves the tier once per run, whatever the mode; 5b's full fall-back reuses it."
 }
 

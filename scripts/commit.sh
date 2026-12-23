@@ -137,17 +137,11 @@ finish_step() {
 # yields an empty name and is also refused. Checked on work_dir, whose HEAD
 # IS the issue branch under a worktree too.
 branch="$(state_ctx_get "$project" branch "$issue_arg" 2>/dev/null || true)"
-# #240: an issue-keyed session (env pin / explicit arg) with no recorded
-# branch must die loudly, not fall through the empty-branch tolerance below —
-# that tolerance exists for legacy bare flows only.
-if [ -z "$branch" ] && { [ -n "${DEVAGENT_ACTIVE_ISSUE:-}" ] || [ -n "${2:-}" ]; }; then
-    die "no branch recorded for '$issue_arg' — run /devagent:branch first"
-fi
 # #316: an empty recorded branch with a COMPLETED branch step (8) is state
 # corruption — the branch step ran (a branch existed) but the recorded branch is
 # now gone. This is the resume-after-cleanup kill chain: cleanup GC'd the issue's
 # [context.<issue>] table but left it parked, so a later BARE resume (no pin, no
-# arg — which the #240 guard above does NOT cover) restored defaults (branch="").
+# arg — which the #240 guard below does NOT cover) restored defaults (branch="").
 # Without this, the empty-branch tolerance below would commit staged work onto
 # whatever HEAD is on (the base branch post-cleanup) and mark step 12 [x]. Gate
 # on the branch step being DONE ([x]) — not skipped ([-]) or pending ([ ]/[~]) —
@@ -157,6 +151,14 @@ if [ -z "$branch" ]; then
     if [ "$branch_step" = "x" ]; then
         die "branch step is complete but no branch is recorded for '$issue_arg' — state is incoherent (resume-after-cleanup? run /devagent:doctor). Restore the issue's branch ('/devagent:branch') before committing (#316)."
     fi
+fi
+# #240: an issue-keyed session (env pin / explicit arg) with no recorded
+# branch must die loudly, not fall through to the empty-branch tolerance —
+# that tolerance exists for legacy bare flows only. An arg that is the slot's
+# own issue is such a flow: a bare `next` names the issue it drives (#884).
+if [ -z "$branch" ] && { [ -n "${DEVAGENT_ACTIVE_ISSUE:-}" ] \
+        || { [ -n "${2:-}" ] && [ "$2" != "$(state_get "$project" active_issue 2>/dev/null || true)" ]; }; }; then
+    die "no branch recorded for '$issue_arg' — run /devagent:branch first"
 fi
 # #885: this step's row, found by NAME (numbers are positions a renumber moves);
 # resolved after the issue/branch guards (their messages win) and before any work,

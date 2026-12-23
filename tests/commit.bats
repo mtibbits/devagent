@@ -256,6 +256,42 @@ _set_baseline() {  # $1 = sha — REPLACE the existing (empty) key; sed-append
     assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 12 x commit
 }
 
+# _next_at_commit <branch-glyph>: the active block with commit next, the branch
+# row at <branch-glyph>, no branch recorded, and `next` run without an issue.
+_next_at_commit() {
+    devagent_state_set "$HOME/.claude/devagent/state/$TEST_PROJECT.toml" branch ""
+    sed -i -E '/^- \[ \] +12\. commit/,$!s/^- \[ \]/- [x]/' "$DEVDOC_DIR/Issue-1/checklist.md"
+    sed -i -E "s/^- \[.\]( +8\. branch)/- [$1]\1/" "$DEVDOC_DIR/Issue-1/checklist.md"
+    mkdir -p "$DEVDOC_DIR/templates"
+    printf '%s\n' '{{type}}: {{title}}' > "$DEVDOC_DIR/templates/commit_template.md"
+    run "$DEVAGENT_ROOT/scripts/next.sh" "$TEST_PROJECT" --through commit
+}
+
+@test "commit through a bare next: a skipped branch step keeps the empty-branch tolerance (#884)" {
+    # next hands commit the issue on a bare run too; it is the slot's own.
+    local before; before="$( cd "$SOURCE_DIR" && git rev-parse HEAD )"
+    _next_at_commit -
+    [ "$status" -eq 0 ] || { echo "$output" >&2; false; }
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 12 x commit
+    [ "$( cd "$SOURCE_DIR" && git rev-parse HEAD^ )" = "$before" ]
+}
+
+@test "commit through a bare next: an artifact-only issue with no branch is skipped (#884)" {
+    ( cd "$SOURCE_DIR" && git reset -q && rm -f a.txt )
+    devagent_state_set "$HOME/.claude/devagent/state/$TEST_PROJECT.toml" baseline_sha "$( cd "$SOURCE_DIR" && git rev-parse HEAD )"
+    _next_at_commit -
+    [ "$status" -eq 0 ] || { echo "$output" >&2; false; }
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 12 - commit
+}
+
+@test "commit through a bare next: a lost branch gets the #316 diagnosis (#884)" {
+    local before; before="$( cd "$SOURCE_DIR" && git rev-parse HEAD )"
+    _next_at_commit x
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"state is incoherent"* ]] || { echo "$output" >&2; false; }
+    [ "$( cd "$SOURCE_DIR" && git rev-parse HEAD )" = "$before" ]
+}
+
 @test "commit does NOT refuse a healthy recorded branch with the branch step done, bare flow (#316 regression)" {
     # Guard silence on the healthy axis: a NON-EMPTY recorded branch + branch
     # step [x] on the bare path must commit normally (the #316 guard fires only

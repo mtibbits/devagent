@@ -10,7 +10,7 @@ conversation".
 
    ```bash
    err="$(mktemp)"
-   tier="$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/step-model.sh" <project> 2 2>"$err")"; rc=$?
+   tier="$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/step-model.sh" <project> 2 "$ISSUE_DIR" 2>"$err")"; rc=$?
    prov="$(cat "$err")"; rm -f "$err"
    ```
    <!-- This fenced snippet is byte-pinned to the checking-class contract's by

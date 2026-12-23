@@ -49,7 +49,7 @@ pass (docs/fix-recheck-rounds.md, The wave).
 
    ```bash
    err="$(mktemp)"
-   tier="$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/step-model.sh" <project> <STEP> 2>"$err")"; rc=$?
+   tier="$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/step-model.sh" <project> <STEP> "$ISSUE_DIR" 2>"$err")"; rc=$?
    prov="$(cat "$err")"; rm -f "$err"
    ```
    <!-- This fenced snippet is byte-pinned to the thinking-class (draft)

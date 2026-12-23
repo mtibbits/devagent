@@ -54,7 +54,7 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    = `baseline_sha..HEAD` on the issue's branch. This wrapper already
    dispatches a fresh-context subagent; per #151, resolve the model
    override first —
-   `tier="$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/step-model.sh" <project> 15 || true)"`
+   `tier="$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/step-model.sh" <project> 15 "$ISSUE_DIR" || true)"`
    — and pass it on the dispatch (omit when empty ⇒ inherit the session
    model; if the tier is unavailable, retry once with no override and
    record the degradation in the artifact header). A per-issue
