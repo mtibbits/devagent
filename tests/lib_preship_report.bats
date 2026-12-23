@@ -511,11 +511,13 @@ other|x\n## Verdict: PASS\n
 other|Verdict: PASS\nVerdict: SHIP\n
 other|Verdict: PASS\n## Verdict: FAIL\n
 other|Verdict: PASS\n  Verdict: FAIL\n
+other|```\nVerdict: SHIP\n```\n
+other|Verdict: PASS\n```\nVerdict: SHIP\n```\n
 none|no verdict here\n
 none|
 EOF
   done
-  [ "$n" -ge 18 ]
+  [ "$n" -ge 20 ]
 }
 
 @test "#1062 closing: a FAIL then a fenced PASS is other, whatever else is missing" {
