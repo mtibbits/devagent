@@ -123,6 +123,7 @@ bats_require_minimum_version 1.5.0
 
 @test "#1241 mode full: verdict none" {
     _pvh pin                                       # a pass recorded with no verdict record
+    _report "$(_head)"
     _pvh record
     _fix src/fix.sh
     _moved

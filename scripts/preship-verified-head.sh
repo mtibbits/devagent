@@ -486,6 +486,25 @@ pin="${pin//$'\r'/}"
 [ "$pin" = "$head" ] \
     || die "preship-verified-head: HEAD moved during preship (${pin:0:7} → ${head:0:7}); nothing recorded"
 
+# #1062: this run's own preship.md must end with PASS. It judges the file, not the
+# verdict record: a PASS that `verdict` called unknown still records (#1240). Each
+# refusal is one line with no quote, backtick or $: the session passes it on as the
+# stuck reason inside double quotes.
+report="$issue_dir/preship.md"
+pin_report="$(_get preship_pin_report)"
+[ -n "$pin_report" ] \
+    || die "preship-verified-head: the pin does not say which preship.md it found (it was written by an older devagent); nothing recorded; run preship again"
+[ -f "$report" ] || die "preship-verified-head: no preship.md in $issue_dir; nothing recorded"
+report_sha="$(_preship_sha256 "$report" 2>/dev/null)" \
+    || die "preship-verified-head: cannot hash $report; nothing recorded"
+[ "$report_sha" != "$pin_report" ] \
+    || die "preship-verified-head: preship.md is unchanged since pin ran, so this run did not write it; nothing recorded; run preship again"
+parsed="$(preship_report_parse "$report" 2>/dev/null)" \
+    || die "preship-verified-head: could not parse $report; nothing recorded"
+closing="$(sed -n '/^closing /{s///p;q;}' <<<"$parsed")"
+[ "$closing" = pass ] \
+    || die "preship-verified-head: preship.md does not end with a PASS verdict; nothing recorded"
+
 state_ctx_set_many "$project" "$issue_arg" str verified_head "$head" str preship_pin_head "" str verified_by preship
 log_append "$issue_dir" preship "verified_head $head"
 echo "preship-verified-head: verified_head $head"

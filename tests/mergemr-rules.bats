@@ -401,6 +401,7 @@ EOF2
     devagent_state_set "$STATE" mr_url ""
     run "$DEVAGENT_ROOT/scripts/preship-verified-head.sh" pin "$TEST_PROJECT"
     [ "$status" -eq 0 ]
+    _pass_report
     run "$DEVAGENT_ROOT/scripts/preship-verified-head.sh" record "$TEST_PROJECT"
     [ "$status" -eq 0 ]
     ( cd "$SOURCE_DIR" && echo late > late.txt && git add late.txt && git commit -q -m late )
@@ -415,6 +416,7 @@ EOF2
 
 @test "#885 unverified: a commit pushed after ship is R11" {
     run "$DEVAGENT_ROOT/scripts/preship-verified-head.sh" pin "$TEST_PROJECT"
+    _pass_report
     run "$DEVAGENT_ROOT/scripts/preship-verified-head.sh" record "$TEST_PROJECT"
     [ "$status" -eq 0 ]
     _setb permissions.merge_mr false

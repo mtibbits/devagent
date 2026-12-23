@@ -284,10 +284,19 @@ _marker() { grep -E '^- [0-9-]+ [0-9:]+  sync: .* merged' "$CL" | sed -E 's/^- [
 
 _gitlab() { _set code_source.backend gitlab; }
 
-# _preship: the post-ship preship's two script calls around the verifier (preship.md).
+# _pass_report [<verdict line>]: what `record` needs of a run's preship.md (#1062): new
+# bytes on every call (the counter), ending in the verdict line. It has no sections, so
+# `verdict` would call it unknown.
+_pass_report() {
+    PASS_REPORTS=$((${PASS_REPORTS:-0} + 1))
+    printf 'report %s\n%s\n' "$PASS_REPORTS" "${1-Verdict: PASS}" > "$ISSUE_DIR/preship.md"
+}
+
+# _preship: the post-ship preship's two script calls around the report (preship.md).
 _preship() {
     run "$DEVAGENT_ROOT/scripts/preship-verified-head.sh" pin "$TEST_PROJECT"
     [ "$status" -eq 0 ]
+    _pass_report
     run "$DEVAGENT_ROOT/scripts/preship-verified-head.sh" record "$TEST_PROJECT"
     echo "$output" >&2
     [ "$status" -eq 0 ]
