@@ -27,8 +27,7 @@ to other contributors; one issue → one minimal change.
 
 ## Inputs
 
-- `$ISSUE_DIR`, `$NOTE`, and the line `answer-for-step.sh` printed for prune, if
-  any.
+- `$ISSUE_DIR`, `$NOTE`.
 - Reads: `<issue-dir>/imPlan.md` (Tasks + every triage section:
   `## Improvements` and each `## Improvements (round N)`).
 - Writes:
@@ -42,11 +41,11 @@ to other contributors; one issue → one minimal change.
 Decide before you edit: walk items 1 to 5 and mark, and edit nothing until
 every question is answered. The questions, their options and what each answer
 does are in `commands/prune.md`, `## Questions`; the calls are in
-`skills/next/references/operator-questions.md`. When the caller passed no line,
-first run
-`bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer-for-step.sh" <project> <issue> prune --blocking`
-yourself. A resumed run takes the note from its question's `Note:` line. Log the
-acted-on entry after the edit.
+`skills/next/references/operator-questions.md`. First run
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer-for-step.sh" <project> <issue> prune --blocking`.
+Exit 1 or 2: print its stderr and stop. A line is an answer to act on. A resumed
+run takes the note from its question's `Note:` line. Log the acted-on entry
+after the edit.
 
 1. **Re-read the issue.** What is the *single* stated goal? In the editing
    pass, write it verbatim at the top of the section you modify.

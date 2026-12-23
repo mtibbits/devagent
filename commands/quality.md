@@ -125,7 +125,7 @@ Ask with `hold.sh <project> <issue> --step quality` as the reference says.
 
     ## Impediment
 
-    Implement commits per task, so these are stray edits in <dir>.
+    Implement commits per task, so these are stray edits in <dir>. Also in this issue's diff: <files, or none>.
     Note: <the note, when there is one>
 
     ## Options
@@ -137,9 +137,7 @@ Ask with `hold.sh <project> <issue> --step quality` as the reference says.
 
     - <status line>
 
-One Evidence line for each line item 4 printed, as printed. After the line of a
-file that is also in the issue's diff add ` (also in this issue's diff)`; the
-match ignores that addition.
+One Evidence line for each line item 4 printed, as printed.
 
 - `leave-out`: log the acted-on entry and go on. It stands for the lines it
   lists; with a new line, ask again and list them all. Until the step ends, the
@@ -154,7 +152,7 @@ match ignores that addition.
 
     ## Impediment
 
-    Applying them widens the change beyond the issue. So far: <K> simplify findings applied, <S> standards findings applied.
+    Applying them widens the change beyond the issue. So far: <K> simplify findings applied, <S> standards findings applied. HEAD: <sha>.
     Note: <the note, when there is one>
 
     ## Options
@@ -164,13 +162,12 @@ match ignores that addition.
 
     ## Evidence
 
-    - HEAD <sha>
     - <file>: <the change>
 
 One Evidence line for each finding. Each answer stands for the findings it
-lists, and the `HEAD` line is no finding. When HEAD is still that commit at the
-start of the resumed step, go to item 8 after acting, with the Impediment's
-counts plus what `apply` added; else run items 5 to 7 again.
+lists. When HEAD is still the Impediment's commit at the start of the resumed
+step, go to item 8 after acting, with the Impediment's counts plus what `apply`
+added; else run items 5 to 7 again.
 
 - `skip`: append each finding to `imPlan-potentialFutureEnhancements.md` (create
   it when it is absent) under a `## Source: Quality (<date>)` heading, as one

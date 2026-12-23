@@ -348,14 +348,12 @@ session that ends between the save and the new plan does not ask again.
   overwrite it with no question. Exit 1 in the first block, or with no such
   heading: ask "An existing plan" (`## Questions`). (Exception: an
   in-progress dispatch round sequence — Dispatch contract rule 4.)
-- Stop: `redraft.sh` exits other than 0, 1 or 3 there; its stderr is the
-  reason. Stop as operator-questions.md says.
-- Stop: a Workflow item stops on a script's exit; its stderr is the reason. A
-  trust or quarantine code is the first paragraph's, not this entry's. Stop as
+- Stop: a Workflow item, or `redraft.sh` in the entry above (any exit but 0, 1
+  and 3), stops on a script's exit; its stderr is the reason. A trust or
+  quarantine code is the first paragraph's, not this entry's. Stop as
   operator-questions.md says.
 - Stop: the active project cannot be inferred and `config.toml` has multiple
-  projects: name the project. There is nothing to mark, so only print. Stop as
-  operator-questions.md says.
+  projects: name the project. Stop as operator-questions.md says.
 
 ## Skipping policy
 

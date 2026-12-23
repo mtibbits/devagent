@@ -10,7 +10,7 @@ Created:     2026-12-01T14:00:00-05:00
 
 ## Impediment
 
-Implement commits per task, so these are stray edits in /work/toy.
+Implement commits per task, so these are stray edits in /work/toy. Also in this issue's diff: none.
 
 ## Options
 

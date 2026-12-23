@@ -10,7 +10,7 @@ Created:     2026-12-01T15:40:00-05:00
 
 ## Impediment
 
-Applying them widens the change beyond the issue. So far: 2 simplify findings applied, 1 standards findings applied.
+Applying them widens the change beyond the issue. So far: 2 simplify findings applied, 1 standards findings applied. HEAD: 4f5e6d7.
 
 ## Options
 
@@ -19,7 +19,6 @@ Applying them widens the change beyond the issue. So far: 2 simplify findings ap
 
 ## Evidence
 
-- HEAD 4f5e6d7
 - lib/parse.sh: replace its own integer check with the new is_int from src/sum.sh
 
 ## How to answer

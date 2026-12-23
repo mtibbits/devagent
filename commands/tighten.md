@@ -24,11 +24,6 @@ Questions, holds, answers and Stops follow
 before you ask, stop on a Stop entry, or act on an answer.
 
 1. Resolve `project`, `issue-dir`, `$NOTE`.
-
-   **Answer first (#1339).** Run
-   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer-for-step.sh" <project> <issue> tighten --blocking`.
-   Exit 1 or 2: print its stderr and stop. A line is an answer to act on, as
-   `## Questions` says: pass it to `core-tighten` in item 3.
 2. Verify `imPlan-potentialFutureEnhancements.md` exists (proves
    prune ran).
 3. Run the suite-schedule helper (#1265):
@@ -36,10 +31,10 @@ before you ask, stop on a Stop entry, or act on an answer.
    On a non-zero exit, print its stderr and STOP. When its stderr is not empty,
    log it verbatim with
    `bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" "$ISSUE_DIR" tighten "<stderr line>"`.
-   Then invoke `core-tighten` with `$ISSUE_DIR`, `$NOTE`, the printed value and
-   item 1's line, if any;
+   Then invoke `core-tighten` with `$ISSUE_DIR`, `$NOTE` and the printed value;
    on `final-head` it keeps whole-suite runs before step 14 out of the plan.
-   The skill decides, asks, acts and logs the acted-on entry.
+   The skill reads a recorded answer, decides, asks, acts and logs the
+   acted-on entry.
 4. The skill rewrites `imPlan.md` and logs via
    `scripts/checklist-log.sh`.
 5. **Copy the confirmed estimate onto the WBS leaf (#754).** `$ISSUE_ID` is

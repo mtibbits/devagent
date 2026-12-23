@@ -23,14 +23,9 @@ Questions, holds, answers and Stops follow
 before you ask, stop on a Stop entry, or act on an answer.
 
 1. Resolve `project`, `issue-dir`, `$NOTE`.
-
-   **Answer first (#1339).** Run
-   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer-for-step.sh" <project> <issue> prune --blocking`.
-   Exit 1 or 2: print its stderr and stop. A line is an answer to act on, as
-   `## Questions` says: pass it to `core-prune` in item 3.
 2. Verify `imPlan.md` exists with a triage section (`## Improvements` or `## Improvements (round N)`).
-3. Invoke `core-prune` with `$ISSUE_DIR`, `$NOTE` and item 1's line, if any. The
-   skill decides, asks, acts and logs the acted-on entry.
+3. Invoke `core-prune` with `$ISSUE_DIR` and `$NOTE`. The skill reads a recorded
+   answer, decides, asks, acts and logs the acted-on entry.
 4. The skill modifies `imPlan.md`, writes/appends
    `imPlan-potentialFutureEnhancements.md` (on the one-task skip path
    it creates the enhancements file empty and leaves `imPlan.md`

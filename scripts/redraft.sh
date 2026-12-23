@@ -268,14 +268,15 @@ R="$ROUND_RUNS"
 # re-draft followed it.
 _tripped() { [[ "$ROUND_LAST" == tripped ]] && ! (( ROUND_RESET && ! ROUND_REDRAFT )); }
 
-# _find <run> [-redraft]: over the saved plans of <run> under that name and any
+# _find <name>: over the saved plans imPlan-<name>.md, <name> a glob, under any
 # date, FOUND is the first that holds imPlan.md's bytes (empty when none does)
 # and ANY is 1 when there is one at all. The exact suffix: run1 never matches
 # run10, nor a -redraft sibling.
 _find() {
   local f
   FOUND="" ANY=0
-  for f in "$issue_dir/analysis/"[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-imPlan-run"$1${2-}".md; do
+  # shellcheck disable=SC2231  # <name> is a glob
+  for f in "$issue_dir/analysis/"[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-imPlan-$1.md; do
     [[ -f "$f" ]] || continue
     ANY=1
     if cmp -s -- "$f" "$plan"; then FOUND="$f"; return 0; fi
@@ -299,7 +300,7 @@ _copy_to() {
 _save() {
   local today
   today="$(date_tag)"
-  _find "$R"
+  _find "run$R"
   if [[ -n "$FOUND" ]]; then SAVED="$FOUND"; return 0; fi
   if (( ! ANY )); then
     SAVED="$issue_dir/analysis/$today-imPlan-run$R.md"
@@ -308,7 +309,7 @@ _save() {
   fi
   # The run's name holds other bytes, and stays as it is.
   (( $1 )) || _refuse saved-differs
-  _find "$R" -redraft
+  _find "run$R-redraft"
   if [[ -n "$FOUND" ]]; then SAVED="$FOUND"; return 0; fi
   (( ! ANY )) || _refuse saved-differs
   SAVED="$issue_dir/analysis/$today-imPlan-run$R-redraft.md"
@@ -324,9 +325,8 @@ if [[ "$mode" == save-replaced || "$mode" == blob ]]; then
     printf 'imPlan.md blob %s\n' "$hash"
     exit 0
   fi
-  for f in "$issue_dir/analysis/"[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-imPlan-replaced*.md; do
-    if [[ -f "$f" ]] && cmp -s -- "$f" "$plan"; then printf '%s\n' "$f"; exit 0; fi
-  done
+  _find 'replaced*'
+  if [[ -n "$FOUND" ]]; then printf '%s\n' "$FOUND"; exit 0; fi
   base="$issue_dir/analysis/$(date_tag)-imPlan-replaced"
   dest="$base.md" n=2
   while [[ -e "$dest" ]]; do dest="$base-$n.md"; n=$(( n + 1 )); done
@@ -346,8 +346,8 @@ if [[ "$mode" == saved ]]; then
     printf 'redraft.sh: imPlan.md is missing or empty\n' >&2
     exit 1
   fi
-  _find "$R"
-  if [[ -z "$FOUND" ]]; then _find "$R" -redraft; fi
+  _find "run$R"
+  if [[ -z "$FOUND" ]]; then _find "run$R-redraft"; fi
   match="$FOUND"
   if (( ROUND_REDRAFT )); then
     if [[ -n "$match" ]]; then printf '%s\n' "$match"; exit 0; fi

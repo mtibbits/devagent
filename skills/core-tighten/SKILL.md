@@ -24,8 +24,7 @@ After prune, the plan is minimal. Tighten makes it executable:
 
 ## Inputs
 
-- `$ISSUE_DIR`, `$NOTE`, and the line `answer-for-step.sh` printed for tighten,
-  if any.
+- `$ISSUE_DIR`, `$NOTE`.
 - Reads: full `<issue-dir>/imPlan.md`, scope evaluation, any
   `<issue-dir>/issue.md` clarifications.
 - Writes: modifies `<issue-dir>/imPlan.md` in place; may append a
@@ -38,18 +37,17 @@ After prune, the plan is minimal. Tighten makes it executable:
 
 ## Checklist
 
-Decide before you edit. First read the plan once for a dependency cycle, for a
+Decide before you edit. Read the plan once for a dependency cycle, for a
 success criterion with no task or a need for more than one round of
 restructuring, and for a task with no test plan, in that order, and edit
 nothing until every question is answered. The questions, their options and what
 each answer does are in `commands/tighten.md`, `## Questions`; the calls are in
-`skills/next/references/operator-questions.md`. When the caller passed no line,
-first run
-`bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer-for-step.sh" <project> <issue> tighten --blocking`
-yourself. The first answer is found again in its record after the second one,
-so the accepted lines of both are written once, in the editing pass. A resumed
-run takes the note from its question's `Note:` line. Log the acted-on entry
-after the edit.
+`skills/next/references/operator-questions.md`. First run
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer-for-step.sh" <project> <issue> tighten --blocking`.
+Exit 1 or 2: print its stderr and stop. A line is an answer to act on. The first
+answer is found again in its record after the second one, so the accepted lines
+of both are written once, in the editing pass. A resumed run takes the note
+from its question's `Note:` line. Log the acted-on entry after the edit.
 
 1. **Task ordering.** Are tasks listed in dependency order? Smallest
    first? Reorder if not. Number tasks 1..N after reordering.
