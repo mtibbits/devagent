@@ -31,15 +31,24 @@ teardown() { teardown_tmp_devagent_home; }
   echo "$BATS_TEST_TMPDIR" >"$SR_REC/t4"
 }
 
-@test "t5 earlier tests' scratch is released or kept" {
-  local t1 t2 t4
+@test "t5 a skipped test" {
+  echo x >"$BATS_TEST_TMPDIR/blob"
+  echo "$BATS_TEST_TMPDIR" >"$SR_REC/t5"
+  skip "a skipped test counts as passed"
+}
+
+@test "t6 earlier tests' scratch is released or kept" {
+  local t1 t2 t4 t5
   t1="$(cat "$SR_REC/t1")"; t2="$(cat "$SR_REC/t2")"; t4="$(cat "$SR_REC/t4")"
+  t5="$(cat "$SR_REC/t5")"
   if [ "${SR_MODE:-}" = keep ]; then
     [ -f "$t1/blob" ]
+    [ -f "$t5/blob" ]
   else
     [ ! -e "$t1" ]
     [ -f "$t2/blob" ]
     [ ! -e "$t4" ]
+    [ ! -e "$t5" ]
   fi
   touch "$SR_REC/checked"
 }

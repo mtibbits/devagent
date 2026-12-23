@@ -33,7 +33,9 @@ teardown_tmp_devagent_home() {
 # teardown statement failing after this call fails a test whose dir is gone.
 # Kept, too, when PATH reaches into it: bash may have hashed a command there that
 # bats itself runs after teardown (doctor-harness's shadow dirs hold an rm).
-# Never fails a teardown. The cd keeps the subshell's own cwd out of the dir.
+# Never fails a teardown, so a release that stops working is silent: only the nested
+# real-bats case in lib_bats_helpers.bats would show it. The cd (the subshell's own cwd
+# stays out of the dir) and the empty, missing and `..` checks are belt and braces.
 release_test_scratch() {
   [ "${BATS_TEST_COMPLETED:-}" = 1 ] || return 0
   [ -n "${BATS_TEMPDIR_CLEANUP:-}" ] || return 0

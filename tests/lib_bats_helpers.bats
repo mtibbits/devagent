@@ -34,11 +34,12 @@ _sr_root() {
 
 # _sr_run <completed> <cleanup> <run|-> <tmp> [env-args...]: the helper in a child;
 # a <run> of - unsets BATS_RUN_TMPDIR (the outer bats exports the real one). A caller
-# sets _sr_body to run another script after the existence check.
+# sets _sr_body to run another script after the existence check. rv comes first: env
+# reads no option after the first assignment.
 _sr_run() {
   local c="$1" k="$2" r="$3" t="$4" rv; shift 4
   if [ "$r" = - ]; then rv=(-u BATS_RUN_TMPDIR); else rv=(BATS_RUN_TMPDIR="$r"); fi
-  run env "$@" "${rv[@]}" BATS_TEST_COMPLETED="$c" BATS_TEMPDIR_CLEANUP="$k" \
+  run env "${rv[@]}" "$@" BATS_TEST_COMPLETED="$c" BATS_TEMPDIR_CLEANUP="$k" \
     BATS_TEST_TMPDIR="$t" bash -c "$_SR_CHILD${_sr_body:-release_test_scratch}" _ "$PLUGIN_ROOT/tests/lib/bats-helpers.bash"
 }
 
@@ -82,6 +83,14 @@ _sr_run() {
   [ "$status" -eq 0 ]; [ -f "$R/test/7/f" ]
 }
 
+@test "release_test_scratch keeps a scratch dir that is itself on PATH, not one whose sibling is (#1275)" {
+  _sr_root
+  _sr_run 1 1 "$R" "$R/test/7" PATH="$R/test/7:$PATH"
+  [ "$status" -eq 0 ]; [ -f "$R/test/7/f" ]
+  _sr_run 1 1 "$R" "$R/test/7" PATH="$R/test/70:$R/test/70/bin:$PATH"   # a name prefix only
+  [ "$status" -eq 0 ]; [ ! -e "$R/test/7" ]
+}
+
 @test "release_test_scratch never fails a teardown (#1275)" {
   _sr_root
   local bin; bin="$(mktemp -d "$BATS_TEST_TMPDIR/bin.XXXXXX")"
@@ -101,7 +110,8 @@ _sr_run() {
   [[ "$output" =~ (^|$'\n')"not ok 2 " ]]
   [[ "$output" =~ (^|$'\n')"ok 3 " ]]
   [[ "$output" =~ (^|$'\n')"ok 4 " ]]
-  [[ "$output" =~ (^|$'\n')"ok 5 " ]]
+  [[ "$output" =~ (^|$'\n')"ok 5 "[^$'\n']*"# skip" ]]
+  [[ "$output" =~ (^|$'\n')"ok 6 " ]]
   [ -f "$rec/checked" ]
   # --no-tempdir-cleanup keeps every test's scratch: t1's dir survives.
   rm -f "$rec/checked"
@@ -109,7 +119,7 @@ _sr_run() {
   echo "$output"
   [[ "$output" =~ (^|$'\n')"ok 1 " ]]
   [[ "$output" =~ (^|$'\n')"not ok 2 " ]]
-  [[ "$output" =~ (^|$'\n')"ok 5 " ]]
+  [[ "$output" =~ (^|$'\n')"ok 6 " ]]
   [ -f "$rec/checked" ]
 }
 

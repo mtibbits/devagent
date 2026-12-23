@@ -124,11 +124,13 @@ has_beat_pid() { [ -n "$(beat_pid)" ]; }
 # is the slot's (its cmdline names suite-slot.sh), then stop it with TERM, whose
 # trap ends its sleep; teardown's kill -9 would leave that sleep running.
 stop_orphan_beat() {
-  local b
+  local b cmd
   b="$(beat_pid)"
   [ -n "$b" ]
   alive "$b"
-  tr '\0' ' ' <"/proc/$b/cmdline" | grep -q 'suite-slot\.sh'
+  if [ -r "/proc/$b/cmdline" ]; then cmd="$(tr '\0' ' ' <"/proc/$b/cmdline")"
+  else cmd="$(ps -o args= -p "$b")"; fi   # a host without /proc
+  [[ "$cmd" == *suite-slot.sh* ]]
   kill -TERM "$b"
   wait_for 3 eval '! alive '"$b"
 }

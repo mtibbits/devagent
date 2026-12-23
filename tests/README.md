@@ -83,7 +83,8 @@ a new file inherits:
 - A nested `bats` inside a test stays serial (bats does not export its job count).
 - A test stops every harness process it starts (a probe, a holder, a fixture
   server) in its own teardown, after its assertions, by PID or by a process group
-  it created. A product-started process is never killed silently (#1275).
+  it created. A product-started process that the product should have ended gets a
+  failing assertion or a filed bug, never a silent kill (#1275).
 - `teardown_tmp_devagent_home` removes the `$BATS_TEST_TMPDIR` of a test whose
   body passed, a skipped test's too (#1275). It keeps the dir when the body
   failed, under `--no-tempdir-cleanup`, when removing `DA_HOME` failed, and when
@@ -454,7 +455,9 @@ The memory per worker is the slope between these two single runs,
   (bats removing its run dir as it exits), and its `peak` and `anon` are that
   span's largest `tree` and `anon`. (Until #1275 the rule was "up to the last
   sample whose `file` is above 500 MB", which selects nothing once a passing
-  test's scratch is released at its teardown.) The
+  test's scratch is released at its teardown. The new rule holds only while that
+  last removal is the largest single fall: 313 MB or more in every #1275 run, but
+  less if more scratch is released earlier. Check it on the series first.) The
   pytest leg, which does not take `DEVAGENT_SUITE_JOBS`, holds the whole run's
   `anon` peak, so the bats-leg slope is the one that measures a worker.
 
@@ -650,10 +653,11 @@ released test's scratch can come and go between samples.
 | Heavy files (anon) | Ruled out | Heavy by design (`lib_active.bats`, `plugin-validate.bats`, `suite-timing.bats`); the bats leg's `anon` stays about 100-220 MB. |
 | pytest | Ruled out | The pytest leg is never the run's peak, before or after (native after: 287 vs 780 MB). `test_chars.py` alone is ~290 MB of one derivation. |
 
-**The cut:** `teardown_tmp_devagent_home` (117 test files call it) releases the
+**The cut:** `teardown_tmp_devagent_home` (117 test files called it at 8f51cc9) releases the
 test's scratch as its teardown ends (Parallel execution states when it keeps it).
-No test changes what it asserts; nothing in `scripts/run-suite.sh` changes, so other
-projects' suites are unaffected.
+No test drops or weakens an assertion, and two `suite-slot.bats` tests gain a
+liveness check; nothing in `scripts/run-suite.sh` changes, so other projects' suites
+are unaffected.
 
 **Native (skullforge, cgroup, whole `run-suite.sh` runs):**
 
@@ -665,11 +669,11 @@ projects' suites are unaffected.
 | after, 6 jobs | 834.5 | 564.5 | 413.4 | 1660 |
 
 Mean peak 1623.5 → 816.1 MB (0.50 of B). Walls are context only: the after side
-ran beside other sessions' suites. Per file, covered scratch fell 909.2 → 397.0 MB;
+ran beside other sessions' suites. Per file, covered scratch fell 909.2 → 396.1 MB;
 most of what remains is in files whose stubs sit on `PATH` inside the scratch
 (`sow-release.bats` 119.4 MB, kept by design).
 
-**WSL on a Windows laptop (jobs 6, one campaign interleaved B, after, B, after, one
+**WSL on a Windows laptop (jobs 3, one campaign interleaved B, after, B, after, one
 controlled host state):**
 
 | run | inside-Linux tree peak MB | `vmmemWSL` peak MB | share MB | wall s |
@@ -683,7 +687,9 @@ Linux: mean tree peak 2025.6 → 1142.3 MB (0.56 of B; target ≤ 2/3). Windows:
 share (peak minus the 1780 MB idle VM) fell 1467 → 665 MB in means, more than the
 spread S = 520 MB, so the fall is shown. A probe first confirmed that a lower Linux
 peak lowers `vmmemWSL`: 800 MB of files kept vs deleted moved the peak by 746 MB.
-Median wall 3132 → 3140 s (+0.2%).
+Median wall 3132 → 3140 s (+0.2%). B1 is the second of two B1 runs, both voided by a
+bug in the campaign's runner; the first (1990.8 MB tree, 1368 MB share) gives the same
+verdicts.
 
 **Git Bash (the tagged set, 47 files, jobs 2):** wall 7253 → 6986 s; the run's
 peak working set 334 → 371 MB. Reported with no target: each tagged file is its own
