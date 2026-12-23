@@ -38,10 +38,13 @@ teardown() { teardown_tmp_devagent_home; }
     '`Note: <note>`' 'does not ask to be skipped'
 }
 
+# _stuck_lines: the rule's two checklist-stuck.sh lines, the unattended Stop first.
+_stuck_lines() { _section "$OQF" "$RULE" | grep -E '^ +bash .*checklist-stuck\.sh' | sed -E 's/^ +//'; }
+
 @test "#1339 the reference's two checklist-stuck lines run as written" {
   local lines first second
   _toy
-  lines="$(_section "$OQF" "$RULE" | grep -E '^ +bash .*checklist-stuck\.sh' | sed -E 's/^ +//')"
+  lines="$(_stuck_lines)"
   [ "$(grep -c . <<< "$lines")" -eq 2 ] || { echo "lines: $lines" >&2; return 1; }
   lines="${lines//<step>/prune}"; lines="${lines//<project>/toy}"
   first="$(sed -n 1p <<< "$lines")"; second="$(sed -n 2p <<< "$lines")"
@@ -96,7 +99,7 @@ _q_rows() {
 # _q_doc <step> <marker> <file>: the documented question block, written to <file>.
 _q_doc() { _block "$R/commands/$1.md" "$2" > "$3"; }
 
-@test "#1339 each documented question has its options, the first recommended" {
+@test "#1339 each documented question has its options, the first recommended, and its Evidence line" {
   local row step marker ids ev got f="$BATS_TEST_TMPDIR/q.md" n=0
   while IFS='|' read -r step marker ids ev; do
     n=$((n + 1))
@@ -107,19 +110,12 @@ _q_doc() { _block "$R/commands/$1.md" "$2" > "$3"; }
     grep -qE "^- \`${ids%% *}\` \(recommended\) " "$f" || { echo "$step, $marker: the first is not recommended" >&2; return 1; }
     run _validate "$f" "$step"
     [ "$status" -eq 0 ] || { echo "$step, $marker: rc=$status out=$output" >&2; return 1; }
+    _section "$f" '## Evidence' | grep -qxF -- "$ev" \
+      || { echo "$step, $marker: no Evidence line '$ev'" >&2; return 1; }
   done < <(_q_rows)
   # Issue #1339's table: eight questions.
   [ "$n" -eq 8 ]
   [ "${#_Q[@]}" -eq 8 ]
-}
-
-@test "#1339 each question's Evidence line format is documented" {
-  local row step marker ids ev f="$BATS_TEST_TMPDIR/q.md"
-  while IFS='|' read -r step marker ids ev; do
-    _q_doc "$step" "$marker" "$f"
-    _section "$f" '## Evidence' | grep -qxF -- "$ev" \
-      || { echo "$step, $marker: no Evidence line '$ev'" >&2; return 1; }
-  done < <(_q_rows)
 }
 
 # _at <step>: project toy on a standard checklist with <step> current.
@@ -148,7 +144,7 @@ _door() { run "$S/answer-for-step.sh" toy Issue-7 "$1" --blocking; }
 # `stop` then marks the step, and unstuck lets the step ask again.
 _cycle() {
   local step="$1" s marker ids ev id f="$BATS_TEST_TMPDIR/q.md" rec line n=0
-  line="$(_section "$OQF" "$RULE" | grep -E '^ +bash .*checklist-stuck\.sh' | sed -E 's/^ +//' | sed -n 2p)"
+  line="$(_stuck_lines | sed -n 2p)"
   line="${line//<step>/$step}"; line="${line//<project>/toy}"; line="${line//<NN>/01}"
   export CLAUDE_PLUGIN_ROOT="$R"
   while IFS='|' read -r s marker ids ev; do
@@ -181,14 +177,14 @@ _cycle() {
         [ "$status" -eq 0 ] || { echo "$step asks again: rc=$status $output" >&2; return 1; }
       fi
     done
-    # Interactive: the open record, and nothing held.
-    _at "$step"
-    run "$S/hold.sh" toy Issue-7 --step "$step" --reason "r" --question-file "$f"
-    [ "$status" -eq 3 ]
-    [ "$output" = "$D/questions/01-$step.md" ]
-    [ ! -e "$D/STUCK" ]
   done < <(_q_rows "$step")
   [ "$n" -gt 0 ] || { echo "no question of $step in _Q" >&2; return 1; }
+  # Interactive: the open record, and nothing held. Once a step, with its last question.
+  _at "$step"
+  run "$S/hold.sh" toy Issue-7 --step "$step" --reason "r" --question-file "$f"
+  [ "$status" -eq 3 ]
+  [ "$output" = "$D/questions/01-$step.md" ]
+  [ ! -e "$D/STUCK" ]
 }
 
 @test "#1339 draft's question is held, answered, returned until logged, and stop marks the step" { _cycle draft; }

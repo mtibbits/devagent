@@ -88,12 +88,9 @@ teardown() { teardown_tmp_devagent_home; }
   [[ "$output" == *"--name needs a step name"* ]]
 }
 
-# _dir_snap: every path under the issue directory, then each file's checksum.
-_dir_snap() { find "$ISSUE_DIR" | sort; find "$ISSUE_DIR" -type f -exec sha256sum {} + | sort; }
-
 @test "#1339 --unattended-only without the marker writes nothing and exits 0" {
   local before
-  before="$(_dir_snap)"
+  before="$(DEVDOC="$ISSUE_DIR" _snap)"
   run env -u DEVAGENT_UNATTENDED "$PLUGIN_ROOT/scripts/checklist-stuck.sh" --unattended-only --name prune "$ISSUE_DIR" "why"
   [ "$status" -eq 0 ]
   [ -z "$output" ]
@@ -101,14 +98,14 @@ _dir_snap() { find "$ISSUE_DIR" | sort; find "$ISSUE_DIR" -type f -exec sha256su
   DEVAGENT_UNATTENDED="" run "$PLUGIN_ROOT/scripts/checklist-stuck.sh" --name prune --unattended-only "$ISSUE_DIR" "why"
   [ "$status" -eq 0 ]
   [ -z "$output" ]
-  [ "$(_dir_snap)" = "$before" ]
+  [ "$(DEVDOC="$ISSUE_DIR" _snap)" = "$before" ]
   # No checklist: still nothing to mark, still exit 0.
   rm "$ISSUE_DIR/checklist.md"
-  before="$(_dir_snap)"
+  before="$(DEVDOC="$ISSUE_DIR" _snap)"
   run env -u DEVAGENT_UNATTENDED "$PLUGIN_ROOT/scripts/checklist-stuck.sh" --unattended-only "$ISSUE_DIR" "why"
   [ "$status" -eq 0 ]
   [ -z "$output" ]
-  [ "$(_dir_snap)" = "$before" ]
+  [ "$(DEVDOC="$ISSUE_DIR" _snap)" = "$before" ]
 }
 
 @test "#1339 --unattended-only with the marker marks the named step" {
@@ -123,7 +120,7 @@ _dir_snap() { find "$ISSUE_DIR" | sort; find "$ISSUE_DIR" -type f -exec sha256su
 
 @test "#1339 --unattended-only keeps the argument errors" {
   local before m
-  before="$(_dir_snap)"
+  before="$(DEVDOC="$ISSUE_DIR" _snap)"
   for m in "" 1; do
     DEVAGENT_UNATTENDED="$m" run "$PLUGIN_ROOT/scripts/checklist-stuck.sh" --unattended-only --unattended-only "$ISSUE_DIR" "why"
     [ "$status" -eq 2 ] || { echo "twice, marker '$m': $status" >&2; return 1; }
@@ -135,7 +132,7 @@ _dir_snap() { find "$ISSUE_DIR" | sort; find "$ISSUE_DIR" -type f -exec sha256su
     [ "$status" -eq 2 ] || { echo "no reason, marker '$m': $status" >&2; return 1; }
     [[ "$output" == usage:* ]]
   done
-  [ "$(_dir_snap)" = "$before" ]
+  [ "$(DEVDOC="$ISSUE_DIR" _snap)" = "$before" ]
 }
 
 @test "#1339 --unattended-only leaves an operator question alone" {

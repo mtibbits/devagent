@@ -82,12 +82,14 @@ _converted() {
   [ -z "$output" ]
 }
 
-# _tree_with <section body>: a copy of the prompts plus one converted command.
+# _tree_with <section body>: a copy of the prompts, made once per test, plus one
+# converted command.
 _tree_with() {
   T="$BATS_TEST_TMPDIR/t"
-  rm -rf "$T"
-  mkdir -p "$T"
-  cp -r "$PLUGIN_ROOT/commands" "$PLUGIN_ROOT/skills" "$T/"
+  if [ ! -d "$T" ]; then
+    mkdir -p "$T"
+    cp -r "$PLUGIN_ROOT/commands" "$PLUGIN_ROOT/skills" "$T/"
+  fi
   printf '# x\n\n## Halt and ask if\n\n%s\n\n## Skipping policy\n\nNever.\n' "$1" > "$T/commands/zz-probe.md"
 }
 
