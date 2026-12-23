@@ -4,7 +4,10 @@ time and overhead joined with milestones.sh's dated events, per (project, issue)
 in one versioned, deterministic JSON file the portfolio reads. Since
 actuals_version 1.1 (#1281) each issue row's time also has `kinds` (busy seconds
 per cost-report --time kind, main/subagents) and its tokens `by_model` (weighted
-tokens per raw row's model); overhead and unassigned rows are unchanged.
+tokens per raw row's model); overhead and unassigned rows are unchanged. Since
+actuals_version 1.2 (#1343) an issue row's time also has `spans` (when it was
+busy and when it waited for the operator, per machine), and a milestone row
+keeps `step` and `revision`.
 
     actuals.py preflight [--archive DIR] [--project P] [--out PATH | --stdout] [--if-stale]
     actuals.py build     [--archive DIR] [--project P] [--out PATH | --stdout]
@@ -43,9 +46,11 @@ import argparse
 import importlib.util
 import json
 import os
+import re
+import socket
 import sys
 from collections.abc import Mapping
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 LIB = Path(__file__).resolve().parent
@@ -72,6 +77,8 @@ pf = at._lib("_archive_portfolio", "portfolio.py")
 pc = pf.pc
 STAMP = pc.ACTUALS_STAMP_FORMAT
 NO_PAIR = (cr.NO_PROJECT, cr.NO_ISSUE)
+
+EPOCH = datetime(1970, 1, 1)
 
 ACTUALS_VERSION = pc.ACTUALS_READER
 
@@ -249,6 +256,25 @@ def _inputs(archive: Path | None, src: Sources, skipped: list):
     return live, dirs, aroot
 
 
+def _own_host() -> str:
+    """The name this machine's spans carry: the archiver's host_id, so live and archived sessions agree.
+
+    A refused table or host_id falls back to the default name; where the archiver refuses that
+    too, it writes no partition here to disagree with, so the name is only made safe.
+    """
+    try:
+        table = at.load_table(at.config_path()) or {}
+    except at.Refusal:
+        table = {}
+    for t in (table, {}):
+        try:
+            return at.host_id(t)
+        except at.Refusal:
+            pass
+    name = re.sub(r"[^A-Za-z0-9._-]+|\.\.+", "-", at.default_host_id(socket.gethostname(), at.OSRELEASE))
+    return name if at.HOST_ID.fullmatch(name) else "unknown"
+
+
 def _read(path: str | None) -> str:
     if not path:
         return ""
@@ -282,6 +308,16 @@ def _jsonl(text: str):
     return docs[0], rows
 
 
+def _event(r: dict) -> dict:
+    """A milestones row's kept keys. name, reason and mr are left out: a log line's name can be free text (#1343)."""
+    out = {"at": r["at"], "event": r["event"], "source": r["source"]}
+    if isinstance(r.get("step"), str):
+        out["step"] = r["step"]
+    if isinstance(r.get("revision"), int) and not isinstance(r["revision"], bool) and r["revision"] >= 0:
+        out["revision"] = r["revision"]
+    return out
+
+
 def milestones(env: Mapping, project: str | None, src: Sources):
     """({(project, issue): [event rows]}, {projects whose milestones source is missing}) from the manifest."""
     try:
@@ -313,8 +349,7 @@ def milestones(env: Mapping, project: str | None, src: Sources):
             detail = m.get("detail")
             src.add(m["source"], "missing", detail if isinstance(detail, str) else None, p)
         for r in rows:
-            events.setdefault((r["project"], r["issue"]), []).append(
-                {"at": r["at"], "event": r["event"], "source": r["source"]})
+            events.setdefault((r["project"], r["issue"]), []).append(_event(r))
     return events, failed
 
 
@@ -337,6 +372,30 @@ def _by_model(raw: list) -> dict:
     return {r["model"]: round(cr.weighted([r[c] for c in cr.RAW_CLASSES]), 2) for r in raw}
 
 
+def _utc(seconds: float) -> str:
+    """Epoch seconds, cut to the whole second, as YYYY-MM-DDTHH:MM:SSZ; OverflowError outside years 1-9999."""
+    return (EPOCH + timedelta(seconds=seconds // 1)).isoformat() + "Z"
+
+
+def _spans(by_host: dict) -> dict | None:
+    """collect()'s {host: (busy, waiting)} as {"busy": [...], "waiting": [...]}, one host's sessions joined (#1343).
+
+    None when nothing was measured. Both ends are cut to the second and nothing is merged after that, so the
+    busy spans still sum to the wall time within a second each. A time that is no UTC date costs its own span.
+    """
+    out: dict[str, list] = {"busy": [], "waiting": []}
+    for host, sides in by_host.items():
+        for kind, spans in zip(out, sides):
+            for start, end in cr.joined(spans):
+                try:
+                    out[kind].append({"host": host, "start": _utc(start), "end": _utc(end)})
+                except OverflowError:
+                    pass
+    for rows in out.values():
+        rows.sort(key=lambda s: (s["start"], s["end"], s["host"]))
+    return out if any(out.values()) else None
+
+
 def build_document(archive: Path | None, project: str | None, env: Mapping) -> dict:
     """The actuals document (see docs/portfolio-schema.md, "Actuals", for the slot shapes)."""
     src = Sources()
@@ -347,8 +406,10 @@ def build_document(archive: Path | None, project: str | None, env: Mapping) -> d
     times: dict = {}
     ov: dict = {}
     pair_sources: dict = {}
+    by_pair: dict = {}
     rows, sessions = cr.collect(live + adirs, None, hosts=hosts, sources=pair_sources, timing=rules,
-                                times=times, overhead=ov, skipped=skipped)
+                                times=times, overhead=ov, skipped=skipped,
+                                spans=by_pair, own_host=_own_host())
     pairs = cr.pair_objects(rows, sessions, pair_sources, times, rules)
     lines = cr.overhead_objects(ov)
     for path, message in skipped:
@@ -360,8 +421,11 @@ def build_document(archive: Path | None, project: str | None, env: Mapping) -> d
         key = (o["project"], o["issue"])
         if key == NO_PAIR:
             continue   # its calls are the overhead and unassigned rows
-        issues[key] = {"sessions": o["sources"],
-                       "time": {**{k: o[k] for k in TIME_KEYS}, "kinds": _kinds(o)},
+        time = {**{k: o[k] for k in TIME_KEYS}, "kinds": _kinds(o)}
+        spans = _spans(by_pair.get(key, {}))
+        if spans is not None:
+            time["spans"] = spans
+        issues[key] = {"sessions": o["sources"], "time": time,
                        "tokens": {**_tokens(o), "by_model": _by_model(o["raw"])}}
     for key in events:
         issues.setdefault(key, {"sessions": [], "time": None, "tokens": None})
@@ -389,7 +453,7 @@ def build_document(archive: Path | None, project: str | None, env: Mapping) -> d
         "projects": [{"project": n, "actuals": {"overhead": overhead.get(n)}} for n in sorted(names)],
         "unassigned": unassigned,
         "sources": src.sorted(),
-        "time_rule": rules.as_json(),
+        "time_rule": {**rules.as_json(), "waiting_min_s": cr.WAITING_MIN_S},
     }
 
 

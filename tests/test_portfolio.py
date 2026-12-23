@@ -2734,6 +2734,25 @@ def test_actuals_1_1_fields_copied_unchanged(tmp_path):
     assert _unavailable(doc) == []
     assert pf._self_check(doc) is None
     assert doc["schema_version"] == pf.SCHEMA_VERSION
+    # #1343: an older file is accepted as it is; nothing invents the newer keys.
+    assert "spans" not in row["time"] and "spans" not in _slots(doc)[("alpha", "Issue-1")]["time"]
+
+
+def test_actuals_1_2_fields_copied_unchanged(tmp_path):
+    """#1343: time.spans, and step and revision on a milestone row, reach the slot unchanged."""
+    _, projects = _multi(tmp_path)
+    row = _slot(10.0)
+    row["time"] = {**row["time"], "spans": {
+        "busy": [{"host": "h1", "start": "2026-11-02T14:02:11Z", "end": "2026-11-02T14:40:03Z"}], "waiting": []}}
+    row["milestones"] = [{"at": "2026-11-02T14:40", "event": "step_done", "source": "Issue-1/checklist.md:9",
+                          "step": "draft", "revision": 2}]
+    file_doc = _actuals(actuals_version="1.2")
+    file_doc["issues"][0]["actuals"] = row
+    path = _write_actuals(tmp_path / "a" / "actuals.json", file_doc)
+    doc = pf.build_document(projects, GENERATED_AT, path)
+    assert _slots(doc)[("alpha", "Issue-1")] == row
+    assert _unavailable(doc) == []
+    assert pf._self_check(doc) is None
 
 
 def test_actuals_1_0_file_gives_valid_portfolio_without_new_keys(tmp_path):
@@ -2764,7 +2783,7 @@ UNAVAILABLE_STATES = [
     ("torn", "unreadable", "actuals.json could not be read: "),
     ("null", "unusable", _UNUSABLE.format("not a JSON object")),
     ("major-2", "unusable", _UNUSABLE.format("actuals_version 2.0 is not major 1")),
-    ("newer-minor", "unusable", _UNUSABLE.format("actuals_version 1.2 is newer than this reader (1.1)")),
+    ("newer-minor", "unusable", _UNUSABLE.format("actuals_version 1.3 is newer than this reader (1.2)")),
     ("bad-slot", "unusable", _UNUSABLE.format("issues[1].actuals.tokens.total: expected number, got string")),
     ("one-project", "unusable", _UNUSABLE.format("inputs.project is 'alpha': a one-project document")),
     ("bad-sources", "unusable", _UNUSABLE.format("sources[0]: missing status")),
@@ -2801,7 +2820,7 @@ def _make_state(monkeypatch, state, target):
     bad = _actuals()
     bad["issues"][1]["actuals"]["tokens"]["total"] = "30"
     body = {"torn": '{"actuals_version": "1.0", ', "null": "null",
-            "major-2": _actuals(actuals_version="2.0"), "newer-minor": _actuals(actuals_version="1.2"),
+            "major-2": _actuals(actuals_version="2.0"), "newer-minor": _actuals(actuals_version="1.3"),
             "bad-slot": bad, "one-project": _actuals(inputs={"archive": None, "hosts": [], "project": "alpha"}),
             "bad-sources": _actuals(sources=[{"source": "archive", "project": None}]),
             "bad-hosts": _actuals(inputs={"archive": None, "hosts": "local", "project": None}),
