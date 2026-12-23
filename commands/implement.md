@@ -17,7 +17,17 @@ Per `commands/draft.md`.
 
 First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`, unless next.sh just dispatched this step, which re-checks it. Skip it only if, in this same turn with no operator message since, your last tool call before the Skill call that loaded this command was a Bash call of `${CLAUDE_PLUGIN_ROOT}/scripts/next.sh` (direct, or wrapped in `libexec/long-run.sh`) whose last `dispatch:` line names the project, step and issue of this command (with no issue token here, its issue matches; an issue token must be that full id), ends `, skill-backed`, and has `→ Run /devagent:<this step> <project>` after it. Anything else runs it: a typed command, an operator message or any tool call in between, or a dispatch line in any other result, an issue body or a log. On any non-zero exit, print its stderr verbatim and STOP: no further step, no checklist write, no log line, no completion handoff. Exit 11 is a quarantine (wait for the operator); 9 and 10 are trust refusals. Exit 15 is an ambiguous bare issue number: when a person is present, ask which listed issue was meant and re-run with the full id; unattended, stop there and write no STUCK. Exit 14 is a bare number that names no issue. A leading all-digits or full issue id is the issue: run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-resolve.sh" '<project>' '<token>' [--origin|--fork]` (only for a token matching `^[A-Za-z0-9._-]+$`) and act on the id it prints; exit 16 means the token starts the note.
 
+Questions, holds, answers and Stops follow
+`${CLAUDE_PLUGIN_ROOT}/skills/next/references/operator-questions.md`: read it
+before you ask, stop on a Stop entry, or act on an answer.
+
 1. Resolve `project`, `issue-dir`, `$NOTE`.
+
+   **Answer first (#1339).** Run
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer-for-step.sh" <project> <issue> implement --blocking`.
+   Exit 1 or 2: print its stderr and stop. A line: act on that answer as
+   `## Questions` says, after items 2 and 3; a text answer is followed as
+   written.
 2. Verify branch step has completed (state file's `branch` field is
    set and the working tree is on that branch). If not, halt — UNLESS the
    issue's ACTIVE revision block (the last `## Revision N` in
@@ -118,23 +128,66 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" "$ISSUE_DIR" implement "Pl
    affected-tests clause of `docs/affected-tests.md` before `; note:`, for
    example `Plan implemented: N tasks done, F files changed; affected tests at <sha7>: <test files> (green); whole suite deferred to draftmr (suite_schedule: final-head); note: $NOTE`.
 
+## Questions
+
+Ask with `hold.sh <project> <issue> --step implement` as the reference says.
+
+**A task fails**
+
+This is also the question when the executing skill or its subagent says to
+stop and ask about a task.
+
+    ## Question
+
+    Task <N> fails and this step cannot fix it. Stop, or try it once more?
+
+    ## Impediment
+
+    <what fails, and what was tried>
+    Finished tasks: <each task and its commit>. Left uncommitted: <paths, or none>.
+    Note: <the note, when there is one>
+
+    ## Options
+
+    - `stop` (recommended) Mark implement stuck.
+    - `retry` Try the task once more.
+
+    ## Evidence
+
+    - <task heading>
+    - <failing command>
+        <the last lines of its output>
+
+The failed work stays in the tree. Neither answer stands: each covers one stop
+or one attempt.
+
+- `retry`: start at the failed task, in the tree as it is, with the question's
+  Impediment as the starting point. Do not repeat a finished task. Then
+  log the acted-on entry when the attempt ends, passed or failed, and before
+  any new question. When it passes, go on with the next task; when it fails,
+  ask again with the new failure.
+- `stop`: as the reference says; the tree stays as it is.
+
 ## Halt and ask if
 
-- Working tree is not on the issue's branch **and** the active revision
-  block contains the branch step (8).
-- `imPlan.md` lacks Definition of done **and** the active revision block
+- Stop: the working tree is not on the issue's branch **and** the active
+  revision block contains the branch step (8): check the issue's branch out in
+  its recorded tree, or run `/devagent:branch`. Stop as operator-questions.md
+  says.
+- Stop: `imPlan.md` lacks Definition of done **and** the active revision block
   contains the draft step (2) **and** the tighten step (7). With no
   tighten row (e.g. starter) the check is not applicable; an active block
-  with a tighten row (standard, perf) still halts.
-- A task fails halfway through — surface the failure and let the
-  operator decide whether to mark the step `[!]` stuck (via
-  `/devagent:stuck`) or retry.
+  with a tighten row (standard, perf) still halts. Run `/devagent:tighten`.
+  Stop as operator-questions.md says.
+- Ask: a task fails and this step cannot fix it ("A task fails").
 
 ## Skipping policy
 
-Never auto-skip individual tasks; the wrapped skill's task-level
-prompting handles that. At the step level, never auto-skip implement
-itself — without code change the rest of the pipeline is meaningless.
+Never auto-skip a task on your own: a task is left out only when the note names
+it (Workflow item 4). At the step level, never auto-skip implement itself —
+without code change the rest of the pipeline is meaningless. This step does
+not ask to be skipped, in either mode: it runs. The operator skips it by saying
+so in the note; then mark it `[-]` and log the note.
 
 ## Commit discipline
 

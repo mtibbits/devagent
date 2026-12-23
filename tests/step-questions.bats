@@ -80,6 +80,7 @@ _Q=(
   'prune|**The note keeps an off-scope item**|keep defer|- <item>'
   'tighten|**The plan falls short**|stop continue|- criterion: <text>'
   'tighten|**A task has no test plan**|stop continue|- <task heading>'
+  'implement|**A task fails**|stop retry|- <failing command>'
 )
 
 # _q_rows [<step>]: the rows of _Q, or those of one step.
@@ -192,10 +193,13 @@ _cycle() {
 
 @test "#1339 tighten's questions are held, answered, returned until logged, and stop marks the step" { _cycle tighten; }
 
+@test "#1339 implement's question is held, answered, returned until logged, and stop marks the step" { _cycle implement; }
+
 # ---- the Skipping policy -------------------------------------------------------
 
 SKIP_FILES=(commands/draft.md commands/prune.md skills/core-prune/SKILL.md
-  commands/tighten.md skills/core-tighten/SKILL.md)
+  commands/tighten.md skills/core-tighten/SKILL.md
+  commands/implement.md)
 
 @test "#1339 no converted step asks to be skipped" {
   local f p
@@ -234,4 +238,17 @@ SKIP_FILES=(commands/draft.md commands/prune.md skills/core-prune/SKILL.md
   [ "$a" -lt "$t" ] && [ "$h" -lt "$t" ]
   _has "$R/commands/draft.md" 'redraft.sh" <project> <issue> --save-replaced' 'redraft.sh" <project> <issue> --blob' \
     'never overwrite an unsaved plan'
+}
+
+# ---- implement -----------------------------------------------------------------
+
+@test "#1339 implement logs retry before it asks again, and repeats no finished task" {
+  local q r
+  q="$(_section "$R/commands/implement.md" '## Questions' | _flat)"
+  r="${q#*- \`retry\`: }"; r="${r%%- \`stop\`: *}"
+  [ "$r" != "$q" ]
+  _in "retry" "$r" 'start at the failed task' 'Do not repeat a finished task' \
+    'log the acted-on entry when the attempt ends, passed or failed, and before any new question' \
+    'ask again with the new failure'
+  _in "Questions" "$q" 'the executing skill or its subagent says to stop and ask'
 }
