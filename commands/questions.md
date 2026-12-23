@@ -59,25 +59,30 @@ Exit `0`: ask it. Exit `4`: it is not to be asked now (`not asked: …`); relay
 that line and take the next one. Exit `3`: it cannot be read; say so and take
 the next one. Remember its `parked:` value for 5.
 
-Print a short block for a small screen: project, issue number (or capture) and
-title, step, how long it waited, then the impediment. Leave out the evidence
-unless the operator asks for it. The question's own lines start with `| `.
+The question's own lines start with `| `; leave that mark out when you show
+them. Leave out the evidence unless the operator asks for it.
 
 ## 3. Ask it
 
 **Two to four options** (`options:`): AskUserQuestion, one question in the
-dialog, `multiSelect` false.
+dialog, `multiSelect` false. The dialog must stand on its own: on a phone the
+operator may see nothing else, so do not count on a message printed before it.
 
-- `question`: `<project> <Issue-N>: ` or `<project> capture <slug>: `, then the
-  question's text, so that the dialog says which one it is by itself.
+- `question`: three parts, a blank line between them:
+  1. `<project> <Issue-N>: <title> (<step>, waited <waited>)`, or
+     `<project> capture <slug>: …` for a capture;
+  2. the impediment, word for word. When it is longer than about 300
+     characters, cut it at the end of a sentence, add `…`, and print the whole
+     of it as a message first;
+  3. the question's text, word for word.
 - `header`: the issue id, cut to 12 characters, or `capture`.
 - each option: `label` is the option id, with ` (recommended)` after the marked
   one; `description` is its text, with any `[grant: …]` tag.
 
-**One option, or more than four**: no dialog. Print each option's id and text,
-say which is recommended, ask the operator to type an option id or their own
-words, say that `skip` leaves it as it is and `stop` ends the walk, and end the
-turn.
+**One option, or more than four**: no dialog. Print the same three parts, then
+each option's id and text, say which is recommended, ask the operator to type an
+option id or their own words, say that `skip` leaves it as it is and `stop`
+ends the walk, and end the turn.
 
 If AskUserQuestion is not available, ask every question the second way.
 

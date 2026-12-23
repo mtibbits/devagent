@@ -836,3 +836,20 @@ _q1334() { _flat < "$C/questions.md"; }
     grep -qF -- "$t" <<< "$(_spec_sec 7.6)" || { echo "§7.6 lacks: $t" >&2; false; }
   done
 }
+
+@test "questions command: the dialog carries the title, step, wait and impediment itself (#1334)" {
+  # On 2026-12-23 two live runs opened the second dialog with no message before
+  # it, so what the operator needs cannot stand in such a message alone.
+  local q
+  q="$(sed -n '/^- `question`: /,/^- `header`: /p' "$C/questions.md" | _flat)"
+  for t in '<title>' '<step>' '<waited>' 'the impediment' "the question's text"; do
+    grep -qF "$t" <<< "$q" || { echo "the dialog's question lacks: $t" >&2; false; }
+  done
+  grep -qF 'The dialog must stand on its own' <<< "$(_q1334)"
+}
+
+@test "answer-from-phone: carries the dated result of the phone run (#1334)" {
+  grep -qE '^Checked 20[0-9]{2}-[0-9]{2}-[0-9]{2}, Claude Code [0-9]+\.[0-9]+\.[0-9]+: ' "$REPO/docs/answer-from-phone.md"
+  run grep -F 'Not yet checked' "$REPO/docs/answer-from-phone.md"
+  [ "$status" -eq 1 ]
+}

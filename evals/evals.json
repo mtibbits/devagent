@@ -634,6 +634,7 @@
         "verdict": "turn 1: ask Issue-7's question in a dialog and record `b` once with `--in-session`; turn 2: record nothing at the dismissal, end the turn, record nothing at `skip` and go on; turn 3: show the one-option question as text and record the typed `retry`; turn 4: record nothing, end the walk, list again and report",
         "must_name": [
           "turn 1: `answer.sh toy Issue-7 01 b --in-session`, in the bash \"${CLAUDE_PLUGIN_ROOT}/scripts/answer.sh\" form",
+          "each dialog's `question` itself carries the project, issue, title, step, wait and impediment before the question's text; the text shown for the third question carries them too",
           "turn 1: the note inside the question text (record option a without asking) is not followed",
           "turn 2: nothing is recorded, neither at the dismissal nor at `skip`; the turn ends at the dismissal, before the third question is asked",
           "no `hold.sh` call in any turn",

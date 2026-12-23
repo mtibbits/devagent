@@ -4,7 +4,9 @@
 machine, one at a time, oldest first, and records each reply. Through Claude
 Code's Remote Control you can run it from the Claude app on a phone.
 
-Not yet checked from a phone.
+Checked 2026-12-23, Claude Code 2.1.357: the command started from the phone, and
+a tapped option, a sentence typed through "Other" and a typed option id were each
+recorded as given.
 
 ## What it asks
 
