@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # scripts/branch.sh — workflow step 8. Compute prefix from branch_prefix_map,
 # baseline on default_baseline, optionally create a git worktree.
+# An issue with a recorded worktree is branched in that tree, never in source_dir (#944).
 set -euo pipefail
 
 DEVAGENT_ROOT="${DEVAGENT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
@@ -13,6 +14,8 @@ DEVAGENT_ROOT="${DEVAGENT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 # shellcheck source=lib/state.sh
 . "$DEVAGENT_ROOT/scripts/lib/state.sh"
 . "$DEVAGENT_ROOT/scripts/lib/active.sh"
+# shellcheck source=lib/worktree.sh
+. "$DEVAGENT_ROOT/scripts/lib/worktree.sh"
 # shellcheck source=lib/checklist.sh
 . "$DEVAGENT_ROOT/scripts/lib/checklist.sh"
 # shellcheck source=lib/log.sh
@@ -61,19 +64,54 @@ issue_dir="$(issue_context_dir "$project" "$issue_arg" 2>/dev/null || true)"
 # resolved before any work so a checklist without the row dies with nothing done.
 self_num="$(checklist_step_num_by_name "$issue_dir/checklist.md" branch)" || die "no step named 'branch' in $issue_dir/checklist.md"
 
-# #1076: a revision re-runs this step; check out the issue's recorded branch
-# instead of cutting a new one. Non-worktree path only: a recorded worktree_path
-# or use_worktree = true falls through unchanged (#944).
-reuse=false
+# _warn_markers_not_applied <re-cut prefix>: on a re-run the recorded branch is authoritative
+# (the open PR lives on it): per-issue markers that would have changed a first run are
+# warned about, not applied.
+_warn_markers_not_applied() {
+    local marker_ref marker_type marker_prefix
+    if [ -r "$issue_dir/.devagent-baseline" ]; then
+        marker_ref="$(tr -d '\n' < "$issue_dir/.devagent-baseline")"
+        warn ".devagent-baseline ('$marker_ref') is not applied on a re-run: keeping recorded branch '$recorded_branch' and its recorded baseline_sha (to re-cut from the marker, ${1}delete the branch and set [context.$issue_arg].branch = \"\" in $(state_path "$project"))"
+    fi
+    if [ -r "$issue_dir/.devagent-type" ]; then
+        marker_type="$(tr -d '\n' < "$issue_dir/.devagent-type")"
+        marker_prefix="$(config_get_project_field "$project" "branch_prefix_map.$marker_type" 2>/dev/null || true)"
+        if [ -n "$marker_prefix" ] && [ "$marker_prefix" != "${recorded_branch%%/*}" ]; then
+            warn ".devagent-type '$marker_type' maps to prefix '$marker_prefix', but the recorded branch '$recorded_branch' keeps its name"
+        fi
+    fi
+}
+
+# _finish_reused <branch> <where> [<type key value>...]: the end of every run that cuts no
+# branch. Writes the step pointer (and any extra state), marks the row, and exits 0.
+_finish_reused() {
+    local on="$1" where="$2"; shift 2
+    state_ctx_set_many "$project" "$issue_arg" "$@" \
+      str last_step      "$self_num" \
+      str last_step_name "branch"
+    checklist_mark_by_name "$issue_dir/checklist.md" branch x
+    log_append "$issue_dir" branch "reused $on ($where)${NOTE:+ — $NOTE}"
+    echo "$on"
+    checklist_print_next_hint "$issue_dir/checklist.md"
+    exit 0
+}
+
+# What the issue has recorded. This is the only read of worktree_path here, so every
+# decision below agrees on it: a record that is source_dir itself reads as none (#944).
 recorded_branch="$(state_ctx_get "$project" branch "$issue_arg")" \
     || die "cannot read [context.$issue_arg].branch (or worktree_path) from $(state_path "$project")"
 case "$recorded_branch" in null|'""') recorded_branch="" ;; esac
-if [ -n "$recorded_branch" ]; then
-    recorded_wt="$(state_ctx_get "$project" worktree_path "$issue_arg")" \
-        || die "cannot read [context.$issue_arg].branch (or worktree_path) from $(state_path "$project")"
-    case "$recorded_wt" in null|'""') recorded_wt="" ;; esac
+rc=0
+recorded_wt="$(worktree_recorded "$project" "$issue_arg")" || rc=$?
+[ "$rc" -le 1 ] || die "cannot read [context.$issue_arg].branch (or worktree_path) from $(state_path "$project")"
+
+# #1076: a revision re-runs this step; check out the issue's recorded branch
+# instead of cutting a new one. With a recorded worktree the block after this one
+# decides; use_worktree = true with none recorded falls through to a first run.
+reuse=false
+if [ -n "$recorded_branch" ] && [ -z "$recorded_wt" ]; then
     reuse_use_worktree="$(config_get_project_field "$project" use_worktree 2>/dev/null || echo false)"
-    if [ -z "$recorded_wt" ] && [ "$reuse_use_worktree" != "true" ]; then reuse=true; fi
+    [ "$reuse_use_worktree" = "true" ] || reuse=true
 fi
 if [ "$reuse" = true ]; then
     source_dir="$(config_get_project_field "$project" source_dir)"
@@ -87,19 +125,7 @@ if [ "$reuse" = true ]; then
     elif [ "$rc" -ne 0 ]; then
         die "could not check whether recorded branch '$recorded_branch' exists in $source_dir (git rev-parse exited $rc); refusing to guess — fix the repository and re-run"
     fi
-    # The recorded branch is authoritative (the open PR lives on it): per-issue
-    # markers that would have changed a first run are warned about, not applied.
-    if [ -r "$issue_dir/.devagent-baseline" ]; then
-        marker_ref="$(tr -d '\n' < "$issue_dir/.devagent-baseline")"
-        warn ".devagent-baseline ('$marker_ref') is not applied on a re-run: keeping recorded branch '$recorded_branch' and its recorded baseline_sha (to re-cut from the marker, delete the branch and set [context.$issue_arg].branch = \"\" in $(state_path "$project"))"
-    fi
-    if [ -r "$issue_dir/.devagent-type" ]; then
-        marker_type="$(tr -d '\n' < "$issue_dir/.devagent-type")"
-        marker_prefix="$(config_get_project_field "$project" "branch_prefix_map.$marker_type" 2>/dev/null || true)"
-        if [ -n "$marker_prefix" ] && [ "$marker_prefix" != "${recorded_branch%%/*}" ]; then
-            warn ".devagent-type '$marker_type' maps to prefix '$marker_prefix', but the recorded branch '$recorded_branch' keeps its name"
-        fi
-    fi
+    _warn_markers_not_applied ""
     # A refusal exits with git's code, via checkout_refused (#1075), before
     # anything is written or marked. --no-guess: never DWIM-recreate a vanished branch
     # from <remote>/<b>; --: a same-named path is not a pathspec; >&2: stdout
@@ -107,14 +133,49 @@ if [ "$reuse" = true ]; then
     # an ignored file the branch tracks (#1075).
     "$DEVAGENT_GIT" checkout --no-overwrite-ignore --no-guess "$recorded_branch" -- >&2 \
         || checkout_refused $?
-    state_ctx_set_many "$project" "$issue_arg" \
-      str last_step      "$self_num" \
-      str last_step_name "branch"
-    checklist_mark_by_name "$issue_dir/checklist.md" branch x
-    log_append "$issue_dir" branch "reused $recorded_branch (recorded)${NOTE:+ — $NOTE}"
-    echo "$recorded_branch"
-    checklist_print_next_hint "$issue_dir/checklist.md"
-    exit 0
+    _finish_reused "$recorded_branch" recorded
+fi
+
+# #944: with a recorded worktree, step 8 acts in that tree whatever use_worktree says, and
+# never falls back to source_dir. Each refusal below comes before anything is written.
+# _wt_decide <expected branch>: settle every case but a detached tree with no recorded
+# branch, which returns so that the branch is created further down.
+_wt_decide() {
+    local expected="$1" baseline_sha
+    if [ "$wt_head" = "$expected" ]; then
+        [ -z "$recorded_branch" ] || _warn_markers_not_applied "run git -C '$recorded_wt' checkout --detach, "
+        baseline_sha="$(state_ctx_get "$project" baseline_sha "$issue_arg" 2>/dev/null || true)"
+        case "$baseline_sha" in ''|null|'""')
+            warn "$wt_is on branch '$expected', but no baseline_sha is recorded and later steps need one; compute it with: bash $DEVAGENT_ROOT/scripts/rebaseline.sh $project $issue_arg" ;;
+        esac
+        _finish_reused "$expected" "recorded worktree $recorded_wt" str branch "$expected"
+    elif [ -n "$wt_head" ]; then
+        die "$wt_is on branch '$wt_head', not the issue branch '$expected'; refusing to switch it (#944) — if nothing else uses that tree, run: git -C '$recorded_wt' checkout ${recorded_branch:---detach}, then re-run"
+    elif [ -n "$recorded_branch" ]; then
+        die "$wt_is detached, but branch '$recorded_branch' is already recorded; refusing to cut a second one (#944) — run: git -C '$recorded_wt' checkout $recorded_branch (restore it first if it is gone: git -C '$recorded_wt' branch $recorded_branch <remote>/$recorded_branch), then re-run; or, to abandon its commits, delete the branch and set [context.$issue_arg].branch = \"\" in $(state_path "$project") (do not delete the key)"
+    fi
+}
+if [ -n "$recorded_wt" ]; then
+    wt_is="recorded worktree '$recorded_wt' for $issue_arg is"
+    source_dir="$(config_get_project_field "$project" source_dir)"
+    [ -n "$source_dir" ] || die "no source_dir configured for '$project'"
+    worktree_live "$source_dir" "$recorded_wt" \
+        || die "$wt_is not a live worktree or recognised clone of $project; refusing to branch in source_dir instead (#944) — $(worktree_dead_remedy "$project" "$issue_arg" "$recorded_wt")"
+    # The flag, not the user's status.showUntrackedFiles, decides what counts as dirty.
+    wt_dirty="$(worktree_git "$recorded_wt" status --porcelain --untracked-files=normal)" \
+        || die "could not read the state of recorded worktree '$recorded_wt' for $issue_arg (git status failed); refusing to guess"
+    [ -z "$wt_dirty" ] \
+        || die "recorded worktree '$recorded_wt' for $issue_arg has uncommitted or untracked files; refusing to branch over them (#944). They may be the operator's: do not delete or overwrite them. Commit or move them (git -C '$recorded_wt' status lists them), then re-run"
+    # The full ref, stripped by hand: --short prints heads/<b> when a tag shares the name.
+    rc=0
+    wt_head="$(worktree_git "$recorded_wt" symbolic-ref --quiet HEAD)" || rc=$?
+    case "$rc:$wt_head" in
+        0:refs/heads/?*) wt_head="${wt_head#refs/heads/}" ;;
+        1:)              wt_head="" ;;
+        *) die "could not read which branch recorded worktree '$recorded_wt' for $issue_arg is on (git symbolic-ref exited $rc); refusing to guess" ;;
+    esac
+    # A recorded branch settles it here: a revision needs no type or title marker.
+    [ -z "$recorded_branch" ] || _wt_decide "$recorded_branch"
 fi
 
 # Read issue type and title from marker files (written by /devagent:draft, step 2).
@@ -143,11 +204,12 @@ prefix="$(config_get_project_field "$project" "branch_prefix_map.$issue_type" 2>
 # only the worktree leaf, not the branch name. Non-fork is unchanged (Issue-42 → 42).
 branch_issue="$(printf '%s' "${issue_arg#Issue-}" | tr '[:upper:]' '[:lower:]')"
 branch="$prefix/$branch_issue-$slug"
+[ -z "$recorded_wt" ] || _wt_decide "$branch"
 # #536: baseline resolution now lives in scripts/lib/baseline.sh (shared with
 # spike.sh). Setter-globals, not `$(...)`: the resolver dies/warns and returns four
 # values. Assign back into the historical lowercase names so every downstream
 # reference below is untouched (behavior-preserving extraction).
-baseline_resolve "$project" "$issue_dir"
+baseline_resolve "$project" "$issue_dir" ${recorded_wt:+no-fallback}
 baseline="$BASELINE_REF"
 baseline_sha="$BASELINE_SHA"
 baseline_override="$BASELINE_OVERRIDE"
@@ -155,14 +217,19 @@ source_dir="$BASELINE_SOURCE_DIR"
 
 worktree_dir=""
 use_worktree="$(config_get_project_field "$project" use_worktree 2>/dev/null || echo false)"
-if [ "$use_worktree" = "true" ]; then
-    worktree_root="$(config_get_project_field "$project" worktree_root 2>/dev/null || echo "$source_dir-wt")"
-    # #332: leaf from the FULL issue arg (lowercased) so Issue-42 and
-    # Issue-Fork-42 get distinct worktrees (issue-42 vs issue-fork-42). The bare
-    # $issue_num strips "Fork-" and collapsed the twins onto one dir → the fork
-    # twin's `git worktree add` failed "already exists". Non-fork leaf is
-    # unchanged (Issue-42 → issue-42), so existing worktrees/state are intact.
-    worktree_dir="$worktree_root/$(printf '%s' "$issue_arg" | tr '[:upper:]' '[:lower:]')"
+if [ -n "$recorded_wt" ]; then
+    worktree_dir="$recorded_wt"
+    # A separate clone does not share source_dir's objects, and the baseline was just
+    # fetched there. This brings the commit over and moves no ref in the clone.
+    if ! worktree_git "$worktree_dir" cat-file -e "$baseline_sha^{commit}" 2>/dev/null; then
+        worktree_git "$worktree_dir" fetch --quiet --no-tags --no-write-fetch-head "$source_dir" "$baseline_sha" \
+            || die "the baseline commit $baseline_sha is not in the clone '$worktree_dir' and could not be fetched from $source_dir; run git -C '$worktree_dir' fetch, then re-run"
+    fi
+    worktree_git "$worktree_dir" checkout --no-overwrite-ignore -b "$branch" "$baseline_sha" \
+        || checkout_refused $?
+elif [ "$use_worktree" = "true" ]; then
+    worktree_dir="$(worktree_path_for "$project" "$issue_arg")" \
+        || die "no source_dir configured for '$project'"
     "$DEVAGENT_GIT" worktree add -b "$branch" "$worktree_dir" "$baseline_sha"
 else
     # --no-overwrite-ignore (#1075): refuse, never overwrite, an ignored file the baseline tracks.

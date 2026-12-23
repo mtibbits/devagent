@@ -98,7 +98,8 @@ REMOVE_RE="git -C '[^']*' worktree remove '[^']*'"
 
 @test "#944 worktree_recorded: absent, empty, quoted-empty and null are not recorded; a path is" {
     run worktree_recorded "$TEST_PROJECT" Issue-1
-    [ "$status" -eq 1 ] && [ -z "$output" ]
+    [ "$status" -eq 1 ]
+    [ -z "$output" ]
     local v
     cp "$STATE" "$DEVAGENT_TMP/state.clean"
     for v in '' '\"\"' null; do                       # as TOML basic-string bodies
@@ -142,9 +143,11 @@ REMOVE_RE="git -C '[^']*' worktree remove '[^']*'"
     [ "$status" -eq 0 ]
     [ "$output" = "$WT" ]                       # control: the top level answers for its own issue
     run worktree_recorded "$TEST_PROJECT" Issue-1
-    [ "$status" -eq 1 ] && [ -z "$output" ]
+    [ "$status" -eq 1 ]
+    [ -z "$output" ]
     run worktree_recorded "$TEST_PROJECT" ""
-    [ "$status" -eq 1 ] && [ -z "$output" ]
+    [ "$status" -eq 1 ]
+    [ -z "$output" ]
 }
 
 @test "#944 worktree_recorded: an unreadable state file is rc 2" {
@@ -158,10 +161,12 @@ REMOVE_RE="git -C '[^']*' worktree remove '[^']*'"
 @test "#944 worktree_live: a linked worktree is live, also through a symlink" {
     _mk_wt
     _live "$WT"
-    [ "$LIVE_RC" -eq 0 ] && [ "$WORKTREE_KIND" = linked ]
+    [ "$LIVE_RC" -eq 0 ]
+    [ "$WORKTREE_KIND" = linked ]
     ln -s "$WT" "$DEVAGENT_TMP/wtlink"
     _live "$DEVAGENT_TMP/wtlink"
-    [ "$LIVE_RC" -eq 0 ] && [ "$WORKTREE_KIND" = linked ]
+    [ "$LIVE_RC" -eq 0 ]
+    [ "$WORKTREE_KIND" = linked ]
 }
 
 @test "#944 worktree_live: an empty directory inside another repository is not live" {
@@ -170,22 +175,28 @@ REMOVE_RE="git -C '[^']*' worktree remove '[^']*'"
     # control: the check active_tree_resolve uses does pass there
     git -C "$DEVAGENT_TMP/outer/left" rev-parse --is-inside-work-tree
     _live "$DEVAGENT_TMP/outer/left"
-    [ "$LIVE_RC" -eq 1 ] && [ -z "$WORKTREE_KIND" ] && [ "$WORKTREE_WHY" = missing ]
+    [ "$LIVE_RC" -eq 1 ]
+    [ -z "$WORKTREE_KIND" ]
+    [ "$WORKTREE_WHY" = missing ]
 }
 
 @test "#944 worktree_live: missing, relative, subdirectory-of-a-worktree and unrelated-repository paths are not live" {
     _live "$WT"
-    [ "$LIVE_RC" -eq 1 ] && [ "$WORKTREE_WHY" = missing ]
+    [ "$LIVE_RC" -eq 1 ]
+    [ "$WORKTREE_WHY" = missing ]
     _mk_wt
     mkdir "$WT/sub"
     _live "$WT/sub"
-    [ "$LIVE_RC" -eq 1 ] && [ "$WORKTREE_WHY" = missing ]
+    [ "$LIVE_RC" -eq 1 ]
+    [ "$WORKTREE_WHY" = missing ]
     cd "$DEVAGENT_TMP"
     _live wt
-    [ "$LIVE_RC" -eq 1 ] && [ "$WORKTREE_WHY" = relative ]
+    [ "$LIVE_RC" -eq 1 ]
+    [ "$WORKTREE_WHY" = relative ]
     git init -q "$DEVAGENT_TMP/other"
     _live "$DEVAGENT_TMP/other"
-    [ "$LIVE_RC" -eq 1 ] && [ "$WORKTREE_WHY" = other ]
+    [ "$LIVE_RC" -eq 1 ]
+    [ "$WORKTREE_WHY" = other ]
 }
 
 # _both <clone> <accepted|refused>: active_guard_tree (from inside <clone>, about to measure
@@ -228,7 +239,8 @@ _both() {
     worktree_listed "$SOURCE_DIR" "$WT" || listed=$?
     [ "$GIT_DIR" = "$DEVAGENT_TMP/other/.git" ]     # the caller's own environment is left alone
     unset GIT_DIR GIT_WORK_TREE
-    [ "$LIVE_RC" -eq 0 ] && [ "$listed" -eq 0 ]
+    [ "$LIVE_RC" -eq 0 ]
+    [ "$listed" -eq 0 ]
 }
 
 @test "#944 a failing worktree list is rc 2, and not live" {
@@ -243,7 +255,8 @@ SH
     run worktree_listed "$SOURCE_DIR" "$WT"
     [ "$status" -eq 2 ]
     _live "$WT"
-    [ "$LIVE_RC" -eq 1 ] && [ "$WORKTREE_WHY" = unlistable ]
+    [ "$LIVE_RC" -eq 1 ]
+    [ "$WORKTREE_WHY" = unlistable ]
     _remedy
     [[ "$REMEDY" == *"git could not list the worktrees of '$SOURCE_DIR'"* ]]
     [[ "$REMEDY" != *"origin"* ]]
@@ -367,11 +380,13 @@ _clear_and_branch() {
     git -C "$WT" remote set-url origin https://user:s3cret@example.invalid/a/b
     git -C "$SOURCE_DIR" remote add origin https://example.invalid/acme/testproj.git
     _live "$WT"
-    [ "$LIVE_RC" -eq 1 ] && [ "$WORKTREE_WHY" = other ]
+    [ "$LIVE_RC" -eq 1 ]
+    [ "$WORKTREE_WHY" = other ]
     _remedy
     [[ "$REMEDY" != *"aside"* ]]
     [[ "$REMEDY" != *"worktree add"* ]]
-    [[ "$REMEDY" != *"s3cret"* ]] && [[ "$REMEDY" != *"example.invalid"* ]]
+    [[ "$REMEDY" != *"s3cret"* ]]
+    [[ "$REMEDY" != *"example.invalid"* ]]
     [[ "$REMEDY" == *"git -C '$WT' remote set-url origin <url>"* ]]
     git -C "$WT" remote set-url origin "$(git -C "$SOURCE_DIR" remote get-url origin)"
     _live "$WT"
@@ -391,5 +406,6 @@ _clear_and_branch() {
         worktree_dead_remedy "$2" Issue-1 "$3"' _ "$DEVAGENT_ROOT" "$TEST_PROJECT" "$WT"
     [ "$status" -eq 0 ]
     [[ "$output" == "clear the record: "* ]]
-    [[ "$output" != *"git -C ''"* ]] && [[ "$output" != *"worktree add"* ]]
+    [[ "$output" != *"git -C ''"* ]]
+    [[ "$output" != *"worktree add"* ]]
 }
