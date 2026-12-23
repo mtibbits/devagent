@@ -357,6 +357,17 @@ active_resolve_issue_src() {
   return "$rc"
 }
 
+# active_session_issue <project>: SETTER-GLOBAL SESSION_ISSUE, the issue a
+# command given none acts on (the pin, else the slot; empty when neither, with
+# no devdoc scan). The resolver's own globals stay local to this function.
+active_session_issue() {
+  # shellcheck disable=SC2034  # FROM and ERR are written by the resolver
+  local ACTIVE_RESOLVED_ISSUE ACTIVE_ISSUE_RESOLVED_FROM ACTIVE_ISSUE_RESOLVE_ERR
+  active_resolve_issue_try "$1" "" noscan || true
+  # shellcheck disable=SC2034  # consumed by callers, not here
+  SESSION_ISSUE="$ACTIVE_RESOLVED_ISSUE"
+}
+
 # active_resolve_issue <project> [arg]
 # Echo wrapper over the setter — keeps existing $(...) callers byte-compatible.
 active_resolve_issue() {

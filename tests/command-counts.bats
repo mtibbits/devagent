@@ -31,6 +31,14 @@ _counts() {
   done
 }
 
+@test "counts: next.sh given the issue makes dump 1 and get 1 at 2 and 10 projects (#884)" {
+  local n got
+  for n in 2 10; do
+    got="$(_counts next-issue "$n")"
+    [ "$got" = "cmd=next-issue projects=$n py=2 verbs=_toml:dump:1,_toml:get:1" ] || { echo "got: $got"; false; }
+  done
+}
+
 @test "counts: checklist-advance, -log, -mark and -stuck start no python3" {
   local c n got
   for c in checklist-advance checklist-log checklist-mark checklist-stuck; do

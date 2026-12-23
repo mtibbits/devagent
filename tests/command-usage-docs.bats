@@ -305,7 +305,7 @@ _spec_sec() {
   [ "$n" -eq 17 ]
 }
 
-# #1098 Task 10: the 31 covered command files + skills/ship and skills/next (33 issue slots).
+# #1098 Task 10: the 32 covered command files + skills/ship and skills/next (34 issue slots).
 COVERED_HINTS="analyze branch catchup cleanup comments commit depends history mergemr mergetoall milestones park resume revise switch document draft draftmr impact implement improve lessonslearned preship prune quality redmr research review scope spike tighten updatewbs"
 SCRIPT_DOCS="analyze branch catchup cleanup comments commit depends history mergemr mergetoall milestones park resume revise switch"
 

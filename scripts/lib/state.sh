@@ -412,6 +412,13 @@ state_list_parked() {
   _state_toml list-keys "$(state_path "$project")" parked 2>/dev/null || true
 }
 
+# Returns 0 iff [parked] names the issue, deliberately parked or displaced.
+state_is_parked() {
+  local project="$1" issue="$2"
+  state_exists "$project" || return 1
+  _state_toml get "$(state_path "$project")" "parked.${issue}" >/dev/null 2>&1
+}
+
 # #415: the [displaced] table marks a park that pull/resume created by DISPLACING
 # an in-flight issue (as opposed to a deliberate /devagent:park). Both are parked
 # (so resume/switch find them), but they diverge on re-pull: an operator-park is

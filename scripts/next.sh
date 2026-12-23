@@ -300,11 +300,9 @@ stuck_line() {
 }
 
 # _is_session_issue (#884): the issue passed in is the one a command given no
-# issue acts on: the pin, else the slot. Leaves that one in SESSION_ISSUE.
+# issue acts on. Leaves that one in SESSION_ISSUE.
 _is_session_issue() {
-  SESSION_ISSUE="${DEVAGENT_ACTIVE_ISSUE:-}"
-  [[ -n "$SESSION_ISSUE" ]] || SESSION_ISSUE="$(state_get "$project" active_issue 2>/dev/null || true)"
-  [[ "$SESSION_ISSUE" != null ]] || SESSION_ISSUE=""
+  active_session_issue "$project"
   [[ "$SESSION_ISSUE" == "$issue_arg" ]]
 }
 
@@ -312,7 +310,7 @@ _is_session_issue() {
 # that another session's pull or resume displaced is in [parked] too, with a
 # [displaced] entry beside it, and is not.
 _is_parked() {
-  state_list_parked "$project" | grep -qxF -- "$issue_arg" && ! state_is_displaced "$project" "$issue_arg"
+  state_is_parked "$project" "$issue_arg" && ! state_is_displaced "$project" "$issue_arg"
 }
 
 # stall_stop (#880): gate (b), "is this issue stuck anywhere?". Reads main's
@@ -405,7 +403,7 @@ trust_entry_check "next" "$project"
   [[ "$IRES_CLASS" != other || -z "${1:-}" ]] || not_an_issue "$1"
 issue_resolve_or_exit "next" "$project" "" "${1:-}" "${2:-}" dir strict
   local issue_arg="$IRES_ID"
-  shift $(( $# < 1 + IRES_TOOK_FLAG ? $# : 1 + IRES_TOOK_FLAG ))
+  (( $# == 0 )) || shift $(( 1 + IRES_TOOK_FLAG ))
   (( $# == 0 )) || not_an_issue "$1"
 quarantine_guard "next" "$project" "$issue_arg"
   # #572: refuse a wrong-scope chain BEFORE the pointer refresh below — a
@@ -441,22 +439,13 @@ quarantine_guard "next" "$project" "$issue_arg"
   # #240: session view — an env-pinned session's bare `next` drives ITS issue.
   # #884: an issue given as an argument is the issue for the whole call.
   local active issue_dir
-  if [[ -n "$issue_arg" ]]; then
-    active="$issue_arg"
-  elif [[ -n "${DEVAGENT_ACTIVE_ISSUE:-}" ]]; then
-    active="$(active_resolve_issue "$project" 2>/dev/null || true)"
-  else
-    active="$(state_get "$project" active_issue 2>/dev/null || true)"
-  fi
-  if [[ -z "$active" || "$active" == "null" ]]; then
-    die "No active issue for project '$project'"
-  fi
+  active_resolve_issue_try "$project" "$issue_arg" noscan \
+    || die "No active issue for project '$project'"
+  active="$ACTIVE_RESOLVED_ISSUE"
   # The entry guard and the read above are separate reads of the slot; when it
   # moved between them, the issue about to be driven has not been judged yet.
   [[ "$active" == "${QG_ISSUE:-}" ]] || dispatch_reguard "$project" "$active"
   issue_dir="$(issue_context_dir "$project" "$issue_arg")"
-  # #884: what every printed command carries, so that it still means this issue
-  # when it runs.
   issue_scope_words "$project" "$active"
   local scope="$IRES_SCOPE"
   local checklist="$issue_dir/checklist.md"
@@ -516,8 +505,9 @@ quarantine_guard "next" "$project" "$issue_arg"
     # #884: a session that still holds a parked issue's chain must not drive it
     # on. State decides, not the [P] row: a step that was running when the issue
     # was parked marks its own row over it, and a re-pull leaves the row behind.
-    # The session's own issue (its pin, else the slot) is never stopped here.
-    if [[ -n "$issue_arg" ]] && _is_parked && ! _is_session_issue; then
+    # The session's own issue (its pin, else the slot) is never stopped here; the
+    # pin is compared first, since that costs no state read.
+    if [[ -n "$issue_arg" && "$issue_arg" != "${DEVAGENT_ACTIVE_ISSUE:-}" ]] && _is_parked && ! _is_session_issue; then
       echo "$project/$active is parked. Run /devagent:resume $scope to continue it." >&2
       return 1
     fi
@@ -653,8 +643,8 @@ quarantine_guard "next" "$project" "$issue_arg"
       # #884: the step gets the issue this loop drives, or a slot that moved since
       # would send it to another one. An id no script reads back stays out.
       local step_rc=0
-      local -a step_args=("$project")
-      [[ "$scope" == "$project" ]] || step_args+=("$active")
+      local -a step_args
+      read -r -a step_args <<<"$scope"
       if (( chain_intends_continue == 1 )); then
         DEVAGENT_CHAIN_ACTIVE=1 NOTE="$note" "$script_path" "${step_args[@]}" || step_rc=$?
       else

@@ -9,6 +9,7 @@
 # Commands (each run from p1's main checkout, against DIR's scripts):
 #   next               bash DIR/scripts/next.sh p1              prints `→ Run /devagent:quality p1`,
 #                                                           then ` Issue-1` since #884
+#   next-issue         bash DIR/scripts/next.sh p1 Issue-1      the same, in the form #884 prints
 #   checklist-advance  checklist-advance.sh <issue-dir>         prints `now at step 11`
 #   checklist-log      checklist-log.sh <issue-dir> quality …   rc 0, the line is under `## Log`
 #   checklist-mark     checklist-mark.sh <issue-dir> 10 '~'    prints `step 10 → [~]`
@@ -96,7 +97,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-ALL_CMDS=(next checklist-advance checklist-log checklist-mark checklist-stuck where status
+ALL_CMDS=(next next-issue checklist-advance checklist-log checklist-mark checklist-stuck where status
           hook-sessionstart hook-git-guard hook-active-pointer-guard hook-commit-guard)
 if [ "$WHICH" = all ]; then
   CMDS=("${ALL_CMDS[@]}")
@@ -198,6 +199,7 @@ _argv() {
   STDIN=/dev/null
   case "$1" in
     next)              ARGV=(bash "$TREE/scripts/next.sh" p1) ;;
+    next-issue)        ARGV=(bash "$TREE/scripts/next.sh" p1 Issue-1) ;;
     checklist-advance) ARGV=(bash "$TREE/scripts/checklist-advance.sh" "$ISSUE") ;;
     checklist-log)     ARGV=(bash "$TREE/scripts/checklist-log.sh" "$ISSUE" quality "bench log line") ;;
     checklist-mark)    ARGV=(bash "$TREE/scripts/checklist-mark.sh" "$ISSUE" 10 '~') ;;
@@ -242,7 +244,7 @@ _run() {
 _verdict() {
   local ok=0
   case "$1" in
-    next)              [ "$RUN_RC" -eq 0 ] && [[ "$RUN_OUT" == *"→ Run /devagent:quality p1"* ]] && ok=1 ;;
+    next|next-issue)   [ "$RUN_RC" -eq 0 ] && [[ "$RUN_OUT" == *"→ Run /devagent:quality p1"* ]] && ok=1 ;;
     checklist-advance) [ "$RUN_RC" -eq 0 ] && [[ "$RUN_OUT" == *"now at step 11"* ]] && ok=1 ;;
     checklist-log)     [ "$RUN_RC" -eq 0 ] && awk '/^## Log/{f=1} f && /quality: bench log line$/{h=1} END{exit !h}' \
                            "$ISSUE/checklist.md" && ok=1 ;;

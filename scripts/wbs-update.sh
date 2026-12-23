@@ -110,9 +110,8 @@
 # (`<id> not found on <backend> <repo> (MR lookup)`). The tracker phase's
 # abort skips the MR phase.
 #
-# Plus: if the project's active_issue is set (or an issue is given as the
-# second positional: a full id with a directory under devdoc_dir, which then
-# stands in for active_issue, #884) and is not yet present in the WBS (a leaf is present when it spells the issue exactly, or when the
+# Plus: if the project's active_issue is set and is not yet present in
+# the WBS (a leaf is present when it spells the issue exactly, or when the
 # rule above (`same_issue`) reads both as the same source's same key, online
 # or --offline), append it under a synthetic "Unassigned" top-level node so
 # newly-pulled issues auto-appear. Its glyph goes through the same
@@ -120,7 +119,9 @@
 # signal it is written as `[ ]` with no status_src. An active issue that a
 # `<!-- wbs-exclude: ... -->` line names (by the same rule) is not added: one
 # `not added` line is printed instead, and update never warns about
-# exclusion lines (`wbs init --merge` does; #780).
+# exclusion lines (`wbs init --merge` does; #780). An issue given as the
+# second positional, a full id with a directory under devdoc_dir, stands in
+# for active_issue (#884).
 #
 # Reconciliation derives from the tracker and the checklist (the
 # authoritative sources), not from state.last_step. Safe to run any time,
@@ -261,14 +262,12 @@ parser="$PLUGIN_ROOT/scripts/lib/wbs-parser.py"
 tracker_lib="$PLUGIN_ROOT/scripts/lib/wbs-tracker.py"
 [[ -f "$tracker_lib" ]] || die "wbs-tracker.py not found at $tracker_lib"
 
-if [[ -n "$issue_arg" ]]; then
-  active_issue="$issue_arg"
-elif (( skip_state_slot == 1 )); then
+if (( skip_state_slot == 1 )); then
   # #749: the resolver in a subshell (an invalid pin dies there, as the
   # unflagged call's $(...) swallows it); a state-slot answer falls through to
   # the scan rung.
   active_issue="$(
-    active_resolve_issue_src "$project" || exit 0
+    active_resolve_issue_src "$project" "$issue_arg" || exit 0
     if [[ "$ACTIVE_ISSUE_RESOLVED_FROM" == state ]]; then
       active_scan_recent_incomplete "$project" || true
     else
@@ -276,7 +275,7 @@ elif (( skip_state_slot == 1 )); then
     fi
   )" 2>/dev/null || active_issue=""
 else
-  active_issue="$(active_resolve_issue "$project" 2>/dev/null || true)"
+  active_issue="$(active_resolve_issue "$project" "$issue_arg" 2>/dev/null || true)"
 fi
 if [[ "$active_issue" == "null" || "$active_issue" == '""' ]]; then
   active_issue=""
