@@ -1964,8 +1964,8 @@ resolution, left to right:
    and branch names only ever see full ids.
 3. Remaining tokens, joined with spaces, become `$NOTE`.
 
-Every issue slot follows rule 2: 31 command files plus `skills/ship`, 32
-slots, each hint spelling it `issue [--origin|--fork]`. The `checklist-*`
+Every issue slot follows rule 2: 32 command files plus `skills/ship` and
+`skills/next`, 34 slots, each hint spelling it `issue [--origin|--fork]`. The `checklist-*`
 verbs (they take a path), `pull` (its own number form) and `answer`
 (operator-only: it takes the full id and refuses a bare number) are outside
 it.
@@ -2158,7 +2158,7 @@ omits.
 |---|---|
 | `/devagent:init <project>` | Interactive bootstrap of a new `project.<name>` entry |
 | `/devagent:where [project]` | Reports active issue + last step + next step; offers "Continue?" but does **not** execute. Lists what waits on the operator in the active issue and in each parked one (#1244, below) |
-| `/devagent:next [project]` | Executes the next actionable step on the active issue |
+| `/devagent:next [project] [issue [--origin\|--fork]]` | Executes the next actionable step on the named issue, else the active one. Every command it prints names the project and the issue (#578, #884); a parked issue is refused, naming `/devagent:resume` |
 | `/devagent:use <project>` | Deliberately switches the global active-project pointer (`state/_active.toml`), then prints the resolved state (#349). The one arg-driven pointer writer; warns when a `DEVAGENT_ACTIVE_PROJECT` env pin shadows the change (env beats the pointer for this session, #434) |
 | `/devagent:status [project\|--all]` | Multi-project dashboard: active, stuck, parked, idle, and what waits on the operator in each active and parked issue (#1244, below) and in the project's capture drafts (#965, below); then one line per devDoc repository with commits not on origin (#1148, below) |
 | `/devagent:launch --list` | One table of every Claude session (interactive and background) on this machine and each `[hosts.<name>]` machine, queried in parallel over one hardened ssh call; blocked/failed background sessions flagged first, with the resume/remove commands to run by hand. `--watch [SECS]` redraws in a terminal only (#1152) |
@@ -2369,7 +2369,8 @@ Next up: step 10 (quality). Continue? [Y/n/skip/stuck]
   next.sh marks `--chained`, or a script step already dispatched in the
   same `next.sh` process) stops before each step named in
   `phase_breaks` (`""` disables; `--no-breaks` opts one chain out) and
-  prints `PHASE BREAK` with a Resume command. The built-in default breaks
+  prints `PHASE BREAK` with a Resume command naming the project and the issue
+  (#884). The built-in default breaks
   before `implement` and `quality`, and before `updatewbs` unless the active
   revision's mergemr row is `[x]`, or `[-]` because ship was `[-]` (no PR;
   #933). A checklist with no mergemr row (older than #899), or an abandoned
@@ -2436,7 +2437,7 @@ After ship, the MR's CI status is reported, never waited for (#782):
   `[?]` row on every invocation (any other `[?]` row keeps the park hint).
   While the PR is open the row stays `[?]` and `next` prints `WAITING at step
   20 (mergemr): the PR is not merged yet; state is on disk. Re-check later:
-  /devagent:next <project>` and exits 0 with no `CHAIN:`; re-running `next`
+  /devagent:next <project> <issue>` and exits 0 with no `CHAIN:`; re-running `next`
   later re-reads the PR. mergetoall (19) holds on pending CI before mergemr
   runs, so an `--auto` chain reaches mergemr only with mergetoall `[-]` or
   CI green. Knobs: `DEVAGENT_MERGEMR_READ_SECS` (20 s, each PR or dependency

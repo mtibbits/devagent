@@ -138,7 +138,7 @@ def _session(tmp_path):
         _typed("pull", "devagent origin 42"),
         _call("m1", _usage(inp=10)),
         _call("m2", _usage(out=1), _tool("b1", "Bash", command='bash "x/scripts/next.sh" devagent --auto')),
-        _result("b1", "dispatch: devagent/Issue-42 — step 2 (draft), skill-backed\n→ Run /devagent:draft devagent"),
+        _result("b1", "dispatch: devagent/Issue-42 — step 2 (draft), skill-backed\n→ Run /devagent:draft devagent Issue-42"),
         _call("m3", _usage(read=1000), _tool("a1", "Agent", description="planner")),
         _call("m3", _usage(read=1000)),  # a second content block of the same message: counted once
         _call("m4", _usage(out=1), _tool("r1", "Read", file_path="some/test.bats")),

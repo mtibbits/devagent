@@ -7,7 +7,8 @@
 #        [--label TEXT] [--reps R] [--count-only] [--rank]
 #
 # Commands (each run from p1's main checkout, against DIR's scripts):
-#   next               bash DIR/scripts/next.sh p1              prints `→ Run /devagent:quality p1`
+#   next               bash DIR/scripts/next.sh p1              prints `→ Run /devagent:quality p1`,
+#                                                           then ` Issue-1` since #884
 #   checklist-advance  checklist-advance.sh <issue-dir>         prints `now at step 11`
 #   checklist-log      checklist-log.sh <issue-dir> quality …   rc 0, the line is under `## Log`
 #   checklist-mark     checklist-mark.sh <issue-dir> 10 '~'    prints `step 10 → [~]`

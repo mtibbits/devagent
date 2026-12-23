@@ -251,7 +251,8 @@ tracker.
   `--through <step>` through the named step. A chain stops at a stuck or
   waiting step, at a step that exits non-zero, at a declined permission gate,
   and before each configured phase-break step, where it prints the command
-  that resumes it in a fresh session. {refines: SR-1}
+  that resumes that issue in a fresh session, naming the project and the
+  issue. {refines: SR-1}
 - FR-6: Outside a chain, a completed step marks its own row by name and asks
   the operator before the next step runs. {refines: SR-1}
 - FR-7: devagent marks a step stuck with a reason in the issue's STUCK file
