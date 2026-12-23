@@ -1164,6 +1164,8 @@ layer refuses at staging time.
 A global `[archive]` table (#731) turns on the durable transcript archive:
 `transcripts_dir` (absolute, required), `host_id` (the machine's partition,
 default the hostname with `-wsl` under WSL) and `exclude` (cwd-slug globs).
+`host_id` also names this machine on the busy and waiting spans of the actuals
+document (#1343), even when `transcripts_dir` is unset.
 `scripts/archive-transcripts.sh` copies `~/.claude/projects` into
 `<transcripts_dir>/<host_id>/` append-only, cleanup runs it when
 `transcripts_dir` is set, and `cost-report.sh --archive <transcripts_dir>`

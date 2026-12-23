@@ -177,7 +177,10 @@ verbatim, substituting this step's per-step deltas:
   addressing the failures, then re-run preship.
 - All PASS ⇒ run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-verified-head.sh" record <project> <Issue-N>`
   as its own Bash call, no SHA argument (it reads the pin back): it writes
-  `verified_head`, the head mergemr may merge at. Non-zero is a FAIL whose
+  `verified_head`, the head mergemr may merge at. It first checks `preship.md`'s
+  verdict and age (#1062): one missing, unchanged since pin or not ending in PASS
+  refuses, changing nothing. It cannot see a lint or `delta-check` refusal (5, 5b).
+  Non-zero is a FAIL whose
   stderr line is the `preship: …` reason above. Exit 0 ⇒ mark step 17 `[x]`
   per the Completion handoff below.
 

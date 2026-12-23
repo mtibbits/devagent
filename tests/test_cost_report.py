@@ -4214,3 +4214,226 @@ def test_docstring_states_the_nesting_rule():
     doc = " ".join(cr.__doc__.split())
     assert "to any depth" in doc and "a Workflow that a subagent launched" in doc
     assert "wait on a Workflow it launched stays busy" in doc
+
+
+# --- Issue-1343: busy and waiting spans per pair and host ---------------------
+# Spans are read as seconds from T0; every expected one is a hand literal (minutes x 60). A test that expects no
+# wait for one gap holds a wait for another, so it cannot pass on an engine that records none.
+
+BETA = ("beta", "Issue-5")
+PULL_BETA = {**_typed("pull", "beta origin 5"), "origin": {"kind": "human"}}
+
+
+def _ask(mid, *tids, tool="AskUserQuestion"):
+    return _call(mid, None, *(_tool(t, tool) for t in tids))
+
+
+def _spans_raw(dirs, **kw):
+    """collect()'s spans, unjoined: {pair: {host: (busy, waiting)}} in seconds from T0."""
+    out, t0 = {}, T0.timestamp()
+    cr.collect(list(dirs), kw.pop("issue", None), timing=cr.TimeRules(), spans=out, **kw)
+    return {pair: {h: tuple([(round(s - t0, 3), round(e - t0, 3)) for s, e in side] for side in sides)
+                   for h, sides in by_host.items()} for pair, by_host in out.items()}
+
+
+def _spans(dirs, **kw):
+    """_spans_raw, joined."""
+    return {pair: {h: tuple(cr.joined(side) for side in sides) for h, sides in by_host.items()}
+            for pair, by_host in _spans_raw(dirs, **kw).items()}
+
+
+def _bw(tmp_path, records, name="w"):
+    """(busy, waiting) of one unassigned live session."""
+    return _spans([_one(tmp_path, records, name=name)]).get((NP, NI), {}).get("local", ([], []))
+
+
+def test_joined_is_the_union():
+    assert cr.joined([(5, 7), (0, 2), (2, 3), (6, 6.5), (9, 10)]) == [(0, 3), (5, 7), (9, 10)]
+    assert cr.joined([]) == []
+
+
+def test_wait_turn_answered_after_ten_minutes(tmp_path):
+    assert _bw(tmp_path, [_at(_end("e1"), 0), _at(_human("yes"), 10)]) == ([], [(0, 600)])
+    assert _bw(tmp_path, [_at(_end("e1"), 0), _at(_str("yes"), 10)], "b") == ([], [(0, 600)])   # the fallback kind
+
+
+@pytest.mark.parametrize("gap", [120, 179.999])
+def test_wait_under_three_minutes_left_out(tmp_path, gap):
+    recs = [_at(_end("e1"), 0), _at(_human("yes"), gap / 60), _at(_end("e2"), 4), _at(_human("and"), 14)]
+    assert _bw(tmp_path, recs)[1] == [(240, 840)]
+
+
+def test_wait_of_exactly_three_minutes_is_kept(tmp_path):
+    recs = [_at(_end("e1"), 0.334 / 60), _at(_human("yes"), 180.334 / 60)]
+    assert _bw(tmp_path, recs)[1] == [(0.334, 180.334)]
+
+
+@pytest.mark.parametrize("tool", ["AskUserQuestion", "ExitPlanMode"])
+def test_wait_question_tool(tmp_path, tool):
+    assert _bw(tmp_path, [_at(_ask("c1", "q1", tool=tool), 0), _at(_result("q1", "a"), 10)]) == ([], [(0, 600)])
+
+
+def test_wait_permission_prompt(tmp_path):
+    assert _bw(tmp_path, [_at(_bash("c1", "t1"), 0), _at(_perm("t1", "user_temporary"), 10)]) == ([], [(0, 600)])
+    # A decision the operator did not make is the tool's own run.
+    recs = [_at(_bash("c1", "t1"), 0), _at(_perm("t1", "config"), 10), _at(_end("e1"), 11), _at(_human("ok"), 21)]
+    assert _bw(tmp_path, recs, "b") == ([(0, 660)], [(660, 1260)])
+    # Nor is a "don't ask again" approval an operator event: its gap stays the tool's run.
+    recs = [_at(_bash("c1", "t1"), 0), _at(_perm("t1", "user_permanent"), 20), _at(_end("e1"), 21), _at(_human("ok"), 31)]
+    assert _bw(tmp_path, recs, "c") == ([(0, 1260)], [(1260, 1860)])
+
+
+def test_wait_open_across_a_parallel_result(tmp_path):
+    ask = _call("c1", None, _tool("t1", "Bash", command="x"), _tool("q1", "AskUserQuestion"))
+    recs = [_at(ask, 0), _at(_result("t1", "ok"), 5), _at(_result("q1", "a"), 20)]
+    assert _bw(tmp_path, recs) == ([(0, 300)], [(0, 1200)])
+    # Another tool's prompt may have appeared only when the first call ended: its wait starts there.
+    two = _call("c1", None, _tool("t1", "Bash", command="x"), _tool("t2", "Bash", command="y"))
+    recs = [_at(two, 0), _at(_result("t1", "ok"), 5), _at(_perm("t2", "user_temporary"), 20)]
+    assert _bw(tmp_path, recs, "b") == ([(0, 300)], [(300, 1200)])
+
+
+def test_wait_typed_input_ends_an_open_question(tmp_path):
+    recs = [_at(_ask("c1", "q1"), 0), _at(INTERRUPT, 10), _at(_result("q1", "a"), 60)]
+    assert _bw(tmp_path, recs) == ([], [(0, 600)])
+    # What cost-report counts for the late answer does not change.
+    acc = _timed(tmp_path, recs, name="b")
+    assert (acc.operator, acc.events, acc.returns, acc.fallback) == (0, 2, 1, 1)
+    # The message after an interrupt is no wait; the next turn's is.
+    recs = [_at(_ask("c1", "q1"), 0), _at(INTERRUPT, 10), _at(_human("instead"), 30), _at(_end("e1"), 31),
+            _at(_human("ok"), 41)]
+    assert _bw(tmp_path, recs, "c")[1] == [(0, 600), (1860, 2460)]
+
+
+def test_wait_answered_question_is_no_longer_open(tmp_path):
+    recs = [_at(_ask("c1", "q1"), 0), _at(_result("q1", "a"), 1), _at(_bash("c2", "t1"), 2), _at(_human("also"), 40),
+            _at(_end("e1"), 41), _at(_human("ok"), 51)]
+    assert _bw(tmp_path, recs)[1] == [(2460, 3060)]
+
+
+def test_wait_starts_at_the_ended_turn_not_an_older_question(tmp_path):
+    recs = [_at(_ask("c1", "q1"), 0), _at(_end("e1"), 1), _at(_human("ok"), 11)]
+    assert _bw(tmp_path, recs)[1] == [(60, 660)]
+
+
+def test_wait_after_a_command_no_turn_answers(tmp_path):
+    compact = "<command-name>/compact</command-name>\n<command-args></command-args>"
+    recs = [_at(_end("e1"), 0), _at(_human(compact), 5), _at(_human("ok"), 1500), _at(_end("e2"), 1501),
+            _at(_human("and"), 1511)]
+    assert _bw(tmp_path, recs)[1] == [(0, 300), (90060, 90660)]
+
+
+def test_wait_two_questions_answered_in_turn(tmp_path):
+    def recs(a, b):
+        return [_at(_ask("c1", "q1", "q2"), 0), _at(_result("q1", "a"), a), _at(_result("q2", "b"), b),
+                _at(_end("e1"), b + 1), _at(_human("ok"), b + 11)]
+    raw = _spans_raw([_one(tmp_path, recs(4, 8), name="a")])[(NP, NI)]["local"][1]
+    assert raw == [(0, 240), (240, 480), (540, 1140)]
+    assert _bw(tmp_path, recs(1, 3.5), "b")[1] == [(270, 870)]
+
+
+@pytest.mark.parametrize("message", [_notify, _peer])
+def test_wait_gap_ending_in_automated_message(tmp_path, message):
+    recs = [_at(_end("e1"), 0), _at(message(), 10), _at(_end("e2"), 11), _at(_human("ok"), 16)]
+    assert _bw(tmp_path, recs)[1] == [(660, 960)]
+    # The operator types after the message, before the session answered it: no ended turn to wait on.
+    recs = [_at(_end("e1"), 0), _at(message(), 10), _at(_human("ok"), 20), _at(_end("e2"), 21), _at(_human("go"), 31)]
+    assert _bw(tmp_path, recs, "b")[1] == [(1260, 1860)]
+
+
+def test_wait_unanswered_last_turn(tmp_path):
+    recs = [_at(_end("e1"), 0), _at(_human("ok"), 10), _at(_end("e2"), 11)]
+    assert _bw(tmp_path, recs) == ([(600, 660)], [(0, 600)])
+    recs = [_at(_end("e1"), 0), _at(_human("ok"), 10), _at(_ask("c1", "q1"), 11)]
+    assert _bw(tmp_path, recs, "b") == ([(600, 660)], [(0, 600)])
+
+
+def test_wait_overnight(tmp_path):
+    recs = [_at(_end("e1"), 0), _at(_human("morning"), 14 * 60)]
+    assert _bw(tmp_path, recs)[1] == [(0, 50400)]
+    acc = _timed(tmp_path, recs, name="b")
+    assert (acc.operator, acc.returns) == (0, 1)
+
+
+def test_wait_belongs_to_the_issue_in_force_at_its_start(tmp_path):
+    got = _spans([_one(tmp_path, [*_alpha_head(), _at(_end("e1"), 2), _at(PULL_BETA, 12), _at(_end("e2"), 13),
+                                  _at(_human("ok"), 33)])])
+    assert got[ALPHA] == {"local": ([(60, 120)], [(120, 720)])}
+    assert got[BETA] == {"local": ([(720, 780)], [(780, 1980)])}
+    # A client-written command moves the pair while the operator is away: the wait began under alpha.
+    got = _spans([_one(tmp_path, [*_alpha_head(), _at(_end("e1"), 2), _at({**PULL_BETA, "isMeta": True}, 3),
+                                  _at(_human("ok"), 12), _at(_end("e2"), 13)], name="b")])
+    assert got[ALPHA]["local"][1] == [(120, 720)]
+    assert got[BETA]["local"] == ([(720, 780)], [])
+
+
+def test_wait_after_a_dispatch_result_is_the_new_issues(tmp_path):
+    """A prompt whose previous record moved the pair starts after the move."""
+    call = _call("d1", None, _tool("b1", "Bash", command="bash x/next.sh alpha"), _tool("t2", "Bash", command="y"))
+    _, result = _dispatch("b1", "alpha", "Issue-4", 9, "implement", "d1")
+    got = _spans([_one(tmp_path, [_at(call, 0), _at(result, 1), _at(_perm("t2", "user_temporary"), 11)])])
+    assert got[ALPHA] == {"local": ([], [(60, 660)])}
+    assert got[(NP, NI)] == {"local": ([(0, 60)], [])}
+
+
+def _two_sessions():
+    one = [*_alpha_head(), _at(_call("m1", _usage(inp=1)), 4), _at(_end("e1"), 5), _at(_human("ok"), 15)]
+    two = [*_alpha_head(), _at(_call("m2", _usage(inp=1)), 5), _at(_end("e2"), 8), _at(_human("ok"), 20)]
+    return one, two
+
+
+def test_spans_two_sessions_at_once(tmp_path):
+    one, two = _two_sessions()
+    d = tmp_path / "live"
+    _write(d / "S1.jsonl", one)
+    _write(d / "S2.jsonl", two)
+    assert _spans([d])[ALPHA] == {"local": ([(60, 480)], [(300, 1200)])}
+    a, b = tmp_path / "h1" / "x", tmp_path / "h2" / "x"
+    _write(a / "S1.jsonl", one)
+    _write(b / "S2.jsonl", two)
+    assert _spans([a, b], hosts={a: "h1", b: "h2"})[ALPHA] == {
+        "h1": ([(60, 300)], [(300, 900)]), "h2": ([(60, 480)], [(480, 1200)])}
+
+
+@pytest.mark.parametrize("archive_first", [True, False])
+def test_spans_session_copy_counts_once(tmp_path, archive_first):
+    one, _ = _two_sessions()
+    live, arch = tmp_path / "live", tmp_path / "h1" / "x"
+    _write(live / "S1.jsonl", one, mtime=2_000_000)
+    _gz(arch / "S1.jsonl.gz", one, mtime=1_000_000 if archive_first else 3_000_000)
+    got = _spans([live, arch], hosts={arch: "h1"}, own_host="me")[ALPHA]
+    assert got == {"h1" if archive_first else "me": ([(60, 300)], [(300, 900)])}
+
+
+def test_spans_own_host_names_live_dirs_only(tmp_path):
+    one, two = _two_sessions()
+    live, arch = tmp_path / "live", tmp_path / "local" / "x"
+    _write(live / "S1.jsonl", one)
+    _write(arch / "S2.jsonl", two)
+    sources = {}
+    got = _spans([live, arch], hosts={arch: "local"}, own_host="me", sources=sources)[ALPHA]
+    assert got == {"me": ([(60, 300)], [(300, 900)]), "local": ([(60, 480)], [(480, 1200)])}
+    assert {h for h, _, _ in sources[ALPHA]} == {"local"}   # sessions[].host does not change
+
+
+SPAN_FIXTURES = {
+    "time": _time_fixture, "two-steps": _sf_two_steps, "handback": _sf_bg_handback, "unread-agent": _kf_agent_unread,
+    "workflow": lambda d: _workflow_session(d, gz=False, stamp=True) or d,
+    "nested": lambda d: _nested_chain(d, third=True),
+}
+
+
+@pytest.mark.parametrize("name", SPAN_FIXTURES)
+def test_spans_sum_to_wall(tmp_path, name):
+    d = SPAN_FIXTURES[name](tmp_path / "f")
+    times, spans = _times([d]), _spans([d])
+    walls = {p: a.wall() for p, a in times.items() if a.wall()}
+    assert walls
+    got = {p: sum(e - s for busy, _ in by_host.values() for s, e in busy) for p, by_host in spans.items()}
+    assert {p: v for p, v in got.items() if v} == pytest.approx(walls, abs=1e-6)
+
+
+def test_spans_follow_the_pair_filter(tmp_path):
+    d = _time_fixture(tmp_path / "f")
+    assert set(_spans([d])) >= {ALPHA, BETA}
+    assert set(_spans([d], issue="Issue-5")) == {BETA}

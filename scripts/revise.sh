@@ -179,7 +179,7 @@ else
   # branch, so mergemr must report rule 10 (no verified head; run preship), not a
   # misleading rule 11 (the new head "was not verified" against a stale record).
   # #1125: verified_by (forward's mark, read by mergemr rule 17) goes with it.
-  # #1240: the preship verdict record and the three pin keys go with them.
+  # #1240: the preship verdict record and the four pin keys go with them.
   state_ctx_set_many "$PROJECT" "$ISSUE" int revision "$n_new" str pending_comments_file "$prev_comments" int last_step 0 str last_step_name "" \
     str verified_head "" str preship_pin_head "" str verified_by "" "${record_clear[@]}"
 

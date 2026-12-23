@@ -1,4 +1,4 @@
-# Portfolio document schema (v1.7)
+# Portfolio document schema (v1.8)
 
 The portfolio document is one generated JSON file that describes every
 configured project: its WBS nodes, the issues those nodes name, and a
@@ -112,6 +112,7 @@ declaring its properties.
 - `1.5` (#1281): adds optional `projects[].issues[].actuals.time.kinds` and `projects[].issues[].actuals.tokens.by_model`.
 - `1.6` (#1271): adds optional `parse_report[].cause`, set on `actuals_unavailable` entries only; from 1.6 their message names neither the actuals file's path nor the devagent home.
 - `1.7` (#1272): adds optional `actuals.sources` and `actuals.hosts`.
+- `1.8` (#1343): adds optional `projects[].issues[].actuals.time.spans`, and `step` and `revision` on `projects[].issues[].actuals.milestones[]`.
 
 ## Field reference
 
@@ -300,7 +301,7 @@ producer was not given the file (`portfolio.sh ready` builds without it). A slot
 whose issue the file has no row for is null too.
 
 The file has its own `actuals_version` (MAJOR.MINOR, under the version rules
-above). This reader takes minors up to its own (`1.1`); a newer minor is an
+above). This reader takes minors up to its own (`1.2`); a newer minor is an
 unusable file, not one read with fields ignored. An `actuals_version` minor
 ships with a portfolio schema minor.
 
@@ -377,6 +378,27 @@ Shared shapes, at each place they appear (`<P>` is the path of the holder):
 - **Session** (`<P>.sessions[]`): `host` (the archive partition, `local` for a
   live dir), `cwd_slug` (the transcript dir name) and `session`, all strings.
 
+**When: `spans`** (1.8, #1343, `actuals_version` 1.2). An issue slot's
+`time.spans` has two lists of `{host, start, end}`, in UTC, both ends cut to
+the whole second. Within one kind, one host's spans are in order and do not
+overlap; neighbours can touch.
+- `busy`: a session, main or subagent, was working on the issue, by the time
+  rule. The spans' lengths sum to `agent_wall_s`, within a second per span,
+  when all the issue's sessions ran on one host.
+- `waiting`: a main session had ended its turn, asked a question or shown a
+  permission prompt, and the operator had not yet replied. Nights count.
+  **A wait shorter than three minutes is left out** (`time_rule.waiting_min_s`
+  in `actuals.json`, not copied here). The two kinds can overlap.
+- Some waits leave no record, so a missing wait does not prove that none
+  happened. `commands/actuals.md` (`time.spans`) says where a wait starts and
+  ends, and which ones are not recorded.
+- A wait belongs to the issue in force when it starts, and can run past the
+  issue's finish: a reader that wants only the time before it cuts it there.
+- `host` is the archive partition. A live transcript's span carries the
+  building machine's own archive name, never the placeholder `local` that
+  `sessions[].host` and `actuals.hosts` use, so a span's host may be missing
+  from `actuals.hosts`.
+
 Since schema 1.5 (#1281, `actuals_version` 1.1) an issue slot may carry
 `time.kinds` and `tokens.by_model` (rows below; absent, even in a 1.5
 document, when copied from an older actuals file). The `kinds`
@@ -391,12 +413,25 @@ a script is renamed or removed moves its waits to `other`).
 | `projects[].issues[].actuals.milestones[].at` | string | req | The event time as its source wrote it. |
 | `projects[].issues[].actuals.milestones[].event` | string | req | The milestones vocabulary (`opened`, `step_done`, `mr_merged`, ...). A plain string: the vocabulary can grow. |
 | `projects[].issues[].actuals.milestones[].source` | string | req | Where it was read, as milestones.sh reports it: the issue's tracker URL, the MR's URL (its ref when the backend gives none), or the checklist line as `<issue-dir>/checklist.md:<line>`. |
+| `projects[].issues[].actuals.milestones[].step` | string | opt | Added in 1.8 (#1343): the checklist step the event is about, a name from the checklist's own step rows. On `step_done` and `step_note` rows. Absent on others, and in a slot copied from an actuals file below `actuals_version` 1.2. |
+| `projects[].issues[].actuals.milestones[].revision` | integer ≥ 0 | opt | Added in 1.8 (#1343): the checklist revision. On every row read from a checklist; absent as `step` is. |
 | `projects[].issues[].actuals.sessions` | array | req | The sessions the figures came from; `[]` when none. |
 | `projects[].issues[].actuals.time` | object\|null | req | Seconds under `actuals.json`'s `time_rule` (read it there; the portfolio does not copy it): `agent_busy_s`, `agent_wall_s` (the headline), `operator_s` (numbers ≥ 0), and the integer counts `operator_events`, `returns_after_absence`, `fallback_events`. Null when the issue has no transcript calls. |
 | `projects[].issues[].actuals.time.kinds` | object | opt | Added in 1.5 (#1281): busy seconds per kind of `cost-report --time` (#1167), one key per kind cost-report defines (`model`, `tests`, `ci`, `devagent`, `git`, `agents`, `other`), each present and 0 when none. The set is open: a reader ignores a kind name it does not know. Absent in a slot copied from an actuals file below `actuals_version` 1.1: not measured, never 0. |
 | `projects[].issues[].actuals.time.kinds{}` | object | — | One kind: its busy seconds in the main session and in subagents, values unchanged from cost-report's `busy_by_kind_s`. |
 | `projects[].issues[].actuals.time.kinds{}.main` | number ≥ 0 | req | Seconds in the main session. |
 | `projects[].issues[].actuals.time.kinds{}.subagents` | number ≥ 0 | req | Seconds in subagents. |
+| `projects[].issues[].actuals.time.spans` | object | opt | Added in 1.8 (#1343): when the issue was worked on and when it waited for the operator ("When: `spans`" above). Absent when nothing was timed, or in a slot copied from an actuals file below `actuals_version` 1.2: not measured, never zero. |
+| `projects[].issues[].actuals.time.spans.busy` | array | req | When a session, main or subagent, was busy on the issue. `[]` when only waits were timed. |
+| `projects[].issues[].actuals.time.spans.busy[]` | object | — | One span. |
+| `projects[].issues[].actuals.time.spans.busy[].host` | string | req | The machine, as for every span (see above). |
+| `projects[].issues[].actuals.time.spans.busy[].start` | string | req | `YYYY-MM-DDTHH:MM:SSZ`, cut to the second. |
+| `projects[].issues[].actuals.time.spans.busy[].end` | string | req | Likewise; it can equal `start` for a span under a second. |
+| `projects[].issues[].actuals.time.spans.waiting` | array | req | When a main session waited for the operator. `[]` when there was no wait of three minutes or more. |
+| `projects[].issues[].actuals.time.spans.waiting[]` | object | — | One span. |
+| `projects[].issues[].actuals.time.spans.waiting[].host` | string | req | The machine, as for every span (see above). |
+| `projects[].issues[].actuals.time.spans.waiting[].start` | string | req | `YYYY-MM-DDTHH:MM:SSZ`, cut to the second. |
+| `projects[].issues[].actuals.time.spans.waiting[].end` | string | req | Likewise. |
 | `projects[].issues[].actuals.tokens` | Tokens | req | The issue's token cost; an issue slot's Tokens may also carry `by_model`. |
 | `projects[].issues[].actuals.tokens.by_model` | object | opt | Added in 1.5 (#1281), issue slots only: each `raw` row's model to that row's weighted total (cost-report's weights, the same for every model: a share of weighted tokens, not of cost). Sums to `total` to rounding. Absent in a slot copied from an actuals file below `actuals_version` 1.1: not measured, never 0. |
 | `projects[].issues[].actuals.tokens.by_model{}` | number ≥ 0 | — | One model's weighted tokens, rounded to 2 decimals. |
@@ -439,7 +474,7 @@ milestones source was missing and that no transcript call was charged to.
 {
   "milestones": [
     {"at": "2026-11-01T14:02:11Z", "event": "opened", "source": "https://github.com/acme/alpha/issues/4"},
-    {"at": "2026-11-02 09:15", "event": "step_done", "source": "Issue-4/checklist.md:31"},
+    {"at": "2026-11-02 09:15", "event": "step_done", "source": "Issue-4/checklist.md:31", "step": "draft", "revision": 1},
     {"at": "2026-11-03T18:40:00Z", "event": "mr_merged", "source": "https://github.com/acme/alpha/pull/9"}
   ],
   "sessions": [
@@ -453,6 +488,13 @@ milestones source was missing and that no transcript call was charged to.
       "devagent": {"main": 300.0, "subagents": 0.0}, "git": {"main": 100.0, "subagents": 0.0},
       "model": {"main": 3000.0, "subagents": 900.0}, "other": {"main": 500.0, "subagents": 0.0},
       "tests": {"main": 600.0, "subagents": 0.0}
+    },
+    "spans": {
+      "busy": [
+        {"host": "h1", "start": "2026-11-02T08:01:20Z", "end": "2026-11-02T09:15:42Z"},
+        {"host": "h1", "start": "2026-11-02T09:31:05Z", "end": "2026-11-02T09:39:43Z"}
+      ],
+      "waiting": [{"host": "h1", "start": "2026-11-02T09:15:42Z", "end": "2026-11-02T09:31:05Z"}]
     }
   },
   "tokens": {
@@ -567,7 +609,7 @@ one per line, prefixed `portfolio-check: `. stdout stays silent.
 | `0` | Valid. At a newer minor, also prints "document is schema X, newer than this reader's Y; fields this reader does not know are ignored". |
 | `1` | Invalid: not a JSON object, not a portfolio document, a malformed `schema_version`, or structural errors. |
 | `2` | Could not run: a usage error, an unreadable file, input that is not strict JSON, or a schema load error. |
-| `3` | Unsupported major version. The message names both versions: `unsupported portfolio schema_version "2.0": this reader supports major 1 (schema 1.7)`. |
+| `3` | Unsupported major version. The message names both versions: `unsupported portfolio schema_version "2.0": this reader supports major 1 (schema 1.8)`. |
 
 Structural errors name a JSONPath-like location, such as
 `$.projects[0].nodes[2].est.class: 'quantity' is not one of ...`,

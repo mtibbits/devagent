@@ -117,6 +117,8 @@ _strip() {
   [ "$(_py 'import json,sys; d=json.load(sys.stdin); print(len(next(r for r in d["issues"] if r["issue"] == "Issue-465")["actuals"]["milestones"]))' <<<"$output")" -gt 0 ]
   # a milestone's source is milestones.sh's own: a checklist line is <issue-dir>/checklist.md:<line>, not "checklist"
   [ "$(_py 'import json,re,sys; d=json.load(sys.stdin); m=next(r for r in d["issues"] if r["issue"] == "Issue-465")["actuals"]["milestones"]; print(sorted({bool(re.fullmatch(r"Issue-465/checklist\.md:[0-9]+", e["source"])) for e in m if e["event"] == "step_done"}))' <<<"$output")" = "[True]" ]
+  # #1343: through the real milestones.sh, each step_done row names its step and an integer revision
+  [ "$(_py 'import json,sys; d=json.load(sys.stdin); m=next(r for r in d["issues"] if r["issue"] == "Issue-465")["actuals"]["milestones"]; print(sorted({bool(e.get("step")) and type(e.get("revision")) is int for e in m if e["event"] == "step_done"}))' <<<"$output")" = "[True]" ]
 }
 
 @test "AC3: --archive reads no live dir: the same bytes after the live root is deleted" {
@@ -243,7 +245,7 @@ d["actuals_version"] = "1.0"
 for r in d["issues"]:
     a = r["actuals"]
     if a["time"] is not None:
-        a["time"].pop("kinds")
+        a["time"].pop("kinds"); a["time"].pop("spans", None)
     if a["tokens"] is not None:
         a["tokens"].pop("by_model")
 open(p, "w").write(json.dumps(d))
@@ -252,7 +254,7 @@ PY
   _act --if-stale
   [ "$status" -eq 0 ]
   [[ "$output" == "actuals: wrote $DA_HOME/actuals.json ("* ]]
-  [ "$(_py 'import json,sys; print(json.load(sys.stdin)["actuals_version"])' < "$DA_HOME/actuals.json")" = "1.1" ]
+  [ "$(_py 'import json,sys; print(json.load(sys.stdin)["actuals_version"])' < "$DA_HOME/actuals.json")" = "1.2" ]
   [ -s "$TMPROOT/backend.log" ]    # milestones ran: the old-minor file was not taken as fresh
 }
 

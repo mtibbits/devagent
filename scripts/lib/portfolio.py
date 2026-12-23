@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""portfolio.py — #726. Build the portfolio document (schema v1.7, #725) over
+"""portfolio.py — #726. Build the portfolio document (schema v1.8, #725) over
 every configured project's WBS.md, with a parse report that drops nothing
 silently, and write it only when it passes both the structural checker
 (portfolio-check.py) and this module's own cross-field invariants I1–I19.
@@ -447,7 +447,7 @@ def _models_violations(node: dict, minor: int, add) -> None:
 def invariant_violations(doc: dict) -> list[str]:
     """The cross-field rules the structural checker does not decide (#725).
 
-    Each entry is `"I<n>: <message>"`. Reads known v1.7 fields only, so a
+    Each entry is `"I<n>: <message>"`. Reads known v1.8 fields only, so a
     document at a newer minor is checked on what this producer knows; `ready`
     is recomputed only at the producer's own minor (version rule 7).
     Assumes `portfolio-check.check(doc)` already passed.
@@ -879,7 +879,7 @@ STATE_STATUSES = ("absent", "unreadable", "read")
 STATE_UNREADABLE = ("devagent state could not be read; its issues have parked: null and its "
                     "leaves with an issue are not ready")
 
-SCHEMA_VERSION = "1.7"
+SCHEMA_VERSION = "1.8"
 
 REASON_UNSET = "no devdoc dir is configured"
 REASON_EMPTY = "devdoc_dir is set but empty"

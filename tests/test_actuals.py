@@ -17,7 +17,8 @@ from pathlib import Path
 
 import pytest
 
-from test_cost_report import _call, _dispatch, _gz, _in, _sf_two_steps, _sid, _tool, _usage, _write
+from test_cost_report import (_alpha_head, _at, _call, _dispatch, _end, _gz, _human, _in, _perm, _result,
+                              _sf_two_steps, _sid, _tool, _usage, _write)
 
 REPO = Path(__file__).resolve().parent.parent
 LIB = REPO / "scripts" / "lib"
@@ -181,11 +182,11 @@ def test_one_pass_matches_cost_report_cli(tmp_path):
         assert {k: v for k, v in got["tokens"].items() if k != "by_model"} == {
             k: o[k] for k in ("main", "subagents", "total", "raw")}
         assert got["sessions"] == o["sources"]
-        assert {k: v for k, v in got["time"].items() if k != "kinds"} == {
+        assert {k: v for k, v in got["time"].items() if k not in ("kinds", "spans")} == {
             k: o[k] for k in ("agent_busy_s", "agent_wall_s", "operator_s", "operator_events",
                               "returns_after_absence", "fallback_events")}
         assert got["time"]["kinds"] == _transposed(o["busy_by_kind_s"])
-        assert doc["time_rule"] == o["time_rule"]
+        assert doc["time_rule"] == {**o["time_rule"], "waiting_min_s": 180.0}
         seen += 1
     assert seen == 3
     projects = {r["project"]: r["actuals"] for r in doc["projects"]}
@@ -205,10 +206,11 @@ def test_document_top_level_keys(tmp_path):
     _config(tmp_path)
     doc = _build(tmp_path, archive=_archive(tmp_path))
     assert set(doc) == TOP_KEYS
-    assert doc["actuals_version"] == "1.1"
+    assert doc["actuals_version"] == "1.2"
     datetime.strptime(doc["generated_at"], STAMP)
     assert doc["inputs"] == {"archive": str(tmp_path / "A"), "hosts": ["h1", "h2"], "project": None}
-    assert doc["time_rule"] == {"attention_cap_s": 900.0, "idle_gap_s": 300.0, "tool_gap_s": 3600.0}
+    assert doc["time_rule"] == {"attention_cap_s": 900.0, "idle_gap_s": 300.0, "tool_gap_s": 3600.0,
+                                "waiting_min_s": 180.0}
     assert pc.actuals_usable(doc) is None
 
 
@@ -260,7 +262,7 @@ def test_milestone_only_and_cost_only_issues(tmp_path):
     both = _issue(doc, "alpha", "Issue-4")
     assert both["milestones"] == [
         {"at": "2026-11-01T10:00:00Z", "event": "opened", "source": "tracker"},
-        {"at": "2026-11-02 09:00", "event": "step_done", "source": "checklist"}]
+        {"at": "2026-11-02 09:00", "event": "step_done", "source": "checklist", "step": "draft", "revision": 1}]
     assert both["tokens"]["total"] == 30.0
     cost_only = _issue(doc, "gamma", "Issue-1")
     assert cost_only["milestones"] == [] and cost_only["tokens"]["total"] == 3.0
@@ -712,8 +714,22 @@ def _good(tmp_path, hours_ago, project=None):
     return doc
 
 
+def _prev_minor(doc):
+    """A genuine actuals_version 1.1 document: no #1343 keys."""
+    doc["actuals_version"] = "1.1"
+    doc["time_rule"].pop("waiting_min_s", None)
+    for r in doc["issues"]:
+        (r["actuals"]["time"] or {}).pop("spans", None)
+        for m in r["actuals"]["milestones"] or []:
+            m.pop("step", None)
+            m.pop("revision", None)
+    assert pc.actuals_usable(doc) is None
+    return doc
+
+
 def _old_minor(doc):
-    """A genuine actuals_version 1.0 document: the version, and no #1281 keys on any issue row."""
+    """A genuine actuals_version 1.0 document: the version, and no #1281 or #1343 keys on any issue row."""
+    _prev_minor(doc)
     doc["actuals_version"] = "1.0"
     for r in doc["issues"]:
         a = r["actuals"]
@@ -737,7 +753,7 @@ def _bad_source_row(doc):
 
 @pytest.mark.parametrize("case, expected", [
     ("missing", 0), ("25h", 0), ("key-1-2h", 0), ("torn", 0), ("future", 0), ("not-actuals", 0),
-    ("one-project", 0), ("1h", 3), ("refused-key", 2), ("fifo", 0), ("old-minor-1h", 0),
+    ("one-project", 0), ("1h", 3), ("refused-key", 2), ("fifo", 0), ("old-minor-1h", 0), ("prev-minor-1h", 0),
     ("no-sources-1h", 0), ("no-hosts-1h", 0), ("bad-source-row-1h", 0),
 ])
 def test_gate(tmp_path, case, expected):
@@ -752,6 +768,7 @@ def test_gate(tmp_path, case, expected):
                 "one-project": lambda: _good(tmp_path, 1, "alpha"),
                 "1h": lambda: _good(tmp_path, 1), "refused-key": lambda: _good(tmp_path, 1),
                 "old-minor-1h": lambda: _old_minor(_good(tmp_path, 1)),
+                "prev-minor-1h": lambda: _prev_minor(_good(tmp_path, 1)),
                 "no-sources-1h": lambda: _edited(_good(tmp_path, 1), lambda d: d.pop("sources")),
                 "no-hosts-1h": lambda: _edited(_good(tmp_path, 1), lambda d: d["inputs"].pop("hosts")),
                 "bad-source-row-1h": lambda: _edited(_good(tmp_path, 1), _bad_source_row)}[case]()
@@ -790,3 +807,158 @@ def test_milestones_output_must_end_in_a_newline(tmp_path):
     assert _sources(doc, "milestones")[0] == {"source": "milestones", "project": "alpha", "status": "missing",
                                               "detail": "exit 0: output is not whole JSON Lines"}
     assert _issue(doc, "alpha", "Issue-4")["milestones"] is None
+
+
+# --- #1343: time.spans, and step and revision on milestone rows (actuals_version 1.2) ------------
+# _at() stamps T0 (2026-10-01T00:00:00Z) + minutes; every expected span is a hand literal.
+
+def _span(host, start, end):
+    return {"host": host, "start": f"2026-10-01T{start}Z", "end": f"2026-10-01T{end}Z"}
+
+
+def _worked(call=4, end=5, answer=15, mid="m1"):
+    """alpha/Issue-4 busy from minute 1 to `end`, then waiting until `answer`."""
+    return [*_alpha_head(), _at(_call(mid, _usage(inp=1)), call), _at(_end(f"e-{mid}", _usage(inp=1)), end),
+            _at(_human("ok"), answer)]
+
+
+def _seconds(span):
+    a, b = (datetime.strptime(span[k], STAMP) for k in ("start", "end"))
+    return (b - a).total_seconds()
+
+
+def test_spans_one_session_sum_matches_wall(tmp_path):
+    _config(tmp_path)
+    _live(tmp_path, "-work-alpha", "S.jsonl", [
+        *_alpha_head(), _at(_call("m1", _usage(inp=1)), 2.3711), _at(_end("e1", _usage(inp=1)), 3.9127),
+        _at(_human("ok"), 10.5083), _at(_end("e2"), 11.7779), _at(_human("and"), 12.3017), _at(_end("e3"), 13.0149)])
+    time = _issue(_build(tmp_path), "alpha", "Issue-4")["time"]
+    busy, waiting = time["spans"]["busy"], time["spans"]["waiting"]
+    assert len(busy) == 3 and len(waiting) == 1
+    assert time["agent_wall_s"] > 0
+    assert abs(sum(map(_seconds, busy)) - time["agent_wall_s"]) <= len(busy)
+    for spans in (busy, waiting):
+        assert all(s["start"] <= s["end"] for s in spans)
+        assert all(a["end"] <= b["start"] for a, b in zip(spans, spans[1:]))
+    assert waiting[0] == _span(waiting[0]["host"], "00:03:54", "00:10:30")   # 234.762 s and 630.498 s, cut
+
+
+def test_spans_name_the_archive_host(tmp_path):
+    _config(tmp_path)
+    a = tmp_path / "A"
+    # h1 is read first and ends last, so the expected order comes from the sort.
+    _gz(a / "h1" / "-work-alpha" / "S1.jsonl.gz", _worked(5, 8, 20))
+    _gz(a / "h2" / "-work-alpha" / "S2.jsonl.gz", _worked(4, 5, 15, "m2"))
+    doc = _build(tmp_path, archive=a)
+    assert _issue(doc, "alpha", "Issue-4")["time"]["spans"] == {
+        "busy": [_span("h2", "00:01:00", "00:05:00"), _span("h1", "00:01:00", "00:08:00")],
+        "waiting": [_span("h2", "00:05:00", "00:15:00"), _span("h1", "00:08:00", "00:20:00")]}
+
+
+def test_spans_live_and_own_partition_share_one_host(tmp_path):
+    """AC: a live session and one left only in this machine's own partition name one host, and join."""
+    a = tmp_path / "A"
+    _config(tmp_path, archive=a)
+    _live(tmp_path, "-work-alpha", "S1.jsonl", _worked())
+    _gz(a / "h1" / "-work-alpha" / "S2.jsonl.gz", _worked(5, 8, 20, "m2"))
+    slot = _issue(_build(tmp_path), "alpha", "Issue-4")
+    assert slot["time"]["spans"] == {"busy": [_span("h1", "00:01:00", "00:08:00")],
+                                     "waiting": [_span("h1", "00:05:00", "00:20:00")]}
+    assert {s["host"] for s in slot["sessions"]} == {"h1", "local"}
+
+
+@pytest.mark.parametrize("archive, name, expected", [
+    ("", "box", "box"), ('[archive]\nhost_id = "a/b"\n', "box", "box"), ("[archive\n", "box", "box"),
+    ("", "my  host", "my-host"), ("", "a..b", "a-b"), ("", "", "unknown"), ('[archive]\nhost_id = "h9"\n', "box", "h9"),
+])
+def test_spans_host_without_archive_table(tmp_path, monkeypatch, archive, name, expected):
+    """No [archive] table, a refused host_id, an unreadable config, a machine name the archiver refuses."""
+    _live(tmp_path, "-work-alpha", "S1.jsonl", _worked())
+    env = _ok_manifest(tmp_path)
+    Path(os.environ["DA_HOME"], "config.toml").write_text(archive, encoding="utf-8")
+    monkeypatch.setattr(ac.at, "default_host_id", lambda hostname, osrelease: name)
+    monkeypatch.setattr(ac.cr, "_project_tables", lambda: {"alpha": {"source_dir": "/work/alpha"}})
+    slot = _issue(ac.build_document(None, None, env), "alpha", "Issue-4")
+    assert slot["time"]["spans"]["busy"] == [_span(expected, "00:01:00", "00:05:00")]
+    assert [s["host"] for s in slot["sessions"]] == ["local"]
+
+
+def test_spans_archive_partition_named_local(tmp_path):
+    a = tmp_path / "A"
+    _config(tmp_path, archive=a)
+    _live(tmp_path, "-work-alpha", "S1.jsonl", _worked())
+    _gz(a / "local" / "-work-alpha" / "S2.jsonl.gz", _worked(5, 8, 20, "m2"))
+    assert _issue(_build(tmp_path), "alpha", "Issue-4")["time"]["spans"]["busy"] == [
+        _span("h1", "00:01:00", "00:05:00"), _span("local", "00:01:00", "00:08:00")]
+
+
+def test_spans_absent_and_empty(tmp_path):
+    _config(tmp_path)
+    doc = _build(tmp_path, archive=_archive(tmp_path))   # no record has a timestamp
+    assert "spans" not in _issue(doc, "alpha", "Issue-4")["time"]
+    assert _issue(doc, "alpha", "Issue-9")["time"] is None
+    b = tmp_path / "B"
+    _gz(b / "h1" / "-work-alpha" / "S1.jsonl.gz", _worked()[:-1])
+    assert _issue(_build(tmp_path, archive=b), "alpha", "Issue-4")["time"]["spans"] == {
+        "busy": [_span("h1", "00:01:00", "00:05:00")], "waiting": []}
+
+
+def test_spans_unrepresentable_time_is_left_out(tmp_path):
+    """A stamp whose UTC time falls before year 1 costs its own span, never the build."""
+    _config(tmp_path)
+    recs = _worked()
+    for r, at in zip(recs[1:3], ("0001-01-01T00:00:00+05:00", "0001-01-01T00:01:00+05:00")):
+        r["timestamp"] = at
+    _gz(tmp_path / "A" / "h1" / "-work-alpha" / "S1.jsonl.gz", recs)
+    doc = _build(tmp_path, archive=tmp_path / "A")
+    time = _issue(doc, "alpha", "Issue-4")["time"]
+    assert time["agent_busy_s"] == 60.0
+    assert time["spans"] == {"busy": [], "waiting": [_span("h1", "00:05:00", "00:15:00")]}
+    assert pc.actuals_usable(doc) is None
+
+
+def test_step_done_names_step_and_revision(tmp_path):
+    _config(tmp_path)
+    rows = [_header("alpha"),
+            _row("alpha", "Issue-4", "opened", "2026-11-01T10:00:00Z", "tracker"),
+            _row("alpha", "Issue-4", "step_done", "2026-11-02 09:00", "c:1", step="draft", revision=2, tz="-05:00",
+                 name="n", reason="r", mr="m"),
+            _row("alpha", "Issue-4", "step_done", "2026-11-02 10:00", "c:2", step=["x"], revision=True),
+            _row("alpha", "Issue-4", "parked", "2026-11-02 11:00", "c:3", revision=2, tz="-05:00")]
+    doc = _build(tmp_path, env=_manifest(tmp_path, [("alpha", 0, _jsonl(rows), "")]))
+    assert _issue(doc, "alpha", "Issue-4")["milestones"] == [
+        {"at": "2026-11-01T10:00:00Z", "event": "opened", "source": "tracker"},
+        {"at": "2026-11-02 09:00", "event": "step_done", "source": "c:1", "step": "draft", "revision": 2},
+        {"at": "2026-11-02 10:00", "event": "step_done", "source": "c:2"},
+        {"at": "2026-11-02 11:00", "event": "parked", "source": "c:3", "revision": 2}]
+
+
+def test_no_private_text_in_spans_or_milestones(tmp_path):
+    """AC: private-looking text in a transcript and in a checklist log line is in no span and no milestone row."""
+    _config(tmp_path)
+    marks = [f"zq-private-{w}" for w in ("prompt", "reply", "question", "command", "result", "logname", "logtext")]
+    prompt, reply, question, command, result, logname, logtext = marks
+    said = _end("e1", _usage(inp=1))
+    said["message"]["content"] = [{"type": "text", "text": reply}]
+    records = [*_alpha_head(), _at(said, 2), _at(_human(prompt), 12),
+               _at(_call("c1", _usage(inp=1), _tool("q1", "AskUserQuestion", questions=[{"question": question}])), 13),
+               _at(_result("q1", result), 23),
+               _at(_call("c2", _usage(inp=1), _tool("t1", "Bash", command=command)), 24),
+               _at({**_perm("t1", "user_temporary"), "toolUseResult": result}, 34)]
+    _live(tmp_path, "-work-alpha", "S.jsonl", records)
+    checklist = tmp_path / "devdoc" / "alpha" / "Issue-4" / "checklist.md"
+    checklist.parent.mkdir(parents=True)
+    checklist.write_text("# Issue-4\n\nCreated: 2026-10-01T00:00:00+00:00\n\n## Revision 1\n\n- [x]  2. draft\n\n"
+                         f"## Log\n- 2026-10-01 09:00  draft: {logtext}\n- 2026-10-01 09:05  {logname}: {logtext}\n",
+                         encoding="utf-8")
+    ms = _load("milestones_for_actuals", LIB / "milestones.py")
+    rows, _ = ms.checklist_rows(checklist, "Issue-4/checklist.md", "alpha", "Issue-4")
+    text = _jsonl([_header("alpha"), *({"kind": "row", **r} for r in rows)])
+    # Controls: the markers are in both inputs.
+    assert logname in text
+    assert all(m in json.dumps(records) for m in marks[:5]) and logtext in checklist.read_text(encoding="utf-8")
+    slot = _issue(_build(tmp_path, env=_manifest(tmp_path, [("alpha", 0, text, "")])), "alpha", "Issue-4")
+    assert [m["event"] for m in slot["milestones"]] == ["step_done", "log"]
+    assert slot["milestones"][0]["step"] == "draft"
+    assert len(slot["time"]["spans"]["busy"]) == 3 and len(slot["time"]["spans"]["waiting"]) == 3
+    assert "zq-private" not in json.dumps([slot["time"]["spans"], slot["milestones"]])

@@ -284,10 +284,11 @@ _marker() { grep -E '^- [0-9-]+ [0-9:]+  sync: .* merged' "$CL" | sed -E 's/^- [
 
 _gitlab() { _set code_source.backend gitlab; }
 
-# _preship: the post-ship preship's two script calls around the verifier (preship.md).
+# _preship: the post-ship preship's two script calls around the report (preship.md).
 _preship() {
     run "$DEVAGENT_ROOT/scripts/preship-verified-head.sh" pin "$TEST_PROJECT"
     [ "$status" -eq 0 ]
+    _pass_report
     run "$DEVAGENT_ROOT/scripts/preship-verified-head.sh" record "$TEST_PROJECT"
     echo "$output" >&2
     [ "$status" -eq 0 ]

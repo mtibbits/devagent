@@ -57,7 +57,7 @@ MSG_NOT_PORTFOLIO = 'not a devagent portfolio document (schema is {value!r})'
 # The actuals file (#735) has its own MAJOR.MINOR, under the same version
 # rules; this is the newest minor this reader (and the builder that writes it)
 # knows. An actuals_version minor ships with a portfolio schema minor.
-ACTUALS_READER = "1.1"
+ACTUALS_READER = "1.2"
 # The closed status list of the file's sources rows (#1272); the schema enum is
 # tested equal to it.
 ACTUALS_SOURCE_STATUSES = ("ok", "missing")

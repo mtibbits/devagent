@@ -652,3 +652,18 @@ _table_after() { grep -oE '^(# )?\[[^]]+\]' "$1" | grep -A1 -xF -- "$2" | sed -n
     '`preship-preflight.sh delta-check`' \
     'the verifier is dispatched once more in full'
 }
+
+@test "#1062 the command, the script header and the spec say record checks preship.md" {
+  local root="$BATS_TEST_DIRNAME/.." cmd head spec req row
+  cmd="$(_flat '/^- All PASS /{f=1; print; next} f && /^(- |## |$)/{exit} f' "$CMD")"
+  head="$(sed 's/^# //' "$root/scripts/preship-verified-head.sh" | tr -s '[:space:]' ' ')"
+  head="${head#* record (after }"; head="${head%% forward (#1125;*}"
+  spec="$(_flat '/^Per-issue context [(]#98, #240[)]/{f=1} f && /^$/{exit} f' "$root/docs/specs/2026-05-19-devagent-plugin-design.md")"
+  _has_all 'the All PASS bullet' "$cmd" 'verdict and age' 'unchanged since pin' 'delta-check'
+  _has_all 'the record header entry' "$head" 'verdict and age' 'unchanged since pin' 'delta-check'
+  _has_all 'the spec paragraph' "$spec" 'verdict and age' 'unchanged since pin' '`preship_pin_report`'
+  req="$(_flat '/^- FR-38: /{f=1} f{print} f && /[}]$/{exit}' "$root/docs/requirements.md")"
+  _has_all 'FR-38' "$req" "The head is recorded only when that run's own report exists and passes."
+  row="$(grep -E '^\| 17 \| `preship` \| Verify \| ' "$root/docs-site/workflow.md")"
+  _has_all 'workflow row 17' "$row" "records the head only when that run's own report passes"
+}

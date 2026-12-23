@@ -96,6 +96,8 @@ Time is charged to the pair in force before the record's own events (a
 typed /devagent:pull's latency is the prior pair's), and subagent time to
 the pair that launched it, as cost is. A record whose uuid was already read
 in any file adds nothing, so a live session and its archived copy count once.
+The same pass records when a main session waited for the operator (#1343, Clock);
+nothing here prints it, actuals.py asks collect() for it.
 
 Under --time, time is also kept per (pair, step), and each busy interval gets
 one kind (#1167). Main-session time takes the step in force before the record's
@@ -257,6 +259,7 @@ TASK_TOOL_USE_ID = re.compile(r"<tool-use-id>([^<]+)</tool-use-id>")
 LAUNCH_TOOLS = ("Agent", "Task", "Workflow")
 # Tool calls whose result is the operator's answer: the wait is the operator's, not the agent's.
 ASK_TOOLS = ("AskUserQuestion", "ExitPlanMode")
+WAITING_MIN_S = 180.0   # a shorter wait for the operator is not recorded (#1343); no TimeRules field: --time prints those
 # No-origin user text that is not the operator typing.
 NOT_TYPED = ("<task-notification>", "Another Claude session", "<local-command")
 
@@ -901,12 +904,13 @@ class TimeAcc(StepTime):
     linked_waits: [(closing tool_use id, start, end)], busy waits on a launched
     agent; collect() adds one only when no subagent file under that id was read or
     skipped as unprinted.
+    waits: a main session's waits for the operator as (start, end) (#1343).
     """
-    __slots__ = ("spans", "operator", "events", "returns", "fallback", "linked_waits")
+    __slots__ = ("spans", "operator", "events", "returns", "fallback", "linked_waits", "waits")
 
     def __init__(self):
         super().__init__()
-        self.spans, self.linked_waits = [], []
+        self.spans, self.linked_waits, self.waits = [], [], []
         self.operator = 0.0
         self.events = self.returns = self.fallback = 0
 
@@ -936,6 +940,17 @@ class TimeAcc(StepTime):
             elif e > end:
                 total, end = total + e - end, e
         return total
+
+
+def joined(spans: Iterable[tuple[float, float]]) -> list[tuple[float, float]]:
+    """The union of the spans in order; those that touch or overlap become one."""
+    out: list[tuple[float, float]] = []
+    for s, e in sorted(spans):
+        if out and s <= out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], e))
+        else:
+            out.append((s, e))
+    return out
 
 
 def _typed_text(content) -> str | None:
@@ -1005,9 +1020,19 @@ class Clock:
     linked wait); anything else is other. last_call is the call the last busy
     interval's kind came from, else None; nothing in this repository reads it, but
     #1167's evidence script (waits.py) does, to list the largest waits per kind.
+
+    An operator event also ends a wait for the operator (#1343), kept when it lasts
+    WAITING_MIN_S, on the TimeAcc of the pair in force at its start. It starts:
+      - for the answer to an ASK_TOOLS prompt, at the prompt's record, or at the last
+        operator event when that is later;
+      - for any other permission, at P: when a prompt appeared after a parallel
+        call's run is not recorded, so that run is not counted as waiting;
+      - for a typed message, at P when P is an end_turn; else, while prompts are open
+        (an interrupt), at the earliest open one's start as above. It closes them:
+        a later answer to one ends no wait.
     """
     __slots__ = ("rules", "main", "uuids", "added", "pending", "launched", "asks", "prev",
-                 "calls", "namers", "tasks", "last_call")
+                 "calls", "namers", "tasks", "last_call", "last_op")
 
     def __init__(self, rules: TimeRules, main: bool, uuids: set, added: set | None = None):
         # uuids: those read in other files; added: where this file's new ones go (default: uuids itself).
@@ -1015,12 +1040,31 @@ class Clock:
         self.added = uuids if added is None else added
         self.pending: set = set()     # tool_use ids not yet answered
         self.launched: set = set()    # tool_use ids of agent launches
-        self.asks: set = set()        # tool_use ids of ASK_TOOLS prompts
-        self.prev = None              # (t, P is an end_turn assistant record)
+        self.asks: dict = {}          # tool_use id of an ASK_TOOLS prompt -> (t, its TimeAcc), None once closed
+        self.prev = None              # (t, P is an end_turn assistant record, its TimeAcc; None for a user record)
         self.calls: dict = {}         # tool_use id -> kind
         self.namers: dict = {}        # tool_use id -> the regex its result names a task id with
         self.tasks: dict = {}         # task id -> the tool_use id whose result named it
         self.last_call = None
+        self.last_op = None           # the last operator event's t
+
+    def _wait(self, op: str, closing: str | None, t: float, acc: TimeAcc):
+        """Record the wait that operator event op ends at t, if any (the class docstring has the rules)."""
+        p = self.prev
+        if closing in self.asks:
+            start = self.asks[closing]
+        elif op == "permission" or (p is not None and p[1]):
+            # A user record can move the pair, so a wait that starts at one belongs to the bucket open now.
+            start = None if p is None else (p[0], p[2] or acc)
+        else:
+            start = min((a for a in self.asks.values() if a), key=lambda a: a[0], default=None)
+        if start is None:
+            return
+        begin, owner = start
+        if self.last_op is not None:
+            begin = max(begin, self.last_op)
+        if t - begin >= WAITING_MIN_S:
+            owner.waits.append((begin, t))
 
     def tick(self, d: dict, t: float, acc: TimeAcc):
         kind = d.get("type")
@@ -1080,6 +1124,11 @@ class Clock:
                     acc.operator += gap
                 else:
                     acc.returns += 1
+            self._wait(op, closing, t, acc)
+        if op:
+            self.last_op = t
+            if op != "permission":
+                self.asks = dict.fromkeys(self.asks)
         if kind == "assistant":
             for b in blocks:
                 if isinstance(b, dict) and b.get("type") == "tool_use":
@@ -1092,9 +1141,10 @@ class Clock:
                     if name in LAUNCH_TOOLS:
                         self.launched.add(tid)
                     elif name in ASK_TOOLS:
-                        self.asks.add(tid)
+                        self.asks[tid] = (t, acc)
         else:
             self.pending.difference_update(results)
+            self.asks.update((r, None) for r in results if r in self.asks)
             if self.namers:
                 for b in blocks:
                     if isinstance(b, dict) and b.get("type") == "tool_result" and b.get("tool_use_id") in self.namers:
@@ -1102,7 +1152,8 @@ class Clock:
                         m = rx.search(_text(b.get("content")))
                         if m:
                             self.tasks.setdefault(m.group(1), b.get("tool_use_id"))
-        self.prev = (t, kind == "assistant" and isinstance(msg, dict) and msg.get("stop_reason") == "end_turn")
+        ended = kind == "assistant" and isinstance(msg, dict) and msg.get("stop_reason") == "end_turn"
+        self.prev = (t, ended, acc if kind == "assistant" else None)
 
 
 class Timing:
@@ -1654,7 +1705,8 @@ def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | No
             timing: TimeRules | None = None, times: dict | None = None,
             overhead: dict | None = None, skipped: list | None = None,
             written_since: float | None = None, unread: list | None = None,
-            step_times: dict | None = None, printed: Callable[[tuple], bool] | None = None):
+            step_times: dict | None = None, printed: Callable[[tuple], bool] | None = None,
+            spans: dict | None = None, own_host: str = "local"):
     """Return ({(project, issue): {step: Row}}, {(project, issue): {sessionId}}), each filter an exact match.
 
     Every session is scanned before any is replayed: a typed command names a
@@ -1666,7 +1718,10 @@ def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | No
     is filled {pair: TimeAcc} under the same filters; one set of record uuids
     spans every file, as message ids do; a dict passed as step_times is filled
     {pair: {step: StepTime}} (#1167): main time by the step in force, subagent time
-    by its launch's step, so each pair's steps sum to its busy time. A dict passed as overhead is filled
+    by its launch's step, so each pair's steps sum to its busy time. A dict passed as spans is
+    filled {pair: {host: (busy, waiting)}} (#1343) under the same filters: lists of (start, end),
+    not joined (joined() does that), where busy is every interval in agent wall time and host is
+    the partition, or own_host for a dir not in hosts. A dict passed as overhead is filled
     {("project", P) | ("unassigned", cwd): Overhead} with the (no project)/(no issue)
     calls, charged at the same sites and from the same Rows, so it sums to that pair.
     A list passed as skipped (#735) receives (path, message) for every file skipped
@@ -1710,11 +1765,12 @@ def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | No
     defer = overhead is None and (printed is not None or bool(issue_filter) or bool(project_filter))
     keep = printed or wanted
     # One unreadable file is skipped with a warning, not allowed to sink a report over every dir.
-    tapes = []
+    tapes, span_hosts = [], []
     seen: set[str] = set()
     for p, d in files:
         try:
             tapes.append((scan_session(p, seen, clocks, skipped, defer=defer), (hosts.get(d, "local"), d.name)))
+            span_hosts.append(hosts.get(d, own_host))
         except OSError as e:
             _skipped(p, e, skipped)
     tables = _project_tables()
@@ -1731,17 +1787,23 @@ def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | No
     sessions: dict[tuple, set[str]] = defaultdict(set)
     acc: dict[tuple, TimeAcc] = defaultdict(TimeAcc)
     per_step: dict[tuple, dict[str, StepTime]] = defaultdict(dict)
+    by_host: dict[tuple, dict[str, tuple[list, list]]] = defaultdict(dict)
 
-    def charge(pair, step, a: TimeAcc, main: bool):
+    def charge(pair, step, a: TimeAcc, main: bool, host: str):
         acc[pair].merge(a)
         st = per_step[pair].setdefault(step, StepTime())
         st.merge(a)
-        for i, start, end in a.linked_waits:
-            if i not in sub_ids:
-                acc[pair].add_busy(start, end, kind_slot("agents", main))
-                st.add(start, end, kind_slot("agents", main))
+        linked = [(start, end) for i, start, end in a.linked_waits if i not in sub_ids and end > start]
+        for start, end in linked:
+            acc[pair].add_busy(start, end, kind_slot("agents", main))
+            st.add(start, end, kind_slot("agents", main))
+        busy = a.spans + linked
+        if busy or a.waits:
+            both = by_host[pair].setdefault(host, ([], []))
+            both[0].extend(busy)
+            both[1].extend(a.waits)
 
-    for (tape, where), (buckets, launches, timed, places) in zip(tapes, replays):
+    for (tape, where), (buckets, launches, timed, places), host in zip(tapes, replays, span_hosts):
         origin = (*where, tape.session)
         _nest(tape, launches)
         for pair, step, b, (hint, cwd) in buckets:
@@ -1764,9 +1826,9 @@ def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | No
                     _charge_overhead(overhead, place, step, tape.session, origin)[1].add_sub(cost, sub_raw)
             sources.setdefault(pair, set()).add(origin)
         for pair, step, a in timed:
-            charge(pair, step, a, True)
+            charge(pair, step, a, True, host)
         for tool_use_id, a in tape.sub_time:
-            charge(*launches.get(tool_use_id, START), a, False)
+            charge(*launches.get(tool_use_id, START), a, False, host)
 
     def shown(pair):
         return wanted(pair) and (printed is None or printed(pair))
@@ -1778,6 +1840,8 @@ def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | No
         times.update((k, v) for k, v in acc.items() if shown(k))
     if step_times is not None:
         step_times.update((k, v) for k, v in per_step.items() if shown(k))
+    if spans is not None:
+        spans.update((k, v) for k, v in by_host.items() if shown(k))
     return {k: v for k, v in rows.items() if shown(k)}, sessions
 
 
