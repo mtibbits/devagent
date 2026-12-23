@@ -256,7 +256,9 @@ tracker.
   the operator before the next step runs. {refines: SR-1}
 - FR-7: devagent marks a step stuck with a reason in the issue's STUCK file
   and chains no further. Clearing it returns the row to in progress or
-  pending, and removes the STUCK file only after the row has changed.
+  pending, and removes the STUCK file only after the row has changed. In a
+  session a launcher started, the draft, prune, tighten, implement and quality
+  steps mark themselves stuck when something they need is missing or broken.
   {refines: SR-1}
 - FR-8: A step whose prerequisite comes from a step absent from the issue's
   tier treats that prerequisite as not applicable instead of halting.
@@ -324,8 +326,8 @@ tracker.
   changes nothing, and at once for a finding that needs an AC or scope
   change (#929). {refines: SR-15}
 - FR-22: The prune step moves deferred and off-scope items from the plan to
-  a future-enhancements file with their source, and refuses to prune the plan
-  to no tasks. It reads every triage section improve's rounds appended. {refines: SR-1}
+  a future-enhancements file with their source, and asks before it prunes the
+  plan to no tasks. It reads every triage section improve's rounds appended. {refines: SR-1}
 - FR-23: The tighten step puts the plan's tasks in dependency order with
   exact file paths and a test plan each, adds a Definition of done that maps
   every success criterion to a task, and halts on a task cycle.
@@ -929,8 +931,9 @@ Partly delivered. A requirement here that is not built yet starts with
   pending question: it writes a self-contained question to the STUCK file,
   marks the step waiting, parks the issue and appends one line to a
   machine-local notifications file. In an interactive session it asks the
-  same question there. Only recording the operator's answer releases a hold,
-  and the ready list leaves held issues out. {refines: SR-21}
+  same question there. The draft, prune, tighten, implement and quality steps
+  ask their operator decisions this way. Only recording the operator's answer
+  releases a hold, and the ready list leaves held issues out. {refines: SR-21}
 - FR-145: A question's state is open, unfinished or done, read from its
   answer block by one reader. devagent never asks again for a step whose
   blocking question has an unfinished or unreadable answer: the hold refuses
