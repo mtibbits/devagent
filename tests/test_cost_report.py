@@ -628,6 +628,7 @@ FORK_1053 = ("devagent", "Issue-Fork-249")
     ("draft", "249 --fork", FORK_1053),
     ("draft", "249", FORK_1053),
     ("history", "249 --project=devagent", FORK_1053),
+    ("draft", "Issue-Fork-249 like --project=foo-2", FORK_1053),   # note text after a full fork id too
     # Another issue than the one in force.
     ("redmr", "devagent 249 --origin", ("devagent", "Issue-249")),
     ("draft", "249 --origin", (NP, "Issue-249")),
@@ -679,6 +680,7 @@ def test_project_equals_form_reads_as_two_words(value, rest, expected):
 def test_docstring_states_the_pair_rules():
     doc = " ".join(cr.__doc__.split())
     assert "bare issue number" in doc and "--project=NAME" in doc
+    assert "except in note text after the project or the issue" in doc
 
 
 PULL_FORMS = Path(__file__).resolve().parent / "fixtures" / "pull-forms.tsv"

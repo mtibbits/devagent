@@ -8,7 +8,8 @@ by a next.sh `dispatch:` header, a typed `/devagent:pull <project> <N>
 [--origin|--fork]` (the older positional source token too), or a typed command
 naming a known project and an issue; a typed issue with no project keeps the
 pair only for the same issue, else it is `(no project)`. --project=NAME reads
-as --project NAME. A bare issue number N counts only right where the command's
+as --project NAME, except in note text after the project or the issue. A bare
+issue number N counts only right where the command's
 grammar puts the issue (BARE_ISSUE), never in note text. It is Issue-N, with
 --fork too (#891), unless the project's issue in force ends in -N, as
 Issue-Fork-N does: that one stays, save after --origin. The step is the last
@@ -214,6 +215,8 @@ COMMAND = re.compile(
     r"(?:\s*<command-args>([^<]*)</command-args>)?"
 )
 ISSUE_TOKEN = re.compile(r"(?:^|/)([A-Za-z]+-\d+)/?$")
+# Any word that names an issue: a bare number, or a full id, Issue-Fork-N included (ISSUE_TOKEN does not read that: #891).
+ISSUE_WORD = re.compile(r"(?:^|/)(?:[A-Za-z]+-)*[0-9]+/?$")
 # A Workflow tool call's result names the run whose agents write
 # subagents/workflows/<run>/ (their .meta.json carries no toolUseId).
 RUN_ID = re.compile(r"Run ID: (wf_[0-9a-f]{8}-[0-9a-f]{3})")
@@ -1471,8 +1474,7 @@ def _read_pending(tapes: list, replays: list, keep: Callable[[tuple], bool], see
 def _split_project(name: str, args: tuple, known: set[str]) -> tuple:
     """args with each --project=X as the two words --project X; after a leading known project, or after a leading
     issue where name's grammar has no --project option, it is note text."""
-    if args and (args[0] in known or name in BARE_ISSUE and name != "history"
-                 and (re.fullmatch(r"[0-9]+", args[0]) or ISSUE_TOKEN.search(args[0]))):
+    if args and (args[0] in known or name in BARE_ISSUE and name != "history" and ISSUE_WORD.search(args[0])):
         return args
     return tuple(w for a in args for w in (a.split("=", 1) if a.startswith("--project=") else (a,)))
 
