@@ -216,8 +216,8 @@ COMMAND = re.compile(
     r"<command-name>/devagent:([\w-]+)</command-name>"
     r"(?:\s*<command-args>([^<]*)</command-args>)?"
 )
-ISSUE_TOKEN = re.compile(r"(?:^|/)([A-Za-z]+-\d+)/?$")
-# Any word that names an issue: a bare number, or a full id, Issue-Fork-N included (ISSUE_TOKEN does not read that: #891).
+ISSUE_TOKEN = re.compile(r"(?:^|/)((?:Issue-Fork-|[A-Za-z]+-)\d+)/?$")
+# Any word that names an issue: a bare number, or a full id (looser than ISSUE_TOKEN: it takes any letter runs).
 ISSUE_WORD = re.compile(r"(?:^|/)(?:[A-Za-z]+-)*[0-9]+/?$")
 # A Workflow tool call's result names the run whose agents write
 # subagents/workflows/<run>/ (their .meta.json carries no toolUseId).

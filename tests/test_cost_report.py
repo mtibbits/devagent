@@ -550,6 +550,11 @@ REAL_SHAPES = [
     ("unstuck", "beta 8", ("alpha", "Issue-4")),
     ("wbs", "update beta", ("alpha", "Issue-4")),         # a known project only as a later argument
     ("ship", "", ("alpha", "Issue-4")),
+    # Fork ids (#891); only the two standard prefixes are read, as before.
+    ("resume", "beta Issue-Fork-8", ("beta", "Issue-Fork-8")),
+    ("resume", "beta ABC-Fork-12", ("alpha", "Issue-4")),
+    ("resume", "beta Issue-Fork-", ("alpha", "Issue-4")),
+    ("resume", "beta Issue-PROJ-12", ("alpha", "Issue-4")),
 ]
 
 
@@ -570,6 +575,37 @@ def test_real_typed_shapes(tmp_path, cmd, args, expected):
         assert set(rows) == {prior, expected}
         assert _calls(rows, prior) == 1
         assert _calls(rows, expected) == 1
+
+
+# --- Issue-891: fork-tracker issues -----------------------------------------
+
+def test_typed_fork_id_moves_the_pair(tmp_path):
+    _config(["alpha"])
+    rows, _ = cr.collect([_one(tmp_path, [
+        _typed("pull", "alpha origin 7"),
+        _call("c1", _usage(inp=1)),
+        _typed("switch", "alpha Issue-Fork-132"),
+        _call("c2", _usage(inp=1)),
+    ])], None)
+    assert {k: _calls(rows, k) for k in rows} == {("alpha", "Issue-7"): 1, ("alpha", "Issue-Fork-132"): 1}
+
+
+def test_typed_fork_id_as_last_path_segment(tmp_path):
+    _config(["alpha"])
+    rows, _ = cr.collect([_one(tmp_path, [
+        _typed("catchup", "c:/devdoc/alpha/Issue-Fork-132/"),
+        _call("c1", _usage(inp=1)),
+    ])], None)
+    assert set(rows) == {(NP, "Issue-Fork-132")}
+
+
+def test_dispatched_fork_id_is_unchanged(tmp_path):
+    _config(["alpha"])
+    rows, _ = cr.collect([_one(tmp_path, [
+        *_dispatch("b1", "alpha", "Issue-Fork-132", 9, "implement", "d1"),
+        _call("c1", _usage(inp=1)),
+    ])], None)
+    assert set(rows) == {("alpha", "Issue-Fork-132")}
 
 
 # --- Issue-1053: bare issue numbers and --project= ---------------------------
@@ -2074,6 +2110,8 @@ def test_project_assign_shapes(cmd, values):
     ("resume", "alpha 7", None),              # a bare number in the issue slot names the issue (#1053)
     ("reap", "--project=beta", "beta"),
     ("where", "", None),
+    ("reap", "alpha Issue-Fork-3", None),     # a fork id names the issue too (#891)
+    ("next", "alpha Issue-Fork-3 --auto", None),
 ])
 def test_typed_hint_shapes(name, args, hint):
     assert cr._typed_hint(name, tuple(args.split()), {"alpha", "beta"}) == hint
