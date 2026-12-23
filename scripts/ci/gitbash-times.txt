@@ -50,6 +50,9 @@
 # post.bats (#927): PROVISIONAL, an estimate on the same rule (Linux 5.8 s, scaled by 248/65
 # and rounded up), not a run's `done:` line. The PR's own first green run replaces it.
 #
+# questions.bats (#1334): PROVISIONAL, an estimate on the same rule (Linux seconds scaled by
+# 248/65 and rounded up), not a run's done: line. The PR's own first green run replaces it.
+#
 # Refresh, from a green run of this workflow (every shard's log at once):
 #   gh run view <run-id> -R mtibbits/devagent --log | tr -d '\r' \
 #     | sed -nE 's/.*done: tests\/([^ ]+\.bats) rc=[0-9]+ ([0-9]+)s$/\1 \2/p' | sort
@@ -95,6 +98,7 @@ preship-deferred.bats 220
 preship-evidence.bats 563
 preship-preflight.bats 54
 question-state.bats 210
+questions.bats 64
 redraft.bats 63
 review-rounds.bats 156
 session-rehydrate-equiv.bats 151

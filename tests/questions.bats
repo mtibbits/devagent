@@ -1,0 +1,254 @@
+#!/usr/bin/env bats
+# bats file_tags=gitbash
+# tests/questions.bats — #1334: scripts/questions.sh, the read-only list of the
+# operator questions of every configured project on this machine. One
+# TAB-separated row per question:
+#   KIND PROJECT SUBJECT NN STEP WAITED PATH DETAIL
+# Holds, asks and answers are made with the real hold.sh and answer.sh; only a
+# question's age (its Created: line) and damage are written by hand.
+bats_require_minimum_version 1.5.0
+
+load 'lib/bats-helpers'
+load 'lib/hold-fixture'
+load 'lib/capture-fixture'
+
+S="$PLUGIN_ROOT/scripts"
+T=$'\t'
+
+setup() {
+  setup_tmp_devagent_home
+  _toy
+  _title "$D" "Seven"
+  _title "$DEVDOC/Issue-8" "Eight"
+}
+teardown() { teardown_tmp_devagent_home; }
+
+# _title <issue-dir> <title>: the issue's issue.md, as pull writes its first line.
+_title() { printf '# %s\n\n- State: open\n' "$2" > "$1/issue.md"; }
+
+# _toy2: a second project whose devdoc is outside $DEVDOC, with Issue-3.
+_toy2() {
+  DEVDOC2="$BATS_TEST_TMPDIR/devdoc2"
+  mkdir -p "$DEVDOC2/Issue-3"
+  printf '%s\n' '' '[project.toy2]' "source_dir = \"$SRC\"" "devdoc_dir = \"$DEVDOC2\"" >> "$DA_HOME/config.toml"
+  printf '%s\n' '- [~]  5. improve' '' '## Log' > "$DEVDOC2/Issue-3/checklist.md"
+  printf 'active_issue = "Issue-3"\nissue_dir = "%s"\n' "$DEVDOC2/Issue-3" > "$DA_HOME/state/toy2.toml"
+  _title "$DEVDOC2/Issue-3" "Three"
+}
+
+# _snap_all: every path and checksum under both devdocs and the whole DA_HOME.
+_snap_all() {
+  find "$DEVDOC" "$DA_HOME" ${DEVDOC2:+"$DEVDOC2"} | sort
+  find "$DEVDOC" "$DA_HOME" ${DEVDOC2:+"$DEVDOC2"} -type f -exec sha256sum {} + | sort
+}
+
+# _ask <rc> <env args...> -- <hold.sh args...>: hold.sh with _q's question.
+_ask() {
+  local rc="$1" how="$2"
+  shift 2
+  _q "$BATS_TEST_TMPDIR/q.md"
+  run --separate-stderr env -u DEVAGENT_UNATTENDED $how "$S/hold.sh" "$@" --reason r --question-file "$BATS_TEST_TMPDIR/q.md"
+  [ "$status" -eq "$rc" ] || { echo "hold rc=$status out=$output err=$stderr" >&2; return 1; }
+}
+# _held <project> <issue>: held on a question at improve, as a launcher leaves it.
+_held() { _ask 0 DEVAGENT_UNATTENDED=1 "$1" "$2" --step improve; }
+# _notify <project> <issue>: an open notify-only question at reap.
+_notify() { _ask 0 DEVAGENT_UNATTENDED=1 "$1" "$2" --notify-only --step reap; }
+
+# _created <file> <date words>: the question was asked then.
+_created() { sed -i "s/^Created: .*/Created:     $(date -d "$2" -Iseconds)/" "$1"; }
+
+# _answer <args...>: answer.sh as the operator, in the session.
+_answer() { run --separate-stderr env -u DEVAGENT_UNATTENDED "$S/answer.sh" "$@" --in-session; }
+
+# _list [<args>...]: questions.sh from the operator's session.
+_list() { run --separate-stderr env -u DEVAGENT_UNATTENDED "$S/questions.sh" "$@"; }
+# _rows: the question rows of $output, without the closing line.
+_rows() { printf '%s\n' "$output" | grep -vE '^(# |nothing is waiting)' || true; }
+
+@test "list: held questions of two projects and a capture print oldest first" {
+  _toy2
+  _cap idea
+  _held toy Issue-7
+  _held toy2 Issue-3
+  _cheld
+  _created "$D/STUCK" "12 minutes ago"
+  _created "$CAP/STUCK" "5 hours ago"
+  _created "$DEVDOC2/Issue-3/STUCK" "73 hours ago"
+  _list
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+  [ "$(_rows)" = "held${T}toy2${T}Issue-3${T}01${T}improve${T}3d${T}$DEVDOC2/Issue-3/STUCK${T}Three
+held${T}toy${T}--capture idea${T}01${T}crrf${T}5h${T}$CAP/STUCK${T}idea
+held${T}toy${T}Issue-7${T}01${T}improve${T}12m${T}$D/STUCK${T}Seven" ]
+}
+
+@test "list: an unfinished answer, a notify-only question and an in-session record are each their own kind" {
+  _held toy Issue-7
+  printf '\n## Answer\n\nOption:      a\n' >> "$D/STUCK"
+  _notify toy Issue-8
+  _ask 3 "" toy Issue-8 --step improve
+  _list
+  [ "$status" -eq 0 ]
+  _lib
+  [ "$(_rows | cut -f1-5,7-)" = "notify-only${T}toy${T}Issue-8${T}01${T}reap${T}$DEVDOC/Issue-8/questions/01-reap.md${T}Eight
+unfinished${T}toy${T}Issue-7${T}01${T}improve${T}$D/STUCK${T}$(question_finish_line toy Issue-7 01)
+in-session${T}toy${T}Issue-8${T}02${T}improve${T}$DEVDOC/Issue-8/questions/02-improve.md${T}Eight" ]
+}
+
+@test "list: finished answers and ordinary STUCK files are left out" {
+  _toy2
+  _held toy2 Issue-3
+  _held toy Issue-7
+  _answer toy Issue-7 01 a
+  [ "$status" -eq 0 ]
+  printf 'Step:        5 improve\nReason:      by hand\n' > "$DEVDOC/Issue-8/STUCK"
+  _list
+  [ "$status" -eq 0 ]
+  [ "$(_rows | cut -f1-3)" = "held${T}toy2${T}Issue-3" ]
+}
+
+@test "list: notify-only follows held even when older" {
+  _held toy Issue-7
+  _notify toy Issue-8
+  _created "$DEVDOC/Issue-8/questions/01-reap.md" "9 days ago"
+  _list
+  [ "$(_rows | cut -f1,6)" = "held${T}0m
+notify-only${T}9d" ]
+}
+
+@test "list: a missing Created line prints - and sorts first of its kind" {
+  _held toy Issue-7
+  _held toy Issue-8
+  _created "$D/STUCK" "9 days ago"
+  sed -i '/^Created: /d' "$DEVDOC/Issue-8/STUCK"
+  _list
+  [ "$status" -eq 0 ]
+  [ "$(_rows | cut -f3,6)" = "Issue-8${T}-
+Issue-7${T}9d" ]
+}
+
+@test "list: a quarantined issue and one absent from this machine's state are skipped with the reason" {
+  _held toy Issue-7
+  _held toy Issue-8
+  sed -i 's/Proceed with round 4?/SECRET WORDS/' "$D/STUCK"
+  printf 'devagent-quarantine 1\n' > "$D/QUARANTINE"
+  _tunset parked.Issue-8
+  _list
+  [ "$status" -eq 0 ]
+  [ "$(_rows | cut -f1,3,8)" = "skipped${T}Issue-7${T}quarantined
+skipped${T}Issue-8${T}not in this machine's state" ]
+  [[ "$output" != *"SECRET WORDS"* ]]
+}
+
+@test "list: any one entry of this machine's state is enough to ask a held issue" {
+  _held toy Issue-8
+  local entry
+  for entry in active_issue context.Issue-8.last_step pulled.Issue-8; do
+    _tunset parked.Issue-8
+    _tset "$entry" "$([ "$entry" = active_issue ] && echo '"Issue-8"' || echo true)"
+    _list
+    [ "$(_rows | cut -f1,3)" = "held${T}Issue-8" ] || { echo "$entry: $output" >&2; return 1; }
+    _tset active_issue '"Issue-7"'
+    _tunset "$entry"
+  done
+}
+
+# _refused <expected reason> <answer.sh args...>: the one row of the list is
+# skipped with that reason, and answer.sh refuses the same question.
+_refused() {
+  local why="$1"
+  shift
+  _list
+  [ "$status" -eq 0 ] || { echo "$why: rc=$status $output $stderr" >&2; return 1; }
+  _rows | cut -f1,8 | grep -qxF "skipped${T}$why" || { echo "no row '$why' in: $output" >&2; return 1; }
+  ! _rows | grep -qE '^(held|notify-only)' || { echo "$why: still offered: $output" >&2; return 1; }
+  _answer "$@"
+  [[ "$status" -eq 2 || "$status" -eq 11 ]] || { echo "$why: answer.sh rc=$status $output $stderr" >&2; return 1; }
+}
+# _fresh: the fixture again, with Issue-7 held.
+_fresh() { rm -rf "$DEVDOC"; _toy; _title "$D" "Seven"; _held toy Issue-7; }
+
+@test "list: a question answer.sh would refuse is skipped with its reason" {
+  _fresh
+  printf 'devagent-quarantine 1\n' > "$D/QUARANTINE"
+  _refused "quarantined" toy Issue-7 01 a
+  _fresh
+  rm "$CK"
+  _refused "no checklist.md" toy Issue-7 01 a
+  _fresh
+  sed -i '/^## Log/,$d' "$CK"
+  _refused "no Log section in checklist.md" toy Issue-7 01 a
+  _fresh
+  mv "$D" "$DEVDOC/Issue-7.bak"
+  _refused "not an issue id" toy Issue-7.bak 01 a
+  _fresh
+  mv "$D" "$DEVDOC/Issue 7"
+  _refused "not an issue id" toy "Issue 7" 01 a
+  _fresh
+  mkdir "$D/questions"
+  sed '/^Kind: /a Blocking:    no' "$D/STUCK" > "$D/questions/02-reap.md"
+  sed -i '/^\/devagent:answer /d' "$D/STUCK"
+  _refused "no question number" toy Issue-7 01 a
+  _refused "blocked by a STUCK with no question number" toy Issue-7 02 a
+  _fresh
+  cp "$D/STUCK" "$BATS_TEST_TMPDIR/again"
+  _answer toy Issue-7 01 a
+  [ "$status" -eq 0 ]
+  cp "$BATS_TEST_TMPDIR/again" "$D/STUCK"
+  _tset parked.Issue-7 true
+  _refused "already answered" toy Issue-7 01 b
+  _fresh
+  rm "$D/STUCK"
+  _cap idea
+  _cheld
+  rm "$CAP/draft.md"
+  _refused "not a capture draft" toy --capture idea 01 a
+}
+
+@test "list: a quarantined issue with only finished answers or an ordinary STUCK has no row" {
+  _held toy Issue-7
+  _answer toy Issue-7 01 a
+  [ "$status" -eq 0 ]
+  printf 'devagent-quarantine 1\n' > "$D/QUARANTINE"
+  printf 'Step:        5 improve\nReason:      by hand\n' > "$DEVDOC/Issue-8/STUCK"
+  printf 'devagent-quarantine 1\n' > "$DEVDOC/Issue-8/QUARANTINE"
+  _list
+  [ "$status" -eq 0 ]
+  [ -z "$(_rows)" ]
+}
+
+@test "list: a title with a TAB, an escape sequence and an invalid UTF-8 byte stays one eight-field row" {
+  _held toy Issue-7
+  _held toy Issue-8
+  printf '# a\tb\033[31mc\302\205d\342\200\256e\377f\n' > "$D/issue.md"
+  printf '# %0200d\n' 0 > "$DEVDOC/Issue-8/issue.md"
+  _list
+  [ "$status" -eq 0 ]
+  [ "$(_rows | wc -l)" -eq 2 ]
+  [ "$(_rows | awk -F'\t' '{ print NF }' | sort -u)" = 8 ]
+  _rows > "$BATS_TEST_TMPDIR/rows"
+  python3 - "$BATS_TEST_TMPDIR/rows" <<'PY'
+import sys, unicodedata
+rows = open(sys.argv[1], encoding="utf-8", errors="strict").read().split("\n")[:-1]
+titles = {r.split("\t")[2]: r.split("\t")[7] for r in rows}
+bad = [c for c in titles["Issue-7"] if unicodedata.category(c) in ("Cc", "Cf")]
+assert not bad, bad
+assert titles["Issue-7"].startswith("a b"), titles
+assert titles["Issue-8"] == "0" * 120, len(titles["Issue-8"])
+PY
+}
+
+@test "list: writes nothing" {
+  _toy2
+  _cap idea
+  _held toy Issue-7
+  _notify toy2 Issue-3
+  _cheld
+  local before
+  before="$(_snap_all)"
+  _list
+  [ "$status" -eq 0 ]
+  [ "$(_rows | wc -l)" -eq 3 ]
+  [ "$(_snap_all)" = "$before" ]
+}
