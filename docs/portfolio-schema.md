@@ -301,7 +301,7 @@ producer was not given the file (`portfolio.sh ready` builds without it). A slot
 whose issue the file has no row for is null too.
 
 The file has its own `actuals_version` (MAJOR.MINOR, under the version rules
-above). This reader takes minors up to its own (`1.1`); a newer minor is an
+above). This reader takes minors up to its own (`1.2`); a newer minor is an
 unusable file, not one read with fields ignored. An `actuals_version` minor
 ships with a portfolio schema minor.
 
