@@ -53,6 +53,8 @@
 #     | sed -nE 's/.*done: tests\/([^ ]+\.bats) rc=[0-9]+ ([0-9]+)s$/\1 \2/p' | sort
 # Merge rule: a row from the run replaces the matching row; a file the run did not
 # finish keeps its old row; a row whose file is no longer tagged is dropped.
+# lib_worktree_gitbash.bats (#944): an estimate on the same rule as #1244's (Linux 2.1 s, scaled
+# by 248/65). The PR's own first run replaces it.
 answer-capture.bats 178
 answer-flow.bats 54
 answer.bats 548
@@ -81,6 +83,7 @@ issue-resolve.bats 10
 lib_answer.bats 175
 lib_notify.bats 125
 lib_question.bats 31
+lib_worktree_gitbash.bats 9
 long-run.bats 77
 next-hold.bats 133
 notify-only.bats 101

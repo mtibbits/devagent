@@ -26,6 +26,7 @@
 # merge-forward.bats' local and CI times. A refresh from a run that has them drops this.
 # Hand-derived (#1324): the three preship-delta-check parts, the same way: summed test
 # seconds on that box (78, 88 and 90 s, one file at a time), times 0.76.
+# lib_worktree.bats (#944): added by hand, one local serial run (34 s); a refresh replaces it.
 _toml.bats 7
 active-pointer-guard.bats 2
 active-pointer-isolation.bats 1
@@ -180,6 +181,7 @@ lib_stacked.bats 2
 lib_template.bats 1
 lib_template_resolve.bats 2
 lib_upstream.bats 5
+lib_worktree.bats 34
 lib_zerodiff.bats 1
 local-callers.bats 24
 locale-registration.bats 1
