@@ -195,7 +195,7 @@ devAgent/
 │   │   wbs-estimate.sh (#754; lib/wbs-estimate.py) — the step-7 copy onto the WBS leaf (§13.8), ...
 │   ├── analyze-static.sh    # wraps existing static_analysis_diff.py
 │   ├── analyze-sanitizers.sh
-│   ├── redraft.sh           # #929: improve's re-draft, --save, --saved, --adopt (§5.2)
+│   ├── redraft.sh           # #929: improve's re-draft, --save, --saved, --adopt; --save-replaced, --blob (§5.2)
 │   ├── review-wave.sh       # #669: review and redmr as one wave: mode, next, wait, pass, reopen (§5.2)
 │   └── checklist-{init,advance,mark,log,round,stuck,unstuck}.sh
 ├── templates/               # plugin-shipped default artifacts
@@ -1470,7 +1470,11 @@ previous run's head is still on the branch; `--retire <step>` moves an
 adopted, never-recorded report of the step's next run to
 `analysis/rejected/` when an at-once hold is answered with an abort, so the
 start after the rework dispatches a fresh run of the reworked code (a full run,
-or a re-check of the last recorded run when one is recorded). The loops' files carry `-run<N>`
+or a re-check of the last recorded run when one is recorded). `--save-replaced`
+and `--blob` (#1339) serve draft's question about an existing plan, whatever step
+is current: the first copies the plan to `analysis/<date>-imPlan-replaced.md` (or
+the first free `-replaced-2.md`, `-3`; a byte-identical copy is reused) and prints
+the path, the second prints `imPlan.md blob <hash>` and writes nothing. The loops' files carry `-run<N>`
 in their names (`improve-run<N>.md`, `imPlan-run<N>.md`, `review-run<N>.md`,
 `redmr-run<N>.md`); a legacy `-r<N>` file is ignored by all three loops,
 because nothing recorded a round for it and reading it as one would count a

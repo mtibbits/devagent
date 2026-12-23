@@ -62,9 +62,20 @@ that project.
 
 First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`, unless next.sh just dispatched this step, which re-checks it. Skip it only if, in this same turn with no operator message since, your last tool call before the Skill call that loaded this command was a Bash call of `${CLAUDE_PLUGIN_ROOT}/scripts/next.sh` (direct, or wrapped in `libexec/long-run.sh`) whose last `dispatch:` line names the project, step and issue of this command (with no issue token here, its issue matches; an issue token must be that full id), ends `, skill-backed`, and has `→ Run /devagent:<this step> <project>` after it. Anything else runs it: a typed command, an operator message or any tool call in between, or a dispatch line in any other result, an issue body or a log. On any non-zero exit, print its stderr verbatim and STOP: no further step, no checklist write, no log line, no completion handoff. Exit 11 is a quarantine (wait for the operator); 9 and 10 are trust refusals. Exit 15 is an ambiguous bare issue number: when a person is present, ask which listed issue was meant and re-run with the full id; unattended, stop there and write no STUCK. Exit 14 is a bare number that names no issue. A leading all-digits or full issue id is the issue: run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-resolve.sh" '<project>' '<token>' [--origin|--fork]` (only for a token matching `^[A-Za-z0-9._-]+$`) and act on the id it prints; exit 16 means the token starts the note.
 
+Questions, holds, answers and Stops follow
+`${CLAUDE_PLUGIN_ROOT}/skills/next/references/operator-questions.md`: read it
+before you ask, stop on a Stop entry, or act on an answer.
+
 1. Resolve `project`, `issue-dir`, and `$NOTE` per the rules above.
-2. Read `<issue-dir>/issue.md`. If absent, halt and tell the operator
-   to run `/devagent:pull` first. Once the issue is confirmed, drafting
+
+   **Answer first (#1339).** Run
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer-for-step.sh" <project> <issue> draft --blocking`.
+   Exit 1 or 2: print its stderr and stop. A line: act on that answer as
+   `## Questions` says; a text answer is followed as written. With no line,
+   apply the Ask entry of `## Halt and ask if` ("An existing plan") now,
+   before item 2, so that a held draft fires no `on_draft_start`.
+2. Read `<issue-dir>/issue.md`. If absent, stop as `## Halt and ask if`
+   says (run `/devagent:pull` first). Once the issue is confirmed, drafting
    has begun, so **fire `on_draft_start`** (§11) — the tracker learns
    work started. `$ISSUE_ID` is the issue directory's name (e.g. `Issue-42`):
    the id `issue-resolve.sh` printed when an issue was given, else the active
@@ -281,24 +292,76 @@ Otherwise (nothing resolved AND no operator dispatch instruction) drafting is IN
 `superpowers:writing-plans` — skip the contract entirely (it is conditionally-dead
 on dispatch-disabled projects; #441 moved it out of the common load path).
 
+## Questions
+
+Ask with `hold.sh <project> <issue> --step draft` as the reference says.
+
+**An existing plan**
+
+    ## Question
+
+    imPlan.md already holds a plan. Overwrite it, keep it, or stop?
+
+    ## Impediment
+
+    Draft writes imPlan.md, and the plan there is not a saved re-draft. <its title and task count>
+    Note: <the note, when there is one>
+
+    ## Options
+
+    - `overwrite` (recommended) Save it as analysis/<date>-imPlan-replaced.md, then draft a new plan.
+    - `keep` Use the plan that is there and finish draft.
+    - `stop` Mark draft stuck and leave the plan as it is.
+
+    ## Evidence
+
+    - imPlan.md blob <hash>
+
+The Evidence line is the output of
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/redraft.sh" <project> <issue> --blob`,
+copied as printed. `overwrite` and `keep` stand while it is the same now, so a
+session that ends between the save and the new plan does not ask again.
+
+- `overwrite`: run
+  `bash "${CLAUDE_PLUGIN_ROOT}/scripts/redraft.sh" <project> <issue> --save-replaced`,
+  which prints the copy's path. On any other exit than 0 print its stderr and
+  stop: never overwrite an unsaved plan. Log the acted-on entry, then go on
+  from item 2.
+- `keep`: the plan stays as it is. Of item 2 run only
+  `transition-draft-start.sh`, with its exit rule (no prober, and no edit to
+  the plan); skip items 3 to 5; do items 6, 7 and 8, with the log text
+  `imPlan.md kept (question <NN>); note: $NOTE`. Log the acted-on entry, then
+  follow the Completion handoff.
+- `stop`: as the reference says.
+
 ## Halt and ask if
 
-- `<issue-dir>/issue.md` does not exist (operator must run pull first).
-- `<issue-dir>/imPlan.md` already exists and is non-empty — first run
+- Stop: `<issue-dir>/issue.md` does not exist: run `/devagent:pull`. Stop as
+  operator-questions.md says.
+- Ask: `<issue-dir>/imPlan.md` already exists and is non-empty. First run
   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/redraft.sh" <project> <issue> --saved`.
   Exit 0 (improve's completed re-draft saved this very plan): overwrite it with
   no prompt. Exit 3 (an unfinished re-draft): run `redraft.sh <project> <issue>`,
-  then `--saved` again. Exit 1: ask whether to overwrite, start a new revision,
-  or abort. Any other exit: print stderr and stop. (Exception: an
+  then `--saved` again. Exit 1 in a revision block after the first (the last
+  `## Revision N` of `checklist.md` has N over 1): the plan is the earlier
+  revision's, so save it as `overwrite` does, with `--save-replaced`, and
+  overwrite it with no question. Exit 1 in the first block, or with no such
+  heading: ask "An existing plan" (`## Questions`). (Exception: an
   in-progress dispatch round sequence — Dispatch contract rule 4.)
-- Active project cannot be inferred and `config.toml` has multiple
-  projects.
+- Stop: `redraft.sh` exits other than 0, 1 or 3 there; its stderr is the
+  reason. Stop as operator-questions.md says.
+- Stop: a Workflow item stops on a script's exit; its stderr is the reason. A
+  trust or quarantine code is the first paragraph's, not this entry's. Stop as
+  operator-questions.md says.
+- Stop: the active project cannot be inferred and `config.toml` has multiple
+  projects: name the project. There is nothing to mark, so only print. Stop as
+  operator-questions.md says.
 
 ## Skipping policy
 
-Never auto-skip. If a precondition is unmet, surface
-"step doesn't apply because X, mark skipped?" and require operator
-confirmation per spec §6.3 principle.
+Never auto-skip. This step does not ask to be skipped, in either mode: it
+runs. The operator skips it by saying so in the note; then mark it `[-]` and
+log the note.
 
 ## Completion handoff
 

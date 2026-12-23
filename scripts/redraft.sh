@@ -9,6 +9,8 @@
 #   redraft.sh <project> <issue> --tree                                  read-only: tree=<dir> head=<sha>
 #   redraft.sh <project> <issue> --ancestor <commit>                     read-only: ancestor=yes|no
 #   redraft.sh <project> <issue> --retire <step>                         archive an unrecorded report; prints where
+#   redraft.sh <project> <issue> --save-replaced                         copy a plan draft is about to replace; prints the path
+#   redraft.sh <project> <issue> --blob                                  read-only: imPlan.md blob <hash>
 #
 # <issue> is a full issue id, as for hold.sh; a bare number is refused. R is
 # improve's last run, read from its round lines through round_scan; the
@@ -57,6 +59,12 @@
 # abort is harmless. The step's next start then finds no adopted report of its
 # next run and dispatches the kind checklist-round.sh status names: a full run
 # when no run is recorded, else a re-check whose range holds the rework.
+# --save-replaced (#1339) copies imPlan.md to analysis/<date>-imPlan-replaced.md,
+# or to the first free -replaced-2.md, -replaced-3.md, and prints the path. A
+# byte-identical replaced copy under any date is reused. It needs a plan, and no
+# run, row or current step.
+# --blob (#1339) writes nothing and prints `imPlan.md blob <hash>`, the Evidence
+# line of draft's question about an existing plan.
 #
 # Exits: 0; 2 refused (`redraft.sh: refused (<id>): <rule>` on stderr, nothing
 # written); 1 cannot tell, or a write failed; 9, 10 and 11 from the trust and
@@ -90,7 +98,7 @@ source "$PLUGIN_ROOT/scripts/lib/quarantine.sh"
 
 # The rule printed with each refusal id.
 declare -A RD_RULE=(
-  [usage]='redraft.sh <project> <issue> [--save | --saved | --tree | --ancestor <commit> | --retire <step> | --adopt <candidate> <run> <pass|reject>]'
+  [usage]='redraft.sh <project> <issue> [--save | --saved | --tree | --ancestor <commit> | --retire <step> | --adopt <candidate> <run> <pass|reject> | --save-replaced | --blob]'
   [bad-issue]='<issue> is a full issue id: letters, digits, _ and -, and not a bare number'
   [project]='<project> is not a configured project'
   [no-issue-dir]='the issue has no directory with a checklist'
@@ -122,7 +130,7 @@ mode=redraft cand="" arun="" verdict="" acommit="" rstep=""
 _pos=()
 while (( $# )); do
   case "$1" in
-    --save|--saved|--tree)
+    --save|--saved|--tree|--save-replaced|--blob)
       [[ "$mode" == redraft ]] || _refuse usage
       mode="${1#--}"
       shift ;;
@@ -306,6 +314,26 @@ _save() {
   SAVED="$issue_dir/analysis/$today-imPlan-run$R-redraft.md"
   _copy_to "$SAVED"
 }
+
+# ---- --save-replaced and --blob: a plan, and no run (#1339) ---------------------
+
+if [[ "$mode" == save-replaced || "$mode" == blob ]]; then
+  [[ -s "$plan" ]] || _refuse no-plan
+  if [[ "$mode" == blob ]]; then
+    hash="$(git hash-object --no-filters -- "$plan")" || _cannot "git hash-object failed on $plan"
+    printf 'imPlan.md blob %s\n' "$hash"
+    exit 0
+  fi
+  for f in "$issue_dir/analysis/"[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-imPlan-replaced*.md; do
+    if [[ -f "$f" ]] && cmp -s -- "$f" "$plan"; then printf '%s\n' "$f"; exit 0; fi
+  done
+  base="$issue_dir/analysis/$(date_tag)-imPlan-replaced"
+  dest="$base.md" n=2
+  while [[ -e "$dest" ]]; do dest="$base-$n.md"; n=$(( n + 1 )); done
+  _copy_to "$dest"
+  printf '%s\n' "$dest"
+  exit 0
+fi
 
 # ---- --saved: read-only -------------------------------------------------------
 

@@ -177,14 +177,17 @@ CS="$R/skills/core-scope/SKILL.md"
 PR="$R/commands/prune.md"
 CP="$R/skills/core-prune/SKILL.md"
 
-@test "draft.md: an existing plan is overwritten only when redraft.sh --saved exits 0" {
+@test "draft.md: an existing plan is overwritten without a question only after redraft.sh --saved exits 0, or in a later revision block" {
   local h
   h="$(_section "$DR" '## Halt and ask if' | tr -s '[:space:]' ' ')"
   grep -qF 'redraft.sh" <project> <issue> --saved' <<< "$h"
   grep -qF 'Exit 0' <<< "$h"
   grep -qF 'overwrite it with no prompt' <<< "$h"
-  grep -qF 'Exit 1: ask whether to overwrite, start a new revision, or abort' <<< "$h"
-  grep -qF 'Any other exit: print stderr and stop' <<< "$h"
+  # #1339: exit 1 asks in the first block, and saves then overwrites in a later one.
+  grep -qF 'Exit 1 in a revision block after the first' <<< "$h"
+  grep -qF -- '--save-replaced' <<< "$h"
+  grep -qF 'Exit 1 in the first block, or with no such heading: ask "An existing plan"' <<< "$h"
+  grep -qF 'Stop: `redraft.sh` exits other than 0, 1 or 3' <<< "$h"
   grep -qF 'Dispatch contract rule 4' <<< "$h"
 }
 

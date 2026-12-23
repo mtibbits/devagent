@@ -573,3 +573,69 @@ _repo() {
   _rd --ancestor HEAD
   _refused usage "$before"
 }
+
+# ---- --save-replaced and --blob (#1339) ----------------------------------------
+
+@test "redraft --save-replaced: a byte-exact copy, numbered when the name is taken, reused when identical" {
+  local a="$D/analysis/$TODAY-imPlan-replaced"
+  # draft current, no round line, no analysis directory.
+  _ck
+  sed -i -e 's/^- \[x\]  2\. draft$/- [ ]  2. draft/' "$CK"
+  rm -rf "$D/analysis"
+  printf 'no newline at the end \xc3\xa9' > "$D/imPlan.md"
+  cp "$CK" "$BATS_TEST_TMPDIR/ck"
+  _rd --save-replaced
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$a.md" ]
+  cmp "$a.md" "$D/imPlan.md"
+  # Identical: the copy is reused, under another date too, and nothing is written.
+  mv "$a.md" "$D/analysis/2026-12-01-imPlan-replaced.md"
+  local before; before="$(_snap)"
+  _rd --save-replaced
+  [ "$status" -eq 0 ]
+  [ "$output" = "$D/analysis/2026-12-01-imPlan-replaced.md" ]
+  [ "$(_snap)" = "$before" ]
+  # Other bytes under today's name: the next free number, and no copy is touched.
+  echo one > "$a.md"
+  _rd --save-replaced; [ "$output" = "$D/analysis/2026-12-01-imPlan-replaced.md" ]
+  echo two > "$D/imPlan.md"
+  _rd --save-replaced; [ "$status" -eq 0 ]; [ "$output" = "$a-2.md" ]
+  echo three > "$D/imPlan.md"
+  _rd --save-replaced; [ "$status" -eq 0 ]; [ "$output" = "$a-3.md" ]
+  [ "$(cat "$a.md")" = one ] && [ "$(cat "$a-2.md")" = two ] && [ "$(cat "$a-3.md")" = three ]
+  cmp "$CK" "$BATS_TEST_TMPDIR/ck"
+  # A later step current changes nothing.
+  sed -i -e 's/^- \[ \]  2\. draft$/- [x]  2. draft/' "$CK"
+  _rd --save-replaced; [ "$status" -eq 0 ]; [ "$output" = "$a-3.md" ]
+}
+
+@test "redraft --blob prints the plan's hash and writes nothing" {
+  local before
+  before="$(_snap)"
+  _rd --blob
+  [ "$status" -eq 0 ]
+  [ "$output" = "imPlan.md blob $(git hash-object --no-filters "$D/imPlan.md")" ]
+  [ "$(_snap)" = "$before" ]
+  local first="$output"
+  echo more >> "$D/imPlan.md"
+  _rd --blob
+  [ "$status" -eq 0 ]
+  [ "$output" != "$first" ]
+}
+
+@test "redraft --save-replaced and --blob: refusals write nothing" {
+  local before m
+  before="$(_snap)"
+  for m in --save-replaced --blob; do
+    _rd "$m" --save
+    _refused usage "$before"
+    _rd --tree "$m"
+    _refused usage "$before"
+  done
+  : > "$D/imPlan.md"
+  before="$(_snap)"
+  for m in --save-replaced --blob; do _rd "$m"; _refused no-plan "$before"; done
+  rm "$D/imPlan.md"
+  before="$(_snap)"
+  for m in --save-replaced --blob; do _rd "$m"; _refused no-plan "$before"; done
+}
