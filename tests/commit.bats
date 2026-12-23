@@ -292,6 +292,51 @@ _next_at_commit() {
     [ "$( cd "$SOURCE_DIR" && git rev-parse HEAD )" = "$before" ]
 }
 
+@test "commit <issue> refuses while the branch step is pending, active issue or not (#240, #884)" {
+    local g before; before="$( cd "$SOURCE_DIR" && git rev-parse HEAD )"
+    devagent_state_set "$HOME/.claude/devagent/state/$TEST_PROJECT.toml" branch ""
+    for g in ' ' '~'; do
+        sed -i -E "s/^- \[.\]( +8\. branch)/- [$g]\1/" "$DEVDOC_DIR/Issue-1/checklist.md"
+        run "$DEVAGENT_ROOT/scripts/commit.sh" "$TEST_PROJECT" Issue-1
+        [ "$status" -ne 0 ]
+        [[ "$output" == *"no branch recorded for 'Issue-1'"* ]] || { echo "$output" >&2; false; }
+    done
+    [ "$( cd "$SOURCE_DIR" && git rev-parse HEAD )" = "$before" ]
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 12 ' ' commit
+}
+
+# _other_issue: Issue-2 with its branch step skipped, no branch recorded and
+# commit next, while the active issue stays Issue-1.
+_other_issue() {
+    cp -r "$DEVDOC_DIR/Issue-1" "$DEVDOC_DIR/Issue-2"
+    sed -i -E '/^- \[ \] +12\. commit/,$!s/^- \[ \]/- [x]/; s/^- \[.\]( +8\. branch)/- [-]\1/' "$DEVDOC_DIR/Issue-2/checklist.md"
+    devagent_state_set "$HOME/.claude/devagent/state/$TEST_PROJECT.toml" context.Issue-2.baseline_sha "$( cd "$SOURCE_DIR" && git rev-parse HEAD )"
+}
+
+@test "commit through next <issue>: an artifact-only issue is skipped when another is active (#884)" {
+    ( cd "$SOURCE_DIR" && git reset -q && rm -f a.txt )
+    _other_issue
+    run "$DEVAGENT_ROOT/scripts/next.sh" "$TEST_PROJECT" Issue-2 --through commit
+    [ "$status" -eq 0 ] || { echo "$output" >&2; false; }
+    assert_step "$DEVDOC_DIR/Issue-2/checklist.md" 12 - commit
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 12 ' ' commit
+}
+
+@test "commit <issue> with no branch never takes the active issue's work (#884)" {
+    # a.txt is staged on Issue-1's branch
+    _other_issue
+    local before; before="$( cd "$SOURCE_DIR" && git rev-parse HEAD )"
+    run "$DEVAGENT_ROOT/scripts/commit.sh" "$TEST_PROJECT" Issue-2
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"no branch recorded for 'Issue-2'"* ]] || { echo "$output" >&2; false; }
+    [ "$( cd "$SOURCE_DIR" && git rev-parse HEAD )" = "$before" ]
+    # and once committed there, that commit does not count as Issue-2's
+    ( cd "$SOURCE_DIR" && git commit -q -m x )
+    run "$DEVAGENT_ROOT/scripts/commit.sh" "$TEST_PROJECT" Issue-2
+    [ "$status" -ne 0 ]
+    assert_step "$DEVDOC_DIR/Issue-2/checklist.md" 12 ' ' commit
+}
+
 @test "commit does NOT refuse a healthy recorded branch with the branch step done, bare flow (#316 regression)" {
     # Guard silence on the healthy axis: a NON-EMPTY recorded branch + branch
     # step [x] on the bare path must commit normally (the #316 guard fires only

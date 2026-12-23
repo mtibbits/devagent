@@ -53,9 +53,10 @@ _contract_snippet() {
 # provenance ($prov is what the idiom transports — the checking class stamps its
 # artifact header from it, and it is the only provenance channel the wrapper
 # has; command substitution alone would drop it — so the tests assert it too).
+# ISSUE_DIR is filled in, as the contract asks of the caller (#884).
 _run_draft_snippet() {
   local body; body="$(_contract_snippet "$DRAFT_CONTRACT")" || return 1
-  bash -c "$body"$'\n''printf "rc=%s tier=%s prov=%s\n" "$rc" "$tier" "$prov"'
+  ISSUE_DIR="$DEVDOC_DIR/Issue-1" bash -c "$body"$'\n''printf "rc=%s tier=%s prov=%s\n" "$rc" "$tier" "$prov"'
 }
 
 # _draft_resolves <expected-prefix> — run the snippet and assert its printed tuple

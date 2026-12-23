@@ -152,13 +152,23 @@ if [ -z "$branch" ]; then
         die "branch step is complete but no branch is recorded for '$issue_arg' — state is incoherent (resume-after-cleanup? run /devagent:doctor). Restore the issue's branch ('/devagent:branch') before committing (#316)."
     fi
 fi
-# #240: an issue-keyed session (env pin / explicit arg) with no recorded
-# branch must die loudly, not fall through to the empty-branch tolerance —
-# that tolerance exists for legacy bare flows only. An arg that is the slot's
-# own issue is such a flow: a bare `next` names the issue it drives (#884).
-if [ -z "$branch" ] && { [ -n "${DEVAGENT_ACTIVE_ISSUE:-}" ] \
-        || { [ -n "${2:-}" ] && [ "$2" != "$(state_get "$project" active_issue 2>/dev/null || true)" ]; }; }; then
-    die "no branch recorded for '$issue_arg' — run /devagent:branch first"
+# #240: a pinned session, or an issue argument, with no recorded branch must
+# die loudly, not fall through to the empty-branch tolerance below. `next` names
+# the issue on every run, so an argument is let through where having no branch is
+# legitimate (#884): the branch step was skipped or is absent. When that issue is
+# not the active one, the tree may hold another issue's work, so only an empty
+# result (clean tree, no commits) passes.
+if [ -z "$branch" ] && [ -n "${DEVAGENT_ACTIVE_ISSUE:-}${2:-}" ]; then
+    no_branch_ok=""
+    if [ -z "${DEVAGENT_ACTIVE_ISSUE:-}" ] && [[ "$branch_step" == @(-|) ]]; then
+        if [ "$issue_arg" = "$(state_get "$project" active_issue 2>/dev/null || true)" ]; then
+            no_branch_ok=1
+        elif tree_changes="$("$DEVAGENT_GIT" -C "$work_dir" status --porcelain 2>/dev/null)" && [ -z "$tree_changes" ] \
+                && [ "$(zero_diff_classify "$DEVAGENT_GIT" "$work_dir" HEAD "$(state_ctx_get "$project" baseline_sha "$issue_arg" 2>/dev/null || true)")" = empty ]; then
+            no_branch_ok=1
+        fi
+    fi
+    [ -n "$no_branch_ok" ] || die "no branch recorded for '$issue_arg' — run /devagent:branch first"
 fi
 # #885: this step's row, found by NAME (numbers are positions a renumber moves);
 # resolved after the issue/branch guards (their messages win) and before any work,
