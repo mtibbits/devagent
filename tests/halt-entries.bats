@@ -21,8 +21,8 @@ UNCONVERTED=(
   commands/scope.md commands/improve.md commands/review.md commands/redmr.md commands/preship.md
   skills/core-scope/SKILL.md
   # converted by #1339's own tasks
-  commands/prune.md commands/tighten.md commands/implement.md commands/quality.md
-  skills/core-prune/SKILL.md skills/core-tighten/SKILL.md
+  commands/tighten.md commands/implement.md commands/quality.md
+  skills/core-tighten/SKILL.md
 )
 
 # _halt_files <root>: the commands and skills under <root> with the section.

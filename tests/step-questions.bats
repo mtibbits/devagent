@@ -76,6 +76,8 @@ teardown() { teardown_tmp_devagent_home; }
 # one row per question. The first id is the recommended one.
 _Q=(
   'draft|**An existing plan**|overwrite keep stop|- imPlan.md blob <hash>'
+  'prune|**No task left**|keep-all stop|- <task heading>'
+  'prune|**The note keeps an off-scope item**|keep defer|- <item>'
 )
 
 # _q_rows [<step>]: the rows of _Q, or those of one step.
@@ -184,9 +186,11 @@ _cycle() {
 
 @test "#1339 draft's question is held, answered, returned until logged, and stop marks the step" { _cycle draft; }
 
+@test "#1339 prune's questions are held, answered, returned until logged, and stop marks the step" { _cycle prune; }
+
 # ---- the Skipping policy -------------------------------------------------------
 
-SKIP_FILES=(commands/draft.md)
+SKIP_FILES=(commands/draft.md commands/prune.md skills/core-prune/SKILL.md)
 
 @test "#1339 no converted step asks to be skipped" {
   local f p
