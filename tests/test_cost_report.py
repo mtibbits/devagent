@@ -525,7 +525,7 @@ def test_unreadable_records_are_skipped(tmp_path):
 REAL_SHAPES = [
     ("pull", "beta origin 7", ("beta", "Issue-7")),
     ("pull", "beta 7", ("beta", "Issue-7")),               # #1099: the tokenless form pulls; #730's no-op reversed
-    ("pull", "beta fork 7", ("beta", "Issue-7")),
+    ("pull", "beta fork 7", ("beta", "Issue-Fork-7")),
     ("pull", "beta upstream 7", ("alpha", "Issue-4")),
     ("resume", "beta Issue-8", ("beta", "Issue-8")),
     ("resume", "gamma Issue-8", (NP, "Issue-8")),
@@ -599,6 +599,19 @@ def test_typed_fork_id_as_last_path_segment(tmp_path):
     assert set(rows) == {(NP, "Issue-Fork-132")}
 
 
+@pytest.mark.parametrize("args", ["alpha fork 132", "alpha 132 --fork"])
+def test_cli_fork_pull_reports_under_fork_id(tmp_path, args):
+    d = tmp_path / "t"
+    _write(d / "s.jsonl", [_typed("pull", args), _call("c1", _usage(inp=1))])
+    r = _cli("--transcripts", d, "--issue", "Issue-Fork-132", "--summary")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.startswith("alpha/Issue-Fork-132: ")
+    assert " 1 calls," in r.stdout
+    r = _cli("--transcripts", d, "--issue", "Issue-132")
+    assert r.returncode == 1
+    assert "no calls attributed to Issue-132" in r.stderr
+
+
 def test_dispatched_fork_id_is_unchanged(tmp_path):
     _config(["alpha"])
     rows, _ = cr.collect([_one(tmp_path, [
@@ -623,7 +636,8 @@ def _pair_after(name, args):
 @pytest.mark.parametrize("name,args,expected", [
     ("resume", "devagent 700", ("devagent", "Issue-700")),
     ("switch", "devagent 700", ("devagent", "Issue-700")),
-    ("resume", "devagent 249 --fork", ("devagent", "Issue-249")),      # as pull reads it; fork ids are #891
+    ("resume", "devagent 249 --fork", ("devagent", "Issue-Fork-249")),
+    ("draft", "devagent 42 fix --fork", ("devagent", "Issue-42")),     # a flag not right after the number is note text
     ("history", "--project devagent 700", ("devagent", "Issue-700")),
     ("history", "--project=devagent 700", ("devagent", "Issue-700")),
     ("history", "700 --project devagent", ("devagent", "Issue-700")),
@@ -668,8 +682,8 @@ FORK_1053 = ("devagent", "Issue-Fork-249")
     # Another issue than the one in force.
     ("redmr", "devagent 249 --origin", ("devagent", "Issue-249")),
     ("draft", "249 --origin", (NP, "Issue-249")),
-    ("redmr", "gantry 249 --fork", ("gantry", "Issue-249")),
-    ("redmr", "devagent 49 --fork", ("devagent", "Issue-49")),
+    ("redmr", "gantry 249 --fork", ("gantry", "Issue-Fork-249")),
+    ("redmr", "devagent 49 --fork", ("devagent", "Issue-Fork-49")),
     ("redmr", "devagent 1249", ("devagent", "Issue-1249")),
     ("redmr", "devagent Issue-249", ("devagent", "Issue-249")),
 ])
@@ -750,15 +764,21 @@ def test_pull_form_matches_pull_sh(tmp_path, args, outcome):
     if outcome == "reject":
         assert set(rows) == {prior}
     else:
-        n = outcome.split()[1]
-        assert set(rows) == {prior, ("volk", f"Issue-{n}")}
+        source, n = outcome.split()
+        issue = f"Issue-Fork-{n}" if source == "fork" else f"Issue-{n}"   # default: no pulled line here (#891)
+        assert set(rows) == {prior, ("volk", issue)}
 
 
-@pytest.mark.parametrize("args", ["beta 7", "beta 7 --fork", "beta 7 --origin", "beta --fork 7"])
-def test_new_form_pull_keys_like_old_form(tmp_path, args):
+@pytest.mark.parametrize("args,old,issue", [
+    ("beta 7", "beta origin 7", "Issue-7"),
+    ("beta 7 --origin", "beta origin 7", "Issue-7"),
+    ("beta 7 --fork", "beta fork 7", "Issue-Fork-7"),
+    ("beta --fork 7", "beta fork 7", "Issue-Fork-7"),
+])
+def test_new_form_pull_keys_like_old_form(tmp_path, args, old, issue):
     _config(["alpha", "beta"])
     keys = {}
-    for i, a in enumerate((args, "beta fork 7", "beta origin 7")):
+    for i, a in enumerate((args, old)):
         d = tmp_path / f"r{i}"
         d.mkdir()
         rows, _ = cr.collect([_one(d, [
@@ -768,7 +788,7 @@ def test_new_form_pull_keys_like_old_form(tmp_path, args):
             _call("c2", _usage(inp=1)),
         ])], None)
         keys[a] = set(rows) - {("alpha", "Issue-4")}
-    assert keys[args] == keys["beta fork 7"] == keys["beta origin 7"] == {("beta", "Issue-7")}
+    assert keys[args] == keys[old] == {("beta", issue)}
 
 
 # --- Task 3: CLI, filters, transcript dirs ----------------------------------

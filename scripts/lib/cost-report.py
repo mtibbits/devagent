@@ -1532,9 +1532,9 @@ def _split_project(name: str, args: tuple, known: set[str]) -> tuple:
 
 def _bare_issue(name: str, args: tuple, known: set[str], current: str) -> str | None:
     """The issue a bare number N in the issue slot of name's grammar (BARE_ISSUE) names, or None with no such N:
-    current, the project's issue in force, when it ends in -N, else Issue-N.
+    Issue-Fork-N before --fork, else current, the project's issue in force, when it ends in -N, else Issue-N.
 
-    So a fork issue a dispatch header set (Issue-Fork-N) stays in force; --origin after N names Issue-N.
+    So a fork issue already in force (Issue-Fork-N) stays; --origin after N names Issue-N.
     """
     slot = BARE_ISSUE.get(name)
     if slot is None:
@@ -1546,9 +1546,12 @@ def _bare_issue(name: str, args: tuple, known: set[str], current: str) -> str | 
         args, slot = args[:j] + args[j + 2:], 0
     if len(args) <= slot or not re.fullmatch(r"[0-9]+", args[slot]):
         return None
-    if current.endswith(f"-{args[slot]}") and args[slot + 1:slot + 2] != ("--origin",):
+    n, flag = args[slot], args[slot + 1:slot + 2]
+    if flag == ("--fork",):
+        return f"Issue-Fork-{n}"
+    if current.endswith(f"-{n}") and flag != ("--origin",):
         return current
-    return f"Issue-{args[slot]}"
+    return f"Issue-{n}"
 
 
 def _typed_names(name: str, args: tuple, known: set[str], pair: tuple = (None, "")):
@@ -1594,7 +1597,8 @@ PULL_FLAGS = ("--origin", "--fork")
 
 
 def _pull_issue(args: tuple) -> str | None:
-    """The issue number a typed pull names, or None for any shape pull.sh rejects (#1099).
+    """The issue a typed pull names, or None for any shape pull.sh rejects (#1099): Issue-Fork-N for the fork
+    source, else Issue-N (#891; #613 allows no other dir_prefix).
 
     pull.sh's grammar: <project> <N> [--origin|--fork], the flag anywhere after the
     project; or the legacy <project> origin|fork <N>, which ignores anything after
@@ -1618,7 +1622,9 @@ def _pull_issue(args: tuple) -> str | None:
         n = rest[0]
     else:
         return None
-    return n if re.fullmatch(r"[0-9]+", n) else None
+    if not re.fullmatch(r"[0-9]+", n):
+        return None
+    return f"Issue-Fork-{n}" if flags == ["--fork"] or rest[0] == "fork" else f"Issue-{n}"
 
 
 def _typed_pair(name: str, args: tuple, pair: tuple, step: str, known: set[str]):
@@ -1626,9 +1632,9 @@ def _typed_pair(name: str, args: tuple, pair: tuple, step: str, known: set[str])
     if name in DRIVERS:
         return pair, step
     if name == "pull":
-        n = _pull_issue(args)
-        if n is not None:
-            return (args[0], f"Issue-{n}"), name   # the Issue- dir_prefix default, either source (#891)
+        issue = _pull_issue(args)
+        if issue is not None:
+            return (args[0], issue), name
         return pair, step                          # a shape pull.sh rejects
     project, issue = _typed_names(name, args, known, pair)
     if issue is None:
