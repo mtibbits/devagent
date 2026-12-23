@@ -473,6 +473,86 @@ _lit() { printf '%s\0%s\0%s' "$1" "$(printf '%s' "$2" | wc -c | tr -d ' ')" "$2"
   [ "$status" -eq 1 ]; [ -z "$output" ]
 }
 
+# ---- #1062: the closing line, which record reads ------------------------------
+
+# _closing <want> <file> [awk]: the parse prints exactly one closing line, <want>,
+# directly after its model line.
+_closing() {
+  parse "$2" "${3:-}"
+  [ "$status" -eq 0 ] || { echo "status $status on $2"; return 1; }
+  local got; got="$(printf '%s\n' "$output" | sed -n '/^model /{n;p;}')"
+  [ "$got" = "closing $1" ] && [ "$(printf '%s\n' "$output" | grep -c '^closing ')" -eq 1 ] \
+    || { printf 'want closing %s (awk: %s) for:\n%s\n--- got\n%s\n' "$1" "${3:-default}" "$(cat "$2")" "$output"; return 1; }
+}
+
+@test "#1062 closing: the verdict-line table, under every awk" {
+  local impl row want f="$BATS_TEST_TMPDIR/r.md" n=0
+  for impl in "" gawk mawk; do
+    [ -z "$impl" ] || command -v "$impl" >/dev/null || continue
+    while IFS= read -r row; do
+      want="${row%%|*}"
+      printf '%b' "${row#*|}" > "$f"
+      _closing "$want" "$f" "$impl" || return 1
+      n=$((n + 1))
+    done <<'EOF'
+pass|x\nVerdict: PASS\n
+pass|x\nVerdict: PASS — all five verifications pass\n
+pass|x\nVerdict: PASS (gate open)\n
+pass|x\r\nVerdict: PASS\r\n
+pass|x\nVerdict: PASS.\n
+pass|x\n**Verdict: PASS**\n
+pass|Verdict: FAIL\nfixed\nVerdict: PASS\n
+pass|x\nVerdict: PASS
+other|x\nVerdict: FAIL\n
+other|x\nVerdict: SHIP\n
+other|x\nVerdict: PASSED\n
+other|x\nVerdict: PASS/FAIL\n
+other|x\n## Verdict: PASS\n
+other|Verdict: PASS\nVerdict: SHIP\n
+other|Verdict: PASS\n## Verdict: FAIL\n
+other|Verdict: PASS\n  Verdict: FAIL\n
+none|no verdict here\n
+none|
+EOF
+  done
+  [ "$n" -ge 18 ]
+}
+
+@test "#1062 closing: a FAIL then a fenced PASS is other, whatever else is missing" {
+  local f="$BATS_TEST_TMPDIR/r.md" tail='\n```\nVerdict: PASS\n```\n'
+  { cat "$FX/emdash-fail34.md"; printf '%b' "$tail"; } > "$f"
+  _closing other "$f"; has "verdict fail"
+  { grep -v '^Tree at end:' "$FX/emdash-fail34.md"; printf '%b' "$tail"; } > "$f"
+  _closing other "$f"; has "verdict unknown"
+  { printf 'x\nVerdict: FAIL\n'; printf '%b' "$tail"; } > "$f"
+  _closing other "$f"
+}
+
+@test "#1062 closing: a fenced FAIL before a last PASS is other" {
+  local f="$BATS_TEST_TMPDIR/r.md"
+  printf 'x\n```\nVerdict: FAIL\n```\nVerdict: PASS\n' > "$f"
+  _closing other "$f"
+}
+
+@test "#1062 closing: a report the parser calls unknown still prints it" {
+  _closing pass "$FX/missing-section4.md"
+  has "verdict unknown"
+}
+
+@test "#1062 closing agrees with verdict on every fixture" {
+  local f v c np=0 nf=0
+  for f in "$FX"/*.md; do
+    parse "$f"; [ "$status" -eq 0 ]
+    v="$(printf '%s\n' "$output" | sed -n 's/^verdict //p')"
+    c="$(printf '%s\n' "$output" | sed -n 's/^closing //p')"
+    case "$v" in
+      pass) np=$((np + 1)); [ "$c" = pass ] || { echo "$f: verdict pass, closing '$c'"; return 1; } ;;
+      fail) nf=$((nf + 1)); [ "$c" = other ] || { echo "$f: verdict fail, closing '$c'"; return 1; } ;;
+    esac
+  done
+  [ "$np" -ge 1 ]; [ "$nf" -ge 1 ]
+}
+
 @test "#1240 keys: PRESHIP_RECORD_KEYS lists the twelve record keys in order" {
   run bash -c 'source "$1" && printf "%s\n" "${PRESHIP_RECORD_KEYS[@]}"' _ "$LIB"
   [ "$status" -eq 0 ]

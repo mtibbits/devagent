@@ -13,6 +13,8 @@
 #     pinned <hex40|hex64>|-
 #     tree clean|dirty|-
 #     model <value>|-
+#     closing pass|other|none             (#1062: whether the report ends with a PASS
+#                                         verdict; printed whatever `verdict` says)
 #     item <section> <start> <end> <label>         (sections 1 and 2 only)
 #     evidence <section> tests|fix-files <start> <end> <item-start|-> <payload>
 #   Offsets are 0-based bytes into the raw file, CR included; end is exclusive.
@@ -46,17 +48,25 @@ BEGIN {
   fsize = ENVIRON["_PRESHIP_FSIZE"] + 0
   off = 0; infence = 0; cur = ""; nsec = 0; nb = 0; nh3 = 0; nev = 0
   vfound = 0; model = "-"
+  cseen = 0; cany = 0; cout = -1; cfail = 0
 }
 {
   raw = $0; line = clean(raw); start = off; off += length(raw) + 1
   if (NR == 2 && substr(line, 1, 7) == "model: ") model = ctl(substr(line, 8))
+  # closing (#1062): a verdict line is located loosely and accepted strictly, so a
+  # near-miss after a PASS refuses. cany is the last one anywhere, cout the last one
+  # outside a fence; a fenced FAIL verdict refuses whatever follows it.
+  isv = line ~ /^[ \t#*>_-]*[Vv]erdict:/
+  isp = line ~ /^(\*\*)?Verdict:(\*\*)?[ \t]+(\*\*)?PASS(\*\*)?([ \t*.)].*)?$/
+  if (isv) { cseen = 1; cany = isp }
   # Fences (CommonMark): an opener of 3+ backticks or tildes, up to 3 spaces in;
   # it closes on the same character at least as long, with only blanks after.
   if (infence) {
     t = line; sub(/^ ? ? ?/, "", t)
     k = 0; while (substr(t, k + 1, 1) == fch) k++
     if (k >= flen && substr(t, k + 1) ~ /^[ \t]*$/) infence = 0
-    else if (t ~ /^(\*\*)?Verdict:(\*\*)?[ \t]+(\*\*)?FAIL/ || hfail(t)) ffail = 1
+    else if (t ~ /^(\*\*)?Verdict:(\*\*)?[ \t]+(\*\*)?FAIL/) ffail = cfail = 1
+    else if (hfail(t)) ffail = 1
     next
   }
   if (match(line, /^ ? ? ?(```|~~~)/)) {
@@ -66,6 +76,7 @@ BEGIN {
     if (!(fch == "`" && index(substr(t, flen + 1), "`"))) { infence = 1; next }
   }
   if (line ~ /^[ \t]*$/) next
+  if (isv) cout = isp
   # The two nearest non-blank, non-fenced lines above each verdict line.
   if (line ~ /^(\*\*)?Verdict:(\*\*)?[ \t]+(\*\*)?(PASS|FAIL)(\*\*)?([ \t*.)].*)?$/) {
     match(line, /PASS|FAIL/); vfound = 1; v = (substr(line, RSTART, 4) == "PASS") ? "pass" : "fail"
@@ -154,6 +165,7 @@ END {
   print "pinned " pinned
   print "tree " tree
   print "model " (model == "" ? "-" : model)
+  print "closing " (!cseen ? "none" : (cany && cout != 0 && !cfail) ? "pass" : "other")
   # Items: a ### line inside section 1 or 2, to the next ### line or its section end.
   ni = 0
   for (i = 1; i <= nh3; i++) {
