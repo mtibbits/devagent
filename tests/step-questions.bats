@@ -308,3 +308,15 @@ QU="$R/commands/quality.md"
   [ "$(find "$dv/Captures" -name draft.md | wc -l)" -eq 1 ]
   grep -qE '^# .*share the parser' "$dv/Captures"/*/draft.md
 }
+
+# ---- the changelog and the requirements -----------------------------------------
+
+@test "#1339 the changelog names the five steps that now hold" {
+  . "$R/tests/lib/changelog-text.bash"
+  local e s
+  e="$(changelog_text "$R" | grep -F '(#1339)')"
+  [ -n "$e" ] || { echo "no #1339 entry" >&2; return 1; }
+  for s in draft prune tighten implement quality '--unattended-only'; do
+    [[ "$e" == *"\`$s\`"* ]] || { echo "the entry does not name $s" >&2; return 1; }
+  done
+}
