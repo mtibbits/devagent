@@ -135,6 +135,29 @@ teardown() { teardown_tmp_devagent_home; }
   [ "$(DEVDOC="$ISSUE_DIR" _snap)" = "$before" ]
 }
 
+@test "#1339 --unattended-only leaves a STUCK that is already there" {
+  local before
+  printf 'the report\n' > "$BATS_TEST_TMPDIR/body"
+  run "$PLUGIN_ROOT/scripts/checklist-stuck.sh" --name review --kind watchdog --body-file "$BATS_TEST_TMPDIR/body" "$ISSUE_DIR" "first"
+  [ "$status" -eq 0 ]
+  before="$(DEVDOC="$ISSUE_DIR" _snap)"
+  DEVAGENT_UNATTENDED=1 run "$PLUGIN_ROOT/scripts/checklist-stuck.sh" --unattended-only --name quality "$ISSUE_DIR" "second"
+  [ "$status" -eq 0 ] || { echo "rc=$status $output" >&2; return 1; }
+  [[ "$output" == *"left as it is"*"$ISSUE_DIR/STUCK"* ]]
+  [ "$(DEVDOC="$ISSUE_DIR" _snap)" = "$before" ]
+  # Without the option a call still replaces it.
+  run "$PLUGIN_ROOT/scripts/checklist-stuck.sh" --name quality "$ISSUE_DIR" "second"
+  [ "$status" -eq 0 ]
+  grep -q '^Reason:      second' "$ISSUE_DIR/STUCK"
+}
+
+@test "#1339 --unattended-only writes a reason of several lines as one" {
+  DEVAGENT_UNATTENDED=1 run "$PLUGIN_ROOT/scripts/checklist-stuck.sh" --unattended-only --name prune "$ISSUE_DIR" $'fatal: no tree\nredraft.sh: refused'
+  [ "$status" -eq 0 ] || { echo "rc=$status $output" >&2; return 1; }
+  grep -q '^Reason:      fatal: no tree redraft.sh: refused' "$ISSUE_DIR/STUCK"
+  grep -q '  prune: STUCK: fatal: no tree redraft.sh: refused$' "$ISSUE_DIR/checklist.md"
+}
+
 @test "#1339 --unattended-only leaves an operator question alone" {
   _toy
   _question_stuck improve 5

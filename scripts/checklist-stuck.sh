@@ -26,7 +26,8 @@ source "$PLUGIN_ROOT/scripts/lib/question-actions.sh"   # question_lock (#963)
 # --unattended-only (#1339): act only in an unattended session (devagent_unattended).
 # Without the marker it writes nothing, prints nothing and exits 0, before the checklist
 # or any guard is read; argument errors still exit 2. A step calls it for a Stop, so the
-# step never judges who is there.
+# step never judges who is there. With the marker, a STUCK that is already there stays as
+# it is (exit 0), and a reason of several lines (a script's stderr) is written as one.
 # Options come before the issue dir, each at most once, and `--` ends them. Every
 # argument after the issue dir is the reason, verbatim, so a reason that begins `--`
 # is never parsed. A bad option exits 2 before the checklist is read.
@@ -68,6 +69,7 @@ done
 (( ! unattended_only )) || devagent_unattended || exit 0
 issue_dir="$1"; shift
 reason="$*"
+(( ! unattended_only )) || reason="${reason//$'\n'/ }"
 file="$issue_dir/checklist.md"
 [[ -f "$file" ]] || die "no checklist at $file"
 trust_entry_check_devdoc "checklist-stuck" "$(dirname -- "$issue_dir")"
@@ -87,6 +89,10 @@ if [[ -d "$issue_dir/questions" ]]; then
   question_lock "$issue_dir" || true
 fi
 hold_guard checklist-stuck "$issue_dir"
+if (( unattended_only )) && [[ -e "$issue_dir/STUCK" || -L "$issue_dir/STUCK" ]]; then
+  echo "checklist-stuck.sh: a STUCK is already there, left as it is: $issue_dir/STUCK"
+  exit 0
+fi
 
 if [[ -n "$by_name" ]]; then
   cur="$(checklist_step_num_by_name "$file" "$by_name")" \

@@ -187,7 +187,7 @@ CP="$R/skills/core-prune/SKILL.md"
   grep -qF 'Exit 1 in a revision block after the first' <<< "$h"
   grep -qF -- '--save-replaced' <<< "$h"
   grep -qF 'Exit 1 in the first block, or with no such heading: ask "An existing plan"' <<< "$h"
-  grep -qF 'or `redraft.sh` in the entry above (any exit but 0, 1 and 3), stops on a script' <<< "$h"
+  grep -qF 'or `redraft.sh` in the entry above (`--saved` on any exit but 0, 1 and 3, any other call on any exit but 0), stops on a script' <<< "$h"
   grep -qF 'Dispatch contract rule 4' <<< "$h"
 }
 

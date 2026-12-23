@@ -68,24 +68,32 @@ _stuck_lines() { _section "$OQF" "$RULE" | grep -E '^ +bash .*checklist-stuck\.s
 }
 
 @test "#1339 an unattended ask that hold.sh refuses is a Stop, and leaves a STUCK" {
-  local q="$BATS_TEST_TMPDIR/q.md" line t
+  local q="$BATS_TEST_TMPDIR/q.md" why line t id
   t="$(_section "$OQF" "$RULE" | _flat)"
+  _in "the Stop's reason" "$t" 'leave out its backticks, `$`, `"` and `\`' 'A STUCK that is already there stays'
   _in "A refused ask" "$t" 'On `hold.sh` exit 1 or 2 the ask is a Stop' 'the line `hold.sh` printed is the reason' \
     'not a Stop: `step-done`'
   _at quality
-  _q_doc quality '**Uncommitted changes at entry**' "$q"
-  printf '\n## Stray\n' >> "$q"
-  DEVAGENT_UNATTENDED=1 run "$S/hold.sh" toy Issue-7 --step quality --reason r --question-file "$q"
-  [ "$status" -eq 2 ]
-  [[ "$output" == 'hold.sh: refused ('* ]]
-  [ ! -e "$D/STUCK" ]
-  line="$(_stuck_lines | sed -n 1p)"
-  line="${line//<step>/quality}"; line="${line//<project>/toy}"; line="${line//<what is wrong>: <repair>/$output}"
   export CLAUDE_PLUGIN_ROOT="$R" ISSUE_DIR="$D"
-  DEVAGENT_UNATTENDED=1 run bash -c "$line"
-  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
-  [ "$(_row quality)" = '!' ]
-  grep -qE '^Reason: +hold\.sh: refused \(' "$D/STUCK"
+  for id in heading option; do                    # the `option` rule quotes backticks
+    _q_doc quality '**Uncommitted changes at entry**' "$q"
+    case "$id" in
+      heading) printf '\n## Stray\n' >> "$q" ;;
+      option) sed -i 's/^- `stop`/- stop/' "$q" ;;
+    esac
+    DEVAGENT_UNATTENDED=1 run "$S/hold.sh" toy Issue-7 --step quality --reason r --question-file "$q"
+    [ "$status" -eq 2 ]
+    [[ "$output" == "hold.sh: refused ($id)"* ]] || { echo "$id: $output" >&2; return 1; }
+    [ ! -e "$D/STUCK" ]
+    why="$(tr -d '`$"\\' <<< "$output")"
+    line="$(_stuck_lines | sed -n 1p)"
+    line="${line//<step>/quality}"; line="${line//<project>/toy}"; line="${line//<what is wrong>: <repair>/$why}"
+    DEVAGENT_UNATTENDED=1 run bash -c "$line"
+    [ "$status" -eq 0 ] || { echo "$id: $output" >&2; return 1; }
+    [ "$(_row quality)" = '!' ]
+    grep -qE "^Reason: +hold\\.sh: refused \\($id\\)" "$D/STUCK"
+    rm "$D/STUCK"; _at quality
+  done
 }
 
 @test "#1339 spec 7.6 states the rule" {

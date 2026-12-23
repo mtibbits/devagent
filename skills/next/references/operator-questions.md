@@ -80,8 +80,12 @@ is there:
 
     bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-stuck.sh" --unattended-only --name <step> "$ISSUE_DIR" "<what is wrong>: <repair>; then /devagent:unstuck <project>"
 
+When the reason quotes a script's output, leave out its backticks, `$`, `"` and
+`\`: the shell reads them inside the double quotes.
+
 In an unattended session it marks the step `[!]` and writes the STUCK the
-launcher finds; otherwise it writes nothing and exits 0. With no issue, or no
+launcher finds; otherwise it writes nothing and exits 0. A STUCK that is
+already there stays as it is, and the call exits 0. With no issue, or no
 checklist, there is nothing to mark: only print. When it exits with a trust or
 quarantine code, or `operator-question`, relay its stderr and stop.
 

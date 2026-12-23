@@ -1630,6 +1630,8 @@ optional body follows the header after exactly one blank line (the question
 STUCK's sections; `checklist-stuck.sh --body-file`, #972).
 `checklist-stuck.sh --unattended-only` (#1339) writes a STUCK only when
 `devagent_unattended` holds (§7.3); without the marker it writes nothing and exits 0.
+With it, a STUCK that is already there stays as it is, and a reason of several lines is
+written as one.
 `Last good:` is the nearest earlier `[x]` step as `<N> <name>`, or `(none)`
 when there is none. The walk goes down by step number and reads each number
 from the active revision block when it is there, else from its first row in the

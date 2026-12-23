@@ -13,7 +13,8 @@ puts a `Kind:` line first in the `STUCK` header (never `question`, which only
 a hold writes, nor `none`, which reads as no STUCK) and `--body-file` appends the file after one blank line (#972:
 `watchdog.sh fire` writes its `Kind: watchdog` STUCK this way). `--unattended-only` (#1339) acts only in a session a launcher
 started (`DEVAGENT_UNATTENDED`): without that marker the call writes nothing,
-prints nothing and exits 0, and with it the flag changes nothing. A step calls
+prints nothing and exits 0. With it, a STUCK that is already there stays as it is
+(exit 0), and a reason of several lines is written as one. A step calls
 it for a Stop (`skills/next/references/operator-questions.md`). An unknown or
 repeated option, a bad kind or an unreadable or empty body file exits 2 before
 the checklist is read.
