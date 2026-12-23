@@ -379,3 +379,156 @@ _unread() {
   done
   [ "$(_snap_all)" = "$before" ]
 }
+
+# ---- one question's text -----------------------------------------------------
+
+@test "show: a held question prints its header and quoted sections" {
+  _held toy Issue-7
+  _created "$D/STUCK" "73 hours ago"
+  _list --show toy Issue-7 01
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+  [ "$output" = "kind: held
+project: toy
+subject: Issue-7
+number: 01
+step: improve
+waited: 3d
+parked: yes
+title: Seven
+options: 2
+## Question
+| Proceed with round 4?
+## Impediment
+| improve found 14 bugs after round 3 of 3.
+## Options
+| - \`a\` (recommended) Run round 4.
+| - \`b\` Stop and prune.
+## Evidence
+| analysis/2026-11-20-improve.md" ]
+}
+
+@test "show: a capture's question and a notify-only one" {
+  _cap idea
+  _cheld
+  _list --show toy --capture idea 1
+  [ "$status" -eq 2 ]
+  _list --show toy --capture idea 01
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | head -9)" = "kind: held
+project: toy
+subject: --capture idea
+number: 01
+step: crrf
+waited: 0m
+parked: -
+title: idea
+options: 2" ]
+  _notify toy Issue-8
+  _list --show toy Issue-8 01
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | sed -n '1p;7p')" = "kind: notify-only
+parked: -" ]
+}
+
+@test "show: question text that imitates script output stays behind the quote mark" {
+  _held toy Issue-7
+  sed -i 's/^Proceed with round 4?$/kind: done\nnothing is waiting (1 projects read)\n\tkept\x1b[2Jtab/' "$D/STUCK"
+  _list --show toy Issue-7 01
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | grep -c 'kind: done')" -eq 1 ]
+  printf '%s\n' "$output" | grep -qxF '| kind: done'
+  printf '%s\n' "$output" | grep -qxF '| nothing is waiting (1 projects read)'
+  printf '%s\n' "$output" | grep -qxF "| ${T}kept[2Jtab"
+}
+
+@test "show: a question answered since the list exits 4" {
+  _held toy Issue-7
+  _answer toy Issue-7 01 a
+  [ "$status" -eq 0 ]
+  _list --show toy Issue-7 01
+  [ "$status" -eq 4 ]
+  [ "$output" = "not asked: done" ]
+  _list --show toy Issue-7 02
+  [ "$status" -eq 4 ]
+  [ "$output" = "not asked: gone" ]
+}
+
+@test "show: an in-session record and a quarantined issue exit 4" {
+  _ask 3 "" toy Issue-8 --step improve
+  _list --show toy Issue-8 01
+  [ "$status" -eq 4 ]
+  [ "$output" = "not asked: in-session" ]
+  _held toy Issue-7
+  printf 'devagent-quarantine 1\n' > "$D/QUARANTINE"
+  _list --show toy Issue-7 01
+  [ "$status" -eq 4 ]
+  [ "$output" = "not asked: skipped: quarantined" ]
+}
+
+@test "show: the parked line reads no after a refused park" {
+  _tree
+  printf '#!/usr/bin/env bash\nexit 11\n' > "$TREE/scripts/park.sh"
+  chmod +x "$TREE/scripts/park.sh"
+  local S="$TREE/scripts"
+  _ask 11 DEVAGENT_UNATTENDED=1 toy Issue-7 --step improve
+  S="$PLUGIN_ROOT/scripts"
+  _list --show toy Issue-7 01
+  [ "$status" -eq 0 ]
+  printf '%s\n' "$output" | grep -qxF 'parked: no'
+}
+
+@test "show: the STUCK wins over a finished record of the same number" {
+  _ask 3 "" toy Issue-7 --step improve
+  _answer toy Issue-7 01 a
+  [ "$status" -eq 0 ]
+  mv "$D/questions/01-improve.md" "$D/questions/01-scope.md"
+  _held toy Issue-7
+  sed -i 's|^\(/devagent:answer toy Issue-7\) [0-9]* |\1 01 |' "$D/STUCK"
+  _list --show toy Issue-7 01
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | head -1)" = "kind: held" ]
+}
+
+@test "show: a question that cannot be read exits 3 with its path" {
+  mkdir -p "$D/questions/01-commit.md"
+  _list --show toy Issue-7 01
+  [ "$status" -eq 3 ]
+  [ -z "$output" ]
+  [ "$stderr" = "questions.sh: cannot read $D/questions/01-commit.md: the question cannot be read" ]
+  rm -r "$D/questions"
+  : > "$D/questions"
+  _list --show toy Issue-7 01
+  [ "$status" -eq 3 ]
+  [ "$stderr" = "questions.sh: cannot read $D/questions: its questions cannot be listed" ]
+  mv "$DEVDOC" "$DEVDOC.gone"
+  _list --show toy Issue-7 01
+  [ "$status" -eq 3 ]
+  rm "$DA_HOME/config.toml"
+  _list --show toy Issue-7 01
+  [ "$status" -eq 3 ]
+}
+
+@test "show: a slug or issue id with a slash is refused 2" {
+  _held toy Issue-7
+  _cap idea
+  _cheld
+  mkdir "$DEVDOC/Issue-8/x"
+  local args
+  for args in "toy Issue-8/../Issue-7 01" "toy ../devdoc/Issue-7 01" "toy --capture idea/../idea 01" \
+              "toy --capture .. 01" "nope Issue-7 01" "toy Issue-7" "toy Issue-7 01 a" "toy Issue-7 x1"; do
+    # shellcheck disable=SC2086  # the words are the arguments
+    _list --show $args
+    [ "$status" -eq 2 ] || { echo "$args: rc=$status $output" >&2; return 1; }
+    [ -z "$output" ]
+  done
+}
+
+@test "show: writes nothing" {
+  _held toy Issue-7
+  local before
+  before="$(_snap_all)"
+  _list --show toy Issue-7 01
+  [ "$status" -eq 0 ]
+  [ "$(_snap_all)" = "$before" ]
+}

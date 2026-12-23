@@ -98,7 +98,7 @@ preship-deferred.bats 220
 preship-evidence.bats 563
 preship-preflight.bats 54
 question-state.bats 210
-questions.bats 64
+questions.bats 148
 redraft.bats 63
 review-rounds.bats 156
 session-rehydrate-equiv.bats 151
