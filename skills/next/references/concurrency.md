@@ -129,7 +129,8 @@ What a chain does when its issue leaves the slot:
 
 - displaced by `pull` or `resume`: the chain goes on with its own issue;
 - parked (`park`, or `switch`, which parks): the next hop stops and names
-  `/devagent:resume`.
+  `/devagent:resume`, whatever the step that was running did to its row. A
+  session pinned to the issue is not stopped, as before #884.
 
 A BARE manual invocation still resolves both axes at fire time. To name the
 issue yourself, run `/devagent:next <project> <issue>`: a full id, or a bare

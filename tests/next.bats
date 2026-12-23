@@ -1699,13 +1699,48 @@ ROWS
   grep -qE '^- \[P\] +4\. scope' "$ALPHA/Issue-7/checklist.md"
   run --separate-stderr "$PLUGIN_ROOT/scripts/next.sh" alpha Issue-7 --auto
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *"step 4 (scope) of alpha/Issue-7 is parked. Run /devagent:resume alpha Issue-7 to continue it."* ]]
+  [[ "$stderr" == *"alpha/Issue-7 is parked. Run /devagent:resume alpha Issue-7 to continue it."* ]]
   [[ "$output" != *"dispatch:"* ]]
   # Follow the remedy: the same command then dispatches.
   run "$PLUGIN_ROOT/scripts/resume.sh" alpha Issue-7
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
   run "$PLUGIN_ROOT/scripts/next.sh" alpha Issue-7
   [ "$status" -eq 0 ]
+  [[ "$output" == *"dispatch: alpha/Issue-7 — step 4 (scope)"* ]]
+}
+
+@test "next: a chain stops after a park even when its step marked its row done (#884)" {
+  # The usual order: another session switches away while a skill step runs, and
+  # the step then marks its own row [x], over the [P].
+  _alpha
+  _alpha_slot Issue-7
+  printf '\n[parked]\nIssue-8 = true\n' >> "$DA_HOME/state/alpha.toml"
+  run "$PLUGIN_ROOT/scripts/switch.sh" alpha Issue-8
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  run "$PLUGIN_ROOT/scripts/checklist-mark.sh" --by-name "$ALPHA/Issue-7" scope x
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  run --separate-stderr "$PLUGIN_ROOT/scripts/next.sh" alpha Issue-7 --auto --chained
+  [ "$status" -eq 1 ] || { echo "rc=$status $output" >&2; return 1; }
+  [[ "$stderr" == *"alpha/Issue-7 is parked. Run /devagent:resume alpha Issue-7 to continue it."* ]]
+  [[ "$output" != *"dispatch:"* ]]
+}
+
+@test "next: a re-pulled issue with a leftover [P] row keeps its chain (#884)" {
+  # park, then pull: pull drops the parked entry and leaves the row.
+  _alpha
+  _alpha_slot Issue-7
+  sed -i 's/^- \[ \]  4\. scope$/- [P]  4. scope/' "$ALPHA/Issue-7/checklist.md"
+  run "$PLUGIN_ROOT/scripts/next.sh" alpha Issue-7 --auto --chained
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  [[ "$output" == *"dispatch: alpha/Issue-7 — step 4 (scope)"* ]]
+}
+
+@test "next: a session pinned to a parked issue is not stopped (#884)" {
+  # As before #884: a pin names the session's issue, whatever [parked] says.
+  _alpha
+  printf '\n[parked]\nIssue-7 = true\n' >> "$DA_HOME/state/alpha.toml"
+  run env DEVAGENT_ACTIVE_ISSUE=Issue-7 "$PLUGIN_ROOT/scripts/next.sh" alpha Issue-7 --auto --chained
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
   [[ "$output" == *"dispatch: alpha/Issue-7 — step 4 (scope)"* ]]
 }
 
@@ -1718,19 +1753,41 @@ ROWS
   [[ "$output" == *"dispatch: alpha/Issue-7 — step 4 (scope)"* ]]
 }
 
-@test "next: a stuck issue outside the slot names resume first (#884)" {
+@test "next: a stuck issue outside the slot says how to clear it (#884)" {
   _alpha
   sed -i 's/^- \[ \]  4\. scope$/- [!]  4. scope/' "$ALPHA/Issue-7/checklist.md"
   echo "Reason: blocked" > "$ALPHA/Issue-7/STUCK"
-  local more="This is alpha/Issue-7, not the project's active issue: run /devagent:resume alpha Issue-7 first, then /devagent:unstuck alpha."
+  local stuck="STUCK: step 4 (scope) is marked [!]. Run /devagent:unstuck to clear."
+  # neither parked nor the slot's: resume would refuse it, so it is not named
   run --separate-stderr "$PLUGIN_ROOT/scripts/next.sh" alpha Issue-7
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *"STUCK: step 4 (scope) is marked [!]. Run /devagent:unstuck to clear."*"$more"* ]] || { echo "$stderr" >&2; return 1; }
-  _alpha_slot Issue-7
+  [[ "$stderr" == *"$stuck"*"/devagent:unstuck acts on alpha/Issue-8 here, not on alpha/Issue-7: run it in a session pinned with DEVAGENT_ACTIVE_ISSUE=Issue-7."* ]] || { echo "$stderr" >&2; return 1; }
+  [[ "$stderr" != *"/devagent:resume"* ]]
+  # parked: resume, then unstuck. Follow the remedy.
+  printf '\n[parked]\nIssue-7 = true\n' >> "$DA_HOME/state/alpha.toml"
   run --separate-stderr "$PLUGIN_ROOT/scripts/next.sh" alpha Issue-7
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *"STUCK: step 4 (scope)"* ]]
-  [[ "$stderr" != *"not the project's active issue"* ]]
+  [[ "$stderr" == *"$stuck"*"/devagent:unstuck acts on alpha/Issue-8 here, not on alpha/Issue-7: run /devagent:resume alpha Issue-7 first, then /devagent:unstuck alpha."* ]] || { echo "$stderr" >&2; return 1; }
+  run "$PLUGIN_ROOT/scripts/resume.sh" alpha Issue-7
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  # the slot's issue now: the plain line only
+  run --separate-stderr "$PLUGIN_ROOT/scripts/next.sh" alpha Issue-7
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"$stuck"* ]]
+  [[ "$stderr" != *"acts on"* ]]
+  run "$PLUGIN_ROOT/scripts/unstuck.sh" alpha
+  [ "$status" -eq 0 ]
+  [ ! -e "$ALPHA/Issue-7/STUCK" ]
+}
+
+@test "next: a pinned session's stuck line is the plain one on every hop (#884)" {
+  _alpha
+  sed -i 's/^- \[ \]  4\. scope$/- [!]  4. scope/' "$ALPHA/Issue-7/checklist.md"
+  echo "Reason: blocked" > "$ALPHA/Issue-7/STUCK"
+  run --separate-stderr env DEVAGENT_ACTIVE_ISSUE=Issue-7 "$PLUGIN_ROOT/scripts/next.sh" alpha Issue-7 --auto --chained
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"STUCK: step 4 (scope) is marked [!]"* ]]
+  [[ "$stderr" != *"acts on"* && "$stderr" != *"/devagent:resume"* ]] || { echo "$stderr" >&2; return 1; }
 }
 
 @test "next: the pinned session and the bare run are unchanged (#884)" {
@@ -1859,5 +1916,5 @@ ROWS
     | awk '/^[0-9]+:$/{l=$0; next} !/^\/devagent:\$?[a-z]+ \$scope/{print l, $0}')"
   [ -z "$bad" ] || { echo "unscoped: $bad" >&2; return 1; }
   # the sites, so that a pattern matching nothing cannot pass
-  [ "$(wc -l <<<"$all")" -eq 15 ] || { echo "$all" >&2; return 1; }
+  [ "$(wc -l <<<"$all")" -eq 16 ] || { echo "$all" >&2; return 1; }
 }

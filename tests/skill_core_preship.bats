@@ -285,13 +285,13 @@ PVH='bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-verified-head.sh"'
 
 @test "#1240 commands/preship.md runs supersede before dispatch, verdict after the lint and before record, and verdict --unknown after a double reject" {
   local pin sup disp lint v vu rec
-  pin="$(_line_of "$PVH pin <project>")"
+  pin="$(_line_of "$PVH pin <project> <Issue-N>")"
   sup="$(_line_of "$PF supersede <project> <Issue-N> \"\$ISSUE_DIR\"")"
   disp="$(_line_of '3. **Dispatch**')"
   lint="$(_line_of 'after the rung-6 lint passes')"
-  v="$(_line_of "$PVH verdict <project>\`")"
-  vu="$(_line_of "$PVH verdict <project> --unknown")"
-  rec="$(_line_of "$PVH record <project>")"
+  v="$(_line_of "$PVH verdict <project> <Issue-N>\`")"
+  vu="$(_line_of "$PVH verdict <project> <Issue-N> --unknown")"
+  rec="$(_line_of "$PVH record <project> <Issue-N>")"
   [ "$pin" -lt "$sup" ]
   [ "$sup" -lt "$disp" ]
   [ "$lint" -le "$v" ]
@@ -380,7 +380,7 @@ _has_all() {
   w="$(_line_of '4. **Write the returned body')"
   five="$(_line_of '5. Validate (rung 6)')"
   b="$(_line_of '5b. **')"
-  v="$(_line_of "$PVH verdict <project>\`")"
+  v="$(_line_of "$PVH verdict <project> <Issue-N>\`")"
   [ "$c" -lt "$d" ]
   [ "$d" -lt "$disp" ]
   [ "$disp" -lt "$w" ]

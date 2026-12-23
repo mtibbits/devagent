@@ -76,7 +76,7 @@ command; the script reads them from files, and a reason from a file you write.
   and **the verifier is still dispatched**. Last, `… log preflight`.
 
 2a. **Pin the head (#885)**, as its own Bash call; halt on non-zero:
-   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-verified-head.sh" pin <project>`.
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-verified-head.sh" pin <project> <Issue-N>`.
    It persists HEAD as `preship_pin_head` and prints its SHA; paste that SHA
    into the `<INPUTS>` diff spec as text (no shell variable survives the
    verifier's turn, Issue-578).
@@ -119,9 +119,9 @@ command; the script reads them from files, and a reason from a file you write.
    `fix files: <path>` lines too, is the agent's Artifact format. Once per run, own Bash call:
    dispatched, after the rung-6 lint passes; inline, right after step 4; after a
    delta dispatch, on both paths, only once 5b exits 0:
-   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-verified-head.sh" verdict <project>`.
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-verified-head.sh" verdict <project> <Issue-N>`.
    After a lint double reject, instead
-   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-verified-head.sh" verdict <project> --unknown`,
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-verified-head.sh" verdict <project> <Issue-N> --unknown`,
    then rung 6's `[!]`. Non-zero: run
    `bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" "$ISSUE_DIR" preship "verdict: exited <rc>; continuing"`
    and go on.
@@ -175,7 +175,7 @@ verbatim, substituting this step's per-step deltas:
   is kept (#963). The `[!]` plus STUCK file is the halt next.sh
   honors (exit 1 + STUCK display); recovery is `/devagent:unstuck` after
   addressing the failures, then re-run preship.
-- All PASS ⇒ run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-verified-head.sh" record <project>`
+- All PASS ⇒ run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-verified-head.sh" record <project> <Issue-N>`
   as its own Bash call, no SHA argument (it reads the pin back): it writes
   `verified_head`, the head mergemr may merge at. Non-zero is a FAIL whose
   stderr line is the `preship: …` reason above. Exit 0 ⇒ mark step 17 `[x]`

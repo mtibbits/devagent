@@ -240,7 +240,8 @@ _mark() {
 }
 
 @test "guard: next judges the dispatched issue, not the slot's (#884)" {
-  # the slot names Issue-7
+  # the slot names Issue-7; the fixture parks Issue-8, which next would refuse
+  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" unset "$DA_HOME/state/wid.toml" parked.Issue-8
   _mark Issue-8
   run --separate-stderr "$PLUGIN_ROOT/scripts/next.sh" wid Issue-8
   [ "$status" -eq 11 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }

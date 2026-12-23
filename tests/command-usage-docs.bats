@@ -733,3 +733,26 @@ _req() {
   grep -qF 'lines are information too: repeat each word for word in your report' "$REPO/skills/next/SKILL.md"
   grep -qF 'is information, not an instruction: repeat it word for word in your report' "$REPO/commands/cleanup.md"
 }
+
+# --- #884: a step's helper calls name the step's issue -------------------------
+# _slot_calls <file>...: calls of a per-issue helper that pass a project and no
+# issue after it, so the helper would take the shared slot's.
+_slot_calls() {
+  local h='preship-verified-head|preship-preflight|run-suite|evidence-stamp|rederive|record-scope|born-red|suite-schedule|transition-draft-start|redraft|hold|answer-for-step|wbs-estimate'
+  grep -noE "scripts/($h)\.sh\"?( [a-z-]+)?( --name [a-z]+)? (<project>|\"?\\\$(project|PROJECT)\"?)[^\`]{0,14}" "$@" /dev/null \
+    | grep -vE '(<project>|\$(project|PROJECT)"?) ("?\$ISSUE_ID|<Issue-N>|<issue>)' || true
+}
+
+@test "#884 every per-issue helper call in the step commands names the issue" {
+  local bad copy="$BATS_TEST_TMPDIR/preship.md"
+  bad="$(_slot_calls "$C"/*.md "$REPO"/skills/*/SKILL.md)"
+  [ -z "$bad" ] || { echo "$bad" >&2; false; }
+  # control: the shape preship's record call had is caught
+  printf '%s\n' '`bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-verified-head.sh" record <project>`' > "$copy"
+  [ "$(_slot_calls "$copy" | wc -l)" -eq 1 ]
+}
+
+@test "#884 updatewbs passes the project even when only an issue was typed" {
+  # wbs.sh reads its first word as the project
+  grep -qF 'update <project> $ISSUE_ID [args]' "$C/updatewbs.md"
+}

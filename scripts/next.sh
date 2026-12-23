@@ -283,14 +283,34 @@ _stuck_current_step() {
 }
 
 # stuck_line <row>: the one STUCK halt line, shared by gates (a) and (b).
-# unstuck acts on the project's active issue, so for an issue that was passed in
-# and is not that one, a second line says what to run first (#884). Reads main's
-# project, issue_arg and scope.
+# unstuck takes no issue: it acts on the session's (the pin, else the slot). For
+# an issue that was passed in and is not that one, a second line says what to run
+# (#884): resume when the issue is parked, which is all resume accepts, else a
+# pinned session. Reads main's project, issue_arg and scope.
 stuck_line() {
   echo "STUCK: $1 is marked [!]. Run /devagent:unstuck to clear." >&2
   [[ -n "$issue_arg" ]] || return 0
-  [[ "$(state_get "$project" active_issue 2>/dev/null || true)" != "$issue_arg" ]] || return 0
-  echo "This is $project/$issue_arg, not the project's active issue: run /devagent:resume $scope first, then /devagent:unstuck $project." >&2
+  ! _is_session_issue || return 0
+  local other="/devagent:unstuck acts on ${ACTIVE_RESOLVED_ISSUE:+$project/}${ACTIVE_RESOLVED_ISSUE:-no issue} here, not on $project/$issue_arg: run"
+  if [[ -z "${DEVAGENT_ACTIVE_ISSUE:-}" ]] && _is_parked; then
+    echo "$other /devagent:resume $scope first, then /devagent:unstuck $project." >&2
+  else
+    echo "$other it in a session pinned with DEVAGENT_ACTIVE_ISSUE=$issue_arg." >&2
+  fi
+}
+
+# _is_session_issue (#884): the issue passed in is the one a command given no
+# issue acts on: the pin, else the slot. Leaves that one in ACTIVE_RESOLVED_ISSUE.
+_is_session_issue() {
+  active_resolve_issue_try "$project" "" noscan || true
+  [[ "$ACTIVE_RESOLVED_ISSUE" == "$issue_arg" ]]
+}
+
+# _is_parked (#884): the issue passed in was parked by `park` or `switch`. One
+# that another session's pull or resume displaced is in [parked] too, with a
+# [displaced] entry beside it, and is not.
+_is_parked() {
+  state_list_parked "$project" | grep -qxF -- "$issue_arg" && ! state_is_displaced "$project" "$issue_arg"
 }
 
 # stall_stop (#880): gate (b), "is this issue stuck anywhere?". Reads main's
@@ -491,11 +511,12 @@ quarantine_guard "next" "$project" "$issue_arg"
       [[ -f "$issue_dir/STUCK" ]] && sed 's/^/  /' "$issue_dir/STUCK" >&2
       return 1
     fi
-    # #884: `park` and `switch` mark the row [P]. A session that still holds this
-    # issue's chain must not drive it on. An issue displaced by another session's
-    # pull or resume has no [P] row, and its chain goes on.
-    if [[ "$cur_state" == "P" && -n "$issue_arg" ]]; then
-      echo "step $cur ($name) of $project/$active is parked. Run /devagent:resume $scope to continue it." >&2
+    # #884: a session that still holds a parked issue's chain must not drive it
+    # on. State decides, not the [P] row: a step that was running when the issue
+    # was parked marks its own row over it, and a re-pull leaves the row behind.
+    # The session's own issue (its pin, else the slot) is never stopped here.
+    if [[ -n "$issue_arg" ]] && _is_parked && ! _is_session_issue; then
+      echo "$project/$active is parked. Run /devagent:resume $scope to continue it." >&2
       return 1
     fi
     # #962 rule 2: an open in-session question for this step is asked (or, in
