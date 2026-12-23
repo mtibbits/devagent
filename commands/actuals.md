@@ -73,19 +73,24 @@ unchanged inputs differ only in `generated_at`. UTF-8, LF, 2-space indent.
 
 ```json
 {
-  "actuals_version": "1.1",
+  "actuals_version": "1.2",
   "generated_at": "2026-11-23T06:20:00Z",
   "inputs": {"archive": "/home/me/private/claude-transcripts", "hosts": ["laptop", "local"], "project": null},
   "issues": [
     {"project": "alpha", "issue": "Issue-4", "actuals": {
-      "milestones": [{"at": "2026-11-01T14:02:11Z", "event": "opened", "source": "https://github.com/acme/alpha/issues/4"}],
+      "milestones": [{"at": "2026-11-01T14:02:11Z", "event": "opened", "source": "https://github.com/acme/alpha/issues/4"},
+                     {"at": "2026-11-02T09:15-05:00", "event": "step_done", "revision": 1,
+                      "source": "Issue-4/checklist.md:31", "step": "draft"}],
       "sessions": [{"cwd_slug": "-work-alpha", "host": "laptop", "session": "0b7c2f1e-…"}],
       "time": {"agent_busy_s": 5400.0, "agent_wall_s": 4980.5, "fallback_events": 0,
                "operator_events": 12, "operator_s": 610.0, "returns_after_absence": 2,
                "kinds": {"agents": {"main": 0.0, "subagents": 0.0}, "ci": {"main": 0.0, "subagents": 0.0},
                          "devagent": {"main": 300.0, "subagents": 0.0}, "git": {"main": 100.0, "subagents": 0.0},
                          "model": {"main": 3000.0, "subagents": 900.0}, "other": {"main": 500.0, "subagents": 0.0},
-                         "tests": {"main": 600.0, "subagents": 0.0}}},
+                         "tests": {"main": 600.0, "subagents": 0.0}},
+               "spans": {"busy": [{"host": "laptop", "start": "2026-11-02T12:36:20Z", "end": "2026-11-02T13:50:42Z"},
+                                  {"host": "laptop", "start": "2026-11-02T14:06:05Z", "end": "2026-11-02T14:14:43Z"}],
+                         "waiting": [{"host": "laptop", "start": "2026-11-02T13:50:42Z", "end": "2026-11-02T14:06:05Z"}]}},
       "tokens": {"main": 1700000.0, "subagents": 329120.0, "total": 2029120.0,
                  "by_model": {"claude-opus-5-5": 2029120.0},
                  "raw": [{"cache_read": 15800000, "cache_write_1h": 120000, "cache_write_5m": 0,
@@ -95,7 +100,7 @@ unchanged inputs differ only in `generated_at`. UTF-8, LF, 2-space indent.
     "rules": {"cwd": 14, "hint": 3}, "sessions": ["…"], "tokens": {"…": "…"}}}}],
   "unassigned": [{"cwd": "/home/me", "sessions": ["…"], "tokens": {"…": "…"}}],
   "sources": [{"source": "archive", "project": null, "status": "ok", "detail": "/home/me/private/claude-transcripts"}],
-  "time_rule": {"attention_cap_s": 900.0, "idle_gap_s": 300.0, "tool_gap_s": 3600.0}
+  "time_rule": {"attention_cap_s": 900.0, "idle_gap_s": 300.0, "tool_gap_s": 3600.0, "waiting_min_s": 180.0}
 }
 ```
 
@@ -121,17 +126,56 @@ unchanged inputs differ only in `generated_at`. UTF-8, LF, 2-space indent.
   version-dependent: `devagent` is matched against the running plugin's
   `scripts/` tree, so rebuilding over old transcripts after a script is renamed
   or removed moves its waits to `other`.
+- **`time.spans`** (issue rows only, since 1.2, #1343): when the issue was
+  worked on and when it waited for the operator. Two lists of
+  `{host, start, end}`, in UTC, sorted by start, end and host. The spans of
+  several sessions on one machine are joined, so within one kind one host's
+  spans do not overlap. Both ends are cut to the whole second: neighbours can
+  touch, and a span under a second can have equal ends.
+  - `busy`: a session, main or subagent, was working on the issue, by
+    `time_rule`. With every session on one host, the lengths sum to
+    `agent_wall_s`, within a second per span.
+  - `waiting`: a main session had ended its turn, asked a question or shown a
+    permission prompt, and the operator had not yet replied. It ends at the
+    operator's next input, by the operator events `--time` counts; an
+    interrupt is one. Nights count. A wait shorter than three minutes
+    (`time_rule.waiting_min_s`) is left out.
+  - Where a wait starts: at the record that ended the turn or asked the
+    question, or at the operator's last input if that is later. A tool's
+    permission prompt is not dated in the transcript, so its wait starts at
+    the record before the answer, and it includes the tool's own run. A
+    question can be open while another call still runs, so a waiting span can
+    overlap a busy one.
+  - What leaves no wait: a turn nobody answered later in the same transcript
+    (it cannot say whether the session still waited or had been left, for
+    example at a phase break continued in a new session); a message typed
+    after an interrupt or an API error; a denied tool prompt, whose gap counts
+    as busy; and a gap that ends in an automated message (a task notification,
+    a hand-back, a peer message).
+  - A wait belongs to the issue in force when it starts. A session left open
+    after its issue finished adds waiting to that issue until the operator
+    types again; a reader that wants only the time before the finish cuts it
+    there.
+  - `host` is the archive partition. A live transcript's span carries this
+    machine's `host_id` (from `[archive]`, else the archiver's default host
+    name), not the `local` of `sessions[].host`, so a machine's live and
+    archived sessions have one name. A session found under two hosts is named
+    by the copy read first.
 - **Absent means not measured.** A file below `actuals_version` 1.1 has no
-  `kinds` or `by_model`; a reader treats their absence as not measured,
-  never as 0.
+  `kinds` or `by_model`, and one below 1.2 no `spans`, `step` or `revision`; a
+  reader treats their absence as not measured, never as 0. A 1.2 issue row in
+  which nothing was timed has no `spans` either. One with measured time and no
+  wait has `"waiting": []`.
 - **`sessions`** name where each figure came from: the archive host (`local`
   for a live dir), the transcript dir and the session id.
-- **`milestones`** are milestones.sh's rows, `at`, `event` and `source` only,
-  in its order.
+- **`milestones`** are milestones.sh's rows in its order: `at`, `event` and
+  `source`, and since 1.2 (#1343) `step` (on `step_done` and `step_note`) and
+  `revision` (on every checklist event) where it gives them. Its `name`,
+  `reason` and `mr` are not kept: a log line's name can be free text.
 
 Empty forms. An issue with milestones but no transcript calls has
-`"sessions": [], "time": null, "tokens": null` (so no `kinds` or `by_model`
-either). An issue with calls but no
+`"sessions": [], "time": null, "tokens": null` (so no `kinds`, `spans` or
+`by_model` either). An issue with calls but no
 milestones has `"milestones": []`. **`"milestones": null` means the project's
 milestones run failed outright** (it exited non-zero or printed no whole JSON
 Lines): not known, which is not the same as no events. A run that completed
@@ -187,8 +231,11 @@ names a project not in that document is dropped
 
 ## Privacy
 
-The document lists project names, session ids, transcript dir names and
-working directories. It is written owner-only (file `0600`, new dirs `0700`),
+The document lists project names, session ids, transcript dir names, working
+directories and machine names: the archive's host names, and since 1.2 this
+machine's own on each span of a live session. With the spans it also shows
+when the operator was working and when they were away. Spans and milestone rows
+hold no text from a session. It is written owner-only (file `0600`, new dirs `0700`),
 atomically, and never under a project's dirs or inside a git work tree. Do
 not commit it or paste it into an issue; quote figures instead.
 
@@ -213,12 +260,14 @@ set it only after every install that reads the config is upgraded.
 ## Versions
 
 `actuals_version` is the file's own MAJOR.MINOR, under the version rules of
-`docs/portfolio-schema.md`. The portfolio reads minors up to its own (`1.1`);
+`docs/portfolio-schema.md`. The portfolio reads minors up to its own (`1.2`);
 a newer minor, or another major, makes the file unusable until the plugin is
 upgraded. A new `actuals_version` minor ships with a portfolio schema minor:
-`1.1` (#1281, `time.kinds` and `tokens.by_model`) with schema 1.5.
+`1.1` (#1281, `time.kinds` and `tokens.by_model`) with schema 1.5, and `1.2`
+(#1343, `time.spans`, and `step` and `revision` on milestone rows) with schema
+1.8.
 
-A plugin older than 1.1 treats a 1.1 file as unusable, and `--if-stale`
+A plugin at an older minor treats a newer file as unusable, and `--if-stale`
 rebuilds a file below its own minor however fresh. So two installs on
 different releases that share one `devagent_home` each rebuild the other's
 file on every close: accepted, since that deployment is rare; upgrade both.

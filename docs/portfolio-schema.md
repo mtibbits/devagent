@@ -389,7 +389,8 @@ overlap; neighbours can touch.
   permission prompt, and the operator had not yet replied. It ends at the
   operator's next input. Nights count. **A wait shorter than three minutes is
   left out** (`time_rule.waiting_min_s` in `actuals.json`, not copied here).
-  A wait ending in a permission answer includes the tool's own run.
+  A wait ending in a permission answer includes the tool's own run. A
+  question can be open while another call runs, so the two kinds can overlap.
 - No wait is recorded for a turn that nobody answered later in the same
   transcript, for a message typed after an interrupt or an API error, for a
   denied tool prompt (its gap counts as busy), or for a gap that ends in an
