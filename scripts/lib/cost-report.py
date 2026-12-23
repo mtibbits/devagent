@@ -1790,15 +1790,13 @@ def collect(dirs: list[Path], issue_filter: str | None, project_filter: str | No
 
     def charge(pair, step, a: TimeAcc, main: bool, host: str):
         acc[pair].merge(a)
-        busy = list(a.spans)
         st = per_step[pair].setdefault(step, StepTime())
         st.merge(a)
-        for i, start, end in a.linked_waits:
-            if i not in sub_ids:
-                acc[pair].add_busy(start, end, kind_slot("agents", main))
-                st.add(start, end, kind_slot("agents", main))
-                if end > start:
-                    busy.append((start, end))
+        linked = [(start, end) for i, start, end in a.linked_waits if i not in sub_ids and end > start]
+        for start, end in linked:
+            acc[pair].add_busy(start, end, kind_slot("agents", main))
+            st.add(start, end, kind_slot("agents", main))
+        busy = a.spans + linked
         if busy or a.waits:
             both = by_host[pair].setdefault(host, ([], []))
             both[0].extend(busy)

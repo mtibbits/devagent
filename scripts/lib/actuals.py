@@ -266,11 +266,10 @@ def _own_host() -> str:
         table = at.load_table(at.config_path()) or {}
     except at.Refusal:
         table = {}
-    for t in (table, {}):
-        try:
-            return at.host_id(t)
-        except at.Refusal:
-            pass
+    try:
+        return at.host_id(table)
+    except at.Refusal:
+        pass
     name = re.sub(r"[^A-Za-z0-9._-]+|\.\.+", "-", at.default_host_id(socket.gethostname(), at.OSRELEASE))
     return name if at.HOST_ID.fullmatch(name) else "unknown"
 
