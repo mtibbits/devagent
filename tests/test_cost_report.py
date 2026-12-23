@@ -621,6 +621,146 @@ def test_dispatched_fork_id_is_unchanged(tmp_path):
     assert set(rows) == {("alpha", "Issue-Fork-132")}
 
 
+PULL_CMD = 'bash "x/scripts/pull.sh" alpha 42; echo "exit=$?"'
+PULL_OUT = "pull.sh: pulled o/r#42 into /d\npulled Issue-Fork-42"
+
+
+def _pull_run(tid, mid, cmd=PULL_CMD, text=PULL_OUT, **extra):
+    """A counted call that runs cmd in Bash, and its result; extra goes on the result record."""
+    return [_call(mid, _usage(inp=1), _tool(tid, "Bash", command=cmd)), {**_result(tid, text), **extra}]
+
+
+def _keyed(tmp_path, *records, compact=False):
+    """{pair: calls} of one session holding records."""
+    _config(["alpha", "beta"])
+    d = tmp_path / "s"
+    _write(d / "s.jsonl", records, compact=compact)
+    rows, _ = cr.collect([d], None)
+    return {k: _calls(rows, k) for k in rows}
+
+
+def test_flagless_pull_keys_from_the_pulled_line(tmp_path):
+    got = _keyed(tmp_path, _typed("pull", "alpha 42"), *_pull_run("b1", "c1"), _call("c2", _usage(inp=1)), compact=True)
+    assert got == {("alpha", "Issue-Fork-42"): 2}
+
+
+def test_pulled_line_overrides_the_typed_flag(tmp_path):
+    got = _keyed(tmp_path, _typed("pull", "alpha 42 --origin"), *_pull_run("b1", "c1"), _call("c2", _usage(inp=1)))
+    assert got == {("alpha", "Issue-Fork-42"): 2}
+
+
+def test_pulled_line_accepts_crlf(tmp_path):
+    got = _keyed(tmp_path, _typed("pull", "alpha 42"), *_pull_run("b1", "c1", text="pulled Issue-Fork-42\r\nexit=0\r\n"))
+    assert got == {("alpha", "Issue-Fork-42"): 1}
+
+
+@pytest.mark.parametrize("extra,issue", [
+    ({"toolUseResult": {"stdout": "pulled Issue-Fork-42\n", "stderr": ""}}, "Issue-Fork-42"),
+    ({"toolUseResult": "pulled Issue-Fork-42"}, "Issue-42"),
+    ({"toolUseResult": {"stderr": "x"}, "note": "pulled Issue-Fork-42"}, "Issue-42"),
+    ({"toolUseResult": {"stdout": None}, "note": "pulled Issue-Fork-42"}, "Issue-42"),
+])
+def test_pulled_line_from_a_repl_record(tmp_path, extra, issue):
+    """A Bash call made through the REPL tool has an empty content; its output is in toolUseResult.stdout."""
+    got = _keyed(tmp_path, _typed("pull", "alpha 42"), *_pull_run("repl_1", "c1", text="", **extra), _call("c2", _usage(inp=1)))
+    assert got == {("alpha", issue): 2}
+
+
+def test_pulled_line_from_a_retry(tmp_path):
+    got = _keyed(tmp_path, _typed("pull", "alpha 42"), *_pull_run("b1", "c1", text="pull.sh: gh failed"),
+                 *_pull_run("b2", "c2"), _call("c3", _usage(inp=1)))
+    assert got == {("alpha", "Issue-Fork-42"): 3}
+
+
+def test_pulled_pair_survives_a_typed_command(tmp_path):
+    use, result = _pull_run("b1", "c1")
+    got = _keyed(tmp_path, _typed("pull", "alpha 42"), use, _typed("draft", "alpha 42"), _call("c2", _usage(inp=1)),
+                 result, _call("c3", _usage(inp=1)))
+    assert got == {("alpha", "Issue-Fork-42"): 3}
+
+
+def test_pulled_pair_ends_at_another_dispatch(tmp_path):
+    use, result = _pull_run("b1", "c1")
+    got = _keyed(tmp_path, _typed("pull", "alpha 42"), use, *_dispatch("n1", "alpha", "Issue-Fork-9", 2, "draft", "d1"),
+                 _call("c2", _usage(inp=1)), result, _call("c3", _usage(inp=1)))
+    assert got == {("alpha", "Issue-Fork-42"): 1, ("alpha", "Issue-Fork-9"): 2}
+
+
+def test_pulled_line_rekeys_subagent_and_time(tmp_path):
+    _config(["alpha"])
+    use, result = _pull_run("b1", "c1")
+    d = tmp_path / "s"
+    _write(d / "s.jsonl", _ts([(_typed("pull", "alpha 42"), 0), (_agent("c0", "a1", inp=1), 1), (use, 2), (result, 3),
+                               (_call("c2", _usage(inp=1)), 4)]))
+    _subagent(d / "s.jsonl", "agent-x", "a1", _ts([(_call("sm1", _usage(inp=100)), 1), (_call("sm2", _usage(inp=100)), 2)]))
+    times = {}
+    rows, _ = cr.collect([d], None, timing=cr.TimeRules(), times=times)
+    fork = ("alpha", "Issue-Fork-42")
+    assert set(rows) == {fork}
+    assert sum(r.sub for r in rows[fork].values()) == 200
+    assert times[fork].busy > 0 and ("alpha", "Issue-42") not in times
+
+
+@pytest.mark.parametrize("cmd,text", [
+    ("cat x/scripts/pull.sh", PULL_OUT),
+    ('grep "pull.sh alpha" log', PULL_OUT),
+    ("echo pull.sh alpha 42", PULL_OUT),
+    ("tail -5 log", PULL_OUT),
+    ("bash x/scripts/pull.sh beta 42", PULL_OUT),
+    (PULL_CMD, "pulled Issue-Fork-43"),
+    (PULL_CMD, "pulled Issue-Fork-142"),
+    (PULL_CMD, "pulled Issue-42\npulled Issue-Fork-42"),
+    (PULL_CMD, "  pulled Issue-Fork-42"),
+    (PULL_CMD, "pulled Issue-Fork-42 ok"),
+    (PULL_CMD, "pull.sh: gh failed"),
+])
+def test_untrusted_pulled_line_is_ignored(tmp_path, cmd, text):
+    got = _keyed(tmp_path, _typed("pull", "alpha 42"), *_pull_run("b1", "c1", cmd, text), _call("c2", _usage(inp=1)))
+    assert got == {("alpha", "Issue-42"): 2}
+
+
+def test_pull_run_without_a_typed_pull_moves_nothing(tmp_path):
+    got = _keyed(tmp_path, *_dispatch("n1", "alpha", "Issue-4", 9, "implement", "d1"), *_pull_run("b1", "c1"),
+                 _call("c2", _usage(inp=1)))
+    assert got == {("alpha", "Issue-4"): 2}
+
+
+def test_first_pulled_line_wins(tmp_path):
+    got = _keyed(tmp_path, _typed("pull", "alpha 42"), *_pull_run("b1", "c1"),
+                 *_pull_run("b2", "c2", text="pulled Issue-42"), _call("c3", _usage(inp=1)))
+    assert got == {("alpha", "Issue-Fork-42"): 3}
+
+
+def test_same_number_dispatch_settles_the_pending_pull(tmp_path):
+    got = _keyed(tmp_path, _typed("pull", "alpha 42"), _call("c1", _usage(inp=1)),
+                 *_dispatch("n1", "alpha", "Issue-42", 2, "draft", "d1"), _call("c2", _usage(inp=1)), *_pull_run("b1", "c3"))
+    assert got == {("alpha", "Issue-42"): 3}
+
+
+def test_later_typed_pull_replaces_the_pending_one(tmp_path):
+    got = _keyed(tmp_path, _typed("pull", "alpha 42"), _call("c1", _usage(inp=1)), _typed("pull", "alpha 43"),
+                 *_pull_run("b1", "c2", "bash x/pull.sh alpha 43", "pulled Issue-Fork-43"), _call("c3", _usage(inp=1)))
+    assert got == {("alpha", "Issue-42"): 1, ("alpha", "Issue-Fork-43"): 2}
+
+
+@pytest.mark.parametrize("cmd,projects", [
+    ('bash "${CLAUDE_PLUGIN_ROOT}/scripts/pull.sh" alpha 42', {"alpha"}),
+    ('"x/scripts/pull.sh" "alpha" 42', {"alpha"}),
+    ("bash x/pull.sh alpha 42 2>&1; echo $?", {"alpha"}),
+    ('bash "x/pull.sh" \\\n  alpha 42', {"alpha"}),
+    ("out=$(bash x/pull.sh alpha 42)", {"alpha"}),
+    ("cd /y && bash x/pull.sh alpha 42 | tail -3", {"alpha"}),
+    ('bash -c "x/pull.sh alpha 42"', {"alpha"}),
+    ('grep "pull.sh alpha" f', set()),
+    ("echo pull.sh alpha 42", set()),
+    ("cat x/pull.sh", set()),
+    ("bats tests/pull.bats", set()),
+    ("bash -x x/pull.sh alpha 42", set()),      # accepted miss: the typed key stands
+])
+def test_pull_command_shapes(cmd, projects):
+    assert cr._pull_projects(cmd) == projects
+
+
 # --- Issue-1053: bare issue numbers and --project= ---------------------------
 
 KNOWN_1053 = {"devagent", "gantry"}

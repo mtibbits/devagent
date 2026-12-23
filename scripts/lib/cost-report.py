@@ -222,6 +222,8 @@ ISSUE_WORD = re.compile(r"(?:^|/)(?:[A-Za-z]+-)*[0-9]+/?$")
 # A Workflow tool call's result names the run whose agents write
 # subagents/workflows/<run>/ (their .meta.json carries no toolUseId).
 RUN_ID = re.compile(r"Run ID: (wf_[0-9a-f]{8}-[0-9a-f]{3})")
+# pull.sh's one stdout line (commands/pull.md, a machine-read contract).
+PULLED = re.compile(r"^pulled (Issue-[A-Za-z-]*[0-9]+)\r?$", re.M)
 # Commands whose grammar puts the issue right after the project, so a bare number there is Issue-N (#1053):
 # {command: the issue's position when no known project is named}, 1 where <project> is required, else 0.
 # test_bare_issue_table_matches_the_argument_hints holds this equal to the commands' argument-hints.
@@ -244,10 +246,10 @@ UNASSIGNED = "(unassigned)"
 NO_STEP = "(no step)"
 START = ((NO_PROJECT, NO_ISSUE), NO_STEP)
 # A line holding none of these cannot carry a call, a tool use, a dispatch
-# header, a workflow run id or a typed command, so it is never parsed. A tool
-# result matters only when it holds a dispatch header or a run id, which
-# "dispatch: " and "Run ID: " already match.
-MARKERS = ('"usage"', '"tool_use"', "dispatch: ", "<command-name>", "Run ID: ")
+# header, a workflow run id, a pulled line or a typed command, so it is never
+# parsed. A tool result matters only when it holds a dispatch header, a run id or
+# a pulled line, which "dispatch: ", "Run ID: " and "pulled Issue-" already match.
+MARKERS = ('"usage"', '"tool_use"', "dispatch: ", "<command-name>", "Run ID: ", "pulled Issue-")
 # A subagent file contributes its calls and the agents it launches; a record that launches one carries "usage" too.
 SUB_MARKERS = ('"usage"',)
 # Under --time every user/assistant record is read: operator and idle records carry no cost marker.
@@ -827,6 +829,43 @@ def command_kind(command: str, description: str, powershell: bool = False, monit
     return next((k for k in ("tests", "ci", "devagent", "git") if k in matched), "other")
 
 
+def _pull_projects(command: str) -> set[str]:
+    """The project argument of every pull.sh the command runs (#891). A shape it does not read (ssh, `{ …; }`,
+    bash -x, exec, a redirect before the project) gives nothing, so the typed key stands."""
+    segments, _, sub_segments = _scan(command)
+    expanded: list[list[str]] = []
+    subs = list(sub_segments)
+    for seg in segments:
+        _expand(seg, 0, expanded, subs)
+    for seg in subs:
+        _expand(seg, 0, expanded, [])
+    out = set()
+    for seg in expanded:
+        if _base(seg[0]) in ("bash", "sh"):
+            seg = seg[1:]
+        if len(seg) > 1 and _base(seg[0]) == "pull.sh":
+            out.add(seg[1])
+    return out
+
+
+def _pulled_id(d: dict, block: dict) -> str | None:
+    """The id of the one pulled line in a pull's tool result, or None with none or several.
+
+    A Bash call made through the REPL tool has an empty content; its output is the record's toolUseResult.stdout.
+    """
+    text = _text(block.get("content"))
+    if not text:
+        result = d.get("toolUseResult")
+        text = result.get("stdout") if isinstance(result, dict) else None
+    hits = PULLED.findall(text) if isinstance(text, str) else []
+    return hits[0] if len(hits) == 1 else None
+
+
+def _number(issue: str) -> str:
+    """An issue id's trailing number: "42" for Issue-Fork-42."""
+    return issue.rsplit("-", 1)[-1]
+
+
 def kind_slot(kind: str, main: bool) -> int:
     """A kind's index in a kinds list: two per kind, main session first, then subagent."""
     return 2 * KINDS.index(kind) + (0 if main else 1)
@@ -1198,6 +1237,7 @@ class Tape:
     """One session reduced to the events that move the pair or the step, with the calls between them bucketed.
 
     events: ("dispatch", project, issue, step) | ("typed", name, args) | ("skill", step)
+            | ("typed", "pull", args, id): a typed pull whose result printed `pulled <id>` (#891)
             | ("launch", tool_use_id, cwd) | ("calls", Row, cwd) | ("hint", (project, ...))
             | ("time", TimeAcc)
             cwd is the record's cwd (None when absent); a calls bucket holds one cwd. A
@@ -1239,6 +1279,8 @@ def scan(records: Iterable[dict], seen: set[str], timing: Timing | None = None) 
     ev = tape.events
     next_calls: set[str] = set()
     workflow_calls: set[str] = set()
+    pull_calls: dict[str, set[str]] = {}   # {Bash tool_use id: the projects its pull.sh runs name}
+    open_pull = None    # (event index, args, issue number) of the last typed pull with no pulled line yet (#891)
     local: set[str] = set()
     clock = timing.clock(main=True) if timing else None
     row = tacc = None   # the open calls and time buckets; a pair-moving event closes both
@@ -1272,12 +1314,27 @@ def scan(records: Iterable[dict], seen: set[str], timing: Timing | None = None) 
                 if b.get("type") == "text":
                     m = COMMAND.search(b.get("text", ""))
                     if m:
-                        move(("typed", m.group(1), tuple((m.group(2) or "").split())))
-                elif b.get("type") == "tool_result" and b.get("tool_use_id") in next_calls:
+                        name, args = m.group(1), tuple((m.group(2) or "").split())
+                        issue = _pull_issue(args) if name == "pull" else None
+                        if issue is not None:
+                            open_pull = (len(ev), args, _number(issue))
+                        move(("typed", name, args))
+                    continue
+                if b.get("type") == "tool_result" and open_pull and b.get("tool_use_id") in pull_calls:
+                    # Not an arm of the chain below: one command can run both pull.sh and next.sh.
+                    i, args, number = open_pull
+                    pulled = _pulled_id(d, b)
+                    if pulled and args[0] in pull_calls[b.get("tool_use_id")] and _number(pulled) == number:
+                        ev[i] = ("typed", "pull", args, pulled)   # in place: no pair moves here
+                        open_pull = None
+                if b.get("type") == "tool_result" and b.get("tool_use_id") in next_calls:
                     hits = DISPATCH.findall(_text(b.get("content")))
                     if hits:
                         tape.dispatched.update(h[0] for h in hits)
                         move(("dispatch", *hits[-1]))
+                        project, issue, _ = hits[-1]
+                        if open_pull and project == open_pull[1][0] and _number(issue) == open_pull[2]:
+                            open_pull = None   # the dispatch confirms this pull; a later run is another one
                 elif b.get("type") == "tool_result" and b.get("tool_use_id") in workflow_calls:
                     for run in RUN_ID.findall(_text(b.get("content"))):
                         tape.runs.setdefault(run, b.get("tool_use_id"))
@@ -1292,6 +1349,8 @@ def scan(records: Iterable[dict], seen: set[str], timing: Timing | None = None) 
                     cmd = str(inp.get("command", ""))
                     if "next.sh" in cmd:
                         next_calls.add(b.get("id"))
+                    if "pull.sh" in cmd:
+                        pull_calls[b.get("id")] = _pull_projects(cmd)
                     values = _assigned_projects(cmd)   # one command can be both a dispatch and a hint
                     if values:
                         move(("hint", values))
@@ -1627,14 +1686,14 @@ def _pull_issue(args: tuple) -> str | None:
     return f"Issue-Fork-{n}" if flags == ["--fork"] or rest[0] == "fork" else f"Issue-{n}"
 
 
-def _typed_pair(name: str, args: tuple, pair: tuple, step: str, known: set[str]):
-    """The (pair, step) after a typed /devagent:<name> <args>."""
+def _typed_pair(name: str, args: tuple, pair: tuple, step: str, known: set[str], pulled: str | None = None):
+    """The (pair, step) after a typed /devagent:<name> <args>; pulled is the id a pull's result printed."""
     if name in DRIVERS:
         return pair, step
     if name == "pull":
         issue = _pull_issue(args)
         if issue is not None:
-            return (args[0], issue), name
+            return (args[0], pulled or issue), name
         return pair, step                          # a shape pull.sh rejects
     project, issue = _typed_names(name, args, known, pair)
     if issue is None:
@@ -1664,7 +1723,7 @@ def replay(tape: Tape, known: set[str]):
         elif kind == "dispatch":
             pair, step = (e[1], e[2]), e[3]
         elif kind == "typed":
-            pair, step = _typed_pair(e[1], e[2], pair, step, known)
+            pair, step = _typed_pair(e[1], e[2], pair, step, known, *e[3:])
             hint = _typed_hint(e[1], e[2], known) or hint
         elif kind == "skill":
             step = e[1]
