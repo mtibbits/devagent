@@ -45,9 +45,9 @@ Rules:
 
 A revision (`/devagent:revise`) appends a block with a pending `branch` row,
 while the issue already has a branch recorded as `[context.<issue>].branch` in
-the project's state file. When no `worktree_path` is recorded for the issue
-and `use_worktree` is not `true` (the `git checkout` path), `branch.sh` acts
-on that record:
+the project's state file. When no worktree is recorded for the issue
+(next section) and `use_worktree` is not `true` (the `git checkout` path),
+`branch.sh` acts on that record:
 
 - **The recorded branch exists locally:** it is checked out. It is not renamed
   after a changed `.devagent-title`, and no new baseline is resolved: `branch`
@@ -79,8 +79,55 @@ To re-cut from a `.devagent-baseline` marker, delete the branch and set
 An unparseable state file now makes the step die before any branch is created
 (previously it died after `git checkout -b`, at the state write).
 
-Issues with a recorded `worktree_path`, and projects with `use_worktree = true`,
-keep today's behaviour on a re-run (#944).
+With `use_worktree = true` and no worktree recorded, the step runs as a first
+run does: it creates the worktree and the branch.
+
+## An issue with a recorded worktree (#944)
+
+When `[context.<issue>].worktree_path` names a worktree, step 8 works in that
+tree, whatever `use_worktree` says. It never switches or branches in
+`source_dir`, where another session may be working.
+
+A path that is `source_dir` itself counts as not recorded: it names no separate
+tree. So does an empty value.
+
+| The recorded worktree | Recorded branch | Step 8 |
+|---|---|---|
+| is not live | any | refuses |
+| has uncommitted or untracked files | any | refuses, even on the expected branch |
+| is on the expected branch | any | changes nothing in the tree, marks the row, logs `reused <branch> (recorded worktree <path>)` |
+| is on another branch | any | refuses, naming both branches |
+| is detached | none | creates the issue branch there, at the baseline |
+| is detached | set | refuses |
+
+- **Live** means that the path is the top of a checkout which is either a linked
+  worktree of `source_dir` or a separate clone of the project. As in the tree
+  guard, a separate clone counts when its `origin` URL equals `source_dir`'s, or
+  when the `origin` of either one is the other's path. Before step 18, a clone's
+  `origin` must be the forge, because ship pushes from the clone.
+- **The branch:** the expected branch is the recorded one when there is one, and
+  otherwise the name computed from `.devagent-type` and `.devagent-title`. A
+  title changed in a revision therefore does not make the re-run fail.
+- **Detached:** a detached worktree with a recorded branch is refused, because a
+  second branch would strand the recorded one's commits. The message gives the
+  command that checks the recorded branch out.
+- **Dirty:** the files may be the operator's. An agent must not delete or
+  overwrite them; it reports them and stops.
+- **Not live:** the message prints only remedies that work in the state found.
+  That is a `git worktree add` command for the recorded path and, when it would
+  let step 8 succeed, how to clear the record. `/devagent:resume` prints the
+  same remedy in its stale-path warning.
+- **The baseline**, for a new branch, comes from `default_baseline` or
+  `.devagent-baseline`. It never falls back to `HEAD`: that is `source_dir`'s, which may
+  be on other work. If a separate clone lacks the baseline commit, the step
+  fetches it from `source_dir` and moves no ref in the clone.
+
+A refusal exits non-zero with nothing written or marked, and stops a
+`/devagent:next --auto` chain. The `.devagent-*` markers are not applied to a
+branch that is already recorded, as in the section above.
+
+Known limit: under Git Bash, a deleted worktree recorded through an MSYS mount
+(`/tmp/…`) does not match the drive path git lists for it.
 
 ## An ignored file in the way (#1075)
 
@@ -101,8 +148,8 @@ the chain stops here. The operator moves the file out of the tree and re-runs.
 Once the branch is checked out it tracks that path, so keep the operator's
 copy elsewhere or under another name rather than putting it back.
 
-With `use_worktree = true` the step is unchanged: a new worktree holds no
-ignored files.
+The same flag applies when the branch is created in a recorded worktree. When
+step 8 creates the worktree itself, there are no ignored files in it.
 
 !`bash "${CLAUDE_PLUGIN_ROOT}/scripts/branch.sh" $ARGUMENTS`
 

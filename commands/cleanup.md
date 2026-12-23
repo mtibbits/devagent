@@ -148,7 +148,8 @@ the gate does not run — fail-open by decision, for backward compatibility.
 
 ## The tree restore refuses to overwrite an ignored file (#1075)
 
-After the gates, cleanup checks out the base branch in `source_dir` with
+After the gates, when no worktree is recorded for the issue (next section),
+cleanup checks out the base branch in `source_dir` with
 `git checkout --no-overwrite-ignore`. The base branch is the last `/` segment
 of `default_baseline`, for example `origin/master` → `master`. When the base
 branch tracks a path that is an ignored, untracked file in the tree (for
@@ -163,6 +164,30 @@ overwrite it, but reports the path and stops. The operator moves it out of the
 tree and re-runs `/devagent:cleanup`. The base branch tracks that path, so keep
 the operator's copy elsewhere or under another name rather than putting it
 back.
+
+## An issue with a recorded worktree leaves `source_dir` alone (#944)
+
+When `[context.<issue>].worktree_path` names a worktree, the issue's work was
+never in `source_dir`, and another session may be using that tree. Cleanup then
+does no checkout there, whether or not the worktree still exists. A path
+that is `source_dir` itself counts as not recorded, so the base branch is
+restored as above.
+
+Cleanup never removes the worktree. It prints one warning with the branch
+`source_dir` is on, the worktree's path, and what to do with it:
+
+- git lists it, even if the directory is gone: the `git worktree remove` command
+  to run. It has no `--force`, so git refuses while the tree holds unsaved work.
+- it is a separate clone: delete the directory by hand once nothing in it is
+  needed.
+- git does not list it, or could not list the worktrees: check it by hand.
+
+The log line names the path, because the close clears it from the state. A close
+that fails keeps the record, so its re-run skips the checkout again. If the
+state file cannot be read, cleanup stops before it changes anything.
+
+Known limit: after a finished close the record is gone, so running cleanup
+again on that issue checks out the base branch in `source_dir`.
 
 ## The devdoc commit (#749)
 
@@ -201,15 +226,18 @@ see `/devagent:launch`, "A stale record".
 
 ## Order, the repository lock, and a failed close (#749)
 
-After the gates and the source-tree restore, cleanup runs in this order:
+After the gates and the source-tree restore (or its skip, #944), cleanup runs in
+this order:
 
 - **The register drain** — under the devDoc repository lock (spec §3.3) when
   the staging file is pending, `commit_devdoc` is true and the devDoc is a git
   repository; the drain runs as a child that reuses cleanup's hold, so cleanup
   is the recorded holder of its layer commits. The lock is released after it.
 - **The mark and the log line** — the cleanup row is marked done and logged
-  (`tree restored; devdoc commit and state GC follow`) BEFORE the commit, so
-  the commit carries them.
+  (`tree restored; devdoc commit and state GC follow`, or, for an issue with a
+  recorded worktree,
+  `source tree not restored (recorded worktree <path>); devdoc commit and state GC follow`)
+  BEFORE the commit, so the commit carries them.
 - **The WBS reconcile** — unheld; `wbs update` takes the lock for its own
   write, after its tracker calls. The closing issue is still in the shared
   slot at this point, so cleanup passes `--skip-state-slot`: the auto-add

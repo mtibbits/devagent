@@ -123,6 +123,7 @@ devAgent/
 │   │                        #   launch_table.py — #1152 the /devagent:launch table renderer,
 │   │                        #   launch_start.py — #1154 the /devagent:launch start rules and messages,
 │   │                        #   devdoc-repo.sh — #749 devDoc owned-path commits + repository lock + #1148 sync with origin + #1055 best-effort folder commit,
+│   │                        #   worktree.sh — #944 an issue's recorded worktree: recorded, live, same path, default path, dead-path remedy,
 │   │                        #   disk-issue.py — #1008 disk issue file reader/writer,
 │   │                        #   issue-source.sh — #1099 --origin/--fork flag parse + default issue source,
 │   │                        #   issue-resolve.sh — #1098 a bare issue number names the one existing full id (§6.1),
@@ -2019,7 +2020,7 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 | 5 | `/devagent:improve` | skill | `core-improve` (fork → `devagent:plan-improver`, #527) — bugs, side effects, ambiguities; the #286 pothole tripwire lives in the agent, which self-resolves the register. A run that finds more than ten bugs starts the fix-and-recheck loop (#929, operator ruling of 2026-11-08): the session fixes the plan and the checker re-checks it, three rounds plus grants, counted by `checklist-round.sh` (§5.2), with a re-draft by `redraft.sh` when a finding overturns the approach; the operator is asked at the cap, on no change, or on a finding that needs an AC or scope change (§7.6) |
 | 6 | `/devagent:prune` | skill | `core-prune` — moves extras to `imPlan-potentialFutureEnhancements.md` |
 | 7 | `/devagent:tighten` | skill | `core-tighten` — final review pass on pruned plan |
-| 8 | `/devagent:branch` | script + skill | `branch.sh` (prefix from `branch_prefix_map`); `superpowers:using-git-worktrees` |
+| 8 | `/devagent:branch` | script + skill | `branch.sh` (prefix from `branch_prefix_map`); an issue with a recorded worktree is branched in that tree, never in `source_dir`, and a dead, dirty or other-branch one is refused (#944); `superpowers:using-git-worktrees` |
 | 9 | `/devagent:implement` | skill | `superpowers:executing-plans` (superpowers absent ⇒ direct imPlan execution fallback + nudge, #541) |
 | 10 | `/devagent:quality` | skill | `simplify` + project's `coding_standards.md` |
 | 11 | `/devagent:document` | skill | `core-document-actual-work` — terse when no deviation |
@@ -2035,7 +2036,7 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 | 21 | `/devagent:updatewbs` | skill | alias to `/devagent:wbs update` |
 | 22 | `/devagent:impact` | skill | `core-impact` — quantify and record |
 | 23 | `/devagent:lessonslearned` | skill | `core-lessons-learned` |
-| 24 | `/devagent:cleanup` | script | `cleanup.sh` — restore tree, commit devdoc and sync it with origin (#1148), clear `active_issue`; drains pending pothole promotions (#586); on a oneshot-tier issue refuses before any side effect when `oneshot-zerodiff.sh` reports the tree carries unpublished change or cannot classify it (#595); restores the tree with `git checkout --no-overwrite-ignore`, so it refuses, row unmarked and nothing recorded, when the base branch tracks an ignored file in `source_dir` (#1075); runs `archive-transcripts.sh --if-configured` when `[archive].transcripts_dir` is set, non-fatal (#731); inside the same gate, when `<devagent_home>/actuals.json` is stale, starts `actuals.sh --if-stale` detached and does not wait (#735); after the sync, runs `efficiency.sh <project> --due <issue>`, which records the close in `[efficiency_closed_here]` and prints one `efficiency review due for …` line per due project, non-fatal (#1169) |
+| 24 | `/devagent:cleanup` | script | `cleanup.sh` — restore tree, commit devdoc and sync it with origin (#1148), clear `active_issue`; drains pending pothole promotions (#586); on a oneshot-tier issue refuses before any side effect when `oneshot-zerodiff.sh` reports the tree carries unpublished change or cannot classify it (#595); restores the tree with `git checkout --no-overwrite-ignore`, so it refuses, row unmarked and nothing recorded, when the base branch tracks an ignored file in `source_dir` (#1075); for an issue with a recorded worktree it leaves `source_dir` as it is and prints the worktree and how to remove it (#944); runs `archive-transcripts.sh --if-configured` when `[archive].transcripts_dir` is set, non-fatal (#731); inside the same gate, when `<devagent_home>/actuals.json` is stale, starts `actuals.sh --if-stale` detached and does not wait (#735); after the sync, runs `efficiency.sh <project> --due <issue>`, which records the close in `[efficiency_closed_here]` and prints one `efficiency review due for …` line per due project, non-fatal (#1169) |
 
 **Numbering & naming.** Step numbers are POSITIONS, not permanent IDs — assigned once, in the standard template's execution order, so the checklist's FILE order and its numbers agree by construction (#558). Numbered 0–24 top-to-bottom: 25 numbered step commands, 22 of them mandatory, with research (1), spike (3), and mergetoall (19) optional and off by default. Reduced tiers show a monotonic SUBSET with gaps — numbering is global, never per-tier, so step identity survives across templates. Inserting a future step renumbers the templates, the number-keyed logic sites, and the doc surface (~200 files); that cost is accepted deliberately (#558 D2) in exchange for a checklist a new reader can follow top-to-bottom. The research STEP (the `research: required` flag, this row) is DISTINCT from the research checklist TEMPLATE (`checklist_template = research`, a research-shaped issue type) — the flag flips a row; the template selects a whole checklist.
 
@@ -4861,11 +4862,12 @@ behavior, enforce with a hook*). Adding a hook EXTENDS `hooks.json`, never repla
 **Path containment: "is a session's cwd P under a project's `source_dir` R" (#950).**
 The rule a hook uses to decide whether its session cwd lies inside a project's
 `source_dir`. The hooks implement it as `hook_path_under` in
-`hooks/lib/hook-common.sh`; the scripts-side helper (#944) and the worktree scope
-(#943) will conform to this paragraph and test the spellings below. It is separate
-from section 7.5's `active_guard_scope` rule (`$PWD` inside `source_dir` by `-ef`
-identity, never string comparison), which is unchanged and governs scripts until
-#944 brings them onto this paragraph.
+`hooks/lib/hook-common.sh`. In the scripts, `worktree_path_same` and
+`worktree_path_norm` (`scripts/lib/worktree.sh`, #944) apply the same rule to
+whether two paths are equal. The worktree scope (#943) will conform to this
+paragraph and test the spellings below. Section 7.5's `active_guard_scope`
+is separate and keeps its own rule (`$PWD` inside `source_dir` by `-ef` identity,
+never string comparison); moving it is not part of #944.
 - **Identity first.** When P and R are both existing directories, P is under R
   exactly when P or one of its parent directories is the same directory as R
   (`test -ef`, walking up from P to the root, at most 64 candidates). Spelling and

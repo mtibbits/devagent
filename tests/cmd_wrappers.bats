@@ -469,3 +469,28 @@ S
   for f in lessonslearned cleanup; do run grep -n 'every project but devagent' "$CMD_DIR/$f.md"; [ "$status" -eq 1 ]; done
   grep -qi 'once per layer' "$CMD_DIR/draft.md"
 }
+
+@test "#944 the branch and cleanup docs and the changelog state the recorded-worktree rules" {
+  . "$BATS_TEST_DIRNAME/lib/changelog-text.bash"
+  local root="$BATS_TEST_DIRNAME/.." br cl log brk p
+  br="$(tr -s ' \n' ' ' < "$CMD_DIR/branch.md")"
+  cl="$(tr -s ' \n' ' ' < "$CMD_DIR/cleanup.md")"
+  log="$(changelog_text "$root" | awk '/^- \*\*/{f=0} /^- \*\*.*\(#944\)\.\*\*/{f=1} f' | tr -s ' \n' ' ')"
+  # The five places where the rule departs from the issue's wording (operator, 2026-12-22).
+  for p in "that is \`source_dir\` itself counts as not recorded" \
+           "a separate clone counts when" \
+           "the expected branch is the recorded one" \
+           "a detached worktree with a recorded branch is refused" \
+           "only remedies that work in the state found"; do
+    grep -qF -- "$p" <<<"$br" || { echo "branch.md lacks: $p"; return 1; }
+    grep -qF -- "$p" <<<"$log" || { echo "the #944 changelog entries lack: $p"; return 1; }
+  done
+  grep -qF "that is \`source_dir\` itself counts as not recorded" <<<"$cl"
+  grep -qF 'source tree not restored (recorded worktree <path>); devdoc commit and state GC follow' <<<"$cl"
+  grep -qF 'It never falls back to `HEAD`' <<<"$br"
+  brk="$(changelog_text "$root" | grep -cE '^- \*\*Changed \(breaking\): .*\(#944\)\.\*\*')"
+  [ "$brk" -eq 1 ]
+  changelog_text "$root" | grep -qE '^- \*\*Changed: .*\(#944\)\.\*\*'
+  run grep -F "keep today's behaviour on a re-run (#944)" <<<"$br"
+  [ "$status" -eq 1 ]
+}

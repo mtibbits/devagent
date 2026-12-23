@@ -340,7 +340,11 @@ tracker.
   branch out unchanged, and fails without a branch when the recorded branch
   is missing locally. Without a worktree, either checkout fails, with nothing
   written or marked, rather than overwrite an ignored file that the commit
-  being checked out tracks (#1075).
+  being checked out tracks (#1075). With a recorded worktree it works only in
+  that tree, never in the configured source tree: it creates the branch there,
+  or keeps the issue branch already checked out, and refuses, with nothing
+  written or marked, a worktree that is gone, has uncommitted or untracked
+  files, or is on another branch (#944).
   {refines: SR-3}
 - FR-25: The implement step executes the plan task by task, with one
   signed-off commit per task, and leaves no uncommitted work.
@@ -482,8 +486,11 @@ tracker.
   carries. On a oneshot-tier issue it refuses while the tree carries
   unpublished change or cannot be measured. It refuses, with the close not
   recorded, when restoring the source tree would overwrite an ignored file
-  that the base branch tracks (#1075). {refines: SR-1}
-- FR-51: The cleanup step restores the source tree, applies staged register
+  that the base branch tracks (#1075), and before any change when it cannot
+  read whether the issue has a recorded worktree (#944). {refines: SR-1}
+- FR-51: The cleanup step restores the source tree (for an issue with a
+  recorded worktree it leaves the source tree as it is, and names the worktree
+  and how to remove it, #944), applies staged register
   changes with one path-scoped commit per register file, commits the devdoc
   when permitted (or defers with a stated reason), archives session
   transcripts when an archive is configured, and clears the active issue and
