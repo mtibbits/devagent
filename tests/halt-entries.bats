@@ -134,3 +134,17 @@ _tree_with() {
   # The seven files #1339 converts are a floor: #1340 adds to them.
   [ "$n" -ge 7 ] || { echo "only $n converted files" >&2; return 1; }
 }
+
+@test "#1339 a script's failure is a Stop entry of each step, and the answer door's failure is one" {
+  local f t
+  for f in commands/{draft,prune,tighten,implement,quality}.md skills/core-{prune,tighten}/SKILL.md; do
+    t="$(_halt_entries "$PLUGIN_ROOT/$f" | sed -E 's/^[0-9]+://' | tr -s '[:space:]' ' ')"
+    [[ "$t" == *"- Stop: "*"stops on a script's exit"*"its stderr is the reason"* ]] \
+      || { echo "$f: no Stop entry for a script's failure" >&2; return 1; }
+  done
+  for f in commands/{draft,implement,quality}.md skills/core-{prune,tighten}/SKILL.md; do
+    t="$(tr -s '[:space:]' ' ' < "$PLUGIN_ROOT/$f")"
+    [[ "$t" == *'--blocking`. Exit 1 or 2 is a Stop (`## Halt and ask if`).'* ]] \
+      || { echo "$f: the door's exit 1 or 2 is not a Stop" >&2; return 1; }
+  done
+}

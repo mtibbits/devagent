@@ -43,7 +43,7 @@ every question is answered. The questions, their options and what each answer
 does are in `commands/prune.md`, `## Questions`; the calls are in
 `skills/next/references/operator-questions.md`. First run
 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer-for-step.sh" <project> <issue> prune --blocking`.
-Exit 1 or 2: print its stderr and stop. A line is an answer to act on. A resumed
+Exit 1 or 2 is a Stop (`## Halt and ask if`). A line is an answer to act on. A resumed
 run takes the note from its question's `Note:` line. Log the acted-on entry
 after the edit.
 
@@ -87,6 +87,8 @@ its own issue later via /devagent:reap.
 
 ## Halt and ask if
 
+- Stop: an item stops on a script's exit; its stderr is the reason. Stop as
+  operator-questions.md says.
 - Ask: the note says "keep X" but X is clearly off-scope ("The note keeps an
   off-scope item", `commands/prune.md`). Never keep or prune it silently.
 - Ask: no task is left after pruning ("No task left", `commands/prune.md`).

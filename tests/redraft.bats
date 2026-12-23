@@ -625,6 +625,18 @@ _repo() {
   [ "$output" != "$first" ]
 }
 
+@test "redraft --save-replaced and --blob read no round line" {
+  _ck "${T}round: improve run one; not a round line"
+  _rd --saved
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *malformed* ]]
+  _rd --blob
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  _rd --save-replaced
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  cmp "$output" "$D/imPlan.md"
+}
+
 @test "redraft --save-replaced and --blob: refusals write nothing" {
   local before m
   before="$(_snap)"

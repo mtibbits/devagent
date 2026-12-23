@@ -70,7 +70,7 @@ before you ask, stop on a Stop entry, or act on an answer.
 
    **Answer first (#1339).** Run
    `bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer-for-step.sh" <project> <issue> draft --blocking`.
-   Exit 1 or 2: print its stderr and stop. A line: act on that answer as
+   Exit 1 or 2 is a Stop (`## Halt and ask if`). A line: act on that answer as
    `## Questions` says; a text answer is followed as written. With no line,
    apply the Ask entry of `## Halt and ask if` ("An existing plan") now,
    before item 2, so that a held draft fires no `on_draft_start`.
@@ -321,11 +321,13 @@ The Evidence line is the output of
 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/redraft.sh" <project> <issue> --blob`,
 copied as printed. `overwrite` and `keep` stand while it is the same now, so a
 session that ends between the save and the new plan does not ask again.
+`keep` stands only under the same `Note:` line too: a later note that asks for
+a new plan is asked about.
 
 - `overwrite`: run
   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/redraft.sh" <project> <issue> --save-replaced`,
-  which prints the copy's path. On any other exit than 0 print its stderr and
-  stop: never overwrite an unsaved plan. Log the acted-on entry, then go on
+  which prints the copy's path. Any other exit than 0 is a Stop (`## Halt and
+  ask if`): never overwrite an unsaved plan. Log the acted-on entry, then go on
   from item 2.
 - `keep`: the plan stays as it is. Of item 2 run only
   `transition-draft-start.sh`, with its exit rule (no prober, and no edit to

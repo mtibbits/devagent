@@ -30,7 +30,7 @@ before you ask, stop on a Stop entry, or act on an answer.
 
    **Answer first (#1339).** Run
    `bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer-for-step.sh" <project> <issue> quality --blocking`.
-   Exit 1 or 2: print its stderr and stop. A line is an answer to act on, as
+   Exit 1 or 2 is a Stop (`## Halt and ask if`). A line is an answer to act on, as
    `## Questions` says; a text answer is followed as written. `stop` is acted
    on at once. Any other answer waits for item 4's uncommitted-changes check,
    so that the files a standing `leave-out` lists are known.
@@ -56,7 +56,11 @@ before you ask, stop on a Stop entry, or act on an answer.
    git -C "<dir>" status --porcelain --untracked-files=all
    ```
 
-   Implement commits per task, so each line is a stray edit. When a line is not
+   When either call exits non-zero, that is a Stop (`## Halt and ask if`): do
+   not go on to the zero-diff gate.
+
+   Implement commits per task, so each line is a stray edit, or a fix that an
+   interrupted quality run left. When a line is not
    in a standing `leave-out` answer (`## Questions`), ask "Uncommitted changes
    at entry" now, before anything is read for review or changed.
 
@@ -125,7 +129,7 @@ Ask with `hold.sh <project> <issue> --step quality` as the reference says.
 
     ## Impediment
 
-    Implement commits per task, so these are stray edits in <dir>. Also in this issue's diff: <files, or none>.
+    Implement commits per task, so these are stray edits in <dir>, or fixes that an interrupted quality run left. Also in this issue's diff: <files, or none>.
     Note: <the note, when there is one>
 
     ## Options
@@ -148,7 +152,7 @@ One Evidence line for each line item 4 printed, as printed.
 
     ## Question
 
-    <K> simplifications reach files outside the diff. Skip them, or apply them?
+    <M> simplifications reach files outside the diff. Skip them, or apply them?
 
     ## Impediment
 
@@ -187,6 +191,9 @@ added; else run items 5 to 7 again.
 - Stop: `coding_standards.md` resolves from none of the three registry layers:
   restore the plugin's `templates/coding_standards.md`, or set the project's
   `paths.coding_standards`. Stop as operator-questions.md says.
+- Stop: a Workflow item stops on a script's exit; its stderr is the reason. A
+  trust or quarantine code is the first paragraph's, not this entry's. Stop as
+  operator-questions.md says.
 - Ask: simplify reports a change that reaches a file outside the diff ("A
   change outside the diff").
 

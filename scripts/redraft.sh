@@ -261,13 +261,6 @@ if [[ "$mode" == adopt ]]; then
   exit 0
 fi
 
-round_scan "$ck" improve || _cannot "$ROUND_ERR_TEXT ($ROUND_ERR_ID)"
-R="$ROUND_RUNS"
-
-# _tripped: improve's last run in this block tripped, and no reset but a
-# re-draft followed it.
-_tripped() { [[ "$ROUND_LAST" == tripped ]] && ! (( ROUND_RESET && ! ROUND_REDRAFT )); }
-
 # _find <name>: over the saved plans imPlan-<name>.md, <name> a glob, under any
 # date, FOUND is the first that holds imPlan.md's bytes (empty when none does)
 # and ANY is 1 when there is one at all. The exact suffix: run1 never matches
@@ -296,6 +289,34 @@ _copy_to() {
   fi
 }
 
+# ---- --save-replaced and --blob: a plan, and no run (#1339) ---------------------
+
+if [[ "$mode" == save-replaced || "$mode" == blob ]]; then
+  [[ -s "$plan" ]] || _refuse no-plan
+  if [[ "$mode" == blob ]]; then
+    hash="$(git hash-object --no-filters -- "$plan")" || _cannot "git hash-object failed on $plan"
+    printf 'imPlan.md blob %s\n' "$hash"
+    exit 0
+  fi
+  _find 'replaced*'
+  if [[ -n "$FOUND" ]]; then printf '%s\n' "$FOUND"; exit 0; fi
+  base="$issue_dir/analysis/$(date_tag)-imPlan-replaced"
+  dest="$base.md" n=2
+  while [[ -e "$dest" ]]; do dest="$base-$n.md"; n=$(( n + 1 )); done
+  _copy_to "$dest"
+  printf '%s\n' "$dest"
+  exit 0
+fi
+
+# ---- improve's rounds: every mode below ----------------------------------------
+
+round_scan "$ck" improve || _cannot "$ROUND_ERR_TEXT ($ROUND_ERR_ID)"
+R="$ROUND_RUNS"
+
+# _tripped: improve's last run in this block tripped, and no reset but a
+# re-draft followed it.
+_tripped() { [[ "$ROUND_LAST" == tripped ]] && ! (( ROUND_RESET && ! ROUND_REDRAFT )); }
+
 # _save <allow-redraft>: step 1. Sets SAVED; never called inside $( ).
 _save() {
   local today
@@ -315,25 +336,6 @@ _save() {
   SAVED="$issue_dir/analysis/$today-imPlan-run$R-redraft.md"
   _copy_to "$SAVED"
 }
-
-# ---- --save-replaced and --blob: a plan, and no run (#1339) ---------------------
-
-if [[ "$mode" == save-replaced || "$mode" == blob ]]; then
-  [[ -s "$plan" ]] || _refuse no-plan
-  if [[ "$mode" == blob ]]; then
-    hash="$(git hash-object --no-filters -- "$plan")" || _cannot "git hash-object failed on $plan"
-    printf 'imPlan.md blob %s\n' "$hash"
-    exit 0
-  fi
-  _find 'replaced*'
-  if [[ -n "$FOUND" ]]; then printf '%s\n' "$FOUND"; exit 0; fi
-  base="$issue_dir/analysis/$(date_tag)-imPlan-replaced"
-  dest="$base.md" n=2
-  while [[ -e "$dest" ]]; do dest="$base-$n.md"; n=$(( n + 1 )); done
-  _copy_to "$dest"
-  printf '%s\n' "$dest"
-  exit 0
-fi
 
 # ---- --saved: read-only -------------------------------------------------------
 

@@ -96,6 +96,9 @@ are the same.
 - Stop: `imPlan.md` is missing (run `/devagent:draft`), or it has no
   `## Improvements` or `## Improvements (round N)` section (run
   `/devagent:improve`). Stop as operator-questions.md says.
+- Stop: a Workflow item stops on a script's exit; its stderr is the reason. A
+  trust or quarantine code is the first paragraph's, not this entry's. Stop as
+  operator-questions.md says.
 - Ask: the note says to keep something that is clearly off-scope ("The note
   keeps an off-scope item").
 - Ask: no task is left after pruning ("No task left").

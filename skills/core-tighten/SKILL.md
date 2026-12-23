@@ -44,7 +44,7 @@ nothing until every question is answered. The questions, their options and what
 each answer does are in `commands/tighten.md`, `## Questions`; the calls are in
 `skills/next/references/operator-questions.md`. First run
 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer-for-step.sh" <project> <issue> tighten --blocking`.
-Exit 1 or 2: print its stderr and stop. A line is an answer to act on. The first
+Exit 1 or 2 is a Stop (`## Halt and ask if`). A line is an answer to act on. The first
 answer is found again in its record after the second one, so the accepted lines
 of both are written once, in the editing pass. A resumed run takes the note
 from its question's `Note:` line. Log the acted-on entry after the edit.
@@ -103,6 +103,8 @@ The scope step wrote the first two lines; this step adds the third:
 - Stop: the tasks have a dependency cycle. The reason names its tasks, for
   example `cycle: task 3 -> task 5 -> task 3`, and the repair is to edit
   imPlan.md. Stop as operator-questions.md says.
+- Stop: an item stops on a script's exit; its stderr is the reason. Stop as
+  operator-questions.md says.
 - Ask: a success criterion of the Scope section has no task, or the plan needs
   more than one round of restructuring ("The plan falls short",
   `commands/tighten.md`).

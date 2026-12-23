@@ -98,7 +98,9 @@ in its record.
   answer stands as written, unless it says to stop or to try again.
 - The same evidence is an exact match. `## Evidence` has one `- ` line per item,
   copied from a command's or a script's output and never reworded, and an
-  answer stands for an item only when its line is identical now.
+  answer stands for an item only when its line is identical now. Where an item
+  has to be put in your own words, read the finished records first: when one
+  names the same item, copy that line instead of wording it again.
 - When an answered record of the condition does not match, the new question's
   Impediment names that record and the lines that differ.
 
@@ -117,9 +119,11 @@ Log the acted-on entry, and stop with no completion handoff. A start that finds
 that STUCK and no entry logs the entry and stops, with no second call. After
 the operator's `/devagent:unstuck` the step may ask again.
 
-**A refused ask.** On `hold.sh` exit 2 print its line and stop. `step-done`
-means the step's row is already `[x]` or `[-]` (a finished step typed again by
-hand): print this line too, which reopens it:
+**A refused ask.** On `hold.sh` exit 1 or 2 the ask is a Stop, as above: the
+line `hold.sh` printed is the reason, so an unattended session still leaves a
+STUCK. One refusal is not a Stop: `step-done` means the step's row is already
+`[x]` or `[-]` (a finished step typed again by hand). Print its line and this
+one, which reopens the row, and stop:
 
     bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-mark.sh" --by-name "$ISSUE_DIR" <step> ' '
 

@@ -25,7 +25,7 @@ before you ask, stop on a Stop entry, or act on an answer.
 
    **Answer first (#1339).** Run
    `bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer-for-step.sh" <project> <issue> implement --blocking`.
-   Exit 1 or 2: print its stderr and stop. A line: act on that answer as
+   Exit 1 or 2 is a Stop (`## Halt and ask if`). A line: act on that answer as
    `## Questions` says, after items 2 and 3; a text answer is followed as
    written.
 2. Verify branch step has completed (state file's `branch` field is
@@ -179,6 +179,9 @@ or one attempt.
   tighten row (e.g. starter) the check is not applicable; an active block
   with a tighten row (standard, perf) still halts. Run `/devagent:tighten`.
   Stop as operator-questions.md says.
+- Stop: a Workflow item stops on a script's exit; its stderr is the reason. A
+  trust or quarantine code is the first paragraph's, not this entry's. Stop as
+  operator-questions.md says.
 - Ask: a task fails and this step cannot fix it ("A task fails").
 
 ## Skipping policy

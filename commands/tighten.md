@@ -88,7 +88,7 @@ The lead is `The plan needs more than one round of restructuring.`, or
     ## Options
 
     - `stop` (recommended) Mark tighten stuck; edit imPlan.md, then unstick.
-    - `continue` Go on, with the gap written into the plan as accepted by the operator.
+    - `continue` Go on: an unmet criterion is written into the plan as accepted by the operator; a restructuring is only logged as declined.
 
     ## Evidence
 
@@ -138,8 +138,9 @@ What the options do, in both:
 - Stop: the tasks have a dependency cycle. The reason names its tasks, for
   example `cycle: task 3 -> task 5 -> task 3`, and the repair is to edit
   imPlan.md. Stop as operator-questions.md says.
-- Stop: item 3 or item 5 stops on a script's exit; its stderr is the reason.
-  Stop as operator-questions.md says.
+- Stop: a Workflow item stops on a script's exit; its stderr is the reason. A
+  trust or quarantine code is the first paragraph's, not this entry's. Stop as
+  operator-questions.md says.
 - Ask: a success criterion has no task, or the plan needs more than one round
   of restructuring ("The plan falls short").
 - Ask: a task has no test plan and no "no test, because…", and tighten can

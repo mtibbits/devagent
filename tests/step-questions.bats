@@ -35,6 +35,7 @@ teardown() { teardown_tmp_devagent_home; }
     '--unattended-only' 'writes nothing and exits 0' '/devagent:unstuck <project>' \
     '`stop` and `retry` never stand' '`revise:`' \
     'one `- ` line per item' 'never reworded' 'its line is identical now' \
+    'copy that line instead of wording it again' \
     '`Note: <note>`' 'does not ask to be skipped'
 }
 
@@ -64,6 +65,27 @@ _stuck_lines() { _section "$OQF" "$RULE" | grep -E '^ +bash .*checklist-stuck\.s
   [ "$status" -eq 0 ]
   grep -qE '^- \[!\]  6\. prune' "$CK"
   grep -qE '^Reason: .*operator chose stop .*/devagent:unstuck toy$' "$D/STUCK"
+}
+
+@test "#1339 an unattended ask that hold.sh refuses is a Stop, and leaves a STUCK" {
+  local q="$BATS_TEST_TMPDIR/q.md" line t
+  t="$(_section "$OQF" "$RULE" | _flat)"
+  _in "A refused ask" "$t" 'On `hold.sh` exit 1 or 2 the ask is a Stop' 'the line `hold.sh` printed is the reason' \
+    'not a Stop: `step-done`'
+  _at quality
+  _q_doc quality '**Uncommitted changes at entry**' "$q"
+  printf '\n## Stray\n' >> "$q"
+  DEVAGENT_UNATTENDED=1 run "$S/hold.sh" toy Issue-7 --step quality --reason r --question-file "$q"
+  [ "$status" -eq 2 ]
+  [[ "$output" == 'hold.sh: refused ('* ]]
+  [ ! -e "$D/STUCK" ]
+  line="$(_stuck_lines | sed -n 1p)"
+  line="${line//<step>/quality}"; line="${line//<project>/toy}"; line="${line//<what is wrong>: <repair>/$output}"
+  export CLAUDE_PLUGIN_ROOT="$R" ISSUE_DIR="$D"
+  DEVAGENT_UNATTENDED=1 run bash -c "$line"
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  [ "$(_row quality)" = '!' ]
+  grep -qE '^Reason: +hold\.sh: refused \(' "$D/STUCK"
 }
 
 @test "#1339 spec 7.6 states the rule" {
@@ -139,6 +161,22 @@ _row() { sed -nE "s/^- \[(.)\] +[0-9]+\. $1\$/\1/p" "$CK"; }
 
 _door() { run "$S/answer-for-step.sh" toy Issue-7 "$1" --blocking; }
 
+# _option_scripts <step> <id>: the scripts, other than `stop`'s, that the option
+# names accept the call from the resumed step.
+_option_scripts() {
+  case "$1 $2" in
+    'draft overwrite')
+      run "$S/redraft.sh" toy Issue-7 --blob
+      [ "$status" -eq 0 ] || { echo "--blob: rc=$status $output" >&2; return 1; }
+      run "$S/redraft.sh" toy Issue-7 --save-replaced
+      [ "$status" -eq 0 ] || { echo "--save-replaced: rc=$status $output" >&2; return 1; }
+      cmp "$output" "$D/imPlan.md" ;;
+    'draft keep')
+      run "$S/transition-draft-start.sh" toy Issue-7
+      [ "$status" -eq 0 ] || { echo "transition-draft-start: rc=$status $output" >&2; return 1; } ;;
+  esac
+}
+
 # _cycle <step>: every option of every question of <step>, unattended: held,
 # answered, returned until the acted-on entry is logged, and not after it.
 # `stop` then marks the step, and unstuck lets the step ask again.
@@ -163,6 +201,7 @@ _cycle() {
       rec="$D/questions/01-$step.md"
       _door "$step"; [ "$status" -eq 0 ]; [ "$output" = "$rec"$'\t'"$id" ]
       _door "$step"; [ "$output" = "$rec"$'\t'"$id" ]
+      _option_scripts "$step" "$id"
       if [ "$id" = stop ]; then
         ISSUE_DIR="$D" run bash -c "$line"
         [ "$status" -eq 0 ] || { echo "$step stop: rc=$status $output" >&2; return 1; }
@@ -242,7 +281,15 @@ SKIP_FILES=(commands/draft.md commands/prune.md skills/core-prune/SKILL.md
   [ "$a" -lt "$t" ]
   [ "$h" -lt "$t" ]
   _has "$R/commands/draft.md" 'redraft.sh" <project> <issue> --save-replaced' 'redraft.sh" <project> <issue> --blob' \
-    'never overwrite an unsaved plan'
+    'never overwrite an unsaved plan' '`keep` stands only under the same `Note:` line too'
+}
+
+# ---- tighten -------------------------------------------------------------------
+
+@test "#1339 tighten's continue says what it writes and what it only logs" {
+  local f="$BATS_TEST_TMPDIR/q.md"
+  _q_doc tighten '**The plan falls short**' "$f"
+  grep -qxF -- '- `continue` Go on: an unmet criterion is written into the plan as accepted by the operator; a restructuring is only logged as declined.' "$f"
 }
 
 # ---- implement -----------------------------------------------------------------
@@ -271,7 +318,8 @@ QU="$R/commands/quality.md"
   [ -n "$g" ]
   [ "$c" -lt "$g" ]
   _in "item 4" "$(_flat <<< "$item")" 'redraft.sh" <project> <issue> --tree' 'Uncommitted changes at entry' \
-    'before the zero-diff gate'
+    'before the zero-diff gate' 'When either call exits non-zero, that is a Stop' 'do not go on to the zero-diff gate' \
+    'or a fix that an interrupted quality run left'
   s="$(grep -nE '^5\. Invoke the `simplify` skill' "$QU" | cut -d: -f1)"
   [ -n "$s" ]
   [ "$(grep -nF -- '--untracked-files=all' "$QU" | head -1 | cut -d: -f1)" -lt "$s" ]
@@ -286,6 +334,14 @@ QU="$R/commands/quality.md"
   run bash -c 'tr -s "[:space:]" " " < "$1" | grep -oE "git commit -s.{11}" | sort -u' _ "$QU"
   [ "$output" = 'git commit -s -- <paths>' ] || { echo "$output" >&2; return 1; }
   _has "$QU" '; left out: <files>' '(its committed part was not reviewed)'
+}
+
+@test "#1339 a question of quality uses each count letter for one number" {
+  local f="$BATS_TEST_TMPDIR/q.md" l
+  _q_doc quality '**A change outside the diff**' "$f"
+  for l in '<M>' '<K>' '<S>'; do
+    [ "$(grep -oF "$l" "$f" | wc -l)" -eq 1 ] || { echo "$l is not used once" >&2; return 1; }
+  done
 }
 
 @test "#1339 a skipped simplification is a bullet reap reads" {
