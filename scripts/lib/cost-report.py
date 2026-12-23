@@ -838,10 +838,7 @@ def _pull_projects(command: str) -> set[str]:
     bash -x, exec, a redirect before the project) gives nothing, so the typed key stands."""
     segments, _, sub_segments = _scan(command)
     expanded: list[list[str]] = []
-    subs = list(sub_segments)
-    for seg in segments:
-        _expand(seg, 0, expanded, subs)
-    for seg in subs:
+    for seg in segments + sub_segments:
         _expand(seg, 0, expanded, [])
     out = set()
     for seg in expanded:
@@ -863,11 +860,6 @@ def _pulled_id(d: dict, block: dict) -> str | None:
         text = result.get("stdout") if isinstance(result, dict) else None
     hits = PULLED.findall(text) if isinstance(text, str) else []
     return hits[0] if len(hits) == 1 else None
-
-
-def _number(issue: str) -> str:
-    """An issue id's trailing number: "42" for Issue-Fork-42."""
-    return issue.rsplit("-", 1)[-1]
 
 
 def kind_slot(kind: str, main: bool) -> int:
@@ -1284,7 +1276,7 @@ def scan(records: Iterable[dict], seen: set[str], timing: Timing | None = None) 
     next_calls: set[str] = set()
     workflow_calls: set[str] = set()
     pull_calls: dict[str, set[str]] = {}   # {Bash tool_use id: the projects its pull.sh runs name}
-    open_pull = None    # (event index, args, issue number) of the last typed pull with no pulled line yet (#891)
+    open_pull = None    # (event index, args, "-N") of the last typed pull with no pulled line yet (#891)
     local: set[str] = set()
     clock = timing.clock(main=True) if timing else None
     row = tacc = None   # the open calls and time buckets; a pair-moving event closes both
@@ -1321,27 +1313,29 @@ def scan(records: Iterable[dict], seen: set[str], timing: Timing | None = None) 
                         name, args = m.group(1), tuple((m.group(2) or "").split())
                         issue = _pull_issue(args) if name == "pull" else None
                         if issue is not None:
-                            open_pull = (len(ev), args, _number(issue))
+                            open_pull = (len(ev), args, issue[issue.rindex("-"):])
                         move(("typed", name, args))
                     continue
-                if b.get("type") == "tool_result" and open_pull and b.get("tool_use_id") in pull_calls:
-                    # Not an arm of the chain below: one command can run both pull.sh and next.sh.
-                    i, args, number = open_pull
+                if b.get("type") != "tool_result":
+                    continue
+                tid = b.get("tool_use_id")
+                if open_pull and tid in pull_calls:   # beside the chain below: one command can run pull.sh and next.sh
+                    i, args, suffix = open_pull
                     pulled = _pulled_id(d, b)
-                    if pulled and args[0] in pull_calls[b.get("tool_use_id")] and _number(pulled) == number:
+                    if pulled and args[0] in pull_calls[tid] and pulled.endswith(suffix):
                         ev[i] = ("typed", "pull", args, pulled)   # in place: no pair moves here
                         open_pull = None
-                if b.get("type") == "tool_result" and b.get("tool_use_id") in next_calls:
+                if tid in next_calls:
                     hits = DISPATCH.findall(_text(b.get("content")))
                     if hits:
                         tape.dispatched.update(h[0] for h in hits)
                         move(("dispatch", *hits[-1]))
                         project, issue, _ = hits[-1]
-                        if open_pull and project == open_pull[1][0] and _number(issue) == open_pull[2]:
+                        if open_pull and project == open_pull[1][0] and issue.endswith(open_pull[2]):
                             open_pull = None   # the dispatch confirms this pull; a later run is another one
-                elif b.get("type") == "tool_result" and b.get("tool_use_id") in workflow_calls:
+                elif tid in workflow_calls:
                     for run in RUN_ID.findall(_text(b.get("content"))):
-                        tape.runs.setdefault(run, b.get("tool_use_id"))
+                        tape.runs.setdefault(run, tid)
         elif kind == "assistant":
             for b in msg.get("content") or []:
                 if not isinstance(b, dict) or b.get("type") != "tool_use":
@@ -1353,7 +1347,7 @@ def scan(records: Iterable[dict], seen: set[str], timing: Timing | None = None) 
                     cmd = str(inp.get("command", ""))
                     if "next.sh" in cmd:
                         next_calls.add(b.get("id"))
-                    if "pull.sh" in cmd:
+                    if open_pull and "pull.sh" in cmd:
                         pull_calls[b.get("id")] = _pull_projects(cmd)
                     values = _assigned_projects(cmd)   # one command can be both a dispatch and a hint
                     if values:
