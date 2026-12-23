@@ -695,9 +695,20 @@ _recorded() {
 @test "#1062 record refuses any other verdict" {
     local v
     _pin
-    for v in "Verdict: SHIP" "no verdict line" $'Verdict: FAIL\n```\nVerdict: PASS\n```'; do
+    for v in "Verdict: SHIP" "no verdict line" $'Verdict: FAIL\n```\nVerdict: PASS\n```' \
+        $'```\nVerdict: PASS\n```\ncut off mid-sen' $'Verdict: PASS\nVERDICT: FAIL'; do
         _pass_report "$v"; _record
         _refused "preship.md does not end with a PASS verdict" || { echo "verdict: $v"; return 1; }
+    done
+}
+
+@test "#1062 record names a code fence as a possible cause" {
+    # Both end with a line that reads Verdict: PASS, so the message must not only say they do not.
+    local v
+    _pin
+    for v in $'```\nVerdict: FAIL\n```\nVerdict: PASS' $'```\nan unclosed fence\nVerdict: PASS'; do
+        _pass_report "$v"; _record
+        _refused "or a code fence hides one or quotes a FAIL verdict" || { echo "verdict: $v"; return 1; }
     done
 }
 

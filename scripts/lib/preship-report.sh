@@ -14,7 +14,8 @@
 #     tree clean|dirty|-
 #     model <value>|-
 #     closing pass|other                  (#1062: whether the report ends with a PASS
-#                                         verdict; printed whatever `verdict` says)
+#                                         verdict outside a fence; printed whatever
+#                                         `verdict` says)
 #     item <section> <start> <end> <label>         (sections 1 and 2 only)
 #     evidence <section> tests|fix-files <start> <end> <item-start|-> <payload>
 #   Offsets are 0-based bytes into the raw file, CR included; end is exclusive.
@@ -48,15 +49,17 @@ BEGIN {
   fsize = ENVIRON["_PRESHIP_FSIZE"] + 0
   off = 0; infence = 0; cur = ""; nsec = 0; nb = 0; nh3 = 0; nev = 0
   vfound = 0; model = "-"
-  cany = 0; cout = -1; cfail = 0
+  cany = 0; cout = 0; cfail = 0
 }
 {
   raw = $0; line = clean(raw); start = off; off += length(raw) + 1
   if (NR == 2 && substr(line, 1, 7) == "model: ") model = ctl(substr(line, 8))
-  # closing (#1062): a verdict line is located loosely and accepted strictly, so a
-  # near-miss after a PASS refuses. cany is the last one anywhere, cout the last one
-  # outside a fence; a fenced FAIL verdict refuses whatever follows it.
-  isv = line ~ /^[ \t#*>_-]*[Vv]erdict:/
+  # closing (#1062): a verdict line is located loosely (any case, list, quote, table
+  # or bold marks, one leading word, a spaced dash for the colon) and accepted
+  # strictly, so a near-miss after a PASS refuses. cany is the last one anywhere, cout
+  # the last one outside a fence: both must be PASS, so a PASS that is only quoted never
+  # passes a report. A fenced FAIL verdict refuses whatever follows it.
+  isv = tolower(line) ~ /^[ \t#*>_|0-9.)-]*([a-z]+[*_]*[ \t]+)?[*_]*verdict[*_]*([ \t]*:|[ \t]+(-|–|—)[ \t])/
   if (isv) cany = isp = (line ~ /^(\*\*)?Verdict:(\*\*)?[ \t]+(\*\*)?PASS(\*\*)?([ \t*.)].*)?$/)
   # Fences (CommonMark): an opener of 3+ backticks or tildes, up to 3 spaces in;
   # it closes on the same character at least as long, with only blanks after.
@@ -164,7 +167,7 @@ END {
   print "pinned " pinned
   print "tree " tree
   print "model " (model == "" ? "-" : model)
-  print "closing " (cany && cout != 0 && !cfail ? "pass" : "other")
+  print "closing " (cany && cout && !cfail ? "pass" : "other")
   # Items: a ### line inside section 1 or 2, to the next ### line or its section end.
   ni = 0
   for (i = 1; i <= nh3; i++) {
