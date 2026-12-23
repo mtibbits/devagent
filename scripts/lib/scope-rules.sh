@@ -9,7 +9,7 @@
 # A waiver is an answered blocking `scope` record under questions/, whatever its
 # age: its state is `done`, its `Option:` is `keep-whole` and its `By:` is one of
 # the two values answer.sh writes. It covers the rules its `Reason:` names as
-# fired; one that names none gives `none=<record>`, so the door can say that the
+# fired; one that names none gives `none=<record>`, so a hold can say that the
 # operator's answer has no effect. Every record is scanned, so a newer answer to
 # another scope question hides nothing. checklist.md is never read: a log line is no waiver.
 # Returns 1 when the questions cannot be listed: "cannot tell" is never "none".

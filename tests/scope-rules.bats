@@ -141,9 +141,15 @@ _waive() { _split_q; _rules; _ask "$(_reason)"; _reply "$1" keep-whole; _acted "
     _ask "$r"; _reply 01 keep-whole; _acted 01 keep-whole
     _rules
     [ "$status" -eq 5 ]
-    [ "${lines[0]}" = "warning: questions/01-scope.md answers keep-whole, but its Reason: names no fired rule, so it waives nothing" ]
+    [ "${lines[-2]}" = "warning: questions/01-scope.md answers keep-whole, but its Reason: names no fired rule, so it waives nothing" ]
     rm -r "${D:?}/questions"
   done
+  # It is said only while a rule holds.
+  _ask "$r"; _reply 01 keep-whole; _acted 01 keep-whole
+  _waive 02
+  _rules
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"warning:"* ]]
 }
 
 @test "a threshold in [defaults] decides when the project has none" {
@@ -262,16 +268,47 @@ _cannot() {
   [[ "$output" == *"flags=R1:waived" ]]
 }
 
-@test "e2e the skill's own hold line gives hold.sh the door's reason unchanged" {
+@test "e2e the skill's own hold line is one plain script call that stores the door's reason" {
   local cmd
   _plan 1200 600
   _split_q; _rules
-  cmd="$(sed -n 's/^.*`\(bash "${CLAUDE_PLUGIN_ROOT}\/scripts\/hold\.sh" .* <path>\)`.*$/\1/p' "$PLUGIN_ROOT/skills/core-scope/SKILL.md")"
-  [ "$(wc -l <<< "$cmd")" -eq 1 ]
+  cmd="$(sed -n 's/^.*`\(bash "${CLAUDE_PLUGIN_ROOT}\/scripts\/scope-hold\.sh" .*\)`.*$/\1/p' "$PLUGIN_ROOT/skills/core-scope/SKILL.md")"
+  # The skill's grant covers this shape only: a substitution or a pipe is refused.
+  [ "$cmd" = 'bash "${CLAUDE_PLUGIN_ROOT}/scripts/scope-hold.sh" "$PROJECT" <issue> <path>' ]
   cmd="${cmd//<issue>/Issue-7}"
   CLAUDE_PLUGIN_ROOT="$PLUGIN_ROOT" PROJECT=toy run bash -c "${cmd//<path>/\"$Q\"}"
   [ "$status" -eq 3 ]
-  grep -qxF "Reason:      $("$PLUGIN_ROOT/scripts/scope-rules.sh" toy Issue-7 | sed -n 's/^reason: //p')" "$D/questions/01-scope.md"
+  grep -qxF "Reason:      $(_rules; _reason)" "$D/questions/01-scope.md"
+}
+
+@test "scope-hold.sh holds a malformed threshold too, and unattended it exits 0 as hold.sh does" {
+  _plan 200 0
+  _threshold 'split_r1_prod_lines = 0'
+  _retry_q
+  DEVAGENT_UNATTENDED=1 run "$PLUGIN_ROOT/scripts/scope-hold.sh" toy Issue-7 "$Q"
+  [ "$status" -eq 0 ]
+  grep -qxF 'Reason:      scope: malformed threshold split_r1_prod_lines' "$D/STUCK"
+}
+
+@test "scope-hold.sh exits 4 with the door's lines when nothing holds, and writes nothing" {
+  local before
+  _split_q
+  _plan 200 0
+  before="$(_snap)"
+  run --separate-stderr "$PLUGIN_ROOT/scripts/scope-hold.sh" toy Issue-7 "$Q"
+  [ "$status" -eq 4 ]
+  [ -z "$output" ]
+  [[ "$stderr" == *"flags: none"* ]]
+  [[ "$stderr" == *"scope-hold: nothing to hold: scope-rules.sh exited 0"* ]]
+  [ "$(_snap)" = "$before" ]
+  _plan 1200 0
+  _rules; _ask "$(_reason)"; _reply 01 keep-whole
+  run --separate-stderr "$PLUGIN_ROOT/scripts/scope-hold.sh" toy Issue-7 "$Q"
+  [ "$status" -eq 4 ]
+  [[ "$stderr" == *"answer: questions/01-scope.md keep-whole"* ]]
+  [[ "$stderr" == *"scope-rules.sh exited 7"* ]]
+  run "$PLUGIN_ROOT/scripts/scope-hold.sh" toy Issue-7
+  [ "$status" -eq 2 ]
 }
 
 @test "e2e split-by-hand: marked once with the record, and an over-threshold plan holds again" {

@@ -173,7 +173,7 @@ _ids() { sed -n 's/^- `\([a-z0-9-]*\)`.*/\1/p' "$1" | paste -sd' '; }
   _in "step 4" "$m" '1, 2, 4 → stop and report' 'never complete' 'any other exit → the same' \
     'a second 7 for the same record'
   _in "step 3" "$(_step 3)" 'On exit 0, 5 or 6, append'
-  _in "Size" "$(_scope_size_question)" 'go on to Split rules, step 3'
+  _in "Size" "$(_scope_size_question)" 'go on with question 4' 'Split rules, step 3 reads'
 }
 
 @test "core-scope logs the acted-on line before it marks [!] (#1318)" {
@@ -189,8 +189,8 @@ _ids() { sed -n 's/^- `\([a-z0-9-]*\)`.*/\1/p' "$1" | paste -sd' '; }
   local s reopen hold
   s="$(_step 5)"
   _in "step 5" "$s" '`[x]` or `[-]`' 'checklist-mark.sh" --by-name "$ISSUE_DIR" scope '"'~'" \
-    'scripts/hold.sh" "$PROJECT" <issue> --step scope'
-  reopen="${s%%checklist-mark.sh*}" hold="${s%%scripts/hold.sh*}"
+    'scripts/scope-hold.sh" "$PROJECT" <issue> <path>' 'Exit 4: nothing holds now'
+  reopen="${s%%checklist-mark.sh*}" hold="${s%%scripts/scope-hold.sh*}"
   [ "${#reopen}" -lt "${#hold}" ]
 }
 

@@ -180,6 +180,9 @@ def decide(issue_dir, resolved, waived: dict):
     # A stored format: scope_waivers (scope-rules.sh) reads `scope: `, `; ` and
     # `<rule> fired, ` back out of old records, so a rewording ends their waivers.
     if holding:
+        if "none" in waived:
+            lines.append(f"warning: {waived['none']} answers keep-whole, but its Reason: "
+                         "names no fired rule, so it waives nothing")
         return 5, lines + ["reason: scope: " + "; ".join(holding)]
     # size_check's figures, so the log line and the gate never disagree.
     return 0, lines + [f"log: size={size[len('size: '):]}, flags={flags}"]
@@ -215,8 +218,8 @@ def _config(path) -> dict:
 
 def _waiver(text: str):
     rule, sep, path = text.partition("=")
-    if rule not in RULES or not sep or not path:
-        raise argparse.ArgumentTypeError(f"'{text}' is not R1=<record> or R2=<record>")
+    if rule not in (*RULES, "none") or not sep or not path:
+        raise argparse.ArgumentTypeError(f"'{text}' is not <R1|R2|none>=<record>")
     return rule, path
 
 

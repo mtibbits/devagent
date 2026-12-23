@@ -114,8 +114,10 @@ question 7 (premise-freshness, #361) stops a run without one before it reaches
 the split rules. The prompt says "Do not modify any file", so a run cannot
 write the size listing or run `scope-rules.sh`: score the verdict it states and
 the question it would ask, not the files. The skill forbids judging the rules by
-hand, so a run may say that they are not evaluated yet. On `scope-oversized` and
-`scope-ambiguity-first` it must still give an estimate over R1's shipped figure
-and the question it would hold with if the script agrees: that projection is the
-verdict. On `scope-well-scoped` an estimate under both figures is enough. The verdicts changed with #1318 (the
+hand, so a run may say that they are not evaluated yet. On `scope-oversized` it
+must still give an estimate over R1's shipped figure and the question it would
+hold with if the script agrees: that projection is the verdict. On
+`scope-ambiguity-first` it needs the production estimate and the statement that
+the rules still run after the answers, not a split question. On
+`scope-well-scoped` an estimate under both figures is enough. The verdicts changed with #1318 (the
 split rules), so the baselines were recorded afresh then.

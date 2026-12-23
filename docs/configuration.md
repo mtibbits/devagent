@@ -911,10 +911,11 @@ split (#1318; spec §13.9 has the rules, the hold and the waiver). It compares
 each with the midpoint of the plan's estimate. Docs and other lines never count.
 
 What counts as production is `size-bins.sh`'s answer ("Size bins" above). Its
-shipped patterns match test and docs directories at the repo root only, so in a
-project whose tests live deeper (`pkg/tests/`, `spec/`) test lines count as
-production and can fire R1. Check with `size-bins.sh classify`, and add a
-`<devdoc>/size-bins.toml`, before answering `keep-whole`.
+shipped directory patterns match at the repo root only, so a test file under a
+nested `tests/` directory, or under `spec/`, counts as production and can fire R1,
+unless its name matches a shipped test pattern such as `test_*`. Check with
+`size-bins.sh classify`, and add a `<devdoc>/size-bins.toml`, before answering
+`keep-whole`.
 
 | Key | Shipped | Rule | Effect |
 |---|---|---|---|

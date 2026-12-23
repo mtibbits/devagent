@@ -94,10 +94,11 @@ ask.
    - Then check the line:
      `bash "${CLAUDE_PLUGIN_ROOT}/scripts/plan-estimate.sh" --size-check "$ISSUE_DIR/imPlan.md"`.
      Exit 0 prints `size: prod:<P> tests:<T> docs:<D> other:<O> hours:<H>`:
-     go on to Split rules, step 3. Exit 1 (no structured estimate) or 3 (`size
-     incomplete: …` or a block problem, naming what is wrong) → rewrite this
-     run's line (earlier lines are never edited) and run it once more. Exit 2 or
-     4 → stop and report.
+     the line is ready; go on with question 4 (Split rules, step 3 reads the
+     line later). Exit 1 (no structured estimate) or 3 (`size incomplete: …` or
+     a block problem, naming what is wrong) → rewrite this run's line (earlier
+     lines are never edited) and run it once more. Exit 2 or 4 → stop and
+     report.
    - The label is exactly `Estimate (scope)`, and nothing follows the
      closing `}`. The impact step reads this line back through
      `scripts/plan-estimate.sh`; any other form reads as unreadable.
@@ -198,14 +199,15 @@ answers follow `skills/next/references/operator-questions.md`.
    `$ISSUE_DIR/analysis/<date>-scope-question-r<N>.md`, N being this
    evaluation's revision number (1 for the first). No line of it starts with
    `## ` except the four headings; put a heading it cites in backticks. Then run
-   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/hold.sh" "$PROJECT" <issue> --step scope --reason "$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/scope-rules.sh" "$PROJECT" <issue> | sed -n 's/^reason: //p')" --question-file <path>`
-   as written: it takes the reason from the script, and a waiver is read back
-   from that text, so never type or reword it.
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/scope-hold.sh" "$PROJECT" <issue> <path>`,
+   which calls `hold.sh` with the script's own reason. A waiver is read back from
+   that text, so never call `hold.sh` with a reason you typed:
    - Exit 0: held. Stop: no mark, no completion log line, no `CHAIN:`.
    - Exit 3: ask the record's question, record the reply with
      `answer.sh … --in-session`, then act on it as in 1, in this same run.
    - Exit 2 naming `heading`, `section` or `option`: correct the file once and
      run it again.
+   - Exit 4: nothing holds now. Go back to 3; on a second 4, stop and report.
    - Any other exit, or a second 2: relay stderr and stop.
 
 **Seam.** A seam is two or more non-empty groups of the issue's acceptance

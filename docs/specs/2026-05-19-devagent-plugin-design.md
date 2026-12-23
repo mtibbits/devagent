@@ -189,6 +189,7 @@ devAgent/
 │   │   plan-estimate.sh (#738; lib/plan-estimate.py) — the plan's structured estimate, read-only (`--size-check`, #937: scope's gate),
 │   │   size-bins.sh (#937; lib/size-bins.py) — the four line bins: classify paths, total a per-file listing, check <devdoc>/size-bins.toml, read-only,
 │   │   scope-rules.sh (#1318; lib/scope-rules.py) — scope's door to the split rules R1, R2 and T1 (§13.9), read-only,
+│   │   scope-hold.sh (#1318) — holds scope through hold.sh with that door's own reason,
 │   │   estimate-source.sh (#937; lib/estimate-source.py) — one issue's est or tok, from the plan, the WBS leaf or the newest estimates file, read-only,
 │   │   wbs-estimate.sh (#754; lib/wbs-estimate.py) — the step-7 copy onto the WBS leaf (§13.8), ...
 │   ├── analyze-static.sh    # wraps existing static_analysis_diff.py
@@ -8031,10 +8032,11 @@ a `waived: <rule> (<record>)` line per waived rule, `flags:` (`none`, or from
 `R1:waived`, `R2:waived`, `T1`), and then `log:` on exit 0 or `reason:` on exit 5.
 Exit 6 prints `threshold:` lines and a `reason:`. On these three exits scope
 copies the lines into its evaluation under `### Split rules`. It puts the `log:`
-value in its checklist log line
-(`size=prod:150 tests:200 docs:40 other:0 hours:3, flags=none`), and its
-`hold.sh` call reads the `reason:` value from the script, never retyped. A held run prints no `log:` line and logs no
-completion.
+value in its checklist log line (`size=prod:150 tests:200 docs:40 other:0 hours:3,
+flags=none`), and it holds through `scripts/scope-hold.sh <project> <issue>
+<question-file>`, which runs the script again and gives `hold.sh` its `reason:`
+value, so the model never types it. That script exits as `hold.sh` does, or 4 when
+nothing holds any more. A held run prints no `log:` line and logs no completion.
 
 **The questions** (§5.3's format, through `hold.sh`). The split question names
 the fired rules and carries a proposed partition, or the reason no seam exists.
@@ -8052,12 +8054,12 @@ dialog shows `Leave it held` beside it, which is no answer.
 
 **The waiver** is the answered question record itself: a blocking `scope` record
 under `questions/` whose state is `done`, whose `Option:` is `keep-whole` and
-whose `By:` is a value `answer.sh` writes. It covers the rules its `Reason:`
-names as fired, and one that names none waives nothing: the script then prints a
-`warning:` line naming the record, before its other lines. A waiver lasts for
-the life of the issue: a re-draft, a larger size or a newer
-answer to another scope question does not end it. A waiver of R1 does not cover
-R2. A checklist log line is never a waiver.
+whose `By:` is a value `answer.sh` writes. It covers the rules its `Reason:` names
+as fired, and one that names none waives nothing: while a rule still holds, a
+`warning:` line before the `reason:` names that record. A waiver lasts for the
+life of the issue: a re-draft, a larger size or a newer answer to another scope
+question does not end it. A waiver of R1 does not cover R2. A checklist log line
+is never a waiver.
 
 **Acting on an answer.** The run appends `## Scope evaluation (revision N)`,
 logs `acted on question <NN> (<option>)`, then acts. The revision is short when

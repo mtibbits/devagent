@@ -7,7 +7,8 @@
 # operator's waivers, then the plan's checked size line against R1, R2 and T1.
 # stdout is the record scope copies into its evaluation: `thresholds:`,
 # `warning:`, `R1:`, `R2:`, `T1:`, `waived:`, `flags:`, then `log:` (exit 0) or
-# `reason:` (exits 5 and 6, hold.sh's --reason).
+# `reason:` (exits 5 and 6; scope-hold.sh gives it to hold.sh). On exit 5 a
+# `warning:` before the reason names a keep-whole record that waives nothing.
 # Exit: 0 complete: no rule fired, or every fired rule is waived
 #       1 cannot tell (the devdoc, the questions, the config or the plan cannot
 #         be read, or the issue is quarantined): one `cannot` line on stderr
@@ -66,11 +67,7 @@ waivers="$(scope_waivers "$issue_dir")" || _cannot "list the questions in $issue
 waived=()
 # The last --waived of a rule wins, so the record named is the newest.
 while IFS= read -r waiver; do
-  case "$waiver" in
-    "") ;;
-    none=*) printf 'warning: %s answers keep-whole, but its Reason: names no fired rule, so it waives nothing\n' "${waiver#none=}" ;;
-    *) waived+=(--waived "$waiver") ;;
-  esac
+  [ -z "$waiver" ] || waived+=(--waived "$waiver")
 done <<< "$waivers"
 exec python3 "$PLUGIN_ROOT/scripts/lib/scope-rules.py" decide --config "$(config_path)" \
   --project "$project" --issue-dir "$issue_dir" ${waived[@]+"${waived[@]}"}
