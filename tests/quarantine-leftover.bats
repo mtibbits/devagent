@@ -494,3 +494,13 @@ _finished() { sed -E '/24\. cleanup/!s/^- \[ \]/- [x]/' "$1" > "$1.n" && mv "$1.
   [ ! -e "$D/QUARANTINE" ]
   [ "$(_tq get "$STATE" active_issue)" = Issue-7 ]
 }
+
+@test "sync.sh: its comment agrees with what cleanup leaves (#1277)" {
+  _tq set "$STATE" mr_url '"https://github.com/acme/widgets/pull/9"'
+  bash -c 'for l in paths io config state; do source "$PLUGIN_ROOT/scripts/lib/$l.sh"; done; state_cleanup_finish wid'
+  run _tq get "$STATE" mr_url
+  [ "$output" = "" ]
+  [ "$(_tq get "$STATE" issue_dir)" = "$D" ]
+  run grep -F 'issue_dir/mr_url' "$S/sync.sh"
+  [ "$status" -eq 1 ]
+}

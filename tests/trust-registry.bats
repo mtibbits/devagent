@@ -176,7 +176,7 @@ _codes_contiguous() {
   rows="$(trust_exit_table | _exit_rows | grep -E '^(6|7|11)[|]')"
   [ "$rows" = "6|quarantined-by-pull|quarantined by this pull|#714
 7|pull-quarantined|pull refused: quarantined and not released|#714
-11|quarantine-refused|refused on quarantine: the issue the command acts on, or the active issue it would set aside (from pull, always the active issue)|#714, #1280" ] || { echo "$rows" >&2; false; }
+11|quarantine-refused|refused on quarantine: the issue the command acts on, the active issue it would set aside, or, with no active issue, the one a finished cleanup left in issue_dir (from pull, always the active issue)|#714, #1280, #1277" ] || { echo "$rows" >&2; false; }
 }
 
 # _action <code>: that code's one consumer-action line in pull.md.

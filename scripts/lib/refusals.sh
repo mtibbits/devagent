@@ -24,7 +24,7 @@ trust_exit_table() {
 | 8 | `held` | held elsewhere — reserved until #719 | #719 |
 | 9 | `host` | host-level refusal: identity, policy or environment | #713 |
 | 10 | `try-later` | a check could not run (`whoami` or `events` could-not-run), or an in-work release step failed after the promote | #713, #953 |
-| 11 | `quarantine-refused` | refused on quarantine: the issue the command acts on, or the active issue it would set aside (from pull, always the active issue) | #714, #1280 |
+| 11 | `quarantine-refused` | refused on quarantine: the issue the command acts on, the active issue it would set aside, or, with no active issue, the one a finished cleanup left in `issue_dir` (from pull, always the active issue) | #714, #1280, #1277 |
 | 12 | `operator-question` | held on an operator question, or stopped on an unfinished or unreadable answer record; nothing further is run | #962, #1244 |
 | 13 | `leak-held` | refused by the leak gate: nothing was posted | #966 |
 | 14 | `issue-not-found` | a bare issue number names no issue for this command | #1098 |

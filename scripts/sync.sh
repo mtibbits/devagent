@@ -118,8 +118,9 @@ quarantine_guard_dir "sync" "$issue_dir"
     local code_backend issue_arg
     code_backend="$(config_get_project_field  "$project" code_source.backend)"
     issue_arg="$(state_get                    "$project" active_issue 2>/dev/null || true)"
-    # cleanup.sh clears active_issue but leaves issue_dir/mr_url for a session
-    # — without this guard, sync would fire on_merge with an empty issue number.
+    # cleanup.sh clears active_issue and mr_url, and leaves issue_dir. Without
+    # this guard a slot that names no issue would fire on_merge with an empty
+    # issue number.
     [ -n "$issue_arg" ] || return 0
 
     local code_sh state
