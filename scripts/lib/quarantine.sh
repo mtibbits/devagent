@@ -586,7 +586,7 @@ quarantine_guard_dir() {
 # ---- pull --------------------------------------------------------------------
 
 # quarantine_pull_guard <project> <issue_id> <issue_dir>: pull's pre-fetch
-# guard, called bare on the line after trust_entry_check, before the issue dir
+# guard, called bare after trust_entry_check, before the issue dir
 # is created. In scope the policy's label must exist on the repo (4 refuses 9:
 # a deleted or renamed label stops the queue; any other failure asks for a
 # retry). Then the decision in pull mode: exit 7 while quarantined. On a

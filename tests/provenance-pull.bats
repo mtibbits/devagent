@@ -189,6 +189,7 @@ _plugin_probe() {
 # ---- pass ----------------------------------------------------------------------
 
 @test "pull: an approved issue passes and logs its provenance" {
+  qf_empty_slot
   qf_policy separate
   _pull 9
   _rc 0
@@ -235,6 +236,7 @@ _plugin_probe() {
 # ---- quarantine ------------------------------------------------------------------
 
 @test "pull: a failing approval quarantines with provenance and calls no screener" {
+  qf_empty_slot
   qf_policy separate 'test_seams = true'
   qf_claude_stub
   _unapproved
@@ -266,6 +268,7 @@ _plugin_probe() {
 }
 
 @test "pull: an edit between the pre-fetch read and the fetch fails through the post-fetch read" {
+  qf_empty_slot
   qf_policy separate
   _approved
   # Call 1 (the guard's pre-fetch read) sees the approved history; call 2 (the
@@ -496,6 +499,7 @@ _plugin_probe() {
 }
 
 @test "pull: the marker's detail is the decider's own, cause included" {
+  qf_empty_slot
   qf_policy separate
   local probe="$BATS_TEST_TMPDIR/detail" leg want
   _plugin_probe provenance provenance_decide \
@@ -555,6 +559,7 @@ _plugin_probe() {
 }
 
 @test "pull: a failing post-fetch events read quarantines" {
+  qf_empty_slot
   qf_policy separate
   # The guard's read is the stub's first plain events call; pull's own is the second.
   echo 5 > "$QB_DIR/events.2.rc"
@@ -573,6 +578,7 @@ _plugin_probe() {
 }
 
 @test "pull: a failed events read quarantines under optional too" {
+  qf_empty_slot
   # No records, so no reporter to fall back to: the reporter rule is unknown.
   qf_policy separate "${QF_OPTIONAL[@]}"
   echo 5 > "$QB_DIR/events.2.rc"
@@ -623,6 +629,7 @@ _plugin_probe() {
 }
 
 @test "pull: a failed read that quarantines names the failed verb" {
+  qf_empty_slot
   qf_policy separate
   local leg what rule
   for leg in events kinds comment-records malformed; do

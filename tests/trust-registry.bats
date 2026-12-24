@@ -176,7 +176,36 @@ _codes_contiguous() {
   rows="$(trust_exit_table | _exit_rows | grep -E '^(6|7|11)[|]')"
   [ "$rows" = "6|quarantined-by-pull|quarantined by this pull|#714
 7|pull-quarantined|pull refused: quarantined and not released|#714
-11|quarantine-refused|refused on quarantine, every entry point but pull|#714" ] || { echo "$rows" >&2; false; }
+11|quarantine-refused|refused on quarantine: the issue the command acts on, or the active issue it would set aside (from pull, always the active issue)|#714, #1280" ] || { echo "$rows" >&2; false; }
+}
+
+# _action <code>: that code's one consumer-action line in pull.md.
+_action() { grep -E "^- \`$1\` → " "$PLUGIN_ROOT/commands/pull.md"; }
+
+@test "registry: row 11's action says a pull's held issue is the active one, not the ticket (#1280)" {
+  local line want
+  line="$(_action 11)"
+  for want in 'active issue' 'do not skip the ticket' 'pull the ticket once more' 'retry later' 'until a human releases' \
+              'DEVAGENT_ACTIVE_ISSUE=<ticket id>' 'With no trust policy the tracker is never read' \
+              'Keep it set for every later command on that ticket'; do
+    [[ "$line" == *"$want"* ]] || { echo "missing: $want" >&2; return 1; }
+  done
+}
+
+@test "registry: the 9 and 10 actions say the message may name the active issue (#1280)" {
+  local code line
+  for code in 9 10; do
+    line="$(_action "$code")"
+    [[ "$line" == *'active issue'* && "$line" == *'DEVAGENT_ACTIVE_ISSUE'* ]] || { echo "$code: $line" >&2; return 1; }
+  done
+  [[ "$(_action 10)" == *'per project'* ]]
+  # 9's message names the backend, never an issue: the action quotes it as the
+  # code prints it.
+  line="$(_action 9)"
+  # shellcheck source=/dev/null
+  source "$REFUSALS"
+  [[ "${TRUST_REFUSAL_DETAIL[events-unsupported]}" == *'backend has no events verb'* ]]
+  [[ "$line" == *'backend has no events verb'* ]] || { echo "9: $line" >&2; return 1; }
 }
 
 @test "registry: quarantine_message renders the five fixed lines for a key" {

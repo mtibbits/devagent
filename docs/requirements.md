@@ -524,11 +524,12 @@ tracker.
   clears the active issue when it was active. {refines: SR-2}
 - FR-53: devagent's resume returns a parked issue's row to in progress,
   restores its saved context and makes it the active issue; switch validates
-  the target, then parks the current issue and resumes the target.
-  {refines: SR-2}
+  the target, then parks the current issue and resumes the target. Switch is
+  refused while the current issue is quarantined. {refines: SR-2}
 - FR-54: An issue that a pull or a resume displaces is parked with its
   context saved. Pulling a displaced issue again restores its context;
-  pulling an issue the operator parked starts it fresh. {refines: SR-2}
+  pulling an issue the operator parked starts it fresh. A pull or a resume
+  that would displace a quarantined issue is refused. {refines: SR-2}
 - FR-55: devagent's where reports the active issue, its current and next
   step, any STUCK reason and the parked issues, and what waits on the
   operator in the active and each parked issue (a held question, open

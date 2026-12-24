@@ -331,6 +331,13 @@ main() {
   local issue_id="${dir_prefix}${num}"
   local issue_dir="${devdoc%/}/${issue_id}"
 trust_entry_check "pull" "$project" "$source"
+  # #1280: the active issue this pull would displace. Pulling that issue itself
+  # is the release path, and a pinned session displaces nothing. First, because
+  # quarantine_pull_guard leaves QUARANTINE_RELEASED and QK_KEY for the code below.
+  if [[ -z "${DEVAGENT_ACTIVE_ISSUE:-}" ]] \
+     && [[ "$(state_get "$project" active_issue 2>/dev/null || true)" != "$issue_id" ]]; then
+    quarantine_guard "pull" "$project"
+  fi
 quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
   # #963: a held issue is never re-pulled (the fetch would rewrite issue.md
   # and drop its saved context); after the trust and quarantine checks, so

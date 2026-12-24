@@ -104,6 +104,24 @@ CL
   done
 }
 
+# qf_empty_slot: no active issue, for a test about the pulled ticket alone. An
+# in-scope pull also reads the tracker for the active issue it would displace
+# (#1280), which a pinned call log or a call-numbered events.<k> file counts.
+# Call after qf_project, never where the test re-pulls the active Issue-7.
+qf_empty_slot() {
+  local st="$DA_HOME/state/wid.toml"
+  grep -vE '^(active_issue|issue_dir|branch) = ' "$st" > "$st.new" && mv "$st.new" "$st"
+}
+
+# qf_get <key>: a value of the state file. qf_absent <key>: the key is not there
+# (exactly 1: a broken read is not absence).
+qf_get() { python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" get "$DA_HOME/state/wid.toml" "$1"; }
+qf_absent() {
+  local rc=0
+  qf_get "$1" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || { echo "$1: get rc=$rc, want 1 (absent)" >&2; return 1; }
+}
+
 # qf_history <none|approved>: the stub's base history (#716), the records it
 # prints before each `events` call's own (events.base.tsv, a file apart from
 # events.tsv, so a test that clears or rewrites its own records keeps it).
@@ -121,9 +139,10 @@ qf_history() {
 }
 
 # qf_ev <time> <seq> <actor> <atype> <kind> [<label>]: append one bc_rec line
-# to the stub's events (label defaults to QF_LABEL).
+# to the stub's events (label defaults to QF_LABEL). With QF_FOR=<num>, to the
+# events the stub serves for that issue alone (#1280).
 qf_ev() {
-  printf '%s\t%s\t%s\t%s\t%s\tLA_x %s\n' "$1" "$2" "$3" "$4" "$5" "${6:-$QF_LABEL}" >> "$QB_DIR/events.tsv"
+  printf '%s\t%s\t%s\t%s\t%s\tLA_x %s\n' "$1" "$2" "$3" "$4" "$5" "${6:-$QF_LABEL}" >> "$QB_DIR/events${QF_FOR:+.for-$QF_FOR}.tsv"
 }
 
 # qf_rec <time> <seq> <actor> <atype> <kind> [<detail>]: append one bc_rec

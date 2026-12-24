@@ -389,15 +389,17 @@ _msg_local1() { local1_message_text="$(bash -c 'source "$PLUGIN_ROOT/scripts/lib
   [ "$(_sha "$STATE")" = "$st" ]
 }
 
-@test "guard: resume of an unmapped issue is not refused for the active issue's marker (#1047)" {
-  # Only the absence of Issue-7's refusal is asserted: resume displacing a
-  # marked active issue is a separate hole, tracked in #1280.
+@test "guard: resume of an unmapped issue is refused for the marked active issue, nothing written (#1047, #1280)" {
   _mark7
   _local1
   printf 'local-1 = true\n' >> "$STATE"
+  _msg
+  local st
+  st="$(_sha "$STATE")"
   run --separate-stderr bash "$PLUGIN_ROOT/scripts/resume.sh" wid local-1
-  [ "$status" -ne 11 ]
-  [[ "$stderr" != *"$KEY"* ]]
+  [ "$status" -eq 11 ]
+  [ "$stderr" = "$quarantine_message_text" ]
+  [ "$(_sha "$STATE")" = "$st" ]
 }
 
 @test "guard: a marked unmapped issue refuses in scope with no events read (#1047)" {
@@ -549,10 +551,10 @@ _tree_sha() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum 
 @test "guard: no undeclared caller is refused for a scan pick or touches it (#1047)" {
   # Every script that carries a guard line is either a case here or a named
   # exemption, so a new guarded script fails this test until it is classified.
-  local exempt="revise sync hold answer resume preship-deferred redraft review-wave post"
+  local exempt="revise sync hold answer preship-deferred redraft review-wave post"
   # Exact statuses, the same on the baseline (23be8ddf) and with this change.
   local -A want=(
-    [next]=1 [switch]=0 [stuck]=1 [unstuck]=1 [park]=1 [cleanup]=1 [commit]=1 [ship]=1
+    [next]=1 [switch]=0 [resume]=0 [stuck]=1 [unstuck]=1 [park]=1 [cleanup]=1 [commit]=1 [ship]=1
     [mergetoall]=1 [mergemr]=1 [branch]=1 [spike]=1 [comments]=1 [analyze]=1
     [analyze-static]=1 [analyze-shellcheck]=1 [analyze-sanitizers]=1 [rebaseline]=1
     [transition-draft-start]=0 [quarantine-check]=0 [step-model]=3 [record-scope]=1
@@ -560,7 +562,7 @@ _tree_sha() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum 
     [claims-check]=2 [evidence-stamp]=1 [oneshot-zerodiff]=4 [preship-verified-head]=1
   )
   local -A argv=(
-    [next]="wid" [switch]="wid Issue-8" [stuck]="wid a-reason" [unstuck]="wid" [park]="wid"
+    [next]="wid" [switch]="wid Issue-8" [resume]="wid Issue-8" [stuck]="wid a-reason" [unstuck]="wid" [park]="wid"
     [cleanup]="wid" [commit]="wid" [ship]="wid" [mergetoall]="wid" [mergemr]="wid" [branch]="wid"
     [spike]="create wid" [comments]="wid" [analyze]="wid" [analyze-static]="wid"
     [analyze-shellcheck]="wid" [analyze-sanitizers]="wid" [rebaseline]="wid"
@@ -590,8 +592,8 @@ _tree_sha() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum 
     [ "$got" = "${want[$s]}" ] || bad+=" $s:want=${want[$s]},got=$got"
     [[ "$stderr" != *QUARANTINED* ]] || bad+=" $s:QUARANTINED"
     [ "$(_tree_sha "$D")" = "$before" ] || bad+=" $s:touched-Issue-7"
-    if [ "$s" = switch ]; then
-      grep -qE '^active_issue *= *"Issue-8"' "$STATE" || bad+=" switch:slot-not-Issue-8"
+    if [ "$s" = switch ] || [ "$s" = resume ]; then
+      grep -qE '^active_issue *= *"Issue-8"' "$STATE" || bad+=" $s:slot-not-Issue-8"
     fi
     # Positive control: the slot naming the marked Issue-7 reaches the guard.
     _restore
@@ -602,7 +604,7 @@ _tree_sha() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum 
     ran=$((ran + 1))
   done
   [ -z "$bad" ] || { echo "census:$bad" >&2; return 1; }
-  [ "$ran" -eq 31 ]
+  [ "$ran" -eq 32 ]
 }
 
 @test "guard: the post-cleanup shape is unchecked as at HEAD (#1047)" {
@@ -638,7 +640,7 @@ _refusal() {
   *:born-red|*:record-scope|*:transition-draft-start) echo "*no issue directory for $1*" ;;
   *:analyze|*:analyze-static|*:analyze-shellcheck|*:analyze-sanitizers|*:mergemr|*:mergetoall) echo '*issue_dir not set or missing*' ;;
   *:preship-evidence|*:preship-verified-head|*:rebaseline|*:rederive|*:ship|round-2:cleanup) echo '*issue_dir not set or missing*' ;;
-  ./Issue-7:cleanup|*:quarantine-check|*:switch) echo "QUARANTINED: $KEY *" ;;
+  ./Issue-7:cleanup|*:quarantine-check|*:switch|*:resume) echo "QUARANTINED: $KEY *" ;;
   ./Issue-7:branch|./Issue-7:commit) echo '*issue dir not found:*' ;;
   ./Issue-7:claims-check|./Issue-7:comments|./Issue-7:evidence-stamp|./Issue-7:oneshot-zerodiff|./Issue-7:preship-deferred|./Issue-7:run-suite)
     echo "*issue arg './Issue-7' is not a valid issue id*" ;;
@@ -656,7 +658,6 @@ _refusal() {
   round-2:hold|round-2:answer) echo '*the issue has no checklist*' ;;
   round-2:oneshot-zerodiff) echo '*no issue to check*round-2*' ;;
   *:next) echo "next: '$1' is not an issue (a note goes after --)" ;;
-  *:resume) echo "*'$1' not parked for wid*" ;;
   *:wbs-estimate) echo '*no issue resolved for wid*' ;;
   *) echo "<no refusal recorded for $1:$2>" ;;
   esac

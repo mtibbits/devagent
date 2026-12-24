@@ -167,7 +167,7 @@ _matrix() {
   st="$(_sha "$STATE")" cl="$(_sha "$D/checklist.md")"
   local -a cases=(
     "next wid" "next wid --auto" "PIN next" "unstuck wid" "checklist-unstuck --pending $D"
-    "resume wid Issue-7" "switch wid Issue-8" "park wid" "revise wid --no-chain" "cleanup wid"
+    "resume wid Issue-7" "resume wid Issue-8" "pull wid origin 9" "switch wid Issue-8" "park wid" "revise wid --no-chain" "cleanup wid"
     "commit wid" "mergetoall wid" "ship wid Issue-7" "checklist-mark $D 2 x"
     "checklist-advance $D" "checklist-init --project wid $D" "checklist-stuck $D a-reason"
     "checklist-log $D draft a-message" "stuck wid a-reason" "branch wid" "spike create wid"
@@ -208,6 +208,7 @@ _matrix() {
   # Every case here sources paths.sh, so every refusal left the mark.
   [ -z "$unattended" ] || [ "$marked" -eq "${#cases[@]}" ] || { echo "only $marked of ${#cases[@]} left the mark" >&2; fails=$((fails + 1)); }
   rm -rf "$DA_HOME/state/watchdog"
+  [ ! -e "$DEVDOC/Issue-9" ] || { echo "pull made Issue-9" >&2; fails=$((fails + 1)); }
   [ "$(_sha "$STATE")" = "$st" ] || { echo "state changed" >&2; fails=$((fails + 1)); }
   [ "$(_sha "$D/checklist.md")" = "$cl" ] || { echo "checklist changed" >&2; fails=$((fails + 1)); }
   [ ! -s "$QB_DIR/calls" ] || { echo "backend calls: $(cat "$QB_DIR/calls")" >&2; fails=$((fails + 1)); }
@@ -400,4 +401,70 @@ event 2026-11-02T10:00:00Z 5" ]
   run --separate-stderr "$S/next.sh" wid
   [ "$status" -eq 0 ] || { echo "next rc=$status $stderr" >&2; return 1; }
   [[ "$output" == *"/devagent:scope"* ]]
+}
+
+# #1280: a held active issue is refused, never set aside. The matrix above pins
+# the no-policy half (state byte-identical); these are the in-scope half, where
+# the guard also clears the slot.
+
+# _held_active <marker|tracker> <script> <args…>: with a policy in scope and
+# the active Issue-7 held by a local marker, or on the tracker alone, <script>
+# refuses for Issue-7, clears the slot with its context saved, and lists it on
+# neither [parked] nor [displaced].
+_held_active() {
+  local how="$1" script="$2" reason=screen
+  shift 2
+  qf_policy separate
+  if [ "$how" = marker ]; then
+    _mark "$D"
+  else
+    reason=tracker
+    QF_FOR=7 qf_ev 2026-11-02T10:00:00Z 5 2002 user labeled
+  fi
+  run --separate-stderr "$S/$script.sh" "$@"
+  [ "$status" -eq 11 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
+  [ "$stderr" = "$(_msg)" ] || { echo "err=$stderr" >&2; return 1; }
+  qf_absent parked.Issue-7 && qf_absent displaced.Issue-7 && qf_absent active_issue || return 1
+  [ "$(qf_get context.Issue-7.branch)" = feat/7-widgets ] || return 1
+  [ "$(qf_get parked.Issue-8)" = true ] || return 1
+  grep -qx "reason $reason" "$D/QUARANTINE" || { cat "$D/QUARANTINE" >&2; return 1; }
+  [ ! -e "$DEVDOC/Issue-9" ]
+}
+
+@test "entry: in scope, switch refuses a held active issue and lists it nowhere (marker) (#1280)" {
+  _held_active marker switch wid Issue-8
+}
+
+@test "entry: in scope, switch refuses a held active issue and lists it nowhere (tracker only) (#1280)" {
+  _held_active tracker switch wid Issue-8
+}
+
+@test "entry: in scope, resume refuses a held active issue and lists it nowhere (marker) (#1280)" {
+  _held_active marker resume wid Issue-8
+}
+
+@test "entry: in scope, resume refuses a held active issue and lists it nowhere (tracker only) (#1280)" {
+  _held_active tracker resume wid Issue-8
+}
+
+@test "entry: in scope, pull refuses to displace a held active issue and lists it nowhere (marker) (#1280)" {
+  _held_active marker pull wid origin 9
+}
+
+@test "entry: in scope, pull refuses to displace a held active issue and lists it nowhere (tracker only) (#1280)" {
+  _held_active tracker pull wid origin 9
+}
+
+@test "entry: resume asks for a retry when the active issue cannot be read; a session pinned to the target goes on (#1280)" {
+  qf_policy separate
+  echo 1 > "$QB_DIR/events.for-7.rc"
+  local st
+  st="$(_sha "$STATE")"
+  run --separate-stderr "$S/resume.sh" wid Issue-8
+  [ "$status" -eq 10 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [[ "$stderr" == *"acme/widgets#7"* ]]
+  [ "$(_sha "$STATE")" = "$st" ]
+  DEVAGENT_ACTIVE_ISSUE=Issue-8 run --separate-stderr "$S/resume.sh" wid Issue-8
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  grep -qE '^active_issue *= *"Issue-7"' "$STATE"
 }
