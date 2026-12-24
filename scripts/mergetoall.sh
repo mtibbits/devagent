@@ -216,10 +216,23 @@ subject="${subject:-"merge $branch into $all_prs"}"
 # local commit is the load-bearing artifact; remote sync is convenience.
 push_status="local-only"
 if [ "$all_prs_auto_push" = "true" ]; then
-    if "$DEVAGENT_GIT" push "$all_prs_remote" "$all_prs"; then
+    # #1064: time-limited, and never run without timeout(1). bounded_call directly, so
+    # git's and the pre-push hook's output stay live. HEAD is on $all_prs here: every
+    # outcome must reach the branch restore below.
+    push_rc=0 push_why=""
+    if command -v timeout >/dev/null 2>&1; then
+        _ci_secs DEVAGENT_MERGETOALL_PUSH_SECS 420
+        GIT_TERMINAL_PROMPT=0 bounded_call "$_CI_SECS" "$DEVAGENT_GIT" push "$all_prs_remote" "$all_prs" </dev/null || push_rc=$?
+        case "$push_rc" in
+            124|137) push_why=" (timed out after ${_CI_SECS}s; DEVAGENT_MERGETOALL_PUSH_SECS)" ;;
+        esac
+    else
+        push_rc=127 push_why=" (timeout(1) not on PATH, so the push cannot be bounded)"
+    fi
+    if [ "$push_rc" -eq 0 ]; then
         push_status="pushed to $all_prs_remote/$all_prs"
     else
-        echo "warning: push of $all_prs to $all_prs_remote failed; commit retained locally" >&2
+        echo "warning: push of $all_prs to $all_prs_remote failed$push_why; commit retained locally" >&2
         push_status="push failed (local commit retained)"
     fi
 fi
