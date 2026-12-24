@@ -163,7 +163,7 @@ EOF2
 # _leak_refused <cause>: the last run held on this cause alone, created nothing,
 # and no line offers --yes, which a policy refuses.
 _leak_refused() {
-  [ "$status" -eq "$(trust_exit_code leak-held)" ] || { echo "rc=$status $stderr" >&2; return 1; }
+  [ "$status" -eq "$(fg_held)" ] || { echo "rc=$status $stderr" >&2; return 1; }
   [[ "$stderr" == *"file.sh: leak-held: capture $SLUG was not filed: $1"$'\n'* ]] || { echo "$stderr" >&2; return 1; }
   [[ "$stderr" != *--yes* ]]
   [ ! -e "$DEVDOC/Captures/$SLUG/.pending" ]
@@ -172,7 +172,6 @@ _leak_refused() {
 }
 
 @test "gates: under a policy an unstamped capture is leak-held and no remedy names --yes (#968)" {
-  source "$PLUGIN_ROOT/scripts/lib/refusals.sh"
   _file_fixture true
   rm "$DEVDOC/Captures/$SLUG/redteam.md"
   run --separate-stderr "$PLUGIN_ROOT/scripts/capture/file.sh" --slug "$SLUG" --target origin
@@ -180,7 +179,6 @@ _leak_refused() {
 }
 
 @test "gates: under a policy an unowned tracker is leak-held and no remedy names --yes (#968)" {
-  source "$PLUGIN_ROOT/scripts/lib/refusals.sh"
   _file_fixture true
   # the owner is not listed, and the stub's account (1001) is not the owner.
   python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" unset "$DA_HOME/config.toml" auto_post_owners
@@ -192,7 +190,6 @@ _leak_refused() {
 }
 
 @test "gates: under a policy a custom backend's remedy says a capture cannot be filed there (#968)" {
-  source "$PLUGIN_ROOT/scripts/lib/refusals.sh"
   _file_fixture true
   # the origin is in scope, so the project is; its fork is on a custom tracker.
   printf '%s\n' '' '[project.wid.issue_source_fork]' 'backend = "acme"' 'repo = "t/x"' >> "$DA_HOME/config.toml"

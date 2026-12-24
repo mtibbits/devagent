@@ -1051,12 +1051,9 @@ _pg_paths_main() {
     _pg_usage "denylist-paths takes no argument"
     return 2
   fi
-  if ! _pg_denylist_path; then
+  _pg_denylist_locate
+  if [ "$PG_DL_STATE" = error ]; then
     printf 'post-gate.sh: denylist-paths: cannot tell (%s)\n' "$PG_DL_DETAIL" >&2
-    return 1
-  fi
-  if ! _pg_recorded_read; then
-    printf 'post-gate.sh: denylist-paths: cannot tell (record-malformed)\n' >&2
     return 1
   fi
   current="${PG_DL_RESOLVED:-$PG_DL_PATH}"

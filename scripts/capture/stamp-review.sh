@@ -45,11 +45,10 @@ esac
 _pg_posix_path "$2"
 capture="${PG_POSIX}"
 if [[ "${capture}" == /* ]]; then
-  dir="$(dirname -- "${capture}")"
-  if [[ "$(basename -- "${capture}")" != draft.md || "$(basename -- "$(dirname -- "${dir}")")" != Captures ]]; then
-    usage "not the path of a capture's draft (.../Captures/<slug>/draft.md): ${capture}"
-  fi
-  devagent_validate_slug "$(basename -- "${dir}")" || usage
+  [[ "${capture}" =~ ^(.*/Captures/+([^/]+))/+draft\.md$ ]] \
+    || usage "not the path of a capture's draft (.../Captures/<slug>/draft.md): ${capture}"
+  dir="${BASH_REMATCH[1]}"
+  devagent_validate_slug "${BASH_REMATCH[2]}" || usage
 else
   dir="$(devagent_capture_dir "${capture}")" || usage
 fi

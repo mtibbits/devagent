@@ -10,6 +10,7 @@
 #                          redteam.md, stamped by the real stamp-review.sh
 #   fg_ready <project> <backend> <repo>
 #                          the real gate's tracker and names checks pass here
+#   fg_held                the leak-held exit code, from the registry
 #   fg_clean [<capture dir>]
 #                          no private name on the last run's output, in the
 #                          capture (its draft.md aside) or in the state directory
@@ -99,6 +100,8 @@ fg_ready() {
     fi
   done
 }
+
+fg_held() { ( . "$FG_ROOT/scripts/lib/refusals.sh"; trust_exit_code leak-held ); }
 
 fg_clean() {
   local cap="${1:-${DEVAGENT_DEVDOC_DIR:-}/Captures}" hits

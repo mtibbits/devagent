@@ -61,7 +61,6 @@ _draft() { printf '%s\n' '# A captured idea' '' 'Parent epic: 2026-12-24-an-epic
 _record_denylist() { bash "$PLUGIN_ROOT/scripts/lib/post-gate.sh" record-denylist --project lg --capture idea; }
 
 _file() { run --separate-stderr "$FILE_SH" --slug idea --target origin "$@"; }
-_leak_held() { ( . "$PLUGIN_ROOT/scripts/lib/refusals.sh"; trust_exit_code leak-held ); }
 _created() { if [ -e "$STUB_LOG" ]; then grep -c '^create ' "$STUB_LOG" || true; else echo 0; fi; }
 # _logged: gate.log's lines without their time, which every line must carry.
 _logged() {
@@ -70,7 +69,7 @@ _logged() {
 }
 # _refused <cause>[, <cause>…]: the last run was refused for exactly these.
 _refused() {
-  [ "$status" -eq "$(_leak_held)" ] || { echo "rc=$status, want leak-held; out=$output err=$stderr" >&2; return 1; }
+  [ "$status" -eq "$(fg_held)" ] || { echo "rc=$status, want leak-held; out=$output err=$stderr" >&2; return 1; }
   [ -z "$output" ]
   [ "$(_created)" -eq 0 ] || { echo "an issue was created" >&2; return 1; }
   [ ! -e "$CAP/.pending" ]
@@ -239,8 +238,10 @@ _yes_refused() {
 # _tree: a copy of the plugin's scripts, whose file.sh the next _file runs.
 _tree() {
   TREE="$BATS_TEST_TMPDIR/tree"
-  mkdir -p "$TREE"
-  cp -r "$PLUGIN_ROOT/scripts" "$PLUGIN_ROOT/templates" "$TREE/"
+  if [ ! -d "$TREE" ]; then
+    mkdir -p "$TREE"
+    cp -r "$PLUGIN_ROOT/scripts" "$PLUGIN_ROOT/templates" "$TREE/"
+  fi
   FILE_SH="$TREE/scripts/capture/file.sh"
 }
 # _stub_gate <names-line> <names-rc>: a gate whose names check answers this and
@@ -259,7 +260,7 @@ _stub_gate() {
 }
 
 @test "--yes never overrides a cause this file.sh does not know" {
-  _stub_gate 'post-gate: names hold brand-new-cause' "$(_leak_held)"
+  _stub_gate 'post-gate: names hold brand-new-cause' "$(fg_held)"
   _yes_refused brand-new-cause
   [[ "$stderr" == *'  brand-new-cause: see spec §9.1, "Leak gate"'* ]]
 }
@@ -335,7 +336,7 @@ file.sh: review hold gate-error no-project" ]
 
 @test "a gate that prints no verdict, or whose exit disagrees with it, is gate-error" {
   local row n=0
-  for row in '|0' "|$(_leak_held)" 'post-gate: names pass|1' "post-gate: names pass|$(_leak_held)" \
+  for row in '|0' "|$(fg_held)" 'post-gate: names pass|1' "post-gate: names pass|$(fg_held)" \
              'post-gate: names hold names-hit hits=1 lines=1|0' 'post-gate: review pass|0' 'post-gate: names passed|0'; do
     rm -f "$LOG"
     _stub_gate "${row%|*}" "${row##*|}"

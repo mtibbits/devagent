@@ -142,13 +142,18 @@ leak_overridable() {
 # leak_log <line>…: append the lines to the capture's gate.log, each with the
 # UTC time. No line holds a private name: a names-hit carries counts only.
 leak_log() {
-  local now line
+  local now
   now="$(date -u '+%Y-%m-%d %H:%M')" || return 1
-  {
-    for line in "$@"; do
-      printf '%s  %s\n' "${now}" "${line}" || return 1
-    done >> "${cap_dir}/gate.log"
-  } 2>/dev/null
+  question_append "${cap_dir}/gate.log" "${@/#/${now}  }" 2>/dev/null
+}
+
+# leak_causes <hold>…: their causes, each once, as `<cause>[, <cause>...]`.
+leak_causes() {
+  local hold causes=""
+  for hold in "$@"; do
+    [[ ", ${causes}, " == *", ${hold%% *}, "* ]] || causes+="${causes:+, }${hold%% *}"
+  done
+  printf '%s\n' "${causes}"
 }
 
 # leak_remedy <cause> <detail>: how to clear it, the fix and never a bypass.
@@ -187,16 +192,15 @@ leak_remedy() {
 
 # leak_refuse <hold>…: name each cause once with its remedy, and exit leak-held.
 leak_refuse() {
-  local hold cause detail causes="" remedies="" line final=0
+  local hold cause detail remedies="" line final=0
   for hold in "$@"; do
     cause="${hold%% *}" detail=""
     [[ "${hold}" != *" "* ]] || detail="${hold#* }"
     leak_overridable "${cause}" || final=1
-    [[ ", ${causes}, " == *", ${cause}, "* ]] || causes+="${causes:+, }${cause}"
     line="  ${cause}: $(leak_remedy "${cause}" "${detail}")"$'\n'
     [[ "${remedies}" == *"${line}"* ]] || remedies+="${line}"
   done
-  printf 'file.sh: leak-held: capture %s was not filed: %s\n%s' "${SLUG}" "${causes}" "${remedies}" >&2
+  printf 'file.sh: leak-held: capture %s was not filed: %s\n%s' "${SLUG}" "$(leak_causes "$@")" "${remedies}" >&2
   if [[ "${final}" -eq 0 && "${TRUST_IN_SCOPE:-0}" != 1 ]] && ! devagent_unattended; then
     echo "  to file anyway, the operator re-runs with --yes" >&2
   fi
@@ -368,20 +372,13 @@ if [[ -e "${tiers_file}" || -L "${tiers_file}" ]]; then
   done
 fi
 
+case "${TARGET}" in
+  origin) repo="${DEVAGENT_REPO_ORIGIN:-}" ;;
+  fork)   repo="${DEVAGENT_REPO_FORK:-}" ;;
+esac
+
 gate="${DEVAGENT_PERMISSION_PUSH_MR:-false}"
 if [[ "${gate_exempt}" -ne 1 && "${gate}" != "true" && "${YES}" -ne 1 ]]; then
-  case "${TARGET}" in
-    origin) _repo="${DEVAGENT_REPO_ORIGIN:-<not set>}" ;;
-    fork)   _repo="${DEVAGENT_REPO_FORK:-<not set>}" ;;
-  esac
-  if [[ "${gate_name}" == file ]]; then
-    _gate_line="Permission gate: file=${gate} (trust policy)"
-    _remedy="The trust policy's file gate is closed; only the policy (${TRUST_FILE}) can open it."
-  else
-    _gate_line="Permission gate: push_mr=${gate}"
-    _remedy="Re-run with --yes to proceed, or set
-[project.<name>.permissions].push_mr = true in config.toml."
-  fi
   # #1101 D7: the labels: line prints only when tiers.toml exists, so a capture
   # without one gets a byte-identical plan.
   _labels_line=""
@@ -397,29 +394,34 @@ if [[ "${gate_exempt}" -ne 1 && "${gate}" != "true" && "${YES}" -ne 1 ]]; then
   fi
   # #968: what the leak gate would refuse, so the operator sees it before --yes.
   # Nothing is recorded and no gate.log is written; the exit stays 4.
-  _repo_set="${_repo}"
-  [[ "${_repo}" != "<not set>" ]] || _repo_set=""
-  leak_gate "${backend}" "${_repo_set}" "${DEVAGENT_ISSUE_BACKEND_DIR:-}/${backend}.sh" plan
+  leak_gate "${backend}" "${repo}" "${DEVAGENT_ISSUE_BACKEND_DIR:-}/${backend}.sh" plan
   _leak_lines=""
   for _line in "${LEAK_LINES[@]}"; do
     [[ "${_line}" == *" pass" ]] || _leak_lines+="  leak gate: ${_line#*: }"$'\n'
   done
   [[ -n "${_leak_lines}" ]] || _leak_lines="  leak gate: pass"$'\n'
-  # A cause that --yes does not override makes "re-run with --yes" wrong as it stands.
-  _final=""
-  for _hold in "${LEAK_HOLDS[@]}"; do
-    leak_overridable "${_hold%% *}" || [[ ", ${_final}, " == *", ${_hold%% *}, "* ]] || _final+="${_final:+, }${_hold%% *}"
-  done
-  if [[ -n "${_final}" && "${gate_name}" != file ]]; then
-    _remedy="--yes does not override ${_final}: clear that first.
-Then re-run with${_remedy#Re-run with}"
+  if [[ "${gate_name}" == file ]]; then
+    _gate_line="Permission gate: file=${gate} (trust policy)"
+    _remedy="The trust policy's file gate is closed; only the policy (${TRUST_FILE}) can open it."
+  else
+    _gate_line="Permission gate: push_mr=${gate}"
+    # A cause that --yes does not override makes "re-run with --yes" wrong as it stands.
+    _final=()
+    for _hold in "${LEAK_HOLDS[@]}"; do
+      leak_overridable "${_hold%% *}" || _final+=("${_hold}")
+    done
+    _remedy="Re-run"
+    [[ "${#_final[@]}" -eq 0 ]] || _remedy="--yes does not override $(leak_causes "${_final[@]}"): clear that first.
+Then re-run"
+    _remedy+=" with --yes to proceed, or set
+[project.<name>.permissions].push_mr = true in config.toml."
   fi
   cat >&2 <<EOF
 ${_gate_line}
 
 Plan:
   backend: ${DEVAGENT_ISSUE_BACKEND:-github}
-  repo:    ${_repo}
+  repo:    ${repo:-<not set>}
   title:   $(head -n1 "${draft}" | sed 's/^# *//')
   body:    ${draft}
 ${_labels_line}${_leak_lines}
@@ -428,10 +430,6 @@ EOF
   exit 4
 fi
 
-case "${TARGET}" in
-  origin) repo="${DEVAGENT_REPO_ORIGIN:-}" ;;
-  fork)   repo="${DEVAGENT_REPO_FORK:-}" ;;
-esac
 [[ -n "${repo}" ]] || { echo "repo for target=${TARGET} not configured" >&2; exit 2; }
 
 title="$(devagent_draft_h1 "${draft}")"

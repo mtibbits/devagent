@@ -302,7 +302,7 @@ _dd_count() { git -C "${TMP_DEVDOC}" rev-list --count HEAD; }
 
 @test "file.md: the exit map names leak-held by id (#968)" {
   local doc="${REPO_ROOT}/commands/file.md" code
-  code="$(. "${REPO_ROOT}/scripts/lib/refusals.sh"; trust_exit_code leak-held)"
+  code="$(fg_held)"
   [ -n "$code" ]
   grep -qF '`leak-held`' "$doc"
   # the id's code lives in the registry alone.

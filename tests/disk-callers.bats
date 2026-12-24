@@ -289,7 +289,7 @@ _other_disk() {
 @test "callers: a disk.sh in another backends dir is refused by the leak gate" {
   _other_disk
   run --separate-stderr "$PLUGIN_ROOT/scripts/capture/file.sh" --slug idea --target origin
-  [ "$status" -eq "$(. "$PLUGIN_ROOT/scripts/lib/refusals.sh"; trust_exit_code leak-held)" ] || { echo "rc=$status $stderr" >&2; false; }
+  [ "$status" -eq "$(fg_held)" ] || { echo "rc=$status $stderr" >&2; false; }
   [[ "$stderr" == *"file.sh: leak-held: capture idea was not filed: unowned"* ]]
   [ ! -e "$STUB_LOG" ]
   [ ! -e "$CAP/.pending" ]
