@@ -879,7 +879,7 @@ SH
   [ "$output" = "held=retired run=1" ]
 }
 
-@test "#1315 redraft --held: a foreign git environment does not change the answer" {
+@test "#1315 redraft --held: a foreign git environment does not change the answer, nor --tree's" {
   local other="$BATS_TEST_TMPDIR/other" v
   _held_setup review
   mkdir "$other"
@@ -892,6 +892,8 @@ SH
     run --separate-stderr env "$v" "$RD" toy Issue-7 --held review
     [ "$status" -eq 0 ] || { echo "$v: rc=$status err=$stderr" >&2; return 1; }
     [ "$output" = "held=same run=1" ] || { echo "$v: $output" >&2; return 1; }
+    run --separate-stderr env "$v" "$RD" toy Issue-7 --tree
+    [ "$output" = "tree=$SRC head=$(_git "$SRC" rev-parse HEAD)" ] || { echo "$v: $output" >&2; return 1; }
   done
 }
 
@@ -980,17 +982,20 @@ _ans() { run --separate-stderr "$PLUGIN_ROOT/scripts/answer.sh" toy Issue-7 "$1"
 }
 
 @test "#1315 redraft --held: a busy question lock, or an unfinished answer, is exit 1 with no entry and the report still adopted" {
-  local before
+  local before t="$BATS_TEST_TMPDIR/tree"
   _held_setup review
   _ask review
   _commit
-  printf '1\n' > "$D/questions/.lock"
+  # A copied tree whose lock is always busy: the 10 s wait itself is the
+  # library's (tests/lib_question.bats).
+  mkdir "$t"
+  cp -r "$PLUGIN_ROOT/scripts" "$t/"
+  printf '\nquestion_lock() { printf "hold: lock busy: %%s\\n" "$1/questions/.lock" >&2; return 1; }\n' >> "$t/scripts/lib/question-actions.sh"
   before="$(_snap)"
-  _rd --held review
+  run --separate-stderr "$t/scripts/redraft.sh" toy Issue-7 --held review
   [ "$status" -eq 1 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
   [[ "$stderr" == *'lock busy'* ]]
   [ "$(_snap)" = "$before" ]
-  rm "$D/questions/.lock"
   printf '\n## Answer\n\nOption:      a\n' >> "$D/questions/01-review.md"
   before="$(_snap)"
   _rd --held review

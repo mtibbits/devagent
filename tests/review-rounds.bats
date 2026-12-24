@@ -88,12 +88,12 @@ _name() { printf '%s' "$D/analysis/$TODAY-$1-run$2.md"; }
 
 # _adopt <step> <run> <ctx> <kind> [<prev>]: R6 as written: the lint in the
 # run's context, then redraft.sh --adopt pass|reject. Sets LB, LM, LU on a pass;
-# returns the lint's status. The test body writes the candidate itself, so R5's
-# --dispatching (#1315) runs here, unless the test already took the subject.
+# returns the lint's status. A run whose test did not take the subject (R5's
+# --dispatching, #1315) gets a fixed one: only the held check reads it.
 _adopt() {
   local step="$1" run="$2" ctx="$3" kind="$4" prev="${5-}" c rc=0 out
   c="$(_cand "$step" "$run")"
-  [ -e "$D/analysis/$step.run$run.subject" ] || "$S/redraft.sh" toy Issue-7 --dispatching "$step" > /dev/null
+  [ -e "$D/analysis/$step.run$run.subject" ] || printf '%064d\n' 0 > "$D/analysis/$step.run$run.subject"
   local -a pv=()
   if [ -n "$prev" ]; then pv=(--prev "$prev"); fi
   out="$("$S/dispatch-lint.sh" "$c" "$ctx" --class "$step" --kind "$kind" "${pv[@]}" 2>/dev/null)" || rc=$?
@@ -598,7 +598,7 @@ EOF
   _status redmr
   [ "$output" = "run=0 rounds=0 allowance=3 next_run=1 kind=full" ]
   _mrep "$(_cand redmr 1)" subagent 0 0
-  "$S/redraft.sh" toy Issue-7 --dispatching redmr > /dev/null
+  _dispatch redmr
   run "$S/redraft.sh" toy Issue-7 --adopt "$(_cand redmr 1)" 1 pass
   [ "$status" -eq 0 ]
   [ "$output" = "$(_name redmr 1)" ]

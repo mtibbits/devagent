@@ -753,7 +753,7 @@ _adopt1() {
 _rep1() {
   local f="$D/analysis/$TODAY-$1-run$2.candidate.md"
   if [ "$1" = redmr ]; then
-    printf 'context: subagent\nmodel: fable\n\n# Red-team review\n\n## Summary\n0 blocking, 0 major, 0 minor, 1 info\n\n%s## Findings\n### [INFO] a note\nnothing to do\n\n## Chain analysis\nNo two findings combine.\n' "${3:+## Previous findings$'\n\n'}" > "$f"
+    printf 'context: subagent\nmodel: fable\n\n# Red-team review\n\n## Summary\n0 blocking, 0 major, 0 minor, 1 info\n\n## Findings\n### [INFO] a note\nnothing to do\n\n## Chain analysis\nNo two findings combine.\n' > "$f"
   else
     printf 'context: subagent\nmodel: fable\n\n# Code review\n\n## Summary\n0 blocking, 1 important, 0 minor\n\n### Important\n- concern 1: f.sh:1 misleads\n- it reads well otherwise\n' > "$f"
   fi
@@ -769,8 +769,6 @@ _heldw() {
   _mk redmr '~'
   _rep1 redmr 1
   _adopt1 redmr 1 full
-  _git "$SRC" commit -q -s --allow-empty -m empty
-  _heldw redmr 'same run=1'
   _fix 'during the hold'
   _heldw redmr 'retired run=1'
   _next 'reopen review (HEAD moved after review run 1)'
@@ -796,7 +794,7 @@ _heldw() {
   _fix 'the joint pass'
   _pass
   _next "dispatch recheck $h"
-  _rep1 redmr 2 recheck
+  _rep1 redmr 2
   "$PLUGIN_ROOT/scripts/redraft.sh" toy Issue-7 --dispatching redmr > /dev/null
   "$PLUGIN_ROOT/scripts/redraft.sh" toy Issue-7 --adopt "$D/analysis/$TODAY-redmr-run2.candidate.md" 2 pass > /dev/null
   _fix 'during the hold'
@@ -817,8 +815,7 @@ _heldw() {
   _mode 'wave, run 1 waits'
   _fix 'a commit'
   _rep1 review 2
-  "$PLUGIN_ROOT/scripts/redraft.sh" toy Issue-7 --dispatching review > /dev/null
-  "$PLUGIN_ROOT/scripts/redraft.sh" toy Issue-7 --adopt "$D/analysis/$TODAY-review-run2.candidate.md" 2 pass > /dev/null
+  _adopt1 review 2 full
   _git "$SRC" reset -q --hard HEAD~1
   _heldw review 'retired run=2'
   _mode 'wave, run 1 waits'

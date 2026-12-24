@@ -101,6 +101,9 @@
 # before the guards, and the guards run before any read of the issue directory.
 set -euo pipefail
 
+# The issue's tree alone names the repository, as in checklist-round.sh: an
+# exported GIT_DIR overrides `git -C`.
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CEILING_DIRECTORIES
 PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/paths.sh"
@@ -253,11 +256,9 @@ fi
 # ---- the subject a checker was dispatched at (#1315) ---------------------------
 
 # _subject_now: set SUBJECT to the round subject of the issue's tree, as
-# checklist-round.sh record computes it. As there, an exported GIT_* never
-# names another tree. Call it bare.
+# checklist-round.sh record computes it. Call it bare.
 _subject_now() {
   local devdoc
-  unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CEILING_DIRECTORIES
   active_tree_resolve "$PROJECT" "$ISSUE"
   devdoc="$(CDPATH=''; cd -P -- "$issue_dir/.." 2>/dev/null && pwd -P)" || devdoc=""
   round_subject_tree "$ACTIVE_TREE_DIR" "$devdoc" || _cannot "$ROUND_ERR_TEXT ($ROUND_ERR_ID)"
