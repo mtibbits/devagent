@@ -65,9 +65,10 @@ CMD="${REPO_ROOT:-$(cd "$(dirname "${BATS_TEST_FILENAME}")/.." && pwd)}/commands
   tr -s '[:space:]' ' ' < "${SKILL}" | grep -qF 'exactly one `### Blocking (N)` heading'
 }
 
-@test "core-redissue: redissue may run the stamp script and nothing wider" {
-  local tools
-  tools="$(grep '^allowed-tools: ' "${CMD}")"
-  [ "$tools" = 'allowed-tools: Read, Write, Edit, Skill, Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/capture/stamp-review.sh" *)' ]
+@test "core-redissue: the command and the skill carry the canonical grant, so a stamp call never prompts" {
+  local pair='Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*" *)'
+  # both call the script; tests/test_frontmatter_yaml.py pins the pair tree-wide (#548, #584).
+  grep '^allowed-tools: ' "${CMD}" | grep -qF "$pair"
+  grep '^allowed-tools: ' "${SKILL}" | grep -qF "$pair"
   assert_file_grep "${CMD}" "stamp-review.sh"
 }

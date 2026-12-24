@@ -183,12 +183,29 @@ _leak_refused() {
   source "$PLUGIN_ROOT/scripts/lib/refusals.sh"
   _file_fixture true
   # the owner is not listed, and the stub's account (1001) is not the owner.
-  sed -i '/^auto_post_owners = /d' "$DA_HOME/config.toml"
+  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" unset "$DA_HOME/config.toml" auto_post_owners
   export GH_STUB_GATE_DIR="$BATS_TEST_TMPDIR/gate"
   mkdir -p "$GH_STUB_GATE_DIR"
   echo '{"name":"widgets","owner":{"login":"acme","id":2002}}' > "$GH_STUB_GATE_DIR/repo.json"
   run --separate-stderr "$PLUGIN_ROOT/scripts/capture/file.sh" --slug "$SLUG" --target origin
   _leak_refused unowned
+}
+
+@test "gates: under a policy a custom backend's remedy says a capture cannot be filed there (#968)" {
+  source "$PLUGIN_ROOT/scripts/lib/refusals.sh"
+  _file_fixture true
+  # the origin is in scope, so the project is; its fork is on a custom tracker.
+  printf '%s\n' '' '[project.wid.issue_source_fork]' 'backend = "acme"' 'repo = "t/x"' >> "$DA_HOME/config.toml"
+  # under a policy the backend dir is the plugin's own, so the script goes in a copy of the plugin.
+  local copy="$BATS_TEST_TMPDIR/plugin"
+  mkdir -p "$copy"
+  cp -a "$PLUGIN_ROOT/scripts" "$PLUGIN_ROOT/.claude-plugin" "$copy/"
+  printf '#!/usr/bin/env bash\necho "$1" >> "%s"\necho 7\n' "$BATS_TEST_TMPDIR/acme.log" > "$copy/scripts/issue/acme.sh"
+  chmod +x "$copy/scripts/issue/acme.sh"
+  run --separate-stderr "$copy/scripts/capture/file.sh" --slug "$SLUG" --target fork
+  _leak_refused unowned
+  [[ "$stderr" == *$'\n''  unowned: no auto_post_owners entry can list this acme tracker, so a capture cannot be filed there under a trust policy'* ]]
+  [ ! -e "$BATS_TEST_TMPDIR/acme.log" ] || ! grep -q create "$BATS_TEST_TMPDIR/acme.log"
 }
 
 @test "gates: file.sh under a policy takes the repo from the devdoc's project, never the env" {

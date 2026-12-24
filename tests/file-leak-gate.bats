@@ -317,7 +317,7 @@ _stub_gate() {
   [ "$(_logged)" = "file.sh: tracker hold gate-error no-project
 file.sh: names hold gate-error no-project
 file.sh: review hold gate-error no-project" ]
-  [[ "$stderr" == *'  gate-error: a check could not run (no-project): fix it, then file again'* ]]
+  [[ "$stderr" == *'  gate-error: no project owns this devdoc: set DEVAGENT_PROJECT to one, then file again'* ]]
   # DEVAGENT_PROJECT names the project when none owns the devdoc.
   DEVAGENT_PROJECT=lg _file
   _filed
@@ -330,6 +330,7 @@ file.sh: review hold gate-error no-project" ]
   _refused gate-error
   [[ "$stderr" == *'post-gate.sh: usage: '*'project is not a configured project'* ]] || { echo "$stderr" >&2; false; }
   _held_line 'file.sh: names hold gate-error no-verdict'
+  [[ "$stderr" == *'  gate-error: a check could not run (no-verdict): fix it, then file again'* ]]
 }
 
 @test "a gate that prints no verdict, or whose exit disagrees with it, is gate-error" {
@@ -353,7 +354,7 @@ file.sh: review hold gate-error no-project" ]
   mkdir "$LOG"
   _file
   _refused gate-error
-  [[ "$stderr" == *'  gate-error: a check could not run (log-failed): fix it, then file again'* ]]
+  [[ "$stderr" == *"  gate-error: cannot write $LOG: fix that, then file again"* ]]
   _file --yes
   _refused gate-error
   rm "$CAP/redteam.md"
@@ -441,7 +442,7 @@ _plan() {
 
 @test "no repo configured lists gate-error no-repo and still exits 4" {
   export DEVAGENT_PERMISSION_PUSH_MR=false
-  sed -i '/^repo = /d' "$DA_HOME/config.toml"
+  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" unset "$DA_HOME/config.toml" project.lg.issue_source.repo
   _draft "It mentions $FG_SENTINEL."
   _file
   _plan 'tracker hold gate-error no-repo' 'names hold names-hit hits=1 lines=5' 'review hold review-stale'

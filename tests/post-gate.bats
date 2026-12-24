@@ -1141,7 +1141,7 @@ _has() { grep -qF -- "$1" || { echo "missing: $1" >&2; return 1; }; }
   local claims=(
     'also when you run `/devagent:crrf` yourself'
     'GitLab and JIRA trackers need an `auto_post_owners` entry'
-    'under a trust policy every cause is final'
+    'with a trust policy in scope every cause is final'
     'With no denylist, `/devagent:crrf` cannot file'
     'an empty denylist blocks even `--yes`'
     '`~/.config/denylist.txt`'

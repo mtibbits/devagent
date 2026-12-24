@@ -175,7 +175,12 @@ leak_remedy() {
     denylist-missing | denylist-empty) echo "restore the denylist (docs/configuration.md)" ;;
     denylist-moved) echo "the configured denylist is not the recorded one: restore denylist_path, or the operator accepts the new one (docs/configuration.md)" ;;
     no-utf8-locale) echo "install a UTF-8 locale on this host" ;;
-    gate-error) echo "a check could not run ($2): fix it, then file again" ;;
+    gate-error)
+      case "$2" in
+        no-project) echo "no project owns this devdoc: set DEVAGENT_PROJECT to one, then file again" ;;
+        log-failed) echo "cannot write ${cap_dir}/gate.log: fix that, then file again" ;;
+        *) echo "a check could not run ($2): fix it, then file again" ;;
+      esac ;;
     *) echo 'see spec §9.1, "Leak gate"' ;;
   esac
 }

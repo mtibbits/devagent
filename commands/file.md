@@ -55,7 +55,7 @@ names a source with no `backend`, STOP and report the key —
    (`tracker`); the draft holds no entry of the private-names denylist
    (`names`); `redteam.md` reviewed this very text and has no Blocking finding
    (`review`). A cause left standing refuses the filing: nothing is created, no
-   `.pending` is left, and stderr ends with
+   `.pending` is left, and stderr carries
 
    ```
    file.sh: leak-held: capture <slug> was not filed: <cause>[, <cause>...]

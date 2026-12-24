@@ -393,7 +393,7 @@ exits and the accepted residuals) is spec §9.1, "Leak gate".
 `/devagent:file` and `/devagent:crrf` run the last three checks on a capture's
 draft before they create the issue (#968). A cause left standing refuses the
 filing with the `leak-held` code: nothing is created, and each cause prints its
-remedy. Every run appends its verdicts to `Captures/<slug>/gate.log`, and at a
+remedy. Every run that reaches the gate appends its verdicts to `Captures/<slug>/gate.log`, and at a
 closed `push_mr` gate the printed plan lists the causes.
 
 - **The tracker's owner.** The check applies also when you run `/devagent:crrf` yourself.
@@ -412,7 +412,7 @@ closed `push_mr` gate the printed plan lists the causes.
   written before this change needs a fresh `/devagent:redissue`.
 - **What `--yes` overrides.** A missing, stale or Blocking review, an owner that
   is not yours, and a machine with no denylist. Every other cause is final, and
-  under a trust policy every cause is final.
+  with a trust policy in scope every cause is final.
 - **Disk projects.** A capture filed to the plugin's own disk folder skips the
   leak gate, because nothing leaves the machine. So
   an issue published from there later was never checked at filing.

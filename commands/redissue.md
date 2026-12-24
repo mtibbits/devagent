@@ -1,6 +1,6 @@
 ---
 description: Run the issue red-team prompt against a capture draft; write redteam.md
-allowed-tools: Read, Write, Edit, Skill, Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/capture/stamp-review.sh" *)
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*" *), Read, Write, Edit, Skill
 argument-hint: "<capture-slug>"
 ---
 

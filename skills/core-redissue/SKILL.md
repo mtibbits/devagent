@@ -2,6 +2,7 @@
 name: core-redissue
 description: Adversarially review a capture draft using the resolved redteam_issue template (§12 registry); write findings to redteam.md. Triggers when /devagent:redissue is invoked.
 user-invocable: false
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*" *)
 ---
 
 # devagent-redissue
