@@ -404,7 +404,8 @@ create_advice="the PR may have been created. Nothing was recorded for this issue
 trap 'interrupted=1' INT
 _ci_secs DEVAGENT_SHIP_CREATE_SECS 120
 mr_rc=0
-mr_url="$(bounded_call "$_CI_SECS" "$code_sh" create-mr "$target_repo" "$title" "$mr_body_send" "$pr_head" "$base_branch" "${draft_flag[@]}" </dev/null)" || mr_rc=$?
+# The substitution ignores INT, so one that lands as the backend returns cannot drop the URL.
+mr_url="$(trap '' INT; bounded_call "$_CI_SECS" "$code_sh" create-mr "$target_repo" "$title" "$mr_body_send" "$pr_head" "$base_branch" "${draft_flag[@]}" </dev/null)" || mr_rc=$?
 case "$mr_rc" in
     0) ;;
     124|137) die "create-mr timed out after ${_CI_SECS}s (DEVAGENT_SHIP_CREATE_SECS); $create_advice" ;;
@@ -414,17 +415,16 @@ esac
 [ -n "$mr_url" ] || die "create-mr returned empty URL"
 
 # #1064: record the PR before anything else can end ship. A repeated Ctrl-C would kill the
-# commands that write it, so they run in a subshell that ignores INT; ship's trap still
-# notes the interrupt.
-(
-    trap '' INT
-    state_ctx_set_many "$project" "$issue_arg" \
-      str mr_url         "$mr_url" \
-      str last_step      "$self_num" \
-      str last_step_name "ship"
-    checklist_mark_by_name "$issue_dir/checklist.md" ship x
-    log_append "$issue_dir" ship "MR $mr_url${NOTE:+ — $NOTE}"
-)
+# commands that write it, so ship ignores INT while they run. In ship itself, not in a
+# subshell: a fork resets a trapped INT to its default until the child's own trap runs.
+trap '' INT
+state_ctx_set_many "$project" "$issue_arg" \
+  str mr_url         "$mr_url" \
+  str last_step      "$self_num" \
+  str last_step_name "ship"
+checklist_mark_by_name "$issue_dir/checklist.md" ship x
+log_append "$issue_dir" ship "MR $mr_url${NOTE:+ — $NOTE}"
+trap 'interrupted=1' INT
 
 # Fire on_ship. transition_fire gates it on permissions.transition_issue like
 # every transition, skips an upstream (Issue-N) issue under fork_only (the

@@ -249,16 +249,20 @@ fi
 # #71: restore the operator's original branch on success too (the failure path
 # already does). Leaving HEAD on all_prs is the enabling condition for the
 # wrong-branch commit bug (#33 class). Detached HEAD → orig_branch empty → skip.
-# In a subshell that ignores INT: a repeated Ctrl-C would kill the commands below and leave
-# HEAD on all_prs or the row unmarked, and a re-run then finds nothing to commit (#1064).
-(
-    trap '' INT
-    [ -n "$orig_branch" ] && "$DEVAGENT_GIT" checkout --quiet "$orig_branch"
+# INT is ignored meanwhile: a repeated Ctrl-C would kill the commands below and leave HEAD
+# on all_prs or the row unmarked, and a re-run then finds nothing to commit. Not in a
+# subshell: a fork resets a trapped INT to its default until the child's own trap runs. git
+# installs its own INT handler even so, and then fails on its removed index.lock, so the
+# checkout runs in a process group of its own: `timeout 0` is that, with no limit (#1064).
+trap '' INT
+own_group=()
+! command -v timeout >/dev/null 2>&1 || own_group=(timeout 0)
+[ -n "$orig_branch" ] && "${own_group[@]}" "$DEVAGENT_GIT" checkout --quiet "$orig_branch" </dev/null
 
-    state_ctx_set_many "$project" "$issue_arg" str last_step "$self_num" str last_step_name "mergetoall"
-    checklist_mark_by_name "$issue_dir/checklist.md" mergetoall x
-    log_append "$issue_dir" mergetoall "squashed $branch → $all_prs; $push_status${NOTE:+ — $NOTE}"
-)
+state_ctx_set_many "$project" "$issue_arg" str last_step "$self_num" str last_step_name "mergetoall"
+checklist_mark_by_name "$issue_dir/checklist.md" mergetoall x
+log_append "$issue_dir" mergetoall "squashed $branch → $all_prs; $push_status${NOTE:+ — $NOTE}"
+trap 'interrupted=1' INT
 _mta_stop_if_interrupted
 checklist_print_next_hint "$issue_dir/checklist.md" "$project" "$issue_arg"
 _mta_stop_if_interrupted
