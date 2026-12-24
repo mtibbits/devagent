@@ -2,17 +2,24 @@
 # scripts/lib/runs.sh — #973: bash's side of the wrapped-run registry.
 #
 # scripts/lib/_longrun_sweep.py reads the entries and signals processes; its
-# docstring has the entry format and the identity rule. This file runs it, and
-# reads the two /proc values an entry's writer needs. Sourced by
-# libexec/long-run.sh, scripts/watchdog.sh and scripts/doctor.sh.
+# docstring has the entry format and the identity rule; _longrun_wsl.py's has the
+# Git Bash host's (#974). This file runs it, and reads the two /proc values an
+# entry's writer needs. Sourced by libexec/long-run.sh, scripts/watchdog.sh and
+# scripts/doctor.sh.
 #
 # Sourcing defines functions and one constant and forks nothing. The setters
 # leave their answer in a variable: never call one in $( ).
 
 RUNS_SWEEPER="${BASH_SOURCE[0]%/*}/_longrun_sweep.py"
 
-# runs_linux — runs are contained and swept on Linux only (#974, #975: the rest).
+# runs_linux — a run is contained: its own processes are swept.
 runs_linux() { [[ "${OSTYPE:-}" == linux* ]]; }
+
+# runs_gitbash — a run's processes inside WSL are swept; its Windows ones are not (#975).
+runs_gitbash() { [[ "${OSTYPE:-}" == msys* || "${OSTYPE:-}" == cygwin* ]]; }
+
+# runs_host — a host where runs are registered.
+runs_host() { runs_linux || runs_gitbash; }
 
 # runs_any <session dir> — it holds a registry entry. A quoted loop, not compgen -G:
 # the path may hold glob characters.
@@ -51,13 +58,35 @@ runs_live() {
 # runs_sweep_argv <verb> <arg>... — sets RUNS_ARGV, the sweeper's command line.
 # A caller that needs the sweeper's own PID execs the array as its background
 # job; a backgrounded function's $! is a bash subshell. The test seams become
-# arguments here and nowhere else.
+# arguments here and nowhere else. On Git Bash a native python runs it, so every
+# word that starts with / is handed over in native form (the pump's rule in
+# long-run.sh).
 runs_sweep_argv() {
-  RUNS_ARGV=(python3 -I -B "$RUNS_SWEEPER" "$@")
-  [[ "${DEVAGENT_RUNS_TEST_SEAMS:-}" == 1 ]] || return 0
+  local i line stub="" seams=0
+  local -a at=() conv=()
+  declare -F config_path >/dev/null || source "${BASH_SOURCE[0]%/*}/paths.sh"
+  [[ "${DEVAGENT_RUNS_TEST_SEAMS:-}" != 1 ]] || seams=1
+  RUNS_ARGV=(python3 -I -B "$RUNS_SWEEPER" "$@" --config "$(config_path)")
+  (( ! seams )) || stub="${DEVAGENT_RUNS_WSL_STUB:-}"
+  if runs_gitbash; then
+    for i in "${!RUNS_ARGV[@]}"; do [[ "${RUNS_ARGV[i]}" != /* ]] || at+=("$i"); done
+    while IFS= read -r line; do conv+=("${line//$'\r'/}"); done \
+      < <(for i in "${at[@]}"; do printf '%s\n' "${RUNS_ARGV[i]}"; done | cygpath -m -f - 2>/dev/null)
+    # Any other count and the words stay as they are: msys converts a plain path itself.
+    if (( ${#conv[@]} == ${#at[@]} )); then
+      for i in "${!at[@]}"; do RUNS_ARGV[at[i]]="${conv[i]}"; done
+    fi
+    [[ "$stub" != /* ]] || stub="$(cygpath -m -- "$stub")"
+  fi
+  (( seams )) || return 0
   [[ ! "${DEVAGENT_RUNS_GRACE_MS:-}" =~ ^[0-9]{1,6}$ ]] || RUNS_ARGV+=(--grace-ms "$DEVAGENT_RUNS_GRACE_MS")
   [[ ! "${DEVAGENT_RUNS_BOUND_MS:-}" =~ ^[0-9]{1,6}$ ]] || RUNS_ARGV+=(--bound-ms "$DEVAGENT_RUNS_BOUND_MS")
   [[ "${DEVAGENT_RUNS_KILL_FAILS:-}" != 1 ]] || RUNS_ARGV+=(--test-kill-fails)
+  [[ ! "${DEVAGENT_RUNS_WSL_BOUND_MS:-}" =~ ^[0-9]{1,6}$ ]] || RUNS_ARGV+=(--wsl-bound-ms "$DEVAGENT_RUNS_WSL_BOUND_MS")
+  [[ -z "$stub" ]] || RUNS_ARGV+=(--test-wsl-stub "$stub")
+  [[ -z "${DEVAGENT_RUNS_LXSS:-}" ]] || RUNS_ARGV+=(--test-lxss "$DEVAGENT_RUNS_LXSS")
+  [[ "${DEVAGENT_RUNS_HOST:-}" != gitbash ]] || RUNS_ARGV+=(--test-host gitbash)
+  [[ "${DEVAGENT_RUNS_GUARD_IDLE:-}" != 1 ]] || RUNS_ARGV+=(--test-guard-idle)
 }
 
 # runs_sweep <verb> <arg>... — run the sweeper and return its exit code.

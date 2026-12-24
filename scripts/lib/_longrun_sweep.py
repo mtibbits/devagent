@@ -32,7 +32,10 @@ of its ancestors.
     _longrun_sweep.py prunable <session-dir>...
     _longrun_sweep.py fire <session-dir> <id> <project> <issue> [opts]
     _longrun_sweep.py tokens [--look] <token>... [opts]
-    opts: --grace-ms <n> --bound-ms <n> --fast-grace-ms <n> --fast-bound-ms <n>
+    On a Git Bash host start and fire, and the verbs exit and guard, are
+    _longrun_wsl.py's; watch is Linux only.
+    opts: --config <path>
+          --grace-ms <n> --bound-ms <n> --fast-grace-ms <n> --fast-bound-ms <n>
           --test-kill-fails
 
 watch waits for the run's process to end. --pipeline names the wrapper's job
@@ -40,7 +43,7 @@ around it: when that has ended, no process is still to be registered.
 
 watch exits 0 (nothing was left), 3 (all of it ended), 4 (something survived)
 or 5 (the run never registered its process; the entry stays). Every verb exits
-2 on usage.
+2 on usage. An entry of the other host kind (host=gitbash, or none) is refused.
 
 tokens is the part that runs inside a WSL distro (#974): this file is fed to a
 python there on stdin, so it reads no entry and has no __file__. It ends the
@@ -65,6 +68,7 @@ import time
 ENTRY_MAX_BYTES = 16384
 COMMAND_MAX_CODEPOINTS = 200
 TOKENS_MAX = 64            # tokens: in one call
+HOST = "gitbash" if os.name == "nt" else "linux"      # whose entries these are
 POLL_SECS = 0.1            # watch: how often the run is looked at
 TERM_POLL_SECS = 0.05      # while waiting out the grace
 RESCAN_SECS = 0.25         # new carriers during the grace
@@ -81,13 +85,17 @@ FIELD_RE = {
     "run": re.compile(r"[0-9]{1,12}-[0-9]{1,10}"),
     "token": TOKEN_RE,
     "boot": re.compile(r"[0-9a-f-]{36}"),
-    "wrapper_pid": re.compile(r"[1-9][0-9]{0,6}"),
+    "host": re.compile(r"gitbash"),
+    "wsl": re.compile(r"present|absent"),
+    "wsl_distro": re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}"),
+    "wrapper_pid": re.compile(r"[1-9][0-9]{0,9}"),
     "wrapper_start": re.compile(r"[0-9]{1,18}"),
-    "run_pid": re.compile(r"[1-9][0-9]{0,6}"),
+    "run_pid": re.compile(r"[1-9][0-9]{0,9}"),
     "run_start": re.compile(r"[0-9]{1,18}"),
 }
 REQUIRED = ("session", "project", "issue", "run", "token", "boot",
             "wrapper_pid", "wrapper_start", "cmd")
+DISTRO_RE = FIELD_RE["wsl_distro"]
 CONTROL_RE = re.compile(rb"[\x00-\x1f\x7f]")
 
 
@@ -110,18 +118,31 @@ class Entry:
         self.issue = fields["issue"]
         self.run = fields["run"]
         self.token = fields["token"]
-        self.boot = fields["boot"]
+        self.boot = fields.get("boot", "")
+        self.gitbash = "host" in fields
+        self.wsl = fields.get("wsl", "absent")
+        self.hint = fields.get("wsl_distro", "")
         self.wrapper = (int(fields["wrapper_pid"]), int(fields["wrapper_start"]))
         self.process = None
         if "run_pid" in fields:
             self.process = (int(fields["run_pid"]), int(fields["run_start"]))
+        self.unknown = False           # there is a record of it that cannot be read
+        if self.gitbash:
+            found = wsl_side().process_of(path, self.run)
+            self.unknown = found == "unknown"
+            self.process = None if self.unknown else found
         self.cmd = fields["cmd"]
         self.logs = logs
 
     def wrapper_live(self) -> bool:
+        if self.gitbash:
+            return wsl_side().may_live(*self.wrapper)
         return boot_id() in ("", self.boot) and may_live(*self.wrapper)
 
     def process_live(self) -> bool:
+        if self.gitbash:
+            return self.unknown or (self.process is not None
+                                    and wsl_side().may_live(*self.process))
         return (self.process is not None and boot_id() in ("", self.boot)
                 and may_live(*self.process))
 
@@ -171,7 +192,11 @@ def parse_entry(path: str) -> Entry:
         if key in fields:
             raise Invalid("duplicate-key")
         fields[key] = text
+    if ("gitbash" if "host" in fields else "linux") != HOST:
+        raise Invalid("foreign-host")
     for key in REQUIRED:
+        if key == "boot" and "host" in fields:
+            key = "wsl"
         if key not in fields:
             raise Invalid("missing-" + key)
     for key, other in (("run_pid", "run_start"), ("run_start", "run_pid")):
@@ -497,6 +522,17 @@ def sweep(entries: list, clock: Clock, kill_fails: bool, pause=time.sleep,
 # ---------------------------------------------------------------- verbs
 
 
+def wsl_side():
+    """_longrun_wsl, the Git Bash host's part; imported only there."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    try:
+        import _longrun_wsl
+    finally:
+        del sys.path[0]
+    _longrun_wsl.core = sys.modules[__name__]
+    return _longrun_wsl
+
+
 def cleaner():
     """_watchdog_fire's clean, its one home. Imported only where it is needed:
     `watch` and `start` run for every wrapped command. -I leaves this file's
@@ -623,7 +659,7 @@ def verb_list(args: list, _opts: dict) -> int:
         valid, invalid = read_dir(os.path.join(args[0], name))
         for e in valid:
             if not e.wrapper_live():
-                emit("gone", e.session, e.project, e.issue, e.run,
+                emit("gone-gitbash" if e.gitbash else "gone", e.session, e.project, e.issue, e.run,
                      "none" if e.process is None else e.process[0] if e.process_live() else "-",
                      e.logs[0] if e.logs else "-")
         for file_name, reason in invalid:
@@ -635,10 +671,12 @@ def verb_prunable(args: list, _opts: dict) -> int:
     if not args:
         raise Usage("prunable takes session directories")
     owned = [read_dir(d)[0] for d in args]
-    tokens = [e.token for entries in owned for e in entries]
+    # Not for a Git Bash entry: every wrapper asks this at its start, an attended
+    # one too, and a look inside WSL is neither free nor wanted there.
+    tokens = [e.token for entries in owned for e in entries if not e.gitbash]
     found = Scanner(tokens).scan()[0] if tokens else {}
     for index, entries in enumerate(owned):
-        if not any(e.wrapper_live() or e.process_live() or found[e.token] for e in entries):
+        if not any(e.wrapper_live() or e.process_live() or found.get(e.token) for e in entries):
             print(index)
     return 0
 
@@ -723,8 +761,13 @@ def verb_tokens(args: list, opts: dict) -> int:
 
 VERBS = {"tokens": verb_tokens, "watch": verb_watch, "start": verb_start, "list": verb_list,
          "prunable": verb_prunable, "fire": verb_fire}
+GITBASH_VERBS = {"exit": "verb_exit", "start": "verb_start", "fire": "verb_fire",
+                 "guard": "verb_guard"}
 MS_OPTS = {"--grace-ms": "grace", "--bound-ms": "bound",
-           "--fast-grace-ms": "fast_grace", "--fast-bound-ms": "fast_bound"}
+           "--fast-grace-ms": "fast_grace", "--fast-bound-ms": "fast_bound",
+           "--wsl-bound-ms": "wsl_bound"}
+TEXT_OPTS = {"--config": "config", "--pid-file": "pid_file", "--test-wsl-stub": "stub"}
+PAIR_OPTS = {"--pipeline": "pipeline", "--wrapper": "wrapper"}
 
 
 # The grace between TERM and KILL, and the most a sweep takes, in ms. The fast pair
@@ -732,9 +775,10 @@ MS_OPTS = {"--grace-ms": "grace", "--bound-ms": "bound",
 # 1.0-1.4 s after its TERM (measured 2026-12-23, 2.1.357), so it has less.
 def main(argv: list) -> int:
     opts = {"grace": 2000, "bound": 6000, "fast_grace": 250, "fast_bound": 700,
-            "kill_fails": False, "look": False, "now": None, "pipeline": None, "carried": []}
-    if not argv or argv[0] not in VERBS:
-        raise Usage("a verb: " + ", ".join(VERBS))
+            "kill_fails": False, "look": False, "now": None, "pipeline": None, "carried": [],
+            "config": None, "self": None, "wrapper": None, "pid_file": None,
+            "wsl_bound": None, "stub": None, "lxss": None, "guard_idle": False}
+    global HOST
     args: list = []
     rest = argv[1:]
     while rest:
@@ -743,7 +787,10 @@ def main(argv: list) -> int:
             opts["kill_fails"] = True
         elif word == "--look":
             opts["look"] = True
-        elif word in MS_OPTS or word in ("--now", "--pipeline", "--carried"):
+        elif word == "--test-guard-idle":
+            opts["guard_idle"] = True
+        elif word in MS_OPTS or word in TEXT_OPTS or word in PAIR_OPTS or word in (
+                "--now", "--carried", "--self", "--test-lxss", "--test-host"):
             if not rest:
                 raise Usage(word + " needs a value")
             value = rest.pop(0)
@@ -751,14 +798,28 @@ def main(argv: list) -> int:
                 if not re.fullmatch(r"[0-9]{1,6}", value):
                     raise Usage(word + " takes milliseconds")
                 opts[MS_OPTS[word]] = int(value)
+            elif word in TEXT_OPTS:
+                opts[TEXT_OPTS[word]] = value
             elif word == "--now":
                 if value not in ("normal", "fast"):
                     raise Usage("--now takes normal or fast")
                 opts["now"] = value
-            elif word == "--pipeline":
+            elif word in PAIR_OPTS:
                 if not re.fullmatch(r"[0-9]{1,10}:[0-9]{1,20}", value):
-                    raise Usage("--pipeline takes <pid>:<start>")
-                opts["pipeline"] = tuple(int(n) for n in value.split(":"))
+                    raise Usage(word + " takes <pid>:<start>")
+                opts[PAIR_OPTS[word]] = tuple(int(n) for n in value.split(":"))
+            elif word == "--self":
+                if not re.fullmatch(r"[0-9]{1,10}", value):
+                    raise Usage("--self takes a PID")
+                opts["self"] = int(value)
+            elif word == "--test-lxss":
+                if value not in ("present", "absent"):
+                    raise Usage("--test-lxss takes present or absent")
+                opts["lxss"] = value
+            elif word == "--test-host":
+                if value != "gitbash":
+                    raise Usage("--test-host takes gitbash")
+                HOST = value
             else:
                 if not TOKEN_RE.fullmatch(value):
                     raise Usage("--carried takes a token")
@@ -767,7 +828,14 @@ def main(argv: list) -> int:
             raise Usage("unknown option " + word)
         else:
             args.append(word)
-    code = VERBS[argv[0]](args, opts)
+    verbs = dict(VERBS)
+    if HOST == "gitbash":
+        del verbs["watch"]
+        side = wsl_side()
+        verbs.update((name, getattr(side, function)) for name, function in GITBASH_VERBS.items())
+    if not argv or argv[0] not in verbs:
+        raise Usage("a verb: " + ", ".join(verbs))
+    code = verbs[argv[0]](args, opts)
     sys.stdout.flush()
     return code
 

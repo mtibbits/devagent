@@ -82,12 +82,22 @@ REPO="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
 }
 
 @test "every source of hermetic-env unsets the sweep seams and leaves DEVAGENT_RUN_TOKEN (#973)" {
-  local n names=(DEVAGENT_RUNS_TEST_SEAMS DEVAGENT_RUNS_GRACE_MS DEVAGENT_RUNS_BOUND_MS DEVAGENT_RUNS_KILL_FAILS)
+  local n names=(DEVAGENT_RUNS_TEST_SEAMS DEVAGENT_RUNS_GRACE_MS DEVAGENT_RUNS_BOUND_MS DEVAGENT_RUNS_KILL_FAILS
+    DEVAGENT_RUNS_WSL_STUB DEVAGENT_RUNS_LXSS DEVAGENT_RUNS_HOST DEVAGENT_RUNS_WSL_BOUND_MS
+    DEVAGENT_RUNS_PID_WAIT_MS DEVAGENT_RUNS_GUARD_IDLE WSLENV)
   for n in "${names[@]}"; do export "$n=1"; done
   export DEVAGENT_RUN_TOKEN="${DEVAGENT_RUN_TOKEN:+$DEVAGENT_RUN_TOKEN }outer"
-  . "$REPO/tests/lib/hermetic-env.bash"
+  OSTYPE=linux-gnu . "$REPO/tests/lib/hermetic-env.bash"   # Git Bash: the next test
   for n in "${names[@]}"; do
     [ -z "${!n+set}" ] || { echo "still set: $n"; return 1; }
   done
   [[ "$DEVAGENT_RUN_TOKEN" == *outer ]]
+}
+
+@test "on Git Bash hermetic-env makes a wrapped run see no WSL (#974)" {
+  local out
+  out="$(env OSTYPE=msys bash -c 'OSTYPE=msys; . "$1"; env' _ "$REPO/tests/lib/hermetic-env.bash" | grep '^DEVAGENT_RUNS_' | sort)"
+  [ "$out" = "DEVAGENT_RUNS_LXSS=absent"$'\n'"DEVAGENT_RUNS_TEST_SEAMS=1" ] || { echo "$out" >&2; false; }
+  out="$(bash -c 'OSTYPE=linux-gnu; . "$1"; env' _ "$REPO/tests/lib/hermetic-env.bash" | grep '^DEVAGENT_RUNS_' || true)"
+  [ -z "$out" ] || { echo "$out" >&2; false; }
 }
