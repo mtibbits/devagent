@@ -276,6 +276,7 @@ _passed() {
 }
 
 @test "void: an edit between the guard's read and the fetch" {
+  qf_empty_slot
   _held_size
   # Call 1 (the guard's read) sees the release alone; call 2 (the post-fetch
   # read) sees it and a body edit after it.
@@ -295,6 +296,7 @@ _passed() {
 }
 
 @test "void: failing events, failing comment-records, kinds without edited-body" {
+  qf_empty_slot
   local leg why
   local -a opt
   for leg in events comment-records kinds; do

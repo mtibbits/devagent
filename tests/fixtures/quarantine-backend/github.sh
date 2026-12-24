@@ -9,6 +9,10 @@
 #   events.n     how many `events <repo> <num>` calls were made (#953); call k
 #                uses events.<k>.rc and events.<k>.tsv when present, else
 #                events.rc / events.tsv
+#   events.for-<num>.tsv, events.for-<num>.rc   what `events <repo> <num>`
+#                prints, and its exit code, for that issue number alone (#1280);
+#                each wins over the numbered and plain files. The call still
+#                counts in events.n
 #   events.base.tsv   the base history (#716): bc_rec lines every `events
 #                <repo> <num>` call that exits 0 prints first, before its own
 #                file; nothing when absent. A failing call prints none of it.
@@ -45,6 +49,8 @@ case "${1:-}" in
     rcf=events.rc tsv=events.tsv
     [ ! -f "$d/events.$n.rc" ] || rcf="events.$n.rc"
     [ ! -f "$d/events.$n.tsv" ] || tsv="events.$n.tsv"
+    [ ! -f "$d/events.for-${3:-}.rc" ] || rcf="events.for-$3.rc"
+    [ ! -f "$d/events.for-${3:-}.tsv" ] || tsv="events.for-$3.tsv"
     rc="$(_rc "$rcf")"
     if [ "$rc" != 0 ]; then
       [ ! -f "$d/events.err" ] || cat "$d/events.err" >&2

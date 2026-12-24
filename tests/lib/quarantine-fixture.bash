@@ -104,6 +104,17 @@ CL
   done
 }
 
+# qf_empty_slot: no active issue, for a test about the pulled ticket alone. An
+# in-scope pull also reads the tracker for the active issue it would displace
+# (#1280), which a pinned call log or a call-numbered events.<k> file counts.
+# Call after qf_project, never where the test re-pulls the active Issue-7.
+qf_empty_slot() {
+  local k
+  for k in active_issue issue_dir branch; do
+    python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" unset "$DA_HOME/state/wid.toml" "$k" || return 1
+  done
+}
+
 # qf_history <none|approved>: the stub's base history (#716), the records it
 # prints before each `events` call's own (events.base.tsv, a file apart from
 # events.tsv, so a test that clears or rewrites its own records keeps it).

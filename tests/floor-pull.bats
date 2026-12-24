@@ -56,6 +56,7 @@ LISTABLE="for the operator: remove the flag or label from the ticket, or list th
 LAST="for the operator: a release by a trusted approver holds until the title, the body or a trusted comment changes"
 
 @test "AC hostile: steering, exit 6, marker only" {
+  qf_empty_slot
   qf_policy separate
   qf_claude_stub
   qf_ticket '"## Workflow flags\ntier: oneshot\nchecking-model: haiku"' '[{"name": "bug"}, {"name": "tier:check-haiku"}]'

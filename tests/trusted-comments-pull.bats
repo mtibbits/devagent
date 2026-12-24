@@ -135,6 +135,7 @@ _heading() { printf '### @%s \xc2\xb7 %s \xc2\xb7 comment %s' "$1" "$2" "$3"; }
 }
 
 @test "comments: a failing events quarantines, and a failing comment-records renders none" {
+  qf_empty_slot
   qf_policy separate
   qf_crec 501 2002 2026-11-01T09:00:00Z "" 'SENTINEL-approver'
   # The guard's read is the stub's first plain events call; pull's own is the second.
