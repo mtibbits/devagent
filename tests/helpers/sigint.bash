@@ -1,6 +1,6 @@
 # _sigint_run <marker> <cmd...>: start <cmd> in its own session, send SIGINT to its
 # process group once <marker> exists, and set INT_RC (negative: died of that signal) and
-# INT_ERR (its stderr). Python, because a bash background job starts with SIGINT ignored.
+# INT_ERR (its stderr). With INT_REPEAT=1 it sends one every 20 ms until <cmd> ends. Python, because a bash background job starts with SIGINT ignored.
 # Needs DEVAGENT_TMP (#1064).
 # #338: every loaded setup layer sources the hermetic-env guard (pins / git config / TZ / locale).
 . "$(dirname "${BASH_SOURCE[0]}")/../lib/hermetic-env.bash"
@@ -19,6 +19,11 @@ with open(err, "wb") as e:
     if not os.path.exists(marker):
         p.kill(); print("no-marker"); sys.exit(0)
     os.killpg(p.pid, signal.SIGINT)
+    end = time.time() + 20
+    while os.environ.get("INT_REPEAT") and p.poll() is None and time.time() < end:
+        time.sleep(0.02)
+        if p.poll() is None:
+            os.killpg(p.pid, signal.SIGINT)
     try:
         print(p.wait(timeout=30))
     except subprocess.TimeoutExpired:

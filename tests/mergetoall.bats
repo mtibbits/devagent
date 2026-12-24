@@ -570,3 +570,12 @@ EOF
     [ "$(git -C "$SOURCE_DIR" rev-parse --abbrev-ref HEAD)" = "feat/1-x" ]
     assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 19 x mergetoall
 }
+
+@test "#1064 repeated Ctrl-C during the all_prs push cannot leave mergetoall half done" {
+    _push_stub slow
+    INT_REPEAT=1 _sigint_run "$DEVAGENT_TMP/pushing" "$DEVAGENT_ROOT/scripts/mergetoall.sh" "$TEST_PROJECT" Issue-1
+    [ "$INT_RC" != 0 ]
+    [ "$(git -C "$SOURCE_DIR" rev-parse --abbrev-ref HEAD)" = "feat/1-x" ]
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 19 x mergetoall
+    grep -q "mergetoall: squashed feat/1-x" "$DEVDOC_DIR/Issue-1/checklist.md"
+}

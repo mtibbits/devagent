@@ -1245,6 +1245,15 @@ _interrupted_but_recorded() {
     _interrupted_but_recorded
 }
 
+@test "#1064 repeated Ctrl-C from create-mr on cannot lose the PR" {
+    _slow_gh 0
+    INT_REPEAT=1 _sigint_ship "$DEVAGENT_TMP/creating"
+    [ "$INT_RC" != 0 ]
+    grep -q '^mr_url *= *"https://github.com/acme/testproj/pull/77"' "$(_state_file)"
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 18 x ship
+    grep -q "ship: MR https://github.com/acme/testproj/pull/77" "$DEVDOC_DIR/Issue-1/checklist.md"
+}
+
 @test "#1064 Ctrl-C during a create-mr that then fails says the PR may exist" {
     _slow_gh 4
     _sigint_ship "$DEVAGENT_TMP/creating"

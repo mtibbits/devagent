@@ -176,6 +176,11 @@ command -v timeout >/dev/null 2>&1 \
 # a PR that was opened is recorded first, and then ship exits 130 (at the end).
 interrupted=""
 trap 'exit 130' INT
+_ship_stop_if_interrupted() {
+    [ -n "$interrupted" ] || return 0
+    warn "interrupted, but $mr_url was opened and is recorded, so step $self_num (ship) is done; stopping here (#1064)"
+    exit 130
+}
 
 # _ship_parent_read <verb>: ask the backend about $parent_branch, bounded; the exit code
 # is in _CALL_RC. An expired bound (124/137) is one more "can't determine", said aloud.
@@ -408,6 +413,19 @@ case "$mr_rc" in
 esac
 [ -n "$mr_url" ] || die "create-mr returned empty URL"
 
+# #1064: record the PR before anything else can end ship. A repeated Ctrl-C would kill the
+# commands that write it, so they run in a subshell that ignores INT; ship's trap still
+# notes the interrupt.
+(
+    trap '' INT
+    state_ctx_set_many "$project" "$issue_arg" \
+      str mr_url         "$mr_url" \
+      str last_step      "$self_num" \
+      str last_step_name "ship"
+    checklist_mark_by_name "$issue_dir/checklist.md" ship x
+    log_append "$issue_dir" ship "MR $mr_url${NOTE:+ — $NOTE}"
+)
+
 # Fire on_ship. transition_fire gates it on permissions.transition_issue like
 # every transition, skips an upstream (Issue-N) issue under fork_only (the
 # upstream tracker is not targeted; an Issue-Fork-* issue's own tracker is),
@@ -420,17 +438,8 @@ esac
 # transition_issue is false — for a fork_first project, to the upstream
 # third-party tracker.
 transition_fire ship "$project" "$issue_arg" on_ship "$issue_backend" "$issue_repo" "$issue_num"
-
-state_ctx_set_many "$project" "$issue_arg" \
-  str mr_url         "$mr_url" \
-  str last_step      "$self_num" \
-  str last_step_name "ship"
-checklist_mark_by_name "$issue_dir/checklist.md" ship x
-log_append "$issue_dir" ship "MR $mr_url${NOTE:+ — $NOTE}"
+_ship_stop_if_interrupted   # Ctrl-C also ends a hung transition
 echo "$mr_url"
 checklist_print_next_hint "$issue_dir/checklist.md" "$project" "$issue_arg"
 _ship_devdoc_commit
-if [ -n "$interrupted" ]; then
-    warn "interrupted, but $mr_url was opened and is recorded, so step $self_num (ship) is done; stopping here (#1064)"
-    exit 130
-fi
+_ship_stop_if_interrupted
