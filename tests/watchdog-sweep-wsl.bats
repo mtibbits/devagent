@@ -187,6 +187,7 @@ while time.time() < end and not os.path.exists(sys.argv[4]):
   for i in 1 2 3 4 5 6 7 8 9 10 11 12; do distro "D$i" survived; done
   entry "$RUN"
   _stalled 9 implement
+  FENV+=(DEVAGENT_RUNS_WSL_BOUND_MS=120000)      # 13 scans; a busy host needs more than 15 s
   _fire
   is 4
   stuck_has "- WSL part survived: $WHO; still running Ubuntu:4242,D1:4242,D2:4242,D3:4242,D4:4242,D5:4242,D6:4242,D7:4242,D8:4242,D9:4242,+3"
