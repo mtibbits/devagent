@@ -31,7 +31,7 @@ source "$DEVAGENT_ROOT/scripts/lib/quarantine.sh"
 # operator (nudge). Both are local, gate-free, prompt-free (safe in a cron --all).
 _SYNC_CLOSEOUT_STEPS="mergetoall mergemr updatewbs impact lessonslearned cleanup"
 
-# Flip any closeout step stuck at [?] (the impact "not merged" halt) → [ ], so
+# Flip any closeout step stuck at [?] (the impact "not merged" wait) → [ ], so
 # post-merge /devagent:next proceeds instead of "blocked-external, consider park".
 # Only [?] (never [x]/[-]/[!]/[P]); revision-scoped; ≥1 flip → one log line.
 # #963: a question STUCK holds the row its `Step:` names; that row stays [?].
@@ -103,8 +103,8 @@ quarantine_guard "sync" "$project" "$slot_issue"
         # nudge (derived, ZERO network: this sits before the mr-state call) while
         # closeout is still pending; silent once cleanup lands.
         # #421: also re-UNBLOCK, mirroring the marker-absent path — a closeout step
-        # that lands on [?] AFTER the merge marker was written (e.g. impact halted
-        # on a transient failure) would otherwise stay [?] forever from sync's
+        # that lands on [?] AFTER the merge marker was written (e.g. impact waiting
+        # after a transient failure) would otherwise stay [?] forever from sync's
         # side. _sync_closeout_unblock is idempotent, so this is safe.
         _sync_closeout_unblock "$issue_dir"
         _sync_closeout_nudge "$project" "$issue_dir" \

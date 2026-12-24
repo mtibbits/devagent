@@ -27,18 +27,23 @@ _Q=(
   'document|**The record does not match the plan**|record-as-found stop|- not shown: <Definition of done item>'
   'draftmr|**Open analyzer findings**|stop list-in-mr|- <tool>: <finding line>'
   'draftmr|**mr.md has content**|rewrite keep stop|- mr.md blob <hash>'
+  'impact|**No measurements**|qualitative-only stop|- Labels: <labels>'
+  "impact|**The note contradicts the evidence**|use-evidence record-both|- <file>: <measured line>; note: <the note's figure>"
 )
 
 # CLOSEOUT_FILES: the command and skill files of the steps converted so far.
 CLOSEOUT_FILES=(
   commands/document.md skills/core-document-actual-work/SKILL.md
   commands/draftmr.md skills/core-draft-mr/SKILL.md
+  commands/impact.md skills/core-impact/SKILL.md
 )
 
 DOC="$R/commands/document.md"
 DOC_SK="$R/skills/core-document-actual-work/SKILL.md"
 DMR="$R/commands/draftmr.md"
 DMR_SK="$R/skills/core-draft-mr/SKILL.md"
+IMP="$R/commands/impact.md"
+IMP_SK="$R/skills/core-impact/SKILL.md"
 
 # _option_scripts <step> <id>: the scripts, other than `stop`'s, that the option
 # names accept the call from the resumed step.
@@ -137,11 +142,11 @@ _checklist() { _section "$1" '## Checklist' | _flat; }
 # ---- every step ----------------------------------------------------------------
 
 @test "#1340 each documented question has its options, the first recommended, and its Evidence line" {
-  _check_questions 3
+  _check_questions 5
 }
 
 @test "#1340 no closeout step asks to be skipped" {
-  [ "${#CLOSEOUT_FILES[@]}" -eq 4 ]
+  [ "${#CLOSEOUT_FILES[@]}" -eq 6 ]
   _check_skips "${CLOSEOUT_FILES[@]}"
 }
 
@@ -381,4 +386,70 @@ EOF
   [ "$(grep -cE '^[0-9]+\. \*\*Fill ' "$DMR_SK")" -eq 5 ]
   # Out of scope, word for word.
   _has "$DMR_SK" 'surface "trivial change; fill template stub only?" rather than skipping outright.'
+}
+
+# ---- impact --------------------------------------------------------------------
+
+@test "#1340 impact's questions are held, answered, returned until logged, and stop marks the step" { _cycle impact; }
+
+@test "#1340 impact on an unmerged issue is a wait" {
+  local lines item h f
+  _at impact
+  export CLAUDE_PLUGIN_ROOT="$R"
+  # The two documented lines, run as written.
+  lines="$(_section "$IMP" '## Workflow' \
+    | grep -E '^ +bash "\$\{CLAUDE_PLUGIN_ROOT\}/scripts/checklist-(mark|log)\.sh" ' | sed -E 's/^ +//')"
+  [ "$(grep -c . <<< "$lines")" -eq 2 ] || { echo "lines: $lines" >&2; return 1; }
+  [ "$(sed -n 1p <<< "$lines")" = 'bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-mark.sh" --by-name "$ISSUE_DIR" impact '"'?'" ]
+  [ "$(sed -n 2p <<< "$lines")" = 'bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" "$ISSUE_DIR" impact "waiting: the issue is not merged"' ]
+  ISSUE_DIR="$D" run bash -c "$lines"
+  [ "$status" -eq 0 ] || { echo "rc=$status $output" >&2; return 1; }
+  grep -qE '^- \[\?\] 22\. impact$' "$CK"
+  [ "$(grep -c 'impact: waiting: the issue is not merged$' "$CK")" -eq 1 ]
+  [ ! -e "$D/STUCK" ]
+  [ ! -e "$D/questions" ]
+  # An unattended next then dispatches nothing, and leaves the row.
+  DEVAGENT_UNATTENDED=1 run "$S/next.sh" toy
+  [ "$status" -eq 0 ] || { echo "next rc=$status $output" >&2; return 1; }
+  [[ "$output" != *'dispatch:'* && "$output" != *'→ Run'* ]] || { echo "$output" >&2; return 1; }
+  grep -qE '^- \[\?\] 22\. impact$' "$CK"
+  [ ! -e "$D/STUCK" ]
+  # The case is the Workflow's, not a halt entry of either file.
+  for f in "$IMP" "$IMP_SK"; do
+    h="$(_section "$f" '## Halt and ask if' | _flat)"
+    [[ "$h" != *merged* ]] || { echo "${f#"$R/"}: the halt section names the unmerged case" >&2; return 1; }
+  done
+  item="$(_section "$IMP" '## Workflow' | awk '/^2\. / {on = 1} /^3\. / {on = 0} on' | _flat)"
+  _in "commands/impact.md, item 2" "$item" 'Not merged is a wait' \
+    'Nothing is asked, and no STUCK is written' 'when the row is already `[?]`, only print' \
+    '`/devagent:sync <project>` reopens the step after the merge' \
+    '`/devagent:impact <project> <issue>` again after the merge does too' \
+    'never reopens a parked or a pinned one' 'stop, with no completion handoff'
+  # sync.sh, which reopens the row, calls its cause a wait too.
+  ! grep -qE '^[[:space:]]*#.*impact.*halt' "$S/sync.sh"
+  grep -qF '(the impact "not merged" wait)' "$S/sync.sh"
+}
+
+@test "#1340 impact asks before it writes, and marks the note's figure as unconfirmed" {
+  local head q b
+  head="$(_section "$IMP_SK" '## Checklist' | awk '/^1\. / {exit} {print}' | _flat)"
+  _in "the skill, before item 1" "$head" \
+    'scripts/answer-for-step.sh" <project> <issue> impact --blocking`. Exit 1 or 2 is a Stop (`## Halt and ask if`).' \
+    '`commands/impact.md`, `## Questions`' '"No measurements"' '"The note contradicts the evidence"' \
+    'write nothing until every question is answered' "the log's last \`revise:\` entry" \
+    'copy it from the finished record' 'No answer lets this step claim something untrue.'
+  q="$(_section "$IMP" '## Questions' | _flat)"
+  _in "commands/impact.md, Questions" "$q" 'before `impact.md` is written' \
+    'the `- Labels:` header line of `issue.md` as it stands' 'What was searched goes in the Impediment'
+  b="$(_option_bullet "$IMP" qualitative-only)"
+  _in "commands/impact.md, qualitative-only" "$b" 'no measurement was found' 'claim no speed-up'
+  b="$(_option_bullet "$IMP" use-evidence)"
+  _in "commands/impact.md, use-evidence" "$b" 'the measured figures only'
+  b="$(_option_bullet "$IMP" record-both)"
+  _in "commands/impact.md, record-both" "$b" "\`(operator's note, unconfirmed)\`" 'no delta'
+  # The comparison items keep their numbers (tests/skill_core_impact.bats reads
+  # the output block, which stays directly before the halt section).
+  _has "$IMP_SK" '6. **Workflow cost.**' '7. **Estimate vs actual.**'
+  # The skill no longer asks whether to skip, and still says why not to.
+  _has "$IMP_SK" 'qualitative notes still have value for lessons-learned'
 }
