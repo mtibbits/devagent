@@ -408,13 +408,13 @@ _s13_head_arm() {
   local n f h what counts only_h only_head
   for n in shellcheck static asan ubsan tsan; do
     f="${_s13_file[$n]-}"
-    [ -n "$f" ] && _s13_stamps "$f" "$n" || continue
+    if [ -z "$f" ] || ! _s13_stamps "$f" "$n"; then continue; fi
     h="$s13_head"
     if [ -z "$h" ] || [ "$h" = "$cur_head" ]; then continue; fi
-    # The commits only <h> has, then the commits only HEAD has. The hex test keeps an
-    # option or a ref name out of git's argv.
+    # The commits only <h> has, then the commits only HEAD has. Only a full object id
+    # reaches git, never an option, a ref name or an abbreviation.
     counts=""
-    if [[ $h =~ ^[[:xdigit:]]+$ ]]; then
+    if [[ $h =~ ^([[:xdigit:]]{40}|[[:xdigit:]]{64})$ ]]; then
       counts="$("$DEVAGENT_GIT" -C "$work_dir" rev-list --left-right --count "$h...HEAD" 2>/dev/null)" || counts=""
     fi
     read -r only_h only_head <<<"$counts"

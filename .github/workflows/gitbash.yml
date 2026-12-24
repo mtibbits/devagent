@@ -58,7 +58,7 @@
 # 20261103.298.1) the image's python3 3.12.10 ran, so no shim was made. No
 # DEVAGENT_* interpreter override is set: the tests run against the
 # interpreters a Git Bash user has. Not every skip here is about file modes:
-# shellcheck is not installed, so preship-evidence.bats's two real-producer
+# shellcheck is not installed, so preship-evidence.bats's four real-producer
 # tests skip, and Git Bash's default MSYS symlink mode copies, so the
 # real-symlink tests in commit-guard.bats and evidence-stamp.bats skip. Those
 # paths have no Windows coverage from this job.

@@ -1135,7 +1135,9 @@ _other_analysis() {
     [[ "$output" == *"which is ahead of HEAD $HEAD_SHA (this checking tree is behind the analyzed commit)"* ]]
     [[ "$output" != *"rebase"* ]]
     local h
-    for h in 0123456789abcdef0123456789abcdef01234567 --help; do
+    # HEAD and a hex-named branch would resolve if they reached git; only a full id may.
+    git branch beef
+    for h in 0123456789abcdef0123456789abcdef01234567 --help HEAD beef; do
         _s13_st "$_D-shellcheck.txt" "$h" main
         _run
         [ "$status" -eq 0 ]
@@ -1149,6 +1151,24 @@ _other_analysis() {
     _run
     [ "$status" -eq 0 ]
     [[ "$output" != *"other/9-y"* ]]
+    [[ "$output" != *"#689"* ]]
+    # The first stamp of a kind wins, so only an unstamped header shows where reading stops.
+    _s13 "$_D-shellcheck.txt" '=== shellcheck (diff-scoped + untracked) ===' "date: $_D" 'baseline: 0000000' \
+        'analyzer: shellcheck 0.11.0' 'scope: 1 file(s)' '  tool.sh' 'shellcheck: exit=3' \
+        'branch: other/9-y' 'head: 0000000'
+    _run
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"#689"* ]]
+}
+
+@test "#689 a CRLF artifact's stamps read the same" {
+    _base689
+    local f="$DEVDOC_DIR/Issue-1/analysis/$_D-shellcheck.txt"
+    _s13_st "$_D-shellcheck.txt" "$HEAD_SHA" main
+    sed 's/$/\r/' "$f" > "$DEVAGENT_TMP/a"; mv "$DEVAGENT_TMP/a" "$f"
+    grep -q $'^branch: main\r$' "$f"
+    _run
+    [ "$status" -eq 0 ]
     [[ "$output" != *"#689"* ]]
 }
 

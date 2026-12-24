@@ -127,7 +127,8 @@ worktree_stamp() {
   WORKTREE_STAMP_WHY="git could not say which branch it is on"
   branch="$(worktree_head_branch "$dir")" || return 1
   WORKTREE_STAMP_WHY="git status failed in it"
-  changes="$(worktree_git "$dir" status --porcelain)" || return 1
+  # A plain status may rewrite the index, and another session may be committing in this tree.
+  changes="$(GIT_OPTIONAL_LOCKS=0 worktree_git "$dir" status --porcelain)" || return 1
   WORKTREE_STAMP_WHY=""
   if [ -n "$changes" ]; then dirty=yes; fi
   WORKTREE_STAMP="head: $head  dirty: $dirty

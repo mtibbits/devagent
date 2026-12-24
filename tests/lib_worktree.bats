@@ -523,6 +523,19 @@ branch: fix/1-x" ]
     [ -z "$WORKTREE_STAMP" ]
 }
 
+@test "#689 worktree_stamp: does not rewrite the measured tree's index" {
+    type worktree_stamp
+    local f="$SOURCE_DIR/stamped.txt" before
+    echo a > "$f"
+    git -C "$SOURCE_DIR" add stamped.txt
+    git -C "$SOURCE_DIR" commit -q -m stamped
+    touch -t 200101010000 "$f"              # stat-dirty: a plain git status refreshes the index
+    before="$(cksum < "$SOURCE_DIR/.git/index")"
+    worktree_stamp "$SOURCE_DIR"
+    [[ "$WORKTREE_STAMP" == *"  dirty: no"* ]]
+    [ "$(cksum < "$SOURCE_DIR/.git/index")" = "$before" ]
+}
+
 @test "#689 worktree_stamp: an exported GIT_DIR does not change the stamp" {
     type worktree_stamp
     git -C "$SOURCE_DIR" worktree add -q -b fix/1-x "$WT"
