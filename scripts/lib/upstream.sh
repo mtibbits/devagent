@@ -48,7 +48,7 @@ upstream_fetch() {
 # black-holed connection; under Git Bash it also ends a native gh.exe/jq.exe grandchild,
 # measured Issue-782). stdout and stderr pass through untouched; the rc is the command's.
 # Exit 124, or 137 after the KILL, means the bound expired. Needs timeout(1) on PATH;
-# callers check that first (upstream_branch_tip, ci_read).
+# callers check that first (upstream_branch_tip, ci_read, ship.sh, mergetoall.sh).
 bounded_call() {
     local secs="$1"; shift
     timeout -k 5 "$secs" "$@"

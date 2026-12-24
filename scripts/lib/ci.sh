@@ -115,8 +115,8 @@ _ci_unknown() { CI_LINE="CI UNKNOWN: $1: $2"; _CI_REASON="$2"; }
 # bounded by the <knob> seconds (_ci_secs, <default>). Sets _CALL_OUT (stdout),
 # _CALL_RC (its exit code; 127 when timeout(1) is not on PATH), _CALL_ERRS (its
 # non-blank stderr lines) and _CALL_ERR (a bare reason: `timed out after Ns`, the
-# last of those lines, else `<cmd> exited <rc>`). Never fails. Shared by _ci_fetch
-# and mergemr.sh's backend calls.
+# last of those lines, else `<cmd> exited <rc>`). Never fails. Shared by _ci_fetch,
+# mergemr.sh's backend calls and ship.sh's stacked-parent reads.
 _ci_call() {
   local knob="$1" def="$2" errf; shift 2
   _CALL_OUT=""; _CALL_RC=0; _CALL_ERRS=""; _CALL_ERR=""

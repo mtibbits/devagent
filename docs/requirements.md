@@ -433,7 +433,9 @@ tracker.
   `source_dir` with the branch checked out, the project's pre-push hooks check
   the branch being pushed, and opens the MR against the upstream or the fork,
   as a draft when the project or the issue asks, and, when permitted, commits
-  the issue's devDoc folder alone.
+  the issue's devDoc folder alone. Each push and code-backend call has a time
+  limit: an expired branch push or MR creation stops ship and says so, and the
+  latter says that the MR may exist.
   {refines: SR-1}
 - FR-41: devagent resolves each step's model from the per-issue marker, then
   a per-step override, then the step class's tier, then the default tier,
@@ -452,7 +454,8 @@ tracker.
   project's local all-PRs branch. When an MR is recorded and the project's
   CI gate is not off, it proceeds only on green CI, or on no checks after a
   grace period, and only when the local branch is the head CI checked; red
-  CI marks it stuck with the failing line.
+  CI marks it stuck with the failing line. Its optional push of that branch
+  has a time limit, and an expired push counts as a failed one: a warning.
   It does not close the PR. {refines: SR-1}
 - FR-44: The mergemr step merges the PR only when the project's merge gate
   is exactly `true` and only at the head preship verified, or at a head
