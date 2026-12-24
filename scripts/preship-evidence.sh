@@ -154,7 +154,7 @@
 #            since), ahead, outside HEAD's history, or not an object here: steps 15 and 16
 #            commit after step 13, and a rebase is the remedy for a conflict. Main path only.
 #   tree:, dirty:  recorded, never judged.
-# A failure here reaches step 17 through preship-preflight.sh, which marks the step [!].
+# preship-preflight.sh turns a failure here into a [!] on step 17.
 # Stated blind spots: the stamp is a claim the artifact makes; and an artifact with no stamp
 # line (an analyzer older than #689, or a clone running old plugin scripts) passes unseen.
 # #894 ONE SOURCE. The newest-artifact pick, the head:/dirty:/bats:/pytest: reads, the
