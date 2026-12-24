@@ -672,18 +672,22 @@ tracker.
   children unless forced. {refines: SR-7}
 - FR-79: devagent's redissue red-teams a capture draft at a triaged depth and
   writes a report with blocking, recommended and nit findings and a ship,
-  revise or split verdict, leaving the draft unchanged. {refines: SR-7}
+  revise or split verdict, stamped with a hash of the text it read, leaving
+  the draft unchanged. {refines: SR-7}
 - FR-80: devagent's file creates the tracker issue on the origin or the fork,
-  records its number and URL in the capture, asks first when the draft has no
-  red-team record, stops before any tracker write while the filing gate is
-  closed or while the capture has an operator question that is not done,
+  records its number and URL in the capture, stops before any tracker write
+  while the filing gate is closed, while the capture has an operator question
+  that is not done, or while the leak gate holds the draft (the tracker's
+  owner, a private name, a review of this very text; skipped for the plugin's
+  own disk folder),
   never files one capture twice, and, when permitted, commits the capture's
   folder alone. {refines: SR-7}
 - FR-81: devagent's one-pass capture command runs capture, scaffold,
   red-team, bounded revision and filing for one topic without asking in
   between. It halts before filing when a finding challenges the capture's
-  premise or blocking findings survive the last revision, never confirms past
-  a closed gate, and ends with a manifest of each capture's outcome.
+  premise or blocking findings survive the last revision, and when the leak
+  gate holds a capture, asking one question per run when the cause is the
+  denylist. It never confirms past a closed gate, and ends with a manifest of each capture's outcome.
   {refines: SR-7}
 - FR-82: A capture whose content has landed moves to the captures archive
   with a ledger line, and is never deleted. {refines: SR-7}
@@ -962,11 +966,12 @@ Partly delivered. A requirement here that is not built yet starts with
 - FR-127: devagent refreshes stale counts and golden files without asking
   only when an intended change explains the drift, and never refreshes an
   integrity pin by itself. {refines: SR-21}
-- FR-128: devagent posts tracker comments and issue-body edits only after a
-  leak gate (the permission gate, a private-name scan, a red-team record bound
+- FR-128: devagent posts tracker comments, issue-body edits and new issues
+  only after a leak gate (the permission gate, a private-name scan, a red-team record bound
   to the exact text, and the tracker's owner) that fails closed.
   Shipped in part: comments, through `scripts/post.sh` (#927), which no step
-  uses until #1331.
+  uses until #1331, and filings, through `scripts/capture/file.sh` (#968),
+  without the permission check, which the filing gate already is.
   {refines: SR-21}
 - FR-129: devagent files follow-up issues through the capture pipeline
   without filing one twice, and keeps the harvest's ledger in step.
@@ -1238,7 +1243,9 @@ From the design spec's permission gates and gates under trust:
   and `transition_issue` (every tracker
   transition). The spec also lists `cleanup_on_merge`, for a cleanup after
   sync, which no step performs. `/devagent:file` to a disk folder asks no
-  `push_mr`: nothing leaves the machine.
+  `push_mr`, and with the plugin's own disk backend runs no leak gate: nothing
+  leaves the machine, so
+  an issue published from there later was never checked at filing.
 - CON-10: `merge_mr` never prompts: devagent merges only when it is exactly
   `true`, so no answer at a terminal and no yes-flag can open it.
 - CON-11: `transition_issue = false` never prompts: devagent skips the

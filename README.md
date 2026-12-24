@@ -388,6 +388,35 @@ or put in a command line. `post-gate.sh hash <file>` prints the value a review
 record must carry. The full contract (the grammar, every cause token, the
 exits and the accepted residuals) is spec §9.1, "Leak gate".
 
+### Filing a capture
+
+`/devagent:file` and `/devagent:crrf` run the last three checks on a capture's
+draft before they create the issue (#968). A cause left standing refuses the
+filing with the `leak-held` code: nothing is created, and each cause prints its
+remedy. Every run appends its verdicts to `Captures/<slug>/gate.log`, and at a
+closed `push_mr` gate the printed plan lists the causes.
+
+- **The tracker's owner.** The check applies also when you run `/devagent:crrf` yourself.
+  A GitHub tracker your account owns passes; list any other owner in
+  `auto_post_owners`. GitLab and JIRA trackers need an `auto_post_owners` entry,
+  because devagent cannot ask those who the account is. On GitHub,
+  when `whoami` fails, the filing is refused unless the owner is listed.
+  A custom backend cannot be listed, so unattended filing there is not supported.
+- **The private-names denylist.** `~/.config/denylist.txt` by default,
+  one name per line. With no denylist, `/devagent:crrf` cannot file, and
+  `/devagent:file` needs `--yes`; an empty denylist blocks even `--yes`.
+  A placeholder entry is enough if you have no name to hold back.
+- **The review.** `/devagent:redissue` stamps `redteam.md` with a hash of the
+  draft it read, and an edit after that needs a new run (the epic's URL on the
+  `Parent epic:` line is the one exception). A `redteam.md`
+  written before this change needs a fresh `/devagent:redissue`.
+- **What `--yes` overrides.** A missing, stale or Blocking review, an owner that
+  is not yours, and a machine with no denylist. Every other cause is final, and
+  under a trust policy every cause is final.
+- **Disk projects.** A capture filed to the plugin's own disk folder skips the
+  leak gate, because nothing leaves the machine. So
+  an issue published from there later was never checked at filing.
+
 ## Trust policy
 
 On a shared queue, a trust policy (`policy.toml`, #711) names the trusted

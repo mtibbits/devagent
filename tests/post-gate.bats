@@ -1135,3 +1135,45 @@ _has() { grep -qF -- "$1" || { echo "missing: $1" >&2; return 1; }; }
   local cl; cl="$(changelog_text "$PLUGIN_ROOT")"
   [ "$(grep -cE '^- \*\*Added: .*\(#966\)\.\*\*' <<<"$cl")" -eq 1 ]
 }
+
+@test "docs: README and the changelog state the filing rules (#968)" {
+  local f flat t
+  local claims=(
+    'also when you run `/devagent:crrf` yourself'
+    'GitLab and JIRA trackers need an `auto_post_owners` entry'
+    'under a trust policy every cause is final'
+    'With no denylist, `/devagent:crrf` cannot file'
+    'an empty denylist blocks even `--yes`'
+    '`~/.config/denylist.txt`'
+    'one name per line'
+    'A placeholder entry is enough'
+    'when `whoami` fails, the filing is refused unless the owner is listed'
+    'A custom backend cannot be listed, so unattended filing there is not supported'
+    'written before this change needs a fresh `/devagent:redissue`'
+    'an issue published from there later was never checked at filing'
+  )
+  for f in "$PLUGIN_ROOT/README.md" "$PLUGIN_ROOT/changelog.d/968.md"; do
+    flat="$(_flat < "$f")"
+    for t in "${claims[@]}"; do
+      _has "$t" <<<"$flat" || { echo "in $f" >&2; false; }
+    done
+  done
+  # the spec and the gate list say what the disk exemption costs.
+  for f in "$SPEC" "$PLUGIN_ROOT/docs/requirements.md"; do
+    flat="$(_flat < "$f")"
+    _has 'an issue published from there later was never checked at filing' <<<"$flat" || { echo "in $f" >&2; false; }
+  done
+}
+
+@test "docs: what moved out of #968 is promised by the issue that has it" {
+  local flat
+  flat="$(_flat < "$SPEC")"
+  _has '#1356 registers it as the action of the operator'"'"'s `rerecord` answer' <<<"$flat"
+  _has '(#1356 changes this row)' <<<"$flat"
+  _has "(#1357's \`doctor\` may run both)" <<<"$flat"
+  grep -qF '#1356 changes its row' "$PLUGIN_ROOT/scripts/post.sh"
+  grep -qF '#1356 registers `rerecord`' "$PLUGIN_ROOT/scripts/lib/question-actions.sh"
+  # no pointer to #968 for either piece is left.
+  run grep -nE '#968( registers| changes|.s .doctor)|doctor. \(#968\)' "$SPEC" "$PLUGIN_ROOT/scripts/post.sh" "$PLUGIN_ROOT/scripts/lib/question-actions.sh"
+  [ "$status" -eq 1 ] || { echo "$output" >&2; false; }
+}

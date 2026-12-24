@@ -55,10 +55,12 @@ backend.
 ```
 
 `capture` drafts the idea under your devdoc's `Captures/<slug>/` directory
-and prints the slug; optionally red-team the draft with `/devagent:redissue`,
-then `file <slug>` turns it into a real tracker issue. Note: `file` is gated
-by `permissions.push_mr`, which ships `false` — it prints its plan and stops
-until you confirm (and it asks again if the capture was never red-teamed).
+and prints the slug; red-team the draft with `/devagent:redissue`, then
+`file <slug>` turns it into a real tracker issue. Note: `file` is gated by
+`permissions.push_mr`, which ships `false`: it prints its plan and stops until
+you confirm. It also runs a leak gate, which holds a capture that was never
+red-teamed, a tracker you do not own, or a machine with no private-names list,
+and says how to clear each one (README, "Filing a capture").
 Say which project the idea is for. The capture and file scripts take their
 settings from environment variables rather than reading `config.toml`
 themselves — the devdoc directory, the project, the tracker repo, and the

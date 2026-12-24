@@ -1196,5 +1196,5 @@ _question_grant_perform() {
   ( log_append "$d" grant "$value (question $nn)" ) || return 1
 }
 
-# Production tags. #968 registers `rerecord` here.
+# Production tags. #1356 registers `rerecord` here.
 question_action_register grant _question_grant_check _question_grant_perform recheck
