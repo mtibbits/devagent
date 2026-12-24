@@ -134,7 +134,8 @@ KILLS_FAIL=(DEVAGENT_RUNS_TEST_SEAMS=1 DEVAGENT_RUNS_KILL_FAILS=1 DEVAGENT_RUNS_
   local -a scrub=()
   cp "$PLUGIN_ROOT/tests/fixtures/watchdog/leftover.bats.txt" "$BATS_TEST_TMPDIR/x.bats"
   while IFS= read -r v; do scrub+=(-u "$v"); done < <(compgen -e | grep '^BATS_')
-  wrapped env "${scrub[@]}" "FAMILY_DIR=$F" HOLD=1 bats --tap "$BATS_TEST_TMPDIR/x.bats"
+  # by path, as wrapped_bats in long-run-contain.bats does
+  wrapped env "${scrub[@]}" "FAMILY_DIR=$F" HOLD=1 "$BATS_ROOT/bin/bats" --tap "$BATS_TEST_TMPDIR/x.bats"
   wait_for test -e "$F/up"
   _stalled 9 implement
   alive leaf

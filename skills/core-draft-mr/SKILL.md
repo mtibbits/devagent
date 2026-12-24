@@ -35,12 +35,32 @@ re-typed.
     attributions, not findings.
   - Resolved `mr_template.md` (per spec §12 registry: project paths →
     `<devdoc>/templates/` → plugin default).
-- Writes: `<issue-dir>/mr.md`.
+  - This step's answered question records, through `answer-for-step.sh`.
+- Writes: `<issue-dir>/mr.md`; on `rewrite`, `<issue-dir>/mr-replaced.md`, a
+  copy of the body that was there.
 
 ## Checklist
 
+Settle both questions before you write: find the open analyzer findings, look
+for a body in `mr.md`, and write nothing until both are settled. The questions,
+their options and what each answer does are in `commands/draftmr.md`,
+`## Questions`; the calls are in `skills/next/references/operator-questions.md`.
+First run
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer-for-step.sh" <project> <issue> draftmr --blocking`.
+Exit 1 or 2 is a Stop (`## Halt and ask if`). A line is an answer to act on.
+"Open analyzer findings" comes first, then "mr.md has content"; the first
+answer is found again in its record after the second one. An answered record
+created since the log's last `revise:` entry still stands on the same evidence
+("Answers that stand" in the reference); a stop does not stand, and `keep`
+stands only under the same `Note:` line and while `claims-check.sh` exits 0.
+A run with no `$NOTE` takes the note from the `Note:` line of this step's newest finished
+record created since that `revise:` entry; with no `Note:` line there, there is
+no note, and older records are not read. Log the acted-on entry when the answer
+is applied, before `mr.md` is written. No answer lets this step claim something
+untrue.
+
 1. **Resolve template.** Walk the §12 artifact registry to find
-   `mr_template.md`. Halt if unresolvable.
+   `mr_template.md`. It is a Stop if it resolves from no layer.
 2. **Fill Summary section.** One paragraph: what changed **and why now**
    (the template's Summary is literally "What changed and why?"), from
    the issue's problem statement + the actualWork's outcome + any
@@ -168,19 +188,24 @@ re-typed.
 
 ## Halt and ask if
 
-- `mr_template.md` cannot be resolved from any registry layer.
-- `actualWork.md` is missing — operator must run document first.
-- Any `analysis/*.txt` reports unaddressed findings — surface them
-  before filing the MR. (The analyze step is N/A when its step is
-  absent from the issue's checklist, e.g. docs-only, or when step 13
-  is marked `[-]` — the `analyze = "none"` self-skip, #55 — then there
+- Stop: `mr_template.md` resolves from no registry layer. Stop as
+  operator-questions.md says.
+- Stop: an item stops on a script's exit, after the remedy that a stamper
+  refusal prints has been tried; its stderr is the reason. Stop as
+  operator-questions.md says.
+- Ask: a step-13 artifact reports a finding that nobody addressed ("Open
+  analyzer findings", `commands/draftmr.md`). (The analyze step is N/A when
+  its step is absent from the issue's checklist, e.g. docs-only, or when step
+  13 is marked `[-]` — the `analyze = "none"` self-skip, #55 — then there
   is no `analysis/` and that is expected, not a halt.)
-- `<issue-dir>/mr.md` already exists with substantive content —
-  ask whether to overwrite, append a revision section, or abort.
+- Ask: `<issue-dir>/mr.md` already holds a body, in the first revision block
+  ("mr.md has content", `commands/draftmr.md`).
 
 ## Skipping policy
 
-Never auto-skip. Filing an MR with no body is bad-faith. If the issue
+Never auto-skip. Filing an MR with no body is bad-faith. This step does not
+ask to be skipped, in either mode: it runs. The operator skips it by saying so
+in the note; then mark it `[-]` and log the note. If the issue
 is docs-only and the template is overkill, surface "trivial change;
 fill template stub only?" rather than skipping outright.
 
@@ -189,6 +214,9 @@ fill template stub only?" rather than skipping outright.
 ```bash
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" "$ISSUE_DIR" draftmr "mr.md drafted from mr_template.md (template source: $TEMPLATE_PATH); note: $NOTE"
 ```
+
+After `keep` nothing was drafted: the text is
+`mr.md kept (question <NN>), Evidence block renewed; note: $NOTE`.
 
 ## Templates referenced
 

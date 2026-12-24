@@ -199,7 +199,7 @@ devAgent/
 │   │   wbs-estimate.sh (#754; lib/wbs-estimate.py) — the step-7 copy onto the WBS leaf (§13.8), ...
 │   ├── analyze-static.sh    # wraps existing static_analysis_diff.py
 │   ├── analyze-sanitizers.sh
-│   ├── redraft.sh           # #929: improve's re-draft, --save, --saved, --adopt; --save-replaced, --blob (§5.2)
+│   ├── redraft.sh           # #929: improve's re-draft, --save, --saved, --adopt; --save-replaced, --blob, each with --file (§5.2)
 │   ├── review-wave.sh       # #669: review and redmr as one wave: mode, next, wait, pass, reopen (§5.2)
 │   └── checklist-{init,advance,mark,log,round,stuck,unstuck}.sh
 ├── templates/               # plugin-shipped default artifacts
@@ -1478,7 +1478,11 @@ or a re-check of the last recorded run when one is recorded). `--save-replaced`
 and `--blob` (#1339) serve draft's question about an existing plan, whatever step
 is current: the first copies the plan to `analysis/<date>-imPlan-replaced.md` (or
 the first free `-replaced-2.md`, `-3`; a byte-identical copy is reused) and prints
-the path, the second prints `imPlan.md blob <hash>` and writes nothing. The loops' files carry `-run<N>`
+the path, the second prints `imPlan.md blob <hash>` and writes nothing. With
+`--file mr.md` or `--file lessonsLearned.md` (#1340) both act on that file of
+the issue directory, for draftmr's and lessonslearned's questions: the copy goes
+beside the file, as `mr-replaced.md` or the first free `mr-replaced-2.md`, and
+the second prints `<name> blob <hash>`. The loops' files carry `-run<N>`
 in their names (`improve-run<N>.md`, `imPlan-run<N>.md`, `review-run<N>.md`,
 `redmr-run<N>.md`); a legacy `-r<N>` file is ignored by all three loops,
 because nothing recorded a round for it and reading it as one would count a
@@ -4554,8 +4558,9 @@ script's failure is a Stop, and so is an ask that `hold.sh` refuses, except
 `revise:` entry: an answer to the same condition on the same evidence stands,
 except `stop` and `retry`, which cover one stop or one attempt. A step does
 not ask to be skipped. The steps draft, prune, tighten, implement and quality
-follow this; #1340 converts the closeout steps, and `tests/halt-entries.bats`
-lists every file not converted yet. The calls and the evidence rule are in
+(#1339), and document, draftmr, impact and lessonslearned (#1340), follow this;
+`tests/halt-entries.bats` lists every file not converted yet. The calls and the
+evidence rule are in
 `skills/next/references/operator-questions.md`.
 
 **The helper's contract.** Callers branch on `hold.sh`'s exit, so it is fixed

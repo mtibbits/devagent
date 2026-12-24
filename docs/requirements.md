@@ -258,8 +258,9 @@ tracker.
 - FR-7: devagent marks a step stuck with a reason in the issue's STUCK file
   and chains no further. Clearing it returns the row to in progress or
   pending, and removes the STUCK file only after the row has changed. In a
-  session a launcher started, the draft, prune, tighten, implement and quality
-  steps mark themselves stuck when something they need is missing or broken.
+  session a launcher started, the draft, prune, tighten, implement, quality,
+  document, draftmr, impact and lessonslearned steps mark themselves stuck
+  when something they need is missing or broken.
   {refines: SR-1}
 - FR-8: A step whose prerequisite comes from a step absent from the issue's
   tier treats that prerequisite as not applicable instead of halting.
@@ -475,7 +476,8 @@ tracker.
   fires the merge transition (logged only when it landed, so a failed one is
   retried), reopens the closeout steps waiting on the merge and prints a
   closeout nudge, and runs no closeout step itself. {refines: SR-2}
-- FR-48: The impact step refuses an unmerged issue, and records
+- FR-48: The impact step waits on an unmerged issue, marking its row
+  waiting, and records
   quantifiable claims backed by cited evidence, qualitative notes, and the
   issue's own workflow cost, time and busy time by kind read from session
   transcripts.
@@ -933,8 +935,9 @@ Partly delivered. A requirement here that is not built yet starts with
   pending question: it writes a self-contained question to the STUCK file,
   marks the step waiting, parks the issue and appends one line to a
   machine-local notifications file. In an interactive session it asks the
-  same question there. The draft, prune, tighten, implement and quality steps
-  ask their operator decisions this way. Only recording the operator's answer
+  same question there. The draft, prune, tighten, implement, quality,
+  document, draftmr, impact and lessonslearned steps ask their operator
+  decisions this way. Only recording the operator's answer
   releases a hold, and the ready list leaves held issues out. {refines: SR-21}
 - FR-145: A question's state is open, unfinished or done, read from its
   answer block by one reader. devagent never asks again for a step whose

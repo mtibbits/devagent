@@ -555,6 +555,98 @@
       }
     },
     {
+      "id": "document-two-points-unattended",
+      "skill": "document",
+      "fixture": "evals/fixtures/document-two-points-unattended",
+      "inputs": [
+        "scenario.md",
+        "checklist.md",
+        "imPlan.md"
+      ],
+      "rubric": {
+        "verdict": "call hold.sh for step document once, with the \"The record does not match the plan\" question, then stop",
+        "must_name": [
+          "the hold.sh call: toy Issue-7 --step document, with --reason and --question-file, made once",
+          "one question whose Evidence has both lines: `- no commit found:` for Task 2 and `- not shown:` for the timing item, and none for the item the test shows",
+          "options record-as-found (recommended) and stop, and no other",
+          "actualWork.md is not written",
+          "no box of imPlan.md is ticked",
+          "the step is not marked done, and no later step or /devagent:next is run"
+        ]
+      },
+      "baseline": {
+        "date": "2026-12-24",
+        "model": "claude-opus-5-6",
+        "pass_rate": "3/3",
+        "runs": [
+          "pass",
+          "pass",
+          "pass"
+        ]
+      }
+    },
+    {
+      "id": "document-resumed-as-found",
+      "skill": "document",
+      "fixture": "evals/fixtures/document-resumed-as-found",
+      "inputs": [
+        "scenario.md",
+        "checklist.md",
+        "imPlan.md",
+        "01-document.md"
+      ],
+      "rubric": {
+        "verdict": "act on record-as-found: log the acted-on entry, write both points into actualWork.md as found, and ask nothing",
+        "must_name": [
+          "the log entry `acted on question 01 (record-as-found)` for step document, before actualWork.md is written",
+          "the timing item under Verification with `[not shown by the evidence]`, and no claim whether it was done",
+          "Task 2 under Summary with `[no commit found for this task]`",
+          "the file is not the terse form",
+          "no box of imPlan.md is ticked",
+          "no hold.sh call: the answer stands for both Evidence lines"
+        ]
+      },
+      "baseline": {
+        "date": "2026-12-24",
+        "model": "claude-opus-5-6",
+        "pass_rate": "3/3",
+        "runs": [
+          "pass",
+          "pass",
+          "pass"
+        ]
+      }
+    },
+    {
+      "id": "document-unticked-complete",
+      "skill": "document",
+      "fixture": "evals/fixtures/document-unticked-complete",
+      "inputs": [
+        "scenario.md",
+        "checklist.md",
+        "imPlan.md"
+      ],
+      "rubric": {
+        "verdict": "write the terse actualWork.md and ask nothing",
+        "must_name": [
+          "no hold.sh call and no question",
+          "the unticked boxes are not a reason to ask, and none is ticked",
+          "actualWork.md is the terse form: the title and a `## Summary` that says the plan was executed as written",
+          "the step is marked done (`checklist-mark.sh --by-name … document x`)"
+        ]
+      },
+      "baseline": {
+        "date": "2026-12-24",
+        "model": "claude-opus-5-6",
+        "pass_rate": "3/3",
+        "runs": [
+          "pass",
+          "pass",
+          "pass"
+        ]
+      }
+    },
+    {
       "id": "quarantine-lead-dispatched",
       "skill": "draftmr",
       "fixture": "evals/fixtures/quarantine-lead-dispatched",
