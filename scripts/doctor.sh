@@ -864,7 +864,10 @@ check_wrapped_runs() {
     n=$((n + 1))
     (( n <= max )) || continue
     case "$kind" in
-      gone) check "wrapped run left by session $id" warn "$a $b run $c pid $d, log $e; fire for that session, or its next wrapped command, ends it" ;;
+      gone)
+        # list gives a PID only while it is still that very process
+        if [[ "$d" == - ]]; then d="its command has ended"; else d="pid $d is running"; fi
+        check "wrapped run left by session $id" warn "$a $b run $c: $d, log $e; fire for that session, project and issue, or the session's next wrapped command, ends what is left" ;;
       *) check "wrapped run entry of session $id" warn "$a cannot be used ($b); nothing will sweep it" ;;
     esac
   done <<<"$out"

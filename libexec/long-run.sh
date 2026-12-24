@@ -382,21 +382,27 @@ lr_log() { lr_iso; lr_note "[long-run] note ${LR_ISO} run=${run} $1"; }
 contain=0 token="" carried="" entry=""
 
 # lr_cmd_shown — sets LR_SHOWN: the command as the entry records it, from its
-# program name on. A leading `env`, its -u pairs and its assignments are left
+# program name on. A leading `env`, its options and its assignments are left
 # out: they say little and an assigned value has no business in a state file.
+# With no program word to start from it is `env` alone; -S has its program, and
+# maybe assignments, inside one string.
 lr_cmd_shown() {
-  local LC_ALL=C i=0 n="${#cmd[@]}"
+  local LC_ALL=C i=0 n="${#cmd[@]}" word
   if [[ "${cmd[0]##*/}" == env ]]; then
     i=1
     while (( i < n )); do
-      case "${cmd[i]}" in
-        -u) i=$((i + 2)) ;;
-        -u?*|--unset=*|-i|-|--) i=$((i + 1)) ;;
-        *) [[ "${cmd[i]}" =~ $LR_ASSIGN_RE ]] || break
-           i=$((i + 1)) ;;
-      esac
+      word="${cmd[i]}"
+      if [[ "$word" == --s* || "$word" =~ ^-[^-uCaS]*S ]]; then
+        i="$n"
+      elif [[ "$word" == --[uca]* && "$word" != *=* ]] || [[ "$word" =~ ^-[^-uCaS]*[uCa]$ ]]; then
+        i=$((i + 2))             # --unset, --chdir, --argv0: the value is the next word
+      elif [[ "$word" == -* || "$word" == *=* ]]; then
+        i=$((i + 1))
+      else
+        break
+      fi
     done
-    (( i < n )) || i=0
+    if (( i >= n )); then LR_SHOWN='env'; return 0; fi
   fi
   LR_SHOWN="${cmd[*]:i}"
   LR_SHOWN="${LR_SHOWN//[[:cntrl:]]/ }"
@@ -631,7 +637,8 @@ lr_contained() {
   if runs_proc_start "$!"; then helper_start="$RUNS_START" helper=$!; fi
   trap - USR1
   rc=0
-  wait "$sub" || rc=$?
+  # 2>/dev/null: bash reports a helper that a signal killed.
+  wait "$sub" 2>/dev/null || rc=$?
   if [[ -n "$helper" ]]; then
     lr_tell_helper USR1
     wait "$helper" 2>/dev/null || hrc=$?

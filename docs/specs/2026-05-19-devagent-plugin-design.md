@@ -2956,7 +2956,7 @@ state/watchdog/
 ├── <id>/wrap.<run>           empty; mtime = that wrapped run's last output
 ├── <id>/wrap.<run>.window    one line, <seconds>; only while a --silent run lives
 ├── <id>/run.<run>            the registry entry of a contained run (#973); while it, or anything it left, may live
-├── <id>/left.<run>           what a run's clean-up ended; the wrapper logs it and removes it
+├── <id>/left.<run>           what a run's clean-up ended; the wrapper logs it and removes it (after a killed wrapper it stays until the directory is pruned)
 └── logs/
     ├── <id>.<run>.log        a --merge run: both streams, in the command's order
     ├── <id>.<run>.out.log    a two-stream run: stdout …
@@ -3145,15 +3145,17 @@ names below are in `tests/long-run-contain.bats` unless another file is named.
   wrapper_pid=<pid>
   wrapper_start=<field 22 of its /proc stat>
   log=<path>                      (0-2 lines)
-  cmd=<command>                   from the program name on, without a leading env, its -u pairs and assignments
+  cmd=<command>                   from the program name on, without a leading env, its options and assignments; `env` alone for `env -S`
   run_pid=<pid>                   (these two once the command starts)
   run_start=<start>
   ```
 
 - *Identity.* `scripts/lib/_longrun_sweep.py` signals a process only when its
   `/proc/<pid>/environ` lists the token of a valid entry, and reads that again
-  just before each signal. A PID alone is never enough. An entry that breaks its
-  form is not used, and names itself in `fire` and `doctor`.
+  just before each signal. A PID alone is never enough. A process that cannot be
+  looked at is not signalled, and a wrapper that cannot be is taken to be alive. An
+  entry that breaks its form is not used, and names itself in `fire` and `doctor`
+  (`tests/test_longrun_sweep.py`, `tests/longrun-sweep.bats`).
 - *When it is cleaned up.* TERM, then KILL for what is left:
 
   | Event | Who ends the processes | Grace, bound |
@@ -3174,7 +3176,8 @@ names below are in `tests/long-run-contain.bats` unless another file is named.
   survived`, `left behind: <ended|survived> pid=<pid> comm=<name>` (at most 20,
   then `left behind: <n> more`), `left behind: the entry is kept (exit <c>)`.
 - *Doctor* lists, as warnings, entries whose wrapper is gone and entries it cannot
-  use. It ends and removes nothing.
+  use. It gives a PID only while that very process is running. It ends and removes
+  nothing.
 
 What Claude Code does to a running command, measured on Linux with `claude -p`
 2.1.357, 2026-12-23:
@@ -3197,13 +3200,17 @@ Not reached, so still possible leftovers:
 - another user's process, one started through a service manager or by a process
   outside the run, and a per-user daemon that some other command started first.
   A per-user daemon that the run itself starts first is ended with it;
+- a process whose main thread has exited while its other threads run on: the scan
+  takes it for ended;
 - a wrapper that starts a run in the instant of a sweep.
 
 Side effects to know: a leftover that lists no token and holds the output keeps
 the wrapper waiting, as before. A nested wrapper has no helper, so a leftover
 holding its streams keeps it, and the outer run, waiting until `fire`. An
 unattended suite stopped by TERM gets 250 ms to tidy up, so it can leave its temp
-directory. The token differs per run, so a cache keyed on the whole environment
+directory. The sweep reads `/proc/<pid>/environ` of each process of the user, with no
+time limit: one that is stuck so that the read blocks holds a wrapped command at its
+start or end, and `fire` before it writes STUCK. The token differs per run, so a cache keyed on the whole environment
 misses. A process that KILL does not end is tried again before each later
 wrapped command of its session, up to 6 s each time. WSL runs behind a Windows session (#974) and native Windows (#975) are
 not contained.
@@ -3533,7 +3540,10 @@ in STUCK only. Tests: `tests/watchdog-sweep.bats`.
 
 **The launcher's part.** A launcher that wants the commands a session wraps itself
 swept exports both `DEVAGENT_ACTIVE_PROJECT` and `DEVAGENT_ACTIVE_ISSUE` to it;
-without them only `run-suite.sh`'s captures are registered. Run `fire` once after each kill, after the process is
+without them only `run-suite.sh`'s captures are registered. A contained run leads its
+own session and process group, so killing the session's group no longer ends it.
+After such a kill only `fire` for the same session, project and issue does, or that
+session's next wrapped command. Run `fire` once after each kill, after the process is
 gone, and act on its `stuck` line as the table above says. The exit code is the
 authority, not the line: after 1, 5 or 9-11 the line may or may not have been
 written, and exits 2 and 3 write none. After any `fire` that does not exit 0,

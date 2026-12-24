@@ -47,9 +47,9 @@
 # logs the kill in ## Log instead. --transcript is required. On Linux it first ends
 # the runs that the session registered for this issue (#973, "The sweep" there) and
 # names each in STUCK. It takes about 40 s at worst (the sweep, the settle, the
-# question and notify locks, the rename retries); a launcher allows it at least 60 s. On every exit but 2, stdout is one line: the
-# line's detail. The order, the formats and the run time are in spec §7.3, "The
-# kill record (#972)".
+# question and notify locks, the rename retries); a launcher allows it at least
+# 60 s. On every exit but 2, stdout is one line: the line's detail. The order,
+# the formats and the run time are in spec §7.3, "The kill record (#972)".
 #
 # fire exits:
 #   0   recorded: STUCK written, or this session's own STUCK kept (re-run); line appended

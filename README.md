@@ -345,14 +345,14 @@ bash scripts/watchdog.sh fire <project> <issue> --transcript <path> --reason <te
 
 which marks the killed step `[!]` with a `Kind: watchdog` STUCK (naming the
 session, what it was waiting on, the wrapped runs it ended and any leftovers it
-did not remove), appends one `stuck` line to the notifications file and prints that line's detail. Exit
-0 means it recorded the kill; 4 that it did but a process survived the sweep, or
-the sweep failed; 5 means there was nothing to write (another STUCK,
-or no row to mark), 9-11 that the trust or quarantine guard refused, 1 and 3
-that a step failed (each still attempts the line), and 2 a wrong call. A
-Windows launcher passes a multi-line reason with `--reason-file`. The operator
-clears the STUCK with `/devagent:unstuck`; the launcher never does. The exit
-table, the order and the formats are in spec §7.3, "The kill record (#972)".
+did not remove), appends one `stuck` line to the notifications file and prints
+that line's detail. Exit 0 means it recorded the kill; 4 that it did but a
+process survived the sweep, or the sweep failed; 5 means there was nothing to
+write (another STUCK, or no row to mark), 9-11 that the trust or quarantine guard
+refused, 1 and 3 that a step failed (each still attempts the line), and 2 a wrong
+call. A Windows launcher passes a multi-line reason with `--reason-file`. The
+operator clears the STUCK with `/devagent:unstuck`; the launcher never does. The
+exit table, the order and the formats are in spec §7.3, "The kill record (#972)".
 
 ## Posting to a tracker: the leak gate
 

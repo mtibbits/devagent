@@ -388,6 +388,10 @@ catches_term() {
   run sweeper prunable "$SD" "$WD/7c9e6679-7425-40de-944b-e07fc1f90ae7"
   [ "$output" = 1 ]
   alive child run
+  # its PID is another process's by now: it is not named
+  entry "run_pid=$FAMILY_PID" "run_start=$((RUNS_START + 1))"
+  run sweeper list "$WD"
+  [ "$output" = "gone"$'\t'"$ID"$'\t'p$'\t'Issue-1$'\t'"$RUN"$'\t'-$'\t'"$WD/logs/x.log" ]
   # a live wrapper's entry is not listed; an invalid one is, and blocks no prune
   live_wrapper
   entry "wrapper_pid=$LIVE_PID" "wrapper_start=$LIVE_START"

@@ -227,6 +227,22 @@ PROBE='read -r _ _ _ _ _ sid _ < "/proc/$$/stat"; echo "$$"; echo "$sid"; echo "
   [[ "$output" != *s3cret* ]]
 }
 
+@test "cmd: whatever options env is given, no assigned value reaches the entry" {
+  local -a opts=() rows=(--chdir=/tmp '--chdir /tmp' '-C /tmp' --ignore-environment '-iu FOO' '-iC /tmp' '--unset FOO' a.b=1)
+  local row
+  for row in "${rows[@]}"; do
+    read -r -a opts <<<"$row"
+    run --separate-stderr catt bash "$L" --merge -- env "${opts[@]}" "PATH=$PATH" API_KEY=s3cret bash -c 'cat "$1"/run.*' _ "$SD"
+    [ "$status" -eq 0 ] || { echo "$row: rc $status" >&2; false; }
+    [[ "$output" == *$'\ncmd=bash -c cat '* && "$output" != *s3cret* ]] || { echo "$row: $output" >&2; false; }
+  done
+  run --separate-stderr catt bash "$L" --merge -- env -S "API_KEY=s3cret cat $SD/run.*"
+  [[ "$output" != *s3cret* ]]
+  run --separate-stderr catt bash "$L" --merge -- env -S "API_KEY=s3cret bash -c 'cat $SD/run.*'"
+  [ "$status" -eq 0 ]
+  [[ $'\n'"$output"$'\n' == *$'\ncmd=env\n'* && "$output" != *s3cret* ]] || { echo "$output" >&2; false; }
+}
+
 # ---------------------------------------------------------------- Left behind
 
 @test "left behind: a grandchild holding stdout and stderr and one in its own session are ended; the wrapper returns the run's bytes and code 0; no entry remains" {
@@ -287,6 +303,28 @@ PROBE='read -r _ _ _ _ _ sid _ < "/proc/$$/stat"; echo "$$"; echo "$sid"; echo "
   no_entry
   noted 'left behind: ended pid=[0-9]+ comm=sleep'
   [[ "$(last_line)" == *" rc=143" ]]
+}
+
+# tree <pid> — it and its live descendants, one PID a line.
+tree() {
+  local p
+  echo "$1"
+  for p in $(ps -o pid= --ppid "$1"); do tree "$p"; done
+}
+
+@test "terminated: TERM to every process of the live tree at once, as Claude Code stops one, leaves nothing" {
+  start_family child orphan own ignore
+  alive run child orphan own ignore
+  local -a all
+  mapfile -t all < <(tree "$BG_PID")
+  [[ " ${all[*]} " == *" $(cat "$F/run.pid") "* ]]
+  [[ " ${all[*]} " != *" $(cat "$F/orphan.pid") "* ]]     # the one that is never told
+  kill -s TERM "${all[@]}"
+  bg_rc
+  [ "$RC" -eq 143 ]
+  ended run child orphan own ignore
+  no_entry
+  [ ! -s "$TMP/bg.err" ] || { cat "$TMP/bg.err" >&2; false; }
 }
 
 @test "terminated: HUP exits 129" {
@@ -499,6 +537,20 @@ wrapped_bats() {
     no_entry
   done
   F="$base"
+}
+
+@test "helper: one that is killed leaves the wrapper's stderr empty, and the run's leftovers are still ended" {
+  start_family child
+  local helper
+  helper="$(pgrep -P "$BG_PID" -f '_longrun_sweep\.py watch')"
+  alive child run
+  kill -KILL "$helper"
+  touch "$F/go"
+  bg_rc
+  [ "$RC" -eq 0 ]
+  ended child run
+  no_entry
+  [ ! -s "$TMP/bg.err" ] || { cat "$TMP/bg.err" >&2; false; }
 }
 
 @test "helper: a short run starts one sweeper" {

@@ -664,10 +664,14 @@ seed_wrapped_run() {
   runs_live "$CARRIER" "$RUNS_START" || { echo "the carrier is gone" >&2; return 1; }
   kill -KILL "$CARRIER"
   [ "$status" -eq "$before" ]
-  [[ "$output" == *"wrapped run left by session 0f8fad5b-d9cb-469f-a165-70867728950e"*"volk Issue-7 run 1700000000-42 pid $CARRIER, log $DA_HOME/x.log; fire for that session, or its next wrapped command, ends it"* ]]
+  [[ "$output" == *"wrapped run left by session 0f8fad5b-d9cb-469f-a165-70867728950e"*"volk Issue-7 run 1700000000-42: pid $CARRIER is running, log $DA_HOME/x.log; fire for that session, project and issue, or the session's next wrapped command, ends what is left"* ]]
   [[ "$output" == *"run.1700000001-43 cannot be used ("*"); nothing will sweep it"* ]]
   [[ "$output" != *secret-looking* ]]
   [ -e "$RUN_DIR/run.1700000000-42" ] && [ -e "$RUN_DIR/run.1700000001-43" ]
+  # the command has ended: no PID is named, since it may be another process's
+  wait "$CARRIER" 2>/dev/null || true
+  run "$PLUGIN_ROOT/scripts/doctor.sh" volk
+  [[ "$output" == *"run 1700000000-42: its command has ended, log "* ]]
 }
 
 @test "doctor prints no wrapped-run row when there is no entry (#973)" {

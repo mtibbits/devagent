@@ -107,11 +107,11 @@ class Entry:
         self.logs = logs
 
     def wrapper_live(self) -> bool:
-        return self.boot == boot_id() and is_live(*self.wrapper)
+        return boot_id() in ("", self.boot) and may_live(*self.wrapper)
 
     def process_live(self) -> bool:
-        return (self.process is not None and self.boot == boot_id()
-                and is_live(*self.process))
+        return (self.process is not None and boot_id() in ("", self.boot)
+                and may_live(*self.process))
 
     def remove(self) -> None:
         try:
@@ -193,32 +193,44 @@ def read_dir(directory: str) -> tuple:
 # ---------------------------------------------------------------- processes
 
 _boot = None
+UNREADABLE = (-1, "?", 0)      # stat_of: there, or not; its start matches nothing
 
 
 def boot_id() -> str:
+    """This boot's id, "" when it cannot be read."""
     global _boot
     if _boot is None:
         try:
             with open("/proc/sys/kernel/random/boot_id", encoding="ascii") as f:
                 _boot = f.read().strip()
         except OSError:
-            _boot = "-"        # matches no entry: nothing is live
+            _boot = ""
     return _boot
 
 
 def stat_of(pid: int):
-    """(start time, state, parent) of a process, or None when it is gone."""
+    """(start time, state, parent) of a process, None when it is gone, or
+    UNREADABLE when that cannot be told."""
     try:
         with open("/proc/%d/stat" % pid, "rb") as f:
             rest = f.read().rpartition(b") ")[2].split()
         return int(rest[19]), rest[0].decode("ascii"), int(rest[1])
-    except (OSError, IndexError, ValueError):
+    except (FileNotFoundError, ProcessLookupError):
         return None
+    except (OSError, IndexError, ValueError):
+        return UNREADABLE
 
 
 def is_live(pid: int, start: int) -> bool:
+    """Known to be that very process, and running."""
     st = stat_of(pid)
     return st is not None and st[0] == start and st[1] not in "ZX"
+
+
+def may_live(pid: int, start: int) -> bool:
+    """Not known to be gone. For every question whose "gone" starts a sweep or
+    closes an entry; is_live is for the signal itself."""
+    return stat_of(pid) is UNREADABLE or is_live(pid, start)
 
 
 def comm_of(pid: int) -> str:
@@ -254,6 +266,8 @@ def own_line() -> set:
     while pid > 0 and pid not in line:
         line.add(pid)
         st = stat_of(pid)
+        if st is UNREADABLE:
+            raise OSError("cannot read this process's own ancestors")
         if st is None:
             break
         pid = st[2]
@@ -364,8 +378,12 @@ def sweep(entries: list, clock: Clock, kill_fails: bool, pause=time.sleep) -> tu
         for token, res in results.items():
             if res.outcome is not None:
                 continue
+            # A run process that was signalled may be ending: a large one shows an
+            # empty environment for seconds after its KILL. Wait for it.
             busy = bool(found[token]) or undecided or (
-                res.entry.process_live() and time.monotonic() < tokenless_until)
+                res.entry.process_live() and (
+                    res.entry.process[0] in res.signalled
+                    or time.monotonic() < tokenless_until))
             res.clean = 0 if busy else res.clean + 1
             if res.clean >= 2:
                 close(res, [])
@@ -482,7 +500,7 @@ def verb_watch(args: list, opts: dict) -> int:
     orphan_at = None
     while True:
         # Looked at before the entry: once the pipeline is over, nothing is appended.
-        over = clock.ended or (opts["pipeline"] is not None and not is_live(*opts["pipeline"]))
+        over = clock.ended or (opts["pipeline"] is not None and not may_live(*opts["pipeline"]))
         try:
             entry = parse_entry(path)
         except FileNotFoundError:
@@ -566,7 +584,7 @@ def verb_list(args: list, _opts: dict) -> int:
         for e in valid:
             if not e.wrapper_live():
                 emit("gone", e.session, e.project, e.issue, e.run,
-                     e.process[0] if e.process else "-", e.logs[0] if e.logs else "-")
+                     e.process[0] if e.process_live() else "-", e.logs[0] if e.logs else "-")
         for file_name, reason in invalid:
             emit("invalid", name, clean(file_name), reason)
     return 0
