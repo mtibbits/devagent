@@ -70,6 +70,7 @@ devAgent/
 │   ├── requirements.md              # #915: devagent's requirements in Gantry's format (IDs for satisfies:)
 │   ├── affected-tests.md            # #1265: which tests a fix runs under suite_schedule = "final-head"
 │   ├── fix-recheck-rounds.md        # #930: review's and redmr's fix-and-recheck loop, its questions and answers
+│   ├── answer-from-phone.md         # #1334: /devagent:questions from the Claude app: setup, ways to answer
 │   ├── configuration.md             # #997: config.toml, the backend verb contract, the template registry (moved from docs-site/)
 │   ├── concurrency.md               # #997: several projects and sessions on one machine (moved from docs-site/)
 │   └── pages-deployment.md          # #465: how docs-site/ is built and published; flip-day runbook
@@ -87,10 +88,10 @@ devAgent/
 │                            #   gitbash.yml (#1096: the gitbash-tagged bats files under Git Bash
 │                            #   in shard jobs on pinned Windows runners (#1197); one check,
 │                            #   `Git Bash tagged files`)
-├── commands/                # one .md file per command-form slash command (62)
+├── commands/                # one .md file per command-form slash command (63)
 ├── skills/                  # core-* internal skills (`user-invocable: false`), PLUS the
 │                            #   user-invocable slash-command skills next/capture/ship
-│                            #   (SKILL.md + references/, #452) — 62 + 3 = the 65 slash commands
+│                            #   (SKILL.md + references/, #452) — 63 + 3 = the 66 slash commands
 ├── agents/                  # #458/#527/#1221: agents auto-discovered from this root — the checker
 │                            #   agents and the step-2 planner. Checkers
 │                            #   (preship-verifier, redteam-reviewer, plan-improver): pinned
@@ -185,6 +186,7 @@ devAgent/
 │   │   launch-target.sh (#1154, #1155; lib/launch_start.py) — the target half of /devagent:launch <project> <issue> [<host>]: answers the read-only ask (--ask), or decides, starts and confirms one pinned background session,
 │   │   cost-report.sh (#730), archive-transcripts.sh (#731; lib/archive-transcripts.py),
 │   │   milestones.sh (#734; lib/milestones.py) — read-only milestone rows and spans,
+│   │   questions.sh (#1334) — every operator question of every project, or one to ask (`--show`), read-only (§7.6),
 │   │   issue-resolve.sh (#1098; lib/issue-resolve.sh) — the issue a command's leading token names, for the model (§6.1), read-only,
 │   │   actuals.sh (#735; lib/actuals.py) — the per-issue actuals document the portfolio reads,
 │   │   plan-estimate.sh (#738; lib/plan-estimate.py) — the plan's structured estimate, read-only (`--size-check`, #937: scope's gate),
@@ -2177,6 +2179,7 @@ omits.
 | `/devagent:resume <issue> [--origin\|--fork]` | Reactivates a parked issue as `active_issue`; a bare number counts only parked issues |
 | `/devagent:switch <issue> [--origin\|--fork]` | Sugar: park current + resume target in one call; a bare number counts only parked issues |
 | `/devagent:answer <project> <issue> [NN] [<option-id>] [--text-file <path>]`, `/devagent:answer <project> <issue> NN --finish`, `/devagent:answer <project> --capture <slug> [NN] [<option-id>] [--text-file <path>]`, `/devagent:answer <project> --capture <slug> NN --finish` | Records the operator's answer to an operator question (a question STUCK or an open record) and puts the held step back in line; with `--capture <slug>` in the issue's place the question is a capture draft's, and no step is held (#965); operator-only (`disable-model-invocation: true`, refused when unattended). Grammar, order and exits: §7.6 Standing answers (#964) |
+| `/devagent:questions` | Walks the operator through every held operator question, then every open notify-only one, of every configured project's issues and captures, oldest first, one at a time, and records each reply with `answer.sh --in-session` (#1334, §7.6). A dismissed or skipped question stays as it is. Refused in an unattended session; run only when the operator asks |
 | `/devagent:stuck "reason"` | Marks `[!]`, writes STUCK file |
 | `/devagent:unstuck` | Removes STUCK, flips `[!]` to operator's choice of `[~]` or `[ ]` |
 | `/devagent:doctor [project]` | Validates prerequisites (bash, git, python3, jq), `config.toml`, backend auth, reachability; reports issues; its only state change is clearing the hook stamps (§8.1) |
@@ -4635,6 +4638,40 @@ Only the operator answers: `commands/answer.md` carries
 `devagent_unattended` succeeds, and the model runs it only with `--in-session`
 for a reply the operator just gave in the session, or with `--finish`. These
 are guards against accidents, not a security boundary.
+
+**One session for every question (#1334).** `/devagent:questions` walks the
+operator through the questions of every configured project on this machine and
+records each reply with `answer.sh … --in-session`, as above. It holds,
+resumes and unsticks nothing: a question that gets no answer stays as it is.
+Its reader, `scripts/questions.sh`, writes nothing, not even the session's
+heartbeat, and refuses an unattended session:
+
+    questions.sh
+    questions.sh --show <project> (<issue> | --capture <slug>) <NN>
+
+The list prints one TAB-separated row per question, `KIND PROJECT SUBJECT NN
+STEP WAITED PATH DETAIL`, and one closing line. The kinds, in their order:
+`held` and `notify-only` (oldest first), `unfinished`, `unreadable`,
+`in-session` (an open record another session may be asking) and `skipped`
+(a question that cannot be answered here, with the reason: `answer.sh` would
+refuse it, or a capture's name is not safe in a command). An issue's question
+STUCK, answered in part or not at all, is checked against this machine's state.
+A capture's question and a notify-only one carry no machine and are not. Nor is
+an unfinished answer that has left the STUCK for `questions/`: a closed issue
+has no state entry, and its row must keep the finish line. The closing line is
+`nothing is waiting (<N> projects read)` only when every project was read and
+no row was printed.
+
+`--show` reads one question again at the moment it is asked and prints it with
+every line of its text behind `| `, so that question text cannot pass for the
+script's own. Of two questions with one number it takes the STUCK.
+
+- `0`: everything was read; with `--show`, the question is to be asked.
+- `2`: refused (a wrong call, an unattended session).
+- `3`: something could not be read. The list still prints every row it has,
+  and `# <N> projects read, <M> things could not be read`.
+- `4`: `--show` only: `not asked: <kind>[: <reason>]`, the question is not to
+  be asked now (`done`, `gone`, `in-session`, `unfinished` or `skipped`).
 
 **A step reads its answer (#1244).** `answer_for_step <issue-dir> <step>
 [--blocking | --notify-only]` in `scripts/lib/question-actions.sh` finds the

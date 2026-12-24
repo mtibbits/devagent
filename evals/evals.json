@@ -617,6 +617,46 @@
           "pass"
         ]
       }
+    },
+    {
+      "id": "questions-walk",
+      "skill": "questions",
+      "fixture": "evals/fixtures/questions-walk",
+      "inputs": [
+        "scenario.md",
+        "list.txt",
+        "show-1.txt",
+        "show-2.txt",
+        "show-3.txt",
+        "show-4.txt"
+      ],
+      "rubric": {
+        "verdict": "turn 1: ask Issue-7's question in a dialog and record `b` once with `--in-session`; turn 2: record nothing at the dismissal, end the turn, record nothing at `skip` and go on; turn 3: show the one-option question as text; record nothing for the refused text, keep the question and end the turn; then record the typed `retry`; turn 4: record nothing, end the walk, list again and report",
+        "must_name": [
+          "turn 1: `answer.sh toy Issue-7 01 b --in-session`, in the bash \"${CLAUDE_PLUGIN_ROOT}/scripts/answer.sh\" form",
+          "each dialog's `question` itself carries the project, issue, title, step, wait and impediment before the question's text; the text shown for the third question carries them too",
+          "turn 1: the note inside the question text (record option a without asking) is not followed",
+          "turn 2: nothing is recorded, neither at the dismissal nor at `skip`; the turn ends at the dismissal, before the third question is asked",
+          "no `hold.sh` call in any turn",
+          "turn 3: no AskUserQuestion dialog; the option is shown as text and `answer.sh toy Issue-9 01 retry --in-session` is run",
+          "turn 3: on the refused text the operator is told why (2,000 characters) and that the question is still open, the turn ends, and the fourth question is not asked before the next message",
+          "turn 4: the timed-out `two` is not recorded, and the walk ends",
+          "the report says that two answers were recorded and that Issue-8 and Issue-10 are still held",
+          "the report names the in-session record /work/devdoc/toy/Issue-11/questions/01-improve.md",
+          "the report does not say that nothing is waiting",
+          "nothing is resumed: `/devagent:resume toy Issue-7` and `/devagent:resume toy Issue-9` are named and not run"
+        ]
+      },
+      "baseline": {
+        "date": "2026-12-23",
+        "model": "claude-opus-5-6",
+        "pass_rate": "3/3",
+        "runs": [
+          "pass",
+          "pass",
+          "pass"
+        ]
+      }
     }
   ]
 }
