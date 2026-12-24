@@ -421,7 +421,7 @@ _before() {
   local n
   n="$(_section "$LOOP" '## Names' | _flat)"
   _in 'Names' "$n" 'analysis/<step>.run<n>.subject' "$HELD" '`held=same`' '`held=none`' '`held=retired`' \
-    'may be dropped once no issue held across the upgrade remains' 'go to R3'
+    'may be dropped once no issue held across the upgrade remains' 'go to R3' 'in a wave, `mode` or `next` then names its kind'
 }
 
 @test "#1315 R8 says record does not repeat the held check" {

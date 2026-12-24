@@ -39,7 +39,8 @@ changed nothing, or at once for a finding the session may not decide.
   across the upgrade remains). On `held=retired` the script has logged the
   **retire entry** and moved the report, and the step's question about it, to
   `analysis/rejected/`: record nothing, apply no answer about that report, and
-  go to R3 for a fresh run. Any other exit prints stderr and stops.
+  go to R3 for a fresh run (in a wave, `mode` or `next` then names its kind).
+  Any other exit prints stderr and stops.
 
 ## The deltas
 
