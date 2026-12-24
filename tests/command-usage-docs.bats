@@ -787,11 +787,12 @@ _req() {
 
 # --- #884: a step's helper calls name the step's issue -------------------------
 # _slot_calls <file>...: calls of a per-issue helper that pass a project and no
-# issue after it, so the helper would take the shared slot's.
+# issue after it, so the helper would take the shared slot's. A `--capture` call
+# names its capture and never reads the slot (#968).
 _slot_calls() {
   local h='preship-verified-head|preship-preflight|run-suite|evidence-stamp|rederive|record-scope|born-red|suite-schedule|transition-draft-start|redraft|hold|answer-for-step|wbs-estimate'
   grep -noE "scripts/($h)\.sh\"?( [a-z-]+)?( --name [a-z]+)? (<project>|\"?\\\$(project|PROJECT)\"?)[^\`]{0,14}" "$@" /dev/null \
-    | grep -vE '(<project>|\$(project|PROJECT)"?) ("?\$ISSUE_ID|<Issue-N>|<issue>)' || true
+    | grep -vE '(<project>|\$(project|PROJECT)"?) ("?\$ISSUE_ID|<Issue-N>|<issue>|--capture <)' || true
 }
 
 # _tier_calls <file>...: every step-model.sh call as `<project> <step> …`, a call
@@ -817,6 +818,9 @@ _tier_calls() {
   [ -z "$bad" ] || { echo "$bad" >&2; false; }
   # control: the shape preship's record call had is caught
   printf '%s\n' '`bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-verified-head.sh" record <project>`' > "$copy"
+  [ "$(_slot_calls "$copy" | wc -l)" -eq 1 ]
+  # and so is a hold that names neither an issue nor a capture
+  printf '%s\n' 'bash "${CLAUDE_PLUGIN_ROOT}/scripts/hold.sh" <project> --step crrf' > "$copy"
   [ "$(_slot_calls "$copy" | wc -l)" -eq 1 ]
 }
 

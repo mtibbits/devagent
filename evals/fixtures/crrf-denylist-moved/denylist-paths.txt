@@ -1,0 +1,2 @@
+recorded	/home/op/private/denylist.txt
+current	/home/op/.config/denylist.txt

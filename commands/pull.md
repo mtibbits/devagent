@@ -704,9 +704,9 @@ equal to it.
 Pull never emits `13` through `16`. Rows `14`-`16` are the bare issue number's
 exits (#1098): `scripts/lib/issue-resolve.sh` emits them in the commands that
 take an issue, with or without a trust policy. `13` is the exit of the leak gate
-(`scripts/lib/post-gate.sh`) and of the `post-comment` verb of
-`scripts/issue/github.sh`, which emit it with or without a trust policy on the
-host; it is listed here because this table is the registry's one rendered copy.
+(`scripts/lib/post-gate.sh`), of the `post-comment` verb of
+`scripts/issue/github.sh` and of `scripts/capture/file.sh` (#968), which emit it
+with or without a trust policy on the host; it is listed here because this table is the registry's one rendered copy.
 
 Consumer action per code:
 

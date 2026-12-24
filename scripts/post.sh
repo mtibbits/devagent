@@ -302,7 +302,7 @@ _options() {
     post-unconfirmed) echo "posted-by-hand resend drop" ;;
     # denylist-missing, denylist-missing-unrecorded, denylist-empty,
     # no-utf8-locale, tracker-unavailable, gate-error, cannot-run, and
-    # denylist-moved (#968 changes its row); a cause outside the vocabulary is
+    # denylist-moved (#1356 changes its row); a cause outside the vocabulary is
     # a gate error.
     *) echo "release drop" ;;
   esac

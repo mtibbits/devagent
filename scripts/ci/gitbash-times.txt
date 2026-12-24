@@ -37,6 +37,8 @@
 # Bash seconds the 248/65 scale reads about 20-30% low today (about 4.67x measured, not
 # 3.82x). Replace all six from the first green `Git Bash tagged files` run of #965's
 # branch, and add a fourth shard if the slowest shard then exceeds about 23 minutes.
+# capture-gate.bats (#968): its old row, 69, times 1.32, the ratio of its Linux medians
+# after and before #968 (30.8 s, 23.0 s); each setup now stamps a review.
 # checklist-round.bats (#1297): an estimate on the same rule (Linux 29.6 s, scaled by
 # 248/65 and rounded up), not a run's `done:` line. Nothing in #1297 replaces it: it
 # stays an estimate until a refresh from a green run, as below, does.
@@ -71,7 +73,7 @@ backend-disk.bats 160
 backend-local.bats 77
 bare-issue-number.bats 197
 capacity.bats 96
-capture-gate.bats 69
+capture-gate.bats 91
 changelog-text.bats 4
 chars.bats 7
 checklist-round.bats 113

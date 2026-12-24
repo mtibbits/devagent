@@ -7,9 +7,11 @@ bats_require_minimum_version 1.5.0
 
 load 'lib/bats-helpers'
 load 'lib/trust-fixture'
+load 'lib/file-gate-fixture'
 
 setup() {
   setup_tmp_devagent_home
+  fg_setup
   # A logging stub disk backend: one bracketed element per argv word, exit $STUB_RC.
   STUB_DIR="$BATS_TEST_TMPDIR/issue"
   STUB_LOG="$BATS_TEST_TMPDIR/backend.log"
@@ -59,12 +61,14 @@ _dk_project() {
   [ "$#" -gt 0 ] || set -- '[project.dk.issue_source]' 'backend = "disk"' "repo = \"$FOLDER\"" 'dir_prefix = "Issue-"'
   printf '%s\n' '[project.dk]' "source_dir = \"$BATS_TEST_TMPDIR/dk-src\"" "devdoc_dir = \"$DEVDOC\"" '' \
     '[project.dk.permissions]' "$perm" '' "$@" > "$DA_HOME/config.toml"
+  fg_config
 }
 
-# _draft: the capture draft that /devagent:file files.
+# _draft: the capture draft that /devagent:file files, reviewed and stamped.
 _draft() {
   mkdir -p "$DEVDOC/Captures/idea"
   printf '# A captured idea\n\nBody.\n' > "$DEVDOC/Captures/idea/draft.md"
+  fg_stamp idea "$DEVDOC"
 }
 
 # _no_mark_in <path>: no file at or under <path> names the folder.
@@ -189,6 +193,7 @@ _folder_snap() { (cd "$FOLDER" && find . -exec cksum {} + 2>/dev/null | sort; ls
   [ "$n" -eq 3 ]
   [ ! -e "$DEVDOC/Issue-1" ]
   [ ! -e "$DEVDOC/Captures/idea/filed.toml" ]
+  [ ! -e "$DEVDOC/Captures/idea/gate.log" ]   # refused before the leak gate (#968)
 }
 
 @test "trust: a disk issue_source_fork alone, or backend = \"Disk\", also refuses" {
@@ -235,6 +240,12 @@ _file_disk() {
   export DEVAGENT_DEVDOC_DIR="$DEVDOC"
 }
 
+@test "fixture: the leak gate's tracker and names checks pass on this suite's github config (#968)" {
+  _file_disk github
+  fg_ready dk github o/r
+  fg_ready dk github scratch/repo
+}
+
 @test "callers: file.sh on a disk project with push_mr=false and no --yes creates <N>.md and writes url = \"disk:<N>\", repo = \"disk\"" {
   _file_disk
   unset DEVAGENT_ISSUE_BACKEND_DIR
@@ -250,6 +261,51 @@ _file_disk() {
   grep -qx 'backend = "disk"' "$f"
   [ ! -e "$DEVDOC/Captures/idea/.pending" ]
   _no_mark_in "$DEVDOC/Captures/idea"
+}
+
+# #968: the leak gate is skipped where push_mr is: this plugin's own disk.sh.
+@test "callers: the plugin's own disk.sh files with no leak gate run" {
+  _file_disk
+  unset DEVAGENT_ISSUE_BACKEND_DIR
+  # a capture every check of the gate would hold.
+  rm "$DEVDOC/Captures/idea/redteam.md"
+  echo "It mentions $FG_SENTINEL." >> "$DEVDOC/Captures/idea/draft.md"
+  run --separate-stderr "$PLUGIN_ROOT/scripts/capture/file.sh" --slug idea --target origin
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; false; }
+  [ "$output" = "disk:1" ]
+  [ ! -e "$DEVDOC/Captures/idea/gate.log" ]
+  [[ "$stderr" != *post-gate* ]]
+  [ ! -e "$DA_HOME/state/post-gate-denylist-path" ]
+}
+
+# _other_disk: the same project, filed through a disk.sh in another backends dir.
+_other_disk() {
+  _file_disk
+  printf '#!/usr/bin/env bash\necho "$*" >> "%s"\necho 7\n' "$STUB_LOG" > "$STUB_DIR/disk.sh"
+  export DEVAGENT_ISSUE_BACKEND_DIR="$STUB_DIR" DEVAGENT_PERMISSION_PUSH_MR=true
+  CAP="$DEVDOC/Captures/idea"
+}
+
+@test "callers: a disk.sh in another backends dir is refused by the leak gate" {
+  _other_disk
+  run --separate-stderr "$PLUGIN_ROOT/scripts/capture/file.sh" --slug idea --target origin
+  [ "$status" -eq "$(fg_held)" ] || { echo "rc=$status $stderr" >&2; false; }
+  [[ "$stderr" == *"file.sh: leak-held: capture idea was not filed: unowned"* ]]
+  [ ! -e "$STUB_LOG" ]
+  [ ! -e "$CAP/.pending" ]
+  [ ! -e "$CAP/filed.toml" ]
+  grep -q '  post-gate: tracker hold unowned$' "$CAP/gate.log"
+  _no_mark_in "$CAP"
+}
+
+@test "callers: a disk.sh in another backends dir files with --yes and logs the override" {
+  _other_disk
+  run --separate-stderr "$PLUGIN_ROOT/scripts/capture/file.sh" --slug idea --target origin --yes
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; false; }
+  [ "$output" = "disk:7" ]
+  [ "$(grep -c '^create ' "$STUB_LOG")" -eq 1 ]
+  grep -q '  file\.sh: --yes overrode unowned$' "$CAP/gate.log"
+  _no_mark_in "$CAP"
 }
 
 @test "callers: file.sh still stops at the push_mr gate for github" {
@@ -277,6 +333,7 @@ _file_disk() {
   run --separate-stderr "$PLUGIN_ROOT/scripts/capture/file.sh" --slug idea --target origin
   [ "$status" -eq 4 ]
   [[ "$stderr" == *"Permission gate: push_mr=false"* ]]
+  [[ "$stderr" == *$'\n''  leak gate: tracker hold unowned'$'\n'* ]]   # nor from the leak gate (#968)
   [ ! -e "$STUB_LOG" ]
   _no_mark_in "$DEVDOC/Captures/idea"
 }

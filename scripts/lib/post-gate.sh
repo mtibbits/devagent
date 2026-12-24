@@ -13,6 +13,7 @@
 #   post-gate.sh record-denylist --project <name> (--issue <issue-dir-name> | --capture <slug>)
 #                      [--expect <path>]
 #   post-gate.sh denylist-status
+#   post-gate.sh denylist-paths
 #   <common> = --project <name> (--issue <issue-dir-name> | --capture <slug>) --file <text>
 #
 # Grammar: `--flag value` only (no `=` spelling), each flag at most once, no
@@ -96,6 +97,7 @@ _PG_SYNOPSIS='post-gate.sh run <common> --repo <repo> --backend <name> --backend
        post-gate.sh hash [--draft] <file>
        post-gate.sh record-denylist --project <name> (--issue <issue-dir-name> | --capture <slug>) [--expect <path>]
        post-gate.sh denylist-status
+       post-gate.sh denylist-paths
        <common> = --project <name> (--issue <issue-dir-name> | --capture <slug>) --file <text>'
 
 # _pg_usage <reason>: the usage diagnostic. Callers return 2. It never starts
@@ -1037,6 +1039,31 @@ _pg_status_main() {
   if [ -n "$PG_DL_RECORDED" ]; then printf 'present\n'; else printf 'unrecorded\n'; fi
 }
 
+# _pg_paths_main: denylist-paths (#968). Two lines on stdout, `recorded<TAB><path>`
+# then `current<TAB><path>`; the recorded path is empty when there is none.
+# `current` is the path record-denylist would record, or the configured spelling
+# when its directory is missing. Nothing is ever recorded. 1 with an empty
+# stdout when either cannot be told; a path holding a control character is one
+# such case, since it could not be read back from the line.
+_pg_paths_main() {
+  local current
+  if [ "$#" -ne 0 ]; then
+    _pg_usage "denylist-paths takes no argument"
+    return 2
+  fi
+  _pg_denylist_locate
+  if [ "$PG_DL_STATE" = error ]; then
+    printf 'post-gate.sh: denylist-paths: cannot tell (%s)\n' "$PG_DL_DETAIL" >&2
+    return 1
+  fi
+  current="${PG_DL_RESOLVED:-$PG_DL_PATH}"
+  if [[ "$PG_DL_RECORDED$current" == *[[:cntrl:]]* ]]; then
+    printf 'post-gate.sh: denylist-paths: cannot tell (control-character)\n' >&2
+    return 1
+  fi
+  printf 'recorded\t%s\ncurrent\t%s\n' "$PG_DL_RECORDED" "$current"
+}
+
 # --- the checks' doors ---------------------------------------------------------
 
 # _pg_one <check>: run one check on the parsed call. 0 pass, the hold exit on a
@@ -1095,6 +1122,9 @@ post_gate_record_denylist() { _pg_entry _pg_record_main "$@"; }
 # post_gate_denylist_status
 post_gate_denylist_status() { _pg_entry _pg_status_main "$@"; }
 
+# post_gate_denylist_paths
+post_gate_denylist_paths() { _pg_entry _pg_paths_main "$@"; }
+
 # post_gate_check <permission|tracker|names|review> <flags of `check`>
 post_gate_check() { _pg_entry _pg_check_main "$@"; }
 
@@ -1115,6 +1145,7 @@ post_gate_main() {
     hash) post_gate_hash "$@" ;;
     record-denylist) post_gate_record_denylist "$@" ;;
     denylist-status) post_gate_denylist_status "$@" ;;
+    denylist-paths) post_gate_denylist_paths "$@" ;;
     *)
       _pg_usage "unknown subcommand '$sub'"
       return 2

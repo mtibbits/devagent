@@ -13,10 +13,6 @@ teardown() { teardown_tmp_devagent_home; }
 # The files not converted yet. A listed file must still hold an unlabelled
 # entry, so a conversion has to shrink this list.
 UNCONVERTED=(
-  # The closeout steps: #1340 converts them.
-  commands/document.md commands/draftmr.md commands/impact.md commands/lessonslearned.md
-  skills/core-document-actual-work/SKILL.md skills/core-draft-mr/SKILL.md
-  skills/core-impact/SKILL.md skills/core-lessons-learned/SKILL.md
   # Left as they are by #1339.
   commands/scope.md commands/improve.md commands/review.md commands/redmr.md commands/preship.md
   skills/core-scope/SKILL.md
@@ -131,18 +127,20 @@ _tree_with() {
       | grep '^- Stop:' | grep -vF 'operator-questions.md' || true)"
     [ -z "$out" ] || { echo "$f: $out" >&2; return 1; }
   done < <(_converted)
-  # The seven files #1339 converts are a floor: #1340 adds to them.
-  [ "$n" -ge 7 ] || { echo "only $n converted files" >&2; return 1; }
+  # The fifteen files that #1339 (seven) and #1340 (eight) convert are a floor.
+  [ "$n" -ge 15 ] || { echo "only $n converted files" >&2; return 1; }
 }
 
 @test "#1339 a script's failure is a Stop entry of each step, and the answer door's failure is one" {
   local f t
-  for f in commands/{draft,prune,tighten,implement,quality}.md skills/core-{prune,tighten}/SKILL.md; do
+  while IFS= read -r f; do
     t="$(_halt_entries "$PLUGIN_ROOT/$f" | sed -E 's/^[0-9]+://' | tr -s '[:space:]' ' ')"
     [[ "$t" == *"- Stop: "*"stops on a script's exit"*"its stderr is the reason"* ]] \
       || { echo "$f: no Stop entry for a script's failure" >&2; return 1; }
-  done
-  for f in commands/{draft,implement,quality}.md skills/core-{prune,tighten}/SKILL.md; do
+  done < <(_converted)
+  for f in commands/{draft,implement,quality}.md skills/core-{prune,tighten}/SKILL.md \
+    skills/core-document-actual-work/SKILL.md skills/core-draft-mr/SKILL.md \
+    skills/core-impact/SKILL.md skills/core-lessons-learned/SKILL.md; do
     t="$(tr -s '[:space:]' ' ' < "$PLUGIN_ROOT/$f")"
     [[ "$t" == *'--blocking`. Exit 1 or 2 is a Stop (`## Halt and ask if`).'* ]] \
       || { echo "$f: the door's exit 1 or 2 is not a Stop" >&2; return 1; }

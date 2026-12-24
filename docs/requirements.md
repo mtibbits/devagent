@@ -258,8 +258,9 @@ tracker.
 - FR-7: devagent marks a step stuck with a reason in the issue's STUCK file
   and chains no further. Clearing it returns the row to in progress or
   pending, and removes the STUCK file only after the row has changed. In a
-  session a launcher started, the draft, prune, tighten, implement and quality
-  steps mark themselves stuck when something they need is missing or broken.
+  session a launcher started, the draft, prune, tighten, implement, quality,
+  document, draftmr, impact and lessonslearned steps mark themselves stuck
+  when something they need is missing or broken.
   {refines: SR-1}
 - FR-8: A step whose prerequisite comes from a step absent from the issue's
   tier treats that prerequisite as not applicable instead of halting.
@@ -436,7 +437,9 @@ tracker.
   `source_dir` with the branch checked out, the project's pre-push hooks check
   the branch being pushed, and opens the MR against the upstream or the fork,
   as a draft when the project or the issue asks, and, when permitted, commits
-  the issue's devDoc folder alone.
+  the issue's devDoc folder alone. Each push and code-backend call has a time
+  limit: an expired branch push or MR creation stops ship and says so, and the
+  latter says that the MR may exist.
   {refines: SR-1}
 - FR-41: devagent resolves each step's model from the per-issue marker, then
   a per-step override, then the step class's tier, then the default tier,
@@ -455,7 +458,8 @@ tracker.
   project's local all-PRs branch. When an MR is recorded and the project's
   CI gate is not off, it proceeds only on green CI, or on no checks after a
   grace period, and only when the local branch is the head CI checked; red
-  CI marks it stuck with the failing line.
+  CI marks it stuck with the failing line. Its optional push of that branch
+  has a time limit, and an expired push counts as a failed one: a warning.
   It does not close the PR. {refines: SR-1}
 - FR-44: The mergemr step merges the PR only when the project's merge gate
   is exactly `true` and only at the head preship verified, or at a head
@@ -475,7 +479,8 @@ tracker.
   fires the merge transition (logged only when it landed, so a failed one is
   retried), reopens the closeout steps waiting on the merge and prints a
   closeout nudge, and runs no closeout step itself. {refines: SR-2}
-- FR-48: The impact step refuses an unmerged issue, and records
+- FR-48: The impact step waits on an unmerged issue, marking its row
+  waiting, and records
   quantifiable claims backed by cited evidence, qualitative notes, and the
   issue's own workflow cost, time and busy time by kind read from session
   transcripts.
@@ -673,18 +678,22 @@ tracker.
   children unless forced. {refines: SR-7}
 - FR-79: devagent's redissue red-teams a capture draft at a triaged depth and
   writes a report with blocking, recommended and nit findings and a ship,
-  revise or split verdict, leaving the draft unchanged. {refines: SR-7}
+  revise or split verdict, stamped with a hash of the text it read, leaving
+  the draft unchanged. {refines: SR-7}
 - FR-80: devagent's file creates the tracker issue on the origin or the fork,
-  records its number and URL in the capture, asks first when the draft has no
-  red-team record, stops before any tracker write while the filing gate is
-  closed or while the capture has an operator question that is not done,
+  records its number and URL in the capture, stops before any tracker write
+  while the leak gate holds the draft (the tracker's owner, a private name, a
+  review of this very text; skipped for the plugin's own disk folder),
+  while the filing gate is closed, or while the capture has an operator
+  question that is not done,
   never files one capture twice, and, when permitted, commits the capture's
   folder alone. {refines: SR-7}
 - FR-81: devagent's one-pass capture command runs capture, scaffold,
   red-team, bounded revision and filing for one topic without asking in
   between. It halts before filing when a finding challenges the capture's
-  premise or blocking findings survive the last revision, never confirms past
-  a closed gate, and ends with a manifest of each capture's outcome.
+  premise or blocking findings survive the last revision, and when the leak
+  gate holds a capture, asking one question per run when the cause is the
+  denylist. It never confirms past a closed gate, and ends with a manifest of each capture's outcome.
   {refines: SR-7}
 - FR-82: A capture whose content has landed moves to the captures archive
   with a ledger line, and is never deleted. {refines: SR-7}
@@ -933,8 +942,9 @@ Partly delivered. A requirement here that is not built yet starts with
   pending question: it writes a self-contained question to the STUCK file,
   marks the step waiting, parks the issue and appends one line to a
   machine-local notifications file. In an interactive session it asks the
-  same question there. The draft, prune, tighten, implement and quality steps
-  ask their operator decisions this way. Only recording the operator's answer
+  same question there. The draft, prune, tighten, implement, quality,
+  document, draftmr, impact and lessonslearned steps ask their operator
+  decisions this way. Only recording the operator's answer
   releases a hold, and the ready list leaves held issues out. {refines: SR-21}
 - FR-145: A question's state is open, unfinished or done, read from its
   answer block by one reader. devagent never asks again for a step whose
@@ -964,11 +974,12 @@ Partly delivered. A requirement here that is not built yet starts with
 - FR-127: devagent refreshes stale counts and golden files without asking
   only when an intended change explains the drift, and never refreshes an
   integrity pin by itself. {refines: SR-21}
-- FR-128: devagent posts tracker comments and issue-body edits only after a
-  leak gate (the permission gate, a private-name scan, a red-team record bound
+- FR-128: devagent posts tracker comments, issue-body edits and new issues
+  only after a leak gate (the permission gate, a private-name scan, a red-team record bound
   to the exact text, and the tracker's owner) that fails closed.
   Shipped in part: comments, through `scripts/post.sh` (#927), which no step
-  uses until #1331.
+  uses until #1331, and filings, through `scripts/capture/file.sh` (#968),
+  without the permission check, which the filing gate already is.
   {refines: SR-21}
 - FR-129: devagent files follow-up issues through the capture pipeline
   without filing one twice, and keeps the harvest's ledger in step.
@@ -1241,7 +1252,9 @@ From the design spec's permission gates and gates under trust:
   and `transition_issue` (every tracker
   transition). The spec also lists `cleanup_on_merge`, for a cleanup after
   sync, which no step performs. `/devagent:file` to a disk folder asks no
-  `push_mr`: nothing leaves the machine.
+  `push_mr`, and with the plugin's own disk backend runs no leak gate: nothing
+  leaves the machine, so
+  an issue published from there later was never checked at filing.
 - CON-10: `merge_mr` never prompts: devagent merges only when it is exactly
   `true`, so no answer at a terminal and no yes-flag can open it.
 - CON-11: `transition_issue = false` never prompts: devagent skips the

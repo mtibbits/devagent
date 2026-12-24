@@ -122,7 +122,9 @@ ship_as_draft = false
 # ('#' comments; a "# public: <name> <name>" line lists names that are allowed
 # on a tracker, split on spaces, so a public name cannot hold a space). Read only
 # from this top-level [paths] table, never from a [project.<name>.paths] table.
-# Absolute (~ expands); default ~/.config/denylist.txt.
+# Absolute (~ expands); default ~/.config/denylist.txt. /devagent:file and
+# /devagent:crrf need it too (#968): with no list a capture is not filed without
+# --yes, and a list with no entry is refused even then.
 # [paths]                       # TOP-LEVEL table: keep it above the first [project.*] header
 # potholes_workflow = "~/src/devDoc/templates/potholes.md"
 # denylist_path = "~/.config/denylist.txt"

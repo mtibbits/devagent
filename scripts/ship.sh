@@ -28,6 +28,8 @@ source "$DEVAGENT_ROOT/scripts/lib/quarantine.sh"
 source "$DEVAGENT_ROOT/scripts/lib/devdoc-repo.sh"
 # shellcheck source=/dev/null
 source "$DEVAGENT_ROOT/scripts/lib/issue-resolve.sh"
+# shellcheck source=/dev/null
+source "$DEVAGENT_ROOT/scripts/lib/ci.sh"   # #1064: _ci_secs, _ci_call, and upstream.sh's bounded_call
 
 : "${DEVAGENT_GIT:=git}"
 : "${DEVAGENT_CODE_BACKEND_DIR:=$DEVAGENT_ROOT/scripts/code}"
@@ -162,6 +164,33 @@ fork_repo="$CODE_FORK" fork_first="$CODE_FORK_FIRST" fork_only="$CODE_FORK_ONLY"
 # #26 pre-flight below.
 code_sh="$DEVAGENT_CODE_BACKEND_DIR/$code_backend.sh"
 [ -x "$code_sh" ] || die "missing code backend $code_sh"
+
+# #1064: every push and code-backend call below is time-limited, and none may run
+# unbounded, so a host with no timeout(1) stops here. After the zero-diff skip, which
+# makes no such call.
+command -v timeout >/dev/null 2>&1 \
+    || die "timeout(1) not on PATH, so ship's push and forge calls cannot be bounded; install GNU coreutils and re-run ship (#1064)"
+# timeout(1) runs its command in a process group of its own, so Ctrl-C reaches ship and
+# not the call. Without a trap ship would go on when that call returned, and open the PR
+# the operator had just cancelled. From create-mr on, the trap only notes the interrupt:
+# a PR that was opened is recorded first, and then ship exits 130 (at the end).
+interrupted=""
+trap 'exit 130' INT
+_ship_stop_if_interrupted() {
+    [ -n "$interrupted" ] || return 0
+    warn "interrupted, but $mr_url was opened and is recorded, so step $self_num (ship) is done; stopping here (#1064)"
+    exit 130
+}
+
+# _ship_parent_read <verb>: ask the backend about $parent_branch, bounded; the exit code
+# is in _CALL_RC. An expired bound (124/137) is one more "can't determine", said aloud.
+_ship_parent_read() {
+    _ci_call DEVAGENT_SHIP_READ_SECS 20 "$code_sh" "$1" "$target_repo" "$parent_branch"
+    case "$_CALL_RC" in
+        124|137) warn "$1 for stacked parent '$parent_branch' on $target_repo $_CALL_ERR; keeping it as the PR base (#1064)" ;;
+    esac
+}
+
 target_repo="$CODE_TARGET_REPO"
 ship_as_draft_global="$(config_get_default ship_as_draft 2>/dev/null || echo false)"
 ship_as_draft_proj="$(config_get_project_field "$project" ship_as_draft 2>/dev/null || echo "$ship_as_draft_global")"
@@ -192,11 +221,8 @@ if [ -n "$parent_branch" ]; then
     # explicit rc==1 (absent) fall back to the default base + warn (which
     # re-enables the #26 pre-flight below); rc==0 (exists) or rc>=2 (backend
     # lacks the verb / network error) leaves the parent base unchanged.
-    set +e
-    "$code_sh" branch-exists "$target_repo" "$parent_branch" >/dev/null 2>&1
-    _be_rc=$?
-    set -e
-    if [ "$_be_rc" -eq 1 ]; then
+    _ship_parent_read branch-exists
+    if [ "$_CALL_RC" -eq 1 ]; then
         warn "stacked parent '$parent_branch' not found on $target_repo — basing PR on default base '$base_branch' instead (#41)"
         parent_branch=""
     else
@@ -209,12 +235,9 @@ if [ -n "$parent_branch" ]; then
         # forge. rc 0 = a merged PR has this head (dead) → fall back to the default
         # base + warn (re-enabling the #26 pre-flight); rc 1 = none (live) → keep;
         # rc >= 2 = verb absent / network error → leave unchanged (fail-open, exactly
-        # like branch-exists). set +e mirrors the #41 block (ship runs under set -e).
-        set +e
-        "$code_sh" merged-pr-head "$target_repo" "$parent_branch" >/dev/null 2>&1
-        _mph_rc=$?
-        set -e
-        if [ "$_mph_rc" -eq 0 ]; then
+        # like branch-exists).
+        _ship_parent_read merged-pr-head
+        if [ "$_CALL_RC" -eq 0 ]; then
             warn "stacked parent '$parent_branch' has an already-merged PR (dead branch) on $target_repo — basing PR on default base '$base_branch' instead (#154; live PR #152/#153)"
             parent_branch=""
         else
@@ -230,7 +253,6 @@ fi
 # default-base currency is irrelevant and #26's main-based checks/FF must not fire.
 ff_src=""; ff_dst=""; ff_plan=""
 if [ -z "$parent_branch" ] && [ "$fork_first" = "true" ] && [ -n "$fork_repo" ]; then
-    . "$DEVAGENT_ROOT/scripts/lib/upstream.sh"
     # || true to mirror the mergetoall guard: missing default_baseline no-ops
     # the pre-flight rather than aborting ship (it's a required field in
     # practice, but fail safe).
@@ -308,13 +330,25 @@ fi
 # client-side hooks at the top of the tree the push is invoked from (githooks(5)),
 # so from source_dir a worktree issue's pre-push hook checked the wrong branch.
 # Refs are shared between worktrees, so the same commits are pushed (#1251).
-( cd "$work_dir" && "$code_sh" push-branch "$push_remote" "$branch" ) \
-    || die "pushing $branch from $work_dir failed; git's error is above. If a pre-push hook rejected it: fix the branch, re-verify the new head (run-suite.sh, evidence-stamp.sh, /devagent:preship), then re-run ship; 'git push --no-verify' cannot reach ship's push (#1251)"
+# #1064: bounded_call directly, not _ci_call, so git's and the hook's output stay live.
+_ci_secs DEVAGENT_SHIP_PUSH_SECS 420
+push_rc=0
+( cd "$work_dir" && GIT_TERMINAL_PROMPT=0 bounded_call "$_CI_SECS" "$code_sh" push-branch "$push_remote" "$branch" </dev/null ) || push_rc=$?
+case "$push_rc" in
+    0) ;;
+    124|137) die "pushing $branch from $work_dir timed out after ${_CI_SECS}s (DEVAGENT_SHIP_PUSH_SECS). No PR was opened. Its output, if any, is above. Usual causes: a credential or ssh prompt nobody can answer here (load the key or credential helper), a remote that does not answer, or a pre-push hook or upload that needs longer (raise the knob). Then re-run ship (#1064)" ;;
+    *) die "pushing $branch from $work_dir failed; git's error is above. If a pre-push hook rejected it: fix the branch, re-verify the new head (run-suite.sh, evidence-stamp.sh, /devagent:preship), then re-run ship; 'git push --no-verify' cannot reach ship's push (#1251)" ;;
+esac
 
 # #26 Defect A: FF the fork base so the PR diff shows only this branch's work.
 if [ -n "$ff_src" ]; then
-    ( cd "$source_dir" && "$DEVAGENT_GIT" push "$push_remote" "$ff_src:$ff_dst" ) \
-        || warn "fast-forward of fork base failed (non-FF or push denied); PR diff may include upstream commits (#26)"
+    ff_rc=0
+    ( cd "$source_dir" && GIT_TERMINAL_PROMPT=0 bounded_call "$_CI_SECS" "$DEVAGENT_GIT" push "$push_remote" "$ff_src:$ff_dst" </dev/null ) || ff_rc=$?
+    case "$ff_rc" in
+        0) ;;
+        124|137) warn "fast-forward of fork base timed out after ${_CI_SECS}s (DEVAGENT_SHIP_PUSH_SECS; the pre-push hook runs again here, from $source_dir); PR diff may include upstream commits (#26)" ;;
+        *) warn "fast-forward of fork base failed (non-FF or push denied); PR diff may include upstream commits (#26)" ;;
+    esac
 fi
 
 title_file="$issue_dir/.devagent-title"
@@ -359,8 +393,38 @@ if [ -n "$fork_repo" ] && [ "${target_repo%%/*}" != "${fork_repo%%/*}" ]; then
     pr_head="${fork_repo%%/*}:$branch"
 fi
 
-mr_url="$("$code_sh" create-mr "$target_repo" "$title" "$mr_body_send" "$pr_head" "$base_branch" "${draft_flag[@]}")"
+# #1064: the forge can accept the PR and answer too late, so a timeout or an interrupt
+# here must say that the PR may exist. $branch, not $pr_head: `gh pr list --head` does
+# not take the <owner>:<branch> form. The local backend rewrites an open record on a
+# re-ship and refuses a closed one, so there the advice is only to re-run.
+create_check=""
+[ "$code_backend" != github ] || create_check=" (gh pr list --repo $target_repo --head $branch)"
+create_advice="the PR may have been created. Nothing was recorded for this issue. Before you re-run ship, look for an open PR from $branch on $target_repo$create_check. If there is none, re-run ship. If there is one, close it, then re-run ship to open and record a fresh one (#1064)"
+[ "$code_local" = 0 ] || create_advice="nothing was recorded for this issue; re-run ship (#1064)"
+trap 'interrupted=1' INT
+_ci_secs DEVAGENT_SHIP_CREATE_SECS 120
+mr_rc=0
+# The substitution ignores INT, so one that lands as the backend returns cannot drop the URL.
+mr_url="$(trap '' INT; bounded_call "$_CI_SECS" "$code_sh" create-mr "$target_repo" "$title" "$mr_body_send" "$pr_head" "$base_branch" "${draft_flag[@]}" </dev/null)" || mr_rc=$?
+case "$mr_rc" in
+    0) ;;
+    124|137) die "create-mr timed out after ${_CI_SECS}s (DEVAGENT_SHIP_CREATE_SECS); $create_advice" ;;
+    *) [ -z "$interrupted" ] || warn "interrupted during create-mr; $create_advice"
+       exit "$mr_rc" ;;   # the backend's own stderr is above
+esac
 [ -n "$mr_url" ] || die "create-mr returned empty URL"
+
+# #1064: record the PR before anything else can end ship. A repeated Ctrl-C would kill the
+# commands that write it, so ship ignores INT while they run. In ship itself, not in a
+# subshell: a fork resets a trapped INT to its default until the child's own trap runs.
+trap '' INT
+state_ctx_set_many "$project" "$issue_arg" \
+  str mr_url         "$mr_url" \
+  str last_step      "$self_num" \
+  str last_step_name "ship"
+checklist_mark_by_name "$issue_dir/checklist.md" ship x
+log_append "$issue_dir" ship "MR $mr_url${NOTE:+ — $NOTE}"
+trap 'interrupted=1' INT
 
 # Fire on_ship. transition_fire gates it on permissions.transition_issue like
 # every transition, skips an upstream (Issue-N) issue under fork_only (the
@@ -374,13 +438,8 @@ mr_url="$("$code_sh" create-mr "$target_repo" "$title" "$mr_body_send" "$pr_head
 # transition_issue is false — for a fork_first project, to the upstream
 # third-party tracker.
 transition_fire ship "$project" "$issue_arg" on_ship "$issue_backend" "$issue_repo" "$issue_num"
-
-state_ctx_set_many "$project" "$issue_arg" \
-  str mr_url         "$mr_url" \
-  str last_step      "$self_num" \
-  str last_step_name "ship"
-checklist_mark_by_name "$issue_dir/checklist.md" ship x
-log_append "$issue_dir" ship "MR $mr_url${NOTE:+ — $NOTE}"
+_ship_stop_if_interrupted   # Ctrl-C also ends a hung transition
 echo "$mr_url"
 checklist_print_next_hint "$issue_dir/checklist.md" "$project" "$issue_arg"
 _ship_devdoc_commit
+_ship_stop_if_interrupted

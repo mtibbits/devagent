@@ -48,6 +48,15 @@ without --refile. Answer it with /devagent:answer <project> --capture <slug>.
 Permission gate: DEVAGENT_PERMISSION_PUSH_MR=true|false
   false (default) → must pass --yes to proceed
 
+Leak gate (#968): before anything is created, post-gate.sh checks the tracker's
+owner, the draft against the private-names list, and that redteam.md reviewed
+this very text with no Blocking finding. A cause left standing exits leak-held
+(scripts/lib/refusals.sh) with one remedy per cause; nothing is created. --yes
+overrides review-missing, review-stale, review-blocking, unowned and
+denylist-missing-unrecorded, and nothing else. Each run appends its verdicts to
+Captures/<slug>/gate.log. This plugin's own disk backend skips the gate.
+At a closed permission gate (exit 4) the plan lists the causes instead.
+
 Env:
   DEVAGENT_DEVDOC_DIR            required
   DEVAGENT_ISSUE_BACKEND         optional; unset → from the config of the project
@@ -57,10 +66,154 @@ Env:
   DEVAGENT_REPO_ORIGIN           for --target origin (unset → from that config)
   DEVAGENT_REPO_FORK             for --target fork (unset → from that config)
   DEVAGENT_PERMISSION_PUSH_MR    true|false (default false; a disk target asks none)
+  DEVAGENT_PROJECT               the leak gate's project when no single project
+                                 owns DEVAGENT_DEVDOC_DIR; read for nothing else
   commit_devdoc: read from [project.<owner>.permissions] of the project that owns
                  DEVAGENT_DEVDOC_DIR (the policy's value under a trust policy); true
                  commits Captures/<slug>/ after filing (#1055). No env var carries it.
 USAGE
+}
+
+# ---- the leak gate (#968) ------------------------------------------------------
+
+# _leak_verdict <check> <gate-stderr>: SETTER-GLOBAL LEAK_VERDICT, the last line
+# that is a verdict of <check> ("" when none is).
+_leak_verdict() {
+  local LC_ALL=C line re="^post-gate: $1 (pass|hold [a-z0-9-]+( .+)?)\$"
+  LEAK_VERDICT=""
+  while IFS= read -r line; do
+    [[ ! "${line}" =~ $re ]] || LEAK_VERDICT="${line}"
+  done <<<"$2"
+}
+
+# leak_gate <backend> <repo> <backend-script> [plan]: run the gate's tracker,
+# names and review checks on the draft, all three whatever the first ones say,
+# and relay what they print. With `plan` nothing is recorded, and the verdict
+# lines are left to the caller's plan. SETTER-GLOBALS, in that order of checks: LEAK_LINES, one
+# verdict line per check; LEAK_HOLDS, "<cause>[ <detail>]" per held check.
+# A verdict counts only with its own exit code. A check that could not run, or
+# whose verdict cannot be read, is a hold in file.sh's name, never a pass.
+leak_gate() {
+  local project="${_proj:-${DEVAGENT_PROJECT:-}}" plan="${4:-}" repo="$2" held check fault out shown rc
+  local -a target=() record=()
+  # jira.sh creates in the project the environment names, when it names one, so
+  # that is the one to check. With no answer the tracker check holds (no-repo).
+  if [[ "${1,,}" == jira && -n "$2" ]]; then
+    repo="$(python3 "${SCRIPT_DIR}/../lib/wbs-tracker.py" jira-key "$2")" || repo=""
+    [[ -z "${repo}" || "${repo}" == "$2" ]] \
+      || echo "file.sh: this filing goes to the JIRA project ${repo}, set in the environment, not to the configured $2" >&2
+  fi
+  held="$(trust_exit_code leak-held)"
+  LEAK_LINES=() LEAK_HOLDS=()
+  [[ -z "${plan}" ]] || record=(--no-record)
+  [[ -z "$1" || -z "${repo}" || ! -x "$3" ]] || target=(--repo "${repo}" --backend "$1" --backend-script "$3")
+  for check in tracker names review; do
+    fault=""
+    if [[ -z "${project}" ]]; then
+      fault=no-project
+    elif [[ "${check}" == tracker && "${#target[@]}" -eq 0 ]]; then
+      fault=no-backend
+      [[ -n "${repo}" ]] || fault=no-repo
+    else
+      rc=0
+      out="$(bash "${SCRIPT_DIR}/../lib/post-gate.sh" check "${check}" --project "${project}" --capture "${SLUG}" \
+        --file "${draft}" --record "${cap_dir}/redteam.md" --draft "${target[@]}" "${record[@]}" 2>&1 >/dev/null)" || rc=$?
+      shown="${out}"
+      [[ -z "${plan}" ]] || shown="$(grep -v '^post-gate: ' <<<"${out}" || true)"
+      [[ -z "${shown}" ]] || printf '%s\n' "${shown}" >&2
+      _leak_verdict "${check}" "${out}"
+      case "${LEAK_VERDICT}" in
+        *" hold "*) [[ "${rc}" -eq "${held}" ]] || fault=no-verdict ;;   # first: a detail may end in "pass"
+        *" pass") [[ "${rc}" -eq 0 ]] || fault=no-verdict ;;
+        *) fault=no-verdict ;;
+      esac
+    fi
+    if [[ -n "${fault}" ]]; then
+      LEAK_VERDICT="file.sh: ${check} hold gate-error ${fault}"
+      [[ -n "${plan}" ]] || printf '%s\n' "${LEAK_VERDICT}" >&2
+    fi
+    LEAK_LINES+=("${LEAK_VERDICT}")
+    [[ "${LEAK_VERDICT}" != *" hold "* ]] || LEAK_HOLDS+=("${LEAK_VERDICT#* hold }")
+  done
+}
+
+# leak_overridable <cause>: 0 iff --yes may override it. An allow-list, so a
+# cause the gate gains later is final until it is listed here. --yes is the
+# operator's confirmation, so in a session marked unattended every cause is final.
+leak_overridable() {
+  ! devagent_unattended || return 1
+  case "$1" in
+    review-missing | review-stale | review-blocking | unowned | denylist-missing-unrecorded) return 0 ;;
+  esac
+  return 1
+}
+
+# leak_log <line>…: append the lines to the capture's gate.log, each with the
+# UTC time. No line holds a private name: a names-hit carries counts only.
+leak_log() {
+  local now
+  now="$(date -u '+%Y-%m-%d %H:%M')" || return 1
+  question_append "${cap_dir}/gate.log" "${@/#/${now}  }" 2>/dev/null
+}
+
+# leak_causes <hold>…: their causes, each once, as `<cause>[, <cause>...]`.
+leak_causes() {
+  local hold causes=""
+  for hold in "$@"; do
+    [[ ", ${causes}, " == *", ${hold%% *}, "* ]] || causes+="${causes:+, }${hold%% *}"
+  done
+  printf '%s\n' "${causes}"
+}
+
+# leak_remedy <cause> <detail>: how to clear it, the fix and never a bypass.
+leak_remedy() {
+  case "$1" in
+    names-hit) echo "edit the draft at the lines the gate names, then run /devagent:redissue ${SLUG}" ;;
+    review-missing | review-stale) echo "run /devagent:redissue ${SLUG}" ;;
+    review-blocking) echo "resolve the Blocking findings, then run /devagent:redissue ${SLUG}" ;;
+    unowned)
+      case "${backend,,}" in
+        github | gitlab | jira) echo "list the tracker's owner in auto_post_owners (docs/configuration.md)" ;;
+        *)
+          printf 'no auto_post_owners entry can list this %s tracker' "${backend}"
+          if [[ "${TRUST_IN_SCOPE:-0}" == 1 ]]; then
+            echo ", so a capture cannot be filed there under a trust policy"
+          else
+            printf ': only the operator can file there'
+            devagent_unattended || printf ', with --yes'
+            echo
+          fi ;;
+      esac ;;
+    tracker-unavailable) echo "the tracker account could not be read: retry, or list the owner in auto_post_owners" ;;
+    denylist-missing-unrecorded) echo "create the denylist with at least one entry (docs/configuration.md)" ;;
+    denylist-missing | denylist-empty) echo "restore the denylist (docs/configuration.md)" ;;
+    denylist-moved) echo "the configured denylist is not the recorded one: restore denylist_path, or the operator accepts the new one (docs/configuration.md)" ;;
+    no-utf8-locale) echo "install a UTF-8 locale on this host" ;;
+    gate-error)
+      case "$2" in
+        no-project) echo "no project owns this devdoc: set DEVAGENT_PROJECT to one, then file again" ;;
+        log-failed) echo "cannot write ${cap_dir}/gate.log: fix that, then file again" ;;
+        *) echo "a check could not run ($2): fix it, then file again" ;;
+      esac ;;
+    *) echo 'see spec §9.1, "Leak gate"' ;;
+  esac
+}
+
+# leak_refuse <hold>…: name each cause once with its remedy, and exit leak-held.
+leak_refuse() {
+  local hold cause detail remedies="" line final=0
+  for hold in "$@"; do
+    cause="${hold%% *}" detail=""
+    [[ "${hold}" != *" "* ]] || detail="${hold#* }"
+    leak_overridable "${cause}" || final=1
+    line="  ${cause}: $(leak_remedy "${cause}" "${detail}")"$'\n'
+    [[ "${remedies}" == *"${line}"* ]] || remedies+="${line}"
+  done
+  printf 'file.sh: leak-held: capture %s was not filed: %s\n%s' "${SLUG}" "$(leak_causes "$@")" "${remedies}" >&2
+  if [[ "${final}" -eq 0 && "${TRUST_IN_SCOPE:-0}" != 1 ]] && ! devagent_unattended; then
+    echo "  to file anyway, the operator re-runs with --yes" >&2
+  fi
+  exit "$(trust_exit_code leak-held)"
 }
 
 SLUG=""; TARGET=""; YES=0; REFILE=0
@@ -228,20 +381,13 @@ if [[ -e "${tiers_file}" || -L "${tiers_file}" ]]; then
   done
 fi
 
+case "${TARGET}" in
+  origin) repo="${DEVAGENT_REPO_ORIGIN:-}" ;;
+  fork)   repo="${DEVAGENT_REPO_FORK:-}" ;;
+esac
+
 gate="${DEVAGENT_PERMISSION_PUSH_MR:-false}"
 if [[ "${gate_exempt}" -ne 1 && "${gate}" != "true" && "${YES}" -ne 1 ]]; then
-  case "${TARGET}" in
-    origin) _repo="${DEVAGENT_REPO_ORIGIN:-<not set>}" ;;
-    fork)   _repo="${DEVAGENT_REPO_FORK:-<not set>}" ;;
-  esac
-  if [[ "${gate_name}" == file ]]; then
-    _gate_line="Permission gate: file=${gate} (trust policy)"
-    _remedy="The trust policy's file gate is closed; only the policy (${TRUST_FILE}) can open it."
-  else
-    _gate_line="Permission gate: push_mr=${gate}"
-    _remedy="Re-run with --yes to proceed, or set
-[project.<name>.permissions].push_mr = true in config.toml."
-  fi
   # #1101 D7: the labels: line prints only when tiers.toml exists, so a capture
   # without one gets a byte-identical plan.
   _labels_line=""
@@ -255,24 +401,46 @@ if [[ "${gate_exempt}" -ne 1 && "${gate}" != "true" && "${YES}" -ne 1 ]]; then
     _labels_line="  labels:  ${_l}
 "
   fi
+  # #968: what the leak gate would refuse, so the operator sees it before --yes.
+  # Nothing is recorded and no gate.log is written; the exit stays 4.
+  leak_gate "${backend}" "${repo}" "${DEVAGENT_ISSUE_BACKEND_DIR:-}/${backend}.sh" plan
+  _leak_lines=""
+  for _line in "${LEAK_LINES[@]}"; do
+    [[ "${_line}" != *" hold "* ]] || _leak_lines+="  leak gate: ${_line#*: }"$'\n'
+  done
+  [[ -n "${_leak_lines}" ]] || _leak_lines="  leak gate: pass"$'\n'
+  if [[ "${gate_name}" == file ]]; then
+    _gate_line="Permission gate: file=${gate} (trust policy)"
+    _remedy="The trust policy's file gate is closed; only the policy (${TRUST_FILE}) can open it."
+  else
+    _gate_line="Permission gate: push_mr=${gate}"
+    # A cause that --yes does not override makes "re-run with --yes" wrong as it stands.
+    _final=()
+    for _hold in "${LEAK_HOLDS[@]}"; do
+      leak_overridable "${_hold%% *}" || _final+=("${_hold}")
+    done
+    _remedy="Re-run"
+    [[ "${#_final[@]}" -eq 0 ]] || _remedy="--yes does not override $(leak_causes "${_final[@]}"): clear that first.
+Then re-run"
+    _remedy+=" with --yes to proceed, or set
+[project.<name>.permissions].push_mr = true in config.toml."
+    [[ "${#LEAK_HOLDS[@]}" -eq 0 ]] || _remedy+="
+push_mr = true alone does not clear the leak gate causes above."
+  fi
   cat >&2 <<EOF
 ${_gate_line}
 
 Plan:
   backend: ${DEVAGENT_ISSUE_BACKEND:-github}
-  repo:    ${_repo}
+  repo:    ${repo:-<not set>}
   title:   $(head -n1 "${draft}" | sed 's/^# *//')
   body:    ${draft}
-${_labels_line}
+${_labels_line}${_leak_lines}
 ${_remedy}
 EOF
   exit 4
 fi
 
-case "${TARGET}" in
-  origin) repo="${DEVAGENT_REPO_ORIGIN:-}" ;;
-  fork)   repo="${DEVAGENT_REPO_FORK:-}" ;;
-esac
 [[ -n "${repo}" ]] || { echo "repo for target=${TARGET} not configured" >&2; exit 2; }
 
 title="$(devagent_draft_h1 "${draft}")"
@@ -280,6 +448,33 @@ title="$(devagent_draft_h1 "${draft}")"
 
 backend_script="${DEVAGENT_ISSUE_BACKEND_DIR:?DEVAGENT_ISSUE_BACKEND_DIR not set}/${backend}.sh"
 [[ -x "${backend_script}" ]] || { echo "backend not executable: ${backend_script}" >&2; exit 3; }
+
+# #968: the leak gate, before the first call that sends anything and before
+# .pending. It is skipped exactly where push_mr is: this plugin's own disk.sh
+# sends nothing off the machine. The draft and the script are the ones `create`
+# gets below. The log is written before the create, so an override that cannot
+# be recorded does not file.
+if [[ "${gate_exempt}" -ne 1 ]]; then
+  leak_gate "${backend}" "${repo}" "${backend_script}"
+  _standing=(); _overrode=()
+  for _hold in "${LEAK_HOLDS[@]}"; do
+    if [[ "${YES}" -eq 1 ]] && leak_overridable "${_hold%% *}"; then
+      _overrode+=("file.sh: --yes overrode ${_hold%% *}")
+    else
+      _standing+=("${_hold}")
+    fi
+  done
+  [[ "${#_standing[@]}" -eq 0 ]] || _overrode=()   # nothing is filed, so nothing was overridden
+  if ! leak_log "${LEAK_LINES[@]}" "${_overrode[@]}"; then
+    if [[ "${#_standing[@]}" -eq 0 ]]; then
+      _standing=("gate-error log-failed")
+    else
+      echo "file.sh: WARNING: cannot write ${cap_dir}/gate.log" >&2
+    fi
+  fi
+  [[ "${#_standing[@]}" -eq 0 ]] || leak_refuse "${_standing[@]}"
+  [[ "${#_overrode[@]}" -eq 0 ]] || printf '%s\n' "${_overrode[@]}" >&2
+fi
 
 # #1101: look each departing label up on the tracker, after the gate and before
 # .pending. github, gitlab and any custom/unknown backend are CHECKED through the
@@ -377,8 +572,9 @@ backend = "${backend}"
 filed_at = "${now}"
 TOML
 
-# #113: filing committed — clear the in-flight marker.
-rm -f "${pending}"
+# #113: filing committed — clear the in-flight marker. #968: and what a review
+# that was begun and never stamped left, so the commit below does not take it.
+rm -f "${pending}" "${cap_dir}/.review-hash"
 
 # #1101 D7: one outcome line per proposed class, thinking first, on stderr
 # (stdout stays the URL alone).

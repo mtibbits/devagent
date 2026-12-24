@@ -1,5 +1,6 @@
 #!/usr/bin/env bats
 load 'helpers/common'
+load 'helpers/sigint'
 
 setup() {
     devagent_test_setup
@@ -489,4 +490,90 @@ _state() { _devagent_toml get "$HOME/.claude/devagent/state/$TEST_PROJECT.toml" 
     [[ "$output" != *"refusing to mark"* ]]
     assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 20 '!' mergetoall
     grep -q '^Step:        20 mergetoall' "$DEVDOC_DIR/Issue-1/STUCK"
+}
+
+# ---- #1064: the opt-in all_prs push is time-limited ----
+
+# _push_stub [hang|slow]: real git, except that each push is logged with its
+# GIT_TERMINAL_PROMPT and then succeeds, hangs, or marks its start and takes 2 s.
+_push_stub() {
+    local real; real="$(command -v git)"
+    devagent_config_set_bool "$HOME/.claude/devagent/config.toml" "project.$TEST_PROJECT.all_prs_auto_push" true
+    cat > "$DEVAGENT_STUB_BIN/git" <<EOF
+#!/usr/bin/env bash
+if [ "\$1" = push ]; then
+    echo "GTP=\${GIT_TERMINAL_PROMPT-unset} \$*" >> "$DEVAGENT_STUB_LOG"
+    [ "${1:-}" != hang ] || exec sleep 600
+    [ "${1:-}" != slow ] || { : > "$DEVAGENT_TMP/pushing"; sleep 2; }
+    exit 0
+fi
+exec "$real" "\$@"
+EOF
+    chmod +x "$DEVAGENT_STUB_BIN/git"
+}
+
+@test "#1064 a hung all_prs push ends at the bound; the squash stays and the log reads as a failed push" {
+    _push_stub hang
+    export DEVAGENT_MERGETOALL_PUSH_SECS=2
+    # The outer guard: an unbounded push fails the status check at 120 s.
+    run timeout -k 1 120 "$DEVAGENT_ROOT/scripts/mergetoall.sh" "$TEST_PROJECT" Issue-1
+    echo "$output"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"warning: push of dev/all-prs to origin failed (timed out after 2s; DEVAGENT_MERGETOALL_PUSH_SECS); commit retained locally"* ]]
+    devagent_assert_logged "push origin dev/all-prs"
+    [ "$(git -C "$SOURCE_DIR" log -1 --pretty=%s dev/all-prs)" = "feat: x" ]
+    [ "$(git -C "$SOURCE_DIR" rev-parse --abbrev-ref HEAD)" = "feat/1-x" ]
+    grep -q "push failed (local commit retained)" "$DEVDOC_DIR/Issue-1/checklist.md"
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 19 x mergetoall
+}
+
+@test "#1064 the all_prs push runs with GIT_TERMINAL_PROMPT=0 and a 420 s default bound" {
+    local real
+    _push_stub
+    real="$(command -v timeout)"
+    cat > "$DEVAGENT_STUB_BIN/timeout" <<EOF
+#!/usr/bin/env bash
+echo "timeout \$*" >> "$DEVAGENT_STUB_LOG"
+exec "$real" "\$@"
+EOF
+    chmod +x "$DEVAGENT_STUB_BIN/timeout"
+    run env -u GIT_TERMINAL_PROMPT "$DEVAGENT_ROOT/scripts/mergetoall.sh" "$TEST_PROJECT" Issue-1
+    echo "$output"; cat "$DEVAGENT_STUB_LOG"
+    [ "$status" -eq 0 ]
+    [ "$(grep '^GTP=' "$DEVAGENT_STUB_LOG")" = "GTP=0 push origin dev/all-prs" ]
+    grep -qxF "timeout -k 5 420 git push origin dev/all-prs" "$DEVAGENT_STUB_LOG"
+    grep -q "pushed to origin/dev/all-prs" "$DEVDOC_DIR/Issue-1/checklist.md"
+}
+
+@test "#1064 with no timeout(1) the all_prs push is refused, not run unbounded" {
+    load 'lib/doctor-harness'
+    _push_stub
+    curated_path_without timeout
+    if command -v timeout; then false; fi
+    run "$DEVAGENT_ROOT/scripts/mergetoall.sh" "$TEST_PROJECT" Issue-1
+    echo "$output"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"failed (timeout(1) not on PATH, so the push cannot be bounded); commit retained locally"* ]]
+    devagent_refute_logged "push origin"
+    [ "$(git -C "$SOURCE_DIR" rev-parse --abbrev-ref HEAD)" = "feat/1-x" ]
+    grep -q "push failed (local commit retained)" "$DEVDOC_DIR/Issue-1/checklist.md"
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 19 x mergetoall
+}
+
+@test "#1064 Ctrl-C during the all_prs push finishes the step, then exits 130 so a chain stops" {
+    _push_stub slow
+    _sigint_run "$DEVAGENT_TMP/pushing" "$DEVAGENT_ROOT/scripts/mergetoall.sh" "$TEST_PROJECT" Issue-1
+    [ "$INT_RC" = 130 ]
+    [[ "$INT_ERR" == *"interrupted, but feat/1-x is already squashed into dev/all-prs (pushed to origin/dev/all-prs)"* ]]
+    [ "$(git -C "$SOURCE_DIR" rev-parse --abbrev-ref HEAD)" = "feat/1-x" ]
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 19 x mergetoall
+}
+
+@test "#1064 repeated Ctrl-C during the all_prs push cannot leave mergetoall half done" {
+    _push_stub slow
+    INT_REPEAT=1 _sigint_run "$DEVAGENT_TMP/pushing" "$DEVAGENT_ROOT/scripts/mergetoall.sh" "$TEST_PROJECT" Issue-1
+    [ "$INT_RC" != 0 ]
+    [ "$(git -C "$SOURCE_DIR" rev-parse --abbrev-ref HEAD)" = "feat/1-x" ]
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 19 x mergetoall
+    grep -q "mergetoall: squashed feat/1-x" "$DEVDOC_DIR/Issue-1/checklist.md"
 }

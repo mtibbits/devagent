@@ -81,6 +81,16 @@ REPO="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
   done
 }
 
+@test "every source of hermetic-env unsets ship's and mergetoall's bounds (#1064)" {
+  local n names=(DEVAGENT_SHIP_READ_SECS DEVAGENT_SHIP_PUSH_SECS DEVAGENT_SHIP_CREATE_SECS
+    DEVAGENT_MERGETOALL_PUSH_SECS)
+  for n in "${names[@]}"; do export "$n=1"; done
+  . "$REPO/tests/lib/hermetic-env.bash"
+  for n in "${names[@]}"; do
+    [ -z "${!n+set}" ] || { echo "still set: $n"; return 1; }
+  done
+}
+
 @test "every source of hermetic-env unsets the sweep seams and leaves DEVAGENT_RUN_TOKEN (#973)" {
   local n names=(DEVAGENT_RUNS_TEST_SEAMS DEVAGENT_RUNS_GRACE_MS DEVAGENT_RUNS_BOUND_MS DEVAGENT_RUNS_KILL_FAILS
     DEVAGENT_RUNS_WSL_STUB DEVAGENT_RUNS_LXSS DEVAGENT_RUNS_HOST DEVAGENT_RUNS_WSL_BOUND_MS

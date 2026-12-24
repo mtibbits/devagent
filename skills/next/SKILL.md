@@ -56,5 +56,5 @@ project's settings.local.json `env`; move the global pointer only via
 
     bash "${CLAUDE_PLUGIN_ROOT}/scripts/next.sh" <argument tail>
 
-Forward the argument tail verbatim; pass the project first if known
-(#572: a bare run refuses on a pointer/repo scope mismatch).
+Forward the argument tail verbatim, the project first if known (#572).
+Give the call the longest Bash tool timeout (600000 ms).

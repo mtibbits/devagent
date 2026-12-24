@@ -10,14 +10,10 @@ bats_require_minimum_version 1.5.0
 
 load 'lib/bats-helpers'
 load 'lib/hold-fixture'
-
-R="$PLUGIN_ROOT"
-S="$R/scripts"
-OQF="$R/skills/next/references/operator-questions.md"
-SPEC="$R/docs/specs/2026-05-19-devagent-plugin-design.md"
-RULE='## Every halt is an Ask or a Stop (#1339)'
-
 load 'lib/rounds-docs'
+load 'lib/step-questions'
+
+SPEC="$R/docs/specs/2026-05-19-devagent-plugin-design.md"
 
 setup() {
   setup_tmp_devagent_home
@@ -38,9 +34,6 @@ teardown() { teardown_tmp_devagent_home; }
     'copy that line instead of wording it again' \
     '`Note: <note>`' 'does not ask to be skipped'
 }
-
-# _stuck_lines: the rule's two checklist-stuck.sh lines, the unattended Stop first.
-_stuck_lines() { _section "$OQF" "$RULE" | grep -E '^ +bash .*checklist-stuck\.sh' | sed -E 's/^ +//'; }
 
 @test "#1339 the reference's two checklist-stuck lines run as written" {
   local lines first second
@@ -100,7 +93,8 @@ _stuck_lines() { _section "$OQF" "$RULE" | grep -E '^ +bash .*checklist-stuck\.s
   local p
   p="$(awk '/^\*\*Every halt is an Ask or a Stop \(#1339\)\.\*\*/ {on = 1} on && /^$/ {exit} on' "$SPEC" | _flat)"
   [ -n "$p" ] || { echo "no paragraph in spec 7.6" >&2; return 1; }
-  _in "spec 7.6" "$p" 'Ask' 'Stop' '--unattended-only' '#1340' 'draft, prune, tighten, implement and quality'
+  _in "spec 7.6" "$p" 'Ask' 'Stop' '--unattended-only' '#1340' 'draft, prune, tighten, implement and quality' \
+    'The steps draft, prune, tighten, implement and quality (#1339), and document, draftmr, impact and lessonslearned (#1340), follow this'
 }
 
 # ---- the documented questions --------------------------------------------------
@@ -118,56 +112,10 @@ _Q=(
   'quality|**A change outside the diff**|skip apply|- <file>: <the change>'
 )
 
-# _q_rows [<step>]: the rows of _Q, or those of one step.
-_q_rows() {
-  local r
-  for r in "${_Q[@]}"; do
-    [[ -n "${1:-}" && "${r%%|*}" != "$1" ]] || printf '%s\n' "$r"
-  done
-}
-
-# _q_doc <step> <marker> <file>: the documented question block, written to <file>.
-_q_doc() { _block "$R/commands/$1.md" "$2" > "$3"; }
-
 @test "#1339 each documented question has its options, the first recommended, and its Evidence line" {
-  local step marker ids ev got f="$BATS_TEST_TMPDIR/q.md" n=0
-  while IFS='|' read -r step marker ids ev; do
-    n=$((n + 1))
-    _q_doc "$step" "$marker" "$f"
-    got="$(sed -nE 's/^- `([a-z0-9-]+)` .*/\1/p' "$f" | tr '\n' ' ')"
-    [ "$got" = "$ids " ] || { echo "$step, $marker: options '$got', want '$ids '" >&2; return 1; }
-    [ "$(grep -cE '^- `[a-z0-9-]+` \(recommended\) ' "$f")" -eq 1 ] || { echo "$step, $marker: not one recommended" >&2; return 1; }
-    grep -qE "^- \`${ids%% *}\` \(recommended\) " "$f" || { echo "$step, $marker: the first is not recommended" >&2; return 1; }
-    run _validate "$f" "$step"
-    [ "$status" -eq 0 ] || { echo "$step, $marker: rc=$status out=$output" >&2; return 1; }
-    _section "$f" '## Evidence' | grep -qxF -- "$ev" \
-      || { echo "$step, $marker: no Evidence line '$ev'" >&2; return 1; }
-  done < <(_q_rows)
   # Issue #1339's table: eight questions.
-  [ "$n" -eq 8 ]
-  [ "${#_Q[@]}" -eq 8 ]
+  _check_questions 8
 }
-
-# _at <step>: project toy on a standard checklist with <step> current.
-_at() {
-  rm -rf "${BATS_TEST_TMPDIR:?}/devdoc"
-  _toy
-  rm -f "$CK"
-  "$S/checklist-init.sh" --project toy "$D" > /dev/null
-  local n num
-  n="$(sed -nE "s/^- \[.\] +([0-9]+)\. $1\$/\1/p" "$CK")"
-  [ -n "$n" ]
-  while read -r num; do
-    (( num < n )) || continue
-    sed -i -E "s/^- \[ \]( +$num\. )/- [x]\1/" "$CK"
-  done < <(sed -nE 's/^- \[ \] +([0-9]+)\. .*/\1/p' "$CK")
-  printf '# Plan\n' > "$D/imPlan.md"
-}
-
-# _row <step>: the glyph of its row.
-_row() { sed -nE "s/^- \[(.)\] +[0-9]+\. $1\$/\1/p" "$CK"; }
-
-_door() { run "$S/answer-for-step.sh" toy Issue-7 "$1" --blocking; }
 
 # _option_scripts <step> <id>: the scripts, other than `stop`'s, that the option
 # names accept the call from the resumed step.
@@ -183,55 +131,6 @@ _option_scripts() {
       run "$S/transition-draft-start.sh" toy Issue-7
       [ "$status" -eq 0 ] || { echo "transition-draft-start: rc=$status $output" >&2; return 1; } ;;
   esac
-}
-
-# _cycle <step>: every option of every question of <step>, unattended: held,
-# answered, returned until the acted-on entry is logged, and not after it.
-# `stop` then marks the step, and unstuck lets the step ask again.
-_cycle() {
-  local step="$1" s marker ids ev id f="$BATS_TEST_TMPDIR/q.md" rec line n=0
-  line="$(_stuck_lines | sed -n 2p)"
-  line="${line//<step>/$step}"; line="${line//<project>/toy}"; line="${line//<NN>/01}"
-  export CLAUDE_PLUGIN_ROOT="$R"
-  while IFS='|' read -r s marker ids ev; do
-    _q_doc "$step" "$marker" "$f"
-    for id in $ids; do
-      n=$((n + 1))
-      _at "$step"
-      DEVAGENT_UNATTENDED=1 run "$S/hold.sh" toy Issue-7 --step "$step" --reason "r" --question-file "$f"
-      [ "$status" -eq 0 ] || { echo "$step $id: hold rc=$status $output" >&2; return 1; }
-      [ "$(_row "$step")" = '?' ]
-      grep -q '^Kind: *question$' "$D/STUCK"
-      run "$S/answer.sh" toy Issue-7 01 "$id"
-      [ "$status" -eq 0 ] || { echo "$step $id: answer rc=$status $output" >&2; return 1; }
-      run "$S/resume.sh" toy Issue-7
-      [ "$status" -eq 0 ] || { echo "$step $id: resume rc=$status $output" >&2; return 1; }
-      rec="$D/questions/01-$step.md"
-      _door "$step"; [ "$status" -eq 0 ]; [ "$output" = "$rec"$'\t'"$id" ]
-      _door "$step"; [ "$output" = "$rec"$'\t'"$id" ]
-      _option_scripts "$step" "$id"
-      if [ "$id" = stop ]; then
-        ISSUE_DIR="$D" run bash -c "$line"
-        [ "$status" -eq 0 ] || { echo "$step stop: rc=$status $output" >&2; return 1; }
-        [ "$(_row "$step")" = '!' ]
-      fi
-      "$S/checklist-log.sh" "$D" "$step" "acted on question 01 ($id)" > /dev/null
-      _door "$step"; [ "$status" -eq 0 ]; [ -z "$output" ]
-      if [ "$id" = stop ]; then
-        run "$S/unstuck.sh" toy
-        [ "$status" -eq 0 ] || { echo "$step unstuck: rc=$status $output" >&2; return 1; }
-        DEVAGENT_UNATTENDED=1 run "$S/hold.sh" toy Issue-7 --step "$step" --reason "r" --question-file "$f"
-        [ "$status" -eq 0 ] || { echo "$step asks again: rc=$status $output" >&2; return 1; }
-      fi
-    done
-  done < <(_q_rows "$step")
-  [ "$n" -gt 0 ] || { echo "no question of $step in _Q" >&2; return 1; }
-  # Interactive: the open record, and nothing held. Once a step, with its last question.
-  _at "$step"
-  run "$S/hold.sh" toy Issue-7 --step "$step" --reason "r" --question-file "$f"
-  [ "$status" -eq 3 ]
-  [ "$output" = "$D/questions/01-$step.md" ]
-  [ ! -e "$D/STUCK" ]
 }
 
 @test "#1339 draft's question is held, answered, returned until logged, and stop marks the step" { _cycle draft; }
@@ -251,13 +150,7 @@ SKIP_FILES=(commands/draft.md commands/prune.md skills/core-prune/SKILL.md
   commands/implement.md commands/quality.md)
 
 @test "#1339 no converted step asks to be skipped" {
-  local f p
-  for f in "${SKIP_FILES[@]}"; do
-    p="$(_section "$R/$f" '## Skipping policy' | _flat)"
-    _in "$f, Skipping policy" "$p" 'does not ask to be skipped, in either mode: it runs.' \
-      'then mark it `[-]` and log the note.'
-    _lacks "$R/$f" 'surface skip requests' 'surface the skip request' 'skipped?'
-  done
+  _check_skips "${SKIP_FILES[@]}"
 }
 
 # ---- draft ---------------------------------------------------------------------

@@ -1102,7 +1102,9 @@ copy `tests/backend-contract.bats` as the starting point.
 
 A tracker comment is posted by `scripts/issue/github.sh post-comment`, and
 only after the leak gate, `scripts/lib/post-gate.sh`, passes inside that
-verb. Two keys configure the gate. Both are read only from the top level of
+verb. `/devagent:file` and `/devagent:crrf` run the same gate, without its
+permission check, on a capture before they file it (#968); a capture filed to
+the plugin's own disk folder skips it. Two keys configure the gate. Both are read only from the top level of
 `config.toml`; a copy in a `[project.<name>]` block is ignored.
 
 ```toml
@@ -1118,25 +1120,31 @@ denylist_path = "~/.config/denylist.txt"
   listed tracker passes the gate's `tracker` check without a network call. A
   GitHub tracker owned by the authenticated account needs no entry. An entry
   names an owner on every host of its backend. Any other entry, or a value
-  that is not an array of strings, holds every post (`gate-error`).
+  that is not an array of strings, holds every post and filing (`gate-error`).
+  A custom backend has no entry form: a capture is filed there only when the
+  operator passes `--yes`.
 - `denylist_path` names the operator's private-names list, absolute after `~`
   expansion; the default is `~/.config/denylist.txt`. One name per line; `#`
   starts a comment; a `# public: <name> <name>` line lists names that may
   appear on a tracker, split on spaces. Names of configured projects are
   allowed too. The gate matches each remaining name case-insensitively as a
-  whole word, and never prints one.
+  whole word, and never prints one. A list with no entry holds everything, also
+  under `--yes`: with no name to hold back, write one placeholder word.
 
 The gate records the list's resolved path in
 `~/.claude/devagent/state/post-gate-denylist-path` the first time it reads a
 usable list, and writes one audit line to the notifications file. If the
-configured path later names another file, every post holds (`denylist-moved`)
-until the operator runs:
+configured path later names another file, every post and filing holds
+(`denylist-moved`) until the operator runs:
 
 ```sh
 bash scripts/lib/post-gate.sh record-denylist --project <name> --issue <issue-dir-name>
 ```
 
+For a capture, give `--capture <slug>` in place of `--issue <issue-dir-name>`.
 That command is refused in a session marked unattended.
+`bash scripts/lib/post-gate.sh denylist-paths` prints the recorded and the
+current path, and changes nothing.
 `bash scripts/lib/post-gate.sh denylist-status` prints `present`,
 `unrecorded`, `absent`, `missing`, `empty` or `moved` and changes nothing.
 The checks, their cause tokens, the review-record format and the exit codes

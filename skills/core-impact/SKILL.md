@@ -34,9 +34,28 @@ numbers are not available or honest).
     (item 7; #738).
   - Pre/post evidence the operator points to (benchmark CSV, plot
     PNG from the project's evidence-plot script, etc.) — via `$NOTE`.
+  - This step's answered question records, through `answer-for-step.sh`.
 - Writes: `<issue-dir>/impact.md`.
 
 ## Checklist
+
+Settle the questions before you write: read the labels (item 1), look for the
+evidence the note names and in `<issue-dir>/analysis/`, set the note's figures
+beside it, and write nothing until every question is answered. The questions,
+their options and what each answer does are in `commands/impact.md`,
+`## Questions`; the calls are in `skills/next/references/operator-questions.md`.
+First run
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer-for-step.sh" <project> <issue> impact --blocking`.
+Exit 1 or 2 is a Stop (`## Halt and ask if`). A line is an answer to act on.
+"No measurements" comes first, then "The note contradicts the evidence". An
+answered record created since the log's last `revise:` entry still stands on
+the same evidence ("Answers that stand" in the reference); a stop does not
+stand. A run with no `$NOTE` takes the note from the `Note:` line of this
+step's newest finished record created since that `revise:` entry; with no
+`Note:` line there, there is no note, and older records are not read. You word
+the second question's Evidence line: while the figure is the same, copy it from
+the finished record. Log the acted-on entry when the answer is applied, before
+`impact.md` is written. No answer lets this step claim something untrue.
 
 1. **Read the issue labels.** Determine the impact dimension:
    - `performance` → speed-up percent, throughput delta.
@@ -198,18 +217,21 @@ The comparison line is the filled form above, or, as the reader printed it,
 
 ## Halt and ask if
 
-- Issue labels suggest performance impact but no benchmark evidence
+- Stop: an item stops on a script's exit; its stderr is the reason. Stop as
+  operator-questions.md says.
+- Ask: the issue labels suggest performance impact but no benchmark evidence
   is supplied via `$NOTE` and none is discoverable in
-  `<issue-dir>/analysis/` — surface "no evidence; halt or proceed
-  qualitative-only?"
-- Operator's $NOTE includes numbers that contradict observable
-  evidence — surface the discrepancy rather than copying the note.
+  `<issue-dir>/analysis/` ("No measurements", `commands/impact.md`).
+- Ask: the operator's $NOTE includes numbers that contradict observable
+  evidence ("The note contradicts the evidence", `commands/impact.md`).
+  Never copy the note over the evidence.
 
 ## Skipping policy
 
-Never auto-skip. If a change has genuinely no measurable impact (pure
-chore), surface "no impact to measure; mark step `[-]` skipped?" and
-require operator confirmation. Default is not to skip — qualitative
+Never auto-skip. This step does not ask to be skipped, in either mode: it
+runs. The operator skips it by saying so in the note; then mark it `[-]` and
+log the note. A change with genuinely no measurable impact (pure chore) is
+not skipped for that — qualitative
 notes still have value for lessons-learned.
 
 ## Logging

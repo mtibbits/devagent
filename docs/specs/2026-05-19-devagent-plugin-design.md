@@ -154,7 +154,7 @@ devAgent/
 │   │                        #   screen.sh + screen_parse.py + screen_rubric.txt — #717 the screen: the one `claude -p` call (env -i, fresh cwd, measured flags), its stdin, the strict reply grammar, the record, and the pinned rubric (not a §12 template)
 │   │                        #   ucd/ — #923 the vendored Unicode 16.0.0 UCD files, LICENSE and SHA256SUMS,
 │   │                        #   post-gate.sh — #966 pre-post leak gate: run, check, hash, record-denylist,
-│   │                        #     denylist-status (§9.1 "Leak gate"))
+│   │                        #     denylist-status, denylist-paths (§9.1 "Leak gate"))
 │   ├── issue/               # tracker backends: github.sh, gitlab.sh, jira.sh, custom.sh
 │   ├── code/                # forge backends: github.sh, gitlab.sh, custom.sh;
 │   │                        #   local.sh — #1016 git only, no forge (§9.2)
@@ -200,7 +200,7 @@ devAgent/
 │   │   wbs-estimate.sh (#754; lib/wbs-estimate.py) — the step-7 copy onto the WBS leaf (§13.8), ...
 │   ├── analyze-static.sh    # wraps existing static_analysis_diff.py
 │   ├── analyze-sanitizers.sh
-│   ├── redraft.sh           # #929: improve's re-draft, --save, --saved, --adopt; --save-replaced, --blob (§5.2)
+│   ├── redraft.sh           # #929: improve's re-draft, --save, --saved, --adopt; --save-replaced, --blob, each with --file (§5.2)
 │   ├── review-wave.sh       # #669: review and redmr as one wave: mode, next, wait, pass, reopen (§5.2)
 │   └── checklist-{init,advance,mark,log,round,stuck,unstuck}.sh
 ├── templates/               # plugin-shipped default artifacts
@@ -886,7 +886,9 @@ delete it to accept the pulled text as the baseline.
 ```
 Captures/2026-05-19-corn-planting/
 ├── draft.md                             # the captured issue or epic
-├── redteam.md                           # populated by /devagent:redissue
+├── redteam.md                           # populated by /devagent:redissue; its Reviewed-sha256: line by stamp-review.sh (#968)
+├── .review-hash                         # #968: from a redissue run's start to its stamp (a filing removes a leftover): the hashes of the draft and of the redteam.md found there
+├── gate.log                             # #968: the leak gate's verdicts, and each --yes override, one line each, per filing run
 ├── filed.toml                           # populated by /devagent:file: issue_num, url
 ├── tiers.toml                           # #1101 model-tier proposal (thinking/checking); /devagent:file labels departures
 ├── STUCK                                # #965: an operator question about the draft, raised unattended (§5.3); one at a time
@@ -1178,8 +1180,9 @@ stop's first line on stdout, `UNFINISHED ANSWER: <path>` or
 registry is `scripts/lib/refusals.sh`; `commands/pull.md` carries the table and
 each code's consumer action. Two rows are emitted with no trust policy and no
 quarantine marker: `operator-question`, and `leak-held` (#966), the leak gate's
-hold (§9.1), emitted by `post-gate.sh`, `post-comment` and `post.sh` (#927,
-which exits it for a `post-unconfirmed` hold too) and never by pull.
+hold (§9.1), emitted by `post-gate.sh`, `post-comment`, `post.sh` (#927,
+which exits it for a `post-unconfirmed` hold too) and `capture/file.sh` (#968)
+and never by pull.
 `leak-held` is not a trust refusal. Rows 14-16 (#1098) are not trust refusals
 either: `issue-not-found`, `issue-ambiguous` and `issue-not-token` are the
 bare issue number's exits (§6.1), emitted by `scripts/lib/issue-resolve.sh`
@@ -1479,7 +1482,11 @@ or a re-check of the last recorded run when one is recorded). `--save-replaced`
 and `--blob` (#1339) serve draft's question about an existing plan, whatever step
 is current: the first copies the plan to `analysis/<date>-imPlan-replaced.md` (or
 the first free `-replaced-2.md`, `-3`; a byte-identical copy is reused) and prints
-the path, the second prints `imPlan.md blob <hash>` and writes nothing. The loops' files carry `-run<N>`
+the path, the second prints `imPlan.md blob <hash>` and writes nothing. With
+`--file mr.md` or `--file lessonsLearned.md` (#1340) both act on that file of
+the issue directory, for draftmr's and lessonslearned's questions: the copy goes
+beside the file, as `mr-replaced.md` or the first free `mr-replaced-2.md`, and
+the second prints `<name> blob <hash>`. The loops' files carry `-run<N>`
 in their names (`improve-run<N>.md`, `imPlan-run<N>.md`, `review-run<N>.md`,
 `redmr-run<N>.md`); a legacy `-r<N>` file is ignored by all three loops,
 because nothing recorded a round for it and reading it as one would count a
@@ -2045,9 +2052,9 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 | `/devagent:capture issue <text>` | script + skill | Force-type to issue |
 | `/devagent:capture epic <text>` | script + skill | Force-type to epic |
 | `/devagent:scaffold <capture-slug>` | skill | Bin an epic capture into child issue drafts |
-| `/devagent:redissue <capture-slug>` | skill | Run the tier-split issue red-team (`redteam_issue_shared` + the triage tier's cumulative dimension parts, or a monolithic `redteam_issue` override) against the draft, write `redteam.md` |
-| `/devagent:file <capture-slug> [origin\|fork]` | script | `issue/<backend>.sh create`; respects `permissions.push_mr`-style gate (a disk target asks none); refuses a capture that has an operator question that is not done (#965, §6.5) |
-| `/devagent:crrf [topic hint]` | alias | Orchestrates capture → (scaffold) → redissue → adjudicate → file under one bounded autonomy grant; honors `permissions.push_mr` (#559) |
+| `/devagent:redissue <capture-slug>` | skill | Run the tier-split issue red-team (`redteam_issue_shared` + the triage tier's cumulative dimension parts, or a monolithic `redteam_issue` override) against the draft, write `redteam.md`, stamped with the reviewed text's hash (`capture/stamp-review.sh`, #968) |
+| `/devagent:file <capture-slug> [origin\|fork]` | script | `issue/<backend>.sh create`; respects `permissions.push_mr`-style gate (a disk target asks none); refuses a capture that has an operator question that is not done (#965, §6.5), or that the leak gate holds (#968, §6.5) |
+| `/devagent:crrf [topic hint]` | alias | Orchestrates capture → (scaffold) → redissue → adjudicate → file under one bounded autonomy grant; honors `permissions.push_mr` (#559) and the leak gate, asking one question per run for a denylist cause (#968) |
 | `/devagent:reap [project]` | script + skill | Harvest follow-ups into `Captures/`; idempotent via content hashes |
 
 ### 6.3 Family B — Workflow (22 mandatory steps + the optional research, spike, and mergetoall steps)
@@ -2072,8 +2079,8 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 | 15 | `/devagent:review` | skill | `superpowers:requesting-code-review` (superpowers absent ⇒ the wrapper's own dispatched-review fallback + nudge, #541); while redmr is pending its findings wait for redmr's joint pass (#669, `review-wave.sh mode` and `wait`: no commit, suite run or stamp at step 15 save before a cap hold); the reviewer is dispatched as `devagent:branch-reviewer` on both paths (#1222); a blocking finding starts the fix-and-recheck loop (#930, operator ruling of 2026-11-08, re-scoped 2026-12-11; `docs/fix-recheck-rounds.md`): the session fixes it in a new signed-off commit and a fresh reviewer re-checks the fix range against the previous report, three rounds plus grants, counted by `checklist-round.sh` (§5.2); the operator is asked at the cap, on no change, or on an AC, scope or approach finding (§7.6) |
 | 16 | `/devagent:redmr` | skill | `core-redmr` using `templates/redteam_mr.md`; also carries the always-run **spec-touch question** (#435) — a diff that adds/renames/removes a config key, command, hook, or top-level directory with no matching spec change is flagged `[MAJOR]`; review and redmr run as one wave (#669, `review-wave.sh next`): redmr's joint pass fixes both steps' reports in one commit with one suite run and stamp, and a committed pass always gets a forced re-check; a `[BLOCKING]` finding, or a red final suite run, starts the fix-and-recheck loop (#930, operator ruling of 2026-11-08, re-scoped 2026-12-11; `docs/fix-recheck-rounds.md`): fixes are new signed-off commits and a fresh red-teamer re-checks the fix range, three rounds plus grants (§5.2); MAJOR does not trip; the operator is asked at the cap, on no change, on an AC, scope or approach finding, or on a finding tagged `[UNCLASSIFIED]` (§7.6) |
 | 17 | `/devagent:preship` | skill | `core-preship` — fresh-context AC/findings/push-preview verification + the **spec-touch verification** (#435; adds/renames/removes of a spec-relevant surface must carry a spec change or FAIL); ordering enforced by next.sh dispatch AND a ship.sh hard gate on non-terminal preship (absent step ⇒ no gate) (#149); main-session preflight (#1122): `preship-evidence.sh --attestable-exit` stops pre-dispatch; `claims-check.sh` reports stale `mr.md` claims for correction; never passes; rule 1a (#1097): the verifier runs `preship-deferred.sh`, quotes its `self-certification warning:` line (it fails nothing), and verifies a criterion a required check meets at the merged head by its static half, recorded as `deferred to CI at merge: <check>`; a hand Git Bash transcript stands in only where `issue.md` says the job cannot exercise the behaviour or the backend has no `mr-checks`; `commands/preship.md` packages `imPlan.md` only for a project with `required_checks`; #1240: `preship-preflight.sh supersede` moves an older `preship.md` into `analysis/` before dispatch (the prior report is kept), and `preship-verified-head.sh verdict` records the run's verdict with the head, baseline, tree, inputs, model and report hash it read (`verdict --unknown` after a lint double reject), in a report grammar `scripts/lib/preship-report.sh` parses: numbered `## <n>.` headings, `### ` entries for each criterion and finding ending in `tests: <path>::<name>; …` (a criterion shown only by named suite tests) or `fix files: <path>, …` (a blocking finding's fix and named files), and `Pinned head:`/`Tree at end:` above `Verdict:`; a missing evidence line fails nothing, it only makes that item ineligible to carry; #1241: with `[project.<name>.preship] delta = true`, `preship-preflight.sh mode` decides after `supersede` whether this run verifies the pinned head by its delta from `verified_head` (the new code reviewed, the items the change leaves untouched carried from the last passing report) or in full, and `preship-preflight.sh delta-check` judges a delta run's report before `verdict`: a carry it cannot confirm moves the report into `analysis/rejected/`, and the verifier is dispatched once more in full (§7.5, **Delta mode**); #1062: `record` refuses unless this run left a `preship.md` that ends with a PASS verdict |
-| 18 | `/devagent:ship` | script | `ship.sh` — honors `permissions.push_mr` and `ship_as_draft`; triggers `on_ship`; if `fork_first=true`, fork first then reference upstream. On the local code backend (#1016) it pushes nothing, asks no `push_mr`, prints its plan at every ship and writes a local MR record (§9.2); any other backend pushes from the issue's tree (`worktree_path`, else `source_dir`, the #148 gate's tree), so client-side hooks see the branch (#1251) |
-| 19 | `/devagent:mergetoall` | script | **OPTIONAL, off by default** — ships `[-]` in every plugin checklist template that carries the row (and revision blocks); a devdoc override template is the author's responsibility. Flipped to `[ ]` at scaffold when the project configures `all_prs_branch` (`checklist_filter_mergetoall` in checklist_init / revision_block_text / retier). `mergetoall.sh` — honors `permissions.merge_to_all_prs` only (#885 retired the `merge_mr` fallback; `doctor` warns on `merge_mr` without it); squash-on-merge; keeps its unconfigured/zero-diff runtime auto-skip as backstop; requires green CI (§7.2) |
+| 18 | `/devagent:ship` | script | `ship.sh` — honors `permissions.push_mr` and `ship_as_draft`; triggers `on_ship`; if `fork_first=true`, fork first then reference upstream. On the local code backend (#1016) it pushes nothing, asks no `push_mr`, prints its plan at every ship and writes a local MR record (§9.2); any other backend pushes from the issue's tree (`worktree_path`, else `source_dir`, the #148 gate's tree), so client-side hooks see the branch (#1251). Each stacked-parent read, each push (its pre-push hook included) and `create-mr` is bounded: `DEVAGENT_SHIP_READ_SECS` (20 s), `DEVAGENT_SHIP_PUSH_SECS` (420 s), `DEVAGENT_SHIP_CREATE_SECS` (120 s); without `timeout(1)` ship refuses; Ctrl-C takes effect when the running call returns, exit 130, after a PR that was opened is recorded (#1064) |
+| 19 | `/devagent:mergetoall` | script | **OPTIONAL, off by default** — ships `[-]` in every plugin checklist template that carries the row (and revision blocks); a devdoc override template is the author's responsibility. Flipped to `[ ]` at scaffold when the project configures `all_prs_branch` (`checklist_filter_mergetoall` in checklist_init / revision_block_text / retier). `mergetoall.sh` — honors `permissions.merge_to_all_prs` only (#885 retired the `merge_mr` fallback; `doctor` warns on `merge_mr` without it); squash-on-merge; keeps its unconfigured/zero-diff runtime auto-skip as backstop; requires green CI (§7.2); the opt-in `all_prs_auto_push` push is bounded by `DEVAGENT_MERGETOALL_PUSH_SECS` (420 s), a timeout or a missing `timeout(1)` counts as a failed push, and Ctrl-C during it finishes the step and exits 130 (#1064) |
 | 20 | `/devagent:mergemr` | script | `mergemr.sh` (#885) — reads the PR ship recorded (`mr_url`) and decides at once, never polling; merges only when `permissions.merge_mr = true` and only at the head the last passing preship recorded as `verified_head` (a head `preship-verified-head.sh forward` re-recorded, #1125, only on green CI); otherwise marks `[?]` until the PR is merged elsewhere (`/devagent:next` re-checks on its next run); a stop is `[!]` + `STUCK` (`mergemr rule <N>: …`); `[-]` when ship was skipped; with `required_checks` set (#1097) it merges only when each is `success` at that head (rule 15 stops on one that ended otherwise or is not reported after the grace; a passing preship clears it), stops `[!]` `CI NOT CHECKED` where the code backend cannot report checks (rule 20) and on an unacknowledged self-certifying diff (rule 21, `.devagent-selfcert-ack`, operator only), both whatever `merge_mr` says save that rule 21 only reports on rule 8's `[?]` line under `merge_mr = false`; rule 12 turns forge auto-merge off while a required check is not `success` or a self-certifying diff is unacknowledged |
 | 21 | `/devagent:updatewbs` | skill | alias to `/devagent:wbs update` |
 | 22 | `/devagent:impact` | skill | `core-impact` — quantify and record |
@@ -2321,7 +2328,52 @@ one line:
     file.sh: cannot list the questions of <capture dir>; check its permissions, then file again; nothing was filed
 
 A capture with neither a `STUCK` nor a `questions` entry is checked by file
-tests alone, and one whose questions are all done is filed.
+tests alone, and one whose questions are all done goes on to the gates below.
+
+**The leak gate on a filing (#968).** After that check, the tier check, the
+permission gate and the repo, title and backend checks, and before the label
+lookups and `.pending`, `file.sh` runs `post-gate.sh check` (§9.1) for
+`tracker`, `names` and `review` on `draft.md`, with `--draft` and the
+capture's `redteam.md` as the record. All three always run. The project is the
+one that owns `DEVAGENT_DEVDOC_DIR`, else `DEVAGENT_PROJECT`. A verdict counts
+only with its own exit code; a check that could not run, or whose verdict cannot
+be read, is `file.sh: <check> hold gate-error <detail>`, the detail one of
+`no-project`, `no-repo`, `no-backend`, `no-verdict` and `log-failed`. A cause
+left standing creates nothing, leaves no `.pending` and exits the registered
+`leak-held` code, with
+
+    file.sh: leak-held: capture <slug> was not filed: <cause>[, <cause>...]
+      <cause>: <remedy>
+
+`--yes` overrides `review-missing`, `review-stale`, `review-blocking`,
+`unowned` and `denylist-missing-unrecorded`, and nothing else: any other cause,
+one the gate gains later included, is final. Under a policy in scope `--yes` is
+refused, so every cause is. In a session marked unattended every cause is final
+too: `--yes` is the operator's confirmation, and there it opens `push_mr` alone.
+No remedy names `record-denylist`.
+
+For a JIRA tracker the project checked is the one `create` files to: the key the
+environment names, else the configured `repo` (`wbs-tracker.py jira-key`). When
+the two differ, stderr names both.
+
+Each run that reaches the gate appends `<YYYY-MM-DD HH:MM>  <line>` (UTC) to the
+capture's `gate.log`: the three verdict lines, then `file.sh: --yes overrode
+<cause>` for each cause overridden. A run that would file and cannot write the
+log is refused (`log-failed`). At a closed permission gate (exit 4) the checks
+run with `--no-record` and nothing is logged; for a GitHub owner that is not
+listed the tracker check makes its two read-only lookups (`repo-owner`,
+`whoami`) there too. The plan carries
+`  leak gate: pass`, or one `  leak gate: <check> hold <cause>[ <detail>]` line
+per held check.
+
+The gate is skipped exactly where `push_mr` is: when the script that will run is
+the plugin's own `disk.sh`. That run leaves no `gate.log`. An issue is public
+only when someone publishes it from the disk folder, and
+an issue published from there later was never checked at filing. A `disk.sh` in
+another backends directory is gated like any tracker.
+
+An edit made to `draft.md` between the checks and the `create` call is not seen
+(accepted).
 
 **The devDoc not-pushed line (#1148).** After the project blocks (`--all`: after
 every block; `<project>`: after its own), `/devagent:status` prints one line for
@@ -4695,8 +4747,9 @@ script's failure is a Stop, and so is an ask that `hold.sh` refuses, except
 `revise:` entry: an answer to the same condition on the same evidence stands,
 except `stop` and `retry`, which cover one stop or one attempt. A step does
 not ask to be skipped. The steps draft, prune, tighten, implement and quality
-follow this; #1340 converts the closeout steps, and `tests/halt-entries.bats`
-lists every file not converted yet. The calls and the evidence rule are in
+(#1339), and document, draftmr, impact and lessonslearned (#1340), follow this;
+`tests/halt-entries.bats` lists every file not converted yet. The calls and the
+evidence rule are in
 `skills/next/references/operator-questions.md`.
 
 **The helper's contract.** Callers branch on `hold.sh`'s exit, so it is fixed
@@ -6279,8 +6332,8 @@ caller reads 2 as "no such verb"; a folder fault is always 1):
 devagent writes a tracker comment only through `post-comment`, and
 `post-comment` writes only after the leak gate passes. The gate is a library
 and an executable in one file. `post.sh` (#927, below) posts through
-`post-comment`; the `edit-body` verb (#967) and the `file.sh` gate and
-`doctor` (#968) call the gate too. This section is the contract they build
+`post-comment`; the `edit-body` verb (#967), `file.sh` (#968, §6.5) and
+`doctor` (#1357) call the gate too. This section is the contract they build
 on.
 
 ```
@@ -6289,6 +6342,7 @@ post-gate.sh check <permission|tracker|names|review> <common> [--repo <repo> --b
 post-gate.sh hash [--draft] <file>
 post-gate.sh record-denylist --project <name> (--issue <issue-dir-name> | --capture <slug>) [--expect <path>]
 post-gate.sh denylist-status
+post-gate.sh denylist-paths
 <common> = --project <name> (--issue <issue-dir-name> | --capture <slug>) --file <text>
 ```
 
@@ -6390,12 +6444,14 @@ every script reads by id (`trust_exit_code leak-held`).
 | `hash` | digest printed | the file cannot be read | usage | | | |
 | `record-denylist` | recorded | unattended, or `--expect` mismatch | usage | | | `names hold gate-error` |
 | `denylist-status` | one token printed | cannot tell | usage | | | |
+| `denylist-paths` | two lines printed | cannot tell | usage | | | |
 | `post-comment` | posted, URL printed | the POST failed after the gate passed | usage, a wrong-host repo, or `gh`/`jq` not on PATH | `gh` exited 0 with no `html_url` | as `run` | a hold, an unreadable `--file` among them |
 | `repo-owner` | printed | bad arguments, a wrong-host repo, or a failed call | never | no numeric `owner.id` | | |
 
 Sourced, the script sets no shell option and prints nothing. Its public
 functions (`post_gate_run`, `post_gate_check`, `post_gate_hash`,
-`post_gate_record_denylist`, `post_gate_denylist_status`) turn xtrace off before any file content enters a
+`post_gate_record_denylist`, `post_gate_denylist_status`,
+`post_gate_denylist_paths`) turn xtrace off before any file content enters a
 variable, run the same under `set -euo pipefail`, and never set a trap: temp
 files go through `pg_tmp` onto one list that the entry point removes
 (`trap pg_cleanup EXIT`).
@@ -6525,7 +6581,7 @@ malformed record has a way out). It refuses with `gate-error` when the list
 is missing, unreadable or has no entry; with exit 1 in a session marked
 unattended (`devagent_unattended`); and with exit 1, recording nothing, when
 `--expect <path>` does not name the current list (the same identity rule; a
-path whose directory is missing matches nothing). #968 registers it as the
+path whose directory is missing matches nothing). #1356 registers it as the
 action of the operator's `rerecord` answer.
 
 *Status.* `denylist-status` prints one token and never records anything:
@@ -6533,6 +6589,13 @@ action of the operator's `rerecord` answer.
 `moved` (`denylist-moved`), `empty` (`denylist-empty`, either form),
 `unrecorded` (a readable list with entries and no recorded path) or
 `present`. It exits 1 when row 1 cannot be told.
+
+*Paths.* `denylist-paths` (#968) prints two lines, `recorded<TAB><path>` then
+`current<TAB><path>`, and never records anything. The recorded path is empty
+when there is none. `current` is the path `record-denylist` would record, or
+the configured spelling when its directory is missing. It exits 1 with nothing
+on stdout when the config or the record cannot be read, or when either path
+holds a control character. Split each line at its first TAB.
 
 *The roster* is the entries, minus the names of the projects in devagent's
 config (the operator allowed private project names on trackers on
@@ -6557,8 +6620,8 @@ artifact or the tracker, also under `bash -x`.
 
 **The `review` check.** The record is a Markdown file with one
 `Reviewed-sha256:` line and one `### Blocking (N)` heading, the shape
-`core-redissue` writes (a capture's `redteam.md` gains the hash line with
-#968):
+`core-redissue` writes (`scripts/capture/stamp-review.sh` adds the hash line to
+a capture's `redteam.md`, #968):
 
 ```
 # Red-team — <slug>
@@ -6617,7 +6680,7 @@ absence included, is hashed unchanged. The check takes the same `--draft`.
   the link's target is not `denylist-moved`.
 - `denylist-status` says `present` or `unrecorded` for a list that row 5 or 6
   would still hold on (no UTF-8 locale, invalid UTF-8); `check names` reports
-  those (#968's `doctor` may run both).
+  those (#1357's `doctor` may run both).
 - An `auto_post_owners` entry is host-blind, as above.
 
 #### `post.sh`: a tracker comment through the gate — #927
@@ -6710,7 +6773,7 @@ the tracker; every other one says that it was not sent.
 | `names-hit` | `recompose`, `release`, `drop` |
 | `review-missing`, `review-stale`, `review-blocking` | `recompose`, `drop` |
 | `denylist-missing`, `denylist-missing-unrecorded`, `denylist-empty`, `no-utf8-locale`, `tracker-unavailable`, `gate-error`, `cannot-run` | `release`, `drop` |
-| `denylist-moved` | `release`, `drop` (#968 changes this row) |
+| `denylist-moved` | `release`, `drop` (#1356 changes this row) |
 | `unowned`, `push-mr`, `trust` | `posted-by-hand`, `drop` |
 | `post-unconfirmed` | `posted-by-hand`, `resend`, `drop` |
 

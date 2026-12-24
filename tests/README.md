@@ -62,7 +62,9 @@ a new file inherits:
   config, TZ and locale, and unsets the session pins, `DEVAGENT_SUITE_JOBS`,
   `DEVAGENT_FETCH_TIMEOUT`, `DEVAGENT_COLLECT_TIMEOUT`, `DEVAGENT_BC_MAX_PAGES`,
   `BC_MAX_PAGES`, `DEVAGENT_DEVDOC_LOCK_DEADLINE`, `DEVAGENT_DEVDOC_SYNC_SECS`,
-  `DEVAGENT_LAUNCH_QUERY_SECS`, the launcher's `DEVAGENT_UNATTENDED` marker, and
+  `DEVAGENT_LAUNCH_QUERY_SECS`, ship's and mergetoall's `DEVAGENT_SHIP_READ_SECS`,
+  `DEVAGENT_SHIP_PUSH_SECS`, `DEVAGENT_SHIP_CREATE_SECS` and
+  `DEVAGENT_MERGETOALL_PUSH_SECS`, the launcher's `DEVAGENT_UNATTENDED` marker, and
   the watchdog's `CLAUDE_CODE_SESSION_ID` and `DEVAGENT_WATCHDOG_TRANSCRIPT` (those
   three on every source, so a test that needs one sets it after its fixtures). On
   every source it also unsets the suite slot's (#1278) reentrancy token

@@ -653,3 +653,97 @@ _repo() {
   before="$(_snap)"
   for m in --save-replaced --blob; do _rd "$m"; _refused no-plan "$before"; done
 }
+
+# ---- #1340: --file on the two copy modes -----------------------------------------
+
+@test "#1340 redraft --save-replaced --file: a byte-exact copy beside the file, numbered when the name is taken, reused when identical" {
+  local f stem a before
+  rm -rf "$D/analysis"
+  for f in mr.md lessonsLearned.md; do
+    stem="${f%.md}"
+    a="$D/$stem-replaced"
+    printf 'no newline at the end \xc3\xa9' > "$D/$f"
+    _rd --save-replaced --file "$f"
+    [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+    [ "$output" = "$a.md" ]
+    cmp "$a.md" "$D/$f"
+    # Identical: the copy is reused and nothing is written, with the flags in either order.
+    before="$(_snap)"
+    _rd --file "$f" --save-replaced
+    [ "$status" -eq 0 ]
+    [ "$output" = "$a.md" ]
+    [ "$(_snap)" = "$before" ]
+    # Other bytes: the next free number, and no older copy is touched.
+    echo two > "$D/$f"
+    _rd --save-replaced --file "$f"; [ "$status" -eq 0 ]; [ "$output" = "$a-2.md" ]
+    echo three > "$D/$f"
+    _rd --save-replaced --file "$f"; [ "$status" -eq 0 ]; [ "$output" = "$a-3.md" ]
+    [ "$(cat "$a.md")" = "$(printf 'no newline at the end \xc3\xa9')" ]
+    [ "$(cat "$a-2.md")" = two ]
+    [ "$(cat "$a-3.md")" = three ]
+    # An older copy with these bytes is reused, whatever its number.
+    echo two > "$D/$f"
+    _rd --save-replaced --file "$f"; [ "$status" -eq 0 ]; [ "$output" = "$a-2.md" ]
+  done
+  # The copies sit beside the file, never under analysis/, and the plan's own copy is not made.
+  [ ! -e "$D/analysis" ]
+}
+
+@test "#1340 redraft --blob --file prints the file's own name and hash, and writes nothing" {
+  local f before first
+  for f in mr.md lessonsLearned.md; do
+    echo body > "$D/$f"
+    before="$(_snap)"
+    _rd --blob --file "$f"
+    [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+    [ "$output" = "$f blob $(git hash-object --no-filters "$D/$f")" ]
+    [ "$(_snap)" = "$before" ]
+    first="$output"
+    _rd --file "$f" --blob
+    [ "$output" = "$first" ]
+    echo more >> "$D/$f"
+    _rd --blob --file "$f"
+    [ "$status" -eq 0 ]
+    [ "$output" != "$first" ]
+  done
+  # Without --file both modes still read the plan.
+  _rd --blob
+  [ "$output" = "imPlan.md blob $(git hash-object --no-filters "$D/imPlan.md")" ]
+}
+
+@test "#1340 redraft --file: refusals write nothing" {
+  local before m
+  echo body > "$D/mr.md"
+  before="$(_snap)"
+  for m in --save-replaced --blob; do
+    # Another name, an empty one, a missing one, and a repeat.
+    _rd "$m" --file imPlan.md;                 _refused usage "$before"
+    _rd "$m" --file ../mr.md;                  _refused usage "$before"
+    _rd "$m" --file MR.md;                     _refused usage "$before"
+    _rd "$m" --file '';                        _refused usage "$before"
+    _rd "$m" --file;                           _refused usage "$before"
+    _rd "$m" --file mr.md --file mr.md;        _refused usage "$before"
+    _rd "$m" --file mr.md --file lessonsLearned.md; _refused usage "$before"
+  done
+  # Any other mode, or none.
+  _rd --file mr.md;                            _refused usage "$before"
+  _rd --save --file mr.md;                     _refused usage "$before"
+  _rd --file mr.md --saved;                    _refused usage "$before"
+  _rd --tree --file mr.md;                     _refused usage "$before"
+  _rd --ancestor 1234567 --file mr.md;         _refused usage "$before"
+  _rd --retire improve --file mr.md;           _refused usage "$before"
+  # A missing and an empty file.
+  for m in --save-replaced --blob; do
+    _rd "$m" --file lessonsLearned.md;         _refused no-file "$before"
+  done
+  : > "$D/mr.md"
+  before="$(_snap)"
+  for m in --save-replaced --blob; do
+    _rd "$m" --file mr.md;                     _refused no-file "$before"
+  done
+  # The plan is not needed when --file names another file.
+  echo body > "$D/mr.md"
+  rm "$D/imPlan.md"
+  _rd --blob --file mr.md
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+}

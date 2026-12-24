@@ -491,13 +491,15 @@ os.execvp(sys.argv[1], sys.argv[1:])'
 
 # wrapped_bats <fixture> — real bats on tests/fixtures/watchdog/<fixture>.bats.txt
 # under the wrapper, without this test's own BATS_* (scripts/born-red.sh has why).
+# By path: a plain `bats` here is the outer run's internal script, first on PATH,
+# which needs the BATS_ROOT that is scrubbed.
 wrapped_bats() {
   local v
   local -a scrub=()
   cp "$PLUGIN_ROOT/tests/fixtures/watchdog/$1.bats.txt" "$TMP/$1.bats"
   while IFS= read -r v; do scrub+=(-u "$v"); done < <(compgen -e | grep '^BATS_')
   run --separate-stderr catt "FAMILY=$FAMILY" "FAMILY_DIR=$F" "LONG_RUN=$L" \
-    bash "$L" --merge -- env "${scrub[@]}" bats --tap "$TMP/$1.bats"
+    bash "$L" --merge -- env "${scrub[@]}" "$BATS_ROOT/bin/bats" --tap "$TMP/$1.bats"
 }
 
 @test "wrapped bats: a test's plain background process is ended by the outer run's normal exit" {
