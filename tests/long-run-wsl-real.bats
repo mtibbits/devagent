@@ -223,3 +223,48 @@ held() {
   no_entry
   other_alive
 }
+
+# killed_by_fire <command>... — the session's wrapped command is running with both
+# processes of leave.sh; the launcher kills the wrapper and fires.
+killed_by_fire() {
+  local dd="$TMP/devdoc/Issue-7"
+  mkdir -p "$dd" "$TMP/projects/x"
+  printf 'devdoc_dir = "%s"\n' "$(cygpath -m "$TMP/devdoc")" >> "$DA_HOME/config.toml"
+  "$PLUGIN_ROOT/scripts/checklist-init.sh" "$dd" > /dev/null 2>&1
+  : > "$TMP/projects/x/$ID.jsonl"
+  env DEVAGENT_ACTIVE_PROJECT=volk DEVAGENT_ACTIVE_ISSUE=Issue-7 DEVAGENT_UNATTENDED=1 "CLAUDE_CODE_SESSION_ID=$ID" \
+    DEVAGENT_RUNS_TEST_SEAMS=1 DEVAGENT_RUNS_GUARD_IDLE=1 bash "$L" --merge -- "$@" \
+    > "$TMP/out" 2> "$TMP/err" 3>&- 7<&- < /dev/null &
+  BG_PID=$!
+  BG_PIDS+=("$BG_PID")
+  two_lines() { [ "$(grep -c '^[0-9]* [0-9]' "$TMP/out")" -eq 2 ]; }
+  wait_for two_lines
+  left_alive
+  kill -KILL "$BG_PID"
+  wait_for no_guard
+  run --separate-stderr bash "$PLUGIN_ROOT/scripts/watchdog.sh" fire volk Issue-7 --transcript "$TMP/projects/x/$ID.jsonl" --reason r
+  [ "$status" -eq 0 ] || { echo "$status $output $stderr" >&2; cat "$dd/STUCK" >&2; false; }
+  left_ended
+  other_alive
+  grep -q '^WSL parts:   1: 1 killed, 0 already gone, 0 survived$' "$dd/STUCK" || { cat "$dd/STUCK" >&2; false; }
+  no_entry
+}
+
+@test "fire: a direct wsl.exe run's setsid and nohup processes are ended inside the distro; an unrelated one, and another user's with no token, survive" {
+  local pid start
+  dist_nobody() { MSYS_NO_PATHCONV=1 wsl.exe -d "$D" -u nobody -e bash "$WT/other.sh" 7<&- < /dev/null | tr -d '\r'; }
+  read -r pid start < <(dist_nobody)
+  in_distro "$pid" "$start"
+  killed_by_fire MSYS_NO_PATHCONV=1 wsl.exe -d "$D" -e bash "$WT/leave.sh" "$WT/go"
+  in_distro "$pid" "$start"
+  MSYS_NO_PATHCONV=1 wsl.exe -d "$D" -u root -e bash "$WT/end.sh" "$pid" "$start" 7<&- < /dev/null
+}
+
+@test "fire: one buried in a wrapped script is ended" {
+  printf 'export MSYS_NO_PATHCONV=1\nwsl.exe -d "%s" -e bash "%s" "%s"\n' "$D" "$WT/leave.sh" "$WT/go" > "$TMP/buried.sh"
+  killed_by_fire bash "$TMP/buried.sh"
+}
+
+@test "root: a run started with -u root is found and ended" {
+  killed_by_fire MSYS_NO_PATHCONV=1 wsl.exe -d "$D" -u root -e bash "$WT/leave.sh" "$WT/go"
+}

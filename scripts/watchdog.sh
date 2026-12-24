@@ -388,6 +388,10 @@ FIRE_SW_ENTRIES=() FIRE_SW_INVALID=() FIRE_SW_OTHER=0 FIRE_SW_TIMEOUT=0
 FIRE_SWEPT="" FIRE_SURVIVOR=0
 declare -A FIRE_SW_QUIET=() FIRE_SW_OPEN=()
 declare -A FIRE_SW_N=([killed]=0 [gone]=0 [reused]=0 [survived]=0 [not-started]=0)
+# #974, on Git Bash: the raw `wsl` records, their counts, and each run's `wslproc`
+# rows as STUCK shows them.
+FIRE_SW_WSL=()
+declare -A FIRE_WSL_N=([killed]=0 [gone]=0 [survived]=0) FIRE_WSL_ROWS=()
 
 # wd_native <path> — the native form a Windows reader takes (`cygpath -m`) where
 # cygpath exists, else the path unchanged.
@@ -591,8 +595,9 @@ _fire_logs_look() {
 # token of a valid entry is signalled) and add what came of it to the detail. The
 # detail and ## Log get counts and PIDs, never a command.
 _fire_sweep() {
-  local out="" rc=0 line rest text
+  local out="" rc=0 line rest text distro
   local -a lines=() pids=() left=()
+  local -A noroot=()
   out="$(_fire_child sweep runs_sweep fire "$1" "$FIRE_ID" "$FIRE_PROJECT" "$FIRE_ISSUE" < /dev/null)" || rc=$?
   [[ -z "$out" ]] || mapfile -t lines <<<"$out"
   for line in ${lines[@]+"${lines[@]}"}; do
@@ -606,6 +611,22 @@ _fire_sweep() {
           IFS=, read -r -a left <<<"$SW_LEFT"
           pids+=("${left[@]}")
         fi ;;
+      wsl$'\t'*)
+        FIRE_SW_WSL+=("$rest")
+        _fire_wsl_split "$rest"
+        FIRE_WSL_N[$WP_OUTCOME]=$(( ${FIRE_WSL_N[$WP_OUTCOME]} + 1 ))
+        if [[ "$WP_LEFT" != - ]]; then
+          IFS=, read -r -a left <<<"$WP_LEFT"
+          pids+=("${left[@]}")
+        fi
+        text=",$WP_NOTES,"
+        while [[ "$text" == *,noroot=* ]]; do
+          text="${text#*,noroot=}" distro="${text%%,*}"
+          noroot["$distro"]=1
+        done ;;
+      wslproc$'\t'*)
+        text="${rest#*$'\t'}"
+        FIRE_WSL_ROWS["${rest%%$'\t'*}"]+="$text"$'\n' ;;
       invalid$'\t'*) FIRE_SW_INVALID+=("- not swept: ${rest%%$'\t'*}: ${rest#*$'\t'}") ;;
       other$'\t'*) [[ ! "$rest" =~ ^[0-9]+$ ]] || FIRE_SW_OTHER="$rest" ;;
       timeout) FIRE_SW_TIMEOUT=1 ;;
@@ -614,13 +635,23 @@ _fire_sweep() {
   if (( ${#FIRE_SW_ENTRIES[@]} )); then
     FIRE_SWEPT="swept ${FIRE_SW_N[killed]} killed, ${FIRE_SW_N[gone]} gone, ${FIRE_SW_N[reused]} reused, ${FIRE_SW_N[survived]} survived"
     if (( ${#pids[@]} )); then
-      printf -v text '%s,' "${pids[@]:0:10}"
-      if (( ${#pids[@]} > 10 )); then text+="+$(( ${#pids[@]} - 10 ))"; fi
-      FIRE_SWEPT+=" (pids ${text%,})"
+      _fire_ten "${pids[@]}"
+      FIRE_SWEPT+=" (pids $FIRE_TEN)"
     fi
     (( ! ${FIRE_SW_N[not-started]} )) || FIRE_SWEPT+=", ${FIRE_SW_N[not-started]} not started"
     (( ! FIRE_SW_TIMEOUT )) || FIRE_SWEPT+=", out of time"
     FIRE_PROBLEMS+=("$FIRE_SWEPT")
+  fi
+  if (( ${#FIRE_SW_WSL[@]} )); then
+    text="wsl ${FIRE_WSL_N[killed]} killed, ${FIRE_WSL_N[gone]} gone, ${FIRE_WSL_N[survived]} survived"
+    if (( ${#pids[@]} )); then
+      _fire_ten "${pids[@]}"
+      text+=" ($FIRE_TEN)"
+    fi
+    (( ! ${#noroot[@]} )) || text+=", no root in ${#noroot[@]}"
+    (( ! FIRE_SW_TIMEOUT )) || text+=", out of time"
+    FIRE_PROBLEMS+=("$text")
+    FIRE_SWEPT+="${FIRE_SWEPT:+; }$text"
   fi
   (( ! ${#FIRE_SW_INVALID[@]} )) || FIRE_PROBLEMS+=("sweep: ${#FIRE_SW_INVALID[@]} invalid")
   (( ! FIRE_SW_OTHER )) || FIRE_PROBLEMS+=("sweep: $FIRE_SW_OTHER of other issues")
@@ -628,7 +659,77 @@ _fire_sweep() {
     FIRE_PROBLEMS+=("sweep failed (exit $rc)")
     FIRE_SWEPT+="${FIRE_SWEPT:+; }sweep failed (exit $rc)"
   fi
-  if (( ${FIRE_SW_N[survived]} || rc )); then FIRE_SURVIVOR=1; fi
+  if (( ${FIRE_SW_N[survived]} || ${FIRE_WSL_N[survived]} || rc )); then FIRE_SURVIVOR=1; fi
+}
+
+# _fire_ten <word>... — sets FIRE_TEN: the first ten, by commas, and how many more.
+_fire_ten() {
+  local IFS=,
+  FIRE_TEN="${*:1:10}"
+  (( $# <= 10 )) || FIRE_TEN+=",+$(( $# - 10 ))"
+}
+
+# _fire_wsl_split <record> — a `wsl` record's fields, as _fire_sw_split.
+_fire_wsl_split() {
+  local rec="$1" name
+  for name in WP_OUTCOME WP_RUN WP_WRAP WP_WPID WP_WSTART WP_PROC WP_PID WP_START WP_LEFT WP_NOTES; do
+    printf -v "$name" '%s' "${rec%%$'\t'*}"
+    rec="${rec#*$'\t'}"
+  done
+  WP_CMD="$rec"
+  [[ -n "${FIRE_WSL_N[$WP_OUTCOME]+set}" ]] || WP_OUTCOME=survived
+}
+
+# _fire_wsl_note <note> — sets WP_NOTE to a scan note in words.
+_fire_wsl_note() {
+  local v="${1#*=}"
+  case "$1" in
+    no-wsl)             WP_NOTE="WSL was not installed when it started" ;;
+    list-failed)        WP_NOTE="the listing failed" ;;
+    list-timeout)       WP_NOTE="the listing timed out" ;;
+    list-unparseable)   WP_NOTE="the listing could not be read" ;;
+    bad-name)           WP_NOTE="a listed name is not a distro name" ;;
+    failed=*)           WP_NOTE="scan failed in $v" ;;
+    noroot=*)           WP_NOTE="scan ran without root in $v" ;;
+    late=*)             WP_NOTE="$v was not reached in time" ;;
+    excluded=*)         WP_NOTE="$v excluded, not scanned" ;;
+    exclude-unreadable) WP_NOTE="the exclusion list could not be read" ;;
+    *)                  WP_NOTE="$1" ;;
+  esac
+}
+
+# _fire_wsl_body — STUCK's account of the runs' WSL parts (#974).
+_fire_wsl_body() {
+  local rec text note row distro start state comm
+  local -a notes=() rows=()
+  printf 'WSL parts:   %s: %s killed, %s already gone, %s survived\n' \
+    "${#FIRE_SW_WSL[@]}" "${FIRE_WSL_N[killed]}" "${FIRE_WSL_N[gone]}" "${FIRE_WSL_N[survived]}"
+  for rec in "${FIRE_SW_WSL[@]}"; do
+    _fire_wsl_split "$rec"
+    text="${WP_OUTCOME/#gone/already gone}"
+    text="- WSL part $text: wrapper pid $WP_WPID start $WP_WSTART, command pid $WP_PID start $WP_START cmd $WP_CMD"
+    if [[ "$WP_LEFT" != - ]]; then
+      IFS=, read -r -a rows <<<"$WP_LEFT"
+      _fire_ten "${rows[@]}"
+      text+="; still running $FIRE_TEN"
+    fi
+    [[ "$WP_PROC" != live ]] || text+="; its Windows process is still running and is not swept"
+    [[ "$WP_WRAP" != live ]] || text+="; its wrapper is still running"
+    notes=()
+    [[ "$WP_NOTES" == - ]] || IFS=, read -r -a notes <<<"$WP_NOTES"
+    for note in ${notes[@]+"${notes[@]}"}; do
+      _fire_wsl_note "$note"
+      text+="; $WP_NOTE"
+    done
+    printf '%s\n' "$text"
+    rows=()
+    [[ -z "${FIRE_WSL_ROWS["$WP_RUN"]-}" ]] || mapfile -t rows <<<"${FIRE_WSL_ROWS["$WP_RUN"]%$'\n'}"
+    for row in ${rows[@]+"${rows[@]:0:10}"}; do
+      IFS=$'\t' read -r distro start state comm <<<"$row"
+      printf '  - %s start %s %s %s\n' "$distro" "$start" "$comm" "$state"
+    done
+    (( ${#rows[@]} <= 10 )) || printf '  - %s more\n' "$(( ${#rows[@]} - 10 ))"
+  done
 }
 
 # _fire_sw_split <record> — sets SW_OUTCOME, SW_RUN, SW_WPID, SW_WSTART, SW_PID,
@@ -670,7 +771,7 @@ _fire_sw_body() {
   local -A label=([killed]=killed [gone]="already gone" [reused]="PID reused and left alone"
                   [survived]=survived [not-started]="not started")
   local -a rows=()
-  (( ${#FIRE_SW_ENTRIES[@]} || ${#FIRE_SW_INVALID[@]} || FIRE_SW_OTHER )) || return 0
+  (( ${#FIRE_SW_ENTRIES[@]} || ${#FIRE_SW_WSL[@]} || ${#FIRE_SW_INVALID[@]} || FIRE_SW_OTHER )) || return 0
   for rec in ${FIRE_SW_ENTRIES[@]+"${FIRE_SW_ENTRIES[@]}"}; do
     _fire_sw_split "$rec"
     rec="- ${label[$SW_OUTCOME]}: pid $SW_PID start $SW_START"
@@ -682,7 +783,9 @@ _fire_sw_body() {
   head="Swept runs:  ${#rows[@]}: ${FIRE_SW_N[killed]} killed, ${FIRE_SW_N[gone]} already gone, ${FIRE_SW_N[reused]} PID reused and left alone, ${FIRE_SW_N[survived]} survived"
   (( ! ${FIRE_SW_N[not-started]} )) || head+=", ${FIRE_SW_N[not-started]} not started"
   (( ! FIRE_SW_TIMEOUT )) || head+="; the sweep ran out of time"
-  printf '%s\n' "$head" ${rows[@]+"${rows[@]}"} ${FIRE_SW_INVALID[@]+"${FIRE_SW_INVALID[@]}"}
+  if (( ! ${#FIRE_SW_WSL[@]} || ${#rows[@]} )); then printf '%s\n' "$head" ${rows[@]+"${rows[@]}"}; fi
+  (( ! ${#FIRE_SW_WSL[@]} )) || _fire_wsl_body
+  (( ! ${#FIRE_SW_INVALID[@]} )) || printf '%s\n' "${FIRE_SW_INVALID[@]}"
   (( ! FIRE_SW_OTHER )) || printf 'Other runs:  %s of this session for other issues, not swept\n' "$FIRE_SW_OTHER"
 }
 
@@ -796,8 +899,9 @@ cmd_fire() {
   fi
 
   # The sweep (#973), after `check`: a run that prints as it is ended would move a
-  # progress source. It runs whatever FIRE_CODE is. Linux only.
-  if [[ -n "$hbdir" ]] && runs_linux && runs_any "$hbdir"; then
+  # progress source. It runs whatever FIRE_CODE is. On Git Bash it reaches the runs'
+  # processes inside WSL only (#974).
+  if [[ -n "$hbdir" ]] && runs_host && runs_any "$hbdir"; then
     FIRE_STAGE=sweep
     _fire_sweep "$hbdir"
   fi
@@ -1002,7 +1106,7 @@ cmd_fire() {
   # ---- 7. the kill line in ## Log --------------------------------------------
   if (( refused )); then
     FIRE_PROBLEMS+=("log skipped: writer refused")
-  elif [[ -n "$ck" && -f "$ck" ]] && (( ! written && ( ! rerun || ${#FIRE_SW_ENTRIES[@]} ) )); then
+  elif [[ -n "$ck" && -f "$ck" ]] && (( ! written && ( ! rerun || ${#FIRE_SW_ENTRIES[@]} || ${#FIRE_SW_WSL[@]} ) )); then
     # A re-run keeps STUCK as it is, so what it swept is recorded here.
     FIRE_STAGE=log
     local lrc=0 ltext="${FIRE_LOG_HEAD:-$FIRE_HEAD}"
