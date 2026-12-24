@@ -365,7 +365,8 @@ exit table, the order and the formats are in spec §7.3, "The kill record (#972)
 ## Posting to a tracker: the leak gate
 
 devagent writes a tracker comment only through
-`scripts/issue/github.sh post-comment`, and that verb posts only after the
+`scripts/issue/github.sh post-comment`, and replaces an issue's body only
+through `scripts/issue/github.sh edit-body`. Each verb writes only after the
 leak gate (`scripts/lib/post-gate.sh`) passes inside it. The gate runs four
 checks in order and stops at the first that does not pass: `permission` (the
 project's `push_mr`, and under a trust policy a hold on anything in scope),
@@ -373,7 +374,10 @@ project's `push_mr`, and under a trust policy a hold on anything in scope),
 `auto_post_owners`), `names` (no line of the post holds a name from the
 operator's private list), and `review` (a red-team record whose
 `Reviewed-sha256:` line matches the exact text and whose `### Blocking (N)`
-count is 0). Each check prints `post-gate: <check> pass` or
+count is 0). A body edit is also compared with the issue: it holds
+`body-changed`, and writes nothing, when the body is no longer the one the edit
+was made from, and its `names` check reads only the lines the edit adds. Each
+check prints `post-gate: <check> pass` or
 `post-gate: <check> hold <cause>` on stderr, and a hold exits the registered
 `leak-held` code with nothing posted. It fails closed: a check that cannot
 run holds.
@@ -554,7 +558,7 @@ To add a new backend:
 Every issue backend MUST implement `fetch`, `create`, `transition`, `state`
 and `comment-list`, and MAY implement `state-list`, `issue-list`,
 `state-exists`, `state-class`, `events`, `comment-records`, `whoami` and `issue-fields`,
-and the leak gate's `repo-owner` and `post-comment` (spec §9.1):
+and the leak gate's `repo-owner`, `post-comment`, `issue-body` and `edit-body` (spec §9.1):
 
 | Verb           | Args                                            | Output / exit       |
 |----------------|-------------------------------------------------|---------------------|
@@ -573,6 +577,8 @@ and the leak gate's `repo-owner` and `post-comment` (spec §9.1):
 | `issue-fields` | `<repo> <num>`                                  | one JSON object: the raw title and body, and the header's state, author, labels, URL and created date (optional; read by `pull` under a trust policy in place of `fetch`; 1 = a failed read; absent = exit 78, or 2) |
 | `repo-owner`   | `<repo>`                                        | `<owner-id>\t<owner-login>` from one repository call (optional; read by the leak gate's tracker check; GitHub only; absent = exit 78, or 2) |
 | `post-comment` | `<repo> <num> --project <name> (--issue <issue-dir-name> \| --capture <slug>) --file <post> --review <record>` | the new comment's URL, after the leak gate passes inside the verb (optional; GitHub only; a hold exits the `leak-held` code; the other backends answer 2) |
+| `issue-body`   | `<repo> <num>`                                  | the issue's body, byte for byte, the base of a body edit (optional; GitHub only; exit 9 under a trust policy in scope; the other backends answer 2) |
+| `edit-body`    | `<repo> <num> --project <name> --issue <issue-dir-name> --file <body> --base <base> --review <record>` | the issue's URL, once its body is the new text: the leak gate passes inside the verb, and the body is still `<base>` (optional; GitHub only; a hold exits the `leak-held` code; the other backends answer 2) |
 
 Every code backend MUST implement `push-branch`, `create-mr`, `mr-state`,
 `mr-comments` and `merge-mr`, and MAY implement `issue-mrs`, `mr-checks` and

@@ -963,7 +963,7 @@ GitHub and GitLab plus a `custom` stub (JIRA hosts issues only). Every
 **issue backend** implements `fetch`, `create`, `transition`, `state` and
 `comment-list`, and may implement `state-list`, `issue-list`,
 `state-exists`, `state-class`, `events`, `comment-records`, `whoami` and `issue-fields`,
-and the leak gate's `repo-owner` and `post-comment`:
+and the leak gate's `repo-owner`, `post-comment`, `issue-body` and `edit-body`:
 
 | Verb | Args | Output / exit |
 |------|------|---------------|
@@ -982,6 +982,8 @@ and the leak gate's `repo-owner` and `post-comment`:
 | `issue-fields` | `<repo> <num>` | one JSON object of the issue's title, body and header values (optional) |
 | `repo-owner` | `<repo>` | the repository owner's numeric id, a TAB, and the owner's login (optional; GitHub only) |
 | `post-comment` | `<repo> <num> --project <name> (--issue <issue-dir-name> \| --capture <slug>) --file <post> --review <record>` | the new comment's URL, after the leak gate passes (optional; GitHub only) |
+| `issue-body` | `<repo> <num>` | the issue's body, byte for byte (optional; GitHub only; exit 9 under a trust policy in scope) |
+| `edit-body` | `<repo> <num> --project <name> --issue <issue-dir-name> --file <body> --base <base> --review <record>` | the issue's URL, after the leak gate passes and while the body is still `<base>` (optional; GitHub only) |
 
 `transition` writes the tracker state the stage maps to: the
 `issue_workflow` value, unless a `github_labels` / `gitlab_labels` table
@@ -1024,9 +1026,10 @@ reads `events`, and `pull` reads `issue-fields` in place of `fetch`, then
 `events` and `comment-records` for the trusted comments, the human PASS and
 the provenance decision (#716).
 With trust off none of them is read, except that the leak gate asks `whoami`
-with trust off. `repo-owner` is the read verb beside it, and `post-comment` is the
-one write that goes through the leak gate (see "The leak gate" below). Only
-GitHub implements those two; the other backends answer exit 2. See spec §8.2,
+with trust off. `repo-owner` is the read verb beside it. `post-comment` and
+`edit-body` are the two writes that go through the leak gate (see "The leak
+gate" below), and `issue-body` reads the body an edit starts from. Only GitHub
+implements those four; the other backends answer exit 2. See spec §8.2,
 §9.1 and §9.3.1.
 
 Every **code backend** implements `push-branch`, `create-mr`, `mr-state`,
@@ -1094,9 +1097,9 @@ copy `tests/backend-contract.bats` as the starting point.
 
 ## The leak gate
 
-A tracker comment is posted by `scripts/issue/github.sh post-comment`, and
-only after the leak gate, `scripts/lib/post-gate.sh`, passes inside that
-verb. `/devagent:file` and `/devagent:crrf` run the same gate, without its
+A tracker comment is posted by `scripts/issue/github.sh post-comment`, and an
+issue's body is replaced by `scripts/issue/github.sh edit-body`, only after the
+leak gate, `scripts/lib/post-gate.sh`, passes inside that verb. `/devagent:file` and `/devagent:crrf` run the same gate, without its
 permission check, on a capture before they file it (#968); a capture filed to
 the plugin's own disk folder skips it. Two keys configure the gate. Both are read only from the top level of
 `config.toml`; a copy in a `[project.<name>]` block is ignored.

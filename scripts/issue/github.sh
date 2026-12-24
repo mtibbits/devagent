@@ -9,8 +9,9 @@
 # read-only events, events --kinds, comment-records and whoami (#712; read by
 # trust.sh, quarantine.sh and sow.sh under a trust policy, and whoami by the
 # leak gate with trust off), issue-fields (#953; pull's structured header read
-# under a trust policy), and the leak gate's two verbs (#966): the read verb
-# repo-owner and the one gated write, post-comment. Output shape conforms to
+# under a trust policy), the leak gate's two verbs (#966): the read verb
+# repo-owner and the gated write post-comment, and a body edit's two (#967): the
+# raw read issue-body and the gated write edit-body. Output shape conforms to
 # spec §9.3 and §9.3.1.
 
 set -euo pipefail
@@ -934,7 +935,6 @@ _gh_issue_read() {
     echo "github.sh: issue $1 of $GT_OWNER/$GT_NAME on $GT_HOST: the answer has no body and https html_url" >&2
     return 5
   fi
-  # shellcheck disable=SC2034  # read by the verbs that call this
   GH_ISSUE_URL="${pair%% *}"
 }
 

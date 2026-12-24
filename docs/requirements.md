@@ -978,8 +978,9 @@ Partly delivered. A requirement here that is not built yet starts with
 - FR-128: devagent posts tracker comments, issue-body edits and new issues
   only after a leak gate (the permission gate, a private-name scan, a red-team record bound
   to the exact text, and the tracker's owner) that fails closed.
-  Shipped in part: comments, through `scripts/post.sh` (#927), which no step
-  uses until #1331, and filings, through `scripts/capture/file.sh` (#968),
+  Shipped in part: comments and issue-body edits, through `scripts/post.sh`
+  (#927, #967), which no step uses until #1331 (comments) and #1374 (edits),
+  and filings, through `scripts/capture/file.sh` (#968),
   without the permission check, which the filing gate already is.
   {refines: SR-21}
 - FR-129: devagent files follow-up issues through the capture pipeline
@@ -1214,9 +1215,9 @@ Partly delivered. A requirement here that is not built yet starts with
   portfolio and other tools to read.
 - EI-25: The operator's private name list: devagent's leak gate reads it by
   path only, from the user-level config, records the path it first read, and
-  scans a tracker comment for private names before the gated comment verb
-  posts it; and (planned) the same scan covers issue-body edits and capture
-  filings, and the health check reports the list's status.
+  scans a tracker comment, the lines an issue-body edit adds, and a capture
+  (#968) for private names before the write; and (planned) the health check
+  reports the list's status.
 - EI-26: The public documentation site: devagent's onboarding pages,
   published from the repository.
 

@@ -90,9 +90,9 @@ done
 (( ${#_pos[@]} == 2 )) || _refuse usage
 project="${_pos[0]}" issue="${_pos[1]}"
 [[ -n "$project" && -n "$issue" && -n "$target" && -n "$file" && -n "$review" ]] || _refuse usage
-# noun is what the log, the hold reason and stderr
-# call the post, so posts of two kinds are told apart there. answered_by is the
-# issue that will act on the answer to a held one.
+# noun is what the log, the hold reason and stderr call the post, so posts of two
+# kinds are told apart there. answered_by is the issue that will act on the
+# answer to a held one.
 case "$kind" in
   comment) [[ -z "$base" ]] || _refuse usage; noun=post answered_by=1331 ;;
   edit-body) [[ -n "$base" ]] || _refuse usage; noun=edit answered_by=1374 ;;

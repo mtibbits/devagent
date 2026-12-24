@@ -149,10 +149,10 @@ _texts() {
 }
 # _ready: a one-line edit of a three-line body.
 _ready() { _texts 'one\ntwo\nthree\n' 'one\ntwo, edited\nthree\n'; }
-# _edit [<flags>…]: edit-body on the fixture texts.
+# _edit: edit-body on the fixture texts.
 _edit() {
   pg_run "${EDIT_SH:-$PG_GITHUB}" edit-body acme/widgets 7 --project alpha --issue Issue-7 \
-    --file "$POST" --base "$BASE" --review "$RECORD" "$@"
+    --file "$POST" --base "$BASE" --review "$RECORD"
 }
 # _no_write: no PATCH reached the stub, and nothing reached stdout.
 _no_write() {

@@ -1152,12 +1152,14 @@ _has() { grep -qF -- "$1" || { echo "missing: $1" >&2; return 1; }; }
 @test "docs: README and docs/configuration.md name both verbs and both config keys, and no longer say whoami has no caller" {
   local f t row
   for f in "$PLUGIN_ROOT/README.md" "$PLUGIN_ROOT/docs/configuration.md"; do
-    for t in '`post-comment`' '`repo-owner`' auto_post_owners denylist_path post-gate.sh; do
+    for t in '`post-comment`' '`repo-owner`' '`edit-body`' '`issue-body`' auto_post_owners denylist_path post-gate.sh; do
       grep -qF -- "$t" "$f" || { echo "$f lacks $t" >&2; false; }
     done
-    # both verbs have a row in the issue-backend verb table.
+    # each verb has a row in the issue-backend verb table.
     grep -qE '^\| `repo-owner` +\| `<repo>`' "$f" || { echo "$f: no repo-owner row" >&2; false; }
     grep -qE '^\| `post-comment` +\| `<repo> <num> --project' "$f" || { echo "$f: no post-comment row" >&2; false; }
+    grep -qE '^\| `issue-body` +\| `<repo> <num>`' "$f" || { echo "$f: no issue-body row" >&2; false; }
+    grep -qE '^\| `edit-body` +\| `<repo> <num> --project' "$f" || { echo "$f: no edit-body row" >&2; false; }
   done
   row="$(grep -E '^\| `whoami` ' "$PLUGIN_ROOT/README.md")"
   [ -n "$row" ]
@@ -1212,6 +1214,38 @@ _has() { grep -qF -- "$1" || { echo "missing: $1" >&2; return 1; }; }
     flat="$(_flat < "$f")"
     _has 'an issue published from there later was never checked at filing' <<<"$flat" || { echo "in $f" >&2; false; }
   done
+}
+
+@test "docs: the spec states the edit-body contract (#967)" {
+  local sec gate flat t cl
+  sec="$(_between "$SPEC" '^### 9\.1 ' '^### 9\.2 ')"
+  gate="$(_flat <<<"$sec")"
+  # the verb list: both verbs, each optional.
+  grep -qE '^issue-body +<repo> <num> .*\(MAY; #967' <<<"$sec"
+  _has 'edit-body <repo> <num> --project <name> --issue <issue-dir-name> --file <body> --base <base> --review <record>' <<<"$gate"
+  grep -qE '\(MAY; #967, GitHub only\)' <<<"$sec"
+  for t in \
+    'the names check reads only the lines the edit adds' \
+    'each side is given a final newline when it has none' \
+    'It is read twice' \
+    'Only `edit-body` calls it, after its own permission check' \
+    'under a trust policy in scope `issue-body` refuses' \
+    'an edit that lands between the second read and the write is overwritten' \
+    'an edit that changes only line endings' \
+    'post.sh does not refresh the local `issue.md`' \
+    'a held edit until #1374' \
+    'Two sessions that stage posts of different kinds in the same instant can share one `NN`' \
+    '| `body-changed`, `review-missing`, `review-stale`, `review-blocking` | `recompose`, `drop` |'; do
+    _has "$t" <<<"$gate"
+  done
+  # the superseded promises are gone.
+  for t in '#967 keeps it unique across kinds' '#967 adds `edit-body`'; do
+    if grep -qF -- "$t" <<<"$gate"; then echo "the spec still says: $t" >&2; false; fi
+  done
+  flat="$(_flat < "$PLUGIN_ROOT/docs/requirements.md")"
+  _has 'comments and issue-body edits, through `scripts/post.sh` (#927, #967)' <<<"$flat"
+  cl="$(changelog_text "$PLUGIN_ROOT")"
+  [ "$(grep -cE '^- \*\*Added: .*\(#967\)\.\*\*' <<<"$cl")" -eq 1 ]
 }
 
 @test "docs: what moved out of #968 is promised by the issue that has it" {
