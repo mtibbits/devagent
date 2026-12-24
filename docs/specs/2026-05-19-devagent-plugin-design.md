@@ -6563,7 +6563,7 @@ does not send a text twice on its own, save the first residual below. No step
 uses it until #1331, which acts on its answers (`--resume`) and writes the
 rule that steps post through it.
 
-    post.sh <project> <issue> --kind comment --target <repo>#<n> --file <post> --review <record>
+    post.sh <project> <issue> (--kind comment | --kind edit-body --base <base>) --target <repo>#<n> --file <post> --review <record>
 
 **The door.** `--flag value` only, each flag once, no empty value; an unknown
 `--*` (`--resume` included, until #1331) or an extra positional is usage.

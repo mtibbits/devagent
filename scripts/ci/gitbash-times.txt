@@ -49,11 +49,11 @@
 # 18-20s; 20s divided by 2.65 as watchdog-fire.bats's row is, and rounded up. Its polls sleep 1 s
 # each, which a faster runner does not shorten, so it may read low. The PR's own first
 # run replaces it.
-# post.bats (#927): PROVISIONAL, an estimate on the same rule (Linux 5.8 s, scaled by 248/65
+# post.bats (#927, #967): PROVISIONAL, an estimate on the same rule (Linux 8.7 s, scaled by 248/65
 # and rounded up), not a run's `done:` line. The PR's own first green run replaces it.
 #
-# issue-github-edit.bats (#967): PROVISIONAL, an estimate on the same rule, not a run's
-# done: line. The PR's own first green run replaces it.
+# issue-github-edit.bats (#967): PROVISIONAL, an estimate on the same rule (Linux 45.3 s, scaled
+# by 248/65 and rounded up), not a run's done: line. The PR's own first green run replaces it.
 #
 # questions.bats (#1334): PROVISIONAL, an estimate on the same rule (Linux seconds scaled by
 # 248/65 and rounded up), not a run's done: line. The PR's own first green run replaces it.
@@ -88,7 +88,7 @@ hold-guards.bats 197
 hold.bats 248
 hooks-scaffold.bats 8
 improve-rounds.bats 158
-issue-github-edit.bats 20
+issue-github-edit.bats 173
 issue-resolve-lib.bats 74
 issue-resolve.bats 10
 lib_answer.bats 175
@@ -99,7 +99,7 @@ long-run.bats 77
 next-hold.bats 133
 notify-only.bats 101
 post-gate-names.bats 236
-post.bats 23
+post.bats 34
 preship-deferred.bats 220
 preship-evidence.bats 563
 preship-preflight.bats 54

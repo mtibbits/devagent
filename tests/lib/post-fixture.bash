@@ -68,6 +68,24 @@ post_send() {
     --file "$POST" --review "$RECORD"
 }
 
+# post_edit_texts: an edit of a three-line issue body (#967): BASE is the body
+# the edit was made from, which the gh-stub serves, and the fixture post is the
+# new body, with its review record.
+post_edit_texts() {
+  BASE="$BATS_TEST_TMPDIR/base.md"
+  printf '%s\n' "$PG_CANARY marker" 'The old line.' 'The last line.' > "$BASE"
+  printf '%s\n' "$PG_CANARY marker" 'The new line.' 'The last line.' > "$POST"
+  # shellcheck disable=SC2119
+  pg_record
+  pg_issue_body "$BASE"
+}
+
+# post_edit: post.sh's send form for that edit, through pg_run.
+post_edit() {
+  pg_run "$POST_SH" alpha Issue-7 --kind edit-body --base "$BASE" --target "$POST_TARGET" \
+    --file "$POST" --review "$RECORD"
+}
+
 # _hit: a fixture post whose line 3 holds the fixture denylist's entry, and its
 # record.
 _hit() {

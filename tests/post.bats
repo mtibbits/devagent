@@ -113,3 +113,46 @@ ASK: $D/questions/01-improve.md
   [ "$(_options_of "$D/STUCK")" = "$asked" ]
   post_clean
 }
+
+# --- body edits (#967) --------------------------------------------------------
+
+@test "post: a clean body edit is sent once and its URL recorded" {
+  local url=https://github.com/acme/widgets/issues/7
+  post_edit_texts
+  post_edit
+  [ "$status" -eq 0 ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "$output" = "01 posted $url" ]
+  [ "$(sed -nE 's/^- [0-9-]+ [0-9:]+  (improve: (post|edit) .*)$/\1/p' "$CK")" = "improve: edit 01 post-gate: permission pass
+improve: edit 01 post-gate: base pass
+improve: edit 01 post-gate: tracker pass
+improve: edit 01 post-gate: names pass
+improve: edit 01 post-gate: review pass
+improve: edit 01 posted $url" ]
+  [ "$(pg_patches)" -eq 1 ]
+  [ "$(post_posts)" -eq 0 ]
+  cmp "$POST" "$GH_STUB_GATE_DIR/issue.body"
+  cmp "$POST" "$D/posts/01-edit-body.md"
+  cmp "$RECORD" "$D/posts/01-edit-body.review.md"
+  cmp "$BASE" "$D/posts/01-edit-body.base.md"
+  [ "$(post_state 01 State edit-body)" = posted ]
+  [ "$(post_state 01 Kind edit-body)" = edit-body ]
+  [ "$(post_state 01 Url edit-body)" = "$url" ]
+  [ "$(post_state 01 Sha256 edit-body)" = "$("$PG" hash "$POST")" ]
+  [ "$(post_state 01 Base-sha256 edit-body)" = "$("$PG" hash "$BASE")" ]
+  [ ! -e "$D/posts/01-edit-body.pending" ]
+  [ ! -e "$D/questions" ]
+  post_clean
+  # a comment's sidecar has no base.
+  pg_post; pg_record
+  post_send
+  [ "$status" -eq 0 ]
+  [ -f "$D/posts/02-comment.state" ]
+  if grep -q '^Base-sha256' "$D/posts/02-comment.state"; then echo "a comment has a base" >&2; false; fi
+}
+
+@test "post: issue-body gives the stored bytes" {
+  printf 'one\r\n\r\ntwo \303\251, no final newline' > "$BATS_TEST_TMPDIR/stored.md"
+  pg_issue_body "$BATS_TEST_TMPDIR/stored.md"
+  "$PG_GITHUB" issue-body acme/widgets 7 > "$BATS_TEST_TMPDIR/read.md"
+  cmp "$BATS_TEST_TMPDIR/stored.md" "$BATS_TEST_TMPDIR/read.md"
+}

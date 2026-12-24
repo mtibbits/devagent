@@ -834,3 +834,134 @@ _stuck_src() {
   [ "$output" = "02 posted unchanged" ]
   [ "$(pg_gh_calls)" -eq 0 ]
 }
+
+# --- body edits (#967) --------------------------------------------------------
+
+@test "post: edit-body without --base, or a comment with one, is usage and stages nothing" {
+  local before
+  post_edit_texts
+  before="$(_snap)"
+  local -a f=(--target acme/widgets#7 --file "$POST" --review "$RECORD")
+  pg_run "$POST_SH" alpha Issue-7 --kind edit-body "${f[@]}"
+  _refused usage
+  pg_run "$POST_SH" alpha Issue-7 --kind comment --base "$BASE" "${f[@]}"
+  _refused usage
+  pg_run "$POST_SH" alpha Issue-7 --kind edit-body --base "$BASE" --base "$BASE" "${f[@]}"
+  _refused usage
+  pg_run "$POST_SH" alpha Issue-7 --kind edit-body --base "" "${f[@]}"
+  _refused usage
+  pg_run "$POST_SH" alpha Issue-7 --kind edit-body "${f[@]}" --base
+  _refused usage
+  # a base that cannot be read has its own rule text.
+  pg_run "$POST_SH" alpha Issue-7 --kind edit-body --base "$BATS_TEST_TMPDIR/no-such" "${f[@]}"
+  _refused file
+  [ "$stderr" = "post.sh: refused (file): --base must name a readable regular file" ]
+  [ "$(_snap)" = "$before" ]
+  [ "$(pg_gh_calls)" -eq 0 ]
+  # control: the same edit with its base is sent.
+  post_edit
+  [ "$status" -eq 0 ] || { echo "rc=$status: $stderr" >&2; false; }
+}
+
+@test "post: a changed body holds body-changed and offers recompose and drop" {
+  local q
+  post_edit_texts
+  printf '%s\n' "$PG_CANARY marker" 'Another hand wrote this.' 'The last line.' > "$BATS_TEST_TMPDIR/cur.md"
+  pg_issue_body "$BATS_TEST_TMPDIR/cur.md"
+  post_edit
+  [ "$status" -eq 3 ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "${output%%$'\n'*}" = "01 held body-changed" ]
+  [ "$(post_state 01 Cause edit-body)" = body-changed ]
+  [ "$(post_state 01 Question edit-body)" = 01 ]
+  q="$D/questions/01-improve.md"
+  [ "$(_ids "$q")" = "recompose* drop" ]
+  grep -qF "Post 01, an edit of the body of acme/widgets#7, was not sent: body-changed." "$q"
+  grep -qxF 'The issue body is no longer the one this edit was made from: `body-changed`.' "$q"
+  grep -qF 'Read the body again, rebuild the edit, review it afresh and post it as a new post; this post closes as superseded.' "$q"
+  grep -qxF 'posts/01-edit-body.md' "$q"
+  grep -qE '^- [0-9-]+ [0-9:]+  improve: edit 01 held body-changed$' "$CK"
+  [ "$(pg_patches)" -eq 0 ]
+  # the same edit again: nothing is read or sent.
+  rm -f "$GH_STUB_ARGV_LOG"
+  post_edit
+  [ "$status" -eq 3 ]
+  [ "${output%%$'\n'*}" = "01 held body-changed" ]
+  [ "$(pg_gh_calls)" -eq 0 ]
+  # another send while the question is live is refused, naming the edit.
+  pg_post; pg_record
+  post_send
+  _refused step-held
+  [[ "$stderr" == *"edit 01 is held on question 01"* ]]
+}
+
+@test "post: under a policy in scope a body edit holds and is not written" {
+  post_edit_texts
+  trust_fixture_policy "$HOME/.config/devagent/trust" 'scopes = ["github:github.com/acme/widgets"]' \
+    'worker_identities = ["github:1001"]' "$TRUST_FIXTURE_QUARANTINE"
+  PG_ALPHA_PUSH=$'true\ntransition_issue = true' pg_config
+  trust_fixture_quarantine_shim
+  post_edit
+  [ "$status" -eq 3 ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "${output%%$'\n'*}" = "01 held trust" ]
+  [ "$(post_state 01 Cause edit-body)" = trust ]
+  [ "$(pg_gets)" -eq 0 ]
+  [ "$(pg_patches)" -eq 0 ]
+}
+
+@test "post: the base is part of an edit's identity" {
+  post_edit_texts
+  post_edit
+  [ "$status" -eq 0 ] || { echo "rc=$status: $stderr" >&2; false; }
+  rm -f "$GH_STUB_ARGV_LOG"
+  post_edit
+  [ "$status" -eq 0 ]
+  [ "$output" = "01 posted unchanged" ]
+  [ "$(pg_gh_calls)" -eq 0 ]
+  # the same new text, rebuilt on a newer body, is another edit.
+  printf '%s\n' "$PG_CANARY marker" 'A newer line.' 'The last line.' > "$BASE"
+  pg_issue_body "$BASE"
+  post_edit
+  [ "$status" -eq 0 ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "${output%% *}" = 02 ]
+  [ "$(pg_patches)" -eq 2 ]
+  [ "$(post_state 02 Base-sha256 edit-body)" = "$("$PG" hash "$BASE")" ]
+}
+
+@test "post: a number is never shared by two kinds" {
+  post_send
+  [ "$status" -eq 0 ]
+  [ -f "$D/posts/01-comment.state" ]
+  post_edit_texts
+  post_edit
+  [ "$status" -eq 0 ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "${output%% *}" = 02 ]
+  [ -f "$D/posts/02-edit-body.state" ]
+  pg_post; printf 'Another comment.\n' >> "$POST"; pg_record
+  post_send
+  [ "$status" -eq 0 ]
+  [ "${output%% *}" = 03 ]
+  # the reverse: the first number is an edit's.
+  post_reset
+  post_edit_texts
+  post_edit
+  [ "${output%% *}" = 01 ]
+  pg_post; pg_record
+  post_send
+  [ "${output%% *}" = 02 ]
+}
+
+@test "post: an edit whose write is unconfirmed says edit, not comment" {
+  local q="$D/questions/01-improve.md"
+  post_edit_texts
+  echo 1 > "$GH_STUB_GATE_DIR/issue.patch.rc"
+  post_edit
+  [ "$status" -eq 3 ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "${output%%$'\n'*}" = "01 held post-unconfirmed" ]
+  [ "$(_ids "$q")" = "posted-by-hand* resend drop" ]
+  grep -qF 'The tracker may already hold this edit' "$q"
+  grep -qF 'The edit is on the tracker; the post closes as posted-by-hand.' "$q"
+  grep -qF 'The edit is not on the tracker; make it once more.' "$q"
+  if grep -qi comment "$q"; then cat "$q" >&2; false; fi
+  if grep -E '  improve: ' "$CK" | grep -q 'post 01'; then cat "$CK" >&2; false; fi
+  [ "$(pg_patches)" -eq 1 ]
+}
