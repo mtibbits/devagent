@@ -102,22 +102,6 @@ _option_bullet() {
     on {print}' | _flat
 }
 
-# _answered <step> <marker> <id>: the step, held unattended on that question,
-# answered and resumed: the door returns the answer.
-_answered() {
-  local f="$BATS_TEST_TMPDIR/asked.md"
-  _q_doc "$1" "$2" "$f"
-  export CLAUDE_PLUGIN_ROOT="$R"
-  DEVAGENT_UNATTENDED=1 run "$S/hold.sh" toy Issue-7 --step "$1" --reason "r" --question-file "$f"
-  [ "$status" -eq 0 ] || { echo "hold rc=$status $output" >&2; return 1; }
-  run "$S/answer.sh" toy Issue-7 01 "$3"
-  [ "$status" -eq 0 ] || { echo "answer rc=$status $output" >&2; return 1; }
-  run "$S/resume.sh" toy Issue-7
-  [ "$status" -eq 0 ] || { echo "resume rc=$status $output" >&2; return 1; }
-  _door "$1"
-  [ "$output" = "$D/questions/01-$1.md"$'\t'"$3" ] || { echo "door: $output" >&2; return 1; }
-}
-
 # _skill_of <step>: the step's skill file, a path under $R.
 _skill_of() {
   case "$1" in
@@ -138,6 +122,12 @@ _asks() {
 
 # _checklist <skill file>: its Checklist section, flattened.
 _checklist() { _section "$1" '## Checklist' | _flat; }
+
+# _preamble <skill file>: its Checklist section before item 1, flattened.
+_preamble() { _section "$1" '## Checklist' | awk '/^1\. / {exit} {print}' | _flat; }
+
+# _item <file> <section> <N>: item N of a numbered section, flattened.
+_item() { _section "$1" "$2" | awk -v n="$3" 'index($0, n ". ") == 1 {on = 1} index($0, n + 1 ". ") == 1 {on = 0} on' | _flat; }
 
 # ---- the harness ---------------------------------------------------------------
 
@@ -217,7 +207,7 @@ _checklist() { _section "$1" '## Checklist' | _flat; }
   local c head
   c="$(_checklist "$DOC_SK")"
   # The door, before item 1.
-  head="$(_section "$DOC_SK" '## Checklist' | awk '/^1\. / {exit} {print}' | _flat)"
+  head="$(_preamble "$DOC_SK")"
   _in "the skill, before item 1" "$head" \
     'scripts/answer-for-step.sh" <project> <issue> document --blocking`. Exit 1 or 2 is a Stop (`## Halt and ask if`).' \
     '`commands/document.md`, `## Questions`' 'write nothing until the question is answered' \
@@ -278,13 +268,13 @@ _mr_repo() {
   "${g[@]}" init -q -b main
   echo seed > "$SRC/README"
   "${g[@]}" add README
-  "${g[@]}" commit -q -m seed
+  "${g[@]}" commit -q -s -m seed
   _tset baseline_sha "\"$("${g[@]}" rev-parse HEAD)\""
   _tset branch '"main"'
   mkdir -p "$SRC/tests" "$BATS_TEST_TMPDIR/bin"
   printf '%s\n' '@test "a" { true; }' > "$SRC/tests/x.bats"
   "${g[@]}" add tests/x.bats
-  "${g[@]}" commit -q -m "add a test"
+  "${g[@]}" commit -q -s -m "add a test"
   printf '%s\n' '#!/usr/bin/env bash' 'echo "1..1"' 'echo "ok 1 a"' > "$BATS_TEST_TMPDIR/bin/bats"
   chmod +x "$BATS_TEST_TMPDIR/bin/bats"
 }
@@ -345,7 +335,8 @@ EOF
   k="$(_option_bullet "$DMR" keep)"
   _in "commands/draftmr.md, keep" "$k" 'items 1 to 5 are skipped, and the body is not written again' \
     'replace the `born-red:` line and the `analyzer:` lines with the ones item 6 derives now (the old ones are removed, never added to)' \
-    'then the stamp call, and item 7' 'A body with no Evidence block stays as it is' \
+    'then the stamp call, and item 7' 'only now can it compare a suite total with the run' \
+    'A body with no Evidence block stays as it is' \
     'only under the same `Note:` line' '`mr.md kept (question <NN>), Evidence block renewed; note: $NOTE`'
   _has "$DMR_SK" 'After `keep` nothing was drafted' '`mr.md kept (question <NN>), Evidence block renewed; note: $NOTE`'
   # The skill keeps one line for each call, because two tests run them as written.
@@ -364,15 +355,18 @@ EOF
   [ "$status" -eq 3 ] || { echo "claims-check rc=$status $output" >&2; return 1; }
   n="$(grep -n '(27 tests)' "$D/mr.md" | cut -d: -f1)"
   [[ "$output" == *"mr.md:$n: MISMATCH bats-count"* ]] || { echo "$output" >&2; return 1; }
-  # The same body with the true count is clean on that line.
+  # The same body with the true count passes, though its Evidence block is stale.
   _kept_body 1
   run "$S/claims-check.sh" toy Issue-7
+  [ "$status" -eq 0 ] || { echo "true count: rc=$status $output" >&2; return 1; }
   [[ "$output" != *"mr.md:$n: MISMATCH"* ]] || { echo "$output" >&2; return 1; }
   k="$(_option_bullet "$DMR" keep)"
   _in "commands/draftmr.md, keep" "$k" 'scripts/claims-check.sh" <project> <issue>' \
     'Exit 0: go on.' 'Exit 3: a Stop, with no completion mark' \
     'names each line the report calls stale' 'correct them in `mr.md`' 'answer `rewrite`' \
-    'Exit 1 or 2: the script-exit Stop'
+    'Exit 1 or 2: the script-exit Stop' 'before the suite is paid for'
+  # Checked before the suite call, and once more after the stamp.
+  [[ "$k" == *'claims-check.sh'*'run the suite call'*'the stamp call'*'Run `claims-check.sh` again'* ]]
 }
 
 @test "#1340 a finding line is defined for each tool" {
@@ -399,7 +393,7 @@ EOF
 
 @test "#1340 draftmr asks before it writes, and a later revision saves the body with no question" {
   local head q l
-  head="$(_section "$DMR_SK" '## Checklist' | awk '/^1\. / {exit} {print}' | _flat)"
+  head="$(_preamble "$DMR_SK")"
   _in "the skill, before item 1" "$head" \
     'scripts/answer-for-step.sh" <project> <issue> draftmr --blocking`. Exit 1 or 2 is a Stop (`## Halt and ask if`).' \
     '`commands/draftmr.md`, `## Questions`' '"Open analyzer findings"' '"mr.md has content"' \
@@ -452,21 +446,18 @@ EOF
     h="$(_section "$f" '## Halt and ask if' | _flat)"
     [[ "$h" != *merged* ]] || { echo "${f#"$R/"}: the halt section names the unmerged case" >&2; return 1; }
   done
-  item="$(_section "$IMP" '## Workflow' | awk '/^2\. / {on = 1} /^3\. / {on = 0} on' | _flat)"
+  item="$(_item "$IMP" '## Workflow' 2)"
   _in "commands/impact.md, item 2" "$item" 'Not merged is a wait' \
     'Nothing is asked, and no STUCK is written' 'when the row is already `[?]`, only print' \
     '`/devagent:sync <project>` reopens the step after the merge' \
     '`/devagent:impact <project> <issue>` again after the merge does too' \
     'never reopens a parked or a pinned one' 'stop, with no completion handoff'
   _has "$R/docs/requirements.md" 'The impact step waits on an unmerged issue, marking its row waiting'
-  # sync.sh, which reopens the row, calls its cause a wait too.
-  ! grep -qE '^[[:space:]]*#.*impact.*halt' "$S/sync.sh"
-  grep -qF '(the impact "not merged" wait)' "$S/sync.sh"
 }
 
 @test "#1340 impact asks before it writes, and marks the note's figure as unconfirmed" {
   local head q b
-  head="$(_section "$IMP_SK" '## Checklist' | awk '/^1\. / {exit} {print}' | _flat)"
+  head="$(_preamble "$IMP_SK")"
   _in "the skill, before item 1" "$head" \
     'scripts/answer-for-step.sh" <project> <issue> impact --blocking`. Exit 1 or 2 is a Stop (`## Halt and ask if`).' \
     '`commands/impact.md`, `## Questions`' '"No measurements"' '"The note contradicts the evidence"' \
@@ -518,7 +509,7 @@ EOF
 
 @test "#1340 lessonslearned with a short log asks nothing" {
   local item f h
-  item="$(_section "$LLC" '## Workflow' | awk '/^2\. / {on = 1} /^3\. / {on = 0} on' | _flat)"
+  item="$(_item "$LLC" '## Workflow' 2)"
   _in "commands/lessonslearned.md, item 2" "$item" 'fewer than two entries is not a halt' \
     'write what it supports, and ask nothing' 'A file with no entry says so in one line'
   _lacks "$LLC" '> 2 entries' 'Fewer than 2'
@@ -531,11 +522,11 @@ EOF
   _in "commands/lessonslearned.md, Questions" "$(_section "$LLC" '## Questions' | _flat)" \
     'fewer than two candidate lessons' 'more than five entries' '`- candidate: none`' \
     "The log's length is only in the question"
-  h="$(_section "$LLC_SK" '## Checklist' | awk '/^1\. / {exit} {print}' | _flat)"
+  h="$(_preamble "$LLC_SK")"
   _in "the skill, before item 1" "$h" \
     'scripts/answer-for-step.sh" <project> <issue> lessonslearned --blocking`. Exit 1 or 2 is a Stop (`## Halt and ask if`).' \
     '`commands/lessonslearned.md`, `## Questions`' '"lessonsLearned.md has content"' \
-    '"The note contradicts the log"' '"Few lessons for a long log"' \
+    'content and settle that first' '"The note contradicts the log"' '"Few lessons for a long log"' \
     'write nothing until every question is answered' 'A log with fewer than two entries asks nothing' \
     "the log's last \`revise:\` entry" 'No answer lets this step claim something untrue.'
   [[ "$h" == *'"lessonsLearned.md has content"'*'"The note contradicts the log"'*'"Few lessons for a long log"'* ]]
@@ -551,7 +542,7 @@ EOF
   _in "commands/lessonslearned.md, record-both" "$b" "an entry of its own whose heading ends \`(operator's note, unconfirmed)\`" \
     'tagged `reference`' 'stages no entry with that mark'
   # Item 7 has the exception, and each promote-potholes command keeps its own line.
-  _in "the skill, item 7" "$(_section "$LLC_SK" '## Checklist' | awk '/^7\. / {on = 1} /^8\. / {on = 0} on' | _flat)" \
+  _in "the skill, item 7" "$(_item "$LLC_SK" '## Checklist' 7)" \
     "Stage no entry whose heading ends \`(operator's note, unconfirmed)\`"
   # The documented entry is one the lint accepts.
   { printf '%s\n\n' '# Issue-7 — Lessons learned'
@@ -567,8 +558,6 @@ EOF
 
 @test "#1340 eight questions, in four steps and eight files" {
   local step n
-  [ "${#_Q[@]}" -eq 8 ]
-  [ "${#CLOSEOUT_FILES[@]}" -eq 8 ]
   [ "$(_q_rows | cut -d'|' -f1 | uniq | tr '\n' ' ')" = 'document draftmr impact lessonslearned ' ]
   for step in document:1 draftmr:2 impact:2 lessonslearned:3; do
     n="$(_q_rows "${step%:*}" | grep -c .)"

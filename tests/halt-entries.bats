@@ -133,15 +133,11 @@ _tree_with() {
 
 @test "#1339 a script's failure is a Stop entry of each step, and the answer door's failure is one" {
   local f t
-  for f in commands/{draft,prune,tighten,implement,quality}.md skills/core-{prune,tighten}/SKILL.md \
-    commands/document.md skills/core-document-actual-work/SKILL.md \
-    commands/draftmr.md skills/core-draft-mr/SKILL.md \
-    commands/impact.md skills/core-impact/SKILL.md \
-    commands/lessonslearned.md skills/core-lessons-learned/SKILL.md; do
+  while IFS= read -r f; do
     t="$(_halt_entries "$PLUGIN_ROOT/$f" | sed -E 's/^[0-9]+://' | tr -s '[:space:]' ' ')"
     [[ "$t" == *"- Stop: "*"stops on a script's exit"*"its stderr is the reason"* ]] \
       || { echo "$f: no Stop entry for a script's failure" >&2; return 1; }
-  done
+  done < <(_converted)
   for f in commands/{draft,implement,quality}.md skills/core-{prune,tighten}/SKILL.md \
     skills/core-document-actual-work/SKILL.md skills/core-draft-mr/SKILL.md \
     skills/core-impact/SKILL.md skills/core-lessons-learned/SKILL.md; do

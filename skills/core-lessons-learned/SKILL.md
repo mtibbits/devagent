@@ -39,8 +39,9 @@ issues, not at the end of the current one.
 ## Checklist
 
 Settle the questions before you write: look for a `lessonsLearned.md` with
-content, gather the candidate lessons (items 2 to 4), set the note beside the
-log, and write nothing until every question is answered. The questions, their
+content and settle that first, then gather the candidate lessons (items 2 to 4)
+and set the note beside the log, and write nothing until every question is
+answered. The questions, their
 options and what each answer does are in `commands/lessonslearned.md`,
 `## Questions`; the calls are in `skills/next/references/operator-questions.md`.
 First run
@@ -246,7 +247,8 @@ Never auto-skip. This step does not ask to be skipped, in either mode: it
 runs. The operator skips it by saying so in the note; then mark it `[-]` and
 log the note. An issue that was truly mechanical (e.g., a typo fix
 with zero deviations and zero red-team findings) gets a file that says in one
-line that there was nothing to learn.
+line that there was nothing to learn; when its log is long, "Few lessons for a
+long log" is asked first.
 
 ## Logging
 

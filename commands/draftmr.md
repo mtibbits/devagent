@@ -123,21 +123,28 @@ write a new body, with no question.
   which prints the copy's path. Any other exit than 0 is a Stop (`## Halt and
   ask if`), never an unsaved overwrite. Log the acted-on entry, then do the
   skill's items 1 to 7.
-- `keep`: items 1 to 5 are skipped, and the body is not written again. Of item
-  6, run the suite call; in the Evidence block that is there, replace the
-  `born-red:` line and the `analyzer:` lines with the ones item 6 derives now
-  (the old ones are removed, never added to); then the stamp call, and item 7.
-  A body with no Evidence block stays as it is, with the stamper's warning.
-  With `list-in-mr`, the findings list is the one other addition. The answer
-  stands only under the same `Note:` line, as draft's `keep` does. Then run
-  `bash "${CLAUDE_PLUGIN_ROOT}/scripts/claims-check.sh" <project> <issue>`,
-  because the kept counts and boxes were written at an older head. Exit 0: go
-  on. Exit 3: a Stop, with no completion mark; its reason names each line the
-  report calls stale, and its repair is to correct them in `mr.md` or to
-  answer `rewrite` (a corrected body is a new one, so the step asks again).
-  Exit 1 or 2: the script-exit Stop. Log the acted-on entry before the suite
-  call. The step's own log line then says what happened:
-  `mr.md kept (question <NN>), Evidence block renewed; note: $NOTE`.
+- `keep`: items 1 to 5 are skipped, and the body is not written again. The
+  answer stands only under the same `Note:` line, as draft's `keep` does. In
+  this order:
+  1. Log the acted-on entry.
+  2. Run
+     `bash "${CLAUDE_PLUGIN_ROOT}/scripts/claims-check.sh" <project> <issue>`,
+     because the kept counts and boxes were written at an older head, and a
+     stale one is found before the suite is paid for. Exit 0: go on. Exit 3: a
+     Stop, with no completion mark; its reason names each line the report calls
+     stale, and its repair is to correct them in `mr.md` or to answer `rewrite`
+     (a corrected body is a new one, so the step asks again). Exit 1 or 2: the
+     script-exit Stop.
+  3. Of item 6, run the suite call. In the Evidence block that is there,
+     replace the `born-red:` line and the `analyzer:` lines with the ones item
+     6 derives now (the old ones are removed, never added to); then the stamp
+     call, and item 7. A body with no Evidence block stays as it is, with the
+     stamper's warning. With `list-in-mr`, the findings list is the one other
+     addition.
+  4. Run `claims-check.sh` again, with the same exits: only now can it compare
+     a suite total with the run.
+  5. The step's own log line says what happened:
+     `mr.md kept (question <NN>), Evidence block renewed; note: $NOTE`.
 - `stop`: as the reference says.
 
 ## Halt and ask if

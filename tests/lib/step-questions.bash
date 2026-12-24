@@ -58,13 +58,11 @@ _at() {
   _toy
   rm -f "$CK"
   "$S/checklist-init.sh" --project toy "$D" > /dev/null
-  local n num
+  local n
   n="$(sed -nE "s/^- \[.\] +([0-9]+)\. $1\$/\1/p" "$CK")"
   [ -n "$n" ]
-  while read -r num; do
-    (( num < n )) || continue
-    sed -i -E "s/^- \[ \]( +$num\. )/- [x]\1/" "$CK"
-  done < <(sed -nE 's/^- \[ \] +([0-9]+)\. .*/\1/p' "$CK")
+  awk -v n="$n" '/^- \[ \] +[0-9]+\. / && $4 + 0 < n {sub(/\[ \]/, "[x]")} {print}' "$CK" > "$CK.new"
+  mv "$CK.new" "$CK"
   printf '# Plan\n' > "$D/imPlan.md"
 }
 
@@ -73,6 +71,25 @@ _row() { sed -nE "s/^- \[(.)\] +[0-9]+\. $1\$/\1/p" "$CK"; }
 
 _door() { run "$S/answer-for-step.sh" toy Issue-7 "$1" --blocking; }
 
+# _answered <step> <marker> <id>: the step, held unattended on that question,
+# answered and resumed: the door returns the answer.
+_answered() {
+  local f="$BATS_TEST_TMPDIR/q.md"
+  _q_doc "$1" "$2" "$f"
+  export CLAUDE_PLUGIN_ROOT="$R"
+  DEVAGENT_UNATTENDED=1 run "$S/hold.sh" toy Issue-7 --step "$1" --reason "r" --question-file "$f"
+  [ "$status" -eq 0 ] || { echo "$1 $3: hold rc=$status $output" >&2; return 1; }
+  [ "$(_row "$1")" = '?' ] || { echo "$1 $3: held, its row is [$(_row "$1")]" >&2; return 1; }
+  grep -q '^Kind: *question$' "$D/STUCK" || { echo "$1 $3: STUCK is no question" >&2; return 1; }
+  run "$S/answer.sh" toy Issue-7 01 "$3"
+  [ "$status" -eq 0 ] || { echo "$1 $3: answer rc=$status $output" >&2; return 1; }
+  run "$S/resume.sh" toy Issue-7
+  [ "$status" -eq 0 ] || { echo "$1 $3: resume rc=$status $output" >&2; return 1; }
+  _door "$1"
+  [ "$status" -eq 0 ] && [ "$output" = "$D/questions/01-$1.md"$'\t'"$3" ] \
+    || { echo "$1 $3: door rc=$status $output" >&2; return 1; }
+}
+
 # _cycle <step>: every option of every question of <step>, unattended: held,
 # answered, returned until the acted-on entry is logged, and not after it.
 # `stop` then marks the step, and unstuck lets the step ask again.
@@ -80,22 +97,13 @@ _cycle() {
   local step="$1" s marker ids ev id f="$BATS_TEST_TMPDIR/q.md" rec line n=0
   line="$(_stuck_lines | sed -n 2p)"
   line="${line//<step>/$step}"; line="${line//<project>/toy}"; line="${line//<NN>/01}"
-  export CLAUDE_PLUGIN_ROOT="$R"
   while IFS='|' read -r s marker ids ev; do
-    _q_doc "$step" "$marker" "$f"
     for id in $ids; do
       n=$((n + 1))
       _at "$step"
-      DEVAGENT_UNATTENDED=1 run "$S/hold.sh" toy Issue-7 --step "$step" --reason "r" --question-file "$f"
-      [ "$status" -eq 0 ] || { echo "$step $id: hold rc=$status $output" >&2; return 1; }
-      [ "$(_row "$step")" = '?' ]
-      grep -q '^Kind: *question$' "$D/STUCK"
-      run "$S/answer.sh" toy Issue-7 01 "$id"
-      [ "$status" -eq 0 ] || { echo "$step $id: answer rc=$status $output" >&2; return 1; }
-      run "$S/resume.sh" toy Issue-7
-      [ "$status" -eq 0 ] || { echo "$step $id: resume rc=$status $output" >&2; return 1; }
+      _answered "$step" "$marker" "$id"
+      # Read, and not yet acted on: the door returns it again.
       rec="$D/questions/01-$step.md"
-      _door "$step"; [ "$status" -eq 0 ]; [ "$output" = "$rec"$'\t'"$id" ]
       _door "$step"; [ "$output" = "$rec"$'\t'"$id" ]
       _option_scripts "$step" "$id"
       if [ "$id" = stop ]; then

@@ -133,7 +133,7 @@ _cannot() {
 
 # ---- usage: nothing is read here ----------------------------------------------
 
-mode=redraft cand="" arun="" verdict="" acommit="" rstep="" cfile="" cfile_set=0
+mode=redraft cand="" arun="" verdict="" acommit="" rstep="" cfile=""
 _pos=()
 while (( $# )); do
   case "$1" in
@@ -157,9 +157,10 @@ while (( $# )); do
       mode=adopt cand="$2" arun="$3" verdict="$4"
       shift 4 ;;
     --file)
-      (( ! cfile_set )) || _refuse usage
+      [[ -z "$cfile" ]] || _refuse usage
       (( $# >= 2 )) || _refuse usage
-      cfile_set=1 cfile="$2"
+      [[ "$2" == mr.md || "$2" == lessonsLearned.md ]] || _refuse usage
+      cfile="$2"
       shift 2 ;;
     -*) _refuse usage ;;
     *) _pos+=("$1"); shift ;;
@@ -168,9 +169,8 @@ done
 (( ${#_pos[@]} == 2 )) || _refuse usage
 PROJECT="${_pos[0]}" ISSUE="${_pos[1]}"
 [[ -n "$PROJECT" && -n "$ISSUE" ]] || _refuse usage
-if (( cfile_set )); then
+if [[ -n "$cfile" ]]; then
   [[ "$mode" == save-replaced || "$mode" == blob ]] || _refuse usage
-  [[ "$cfile" == mr.md || "$cfile" == lessonsLearned.md ]] || _refuse usage
 fi
 if [[ "$mode" == adopt ]]; then
   [[ -n "$cand" && "$arun" =~ ^[1-9][0-9]{0,5}$ && "$verdict" =~ ^(pass|reject)$ ]] || _refuse usage
@@ -296,52 +296,42 @@ _find() {
 # _copy_to <dest> [<src>]: <src>, by default imPlan.md, copied to <dest> through
 # a temporary file in <dest>'s directory, compared, then moved into place.
 _copy_to() {
-  local tmp src="${2:-$plan}" dir="${1%/*}" what="the plan"
-  [[ -z "${2:-}" ]] || what="$cfile"
+  local tmp src="${2:-$plan}" dir="${1%/*}"
   mkdir -p -- "$dir"
   tmp="$(mktemp "$dir/.redraft.XXXXXX")"
   if ! cp -- "$src" "$tmp" || ! cmp -s -- "$tmp" "$src" || ! mv -- "$tmp" "$1"; then
     rm -f -- "$tmp"
-    _cannot "$what could not be copied to $1"
+    _cannot "${src##*/} could not be copied to $1"
   fi
 }
 
-# ---- --save-replaced and --blob: a plan, and no run (#1339) ---------------------
+# ---- --save-replaced and --blob: a file, and no run (#1339, #1340) --------------
 
-if [[ ( "$mode" == save-replaced || "$mode" == blob ) && -n "$cfile" ]]; then
-  # --file (#1340): mr.md or lessonsLearned.md, copied beside itself.
-  src="$issue_dir/$cfile"
-  [[ -s "$src" ]] || _refuse no-file
+if [[ "$mode" == save-replaced || "$mode" == blob ]]; then
+  # The plan's copies are dated, under analysis/; a --file copy is beside the file.
+  if [[ -n "$cfile" ]]; then
+    src="$issue_dir/$cfile"
+    [[ -s "$src" ]] || _refuse no-file
+    base="${src%.md}-replaced"
+    copies=("$base.md" "$base-"[0-9]*.md)
+  else
+    src="$plan"
+    [[ -s "$src" ]] || _refuse no-plan
+    base="$issue_dir/analysis/$(date_tag)-imPlan-replaced"
+    copies=("$issue_dir/analysis/"[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-imPlan-replaced*.md)
+  fi
   if [[ "$mode" == blob ]]; then
     hash="$(git hash-object --no-filters -- "$src")" || _cannot "git hash-object failed on $src"
-    printf '%s blob %s\n' "$cfile" "$hash"
+    printf '%s blob %s\n' "${src##*/}" "$hash"
     exit 0
   fi
-  base="$issue_dir/${cfile%.md}-replaced"
-  for f in "$base.md" "$base-"[0-9]*.md; do
+  for f in "${copies[@]}"; do
     [[ -f "$f" ]] || continue
     if cmp -s -- "$f" "$src"; then printf '%s\n' "$f"; exit 0; fi
   done
   dest="$base.md" n=2
   while [[ -e "$dest" ]]; do dest="$base-$n.md"; n=$(( n + 1 )); done
   _copy_to "$dest" "$src"
-  printf '%s\n' "$dest"
-  exit 0
-fi
-
-if [[ "$mode" == save-replaced || "$mode" == blob ]]; then
-  [[ -s "$plan" ]] || _refuse no-plan
-  if [[ "$mode" == blob ]]; then
-    hash="$(git hash-object --no-filters -- "$plan")" || _cannot "git hash-object failed on $plan"
-    printf 'imPlan.md blob %s\n' "$hash"
-    exit 0
-  fi
-  _find 'replaced*'
-  if [[ -n "$FOUND" ]]; then printf '%s\n' "$FOUND"; exit 0; fi
-  base="$issue_dir/analysis/$(date_tag)-imPlan-replaced"
-  dest="$base.md" n=2
-  while [[ -e "$dest" ]]; do dest="$base-$n.md"; n=$(( n + 1 )); done
-  _copy_to "$dest"
   printf '%s\n' "$dest"
   exit 0
 fi

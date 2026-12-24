@@ -51,7 +51,8 @@ Exit 1 or 2 is a Stop (`## Halt and ask if`). A line is an answer to act on.
 "Open analyzer findings" comes first, then "mr.md has content"; the first
 answer is found again in its record after the second one. An answered record
 created since the log's last `revise:` entry still stands on the same evidence
-("Answers that stand" in the reference); a stop does not stand. A run with no
+("Answers that stand" in the reference); a stop does not stand, and `keep`
+stands only under the same `Note:` line. A run with no
 `$NOTE` takes the note from the `Note:` line of this step's newest finished
 record created since that `revise:` entry; with no `Note:` line there, there is
 no note, and older records are not read. Log the acted-on entry when the answer
