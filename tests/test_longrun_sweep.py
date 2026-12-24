@@ -9,6 +9,7 @@ import os
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -36,12 +37,17 @@ def carrier(mod):
     """(process, its start time): a live process that lists TOKEN."""
     env = dict(os.environ, DEVAGENT_RUN_TOKEN=TOKEN)
     p = subprocess.Popen(["sleep", "120"], env=env)
-    while mod.tokens_of(p.pid) != [TOKEN.encode()]:
-        pass                       # not yet through its exec
-    yield p, mod.stat_of(p.pid)[0]
-    if p.poll() is None:
-        REAL_KILL(p.pid, signal.SIGKILL)
-    p.wait()
+    try:
+        end = time.monotonic() + 60
+        while mod.tokens_of(p.pid) != [TOKEN.encode()]:      # not yet through its exec
+            assert p.poll() is None, "the carrier ended early"
+            assert time.monotonic() < end, "the carrier's environment does not show its token"
+            time.sleep(0.01)
+        yield p, mod.stat_of(p.pid)[0]
+    finally:
+        if p.poll() is None:
+            REAL_KILL(p.pid, signal.SIGKILL)
+        p.wait()
 
 
 @pytest.fixture
@@ -155,6 +161,20 @@ def fail_reads_of(monkeypatch, path, code):
         return real(name, *args, **kwargs)
 
     monkeypatch.setattr(builtins, "open", fake)
+
+
+def test_a_carrier_whose_stat_cannot_be_read_is_not_signalled_and_survives(
+        mod, monkeypatch, tmp_path, carrier, sent):
+    """The scan is the real one: it finds the token and no start time."""
+    p, _start = carrier
+    e = entry(mod, tmp_path)
+    fail_reads_of(monkeypatch, "/proc/%d/stat" % p.pid, errno.EMFILE)
+    clock = mod.Clock({"grace": 40, "bound": 120, "fast_grace": 1, "fast_bound": 1})
+    clock.request("normal")
+    results, timed_out = mod.sweep([e], clock, False)
+    assert sent == [] and timed_out
+    assert (results[0].outcome, results[0].left) == ("survived", [p.pid])
+    assert os.path.exists(e.path)
 
 
 def test_a_wrapper_whose_stat_cannot_be_read_is_not_an_orphan(

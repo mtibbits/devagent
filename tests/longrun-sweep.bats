@@ -224,7 +224,7 @@ fire() { sweeper fire "$SD" "$ID" p Issue-1 "$@"; }
   entry "log=/home/zoé/x.log" "cmd=echo caf"$'\xc3'
   run env LC_ALL=C LANG=C python3 -I -B "$RUNS_SWEEPER" list "$WD"
   [ "$status" -eq 0 ]
-  [ "$output" = "gone"$'\t'"$ID"$'\t'p$'\t'Issue-1$'\t'"$RUN"$'\t'-$'\t'"/home/zoé/x.log" ] || { echo "$output" >&2; false; }
+  [ "$output" = "gone"$'\t'"$ID"$'\t'p$'\t'Issue-1$'\t'"$RUN"$'\t'none$'\t'"/home/zoé/x.log" ] || { echo "$output" >&2; false; }
   run env LC_ALL=C LANG=C python3 -I -B "$RUNS_SWEEPER" fire "$SD" "$ID" p Issue-1
   [ "$status" -eq 0 ]
   [[ "$output" == *$'\t'"echo caf"$'\xef\xbf\xbd' ]]
@@ -392,6 +392,9 @@ catches_term() {
   entry "run_pid=$FAMILY_PID" "run_start=$((RUNS_START + 1))"
   run sweeper list "$WD"
   [ "$output" = "gone"$'\t'"$ID"$'\t'p$'\t'Issue-1$'\t'"$RUN"$'\t'-$'\t'"$WD/logs/x.log" ]
+  entry
+  run sweeper list "$WD"
+  [ "$output" = "gone"$'\t'"$ID"$'\t'p$'\t'Issue-1$'\t'"$RUN"$'\t'none$'\t'"$WD/logs/x.log" ]
   # a live wrapper's entry is not listed; an invalid one is, and blocks no prune
   live_wrapper
   entry "wrapper_pid=$LIVE_PID" "wrapper_start=$LIVE_START"

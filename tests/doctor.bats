@@ -672,6 +672,9 @@ seed_wrapped_run() {
   wait "$CARRIER" 2>/dev/null || true
   run "$PLUGIN_ROOT/scripts/doctor.sh" volk
   [[ "$output" == *"run 1700000000-42: its command has ended, log "* ]]
+  sed -i '/^run_/d' "$RUN_DIR/run.1700000000-42"
+  run "$PLUGIN_ROOT/scripts/doctor.sh" volk
+  [[ "$output" == *"run 1700000000-42: its command's process is not recorded, log "* ]]
 }
 
 @test "doctor prints no wrapped-run row when there is no entry (#973)" {

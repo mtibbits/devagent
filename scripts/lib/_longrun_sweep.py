@@ -193,7 +193,7 @@ def read_dir(directory: str) -> tuple:
 # ---------------------------------------------------------------- processes
 
 _boot = None
-UNREADABLE = (-1, "?", 0)      # stat_of: there, or not; its start matches nothing
+UNREADABLE = (-1, "?", 0)      # stat_of: there, or not; is_live is false for it
 
 
 def boot_id() -> str:
@@ -224,7 +224,7 @@ def stat_of(pid: int):
 def is_live(pid: int, start: int) -> bool:
     """Known to be that very process, and running."""
     st = stat_of(pid)
-    return st is not None and st[0] == start and st[1] not in "ZX"
+    return st not in (None, UNREADABLE) and st[0] == start and st[1] not in "ZX"
 
 
 def may_live(pid: int, start: int) -> bool:
@@ -584,7 +584,8 @@ def verb_list(args: list, _opts: dict) -> int:
         for e in valid:
             if not e.wrapper_live():
                 emit("gone", e.session, e.project, e.issue, e.run,
-                     e.process[0] if e.process_live() else "-", e.logs[0] if e.logs else "-")
+                     "none" if e.process is None else e.process[0] if e.process_live() else "-",
+                     e.logs[0] if e.logs else "-")
         for file_name, reason in invalid:
             emit("invalid", name, clean(file_name), reason)
     return 0
