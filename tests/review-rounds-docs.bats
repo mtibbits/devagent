@@ -369,6 +369,65 @@ SPEC930="$R/docs/specs/2026-05-19-devagent-plugin-design.md"
 @test "Answers: an at-once answer's entry is logged before R7 and R8; every redmr entry ends with the open count" {
   local a
   a="$(awk '/^## Answers/{on=1} on' "$R/docs/fix-recheck-rounds.md" | _flat)"
-  grep -qF 'log their entry first, then R7, then R8' <<< "$a"
+  grep -qF 'log their entry first, then run the held check, then R7, then R8' <<< "$a"
   grep -qF 'Every redmr acted-on entry, cap and text answers included, ends' <<< "$a"
+}
+
+# ---- #1315: a report is tied to the tree its checker was dispatched at -----------
+
+HELD='redraft.sh" <project> <issue> --held <step>'
+DISP='redraft.sh" <project> <issue> --dispatching <step>'
+
+# _before <label> <text> <a> <b>: both are in <text>, and the first <a> comes
+# before the first <b>.
+_before() {
+  _in "$1" "$2" "$3" "$4" || return 1
+  local a="${2%%"$3"*}" b="${2%%"$4"*}"
+  [ "${#a}" -lt "${#b}" ] || { echo "$1: '$3' does not come before '$4'" >&2; return 1; }
+}
+
+@test "#1315 R4.1 makes the held check before the lint and R7" {
+  local r41
+  r41="$(_item "$LOOP" '1. The adopted report of' '2. ')"
+  _before 'R4.1' "$r41" "$HELD" 'lint it'
+  _before 'R4.1' "$r41" "$HELD" 'go to R7'
+}
+
+@test "#1315 Answers: an at-once answer logs its entry, makes the held check, then R7 and R8; a retire applies nothing more of it" {
+  local a b
+  a="$(_section "$LOOP" '## Answers' | _flat)"
+  _in 'Answers' "$a" 'log their entry first, then run the held check, then R7, then R8' "$HELD" \
+    'On `held=retired`' 'is not written to `mr.md` or `imPlan.md`'
+  # Each of the three answers names the check before R7.
+  for b in '- AC or scope `a`:' '- Approach `a`:' '- Unclassified `a`, `b` or `c`:'; do
+    _before "$b" "$(_item "$LOOP" "$b" '- ')" 'the held check' 'R7'
+  done
+}
+
+@test "#1315 R5 takes the subject before every dispatch; R6 again before its re-dispatch, and checks after an adoption" {
+  local r5 r6
+  r5="$(_r 5)"; r6="$(_r 6)"
+  _in 'R5' "$r5" "$DISP" 'for a full run and for a re-check' 'no dispatch'
+  _in 'R6' "$r6" "$HELD"
+  _before 'R6' "$r6" "$DISP" 're-dispatch whose nudge'
+}
+
+@test "#1315 R5 and R7 stop at a retire: its answers are read by neither" {
+  _in 'R7' "$(_r 7)" "after its last abort's entry or its last retire entry, whichever is later" 'ask it again'
+  _in 'R5' "$(_r 5)" 'a retire entry' 'never handed over, to this re-check or a later one'
+}
+
+@test "#1315 the held check is defined once: its three answers, and none may be dropped later" {
+  local n
+  n="$(_section "$LOOP" '## Names' | _flat)"
+  _in 'Names' "$n" 'analysis/<step>.run<n>.subject' "$HELD" '`held=same`' '`held=none`' '`held=retired`' \
+    'may be dropped once no issue held across the upgrade remains' 'go to R3'
+}
+
+@test "#1315 R8 says record does not repeat the held check" {
+  _in 'R8' "$(_r 8)" '`record` does not read the subject file' 'with no error'
+}
+
+@test "#1315 review.md 5a names R6's subject call and held check" {
+  _in 'review.md 5a' "$(_item "$REV" '5a. ' '6. ')" "takes the subject again before a re-dispatch" 'makes the held check after an adoption'
 }

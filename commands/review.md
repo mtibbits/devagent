@@ -144,6 +144,8 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    run (spec §5.2) and record nothing; nor does a crashed attempt. Lint exit 2
    is a usage error: stop and show stderr, with no archive, no re-dispatch and
    no `[!]`.
+   R6 also takes the subject again before a re-dispatch, and makes the held check
+   after an adoption (#1315).
    Never adopt a garbled report as a review (the #315 lesson).
 6. **Commit applied fixes (#148).** If addressing review findings
    modified (or added) any tracked file in the project source repo —
