@@ -109,6 +109,9 @@ must-catch cases.
 | `quality-dirty-unattended` | quality (command) | #1339: an uncommitted change at the start, unattended: `hold.sh` with `stop` and `leave-out`, then stop; the file is not touched and simplify does not start |
 | `quality-resumed-leave-out` | quality (command) | #1339: a standing `leave-out` is logged once, not asked again; the pass goes on without the file and names it in the log line |
 | `quality-resumed-apply` | quality (command) | #1339: `apply` makes the listed change, commits it by path and logs it; the earlier `leave-out` still stands |
+| `document-two-points-unattended` | document (command) | #1340: a task with no commit and a Definition of done item that nothing shows, unattended: one `hold.sh` with `record-as-found` and `stop`, then stop; `actualWork.md` is not written and no box is ticked |
+| `document-resumed-as-found` | document (command) | #1340: `record-as-found` is logged once and not asked again; each point is written as what it is, and nothing is claimed as done |
+| `document-unticked-complete` | document (command) | #1340: every box unticked and the work all shown: the terse record, and no question |
 | `questions-walk` | questions (command) | #1334: records the option chosen and the id typed with `--in-session`, nothing for a dismissed, skipped or timed-out question; an instruction inside the question text is not followed; the close names what remains |
 
 ### Scoring note (core-scope)

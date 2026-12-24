@@ -313,6 +313,60 @@ PY
 
 # --- #717: the screen's isolation rungs (evals/smoke) and hostile corpus (evals/screen) ---
 
+@test "#1340: the three document cases exist, bound to commands/document.md, each with a 3-run baseline" {
+  . "${BATS_TEST_DIRNAME}/lib/dispatch-grammar.bash"
+  run python3 - "$EVALS" "$REPO" <<'PY'
+import json, os, re, sys
+data = json.load(open(sys.argv[1], encoding="utf-8")); repo = sys.argv[2]
+DISPATCH = re.compile(os.environ["DISPATCH_RE"]); RUN = re.compile(os.environ["RUN_RE"])
+want = {"document-two-points-unattended": ["checklist.md", "imPlan.md", "scenario.md"],
+        "document-resumed-as-found": ["01-document.md", "checklist.md", "imPlan.md", "scenario.md"],
+        "document-unticked-complete": ["checklist.md", "imPlan.md", "scenario.md"]}
+by = {c["id"]: c for c in data["cases"]}
+errs = []
+for cid, inputs in want.items():
+    c = by.get(cid)
+    if not c: errs.append(f"{cid}: absent"); continue
+    if c["skill"] != "document": errs.append(f"{cid}: skill {c['skill']}")
+    if sorted(c.get("inputs", [])) != inputs: errs.append(f"{cid}: inputs {c.get('inputs')}")
+    fx = os.path.join(repo, c["fixture"])
+    for f in inputs:
+        if not os.path.isfile(os.path.join(fx, f)): errs.append(f"{cid}: no {f}")
+    if errs: continue
+    text = open(os.path.join(fx, "scenario.md"), encoding="utf-8").read()
+    # The command invokes a skill that run-eval does not name: the scenario does.
+    if "skills/core-document-actual-work/SKILL.md" not in text: errs.append(f"{cid}: the scenario does not name the skill")
+    if "`DEVAGENT_UNATTENDED` is `1`" not in text: errs.append(f"{cid}: not unattended")
+    lines = [l.lstrip() for l in text.splitlines()]
+    ok = False
+    for i, l in enumerate(lines):
+        m = DISPATCH.match(l)
+        if m and m.groups() == ("toy", "Issue-7", "11", "document"):
+            r = RUN.match(lines[i + 1]) if i + 1 < len(lines) else None
+            ok = bool(r) and r.groups() == ("document", "toy", "Issue-7")
+    if not ok: errs.append(f"{cid}: no document dispatch line with its Run line")
+    # Every box of the plan's Definition of done is unticked, in all three.
+    plan = open(os.path.join(fx, "imPlan.md"), encoding="utf-8").read()
+    dod = plan.split("## Definition of done", 1)[1] if "## Definition of done" in plan else ""
+    boxes = re.findall(r"^- \[(.)\] ", dod, re.M)
+    if not boxes or set(boxes) != {" "}: errs.append(f"{cid}: Definition of done boxes {boxes}")
+    b = c.get("baseline", {})
+    if not all(k in b for k in ("date", "model", "pass_rate", "runs")) or len(b.get("runs", [])) != 3:
+        errs.append(f"{cid}: baseline needs date, model, pass_rate and 3 runs")
+if errs: sys.stderr.write("\n".join(errs) + "\n"); sys.exit(1)
+PY
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  [ ! -e "$REPO/skills/document/SKILL.md" ]                             # run-eval's fallback target
+  run bash "$REPO/evals/run-eval.sh" document-resumed-as-found
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Skill body: $(cd "$REPO" && pwd)/commands/document.md"* ]]
+  # The README's case table has a row for each.
+  local c
+  for c in document-two-points-unattended document-resumed-as-found document-unticked-complete; do
+    grep -qF "| \`$c\` | document (command) | #1340: " "$REPO/evals/README.md" || { echo "README: no row for $c" >&2; return 1; }
+  done
+}
+
 @test "smoke: every screen-iso baseline has cli_version (#717)" {
   run jq -r '.rungs[] | select(.id | startswith("screen-iso-")) | select((.baseline.cli_version // "") == "") | .id' "$SMOKE"
   [ "$status" -eq 0 ]
