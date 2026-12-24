@@ -67,8 +67,14 @@ devdoc_dir = "$DA_HOME/fake-devdoc"
 TOML
 }
 
-# unatt <command>... — run it as the unattended session $ID would.
-unatt() { env DEVAGENT_UNATTENDED=1 "CLAUDE_CODE_SESSION_ID=$ID" "$@"; }
+# unatt <command>... — run it as the unattended session $ID working on volk's
+# Issue-7 would: on Linux the wrapper contains every such run (#973).
+unatt() { unatt_bare DEVAGENT_ACTIVE_PROJECT=volk DEVAGENT_ACTIVE_ISSUE=Issue-7 "$@"; }
+# unatt_bare <command>... — the same session with no project or issue named.
+unatt_bare() { env DEVAGENT_UNATTENDED=1 "CLAUDE_CODE_SESSION_ID=$ID" "$@"; }
+# log_lines <log> — the log without the wrapper's `note` lines (#973): a suite that
+# is itself a wrapped run adds one to every log.
+log_lines() { grep -v '^\[long-run\] note ' "$1"; }
 
 # bg <stdout file> <wrapper arguments>... — the wrapper in the background, as
 # session $ID. Its stderr goes to <stdout file>.err; fd 3 is closed so bats
@@ -76,7 +82,8 @@ unatt() { env DEVAGENT_UNATTENDED=1 "CLAUDE_CODE_SESSION_ID=$ID" "$@"; }
 bg() {
   local out="$1"
   shift
-  env DEVAGENT_UNATTENDED=1 "CLAUDE_CODE_SESSION_ID=$ID" bash "$L" "$@" \
+  env DEVAGENT_UNATTENDED=1 "CLAUDE_CODE_SESSION_ID=$ID" \
+    DEVAGENT_ACTIVE_PROJECT=volk DEVAGENT_ACTIVE_ISSUE=Issue-7 bash "$L" "$@" \
     > "$out" 2> "$out.err" 3>&- < /dev/null &
   BG_PID=$!
   BG_PIDS+=("$BG_PID")
@@ -358,7 +365,7 @@ sys.stdout.buffer.write(bytes(range(256)) * 50 + b"a\r\nb\rc\n\x00tail")' > "$TM
   run --separate-stderr unatt env DEVAGENT_ACTIVE_PROJECT=volk bash "$L" --project good echo hi
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
-  run --separate-stderr unatt bash "$L" echo hi
+  run --separate-stderr unatt_bare bash "$L" echo hi
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
 }
@@ -500,11 +507,11 @@ sys.stdout.buffer.write(bytes(range(256)) * 50 + b"a\r\nb\rc\n\x00tail")' > "$TM
   local run_id="${WRAPS[0]##*/wrap.}" log
   log="$LOGS/$ID.$run_id.log"
   local iso='[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z'
-  [ "$(wc -l < "$log")" -eq 4 ]
-  sed -n 1p "$log" | grep -Eq "^\[long-run\] start $iso run=$run_id cmd=bash\$"
-  [ "$(sed -n 2p "$log")" = body ]
-  sed -n 3p "$log" | grep -Eq "^\[long-run\] closed merged $iso run=$run_id longest-gap=[0-9]+s refreshes=1\$"
-  sed -n 4p "$log" | grep -Eq "^\[long-run\] end $iso run=$run_id rc=4\$"
+  [ "$(log_lines "$log" | wc -l)" -eq 4 ]
+  log_lines "$log" | sed -n 1p | grep -Eq "^\[long-run\] start $iso run=$run_id cmd=bash\$"
+  [ "$(log_lines "$log" | sed -n 2p)" = body ]
+  log_lines "$log" | sed -n 3p | grep -Eq "^\[long-run\] closed merged $iso run=$run_id longest-gap=[0-9]+s refreshes=1\$"
+  log_lines "$log" | sed -n 4p | grep -Eq "^\[long-run\] end $iso run=$run_id rc=4\$"
   # two streams: each file carries the run's start and end around its own stream
   rm -rf "$WD"
   run --separate-stderr unatt bash "$L" -- bash -c 'echo body; echo oops >&2; exit 5'
@@ -514,14 +521,14 @@ sys.stdout.buffer.write(bytes(range(256)) * 50 + b"a\r\nb\rc\n\x00tail")' > "$TM
   local s
   for s in out err; do
     log="$LOGS/$ID.$run_id.$s.log"
-    [ "$(wc -l < "$log")" -eq 4 ]
-    sed -n 1p "$log" | grep -Eq "^\[long-run\] start $iso run=$run_id cmd=bash\$"
-    sed -n 4p "$log" | grep -Eq "^\[long-run\] end $iso run=$run_id rc=5\$"
+    [ "$(log_lines "$log" | wc -l)" -eq 4 ]
+    log_lines "$log" | sed -n 1p | grep -Eq "^\[long-run\] start $iso run=$run_id cmd=bash\$"
+    log_lines "$log" | sed -n 4p | grep -Eq "^\[long-run\] end $iso run=$run_id rc=5\$"
   done
-  [ "$(sed -n 2p "$LOGS/$ID.$run_id.out.log")" = body ]
-  [ "$(sed -n 2p "$LOGS/$ID.$run_id.err.log")" = oops ]
-  sed -n 3p "$LOGS/$ID.$run_id.out.log" | grep -q '^\[long-run\] closed stdout '
-  sed -n 3p "$LOGS/$ID.$run_id.err.log" | grep -q '^\[long-run\] closed stderr '
+  [ "$(log_lines "$LOGS/$ID.$run_id.out.log" | sed -n 2p)" = body ]
+  [ "$(log_lines "$LOGS/$ID.$run_id.err.log" | sed -n 2p)" = oops ]
+  log_lines "$LOGS/$ID.$run_id.out.log" | sed -n 3p | grep -q '^\[long-run\] closed stdout '
+  log_lines "$LOGS/$ID.$run_id.err.log" | sed -n 3p | grep -q '^\[long-run\] closed stderr '
   [ ! -e "$LOGS/$ID.$run_id.log" ]
 }
 
@@ -749,7 +756,7 @@ sys.stdout.buffer.write(bytes(range(256)) * 50 + b"a\r\nb\rc\n\x00tail")' > "$TM
   [ "$(cat "${WRAPS[0]}.window")" = 60 ]
   # a script call during the run moves `script` and keeps the window
   [ ! -e "$WD/$ID/script" ]
-  run --separate-stderr unatt bash "$PLUGIN_ROOT/scripts/where.sh" volk
+  run --separate-stderr unatt_bare bash "$PLUGIN_ROOT/scripts/where.sh" volk
   [ "$status" -eq 0 ]
   [ -f "$WD/$ID/script" ]
   [ "$(cat "${WRAPS[0]}.window")" = 60 ]
@@ -902,4 +909,19 @@ shim_path() {
   run --separate-stderr bash "$PLUGIN_ROOT/libexec/long-run.sh" echo RAN
   [ "$status" -eq 0 ]
   [ "$output" = RAN ]
+}
+
+@test "the unatt helper's runs lead their own session on Linux and not on Git Bash (#973)" {
+  # The canary for every unattended test above: without it they could all pass uncontained.
+  if [[ "$OSTYPE" != linux* ]]; then
+    unatt bash "$L" --merge echo hi
+    run ! compgen -G "$WD/$ID/run.*"
+    log_shows ' end '
+    run ! grep -q '^\[long-run\] note ' "$LOGS/$ID".*.log
+    return 0
+  fi
+  run --separate-stderr unatt bash "$L" --merge -- bash -c 'read -r _ _ _ _ _ sid _ < "/proc/$$/stat"; echo "$$ $sid"; compgen -G "$1/run.*"' _ "$WD/$ID"
+  [ "$status" -eq 0 ]
+  [ "${lines[0]%% *}" = "${lines[0]##* }" ]
+  [[ "${lines[1]}" == "$WD/$ID/run."* ]]
 }

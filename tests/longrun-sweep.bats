@@ -80,7 +80,7 @@ gone_pid() { true & GONE_PID=$!; wait "$GONE_PID"; }
 
 # live_wrapper — sets LIVE_PID and LIVE_START to a process that stands for one.
 live_wrapper() {
-  sleep 120 > /dev/null 2>&1 3>&- < /dev/null &
+  sleep 120 > /dev/null 2>&1 3>&- &
   LIVE_PID=$!
   PIDS+=("$LIVE_PID")
   runs_proc_start "$LIVE_PID"
@@ -319,9 +319,9 @@ fire() { sweeper fire "$SD" "$ID" p Issue-1 "$@"; }
   # The normal grace is longer than the whole test may take: only the fast
   # path can end a carrier that ignores TERM.
   python3 -I -B "$RUNS_SWEEPER" watch "$E" --grace-ms 900000 --bound-ms 990000 --fast-grace-ms 300 --fast-bound-ms 20000 3>&- &   # not the function: $! must be the sweeper
-  local w=$! rc=0 i
+  local w=$! rc=0
   sleep 0.5
-  for i in 1 2 3; do kill -TERM "$w" 2>/dev/null || true; sleep 0.1; done
+  for _ in 1 2 3; do kill -TERM "$w" 2>/dev/null || true; sleep 0.1; done
   wait "$w" || rc=$?
   [ "$rc" -eq 3 ]
   ended ignore run
