@@ -20,6 +20,7 @@
 # Back-compat: mr.md WITHOUT an Evidence block → single
 # WARN, rc 0 (the #149 absent⇒no-gate pattern — old issues stay shippable; #654:
 # not once evidence_platforms is declared and an artifact exists, see #654 PLATFORM;
+# #689: nor when a step-13 artifact is stamped with another branch;
 # note the tree resolution and guard above run first, so a dead recorded
 # worktree_path or a same-project-checkout invocation still refuses even for a
 # no-Evidence legacy issue — fail-closed by design, #571); an
@@ -137,7 +138,25 @@
 # be read is not an empty set. The Evidence platform: line describes the suite run, not
 # the analyzer's. Stated blind spots: the stamp is a claim the artifact makes; and in a
 # ShellCheck-family artifact, a findings line whose file path starts analyzer: would
-# count. This arm runs on the main path only: the #149 no-Evidence exit never reaches it.
+# count. This arm runs on the main path only: the #149 no-Evidence exit picks the same
+# artifacts, for #689 below, and never counts their analyzer: lines.
+# #689 STEP-13 STAMPS (not a rung: no PASS-line verdict). A step-13 artifact names the tree
+# it measured: head: <full sha>  dirty: yes|no, tree: <path>, branch: <branch>|(detached).
+# They are read from its HEADER only, whose end is fixed per name in _s13_stamps, so a
+# finding or tool output shaped like one is never a stamp: shellcheck, the lines before
+# scope:. Static and sanitizer artifacts are not stamped yet (#921) and read as unstamped.
+#   branch:  FAILS when it is not the issue's recorded branch, (detached) included; when
+#            the header has other stamps but no branch: line (it reads (none)); and when
+#            state records no branch. Checked on BOTH exits, so deleting the Evidence
+#            block is no bypass. On the #149 exit an unreadable newest shellcheck artifact
+#            fails too, after the pytest: (error) die and #654's entries.
+#   head:    only WARNS when it is not HEAD, and says whether it is an ancestor (N commits
+#            since), ahead, outside HEAD's history, or not an object here: steps 15 and 16
+#            commit after step 13, and a rebase is the remedy for a conflict. Main path only.
+#   tree:, dirty:  recorded, never judged.
+# A failure here reaches step 17 through preship-preflight.sh, which marks the step [!].
+# Stated blind spots: the stamp is a claim the artifact makes; and an artifact with no stamp
+# line (an analyzer older than #689, or a clone running old plugin scripts) passes unseen.
 # #894 ONE SOURCE. The newest-artifact pick, the head:/dirty:/bats:/pytest: reads, the
 # canonical suite: line, the files: count, the platform: line read and the tree rung live
 # in scripts/lib/evidence.sh, and this script calls them. Its other consumer is
@@ -316,6 +335,105 @@ _platform_attest_warn() {
   fi
 }
 
+issue_label="$(basename "$issue_dir")"
+st_branch="$(state_ctx_get "$project" branch "$issue_arg" 2>/dev/null || true)"
+case "$st_branch" in null|'""') st_branch="" ;; esac
+
+# The newest step-13 artifacts (#677), picked above the #149 exit because #689 reads them there.
+_s13_re='^[0-9]{4}-[0-9]{2}-[0-9]{2}-(shellcheck|static|asan|ubsan|tsan)\.txt$'
+# The newest per name: the greatest 8-digit date, compared as base-10 integers (locale-free;
+# the shape is fixed by _s13_re, so one basename per name and date).
+declare -A _s13_best=() _s13_file=()
+for _s13_f in "$issue_dir"/analysis/*.txt; do
+  [ -f "$_s13_f" ] || continue
+  _s13_b="${_s13_f##*/}"
+  [[ $_s13_b =~ $_s13_re ]] || continue
+  _s13_n="${BASH_REMATCH[1]}"
+  _s13_d="${_s13_b:0:4}${_s13_b:5:2}${_s13_b:8:2}"
+  if [ -z "${_s13_best[$_s13_n]-}" ] || (( 10#$_s13_d > 10#${_s13_best[$_s13_n]} )); then
+    _s13_best[$_s13_n]="$_s13_d"; _s13_file[$_s13_n]="$_s13_f"
+  fi
+done
+
+# #689 STEP-13 STAMPS (header).
+# _s13_stamps <file> <name> - setter-globals, never $( … ): s13_stamped (true when the
+# header carries head:, tree: or branch:), s13_head and s13_branch ("" when that line is
+# absent; the first of a kind wins). rc 1 when the file cannot be read. The header rule by
+# name is the case below: every reader of these lines takes its end of header from here.
+_s13_stamps() {
+  local f="$1" l end
+  s13_stamped=false s13_head="" s13_branch=""
+  case "$2" in
+    shellcheck) end='scope:' ;;   # with no scope: line the file was cut off inside its header
+    *) return 0 ;;                # static, asan, ubsan, tsan: unstamped until #921
+  esac
+  [ -r "$f" ] || return 1
+  while IFS= read -r l || [ -n "$l" ]; do
+    l="${l%$'\r'}"
+    case "$l" in
+      "$end"*) break ;;
+      head:*)
+        s13_stamped=true; l="${l#head:}"; l="${l#"${l%%[![:space:]]*}"}"
+        [ -n "$s13_head" ] || s13_head="${l%%[[:space:]]*}" ;;
+      tree:*) s13_stamped=true ;;
+      branch:*)
+        s13_stamped=true; l="${l#branch:}"; l="${l#"${l%%[![:space:]]*}"}"
+        [ -n "$s13_branch" ] || s13_branch="$l" ;;
+    esac
+  done < "$f"
+}
+# _s13_branch_arm [no-block] - append a fails[] entry for each newest artifact stamped on a
+# branch that is not the issue's. Called on BOTH exits; the #149 one passes no-block, and
+# only there does an unreadable artifact become an entry (on the main path #677's read of
+# the same file dies).
+_s13_branch_arm() {
+  local n f b
+  for n in shellcheck static asan ubsan tsan; do
+    f="${_s13_file[$n]-}"
+    [ -n "$f" ] || continue
+    if ! _s13_stamps "$f" "$n"; then
+      if [ -n "${1:-}" ]; then
+        fails+=("cannot read step-13 artifact $f, so the branch it was taken on cannot be checked (#689). Make it readable, then re-run this check")
+      fi
+      continue
+    fi
+    $s13_stamped || continue
+    b="${s13_branch:-(none)}"
+    if [ -z "$st_branch" ]; then
+      fails+=("no branch is recorded in state for $issue_label, so the branch '$b' of step-13 artifact ${f##*/} cannot be checked — record the issue's branch in its state (/devagent:branch writes it when it creates the branch), then re-run this check (#689, #660)")
+    elif [ "$b" = "(detached)" ] || [ "$b" != "$st_branch" ]; then
+      fails+=("step-13 artifact ${f##*/} was taken on branch '$b', but $issue_label's branch is '$st_branch', so it describes another branch's files (#689). With '$st_branch' checked out in '$work_dir', re-run step 13: /devagent:analyze $project $issue_label")
+    fi
+  done
+}
+# _s13_head_arm - warn, never fail, about each newest artifact whose head: is not HEAD.
+# Main path only. merge-base --is-ancestor has THREE answers (0, 1, anything else), and
+# its 1 does not say which side is behind, so the reverse question is asked too.
+_s13_head_arm() {
+  local n f h what rc back count
+  for n in shellcheck static asan ubsan tsan; do
+    f="${_s13_file[$n]-}"
+    [ -n "$f" ] && _s13_stamps "$f" "$n" || continue
+    h="$s13_head"
+    if [ -z "$h" ] || [ "$h" = "$cur_head" ]; then continue; fi
+    rc=128 back=128
+    if [[ $h =~ ^[[:xdigit:]]+$ ]]; then
+      rc=0; "$DEVAGENT_GIT" -C "$work_dir" merge-base --is-ancestor "$h" HEAD 2>/dev/null || rc=$?
+    fi
+    if [ "$rc" -eq 1 ]; then
+      back=0; "$DEVAGENT_GIT" -C "$work_dir" merge-base --is-ancestor HEAD "$h" 2>/dev/null || back=$?
+    fi
+    case "$rc:$back" in
+      0:*) count="$("$DEVAGENT_GIT" -C "$work_dir" rev-list --count "$h..HEAD" 2>/dev/null)" || count="?"
+           what="an ancestor of HEAD $cur_head ($count commit(s) since)" ;;
+      1:0) what="ahead of HEAD $cur_head (this checking tree is behind the analyzed commit)" ;;
+      1:1) what="outside the history of HEAD $cur_head (a rebase or amend after step 13)" ;;
+      *)   what="not a commit in this checking tree, so it cannot be compared with HEAD $cur_head" ;;
+    esac
+    warn "preship-evidence: step-13 artifact ${f##*/} measured head $h, which is $what (#689; a warning, the exit status is unchanged)"
+  done
+}
+
 # Back-compat: no ## Evidence block ⇒ WARN + rc 0 (#149).
 if ! grep -q '^## Evidence' "$mr"; then
   # #466 (review MAJOR-2): the #149 rule lets a LEGACY issue ship without an Evidence
@@ -326,9 +444,9 @@ if ! grep -q '^## Evidence' "$mr"; then
   # in the test suite fails open at runtime). So the refusal is repeated HERE, on the
   # one path that would otherwise skip it.
   # It is a `die` on this path and a `fails+=` entry on the main path below, and the
-  # asymmetry is deliberate: there is no fails[] to accumulate into here, whereas below
-  # the contract is to report EVERY failure in one run. Same verdict, same message,
-  # two exits.
+  # asymmetry is deliberate: a suite that was never measured leaves nothing else here
+  # worth reporting, whereas below the contract is to report EVERY failure in one run.
+  # Same verdict, same message, two exits.
   # "No artifact at all" stays the plain #149 path — absence is not a failed
   # measurement, and the non-empty guard is what keeps it that way.
   _early_artifact="$(evidence_newest_artifact "$issue_dir")"
@@ -354,14 +472,17 @@ if ! grep -q '^## Evidence' "$mr"; then
   # told no-block, so it offers no acknowledgment: one cannot clear this exit. The main
   # path's Evidence arm never runs on this exit, so the fact is reported once. No
   # declaration, or no artifact: byte-identical.
+  fails=()
   if $PLATFORM_DECLARED_SET && [ -n "$_early_artifact" ]; then
-    fails=()
     _platform_rung "$_early_artifact" "$(evidence_art_head "$_early_artifact")" no-block
     _platform_attest_warn
     # Prepended, not appended: the rung ran first only because it records a_platform_line.
     fails=("mr.md has no '## Evidence' block, and $_ep_where is declared, so the MR body must say where its evidence was produced (#654). Give mr.md its ## Evidence block (/devagent:draftmr writes it from templates/mr_template.md), carrying suite:, files: and $_plat_line_hint" ${fails[@]+"${fails[@]}"})
-    _fail_exit
   fi
+  # #689: a step-13 analysis of another branch refuses here too, so deleting the Evidence
+  # block is no way round it. After #654's entries, so that report reads as it always has.
+  _s13_branch_arm no-block
+  [ "${#fails[@]}" -eq 0 ] || _fail_exit
   echo "preship-evidence: WARN — mr.md has no '## Evidence' block; skipping evidence checks (#149 absent⇒no-gate)" >&2
   exit 0
 fi
@@ -418,7 +539,6 @@ fails=()
 evidence_tree_rung preship-evidence "$artifact" "$a_head" "$work_dir" "$attest_tree"
 tree_verdict="$EVIDENCE_TREE_VERDICT"
 # #660 BRANCH (header).
-issue_label="$(basename "$issue_dir")"
 # _art_field <key>: one artifact field, first match, whitespace after the colon stripped.
 # `sed '/re/{s///p;q;}'`, not `sed … | head -1`: under this script's pipefail a sed killed
 # by SIGPIPE after head exits turns the read EMPTY (register Issue-595). One match, then
@@ -426,8 +546,6 @@ issue_label="$(basename "$issue_dir")"
 # above keep their form (a file-wide change is its own issue).
 _art_field() { sed -n "/^$1:/{s/^$1:[[:space:]]*//p;q;}" "$artifact"; }
 a_branch="$(_art_field branch)"
-st_branch="$(state_ctx_get "$project" branch "$issue_arg" 2>/dev/null || true)"
-case "$st_branch" in null|'""') st_branch="" ;; esac
 if [ -z "$a_branch" ]; then
   fails+=("artifact has no 'branch:' line — it predates #660, or came from a run-suite that does not stamp one (a clone running old plugin scripts, the #570 shape), so nothing says which branch it measured. Re-run run-suite with this plugin's scripts in the producing tree, on the issue's branch${st_branch:+ '$st_branch'} (#660)")
 elif [ -z "$st_branch" ]; then
@@ -435,6 +553,7 @@ elif [ -z "$st_branch" ]; then
 elif [ "$a_branch" != "$st_branch" ]; then
   fails+=("artifact was produced on branch '$a_branch', but $issue_label's branch is '$st_branch' — check out '$st_branch' in the producing tree and re-run run-suite there (#660; the #570 shape: a clone parked on another issue's branch)")
 fi
+_s13_branch_arm   # #689: the same question, asked of the step-13 artifacts
 
 # #660 UPSTREAM RUNG (vocabulary in the header). What the producing tree's origin said
 # about its branch when run-suite asked it (a bounded ls-remote). Every arm:
@@ -594,7 +713,6 @@ fi
 # the repeated / not-backed / omitted arms. Membership and counts live in associative
 # arrays keyed by the line itself; a count is a run of x's read with ${#…}, so no mr.md
 # text ever reaches an arithmetic context.
-_s13_re='^[0-9]{4}-[0-9]{2}-[0-9]{2}-(shellcheck|static|asan|ubsan|tsan)\.txt$'
 # _s13_counted <file> <name> - append the file's counted analyzer: lines to s13_counted
 # (a setter-global, never $( … )): every column-0 one, or for a sanitizer only line 2.
 s13_counted=(); declare -A _s13_has=()
@@ -610,19 +728,6 @@ _s13_counted() {
   done < "$f"
   return 0
 }
-# The newest per name: the greatest 8-digit date, compared as base-10 integers (locale-free;
-# the shape is fixed by _s13_re, so one basename per name and date).
-declare -A _s13_best=() _s13_file=()
-for _s13_f in "$issue_dir"/analysis/*.txt; do
-  [ -f "$_s13_f" ] || continue
-  _s13_b="${_s13_f##*/}"
-  [[ $_s13_b =~ $_s13_re ]] || continue
-  _s13_n="${BASH_REMATCH[1]}"
-  _s13_d="${_s13_b:0:4}${_s13_b:5:2}${_s13_b:8:2}"
-  if [ -z "${_s13_best[$_s13_n]-}" ] || (( 10#$_s13_d > 10#${_s13_best[$_s13_n]} )); then
-    _s13_best[$_s13_n]="$_s13_d"; _s13_file[$_s13_n]="$_s13_f"
-  fi
-done
 for _s13_n in shellcheck static asan ubsan tsan; do
   if [ -n "${_s13_file[$_s13_n]-}" ]; then _s13_counted "${_s13_file[$_s13_n]}" "$_s13_n"; fi
 done
@@ -649,6 +754,7 @@ for _ev_a in ${s13_counted[@]+"${s13_counted[@]}"}; do
   [ -z "${_ev_n[$_ev_a]-}" ] || continue
   warn "preship-evidence: Evidence analyzer line omitted (#677; a warning, the exit status is unchanged) — a newest step-13 artifact carries it and mr.md's Evidence block does not. Paste it whole after platform: (or files:): $_ev_a"
 done
+_s13_head_arm   # #689: warnings only
 
 # files: == diff of baseline..HEAD (baseline from state — die loud when unset).
 baseline="$(state_ctx_get "$project" baseline_sha "$issue_arg" 2>/dev/null || true)"
