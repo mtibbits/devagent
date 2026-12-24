@@ -10,6 +10,15 @@ is the [changelog](../CHANGELOG.md).
 Each item links the first published release that has it.
 
 ### Plan from your tracker
+- **When each issue was worked on, and when it waited.** Each issue's actuals
+  carry the times a session worked on it and the times it waited for you, and
+  name the machine.
+  [Release 6.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v6.0.0)
+- **A question when a plan is too big.** Scope asks whether to split an issue
+  whose plan is over the size limits, and proposes a split, instead of
+  stopping the run.
+  [Release 6.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v6.0.0)
+
 - **Size measured in four kinds of lines.** Scope sizes each plan in
   production, test, doc and other lines, with an hours range, and checks the
   figures before it records them.
@@ -56,6 +65,11 @@ Each item links the first published release that has it.
   [Release 3.4.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v3.4.0)
 
 ### Ship on evidence
+- **A lighter final check after a small change.** A project can opt in: when
+  new commits follow a passing final check, only what they could have changed
+  is checked again, and a script confirms the result.
+  [Release 6.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v6.0.0)
+
 - **Review findings fixed and re-checked.** When the code review or the
   red team finds a blocking problem, it is fixed and checked again, for a few
   rounds, before devagent asks you.
@@ -162,6 +176,17 @@ Each item links the first published release that has it.
   [Release 3.4.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v3.4.0)
 
 ### Cost and rules
+- **Every held question in one session.** One command asks you every question
+  your projects are holding, one at a time, and records each answer.
+  [Release 6.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v6.0.0)
+- **Planning and build steps hold their questions too.** A decision only you
+  can make while a plan is drafted or built waits for you, with its options,
+  and you answer it when you are ready.
+  [Release 6.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v6.0.0)
+- **Nothing left running after an unattended step.** On Linux, processes that
+  a wrapped command leaves behind in an unattended run are ended.
+  [Release 6.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v6.0.0)
+
 - **Answer a held issue in one command.** When an issue waits on your
   answer, one command records it, acts on it and lets the issue resume.
   [Release 5.0.0](https://github.com/mtibbits/devagent/releases/tag/devagent--v5.0.0)
