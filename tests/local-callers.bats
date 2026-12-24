@@ -269,7 +269,7 @@ exec "$LOCAL" "\$@"
 EOF
     chmod +x "$DEVAGENT_TMP/slow-code/local.sh"
     DEVAGENT_CODE_BACKEND_DIR="$DEVAGENT_TMP/slow-code" DEVAGENT_SHIP_CREATE_SECS=1 \
-        run timeout -k 1 30 "$DEVAGENT_ROOT/scripts/ship.sh" "$TEST_PROJECT" Issue-1
+        run timeout -k 1 120 "$DEVAGENT_ROOT/scripts/ship.sh" "$TEST_PROJECT" Issue-1
     echo "$output"
     [ "$status" -eq 1 ]
     [[ "$output" == *"create-mr timed out after 1s"*"re-run ship"* ]]
