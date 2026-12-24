@@ -116,7 +116,8 @@ same() {
 }
 
 @test "unchanged: a default-shell cd <dir> && <command> does too" {
-  same wsl.exe -d "$D" "cd /usr/bin && pwd && cat && exit 3"
+  same env MSYS_NO_PATHCONV=1 wsl.exe -d "$D" cd /usr/bin '&&' pwd '&&' cat '&&' exit 3
+  grep -q '^/usr/bin' "$TMP/o1"
 }
 
 @test "unchanged: the distro's environment differs only by the WSLENV name and DEVAGENT_RUN_TOKEN" {
@@ -126,7 +127,8 @@ same() {
   unatt --merge -- wsl.exe -d "$D" -e env | tr -d '\r' | grep -v '^WSL_INTEROP=' | sort > "$TMP/wrapped"
   grep -q '^PATH=' "$TMP/bare"
   run diff "$TMP/bare" "$TMP/wrapped"
-  [ "$(grep '^[<>]' <<<"$output" | sed 's/=.*//' | sort -u)" = "> DEVAGENT_RUN_TOKEN"$'\n'"> WSLENV" ] || { echo "$output" >&2; false; }
+  [ "$(grep '^[<>]' <<<"$output" | sed 's/=.*//' | sort -u)" = "< WSLENV"$'\n'"> DEVAGENT_RUN_TOKEN"$'\n'"> WSLENV" ] || { echo "$output" >&2; false; }
+  grep -qx 'WSLENV=' "$TMP/bare"          # WSL sets it, empty, in every call
   grep -qx 'WSLENV=DEVAGENT_RUN_TOKEN' "$TMP/wrapped"
 }
 
@@ -149,7 +151,7 @@ same() {
   dist bash "$WT/leave.sh" > "$TMP/out"
   left_alive
   while read -r pid start; do dist bash "$WT/end.sh" "$pid" "$start"; done < "$TMP/out"
-  MSYS_NO_PATHCONV=1 unatt --merge -- wsl.exe -d "$D" -e bash "$WT/leave.sh" > "$TMP/out" 2> "$TMP/err"
+  unatt --merge -- MSYS_NO_PATHCONV=1 wsl.exe -d "$D" -e bash "$WT/leave.sh" > "$TMP/out" 2> "$TMP/err"
   [ ! -s "$TMP/err" ] || { cat "$TMP/err" >&2; false; }
   left_ended
   while read -r pid start; do
@@ -171,8 +173,7 @@ same() {
 @test "case: the distro named in another case is found" {
   local other="${D,,}"
   [ "$other" != "$D" ] || other="${D^^}"
-  # shellcheck disable=SC2016
-  MSYS_NO_PATHCONV=1 unatt --merge -- wsl.exe -d "$other" -e bash "$WT/leave.sh" > "$TMP/out"
+  unatt --merge -- MSYS_NO_PATHCONV=1 wsl.exe -d "$other" -e bash "$WT/leave.sh" > "$TMP/out"
   left_ended
   no_entry
 }
