@@ -645,7 +645,7 @@ lr_contained() {
   trap '' TERM HUP INT
   lr_left_notes
   if [[ "$hrc" == [03] ]]; then
-    rm -f -- "$entry" 2>/dev/null || true
+    [[ ! -e "$entry" ]] || rm -f -- "$entry" 2>/dev/null || true
   else
     lr_log "left behind: the entry is kept (exit ${hrc})"
     lr_warn "processes of run ${run} survived its clean-up; its registry entry is kept"

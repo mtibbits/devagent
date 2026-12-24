@@ -8,6 +8,7 @@
 # upper bound.
 
 load 'lib/bats-helpers'
+load 'lib/runs-fixture'   # wait_for running alive ended reap_family
 
 ID=0f8fad5b-d9cb-469f-a165-70867728950e
 RUN=1700000000-4242
@@ -28,43 +29,13 @@ setup() {
 }
 
 teardown() {
-  local f p
-  for f in "$F"/*.pid "$F".*/*.pid; do
-    [ -f "$f" ] || continue
-    p="$(cat "$f")"
-    kill -KILL "$p" 2>/dev/null || true
-  done
-  for p in "${PIDS[@]}"; do kill -KILL "$p" 2>/dev/null || true; wait "$p" 2>/dev/null || true; done
+  reap_family ${PIDS[@]+"${PIDS[@]}"}
   teardown_tmp_devagent_home
 }
 
 sweeper() { python3 -I -B "$RUNS_SWEEPER" "$@"; }
 
-# alive <name>... — each of the family's processes is running.
-alive() {
-  local n
-  for n in "$@"; do
-    runs_proc_start "$(cat "$F/$n.pid")" && [[ "$RUNS_STATE" != Z ]] \
-      || { echo "$n is not running" >&2; return 1; }
-  done
-}
-# ended <name>... — none of them is.
-ended() {
-  local n
-  for n in "$@"; do
-    [ -s "$F/$n.pid" ] || { echo "$n never started" >&2; return 1; }
-    ! { runs_proc_start "$(cat "$F/$n.pid")" && [[ "$RUNS_STATE" != Z ]]; } \
-      || { echo "$n is still running" >&2; return 1; }
-  done
-}
 
-wait_for() {
-  local end=$((SECONDS + 60))
-  until "$@"; do
-    [ "$SECONDS" -lt "$end" ] || { echo "timed out waiting for: $*" >&2; return 1; }
-    sleep 0.05
-  done
-}
 
 # family <word>... — the fixture as a run that lists token $T; waits for it to
 # come up when the words end in stay, and for it to end otherwise.
@@ -312,7 +283,7 @@ fire() { sweeper fire "$SD" "$ID" p Issue-1 "$@"; }
   [ "$status" -eq 0 ]
 }
 
-@test "watch: TERM takes the fast path; a second TERM does not extend it" {
+@test "watch: TERM takes the fast path" {
   family ignore stay
   runs_proc_start "$FAMILY_PID"
   entry "run_pid=$FAMILY_PID" "run_start=$RUNS_START"
@@ -321,10 +292,31 @@ fire() { sweeper fire "$SD" "$ID" p Issue-1 "$@"; }
   python3 -I -B "$RUNS_SWEEPER" watch "$E" --grace-ms 900000 --bound-ms 990000 --fast-grace-ms 300 --fast-bound-ms 20000 3>&- &   # not the function: $! must be the sweeper
   local w=$! rc=0
   sleep 0.5
-  for _ in 1 2 3; do kill -TERM "$w" 2>/dev/null || true; sleep 0.1; done
+  kill -TERM "$w"
   wait "$w" || rc=$?
   [ "$rc" -eq 3 ]
   ended ignore run
+}
+
+@test "watch: repeated TERMs do not extend the fast bound" {
+  local w rc=0 start end=$((SECONDS + 60))
+  family ignore stay
+  runs_proc_start "$FAMILY_PID"
+  entry "run_pid=$FAMILY_PID" "run_start=$RUNS_START"
+  # No kill works, so only the bound can end it; each TERM comes well inside one.
+  python3 -I -B "$RUNS_SWEEPER" watch "$E" --test-kill-fails --fast-grace-ms 300 --fast-bound-ms 1500 3>&- &
+  w=$!
+  runs_proc_start "$w"
+  start="$RUNS_START"
+  sleep 0.5
+  while runs_live "$w" "$start"; do
+    [ "$SECONDS" -lt "$end" ]
+    kill -TERM "$w" 2>/dev/null || true
+    sleep 0.3
+  done
+  wait "$w" || rc=$?
+  [ "$rc" -eq 4 ]
+  alive ignore run
 }
 
 @test "watch: with no run_pid it waits while the wrapper lives, and exits 5 with the entry kept once the wrapper is dead" {
@@ -371,15 +363,11 @@ fire() { sweeper fire "$SD" "$ID" p Issue-1 "$@"; }
   [ "$output" = top ]
   [ -e "$E" ]
   alive child run
-  : > "$SD/left.1-1"; touch -d '2 hours ago' "$SD/left.1-1"
-  : > "$SD/left.2-2"
   run sweeper start "$SD" "$ID"
   [ "${lines[0]}" = top ]
   [ "${lines[1]}" = "orphans 1 0 0 0" ]
   ended child run
   [ ! -e "$E" ]
-  [ ! -e "$SD/left.1-1" ]
-  [ -e "$SD/left.2-2" ]
 }
 
 @test "list and prunable: a dead wrapper's entry is listed and nothing is signalled; a directory whose entry names a live run is not prunable" {
@@ -405,15 +393,15 @@ fire() { sweeper fire "$SD" "$ID" p Issue-1 "$@"; }
 }
 
 @test "seams: without the gate variable the three values are ignored" {
+  local plain
+  runs_sweep_argv watch x
+  plain="${RUNS_ARGV[*]}"
   export DEVAGENT_RUNS_GRACE_MS=7 DEVAGENT_RUNS_BOUND_MS=8 DEVAGENT_RUNS_KILL_FAILS=1
   runs_sweep_argv watch x
-  [[ " ${RUNS_ARGV[*]} " == *" --grace-ms 2000 --bound-ms 6000 "* ]]
-  [[ " ${RUNS_ARGV[*]} " != *test-kill-fails* ]]
+  [ "${RUNS_ARGV[*]}" = "$plain" ]
   export DEVAGENT_RUNS_TEST_SEAMS=1
   runs_sweep_argv watch x
-  [[ " ${RUNS_ARGV[*]} " == *" --grace-ms 7 --bound-ms 8 "*" --test-kill-fails "* ]]
-  runs_sweep_argv list x
-  [ "${#RUNS_ARGV[@]}" -eq 6 ]
+  [ "${RUNS_ARGV[*]}" = "$plain --grace-ms 7 --bound-ms 8 --test-kill-fails" ]
 }
 
 @test "usage: a bad verb, option or count exits 2 and signals nothing" {

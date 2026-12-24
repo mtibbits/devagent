@@ -51,13 +51,8 @@ import signal
 import sys
 import time
 
-# -I leaves this file's directory off the path; `clean` keeps its one home.
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _watchdog_fire import clean  # noqa: E402
-
 ENTRY_MAX_BYTES = 16384
 COMMAND_MAX_CODEPOINTS = 200
-LEFT_MAX_AGE_SECS = 3600
 POLL_SECS = 0.1            # watch: how often the run is looked at
 TERM_POLL_SECS = 0.05      # while waiting out the grace
 RESCAN_SECS = 0.25         # new carriers during the grace
@@ -316,7 +311,7 @@ class Clock:
         self.opts = opts
         self.grace_at = None
         self.end_at = None
-        self.fast = False
+        self.ended = False             # told that the run is over
 
     def request(self, mode: str) -> None:
         now = time.monotonic()
@@ -325,7 +320,7 @@ class Clock:
         end = now + self.opts[prefix + "bound"] / 1000.0
         self.grace_at = grace if self.grace_at is None else min(self.grace_at, grace)
         self.end_at = end if self.end_at is None else min(self.end_at, end)
-        self.fast = self.fast or mode == "fast"
+        self.ended = self.ended or mode == "normal"
 
     def over(self) -> bool:
         return time.monotonic() >= self.end_at
@@ -416,7 +411,8 @@ def sweep(entries: list, clock: Clock, kill_fails: bool, pause=time.sleep) -> tu
                         send(token, pid, start, signal.SIGTERM)
             settle(found, undecided)
             if not seen:
-                pause(KILL_POLL_SECS)
+                if open_entries():
+                    pause(KILL_POLL_SECS)
                 continue
         pause(TERM_POLL_SECS)
 
@@ -441,6 +437,15 @@ def sweep(entries: list, clock: Clock, kill_fails: bool, pause=time.sleep) -> tu
 
 
 # ---------------------------------------------------------------- verbs
+
+
+def cleaner():
+    """_watchdog_fire's clean, its one home. Imported only where it is needed:
+    `watch` and `start` run for every wrapped command. -I leaves this file's
+    directory off the path."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _watchdog_fire import clean
+    return clean
 
 
 def emit(*fields) -> None:
@@ -472,14 +477,12 @@ def verb_watch(args: list, opts: dict) -> int:
             except OSError:
                 pass
 
-    ended = False                      # the caller says the run's pipeline is over
     if opts["now"]:
         clock.request(opts["now"])
-        ended = opts["now"] == "normal"
     orphan_at = None
     while True:
-        # Looked at before the entry: once it has ended, nothing is appended.
-        over = opts["pipeline"] is not None and not is_live(*opts["pipeline"])
+        # Looked at before the entry: once the pipeline is over, nothing is appended.
+        over = clock.ended or (opts["pipeline"] is not None and not is_live(*opts["pipeline"]))
         try:
             entry = parse_entry(path)
         except FileNotFoundError:
@@ -487,29 +490,23 @@ def verb_watch(args: list, opts: dict) -> int:
         except Invalid:
             return 5
         if entry.process is not None:
-            if clock.end_at is not None:
-                break
-            if not entry.process_live():
-                clock.request("normal")
-                break
+            while clock.end_at is None and entry.process_live():
+                pause(POLL_SECS)
+            break
+        if over:
+            break
+        if clock.end_at is not None and clock.over():
+            return 5
+        if entry.wrapper_live():
+            orphan_at = None
         else:
-            if clock.end_at is not None and not clock.fast:
-                break                  # USR1: the pipeline ended, no process will come
-            if ended:
-                break
-            if over:
-                clock.request("normal")
-                break
-            if clock.end_at is not None and clock.over():
+            now = time.monotonic()
+            orphan_at = orphan_at or now + ORPHAN_SECS
+            if now >= orphan_at:
                 return 5
-            if entry.wrapper_live():
-                orphan_at = None
-            else:
-                now = time.monotonic()
-                orphan_at = orphan_at or now + ORPHAN_SECS
-                if now >= orphan_at:
-                    return 5
         pause(POLL_SECS if clock.end_at is None else KILL_POLL_SECS)
+    if clock.end_at is None:
+        clock.request("normal")
 
     results, _ = sweep([entry], clock, opts["kill_fails"], pause)
     res = results[0]
@@ -543,14 +540,6 @@ def verb_start(args: list, opts: dict) -> int:
             return 0
     print("top")
     sys.stdout.flush()
-    now = time.time()
-    try:
-        for name in os.listdir(directory):
-            path = os.path.join(directory, name)
-            if name.startswith("left.") and now - os.lstat(path).st_mtime > LEFT_MAX_AGE_SECS:
-                os.unlink(path)
-    except OSError:
-        pass
     orphans = [e for e in entries if e.token not in carried and not e.wrapper_live()]
     if orphans:
         clock = Clock(opts)
@@ -565,6 +554,7 @@ def verb_start(args: list, opts: dict) -> int:
 def verb_list(args: list, _opts: dict) -> int:
     if len(args) != 1:
         raise Usage("list takes the watchdog directory")
+    clean = cleaner()
     try:
         names = sorted(os.listdir(args[0]))
     except OSError:
@@ -597,6 +587,7 @@ def verb_prunable(args: list, _opts: dict) -> int:
 def verb_fire(args: list, opts: dict) -> int:
     if len(args) != 4:
         raise Usage("fire takes a session directory, its id, a project and an issue")
+    clean = cleaner()
     directory, session, project, issue = args
     valid, invalid = read_dir(directory)
     valid = [e for e in valid if e.session == session]
@@ -627,6 +618,9 @@ MS_OPTS = {"--grace-ms": "grace", "--bound-ms": "bound",
            "--fast-grace-ms": "fast_grace", "--fast-bound-ms": "fast_bound"}
 
 
+# The grace between TERM and KILL, and the most a sweep takes, in ms. The fast pair
+# is for a wrapper that was told to stop: Claude Code kills outright about
+# 1.0-1.4 s after its TERM (measured 2026-12-23, 2.1.357), so it has less.
 def main(argv: list) -> int:
     opts = {"grace": 2000, "bound": 6000, "fast_grace": 250, "fast_bound": 700,
             "kill_fails": False, "now": None, "pipeline": None, "carried": []}

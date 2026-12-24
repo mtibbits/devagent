@@ -6,16 +6,8 @@
 # reads the two /proc values an entry's writer needs. Sourced by
 # libexec/long-run.sh, scripts/watchdog.sh and scripts/doctor.sh.
 #
-# Sourcing defines functions and four constants and forks nothing. The setters
+# Sourcing defines functions and one constant and forks nothing. The setters
 # leave their answer in a variable: never call one in $( ).
-
-# The grace between TERM and KILL, and the most a sweep takes. The fast pair is
-# for a wrapper that was told to stop: Claude Code kills outright about 1.0-1.4 s
-# after its TERM (measured 2026-12-23, 2.1.357), so the clean-up has less.
-RUNS_GRACE_MS=2000
-RUNS_BOUND_MS=6000
-RUNS_FAST_GRACE_MS=250
-RUNS_FAST_BOUND_MS=700
 
 RUNS_SWEEPER="${BASH_SOURCE[0]%/*}/_longrun_sweep.py"
 
@@ -61,20 +53,11 @@ runs_live() {
 # job; a backgrounded function's $! is a bash subshell. The test seams become
 # arguments here and nowhere else.
 runs_sweep_argv() {
-  local grace="$RUNS_GRACE_MS" bound="$RUNS_BOUND_MS"
-  local -a extra=()
-  if [[ "${DEVAGENT_RUNS_TEST_SEAMS:-}" == 1 ]]; then
-    [[ ! "${DEVAGENT_RUNS_GRACE_MS:-}" =~ ^[0-9]{1,6}$ ]] || grace="$DEVAGENT_RUNS_GRACE_MS"
-    [[ ! "${DEVAGENT_RUNS_BOUND_MS:-}" =~ ^[0-9]{1,6}$ ]] || bound="$DEVAGENT_RUNS_BOUND_MS"
-    [[ "${DEVAGENT_RUNS_KILL_FAILS:-}" != 1 ]] || extra=(--test-kill-fails)
-  fi
   RUNS_ARGV=(python3 -I -B "$RUNS_SWEEPER" "$@")
-  case "${1:-}" in
-    watch|start|fire)
-      RUNS_ARGV+=(--grace-ms "$grace" --bound-ms "$bound"
-                  --fast-grace-ms "$RUNS_FAST_GRACE_MS" --fast-bound-ms "$RUNS_FAST_BOUND_MS"
-                  "${extra[@]+"${extra[@]}"}") ;;
-  esac
+  [[ "${DEVAGENT_RUNS_TEST_SEAMS:-}" == 1 ]] || return 0
+  [[ ! "${DEVAGENT_RUNS_GRACE_MS:-}" =~ ^[0-9]{1,6}$ ]] || RUNS_ARGV+=(--grace-ms "$DEVAGENT_RUNS_GRACE_MS")
+  [[ ! "${DEVAGENT_RUNS_BOUND_MS:-}" =~ ^[0-9]{1,6}$ ]] || RUNS_ARGV+=(--bound-ms "$DEVAGENT_RUNS_BOUND_MS")
+  [[ "${DEVAGENT_RUNS_KILL_FAILS:-}" != 1 ]] || RUNS_ARGV+=(--test-kill-fails)
 }
 
 # runs_sweep <verb> <arg>... — run the sweeper and return its exit code.

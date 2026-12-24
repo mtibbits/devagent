@@ -13,6 +13,7 @@ load 'lib/bats-helpers'
 load 'lib/hold-fixture'   # _lib _question_stuck _native _lines _field NF
 load 'lib/notify-lock'
 load 'lib/fire-fixture'   # ID WATCHDOG fire_* _stalled _fire _reason _detail _row
+load 'lib/runs-fixture'   # wait_for running alive ended reap_family
 
 setup_file() { fire_setup_file; }
 setup() {
@@ -28,34 +29,10 @@ setup() {
   PIDS=()
 }
 teardown() {
-  local f p
-  for f in "$BATS_TEST_TMPDIR"/family*/*.pid; do
-    [ -f "$f" ] || continue
-    kill -KILL "$(cat "$f")" 2>/dev/null || true
-  done
-  for p in ${PIDS[@]+"${PIDS[@]}"}; do kill -KILL "$p" 2>/dev/null || true; wait "$p" 2>/dev/null || true; done
+  reap_family ${PIDS[@]+"${PIDS[@]}"}
   fire_teardown
 }
 
-wait_for() {
-  local end=$((SECONDS + 60))
-  until "$@"; do
-    [ "$SECONDS" -lt "$end" ] || { echo "timed out waiting for: $*" >&2; return 1; }
-    sleep 0.05
-  done
-}
-running() { runs_proc_start "$1" && [[ "$RUNS_STATE" != Z ]]; }
-alive() {
-  local n
-  for n in "$@"; do running "$(cat "$F/$n.pid")" || { echo "$n is not running" >&2; return 1; }; done
-}
-ended() {
-  local n
-  for n in "$@"; do
-    [ -s "$F/$n.pid" ] || { echo "$n never started" >&2; return 1; }
-    ! running "$(cat "$F/$n.pid")" || { echo "$n is still running" >&2; return 1; }
-  done
-}
 
 # wrapped [<NAME=value>]... <command>... — a run of session $ID for p Issue-1 in
 # the background; WPID is its wrapper.

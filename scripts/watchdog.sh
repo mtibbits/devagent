@@ -387,6 +387,7 @@ FIRE_LEFT=() FIRE_LOCKS_SEEN=()
 FIRE_SW_ENTRIES=() FIRE_SW_INVALID=() FIRE_SW_OTHER=0 FIRE_SW_TIMEOUT=0
 FIRE_SWEPT="" FIRE_SURVIVOR=0
 declare -A FIRE_SW_QUIET=() FIRE_SW_OPEN=()
+declare -A FIRE_SW_N=([killed]=0 [gone]=0 [reused]=0 [survived]=0 [not-started]=0)
 
 # wd_native <path> — the native form a Windows reader takes (`cygpath -m`) where
 # cygpath exists, else the path unchanged.
@@ -590,8 +591,7 @@ _fire_logs_look() {
 # token of a valid entry is signalled) and add what came of it to the detail. The
 # detail and ## Log get counts and PIDs, never a command.
 _fire_sweep() {
-  local out="" rc=0 line rest rec p text shown=0 more=0
-  local k=0 g=0 r=0 s=0 i=0
+  local out="" rc=0 line rest text
   local -a lines=() pids=() left=()
   out="$(_fire_child sweep runs_sweep fire "$1" "$FIRE_ID" "$FIRE_PROJECT" "$FIRE_ISSUE" < /dev/null)" || rc=$?
   [[ -z "$out" ]] || mapfile -t lines <<<"$out"
@@ -601,31 +601,24 @@ _fire_sweep() {
       entry$'\t'*)
         FIRE_SW_ENTRIES+=("$rest")
         _fire_sw_split "$rest"
-        case "$SW_OUTCOME" in
-          killed) k=$((k + 1)) ;;
-          gone) g=$((g + 1)) ;;
-          reused) r=$((r + 1)) ;;
-          not-started) i=$((i + 1)) ;;
-          *) s=$((s + 1))
-             IFS=, read -r -a left <<<"$SW_LEFT"
-             pids+=("${left[@]}") ;;
-        esac ;;
+        FIRE_SW_N[$SW_OUTCOME]=$(( ${FIRE_SW_N[$SW_OUTCOME]} + 1 ))
+        if [[ "$SW_OUTCOME" == survived ]]; then
+          IFS=, read -r -a left <<<"$SW_LEFT"
+          pids+=("${left[@]}")
+        fi ;;
       invalid$'\t'*) FIRE_SW_INVALID+=("- not swept: ${rest%%$'\t'*}: ${rest#*$'\t'}") ;;
       other$'\t'*) [[ ! "$rest" =~ ^[0-9]+$ ]] || FIRE_SW_OTHER="$rest" ;;
       timeout) FIRE_SW_TIMEOUT=1 ;;
     esac
   done
   if (( ${#FIRE_SW_ENTRIES[@]} )); then
-    FIRE_SWEPT="swept $k killed, $g gone, $r reused, $s survived"
+    FIRE_SWEPT="swept ${FIRE_SW_N[killed]} killed, ${FIRE_SW_N[gone]} gone, ${FIRE_SW_N[reused]} reused, ${FIRE_SW_N[survived]} survived"
     if (( ${#pids[@]} )); then
-      text=""
-      for p in "${pids[@]}"; do
-        if (( shown < 10 )); then text+="${text:+,}$p" shown=$((shown + 1)); else more=$((more + 1)); fi
-      done
-      (( ! more )) || text+=",+$more"
-      FIRE_SWEPT+=" (pids $text)"
+      printf -v text '%s,' "${pids[@]:0:10}"
+      if (( ${#pids[@]} > 10 )); then text+="+$(( ${#pids[@]} - 10 ))"; fi
+      FIRE_SWEPT+=" (pids ${text%,})"
     fi
-    (( ! i )) || FIRE_SWEPT+=", $i not started"
+    (( ! ${FIRE_SW_N[not-started]} )) || FIRE_SWEPT+=", ${FIRE_SW_N[not-started]} not started"
     (( ! FIRE_SW_TIMEOUT )) || FIRE_SWEPT+=", out of time"
     FIRE_PROBLEMS+=("$FIRE_SWEPT")
   fi
@@ -635,12 +628,12 @@ _fire_sweep() {
     FIRE_PROBLEMS+=("sweep failed (exit $rc)")
     FIRE_SWEPT+="${FIRE_SWEPT:+; }sweep failed (exit $rc)"
   fi
-  if (( s || rc )); then FIRE_SURVIVOR=1; fi
+  if (( ${FIRE_SW_N[survived]} || rc )); then FIRE_SURVIVOR=1; fi
 }
 
 # _fire_sw_split <record> — sets SW_OUTCOME, SW_RUN, SW_WPID, SW_WSTART, SW_PID,
-# SW_START, SW_LEFT and SW_CMD. By parameter expansion: an IFS read would merge
-# empty fields (register Issue-782).
+# SW_START, SW_LEFT and SW_CMD; an outcome it does not know is a survivor. By
+# parameter expansion: an IFS read would merge empty fields (register Issue-782).
 _fire_sw_split() {
   local rec="$1" name
   for name in SW_OUTCOME SW_RUN SW_WPID SW_WSTART SW_PID SW_START SW_LEFT; do
@@ -648,6 +641,7 @@ _fire_sw_split() {
     rec="${rec#*$'\t'}"
   done
   SW_CMD="$rec"
+  [[ -n "${FIRE_SW_N[$SW_OUTCOME]+set}" ]] || SW_OUTCOME=survived
 }
 
 # _fire_sw_logs — at the second look at the logs: a survivor's log is not named
@@ -672,25 +666,21 @@ _fire_sw_logs() {
 
 # _fire_sw_body — STUCK's account of the sweep; nothing when no record came back.
 _fire_sw_body() {
-  local rec name head
-  local -A n=([killed]=0 [gone]=0 [reused]=0 [survived]=0 [not-started]=0)
+  local rec head
   local -A label=([killed]=killed [gone]="already gone" [reused]="PID reused and left alone"
                   [survived]=survived [not-started]="not started")
   local -a rows=()
   (( ${#FIRE_SW_ENTRIES[@]} || ${#FIRE_SW_INVALID[@]} || FIRE_SW_OTHER )) || return 0
   for rec in ${FIRE_SW_ENTRIES[@]+"${FIRE_SW_ENTRIES[@]}"}; do
     _fire_sw_split "$rec"
-    name="$SW_OUTCOME"
-    [[ -n "${n[$name]+set}" ]] || name=survived
-    n["$name"]=$(( ${n[$name]} + 1 ))
-    rec="- ${label[$name]}: pid $SW_PID start $SW_START"
-    [[ "$name" != survived ]] || rec+=" still running $SW_LEFT"
+    rec="- ${label[$SW_OUTCOME]}: pid $SW_PID start $SW_START"
+    [[ "$SW_OUTCOME" != survived ]] || rec+=" still running $SW_LEFT"
     rec+=" cmd $SW_CMD"
     [[ -z "${FIRE_SW_OPEN[$SW_RUN]+set}" ]] || rec+="; its wrapper is still running"
     rows+=("$rec")
   done
-  head="Swept runs:  ${#rows[@]}: ${n[killed]} killed, ${n[gone]} already gone, ${n[reused]} PID reused and left alone, ${n[survived]} survived"
-  (( ! ${n[not-started]} )) || head+=", ${n[not-started]} not started"
+  head="Swept runs:  ${#rows[@]}: ${FIRE_SW_N[killed]} killed, ${FIRE_SW_N[gone]} already gone, ${FIRE_SW_N[reused]} PID reused and left alone, ${FIRE_SW_N[survived]} survived"
+  (( ! ${FIRE_SW_N[not-started]} )) || head+=", ${FIRE_SW_N[not-started]} not started"
   (( ! FIRE_SW_TIMEOUT )) || head+="; the sweep ran out of time"
   printf '%s\n' "$head" ${rows[@]+"${rows[@]}"} ${FIRE_SW_INVALID[@]+"${FIRE_SW_INVALID[@]}"}
   (( ! FIRE_SW_OTHER )) || printf 'Other runs:  %s of this session for other issues, not swept\n' "$FIRE_SW_OTHER"

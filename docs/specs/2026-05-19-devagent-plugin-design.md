@@ -3125,7 +3125,8 @@ names below are in `tests/long-run-contain.bats` unless another file is named.
 - *How.* The command runs under `setsid --wait`, so it leads its own session, and
   with a token of its own as the last word of `DEVAGENT_RUN_TOKEN`, which its
   children inherit. Its stdin, bytes, exit code and signal defaults stay the
-  command's.
+  command's. A command that cannot be started still exits 127 or 126, but the
+  message is `setsid`'s.
 - *Nesting.* A wrapper that finds one of its inherited tokens in this session's
   registry, with that wrapper alive, is inside a contained run: it registers
   nothing and adds nothing. A token with no such entry (a test with its own
@@ -3203,7 +3204,8 @@ the wrapper waiting, as before. A nested wrapper has no helper, so a leftover
 holding its streams keeps it, and the outer run, waiting until `fire`. An
 unattended suite stopped by TERM gets 250 ms to tidy up, so it can leave its temp
 directory. The token differs per run, so a cache keyed on the whole environment
-misses. WSL runs behind a Windows session (#974) and native Windows (#975) are
+misses. A process that KILL does not end is tried again before each later
+wrapped command of its session, up to 6 s each time. WSL runs behind a Windows session (#974) and native Windows (#975) are
 not contained.
 
 **The wrapping line.** In a marked session whose launcher also sets

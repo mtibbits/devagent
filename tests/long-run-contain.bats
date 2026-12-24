@@ -14,6 +14,7 @@
 bats_require_minimum_version 1.5.0
 
 load 'lib/bats-helpers'
+load 'lib/runs-fixture'   # wait_for running alive ended reap_family
 
 ID=0f8fad5b-d9cb-469f-a165-70867728950e
 OTHER=7c9e6679-7425-40de-944b-e07fc1f90ae7
@@ -38,12 +39,7 @@ setup() {
 }
 
 teardown() {
-  local f p
-  for f in "$F"/*.pid "$F".*/*.pid; do
-    [ -f "$f" ] || continue
-    kill -KILL "$(cat "$f")" 2>/dev/null || true
-  done
-  for p in "${BG_PIDS[@]}"; do kill -KILL "$p" 2>/dev/null || true; wait "$p" 2>/dev/null || true; done
+  reap_family ${BG_PIDS[@]+"${BG_PIDS[@]}"}
   teardown_tmp_devagent_home
 }
 
@@ -63,30 +59,10 @@ bg() {
 # bg_rc — wait for the last bg; sets RC.
 bg_rc() { RC=0; wait "$BG_PID" || RC=$?; }
 
-wait_for() {
-  local end=$((SECONDS + 60))
-  until "$@"; do
-    [ "$SECONDS" -lt "$end" ] || { echo "timed out waiting for: $*" >&2; return 1; }
-    sleep 0.05
-  done
-}
 
-running() { runs_proc_start "$1" && [[ "$RUNS_STATE" != Z ]]; }
-# alive / ended <name>... — each (none) of the family's processes is running.
-alive() {
-  local n
-  for n in "$@"; do running "$(cat "$F/$n.pid")" || { echo "$n is not running" >&2; return 1; }; done
-}
-ended() {
-  local n
-  for n in "$@"; do
-    [ -s "$F/$n.pid" ] || { echo "$n never started" >&2; return 1; }
-    ! running "$(cat "$F/$n.pid")" || { echo "$n is still running" >&2; return 1; }
-  done
-}
 
 entries() { compgen -G "$SD/run.*" | wc -l; }
-no_entry() { ! compgen -G "$SD/run.*" >/dev/null || { echo "an entry remains" >&2; return 1; }; }
+no_entry() { ! runs_any "$SD" || { echo "an entry remains" >&2; return 1; }; }
 noted() { grep -hEq "^\[long-run\] note [0-9TZ:-]+ run=[0-9]+-[0-9]+ $1\$" "$LOGS/"*.log; }
 notes() { grep -hEc "^\[long-run\] note [0-9TZ:-]+ run=[0-9]+-[0-9]+ $1\$" "$LOGS/"*.log; }
 last_line() { tail -n 1 "$LOGS/"*.log; }
