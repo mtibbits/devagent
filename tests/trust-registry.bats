@@ -186,7 +186,8 @@ _action() { grep -E "^- \`$1\` → " "$PLUGIN_ROOT/commands/pull.md"; }
   local line want
   line="$(_action 11)"
   for want in 'active issue' 'do not skip the ticket' 'pull the ticket once more' 'retry later' 'until a human releases' \
-              'DEVAGENT_ACTIVE_ISSUE=<ticket id>' 'With no trust policy the tracker is never read'; do
+              'DEVAGENT_ACTIVE_ISSUE=<ticket id>' 'With no trust policy the tracker is never read' \
+              'Keep it set for every later command on that ticket'; do
     [[ "$line" == *"$want"* ]] || { echo "missing: $want" >&2; return 1; }
   done
 }

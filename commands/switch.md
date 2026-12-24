@@ -40,9 +40,11 @@ How the hold ends:
 - With no trust policy the tracker is never read, so a release there changes
   nothing here, and pulling the held issue is refused too. The hold is the
   `QUARANTINE` file in the issue's devDoc folder. It ends when that file goes:
-  a host with the policy removes it when it pulls the released issue, and a
-  devDoc sync brings that here. With no such host, the operator reviews the
-  issue and removes the file; a session never does.
+  a host with the policy removes it when it pulls the released issue, and that
+  arrives here once the issue's folder is committed and pushed there and synced
+  here, often not before the issue ships or closes. The operator need not wait:
+  after confirming the release, or reviewing the issue when no host has the
+  policy, they may remove the file here. A session never does.
 
 ## Run the script
 

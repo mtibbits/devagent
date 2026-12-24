@@ -814,7 +814,10 @@ _prov_rules() {
     # without the heading, which holds two of the terms itself
     text="$(_doc_sec "$PLUGIN_ROOT/commands/$c.md" '^## A quarantined active issue' '^## ' | tail -n +2 | _flat)"
     _has "$c" "$text" 'active issue' quarantine quarantine-refused 're-applies' 'label on the tracker' \
-      'stop and report' '`/devagent:pull <project> <n>`' 'the tracker is never read' '`QUARANTINE` file' || return 1
+      'stop and report' '`/devagent:pull <project> <n>`' 'the tracker is never read' '`QUARANTINE` file' \
+      'committed and pushed' || return 1
+    # switch refuses a pinned session, so only the other two offer the pin
+    [ "$c" = switch ] || _has "$c" "$text" 'Keep it set for every later command' || return 1
   done
   _has spec "$(_para "$SPEC" 'The snapshot/restore helpers' | _flat)" 'active issue' quarantine quarantine-refused
 }

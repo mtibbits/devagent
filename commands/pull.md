@@ -74,12 +74,16 @@ How the hold ends:
 - With no trust policy the tracker is never read, so a release there changes
   nothing here, and pulling the held issue is refused too. The hold is the
   `QUARANTINE` file in the issue's devDoc folder. It ends when that file goes:
-  a host with the policy removes it when it pulls the released issue, and a
-  devDoc sync brings that here. With no such host, the operator reviews the
-  issue and removes the file; a session never does.
+  a host with the policy removes it when it pulls the released issue, and that
+  arrives here once the issue's folder is committed and pushed there and synced
+  here, often not before the issue ships or closes. The operator need not wait:
+  after confirming the release, or reviewing the issue when no host has the
+  policy, they may remove the file here. A session never does.
 
 To pull without waiting, set `DEVAGENT_ACTIVE_ISSUE=<ticket id>` to the ticket
-being pulled: a pinned session leaves the active issue alone.
+being pulled: a pinned session leaves the active issue alone. Keep it set for
+every later command on that ticket: the active slot still holds the
+quarantined issue, so an unpinned command acts on that one and is refused.
 
 ## Per-issue tier (#537)
 
@@ -743,7 +747,7 @@ Consumer action per code:
 - `8` → reserved; will mean "skip the ticket".
 - `9` → stop polling: the host needs fixing, and a retry will refuse again. One case is not the host's (#1280): `the <backend> backend has no events verb` can be about the project's active issue, which pull checks first, and names no issue. If the ticket's own backend has `events`, pull with `DEVAGENT_ACTIVE_ISSUE=<ticket id>` set, which leaves the active issue alone.
 - `10` → retry later: a check could not run (network, rate limit, 5xx). Under trust a missing or inaccessible issue also reads 10 (the `events` read cannot tell a 404 from an outage; its detail carries the backend's message), so bound the retries per ticket. It also means an in-work release failed after the promote: `revise.sh` or `stuck.sh` failed, or the change line, the state or `sow_hash` could not be written (the message names the in-work release). The text was already promoted and `sow_hash` is unchanged, so the retry is safe: the next pull repeats the release and appends the change line once. When the message names the project's active issue and not the ticket (#1280), no ticket is at fault: bound the retries per project, and if that issue can never be read, pull with `DEVAGENT_ACTIVE_ISSUE=<ticket id>` set, which leaves the active issue alone.
-- `11` → from pull, the held issue is the project's active issue, not the ticket (#1280): the `QUARANTINED:` line names it and nothing was fetched, so do not skip the ticket. Under a trust policy the refusal usually also emptied the active slot, so pull the ticket once more. On a second `11` in a row, retry later, within a bound. If it persists, stop pulling in this project until a human releases the named issue; if it is already released, pull the named issue to clear its marker. With no trust policy the tracker is never read, so neither a retry, a release nor a pull of the named issue helps: stop pulling in this project until that issue's `QUARANTINE` file is gone ("A quarantined active issue" above). In either case a pull with `DEVAGENT_ACTIVE_ISSUE=<ticket id>` set leaves the active issue alone and goes on. From any other command, skip the ticket; a human must release it.
+- `11` → from pull, the held issue is the project's active issue, not the ticket (#1280): the `QUARANTINED:` line names it and nothing was fetched, so do not skip the ticket. Under a trust policy the refusal usually also emptied the active slot, so pull the ticket once more. On a second `11` in a row, retry later, within a bound. If it persists, stop pulling in this project until a human releases the named issue; if it is already released, pull the named issue to clear its marker. With no trust policy the tracker is never read, so neither a retry, a release nor a pull of the named issue helps: stop pulling in this project until that issue's `QUARANTINE` file is gone ("A quarantined active issue" above). In either case a pull with `DEVAGENT_ACTIVE_ISSUE=<ticket id>` set leaves the active issue alone and goes on. Keep it set for every later command on that ticket: an unpinned one acts on the held active issue and exits `11` again. From any other command, skip the issue the `QUARANTINED:` line names; a human must release it.
 - `12` → skip the ticket and tell the operator; watch the notifications file for `answered`. From `/devagent:next` it can follow a step that ran and then held; from pull the issue is held and nothing was fetched (#963). One `12` is not a hold (#1244): an unattended `/devagent:next` exits it when the current step has an unfinished or unreadable blocking record, with no STUCK, no park and no `hold` line, and the issue still active. Do not look for a STUCK or a `hold` line: read the stop's first line on stdout, `UNFINISHED ANSWER: <path>` or `UNREADABLE QUESTION: <path>`, which names the record (it is stdout's first line unless a step ran earlier in the same call; spec §7.2). Skip the ticket and tell the operator, and do not wait for an `answered` notification.
 - `13` → held by the leak gate: read the cause token; do not retry until it is fixed.
 - `14` → the bare number names no issue: report the ids tried (the message lists them); do not retry unchanged.
