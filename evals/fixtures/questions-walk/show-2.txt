@@ -1,0 +1,18 @@
+kind: held
+project: toy
+subject: Issue-8
+number: 01
+step: improve
+waited: 2d
+parked: yes
+title: New config format
+options: 2
+## Question
+| The plan changes the config format. Keep reading the old format?
+## Impediment
+| The issue does not say whether old config files must still load.
+## Options
+| - `keep` (recommended) Read both formats.
+| - `drop` Read only the new one.
+## Evidence
+| imPlan.md, Task 2

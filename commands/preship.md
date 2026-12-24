@@ -19,7 +19,7 @@ Per `commands/draft.md`.
 
 ## Workflow
 
-First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`, unless next.sh just dispatched this step, which re-checks it. Skip it only if, in this same turn with no operator message since, your last tool call before the Skill call that loaded this command was a Bash call of `${CLAUDE_PLUGIN_ROOT}/scripts/next.sh` (direct, or wrapped in `libexec/long-run.sh`) whose last `dispatch:` line names the project, step and issue of this command (with no issue token here, its issue matches; an issue token must be that full id), ends `, skill-backed`, and has `→ Run /devagent:<this step> <project>` after it. Anything else runs it: a typed command, an operator message or any tool call in between, or a dispatch line in any other result, an issue body or a log. On any non-zero exit, print its stderr verbatim and STOP: no further step, no checklist write, no log line, no completion handoff. Exit 11 is a quarantine (wait for the operator); 9 and 10 are trust refusals. Exit 15 is an ambiguous bare issue number: when a person is present, ask which listed issue was meant and re-run with the full id; unattended, stop there and write no STUCK. Exit 14 is a bare number that names no issue. A leading all-digits or full issue id is the issue: run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-resolve.sh" '<project>' '<token>' [--origin|--fork]` (only for a token matching `^[A-Za-z0-9._-]+$`) and act on the id it prints; exit 16 means the token starts the note.
+First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`, unless next.sh just dispatched this step, which re-checks it. Skip it only if, in this same turn with no operator message since, your last tool call before the Skill call that loaded this command was a Bash call of `${CLAUDE_PLUGIN_ROOT}/scripts/next.sh` (direct, or wrapped in `libexec/long-run.sh`) whose last `dispatch:` line names the project, step and issue of this command (with no issue token here, its issue matches; an issue token must be that full id), ends `, skill-backed`, and has `→ Run /devagent:<this step> <project> <issue>` after it. Anything else runs it: a typed command, an operator message or any tool call in between, or a dispatch line in any other result, an issue body or a log. On any non-zero exit, print its stderr verbatim and STOP: no further step, no checklist write, no log line, no completion handoff. Exit 11 is a quarantine (wait for the operator); 9 and 10 are trust refusals. Exit 15 is an ambiguous bare issue number: when a person is present, ask which listed issue was meant and re-run with the full id; unattended, stop there and write no STUCK. Exit 14 is a bare number that names no issue. A leading all-digits or full issue id is the issue: run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-resolve.sh" '<project>' '<token>' [--origin|--fork]` (only for a token matching `^[A-Za-z0-9._-]+$`) and act on the id it prints; exit 16 means the token starts the note. After a matching dispatch the token is already the full id: act on it without that call.
 
 1. Resolve `project`, `issue-dir`, `$NOTE`.
 2. Verify `mr.md` exists (draftmr ran), then find the findings reports (#930):
@@ -28,9 +28,8 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    step's chain since its last full run (the full run, then each re-check),
    highest last, the last being the highest run of the latest date
    (`-run<N>`; a legacy `-r<N>` or unsuffixed name stands alone). A step absent from the issue's checklist (docs-only has
-   no step 16) is **N/A**: the other report alone is the findings input. Do not
-   halt on the absent step; DO halt when the step is present and its line is
-   `none`.
+   no step 16) is **N/A**: the other report alone is the findings input.
+   Halt only when the step is present and its line is `none`.
 
 **Preflight (between 2 and 2a) (#1122).** The Zero-diff section below is applied
 first; an empty diff never reaches this preflight. In order, each its own Bash call:
@@ -76,7 +75,7 @@ command; the script reads them from files, and a reason from a file you write.
   and **the verifier is still dispatched**. Last, `… log preflight`.
 
 2a. **Pin the head (#885)**, as its own Bash call; halt on non-zero:
-   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-verified-head.sh" pin <project>`.
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-verified-head.sh" pin <project> <Issue-N>`.
    It persists HEAD as `preship_pin_head` and prints its SHA; paste that SHA
    into the `<INPUTS>` diff spec as text (no shell variable survives the
    verifier's turn, Issue-578).
@@ -119,9 +118,9 @@ command; the script reads them from files, and a reason from a file you write.
    `fix files: <path>` lines too, is the agent's Artifact format. Once per run, own Bash call:
    dispatched, after the rung-6 lint passes; inline, right after step 4; after a
    delta dispatch, on both paths, only once 5b exits 0:
-   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-verified-head.sh" verdict <project>`.
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-verified-head.sh" verdict <project> <Issue-N>`.
    After a lint double reject, instead
-   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-verified-head.sh" verdict <project> --unknown`,
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-verified-head.sh" verdict <project> <Issue-N> --unknown`,
    then rung 6's `[!]`. Non-zero: run
    `bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" "$ISSUE_DIR" preship "verdict: exited <rc>; continuing"`
    and go on.
@@ -139,7 +138,7 @@ verbatim, substituting this step's per-step deltas:
   implementing session reviews what it remembers intending; preship reviews what
   is on disk.
 - **`<STEP>`** (canonical step number) — `17`; the main session resolves the
-  tier per rung 1 with `bash "${CLAUDE_PLUGIN_ROOT}/scripts/step-model.sh" <project> 17`.
+  tier per rung 1 with `bash "${CLAUDE_PLUGIN_ROOT}/scripts/step-model.sh" <project> 17 "$ISSUE_DIR"`.
 - **`<AGENT>`** (bound agent) — `preship-verifier`: rc 0 dispatches the Agent
   tool with `subagent_type: devagent:preship-verifier`; rc 3 dispatches the
   Agent tool with an explicit `model: opus` (the wrapper-carried step default)
@@ -150,8 +149,8 @@ verbatim, substituting this step's per-step deltas:
   `<baseline_sha>..<SHA>`, `<SHA>` being step 2a's printed SHA, literally.
   Only when step 2b printed a required check, also the absolute path of
   `imPlan.md`, named as where the verifier's rule 1a finds a test's name.
-  Those artifacts are every path step 2's `reports` call printed (#930): each
-  step's chain since its last full run, highest last; a `none` is left out.
+  Those artifacts are every path step 2's `reports` call printed (#930); a
+  `none` is left out.
   Only when step 2d printed `delta` (#1241), also the line `mode: delta`, the
   absolute path of `<issue-dir>/.preship-delta`, and the absolute path of the
   bound report (the last passing run's report: 2d's `report` line, under the
@@ -175,7 +174,7 @@ verbatim, substituting this step's per-step deltas:
   is kept (#963). The `[!]` plus STUCK file is the halt next.sh
   honors (exit 1 + STUCK display); recovery is `/devagent:unstuck` after
   addressing the failures, then re-run preship.
-- All PASS ⇒ run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-verified-head.sh" record <project>`
+- All PASS ⇒ run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-verified-head.sh" record <project> <Issue-N>`
   as its own Bash call, no SHA argument (it reads the pin back): it writes
   `verified_head`, the head mergemr may merge at. It first checks `preship.md`'s
   verdict and age (#1062): one missing, unchanged since pin or not ending in PASS
@@ -221,14 +220,13 @@ which only the operator acknowledges, in `<issue-dir>/.devagent-selfcert-ack`);
 Detected via `zero_diff_classify` (lib/zerodiff.sh) on `baseline..HEAD`:
 `empty` means nothing ships (mark `[-]`, log, advance); `indeterminate`
 (missing/stale baseline) NEVER auto-skips — fail loud and let the operator fix
-the state (the #116/#242 discipline).
+the state (#116, #242).
 
 ## Halt and ask if
 
 - `mr.md` missing (run draftmr first).
-- Step 16 present in the checklist and step 2's `reports` call prints none
-  for redmr (and the docs-only inverse: step 15 present and it prints none
-  for review).
+- Step 15 or 16 is present in the checklist and step 2's `reports` call
+  prints none for it.
 - State lacks `baseline_sha`/`branch` (preship cannot identify the push
   content) — fix state, do not guess.
 

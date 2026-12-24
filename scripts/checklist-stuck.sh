@@ -23,15 +23,20 @@ source "$PLUGIN_ROOT/scripts/lib/question-actions.sh"   # question_lock (#963)
 # [a-z][a-z0-9-]{0,31} and never `question` (hold.sh owns that renderer) or `none`
 # (stuck_kind's word for no STUCK at all).
 # --body-file <path> (#972): after the header, one empty line and the file's bytes.
+# --unattended-only (#1339): act only in an unattended session (devagent_unattended).
+# Without the marker it writes nothing, prints nothing and exits 0, before the checklist
+# or any guard is read; argument errors still exit 2. A step calls it for a Stop, so the
+# step never judges who is there. With the marker, a STUCK that is already there stays as
+# it is (exit 0), and a reason of several lines (a script's stderr) is written as one.
 # Options come before the issue dir, each at most once, and `--` ends them. Every
 # argument after the issue dir is the reason, verbatim, so a reason that begins `--`
 # is never parsed. A bad option exits 2 before the checklist is read.
 _opt_err() { echo "checklist-stuck.sh: $*" >&2; exit 2; }
-step="" step_name="" by_name="" kind="" body_file="" seen=" "
+step="" step_name="" by_name="" kind="" body_file="" unattended_only=0 seen=" "
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --) shift; break ;;
-    --step|--name|--kind|--body-file)
+    --step|--name|--kind|--body-file|--unattended-only)
       [[ "$seen" != *" $1 "* ]] || _opt_err "$1 given twice"
       seen+="$1 " ;;
     --*) _opt_err "unknown option $1" ;;
@@ -52,15 +57,19 @@ while [[ $# -gt 0 ]]; do
       [[ -n "${2:-}" && -f "$2" && -r "$2" && -s "$2" ]] \
         || _opt_err "--body-file needs a readable, non-empty regular file"
       body_file="$2"; shift 2 ;;
+    --unattended-only)
+      unattended_only=1; shift ;;
   esac
 done
 [[ -z "$step" || -z "$by_name" ]] || _opt_err "--step and --name exclude each other"
 [[ $# -ge 2 ]] || {
-  echo "usage: checklist-stuck.sh [--kind <kind>] [--body-file <path>] [--step <N> <name> | --name <step-name>] [--] <issue-dir> <reason...>" >&2
+  echo "usage: checklist-stuck.sh [--unattended-only] [--kind <kind>] [--body-file <path>] [--step <N> <name> | --name <step-name>] [--] <issue-dir> <reason...>" >&2
   exit 2
 }
+(( ! unattended_only )) || devagent_unattended || exit 0
 issue_dir="$1"; shift
 reason="$*"
+(( ! unattended_only )) || reason="${reason//$'\n'/ }"
 file="$issue_dir/checklist.md"
 [[ -f "$file" ]] || die "no checklist at $file"
 trust_entry_check_devdoc "checklist-stuck" "$(dirname -- "$issue_dir")"
@@ -80,6 +89,10 @@ if [[ -d "$issue_dir/questions" ]]; then
   question_lock "$issue_dir" || true
 fi
 hold_guard checklist-stuck "$issue_dir"
+if (( unattended_only )) && [[ -e "$issue_dir/STUCK" || -L "$issue_dir/STUCK" ]]; then
+  echo "checklist-stuck.sh: a STUCK is already there, left as it is: $issue_dir/STUCK"
+  exit 0
+fi
 
 if [[ -n "$by_name" ]]; then
   cur="$(checklist_step_num_by_name "$file" "$by_name")" \

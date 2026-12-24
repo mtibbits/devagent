@@ -123,13 +123,13 @@ EOF
   run "$PLUGIN_ROOT/scripts/next.sh" volk --auto
   [ "$status" -eq 0 ]
   [[ "$output" == *"/devagent:scope"* ]]
-  [[ "$output" == *"CHAIN: /devagent:next volk --auto"* ]]
+  [[ "$output" == *"CHAIN: /devagent:next volk Issue-676 --auto"* ]]
 }
 
 @test "next --through propagates into CHAIN: marker" {
   run "$PLUGIN_ROOT/scripts/next.sh" volk --through tighten
   [ "$status" -eq 0 ]
-  [[ "$output" == *"CHAIN: /devagent:next volk --through tighten"* ]]
+  [[ "$output" == *"CHAIN: /devagent:next volk Issue-676 --through tighten"* ]]
 }
 
 @test "next --through stops once the target is marked done" {
@@ -266,7 +266,7 @@ EOC
   run "$PLUGIN_ROOT/scripts/next.sh" volk --auto
   [ "$status" -eq 0 ]
   [[ "$output" == *"Run /devagent:spike volk"* ]]
-  [[ "$output" == *"CHAIN: /devagent:next volk --auto"* ]]
+  [[ "$output" == *"CHAIN: /devagent:next volk Issue-676 --auto"* ]]
   [[ "$output" != *"usage: spike.sh"* ]]
 }
 
@@ -320,7 +320,7 @@ CL
   [[ "$output" != *"/devagent:review"* ]]       # NOT other's next step
   # Hop 2's OWN continuation must carry the token too, or stability for hops 3+
   # rests on induction over the emitter rather than on the driven loop.
-  [[ "$output" == *"CHAIN: /devagent:next volk"* ]]
+  [[ "$output" == *"CHAIN: /devagent:next volk Issue-676"* ]]
   # An arg-resolved hop must NOT refresh the global pointer (#282 semantics —
   # the documented behavior change this fix trades for).
   grep -q 'active_project = "other"' "$DA_HOME/state/_active.toml"
@@ -381,7 +381,7 @@ _at_implement() {
 @test "phase breaks: every CHAIN: line marks the hop as a continued chain" {
   run "$PLUGIN_ROOT/scripts/next.sh" volk --auto
   [ "$status" -eq 0 ]
-  [[ "$output" == *"CHAIN: /devagent:next volk --auto --through cleanup --chained"* ]]
+  [[ "$output" == *"CHAIN: /devagent:next volk Issue-676 --auto --through cleanup --chained"* ]]
 }
 
 @test "phase breaks: a continued chain stops before implement with a fresh-session resume line" {
@@ -389,7 +389,7 @@ _at_implement() {
   run "$PLUGIN_ROOT/scripts/next.sh" volk --auto --through cleanup --chained
   [ "$status" -eq 0 ]
   [[ "$output" == *"PHASE BREAK before step 9 (implement)"* ]]
-  [[ "$output" == *"run /clear, then /devagent:next volk --auto"* ]]
+  [[ "$output" == *"run /clear, then /devagent:next volk Issue-676 --auto"* ]]
   [[ "$output" != *"/devagent:implement"* ]]    # not dispatched
   [[ "$output" != *"CHAIN:"* ]]                 # the chain ends here
   # The resume line is the operator's own command: no --chained, no defaulted target.
@@ -404,14 +404,14 @@ _at_implement() {
   [ "$status" -eq 0 ]
   [[ "$output" != *"PHASE BREAK"* ]]
   [[ "$output" == *"/devagent:implement volk"* ]]
-  [[ "$output" == *"CHAIN: /devagent:next volk --auto"* ]]
+  [[ "$output" == *"CHAIN: /devagent:next volk Issue-676 --auto"* ]]
 }
 
 @test "phase breaks: an explicit --through survives into the resume line" {
   _at_implement
   run "$PLUGIN_ROOT/scripts/next.sh" volk --through cleanup --chained
   [ "$status" -eq 0 ]
-  [[ "$output" == *"then /devagent:next volk --through cleanup"* ]]
+  [[ "$output" == *"then /devagent:next volk Issue-676 --through cleanup"* ]]
 }
 
 @test "phase breaks: --no-breaks runs the boundary step and stays in the chain" {
@@ -420,7 +420,7 @@ _at_implement() {
   [ "$status" -eq 0 ]
   [[ "$output" != *"PHASE BREAK"* ]]
   [[ "$output" == *"/devagent:implement volk"* ]]
-  [[ "$output" == *"CHAIN: /devagent:next volk --auto --through cleanup --no-breaks --chained"* ]]
+  [[ "$output" == *"CHAIN: /devagent:next volk Issue-676 --auto --through cleanup --no-breaks --chained"* ]]
 }
 
 @test "phase breaks: phase_breaks = \"\" in the project disables them" {
@@ -534,7 +534,7 @@ _ci_count() { grep -c '^CI ' <<<"$output" || true; }
   run "$PLUGIN_ROOT/scripts/next.sh" volk
   [ "$status" -eq 0 ]
   [[ "$output" == *"CI FAILED: $CI_URL (head a1b2c3d): bats shard 2 of 4 https://github.com/acme/volk/actions/runs/1/job/12"* ]]
-  [[ "$output" == *"→ Run /devagent:updatewbs volk"* ]]
+  [[ "$output" == *"→ Run /devagent:updatewbs volk Issue-676"* ]]
   [ "$(_ci_rows)" = "$before" ]
 }
 
@@ -558,7 +558,7 @@ _ci_count() { grep -c '^CI ' <<<"$output" || true; }
   [ "$status" -eq 0 ]
   [ "$(_ci_count)" -eq 0 ]
   [ "$(cat "$GH_STUB_PR_CHECKS_LOG")" = pr-checks ]          # positive control: it read
-  [[ "$output" == *"→ Run /devagent:updatewbs volk"* ]]
+  [[ "$output" == *"→ Run /devagent:updatewbs volk Issue-676"* ]]
 }
 
 @test "#782 report: gh exit 1 prints CI UNKNOWN: <url>: gh exited 1" {
@@ -616,7 +616,7 @@ _ci_count() { grep -c '^CI ' <<<"$output" || true; }
   [ "$status" -eq 0 ]
   [ "$(_ci_count)" -eq 0 ]
   [ ! -e "$GH_STUB_PR_CHECKS_LOG" ]
-  [[ "$output" == *"→ Run /devagent:updatewbs volk"* ]]
+  [[ "$output" == *"→ Run /devagent:updatewbs volk Issue-676"* ]]
 }
 
 @test "#782 before ship: no CI line and no read" {
@@ -642,7 +642,7 @@ _ci_count() { grep -c '^CI ' <<<"$output" || true; }
   run "$PLUGIN_ROOT/scripts/next.sh" volk --auto
   [ "$status" -eq 0 ]
   grep -qxF "CI gate: holding step 20 (updatewbs) until CI finishes; nothing was marked" <<<"$output"
-  grep -qxF "  Resume once CI has finished: run /clear, then /devagent:next volk --auto" <<<"$output"
+  grep -qxF "  Resume once CI has finished: run /clear, then /devagent:next volk Issue-676 --auto" <<<"$output"
   [ "$(_ci_rows)" = "$before" ]
   [ ! -e "$DEVDOC/Issue-676/STUCK" ]
   [[ "$output" != *"CHAIN:"* ]]
@@ -665,7 +665,7 @@ _ci_count() { grep -c '^CI ' <<<"$output" || true; }
   run "$PLUGIN_ROOT/scripts/next.sh" volk --auto
   [ "$status" -eq 0 ]
   grep -qF "CI PASSED: 3 checks on $CI_URL" <<<"$output"
-  [[ "$output" == *"→ Run /devagent:updatewbs volk"* ]]
+  [[ "$output" == *"→ Run /devagent:updatewbs volk Issue-676"* ]]
 }
 
 @test "#782 block: red → [!] → unstuck → green dispatches step 20" {
@@ -677,7 +677,7 @@ _ci_count() { grep -c '^CI ' <<<"$output" || true; }
   _ci_fixture green
   run "$PLUGIN_ROOT/scripts/next.sh" volk
   [ "$status" -eq 0 ]
-  [[ "$output" == *"→ Run /devagent:updatewbs volk"* ]]
+  [[ "$output" == *"→ Run /devagent:updatewbs volk Issue-676"* ]]
 }
 
 @test "#782 ci_gate = \"maybe\" dies with the exact message" {
@@ -695,7 +695,7 @@ _ci_count() { grep -c '^CI ' <<<"$output" || true; }
   [ "$status" -eq 0 ]
   [ ! -e "$GH_STUB_PR_CHECKS_LOG" ]
   [ "$(_ci_count)" -eq 0 ]
-  [[ "$output" == *"→ Run /devagent:updatewbs volk"* ]]
+  [[ "$output" == *"→ Run /devagent:updatewbs volk Issue-676"* ]]
 }
 
 @test "#782 a shipped issue with mr_url and no ci_seen_* prints a CI line and records ci_seen_head and ci_seen_at" {
@@ -766,7 +766,7 @@ _ci_count() { grep -c '^CI ' <<<"$output" || true; }
   local before; before="$(_ci_rows)"
   run "$PLUGIN_ROOT/scripts/next.sh" volk
   [ "$status" -eq 0 ]
-  [[ "$output" == *"→ Run /devagent:updatewbs volk"* ]]
+  [[ "$output" == *"→ Run /devagent:updatewbs volk Issue-676"* ]]
   [ "$(_ci_rows)" = "$before" ]
   [ ! -e "$marker" ]
 }
@@ -859,7 +859,7 @@ EOS
 _mm_rows()  { grep '^- \[' "$DEVDOC/Issue-676/checklist.md"; }
 _mm_calls() { grep -cx "$1" "$MM_CALLS" || true; }
 _mm_row()   { grep -qxF -- "- [$1] $2. $3" "$DEVDOC/Issue-676/checklist.md"; }
-MM_WAIT="WAITING at step 20 (mergemr): the PR is not merged yet; state is on disk. Re-check later: /devagent:next volk"
+MM_WAIT="WAITING at step 20 (mergemr): the PR is not merged yet; state is on disk. Re-check later: /devagent:next volk Issue-676"
 
 # --- #933: the break before updatewbs under the built-in default -----------------
 # _mm_mark N G: set row N of Issue-676's checklist to glyph G (fails if no row N).
@@ -923,9 +923,9 @@ _mm_two_revisions() {
   _mm_row - 19 mergetoall
   _mm_row x 20 mergemr
   _mm_row ' ' 21 updatewbs
-  [[ "$output" == *"step 18 (ship), script-backed"*"step 19 (mergetoall), script-backed"*"step 20 (mergemr), script-backed"*"→ Run /devagent:updatewbs volk"* ]]
+  [[ "$output" == *"step 18 (ship), script-backed"*"step 19 (mergetoall), script-backed"*"step 20 (mergemr), script-backed"*"→ Run /devagent:updatewbs volk Issue-676"* ]]
   _no_break
-  [[ "$output" == *"CHAIN: /devagent:next volk --auto --through cleanup --chained"* ]]
+  [[ "$output" == *"CHAIN: /devagent:next volk Issue-676 --auto --through cleanup --chained"* ]]
   grep -qE '^mr_url = "https://github.com/acme/volk/pull/9"' "$DA_HOME/state/volk.toml"
   [ "$(_mm_calls mr-checks)" -eq 0 ]
   [ ! -e "$MM_MERGES" ]
@@ -960,7 +960,7 @@ _mm_two_revisions() {
   [[ "$output" != *"blocked-on-external"* ]]
   [[ "$output" == *"dispatch: volk/Issue-676 — step 20 (mergemr), script-backed"* ]]
   _mm_row x 20 mergemr
-  [[ "$output" == *"→ Run /devagent:updatewbs volk"* ]]
+  [[ "$output" == *"→ Run /devagent:updatewbs volk Issue-676"* ]]
   [[ "$output" != *"WAITING"* ]]
   [ "$(_mm_calls mr-view)" -eq 2 ]
 }
@@ -981,7 +981,7 @@ _mm_two_revisions() {
   echo "$output"
   [ "$status" -eq 0 ]
   _mm_row x 20 mergemr
-  [[ "$output" == *"→ Run /devagent:updatewbs volk"* ]]
+  [[ "$output" == *"→ Run /devagent:updatewbs volk Issue-676"* ]]
   [ "$(_mm_calls mr-checks)" -eq 0 ]
 }
 
@@ -1006,7 +1006,7 @@ _mm_two_revisions() {
   local before; before="$(_mm_rows)"
   run "$PLUGIN_ROOT/scripts/next.sh" volk --auto
   [ "$status" -eq 0 ]
-  [[ "$output" == *"Step 21 (updatewbs) is [?] blocked-on-external. Consider /devagent:park."* ]]
+  [[ "$output" == *"Step 21 (updatewbs) is [?] blocked-on-external. Consider /devagent:park volk Issue-676 to set it aside."* ]]
   [[ "$output" != *"dispatch:"* ]]
   [[ "$output" != *"WAITING"* ]]
   [ "$(_mm_rows)" = "$before" ]
@@ -1024,7 +1024,7 @@ _mm_two_revisions() {
     _no_break
     if (( n < 24 )); then
       [ "$status" -eq 0 ]
-      [[ "$output" == *"→ Run /devagent:$name volk"* ]]
+      [[ "$output" == *"→ Run /devagent:$name volk Issue-676"* ]]
     else
       # cleanup.sh is script-backed: it stops at its lessons gate (no
       # lessonsLearned.md is seeded) before any git side effect.
@@ -1054,14 +1054,14 @@ _mm_two_revisions() {
   run "$PLUGIN_ROOT/scripts/next.sh" volk --auto --chained --no-breaks
   echo "$output"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"→ Run /devagent:updatewbs volk"* ]]
+  [[ "$output" == *"→ Run /devagent:updatewbs volk Issue-676"* ]]
   _no_break
   # (i) phase_breaks = "".
   _mm_cfg project.volk.phase_breaks ""
   run "$PLUGIN_ROOT/scripts/next.sh" volk --auto --chained
   echo "$output"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"→ Run /devagent:updatewbs volk"* ]]
+  [[ "$output" == *"→ Run /devagent:updatewbs volk Issue-676"* ]]
   _no_break
 }
 
@@ -1074,14 +1074,14 @@ _mm_two_revisions() {
   echo "$output"
   [ "$status" -eq 0 ]
   [[ "$output" == *"PHASE BREAK before step 21 (updatewbs)"* ]]
-  grep -qxF "  Resume: run /clear, then /devagent:next volk --auto" <<<"$output"
+  grep -qxF "  Resume: run /clear, then /devagent:next volk Issue-676 --auto" <<<"$output"
   # (i) ship, mergetoall and mergemr all [-]: no PR existed (mergemr rule 1).
   _mm_mark 18 -
   _mm_mark 19 -
   run "$PLUGIN_ROOT/scripts/next.sh" volk --auto --chained
   echo "$output"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"→ Run /devagent:updatewbs volk"* ]]
+  [[ "$output" == *"→ Run /devagent:updatewbs volk Issue-676"* ]]
   _no_break
 }
 
@@ -1321,7 +1321,7 @@ EOC
   echo "$output"
   [ "$status" -ne 0 ]
   [[ "$output" == *"--through 'spike': that step is only in an older revision block of"* ]]
-  [[ "$output" == *"Run /devagent:spike volk directly, or choose a --through step from the active revision."* ]]
+  [[ "$output" == *"Run /devagent:spike volk Issue-676 directly, or choose a --through step from the active revision."* ]]
   [[ "$output" != *"dispatch:"* ]]
 }
 
@@ -1594,4 +1594,344 @@ EOC
   [ "$status" -eq 0 ]
   [[ "$output" == *"dispatch: volk/Issue-676 — step 15 (review)"* ]]
   [[ "$stderr" != *"WARNING:"* ]]
+}
+
+# --- #884: [project] [issue], and commands that carry both ------------------
+
+# _alpha: project alpha, named by the pointer, with Issue-7 (at scope) and
+# Issue-8 (at improve). The slot names Issue-8, so anything that reads it instead
+# of the issue it was given shows as `alpha/Issue-8 - step 5 (improve)`.
+_alpha() {
+  ALPHA="$BATS_TEST_TMPDIR/devDoc/alpha"
+  mkdir -p "$ALPHA/Issue-7" "$ALPHA/Issue-8" "$BATS_TEST_TMPDIR/alpha"
+  cat >> "$DA_HOME/config.toml" <<CFG
+
+[project.alpha]
+source_dir = "$BATS_TEST_TMPDIR/alpha"
+devdoc_dir = "$ALPHA"
+phase_breaks = "implement"
+
+[project.alpha.issue_source]
+backend = "github"
+repo = "acme/alpha"
+dir_prefix = "Issue-"
+CFG
+  _alpha_slot Issue-8
+  printf 'active_project = "alpha"\n' > "$DA_HOME/state/_active.toml"
+  local i
+  for i in 7 8; do
+    cat > "$ALPHA/Issue-$i/checklist.md" <<CL
+# Issue-$i - Workflow checklist
+
+## Revision 1
+
+- [x]  0. pull
+- [x]  2. draft
+- [ ]  4. scope
+- [ ]  5. improve
+- [ ]  8. branch
+- [ ]  9. implement
+- [ ] 12. commit
+- [ ] 24. cleanup
+
+## Log
+CL
+  done
+  sed -i 's/^- \[ \]  4\. scope$/- [x]  4. scope/' "$ALPHA/Issue-8/checklist.md"
+}
+
+# _alpha_slot <issue>: what a concurrent pull or resume leaves in the slot.
+_alpha_slot() {
+  printf 'active_issue = "%s"\nissue_dir = "%s"\n' "$1" "$ALPHA/$1" > "$DA_HOME/state/alpha.toml"
+}
+
+# _alpha_at <issue> <step>: every row before <step> done.
+_alpha_at() {
+  sed -i -E "/^- \[ \] +[0-9]+\. $2\$/,\$!s/^- \[ \]/- [x]/" "$ALPHA/$1/checklist.md"
+}
+
+@test "next: an explicit issue wins over the slot (#884)" {
+  _alpha
+  local before; before="$(sha256sum < "$DA_HOME/state/alpha.toml")"
+  run --separate-stderr "$PLUGIN_ROOT/scripts/next.sh" alpha Issue-7
+  [ "$status" -eq 0 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
+  [[ "$output" == *"dispatch: alpha/Issue-7 — step 4 (scope), skill-backed"* ]]
+  [ "$(sha256sum < "$DA_HOME/state/alpha.toml")" = "$before" ]
+}
+
+@test "next: an issue-shaped first token takes the project from the pointer (#884)" {
+  _alpha
+  local tok
+  for tok in Issue-7 7; do
+    run --separate-stderr "$PLUGIN_ROOT/scripts/next.sh" "$tok"
+    [ "$status" -eq 0 ] || { echo "$tok: rc=$status out=$output err=$stderr" >&2; return 1; }
+    [[ "$output" == *"dispatch: alpha/Issue-7 — step 4 (scope)"* ]] || { echo "$tok: $output" >&2; return 1; }
+  done
+}
+
+@test "next: issue-token refusals dispatch nothing (#884)" {
+  _alpha
+  local want args rc text
+  while IFS='|' read -r args rc text; do
+    # shellcheck disable=SC2086  # argv words
+    run --separate-stderr "$PLUGIN_ROOT/scripts/next.sh" $args
+    [ "$status" -eq "$rc" ] || { echo "$args: rc=$status want $rc: $stderr" >&2; return 1; }
+    [[ "$stderr" == *"$text"* ]] || { echo "$args: $stderr" >&2; return 1; }
+    [[ "$output" != *"dispatch:"* ]] || { echo "$args dispatched: $output" >&2; return 1; }
+  done <<'ROWS'
+alpha 99|14|next: '99' names no issue
+alpha --fork|2|next: --origin and --fork need a bare issue number before them
+alpha Issue-7 --fork|2|apply only to a bare issue number
+alpha isue-7|2|next: 'isue-7' is not an issue (a note goes after --)
+alpha ./Issue-7|2|next: './Issue-7' is not an issue (a note goes after --)
+alpha Issue-7 junk|2|next: 'junk' is not an issue (a note goes after --)
+alpha 7 --origin junk|2|next: 'junk' is not an issue (a note goes after --)
+nosuch|1|unknown project 'nosuch'
+ROWS
+}
+
+@test "next: an issue parked by a real switch is not driven (#884)" {
+  _alpha
+  _alpha_slot Issue-7
+  printf '\n[parked]\nIssue-8 = true\n' >> "$DA_HOME/state/alpha.toml"
+  run "$PLUGIN_ROOT/scripts/switch.sh" alpha Issue-8
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  grep -qE '^- \[P\] +4\. scope' "$ALPHA/Issue-7/checklist.md"
+  run --separate-stderr "$PLUGIN_ROOT/scripts/next.sh" alpha Issue-7 --auto
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"alpha/Issue-7 is parked. Run /devagent:resume alpha Issue-7 to continue it."* ]]
+  [[ "$output" != *"dispatch:"* ]]
+  # Follow the remedy: the same command then dispatches.
+  run "$PLUGIN_ROOT/scripts/resume.sh" alpha Issue-7
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  run "$PLUGIN_ROOT/scripts/next.sh" alpha Issue-7
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"dispatch: alpha/Issue-7 — step 4 (scope)"* ]]
+}
+
+@test "next: a chain stops after a park even when its step marked its row done (#884)" {
+  # The usual order: another session switches away while a skill step runs, and
+  # the step then marks its own row [x], over the [P].
+  _alpha
+  _alpha_slot Issue-7
+  printf '\n[parked]\nIssue-8 = true\n' >> "$DA_HOME/state/alpha.toml"
+  run "$PLUGIN_ROOT/scripts/switch.sh" alpha Issue-8
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  run "$PLUGIN_ROOT/scripts/checklist-mark.sh" --by-name "$ALPHA/Issue-7" scope x
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  run --separate-stderr "$PLUGIN_ROOT/scripts/next.sh" alpha Issue-7 --auto --chained
+  [ "$status" -eq 1 ] || { echo "rc=$status $output" >&2; return 1; }
+  [[ "$stderr" == *"alpha/Issue-7 is parked. Run /devagent:resume alpha Issue-7 to continue it."* ]]
+  [[ "$output" != *"dispatch:"* ]]
+}
+
+@test "next: a re-pulled issue with a leftover [P] row keeps its chain (#884)" {
+  # park, then pull: pull drops the parked entry and leaves the row.
+  _alpha
+  _alpha_slot Issue-7
+  sed -i 's/^- \[ \]  4\. scope$/- [P]  4. scope/' "$ALPHA/Issue-7/checklist.md"
+  run "$PLUGIN_ROOT/scripts/next.sh" alpha Issue-7 --auto --chained
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  [[ "$output" == *"dispatch: alpha/Issue-7 — step 4 (scope)"* ]]
+}
+
+@test "next: a session pinned to a parked issue is not stopped (#884)" {
+  # As before #884: a pin names the session's issue, whatever [parked] says.
+  _alpha
+  printf '\n[parked]\nIssue-7 = true\n' >> "$DA_HOME/state/alpha.toml"
+  run env DEVAGENT_ACTIVE_ISSUE=Issue-7 "$PLUGIN_ROOT/scripts/next.sh" alpha Issue-7 --auto --chained
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  [[ "$output" == *"dispatch: alpha/Issue-7 — step 4 (scope)"* ]]
+}
+
+@test "next: an issue displaced by another session keeps its chain (#884)" {
+  _alpha
+  # pull.sh's displacement: parked and displaced entries, no [P] row
+  printf '\n[parked]\nIssue-7 = true\n\n[displaced]\nIssue-7 = true\n' >> "$DA_HOME/state/alpha.toml"
+  run "$PLUGIN_ROOT/scripts/next.sh" alpha Issue-7 --auto
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  [[ "$output" == *"dispatch: alpha/Issue-7 — step 4 (scope)"* ]]
+}
+
+@test "next: a stuck issue outside the slot says how to clear it (#884)" {
+  _alpha
+  sed -i 's/^- \[ \]  4\. scope$/- [!]  4. scope/' "$ALPHA/Issue-7/checklist.md"
+  echo "Reason: blocked" > "$ALPHA/Issue-7/STUCK"
+  local stuck="STUCK: step 4 (scope) is marked [!]. Run /devagent:unstuck to clear."
+  # neither parked nor the slot's: resume would refuse it, so it is not named
+  run --separate-stderr "$PLUGIN_ROOT/scripts/next.sh" alpha Issue-7
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"$stuck"*"/devagent:unstuck acts on alpha/Issue-8 here, not on alpha/Issue-7: run it with DEVAGENT_ACTIVE_ISSUE=Issue-7 set for the session."* ]] || { echo "$stderr" >&2; return 1; }
+  [[ "$stderr" != *"/devagent:resume"* ]]
+  # parked: resume, then unstuck. Follow the remedy.
+  printf '\n[parked]\nIssue-7 = true\n' >> "$DA_HOME/state/alpha.toml"
+  run --separate-stderr "$PLUGIN_ROOT/scripts/next.sh" alpha Issue-7
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"$stuck"*"/devagent:unstuck acts on alpha/Issue-8 here, not on alpha/Issue-7: run /devagent:resume alpha Issue-7 first, then /devagent:unstuck alpha to clear it."* ]] || { echo "$stderr" >&2; return 1; }
+  run "$PLUGIN_ROOT/scripts/resume.sh" alpha Issue-7
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  # the slot's issue now: the plain line only
+  run --separate-stderr "$PLUGIN_ROOT/scripts/next.sh" alpha Issue-7
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"$stuck"* ]]
+  [[ "$stderr" != *"acts on"* ]]
+  run "$PLUGIN_ROOT/scripts/unstuck.sh" alpha
+  [ "$status" -eq 0 ]
+  [ ! -e "$ALPHA/Issue-7/STUCK" ]
+}
+
+@test "next: a pinned session's stuck line is the plain one on every hop (#884)" {
+  _alpha
+  sed -i 's/^- \[ \]  4\. scope$/- [!]  4. scope/' "$ALPHA/Issue-7/checklist.md"
+  echo "Reason: blocked" > "$ALPHA/Issue-7/STUCK"
+  run --separate-stderr env DEVAGENT_ACTIVE_ISSUE=Issue-7 "$PLUGIN_ROOT/scripts/next.sh" alpha Issue-7 --auto --chained
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"STUCK: step 4 (scope) is marked [!]"* ]]
+  [[ "$stderr" != *"acts on"* && "$stderr" != *"/devagent:resume"* ]] || { echo "$stderr" >&2; return 1; }
+}
+
+@test "next: the pinned session and the bare run are unchanged (#884)" {
+  _alpha
+  run env DEVAGENT_ACTIVE_ISSUE=Issue-7 "$PLUGIN_ROOT/scripts/next.sh" alpha
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"dispatch: alpha/Issue-7 — step 4 (scope)"* ]]
+  run "$PLUGIN_ROOT/scripts/next.sh" alpha
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"dispatch: alpha/Issue-8 — step 5 (improve)"* ]]
+}
+
+# _alpha_stubs: a copied plugin root ($root) whose branch and commit steps are
+# stubs. Like the real scripts, a stub acts on $2 and falls back to the slot. It
+# logs `<step>: <argv>|<NOTE>` and marks its row; with STUB_SLOT set, branch
+# first moves the slot there, as a concurrent session would.
+_alpha_stubs() {
+  root="$BATS_TEST_TMPDIR/alpha-root"
+  export ALPHA STUB_LOG="$BATS_TEST_TMPDIR/stub.log"
+  mkdir -p "$root"
+  cp -r "$PLUGIN_ROOT/scripts" "$PLUGIN_ROOT/templates" "$root/"
+  cat > "$root/scripts/branch.sh" <<'STUB'
+#!/usr/bin/env bash
+n="$(basename "$0" .sh)" st="$DA_HOME/state/alpha.toml"
+echo "$n: $*|${NOTE:-}" >> "$STUB_LOG"
+issue="${2:-$(sed -n 's/^active_issue = "\(.*\)"$/\1/p' "$st")}"
+sed -i -E "s/^- \[ \]( +[0-9]+\. $n)\$/- [x]\1/" "$ALPHA/$issue/checklist.md"
+[ "$n" != branch ] || [ -z "${STUB_SLOT:-}" ] || sed -i "s/Issue-[0-9]*/$STUB_SLOT/g" "$st"
+[ "$n" != branch ] || [ -z "${STUB_SWITCH:-}" ] || bash "$(dirname "$0")/switch.sh" alpha "$STUB_SWITCH"
+STUB
+  cp "$root/scripts/branch.sh" "$root/scripts/commit.sh"
+}
+
+@test "next: a script-backed step gets the issue, and the note with it (#884)" {
+  _alpha; _alpha_stubs
+  _alpha_at Issue-7 branch
+  _alpha_at Issue-8 branch
+  local before; before="$(sha256sum < "$ALPHA/Issue-8/checklist.md")"
+  run bash "$root/scripts/next.sh" alpha Issue-7 -- skip the lint
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  [ "$(head -n 1 "$STUB_LOG")" = "branch: alpha Issue-7|skip the lint" ] || { cat "$STUB_LOG" >&2; return 1; }
+  grep -qE '^- \[x\] +8\. branch$' "$ALPHA/Issue-7/checklist.md"
+  [ "$(sha256sum < "$ALPHA/Issue-8/checklist.md")" = "$before" ]
+}
+
+@test "next: a bare run stops when its issue is parked during a script step (#884)" {
+  # The later steps commit and ship, so the run must not carry a parked issue on.
+  _alpha; _alpha_stubs
+  _alpha_slot Issue-7
+  _alpha_at Issue-7 branch
+  sed -i 's/^- \[ \]  9\. implement$/- [x]  9. implement/' "$ALPHA/Issue-7/checklist.md"
+  printf '\n[parked]\nIssue-8 = true\n' >> "$DA_HOME/state/alpha.toml"
+  run --separate-stderr env STUB_SWITCH=Issue-8 bash "$root/scripts/next.sh" alpha --auto
+  [ "$status" -eq 1 ] || { echo "rc=$status $output $stderr" >&2; return 1; }
+  [[ "$stderr" == *"alpha/Issue-7 is parked. Run /devagent:resume alpha Issue-7 to continue it."* ]] || { echo "$stderr" >&2; return 1; }
+  [ "$(cat "$STUB_LOG")" = 'branch: alpha Issue-7|' ] || { cat "$STUB_LOG" >&2; return 1; }
+}
+
+@test "next: a slot moved during a script step does not redirect the next one (#884)" {
+  _alpha; _alpha_stubs
+  _alpha_slot Issue-7
+  _alpha_at Issue-7 branch
+  _alpha_at Issue-8 branch
+  sed -i 's/^- \[ \]  9\. implement$/- [x]  9. implement/' "$ALPHA"/Issue-?/checklist.md
+  # a bare run: the issue comes from the slot, once, and then stays
+  run env STUB_SLOT=Issue-8 bash "$root/scripts/next.sh" alpha --through commit
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  [ "$(cat "$STUB_LOG")" = $'branch: alpha Issue-7|\ncommit: alpha Issue-7|' ] || { cat "$STUB_LOG" >&2; return 1; }
+  grep -qE '^- \[ \] +12\. commit$' "$ALPHA/Issue-8/checklist.md"
+}
+
+# _alpha_hop <sed-prefix>: replay the command on the first output line that
+# starts with <prefix>, verbatim, after the slot moved to Issue-8.
+_alpha_hop() {
+  local cmd
+  cmd="$(printf '%s\n' "$output" | sed -n "s|^$1/devagent:next ||p" | head -n 1)"
+  [ -n "$cmd" ] || { echo "no '$1' line in: $output" >&2; return 1; }
+  _alpha_slot Issue-8
+  # shellcheck disable=SC2086  # argv words, as the model types them
+  run "$PLUGIN_ROOT/scripts/next.sh" ${cmd%% to keep going*}
+}
+
+@test "next: a chain stays on its issue when the slot moves (#884)" {
+  _alpha
+  _alpha_slot Issue-7
+  run "$PLUGIN_ROOT/scripts/next.sh" alpha --auto     # the first hop reads the slot
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"→ Run /devagent:scope alpha Issue-7"$'\n'"CHAIN: /devagent:next alpha Issue-7 --auto --through cleanup --chained"* ]] || { echo "$output" >&2; return 1; }
+  _alpha_hop "CHAIN: "
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"dispatch: alpha/Issue-7 — step 4 (scope)"* ]] || { echo "$output" >&2; return 1; }
+  [[ "$output" == *"CHAIN: /devagent:next alpha Issue-7 --auto"* ]]
+}
+
+@test "next: a phase break's resume commands stay on their issue when the slot moves (#884)" {
+  _alpha
+  local line
+  _alpha_at Issue-7 implement
+  for line in "  Resume: run /clear, then " "  (or "; do
+    _alpha_slot Issue-7
+    run "$PLUGIN_ROOT/scripts/next.sh" alpha --auto --chained
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"PHASE BREAK before step 9 (implement)"* ]] || { echo "$output" >&2; return 1; }
+    _alpha_hop "$line"
+    [ "$status" -eq 0 ] || { echo "$line: $output" >&2; return 1; }
+    [[ "$output" == *"dispatch: alpha/Issue-7 — step 9 (implement)"* ]] || { echo "$line: $output" >&2; return 1; }
+  done
+}
+
+@test "next: an emitted CHAIN line is accepted back for every id shape (#884)" {
+  _alpha
+  local id want n=0
+  while IFS='|' read -r id want; do
+    mkdir -p "$ALPHA/$id"
+    [ -f "$ALPHA/$id/checklist.md" ] || cp "$ALPHA/Issue-7/checklist.md" "$ALPHA/$id/"
+    _alpha_slot "$id"
+    run "$PLUGIN_ROOT/scripts/next.sh" alpha --auto
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"CHAIN: /devagent:next $want --auto "* ]] || { echo "$id: $output" >&2; return 1; }
+    _alpha_hop "CHAIN: "
+    [ "$status" -eq 0 ] || { echo "$id: $output" >&2; return 1; }
+    [[ "$output" == *"dispatch: alpha/"* ]]
+    # an id no command reads back is left out, so that hop reads the slot, as before
+    [ "$want" = alpha ] || [[ "$output" == *"dispatch: alpha/$id "* ]] || { echo "$id: $output" >&2; return 1; }
+    n=$((n + 1))
+  done <<'ROWS'
+Issue-7|alpha Issue-7
+Issue-Fork-7|alpha Issue-Fork-7
+Issue-Fork-empty-shortform|alpha
+ROWS
+  [ "$n" -eq 3 ]
+}
+
+@test "next: every command next.sh prints carries the scope words (#884)" {
+  # A source census: each non-comment line of next.sh that prints a /devagent:
+  # command, unstuck apart (it takes no issue), must print $scope right after it.
+  local all bad
+  all="$(grep -nE '/devagent:[a-z$]' "$PLUGIN_ROOT/scripts/next.sh" | grep -vE '^[0-9]+:[[:space:]]*#')"
+  bad="$(sed -E 's#/devagent:unstuck##g' <<<"$all" | grep -oE '^[0-9]+:|/devagent:(\$?[a-z]+)[^A-Za-z]{0,2}.{0,8}' \
+    | awk '/^[0-9]+:$/{l=$0; next} !/^\/devagent:\$?[a-z]+ \$scope/{print l, $0}')"
+  [ -z "$bad" ] || { echo "unscoped: $bad" >&2; return 1; }
+  # a full stop touching the command's last word would be copied into it
+  bad="$(grep -nE '^[^#]*(\$scope|\$project|\$issue_arg)\.("|$)|^[^#]*(\$scope|\$project|\$issue_arg)\. ' "$PLUGIN_ROOT/scripts/next.sh" || true)"
+  [ -z "$bad" ] || { echo "full stop on the command: $bad" >&2; return 1; }
+  # the sites, so that a pattern matching nothing cannot pass
+  [ "$(wc -l <<<"$all")" -eq 16 ] || { echo "$all" >&2; return 1; }
 }

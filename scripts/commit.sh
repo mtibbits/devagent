@@ -127,7 +127,7 @@ finish_step() {
     state_ctx_set_many "$project" "$issue_arg" str last_step "$self_num" str last_step_name "commit"
     checklist_mark_by_name "$issue_dir/checklist.md" commit x
     log_append "$issue_dir" commit "$1"
-    checklist_print_next_hint "$issue_dir/checklist.md"
+    checklist_print_next_hint "$issue_dir/checklist.md" "$project" "$issue_arg"
 }
 
 # #69: commit on the issue branch only. This guard runs BEFORE the zero-diff
@@ -137,17 +137,11 @@ finish_step() {
 # yields an empty name and is also refused. Checked on work_dir, whose HEAD
 # IS the issue branch under a worktree too.
 branch="$(state_ctx_get "$project" branch "$issue_arg" 2>/dev/null || true)"
-# #240: an issue-keyed session (env pin / explicit arg) with no recorded
-# branch must die loudly, not fall through the empty-branch tolerance below —
-# that tolerance exists for legacy bare flows only.
-if [ -z "$branch" ] && { [ -n "${DEVAGENT_ACTIVE_ISSUE:-}" ] || [ -n "${2:-}" ]; }; then
-    die "no branch recorded for '$issue_arg' — run /devagent:branch first"
-fi
 # #316: an empty recorded branch with a COMPLETED branch step (8) is state
 # corruption — the branch step ran (a branch existed) but the recorded branch is
 # now gone. This is the resume-after-cleanup kill chain: cleanup GC'd the issue's
 # [context.<issue>] table but left it parked, so a later BARE resume (no pin, no
-# arg — which the #240 guard above does NOT cover) restored defaults (branch="").
+# arg — which the #240 guard below does NOT cover) restored defaults (branch="").
 # Without this, the empty-branch tolerance below would commit staged work onto
 # whatever HEAD is on (the base branch post-cleanup) and mark step 12 [x]. Gate
 # on the branch step being DONE ([x]) — not skipped ([-]) or pending ([ ]/[~]) —
@@ -157,6 +151,24 @@ if [ -z "$branch" ]; then
     if [ "$branch_step" = "x" ]; then
         die "branch step is complete but no branch is recorded for '$issue_arg' — state is incoherent (resume-after-cleanup? run /devagent:doctor). Restore the issue's branch ('/devagent:branch') before committing (#316)."
     fi
+fi
+# #240: a pinned session, or an issue argument, with no recorded branch must
+# die loudly, not fall through to the empty-branch tolerance below. `next` names
+# the issue on every run, so an argument is let through where having no branch is
+# legitimate (#884): the branch step was skipped or is absent. When that issue is
+# not the active one, the tree may hold another issue's work, so only an empty
+# result (clean tree, no commits) passes.
+if [ -z "$branch" ] && [ -n "${DEVAGENT_ACTIVE_ISSUE:-}${2:-}" ]; then
+    no_branch_ok=""
+    if [ -z "${DEVAGENT_ACTIVE_ISSUE:-}" ] && [[ "$branch_step" == @(-|) ]]; then
+        if [ "$issue_arg" = "$(state_get "$project" active_issue 2>/dev/null || true)" ]; then
+            no_branch_ok=1
+        elif tree_changes="$("$DEVAGENT_GIT" -C "$work_dir" status --porcelain 2>/dev/null)" && [ -z "$tree_changes" ] \
+                && [ "$(zero_diff_classify "$DEVAGENT_GIT" "$work_dir" HEAD "$(state_ctx_get "$project" baseline_sha "$issue_arg" 2>/dev/null || true)")" = empty ]; then
+            no_branch_ok=1
+        fi
+    fi
+    [ -n "$no_branch_ok" ] || die "no branch recorded for '$issue_arg' — run /devagent:branch first"
 fi
 # #885: this step's row, found by NAME (numbers are positions a renumber moves);
 # resolved after the issue/branch guards (their messages win) and before any work,
@@ -176,10 +188,10 @@ _br_latest="$(ls -1 "$issue_dir/analysis/"*-born-red.txt 2>/dev/null | sort | ta
 # finds no new tests still writes a NO-NEW-TESTS artifact, so this is coherent.
 _born_red="$(config_get_project_field "$project" born_red 2>/dev/null || echo false)"
 if [ "$_born_red" = "true" ] && [ -z "$_br_latest" ]; then
-    die "born-red gate: born_red=true but no born-red artifact exists at $issue_dir/analysis/<date>-born-red.txt — the implement-phase born-red run was skipped. Run it (bash \"\$CLAUDE_PLUGIN_ROOT/scripts/born-red.sh\" $project) before committing; a change with no new tests still writes a NO-NEW-TESTS artifact that satisfies this gate (#362/#409)."
+    die "born-red gate: born_red=true but no born-red artifact exists at $issue_dir/analysis/<date>-born-red.txt — the implement-phase born-red run was skipped. Run it (bash \"\$CLAUDE_PLUGIN_ROOT/scripts/born-red.sh\" $project $issue_arg) before committing; a change with no new tests still writes a NO-NEW-TESTS artifact that satisfies this gate (#362/#409)."
 fi
 if [ -n "$_br_latest" ] && grep -q '^verdict: FLAGGED' "$_br_latest"; then
-    die "born-red gate: $_br_latest reports FLAGGED — a new test is green at baseline (never-red / vacuous). Make it fail without the change, or allowlist it (with a reason) in $issue_dir/.devagent-born-red-allow, then re-run born-red (bash \"\$CLAUDE_PLUGIN_ROOT/scripts/born-red.sh\" $project) (#362)."
+    die "born-red gate: $_br_latest reports FLAGGED — a new test is green at baseline (never-red / vacuous). Make it fail without the change, or allowlist it (with a reason) in $issue_dir/.devagent-born-red-allow, then re-run born-red (bash \"\$CLAUDE_PLUGIN_ROOT/scripts/born-red.sh\" $project $issue_arg) (#362)."
 fi
 # #410: staleness guard — the artifact pins the tests/ delta born-red judged
 # (born_red_tests_fingerprint). If the set has drifted since (a test added/edited/

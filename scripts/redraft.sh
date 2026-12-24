@@ -9,6 +9,8 @@
 #   redraft.sh <project> <issue> --tree                                  read-only: tree=<dir> head=<sha>
 #   redraft.sh <project> <issue> --ancestor <commit>                     read-only: ancestor=yes|no
 #   redraft.sh <project> <issue> --retire <step>                         archive an unrecorded report; prints where
+#   redraft.sh <project> <issue> --save-replaced                         copy a plan draft is about to replace; prints the path
+#   redraft.sh <project> <issue> --blob                                  read-only: imPlan.md blob <hash>
 #
 # <issue> is a full issue id, as for hold.sh; a bare number is refused. R is
 # improve's last run, read from its round lines through round_scan; the
@@ -57,6 +59,12 @@
 # abort is harmless. The step's next start then finds no adopted report of its
 # next run and dispatches the kind checklist-round.sh status names: a full run
 # when no run is recorded, else a re-check whose range holds the rework.
+# --save-replaced (#1339) copies imPlan.md to analysis/<date>-imPlan-replaced.md,
+# or to the first free -replaced-2.md, -replaced-3.md, and prints the path. A
+# byte-identical replaced copy under any date is reused. It needs a plan, and no
+# run, row or current step.
+# --blob (#1339) writes nothing and prints `imPlan.md blob <hash>`, the Evidence
+# line of draft's question about an existing plan.
 #
 # Exits: 0; 2 refused (`redraft.sh: refused (<id>): <rule>` on stderr, nothing
 # written); 1 cannot tell, or a write failed; 9, 10 and 11 from the trust and
@@ -90,7 +98,7 @@ source "$PLUGIN_ROOT/scripts/lib/quarantine.sh"
 
 # The rule printed with each refusal id.
 declare -A RD_RULE=(
-  [usage]='redraft.sh <project> <issue> [--save | --saved | --tree | --ancestor <commit> | --retire <step> | --adopt <candidate> <run> <pass|reject>]'
+  [usage]='redraft.sh <project> <issue> [--save | --saved | --tree | --ancestor <commit> | --retire <step> | --adopt <candidate> <run> <pass|reject> | --save-replaced | --blob]'
   [bad-issue]='<issue> is a full issue id: letters, digits, _ and -, and not a bare number'
   [project]='<project> is not a configured project'
   [no-issue-dir]='the issue has no directory with a checklist'
@@ -122,7 +130,7 @@ mode=redraft cand="" arun="" verdict="" acommit="" rstep=""
 _pos=()
 while (( $# )); do
   case "$1" in
-    --save|--saved|--tree)
+    --save|--saved|--tree|--save-replaced|--blob)
       [[ "$mode" == redraft ]] || _refuse usage
       mode="${1#--}"
       shift ;;
@@ -253,21 +261,15 @@ if [[ "$mode" == adopt ]]; then
   exit 0
 fi
 
-round_scan "$ck" improve || _cannot "$ROUND_ERR_TEXT ($ROUND_ERR_ID)"
-R="$ROUND_RUNS"
-
-# _tripped: improve's last run in this block tripped, and no reset but a
-# re-draft followed it.
-_tripped() { [[ "$ROUND_LAST" == tripped ]] && ! (( ROUND_RESET && ! ROUND_REDRAFT )); }
-
-# _find <run> [-redraft]: over the saved plans of <run> under that name and any
+# _find <name>: over the saved plans imPlan-<name>.md, <name> a glob, under any
 # date, FOUND is the first that holds imPlan.md's bytes (empty when none does)
 # and ANY is 1 when there is one at all. The exact suffix: run1 never matches
 # run10, nor a -redraft sibling.
 _find() {
   local f
   FOUND="" ANY=0
-  for f in "$issue_dir/analysis/"[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-imPlan-run"$1${2-}".md; do
+  # shellcheck disable=SC2231  # <name> is a glob
+  for f in "$issue_dir/analysis/"[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-imPlan-$1.md; do
     [[ -f "$f" ]] || continue
     ANY=1
     if cmp -s -- "$f" "$plan"; then FOUND="$f"; return 0; fi
@@ -287,11 +289,39 @@ _copy_to() {
   fi
 }
 
+# ---- --save-replaced and --blob: a plan, and no run (#1339) ---------------------
+
+if [[ "$mode" == save-replaced || "$mode" == blob ]]; then
+  [[ -s "$plan" ]] || _refuse no-plan
+  if [[ "$mode" == blob ]]; then
+    hash="$(git hash-object --no-filters -- "$plan")" || _cannot "git hash-object failed on $plan"
+    printf 'imPlan.md blob %s\n' "$hash"
+    exit 0
+  fi
+  _find 'replaced*'
+  if [[ -n "$FOUND" ]]; then printf '%s\n' "$FOUND"; exit 0; fi
+  base="$issue_dir/analysis/$(date_tag)-imPlan-replaced"
+  dest="$base.md" n=2
+  while [[ -e "$dest" ]]; do dest="$base-$n.md"; n=$(( n + 1 )); done
+  _copy_to "$dest"
+  printf '%s\n' "$dest"
+  exit 0
+fi
+
+# ---- improve's rounds: every mode below ----------------------------------------
+
+round_scan "$ck" improve || _cannot "$ROUND_ERR_TEXT ($ROUND_ERR_ID)"
+R="$ROUND_RUNS"
+
+# _tripped: improve's last run in this block tripped, and no reset but a
+# re-draft followed it.
+_tripped() { [[ "$ROUND_LAST" == tripped ]] && ! (( ROUND_RESET && ! ROUND_REDRAFT )); }
+
 # _save <allow-redraft>: step 1. Sets SAVED; never called inside $( ).
 _save() {
   local today
   today="$(date_tag)"
-  _find "$R"
+  _find "run$R"
   if [[ -n "$FOUND" ]]; then SAVED="$FOUND"; return 0; fi
   if (( ! ANY )); then
     SAVED="$issue_dir/analysis/$today-imPlan-run$R.md"
@@ -300,7 +330,7 @@ _save() {
   fi
   # The run's name holds other bytes, and stays as it is.
   (( $1 )) || _refuse saved-differs
-  _find "$R" -redraft
+  _find "run$R-redraft"
   if [[ -n "$FOUND" ]]; then SAVED="$FOUND"; return 0; fi
   (( ! ANY )) || _refuse saved-differs
   SAVED="$issue_dir/analysis/$today-imPlan-run$R-redraft.md"
@@ -318,8 +348,8 @@ if [[ "$mode" == saved ]]; then
     printf 'redraft.sh: imPlan.md is missing or empty\n' >&2
     exit 1
   fi
-  _find "$R"
-  if [[ -z "$FOUND" ]]; then _find "$R" -redraft; fi
+  _find "run$R"
+  if [[ -z "$FOUND" ]]; then _find "run$R-redraft"; fi
   match="$FOUND"
   if (( ROUND_REDRAFT )); then
     if [[ -n "$match" ]]; then printf '%s\n' "$match"; exit 0; fi

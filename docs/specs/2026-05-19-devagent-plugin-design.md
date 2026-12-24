@@ -70,6 +70,7 @@ devAgent/
 │   ├── requirements.md              # #915: devagent's requirements in Gantry's format (IDs for satisfies:)
 │   ├── affected-tests.md            # #1265: which tests a fix runs under suite_schedule = "final-head"
 │   ├── fix-recheck-rounds.md        # #930: review's and redmr's fix-and-recheck loop, its questions and answers
+│   ├── answer-from-phone.md         # #1334: /devagent:questions from the Claude app: setup, ways to answer
 │   ├── configuration.md             # #997: config.toml, the backend verb contract, the template registry (moved from docs-site/)
 │   ├── concurrency.md               # #997: several projects and sessions on one machine (moved from docs-site/)
 │   └── pages-deployment.md          # #465: how docs-site/ is built and published; flip-day runbook
@@ -87,10 +88,10 @@ devAgent/
 │                            #   gitbash.yml (#1096: the gitbash-tagged bats files under Git Bash
 │                            #   in shard jobs on pinned Windows runners (#1197); one check,
 │                            #   `Git Bash tagged files`)
-├── commands/                # one .md file per command-form slash command (62)
+├── commands/                # one .md file per command-form slash command (63)
 ├── skills/                  # core-* internal skills (`user-invocable: false`), PLUS the
 │                            #   user-invocable slash-command skills next/capture/ship
-│                            #   (SKILL.md + references/, #452) — 62 + 3 = the 65 slash commands
+│                            #   (SKILL.md + references/, #452) — 63 + 3 = the 66 slash commands
 ├── agents/                  # #458/#527/#1221: agents auto-discovered from this root — the checker
 │                            #   agents and the step-2 planner. Checkers
 │                            #   (preship-verifier, redteam-reviewer, plan-improver): pinned
@@ -187,6 +188,7 @@ devAgent/
 │   │   launch-target.sh (#1154, #1155; lib/launch_start.py) — the target half of /devagent:launch <project> <issue> [<host>]: answers the read-only ask (--ask), or decides, starts and confirms one pinned background session,
 │   │   cost-report.sh (#730), archive-transcripts.sh (#731; lib/archive-transcripts.py),
 │   │   milestones.sh (#734; lib/milestones.py) — read-only milestone rows and spans,
+│   │   questions.sh (#1334) — every operator question of every project, or one to ask (`--show`), read-only (§7.6),
 │   │   issue-resolve.sh (#1098; lib/issue-resolve.sh) — the issue a command's leading token names, for the model (§6.1), read-only,
 │   │   actuals.sh (#735; lib/actuals.py) — the per-issue actuals document the portfolio reads,
 │   │   plan-estimate.sh (#738; lib/plan-estimate.py) — the plan's structured estimate, read-only (`--size-check`, #937: scope's gate),
@@ -197,7 +199,7 @@ devAgent/
 │   │   wbs-estimate.sh (#754; lib/wbs-estimate.py) — the step-7 copy onto the WBS leaf (§13.8), ...
 │   ├── analyze-static.sh    # wraps existing static_analysis_diff.py
 │   ├── analyze-sanitizers.sh
-│   ├── redraft.sh           # #929: improve's re-draft, --save, --saved, --adopt (§5.2)
+│   ├── redraft.sh           # #929: improve's re-draft, --save, --saved, --adopt; --save-replaced, --blob (§5.2)
 │   ├── review-wave.sh       # #669: review and redmr as one wave: mode, next, wait, pass, reopen (§5.2)
 │   └── checklist-{init,advance,mark,log,round,stuck,unstuck}.sh
 ├── templates/               # plugin-shipped default artifacts
@@ -1472,7 +1474,11 @@ previous run's head is still on the branch; `--retire <step>` moves an
 adopted, never-recorded report of the step's next run to
 `analysis/rejected/` when an at-once hold is answered with an abort, so the
 start after the rework dispatches a fresh run of the reworked code (a full run,
-or a re-check of the last recorded run when one is recorded). The loops' files carry `-run<N>`
+or a re-check of the last recorded run when one is recorded). `--save-replaced`
+and `--blob` (#1339) serve draft's question about an existing plan, whatever step
+is current: the first copies the plan to `analysis/<date>-imPlan-replaced.md` (or
+the first free `-replaced-2.md`, `-3`; a byte-identical copy is reused) and prints
+the path, the second prints `imPlan.md blob <hash>` and writes nothing. The loops' files carry `-run<N>`
 in their names (`improve-run<N>.md`, `imPlan-run<N>.md`, `review-run<N>.md`,
 `redmr-run<N>.md`); a legacy `-r<N>` file is ignored by all three loops,
 because nothing recorded a round for it and reading it as one would count a
@@ -1626,6 +1632,10 @@ these four lines in this order and spacing. An optional `Kind:` line comes
 first (the question STUCK's, #962; `checklist-stuck.sh --kind`, #972), and an
 optional body follows the header after exactly one blank line (the question
 STUCK's sections; `checklist-stuck.sh --body-file`, #972).
+`checklist-stuck.sh --unattended-only` (#1339) writes a STUCK only when
+`devagent_unattended` holds (§7.3); without the marker it writes nothing and exits 0.
+With it, a STUCK that is already there stays as it is, and a reason of several lines is
+written as one.
 `Last good:` is the nearest earlier `[x]` step as `<N> <name>`, or `(none)`
 when there is none. The walk goes down by step number and reads each number
 from the active revision block when it is there, else from its first row in the
@@ -1987,8 +1997,8 @@ resolution, left to right:
    and branch names only ever see full ids.
 3. Remaining tokens, joined with spaces, become `$NOTE`.
 
-Every issue slot follows rule 2: 31 command files plus `skills/ship`, 32
-slots, each hint spelling it `issue [--origin|--fork]`. The `checklist-*`
+Every issue slot follows rule 2: 32 command files plus `skills/ship` and
+`skills/next`, 34 slots, each hint spelling it `issue [--origin|--fork]`. The `checklist-*`
 verbs (they take a path), `pull` (its own number form) and `answer`
 (operator-only: it takes the full id and refuses a bare number) are outside
 it.
@@ -2181,7 +2191,7 @@ omits.
 |---|---|
 | `/devagent:init <project>` | Interactive bootstrap of a new `project.<name>` entry |
 | `/devagent:where [project]` | Reports active issue + last step + next step; offers "Continue?" but does **not** execute. Lists what waits on the operator in the active issue and in each parked one (#1244, below) |
-| `/devagent:next [project]` | Executes the next actionable step on the active issue |
+| `/devagent:next [project] [issue [--origin\|--fork]]` | Executes the next actionable step on the named issue, else the active one. Every command it prints names the project and the issue (#578, #884); a named issue that is parked, and is neither displaced nor the session's own (its pin, else the slot), is refused, naming `/devagent:resume` |
 | `/devagent:use <project>` | Deliberately switches the global active-project pointer (`state/_active.toml`), then prints the resolved state (#349). The one arg-driven pointer writer; warns when a `DEVAGENT_ACTIVE_PROJECT` env pin shadows the change (env beats the pointer for this session, #434) |
 | `/devagent:status [project\|--all]` | Multi-project dashboard: active, stuck, parked, idle, and what waits on the operator in each active and parked issue (#1244, below) and in the project's capture drafts (#965, below); then one line per devDoc repository with commits not on origin (#1148, below) |
 | `/devagent:launch --list` | One table of every Claude session (interactive and background) on this machine and each `[hosts.<name>]` machine, queried in parallel over one hardened ssh call; blocked/failed background sessions flagged first, with the resume/remove commands to run by hand. `--watch [SECS]` redraws in a terminal only (#1152) |
@@ -2191,6 +2201,7 @@ omits.
 | `/devagent:resume <issue> [--origin\|--fork]` | Reactivates a parked issue as `active_issue`; a bare number counts only parked issues |
 | `/devagent:switch <issue> [--origin\|--fork]` | Sugar: park current + resume target in one call; a bare number counts only parked issues |
 | `/devagent:answer <project> <issue> [NN] [<option-id>] [--text-file <path>]`, `/devagent:answer <project> <issue> NN --finish`, `/devagent:answer <project> --capture <slug> [NN] [<option-id>] [--text-file <path>]`, `/devagent:answer <project> --capture <slug> NN --finish` | Records the operator's answer to an operator question (a question STUCK or an open record) and puts the held step back in line; with `--capture <slug>` in the issue's place the question is a capture draft's, and no step is held (#965); operator-only (`disable-model-invocation: true`, refused when unattended). Grammar, order and exits: §7.6 Standing answers (#964) |
+| `/devagent:questions` | Walks the operator through every held operator question, then every open notify-only one, of every configured project's issues and captures, oldest first, one at a time, and records each reply with `answer.sh --in-session` (#1334, §7.6). A dismissed or skipped question stays as it is. Refused in an unattended session; run only when the operator asks |
 | `/devagent:stuck "reason"` | Marks `[!]`, writes STUCK file |
 | `/devagent:unstuck` | Removes STUCK, flips `[!]` to operator's choice of `[~]` or `[ ]` |
 | `/devagent:doctor [project]` | Validates prerequisites (bash, git, python3, jq), `config.toml`, backend auth, reachability; reports issues; its only state change is clearing the hook stamps (§8.1) |
@@ -2392,7 +2403,8 @@ Next up: step 10 (quality). Continue? [Y/n/skip/stuck]
   next.sh marks `--chained`, or a script step already dispatched in the
   same `next.sh` process) stops before each step named in
   `phase_breaks` (`""` disables; `--no-breaks` opts one chain out) and
-  prints `PHASE BREAK` with a Resume command. The built-in default breaks
+  prints `PHASE BREAK` with a Resume command naming the project and the issue
+  (#884). The built-in default breaks
   before `implement` and `quality`, and before `updatewbs` unless the active
   revision's mergemr row is `[x]`, or `[-]` because ship was `[-]` (no PR;
   #933). A checklist with no mergemr row (older than #899), or an abandoned
@@ -2459,7 +2471,7 @@ After ship, the MR's CI status is reported, never waited for (#782):
   `[?]` row on every invocation (any other `[?]` row keeps the park hint).
   While the PR is open the row stays `[?]` and `next` prints `WAITING at step
   20 (mergemr): the PR is not merged yet; state is on disk. Re-check later:
-  /devagent:next <project>` and exits 0 with no `CHAIN:`; re-running `next`
+  /devagent:next <project> <issue>` and exits 0 with no `CHAIN:`; re-running `next`
   later re-reads the PR. mergetoall (19) holds on pending CI before mergemr
   runs, so an `--auto` chain reaches mergemr only with mergetoall `[-]` or
   CI green. Knobs: `DEVAGENT_MERGEMR_READ_SECS` (20 s, each PR or dependency
@@ -2725,7 +2737,8 @@ The answer command (#964) refuses to run in a marked session, with or
 without `--in-session`; a grant (#965, §7.6) is written only by the answer
 command, so never in a marked session. The other readers: the watchdog
 watches only marked sessions (#932), and the leak gate's re-record command
-(#966, §9.1) refuses to run in one. Whether a line is written does not depend on the marker unless a
+(#966, §9.1) refuses to run in one, and `checklist-stuck.sh --unattended-only`
+(#1339, §5.3) writes a STUCK only in one. Whether a line is written does not depend on the marker unless a
 writer says so: the hold writes a `hold` line in an unattended session, and in
 an interactive one only when it falls back to holding (`--no-ask`, or an ask
 that could not be shown or got no answer); notify-only questions, capture
@@ -4530,6 +4543,21 @@ back to the hold with `--no-ask`. `/devagent:next` then exits
 below). The session-side rules
 are `skills/next/references/operator-questions.md`.
 
+**Every halt is an Ask or a Stop (#1339).** Each entry of a step's "Halt and
+ask if" section starts with one of two words. An Ask is a decision only the
+operator can make, with at least two options, and goes through `hold.sh`. A
+Stop is something missing or broken with nothing to choose: the step prints
+the repair and calls `checklist-stuck.sh --unattended-only` (§5.3), so that a
+session a launcher started leaves a STUCK and any other writes nothing. A
+script's failure is a Stop, and so is an ask that `hold.sh` refuses, except
+`step-done`. Before it asks, a step applies its earlier answers since the last
+`revise:` entry: an answer to the same condition on the same evidence stands,
+except `stop` and `retry`, which cover one stop or one attempt. A step does
+not ask to be skipped. The steps draft, prune, tighten, implement and quality
+follow this; #1340 converts the closeout steps, and `tests/halt-entries.bats`
+lists every file not converted yet. The calls and the evidence rule are in
+`skills/next/references/operator-questions.md`.
+
 **The helper's contract.** Callers branch on `hold.sh`'s exit, so it is fixed
 here. The grammar is five forms, the ones a `usage` refusal prints; anything
 else is `usage`, and each flag is given once:
@@ -4800,6 +4828,40 @@ Only the operator answers: `commands/answer.md` carries
 `devagent_unattended` succeeds, and the model runs it only with `--in-session`
 for a reply the operator just gave in the session, or with `--finish`. These
 are guards against accidents, not a security boundary.
+
+**One session for every question (#1334).** `/devagent:questions` walks the
+operator through the questions of every configured project on this machine and
+records each reply with `answer.sh … --in-session`, as above. It holds,
+resumes and unsticks nothing: a question that gets no answer stays as it is.
+Its reader, `scripts/questions.sh`, writes nothing, not even the session's
+heartbeat, and refuses an unattended session:
+
+    questions.sh
+    questions.sh --show <project> (<issue> | --capture <slug>) <NN>
+
+The list prints one TAB-separated row per question, `KIND PROJECT SUBJECT NN
+STEP WAITED PATH DETAIL`, and one closing line. The kinds, in their order:
+`held` and `notify-only` (oldest first), `unfinished`, `unreadable`,
+`in-session` (an open record another session may be asking) and `skipped`
+(a question that cannot be answered here, with the reason: `answer.sh` would
+refuse it, or a capture's name is not safe in a command). An issue's question
+STUCK, answered in part or not at all, is checked against this machine's state.
+A capture's question and a notify-only one carry no machine and are not. Nor is
+an unfinished answer that has left the STUCK for `questions/`: a closed issue
+has no state entry, and its row must keep the finish line. The closing line is
+`nothing is waiting (<N> projects read)` only when every project was read and
+no row was printed.
+
+`--show` reads one question again at the moment it is asked and prints it with
+every line of its text behind `| `, so that question text cannot pass for the
+script's own. Of two questions with one number it takes the STUCK.
+
+- `0`: everything was read; with `--show`, the question is to be asked.
+- `2`: refused (a wrong call, an unattended session).
+- `3`: something could not be read. The list still prints every row it has,
+  and `# <N> projects read, <M> things could not be read`.
+- `4`: `--show` only: `not asked: <kind>[: <reason>]`, the question is not to
+  be asked now (`done`, `gone`, `in-session`, `unfinished` or `skipped`).
 
 **A step reads its answer (#1244).** `answer_for_step <issue-dir> <step>
 [--blocking | --notify-only]` in `scripts/lib/question-actions.sh` finds the
@@ -7737,10 +7799,11 @@ exposes `scopes` (`[[line, value-or-null], ...]`).
   `--survey`), a range only the data can check, or a duplicate, malformed
   or nothing-naming `wbs-scope` line (no range flag); `10` no range flag
   and more than 50 issues in the default set.
-- `/devagent:wbs update [--offline]` — invoked by step 21 and by
+- `/devagent:wbs update [<issue-id>] [--offline]` — invoked by step 21 and by
   `planwbs` from capture family; sets each issue leaf's glyph from the
   tracker's issue state, else from its checklist, and adds the active
-  issue; every other line is kept byte-for-byte. The tracker state comes
+  issue, or the one a full id names (#884); every other line is kept
+  byte-for-byte. The tracker state comes
   from one `state-list` call (§9.1) per configured issue source. A leaf
   names the issue that one rule reads it as, shared with `wbs init`
   (`scripts/lib/wbs-tracker.py` `parse_leaf`, #792): `dir_prefix`es are

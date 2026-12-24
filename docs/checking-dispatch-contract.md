@@ -49,7 +49,7 @@ pass (docs/fix-recheck-rounds.md, The wave).
 
    ```bash
    err="$(mktemp)"
-   tier="$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/step-model.sh" <project> <STEP> 2>"$err")"; rc=$?
+   tier="$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/step-model.sh" <project> <STEP> "$ISSUE_DIR" 2>"$err")"; rc=$?
    prov="$(cat "$err")"; rm -f "$err"
    ```
    <!-- This fenced snippet is byte-pinned to the thinking-class (draft)
@@ -61,12 +61,15 @@ pass (docs/fix-recheck-rounds.md, The wave).
    and command substitution alone would discard it — the `(per-issue)` stamp
    forms key off `$prov`, not off eyeballed terminal output.)
 
+   Write the issue directory's absolute path for `$ISSUE_DIR`: nothing sets that
+   variable for you, and an empty one exits 1 (#884).
+
    | rc | meaning | dispatch | stamp |
    |----|---------|----------|-------|
    | 0 | a tier resolved | Agent tool, `subagent_type: devagent:<AGENT>`, `model: <tier>` | `<tier>`, or `<tier> (per-issue)` when `$prov` carries a `per-issue` line |
    | 2 | the reserved `inherit` token — the operator's explicit escape from a project pin (per-issue marker #291, or a config-table tier of `inherit`) | **invoke the `<SKILL>` skill**, passing in its args: "stamp `model: <form>`" — the fork inherits the session model | `inherit (per-issue)` when `$prov` says `per-issue`; plain `inherit` when it says `config tier` |
    | 3 | nothing configured | Agent tool, explicit `model: opus` — the wrapper-carried step default | `agent-default (<AGENT>)` |
-   | 1 | error: a bad/unreadable marker | — | **STOP**; fix or remove the marker |
+   | 1 | error: a bad/unreadable marker, or an empty issue directory | — | **STOP**; fix or remove the marker, or pass the directory |
 
    rc 2 must never collapse into rc 3: that would silently defeat the only way
    to opt out of a pinned tier.

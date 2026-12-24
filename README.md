@@ -3,7 +3,7 @@
 devAgent is a Claude Code plugin that runs development work through a fixed,
 auditable issue workflow and keeps all of its state on disk — so you can switch
 between issues, or hand one to a fresh session, without losing context. It
-provides **65 slash commands** driving a **25-step workflow** (22 mandatory steps + 3 optional), works against
+provides **66 slash commands** driving a **25-step workflow** (22 mandatory steps + 3 optional), works against
 GitHub, GitLab, and JIRA issue trackers and GitHub and GitLab code forges (JIRA
 is tracker-only; pair it with either forge), and layers capture + issue red-team,
 revision, WBS, and status-report subsystems on top of the core loop.
@@ -169,6 +169,7 @@ All commands live under the `/devagent:` namespace.
 | `depends` | Record or list issue dependencies |
 | `park` / `resume` / `switch` | Park, reactivate, or swap the active issue in one step; `park --reason "<text>"` logs why |
 | `answer` | Record the operator's answer to an operator question and put the held step back in line (`--finish` completes one that stopped part-way); operator-only |
+| `questions` | Answer every held operator question of every project in one session, one at a time, oldest first, from the terminal or a phone; run only when the operator asks |
 | `use` | Deliberately switch the active project (the one arg-driven pointer writer) |
 | `sync` | Async merge detection — fires `on_merge` for issues merged outside this session |
 | `stuck` / `unstuck` | Mark the current step stuck (with a reason) / clear it and resume |
@@ -205,7 +206,7 @@ review and redmr share one review wave (#669).
 
 > The 25 numbered step commands above (22 mandatory + the optional `1 research`,
 > `3 spike`, and `19 mergetoall` steps), plus `next` / `revise` / `comments`, together with the tables in this
-> section, are the full set of 65 slash commands (62 commands + 3 user-invocable
+> section, are the full set of 66 slash commands (63 commands + 3 user-invocable
 > skills — `next`, `capture`, `ship`; #452).
 
 ## Concurrent sessions
@@ -279,6 +280,11 @@ before they ask (#930, `docs/fix-recheck-rounds.md`) — only the answer writes 
 step names `grant`, `round`, `redraft` and `wave`, `scripts/checklist-round.sh` is the
 only writer of `round` lines, `scripts/redraft.sh` of `redraft` lines, and
 `scripts/review-wave.sh` of `wave` lines (#669).
+
+**Answer everything in one session (#1334).** `/devagent:questions` finds the
+held questions of every configured project on this machine, issues and
+captures, asks them one at a time, oldest first, and records each reply. It
+also works from a phone: [Answer held questions from your phone](docs/answer-from-phone.md).
 
 **What waits on the operator (#1244).** `/devagent:where` and
 `/devagent:status` list it for the active issue and for each parked one:

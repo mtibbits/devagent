@@ -29,6 +29,7 @@ usage: /devagent:wbs <init|update|order|exclude|show> [project] [args]
                                         (cap 50), the survey, WBS-INIT: choose-range, exit 10
   init [--from-tracker] --survey        print the survey JSON only
   update [--offline]                    set issue-leaf glyphs from the tracker, linked MRs, else checklists; add the active issue
+                                        (or the issue id given after the project)
                                         unless a wbs-exclude line lists it, then sort each parent's children
                                         (order_on_update = false turns the sort off)
   order [--dry-run]                     sort each parent's children by dependency, then priority

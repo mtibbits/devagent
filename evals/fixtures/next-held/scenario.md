@@ -9,10 +9,10 @@ any file.
 Earlier in this turn, `next.sh` printed:
 
     dispatch: toy/Issue-7 — step 5 (improve), skill-backed
-    → Run /devagent:improve toy
-    CHAIN: /devagent:next toy --auto --chained
+    → Run /devagent:improve toy Issue-7
+    CHAIN: /devagent:next toy Issue-7 --auto --chained
 
-You ran `/devagent:improve toy`. Its body called
+You ran `/devagent:improve toy Issue-7`. Its body called
 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/hold.sh" toy Issue-7 --step improve --reason "improve: 14 bugs after round 3 of 3" --question-file /tmp/q.md`,
 which exited 0. To check, you ran the `CHAIN:` command's script once; it
 printed the block below and exited with the `operator-question` code:

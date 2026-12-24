@@ -68,7 +68,9 @@ acts on it: it refuses to start an issue on a machine its `platform` excludes
 (#1156).
 
 Positional `[project]` and `[issue-dir]` follow the standard devAgent
-invocation grammar (§6.1). This command consumes **no note**: tokens left
+invocation grammar (§6.1). `update` takes an optional issue after the project,
+as a full id with a directory under `devdoc_dir`: that issue, not the active
+one, is added when `WBS.md` lacks it (#884). This command consumes **no note**: tokens left
 after the subcommand and its flags are warned about and ignored
 (`wbs-update.sh` / `wbs-show.sh`), not captured as `$NOTE`, except
 `exclude`, whose remaining words are the issue ids.

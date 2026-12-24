@@ -1,4 +1,4 @@
-captured-at 1b24202
+captured-at cc5e261822c9a94e72390e1ed71c035ec2d8a255
 flags.sh: warn: unknown ## Workflow flags key 'zz-unknown' — ignored (forward-compat)
 pull.sh: warn: 'tier: opus-checking' is a model annotation, not a template tier — interpreted as 'checking-model: opus'; prefer 'checking-model:'
 pull.sh: warn: explicit 'checking-model: fable' beats 'tier: opus-checking' — using 'fable'
@@ -8,4 +8,4 @@ pull.sh: warn: body checking-class steering 'fable' beats label 'tier:check-haik
 pull.sh: warn: 'research: maybe' is not a recognized value for flag 'research' (expected 'required') — ignored
 pull.sh: pulled gnuradio/volk#676 into <TMP>/devDoc/volk/Issue-676
 
-Would you like to continue on to /devagent:draft?
+Would you like to continue on to /devagent:draft volk Issue-676?
