@@ -37,6 +37,8 @@ source "$PLUGIN_ROOT/scripts/lib/screen.sh"   # #717: the screen's record and no
 # shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/issue-source.sh"
 # shellcheck source=/dev/null
+source "$PLUGIN_ROOT/scripts/lib/issue-resolve.sh"   # issue_scope_words, for the hint (#884)
+# shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/staging.sh"
 # shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/sow.sh"
@@ -739,7 +741,7 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
   fi
 
   info "pulled ${repo}#${num} into ${issue_dir}"
-  checklist_print_next_hint "$issue_dir/checklist.md"
+  checklist_print_next_hint "$issue_dir/checklist.md" "$project" "$issue_id"
   # #1099: the one stdout line, a machine-read contract
   # (^pulled (Issue-[A-Za-z-]*[0-9]+)$). It is the dir's own issue_id, so it
   # cannot disagree with the dir; every other line goes to stderr.

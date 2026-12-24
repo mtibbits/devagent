@@ -263,7 +263,7 @@ EOF
     run "$DEVAGENT_ROOT/scripts/sync.sh" "$TEST_PROJECT"
     [[ "$output" == *"CLOSEOUT: $TEST_PROJECT/Issue-1 merged"* ]]
     [[ "$output" == *"pending:"* ]]
-    [[ "$output" == *"run /devagent:next $TEST_PROJECT --auto"* ]]
+    [[ "$output" == *"run /devagent:next $TEST_PROJECT Issue-1 --auto"* ]]
 }
 
 @test "sync re-nudges on a second run w/o extra log lines; silent after cleanup (#363)" {

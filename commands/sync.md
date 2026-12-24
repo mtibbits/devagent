@@ -26,11 +26,11 @@ truthful (unblocks any `[?]` closeout step to `[ ]`) and, while closeout is
 pending, prints a derived nudge line:
 
 ```
-CLOSEOUT: <project>/<issue> merged — pending: <steps> — run /devagent:next <project> --auto
+CLOSEOUT: <project>/<issue> merged — pending: <steps> — run /devagent:next <project> <issue> --auto
 ```
 
 If the output above contains a `CLOSEOUT:` line, **ask the operator ONE
-question** offering to run that `/devagent:next <project> --auto` (which chains
+question** offering to run that `/devagent:next <project> <issue> --auto` (which chains
 steps 19→24 on existing machinery). Never auto-invoke it — the closeout steps
 include gated, tree-mutating work that needs an operator in the loop. If there is
 no `CLOSEOUT:` line, nothing is pending; stop.

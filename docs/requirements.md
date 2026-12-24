@@ -251,7 +251,8 @@ tracker.
   `--through <step>` through the named step. A chain stops at a stuck or
   waiting step, at a step that exits non-zero, at a declined permission gate,
   and before each configured phase-break step, where it prints the command
-  that resumes it in a fresh session. {refines: SR-1}
+  that resumes that issue in a fresh session, naming the project and the
+  issue. {refines: SR-1}
 - FR-6: Outside a chain, a completed step marks its own row by name and asks
   the operator before the next step runs. {refines: SR-1}
 - FR-7: devagent marks a step stuck with a reason in the issue's STUCK file
@@ -706,7 +707,8 @@ tracker.
   source and devdoc directories, the modes of the state and secrets files,
   template resolution, and each backend's credential and reachability, for
   one project or all; it changes no state other than clearing the hook
-  stamp cache, and warns about a missing companion plugin. {refines: SR-12}
+  stamp cache, and warns about a missing companion plugin and about
+  wrapped runs whose wrapper is gone. {refines: SR-12}
 
 ### Sessions across machines
 
@@ -980,8 +982,9 @@ Partly delivered. A requirement here that is not built yet starts with
   and switches to the first unblocked dependency, or, in an issue-pinned
   session, exits with a waiting code. {refines: SR-21}
 - FR-131: devagent records a watchdog kill of a stalled chained step in the
-  STUCK file and the notifications file, and stops only the processes it
-  registered. {refines: SR-21}
+  STUCK file and the notifications file, ends on Linux the processes that
+  an unattended wrapped command leaves behind, and stops only the processes
+  it registered. {refines: SR-21}
 - FR-132: devagent records an issue's scope ambiguity count as one
   structured number that the scope log, the status report and the portfolio
   read. {refines: SR-21}

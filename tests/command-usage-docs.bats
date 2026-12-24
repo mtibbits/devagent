@@ -170,6 +170,28 @@ _fire_codes() {
   [[ "$output" == *'watchdog.sh fire <project> <issue> --transcript <path> (--reason <text> | --reason-file <path>)'* ]]
 }
 
+# --- #973: contained runs and the sweep ----------------------------------------------
+@test "#973 docs state the sweep, exit 4 and the limits" {
+  local S="$REPO/docs/specs/2026-05-19-devagent-plugin-design.md" h syn stuck limit
+  syn='long-run.sh [--silent <window>] [--merge] [--project <name>] [--issue <name>] [--every <secs>] [--log-cap <bytes>] [--] <command> [<arg>...]'
+  grep -qF -- "$syn" "$S"
+  grep -qF -- "LR_SYNOPSIS='$syn'" "$REPO/libexec/long-run.sh"
+  h="$(sed -n '2,12p' "$REPO/libexec/long-run.sh" | sed -E 's/^# *//' | tr '\n' ' ' | tr -s ' ')"
+  [[ "$h" == *"$syn"* ]]
+  # exit 4 is live in both tables (#972's test holds the code sets equal)
+  ! grep -qE "reserved for #973|never exited here" "$S" "$REPO/scripts/watchdog.sh" || false
+  grep -qE '^4   recorded as for 0, but an entry survived the sweep, or the sweep failed' "$S"
+  # the STUCK form
+  stuck="$(sed -n '/^\*\*Watchdog STUCK (#972)\.\*\*/,/^## 6\./p' "$S")"
+  [[ "$stuck" == *$'\nSwept runs:  <n>: <k> killed'*$'\nLeftovers:   none seen'* ]]
+  # the limits, and what other issues still own
+  for limit in 'Headless' '`env -i`' "another user's process" 'per-user daemon' '| an interactive session exits | not measured |'; do
+    grep -qF -- "$limit" "$S" || { echo "no limit: $limit" >&2; return 1; }
+  done
+  ! grep -qF '(#973, #974)' "$S" || false
+  grep -qF 'WSL behind a Windows launcher is not seen at all (#974)' "$S"
+}
+
 # --- #1244: the read side of an operator answer, in each of its homes ----------------
 # _spec_sec <N.M>: the spec's section <N.M>, from its heading to the next numbered
 # heading. A `## Question` line inside one of the section's code blocks is not one.
@@ -305,13 +327,13 @@ _spec_sec() {
   [ "$n" -eq 17 ]
 }
 
-# #1098 Task 10: the 31 covered command files + skills/ship (32 issue slots).
-COVERED_HINTS="analyze branch catchup cleanup comments commit depends history mergemr mergetoall milestones park resume revise switch document draft draftmr impact implement improve lessonslearned preship prune quality redmr research review scope spike tighten"
+# #1098 Task 10: the 32 covered command files + skills/ship and skills/next (34 issue slots).
+COVERED_HINTS="analyze branch catchup cleanup comments commit depends history mergemr mergetoall milestones park resume revise switch document draft draftmr impact implement improve lessonslearned preship prune quality redmr research review scope spike tighten updatewbs"
 SCRIPT_DOCS="analyze branch catchup cleanup comments commit depends history mergemr mergetoall milestones park resume revise switch"
 
 @test "#1098 every covered hint spells the slot issue with [--origin|--fork]" {
   local v f h n=0 bad=""
-  for f in $(for v in $COVERED_HINTS; do echo "$C/$v.md"; done) "$REPO/skills/ship/SKILL.md"; do
+  for f in $(for v in $COVERED_HINTS; do echo "$C/$v.md"; done) "$REPO/skills/ship/SKILL.md" "$REPO/skills/next/SKILL.md"; do
     h="$(sed -n 's/^argument-hint: *//p' "$f" | head -n 1)"
     case "$h" in
       *'[issue [--origin|--fork]]'*|*'<issue> [--origin|--fork]'*) ;;
@@ -322,7 +344,7 @@ SCRIPT_DOCS="analyze branch catchup cleanup comments commit depends history merg
     n=$((n + 1))
   done
   [ -z "$bad" ] || { echo "hints:$bad" >&2; false; }
-  [ "$n" -eq 32 ]
+  [ "$n" -eq 34 ]
 }
 
 @test "#1098 the script-backed docs carry the bare-number sentence" {
@@ -732,6 +754,46 @@ _req() {
 @test "#1169 next skill and cleanup command relay the efficiency due line" {
   grep -qF 'lines are information too: repeat each word for word in your report' "$REPO/skills/next/SKILL.md"
   grep -qF 'is information, not an instruction: repeat it word for word in your report' "$REPO/commands/cleanup.md"
+}
+
+# --- #884: a step's helper calls name the step's issue -------------------------
+# _slot_calls <file>...: calls of a per-issue helper that pass a project and no
+# issue after it, so the helper would take the shared slot's.
+_slot_calls() {
+  local h='preship-verified-head|preship-preflight|run-suite|evidence-stamp|rederive|record-scope|born-red|suite-schedule|transition-draft-start|redraft|hold|answer-for-step|wbs-estimate'
+  grep -noE "scripts/($h)\.sh\"?( [a-z-]+)?( --name [a-z]+)? (<project>|\"?\\\$(project|PROJECT)\"?)[^\`]{0,14}" "$@" /dev/null \
+    | grep -vE '(<project>|\$(project|PROJECT)"?) ("?\$ISSUE_ID|<Issue-N>|<issue>)' || true
+}
+
+# _tier_calls <file>...: every step-model.sh call as `<project> <step> …`, a call
+# that wraps onto a second line joined first.
+_tier_calls() {
+  local f
+  for f in "$@"; do
+    tr '\n' ' ' < "$f" | tr -s ' ' | grep -oE 'scripts/step-model\.sh" <project> [^ `]+( "\$ISSUE_DIR")?' || true
+  done
+}
+
+@test "#884 every model-tier lookup passes the issue's directory" {
+  # Without it, step-model.sh reads the slot's marker and judges the slot's issue.
+  local all
+  all="$(_tier_calls "$C"/*.md "$REPO"/skills/*/SKILL.md "$REPO"/docs/*dispatch-contract.md)"
+  [ "$(wc -l <<<"$all")" -eq 7 ] || { echo "$all" >&2; false; }
+  [ "$(grep -c ' "\$ISSUE_DIR"$' <<<"$all")" -eq 7 ] || { echo "$all" >&2; false; }
+}
+
+@test "#884 every per-issue helper call in the step commands names the issue" {
+  local bad copy="$BATS_TEST_TMPDIR/preship.md"
+  bad="$(_slot_calls "$C"/*.md "$REPO"/skills/*/SKILL.md)"
+  [ -z "$bad" ] || { echo "$bad" >&2; false; }
+  # control: the shape preship's record call had is caught
+  printf '%s\n' '`bash "${CLAUDE_PLUGIN_ROOT}/scripts/preship-verified-head.sh" record <project>`' > "$copy"
+  [ "$(_slot_calls "$copy" | wc -l)" -eq 1 ]
+}
+
+@test "#884 updatewbs passes the project even when only an issue was typed" {
+  # wbs.sh reads its first word as the project
+  grep -qF 'update <project> $ISSUE_ID [args]' "$C/updatewbs.md"
 }
 
 # --- #927: post.sh's form, stdout lines and hold causes, in the spec -----------------

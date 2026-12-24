@@ -232,4 +232,4 @@ fi
 state_ctx_set_many "$project" "$issue_arg" str last_step "$self_num" str last_step_name "mergetoall"
 checklist_mark_by_name "$issue_dir/checklist.md" mergetoall x
 log_append "$issue_dir" mergetoall "squashed $branch → $all_prs; $push_status${NOTE:+ — $NOTE}"
-checklist_print_next_hint "$issue_dir/checklist.md"
+checklist_print_next_hint "$issue_dir/checklist.md" "$project" "$issue_arg"

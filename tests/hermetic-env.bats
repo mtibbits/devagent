@@ -80,3 +80,14 @@ REPO="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
     [ -z "${!n+set}" ] || { echo "still set: $n"; return 1; }
   done
 }
+
+@test "every source of hermetic-env unsets the sweep seams and leaves DEVAGENT_RUN_TOKEN (#973)" {
+  local n names=(DEVAGENT_RUNS_TEST_SEAMS DEVAGENT_RUNS_GRACE_MS DEVAGENT_RUNS_BOUND_MS DEVAGENT_RUNS_KILL_FAILS)
+  for n in "${names[@]}"; do export "$n=1"; done
+  export DEVAGENT_RUN_TOKEN="${DEVAGENT_RUN_TOKEN:+$DEVAGENT_RUN_TOKEN }outer"
+  . "$REPO/tests/lib/hermetic-env.bash"
+  for n in "${names[@]}"; do
+    [ -z "${!n+set}" ] || { echo "still set: $n"; return 1; }
+  done
+  [[ "$DEVAGENT_RUN_TOKEN" == *outer ]]
+}

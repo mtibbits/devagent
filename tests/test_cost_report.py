@@ -138,7 +138,7 @@ def _session(tmp_path):
         _typed("pull", "devagent origin 42"),
         _call("m1", _usage(inp=10)),
         _call("m2", _usage(out=1), _tool("b1", "Bash", command='bash "x/scripts/next.sh" devagent --auto')),
-        _result("b1", "dispatch: devagent/Issue-42 — step 2 (draft), skill-backed\n→ Run /devagent:draft devagent"),
+        _result("b1", "dispatch: devagent/Issue-42 — step 2 (draft), skill-backed\n→ Run /devagent:draft devagent Issue-42"),
         _call("m3", _usage(read=1000), _tool("a1", "Agent", description="planner")),
         _call("m3", _usage(read=1000)),  # a second content block of the same message: counted once
         _call("m4", _usage(out=1), _tool("r1", "Read", file_path="some/test.bats")),
@@ -548,6 +548,8 @@ REAL_SHAPES = [
     ("park", "beta 8", ("beta", "Issue-8")),              # a bare number in the grammar's issue slot (#1053)
     ("resume", "beta 8", ("beta", "Issue-8")),
     ("unstuck", "beta 8", ("alpha", "Issue-4")),
+    ("updatewbs", "beta Issue-8", ("beta", "Issue-8")),
+    ("updatewbs", "beta 8", ("beta", "Issue-8")),         # step 21 takes the issue it is handed (#884)
     ("wbs", "update beta", ("alpha", "Issue-4")),         # a known project only as a later argument
     ("ship", "", ("alpha", "Issue-4")),
     # Fork ids (#891); only the two standard prefixes are read, as before.
@@ -2274,7 +2276,7 @@ def test_project_assign_shapes(cmd, values):
     ("next", "alpha 7 --auto", "alpha"),
     ("history", "--project beta", "beta"),
     ("reap", "alpha Issue-4", None),
-    ("next", "alpha Issue-8 --auto", None),
+    ("next", "alpha Issue-8 --auto", "alpha"),  # a driver never moves the pair, so it still hints (#884)
     ("pull", "alpha origin 7", None),
     ("pull", "alpha", None),
     ("wbs", "update alpha", "alpha"),
@@ -2287,7 +2289,7 @@ def test_project_assign_shapes(cmd, values):
     ("reap", "--project=beta", "beta"),
     ("where", "", None),
     ("reap", "alpha Issue-Fork-3", None),     # a fork id names the issue too (#891)
-    ("next", "alpha Issue-Fork-3 --auto", None),
+    ("next", "alpha Issue-Fork-3 --auto", "alpha"),  # as Issue-8 above: a driver still hints (#884)
 ])
 def test_typed_hint_shapes(name, args, hint):
     assert cr._typed_hint(name, tuple(args.split()), {"alpha", "beta"}) == hint

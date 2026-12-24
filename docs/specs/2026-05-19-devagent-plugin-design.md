@@ -140,6 +140,8 @@ devAgent/
 │   │                        #   _watchdog_fire.py — #972 watchdog.sh fire's reason cleaner and transcript scan,
 │   │                        #   watchdog-limits.sh — #932 the watchdog's limits, the --silent window grammar, the --since time,
 │   │                        #   _longrun_pump.py — #932 the byte pump libexec/long-run.sh runs,
+│   │                        #   _longrun_sweep.py — #973 finds and ends the processes a contained run leaves,
+│   │                        #   runs.sh — #973 bash's side of it: the sweeper's command line and two /proc reads,
 │   │                        #   chars.py — #923 the pulled-text character check, escape and mixed-script record (one CLI),
 │   │                        #   chars_gen.py + chars_table.py — #923 the table generated from ucd/, and its drift check,
 │   │                        #   staging_layout.py — #923 fetch's issue.md layout, shared by the render and chars.py,
@@ -1915,6 +1917,14 @@ Created:     <date -Iseconds>
 Session:     <session id>
 Waiting on:  <tool> in the transcript: <what>            (0-2 lines; or "in subagent <stem>")
 Transcript:  missing at <path> | unreadable              (only then)
+Swept runs:  <n>: <k> killed, <g> already gone, <r> PID reused and left alone, <s> survived[, <i> not started][; the sweep ran out of time]
+- killed: pid <pid> start <start> cmd <command>
+- already gone: pid <pid> start <start> cmd <command>
+- PID reused and left alone: pid <pid> start <start> cmd <command>
+- survived: pid <pid> start <start> still running <pid>[,<pid>...] cmd <command>
+- not started: pid - start - cmd <command>
+- not swept: <file name>: <reason>
+Other runs:  <m> of this session for other issues, not swept
 Leftovers:   none seen
 Leftovers:   <n>, none removed or stopped (a lock may belong to another live session)
 - index lock: <path> (<source tree|worktree|spike worktree|devDoc>)
@@ -1925,7 +1935,11 @@ Leftovers:   <n>, none removed or stopped (a lock may belong to another live ses
 
 `<what>` is `an unanswered AskUserQuestion` or `a permission prompt or a call
 that never returned`; one `Leftovers:` form appears, the second followed by its
-items. It is a regular `[!]` STUCK to every reader: `next` halts on it, `where`,
+items. The `Swept runs:` block (#973, §7.3 "The kill record") is there only when
+the session had registered runs: one row per run, `Other runs:` only when there
+are any, `; its wrapper is still running` at the end of a row whose wrapper waits
+on a process that lists no token. `<command>` is cut to 200 characters, control
+characters removed. It is a regular `[!]` STUCK to every reader: `next` halts on it, `where`,
 `catchup`, `status` and the portfolio show it (`stuck.kind` reads `watchdog`)
 and `--ready` leaves its issue out, and `/devagent:unstuck` clears it, after
 which `next` dispatches the killed step again. reap emits no candidate for it:
@@ -1985,8 +1999,8 @@ resolution, left to right:
    and branch names only ever see full ids.
 3. Remaining tokens, joined with spaces, become `$NOTE`.
 
-Every issue slot follows rule 2: 31 command files plus `skills/ship`, 32
-slots, each hint spelling it `issue [--origin|--fork]`. The `checklist-*`
+Every issue slot follows rule 2: 32 command files plus `skills/ship` and
+`skills/next`, 34 slots, each hint spelling it `issue [--origin|--fork]`. The `checklist-*`
 verbs (they take a path), `pull` (its own number form) and `answer`
 (operator-only: it takes the full id and refuses a bare number) are outside
 it.
@@ -2179,7 +2193,7 @@ omits.
 |---|---|
 | `/devagent:init <project>` | Interactive bootstrap of a new `project.<name>` entry |
 | `/devagent:where [project]` | Reports active issue + last step + next step; offers "Continue?" but does **not** execute. Lists what waits on the operator in the active issue and in each parked one (#1244, below) |
-| `/devagent:next [project]` | Executes the next actionable step on the active issue |
+| `/devagent:next [project] [issue [--origin\|--fork]]` | Executes the next actionable step on the named issue, else the active one. Every command it prints names the project and the issue (#578, #884); a named issue that is parked, and is neither displaced nor the session's own (its pin, else the slot), is refused, naming `/devagent:resume` |
 | `/devagent:use <project>` | Deliberately switches the global active-project pointer (`state/_active.toml`), then prints the resolved state (#349). The one arg-driven pointer writer; warns when a `DEVAGENT_ACTIVE_PROJECT` env pin shadows the change (env beats the pointer for this session, #434) |
 | `/devagent:status [project\|--all]` | Multi-project dashboard: active, stuck, parked, idle, and what waits on the operator in each active and parked issue (#1244, below) and in the project's capture drafts (#965, below); then one line per devDoc repository with commits not on origin (#1148, below) |
 | `/devagent:launch --list` | One table of every Claude session (interactive and background) on this machine and each `[hosts.<name>]` machine, queried in parallel over one hardened ssh call; blocked/failed background sessions flagged first, with the resume/remove commands to run by hand. `--watch [SECS]` redraws in a terminal only (#1152) |
@@ -2428,7 +2442,8 @@ Next up: step 10 (quality). Continue? [Y/n/skip/stuck]
   next.sh marks `--chained`, or a script step already dispatched in the
   same `next.sh` process) stops before each step named in
   `phase_breaks` (`""` disables; `--no-breaks` opts one chain out) and
-  prints `PHASE BREAK` with a Resume command. The built-in default breaks
+  prints `PHASE BREAK` with a Resume command naming the project and the issue
+  (#884). The built-in default breaks
   before `implement` and `quality`, and before `updatewbs` unless the active
   revision's mergemr row is `[x]`, or `[-]` because ship was `[-]` (no PR;
   #933). A checklist with no mergemr row (older than #899), or an abandoned
@@ -2495,7 +2510,7 @@ After ship, the MR's CI status is reported, never waited for (#782):
   `[?]` row on every invocation (any other `[?]` row keeps the park hint).
   While the PR is open the row stays `[?]` and `next` prints `WAITING at step
   20 (mergemr): the PR is not merged yet; state is on disk. Re-check later:
-  /devagent:next <project>` and exits 0 with no `CHAIN:`; re-running `next`
+  /devagent:next <project> <issue>` and exits 0 with no `CHAIN:`; re-running `next`
   later re-reads the PR. mergetoall (19) holds on pending CI before mergemr
   runs, so an `--auto` chain reaches mergemr only with mergetoall `[-]` or
   CI green. Knobs: `DEVAGENT_MERGEMR_READ_SECS` (20 s, each PR or dependency
@@ -2992,6 +3007,8 @@ state/watchdog/
 ├── <id>/beat.window          one line, <seconds>; only while a --silent gap is open
 ├── <id>/wrap.<run>           empty; mtime = that wrapped run's last output
 ├── <id>/wrap.<run>.window    one line, <seconds>; only while a --silent run lives
+├── <id>/run.<run>            the registry entry of a contained run (#973); while it, or anything it left, may live
+├── <id>/left.<run>           what a run's clean-up ended; the wrapper logs it and removes it (after a killed wrapper it stays until the directory is pruned)
 └── logs/
     ├── <id>.<run>.log        a --merge run: both streams, in the command's order
     ├── <id>.<run>.out.log    a two-stream run: stdout …
@@ -3030,6 +3047,9 @@ Retention: at each start the wrapper removes, best-effort and silently, log
 files older than 14 days and session directories in which nothing is newer than
 14 days, never the directory of the session it runs in (`tests/long-run.bats`:
 `logs and session directories older than 14 days are pruned at start`). A
+directory that holds registry entries stays while anything of them is alive
+(`tests/long-run-contain.bats`: `prune: a 15-day-old session directory is kept
+while its entry's run lives and goes once nothing of it is left`). A
 machine on which no wrapped command runs prunes nothing. To clean up by hand,
 with no unattended session running, remove the directory; every writer
 re-creates what it needs:
@@ -3057,7 +3077,7 @@ notification at its end (measured). So a long command reads as silence unless
 it runs under the wrapper:
 
 ```
-long-run.sh [--silent <window>] [--merge] [--project <name>] [--every <secs>] [--log-cap <bytes>] [--] <command> [<arg>...]
+long-run.sh [--silent <window>] [--merge] [--project <name>] [--issue <name>] [--every <secs>] [--log-cap <bytes>] [--] <command> [<arg>...]
 ```
 
 The command's bytes reach the caller unchanged and as they are written, its
@@ -3112,6 +3132,9 @@ test names are in `tests/long-run.bats` too.
   [long-run] end <ISO-UTC> run=<run> rc=<rc>
   ```
 
+  A contained run's log can also hold `[long-run] note <ISO-UTC> run=<run>
+  <text>` lines, before the output or after `closed` ("Containment" below).
+
   No log passes `--log-cap` bytes (default 5242880; at least 1000000). The
   pump keeps 256 bytes of the cap for the wrapper's `end` line; at that point
   the log is renamed to `<log>.1`, and if the rename fails (a reader holds the
@@ -3136,6 +3159,113 @@ test names are in `tests/long-run.bats` too.
   it creates no `<id>/` directory. Attended means no heartbeat, not no log
   (`no marker: no state/watchdog/<id>/ directory, identical bytes and exit
   code, the log exists`, `no valid id: the log is no-session.<run>.log`).
+
+**Containment (#973).** A command that is stopped or that ends can leave
+processes behind. Claude Code signals only the live parent-child tree, so a
+process whose parent has already exited is never told to stop. On Linux the
+wrapper therefore contains each unattended run and ends what it leaves. Test
+names below are in `tests/long-run-contain.bats` unless another file is named.
+
+- *Which runs.* One in a marked session with a valid id, whose project and issue
+  are known: `--project` and `--issue`, else `DEVAGENT_ACTIVE_PROJECT` and
+  `DEVAGENT_ACTIVE_ISSUE`. Neither the state file nor the active pointer is read,
+  since another session moves both (`attribution: an issue named only by the
+  state file and the active pointer registers nothing`). `run-suite.sh` passes
+  both options for its captures. Any other unattended run on Linux is
+  uncontained, as before #973, and its log says why. An attended run and one on
+  Git Bash are not contained and get no note.
+- *How.* The command runs under `setsid --wait`, so it leads its own session, and
+  with a token of its own as the last word of `DEVAGENT_RUN_TOKEN`, which its
+  children inherit. Its stdin, bytes, exit code and signal defaults stay the
+  command's. A command that cannot be started still exits 127 or 126, but the
+  message is `setsid`'s.
+- *Nesting.* A wrapper that finds one of its inherited tokens in this session's
+  registry, with that wrapper alive, is inside a contained run: it registers
+  nothing and adds nothing. A token with no such entry (a test with its own
+  `DA_HOME`) is kept and a second word added, so the outer run still reaches
+  everything.
+- *The entry*, `<id>/run.<run>`, mode 0600, written whole by a rename:
+
+  ```
+  v1
+  session=<id>
+  project=<project>
+  issue=<issue>
+  run=<run>
+  token=<run>-<12 hex digits>
+  boot=<boot id>
+  wrapper_pid=<pid>
+  wrapper_start=<field 22 of its /proc stat>
+  log=<path>                      (0-2 lines)
+  cmd=<command>                   from the program name on, without a leading env, its options and assignments; `env` alone for `env -S`
+  run_pid=<pid>                   (these two once the command starts)
+  run_start=<start>
+  ```
+
+- *Identity.* `scripts/lib/_longrun_sweep.py` signals a process only when its
+  `/proc/<pid>/environ` lists the token of a valid entry, and reads that again
+  just before each signal. A PID alone is never enough. A process that cannot be
+  looked at is not signalled, and a wrapper that cannot be is taken to be alive. An
+  entry that breaks its form is not used, and names itself in `fire` and `doctor`
+  (`tests/test_longrun_sweep.py`, `tests/longrun-sweep.bats`).
+- *When it is cleaned up.* TERM, then KILL for what is left:
+
+  | Event | Who ends the processes | Grace, bound |
+  |---|---|---|
+  | the command ends | the wrapper's helper process, even while a leftover holds the output pipes | 2 s, 6 s |
+  | TERM, HUP or INT to the wrapper | the same helper, or the wrapper when it is not up yet; exit 128 plus the signal | 250 ms, 700 ms |
+  | KILL to the wrapper | the session's next wrapped command that is not nested, or `watchdog.sh fire` | 2 s, 6 s |
+
+  The short pair is there because Claude Code kills outright about a second after
+  its TERM (below). When a process survives, the entry stays and stderr says
+  `long-run: warning: processes of run <run> survived its clean-up; its registry
+  entry is kept`; the exit code is still the command's.
+- *Notes in the log*, `<text>` being one of: `uncontained: no usable project or
+  issue`, `uncontained: setsid --wait is not available`, `uncontained: /proc is not
+  readable`, `uncontained: the registry entry could not be written`, `inherited
+  token with no live entry here`, `dropped <n> inherited token word(s)`, `orphaned
+  runs of this session: <k> killed, <g> already gone, <r> PID reused, <s>
+  survived`, `left behind: <ended|survived> pid=<pid> comm=<name>` (at most 20,
+  then `left behind: <n> more`), `left behind: the entry is kept (exit <c>)`.
+- *Doctor* lists, as warnings, entries whose wrapper is gone and entries it cannot
+  use. It gives a PID only while that very process is running. It ends and removes
+  nothing.
+
+What Claude Code does to a running command, measured on Linux with `claude -p`
+2.1.357, 2026-12-23:
+
+| Event | What the command's processes get |
+|---|---|
+| a foreground call passes its timeout | nothing: it moves to the background and runs on |
+| a background task is stopped, or reaches its 10-minute limit | TERM to each process of the live tree, then death about 1-1.4 s later that no trap sees |
+| the same, for a process whose parent has exited | nothing: it runs on |
+| TERM to `claude` | TERM, then death about 1 s later |
+| KILL to `claude` | nothing: the command runs on |
+| an interactive session exits | not measured |
+
+Not reached, so still possible leftovers:
+
+- a process that clears or overwrites its environment (`env -i`; `limits: a
+  grandchild started with env -i survives the run's normal exit`). Headless
+  Chromium does: its main, zygote, GPU, utility and renderer processes did not
+  list the token (snap build, 2026-12-23);
+- another user's process, one started through a service manager or by a process
+  outside the run, and a per-user daemon that some other command started first.
+  A per-user daemon that the run itself starts first is ended with it;
+- a process whose main thread has exited while its other threads run on: the scan
+  takes it for ended;
+- a wrapper that starts a run in the instant of a sweep.
+
+Side effects to know: a leftover that lists no token and holds the output keeps
+the wrapper waiting, as before. A nested wrapper has no helper, so a leftover
+holding its streams keeps it, and the outer run, waiting until `fire`. An
+unattended suite stopped by TERM gets 250 ms to tidy up, so it can leave its temp
+directory. The sweep reads `/proc/<pid>/environ` of each process of the user, with no
+time limit: one that is stuck so that the read blocks holds a wrapped command at its
+start or end, and `fire` before it writes STUCK. The token differs per run, so a cache keyed on the whole environment
+misses. A process that KILL does not end is tried again before each later
+wrapped command of its session, up to 6 s each time. WSL runs behind a Windows session (#974) and native Windows (#975) are
+not contained.
 
 **The wrapping line.** In a marked session whose launcher also sets
 `DEVAGENT_WATCHDOG_WRAP` (any non-empty value), `next.sh` prints one line
@@ -3336,8 +3466,8 @@ wherever the window does not apply.
 
 #### The kill record (#972)
 
-devagent kills nothing. When a launcher's watchdog has killed a stalled
-session, the launcher runs, once per kill:
+devagent never kills a session. When a launcher's watchdog has killed a stalled
+one, the launcher runs, once per kill:
 
 ```
 watchdog.sh fire <project> <issue> --transcript <path> (--reason <text> | --reason-file <path>)
@@ -3352,7 +3482,8 @@ newline in an argument reaches Git Bash split (W:gantry-31). An unreadable
 reason file is not a usage error; the reason becomes `(reason file
 unreadable)`, and a reason file that cleans to nothing `(reason file blank)`. `fire` writes the issue's `Kind: watchdog` STUCK (§5.3) through
 `checklist-stuck.sh`, so the trust and quarantine guards apply, and one
-`stuck` line to the notifications file.
+`stuck` line to the notifications file. On Linux it first ends the contained runs
+that the session registered for this issue ("The sweep" below).
 
 **Exit codes.** The launcher's API:
 
@@ -3362,7 +3493,7 @@ unreadable)`, and a reason file that cleans to nothing `(reason file blank)`. `f
     or an uncaptured failure the exit trap caught; line attempted
 2   usage: transcript name, project or config, issue, options, or the line's fields refused; nothing written
 3   the line was not appended and no earlier step set a code; STUCK as written
-4   reserved for #973's survivor code; replaces only 0; never exited here
+4   recorded as for 0, but an entry survived the sweep, or the sweep failed; replaces only 0
 5   nothing to write: another STUCK (left byte-identical) or no row to mark; line attempted
 9 10 11  the writer's host / try-later / quarantine refusal (§3.8, read through trust_exit_code); line attempted
 ```
@@ -3379,8 +3510,9 @@ stderr lines start `watchdog: `; a child's stderr is relayed raw after a
 1. Usage, before anything is written: the transcript's name, the project (a
    table of the config), the issue name, and the line's fixed fields
    (`notify_check`; a refusal there is a usage error too).
-2. Gather, reads only: the issue directory; `watchdog.sh check` with the same
-   transcript (its verdict is `<progress>`); the dispatch record
+2. Gather, reads only but for the sweep: the issue directory; `watchdog.sh check` with the same
+   transcript (its verdict is `<progress>`); then, not a read, the sweep, after
+   `check` because a run may print as it is ended; the dispatch record
    (`state/watchdog/<id>/dispatch`); the reason and the transcript scan
    (`scripts/lib/_watchdog_fire.py`); the leftovers.
 3. This session's own STUCK (`Kind: watchdog` and a first body line
@@ -3399,7 +3531,10 @@ stderr lines start `watchdog: `; a child's stderr is relayed raw after a
 7. When `checklist.md` exists, the writer neither wrote nor refused, and step 3
    did not keep this session's own STUCK (a re-run: the first fire's writer
    logged it already), `checklist-log.sh <issue-dir> watchdog "killed by the
-   launcher's watchdog: <head with each path replaced by its kind>"`.
+   launcher's watchdog: <head with each path replaced by its kind>"`, followed by
+   `; ` and the detail's `swept ...` part when an entry was swept. A re-run that
+   swept an entry logs `killed by the launcher's watchdog: re-run; swept ...`,
+   since its STUCK stays as it is.
 8. The line: `event=stuck`, the project and issue, `step` when a row was named,
    `question` null, and the detail. A failed append with no code set exits 3.
 
@@ -3421,6 +3556,9 @@ problem := "re-run: STUCK kept" | "row mismatch: " <text> | "transcript missing"
          | "worktree state unreadable" | "issue_dir_for failed (exit " <c> ")" | "leftovers " <n>
          | "log not written (exit " <c> ")" | "log skipped: writer refused"
          | "notify check could not run (exit " <c> ")" | "interrupted at " <stage> " (status " <rc> ")"
+         | swept | "sweep: " <n> " invalid" | "sweep: " <m> " of other issues" | "sweep failed (exit " <c> ")"
+swept   := "swept " <k> " killed, " <g> " gone, " <r> " reused, " <s> " survived"
+           [ " (pids " <pid> { "," <pid> } [ ",+" <n> ] ")" ] [ ", " <i> " not started" ] [ ", out of time" ]
 ```
 
 Paths are native (`cygpath -m` where it exists). Another STUCK's `<k>` is
@@ -3433,7 +3571,31 @@ is `dispatch record unreadable`. The Reason's `<progress>` is
 no heartbeat directory` when there is none), `check answers ok now (a source
 moved after the kill)` (exit 0), or `progress unknown (check exit <rc>)`.
 
-**The launcher's part.** Run `fire` once after each kill, after the process is
+**The sweep (#973).** Linux only, and only when the session's directory holds a
+registry entry. In one pass (TERM, 2 s, KILL, 6 s in all) `fire` ends every
+process that lists the token of a valid entry of this session, project and issue,
+whether or not its wrapper still runs: a KILL to `claude` reaches neither. Each
+entry has one outcome:
+
+| Outcome | Meaning | Entry |
+|---|---|---|
+| killed | something listed the token and was ended | removed |
+| already gone | nothing did, and the recorded process is gone | removed |
+| PID reused and left alone | nothing did, and the recorded PID is now another process, not signalled | removed |
+| survived | something is still running, or the recorded process runs without listing the token | kept |
+| not started | its wrapper lives and has not started the command yet | kept |
+
+An entry of another project or issue is counted (`Other runs:`) and left alone; one
+that breaks its form is named `not swept:`. Only a survivor or a failed sweep
+makes the exit 4. PIDs of survivors are in the detail (at most 10); a command is
+in STUCK only. Tests: `tests/watchdog-sweep.bats`.
+
+**The launcher's part.** A launcher that wants the commands a session wraps itself
+swept exports both `DEVAGENT_ACTIVE_PROJECT` and `DEVAGENT_ACTIVE_ISSUE` to it;
+without them only `run-suite.sh`'s captures are registered. A contained run leads its
+own session and process group, so killing the session's group no longer ends it.
+After such a kill only `fire` for the same session, project and issue does, or that
+session's next wrapped command. Run `fire` once after each kill, after the process is
 gone, and act on its `stuck` line as the table above says. The exit code is the
 authority, not the line: after 1, 5 or 9-11 the line may or may not have been
 written, and exits 2 and 3 write none. After any `fire` that does not exit 0,
@@ -3450,8 +3612,9 @@ issue has `questions/`), about 10 s for the notifications lock, and about 2-3 s
 of rename retries before the plain overwrite while a reader holds `STUCK` on
 Windows (measured 2.3 s on Git Bash). Its own reads and process starts take
 about 10 s on a quiet Git Bash (measured; far less on Linux), so about 30 s at
-worst; on a loaded Windows machine process starts can take several times as
-long. Under a trust policy the writer's trust check also asks the tracker who
+worst without the sweep; on a loaded Windows machine process starts can take several times as
+long. On Linux the sweep adds at most about 6 s, so about 40 s at worst there.
+Under a trust policy the writer's trust check also asks the tracker who
 the operator is (`whoami`, a network call with no timeout of its own); on a slow
 or dead network that call, not the figures above, bounds `fire`. A launcher
 allows `fire` at least 60 s, and treats a `fire` it had to kill as a non-zero
@@ -3462,8 +3625,11 @@ tree, the issue's recorded worktree and spike worktree, and devDoc (read with
 `GIT_OPTIONAL_LOCKS=0`, so a look never takes the lock it looks for); `.tmp.*`
 files in the issue directory; staged devDoc changes under it; and this
 session's wrapped runs (`logs/<id>.*` under the watchdog state root) whose log
-grew within 3 s. A run that is alive but silent for those 3 s is missed, and a
-run in WSL behind a Windows launcher is not seen at all (#973, #974).
+grew within 3 s. The look comes after the sweep: the log of a swept run is left
+out unless its wrapper still runs, and that of a survivor always, since STUCK
+names it already. On Linux a run that no entry names (no project or issue), and
+on Windows any run, is missed when it is alive but silent for those 3 s. A run in
+WSL behind a Windows launcher is not seen at all (#974).
 
 **The transcript scan.** A `tool_use` is pending when it is in the last run of
 consecutive `assistant` records and no later `tool_result` carries its id; the
@@ -7682,10 +7848,11 @@ exposes `scopes` (`[[line, value-or-null], ...]`).
   `--survey`), a range only the data can check, or a duplicate, malformed
   or nothing-naming `wbs-scope` line (no range flag); `10` no range flag
   and more than 50 issues in the default set.
-- `/devagent:wbs update [--offline]` — invoked by step 21 and by
+- `/devagent:wbs update [<issue-id>] [--offline]` — invoked by step 21 and by
   `planwbs` from capture family; sets each issue leaf's glyph from the
   tracker's issue state, else from its checklist, and adds the active
-  issue; every other line is kept byte-for-byte. The tracker state comes
+  issue, or the one a full id names (#884); every other line is kept
+  byte-for-byte. The tracker state comes
   from one `state-list` call (§9.1) per configured issue source. A leaf
   names the issue that one rule reads it as, shared with `wbs init`
   (`scripts/lib/wbs-tracker.py` `parse_leaf`, #792): `dir_prefix`es are
