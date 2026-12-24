@@ -49,7 +49,9 @@ was resolved. The per-call escape hatch is `DEVAGENT_SCOPE_GUARD_OVERRIDE=1`
 (an empty or `0` value does not disable it). The full PROTECTED/EXEMPT triage
 lives in `docs/resolver-scope-triage.md`. Separately, since
 [#571](https://github.com/mtibbits/devagent/issues/571) the two *evidence*
-scripts (`run-suite.sh`, `preship-evidence.sh`) also check WHICH CHECKOUT of
+scripts (`run-suite.sh`, `preship-evidence.sh`), and since
+[#689](https://github.com/mtibbits/devagent/issues/689) step 13's
+`analyze-shellcheck.sh`, also check WHICH CHECKOUT of
 the correctly-resolved project they would measure: invoking them from a
 linked worktree or an equal-`origin` clone of the tree about to be measured
 refuses with `TREE MISMATCH` **even when the project was passed explicitly**

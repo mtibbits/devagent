@@ -3924,12 +3924,13 @@ substitute for passing the scope: it suppresses the check, it does not correct
 the resolution. `next.sh` guards BEFORE its pointer refresh, so a mismatched
 bare chain neither dispatches nor moves the pointer.
 
-Since #571, the two EVIDENCE scripts (`run-suite.sh`, `preship-evidence.sh`)
+Since #571, the two EVIDENCE scripts (`run-suite.sh`, `preship-evidence.sh`),
+and since #689 step 13's `analyze-shellcheck.sh`,
 additionally decide WHICH CHECKOUT of the correctly-resolved project they act
 on — `state.worktree_path` when recorded, else `source_dir`
 (`active_tree_resolve`, the commit/ship rule hoisted into `lib/active.sh`) —
 and call `active_guard_tree` strictly AFTER `active_guard_scope`
-(scope-before-tree). An invocation from another checkout of the SAME project —
+(scope-before-tree; the analyzer is always given its project, so it has no scope guard). An invocation from another checkout of the SAME project —
 a linked git worktree, else a separate clone, decided in two steps: either
 side's `origin`, read as a local path, is the other side's toplevel (`-ef`,
 both directions, before the empty-URL fail-open, #656), else an equal
@@ -4087,6 +4088,17 @@ entry dies before anything is decided.
   one standing twice; it warns, with the exit status unchanged, about each counted line
   the block omits. `platform:` describes the suite run, not the analyzer's. The #149
   no-Evidence exit never runs this check.
+- A shellcheck artifact also names the tree it measured (#689; not a rung):
+  `head: <full sha>  dirty: yes|no`, `tree: <path>` and
+  `branch: <branch>|(detached)`, between `analyzer:` and `scope:`. preship-evidence
+  reads them from the lines before `scope:` only. It fails when `branch:` is not the
+  issue's recorded branch (`(detached)` included), when a stamped header has no
+  `branch:` line, and when state records no branch. The #149 no-Evidence exit runs these
+  too, and there an unreadable newest shellcheck artifact also fails. A `head:` that is
+  not HEAD only warns, on the main path, and says whether it is an ancestor, ahead,
+  outside HEAD's history or not an object here. `tree:` and `dirty:` are recorded, never
+  judged. An artifact with none of the three lines passes unseen. Static and sanitizer
+  artifacts carry none until #921.
 - The `evidence_platforms` declaration governs the #149 no-Evidence exit too. With one,
   that exit fails whenever an artifact exists, because an `mr.md` with no Evidence block
   carries no `platform:` line either; it no longer warns and passes. It reports the
@@ -8687,7 +8699,9 @@ list, and anything under the analyzer's own build dirs (`build_dir`, its
 - **`shellcheck`** (bash projects, e.g. devAgent itself) — diff-scoped
   `shellcheck` over the changed shell lines, with the same changed-line
   novelty gate as the C path (only findings new vs the baseline count);
-  untracked *.sh / *.bats / *.bash join that scope whole-file (#591).
+  untracked *.sh / *.bats / *.bash join that scope whole-file (#591). It measures the
+  issue's recorded worktree, else `source_dir`, and stamps the commit, tree and branch
+  into the artifact's header (#689; §7.5 Wrong-scope refusal).
 - **`none`** — the step self-marks `[-]` with a logged reason (projects with
   no analyzable source, e.g. docs-only repos).
 

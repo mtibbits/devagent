@@ -748,12 +748,17 @@ only; the analyzer's environment is not recorded. The warning reaches only the o
 (preship.md is private), so an MR reader cannot tell an omitted stamp from no stamped
 artifact.
 
+A shellcheck artifact's header also names the commit, tree and branch it measured
+(#689). Preship fails one taken on another branch or on a detached HEAD, whether or not
+the MR has an Evidence block, and only warns when its commit is no longer HEAD.
+
 With an `evidence_platforms` declaration, the platform check fails:
 - an artifact from an undeclared platform (`PLATFORM UNATTESTED`);
 - an artifact with no `platform:` line;
 - an `mr.md` whose Evidence block lacks the artifact's `platform:` line, even when
   the platform was acknowledged, and an `mr.md` with no Evidence block at all once a
-  suite-count artifact exists (with no artifact, the #149 warning stands).
+  suite-count artifact exists (with no artifact, the platform check leaves the #149
+  warning as it is).
 
 A malformed declaration stops the check before anything is decided. The
 `PLATFORM UNATTESTED` failure prints three remedies:

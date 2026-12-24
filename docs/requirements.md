@@ -993,8 +993,12 @@ Partly delivered. A requirement here that is not built yet starts with
   cannot give authoritative results, and from a clone behind its remote
   branch; preship refuses, rather than warns, when it cannot verify the
   checkout a record measured. {refines: SR-18}
-- FR-134: (Planned.) The analyzers, the born-red check and the scope record measure the
-  issue's own worktree and stamp its head and branch. {refines: SR-18}
+- FR-134: (Planned.) The C-family analyzers, the born-red check and the scope record
+  measure the issue's own worktree and stamp its head and branch. {refines: SR-18}
+- FR-152: The shellcheck analyzer measures the issue's own worktree and names the
+  commit, tree and branch it measured in its artifact. It refuses to run from another
+  checkout of the project, and preship refuses an artifact taken on another branch,
+  with or without an Evidence block. {refines: SR-18}
 - FR-135: (Planned.) Every project-resolving entry point rejects a project name that is
   not configured before it writes any state, refuses a stale project value
   left in the session environment, and resolves the right project from a

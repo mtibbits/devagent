@@ -45,6 +45,22 @@ shows; such a run's `NEW findings` count is unattested. An artifact written befo
 these stamps has no `analyzer:` line. Step 14 copies the stamps whole into the MR
 body's `## Evidence` block, and preship checks them there (#677).
 
+The `shellcheck` family measures the issue's own tree (#689): the recorded
+`worktree_path` when there is one, else `source_dir`. A recorded path that is gone
+stops the step. With none recorded, a run from inside another checkout of the same
+project (a linked worktree or a second clone) refuses with `TREE MISMATCH`, writes no
+artifact and leaves the step unmarked; `DEVAGENT_TREE_GUARD_OVERRIDE=1` allows that one
+call. The artifact's header names what was measured, in three lines between
+`analyzer:` and `scope:`, taken once before the scan:
+
+    head: <full sha>  dirty: yes|no
+    tree: <physical path>
+    branch: <branch>|(detached)
+
+Preship reads them there. It fails an artifact taken on another branch or on a detached
+HEAD, and only warns when `head:` is no longer HEAD. The `cmake` family still measures
+`source_dir` and stamps none of the three (#921).
+
 Under the `cmake` family the step **fails loud** (#117): if any sanitizer leg
 (ASan/UBSan/TSan) fails at configure, build, or ctest, all three legs still run
 (aggregate evidence) and then step 13 exits nonzero — the checklist step stays
