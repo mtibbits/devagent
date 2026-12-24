@@ -36,6 +36,12 @@ research/spike semantics — re-mark after revising if still wanted.
   `all_prs_auto_push = true` flag is set, in which case it does
   `git push <all_prs_remote> <all_prs_branch>` after the local
   merge. Push failure is non-fatal (warning, local commit retained).
+  The push has `DEVAGENT_MERGETOALL_PUSH_SECS` seconds (420), its pre-push
+  hook included, and cannot prompt; a timeout, or no `timeout(1)` on PATH,
+  counts as a failed push (#1064). Ctrl-C during the push takes effect when
+  the push returns: the step is finished, then the script exits 130, which
+  stops a chain. When you run the script yourself with the flag set, give the
+  Bash call the longest timeout (600000 ms).
   `all_prs_remote` defaults to `source_remote` (which defaults to
   `origin`).
 

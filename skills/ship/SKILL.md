@@ -70,6 +70,15 @@ step 18 unmarked, including under `--auto`: fix the branch, re-run
 `run-suite.sh`, `evidence-stamp.sh` and `/devagent:preship` on the new head,
 then re-run ship.
 
+## Time limits (#1064)
+
+Run ship with the longest Bash tool timeout (600000 ms); it refuses without
+`timeout(1)`. Bounds in seconds: `DEVAGENT_SHIP_READ_SECS` (20, each
+stacked-parent read), `DEVAGENT_SHIP_PUSH_SECS` (420, each push with its
+pre-push hook), `DEVAGENT_SHIP_CREATE_SECS` (120, opening the PR). A push cannot
+prompt: load the ssh key or credential helper first. If `create-mr` timed out,
+or ship was killed, the PR may exist: check before a re-run.
+
 ## devDoc commit (#1055)
 
 With `commit_devdoc = true` and the devDoc in git, ship's last action

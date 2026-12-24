@@ -214,12 +214,34 @@ subject="${subject:-"merge $branch into $all_prs"}"
 
 # Opt-in auto-push of the all_prs branch. Non-fatal on failure: the
 # local commit is the load-bearing artifact; remote sync is convenience.
+# #1064: the squash is committed, so from here on an interrupt is only noted: the step is
+# finished first, and the exit 130 at the end stops a chain.
 push_status="local-only"
+interrupted=""
+trap 'interrupted=1' INT
+_mta_stop_if_interrupted() {
+    [ -n "$interrupted" ] || return 0
+    warn "interrupted, but $branch is already squashed into $all_prs ($push_status), so step $self_num (mergetoall) is done; stopping here (#1064)"
+    exit 130
+}
 if [ "$all_prs_auto_push" = "true" ]; then
-    if "$DEVAGENT_GIT" push "$all_prs_remote" "$all_prs"; then
+    # #1064: time-limited, and never run without timeout(1). bounded_call directly, so
+    # git's and the pre-push hook's output stay live. HEAD is on $all_prs here, so every
+    # outcome must reach the branch restore below, Ctrl-C included: timeout(1)'s own
+    # process group keeps it from the push.
+    push_why=""
+    _ci_secs DEVAGENT_MERGETOALL_PUSH_SECS 420
+    if ! command -v timeout >/dev/null 2>&1; then
+        push_why=" (timeout(1) not on PATH, so the push cannot be bounded)"
+    elif GIT_TERMINAL_PROMPT=0 bounded_call "$_CI_SECS" "$DEVAGENT_GIT" push "$all_prs_remote" "$all_prs" </dev/null; then
         push_status="pushed to $all_prs_remote/$all_prs"
     else
-        echo "warning: push of $all_prs to $all_prs_remote failed; commit retained locally" >&2
+        case "$?" in
+            124|137) push_why=" (timed out after ${_CI_SECS}s; DEVAGENT_MERGETOALL_PUSH_SECS)" ;;
+        esac
+    fi
+    if [ "$push_status" = local-only ]; then
+        echo "warning: push of $all_prs to $all_prs_remote failed$push_why; commit retained locally" >&2
         push_status="push failed (local commit retained)"
     fi
 fi
@@ -227,9 +249,20 @@ fi
 # #71: restore the operator's original branch on success too (the failure path
 # already does). Leaving HEAD on all_prs is the enabling condition for the
 # wrong-branch commit bug (#33 class). Detached HEAD → orig_branch empty → skip.
-[ -n "$orig_branch" ] && "$DEVAGENT_GIT" checkout --quiet "$orig_branch"
+# INT is ignored meanwhile: a repeated Ctrl-C would kill the commands below and leave HEAD
+# on all_prs or the row unmarked, and a re-run then finds nothing to commit. Not in a
+# subshell: a fork resets a trapped INT to its default until the child's own trap runs. git
+# installs its own INT handler even so, and then fails on its removed index.lock, so the
+# checkout runs in a process group of its own: `timeout 0` is that, with no limit (#1064).
+trap '' INT
+own_group=()
+! command -v timeout >/dev/null 2>&1 || own_group=(timeout 0)
+[ -n "$orig_branch" ] && "${own_group[@]}" "$DEVAGENT_GIT" checkout --quiet "$orig_branch" </dev/null
 
 state_ctx_set_many "$project" "$issue_arg" str last_step "$self_num" str last_step_name "mergetoall"
 checklist_mark_by_name "$issue_dir/checklist.md" mergetoall x
 log_append "$issue_dir" mergetoall "squashed $branch → $all_prs; $push_status${NOTE:+ — $NOTE}"
+trap 'interrupted=1' INT
+_mta_stop_if_interrupted
 checklist_print_next_hint "$issue_dir/checklist.md" "$project" "$issue_arg"
+_mta_stop_if_interrupted

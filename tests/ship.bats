@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 load 'helpers/common'
 load 'helpers/devdoc-repo'
+load 'helpers/sigint'
 bats_require_minimum_version 1.5.0
 
 setup() {
@@ -1025,4 +1026,265 @@ _commit_marker() {
     [ "$status" -eq 1 ]
     devagent_refute_logged "gh pr create"
     assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 18 ' ' ship
+}
+
+# ---- #1064: ship's pushes and forge calls are time-limited ----
+# The hanging stubs sleep 600 s. Each run has its own 120 s guard, so a ship with no
+# bound fails the exact-status check (the guard exits 124) instead of hanging the suite.
+
+_state_file() { echo "$HOME/.claude/devagent/state/$TEST_PROJECT.toml"; }
+
+_no_mr_url() {
+    run grep -q '^mr_url' "$(_state_file)"
+    [ "$status" -eq 1 ]
+}
+
+# _hang_stub <cmd> <word>: <cmd> logs its argv, and sleeps when an argument is <word>.
+_hang_stub() {
+    cat > "$DEVAGENT_STUB_BIN/$1" <<EOF
+#!/usr/bin/env bash
+echo "$1 \$*" >> "$DEVAGENT_STUB_LOG"
+for a in "\$@"; do [ "\$a" != "$2" ] || exec sleep 600; done
+EOF
+    chmod +x "$DEVAGENT_STUB_BIN/$1"
+}
+
+# _guarded_ship: run ship under an outer guard, which an unbounded call (the stubs hang for
+# 600 s) trips with status 124; no elapsed check, a busy host makes that one flaky.
+_guarded_ship() {
+    run --separate-stderr timeout -k 1 120 "$DEVAGENT_ROOT/scripts/ship.sh" "$TEST_PROJECT" Issue-1
+    echo "status=$status"; echo "$stderr"
+}
+
+_sigint_ship() { _sigint_run "$1" "$DEVAGENT_ROOT/scripts/ship.sh" "$TEST_PROJECT" Issue-1; }
+
+# A fork-first project whose fork base is one commit behind upstream, so ship pushes
+# twice: the branch, then the fork base. Real git behind a stub that logs each push
+# with its GIT_TERMINAL_PROMPT; HANG_PUSH=<word> makes the push whose argv holds it hang.
+_fork_first_fixture() {
+    local real toml="$HOME/.claude/devagent/config.toml"
+    _real_push_fixture
+    real="$(command -v git)"
+    "$real" -c init.defaultBranch=main init -q --bare "$DEVAGENT_TMP/fork.git"
+    "$real" -C "$SOURCE_DIR" remote add fork "$DEVAGENT_TMP/fork.git"
+    "$real" -C "$SOURCE_DIR" push -q fork main
+    "$real" -C "$SOURCE_DIR" checkout -q main
+    echo up > "$SOURCE_DIR/up.txt"
+    "$real" -C "$SOURCE_DIR" add up.txt
+    "$real" -C "$SOURCE_DIR" commit -q -m upstream
+    "$real" -C "$SOURCE_DIR" push -q origin main
+    "$real" -C "$SOURCE_DIR" reset -q --hard HEAD~1
+    "$real" -C "$SOURCE_DIR" checkout -q feat/1-x
+    devagent_config_set "$toml" "project.$TEST_PROJECT.source_remote" fork
+    devagent_config_set_bool "$toml" "project.$TEST_PROJECT.fork_first" true
+    cat > "$DEVAGENT_STUB_BIN/git" <<EOF
+#!/usr/bin/env bash
+if [ "\$1" = push ]; then
+    echo "GTP=\${GIT_TERMINAL_PROMPT-unset} \$*" >> "$DEVAGENT_STUB_LOG"
+    [ -n "\${HANG_PUSH:-}" ] && [[ "\$*" == *"\$HANG_PUSH"* ]] && exec sleep 600
+fi
+exec "$real" "\$@"
+EOF
+    chmod +x "$DEVAGENT_STUB_BIN/git"
+}
+
+@test "#1064 a hung push stops ship at the bound: no PR, no mr_url, row unmarked" {
+    _hang_stub git push
+    export DEVAGENT_SHIP_PUSH_SECS=2
+    _guarded_ship
+    [ "$status" -eq 1 ]
+    [[ "$stderr" == *"pushing feat/1-x from "*" timed out after 2s (DEVAGENT_SHIP_PUSH_SECS)"* ]]
+    devagent_assert_logged "git push --set-upstream origin feat/1-x"
+    devagent_refute_logged "gh pr create"
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 18 ' ' ship
+    _no_mr_url
+}
+
+@test "#1064 a hung fork-base push warns, names the timeout and goes on to create-mr" {
+    _fork_first_fixture
+    export DEVAGENT_SHIP_PUSH_SECS=5 HANG_PUSH=":refs/heads/main"
+    _guarded_ship
+    [ "$status" -eq 0 ]
+    [[ "$stderr" == *"fast-forward of fork base timed out after 5s (DEVAGENT_SHIP_PUSH_SECS; "* ]]
+    devagent_assert_logged "gh pr create --repo me/testproj"
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 18 x ship
+}
+
+@test "#1064 ship's two pushes run with GIT_TERMINAL_PROMPT=0" {
+    _fork_first_fixture
+    run env -u GIT_TERMINAL_PROMPT "$DEVAGENT_ROOT/scripts/ship.sh" "$TEST_PROJECT" Issue-1
+    echo "$output"
+    [ "$status" -eq 0 ]
+    run grep '^GTP=' "$DEVAGENT_STUB_LOG"
+    echo "$output"
+    [ "${#lines[@]}" -eq 2 ]
+    [[ "${lines[0]}" == "GTP=0 push --set-upstream fork feat/1-x" ]]
+    [[ "${lines[1]}" == "GTP=0 push fork "*":refs/heads/main" ]]
+}
+
+@test "#1064 with no timeout(1) on PATH ship refuses before any push or forge call" {
+    load 'lib/doctor-harness'
+    curated_path_without timeout
+    if command -v timeout; then false; fi
+    run "$DEVAGENT_ROOT/scripts/ship.sh" "$TEST_PROJECT" Issue-1
+    echo "$output"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"timeout(1) not on PATH"*"(#1064)"* ]]
+    devagent_refute_logged "git push"
+    devagent_refute_logged "gh "
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 18 ' ' ship
+}
+
+@test "#1064 Ctrl-C during the push stops ship before create-mr" {
+    cat > "$DEVAGENT_STUB_BIN/git" <<EOF
+#!/usr/bin/env bash
+echo "git \$*" >> "$DEVAGENT_STUB_LOG"
+if [ "\$1" = push ]; then : > "$DEVAGENT_TMP/pushing"; sleep 2; fi
+exit 0
+EOF
+    chmod +x "$DEVAGENT_STUB_BIN/git"
+    _sigint_ship "$DEVAGENT_TMP/pushing"
+    [ "$INT_RC" = 130 ]
+    [[ "$INT_ERR" != *"may have been created"* ]]
+    devagent_refute_logged "gh pr create"
+    _no_mr_url
+}
+
+# A child stacked on feat/parent (the #34 topology), with gh answering `api` and
+# `pr list` for a live parent. HANG_READS=1 makes both of those reads hang.
+_stacked_fixture() {
+    _install_real_git_except_push_stub
+    cat > "$DEVAGENT_STUB_BIN/gh" <<EOF
+#!/usr/bin/env bash
+echo "gh \$*" >> "$DEVAGENT_STUB_LOG"
+if [ "\$1 \$2" = "pr create" ]; then printf '%s' "https://github.com/acme/testproj/pull/77"; exit 0; fi
+[ -z "\${HANG_READS:-}" ] || exec sleep 600
+echo 0
+EOF
+    chmod +x "$DEVAGENT_STUB_BIN/gh"
+    git -C "$SOURCE_DIR" checkout -q main
+    git -C "$SOURCE_DIR" checkout -q -b feat/parent
+    git -C "$SOURCE_DIR" commit -q --allow-empty -m parent
+    git -C "$SOURCE_DIR" checkout -q -b feat/child
+    _one_commit_ahead feat/child
+    devagent_state_set "$(_state_file)" branch feat/child
+}
+
+@test "#1064 a hung create-mr stops ship, says the PR may exist and how to check; the printed remedy works" {
+    _hang_stub gh create
+    export DEVAGENT_SHIP_CREATE_SECS=2
+    _guarded_ship
+    [ "$status" -eq 1 ]
+    [[ "$stderr" == *"create-mr timed out after 2s (DEVAGENT_SHIP_CREATE_SECS); the PR may have been created"* ]]
+    [[ "$stderr" == *"gh pr list --repo acme/testproj --head feat/1-x)"* ]]
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 18 ' ' ship
+    _no_mr_url
+
+    # The remedy it prints for "no open PR": re-run ship.
+    devagent_stub gh "https://github.com/acme/testproj/pull/77"
+    _guarded_ship
+    [ "$status" -eq 0 ]
+    grep -q '^mr_url *= *"https://github.com/acme/testproj/pull/77"' "$(_state_file)"
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 18 x ship
+}
+
+@test "#1064 a create-mr that fails on its own keeps its exit code and its stderr" {
+    cat > "$DEVAGENT_STUB_BIN/gh" <<'EOF'
+#!/usr/bin/env bash
+echo boom >&2
+exit 4
+EOF
+    chmod +x "$DEVAGENT_STUB_BIN/gh"
+    _guarded_ship
+    [ "$status" -eq 4 ]
+    [[ "$stderr" == *boom* ]]
+    [[ "$stderr" != *"may have been created"* ]]
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 18 ' ' ship
+    _no_mr_url
+}
+
+@test "#1064 hung stacked-parent reads keep the parent base and name the timeout" {
+    _stacked_fixture
+    export HANG_READS=1 DEVAGENT_SHIP_READ_SECS=1
+    _guarded_ship
+    [ "$status" -eq 0 ]
+    [ "$(grep -c "branch-exists for stacked parent 'feat/parent' on acme/testproj timed out after 1s" <<<"$stderr")" -eq 1 ]
+    [ "$(grep -c "merged-pr-head for stacked parent 'feat/parent' on acme/testproj timed out after 1s" <<<"$stderr")" -eq 1 ]
+    grep -qE "gh pr create .* --base feat/parent( |$)" "$DEVAGENT_STUB_LOG"
+}
+
+# _slow_gh <rc>: gh marks its start, takes 2 s, prints a PR URL when <rc> is 0, and exits <rc>.
+_slow_gh() {
+    cat > "$DEVAGENT_STUB_BIN/gh" <<EOF
+#!/usr/bin/env bash
+: > "$DEVAGENT_TMP/creating"
+sleep 2
+[ "$1" != 0 ] || printf '%s' "https://github.com/acme/testproj/pull/77"
+exit $1
+EOF
+    chmod +x "$DEVAGENT_STUB_BIN/gh"
+}
+
+# The PR is recorded, the row is marked, and the message names the PR.
+_interrupted_but_recorded() {
+    [ "$INT_RC" = 130 ]
+    [[ "$INT_ERR" == *"interrupted, but https://github.com/acme/testproj/pull/77 was opened and is recorded"* ]]
+    [[ "$INT_ERR" != *"may have been created"* ]]
+    grep -q '^mr_url *= *"https://github.com/acme/testproj/pull/77"' "$(_state_file)"
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 18 x ship
+}
+
+@test "#1064 Ctrl-C during a create-mr that opens the PR records it, then exits 130" {
+    _slow_gh 0
+    _sigint_ship "$DEVAGENT_TMP/creating"
+    _interrupted_but_recorded
+}
+
+@test "#1064 repeated Ctrl-C from create-mr on cannot lose the PR" {
+    _slow_gh 0
+    INT_REPEAT=1 _sigint_ship "$DEVAGENT_TMP/creating"
+    [ "$INT_RC" != 0 ]
+    grep -q '^mr_url *= *"https://github.com/acme/testproj/pull/77"' "$(_state_file)"
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 18 x ship
+    grep -q "ship: MR https://github.com/acme/testproj/pull/77" "$DEVDOC_DIR/Issue-1/checklist.md"
+}
+
+@test "#1064 Ctrl-C during a create-mr that then fails says the PR may exist" {
+    _slow_gh 4
+    _sigint_ship "$DEVAGENT_TMP/creating"
+    [ "$INT_RC" = 4 ]
+    [[ "$INT_ERR" == *"interrupted during create-mr; the PR may have been created"* ]]
+    [[ "$INT_ERR" == *"gh pr list --repo acme/testproj --head feat/1-x)"* ]]
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 18 ' ' ship
+    _no_mr_url
+}
+
+@test "#1064 Ctrl-C ends a hung on_ship transition; the PR is still recorded" {
+    cat > "$DEVAGENT_TMP/fake-issue/github.sh" <<EOF
+#!/usr/bin/env bash
+: > "$DEVAGENT_TMP/moving"
+exec sleep 600
+EOF
+    _sigint_ship "$DEVAGENT_TMP/moving"
+    [[ "$INT_ERR" == *"on_ship transition failed"* ]]
+    _interrupted_but_recorded
+}
+
+@test "#1064 ship's default bounds are 20, 420 and 120 s" {
+    local real
+    _stacked_fixture
+    real="$(command -v timeout)"
+    cat > "$DEVAGENT_STUB_BIN/timeout" <<EOF
+#!/usr/bin/env bash
+echo "timeout \$*" >> "$DEVAGENT_STUB_LOG"
+exec "$real" "\$@"
+EOF
+    chmod +x "$DEVAGENT_STUB_BIN/timeout"
+    run "$DEVAGENT_ROOT/scripts/ship.sh" "$TEST_PROJECT" Issue-1
+    echo "$output"; cat "$DEVAGENT_STUB_LOG"
+    [ "$status" -eq 0 ]
+    grep -qE '^timeout -k 5 20 [^ ]+ branch-exists ' "$DEVAGENT_STUB_LOG"
+    grep -qE '^timeout -k 5 20 [^ ]+ merged-pr-head ' "$DEVAGENT_STUB_LOG"
+    grep -qE '^timeout -k 5 420 [^ ]+ push-branch ' "$DEVAGENT_STUB_LOG"
+    grep -qE '^timeout -k 5 120 [^ ]+ create-mr ' "$DEVAGENT_STUB_LOG"
 }
