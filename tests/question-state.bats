@@ -320,7 +320,7 @@ EOF
   # The control: with no record the step is handed over, with its CHAIN line.
   run --separate-stderr "$S/next.sh" toy --auto
   [ "$status" -eq 0 ]
-  grep -qxF "→ Run /devagent:improve toy" <<<"$output"
+  grep -qxF "→ Run /devagent:improve toy Issue-7" <<<"$output"
   grep -q '^CHAIN: ' <<<"$output"
   _rec "$D" improve 01
   _block "$rec" a "(none)"

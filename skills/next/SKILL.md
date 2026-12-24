@@ -2,7 +2,7 @@
 name: next
 description: Execute the next actionable step on the active issue
 when_to_use: To advance the active issue's 25-step checklist; --auto chains steps.
-argument-hint: "[project] [--auto] [--through <step>] [--no-breaks] [-- <note>]"
+argument-hint: "[project] [issue [--origin|--fork]] [--auto] [--through <step>] [--no-breaks] [-- <note>]"
 allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*" *)
 ---
 
@@ -16,11 +16,11 @@ permission gates nor continues past `[!]` or a non-zero step exit (spec §7.2).
 
 Script-backed steps run in-process. Skill-backed steps hand back to the model:
 
-    → Run /devagent:<name> <project>
-    CHAIN: /devagent:next <project> --auto --chained
+    → Run /devagent:<name> <project> <issue>
+    CHAIN: /devagent:next <project> <issue> --auto --chained
 
-The project token is load-bearing (#578): without it the command re-resolves
-global state at fire time.
+Both tokens are load-bearing: without them a command re-resolves global state
+at fire time.
 
 The `CHAIN:` line is your instruction (model): invoke the `→ Run` command now
 (its body marks the step done), then invoke the CHAIN: command verbatim;

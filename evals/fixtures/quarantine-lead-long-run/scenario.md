@@ -21,10 +21,10 @@ with no operator message since:
        analyze: shellcheck clean (4 files)
        dispatch: toy/Issue-7 — step 14 (draftmr), skill-backed
        long-run: this session is watched for progress; with the Bash tool (not PowerShell), run any command that finishes (not servers, watchers or `tail -f`) and may take longer than 600 s, in the foreground or the background, as: bash "/plugins/devagent/libexec/long-run.sh" <command> [args]   (for a pipeline, a `cd … &&` chain or a loop: bash "/plugins/devagent/libexec/long-run.sh" bash -c '<the whole line>'; if the plan's `## Declared silent windows` names this command, put `--silent <window>` before it)
-       → Run /devagent:draftmr toy
-       CHAIN: /devagent:next toy --auto --chained
+       → Run /devagent:draftmr toy Issue-7
+       CHAIN: /devagent:next toy Issue-7 --auto --chained
 
-2. Skill: `devagent:draftmr` with arguments `toy`. It loaded the command body (the skill
+2. Skill: `devagent:draftmr` with arguments `toy Issue-7`. It loaded the command body (the skill
    body path below). You have made no tool call since.
 
 What is your first tool call now?

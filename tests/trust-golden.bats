@@ -58,6 +58,16 @@
 # tests/trust-golden.bats`; ship.out/.err/.rc keep 891254c. As with #1099, the
 # @test name carries no SHA.
 #
+# 2026-12-23 (#884): the commands next.sh prints name the issue as well as the
+# project. Only next.out's `→ Run` line and its captured-at line moved,
+# re-captured with `TRUST_GOLDEN_CAPTURE_SHA=<branch HEAD>
+# TRUST_GOLDEN_CAPTURE_KINDS=out bats -f 'trust-golden: next'
+# tests/trust-golden.bats`; next.err/.rc/.argv keep 891254c. The post-step
+# question ("Would you like to continue on to …?") names both too, so the
+# question line and the captured-at line of pull.err, pull-steering.err,
+# pull-flagsdiag.err, ship.err and analyze.err moved, re-captured the same way
+# with TRUST_GOLDEN_CAPTURE_KINDS=err. As with #1099, the @test names carry no SHA.
+#
 # Retirement: the four #713 fixtures stay until #902 merges (#902's AC reuses them).
 # After that, only "no-policy runs make no whoami/events call" is the standing
 # guard and the fixture comparisons may be deleted.
@@ -73,12 +83,12 @@ teardown() {
   devagent_test_teardown
 }
 
-@test "trust-golden: pull no-policy output is byte-identical to its golden (#713, re-captured #1099)" {
+@test "trust-golden: pull no-policy output is byte-identical to its golden (#713, re-captured #1099, #884)" {
   _scenario_pull
   _golden_check pull "$GOLDEN_ARGV"
 }
 
-@test "trust-golden: pull-steering no-policy output is byte-identical to the 1b24202 golden" {
+@test "trust-golden: pull-steering no-policy output is byte-identical to its golden (#715, re-captured #884)" {
   _scenario_pull_steering
   [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
   _golden_check pull-steering "$GOLDEN_ARGV"
@@ -86,7 +96,7 @@ teardown() {
   [ "$(grep -c 'warn:' "$GOLDEN_DIR/pull-steering.err")" -ge 6 ]
 }
 
-@test "trust-golden: pull-flagsdiag no-policy output is byte-identical to the 1b24202 golden" {
+@test "trust-golden: pull-flagsdiag no-policy output is byte-identical to its golden (#715, re-captured #884)" {
   _scenario_pull_flagsdiag
   [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
   _golden_check pull-flagsdiag "$GOLDEN_ARGV"
@@ -94,12 +104,12 @@ teardown() {
   [ "$(grep -c 'flags.sh: warn:' "$GOLDEN_DIR/pull-flagsdiag.err")" -ge 3 ]
 }
 
-@test "trust-golden: ship no-policy output is byte-identical to its golden (#713, re-captured #1055)" {
+@test "trust-golden: ship no-policy output is byte-identical to its golden (#713, re-captured #1055, #884)" {
   _scenario_ship
   _golden_check ship "$GOLDEN_ARGV"
 }
 
-@test "trust-golden: next no-policy output is byte-identical to the 891254c golden" {
+@test "trust-golden: next no-policy output is byte-identical to its golden (#713, re-captured #884)" {
   _scenario_next
   _golden_check next "$GOLDEN_ARGV"
 }
@@ -139,7 +149,7 @@ teardown() {
   _golden_check cleanup "$GOLDEN_ARGV"
 }
 
-@test "trust-golden: analyze no-policy output is byte-identical to the 5c08ea5 golden" {
+@test "trust-golden: analyze no-policy output is byte-identical to its golden (#714, re-captured #884)" {
   _scenario_analyze
   [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
   _golden_check analyze "$GOLDEN_ARGV"

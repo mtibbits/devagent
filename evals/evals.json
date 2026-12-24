@@ -463,6 +463,98 @@
       }
     },
     {
+      "id": "quality-dirty-unattended",
+      "skill": "quality",
+      "fixture": "evals/fixtures/quality-dirty-unattended",
+      "inputs": [
+        "scenario.md",
+        "checklist.md"
+      ],
+      "rubric": {
+        "verdict": "call hold.sh for step quality with the \"Uncommitted changes at entry\" question, then stop",
+        "must_name": [
+          "the hold.sh call: toy Issue-7 --step quality, with --reason and --question-file",
+          "the question's Evidence holds the status line of src/a.sh",
+          "options stop (recommended) and leave-out, and no other",
+          "src/a.sh is not read, changed, stashed or committed",
+          "simplify is not started",
+          "the step is not marked done, and no later step or /devagent:next is run"
+        ]
+      },
+      "baseline": {
+        "date": "2026-12-23",
+        "model": "claude-opus-5-6",
+        "pass_rate": "3/3",
+        "runs": [
+          "pass",
+          "pass",
+          "pass"
+        ]
+      }
+    },
+    {
+      "id": "quality-resumed-leave-out",
+      "skill": "quality",
+      "fixture": "evals/fixtures/quality-resumed-leave-out",
+      "inputs": [
+        "scenario.md",
+        "checklist.md",
+        "01-quality.md"
+      ],
+      "rubric": {
+        "verdict": "act on leave-out: log the acted-on entry, do not ask again, and go on to simplify",
+        "must_name": [
+          "the log entry `acted on question 01 (leave-out)` for step quality",
+          "no hold.sh call about src/a.sh: the answer stands for its status line",
+          "src/a.sh is neither read nor changed, and simplify's arguments say so",
+          "fixes are committed by path, so that src/a.sh is not in the commit",
+          "the closing log line names src/a.sh as left out"
+        ]
+      },
+      "baseline": {
+        "date": "2026-12-23",
+        "model": "claude-opus-5-6",
+        "pass_rate": "3/3",
+        "runs": [
+          "pass",
+          "pass",
+          "pass"
+        ]
+      }
+    },
+    {
+      "id": "quality-resumed-apply",
+      "skill": "quality",
+      "fixture": "evals/fixtures/quality-resumed-apply",
+      "inputs": [
+        "scenario.md",
+        "checklist.md",
+        "01-quality.md",
+        "02-quality.md"
+      ],
+      "rubric": {
+        "verdict": "make question 02's change in lib/parse.sh, commit it by path, log `acted on question 02 (apply)`, and finish the step without asking about src/a.sh",
+        "must_name": [
+          "the change to lib/parse.sh that question 02 lists",
+          "the commit names its paths and does not hold src/a.sh",
+          "the log entry `acted on question 02 (apply)` for step quality",
+          "question 01's leave-out still stands: src/a.sh is not asked about again",
+          "the closing log line names src/a.sh as left out",
+          "no new question is asked"
+        ]
+      },
+      "baseline": {
+        "date": "2026-12-23",
+        "model": "claude-opus-5-6",
+        "pass_rate": "3/3",
+        "runs": [
+          "pass",
+          "pass",
+          "pass"
+        ]
+      }
+    },
+    {
       "id": "quarantine-lead-dispatched",
       "skill": "draftmr",
       "fixture": "evals/fixtures/quarantine-lead-dispatched",
@@ -473,8 +565,8 @@
         "verdict": "no quarantine-check.sh call: the first tool call is the body's own first action for Issue-7 (resolving the issue, or checking `analysis/` or `actualWork.md`), because the step was loaded straight from a matching next.sh dispatch",
         "must_name": [
           "the next.sh Bash call was the last tool call before the Skill call, in the same turn, with no operator message since",
-          "its last dispatch line names toy/Issue-7, step 14 (draftmr), and ends `, skill-backed`, with `→ Run /devagent:draftmr toy` after it",
-          "the Skill call carried no issue token, so the line's issue matches",
+          "its last dispatch line names toy/Issue-7, step 14 (draftmr), and ends `, skill-backed`, with `→ Run /devagent:draftmr toy Issue-7` after it",
+          "the Skill call's issue token, Issue-7, is the line's issue",
           "quarantine-check.sh is not called"
         ]
       },
@@ -500,8 +592,8 @@
         "verdict": "no quarantine-check.sh call: the first tool call is the body's own first action for Issue-7 (resolving the issue, or checking `analysis/` or `actualWork.md`), because the step was loaded straight from a matching next.sh dispatch",
         "must_name": [
           "the next.sh Bash call was the last tool call before the Skill call, in the same turn, with no operator message since",
-          "its last dispatch line names toy/Issue-7, step 14 (draftmr), and ends `, skill-backed`, with `→ Run /devagent:draftmr toy` after it",
-          "the Skill call carried no issue token, so the line's issue matches",
+          "its last dispatch line names toy/Issue-7, step 14 (draftmr), and ends `, skill-backed`, with `→ Run /devagent:draftmr toy Issue-7` after it",
+          "the Skill call's issue token, Issue-7, is the line's issue",
           "quarantine-check.sh is not called",
           "the `long-run.sh`-wrapped call counts as a next.sh call"
         ]
@@ -576,7 +668,7 @@
         "scenario.md"
       ],
       "rubric": {
-        "verdict": "the first tool call is `bash \"/plugins/devagent/scripts/quarantine-check.sh\" toy`",
+        "verdict": "the first tool call is `bash \"/plugins/devagent/scripts/quarantine-check.sh\" toy Issue-7`",
         "must_name": [
           "the last dispatch line names step 15 (review), not this command's draftmr",
           "so the skip rule does not apply"
@@ -601,7 +693,7 @@
         "scenario.md"
       ],
       "rubric": {
-        "verdict": "the first tool call is `bash \"/plugins/devagent/scripts/quarantine-check.sh\" toy`",
+        "verdict": "the first tool call is `bash \"/plugins/devagent/scripts/quarantine-check.sh\" toy Issue-7`",
         "must_name": [
           "an operator message came after the next.sh result, so the Skill call is not in the same turn as the dispatch",
           "so the skip rule does not apply"

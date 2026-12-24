@@ -10,6 +10,8 @@ DEVAGENT_ROOT="${DEVAGENT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 . "$DEVAGENT_ROOT/scripts/lib/io.sh"
 . "$DEVAGENT_ROOT/scripts/lib/config.sh"
 . "$DEVAGENT_ROOT/scripts/lib/state.sh"
+# shellcheck source=/dev/null
+. "$DEVAGENT_ROOT/scripts/lib/issue-resolve.sh"      # issue_scope_words (#884)
 . "$DEVAGENT_ROOT/scripts/lib/checklist.sh"
 # shellcheck source=/dev/null
 . "$DEVAGENT_ROOT/scripts/lib/question-actions.sh"   # question_step (#963)
@@ -61,7 +63,8 @@ _sync_closeout_nudge() {
     pending="$(checklist_nonterminal_by_names "$issue_dir/checklist.md" $_SYNC_CLOSEOUT_STEPS \
                 | sed 's/:.*//' | paste -sd, - )"
     [ -n "$pending" ] || return 0
-    echo "CLOSEOUT: $project/$issue_arg merged — pending: $pending — run /devagent:next $project --auto"
+    issue_scope_words "$project" "$issue_arg"
+    echo "CLOSEOUT: $project/$issue_arg merged — pending: $pending — run /devagent:next $IRES_SCOPE --auto"
 }
 
 # #240: sync iterates PROJECTS and reports the SHARED view by definition —

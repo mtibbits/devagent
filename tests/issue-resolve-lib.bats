@@ -450,3 +450,19 @@ PY
     rc=0; issue_resolve wid "" fix || rc=$?; echo "$rc $IRES_ID"'
   [ "$output" = "0 fix" ]
 }
+
+@test "scope words: an id the grammar reads back is carried, any other is left out (#884)" {
+  local id want n=0
+  while IFS='|' read -r id want; do
+    run bash -c "$LIBS"'; IRES_SCOPE=stale; issue_scope_words wid "$1"; printf "%s" "$IRES_SCOPE"' _ "$id"
+    [ "$status" -eq 0 ] && [ "$output" = "$want" ] || { echo "$id: rc=$status '$output'" >&2; return 1; }
+    n=$((n + 1))
+  done <<'ROWS'
+Issue-7|wid Issue-7
+Issue-Fork-7|wid Issue-Fork-7
+Issue-Fork-empty-shortform|wid
+round-2|wid
+|wid
+ROWS
+  [ "$n" -eq 5 ]
+}

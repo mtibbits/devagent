@@ -173,7 +173,7 @@ _on_merge() {
 _merged() {
     _done "$1"
     _on_merge
-    checklist_print_next_hint "$cl"
+    checklist_print_next_hint "$cl" "$project" "$issue_arg"
     exit 0
 }
 
@@ -319,7 +319,7 @@ if [ "$ship_g" = - ]; then                                                   # r
     checklist_mark_by_name "$issue_dir/checklist.md" mergemr -
     log_append "$issue_dir" mergemr "skipped: ship was skipped (no PR)"
     echo "mergemr: skipped: ship was skipped (no PR)"
-    checklist_print_next_hint "$cl"
+    checklist_print_next_hint "$cl" "$project" "$issue_arg"
     exit 0
 fi
 

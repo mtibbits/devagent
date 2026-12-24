@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 
 load 'lib/bats-helpers'
+load 'lib/hold-fixture'
 
 setup() {
   setup_tmp_devagent_home
@@ -85,4 +86,92 @@ teardown() { teardown_tmp_devagent_home; }
   run "$PLUGIN_ROOT/scripts/checklist-stuck.sh" --name
   [ "$status" -eq 2 ]
   [[ "$output" == *"--name needs a step name"* ]]
+}
+
+@test "#1339 --unattended-only without the marker writes nothing and exits 0" {
+  local before
+  before="$(DEVDOC="$ISSUE_DIR" _snap)"
+  run env -u DEVAGENT_UNATTENDED "$PLUGIN_ROOT/scripts/checklist-stuck.sh" --unattended-only --name prune "$ISSUE_DIR" "why"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  # An empty marker is no marker.
+  DEVAGENT_UNATTENDED="" run "$PLUGIN_ROOT/scripts/checklist-stuck.sh" --name prune --unattended-only "$ISSUE_DIR" "why"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ "$(DEVDOC="$ISSUE_DIR" _snap)" = "$before" ]
+  # No checklist: still nothing to mark, still exit 0.
+  rm "$ISSUE_DIR/checklist.md"
+  before="$(DEVDOC="$ISSUE_DIR" _snap)"
+  run env -u DEVAGENT_UNATTENDED "$PLUGIN_ROOT/scripts/checklist-stuck.sh" --unattended-only "$ISSUE_DIR" "why"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ "$(DEVDOC="$ISSUE_DIR" _snap)" = "$before" ]
+}
+
+@test "#1339 --unattended-only with the marker marks the named step" {
+  DEVAGENT_UNATTENDED=1 run "$PLUGIN_ROOT/scripts/checklist-stuck.sh" --unattended-only --name prune "$ISSUE_DIR" "no triage: run improve"
+  [ "$status" -eq 0 ]
+  grep -qE '^- \[!\]  6\. prune' "$ISSUE_DIR/checklist.md"
+  grep -qE '^- \[ \]  2\. draft' "$ISSUE_DIR/checklist.md"             # the current step is untouched
+  grep -q '^Step:        6 prune' "$ISSUE_DIR/STUCK"
+  grep -q '^Reason:      no triage: run improve' "$ISSUE_DIR/STUCK"
+  grep -q '  prune: STUCK: no triage: run improve$' "$ISSUE_DIR/checklist.md"
+}
+
+@test "#1339 --unattended-only keeps the argument errors" {
+  local before m
+  before="$(DEVDOC="$ISSUE_DIR" _snap)"
+  for m in "" 1; do
+    DEVAGENT_UNATTENDED="$m" run "$PLUGIN_ROOT/scripts/checklist-stuck.sh" --unattended-only --unattended-only "$ISSUE_DIR" "why"
+    [ "$status" -eq 2 ] || { echo "twice, marker '$m': $status" >&2; return 1; }
+    [[ "$output" == *"--unattended-only given twice"* ]]
+    DEVAGENT_UNATTENDED="$m" run "$PLUGIN_ROOT/scripts/checklist-stuck.sh" --unattended-only --bogus "$ISSUE_DIR" "why"
+    [ "$status" -eq 2 ] || { echo "unknown option, marker '$m': $status" >&2; return 1; }
+    [[ "$output" == *"unknown option --bogus"* ]]
+    DEVAGENT_UNATTENDED="$m" run "$PLUGIN_ROOT/scripts/checklist-stuck.sh" --unattended-only "$ISSUE_DIR"
+    [ "$status" -eq 2 ] || { echo "no reason, marker '$m': $status" >&2; return 1; }
+    [[ "$output" == usage:* ]]
+  done
+  [ "$(DEVDOC="$ISSUE_DIR" _snap)" = "$before" ]
+}
+
+@test "#1339 --unattended-only leaves a STUCK that is already there" {
+  local before
+  printf 'the report\n' > "$BATS_TEST_TMPDIR/body"
+  run "$PLUGIN_ROOT/scripts/checklist-stuck.sh" --name review --kind watchdog --body-file "$BATS_TEST_TMPDIR/body" "$ISSUE_DIR" "first"
+  [ "$status" -eq 0 ]
+  before="$(DEVDOC="$ISSUE_DIR" _snap)"
+  DEVAGENT_UNATTENDED=1 run "$PLUGIN_ROOT/scripts/checklist-stuck.sh" --unattended-only --name quality "$ISSUE_DIR" "second"
+  [ "$status" -eq 0 ] || { echo "rc=$status $output" >&2; return 1; }
+  [[ "$output" == *"left as it is"*"$ISSUE_DIR/STUCK"* ]]
+  [ "$(DEVDOC="$ISSUE_DIR" _snap)" = "$before" ]
+  # Without the option a call still replaces it.
+  run "$PLUGIN_ROOT/scripts/checklist-stuck.sh" --name quality "$ISSUE_DIR" "second"
+  [ "$status" -eq 0 ]
+  grep -q '^Reason:      second' "$ISSUE_DIR/STUCK"
+}
+
+@test "#1339 --unattended-only writes a reason of several lines as one" {
+  DEVAGENT_UNATTENDED=1 run "$PLUGIN_ROOT/scripts/checklist-stuck.sh" --unattended-only --name prune "$ISSUE_DIR" $'fatal: no tree\nredraft.sh: refused'
+  [ "$status" -eq 0 ] || { echo "rc=$status $output" >&2; return 1; }
+  grep -q '^Reason:      fatal: no tree redraft.sh: refused' "$ISSUE_DIR/STUCK"
+  grep -q '  prune: STUCK: fatal: no tree redraft.sh: refused$' "$ISSUE_DIR/checklist.md"
+}
+
+@test "#1339 --unattended-only leaves an operator question alone" {
+  _toy
+  _question_stuck improve 5
+  cp "$D/STUCK" "$BATS_TEST_TMPDIR/before"
+  DEVAGENT_UNATTENDED=1 run "$PLUGIN_ROOT/scripts/checklist-stuck.sh" --unattended-only --name improve "$D" "why"
+  [ "$status" -eq 12 ]
+  cmp "$BATS_TEST_TMPDIR/before" "$D/STUCK"
+  grep -qE '^- \[~\]  5\. improve' "$CK"
+}
+
+@test "#1339 the command doc and the script usage name --unattended-only" {
+  local doc="$PLUGIN_ROOT/commands/checklist-stuck.md"
+  run "$PLUGIN_ROOT/scripts/checklist-stuck.sh"
+  [[ "$output" == *"[--unattended-only]"* ]]
+  grep -E '^argument-hint:' "$doc" | grep -qF -- '[--unattended-only]'
+  grep -E '^Run `bash' "$doc" | grep -qF -- '[--unattended-only]'
 }

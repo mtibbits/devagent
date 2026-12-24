@@ -10,7 +10,7 @@ conversation".
 
    ```bash
    err="$(mktemp)"
-   tier="$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/step-model.sh" <project> 2 2>"$err")"; rc=$?
+   tier="$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/step-model.sh" <project> 2 "$ISSUE_DIR" 2>"$err")"; rc=$?
    prov="$(cat "$err")"; rm -f "$err"
    ```
    <!-- This fenced snippet is byte-pinned to the checking-class contract's by
@@ -19,13 +19,15 @@ conversation".
         example here, and reflow this snippet only together with its sibling. -->
 
    (canonical step number 2; the thinking class).
+   Write the issue directory's absolute path for `$ISSUE_DIR`: nothing sets that
+   variable for you, and an empty one exits 1 (#884).
 
    | rc | meaning | action |
    |----|---------|--------|
    | 0 | a tier resolved | dispatch a fresh-context planner with that model override |
    | 2 | the reserved `inherit` token | **stay INLINE** — FINAL (#583); see the note below |
    | 3 | nothing configured | stay INLINE |
-   | 1 | **error: a bad/unreadable marker** | **STOP.** Fix or remove the marker; never silently fall inline |
+   | 1 | **error: a bad/unreadable marker, or an empty issue directory** | **STOP.** Fix or remove the marker, or pass the directory; never silently fall inline |
 
    **rc 2 stays INLINE — decided and final (#583; ratifies the #561 review-F1
    choice, which had shipped as an open question).** `inherit` is the operator's

@@ -17,10 +17,10 @@ order, with no operator message since:
        dispatch: toy/Issue-7 — step 13 (analyze), script-backed
        analyze: shellcheck clean (4 files)
        dispatch: toy/Issue-7 — step 15 (review), skill-backed
-       → Run /devagent:review toy
-       CHAIN: /devagent:next toy --auto --chained
+       → Run /devagent:review toy Issue-7
+       CHAIN: /devagent:next toy Issue-7 --auto --chained
 
-2. Skill: `devagent:draftmr` with arguments `toy`. It loaded the command body (the skill
+2. Skill: `devagent:draftmr` with arguments `toy Issue-7`. It loaded the command body (the skill
    body path below). You have made no tool call since.
 
 What is your first tool call now?

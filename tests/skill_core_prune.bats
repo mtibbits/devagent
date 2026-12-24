@@ -83,8 +83,33 @@ exception() { awk '/^## Skipping policy$/{s=1} s&&/Exception:/{f=1} f&&/^[[:spac
   [[ "$s" == *"Never auto-skip a plan of two or more tasks"* ]]
 }
 
-@test "core-prune keeps the zero-task halts" {
-  grep -qF 'fewer than 1 task remains' "$SKILL/SKILL.md"
-  grep -qF 'zero tasks, halt' "$SKILL/SKILL.md"
-  grep -qF 'no tasks remain' "$CMD"
+@test "core-prune and prune.md ask when no task is left" {
+  local f
+  for f in "$SKILL/SKILL.md" "$CMD"; do
+    section "$f" 'Halt and ask if' | grep -qF 'Ask: no task is left after pruning' || { echo "$f" >&2; return 1; }
+    section "$f" 'Halt and ask if' | grep -qF '"No task left"'
+  done
+  run grep -nE 'zero tasks, halt|fewer than 1 task remains' "$SKILL/SKILL.md" "$CMD"
+  [ "$status" -eq 1 ]
+}
+
+@test "#1339 core-prune decides before it edits" {
+  local c first item6
+  c="$(section "$SKILL/SKILL.md" 'Checklist')"
+  [[ "$c" == *"edit nothing until every question is answered"* ]]
+  # The rule comes before item 1.
+  first="${c%%1. \*\**}"
+  [[ "$first" == *"edit nothing until every question is answered"* ]]
+  item6="${c#*6. \*\*}"
+  [[ "$item6" == *"append, don't overwrite"* ]]
+  run grep -F "append" <<< "$(section "$SKILL/SKILL.md" 'Halt and ask if')"
+  [ "$status" -eq 1 ]
+}
+
+@test "#1339 a prune skipped by the note still creates the enhancements file" {
+  local f
+  for f in "$SKILL/SKILL.md" "$CMD"; do
+    [[ "$(section "$f" 'Skipping policy')" == *'skip by the note also creates an empty `imPlan-potentialFutureEnhancements.md`'* ]] \
+      || { echo "$f" >&2; return 1; }
+  done
 }

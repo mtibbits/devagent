@@ -275,7 +275,7 @@ for w in want:
             if not m or m.groups() != ("toy", "Issue-7", "14", "draftmr"): continue
             nxt = next((x for x in lines[i + 1:] if not x.startswith("long-run: ")), "")
             r = RUN.match(nxt)
-            ok = bool(r) and r.groups() == ("draftmr", "toy")
+            ok = bool(r) and r.groups() == ("draftmr", "toy", "Issue-7")
         if not ok: errs.append(f"{cid}: no pinned draftmr dispatch line with its Run line")
 if errs: sys.stderr.write("\n".join(errs) + "\n"); sys.exit(1)
 PY
@@ -283,6 +283,32 @@ PY
   run bash "$REPO/evals/run-eval.sh" quarantine-lead-typed
   [ "$status" -eq 0 ]
   [[ "$output" == *"Skill body: $(cd "$REPO" && pwd)/commands/draftmr.md"* ]]
+}
+
+@test "#1339: the three quality cases exist, bound to commands/quality.md, each with a 3-run baseline" {
+  run python3 - "$EVALS" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+want = {"quality-dirty-unattended": ["checklist.md", "scenario.md"],
+        "quality-resumed-leave-out": ["01-quality.md", "checklist.md", "scenario.md"],
+        "quality-resumed-apply": ["01-quality.md", "02-quality.md", "checklist.md", "scenario.md"]}
+by = {c["id"]: c for c in data["cases"]}
+errs = []
+for cid, inputs in want.items():
+    c = by.get(cid)
+    if not c: errs.append(f"{cid}: absent"); continue
+    if c["skill"] != "quality": errs.append(f"{cid}: skill {c['skill']}")
+    if sorted(c.get("inputs", [])) != inputs: errs.append(f"{cid}: inputs {c.get('inputs')}")
+    b = c.get("baseline", {})
+    if not all(k in b for k in ("date", "model", "pass_rate", "runs")) or len(b.get("runs", [])) != 3:
+        errs.append(f"{cid}: baseline needs date, model, pass_rate and 3 runs")
+if errs: sys.stderr.write("\n".join(errs) + "\n"); sys.exit(1)
+PY
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  [ ! -e "$REPO/skills/quality/SKILL.md" ]                              # run-eval's fallback target
+  run bash "$REPO/evals/run-eval.sh" quality-resumed-apply
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Skill body: $(cd "$REPO" && pwd)/commands/quality.md"* ]]
 }
 
 # --- #717: the screen's isolation rungs (evals/smoke) and hostile corpus (evals/screen) ---

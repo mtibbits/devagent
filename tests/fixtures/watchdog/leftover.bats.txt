@@ -1,0 +1,9 @@
+# #973: a test that forgets a background process. Copied to a .bats file and run
+# by real bats under libexec/long-run.sh (tests/long-run-contain.bats,
+# tests/watchdog-sweep.bats). FAMILY_DIR: where the PID goes; HOLD=1: the test
+# then waits, so the suite is still running when it is stopped.
+@test "leaves a process behind" {
+  sleep 120 > /dev/null 2>&1 3>&- < /dev/null &
+  echo "$!" > "$FAMILY_DIR/leaf.pid"
+  [ "${HOLD:-0}" = 0 ] || { : > "$FAMILY_DIR/up"; sleep 120 3>&-; }
+}

@@ -428,7 +428,7 @@ state_ctx_set_many "$project" "$issue_arg" \
 checklist_mark_by_name "$issue_dir/checklist.md" ship x
 log_append "$issue_dir" ship "MR $mr_url${NOTE:+ — $NOTE}"
 echo "$mr_url"
-checklist_print_next_hint "$issue_dir/checklist.md"
+checklist_print_next_hint "$issue_dir/checklist.md" "$project" "$issue_arg"
 _ship_devdoc_commit
 if [ -n "$interrupted" ]; then
     warn "interrupted, but $mr_url was opened and is recorded, so step $self_num (ship) is done; stopping here (#1064)"

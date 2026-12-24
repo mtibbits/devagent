@@ -457,7 +457,7 @@ _state() { _devagent_toml get "$HOME/.claude/devagent/state/$TEST_PROJECT.toml" 
     local ci pb rs
     ci="$(grep -n '^CI PENDING: ' <<<"$output" | cut -d: -f1)"
     pb="$(grep -n '^PHASE BREAK before step 20 (updatewbs)' <<<"$output" | cut -d: -f1)"
-    rs="$(grep -nxF "  Resume: run /clear, then /devagent:next $TEST_PROJECT --auto" <<<"$output" | cut -d: -f1)"
+    rs="$(grep -nxF "  Resume: run /clear, then /devagent:next $TEST_PROJECT Issue-1 --auto" <<<"$output" | cut -d: -f1)"
     [ -n "$ci" ] && [ -n "$pb" ] && [ -n "$rs" ]
     [ "$ci" -lt "$pb" ] && [ "$pb" -lt "$rs" ]
 }

@@ -36,6 +36,11 @@
 #   issue_resolve_or_exit <caller> <project> <devdoc> <tok> [<next>] [<domain>] [strict]
 #     issue_resolve; on a nonzero rc prints `<caller>: $IRES_ERR` on stderr and
 #     exits that rc.
+#   issue_scope_words <project> <id>
+#     IRES_SCOPE: `<project> <id>`, the words a printed command carries so that
+#     it still names this issue when it runs (#884). `<project>` alone when no
+#     command would read <id> back as an issue (class other: some legacy dirs),
+#     where a printed id would be taken as a note or refused. rc 0.
 #
 # Plain assignments only at source time (bash 3.2-safe).
 
@@ -45,7 +50,7 @@ _IRES_LIB_DIR="${BASH_SOURCE[0]%/*}"
 # (tests/quarantine-entry.bats holds it equal to the scripts, both directions).
 # shellcheck disable=SC2034  # read by the census
 ISSUE_RESOLVE_POINTS=(quarantine-check resume switch branch commit analyze comments
-  mergemr mergetoall cleanup ship park revise catchup history depends milestones)
+  mergemr mergetoall cleanup ship park revise catchup history depends milestones next)
 
 _ires_need() {
   if ! declare -F issue_source_take_flag >/dev/null || ! declare -F issue_source_default >/dev/null; then
@@ -263,6 +268,12 @@ issue_resolve() {
     IRES_ERR="'$tok' names no issue for $project (tried: $_IRES_JOINED)"
   fi
   return "$code"
+}
+
+# shellcheck disable=SC2034  # setter global, read by the callers
+issue_scope_words() {
+  IRES_SCOPE="$1"
+  if issue_token_class "$1" "${2-}" && [ "$IRES_CLASS" = full ]; then IRES_SCOPE="$1 $2"; fi
 }
 
 issue_resolve_or_exit() {

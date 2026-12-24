@@ -252,4 +252,4 @@ if [ -n "$interrupted" ]; then
     warn "interrupted, but $branch is already squashed into $all_prs ($push_status), so step $self_num (mergetoall) is done; stopping here (#1064)"
     exit 130
 fi
-checklist_print_next_hint "$issue_dir/checklist.md"
+checklist_print_next_hint "$issue_dir/checklist.md" "$project" "$issue_arg"

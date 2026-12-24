@@ -70,7 +70,7 @@ none)
     state_ctx_set_many "$project" "$issue_arg" str last_step "$self_num" str last_step_name "analyze"
     checklist_mark_by_name "$issue_dir/checklist.md" analyze -
     log_append "$issue_dir" analyze "skipped: analyze = \"none\" for project '$project' — no analyzer family applies${NOTE:+ — $NOTE}"
-    checklist_print_next_hint "$issue_dir/checklist.md"
+    checklist_print_next_hint "$issue_dir/checklist.md" "$project" "$issue_arg"
     exit 0
     ;;
 *)
@@ -81,4 +81,4 @@ esac
 state_ctx_set_many "$project" "$issue_arg" str last_step "$self_num" str last_step_name "analyze"
 checklist_mark_by_name "$issue_dir/checklist.md" analyze x
 log_append "$issue_dir" analyze "${log_line}${NOTE:+ — $NOTE}"
-checklist_print_next_hint "$issue_dir/checklist.md"
+checklist_print_next_hint "$issue_dir/checklist.md" "$project" "$issue_arg"

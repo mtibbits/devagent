@@ -19,10 +19,11 @@
 # default resolves identically for every step.
 # Read-only. Used by checking-class skills (improve 5, review 15, redmr 16,
 # preship 17) to resolve the subagent dispatch model override.
-# issue-dir (#291): when omitted or empty, derived from state (issue_dir) so a
-# per-issue .devagent-step-models marker is honored without changing the skill
-# contracts — but only while active_issue is non-empty (cleanup clears
-# active_issue and not issue_dir; a finished issue's marker must not leak).
+# issue-dir (#291): an empty argument is an error (#884: a caller's unset
+# $ISSUE_DIR must not read the active issue). When omitted, derived from state so
+# a per-issue .devagent-step-models marker is honored — but only while
+# active_issue is non-empty (cleanup clears active_issue and not issue_dir; a
+# finished issue's marker must not leak).
 # An explicit third arg bypasses state (tests/tools).
 set -euo pipefail
 DEVAGENT_ROOT="${DEVAGENT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
@@ -35,6 +36,9 @@ DEVAGENT_ROOT="${DEVAGENT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 project="${1:?usage: step-model.sh <project> <step-num> [issue-dir]}"
 step="${2:?usage: step-model.sh <project> <step-num> [issue-dir]}"
 issue_dir="${3:-}"
+if [[ $# -ge 3 && -z "$issue_dir" ]]; then
+  die "the issue-dir argument is empty — pass the issue's directory, or leave the argument out to use the active issue (#884)"
+fi
 if [[ -n "$issue_dir" ]]; then
 quarantine_guard_dir "step-model" "$issue_dir"
 else

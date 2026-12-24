@@ -170,7 +170,7 @@ active_context_project() {
   return 1
 }
 
-# active_guard_scope <label>
+# active_guard_scope <label> [<issue>]
 # #572. Refuse a PROTECTED action when the scope was NOT asserted by THIS
 # invocation and $PWD demonstrably belongs to a DIFFERENT configured project.
 # Reads ACTIVE_RESOLVED_PROJECT / ACTIVE_RESOLVED_FROM from the CALLING shell,
@@ -191,6 +191,8 @@ active_context_project() {
 #                          CONTRACT, not diagnostics: it is the only artifact
 #                          the undecidable branch produces. The
 #                          enumeration-failed sub-case (rc 2) names that cause.
+# <issue> is the issue the caller was given (#884): the message names it. Without
+# it the message names the slot's. It never changes the decision.
 #
 # Ships default-ON. Per-call opt-out: DEVAGENT_SCOPE_GUARD_OVERRIDE=1 — the
 # shape hooks/active-pointer-guard.sh uses (DEVAGENT_ACTIVE_POINTER_GUARD_OVERRIDE).
@@ -241,7 +243,8 @@ active_guard_scope() {
   fi
 
   local ctx="" ctx_rc=0 res_issue="" ctx_issue="" cause
-  res_issue="$(state_get "$project" active_issue 2>/dev/null || true)"
+  res_issue="${2:-}"
+  [ -n "$res_issue" ] || res_issue="$(state_get "$project" active_issue 2>/dev/null || true)"
   case "$res_issue" in null|'""') res_issue="" ;; esac
 
   ctx="$(active_context_project)" || ctx_rc=$?
@@ -352,6 +355,17 @@ active_resolve_issue_src() {
   active_resolve_issue_try "$1" "${2:-}" || rc=$?
   [ -z "$ACTIVE_ISSUE_RESOLVE_ERR" ] || die "$ACTIVE_ISSUE_RESOLVE_ERR"
   return "$rc"
+}
+
+# active_session_issue <project>: SETTER-GLOBAL SESSION_ISSUE, the issue a
+# command given none acts on (the pin, else the slot; empty when neither, with
+# no devdoc scan). The resolver's own globals stay local to this function.
+active_session_issue() {
+  # shellcheck disable=SC2034  # FROM and ERR are written by the resolver
+  local ACTIVE_RESOLVED_ISSUE ACTIVE_ISSUE_RESOLVED_FROM ACTIVE_ISSUE_RESOLVE_ERR
+  active_resolve_issue_try "$1" "" noscan || true
+  # shellcheck disable=SC2034  # consumed by callers, not here
+  SESSION_ISSUE="$ACTIVE_RESOLVED_ISSUE"
 }
 
 # active_resolve_issue <project> [arg]

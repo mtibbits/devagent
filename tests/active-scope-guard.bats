@@ -94,6 +94,14 @@ _src() { echo ". '$LIB/paths.sh'; . '$LIB/io.sh'; . '$LIB/config.sh'; . '$LIB/st
   [[ "$output" == *"Issue-9"* ]]   # its issue, when state names one
 }
 
+@test "guard: the UNDETERMINED warning names the issue it was given, not the slot's (#884)" {
+  run bash -c "cd '$DEVAGENT_TMP'; $(_src); active_resolve_project_try ''; active_guard_scope demo Issue-5"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"WARNING"* ]]
+  [[ "$output" == *"projB/Issue-5"* ]]
+  [[ "$output" != *"Issue-9"* ]]
+}
+
 @test "guard: the UNDETERMINED warning names the ENV source when the pin resolved it (#572 Q2)" {
   run bash -c "cd '$DEVAGENT_TMP'; export DEVAGENT_ACTIVE_PROJECT=projB; $(_src); active_resolve_project_try ''; active_guard_scope demo"
   [ "$status" -eq 0 ]
