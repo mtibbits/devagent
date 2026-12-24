@@ -431,3 +431,20 @@ _before() {
 @test "#1315 review.md 5a names R6's subject call and held check" {
   _in 'review.md 5a' "$(_item "$REV" '5a. ' '6. ')" "takes the subject again before a re-dispatch" 'makes the held check after an adoption'
 }
+
+@test "spec 5.2 describes the subject file, the held check and the retire entry (#1315)" {
+  _has "$R/docs/specs/2026-05-19-devagent-plugin-design.md" '`--dispatching <step>`' '`--held <step>`' '`analysis/<step>.run<n>.subject`' \
+    '`held=same`' '`held=none`' '`held=retired`' \
+    'run <n> retired, not recorded: the tree moved after its checker was dispatched (subject <old>, now <new>)' \
+    '`record` does not repeat the check' "improve's loop has no such check"
+}
+
+@test "the changelog has this issue's entry (#1315)" {
+  local cl e t
+  cl="$(changelog_text "$R")"
+  e="$(grep -E '^- \*\*Fixed: .*\(#1315\)\.\*\* ' <<< "$cl")"
+  [ "$(grep -c '' <<< "$e")" -eq 1 ]
+  for t in 'waits for an answer' 'while its checker runs' 'the same question can come again' 'empty commit' 'checklist-round.sh record'; do
+    grep -qF -- "$t" <<< "$e" || { echo "entry lacks: $t" >&2; return 1; }
+  done
+}

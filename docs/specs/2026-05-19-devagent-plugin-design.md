@@ -199,7 +199,7 @@ devAgent/
 │   │   wbs-estimate.sh (#754; lib/wbs-estimate.py) — the step-7 copy onto the WBS leaf (§13.8), ...
 │   ├── analyze-static.sh    # wraps existing static_analysis_diff.py
 │   ├── analyze-sanitizers.sh
-│   ├── redraft.sh           # #929: improve's re-draft, --save, --saved, --adopt; --save-replaced, --blob, each with --file (§5.2)
+│   ├── redraft.sh           # #929: improve's re-draft, --save, --saved, --adopt; --save-replaced, --blob, each with --file; #1315: --dispatching, --held (§5.2)
 │   ├── review-wave.sh       # #669: review and redmr as one wave: mode, next, wait, pass, reopen (§5.2)
 │   └── checklist-{init,advance,mark,log,round,stuck,unstuck}.sh
 ├── templates/               # plugin-shipped default artifacts
@@ -1477,7 +1477,25 @@ previous run's head is still on the branch; `--retire <step>` moves an
 adopted, never-recorded report of the step's next run to
 `analysis/rejected/` when an at-once hold is answered with an abort, so the
 start after the rework dispatches a fresh run of the reworked code (a full run,
-or a re-check of the last recorded run when one is recorded). `--save-replaced`
+or a re-check of the last recorded run when one is recorded). Two modes tie a
+review or redmr report to the tree its checker read (#1315). `--dispatching <step>`
+runs just before a checker is dispatched and writes the round subject of the
+recorded tree to `analysis/<step>.run<n>.subject`; `--adopt … pass` refuses a
+review or redmr report whose run has no such file. `--held <step>` runs before the
+step acts on an adopted report that is not recorded, and compares that subject
+with the tree now: `held=same`; `held=none` (no file: the report was adopted
+before #1315); or `held=retired`, when the tree moved. Then it has logged, under
+the step's name,
+
+    - <YYYY-MM-DD HH:MM>  <step>: run <n> retired, not recorded: the tree moved after its checker was dispatched (subject <old>, now <new>)
+
+and moved to `analysis/rejected/` the step's question about the report (open, or
+answered and not acted on), the report and the subject file, in that order, so a
+stopped retire is finished by the next call; the step then dispatches a fresh
+run. An empty commit, or one that changes only the devdoc, keeps the subject.
+`--retire` moves the subject file with its report. `record` does not repeat the check, so
+a round recorded by hand is not covered, and improve's loop has no such check.
+`--save-replaced`
 and `--blob` (#1339) serve draft's question about an existing plan, whatever step
 is current: the first copies the plan to `analysis/<date>-imPlan-replaced.md` (or
 the first free `-replaced-2.md`, `-3`; a byte-identical copy is reused) and prints
@@ -1620,7 +1638,8 @@ hold), counted against redmr's allowance; at the allowance it answers
 report with `pass --skip`. `reopen`
 marks review pending, clears the step pointer as the re-draft does, and logs
 its reason; review's own rounds after a pass run there. A round entry's head
-is the head at `record`, not at dispatch (#1315, open).
+is the head at `record`; the held check (#1315) makes sure that its tree is the
+one the checker was dispatched at.
 
 ### 5.3 STUCK file
 
