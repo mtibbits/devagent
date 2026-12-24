@@ -10,6 +10,7 @@
 #                    option names accept the call from the resumed step
 # shellcheck shell=bash
 # shellcheck disable=SC2016,SC2034,SC2154  # literal backticks; read by the loading file; set by bats `run`
+. "$(dirname "${BASH_SOURCE[0]}")/hermetic-env.bash"   # idempotent (#322, #338)
 
 R="$PLUGIN_ROOT"
 S="$R/scripts"
