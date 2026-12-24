@@ -207,8 +207,8 @@ while not os.path.exists(sys.argv[1]): time.sleep(0.1)'
   distro Broken fail
   run --separate-stderr unatt --merge -- bash -c 'exit 7'
   [ "$status" -eq 7 ]
-  [[ "$stderr" == "long-run: warning: the WSL part of run "*" is not cleared; its registry entry is kept" ]] || { echo "$stderr" >&2; false; }
-  log_shows "WSL part: scan failed in Broken"
+  [[ "$stderr" == "long-run: warning: the WSL part of run "*" is not cleared; its registry entry is kept, and its log says why" ]] || { echo "$stderr" >&2; false; }
+  log_shows "WSL part: scan failed in Broken (it needs python3 and timeout there; watchdog_wsl_exclude leaves a distro out)"
   log_shows "left behind: the entry is kept (exit 4)"
   have 'run.*'
   run ! have 'left.*'
@@ -220,7 +220,7 @@ while not os.path.exists(sys.argv[1]): time.sleep(0.1)'
   # shellcheck disable=SC2016
   run --separate-stderr unatt --merge -- bash -c 'for f in "$1"/run.*; do echo v2 > "$f"; done' _ "$SD"
   [ "$status" -eq 0 ]
-  [[ "$stderr" == *"is not cleared; its registry entry is kept" ]] || { echo "$stderr" >&2; false; }
+  [[ "$stderr" == *"is not cleared; its registry entry is kept, and its log says why" ]] || { echo "$stderr" >&2; false; }
   log_shows "WSL part: the sweeper failed (exit 5)"
   have 'run.*'
 }
@@ -233,6 +233,18 @@ while not os.path.exists(sys.argv[1]): time.sleep(0.1)'
   [[ "$output" == *$'\nwsl=absent\n'* ]] || { echo "$output" >&2; false; }
   [ -z "$stderr" ]
   [ ! -e "$STUB/calls.log" ]
+  clean
+}
+
+@test "old bash: with no EPOCHREALTIME (before 5.0) the run is registered, ends with the command's code, and its Windows process is not recorded" {
+  distro Ubuntu gone
+  echo 'unset EPOCHREALTIME' > "$TMP/old.sh"
+  BASH_ENV="$TMP/old.sh" run --separate-stderr unatt --merge -- bash -c 'sleep 2; echo late; exit 7'
+  [ "$status" -eq 7 ] || { echo "$status $stderr" >&2; false; }
+  [ "$output" = late ]
+  [ -z "$stderr" ]
+  log_shows "the command's Windows process was not recorded"
+  asked "-d Ubuntu -u root"
   clean
 }
 

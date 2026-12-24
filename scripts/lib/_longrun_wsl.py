@@ -456,7 +456,8 @@ def text_of(note: str) -> str:
         "list-unparseable": "the listing could not be read",
         "bad-name": "a listed name is not a distro name",
         "exclude-unreadable": "the exclusion list could not be read",
-        "failed": "scan failed in " + value,
+        "failed": "scan failed in " + value
+        + " (it needs python3 and timeout there; watchdog_wsl_exclude leaves a distro out)",
         "late": value + " was not reached in time",
         "noroot": "scan ran without root in " + value,
     }.get(key, "")

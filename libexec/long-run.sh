@@ -744,6 +744,8 @@ lr_pid_watch() {
   local bound=10000 pid="" was="" now="" last="" t begin since=0
   [[ "${DEVAGENT_RUNS_TEST_SEAMS:-}" != 1 || ! "${DEVAGENT_RUNS_PID_WAIT_MS:-}" =~ ^[0-9]{1,6}$ ]] ||
     bound="$DEVAGENT_RUNS_PID_WAIT_MS"
+  # Before bash 5.0 there is no such clock, and a PID without its time is no identity.
+  if [[ -z "${EPOCHREALTIME:-}" ]]; then unrecorded=1; return 0; fi
   begin="${EPOCHREALTIME/[.,]/}"
   while [[ -e "/proc/$sub" ]]; do
     if [[ -z "$pid" ]]; then
@@ -794,7 +796,7 @@ lr_registered() {
   [[ "$hrc" != [03] ]] || return 0
   [[ "$hrc" == 4 ]] || lr_log "WSL part: the sweeper failed (exit ${hrc})"
   lr_log "left behind: the entry is kept (exit ${hrc})"
-  lr_warn "the WSL part of run ${run} is not cleared; its registry entry is kept"
+  lr_warn "the WSL part of run ${run} is not cleared; its registry entry is kept, and its log says why"
 }
 
 lr_contain_decide

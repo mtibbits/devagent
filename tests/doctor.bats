@@ -694,7 +694,7 @@ seed_wrapped_run() {
   export DEVAGENT_RUNS_WSL_STUB="$PLUGIN_ROOT/tests/fixtures/watchdog/wsl_stub.py"
   printf 'Ubuntu\n' > "$stub/list.bin"
   run "$PLUGIN_ROOT/scripts/doctor.sh" volk
-  [[ "$output" == *"wrapped run left by session $id"*"volk Issue-7 run 1700000000-42: its command's process is not recorded, log -; "*"(a Git Bash run: its WSL part is swept by fire or by the session's next wrapped command)"* ]] ||
+  [[ "$output" == *"wrapped run left by session $id"*"volk Issue-7 run 1700000000-42: its command's process is not recorded, log -; "*"(a Git Bash run: its WSL part is swept by fire or by the session's next wrapped command; if a distro cannot be scanned, list it in watchdog_wsl_exclude)"* ]] ||
     { echo "$output" >&2; false; }
   [[ "$output" != *secret-looking* ]]
   [ -e "$d/run.1700000000-42" ]

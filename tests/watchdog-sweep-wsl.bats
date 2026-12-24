@@ -176,7 +176,7 @@ while time.time() < end and not os.path.exists(sys.argv[4]):
   FENV+=(DEVAGENT_RUNS_WSL_BOUND_MS=5000)
   _fire
   is 4
-  stuck_has "- WSL part survived: $WHO; scan failed in Ubuntu; Debian was not reached in time"
+  stuck_has "- WSL part survived: $WHO; scan failed in Ubuntu (it needs python3 and timeout there; watchdog_wsl_exclude leaves a distro out); Debian was not reached in time"
   detail_has "wsl 0 killed, 0 gone, 1 survived, out of time"
   [ -e "$WDD/run.$RUN" ]
 }

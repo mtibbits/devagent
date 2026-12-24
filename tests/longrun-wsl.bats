@@ -100,7 +100,7 @@ carrier() {
   [ "$status" -eq 4 ]
   [ -e "$E" ]
   asked "-d Ubuntu -u root"
-  grep -qx 'note scan failed in Ubuntu' "$SD/left.$RUN"
+  grep -qx 'note scan failed in Ubuntu (it needs python3 and timeout there; watchdog_wsl_exclude leaves a distro out)' "$SD/left.$RUN"
 }
 
 @test "running: a scan that fails in one of two distros is a survivor; the other distro's carrier is ended" {
@@ -111,7 +111,7 @@ carrier() {
   [ "$status" -eq 4 ] || { echo "$status $output" >&2; false; }
   [ -e "$E" ]
   grep -q '^ended Ubuntu:[0-9]* ' "$SD/left.$RUN"
-  grep -qx 'note scan failed in Broken' "$SD/left.$RUN"
+  grep -qx 'note scan failed in Broken (it needs python3 and timeout there; watchdog_wsl_exclude leaves a distro out)' "$SD/left.$RUN"
   if runs_linux; then ended child run; fi
 }
 

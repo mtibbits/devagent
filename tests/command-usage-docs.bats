@@ -205,7 +205,7 @@ _fire_codes() {
   done
   # the cost rule: a scan at every exit, and what it was held to
   [[ "$part" == *'1.5 s'* && "$part" == *'2.5 s'* && "$part" == *'no scan is put off'* ]]
-  for limit in 'native Windows processes' 'watchdog_wsl_exclude' '`python3`' 'Docker Desktop' 'not measured' '14 days' 'execs again'; do
+  for limit in 'native Windows processes' 'watchdog_wsl_exclude' '`python3`' 'Docker Desktop' 'not measured' '14 days' 'execs again' 'sets `WSLENV` itself' '`wt.exe`' 'scheduled task' 'plain name'; do
     [[ "$part" == *"$limit"* ]] || { echo "no limit: $limit" >&2; return 1; }
   done
   # STUCK's block opens as watchdog.sh prints it

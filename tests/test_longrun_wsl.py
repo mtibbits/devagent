@@ -383,7 +383,7 @@ def test_exit_with_a_survivor_keeps_the_entry_and_says_why(core, wsl, use, make,
     use(b"Ubuntu\n", ubuntu=lambda _t, _r: (1, b""))
     assert verb(core, capfdbinary, "exit", e.path, "--now", "normal", *CONFIG)[0] == 4
     assert files(e) == ["left." + e.run, "run." + e.run, "wsl." + e.run]
-    assert Path(e.path).with_name("left." + e.run).read_bytes() == b"note scan failed in Ubuntu\n"
+    assert Path(e.path).with_name("left." + e.run).read_bytes() == b"note scan failed in Ubuntu (it needs python3 and timeout there; watchdog_wsl_exclude leaves a distro out)\n"
 
 
 def test_exit_fast_keeps_the_entry_while_its_command_may_live(core, wsl, use, make, capfdbinary, monkeypatch):

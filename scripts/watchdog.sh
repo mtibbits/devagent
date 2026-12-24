@@ -690,7 +690,7 @@ _fire_wsl_note() {
     list-timeout)       WP_NOTE="the listing timed out" ;;
     list-unparseable)   WP_NOTE="the listing could not be read" ;;
     bad-name)           WP_NOTE="a listed name is not a distro name" ;;
-    failed=*)           WP_NOTE="scan failed in $v" ;;
+    failed=*)           WP_NOTE="scan failed in $v (it needs python3 and timeout there; watchdog_wsl_exclude leaves a distro out)" ;;
     noroot=*)           WP_NOTE="scan ran without root in $v" ;;
     late=*)             WP_NOTE="$v was not reached in time" ;;
     excluded=*)         WP_NOTE="$v excluded, not scanned" ;;

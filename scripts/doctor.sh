@@ -893,7 +893,7 @@ check_wrapped_runs() {
     case "$kind" in
       gone|gone-gitbash)
         more=""
-        [[ "$kind" == gone ]] || more=" (a Git Bash run: its WSL part is swept by fire or by the session's next wrapped command)"
+        [[ "$kind" == gone ]] || more=" (a Git Bash run: its WSL part is swept by fire or by the session's next wrapped command; if a distro cannot be scanned, list it in watchdog_wsl_exclude)"
         # list gives a PID only while it is still that very process
         case "$d" in
           -) d="its command has ended" ;;

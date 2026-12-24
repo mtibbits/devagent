@@ -1936,7 +1936,7 @@ On a Git Bash host this block comes in place of `Swept runs:` (#974):
 
 ```
 WSL parts:   <n>: <k> killed, <g> already gone, <s> survived
-- WSL part <killed|already gone|survived>: wrapper pid <pid> start <start>, command pid <pid> start <start> cmd <command>[; still running <distro>:<pid>[,...]][; <note>]...
+- WSL part <killed|already gone|survived>: wrapper pid <pid> start <start>, command pid <pid> start <start> cmd <command>[; still running <distro>:<pid>[,...]][; its Windows process is still running and is not swept][; its wrapper is still running][; <note>]...
   - <distro>:<pid> start <start> <name> <ended|survived>          (at most 10 to a run)
 ```
 
@@ -3252,7 +3252,10 @@ command's own one still runs. Tests: `tests/long-run-gitbash.bats`,
 
 - *How the token gets there.* The wrapper adds `DEVAGENT_RUN_TOKEN` to `WSLENV`, which
   hands it to whatever the command starts through `wsl.exe` or a distro's own launcher
-  (`ubuntu2204.exe run`). The command's stdin, bytes, exit code and signal defaults
+  (`ubuntu2204.exe run`). An existing `WSLENV` is kept, and the
+  name is listed once however many wrappers nest, as the plain name: an entry with flags
+  is replaced, since `/p` would translate the token as a path and `/w` keep it out of
+  WSL. The command's stdin, bytes, exit code and signal defaults
   stay its own. It is not put in a session of its own.
 - *The entry* is written whole, once, and never changed. It has the lines above, with
   these in place of `boot`, `run_pid` and `run_start`:
@@ -3303,7 +3306,8 @@ command's own one still runs. Tests: `tests/long-run-gitbash.bats`,
   That rule rests on a ceiling, for an idle host with one running distro and medians of
   ten: 1.5 s from the command's end to the wrapper's, and 2.5 s in all. A prototype took
   0.8 s and 1.4 s, and 0.7 s and 1.3 s with no distro running (2026-12-24). Attended
-  runs and unregistered ones pay nothing.
+  runs pay nothing; one with no project or issue pays only for the sweep of killed
+  wrappers' runs, when there are any.
 
 What Claude Code does to a running command under Git Bash, measured on Windows 11 with
 WSL 3.0.5.0, 2026-12-24, once each unless a count is given:
@@ -3319,12 +3323,18 @@ WSL 3.0.5.0, 2026-12-24, once each unless a count is given:
 Not reached in WSL, besides the Linux limits above:
 
 - a distro without `python3` (3.8 or later) or `timeout`: each scan of it fails, so the
-  run counts as survived until the distro stops or is listed in `watchdog_wsl_exclude`;
+  run counts as survived until the distro stops or is listed in `watchdog_wsl_exclude`.
+  Each such run keeps its entry, and the next ones scan for it again;
 - anything in an excluded distro;
+- what a run starts after it sets `WSLENV` itself without the token's name: those processes list no
+  token, and the part then reads already gone;
+- what it starts through `wt.exe` or a scheduled task, which do not inherit its
+  environment (not measured);
 - what a native Windows process of the run starts in WSL after the last sweep;
-- the command's own Windows process, when it execs again more than about a second after
-  it started: the process recorded is then the earlier one, and `fire` can remove the entry
-  while the later one runs;
+- the command's own Windows process, when bash is older than 5.0, when TERM, HUP or INT
+  comes in the run's first second or so, or when it execs again more than about a second after
+  it started: no process, or the earlier one, is then recorded, and the entry can be
+  removed while the command runs on;
 - a process whose entry's directory was removed after 14 days: that clean-up looks at
   the Windows processes only and never calls `wsl.exe`.
 
