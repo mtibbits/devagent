@@ -558,7 +558,14 @@ lr_left_notes() {
 # lr_reaped <exit code> — the sweeper did its work, whatever it found.
 lr_reaped() { [[ "$1" == [034] ]]; }
 
-spawned=0 sub="" helper=""
+spawned=0 sub="" helper="" helper_start=""
+
+# lr_tell_helper <signal> — signal the helper if it is still that very process.
+# It can end long before the pipeline does, and bash reaps it at once, so its
+# PID may be another process's by now.
+lr_tell_helper() {
+  ! runs_live "$helper" "$helper_start" || kill "-$1" "$helper" 2>/dev/null || true
+}
 
 # lr_on_signal <128+n> — told to stop: end the run's processes, then exit. The
 # helper is always told TERM, whichever signal came: it may still be starting,
@@ -574,7 +581,7 @@ lr_on_signal() {
     exit "$code"
   fi
   if [[ -n "$helper" ]]; then
-    kill -TERM "$helper" 2>/dev/null || true
+    lr_tell_helper TERM
     hrc=0
     wait "$helper" 2>/dev/null || hrc=$?
   fi
@@ -602,6 +609,7 @@ lr_on_signal() {
 # command's process end even while a leftover still holds the pipes.
 lr_contained() {
   local hrc=0
+  local -a pipeline=(--now normal)     # it has already ended
   trap 'lr_on_signal 143' TERM
   trap 'lr_on_signal 129' HUP
   trap 'lr_on_signal 130' INT
@@ -615,15 +623,21 @@ lr_contained() {
   sub=$!
   # exec: $! is the helper itself. USR1 is ignored before the fork, not in the
   # job, or an early one kills it; its own handler takes a later one.
-  runs_sweep_argv watch "$entry"
+  ! runs_proc_start "$sub" || pipeline=(--pipeline "${sub}:${RUNS_START}")
+  runs_sweep_argv watch "$entry" "${pipeline[@]}"
   trap '' USR1
   ( exec "${RUNS_ARGV[@]}" ) </dev/null >/dev/null 2>&1 &
-  helper=$!
+  # helper is set last: a trap that sees it needs its start time too.
+  if runs_proc_start "$!"; then helper_start="$RUNS_START" helper=$!; fi
   trap - USR1
   rc=0
   wait "$sub" || rc=$?
-  kill -USR1 "$helper" 2>/dev/null || true
-  wait "$helper" 2>/dev/null || hrc=$?
+  if [[ -n "$helper" ]]; then
+    lr_tell_helper USR1
+    wait "$helper" 2>/dev/null || hrc=$?
+  else
+    hrc=1
+  fi
   if ! lr_reaped "$hrc"; then
     hrc=0
     runs_sweep watch "$entry" --now normal >/dev/null 2>&1 </dev/null || hrc=$?

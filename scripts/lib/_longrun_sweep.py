@@ -25,13 +25,17 @@ AND a valid entry names that token. A PID alone never is. Start time and token
 are read again just before each signal. The sweeper never signals itself or one
 of its ancestors.
 
-    _longrun_sweep.py watch <entry> [--now normal|fast] [opts]
+    _longrun_sweep.py watch <entry> [--now normal|fast]
+                            [--pipeline <pid>:<start>] [opts]
     _longrun_sweep.py start <session-dir> <id> [--carried <token>]... [opts]
     _longrun_sweep.py list <watchdog-root>
     _longrun_sweep.py prunable <session-dir>...
     _longrun_sweep.py fire <session-dir> <id> <project> <issue> [opts]
     opts: --grace-ms <n> --bound-ms <n> --fast-grace-ms <n> --fast-bound-ms <n>
           --test-kill-fails
+
+watch waits for the run's process to end. --pipeline names the wrapper's job
+around it: when that has ended, no process is still to be registered.
 
 watch exits 0 (nothing was left), 3 (all of it ended), 4 (something survived)
 or 5 (the run never registered its process; the entry stays). Every verb exits
@@ -474,6 +478,8 @@ def verb_watch(args: list, opts: dict) -> int:
         ended = opts["now"] == "normal"
     orphan_at = None
     while True:
+        # Looked at before the entry: once it has ended, nothing is appended.
+        over = opts["pipeline"] is not None and not is_live(*opts["pipeline"])
         try:
             entry = parse_entry(path)
         except FileNotFoundError:
@@ -490,6 +496,9 @@ def verb_watch(args: list, opts: dict) -> int:
             if clock.end_at is not None and not clock.fast:
                 break                  # USR1: the pipeline ended, no process will come
             if ended:
+                break
+            if over:
+                clock.request("normal")
                 break
             if clock.end_at is not None and clock.over():
                 return 5
@@ -620,7 +629,7 @@ MS_OPTS = {"--grace-ms": "grace", "--bound-ms": "bound",
 
 def main(argv: list) -> int:
     opts = {"grace": 2000, "bound": 6000, "fast_grace": 250, "fast_bound": 700,
-            "kill_fails": False, "now": None, "carried": []}
+            "kill_fails": False, "now": None, "pipeline": None, "carried": []}
     if not argv or argv[0] not in VERBS:
         raise Usage("a verb: " + ", ".join(VERBS))
     args: list = []
@@ -629,7 +638,7 @@ def main(argv: list) -> int:
         word = rest.pop(0)
         if word == "--test-kill-fails":
             opts["kill_fails"] = True
-        elif word in MS_OPTS or word in ("--now", "--carried"):
+        elif word in MS_OPTS or word in ("--now", "--pipeline", "--carried"):
             if not rest:
                 raise Usage(word + " needs a value")
             value = rest.pop(0)
@@ -641,6 +650,10 @@ def main(argv: list) -> int:
                 if value not in ("normal", "fast"):
                     raise Usage("--now takes normal or fast")
                 opts["now"] = value
+            elif word == "--pipeline":
+                if not re.fullmatch(r"[0-9]{1,10}:[0-9]{1,20}", value):
+                    raise Usage("--pipeline takes <pid>:<start>")
+                opts["pipeline"] = tuple(int(n) for n in value.split(":"))
             else:
                 if not TOKEN_RE.fullmatch(value):
                     raise Usage("--carried takes a token")

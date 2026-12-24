@@ -532,3 +532,58 @@ wrapped_bats() {
   [ "$(wc -l < "$TMP/calls")" -eq 1 ]
   no_entry
 }
+
+# Exported to the wrapper: note each signal bash sends, and whether its target exists.
+kill() {
+  local state=gone
+  [[ ! -e "/proc/${*: -1}" ]] || state=there
+  [[ -z "${KILLS:-}" ]] || printf '%s %s\n' "$state" "$*" >> "$KILLS"
+  builtin kill "$@"
+}
+
+no_helper() { ! pgrep -P "$BG_PID" -f '_longrun_sweep[.]py' >/dev/null; }
+
+@test "helper: once it has exited, neither the run's end nor a TERM signals its old PID" {
+  local how
+  export -f kill
+  # Control: the noting works, and a helper that is still there is told.
+  shim '[[ " $* " == *" --now "* ]] || sleep 1'
+  catt "KILLS=$TMP/control" "PATH=$SHIM:$PATH" bash "$L" --merge -- true
+  grep -q '^there -USR1 ' "$TMP/control"
+  for how in end TERM; do
+    rm -f "$F/holder.pid"
+    # The holder lists no token, so the helper ends and leaves it with the pipe.
+    # shellcheck disable=SC2016
+    bg "KILLS=$TMP/kills.$how" bash "$L" --merge -- \
+      bash -c 'env -i "$2" 300 & echo "$!" > "$1/holder.pid"' _ "$F" "$(type -P sleep)"
+    wait_for test -s "$F/holder.pid"
+    wait_for no_entry
+    wait_for no_helper
+    running "$BG_PID"
+    if [ "$how" = end ]; then
+      builtin kill -KILL "$(cat "$F/holder.pid")"
+      bg_rc
+      [ "$RC" -eq 0 ]
+    else
+      builtin kill -TERM "$BG_PID"
+      bg_rc
+      [ "$RC" -eq 143 ]
+      builtin kill -KILL "$(cat "$F/holder.pid")"
+    fi
+    run ! grep '^gone' "$TMP/kills.$how"
+  done
+}
+
+@test "helper: a short run whose process could not be added to its entry still returns" {
+  # USR1 is lost while the helper is starting, so only the pipeline's end can tell it.
+  shim '[[ " $* " == *" --now "* ]] || sleep 1'
+  # shellcheck disable=SC2016
+  printf '#!/usr/bin/env bash\n%q "$@" || exit\n[[ "${*: -1}" != */run.* ]] || chmod 0400 "${*: -1}"\n' "$(type -P mv)" > "$SHIM/mv"
+  chmod +x "$SHIM/mv"
+  # shellcheck disable=SC2016
+  run --separate-stderr catt "PATH=$SHIM:$PATH" timeout -k 5 60 bash "$L" --merge -- \
+    bash -c 'grep -c "^run_pid=" "$1"/run.* || true' _ "$SD"
+  [ "$status" -eq 0 ]
+  [ "$output" = 0 ]
+  no_entry
+}

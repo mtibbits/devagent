@@ -340,6 +340,15 @@ fire() { sweeper fire "$SD" "$ID" p Issue-1 "$@"; }
   [ -e "$E" ]
 }
 
+@test "watch: with no run_pid the end of the pipeline it was given ends it, though the wrapper lives" {
+  live_wrapper
+  gone_pid
+  entry "wrapper_pid=$LIVE_PID" "wrapper_start=$LIVE_START"
+  run timeout -k 5 60 python3 -I -B "$RUNS_SWEEPER" watch "$E" --pipeline "$GONE_PID:1"
+  [ "$status" -eq 0 ]
+  [ ! -e "$E" ]
+}
+
 @test "watch: a watcher that lists the token itself is skipped with its ancestors" {
   family child
   alive child
@@ -408,7 +417,7 @@ fire() { sweeper fire "$SD" "$ID" p Issue-1 "$@"; }
 }
 
 @test "usage: a bad verb, option or count exits 2 and signals nothing" {
-  local -a bad=("" "bogus" "watch" "watch a b" "fire $SD $ID p" "watch a --now soon" "watch a --grace-ms x" "watch a --nope" "start $SD $ID --carried")
+  local -a bad=("" "bogus" "watch" "watch a b" "fire $SD $ID p" "watch a --now soon" "watch a --grace-ms x" "watch a --nope" "watch a --pipeline 12" "start $SD $ID --carried")
   local b
   for b in "${bad[@]}"; do
     # shellcheck disable=SC2086  # the words are separate arguments
