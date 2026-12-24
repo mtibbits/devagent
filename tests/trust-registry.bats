@@ -197,6 +197,13 @@ _action() { grep -E "^- \`$1\` → " "$PLUGIN_ROOT/commands/pull.md"; }
     [[ "$line" == *'active issue'* && "$line" == *'DEVAGENT_ACTIVE_ISSUE'* ]] || { echo "$code: $line" >&2; return 1; }
   done
   [[ "$line" == *'per project'* ]]
+  # 9's message names the backend, never an issue: the action quotes it as the
+  # code prints it, and no remedy that itself exits 9 there.
+  line="$(_action 9)"
+  # shellcheck source=/dev/null
+  source "$REFUSALS"
+  [[ "${TRUST_REFUSAL_DETAIL[events-unsupported]}" == *'backend has no events verb'* ]]
+  [[ "$line" == *'backend has no events verb'* && "$line" != *'message names the project'* && "$line" != *'finish or move'* ]] || { echo "9: $line" >&2; return 1; }
 }
 
 @test "registry: quarantine_message renders the five fixed lines for a key" {

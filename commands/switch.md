@@ -28,7 +28,8 @@ While the active issue is quarantined, switch refuses with
 `quarantine-refused` and names that issue. A held issue is never parked.
 With no trust policy a refusal changes nothing. Under one, it normally also
 empties the active slot and saves that issue's context, so the same command
-would then succeed. On that exit, stop and report the message to the operator:
+would then succeed; it writes the held issue's `QUARANTINE` marker and, when it
+is missing, re-applies the quarantine label on the tracker. On that exit, stop and report the message to the operator:
 a person chose this command, so a person decides whether to run it again.
 
 ## Run the script

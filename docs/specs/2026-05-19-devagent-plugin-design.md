@@ -1178,7 +1178,7 @@ stop's first line on stdout, `UNFINISHED ANSWER: <path>` or
 (§7.2). From
 pull, 11 is always about the active issue it would displace, never the ticket
 (#1280): pull checks that issue first, in scope with one more `events` read, so
-its 9 and 10 can name the active issue too. A pinned pull displaces nothing and
+its 10 can name the active issue, and its 9 can be about that issue's backend. A pinned pull displaces nothing and
 skips the check. The
 registry is `scripts/lib/refusals.sh`; `commands/pull.md` carries the table and
 each code's consumer action. Two rows are emitted with no trust policy and no

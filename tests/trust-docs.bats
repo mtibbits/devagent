@@ -818,5 +818,6 @@ _prov_rules() {
       text="$(awk '/^## A quarantined active issue/ { on = 1; next } on && /^## / { exit } on' "$f" | _flat)"
     fi
     _has "$where" "$text" 'active issue' quarantine quarantine-refused || return 1
+    [ "$where" = spec ] || _has "$where" "$text" 're-applies' 'label on the tracker' || return 1
   done
 }
