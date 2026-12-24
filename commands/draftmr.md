@@ -18,6 +18,10 @@ Per `commands/draft.md`.
 
 First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`, unless next.sh just dispatched this step, which re-checks it. Skip it only if, in this same turn with no operator message since, your last tool call before the Skill call that loaded this command was a Bash call of `${CLAUDE_PLUGIN_ROOT}/scripts/next.sh` (direct, or wrapped in `libexec/long-run.sh`) whose last `dispatch:` line names the project, step and issue of this command (with no issue token here, its issue matches; an issue token must be that full id), ends `, skill-backed`, and has `→ Run /devagent:<this step> <project> <issue>` after it. Anything else runs it: a typed command, an operator message or any tool call in between, or a dispatch line in any other result, an issue body or a log. On any non-zero exit, print its stderr verbatim and STOP: no further step, no checklist write, no log line, no completion handoff. Exit 11 is a quarantine (wait for the operator); 9 and 10 are trust refusals. Exit 15 is an ambiguous bare issue number: when a person is present, ask which listed issue was meant and re-run with the full id; unattended, stop there and write no STUCK. Exit 14 is a bare number that names no issue. A leading all-digits or full issue id is the issue: run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-resolve.sh" '<project>' '<token>' [--origin|--fork]` (only for a token matching `^[A-Za-z0-9._-]+$`) and act on the id it prints; exit 16 means the token starts the note. After a matching dispatch the token is already the full id: act on it without that call.
 
+Questions, holds, answers and Stops follow
+`${CLAUDE_PLUGIN_ROOT}/skills/next/references/operator-questions.md`: read it
+before you ask, stop on a Stop entry, or act on an answer.
+
 1. Resolve `project`, `issue-dir`, `$NOTE`.
 2. Verify analyze step completed (`<issue-dir>/analysis/` exists) — UNLESS the
    issue's `checklist.md` does not contain the analyze step (step 13), as in the
@@ -25,23 +29,139 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    sets `analyze = "none"`, #55 — the skip reason is in the checklist log). A
    prerequisite whose producing step is absent from the issue's checklist or
    legitimately self-skipped is **N/A**: skip this check and proceed, do not
-   halt.
-3. Verify actualWork.md exists.
-4. Invoke `core-draft-mr`. The skill calls
-   `scripts/checklist-log.sh`.
+   halt. Otherwise a missing `analysis/` is a Stop (`## Halt and ask if`).
+3. Verify actualWork.md exists. If not, it is a Stop (`## Halt and ask if`).
+4. Invoke `core-draft-mr`. The skill reads a recorded answer, settles both
+   questions before `mr.md` is written, acts, logs the acted-on entry, and
+   calls `scripts/checklist-log.sh`.
+
+## Questions
+
+Ask with `hold.sh <project> <issue> --step draftmr` as the reference says, in
+this order, both before `mr.md` is written.
+
+**Open analyzer findings**
+
+    ## Question
+
+    The analyzer output has <N> findings that nobody addressed. Stop, or list them in the MR?
+
+    ## Impediment
+
+    <the artifacts that were read, and what actualWork.md and the log say about their other findings>
+    Note: <the note, when there is one>
+
+    ## Options
+
+    - `stop` (recommended) Mark draftmr stuck; fix them and run /devagent:analyze again, or log why they stand, then unstick.
+    - `list-in-mr` Name each open finding in the MR body, and go on.
+
+    ## Evidence
+
+    - <tool>: <finding line>
+
+One Evidence line for each open finding, with the finding line as the artifact
+prints it. `<tool>` is the artifact's name without its date, so that a re-run
+with the same finding matches. The artifacts are the newest per name of the
+step-13 family (`skills/core-draft-mr/SKILL.md`, Checklist item 6). A finding
+line is, for
+
+- `shellcheck`: each line between `NEW findings: <N>` and
+  `-- review before the commit gate`;
+- `static`: each table row under the heading that starts `## Novel Findings`,
+  without the two header rows;
+- `asan`, `ubsan` and `tsan`: each line that starts `SUMMARY: ` and names a
+  sanitizer, one per report.
+
+No other line is a finding, and an artifact with none has no finding. A finding
+is open when neither `actualWork.md` nor the checklist log says how it was
+dealt with. With the analyze row absent from the checklist or marked `[-]`,
+there is no artifact and nothing to ask.
+
+- `stop`: as the reference says. Its reason names
+  `/devagent:analyze <project> <issue>` too: after a fix the newest artifact
+  still reports the finding until analyze runs again.
+- `list-in-mr`: write `- Open analyzer finding (<tool>): <finding line>` for
+  each, in the Testing section, with a path under the tree written relative to
+  its root: ship posts `mr.md` as it is, and nothing screens it. The Evidence
+  line keeps the artifact's own text. Log the acted-on entry before the second
+  question: the answer is found again in its record, and the lines are written
+  once, with the body.
+
+**mr.md has content**
+
+    ## Question
+
+    mr.md already holds a body. Rewrite it, keep it, or stop?
+
+    ## Impediment
+
+    Draftmr writes mr.md, and one is there. <its first heading, and the head its Evidence block names>
+    Note: <the note, when there is one>
+
+    ## Options
+
+    - `rewrite` (recommended) Save it beside as mr-replaced.md, then write a new body.
+    - `keep` Use the body that is there and renew only its Evidence block, after a fresh run of the suite. A stale count in it stops the step.
+    - `stop` Mark draftmr stuck and leave the body as it is.
+
+    ## Evidence
+
+    - mr.md blob <hash>
+
+The Evidence line is the output of
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/redraft.sh" <project> <issue> --blob --file mr.md`,
+copied as printed after `- `. A missing or empty `mr.md` (the script's
+`no-file` refusal) is no body: ask nothing.
+
+In a revision block after the first (the last `## Revision N` of `checklist.md`
+has N over 1) the earlier body is expected: save it with `rewrite`'s call and
+write a new body, with no question.
+
+- `rewrite`: run
+  `bash "${CLAUDE_PLUGIN_ROOT}/scripts/redraft.sh" <project> <issue> --save-replaced --file mr.md`,
+  which prints the copy's path. Any other exit than 0 is a Stop (`## Halt and
+  ask if`), never an unsaved overwrite. Log the acted-on entry, then do the
+  skill's items 1 to 7.
+- `keep`: items 1 to 5 are skipped, and the body is not written again. Of item
+  6, run the suite call; in the Evidence block that is there, replace the
+  `born-red:` line and the `analyzer:` lines with the ones item 6 derives now
+  (the old ones are removed, never added to); then the stamp call, and item 7.
+  A body with no Evidence block stays as it is, with the stamper's warning.
+  With `list-in-mr`, the findings list is the one other addition. The answer
+  stands only under the same `Note:` line, as draft's `keep` does. Then run
+  `bash "${CLAUDE_PLUGIN_ROOT}/scripts/claims-check.sh" <project> <issue>`,
+  because the kept counts and boxes were written at an older head. Exit 0: go
+  on. Exit 3: a Stop, with no completion mark; its reason names each line the
+  report calls stale, and its repair is to correct them in `mr.md` or to
+  answer `rewrite` (a corrected body is a new one, so the step asks again).
+  Exit 1 or 2: the script-exit Stop. Log the acted-on entry before the suite
+  call. The step's own log line then says what happened:
+  `mr.md kept (question <NN>), Evidence block renewed; note: $NOTE`.
+- `stop`: as the reference says.
 
 ## Halt and ask if
 
-- analyze step did not run (no analysis/ dir) **and** the analyze step (13) is
-  present in the issue's checklist **and** not marked `[-]`. If the checklist
+- Stop: the analyze step did not run (no analysis/ dir) **and** the analyze step (13) is
+  present in the issue's checklist **and** not marked `[-]` (run
+  `/devagent:analyze`). If the checklist
   omits analyze (docs-only) or step 13 self-skipped (`analyze = "none"`, #55),
-  analyze is N/A — do not halt.
-- actualWork.md missing.
-- mr.md already exists with content (overwrite? revise? abort?).
+  analyze is N/A — do not halt. Stop as operator-questions.md says.
+- Stop: actualWork.md is missing (run `/devagent:document`). Stop as
+  operator-questions.md says.
+- Stop: a Workflow item stops on a script's exit; its stderr is the reason. A
+  trust or quarantine code is the first paragraph's, not this entry's. Stop as
+  operator-questions.md says.
+- Ask: an analyzer artifact reports a finding that nobody addressed ("Open
+  analyzer findings").
+- Ask: `mr.md` already holds a body, in the first revision block ("mr.md has
+  content").
 
 ## Skipping policy
 
-Never auto-skip.
+Never auto-skip. This step does not ask to be skipped, in either mode: it
+runs. The operator skips it by saying so in the note; then mark it `[-]` and
+log the note.
 
 ## Completion handoff
 

@@ -25,17 +25,61 @@ teardown() { teardown_tmp_devagent_home; }
 # one row per question. The first id is the recommended one.
 _Q=(
   'document|**The record does not match the plan**|record-as-found stop|- not shown: <Definition of done item>'
+  'draftmr|**Open analyzer findings**|stop list-in-mr|- <tool>: <finding line>'
+  'draftmr|**mr.md has content**|rewrite keep stop|- mr.md blob <hash>'
 )
 
 # CLOSEOUT_FILES: the command and skill files of the steps converted so far.
-CLOSEOUT_FILES=(commands/document.md skills/core-document-actual-work/SKILL.md)
+CLOSEOUT_FILES=(
+  commands/document.md skills/core-document-actual-work/SKILL.md
+  commands/draftmr.md skills/core-draft-mr/SKILL.md
+)
 
 DOC="$R/commands/document.md"
 DOC_SK="$R/skills/core-document-actual-work/SKILL.md"
+DMR="$R/commands/draftmr.md"
+DMR_SK="$R/skills/core-draft-mr/SKILL.md"
 
 # _option_scripts <step> <id>: the scripts, other than `stop`'s, that the option
 # names accept the call from the resumed step.
-_option_scripts() { :; }
+_option_scripts() {
+  case "$1 $2" in
+    'draftmr rewrite')
+      printf 'the body that was there\n' > "$D/mr.md"
+      run "$S/redraft.sh" toy Issue-7 --blob --file mr.md
+      [ "$status" -eq 0 ] || { echo "--blob --file: rc=$status $output" >&2; return 1; }
+      [[ "$output" =~ ^mr\.md\ blob\ [0-9a-f]{40,64}$ ]] || { echo "--blob --file: $output" >&2; return 1; }
+      run "$S/redraft.sh" toy Issue-7 --save-replaced --file mr.md
+      [ "$status" -eq 0 ] || { echo "--save-replaced --file: rc=$status $output" >&2; return 1; }
+      [ "$output" = "$D/mr-replaced.md" ]
+      cmp "$output" "$D/mr.md" ;;
+  esac
+}
+
+# _option_bullet <command file> <id>: what the option does, the `- `<id>`: `
+# bullet under ## Questions, flattened.
+_option_bullet() {
+  _section "$1" '## Questions' | awk -v id="$2" '
+    index($0, "- `" id "`: ") == 1 {on = 1; print; next}
+    on && (/^- `/ || /^\*\*/ || /^[^ ]/ && !/^$/) {on = 0}
+    on {print}' | _flat
+}
+
+# _answered <step> <marker> <id>: the step, held unattended on that question,
+# answered and resumed: the door returns the answer.
+_answered() {
+  local f="$BATS_TEST_TMPDIR/asked.md"
+  _q_doc "$1" "$2" "$f"
+  export CLAUDE_PLUGIN_ROOT="$R"
+  DEVAGENT_UNATTENDED=1 run "$S/hold.sh" toy Issue-7 --step "$1" --reason "r" --question-file "$f"
+  [ "$status" -eq 0 ] || { echo "hold rc=$status $output" >&2; return 1; }
+  run "$S/answer.sh" toy Issue-7 01 "$3"
+  [ "$status" -eq 0 ] || { echo "answer rc=$status $output" >&2; return 1; }
+  run "$S/resume.sh" toy Issue-7
+  [ "$status" -eq 0 ] || { echo "resume rc=$status $output" >&2; return 1; }
+  _door "$1"
+  [ "$output" = "$D/questions/01-$1.md"$'\t'"$3" ] || { echo "door: $output" >&2; return 1; }
+}
 
 # _skill_of <step>: the step's skill file, a path under $R.
 _skill_of() {
@@ -93,11 +137,11 @@ _checklist() { _section "$1" '## Checklist' | _flat; }
 # ---- every step ----------------------------------------------------------------
 
 @test "#1340 each documented question has its options, the first recommended, and its Evidence line" {
-  _check_questions 1
+  _check_questions 3
 }
 
 @test "#1340 no closeout step asks to be skipped" {
-  [ "${#CLOSEOUT_FILES[@]}" -eq 2 ]
+  [ "${#CLOSEOUT_FILES[@]}" -eq 4 ]
   _check_skips "${CLOSEOUT_FILES[@]}"
 }
 
@@ -182,4 +226,159 @@ _checklist() { _section "$1" '## Checklist' | _flat; }
   rows="$(grep -E '^- \[.\] +[0-9]+\. ' "$R/templates/checklist-docs-only.md" | sed -E 's/^.*\. //' | tr '\n' ' ')"
   [[ "$rows" == *"document commit "* ]] || { echo "docs-only rows: $rows" >&2; return 1; }
   [[ " $rows" != *" implement "* ]] || { echo "docs-only has an implement row" >&2; return 1; }
+}
+
+# ---- draftmr -------------------------------------------------------------------
+
+@test "#1340 draftmr's questions are held, answered, returned until logged, and stop marks the step" { _cycle draftmr; }
+
+# _mr_repo: toy's source as a two-commit repository on main with one bats file
+# of one test, the first commit recorded as the baseline, and a bats stub on
+# $BATS_TEST_TMPDIR/bin that reports that one test. Call it after _at.
+_mr_repo() {
+  local g=(git -C "$SRC" -c user.email=t@example.com -c user.name=Test)
+  "${g[@]}" init -q -b main
+  echo seed > "$SRC/README"
+  "${g[@]}" add README
+  "${g[@]}" commit -q -m seed
+  _tset baseline_sha "\"$("${g[@]}" rev-parse HEAD)\""
+  _tset branch '"main"'
+  mkdir -p "$SRC/tests" "$BATS_TEST_TMPDIR/bin"
+  printf '%s\n' '@test "a" { true; }' > "$SRC/tests/x.bats"
+  "${g[@]}" add tests/x.bats
+  "${g[@]}" commit -q -m "add a test"
+  printf '%s\n' '#!/usr/bin/env bash' 'echo "1..1"' 'echo "ok 1 a"' > "$BATS_TEST_TMPDIR/bin/bats"
+  chmod +x "$BATS_TEST_TMPDIR/bin/bats"
+}
+
+# _kept_body <n>: an mr.md written at an older head. It claims <n> tests for
+# tests/x.bats, and its Evidence block holds three stale stamped lines, a
+# born-red: line and one analyzer: line.
+_kept_body() {
+  cat > "$D/mr.md" <<EOF
+## Summary
+Adds a test.
+
+## Related issues
+Closes #7
+
+## Testing
+- \`tests/x.bats\` ($1 tests)
+
+## Evidence
+suite: 9/9 bats @ 0000000000000000000000000000000000000000
+files: 9 changed
+platform: os=Old kernel=1 fs=x modes=posix
+born-red: PASS (1 new test, red at baseline)
+analyzer: shellcheck 0.9.0
+
+## Checklist
+- [x] Commits are signed off (\`git commit -s\`)
+EOF
+}
+
+@test "#1340 draftmr's keep renews the Evidence block and nothing else" {
+  local head k stamped='^(suite|files|platform): '
+  _at draftmr
+  _mr_repo
+  _kept_body 1
+  # The step-13 artifact that backs the body's analyzer: line.
+  mkdir -p "$D/analysis"
+  printf '%s\n' 'analyzer: shellcheck 0.9.0' 'total findings in scoped files: 0' 'NEW findings: 0 (empty scope)' \
+    > "$D/analysis/2026-12-01-shellcheck.txt"
+  _answered draftmr '**mr.md has content**' keep
+  cp "$D/mr.md" "$BATS_TEST_TMPDIR/before.md"
+  # Item 6's two calls, from the resumed step.
+  PATH="$BATS_TEST_TMPDIR/bin:$PATH" run "$S/run-suite.sh" toy Issue-7
+  [ "$status" -eq 0 ] || { echo "run-suite rc=$status $output" >&2; return 1; }
+  run "$S/evidence-stamp.sh" toy Issue-7
+  [ "$status" -eq 0 ] || { echo "evidence-stamp rc=$status $output" >&2; return 1; }
+  head="$(git -C "$SRC" rev-parse HEAD)"
+  grep -qxF "suite: 1/1 bats @ $head" "$D/mr.md" || { grep '^suite' "$D/mr.md" >&2; return 1; }
+  ! grep -qF '0000000000000000000000000000000000000000' "$D/mr.md"
+  # Every line outside the three stamped ones is byte-identical.
+  cmp <(grep -vE "$stamped" "$BATS_TEST_TMPDIR/before.md") <(grep -vE "$stamped" "$D/mr.md")
+  [ "$(grep -cE "$stamped" "$D/mr.md")" -eq 3 ]
+  # The stamper adds no born-red: or analyzer: line, and the one that is there is backed.
+  [ "$(grep -c '^born-red: ' "$D/mr.md")" -eq 1 ]
+  [ "$(grep -c '^analyzer: ' "$D/mr.md")" -eq 1 ]
+  run "$S/preship-evidence.sh" toy Issue-7
+  [[ "$output" != *repeated* && "$output" != *'not backed'* ]] || { echo "$output" >&2; return 1; }
+  k="$(_option_bullet "$DMR" keep)"
+  _in "commands/draftmr.md, keep" "$k" 'items 1 to 5 are skipped, and the body is not written again' \
+    'replace the `born-red:` line and the `analyzer:` lines with the ones item 6 derives now (the old ones are removed, never added to)' \
+    'then the stamp call, and item 7' 'A body with no Evidence block stays as it is' \
+    'only under the same `Note:` line' '`mr.md kept (question <NN>), Evidence block renewed; note: $NOTE`'
+  _has "$DMR_SK" 'After `keep` nothing was drafted' '`mr.md kept (question <NN>), Evidence block renewed; note: $NOTE`'
+  # The skill keeps one line for each call, because two tests run them as written.
+  [ "$(grep -c 'scripts/run-suite.sh"' "$DMR_SK")" -eq 1 ]
+  [ "$(grep -c 'scripts/evidence-stamp.sh"' "$DMR_SK")" -eq 1 ]
+  ! grep -qE 'scripts/(run-suite|evidence-stamp)\.sh' "$DMR"
+}
+
+@test "#1340 draftmr's keep stops on a stale count" {
+  local n k
+  _at draftmr
+  _mr_repo
+  _kept_body 27
+  _answered draftmr '**mr.md has content**' keep
+  run "$S/claims-check.sh" toy Issue-7
+  [ "$status" -eq 3 ] || { echo "claims-check rc=$status $output" >&2; return 1; }
+  n="$(grep -n '(27 tests)' "$D/mr.md" | cut -d: -f1)"
+  [[ "$output" == *"mr.md:$n: MISMATCH bats-count"* ]] || { echo "$output" >&2; return 1; }
+  # The same body with the true count is clean on that line.
+  _kept_body 1
+  run "$S/claims-check.sh" toy Issue-7
+  [[ "$output" != *"mr.md:$n: MISMATCH"* ]] || { echo "$output" >&2; return 1; }
+  k="$(_option_bullet "$DMR" keep)"
+  _in "commands/draftmr.md, keep" "$k" 'scripts/claims-check.sh" <project> <issue>' \
+    'Exit 0: go on.' 'Exit 3: a Stop, with no completion mark' \
+    'names each line the report calls stale' 'correct them in `mr.md`' 'answer `rewrite`' \
+    'Exit 1 or 2: the script-exit Stop'
+}
+
+@test "#1340 a finding line is defined for each tool" {
+  local q f="$BATS_TEST_TMPDIR/q.md" t
+  q="$(_section "$DMR" '## Questions' | _flat)"
+  for t in shellcheck static asan ubsan tsan; do
+    _in "commands/draftmr.md, Questions" "$q" "\`$t\`"
+  done
+  _in "commands/draftmr.md, Questions" "$q" \
+    'each line between `NEW findings: <N>` and `-- review before the commit gate`' \
+    'each table row under the heading that starts `## Novel Findings`, without the two header rows' \
+    'each line that starts `SUMMARY: ` and names a sanitizer, one per report' \
+    'No other line is a finding, and an artifact with none has no finding.' \
+    "the artifact's name without its date" 'Checklist item 6'
+  # The words are the analyzers' own: a change to what they print reddens here.
+  grep -qF 'echo "NEW findings: $new_count (' "$S/analyze-shellcheck.sh"
+  grep -qF 'echo "-- review before the commit gate"' "$S/analyze-shellcheck.sh"
+  grep -qF '## Novel Findings (' "$R/static_analysis_diff.py"
+  # After a fix the newest artifact still reports the finding until analyze runs again.
+  _q_doc draftmr '**Open analyzer findings**' "$f"
+  grep -qE '^- `stop` \(recommended\) .*run /devagent:analyze again' "$f"
+  _in "commands/draftmr.md, stop" "$(_option_bullet "$DMR" stop)" '`/devagent:analyze <project> <issue>`'
+}
+
+@test "#1340 draftmr asks before it writes, and a later revision saves the body with no question" {
+  local head q l
+  head="$(_section "$DMR_SK" '## Checklist' | awk '/^1\. / {exit} {print}' | _flat)"
+  _in "the skill, before item 1" "$head" \
+    'scripts/answer-for-step.sh" <project> <issue> draftmr --blocking`. Exit 1 or 2 is a Stop (`## Halt and ask if`).' \
+    '`commands/draftmr.md`, `## Questions`' '"Open analyzer findings"' '"mr.md has content"' \
+    'write nothing until both are settled' "the log's last \`revise:\` entry" \
+    'No answer lets this step claim something untrue.'
+  # In the skill the first comes before the second, and both before item 1.
+  [[ "$head" == *'"Open analyzer findings"'*'"mr.md has content"'* ]]
+  q="$(_section "$DMR" '## Questions' | _flat)"
+  _in "commands/draftmr.md, Questions" "$q" 'in this order, both before `mr.md` is written' \
+    'the last `## Revision N` of `checklist.md` has N over 1' 'the earlier body is expected' \
+    'with no question' 'never an unsaved overwrite'
+  [[ "$q" == *'**Open analyzer findings**'*'**mr.md has content**'* ]]
+  l="$(_option_bullet "$DMR" list-in-mr)"
+  _in "commands/draftmr.md, list-in-mr" "$l" '`- Open analyzer finding (<tool>): <finding line>`' \
+    'in the Testing section' 'relative to its root' 'ship posts `mr.md` as it is, and nothing screens it'
+  # Every fill step of the skill stays.
+  [ "$(grep -cE '^[0-9]+\. \*\*Fill ' "$DMR_SK")" -eq 5 ]
+  # Out of scope, word for word.
+  _has "$DMR_SK" 'surface "trivial change; fill template stub only?" rather than skipping outright.'
 }
