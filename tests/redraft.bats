@@ -418,6 +418,7 @@ _rrl() { printf '%sround: %s run %s; %s; rounds %s/3; subject %s; 1 blocking; he
   for step in review redmr; do
     _ckrev "$step" "$(_rrl "$step" 1 tripped 1)"
     c="$D/analysis/$TODAY-$step-run2.candidate.md"
+    printf '%s\n' "$S2" > "$D/analysis/$step.run2.subject"
     printf '%s report\n' "$step" > "$c"
     _rd --adopt "$c" 2 pass
     [ "$status" -eq 0 ] || { echo "$step: rc=$status err=$stderr" >&2; return 1; }
@@ -461,6 +462,7 @@ _rrl() { printf '%sround: %s run %s; %s; rounds %s/3; subject %s; 1 blocking; he
 @test "redraft --adopt: a checklist with a review row and no scope or improve row is accepted" {
   _ckrev redmr
   mkdir -p "$D/analysis"
+  printf '%s\n' "$S2" > "$D/analysis/redmr.run1.subject"
   printf 'report\n' > "$D/analysis/$TODAY-redmr-run1.candidate.md"
   _rd --adopt "$D/analysis/$TODAY-redmr-run1.candidate.md" 1 pass
   [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
@@ -623,6 +625,67 @@ _exit1() {
     grep -qF "round: $step run 2; clean; rounds 0/3; subject $got; " "$CK"
     [ "$(find "$D/analysis" -name '.*' | wc -l | tr -d ' ')" -eq 0 ]
   done
+}
+
+@test "#1315 redraft --adopt: a review or redmr pass without a readable subject moves nothing, and each remedy works as printed" {
+  local step other c before
+  _repo "$SRC"
+  for step in review redmr; do
+    other=redmr; [ "$step" = review ] || other=review
+    _ckrev "$step" "$(_rrl "$step" 1 clean 0)"
+    mkdir -p "$D/analysis"
+    c="$D/analysis/$TODAY-$step-run2.candidate.md"
+    printf 'report\n' > "$c"
+    # The subjects of another run and of the other step are not this run's.
+    printf '%s\n' "$S1" > "$(_sc "$step" 1)"
+    printf '%s\n' "$S1" > "$(_sc "$other" 2)"
+    before="$(_snap)"
+    _rd --adopt "$c" 2 pass
+    _refused no-subject "$before"
+    [[ "$stderr" == *'run --dispatching <step> before the dispatch, then dispatch the checker again'* ]]
+    printf '%s\n' "${S1%?}" > "$(_sc "$step" 2)"
+    before="$(_snap)"
+    _rd --adopt "$c" 2 pass
+    _exit1 "$before" "$(_sc "$step" 2) is not one line of 64 lower-case hex digits; run redraft.sh toy Issue-7 --dispatching $step, then dispatch the checker again"
+    # The remedy, which is the same for both.
+    _rd --dispatching "$step"
+    [ "$status" -eq 0 ] || { echo "$step: rc=$status err=$stderr" >&2; return 1; }
+    _rd --adopt "$c" 2 pass
+    [ "$status" -eq 0 ] || { echo "$step: rc=$status err=$stderr" >&2; return 1; }
+    [ "$output" = "$D/analysis/$TODAY-$step-run2.md" ]
+    [ -f "$(_sc "$step" 2)" ]
+    rm -r "$D/analysis"
+  done
+}
+
+@test "#1315 redraft --adopt: a reject needs no subject and leaves one in place, and the next --dispatching replaces it" {
+  local c old
+  _repo "$SRC"
+  _ckrev review
+  mkdir -p "$D/analysis"
+  c="$D/analysis/$TODAY-review-run1.candidate.md"
+  printf 'garbled\n' > "$c"
+  _rd --adopt "$c" 1 reject
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  _rd --dispatching review
+  old="$(cat "$(_sc review 1)")"
+  printf 'garbled again\n' > "$c"
+  _rd --adopt "$c" 1 reject
+  [ "$status" -eq 0 ]
+  [ "$(cat "$(_sc review 1)")" = "$old" ]
+  _commit
+  _rd --dispatching review
+  [ "$status" -eq 0 ]
+  [ "$(cat "$(_sc review 1)")" != "$old" ]
+}
+
+@test "#1315 redraft --adopt: improve needs no subject" {
+  local c="$D/analysis/$TODAY-improve-run2.candidate.md"
+  mkdir -p "$D/analysis"
+  printf 'report\n' > "$c"
+  _rd --adopt "$c" 2 pass
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$D/analysis/$TODAY-improve-run2.md" ]
 }
 
 @test "#1315 redraft --dispatching: refusals write nothing" {

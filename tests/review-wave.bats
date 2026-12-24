@@ -524,10 +524,12 @@ PY
   [ "$output" = 'blocking=0 major=0 unclassified=0' ]
 }
 
-# _adopt1 <step> <run> <kind> [<prev>]: lint the candidate and adopt it.
+# _adopt1 <step> <run> <kind> [<prev>]: take the subject (R5, #1315), lint the
+# candidate and adopt it.
 _adopt1() {
   local c="$D/analysis/$TODAY-$1-run$2.candidate.md" pv=()
   if [ -n "${4-}" ]; then pv=(--prev "$4"); fi
+  "$PLUGIN_ROOT/scripts/redraft.sh" toy Issue-7 --dispatching "$1" > /dev/null
   "$PLUGIN_ROOT/scripts/dispatch-lint.sh" "$c" subagent --class "$1" --kind "$3" "${pv[@]}" > /dev/null 2>&1
   "$PLUGIN_ROOT/scripts/redraft.sh" toy Issue-7 --adopt "$c" "$2" pass > /dev/null
 }

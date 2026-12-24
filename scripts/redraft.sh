@@ -47,7 +47,9 @@
 # to analysis/<date>-<step>-run<run>.md, never over a report of that run under
 # any date (run-taken); on reject to analysis/rejected/<date>-<step>-attempt<N>.md,
 # N the next free number. It needs no draft, scope or improve row, so the tiers
-# with review and no improve row adopt too.
+# with review and no improve row adopt too. A review or redmr pass also needs the
+# run's subject file (#1315, --dispatching below): with none it is refused
+# (no-subject), and nothing moves.
 # --tree (#930) writes nothing and prints tree=<dir> head=<sha>: <dir> is the
 # issue's recorded worktree_path, else the project's source_dir
 # (active_tree_resolve), the --repo of every review and redmr round line.
@@ -140,6 +142,7 @@ declare -A RD_RULE=(
   [saved-differs]='a saved plan of the run holds other bytes than imPlan.md'
   [candidate]='the candidate is this issue'"'"'s analysis/<date>-<step>-run<run>.candidate.md, <step> is improve, review or redmr, and <run> is that step'"'"'s next run'
   [run-taken]='a report of the run is already adopted'
+  [no-subject]='no subject was recorded for this run: run --dispatching <step> before the dispatch, then dispatch the checker again'
   [no-report]='the step has no adopted report that is not recorded'
 )
 
@@ -399,6 +402,13 @@ if [[ "$mode" == adopt ]]; then
     for f in "$issue_dir/analysis/"[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-"$astep"-run"$arun".md; do
       [[ ! -e "$f" ]] || _refuse run-taken
     done
+    # #1315: a review or redmr report is adopted only with the subject its
+    # checker was dispatched at.
+    if [[ "$astep" != improve ]]; then
+      _subject_kept "$issue_dir/analysis/$astep.run$arun.subject" \
+        "run redraft.sh $PROJECT $ISSUE --dispatching $astep, then dispatch the checker again"
+      [[ -n "$KEPT" ]] || _refuse no-subject
+    fi
     dest="$issue_dir/analysis/$cdate-$astep-run$arun.md"
   else
     mkdir -p -- "$issue_dir/analysis/rejected"
