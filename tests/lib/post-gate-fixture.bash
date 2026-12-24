@@ -32,13 +32,13 @@ skip_on_git_bash() { if is_git_bash; then skip "$1 (Git Bash: no POSIX file mode
 # skip_if_root: root reads a mode-000 file, so a mode-based row proves nothing.
 skip_if_root() { if [ "$(id -u)" = 0 ]; then skip "root reads mode-000 files"; fi; }
 
-# The 14 cause tokens and the fixed gate-error details, listed here on purpose
+# The 15 cause tokens and the fixed gate-error details, listed here on purpose
 # rather than read from post-gate.sh: pg_run checks the script against them.
 PG_GATE_ERROR_DETAILS='config-unreadable|path-not-absolute|path-not-string|record-malformed|invalid-utf8|notify-failed|record-failed|scan-failed|scan-disagree|owners-malformed|review-unreadable|repo-unkeyable|names-file-malformed|file-unreadable|list-missing|list-empty'
 # The contract's line regex (spec §9.1), as callers may rely on it.
-PG_LINE_RE='^post-gate: (permission|tracker|names|review) (pass|hold (trust|push-mr|unowned|tracker-unavailable|names-hit|denylist-missing-unrecorded|denylist-missing|denylist-empty|denylist-moved|no-utf8-locale|review-missing|review-stale|review-blocking|gate-error)( .+)?)$'
+PG_LINE_RE='^post-gate: (permission|base|tracker|names|review) (pass|hold (trust|push-mr|body-changed|unowned|tracker-unavailable|names-hit|denylist-missing-unrecorded|denylist-missing|denylist-empty|denylist-moved|no-utf8-locale|review-missing|review-stale|review-blocking|gate-error)( .+)?)$'
 # The same lines with every detail pinned: a cause carries its fixed detail or none.
-PG_STRICT_RE='^post-gate: (permission|tracker|names|review) (pass|hold (trust|push-mr project=[A-Za-z0-9._-]+|unowned|tracker-unavailable|names-hit hits=[1-9][0-9]* lines=[1-9][0-9]*(,[1-9][0-9]*)*|denylist-missing-unrecorded|denylist-missing|denylist-empty( roster-empty)?|denylist-moved|no-utf8-locale|review-missing|review-stale|review-blocking|gate-error ('"$PG_GATE_ERROR_DETAILS"')))$'
+PG_STRICT_RE='^post-gate: (permission|base|tracker|names|review) (pass|hold (trust|push-mr project=[A-Za-z0-9._-]+|body-changed|unowned|tracker-unavailable|names-hit hits=[1-9][0-9]* lines=[1-9][0-9]*(,[1-9][0-9]*)*|denylist-missing-unrecorded|denylist-missing|denylist-empty( roster-empty)?|denylist-moved|no-utf8-locale|review-missing|review-stale|review-blocking|gate-error ('"$PG_GATE_ERROR_DETAILS"')))$'
 PG_REFUSED_RE='^post-gate: record-denylist refused (unattended|expect-mismatch)$'
 
 # pg_held: the leak-held exit code, read from the registry by id.

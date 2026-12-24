@@ -87,6 +87,7 @@ post-gate: names hold gate-error some-new-detail
 post-gate: review pass with detail
 post-gate: scan pass
 post-gate: permission hold push-mr
+post-gate: base hold body-changed extra
 note: the text held ZZQsentinel
 ROWS
   while IFS= read -r row; do
@@ -97,6 +98,8 @@ ROWS
 post-gate: names pass
 post-gate: names hold names-hit hits=2 lines=3,7
 post-gate: permission hold push-mr project=alpha
+post-gate: base pass
+post-gate: base hold body-changed
 post-gate: names hold denylist-empty
 post-gate: names hold denylist-empty roster-empty
 post-gate: tracker hold gate-error owners-malformed
@@ -175,8 +178,52 @@ ROWS
   # and it loads under the options github.sh runs with.
   run --separate-stderr bash -euo pipefail -c '. "$1"; echo "${#POST_GATE_CAUSES[@]}"' _ "$PG"
   [ "$status" -eq 0 ]
-  [ "$output" = 14 ]
+  [ "$output" = 15 ]
   [ -z "$stderr" ]
+}
+
+# --- the rest of a run (#967) ---------------------------------------------------
+# _rest <flags…>: the private function edit-body calls after its own permission
+# and base checks, sourced as github.sh sources it, on the fixture post.
+_rest() {
+  pg_run bash -euo pipefail -c '. "$1"; trap pg_cleanup EXIT; shift; rc=0; _pg_run_rest "$@" || rc=$?; exit "$rc"' _ "$PG" \
+    "${PG_COMMON[@]}" --repo acme/widgets --backend github --backend-script "$PG_GITHUB" --record "$RECORD" "$@"
+}
+
+@test "run-rest: runs every check of run but the first, in run's order" {
+  local all
+  pg_post; pg_record
+  pg_run "$PG" run "${PG_COMMON[@]}" --repo acme/widgets --backend github --backend-script "$PG_GITHUB" --record "$RECORD"
+  [ "$status" -eq 0 ]
+  all="$(pg_gate_lines)"
+  [ "$(head -n 1 <<<"$all")" = "post-gate: permission pass" ]
+  [ "$(grep -c '' <<<"$all")" -ge 4 ]
+  _rest
+  [ "$status" -eq 0 ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "$(pg_gate_lines)" = "$(tail -n +2 <<<"$all")" ]
+  # the permission check is the caller's: with push_mr off, run holds and the rest passes.
+  PG_ALPHA_PUSH=false pg_config
+  pg_run "$PG" run "${PG_COMMON[@]}" --repo acme/widgets --backend github --backend-script "$PG_GITHUB" --record "$RECORD"
+  pg_holds permission push-mr project=alpha
+  _rest
+  [ "$status" -eq 0 ]
+  [ "$(pg_gate_lines)" = "$(tail -n +2 <<<"$all")" ]
+  # --names-file is scanned instead of the post, and a hit has the record's number.
+  printf '4\tclean\n9\tthis names %s\n' "$PG_SENTINEL" > "$BATS_TEST_TMPDIR/added"
+  _rest --names-file "$BATS_TEST_TMPDIR/added"
+  pg_holds names names-hit hits=1 lines=9
+  # a usage fault is run's: exit 2, no gate line.
+  pg_run bash -c '. "$1"; _pg_run_rest --project alpha' _ "$PG"
+  [ "$status" -eq 2 ]
+  [ -z "$(pg_gate_lines)" ]
+}
+
+@test "run-rest: is not a subcommand" {
+  pg_post; pg_record
+  local flags=("${PG_COMMON[@]}" --repo acme/widgets --backend github --backend-script "$PG_GITHUB" --record "$RECORD")
+  _usage run-rest "${flags[@]}"
+  _usage run_rest "${flags[@]}"
+  _usage check base "${flags[@]}"
 }
 
 # --- hash ---------------------------------------------------------------------
@@ -1048,7 +1095,7 @@ _has() { grep -qF -- "$1" || { echo "missing: $1" >&2; return 1; }; }
 
 @test "docs: the spec's gate section carries the line format and every cause token" {
   local gate flat t
-  local causes=(trust push-mr unowned tracker-unavailable names-hit denylist-missing-unrecorded
+  local causes=(trust push-mr body-changed unowned tracker-unavailable names-hit denylist-missing-unrecorded
     denylist-missing denylist-empty denylist-moved no-utf8-locale review-missing review-stale
     review-blocking gate-error)
   local details=(config-unreadable path-not-absolute path-not-string record-malformed invalid-utf8
@@ -1062,7 +1109,7 @@ _has() { grep -qF -- "$1" || { echo "missing: $1" >&2; return 1; }; }
   [ "$status" -eq 0 ]
   [ "${lines[0]}" = "${causes[*]}" ]
   [ "${lines[1]}" = "${details[*]}" ]
-  [ "${#causes[@]}" -eq 14 ]
+  [ "${#causes[@]}" -eq 15 ]
   # … the fixture's line check knows the same details …
   [ "$PG_GATE_ERROR_DETAILS" = "$(IFS='|'; echo "${details[*]}")" ]
   # … and the spec names every one, as code.
@@ -1078,8 +1125,9 @@ _has() { grep -qF -- "$1" || { echo "missing: $1" >&2; return 1; }; }
   _has 'post-gate: tracker hold unowned' <<<"$gate"
   _has 'post-gate: names hold names-hit hits=2 lines=3,7' <<<"$gate"
   _has 'post-gate: permission hold push-mr project=<name>' <<<"$gate"
+  _has 'post-gate: base hold body-changed' <<<"$gate"
   # every rendered example in the section is a line the fixture's checker accepts.
-  stderr="$(grep -E '^post-gate: (permission|tracker|names|review) (pass|hold [a-z])' <<<"$gate" | grep -v '<' || true)"
+  stderr="$(grep -E '^post-gate: (permission|base|tracker|names|review) (pass|hold [a-z])' <<<"$gate" | grep -v '<' || true)"
   [ "$(grep -c . <<<"$stderr")" -ge 4 ]
   pg_lines_ok
   # what the permission check leaves behind, as the code does it (not "as it found it").

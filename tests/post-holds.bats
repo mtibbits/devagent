@@ -456,6 +456,7 @@ _fresh() {
   local -A ids=(
     [names-hit]='recompose* release drop'
     [review-missing]='recompose* drop' [review-stale]='recompose* drop' [review-blocking]='recompose* drop'
+    [body-changed]='recompose* drop'
     [denylist-missing]='release* drop' [denylist-missing-unrecorded]='release* drop'
     [denylist-empty]='release* drop' [no-utf8-locale]='release* drop'
     [tracker-unavailable]='release* drop' [gate-error]='release* drop' [cannot-run]='release* drop'
@@ -466,6 +467,7 @@ _fresh() {
   # the stub verb's hold lines, in the contract's form.
   local -A line=(
     [review-missing]='post-gate: review hold review-missing'
+    [body-changed]='post-gate: base hold body-changed'
     [denylist-missing-unrecorded]='post-gate: names hold denylist-missing-unrecorded'
     [no-utf8-locale]='post-gate: names hold no-utf8-locale'
     [tracker-unavailable]='post-gate: tracker hold tracker-unavailable'

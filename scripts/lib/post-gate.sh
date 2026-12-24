@@ -71,10 +71,12 @@ source "$_PG_LIB/utf8-locale.sh"
 source "$_PG_LIB/template_resolve.sh"
 
 # The cause tokens, in the order of the checks that raise them: permission,
-# tracker, names (six), review (three), then gate-error, which any check raises.
+# base (edit-body's own check, #967), tracker, names (six), review (three),
+# then gate-error, which any check raises. base raises tracker-unavailable too.
 # shellcheck disable=SC2034  # the contract's vocabulary: read by callers and tests
 POST_GATE_CAUSES=(
   trust push-mr
+  body-changed
   unowned tracker-unavailable
   names-hit denylist-missing-unrecorded denylist-missing denylist-empty denylist-moved no-utf8-locale
   review-missing review-stale review-blocking
@@ -88,6 +90,9 @@ POST_GATE_ERROR_DETAILS=(
   review-unreadable repo-unkeyable names-file-malformed file-unreadable
   list-missing list-empty
 )
+
+# The checks of a full run, in order. _pg_run_rest runs all but the first.
+_PG_CHECKS=(permission tracker names review)
 
 # The UTF-8 locale candidates the names scan pins, never the ambient locale.
 _PG_LOCALES=(C.UTF-8 C.utf8 en_US.UTF-8 en_US.utf8)
@@ -1106,15 +1111,20 @@ _pg_check_main() {
   _pg_one "$check"
 }
 
-_pg_run_main() {
-  local check
+# _pg_run_from <n> <flags of `run`>: the checks of _PG_CHECKS from index <n>
+# on, stopping at the first that does not pass.
+_pg_run_from() {
+  local from="$1" check
+  shift
   _pg_parse run "$@" || return 2
   _pg_require file repo backend backend-script record || return 2
   _pg_item || return 2
-  for check in permission tracker names review; do
+  for check in "${_PG_CHECKS[@]:from}"; do
     _pg_one "$check" || return
   done
 }
+_pg_run_main() { _pg_run_from 0 "$@"; }
+_pg_rest_main() { _pg_run_from 1 "$@"; }
 
 # post_gate_record_denylist <flags of `record-denylist`>
 post_gate_record_denylist() { _pg_entry _pg_record_main "$@"; }
@@ -1130,6 +1140,12 @@ post_gate_check() { _pg_entry _pg_check_main "$@"; }
 
 # post_gate_run <flags of `run`>: the full gate. 0 when all four checks passed.
 post_gate_run() { _pg_entry _pg_run_main "$@"; }
+
+# _pg_run_rest <flags of `run`>: a full run without its permission check.
+# Private, and no subcommand: only github.sh edit-body calls it (#967), after
+# its own `post_gate_check permission` and its base check. Any other caller
+# would skip the permission gate.
+_pg_run_rest() { _pg_entry _pg_rest_main "$@"; }
 
 # post_gate_main <args…>: the executed grammar.
 post_gate_main() {

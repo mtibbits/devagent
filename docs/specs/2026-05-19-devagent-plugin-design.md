@@ -6234,7 +6234,7 @@ post-gate: <check> pass
 post-gate: <check> hold <cause>[ <detail>]
 ```
 
-A run that holds at the second check, and three more holds as they render:
+A run that holds at the second check, and more lines as they render:
 
 ```
 post-gate: permission pass
@@ -6246,24 +6246,27 @@ post-gate: names pass
 post-gate: names hold names-hit hits=2 lines=3,7
 post-gate: names hold denylist-empty roster-empty
 post-gate: permission hold push-mr project=<name>
+post-gate: base hold body-changed
 ```
 
 Every line matches
 
 ```
-^post-gate: (permission|tracker|names|review) (pass|hold (trust|push-mr|unowned|tracker-unavailable|names-hit|denylist-missing-unrecorded|denylist-missing|denylist-empty|denylist-moved|no-utf8-locale|review-missing|review-stale|review-blocking|gate-error)( .+)?)$
+^post-gate: (permission|base|tracker|names|review) (pass|hold (trust|push-mr|body-changed|unowned|tracker-unavailable|names-hit|denylist-missing-unrecorded|denylist-missing|denylist-empty|denylist-moved|no-utf8-locale|review-missing|review-stale|review-blocking|gate-error)( .+)?)$
 ```
 
 Callers key on `<check>` and `<cause>`; `<detail>` is for the log. No detail
 holds a denylist entry, text from `--file`, or a remedy a session could run.
-The 14 causes are the array `POST_GATE_CAUSES`:
+The 15 causes are the array `POST_GATE_CAUSES`. The `base` check is
+`edit-body`'s own (#967, below), so `run` and `check` never print it:
 
 | Check | Cause | Detail | Meaning |
 |---|---|---|---|
 | `permission` | `trust` | | a trust policy is on the host and the project, or the target repository, is in its scope |
 | | `push-mr` | `project=<name>` | that project's `permissions.push_mr` is not true |
+| `base` | `body-changed` | | the issue's body is neither the base the edit was made from nor the new text |
 | `tracker` | `unowned` | | the tracker's owner is neither listed nor the authenticated account |
-| | `tracker-unavailable` | | the owner or account lookup could not run |
+| | `tracker-unavailable` | | the owner or account lookup could not run; from `base`, the issue could not be read |
 | `names` | `names-hit` | `hits=<n> lines=<l,…>` | `<n>` lines hold a private name; their numbers, ascending |
 | | `denylist-missing-unrecorded` | | no readable list, and no path was ever recorded |
 | | `denylist-missing` | | no readable list at the recorded path |
@@ -6640,7 +6643,7 @@ the tracker; every other one says that it was not sent.
 | cause | options |
 |---|---|
 | `names-hit` | `recompose`, `release`, `drop` |
-| `review-missing`, `review-stale`, `review-blocking` | `recompose`, `drop` |
+| `body-changed`, `review-missing`, `review-stale`, `review-blocking` | `recompose`, `drop` |
 | `denylist-missing`, `denylist-missing-unrecorded`, `denylist-empty`, `no-utf8-locale`, `tracker-unavailable`, `gate-error`, `cannot-run` | `release`, `drop` |
 | `denylist-moved` | `release`, `drop` (#1356 changes this row) |
 | `unowned`, `push-mr`, `trust` | `posted-by-hand`, `drop` |

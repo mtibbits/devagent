@@ -297,7 +297,7 @@ _hold_post() {
 _options() {
   case "$1" in
     names-hit) echo "recompose release drop" ;;
-    review-missing|review-stale|review-blocking) echo "recompose drop" ;;
+    body-changed|review-missing|review-stale|review-blocking) echo "recompose drop" ;;
     unowned|push-mr|trust) echo "posted-by-hand drop" ;;
     post-unconfirmed) echo "posted-by-hand resend drop" ;;
     # denylist-missing, denylist-missing-unrecorded, denylist-empty,
