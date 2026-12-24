@@ -22,9 +22,10 @@ Questions, holds, answers and Stops follow
 before you ask, stop on a Stop entry, or act on an answer.
 
 1. Resolve `project`, `issue-dir`, `$NOTE`.
-2. Read the checklist log. A log with fewer than two entries is not a halt:
-   write what it supports, and ask nothing. A file with no entry says so in
-   one line.
+2. Read the checklist log. A log with fewer than two entries is not a halt,
+   and is itself no reason to ask: write what it supports. A
+   `lessonsLearned.md` with content is still settled first (`## Questions`).
+   A file with no entry says so in one line.
 3. Invoke `core-lessons-learned`. The skill reads a recorded answer, settles
    its questions before `lessonsLearned.md` is written, acts, logs the
    acted-on entry, and calls
@@ -79,7 +80,8 @@ refusal) is no content: ask nothing.
 
 - `append`: add the new entries below the ones that are there, and write no
   entry that is already there. Stage register ops for the new entries only.
-- `overwrite`, in this order:
+- `overwrite`, once the other questions are settled (a `stop` there leaves the
+  file and its pending entries as they are), in this order:
   1. Run
      `bash "${CLAUDE_PLUGIN_ROOT}/scripts/redraft.sh" <project> <issue> --save-replaced --file lessonsLearned.md`,
      which prints the copy's path. Any other exit than 0 is a Stop (`## Halt
@@ -88,10 +90,14 @@ refusal) is no content: ask nothing.
      line, run this once for each `## ` block of it, so that the ops staged
      from the old file are cleared:
      `bash "${CLAUDE_PLUGIN_ROOT}/scripts/promote-potholes.sh" "$PROJECT" "$ISSUE_DIR" --drop 1`
-     A staging file that was already applied is a record and stays.
   3. Log the acted-on entry.
   4. Write the new file, which stages its own ops.
 - `stop`: as the reference says.
+
+A staging file that was already applied is a record: `promote-potholes.sh` adds
+no op to it. With `append` or `overwrite`, before the first op is staged, move
+it aside:
+`mv -n "$ISSUE_DIR/potholes-promotion.md" "$ISSUE_DIR/potholes-promotion.md.drained"`
 
 **The note contradicts the log**
 

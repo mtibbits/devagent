@@ -70,8 +70,10 @@ line is, for
   `-- review before the commit gate`;
 - `static`: each table row under the heading that starts `## Novel Findings`,
   without the two header rows;
-- `asan`, `ubsan` and `tsan`: each line that starts `SUMMARY: ` and names a
-  sanitizer, one per report.
+- `asan` and `tsan`: each line that starts `SUMMARY: ` and names a sanitizer,
+  one per report;
+- `ubsan`: each line that contains `runtime error: `, because UBSan prints no
+  summary line by default.
 
 No other line is a finding, and an artifact with none has no finding. A finding
 is open when neither `actualWork.md` nor the checklist log says how it was
@@ -124,17 +126,19 @@ write a new body, with no question.
   ask if`), never an unsaved overwrite. Log the acted-on entry, then do the
   skill's items 1 to 7.
 - `keep`: items 1 to 5 are skipped, and the body is not written again. The
-  answer stands only under the same `Note:` line, as draft's `keep` does. In
-  this order:
+  answer stands only under the same `Note:` line, as draft's `keep` does, and
+  only while `claims-check.sh` exits 0: when a `keep` was already acted on and
+  the check exits 3, ask again, with the stale lines in the Impediment. The
+  unchanged body would otherwise bring back the same Stop. In this order:
   1. Log the acted-on entry.
   2. Run
      `bash "${CLAUDE_PLUGIN_ROOT}/scripts/claims-check.sh" <project> <issue>`,
      because the kept counts and boxes were written at an older head, and a
      stale one is found before the suite is paid for. Exit 0: go on. Exit 3: a
      Stop, with no completion mark; its reason names each line the report calls
-     stale, and its repair is to correct them in `mr.md` or to answer `rewrite`
-     (a corrected body is a new one, so the step asks again). Exit 1 or 2: the
-     script-exit Stop.
+     stale, and its repair is to correct them in `mr.md` (write the skips
+     beside a pytest pass count that is true), or to answer `rewrite`: either
+     way the step asks again. Exit 1 or 2: the script-exit Stop.
   3. Of item 6, run the suite call. In the Evidence block that is there,
      replace the `born-red:` line and the `analyzer:` lines with the ones item
      6 derives now (the old ones are removed, never added to); then the stamp

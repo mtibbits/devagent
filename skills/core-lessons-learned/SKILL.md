@@ -49,8 +49,8 @@ First run
 Exit 1 or 2 is a Stop (`## Halt and ask if`). A line is an answer to act on.
 The order is "lessonsLearned.md has content", "The note contradicts the log",
 "Few lessons for a long log"; an earlier answer is found again in its record
-after a later one. A log with fewer than two entries asks nothing: write what
-it supports. An answered record created since the log's last `revise:` entry
+after a later one. A log with fewer than two entries is itself no reason to
+ask: write what it supports. An answered record created since the log's last `revise:` entry
 still stands on the same evidence ("Answers that stand" in the reference); a
 stop does not stand. A run with no `$NOTE` takes the note from the `Note:`
 line of this step's newest finished record created since that `revise:` entry;

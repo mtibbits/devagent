@@ -332,6 +332,7 @@ EOF
   [ "$(grep -c '^born-red: ' "$D/mr.md")" -eq 1 ]
   [ "$(grep -c '^analyzer: ' "$D/mr.md")" -eq 1 ]
   run "$S/preship-evidence.sh" toy Issue-7
+  [ "$status" -eq 0 ] || { echo "preship-evidence rc=$status $output" >&2; return 1; }
   [[ "$output" != *repeated* && "$output" != *'not backed'* ]] || { echo "$output" >&2; return 1; }
   k="$(_option_bullet "$DMR" keep)"
   _in "commands/draftmr.md, keep" "$k" 'items 1 to 5 are skipped, and the body is not written again' \
@@ -369,6 +370,39 @@ EOF
     'Exit 1 or 2: the script-exit Stop' 'before the suite is paid for'
   # Checked before the suite call, and once more after the stamp.
   [[ "$k" == *'claims-check.sh'*'run the suite call'*'the stamp call'*'Run `claims-check.sh` again'* ]]
+  _in "commands/draftmr.md, keep" "$k" 'write the skips beside a pytest pass count that is true'
+}
+
+@test "#1340 a keep that met a stale count is asked about again, so rewrite can be chosen" {
+  local blob k f="$BATS_TEST_TMPDIR/q.md"
+  _at draftmr
+  _mr_repo
+  _kept_body 27
+  _answered draftmr '**mr.md has content**' keep
+  "$S/checklist-log.sh" "$D" draftmr 'acted on question 01 (keep)' > /dev/null
+  blob="$("$S/redraft.sh" toy Issue-7 --blob --file mr.md)"
+  DEVAGENT_UNATTENDED=1 run "$S/checklist-stuck.sh" --unattended-only --name draftmr "$D" 'stale count; then /devagent:unstuck toy'
+  [ "$status" -eq 0 ] || { echo "stuck rc=$status $output" >&2; return 1; }
+  [ "$(_row draftmr)" = '!' ]
+  run "$S/unstuck.sh" toy
+  [ "$status" -eq 0 ] || { echo "unstuck rc=$status $output" >&2; return 1; }
+  # The body is the same, so the Evidence line alone would let `keep` stand; the count is still stale.
+  [ "$("$S/redraft.sh" toy Issue-7 --blob --file mr.md)" = "$blob" ]
+  run "$S/claims-check.sh" toy Issue-7
+  [ "$status" -eq 3 ] || { echo "claims-check rc=$status $output" >&2; return 1; }
+  k="$(_option_bullet "$DMR" keep)"
+  _in "commands/draftmr.md, keep" "$k" 'and only while `claims-check.sh` exits 0' \
+    'was already acted on and the check exits 3, ask again'
+  _in "the skill, before item 1" "$(_preamble "$DMR_SK")" \
+    'only under the same `Note:` line and while `claims-check.sh` exits 0'
+  # The second ask is accepted, and `rewrite` answers it.
+  DEVAGENT_UNATTENDED=1 run "$S/hold.sh" toy Issue-7 --step draftmr --reason r --question-file "$f"
+  [ "$status" -eq 0 ] || { echo "asks again: rc=$status $output" >&2; return 1; }
+  run "$S/answer.sh" toy Issue-7 02 rewrite
+  [ "$status" -eq 0 ] || { echo "answer rc=$status $output" >&2; return 1; }
+  run "$S/resume.sh" toy Issue-7
+  _door draftmr
+  [ "$output" = "$D/questions/02-draftmr.md"$'\t'rewrite ] || { echo "door: $output" >&2; return 1; }
 }
 
 @test "#1340 a finding line is defined for each tool" {
@@ -380,13 +414,15 @@ EOF
   _in "commands/draftmr.md, Questions" "$q" \
     'each line between `NEW findings: <N>` and `-- review before the commit gate`' \
     'each table row under the heading that starts `## Novel Findings`, without the two header rows' \
-    'each line that starts `SUMMARY: ` and names a sanitizer, one per report' \
+    '`asan` and `tsan`: each line that starts `SUMMARY: ` and names a sanitizer, one per report' \
+    '`ubsan`: each line that contains `runtime error: `' \
     'No other line is a finding, and an artifact with none has no finding.' \
     "the artifact's name without its date" 'Checklist item 6'
   # The words are the analyzers' own: a change to what they print reddens here.
   grep -qF 'echo "NEW findings: $new_count (' "$S/analyze-shellcheck.sh"
   grep -qF 'echo "-- review before the commit gate"' "$S/analyze-shellcheck.sh"
   grep -qF '## Novel Findings (' "$R/static_analysis_diff.py"
+  grep -qF '"runtime error:"' "$R/static_analysis_diff.py"
   # After a fix the newest artifact still reports the finding until analyze runs again.
   _q_doc draftmr '**Open analyzer findings**' "$f"
   grep -qE '^- `stop` \(recommended\) .*run /devagent:analyze again' "$f"
@@ -504,9 +540,14 @@ EOF
     'scripts/redraft.sh" <project> <issue> --save-replaced --file lessonsLearned.md' \
     'never an unsaved overwrite' 'has a `status: pending` line' \
     'scripts/promote-potholes.sh" "$PROJECT" "$ISSUE_DIR" --drop 1' 'once for each `## ` block' \
-    'A staging file that was already applied is a record and stays'
+    'once the other questions are settled' 'a `stop` there leaves the file and its pending entries as they are'
   # In this order: the save, the drops, the acted-on entry, the new file.
   [[ "$(_option_bullet "$LLC" overwrite)" == *'--save-replaced'*'--drop 1'*'acted-on entry'*'the new file'* ]]
+  # A drained staging file takes no op, in either option: it is moved aside as the script says.
+  _in "commands/lessonslearned.md, Questions" "$(_section "$LLC" '## Questions' | _flat)" \
+    'A staging file that was already applied is a record: `promote-potholes.sh` adds no op to it' \
+    'mv -n "$ISSUE_DIR/potholes-promotion.md" "$ISSUE_DIR/potholes-promotion.md.drained"'
+  grep -qF 'move it aside (mv $stage $stage.drained) and stage again' "$S/promote-potholes.sh"
   _in "commands/lessonslearned.md, append" "$(_option_bullet "$LLC" append)" 'write no entry that is already there'
 }
 
@@ -514,7 +555,11 @@ EOF
   local item f h
   item="$(_item "$LLC" '## Workflow' 2)"
   _in "commands/lessonslearned.md, item 2" "$item" 'fewer than two entries is not a halt' \
-    'write what it supports, and ask nothing' 'A file with no entry says so in one line'
+    'is itself no reason to ask: write what it supports' \
+    'A `lessonsLearned.md` with content is still settled first' 'A file with no entry says so in one line'
+  # Never an unconditional exemption: it would write over an existing file.
+  _lacks "$LLC" 'and ask nothing. A file'
+  _lacks "$LLC_SK" 'asks nothing: write what it supports'
   _lacks "$LLC" '> 2 entries' 'Fewer than 2'
   for f in "$LLC" "$LLC_SK"; do
     h="$(_section "$f" '## Halt and ask if' | _flat)"
@@ -530,7 +575,7 @@ EOF
     'scripts/answer-for-step.sh" <project> <issue> lessonslearned --blocking`. Exit 1 or 2 is a Stop (`## Halt and ask if`).' \
     '`commands/lessonslearned.md`, `## Questions`' '"lessonsLearned.md has content"' \
     'content and settle that first' '"The note contradicts the log"' '"Few lessons for a long log"' \
-    'write nothing until every question is answered' 'A log with fewer than two entries asks nothing' \
+    'write nothing until every question is answered' 'A log with fewer than two entries is itself no reason to ask' \
     "the log's last \`revise:\` entry" 'No answer lets this step claim something untrue.'
   [[ "$h" == *'"lessonsLearned.md has content"'*'"The note contradicts the log"'*'"Few lessons for a long log"'* ]]
   # A written file with no entry passes the lint that cleanup runs.
