@@ -14,18 +14,10 @@
 # Every git call is anchored to the measured tree, never the cwd (cwd resets are a
 # known hazard and the origin of this issue's sibling CWD bug).
 #
-# The measured tree (#689) is the issue's own: its recorded worktree_path when there is
-# one, else source_dir (active_tree_resolve, the commit.sh/ship.sh/run-suite.sh rule).
-# A dead recorded path dies. With none recorded, a run from inside another checkout of
-# the same project refuses with TREE MISMATCH rather than measure source_dir
-# (active_guard_tree; DEVAGENT_TREE_GUARD_OVERRIDE=1 allows one call). The artifact
-# header names what was measured, in three lines between `analyzer:` and `scope:`:
-#   head: <full sha>  dirty: yes|no
-#   tree: <physical path of the tree>
-#   branch: <branch>|(detached)
-# They are taken once, before the scope is read, and a tree git cannot describe dies
-# with no artifact. scripts/preship-evidence.sh (step 17) reads them, from the lines
-# before `scope:` only.
+# The measured tree (#689) is the issue's own: its recorded worktree_path, else
+# source_dir (active_tree_resolve), and a run from another checkout of the project
+# refuses (active_guard_tree). worktree_stamp's three lines, taken before the scope is
+# read, name it above `scope:`, which is where scripts/preship-evidence.sh stops reading.
 #
 # Analyzer version (#657): the artifact header's `analyzer: shellcheck <version>`
 # line names the shellcheck that produced the findings — `(version unknown)` when

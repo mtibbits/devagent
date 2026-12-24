@@ -492,8 +492,6 @@ branch: fix/1-x" ]
     _mk_wt
     touch "$WT/new.sh"
     worktree_stamp "$WT"
-    [ "$WORKTREE_STAMP_DIRTY" = yes ]
-    [ "$WORKTREE_STAMP_BRANCH" = "(detached)" ]
     [[ "$WORKTREE_STAMP" == *"  dirty: yes"$'\n'*$'\n'"branch: (detached)" ]]
 }
 

@@ -355,11 +355,10 @@ for _s13_f in "$issue_dir"/analysis/*.txt; do
   fi
 done
 
-# #689 STEP-13 STAMPS (header).
-# _s13_stamps <file> <name> - setter-globals, never $( … ): s13_stamped (true when the
-# header carries head:, tree: or branch:), s13_head and s13_branch ("" when that line is
-# absent; the first of a kind wins). rc 1 when the file cannot be read. The header rule by
-# name is the case below: every reader of these lines takes its end of header from here.
+# #689 STEP-13 STAMPS: the rules are in the header.
+# _s13_stamps <file> <name> - setter-globals, never $( … ): s13_stamped, s13_head and
+# s13_branch ("" when absent; the first of a kind wins). rc 1 when the file cannot be read.
+# The case below is the one place that says where each artifact's header ends.
 _s13_stamps() {
   local f="$1" l end
   s13_stamped=false s13_head="" s13_branch=""
@@ -382,10 +381,8 @@ _s13_stamps() {
     esac
   done < "$f"
 }
-# _s13_branch_arm [no-block] - append a fails[] entry for each newest artifact stamped on a
-# branch that is not the issue's. Called on BOTH exits; the #149 one passes no-block, and
-# only there does an unreadable artifact become an entry (on the main path #677's read of
-# the same file dies).
+# _s13_branch_arm [no-block] - append to fails[]. no-block (the #149 exit) also reports an
+# unreadable artifact; on the main path #677's read of the same file dies.
 _s13_branch_arm() {
   local n f b
   for n in shellcheck static asan ubsan tsan; do
@@ -401,34 +398,31 @@ _s13_branch_arm() {
     b="${s13_branch:-(none)}"
     if [ -z "$st_branch" ]; then
       fails+=("no branch is recorded in state for $issue_label, so the branch '$b' of step-13 artifact ${f##*/} cannot be checked — record the issue's branch in its state (/devagent:branch writes it when it creates the branch), then re-run this check (#689, #660)")
-    elif [ "$b" = "(detached)" ] || [ "$b" != "$st_branch" ]; then
+    elif [ "$b" != "$st_branch" ]; then
       fails+=("step-13 artifact ${f##*/} was taken on branch '$b', but $issue_label's branch is '$st_branch', so it describes another branch's files (#689). With '$st_branch' checked out in '$work_dir', re-run step 13: /devagent:analyze $project $issue_label")
     fi
   done
 }
-# _s13_head_arm - warn, never fail, about each newest artifact whose head: is not HEAD.
-# Main path only. merge-base --is-ancestor has THREE answers (0, 1, anything else), and
-# its 1 does not say which side is behind, so the reverse question is asked too.
+# _s13_head_arm - warn when a stamped head: is not HEAD.
 _s13_head_arm() {
-  local n f h what rc back count
+  local n f h what counts only_h only_head
   for n in shellcheck static asan ubsan tsan; do
     f="${_s13_file[$n]-}"
     [ -n "$f" ] && _s13_stamps "$f" "$n" || continue
     h="$s13_head"
     if [ -z "$h" ] || [ "$h" = "$cur_head" ]; then continue; fi
-    rc=128 back=128
+    # The commits only <h> has, then the commits only HEAD has. The hex test keeps an
+    # option or a ref name out of git's argv.
+    counts=""
     if [[ $h =~ ^[[:xdigit:]]+$ ]]; then
-      rc=0; "$DEVAGENT_GIT" -C "$work_dir" merge-base --is-ancestor "$h" HEAD 2>/dev/null || rc=$?
+      counts="$("$DEVAGENT_GIT" -C "$work_dir" rev-list --left-right --count "$h...HEAD" 2>/dev/null)" || counts=""
     fi
-    if [ "$rc" -eq 1 ]; then
-      back=0; "$DEVAGENT_GIT" -C "$work_dir" merge-base --is-ancestor HEAD "$h" 2>/dev/null || back=$?
-    fi
-    case "$rc:$back" in
-      0:*) count="$("$DEVAGENT_GIT" -C "$work_dir" rev-list --count "$h..HEAD" 2>/dev/null)" || count="?"
-           what="an ancestor of HEAD $cur_head ($count commit(s) since)" ;;
-      1:0) what="ahead of HEAD $cur_head (this checking tree is behind the analyzed commit)" ;;
-      1:1) what="outside the history of HEAD $cur_head (a rebase or amend after step 13)" ;;
-      *)   what="not a commit in this checking tree, so it cannot be compared with HEAD $cur_head" ;;
+    read -r only_h only_head <<<"$counts"
+    case "$only_h:$only_head" in
+      :)   what="not a commit in this checking tree, so it cannot be compared with HEAD $cur_head" ;;
+      0:*) what="an ancestor of HEAD $cur_head ($only_head commit(s) since)" ;;
+      *:0) what="ahead of HEAD $cur_head (this checking tree is behind the analyzed commit)" ;;
+      *)   what="outside the history of HEAD $cur_head (a rebase or amend after step 13)" ;;
     esac
     warn "preship-evidence: step-13 artifact ${f##*/} measured head $h, which is $what (#689; a warning, the exit status is unchanged)"
   done
