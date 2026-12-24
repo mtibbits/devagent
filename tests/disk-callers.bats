@@ -7,9 +7,11 @@ bats_require_minimum_version 1.5.0
 
 load 'lib/bats-helpers'
 load 'lib/trust-fixture'
+load 'lib/file-gate-fixture'
 
 setup() {
   setup_tmp_devagent_home
+  fg_setup
   # A logging stub disk backend: one bracketed element per argv word, exit $STUB_RC.
   STUB_DIR="$BATS_TEST_TMPDIR/issue"
   STUB_LOG="$BATS_TEST_TMPDIR/backend.log"
@@ -59,12 +61,14 @@ _dk_project() {
   [ "$#" -gt 0 ] || set -- '[project.dk.issue_source]' 'backend = "disk"' "repo = \"$FOLDER\"" 'dir_prefix = "Issue-"'
   printf '%s\n' '[project.dk]' "source_dir = \"$BATS_TEST_TMPDIR/dk-src\"" "devdoc_dir = \"$DEVDOC\"" '' \
     '[project.dk.permissions]' "$perm" '' "$@" > "$DA_HOME/config.toml"
+  fg_config
 }
 
-# _draft: the capture draft that /devagent:file files.
+# _draft: the capture draft that /devagent:file files, reviewed and stamped.
 _draft() {
   mkdir -p "$DEVDOC/Captures/idea"
   printf '# A captured idea\n\nBody.\n' > "$DEVDOC/Captures/idea/draft.md"
+  fg_stamp idea "$DEVDOC"
 }
 
 # _no_mark_in <path>: no file at or under <path> names the folder.
@@ -233,6 +237,12 @@ _file_disk() {
   fi
   _draft
   export DEVAGENT_DEVDOC_DIR="$DEVDOC"
+}
+
+@test "fixture: the leak gate's tracker and names checks pass on this suite's github config (#968)" {
+  _file_disk github
+  fg_ready dk github o/r
+  fg_ready dk github scratch/repo
 }
 
 @test "callers: file.sh on a disk project with push_mr=false and no --yes creates <N>.md and writes url = \"disk:<N>\", repo = \"disk\"" {

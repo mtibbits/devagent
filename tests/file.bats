@@ -2,6 +2,7 @@
 
 load 'helpers'
 load 'helpers/devdoc-repo'
+load 'lib/file-gate-fixture'
 bats_require_minimum_version 1.5.0
 
 setup() {
@@ -17,6 +18,10 @@ setup() {
     --type issue --subtype bug --title "Corn planting" >/dev/null
   SLUG="2026-05-19-corn-planting"
   CAP_DIR="${TMP_DEVDOC}/Captures/${SLUG}"
+  # #968: the leak gate needs a configured project, a denylist and a review.
+  fg_setup
+  fg_project fake
+  fg_stamp "${SLUG}"
   # #1055: helpers/devdoc-repo writes its git wrappers under DEVAGENT_TMP.
   export DEVAGENT_TMP="${TMP_HOME}"
   unset DEVAGENT_DEVDOC_LOCK_TOKEN DEVAGENT_DEVDOC_LOCK_DEADLINE
@@ -195,6 +200,15 @@ repo    = "fakeorg/fake"
 [project.fake.permissions]
 commit_devdoc = $1
 EOF
+  fg_config
+}
+
+@test "fixture: the leak gate's tracker and names checks pass on this suite's configs (#968)" {
+  fg_ready fake github fakeorg/fake
+  fg_ready fake github me/fake
+  fg_ready fake gitlab grp/proj
+  _owner_config true
+  fg_ready fake github fakeorg/fake
 }
 
 # _git_devdoc — TMP_DEVDOC as a git repository: another issue and another

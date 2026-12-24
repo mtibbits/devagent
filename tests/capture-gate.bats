@@ -17,16 +17,19 @@ bats_require_minimum_version 1.5.0
 load 'lib/bats-helpers'
 load 'lib/hold-fixture'
 load 'lib/capture-fixture'
+load 'lib/file-gate-fixture'
 
 # The mock backend of tests/file.bats: a `create` is one record in the log.
 setup() {
   setup_tmp_devagent_home
   _toy
+  fg_setup
   export DEVAGENT_ISSUE_BACKEND_DIR="$PLUGIN_ROOT/tests/fixtures/mock-backend/issue"
   export DEVAGENT_REPO_ORIGIN="fakeorg/fake"
   MOCK_INVOCATION_LOG="$BATS_TEST_TMPDIR/mock.log"
   export MOCK_INVOCATION_LOG
   _cap_real
+  fg_stamp "$SLUG" "$DEVDOC"
 }
 teardown() { teardown_tmp_devagent_home; }
 
@@ -128,6 +131,10 @@ _where_plain() {
   [ "$status" -eq 0 ] || { echo "where rc=$status out=$output err=$stderr" >&2; return 1; }
   [ "$output" = "$WHERE_PLAIN" ]
   [ -z "$stderr" ]
+}
+
+@test "fixture: the leak gate's tracker and names checks pass on this suite's config (#968)" {
+  fg_ready toy github fakeorg/fake
 }
 
 @test "file refused: a question STUCK stops the filing with exit 3 before the gate and leaves no .pending; after the answer it files" {

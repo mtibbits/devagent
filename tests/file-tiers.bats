@@ -6,14 +6,17 @@
 bats_require_minimum_version 1.5.0
 
 load 'lib/bats-helpers'
+load 'lib/file-gate-fixture'
 
 setup() {
   setup_tmp_devagent_home
+  fg_setup
   DEVDOC="$BATS_TEST_TMPDIR/devDoc/tp"
   CAP="$DEVDOC/Captures/idea"
   DRAFT="$CAP/draft.md"
   mkdir -p "$CAP" "$BATS_TEST_TMPDIR/tp-src"
   printf '# A captured idea\n\nBody.\n' > "$DRAFT"
+  fg_stamp idea "$DEVDOC"
   _config '[project.tp.step_models]' 'thinking = "opus"' 'checking = "opus"'
 
   # Stub backends: one bracketed element per argv word, logged to STUB_LOG.
@@ -58,6 +61,7 @@ teardown() { teardown_tmp_devagent_home; }
 _config() {
   printf '%s\n' '[project.tp]' "source_dir = \"$BATS_TEST_TMPDIR/tp-src\"" "devdoc_dir = \"$DEVDOC\"" '' \
     '[project.tp.issue_source]' 'backend = "github"' 'repo = "o/r"' '' "$@" > "$DA_HOME/config.toml"
+  fg_config
 }
 
 _tiers() { printf '%s\n' "$@" > "$CAP/tiers.toml"; }
@@ -65,11 +69,29 @@ _tiers() { printf '%s\n' "$@" > "$CAP/tiers.toml"; }
 # _cfg_set <dotted-key> <value>: one config field, via _toml.py (#335: no sed -i on TOML).
 _cfg_set() { python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/config.toml" "$1" "$2"; }
 
-_file() { run --separate-stderr "$PLUGIN_ROOT/scripts/capture/file.sh" --slug idea --target origin; }
+# _file [<args>…]
+_file() { run --separate-stderr "$PLUGIN_ROOT/scripts/capture/file.sh" --slug idea --target origin "$@"; }
 
 # _tier_lines: the file.sh tier outcome lines on stderr, in order.
 # shellcheck disable=SC2154  # $stderr is set by `run --separate-stderr` (bats idiom)
 _tier_lines() { grep '^file\.sh: tier ' <<<"$stderr" || true; }
+
+@test "fixture: the leak gate's tracker and names checks pass on this suite's configs (#968)" {
+  fg_ready tp github o/r
+  _config
+  fg_ready tp github o/r
+  _cfg_set project.tp.issue_source.backend gitlab
+  _cfg_set project.tp.issue_source.repo grp/proj
+  fg_ready tp gitlab grp/proj
+  fg_ready tp jira ABC
+  _cfg_set project.tp.devdoc_dir "$BATS_TEST_TMPDIR/elsewhere"
+  fg_project ambient
+  fg_ready ambient github o/r
+  # no auto_post_owners entry can list a custom backend, so those tests pass --yes.
+  run fg_ready tp acme o/r
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"post-gate: tracker hold unowned" ]]
+}
 
 # ---------------------------------------------------------------- Task 2
 
@@ -241,7 +263,7 @@ file.sh: tier checking=opus: matches project tier" ]
   _cfg_set project.tp.issue_source.backend acme
   export STUB_MISSING=tier:check-fable
   _tiers 'checking = "fable"'
-  _file
+  _file --yes   # no owner entry can list a custom tracker (#968)
   [ "$status" -eq 0 ]
   [ "$(_tier_lines)" = "file.sh: tier checking=fable: not applied (label missing); add it to the issue before its first pull, after creating it on the tracker" ]
 }
@@ -250,7 +272,7 @@ file.sh: tier checking=opus: matches project tier" ]
   _cfg_set project.tp.issue_source.backend acme
   export STUB_LOOKUP_RC=78
   _tiers 'checking = "fable"'
-  _file
+  _file --yes   # no owner entry can list a custom tracker (#968)
   [ "$status" -eq 0 ]
   [ "$(_tier_lines)" = "file.sh: tier checking=fable: not applied (lookup failed); state-exists exit 78" ]
   [[ "$stderr" == *"not implemented"* ]]
@@ -290,11 +312,12 @@ file.sh: tier checking=fable: applied as tier:check-fable" ]
 
 @test "tiers: jira passes labels unchecked" {
   _cfg_set project.tp.issue_source.backend jira
+  _cfg_set project.tp.issue_source.repo ABC
   export STUB_NUM=ABC-12
   _tiers 'checking = "fable"'
   _file
   [ "$status" -eq 0 ]
-  [ "$(cat "$STUB_LOG")" = "[create] [o/r] [A captured idea] [$DRAFT] [--label] [tier:check-fable]" ]
+  [ "$(cat "$STUB_LOG")" = "[create] [ABC] [A captured idea] [$DRAFT] [--label] [tier:check-fable]" ]
   [ "$(_tier_lines)" = "file.sh: tier checking=fable: applied as tier:check-fable" ]
 }
 
@@ -327,7 +350,8 @@ file.sh: tier checking=fable: applied as tier:check-fable" ]
 }
 
 @test "tiers: a devdoc owned by no single project files with no tier labels" {
-  export DEVAGENT_ISSUE_BACKEND=github DEVAGENT_REPO_ORIGIN=o/r
+  # `ambient` is configured and does not own the devdoc: the leak gate runs under it (#968).
+  export DEVAGENT_ISSUE_BACKEND=github DEVAGENT_REPO_ORIGIN=o/r DEVAGENT_PROJECT=ambient
   _tiers 'thinking = "sonnet"' 'checking = "fable"'
   local leg
   for leg in none shared; do
@@ -338,6 +362,7 @@ file.sh: tier checking=fable: applied as tier:check-fable" ]
       _config '[project.tp.step_models]' 'checking = "opus"'
       printf '%s\n' '[project.tp2]' "devdoc_dir = \"$DEVDOC\"" >> "$DA_HOME/config.toml"
     fi
+    fg_project ambient
     _file
     [ "$status" -eq 0 ]
     [ "$(cat "$STUB_LOG")" = "[create] [o/r] [A captured idea] [$DRAFT]" ]
@@ -379,8 +404,9 @@ file.sh: tier checking=fable: not applied (no project)" ]
   _file; [ "$status" -eq 0 ]; all+="$(_tier_lines)"$'\n'
   # no project
   rm -f "$CAP/filed.toml"; unset STUB_LOOKUP_RC
-  export DEVAGENT_ISSUE_BACKEND=github DEVAGENT_REPO_ORIGIN=o/r
+  export DEVAGENT_ISSUE_BACKEND=github DEVAGENT_REPO_ORIGIN=o/r DEVAGENT_PROJECT=ambient
   _cfg_set project.tp.devdoc_dir "$BATS_TEST_TMPDIR/elsewhere"
+  fg_project ambient
   _file; [ "$status" -eq 0 ]; all+="$(_tier_lines)"
   while IFS= read -r l; do
     [ -n "$l" ] || continue

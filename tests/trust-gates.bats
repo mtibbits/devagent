@@ -7,6 +7,7 @@
 bats_require_minimum_version 1.5.0   # run --separate-stderr
 load 'lib/bats-helpers'
 load 'lib/trust-fixture'
+load 'lib/file-gate-fixture'
 
 setup() {
   setup_tmp_devagent_home
@@ -87,9 +88,11 @@ _in_scope() {
 # from config, never DEVAGENT_ISSUE_BACKEND / DEVAGENT_REPO_*)
 
 # _file_fixture <file-gate>: project wid (origin acme/widgets) with one capture
-# draft, a policy in scope whose worker is the stub's whoami (github:1001).
+# draft, reviewed and stamped, and a policy in scope whose worker is the stub's
+# whoami (github:1001).
 _file_fixture() {
   trust_fixture_home
+  fg_setup
   STUB_BIN="$BATS_TEST_TMPDIR/bin"
   mkdir -p "$STUB_BIN"
   cp "$PLUGIN_ROOT/tests/fixtures/gh-stub" "$STUB_BIN/gh"
@@ -102,6 +105,7 @@ _file_fixture() {
   SLUG=2026-11-01-x
   mkdir -p "$DEVDOC/Captures/$SLUG"
   printf '# A title\n\nbody\n' > "$DEVDOC/Captures/$SLUG/draft.md"
+  fg_stamp "$SLUG" "$DEVDOC"
   cat > "$DA_HOME/config.toml" <<EOF2
 [project.wid]
 source_dir = "$BATS_TEST_TMPDIR/wid"
@@ -116,10 +120,16 @@ backend = "github"
 repo = "acme/widgets"
 dir_prefix = "Issue-"
 EOF2
+  fg_config
   trust_fixture_policy "$HOME/.config/devagent/trust" 'scopes = ["github:github.com/acme/widgets"]' \
     'worker_identities = ["github:1001"]' "file = $1"
   export DEVAGENT_DEVDOC_DIR="$DEVDOC" DEVAGENT_ISSUE_BACKEND_DIR="$PLUGIN_ROOT/scripts/issue"
   export DEVAGENT_ISSUE_BACKEND=gitlab DEVAGENT_REPO_ORIGIN=evil/repo
+}
+
+@test "fixture: the leak gate's tracker and names checks pass under this suite's policy (#968)" {
+  _file_fixture true
+  fg_ready wid github acme/widgets
 }
 
 @test "gates: file.sh exits 4 with DEVAGENT_PERMISSION_PUSH_MR=true and policy file=false, and its text has no --yes" {
@@ -158,6 +168,7 @@ EOF2
   local other="$BATS_TEST_TMPDIR/devDoc/other"
   mkdir -p "$other/Captures/$SLUG"
   cp "$DEVDOC/Captures/$SLUG/draft.md" "$other/Captures/$SLUG/"
+  fg_stamp "$SLUG" "$other"
   cat >> "$DA_HOME/config.toml" <<EOF2
 
 [project.other]
