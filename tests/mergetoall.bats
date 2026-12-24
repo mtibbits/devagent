@@ -1,5 +1,6 @@
 #!/usr/bin/env bats
 load 'helpers/common'
+load 'helpers/sigint'
 
 setup() {
     devagent_test_setup
@@ -493,8 +494,8 @@ _state() { _devagent_toml get "$HOME/.claude/devagent/state/$TEST_PROJECT.toml" 
 
 # ---- #1064: the opt-in all_prs push is time-limited ----
 
-# _push_stub [hang]: real git, except that each push is logged with its
-# GIT_TERMINAL_PROMPT and then succeeds, or hangs.
+# _push_stub [hang|slow]: real git, except that each push is logged with its
+# GIT_TERMINAL_PROMPT and then succeeds, hangs, or marks its start and takes 2 s.
 _push_stub() {
     local real; real="$(command -v git)"
     devagent_config_set_bool "$HOME/.claude/devagent/config.toml" "project.$TEST_PROJECT.all_prs_auto_push" true
@@ -503,6 +504,7 @@ _push_stub() {
 if [ "\$1" = push ]; then
     echo "GTP=\${GIT_TERMINAL_PROMPT-unset} \$*" >> "$DEVAGENT_STUB_LOG"
     [ "${1:-}" != hang ] || exec sleep 600
+    [ "${1:-}" != slow ] || { : > "$DEVAGENT_TMP/pushing"; sleep 2; }
     exit 0
 fi
 exec "$real" "\$@"
@@ -557,5 +559,14 @@ EOF
     devagent_refute_logged "push origin"
     [ "$(git -C "$SOURCE_DIR" rev-parse --abbrev-ref HEAD)" = "feat/1-x" ]
     grep -q "push failed (local commit retained)" "$DEVDOC_DIR/Issue-1/checklist.md"
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 19 x mergetoall
+}
+
+@test "#1064 Ctrl-C during the all_prs push finishes the step, then exits 130 so a chain stops" {
+    _push_stub slow
+    _sigint_run "$DEVAGENT_TMP/pushing" "$DEVAGENT_ROOT/scripts/mergetoall.sh" "$TEST_PROJECT" Issue-1
+    [ "$INT_RC" = 130 ]
+    [[ "$INT_ERR" == *"interrupted, but feat/1-x is already squashed into dev/all-prs (pushed to origin/dev/all-prs)"* ]]
+    [ "$(git -C "$SOURCE_DIR" rev-parse --abbrev-ref HEAD)" = "feat/1-x" ]
     assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 19 x mergetoall
 }

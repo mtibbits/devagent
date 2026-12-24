@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 load 'helpers/common'
 load 'helpers/devdoc-repo'
+load 'helpers/sigint'
 bats_require_minimum_version 1.5.0
 
 setup() {
@@ -1056,32 +1057,7 @@ _guarded_ship() {
     echo "status=$status elapsed=$ELAPSED"; echo "$stderr"
 }
 
-# _sigint_ship <marker>: start ship in its own session, send SIGINT to its process
-# group once <marker> exists, and set INT_RC (negative: died of that signal) and
-# INT_ERR (its stderr). Python, because a bash background job starts with SIGINT ignored.
-_sigint_ship() {
-    INT_RC="$(python3 - "$1" "$DEVAGENT_TMP/int.err" "$DEVAGENT_ROOT/scripts/ship.sh" "$TEST_PROJECT" Issue-1 <<'PY'
-import os, signal, subprocess, sys, time
-marker, err, cmd = sys.argv[1], sys.argv[2], sys.argv[3:]
-with open(err, "wb") as e:
-    p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=e,
-                         start_new_session=True,
-                         preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
-    end = time.time() + 20
-    while not os.path.exists(marker) and p.poll() is None and time.time() < end:
-        time.sleep(0.05)
-    if not os.path.exists(marker):
-        p.kill(); print("no-marker"); sys.exit(0)
-    os.killpg(p.pid, signal.SIGINT)
-    try:
-        print(p.wait(timeout=30))
-    except subprocess.TimeoutExpired:
-        os.killpg(p.pid, signal.SIGKILL); print("no-exit")
-PY
-)"
-    INT_ERR="$(cat "$DEVAGENT_TMP/int.err")"
-    echo "rc=$INT_RC"; echo "$INT_ERR"
-}
+_sigint_ship() { _sigint_run "$1" "$DEVAGENT_ROOT/scripts/ship.sh" "$TEST_PROJECT" Issue-1; }
 
 # A fork-first project whose fork base is one commit behind upstream, so ship pushes
 # twice: the branch, then the fork base. Real git behind a stub that logs each push
@@ -1242,20 +1218,52 @@ EOF
     grep -qE "gh pr create .* --base feat/parent( |$)" "$DEVAGENT_STUB_LOG"
 }
 
-@test "#1064 Ctrl-C during create-mr says the PR may exist" {
+# _slow_gh <rc>: gh marks its start, takes 2 s, prints a PR URL when <rc> is 0, and exits <rc>.
+_slow_gh() {
     cat > "$DEVAGENT_STUB_BIN/gh" <<EOF
 #!/usr/bin/env bash
 : > "$DEVAGENT_TMP/creating"
 sleep 2
-printf '%s' "https://github.com/acme/testproj/pull/77"
+[ "$1" != 0 ] || printf '%s' "https://github.com/acme/testproj/pull/77"
+exit $1
 EOF
     chmod +x "$DEVAGENT_STUB_BIN/gh"
-    _sigint_ship "$DEVAGENT_TMP/creating"
+}
+
+# The PR is recorded, the row is marked, and the message names the PR.
+_interrupted_but_recorded() {
     [ "$INT_RC" = 130 ]
-    [[ "$INT_ERR" == *"interrupted before the PR was recorded; the PR may have been created"* ]]
+    [[ "$INT_ERR" == *"interrupted, but https://github.com/acme/testproj/pull/77 was opened and is recorded"* ]]
+    [[ "$INT_ERR" != *"may have been created"* ]]
+    grep -q '^mr_url *= *"https://github.com/acme/testproj/pull/77"' "$(_state_file)"
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 18 x ship
+}
+
+@test "#1064 Ctrl-C during a create-mr that opens the PR records it, then exits 130" {
+    _slow_gh 0
+    _sigint_ship "$DEVAGENT_TMP/creating"
+    _interrupted_but_recorded
+}
+
+@test "#1064 Ctrl-C during a create-mr that then fails says the PR may exist" {
+    _slow_gh 4
+    _sigint_ship "$DEVAGENT_TMP/creating"
+    [ "$INT_RC" = 4 ]
+    [[ "$INT_ERR" == *"interrupted during create-mr; the PR may have been created"* ]]
     [[ "$INT_ERR" == *"gh pr list --repo acme/testproj --head feat/1-x)"* ]]
     assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 18 ' ' ship
     _no_mr_url
+}
+
+@test "#1064 Ctrl-C ends a hung on_ship transition; the PR is still recorded" {
+    cat > "$DEVAGENT_TMP/fake-issue/github.sh" <<EOF
+#!/usr/bin/env bash
+: > "$DEVAGENT_TMP/moving"
+exec sleep 600
+EOF
+    _sigint_ship "$DEVAGENT_TMP/moving"
+    [[ "$INT_ERR" == *"on_ship transition failed"* ]]
+    _interrupted_but_recorded
 }
 
 @test "#1064 ship's default bounds are 20, 420 and 120 s" {

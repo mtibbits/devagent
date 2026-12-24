@@ -215,11 +215,14 @@ subject="${subject:-"merge $branch into $all_prs"}"
 # Opt-in auto-push of the all_prs branch. Non-fatal on failure: the
 # local commit is the load-bearing artifact; remote sync is convenience.
 push_status="local-only"
+interrupted=""
 if [ "$all_prs_auto_push" = "true" ]; then
     # #1064: time-limited, and never run without timeout(1). bounded_call directly, so
     # git's and the pre-push hook's output stay live. HEAD is on $all_prs here, so every
-    # outcome must reach the branch restore below; Ctrl-C does too, since timeout(1)'s
-    # own process group keeps it from the push.
+    # outcome must reach the branch restore below, Ctrl-C included: timeout(1)'s own
+    # process group keeps it from the push, and the trap notes it. The squash is committed
+    # by now, so the step is finished first; the exit 130 at the end stops a chain.
+    trap 'interrupted=1' INT
     push_why=""
     _ci_secs DEVAGENT_MERGETOALL_PUSH_SECS 420
     if ! command -v timeout >/dev/null 2>&1; then
@@ -245,4 +248,8 @@ fi
 state_ctx_set_many "$project" "$issue_arg" str last_step "$self_num" str last_step_name "mergetoall"
 checklist_mark_by_name "$issue_dir/checklist.md" mergetoall x
 log_append "$issue_dir" mergetoall "squashed $branch → $all_prs; $push_status${NOTE:+ — $NOTE}"
+if [ -n "$interrupted" ]; then
+    warn "interrupted, but $branch is already squashed into $all_prs ($push_status), so step $self_num (mergetoall) is done; stopping here (#1064)"
+    exit 130
+fi
 checklist_print_next_hint "$issue_dir/checklist.md"

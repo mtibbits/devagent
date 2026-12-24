@@ -46,3 +46,8 @@ SKILL="$REPO/skills/next/SKILL.md"
   [ "$body_chars" -le 2923 ]
   [ "$body_chars" -ge 800 ]
 }
+
+@test "skills/next tells the caller to give next.sh the longest Bash timeout (#1064)" {
+  # An --auto chain runs ship and mergetoall in-process and never loads their pages.
+  sed -n '/^## Run the script/,$p' "$SKILL" | tr '\n' ' ' | grep -qF 'longest Bash tool timeout (600000 ms)'
+}

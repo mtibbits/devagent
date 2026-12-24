@@ -50,7 +50,7 @@ upstream_fetch() {
 # Exit 124, or 137 after the KILL, means the bound expired. Needs timeout(1) on PATH;
 # callers check that first (upstream_branch_tip, ci_read, ship.sh, mergetoall.sh).
 # timeout(1) gives the command its own process group: a Ctrl-C reaches the caller only,
-# which goes on when the call returns unless it traps INT (ship.sh does).
+# which goes on when the call returns unless it traps INT (ship.sh and mergetoall.sh do).
 bounded_call() {
     local secs="$1"; shift
     timeout -k 5 "$secs" "$@"

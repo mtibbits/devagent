@@ -172,13 +172,10 @@ command -v timeout >/dev/null 2>&1 \
     || die "timeout(1) not on PATH, so ship's push and forge calls cannot be bounded; install GNU coreutils and re-run ship (#1064)"
 # timeout(1) runs its command in a process group of its own, so Ctrl-C reaches ship and
 # not the call. Without a trap ship would go on when that call returned, and open the PR
-# the operator had just cancelled. create_note is set from create-mr until its PR is recorded.
-create_note=""
-_ship_interrupted() {
-    [ -z "$create_note" ] || warn "$create_note"
-    exit 130
-}
-trap _ship_interrupted INT
+# the operator had just cancelled. From create-mr on, the trap only notes the interrupt:
+# a PR that was opened is recorded first, and then ship exits 130 (at the end).
+interrupted=""
+trap 'exit 130' INT
 
 # _ship_parent_read <verb>: ask the backend about $parent_branch, bounded; the exit code
 # is in _CALL_RC. An expired bound (124/137) is one more "can't determine", said aloud.
@@ -393,18 +390,21 @@ fi
 
 # #1064: the forge can accept the PR and answer too late, so a timeout or an interrupt
 # here must say that the PR may exist. $branch, not $pr_head: `gh pr list --head` does
-# not take the <owner>:<branch> form.
+# not take the <owner>:<branch> form. The local backend rewrites an open record on a
+# re-ship and refuses a closed one, so there the advice is only to re-run.
 create_check=""
 [ "$code_backend" != github ] || create_check=" (gh pr list --repo $target_repo --head $branch)"
 create_advice="the PR may have been created. Nothing was recorded for this issue. Before you re-run ship, look for an open PR from $branch on $target_repo$create_check. If there is none, re-run ship. If there is one, close it, then re-run ship to open and record a fresh one (#1064)"
-create_note="interrupted before the PR was recorded; $create_advice"
+[ "$code_local" = 0 ] || create_advice="nothing was recorded for this issue; re-run ship (#1064)"
+trap 'interrupted=1' INT
 _ci_secs DEVAGENT_SHIP_CREATE_SECS 120
 mr_rc=0
 mr_url="$(bounded_call "$_CI_SECS" "$code_sh" create-mr "$target_repo" "$title" "$mr_body_send" "$pr_head" "$base_branch" "${draft_flag[@]}" </dev/null)" || mr_rc=$?
 case "$mr_rc" in
     0) ;;
     124|137) die "create-mr timed out after ${_CI_SECS}s (DEVAGENT_SHIP_CREATE_SECS); $create_advice" ;;
-    *) exit "$mr_rc" ;;   # the backend's own stderr is above
+    *) [ -z "$interrupted" ] || warn "interrupted during create-mr; $create_advice"
+       exit "$mr_rc" ;;   # the backend's own stderr is above
 esac
 [ -n "$mr_url" ] || die "create-mr returned empty URL"
 
@@ -425,9 +425,12 @@ state_ctx_set_many "$project" "$issue_arg" \
   str mr_url         "$mr_url" \
   str last_step      "$self_num" \
   str last_step_name "ship"
-create_note=""   # the PR is recorded; an interrupt from here on loses nothing
 checklist_mark_by_name "$issue_dir/checklist.md" ship x
 log_append "$issue_dir" ship "MR $mr_url${NOTE:+ — $NOTE}"
 echo "$mr_url"
 checklist_print_next_hint "$issue_dir/checklist.md"
 _ship_devdoc_commit
+if [ -n "$interrupted" ]; then
+    warn "interrupted, but $mr_url was opened and is recorded, so step $self_num (ship) is done; stopping here (#1064)"
+    exit 130
+fi

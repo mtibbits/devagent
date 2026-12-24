@@ -38,8 +38,10 @@ research/spike semantics — re-mark after revising if still wanted.
   merge. Push failure is non-fatal (warning, local commit retained).
   The push has `DEVAGENT_MERGETOALL_PUSH_SECS` seconds (420), its pre-push
   hook included, and cannot prompt; a timeout, or no `timeout(1)` on PATH,
-  counts as a failed push (#1064). With the flag set, run this command with
-  the longest Bash tool timeout (600000 ms).
+  counts as a failed push (#1064). Ctrl-C during the push takes effect when
+  the push returns: the step is finished, then the script exits 130, which
+  stops a chain. When you run the script yourself with the flag set, give the
+  Bash call the longest timeout (600000 ms).
   `all_prs_remote` defaults to `source_remote` (which defaults to
   `origin`).
 
