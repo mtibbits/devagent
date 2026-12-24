@@ -10,9 +10,13 @@ naming a known project and an issue; a typed issue with no project keeps the
 pair only for the same issue, else it is `(no project)`. --project=NAME reads
 as --project NAME, except in note text after the project or the issue. A bare
 issue number N counts only right where the command's
-grammar puts the issue (BARE_ISSUE), never in note text. It is Issue-N, with
---fork too (#891), unless the project's issue in force ends in -N, as
-Issue-Fork-N does: that one stays, save after --origin. The step is the last
+grammar puts the issue (BARE_ISSUE), never in note text. It is Issue-Fork-N
+when --fork follows it; else the project's issue in force when that ends in -N,
+as Issue-Fork-N does (save after --origin); else Issue-N. A typed pull is
+Issue-Fork-N for --fork or the older `fork` token, else Issue-N; a `pulled <id>`
+line replaces that from the typed pull on, when it is the only one in the result
+of a Bash call running pull.sh with the same project and names the same number
+(#891). A pull with no typed command moves nothing. The step is the last
 header's, or a step invoked directly (a typed /devagent:<step>, or a Skill
 call to devagent:<step>). A subagent is
 charged to the pair and step that launched it, through the toolUseId in its
@@ -216,13 +220,15 @@ COMMAND = re.compile(
     r"<command-name>/devagent:([\w-]+)</command-name>"
     r"(?:\s*<command-args>([^<]*)</command-args>)?"
 )
-ISSUE_TOKEN = re.compile(r"(?:^|/)([A-Za-z]+-\d+)/?$")
-# Any word that names an issue: a bare number, or a full id, Issue-Fork-N included (ISSUE_TOKEN does not read that: #891).
+ISSUE_TOKEN = re.compile(r"(?:^|/)((?:Issue-Fork-|[A-Za-z]+-)\d+)/?$")
+# Any word that names an issue: a bare number, or a full id (looser than ISSUE_TOKEN: it takes any letter runs).
 ISSUE_WORD = re.compile(r"(?:^|/)(?:[A-Za-z]+-)*[0-9]+/?$")
 # A Workflow tool call's result names the run whose agents write
 # subagents/workflows/<run>/ (their .meta.json carries no toolUseId).
 RUN_ID = re.compile(r"Run ID: (wf_[0-9a-f]{8}-[0-9a-f]{3})")
-# Commands whose grammar puts the issue right after the project, so a bare number there is Issue-N (#1053):
+# pull.sh's one stdout line (commands/pull.md, a machine-read contract).
+PULLED = re.compile(r"^pulled (Issue-[A-Za-z-]*[0-9]+)\r?$", re.M)
+# Commands whose grammar puts the issue right after the project, so a bare number there names an issue (#1053), see _bare_issue:
 # {command: the issue's position when no known project is named}, 1 where <project> is required, else 0.
 # test_bare_issue_table_matches_the_argument_hints holds this equal to the commands' argument-hints.
 BARE_ISSUE = {
@@ -244,10 +250,10 @@ UNASSIGNED = "(unassigned)"
 NO_STEP = "(no step)"
 START = ((NO_PROJECT, NO_ISSUE), NO_STEP)
 # A line holding none of these cannot carry a call, a tool use, a dispatch
-# header, a workflow run id or a typed command, so it is never parsed. A tool
-# result matters only when it holds a dispatch header or a run id, which
-# "dispatch: " and "Run ID: " already match.
-MARKERS = ('"usage"', '"tool_use"', "dispatch: ", "<command-name>", "Run ID: ")
+# header, a workflow run id, a pulled line or a typed command, so it is never
+# parsed. A tool result matters only when it holds a dispatch header, a run id or
+# a pulled line, which "dispatch: ", "Run ID: " and "pulled Issue-" already match.
+MARKERS = ('"usage"', '"tool_use"', "dispatch: ", "<command-name>", "Run ID: ", "pulled Issue-")
 # A subagent file contributes its calls and the agents it launches; a record that launches one carries "usage" too.
 SUB_MARKERS = ('"usage"',)
 # Under --time every user/assistant record is read: operator and idle records carry no cost marker.
@@ -827,6 +833,37 @@ def command_kind(command: str, description: str, powershell: bool = False, monit
     return next((k for k in ("tests", "ci", "devagent", "git") if k in matched), "other")
 
 
+def _pull_projects(command: str) -> set[str]:
+    """The project argument of every pull.sh the command runs (#891). A shape it does not read (such as ssh, sudo,
+    `{ …; }`, bash -x, exec, a redirect before the project) gives nothing, so the typed key stands."""
+    segments, _, sub_segments = _scan(command)
+    expanded: list[list[str]] = []
+    for seg in segments:
+        _expand(seg, 0, expanded, sub_segments)
+    for seg in sub_segments:   # now with the substitutions inside a bash -c string
+        _expand(seg, 0, expanded, [])
+    out = set()
+    for seg in expanded:
+        if _base(seg[0]) in ("bash", "sh"):
+            seg = seg[1:]
+        if len(seg) > 1 and _base(seg[0]) == "pull.sh":
+            out.add(seg[1])
+    return out
+
+
+def _pulled_id(d: dict, block: dict) -> str | None:
+    """The id of the one pulled line in a pull's tool result, or None with none or several.
+
+    A Bash call made through the REPL tool has an empty content; its output is the record's toolUseResult.stdout.
+    """
+    text = _text(block.get("content"))
+    if not text:
+        result = d.get("toolUseResult")
+        text = result.get("stdout") if isinstance(result, dict) else None
+    hits = PULLED.findall(text) if isinstance(text, str) else []
+    return hits[0] if len(hits) == 1 else None
+
+
 def kind_slot(kind: str, main: bool) -> int:
     """A kind's index in a kinds list: two per kind, main session first, then subagent."""
     return 2 * KINDS.index(kind) + (0 if main else 1)
@@ -1198,6 +1235,7 @@ class Tape:
     """One session reduced to the events that move the pair or the step, with the calls between them bucketed.
 
     events: ("dispatch", project, issue, step) | ("typed", name, args) | ("skill", step)
+            | ("typed", "pull", args, id): a typed pull whose result printed `pulled <id>` (#891)
             | ("launch", tool_use_id, cwd) | ("calls", Row, cwd) | ("hint", (project, ...))
             | ("time", TimeAcc)
             cwd is the record's cwd (None when absent); a calls bucket holds one cwd. A
@@ -1239,6 +1277,8 @@ def scan(records: Iterable[dict], seen: set[str], timing: Timing | None = None) 
     ev = tape.events
     next_calls: set[str] = set()
     workflow_calls: set[str] = set()
+    pull_calls: dict[str, set[str]] = {}   # {Bash tool_use id: the projects its pull.sh runs name}
+    open_pull = None    # (event indexes, args, "-N") of the last typed pull with no pulled line yet (#891)
     local: set[str] = set()
     clock = timing.clock(main=True) if timing else None
     row = tacc = None   # the open calls and time buckets; a pair-moving event closes both
@@ -1272,15 +1312,35 @@ def scan(records: Iterable[dict], seen: set[str], timing: Timing | None = None) 
                 if b.get("type") == "text":
                     m = COMMAND.search(b.get("text", ""))
                     if m:
-                        move(("typed", m.group(1), tuple((m.group(2) or "").split())))
-                elif b.get("type") == "tool_result" and b.get("tool_use_id") in next_calls:
+                        name, args = m.group(1), tuple((m.group(2) or "").split())
+                        issue = _pull_issue(args) if name == "pull" else None
+                        if issue is not None:
+                            # the same pull typed again (after a failure) keeps its earlier attempts
+                            tries = open_pull[0] if open_pull and open_pull[1] == args else []
+                            open_pull = ([*tries, len(ev)], args, issue[issue.rindex("-"):])
+                        move(("typed", name, args))
+                    continue
+                if b.get("type") != "tool_result":
+                    continue
+                tid = b.get("tool_use_id")
+                if open_pull and tid in pull_calls:   # beside the chain below: one command can run pull.sh and next.sh
+                    tries, args, suffix = open_pull
+                    pulled = _pulled_id(d, b)
+                    if pulled and args[0] in pull_calls[tid] and pulled.endswith(suffix):
+                        for i in tries:
+                            ev[i] = ("typed", "pull", args, pulled)   # in place: no pair moves here
+                        open_pull = None
+                if tid in next_calls:
                     hits = DISPATCH.findall(_text(b.get("content")))
                     if hits:
                         tape.dispatched.update(h[0] for h in hits)
                         move(("dispatch", *hits[-1]))
-                elif b.get("type") == "tool_result" and b.get("tool_use_id") in workflow_calls:
+                        project, issue, _ = hits[-1]
+                        if open_pull and project == open_pull[1][0] and issue.endswith(open_pull[2]):
+                            open_pull = None   # ends the wait; the typed key stands, even if the ids differ
+                elif tid in workflow_calls:
                     for run in RUN_ID.findall(_text(b.get("content"))):
-                        tape.runs.setdefault(run, b.get("tool_use_id"))
+                        tape.runs.setdefault(run, tid)
         elif kind == "assistant":
             for b in msg.get("content") or []:
                 if not isinstance(b, dict) or b.get("type") != "tool_use":
@@ -1292,6 +1352,8 @@ def scan(records: Iterable[dict], seen: set[str], timing: Timing | None = None) 
                     cmd = str(inp.get("command", ""))
                     if "next.sh" in cmd:
                         next_calls.add(b.get("id"))
+                    if open_pull and "pull.sh" in cmd:
+                        pull_calls[b.get("id")] = _pull_projects(cmd)
                     values = _assigned_projects(cmd)   # one command can be both a dispatch and a hint
                     if values:
                         move(("hint", values))
@@ -1532,9 +1594,9 @@ def _split_project(name: str, args: tuple, known: set[str]) -> tuple:
 
 def _bare_issue(name: str, args: tuple, known: set[str], current: str) -> str | None:
     """The issue a bare number N in the issue slot of name's grammar (BARE_ISSUE) names, or None with no such N:
-    current, the project's issue in force, when it ends in -N, else Issue-N.
+    Issue-Fork-N before --fork, else current, the project's issue in force, when it ends in -N, else Issue-N.
 
-    So a fork issue a dispatch header set (Issue-Fork-N) stays in force; --origin after N names Issue-N.
+    So a fork issue already in force (Issue-Fork-N) stays; --origin after N names Issue-N.
     """
     slot = BARE_ISSUE.get(name)
     if slot is None:
@@ -1546,9 +1608,12 @@ def _bare_issue(name: str, args: tuple, known: set[str], current: str) -> str | 
         args, slot = args[:j] + args[j + 2:], 0
     if len(args) <= slot or not re.fullmatch(r"[0-9]+", args[slot]):
         return None
-    if current.endswith(f"-{args[slot]}") and args[slot + 1:slot + 2] != ("--origin",):
+    n, flag = args[slot], args[slot + 1:slot + 2]
+    if flag == ("--fork",):
+        return f"Issue-Fork-{n}"
+    if current.endswith(f"-{n}") and flag != ("--origin",):
         return current
-    return f"Issue-{args[slot]}"
+    return f"Issue-{n}"
 
 
 def _typed_names(name: str, args: tuple, known: set[str], pair: tuple = (None, "")):
@@ -1594,7 +1659,8 @@ PULL_FLAGS = ("--origin", "--fork")
 
 
 def _pull_issue(args: tuple) -> str | None:
-    """The issue number a typed pull names, or None for any shape pull.sh rejects (#1099).
+    """The issue a typed pull names, or None for any shape pull.sh rejects (#1099): Issue-Fork-N for the fork
+    source, else Issue-N (#891; #613 allows no other dir_prefix).
 
     pull.sh's grammar: <project> <N> [--origin|--fork], the flag anywhere after the
     project; or the legacy <project> origin|fork <N>, which ignores anything after
@@ -1618,17 +1684,19 @@ def _pull_issue(args: tuple) -> str | None:
         n = rest[0]
     else:
         return None
-    return n if re.fullmatch(r"[0-9]+", n) else None
+    if not re.fullmatch(r"[0-9]+", n):
+        return None
+    return f"Issue-Fork-{n}" if flags == ["--fork"] or rest[0] == "fork" else f"Issue-{n}"
 
 
-def _typed_pair(name: str, args: tuple, pair: tuple, step: str, known: set[str]):
-    """The (pair, step) after a typed /devagent:<name> <args>."""
+def _typed_pair(name: str, args: tuple, pair: tuple, step: str, known: set[str], pulled: str | None = None):
+    """The (pair, step) after a typed /devagent:<name> <args>; pulled is the id a pull's result printed."""
     if name in DRIVERS:
         return pair, step
     if name == "pull":
-        n = _pull_issue(args)
-        if n is not None:
-            return (args[0], f"Issue-{n}"), name   # the Issue- dir_prefix default, either source (#891)
+        issue = _pull_issue(args)
+        if issue is not None:
+            return (args[0], pulled or issue), name
         return pair, step                          # a shape pull.sh rejects
     project, issue = _typed_names(name, args, known, pair)
     if issue is None:
@@ -1658,7 +1726,7 @@ def replay(tape: Tape, known: set[str]):
         elif kind == "dispatch":
             pair, step = (e[1], e[2]), e[3]
         elif kind == "typed":
-            pair, step = _typed_pair(e[1], e[2], pair, step, known)
+            pair, step = _typed_pair(e[1], e[2], pair, step, known, *e[3:])
             hint = _typed_hint(e[1], e[2], known) or hint
         elif kind == "skill":
             step = e[1]
@@ -2167,7 +2235,7 @@ def main(argv: list[str]) -> int:
                          "default: the current directory's")
     ap.add_argument("--project", type=_nonempty,
                     help="report only this project (exact match); reads every transcript dir")
-    ap.add_argument("--issue", help="report only this issue (Issue-N or N)")
+    ap.add_argument("--issue", help="report only this issue (Issue-N, Issue-Fork-N, or N, which means Issue-N)")
     ap.add_argument("--all-dirs", action="store_true",
                     help="read every transcript dir under <CLAUDE_CONFIG_DIR or ~/.claude>/projects")
     ap.add_argument("--archive", type=Path,

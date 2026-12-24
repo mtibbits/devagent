@@ -198,12 +198,12 @@ charges to `(no project)/(no issue)` are not an issue row: they appear once,
 as a project's `overhead` (placed by a session hint or the working directory)
 or as an `unassigned` row per working directory. A pair whose project is
 `(no project)`, or a project that is not configured, stays under that name;
-the portfolio has no slot for it and ignores the row. Two known gaps: a fork
-issue's milestones are keyed `Issue-Fork-N` while cost-report charges its
-calls to the `Issue-N` its dispatch header names, so the two land in separate
-rows (fork-issue keying in cost-report is out of scope); and Jira-style keys
-(`ABC-123`) are kept as each producer writes them, with no cross-producer
-reconciliation.
+the portfolio has no slot for it and ignores the row. Known gaps include:
+a fork issue reached only by a typed bare number with no `--fork`, or by a
+flagless pull whose result has no `pulled` line, is charged to `Issue-N` until
+the next dispatch header cost-report reads; a pull with no typed command moves
+nothing until then; and Jira-style keys (`ABC-123`) are kept as each producer
+writes them, with no cross-producer reconciliation.
 
 ## Sources
 
