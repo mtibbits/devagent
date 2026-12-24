@@ -634,3 +634,45 @@ _wd_set() { python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set-int "$DA_HOME/config
   [[ "$output" == *"aborting per-project checks"* ]]
   [[ "$output" != *"[project: volk]"* ]]
 }
+
+# #973 — runs whose wrapper is gone. The entry is written by hand; the carrier is a
+# real process that lists its token.
+seed_wrapped_run() {
+  local id=0f8fad5b-d9cb-469f-a165-70867728950e gone
+  RUN_DIR="$DA_HOME/state/watchdog/$id"
+  mkdir -p "$RUN_DIR"
+  env DEVAGENT_RUN_TOKEN=tok-973 sleep 120 > /dev/null 2>&1 3>&- < /dev/null &
+  CARRIER=$!
+  true & gone=$!
+  wait "$gone"
+  # shellcheck source=/dev/null
+  source "$PLUGIN_ROOT/scripts/lib/runs.sh"
+  runs_boot_id
+  runs_proc_start "$CARRIER"
+  printf '%s\n' v1 "session=$id" project=volk issue=Issue-7 run=1700000000-42 token=tok-973 \
+    "boot=$RUNS_BOOT" "wrapper_pid=$gone" wrapper_start=1 "log=$DA_HOME/x.log" 'cmd=secret-looking command' \
+    "run_pid=$CARRIER" "run_start=$RUNS_START" > "$RUN_DIR/run.1700000000-42"
+}
+
+@test "doctor lists an entry whose wrapper is gone and ends nothing (#973)" {
+  [[ "$OSTYPE" == linux* ]] || skip "runs are contained on Linux only"
+  run "$PLUGIN_ROOT/scripts/doctor.sh" volk
+  local before="$status"
+  seed_wrapped_run
+  printf 'v1\nsession=x\n' > "$RUN_DIR/run.1700000001-43"
+  run "$PLUGIN_ROOT/scripts/doctor.sh" volk
+  runs_live "$CARRIER" "$RUNS_START" || { echo "the carrier is gone" >&2; return 1; }
+  kill -KILL "$CARRIER"
+  [ "$status" -eq "$before" ]
+  [[ "$output" == *"wrapped run left by session 0f8fad5b-d9cb-469f-a165-70867728950e"*"volk Issue-7 run 1700000000-42 pid $CARRIER, log $DA_HOME/x.log; fire for that session, or its next wrapped command, ends it"* ]]
+  [[ "$output" == *"run.1700000001-43 cannot be used ("*"); nothing will sweep it"* ]]
+  [[ "$output" != *secret-looking* ]]
+  [ -e "$RUN_DIR/run.1700000000-42" ] && [ -e "$RUN_DIR/run.1700000001-43" ]
+}
+
+@test "doctor prints no wrapped-run row when there is no entry (#973)" {
+  mkdir -p "$DA_HOME/state/watchdog/0f8fad5b-d9cb-469f-a165-70867728950e"
+  run "$PLUGIN_ROOT/scripts/doctor.sh" volk
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"wrapped run"* ]]
+}
