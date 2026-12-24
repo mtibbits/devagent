@@ -960,7 +960,7 @@ _stuck_src() {
   [ "$(_ids "$q")" = "posted-by-hand* resend drop" ]
   grep -qF 'The tracker may already hold this edit' "$q"
   grep -qF 'The edit is on the tracker; the post closes as posted-by-hand.' "$q"
-  grep -qF 'The edit is not on the tracker; make it once more.' "$q"
+  grep -qF 'The edit is not on the tracker; send it once more.' "$q"
   if grep -qi comment "$q"; then cat "$q" >&2; false; fi
   if grep -E '  improve: ' "$CK" | grep -q 'post 01'; then cat "$CK" >&2; false; fi
   [ "$(pg_patches)" -eq 1 ]

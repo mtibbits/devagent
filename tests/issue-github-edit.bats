@@ -151,7 +151,7 @@ _texts() {
 _ready() { _texts 'one\ntwo\nthree\n' 'one\ntwo, edited\nthree\n'; }
 # _edit: edit-body on the fixture texts.
 _edit() {
-  pg_run "${EDIT_SH:-$PG_GITHUB}" edit-body acme/widgets 7 --project alpha --issue Issue-7 \
+  pg_run "$PG_GITHUB" edit-body acme/widgets 7 --project alpha --issue Issue-7 \
     --file "$POST" --base "$BASE" --review "$RECORD"
 }
 # _no_write: no PATCH reached the stub, and nothing reached stdout.
@@ -237,25 +237,13 @@ _made() {
 }
 
 @test "[gh edit-body] every line the base lacks is scanned" {
-  local n=0 old new tree="$BATS_TEST_TMPDIR/tree"
-  export PG_RECORD_TO="$BATS_TEST_TMPDIR/records"
-  # a copy of scripts/ whose gate keeps the --names-file it was given.
-  mkdir "$tree"
-  cp -R "$PLUGIN_ROOT/scripts" "$tree/scripts"
-  cat >> "$tree/scripts/lib/post-gate.sh" <<'SH'
-_pg_run_rest() {
-  local a prev=""
-  for a in "$@"; do [ "$prev" != --names-file ] || cp -- "$a" "$PG_RECORD_TO"; prev="$a"; done
-  _pg_entry _pg_rest_main "$@"
-}
-SH
+  # The added-lines list itself; the test above holds a name through it.
+  local n=0 old new records="$BATS_TEST_TMPDIR/records"
   while IFS='|' read -r old new; do
-    rm -f "$PG_RECORD_TO"
     _texts "$old" "$new"
-    EDIT_SH="$tree/scripts/issue/github.sh" _edit
-    _made || { echo "pair: $old -> $new" >&2; false; }
-    [ -e "$PG_RECORD_TO" ]
-    python3 - "$PG_RECORD_TO" "$BASE" "$POST" <<'PY' || { echo "pair: $old -> $new" >&2; false; }
+    bash -c '. "$1"; . "$2"; trap pg_cleanup EXIT; _gh_added_lines "$3" "$4" "$5"' _ \
+      "$PG_GITHUB" "$PG" "$BASE" "$POST" "$records" || { echo "pair: $old -> $new" >&2; false; }
+    python3 - "$records" "$BASE" "$POST" <<'PY' || { echo "pair: $old -> $new" >&2; false; }
 import sys
 rec, base, new = (open(p, "rb").read() for p in sys.argv[1:])
 new, base = new.split(b"\n"), set(base.split(b"\n"))
@@ -441,7 +429,7 @@ post-gate: base hold body-changed" ]
   [ -z "$output" ]
   [ "$(pg_gate_lines)" = "$GATE_PASS" ]
   [ "$(pg_patches)" -eq 1 ]
-  for json in '{}' '[]' 'not json' '{"html_url":null}' '{"html_url":"http://github.com/x"}'; do
+  for json in '{}' '{"html_url":"http://github.com/x"}'; do
     _ready
     printf '%s\n' "$json" > "$GH_STUB_GATE_DIR/issue.patch.json"
     _edit

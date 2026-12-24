@@ -91,9 +91,6 @@ POST_GATE_ERROR_DETAILS=(
   list-missing list-empty
 )
 
-# The checks of a full run, in order. _pg_run_rest runs all but the first.
-_PG_CHECKS=(permission tracker names review)
-
 # The UTF-8 locale candidates the names scan pins, never the ambient locale.
 _PG_LOCALES=(C.UTF-8 C.utf8 en_US.UTF-8 en_US.utf8)
 
@@ -399,9 +396,19 @@ _pg_keys_meet() {
   return 1
 }
 
+# _pg_keys_in_scope <keys>: 0 iff a key (one per line) is one of the loaded
+# trust policy's scopes.
+_pg_keys_in_scope() {
+  local key
+  while IFS= read -r key; do
+    if [ -n "$key" ] && _trust_in_scopes "$key"; then return 0; fi
+  done <<<"$1"
+  return 1
+}
+
 _pg_permission() {
   local project="${PG_ARG[project]}" repo="${PG_ARG[repo]}" backend="${PG_ARG[backend],,}"
-  local cands key other section ob orepo okeys projects frc
+  local cands other section ob orepo okeys projects frc
   # The caller's trust state is not this check's to change. permission_value
   # reads TRUST_IN_SCOPE and TRUST_VAL, so both are scoped to the check, as is
   # everything the trust setters fill. (trust_load unsets and re-declares
@@ -426,13 +433,9 @@ _pg_permission() {
     _pg_hold permission gate-error repo-unkeyable
     return
   fi
-  if [ "$TRUST_HOST" = 1 ]; then
-    while IFS= read -r key; do
-      if [ -n "$key" ] && _trust_in_scopes "$key"; then
-        _pg_hold permission trust
-        return
-      fi
-    done <<<"$cands"
+  if [ "$TRUST_HOST" = 1 ] && _pg_keys_in_scope "$cands"; then
+    _pg_hold permission trust
+    return
   fi
 
   # Out of scope, or no policy: the project's own gate, from its config.
@@ -1111,20 +1114,19 @@ _pg_check_main() {
   _pg_one "$check"
 }
 
-# _pg_run_from <n> <flags of `run`>: the checks of _PG_CHECKS from index <n>
-# on, stopping at the first that does not pass.
+# _pg_run_from <n> <flags of `run`>: a full run's checks, in order, from index
+# <n> on, stopping at the first that does not pass.
 _pg_run_from() {
   local from="$1" check
+  local -a checks=(permission tracker names review)
   shift
   _pg_parse run "$@" || return 2
   _pg_require file repo backend backend-script record || return 2
   _pg_item || return 2
-  for check in "${_PG_CHECKS[@]:from}"; do
+  for check in "${checks[@]:from}"; do
     _pg_one "$check" || return
   done
 }
-_pg_run_main() { _pg_run_from 0 "$@"; }
-_pg_rest_main() { _pg_run_from 1 "$@"; }
 
 # post_gate_record_denylist <flags of `record-denylist`>
 post_gate_record_denylist() { _pg_entry _pg_record_main "$@"; }
@@ -1139,13 +1141,13 @@ post_gate_denylist_paths() { _pg_entry _pg_paths_main "$@"; }
 post_gate_check() { _pg_entry _pg_check_main "$@"; }
 
 # post_gate_run <flags of `run`>: the full gate. 0 when all four checks passed.
-post_gate_run() { _pg_entry _pg_run_main "$@"; }
+post_gate_run() { _pg_entry _pg_run_from 0 "$@"; }
 
 # _pg_run_rest <flags of `run`>: a full run without its permission check.
 # Private, and no subcommand: only github.sh edit-body calls it (#967), after
 # its own `post_gate_check permission` and its base check. Any other caller
 # would skip the permission gate.
-_pg_run_rest() { _pg_entry _pg_rest_main "$@"; }
+_pg_run_rest() { _pg_entry _pg_run_from 1 "$@"; }
 
 # post_gate_main <args…>: the executed grammar.
 post_gate_main() {

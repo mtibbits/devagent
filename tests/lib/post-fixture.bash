@@ -112,9 +112,7 @@ print(n)' "$PG_NOTIFY" "$1"
 post_state() { ( _lib; stuck_header_value "$D/posts/$1-${3:-comment}.state" "$2" ); }
 
 # post_posts: the comment POSTs the gh-stub took (0 when none).
-post_posts() {
-  if [ -e "$GH_STUB_GATE_DIR/comment.posts" ]; then grep -c '' "$GH_STUB_GATE_DIR/comment.posts"; else printf '0\n'; fi
-}
+post_posts() { _pg_count "$GH_STUB_GATE_DIR/comment.posts"; }
 
 # post_answer <QQ> <id>: the operator's answer, interactive.
 post_answer() {

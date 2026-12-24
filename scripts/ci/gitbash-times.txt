@@ -52,7 +52,7 @@
 # post.bats (#927, #967): PROVISIONAL, an estimate on the same rule (Linux 8.7 s, scaled by 248/65
 # and rounded up), not a run's `done:` line. The PR's own first green run replaces it.
 #
-# issue-github-edit.bats (#967): PROVISIONAL, an estimate on the same rule (Linux 45.3 s, scaled
+# issue-github-edit.bats (#967): PROVISIONAL, an estimate on the same rule (Linux 25.3 s, scaled
 # by 248/65 and rounded up), not a run's done: line. The PR's own first green run replaces it.
 #
 # questions.bats (#1334): PROVISIONAL, an estimate on the same rule (Linux seconds scaled by
@@ -88,7 +88,7 @@ hold-guards.bats 197
 hold.bats 248
 hooks-scaffold.bats 8
 improve-rounds.bats 158
-issue-github-edit.bats 173
+issue-github-edit.bats 97
 issue-resolve-lib.bats 74
 issue-resolve.bats 10
 lib_answer.bats 175

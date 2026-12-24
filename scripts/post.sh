@@ -90,12 +90,19 @@ done
 (( ${#_pos[@]} == 2 )) || _refuse usage
 project="${_pos[0]}" issue="${_pos[1]}"
 [[ -n "$project" && -n "$issue" && -n "$target" && -n "$file" && -n "$review" ]] || _refuse usage
-# noun is what the log, the hold reason and stderr call the post, so posts of two
-# kinds are told apart there. answered_by is the issue that will act on the
-# answer to a held one.
+# What differs by kind: the backend verb; noun, what the log, the hold reason and
+# stderr call the post, so posts of two kinds are told apart there; the
+# question's words; and answered_by, the issue that will act on the answer to a
+# held one.
 case "$kind" in
-  comment) [[ -z "$base" ]] || _refuse usage; noun=post answered_by=1331 ;;
-  edit-body) [[ -n "$base" ]] || _refuse usage; noun=edit answered_by=1374 ;;
+  comment)
+    [[ -z "$base" ]] || _refuse usage
+    verb=post-comment noun=post thing=comment act="post this comment"
+    a_post="a comment to $target" answered_by=1331 ;;
+  edit-body)
+    [[ -n "$base" ]] || _refuse usage
+    verb=edit-body noun=edit thing=edit act="make this edit"
+    a_post="an edit of the body of $target" answered_by=1374 ;;
   *) _refuse usage ;;
 esac
 _target_ok "$target" || _refuse usage
@@ -128,8 +135,8 @@ posts_dir="$issue_dir/posts"
 issue_name="${issue_dir##*/}"
 num="${target##*#}"
 
-# The private temps (copies of the text and the base, the verb's stderr), removed on every
-# exit by the one EXIT trap.
+# The private temps (copies of the text and the base, the verb's stderr),
+# removed on every exit by the one EXIT trap.
 _POST_TMPD=""
 # shellcheck disable=SC2317  # run by the EXIT trap
 _post_exit() {
@@ -338,19 +345,15 @@ _options() {
 
 # _option_text <id> <token>: the sentence of an option.
 _option_text() {
-  case "$kind:$1:$2" in
-    edit-body:posted-by-hand:post-unconfirmed) echo "The edit is on the tracker; the post closes as posted-by-hand."; return ;;
-    edit-body:resend:*) echo "The edit is not on the tracker; make it once more."; return ;;
-  esac
   case "$1:$2" in
     recompose:body-changed) echo "Read the body again, rebuild the edit, review it afresh and post it as a new post; this post closes as superseded." ;;
     recompose:*) echo "Rewrite the text, review it afresh and post it as a new post; this post closes as superseded." ;;
     release:names-hit) echo "Send this text as it is: only for a false positive, once the name is on a \`# public:\` line." ;;
     release:denylist-moved) echo "Send this text as it is, once the denylist path is settled." ;;
     release:*) echo "Send this text as it is, once the cause is fixed outside the text." ;;
-    posted-by-hand:post-unconfirmed) echo "The comment is on the tracker; the post closes as posted-by-hand." ;;
+    posted-by-hand:post-unconfirmed) echo "The $thing is on the tracker; the post closes as posted-by-hand." ;;
     posted-by-hand:*) echo "You made the write yourself; the post closes as posted-by-hand." ;;
-    resend:*) echo "The comment is not on the tracker; send it once more." ;;
+    resend:*) echo "The $thing is not on the tracker; send it once more." ;;
     drop:*) echo "Do not post this text; the post closes as dropped." ;;
   esac
 }
@@ -359,17 +362,16 @@ _option_text() {
 # _question_text <cause>: the question file. The Impediment holds the cause and
 # the gate's detail, never a name; the Evidence names the post's text alone.
 _question_text() {
-  local token="${1%% *}" id rec=" (recommended)" what a_post="a comment to $target" this="this comment" do="post"
-  if [[ "$kind" == edit-body ]]; then a_post="an edit of the body of $target" this="this edit" do="make"; fi
+  local token="${1%% *}" id rec=" (recommended)" what
   what="was not sent: $token"
   [[ "$token" != post-unconfirmed ]] || what="may already be on the tracker, and no URL was recorded"
   printf '## Question\n\nPost %s, %s, %s. What should be done with it?\n\n' \
     "$nn" "$a_post" "$what"
   printf '## Impediment\n\n'
   case "$token" in
-    post-unconfirmed) printf 'The tracker may already hold %s, and no URL was recorded: `%s`.\n\n' "$this" "$1" ;;
+    post-unconfirmed) printf 'The tracker may already hold this %s, and no URL was recorded: `%s`.\n\n' "$thing" "$1" ;;
     body-changed) printf 'The issue body is no longer the one this edit was made from: `%s`.\n\n' "$1" ;;
-    cannot-run) printf 'The %s backend cannot %s %s: `%s`.\n\n' "${backend:-configured}" "$do" "$this" "$1" ;;
+    cannot-run) printf 'The %s backend cannot %s: `%s`.\n\n' "${backend:-configured}" "$act" "$1" ;;
     *) printf 'The leak gate held the post: `%s`.\n\n' "$1" ;;
   esac
   printf '## Options\n\n'
@@ -556,8 +558,7 @@ _take_marker() {
 # the marker, after the State is read again: another session may have sent the
 # post since it was found.
 _send() {
-  local rc=0 out url st verb=post-comment
-  local -a from=()
+  local rc=0 out url st
   if ! _take_marker; then
     [[ -e "$pending" || -L "$pending" ]] || die "cannot write $pending"
     _refuse busy "another session has just started to send $noun $nn; wait for it to end"
@@ -574,9 +575,9 @@ _send() {
        || ! -r "$PLUGIN_ROOT/scripts/issue/$backend.sh" ]]; then
     _hold_post cannot-run
   fi
-  if [[ "$kind" == edit-body ]]; then verb=edit-body from=(--base "$staged_base"); fi
   out="$(bash "$PLUGIN_ROOT/scripts/issue/$backend.sh" "$verb" "$repo" "$num" \
-    --project "$project" --issue "$issue_name" --file "$staged_text" "${from[@]}" --review "$staged_record" 2>"$errf")" || rc=$?
+    --project "$project" --issue "$issue_name" --file "$staged_text" ${base:+--base "$staged_base"} \
+    --review "$staged_record" 2>"$errf")" || rc=$?
   cat -- "$errf" >&2 2>/dev/null || true
   url="${out%%$'\n'*}"
   if (( rc == 0 )) && [[ "$url" == https://* ]]; then

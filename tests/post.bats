@@ -15,8 +15,9 @@ setup() {
   post_setup
 }
 
-# _log_posts: the checklist log's `post` entries, without their time stamps.
-_log_posts() { sed -nE 's/^- [0-9-]+ [0-9:]+  (improve: post .*)$/\1/p' "$CK"; }
+# _log_posts: the checklist log's `post` and `edit` entries, without their time
+# stamps.
+_log_posts() { sed -nE 's/^- [0-9-]+ [0-9:]+  (improve: (post|edit) .*)$/\1/p' "$CK"; }
 
 @test "post: a clean comment to an owned tracker is posted with no prompt" {
   post_send
@@ -122,7 +123,7 @@ ASK: $D/questions/01-improve.md
   post_edit
   [ "$status" -eq 0 ] || { echo "rc=$status: $stderr" >&2; false; }
   [ "$output" = "01 posted $url" ]
-  [ "$(sed -nE 's/^- [0-9-]+ [0-9:]+  (improve: (post|edit) .*)$/\1/p' "$CK")" = "improve: edit 01 post-gate: permission pass
+  [ "$(_log_posts)" = "improve: edit 01 post-gate: permission pass
 improve: edit 01 post-gate: base pass
 improve: edit 01 post-gate: tracker pass
 improve: edit 01 post-gate: names pass

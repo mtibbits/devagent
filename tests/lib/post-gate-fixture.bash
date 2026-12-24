@@ -168,8 +168,11 @@ pg_passes() {
   [ "$(pg_gate_lines)" = "post-gate: $1 pass" ] || { echo "want '$1 pass', got: $stderr" >&2; return 1; }
 }
 
+# _pg_count <file>: its lines, 0 when there is no such file.
+_pg_count() { if [ -e "$1" ]; then grep -c '' "$1"; else printf '0\n'; fi; }
+
 # pg_gh_calls: the gh-stub's argv log lines (0 when it logged nothing).
-pg_gh_calls() { if [ -e "$GH_STUB_ARGV_LOG" ]; then grep -c '' "$GH_STUB_ARGV_LOG"; else printf '0\n'; fi; }
+pg_gh_calls() { _pg_count "$GH_STUB_ARGV_LOG"; }
 
 # pg_issue_body <file> [<k>]: the gh-stub's issue answer with <file>'s bytes as
 # the body: for every read, or for the <k>-th alone (#967).
@@ -183,7 +186,6 @@ with open(sys.argv[2], "w", encoding="ascii", newline="\n") as f:
 }
 
 # pg_gets, pg_patches: the issue reads and the body writes the gh-stub took.
-_pg_count() { if [ -e "$1" ]; then grep -c '' "$1"; else printf '0\n'; fi; }
 pg_gets() { _pg_count "$GH_STUB_GATE_DIR/issue.gets"; }
 pg_patches() { _pg_count "$GH_STUB_GATE_DIR/issue.patches"; }
 

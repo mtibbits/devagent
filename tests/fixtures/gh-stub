@@ -210,6 +210,13 @@ _api_method() {
   printf '%s' "$m"
 }
 
+_api_host() {
+  # _api_host "$@" → the value after --hostname (github.com when it is not given).
+  local a prev="" h=github.com
+  for a in "$@"; do [ "$prev" = --hostname ] && h="$a"; prev="$a"; done
+  printf '%s' "$h"
+}
+
 _gate_repo_serve() {
   # _gate_repo_serve → the GH_STUB_GATE_DIR answer for repos/<o>/<r> (#966).
   _serve_named "$GH_STUB_GATE_DIR" repo
@@ -217,10 +224,10 @@ _gate_repo_serve() {
 
 _gate_comment_post() {
   # _gate_comment_post <path> "$@" → the comment write (#966): the body is stdin.
-  local path="$1" d="${GH_STUB_GATE_DIR:-}" host=github.com a prev=""; shift
+  local path="$1" d="${GH_STUB_GATE_DIR:-}" host; shift
+  host="$(_api_host "$@")"
   [ -n "$d" ] || _assert_fail "api: comment POST with GH_STUB_GATE_DIR unset: $path"
   _has_flag body=@- -- "$@" || _assert_fail "api: comment POST without -F body=@-: $*"
-  for a in "$@"; do [ "$prev" = --hostname ] && host="$a"; prev="$a"; done
   cat > "$d/comment.body"
   printf '%s\n' "$path" >> "$d/comment.posts"
   if [ -f "$d/comment.json" ]; then
@@ -248,10 +255,10 @@ _gate_issue_get() {
 
 _gate_issue_patch() {
   # _gate_issue_patch <path> "$@" → the body write (#967): the body is stdin.
-  local path="$1" d="${GH_STUB_GATE_DIR:-}" host=github.com a prev=""; shift
+  local path="$1" d="${GH_STUB_GATE_DIR:-}" host; shift
+  host="$(_api_host "$@")"
   [ -n "$d" ] || _assert_fail "api: issue PATCH with GH_STUB_GATE_DIR unset: $path"
   _has_flag body=@- -- "$@" || _assert_fail "api: issue PATCH without -F body=@-: $*"
-  for a in "$@"; do [ "$prev" = --hostname ] && host="$a"; prev="$a"; done
   cat > "$d/issue.body"
   printf '%s\n' "$path" >> "$d/issue.patches"
   # From bytes: jq -Rs can drop a CR on Git Bash.
