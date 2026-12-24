@@ -637,8 +637,9 @@ lr_tell_helper() {
 # lr_on_signal <128+n> — told to stop: end the run's processes, then exit. The
 # helper is always told TERM, whichever signal came: it may still be starting,
 # with INT ignored. A TERM that finds it starting kills it, hence the second
-# sweep.
-# shellcheck disable=SC2317,SC2329  # invoked by lr_contained's traps
+# sweep. Registered, there is no helper, and the run's Windows processes go on
+# (#975); a scan a signal finds under way is waited for, at most 15 s.
+# shellcheck disable=SC2317,SC2329  # invoked by the traps of lr_contained and lr_registered
 lr_on_signal() {
   local code="$1" hrc=1 i
   trap '' TERM HUP INT
@@ -652,7 +653,11 @@ lr_on_signal() {
     hrc=0
     wait "$helper" 2>/dev/null || hrc=$?
   fi
-  lr_reaped "$hrc" || runs_sweep watch "$entry" --now fast >/dev/null 2>&1 </dev/null || true
+  if (( register )); then
+    runs_sweep exit "$entry" --now fast >/dev/null 2>&1 </dev/null || true
+  else
+    lr_reaped "$hrc" || runs_sweep watch "$entry" --now fast >/dev/null 2>&1 </dev/null || true
+  fi
   # The pumps own the logs until the pipeline has ended.
   if [[ -n "$sub" ]]; then
     for i in 1 2 3 4 5; do
@@ -757,6 +762,10 @@ lr_pid_watch() {
 # this script is killed; nothing here waits for it.
 lr_registered() {
   local hrc=0
+  trap 'lr_on_signal 143' TERM
+  trap 'lr_on_signal 129' HUP
+  trap 'lr_on_signal 130' INT
+  spawned=1
   if { true <&0; } 2>/dev/null; then
     ( lr_pipeline; exit "$rc" ) <&0 &
   else
@@ -770,6 +779,7 @@ lr_registered() {
   wait "$sub" 2>/dev/null || rc=$?
   (( ! unrecorded )) || lr_log "the command's Windows process was not recorded"
   runs_sweep exit "$entry" --now normal >/dev/null 2>&1 </dev/null || hrc=$?
+  trap '' TERM HUP INT
   lr_left_notes
   [[ "$hrc" != [03] ]] || return 0
   [[ "$hrc" == 4 ]] || lr_log "WSL part: the sweeper failed (exit ${hrc})"

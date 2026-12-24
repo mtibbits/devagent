@@ -177,3 +177,49 @@ same() {
   left_ended
   no_entry
 }
+
+# held [<NAME=value>] — a wrapped wsl.exe that has left both processes and waits.
+# Its wrapper is BG_PID.
+held() {
+  env DEVAGENT_ACTIVE_PROJECT=volk DEVAGENT_ACTIVE_ISSUE=Issue-7 DEVAGENT_UNATTENDED=1 "CLAUDE_CODE_SESSION_ID=$ID" \
+    DEVAGENT_RUNS_TEST_SEAMS=1 "${1:-LR_NONE=1}" bash "$L" --merge -- MSYS_NO_PATHCONV=1 wsl.exe -d "$D" \
+    -e bash "$WT/leave.sh" "$WT/go" > "$TMP/out" 2> "$TMP/err" 3>&- 7<&- < /dev/null &
+  BG_PID=$!
+  BG_PIDS+=("$BG_PID")
+  two_lines() { [ "$(grep -c '^[0-9]* [0-9]' "$TMP/out")" -eq 2 ]; }
+  wait_for two_lines
+  wait_for compgen -G "$SD/guard.*"
+  left_alive
+}
+
+@test "terminated: TERM to the wrapper ends the setsid process inside the distro" {
+  local rc=0
+  held DEVAGENT_RUNS_GUARD_IDLE=1
+  kill -TERM "$BG_PID"
+  wait "$BG_PID" || rc=$?
+  [ "$rc" -eq 143 ]
+  left_ended
+  other_alive
+}
+
+@test "killed: after KILL to the wrapper, with the guard idle, the next wrapper start ends it" {
+  held DEVAGENT_RUNS_GUARD_IDLE=1
+  kill -KILL "$BG_PID"
+  wait_for no_guard
+  left_alive
+  run --separate-stderr unatt --merge -- true
+  [ "$status" -eq 0 ]
+  left_ended
+  grep -hq "orphaned runs of this session: 1 killed, 0 already gone, 0 PID reused, 0 survived" "$WD"/logs/*.log
+  no_entry
+  other_alive
+}
+
+@test "guard: after KILL to the wrapper the guard ends it" {
+  held
+  kill -KILL "$BG_PID"
+  wait_for no_guard
+  left_ended
+  no_entry
+  other_alive
+}

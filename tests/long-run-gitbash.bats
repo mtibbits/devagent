@@ -279,3 +279,76 @@ while not os.path.exists(sys.argv[1]): time.sleep(0.1)'
   cmp "$TMP/e1" "$TMP/e2"
   asked "-d Ubuntu"
 }
+
+# held [<NAME=value>] — a native command that runs until $GO exists, registered and
+# recorded. Its wrapper is BG_PID.
+held() {
+  native_python
+  [ -z "${1:-}" ] || export "${1?}"
+  bg --merge -- "$PY" -c "$SHOW_PID" "$GO"
+  wait_for have 'proc.*'
+  HELD="$(cut -d' ' -f1 "$SD"/proc.*)"
+}
+held_gone() { [ "$(creation "$HELD")" = None ]; }
+
+@test "terminated: TERM to the wrapper ends the stub distro's carrier and exits 143; a second TERM changes nothing" {
+  local rc=0
+  distro Ubuntu killed
+  held DEVAGENT_RUNS_GUARD_IDLE=1
+  kill -TERM "$BG_PID"
+  sleep 0.2
+  kill -TERM "$BG_PID" 2>/dev/null || true
+  wait "$BG_PID" || rc=$?
+  [ "$rc" -eq 143 ]
+  # one scan, under the short bound
+  asked "-d Ubuntu -u root -e timeout -k 1 3 "
+  [ "$(grep -c -- '-d Ubuntu' "$STUB/calls.log")" -eq 1 ]
+  # the command is a Windows process: it runs on, so the entry stays
+  have 'run.*'
+  run ! have 'left.*'
+  run ! held_gone
+  # it still writes the log: no `end` line comes from here
+  run ! grep -h '^\[long-run\] end ' "$WD"/logs/*.log
+}
+
+@test "terminated: HUP exits 129" {
+  local rc=0
+  distro Ubuntu killed
+  held DEVAGENT_RUNS_GUARD_IDLE=1
+  kill -HUP "$BG_PID"
+  wait "$BG_PID" || rc=$?
+  [ "$rc" -eq 129 ]
+  asked "-d Ubuntu -u root -e timeout -k 1 3 "
+}
+
+@test "killed: with the guard idle, the next top-level wrapper start of the session ends the carrier, notes it and removes the entry" {
+  distro Ubuntu killed
+  held DEVAGENT_RUNS_GUARD_IDLE=1
+  kill -KILL "$BG_PID"
+  : > "$GO"
+  wait_for held_gone
+  wait_for no_guard
+  [ ! -e "$STUB/calls.log" ]
+  have 'run.*'
+  run --separate-stderr unatt --merge -- true
+  [ "$status" -eq 0 ]
+  log_shows "orphaned runs of this session: 1 killed, 0 already gone, 0 PID reused, 0 survived"
+  clean
+}
+
+@test "killed: an entry whose command process still runs is kept by that start" {
+  local kept
+  distro Ubuntu gone
+  held DEVAGENT_RUNS_GUARD_IDLE=1
+  kept="$(compgen -G "$SD/run.*")"
+  kill -KILL "$BG_PID"
+  wait_for no_guard
+  run --separate-stderr unatt --merge -- true
+  asked "-d Ubuntu"
+  [ -e "$kept" ]
+  run ! held_gone
+  : > "$GO"
+  wait_for held_gone
+  run --separate-stderr unatt --merge -- true
+  [ ! -e "$kept" ]
+}
