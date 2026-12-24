@@ -1166,7 +1166,7 @@ _other_analysis() {
     local f="$DEVDOC_DIR/Issue-1/analysis/$_D-shellcheck.txt"
     _s13_st "$_D-shellcheck.txt" "$HEAD_SHA" main
     sed 's/$/\r/' "$f" > "$DEVAGENT_TMP/a"; mv "$DEVAGENT_TMP/a" "$f"
-    grep -q $'^branch: main\r$' "$f"
+    [ "$(_cr_count "$f")" -eq "$(wc -l < "$f")" ]
     _run
     [ "$status" -eq 0 ]
     [[ "$output" != *"#689"* ]]
