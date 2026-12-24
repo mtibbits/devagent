@@ -9,8 +9,8 @@
 #   redraft.sh <project> <issue> --tree                                  read-only: tree=<dir> head=<sha>
 #   redraft.sh <project> <issue> --ancestor <commit>                     read-only: ancestor=yes|no
 #   redraft.sh <project> <issue> --retire <step>                         archive an unrecorded report; prints where
-#   redraft.sh <project> <issue> --save-replaced                         copy a plan draft is about to replace; prints the path
-#   redraft.sh <project> <issue> --blob                                  read-only: imPlan.md blob <hash>
+#   redraft.sh <project> <issue> --save-replaced [--file <name>]         copy a file its step is about to replace; prints the path
+#   redraft.sh <project> <issue> --blob [--file <name>]                  read-only: <file> blob <hash>
 #
 # <issue> is a full issue id, as for hold.sh; a bare number is refused. R is
 # improve's last run, read from its round lines through round_scan; the
@@ -65,6 +65,12 @@
 # run, row or current step.
 # --blob (#1339) writes nothing and prints `imPlan.md blob <hash>`, the Evidence
 # line of draft's question about an existing plan.
+# --file <name> (#1340), with either of those two modes and in either order,
+# names the issue directory's mr.md or lessonsLearned.md in place of the plan;
+# any other name is a usage refusal. --blob then prints `<name> blob <hash>`.
+# --save-replaced then copies beside the file, to <stem>-replaced.md or the
+# first free <stem>-replaced-2.md, -replaced-3.md, and reuses a byte-identical
+# copy. The plan is not read, and a missing or empty file is refused (no-file).
 #
 # Exits: 0; 2 refused (`redraft.sh: refused (<id>): <rule>` on stderr, nothing
 # written); 1 cannot tell, or a write failed; 9, 10 and 11 from the trust and
@@ -98,7 +104,7 @@ source "$PLUGIN_ROOT/scripts/lib/quarantine.sh"
 
 # The rule printed with each refusal id.
 declare -A RD_RULE=(
-  [usage]='redraft.sh <project> <issue> [--save | --saved | --tree | --ancestor <commit> | --retire <step> | --adopt <candidate> <run> <pass|reject> | --save-replaced | --blob]'
+  [usage]='redraft.sh <project> <issue> [--save | --saved | --tree | --ancestor <commit> | --retire <step> | --adopt <candidate> <run> <pass|reject> | --save-replaced [--file <name>] | --blob [--file <name>]]'
   [bad-issue]='<issue> is a full issue id: letters, digits, _ and -, and not a bare number'
   [project]='<project> is not a configured project'
   [no-issue-dir]='the issue has no directory with a checklist'
@@ -106,6 +112,7 @@ declare -A RD_RULE=(
   [no-row]='draft, scope and improve must each be a row of the active revision block'
   [no-tripped-run]='improve has no run in this block, or its last run was clean'
   [no-plan]='imPlan.md is missing or empty'
+  [no-file]='the file --file names is missing or empty'
   [not-current]='the step is not the current step of the active revision block: improve for a re-draft or --save (draft is, too, only for an unfinished re-draft), the candidate'"'"'s step for --adopt, <step> for --retire'
   [saved-differs]='a saved plan of the run holds other bytes than imPlan.md'
   [candidate]='the candidate is this issue'"'"'s analysis/<date>-<step>-run<run>.candidate.md, <step> is improve, review or redmr, and <run> is that step'"'"'s next run'
@@ -126,7 +133,7 @@ _cannot() {
 
 # ---- usage: nothing is read here ----------------------------------------------
 
-mode=redraft cand="" arun="" verdict="" acommit="" rstep=""
+mode=redraft cand="" arun="" verdict="" acommit="" rstep="" cfile="" cfile_set=0
 _pos=()
 while (( $# )); do
   case "$1" in
@@ -149,6 +156,11 @@ while (( $# )); do
       (( $# >= 4 )) || _refuse usage
       mode=adopt cand="$2" arun="$3" verdict="$4"
       shift 4 ;;
+    --file)
+      (( ! cfile_set )) || _refuse usage
+      (( $# >= 2 )) || _refuse usage
+      cfile_set=1 cfile="$2"
+      shift 2 ;;
     -*) _refuse usage ;;
     *) _pos+=("$1"); shift ;;
   esac
@@ -156,6 +168,10 @@ done
 (( ${#_pos[@]} == 2 )) || _refuse usage
 PROJECT="${_pos[0]}" ISSUE="${_pos[1]}"
 [[ -n "$PROJECT" && -n "$ISSUE" ]] || _refuse usage
+if (( cfile_set )); then
+  [[ "$mode" == save-replaced || "$mode" == blob ]] || _refuse usage
+  [[ "$cfile" == mr.md || "$cfile" == lessonsLearned.md ]] || _refuse usage
+fi
 if [[ "$mode" == adopt ]]; then
   [[ -n "$cand" && "$arun" =~ ^[1-9][0-9]{0,5}$ && "$verdict" =~ ^(pass|reject)$ ]] || _refuse usage
 fi
@@ -277,19 +293,41 @@ _find() {
   return 0
 }
 
-# _copy_to <dest>: imPlan.md copied to <dest> through a temporary file in the
-# same directory, compared, then moved into place.
+# _copy_to <dest> [<src>]: <src>, by default imPlan.md, copied to <dest> through
+# a temporary file in <dest>'s directory, compared, then moved into place.
 _copy_to() {
-  local tmp
-  mkdir -p -- "$issue_dir/analysis"
-  tmp="$(mktemp "$issue_dir/analysis/.redraft.XXXXXX")"
-  if ! cp -- "$plan" "$tmp" || ! cmp -s -- "$tmp" "$plan" || ! mv -- "$tmp" "$1"; then
+  local tmp src="${2:-$plan}" dir="${1%/*}" what="the plan"
+  [[ -z "${2:-}" ]] || what="$cfile"
+  mkdir -p -- "$dir"
+  tmp="$(mktemp "$dir/.redraft.XXXXXX")"
+  if ! cp -- "$src" "$tmp" || ! cmp -s -- "$tmp" "$src" || ! mv -- "$tmp" "$1"; then
     rm -f -- "$tmp"
-    _cannot "the plan could not be copied to $1"
+    _cannot "$what could not be copied to $1"
   fi
 }
 
 # ---- --save-replaced and --blob: a plan, and no run (#1339) ---------------------
+
+if [[ ( "$mode" == save-replaced || "$mode" == blob ) && -n "$cfile" ]]; then
+  # --file (#1340): mr.md or lessonsLearned.md, copied beside itself.
+  src="$issue_dir/$cfile"
+  [[ -s "$src" ]] || _refuse no-file
+  if [[ "$mode" == blob ]]; then
+    hash="$(git hash-object --no-filters -- "$src")" || _cannot "git hash-object failed on $src"
+    printf '%s blob %s\n' "$cfile" "$hash"
+    exit 0
+  fi
+  base="$issue_dir/${cfile%.md}-replaced"
+  for f in "$base.md" "$base-"[0-9]*.md; do
+    [[ -f "$f" ]] || continue
+    if cmp -s -- "$f" "$src"; then printf '%s\n' "$f"; exit 0; fi
+  done
+  dest="$base.md" n=2
+  while [[ -e "$dest" ]]; do dest="$base-$n.md"; n=$(( n + 1 )); done
+  _copy_to "$dest" "$src"
+  printf '%s\n' "$dest"
+  exit 0
+fi
 
 if [[ "$mode" == save-replaced || "$mode" == blob ]]; then
   [[ -s "$plan" ]] || _refuse no-plan
