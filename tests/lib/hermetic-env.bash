@@ -14,6 +14,7 @@ unset DEVAGENT_ACTIVE_PROJECT DEVAGENT_ACTIVE_ISSUE DEVAGENT_SUITE_JOBS DEVAGENT
 unset DEVAGENT_COLLECT_TIMEOUT   # #1122: claims-check's one-run pytest collection bound
 unset DEVAGENT_DEVDOC_LOCK_DEADLINE   # #749: a run's shared lock deadline must not leak in from a calling cleanup
 unset DEVAGENT_DEVDOC_SYNC_SECS   # #1148: cleanup's devDoc sync budget (a one-run knob)
+unset DEVAGENT_SHIP_READ_SECS DEVAGENT_SHIP_PUSH_SECS DEVAGENT_SHIP_CREATE_SECS DEVAGENT_MERGETOALL_PUSH_SECS   # #1064: ship's and mergetoall's call bounds; an operator with a slow pre-push hook may export one
 unset DEVAGENT_TEST_HOOK_STAMP_SEAM   # #1234: the hook stamp's slow-path test seam; a test sets it per invocation
 unset DEVAGENT_LAUNCH_QUERY_SECS   # #1152: launch's per-machine query bound (a one-run knob)
 unset DEVAGENT_TEST_SCREEN_CLI DEVAGENT_TEST_SCREEN_TIMEOUT DEVAGENT_TEST_SCREEN_MANAGED   # #717: the screen's test seams (honoured only under test_seams = true)

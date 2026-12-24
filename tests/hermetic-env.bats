@@ -80,3 +80,13 @@ REPO="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
     [ -z "${!n+set}" ] || { echo "still set: $n"; return 1; }
   done
 }
+
+@test "every source of hermetic-env unsets ship's and mergetoall's bounds (#1064)" {
+  local n names=(DEVAGENT_SHIP_READ_SECS DEVAGENT_SHIP_PUSH_SECS DEVAGENT_SHIP_CREATE_SECS
+    DEVAGENT_MERGETOALL_PUSH_SECS)
+  for n in "${names[@]}"; do export "$n=1"; done
+  . "$REPO/tests/lib/hermetic-env.bash"
+  for n in "${names[@]}"; do
+    [ -z "${!n+set}" ] || { echo "still set: $n"; return 1; }
+  done
+}
