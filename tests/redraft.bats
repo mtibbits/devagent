@@ -574,6 +574,366 @@ _repo() {
   _refused usage "$before"
 }
 
+# ---- #1315: the subject a checker was dispatched at (--dispatching, --held) ----
+
+# _sc <step> <run>: the subject file of the step's run.
+_sc() { printf '%s' "$D/analysis/$1.run$2.subject"; }
+
+# _held_setup <step>: a source repository, <step> current with no run recorded,
+# the subject of its run 1 taken, and its report adopted.
+_held_setup() {
+  [ -d "$SRC/.git" ] || _repo "$SRC"
+  _ckrev "$1"
+  mkdir -p "$D/analysis"
+  _rd --dispatching "$1"
+  [ "$status" -eq 0 ] || { echo "dispatching rc=$status err=$stderr" >&2; return 1; }
+  printf 'the report\n' > "$D/analysis/$TODAY-$1-run1.md"
+}
+
+# _commit [<dir>]: a commit that changes the tree.
+_commit() { printf 'more\n' >> "${1:-$SRC}/f"; _git "${1:-$SRC}" commit -q -am more; }
+
+# _exit1 <snap> <text>: the last run was exit 1, said <text> after `cannot
+# tell: `, printed nothing on stdout, and wrote nothing.
+_exit1() {
+  [ "$status" -eq 1 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
+  [[ "$stderr" == *"redraft.sh: cannot tell: "*"$2"* ]] || { echo "err=$stderr" >&2; return 1; }
+  [ -z "$output" ] || { echo "out=$output" >&2; return 1; }
+  [ "$(_snap)" = "$1" ] || { echo "something was written" >&2; return 1; }
+}
+
+@test "#1315 redraft --dispatching: writes the subject record computes, for the step's next run, over an older one" {
+  local step first got
+  _repo "$SRC"
+  for step in review redmr; do
+    _ckrev "$step" "$(_rrl "$step" 1 clean 0)"
+    _rd --dispatching "$step"
+    [ "$status" -eq 0 ] || { echo "$step: rc=$status err=$stderr" >&2; return 1; }
+    first="$(cat "$(_sc "$step" 2)")"
+    [ "$output" = "dispatching=$step run=2 subject=$first" ]
+    _commit
+    _rd --dispatching "$step"
+    [ "$status" -eq 0 ]
+    got="$(cat "$(_sc "$step" 2)")"
+    [ "$got" != "$first" ]
+    [ "$(wc -c < "$(_sc "$step" 2)" | tr -d ' ')" -eq 65 ]
+    # The subject is the one the real record writes at the same tree.
+    run "$CR" "$D" "$step" record --clean --repo "$SRC" --note "0 blocking"
+    [ "$status" -eq 0 ] || { echo "record rc=$status out=$output" >&2; return 1; }
+    grep -qF "round: $step run 2; clean; rounds 0/3; subject $got; " "$CK"
+    [ "$(find "$D/analysis" -name '.*' | wc -l | tr -d ' ')" -eq 0 ]
+  done
+}
+
+@test "#1315 redraft --dispatching: refusals write nothing" {
+  local before old
+  _held_setup review
+  old="$(cat "$(_sc review 1)")"
+  before="$(_snap)"
+  _rd --dispatching improve;  _refused usage "$before"
+  _rd --dispatching preship;  _refused usage "$before"
+  _rd --dispatching;          _refused usage "$before"
+  _rd --dispatching review --tree; _refused usage "$before"
+  _rd --dispatching redmr;    _refused not-current "$before"
+  # A held report is never relabelled.
+  _commit
+  _rd --dispatching review;   _refused run-taken "$before"
+  # A tree with no commit: the old subject stays.
+  rm "$D/analysis/$TODAY-review-run1.md"
+  mkdir "$BATS_TEST_TMPDIR/empty"
+  git -C "$BATS_TEST_TMPDIR/empty" init -q
+  _tset worktree_path "\"$BATS_TEST_TMPDIR/empty\""
+  before="$(_snap)"
+  _rd --dispatching review
+  _exit1 "$before" 'HEAD names no commit'
+  [ "$(cat "$(_sc review 1)")" = "$old" ]
+}
+
+@test "#1315 redraft --dispatching: creates analysis/ when it is missing, and says how to clear a directory in the way" {
+  local before
+  _repo "$SRC"
+  _ckrev review
+  [ ! -e "$D/analysis" ]
+  _rd --dispatching review
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ -f "$(_sc review 1)" ]
+  rm "$(_sc review 1)"
+  mkdir "$(_sc review 1)"
+  before="$(_snap)"
+  _rd --dispatching review
+  _exit1 "$before" "$(_sc review 1) is a directory; remove it, then run the step again"
+  # The remedy, as printed.
+  rmdir "$(_sc review 1)"
+  _rd --dispatching review
+  [ "$status" -eq 0 ]
+  [ -f "$(_sc review 1)" ]
+}
+
+@test "#1315 redraft --held: same and none write nothing; no adopted report is refused" {
+  local before step
+  for step in review redmr; do
+    _held_setup "$step"
+    before="$(_snap)"
+    _rd --held "$step"
+    [ "$status" -eq 0 ] || { echo "$step: rc=$status err=$stderr" >&2; return 1; }
+    [ "$output" = "held=same run=1" ]
+    [ "$(_snap)" = "$before" ]
+    # A report adopted before this change has no subject, whatever the tree did.
+    rm "$(_sc "$step" 1)"
+    _commit
+    before="$(_snap)"
+    _rd --held "$step"
+    [ "$status" -eq 0 ]
+    [ "$output" = "held=none run=1" ]
+    [ "$(_snap)" = "$before" ]
+    rm "$D/analysis/$TODAY-$step-run1.md"
+    before="$(_snap)"
+    _rd --held "$step"
+    _refused no-report "$before"
+  done
+  _rd --held review;  _refused not-current "$before"
+  _rd --held improve; _refused usage "$before"
+  _rd --held;         _refused usage "$before"
+}
+
+@test "#1315 redraft --held: a moved tree logs the entry under the step's name, then retires the report and its subject" {
+  local step old new n
+  for step in review redmr; do
+    _held_setup "$step"
+    old="$(cat "$(_sc "$step" 1)")"
+    _commit
+    _rd --held "$step"
+    [ "$status" -eq 0 ] || { echo "$step: rc=$status err=$stderr" >&2; return 1; }
+    [ "$output" = "held=retired run=1" ]
+    [ "$(cat "$D/analysis/rejected/$TODAY-$step-run1-retired1.md")" = 'the report' ]
+    [ "$(cat "$D/analysis/rejected/$step.run1.$TODAY.retired1.subject")" = "$old" ]
+    [ ! -e "$D/analysis/$TODAY-$step-run1.md" ]
+    [ ! -e "$(_sc "$step" 1)" ]
+    # The entry holds both subjects; the new one is what a dispatch takes now.
+    _rd --dispatching "$step"
+    new="$(cat "$(_sc "$step" 1)")"
+    n="$(sed '1,/^## Log/d' "$CK" | grep -c .)"
+    [ "$n" -eq 1 ] || { cat "$CK" >&2; return 1; }
+    sed '1,/^## Log/d' "$CK" | grep -qE "^- [0-9-]{10} [0-9:]{5}  $step: run 1 retired, not recorded: the tree moved after its checker was dispatched \(subject $old, now $new\)$"
+  done
+}
+
+@test "#1315 redraft --held: a malformed subject is exit 1 and moves nothing" {
+  local before good sc kind
+  _held_setup review
+  sc="$(_sc review 1)"
+  good="$(cat "$sc")"
+  for kind in empty short upper two crcrlf midcr dir; do
+    rm -rf "$sc"
+    case "$kind" in
+      empty)  : > "$sc" ;;
+      short)  printf '%s\n' "${good%?}" > "$sc" ;;
+      upper)  printf 'A%s\n' "${good#?}" > "$sc" ;;
+      two)    printf '%s\n%s\n' "$good" "$good" > "$sc" ;;
+      crcrlf) printf '%s\r\r\n' "$good" > "$sc"; [ "$(wc -c < "$sc" | tr -d ' ')" -eq 67 ] ;;
+      midcr)  printf '%s\r%s\n' "${good:0:32}" "${good:32}" > "$sc"; [ "$(wc -c < "$sc" | tr -d ' ')" -eq 66 ] ;;
+      dir)    mkdir "$sc" ;;
+    esac
+    before="$(_snap)"
+    _rd --held review
+    _exit1 "$before" "$sc is not one line of 64 lower-case hex digits; run redraft.sh toy Issue-7 --retire review, then the step again" \
+      || { echo "kind=$kind" >&2; return 1; }
+  done
+  # One CR before the LF is a checkout with autocrlf: the value is good.
+  rmdir "$sc"
+  printf '%s\r\n' "$good" > "$sc"
+  [ "$(od -An -tx1 "$sc" | tr -d ' \n' | tail -c 4)" = 0d0a ]
+  _rd --held review
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "held=same run=1" ]
+}
+
+@test "#1315 redraft --held: the remedy for a malformed subject works as printed" {
+  _held_setup review
+  printf 'garbage\n' > "$(_sc review 1)"
+  _rd --held review
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"run redraft.sh toy Issue-7 --retire review, then the step again"* ]]
+  _rd --retire review
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ ! -e "$(_sc review 1)" ]
+  _rd --dispatching review
+  [ "$status" -eq 0 ]
+  printf 'a fresh report\n' > "$D/analysis/$TODAY-review-run1.md"
+  _rd --held review
+  [ "$output" = "held=same run=1" ]
+}
+
+@test "#1315 redraft --held: a move that fails leaves the report adopted and the entry logged; the next call retires" {
+  _held_setup review
+  _commit
+  printf 'in the way\n' > "$D/analysis/rejected"
+  _rd --held review
+  [ "$status" -eq 1 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
+  [ -z "$output" ]
+  [ -f "$D/analysis/$TODAY-review-run1.md" ]
+  [ -f "$(_sc review 1)" ]
+  [ "$(grep -c 'review: run 1 retired, not recorded' "$CK")" -eq 1 ]
+  rm "$D/analysis/rejected"
+  _rd --held review
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "held=retired run=1" ]
+  [ -f "$D/analysis/rejected/$TODAY-review-run1-retired1.md" ]
+  [ ! -e "$(_sc review 1)" ]
+}
+
+@test "#1315 redraft --held: a report that cannot be moved keeps its subject, so the next call still says retired" {
+  # The report's move fails and the subject's would not: a stub mv.
+  local bin="$BATS_TEST_TMPDIR/bin"
+  _held_setup review
+  _commit
+  mkdir "$bin"
+  cat > "$bin/mv" <<'SH'
+#!/usr/bin/env bash
+case "$*" in *-review-run1.md*) exit 1 ;; esac
+PATH="${PATH#*:}" exec mv "$@"
+SH
+  chmod +x "$bin/mv"
+  PATH="$bin:$PATH" run --separate-stderr "$RD" toy Issue-7 --held review
+  [ "$status" -eq 1 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
+  [ -f "$D/analysis/$TODAY-review-run1.md" ]
+  [ -f "$(_sc review 1)" ]
+  _rd --held review
+  [ "$output" = "held=retired run=1" ]
+}
+
+@test "#1315 redraft --held: reads the recorded worktree, not source_dir" {
+  local wt="$BATS_TEST_TMPDIR/wt"
+  _repo "$SRC"
+  _git "$SRC" worktree add -q -b feat "$wt"
+  _tset worktree_path "\"$wt\""
+  _held_setup review
+  _commit "$SRC"
+  _rd --held review
+  [ "$output" = "held=same run=1" ] || { echo "out=$output err=$stderr" >&2; return 1; }
+  _commit "$wt"
+  _rd --held review
+  [ "$output" = "held=retired run=1" ]
+}
+
+@test "#1315 redraft --held: a foreign git environment does not change the answer" {
+  local other="$BATS_TEST_TMPDIR/other" v
+  _held_setup review
+  mkdir "$other"
+  _git "$other" init -q
+  printf 'z\n' > "$other/z"; _git "$other" add z; _git "$other" commit -q -m other
+  # GIT_CEILING_DIRECTORIES stops git's search for a repository above a
+  # directory; the source here is a repository's own root, so it cannot change
+  # the answer and has no leg.
+  for v in "GIT_DIR=$other/.git" "GIT_WORK_TREE=$other" "GIT_COMMON_DIR=$other/.git"; do
+    run --separate-stderr env "$v" "$RD" toy Issue-7 --held review
+    [ "$status" -eq 0 ] || { echo "$v: rc=$status err=$stderr" >&2; return 1; }
+    [ "$output" = "held=same run=1" ] || { echo "$v: $output" >&2; return 1; }
+  done
+}
+
+@test "#1315 redraft --retire: the subject moves with its report and only the report is printed" {
+  _held_setup review
+  local s; s="$(cat "$(_sc review 1)")"
+  _rd --retire review
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "$D/analysis/rejected/$TODAY-review-run1-retired1.md" ]
+  [ "$(cat "$D/analysis/rejected/review.run1.$TODAY.retired1.subject")" = "$s" ]
+  [ ! -e "$(_sc review 1)" ]
+}
+
+@test "#1315 redraft --held: two retires of one run on two dates keep both subjects" {
+  local s1 s2
+  _held_setup review
+  s1="$(cat "$(_sc review 1)")"
+  _commit
+  _rd --held review
+  [ "$output" = "held=retired run=1" ]
+  export DEVAGENT_DATE_OVERRIDE=2026-12-13
+  TODAY=2026-12-13
+  _rd --dispatching review
+  s2="$(cat "$(_sc review 1)")"
+  [ "$s1" != "$s2" ]
+  printf 'the second report\n' > "$D/analysis/$TODAY-review-run1.md"
+  _commit
+  _rd --held review
+  [ "$output" = "held=retired run=1" ] || { echo "out=$output err=$stderr" >&2; return 1; }
+  [ "$(cat "$D/analysis/rejected/review.run1.2026-12-12.retired1.subject")" = "$s1" ]
+  [ "$(cat "$D/analysis/rejected/review.run1.2026-12-13.retired1.subject")" = "$s2" ]
+  [ ! -e "$(_sc review 1)" ]
+}
+
+# _ask <step> [<flag>]: hold.sh, interactive: the open record. Its number.
+_ask() {
+  _q "$BATS_TEST_TMPDIR/q.md"
+  run "$PLUGIN_ROOT/scripts/hold.sh" toy Issue-7 ${2:+"$2"} --step "$1" --reason r --question-file "$BATS_TEST_TMPDIR/q.md"
+  [ "$status" -eq 3 ] || { echo "hold rc=$status out=$output" >&2; return 1; }
+}
+_ans() { run --separate-stderr "$PLUGIN_ROOT/scripts/answer.sh" toy Issue-7 "$1" a --in-session; }
+
+@test "#1315 redraft --held: a retire sets aside the step's open question, and a later answer is refused" {
+  _held_setup review
+  _ask review
+  _commit
+  _rd --held review
+  [ "$output" = "held=retired run=1" ] || { echo "out=$output err=$stderr" >&2; return 1; }
+  [ ! -e "$D/questions/01-review.md" ]
+  grep -qF '## Question' "$D/analysis/rejected/review.run1.$TODAY.retired1.question"
+  _ans 01
+  [ "$status" -eq 2 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
+  [[ "$stderr" == *'(no-question)'* ]]
+  [ ! -e "$D/questions/.lock" ]
+}
+
+@test "#1315 redraft --held: a retire sets aside a finished answer the step has not acted on, and no other record" {
+  local f
+  _held_setup review
+  # 01, acted on; 02, notify-only; 03, finished and not acted on.
+  _ask review; _ans 01
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  "$PLUGIN_ROOT/scripts/checklist-log.sh" "$D" review "acted on question 01 (a)"
+  _ask review --notify-only
+  _commit
+  # The acted-on answer stays, and so does the notify-only question.
+  _rd --held review
+  [ "$output" = "held=retired run=1" ] || { echo "out=$output err=$stderr" >&2; return 1; }
+  [ -f "$D/questions/01-review.md" ]
+  [ -f "$D/questions/02-review.md" ]
+  [ -z "$(find "$D/analysis/rejected" -name '*.question')" ]
+  _rd --dispatching review
+  printf 'the second report\n' > "$D/analysis/$TODAY-review-run1.md"
+  _ask review; _ans 03
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  _commit
+  _rd --held review
+  [ "$output" = "held=retired run=1" ] || { echo "out=$output err=$stderr" >&2; return 1; }
+  [ ! -e "$D/questions/03-review.md" ]
+  [ -f "$D/analysis/rejected/review.run1.$TODAY.retired2.question" ]
+  [ -f "$D/questions/01-review.md" ]
+  [ -f "$D/questions/02-review.md" ]
+  run "$PLUGIN_ROOT/scripts/answer-for-step.sh" toy Issue-7 review --blocking
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "#1315 redraft --held: a busy question lock, or an unfinished answer, is exit 1 with no entry and the report still adopted" {
+  local before
+  _held_setup review
+  _ask review
+  _commit
+  printf '1\n' > "$D/questions/.lock"
+  before="$(_snap)"
+  _rd --held review
+  [ "$status" -eq 1 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
+  [[ "$stderr" == *'lock busy'* ]]
+  [ "$(_snap)" = "$before" ]
+  rm "$D/questions/.lock"
+  printf '\n## Answer\n\nOption:      a\n' >> "$D/questions/01-review.md"
+  before="$(_snap)"
+  _rd --held review
+  _exit1 "$before" "questions/01-review.md"
+}
+
 # ---- --save-replaced and --blob (#1339) ----------------------------------------
 
 @test "redraft --save-replaced: a byte-exact copy, numbered when the name is taken, reused when identical" {

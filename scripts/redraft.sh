@@ -9,6 +9,8 @@
 #   redraft.sh <project> <issue> --tree                                  read-only: tree=<dir> head=<sha>
 #   redraft.sh <project> <issue> --ancestor <commit>                     read-only: ancestor=yes|no
 #   redraft.sh <project> <issue> --retire <step>                         archive an unrecorded report; prints where
+#   redraft.sh <project> <issue> --dispatching <step>                    before a dispatch: keep the subject of the tree
+#   redraft.sh <project> <issue> --held <step>                           has the tree moved since? retires the report if so
 #   redraft.sh <project> <issue> --save-replaced [--file <name>]         copy a file its step is about to replace; prints the path
 #   redraft.sh <project> <issue> --blob [--file <name>]                  read-only: <file> blob <hash>
 #
@@ -59,6 +61,25 @@
 # abort is harmless. The step's next start then finds no adopted report of its
 # next run and dispatches the kind checklist-round.sh status names: a full run
 # when no run is recorded, else a re-check whose range holds the rework.
+# --dispatching <step> (#1315), <step> being review or redmr and current, runs
+# just before the step dispatches a checker. It writes the round subject of the
+# issue's committed tree (round_subject_tree, as checklist-round.sh record
+# computes it) to analysis/<step>.run<run>.subject, <run> the step's next run,
+# over an earlier one, and prints dispatching=<step> run=<run> subject=<subject>.
+# No reader of the reports matches that name. It is refused (run-taken) while a
+# report of the run is adopted.
+# --held <step> (#1315) runs before the step acts on an adopted report that is
+# not recorded. It compares that subject with the tree now and prints one of
+# held=same run=<run>; held=none run=<run>, for a report with no subject file,
+# adopted before #1315; or held=retired run=<run>. The first two write nothing.
+# On a difference it logs, under the step's name, `run <run> retired, not
+# recorded: …` with both subjects, and then moves to analysis/rejected/, in this
+# order: the step's blocking question that is open, or answered and not acted
+# on, which is about this report (<step>.run<run>.<date>.retired<N>.question);
+# the report, as --retire does; the subject file (….subject). The entry comes
+# first and the subject last, so that a call that was interrupted is finished by
+# the next one, and no report is ever left without its subject. --retire moves
+# the subject file too. checklist-round.sh record makes no such check.
 # --save-replaced (#1339) copies imPlan.md to analysis/<date>-imPlan-replaced.md,
 # or to the first free -replaced-2.md, -replaced-3.md, and prints the path. A
 # byte-identical replaced copy under any date is reused. It needs a plan, and no
@@ -98,13 +119,15 @@ source "$PLUGIN_ROOT/scripts/lib/revision.sh"
 # shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/round.sh"
 # shellcheck source=/dev/null
+source "$PLUGIN_ROOT/scripts/lib/question-actions.sh"
+# shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/trust.sh"
 # shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/quarantine.sh"
 
 # The rule printed with each refusal id.
 declare -A RD_RULE=(
-  [usage]='redraft.sh <project> <issue> [--save | --saved | --tree | --ancestor <commit> | --retire <step> | --adopt <candidate> <run> <pass|reject> | --save-replaced [--file <name>] | --blob [--file <name>]]'
+  [usage]='redraft.sh <project> <issue> [--save | --saved | --tree | --ancestor <commit> | --retire <step> | --dispatching <step> | --held <step> | --adopt <candidate> <run> <pass|reject> | --save-replaced [--file <name>] | --blob [--file <name>]]'
   [bad-issue]='<issue> is a full issue id: letters, digits, _ and -, and not a bare number'
   [project]='<project> is not a configured project'
   [no-issue-dir]='the issue has no directory with a checklist'
@@ -113,10 +136,11 @@ declare -A RD_RULE=(
   [no-tripped-run]='improve has no run in this block, or its last run was clean'
   [no-plan]='imPlan.md is missing or empty'
   [no-file]='the file --file names is missing or empty'
-  [not-current]='the step is not the current step of the active revision block: improve for a re-draft or --save (draft is, too, only for an unfinished re-draft), the candidate'"'"'s step for --adopt, <step> for --retire'
+  [not-current]='the step is not the current step of the active revision block: improve for a re-draft or --save (draft is, too, only for an unfinished re-draft), the candidate'"'"'s step for --adopt, <step> for --retire, --dispatching and --held'
   [saved-differs]='a saved plan of the run holds other bytes than imPlan.md'
   [candidate]='the candidate is this issue'"'"'s analysis/<date>-<step>-run<run>.candidate.md, <step> is improve, review or redmr, and <run> is that step'"'"'s next run'
   [run-taken]='a report of the run is already adopted'
+  [no-report]='the step has no adopted report that is not recorded'
 )
 
 # _refuse <id>: the refusal line, exit 2. Nothing was written.
@@ -146,10 +170,10 @@ while (( $# )); do
       (( $# >= 2 )) || _refuse usage
       mode=ancestor acommit="$2"
       shift 2 ;;
-    --retire)
+    --retire|--dispatching|--held)
       [[ "$mode" == redraft ]] || _refuse usage
       (( $# >= 2 )) || _refuse usage
-      mode=retire rstep="$2"
+      mode="${1#--}" rstep="$2"
       shift 2 ;;
     --adopt)
       [[ "$mode" == redraft ]] || _refuse usage
@@ -180,6 +204,9 @@ if [[ "$mode" == ancestor ]]; then
 fi
 if [[ "$mode" == retire ]]; then
   [[ "$rstep" =~ ^(improve|review|redmr)$ ]] || _refuse usage
+fi
+if [[ "$mode" == dispatching || "$mode" == held ]]; then
+  [[ "$rstep" =~ ^(review|redmr)$ ]] || _refuse usage
 fi
 # The id the quarantine guard checks is the directory acted on: no path, no dot.
 if ! [[ "$ISSUE" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]] || [[ "$ISSUE" =~ ^[0-9]+$ ]]; then
@@ -220,26 +247,135 @@ if [[ "$mode" == tree || "$mode" == ancestor ]]; then
   exit 0
 fi
 
-# ---- --retire: the step's unrecorded report of its next run (#930) ------------
+# ---- the subject a checker was dispatched at (#1315) ---------------------------
 
-if [[ "$mode" == retire ]]; then
+# _subject_now: set SUBJECT to the round subject of the issue's tree, as
+# checklist-round.sh record computes it. As there, an exported GIT_* never
+# names another tree. Call it bare.
+_subject_now() {
+  local devdoc
+  unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CEILING_DIRECTORIES
+  active_tree_resolve "$PROJECT" "$ISSUE"
+  devdoc="$(CDPATH=''; cd -P -- "$issue_dir/.." 2>/dev/null && pwd -P)" || devdoc=""
+  round_subject_tree "$ACTIVE_TREE_DIR" "$devdoc" || _cannot "$ROUND_ERR_TEXT ($ROUND_ERR_ID)"
+  SUBJECT="$ROUND_SUBJECT"
+}
+
+# _subject_kept <file> <remedy>: set KEPT to the subject <file> holds, or to
+# nothing when there is no such file. Anything else that is not one line of 64
+# lower-case hex digits (one CR before the LF is let through: autocrlf) is
+# "cannot tell", never "none". Call it bare.
+_subject_kept() {
+  local -a body=()
+  KEPT=""
+  [[ -e "$1" || -L "$1" ]] || return 0
+  if [[ -f "$1" && -r "$1" ]]; then mapfile -t body < "$1"; fi
+  if (( ${#body[@]} != 1 )) || ! round_subject_ok "${body[0]%$'\r'}"; then
+    _cannot "$1 is not one line of 64 lower-case hex digits; $2"
+  fi
+  KEPT="${body[0]%$'\r'}"
+}
+
+# _adopted <step> <run>: set ADOPTED to the adopted reports of the run, under
+# any date.
+_adopted() {
+  local f
+  ADOPTED=()
+  for f in "$issue_dir/analysis/"[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-"$1"-run"$2".md; do
+    [[ ! -f "$f" ]] || ADOPTED+=("$f")
+  done
+}
+
+# _to_rejected <file> <dest>: the move, never over a file.
+_to_rejected() {
+  mkdir -p -- "$issue_dir/analysis/rejected" || _cannot "$issue_dir/analysis/rejected could not be made"
+  if ! mv -n -- "$1" "$2" || [[ -e "$1" ]]; then
+    _cannot "${1##*/} could not be moved to $2"
+  fi
+}
+
+# _retire <step> <run> [<question>]: move the question, each of ADOPTED and the
+# run's subject file to analysis/rejected/, in that order, and set RETIRED to
+# the reports' new paths. One free number serves the names that go together.
+_retire() {
+  local f base rdir="$issue_dir/analysis/rejected" stem="" n
+  local subj="$issue_dir/analysis/$1.run$2.subject" q="${3-}"
+  RETIRED=()
+  for f in "${ADOPTED[@]}"; do
+    base="${f##*/}" base="${base%.md}" n=1
+    while :; do
+      stem="$rdir/$1.run$2.${base:0:10}.retired$n"
+      [[ -e "$rdir/$base-retired$n.md" || -e "$stem.subject" || -e "$stem.question" ]] || break
+      n=$(( n + 1 ))
+    done
+    if [[ -n "$q" ]]; then _to_rejected "$q" "$stem.question"; q=""; fi
+    _to_rejected "$f" "$rdir/$base-retired$n.md"
+    RETIRED+=("$rdir/$base-retired$n.md")
+  done
+  if [[ -n "$stem" ]] && [[ -e "$subj" || -L "$subj" ]]; then _to_rejected "$subj" "$stem.subject"; fi
+}
+
+# _held_question <step>: take the question lock and set QUESTION to the step's
+# blocking record that is open, or answered and not acted on, or to nothing.
+# The report of a run that is not recorded is adopted, so the question is about
+# it: the cap question comes after the record. Call it bare.
+_held_question() {
+  QUESTION=""
+  [[ -e "$issue_dir/questions" || -L "$issue_dir/questions" ]] || return 0
+  trap question_unlock EXIT
+  question_lock "$issue_dir" || exit 1
+  question_unfinished_record "$issue_dir" "$1" || _cannot "the questions of $issue_dir cannot be listed"
+  [[ -z "$_QU_STATE" ]] || _cannot "the answer in $_QU_PATH is $_QU_STATE; finish it, then run the step again"
+  QUESTION="$(question_open_record "$issue_dir" "$1")"
+  if [[ -z "$QUESTION" ]]; then
+    QUESTION="$(answer_for_step "$issue_dir" "$1" --blocking)" || _cannot "the answers of $issue_dir cannot be read"
+    QUESTION="${QUESTION%%$'\t'*}"
+  fi
+}
+
+# ---- --retire, --dispatching and --held: the step's next run (#930, #1315) -----
+
+if [[ "$mode" == retire || "$mode" == dispatching || "$mode" == held ]]; then
   cur="$(checklist_current_step "$ck")"
   step_num="$(checklist_step_num_by_name "$ck" "$rstep" 2>/dev/null)" || step_num=""
   [[ -n "$step_num" && "$cur" == "$step_num" ]] || _refuse not-current
   round_scan "$ck" "$rstep" || _cannot "$ROUND_ERR_TEXT ($ROUND_ERR_ID)"
   rrun=$(( ROUND_RUNS + 1 ))
-  for f in "$issue_dir/analysis/"[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-"$rstep"-run"$rrun".md; do
-    [[ -f "$f" ]] || continue
-    base="${f##*/}"
-    mkdir -p -- "$issue_dir/analysis/rejected"
-    n=1
-    while [[ -e "$issue_dir/analysis/rejected/${base%.md}-retired$n.md" ]]; do n=$(( n + 1 )); done
-    dest="$issue_dir/analysis/rejected/${base%.md}-retired$n.md"
-    if ! mv -n -- "$f" "$dest" || [[ -e "$f" ]]; then
-      _cannot "the report could not be moved to $dest"
-    fi
-    printf '%s\n' "$dest"
-  done
+  sfile="$issue_dir/analysis/$rstep.run$rrun.subject"
+  _adopted "$rstep" "$rrun"
+fi
+
+if [[ "$mode" == retire ]]; then
+  _retire "$rstep" "$rrun"
+  (( ${#RETIRED[@]} == 0 )) || printf '%s\n' "${RETIRED[@]}"
+  exit 0
+fi
+
+if [[ "$mode" == dispatching ]]; then
+  (( ${#ADOPTED[@]} == 0 )) || _refuse run-taken
+  _subject_now
+  [[ ! -d "$sfile" ]] || _cannot "$sfile is a directory; remove it, then run the step again"
+  mkdir -p -- "$issue_dir/analysis"
+  tmp="$(mktemp "$issue_dir/analysis/.redraft.XXXXXX")"
+  if ! printf '%s\n' "$SUBJECT" > "$tmp" || ! mv -f -- "$tmp" "$sfile"; then
+    rm -f -- "$tmp"
+    _cannot "the subject could not be written to $sfile"
+  fi
+  printf 'dispatching=%s run=%s subject=%s\n' "$rstep" "$rrun" "$SUBJECT"
+  exit 0
+fi
+
+if [[ "$mode" == held ]]; then
+  (( ${#ADOPTED[@]} > 0 )) || _refuse no-report
+  _subject_kept "$sfile" "run redraft.sh $PROJECT $ISSUE --retire $rstep, then the step again"
+  if [[ -z "$KEPT" ]]; then printf 'held=none run=%s\n' "$rrun"; exit 0; fi
+  _subject_now
+  if [[ "$SUBJECT" == "$KEPT" ]]; then printf 'held=same run=%s\n' "$rrun"; exit 0; fi
+  _held_question "$rstep"
+  log_append "$issue_dir" "$rstep" \
+    "run $rrun retired, not recorded: the tree moved after its checker was dispatched (subject $KEPT, now $SUBJECT)"
+  _retire "$rstep" "$rrun" "$QUESTION"
+  printf 'held=retired run=%s\n' "$rrun"
   exit 0
 fi
 
