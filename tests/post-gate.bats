@@ -138,6 +138,7 @@ ROWS
   _usage record-denylist --project alpha
   _usage record-denylist --project alpha --issue Issue-7 --file "$POST"
   _usage denylist-status extra
+  _usage denylist-paths extra
   # the work item is checked on every call, by the notifications file's rules.
   _usage check review --project alpha --issue 'Issue 7' --file "$POST" "${rec[@]}"
   _usage check review --project alpha --issue '-7' --file "$POST" "${rec[@]}"
@@ -943,6 +944,74 @@ post-gate: review pass" ]
   [ "$status" -eq 1 ]
 }
 
+# --- denylist-paths (#968) ----------------------------------------------------
+
+# _paths_are <recorded> <current>: denylist-paths prints exactly those two lines,
+# exits 0 and changes nothing under state/.
+_paths_are() {
+  local before
+  before="$(find "$DA_HOME/state" -type f -exec sha256sum {} + | sort)"
+  pg_run "$PG" denylist-paths
+  [ "$status" -eq 0 ] || { echo "rc=$status; stderr: $stderr" >&2; return 1; }
+  [ "$output" = "$(printf 'recorded\t%s\ncurrent\t%s' "$1" "$2")" ] || { echo "got: $output" >&2; return 1; }
+  [ -z "$stderr" ]
+  [ "$(find "$DA_HOME/state" -type f -exec sha256sum {} + | sort)" = "$before" ]
+}
+
+@test "denylist-paths: recorded and current, empty when there is none" {
+  local list other
+  list="$(pg_resolved "$PG_LIST")"
+  # unrecorded: no recorded path yet.
+  _paths_are "" "$list"
+  # present.
+  "$PG" record-denylist --project alpha --issue Issue-7
+  _paths_are "$list" "$list"
+  # moved: the config names another file.
+  other="$BATS_TEST_TMPDIR/lists/other.txt"
+  printf '%s\n' "$PG_SENTINEL" > "$other"
+  PG_PATHS="denylist_path = \"$other\"" pg_config
+  _paths_are "$list" "$(pg_resolved "$other")"
+  # moved to a path whose directory is missing: the configured spelling.
+  PG_PATHS="denylist_path = \"$BATS_TEST_TMPDIR/gone/list.txt\"" pg_config
+  _paths_are "$list" "$BATS_TEST_TMPDIR/gone/list.txt"
+  # missing: the recorded file is gone.
+  pg_config
+  rm "$PG_LIST"
+  _paths_are "$list" "$list"
+}
+
+@test "denylist-paths: cannot tell exits 1 with no path line" {
+  local row
+  # a path that is not a string, a malformed record, and a control character.
+  for row in number record tab; do
+    pg_config
+    rm -f "$PG_RECORDED"
+    case "$row" in
+      number) PG_PATHS='denylist_path = 5' pg_config ;;
+      record) printf 'not-absolute\n' > "$PG_RECORDED" ;;
+      tab) PG_PATHS='denylist_path = "/tmp/a\tb.txt"' pg_config ;;
+    esac
+    pg_run "$PG" denylist-paths
+    [ "$status" -eq 1 ] || { echo "$row: rc=$status; stdout: $output" >&2; false; }
+    [ -z "$output" ] || { echo "$row: stdout: $output" >&2; false; }
+    [[ "$stderr" == "post-gate.sh: denylist-paths: cannot tell ("*")" ]] || { echo "$row: stderr: $stderr" >&2; false; }
+  done
+}
+
+@test "denylist-paths: current is what record-denylist records" {
+  local current
+  ln -s "$BATS_TEST_TMPDIR/lists" "$BATS_TEST_TMPDIR/link"
+  PG_PATHS="denylist_path = \"$BATS_TEST_TMPDIR/link/denylist.txt\"" pg_config
+  pg_run "$PG" denylist-paths
+  [ "$status" -eq 0 ]
+  current="${lines[1]#*$'\t'}"
+  [ "$current" = "$(pg_resolved "$PG_LIST")" ]
+  pg_run "$PG" record-denylist --project alpha --issue Issue-7 --expect "$current"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$PG_RECORDED")" = "$current" ]
+  _paths_are "$current" "$current"
+}
+
 # --- documentation ------------------------------------------------------------
 # The spec's §9.1 "Leak gate" section is the contract #927, #967 and #968 build
 # on; these rows hold its vocabulary equal to the script's.
@@ -1020,6 +1089,9 @@ _has() { grep -qF -- "$1" || { echo "missing: $1" >&2; return 1; }; }
   # the grammar, the statuses, the record format and the exit id.
   _has 'post-gate.sh run <common> --repo <repo> --backend <name> --backend-script <path> --record <record> [--draft] [--names-file <records>] [--no-record]' <<<"$flat"
   _has 'post-gate.sh record-denylist --project <name> (--issue <issue-dir-name> | --capture <slug>) [--expect <path>]' <<<"$flat"
+  _has 'post-gate.sh denylist-paths' <<<"$flat"
+  _has 'cannot tell' <<<"$flat"
+  _has '| `denylist-paths` | two lines printed | cannot tell | usage |' <<<"$flat"
   for t in absent missing moved empty unrecorded present; do _has "\`$t\`" <<<"$flat"; done
   _has 'Reviewed-sha256: ' <<<"$gate"
   _has '### Blocking (0)' <<<"$gate"

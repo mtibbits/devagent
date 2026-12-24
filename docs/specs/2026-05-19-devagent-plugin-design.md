@@ -151,7 +151,7 @@ devAgent/
 │   │                        #   screen.sh + screen_parse.py + screen_rubric.txt — #717 the screen: the one `claude -p` call (env -i, fresh cwd, measured flags), its stdin, the strict reply grammar, the record, and the pinned rubric (not a §12 template)
 │   │                        #   ucd/ — #923 the vendored Unicode 16.0.0 UCD files, LICENSE and SHA256SUMS,
 │   │                        #   post-gate.sh — #966 pre-post leak gate: run, check, hash, record-denylist,
-│   │                        #     denylist-status (§9.1 "Leak gate"))
+│   │                        #     denylist-status, denylist-paths (§9.1 "Leak gate"))
 │   ├── issue/               # tracker backends: github.sh, gitlab.sh, jira.sh, custom.sh
 │   ├── code/                # forge backends: github.sh, gitlab.sh, custom.sh;
 │   │                        #   local.sh — #1016 git only, no forge (§9.2)
@@ -5982,6 +5982,7 @@ post-gate.sh check <permission|tracker|names|review> <common> [--repo <repo> --b
 post-gate.sh hash [--draft] <file>
 post-gate.sh record-denylist --project <name> (--issue <issue-dir-name> | --capture <slug>) [--expect <path>]
 post-gate.sh denylist-status
+post-gate.sh denylist-paths
 <common> = --project <name> (--issue <issue-dir-name> | --capture <slug>) --file <text>
 ```
 
@@ -6083,12 +6084,14 @@ every script reads by id (`trust_exit_code leak-held`).
 | `hash` | digest printed | the file cannot be read | usage | | | |
 | `record-denylist` | recorded | unattended, or `--expect` mismatch | usage | | | `names hold gate-error` |
 | `denylist-status` | one token printed | cannot tell | usage | | | |
+| `denylist-paths` | two lines printed | cannot tell | usage | | | |
 | `post-comment` | posted, URL printed | the POST failed after the gate passed | usage, a wrong-host repo, or `gh`/`jq` not on PATH | `gh` exited 0 with no `html_url` | as `run` | a hold, an unreadable `--file` among them |
 | `repo-owner` | printed | bad arguments, a wrong-host repo, or a failed call | never | no numeric `owner.id` | | |
 
 Sourced, the script sets no shell option and prints nothing. Its public
 functions (`post_gate_run`, `post_gate_check`, `post_gate_hash`,
-`post_gate_record_denylist`, `post_gate_denylist_status`) turn xtrace off before any file content enters a
+`post_gate_record_denylist`, `post_gate_denylist_status`,
+`post_gate_denylist_paths`) turn xtrace off before any file content enters a
 variable, run the same under `set -euo pipefail`, and never set a trap: temp
 files go through `pg_tmp` onto one list that the entry point removes
 (`trap pg_cleanup EXIT`).
@@ -6226,6 +6229,13 @@ action of the operator's `rerecord` answer.
 `moved` (`denylist-moved`), `empty` (`denylist-empty`, either form),
 `unrecorded` (a readable list with entries and no recorded path) or
 `present`. It exits 1 when row 1 cannot be told.
+
+*Paths.* `denylist-paths` (#968) prints two lines, `recorded<TAB><path>` then
+`current<TAB><path>`, and never records anything. The recorded path is empty
+when there is none. `current` is the path `record-denylist` would record, or
+the configured spelling when its directory is missing. It exits 1 with nothing
+on stdout when the config or the record cannot be read, or when either path
+holds a control character. Split each line at its first TAB.
 
 *The roster* is the entries, minus the names of the projects in devagent's
 config (the operator allowed private project names on trackers on
