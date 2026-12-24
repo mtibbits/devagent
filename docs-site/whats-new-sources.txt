@@ -57,3 +57,9 @@ Review findings fixed and re-checked | kw:fix and re-check their blocking findin
 One fix pass for both checks | #669
 Launch finds the machine that has the issue | #1155
 Launch respects an issue's platform | #1156
+When each issue was worked on, and when it waited | #1343
+A question when a plan is too big | kw:in place of the 300-LOC
+A lighter final check after a small change | #1241
+Every held question in one session | #1334
+Planning and build steps hold their questions too | #1339
+Nothing left running after an unattended step | #973
