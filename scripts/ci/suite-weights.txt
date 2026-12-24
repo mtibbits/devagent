@@ -26,6 +26,8 @@
 # merge-forward.bats' local and CI times. A refresh from a run that has them drops this.
 # Hand-derived (#1324): the three preship-delta-check parts, the same way: summed test
 # seconds on that box (78, 88 and 90 s, one file at a time), times 0.76.
+# Hand-derived (#973): long-run-contain, longrun-sweep and watchdog-sweep, the same way
+# (15, 12 and 77 s, the three at once), times 0.76.
 # lib_worktree.bats (#944): added by hand, one local serial run (34 s); a refresh replaces it.
 _toml.bats 7
 active-pointer-guard.bats 2
@@ -186,7 +188,9 @@ lib_zerodiff.bats 1
 local-callers.bats 24
 locale-registration.bats 1
 log.bats 1
+long-run-contain.bats 12
 long-run.bats 20
+longrun-sweep.bats 10
 marker-files.bats 2
 mawk-portability.bats 2
 merge-forward-config.bats 26
@@ -325,6 +329,7 @@ watchdog-check.bats 16
 watchdog-config.bats 45
 watchdog-dispatch.bats 7
 watchdog-fire.bats 38
+watchdog-sweep.bats 59
 wbs-estimate.bats 17
 wbs-exclude.bats 13
 wbs-init-tracker.bats 39

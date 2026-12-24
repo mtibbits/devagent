@@ -72,7 +72,12 @@ a new file inherits:
   `DEVAGENT_SUITE_SLOT_STALE_POLLS`, `DEVAGENT_SUITE_SLOT_NOTE_SECS`,
   `DEVAGENT_SUITE_SLOT_TOUCH_SECS`, `DEVAGENT_SUITE_SLOT_GAP_SECS`,
   `DEVAGENT_SUITE_SLOT_CLOCK_SKEW`, `DEVAGENT_SUITE_SLOT_TRACE`,
-  `DEVAGENT_SUITE_SLOT_RECHECK_GATE` and `DEVAGENT_SUITE_SLOT_MKDIR_GATE`. It also
+  `DEVAGENT_SUITE_SLOT_RECHECK_GATE` and `DEVAGENT_SUITE_SLOT_MKDIR_GATE`. The same
+  goes for the wrapped runs' test seams (#973): `DEVAGENT_RUNS_TEST_SEAMS`,
+  `DEVAGENT_RUNS_GRACE_MS`, `DEVAGENT_RUNS_BOUND_MS` and
+  `DEVAGENT_RUNS_KILL_FAILS`. It keeps `DEVAGENT_RUN_TOKEN`, which ties a test's
+  processes to the wrapped run the suite is part of: a test asserts on its last
+  word, or removes it for a command that must not have it. It also
   unsets `CLAUDE_CONFIG_DIR` and `DA_HOME`, but only the first time a shell
   sources it (`_DEVAGENT_HERMETIC_HOMES`), so a harness that re-sources it
   inside a test keeps the `DA_HOME` its `setup()` exported.

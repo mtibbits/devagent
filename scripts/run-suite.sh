@@ -515,7 +515,10 @@ fi
 if [ -n "$("$DEVAGENT_GIT" status --porcelain 2>/dev/null)" ]; then dirty=yes; else dirty=no; fi
 
 # #932: the wrapper both suite captures run under (see the bats capture).
-watchdog_long_run_argv "$project" --merge
+# #973: --issue, so an unattended capture is registered for the issue it measures.
+_lr_opts=(--merge)
+[[ ! "$issue" =~ $WATCHDOG_NAME_RE ]] || _lr_opts+=(--issue "$issue")
+watchdog_long_run_argv "$project" "${_lr_opts[@]}"
 long_run=("${WATCHDOG_LONG_RUN[@]}" --)
 # #1278: with the slot on, each suite leg is a process group the EXIT handler can stop
 # before the release (_run_suite_leg_lead). With the slot off the captures are as before.
