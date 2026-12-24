@@ -45,4 +45,10 @@ devagent's own half of the record (scripts/lib/heartbeat.sh):
                                                             <uuid>.<run>.out.log and .err.log
                                                             (no session: no-session.<run>.…)
 
+  $(devagent_home)/state/watchdog/<uuid>/run.<run>          the registry entry of a contained run
+  $(devagent_home)/state/watchdog/<uuid>/left.<run>         what its clean-up ended, until the
+                                                            wrapper has read it
+
+family.sh     a run that leaves processes behind (#973; Linux). See its header.
+
 Progress is each file's mtime; the tests set it with `touch -d @<epoch>`.
