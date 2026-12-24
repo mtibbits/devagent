@@ -47,3 +47,27 @@ CMD="${REPO_ROOT:-$(cd "$(dirname "${BATS_TEST_FILENAME}")/.." && pwd)}/commands
   assert_file_grep "${CMD}" "tiers.toml"
   assert_file_grep "${CMD}" "tiers_path"
 }
+
+# --- the stamp (#968) ---------------------------------------------------------
+
+@test "core-redissue: the skill names --begin before the read and --end after the write" {
+  local begin read write end
+  begin="$(grep -nF 'bash "${CLAUDE_PLUGIN_ROOT}/scripts/capture/stamp-review.sh" --begin "<draft_path>"' "${SKILL}" | cut -d: -f1)"
+  read="$(grep -nE '^[0-9]+\. Read the draft' "${SKILL}" | cut -d: -f1)"
+  write="$(grep -nF 'Write to `<devdoc>/Captures/<slug>/redteam.md`' "${SKILL}" | cut -d: -f1)"
+  end="$(grep -nF 'bash "${CLAUDE_PLUGIN_ROOT}/scripts/capture/stamp-review.sh" --end "<draft_path>"' "${SKILL}" | cut -d: -f1)"
+  # one line each.
+  [[ "$begin" =~ ^[0-9]+$ && "$read" =~ ^[0-9]+$ && "$write" =~ ^[0-9]+$ && "$end" =~ ^[0-9]+$ ]] || { echo "begin=$begin read=$read write=$write end=$end" >&2; false; }
+  [ "$begin" -lt "$read" ]
+  [ "$read" -lt "$write" ]
+  [ "$write" -lt "$end" ]
+  # the output contract the stamp enforces.
+  tr -s '[:space:]' ' ' < "${SKILL}" | grep -qF 'exactly one `### Blocking (N)` heading'
+}
+
+@test "core-redissue: redissue may run the stamp script and nothing wider" {
+  local tools
+  tools="$(grep '^allowed-tools: ' "${CMD}")"
+  [ "$tools" = 'allowed-tools: Read, Write, Edit, Skill, Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/capture/stamp-review.sh" *)' ]
+  assert_file_grep "${CMD}" "stamp-review.sh"
+}
