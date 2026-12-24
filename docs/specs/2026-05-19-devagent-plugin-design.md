@@ -4393,8 +4393,9 @@ script's failure is a Stop, and so is an ask that `hold.sh` refuses, except
 `revise:` entry: an answer to the same condition on the same evidence stands,
 except `stop` and `retry`, which cover one stop or one attempt. A step does
 not ask to be skipped. The steps draft, prune, tighten, implement and quality
-follow this; #1340 converts the closeout steps, and `tests/halt-entries.bats`
-lists every file not converted yet. The calls and the evidence rule are in
+(#1339), and document, draftmr, impact and lessonslearned (#1340), follow this;
+`tests/halt-entries.bats` lists every file not converted yet. The calls and the
+evidence rule are in
 `skills/next/references/operator-questions.md`.
 
 **The helper's contract.** Callers branch on `hold.sh`'s exit, so it is fixed

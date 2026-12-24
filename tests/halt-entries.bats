@@ -127,8 +127,8 @@ _tree_with() {
       | grep '^- Stop:' | grep -vF 'operator-questions.md' || true)"
     [ -z "$out" ] || { echo "$f: $out" >&2; return 1; }
   done < <(_converted)
-  # The seven files #1339 converts are a floor: #1340 adds to them.
-  [ "$n" -ge 7 ] || { echo "only $n converted files" >&2; return 1; }
+  # The fifteen files that #1339 (seven) and #1340 (eight) convert are a floor.
+  [ "$n" -ge 15 ] || { echo "only $n converted files" >&2; return 1; }
 }
 
 @test "#1339 a script's failure is a Stop entry of each step, and the answer door's failure is one" {

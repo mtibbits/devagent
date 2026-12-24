@@ -458,6 +458,7 @@ EOF
     '`/devagent:sync <project>` reopens the step after the merge' \
     '`/devagent:impact <project> <issue>` again after the merge does too' \
     'never reopens a parked or a pinned one' 'stop, with no completion handoff'
+  _has "$R/docs/requirements.md" 'The impact step waits on an unmerged issue, marking its row waiting'
   # sync.sh, which reopens the row, calls its cause a wait too.
   ! grep -qE '^[[:space:]]*#.*impact.*halt' "$S/sync.sh"
   grep -qF '(the impact "not merged" wait)' "$S/sync.sh"
@@ -560,4 +561,39 @@ EOF
   run "$S/lessons-lint.sh" "$e"
   [ "$status" -eq 0 ] || { echo "lint rc=$status $output" >&2; return 1; }
   ! grep -qE '(^|[^0-9])25([^0-9]|$)' "$LLC_SK"
+}
+
+# ---- the whole issue -----------------------------------------------------------
+
+@test "#1340 eight questions, in four steps and eight files" {
+  local step n
+  [ "${#_Q[@]}" -eq 8 ]
+  [ "${#CLOSEOUT_FILES[@]}" -eq 8 ]
+  [ "$(_q_rows | cut -d'|' -f1 | uniq | tr '\n' ' ')" = 'document draftmr impact lessonslearned ' ]
+  for step in document:1 draftmr:2 impact:2 lessonslearned:3; do
+    n="$(_q_rows "${step%:*}" | grep -c .)"
+    [ "$n" -eq "${step#*:}" ] || { echo "${step%:*}: $n questions, want ${step#*:}" >&2; return 1; }
+    # Its command file and its skill are among the eight, and each has the section.
+    [[ " ${CLOSEOUT_FILES[*]} " == *" commands/${step%:*}.md "* ]]
+    [[ " ${CLOSEOUT_FILES[*]} " == *" $(_skill_of "${step%:*}") "* ]]
+    grep -qxF '## Questions' "$R/commands/${step%:*}.md"
+    ! grep -qxF '## Questions' "$R/$(_skill_of "${step%:*}")"
+  done
+  # The requirements name the four steps where they name #1339's five.
+  _has "$R/docs/requirements.md" \
+    'the draft, prune, tighten, implement, quality, document, draftmr, impact and lessonslearned steps mark themselves stuck' \
+    'The draft, prune, tighten, implement, quality, document, draftmr, impact and lessonslearned steps ask their operator decisions this way.'
+}
+
+@test "#1340 the changelog names the four steps that now hold" {
+  . "$R/tests/lib/changelog-text.bash"
+  local e s
+  e="$(changelog_text "$R" | grep -F '(#1340)')"
+  [ -n "$e" ] || { echo "no #1340 entry" >&2; return 1; }
+  for s in document draftmr impact lessonslearned; do
+    [[ "$e" == *"\`$s\`"* ]] || { echo "the entry does not name $s" >&2; return 1; }
+  done
+  [[ "$e" == *'hold their questions for the operator (#1340).**'* ]]
+  _in "the #1340 entry" "$e" 'does not match the plan' 'unticked box' 'before they replace it' \
+    'waits' 'no longer ask to be skipped'
 }

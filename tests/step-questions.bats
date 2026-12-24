@@ -93,7 +93,8 @@ teardown() { teardown_tmp_devagent_home; }
   local p
   p="$(awk '/^\*\*Every halt is an Ask or a Stop \(#1339\)\.\*\*/ {on = 1} on && /^$/ {exit} on' "$SPEC" | _flat)"
   [ -n "$p" ] || { echo "no paragraph in spec 7.6" >&2; return 1; }
-  _in "spec 7.6" "$p" 'Ask' 'Stop' '--unattended-only' '#1340' 'draft, prune, tighten, implement and quality'
+  _in "spec 7.6" "$p" 'Ask' 'Stop' '--unattended-only' '#1340' 'draft, prune, tighten, implement and quality' \
+    'The steps draft, prune, tighten, implement and quality (#1339), and document, draftmr, impact and lessonslearned (#1340), follow this'
 }
 
 # ---- the documented questions --------------------------------------------------
