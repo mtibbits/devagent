@@ -57,11 +57,7 @@ class Fake:
         if "--list" in argv:
             return self.rc, self.listing
         name = argv[argv.index("-d") + 1].lower().replace("-", "_").replace(".", "_")
-        tokens = []
-        for word in argv[argv.index("tokens") + 1:]:
-            if word.startswith("--"):
-                break
-            tokens.append(word)
+        tokens = argv[argv.index("--") + 1:]
         do = self.distros[name]
         if callable(do):
             return do(tokens, "-u" in argv)
@@ -194,6 +190,18 @@ def test_an_unreadable_exclusion_list_scans_nothing_and_survives(wsl, use, ctx, 
     assert (part.outcome, part.notes, fake.scans()) == ("survived", ["exclude-unreadable"], [])
 
 
+@pytest.mark.parametrize("rc", [0, 1, None])
+def test_a_star_in_the_list_turns_the_scan_off_and_calls_nothing(wsl, use, ctx, make, rc):
+    fake = use(b"Ubuntu\n", rc, ubuntu="survived")
+    part = clear(wsl, ctx(exclude='["Debian", "*"]'), make())
+    assert (part.outcome, part.notes, fake.calls) == ("gone", ["off"], [])
+
+
+def test_an_unreadable_list_matters_only_when_a_distro_runs(wsl, use, ctx, make):
+    use(b"")
+    assert clear(wsl, ctx(exclude="["), make()).outcome == "gone"
+
+
 def test_no_config_file_is_an_empty_list(wsl, use, ctx, make):
     fake = use(b"Ubuntu\n", ubuntu="gone")
     assert clear(wsl, ctx(), make()).outcome == "gone"
@@ -243,9 +251,32 @@ def test_an_answer_that_breaks_its_form_is_a_failure(wsl, use, ctx, make, spoil)
     assert (part.outcome, part.notes) == ("survived", ["failed=Ubuntu"])
 
 
-def test_a_timer_that_fired_outranks_a_whole_answer(wsl, use, ctx, make):
-    use(b"Ubuntu\n", ubuntu=lambda t, _root: (None, answer(t, "gone")))
-    assert clear(wsl, ctx(), make()).outcome == "survived"
+@pytest.mark.parametrize("code, raw, note", [
+    (None, lambda t: answer(t, "gone"), "timeout=Ubuntu"),             # this side's timer
+    (124, lambda _t: b"", "timeout=Ubuntu"),                           # timeout(1)'s TERM
+    (137, lambda t: answer(t, "gone", end=False), "timeout=Ubuntu"),   # and its KILL
+    (1, lambda t: answer(t, "gone", end=False), "failed=Ubuntu"),      # it broke off
+])
+def test_an_answer_that_root_began_is_not_asked_of_another_user(wsl, use, ctx, make, code, raw, note):
+    """The default user sees no root process, so its "gone" would be false."""
+    fake = use(b"Ubuntu\n", ubuntu=lambda t, root: (code, raw(t)) if root else (0, answer(t, "gone", 1000)))
+    part = clear(wsl, ctx(), make())
+    assert (part.outcome, part.notes) == ("survived", [note])
+    assert ["-u" in a for a in fake.scans()] == [True]
+
+
+def test_a_distro_that_failed_is_not_asked_for_the_other_tokens(wsl, use, ctx, make):
+    fake = use(b"Ubuntu\nDebian\n", ubuntu=lambda _t, _r: (None, b""), debian="gone")
+    parts = clear(wsl, ctx(), *[make(n) for n in range(1, 131)])
+    assert fake.asked() == ["Ubuntu"] + ["Debian"] * 3
+    assert {(p.outcome, tuple(p.notes)) for p in parts.values()} == {("survived", ("timeout=Ubuntu",))}
+
+
+def test_a_token_that_looks_like_an_option_is_passed_as_a_token(wsl, use, ctx, make):
+    fake = use(b"Ubuntu\n", ubuntu="gone")
+    assert clear(wsl, ctx(), make(token="--test-kill-fails")).outcome == "gone"
+    words = fake.scans()[0]
+    assert words[words.index("--"):] == ["--", "--test-kill-fails"]
 
 
 def test_a_distro_past_the_deadline_is_late(wsl, use, ctx, make, monkeypatch):
@@ -395,6 +426,60 @@ def test_exit_fast_keeps_the_entry_while_its_command_may_live(core, wsl, use, ma
     assert files(live) == ["proc." + live.run, "run." + live.run]
 
 
+def test_exit_says_nothing_of_a_scan_that_is_off(core, wsl, use, ctx, make, capfdbinary):
+    e = make()
+    use(b"Ubuntu\n", ubuntu="survived")
+    config = ctx(exclude='["*"]')["config"]
+    assert verb(core, capfdbinary, "exit", e.path, "--now", "normal", "--config", config) == (0, [])
+    assert files(e) == []
+
+
+def test_a_distro_that_gave_no_answer_in_time_is_recorded(core, wsl, use, make, capfdbinary):
+    e = make()
+    use(b"Ubuntu\n", ubuntu=lambda _t, _r: (124, b""))
+    assert verb(core, capfdbinary, "exit", e.path, "--now", "normal", *CONFIG)[0] == 4
+    assert Path(e.path).with_name("wsl." + e.run).read_bytes() == b"timeout=Ubuntu\n"
+    assert Path(e.path).with_name("left." + e.run).read_bytes() == b"note Ubuntu did not answer in time\n"
+
+
+@pytest.mark.parametrize("words", [["start"], ["fire"], ["prunable"]])
+def test_a_check_of_many_kept_entries_reads_the_process_list_no_more_often(
+        core, wsl, use, make, capfdbinary, monkeypatch, words):
+    """Every wrapped command checks them, and one list costs some 10 ms."""
+    looks = []
+    monkeypatch.setattr(wsl, "snapshot", lambda: looks.append(1) or {})
+    use(b"Ubuntu\n", ubuntu="survived")
+    directory = os.path.dirname(make(1).path)
+    rest = {"start": [SESSION, *CONFIG], "fire": [SESSION, "p", "Issue-1", *CONFIG], "prunable": []}
+    counts = []
+    for last in (1, 30):
+        for n in range(1, last + 1):
+            make(n)
+        del looks[:]
+        assert verb(core, capfdbinary, words[0], directory, *rest[words[0]])[0] == 0
+        counts.append(len(looks))
+    assert counts[0] == counts[1] > 0
+
+
+def test_many_ended_runs_share_one_wait_for_their_commands(core, wsl, use, make, capfdbinary, monkeypatch):
+    monkeypatch.setattr(wsl, "SETTLE_SECS", 0.3)
+    monkeypatch.setattr(wsl, "snapshot", lambda: {77: 5})
+    use(b"Ubuntu\n", ubuntu="killed")
+    e = [make(n, process=(77, 5)) for n in range(1, 21)][0]
+    began = time.monotonic()
+    verb(core, capfdbinary, "start", os.path.dirname(e.path), SESSION, *CONFIG)
+    assert time.monotonic() - began < 3        # 20 waits one after the other take 6
+    assert os.path.exists(e.path)              # its command may live
+
+
+def test_a_list_older_than_the_entry_is_not_used(core, wsl, make, monkeypatch):
+    """It would show a wrapper that began since as gone, and its run would be ended."""
+    monkeypatch.setattr(wsl, "snapshot", dict)
+    assert not make(1).wrapper_live()
+    monkeypatch.setattr(wsl, "snapshot", lambda: {50: 5})
+    assert make(2, wrapper_pid=50, wrapper_start=5).wrapper_live()
+
+
 def test_the_first_seen_process_is_recorded_once(core, wsl, use, make, capfdbinary):
     e = make()
     seen = Path(e.path).with_name("wsl." + e.run)
@@ -509,6 +594,29 @@ def test_the_guard_sweeps_a_dead_wrappers_entry_and_leaves_no_file(core, wsl, us
     e = make()
     assert guard(core, e, tmp_path / "none") == 0
     assert fake.asked() == ["Ubuntu"] and files(e) == []
+
+
+def test_the_guard_reads_the_process_list_once_and_then_waits(wsl, monkeypatch):
+    looks = []
+    monkeypatch.setattr(wsl, "snapshot", lambda: looks.append(1) or {50: 5})
+
+    class Kernel:
+        answers = [258, 258, 0]                # WAIT_TIMEOUT, then signalled
+
+        def WaitForSingleObject(self, _handle, _ms):
+            return self.answers.pop(0)
+    watch = wsl.Watch(50, 5)
+    watch.kernel, watch.handle = Kernel(), 1
+    assert [watch.ended(1) for _ in range(3)] == [False, False, True]
+    assert len(looks) == 1
+
+
+def test_the_guard_looks_again_after_a_list_that_failed(wsl, monkeypatch):
+    lists = [None, {50: 6}]
+    monkeypatch.setattr(wsl, "snapshot", lambda: lists.pop(0))
+    watch = wsl.Watch(50, 5)
+    watch.handle = None
+    assert [watch.ended(0.01), watch.ended(0.01)] == [False, True]
 
 
 def test_an_idle_guard_records_and_does_not_sweep(core, wsl, use, make, tmp_path, monkeypatch):

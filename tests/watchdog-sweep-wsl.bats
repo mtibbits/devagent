@@ -176,7 +176,7 @@ while time.time() < end and not os.path.exists(sys.argv[4]):
   FENV+=(DEVAGENT_RUNS_WSL_BOUND_MS=5000)
   _fire
   is 4
-  stuck_has "- WSL part survived: $WHO; scan failed in Ubuntu (it needs python3 and timeout there; watchdog_wsl_exclude leaves a distro out); Debian was not reached in time"
+  stuck_has "- WSL part survived: $WHO; Ubuntu did not answer in time; Debian was not reached in time"
   detail_has "wsl 0 killed, 0 gone, 1 survived, out of time"
   [ -e "$WDD/run.$RUN" ]
 }
@@ -195,6 +195,35 @@ while time.time() < end and not os.path.exists(sys.argv[4]):
   stuck_has "  - 3 more"
   detail_has "wsl 0 killed, 0 gone, 1 survived (Ubuntu:4242,D1:4242,D2:4242,D3:4242,D4:4242,D5:4242,D6:4242,D7:4242,D8:4242,D9:4242,+3)"
   [ -e "$WDD/run.$RUN" ]
+}
+
+@test "many: STUCK lists 20 runs, a survivor first, and counts the rest" {
+  local i
+  distro Ubuntu killed
+  for i in $(seq 1 22); do entry "17000000$((i + 10))-1"; done
+  entry 1700000099-1 "cmd=last one"
+  printf '1700000099-1-0123456789ab\n' > "$STUB/ubuntu.survivor"
+  _stalled 9 implement
+  _fire
+  is 4
+  stuck_has "WSL parts:   23: 22 killed, 0 already gone, 1 survived"
+  [ "$(grep -c '^- WSL part ' "$D/STUCK")" -eq 20 ]
+  [[ "$(grep -m1 '^- WSL part ' "$D/STUCK")" == "- WSL part survived: "*"cmd last one; still running Ubuntu:4242" ]]
+  stuck_has "- 3 more runs"
+}
+
+@test "off: with a star on the exclusion list nothing is called and STUCK says so" {
+  local c
+  distro Ubuntu survived
+  entry "$RUN"
+  c="$(cat "$DA_HOME/config.toml")"
+  printf '%s\n' "[defaults]" 'watchdog_wsl_exclude = ["*"]' "${c#*]}" > "$DA_HOME/config.toml"
+  _stalled 9 implement
+  _fire
+  is 0
+  stuck_has "- WSL part already gone: $WHO; WSL is not scanned (watchdog_wsl_exclude holds *)"
+  [ ! -e "$STUB/calls.log" ]
+  [ ! -e "$WDD/run.$RUN" ]
 }
 
 @test "validation: an entry with a bad hint is named not swept and its name reaches no call" {

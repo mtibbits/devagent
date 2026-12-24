@@ -169,6 +169,7 @@ same() {
   [ "$other" != "$D" ] || other="${D^^}"
   unatt --merge -- MSYS_NO_PATHCONV=1 wsl.exe -d "$other" -e bash "$WT/leave.sh" > "$TMP/out"
   left_ended
+  other_alive
   no_entry
 }
 

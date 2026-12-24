@@ -100,7 +100,27 @@ carrier() {
   [ "$status" -eq 4 ]
   [ -e "$E" ]
   asked "-d Ubuntu -u root"
-  grep -qx 'note scan failed in Ubuntu (it needs python3 and timeout there; watchdog_wsl_exclude leaves a distro out)' "$SD/left.$RUN"
+  grep -qx 'note Ubuntu did not answer in time' "$SD/left.$RUN"
+}
+
+@test "running: a scan as root that breaks off is a survivor, whatever the default user would say" {
+  distro Ubuntu rootcut
+  entry
+  run runs_sweep exit "$E" --now normal
+  [ "$status" -eq 4 ] || { echo "$status $output" >&2; false; }
+  [ -e "$E" ]
+  [ "$(grep -c -- '-d Ubuntu' "$STUB/calls.log")" -eq 1 ]
+}
+
+@test "running: a star in watchdog_wsl_exclude ends the scans: a hung listing is not even asked" {
+  distro Ubuntu survived
+  : > "$STUB/list.hang"
+  printf '[defaults]\nwatchdog_wsl_exclude = ["*"]\n' > "$DA_HOME/config.toml"
+  entry
+  run runs_sweep exit "$E" --now normal
+  [ "$status" -eq 0 ] || { echo "$status $output" >&2; false; }
+  [ ! -e "$E" ]
+  [ ! -e "$STUB/calls.log" ]
 }
 
 @test "running: a scan that fails in one of two distros is a survivor; the other distro's carrier is ended" {

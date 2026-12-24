@@ -14,7 +14,8 @@ whole by one writer and removed with it:
 
     proc.<run>   <pid> <creation>, the command's own process (from the guard)
     wsl.<run>    seen=<distro>:<pid>:<start>:<comm>, the first process a scan
-                 found, and failed=<distro> lines. For people: no kill target.
+                 found, and failed=|timeout=<distro> lines. For people: no kill
+                 target.
     guard.<run>  <pid> <creation> of the guard, while it lives
 
     exit <entry> --now normal|fast      0 nothing found, 3 all ended, 4 survivor
@@ -153,10 +154,20 @@ def snapshot():
     return found
 
 
+_listed: list = []             # the process list may_live goes by, once taken
+
+
+def look_again() -> None:
+    """Called for each entry read, and after a wait."""
+    _listed.clear()
+
+
 def may_live(pid: int, start: int) -> bool:
-    """Not known to be gone."""
-    listed = snapshot()
-    return listed is None or listed.get(pid) == start
+    """Not known to be gone. One list serves every entry read before it: when it
+    has aged it can only call an ended process live."""
+    if not _listed:
+        _listed.append(snapshot())
+    return _listed[0] is None or _listed[0].get(pid) == start
 
 
 def unix_us(creation: int):
@@ -328,8 +339,9 @@ def excluded_names(opts: dict):
     return {fold(v) for v in value}
 
 
-def listing(argv: list, opts: dict, deadline: float, whole: Part) -> list:
-    """The running distros that may be scanned; what went wrong goes in whole."""
+def listing(argv: list, never, deadline: float, whole: Part) -> list:
+    """The running distros that may be scanned, without those in never; what went
+    wrong goes in whole."""
     left = max(0.1, min(LIST_SECS, deadline - time.monotonic()))
     code, raw = run(argv + ["--list", "--running", "--quiet"], None, left, own_env())
     if code is None:
@@ -347,7 +359,6 @@ def listing(argv: list, opts: dict, deadline: float, whole: Part) -> list:
     names = [n for n in names if n]
     if not names:
         return []
-    never = excluded_names(opts)
     if never is None:
         whole.fail("exclude-unreadable")
         return []
@@ -386,25 +397,30 @@ def parse_answer(raw: bytes, tokens: list, distro: str):
 
 
 def scan(argv: list, opts: dict, distro: str, tokens: list, mode: str, deadline: float) -> tuple:
-    """(answer or None, note or None) for these tokens in one running distro."""
+    """(answer or None, note or None) for these tokens in one running distro. The
+    default user is asked only when root was refused: it does not see root's
+    processes, so its "gone" is no answer to a scan that broke off."""
     _, call, inner = LIMITS[mode]
     prefix = "fast_" if mode == "fast" else ""
     for user in (["-u", "root"], []):
         left = deadline - time.monotonic()
         inside = min(inner, int(left) - 1)
         if inside < 1:
-            return None, ("late=" if user else "failed=") + distro
+            return None, "late=" + distro
         words = argv + ["-d", distro] + user + [
-            "-e", "timeout", "-k", "1", str(inside), "python3", "-I", "-B", "-", "tokens"] + tokens
+            "-e", "timeout", "-k", "1", str(inside), "python3", "-I", "-B", "-", "tokens"]
         words += ["--grace-ms", str(opts[prefix + "grace"]), "--bound-ms", str(opts[prefix + "bound"])]
         if opts["kill_fails"]:
             words.append("--test-kill-fails")
+        words += ["--"] + tokens       # a token may start with a dash
         code, raw = run(words, os.path.abspath(core.__file__), min(call, left), own_env())
-        if code is None:
-            break                      # it ran, or hangs: another user changes nothing
+        if code in (None, 124, 137):   # this side's timer, or timeout(1)'s TERM or KILL
+            return None, "timeout=" + distro
         answer = parse_answer(raw, tokens, distro)
         if answer:
             return answer, None if user else "noroot=" + distro
+        if raw.startswith(b"scan\t"):
+            break
     return None, "failed=" + distro
 
 
@@ -421,7 +437,12 @@ def clear(opts: dict, entries: list, mode: str) -> dict:
     seconds = LIMITS[mode][0] if opts["wsl_bound"] is None else opts["wsl_bound"] / 1000.0
     deadline = time.monotonic() + seconds
     whole = Part()
-    names = listing(argv, opts, deadline, whole)
+    never = excluded_names(opts)
+    if never and "*" in never:
+        whole.note("off")
+        names = []
+    else:
+        names = listing(argv, never, deadline, whole)
     for e in ask:
         parts[e.token].notes = list(whole.notes)
         parts[e.token].failed = whole.failed
@@ -429,9 +450,11 @@ def clear(opts: dict, entries: list, mode: str) -> dict:
     names.sort(key=lambda n: fold(n) not in hints)
     ask.sort(key=lambda e: tuple(int(n) for n in e.run.split("-")), reverse=True)
     for distro in names:
+        answer = note = None
         for at in range(0, len(ask), core.TOKENS_MAX):
             tokens = [e.token for e in ask[at:at + core.TOKENS_MAX]]
-            answer, note = scan(argv, opts, distro, tokens, mode, deadline)
+            if answer or not at:       # a distro that failed once is not asked again
+                answer, note = scan(argv, opts, distro, tokens, mode, deadline)
             for token in tokens:
                 part = parts[token]
                 if answer is None:
@@ -452,6 +475,7 @@ def text_of(note: str) -> str:
     key, _, value = note.partition("=")
     return {
         "no-wsl": "WSL was not installed when it started",
+        "off": "WSL is not scanned (watchdog_wsl_exclude holds *)",
         "excluded": value + " excluded, not scanned",
         "list-timeout": "the listing timed out",
         "list-failed": "the listing failed",
@@ -460,6 +484,7 @@ def text_of(note: str) -> str:
         "exclude-unreadable": "the exclusion list could not be read",
         "failed": "scan failed in " + value
         + " (it needs python3 and timeout there; watchdog_wsl_exclude leaves a distro out)",
+        "timeout": value + " did not answer in time",
         "late": value + " was not reached in time",
         "noroot": "scan ran without root in " + value,
     }[key]
@@ -476,22 +501,23 @@ def record(entry, part: Part) -> None:
     if not lines and part.procs:
         p = part.procs[0]
         lines = [("seen=%s:%d:%d:%s" % (p.distro, p.pid, p.start, p.comm)).encode()]
-    lines += [n.encode() for n in part.notes if n.startswith("failed=")]
+    lines += [n.encode() for n in part.notes if n.startswith(("failed=", "timeout="))]
     if lines:
         write_sibling(entry, "wsl.", b"\n".join(lines) + b"\n")
 
 
-def settle(entry, part: Part) -> None:
+def settle(entries: list, parts: dict) -> None:
     """wsl.exe ends a moment after the last process it waited for."""
     end = time.monotonic() + SETTLE_SECS
-    while part.outcome == "killed" and entry.process_live() and time.monotonic() < end:
+    look_again()
+    while any(parts[e.token].outcome == "killed" and e.process_live() for e in entries) \
+            and time.monotonic() < end:
         time.sleep(0.05)
+        look_again()
 
 
 def close(entry, part: Part) -> None:
     """After a sweep by anyone but the run's own wrapper."""
-    record(entry, part)
-    settle(entry, part)
     if not entry.wrapper_live():
         _retry(lambda: os.unlink(sibling(entry, "left.")))
         if part.outcome != "survived" and not entry.process_live():
@@ -513,10 +539,11 @@ def verb_exit(args: list, opts: dict) -> int:
         return 0
     except core.Invalid:
         return 5
-    part = clear(opts, [entry], opts["now"])[entry.token]
+    parts = clear(opts, [entry], opts["now"])
+    part = parts[entry.token]
     record(entry, part)
     lines = ["%s %s:%d %s\n" % (p.state, p.distro, p.pid, p.comm) for p in part.procs]
-    lines += ["note %s\n" % text_of(n) for n in part.notes if not n.startswith(("no-wsl", "excluded="))]
+    lines += ["note %s\n" % text_of(n) for n in part.notes if not n.startswith(("no-wsl", "off", "excluded="))]
     if lines:
         write_whole(sibling(entry, "left."), "".join(lines).encode())
     if part.outcome == "survived":
@@ -526,7 +553,7 @@ def verb_exit(args: list, opts: dict) -> int:
     if opts["now"] == "normal":
         remove(entry)
     else:
-        settle(entry, part)
+        settle([entry], parts)
         if not entry.process_live():
             remove(entry)
     return 3 if part.outcome == "killed" else 0
@@ -544,6 +571,9 @@ def announce(opts: dict) -> None:
 def end(entries: list, opts: dict) -> dict:
     """Sweep runs whose wrapper may be gone. {token: Part}."""
     parts = clear(opts, entries, "normal")
+    for e in entries:
+        record(e, parts[e.token])
+    settle(entries, parts)
     for e in entries:
         close(e, parts[e.token])
     return parts
@@ -580,10 +610,14 @@ class Watch:
         self.kernel = _kernel32() if os.name == "nt" else None
         # SYNCHRONIZE; opened before the look, so the PID cannot pass to another
         self.handle = self.kernel.OpenProcess(0x00100000, 0, pid) if self.kernel else None
+        self.known = False             # the handle is the wrapper's
 
     def ended(self, seconds: float) -> bool:
-        if not may_live(*self.who):
-            return True
+        if not self.known:
+            listed = snapshot()
+            if listed is not None and listed.get(self.who[0]) != self.who[1]:
+                return True
+            self.known = bool(self.handle) and listed is not None
         if self.handle:
             return self.kernel.WaitForSingleObject(self.handle, int(seconds * 1000)) == 0
         time.sleep(min(seconds, 0.2))

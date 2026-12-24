@@ -682,13 +682,17 @@ _fire_wsl_split() {
   [[ -n "${FIRE_WSL_N[$WP_OUTCOME]+set}" ]] || WP_OUTCOME=survived
 }
 
-# _fire_wsl_body — STUCK's account of the runs' WSL parts (#974).
+# _fire_wsl_body — STUCK's account of the runs' WSL parts (#974): 20 runs at most,
+# the survivors first.
 _fire_wsl_body() {
   local rec text row distro start state comm
+  local -a recs=()
   local -a rows=()
   printf 'WSL parts:   %s: %s killed, %s already gone, %s survived\n' \
     "${#FIRE_SW_WSL[@]}" "${FIRE_WSL_N[killed]}" "${FIRE_WSL_N[gone]}" "${FIRE_WSL_N[survived]}"
-  for rec in "${FIRE_SW_WSL[@]}"; do
+  for rec in "${FIRE_SW_WSL[@]}"; do [[ "$rec" != survived$'\t'* ]] || recs+=("$rec"); done
+  for rec in "${FIRE_SW_WSL[@]}"; do [[ "$rec" == survived$'\t'* ]] || recs+=("$rec"); done
+  for rec in "${recs[@]:0:20}"; do
     _fire_wsl_split "$rec"
     text="${WP_OUTCOME/#gone/already gone}"
     text="- WSL part $text: wrapper pid $WP_WPID start $WP_WSTART, command pid $WP_PID start $WP_START cmd $WP_CMD"
@@ -708,6 +712,7 @@ _fire_wsl_body() {
     done
     (( ${#rows[@]} <= 10 )) || printf '  - %s more\n' "$(( ${#rows[@]} - 10 ))"
   done
+  (( ${#recs[@]} <= 20 )) || printf -- '- %s more runs\n' "$(( ${#recs[@]} - 20 ))"
 }
 
 # _fire_sw_split <record> — sets SW_OUTCOME, SW_RUN, SW_WPID, SW_WSTART, SW_PID,

@@ -83,6 +83,7 @@ ship_as_draft = false
 # watchdog_silent_max_secs = 3600
 # watchdog_wsl_exclude: no limit but a list, for Git Bash on Windows: the WSL
 #   distros never scanned for what a wrapped command left there. [defaults] ONLY.
+#   "*" turns the scan off.
 # watchdog_wsl_exclude = []
 
 # Scope's split rules (#1318; docs/configuration.md "Split thresholds"). Each is

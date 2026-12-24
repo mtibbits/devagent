@@ -463,7 +463,7 @@ rows() { grep "^$1"$'\t' <<<"$output" || true; }
   rows proc | grep -qx "proc"$'\t'"$T"$'\t'"$(cat "$F/own.pid")"$'\t'"$start"$'\t'"$(id -u)"$'\t'"ended"$'\t'"sleep"
   [ "$(rows proc | cut -f6 | sort -u)" = ended ]
   [ "$(rows done)" = "done"$'\t'"$T"$'\t'"killed" ]
-  [[ "${lines[-1]}" =~ ^end$'\t'[1-9][0-9]*$ ]]
+  [ "${lines[-1]}" = "end"$'\t'1 ]
 }
 
 @test "tokens: two tokens get one done line each, and 65 are refused" {
@@ -477,6 +477,9 @@ rows() { grep "^$1"$'\t' <<<"$output" || true; }
   for i in $(seq 65); do many+=("t$i"); done
   run sweeper tokens "${many[@]}"
   [ "$status" -eq 2 ]
+  run sweeper tokens --grace-ms 100 -- --test-kill-fails
+  [ "$status" -eq 0 ]
+  [ "$(rows done)" = "done"$'\t'"--test-kill-fails"$'\t'"gone" ]
   run sweeper tokens 'bad token'
   [ "$status" -eq 2 ]
   run sweeper tokens

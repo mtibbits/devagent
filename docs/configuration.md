@@ -701,7 +701,7 @@ A fifth key sets no limit. It says which WSL distros devagent leaves alone:
 
 | Key | Shipped | `[defaults]` | `[project.<name>]` | What it is |
 |---|---|---|---|---|
-| `watchdog_wsl_exclude` | `[]` | yes | **no** | Git Bash on Windows only (#974): distros never scanned for what a wrapped command left, for example `["docker-desktop"]`. At most 32 names of 1 to 64 characters, with no control character; upper and lower case are the same. List a distro that has no `python3`, or one nobody should touch: a scan ends processes there as root. A list that cannot be read stops every scan and each sweep then reports a survivor. |
+| `watchdog_wsl_exclude` | `[]` | yes | **no** | Git Bash on Windows only (#974): distros never scanned for what a wrapped command left, for example `["docker-desktop"]`. `["*"]` turns the scan off: `wsl.exe` is not called, and what a run left there stays. At most 32 names of 1 to 64 characters, with no control character; upper and lower case are the same. List a distro that has no `python3`, or one nobody should touch: a scan ends processes there as root. A list that cannot be read stops every scan and each sweep then reports a survivor. |
 
 Every value of the four limits is an integer number of seconds from 1 to 604800 (7 days); a quoted
 integer reads like a bare one. A value is resolved project first, then

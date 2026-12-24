@@ -296,12 +296,14 @@ held() {
 held_gone() { [ "$(creation "$HELD")" = None ]; }
 
 @test "terminated: TERM to the wrapper ends the stub distro's carrier and exits 143; a second TERM changes nothing" {
-  local rc=0
+  local rc=0 who
   distro Ubuntu killed
   held DEVAGENT_RUNS_GUARD_IDLE=1
+  who="$(cat "/proc/$BG_PID/winpid")"
   kill -TERM "$BG_PID"
   sleep 0.2
-  kill -TERM "$BG_PID" 2>/dev/null || true
+  # by then it may have ended and its number may be another's
+  [ "$(cat "/proc/$BG_PID/winpid" 2>/dev/null)" != "$who" ] || kill -TERM "$BG_PID" 2>/dev/null || true
   wait "$BG_PID" || rc=$?
   [ "$rc" -eq 143 ]
   # one scan, under the short bound

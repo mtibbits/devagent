@@ -31,12 +31,13 @@ of its ancestors.
     _longrun_sweep.py list <watchdog-root>
     _longrun_sweep.py prunable <session-dir>...
     _longrun_sweep.py fire <session-dir> <id> <project> <issue> [opts]
-    _longrun_sweep.py tokens <token>... [opts]
+    _longrun_sweep.py tokens [opts] -- <token>...
     On a Git Bash host start and fire have their entries ended by _longrun_wsl.py,
     which also has the verbs exit and guard; watch is Linux only.
     opts: --config <path>
           --grace-ms <n> --bound-ms <n> --fast-grace-ms <n> --fast-bound-ms <n>
           --test-kill-fails
+          --    what follows is no option
 
 watch waits for the run's process to end. --pipeline names the wrapper's job
 around it: when that has ended, no process is still to be registered.
@@ -50,10 +51,9 @@ python there on stdin, so it reads no entry and has no __file__. It ends the
 processes that list one of 1-64 tokens and prints, TAB
 between fields: `scan 1 <uid>`; `proc <token> <pid> <start> <uid>
 <ended|survived> <comm>` for each; `done <token> <killed|gone|survived>`
-for each token; `end <processes looked at>`. An answer with no `end` is no
+for each token; `end <tokens>`. An answer with no `end` is no
 answer. As root it looks at every user's processes. It never signals PID 1 or
-one of WSL's own /init processes.
- Linux only (/proc). Runs under `python3 -I -B`; output is UTF-8
+one of WSL's own /init processes. Runs under `python3 -I -B`; output is UTF-8
 bytes whatever the locale. Python 3.8 syntax floor.
 """
 from __future__ import annotations
@@ -129,7 +129,9 @@ class Entry:
             self.process = (int(fields["run_pid"]), int(fields["run_start"]))
         self.unknown = False           # there is a record of it that cannot be read
         if self.gitbash:
-            found = wsl_side().process_of(path, self.run)
+            side = wsl_side()
+            side.look_again()          # this entry may be newer than the list
+            found = side.process_of(path, self.run)
             self.unknown = found == "unknown"
             self.process = None if self.unknown else found
         self.cmd = fields["cmd"]
@@ -339,18 +341,15 @@ class Scanner:
         self.wanted = {t.encode("ascii"): t for t in wanted}
         self.skip = own_line()
         self.uid = None if all_users else os.geteuid()
-        self.looked = 0                # processes the last scan listed
         self.empty_once: set = set()
 
     def scan(self) -> tuple:
         """({token: {pid: start}}, whether some process is still undecided)."""
         found: dict = {t: {} for t in self.wanted.values()}
         undecided = False
-        self.looked = 0
         for name in os.listdir("/proc"):
             if not name.isdigit():
                 continue
-            self.looked += 1
             pid = int(name)
             if pid in self.skip:
                 continue
@@ -750,7 +749,7 @@ def verb_tokens(args: list, opts: dict) -> int:
     if not 0 < len(tokens) <= TOKENS_MAX or not all(TOKEN_RE.fullmatch(t) for t in tokens):
         raise Usage("tokens takes 1 to %d tokens" % TOKENS_MAX)
     emit("scan", 1, os.geteuid())
-    scanner = Scanner(tokens, os.geteuid() == 0)
+    sys.stdout.flush()                 # an answer that breaks off shows who gave it
     clock = Clock(opts)
     clock.request("normal")
     results, _ = sweep([Bare(t) for t in tokens], clock, opts["kill_fails"], distro=True)
@@ -762,8 +761,7 @@ def verb_tokens(args: list, opts: dict) -> int:
                  res.signalled.get(pid) or comm_of(pid))
     for res in results:
         emit("done", res.entry.token, res.outcome)
-    scanner.scan()
-    emit("end", scanner.looked)
+    emit("end", len(results))
     return 0
 
 
@@ -789,6 +787,9 @@ def main(argv: list) -> int:
     rest = argv[1:]
     while rest:
         word = rest.pop(0)
+        if word == "--":
+            args += rest
+            break
         if word == "--test-kill-fails":
             opts["kill_fails"] = True
         elif word == "--test-guard-idle":

@@ -3249,6 +3249,9 @@ distro. A run's native Windows processes are not ended (#975); STUCK says when t
 command's own one still runs. Tests: `tests/long-run-gitbash.bats`,
 `tests/longrun-wsl.bats`, `tests/watchdog-sweep-wsl.bats`, and against a real distro
 `tests/long-run-wsl-real.bats` (skipped unless `DEVAGENT_TEST_WSL_DISTRO` names one).
+The tests replace `wsl.exe` and the registry's answer through variables that count only
+while `DEVAGENT_RUNS_TEST_SEAMS=1` is exported; with it, whoever sets the environment also
+chooses the program that runs as `wsl.exe`, as the current user.
 
 - *How the token gets there.* The wrapper adds `DEVAGENT_RUN_TOKEN` to `WSLENV`, which
   hands it to whatever the command starts through `wsl.exe` or a distro's own launcher
@@ -3275,6 +3278,7 @@ command's own one still runs. Tests: `tests/long-run-gitbash.bats`,
   | The answer | The run's WSL part |
   |---|---|
   | the entry says `wsl=absent`, there is no `wsl.exe`, or no distro runs | already gone |
+  | not asked, because `watchdog_wsl_exclude` holds `*` | already gone; `fire` says that WSL is not scanned |
   | it fails, takes too long or cannot be read | survived |
   | a name outside `[A-Za-z0-9][A-Za-z0-9._-]{0,63}` | survived; the name is passed to nothing |
   | a name in `watchdog_wsl_exclude` | that distro is not scanned; `fire` says how many were left out |
@@ -3285,9 +3289,11 @@ command's own one still runs. Tests: `tests/long-run-gitbash.bats`,
 - *The scan* feeds `_longrun_sweep.py` to `python3` in the distro on stdin, as root, so
   that a run started with `wsl.exe -u root` is reached too. The Linux rules hold there:
   the token is read again before each signal, then TERM, 2 s, KILL. It never signals
-  PID 1 or one of WSL's own `/init` processes. When the call as root ends without a whole
-  answer it is made once more as the default user, and the log and `fire` say so. A distro
-  that gives no whole answer counts as survived.
+  PID 1 or one of WSL's own `/init` processes. When root is refused, so that no answer
+  begins and no time limit was hit, the call is made once more as the default user, and the
+  log and `fire` say so. An answer that root began and did not finish is never asked of the
+  default user, who sees no root process. A distro that gives no whole answer counts as
+  survived, and that sweep asks it nothing more.
 - *When.* At the command's end, on TERM, HUP or INT to the wrapper, at the session's next
   wrapped command that is not nested, and in `fire`. One WSL part takes at most 15 s, or
   6 s after a signal; the exit code is still the command's, or 128 plus the signal. A
@@ -3298,14 +3304,16 @@ command's own one still runs. Tests: `tests/long-run-gitbash.bats`,
   that one run and exits. It also records the command's own Windows process.
 - *What is removed.* The wrapper's normal exit removes the entry when nothing survived. Every
   other caller also keeps it while the wrapper or the command's Windows process may live.
+  A sweep looks at the Windows processes once for all its entries, so kept entries cost the
+  next command little beyond their share of a scan (64 tokens a call).
 - *Notes in the log*, besides the ones above: `unregistered: no usable project or issue`,
   `unregistered: the wrapper's Windows process could not be read`, `the command's Windows
   process was not recorded`, `WSL part: <why a distro was not cleared>`; a process is
   named `pid=<distro>:<pid>`.
 - *Cost.* Every registered run is scanned when it ends: no scan is put off to a later one.
   That rule rests on a ceiling, for an idle host with one running distro and medians of
-  ten: 1.5 s from the command's end to the wrapper's, and 2.5 s in all. A prototype took
-  0.8 s and 1.4 s, and 0.7 s and 1.3 s with no distro running (2026-12-24). Attended
+  ten: 1.5 s from the command's end to the wrapper's, and 2.5 s in all. Measured:
+  0.7 s and 1.4 s (one distro running, 2026-12-24). Attended
   runs pay nothing; one with no project or issue pays only for the sweep of killed
   wrappers' runs, when there are any.
 
@@ -3323,7 +3331,8 @@ WSL 3.0.5.0, 2026-12-24, once each unless a count is given:
 Not reached in WSL, besides the Linux limits above:
 
 - a distro without `python3` (3.8 or later) or `timeout`: each scan of it fails, so the
-  run counts as survived until the distro stops or is listed in `watchdog_wsl_exclude`.
+  run counts as survived until the distro stops or is listed in `watchdog_wsl_exclude`
+  (`*` there turns the scan off for every distro, for a host whose listing always fails).
   Each such run keeps its entry, and the next ones scan for it again;
 - anything in an excluded distro;
 - what a run starts after it sets `WSLENV` itself without the token's name: those processes list no
@@ -3332,7 +3341,7 @@ Not reached in WSL, besides the Linux limits above:
   environment (not measured);
 - what a native Windows process of the run starts in WSL after the last sweep;
 - the command's own Windows process, when bash is older than 5.0, when TERM, HUP or INT
-  comes in the run's first second or so, or when it execs again more than about a second after
+  comes, or the wrapper is killed, in the run's first second or so, or when it execs again more than about a second after
   it started: no process, or the earlier one, is then recorded, and the entry can be
   removed while the command runs on;
 - a process whose entry's directory was removed after 14 days: that clean-up looks at
@@ -3675,8 +3684,9 @@ makes the exit 4. PIDs of survivors are in the detail (at most 10); a command is
 in STUCK only. Tests: `tests/watchdog-sweep.bats`.
 
 On Git Bash the same entries are swept inside WSL only (#974, "WSL behind Git Bash"
-above), within 15 s in all. Each has the outcome killed, already gone or survived. STUCK
-gets the `WSL parts:` block, and the detail reads `wsl <k> killed, <g> gone, <s>
+above). Listing and scans take at most 15 s in all; up to 1 s more goes by while commands
+whose processes were ended close. Each has the outcome killed, already gone or survived. STUCK
+gets the `WSL parts:` block, with 20 runs at most, survivors first, and the detail reads `wsl <k> killed, <g> gone, <s>
 survived` in place of `swept …`. A distro that could not be scanned is a survivor, so it
 makes the exit 4 too. The command's own Windows process does not: it is named as still
 running, and its entry is kept. Tests: `tests/watchdog-sweep-wsl.bats`.
@@ -3705,7 +3715,7 @@ Windows (measured 2.3 s on Git Bash). Its own reads and process starts take
 about 10 s on a quiet Git Bash (measured; far less on Linux), so about 30 s at
 worst without the sweep; on a loaded Windows machine process starts can take several times as
 long. On Linux the sweep adds at most about 6 s, so about 40 s at worst there. On Git Bash it adds
-at most about 15 s, so about 45 s at worst.
+at most about 16 s, so about 45 s at worst.
 Under a trust policy the writer's trust check also asks the tracker who
 the operator is (`whoami`, a network call with no timeout of its own); on a slow
 or dead network that call, not the figures above, bounds `fire`. A launcher
