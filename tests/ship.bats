@@ -1038,14 +1038,12 @@ _no_mr_url() {
     [ "$status" -eq 1 ]
 }
 
-# _hang_stub <cmd> <word> [<stdout>]: <cmd> logs its argv, sleeps when an argument is
-# <word>, else prints <stdout> and exits 0.
+# _hang_stub <cmd> <word>: <cmd> logs its argv, and sleeps when an argument is <word>.
 _hang_stub() {
     cat > "$DEVAGENT_STUB_BIN/$1" <<EOF
 #!/usr/bin/env bash
 echo "$1 \$*" >> "$DEVAGENT_STUB_LOG"
-for a in "\$@"; do [ "\$a" = "$2" ] && exec sleep 600; done
-printf '%s' "${3:-}"
+for a in "\$@"; do [ "\$a" != "$2" ] || exec sleep 600; done
 EOF
     chmod +x "$DEVAGENT_STUB_BIN/$1"
 }
@@ -1089,17 +1087,12 @@ PY
 # twice: the branch, then the fork base. Real git behind a stub that logs each push
 # with its GIT_TERMINAL_PROMPT; HANG_PUSH=<word> makes the push whose argv holds it hang.
 _fork_first_fixture() {
-    local real toml="$HOME/.claude/devagent/config.toml" r
-    rm -f "$DEVAGENT_STUB_BIN/git"
-    hash -r
+    local real toml="$HOME/.claude/devagent/config.toml"
+    _real_push_fixture
     real="$(command -v git)"
-    [[ "$real" != "$DEVAGENT_STUB_BIN"/* ]]
-    for r in origin fork; do
-        "$real" -c init.defaultBranch=main init -q --bare "$DEVAGENT_TMP/$r.git"
-        "$real" -C "$SOURCE_DIR" remote add "$r" "$DEVAGENT_TMP/$r.git"
-        "$real" -C "$SOURCE_DIR" push -q "$r" main
-    done
-    devagent_state_set "$(_state_file)" baseline_sha "$("$real" -C "$SOURCE_DIR" rev-parse main)"
+    "$real" -c init.defaultBranch=main init -q --bare "$DEVAGENT_TMP/fork.git"
+    "$real" -C "$SOURCE_DIR" remote add fork "$DEVAGENT_TMP/fork.git"
+    "$real" -C "$SOURCE_DIR" push -q fork main
     "$real" -C "$SOURCE_DIR" checkout -q main
     echo up > "$SOURCE_DIR/up.txt"
     "$real" -C "$SOURCE_DIR" add up.txt
@@ -1187,26 +1180,21 @@ EOF
 # A child stacked on feat/parent (the #34 topology), with gh answering `api` and
 # `pr list` for a live parent. HANG_READS=1 makes both of those reads hang.
 _stacked_fixture() {
-    local parent_tip
     _install_real_git_except_push_stub
     cat > "$DEVAGENT_STUB_BIN/gh" <<EOF
 #!/usr/bin/env bash
 echo "gh \$*" >> "$DEVAGENT_STUB_LOG"
-case "\$1 \${2:-}" in
-    "api "*)     [ -z "\${HANG_READS:-}" ] || exec sleep 600 ;;
-    "pr list")   [ -z "\${HANG_READS:-}" ] || exec sleep 600; echo 0 ;;
-    "pr create") printf '%s' "https://github.com/acme/testproj/pull/77" ;;
-esac
+if [ "\$1 \$2" = "pr create" ]; then printf '%s' "https://github.com/acme/testproj/pull/77"; exit 0; fi
+[ -z "\${HANG_READS:-}" ] || exec sleep 600
+echo 0
 EOF
     chmod +x "$DEVAGENT_STUB_BIN/gh"
     git -C "$SOURCE_DIR" checkout -q main
     git -C "$SOURCE_DIR" checkout -q -b feat/parent
     git -C "$SOURCE_DIR" commit -q --allow-empty -m parent
-    parent_tip="$(git -C "$SOURCE_DIR" rev-parse HEAD)"
     git -C "$SOURCE_DIR" checkout -q -b feat/child
-    git -C "$SOURCE_DIR" commit -q --allow-empty -m child
+    _one_commit_ahead feat/child
     devagent_state_set "$(_state_file)" branch feat/child
-    devagent_state_set "$(_state_file)" baseline_sha "$parent_tip"
 }
 
 @test "#1064 a hung create-mr stops ship, says the PR may exist and how to check; the printed remedy works" {
