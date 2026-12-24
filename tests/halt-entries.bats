@@ -13,8 +13,6 @@ teardown() { teardown_tmp_devagent_home; }
 # The files not converted yet. A listed file must still hold an unlabelled
 # entry, so a conversion has to shrink this list.
 UNCONVERTED=(
-  # The closeout steps: #1340 converts them.
-  commands/lessonslearned.md skills/core-lessons-learned/SKILL.md
   # Left as they are by #1339.
   commands/scope.md commands/improve.md commands/review.md commands/redmr.md commands/preship.md
   skills/core-scope/SKILL.md
@@ -138,14 +136,15 @@ _tree_with() {
   for f in commands/{draft,prune,tighten,implement,quality}.md skills/core-{prune,tighten}/SKILL.md \
     commands/document.md skills/core-document-actual-work/SKILL.md \
     commands/draftmr.md skills/core-draft-mr/SKILL.md \
-    commands/impact.md skills/core-impact/SKILL.md; do
+    commands/impact.md skills/core-impact/SKILL.md \
+    commands/lessonslearned.md skills/core-lessons-learned/SKILL.md; do
     t="$(_halt_entries "$PLUGIN_ROOT/$f" | sed -E 's/^[0-9]+://' | tr -s '[:space:]' ' ')"
     [[ "$t" == *"- Stop: "*"stops on a script's exit"*"its stderr is the reason"* ]] \
       || { echo "$f: no Stop entry for a script's failure" >&2; return 1; }
   done
   for f in commands/{draft,implement,quality}.md skills/core-{prune,tighten}/SKILL.md \
     skills/core-document-actual-work/SKILL.md skills/core-draft-mr/SKILL.md \
-    skills/core-impact/SKILL.md; do
+    skills/core-impact/SKILL.md skills/core-lessons-learned/SKILL.md; do
     t="$(tr -s '[:space:]' ' ' < "$PLUGIN_ROOT/$f")"
     [[ "$t" == *'--blocking`. Exit 1 or 2 is a Stop (`## Halt and ask if`).'* ]] \
       || { echo "$f: the door's exit 1 or 2 is not a Stop" >&2; return 1; }

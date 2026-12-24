@@ -32,12 +32,35 @@ issues, not at the end of the current one.
     the legacy `*-redmr.md` and `*-redmr-r<N>.md` of older issues.
   - `<issue-dir>/impact.md` (what actually mattered).
   - Resolved `lessonsLearned_template.md` (§12 registry: project paths → devdoc → plugin default).
-- Writes: `<issue-dir>/lessonsLearned.md`.
+  - This step's answered question records, through `answer-for-step.sh`.
+- Writes: `<issue-dir>/lessonsLearned.md`; on `overwrite`,
+  `<issue-dir>/lessonsLearned-replaced.md`, a copy of the file that was there.
 
 ## Checklist
 
+Settle the questions before you write: look for a `lessonsLearned.md` with
+content, gather the candidate lessons (items 2 to 4), set the note beside the
+log, and write nothing until every question is answered. The questions, their
+options and what each answer does are in `commands/lessonslearned.md`,
+`## Questions`; the calls are in `skills/next/references/operator-questions.md`.
+First run
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer-for-step.sh" <project> <issue> lessonslearned --blocking`.
+Exit 1 or 2 is a Stop (`## Halt and ask if`). A line is an answer to act on.
+The order is "lessonsLearned.md has content", "The note contradicts the log",
+"Few lessons for a long log"; an earlier answer is found again in its record
+after a later one. A log with fewer than two entries asks nothing: write what
+it supports. An answered record created since the log's last `revise:` entry
+still stands on the same evidence ("Answers that stand" in the reference); a
+stop does not stand. A run with no `$NOTE` takes the note from the `Note:`
+line of this step's newest finished record created since that `revise:` entry;
+with no `Note:` line there, there is no note, and older records are not read.
+You word the Evidence lines of the last two questions: while the claim is the
+same, copy its line from the finished record. Log the acted-on entry when the
+answer is applied, before `lessonsLearned.md` is written. No answer lets this
+step claim something untrue.
+
 1. **Resolve template.** Walk §12 registry to find
-   `lessonsLearned_template.md`. Halt if unresolvable.
+   `lessonsLearned_template.md`. It is a Stop if it resolves from no layer.
 2. **Read the Log chronologically.** Identify decision points where
    the operator second-guessed or reversed course. Each is a candidate
    lesson.
@@ -197,24 +220,33 @@ issues, not at the end of the current one.
    a line by hand. cleanup also REFUSES a log line that claims a promotion no
    layer carries, so the Logging line below must say `staged`, never
    `promoted`. Not every `pattern` entry belongs — stage the ones that will
-   fire on FUTURE issues, not the one-off.
+   fire on FUTURE issues, not the one-off. Stage no entry whose heading ends
+   `(operator's note, unconfirmed)`.
 8. **Brevity check.** If an entry is more than 4 lines total, split
    it or trim. Long lessons are unread lessons.
 
 ## Halt and ask if
 
-- Fewer than 2 candidate lessons surface AND the issue had > 5 log
-  entries — likely the skill is missing something; surface the
-  thinness for operator review rather than writing a mostly-empty
-  file.
-- Operator's $NOTE asserts a lesson that contradicts the evidence in
-  log/deviations — surface the conflict.
+- Stop: `lessonsLearned_template.md` resolves from no registry layer. Stop as
+  operator-questions.md says.
+- Stop: an item stops on a script's exit; its stderr is the reason. Stop as
+  operator-questions.md says.
+- Ask: `<issue-dir>/lessonsLearned.md` already has content
+  ("lessonsLearned.md has content", `commands/lessonslearned.md`).
+- Ask: the operator's $NOTE asserts a lesson that contradicts the evidence in
+  log/deviations ("The note contradicts the log",
+  `commands/lessonslearned.md`).
+- Ask: fewer than 2 candidate lessons surface AND the issue had > 5 log
+  entries — likely the skill is missing something ("Few lessons for a long
+  log", `commands/lessonslearned.md`). Never write filler instead.
 
 ## Skipping policy
 
-Never auto-skip. If the issue was truly mechanical (e.g., a typo fix
-with zero deviations and zero red-team findings), surface "nothing
-to learn; mark step `[-]` skipped?" for operator confirmation.
+Never auto-skip. This step does not ask to be skipped, in either mode: it
+runs. The operator skips it by saying so in the note; then mark it `[-]` and
+log the note. An issue that was truly mechanical (e.g., a typo fix
+with zero deviations and zero red-team findings) gets a file that says in one
+line that there was nothing to learn.
 
 ## Logging
 

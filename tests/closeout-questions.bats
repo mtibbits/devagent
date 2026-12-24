@@ -29,6 +29,9 @@ _Q=(
   'draftmr|**mr.md has content**|rewrite keep stop|- mr.md blob <hash>'
   'impact|**No measurements**|qualitative-only stop|- Labels: <labels>'
   "impact|**The note contradicts the evidence**|use-evidence record-both|- <file>: <measured line>; note: <the note's figure>"
+  'lessonslearned|**lessonsLearned.md has content**|append overwrite stop|- lessonsLearned.md blob <hash>'
+  "lessonslearned|**The note contradicts the log**|follow-log record-both|- log: <entry>; note: <the note's claim>"
+  'lessonslearned|**Few lessons for a long log**|write-what-is-supported stop|- candidate: <claim>'
 )
 
 # CLOSEOUT_FILES: the command and skill files of the steps converted so far.
@@ -36,6 +39,7 @@ CLOSEOUT_FILES=(
   commands/document.md skills/core-document-actual-work/SKILL.md
   commands/draftmr.md skills/core-draft-mr/SKILL.md
   commands/impact.md skills/core-impact/SKILL.md
+  commands/lessonslearned.md skills/core-lessons-learned/SKILL.md
 )
 
 DOC="$R/commands/document.md"
@@ -44,6 +48,8 @@ DMR="$R/commands/draftmr.md"
 DMR_SK="$R/skills/core-draft-mr/SKILL.md"
 IMP="$R/commands/impact.md"
 IMP_SK="$R/skills/core-impact/SKILL.md"
+LLC="$R/commands/lessonslearned.md"
+LLC_SK="$R/skills/core-lessons-learned/SKILL.md"
 
 # _option_scripts <step> <id>: the scripts, other than `stop`'s, that the option
 # names accept the call from the resumed step.
@@ -58,14 +64,40 @@ _option_scripts() {
       [ "$status" -eq 0 ] || { echo "--save-replaced --file: rc=$status $output" >&2; return 1; }
       [ "$output" = "$D/mr-replaced.md" ]
       cmp "$output" "$D/mr.md" ;;
+    'lessonslearned overwrite')
+      local h st="$D/potholes-promotion.md" pp="$S/promote-potholes.sh"
+      printf '### the entry that was there\n- Tags: [reference]\n' > "$D/lessonsLearned.md"
+      run "$S/redraft.sh" toy Issue-7 --blob --file lessonsLearned.md
+      [ "$status" -eq 0 ] || { echo "--blob --file: rc=$status $output" >&2; return 1; }
+      [[ "$output" =~ ^lessonsLearned\.md\ blob\ [0-9a-f]{40,64}$ ]] || { echo "--blob --file: $output" >&2; return 1; }
+      run "$S/redraft.sh" toy Issue-7 --save-replaced --file lessonsLearned.md
+      [ "$status" -eq 0 ] || { echo "--save-replaced --file: rc=$status $output" >&2; return 1; }
+      [ "$output" = "$D/lessonsLearned-replaced.md" ]
+      cmp "$output" "$D/lessonsLearned.md"
+      # Two ops staged from the old file: one --drop 1 for each block clears them.
+      h="$(grep -m1 '^## ' "$R/templates/potholes.md")"; h="${h#'## '}"
+      run "$pp" toy "$D" --add --layer project "$h" '- the first staged line (Issue-7).'
+      [ "$status" -eq 0 ] || { echo "--add 1: rc=$status $output" >&2; return 1; }
+      run "$pp" toy "$D" --add --layer project "$h" '- the second staged line (Issue-7).'
+      [ "$status" -eq 0 ] || { echo "--add 2: rc=$status $output" >&2; return 1; }
+      grep -qx 'status: pending' "$st"
+      [ "$(grep -c '^## ' "$st")" -eq 2 ]
+      run "$pp" toy "$D" --drop 1; [ "$status" -eq 0 ] || { echo "--drop 1: rc=$status $output" >&2; return 1; }
+      run "$pp" toy "$D" --drop 1; [ "$status" -eq 0 ] || { echo "--drop 1 again: rc=$status $output" >&2; return 1; }
+      grep -qx 'status: dropped (all ops)' "$st"
+      # The new file then stages its own.
+      run "$pp" toy "$D" --add --layer project "$h" '- a line of the new file (Issue-7).'
+      [ "$status" -eq 0 ] || { echo "--add after the drops: rc=$status $output" >&2; return 1; }
+      grep -qx 'status: pending' "$st"
+      [ "$(grep -c '^## ' "$st")" -eq 1 ] ;;
   esac
 }
 
-# _option_bullet <command file> <id>: what the option does, the `- `<id>`: `
-# bullet under ## Questions, flattened.
+# _option_bullet <command file> <id>: what the option does, the bullet under
+# ## Questions that starts `- `<id>`: ` or `- `<id>`, `, flattened.
 _option_bullet() {
   _section "$1" '## Questions' | awk -v id="$2" '
-    index($0, "- `" id "`: ") == 1 {on = 1; print; next}
+    index($0, "- `" id "`: ") == 1 || index($0, "- `" id "`, ") == 1 {on = 1; print; next}
     on && (/^- `/ || /^\*\*/ || /^[^ ]/ && !/^$/) {on = 0}
     on {print}' | _flat
 }
@@ -142,11 +174,12 @@ _checklist() { _section "$1" '## Checklist' | _flat; }
 # ---- every step ----------------------------------------------------------------
 
 @test "#1340 each documented question has its options, the first recommended, and its Evidence line" {
-  _check_questions 5
+  # Issue #1340's table: eight questions.
+  _check_questions 8
 }
 
 @test "#1340 no closeout step asks to be skipped" {
-  [ "${#CLOSEOUT_FILES[@]}" -eq 6 ]
+  [ "${#CLOSEOUT_FILES[@]}" -eq 8 ]
   _check_skips "${CLOSEOUT_FILES[@]}"
 }
 
@@ -452,4 +485,79 @@ EOF
   _has "$IMP_SK" '6. **Workflow cost.**' '7. **Estimate vs actual.**'
   # The skill no longer asks whether to skip, and still says why not to.
   _has "$IMP_SK" 'qualitative notes still have value for lessons-learned'
+}
+
+# ---- lessonslearned ------------------------------------------------------------
+
+@test "#1340 lessonslearned's questions are held, answered, returned until logged, and stop marks the step" { _cycle lessonslearned; }
+
+@test "#1340 reap reads no saved copy" {
+  local claim='A saved copy must give no capture'
+  _at lessonslearned
+  printf '%s\n' '# Issue-7 — Lessons learned' '' "### $claim" '- Evidence: e' '- Consequence: c' '- Tags: [actionable]' \
+    > "$D/lessonsLearned-replaced.md"
+  export DEVAGENT_DEVDOC_DIR="$DEVDOC" DEVAGENT_PLUGIN_DIR="$R" DEVAGENT_PROJECT=toy
+  run "$S/capture/reap.sh"
+  [ "$status" -eq 0 ] || { echo "reap rc=$status $output" >&2; return 1; }
+  ! grep -rqF -- "$claim" "$DEVDOC/Captures" 2>/dev/null
+  # The control: the same entry in lessonsLearned.md gives one capture.
+  cp "$D/lessonsLearned-replaced.md" "$D/lessonsLearned.md"
+  run "$S/capture/reap.sh"
+  [ "$status" -eq 0 ] || { echo "reap rc=$status $output" >&2; return 1; }
+  [ "$(grep -rlF -- "$claim" "$DEVDOC/Captures" | grep -c '/draft\.md$')" -eq 1 ]
+  _in "commands/lessonslearned.md, overwrite" "$(_option_bullet "$LLC" overwrite)" \
+    'scripts/redraft.sh" <project> <issue> --save-replaced --file lessonsLearned.md' \
+    'never an unsaved overwrite' 'has a `status: pending` line' \
+    'scripts/promote-potholes.sh" "$PROJECT" "$ISSUE_DIR" --drop 1' 'once for each `## ` block' \
+    'A staging file that was already applied is a record and stays'
+  # In this order: the save, the drops, the acted-on entry, the new file.
+  [[ "$(_option_bullet "$LLC" overwrite)" == *'--save-replaced'*'--drop 1'*'acted-on entry'*'the new file'* ]]
+  _in "commands/lessonslearned.md, append" "$(_option_bullet "$LLC" append)" 'write no entry that is already there'
+}
+
+@test "#1340 lessonslearned with a short log asks nothing" {
+  local item f h
+  item="$(_section "$LLC" '## Workflow' | awk '/^2\. / {on = 1} /^3\. / {on = 0} on' | _flat)"
+  _in "commands/lessonslearned.md, item 2" "$item" 'fewer than two entries is not a halt' \
+    'write what it supports, and ask nothing' 'A file with no entry says so in one line'
+  _lacks "$LLC" '> 2 entries' 'Fewer than 2'
+  for f in "$LLC" "$LLC_SK"; do
+    h="$(_section "$f" '## Halt and ask if' | _flat)"
+    [[ "$h" != *'ewer than 2 log'* && "$h" != *'fewer than two entries'* ]] \
+      || { echo "${f#"$R/"}: the halt section names the short log" >&2; return 1; }
+  done
+  # The third question is for a long log only, and keeps the log's length out of its Evidence.
+  _in "commands/lessonslearned.md, Questions" "$(_section "$LLC" '## Questions' | _flat)" \
+    'fewer than two candidate lessons' 'more than five entries' '`- candidate: none`' \
+    "The log's length is only in the question"
+  h="$(_section "$LLC_SK" '## Checklist' | awk '/^1\. / {exit} {print}' | _flat)"
+  _in "the skill, before item 1" "$h" \
+    'scripts/answer-for-step.sh" <project> <issue> lessonslearned --blocking`. Exit 1 or 2 is a Stop (`## Halt and ask if`).' \
+    '`commands/lessonslearned.md`, `## Questions`' '"lessonsLearned.md has content"' \
+    '"The note contradicts the log"' '"Few lessons for a long log"' \
+    'write nothing until every question is answered' 'A log with fewer than two entries asks nothing' \
+    "the log's last \`revise:\` entry" 'No answer lets this step claim something untrue.'
+  [[ "$h" == *'"lessonsLearned.md has content"'*'"The note contradicts the log"'*'"Few lessons for a long log"'* ]]
+  # A written file with no entry passes the lint that cleanup runs.
+  printf '%s\n' '# Issue-7 — Lessons learned' '' 'No lesson: the log has one entry.' > "$BATS_TEST_TMPDIR/ll.md"
+  run "$S/lessons-lint.sh" "$BATS_TEST_TMPDIR/ll.md"
+  [ "$status" -eq 0 ] || { echo "lint rc=$status $output" >&2; return 1; }
+}
+
+@test "#1340 an unconfirmed lesson is not staged" {
+  local b e="$BATS_TEST_TMPDIR/ll.md"
+  b="$(_option_bullet "$LLC" record-both)"
+  _in "commands/lessonslearned.md, record-both" "$b" "an entry of its own whose heading ends \`(operator's note, unconfirmed)\`" \
+    'tagged `reference`' 'stages no entry with that mark'
+  # Item 7 has the exception, and each promote-potholes command keeps its own line.
+  _in "the skill, item 7" "$(_section "$LLC_SK" '## Checklist' | awk '/^7\. / {on = 1} /^8\. / {on = 0} on' | _flat)" \
+    "Stage no entry whose heading ends \`(operator's note, unconfirmed)\`"
+  # The documented entry is one the lint accepts.
+  { printf '%s\n\n' '# Issue-7 — Lessons learned'
+    _block "$LLC" '- `record-both`: ' | sed -n '/^  ### /,/^$/p' | sed -E 's/^  //'; } > "$e"
+  grep -qE "^### .* \(operator's note, unconfirmed\)$" "$e" || { cat "$e" >&2; return 1; }
+  grep -qxF -- '- Tags: [reference]' "$e"
+  run "$S/lessons-lint.sh" "$e"
+  [ "$status" -eq 0 ] || { echo "lint rc=$status $output" >&2; return 1; }
+  ! grep -qE '(^|[^0-9])25([^0-9]|$)' "$LLC_SK"
 }
