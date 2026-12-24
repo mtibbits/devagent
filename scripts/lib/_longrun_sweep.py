@@ -31,6 +31,7 @@ of its ancestors.
     _longrun_sweep.py list <watchdog-root>
     _longrun_sweep.py prunable <session-dir>...
     _longrun_sweep.py fire <session-dir> <id> <project> <issue> [opts]
+    _longrun_sweep.py tokens [--look] <token>... [opts]
     opts: --grace-ms <n> --bound-ms <n> --fast-grace-ms <n> --fast-bound-ms <n>
           --test-kill-fails
 
@@ -39,7 +40,17 @@ around it: when that has ended, no process is still to be registered.
 
 watch exits 0 (nothing was left), 3 (all of it ended), 4 (something survived)
 or 5 (the run never registered its process; the entry stays). Every verb exits
-2 on usage. Linux only (/proc). Runs under `python3 -I -B`; output is UTF-8
+2 on usage.
+
+tokens is the part that runs inside a WSL distro (#974): this file is fed to a
+python there on stdin, so it reads no entry and has no __file__. It ends the
+processes that list one of 1-64 tokens (--look only names them) and prints, TAB
+between fields: `scan 1 <uid>`; `proc <token> <pid> <start> <uid>
+<ended|survived|seen> <comm>` for each; `done <token> <killed|gone|survived>`
+for each token; `end <processes looked at>`. An answer with no `end` is no
+answer. As root it looks at every user's processes. It never signals PID 1 or
+one of WSL's own /init processes.
+ Linux only (/proc). Runs under `python3 -I -B`; output is UTF-8
 bytes whatever the locale. Python 3.8 syntax floor.
 """
 from __future__ import annotations
@@ -53,6 +64,7 @@ import time
 
 ENTRY_MAX_BYTES = 16384
 COMMAND_MAX_CODEPOINTS = 200
+TOKENS_MAX = 64            # tokens: in one call
 POLL_SECS = 0.1            # watch: how often the run is looked at
 TERM_POLL_SECS = 0.05      # while waiting out the grace
 RESCAN_SECS = 0.25         # new carriers during the grace
@@ -242,6 +254,13 @@ def comm_of(pid: int) -> str:
     return re.sub(r"[^A-Za-z0-9._+-]", "?", raw) or "?"
 
 
+def uid_of(pid: int):
+    try:
+        return os.stat("/proc/%d" % pid).st_uid
+    except OSError:
+        return "?"
+
+
 def tokens_of(pid: int):
     """The token words a process lists; None when it lists or shows none; the
     string "undecided" for an environment that reads empty, as it does for a
@@ -274,25 +293,39 @@ def own_line() -> set:
     return line
 
 
+def not_ours(pid: int) -> bool:
+    """In a distro: PID 1, one of WSL's /init processes, or one that cannot be
+    told from them. Such a process is never signalled."""
+    if pid == 1:
+        return True
+    try:
+        return os.readlink("/proc/%d/exe" % pid) == "/init"
+    except OSError:
+        return True
+
+
 class Scanner:
-    def __init__(self, wanted):
+    def __init__(self, wanted, all_users: bool = False):
         self.wanted = {t.encode("ascii"): t for t in wanted}
         self.skip = own_line()
-        self.uid = os.geteuid()
+        self.uid = None if all_users else os.geteuid()
+        self.looked = 0                # processes the last scan listed
         self.empty_once: set = set()
 
     def scan(self) -> tuple:
         """({token: {pid: start}}, whether some process is still undecided)."""
         found: dict = {t: {} for t in self.wanted.values()}
         undecided = False
+        self.looked = 0
         for name in os.listdir("/proc"):
             if not name.isdigit():
                 continue
+            self.looked += 1
             pid = int(name)
             if pid in self.skip:
                 continue
             try:
-                if os.stat("/proc/" + name).st_uid != self.uid:
+                if self.uid not in (None, os.stat("/proc/" + name).st_uid):
                     continue
             except OSError:
                 continue
@@ -345,14 +378,18 @@ class Result:
         self.entry = entry
         self.outcome = None
         self.signalled: dict = {}      # pid -> comm
+        self.facts: dict = {}          # pid -> (start, uid), of the signalled
         self.left: list = []           # pids still there
         self.clean = 0
 
 
-def sweep(entries: list, clock: Clock, kill_fails: bool, pause=time.sleep) -> tuple:
-    """End every carrier of the entries' tokens. Returns (results, timed out)."""
+def sweep(entries: list, clock: Clock, kill_fails: bool, pause=time.sleep,
+          distro: bool = False) -> tuple:
+    """End every carrier of the entries' tokens. Returns (results, timed out).
+    distro: this is a WSL distro (`tokens`): root looks at every user's
+    processes, and not_ours() holds."""
     results = {e.token: Result(e) for e in entries}
-    scanner = Scanner(results)
+    scanner = Scanner(results, distro and os.geteuid() == 0)
     termed: set = set()
     tokenless_until = time.monotonic() + TOKENLESS_SECS
 
@@ -363,7 +400,10 @@ def sweep(entries: list, clock: Clock, kill_fails: bool, pause=time.sleep) -> tu
         words = tokens_of(pid)
         if not isinstance(words, list) or token.encode("ascii") not in words:
             return
+        if distro and not_ours(pid):
+            return
         comm = res.signalled.get(pid) or comm_of(pid)
+        res.facts.setdefault(pid, (start, uid_of(pid)))
         if not kill_fails:
             try:
                 os.kill(pid, sig)
@@ -631,7 +671,57 @@ def verb_fire(args: list, opts: dict) -> int:
     return 0
 
 
-VERBS = {"watch": verb_watch, "start": verb_start, "list": verb_list,
+class Bare:
+    """A token with no entry behind it, as sweep() sees one."""
+    process = None
+
+    def __init__(self, token: str):
+        self.token = token
+
+    def wrapper_live(self) -> bool:
+        return False
+
+    process_live = wrapper_live
+
+    def remove(self) -> None:
+        pass
+
+
+def verb_tokens(args: list, opts: dict) -> int:
+    tokens = list(dict.fromkeys(args))
+    if not 0 < len(tokens) <= TOKENS_MAX or not all(TOKEN_RE.fullmatch(t) for t in tokens):
+        raise Usage("tokens takes 1 to %d tokens" % TOKENS_MAX)
+    emit("scan", 1, os.geteuid())
+    scanner = Scanner(tokens, os.geteuid() == 0)
+    if opts["look"]:
+        found, undecided = scanner.scan()
+        if undecided:
+            time.sleep(TERM_POLL_SECS)
+            found = scanner.scan()[0]
+        for token in tokens:
+            for pid, start in sorted(found[token].items()):
+                emit("proc", token, pid, start, uid_of(pid), "seen", comm_of(pid))
+        for token in tokens:
+            emit("done", token, "survived" if found[token] else "gone")
+        emit("end", scanner.looked)
+        return 0
+    clock = Clock(opts)
+    clock.request("normal")
+    results, _ = sweep([Bare(t) for t in tokens], clock, opts["kill_fails"], distro=True)
+    for res in results:
+        for pid in sorted(set(res.signalled) | set(res.left)):
+            start, uid = res.facts.get(pid) or ((stat_of(pid) or UNREADABLE)[0], uid_of(pid))
+            emit("proc", res.entry.token, pid, start, uid,
+                 "survived" if pid in res.left else "ended",
+                 res.signalled.get(pid) or comm_of(pid))
+    for res in results:
+        emit("done", res.entry.token, res.outcome)
+    scanner.scan()
+    emit("end", scanner.looked)
+    return 0
+
+
+VERBS = {"tokens": verb_tokens, "watch": verb_watch, "start": verb_start, "list": verb_list,
          "prunable": verb_prunable, "fire": verb_fire}
 MS_OPTS = {"--grace-ms": "grace", "--bound-ms": "bound",
            "--fast-grace-ms": "fast_grace", "--fast-bound-ms": "fast_bound"}
@@ -642,7 +732,7 @@ MS_OPTS = {"--grace-ms": "grace", "--bound-ms": "bound",
 # 1.0-1.4 s after its TERM (measured 2026-12-23, 2.1.357), so it has less.
 def main(argv: list) -> int:
     opts = {"grace": 2000, "bound": 6000, "fast_grace": 250, "fast_bound": 700,
-            "kill_fails": False, "now": None, "pipeline": None, "carried": []}
+            "kill_fails": False, "look": False, "now": None, "pipeline": None, "carried": []}
     if not argv or argv[0] not in VERBS:
         raise Usage("a verb: " + ", ".join(VERBS))
     args: list = []
@@ -651,6 +741,8 @@ def main(argv: list) -> int:
         word = rest.pop(0)
         if word == "--test-kill-fails":
             opts["kill_fails"] = True
+        elif word == "--look":
+            opts["look"] = True
         elif word in MS_OPTS or word in ("--now", "--pipeline", "--carried"):
             if not rest:
                 raise Usage(word + " needs a value")
