@@ -55,6 +55,9 @@ runs_live() {
   runs_proc_start "$1" && [[ "$RUNS_START" == "$2" && "$RUNS_STATE" != [ZX] ]]
 }
 
+# The config path, resolved once per shell: each resolve costs two forks.
+RUNS_CONFIG=""
+
 # runs_sweep_argv <verb> <arg>... — sets RUNS_ARGV, the sweeper's command line.
 # A caller that needs the sweeper's own PID execs the array as its background
 # job; a backgrounded function's $! is a bash subshell. The test seams become
@@ -62,31 +65,30 @@ runs_live() {
 # word that starts with / is handed over in native form (the pump's rule in
 # long-run.sh).
 runs_sweep_argv() {
-  local i line stub="" seams=0
-  local -a at=() conv=()
+  local i line
+  local -a at=() words=() conv=()
   declare -F config_path >/dev/null || source "${BASH_SOURCE[0]%/*}/paths.sh"
-  [[ "${DEVAGENT_RUNS_TEST_SEAMS:-}" != 1 ]] || seams=1
-  RUNS_ARGV=(python3 -I -B "$RUNS_SWEEPER" "$@" --config "$(config_path)")
-  (( ! seams )) || stub="${DEVAGENT_RUNS_WSL_STUB:-}"
-  if runs_gitbash; then
-    for i in "${!RUNS_ARGV[@]}"; do [[ "${RUNS_ARGV[i]}" != /* ]] || at+=("$i"); done
-    while IFS= read -r line; do conv+=("${line//$'\r'/}"); done \
-      < <(for i in "${at[@]}"; do printf '%s\n' "${RUNS_ARGV[i]}"; done | cygpath -m -f - 2>/dev/null)
-    # Any other count and the words stay as they are: msys converts a plain path itself.
-    if (( ${#conv[@]} == ${#at[@]} )); then
-      for i in "${!at[@]}"; do RUNS_ARGV[at[i]]="${conv[i]}"; done
-    fi
-    [[ "$stub" != /* ]] || stub="$(cygpath -m -- "$stub")"
+  [[ -n "$RUNS_CONFIG" ]] || RUNS_CONFIG="$(config_path)"
+  RUNS_ARGV=(python3 -I -B "$RUNS_SWEEPER" "$@" --config "$RUNS_CONFIG")
+  if [[ "${DEVAGENT_RUNS_TEST_SEAMS:-}" == 1 ]]; then
+    [[ ! "${DEVAGENT_RUNS_GRACE_MS:-}" =~ ^[0-9]{1,6}$ ]] || RUNS_ARGV+=(--grace-ms "$DEVAGENT_RUNS_GRACE_MS")
+    [[ ! "${DEVAGENT_RUNS_BOUND_MS:-}" =~ ^[0-9]{1,6}$ ]] || RUNS_ARGV+=(--bound-ms "$DEVAGENT_RUNS_BOUND_MS")
+    [[ "${DEVAGENT_RUNS_KILL_FAILS:-}" != 1 ]] || RUNS_ARGV+=(--test-kill-fails)
+    [[ ! "${DEVAGENT_RUNS_WSL_BOUND_MS:-}" =~ ^[0-9]{1,6}$ ]] || RUNS_ARGV+=(--wsl-bound-ms "$DEVAGENT_RUNS_WSL_BOUND_MS")
+    [[ -z "${DEVAGENT_RUNS_WSL_STUB:-}" ]] || RUNS_ARGV+=(--test-wsl-stub "$DEVAGENT_RUNS_WSL_STUB")
+    [[ -z "${DEVAGENT_RUNS_LXSS:-}" ]] || RUNS_ARGV+=(--test-lxss "$DEVAGENT_RUNS_LXSS")
+    [[ "${DEVAGENT_RUNS_HOST:-}" != gitbash ]] || RUNS_ARGV+=(--test-host gitbash)
+    [[ "${DEVAGENT_RUNS_GUARD_IDLE:-}" != 1 ]] || RUNS_ARGV+=(--test-guard-idle)
   fi
-  (( seams )) || return 0
-  [[ ! "${DEVAGENT_RUNS_GRACE_MS:-}" =~ ^[0-9]{1,6}$ ]] || RUNS_ARGV+=(--grace-ms "$DEVAGENT_RUNS_GRACE_MS")
-  [[ ! "${DEVAGENT_RUNS_BOUND_MS:-}" =~ ^[0-9]{1,6}$ ]] || RUNS_ARGV+=(--bound-ms "$DEVAGENT_RUNS_BOUND_MS")
-  [[ "${DEVAGENT_RUNS_KILL_FAILS:-}" != 1 ]] || RUNS_ARGV+=(--test-kill-fails)
-  [[ ! "${DEVAGENT_RUNS_WSL_BOUND_MS:-}" =~ ^[0-9]{1,6}$ ]] || RUNS_ARGV+=(--wsl-bound-ms "$DEVAGENT_RUNS_WSL_BOUND_MS")
-  [[ -z "$stub" ]] || RUNS_ARGV+=(--test-wsl-stub "$stub")
-  [[ -z "${DEVAGENT_RUNS_LXSS:-}" ]] || RUNS_ARGV+=(--test-lxss "$DEVAGENT_RUNS_LXSS")
-  [[ "${DEVAGENT_RUNS_HOST:-}" != gitbash ]] || RUNS_ARGV+=(--test-host gitbash)
-  [[ "${DEVAGENT_RUNS_GUARD_IDLE:-}" != 1 ]] || RUNS_ARGV+=(--test-guard-idle)
+  runs_gitbash || return 0
+  for i in "${!RUNS_ARGV[@]}"; do
+    [[ "${RUNS_ARGV[i]}" != /* ]] || { at+=("$i"); words+=("${RUNS_ARGV[i]}"); }
+  done
+  while IFS= read -r line; do conv+=("${line//$'\r'/}"); done \
+    < <(cygpath -m -- "${words[@]}" 2>/dev/null)
+  # Any other count and the words stay as they are: msys converts a plain path itself.
+  (( ${#conv[@]} == ${#at[@]} )) || return 0
+  for i in "${!at[@]}"; do RUNS_ARGV[at[i]]="${conv[i]}"; done
 }
 
 # runs_sweep <verb> <arg>... — run the sweeper and return its exit code.

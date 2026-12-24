@@ -649,7 +649,7 @@ lr_tell_helper() {
 # with INT ignored. A TERM that finds it starting kills it, hence the second
 # sweep. Registered, there is no helper, and the run's Windows processes go on
 # (#975); a scan a signal finds under way is waited for, at most 15 s.
-# shellcheck disable=SC2317,SC2329  # invoked by the traps of lr_contained and lr_registered
+# shellcheck disable=SC2317,SC2329  # invoked by the traps of lr_spawn
 lr_on_signal() {
   local code="$1" hrc=1 i
   trap '' TERM HUP INT
@@ -685,13 +685,10 @@ lr_on_signal() {
   exit "$code"
 }
 
-# lr_contained — run the command contained; sets rc. The pipeline is a
-# background job and this shell waits, because bash runs a trap only once its
-# foreground child has ended. The helper (`_longrun_sweep.py watch`) sees the
-# command's process end even while a leftover still holds the pipes.
-lr_contained() {
-  local hrc=0
-  local -a pipeline=(--now normal)     # it has already ended
+# lr_spawn — start the pipeline as a background job, `sub`, with the traps set:
+# this shell waits for it, because bash runs a trap only once its foreground
+# child has ended.
+lr_spawn() {
   trap 'lr_on_signal 143' TERM
   trap 'lr_on_signal 129' HUP
   trap 'lr_on_signal 130' INT
@@ -703,6 +700,15 @@ lr_contained() {
     ( lr_pipeline; exit "$rc" ) &
   fi
   sub=$!
+}
+
+# lr_contained — run the command contained; sets rc. The helper
+# (`_longrun_sweep.py watch`) sees the command's process end even while a
+# leftover still holds the pipes.
+lr_contained() {
+  local hrc=0
+  local -a pipeline=(--now normal)     # it has already ended
+  lr_spawn
   # exec: $! is the helper itself. USR1 is ignored before the fork, not in the
   # job, or an early one kills it; its own handler takes a later one.
   ! runs_proc_start "$sub" || pipeline=(--pipeline "${sub}:${RUNS_START}")
@@ -774,16 +780,7 @@ lr_pid_watch() {
 # this script is killed; nothing here waits for it.
 lr_registered() {
   local hrc=0
-  trap 'lr_on_signal 143' TERM
-  trap 'lr_on_signal 129' HUP
-  trap 'lr_on_signal 130' INT
-  spawned=1
-  if { true <&0; } 2>/dev/null; then
-    ( lr_pipeline; exit "$rc" ) <&0 &
-  else
-    ( lr_pipeline; exit "$rc" ) &
-  fi
-  sub=$!
+  lr_spawn
   runs_sweep_argv guard "$entry" --wrapper "${self}:${self_start}" --pid-file "${HEARTBEAT_DIR}/pid.${run}"
   ( exec "${RUNS_ARGV[@]}" & ) </dev/null >/dev/null 2>&1
   lr_pid_watch

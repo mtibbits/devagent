@@ -390,9 +390,9 @@ FIRE_SWEPT="" FIRE_SURVIVOR=0
 declare -A FIRE_SW_QUIET=() FIRE_SW_OPEN=()
 declare -A FIRE_SW_N=([killed]=0 [gone]=0 [reused]=0 [survived]=0 [not-started]=0)
 # #974, on Git Bash: the raw `wsl` records, their counts, and each run's `wslproc`
-# rows as STUCK shows them.
+# rows and notes as STUCK shows them.
 FIRE_SW_WSL=()
-declare -A FIRE_WSL_N=([killed]=0 [gone]=0 [survived]=0) FIRE_WSL_ROWS=()
+declare -A FIRE_WSL_N=([killed]=0 [gone]=0 [survived]=0) FIRE_WSL_ROWS=() FIRE_WSL_NOTES=()
 
 # wd_native <path> — the native form a Windows reader takes (`cygpath -m`) where
 # cygpath exists, else the path unchanged.
@@ -597,7 +597,7 @@ _fire_logs_look() {
 # detail and ## Log get counts and PIDs, never a command.
 _fire_sweep() {
   local out="" rc=0 line rest text distro
-  local -a lines=() pids=() left=()
+  local -a lines=() pids=() wsl_pids=() left=()
   local -A noroot=()
   out="$(_fire_child sweep runs_sweep fire "$1" "$FIRE_ID" "$FIRE_PROJECT" "$FIRE_ISSUE" < /dev/null)" || rc=$?
   [[ -z "$out" ]] || mapfile -t lines <<<"$out"
@@ -618,7 +618,7 @@ _fire_sweep() {
         FIRE_WSL_N[$WP_OUTCOME]=$(( ${FIRE_WSL_N[$WP_OUTCOME]} + 1 ))
         if [[ "$WP_LEFT" != - ]]; then
           IFS=, read -r -a left <<<"$WP_LEFT"
-          pids+=("${left[@]}")
+          wsl_pids+=("${left[@]}")
         fi
         text=",$WP_NOTES,"
         while [[ "$text" == *,noroot=* ]]; do
@@ -628,6 +628,7 @@ _fire_sweep() {
       wslproc$'\t'*)
         text="${rest#*$'\t'}"
         FIRE_WSL_ROWS["${rest%%$'\t'*}"]+="$text"$'\n' ;;
+      wslnote$'\t'*) FIRE_WSL_NOTES["${rest%%$'\t'*}"]+="; ${rest#*$'\t'}" ;;
       invalid$'\t'*) FIRE_SW_INVALID+=("- not swept: ${rest%%$'\t'*}: ${rest#*$'\t'}") ;;
       other$'\t'*) [[ ! "$rest" =~ ^[0-9]+$ ]] || FIRE_SW_OTHER="$rest" ;;
       timeout) FIRE_SW_TIMEOUT=1 ;;
@@ -645,8 +646,8 @@ _fire_sweep() {
   fi
   if (( ${#FIRE_SW_WSL[@]} )); then
     text="wsl ${FIRE_WSL_N[killed]} killed, ${FIRE_WSL_N[gone]} gone, ${FIRE_WSL_N[survived]} survived"
-    if (( ${#pids[@]} )); then
-      _fire_ten "${pids[@]}"
+    if (( ${#wsl_pids[@]} )); then
+      _fire_ten "${wsl_pids[@]}"
       text+=" ($FIRE_TEN)"
     fi
     (( ! ${#noroot[@]} )) || text+=", no root in ${#noroot[@]}"
@@ -681,28 +682,10 @@ _fire_wsl_split() {
   [[ -n "${FIRE_WSL_N[$WP_OUTCOME]+set}" ]] || WP_OUTCOME=survived
 }
 
-# _fire_wsl_note <note> — sets WP_NOTE to a scan note in words.
-_fire_wsl_note() {
-  local v="${1#*=}"
-  case "$1" in
-    no-wsl)             WP_NOTE="WSL was not installed when it started" ;;
-    list-failed)        WP_NOTE="the listing failed" ;;
-    list-timeout)       WP_NOTE="the listing timed out" ;;
-    list-unparseable)   WP_NOTE="the listing could not be read" ;;
-    bad-name)           WP_NOTE="a listed name is not a distro name" ;;
-    failed=*)           WP_NOTE="scan failed in $v (it needs python3 and timeout there; watchdog_wsl_exclude leaves a distro out)" ;;
-    noroot=*)           WP_NOTE="scan ran without root in $v" ;;
-    late=*)             WP_NOTE="$v was not reached in time" ;;
-    excluded=*)         WP_NOTE="$v excluded, not scanned" ;;
-    exclude-unreadable) WP_NOTE="the exclusion list could not be read" ;;
-    *)                  WP_NOTE="$1" ;;
-  esac
-}
-
 # _fire_wsl_body — STUCK's account of the runs' WSL parts (#974).
 _fire_wsl_body() {
-  local rec text note row distro start state comm
-  local -a notes=() rows=()
+  local rec text row distro start state comm
+  local -a rows=()
   printf 'WSL parts:   %s: %s killed, %s already gone, %s survived\n' \
     "${#FIRE_SW_WSL[@]}" "${FIRE_WSL_N[killed]}" "${FIRE_WSL_N[gone]}" "${FIRE_WSL_N[survived]}"
   for rec in "${FIRE_SW_WSL[@]}"; do
@@ -716,13 +699,7 @@ _fire_wsl_body() {
     fi
     [[ "$WP_PROC" != live ]] || text+="; its Windows process is still running and is not swept"
     [[ "$WP_WRAP" != live ]] || text+="; its wrapper is still running"
-    notes=()
-    [[ "$WP_NOTES" == - ]] || IFS=, read -r -a notes <<<"$WP_NOTES"
-    for note in ${notes[@]+"${notes[@]}"}; do
-      _fire_wsl_note "$note"
-      text+="; $WP_NOTE"
-    done
-    printf '%s\n' "$text"
+    printf '%s\n' "$text${FIRE_WSL_NOTES["$WP_RUN"]-}"
     rows=()
     [[ -z "${FIRE_WSL_ROWS["$WP_RUN"]-}" ]] || mapfile -t rows <<<"${FIRE_WSL_ROWS["$WP_RUN"]%$'\n'}"
     for row in ${rows[@]+"${rows[@]:0:10}"}; do

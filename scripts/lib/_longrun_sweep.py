@@ -31,9 +31,9 @@ of its ancestors.
     _longrun_sweep.py list <watchdog-root>
     _longrun_sweep.py prunable <session-dir>...
     _longrun_sweep.py fire <session-dir> <id> <project> <issue> [opts]
-    _longrun_sweep.py tokens [--look] <token>... [opts]
-    On a Git Bash host start and fire, and the verbs exit and guard, are
-    _longrun_wsl.py's; watch is Linux only.
+    _longrun_sweep.py tokens <token>... [opts]
+    On a Git Bash host start and fire have their entries ended by _longrun_wsl.py,
+    which also has the verbs exit and guard; watch is Linux only.
     opts: --config <path>
           --grace-ms <n> --bound-ms <n> --fast-grace-ms <n> --fast-bound-ms <n>
           --test-kill-fails
@@ -47,9 +47,9 @@ or 5 (the run never registered its process; the entry stays). Every verb exits
 
 tokens is the part that runs inside a WSL distro (#974): this file is fed to a
 python there on stdin, so it reads no entry and has no __file__. It ends the
-processes that list one of 1-64 tokens (--look only names them) and prints, TAB
+processes that list one of 1-64 tokens and prints, TAB
 between fields: `scan 1 <uid>`; `proc <token> <pid> <start> <uid>
-<ended|survived|seen> <comm>` for each; `done <token> <killed|gone|survived>`
+<ended|survived> <comm>` for each; `done <token> <killed|gone|survived>`
 for each token; `end <processes looked at>`. An answer with no `end` is no
 answer. As root it looks at every user's processes. It never signals PID 1 or
 one of WSL's own /init processes.
@@ -58,6 +58,7 @@ bytes whatever the locale. Python 3.8 syntax floor.
 """
 from __future__ import annotations
 
+import importlib
 import os
 import re
 import select
@@ -526,24 +527,26 @@ def sweep(entries: list, clock: Clock, kill_fails: bool, pause=time.sleep,
 # ---------------------------------------------------------------- verbs
 
 
-def wsl_side():
-    """_longrun_wsl, the Git Bash host's part; imported only there."""
+def beside(name: str):
+    """The module <name> next to this file, imported only where it is needed: most
+    verbs run for every wrapped command. -I leaves this directory off the path."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     try:
-        import _longrun_wsl
+        return importlib.import_module(name)
     finally:
         del sys.path[0]
-    _longrun_wsl.core = sys.modules[__name__]
-    return _longrun_wsl
+
+
+def wsl_side():
+    """_longrun_wsl, the Git Bash host's part; imported only there."""
+    side = beside("_longrun_wsl")
+    side.core = sys.modules[__name__]
+    return side
 
 
 def cleaner():
-    """_watchdog_fire's clean, its one home. Imported only where it is needed:
-    `watch` and `start` run for every wrapped command. -I leaves this file's
-    directory off the path."""
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from _watchdog_fire import clean
-    return clean
+    """_watchdog_fire's clean, its one home."""
+    return beside("_watchdog_fire").clean
 
 
 def emit(*fields) -> None:
@@ -629,23 +632,31 @@ def verb_watch(args: list, opts: dict) -> int:
 def verb_start(args: list, opts: dict) -> int:
     if len(args) != 2:
         raise Usage("start takes a session directory and its id")
+    side = wsl_side() if HOST == "gitbash" else None
+    if side:
+        side.need_config(opts)
     directory, session = args
     entries = [e for e in read_dir(directory)[0] if e.session == session]
     carried = set(opts["carried"])
+    live = {e.token for e in entries if e.wrapper_live()}
     for e in entries:
-        if e.token in carried and e.wrapper_live():
-            print("nested " + e.token)
+        if e.token in carried and e.token in live:
+            emit("nested " + e.token)
             return 0
-    print("top")
+    emit("top")
+    if side:
+        side.announce(opts)
     sys.stdout.flush()
-    orphans = [e for e in entries if e.token not in carried and not e.wrapper_live()]
+    orphans = [e for e in entries if e.token not in carried and e.token not in live]
     if orphans:
-        clock = Clock(opts)
-        clock.request("normal")
-        results, _ = sweep(orphans, clock, opts["kill_fails"])
-        count = [sum(r.outcome == o for r in results)
-                 for o in ("killed", "gone", "reused", "survived")]
-        print("orphans %d %d %d %d" % tuple(count))
+        if side:
+            outcomes = [part.outcome for part in side.end(orphans, opts).values()]
+        else:
+            clock = Clock(opts)
+            clock.request("normal")
+            outcomes = [r.outcome for r in sweep(orphans, clock, opts["kill_fails"])[0]]
+        emit("orphans %d %d %d %d" % tuple(
+            outcomes.count(o) for o in ("killed", "gone", "reused", "survived")))
     return 0
 
 
@@ -688,13 +699,18 @@ def verb_prunable(args: list, _opts: dict) -> int:
 def verb_fire(args: list, opts: dict) -> int:
     if len(args) != 4:
         raise Usage("fire takes a session directory, its id, a project and an issue")
+    side = wsl_side() if HOST == "gitbash" else None
+    if side:
+        side.need_config(opts)
     clean = cleaner()
     directory, session, project, issue = args
     valid, invalid = read_dir(directory)
     valid = [e for e in valid if e.session == session]
     mine = [e for e in valid if e.project == project and e.issue == issue]
     timed_out = False
-    if mine:
+    if mine and side:
+        timed_out = side.fire_rows(mine, opts, clean)
+    elif mine:
         clock = Clock(opts)
         clock.request("normal")
         results, timed_out = sweep(mine, clock, opts["kill_fails"])
@@ -735,18 +751,6 @@ def verb_tokens(args: list, opts: dict) -> int:
         raise Usage("tokens takes 1 to %d tokens" % TOKENS_MAX)
     emit("scan", 1, os.geteuid())
     scanner = Scanner(tokens, os.geteuid() == 0)
-    if opts["look"]:
-        found, undecided = scanner.scan()
-        if undecided:
-            time.sleep(TERM_POLL_SECS)
-            found = scanner.scan()[0]
-        for token in tokens:
-            for pid, start in sorted(found[token].items()):
-                emit("proc", token, pid, start, uid_of(pid), "seen", comm_of(pid))
-        for token in tokens:
-            emit("done", token, "survived" if found[token] else "gone")
-        emit("end", scanner.looked)
-        return 0
     clock = Clock(opts)
     clock.request("normal")
     results, _ = sweep([Bare(t) for t in tokens], clock, opts["kill_fails"], distro=True)
@@ -765,8 +769,6 @@ def verb_tokens(args: list, opts: dict) -> int:
 
 VERBS = {"tokens": verb_tokens, "watch": verb_watch, "start": verb_start, "list": verb_list,
          "prunable": verb_prunable, "fire": verb_fire}
-GITBASH_VERBS = {"exit": "verb_exit", "start": "verb_start", "fire": "verb_fire",
-                 "guard": "verb_guard"}
 MS_OPTS = {"--grace-ms": "grace", "--bound-ms": "bound",
            "--fast-grace-ms": "fast_grace", "--fast-bound-ms": "fast_bound",
            "--wsl-bound-ms": "wsl_bound"}
@@ -779,7 +781,7 @@ PAIR_OPTS = {"--pipeline": "pipeline", "--wrapper": "wrapper"}
 # 1.0-1.4 s after its TERM (measured 2026-12-23, 2.1.357), so it has less.
 def main(argv: list) -> int:
     opts = {"grace": 2000, "bound": 6000, "fast_grace": 250, "fast_bound": 700,
-            "kill_fails": False, "look": False, "now": None, "pipeline": None, "carried": [],
+            "kill_fails": False, "now": None, "pipeline": None, "carried": [],
             "config": None, "self": None, "wrapper": None, "pid_file": None,
             "wsl_bound": None, "stub": None, "lxss": None, "guard_idle": False}
     global HOST
@@ -789,8 +791,6 @@ def main(argv: list) -> int:
         word = rest.pop(0)
         if word == "--test-kill-fails":
             opts["kill_fails"] = True
-        elif word == "--look":
-            opts["look"] = True
         elif word == "--test-guard-idle":
             opts["guard_idle"] = True
         elif word in MS_OPTS or word in TEXT_OPTS or word in PAIR_OPTS or word in (
@@ -836,7 +836,7 @@ def main(argv: list) -> int:
     if HOST == "gitbash":
         del verbs["watch"]
         side = wsl_side()
-        verbs.update((name, getattr(side, function)) for name, function in GITBASH_VERBS.items())
+        verbs.update(exit=side.verb_exit, guard=side.verb_guard)
     if not argv or argv[0] not in verbs:
         raise Usage("a verb: " + ", ".join(verbs))
     code = verbs[argv[0]](args, opts)

@@ -466,16 +466,6 @@ rows() { grep "^$1"$'\t' <<<"$output" || true; }
   [[ "${lines[-1]}" =~ ^end$'\t'[1-9][0-9]*$ ]]
 }
 
-@test "tokens: --look signals nothing and reports seen" {
-  family own stay
-  alive own run
-  run sweeper tokens --look "$T"
-  [ "$status" -eq 0 ]
-  alive own run
-  [ "$(rows proc | cut -f6 | sort -u)" = seen ]
-  [ "$(rows done)" = "done"$'\t'"$T"$'\t'"survived" ]
-}
-
 @test "tokens: two tokens get one done line each, and 65 are refused" {
   family own stay
   run sweeper tokens "$T" nobody-lists-this --grace-ms 1000

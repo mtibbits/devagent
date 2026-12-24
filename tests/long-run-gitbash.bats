@@ -9,6 +9,7 @@
 bats_require_minimum_version 1.5.0   # run --separate-stderr
 
 load 'lib/bats-helpers'
+load 'lib/runs-fixture'   # wait_for
 
 ID=0f8fad5b-d9cb-469f-a165-70867728950e
 OLD=7c9e6679-7425-40de-944b-e07fc1f90ae7
@@ -39,14 +40,6 @@ teardown() {
   teardown_tmp_devagent_home
 }
 
-wait_for() {
-  local end=$((SECONDS + 60))
-  until "$@"; do
-    [ "$SECONDS" -lt "$end" ] || { echo "timed out waiting for: $*" >&2; return 1; }
-    sleep 0.1
-  done
-}
-
 # unatt <arg>... — the wrapper, as the unattended session $ID on volk's Issue-7.
 unatt() { env DEVAGENT_ACTIVE_PROJECT=volk DEVAGENT_ACTIVE_ISSUE=Issue-7 DEVAGENT_UNATTENDED=1 "CLAUDE_CODE_SESSION_ID=$ID" bash "$L" "$@"; }
 
@@ -66,7 +59,6 @@ distro() {
 asked() { [ -f "$STUB/calls.log" ] && grep -qF -- "$1" "$STUB/calls.log"; }
 have() { compgen -G "$SD/$1" > /dev/null; }
 no_guard() { ! have 'guard.*'; }
-no_entry() { ! have 'run.*'; }
 log_shows() { grep -qsF -- "$1" "$WD"/logs/*.log || { cat "$WD"/logs/*.log >&2; false; }; }
 field() { sed -n "s/^$1=//p" "$SD"/run.*; }
 # clean — nothing of a run is left: no entry and none of its siblings.

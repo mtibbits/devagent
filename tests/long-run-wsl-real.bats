@@ -12,6 +12,7 @@
 bats_require_minimum_version 1.5.0   # run --separate-stderr
 
 load 'lib/bats-helpers'
+load 'lib/runs-fixture'   # wait_for
 
 ID=0f8fad5b-d9cb-469f-a165-70867728950e
 
@@ -84,13 +85,6 @@ left_ended() {
 }
 other_alive() { local pid start; read -r pid start < "$TMP/other"; in_distro "$pid" "$start"; }
 
-wait_for() {
-  local end=$((SECONDS + 60))
-  until "$@"; do
-    [ "$SECONDS" -lt "$end" ] || { echo "timed out waiting for: $*" >&2; return 1; }
-    sleep 0.2
-  done
-}
 unatt() { env DEVAGENT_ACTIVE_PROJECT=volk DEVAGENT_ACTIVE_ISSUE=Issue-7 DEVAGENT_UNATTENDED=1 "CLAUDE_CODE_SESSION_ID=$ID" bash "$L" "$@" 7<&-; }
 no_entry() { ! compgen -G "$SD/run.*" > /dev/null; }
 no_guard() { ! compgen -G "$SD/guard.*" > /dev/null; }
@@ -178,12 +172,14 @@ same() {
   no_entry
 }
 
-# held [<NAME=value>] — a wrapped wsl.exe that has left both processes and waits.
-# Its wrapper is BG_PID.
+# held <NAME=value> [<command>...] — a wrapped command (wsl.exe, when none is given)
+# that has left both of leave.sh's processes and waits. Its wrapper is BG_PID.
 held() {
+  local seam="$1"
+  shift
+  [ "$#" -gt 0 ] || set -- MSYS_NO_PATHCONV=1 wsl.exe -d "$D" -e bash "$WT/leave.sh" "$WT/go"
   env DEVAGENT_ACTIVE_PROJECT=volk DEVAGENT_ACTIVE_ISSUE=Issue-7 DEVAGENT_UNATTENDED=1 "CLAUDE_CODE_SESSION_ID=$ID" \
-    DEVAGENT_RUNS_TEST_SEAMS=1 "${1:-LR_NONE=1}" bash "$L" --merge -- MSYS_NO_PATHCONV=1 wsl.exe -d "$D" \
-    -e bash "$WT/leave.sh" "$WT/go" > "$TMP/out" 2> "$TMP/err" 3>&- 7<&- < /dev/null &
+    DEVAGENT_RUNS_TEST_SEAMS=1 "$seam" bash "$L" --merge -- "$@" > "$TMP/out" 2> "$TMP/err" 3>&- 7<&- < /dev/null &
   BG_PID=$!
   BG_PIDS+=("$BG_PID")
   two_lines() { [ "$(grep -c '^[0-9]* [0-9]' "$TMP/out")" -eq 2 ]; }
@@ -216,7 +212,7 @@ held() {
 }
 
 @test "guard: after KILL to the wrapper the guard ends it" {
-  held
+  held DEVAGENT_RUNS_GUARD_IDLE=0
   kill -KILL "$BG_PID"
   wait_for no_guard
   left_ended
@@ -232,14 +228,7 @@ killed_by_fire() {
   printf 'devdoc_dir = "%s"\n' "$(cygpath -m "$TMP/devdoc")" >> "$DA_HOME/config.toml"
   "$PLUGIN_ROOT/scripts/checklist-init.sh" "$dd" > /dev/null 2>&1
   : > "$TMP/projects/x/$ID.jsonl"
-  env DEVAGENT_ACTIVE_PROJECT=volk DEVAGENT_ACTIVE_ISSUE=Issue-7 DEVAGENT_UNATTENDED=1 "CLAUDE_CODE_SESSION_ID=$ID" \
-    DEVAGENT_RUNS_TEST_SEAMS=1 DEVAGENT_RUNS_GUARD_IDLE=1 bash "$L" --merge -- "$@" \
-    > "$TMP/out" 2> "$TMP/err" 3>&- 7<&- < /dev/null &
-  BG_PID=$!
-  BG_PIDS+=("$BG_PID")
-  two_lines() { [ "$(grep -c '^[0-9]* [0-9]' "$TMP/out")" -eq 2 ]; }
-  wait_for two_lines
-  left_alive
+  held DEVAGENT_RUNS_GUARD_IDLE=1 "$@"
   kill -KILL "$BG_PID"
   wait_for no_guard
   run --separate-stderr bash "$PLUGIN_ROOT/scripts/watchdog.sh" fire volk Issue-7 --transcript "$TMP/projects/x/$ID.jsonl" --reason r

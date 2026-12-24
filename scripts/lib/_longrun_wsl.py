@@ -18,11 +18,10 @@ whole by one writer and removed with it:
     guard.<run>  <pid> <creation> of the guard, while it lives
 
     exit <entry> --now normal|fast      0 nothing found, 3 all ended, 4 survivor
-    start <dir> <id> [--self <pid>] [--carried <token>]...
-    fire <dir> <id> <project> <issue>
     guard <entry> --wrapper <pid>:<creation> --pid-file <path>
 
-Each needs --config <config.toml> for the distros that are never scanned. The
+start and fire are _longrun_sweep.py's; what they do here is announce, end and
+fire_rows. All four need --config <config.toml> for the distros never scanned. The
 engine's own timer bounds every call, so an exit code after it says nothing.
 """
 from __future__ import annotations
@@ -30,6 +29,7 @@ from __future__ import annotations
 import collections
 import ctypes
 import os
+import pathlib
 import re
 import subprocess
 import sys
@@ -38,7 +38,6 @@ import time
 core = None                    # _longrun_sweep, set by its wsl_side()
 
 LIST_SECS = 5
-CHUNK = 64                     # tokens to a call: core.TOKENS_MAX
 # (a whole WSL part, one distro call, timeout(1) inside the distro), in seconds
 LIMITS = {"normal": (15, 10, 8), "fast": (6, 4, 3)}
 SETTLE_SECS = 1.0              # after a kill, for the command's own process to end
@@ -46,7 +45,7 @@ PID_FILE_SECS = 15.0           # the guard: how long the wrapper may take to nam
 COMM_RE = re.compile(r"[A-Za-z0-9._+?-]{1,64}")
 NAME = "DEVAGENT_RUN_TOKEN"
 
-Proc = collections.namedtuple("Proc", "distro pid start uid state comm")
+Proc = collections.namedtuple("Proc", "distro pid start state comm")
 
 
 class Part:
@@ -218,17 +217,22 @@ def remove(entry) -> None:
             _retry(lambda p=prefix: os.unlink(sibling(entry, p)))
 
 
-def process_of(entry_path: str, run: str):
-    """The command's own process: (pid, start), None when none is recorded, or
-    "unknown" when the record cannot be read."""
+def read_pair(path: str):
+    """The two numbers of a one-line file, a PID first: None when there is no such
+    file, "unknown" when it cannot be read."""
     try:
-        with open(os.path.join(os.path.dirname(entry_path), "proc." + run), "rb") as f:
+        with open(path, "rb") as f:
             m = re.fullmatch(rb"([1-9][0-9]{0,9}) ([0-9]{1,18})\n", f.read(64))
     except FileNotFoundError:
         return None
     except OSError:
         return "unknown"
     return (int(m.group(1)), int(m.group(2))) if m else "unknown"
+
+
+def process_of(entry_path: str, run: str):
+    """The command's own process, (pid, start), as read_pair."""
+    return read_pair(os.path.join(os.path.dirname(entry_path), "proc." + run))
 
 
 # ---------------------------------------------------------------- wsl.exe
@@ -314,16 +318,11 @@ def excluded_names(opts: dict):
     path = opts["config"]
     if not os.path.exists(path):
         return set()
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # -I leaves it off
     try:
-        import pathlib
-        import _toml
-        value = _toml._load(pathlib.Path(path), retry=True).get("defaults", {}).get(
+        value = core.beside("_toml")._load(pathlib.Path(path), retry=True).get("defaults", {}).get(
             "watchdog_wsl_exclude", [])
     except Exception:                  # whatever breaks the read, the list is not known
         return None
-    finally:
-        del sys.path[0]
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
         return None
     return {fold(v) for v in value}
@@ -362,7 +361,7 @@ def listing(argv: list, opts: dict, deadline: float, whole: Part) -> list:
 
 
 def parse_answer(raw: bytes, tokens: list, distro: str):
-    """(uid, {token: state}, {token: [Proc]}) of a whole answer, else None."""
+    """({token: state}, {token: [Proc]}) of a whole answer, else None."""
     try:
         rows = [line.rstrip("\r").split("\t") for line in raw.decode("ascii").splitlines()]
     except UnicodeDecodeError:
@@ -380,10 +379,10 @@ def parse_answer(raw: bytes, tokens: list, distro: str):
         elif row[0] == "proc" and len(row) == 7 and row[1] in procs and row[2].isdigit() \
                 and re.fullmatch(r"-?[0-9]{1,20}", row[3]) and re.fullmatch(r"[0-9]{1,10}|\?", row[4]) \
                 and row[5] in ("ended", "survived") and COMM_RE.fullmatch(row[6]):
-            procs[row[1]].append(Proc(distro, int(row[2]), int(row[3]), row[4], row[5], row[6]))
+            procs[row[1]].append(Proc(distro, int(row[2]), int(row[3]), row[5], row[6]))
         else:
             return None
-    return (int(rows[0][2]), states, procs) if len(states) == len(tokens) else None
+    return (states, procs) if len(states) == len(tokens) else None
 
 
 def scan(argv: list, opts: dict, distro: str, tokens: list, mode: str, deadline: float) -> tuple:
@@ -430,8 +429,8 @@ def clear(opts: dict, entries: list, mode: str) -> dict:
     names.sort(key=lambda n: fold(n) not in hints)
     ask.sort(key=lambda e: tuple(int(n) for n in e.run.split("-")), reverse=True)
     for distro in names:
-        for at in range(0, len(ask), CHUNK):
-            tokens = [e.token for e in ask[at:at + CHUNK]]
+        for at in range(0, len(ask), core.TOKENS_MAX):
+            tokens = [e.token for e in ask[at:at + core.TOKENS_MAX]]
             answer, note = scan(argv, opts, distro, tokens, mode, deadline)
             for token in tokens:
                 part = parts[token]
@@ -440,8 +439,8 @@ def clear(opts: dict, entries: list, mode: str) -> dict:
                     continue
                 if note:
                     part.note(note)
-                part.states.add(answer[1][token])
-                part.procs += answer[2][token]
+                part.states.add(answer[0][token])
+                part.procs += answer[1][token]
     return parts
 
 
@@ -449,8 +448,11 @@ def clear(opts: dict, entries: list, mode: str) -> dict:
 
 
 def text_of(note: str) -> str:
+    """A note in the words of the log and of STUCK."""
     key, _, value = note.partition("=")
     return {
+        "no-wsl": "WSL was not installed when it started",
+        "excluded": value + " excluded, not scanned",
         "list-timeout": "the listing timed out",
         "list-failed": "the listing failed",
         "list-unparseable": "the listing could not be read",
@@ -460,7 +462,7 @@ def text_of(note: str) -> str:
         + " (it needs python3 and timeout there; watchdog_wsl_exclude leaves a distro out)",
         "late": value + " was not reached in time",
         "noroot": "scan ran without root in " + value,
-    }.get(key, "")
+    }[key]
 
 
 def record(entry, part: Part) -> None:
@@ -514,7 +516,7 @@ def verb_exit(args: list, opts: dict) -> int:
     part = clear(opts, [entry], opts["now"])[entry.token]
     record(entry, part)
     lines = ["%s %s:%d %s\n" % (p.state, p.distro, p.pid, p.comm) for p in part.procs]
-    lines += ["note %s\n" % text_of(n) for n in part.notes if text_of(n)]
+    lines += ["note %s\n" % text_of(n) for n in part.notes if not n.startswith(("no-wsl", "excluded="))]
     if lines:
         write_whole(sibling(entry, "left."), "".join(lines).encode())
     if part.outcome == "survived":
@@ -530,66 +532,41 @@ def verb_exit(args: list, opts: dict) -> int:
     return 3 if part.outcome == "killed" else 0
 
 
-def verb_start(args: list, opts: dict) -> int:
-    need_config(opts)
-    if len(args) != 2:
-        raise core.Usage("start takes a session directory and its id")
-    entries = [e for e in core.read_dir(args[0])[0] if e.session == args[1]]
-    carried = set(opts["carried"])
-    live = {e.token for e in entries if e.wrapper_live()}
-    for e in entries:
-        if e.token in carried and e.token in live:
-            core.emit("nested " + e.token)
-            return 0
-    core.emit("top")
+def announce(opts: dict) -> None:
+    """start's words to a wrapper that will write an entry."""
     if opts["self"] is not None:
         mine = (snapshot() or {}).get(opts["self"])
         if mine:
             core.emit("self %d" % mine)
         core.emit("wsl " + ("present" if installed(opts) else "absent"))
-    sys.stdout.flush()
-    orphans = [e for e in entries if e.token not in carried and e.token not in live]
-    if orphans:
-        parts = clear(opts, orphans, "normal")
-        for e in orphans:
-            close(e, parts[e.token])
-        found = [parts[e.token].outcome for e in orphans]
-        core.emit("orphans %d %d 0 %d" % tuple(found.count(o) for o in ("killed", "gone", "survived")))
-    return 0
 
 
-def verb_fire(args: list, opts: dict) -> int:
-    need_config(opts)
-    if len(args) != 4:
-        raise core.Usage("fire takes a session directory, its id, a project and an issue")
-    clean = core.cleaner()
-    directory, session, project, issue = args
-    valid, invalid = core.read_dir(directory)
-    valid = [e for e in valid if e.session == session]
-    mine = [e for e in valid if e.project == project and e.issue == issue]
-    late = False
-    if mine:
-        parts = clear(opts, mine, "normal")
-        for e in mine:
-            part = parts[e.token]
-            late = late or any(n.startswith("late=") for n in part.notes)
-            close(e, part)
-            pid, start = e.process or ("-", "-")
-            left = ["%s:%d" % (p.distro, p.pid) for p in part.procs if p.state == "survived"]
-            core.emit("wsl", part.outcome, e.run,
-                      "live" if e.wrapper_live() else "gone", e.wrapper[0], e.wrapper[1],
-                      "live" if e.process_live() else "gone" if e.process else "none", pid, start,
-                      ",".join(left) or "-", ",".join(part.notes) or "-",
-                      clean(e.cmd)[:core.COMMAND_MAX_CODEPOINTS] or "-")
-            for p in part.procs:
-                core.emit("wslproc", e.run, "%s:%d" % (p.distro, p.pid), p.start, p.state, p.comm)
-    for name, reason in invalid:
-        core.emit("invalid", clean(name), reason)
-    if len(valid) > len(mine):
-        core.emit("other", len(valid) - len(mine))
-    if late:
-        core.emit("timeout")
-    return 0
+def end(entries: list, opts: dict) -> dict:
+    """Sweep runs whose wrapper may be gone. {token: Part}."""
+    parts = clear(opts, entries, "normal")
+    for e in entries:
+        close(e, parts[e.token])
+    return parts
+
+
+def fire_rows(entries: list, opts: dict, clean) -> bool:
+    """End the entries' runs and print fire's rows; True when time ran out. Rows:
+    wsl, then the run's wslproc (a process) and wslnote (a note in words)."""
+    parts = end(entries, opts)
+    for e in entries:
+        part = parts[e.token]
+        pid, start = e.process or ("-", "-")
+        left = ["%s:%d" % (p.distro, p.pid) for p in part.procs if p.state == "survived"]
+        core.emit("wsl", part.outcome, e.run,
+                  "live" if e.wrapper_live() else "gone", e.wrapper[0], e.wrapper[1],
+                  "live" if e.process_live() else "gone" if e.process else "none", pid, start,
+                  ",".join(left) or "-", ",".join(part.notes) or "-",
+                  clean(e.cmd)[:core.COMMAND_MAX_CODEPOINTS] or "-")
+        for p in part.procs:
+            core.emit("wslproc", e.run, "%s:%d" % (p.distro, p.pid), p.start, p.state, p.comm)
+        for note in part.notes:
+            core.emit("wslnote", e.run, text_of(note))
+    return any(n.startswith("late=") for part in parts.values() for n in part.notes)
 
 
 # ---------------------------------------------------------------- the guard
@@ -616,15 +593,11 @@ class Watch:
 def note_process(entry, pid_file: str) -> bool:
     """Record the command's own process once the wrapper has named it. False: not
     yet. A process that began after the wrapper read its PID is another one."""
-    try:
-        with open(pid_file, "rb") as f:
-            m = re.fullmatch(rb"([1-9][0-9]{0,9}) ([0-9]{1,18})\n", f.read(64))
-    except OSError:
+    named = read_pair(pid_file)
+    listed = snapshot() if isinstance(named, tuple) else None
+    if listed is None:
         return False
-    listed = snapshot()
-    if not m or listed is None:
-        return False
-    pid, stamp = int(m.group(1)), int(m.group(2))
+    pid, stamp = named
     start = listed.get(pid)
     began = None if start is None else unix_us(start)
     if start is not None and (began is None or began <= stamp):
@@ -663,7 +636,7 @@ def verb_guard(args: list, opts: dict) -> int:
             entry = core.parse_entry(path)
         except (FileNotFoundError, core.Invalid):
             return 0
-        close(entry, clear(opts, [entry], "normal")[entry.token])
+        end([entry], opts)
         return 0
     finally:
         _retry(lambda: os.unlink(sibling(entry, "guard.")))

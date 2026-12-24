@@ -455,7 +455,8 @@ def test_fire_says_what_it_found(core, wsl, use, make, capfdbinary, monkeypatch)
     assert rows == [
         ["wsl", "survived", e.run, "live", "50", "5", "live", "77", "8", "Ubuntu:4242",
          "noroot=Ubuntu", "wsl.exe -e x"],
-        ["wslproc", e.run, "Ubuntu:4242", "99", "survived", "sleep"]]
+        ["wslproc", e.run, "Ubuntu:4242", "99", "survived", "sleep"],
+        ["wslnote", e.run, "scan ran without root in Ubuntu"]]
 
 
 def test_fire_keeps_the_entry_while_its_command_may_live(core, wsl, use, make, capfdbinary, monkeypatch):
