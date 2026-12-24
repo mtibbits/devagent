@@ -475,3 +475,64 @@ _clear_and_branch() {
     [[ "$output" != *"git -C ''"* ]]
     [[ "$output" != *"worktree add"* ]]
 }
+
+# --- worktree_stamp (#689) -----------------------------------------------------------
+
+@test "#689 worktree_stamp: a clean linked worktree" {
+    type worktree_stamp
+    git -C "$SOURCE_DIR" worktree add -q -b fix/1-x "$WT"
+    worktree_stamp "$WT"
+    [ "$WORKTREE_STAMP" = "head: $(git -C "$WT" rev-parse HEAD)  dirty: no
+tree: $(cd "$WT" && pwd -P)
+branch: fix/1-x" ]
+}
+
+@test "#689 worktree_stamp: an untracked file is dirty: yes; a detached HEAD is (detached)" {
+    type worktree_stamp
+    _mk_wt
+    touch "$WT/new.sh"
+    worktree_stamp "$WT"
+    [ "$WORKTREE_STAMP_DIRTY" = yes ]
+    [ "$WORKTREE_STAMP_BRANCH" = "(detached)" ]
+    [[ "$WORKTREE_STAMP" == *"  dirty: yes"$'\n'*$'\n'"branch: (detached)" ]]
+}
+
+@test "#689 worktree_stamp: no commit, a failing git status or an unreadable branch is rc 1 with a reason" {
+    type worktree_stamp
+    local rc
+    git -c init.defaultBranch=main init -q "$DEVAGENT_TMP/unborn"
+    rc=0; worktree_stamp "$DEVAGENT_TMP/unborn" || rc=$?
+    [ "$rc" -eq 1 ]
+    [[ "$WORKTREE_STAMP_WHY" == *"commit"* ]]
+    [ -z "$WORKTREE_STAMP" ]
+
+    # HEAD on a ref outside refs/heads: git names a commit but no branch, and that is not
+    # a detached HEAD.
+    _mk_wt
+    git -C "$SOURCE_DIR" update-ref refs/remotes/origin/x HEAD
+    git -C "$WT" symbolic-ref HEAD refs/remotes/origin/x
+    rc=0; worktree_stamp "$WT" || rc=$?
+    [ "$rc" -eq 1 ]
+    [[ "$WORKTREE_STAMP_WHY" == *"branch"* ]]
+
+    printf '%s\n' '#!/usr/bin/env bash' \
+        'case " $* " in *" status "*) exit 128 ;; esac' 'exec git "$@"' > "$DEVAGENT_TMP/fakegit"
+    chmod +x "$DEVAGENT_TMP/fakegit"
+    export DEVAGENT_GIT="$DEVAGENT_TMP/fakegit"
+    rc=0; worktree_stamp "$SOURCE_DIR" || rc=$?
+    [ "$rc" -eq 1 ]
+    [[ "$WORKTREE_STAMP_WHY" == *"status"* ]]
+    [ -z "$WORKTREE_STAMP" ]
+}
+
+@test "#689 worktree_stamp: an exported GIT_DIR does not change the stamp" {
+    type worktree_stamp
+    git -C "$SOURCE_DIR" worktree add -q -b fix/1-x "$WT"
+    git -c init.defaultBranch=main init -q "$DEVAGENT_TMP/other"
+    worktree_stamp "$WT"
+    local want="$WORKTREE_STAMP"
+    export GIT_DIR="$DEVAGENT_TMP/other/.git" GIT_WORK_TREE="$DEVAGENT_TMP/other"
+    worktree_stamp "$WT"
+    unset GIT_DIR GIT_WORK_TREE
+    [ "$WORKTREE_STAMP" = "$want" ]
+}
