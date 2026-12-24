@@ -65,6 +65,81 @@ Run the `--no-ask` fallback, and record nothing, when:
 - the operator dismisses the dialog without choosing, or chooses
   `Leave it held`.
 
+## Every halt is an Ask or a Stop (#1339)
+
+A step's `## Halt and ask if` section lists its halts. An entry is a top-level
+`- ` bullet between that heading and the next `## ` heading, with its
+continuation lines, and it starts with one of two words, `Ask:` or `Stop:`.
+Text that is not a halt goes elsewhere in the file. `tests/halt-entries.bats`
+checks this, and lists the files not converted yet.
+
+**Ask** is a decision only the operator can make, with at least two options.
+It goes through `hold.sh`, in whichever mode that script picks ("Two modes"),
+and the question is self-contained: question, impediment, options, evidence.
+Put quoted text (a note, a command's output) on one line, or indent it by four
+spaces: a line that starts `## ` is refused `heading`. When the project or the
+issue cannot be inferred the halt is a Stop, because a hold needs both.
+
+**Stop** means that something is missing or broken and there is nothing to
+choose. Print the repair, run this line, and stop. Do not judge whether anyone
+is there:
+
+    bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-stuck.sh" --unattended-only --name <step> "$ISSUE_DIR" "<what is wrong>: <repair>; then /devagent:unstuck <project>"
+
+When the reason quotes a script's output, leave out its backticks, `$`, `"` and
+`\`: the shell reads them inside the double quotes.
+
+In an unattended session it marks the step `[!]` and writes the STUCK the
+launcher finds; otherwise it writes nothing and exits 0. A STUCK that is
+already there stays as it is, and the call exits 0. With no issue, or no
+checklist, there is nothing to mark: only print. When it exits with a trust or
+quarantine code, or `operator-question`, relay its stderr and stop.
+
+**Answers that stand.** Before it asks, a step runs the door with `--blocking`
+("Reading the answer"), then reads its own finished blocking records: each
+`questions/<NN>-<step>.md` with a `Done:` line whose `Created:` is later than
+the log's last `revise:` entry (all of them when there is none). The door
+returns only the newest answer, so an older one that still holds is seen only
+in its record.
+
+- An answer to the same condition on the same evidence stands: apply it, and
+  do not ask. For one condition the newest answer counts.
+- `stop` and `retry` never stand: each covers one stop or one attempt. A text
+  answer stands as written, unless it says to stop or to try again.
+- The same evidence is an exact match. `## Evidence` has one `- ` line per item,
+  copied from a command's or a script's output and never reworded, and an
+  answer stands for an item only when its line is identical now. Where an item
+  has to be put in your own words, read the finished records first: when one
+  names the same item, copy that line instead of wording it again.
+- When an answered record of the condition does not match, the new question's
+  Impediment names that record and the lines that differ.
+
+**The note.** A resumed step has no `$NOTE`. So the Impediment of every
+question quotes a non-empty note in full as one line, `Note: <note>`, and the
+resumed step takes it from there.
+
+**Acting once.** Act on the answer, then log the acted-on entry ("Reading the
+answer"), so that a repeated start redoes nothing.
+
+**`stop`** is the same in every step:
+
+    bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-stuck.sh" --name <step> "$ISSUE_DIR" "operator chose stop (question <NN>): <condition>; then /devagent:unstuck <project>"
+
+Log the acted-on entry, and stop with no completion handoff. A start that finds
+that STUCK and no entry logs the entry and stops, with no second call. After
+the operator's `/devagent:unstuck` the step may ask again.
+
+**A refused ask.** On `hold.sh` exit 1 or 2 the ask is a Stop, as above: the
+line `hold.sh` printed is the reason, so an unattended session still leaves a
+STUCK. One refusal is not a Stop: `step-done` means the step's row is already
+`[x]` or `[-]` (a finished step typed again by hand). Print its line and this
+one, which reopens the row, and stop:
+
+    bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-mark.sh" --by-name "$ISSUE_DIR" <step> ' '
+
+**Skips are not asked.** A step does not ask to be skipped, in either mode: it
+runs, and the operator skips it by saying so in the note.
+
 ## Recording a reply in the session
 
 When the operator answers in this session (an `ASK:` record, or a question

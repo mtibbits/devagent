@@ -197,7 +197,7 @@ devAgent/
 │   │   wbs-estimate.sh (#754; lib/wbs-estimate.py) — the step-7 copy onto the WBS leaf (§13.8), ...
 │   ├── analyze-static.sh    # wraps existing static_analysis_diff.py
 │   ├── analyze-sanitizers.sh
-│   ├── redraft.sh           # #929: improve's re-draft, --save, --saved, --adopt (§5.2)
+│   ├── redraft.sh           # #929: improve's re-draft, --save, --saved, --adopt; --save-replaced, --blob (§5.2)
 │   ├── review-wave.sh       # #669: review and redmr as one wave: mode, next, wait, pass, reopen (§5.2)
 │   └── checklist-{init,advance,mark,log,round,stuck,unstuck}.sh
 ├── templates/               # plugin-shipped default artifacts
@@ -1472,7 +1472,11 @@ previous run's head is still on the branch; `--retire <step>` moves an
 adopted, never-recorded report of the step's next run to
 `analysis/rejected/` when an at-once hold is answered with an abort, so the
 start after the rework dispatches a fresh run of the reworked code (a full run,
-or a re-check of the last recorded run when one is recorded). The loops' files carry `-run<N>`
+or a re-check of the last recorded run when one is recorded). `--save-replaced`
+and `--blob` (#1339) serve draft's question about an existing plan, whatever step
+is current: the first copies the plan to `analysis/<date>-imPlan-replaced.md` (or
+the first free `-replaced-2.md`, `-3`; a byte-identical copy is reused) and prints
+the path, the second prints `imPlan.md blob <hash>` and writes nothing. The loops' files carry `-run<N>`
 in their names (`improve-run<N>.md`, `imPlan-run<N>.md`, `review-run<N>.md`,
 `redmr-run<N>.md`); a legacy `-r<N>` file is ignored by all three loops,
 because nothing recorded a round for it and reading it as one would count a
@@ -1626,6 +1630,10 @@ these four lines in this order and spacing. An optional `Kind:` line comes
 first (the question STUCK's, #962; `checklist-stuck.sh --kind`, #972), and an
 optional body follows the header after exactly one blank line (the question
 STUCK's sections; `checklist-stuck.sh --body-file`, #972).
+`checklist-stuck.sh --unattended-only` (#1339) writes a STUCK only when
+`devagent_unattended` holds (§7.3); without the marker it writes nothing and exits 0.
+With it, a STUCK that is already there stays as it is, and a reason of several lines is
+written as one.
 `Last good:` is the nearest earlier `[x]` step as `<N> <name>`, or `(none)`
 when there is none. The walk goes down by step number and reads each number
 from the active revision block when it is there, else from its first row in the
@@ -2714,7 +2722,8 @@ The answer command (#964) refuses to run in a marked session, with or
 without `--in-session`; a grant (#965, §7.6) is written only by the answer
 command, so never in a marked session. The other readers: the watchdog
 watches only marked sessions (#932), and the leak gate's re-record command
-(#966, §9.1) refuses to run in one. Whether a line is written does not depend on the marker unless a
+(#966, §9.1) refuses to run in one, and `checklist-stuck.sh --unattended-only`
+(#1339, §5.3) writes a STUCK only in one. Whether a line is written does not depend on the marker unless a
 writer says so: the hold writes a `hold` line in an unattended session, and in
 an interactive one only when it falls back to holding (`--no-ask`, or an ask
 that could not be shown or got no answer); notify-only questions, capture
@@ -4367,6 +4376,21 @@ back to the hold with `--no-ask`. `/devagent:next` then exits
 `operator-question` until the operator's answer is recorded (the answer,
 below). The session-side rules
 are `skills/next/references/operator-questions.md`.
+
+**Every halt is an Ask or a Stop (#1339).** Each entry of a step's "Halt and
+ask if" section starts with one of two words. An Ask is a decision only the
+operator can make, with at least two options, and goes through `hold.sh`. A
+Stop is something missing or broken with nothing to choose: the step prints
+the repair and calls `checklist-stuck.sh --unattended-only` (§5.3), so that a
+session a launcher started leaves a STUCK and any other writes nothing. A
+script's failure is a Stop, and so is an ask that `hold.sh` refuses, except
+`step-done`. Before it asks, a step applies its earlier answers since the last
+`revise:` entry: an answer to the same condition on the same evidence stands,
+except `stop` and `retry`, which cover one stop or one attempt. A step does
+not ask to be skipped. The steps draft, prune, tighten, implement and quality
+follow this; #1340 converts the closeout steps, and `tests/halt-entries.bats`
+lists every file not converted yet. The calls and the evidence rule are in
+`skills/next/references/operator-questions.md`.
 
 **The helper's contract.** Callers branch on `hold.sh`'s exit, so it is fixed
 here. The grammar is five forms, the ones a `usage` refusal prints; anything

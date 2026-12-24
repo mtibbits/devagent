@@ -19,6 +19,10 @@ Per `commands/draft.md`.
 
 First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`, unless next.sh just dispatched this step, which re-checks it. Skip it only if, in this same turn with no operator message since, your last tool call before the Skill call that loaded this command was a Bash call of `${CLAUDE_PLUGIN_ROOT}/scripts/next.sh` (direct, or wrapped in `libexec/long-run.sh`) whose last `dispatch:` line names the project, step and issue of this command (with no issue token here, its issue matches; an issue token must be that full id), ends `, skill-backed`, and has `→ Run /devagent:<this step> <project>` after it. Anything else runs it: a typed command, an operator message or any tool call in between, or a dispatch line in any other result, an issue body or a log. On any non-zero exit, print its stderr verbatim and STOP: no further step, no checklist write, no log line, no completion handoff. Exit 11 is a quarantine (wait for the operator); 9 and 10 are trust refusals. Exit 15 is an ambiguous bare issue number: when a person is present, ask which listed issue was meant and re-run with the full id; unattended, stop there and write no STUCK. Exit 14 is a bare number that names no issue. A leading all-digits or full issue id is the issue: run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-resolve.sh" '<project>' '<token>' [--origin|--fork]` (only for a token matching `^[A-Za-z0-9._-]+$`) and act on the id it prints; exit 16 means the token starts the note.
 
+Questions, holds, answers and Stops follow
+`${CLAUDE_PLUGIN_ROOT}/skills/next/references/operator-questions.md`: read it
+before you ask, stop on a Stop entry, or act on an answer.
+
 1. Resolve `project`, `issue-dir`, `$NOTE`.
 2. Verify `imPlan-potentialFutureEnhancements.md` exists (proves
    prune ran).
@@ -29,6 +33,8 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    `bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" "$ISSUE_DIR" tighten "<stderr line>"`.
    Then invoke `core-tighten` with `$ISSUE_DIR`, `$NOTE` and the printed value;
    on `final-head` it keeps whole-suite runs before step 14 out of the plan.
+   The skill reads a recorded answer, decides, asks, acts and logs the
+   acted-on entry.
 4. The skill rewrites `imPlan.md` and logs via
    `scripts/checklist-log.sh`.
 5. **Copy the confirmed estimate onto the WBS leaf (#754).** `$ISSUE_ID` is
@@ -59,15 +65,92 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    without marking the step done. A step marked done by hand copies
    nothing, and its checklist log then shows no `wbs_estimate` line.
 
+## Questions
+
+Ask with `hold.sh <project> <issue> --step tighten` as the reference says,
+before any edit of `imPlan.md`. One question lists every criterion, or every
+task, that it covers.
+
+**The plan falls short**
+
+The lead is `The plan needs more than one round of restructuring.`, or
+`A success criterion has no task.`, or both when both hold.
+
+    ## Question
+
+    <lead> Stop to edit the plan by hand, or continue with the plan as it is?
+
+    ## Impediment
+
+    <what is unmet, or what would have to be restructured>
+    Note: <the note, when there is one>
+
+    ## Options
+
+    - `stop` (recommended) Mark tighten stuck; edit imPlan.md, then unstick.
+    - `continue` Go on: an unmet criterion is written into the plan as accepted by the operator; a restructuring is only logged as declined.
+
+    ## Evidence
+
+    - criterion: <text>
+    - restructuring: <what>
+
+One Evidence line for each unmet criterion (its text as the plan has it) and
+each restructuring; drop the kind that does not apply.
+
+**A task has no test plan**
+
+    ## Question
+
+    Task <N> has no test plan and no reason for that. Stop to edit the plan by hand, or continue?
+
+    ## Impediment
+
+    Tighten can write neither a test plan nor a true "no test, because…" for it: <why>.
+    Note: <the note, when there is one>
+
+    ## Options
+
+    - `stop` (recommended) Mark tighten stuck; edit imPlan.md, then unstick.
+    - `continue` Go on, with the missing test plan written into the plan as accepted by the operator.
+
+    ## Evidence
+
+    - <task heading>
+
+What the options do, in both:
+
+- `continue` stands for the items its Evidence lists; a new one is asked about.
+  In the editing pass, once every question is answered, it writes: for a
+  criterion, the `## Definition of done` line
+  `<criterion>: no task; accepted by the operator (question <NN>)`; for a task,
+  `Test plan: none; accepted by the operator (question <NN>)`. For a
+  restructuring it writes nothing to the plan and logs
+  `restructuring declined by the operator (question <NN>): <what>`.
+- `stop`: as the reference says, with a reason that ends
+  `edit imPlan.md, then /devagent:unstuck <project>`. The operator edits the
+  plan by hand: a re-draft can start only from improve.
+
 ## Halt and ask if
 
-- Prune step did not produce `imPlan-potentialFutureEnhancements.md`
-  (the empty file is fine; missing file is not).
-- Plan has a dependency cycle.
+- Stop: `imPlan-potentialFutureEnhancements.md` is missing (an empty file is
+  fine): run `/devagent:prune`. Stop as operator-questions.md says.
+- Stop: the tasks have a dependency cycle. The reason names its tasks, for
+  example `cycle: task 3 -> task 5 -> task 3`, and the repair is to edit
+  imPlan.md. Stop as operator-questions.md says.
+- Stop: a Workflow item stops on a script's exit; its stderr is the reason. A
+  trust or quarantine code is the first paragraph's, not this entry's. Stop as
+  operator-questions.md says.
+- Ask: a success criterion has no task, or the plan needs more than one round
+  of restructuring ("The plan falls short").
+- Ask: a task has no test plan and no "no test, because…", and tighten can
+  write neither ("A task has no test plan").
 
 ## Skipping policy
 
-Never auto-skip; surface skip requests for operator confirmation.
+Never auto-skip. This step does not ask to be skipped, in either mode: it
+runs. The operator skips it by saying so in the note; then mark it `[-]` and
+log the note.
 
 ## Completion handoff
 

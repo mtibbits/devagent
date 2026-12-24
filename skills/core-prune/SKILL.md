@@ -38,8 +38,17 @@ to other contributors; one issue → one minimal change.
 
 ## Checklist
 
-1. **Re-read the issue.** What is the *single* stated goal? Write it
-   verbatim at the top of the section you are about to modify.
+Decide before you edit: walk items 1 to 5 and mark, and edit nothing until
+every question is answered. The questions, their options and what each answer
+does are in `commands/prune.md`, `## Questions`; the calls are in
+`skills/next/references/operator-questions.md`. First run
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer-for-step.sh" <project> <issue> prune --blocking`.
+Exit 1 or 2 is a Stop (`## Halt and ask if`). A line is an answer to act on. A resumed
+run takes the note from its question's `Note:` line. Log the acted-on entry
+after the edit.
+
+1. **Re-read the issue.** What is the *single* stated goal? In the editing
+   pass, write it verbatim at the top of the section you modify.
 2. **Walk Tasks top-to-bottom.** For each, ask: "does this serve the
    single goal?" If no, mark for pruning. If "kind of, also serves a
    bigger refactor", prune — that bigger refactor is its own issue.
@@ -50,10 +59,12 @@ to other contributors; one issue → one minimal change.
    explaining the dismissal reasoning.
 4. **Walk Scope evaluation > Out of scope.** Anything substantive
    gets a stub in the enhancements file so it's discoverable later.
-5. **Re-count tasks.** If the plan now has zero tasks, halt — the
-   prune over-pruned.
+5. **Settle the questions, then re-count tasks.** Ask about an item that the
+   note keeps and that you marked, then count what would be left. With zero
+   tasks left, ask "No task left": the prune over-pruned.
 6. **Write the enhancements file** with the structure below; each
-   migrated item gets its own `## Source: <where it came from>` block.
+   migrated item gets its own `## Source: <where it came from>` block. When the
+   file already has entries, append, don't overwrite.
 
 ## Enhancements file format
 
@@ -76,18 +87,20 @@ its own issue later via /devagent:reap.
 
 ## Halt and ask if
 
-- After pruning, fewer than 1 task remains.
-- Operator's `$NOTE` says "keep X" but X is clearly off-scope —
-  surface the conflict rather than silently keeping or pruning.
-- Enhancements file already exists with conflicting entries — append,
-  don't overwrite.
+- Stop: an item stops on a script's exit; its stderr is the reason. Stop as
+  operator-questions.md says.
+- Ask: the note says "keep X" but X is clearly off-scope ("The note keeps an
+  off-scope item", `commands/prune.md`). Never keep or prune it silently.
+- Ask: no task is left after pruning ("No task left", `commands/prune.md`).
 
 ## Skipping policy
 
-Never auto-skip a plan of two or more tasks. If such a plan is already
-minimal (verified by re-reading and confirming every task is
-load-bearing), surface "nothing to prune; mark step `[-]` skipped?" for
-operator confirmation.
+Never auto-skip a plan of two or more tasks. This step does not ask to be
+skipped, in either mode: it runs. The operator skips it by saying so in the
+note; then mark it `[-]` and log the note. A skip by the note also creates an
+empty `imPlan-potentialFutureEnhancements.md` when it is absent, because
+tighten requires the file. A plan that is already minimal is a prune that moves
+nothing: log it with P = 0 and mark it `[x]`.
 
 Exception: when the plan has exactly one task, every triage section has no
 `[defer]` item, the Scope evaluation's Out of scope has nothing
@@ -100,7 +113,7 @@ line) and report that the step is skipped: the command marks it `[-]`.
 A one-task plan that does carry a `[defer]` item or a substantive
 Out-of-scope item is not skipped: prune it like any other plan, and the
 step is marked `[x]`. With a non-empty `$NOTE`, a one-task plan is not
-skipped either: ask, as for a larger plan.
+skipped either: prune runs, as for a larger plan.
 
 ## Logging
 
