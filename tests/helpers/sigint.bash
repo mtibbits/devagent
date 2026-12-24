@@ -2,6 +2,9 @@
 # process group once <marker> exists, and set INT_RC (negative: died of that signal) and
 # INT_ERR (its stderr). Python, because a bash background job starts with SIGINT ignored.
 # Needs DEVAGENT_TMP (#1064).
+# #338: every loaded setup layer sources the hermetic-env guard (pins / git config / TZ / locale).
+. "$(dirname "${BASH_SOURCE[0]}")/../lib/hermetic-env.bash"
+
 _sigint_run() {
     INT_RC="$(python3 - "$1" "$DEVAGENT_TMP/int.err" "${@:2}" <<'PY'
 import os, signal, subprocess, sys, time
