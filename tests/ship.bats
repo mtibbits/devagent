@@ -1183,3 +1183,108 @@ EOF
     devagent_refute_logged "gh pr create"
     _no_mr_url
 }
+
+# A child stacked on feat/parent (the #34 topology), with gh answering `api` and
+# `pr list` for a live parent. HANG_READS=1 makes both of those reads hang.
+_stacked_fixture() {
+    local parent_tip
+    _install_real_git_except_push_stub
+    cat > "$DEVAGENT_STUB_BIN/gh" <<EOF
+#!/usr/bin/env bash
+echo "gh \$*" >> "$DEVAGENT_STUB_LOG"
+case "\$1 \${2:-}" in
+    "api "*)     [ -z "\${HANG_READS:-}" ] || exec sleep 600 ;;
+    "pr list")   [ -z "\${HANG_READS:-}" ] || exec sleep 600; echo 0 ;;
+    "pr create") printf '%s' "https://github.com/acme/testproj/pull/77" ;;
+esac
+EOF
+    chmod +x "$DEVAGENT_STUB_BIN/gh"
+    git -C "$SOURCE_DIR" checkout -q main
+    git -C "$SOURCE_DIR" checkout -q -b feat/parent
+    git -C "$SOURCE_DIR" commit -q --allow-empty -m parent
+    parent_tip="$(git -C "$SOURCE_DIR" rev-parse HEAD)"
+    git -C "$SOURCE_DIR" checkout -q -b feat/child
+    git -C "$SOURCE_DIR" commit -q --allow-empty -m child
+    devagent_state_set "$(_state_file)" branch feat/child
+    devagent_state_set "$(_state_file)" baseline_sha "$parent_tip"
+}
+
+@test "#1064 a hung create-mr stops ship, says the PR may exist and how to check; the printed remedy works" {
+    _hang_stub gh create
+    export DEVAGENT_SHIP_CREATE_SECS=2
+    _guarded_ship
+    [ "$status" -eq 1 ]
+    [ "$ELAPSED" -lt 15 ]
+    [[ "$stderr" == *"create-mr timed out after 2s (DEVAGENT_SHIP_CREATE_SECS); the PR may have been created"* ]]
+    [[ "$stderr" == *"gh pr list --repo acme/testproj --head feat/1-x)"* ]]
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 18 ' ' ship
+    _no_mr_url
+
+    # The remedy it prints for "no open PR": re-run ship.
+    devagent_stub gh "https://github.com/acme/testproj/pull/77"
+    _guarded_ship
+    [ "$status" -eq 0 ]
+    grep -q '^mr_url *= *"https://github.com/acme/testproj/pull/77"' "$(_state_file)"
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 18 x ship
+}
+
+@test "#1064 a create-mr that fails on its own keeps its exit code and its stderr" {
+    cat > "$DEVAGENT_STUB_BIN/gh" <<'EOF'
+#!/usr/bin/env bash
+echo boom >&2
+exit 4
+EOF
+    chmod +x "$DEVAGENT_STUB_BIN/gh"
+    _guarded_ship
+    [ "$status" -eq 4 ]
+    [[ "$stderr" == *boom* ]]
+    [[ "$stderr" != *"may have been created"* ]]
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 18 ' ' ship
+    _no_mr_url
+}
+
+@test "#1064 hung stacked-parent reads keep the parent base and name the timeout" {
+    _stacked_fixture
+    export HANG_READS=1 DEVAGENT_SHIP_READ_SECS=1
+    _guarded_ship
+    [ "$status" -eq 0 ]
+    [ "$ELAPSED" -lt 15 ]
+    [ "$(grep -c "branch-exists for stacked parent 'feat/parent' on acme/testproj timed out after 1s" <<<"$stderr")" -eq 1 ]
+    [ "$(grep -c "merged-pr-head for stacked parent 'feat/parent' on acme/testproj timed out after 1s" <<<"$stderr")" -eq 1 ]
+    grep -qE "gh pr create .* --base feat/parent( |$)" "$DEVAGENT_STUB_LOG"
+}
+
+@test "#1064 Ctrl-C during create-mr says the PR may exist" {
+    cat > "$DEVAGENT_STUB_BIN/gh" <<EOF
+#!/usr/bin/env bash
+: > "$DEVAGENT_TMP/creating"
+sleep 2
+printf '%s' "https://github.com/acme/testproj/pull/77"
+EOF
+    chmod +x "$DEVAGENT_STUB_BIN/gh"
+    _sigint_ship "$DEVAGENT_TMP/creating"
+    [ "$INT_RC" = 130 ]
+    [[ "$INT_ERR" == *"interrupted before the PR was recorded; the PR may have been created"* ]]
+    [[ "$INT_ERR" == *"gh pr list --repo acme/testproj --head feat/1-x)"* ]]
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 18 ' ' ship
+    _no_mr_url
+}
+
+@test "#1064 ship's default bounds are 20, 420 and 120 s" {
+    local real
+    _stacked_fixture
+    real="$(command -v timeout)"
+    cat > "$DEVAGENT_STUB_BIN/timeout" <<EOF
+#!/usr/bin/env bash
+echo "timeout \$*" >> "$DEVAGENT_STUB_LOG"
+exec "$real" "\$@"
+EOF
+    chmod +x "$DEVAGENT_STUB_BIN/timeout"
+    run "$DEVAGENT_ROOT/scripts/ship.sh" "$TEST_PROJECT" Issue-1
+    echo "$output"; cat "$DEVAGENT_STUB_LOG"
+    [ "$status" -eq 0 ]
+    grep -qE '^timeout -k 5 20 [^ ]+ branch-exists ' "$DEVAGENT_STUB_LOG"
+    grep -qE '^timeout -k 5 20 [^ ]+ merged-pr-head ' "$DEVAGENT_STUB_LOG"
+    grep -qE '^timeout -k 5 420 [^ ]+ push-branch ' "$DEVAGENT_STUB_LOG"
+    grep -qE '^timeout -k 5 120 [^ ]+ create-mr ' "$DEVAGENT_STUB_LOG"
+}
