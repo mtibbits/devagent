@@ -50,5 +50,8 @@ devagent's own half of the record (scripts/lib/heartbeat.sh):
                                                             wrapper has read it
 
 family.sh     a run that leaves processes behind (#973; Linux). See its header.
+leftover.bats.txt, killed-wrapper.bats.txt
+              tests that leave processes behind, copied to a .bats file and run
+              by real bats under the wrapper; .txt keeps the suite off them
 
 Progress is each file's mtime; the tests set it with `touch -d @<epoch>`.

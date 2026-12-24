@@ -471,6 +471,37 @@ os.execvp(sys.argv[1], sys.argv[1:])'
   no_entry
 }
 
+# ---------------------------------------------------------------- Real bats, wrapped
+
+# wrapped_bats <fixture> — real bats on tests/fixtures/watchdog/<fixture>.bats.txt
+# under the wrapper, without this test's own BATS_* (scripts/born-red.sh has why).
+wrapped_bats() {
+  local v
+  local -a scrub=()
+  cp "$PLUGIN_ROOT/tests/fixtures/watchdog/$1.bats.txt" "$TMP/$1.bats"
+  while IFS= read -r v; do scrub+=(-u "$v"); done < <(compgen -e | grep '^BATS_')
+  run --separate-stderr catt "FAMILY=$FAMILY" "FAMILY_DIR=$F" "LONG_RUN=$L" \
+    bash "$L" --merge -- env "${scrub[@]}" bats --tap "$TMP/$1.bats"
+}
+
+@test "wrapped bats: a test's plain background process is ended by the outer run's normal exit" {
+  wrapped_bats leftover
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  [ "${lines[1]}" = "ok 1 leaves a process behind" ]
+  ended leaf
+  noted 'left behind: ended pid=[0-9]+ comm=sleep'
+  no_entry
+}
+
+@test "wrapped bats: a test whose own wrapper, with its own DA_HOME, is killed leaves a process that the outer run's normal exit ends" {
+  wrapped_bats killed-wrapper
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  [ "${lines[1]}" = "ok 1 kills its own wrapper" ]
+  ended run child
+  noted 'left behind: ended pid=[0-9]+ comm=sleep'
+  no_entry
+}
+
 # ---------------------------------------------------------------- The helper
 
 @test "helper: a TERM, and an INT, before the helper is ready still ends the run" {
