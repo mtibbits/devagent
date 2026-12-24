@@ -314,7 +314,7 @@ lr_prune() {
       if runs_any "$root/$top"; then held+=("$root/$top"); else dead_dirs+=("$root/$top"); fi
     done
   fi
-  if (( ${#held[@]} && python )) && runs_linux; then
+  if (( ${#held[@]} && python )) && runs_host; then
     while IFS= read -r line; do
       [[ ! "$line" =~ ^[0-9]+$ ]] || dead_dirs+=("${held[line]}")
     done < <(runs_sweep prunable "${held[@]}" 2>/dev/null)

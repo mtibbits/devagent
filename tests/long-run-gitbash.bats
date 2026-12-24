@@ -352,3 +352,25 @@ held_gone() { [ "$(creation "$HELD")" = None ]; }
   run --separate-stderr unatt --merge -- true
   [ ! -e "$kept" ]
 }
+
+@test "prune: a 15-day-old directory with a Git Bash entry stays while its command process lives, goes once it does not, and the stub is never called" {
+  local d="$WD/$OLD" pid
+  distro Ubuntu survived
+  native_python
+  "$PY" -c "$SHOW_PID" "$GO" > "$TMP/out" 2>&1 3>&- < /dev/null &
+  BG_PIDS+=("$!")
+  wait_for test -s "$TMP/out"
+  pid="$(tr -d '\r' < "$TMP/out")"
+  mkdir -p "$d"
+  printf 'v1\nsession=%s\nproject=volk\nissue=Issue-7\nrun=1700000000-1\ntoken=1700000000-1-0123456789ab\nhost=gitbash\nwsl=present\nwrapper_pid=999999\nwrapper_start=1\ncmd=x\n' \
+    "$OLD" > "$d/run.1700000000-1"
+  printf '%s %s\n' "$pid" "$(creation "$pid")" > "$d/proc.1700000000-1"
+  touch -d '15 days ago' "$d"/* "$d"
+  bash "$L" --merge -- true
+  [ -e "$d/run.1700000000-1" ]
+  : > "$GO"
+  wait "${BG_PIDS[0]}"
+  bash "$L" --merge -- true
+  [ ! -e "$d" ]
+  [ ! -e "$STUB/calls.log" ]
+}

@@ -681,7 +681,7 @@ def verb_prunable(args: list, _opts: dict) -> int:
     found = Scanner(tokens).scan()[0] if tokens else {}
     for index, entries in enumerate(owned):
         if not any(e.wrapper_live() or e.process_live() or found.get(e.token) for e in entries):
-            print(index)
+            emit(index)
     return 0
 
 
