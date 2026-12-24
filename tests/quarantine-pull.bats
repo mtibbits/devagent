@@ -42,7 +42,7 @@ _guard() {
     echo PROCEED'
 }
 
-@test "pull AC1: pre-work → only QUARANTINE on disk, rc 6, state sha unchanged, stub call log exactly: whoami, state-exists, events, issue-fields, events, events, comment-records, transition, events" {
+@test "pull AC1: pre-work → only QUARANTINE on disk, rc 6, state sha unchanged, stub call log exactly: whoami, events, state-exists, events, issue-fields, events, events, comment-records, transition, events" {
   qf_policy separate 'test_seams = true'
   local st
   st="$(_sha "$STATE")"
@@ -50,7 +50,7 @@ _guard() {
   [ "$status" -eq 6 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
   [ "$(ls -A "$DEVDOC/Issue-9")" = QUARANTINE ]
   [ "$(_sha "$STATE")" = "$st" ]
-  [ "$(_seq)" = "whoami state-exists events issue-fields events events comment-records transition events " ]
+  [ "$(_seq)" = "whoami events state-exists events issue-fields events events comment-records transition events " ]
   [ "$(sed -n 2,4p "$DEVDOC/Issue-9/QUARANTINE")" = "key github:github.com/acme/widgets#9
 reason operator
 event 2026-11-02T10:00:00Z 1" ]
@@ -227,6 +227,7 @@ event 2026-11-02T10:00:00Z 1" ]
 
 @test "pull: re-entry end to end — held: guard rc 11; approver removes the label; pull rc 0 (release branch); guard proceeds" {
   qf_policy separate 'test_seams = true'
+  : > "$QB_DIR/events.for-7.tsv"   # the records below are Issue-9's alone (#1280)
   DEVAGENT_TEST_QUARANTINE=operator run --separate-stderr "$PULL" wid origin 9
   [ "$status" -eq 6 ]
   run --separate-stderr "$PULL" wid origin 9
@@ -256,4 +257,99 @@ event 2026-11-02T10:00:00Z 1" ]
   DEVAGENT_TEST_QUARANTINE=bogus run --separate-stderr "$PULL" wid origin 9
   [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
   [ ! -e "$DEVDOC/Issue-9/QUARANTINE" ]
+}
+
+# #1280: pull checks the active issue it would displace before the ticket.
+
+# _get <key>: a state value; _absent <key>: exactly "no such key", not a broken read.
+_get() { python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" get "$STATE" "$1"; }
+_absent() {
+  local rc=0
+  _get "$1" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || { echo "$1: get rc=$rc, want 1 (absent)" >&2; return 1; }
+}
+
+# _rec <num> <time> <seq> <actor> <kind>: one quarantine-label record that the
+# stub serves for issue <num> alone.
+_rec() {
+  printf '%s\t%s\t%s\tuser\t%s\tLA_x %s\n' "$2" "$3" "$4" "$5" "$QF_LABEL" >> "$QB_DIR/events.for-$1.tsv"
+}
+
+@test "pull: after an in-scope refusal the same pull goes on, and the held issue's release restores its context (#1280)" {
+  qf_policy separate
+  _rec 7 2026-11-02T10:00:00Z 5 2002 labeled
+  run --separate-stderr "$PULL" wid origin 9
+  [ "$status" -eq 11 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  run --separate-stderr "$PULL" wid origin 9
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [[ "$stderr" != *"return to it with"* ]]
+  [ "$(_get active_issue)" = Issue-9 ]
+  _absent parked.Issue-7
+  _absent displaced.Issue-7
+  [ "$(_get context.Issue-7.branch)" = feat/7-widgets ]
+  _rec 7 2026-11-02T11:00:00Z 9 2002 unlabeled
+  run --separate-stderr "$PULL" wid origin 7
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$(_get branch)" = feat/7-widgets ]
+  [ ! -e "$DEVDOC/Issue-7/QUARANTINE" ]
+}
+
+@test "pull: a ticket's own in-work release survives the check of the active issue (#1280)" {
+  qf_policy separate
+  : > "$QB_DIR/events.for-7.tsv"
+  _rec 9 2026-11-02T10:00:00Z 5 1001 labeled
+  _rec 9 2026-11-02T11:00:00Z 9 2002 unlabeled
+  _mark "$DEVDOC/Issue-9" 2026-11-02T10:00:00Z 5
+  cp "$DEVDOC/Issue-8/checklist.md" "$DEVDOC/Issue-9/checklist.md"
+  printf '\n[context.Issue-9]\nbranch = "feat/9-gadgets"\n' >> "$STATE"
+  run --separate-stderr "$PULL" wid origin 9
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$(_get active_issue)" = Issue-9 ]
+  [ "$(_get branch)" = feat/9-gadgets ]
+  [ ! -e "$DEVDOC/Issue-9/QUARANTINE" ]
+  [ "$(_get displaced.Issue-7)" = true ]
+}
+
+@test "pull: a released quarantine on the active issue itself is pulled back in (#1280)" {
+  qf_policy separate
+  _rec 7 2026-11-02T10:00:00Z 5 1001 labeled
+  _rec 7 2026-11-02T11:00:00Z 9 2002 unlabeled
+  _mark "$DEVDOC/Issue-7" 2026-11-02T10:00:00Z 5
+  run --separate-stderr "$PULL" wid origin 7
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ ! -e "$DEVDOC/Issue-7/QUARANTINE" ]
+  [ "$(_get branch)" = feat/7-widgets ]
+}
+
+@test "pull: a pinned session is not refused for the issue it does not displace (#1280)" {
+  _mark "$DEVDOC/Issue-7" 2026-11-02T10:00:00Z 5
+  DEVAGENT_ACTIVE_ISSUE=Issue-7 run --separate-stderr "$PULL" wid origin 9
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$(_get active_issue)" = Issue-7 ]
+  _absent parked.Issue-7
+}
+
+@test "pull: an active issue that cannot be read asks for a retry and writes nothing; a pinned pull goes on (#1280)" {
+  qf_policy separate
+  echo 1 > "$QB_DIR/events.for-7.rc"
+  local st i
+  st="$(_sha "$STATE")"
+  for i in 1 2; do
+    run --separate-stderr "$PULL" wid origin 9
+    [ "$status" -eq 10 ] || { echo "run $i: rc=$status err=$stderr" >&2; return 1; }
+    [[ "$stderr" == *"acme/widgets#7"* ]]
+  done
+  [ ! -e "$DEVDOC/Issue-9" ]
+  [ "$(_sha "$STATE")" = "$st" ]
+  DEVAGENT_ACTIVE_ISSUE=Issue-9 run --separate-stderr "$PULL" wid origin 9
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$(_get active_issue)" = Issue-7 ]
+}
+
+@test "pull: when the active issue and the ticket are both held, the refusal names the active issue (#1280)" {
+  _mark "$DEVDOC/Issue-7" 2026-11-02T10:00:00Z 5
+  _mark "$DEVDOC/Issue-9" 2026-11-02T10:00:00Z 5
+  run --separate-stderr "$PULL" wid origin 9
+  [ "$status" -eq 11 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [[ "$stderr" == "QUARANTINED: github:github.com/acme/widgets#7 is held"* ]]
 }

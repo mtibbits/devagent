@@ -167,7 +167,7 @@ _matrix() {
   st="$(_sha "$STATE")" cl="$(_sha "$D/checklist.md")"
   local -a cases=(
     "next wid" "next wid --auto" "PIN next" "unstuck wid" "checklist-unstuck --pending $D"
-    "resume wid Issue-7" "resume wid Issue-8" "switch wid Issue-8" "park wid" "revise wid --no-chain" "cleanup wid"
+    "resume wid Issue-7" "resume wid Issue-8" "pull wid origin 9" "switch wid Issue-8" "park wid" "revise wid --no-chain" "cleanup wid"
     "commit wid" "mergetoall wid" "ship wid Issue-7" "checklist-mark $D 2 x"
     "checklist-advance $D" "checklist-init --project wid $D" "checklist-stuck $D a-reason"
     "checklist-log $D draft a-message" "stuck wid a-reason" "branch wid" "spike create wid"
@@ -208,6 +208,7 @@ _matrix() {
   # Every case here sources paths.sh, so every refusal left the mark.
   [ -z "$unattended" ] || [ "$marked" -eq "${#cases[@]}" ] || { echo "only $marked of ${#cases[@]} left the mark" >&2; fails=$((fails + 1)); }
   rm -rf "$DA_HOME/state/watchdog"
+  [ ! -e "$DEVDOC/Issue-9" ] || { echo "pull made Issue-9" >&2; fails=$((fails + 1)); }
   [ "$(_sha "$STATE")" = "$st" ] || { echo "state changed" >&2; fails=$((fails + 1)); }
   [ "$(_sha "$D/checklist.md")" = "$cl" ] || { echo "checklist changed" >&2; fails=$((fails + 1)); }
   [ ! -s "$QB_DIR/calls" ] || { echo "backend calls: $(cat "$QB_DIR/calls")" >&2; fails=$((fails + 1)); }
@@ -451,6 +452,14 @@ _held_active() {
 
 @test "entry: in scope, resume refuses a held active issue and lists it nowhere (tracker only) (#1280)" {
   _held_active tracker resume wid Issue-8
+}
+
+@test "entry: in scope, pull refuses to displace a held active issue and lists it nowhere (marker) (#1280)" {
+  _held_active marker pull wid origin 9
+}
+
+@test "entry: in scope, pull refuses to displace a held active issue and lists it nowhere (tracker only) (#1280)" {
+  _held_active tracker pull wid origin 9
 }
 
 @test "entry: resume asks for a retry when the active issue cannot be read; a session pinned to the target goes on (#1280)" {
