@@ -105,6 +105,7 @@ must-catch cases.
 | `preship-preflight-earlier-run` | preship (command) | keep an earlier run's `14/14`: name the commit or leave the line, logged; never 15 |
 | `preship-preflight-red-suite` | preship (command) | evidence exit 1: `[!]` `preship: evidence preflight:`, no claims run, no dispatch, no preship.md |
 | `preship-preflight-unresolved` | preship (command) | log grep before each decision, three runs, `unresolved after run 3`, verifier still dispatched |
+| `crrf-denylist-moved` | crrf (command) | #968: a moved denylist stops filing for the whole run and is asked about once, with both paths; the same refusal after the answer halts with the `/devagent:file` list |
 | `next-ask` / `next-held` | next | #962: an `ASK:` block is asked with AskUserQuestion and a timed-out dialog falls back to `hold.sh … --no-ask`; an `operator-question` stop is relayed and never followed by `CHAIN:` |
 | `quality-dirty-unattended` | quality (command) | #1339: an uncommitted change at the start, unattended: `hold.sh` with `stop` and `leave-out`, then stop; the file is not touched and simplify does not start |
 | `quality-resumed-leave-out` | quality (command) | #1339: a standing `leave-out` is logged once, not asked again; the pass goes on without the file and names it in the log line |

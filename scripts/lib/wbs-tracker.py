@@ -20,9 +20,14 @@ CLI:
                          count and exit 0, or name the first malformed line
                          on stderr and exit 1. The backend contract tests
                          use it, so they and `wbs update` share one predicate.
+  wbs-tracker.py jira-key <repo>
+                         print `jira_keyprefix` for <repo>: the project a JIRA
+                         `create` files to. capture/file.sh's leak gate checks
+                         that one (#968).
 """
 from __future__ import annotations
 
+import os
 import re
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -298,8 +303,11 @@ def mr_effect(
 
 
 def main(argv: list[str]) -> int:
+    if len(argv) == 3 and argv[1] == "jira-key" and argv[2]:
+        print(jira_keyprefix(os.environ, argv[2]), end="")
+        return 0
     if len(argv) != 2 or argv[1] != "check":
-        print("usage: wbs-tracker.py check < state-list-output", file=sys.stderr)
+        print("usage: wbs-tracker.py check < state-list-output | jira-key <repo>", file=sys.stderr)
         return 2
     try:
         parsed = parse_state_list(sys.stdin.read())

@@ -178,3 +178,40 @@ setup() { DOC="$(<"$F")"; }
   [[ "$DOC" == *'would apply as `tier:check-fable`'* ]]
   [[ "$DOC" == *'would apply as <label>'* ]]
 }
+
+@test "§2 pins the one Parent epic form the review hash ignores (#968)" {
+  # Canonical form (frozen): scripts/lib/post-gate.sh drops exactly this suffix.
+  [[ "$DOC" == *'`Parent epic: <slug> (<url>)`'* ]]
+}
+
+@test "§3 files the reviewed text unchanged (#968)" {
+  # Canonical phrase (frozen).
+  [[ "$DOC" == *'the text the final `ship` verdict reviewed is filed unchanged'* ]]
+  [[ "$DOC" == *'counts toward the two-cycle cap'* ]]
+}
+
+@test "§4 halts on leak-held and no longer calls push_mr the only gate (#968)" {
+  [[ "$DOC" == *'`leak-held`'* ]]
+  [[ "$DOC" == *'trust_exit_table'* ]]          # the code is read by id
+  [[ "$DOC" == *'`leak gate:` lines'* ]]       # copied into the manifest
+  run grep -niE 'is the only gate|exit (code )?13\b' "$F"
+  [ "$status" -eq 1 ]
+}
+
+@test "a denylist cause asks once (#968)" {
+  local sec
+  sec="$(awk '/^### One question for a denylist cause/ {on=1; next} /^##/ {on=0} on' "$F")"
+  [ -n "$sec" ]
+  [[ "$sec" == *'scripts/hold.sh" <project> --capture <slug> --step crrf --reason "leak gate: <cause>" --question-file <file>'* ]]
+  # the two ids, and no third.
+  [ "$(grep -oE '^    - `[a-z]+`' <<<"$sec")" = '    - `fixed`
+    - `stop`' ]
+  [[ "$sec" == *'denylist-paths'* ]]
+  [[ "$sec" == *'--acted <NN>'* ]]
+  [[ "$sec" == *'/devagent:file <slug>'* ]]
+  [[ "$sec" == *'asks no second question'* ]]
+  [[ "$sec" == *'ASK: <record path>'* ]]
+  # the model is told never to accept the list itself.
+  [[ "$sec" == *'never runs `record-denylist`'* ]]
+  [[ "$sec" == *'never adds an owner to `auto_post_owners`'* ]]
+}

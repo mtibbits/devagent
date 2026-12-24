@@ -2,6 +2,7 @@
 load 'helpers/common'
 load 'helpers/devdoc-repo'
 load 'helpers/devdoc-sync'
+load 'lib/file-gate-fixture'
 . "${BATS_TEST_DIRNAME}/lib/printed-command.bash"
 
 setup() {
@@ -860,6 +861,9 @@ _age15() { find "$@" -exec touch -d '15 days ago' {} +; }
     chmod +x "$DEVAGENT_ISSUE_BACKEND_DIR/github.sh"
     mkdir -p "$DEVDOC_DIR/Captures/c-filed" "$DEVDOC_DIR/Captures/c-old"
     printf '# A filed capture\n' > "$DEVDOC_DIR/Captures/c-filed/draft.md"
+    fg_setup
+    fg_ready "$TEST_PROJECT" github acme/testproj
+    fg_stamp c-filed "$DEVDOC_DIR"
     DEVAGENT_DEVDOC_DIR="$DEVDOC_DIR" DEVAGENT_PERMISSION_PUSH_MR=true \
         run "$DEVAGENT_ROOT/scripts/capture/file.sh" --slug c-filed --target origin
     [ "$status" -eq 0 ]

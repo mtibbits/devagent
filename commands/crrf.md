@@ -70,7 +70,9 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/capture/capture.sh" --type issue --subtype <
 - Add a `Parent epic: <epic-slug>` line to the promoted child's `draft.md`.
   Append the epic's tracker URL to that line only **after** the epic's
   `filed.toml` exists — an issue number is provisional until the tracker
-  write succeeds, so never bake a URL you have not been handed.
+  write succeeds, so never bake a URL you have not been handed. Write it as
+  `Parent epic: <slug> (<url>)`, the only form the review's hash ignores: any
+  other spelling makes the child's review stale, and the leak gate refuses it.
 - Leave `children/NN-*.md` in place as the binning record (the manifest
   states their disposition — see the Manifest section).
 - Run the propose step (`skills/capture/SKILL.md`, *Propose model tiers*) on
@@ -102,12 +104,19 @@ from context.
   challenges the capture's premise — a duplicate of an existing issue, a
   fundamentally unsound capture, or a `Verdict: split` the topic hint does
   not resolve — or when Blocking findings survive the second revise cycle.
+- After the last run, the text the final `ship` verdict reviewed is filed unchanged:
+  leave its Nits and Recommended findings unapplied and list them in the
+  manifest. `redissue` stamps `redteam.md` with a hash of the draft it read,
+  and `file.sh` refuses any other text. An edit after that verdict (the epic's
+  URL aside) needs another `redissue` run, which counts toward the two-cycle cap.
 
 ## 4. File
 
 Config outranks conversation. crrf MUST NOT pass `--yes` to `file.sh`; the
-`[project.<name>.permissions].push_mr` gate is the only gate, and this
-command supersedes only the conversational "may I file?" round-trip.
+`[project.<name>.permissions].push_mr` gate is the only permission gate, and this
+command supersedes only the conversational "may I file?" round-trip. On top of
+it `file.sh` runs a content gate, the leak gate (`commands/file.md`): an open
+permission gate does not open that one, and nor does this command.
 
 `<target>` is the default target `commands/file.md` documents: the project's
 `default_issue_source`, else its only configured issue source, else `origin`
@@ -121,12 +130,18 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/capture/file.sh" --slug <slug> --target <tar
 not retry, and report the draft as ready-to-file (gate-closed) in the
 manifest — noting that `file.sh` runs its post-gate validations (H1 title,
 repo config) only after the gate, so a gate-closed draft has not yet passed
-them. `file.sh` validates `tiers.toml` BEFORE the gate, so a gate-closed
+them. Nor has it passed the leak gate: copy the plan's `leak gate:` lines into
+that capture's Outcome cell. `file.sh` validates `tiers.toml` BEFORE the gate, so a gate-closed
 draft has passed that check; an invalid one exits 3. After filing it prints
 one `file.sh: tier …` line per proposed class on stderr; the manifest copies
 them. Exit 9 (a trust policy refused — the host, identity or `--yes`, #713)
 and exit 10 (a trust check could not run) halt the same way: stop, do not
-retry, and report the refusal line verbatim. Exit 3 (draft or state problem)
+retry, and report the refusal line verbatim. The `leak-held` exit (its code is
+that id's row of `trust_exit_table`, `scripts/lib/refusals.sh`; stderr says
+`file.sh: leak-held:`) halts that capture the same way: do not retry, and copy
+its causes and remedies into the manifest. A `review-*` cause may be cleared by
+another `redissue` run while the cap allows one; any `denylist-*` cause stops
+all filing (below). Exit 3 (draft or state problem)
 and exit 2 (usage) are errors, not gate closures — report them as such.
 A `devdoc commit … skipped` warning on stderr (#1055) is copied into that
 capture's Outcome cell; the filing still counts as filed.
@@ -139,6 +154,51 @@ its epic; in that case the filed tracker body's linkage remains slug-only
 permanently — `file.sh` has no update verb, so the later URL append lands in
 the local `draft.md` only. State the linkage as slug-or-URL accordingly in
 the manifest.
+
+### One question for a denylist cause
+
+A `denylist-*` cause (`denylist-missing-unrecorded`, `denylist-missing`,
+`denylist-empty`, `denylist-moved`) is a fact about this machine, so it would
+refuse every capture of the run. On the first one, stop filing for the whole
+run and ask once, about that first refused capture:
+
+    bash "${CLAUDE_PLUGIN_ROOT}/scripts/hold.sh" <project> --capture <slug> --step crrf --reason "leak gate: <cause>" --question-file <file>
+
+Write the question file in the shape
+`skills/next/references/operator-questions.md` gives. `## Impediment` names the
+cause and its remedy as `file.sh` printed them, and `## Options` holds
+exactly these two:
+
+    - `fixed` (recommended) I restored, created or accepted the denylist; file again.
+    - `stop` File nothing more in this run.
+
+For `denylist-moved`, run
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/lib/post-gate.sh" denylist-paths` first and
+put both paths it prints, the recorded one and the current one, in
+`## Impediment`; when it exits non-zero, say there that the paths could not be
+read. A path may be shown; an entry of the list never is. crrf never edits the
+denylist, never runs `record-denylist` and
+never adds an owner to `auto_post_owners`: accepting a list or a tracker is the
+operator's.
+
+- Exit 3: ask it in the session with AskUserQuestion, whose own text carries the
+  cause and, for `denylist-moved`, both paths. Record the reply with
+  `bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer.sh" <project> --capture <slug> <NN> <option-id> --in-session`,
+  then
+  `bash "${CLAUDE_PLUGIN_ROOT}/scripts/answer-for-step.sh" <project> --capture <slug> --acted <NN>`.
+  On `fixed`, file that first capture again, then go on with the rest. If a
+  denylist cause still stands, crrf asks no second question: it halts. On
+  `stop` it halts. A subagent does not ask: it hands back
+  `ASK: <record path>`. An ask that cannot be shown or gets no answer takes the
+  `--no-ask` call of the same reference, then halts.
+- Exit 0: the capture is held for the operator. Halt.
+- Any other exit: report its stderr and halt.
+
+When it halts, the manifest is followed by one `/devagent:file <slug>` line for
+every unfiled capture, the epic first, for the operator to run once the denylist
+is right. Say that the first refused capture's question, when it is held, is
+answered before that capture files. A child filed before its epic keeps
+slug-only linkage, as above.
 
 ## 5. Manifest
 
@@ -175,7 +235,8 @@ plus `DEVAGENT_PERMISSION_PUSH_MR` for filing (see `commands/file.md`).
 ## Non-goals
 
 - Redefines no verb: `scaffold`, `redissue` and `file.sh` behave as their own
-  docs say (since #1101 those include the tier proposal), and the
+  docs say (since #1101 those include the tier proposal, and since #968 the
+  review stamp and the leak gate), and the
   `capture.sh` flags this loop uses (`--body-file`, `--on-collision suffix`)
   are optional additions from #597 that leave every other caller unchanged.
 - Adds no permission model.

@@ -18,7 +18,7 @@ setup() {
 
 # The gate suites. Each calls pg_setup in setup(); a file joins this list in the
 # task that creates it.
-PG_SUITES=(post-gate.bats post-gate-names.bats post-gate-modes.bats issue-github-post.bats)
+PG_SUITES=(post-gate.bats post-gate-names.bats post-gate-modes.bats issue-github-post.bats stamp-review.bats)
 
 # _usage <args…>: the call is a usage fault: exit 2, nothing on stdout, and no
 # `post-gate:` line.
@@ -138,6 +138,7 @@ ROWS
   _usage record-denylist --project alpha
   _usage record-denylist --project alpha --issue Issue-7 --file "$POST"
   _usage denylist-status extra
+  _usage denylist-paths extra
   # the work item is checked on every call, by the notifications file's rules.
   _usage check review --project alpha --issue 'Issue 7' --file "$POST" "${rec[@]}"
   _usage check review --project alpha --issue '-7' --file "$POST" "${rec[@]}"
@@ -943,6 +944,74 @@ post-gate: review pass" ]
   [ "$status" -eq 1 ]
 }
 
+# --- denylist-paths (#968) ----------------------------------------------------
+
+# _paths_are <recorded> <current>: denylist-paths prints exactly those two lines,
+# exits 0 and changes nothing under state/.
+_paths_are() {
+  local before
+  before="$(find "$DA_HOME/state" -type f -exec sha256sum {} + | sort)"
+  pg_run "$PG" denylist-paths
+  [ "$status" -eq 0 ] || { echo "rc=$status; stderr: $stderr" >&2; return 1; }
+  [ "$output" = "$(printf 'recorded\t%s\ncurrent\t%s' "$1" "$2")" ] || { echo "got: $output" >&2; return 1; }
+  [ -z "$stderr" ]
+  [ "$(find "$DA_HOME/state" -type f -exec sha256sum {} + | sort)" = "$before" ]
+}
+
+@test "denylist-paths: recorded and current, empty when there is none" {
+  local list other
+  list="$(pg_resolved "$PG_LIST")"
+  # unrecorded: no recorded path yet.
+  _paths_are "" "$list"
+  # present.
+  "$PG" record-denylist --project alpha --issue Issue-7
+  _paths_are "$list" "$list"
+  # moved: the config names another file.
+  other="$BATS_TEST_TMPDIR/lists/other.txt"
+  printf '%s\n' "$PG_SENTINEL" > "$other"
+  PG_PATHS="denylist_path = \"$other\"" pg_config
+  _paths_are "$list" "$(pg_resolved "$other")"
+  # moved to a path whose directory is missing: the configured spelling.
+  PG_PATHS="denylist_path = \"$BATS_TEST_TMPDIR/gone/list.txt\"" pg_config
+  _paths_are "$list" "$BATS_TEST_TMPDIR/gone/list.txt"
+  # missing: the recorded file is gone.
+  pg_config
+  rm "$PG_LIST"
+  _paths_are "$list" "$list"
+}
+
+@test "denylist-paths: cannot tell exits 1 with no path line" {
+  local row
+  # a path that is not a string, a malformed record, and a control character.
+  for row in number record tab; do
+    pg_config
+    rm -f "$PG_RECORDED"
+    case "$row" in
+      number) PG_PATHS='denylist_path = 5' pg_config ;;
+      record) printf 'not-absolute\n' > "$PG_RECORDED" ;;
+      tab) PG_PATHS='denylist_path = "/tmp/a\tb.txt"' pg_config ;;
+    esac
+    pg_run "$PG" denylist-paths
+    [ "$status" -eq 1 ] || { echo "$row: rc=$status; stdout: $output" >&2; false; }
+    [ -z "$output" ] || { echo "$row: stdout: $output" >&2; false; }
+    [[ "$stderr" == "post-gate.sh: denylist-paths: cannot tell ("*")" ]] || { echo "$row: stderr: $stderr" >&2; false; }
+  done
+}
+
+@test "denylist-paths: current is what record-denylist records" {
+  local current
+  ln -s "$BATS_TEST_TMPDIR/lists" "$BATS_TEST_TMPDIR/link"
+  PG_PATHS="denylist_path = \"$BATS_TEST_TMPDIR/link/denylist.txt\"" pg_config
+  pg_run "$PG" denylist-paths
+  [ "$status" -eq 0 ]
+  current="${lines[1]#*$'\t'}"
+  [ "$current" = "$(pg_resolved "$PG_LIST")" ]
+  pg_run "$PG" record-denylist --project alpha --issue Issue-7 --expect "$current"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$PG_RECORDED")" = "$current" ]
+  _paths_are "$current" "$current"
+}
+
 # --- documentation ------------------------------------------------------------
 # The spec's §9.1 "Leak gate" section is the contract #927, #967 and #968 build
 # on; these rows hold its vocabulary equal to the script's.
@@ -1020,6 +1089,9 @@ _has() { grep -qF -- "$1" || { echo "missing: $1" >&2; return 1; }; }
   # the grammar, the statuses, the record format and the exit id.
   _has 'post-gate.sh run <common> --repo <repo> --backend <name> --backend-script <path> --record <record> [--draft] [--names-file <records>] [--no-record]' <<<"$flat"
   _has 'post-gate.sh record-denylist --project <name> (--issue <issue-dir-name> | --capture <slug>) [--expect <path>]' <<<"$flat"
+  _has 'post-gate.sh denylist-paths' <<<"$flat"
+  _has 'cannot tell' <<<"$flat"
+  _has '| `denylist-paths` | two lines printed | cannot tell | usage |' <<<"$flat"
   for t in absent missing moved empty unrecorded present; do _has "\`$t\`" <<<"$flat"; done
   _has 'Reviewed-sha256: ' <<<"$gate"
   _has '### Blocking (0)' <<<"$gate"
@@ -1062,4 +1134,47 @@ _has() { grep -qF -- "$1" || { echo "missing: $1" >&2; return 1; }; }
   _has 'EI-20: Refusal exit codes: devagent'"'"'s trust, quarantine and leak-gate refusals' <<<"$req"
   local cl; cl="$(changelog_text "$PLUGIN_ROOT")"
   [ "$(grep -cE '^- \*\*Added: .*\(#966\)\.\*\*' <<<"$cl")" -eq 1 ]
+}
+
+@test "docs: README and the changelog state the filing rules (#968)" {
+  local f flat t
+  local claims=(
+    'also when you run `/devagent:crrf` yourself'
+    'GitLab and JIRA trackers need an `auto_post_owners` entry'
+    'In a session marked unattended every cause is final too.'
+    'with a trust policy in scope every cause is final'
+    'With no denylist, `/devagent:crrf` cannot file'
+    'an empty denylist blocks even `--yes`'
+    '`~/.config/denylist.txt`'
+    'one name per line'
+    'A placeholder entry is enough'
+    'when `whoami` fails, the filing is refused unless the owner is listed'
+    'A custom backend cannot be listed, so unattended filing there is not supported'
+    'written before this change needs a fresh `/devagent:redissue`'
+    'an issue published from there later was never checked at filing'
+  )
+  for f in "$PLUGIN_ROOT/README.md" "$PLUGIN_ROOT/changelog.d/968.md"; do
+    flat="$(_flat < "$f")"
+    for t in "${claims[@]}"; do
+      _has "$t" <<<"$flat" || { echo "in $f" >&2; false; }
+    done
+  done
+  # the spec and the gate list say what the disk exemption costs.
+  for f in "$SPEC" "$PLUGIN_ROOT/docs/requirements.md"; do
+    flat="$(_flat < "$f")"
+    _has 'an issue published from there later was never checked at filing' <<<"$flat" || { echo "in $f" >&2; false; }
+  done
+}
+
+@test "docs: what moved out of #968 is promised by the issue that has it" {
+  local flat
+  flat="$(_flat < "$SPEC")"
+  _has '#1356 registers it as the action of the operator'"'"'s `rerecord` answer' <<<"$flat"
+  _has '(#1356 changes this row)' <<<"$flat"
+  _has "(#1357's \`doctor\` may run both)" <<<"$flat"
+  grep -qF '#1356 changes its row' "$PLUGIN_ROOT/scripts/post.sh"
+  grep -qF '#1356 registers `rerecord`' "$PLUGIN_ROOT/scripts/lib/question-actions.sh"
+  # no pointer to #968 for either piece is left.
+  run grep -nE '#968( registers| changes|.s .doctor)|doctor. \(#968\)' "$SPEC" "$PLUGIN_ROOT/scripts/post.sh" "$PLUGIN_ROOT/scripts/lib/question-actions.sh"
+  [ "$status" -eq 1 ] || { echo "$output" >&2; false; }
 }

@@ -2,6 +2,7 @@
 
 load 'helpers'
 load 'helpers/devdoc-repo'
+load 'lib/file-gate-fixture'
 bats_require_minimum_version 1.5.0
 
 setup() {
@@ -17,6 +18,10 @@ setup() {
     --type issue --subtype bug --title "Corn planting" >/dev/null
   SLUG="2026-05-19-corn-planting"
   CAP_DIR="${TMP_DEVDOC}/Captures/${SLUG}"
+  # #968: the leak gate needs a configured project, a denylist and a review.
+  fg_setup
+  fg_project fake
+  fg_stamp "${SLUG}"
   # #1055: helpers/devdoc-repo writes its git wrappers under DEVAGENT_TMP.
   export DEVAGENT_TMP="${TMP_HOME}"
   unset DEVAGENT_DEVDOC_LOCK_TOKEN DEVAGENT_DEVDOC_LOCK_DEADLINE
@@ -195,6 +200,15 @@ repo    = "fakeorg/fake"
 [project.fake.permissions]
 commit_devdoc = $1
 EOF
+  fg_config
+}
+
+@test "fixture: the leak gate's tracker and names checks pass on this suite's configs (#968)" {
+  fg_ready fake github fakeorg/fake
+  fg_ready fake github me/fake
+  fg_ready fake gitlab grp/proj
+  _owner_config true
+  fg_ready fake github fakeorg/fake
 }
 
 # _git_devdoc — TMP_DEVDOC as a git repository: another issue and another
@@ -284,4 +298,28 @@ _dd_count() { git -C "${TMP_DEVDOC}" rev-list --count HEAD; }
   [ "$(_dd_count)" -eq "$before" ]
   cmp "${hp}/holder" "${TMP_HOME}/holder.before"
   grep -qx 'pid=4242' "${hp}/holder"
+}
+
+@test "file.md: the exit map names leak-held by id (#968)" {
+  local doc="${REPO_ROOT}/commands/file.md" code
+  code="$(fg_held)"
+  [ -n "$code" ]
+  grep -qF '`leak-held`' "$doc"
+  # the id's code lives in the registry alone.
+  run grep -nE "\\b${code}\\b" "$doc"
+  [ "$status" -eq 1 ] || { echo "$output" >&2; false; }
+}
+
+@test "file.md: --yes overrides exactly file.sh's allow-list (#968)" {
+  local doc="${REPO_ROOT}/commands/file.md" want got
+  want="$(awk '/^leak_overridable\(\)/ {on=1} on && /return 0/ {print; exit}' "${REPO_ROOT}/scripts/capture/file.sh" | grep -oE '[a-z0-9]+(-[a-z0-9]+)+|unowned' | sort)"
+  got="$(awk '/`--yes` overrides these causes/ {on=1; next} on && /^ *$/ {if (seen) exit; next} on {seen=1; print}' "$doc" | grep -oE '^ *- `[a-z0-9-]+`' | grep -oE '[a-z0-9-]*[a-z0-9]+' | sort)"
+  [ "$(wc -l <<<"$want")" -eq 5 ]
+  [ "$got" = "$want" ] || { printf 'want:\n%s\ngot:\n%s\n' "$want" "$got" >&2; false; }
+}
+
+@test "file.md says the plugin's own disk target skips the leak gate (#968)" {
+  local doc
+  doc="$(tr '\n' ' ' < "${REPO_ROOT}/commands/file.md" | tr -s ' ')"
+  [[ "$doc" == *"plugin's own "'`disk.sh` skips the leak gate as it skips `push_mr`, and leaves no `gate.log`'* ]]
 }

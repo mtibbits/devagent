@@ -7,6 +7,7 @@
 bats_require_minimum_version 1.5.0   # run --separate-stderr
 load 'lib/bats-helpers'
 load 'lib/trust-fixture'
+load 'lib/file-gate-fixture'
 
 setup() {
   setup_tmp_devagent_home
@@ -87,9 +88,11 @@ _in_scope() {
 # from config, never DEVAGENT_ISSUE_BACKEND / DEVAGENT_REPO_*)
 
 # _file_fixture <file-gate>: project wid (origin acme/widgets) with one capture
-# draft, a policy in scope whose worker is the stub's whoami (github:1001).
+# draft, reviewed and stamped, and a policy in scope whose worker is the stub's
+# whoami (github:1001).
 _file_fixture() {
   trust_fixture_home
+  fg_setup
   STUB_BIN="$BATS_TEST_TMPDIR/bin"
   mkdir -p "$STUB_BIN"
   cp "$PLUGIN_ROOT/tests/fixtures/gh-stub" "$STUB_BIN/gh"
@@ -102,6 +105,7 @@ _file_fixture() {
   SLUG=2026-11-01-x
   mkdir -p "$DEVDOC/Captures/$SLUG"
   printf '# A title\n\nbody\n' > "$DEVDOC/Captures/$SLUG/draft.md"
+  fg_stamp "$SLUG" "$DEVDOC"
   cat > "$DA_HOME/config.toml" <<EOF2
 [project.wid]
 source_dir = "$BATS_TEST_TMPDIR/wid"
@@ -116,10 +120,16 @@ backend = "github"
 repo = "acme/widgets"
 dir_prefix = "Issue-"
 EOF2
+  fg_config
   trust_fixture_policy "$HOME/.config/devagent/trust" 'scopes = ["github:github.com/acme/widgets"]' \
     'worker_identities = ["github:1001"]' "file = $1"
   export DEVAGENT_DEVDOC_DIR="$DEVDOC" DEVAGENT_ISSUE_BACKEND_DIR="$PLUGIN_ROOT/scripts/issue"
   export DEVAGENT_ISSUE_BACKEND=gitlab DEVAGENT_REPO_ORIGIN=evil/repo
+}
+
+@test "fixture: the leak gate's tracker and names checks pass under this suite's policy (#968)" {
+  _file_fixture true
+  fg_ready wid github acme/widgets
 }
 
 @test "gates: file.sh exits 4 with DEVAGENT_PERMISSION_PUSH_MR=true and policy file=false, and its text has no --yes" {
@@ -150,6 +160,51 @@ EOF2
   [ "$output" = 0 ]
 }
 
+# _leak_refused <cause>: the last run held on this cause alone, created nothing,
+# and no line offers --yes, which a policy refuses.
+_leak_refused() {
+  [ "$status" -eq "$(fg_held)" ] || { echo "rc=$status $stderr" >&2; return 1; }
+  [[ "$stderr" == *"file.sh: leak-held: capture $SLUG was not filed: $1"$'\n'* ]] || { echo "$stderr" >&2; return 1; }
+  [[ "$stderr" != *--yes* ]]
+  [ ! -e "$DEVDOC/Captures/$SLUG/.pending" ]
+  [ ! -e "$DEVDOC/Captures/$SLUG/filed.toml" ]
+  if [ -e "$GH_STUB_ARGS_LOG" ] && grep -q 'issue create' "$GH_STUB_ARGS_LOG"; then echo "an issue was created" >&2; return 1; fi
+}
+
+@test "gates: under a policy an unstamped capture is leak-held and no remedy names --yes (#968)" {
+  _file_fixture true
+  rm "$DEVDOC/Captures/$SLUG/redteam.md"
+  run --separate-stderr "$PLUGIN_ROOT/scripts/capture/file.sh" --slug "$SLUG" --target origin
+  _leak_refused review-missing
+}
+
+@test "gates: under a policy an unowned tracker is leak-held and no remedy names --yes (#968)" {
+  _file_fixture true
+  # the owner is not listed, and the stub's account (1001) is not the owner.
+  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" unset "$DA_HOME/config.toml" auto_post_owners
+  export GH_STUB_GATE_DIR="$BATS_TEST_TMPDIR/gate"
+  mkdir -p "$GH_STUB_GATE_DIR"
+  echo '{"name":"widgets","owner":{"login":"acme","id":2002}}' > "$GH_STUB_GATE_DIR/repo.json"
+  run --separate-stderr "$PLUGIN_ROOT/scripts/capture/file.sh" --slug "$SLUG" --target origin
+  _leak_refused unowned
+}
+
+@test "gates: under a policy a custom backend's remedy says a capture cannot be filed there (#968)" {
+  _file_fixture true
+  # the origin is in scope, so the project is; its fork is on a custom tracker.
+  printf '%s\n' '' '[project.wid.issue_source_fork]' 'backend = "acme"' 'repo = "t/x"' >> "$DA_HOME/config.toml"
+  # under a policy the backend dir is the plugin's own, so the script goes in a copy of the plugin.
+  local copy="$BATS_TEST_TMPDIR/plugin"
+  mkdir -p "$copy"
+  cp -a "$PLUGIN_ROOT/scripts" "$PLUGIN_ROOT/.claude-plugin" "$copy/"
+  printf '#!/usr/bin/env bash\necho "$1" >> "%s"\necho 7\n' "$BATS_TEST_TMPDIR/acme.log" > "$copy/scripts/issue/acme.sh"
+  chmod +x "$copy/scripts/issue/acme.sh"
+  run --separate-stderr "$copy/scripts/capture/file.sh" --slug "$SLUG" --target fork
+  _leak_refused unowned
+  [[ "$stderr" == *$'\n''  unowned: no auto_post_owners entry can list this acme tracker, so a capture cannot be filed there under a trust policy'* ]]
+  [ ! -e "$BATS_TEST_TMPDIR/acme.log" ] || ! grep -q create "$BATS_TEST_TMPDIR/acme.log"
+}
+
 @test "gates: file.sh under a policy takes the repo from the devdoc's project, never the env" {
   # the #713 review: scope decided from DEVAGENT_DEVDOC_DIR's project while the
   # repo came from DEVAGENT_REPO_ORIGIN let an unscoped devdoc file onto a scoped
@@ -158,6 +213,7 @@ EOF2
   local other="$BATS_TEST_TMPDIR/devDoc/other"
   mkdir -p "$other/Captures/$SLUG"
   cp "$DEVDOC/Captures/$SLUG/draft.md" "$other/Captures/$SLUG/"
+  fg_stamp "$SLUG" "$other"
   cat >> "$DA_HOME/config.toml" <<EOF2
 
 [project.other]

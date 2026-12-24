@@ -1,6 +1,6 @@
 ---
 description: Run the issue red-team prompt against a capture draft; write redteam.md
-allowed-tools: Read, Write, Edit, Skill
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*"), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/*" *), Read, Write, Edit, Skill
 argument-hint: "<capture-slug>"
 ---
 
@@ -32,7 +32,12 @@ Args: `<capture-slug>`
 4. The skill writes findings to `<devdoc>/Captures/<slug>/redteam.md`
    structured with `### Blocking`, `### Recommended`, `### Nits`,
    and a one-line `Verdict: ship | revise | split` footer.
-5. Report the path and verdict. Do NOT modify `draft.md` or `tiers.toml` —
+   The skill also stamps the file with the hash of the text it reviewed, by
+   running `stamp-review.sh` before it reads the draft and again after it
+   writes `redteam.md`. `/devagent:file` refuses a capture whose review is
+   missing, unstamped or older than its draft, so any later edit to `draft.md`
+   (other than the epic's URL on the `Parent epic:` line) needs a new run.
+5. Report the path and verdict, and any refusal of the stamp script. Do NOT modify `draft.md` or `tiers.toml` —
    the operator decides whether to revise based on the findings.
 
 ## Env contract

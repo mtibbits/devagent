@@ -84,6 +84,9 @@ yet, so for now the operator exports them in their shell.
 | `DEVAGENT_DEVDOC_DIR` | **governs WHERE the draft is written** (`<devdoc>/Captures/<slug>/`); required. | `[project.<name>].devdoc_dir` in `~/.claude/devagent/config.toml`, for the project you are capturing FOR. |
 | `DEVAGENT_PROJECT` | names the project you are capturing FOR. `capture.sh`: optional — fills `{{project}}` and picks up a `[project.<name>.paths]` template override. `reap.sh`: **required** (exit 2), and it keys the ledger `<state>/$DEVAGENT_PROJECT.reaped.toml`. | You type it. |
 
+`stamp-review.sh`, which `/devagent:redissue` runs, needs none of them: it is
+given the absolute path of the draft.
+
 **Do not derive `DEVAGENT_PROJECT` from `~/.claude/devagent/state/_active.toml`.**
 That global pointer names whichever project was last made active, not the one
 you are capturing for; deriving from it silently files the draft — and reap's

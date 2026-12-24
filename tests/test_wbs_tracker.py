@@ -321,6 +321,21 @@ def test_jira_keyprefix_env_then_repo(env, want):
     assert wbs_tracker.jira_keyprefix(env, "PROJ") == want
 
 
+@pytest.mark.parametrize("key, want", [("ALT", "ALT"), ("", "PROJ"), (None, "PROJ")])
+def test_cli_jira_key(monkeypatch, key, want):
+    monkeypatch.delenv("DEVAGENT_JIRA_PROJECT_KEY", raising=False)
+    if key is not None:
+        monkeypatch.setenv("DEVAGENT_JIRA_PROJECT_KEY", key)
+    run = subprocess.run([sys.executable, str(LIB), "jira-key", "PROJ"], capture_output=True, text=True)
+    assert (run.returncode, run.stdout) == (0, want)
+
+
+def test_cli_jira_key_without_a_repo_is_usage():
+    for args in (["jira-key"], ["jira-key", ""]):
+        run = subprocess.run([sys.executable, str(LIB), *args], capture_output=True, text=True)
+        assert (run.returncode, run.stdout) == (2, "")
+
+
 @pytest.mark.parametrize("key, want", [
     ("PROJ-41", ("PROJ", 41)),
     ("A_B2-007", ("A_B2", 7)),
