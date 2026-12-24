@@ -1,0 +1,18 @@
+kind: held
+project: toy
+subject: Issue-10
+number: 01
+step: improve
+waited: 40m
+parked: yes
+title: Exit codes of the checker
+options: 2
+## Question
+| Two reviewers disagree on the exit code. Which one stands?
+## Impediment
+| One finding asks for exit 2, the other for exit 3.
+## Options
+| - `two` (recommended) Exit 2, as the other scripts do.
+| - `three` Exit 3, a code of its own.
+## Evidence
+| analysis/2026-12-22-review.md

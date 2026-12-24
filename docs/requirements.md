@@ -946,6 +946,11 @@ Partly delivered. A requirement here that is not built yet starts with
   An option of a question can grant more rounds to a capped loop, and only
   recording the operator's answer writes a grant: the checklist logging
   command refuses to. {refines: SR-21}
+- FR-151: One interactive command lists the open questions of every configured
+  project on the machine, issues and captures, and records only the reply the
+  operator gives. It says that nothing is waiting only when every project was
+  read. It checks held issues, and not captures or notify-only questions,
+  against this machine's state. {refines: SR-21}
 - FR-126: The scope step splits an issue whose production code, or production
   code plus tests, exceeds the configured size thresholds, files the pieces
   through the capture pipeline, and holds when no split works; an issue is

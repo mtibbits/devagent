@@ -1,0 +1,17 @@
+kind: held
+project: toy
+subject: Issue-9
+number: 01
+step: improve
+waited: 9h
+parked: yes
+title: Report the size of a change
+options: 1
+## Question
+| The size check could not run. Try it again?
+## Impediment
+| size-bins.sh exited 1: the devdoc directory did not resolve.
+## Options
+| - `retry` (recommended) Run the size check again.
+## Evidence
+| checklist.md, the scope log lines

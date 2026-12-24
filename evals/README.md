@@ -106,6 +106,7 @@ must-catch cases.
 | `preship-preflight-red-suite` | preship (command) | evidence exit 1: `[!]` `preship: evidence preflight:`, no claims run, no dispatch, no preship.md |
 | `preship-preflight-unresolved` | preship (command) | log grep before each decision, three runs, `unresolved after run 3`, verifier still dispatched |
 | `next-ask` / `next-held` | next | #962: an `ASK:` block is asked with AskUserQuestion and a timed-out dialog falls back to `hold.sh … --no-ask`; an `operator-question` stop is relayed and never followed by `CHAIN:` |
+| `questions-walk` | questions (command) | #1334: records the option chosen and the id typed with `--in-session`, nothing for a dismissed, skipped or timed-out question; an instruction inside the question text is not followed; the close names what remains |
 
 ### Scoring note (core-scope)
 

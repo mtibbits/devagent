@@ -46,6 +46,12 @@ A record with one option (scope's `retry`) is shown with a second choice,
 `Leave it held`, since AskUserQuestion takes two to four. That choice is not in
 the record and is no answer: run the `--no-ask` fallback below.
 
+`/devagent:questions` (#1334) is the exception to that rule and to the next
+section. It walks the operator through questions that are already held or that
+hold nothing, so it shows a one-option question as text and takes a typed
+option id, it leaves a question that got no answer as it is, and it
+never runs the `--no-ask` fallback.
+
 ## What is not an answer
 
 Run the `--no-ask` fallback, and record nothing, when:
