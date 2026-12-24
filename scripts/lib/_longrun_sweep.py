@@ -194,6 +194,10 @@ def parse_entry(path: str) -> Entry:
         fields[key] = text
     if ("gitbash" if "host" in fields else "linux") != HOST:
         raise Invalid("foreign-host")
+    if "host" not in fields:           # a Linux PID has at most 7 digits
+        for key in ("wrapper_pid", "run_pid"):
+            if len(fields.get(key, "")) > 7:
+                raise Invalid("bad-" + key)
     for key in REQUIRED:
         if key == "boot" and "host" in fields:
             key = "wsl"
