@@ -1179,7 +1179,11 @@ stop's first line on stdout, `UNFINISHED ANSWER: <path>` or
 pull, 11 is always about the active issue it would displace, never the ticket
 (#1280): pull checks that issue first, in scope with one more `events` read, so
 its 10 can name the active issue, and its 9 can be about that issue's backend. A pinned pull displaces nothing and
-skips the check. The
+skips the check. Pull's identity check stays narrowed to the ticket's source,
+so when the active issue is on another source, that issue's events are read,
+and a missing quarantine label put back, with no `whoami` for that source.
+Out of scope the check reads the marker alone, so a tracker release does not
+end the hold there: the `QUARANTINE` file has to go. The
 registry is `scripts/lib/refusals.sh`; `commands/pull.md` carries the table and
 each code's consumer action. Two rows are emitted with no trust policy and no
 quarantine marker: `operator-question`, and `leak-held` (#966), the leak gate's

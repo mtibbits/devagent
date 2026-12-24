@@ -32,6 +32,18 @@ would then succeed; it writes the held issue's `QUARANTINE` marker and, when it
 is missing, re-applies the quarantine label on the tracker. On that exit, stop and report the message to the operator:
 a person chose this command, so a person decides whether to run it again.
 
+How the hold ends:
+
+- Under a trust policy, a trusted approver releases the issue on the tracker,
+  then `/devagent:pull <project> <n>` brings it back with its context. Until
+  that pull, switch refuses it as a target, released or not.
+- With no trust policy the tracker is never read, so a release there changes
+  nothing here, and pulling the held issue is refused too. The hold is the
+  `QUARANTINE` file in the issue's devDoc folder. It ends when that file goes:
+  a host with the policy removes it when it pulls the released issue, and a
+  devDoc sync brings that here. With no such host, the operator reviews the
+  issue and removes the file; a session never does.
+
 ## Run the script
 
 ```bash

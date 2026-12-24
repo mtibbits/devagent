@@ -337,3 +337,20 @@ event 2026-11-02T10:00:00Z 1" ]
   [ "$status" -eq 11 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
   [[ "$stderr" == "QUARANTINED: github:github.com/acme/widgets#7 is held"* ]]
 }
+
+@test "pull: with no trust policy only the marker's removal ends the hold; a pinned session goes on (#1280)" {
+  _mark "$DEVDOC/Issue-7" 2026-11-02T10:00:00Z 5
+  # an approver's release on the tracker, which this host never reads
+  QF_FOR=7 qf_ev 2026-11-02T11:00:00Z 9 2002 user unlabeled
+  run --separate-stderr "$PULL" wid origin 9
+  [ "$status" -eq 11 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  run --separate-stderr "$PULL" wid origin 7
+  [ "$status" -eq 7 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  DEVAGENT_ACTIVE_ISSUE=Issue-9 run --separate-stderr "$PULL" wid origin 9
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$(qf_get active_issue)" = Issue-7 ]
+  rm "$DEVDOC/Issue-7/QUARANTINE"
+  run --separate-stderr "$PULL" wid origin 9
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$(qf_get displaced.Issue-7)" = true ]
+}
