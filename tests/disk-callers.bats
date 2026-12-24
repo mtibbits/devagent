@@ -193,6 +193,7 @@ _folder_snap() { (cd "$FOLDER" && find . -exec cksum {} + 2>/dev/null | sort; ls
   [ "$n" -eq 3 ]
   [ ! -e "$DEVDOC/Issue-1" ]
   [ ! -e "$DEVDOC/Captures/idea/filed.toml" ]
+  [ ! -e "$DEVDOC/Captures/idea/gate.log" ]   # refused before the leak gate (#968)
 }
 
 @test "trust: a disk issue_source_fork alone, or backend = \"Disk\", also refuses" {
@@ -260,6 +261,51 @@ _file_disk() {
   grep -qx 'backend = "disk"' "$f"
   [ ! -e "$DEVDOC/Captures/idea/.pending" ]
   _no_mark_in "$DEVDOC/Captures/idea"
+}
+
+# #968: the leak gate is skipped where push_mr is: this plugin's own disk.sh.
+@test "callers: the plugin's own disk.sh files with no leak gate run" {
+  _file_disk
+  unset DEVAGENT_ISSUE_BACKEND_DIR
+  # a capture every check of the gate would hold.
+  rm "$DEVDOC/Captures/idea/redteam.md"
+  echo "It mentions $FG_SENTINEL." >> "$DEVDOC/Captures/idea/draft.md"
+  run --separate-stderr "$PLUGIN_ROOT/scripts/capture/file.sh" --slug idea --target origin
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; false; }
+  [ "$output" = "disk:1" ]
+  [ ! -e "$DEVDOC/Captures/idea/gate.log" ]
+  [[ "$stderr" != *post-gate* ]]
+  [ ! -e "$DA_HOME/state/post-gate-denylist-path" ]
+}
+
+# _other_disk: the same project, filed through a disk.sh in another backends dir.
+_other_disk() {
+  _file_disk
+  printf '#!/usr/bin/env bash\necho "$*" >> "%s"\necho 7\n' "$STUB_LOG" > "$STUB_DIR/disk.sh"
+  export DEVAGENT_ISSUE_BACKEND_DIR="$STUB_DIR" DEVAGENT_PERMISSION_PUSH_MR=true
+  CAP="$DEVDOC/Captures/idea"
+}
+
+@test "callers: a disk.sh in another backends dir is refused by the leak gate" {
+  _other_disk
+  run --separate-stderr "$PLUGIN_ROOT/scripts/capture/file.sh" --slug idea --target origin
+  [ "$status" -eq "$(. "$PLUGIN_ROOT/scripts/lib/refusals.sh"; trust_exit_code leak-held)" ] || { echo "rc=$status $stderr" >&2; false; }
+  [[ "$stderr" == *"file.sh: leak-held: capture idea was not filed: unowned"* ]]
+  [ ! -e "$STUB_LOG" ]
+  [ ! -e "$CAP/.pending" ]
+  [ ! -e "$CAP/filed.toml" ]
+  grep -q '  post-gate: tracker hold unowned$' "$CAP/gate.log"
+  _no_mark_in "$CAP"
+}
+
+@test "callers: a disk.sh in another backends dir files with --yes and logs the override" {
+  _other_disk
+  run --separate-stderr "$PLUGIN_ROOT/scripts/capture/file.sh" --slug idea --target origin --yes
+  [ "$status" -eq 0 ] || { echo "$stderr" >&2; false; }
+  [ "$output" = "disk:7" ]
+  [ "$(grep -c '^create ' "$STUB_LOG")" -eq 1 ]
+  grep -q '  file\.sh: --yes overrode unowned$' "$CAP/gate.log"
+  _no_mark_in "$CAP"
 }
 
 @test "callers: file.sh still stops at the push_mr gate for github" {

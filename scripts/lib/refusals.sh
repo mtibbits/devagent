@@ -4,8 +4,8 @@
 # add rows HERE only; commands/pull.md carries the same exit table and
 # tests/trust-registry.bats holds the two in step. One row is not a trust
 # refusal: `leak-held` (#966) is emitted by scripts/lib/post-gate.sh,
-# `scripts/issue/github.sh post-comment` and scripts/post.sh (#927, also for a
-# post-unconfirmed hold), also with no trust policy on the host, and never by
+# `scripts/issue/github.sh post-comment`, scripts/post.sh (#927, also for a
+# post-unconfirmed hold) and scripts/capture/file.sh (#968), also with no trust policy on the host, and never by
 # pull. Rows 14-16 (#1098) are not trust refusals either:
 # scripts/lib/issue-resolve.sh emits them, with or without a trust policy, when
 # a bare issue number names no issue, more than one, or (issue-resolve.sh only)

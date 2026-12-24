@@ -160,6 +160,37 @@ EOF2
   [ "$output" = 0 ]
 }
 
+# _leak_refused <cause>: the last run held on this cause alone, created nothing,
+# and no line offers --yes, which a policy refuses.
+_leak_refused() {
+  [ "$status" -eq "$(trust_exit_code leak-held)" ] || { echo "rc=$status $stderr" >&2; return 1; }
+  [[ "$stderr" == *"file.sh: leak-held: capture $SLUG was not filed: $1"$'\n'* ]] || { echo "$stderr" >&2; return 1; }
+  [[ "$stderr" != *--yes* ]]
+  [ ! -e "$DEVDOC/Captures/$SLUG/.pending" ]
+  [ ! -e "$DEVDOC/Captures/$SLUG/filed.toml" ]
+  if [ -e "$GH_STUB_ARGS_LOG" ] && grep -q 'issue create' "$GH_STUB_ARGS_LOG"; then echo "an issue was created" >&2; return 1; fi
+}
+
+@test "gates: under a policy an unstamped capture is leak-held and no remedy names --yes (#968)" {
+  source "$PLUGIN_ROOT/scripts/lib/refusals.sh"
+  _file_fixture true
+  rm "$DEVDOC/Captures/$SLUG/redteam.md"
+  run --separate-stderr "$PLUGIN_ROOT/scripts/capture/file.sh" --slug "$SLUG" --target origin
+  _leak_refused review-missing
+}
+
+@test "gates: under a policy an unowned tracker is leak-held and no remedy names --yes (#968)" {
+  source "$PLUGIN_ROOT/scripts/lib/refusals.sh"
+  _file_fixture true
+  # the owner is not listed, and the stub's account (1001) is not the owner.
+  sed -i '/^auto_post_owners = /d' "$DA_HOME/config.toml"
+  export GH_STUB_GATE_DIR="$BATS_TEST_TMPDIR/gate"
+  mkdir -p "$GH_STUB_GATE_DIR"
+  echo '{"name":"widgets","owner":{"login":"acme","id":2002}}' > "$GH_STUB_GATE_DIR/repo.json"
+  run --separate-stderr "$PLUGIN_ROOT/scripts/capture/file.sh" --slug "$SLUG" --target origin
+  _leak_refused unowned
+}
+
 @test "gates: file.sh under a policy takes the repo from the devdoc's project, never the env" {
   # the #713 review: scope decided from DEVAGENT_DEVDOC_DIR's project while the
   # repo came from DEVAGENT_REPO_ORIGIN let an unscoped devdoc file onto a scoped
