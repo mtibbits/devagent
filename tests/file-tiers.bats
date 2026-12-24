@@ -124,6 +124,7 @@ Plan:
   repo:    o/r
   title:   A captured idea
   body:    $DRAFT
+  leak gate: pass
 
 Re-run with --yes to proceed, or set
 [project.<name>.permissions].push_mr = true in config.toml."

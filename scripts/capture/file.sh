@@ -55,6 +55,7 @@ this very text with no Blocking finding. A cause left standing exits leak-held
 overrides review-missing, review-stale, review-blocking, unowned and
 denylist-missing-unrecorded, and nothing else. Each run appends its verdicts to
 Captures/<slug>/gate.log. This plugin's own disk backend skips the gate.
+At a closed permission gate (exit 4) the plan lists the causes instead.
 
 Env:
   DEVAGENT_DEVDOC_DIR            required
@@ -85,17 +86,19 @@ _leak_verdict() {
   done <<<"$2"
 }
 
-# leak_gate <backend> <repo> <backend-script>: run the gate's tracker, names and
-# review checks on the draft, all three whatever the first ones say, and relay
-# what they print. SETTER-GLOBALS, in that order of checks: LEAK_LINES, one
+# leak_gate <backend> <repo> <backend-script> [plan]: run the gate's tracker,
+# names and review checks on the draft, all three whatever the first ones say,
+# and relay what they print. With `plan` nothing is recorded, and the verdict
+# lines are left to the caller's plan. SETTER-GLOBALS, in that order of checks: LEAK_LINES, one
 # verdict line per check; LEAK_HOLDS, "<cause>[ <detail>]" per held check.
 # A verdict counts only with its own exit code. A check that could not run, or
 # whose verdict cannot be read, is a hold in file.sh's name, never a pass.
 leak_gate() {
-  local project="${_proj:-${DEVAGENT_PROJECT:-}}" held check fault out rc
-  local -a target=()
+  local project="${_proj:-${DEVAGENT_PROJECT:-}}" plan="${4:-}" held check fault out shown rc
+  local -a target=() record=()
   held="$(trust_exit_code leak-held)"
   LEAK_LINES=() LEAK_HOLDS=()
+  [[ -z "${plan}" ]] || record=(--no-record)
   [[ -z "$1" || -z "$2" || ! -x "$3" ]] || target=(--repo "$2" --backend "$1" --backend-script "$3")
   for check in tracker names review; do
     fault=""
@@ -107,8 +110,10 @@ leak_gate() {
     else
       rc=0
       out="$(bash "${SCRIPT_DIR}/../lib/post-gate.sh" check "${check}" --project "${project}" --capture "${SLUG}" \
-        --file "${draft}" --record "${cap_dir}/redteam.md" --draft "${target[@]}" 2>&1 >/dev/null)" || rc=$?
-      [[ -z "${out}" ]] || printf '%s\n' "${out}" >&2
+        --file "${draft}" --record "${cap_dir}/redteam.md" --draft "${target[@]}" "${record[@]}" 2>&1 >/dev/null)" || rc=$?
+      shown="${out}"
+      [[ -z "${plan}" ]] || shown="$(grep -v '^post-gate: ' <<<"${out}" || true)"
+      [[ -z "${shown}" ]] || printf '%s\n' "${shown}" >&2
       _leak_verdict "${check}" "${out}"
       case "${LEAK_VERDICT}" in
         *" pass") [[ "${rc}" -eq 0 ]] || fault=no-verdict ;;
@@ -118,7 +123,7 @@ leak_gate() {
     fi
     if [[ -n "${fault}" ]]; then
       LEAK_VERDICT="file.sh: ${check} hold gate-error ${fault}"
-      printf '%s\n' "${LEAK_VERDICT}" >&2
+      [[ -n "${plan}" ]] || printf '%s\n' "${LEAK_VERDICT}" >&2
     fi
     LEAK_LINES+=("${LEAK_VERDICT}")
     [[ "${LEAK_VERDICT}" == *" pass" ]] || LEAK_HOLDS+=("${LEAK_VERDICT#* hold }")
@@ -385,6 +390,16 @@ if [[ "${gate_exempt}" -ne 1 && "${gate}" != "true" && "${YES}" -ne 1 ]]; then
     _labels_line="  labels:  ${_l}
 "
   fi
+  # #968: what the leak gate would refuse, so the operator sees it before --yes.
+  # Nothing is recorded and no gate.log is written; the exit stays 4.
+  _repo_set="${_repo}"
+  [[ "${_repo}" != "<not set>" ]] || _repo_set=""
+  leak_gate "${backend}" "${_repo_set}" "${DEVAGENT_ISSUE_BACKEND_DIR:-}/${backend}.sh" plan
+  _leak_lines=""
+  for _line in "${LEAK_LINES[@]}"; do
+    [[ "${_line}" == *" pass" ]] || _leak_lines+="  leak gate: ${_line#*: }"$'\n'
+  done
+  [[ -n "${_leak_lines}" ]] || _leak_lines="  leak gate: pass"$'\n'
   cat >&2 <<EOF
 ${_gate_line}
 
@@ -393,7 +408,7 @@ Plan:
   repo:    ${_repo}
   title:   $(head -n1 "${draft}" | sed 's/^# *//')
   body:    ${draft}
-${_labels_line}
+${_labels_line}${_leak_lines}
 ${_remedy}
 EOF
   exit 4

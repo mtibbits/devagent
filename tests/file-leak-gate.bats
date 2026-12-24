@@ -406,6 +406,73 @@ file.sh: review hold gate-error no-project" ]
   [[ "$stderr" != *--yes* ]]
 }
 
+# ---- the closed permission gate (exit 4) ---------------------------------------
+
+# _plan <line>…: the last run stopped at the closed gate, these are all its
+# `leak gate:` lines, and nothing was written, recorded or created.
+_plan() {
+  [ "$status" -eq 4 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$(grep '^  leak gate:' <<<"$stderr")" = "$(printf '  leak gate: %s\n' "$@")" ] || { echo "stderr: $stderr" >&2; return 1; }
+  [ "$(_created)" -eq 0 ]
+  [ ! -e "$LOG" ]
+  [ ! -e "$CAP/.pending" ]
+  [ ! -e "$DA_HOME/state/post-gate-denylist-path" ]
+  fg_clean "$CAP"
+}
+
+@test "a clean capture at the closed gate says leak gate: pass" {
+  export DEVAGENT_PERMISSION_PUSH_MR=false
+  _file
+  _plan pass
+  # the plan carries the verdict; the gate's own lines are not printed beside it.
+  [[ "$stderr" != *post-gate:* ]]
+}
+
+@test "the closed gate lists every cause and exits 4" {
+  export DEVAGENT_PERMISSION_PUSH_MR=false
+  _config github stranger/x
+  _draft "It mentions $FG_SENTINEL."
+  rm "$CAP/redteam.md"
+  printf 'checking = "fable"\n' > "$CAP/tiers.toml"
+  _file
+  _plan 'tracker hold unowned' 'names hold names-hit hits=1 lines=5' 'review hold review-missing'
+  [[ "$stderr" == *$'\n''  labels:  tier:check-fable'$'\n''  leak gate: tracker hold unowned'$'\n'* ]]
+}
+
+@test "no repo configured lists gate-error no-repo and still exits 4" {
+  export DEVAGENT_PERMISSION_PUSH_MR=false
+  sed -i '/^repo = /d' "$DA_HOME/config.toml"
+  _draft "It mentions $FG_SENTINEL."
+  _file
+  _plan 'tracker hold gate-error no-repo' 'names hold names-hit hits=1 lines=5' 'review hold review-stale'
+  [ ! -e "$STUB_LOG" ]
+}
+
+@test "a missing backend script lists no-backend" {
+  export DEVAGENT_PERMISSION_PUSH_MR=false
+  rm "$STUB_DIR/github.sh"
+  _file
+  _plan 'tracker hold gate-error no-backend'
+}
+
+@test "at the closed gate a usage line from the gate is still relayed" {
+  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/config.toml" project.lg.devdoc_dir "$BATS_TEST_TMPDIR/elsewhere"
+  export DEVAGENT_PERMISSION_PUSH_MR=false DEVAGENT_ISSUE_BACKEND=github DEVAGENT_REPO_ORIGIN=o/r DEVAGENT_PROJECT=nobody
+  _file
+  _plan 'tracker hold gate-error no-verdict' 'names hold gate-error no-verdict' 'review hold gate-error no-verdict'
+  [[ "$stderr" == *'project is not a configured project'* ]]
+}
+
+@test "the --yes run after the plan files and logs what it overrode" {
+  export DEVAGENT_PERMISSION_PUSH_MR=false
+  rm "$CAP/redteam.md"
+  _file
+  _plan 'review hold review-missing'
+  _file --yes
+  _filed
+  [ "$(_logged | tail -n 1)" = 'file.sh: --yes overrode review-missing' ]
+}
+
 @test "an open capture question is refused first" {
   printf '%s\n' 'Step:        - crrf r3' 'Reason:      plain stop' > "$CAP/STUCK"
   rm "$CAP/redteam.md"

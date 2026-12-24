@@ -333,6 +333,7 @@ _other_disk() {
   run --separate-stderr "$PLUGIN_ROOT/scripts/capture/file.sh" --slug idea --target origin
   [ "$status" -eq 4 ]
   [[ "$stderr" == *"Permission gate: push_mr=false"* ]]
+  [[ "$stderr" == *$'\n''  leak gate: tracker hold unowned'$'\n'* ]]   # nor from the leak gate (#968)
   [ ! -e "$STUB_LOG" ]
   _no_mark_in "$DEVDOC/Captures/idea"
 }
