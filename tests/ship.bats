@@ -1026,3 +1026,160 @@ _commit_marker() {
     devagent_refute_logged "gh pr create"
     assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 18 ' ' ship
 }
+
+# ---- #1064: ship's pushes and forge calls are time-limited ----
+# The hanging stubs sleep 600 s. Each run has its own 30 s guard, so a ship with no
+# bound fails the exact-status check (the guard exits 124) instead of hanging the suite.
+
+_state_file() { echo "$HOME/.claude/devagent/state/$TEST_PROJECT.toml"; }
+
+_no_mr_url() {
+    run grep -q '^mr_url' "$(_state_file)"
+    [ "$status" -eq 1 ]
+}
+
+# _hang_stub <cmd> <word> [<stdout>]: <cmd> logs its argv, sleeps when an argument is
+# <word>, else prints <stdout> and exits 0.
+_hang_stub() {
+    cat > "$DEVAGENT_STUB_BIN/$1" <<EOF
+#!/usr/bin/env bash
+echo "$1 \$*" >> "$DEVAGENT_STUB_LOG"
+for a in "\$@"; do [ "\$a" = "$2" ] && exec sleep 600; done
+printf '%s' "${3:-}"
+EOF
+    chmod +x "$DEVAGENT_STUB_BIN/$1"
+}
+
+# _guarded_ship: run ship under the outer guard; sets status, output, stderr, ELAPSED.
+_guarded_ship() {
+    local t0=$SECONDS
+    run --separate-stderr timeout -k 1 30 "$DEVAGENT_ROOT/scripts/ship.sh" "$TEST_PROJECT" Issue-1
+    ELAPSED=$((SECONDS - t0))
+    echo "status=$status elapsed=$ELAPSED"; echo "$stderr"
+}
+
+# _sigint_ship <marker>: start ship in its own session, send SIGINT to its process
+# group once <marker> exists, and set INT_RC (negative: died of that signal) and
+# INT_ERR (its stderr). Python, because a bash background job starts with SIGINT ignored.
+_sigint_ship() {
+    INT_RC="$(python3 - "$1" "$DEVAGENT_TMP/int.err" "$DEVAGENT_ROOT/scripts/ship.sh" "$TEST_PROJECT" Issue-1 <<'PY'
+import os, signal, subprocess, sys, time
+marker, err, cmd = sys.argv[1], sys.argv[2], sys.argv[3:]
+with open(err, "wb") as e:
+    p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=e,
+                         start_new_session=True,
+                         preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+    end = time.time() + 20
+    while not os.path.exists(marker) and p.poll() is None and time.time() < end:
+        time.sleep(0.05)
+    if not os.path.exists(marker):
+        p.kill(); print("no-marker"); sys.exit(0)
+    os.killpg(p.pid, signal.SIGINT)
+    try:
+        print(p.wait(timeout=30))
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGKILL); print("no-exit")
+PY
+)"
+    INT_ERR="$(cat "$DEVAGENT_TMP/int.err")"
+    echo "rc=$INT_RC"; echo "$INT_ERR"
+}
+
+# A fork-first project whose fork base is one commit behind upstream, so ship pushes
+# twice: the branch, then the fork base. Real git behind a stub that logs each push
+# with its GIT_TERMINAL_PROMPT; HANG_PUSH=<word> makes the push whose argv holds it hang.
+_fork_first_fixture() {
+    local real toml="$HOME/.claude/devagent/config.toml" r
+    rm -f "$DEVAGENT_STUB_BIN/git"
+    hash -r
+    real="$(command -v git)"
+    [[ "$real" != "$DEVAGENT_STUB_BIN"/* ]]
+    for r in origin fork; do
+        "$real" -c init.defaultBranch=main init -q --bare "$DEVAGENT_TMP/$r.git"
+        "$real" -C "$SOURCE_DIR" remote add "$r" "$DEVAGENT_TMP/$r.git"
+        "$real" -C "$SOURCE_DIR" push -q "$r" main
+    done
+    devagent_state_set "$(_state_file)" baseline_sha "$("$real" -C "$SOURCE_DIR" rev-parse main)"
+    "$real" -C "$SOURCE_DIR" checkout -q main
+    echo up > "$SOURCE_DIR/up.txt"
+    "$real" -C "$SOURCE_DIR" add up.txt
+    "$real" -C "$SOURCE_DIR" commit -q -m upstream
+    "$real" -C "$SOURCE_DIR" push -q origin main
+    "$real" -C "$SOURCE_DIR" reset -q --hard HEAD~1
+    "$real" -C "$SOURCE_DIR" checkout -q feat/1-x
+    devagent_config_set "$toml" "project.$TEST_PROJECT.source_remote" fork
+    devagent_config_set_bool "$toml" "project.$TEST_PROJECT.fork_first" true
+    cat > "$DEVAGENT_STUB_BIN/git" <<EOF
+#!/usr/bin/env bash
+if [ "\$1" = push ]; then
+    echo "GTP=\${GIT_TERMINAL_PROMPT-unset} \$*" >> "$DEVAGENT_STUB_LOG"
+    [ -n "\${HANG_PUSH:-}" ] && [[ "\$*" == *"\$HANG_PUSH"* ]] && exec sleep 600
+fi
+exec "$real" "\$@"
+EOF
+    chmod +x "$DEVAGENT_STUB_BIN/git"
+}
+
+@test "#1064 a hung push stops ship at the bound: no PR, no mr_url, row unmarked" {
+    _hang_stub git push
+    export DEVAGENT_SHIP_PUSH_SECS=2
+    _guarded_ship
+    [ "$status" -eq 1 ]
+    [ "$ELAPSED" -lt 15 ]
+    [[ "$stderr" == *"pushing feat/1-x from "*" timed out after 2s (DEVAGENT_SHIP_PUSH_SECS)"* ]]
+    devagent_assert_logged "git push --set-upstream origin feat/1-x"
+    devagent_refute_logged "gh pr create"
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 18 ' ' ship
+    _no_mr_url
+}
+
+@test "#1064 a hung fork-base push warns, names the timeout and goes on to create-mr" {
+    _fork_first_fixture
+    export DEVAGENT_SHIP_PUSH_SECS=2 HANG_PUSH=":refs/heads/main"
+    _guarded_ship
+    [ "$status" -eq 0 ]
+    [ "$ELAPSED" -lt 15 ]
+    [[ "$stderr" == *"fast-forward of fork base timed out after 2s (DEVAGENT_SHIP_PUSH_SECS; "* ]]
+    devagent_assert_logged "gh pr create --repo me/testproj"
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 18 x ship
+}
+
+@test "#1064 ship's two pushes run with GIT_TERMINAL_PROMPT=0" {
+    _fork_first_fixture
+    run env -u GIT_TERMINAL_PROMPT "$DEVAGENT_ROOT/scripts/ship.sh" "$TEST_PROJECT" Issue-1
+    echo "$output"
+    [ "$status" -eq 0 ]
+    run grep '^GTP=' "$DEVAGENT_STUB_LOG"
+    echo "$output"
+    [ "${#lines[@]}" -eq 2 ]
+    [[ "${lines[0]}" == "GTP=0 push --set-upstream fork feat/1-x" ]]
+    [[ "${lines[1]}" == "GTP=0 push fork "*":refs/heads/main" ]]
+}
+
+@test "#1064 with no timeout(1) on PATH ship refuses before any push or forge call" {
+    load 'lib/doctor-harness'
+    curated_path_without timeout
+    if command -v timeout; then false; fi
+    run "$DEVAGENT_ROOT/scripts/ship.sh" "$TEST_PROJECT" Issue-1
+    echo "$output"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"timeout(1) not on PATH"*"(#1064)"* ]]
+    devagent_refute_logged "git push"
+    devagent_refute_logged "gh "
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 18 ' ' ship
+}
+
+@test "#1064 Ctrl-C during the push stops ship before create-mr" {
+    cat > "$DEVAGENT_STUB_BIN/git" <<EOF
+#!/usr/bin/env bash
+echo "git \$*" >> "$DEVAGENT_STUB_LOG"
+if [ "\$1" = push ]; then : > "$DEVAGENT_TMP/pushing"; sleep 2; fi
+exit 0
+EOF
+    chmod +x "$DEVAGENT_STUB_BIN/git"
+    _sigint_ship "$DEVAGENT_TMP/pushing"
+    [ "$INT_RC" = 130 ]
+    [[ "$INT_ERR" != *"may have been created"* ]]
+    devagent_refute_logged "gh pr create"
+    _no_mr_url
+}
