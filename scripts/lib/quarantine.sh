@@ -506,13 +506,13 @@ _quarantine_case_alias() {
 }
 
 # _quarantine_leftover <project>: SETTER-GLOBAL QG_DIR QG_FROM — the directory
-# the state's issue_dir names, which cleanup leaves behind when it empties
-# active_issue and which issue_context_dir falls back to (#240). Taken as it
+# a bare script acts on when no arg, pin or slot names an issue: the state's
+# issue_dir, which cleanup leaves behind (issue_context_dir, #240). Taken as it
 # stands, never rebuilt from an id. QG_ISSUE stays empty: revise acts on it,
 # and an unmarked run must stay as it was (#1277). 1 when there is none.
 _quarantine_leftover() {
   local dir
-  dir="$(state_get "$1" issue_dir 2>/dev/null || true)"
+  dir="$(issue_context_dir "$1" 2>/dev/null || true)"
   case "$dir" in ""|null|'""') return 1 ;; esac
   QG_DIR="${dir%/}" QG_FROM=issue_dir
 }
@@ -546,10 +546,10 @@ _quarantine_resolve() {
   QG_ISSUE="$ACTIVE_RESOLVED_ISSUE" QG_FROM="$ACTIVE_ISSUE_RESOLVED_FROM"
 }
 
-# _quarantine_marker_refuse <dir> <project> <id>: the marker-only check —
+# _quarantine_marker_refuse <dir> <project> [<id>]: the marker-only check —
 # exit 11 when <dir> is marked, with no network whatever the trust scope.
 # The key is the issue's (as every guard prints it), or the marker's own when
-# no project is known. An empty <id> is <dir>'s own name (#1277).
+# no project is known. An absent or empty <id> is <dir>'s own name (#1277).
 _quarantine_marker_refuse() {
   quarantine_marked "$1" || return 0
   if [ -n "$2" ]; then
@@ -606,7 +606,7 @@ quarantine_guard_dir() {
   quarantine_marked "$dir" || return 0
   project="${TRUST_PROJECT:-}"
   [ "${TRUST_IN_SCOPE:-0}" = 1 ] || project="$(trust_project_for_devdoc "$(dirname -- "$dir")")"
-  _quarantine_marker_refuse "$dir" "$project" "$(basename -- "$dir")"
+  _quarantine_marker_refuse "$dir" "$project"
 }
 
 # ---- pull --------------------------------------------------------------------
