@@ -15,9 +15,10 @@ names a source with no `backend`, STOP and report the key —
 ## Behavior
 
 1. Validate that `<devdoc>/Captures/<slug>/draft.md` exists.
-2. If `<devdoc>/Captures/<slug>/redteam.md` does NOT exist, warn the
-   operator and require confirmation. (Filing without a red-team is
-   allowed but should be a conscious choice.)
+2. Never file past a check on your own judgment. `file.sh` runs the leak gate
+   (below) and says what holds the capture: show the operator every cause and
+   its remedy. `--yes` is the operator's choice, made after they have seen the
+   causes; without their word, do not pass it.
 3. Call:
 
    ```bash
@@ -30,7 +31,8 @@ names a source with no `backend`, STOP and report the key —
    the plan and exits **4**; the operator re-invokes with `--yes`
    to confirm. A disk target asks no gate (nothing leaves the machine) and
    records `url = "disk:<N>"` and `repo = "disk"` (#1009); that holds for
-   the plugin's own `disk.sh` only. (An autonomous caller — `/devagent:crrf` —
+   the plugin's own `disk.sh` only. A target filed by the plugin's own `disk.sh`
+   skips the leak gate as it skips `push_mr`, and leaves no `gate.log`. (An autonomous caller — `/devagent:crrf` —
    instead treats
    4 as halt-and-report and never passes `--yes`.)
 
@@ -38,11 +40,53 @@ names a source with no `backend`, STOP and report the key —
    `2` usage/bad `--target` · `3` draft or state problem (e.g. missing
    `draft.md`, already filed, stale `.pending`, no H1 title,
    invalid `tiers.toml`, an operator question that is not done, backend
-   failure) · `4` `push_mr` gate closed ·
+   failure) · `4` `push_mr` gate closed (the plan lists the leak gate's causes) ·
+   `leak-held` refused by the leak gate, nothing created (the code is that id's row in
+   `trust_exit_table`, `scripts/lib/refusals.sh`; the first line of the refusal
+   starts `file.sh: leak-held:`) ·
    `9` refused by a trust policy (#713: under a policy in scope the
    policy's `file` gate decides and `--yes` is refused; stop and report). With any policy on the host, in
    scope or not, the backend and repo come from the config of the project
    that owns `DEVAGENT_DEVDOC_DIR`, never from the env below.
+
+   **Leak gate (#968).** Before it calls the tracker, `file.sh` runs three
+   checks of `scripts/lib/post-gate.sh` on the draft, all three every time:
+   the tracker's owner is the account or is listed in `auto_post_owners`
+   (`tracker`); the draft holds no entry of the private-names denylist
+   (`names`); `redteam.md` reviewed this very text and has no Blocking finding
+   (`review`). A cause left standing refuses the filing: nothing is created, no
+   `.pending` is left, and stderr ends with
+
+   ```
+   file.sh: leak-held: capture <slug> was not filed: <cause>[, <cause>...]
+     <cause>: <remedy>
+   ```
+
+   Relay those lines and stop. Do not retry until the cause is fixed.
+
+   `--yes` overrides these causes and no other:
+
+   - `review-missing`: no `redteam.md`, or one `redissue` did not stamp.
+   - `review-stale`: the draft changed after its review.
+   - `review-blocking`: the review has Blocking findings.
+   - `unowned`: the account does not own the tracker and no
+     `auto_post_owners` entry lists it. A custom backend cannot be listed.
+   - `denylist-missing-unrecorded`: this machine has no denylist.
+
+   Every other cause is final (`names-hit`, `denylist-empty`,
+   `denylist-missing`, `denylist-moved`, `tracker-unavailable`,
+   `no-utf8-locale`, `gate-error`), and under a trust policy in scope every
+   cause is, because `--yes` is refused there. The denylist is the operator's:
+   never edit it, and never run `post-gate.sh record-denylist`
+   (`docs/configuration.md` tells the operator how to set it up, and how to
+   accept a moved one). For a `names-hit` the gate prints line numbers, never
+   the name; do not repeat the name in your report.
+
+   Each run that reaches the gate appends its verdicts, and each cause `--yes`
+   overrode, to `Captures/<slug>/gate.log`, which the devDoc commit below takes
+   with the capture. At a closed permission gate the plan carries the causes on
+   `leak gate:` lines (`leak gate: pass` when there are none), and nothing is
+   logged.
 
    **Operator questions (#965).** A capture is filed only when nothing in it
    waits on the operator. When `Captures/<slug>/` has a `STUCK` or a
@@ -154,6 +198,9 @@ backend env vars `file.sh` consumes:
   policy and `DEVAGENT_ISSUE_BACKEND` unset, the backend comes from the config
   of the project that owns `DEVAGENT_DEVDOC_DIR`, and each repo var and the
   backend dir left unset is filled from it too; an exported value wins (#1009).
+- `DEVAGENT_PROJECT` names the leak gate's project when no single project owns
+  `DEVAGENT_DEVDOC_DIR`; `file.sh` reads it for nothing else. With neither, the
+  gate cannot run and the capture is not filed (`gate-error`, `no-project`).
 - No env var carries `commit_devdoc`: `file.sh` reads it from config (or the
   trust policy) itself (#1055).
 

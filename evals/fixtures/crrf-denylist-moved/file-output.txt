@@ -1,0 +1,5 @@
+post-gate: tracker pass
+post-gate: names hold denylist-moved
+post-gate: review pass
+file.sh: leak-held: capture 2026-12-20-seed-inventory-labels was not filed: denylist-moved
+  denylist-moved: the configured denylist is not the recorded one: restore denylist_path, or the operator accepts the new one (docs/configuration.md)

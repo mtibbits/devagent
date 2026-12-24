@@ -299,3 +299,27 @@ _dd_count() { git -C "${TMP_DEVDOC}" rev-list --count HEAD; }
   cmp "${hp}/holder" "${TMP_HOME}/holder.before"
   grep -qx 'pid=4242' "${hp}/holder"
 }
+
+@test "file.md: the exit map names leak-held by id (#968)" {
+  local doc="${REPO_ROOT}/commands/file.md" code
+  code="$(. "${REPO_ROOT}/scripts/lib/refusals.sh"; trust_exit_code leak-held)"
+  [ -n "$code" ]
+  grep -qF '`leak-held`' "$doc"
+  # the id's code lives in the registry alone.
+  run grep -nE "\\b${code}\\b" "$doc"
+  [ "$status" -eq 1 ] || { echo "$output" >&2; false; }
+}
+
+@test "file.md: --yes overrides exactly file.sh's allow-list (#968)" {
+  local doc="${REPO_ROOT}/commands/file.md" want got
+  want="$(awk '/^leak_overridable\(\)/ {on=1} on && /return 0/ {print; exit}' "${REPO_ROOT}/scripts/capture/file.sh" | grep -oE '[a-z0-9]+(-[a-z0-9]+)+|unowned' | sort)"
+  got="$(awk '/`--yes` overrides these causes/ {on=1; next} on && /^ *$/ {if (seen) exit; next} on {seen=1; print}' "$doc" | grep -oE '^ *- `[a-z0-9-]+`' | grep -oE '[a-z0-9-]*[a-z0-9]+' | sort)"
+  [ "$(wc -l <<<"$want")" -eq 5 ]
+  [ "$got" = "$want" ] || { printf 'want:\n%s\ngot:\n%s\n' "$want" "$got" >&2; false; }
+}
+
+@test "file.md says the plugin's own disk target skips the leak gate (#968)" {
+  local doc
+  doc="$(tr '\n' ' ' < "${REPO_ROOT}/commands/file.md" | tr -s ' ')"
+  [[ "$doc" == *"plugin's own "'`disk.sh` skips the leak gate as it skips `push_mr`, and leaves no `gate.log`'* ]]
+}
