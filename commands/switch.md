@@ -22,6 +22,15 @@ answer line on stderr, and exits `operator-question` (the code is in
 `scripts/lib/refusals.sh`).
 On that exit, stop: the issue is held. Report the `STUCK` path and the answer line to the operator; do not retry, unstick, resume or re-pull the issue. Any other `STUCK` is handled as before.
 
+## A quarantined active issue (#1280)
+
+While the active issue is quarantined, switch refuses with
+`quarantine-refused` and names that issue. A held issue is never parked.
+With no trust policy a refusal changes nothing. Under one, it normally also
+empties the active slot and saves that issue's context, so the same command
+would then succeed. On that exit, stop and report the message to the operator:
+a person chose this command, so a person decides whether to run it again.
+
 ## Run the script
 
 ```bash

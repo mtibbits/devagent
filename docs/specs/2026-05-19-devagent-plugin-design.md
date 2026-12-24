@@ -613,7 +613,9 @@ issue into its `[context.<issue>]` and resets the top level to defaults;
 displaced in-flight issue AND park it, tagging it in a top-level
 `[displaced]` marker table so the advertised recovery
 (`/devagent:resume` | `/devagent:switch`, which both key on `[parked]`)
-finds it (#415). A displacement-park is distinguished from an operator
+finds it (#415). A quarantined active issue is never displaced (#1280):
+`pull` and `resume` refuse with `quarantine-refused`, as `switch` does (§3.8).
+A displacement-park is distinguished from an operator
 park by that marker: re-pulling a **displacement**-parked issue RESTORES
 its snapshot (resume semantics), while re-pulling an **operator**-parked
 issue GCs it (fresh start, the #98 MAJ-1 invariant). Every path that makes
@@ -1173,7 +1175,11 @@ that stops on the current step's unfinished or unreadable blocking record
 writes no STUCK and no `hold` line and parks nothing, so a launcher reads the
 stop's first line on stdout, `UNFINISHED ANSWER: <path>` or
 `UNREADABLE QUESTION: <path>`, and does not look for a STUCK or a `hold` line
-(§7.2). The
+(§7.2). From
+pull, 11 is always about the active issue it would displace, never the ticket
+(#1280): pull checks that issue first, in scope with one more `events` read, so
+its 9 and 10 can name the active issue too. A pinned pull displaces nothing and
+skips the check. The
 registry is `scripts/lib/refusals.sh`; `commands/pull.md` carries the table and
 each code's consumer action. Two rows are emitted with no trust policy and no
 quarantine marker: `operator-question`, and `leak-held` (#966), the leak gate's
@@ -2198,8 +2204,8 @@ omits.
 | `/devagent:launch <project> <issue> [<host>]` | Start one background session for the issue on the one machine whose state has it (every machine is asked first, read-only; refused when two or more have it, or none does, #1155) or on the named machine (refused when another machine has it), pinned to the project and issue through `claude --bg --settings`, which also turns off Claude Code's background-session worktree guard for that session (`"worktree": {"bgIsolation": "none"}`) so it works in place; arguments refused before connecting; the target's own config, state and checklist pick the first command; refused when a session already sits in the project's tree there (#1154) |
 | `/devagent:catchup [issue [--origin\|--fork]]` | Synthesizes issue.md + imPlan + actualWork + last comments + last 5 log entries into one-screen rehydration |
 | `/devagent:park [issue [--origin\|--fork]] [--reason "<text>"]` | Marks `[P]`, saves state, clears `active_issue`. `--reason` (#962) is appended to the park's log entry, which also records the marked row and its earlier mark: `park: issue parked (row 5 improve was [~]): <reason>`. An issue held on an operator question keeps its `[?]` row (no `[P]`) |
-| `/devagent:resume <issue> [--origin\|--fork]` | Reactivates a parked issue as `active_issue`; a bare number counts only parked issues |
-| `/devagent:switch <issue> [--origin\|--fork]` | Sugar: park current + resume target in one call; a bare number counts only parked issues |
+| `/devagent:resume <issue> [--origin\|--fork]` | Reactivates a parked issue as `active_issue`; a bare number counts only parked issues; refused (`quarantine-refused`) while the active issue it would displace is quarantined (#1280) |
+| `/devagent:switch <issue> [--origin\|--fork]` | Sugar: park current + resume target in one call; a bare number counts only parked issues; refused (`quarantine-refused`) while the current issue is quarantined |
 | `/devagent:answer <project> <issue> [NN] [<option-id>] [--text-file <path>]`, `/devagent:answer <project> <issue> NN --finish`, `/devagent:answer <project> --capture <slug> [NN] [<option-id>] [--text-file <path>]`, `/devagent:answer <project> --capture <slug> NN --finish` | Records the operator's answer to an operator question (a question STUCK or an open record) and puts the held step back in line; with `--capture <slug>` in the issue's place the question is a capture draft's, and no step is held (#965); operator-only (`disable-model-invocation: true`, refused when unattended). Grammar, order and exits: §7.6 Standing answers (#964) |
 | `/devagent:questions` | Walks the operator through every held operator question, then every open notify-only one, of every configured project's issues and captures, oldest first, one at a time, and records each reply with `answer.sh --in-session` (#1334, §7.6). A dismissed or skipped question stays as it is. Refused in an unattended session; run only when the operator asks |
 | `/devagent:stuck "reason"` | Marks `[!]`, writes STUCK file |

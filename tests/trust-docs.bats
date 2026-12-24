@@ -807,3 +807,16 @@ _prov_rules() {
   [[ "$cl" == *'(#717)'* ]]
   [[ "$cl" == *'Breaking: a trust policy with no `screen_model` is refused'* ]]
 }
+
+@test "docs: resume.md, switch.md and spec §3.3 say a quarantined active issue is refused, not displaced (#1280)" {
+  local where text f
+  for where in resume switch spec; do
+    if [ "$where" = spec ]; then
+      text="$(awk '/^The snapshot\/restore helpers/ { on = 1 } on && /^$/ { exit } on' "$SPEC" | _flat)"
+    else
+      f="$PLUGIN_ROOT/commands/$where.md"
+      text="$(awk '/^## A quarantined active issue/ { on = 1; next } on && /^## / { exit } on' "$f" | _flat)"
+    fi
+    _has "$where" "$text" 'active issue' quarantine quarantine-refused || return 1
+  done
+}
