@@ -170,6 +170,28 @@ _fire_codes() {
   [[ "$output" == *'watchdog.sh fire <project> <issue> --transcript <path> (--reason <text> | --reason-file <path>)'* ]]
 }
 
+# --- #973: contained runs and the sweep ----------------------------------------------
+@test "#973 docs state the sweep, exit 4 and the limits" {
+  local S="$REPO/docs/specs/2026-05-19-devagent-plugin-design.md" h syn stuck limit
+  syn='long-run.sh [--silent <window>] [--merge] [--project <name>] [--issue <name>] [--every <secs>] [--log-cap <bytes>] [--] <command> [<arg>...]'
+  grep -qF -- "$syn" "$S"
+  grep -qF -- "LR_SYNOPSIS='$syn'" "$REPO/libexec/long-run.sh"
+  h="$(sed -n '2,12p' "$REPO/libexec/long-run.sh" | sed -E 's/^# *//' | tr '\n' ' ' | tr -s ' ')"
+  [[ "$h" == *"$syn"* ]]
+  # exit 4 is live in both tables (#972's test holds the code sets equal)
+  ! grep -qE "reserved for #973|never exited here" "$S" "$REPO/scripts/watchdog.sh" || false
+  grep -qE '^4   recorded as for 0, but an entry survived the sweep, or the sweep failed' "$S"
+  # the STUCK form
+  stuck="$(sed -n '/^\*\*Watchdog STUCK (#972)\.\*\*/,/^## 6\./p' "$S")"
+  [[ "$stuck" == *$'\nSwept runs:  <n>: <k> killed'*$'\nLeftovers:   none seen'* ]]
+  # the limits, and what other issues still own
+  for limit in 'Headless' '`env -i`' "another user's process" 'per-user daemon' '| an interactive session exits | not measured |'; do
+    grep -qF -- "$limit" "$S" || { echo "no limit: $limit" >&2; return 1; }
+  done
+  ! grep -qF '(#973, #974)' "$S" || false
+  grep -qF 'WSL behind a Windows launcher is not seen at all (#974)' "$S"
+}
+
 # --- #1244: the read side of an operator answer, in each of its homes ----------------
 # _spec_sec <N.M>: the spec's section <N.M>, from its heading to the next numbered
 # heading. A `## Question` line inside one of the section's code blocks is not one.

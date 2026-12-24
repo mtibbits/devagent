@@ -44,6 +44,8 @@ source "$PLUGIN_ROOT/scripts/lib/watchdog-limits.sh"   # #932: check_watchdog
 # shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/suite-slot.sh"   # #1278: check_suite_slot
 # shellcheck source=/dev/null
+source "$PLUGIN_ROOT/scripts/lib/runs.sh"   # #973: check_wrapped_runs
+# shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/preship-delta.sh"   # #1241: check_preship_delta
 
 # check <label> <status> [detail] lives in scripts/lib/prereqs.sh (#986), so the
@@ -842,10 +844,45 @@ else
   check "secrets dir present" fail "no $(secrets_dir)"
 fi
 
+# check_wrapped_runs (#973, warn only): registry entries of unattended runs whose
+# wrapper is gone, and entries nothing can use. A pure read: it signals nothing and
+# removes nothing. With no entry it starts no process and prints no row.
+check_wrapped_runs() {
+  local out="" rc=0 kind id a b c d e n=0 max=20 dir any=0
+  runs_linux || return 0
+  for dir in "$doctor_home"/state/watchdog/*; do
+    if runs_any "$dir"; then any=1; break; fi
+  done
+  (( any )) || return 0
+  out="$(runs_sweep list "$doctor_home/state/watchdog" 2>/dev/null </dev/null)" || rc=$?
+  if (( rc )); then
+    check "wrapped runs" warn "check did not run (rc $rc)"
+    return 0
+  fi
+  while IFS=$'\t' read -r kind id a b c d e; do
+    [[ -n "$kind" ]] || continue
+    n=$((n + 1))
+    (( n <= max )) || continue
+    case "$kind" in
+      gone)
+        # list gives a PID only while it is still that very process
+        case "$d" in
+          -) d="its command has ended" ;;
+          none) d="its command's process is not recorded" ;;
+          *) d="pid $d is running" ;;
+        esac
+        check "wrapped run left by session $id" warn "$a $b run $c: $d, log $e; fire for that session, project and issue, or the session's next wrapped command, ends what is left" ;;
+      *) check "wrapped run entry of session $id" warn "$a cannot be used ($b); nothing will sweep it" ;;
+    esac
+  done <<<"$out"
+  (( n <= max )) || check "wrapped runs" warn "$((n - max)) more not shown"
+}
+
 check_transition_env
 check_watchdog   # #932: the [defaults] limits
 check_split_thresholds   # #1318: the [defaults] thresholds
 check_suite_slot   # #1278: the suite slot's [defaults] keys
+check_wrapped_runs   # #973: runs whose wrapper is gone
 
 # #731 (global, warn-only): transcript retention (cleanupPeriodDays) and the
 # archive's last-run stamp. The helper is a pure read that prints

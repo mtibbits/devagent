@@ -1736,6 +1736,21 @@ _run_rs932_unattended() {
     grep -q '^bats: 3/4 notok=1$' "$(_art)"
 }
 
+@test "an unattended run-suite registers its capture under the project and issue it was given (#973)" {
+    [[ "$OSTYPE" == linux* ]] || skip "runs are contained on Linux only"
+    printf '%s\n' '#!/usr/bin/env bash' \
+        "cat '$(_wd932)/$RS932_ID'/run.* > '$DEVAGENT_TMP/seen-entry'" \
+        'echo "1..1"' 'echo "ok 1 a"' > "$DEVAGENT_TMP/binstub/bats"
+    chmod +x "$DEVAGENT_TMP/binstub/bats"
+    # The argument wins: the pin names another issue.
+    DEVAGENT_ACTIVE_ISSUE=Issue-9 _run_rs932_unattended
+    [ "$status" -eq 0 ]
+    grep -qx "project=$TEST_PROJECT" "$DEVAGENT_TMP/seen-entry"
+    grep -qx 'issue=Issue-1' "$DEVAGENT_TMP/seen-entry"
+    grep -q '^run_pid=[0-9]' "$DEVAGENT_TMP/seen-entry"
+    [ -z "$(find "$(_wd932)/$RS932_ID" -name 'run.*')" ]
+}
+
 @test "an unattended run-suite wraps the pytest capture too, and pytest's exit code still decides (error) (#932)" {
     rm -f "$SOURCE_DIR/tests/x.bats"
     echo 'def test_x(): pass' > "$SOURCE_DIR/tests/test_x.py"

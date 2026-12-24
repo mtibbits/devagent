@@ -303,6 +303,34 @@ OVER_CAP="printf '# '; head -c 6000000 /dev/zero | tr '\\0' x; echo"
     check_held
 }
 
+@test "on: SIGTERM in an unattended session ends the contained suite before the slot is released" {
+    [[ "$OSTYPE" == linux* ]] || skip "runs are contained on Linux only"
+    # Contained (#973), the suite is outside the leg's process group: the wrapper
+    # has to end it, and the slot must wait for that. The suite ignores TERM.
+    local st=0 spid i wd="$HOME/.claude/devagent/state/watchdog/0f8fad5b-d9cb-469f-a165-70867728950e"
+    slot_on
+    _stub_raw 'trap "" TERM' "echo \$\$ > '$DEVAGENT_TMP/stub.pid'" 'echo "1..2"' \
+        "touch '$DEVAGENT_TMP/started'" 'for i in $(seq 300); do sleep 0.1; done'
+    export DEVAGENT_UNATTENDED=1 CLAUDE_CODE_SESSION_ID="${wd##*/}"
+    bg_rs
+    unset DEVAGENT_UNATTENDED CLAUDE_CODE_SESSION_ID
+    wait_for 10 test -e "$DEVAGENT_TMP/started"
+    spid="$(cat "$DEVAGENT_TMP/stub.pid")"
+    alive "$spid"
+    compgen -G "$wd/run.*"
+    [ -d "$LOCK" ]
+    kill -TERM "$RSPID"
+    for i in $(seq 1 2000); do [ -d "$LOCK" ] || break; sleep 0.01; done
+    [ ! -d "$LOCK" ]
+    run alive "$spid"
+    [ "$status" -ne 0 ] || { echo "stub $spid outlived the release"; return 1; }
+    bwait 120 "$RSPID" || st=$?
+    [ "$st" -eq 143 ]
+    check_held
+    run compgen -G "$wd/run.*"
+    [ "$status" -ne 0 ]
+}
+
 @test "on: with stderr on /dev/full, all durable lines are written" {
     [ -c /dev/full ] || skip "no /dev/full on this host"
     local st=0

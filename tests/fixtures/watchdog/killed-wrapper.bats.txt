@@ -1,0 +1,17 @@
+# #973: a test whose own wrapper, in a home of its own, is killed outright and
+# leaves its run. Nothing in that home will sweep it: the outer run's token does.
+# FAMILY, FAMILY_DIR, LONG_RUN: the paths tests/long-run-contain.bats passes.
+@test "kills its own wrapper" {
+  export DA_HOME="$BATS_TEST_TMPDIR/home"
+  mkdir -p "$DA_HOME/state"
+  env DEVAGENT_UNATTENDED=1 CLAUDE_CODE_SESSION_ID=7c9e6679-7425-40de-944b-e07fc1f90ae7 \
+    DEVAGENT_ACTIVE_PROJECT=inner DEVAGENT_ACTIVE_ISSUE=Issue-2 \
+    bash "$LONG_RUN" --merge -- bash "$FAMILY" "$FAMILY_DIR" child stay > /dev/null 2>&1 3>&- < /dev/null &
+  wrapper=$!
+  for _ in $(seq 600); do [ ! -e "$FAMILY_DIR/up" ] || break; sleep 0.1; done
+  [ -e "$FAMILY_DIR/up" ]
+  compgen -G "$DA_HOME/state/watchdog/*/run.*"
+  kill -KILL "$wrapper"
+  wait "$wrapper" || true
+  kill -0 "$(cat "$FAMILY_DIR/run.pid")"
+}
