@@ -607,15 +607,20 @@ _tree_sha() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum 
   [ "$ran" -eq 32 ]
 }
 
-@test "guard: the post-cleanup shape is unchecked as at HEAD (#1047)" {
-  # active_issue removed, issue_dir kept naming the marked Issue-7: no guard
-  # resolves an issue from issue_dir (out of scope; recorded, not changed).
-  # #1277 tracks the gap and flips this test when it is fixed.
+@test "guard: the post-cleanup shape is refused on the leftover issue_dir's marker (#1047, #1277)" {
+  # active_issue removed, issue_dir kept naming the marked Issue-7, which is the
+  # directory a bare script acts on. #1047 recorded this as unchecked; #1277
+  # checks it (tests/quarantine-leftover.bats has the census).
   _tq unset "$STATE" active_issue
   _mark7
+  _msg
+  local dd st
+  dd="$(_tree_sha "$D")" st="$(_sha "$STATE")"
   run --separate-stderr bash "$PLUGIN_ROOT/scripts/stuck.sh" wid a-reason
-  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
-  [[ "$stderr" != *QUARANTINED* ]]
+  [ "$status" -eq 11 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$stderr" = "$quarantine_message_text" ]
+  [ "$(_tree_sha "$D")" = "$dd" ]
+  [ "$(_sha "$STATE")" = "$st" ]
 }
 
 @test "guard: sync with an empty slot makes no events call for a pinned marked issue (#1047)" {

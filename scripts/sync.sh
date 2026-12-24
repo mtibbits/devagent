@@ -82,13 +82,16 @@ sync_one_project() {
     [ -n "$issue_dir" ] && [ -d "$issue_dir" ] || return 0
     [ -n "$mr_url" ] || return 0
 trust_entry_check "sync" "$project"
-    # #1047: guard only a slot that names an issue. An empty one (after
-    # cleanup) passed "" to the guard, which then checked the session pin.
+    # #1047: the guard gets only a slot that names an issue: passed "", it would
+    # check the session pin. With an empty slot sync still acts on issue_dir, so
+    # that directory's marker is checked instead, with no tracker read (#1277).
     local slot_issue
     slot_issue="$(state_get "$project" active_issue 2>/dev/null || true)"
     case "$slot_issue" in null|'""') slot_issue="" ;; esac
     if [ -n "$slot_issue" ]; then
 quarantine_guard "sync" "$project" "$slot_issue"
+    else
+quarantine_guard_dir "sync" "$issue_dir"
     fi
 
     # Has the ACTIVE revision's ship step been marked done? (#318) — a file-wide

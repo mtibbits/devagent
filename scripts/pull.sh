@@ -336,7 +336,7 @@ trust_entry_check "pull" "$project" "$source"
   # quarantine_pull_guard leaves QUARANTINE_RELEASED and QK_KEY for the code below.
   if [[ -z "${DEVAGENT_ACTIVE_ISSUE:-}" ]] \
      && [[ "$(state_get "$project" active_issue 2>/dev/null || true)" != "$issue_id" ]]; then
-    quarantine_guard "pull" "$project"
+    quarantine_guard "pull" "$project" "" slot
   fi
 quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
   # #963: a held issue is never re-pulled (the fetch would rewrite issue.md
