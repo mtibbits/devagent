@@ -64,8 +64,8 @@ The `shellcheck` family needs `shellcheck` on PATH: without it the step stops
 Under the `shellcheck` family the step **fails loud** (#675) when shellcheck itself
 fails. Every scan records its status in the artifact as
 `shellcheck: exit=<rc>`. Any status other than 0 (clean) or 1 (findings), or a
-failed `cd` into `source_dir` (recorded as
-`shellcheck: not run (cd into source_dir failed)`), writes shellcheck's output and
+failed `cd` into the measured tree (recorded as
+`shellcheck: not run (cd into the measured tree failed)`), writes shellcheck's output and
 stderr verbatim with no finding counts; step 13 then exits nonzero, naming the
 status and the artifact, and stays unmarked. New findings never fail the step
 (report-not-fail). On a shared checkout a vanished or unreadable file is routinely

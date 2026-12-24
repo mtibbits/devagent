@@ -171,6 +171,24 @@ EOF
     unset DEVAGENT_ACTIVE_PROJECT DEVAGENT_ACTIVE_ISSUE
 }
 
+# #689: <issue-id>'s work in a linked worktree, as branch.sh leaves it under
+# use_worktree = true. SOURCE_DIR goes back to main, WT (set here) is checked out on
+# <branch> (created at main when absent), and the path is recorded in the issue's context
+# table, and at the top level too while that issue is the shared active_issue.
+devagent_worktree_issue() {
+    # <issue-id> <branch>
+    local issue="$1" branch="$2" state="$HOME/.claude/devagent/state/$TEST_PROJECT.toml"
+    WT="$DEVAGENT_TMP/wt"
+    git -C "$SOURCE_DIR" checkout -q main || return 1
+    git -C "$SOURCE_DIR" show-ref --verify --quiet "refs/heads/$branch" \
+        || git -C "$SOURCE_DIR" branch "$branch" main || return 1
+    git -C "$SOURCE_DIR" -c core.autocrlf=false worktree add -q "$WT" "$branch" || return 1
+    devagent_state_set "$state" "context.$issue.worktree_path" "$WT" || return 1
+    if [ "$(_devagent_toml get "$state" active_issue)" = "$issue" ]; then
+        devagent_state_set "$state" worktree_path "$WT"
+    fi
+}
+
 # Create a stub for `cmd_name` that logs argv to $DEVAGENT_STUB_LOG and
 # emits the given stdout. Subsequent invocations all return the same.
 devagent_stub() {

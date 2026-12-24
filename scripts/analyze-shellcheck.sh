@@ -9,10 +9,23 @@
 # as the C path's filter_novel(). No baseline run, no worktree.
 # Report-not-fail: new findings are surfaced in the artifact, never a failure.
 # A failed scan is different (#675): a ShellCheck status other than 0/1, or a
-# failed cd into source_dir, fails step 13 loud — write-then-die, with the
+# failed cd into the measured tree, fails step 13 loud — write-then-die, with the
 # status and stderr in the artifact and no count lines.
-# Every git call is -C anchored (cwd resets are a known hazard and the origin of
-# this issue's sibling CWD bug).
+# Every git call is anchored to the measured tree, never the cwd (cwd resets are a
+# known hazard and the origin of this issue's sibling CWD bug).
+#
+# The measured tree (#689) is the issue's own: its recorded worktree_path when there is
+# one, else source_dir (active_tree_resolve, the commit.sh/ship.sh/run-suite.sh rule).
+# A dead recorded path dies. With none recorded, a run from inside another checkout of
+# the same project refuses with TREE MISMATCH rather than measure source_dir
+# (active_guard_tree; DEVAGENT_TREE_GUARD_OVERRIDE=1 allows one call). The artifact
+# header names what was measured, in three lines between `analyzer:` and `scope:`:
+#   head: <full sha>  dirty: yes|no
+#   tree: <physical path of the tree>
+#   branch: <branch>|(detached)
+# They are taken once, before the scope is read, and a tree git cannot describe dies
+# with no artifact. scripts/preship-evidence.sh (step 17) reads them, from the lines
+# before `scope:` only.
 #
 # Analyzer version (#657): the artifact header's `analyzer: shellcheck <version>`
 # line names the shellcheck that produced the findings — `(version unknown)` when
@@ -33,6 +46,7 @@ DEVAGENT_ROOT="${DEVAGENT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 . "$DEVAGENT_ROOT/scripts/lib/quarantine.sh"
 . "$DEVAGENT_ROOT/scripts/lib/state.sh"
 . "$DEVAGENT_ROOT/scripts/lib/active.sh"
+. "$DEVAGENT_ROOT/scripts/lib/worktree.sh"
 
 project="${1:-}"
 [ -n "$project" ] || die "project required"
@@ -59,7 +73,7 @@ issue_dir="$(issue_context_dir "$project" "$issue_arg" 2>/dev/null || true)"
 sc_bin="$(command -v shellcheck 2>/dev/null)" \
     || die "shellcheck not found on PATH"
 # A relative PATH entry answers with a relative path, which the findings run
-# would re-resolve from source_dir after its cd: no binary there, so every
+# would re-resolve from the measured tree after its cd: no binary there, so every
 # relative-PATH run would fail loud with exit=127 (#675) — and the stamped binary
 # would not be the one that scans (#657). Anchor it.
 case "$sc_bin" in /*) ;; */*) sc_bin="$PWD/$sc_bin" ;; esac
@@ -77,8 +91,11 @@ baseline="$(state_ctx_get "$project" baseline_sha "$issue_arg" 2>/dev/null || tr
 [ -n "$baseline" ] || baseline="$(config_get_project_field "$project" default_baseline 2>/dev/null || true)"
 [ -n "$baseline" ] || die "no baseline_sha in state and no default_baseline in config"
 
-source_dir="$(config_get_project_field "$project" source_dir)"
-[ -d "$source_dir" ] || die "source_dir missing: $source_dir"
+active_tree_resolve "$project" "$issue_arg"     # #689: setter-globals; never $( … )
+active_guard_tree analyze-shellcheck
+tree_dir="$ACTIVE_TREE_DIR"
+worktree_stamp "$tree_dir" \
+    || die "cannot name the tree to analyze, '$tree_dir': $WORKTREE_STAMP_WHY (no analysis performed; step 13 left unmarked, fix the repo state and re-run)"
 
 mkdir -p "$issue_dir/analysis"
 out="$issue_dir/analysis/$(date_tag)-shellcheck.txt"
@@ -101,13 +118,13 @@ out="$issue_dir/analysis/$(date_tag)-shellcheck.txt"
 # ("caf\303\251.sh") exactly as ls-files does, and the quoted form fails the -f
 # test below and vanishes — the same silent drop, one call up (redmr 2026-09-06).
 shell_pathspec=('*.sh' '*.bats' '*.bash')
-diff_list="$(git -C "$source_dir" -c core.quotePath=false diff --name-only \
+diff_list="$(worktree_git "$tree_dir" -c core.quotePath=false diff --name-only \
                  --diff-filter=d "$baseline" -- "${shell_pathspec[@]}")" \
     || die "git diff against baseline '$baseline' failed (unresolvable ref? — no analysis performed; step 13 left unmarked, fix the baseline and re-run)"
 files=()
 while IFS= read -r f; do
     [ -n "$f" ] || continue
-    [ -f "$source_dir/$f" ] && files+=("$f")
+    [ -f "$tree_dir/$f" ] && files+=("$f")
 done <<< "$diff_list"
 
 # #591: `git diff` lists TRACKED changes only, so a brand-new *.sh that was never
@@ -124,13 +141,13 @@ done <<< "$diff_list"
 # failure is an empty set, which is precisely the vacuous pass being closed here —
 # record-scope.sh:66 / io.sh:76 / born-red.sh:92 run this idiom with `|| true`,
 # deliberately NOT copied.
-untracked_list="$(git -C "$source_dir" -c core.quotePath=false ls-files --others \
+untracked_list="$(worktree_git "$tree_dir" -c core.quotePath=false ls-files --others \
                      --exclude-standard --full-name -- "${shell_pathspec[@]}")" \
-    || die "git ls-files in '$source_dir' failed (no untracked enumeration performed; step 13 left unmarked, fix the repo state and re-run)"
+    || die "git ls-files in '$tree_dir' failed (no untracked enumeration performed; step 13 left unmarked, fix the repo state and re-run)"
 untracked=()
 declare -A is_untracked=()
 while IFS= read -r f; do
-    [ -n "$f" ] && [ -f "$source_dir/$f" ] || continue
+    [ -n "$f" ] && [ -f "$tree_dir/$f" ] || continue
     untracked+=("$f")
     is_untracked["$f"]=1
 done <<< "$untracked_list"
@@ -141,11 +158,12 @@ files+=("${untracked[@]}")
     echo "date: $(date_tag)"
     echo "baseline: $baseline"
     echo "analyzer: shellcheck $sc_version"
+    printf '%s\n' "$WORKTREE_STAMP"   # #689: above scope:, out of reach of names and findings
     echo "scope: ${#files[@]} file(s)"
     for f in "${files[@]}"; do echo "  $f"; done
     # #591: printed only when non-empty, so a tracked-only run's artifact differs
-    # from the pre-#591 shape only by the `analyzer:` line (#657) and the
-    # `shellcheck: exit=<rc>` line (#675) below. This line IS the shell family's
+    # from the pre-#591 shape only by the `analyzer:` line (#657), the stamp lines
+    # (#689) and the `shellcheck: exit=<rc>` line (#675) below. This line IS the shell family's
     # artifact-visible notice (the twin of static_analysis_diff.py's
     # `Untracked files (whole-file scope):` progress line) and
     # tests/analyze-shellcheck.bats pins it exactly — one line, space-joined, no
@@ -174,7 +192,7 @@ trap 'rm -f "$sc_err"' EXIT
 sc_cd_failed=125   # free: ShellCheck exits 0-4; bash's exec failures 126/127; signals 128+n
 sc_rc=0
 findings="$(exec 2>"$sc_err"
-            cd "$source_dir" || exit "$sc_cd_failed"
+            cd "$tree_dir" || exit "$sc_cd_failed"
             "$sc_bin" --severity=warning -f gcc -- "${files[@]}")" || sc_rc=$?
 case "$sc_rc" in
     0|1)
@@ -183,11 +201,11 @@ case "$sc_rc" in
         ;;
     "$sc_cd_failed")
         {
-            echo "shellcheck: not run (cd into source_dir failed)"
+            echo "shellcheck: not run (cd into the measured tree failed)"
             cat "$sc_err"
         } >> "$out"
         cat "$out"
-        die "shellcheck scan not run: cd into source_dir '$source_dir' failed → $out (no findings counted; step 13 left unmarked — fix the source_dir and re-run /devagent:analyze)"
+        die "shellcheck scan not run: cd into '$tree_dir' failed → $out (no findings counted; step 13 left unmarked — fix that tree and re-run /devagent:analyze)"
         ;;
     *)
         {
@@ -224,7 +242,7 @@ for f in "${files[@]}"; do
     fi
     # The count-0 skip must be an `if` — a `[ ... ] &&` tail on the LAST hunk
     # (pure deletion, `+c,0`) would exit the $() nonzero and set -e kills us.
-    ranges="$(git -C "$source_dir" diff -U0 "$baseline" -- "$f" \
+    ranges="$(worktree_git "$tree_dir" diff -U0 "$baseline" -- "$f" \
         | sed -n 's/^@@ -[0-9,]* +\([0-9][0-9,]*\) @@.*/\1/p' \
         | while IFS=, read -r start count; do
               count="${count:-1}"

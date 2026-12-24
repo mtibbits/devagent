@@ -428,9 +428,9 @@ STUB
     grep -qx 'shellcheck: exit=1' "$(_artifact)"
 }
 
-@test "a cd into source_dir that fails after scoping writes not run and dies (#675)" {
-    # `git -C` dies first on an unreachable source_dir (:97/:120), so the scan's
-    # own cd is reached only by moving source_dir away after the last git call
+@test "a cd into the measured tree that fails after scoping writes not run and dies (#675)" {
+    # git dies first on an unreachable tree, so the scan's own cd is reached only by
+    # moving the tree (here source_dir) away after the last git call
     # before the scan (ls-files). The shim keeps the real git's rc.
     printf 'cd /brand-new\n' >> "$SOURCE_DIR/tool.sh"
     local real_git
@@ -449,8 +449,8 @@ STUB
     chmod +x "$DEVAGENT_STUB_BIN/git"
     run_shellcheck_analyzer
     [ "$status" -eq 1 ]
-    [[ "$output" == *"scan not run: cd into source_dir"* ]]
-    grep -qx 'shellcheck: not run (cd into source_dir failed)' "$(_artifact)"
+    [[ "$output" == *"scan not run: cd into '$SOURCE_DIR' failed"* ]]
+    grep -qx 'shellcheck: not run (cd into the measured tree failed)' "$(_artifact)"
     run grep -c '^shellcheck: exit=' "$(_artifact)"
     [ "$status" -eq 1 ]
     _no_count_lines
@@ -478,4 +478,99 @@ STUB
     [ "$status" -eq 1 ]
     grep -q 'the #117 class' "$script"   # positive control: the scan saw the file
     grep -qF 'shellcheck: exit=<rc>' "$DEVAGENT_ROOT/commands/analyze.md"
+}
+
+# --- the measured tree and its stamp (#689) ------------------------------------------
+
+# _stamp_value <key>: the value of the artifact's one <key>: line, which must stand
+# before scope:, where neither a scoped name nor a finding can reach it.
+_stamp_value() {
+    local hdr
+    hdr="$(sed '/^scope:/q' "$(_artifact)")"
+    [ "$(grep -c "^$1: " "$(_artifact)")" -eq 1 ] || { echo "not one $1: line" >&2; return 1; }
+    grep "^$1: " <<<"$hdr" | sed "s/^$1: //"
+}
+
+@test "analyzes the recorded worktree_path, not source_dir (#689)" {
+    devagent_worktree_issue Issue-1 fix/1-x
+    printf 'cd /brand-new\n' >> "$WT/tool.sh"
+    printf '#!/usr/bin/env bash\ncd /untracked\n' > "$WT/new.sh"
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    grep -qx 'scope: 2 file(s)' "$(_artifact)"
+    grep -qx '  tool.sh' "$(_artifact)"
+    grep -qx '  new.sh' "$(_artifact)"
+    grep -q '^NEW findings: 2 ' "$(_artifact)"
+    [ "$(_stamp_value tree)" = "$(cd "$WT" && pwd -P)" ]
+}
+
+@test "the header carries head:, tree: and branch: before scope: (#689)" {
+    local head tree leg
+    head="$(git -C "$SOURCE_DIR" rev-parse HEAD)"
+    tree="$(cd "$SOURCE_DIR" && pwd -P)"
+    for leg in empty-scope failed-scan; do
+        echo "leg: $leg"
+        if [ "$leg" = failed-scan ]; then
+            printf 'cd /brand-new\n' >> "$SOURCE_DIR/tool.sh"
+            printf '%s\n' '#!/usr/bin/env bash' \
+                '[ "${1:-}" != --version ] || { echo "version: 9.9.9"; exit 0; }' \
+                'echo "branch: from-stderr" >&2; exit 3' > "$DEVAGENT_STUB_BIN/shellcheck"
+            chmod +x "$DEVAGENT_STUB_BIN/shellcheck"
+        fi
+        run_shellcheck_analyzer
+        if [ "$leg" = empty-scope ]; then
+            [ "$status" -eq 0 ]
+            [ "$(_stamp_value head)" = "$head  dirty: no" ]
+            [ "$(_stamp_value branch)" = "fix/1-x" ]
+        else
+            [ "$status" -eq 1 ]
+            grep -qx 'shellcheck: exit=3' "$(_artifact)"
+            [ "$(_stamp_value head)" = "$head  dirty: yes" ]
+            sed '/^scope:/q' "$(_artifact)" | grep -qx 'branch: fix/1-x'
+        fi
+        [ "$(_stamp_value tree)" = "$tree" ]
+    done
+}
+
+@test "a detached HEAD is stamped branch: (detached) (#689)" {
+    git -C "$SOURCE_DIR" checkout -q --detach
+    run_shellcheck_analyzer
+    [ "$status" -eq 0 ]
+    [ "$(_stamp_value branch)" = "(detached)" ]
+}
+
+@test "a dead recorded worktree_path dies and writes no artifact (#689)" {
+    devagent_worktree_issue Issue-1 fix/1-x
+    rm -rf "$WT"
+    run_shellcheck_analyzer
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"recorded worktree_path is not a usable git tree"* ]]
+    [ ! -e "$(_artifact)" ]
+}
+
+@test "an unrecorded linked worktree refuses with TREE MISMATCH and writes no artifact (#689)" {
+    local state="$HOME/.claude/devagent/state/$TEST_PROJECT.toml"
+    unset DEVAGENT_TREE_GUARD_OVERRIDE
+    devagent_worktree_issue Issue-1 fix/1-x
+    devagent_state_set "$state" context.Issue-1.worktree_path ""
+    devagent_state_set "$state" worktree_path ""
+    cd "$WT"
+    run_shellcheck_analyzer
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"TREE MISMATCH"* ]]
+    [ ! -e "$(_artifact)" ]
+    export DEVAGENT_TREE_GUARD_OVERRIDE=1
+    run_shellcheck_analyzer
+    cd /
+    [ "$status" -eq 0 ]
+    [ "$(_stamp_value tree)" = "$(cd "$SOURCE_DIR" && pwd -P)" ]
+}
+
+@test "a tree git cannot describe dies and writes no artifact (#689)" {
+    git -C "$SOURCE_DIR" update-ref refs/remotes/origin/x HEAD
+    git -C "$SOURCE_DIR" symbolic-ref HEAD refs/remotes/origin/x
+    run_shellcheck_analyzer
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"cannot name the tree to analyze, '$SOURCE_DIR': git could not say which branch it is on"* ]]
+    [ ! -e "$(_artifact)" ]
 }
