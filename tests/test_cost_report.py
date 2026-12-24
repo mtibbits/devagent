@@ -2289,7 +2289,7 @@ def test_project_assign_shapes(cmd, values):
     ("reap", "--project=beta", "beta"),
     ("where", "", None),
     ("reap", "alpha Issue-Fork-3", None),     # a fork id names the issue too (#891)
-    ("next", "alpha Issue-Fork-3 --auto", None),
+    ("next", "alpha Issue-Fork-3 --auto", "alpha"),  # as Issue-8 above: a driver still hints (#884)
 ])
 def test_typed_hint_shapes(name, args, hint):
     assert cr._typed_hint(name, tuple(args.split()), {"alpha", "beta"}) == hint
