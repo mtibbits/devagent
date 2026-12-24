@@ -697,7 +697,13 @@ the two that bound an analyze leg's window, `analyze_silent_secs` and
 | `watchdog_silent_max_secs` | 3600 (60 min) | yes | **no** | The longest silent window a session may declare with `--silent`. Operator-set: a session cannot raise it. |
 | `analyze_silent_secs` | none | yes | overrides | The silent window every step-13 analyze leg declares. Unset, it is `min(analyze_timeout, watchdog_silent_max_secs)`: 1800 s with both at their shipped values. |
 
-Every value is an integer number of seconds from 1 to 604800 (7 days); a quoted
+A fifth key sets no limit. It says which WSL distros devagent leaves alone:
+
+| Key | Shipped | `[defaults]` | `[project.<name>]` | What it is |
+|---|---|---|---|---|
+| `watchdog_wsl_exclude` | `[]` | yes | **no** | Git Bash on Windows only (#974): distros never scanned for what a wrapped command left, for example `["docker-desktop"]`. At most 32 names of 1 to 64 characters, with no control character; upper and lower case are the same. List a distro that has no `python3`, or one nobody should touch: a scan ends processes there as root. A list that cannot be read stops every scan and each sweep then reports a survivor. |
+
+Every value of the four limits is an integer number of seconds from 1 to 604800 (7 days); a quoted
 integer reads like a bare one. A value is resolved project first, then
 `[defaults]`, then the shipped value, and a malformed value is never replaced
 by the next scope or by the shipped value without a word: it is reported

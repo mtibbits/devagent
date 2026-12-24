@@ -304,7 +304,7 @@ OVER_CAP="printf '# '; head -c 6000000 /dev/zero | tr '\\0' x; echo"
 }
 
 @test "on: SIGTERM in an unattended session ends the contained suite before the slot is released" {
-    [[ "$OSTYPE" == linux* ]] || skip "runs are contained on Linux only"
+    [[ "$OSTYPE" == linux* ]] || skip "runs are contained by setsid on Linux only"
     # Contained (#973), the suite is outside the leg's process group: the wrapper
     # has to end it, and the slot must wait for that. The suite ignores TERM.
     local st=0 spid i wd="$HOME/.claude/devagent/state/watchdog/0f8fad5b-d9cb-469f-a165-70867728950e"

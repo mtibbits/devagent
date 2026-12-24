@@ -340,7 +340,9 @@ On Linux, an unattended command run under that wrapper also has what it leaves
 behind ended with it: when it exits, when it is told to stop and, had the wrapper
 been killed outright, at the session's next wrapped command or at `fire` (#973). A
 process that clears its environment, headless Chromium for one, is not reached.
-The rules and the other limits are in spec §7.3, "Containment (#973)".
+Under Git Bash on Windows the same holds for what the command leaves inside WSL (#974);
+its native Windows processes are not ended yet (#975). The rules and the other limits are
+in spec §7.3, "Containment (#973)".
 
 devagent never kills a session. When the launcher's own watchdog has killed a stalled
 session, the launcher records the kill with (#972)

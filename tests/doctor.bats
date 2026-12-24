@@ -655,7 +655,7 @@ seed_wrapped_run() {
 }
 
 @test "doctor lists an entry whose wrapper is gone and ends nothing (#973)" {
-  [[ "$OSTYPE" == linux* ]] || skip "runs are contained on Linux only"
+  [[ "$OSTYPE" == linux* ]] || skip "runs are contained by setsid on Linux only"
   run "$PLUGIN_ROOT/scripts/doctor.sh" volk
   local before="$status"
   seed_wrapped_run

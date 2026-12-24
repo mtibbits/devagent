@@ -18,6 +18,8 @@
 # an entry in the registry names it. What it leaves behind is ended when it
 # exits, when this script gets TERM, HUP or INT, and, if this script was killed
 # outright, by the session's next top-level wrapper or by `watchdog.sh fire`.
+# On Git Bash such a run is registered too, and what it leaves inside WSL is
+# ended at the same moments (#974); its native Windows processes are not (#975).
 # See "Containment" below.
 #
 #   --silent <window>  the command may print nothing for up to <window> (<N> or
@@ -74,6 +76,9 @@
 #                            something of it survives (format:
 #                            scripts/lib/_longrun_sweep.py)
 #   <id>/left.<run>          what the clean-up ended, until it is logged
+#   <id>/proc.<run>, wsl.<run>, guard.<run>, exec.<run>, pid.<run>
+#                            Git Bash only: what is learned of the run after its
+#                            entry was written (scripts/lib/_longrun_wsl.py)
 #
 # One writer per log file: a pump owns its file while the command runs (two
 # appenders to one file lose lines on Windows), and this script writes to it
@@ -87,13 +92,14 @@
 #   [long-run] closed <stdout|stderr|merged> <ISO-UTC> run=<run> longest-gap=<gap>s refreshes=<n>
 #   [long-run] end <ISO-UTC> run=<run> rc=<rc>
 #   [long-run] note <ISO-UTC> run=<run> <text>      after `start` or before `end`:
-#     uncontained: <reason>
+#     uncontained: <reason>        unregistered: <reason>   (Git Bash)
 #     inherited token with no live entry here
 #     dropped <n> inherited token word(s)
 #     orphaned runs of this session: <k> killed, <g> already gone, <r> PID reused, <s> survived
 #     left behind: ended|survived pid=<p> comm=<c>
 #     left behind: <n> more
 #     left behind: the entry is kept (exit <c>)
+#     WSL part: <text>             the command's Windows process was not recorded
 #
 # Containment. The command runs under `setsid --wait` with DEVAGENT_RUN_TOKEN, a
 # space-separated list that every descendant inherits; this run's token is added
@@ -104,6 +110,10 @@
 #   - The command ends: whatever still lists the token gets TERM, 2 s, KILL.
 #   - TERM, HUP or INT here: the same with 250 ms, 700 ms in all, then exit
 #     128+<signal>. Claude Code kills outright about a second after its TERM.
+# On Git Bash there is no setsid: the command runs in a subshell this script
+# waits for, WSLENV hands the token to WSL, and the sweeper scans each running
+# distro (15 s at most, 6 s after a signal). Claude Code's stop runs no trap
+# there, so a detached guard sweeps when this script dies without doing it.
 # Not reached: a process that cleared or overwrote its environment (Chromium's
 # processes do), another user's process, one started by a service. One that also
 # holds the command's output keeps this script waiting, as does anything holding

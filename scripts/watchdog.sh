@@ -44,9 +44,10 @@
 # written by checklist-stuck.sh (its trust and quarantine guards apply; the body
 # names the session, what it was waiting on and the leftovers, none removed) and
 # appends one `stuck` line to the notifications file; with no STUCK written it
-# logs the kill in ## Log instead. --transcript is required. On Linux it first ends
+# logs the kill in ## Log instead. --transcript is required. It first ends
 # the runs that the session registered for this issue (#973, "The sweep" there) and
-# names each in STUCK. It takes about 40 s at worst (the sweep, the settle, the
+# names each in STUCK; on Git Bash, what they left inside WSL (#974). It takes about
+# 45 s at worst (the sweep, the settle, the
 # question and notify locks, the rename retries); a launcher allows it at least
 # 60 s. On every exit but 2, stdout is one line: the line's detail. The order,
 # the formats and the run time are in spec §7.3, "The kill record (#972)".
@@ -87,7 +88,7 @@ wd_warn()  { echo "watchdog: warning: $*" >&2; }
 
 WD_SYNOPSIS_CHECK='watchdog.sh check <project> <issue> [--transcript <path>] [--since <ISO time>] [--now <epoch>]'
 WD_SYNOPSIS_BEAT='watchdog.sh heartbeat [--silent <window>]'
-WD_SYNOPSIS_FIRE='watchdog.sh fire <project> <issue> --transcript <path> (--reason <text> | --reason-file <path>) (about 40 s at worst, more if a trust check waits on the network; allow 60 s)'
+WD_SYNOPSIS_FIRE='watchdog.sh fire <project> <issue> --transcript <path> (--reason <text> | --reason-file <path>) (about 45 s at worst, more if a trust check waits on the network; allow 60 s)'
 WD_NAME_RE="$WATCHDOG_NAME_RE"
 WD_NOW_RE='^[0-9]{1,12}$'
 WD_FUTURE_SLACK=60
