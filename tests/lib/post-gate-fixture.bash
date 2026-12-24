@@ -171,6 +171,22 @@ pg_passes() {
 # pg_gh_calls: the gh-stub's argv log lines (0 when it logged nothing).
 pg_gh_calls() { if [ -e "$GH_STUB_ARGV_LOG" ]; then grep -c '' "$GH_STUB_ARGV_LOG"; else printf '0\n'; fi; }
 
+# pg_issue_body <file> [<k>]: the gh-stub's issue answer with <file>'s bytes as
+# the body: for every read, or for the <k>-th alone (#967).
+pg_issue_body() {
+  python3 -c 'import json, sys
+with open(sys.argv[1], "rb") as f:
+    body = f.read().decode("utf-8")
+with open(sys.argv[2], "w", encoding="ascii", newline="\n") as f:
+    json.dump({"html_url": "https://github.com/acme/widgets/issues/7", "body": body}, f)
+    f.write("\n")' "$1" "$GH_STUB_GATE_DIR/issue${2:+.$2}.json"
+}
+
+# pg_gets, pg_patches: the issue reads and the body writes the gh-stub took.
+_pg_count() { if [ -e "$1" ]; then grep -c '' "$1"; else printf '0\n'; fi; }
+pg_gets() { _pg_count "$GH_STUB_GATE_DIR/issue.gets"; }
+pg_patches() { _pg_count "$GH_STUB_GATE_DIR/issue.patches"; }
+
 # pg_names [<flags>…]: the names check on the fixture post.
 pg_names() { pg_run "$PG" check names "${PG_COMMON[@]}" "$@"; }
 

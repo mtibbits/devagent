@@ -89,8 +89,9 @@ except (FileNotFoundError, IsADirectoryError):
 print(n)' "$PG_NOTIFY" "$1"
 }
 
-# post_state <NN> <Key>: a header value of post <NN>'s sidecar, or nothing.
-post_state() { ( _lib; stuck_header_value "$D/posts/$1-comment.state" "$2" ); }
+# post_state <NN> <Key> [<kind>]: a header value of post <NN>'s sidecar, or
+# nothing. The kind is comment when not given.
+post_state() { ( _lib; stuck_header_value "$D/posts/$1-${3:-comment}.state" "$2" ); }
 
 # post_posts: the comment POSTs the gh-stub took (0 when none).
 post_posts() {
@@ -105,7 +106,7 @@ post_answer() {
 # post_reset: a fresh issue directory and stub state, for a loop's next leg.
 post_reset() {
   rm -rf "$D"
-  rm -f "$GH_STUB_GATE_DIR"/comment.* "$GH_STUB_ARGV_LOG" "$PG_NOTIFY"
+  rm -f "$GH_STUB_GATE_DIR"/comment.* "$GH_STUB_GATE_DIR"/issue.* "$GH_STUB_ARGV_LOG" "$PG_NOTIFY"
   _post_issue
 }
 

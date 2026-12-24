@@ -214,6 +214,76 @@ _stub_setup() {
   [ "$(cat "$d/comment.body")" = fourth ]
 }
 
+@test "gh-stub api: an issue GET and a body PATCH are served only under GH_STUB_GATE_DIR" {
+  _stub_setup
+  unset GH_STUB_GATE_DIR
+  local d="$BATS_TEST_TMPDIR/gate" ev="$BATS_TEST_TMPDIR/ev" body="$BATS_TEST_TMPDIR/body.md"
+  local get=(api --hostname github.com repos/o/r/issues/5)
+  local patch=(api --hostname github.com --method PATCH repos/o/r/issues/5 -F body=@-)
+  mkdir -p "$d" "$ev"
+  printf 'new one\r\n\nnew two \303\251, no final newline' > "$body"
+  # --- the knob unset: neither is served ---
+  run "$STUB_BIN/gh" "${get[@]}"
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"stub-gh: api: issue GET with GH_STUB_GATE_DIR unset"* ]]
+  run "$STUB_BIN/gh" "${patch[@]}" < "$body"
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"stub-gh: api: issue PATCH with GH_STUB_GATE_DIR unset"* ]]
+  # --- GH_STUB_GATE_DIR set ---
+  export GH_STUB_GATE_DIR="$d"
+  run "$STUB_BIN/gh" "${get[@]}"                      # no payload: a stub failure
+  [ "$status" -eq 3 ]
+  rm -f "$d/issue.gets"
+  printf '%s\n' '{"html_url":"https://github.com/o/r/issues/5","body":"every"}' > "$d/issue.json"
+  printf '%s\n' '{"html_url":"https://github.com/o/r/issues/5","body":"second"}' > "$d/issue.2.json"
+  run "$STUB_BIN/gh" "${get[@]}"
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .body <<<"$output")" = every ]
+  run "$STUB_BIN/gh" "${get[@]}"
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .body <<<"$output")" = second ]
+  [ "$(grep -c '' "$d/issue.gets")" -eq 2 ]
+  echo 1 > "$d/issue.3.rc"
+  run "$STUB_BIN/gh" "${get[@]}"
+  [ "$status" -eq 1 ]
+  # a PATCH stores stdin byte for byte, and every later GET returns it.
+  printf '%s\n' '{"html_url":"https://github.com/o/r/issues/5","body":"stale"}' > "$d/issue.4.json"
+  run "$STUB_BIN/gh" "${patch[@]}" < "$body"
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .html_url <<<"$output")" = "https://github.com/o/r/issues/5" ]
+  cmp "$body" "$d/issue.body"
+  [ "$(grep -c '' "$d/issue.patches")" -eq 1 ]
+  "$STUB_BIN/gh" "${get[@]}" > "$BATS_TEST_TMPDIR/got.json"
+  python3 -c 'import json, sys
+sys.exit(json.load(open(sys.argv[1], "rb"))["body"].encode() != open(sys.argv[2], "rb").read())' \
+    "$BATS_TEST_TMPDIR/got.json" "$body"
+  # a PATCH that fails after the write: the body is recorded all the same.
+  echo 1 > "$d/issue.patch.rc"
+  run "$STUB_BIN/gh" "${patch[@]}" <<<"after the failure"
+  [ "$status" -eq 1 ]
+  rm "$d/issue.patch.rc"
+  run "$STUB_BIN/gh" "${get[@]}"
+  [ "$(jq -r .body <<<"$output")" = "after the failure" ]
+  printf '%s\n' '{"message":"no url"}' > "$d/issue.patch.json"
+  run "$STUB_BIN/gh" "${patch[@]}" <<<"x"
+  [ "$status" -eq 0 ]
+  [ "$output" = '{"message":"no url"}' ]
+  # a PATCH that does not send the body on stdin, or is on another path.
+  run "$STUB_BIN/gh" api --hostname github.com --method PATCH repos/o/r/issues/5 -f body=x
+  [ "$status" -eq 3 ]
+  run "$STUB_BIN/gh" api --hostname github.com --method PATCH repos/o/r/issues/comments/5 -F body=@- <<<"x"
+  [ "$status" -eq 3 ]
+  [ "$(grep -c '' "$d/issue.patches")" -eq 3 ]
+  # the comment POST and the paginated comment list answer as before.
+  run "$STUB_BIN/gh" api --hostname github.com --method POST repos/o/r/issues/5/comments -F body=@- <<<"c"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$d/comment.body")" = c ]
+  printf '[]\n' > "$ev/comments.json"
+  GH_STUB_EVENTS_DIR="$ev" run "$STUB_BIN/gh" api --hostname github.com --paginate "repos/o/r/issues/5/comments?per_page=100"
+  [ "$status" -eq 0 ]
+  [ "$output" = "[]" ]
+}
+
 @test "gh-stub api: an unknown path exits 3 naming it" {
   _stub_setup
   run "$STUB_BIN/gh" api --hostname github.com repos/o/r/pulls/1/reviews
