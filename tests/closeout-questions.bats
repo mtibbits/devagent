@@ -174,8 +174,8 @@ _item() { _section "$1" "$2" | awk -v n="$3" 'index($0, n ". ") == 1 {on = 1} in
 }
 
 @test "#1340 each question is asked from one place" {
-  local step marker ids ev name cmd skill hits id n=0
-  while IFS='|' read -r step marker ids ev; do
+  local step marker ids name cmd skill hits id n=0
+  while IFS='|' read -r step marker ids _; do
     n=$((n + 1))
     name="${marker//\*/}"
     cmd="commands/$step.md"
@@ -323,7 +323,8 @@ EOF
   [ "$status" -eq 0 ] || { echo "evidence-stamp rc=$status $output" >&2; return 1; }
   head="$(git -C "$SRC" rev-parse HEAD)"
   grep -qxF "suite: 1/1 bats @ $head" "$D/mr.md" || { grep '^suite' "$D/mr.md" >&2; return 1; }
-  ! grep -qF '0000000000000000000000000000000000000000' "$D/mr.md"
+  ! grep -qF '0000000000000000000000000000000000000000' "$D/mr.md" \
+    || { echo "the old head is still in the Evidence block" >&2; return 1; }
   # Every line outside the three stamped ones is byte-identical.
   cmp <(grep -vE "$stamped" "$BATS_TEST_TMPDIR/before.md") <(grep -vE "$stamped" "$D/mr.md")
   [ "$(grep -cE "$stamped" "$D/mr.md")" -eq 3 ]
@@ -342,7 +343,8 @@ EOF
   # The skill keeps one line for each call, because two tests run them as written.
   [ "$(grep -c 'scripts/run-suite.sh"' "$DMR_SK")" -eq 1 ]
   [ "$(grep -c 'scripts/evidence-stamp.sh"' "$DMR_SK")" -eq 1 ]
-  ! grep -qE 'scripts/(run-suite|evidence-stamp)\.sh' "$DMR"
+  ! grep -qE 'scripts/(run-suite|evidence-stamp)\.sh' "$DMR" \
+    || { echo "commands/draftmr.md repeats a call of item 6" >&2; return 1; }
 }
 
 @test "#1340 draftmr's keep stops on a stale count" {
@@ -491,7 +493,8 @@ EOF
   export DEVAGENT_DEVDOC_DIR="$DEVDOC" DEVAGENT_PLUGIN_DIR="$R" DEVAGENT_PROJECT=toy
   run "$S/capture/reap.sh"
   [ "$status" -eq 0 ] || { echo "reap rc=$status $output" >&2; return 1; }
-  ! grep -rqF -- "$claim" "$DEVDOC/Captures" 2>/dev/null
+  ! grep -rqF -- "$claim" "$DEVDOC/Captures" 2>/dev/null \
+    || { echo "reap read the saved copy" >&2; return 1; }
   # The control: the same entry in lessonsLearned.md gives one capture.
   cp "$D/lessonsLearned-replaced.md" "$D/lessonsLearned.md"
   run "$S/capture/reap.sh"
@@ -551,7 +554,8 @@ EOF
   grep -qxF -- '- Tags: [reference]' "$e"
   run "$S/lessons-lint.sh" "$e"
   [ "$status" -eq 0 ] || { echo "lint rc=$status $output" >&2; return 1; }
-  ! grep -qE '(^|[^0-9])25([^0-9]|$)' "$LLC_SK"
+  ! grep -qE '(^|[^0-9])25([^0-9]|$)' "$LLC_SK" \
+    || { echo "the skill has a bare 25" >&2; return 1; }
 }
 
 # ---- the whole issue -----------------------------------------------------------
@@ -566,7 +570,8 @@ EOF
     [[ " ${CLOSEOUT_FILES[*]} " == *" commands/${step%:*}.md "* ]]
     [[ " ${CLOSEOUT_FILES[*]} " == *" $(_skill_of "${step%:*}") "* ]]
     grep -qxF '## Questions' "$R/commands/${step%:*}.md"
-    ! grep -qxF '## Questions' "$R/$(_skill_of "${step%:*}")"
+    ! grep -qxF '## Questions' "$R/$(_skill_of "${step%:*}")" \
+      || { echo "the skill of ${step%:*} has ## Questions" >&2; return 1; }
   done
   # The requirements name the four steps where they name #1339's five.
   _has "$R/docs/requirements.md" \
