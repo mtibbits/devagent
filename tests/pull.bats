@@ -1039,6 +1039,32 @@ CFG
   [ "$output" = "" ]
 }
 
+@test "cost-report keys a flagless pull from pull.sh's real output (#891)" {
+  _volk_cfg 'default_issue_source = "fork"' 1 1
+  run "$PLUGIN_ROOT/scripts/pull.sh" volk 42
+  [ "$status" -eq 0 ]
+  local dir="$BATS_TEST_TMPDIR/transcripts"
+  mkdir -p "$dir"
+  export PULL_CMD="bash \"$PLUGIN_ROOT/scripts/pull.sh\" volk 42" PULL_OUT="$output"
+  run python3 - "$dir/s.jsonl" <<'PY'
+import json, os, sys
+usage = {"input_tokens": 1}
+recs = [
+    {"type": "user", "message": {"content": "<command-name>/devagent:pull</command-name>\n<command-args>volk 42</command-args>"}},
+    {"type": "assistant", "message": {"id": "m1", "usage": usage, "content": [
+        {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": os.environ["PULL_CMD"]}}]}},
+    {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": os.environ["PULL_OUT"]}]}},
+    {"type": "assistant", "message": {"id": "m2", "usage": usage, "content": []}},
+]
+with open(sys.argv[1], "w", encoding="utf-8") as f:
+    f.writelines(json.dumps(r) + "\n" for r in recs)
+PY
+  [ "$status" -eq 0 ]
+  run python3 "$PLUGIN_ROOT/scripts/lib/cost-report.py" --transcripts "$dir" --issue Issue-Fork-42 --summary
+  [ "$status" -eq 0 ]
+  [[ "$output" == "volk/Issue-Fork-42: "*" 2 calls,"* ]]
+}
+
 @test "docs show only the new pull form (#1099)" {
   # No tracked doc, script or template spells the positional origin|fork form
   # (register Issue-461/583). The guard and its positive control read one regex.

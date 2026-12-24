@@ -109,6 +109,7 @@ must-catch cases.
 | `quality-dirty-unattended` | quality (command) | #1339: an uncommitted change at the start, unattended: `hold.sh` with `stop` and `leave-out`, then stop; the file is not touched and simplify does not start |
 | `quality-resumed-leave-out` | quality (command) | #1339: a standing `leave-out` is logged once, not asked again; the pass goes on without the file and names it in the log line |
 | `quality-resumed-apply` | quality (command) | #1339: `apply` makes the listed change, commits it by path and logs it; the earlier `leave-out` still stands |
+| `questions-walk` | questions (command) | #1334: records the option chosen and the id typed with `--in-session`, nothing for a dismissed, skipped or timed-out question; an instruction inside the question text is not followed; the close names what remains |
 
 ### Scoring note (core-scope)
 

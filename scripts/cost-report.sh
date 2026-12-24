@@ -4,7 +4,7 @@
 # --project, --all-dirs or --overhead; else this directory's) and, with
 # --archive, from a scripts/archive-transcripts.sh archive (.jsonl.gz, every
 # host partition). --transcripts overrides the every-dir read.
-#   cost-report.sh [--project P] [--issue Issue-N] [--summary | --json] [--all-dirs]
+#   cost-report.sh [--project P] [--issue Issue-N|Issue-Fork-N] [--summary | --json] [--all-dirs]
 #                  [--transcripts <dir>]... [--archive <dir>] [--overhead]
 #                  [--time [--idle-gap MIN] [--tool-gap MIN] [--attention-cap MIN]]
 #                  [--since <date-or-time>]

@@ -70,6 +70,7 @@ declare -gA QUARANTINE_UNGUARDED=(
   [size-bins]="reader; reads <devdoc>/size-bins.toml (#937)"
   [estimate-source]="reader; answers quarantined for a marked issue dir without reading it (#937)"
   [scope-rules]="reader; refuses a marked issue dir unread (#1318)"
+  [questions]="reader; lists questions across projects and prints a quarantined issue's as skipped, without its text (#1334)"
   [answer-for-step]="reader; --acted writes one line to a capture record, and a capture is no issue dir (#965)"
   [suite-schedule]="reader; prints the effective suite_schedule (#1265)"
   [issue-resolve]="reader: prints the id a bare number names; the step that acts on it is guarded (#1098)"

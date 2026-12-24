@@ -525,7 +525,7 @@ def test_unreadable_records_are_skipped(tmp_path):
 REAL_SHAPES = [
     ("pull", "beta origin 7", ("beta", "Issue-7")),
     ("pull", "beta 7", ("beta", "Issue-7")),               # #1099: the tokenless form pulls; #730's no-op reversed
-    ("pull", "beta fork 7", ("beta", "Issue-7")),
+    ("pull", "beta fork 7", ("beta", "Issue-Fork-7")),
     ("pull", "beta upstream 7", ("alpha", "Issue-4")),
     ("resume", "beta Issue-8", ("beta", "Issue-8")),
     ("resume", "gamma Issue-8", (NP, "Issue-8")),
@@ -550,6 +550,11 @@ REAL_SHAPES = [
     ("unstuck", "beta 8", ("alpha", "Issue-4")),
     ("wbs", "update beta", ("alpha", "Issue-4")),         # a known project only as a later argument
     ("ship", "", ("alpha", "Issue-4")),
+    # Fork ids (#891); only the two standard prefixes are read, as before.
+    ("resume", "beta Issue-Fork-8", ("beta", "Issue-Fork-8")),
+    ("resume", "beta ABC-Fork-12", ("alpha", "Issue-4")),
+    ("resume", "beta Issue-Fork-", ("alpha", "Issue-4")),
+    ("resume", "beta Issue-PROJ-12", ("alpha", "Issue-4")),
 ]
 
 
@@ -572,6 +577,205 @@ def test_real_typed_shapes(tmp_path, cmd, args, expected):
         assert _calls(rows, expected) == 1
 
 
+# --- Issue-891: fork-tracker issues -----------------------------------------
+
+def test_typed_fork_id_moves_the_pair(tmp_path):
+    _config(["alpha"])
+    rows, _ = cr.collect([_one(tmp_path, [
+        _typed("pull", "alpha origin 7"),
+        _call("c1", _usage(inp=1)),
+        _typed("switch", "alpha Issue-Fork-132"),
+        _call("c2", _usage(inp=1)),
+    ])], None)
+    assert {k: _calls(rows, k) for k in rows} == {("alpha", "Issue-7"): 1, ("alpha", "Issue-Fork-132"): 1}
+
+
+def test_typed_fork_id_as_last_path_segment(tmp_path):
+    _config(["alpha"])
+    rows, _ = cr.collect([_one(tmp_path, [
+        _typed("catchup", "c:/devdoc/alpha/Issue-Fork-132/"),
+        _call("c1", _usage(inp=1)),
+    ])], None)
+    assert set(rows) == {(NP, "Issue-Fork-132")}
+
+
+@pytest.mark.parametrize("args", ["alpha fork 132", "alpha 132 --fork"])
+def test_cli_fork_pull_reports_under_fork_id(tmp_path, args):
+    d = tmp_path / "t"
+    _write(d / "s.jsonl", [_typed("pull", args), _call("c1", _usage(inp=1))])
+    r = _cli("--transcripts", d, "--issue", "Issue-Fork-132", "--summary")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.startswith("alpha/Issue-Fork-132: ")
+    assert " 1 calls," in r.stdout
+    r = _cli("--transcripts", d, "--issue", "Issue-132")
+    assert r.returncode == 1
+    assert "no calls attributed to Issue-132" in r.stderr
+
+
+def test_dispatched_fork_id_is_unchanged(tmp_path):
+    _config(["alpha"])
+    rows, _ = cr.collect([_one(tmp_path, [
+        *_dispatch("b1", "alpha", "Issue-Fork-132", 9, "implement", "d1"),
+        _call("c1", _usage(inp=1)),
+    ])], None)
+    assert set(rows) == {("alpha", "Issue-Fork-132")}
+
+
+PULL_CMD = 'bash "x/scripts/pull.sh" alpha 42; echo "exit=$?"'
+PULL_OUT = "pull.sh: pulled o/r#42 into /d\npulled Issue-Fork-42"
+
+
+def _pull_run(tid, mid, cmd=PULL_CMD, text=PULL_OUT, **extra):
+    """A counted call that runs cmd in Bash, and its result; extra goes on the result record."""
+    return [_call(mid, _usage(inp=1), _tool(tid, "Bash", command=cmd)), {**_result(tid, text), **extra}]
+
+
+def _keyed(tmp_path, *records, compact=False):
+    """{pair: calls} of one session holding records."""
+    _config(["alpha", "beta"])
+    d = tmp_path / "s"
+    _write(d / "s.jsonl", records, compact=compact)
+    rows, _ = cr.collect([d], None)
+    return {k: _calls(rows, k) for k in rows}
+
+
+def test_flagless_pull_keys_from_the_pulled_line(tmp_path):
+    got = _keyed(tmp_path, _typed("pull", "alpha 42"), *_pull_run("b1", "c1"), _call("c2", _usage(inp=1)), compact=True)
+    assert got == {("alpha", "Issue-Fork-42"): 2}
+
+
+def test_pulled_line_overrides_the_typed_flag(tmp_path):
+    got = _keyed(tmp_path, _typed("pull", "alpha 42 --origin"), *_pull_run("b1", "c1"), _call("c2", _usage(inp=1)))
+    assert got == {("alpha", "Issue-Fork-42"): 2}
+
+
+def test_pulled_line_accepts_crlf(tmp_path):
+    got = _keyed(tmp_path, _typed("pull", "alpha 42"), *_pull_run("b1", "c1", text="pulled Issue-Fork-42\r\nexit=0\r\n"))
+    assert got == {("alpha", "Issue-Fork-42"): 1}
+
+
+@pytest.mark.parametrize("extra,issue", [
+    ({"toolUseResult": {"stdout": "pulled Issue-Fork-42\n", "stderr": ""}}, "Issue-Fork-42"),
+    ({"toolUseResult": "pulled Issue-Fork-42"}, "Issue-42"),
+    ({"toolUseResult": {"stderr": "x"}, "note": "pulled Issue-Fork-42"}, "Issue-42"),
+    ({"toolUseResult": {"stdout": None}, "note": "pulled Issue-Fork-42"}, "Issue-42"),
+])
+def test_pulled_line_from_a_repl_record(tmp_path, extra, issue):
+    """A Bash call made through the REPL tool has an empty content; its output is in toolUseResult.stdout."""
+    got = _keyed(tmp_path, _typed("pull", "alpha 42"), *_pull_run("repl_1", "c1", text="", **extra), _call("c2", _usage(inp=1)))
+    assert got == {("alpha", issue): 2}
+
+
+def test_pulled_line_from_a_retry(tmp_path):
+    got = _keyed(tmp_path, _typed("pull", "alpha 42"), *_pull_run("b1", "c1", text="pull.sh: gh failed"),
+                 *_pull_run("b2", "c2"), _call("c3", _usage(inp=1)))
+    assert got == {("alpha", "Issue-Fork-42"): 3}
+
+
+def test_pulled_pair_survives_a_typed_command(tmp_path):
+    use, result = _pull_run("b1", "c1")
+    got = _keyed(tmp_path, _typed("pull", "alpha 42"), use, _typed("draft", "alpha 42"), _call("c2", _usage(inp=1)),
+                 result, _call("c3", _usage(inp=1)))
+    assert got == {("alpha", "Issue-Fork-42"): 3}
+
+
+def test_pulled_pair_ends_at_another_dispatch(tmp_path):
+    use, result = _pull_run("b1", "c1")
+    got = _keyed(tmp_path, _typed("pull", "alpha 42"), use, *_dispatch("n1", "alpha", "Issue-Fork-9", 2, "draft", "d1"),
+                 _call("c2", _usage(inp=1)), result, _call("c3", _usage(inp=1)))
+    assert got == {("alpha", "Issue-Fork-42"): 1, ("alpha", "Issue-Fork-9"): 2}
+
+
+def test_pulled_line_rekeys_subagent_and_time(tmp_path):
+    _config(["alpha"])
+    use, result = _pull_run("b1", "c1")
+    d = tmp_path / "s"
+    _write(d / "s.jsonl", _ts([(_typed("pull", "alpha 42"), 0), (_agent("c0", "a1", inp=1), 1), (use, 2), (result, 3),
+                               (_call("c2", _usage(inp=1)), 4)]))
+    _subagent(d / "s.jsonl", "agent-x", "a1", _ts([(_call("sm1", _usage(inp=100)), 1), (_call("sm2", _usage(inp=100)), 2)]))
+    times = {}
+    rows, _ = cr.collect([d], None, timing=cr.TimeRules(), times=times)
+    fork = ("alpha", "Issue-Fork-42")
+    assert set(rows) == {fork}
+    assert sum(r.sub for r in rows[fork].values()) == 200
+    assert times[fork].busy > 0 and ("alpha", "Issue-42") not in times
+
+
+@pytest.mark.parametrize("cmd,text", [
+    ("cat x/scripts/pull.sh", PULL_OUT),
+    ('grep "pull.sh alpha" log', PULL_OUT),
+    ("echo pull.sh alpha 42", PULL_OUT),
+    ("tail -5 log", PULL_OUT),
+    ("bash x/scripts/pull.sh beta 42", PULL_OUT),
+    (PULL_CMD, "pulled Issue-Fork-43"),
+    (PULL_CMD, "pulled Issue-Fork-142"),
+    (PULL_CMD, "pulled Issue-42\npulled Issue-Fork-42"),
+    (PULL_CMD, "  pulled Issue-Fork-42"),
+    (PULL_CMD, "pulled Issue-Fork-42 ok"),
+    (PULL_CMD, "pull.sh: gh failed"),
+])
+def test_untrusted_pulled_line_is_ignored(tmp_path, cmd, text):
+    got = _keyed(tmp_path, _typed("pull", "alpha 42"), *_pull_run("b1", "c1", cmd, text), _call("c2", _usage(inp=1)))
+    assert got == {("alpha", "Issue-42"): 2}
+
+
+def test_pull_run_without_a_typed_pull_moves_nothing(tmp_path):
+    got = _keyed(tmp_path, *_dispatch("n1", "alpha", "Issue-4", 9, "implement", "d1"), *_pull_run("b1", "c1"),
+                 _call("c2", _usage(inp=1)))
+    assert got == {("alpha", "Issue-4"): 2}
+
+
+def test_first_pulled_line_wins(tmp_path):
+    got = _keyed(tmp_path, _typed("pull", "alpha 42"), *_pull_run("b1", "c1"),
+                 *_pull_run("b2", "c2", text="pulled Issue-42"), _call("c3", _usage(inp=1)))
+    assert got == {("alpha", "Issue-Fork-42"): 3}
+
+
+def test_same_number_dispatch_settles_the_pending_pull(tmp_path):
+    got = _keyed(tmp_path, _typed("pull", "alpha 42"), _call("c1", _usage(inp=1)),
+                 *_dispatch("n1", "alpha", "Issue-42", 2, "draft", "d1"), _call("c2", _usage(inp=1)), *_pull_run("b1", "c3"))
+    assert got == {("alpha", "Issue-42"): 3}
+
+
+def test_later_typed_pull_replaces_the_pending_one(tmp_path):
+    got = _keyed(tmp_path, _typed("pull", "alpha 42"), _call("c1", _usage(inp=1)), _typed("pull", "alpha 43"),
+                 *_pull_run("b1", "c2", "bash x/pull.sh alpha 43", "pulled Issue-Fork-43"), _call("c3", _usage(inp=1)))
+    assert got == {("alpha", "Issue-42"): 1, ("alpha", "Issue-Fork-43"): 2}
+
+
+def test_retyped_pull_keys_every_attempt(tmp_path):
+    """The same pull typed again after a failure: the line keys both attempts, not the issue worked on in between."""
+    got = _keyed(tmp_path, _typed("pull", "alpha 42"), *_pull_run("b1", "c1", text="pull.sh: gh failed"),
+                 _typed("switch", "alpha 7"), _call("c2", _usage(inp=1)),
+                 _typed("pull", "alpha 42"), *_pull_run("b2", "c3"), _call("c4", _usage(inp=1)))
+    assert got == {("alpha", "Issue-Fork-42"): 3, ("alpha", "Issue-7"): 1}
+
+
+def test_retyped_pull_with_another_flag_is_another_pull(tmp_path):
+    got = _keyed(tmp_path, _typed("pull", "alpha 42 --origin"), _call("c1", _usage(inp=1)),
+                 _typed("pull", "alpha 42"), *_pull_run("b1", "c2"))
+    assert got == {("alpha", "Issue-42"): 1, ("alpha", "Issue-Fork-42"): 1}
+
+
+@pytest.mark.parametrize("cmd,projects", [
+    ('bash "${CLAUDE_PLUGIN_ROOT}/scripts/pull.sh" alpha 42', {"alpha"}),
+    ('"x/scripts/pull.sh" "alpha" 42', {"alpha"}),
+    ("bash x/pull.sh alpha 42 2>&1; echo $?", {"alpha"}),
+    ('bash "x/pull.sh" \\\n  alpha 42', {"alpha"}),
+    ("out=$(bash x/pull.sh alpha 42)", {"alpha"}),
+    ("cd /y && bash x/pull.sh alpha 42 | tail -3", {"alpha"}),
+    ('bash -c "x/pull.sh alpha 42"', {"alpha"}),
+    ("bash -c 'out=$(x/pull.sh alpha 42); echo $out'", {"alpha"}),
+    ('grep "pull.sh alpha" f', set()),
+    ("echo pull.sh alpha 42", set()),
+    ("cat x/pull.sh", set()),
+    ("bats tests/pull.bats", set()),
+    ("bash -x x/pull.sh alpha 42", set()),      # accepted miss: the typed key stands
+])
+def test_pull_command_shapes(cmd, projects):
+    assert cr._pull_projects(cmd) == projects
+
+
 # --- Issue-1053: bare issue numbers and --project= ---------------------------
 
 KNOWN_1053 = {"devagent", "gantry"}
@@ -587,7 +791,8 @@ def _pair_after(name, args):
 @pytest.mark.parametrize("name,args,expected", [
     ("resume", "devagent 700", ("devagent", "Issue-700")),
     ("switch", "devagent 700", ("devagent", "Issue-700")),
-    ("resume", "devagent 249 --fork", ("devagent", "Issue-249")),      # as pull reads it; fork ids are #891
+    ("resume", "devagent 249 --fork", ("devagent", "Issue-Fork-249")),
+    ("draft", "devagent 42 fix --fork", ("devagent", "Issue-42")),     # a flag not right after the number is note text
     ("history", "--project devagent 700", ("devagent", "Issue-700")),
     ("history", "--project=devagent 700", ("devagent", "Issue-700")),
     ("history", "700 --project devagent", ("devagent", "Issue-700")),
@@ -632,8 +837,8 @@ FORK_1053 = ("devagent", "Issue-Fork-249")
     # Another issue than the one in force.
     ("redmr", "devagent 249 --origin", ("devagent", "Issue-249")),
     ("draft", "249 --origin", (NP, "Issue-249")),
-    ("redmr", "gantry 249 --fork", ("gantry", "Issue-249")),
-    ("redmr", "devagent 49 --fork", ("devagent", "Issue-49")),
+    ("redmr", "gantry 249 --fork", ("gantry", "Issue-Fork-249")),
+    ("redmr", "devagent 49 --fork", ("devagent", "Issue-Fork-49")),
     ("redmr", "devagent 1249", ("devagent", "Issue-1249")),
     ("redmr", "devagent Issue-249", ("devagent", "Issue-249")),
 ])
@@ -681,6 +886,7 @@ def test_docstring_states_the_pair_rules():
     doc = " ".join(cr.__doc__.split())
     assert "bare issue number" in doc and "--project=NAME" in doc
     assert "except in note text after the project or the issue" in doc
+    assert "It is Issue-Fork-N when --fork follows it" in doc and "`pulled <id>` line" in doc   # #891
 
 
 PULL_FORMS = Path(__file__).resolve().parent / "fixtures" / "pull-forms.tsv"
@@ -714,15 +920,21 @@ def test_pull_form_matches_pull_sh(tmp_path, args, outcome):
     if outcome == "reject":
         assert set(rows) == {prior}
     else:
-        n = outcome.split()[1]
-        assert set(rows) == {prior, ("volk", f"Issue-{n}")}
+        source, n = outcome.split()
+        issue = f"Issue-Fork-{n}" if source == "fork" else f"Issue-{n}"   # default: no pulled line here (#891)
+        assert set(rows) == {prior, ("volk", issue)}
 
 
-@pytest.mark.parametrize("args", ["beta 7", "beta 7 --fork", "beta 7 --origin", "beta --fork 7"])
-def test_new_form_pull_keys_like_old_form(tmp_path, args):
+@pytest.mark.parametrize("args,old,issue", [
+    ("beta 7", "beta origin 7", "Issue-7"),
+    ("beta 7 --origin", "beta origin 7", "Issue-7"),
+    ("beta 7 --fork", "beta fork 7", "Issue-Fork-7"),
+    ("beta --fork 7", "beta fork 7", "Issue-Fork-7"),
+])
+def test_new_form_pull_keys_like_old_form(tmp_path, args, old, issue):
     _config(["alpha", "beta"])
     keys = {}
-    for i, a in enumerate((args, "beta fork 7", "beta origin 7")):
+    for i, a in enumerate((args, old)):
         d = tmp_path / f"r{i}"
         d.mkdir()
         rows, _ = cr.collect([_one(d, [
@@ -732,7 +944,7 @@ def test_new_form_pull_keys_like_old_form(tmp_path, args):
             _call("c2", _usage(inp=1)),
         ])], None)
         keys[a] = set(rows) - {("alpha", "Issue-4")}
-    assert keys[args] == keys["beta fork 7"] == keys["beta origin 7"] == {("beta", "Issue-7")}
+    assert keys[args] == keys[old] == {("beta", issue)}
 
 
 # --- Task 3: CLI, filters, transcript dirs ----------------------------------
@@ -2074,6 +2286,8 @@ def test_project_assign_shapes(cmd, values):
     ("resume", "alpha 7", None),              # a bare number in the issue slot names the issue (#1053)
     ("reap", "--project=beta", "beta"),
     ("where", "", None),
+    ("reap", "alpha Issue-Fork-3", None),     # a fork id names the issue too (#891)
+    ("next", "alpha Issue-Fork-3 --auto", None),
 ])
 def test_typed_hint_shapes(name, args, hint):
     assert cr._typed_hint(name, tuple(args.split()), {"alpha", "beta"}) == hint
