@@ -28,6 +28,106 @@ compiles the files into its dated section.
 
 ## [Unreleased]
 
+## [6.0.0] — 2026-12-24
+
+A major release: step 8 (`/devagent:branch`) no longer falls back to
+`source_dir` when an issue has a recorded worktree (#944). To upgrade, look at
+each open issue whose `worktree_path` is recorded: `branch` now refuses a
+worktree that is gone, has uncommitted or untracked files, or is on another
+branch, and refuses to cut the branch when no baseline resolves. Its message
+prints what to do. An issue with no recorded worktree works as before. Update
+every machine that shares an actuals file: a plugin older than this one reads
+the new `actuals_version` 1.2 as unusable (#1343). Changed:
+scope holds an oversized issue on a split question instead of halting (#1318);
+the planning and build steps hold their questions for the operator (#1339);
+preship's verified head is recorded only from a passing report (#1062); and on
+Linux, what an unattended wrapped command leaves running is ended (#973).
+Added: `/devagent:questions` answers every held question in one session
+(#1334); a project can opt in to re-verifying only what changed since the last
+passing preship (#1241); `scripts/post.sh` posts a tracker comment after the
+leak gate (#927); and portfolio schemas 1.7 and 1.8 carry the actuals' sources
+and hosts (#1272) and each issue's busy and waiting spans (#1343).
+
+- **Added: the actuals document says when each issue was worked on and when it waited for the operator (#1343).** `actuals_version` is now 1.2 and the portfolio schema 1.8.
+  - Each issue row's `time.spans` has two lists of start and end times in UTC, `busy` and `waiting`, and each span names its machine. A wait shorter than three minutes is left out. `commands/actuals.md` lists what starts and ends a wait and what leaves none.
+  - A milestone row keeps `step` and `revision` when `milestones.sh` gives them, so a reader can tell which step finished.
+  - `cost-report` prints what it printed before.
+  - The portfolio still accepts a 1.0 or 1.1 actuals file. A plugin older than this one treats a 1.2 file as unusable until it is upgraded.
+
+- **Changed: `draft`, `prune`, `tighten`, `implement` and `quality` hold their questions for the operator (#1339).** A decision that only you can make is now a recorded question with options, answered in the session or later with `/devagent:answer`, so an unattended run no longer ends on a question nobody sees. Something missing or broken stops the step with its repair, and in an unattended session leaves a STUCK file (new: `checklist-stuck.sh` `--unattended-only`). `quality` checks for uncommitted changes before anything else, can leave those files out, and commits its fixes by path. These steps no longer ask to be skipped: say so in the note.
+
+- **Added: `/devagent:questions` answers every held operator question in one session (#1334).** It finds the held questions of every configured project, issues and captures, asks them one at a time, oldest first, and records each reply as `/devagent:answer` would; open notify-only questions come after the held ones. It can be run from a phone through Remote Control.
+  - A question that is dismissed or skipped stays held. Nothing is resumed: the command names the `/devagent:resume` line of each parked issue it answered.
+  - It is refused in an unattended session.
+  - `scripts/questions.sh` is the read-only list behind it. It says `nothing is waiting` only when every project could be read; otherwise it names what could not be and exits 3. `questions.sh --show` prints one question.
+
+- **Added: `preship-preflight.sh delta-check` checks the report of a preship re-run that verified only what changed (#1324).** It accepts the report, or refuses it, moves it to `analysis/rejected/<date>-preship-delta-refused<N>.md` and logs the reason. `/devagent:preship` calls it after a delta dispatch (#1241). `mode` now also leaves out an item whose test file is neither `.bats` nor `.py`, whose test has no name, or whose text holds the words "carried from" outside the exact carried form.
+
+- **Changed: `statusreport`'s dispatch-lint reject count leaves out reports that `delta-check` refused (#1324).** They are archived in the same directory, but the lint had passed them.
+
+- **Added: `preship-preflight.sh mode` decides whether a preship re-run may verify only what changed (#1323).** It prints `delta` or `full <reason>`, logs one line, and on `delta` writes `<issue-dir>/.preship-delta`. `/devagent:preship` calls it before the dispatch (#1241).
+
+- **Added: `doctor` checks `[project.<name>.preship] delta` (#1322).** The key opts a project in to delta-mode preship re-verification (#1241). `doctor` prints `FAIL project.<name>.preship.delta` for a value that is not a TOML boolean (a quoted `"true"` included) and `OK` for a boolean; an absent key prints no line.
+
+- **Changed: scope holds an oversized issue on a split question, in place of the 300-LOC / 1-day halt (#1318).** It holds when the plan's production lines are over 1,000, or production plus tests reach 1,500, and offers `split-by-hand` (with a proposed partition) or `keep-whole`, which waives the rule for the life of the issue. Over 7 agent hours only flags a split candidate. Docs lines never count. The thresholds are the config keys `split_r1_prod_lines`, `split_r2_code_lines` and `split_t1_hours`; `doctor` checks them, and a malformed line threshold holds the issue until it is fixed.
+
+- **Changed: the test suite holds about half the memory (#1275).** For
+  contributors: a passing bats test's scratch directory (`$BATS_TEST_TMPDIR`) is
+  now removed as its `teardown_tmp_devagent_home` ends, instead of when the whole
+  `bats --jobs` run exits. A failing test keeps its scratch, as does a run under
+  `--no-tempdir-cleanup` and a test whose `PATH` reaches into it. A whole
+  `run-suite.sh` run's peak fell from 1.59 to 0.80 GB on native Linux and from
+  1.98 to 1.12 GB inside WSL, where the VM's working set as Windows sees it fell
+  by about 0.8 GB; wall time is unchanged. No test drops or weakens an
+  assertion. `suite-slot.bats` now checks and stops the two beat processes it used to
+  leave running.
+  `scripts/run-suite.sh` is unchanged, so other projects' suites are unaffected.
+  The measurements are in `tests/README.md`, "Suite memory", under "Cuts (#1275)".
+
+- **Added: the portfolio says which sources and hosts its actuals came from (#1272).** The portfolio schema is now 1.7.
+  - The top-level `actuals` object carries `sources`: one row per distinct source, project and status (`ok` or `missing`) in the actuals file. A row's detail is not copied, and a row naming a project that is not configured is dropped.
+  - It also carries `hosts`, the hosts with a transcript dir the build opened.
+  - The producer checks both before it writes (invariant I19).
+  - A reader of schema 1.3 to 1.6 ignores the new fields. Gantry can use them for its coverage line (mtibbits/gantry#25).
+  - An actuals file whose `sources` or `inputs.hosts` is malformed is now `unusable`. `actuals.sh --if-stale` over a file with no `sources` rebuilds it instead of stopping with a traceback.
+
+- **Fixed: ship pushes the issue branch from the issue's worktree, so for worktree issues pre-push hooks check the branch being shipped (#1251).** A branch that fails its pre-push hook now stops step 18 with nothing pushed, including under `--auto`: fix the branch, re-run the suite, the evidence stamp and preship, then re-run ship. A hook with untracked parts (from a hook manager) needs them installed in the worktree too.
+
+- **Added: an opted-in project re-verifies a moved head by its delta from the verified head (#1241).** With `[project.<name>.preship] delta = true` (a TOML boolean, default `false`, per project with no `[defaults]` layer; `doctor` prints `FAIL project.<name>.preship.delta` for any other value), a `/devagent:preship` run on a head that moved after a passing preship (a fix push, a merge-forward) need not verify everything again. `preship-preflight.sh mode` decides and logs `mode delta (…)` or `mode full (<reason>)`: delta only when every condition in `scripts/lib/preship-delta.sh` holds, among them a `verified_head` that `record` recorded and the pin descends from, a verdict record (#1240) that is a pass of that head with the same `model:` stamp on unchanged inputs and a clean tree, and a change list that holds none of the files that decide, run or instruct a delta run; anything it cannot check is a full run. The verifier then reviews `git diff <base> <pin>` as new code and carries only the items `mode` listed from the last passing report, a criterion shown only by named suite tests (its `tests:` line) or a blocking finding with its `fix files:` line, when none of those files changed; it writes each as `carried from <sha40>` and an excerpt of the earlier entry, runs the carried tests again in one batched call, and re-runs every other item in full. `preship-preflight.sh delta-check` then judges that report by script: a carry it cannot confirm moves the report to `analysis/rejected/<date>-preship-delta-refused<N>.md` (statusreport does not count it as a dispatch-lint reject), logs `mode full (delta-check: <reason>)`, and the verifier is dispatched once more in full. An accepted run logs `delta carried <c>/<n> criteria, <f>/<m> findings` and is recorded as any other preship, so mergemr's gate is unchanged. After `preship-verified-head.sh forward` records a head, the next preship is a full run, and so is one whose bound report has no `tests:` or `fix files:` line to carry (`mode full (nothing to carry)`). In every run, opted in or not, the verifier now writes a criterion shown only by named suite tests as its heading, `PASS.` and its `tests:` line, with the command and its output in a block at the top of section 1. The key ships off: the config skeleton and `docs/configuration.md` carry the table commented out. Spec §3.2, §6.3, §7.5 and §14.4.
+
+- **Fixed: preship's `verified_head`, the only commit `/devagent:mergemr` merges at, is now recorded only when that preship run left a passing report (#1062).** `preship-verified-head.sh record` used to take the session's word that preship had passed, so a session that ran it early or after a failed check got a head mergemr would merge. It now reads `preship.md` and refuses when the report is missing, is the one that was already there when the run began, or does not end with `Verdict: PASS`; a refusal changes nothing. It still cannot tell that the report lint or the delta check had refused the report: `/devagent:preship` stops on those itself. A preship that was under way during the upgrade is refused once with a message that says so; run it again.
+
+- **Fixed: `cost-report.sh` charges an agent launched by another agent to the pair and step of its launcher, to any depth (#1053).** It used to go to `(no project)/(no issue)`, so past issues' subagent cost and `--time` figures can rise and `(no project)/(no issue)` shrinks when they are recomputed. Under `--time`, an agent's wait on an agent it launched is no longer busy time, so that work is counted once. Total tokens and calls do not change. The agents of a Workflow that a subagent launched still go to `(no project)/(no issue)`, and the subagent's wait on that Workflow still counts as busy time beside theirs.
+
+- **Changed: `cost-report.sh` reads a typed bare issue number and `--project=NAME` (#1053).** `/devagent:resume devagent 700` now moves later calls to `devagent/Issue-700`, as the full id does, for every command that takes the issue right after the project, except `answer` and `launch`. `--project=NAME` reads as `--project NAME`, except in note text after the project or the issue. A bare number typed with no project moves later calls to `(no project)/Issue-N`, as a full id already does, until the next `dispatch:` header. A bare number that is the number of the project's issue in force keeps that issue, so `249` leaves `Issue-Fork-249` in force; after `--origin` it is `Issue-249`.
+
+- **Added: on Linux, what an unattended wrapped command leaves behind is ended (#973).** Claude Code does not signal a process whose parent has already exited, so such processes used to stay after a stopped or finished step.
+  - A command run under `libexec/long-run.sh` in an unattended session, with a known project and issue, now runs in its own session and is registered under the devagent state directory. What it leaves is ended when it exits, when the wrapper is told to stop, and, after the wrapper was killed outright, at the session's next wrapped command.
+  - `long-run.sh` has a new option, `--issue <name>`. `run-suite.sh` passes it. A launcher that wants a session's own commands registered exports `DEVAGENT_ACTIVE_PROJECT` and `DEVAGENT_ACTIVE_ISSUE` to it.
+  - `watchdog.sh fire` ends the killed session's registered runs for the issue and lists each in STUCK. It now exits 4 when a process survived or the sweep failed. A launcher already treats any exit but 0 as a stop.
+  - A launcher that kills a session by process group no longer reaches a contained run that way: `fire` for the same project and issue ends it.
+  - `/devagent:doctor` warns about registered runs whose wrapper is gone.
+  - A process that clears its environment is not reached. Headless Chromium is one. Attended sessions, Git Bash and WSL runs behind a Windows session work as before.
+
+- **Changed (breaking): step 8 works in the issue's recorded worktree and never falls back to `source_dir` (#944).** Before, `/devagent:branch` ignored a recorded `worktree_path`: it switched `source_dir`, or tried to create a second worktree.
+  - With a worktree recorded, the step creates the issue branch in that tree, or keeps the issue branch already checked out there, whatever `use_worktree` says. It does not take over an issue branch that exists but is not recorded.
+  - It now refuses, with nothing written or marked, a worktree that is gone, has uncommitted or untracked files, or is on another branch. It also refuses to cut the branch from `HEAD` when no baseline resolves. Such runs passed before.
+  - A recorded path that is `source_dir` itself counts as not recorded.
+  - Besides a linked worktree, a separate clone counts when its `origin` URL equals `source_dir`'s, or when the `origin` of either one is the other's path.
+  - When there is a recorded branch, the expected branch is the recorded one, not the name computed from the title.
+  - For the same reason, a detached worktree with a recorded branch is refused: a second branch would strand the first one's commits.
+  - The refusal of a dead worktree prints only remedies that work in the state found, and so does the stale-path warning of `/devagent:resume`.
+
+- **Changed: cleanup leaves `source_dir` alone for an issue with a recorded worktree (#944).** It no longer checks out the base branch there, where another session may be working. It prints the worktree's path and the command that removes it, and the closing log line names the path. An issue with no recorded worktree closes as before.
+
+- **Added: `scripts/post.sh` posts a tracker comment after the leak gate (#927).** `post.sh <project> <issue> --kind comment --target <repo>#<n> --file <post> --review <record>` stages the text and its review record under `<issue-dir>/posts/`, sends it through the gated `post-comment` verb without asking, and prints `<NN> posted <url>`. The same text is not sent twice on its own: a posted, hand-posted or dropped post is reported `unchanged`, and a `.pending` marker left by a send whose result is unknown holds the post as `post-unconfirmed` instead of sending it again. Every hold becomes one operator question through `hold.sh`, with the options of its cause: an interactive session is asked (exit 3, `ASK:`), an unattended one holds on a question STUCK (exit `leak-held`). While a step has a live question, a new post is refused (`step-held`). No step uses `post.sh` yet: #1331 acts on its answers and writes the rule that steps post through it. Spec §3.5 and §9.1.
+
+- **Fixed: `cost-report.sh` charges typed commands on a fork-tracker issue to `Issue-Fork-N` (#891).** A typed `Issue-Fork-N` moves the pair; `--fork` (after a pull's or another command's issue number) and the older `pull <p> fork N` key the fork id; a flagless pull takes the id from pull.sh's `pulled <id>` line. Recomputed figures for past issues can move from `Issue-N` to `Issue-Fork-N`.
+
+- **Fixed: the commands devagent prints name the issue, not only the project (#884).** The `→ Run`, `CHAIN:`, Resume and re-check lines of `next`, the `CHAIN:` line of `revise`, the `CLOSEOUT:` line of `sync` and the question after a script step now read `/devagent:<step> <project> <issue>`, and `next` hands the issue to each script step it runs. A `pull`, `switch` or `resume` in another session no longer sends a running chain to that session's issue; a chain whose issue was parked stops and names `/devagent:resume`, unless its session is pinned to that issue. The preship command passes the issue to `preship-verified-head.sh`, so the head it records is that issue's. `draft`, `improve`, `review`, `redmr` and `preship` look up their model for that issue too. `next` takes an issue to drive, `/devagent:next [project] [issue [--origin|--fork]]`: a bare number that names no issue exits 14, one that names several exits 15, and any other extra word exits 2 (a note goes after `--`). `updatewbs` takes an issue too, and `wbs update` adds that issue in place of the active one. `commit <project> <issue>` no longer refuses an issue only because its branch step was skipped and no branch is recorded; an artifact-only issue still needs a recorded `baseline_sha` to be marked skipped, and an issue that is not the active one passes only when there is nothing to commit.
+
+- **Fixed: `run-suite.sh` records the real pytest counts when a project's `addopts` or an inherited `PYTEST_ADDOPTS` already sets `-q` (#709).** The flags used to stack to `-qq`, where pytest prints no summary, and the artifact read `pytest: 0 passed, 0 failed, 0 errors`. Coloured output (`--color=yes`, `FORCE_COLOR`) hid the counts the same way and is now switched off for the run. The counts are read only from the summary line, so a failure message such as `expected 3 passed` is no longer counted as passes. A pytest run with no summary line that names a test outcome (`--co`, `-p no:terminal` or pytest-sugar's `--force-sugar` in `addopts`) now records `pytest: (error)`, which preship refuses, and run-suite's warning gives the remedy.
+
 ## [5.1.0] — 2026-12-20
 
 A minor release: changed checks between implement and ship, and new options,

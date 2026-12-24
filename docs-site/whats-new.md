@@ -228,6 +228,7 @@ These are directions, not promises.
   behind an internal certificate authority, runs the whole workflow as it does
   on GitHub, from pull to the verified merge.
 - **Faster, cheaper steps.** Coming: fewer calls and a smaller context for each
-  step, and a cheaper re-check before ship when only a little has changed.
+  step, and a re-check before ship that repeats only the verifications that
+  failed.
 
-Roadmap last checked against the open epics on 2026-12-20.
+Roadmap last checked against the open epics on 2026-12-24.
