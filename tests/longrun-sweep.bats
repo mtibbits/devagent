@@ -283,6 +283,15 @@ fire() { sweeper fire "$SD" "$ID" p Issue-1 "$@"; }
   [ "$status" -eq 0 ]
 }
 
+# catches_term <pid> — its TERM handler is installed (before that a TERM kills it).
+catches_term() {
+  local key mask
+  while read -r key mask; do
+    [[ "$key" != SigCgt: ]] || { (( 0x$mask & 0x4000 )); return; }
+  done < "/proc/$1/status"
+  return 1
+}
+
 @test "watch: TERM takes the fast path" {
   family ignore stay
   runs_proc_start "$FAMILY_PID"
@@ -291,7 +300,7 @@ fire() { sweeper fire "$SD" "$ID" p Issue-1 "$@"; }
   # path can end a carrier that ignores TERM.
   python3 -I -B "$RUNS_SWEEPER" watch "$E" --grace-ms 900000 --bound-ms 990000 --fast-grace-ms 300 --fast-bound-ms 20000 3>&- &   # not the function: $! must be the sweeper
   local w=$! rc=0
-  sleep 0.5
+  wait_for catches_term "$w"
   kill -TERM "$w"
   wait "$w" || rc=$?
   [ "$rc" -eq 3 ]
@@ -299,23 +308,22 @@ fire() { sweeper fire "$SD" "$ID" p Issue-1 "$@"; }
 }
 
 @test "watch: repeated TERMs do not extend the fast bound" {
-  local w rc=0 start end=$((SECONDS + 60))
+  local w end=$((SECONDS + 60))
   family ignore stay
   runs_proc_start "$FAMILY_PID"
   entry "run_pid=$FAMILY_PID" "run_start=$RUNS_START"
   # No kill works, so only the bound can end it; each TERM comes well inside one.
   python3 -I -B "$RUNS_SWEEPER" watch "$E" --test-kill-fails --fast-grace-ms 300 --fast-bound-ms 1500 3>&- &
   w=$!
-  runs_proc_start "$w"
-  start="$RUNS_START"
-  sleep 0.5
-  while runs_live "$w" "$start"; do
+  wait_for catches_term "$w"
+  # Its verdict is this file; its exit code could be a last TERM's.
+  until [ -e "$SD/left.$RUN" ]; do
     [ "$SECONDS" -lt "$end" ]
-    kill -TERM "$w" 2>/dev/null || true
+    kill -TERM "$w"
     sleep 0.3
   done
-  wait "$w" || rc=$?
-  [ "$rc" -eq 4 ]
+  wait "$w" || true
+  grep -q "^survived $(cat "$F/ignore.pid") " "$SD/left.$RUN"
   alive ignore run
 }
 
