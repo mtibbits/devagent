@@ -676,10 +676,10 @@ tracker.
   the draft unchanged. {refines: SR-7}
 - FR-80: devagent's file creates the tracker issue on the origin or the fork,
   records its number and URL in the capture, stops before any tracker write
-  while the filing gate is closed, while the capture has an operator question
-  that is not done, or while the leak gate holds the draft (the tracker's
-  owner, a private name, a review of this very text; skipped for the plugin's
-  own disk folder),
+  while the leak gate holds the draft (the tracker's owner, a private name, a
+  review of this very text; skipped for the plugin's own disk folder),
+  while the filing gate is closed, or while the capture has an operator
+  question that is not done,
   never files one capture twice, and, when permitted, commits the capture's
   folder alone. {refines: SR-7}
 - FR-81: devagent's one-pass capture command runs capture, scaffold,

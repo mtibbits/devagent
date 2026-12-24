@@ -3,9 +3,11 @@
 # was reviewed (#968).
 #
 #   stamp-review.sh --begin <capture>   before the review reads the draft: save
-#                                       the draft's hash in .review-hash
+#                                       the draft's hash in .review-hash, and the
+#                                       hash of the redteam.md that is there
 #   stamp-review.sh --end <capture>     after redteam.md is written: check that
-#                                       the draft still has that hash, and write
+#                                       it was written again and that the draft
+#                                       still has that hash, and write
 #                                       it into redteam.md as `Reviewed-sha256:`
 #
 # <capture> is a slug (then DEVAGENT_DEVDOC_DIR names the devdoc) or the absolute
@@ -57,16 +59,28 @@ saved="${dir}/.review-hash"
 
 hash="$(post_gate_hash --draft "${text}")" || refuse "cannot read the draft: ${text}"
 
+# The hash of redteam.md without its hash lines, or `none`: what --begin found
+# there. A record that still has it at --end is an earlier review's.
+record_hash=none
+if [[ -f "${record}" ]]; then
+  record_hash="$(LC_ALL=C sed '/^Reviewed-sha256:/d' "${record}" | sha256sum)" || refuse "cannot read ${record}"
+  record_hash="${record_hash%% *}"
+fi
+
 if [[ "${mode}" == --begin ]]; then
-  printf '%s\n' "${hash}" > "${saved}" || refuse "cannot write ${saved}"
+  printf '%s\n' "${hash}" "${record_hash}" > "${saved}" || refuse "cannot write ${saved}"
   printf 'stamp-review.sh: review of %s begun\n' "${text}"
   exit 0
 fi
 
 [[ -f "${saved}" ]] || refuse "no review was begun for ${text}: run --begin before the review reads the draft, then review it again"
 [[ -f "${record}" ]] || refuse "no redteam.md to stamp: ${record}"
-if [[ "$(cat -- "${saved}")" != "${hash}" ]]; then
+{ IFS= read -r saved_draft && IFS= read -r saved_record; } < "${saved}" || refuse "cannot read ${saved}: run the review again"
+if [[ "${saved_draft}" != "${hash}" ]]; then
   refuse "the draft changed since --begin, so redteam.md does not review this text: run the review again"
+fi
+if [[ "${saved_record}" == "${record_hash}" ]]; then
+  refuse "redteam.md was not written again since --begin, so it is an earlier review's: write this review to it, then run --end"
 fi
 
 trap pg_cleanup EXIT

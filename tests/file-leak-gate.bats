@@ -446,6 +446,17 @@ _plan() {
   _file
   _plan 'tracker hold gate-error no-repo' 'names hold names-hit hits=1 lines=5' 'review hold review-stale'
   [ ! -e "$STUB_LOG" ]
+  # --yes would be refused for the first two, so the plan does not offer it as it stands.
+  [[ "$stderr" == *$'\n''--yes does not override gate-error, names-hit: clear that first.'$'\n''Then re-run with --yes to proceed, or set'$'\n'* ]]
+}
+
+@test "the closed gate offers --yes plainly when every cause can be overridden" {
+  export DEVAGENT_PERMISSION_PUSH_MR=false
+  rm "$CAP/redteam.md"
+  _file
+  _plan 'review hold review-missing'
+  [[ "$stderr" == *$'\n''Re-run with --yes to proceed, or set'$'\n'* ]]
+  [[ "$stderr" != *'does not override'* ]]
 }
 
 @test "a missing backend script lists no-backend" {

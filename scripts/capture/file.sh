@@ -400,6 +400,15 @@ if [[ "${gate_exempt}" -ne 1 && "${gate}" != "true" && "${YES}" -ne 1 ]]; then
     [[ "${_line}" == *" pass" ]] || _leak_lines+="  leak gate: ${_line#*: }"$'\n'
   done
   [[ -n "${_leak_lines}" ]] || _leak_lines="  leak gate: pass"$'\n'
+  # A cause that --yes does not override makes "re-run with --yes" wrong as it stands.
+  _final=""
+  for _hold in "${LEAK_HOLDS[@]}"; do
+    leak_overridable "${_hold%% *}" || [[ ", ${_final}, " == *", ${_hold%% *}, "* ]] || _final+="${_final:+, }${_hold%% *}"
+  done
+  if [[ -n "${_final}" && "${gate_name}" != file ]]; then
+    _remedy="--yes does not override ${_final}: clear that first.
+Then re-run with${_remedy#Re-run with}"
+  fi
   cat >&2 <<EOF
 ${_gate_line}
 

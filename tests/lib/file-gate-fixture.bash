@@ -77,6 +77,7 @@ fg_project() {
 
 fg_stamp() {
   local cap="${2:-${DEVAGENT_DEVDOC_DIR:-}}/Captures/$1" stamp="$FG_ROOT/scripts/capture/stamp-review.sh"
+  rm -rf "$cap/redteam.md"   # --end refuses a record that --begin already found
   bash "$stamp" --begin "$cap/draft.md" > /dev/null || return 1
   printf '%s\n' "# Red-team — $1" '' 'Run: 2026-12-24 10:00' '' "### Blocking (${3:-0})" '' \
     '### Recommended (0)' '' '### Nits (0)' '' 'Verdict: ship' > "$cap/redteam.md"

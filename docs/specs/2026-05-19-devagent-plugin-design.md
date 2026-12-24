@@ -884,7 +884,7 @@ delete it to accept the pulled text as the baseline.
 Captures/2026-05-19-corn-planting/
 ├── draft.md                             # the captured issue or epic
 ├── redteam.md                           # populated by /devagent:redissue; its Reviewed-sha256: line by stamp-review.sh (#968)
-├── .review-hash                         # #968: the draft's hash while a redissue run is under way
+├── .review-hash                         # #968: while a redissue run is under way: the hashes of the draft and of the redteam.md found there
 ├── gate.log                             # #968: the leak gate's verdicts, and each --yes override, one line each, per filing run
 ├── filed.toml                           # populated by /devagent:file: issue_num, url
 ├── tiers.toml                           # #1101 model-tier proposal (thinking/checking); /devagent:file labels departures

@@ -41,7 +41,7 @@ _gate() { pg_run "$PG" check review --project alpha --capture "$SLUG" --file "$C
 
 @test "stamp-review: begin then end writes one line equal to hash --draft" {
   _begin; _ok
-  [ "$(cat "$CAP/.review-hash")" = "$("$PG" hash --draft "$CAP/draft.md")" ]
+  [ "$(head -n 1 "$CAP/.review-hash")" = "$("$PG" hash --draft "$CAP/draft.md")" ]
   _record
   _end; _ok
   [ "$(grep '^Reviewed-sha256:' "$CAP/redteam.md")" = "Reviewed-sha256: $("$PG" hash --draft "$CAP/draft.md")" ]
@@ -71,13 +71,38 @@ _gate() { pg_run "$PG" check review --project alpha --capture "$SLUG" --file "$C
   [[ "$stderr" == *"changed"* ]]
 }
 
+@test "stamp-review: end refuses a record that was not written again since begin" {
+  # a stamped capture whose draft changed: its old record reviews another text.
+  _begin; _ok
+  _record
+  _end; _ok
+  echo 'One more line.' >> "$CAP/draft.md"
+  _gate
+  pg_holds review review-stale
+  cp "$CAP/redteam.md" "$BATS_TEST_TMPDIR/before"
+  _begin; _ok
+  _end
+  _refused
+  [[ "$stderr" == *"not written again since --begin"* ]]
+  _gate
+  pg_holds review review-stale
+  # a record written by a new review is stamped.
+  _record
+  echo 'A second look.' >> "$CAP/redteam.md"
+  _end; _ok
+  _gate
+  pg_passes review
+}
+
 @test "stamp-review: end without begin, and a second end, refuse" {
   _record
   cp "$CAP/redteam.md" "$BATS_TEST_TMPDIR/before"
   _end
   _refused
   [[ "$stderr" == *"--begin"* ]]
+  rm "$CAP/redteam.md"
   _begin; _ok
+  _record
   _end; _ok
   cp "$CAP/redteam.md" "$BATS_TEST_TMPDIR/before"
   _end
