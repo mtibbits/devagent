@@ -433,7 +433,9 @@ os.execvp(sys.argv[1], sys.argv[1:])'
 
 @test "prune: a 15-day-old session directory is kept while its entry's run lives and goes once nothing of it is left" {
   local e old
-  bg "CLAUDE_CODE_SESSION_ID=$OTHER" bash "$L" --merge -- bash "$FAMILY" "$F" stay
+  # one process: family.sh's loop has a short-lived sleep that would outlive it
+  bg "CLAUDE_CODE_SESSION_ID=$OTHER" bash "$L" --merge -- \
+    bash -c 'echo "$$" > "$1/run.pid"; : > "$1/up"; exec sleep 120' _ "$F"
   wait_for test -e "$F/up"
   stop_wrapper KILL
   e="$(compgen -G "$WD/$OTHER/run.*")"

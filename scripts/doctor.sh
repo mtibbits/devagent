@@ -848,11 +848,12 @@ fi
 # wrapper is gone, and entries nothing can use. A pure read: it signals nothing and
 # removes nothing. With no entry it starts no process and prints no row.
 check_wrapped_runs() {
-  local out="" rc=0 kind id a b c d e n=0 max=20
-  local -a found=()
+  local out="" rc=0 kind id a b c d e n=0 max=20 dir any=0
   runs_linux || return 0
-  mapfile -t found < <(compgen -G "$doctor_home/state/watchdog/*/run.*")
-  (( ${#found[@]} )) || return 0
+  for dir in "$doctor_home"/state/watchdog/*; do
+    if runs_any "$dir"; then any=1; break; fi
+  done
+  (( any )) || return 0
   out="$(runs_sweep list "$doctor_home/state/watchdog" 2>/dev/null </dev/null)" || rc=$?
   if (( rc )); then
     check "wrapped runs" warn "check did not run (rc $rc)"

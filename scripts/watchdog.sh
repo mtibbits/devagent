@@ -44,9 +44,10 @@
 # written by checklist-stuck.sh (its trust and quarantine guards apply; the body
 # names the session, what it was waiting on and the leftovers, none removed) and
 # appends one `stuck` line to the notifications file; with no STUCK written it
-# logs the kill in ## Log instead. --transcript is required. It takes about 30 s
-# at worst (the settle, the question and notify locks, the rename retries); a
-# launcher allows it at least 60 s. On every exit but 2, stdout is one line: the
+# logs the kill in ## Log instead. --transcript is required. On Linux it first ends
+# the runs that the session registered for this issue (#973, "The sweep" there) and
+# names each in STUCK. It takes about 40 s at worst (the sweep, the settle, the
+# question and notify locks, the rename retries); a launcher allows it at least 60 s. On every exit but 2, stdout is one line: the
 # line's detail. The order, the formats and the run time are in spec §7.3, "The
 # kill record (#972)".
 #
@@ -56,7 +57,7 @@
 #       than by refusal, or an uncaptured failure the exit trap caught; line attempted
 #   2   usage; nothing written
 #   3   the line was not appended and no earlier step set a code; STUCK as written
-#   4   reserved for #973's survivor code; never exited here
+#   4   recorded as for 0, but an entry survived the sweep, or the sweep failed
 #   5   nothing to write: another STUCK (left as it is) or no row to mark; line attempted
 #   9 10 11  the writer's host / try-later / quarantine refusal; line attempted
 #
@@ -86,7 +87,7 @@ wd_warn()  { echo "watchdog: warning: $*" >&2; }
 
 WD_SYNOPSIS_CHECK='watchdog.sh check <project> <issue> [--transcript <path>] [--since <ISO time>] [--now <epoch>]'
 WD_SYNOPSIS_BEAT='watchdog.sh heartbeat [--silent <window>]'
-WD_SYNOPSIS_FIRE='watchdog.sh fire <project> <issue> --transcript <path> (--reason <text> | --reason-file <path>) (about 30 s at worst, more if a trust check waits on the network; allow 60 s)'
+WD_SYNOPSIS_FIRE='watchdog.sh fire <project> <issue> --transcript <path> (--reason <text> | --reason-file <path>) (about 40 s at worst, more if a trust check waits on the network; allow 60 s)'
 WD_NAME_RE="$WATCHDOG_NAME_RE"
 WD_NOW_RE='^[0-9]{1,12}$'
 WD_FUTURE_SLACK=60
@@ -379,6 +380,13 @@ FIRE_PROBLEMS=()
 # touched. A changed log size within WD_FIRE_SETTLE seconds is a run still writing.
 WD_FIRE_SETTLE=3
 FIRE_LEFT=() FIRE_LOCKS_SEEN=()
+# The sweep (#973): its raw `entry` records, the `not swept:` rows, the count of
+# this session's runs for other issues, the detail's swept part, and whether
+# something survived. FIRE_SW_QUIET holds the runs whose logs are not leftovers,
+# FIRE_SW_OPEN those whose wrapper still runs.
+FIRE_SW_ENTRIES=() FIRE_SW_INVALID=() FIRE_SW_OTHER=0 FIRE_SW_TIMEOUT=0
+FIRE_SWEPT="" FIRE_SURVIVOR=0
+declare -A FIRE_SW_QUIET=() FIRE_SW_OPEN=()
 
 # wd_native <path> — the native form a Windows reader takes (`cygpath -m`) where
 # cygpath exists, else the path unchanged.
@@ -577,6 +585,117 @@ _fire_logs_look() {
   stat -c '%s %n' -- "${logs[@]}" 2>/dev/null || true
 }
 
+# _fire_sweep <heartbeat dir> — end the runs that this session registered for this
+# project and issue (scripts/lib/_longrun_sweep.py: only a process that lists the
+# token of a valid entry is signalled) and add what came of it to the detail. The
+# detail and ## Log get counts and PIDs, never a command.
+_fire_sweep() {
+  local out="" rc=0 line rest rec p text shown=0 more=0
+  local k=0 g=0 r=0 s=0 i=0
+  local -a lines=() pids=() left=()
+  out="$(_fire_child sweep runs_sweep fire "$1" "$FIRE_ID" "$FIRE_PROJECT" "$FIRE_ISSUE" < /dev/null)" || rc=$?
+  [[ -z "$out" ]] || mapfile -t lines <<<"$out"
+  for line in ${lines[@]+"${lines[@]}"}; do
+    rest="${line#*$'\t'}"
+    case "$line" in
+      entry$'\t'*)
+        FIRE_SW_ENTRIES+=("$rest")
+        _fire_sw_split "$rest"
+        case "$SW_OUTCOME" in
+          killed) k=$((k + 1)) ;;
+          gone) g=$((g + 1)) ;;
+          reused) r=$((r + 1)) ;;
+          not-started) i=$((i + 1)) ;;
+          *) s=$((s + 1))
+             IFS=, read -r -a left <<<"$SW_LEFT"
+             pids+=("${left[@]}") ;;
+        esac ;;
+      invalid$'\t'*) FIRE_SW_INVALID+=("- not swept: ${rest%%$'\t'*}: ${rest#*$'\t'}") ;;
+      other$'\t'*) [[ ! "$rest" =~ ^[0-9]+$ ]] || FIRE_SW_OTHER="$rest" ;;
+      timeout) FIRE_SW_TIMEOUT=1 ;;
+    esac
+  done
+  if (( ${#FIRE_SW_ENTRIES[@]} )); then
+    FIRE_SWEPT="swept $k killed, $g gone, $r reused, $s survived"
+    if (( ${#pids[@]} )); then
+      text=""
+      for p in "${pids[@]}"; do
+        if (( shown < 10 )); then text+="${text:+,}$p" shown=$((shown + 1)); else more=$((more + 1)); fi
+      done
+      (( ! more )) || text+=",+$more"
+      FIRE_SWEPT+=" (pids $text)"
+    fi
+    (( ! i )) || FIRE_SWEPT+=", $i not started"
+    (( ! FIRE_SW_TIMEOUT )) || FIRE_SWEPT+=", out of time"
+    FIRE_PROBLEMS+=("$FIRE_SWEPT")
+  fi
+  (( ! ${#FIRE_SW_INVALID[@]} )) || FIRE_PROBLEMS+=("sweep: ${#FIRE_SW_INVALID[@]} invalid")
+  (( ! FIRE_SW_OTHER )) || FIRE_PROBLEMS+=("sweep: $FIRE_SW_OTHER of other issues")
+  if (( rc )); then
+    FIRE_PROBLEMS+=("sweep failed (exit $rc)")
+    FIRE_SWEPT+="${FIRE_SWEPT:+; }sweep failed (exit $rc)"
+  fi
+  if (( s || rc )); then FIRE_SURVIVOR=1; fi
+}
+
+# _fire_sw_split <record> — sets SW_OUTCOME, SW_RUN, SW_WPID, SW_WSTART, SW_PID,
+# SW_START, SW_LEFT and SW_CMD. By parameter expansion: an IFS read would merge
+# empty fields (register Issue-782).
+_fire_sw_split() {
+  local rec="$1" name
+  for name in SW_OUTCOME SW_RUN SW_WPID SW_WSTART SW_PID SW_START SW_LEFT; do
+    printf -v "$name" '%s' "${rec%%$'\t'*}"
+    rec="${rec#*$'\t'}"
+  done
+  SW_CMD="$rec"
+}
+
+# _fire_sw_logs — at the second look at the logs: a survivor's log is not named
+# again as a leftover, nor is that of an ended run whose wrapper is gone. When
+# the wrapper still runs, something with no token holds its streams: that run is
+# open, and its log is judged like any other.
+_fire_sw_logs() {
+  local rec
+  for rec in ${FIRE_SW_ENTRIES[@]+"${FIRE_SW_ENTRIES[@]}"}; do
+    _fire_sw_split "$rec"
+    case "$SW_OUTCOME" in
+      survived) FIRE_SW_QUIET["$SW_RUN"]=1 ;;
+      killed|gone|reused)
+        if runs_live "$SW_WPID" "$SW_WSTART"; then
+          FIRE_SW_OPEN["$SW_RUN"]=1
+        else
+          FIRE_SW_QUIET["$SW_RUN"]=1
+        fi ;;
+    esac
+  done
+}
+
+# _fire_sw_body — STUCK's account of the sweep; nothing when no record came back.
+_fire_sw_body() {
+  local rec name head
+  local -A n=([killed]=0 [gone]=0 [reused]=0 [survived]=0 [not-started]=0)
+  local -A label=([killed]=killed [gone]="already gone" [reused]="PID reused and left alone"
+                  [survived]=survived [not-started]="not started")
+  local -a rows=()
+  (( ${#FIRE_SW_ENTRIES[@]} || ${#FIRE_SW_INVALID[@]} || FIRE_SW_OTHER )) || return 0
+  for rec in ${FIRE_SW_ENTRIES[@]+"${FIRE_SW_ENTRIES[@]}"}; do
+    _fire_sw_split "$rec"
+    name="$SW_OUTCOME"
+    [[ -n "${n[$name]+set}" ]] || name=survived
+    n["$name"]=$(( ${n[$name]} + 1 ))
+    rec="- ${label[$name]}: pid $SW_PID start $SW_START"
+    [[ "$name" != survived ]] || rec+=" still running $SW_LEFT"
+    rec+=" cmd $SW_CMD"
+    [[ -z "${FIRE_SW_OPEN[$SW_RUN]+set}" ]] || rec+="; its wrapper is still running"
+    rows+=("$rec")
+  done
+  head="Swept runs:  ${#rows[@]}: ${n[killed]} killed, ${n[gone]} already gone, ${n[reused]} PID reused and left alone, ${n[survived]} survived"
+  (( ! ${n[not-started]} )) || head+=", ${n[not-started]} not started"
+  (( ! FIRE_SW_TIMEOUT )) || head+="; the sweep ran out of time"
+  printf '%s\n' "$head" ${rows[@]+"${rows[@]}"} ${FIRE_SW_INVALID[@]+"${FIRE_SW_INVALID[@]}"}
+  (( ! FIRE_SW_OTHER )) || printf 'Other runs:  %s of this session for other issues, not swept\n' "$FIRE_SW_OTHER"
+}
+
 # _fire_settle <start, in microseconds, or empty> — sleep until WD_FIRE_SETTLE
 # seconds have passed since <start>; the whole window when the clock is unknown.
 _fire_settle() {
@@ -593,7 +712,7 @@ _fire_settle() {
 
 cmd_fire() {
   local lib
-  for lib in io checklist state notify refusals devdoc-repo; do
+  for lib in io checklist state notify refusals devdoc-repo runs; do
     # shellcheck source=/dev/null
     source "$PLUGIN_ROOT/scripts/lib/$lib.sh"
   done
@@ -670,15 +789,6 @@ cmd_fire() {
     ck="$idir/checklist.md" stuck="$idir/STUCK"
   fi
 
-  # The first look at this session's wrapped-run logs; the second comes at the
-  # leftovers stage, WD_FIRE_SETTLE seconds after this one.
-  local logs_ok=0 look1="" t0=""
-  if heartbeat_log_dir; then
-    logs_ok=1
-    look1="$(_fire_logs_look)" || look1=""
-    t0="${EPOCHREALTIME:-}" t0="${t0//[!0-9]/}"
-  fi
-
   local hbdir=""
   if heartbeat_dir_for "$stem"; then hbdir="$HEARTBEAT_DIR"; fi
 
@@ -693,6 +803,23 @@ cmd_fire() {
   else
     progress="progress unknown (check exit $chk_rc)"
     FIRE_PROBLEMS+=("progress unknown")
+  fi
+
+  # The sweep (#973), after `check`: a run that prints as it is ended would move a
+  # progress source. It runs whatever FIRE_CODE is. Linux only.
+  if [[ -n "$hbdir" ]] && runs_linux && runs_any "$hbdir"; then
+    FIRE_STAGE=sweep
+    _fire_sweep "$hbdir"
+  fi
+
+  # The first look at this session's wrapped-run logs, once the sweep is over; the
+  # second comes at the leftovers stage, WD_FIRE_SETTLE seconds after this one.
+  FIRE_STAGE=logs
+  local logs_ok=0 look1="" t0=""
+  if heartbeat_log_dir; then
+    logs_ok=1
+    look1="$(_fire_logs_look)" || look1=""
+    t0="${EPOCHREALTIME:-}" t0="${t0//[!0-9]/}"
   fi
 
   FIRE_STAGE=dispatch
@@ -740,7 +867,7 @@ cmd_fire() {
   # the writer, so the writer's own temp is never seen. Nothing is removed.
   FIRE_STAGE=leftovers
   local -a left=("Leftovers:   none seen")
-  local v f look2 sz p
+  local v f look2 sz p lrun
   rc=0
   v="$(config_get_project_field "$project" source_dir 2>/dev/null)" || rc=$?
   (( rc != 0 )) || [[ -z "$v" ]] || _fire_lock "$v" "source tree"
@@ -763,9 +890,13 @@ cmd_fire() {
     done <<<"$look1"
     _fire_settle "$t0"
     look2="$(_fire_logs_look)" || look2=""
+    _fire_sw_logs
     while IFS= read -r p; do
       [[ -n "$p" ]] || continue
       f="${p#* }" sz="${p%% *}"
+      # The log is <id>.<run>.log, .out.log or .err.log, rotated ones with a suffix.
+      lrun="${f##*/}" lrun="${lrun#"$FIRE_ID".}"
+      [[ -z "${FIRE_SW_QUIET["${lrun%%.*}"]+set}" ]] || continue
       if [[ "${size1[$f]-}" != "$sz" ]]; then _fire_left "- wrapped run still writing: $(wd_native "$f")"; fi
     done <<<"$look2"
   fi
@@ -850,6 +981,7 @@ cmd_fire() {
       [[ -z "$w_tool" ]] || _fire_waiting "$w_tool" "the transcript"
       [[ -z "$w_sub" ]] || _fire_waiting "$w_sub_tool" "subagent $w_sub"
       [[ -z "$tr_note" ]] || printf 'Transcript:  %s\n' "$tr_note"
+      _fire_sw_body
       printf '%s\n' "${left[@]}"
     } > "$FIRE_BODY"
 
@@ -880,11 +1012,13 @@ cmd_fire() {
   # ---- 7. the kill line in ## Log --------------------------------------------
   if (( refused )); then
     FIRE_PROBLEMS+=("log skipped: writer refused")
-  elif [[ -n "$ck" && -f "$ck" ]] && (( ! written && ! rerun )); then
+  elif [[ -n "$ck" && -f "$ck" ]] && (( ! written && ( ! rerun || ${#FIRE_SW_ENTRIES[@]} ) )); then
+    # A re-run keeps STUCK as it is, so what it swept is recorded here.
     FIRE_STAGE=log
-    local lrc=0
+    local lrc=0 ltext="${FIRE_LOG_HEAD:-$FIRE_HEAD}"
+    (( ! rerun )) || ltext="re-run"
     _fire_child log bash "$PLUGIN_ROOT/scripts/checklist-log.sh" "$idir" watchdog \
-      "killed by the launcher's watchdog: ${FIRE_LOG_HEAD:-$FIRE_HEAD}" > /dev/null || lrc=$?
+      "killed by the launcher's watchdog: $ltext${FIRE_SWEPT:+; $FIRE_SWEPT}" > /dev/null || lrc=$?
     (( lrc == 0 )) || FIRE_PROBLEMS+=("log not written (exit $lrc)")
   fi
 
@@ -892,8 +1026,10 @@ cmd_fire() {
   FIRE_STAGE=line
   rc=0
   _fire_line || rc=$?
-  if (( rc != 0 )) && [[ "${FIRE_CODE:-0}" == 0 ]]; then exit 3; fi
-  exit "${FIRE_CODE:-0}"
+  if [[ "${FIRE_CODE:-0}" != 0 ]]; then exit "$FIRE_CODE"; fi
+  if (( rc != 0 )); then exit 3; fi
+  if (( FIRE_SURVIVOR )); then exit 4; fi
+  exit 0
 }
 
 case "${1:-}" in

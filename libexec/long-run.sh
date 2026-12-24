@@ -311,7 +311,7 @@ lr_prune() {
     for top in "${tops[@]}"; do
       [[ "$top" =~ ${HEARTBEAT_ID_RE:-^$} && "$top" == "${top,,}" ]] || continue
       [[ "$top" != "${HEARTBEAT_ID:-}" && -z "${young["$top"]:-}" ]] || continue
-      if compgen -G "$root/$top/run.*" >/dev/null; then held+=("$root/$top"); else dead_dirs+=("$root/$top"); fi
+      if runs_any "$root/$top"; then held+=("$root/$top"); else dead_dirs+=("$root/$top"); fi
     done
   fi
   if (( ${#held[@]} && python )) && runs_linux; then
@@ -441,7 +441,7 @@ lr_contain_decide() {
       bad=$((bad + 1))
     fi
   done
-  if runs_linux && compgen -G "${HEARTBEAT_DIR}/run.*" >/dev/null; then
+  if runs_linux && runs_any "$HEARTBEAT_DIR"; then
     out="$(runs_sweep start "$HEARTBEAT_DIR" "$HEARTBEAT_ID" "${args[@]+"${args[@]}"}" 2>/dev/null </dev/null)" || out=""
     [[ "$out" != nested\ * ]] || return 0
   fi

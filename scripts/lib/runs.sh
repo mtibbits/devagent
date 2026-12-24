@@ -22,6 +22,14 @@ RUNS_SWEEPER="${BASH_SOURCE[0]%/*}/_longrun_sweep.py"
 # runs_linux — runs are contained and swept on Linux only (#974, #975: the rest).
 runs_linux() { [[ "${OSTYPE:-}" == linux* ]]; }
 
+# runs_any <session dir> — it holds a registry entry. A quoted loop, not compgen -G:
+# the path may hold glob characters.
+runs_any() {
+  local f
+  for f in "$1"/run.*; do [[ ! -e "$f" ]] || return 0; done
+  return 1
+}
+
 # runs_boot_id — sets RUNS_BOOT; returns 1 when it cannot be read.
 runs_boot_id() {
   RUNS_BOOT=""
