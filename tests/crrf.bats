@@ -213,4 +213,5 @@ setup() { DOC="$(<"$F")"; }
   [[ "$sec" == *'ASK: <record path>'* ]]
   # the model is told never to accept the list itself.
   [[ "$sec" == *'never runs `record-denylist`'* ]]
+  [[ "$sec" == *'never adds an owner to `auto_post_owners`'* ]]
 }

@@ -94,19 +94,26 @@ _leak_verdict() {
 # A verdict counts only with its own exit code. A check that could not run, or
 # whose verdict cannot be read, is a hold in file.sh's name, never a pass.
 leak_gate() {
-  local project="${_proj:-${DEVAGENT_PROJECT:-}}" plan="${4:-}" held check fault out shown rc
+  local project="${_proj:-${DEVAGENT_PROJECT:-}}" plan="${4:-}" repo="$2" held check fault out shown rc
   local -a target=() record=()
+  # jira.sh creates in the project the environment names, when it names one, so
+  # that is the one to check. With no answer the tracker check holds (no-repo).
+  if [[ "${1,,}" == jira && -n "$2" ]]; then
+    repo="$(python3 "${SCRIPT_DIR}/../lib/wbs-tracker.py" jira-key "$2")" || repo=""
+    [[ -z "${repo}" || "${repo}" == "$2" ]] \
+      || echo "file.sh: this filing goes to the JIRA project ${repo}, set in the environment, not to the configured $2" >&2
+  fi
   held="$(trust_exit_code leak-held)"
   LEAK_LINES=() LEAK_HOLDS=()
   [[ -z "${plan}" ]] || record=(--no-record)
-  [[ -z "$1" || -z "$2" || ! -x "$3" ]] || target=(--repo "$2" --backend "$1" --backend-script "$3")
+  [[ -z "$1" || -z "${repo}" || ! -x "$3" ]] || target=(--repo "${repo}" --backend "$1" --backend-script "$3")
   for check in tracker names review; do
     fault=""
     if [[ -z "${project}" ]]; then
       fault=no-project
     elif [[ "${check}" == tracker && "${#target[@]}" -eq 0 ]]; then
       fault=no-backend
-      [[ -n "$2" ]] || fault=no-repo
+      [[ -n "${repo}" ]] || fault=no-repo
     else
       rc=0
       out="$(bash "${SCRIPT_DIR}/../lib/post-gate.sh" check "${check}" --project "${project}" --capture "${SLUG}" \
@@ -116,8 +123,8 @@ leak_gate() {
       [[ -z "${shown}" ]] || printf '%s\n' "${shown}" >&2
       _leak_verdict "${check}" "${out}"
       case "${LEAK_VERDICT}" in
+        *" hold "*) [[ "${rc}" -eq "${held}" ]] || fault=no-verdict ;;   # first: a detail may end in "pass"
         *" pass") [[ "${rc}" -eq 0 ]] || fault=no-verdict ;;
-        *" hold "*) [[ "${rc}" -eq "${held}" ]] || fault=no-verdict ;;
         *) fault=no-verdict ;;
       esac
     fi
@@ -126,13 +133,15 @@ leak_gate() {
       [[ -n "${plan}" ]] || printf '%s\n' "${LEAK_VERDICT}" >&2
     fi
     LEAK_LINES+=("${LEAK_VERDICT}")
-    [[ "${LEAK_VERDICT}" == *" pass" ]] || LEAK_HOLDS+=("${LEAK_VERDICT#* hold }")
+    [[ "${LEAK_VERDICT}" != *" hold "* ]] || LEAK_HOLDS+=("${LEAK_VERDICT#* hold }")
   done
 }
 
 # leak_overridable <cause>: 0 iff --yes may override it. An allow-list, so a
-# cause the gate gains later is final until it is listed here.
+# cause the gate gains later is final until it is listed here. --yes is the
+# operator's confirmation, so in a session marked unattended every cause is final.
 leak_overridable() {
+  ! devagent_unattended || return 1
   case "$1" in
     review-missing | review-stale | review-blocking | unowned | denylist-missing-unrecorded) return 0 ;;
   esac
@@ -397,7 +406,7 @@ if [[ "${gate_exempt}" -ne 1 && "${gate}" != "true" && "${YES}" -ne 1 ]]; then
   leak_gate "${backend}" "${repo}" "${DEVAGENT_ISSUE_BACKEND_DIR:-}/${backend}.sh" plan
   _leak_lines=""
   for _line in "${LEAK_LINES[@]}"; do
-    [[ "${_line}" == *" pass" ]] || _leak_lines+="  leak gate: ${_line#*: }"$'\n'
+    [[ "${_line}" != *" hold "* ]] || _leak_lines+="  leak gate: ${_line#*: }"$'\n'
   done
   [[ -n "${_leak_lines}" ]] || _leak_lines="  leak gate: pass"$'\n'
   if [[ "${gate_name}" == file ]]; then
@@ -415,6 +424,8 @@ if [[ "${gate_exempt}" -ne 1 && "${gate}" != "true" && "${YES}" -ne 1 ]]; then
 Then re-run"
     _remedy+=" with --yes to proceed, or set
 [project.<name>.permissions].push_mr = true in config.toml."
+    [[ "${#LEAK_HOLDS[@]}" -eq 0 ]] || _remedy+="
+push_mr = true alone does not clear the leak gate causes above."
   fi
   cat >&2 <<EOF
 ${_gate_line}
@@ -561,8 +572,9 @@ backend = "${backend}"
 filed_at = "${now}"
 TOML
 
-# #113: filing committed — clear the in-flight marker.
-rm -f "${pending}"
+# #113: filing committed — clear the in-flight marker. #968: and what a review
+# that was begun and never stamped left, so the commit below does not take it.
+rm -f "${pending}" "${cap_dir}/.review-hash"
 
 # #1101 D7: one outcome line per proposed class, thinking first, on stderr
 # (stdout stays the URL alone).

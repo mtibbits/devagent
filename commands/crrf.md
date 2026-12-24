@@ -177,7 +177,9 @@ For `denylist-moved`, run
 put both paths it prints, the recorded one and the current one, in
 `## Impediment`; when it exits non-zero, say there that the paths could not be
 read. A path may be shown; an entry of the list never is. crrf never edits the
-denylist and never runs `record-denylist`: accepting a list is the operator's.
+denylist, never runs `record-denylist` and
+never adds an owner to `auto_post_owners`: accepting a list or a tracker is the
+operator's.
 
 - Exit 3: ask it in the session with AskUserQuestion, whose own text carries the
   cause and, for `denylist-moved`, both paths. Record the reply with

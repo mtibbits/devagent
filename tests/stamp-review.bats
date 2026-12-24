@@ -54,11 +54,36 @@ _gate() { pg_run "$PG" check review --project alpha --capture "$SLUG" --file "$C
 @test "stamp-review: end replaces an existing line" {
   _begin; _ok
   _record
-  printf 'Reviewed-sha256: %064d\nReviewed-sha256: not-a-hash\n' 7 >> "$CAP/redteam.md"
+  printf 'Reviewed-sha256: %064d\nReviewed-sha256: %064d\r\n' 7 8 >> "$CAP/redteam.md"
   _end; _ok
   [ "$(grep -c '^Reviewed-sha256:' "$CAP/redteam.md")" -eq 1 ]
   _gate
   pg_passes review
+}
+
+@test "stamp-review: end refuses a review line that only starts like the hash line" {
+  _begin; _ok
+  _record
+  echo 'Reviewed-sha256: is the line that stamp-review.sh writes.' >> "$CAP/redteam.md"
+  cp "$CAP/redteam.md" "$BATS_TEST_TMPDIR/before"
+  _end
+  _refused
+  [[ "$stderr" == *'a line of the review starts `Reviewed-sha256:`'* ]]
+  # reworded, the same review is stamped.
+  sed -i 's/^Reviewed-sha256: is/The hash line is/' "$CAP/redteam.md"
+  _end; _ok
+  grep -qxF 'The hash line is the line that stamp-review.sh writes.' "$CAP/redteam.md"
+  _gate
+  pg_passes review
+}
+
+@test "stamp-review: a drive-letter path is converted with cygpath" {
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  printf '%s\n' '#!/usr/bin/env bash' '[ "$1 $2" = "-u --" ] || exit 1' "echo '$CAP/draft.md'" > "$BATS_TEST_TMPDIR/bin/cygpath"
+  chmod +x "$BATS_TEST_TMPDIR/bin/cygpath"
+  unset DEVAGENT_DEVDOC_DIR
+  PATH="$BATS_TEST_TMPDIR/bin:$PATH" _begin 'C:\devDoc\alpha\Captures\an-idea\draft.md'; _ok
+  [ -f "$CAP/.review-hash" ]
 }
 
 @test "stamp-review: end refuses when the draft changed after begin" {
@@ -151,8 +176,10 @@ _gate() { pg_run "$PG" check review --project alpha --capture "$SLUG" --file "$C
     if [ "$row" = two ]; then _record '### Blocking (0)' '### Blocking (0)'; else _record "$row"; fi
     cp "$CAP/redteam.md" "$BATS_TEST_TMPDIR/before"
     _end
-    _refused || { echo "row: $row" >&2; false; }
-    [[ "$stderr" == *'exactly one `### Blocking (N)` heading'* ]] || { echo "row: $row: $stderr" >&2; false; }
+    # a bare call: in a `||` list the helper's own assertions could not fail.
+    echo "row: $row"
+    _refused
+    [[ "$stderr" == *'exactly one `### Blocking (N)` heading'* ]]
   done
 }
 

@@ -56,13 +56,17 @@ text="${dir}/draft.md"
 record="${dir}/redteam.md"
 saved="${dir}/.review-hash"
 
+# A hash line and nothing else: a sentence of the review that only starts like
+# one is never dropped.
+hash_line='/^Reviewed-sha256: [0-9a-f]\{64\}'$'\r''\{0,1\}$/d'
+
 hash="$(post_gate_hash --draft "${text}")" || refuse "cannot read the draft: ${text}"
 
 # The hash of redteam.md without its hash lines, or `none`: what --begin found
 # there. A record that still has it at --end is an earlier review's.
 record_hash=none
 if [[ -f "${record}" ]]; then
-  record_hash="$(LC_ALL=C sed '/^Reviewed-sha256:/d' "${record}" | sha256sum)" || refuse "cannot read ${record}"
+  record_hash="$(LC_ALL=C sed "${hash_line}" "${record}" | sha256sum)" || refuse "cannot read ${record}"
   record_hash="${record_hash%% *}"
 fi
 
@@ -82,13 +86,18 @@ if [[ "${saved_record}" == "${record_hash}" ]]; then
   refuse "redteam.md was not written again since --begin, so it is an earlier review's: write this review to it, then run --end"
 fi
 
+if LC_ALL=C sed "${hash_line}" "${record}" | grep '^Reviewed-sha256:' > /dev/null; then
+  # shellcheck disable=SC2016  # the backquotes are Markdown, not a command
+  refuse 'a line of the review starts `Reviewed-sha256:`, which only the hash line may: reword it in redteam.md, then run --end'
+fi
+
 trap pg_cleanup EXIT
 pg_tmp "${record}.XXXXXX" || refuse "cannot write beside ${record}"
 tmp="${PG_TMP}"
 # cp -p first, so that the record keeps its mode.
 cp -p -- "${record}" "${tmp}" || refuse "cannot read ${record}"
 {
-  LC_ALL=C sed '/^Reviewed-sha256:/d' "${record}"
+  LC_ALL=C sed "${hash_line}" "${record}"
   printf '\nReviewed-sha256: %s\n' "${hash}"
 } > "${tmp}" || refuse "cannot write ${tmp}"
 if ! _pg_review_read "${tmp}"; then

@@ -419,7 +419,8 @@ closed `push_mr` gate the printed plan lists the causes.
   written before this change needs a fresh `/devagent:redissue`.
 - **What `--yes` overrides.** A missing, stale or Blocking review, an owner that
   is not yours, and a machine with no denylist. Every other cause is final, and
-  with a trust policy in scope every cause is final.
+  with a trust policy in scope every cause is final. In a session marked
+  unattended every cause is final too.
 - **Disk projects.** A capture filed to the plugin's own disk folder skips the
   leak gate, because nothing leaves the machine. So
   an issue published from there later was never checked at filing.

@@ -293,6 +293,27 @@ _stub_gate() {
   _filed
 }
 
+@test "a jira key in the environment is the project the tracker check reads" {
+  # jira.sh creates in that project, whatever the configured repo says.
+  export STUB_NUM=ABC-12 DEVAGENT_JIRA_PROJECT_KEY=XYZ
+  _config jira ABC
+  _file
+  _refused unowned
+  grep -qxF 'file.sh: this filing goes to the JIRA project XYZ, set in the environment, not to the configured ABC' <<<"$stderr"
+  # the other way round: the configured project is not listed, the one used is.
+  export DEVAGENT_JIRA_PROJECT_KEY=ABC
+  _config jira XYZ
+  _file
+  _filed
+  # control: another backend does not read it.
+  rm "$CAP/filed.toml" "$STUB_LOG"
+  export STUB_NUM=7 DEVAGENT_JIRA_PROJECT_KEY=XYZ
+  _config github o/r
+  _file
+  _filed
+  [[ "$stderr" != *JIRA* ]]
+}
+
 @test "an unowned custom backend names no owner entry" {
   _config acme o/r
   _file
@@ -337,14 +358,17 @@ file.sh: review hold gate-error no-project" ]
 @test "a gate that prints no verdict, or whose exit disagrees with it, is gate-error" {
   local row n=0
   for row in '|0' "|$(fg_held)" 'post-gate: names pass|1' "post-gate: names pass|$(fg_held)" \
-             'post-gate: names hold names-hit hits=1 lines=1|0' 'post-gate: review pass|0' 'post-gate: names passed|0'; do
+             'post-gate: names hold names-hit hits=1 lines=1|0' 'post-gate: review pass|0' 'post-gate: names passed|0' \
+             'post-gate: names hold names-hit hits=1 lines=1 pass|0'; do
     rm -f "$LOG"
     _stub_gate "${row%|*}" "${row##*|}"
-    _yes_refused gate-error || { echo "row: $row" >&2; false; }
+    # bare calls: in a `||` list the helper's own assertions could not fail.
+    echo "row: $row"
+    _yes_refused gate-error
     _held_line 'file.sh: names hold gate-error no-verdict'
     n=$((n + 1))
   done
-  [ "$n" -eq 7 ]
+  [ "$n" -eq 8 ]
   # control: the same stub with a verdict and its exit files.
   _stub_gate 'post-gate: names pass' 0
   _file
@@ -408,6 +432,33 @@ file.sh: review hold gate-error no-project" ]
   [[ "$stderr" != *--yes* ]]
 }
 
+@test "in a session marked unattended --yes overrides no cause" {
+  # --yes is the operator's confirmation, and no operator is there to give it.
+  export DEVAGENT_UNATTENDED=1
+  # first, before any run has recorded the list's path.
+  mv "$FG_LIST" "$FG_LIST.away"
+  _yes_refused denylist-missing-unrecorded
+  mv "$FG_LIST.away" "$FG_LIST"
+  rm "$CAP/redteam.md"
+  _yes_refused review-missing
+  fg_stamp idea "$DEVDOC" 2
+  _yes_refused review-blocking
+  fg_stamp idea
+  echo more >> "$CAP/draft.md"
+  _yes_refused review-stale
+  fg_stamp idea
+  _config github stranger/x
+  _yes_refused unowned
+  _config github o/r
+  # control: --yes still opens push_mr there, for a capture that no cause holds.
+  rm "$LOG" "$DA_HOME/state/post-gate-denylist-path"
+  export DEVAGENT_PERMISSION_PUSH_MR=false
+  _file
+  _plan pass
+  _file --yes
+  _filed
+}
+
 # ---- the closed permission gate (exit 4) ---------------------------------------
 
 # _plan <line>…: the last run stopped at the closed gate, these are all its
@@ -428,6 +479,15 @@ _plan() {
   _plan pass
   # the plan carries the verdict; the gate's own lines are not printed beside it.
   [[ "$stderr" != *post-gate:* ]]
+  [[ "$stderr" != *'does not clear'* ]]
+}
+
+@test "a filing leaves no .review-hash of an unfinished review" {
+  bash "$PLUGIN_ROOT/scripts/capture/stamp-review.sh" --begin "$CAP/draft.md"
+  [ -f "$CAP/.review-hash" ]
+  _file
+  _filed
+  [ ! -e "$CAP/.review-hash" ]
 }
 
 @test "the closed gate lists every cause and exits 4" {
@@ -439,6 +499,9 @@ _plan() {
   _file
   _plan 'tracker hold unowned' 'names hold names-hit hits=1 lines=5' 'review hold review-missing'
   [[ "$stderr" == *$'\n''  labels:  tier:check-fable'$'\n''  leak gate: tracker hold unowned'$'\n'* ]]
+  # an unlisted owner costs two read-only lookups, and nothing else is called.
+  [ "$(cat "$STUB_LOG")" = 'repo-owner stranger/x
+whoami stranger/x' ]
 }
 
 @test "no repo configured lists gate-error no-repo and still exits 4" {
@@ -459,6 +522,10 @@ _plan() {
   _plan 'review hold review-missing'
   [[ "$stderr" == *$'\n''Re-run with --yes to proceed, or set'$'\n'* ]]
   [[ "$stderr" != *'does not override'* ]]
+  # push_mr = true opens the permission gate alone, and the plan says so.
+  [ "$(tail -n 1 <<<"$stderr")" = 'push_mr = true alone does not clear the leak gate causes above.' ]
+  DEVAGENT_PERMISSION_PUSH_MR=true _file
+  _refused review-missing
 }
 
 @test "a missing backend script lists no-backend" {

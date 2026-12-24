@@ -43,7 +43,8 @@ names a source with no `backend`, STOP and report the key —
    failure) · `4` `push_mr` gate closed (the plan lists the leak gate's causes) ·
    `leak-held` refused by the leak gate, nothing created (the code is that id's row in
    `trust_exit_table`, `scripts/lib/refusals.sh`; the first line of the refusal
-   starts `file.sh: leak-held:`) ·
+   starts `file.sh: leak-held:`. Without that line the code is the backend's own
+   `create` exit, passed through, and an issue may exist) ·
    `9` refused by a trust policy (#713: under a policy in scope the
    policy's `file` gate decides and `--yes` is refused; stop and report). With any policy on the host, in
    scope or not, the backend and repo come from the config of the project
@@ -76,7 +77,10 @@ names a source with no `backend`, STOP and report the key —
    Every other cause is final (`names-hit`, `denylist-empty`,
    `denylist-missing`, `denylist-moved`, `tracker-unavailable`,
    `no-utf8-locale`, `gate-error`), and under a trust policy in scope every
-   cause is, because `--yes` is refused there. The denylist is the operator's:
+   cause is, because `--yes` is refused there. In a session marked unattended
+   every cause is final too, and `--yes` opens `push_mr` alone.
+   `auto_post_owners` is the operator's: relay the `unowned` remedy, and never
+   add an owner to it. The denylist is the operator's:
    never edit it, and never run `post-gate.sh record-denylist`
    (`docs/configuration.md` tells the operator how to set it up, and how to
    accept a moved one). For a `names-hit` the gate prints line numbers, never
@@ -86,7 +90,8 @@ names a source with no `backend`, STOP and report the key —
    overrode, to `Captures/<slug>/gate.log`, which the devDoc commit below takes
    with the capture. At a closed permission gate the plan carries the causes on
    `leak gate:` lines (`leak gate: pass` when there are none), and nothing is
-   logged.
+   logged. For a GitHub owner that is not listed, that plan makes two read-only
+   tracker lookups.
 
    **Operator questions (#965).** A capture is filed only when nothing in it
    waits on the operator. When `Captures/<slug>/` has a `STUCK` or a

@@ -886,7 +886,7 @@ delete it to accept the pulled text as the baseline.
 Captures/2026-05-19-corn-planting/
 ├── draft.md                             # the captured issue or epic
 ├── redteam.md                           # populated by /devagent:redissue; its Reviewed-sha256: line by stamp-review.sh (#968)
-├── .review-hash                         # #968: while a redissue run is under way: the hashes of the draft and of the redteam.md found there
+├── .review-hash                         # #968: from a redissue run's start to its stamp (a filing removes a leftover): the hashes of the draft and of the redteam.md found there
 ├── gate.log                             # #968: the leak gate's verdicts, and each --yes override, one line each, per filing run
 ├── filed.toml                           # populated by /devagent:file: issue_num, url
 ├── tiers.toml                           # #1101 model-tier proposal (thinking/checking); /devagent:file labels departures
@@ -1179,8 +1179,9 @@ stop's first line on stdout, `UNFINISHED ANSWER: <path>` or
 registry is `scripts/lib/refusals.sh`; `commands/pull.md` carries the table and
 each code's consumer action. Two rows are emitted with no trust policy and no
 quarantine marker: `operator-question`, and `leak-held` (#966), the leak gate's
-hold (§9.1), emitted by `post-gate.sh`, `post-comment` and `post.sh` (#927,
-which exits it for a `post-unconfirmed` hold too) and never by pull.
+hold (§9.1), emitted by `post-gate.sh`, `post-comment`, `post.sh` (#927,
+which exits it for a `post-unconfirmed` hold too) and `capture/file.sh` (#968)
+and never by pull.
 `leak-held` is not a trust refusal. Rows 14-16 (#1098) are not trust refusals
 either: `issue-not-found`, `issue-ambiguous` and `issue-not-token` are the
 bare issue number's exits (§6.1), emitted by `scripts/lib/issue-resolve.sh`
@@ -2334,13 +2335,21 @@ left standing creates nothing, leaves no `.pending` and exits the registered
 `--yes` overrides `review-missing`, `review-stale`, `review-blocking`,
 `unowned` and `denylist-missing-unrecorded`, and nothing else: any other cause,
 one the gate gains later included, is final. Under a policy in scope `--yes` is
-refused, so every cause is. No remedy names `record-denylist`.
+refused, so every cause is. In a session marked unattended every cause is final
+too: `--yes` is the operator's confirmation, and there it opens `push_mr` alone.
+No remedy names `record-denylist`.
+
+For a JIRA tracker the project checked is the one `create` files to: the key the
+environment names, else the configured `repo` (`wbs-tracker.py jira-key`). When
+the two differ, stderr names both.
 
 Each run that reaches the gate appends `<YYYY-MM-DD HH:MM>  <line>` (UTC) to the
 capture's `gate.log`: the three verdict lines, then `file.sh: --yes overrode
 <cause>` for each cause overridden. A run that would file and cannot write the
 log is refused (`log-failed`). At a closed permission gate (exit 4) the checks
-run with `--no-record` and nothing is logged; the plan carries
+run with `--no-record` and nothing is logged; for a GitHub owner that is not
+listed the tracker check makes its two read-only lookups (`repo-owner`,
+`whoami`) there too. The plan carries
 `  leak gate: pass`, or one `  leak gate: <check> hold <cause>[ <detail>]` line
 per held check.
 
