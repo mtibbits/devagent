@@ -586,12 +586,12 @@ quarantine_guard_dir() {
 # ---- pull --------------------------------------------------------------------
 
 # quarantine_pull_guard <project> <issue_id> <issue_dir>: pull's pre-fetch
-# guard, called bare after trust_entry_check and the check of the active issue
-# (#1280), before the issue dir is created. In scope the policy's label must
-# exist on the repo (4 refuses 9: a deleted or renamed label stops the queue;
-# any other failure asks for a retry). Then the decision in pull mode: exit 7
-# while quarantined. On a release by a trusted approver it removes the marker
-# and leaves QUARANTINE_RELEASED=prework|inwork for the promotion block.
+# guard, called bare after trust_entry_check, before the issue dir
+# is created. In scope the policy's label must exist on the repo (4 refuses 9:
+# a deleted or renamed label stops the queue; any other failure asks for a
+# retry). Then the decision in pull mode: exit 7 while quarantined. On a
+# release by a trusted approver it removes the marker and leaves
+# QUARANTINE_RELEASED=prework|inwork for the promotion block.
 quarantine_pull_guard() {
   local project="$1" id="$2" dir="$3" label rc=0
   if [ "${TRUST_IN_SCOPE:-0}" = 1 ]; then

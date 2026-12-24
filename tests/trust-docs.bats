@@ -809,15 +809,11 @@ _prov_rules() {
 }
 
 @test "docs: resume.md, switch.md and spec §3.3 say a quarantined active issue is refused, not displaced (#1280)" {
-  local where text f
-  for where in resume switch spec; do
-    if [ "$where" = spec ]; then
-      text="$(awk '/^The snapshot\/restore helpers/ { on = 1 } on && /^$/ { exit } on' "$SPEC" | _flat)"
-    else
-      f="$PLUGIN_ROOT/commands/$where.md"
-      text="$(awk '/^## A quarantined active issue/ { on = 1; next } on && /^## / { exit } on' "$f" | _flat)"
-    fi
-    _has "$where" "$text" 'active issue' quarantine quarantine-refused || return 1
-    [ "$where" = spec ] || _has "$where" "$text" 're-applies' 'label on the tracker' || return 1
+  local c text
+  for c in resume switch; do
+    # without the heading, which holds two of the terms itself
+    text="$(_doc_sec "$PLUGIN_ROOT/commands/$c.md" '^## A quarantined active issue' '^## ' | tail -n +2 | _flat)"
+    _has "$c" "$text" 'active issue' quarantine quarantine-refused 're-applies' 'label on the tracker' || return 1
   done
+  _has spec "$(_para "$SPEC" 'The snapshot/restore helpers' | _flat)" 'active issue' quarantine quarantine-refused
 }

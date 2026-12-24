@@ -407,13 +407,6 @@ event 2026-11-02T10:00:00Z 5" ]
 # the no-policy half (state byte-identical); these are the in-scope half, where
 # the guard also clears the slot.
 
-# _absent <key>: <key> is not in the state file (exactly 1: a broken read is not absence).
-_absent() {
-  local rc=0
-  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" get "$STATE" "$1" >/dev/null 2>&1 || rc=$?
-  [ "$rc" -eq 1 ] || { echo "$1: get rc=$rc, want 1 (absent)" >&2; return 1; }
-}
-
 # _held_active <marker|tracker> <script> <args…>: with a policy in scope and
 # the active Issue-7 held by a local marker, or on the tracker alone, <script>
 # refuses for Issue-7, clears the slot with its context saved, and lists it on
@@ -426,14 +419,14 @@ _held_active() {
     _mark "$D"
   else
     reason=tracker
-    printf '2026-11-02T10:00:00Z\t5\t2002\tuser\tlabeled\tLA_x %s\n' "$QF_LABEL" > "$QB_DIR/events.for-7.tsv"
+    QF_FOR=7 qf_ev 2026-11-02T10:00:00Z 5 2002 user labeled
   fi
   run --separate-stderr "$S/$script.sh" "$@"
   [ "$status" -eq 11 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
   [ "$stderr" = "$(_msg)" ] || { echo "err=$stderr" >&2; return 1; }
-  _absent parked.Issue-7 && _absent displaced.Issue-7 && _absent active_issue || return 1
-  [ "$(python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" get "$STATE" context.Issue-7.branch)" = feat/7-widgets ] || return 1
-  [ "$(python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" get "$STATE" parked.Issue-8)" = true ] || return 1
+  qf_absent parked.Issue-7 && qf_absent displaced.Issue-7 && qf_absent active_issue || return 1
+  [ "$(qf_get context.Issue-7.branch)" = feat/7-widgets ] || return 1
+  [ "$(qf_get parked.Issue-8)" = true ] || return 1
   grep -qx "reason $reason" "$D/QUARANTINE" || { cat "$D/QUARANTINE" >&2; return 1; }
   [ ! -e "$DEVDOC/Issue-9" ]
 }

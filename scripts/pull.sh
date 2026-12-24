@@ -331,11 +331,9 @@ main() {
   local issue_id="${dir_prefix}${num}"
   local issue_dir="${devdoc%/}/${issue_id}"
 trust_entry_check "pull" "$project" "$source"
-  # #1280: the active issue this pull would displace, checked as switch.sh does;
-  # a held one is refused and never parked or displaced. Not when it is the
-  # issue being pulled (that is the release path) nor in a pinned session (which
-  # displaces nothing). Before quarantine_pull_guard, which removes a released
-  # marker and leaves QUARANTINE_RELEASED and QK_KEY for the code below.
+  # #1280: the active issue this pull would displace. Pulling that issue itself
+  # is the release path, and a pinned session displaces nothing. First, because
+  # quarantine_pull_guard leaves QUARANTINE_RELEASED and QK_KEY for the code below.
   if [[ -z "${DEVAGENT_ACTIVE_ISSUE:-}" ]] \
      && [[ "$(state_get "$project" active_issue 2>/dev/null || true)" != "$issue_id" ]]; then
     quarantine_guard "pull" "$project"
