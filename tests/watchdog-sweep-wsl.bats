@@ -210,10 +210,12 @@ while time.time() < end and not os.path.exists(sys.argv[4]):
 }
 
 @test "excluded: a listed distro on the exclusion list is not asked and STUCK counts it" {
+  local c
   distro Ubuntu killed
   distro Debian survived
   entry "$RUN"
-  sed -i '1a watchdog_wsl_exclude = ["debian"]' "$DA_HOME/config.toml"
+  c="$(cat "$DA_HOME/config.toml")"
+  printf '%s\n' "[defaults]" 'watchdog_wsl_exclude = ["debian"]' "${c#*]}" > "$DA_HOME/config.toml"
   _stalled 9 implement
   _fire
   is 0
