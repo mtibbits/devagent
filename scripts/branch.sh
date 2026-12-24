@@ -93,7 +93,7 @@ _finish() {
     checklist_mark_by_name "$issue_dir/checklist.md" branch x
     log_append "$issue_dir" branch "$text${NOTE:+ — $NOTE}"
     echo "$on"
-    checklist_print_next_hint "$issue_dir/checklist.md"
+    checklist_print_next_hint "$issue_dir/checklist.md" "$project" "$issue_arg"
     exit 0
 }
 

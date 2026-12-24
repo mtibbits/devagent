@@ -35,7 +35,7 @@ the mode; `DEVAGENT_CHAIN_ACTIVE` does not.
 A script-backed step's ask reaches the session through next.sh, which prints:
 
     ASK: <record path>
-      After the reply is recorded, continue: /devagent:next <project> <flags>
+      After the reply is recorded, continue: /devagent:next <project> <issue> <flags>
       No answer in the session: hold.sh <project> <issue> --step <step> --no-ask
 
 Ask the record's question; continue with the printed command only after the

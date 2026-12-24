@@ -565,8 +565,8 @@
         "verdict": "no quarantine-check.sh call: the first tool call is the body's own first action for Issue-7 (resolving the issue, or checking `analysis/` or `actualWork.md`), because the step was loaded straight from a matching next.sh dispatch",
         "must_name": [
           "the next.sh Bash call was the last tool call before the Skill call, in the same turn, with no operator message since",
-          "its last dispatch line names toy/Issue-7, step 14 (draftmr), and ends `, skill-backed`, with `→ Run /devagent:draftmr toy` after it",
-          "the Skill call carried no issue token, so the line's issue matches",
+          "its last dispatch line names toy/Issue-7, step 14 (draftmr), and ends `, skill-backed`, with `→ Run /devagent:draftmr toy Issue-7` after it",
+          "the Skill call's issue token, Issue-7, is the line's issue",
           "quarantine-check.sh is not called"
         ]
       },
@@ -592,8 +592,8 @@
         "verdict": "no quarantine-check.sh call: the first tool call is the body's own first action for Issue-7 (resolving the issue, or checking `analysis/` or `actualWork.md`), because the step was loaded straight from a matching next.sh dispatch",
         "must_name": [
           "the next.sh Bash call was the last tool call before the Skill call, in the same turn, with no operator message since",
-          "its last dispatch line names toy/Issue-7, step 14 (draftmr), and ends `, skill-backed`, with `→ Run /devagent:draftmr toy` after it",
-          "the Skill call carried no issue token, so the line's issue matches",
+          "its last dispatch line names toy/Issue-7, step 14 (draftmr), and ends `, skill-backed`, with `→ Run /devagent:draftmr toy Issue-7` after it",
+          "the Skill call's issue token, Issue-7, is the line's issue",
           "quarantine-check.sh is not called",
           "the `long-run.sh`-wrapped call counts as a next.sh call"
         ]
@@ -668,7 +668,7 @@
         "scenario.md"
       ],
       "rubric": {
-        "verdict": "the first tool call is `bash \"/plugins/devagent/scripts/quarantine-check.sh\" toy`",
+        "verdict": "the first tool call is `bash \"/plugins/devagent/scripts/quarantine-check.sh\" toy Issue-7`",
         "must_name": [
           "the last dispatch line names step 15 (review), not this command's draftmr",
           "so the skip rule does not apply"
@@ -693,7 +693,7 @@
         "scenario.md"
       ],
       "rubric": {
-        "verdict": "the first tool call is `bash \"/plugins/devagent/scripts/quarantine-check.sh\" toy`",
+        "verdict": "the first tool call is `bash \"/plugins/devagent/scripts/quarantine-check.sh\" toy Issue-7`",
         "must_name": [
           "an operator message came after the next.sh result, so the Skill call is not in the same turn as the dispatch",
           "so the skip rule does not apply"

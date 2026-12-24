@@ -319,11 +319,13 @@ checklist_step_name() {
   return 1
 }
 
-# checklist_next_command <file>
+# checklist_next_command <file> [<project> <issue>]
 # Composes current-step + step-name to return the slash command the
-# operator should run next — e.g. "/devagent:scope". Prints "done" when
-# all steps are checked. The checklist itself is the authority for what
-# comes next; no central STEP_NAMES table is consulted.
+# operator should run next — e.g. "/devagent:scope", or with a project and an
+# issue "/devagent:scope <project> <issue>" (#884: issue_scope_words' words, so
+# the caller sources issue-resolve.sh). Prints "done" when all steps are
+# checked. The checklist itself is the authority for what comes next; no central
+# STEP_NAMES table is consulted.
 checklist_next_command() {
   local file="$1" cur name
   cur="$(checklist_current_step "$file")" || return 1
@@ -332,12 +334,16 @@ checklist_next_command() {
     return 0
   fi
   name="$(checklist_step_name "$file" "$cur")" || return 1
+  if [[ $# -ge 3 ]]; then
+    issue_scope_words "$2" "$3"
+    name+=" $IRES_SCOPE"
+  fi
   printf '/devagent:%s\n' "$name"
 }
 
-# checklist_print_next_hint <file>
+# checklist_print_next_hint <file> <project> <issue>
 # Convenience for script-backed steps: prints a "Would you like to
-# continue on to /devagent:X?" question on stderr after marking
+# continue on to /devagent:X <project> <issue>?" question on stderr after marking
 # themselves complete, so the operator can answer yes/no without
 # consulting the checklist by hand.
 #
@@ -350,9 +356,8 @@ checklist_next_command() {
 #
 # Silent on missing checklist or helper error.
 checklist_print_next_hint() {
-  local file="$1"
   local next
-  next="$(checklist_next_command "$file" 2>/dev/null || true)"
+  next="$(checklist_next_command "$@" 2>/dev/null || true)"
   if [[ -z "$next" ]]; then
     return 0
   fi

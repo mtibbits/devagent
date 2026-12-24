@@ -414,3 +414,11 @@ checking: fable'
   [ -z "$output" ]
   [[ "$stderr" == *"exactly one token"* ]]
 }
+
+@test "step-model.sh refuses an empty issue-dir instead of reading the active issue (#884)" {
+    # what a caller with $ISSUE_DIR unset passes
+    run --separate-stderr "$DEVAGENT_ROOT/scripts/step-model.sh" "$TEST_PROJECT" 16 ""
+    [ "$status" -eq 1 ]
+    [ -z "$output" ]
+    [[ "$stderr" == *"issue-dir argument is empty"* ]]
+}

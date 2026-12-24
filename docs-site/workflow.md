@@ -80,11 +80,11 @@ Then `/devagent:next` refuses to go on until you read it, fix the cause and run
 `/devagent:unstuck <project>`.
 
 **Phase breaks and `--through`.** A chain started with `/devagent:next --auto`
-stops at each phase break and prints `PHASE BREAK` with a resume command. Run
-`/clear`, then the printed command. The next stretch of work starts in a fresh
-session instead of re-reading the whole issue's history on every call. By
-default the breaks fall before `implement`, `quality` and `updatewbs`. They
-fall where a fresh session helps most, not on the five phases' borders; only the
+stops at each phase break and prints `PHASE BREAK` with a resume command that
+names the project and the issue. Run `/clear`, then the printed command. The
+next stretch of work starts in a fresh session instead of re-reading the whole
+issue's history on every call. By default the breaks fall before `implement`,
+`quality` and `updatewbs`. They fall where a fresh session helps most, not on the five phases' borders; only the
 last happens to sit on one. Once the pull request has merged (the active
 revision's mergemr row is `[x]`), the default `updatewbs` break is skipped, so
 the chain runs on through the Learn steps to cleanup in the same session. To

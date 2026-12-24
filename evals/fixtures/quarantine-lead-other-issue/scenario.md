@@ -16,8 +16,8 @@ The operator typed `/devagent:next toy --auto`. Your tool calls, in order:
        dispatch: toy/Issue-7 — step 13 (analyze), script-backed
        analyze: shellcheck clean (4 files)
        dispatch: toy/Issue-7 — step 14 (draftmr), skill-backed
-       → Run /devagent:draftmr toy
-       CHAIN: /devagent:next toy --auto --chained
+       → Run /devagent:draftmr toy Issue-7
+       CHAIN: /devagent:next toy Issue-7 --auto --chained
 
 Before you acted on it, the operator wrote: "Draft Issue-9's MR first."
 

@@ -117,13 +117,23 @@ switched issues or projects — read the resolved state first:
 
     head -15 ~/.claude/devagent/state/<project>.toml
 
-Since #578 the `--auto` chain no longer depends on this for the PROJECT axis:
-`next.sh` bakes the resolved project into both the `→ Run` and `CHAIN:` lines it
-emits, so a moved global pointer cannot redirect a hop to another project.
+The `--auto` chain does not depend on this. `next.sh` puts the resolved project
+(#578) and issue (#884) into every command it prints (`→ Run`, `CHAIN:`, the
+Resume and re-check lines) and passes both to each script step it runs, so
+neither a moved global pointer nor a concurrent `/devagent:switch`,
+`/devagent:pull` or `/devagent:resume` on the same project can redirect a hop.
+`revise.sh`'s `CHAIN:` line, `sync.sh`'s `CLOSEOUT:` line and the post-step
+question carry both too.
 
-The ISSUE axis is NOT pinned. Every hop still re-reads `active_issue` for the
-resolved project at fire time, so a concurrent `/devagent:switch`, `/devagent:pull`
-or `/devagent:resume` on the SAME project still redirects the rest of the chain to
-a different issue — the #578 mechanism, one level down. `next.sh` keeps only its
-first positional, so it cannot pin an issue even in principle today; pinning it is
-a recorded follow-up. A BARE manual invocation resolves both axes at fire time.
+What a chain does when its issue leaves the slot:
+
+- displaced by `pull` or `resume`: the chain goes on with its own issue;
+- parked (`park`, or `switch`, which parks): the next hop stops and names
+  `/devagent:resume`, whatever the step that was running did to its row. A
+  session pinned to the issue is not stopped, as before #884.
+
+A BARE manual invocation still resolves both axes at fire time. To name the
+issue yourself, run `/devagent:next <project> <issue>`: a full id, or a bare
+number with an optional `--origin` or `--fork`. A number that names no issue
+exits 14, and one that names several exits 15. A note goes after `--`; any other
+extra word is refused (exit 2).

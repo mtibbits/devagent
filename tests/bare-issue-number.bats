@@ -435,13 +435,14 @@ _cfg_set() { python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/config.to
 
 # ---- cross-command proofs (Task 9) -------------------------------------------
 
-# The 17 ISSUE_RESOLVE_POINTS, each with its argv (%s is the issue token).
+# The 18 ISSUE_RESOLVE_POINTS, each with its argv (%s is the issue token).
 declare -gA PT_ARGV=(
   [quarantine-check]="wid %s" [resume]="wid %s" [switch]="wid %s" [branch]="wid %s"
   [commit]="wid %s" [analyze]="wid %s" [comments]="wid %s" [mergemr]="wid %s"
   [mergetoall]="wid %s" [cleanup]="wid %s" [ship]="wid %s" [park]="wid %s"
   [revise]="wid %s --no-chain" [catchup]="wid %s" [history]="--project wid %s"
   [depends]="--project wid %s on Issue-8" [milestones]="wid --issue %s"
+  [next]="wid %s"
 )
 # The unguarded readers among them.
 PT_READERS="catchup history milestones"
@@ -457,7 +458,7 @@ _run_pt() {
 
 @test "points: PT_ARGV covers ISSUE_RESOLVE_POINTS exactly" {
   [ "$(printf '%s\n' "${!PT_ARGV[@]}" | sort)" = "$(_points)" ]
-  [ "$(_points | wc -l)" -eq 17 ]
+  [ "$(_points | wc -l)" -eq 18 ]
 }
 
 @test "quarantine holds for a bare number (#1098 AC)" {
@@ -480,7 +481,7 @@ _run_pt() {
     n=$((n + 1))
   done
   [ -z "$bad" ] || { echo "rows:$bad" >&2; false; }
-  [ "$n" -eq 14 ]
+  [ "$n" -eq 15 ]
   # control: unmarked, no bare run is a quarantine
   rm "$DEVDOC/Issue-42/QUARANTINE"
   _snap
@@ -524,7 +525,7 @@ STUB
     n=$((n + 1))
   done
   [ -z "$bad" ] || { echo "rows:$bad" >&2; false; }
-  [ "$n" -eq 17 ]
+  [ "$n" -eq 18 ]
   # control: a bare number with nothing local costs the tree a read the stub
   # skips (and proves the copy loaded its own lib)
   _restore; : > "$log"
@@ -559,7 +560,7 @@ declare -gA HELPER_ARGV=(
     | xargs -n1 basename | sed 's/\.sh$//' | sort)"
   want="$( { _points | grep -vxE "$(echo $PT_READERS depends | tr ' ' '|')"; printf '%s\n' "${!HELPER_ARGV[@]}"; echo sync; } | sort)"
   [ "$derived" = "$want" ] || { diff <(echo "$want") <(echo "$derived") >&2; false; }
-  [ "$(echo "$want" | wc -l)" -eq 36 ]   # 13 converted + 22 helpers + sync
+  [ "$(echo "$want" | wc -l)" -eq 37 ]   # 14 converted + 22 helpers + sync
   _snap
   h0="$(_hash)"
   for s in $(printf '%s\n' "${!HELPER_ARGV[@]}" | sort); do
@@ -639,7 +640,7 @@ _no_stuck() {
     n=$((n + 1))
   done
   [ -z "$bad" ] || { echo "rows:$bad" >&2; false; }
-  [ "$n" -eq 38 ]
+  [ "$n" -eq 40 ]
 }
 
 # Every command and skill file, classified. script:<name> is script-backed (its
@@ -655,12 +656,13 @@ declare -gA SLOT_CLASS=(
   [commands/milestones.md]=script:milestones [commands/park.md]=script:park
   [commands/resume.md]=script:resume [commands/revise.md]=script:revise
   [commands/switch.md]=script:switch [skills/ship/SKILL.md]=script:ship
+  [skills/next/SKILL.md]=script:next
   [commands/draft.md]=model [commands/draftmr.md]=model [commands/document.md]=model
   [commands/impact.md]=model [commands/implement.md]=model [commands/improve.md]=model
   [commands/lessonslearned.md]=model [commands/preship.md]=model [commands/prune.md]=model
   [commands/quality.md]=model [commands/redmr.md]=model [commands/review.md]=model
   [commands/scope.md]=model [commands/tighten.md]=model [commands/spike.md]=model
-  [commands/research.md]=model
+  [commands/research.md]=model [commands/updatewbs.md]=model
   [commands/checklist-advance.md]="out:a path" [commands/checklist-init.md]="out:a path"
   [commands/checklist-log.md]="out:a path" [commands/checklist-mark.md]="out:a path"
   [commands/checklist-stuck.md]="out:a path" [commands/checklist-unstuck.md]="out:a path"
@@ -697,7 +699,7 @@ declare -gA SLOT_CLASS=(
   # the table names only files that exist
   for f in "${!SLOT_CLASS[@]}"; do [ -f "$PLUGIN_ROOT/$f" ] || bad+=" $f:missing"; done
   [ -z "$bad" ] || { echo "rows:$bad" >&2; false; }
-  [ "$ns" -eq 16 ] && [ "$nm" -eq 16 ]
+  [ "$ns" -eq 17 ] && [ "$nm" -eq 17 ]
 }
 
 @test "a refused host keeps exit 9 for a bare number" {

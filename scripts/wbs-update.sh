@@ -119,7 +119,9 @@
 # signal it is written as `[ ]` with no status_src. An active issue that a
 # `<!-- wbs-exclude: ... -->` line names (by the same rule) is not added: one
 # `not added` line is printed instead, and update never warns about
-# exclusion lines (`wbs init --merge` does; #780).
+# exclusion lines (`wbs init --merge` does; #780). An issue given as the
+# second positional, a full id with a directory under devdoc_dir, stands in
+# for active_issue (#884).
 #
 # Reconciliation derives from the tracker and the checklist (the
 # authoritative sources), not from state.last_step. Safe to run any time,
@@ -190,6 +192,8 @@ source "$SCRIPT_DIR/lib/config.sh"
 source "$SCRIPT_DIR/lib/state.sh"
 # shellcheck source=lib/active.sh
 source "$SCRIPT_DIR/lib/active.sh"
+# shellcheck source=lib/issue-resolve.sh
+source "$SCRIPT_DIR/lib/issue-resolve.sh"   # issue_token_class (#884)
 # shellcheck source=/dev/null
 source "$SCRIPT_DIR/lib/trust.sh"
 # shellcheck source=lib/devdoc-repo.sh
@@ -205,6 +209,7 @@ skip_state_slot=0
 sync_devdoc=0
 [[ "${DEVAGENT_WBS_OFFLINE:-}" == 1 ]] && offline=1
 project_arg=""
+issue_arg=""
 for arg in "$@"; do
   case "$arg" in
     --if-exists) if_exists=1 ;;
@@ -215,6 +220,8 @@ for arg in "$@"; do
     *)
       if [[ -z "$project_arg" ]]; then
         project_arg="$arg"
+      elif [[ -z "$issue_arg" ]]; then
+        issue_arg="$arg"   # judged below, once devdoc_dir is known
       else
         warn "wbs update: ignoring extra arg '$arg'"
       fi
@@ -229,6 +236,11 @@ active_guard_scope "wbs update"
 devdoc_dir="$(expand_tilde "$(config_get_project_field "$project" devdoc_dir)")"
 [[ -n "$devdoc_dir" ]] || die "wbs update: devdoc_dir not configured for $project"
 trust_entry_check "wbs-update" "$project"
+# #884: step 21 is handed its issue as a full id; it replaces the slot's below.
+if [[ -n "$issue_arg" ]] && { ! issue_token_class "$project" "$issue_arg" || [[ "$IRES_CLASS" != full || ! -d "$devdoc_dir/$issue_arg" ]]; }; then
+  warn "wbs update: ignoring extra arg '$issue_arg'"
+  issue_arg=""
+fi
 
 wbs="$devdoc_dir/WBS.md"
 if [[ ! -f "$wbs" ]]; then
@@ -257,7 +269,7 @@ if (( skip_state_slot == 1 )); then
   # unflagged call's $(...) swallows it); a state-slot answer falls through to
   # the scan rung.
   active_issue="$(
-    active_resolve_issue_src "$project" || exit 0
+    active_resolve_issue_src "$project" "$issue_arg" || exit 0
     if [[ "$ACTIVE_ISSUE_RESOLVED_FROM" == state ]]; then
       active_scan_recent_incomplete "$project" || true
     else
@@ -265,7 +277,7 @@ if (( skip_state_slot == 1 )); then
     fi
   )" 2>/dev/null || active_issue=""
 else
-  active_issue="$(active_resolve_issue "$project" 2>/dev/null || true)"
+  active_issue="$(active_resolve_issue "$project" "$issue_arg" 2>/dev/null || true)"
 fi
 if [[ "$active_issue" == "null" || "$active_issue" == '""' ]]; then
   active_issue=""
