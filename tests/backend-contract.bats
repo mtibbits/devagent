@@ -128,6 +128,11 @@ run_backend_suite() {
     [ "$status" -eq 2 ] || { echo "$b post-comment: status $status" >&2; false; }
     run "$f" repo-owner acme/widgets
     [ "$status" -eq 2 ] || [ "$status" -eq 78 ] || { echo "$b repo-owner: status $status" >&2; false; }
+    # #967: the body edit and the read it starts from are GitHub's alone too.
+    run "$f" edit-body acme/widgets 7 --project p --issue Issue-7 --file /dev/null --base /dev/null --review /dev/null
+    [ "$status" -eq 2 ] || { echo "$b edit-body: status $status" >&2; false; }
+    run "$f" issue-body acme/widgets 7
+    [ "$status" -eq 2 ] || [ "$status" -eq 78 ] || { echo "$b issue-body: status $status" >&2; false; }
   done
   [ "$n" -eq 5 ]
   # GitHub implements both: with no arguments post-comment is ITS usage (exit 2,

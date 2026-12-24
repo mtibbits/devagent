@@ -72,6 +72,7 @@ declare -gA TRUST_REFUSAL_DETAIL=(
   [fields-unsupported]='the %s backend has no issue-fields verb (exit %s)'
   [disk-backend]='disk issue backend is not supported under a trust policy'
   [local-backend]='local code backend is not supported under a trust policy'
+  [raw-body]='the raw body of %s is not read under a trust policy; pull stages and screens the ticket'
   [screen-host]='the screen cannot run on this host (%s): %s; nothing was written'
 )
 declare -gA TRUST_REFUSAL_CODE=(

@@ -915,6 +915,68 @@ cmd_repo_owner() {
   printf '%s\t%s\n' "$id" "$login"
 }
 
+# _gh_issue_read <num> <out-file>: one `repos/<owner>/<repo>/issues/<num>` read on
+# the target _gh_target set. The body goes to <out-file> byte for byte (a null
+# body is 0 bytes): base64 carries it out of jq, which would add CRs on Git
+# Bash, and it is never held in $( … ), which drops final newlines. SETTER-GLOBAL
+# GH_ISSUE_URL, the answer's html_url: call it bare. 1 on a failed call; 5 on an
+# answer that is not an object with a string or null `body` and an https://
+# `html_url`.
+_gh_issue_read() {
+  local out pair
+  GH_ISSUE_URL=""
+  out="$(_gh_ev_call api --hostname "$GT_HOST" "repos/$GT_OWNER/$GT_NAME/issues/$1")" || return 1
+  pair="$(printf '%s' "$out" | jq -r '
+    if type == "object" and has("body") and (.body | type | . == "string" or . == "null")
+       and (.html_url | type) == "string" and (.html_url | test("^https://[^[:space:]]+$"))
+    then "\(.html_url) \(.body // "" | @base64)" else empty end' 2>/dev/null | tr -d '\r')" || pair=""
+  if [[ "$pair" != https://*" "* ]] || ! printf '%s' "${pair#* }" | base64 -d > "$2"; then
+    echo "github.sh: issue $1 of $GT_OWNER/$GT_NAME on $GT_HOST: the answer has no body and https html_url" >&2
+    return 5
+  fi
+  # shellcheck disable=SC2034  # read by the verbs that call this
+  GH_ISSUE_URL="${pair%% *}"
+}
+
+# _gh_raw_body_trust <repo>: refuse (exit 9) when a trust policy is on the host
+# and any key <repo> can reach is one of its scopes, or <repo> cannot be keyed:
+# a raw read would hand a session text that pull stages and screens first.
+# It has no project to ask about, so it goes by the target alone. Call it bare.
+_gh_raw_body_trust() {
+  local keys key
+  trust_locate_host || refuse policy-defect "$TRUST_DIR" "$TRUST_DEFECT"
+  [ "$TRUST_HOST" = 1 ] || return 0
+  trust_load
+  if ! keys="$(_trust_candidate_keys github "$1" 2>/dev/null)" || [ -z "$keys" ]; then refuse raw-body "$1"; fi
+  while IFS= read -r key; do
+    if [ -n "$key" ] && _trust_in_scopes "$key"; then refuse raw-body "$1"; fi
+  done <<<"$keys"
+}
+
+# issue-body <repo> <num>: the issue's body on stdout, byte for byte as the
+# tracker stores it (#967) — the base an edit is made from. fetch renders a
+# document; this does not. Exit 1 on bad arguments, the wrong-host refusal or
+# a failed call; 5 on a malformed answer; 9 under a trust policy in scope.
+# Never 2. Stdout stays empty on every failure.
+cmd_issue_body() {
+  if [ "$#" -ne 2 ] || ! _gh_ev_args_ok "$@" || ! [[ "$2" =~ ^[1-9][0-9]{0,9}$ ]]; then
+    echo "github.sh: usage: issue-body <repo> <num>" >&2
+    return 1
+  fi
+  _gh_target issue-body "$1" || return 1
+  _need gh
+  _need jq
+  # shellcheck source=../lib/trust.sh
+  source "${SCRIPT_DIR}/../lib/trust.sh"
+  # shellcheck source=../lib/post-gate.sh
+  source "${SCRIPT_DIR}/../lib/post-gate.sh"
+  trap pg_cleanup EXIT
+  _gh_raw_body_trust "$1"
+  pg_tmp || return 1
+  _gh_issue_read "$2" "$PG_TMP" || return
+  cat -- "$PG_TMP"
+}
+
 _gh_post_usage() {
   echo "github.sh: usage: post-comment <repo> <num> --project <name> (--issue <issue-dir-name> | --capture <slug>) --file <post> --review <record>${1:+ ($1)}" >&2
 }
@@ -1066,6 +1128,7 @@ main() {
     whoami)        cmd_whoami       "$@" ;;
     repo-owner)    cmd_repo_owner   "$@" ;;
     post-comment)  cmd_post_comment "$@" ;;
+    issue-body)    cmd_issue_body   "$@" ;;
     *)
       echo "issue/github.sh: unknown verb '$verb'" >&2
       exit 2

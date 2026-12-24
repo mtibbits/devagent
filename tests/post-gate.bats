@@ -18,7 +18,7 @@ setup() {
 
 # The gate suites. Each calls pg_setup in setup(); a file joins this list in the
 # task that creates it.
-PG_SUITES=(post-gate.bats post-gate-names.bats post-gate-modes.bats issue-github-post.bats stamp-review.bats)
+PG_SUITES=(post-gate.bats post-gate-names.bats post-gate-modes.bats issue-github-post.bats issue-github-edit.bats stamp-review.bats)
 
 # _usage <args…>: the call is a usage fault: exit 2, nothing on stdout, and no
 # `post-gate:` line.
