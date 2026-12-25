@@ -30,6 +30,18 @@ changed nothing, or at once for a finding the session may not decide.
   the issue's recorded worktree, else the project's `source_dir`. It is the
   `--repo` of every `record`, so a fix committed in a worktree moves the subject.
 - A **tripping finding** is one `<TRIPS>` counts.
+- The **subject file** `analysis/<step>.run<n>.subject` holds the round subject
+  (spec §5.2) of `<tree>` when run n's checker was dispatched (#1315).
+- The **held check** asks whether the tree has moved since:
+  `bash "${CLAUDE_PLUGIN_ROOT}/scripts/redraft.sh" <project> <issue> --held <step>`.
+  On `held=same` go on. On `held=none` go on too: the report was adopted before
+  #1315 and has no subject file (this case may be dropped once no issue held
+  across the upgrade remains). On `held=retired` the script has logged the
+  **retire entry** and moved the report, and the step's question about it, to
+  `analysis/rejected/`: record nothing, apply no answer about that report, and
+  go to R3 for a fresh run (in a wave, `mode` or `next` then names its kind).
+  Any other exit prints stderr and stops. A retired run is not a round, so the
+  cap does not count it: a tree that keeps moving gets a fresh run each time.
 
 ## The deltas
 
@@ -71,7 +83,10 @@ before its round line.
 
 1. The adopted report of `next_run` exists: it was adopted and never recorded
    (an at-once hold still open or answered to go on, or an interrupted run).
-   No dispatch: lint it as in R6, then go to R7. An abort retires that report
+   First the held check,
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/redraft.sh" <project> <issue> --held <step>`.
+   Unless it retired the report, no dispatch: lint it as in R6, then go to R7.
+   An abort retires that report
    (## Answers), so the start after the rework dispatches the kind `status`
    names: a full run when no run of the step is recorded, else a re-check of
    the last recorded run, whose fix range holds the whole rework.
@@ -96,11 +111,19 @@ and a range, with no findings pasted:
 - the fix range `<prev_head>..HEAD`, and the merge commits in it, each judged by
   its diff against its first parent (what came in from the base is not the fix);
 - the line `mode: recheck`;
-- every answered at-once record `questions/<NN>-<step>.md` about a report since
-  the last full run.
+- every answered at-once record `questions/<NN>-<step>.md` about a recorded
+  report since the last full run: one whose acted-on entry R7 read for that
+  report. A record whose acted-on entry is followed by an abort's or a retire
+  entry before the step's next round line is never handed over, to this re-check
+  or a later one.
 
 On `ancestor=no` (a rebase or reset moved the base) the range is
 `<baseline_sha>..HEAD`, the ledger is still owed, and the prompt says why.
+
+Last, for a full run and for a re-check, and just before the checker starts
+(an inline one too), keep the subject of the tree it will read:
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/redraft.sh" <project> <issue> --dispatching <step>`.
+Non-zero: print stderr and stop, with no dispatch.
 
 **R6 Adopt.** Write the body verbatim to
 `analysis/<date>-<step>-run<next_run>.candidate.md` under the two header lines,
@@ -108,17 +131,21 @@ and lint it in the context it ran in, dispatched or inline:
 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch-lint.sh" <candidate> <subagent|inline> --class <step> --kind <kind>`,
 plus `--prev <previous report>` for a re-check.
 
-- Exit 0: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/redraft.sh" <project> <issue> --adopt <candidate> <next_run> pass`.
+- Exit 0: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/redraft.sh" <project> <issue> --adopt <candidate> <next_run> pass`,
+  then the held check, since a commit may have landed while the checker ran:
+  `bash "${CLAUDE_PLUGIN_ROOT}/scripts/redraft.sh" <project> <issue> --held <step>`.
 - Exit 1: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/redraft.sh" <project> <issue> --adopt <candidate> <next_run> reject`,
-  then one re-dispatch whose nudge names the rule the lint printed (an inline
+  then `bash "${CLAUDE_PLUGIN_ROOT}/scripts/redraft.sh" <project> <issue> --dispatching <step>`
+  again, then one re-dispatch whose nudge names the rule the lint printed (an
+  inline
   report is rewritten once against that rule). A second reject marks the step
   `[!]` with the reason.
 - Exit 2: stop and show stderr. No archive, no re-dispatch, no `[!]`.
 
 A reject, its re-dispatch, a crashed attempt and a dispatch that failed before
 rung 5's retry are not runs (spec §5.2): they record nothing. Never rewrite
-the checker's findings in place. `redraft.sh` exit 0 continues; any other exit
-prints stderr and stops.
+the checker's findings in place. `redraft.sh` exit 0 continues (after the held
+check, as its answer says); any other exit prints stderr and stops.
 
 **R7 At once**, before any `record`. Hold now, one question per finding, on the
 first cause that applies:
@@ -133,11 +160,15 @@ and a redmr MAJOR. A review Important, or a redmr MINOR or INFO, finding of
 that kind is tagged and named in `<USUAL-LINE>`'s note, and never holds. Skip a
 finding an acted-on entry already names. After each answer R7 runs again.
 The acted-on entries R7 and R8 read are those after the step's last round line
-and after its last abort's entry: an abort's answers were about a report it
-retired, and never apply to the fresh run.
+and after its last abort's entry or its last retire entry, whichever is later:
+those answers were about a report that was retired, and never apply to the fresh
+run. When the fresh run raises the same finding, ask it again.
 
-**R8 Record**, before any fix, so the round line's head is the commit the
-checker read. B (and M, for redmr) are the lint's counts, less the findings
+**R8 Record**, before any fix, so the round line's head is a commit whose tree
+the checker read. For a run with a report the held check makes sure of that, not
+`record`: `record` does not read the subject file, so a step that skips the held
+check records the moved head with no error. B (and M, for redmr) are the lint's
+counts, less the findings
 at-once answers resolved, plus the ones they classed: the totals of the
 acted-on entries R7 reads.
 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-round.sh" "$ISSUE_DIR" <step> record --tripped --repo <tree> --note "<NOTE-FORM>"`
@@ -290,9 +321,14 @@ BLOCKING is recommended because it is the class that gets a fix and a re-check.
 Each answer's action runs first; then log the acted-on entry
 (`operator-questions.md`, "Reading the answer"), so a repeated start redoes
 nothing. The three at-once answers (AC or scope `a`, approach `a`,
-unclassified `a` to `c`) are the exception: log their entry first, then R7,
-then R8, since R7 skips the findings an entry names and R8 takes its totals
-from those entries. Read the option letter by the question it answers: the record's
+unclassified `a` to `c`) are the exception: log their entry first, then run the
+held check, then R7, then R8, since R7 skips the findings an entry names and R8
+takes its totals from those entries. The check is
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/redraft.sh" <project> <issue> --held <step>`.
+On `held=retired` nothing more of the answer is applied: go to R3, and an AC or
+scope change it approved is not written to `mr.md` or `imPlan.md`. A question
+still open when its report is retired goes with it, and its number is not used
+again, so a later answer to it is refused. Read the option letter by the question it answers: the record's
 `Step:` and its cause.
 
 - Cap `a`: nothing to do, since the answer wrote the grant; go to R3.
@@ -308,16 +344,17 @@ from those entries. Read the option letter by the question it answers: the recor
   (it prints each report it moved to `analysis/rejected/`, and nothing after a
   cap, where the run is recorded), then
   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-stuck.sh" --name <step> "$ISSUE_DIR" "operator aborted at <step> run <R>"`,
-  then stop. Without the retire, the start after the rework would take the old
-  report as `next_run`'s (R4.1) and record the reworked HEAD as the commit it
-  read.
-- AC or scope `a`: R7, then R8 on the held report, with no dispatch; after
+  then stop. Without the retire, a rework that left the tree as it was (a change
+  of the plan only) would leave the old report standing as `next_run`'s (R4.1).
+- AC or scope `a`: the held check, then R7, then R8 on the held report, with no
+  dispatch; after
   `record`, write the stated change into `mr.md`'s Summary ("operator-approved
   change to the acceptance criteria, answer <NN>") and into `imPlan.md`. You
   never edit issue.md or the tracker; they stay the operator's.
-- Approach `a`: the finding does not count. R7, then R8 on the held report.
-- Unclassified `a`, `b` or `c`: the finding takes that class. R7, then R8 on
-  the held report, with no second dispatch.
+- Approach `a`: the finding does not count. The entry, the held check, then R7,
+  then R8 on the held report.
+- Unclassified `a`, `b` or `c`: the finding takes that class. The entry, the
+  held check, then R7, then R8 on the held report, with no second dispatch.
 - A text answer (`(none)`): log the acted-on entry with `text`, then hold
   again with a question that quotes the text. It grants nothing and overrides
   nothing.
@@ -350,6 +387,11 @@ In a wave, every route out of R8 goes to W1's routing for review, or back to
 W3 for redmr, whatever led there: R4.1's resume, an at-once answer, or redmr
 item 7b's red final run. R10's routes apply as written only under
 `mode: alone` or `next: alone`.
+
+A retire (#1315) never reaches R8. It goes to R3, then to W1's `mode` or W3's
+`next`, whose answer replaces the kind `status` names. For redmr that can be
+`reopen review (HEAD moved after review run <r>)`: review reads the moved tree
+before redmr does.
 
 **W1 Mode (review).** After R4.1 and R4.2,
 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/review-wave.sh" <project> <Issue-N> mode`.
@@ -412,4 +454,5 @@ never read, such as R9's commit at review's cap hold after a pass that fixed
 nothing. Each forced
 re-check counts as a round under redmr's allowance: once the committed passes
 since the last reset reach it, `next` answers `hold cap`. A round line's head
-is the head at `record`, not at dispatch (#1315, open).
+is the head at `record`; the held check (#1315) makes sure that its tree is the
+one the checker was dispatched at.

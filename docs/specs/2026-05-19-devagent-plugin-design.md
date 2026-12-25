@@ -201,7 +201,7 @@ devAgent/
 │   │   wbs-estimate.sh (#754; lib/wbs-estimate.py) — the step-7 copy onto the WBS leaf (§13.8), ...
 │   ├── analyze-static.sh    # wraps existing static_analysis_diff.py
 │   ├── analyze-sanitizers.sh
-│   ├── redraft.sh           # #929: improve's re-draft, --save, --saved, --adopt; --save-replaced, --blob, each with --file (§5.2); --clear-comments (#751)
+│   ├── redraft.sh           # #929: improve's re-draft, --save, --saved, --adopt; --save-replaced, --blob, each with --file; #1315: --dispatching, --held (§5.2); --clear-comments (#751)
 │   ├── review-wave.sh       # #669: review and redmr as one wave: mode, next, wait, pass, reopen (§5.2)
 │   └── checklist-{init,advance,mark,log,round,stuck,unstuck}.sh
 ├── templates/               # plugin-shipped default artifacts
@@ -1489,8 +1489,28 @@ previous run's head is still on the branch; `--retire <step>` moves an
 adopted, never-recorded report of the step's next run to
 `analysis/rejected/` when an at-once hold is answered with an abort, so the
 start after the rework dispatches a fresh run of the reworked code (a full run,
-or a re-check of the last recorded run when one is recorded). `--save-replaced`
-and `--blob` (#1339) serve draft's question about an existing plan, whatever step
+or a re-check of the last recorded run when one is recorded). Two modes tie a
+review or redmr report to the tree its checker read (#1315). `--dispatching <step>`
+runs just before a checker is dispatched and writes the round subject of the
+recorded tree to `analysis/<step>.run<n>.subject`; `--adopt … pass` refuses a
+review or redmr report whose run has no such file. `--held <step>` runs before the
+step acts on an adopted report that is not recorded, and compares that subject
+with the tree now: `held=same`; `held=none` (no file: the report was adopted
+before #1315); or `held=retired`, when the tree moved. Then it has logged, under
+the step's name,
+
+    - <YYYY-MM-DD HH:MM>  <step>: run <n> retired, not recorded: the tree moved after its checker was dispatched (subject <old>, now <new>)
+
+(ending `; question <NN> set aside` when there is one) and moved to
+`analysis/rejected/` the step's question about the report (open, or answered and
+not acted on; `<NN>-<step>.run<n>.<date>.retired<N>.question`, so that its number
+is not used again, §5.3), the report and the subject file, in that order, so a
+stopped retire is finished by the next call; the step then dispatches a fresh
+run. A retired run is not a round, so nothing bounds retires in a row. An empty
+commit, or one that changes only the devdoc, keeps the subject. `--retire` moves
+the subject file with its report. `record` does not repeat the check, so a round
+recorded by hand is not covered, and improve's loop has no such check.
+`--save-replaced` and `--blob` (#1339) serve draft's question about an existing plan, whatever step
 is current: the first copies the plan to `analysis/<date>-imPlan-replaced.md` (or
 the first free `-replaced-2.md`, `-3`; a byte-identical copy is reused) and prints
 the path, the second prints `imPlan.md blob <hash>` and writes nothing. With
@@ -1632,7 +1652,8 @@ hold), counted against redmr's allowance; at the allowance it answers
 report with `pass --skip`. `reopen`
 marks review pending, clears the step pointer as the re-draft does, and logs
 its reason; review's own rounds after a pass run there. A round entry's head
-is the head at `record`, not at dispatch (#1315, open).
+is the head at `record`; the held check (#1315) makes sure that its tree is the
+one the checker was dispatched at.
 
 ### 5.3 STUCK file
 
@@ -1749,9 +1770,9 @@ question file: CR stripped, only those four `## ` headings, once each and in
 that order, each with a non-blank line; every non-blank `## Options` line is
 an option (`` - `<id>` ``, at most one `(recommended)` and exactly one in all,
 an optional registered `[<tag>: <value>]`, the text). `NN` is the question's
-number: one more than the highest among `questions/` names, the STUCK's answer
-line and the checklist log's `question NN` entries, so a removed STUCK never
-frees its number. The answer line is read only after `## How to answer`.
+number: one more than the highest among `questions/` names, the questions a
+retire set aside (§5.2), the STUCK's answer line and the checklist log's
+`question NN` entries, so a removed STUCK never frees its number. The answer line is read only after `## How to answer`.
 
 **Open, unfinished, done (#1244).** A question is a question STUCK or a record
 `questions/<NN>-<step>.md`. Its state is read from its `## Answer` block:
@@ -8918,7 +8939,9 @@ Pin: 2026-05-19T14:30 → 2026-05-26T09:00 (6d 18h)
   `analysis/rejected/` archive (dispatched checker reports the linter rejected,
   #360). Issues with zero rejects are omitted from the list — no added noise.
   A `*-preship-delta-refused<N>.md` there is not counted (#1241): the linter
-  passed that report, and preship's delta-check refused it.
+  passed that report, and preship's delta-check refused it. Nor is a
+  `*-run<n>-retired<N>.md` (#1315): the linter passed that one too, and an abort
+  or the held check (§5.2) set it aside.
 
 ### 14.5 Velocity & estimate
 
