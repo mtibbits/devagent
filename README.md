@@ -573,7 +573,7 @@ and the leak gate's `repo-owner`, `post-comment`, `issue-body` and `edit-body` (
 | `comment-list` | `<repo> <num>`                                  | markdown to stdout  |
 | `state-list`   | `<repo>`                                        | `<id>\t<class>` lines (optional; read by `wbs update`; absent = exit 78, or 2 for an unknown verb) |
 | `issue-list`   | `<repo>`                                        | one JSON record per issue (optional; read by `wbs init --from-tracker` and `--merge`; absent = exit 78, or 2) |
-| `state-exists` | `<repo> <state-name>`                           | exit 0 present, 4 absent, else undetermined (optional; read by `doctor`; absent = exit 78, or 2) |
+| `state-exists` | `<repo> <state-name>`                           | exit 0 present, 4 absent, else undetermined (optional; read by `doctor`, and by `pull` under a trust policy, which refuses with exit 9 without it; absent = exit 78, or 2) |
 | `state-class`  | `<repo> <num>`                                  | one `<class>\t<reason>` line (optional; read by `mergemr` for a dependency; absent = exit 78, or 2) |
 | `events`       | `<repo> <num>`, or `--kinds <repo>`             | one six-field record per change, or one `<kind>\t<coverage>` line per kind (optional; read under a trust policy by the quarantine guard and `pull`; absent = exit 78, or 2; spec §9.3.1) |
 | `comment-records` | `<repo> <num>`                               | one six-field record per comment (optional; read by `pull` under a trust policy; absent = exit 78, or 2) |

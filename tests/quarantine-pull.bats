@@ -188,6 +188,35 @@ event 2026-11-02T10:00:00Z 1" ]
   [ "$(_sha "$STATE")" = "$st" ]
 }
 
+@test "pull: a backend with no state-exists → rc 9 naming state-exists, nothing written (#1048)" {
+  qf_policy separate
+  local st rc
+  st="$(_sha "$STATE")"
+  for rc in 78 2; do
+    echo "$rc" > "$QB_DIR/label.rc"
+    run --separate-stderr "$PULL" wid origin 9
+    [ "$status" -eq 9 ] || { echo "label.rc=$rc: rc=$status stderr=$stderr" >&2; return 1; }
+    [[ "$stderr" == *"the github backend has no state-exists verb (exit $rc)"* ]] || { echo "$stderr" >&2; return 1; }
+    [ ! -e "$DEVDOC/Issue-9" ]
+    [ "$(_sha "$STATE")" = "$st" ]
+  done
+}
+
+@test "pull: a state-exists that could not run → rc 10 naming state-exists, not events (#1048)" {
+  qf_policy separate
+  local st rc
+  st="$(_sha "$STATE")"
+  for rc in 1 3; do
+    echo "$rc" > "$QB_DIR/label.rc"
+    run --separate-stderr "$PULL" wid origin 9
+    [ "$status" -eq 10 ] || { echo "label.rc=$rc: rc=$status stderr=$stderr" >&2; return 1; }
+    [[ "$stderr" == *"state-exists for the quarantine label $QF_LABEL on acme/widgets could not run (exit $rc)"* ]] || { echo "$stderr" >&2; return 1; }
+    [[ "$stderr" != *"events for"* ]] || { echo "$stderr" >&2; return 1; }
+    [ ! -e "$DEVDOC/Issue-9" ]
+    [ "$(_sha "$STATE")" = "$st" ]
+  done
+}
+
 @test "pull: approver release, pre-work → marker gone, checklist scaffolded, rc 0" {
   qf_policy separate
   qf_ev 2026-11-02T10:00:00Z 5 1001 user labeled

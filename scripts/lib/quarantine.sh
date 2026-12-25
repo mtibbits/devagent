@@ -619,10 +619,12 @@ quarantine_guard_dir() {
 # quarantine_pull_guard <project> <issue_id> <issue_dir>: pull's pre-fetch
 # guard, called bare after trust_entry_check, before the issue dir
 # is created. In scope the policy's label must exist on the repo (4 refuses 9:
-# a deleted or renamed label stops the queue; any other failure asks for a
-# retry). Then the decision in pull mode: exit 7 while quarantined. On a
-# release by a trusted approver it removes the marker and leaves
-# QUARANTINE_RELEASED=prework|inwork for the promotion block.
+# a deleted or renamed label stops the queue; 2 and 78 refuse 9 too: with no
+# state-exists verb a renamed label would read `none`; any other failure asks
+# for a retry, naming state-exists, #1048). Then the decision in pull mode:
+# exit 7 while quarantined. On a release by a trusted approver it removes the
+# marker and leaves QUARANTINE_RELEASED=prework|inwork for the promotion block
+# and the parked row's flip.
 quarantine_pull_guard() {
   local project="$1" id="$2" dir="$3" label rc=0
   if [ "${TRUST_IN_SCOPE:-0}" = 1 ]; then
@@ -634,7 +636,8 @@ quarantine_pull_guard() {
       case "$rc" in
         0) ;;
         4) refuse quarantine-label-missing "$label" "$QK_REPO" ;;
-        *) try_later events-unavailable "$QK_REPO#$QK_NUM" "$rc" ;;
+        2|78) refuse state-exists-unsupported "$QK_BACKEND" "$rc" ;;
+        *) try_later state-exists-unavailable "$label" "$QK_REPO" "$rc" ;;
       esac
     fi
   fi

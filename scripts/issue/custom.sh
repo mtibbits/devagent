@@ -14,7 +14,8 @@
 # one makes `wbs update` use local checklists, #703), and so MAY issue-list
 # (an absent one makes `wbs init --from-tracker` refuse, #706) and
 # state-exists <repo> <state> (exit 0 present, 4 absent; an absent verb makes
-# doctor skip its tracker check, #710), and so MAY the read-only events
+# doctor skip its tracker check, #710, and pull refuse under a trust policy,
+# exit 9, #1048), and so MAY the read-only events
 # <repo> <num>, events --kinds <repo>, comment-records <repo> <num>, whoami
 # <repo> (exit 78 or 2 means unsupported, #712) and issue-fields <repo> <num>
 # (#953, the same). Until a verb is implemented
