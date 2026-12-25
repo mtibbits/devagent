@@ -123,8 +123,44 @@ _lines_loader() {
   fi
 }
 
-# _checklist_load <file>: _CL_L = the checklist's lines; 1 when it cannot be read.
-_checklist_load() { _lines_load "$1" _CL_L; }
+# _checklist_load <file>: _CL_L = the checklist's lines that can matter; 1 when it
+# cannot be read. A long checklist is mostly log, and an array of 10,000 lines costs
+# more than the awk it replaced. So the first _CL_WINDOW lines are taken as lines and
+# the rest as one string: with no line in it that starts `## Revision ` or `- [`, it
+# holds no heading and no row, and is dropped. Else, or when a NUL cuts the string, the
+# whole file is read again. What is no regular file cannot be, so it is read whole.
+_CL_WINDOW=128
+_CL_PRIMED=""   # the file whose lines _CL_L holds for the next loads (_checklist_prime)
+_checklist_load() {
+  local LC_ALL=C
+  local -a _ln_rest=()
+  [[ -z "$_CL_PRIMED" || "$_CL_PRIMED" != "$1" ]] || return 0
+  _CL_PRIMED=""
+  _CL_L=()
+  if [[ ! -f "$1" ]]; then
+    [[ ! -d "$1" ]] || return 0
+    mapfile -t _CL_L 2>/dev/null < "$1" || return 1
+    return 0
+  fi
+  { mapfile -t -n "$_CL_WINDOW" _CL_L && mapfile -d '' _ln_rest; } 2>/dev/null < "$1" || return 1
+  case ${#_ln_rest[@]} in
+    0) return 0 ;;
+    # `case`, not [[ == ]], and no ${v//…}: both are slow on a long string.
+    1) case $'\n'"${_ln_rest[0]}" in *$'\n## Revision '* | *$'\n- ['*) ;; *) return 0 ;; esac ;;
+  esac
+  mapfile -t _CL_L 2>/dev/null < "$1"
+}
+
+# _checklist_prime <file>: load <file> once for the lookups that follow, subshells
+# included, until _checklist_unprime or a load of another file. Only for a stretch in
+# which nothing writes the file: the writers below unprime, but a write by another
+# process is not seen.
+_checklist_prime() {
+  _CL_PRIMED=""
+  _checklist_load "$1" || return 0
+  _CL_PRIMED="$1"
+}
+_checklist_unprime() { _CL_PRIMED=""; }
 
 # _checklist_load_or_say <file>: _checklist_load for a reader that prints; 2, naming
 # the file on stderr, when it cannot be read.
@@ -595,6 +631,7 @@ checklist_sentinel_stall() {
 # (lawFirm Issue-14). Same-dir atomic write + mode preserve (#329).
 checklist_mark_line() {
   local file="$1" line="$2" glyph="$3" tmp now
+  _checklist_unprime
   [[ -f "$file" ]] || die "checklist_mark_line: no such file '$file'"
   [[ "$line" =~ ^[0-9]+$ ]] || die "checklist_mark_line: bad line '$line'"
   _checklist_valid_glyph "$glyph" || die "checklist_mark_line: bad glyph '$glyph'"
@@ -635,6 +672,7 @@ checklist_mark_line() {
 # active-block scoped by construction.
 checklist_mark() {
   local file="$1" target="$2" glyph="$3" expect_name="${4:-}"
+  _checklist_unprime
   [[ -f "$file" ]] || die "checklist_mark: no such file '$file'"
   _checklist_valid_glyph "$glyph" || die "checklist_mark: bad glyph '$glyph'"
   if [[ -n "$expect_name" ]]; then
@@ -706,6 +744,7 @@ checklist_mark() {
 # when it does not carry the glyph. Same-dir atomic write + mode-preserve (#329).
 checklist_mark_by_name() {
   local file="$1" target="$2" glyph="$3" tmp start now
+  _checklist_unprime
   [[ -f "$file" ]] || die "checklist_mark_by_name: no such file '$file'"
   _checklist_valid_glyph "$glyph" || die "checklist_mark_by_name: bad glyph '$glyph'"
   _checklist_scope_into "$file" "$target" name; start="$_CL_START"

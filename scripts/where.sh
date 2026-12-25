@@ -105,6 +105,7 @@ main() {
   [[ -n "$issue_dir" ]] || die "state.issue_dir missing for active issue"
   local checklist="$issue_dir/checklist.md"
   [[ -f "$checklist" ]] || die "checklist.md missing at $checklist"
+  _checklist_prime "$checklist"   # one load for every lookup below: this command writes nothing
 
   local cur_step cur_state cur_name next_step next_name stall
   # #880: a STUCK [!] in ANY revision block, not only the current row.
