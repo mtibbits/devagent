@@ -367,29 +367,37 @@ _mv_url() {
     MV_URL="$scheme://$MV_HOST/$MV_OWNER/$MV_REPO/pull/$MV_NUM"
 }
 
+# _mv_setup: gh and jq on PATH, and MV_TMP, a temp dir removed at exit (a setter-global,
+# as _mv_url's are).
+_mv_setup() {
+    bc_have_cli "$DEVAGENT_GH" || { echo "gh not on PATH" >&2; exit 1; }
+    bc_have_cli jq || { echo "jq not on PATH" >&2; exit 1; }
+    MV_TMP="$(mktemp -d)"
+    trap 'rm -rf "$MV_TMP"' EXIT
+}
+
+# _mv_unrecognised: jq's last stderr line (MV_TMP/jqerr) as the reason; exit 5.
+_mv_unrecognised() {
+    echo "unrecognised record: $(grep -v '^[[:space:]]*$' "$MV_TMP/jqerr" | tail -n 1 | tr -d '\r')" >&2
+    exit 5
+}
+
 mr_view() {
     local rc=0
     _mv_url mr-view "$1"
-    bc_have_cli "$DEVAGENT_GH" || { echo "gh not on PATH" >&2; exit 1; }
-    bc_have_cli jq || { echo "jq not on PATH" >&2; exit 1; }
-    local tmp; tmp="$(mktemp -d)"
-    # shellcheck disable=SC2064  # expand $tmp now
-    trap "rm -rf '$tmp'" EXIT
+    _mv_setup
     GH_PROMPT_DISABLED=1 "$DEVAGENT_GH" pr view "$MV_URL" --json "$GH_MR_VIEW_FIELDS" \
-        </dev/null >"$tmp/view" 2>"$tmp/err" || rc=$?
-    [ "$rc" -eq 0 ] || _mv_fail "$tmp/err" "$rc"
+        </dev/null >"$MV_TMP/view" 2>"$MV_TMP/err" || rc=$?
+    [ "$rc" -eq 0 ] || _mv_fail "$MV_TMP/err" "$rc"
     GH_PROMPT_DISABLED=1 "$DEVAGENT_GH" api graphql --hostname "$MV_HOST" -f "query=$GH_MR_VIEW_QUERY" \
         -f "owner=$MV_OWNER" -f "name=$MV_REPO" -F "number=$MV_NUM" \
-        </dev/null >"$tmp/gql" 2>"$tmp/err" || rc=$?
-    [ "$rc" -eq 0 ] || _mv_fail "$tmp/err" "$rc"
-    { jq -r "$GH_MR_CHECKS_JQ" <"$tmp/view" \
-        && jq -r --slurpfile g "$tmp/gql" "$GH_MR_VIEW_JQ" <"$tmp/view"; } \
-        >"$tmp/lines" 2>"$tmp/jqerr" || rc=$?
-    if [ "$rc" -ne 0 ]; then
-        echo "unrecognised record: $(grep -v '^[[:space:]]*$' "$tmp/jqerr" | tail -n 1 | tr -d '\r')" >&2
-        exit 5
-    fi
-    tr -d '\r' <"$tmp/lines"
+        </dev/null >"$MV_TMP/gql" 2>"$MV_TMP/err" || rc=$?
+    [ "$rc" -eq 0 ] || _mv_fail "$MV_TMP/err" "$rc"
+    { jq -r "$GH_MR_CHECKS_JQ" <"$MV_TMP/view" \
+        && jq -r --slurpfile g "$MV_TMP/gql" "$GH_MR_VIEW_JQ" <"$MV_TMP/view"; } \
+        >"$MV_TMP/lines" 2>"$MV_TMP/jqerr" || rc=$?
+    [ "$rc" -eq 0 ] || _mv_unrecognised
+    tr -d '\r' <"$MV_TMP/lines"
 }
 
 # --- mr-behind (#1077) -------------------------------------------------------
@@ -406,35 +414,28 @@ mr_view() {
 GH_MR_BEHIND_QUERY='query($owner:String!,$name:String!,$ref:String!,$head:String!){repository(owner:$owner,name:$name){ref(qualifiedName:$ref){compare(headRef:$head){behindBy baseTarget{oid}}}}}'
 # shellcheck disable=SC2016  # jq, not shell
 GH_MR_BEHIND_JQ='(if length == 1 then .[0] else error("\(length) JSON values") end)
-| (.data.repository.ref // error("no such base branch")) as $ref
-| ($ref.compare // error("GraphQL reply has no compare")) as $c
-| (if ($c.behindBy | type) == "number" and $c.behindBy >= 0 and ($c.behindBy | floor) == $c.behindBy
-   then ($c.behindBy | floor) else error("behindBy \($c.behindBy)") end) as $n
-| ($c.baseTarget.oid // "" | tostring) as $tip
-| (if ($tip | test("\\A[0-9a-f]{40}\\z")) then $tip else error("baseTarget.oid \($tip)") end)
-| "behind\t\($n)\t\(.)"'
+| (.data.repository.ref // error("no such base branch"))
+| (.compare // error("GraphQL reply has no compare"))
+| if (.behindBy | type) != "number" or .behindBy < 0 or (.behindBy | floor) != .behindBy
+  then error("behindBy \(.behindBy)")
+  elif (.baseTarget.oid // "" | tostring | test("\\A[0-9a-f]{40}\\z") | not)
+  then error("baseTarget.oid \(.baseTarget.oid)")
+  else "behind\t\(.behindBy)\t\(.baseTarget.oid)" end'
 
 mr_behind() {
     local base="$2" head="$3" rc=0
     _mv_url mr-behind "$1"
     [ -n "$base" ] || { echo "mr-behind: no base branch" >&2; exit 1; }
     [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { echo "mr-behind: not a commit SHA: $head" >&2; exit 1; }
-    bc_have_cli "$DEVAGENT_GH" || { echo "gh not on PATH" >&2; exit 1; }
-    bc_have_cli jq || { echo "jq not on PATH" >&2; exit 1; }
-    local tmp; tmp="$(mktemp -d)"
-    # shellcheck disable=SC2064  # expand $tmp now
-    trap "rm -rf '$tmp'" EXIT
+    _mv_setup
     GH_PROMPT_DISABLED=1 "$DEVAGENT_GH" api graphql --hostname "$MV_HOST" -f "query=$GH_MR_BEHIND_QUERY" \
         -f "owner=$MV_OWNER" -f "name=$MV_REPO" -f "ref=refs/heads/$base" -f "head=$head" \
-        </dev/null >"$tmp/gql" 2>"$tmp/err" || rc=$?
-    [ "$rc" -eq 0 ] || _mv_fail "$tmp/err" "$rc"
+        </dev/null >"$MV_TMP/gql" 2>"$MV_TMP/err" || rc=$?
+    [ "$rc" -eq 0 ] || _mv_fail "$MV_TMP/err" "$rc"
     # -s: plain jq prints nothing and exits 0 on an empty reply
-    jq -rs "$GH_MR_BEHIND_JQ" <"$tmp/gql" >"$tmp/line" 2>"$tmp/jqerr" || rc=$?
-    if [ "$rc" -ne 0 ]; then
-        echo "unrecognised record: $(grep -v '^[[:space:]]*$' "$tmp/jqerr" | tail -n 1 | tr -d '\r')" >&2
-        exit 5
-    fi
-    tr -d '\r' <"$tmp/line"
+    jq -rs "$GH_MR_BEHIND_JQ" <"$MV_TMP/gql" >"$MV_TMP/line" 2>"$MV_TMP/jqerr" || rc=$?
+    [ "$rc" -eq 0 ] || _mv_unrecognised
+    tr -d '\r' <"$MV_TMP/line"
 }
 
 verb="${1:-}"; shift || usage

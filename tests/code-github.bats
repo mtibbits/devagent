@@ -919,11 +919,11 @@ _mv_edit() {
 BH_HEAD=a1b2c3d4e5f60718293a4b5c6d7e8f9012345678
 BH_TIP=0f1e2d3c4b5a69788796a5b4c3d2e1f001234567
 
-# _bh <reply-file> [base]: run mr-behind on MV_URL against the reply.
+# _bh <reply-file> [base] [gh-rc] [gh-stderr]: run mr-behind on MV_URL against the reply.
 _bh() {
     rm -rf "$DEVAGENT_TMP/gql"
     _gql_stub
-    _gql_serve 1 "$1"
+    _gql_serve 1 "$1" "${@:3}"
     run --separate-stderr "$DEVAGENT_ROOT/scripts/code/github.sh" mr-behind "$MV_URL" "${2:-main}" "$BH_HEAD"
 }
 
@@ -974,10 +974,7 @@ _bh() {
 @test "#1077 mr-behind: a gh failure exits 1 with gh's last line, never 2" {
     local rc
     for rc in 1 2; do
-        rm -rf "$DEVAGENT_TMP/gql"
-        _gql_stub
-        _gql_serve 1 "$GQL_FIX/mr-behind-gql-0.json" "$rc" "gh: Could not resolve to a Repository"
-        run --separate-stderr "$DEVAGENT_ROOT/scripts/code/github.sh" mr-behind "$MV_URL" main "$BH_HEAD"
+        _bh "$GQL_FIX/mr-behind-gql-0.json" main "$rc" "gh: Could not resolve to a Repository"
         [ "$status" -eq 1 ]
         [ -z "$output" ]
         [ "${stderr_lines[-1]}" = "gh: Could not resolve to a Repository" ]

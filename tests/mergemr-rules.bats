@@ -606,15 +606,13 @@ EOF2
 BH_TIP=0f1e2d3c4b5a69788796a5b4c3d2e1f001234567
 BH_READ="could not read whether the PR is behind main"
 
-# _behind <n> [base]: the forge says the head lacks <n> commits of the base; _bh_text is
-# the stop it gives.
+# _behind <n>: the forge says the head lacks <n> commits of the base, whose tip is BH_TIP.
 _behind() { export STUB_BEHIND_OUT=$'behind\t'"$1"$'\t'"$BH_TIP"; }
-_bh_text() { printf '%s' "${2:-main} moved to ${BH_TIP:0:7}, which head ${PR_HEAD:0:7} does not contain (behind by $1); $R14_TODAY"; }
 
 @test "#1077 R14: a head behind the default branch stops, no merge-mr call" {
     _behind 1
     _run
-    _stop_is 14 "$(_bh_text 1)"
+    _stop_is 14 "$(_bh_text 1 "$BH_TIP")"
     [ ! -e "$MERGE_LOG" ]
     [ "$(cat "$STUB_DIR/mr-behind.args")" = "$URL main $PR_HEAD" ]
 }
@@ -624,7 +622,7 @@ _bh_text() { printf '%s' "${2:-main} moved to ${BH_TIP:0:7}, which head ${PR_HEA
     _view base=release/1.x
     _behind 12
     _run
-    _stop_is 14 "$(_bh_text 12 release/1.x)"
+    _stop_is 14 "$(_bh_text 12 "$BH_TIP" "$PR_HEAD" release/1.x)"
     [ "$(cat "$STUB_DIR/mr-behind.args")" = "$URL release/1.x $PR_HEAD" ]
 }
 
@@ -635,7 +633,7 @@ _bh_text() { printf '%s' "${2:-main} moved to ${BH_TIP:0:7}, which head ${PR_HEA
         echo "leg: $v" >&2
         _view "$v"
         _run
-        _stop_is 14 "$(_bh_text 1)"
+        _stop_is 14 "$(_bh_text 1 "$BH_TIP")"
         _unstuck
     done
     [ ! -e "$MERGE_LOG" ]
@@ -698,7 +696,7 @@ _bh_text() { printf '%s' "${2:-main} moved to ${BH_TIP:0:7}, which head ${PR_HEA
     _view checks="pending:ci" automerge=on
     _behind 1
     _run
-    _stop_is 14 "$(_bh_text 1)"
+    _stop_is 14 "$(_bh_text 1 "$BH_TIP")"
     [ "$(cat "$MERGE_LOG")" = "$(_argv "$URL" --disable-auto)" ]
 }
 

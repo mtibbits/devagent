@@ -402,7 +402,7 @@ load 'helpers/mergemr'
 _behind_remedy() {
     _behind_origin
     _run
-    _stop_is 14 "main moved to ${BASE_TIP:0:7}, which head ${PR_HEAD:0:7} does not contain (behind by 1); $R14_TODAY"
+    _stop_is 14 "$(_bh_text 1 "$BASE_TIP")"
     if [ "${1:-}" = no-merge ]; then
         git -C "$SOURCE_DIR" commit -q --allow-empty -m "a new head"
     else
@@ -428,7 +428,7 @@ _behind_remedy() {
 @test "#1077 remedy R14 behind: without the merge-forward the next run stops again" {
     _behind_remedy no-merge
     _run
-    _stop_is 14 "main moved to ${BASE_TIP:0:7}, which head ${BH2:0:7} does not contain (behind by 1); $R14_TODAY"
+    _stop_is 14 "$(_bh_text 1 "$BASE_TIP" "$BH2")"
     [ ! -e "$MERGE_LOG" ]
 }
 
@@ -526,7 +526,7 @@ _real_backend() {
 @test "#1077 real backend leg: behind by 2 stops, no gh pr merge" {
     _real_backend 2
     _run
-    _stop_is 14 "main moved to 0f1e2d3, which head ${PR_HEAD:0:7} does not contain (behind by 2); $R14_TODAY"
+    _stop_is 14 "$(_bh_text 2 0f1e2d3)"
     [ ! -e "$GH_STUB_PR_MERGE_LOG" ]
 }
 

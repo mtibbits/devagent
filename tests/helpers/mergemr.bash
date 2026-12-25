@@ -283,6 +283,12 @@ _r14_origin() {
     _view head="$PR_HEAD" mergeable=CONFLICTING mergestate=DIRTY
 }
 
+# _bh_text <n> <tip> [head] [base]: rule 14's behind stop (#1077).
+_bh_text() {
+    local head="${3:-$PR_HEAD}"
+    printf '%s' "${4:-main} moved to ${2:0:7}, which head ${head:0:7} does not contain (behind by $1); $R14_TODAY"
+}
+
 # _behind_origin (#1077): a bare origin whose main has one commit the PR head lacks and
 # that does not conflict (BASE_TIP). It holds the PR head too, and the stub's mr-behind
 # counts in it for whatever head it is handed, so a remedy that leaves the base's tip

@@ -6,9 +6,7 @@
 # run decides at once. Rule 14 (#1125) also makes one fetch of default_baseline's
 # branch, bounded by DEVAGENT_MERGEMR_FETCH_SECS, and runs a local `git merge-tree`
 # that writes loose objects into the issue tree, to name the conflicted paths. It also
-# stops a head that does not contain the default branch's current tip (#1077, one
-# mr-behind read, the last call before the merge): green checks on an older base say
-# nothing about the merge.
+# stops a head that lacks the default branch's current tip (#1077, one mr-behind read).
 # With `required_checks` set (#1097) it merges only when each of those checks is
 # `success` at that head (rules 15 and 16), and rules 8 and 12 report their states. On
 # a code backend that cannot report checks it stops instead (rule 20, CI NOT CHECKED),
