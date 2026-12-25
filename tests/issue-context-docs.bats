@@ -6,7 +6,7 @@
 # says what it does when the call fails. The command itself is tested in
 # tests/issue-context.bats.
 
-. "${BATS_TEST_DIRNAME}/lib/hermetic-env.bash"
+load 'lib/rounds-docs'   # _flat and _in
 
 ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
 CALL='bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-context.sh" <project> <Issue-N>'
@@ -35,23 +35,11 @@ FILES=(
 # The files that call the command. FILES less those with no lookup of their own:
 # agents/plan-improver.md gets the tree in its dispatch prompt, and
 # commands/draftmr.md leaves the lookup to its skill.
-CALLERS=(
-  docs/checking-dispatch-contract.md
-  docs/draft-dispatch-contract.md
-  skills/core-redmr/SKILL.md
-  skills/core-preship/SKILL.md
-  skills/core-improve/SKILL.md
-  commands/quality.md
-  commands/implement.md
-  commands/document.md
-  skills/core-document-actual-work/SKILL.md
-  commands/review.md
-  commands/redmr.md
-  commands/preship.md
-  commands/draft.md
-  commands/revise.md
-  skills/core-draft-mr/SKILL.md
-)
+CALLERS=()
+for f in "${FILES[@]}"; do
+  case "$f" in agents/plan-improver.md|commands/draftmr.md) ;; *) CALLERS+=("$f") ;; esac
+done
+unset f
 
 # _scan <root> <file>...: one `<file>:<line>: <pattern>` per hit, by line and by each
 # pair of adjacent lines joined by a space, since the text wraps. "file in the
@@ -85,22 +73,11 @@ for f in files:
 PY
 }
 
-_flat() { tr -s '[:space:]' ' '; }
-
 # _region <file> <start fixed string> <end fixed string>: the lines from the first
 # start match up to (not including) the next end match, flattened.
 _region() {
   awk -v s="$2" -v e="$3" '!on && index($0, s) { on = 1; print; next }
     on && index($0, e) { exit } on { print }' "$ROOT/$1" | _flat
-}
-
-# _holds <label> <text> <fixed string>...: the text holds every string.
-_holds() {
-  local label="$1" text="$2" s; shift 2
-  [ -n "$text" ] || { echo "$label: empty region" >&2; return 1; }
-  for s in "$@"; do
-    [[ "$text" == *"$s"* ]] || { echo "$label: missing: $s" >&2; return 1; }
-  done
 }
 
 @test "#751 no step text names source_dir or the state file as the place to read" {
@@ -110,11 +87,11 @@ _holds() {
 }
 
 @test "#751 the patterns catch the old lines and pass the diff placeholder" {
-  local d="$BATS_TEST_TMPDIR" i=0 l
+  local d="$BATS_TEST_TMPDIR" i=0 l hits old=()
   while IFS= read -r l; do
     i=$((i + 1))
     printf '%s\n' "$l" > "$d/old$i.md"
-    [ -n "$(_scan "$d" "old$i.md")" ] || { echo "not caught: $l" >&2; return 1; }
+    old+=("old$i.md")
   done <<'EOF'
    `baseline_sha` from `~/.claude/devagent/state/<project>.toml` and
    `source_dir` from config, then:
@@ -130,6 +107,10 @@ _holds() {
 7. Clear `pending_comments_file` from state after the plan is
 EOF
   [ "$i" -eq 12 ]
+  hits="$(_scan "$d" "${old[@]}")"
+  for l in "${old[@]}"; do
+    [[ "$hits" == *"$l:1: "* ]] || { echo "not caught: $(cat "$d/$l")" >&2; return 1; }
+  done
   # Wrapped between the two words: only the pair window sees it.
   printf '%s\n' "2. Verify branch step has completed (state" "   file's \`branch\` field is set)" > "$d/wrap.md"
   [ -n "$(_scan "$d" wrap.md)" ]
@@ -183,62 +164,62 @@ _bad_calls() {
 @test "#751 each dispatch contract and checker skill says what it does when the call fails" {
   local r
   r="$(_region docs/checking-dispatch-contract.md '3. **Package inputs as paths' '4. **Mandatory artifact header')"
-  _holds "checking contract, rung 3" "$r" "$CALL" "the issue's tree" 'exits non-zero' \
+  _in "checking contract, rung 3" "$r" "$CALL" "the issue's tree" 'exits non-zero' \
     '`baseline_sha=` is empty' 'dispatch nothing' 'stop the step'
   r="$(_region docs/draft-dispatch-contract.md '2. **Package intent to disk' '3. **Question-return protocol')"
-  _holds "draft contract, rule 2" "$r" "$CALL" "the issue's tree" '`pending_comments_file=`' \
+  _in "draft contract, rule 2" "$r" "$CALL" "the issue's tree" '`pending_comments_file=`' \
     'exits non-zero' 'do not dispatch'
   r="$(_region skills/core-redmr/SKILL.md '4. Get the code under attack' '5. **A re-check.**')"
-  _holds "core-redmr, item 4" "$r" "$CALL" 'git -C "<tree>"' '<baseline_sha>..HEAD' 'exits non-zero' \
+  _in "core-redmr, item 4" "$r" "$CALL" 'git -C "<tree>"' '<baseline_sha>..HEAD' 'exits non-zero' \
     '`baseline_sha=` is empty' 'halt and report'
   r="$(_region skills/core-preship/SKILL.md '4. Get the push content' '5. Write nothing')"
-  _holds "core-preship, item 4" "$r" "$CALL" 'git -C "<tree>"' '<baseline_sha>..<SHA>' 'exits non-zero' \
+  _in "core-preship, item 4" "$r" "$CALL" 'git -C "<tree>"' '<baseline_sha>..<SHA>' 'exits non-zero' \
     '`baseline_sha=` is empty' 'halt and report' '40-hex head the invoking session pinned'
   r="$(_region skills/core-improve/SKILL.md "5. Verify the plan's claims" '6. Write nothing')"
-  _holds "core-improve, item 5" "$r" "$CALL" '`tree=`' 'exits non-zero' 'halt and report'
+  _in "core-improve, item 5" "$r" "$CALL" '`tree=`' 'exits non-zero' 'halt and report'
 }
 
 @test "#751 quality's gate uses the call's values and never skips on a failure" {
   local r halt
   r="$(_region commands/quality.md '4. **Uncommitted changes' '5. Invoke the `simplify` skill')"
-  _holds "quality, item 4" "$r" 'redraft.sh" <project> <issue> --tree' "$CALL" \
+  _in "quality, item 4" "$r" 'redraft.sh" <project> <issue> --tree' "$CALL" \
     'rev-parse --abbrev-ref HEAD' 'git -C "<dir>" rev-list HEAD "^<baseline_sha>"' \
     'git -C "<dir>" status --porcelain' 'An empty `branch=` or `baseline_sha=` is a Stop' 'never a zero diff'
   [[ "$r" != *'2>/dev/null'* ]] || { echo "the gate hides git's error" >&2; return 1; }
   [[ "${r%%rev-list HEAD*}" == *'--tree'*'issue-context.sh'* ]] \
     || { echo "the calls must come in order, before rev-list" >&2; return 1; }
   halt="$(_region commands/quality.md '## Halt and ask if' '## Skipping policy')"
-  _holds "quality, halt list" "$halt" 'the issue has no recorded branch or baseline, or its tree is on another branch'
+  _in "quality, halt list" "$halt" 'the issue has no recorded branch or baseline, or its tree is on another branch'
 }
 
 @test "#751 implement and document halt on the call's failure" {
   local r na="A prerequisite whose producing step is absent from the issue's checklist is N/A, not a halt"
   r="$(_region commands/implement.md '2. Verify the branch step' '3. Verify `imPlan.md` has')"
-  _holds "implement, item 2" "$r" "$CALL" 'A non-zero exit is a Stop' 'with or without a branch row' \
+  _in "implement, item 2" "$r" "$CALL" 'A non-zero exit is a Stop' 'with or without a branch row' \
     'git -C "<tree>" rev-parse --abbrev-ref HEAD' 'UNLESS' "$na"
   r="$(_region commands/document.md '2. Verify the issue has a baseline' '3. **Oneshot verify beat')"
-  _holds "document, item 2" "$r" "$CALL" 'non-zero exit or an empty `baseline_sha=` line is a Stop' 'UNLESS' "$na"
+  _in "document, item 2" "$r" "$CALL" 'non-zero exit or an empty `baseline_sha=` line is a Stop' 'UNLESS' "$na"
   r="$(_region commands/document.md '## Halt and ask if' '- Stop: imPlan.md lacks')"
-  _holds "document, halt entry" "$r" "- Stop: item 2's call exits non-zero or prints no baseline" 'branch step (8) is present'
+  _in "document, halt entry" "$r" "- Stop: item 2's call exits non-zero or prints no baseline" 'branch step (8) is present'
   r="$(_region skills/core-document-actual-work/SKILL.md '1. The tree is `<dir>`' '2. A commit that matches no task')"
-  _holds "core-document, item 2" "$r" 'redraft.sh" <project> <issue> --tree' "$CALL" '`baseline_sha=` line'
+  _in "core-document, item 2" "$r" 'redraft.sh" <project> <issue> --tree' "$CALL" '`baseline_sha=` line'
 }
 
 @test "#751 review, redmr and preship stop when the call fails" {
   local f r
   for f in review redmr preship; do
     r="$(_region "commands/$f.md" '## Halt and ask if' '## Skipping policy')"
-    _holds "$f, halt list" "$r" 'issue-context.sh <project> <Issue-N>` exits non-zero'
-    [ "$f" = preship ] || _holds "$f, halt list" "$r" 'empty' '`baseline_sha=`'
+    _in "$f, halt list" "$r" 'issue-context.sh <project> <Issue-N>` exits non-zero'
+    [ "$f" = preship ] || _in "$f, halt list" "$r" 'empty' '`baseline_sha=`'
   done
   r="$(_region commands/review.md '2. Verify mr.md exists' '3. Resolve coding_standards')"
-  _holds "review, item 2" "$r" "$CALL" '`branch=`' '`baseline_sha=`' '`tree=`'
+  _in "review, item 2" "$r" "$CALL" '`branch=`' '`baseline_sha=`' '`tree=`'
 }
 
 @test "#751 draft reads and clears the issue's own comments" {
   local r
   r="$(_region commands/draft.md '3. **Check for pending review comments' '4. **Resolve the step-2 tier first**')"
-  _holds "draft, item 3" "$r" "$CALL" '`pending_comments_file=`'
+  _in "draft, item 3" "$r" "$CALL" '`pending_comments_file=`'
   r="$(_region commands/draft.md '7. Clear' '8. On completion')"
-  _holds "draft, item 7" "$r" 'redraft.sh" <project> <issue> --clear-comments' 'after the plan is written'
+  _in "draft, item 7" "$r" 'redraft.sh" <project> <issue> --clear-comments' 'after the plan is written'
 }

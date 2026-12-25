@@ -7,46 +7,11 @@ bats_require_minimum_version 1.5.0
 
 load 'lib/bats-helpers'
 load 'lib/hold-fixture'
+load 'lib/issue-context-fixture'
+load 'lib/printed-command'
 
-IC="$PLUGIN_ROOT/scripts/issue-context.sh"
 SHA7=7777777777777777777777777777777777777777
 SHA8=8888888888888888888888888888888888888888
-
-setup() {
-  setup_tmp_devagent_home
-  _toy
-  _ck x
-}
-teardown() { teardown_tmp_devagent_home; }
-
-# _ck <glyph|none>: Issue-7's checklist, one revision block whose `branch` row
-# carries that glyph; `none` leaves the row out.
-_ck() {
-  {
-    printf '%s\n' '# Issue-7 — Workflow checklist' '' '## Revision 1' '' '- [x]  0. pull' '- [x]  2. draft'
-    [ "$1" = none ] || printf -- '- [%s]  8. branch\n' "$1"
-    printf '%s\n' '- [ ]  9. implement' '' '## Log'
-  } > "$CK"
-}
-
-_git() { git -C "$1" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "${@:2}"; }
-
-# _repo <dir>: a git repo there with one commit, C1.
-_repo() {
-  mkdir -p "$1"
-  _git "$1" init -q
-  printf 'a\n' > "$1/f"; _git "$1" add f; _git "$1" commit -q -m one
-  C1="$(_git "$1" rev-parse HEAD)"
-}
-
-_ic() { run --separate-stderr "$IC" "$@"; }
-
-# _val <key>: that key's value in the last run's output.
-_val() { sed -n "s/^$1=//p" <<< "$output"; }
-
-# _ok: the last run exited 0 and said nothing on stderr.
-# shellcheck disable=SC2154  # $stderr is set by `run --separate-stderr`
-_ok() { [[ "$status" -eq 0 && -z "$stderr" ]] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }; }
 
 # _failed <rc>: the last run exited <rc> with nothing on stdout.
 # shellcheck disable=SC2154
@@ -192,10 +157,7 @@ _tbl() { _tset "context.Issue-7.$1" "\"$2\""; }
   _tset branch '"fix/7"'
   _ic toy Issue-7
   _failed 3
-  local fix
-  fix="$(sed -n 's/^  fix: \(bash .*\)$/\1/p' <<< "$stderr")"
-  [ -n "$fix" ]
-  run bash -c "$fix"
+  run run_printed "$stderr" 'bash .*rebaseline\.sh .*'
   [ "$status" -eq 0 ] || { echo "remedy: $output" >&2; return 1; }
   _ic toy Issue-7
   _ok

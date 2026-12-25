@@ -39,6 +39,8 @@ source "$PLUGIN_ROOT/scripts/lib/state.sh"
 source "$PLUGIN_ROOT/scripts/lib/active.sh"
 # shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/checklist.sh"
+# shellcheck source=/dev/null
+source "$PLUGIN_ROOT/scripts/lib/worktree.sh"
 
 _usage() {
   echo "usage: issue-context.sh <project> <Issue-N>" >&2
@@ -60,9 +62,8 @@ ck="$issue_dir/checklist.md"
 # below mutes its own state read and falls back to source_dir, so a state file that
 # cannot be read has to be refused here.
 _read() {
-  local rc=0
-  REPLY="$(state_issue_get "$project" "$issue" "$1")" || rc=$?
-  [ "$rc" -eq 0 ] || die "cannot read $1 of $issue from $(state_path "$project")"
+  REPLY="$(state_issue_get "$project" "$issue" "$1")" \
+    || die "cannot read $1 of $issue from $(state_path "$project")"
   REPLY="${REPLY//$'\r'/}"
   case "$REPLY" in null|'""') REPLY="" ;; esac
 }
@@ -81,9 +82,9 @@ if [ "$glyph" != x ]; then
 elif [ -z "$branch" ] || [ -z "$baseline_sha" ]; then
   missing="" fixes=""
   if [ -z "$branch" ]; then
-    on="$("${DEVAGENT_GIT:-git}" -C "$tree" symbolic-ref --quiet --short HEAD 2>/dev/null)" || on="(detached)"
+    on="$(worktree_head_branch "$tree" 2>/dev/null)" || on="(git cannot say)"
     missing="no branch"
-    fixes="  fix: set [context.$issue].branch in $(state_path "$project") to the issue's branch; the tree is on: $on"$'\n'
+    fixes="  fix: set [context.$issue].branch in $(state_path "$project") to the issue's branch; the tree is on: ${on:-(detached)}"$'\n'
   fi
   if [ -z "$baseline_sha" ]; then
     missing="${missing:+$missing and }no baseline_sha"
