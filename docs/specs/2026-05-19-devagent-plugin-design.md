@@ -2529,7 +2529,7 @@ After ship, the MR's CI status is reported, never waited for (#782):
   (120 s) after devagent first sees that head (`ci_seen_head`/`ci_seen_at`),
   after which it proceeds. A merged MR proceeds; a closed, unmerged one
   (#1086) marks row 19 `[!]` with `PR closed unmerged; …` in `STUCK` and
-  exits 1. A proceed still exits 1, nothing marked, when the local issue
+  exits 1 (a row already `[x]` stays as it is). A proceed still exits 1, nothing marked, when the local issue
   branch is not the head CI checked (the squash takes the local branch). With
   no `mr_url` there is no read and no gate.
 - **Block mode.** `ci_gate = "block"` gates every other post-ship step the

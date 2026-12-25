@@ -451,6 +451,36 @@ _ci_state() {
     done
 }
 
+@test "#1086 a closed MR is named even when the local branch is not its head" {
+    _ci_mta green
+    _ci_state CLOSED
+    ( cd "$SOURCE_DIR" && echo more >> a.txt \
+      && git -c user.email=t@example.com -c user.name=Test commit -qam "not pushed" )
+    run "$DEVAGENT_ROOT/scripts/mergetoall.sh" "$TEST_PROJECT" Issue-1
+    echo "$output"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"mergetoall: PR closed unmerged; "* ]]
+    [[ "$output" != *"is not the MR head"* ]]
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 19 '!' mergetoall
+}
+
+@test "#1086 a re-run on a closed MR leaves a done step 19 done" {
+    local tip
+    _ci_mta green
+    run "$DEVAGENT_ROOT/scripts/mergetoall.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 0 ]
+    tip="$(_all_prs_tip)"
+    _ci_state CLOSED
+    run "$DEVAGENT_ROOT/scripts/mergetoall.sh" "$TEST_PROJECT" Issue-1
+    echo "$output"
+    [ "$status" -eq 1 ]
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 19 x mergetoall
+    [ ! -e "$DEVDOC_DIR/Issue-1/STUCK" ]
+    [ "$(_all_prs_tip)" = "$tip" ]
+    [[ "$output" == *"PR closed unmerged; step 19 is already done"* ]]
+    [[ "$output" != *"nothing was merged into"* ]]
+}
+
 @test "#1086 a merged MR still proceeds and prints no CI line" {
     _ci_mta merged
     run "$DEVAGENT_ROOT/scripts/mergetoall.sh" "$TEST_PROJECT" Issue-1
@@ -626,6 +656,17 @@ _reads() { grep -c . "$GH_STUB_PR_CHECKS_LOG" 2>/dev/null || true; }
     [ ! -e "$GH_STUB_PR_CHECKS_LOG" ]
     run grep '^CI ' <<<"$output"
     [ "$status" -eq 1 ]
+}
+
+@test "#1086 a misspelled ci_gate stops a break at mergetoall with exit 1" {
+    _brk_window pending mergetoall
+    devagent_config_set "$HOME/.claude/devagent/config.toml" "project.$TEST_PROJECT.ci_gate" maybe
+    run "$DEVAGENT_ROOT/scripts/next.sh" "$TEST_PROJECT" --auto --chained
+    echo "$output"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"ci_gate must be report, block or off (got 'maybe')"* ]]
+    [[ "$output" != *"PHASE BREAK"* ]]
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 19 ' ' mergetoall
 }
 
 @test "#1086 a merged step 19 then a break at mergemr prints one CI line" {

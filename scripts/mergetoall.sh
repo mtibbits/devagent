@@ -100,6 +100,11 @@ if [ -n "$mr_url" ]; then
         # report but not here: its PR was rejected. Before the head comparison below, so
         # a stale branch does not hide the reason. mergemr rule 4 is step 20's own stop.
         if [ "$CI_RESULT" = closed ]; then
+            # A re-run after the squash: the merge stands, so the row keeps its [x].
+            if [ "$(checklist_step_state_by_name "$issue_dir/checklist.md" mergetoall || true)" = x ]; then
+                echo "mergetoall: PR closed unmerged; step 19 is already done, so this run merged and marked nothing" >&2
+                exit 1
+            fi
             closed_why="PR closed unmerged; nothing was merged into $all_prs. If you reopen it, run /devagent:unstuck and re-run this step. To close out an abandoned PR, run /devagent:unstuck, then mark this step [-] with /devagent:checklist-mark"
             echo "mergetoall: $closed_why" >&2
             bash "$DEVAGENT_ROOT/scripts/checklist-stuck.sh" --name mergetoall "$issue_dir" "$closed_why" || true
