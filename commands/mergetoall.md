@@ -60,10 +60,13 @@ fetches or prompts, prints one `CI …:` line, and acts on it:
   CHECKED`), or the local code backend (`CI not applicable: local code
   backend`, #1016; the backend is not called): merges as before. A configured backend whose script is missing
   reads `CI UNKNOWN` and holds.
-- **Pending or unknown** (`CI PENDING`, `CI UNKNOWN`): exits 1 with
-  `mergetoall: not merging until CI is green; nothing was marked`. Row 19
-  stays `[ ]`; run `/devagent:next` again once CI has finished. Do not
-  poll for it.
+- **Pending or unknown** (`CI PENDING`, `CI UNKNOWN`): exits `ci-hold` (17)
+  with `mergetoall: not merging until CI is green; nothing was marked`, also
+  from a `/devagent:next` that dispatched it (#1086; the exit table is in
+  `commands/pull.md`). Row 19 stays `[ ]`; run `/devagent:next` again once CI
+  has finished. Do not poll for it. If `CI UNKNOWN` comes back on later runs,
+  waiting may not clear it: tell the operator its reason. Red CI, a closed MR,
+  a branch that is not the MR head and a failed merge exit 1.
 - **No checks** (`CI NONE`): holds the same way for 120 s after devagent
   first sees a new head commit (checks may not have registered yet), then
   merges.
@@ -75,6 +78,14 @@ fetches or prompts, prints one `CI …:` line, and acts on it:
     forge.
 
   Either way, then run `/devagent:unstuck` and `/devagent:next`.
+- **Merged MR**: prints no CI line and merges as before.
+- **Closed, unmerged MR**: prints no CI line, merges nothing, marks row 19
+  `[!]`, writes `STUCK` with `PR closed unmerged; …` and exits 1 (#1086). If
+  you reopen the PR, run `/devagent:unstuck` and re-run this step. To close
+  out an abandoned PR, run `/devagent:unstuck`, then mark the step `[-]` with
+  `/devagent:checklist-mark`; mergemr stops on the same closed PR, so its row
+  needs the same. When row 19 is already `[x]`, a re-run exits 1 and marks
+  nothing: the earlier merge stands.
 - **Local branch is not the MR head** (a commit not pushed yet, or a
   branch behind a push made elsewhere): exits 1 with `mergetoall: local
   <branch> (<sha7>) is not the MR head CI checked (<sha7>)`, nothing
@@ -85,7 +96,7 @@ fetches or prompts, prints one `CI …:` line, and acts on it:
 `DA_YES=1` does not bypass this: the CI check runs before the permission
 gate. The only way past a red or pending CI is the reviewed de-scope
 `ci_gate = "off"` (per project, or under `[defaults]`), which skips the
-read entirely.
+read entirely. For a closed MR, use the two remedies above instead.
 
 ## If the permission gate prompts
 

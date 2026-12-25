@@ -265,17 +265,40 @@ Release is a tracker action by a trusted approver. Wait for the operator." ]
   done
 }
 
-# #1098: callers read 14-16 through trust_exit_code; no script writes the number.
-_writes_14_16() { grep -rEn '\b(exit|return) +1[456]\b' "$@"; }
+# #1098: callers read a code through trust_exit_code; no script writes the number.
+# _writes_code <pattern> <dir>: a literal exit or return of a code matching <pattern>.
+_writes_code() { grep -rEn "\b(exit|return) +($1)\b" "$2"; }
 
-@test "registry: no script writes 14, 15 or 16 (#1098)" {
-  local tmp
+@test "registry: no script writes 14, 15, 16 (#1098) or the ci-hold code (#1086)" {
+  # shellcheck source=/dev/null
+  source "$REFUSALS"
+  local tmp codes
+  codes="1[456]|$(trust_exit_code ci-hold)"
   tmp="$(mktemp -d)"
   # positive control: the pattern matches a planted literal.
   printf 'exit 15\n' > "$tmp/planted.sh"
-  run _writes_14_16 "$tmp"
+  run _writes_code "$codes" "$tmp"
   [ "$status" -eq 0 ]
   rm -rf "$tmp"
-  run _writes_14_16 "$PLUGIN_ROOT/scripts"
+  run _writes_code "$codes" "$PLUGIN_ROOT/scripts"
   [ "$status" -eq 1 ] || { echo "$output" >&2; false; }
+}
+
+# #1086: a CI hold at step 19 is a row of its own. Not a trust refusal:
+# mergetoall.sh emits it, and next.sh passes it on.
+@test "registry: ci-hold is a row with a consumer action (#1086)" {
+  # shellcheck source=/dev/null
+  source "$REFUSALS"
+  local code line want
+  code="$(trust_exit_code ci-hold)"
+  [[ "$code" =~ ^[0-9]+$ ]]
+  [ "$code" -ne 1 ]
+  # 2 and 78 mean "no such verb" for a backend.
+  [ "$code" -ne 2 ]
+  [ "$code" -ne 78 ]
+  trust_exit_table | _exit_rows | grep -Eq "^${code}[|]ci-hold[|][^|]+[|]#1086\$" || { echo "row ci-hold" >&2; false; }
+  line="$(_action "$code")"
+  for want in 'retry later' 'do not skip the ticket' '/devagent:mergetoall' 'never from pull'; do
+    [[ "$line" == *"$want"* ]] || { echo "missing: $want" >&2; return 1; }
+  done
 }

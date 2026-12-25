@@ -1195,12 +1195,14 @@ active issue" is refused too. `pull`, `resume` and `switch` skip this check,
 because they displace nothing there, so each still moves the project on to
 another issue. The
 registry is `scripts/lib/refusals.sh`; `commands/pull.md` carries the table and
-each code's consumer action. Two rows are emitted with no trust policy and no
-quarantine marker: `operator-question`, and `leak-held` (#966), the leak gate's
+each code's consumer action. Three rows are emitted with no trust policy and no
+quarantine marker: `operator-question`; `ci-hold` (#1086), step 19 held on the
+MR's CI (§7.2), emitted by `mergetoall.sh` and passed on by `next.sh`, never by
+pull; and `leak-held` (#966), the leak gate's
 hold (§9.1), emitted by `post-gate.sh`, `post-comment`, `edit-body` (#967),
 `post.sh` (#927, which exits it for a `post-unconfirmed` hold too) and `capture/file.sh` (#968)
 and never by pull.
-`leak-held` is not a trust refusal. Rows 14-16 (#1098) are not trust refusals
+`leak-held` and `ci-hold` are not trust refusals. Rows 14-16 (#1098) are not trust refusals
 either: `issue-not-found`, `issue-ambiguous` and `issue-not-token` are the
 bare issue number's exits (§6.1), emitted by `scripts/lib/issue-resolve.sh`
 with or without a trust policy. Each row took the next free code when it
@@ -2118,7 +2120,7 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 | 16 | `/devagent:redmr` | skill | `core-redmr` using `templates/redteam_mr.md`; also carries the always-run **spec-touch question** (#435) — a diff that adds/renames/removes a config key, command, hook, or top-level directory with no matching spec change is flagged `[MAJOR]`; review and redmr run as one wave (#669, `review-wave.sh next`): redmr's joint pass fixes both steps' reports in one commit with one suite run and stamp, and a committed pass always gets a forced re-check; a `[BLOCKING]` finding, or a red final suite run, starts the fix-and-recheck loop (#930, operator ruling of 2026-11-08, re-scoped 2026-12-11; `docs/fix-recheck-rounds.md`): fixes are new signed-off commits and a fresh red-teamer re-checks the fix range, three rounds plus grants (§5.2); MAJOR does not trip; the operator is asked at the cap, on no change, on an AC, scope or approach finding, or on a finding tagged `[UNCLASSIFIED]` (§7.6) |
 | 17 | `/devagent:preship` | skill | `core-preship` — fresh-context AC/findings/push-preview verification + the **spec-touch verification** (#435; adds/renames/removes of a spec-relevant surface must carry a spec change or FAIL); ordering enforced by next.sh dispatch AND a ship.sh hard gate on non-terminal preship (absent step ⇒ no gate) (#149); main-session preflight (#1122): `preship-evidence.sh --attestable-exit` stops pre-dispatch; `claims-check.sh` reports stale `mr.md` claims for correction; never passes; rule 1a (#1097): the verifier runs `preship-deferred.sh`, quotes its `self-certification warning:` line (it fails nothing), and verifies a criterion a required check meets at the merged head by its static half, recorded as `deferred to CI at merge: <check>`; a hand Git Bash transcript stands in only where `issue.md` says the job cannot exercise the behaviour or the backend has no `mr-checks`; `commands/preship.md` packages `imPlan.md` only for a project with `required_checks`; #1240: `preship-preflight.sh supersede` moves an older `preship.md` into `analysis/` before dispatch (the prior report is kept), and `preship-verified-head.sh verdict` records the run's verdict with the head, baseline, tree, inputs, model and report hash it read (`verdict --unknown` after a lint double reject), in a report grammar `scripts/lib/preship-report.sh` parses: numbered `## <n>.` headings, `### ` entries for each criterion and finding ending in `tests: <path>::<name>; …` (a criterion shown only by named suite tests) or `fix files: <path>, …` (a blocking finding's fix and named files), and `Pinned head:`/`Tree at end:` above `Verdict:`; a missing evidence line fails nothing, it only makes that item ineligible to carry; #1241: with `[project.<name>.preship] delta = true`, `preship-preflight.sh mode` decides after `supersede` whether this run verifies the pinned head by its delta from `verified_head` (the new code reviewed, the items the change leaves untouched carried from the last passing report) or in full, and `preship-preflight.sh delta-check` judges a delta run's report before `verdict`: a carry it cannot confirm moves the report into `analysis/rejected/`, and the verifier is dispatched once more in full (§7.5, **Delta mode**); #1062: `record` refuses unless this run left a `preship.md` that ends with a PASS verdict |
 | 18 | `/devagent:ship` | script | `ship.sh` — honors `permissions.push_mr` and `ship_as_draft`; triggers `on_ship`; if `fork_first=true`, fork first then reference upstream. On the local code backend (#1016) it pushes nothing, asks no `push_mr`, prints its plan at every ship and writes a local MR record (§9.2); any other backend pushes from the issue's tree (`worktree_path`, else `source_dir`, the #148 gate's tree), so client-side hooks see the branch (#1251). Each stacked-parent read, each push (its pre-push hook included) and `create-mr` is bounded: `DEVAGENT_SHIP_READ_SECS` (20 s), `DEVAGENT_SHIP_PUSH_SECS` (420 s), `DEVAGENT_SHIP_CREATE_SECS` (120 s); without `timeout(1)` ship refuses; Ctrl-C takes effect when the running call returns, exit 130, after a PR that was opened is recorded (#1064) |
-| 19 | `/devagent:mergetoall` | script | **OPTIONAL, off by default** — ships `[-]` in every plugin checklist template that carries the row (and revision blocks); a devdoc override template is the author's responsibility. Flipped to `[ ]` at scaffold when the project configures `all_prs_branch` (`checklist_filter_mergetoall` in checklist_init / revision_block_text / retier). `mergetoall.sh` — honors `permissions.merge_to_all_prs` only (#885 retired the `merge_mr` fallback; `doctor` warns on `merge_mr` without it); squash-on-merge; keeps its unconfigured/zero-diff runtime auto-skip as backstop; requires green CI (§7.2); the opt-in `all_prs_auto_push` push is bounded by `DEVAGENT_MERGETOALL_PUSH_SECS` (420 s), a timeout or a missing `timeout(1)` counts as a failed push, and Ctrl-C during it finishes the step and exits 130 (#1064) |
+| 19 | `/devagent:mergetoall` | script | **OPTIONAL, off by default** — ships `[-]` in every plugin checklist template that carries the row (and revision blocks); a devdoc override template is the author's responsibility. Flipped to `[ ]` at scaffold when the project configures `all_prs_branch` (`checklist_filter_mergetoall` in checklist_init / revision_block_text / retier). `mergetoall.sh` — honors `permissions.merge_to_all_prs` only (#885 retired the `merge_mr` fallback; `doctor` warns on `merge_mr` without it); squash-on-merge; keeps its unconfigured/zero-diff runtime auto-skip as backstop; requires green CI and stops on a closed, unmerged MR (§7.2); the opt-in `all_prs_auto_push` push is bounded by `DEVAGENT_MERGETOALL_PUSH_SECS` (420 s), a timeout or a missing `timeout(1)` counts as a failed push, and Ctrl-C during it finishes the step and exits 130 (#1064) |
 | 20 | `/devagent:mergemr` | script | `mergemr.sh` (#885) — reads the PR ship recorded (`mr_url`) and decides at once, never polling; merges only when `permissions.merge_mr = true` and only at the head the last passing preship recorded as `verified_head` (a head `preship-verified-head.sh forward` re-recorded, #1125, only on green CI); a head that lacks the default branch's current tip stops at rule 14 (#1077), as a conflict does; otherwise marks `[?]` until the PR is merged elsewhere (`/devagent:next` re-checks on its next run); a stop is `[!]` + `STUCK` (`mergemr rule <N>: …`); `[-]` when ship was skipped; with `required_checks` set (#1097) it merges only when each is `success` at that head (rule 15 stops on one that ended otherwise or is not reported after the grace; a passing preship clears it), stops `[!]` `CI NOT CHECKED` where the code backend cannot report checks (rule 20) and on an unacknowledged self-certifying diff (rule 21, `.devagent-selfcert-ack`, operator only), both whatever `merge_mr` says save that rule 21 only reports on rule 8's `[?]` line under `merge_mr = false`; rule 12 turns forge auto-merge off while a required check is not `success` or a self-certifying diff is unacknowledged |
 | 21 | `/devagent:updatewbs` | skill | alias to `/devagent:wbs update` |
 | 22 | `/devagent:impact` | skill | `core-impact` — quantify and record |
@@ -2539,28 +2541,34 @@ After ship, the MR's CI status is reported, never waited for (#782):
   none, and so does a `--through` target that is already complete. Each
   change of `<result> <sha7>` also writes one `ci:` log line. The cost is one
   read (measured 0.7-2.75 s) per `next` from ship until cleanup, including
-  after merge. The iteration that dispatches step 20 (mergemr) prints no
-  `next` CI line: mergemr reads the PR itself and prints its own (#885).
+  after merge. The iteration that dispatches step 19 (mergetoall) or
+  20 (mergemr) prints no `next` CI line: each reads the PR itself and prints
+  its own (#782, #885). A phase break before either dispatches nothing, so
+  `next` reads and prints the line there (#1086); it only reports, even under
+  `block`, and under `off` it reads and prints nothing.
 - **Report mode never halts.** With the default `ci_gate = "report"` the
   line changes no row, no exit status and no dispatch. `CI PENDING` and `CI
   UNKNOWN` are information for the operator, never an instruction to re-run
   anything.
 - **`mergetoall` requires green.** Step 19 reads after its auto-skips and
   before its fetch and permission prompt: red marks row 19 `[!]` with the
-  `CI FAILED:` line in `STUCK`; pending or unknown exits 1 with nothing
-  marked; `none` holds for `DEVAGENT_CI_GRACE_SECS` (120 s) after devagent
-  first sees that head (`ci_seen_head`/`ci_seen_at`), then proceeds. A
-  proceed still exits 1, nothing marked, when the local issue branch is not
-  the head CI checked (the squash takes the local branch). With no
-  `mr_url` there is no read and no gate. When `next` dispatches step 19 the
-  read is mergetoall's own, so the invocation still prints one line.
-- **Block mode.** `ci_gate = "block"` gates every post-ship step the same
-  way: red marks the step about to run `[!]` (exit 1, the STUCK path);
+  `CI FAILED:` line in `STUCK`; pending or unknown exits `ci-hold` (§3.8,
+  #1086) with nothing marked, and so does `none` for `DEVAGENT_CI_GRACE_SECS`
+  (120 s) after devagent first sees that head (`ci_seen_head`/`ci_seen_at`),
+  after which it proceeds. A merged MR proceeds; a closed, unmerged one
+  (#1086) marks row 19 `[!]` with `PR closed unmerged; …` in `STUCK` and
+  exits 1 (a row already `[x]` stays as it is). A proceed still exits 1, nothing marked, when the local issue
+  branch is not the head CI checked (the squash takes the local branch). With
+  no `mr_url` there is no read and no gate.
+- **Block mode.** `ci_gate = "block"` gates every other post-ship step the
+  same way: red marks the step about to run `[!]` (exit 1, the STUCK path);
   pending, unknown or `none` inside the grace prints `CI gate: holding step
   <N> (<name>) until CI finishes; nothing was marked` and a Resume line, and
-  exits 0 with no `CHAIN:`. Step 20 (mergemr) is not held: it applies the CI
-  verdict itself (§6.3 row 20, `commands/mergemr.md` rules 15-17; with
-  `required_checks`, #1097, also rules 20 and 21).
+  exits 0 with no `CHAIN:`. `next` holds neither step 19 (mergetoall)
+  nor step 20 (mergemr): each applies the CI verdict itself. Step 19's hold
+  exits `ci-hold`, not 0 (the bullet above); for step 20 see §6.3 row 20 and
+  `commands/mergemr.md` rules 15-17 (with `required_checks`, #1097, also rules
+  20 and 21).
 - **`ci_gate`** is `report`, `block` or `off` (`[project.<name>] ci_gate`,
   else `[defaults] ci_gate`); any other value stops `next` at its first
   in-window read. `off` makes no read at all and is the reviewed de-scope
@@ -2590,11 +2598,12 @@ via the operator typing `/devagent:next` between steps.
 
 A worker reads `ci_gate = "block"` (§7.2) from the checklist, not from
 the text: a `[!]` row plus a `STUCK` file whose reason starts `CI FAILED:`
-means red, and a human is needed. An unchanged row with no `STUCK` file
-means held; retry on the worker's own schedule. The hold has two shapes:
-at step 19 it is `mergetoall`'s exit 1 with row 19 still `[ ]`, which ends
-the chain and makes `next` exit non-zero; at steps 21-24 it is an exit-0
-`CI gate: holding step …` line. The `CI …:` prefix says the same.
+means red, and a human is needed; at step 19 so does a reason that starts
+`PR closed unmerged` (#1086), under any `ci_gate` but `off`. An unchanged row
+with no `STUCK` file means held; retry on the worker's own schedule. The hold has two shapes:
+at step 19 it is `mergetoall`'s `ci-hold` exit (§3.8) with row 19 still
+`[ ]`, which ends the chain and which `next` passes on; at steps 21-24 it is
+an exit-0 `CI gate: holding step …` line. The `CI …:` prefix says the same.
 Step 20 waiting for a merge is a `[?]` mergemr row with no `STUCK` file
 and next's `WAITING` line: retry on the worker's own schedule; a `[!]`
 mergemr row with `STUCK` reason `mergemr rule <N>: …` needs a human.

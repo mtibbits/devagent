@@ -778,6 +778,52 @@ _ci_count() { grep -c '^CI ' <<<"$output" || true; }
   [[ "$output" == *"CI PENDING: "*$'\n'"PHASE BREAK before step 20 (updatewbs)"* ]]
 }
 
+# --- #1086: step 19 dispatched by next with an MR recorded --------------------
+# _ci_at19 <fixture>: _ci_window with all_prs_branch configured, a branch recorded and
+# row 19 pending, so next dispatches mergetoall. Every leg below stops before git.
+_ci_at19() {
+  _ci_window "$1"
+  devagent_config_set "$DA_HOME/config.toml" project.volk.all_prs_branch dev/all-prs
+  printf 'branch = "fix/676-x"\n' >> "$DA_HOME/state/volk.toml"
+  mark_step "$DEVDOC/Issue-676/checklist.md" 19 ' '
+}
+
+@test "#1086 next dispatching step 19 into pending CI exits ci-hold and marks nothing" {
+  _ci_at19 pending
+  local before; before="$(_ci_rows)"
+  run "$PLUGIN_ROOT/scripts/next.sh" volk --auto
+  echo "$status: $output"
+  [ "$status" -ne 1 ]
+  [ "$status" -eq "$( . "$PLUGIN_ROOT/scripts/lib/refusals.sh"; trust_exit_code ci-hold )" ]
+  [ "$(_ci_rows)" = "$before" ]
+  [ ! -e "$DEVDOC/Issue-676/STUCK" ]
+  [ "$(_ci_count)" -eq 1 ]
+  grep -q '^CI PENDING: ' <<<"$output"
+  [[ "$output" != *"CHAIN:"* ]]
+}
+
+@test "#1086 next dispatching step 19 into red CI marks it [!] and exits 1" {
+  _ci_at19 red
+  run "$PLUGIN_ROOT/scripts/next.sh" volk --auto
+  echo "$status: $output"
+  [ "$status" -eq 1 ]
+  grep -qxF -- '- [!] 19. mergetoall' "$DEVDOC/Issue-676/checklist.md"
+  grep -q '^Reason: *CI FAILED: ' "$DEVDOC/Issue-676/STUCK"
+  [ "$(_ci_count)" -eq 1 ]
+}
+
+@test "#1086 an auto-skipped step 19 leaves the CI read to the next step" {
+  _ci_at19 pending
+  devagent_config_unset "$DA_HOME/config.toml" project.volk.all_prs_branch
+  # Plain next: under --auto the built-in break before updatewbs would stop first.
+  run "$PLUGIN_ROOT/scripts/next.sh" volk
+  echo "$output"
+  [ "$status" -eq 0 ]
+  grep -qxF -- '- [-] 19. mergetoall' "$DEVDOC/Issue-676/checklist.md"
+  [ "$(_ci_count)" -eq 1 ]
+  [[ "$output" == *"step 19 (mergetoall), script-backed"*$'\n'"CI PENDING: "*"→ Run /devagent:updatewbs volk Issue-676"* ]]
+}
+
 # --- #885: the merge step (mergemr) in the chain ---------------------------------
 # mergemr.sh runs for real over a stub code backend (DEVAGENT_CODE_BACKEND_DIR):
 # mr-view serves $MM_VIEW, mr-checks (next.sh's own #782 read) its check lines,
@@ -930,6 +976,23 @@ _mm_two_revisions() {
   grep -qE '^mr_url = "https://github.com/acme/volk/pull/9"' "$DA_HOME/state/volk.toml"
   [ "$(_mm_calls mr-checks)" -eq 0 ]
   [ ! -e "$MM_MERGES" ]
+}
+
+@test "#1086 a break at mergemr after an auto-skipped step 19 prints one CI line" {
+  _mm_window
+  _mm_cfg project.volk.phase_breaks mergemr
+  # A recorded branch, or mergetoall dies before its unconfigured auto-skip.
+  printf 'branch = "fix/676-x"\n' >> "$DA_HOME/state/volk.toml"
+  _mm_mark 19 ' '
+  run "$PLUGIN_ROOT/scripts/next.sh" volk --auto
+  echo "$output"
+  [ "$status" -eq 0 ]
+  _mm_row - 19 mergetoall
+  _mm_row ' ' 20 mergemr
+  [ "$(_ci_count)" -eq 1 ]
+  [[ "$output" == *"CI PASSED: "*$'\n'"PHASE BREAK before step 20 (mergemr)"* ]]
+  [ "$(_mm_calls mr-checks)" -eq 1 ]
+  [ "$(_mm_calls mr-view)" -eq 0 ]
 }
 
 @test "#885 mergemr [?] stops --auto with exit 0 and the WAITING line" {

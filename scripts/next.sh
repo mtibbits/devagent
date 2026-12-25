@@ -526,13 +526,14 @@ quarantine_guard "next" "$project" "$issue_arg"
     # step is past ship's row, and an mr_url is recorded. One bounded read per
     # invocation (ci_done), printed before any PHASE BREAK. Report mode (default)
     # never marks, halts or changes the exit status; `ci_gate = "block"` marks a red
-    # step [!] and holds a pending/unknown one (exit 0, no dispatch). On the
-    # iteration that dispatches mergetoall the read is ITS (it gates on green), so
-    # this one is skipped (D1). Nothing here waits for CI. mergemr (#885) reads and
-    # prints CI itself and must write its own [?], so it skips this read and the
-    # block gate alike (ci_now stays 0).
-    local ci_now=0
-    if (( ci_done == 0 )) && [[ "$name" != mergetoall && "$name" != mergemr ]]; then
+    # step [!] and holds a pending/unknown one (exit 0, no dispatch). Nothing here
+    # waits for CI. mergetoall (D1) and mergemr (#885) read CI and apply their own
+    # verdict, so the block gate never judges them, and the read here is made for
+    # them only at a phase break, which dispatches neither (#1086).
+    local ci_now=0 breaking=0 reads_ci=0
+    if (( chained == 1 )) && phase_break_at "$breaks" "$name" "$checklist"; then breaking=1; fi
+    if [[ "$name" == mergetoall || "$name" == mergemr ]]; then reads_ci=1; fi
+    if (( ci_done == 0 )) && (( reads_ci == 0 || breaking == 1 )); then
       local _ship_st _ship_row _mr_url
       _ship_st="$(checklist_step_state_by_name "$checklist" ship 2>/dev/null || true)"
       if [[ "$_ship_st" == x ]]; then
@@ -553,7 +554,7 @@ quarantine_guard "next" "$project" "$issue_arg"
         fi
       fi
     fi
-    if (( ci_now == 1 )) && [[ "$CI_GATE" == block ]]; then
+    if (( ci_now == 1 && reads_ci == 0 )) && [[ "$CI_GATE" == block ]]; then
       ci_verdict
       if [[ "$CI_VERDICT" == red ]]; then
         # checklist-stuck marks the CURRENT step, which here is the one about to run.
@@ -568,7 +569,7 @@ quarantine_guard "next" "$project" "$issue_arg"
       fi
     fi
 
-    if (( chained == 1 )) && phase_break_at "$breaks" "$name" "$checklist"; then
+    if (( breaking == 1 )); then
       echo "PHASE BREAK before step $cur ($name): the chain stops so the next phase starts in a fresh session; state is on disk."
       echo "  Resume: run /clear, then /devagent:next $scope$resume_flags"
       echo "  (or /devagent:next $scope$resume_flags --no-breaks to keep going in this session)"

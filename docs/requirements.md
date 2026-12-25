@@ -458,7 +458,9 @@ tracker.
   project's local all-PRs branch. When an MR is recorded and the project's
   CI gate is not off, it proceeds only on green CI, or on no checks after a
   grace period, and only when the local branch is the head CI checked; red
-  CI marks it stuck with the failing line. Its optional push of that branch
+  CI marks it stuck with the failing line, and so does an MR that was closed
+  unmerged, with the reason. While CI is unfinished or unreadable it marks
+  nothing and exits with a code of its own. Its optional push of that branch
   has a time limit, and an expired push counts as a failed one: a warning.
   It does not close the PR. {refines: SR-1}
 - FR-44: The mergemr step merges the PR only when the project's merge gate
@@ -1202,7 +1204,8 @@ Partly delivered. A requirement here that is not built yet starts with
 - EI-19: Session pins: devagent reads a per-session active-project pin and
   active-issue pin that take precedence over the shared pointer.
 - EI-20: Refusal exit codes: devagent's trust, quarantine and leak-gate
-  refusals use stable exit codes that a polling caller keys on.
+  refusals use stable exit codes that a polling caller keys on. A step held on
+  the MR's CI has a code in the same table.
 - EI-21: Issue-body workflow flags and labels: devagent reads the tier,
   research, spike and model-steering keys from an issue body's
   `## Workflow flags` block, and model steering from the issue's labels.
