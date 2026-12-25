@@ -46,7 +46,8 @@ QUARANTINE_PROVENANCE_DETAIL=""
 # guards (tracker read in scope): pull and quarantine_guard callers; the rest
 # are marker-only (#714 operator answer, round 2). A new guarded script is
 # also classified in tests/quarantine-guard.bats's two #1047 censuses (the
-# want/argv tables; the id-taking table and its _refusal).
+# want/argv tables; the id-taking table and its _refusal) and in
+# tests/quarantine-leftover.bats's #1277 census (WANT and ARGV).
 # shellcheck disable=SC2034  # read by tests/quarantine-entry.bats
 QUARANTINE_GUARD_POINTS=(
   pull next park resume switch stuck unstuck revise branch commit ship
@@ -505,36 +506,55 @@ _quarantine_case_alias() {
   QCA_ID="$QK_FOLD_ID" QCA_DIR="$cdir"
 }
 
-# _quarantine_resolve <project> [<issue-arg>] [scan]: SETTER-GLOBAL QG_ISSUE
+# _quarantine_leftover <project>: SETTER-GLOBAL QG_DIR QG_FROM — the directory
+# a bare script acts on when no arg, pin or slot names an issue: the state's
+# issue_dir, which cleanup leaves behind (issue_context_dir, #240). Taken as it
+# stands, never rebuilt from an id. QG_ISSUE stays empty: revise acts on it,
+# and an unmarked run must stay as it was (#1277). 1 when there is none.
+_quarantine_leftover() {
+  local dir
+  dir="$(issue_context_dir "$1" 2>/dev/null || true)"
+  [ -n "$dir" ] || return 1
+  QG_DIR="${dir%/}" QG_FROM=issue_dir
+}
+
+# _quarantine_resolve <project> [<issue-arg>] [scan|slot]: SETTER-GLOBAL QG_ISSUE
 # QG_DIR QG_FROM — the issue a caller's resolver will act on, found without
 # dying: the shared walk (active_resolve_issue_try, #1047) over <issue-arg>, a
 # DEVAGENT_ACTIVE_ISSUE pin and the state's active_issue; the devdoc scan only
 # when the third argument is the word `scan` (the caller acts on a scan pick).
-# QG_FROM is the tier that resolved (arg|env|state|scan). An unmapped id is
+# QG_FROM is the tier that resolved (arg|env|state|scan|issue_dir). An unmapped id is
 # the issue checked like a mapped one; whether it is mapped decides only
-# whether the tracker is read (_quarantine_decide). Returns 1, silently, when
-# nothing resolves or the arg or pin is not a valid id (the caller's own error
-# path then runs). The resolver's own globals stay local to this function.
+# whether the tracker is read (_quarantine_decide). When every tier is empty (a
+# scan that picked nothing included) the leftover issue_dir is what a bare
+# script acts on, so it is taken instead (_quarantine_leftover, #1277), unless
+# the third argument is the word `slot`. Returns 1, silently, when nothing
+# resolves or the arg or pin is not a valid id (the caller's own error path
+# then runs). The resolver's own globals stay local to this function.
 _quarantine_resolve() {
   local project="${1:-}" walk=noscan
-  # shellcheck disable=SC2034  # ERR is written by the resolver, kept local here
   local ACTIVE_RESOLVED_ISSUE ACTIVE_ISSUE_RESOLVED_FROM ACTIVE_ISSUE_RESOLVE_ERR
   QG_ISSUE="" QG_DIR="" QG_FROM=""
   [ -n "$project" ] || return 1
   if [ "${3:-}" = scan ]; then walk=""; fi
-  active_resolve_issue_try "$project" "${2:-}" "$walk" || return 1
+  if ! active_resolve_issue_try "$project" "${2:-}" "$walk"; then
+    # ERR set: an invalid arg or pin, not an empty walk
+    if [ -n "$ACTIVE_ISSUE_RESOLVE_ERR" ] || [ "${3:-}" = slot ]; then return 1; fi
+    _quarantine_leftover "$project"
+    return
+  fi
   QG_DIR="$(issue_dir_for "$project" "$ACTIVE_RESOLVED_ISSUE" 2>/dev/null)" || { QG_DIR=""; return 1; }
   QG_ISSUE="$ACTIVE_RESOLVED_ISSUE" QG_FROM="$ACTIVE_ISSUE_RESOLVED_FROM"
 }
 
-# _quarantine_marker_refuse <dir> <project> <id>: the marker-only check —
+# _quarantine_marker_refuse <dir> <project> [<id>]: the marker-only check —
 # exit 11 when <dir> is marked, with no network whatever the trust scope.
 # The key is the issue's (as every guard prints it), or the marker's own when
-# no project is known.
+# no project is known. An absent or empty <id> is <dir>'s own name (#1277).
 _quarantine_marker_refuse() {
   quarantine_marked "$1" || return 0
   if [ -n "$2" ]; then
-    quarantine_key "$2" "$3"
+    quarantine_key "$2" "${3:-$(basename -- "$1")}"
   else
     quarantine_marker_read "$1"
     QK_KEY="$QM_KEY"
@@ -542,7 +562,7 @@ _quarantine_marker_refuse() {
   _quarantine_refuse 11 "$QK_KEY"
 }
 
-# quarantine_guard <caller> <project> [<issue-arg>] [scan]: the step-boundary
+# quarantine_guard <caller> <project> [<issue-arg>] [scan|slot]: the step-boundary
 # guard (#714 operator answer, round 2): call BARE on the line after
 # trust_entry_check. In scope it reads the tracker (_quarantine_decide); out of
 # scope only the marker counts. Exits 11 on a quarantined issue.
@@ -551,10 +571,15 @@ _quarantine_marker_refuse() {
 # so it stays fourth. Undeclared, a scan pick is nothing to check. A declared
 # scan pick is checked marker-only, with no network (#1047, keeping #240: a
 # scan-guessed issue is never acted on for a tracker read or mutation).
-# On return QG_ISSUE names the issue it checked (empty when none resolved).
+# The word `slot` declares that the call asks only about the issue the caller
+# would displace (pull, resume, switch): with an empty slot there is none.
+# Every other bare call that resolves nothing checks the leftover issue_dir,
+# marker-only like a scan pick (#1277). Any other fourth word is ignored.
+# On return QG_ISSUE names the issue it checked (empty when none resolved, and
+# for the leftover issue_dir).
 quarantine_guard() {
   _quarantine_resolve "$2" "${3:-}" "${4:-}" || return 0
-  if [ "$QG_FROM" = scan ]; then
+  if [ "$QG_FROM" = scan ] || [ "$QG_FROM" = issue_dir ]; then
     _quarantine_marker_refuse "$QG_DIR" "$2" "$QG_ISSUE"
     return 0
   fi
@@ -564,7 +589,8 @@ quarantine_guard() {
 # quarantine_guard_marker <caller> <project> [<issue-arg>]: quarantine_guard's
 # resolution, marker only — for helpers that run inside a step (analyzers,
 # evidence, scope, depends): the step boundary already read the tracker. It
-# takes no `scan` declaration: a scan pick is nothing to check here.
+# takes no fourth word: a scan pick is nothing to check here, and the leftover
+# issue_dir always is (#1277).
 quarantine_guard_marker() {
   _quarantine_resolve "$2" "${3:-}" || return 0
   _quarantine_marker_refuse "$QG_DIR" "$2" "$QG_ISSUE"
@@ -581,7 +607,7 @@ quarantine_guard_dir() {
   quarantine_marked "$dir" || return 0
   project="${TRUST_PROJECT:-}"
   [ "${TRUST_IN_SCOPE:-0}" = 1 ] || project="$(trust_project_for_devdoc "$(dirname -- "$dir")")"
-  _quarantine_marker_refuse "$dir" "$project" "$(basename -- "$dir")"
+  _quarantine_marker_refuse "$dir" "$project"
 }
 
 # ---- pull --------------------------------------------------------------------

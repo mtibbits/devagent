@@ -104,8 +104,8 @@ active_guard_scope revise
 # IS the issue.)
 # #1047: the guard above walked the same tiers, scan included (revise declares
 # it acts on a scan pick), so the issue it checked is the issue acted on.
-# Resolve again only when it found none: a bad arg still takes the resolver's
-# error path.
+# Resolve again only when it found none (a bad arg still takes the resolver's
+# error path) or checked the leftover issue_dir, which sets no QG_ISSUE (#1277).
 ISSUE="${QG_ISSUE:-$(active_resolve_issue "$PROJECT" "$ISSUE" 2>/dev/null || true)}"
 issue_dir=$(issue_context_dir "$PROJECT" "$ISSUE") \
   || die "no active_issue for project '$PROJECT'"
