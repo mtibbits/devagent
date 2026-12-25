@@ -379,7 +379,8 @@ active_resolve_issue() {
 # Step scripts act on "the session's issue": the env pin or an explicit arg
 # routes reads/writes to that issue's [context] table; an unpinned bare
 # invocation keeps today's shared-slot behavior byte-for-byte (including the
-# stale-issue_dir edge after cleanup — deliberately unchanged).
+# stale-issue_dir edge after cleanup — deliberately unchanged; the quarantine
+# guards check that directory's marker, #1277).
 
 # _active_warn_wt_divergence <project> <issue> — #879. Called only after a
 # pinned/arg'd worktree_path read returned EMPTY. state_issue_get already falls

@@ -42,7 +42,7 @@ main() {
 
 trust_entry_check "switch" "$project"
 issue_resolve_or_exit "switch" "$project" "" "$target" "${3:-}" parked strict
-quarantine_guard "switch" "$project"
+quarantine_guard "switch" "$project" "" slot
 quarantine_guard "switch" "$project" "$IRES_ID"
   target="$IRES_ID"
   local parked devdoc target_dir

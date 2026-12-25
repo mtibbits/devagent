@@ -545,8 +545,8 @@ _fire_direct() {
 }
 
 @test "sync: an empty slot is not guarded through the session pin (#1047)" {
-    # After cleanup: active_issue cleared, issue_dir and mr_url kept. A session
-    # pin naming another, marked issue must not be what sync checks.
+    # An empty slot with issue_dir and mr_url kept: built by hand, since cleanup
+    # clears mr_url too. A session pin naming another, marked issue must not be what sync checks.
     local sf="$HOME/.claude/devagent/state/$TEST_PROJECT.toml"
     _devagent_toml unset "$sf" active_issue
     grep -qE '^issue_dir *=' "$sf"
