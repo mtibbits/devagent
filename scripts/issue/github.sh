@@ -1146,8 +1146,8 @@ with open(sys.argv[2], "wb") as f:
 # copies. Each non-empty side first gets a final newline when it has none, or a
 # last line both hold would read as added. The diff is read by its hunk counts,
 # never by prefix, so a text line that starts ++, -- or @@ is content. Non-zero
-# when diff cannot run or a hunk does not hold what its header says: never a
-# shorter list.
+# when diff cannot run, prints no file header, or prints a hunk that does not
+# hold what its header says: never a shorter list.
 _gh_added_lines() {
   local rc=0 a b diff
   pg_tmp || return 1; a="$PG_TMP"

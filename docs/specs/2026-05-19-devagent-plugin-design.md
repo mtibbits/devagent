@@ -6381,8 +6381,9 @@ can be composed there, by design.
 the issue's body with `<body>`, an edit of `<base>`, the body `issue-body`
 printed. In order: the grammar, the host and the tools on PATH, as for
 `post-comment`; private snapshots of `--file` and `--base`, which everything
-after reads (an unreadable one is exit 2 with its own message); the
-`permission` check; the `base` check; the rest of the full run; a second read;
+after reads (an unreadable one is exit 2 with its own message, and so is a
+`--file` with no text, which would clear the issue: no byte in it but ASCII white
+space); the `permission` check; the `base` check; the rest of the full run; a second read;
 and one
 `gh api --hostname <host> --method PATCH repos/<owner>/<repo>/issues/<num> -F body=@-`
 with the new body's snapshot on stdin and `GH_HOST` unset. The answer's
@@ -6636,7 +6637,8 @@ must also pass the verb's own shape (`[HOST/]OWNER/REPO`), so a malformed target
 `hold.sh`'s id shape. Then, in order: the trust entry check and the
 quarantine guard (`post` is in both registries); the issue's checklist, its
 `## Log` and its first open row, which is the post's step; and a readable
-regular `--file`, `--review` and `--base`. A refusal is `post.sh: refused (<id>): <rule>`
+regular `--file`, `--review` and `--base`, the `--file` of an edit with some text
+in it. A refusal is `post.sh: refused (<id>): <rule>`
 on stderr, exit 2, nothing written: `usage`, `issue`, `no-log`, `no-step`,
 `file`, `step-held`, `busy`, `state`, `posts-full`.
 
@@ -6760,7 +6762,8 @@ record of a post. A marker whose pid was reused on the same host reads as
 `busy` until that process ends. Two spellings of one target are two posts.
 An empty comment and an oversized text fail at the tracker and hold
 `post-unconfirmed`; an edit with no text would clear the issue, so it is refused
-(`file`) and stages nothing.
+(`file`) and stages nothing. A text of invisible characters alone, such as a byte
+order mark, counts as text.
 A held comment stays held until #1331, a held edit until #1374; a checklist with no
 open row cannot post. Two sessions that stage posts of different kinds in the
 same instant can share one `NN`: the log tells them apart by `post` and `edit`.
