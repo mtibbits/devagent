@@ -200,7 +200,7 @@ devAgent/
 │   │   wbs-estimate.sh (#754; lib/wbs-estimate.py) — the step-7 copy onto the WBS leaf (§13.8), ...
 │   ├── analyze-static.sh    # wraps existing static_analysis_diff.py
 │   ├── analyze-sanitizers.sh
-│   ├── redraft.sh           # #929: improve's re-draft, --save, --saved, --adopt; --save-replaced, --blob, each with --file (§5.2)
+│   ├── redraft.sh           # #929: improve's re-draft, --save, --saved, --adopt; --save-replaced, --blob, each with --file; #1315: --dispatching, --held (§5.2)
 │   ├── review-wave.sh       # #669: review and redmr as one wave: mode, next, wait, pass, reopen (§5.2)
 │   └── checklist-{init,advance,mark,log,round,stuck,unstuck}.sh
 ├── templates/               # plugin-shipped default artifacts
@@ -1490,8 +1490,28 @@ previous run's head is still on the branch; `--retire <step>` moves an
 adopted, never-recorded report of the step's next run to
 `analysis/rejected/` when an at-once hold is answered with an abort, so the
 start after the rework dispatches a fresh run of the reworked code (a full run,
-or a re-check of the last recorded run when one is recorded). `--save-replaced`
-and `--blob` (#1339) serve draft's question about an existing plan, whatever step
+or a re-check of the last recorded run when one is recorded). Two modes tie a
+review or redmr report to the tree its checker read (#1315). `--dispatching <step>`
+runs just before a checker is dispatched and writes the round subject of the
+recorded tree to `analysis/<step>.run<n>.subject`; `--adopt … pass` refuses a
+review or redmr report whose run has no such file. `--held <step>` runs before the
+step acts on an adopted report that is not recorded, and compares that subject
+with the tree now: `held=same`; `held=none` (no file: the report was adopted
+before #1315); or `held=retired`, when the tree moved. Then it has logged, under
+the step's name,
+
+    - <YYYY-MM-DD HH:MM>  <step>: run <n> retired, not recorded: the tree moved after its checker was dispatched (subject <old>, now <new>)
+
+(ending `; question <NN> set aside` when there is one) and moved to
+`analysis/rejected/` the step's question about the report (open, or answered and
+not acted on; `<NN>-<step>.run<n>.<date>.retired<N>.question`, so that its number
+is not used again, §5.3), the report and the subject file, in that order, so a
+stopped retire is finished by the next call; the step then dispatches a fresh
+run. A retired run is not a round, so nothing bounds retires in a row. An empty
+commit, or one that changes only the devdoc, keeps the subject. `--retire` moves
+the subject file with its report. `record` does not repeat the check, so a round
+recorded by hand is not covered, and improve's loop has no such check.
+`--save-replaced` and `--blob` (#1339) serve draft's question about an existing plan, whatever step
 is current: the first copies the plan to `analysis/<date>-imPlan-replaced.md` (or
 the first free `-replaced-2.md`, `-3`; a byte-identical copy is reused) and prints
 the path, the second prints `imPlan.md blob <hash>` and writes nothing. With
@@ -1633,7 +1653,8 @@ hold), counted against redmr's allowance; at the allowance it answers
 report with `pass --skip`. `reopen`
 marks review pending, clears the step pointer as the re-draft does, and logs
 its reason; review's own rounds after a pass run there. A round entry's head
-is the head at `record`, not at dispatch (#1315, open).
+is the head at `record`; the held check (#1315) makes sure that its tree is the
+one the checker was dispatched at.
 
 ### 5.3 STUCK file
 
@@ -1750,9 +1771,9 @@ question file: CR stripped, only those four `## ` headings, once each and in
 that order, each with a non-blank line; every non-blank `## Options` line is
 an option (`` - `<id>` ``, at most one `(recommended)` and exactly one in all,
 an optional registered `[<tag>: <value>]`, the text). `NN` is the question's
-number: one more than the highest among `questions/` names, the STUCK's answer
-line and the checklist log's `question NN` entries, so a removed STUCK never
-frees its number. The answer line is read only after `## How to answer`.
+number: one more than the highest among `questions/` names, the questions a
+retire set aside (§5.2), the STUCK's answer line and the checklist log's
+`question NN` entries, so a removed STUCK never frees its number. The answer line is read only after `## How to answer`.
 
 **Open, unfinished, done (#1244).** A question is a question STUCK or a record
 `questions/<NN>-<step>.md`. Its state is read from its `## Answer` block:
@@ -2093,7 +2114,7 @@ Escape hatch for ambiguity: `--` separator stops positional consumption.
 | 17 | `/devagent:preship` | skill | `core-preship` — fresh-context AC/findings/push-preview verification + the **spec-touch verification** (#435; adds/renames/removes of a spec-relevant surface must carry a spec change or FAIL); ordering enforced by next.sh dispatch AND a ship.sh hard gate on non-terminal preship (absent step ⇒ no gate) (#149); main-session preflight (#1122): `preship-evidence.sh --attestable-exit` stops pre-dispatch; `claims-check.sh` reports stale `mr.md` claims for correction; never passes; rule 1a (#1097): the verifier runs `preship-deferred.sh`, quotes its `self-certification warning:` line (it fails nothing), and verifies a criterion a required check meets at the merged head by its static half, recorded as `deferred to CI at merge: <check>`; a hand Git Bash transcript stands in only where `issue.md` says the job cannot exercise the behaviour or the backend has no `mr-checks`; `commands/preship.md` packages `imPlan.md` only for a project with `required_checks`; #1240: `preship-preflight.sh supersede` moves an older `preship.md` into `analysis/` before dispatch (the prior report is kept), and `preship-verified-head.sh verdict` records the run's verdict with the head, baseline, tree, inputs, model and report hash it read (`verdict --unknown` after a lint double reject), in a report grammar `scripts/lib/preship-report.sh` parses: numbered `## <n>.` headings, `### ` entries for each criterion and finding ending in `tests: <path>::<name>; …` (a criterion shown only by named suite tests) or `fix files: <path>, …` (a blocking finding's fix and named files), and `Pinned head:`/`Tree at end:` above `Verdict:`; a missing evidence line fails nothing, it only makes that item ineligible to carry; #1241: with `[project.<name>.preship] delta = true`, `preship-preflight.sh mode` decides after `supersede` whether this run verifies the pinned head by its delta from `verified_head` (the new code reviewed, the items the change leaves untouched carried from the last passing report) or in full, and `preship-preflight.sh delta-check` judges a delta run's report before `verdict`: a carry it cannot confirm moves the report into `analysis/rejected/`, and the verifier is dispatched once more in full (§7.5, **Delta mode**); #1062: `record` refuses unless this run left a `preship.md` that ends with a PASS verdict |
 | 18 | `/devagent:ship` | script | `ship.sh` — honors `permissions.push_mr` and `ship_as_draft`; triggers `on_ship`; if `fork_first=true`, fork first then reference upstream. On the local code backend (#1016) it pushes nothing, asks no `push_mr`, prints its plan at every ship and writes a local MR record (§9.2); any other backend pushes from the issue's tree (`worktree_path`, else `source_dir`, the #148 gate's tree), so client-side hooks see the branch (#1251). Each stacked-parent read, each push (its pre-push hook included) and `create-mr` is bounded: `DEVAGENT_SHIP_READ_SECS` (20 s), `DEVAGENT_SHIP_PUSH_SECS` (420 s), `DEVAGENT_SHIP_CREATE_SECS` (120 s); without `timeout(1)` ship refuses; Ctrl-C takes effect when the running call returns, exit 130, after a PR that was opened is recorded (#1064) |
 | 19 | `/devagent:mergetoall` | script | **OPTIONAL, off by default** — ships `[-]` in every plugin checklist template that carries the row (and revision blocks); a devdoc override template is the author's responsibility. Flipped to `[ ]` at scaffold when the project configures `all_prs_branch` (`checklist_filter_mergetoall` in checklist_init / revision_block_text / retier). `mergetoall.sh` — honors `permissions.merge_to_all_prs` only (#885 retired the `merge_mr` fallback; `doctor` warns on `merge_mr` without it); squash-on-merge; keeps its unconfigured/zero-diff runtime auto-skip as backstop; requires green CI and stops on a closed, unmerged MR (§7.2); the opt-in `all_prs_auto_push` push is bounded by `DEVAGENT_MERGETOALL_PUSH_SECS` (420 s), a timeout or a missing `timeout(1)` counts as a failed push, and Ctrl-C during it finishes the step and exits 130 (#1064) |
-| 20 | `/devagent:mergemr` | script | `mergemr.sh` (#885) — reads the PR ship recorded (`mr_url`) and decides at once, never polling; merges only when `permissions.merge_mr = true` and only at the head the last passing preship recorded as `verified_head` (a head `preship-verified-head.sh forward` re-recorded, #1125, only on green CI); otherwise marks `[?]` until the PR is merged elsewhere (`/devagent:next` re-checks on its next run); a stop is `[!]` + `STUCK` (`mergemr rule <N>: …`); `[-]` when ship was skipped; with `required_checks` set (#1097) it merges only when each is `success` at that head (rule 15 stops on one that ended otherwise or is not reported after the grace; a passing preship clears it), stops `[!]` `CI NOT CHECKED` where the code backend cannot report checks (rule 20) and on an unacknowledged self-certifying diff (rule 21, `.devagent-selfcert-ack`, operator only), both whatever `merge_mr` says save that rule 21 only reports on rule 8's `[?]` line under `merge_mr = false`; rule 12 turns forge auto-merge off while a required check is not `success` or a self-certifying diff is unacknowledged |
+| 20 | `/devagent:mergemr` | script | `mergemr.sh` (#885) — reads the PR ship recorded (`mr_url`) and decides at once, never polling; merges only when `permissions.merge_mr = true` and only at the head the last passing preship recorded as `verified_head` (a head `preship-verified-head.sh forward` re-recorded, #1125, only on green CI); a head that lacks the default branch's current tip stops at rule 14 (#1077), as a conflict does; otherwise marks `[?]` until the PR is merged elsewhere (`/devagent:next` re-checks on its next run); a stop is `[!]` + `STUCK` (`mergemr rule <N>: …`); `[-]` when ship was skipped; with `required_checks` set (#1097) it merges only when each is `success` at that head (rule 15 stops on one that ended otherwise or is not reported after the grace; a passing preship clears it), stops `[!]` `CI NOT CHECKED` where the code backend cannot report checks (rule 20) and on an unacknowledged self-certifying diff (rule 21, `.devagent-selfcert-ack`, operator only), both whatever `merge_mr` says save that rule 21 only reports on rule 8's `[?]` line under `merge_mr = false`; rule 12 turns forge auto-merge off while a required check is not `success` or a self-certifying diff is unacknowledged |
 | 21 | `/devagent:updatewbs` | skill | alias to `/devagent:wbs update` |
 | 22 | `/devagent:impact` | skill | `core-impact` — quantify and record |
 | 23 | `/devagent:lessonslearned` | skill | `core-lessons-learned` |
@@ -2554,7 +2575,7 @@ After ship, the MR's CI status is reported, never waited for (#782):
   later re-reads the PR. mergetoall (19) holds on pending CI before mergemr
   runs, so an `--auto` chain reaches mergemr only with mergetoall `[-]` or
   CI green. Knobs: `DEVAGENT_MERGEMR_READ_SECS` (20 s, each PR or dependency
-  read) and `DEVAGENT_MERGEMR_MERGE_SECS` (30 s, the merge call);
+  read, and rule 14's behind read, #1077) and `DEVAGENT_MERGEMR_MERGE_SECS` (30 s, the merge call);
   `DEVAGENT_MERGEMR_FETCH_SECS` (20 s) bounds rule 14's base fetch (#1125);
   `DEVAGENT_REBASELINE_FETCH_SECS` (20 s) bounds `rebaseline.sh`'s base fetch
   and `preship-verified-head.sh forward`'s.
@@ -6947,11 +6968,12 @@ merge-mr     <mr-url> --disable-auto                        → exit 0
 issue-mrs    <repo> <id>...                                 → issue/mr lines (MAY)
 mr-checks    <mr-url>                                       → state/head/check lines (MAY)
 mr-view      <mr-url>                                       → mr-checks lines + merge facts (MAY)
+mr-behind    <mr-url> <base-branch> <head-sha>              → behind <n> <base tip> (MAY)
 ```
 
 `push-branch`, `create-mr`, `mr-state`, `mr-comments` and `merge-mr` MUST
 be implemented; `issue-mrs` (#704), `mr-checks`
-(#782) and `mr-view` (#885) MAY be. `merge-mr`'s `--match-head-commit`,
+(#782), `mr-view` (#885) and `mr-behind` (#1077) MAY be. `merge-mr`'s `--match-head-commit`,
 `--subject` and `--body` (#885, GitHub) merge only if the PR head is still
 that SHA and set the squash commit's subject and body (`--body` is passed
 even when empty); `--disable-auto` alone turns off auto-merge. GitHub runs
@@ -7068,6 +7090,19 @@ is success; `1` bad arguments, a URL that is not a PR's, or a CLI failure
 verb". The merge step calls it on a GitHub project only; on any other code
 backend it reads `mr-state` and never merges. `scripts/lib/ci.sh`
 (`ci_read_view`) parses it with the same parser as `mr-checks`.
+
+`mr-behind` MAY be implemented (#1077; GitHub does, and no other backend).
+It prints one TAB-separated line, `behind  <n>  <40-hex base tip>`: how many
+commits of the base branch the head lacks, and the base's tip. `0` means the
+head contains the tip. GitHub makes one GraphQL call, `ref.compare`, in the
+PR's own repository, so the count and the tip come from one reply. Exit `0`
+is success; `1` bad arguments, a URL that is not a PR's, or a CLI failure
+(never `2`); `5` anything but one reply with a whole count (at most
+999999999) and a full tip (a base branch that does not exist included); `78` and `2` mean "no verb".
+`mergemr.sh` calls it for rule 14, last before the merge call, and waits on
+any answer but a well-formed one. Two merges it does not cover: a PR rule 12
+leaves to the forge's auto-merge or merge queue, and a base that moves
+between the read and the merge call, which pins the head only.
 
 **The local code backend** (`scripts/code/local.sh`, #1016) answers the
 contract with git alone, for a project that pushes nothing and has no forge.
@@ -8907,7 +8942,9 @@ Pin: 2026-05-19T14:30 → 2026-05-26T09:00 (6d 18h)
   `analysis/rejected/` archive (dispatched checker reports the linter rejected,
   #360). Issues with zero rejects are omitted from the list — no added noise.
   A `*-preship-delta-refused<N>.md` there is not counted (#1241): the linter
-  passed that report, and preship's delta-check refused it.
+  passed that report, and preship's delta-check refused it. Nor is a
+  `*-run<n>-retired<N>.md` (#1315): the linter passed that one too, and an abort
+  or the held check (§5.2) set it aside.
 
 ### 14.5 Velocity & estimate
 

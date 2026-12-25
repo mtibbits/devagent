@@ -70,7 +70,8 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    line that says to dispatch a `general-purpose` subagent, and the
    `Subagent (general-purpose):` header of its template: fill only the text
    under the template's `prompt: |` into the Agent prompt, but never dispatch
-   it as `general-purpose`.
+   it as `general-purpose`. Just before this dispatch, and item 4a's, take the
+   subject as R5 says (#1315): without it the report cannot be adopted.
 
    **Report contract — put it IN the dispatch prompt (#598).** Step 5a
    lints the saved report, and the reviewer never reads this file, so it
@@ -144,6 +145,8 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    run (spec §5.2) and record nothing; nor does a crashed attempt. Lint exit 2
    is a usage error: stop and show stderr, with no archive, no re-dispatch and
    no `[!]`.
+   R6 also takes the subject again before a re-dispatch, and makes the held check
+   after an adoption (#1315).
    Never adopt a garbled report as a review (the #315 lesson).
 6. **Commit applied fixes (#148).** If addressing review findings
    modified (or added) any tracked file in the project source repo —

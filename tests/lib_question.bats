@@ -211,6 +211,15 @@ Other options: b' ]
   [ "$(question_next_number "$D")" = 13 ]
 }
 
+@test "#1315 question: the next number skips the number of a question that was set aside" {
+  mkdir -p "$D/questions" "$D/analysis/rejected"
+  : > "$D/questions/02-review.md"
+  : > "$D/analysis/rejected/08-review.run1.2026-12-12.retired1.question"
+  : > "$D/analysis/rejected/2026-12-12-review-run1-retired1.md"
+  : > "$D/analysis/rejected/review.run1.2026-12-12.retired1.subject"
+  [ "$(question_next_number "$D")" = 09 ]
+}
+
 @test "question: the finder returns only the step's open in-session record" {
   _q "$BATS_TEST_TMPDIR/q.md"
   mkdir -p "$D/questions"

@@ -86,12 +86,15 @@ _mrep() {
 _cand() { printf '%s' "$D/analysis/$TODAY-$1-run$2.candidate.md"; }
 _name() { printf '%s' "$D/analysis/$TODAY-$1-run$2.md"; }
 
-# _adopt <step> <run> <ctx> <kind> [<prev>]: R6 as written: the lint in the
-# run's context, then redraft.sh --adopt pass|reject. Sets LB, LM, LU on a pass;
-# returns the lint's status.
+# _adopt <step> <run> <ctx> <kind> [<prev>]: R6 without its held check: the lint
+# in the run's context, then redraft.sh --adopt pass|reject. Sets LB, LM, LU on a
+# pass; returns the lint's status. A run whose test did not take the subject
+# (R5's --dispatching, #1315) gets a fixed one, which a held check would always
+# find different: the #1315 tests take a real one and make the check.
 _adopt() {
   local step="$1" run="$2" ctx="$3" kind="$4" prev="${5-}" c rc=0 out
   c="$(_cand "$step" "$run")"
+  [ -e "$D/analysis/$step.run$run.subject" ] || printf '%064d\n' 0 > "$D/analysis/$step.run$run.subject"
   local -a pv=()
   if [ -n "$prev" ]; then pv=(--prev "$prev"); fi
   out="$("$S/dispatch-lint.sh" "$c" "$ctx" --class "$step" --kind "$kind" "${pv[@]}" 2>/dev/null)" || rc=$?
@@ -596,6 +599,7 @@ EOF
   _status redmr
   [ "$output" = "run=0 rounds=0 allowance=3 next_run=1 kind=full" ]
   _mrep "$(_cand redmr 1)" subagent 0 0
+  _dispatch redmr
   run "$S/redraft.sh" toy Issue-7 --adopt "$(_cand redmr 1)" 1 pass
   [ "$status" -eq 0 ]
   [ "$output" = "$(_name redmr 1)" ]
@@ -732,4 +736,224 @@ EOF
   _ckr redmr
   run --separate-stderr "$S/checklist-round.sh" "$D" redmr record --tripped --repo "$SRC" --note "$note"
   [ "$status" -eq 0 ] || { echo "rc=$status note=$note (${#note} bytes) err=$stderr" >&2; return 1; }
+}
+
+# ==== a report is tied to the tree its checker was dispatched at (#1315) =======
+# The legs carry the issue's letters. They show what the scripts give each route
+# of the loop document; that the prose makes the calls is pinned in
+# tests/review-rounds-docs.bats.
+
+# _dispatch <step>: R5's call before a dispatch.
+_dispatch() { "$S/redraft.sh" toy Issue-7 --dispatching "$1" > /dev/null; }
+
+# _heldc <step> <same|none|retired> <run>: the held check, and its answer.
+_heldc() {
+  run --separate-stderr "$S/redraft.sh" toy Issue-7 --held "$1"
+  [ "$status" -eq 0 ] || { echo "held $1: rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "held=$2 run=$3" ] || { echo "held $1: want $2 run=$3, got $output" >&2; return 1; }
+}
+
+# _hold1 <step> <run> [<prev>]: a run dispatched and adopted, whose finding (an
+# approach finding of review, an unclassified one of redmr) holds at once.
+_hold1() {
+  local step="$1" run="$2" prev="${3-}" kind=full
+  local -a led=()
+  if [ -n "$prev" ]; then
+    kind=recheck led=('- P1: open - still breaks')
+    if [ "$step" = redmr ]; then led=('- P1: open blocking - still breaks' '- P2: open major - still' '- N1: new unclassified - unsure 1'); fi
+  fi
+  _dispatch "$step"
+  if [ "$step" = redmr ]; then _mrep "$(_cand redmr "$run")" subagent 1 1 1 "${led[@]}"; else _rrep "$(_cand review "$run")" subagent 1 "${led[@]}"; fi
+  _adopt "$step" "$run" subagent "$kind" $prev || { echo "run $run: not adopted" >&2; return 1; }
+  if [ "$step" = redmr ]; then _atq unclassified redmr Redmr; else _atq approach review Review; fi
+  _ihold "$step"
+}
+
+# _reply <step> <NN>: the operator's `a`, and the acted-on entry it gets.
+_reply() {
+  _answer toy Issue-7 "$2" a --in-session
+  [ "$status" -eq 0 ] || { echo "answer rc=$status err=$stderr" >&2; return 1; }
+  if [ "$1" = redmr ]; then _acted redmr "$2" a "classed B=2 M=1; 2 blocking open"; else _acted review "$2" a "resolved B=0"; fi
+}
+
+# _nround <step>: how many round lines the step has.
+_nround() { grep -c "  round: $1 run " "$CK" || true; }
+
+# _line <text>: the number of the checklist's one line that holds <text>.
+_line() {
+  [ "$(grep -cF -- "$1" "$CK")" -eq 1 ] || { echo "not one line: $1" >&2; cat "$CK" >&2; return 1; }
+  grep -nF -- "$1" "$CK" | cut -d: -f1
+}
+
+# _devdoc_inside: the devdoc lives inside the source repository, committed.
+_devdoc_inside() {
+  local dd="$SRC/devdoc"
+  mkdir -p "$dd"
+  mv "$D" "$dd/Issue-7"
+  D="$dd/Issue-7" CK="$dd/Issue-7/checklist.md"
+  printf '[project.toy]\nsource_dir = "%s"\ndevdoc_dir = "%s"\n' "$SRC" "$dd" > "$DA_HOME/config.toml"
+  _tset issue_dir "\"$D\""
+  _git "$SRC" add devdoc
+  _git "$SRC" commit -q -s -m "devdoc"
+}
+
+@test "#1315 held (a): a hold at run 1 answered after a commit: the report is retired and status names a full run" {
+  local step hold
+  for step in review redmr; do
+    _ckr "$step"
+    rm -rf "$D/questions" "$D/analysis"; mkdir "$D/analysis"
+    _hold1 "$step" 1
+    _fix "by hand, during the $step hold"
+    hold="$(_head)"
+    _reply "$step" 01
+    _heldc "$step" retired 1
+    [ -f "$D/analysis/rejected/$TODAY-$step-run1-retired1.md" ]
+    [ ! -e "$(_name "$step" 1)" ]
+    [ "$(_nround "$step")" -eq 0 ]
+    _status "$step"
+    [ "$output" = "run=0 rounds=0 allowance=3 next_run=1 kind=full" ] || { echo "$output" >&2; return 1; }
+    # The fresh run read the commit, and its round line says so.
+    _dispatch "$step"
+    _trip "$step" 1
+    [ "$status" -eq 0 ] || { echo "$step: record rc=$status" >&2; return 1; }
+    _status "$step"
+    [ "$output" = "run=1 rounds=1 allowance=3 next_run=2 kind=recheck prev_head=$hold" ] || { echo "$output" >&2; return 1; }
+  done
+}
+
+@test "#1315 held (b): run 1 recorded, a hold at run 2 answered after a commit: the re-check's range from run 1's head holds the commit" {
+  local step h1 hold
+  for step in review redmr; do
+    _ckr "$step"
+    rm -rf "$D/questions" "$D/analysis"; mkdir "$D/analysis"
+    h1="$(_head)"
+    _trip "$step" 1
+    _fix "the fix of $step run 1"
+    _hold1 "$step" 2 "$(_name "$step" 1)"
+    _fix "by hand, during the $step hold"
+    hold="$(_head)"
+    _reply "$step" 01
+    _heldc "$step" retired 2
+    _status "$step"
+    [ "$output" = "run=1 rounds=1 allowance=3 next_run=2 kind=recheck prev_head=$h1" ] || { echo "$output" >&2; return 1; }
+    _git "$SRC" rev-list "$h1..HEAD" | grep -qxF "$hold"
+    # The previous report is run 1's; the retired one is not in its place.
+    [ "$(find "$D/analysis" -maxdepth 1 -name "*-$step-run*.md")" = "$(_name "$step" 1)" ]
+  done
+}
+
+@test "#1315 held (c): a restart finds an unrecorded report and a moved tree, answered or not" {
+  # Answered and logged, and the session ended before R7.
+  _hold1 review 1
+  _reply review 01
+  _fix 'after the session ended'
+  _door review
+  [ -z "$output" ]
+  _heldc review retired 1
+  [ "$(_nround review)" -eq 0 ]
+  # An interrupted run, with no question at all.
+  _dispatch review
+  _rrep "$(_cand review 1)" subagent 1
+  _adopt review 1 subagent full
+  _fix 'another'
+  _heldc review retired 1
+  [ -f "$D/analysis/rejected/$TODAY-review-run1-retired2.md" ]
+  # A question still open: it goes with the report, and the door has nothing.
+  _hold1 review 1
+  _fix 'a third'
+  _heldc review retired 1
+  [ ! -e "$D/questions/02-review.md" ]
+  _answer toy Issue-7 02 a --in-session
+  [ "$status" -eq 2 ]
+  _status review
+  [ "$output" = "run=0 rounds=0 allowance=3 next_run=1 kind=full" ]
+}
+
+@test "#1315 held (d): an empty commit during the hold retires nothing" {
+  _hold1 review 1
+  _git "$SRC" commit -q -s --allow-empty -m empty
+  _reply review 01
+  _heldc review same 1
+  _record review 0
+  [ "$status" -eq 0 ]
+  grep -qE "  round: review run 1; clean; .*; head $(_head)$" "$CK"
+}
+
+@test "#1315 held (e): with no commit, or no subject kept, the held report is recorded as today" {
+  local step
+  for step in review redmr; do
+    _ckr "$step"
+    rm -rf "$D/questions" "$D/analysis"; mkdir "$D/analysis"
+    _hold1 "$step" 1
+    _reply "$step" 01
+    _heldc "$step" same 1
+    # A report adopted before #1315 has no subject, whatever the tree did.
+    rm "$D/analysis/$step.run1.subject"
+    _fix "by hand, $step"
+    _heldc "$step" none 1
+    _record "$step" 1 1
+    [ "$status" -eq 0 ]
+    [ "$(_nround "$step")" -eq 1 ]
+  done
+}
+
+@test "#1315 held (f): a devdoc-only commit, the devdoc inside the source repository, retires nothing" {
+  _devdoc_inside
+  _hold1 review 1
+  # This issue's records, and a file of the devdoc outside its directory.
+  printf 'wbs\n' > "$SRC/devdoc/WBS.md"
+  _git "$SRC" add devdoc
+  _git "$SRC" commit -q -s -m "devdoc only"
+  _reply review 01
+  _heldc review same 1
+  # And a commit of the source beside it does.
+  _fix 'by hand'
+  _heldc review retired 1
+}
+
+@test "#1315 held (g): retires at run 1 and at run 2, each followed by later runs: every retire entry stands between its answer and the next round line" {
+  local step n prev t
+  for step in review redmr; do
+    _ckr "$step"
+    rm -rf "$D/questions" "$D/analysis"; mkdir "$D/analysis"
+    _hold1 "$step" 1; _fix "hold 1, $step"; _reply "$step" 01; _heldc "$step" retired 1
+    _dispatch "$step"; _trip "$step" 1; _fix "fix 1, $step"
+    _hold1 "$step" 2 "$(_name "$step" 1)"; _fix "hold 2, $step"; _reply "$step" 02; _heldc "$step" retired 2
+    _dispatch "$step"; _trip "$step" 2 "$(_name "$step" 1)"; _fix "fix 2, $step"
+    _dispatch "$step"; _trip "$step" 3 "$(_name "$step" 2)"
+    # The order R5's and R7's bounds read: an answer, its retire, then the next
+    # round line. R5's list itself is prose, pinned in review-rounds-docs.bats.
+    prev=0
+    for t in "$step: acted on question 01 " "$step: run 1 retired, not recorded" "round: $step run 1; " \
+             "$step: acted on question 02 " "$step: run 2 retired, not recorded" "round: $step run 2; " "round: $step run 3; "; do
+      n="$(_line "$t")"
+      [ "$n" -gt "$prev" ] || { echo "out of order: $t" >&2; cat "$CK" >&2; return 1; }
+      prev="$n"
+    done
+  done
+}
+
+@test "#1315 held (h): a commit while the checker runs retires the report right after its adoption" {
+  _dispatch review
+  _fix 'while the checker runs'
+  _rrep "$(_cand review 1)" subagent 1
+  _adopt review 1 subagent full
+  _heldc review retired 1
+  # A lint reject, a commit, a re-dispatch: without a new subject the report is
+  # retired, with one it is not.
+  _dispatch review
+  printf 'garbled\n' > "$(_cand review 1)"
+  run _adopt review 1 subagent full
+  [ "$status" -eq 1 ]
+  _fix 'before the re-dispatch'
+  _rrep "$(_cand review 1)" subagent 1
+  _adopt review 1 subagent full
+  _heldc review retired 1
+  printf 'garbled\n' > "$(_cand review 1)"
+  run _adopt review 1 subagent full
+  _fix 'before another'
+  _dispatch review
+  _rrep "$(_cand review 1)" subagent 1
+  _adopt review 1 subagent full
+  _heldc review same 1
 }

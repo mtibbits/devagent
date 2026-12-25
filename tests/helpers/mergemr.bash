@@ -15,7 +15,10 @@
 # once a merge-mr call succeeded); merge-mr writes its argv to $MERGE_LOG (one
 # `[elem]` line per element, then `--`) and exits $MERGE_RC; mr-state/issue-mrs answer
 # from files under $STUB_DIR; every call is counted in $STUB_DIR/calls; mr-checks is an
-# unknown verb (exit 2) unless a test serves $MC_OUT (#1097, _checks). Stub issue
+# unknown verb (exit 2) unless a test serves $MC_OUT (#1097, _checks); mr-behind
+# (#1077) logs its argv to $STUB_DIR/mr-behind.args and says the head is behind by 0,
+# unless a test sets $STUB_BEHIND_OUT (the raw reply, empty included), $STUB_BEHIND_RC,
+# $STUB_BEHIND_SLEEP or $STUB_BEHIND_REPO (_behind_origin). Stub issue
 # backend: state-class from $STUB_DIR/sc.<num>, transition logged to $DEVAGENT_STUB_LOG.
 # Fixture checklist: ship [x] 18, mergetoall 19, mergemr 20, updatewbs 21.
 
@@ -123,6 +126,17 @@ case "$v" in
     [ -z "${STUB_CHECKS_SLEEP:-}" ] || exec sleep "$STUB_CHECKS_SLEEP"
     if [ "${STUB_CHECKS_RC:-0}" != 0 ]; then echo "stub: mr-checks failed" >&2; exit "$STUB_CHECKS_RC"; fi
     cat "$MC_OUT" ;;
+  mr-behind)
+    printf '%s\n' "$*" >> "$d/mr-behind.args"
+    [ -z "${STUB_BEHIND_SLEEP:-}" ] || exec sleep "$STUB_BEHIND_SLEEP"
+    if [ "${STUB_BEHIND_RC:-0}" != 0 ]; then printf '%s\n' "${STUB_BEHIND_ERR-boom}" >&2; exit "$STUB_BEHIND_RC"; fi
+    if [ -n "${STUB_BEHIND_OUT+set}" ]; then printf '%s' "$STUB_BEHIND_OUT"; exit 0; fi
+    if [ -n "${STUB_BEHIND_REPO:-}" ]; then
+      n="$(git -C "$STUB_BEHIND_REPO" rev-list --count "$3..refs/heads/$2")" || exit 1
+      printf 'behind\t%s\t%s\n' "$n" "$(git -C "$STUB_BEHIND_REPO" rev-parse "refs/heads/$2")"
+      exit 0
+    fi
+    printf 'behind\t0\t%040d\n' 0 ;;
   *) exit 2 ;;
 esac
 EOF
@@ -267,6 +281,28 @@ _r14_origin() {
       && git push -q origin main )
     printf '# Issue-1 MR\n\nA change.\n' > "$ISSUE_DIR/mr.md"
     _view head="$PR_HEAD" mergeable=CONFLICTING mergestate=DIRTY
+}
+
+# _bh_text <n> <tip> [head] [base]: rule 14's behind stop (#1077).
+_bh_text() {
+    local head="${3:-$PR_HEAD}"
+    printf '%s' "${4:-main} moved to ${2:0:7}, which head ${head:0:7} does not contain (behind by $1); $R14_TODAY"
+}
+
+# _behind_origin (#1077): a bare origin whose main has one commit the PR head lacks and
+# that does not conflict (BASE_TIP). It holds the PR head too, and the stub's mr-behind
+# counts in it for whatever head it is handed, so a remedy that leaves the base's tip
+# out, or never pushes, is still behind.
+_behind_origin() {
+    local wc="$DEVAGENT_TMP/behind-wc"
+    STUB_BEHIND_REPO="$DEVAGENT_TMP/behind-origin.git"; export STUB_BEHIND_REPO
+    git -c init.defaultBranch=main init -q --bare "$STUB_BEHIND_REPO"
+    ( cd "$SOURCE_DIR" && git remote add origin "$STUB_BEHIND_REPO" \
+      && git push -q origin main feat/1-x && git fetch -q origin )
+    git clone -q -b main "$STUB_BEHIND_REPO" "$wc"
+    ( cd "$wc" && git config user.email u@example.com && git config user.name U \
+      && echo up > up.txt && git add up.txt && git commit -q -m up && git push -q origin main )
+    BASE_TIP="$(git -C "$wc" rev-parse HEAD)"
 }
 
 _mf() {   # _mf <verify-literal|-> <append_only-literal|->
