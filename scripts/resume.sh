@@ -38,7 +38,7 @@ main() {
 trust_entry_check "resume" "$project"
 issue_resolve_or_exit "resume" "$project" "" "$issue" "${3:-}" parked strict
 # #1280: first the issue this resume would displace, before the [P] flip.
-quarantine_guard "resume" "$project"
+quarantine_guard "resume" "$project" "" slot
 quarantine_guard "resume" "$project" "$IRES_ID"
   issue="$IRES_ID"
   # Refuse if not parked

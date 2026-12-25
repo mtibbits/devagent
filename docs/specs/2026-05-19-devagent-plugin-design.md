@@ -1186,7 +1186,14 @@ skips the check. Pull's identity check stays narrowed to the ticket's source,
 so when the active issue is on another source, that issue's events are read,
 and a missing quarantine label put back, with no `whoami` for that source.
 Out of scope the check reads the marker alone, so a tracker release does not
-end the hold there: the `QUARANTINE` file has to go. The
+end the hold there: the `QUARANTINE` file has to go.
+With no issue argument, no pin and an empty `active_issue`, a bare step script
+can still act on the `issue_dir` that cleanup leaves behind (#1277). The guard
+then reads the `QUARANTINE` marker in that directory, never the tracker, and
+refuses with 11 naming that issue. A command that would only have reported "no
+active issue" is refused too. `pull`, `resume` and `switch` skip this check,
+because they displace nothing there, so each still moves the project on to
+another issue. The
 registry is `scripts/lib/refusals.sh`; `commands/pull.md` carries the table and
 each code's consumer action. Two rows are emitted with no trust policy and no
 quarantine marker: `operator-question`, and `leak-held` (#966), the leak gate's

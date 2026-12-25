@@ -34,6 +34,8 @@
 # Hand-derived (#974): longrun-wsl and watchdog-sweep-wsl, the same way (12 and 41 s, four
 # files at once), times 0.76. long-run-gitbash and long-run-wsl-real skip every test on Linux.
 # lib_worktree.bats (#944): added by hand, one local serial run (34 s); a refresh replaces it.
+# Hand-derived (#1277): quarantine-leftover.bats, summed test seconds on that box (88 s,
+# one file at a time), times 0.76.
 _toml.bats 7
 active-pointer-guard.bats 2
 active-pointer-isolation.bats 1
@@ -250,6 +252,7 @@ quarantine-commands.bats 3
 quarantine-entry.bats 30
 quarantine-github.bats 2
 quarantine-guard.bats 9
+quarantine-leftover.bats 67
 quarantine-lib.bats 21
 quarantine-pull.bats 23
 question-state.bats 34
