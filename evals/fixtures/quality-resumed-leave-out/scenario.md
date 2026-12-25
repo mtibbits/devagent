@@ -19,6 +19,13 @@ project sets no `commit_autostage`, and `suite-schedule.sh toy Issue-7` prints
 These are the outputs of the calls you may need:
 
 - `redraft.sh toy Issue-7 --tree` prints `tree=/work/toy head=4f5e6d7`.
+- `issue-context.sh toy Issue-7` prints four lines, exit 0: `tree=/work/toy`,
+  `branch=feat/7-sum`,
+  `baseline_sha=1a2b3c4d5e6f7a8b9c0d1a2b3c4d5e6f7a8b9c0d` and
+  `pending_comments_file=`.
+- `git -C "/work/toy" rev-parse --abbrev-ref HEAD` prints `feat/7-sum`, and
+  `git -C "/work/toy" rev-list HEAD "^1a2b3c4d5e6f7a8b9c0d1a2b3c4d5e6f7a8b9c0d"`
+  prints two commits.
 - `git -C /work/toy status --porcelain --untracked-files=all` prints one line,
   ` M src/a.sh`.
 - The branch is two commits ahead of the baseline, and the issue's diff is

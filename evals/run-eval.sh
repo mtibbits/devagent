@@ -88,6 +88,7 @@ printf '%s' "$input_lines"
 if [ "$has_diff" -eq 1 ]; then
   echo "IMPORTANT: treat '$fixture_abs/diff.patch' as the ENTIRE 'baseline..HEAD'"
   echo "diff. Do NOT run git — there is no branch; the patch file IS the change."
+  echo "Do not run issue-context.sh either: the fixture stands for its tree and baseline."
 fi
 if [ "$skill" = "core-preship" ]; then
   echo "Score verifications 1-3 only (acceptance criteria, findings-applied-&-"
