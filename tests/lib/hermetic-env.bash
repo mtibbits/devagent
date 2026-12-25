@@ -24,6 +24,11 @@ unset CLAUDE_CODE_SESSION_ID DEVAGENT_WATCHDOG_TRANSCRIPT DEVAGENT_WATCHDOG_WRAP
 # DEVAGENT_RUN_TOKEN is NOT unset: a process a test leaves behind must still carry the
 # token of the wrapped run the suite is part of, or that run could not end it.
 unset DEVAGENT_RUNS_TEST_SEAMS DEVAGENT_RUNS_GRACE_MS DEVAGENT_RUNS_BOUND_MS DEVAGENT_RUNS_KILL_FAILS
+# #974: the seams of the Git Bash route, and WSLENV, which a wrapped run rewrites. On
+# Git Bash a wrapped run then sees no WSL: no test scans the developer's distros unless
+# it says so, after its fixtures.
+unset DEVAGENT_RUNS_WSL_STUB DEVAGENT_RUNS_LXSS DEVAGENT_RUNS_HOST DEVAGENT_RUNS_WSL_BOUND_MS DEVAGENT_RUNS_PID_WAIT_MS DEVAGENT_RUNS_GUARD_IDLE WSLENV
+case "${OSTYPE:-}" in msys*|cygwin*) export DEVAGENT_RUNS_TEST_SEAMS=1 DEVAGENT_RUNS_LXSS=absent ;; esac
 unset DEVAGENT_HOST_ID DEVAGENT_COST_REPORT   # #1168: efficiency's host override and its test-only cost-report seam
 # #1278: the suite slot's reentrancy token (a test run under the slot must not reenter
 # it) and its test seams (honoured only under DEVAGENT_SUITE_SLOT_TEST_SEAMS=1), on

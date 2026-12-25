@@ -77,7 +77,13 @@ a new file inherits:
   `DEVAGENT_SUITE_SLOT_RECHECK_GATE` and `DEVAGENT_SUITE_SLOT_MKDIR_GATE`. The same
   goes for the wrapped runs' test seams (#973): `DEVAGENT_RUNS_TEST_SEAMS`,
   `DEVAGENT_RUNS_GRACE_MS`, `DEVAGENT_RUNS_BOUND_MS` and
-  `DEVAGENT_RUNS_KILL_FAILS`. It keeps `DEVAGENT_RUN_TOKEN`, which ties a test's
+  `DEVAGENT_RUNS_KILL_FAILS`, and for those of the WSL sweep (#974):
+  `DEVAGENT_RUNS_WSL_STUB`, `DEVAGENT_RUNS_LXSS`, `DEVAGENT_RUNS_HOST`,
+  `DEVAGENT_RUNS_WSL_BOUND_MS`, `DEVAGENT_RUNS_PID_WAIT_MS` and
+  `DEVAGENT_RUNS_GUARD_IDLE`. An inherited `WSLENV` is unset too. On Git Bash it then
+  exports `DEVAGENT_RUNS_TEST_SEAMS=1` and `DEVAGENT_RUNS_LXSS=absent`, so no test
+  reaches the developer's own distros; only `long-run-wsl-real.bats` does, and only the
+  one `DEVAGENT_TEST_WSL_DISTRO` names. It keeps `DEVAGENT_RUN_TOKEN`, which ties a test's
   processes to the wrapped run the suite is part of: a test asserts on its last
   word, or removes it for a command that must not have it. It also
   unsets `CLAUDE_CONFIG_DIR` and `DA_HOME`, but only the first time a shell

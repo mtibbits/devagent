@@ -655,7 +655,7 @@ seed_wrapped_run() {
 }
 
 @test "doctor lists an entry whose wrapper is gone and ends nothing (#973)" {
-  [[ "$OSTYPE" == linux* ]] || skip "runs are contained on Linux only"
+  [[ "$OSTYPE" == linux* ]] || skip "runs are contained by setsid on Linux only"
   run "$PLUGIN_ROOT/scripts/doctor.sh" volk
   local before="$status"
   seed_wrapped_run
@@ -682,4 +682,21 @@ seed_wrapped_run() {
   run "$PLUGIN_ROOT/scripts/doctor.sh" volk
   [ "$status" -eq 0 ]
   [[ "$output" != *"wrapped run"* ]]
+}
+
+@test "doctor: a Git Bash entry whose wrapper is gone is listed and nothing is called (#974)" {
+  local id=0f8fad5b-d9cb-469f-a165-70867728950e stub="$BATS_TEST_TMPDIR/stub" d
+  d="$DA_HOME/state/watchdog/$id"
+  mkdir -p "$d" "$stub"
+  printf '%s\n' v1 "session=$id" project=volk issue=Issue-7 run=1700000000-42 token=1700000000-42-0123456789ab \
+    host=gitbash wsl=present wrapper_pid=999999 wrapper_start=1 'cmd=secret-looking command' > "$d/run.1700000000-42"
+  export WSL_STUB_DIR="$stub" DEVAGENT_RUNS_TEST_SEAMS=1 DEVAGENT_RUNS_HOST=gitbash DEVAGENT_RUNS_LXSS=present
+  export DEVAGENT_RUNS_WSL_STUB="$PLUGIN_ROOT/tests/fixtures/watchdog/wsl_stub.py"
+  printf 'Ubuntu\n' > "$stub/list.bin"
+  run "$PLUGIN_ROOT/scripts/doctor.sh" volk
+  [[ "$output" == *"wrapped run left by session $id"*"volk Issue-7 run 1700000000-42: its command's process is not recorded, log -; "*"(a Git Bash run: its WSL part is swept by fire or by the session's next wrapped command; if a distro cannot be scanned, list it in watchdog_wsl_exclude)"* ]] ||
+    { echo "$output" >&2; false; }
+  [[ "$output" != *secret-looking* ]]
+  [ -e "$d/run.1700000000-42" ]
+  [ ! -e "$stub/calls.log" ]
 }

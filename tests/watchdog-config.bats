@@ -353,3 +353,25 @@ doctor() { run "$PLUGIN_ROOT/scripts/doctor.sh" "$@"; }
   [ "$output" = same ]
   [ -z "$stderr" ]
 }
+
+@test "watchdog_wsl_exclude: a list in [defaults] passes; a project-level one, a string, a 65-character name and 33 names fail" {
+  local good bad n many=""
+  for good in '[]' '["docker-desktop"]' "[\"$(printf 'x%.0s' {1..64})\", \"Docker Desktop\"]"; do
+    write_cfg "watchdog_wsl_exclude = $good"
+    doctor volk
+    [ "$status" -eq 0 ] || { echo "$good: $output" >&2; false; }
+    [[ "$output" == *"OK   defaults.watchdog_wsl_exclude"* ]]
+  done
+  for n in {1..33}; do many+="\"d$n\","; done
+  for bad in '"docker-desktop"' 5 "[\"$(printf 'x%.0s' {1..65})\"]" "[$many]" '[""]' '["a\tb"]' '[1]' '{ a = 1 }'; do
+    write_cfg "watchdog_wsl_exclude = $bad"
+    doctor volk
+    [ "$status" -eq 1 ] || { echo "$bad: $output" >&2; false; }
+    [[ "$output" == *"FAIL defaults.watchdog_wsl_exclude — must be a list of at most 32 distro names of 1 to 64 characters"* ]] ||
+      { echo "$bad: $output" >&2; false; }
+  done
+  write_cfg '' 'watchdog_wsl_exclude = ["docker-desktop"]'
+  doctor volk
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"FAIL project.volk.watchdog_wsl_exclude"*"[defaults] only"* ]]
+}

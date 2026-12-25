@@ -311,6 +311,30 @@ check_capacity() {
   rm -f "$out" "$err"
 }
 
+# check_watchdog_wsl_exclude <table> <project or empty> (#974): the WSL distros no
+# clean-up asks. The clean-up reads the list itself (_longrun_wsl.py) and, when it
+# is no list of strings, asks no distro at all.
+check_watchdog_wsl_exclude() {
+  local key="$1.watchdog_wsl_exclude" out="" rc=0 name bad=0
+  local -a names=()
+  if [[ -n "$2" ]]; then
+    check "$key" fail "the exclusion list is set in [defaults] only; a project-level key is never read — remove it"
+    return 0
+  fi
+  out="$(_config_toml get-list "$(config_path)" "$key" 2>/dev/null; rc=$?; printf x; exit "$rc")" || rc=$?
+  out="${out%x}"
+  [[ -z "$out" ]] || mapfile -t names <<<"${out%$'\n'}"
+  for name in ${names[@]+"${names[@]}"}; do
+    name="${name%$'\r'}"
+    [[ -n "$name" && "$name" != *[[:cntrl:]]* ]] && (( ${#name} <= 64 )) || bad=1
+  done
+  if (( rc || bad || ${#names[@]} > 32 )); then
+    check "$key" fail "must be a list of at most 32 distro names of 1 to 64 characters, with no control character"
+  else
+    check "$key" ok
+  fi
+}
+
 # check_watchdog [<project>] (#932): the watchdog's limits in one table, [defaults]
 # with no argument (global mode) or [project.<project>]. A key that is absent
 # prints nothing. Each present key must be integer seconds in 1..604800 (a quoted
@@ -342,6 +366,9 @@ check_watchdog() {
           check "$table.$k" fail "the silent-window maximum is set in [defaults] only; a project-level key is never read — remove it"
           continue
         fi ;;
+      watchdog_wsl_exclude)
+        check_watchdog_wsl_exclude "$table" "$project"
+        continue ;;
       watchdog_*)
         check "$table.$k" fail "unknown key; the watchdog's keys are $WATCHDOG_KEYS"
         continue ;;
@@ -848,8 +875,8 @@ fi
 # wrapper is gone, and entries nothing can use. A pure read: it signals nothing and
 # removes nothing. With no entry it starts no process and prints no row.
 check_wrapped_runs() {
-  local out="" rc=0 kind id a b c d e n=0 max=20 dir any=0
-  runs_linux || return 0
+  local out="" rc=0 kind id a b c d e n=0 max=20 dir any=0 more
+  runs_host || return 0
   for dir in "$doctor_home"/state/watchdog/*; do
     if runs_any "$dir"; then any=1; break; fi
   done
@@ -864,14 +891,16 @@ check_wrapped_runs() {
     n=$((n + 1))
     (( n <= max )) || continue
     case "$kind" in
-      gone)
+      gone|gone-gitbash)
+        more=""
+        [[ "$kind" == gone ]] || more=" (a Git Bash run: its WSL part is swept by fire or by the session's next wrapped command; if a distro cannot be scanned, list it in watchdog_wsl_exclude)"
         # list gives a PID only while it is still that very process
         case "$d" in
           -) d="its command has ended" ;;
           none) d="its command's process is not recorded" ;;
           *) d="pid $d is running" ;;
         esac
-        check "wrapped run left by session $id" warn "$a $b run $c: $d, log $e; fire for that session, project and issue, or the session's next wrapped command, ends what is left" ;;
+        check "wrapped run left by session $id" warn "$a $b run $c: $d, log $e; fire for that session, project and issue, or the session's next wrapped command, ends what is left$more" ;;
       *) check "wrapped run entry of session $id" warn "$a cannot be used ($b); nothing will sweep it" ;;
     esac
   done <<<"$out"

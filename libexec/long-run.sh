@@ -18,6 +18,8 @@
 # an entry in the registry names it. What it leaves behind is ended when it
 # exits, when this script gets TERM, HUP or INT, and, if this script was killed
 # outright, by the session's next top-level wrapper or by `watchdog.sh fire`.
+# On Git Bash such a run is registered too, and what it leaves inside WSL is
+# ended at the same moments (#974); its native Windows processes are not (#975).
 # See "Containment" below.
 #
 #   --silent <window>  the command may print nothing for up to <window> (<N> or
@@ -74,6 +76,9 @@
 #                            something of it survives (format:
 #                            scripts/lib/_longrun_sweep.py)
 #   <id>/left.<run>          what the clean-up ended, until it is logged
+#   <id>/proc.<run>, wsl.<run>, guard.<run>, exec.<run>, pid.<run>
+#                            Git Bash only: what is learned of the run after its
+#                            entry was written (scripts/lib/_longrun_wsl.py)
 #
 # One writer per log file: a pump owns its file while the command runs (two
 # appenders to one file lose lines on Windows), and this script writes to it
@@ -87,13 +92,14 @@
 #   [long-run] closed <stdout|stderr|merged> <ISO-UTC> run=<run> longest-gap=<gap>s refreshes=<n>
 #   [long-run] end <ISO-UTC> run=<run> rc=<rc>
 #   [long-run] note <ISO-UTC> run=<run> <text>      after `start` or before `end`:
-#     uncontained: <reason>
+#     uncontained: <reason>        unregistered: <reason>   (Git Bash)
 #     inherited token with no live entry here
 #     dropped <n> inherited token word(s)
 #     orphaned runs of this session: <k> killed, <g> already gone, <r> PID reused, <s> survived
 #     left behind: ended|survived pid=<p> comm=<c>
 #     left behind: <n> more
 #     left behind: the entry is kept (exit <c>)
+#     WSL part: <text>             the command's Windows process was not recorded
 #
 # Containment. The command runs under `setsid --wait` with DEVAGENT_RUN_TOKEN, a
 # space-separated list that every descendant inherits; this run's token is added
@@ -104,6 +110,10 @@
 #   - The command ends: whatever still lists the token gets TERM, 2 s, KILL.
 #   - TERM, HUP or INT here: the same with 250 ms, 700 ms in all, then exit
 #     128+<signal>. Claude Code kills outright about a second after its TERM.
+# On Git Bash there is no setsid: the command runs in a subshell this script
+# waits for, WSLENV hands the token to WSL, and the sweeper scans each running
+# distro (15 s at most, 6 s after a signal). Claude Code's stop runs no trap
+# there, so a detached guard sweeps when this script dies without doing it.
 # Not reached: a process that cleared or overwrote its environment (Chromium's
 # processes do), another user's process, one started by a service. One that also
 # holds the command's output keeps this script waiting, as does anything holding
@@ -314,7 +324,7 @@ lr_prune() {
       if runs_any "$root/$top"; then held+=("$root/$top"); else dead_dirs+=("$root/$top"); fi
     done
   fi
-  if (( ${#held[@]} && python )) && runs_linux; then
+  if (( ${#held[@]} && python )) && runs_host; then
     while IFS= read -r line; do
       [[ ! "$line" =~ ^[0-9]+$ ]] || dead_dirs+=("${held[line]}")
     done < <(runs_sweep prunable "${held[@]}" 2>/dev/null)
@@ -379,15 +389,17 @@ lr_log() { lr_iso; lr_note "[long-run] note ${LR_ISO} run=${run} $1"; }
 
 # ---------------------------------------------------------------- containment
 
-contain=0 token="" carried="" entry=""
+contain=0 register=0 token="" carried="" entry=""
+self="" self_start="" wsl=""     # registered: this script's Windows PID, its creation time, present|absent
 
 # lr_cmd_shown — sets LR_SHOWN: the command as the entry records it, from its
 # program name on. A leading `env`, its options and its assignments are left
 # out: they say little and an assigned value has no business in a state file.
 # With no program word to start from it is `env` alone; -S has its program, and
-# maybe assignments, inside one string.
+# maybe assignments, inside one string. LR_AT is that word's index.
 lr_cmd_shown() {
   local LC_ALL=C i=0 n="${#cmd[@]}" word
+  LR_AT="$n"
   if [[ "${cmd[0]##*/}" == env ]]; then
     i=1
     while (( i < n )); do
@@ -404,12 +416,34 @@ lr_cmd_shown() {
     done
     if (( i >= n )); then LR_SHOWN='env'; return 0; fi
   fi
+  LR_AT="$i"
   LR_SHOWN="${cmd[*]:i}"
   LR_SHOWN="${LR_SHOWN//[[:cntrl:]]/ }"
   LR_SHOWN="${LR_SHOWN:0:1000}"
 }
 
-# lr_entry_write — the registry entry, whole or not at all.
+# lr_hint — sets LR_HINT to the distro a wsl.exe command names, after
+# lr_cmd_shown. Its clean-up is asked first; the others are asked too.
+lr_hint() {
+  local i word
+  LR_HINT=""
+  (( LR_AT < ${#cmd[@]} )) || return 0
+  word="${cmd[LR_AT],,}"
+  word="${word##*[/\\]}"
+  [[ "$word" == wsl || "$word" == wsl.exe ]] || return 0
+  for (( i = LR_AT + 1; i < ${#cmd[@]}; i++ )); do
+    case "${cmd[i]}" in
+      --|-e|--exec) return 0 ;;
+      -d|--distribution)
+        word="${cmd[i + 1]:-}"
+        [[ ! "$word" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || LR_HINT="$word"
+        return 0 ;;
+    esac
+  done
+}
+
+# lr_entry_write <line>... — the registry entry, whole or not at all. The lines
+# say who the wrapper is.
 lr_entry_write() {
   local tmp="${HEARTBEAT_DIR}/.run.${run}.tmp" f
   lr_cmd_shown
@@ -417,7 +451,7 @@ lr_entry_write() {
        {
          printf 'v1\nsession=%s\nproject=%s\nissue=%s\nrun=%s\ntoken=%s\n' \
            "$HEARTBEAT_ID" "$project" "$issue" "$run" "$token"
-         printf 'boot=%s\nwrapper_pid=%s\nwrapper_start=%s\n' "$RUNS_BOOT" "$$" "$RUNS_START"
+         printf '%s\n' "$@"
          for f in "${logs[@]+"${logs[@]}"}"; do
            [[ "$f" == *[[:cntrl:]]* ]] || printf 'log=%s\n' "$f"
          done
@@ -429,13 +463,15 @@ lr_entry_write() {
   return 1
 }
 
-# lr_contain_decide — sets `contain`, and with it `token`, `carried` and `entry`.
-# Also where a top-level wrapper ends the runs of killed ones.
+# lr_contain_decide — sets `contain` or, on Git Bash, `register`, and with it
+# `token`, `carried` and `entry`. Also where a top-level wrapper ends the runs of
+# killed ones.
 lr_contain_decide() {
-  local word kept=() bad=0 out="" line k g r s
-  local -a words=() args=()
+  local word kept=() bad=0 out="" line k g r s named=1 no=uncontained
+  local -a words=() args=() who=()
   (( watched && python )) || return 0
-  case "${OSTYPE:-}" in msys*|cygwin*) return 0 ;; esac
+  # 128: what the sweeper accepts. An entry it refuses would never be swept.
+  if [[ -z "$project" || -z "$issue" ]] || (( ${#project} > 128 || ${#issue} > 128 )); then named=0; fi
   # A newline is no separator: it spoils its word.
   out="${DEVAGENT_RUN_TOKEN:-}"
   read -r -a words <<<"${out//$'\n'/?}" || true
@@ -447,39 +483,58 @@ lr_contain_decide() {
       bad=$((bad + 1))
     fi
   done
-  if runs_linux && runs_any "$HEARTBEAT_DIR"; then
+  if runs_gitbash; then
+    no=unregistered
+    (( ! named )) || { read -r self < "/proc/$$/winpid"; } 2>/dev/null || self=""
+    [[ -z "$self" ]] || args+=(--self "$self")
+  fi
+  if runs_host && { [[ -n "$self" ]] || runs_any "$HEARTBEAT_DIR"; }; then
     out="$(runs_sweep start "$HEARTBEAT_DIR" "$HEARTBEAT_ID" "${args[@]+"${args[@]}"}" 2>/dev/null </dev/null)" || out=""
     [[ "$out" != nested\ * ]] || return 0
   fi
   (( ! bad )) || lr_log "dropped ${bad} inherited token word(s)"
   (( ! ${#kept[@]} )) || lr_log "inherited token with no live entry here"
   while IFS= read -r line; do
-    [[ "$line" == orphans\ * ]] || continue
-    read -r _ k g r s <<<"$line"
-    lr_log "orphaned runs of this session: ${k} killed, ${g} already gone, ${r} PID reused, ${s} survived"
+    case "$line" in
+      self\ *) self_start="${line#* }" ;;
+      wsl\ *) wsl="${line#* }" ;;
+      orphans\ *)
+        read -r _ k g r s <<<"$line"
+        lr_log "orphaned runs of this session: ${k} killed, ${g} already gone, ${r} PID reused, ${s} survived" ;;
+    esac
   done <<<"$out"
-  # 128: what the sweeper accepts. An entry it refuses would never be swept.
-  if [[ -z "$project" || -z "$issue" ]] || (( ${#project} > 128 || ${#issue} > 128 )); then
-    lr_log "uncontained: no usable project or issue"
+  if (( ! named )); then
+    lr_log "${no}: no usable project or issue"
     return 0
   fi
-  if ! runs_linux || ! setsid --wait true >/dev/null 2>&1 </dev/null; then
-    lr_log "uncontained: setsid --wait is not available"
-    return 0
-  fi
-  if ! runs_boot_id || ! runs_proc_start "$$"; then
-    lr_log "uncontained: /proc is not readable"
-    return 0
+  if runs_gitbash; then
+    if [[ -z "$self_start" || -z "$wsl" ]]; then
+      lr_log "unregistered: the wrapper's Windows process could not be read"
+      return 0
+    fi
+    lr_cmd_shown
+    lr_hint
+    who=(host=gitbash "wsl=$wsl" "wrapper_pid=$self" "wrapper_start=$self_start" ${LR_HINT:+"wsl_distro=$LR_HINT"})
+  else
+    if ! runs_linux || ! setsid --wait true >/dev/null 2>&1 </dev/null; then
+      lr_log "uncontained: setsid --wait is not available"
+      return 0
+    fi
+    if ! runs_boot_id || ! runs_proc_start "$$"; then
+      lr_log "uncontained: /proc is not readable"
+      return 0
+    fi
+    who=("boot=$RUNS_BOOT" "wrapper_pid=$$" "wrapper_start=$RUNS_START")
   fi
   printf -v token '%s-%04x%04x%04x' "$run" "$RANDOM" "$RANDOM" "$RANDOM"
   entry="${HEARTBEAT_DIR}/run.${run}"
-  if ! lr_entry_write; then
-    lr_log "uncontained: the registry entry could not be written"
+  if ! lr_entry_write "${who[@]}"; then
+    lr_log "${no}: the registry entry could not be written"
     token="" entry=""
     return 0
   fi
   carried="${kept[*]+"${kept[*]}"}"
-  contain=1
+  if runs_gitbash; then register=1; else contain=1; fi
 }
 
 # ---------------------------------------------------------------- the command
@@ -489,7 +544,12 @@ lr_contain_decide() {
 # fork here, since a pipeline element of a shell without job control leads no
 # process group. Its PID goes into the entry first. An async subshell may start
 # with INT and QUIT ignored, which would survive the exec.
+#
+# Registered, WSLENV carries the token into WSL, and exec.<run> tells
+# lr_pid_watch which process to follow: its Windows PID changes at the exec.
 lr_exec() {
+  local winpid="" item
+  local -a items=() names=()
   if (( contain )); then
     if [[ -e "$entry" ]] && runs_proc_start "$BASHPID"; then
       { printf 'run_pid=%s\nrun_start=%s\n' "$BASHPID" "$RUNS_START" >> "$entry"; } 2>/dev/null || true
@@ -497,6 +557,16 @@ lr_exec() {
     trap - INT QUIT
     export DEVAGENT_RUN_TOKEN="${carried:+$carried }${token}"
     exec setsid --wait "${cmd[@]}"
+  fi
+  if (( register )); then
+    { read -r winpid < "/proc/$BASHPID/winpid"; printf '%s %s\n' "$BASHPID" "$winpid" > "${HEARTBEAT_DIR}/exec.${run}"; } 2>/dev/null || true
+    IFS=: read -r -a items <<<"${WSLENV:-}"
+    for item in "${items[@]+"${items[@]}"}"; do
+      [[ -z "$item" || "${item%%/*}" == DEVAGENT_RUN_TOKEN ]] || names+=("$item")
+    done
+    printf -v item '%s:' "${names[@]+"${names[@]}"}" DEVAGENT_RUN_TOKEN
+    export WSLENV="${item%:}" DEVAGENT_RUN_TOKEN="${carried:+$carried }${token}"
+    trap - INT QUIT
   fi
   exec "${cmd[@]}"
 }
@@ -550,6 +620,7 @@ lr_left_notes() {
   done
   while read -r what pid comm; do
     text="left behind: ${what} pid=${pid} comm=${comm}"
+    [[ "$what" != note ]] || text="WSL part: ${pid} ${comm}"
     if (( n < 20 && room > ${#text} + 80 )); then
       lr_log "$text"
       n=$((n + 1)) room=$((room - ${#text} - 80))
@@ -576,8 +647,9 @@ lr_tell_helper() {
 # lr_on_signal <128+n> — told to stop: end the run's processes, then exit. The
 # helper is always told TERM, whichever signal came: it may still be starting,
 # with INT ignored. A TERM that finds it starting kills it, hence the second
-# sweep.
-# shellcheck disable=SC2317,SC2329  # invoked by lr_contained's traps
+# sweep. Registered, there is no helper, and the run's Windows processes go on
+# (#975); a scan a signal finds under way is waited for, at most 15 s.
+# shellcheck disable=SC2317,SC2329  # invoked by the traps of lr_spawn
 lr_on_signal() {
   local code="$1" hrc=1 i
   trap '' TERM HUP INT
@@ -591,7 +663,11 @@ lr_on_signal() {
     hrc=0
     wait "$helper" 2>/dev/null || hrc=$?
   fi
-  lr_reaped "$hrc" || runs_sweep watch "$entry" --now fast >/dev/null 2>&1 </dev/null || true
+  if (( register )); then
+    runs_sweep exit "$entry" --now fast >/dev/null 2>&1 </dev/null || true
+  else
+    lr_reaped "$hrc" || runs_sweep watch "$entry" --now fast >/dev/null 2>&1 </dev/null || true
+  fi
   # The pumps own the logs until the pipeline has ended.
   if [[ -n "$sub" ]]; then
     for i in 1 2 3 4 5; do
@@ -609,13 +685,10 @@ lr_on_signal() {
   exit "$code"
 }
 
-# lr_contained — run the command contained; sets rc. The pipeline is a
-# background job and this shell waits, because bash runs a trap only once its
-# foreground child has ended. The helper (`_longrun_sweep.py watch`) sees the
-# command's process end even while a leftover still holds the pipes.
-lr_contained() {
-  local hrc=0
-  local -a pipeline=(--now normal)     # it has already ended
+# lr_spawn — start the pipeline as a background job, `sub`, with the traps set:
+# this shell waits for it, because bash runs a trap only once its foreground
+# child has ended.
+lr_spawn() {
   trap 'lr_on_signal 143' TERM
   trap 'lr_on_signal 129' HUP
   trap 'lr_on_signal 130' INT
@@ -627,6 +700,15 @@ lr_contained() {
     ( lr_pipeline; exit "$rc" ) &
   fi
   sub=$!
+}
+
+# lr_contained — run the command contained; sets rc. The helper
+# (`_longrun_sweep.py watch`) sees the command's process end even while a
+# leftover still holds the pipes.
+lr_contained() {
+  local hrc=0
+  local -a pipeline=(--now normal)     # it has already ended
+  lr_spawn
   # exec: $! is the helper itself. USR1 is ignored before the fork, not in the
   # job, or an early one kills it; its own handler takes a later one.
   ! runs_proc_start "$sub" || pipeline=(--pipeline "${sub}:${RUNS_START}")
@@ -659,8 +741,63 @@ lr_contained() {
   fi
 }
 
+# lr_pid_watch — name the command's own Windows process for the guard. The PID
+# seen in the first moments is bash's or env's (measured for up to 1.15 s), so
+# one counts once it has differed from exec.<run>'s and held for a second. The
+# time goes with it: a process that began later than that is another one.
+unrecorded=0
+lr_pid_watch() {
+  local bound=10000 pid="" was="" now="" last="" t begin since=0
+  [[ "${DEVAGENT_RUNS_TEST_SEAMS:-}" != 1 || ! "${DEVAGENT_RUNS_PID_WAIT_MS:-}" =~ ^[0-9]{1,6}$ ]] ||
+    bound="$DEVAGENT_RUNS_PID_WAIT_MS"
+  # Before bash 5.0 there is no such clock, and a PID without its time is no identity.
+  if [[ -z "${EPOCHREALTIME:-}" ]]; then unrecorded=1; return 0; fi
+  begin="${EPOCHREALTIME/[.,]/}"
+  while [[ -e "/proc/$sub" ]]; do
+    if [[ -z "$pid" ]]; then
+      { read -r pid was < "${HEARTBEAT_DIR}/exec.${run}"; } 2>/dev/null || pid=""
+    fi
+    if [[ -n "$pid" ]]; then
+      { read -r now < "/proc/$pid/winpid"; } 2>/dev/null || return 0      # it has ended
+    fi
+    t="${EPOCHREALTIME/[.,]/}"
+    [[ "$now" == "$last" ]] || last="$now" since="$t"
+    if [[ -n "$now" && "$now" != "$was" ]] && (( t - since >= 1000000 )); then
+      { printf '%s %s\n' "$now" "$t" > "${HEARTBEAT_DIR}/pid.${run}"; } 2>/dev/null || true
+      return 0
+    fi
+    if (( t - begin > bound * 1000 )); then
+      unrecorded=1
+      return 0
+    fi
+    sleep 0.05
+  done
+}
+
+# lr_registered — run the command registered (Git Bash); sets rc. What it left
+# inside WSL is ended before this returns, and the sweeper then removes the entry
+# and the files beside it. The guard (`_longrun_sweep.py guard`) does that when
+# this script is killed; nothing here waits for it.
+lr_registered() {
+  local hrc=0
+  lr_spawn
+  runs_sweep_argv guard "$entry" --wrapper "${self}:${self_start}" --pid-file "${HEARTBEAT_DIR}/pid.${run}"
+  ( exec "${RUNS_ARGV[@]}" & ) </dev/null >/dev/null 2>&1
+  lr_pid_watch
+  rc=0
+  wait "$sub" 2>/dev/null || rc=$?
+  (( ! unrecorded )) || lr_log "the command's Windows process was not recorded"
+  runs_sweep exit "$entry" --now normal >/dev/null 2>&1 </dev/null || hrc=$?
+  trap '' TERM HUP INT
+  lr_left_notes
+  [[ "$hrc" != [03] ]] || return 0
+  [[ "$hrc" == 4 ]] || lr_log "WSL part: the sweeper failed (exit ${hrc})"
+  lr_log "left behind: the entry is kept (exit ${hrc})"
+  lr_warn "the WSL part of run ${run} is not cleared; its registry entry is kept, and its log says why"
+}
+
 lr_contain_decide
-if (( contain )); then lr_contained; else lr_pipeline; fi
+if (( contain )); then lr_contained; elif (( register )); then lr_registered; else lr_pipeline; fi
 
 lr_iso
 lr_note "[long-run] end ${LR_ISO} run=${run} rc=${rc}"

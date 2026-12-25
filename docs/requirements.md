@@ -990,9 +990,9 @@ Partly delivered. A requirement here that is not built yet starts with
   and switches to the first unblocked dependency, or, in an issue-pinned
   session, exits with a waiting code. {refines: SR-21}
 - FR-131: devagent records a watchdog kill of a stalled chained step in the
-  STUCK file and the notifications file, ends on Linux the processes that
-  an unattended wrapped command leaves behind, and stops only the processes
-  it registered. {refines: SR-21}
+  STUCK file and the notifications file, ends the processes that an
+  unattended wrapped command leaves behind on Linux and, from Git Bash,
+  inside WSL, and stops only the processes it registered. {refines: SR-21}
 - FR-132: devagent records an issue's scope ambiguity count as one
   structured number that the scope log, the status report and the portfolio
   read. {refines: SR-21}

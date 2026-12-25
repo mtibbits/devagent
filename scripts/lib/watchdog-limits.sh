@@ -14,6 +14,8 @@
 #   watchdog_telemetry_secs      180   [defaults], project override
 #   watchdog_silent_max_secs    3600   [defaults] only: a project-level key is
 #                                      never read (doctor fails it)
+#   watchdog_wsl_exclude          []   [defaults] only: a list, so it is no limit
+#                                      and is read elsewhere (_longrun_wsl.py)
 #   analyze_silent_secs      derived   [defaults], project override; unset means
 #                                      min(analyze_timeout, the maximum)
 
@@ -24,7 +26,7 @@ WATCHDOG_DEFAULT_SILENT_MAX_SECS=3600    # 60 min
 WATCHDOG_DEFAULT_ANALYZE_TIMEOUT=1800    # the analyze legs' own default budget
 WATCHDOG_SECS_RE='^[1-9][0-9]{0,5}$'     # matched before any arithmetic
 WATCHDOG_SECS_MAX=604800                 # 7 days
-WATCHDOG_KEYS="watchdog_no_progress_secs watchdog_telemetry_secs watchdog_silent_max_secs"
+WATCHDOG_KEYS="watchdog_no_progress_secs watchdog_telemetry_secs watchdog_silent_max_secs watchdog_wsl_exclude"
 WATCHDOG_NAME_RE='^[A-Za-z0-9_-]+$'      # a project or issue name the scripts take
 WATCHDOG_SINCE_RE='^([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$'
 

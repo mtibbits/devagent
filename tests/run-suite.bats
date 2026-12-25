@@ -1737,7 +1737,7 @@ _run_rs932_unattended() {
 }
 
 @test "an unattended run-suite registers its capture under the project and issue it was given (#973)" {
-    [[ "$OSTYPE" == linux* ]] || skip "runs are contained on Linux only"
+    [[ "$OSTYPE" == linux* ]] || skip "runs are contained by setsid on Linux only"
     printf '%s\n' '#!/usr/bin/env bash' \
         "cat '$(_wd932)/$RS932_ID'/run.* > '$DEVAGENT_TMP/seen-entry'" \
         'echo "1..1"' 'echo "ok 1 a"' > "$DEVAGENT_TMP/binstub/bats"

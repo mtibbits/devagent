@@ -914,10 +914,10 @@ shim_path() {
 @test "the unatt helper's runs lead their own session on Linux and not on Git Bash (#973)" {
   # The canary for every unattended test above: without it they could all pass uncontained.
   if [[ "$OSTYPE" != linux* ]]; then
-    unatt bash "$L" --merge echo hi
+    # there a run is registered, not contained (#974)
+    run --separate-stderr unatt bash "$L" --merge -- bash -c 'cat "$1"/run.*' _ "$WD/$ID"
+    [[ "$output" == *$'\nhost=gitbash\nwsl=absent\n'* ]] || { echo "$output" >&2; false; }
     run ! compgen -G "$WD/$ID/run.*"
-    log_shows ' end '
-    run ! grep -q '^\[long-run\] note ' "$LOGS/$ID".*.log
     return 0
   fi
   run --separate-stderr unatt bash "$L" --merge -- bash -c 'read -r _ _ _ _ _ sid _ < "/proc/$$/stat"; echo "$$ $sid"; compgen -G "$1/run.*"' _ "$WD/$ID"

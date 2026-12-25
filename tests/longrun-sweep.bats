@@ -437,3 +437,71 @@ catches_term() {
   run python3 -I -B "$RUNS_SWEEPER" list "$WD"
   [ "$status" -eq 0 ]
 }
+
+# ---- the in-distro verb (#974): no entry, only tokens -------------------------
+
+# rows <first field> — the output's rows of that kind.
+rows() { grep "^$1"$'\t' <<<"$output" || true; }
+
+@test "tokens: an own-session carrier and an orphan are ended; a longer token and an unrelated process survive; the answer is scan, proc, done, end" {
+  family own orphan stay
+  local other plain
+  env DEVAGENT_RUN_TOKEN="${T}x" sleep 120 > /dev/null 2>&1 3>&- < /dev/null &
+  other=$!
+  sleep 120 > /dev/null 2>&1 3>&- < /dev/null &
+  plain=$!
+  PIDS+=("$other" "$plain")
+  alive own orphan run
+  runs_proc_start "$(cat "$F/own.pid")"
+  local start="$RUNS_START"
+  run sweeper tokens "$T" --grace-ms 1000
+  [ "$status" -eq 0 ]
+  ended own orphan run
+  kill -0 "$other"
+  kill -0 "$plain"
+  [ "${lines[0]}" = "scan"$'\t'"1"$'\t'"$(id -u)" ]
+  rows proc | grep -qx "proc"$'\t'"$T"$'\t'"$(cat "$F/own.pid")"$'\t'"$start"$'\t'"$(id -u)"$'\t'"ended"$'\t'"sleep"
+  [ "$(rows proc | cut -f6 | sort -u)" = ended ]
+  [ "$(rows done)" = "done"$'\t'"$T"$'\t'"killed" ]
+  [ "${lines[-1]}" = "end"$'\t'1 ]
+}
+
+@test "tokens: two tokens get one done line each, and 65 are refused" {
+  family own stay
+  run sweeper tokens "$T" nobody-lists-this --grace-ms 1000
+  [ "$status" -eq 0 ]
+  [ "$(rows done | sort)" = "$(printf 'done\t%s\tkilled\ndone\tnobody-lists-this\tgone\n' "$T" | sort)" ]
+  ended own run
+  local -a many=()
+  local i
+  for i in $(seq 65); do many+=("t$i"); done
+  run sweeper tokens "${many[@]}"
+  [ "$status" -eq 2 ]
+  run sweeper tokens --grace-ms 100 -- --test-kill-fails
+  [ "$status" -eq 0 ]
+  [ "$(rows done)" = "done"$'\t'"--test-kill-fails"$'\t'"gone" ]
+  run sweeper tokens 'bad token'
+  [ "$status" -eq 2 ]
+  run sweeper tokens
+  [ "$status" -eq 2 ]
+}
+
+@test "tokens: fed on stdin to python3 -I -B - it gives the same answer" {
+  family own stay
+  alive own run
+  run python3 -I -B - tokens "$T" --grace-ms 1000 < "$RUNS_SWEEPER"
+  [ "$status" -eq 0 ]
+  [ "$(rows done)" = "done"$'\t'"$T"$'\t'"killed" ]
+  [[ "${lines[-1]}" == end$'\t'* ]]
+  ended own run
+}
+
+@test "tokens: with kills failing done says survived" {
+  family own stay
+  run sweeper tokens "$T" --grace-ms 100 --bound-ms 400 --test-kill-fails
+  [ "$status" -eq 0 ]
+  alive own run
+  [ "$(rows done)" = "done"$'\t'"$T"$'\t'"survived" ]
+  # by name: the fixture's own loop starts short processes that end by themselves
+  [ "$(rows proc | awk -F'\t' -v p="$(cat "$F/own.pid")" '$3 == p { print $6 }')" = survived ]
+}

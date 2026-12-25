@@ -205,3 +205,105 @@ def test_a_sweep_that_cannot_read_its_own_ancestors_signals_nothing(
     with pytest.raises(OSError):
         mod.main(["fire", os.path.dirname(e.path), SESSION, "p", "Issue-1"])
     assert sent == []
+
+
+# ---- the in-distro verb (#974) --------------------------------------------
+
+
+def tokens_verb(mod, capfdbinary, *extra):
+    """Run `tokens TOKEN` in this process; its rows as lists of fields."""
+    assert mod.main(["tokens", TOKEN, "--grace-ms", "40", "--bound-ms", "200", *extra]) == 0
+    sys.stdout.flush()
+    return [line.split("\t") for line in capfdbinary.readouterr().out.decode().splitlines()]
+
+
+def finds(mod, monkeypatch, pid, start):
+    """Every scan finds this process, and it lists the token."""
+    monkeypatch.setattr(mod.Scanner, "scan", lambda _self: ({TOKEN: {pid: start}}, False))
+    monkeypatch.setattr(mod, "tokens_of", lambda _pid: [TOKEN.encode()])
+
+
+def exe_is(mod, monkeypatch, answer):
+    def readlink(path, *_args, **_kwargs):
+        if isinstance(answer, OSError):
+            raise answer
+        return answer
+    monkeypatch.setattr(mod.os, "readlink", readlink)
+
+
+def test_a_carrier_of_the_token_is_signalled_by_the_tokens_verb(
+        mod, monkeypatch, capfdbinary, carrier, sent):
+    """The control of the three tests below."""
+    p, start = carrier
+    finds(mod, monkeypatch, p.pid, start)
+    rows = tokens_verb(mod, capfdbinary)
+    assert (p.pid, signal.SIGTERM) in sent and (p.pid, signal.SIGKILL) in sent
+    assert ["done", TOKEN, "survived"] in rows       # the signals were not delivered
+
+
+def test_pid_1_is_never_signalled_though_it_lists_the_token(mod, monkeypatch, capfdbinary, sent):
+    finds(mod, monkeypatch, 1, mod.stat_of(1)[0])
+    exe_is(mod, monkeypatch, "/usr/lib/systemd/systemd")
+    rows = tokens_verb(mod, capfdbinary)
+    assert sent == []
+    assert ["done", TOKEN, "survived"] in rows
+    assert [r[2] for r in rows if r[0] == "proc"] == ["1"]
+
+
+def test_a_process_whose_exe_is_init_is_never_signalled(
+        mod, monkeypatch, capfdbinary, carrier, sent):
+    p, start = carrier
+    finds(mod, monkeypatch, p.pid, start)
+    exe_is(mod, monkeypatch, "/init")
+    rows = tokens_verb(mod, capfdbinary)
+    assert sent == []
+    assert ["done", TOKEN, "survived"] in rows
+
+
+def test_a_process_whose_exe_cannot_be_read_survives_unsignalled(
+        mod, monkeypatch, capfdbinary, carrier, sent):
+    p, start = carrier
+    finds(mod, monkeypatch, p.pid, start)
+    exe_is(mod, monkeypatch, PermissionError(errno.EACCES, "no"))
+    rows = tokens_verb(mod, capfdbinary)
+    assert sent == []
+    assert ["done", TOKEN, "survived"] in rows
+
+
+def other_users(mod, monkeypatch, euid):
+    """Every process now looks like another user's, and this one runs as euid."""
+    real = os.stat
+    monkeypatch.setattr(mod.os, "geteuid", lambda: euid)
+
+    def stat(path, *args, **kwargs):
+        st = real(path, *args, **kwargs)
+        if isinstance(path, str) and path.startswith("/proc/"):
+            values = list(st)
+            values[4] = 4242
+            return os.stat_result(values)
+        return st
+
+    monkeypatch.setattr(mod.os, "stat", stat)
+
+
+@pytest.mark.parametrize("euid, expected", [(0, "killed"), (1000, "gone")])
+def test_only_root_scans_other_users(mod, monkeypatch, capfdbinary, carrier, euid, expected):
+    p, _start = carrier
+    other_users(mod, monkeypatch, euid)
+    rows = tokens_verb(mod, capfdbinary)
+    assert rows[0] == ["scan", "1", str(euid)]
+    if expected == "killed":
+        p.wait(timeout=60)
+    else:
+        assert p.poll() is None
+    assert ["done", TOKEN, expected] in rows
+
+
+def test_the_linux_verbs_scan_their_own_user_even_as_root(
+        mod, monkeypatch, tmp_path, carrier, sent):
+    p, _start = carrier
+    other_users(mod, monkeypatch, 0)
+    e = entry(mod, tmp_path)
+    assert mod.main(["fire", os.path.dirname(e.path), SESSION, "p", "Issue-1",
+                     "--grace-ms", "40", "--bound-ms", "200"]) == 0
+    assert sent == [] and p.poll() is None

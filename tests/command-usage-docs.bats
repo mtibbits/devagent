@@ -189,7 +189,36 @@ _fire_codes() {
     grep -qF -- "$limit" "$S" || { echo "no limit: $limit" >&2; return 1; }
   done
   ! grep -qF '(#973, #974)' "$S" || false
-  grep -qF 'WSL behind a Windows launcher is not seen at all (#974)' "$S"
+}
+
+@test "#974 docs state the WSL route, its cost rule and its limits" {
+  local S="$REPO/docs/specs/2026-05-19-devagent-plugin-design.md" part stuck f limit stale
+  part="$(sed -n '/^\*\*WSL behind Git Bash (#974)\.\*\*/,/^\*\*The wrapping line\.\*\*/p' "$S")"
+  [ -n "$part" ]
+  # the entry's own lines are the ones its writer and its reader use
+  for f in 'host=gitbash' 'wsl=<present|absent>' 'wsl_distro=<name>'; do
+    [[ "$part" == *"$f"* ]] || { echo "no entry line: $f" >&2; return 1; }
+  done
+  # every file beside the entry is in the state tree
+  for f in proc wsl guard exec pid; do
+    grep -qF "├── <id>/$f.<run> " "$S" || { echo "no state file: $f" >&2; return 1; }
+  done
+  # the cost rule: a scan at every exit, and what it was held to
+  [[ "$part" == *'1.5 s'* && "$part" == *'2.5 s'* && "$part" == *'no scan is put off'* ]]
+  for limit in 'native Windows processes' 'watchdog_wsl_exclude' '`python3`' 'Docker Desktop' 'not measured' '14 days' 'execs again' 'sets `WSLENV` itself' '`wt.exe`' 'scheduled task' 'plain name'; do
+    [[ "$part" == *"$limit"* ]] || { echo "no limit: $limit" >&2; return 1; }
+  done
+  # STUCK's block opens as watchdog.sh prints it
+  stuck="$(sed -n '/^\*\*Watchdog STUCK (#972)\.\*\*/,/^## 6\./p' "$S")"
+  [[ "$stuck" == *$'\nWSL parts:   <n>: <k> killed'* ]]
+  grep -qF "printf 'WSL parts:   %s: %s killed" "$REPO/scripts/watchdog.sh"
+  # the key has its own sentence in both homes
+  grep -qF '| `watchdog_wsl_exclude` |' "$REPO/docs/configuration.md"
+  grep -qE '^# watchdog_wsl_exclude = ' "$REPO/templates/config.toml.skel"
+  # nothing still says such a run is not seen
+  for stale in 'is not seen at all (#974)' 'WSL runs behind a Windows session (#974)' 'Git Bash are not contained and get no note'; do
+    ! tr '\n' ' ' < "$S" | grep -qF "$stale" || { echo "stale: $stale" >&2; return 1; }
+  done
 }
 
 # --- #1244: the read side of an operator answer, in each of its homes ----------------

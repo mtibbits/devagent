@@ -31,19 +31,34 @@ of its ancestors.
     _longrun_sweep.py list <watchdog-root>
     _longrun_sweep.py prunable <session-dir>...
     _longrun_sweep.py fire <session-dir> <id> <project> <issue> [opts]
-    opts: --grace-ms <n> --bound-ms <n> --fast-grace-ms <n> --fast-bound-ms <n>
+    _longrun_sweep.py tokens [opts] -- <token>...
+    On a Git Bash host start and fire have their entries ended by _longrun_wsl.py,
+    which also has the verbs exit and guard; watch is Linux only.
+    opts: --config <path>
+          --grace-ms <n> --bound-ms <n> --fast-grace-ms <n> --fast-bound-ms <n>
           --test-kill-fails
+          --    what follows is no option
 
 watch waits for the run's process to end. --pipeline names the wrapper's job
 around it: when that has ended, no process is still to be registered.
 
 watch exits 0 (nothing was left), 3 (all of it ended), 4 (something survived)
 or 5 (the run never registered its process; the entry stays). Every verb exits
-2 on usage. Linux only (/proc). Runs under `python3 -I -B`; output is UTF-8
+2 on usage. An entry of the other host kind (host=gitbash, or none) is refused.
+
+tokens is the part that runs inside a WSL distro (#974): this file is fed to a
+python there on stdin, so it reads no entry and has no __file__. It ends the
+processes that list one of 1-64 tokens and prints, TAB
+between fields: `scan 1 <uid>`; `proc <token> <pid> <start> <uid>
+<ended|survived> <comm>` for each; `done <token> <killed|gone|survived>`
+for each token; `end <tokens>`. An answer with no `end` is no
+answer. As root it looks at every user's processes. It never signals PID 1 or
+one of WSL's own /init processes. Runs under `python3 -I -B`; output is UTF-8
 bytes whatever the locale. Python 3.8 syntax floor.
 """
 from __future__ import annotations
 
+import importlib
 import os
 import re
 import select
@@ -53,6 +68,8 @@ import time
 
 ENTRY_MAX_BYTES = 16384
 COMMAND_MAX_CODEPOINTS = 200
+TOKENS_MAX = 64            # tokens: in one call
+HOST = "gitbash" if os.name == "nt" else "linux"      # whose entries these are
 POLL_SECS = 0.1            # watch: how often the run is looked at
 TERM_POLL_SECS = 0.05      # while waiting out the grace
 RESCAN_SECS = 0.25         # new carriers during the grace
@@ -69,13 +86,17 @@ FIELD_RE = {
     "run": re.compile(r"[0-9]{1,12}-[0-9]{1,10}"),
     "token": TOKEN_RE,
     "boot": re.compile(r"[0-9a-f-]{36}"),
-    "wrapper_pid": re.compile(r"[1-9][0-9]{0,6}"),
+    "host": re.compile(r"gitbash"),
+    "wsl": re.compile(r"present|absent"),
+    "wsl_distro": re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}"),
+    "wrapper_pid": re.compile(r"[1-9][0-9]{0,9}"),
     "wrapper_start": re.compile(r"[0-9]{1,18}"),
-    "run_pid": re.compile(r"[1-9][0-9]{0,6}"),
+    "run_pid": re.compile(r"[1-9][0-9]{0,9}"),
     "run_start": re.compile(r"[0-9]{1,18}"),
 }
 REQUIRED = ("session", "project", "issue", "run", "token", "boot",
             "wrapper_pid", "wrapper_start", "cmd")
+DISTRO_RE = FIELD_RE["wsl_distro"]
 CONTROL_RE = re.compile(rb"[\x00-\x1f\x7f]")
 
 
@@ -98,18 +119,33 @@ class Entry:
         self.issue = fields["issue"]
         self.run = fields["run"]
         self.token = fields["token"]
-        self.boot = fields["boot"]
+        self.boot = fields.get("boot", "")
+        self.gitbash = "host" in fields
+        self.wsl = fields.get("wsl", "absent")
+        self.hint = fields.get("wsl_distro", "")
         self.wrapper = (int(fields["wrapper_pid"]), int(fields["wrapper_start"]))
         self.process = None
         if "run_pid" in fields:
             self.process = (int(fields["run_pid"]), int(fields["run_start"]))
+        self.unknown = False           # there is a record of it that cannot be read
+        if self.gitbash:
+            side = wsl_side()
+            side.look_again()          # this entry may be newer than the list
+            found = side.process_of(path, self.run)
+            self.unknown = found == "unknown"
+            self.process = None if self.unknown else found
         self.cmd = fields["cmd"]
         self.logs = logs
 
     def wrapper_live(self) -> bool:
+        if self.gitbash:
+            return wsl_side().may_live(*self.wrapper)
         return boot_id() in ("", self.boot) and may_live(*self.wrapper)
 
     def process_live(self) -> bool:
+        if self.gitbash:
+            return self.unknown or (self.process is not None
+                                    and wsl_side().may_live(*self.process))
         return (self.process is not None and boot_id() in ("", self.boot)
                 and may_live(*self.process))
 
@@ -159,7 +195,15 @@ def parse_entry(path: str) -> Entry:
         if key in fields:
             raise Invalid("duplicate-key")
         fields[key] = text
+    if ("gitbash" if "host" in fields else "linux") != HOST:
+        raise Invalid("foreign-host")
+    if "host" not in fields:           # a Linux PID has at most 7 digits
+        for key in ("wrapper_pid", "run_pid"):
+            if len(fields.get(key, "")) > 7:
+                raise Invalid("bad-" + key)
     for key in REQUIRED:
+        if key == "boot" and "host" in fields:
+            key = "wsl"
         if key not in fields:
             raise Invalid("missing-" + key)
     for key, other in (("run_pid", "run_start"), ("run_start", "run_pid")):
@@ -242,6 +286,13 @@ def comm_of(pid: int) -> str:
     return re.sub(r"[^A-Za-z0-9._+-]", "?", raw) or "?"
 
 
+def uid_of(pid: int):
+    try:
+        return os.stat("/proc/%d" % pid).st_uid
+    except OSError:
+        return "?"
+
+
 def tokens_of(pid: int):
     """The token words a process lists; None when it lists or shows none; the
     string "undecided" for an environment that reads empty, as it does for a
@@ -274,11 +325,22 @@ def own_line() -> set:
     return line
 
 
+def not_ours(pid: int) -> bool:
+    """In a distro: PID 1, one of WSL's /init processes, or one that cannot be
+    told from them. Such a process is never signalled."""
+    if pid == 1:
+        return True
+    try:
+        return os.readlink("/proc/%d/exe" % pid) == "/init"
+    except OSError:
+        return True
+
+
 class Scanner:
-    def __init__(self, wanted):
+    def __init__(self, wanted, all_users: bool = False):
         self.wanted = {t.encode("ascii"): t for t in wanted}
         self.skip = own_line()
-        self.uid = os.geteuid()
+        self.uid = None if all_users else os.geteuid()
         self.empty_once: set = set()
 
     def scan(self) -> tuple:
@@ -292,7 +354,7 @@ class Scanner:
             if pid in self.skip:
                 continue
             try:
-                if os.stat("/proc/" + name).st_uid != self.uid:
+                if self.uid not in (None, os.stat("/proc/" + name).st_uid):
                     continue
             except OSError:
                 continue
@@ -345,14 +407,18 @@ class Result:
         self.entry = entry
         self.outcome = None
         self.signalled: dict = {}      # pid -> comm
+        self.facts: dict = {}          # pid -> (start, uid), of the signalled
         self.left: list = []           # pids still there
         self.clean = 0
 
 
-def sweep(entries: list, clock: Clock, kill_fails: bool, pause=time.sleep) -> tuple:
-    """End every carrier of the entries' tokens. Returns (results, timed out)."""
+def sweep(entries: list, clock: Clock, kill_fails: bool, pause=time.sleep,
+          distro: bool = False) -> tuple:
+    """End every carrier of the entries' tokens. Returns (results, timed out).
+    distro: this is a WSL distro (`tokens`): root looks at every user's
+    processes, and not_ours() holds."""
     results = {e.token: Result(e) for e in entries}
-    scanner = Scanner(results)
+    scanner = Scanner(results, distro and os.geteuid() == 0)
     termed: set = set()
     tokenless_until = time.monotonic() + TOKENLESS_SECS
 
@@ -363,7 +429,10 @@ def sweep(entries: list, clock: Clock, kill_fails: bool, pause=time.sleep) -> tu
         words = tokens_of(pid)
         if not isinstance(words, list) or token.encode("ascii") not in words:
             return
+        if distro and not_ours(pid):
+            return
         comm = res.signalled.get(pid) or comm_of(pid)
+        res.facts.setdefault(pid, (start, uid_of(pid)))
         if not kill_fails:
             try:
                 os.kill(pid, sig)
@@ -457,13 +526,26 @@ def sweep(entries: list, clock: Clock, kill_fails: bool, pause=time.sleep) -> tu
 # ---------------------------------------------------------------- verbs
 
 
-def cleaner():
-    """_watchdog_fire's clean, its one home. Imported only where it is needed:
-    `watch` and `start` run for every wrapped command. -I leaves this file's
-    directory off the path."""
+def beside(name: str):
+    """The module <name> next to this file, imported only where it is needed: most
+    verbs run for every wrapped command. -I leaves this directory off the path."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from _watchdog_fire import clean
-    return clean
+    try:
+        return importlib.import_module(name)
+    finally:
+        del sys.path[0]
+
+
+def wsl_side():
+    """_longrun_wsl, the Git Bash host's part; imported only there."""
+    side = beside("_longrun_wsl")
+    side.core = sys.modules[__name__]
+    return side
+
+
+def cleaner():
+    """_watchdog_fire's clean, its one home."""
+    return beside("_watchdog_fire").clean
 
 
 def emit(*fields) -> None:
@@ -549,23 +631,31 @@ def verb_watch(args: list, opts: dict) -> int:
 def verb_start(args: list, opts: dict) -> int:
     if len(args) != 2:
         raise Usage("start takes a session directory and its id")
+    side = wsl_side() if HOST == "gitbash" else None
+    if side:
+        side.need_config(opts)
     directory, session = args
     entries = [e for e in read_dir(directory)[0] if e.session == session]
     carried = set(opts["carried"])
+    live = {e.token for e in entries if e.wrapper_live()}
     for e in entries:
-        if e.token in carried and e.wrapper_live():
-            print("nested " + e.token)
+        if e.token in carried and e.token in live:
+            emit("nested " + e.token)
             return 0
-    print("top")
+    emit("top")
+    if side:
+        side.announce(opts)
     sys.stdout.flush()
-    orphans = [e for e in entries if e.token not in carried and not e.wrapper_live()]
+    orphans = [e for e in entries if e.token not in carried and e.token not in live]
     if orphans:
-        clock = Clock(opts)
-        clock.request("normal")
-        results, _ = sweep(orphans, clock, opts["kill_fails"])
-        count = [sum(r.outcome == o for r in results)
-                 for o in ("killed", "gone", "reused", "survived")]
-        print("orphans %d %d %d %d" % tuple(count))
+        if side:
+            outcomes = [part.outcome for part in side.end(orphans, opts).values()]
+        else:
+            clock = Clock(opts)
+            clock.request("normal")
+            outcomes = [r.outcome for r in sweep(orphans, clock, opts["kill_fails"])[0]]
+        emit("orphans %d %d %d %d" % tuple(
+            outcomes.count(o) for o in ("killed", "gone", "reused", "survived")))
     return 0
 
 
@@ -583,7 +673,7 @@ def verb_list(args: list, _opts: dict) -> int:
         valid, invalid = read_dir(os.path.join(args[0], name))
         for e in valid:
             if not e.wrapper_live():
-                emit("gone", e.session, e.project, e.issue, e.run,
+                emit("gone-gitbash" if e.gitbash else "gone", e.session, e.project, e.issue, e.run,
                      "none" if e.process is None else e.process[0] if e.process_live() else "-",
                      e.logs[0] if e.logs else "-")
         for file_name, reason in invalid:
@@ -595,24 +685,31 @@ def verb_prunable(args: list, _opts: dict) -> int:
     if not args:
         raise Usage("prunable takes session directories")
     owned = [read_dir(d)[0] for d in args]
-    tokens = [e.token for entries in owned for e in entries]
+    # Not for a Git Bash entry: every wrapper asks this at its start, an attended
+    # one too, and a look inside WSL is neither free nor wanted there.
+    tokens = [e.token for entries in owned for e in entries if not e.gitbash]
     found = Scanner(tokens).scan()[0] if tokens else {}
     for index, entries in enumerate(owned):
-        if not any(e.wrapper_live() or e.process_live() or found[e.token] for e in entries):
-            print(index)
+        if not any(e.wrapper_live() or e.process_live() or found.get(e.token) for e in entries):
+            emit(index)
     return 0
 
 
 def verb_fire(args: list, opts: dict) -> int:
     if len(args) != 4:
         raise Usage("fire takes a session directory, its id, a project and an issue")
+    side = wsl_side() if HOST == "gitbash" else None
+    if side:
+        side.need_config(opts)
     clean = cleaner()
     directory, session, project, issue = args
     valid, invalid = read_dir(directory)
     valid = [e for e in valid if e.session == session]
     mine = [e for e in valid if e.project == project and e.issue == issue]
     timed_out = False
-    if mine:
+    if mine and side:
+        timed_out = side.fire_rows(mine, opts, clean)
+    elif mine:
         clock = Clock(opts)
         clock.request("normal")
         results, timed_out = sweep(mine, clock, opts["kill_fails"])
@@ -631,10 +728,50 @@ def verb_fire(args: list, opts: dict) -> int:
     return 0
 
 
-VERBS = {"watch": verb_watch, "start": verb_start, "list": verb_list,
+class Bare:
+    """A token with no entry behind it, as sweep() sees one."""
+    process = None
+
+    def __init__(self, token: str):
+        self.token = token
+
+    def wrapper_live(self) -> bool:
+        return False
+
+    process_live = wrapper_live
+
+    def remove(self) -> None:
+        pass
+
+
+def verb_tokens(args: list, opts: dict) -> int:
+    tokens = list(dict.fromkeys(args))
+    if not 0 < len(tokens) <= TOKENS_MAX or not all(TOKEN_RE.fullmatch(t) for t in tokens):
+        raise Usage("tokens takes 1 to %d tokens" % TOKENS_MAX)
+    emit("scan", 1, os.geteuid())
+    sys.stdout.flush()                 # an answer that breaks off shows who gave it
+    clock = Clock(opts)
+    clock.request("normal")
+    results, _ = sweep([Bare(t) for t in tokens], clock, opts["kill_fails"], distro=True)
+    for res in results:
+        for pid in sorted(set(res.signalled) | set(res.left)):
+            start, uid = res.facts.get(pid) or ((stat_of(pid) or UNREADABLE)[0], uid_of(pid))
+            emit("proc", res.entry.token, pid, start, uid,
+                 "survived" if pid in res.left else "ended",
+                 res.signalled.get(pid) or comm_of(pid))
+    for res in results:
+        emit("done", res.entry.token, res.outcome)
+    emit("end", len(results))
+    return 0
+
+
+VERBS = {"tokens": verb_tokens, "watch": verb_watch, "start": verb_start, "list": verb_list,
          "prunable": verb_prunable, "fire": verb_fire}
 MS_OPTS = {"--grace-ms": "grace", "--bound-ms": "bound",
-           "--fast-grace-ms": "fast_grace", "--fast-bound-ms": "fast_bound"}
+           "--fast-grace-ms": "fast_grace", "--fast-bound-ms": "fast_bound",
+           "--wsl-bound-ms": "wsl_bound"}
+TEXT_OPTS = {"--config": "config", "--pid-file": "pid_file", "--test-wsl-stub": "stub"}
+PAIR_OPTS = {"--pipeline": "pipeline", "--wrapper": "wrapper"}
 
 
 # The grace between TERM and KILL, and the most a sweep takes, in ms. The fast pair
@@ -642,16 +779,23 @@ MS_OPTS = {"--grace-ms": "grace", "--bound-ms": "bound",
 # 1.0-1.4 s after its TERM (measured 2026-12-23, 2.1.357), so it has less.
 def main(argv: list) -> int:
     opts = {"grace": 2000, "bound": 6000, "fast_grace": 250, "fast_bound": 700,
-            "kill_fails": False, "now": None, "pipeline": None, "carried": []}
-    if not argv or argv[0] not in VERBS:
-        raise Usage("a verb: " + ", ".join(VERBS))
+            "kill_fails": False, "now": None, "pipeline": None, "carried": [],
+            "config": None, "self": None, "wrapper": None, "pid_file": None,
+            "wsl_bound": None, "stub": None, "lxss": None, "guard_idle": False}
+    global HOST
     args: list = []
     rest = argv[1:]
     while rest:
         word = rest.pop(0)
+        if word == "--":
+            args += rest
+            break
         if word == "--test-kill-fails":
             opts["kill_fails"] = True
-        elif word in MS_OPTS or word in ("--now", "--pipeline", "--carried"):
+        elif word == "--test-guard-idle":
+            opts["guard_idle"] = True
+        elif word in MS_OPTS or word in TEXT_OPTS or word in PAIR_OPTS or word in (
+                "--now", "--carried", "--self", "--test-lxss", "--test-host"):
             if not rest:
                 raise Usage(word + " needs a value")
             value = rest.pop(0)
@@ -659,14 +803,28 @@ def main(argv: list) -> int:
                 if not re.fullmatch(r"[0-9]{1,6}", value):
                     raise Usage(word + " takes milliseconds")
                 opts[MS_OPTS[word]] = int(value)
+            elif word in TEXT_OPTS:
+                opts[TEXT_OPTS[word]] = value
             elif word == "--now":
                 if value not in ("normal", "fast"):
                     raise Usage("--now takes normal or fast")
                 opts["now"] = value
-            elif word == "--pipeline":
+            elif word in PAIR_OPTS:
                 if not re.fullmatch(r"[0-9]{1,10}:[0-9]{1,20}", value):
-                    raise Usage("--pipeline takes <pid>:<start>")
-                opts["pipeline"] = tuple(int(n) for n in value.split(":"))
+                    raise Usage(word + " takes <pid>:<start>")
+                opts[PAIR_OPTS[word]] = tuple(int(n) for n in value.split(":"))
+            elif word == "--self":
+                if not re.fullmatch(r"[0-9]{1,10}", value):
+                    raise Usage("--self takes a PID")
+                opts["self"] = int(value)
+            elif word == "--test-lxss":
+                if value not in ("present", "absent"):
+                    raise Usage("--test-lxss takes present or absent")
+                opts["lxss"] = value
+            elif word == "--test-host":
+                if value != "gitbash":
+                    raise Usage("--test-host takes gitbash")
+                HOST = value
             else:
                 if not TOKEN_RE.fullmatch(value):
                     raise Usage("--carried takes a token")
@@ -675,7 +833,14 @@ def main(argv: list) -> int:
             raise Usage("unknown option " + word)
         else:
             args.append(word)
-    code = VERBS[argv[0]](args, opts)
+    verbs = dict(VERBS)
+    if HOST == "gitbash":
+        del verbs["watch"]
+        side = wsl_side()
+        verbs.update(exit=side.verb_exit, guard=side.verb_guard)
+    if not argv or argv[0] not in verbs:
+        raise Usage("a verb: " + ", ".join(verbs))
+    code = verbs[argv[0]](args, opts)
     sys.stdout.flush()
     return code
 

@@ -141,6 +141,7 @@ devAgent/
 │   │                        #   watchdog-limits.sh — #932 the watchdog's limits, the --silent window grammar, the --since time,
 │   │                        #   _longrun_pump.py — #932 the byte pump libexec/long-run.sh runs,
 │   │                        #   _longrun_sweep.py — #973 finds and ends the processes a contained run leaves,
+│   │                        #   _longrun_wsl.py — #974 the same on a Git Bash host, for a run's processes in WSL,
 │   │                        #   runs.sh — #973 bash's side of it: the sweeper's command line and two /proc reads,
 │   │                        #   chars.py — #923 the pulled-text character check, escape and mixed-script record (one CLI),
 │   │                        #   chars_gen.py + chars_table.py — #923 the table generated from ucd/, and its drift check,
@@ -1948,6 +1949,14 @@ Leftovers:   <n>, none removed or stopped (a lock may belong to another live ses
 - wrapped run still writing: <log path>
 ```
 
+On a Git Bash host this block comes in place of `Swept runs:` (#974):
+
+```
+WSL parts:   <n>: <k> killed, <g> already gone, <s> survived
+- WSL part <killed|already gone|survived>: wrapper pid <pid> start <start>, command pid <pid> start <start> cmd <command>[; still running <distro>:<pid>[,...]][; its Windows process is still running and is not swept][; its wrapper is still running][; <note>]...
+  - <distro>:<pid> start <start> <name> <ended|survived>          (at most 10 to a run)
+```
+
 `<what>` is `an unanswered AskUserQuestion` or `a permission prompt or a call
 that never returned`; one `Leftovers:` form appears, the second followed by its
 items. The `Swept runs:` block (#973, §7.3 "The kill record") is there only when
@@ -3030,7 +3039,12 @@ state/watchdog/
 ├── <id>/beat.window          one line, <seconds>; only while a --silent gap is open
 ├── <id>/wrap.<run>           empty; mtime = that wrapped run's last output
 ├── <id>/wrap.<run>.window    one line, <seconds>; only while a --silent run lives
-├── <id>/run.<run>            the registry entry of a contained run (#973); while it, or anything it left, may live
+├── <id>/run.<run>            the registry entry of a contained run (#973), or on Git Bash of a registered one (#974); while it, or anything it left, may live
+├── <id>/proc.<run>           Git Bash: `<pid> <creation time>` of the command's own Windows process
+├── <id>/wsl.<run>            Git Bash: the first process a scan found in WSL and the distros it failed in; for people, never a kill target
+├── <id>/guard.<run>          Git Bash: `<pid> <creation time>` of the run's guard, while it lives
+├── <id>/exec.<run>           Git Bash: how the wrapper finds the command's process; removed with the entry
+├── <id>/pid.<run>            Git Bash: the same, handed to the guard; removed with the entry
 ├── <id>/left.<run>           what a run's clean-up ended; the wrapper logs it and removes it (after a killed wrapper it stays until the directory is pruned)
 └── logs/
     ├── <id>.<run>.log        a --merge run: both streams, in the command's order
@@ -3195,8 +3209,8 @@ names below are in `tests/long-run-contain.bats` unless another file is named.
   since another session moves both (`attribution: an issue named only by the
   state file and the active pointer registers nothing`). `run-suite.sh` passes
   both options for its captures. Any other unattended run on Linux is
-  uncontained, as before #973, and its log says why. An attended run and one on
-  Git Bash are not contained and get no note.
+  uncontained, as before #973, and its log says why. An attended run is not
+  contained and gets no note. For Git Bash see "WSL behind Git Bash" below.
 - *How.* The command runs under `setsid --wait`, so it leads its own session, and
   with a token of its own as the last word of `DEVAGENT_RUN_TOKEN`, which its
   children inherit. Its stdin, bytes, exit code and signal defaults stay the
@@ -3287,8 +3301,124 @@ directory. The sweep reads `/proc/<pid>/environ` of each process of the user, wi
 time limit: one that is stuck so that the read blocks holds a wrapped command at its
 start or end, and `fire` before it writes STUCK. The token differs per run, so a cache keyed on the whole environment
 misses. A process that KILL does not end is tried again before each later
-wrapped command of its session, up to 6 s each time. WSL runs behind a Windows session (#974) and native Windows (#975) are
+wrapped command of its session, up to 6 s each time. Native Windows processes (#975) are
 not contained.
+
+**WSL behind Git Bash (#974).** On a Git Bash host (`OSTYPE` msys or cygwin) a
+run's processes inside WSL belong to another kernel, so the sweep goes to them. The
+wrapper registers the same runs as on Linux and ends what each leaves in any running
+distro. A run's native Windows processes are not ended (#975); STUCK says when the
+command's own one still runs. Tests: `tests/long-run-gitbash.bats`,
+`tests/longrun-wsl.bats`, `tests/watchdog-sweep-wsl.bats`, and against a real distro
+`tests/long-run-wsl-real.bats` (skipped unless `DEVAGENT_TEST_WSL_DISTRO` names one).
+The tests replace `wsl.exe` and the registry's answer through variables that count only
+while `DEVAGENT_RUNS_TEST_SEAMS=1` is exported; with it, whoever sets the environment also
+chooses the program that runs as `wsl.exe`, as the current user.
+
+- *How the token gets there.* The wrapper adds `DEVAGENT_RUN_TOKEN` to `WSLENV`, which
+  hands it to whatever the command starts through `wsl.exe` or a distro's own launcher
+  (`ubuntu2204.exe run`). An existing `WSLENV` is kept, and the
+  name is listed once however many wrappers nest, as the plain name: an entry with flags
+  is replaced, since `/p` would translate the token as a path and `/w` keep it out of
+  WSL. The command's stdin, bytes, exit code and signal defaults
+  stay its own. It is not put in a session of its own.
+- *The entry* is written whole, once, and never changed. It has the lines above, with
+  these in place of `boot`, `run_pid` and `run_start`:
+
+  ```
+  host=gitbash
+  wsl=<present|absent>            was a distro registered for this Windows user at the start
+  wsl_distro=<name>               only for a wsl.exe command with -d or --distribution; scanned first
+  ```
+
+  Its PIDs are Windows PIDs and its start times creation times (FILETIME). What is
+  learned later goes in files of its own beside it (the state tree above). A Linux
+  sweeper refuses such an entry (`foreign-host`), and a Git Bash one refuses any other.
+- *Which distros.* `%SystemRoot%\System32\wsl.exe --list --running --quiet`, read
+  within 5 s. A stopped distro is never started for a scan.
+
+  | The answer | The run's WSL part |
+  |---|---|
+  | the entry says `wsl=absent`, there is no `wsl.exe`, or no distro runs | already gone |
+  | not asked, because `watchdog_wsl_exclude` holds `*` | already gone; `fire` says that WSL is not scanned |
+  | it fails, takes too long or cannot be read | survived |
+  | a name outside `[A-Za-z0-9][A-Za-z0-9._-]{0,63}` | survived; the name is passed to nothing |
+  | a name in `watchdog_wsl_exclude` | that distro is not scanned; `fire` says how many were left out |
+  | any other name | scanned |
+
+  When the exclusion list itself cannot be read, nothing is scanned and the part is
+  survived.
+- *The scan* feeds `_longrun_sweep.py` to `python3` in the distro on stdin, as root, so
+  that a run started with `wsl.exe -u root` is reached too. The Linux rules hold there:
+  the token is read again before each signal, then TERM, 2 s, KILL. It never signals
+  PID 1 or one of WSL's own `/init` processes. When root is refused, so that no answer
+  begins and no time limit was hit, the call is made once more as the default user, and the
+  log and `fire` say so. An answer that root began and did not finish is never asked of the
+  default user, who sees no root process. A distro that gives no whole answer counts as
+  survived, and that sweep asks it nothing more.
+- *When.* At the command's end, on TERM, HUP or INT to the wrapper, at the session's next
+  wrapped command that is not nested, and in `fire`. One WSL part takes at most 15 s, or
+  6 s after a signal; the exit code is still the command's, or 128 plus the signal. A
+  distro not reached in that time counts as survived.
+- *The guard.* When Claude Code stops a background task under Git Bash, no trap runs
+  (below). Each registered run therefore has a detached process that waits for
+  its wrapper to end. When the wrapper ends without clearing its entry, the guard sweeps
+  that one run and exits. It also records the command's own Windows process.
+- *What is removed.* The wrapper's normal exit removes the entry when nothing survived. Every
+  other caller also keeps it while the wrapper or the command's Windows process may live.
+  A sweep looks at the Windows processes once for all its entries, so kept entries cost the
+  next command little beyond their share of a scan (64 tokens a call).
+- *Notes in the log*, besides the ones above: `unregistered: no usable project or issue`,
+  `unregistered: the wrapper's Windows process could not be read`, `the command's Windows
+  process was not recorded`, `WSL part: <why a distro was not cleared>`; a process is
+  named `pid=<distro>:<pid>`.
+- *Cost.* Every registered run is scanned when it ends: no scan is put off to a later one.
+  That rule rests on a ceiling, for an idle host with one running distro and medians of
+  ten: 1.5 s from the command's end to the wrapper's, and 2.5 s in all. Measured:
+  0.7 s and 1.4 s (one distro running, 2026-12-24). Attended
+  runs pay nothing; one with no project or issue pays only for the sweep of killed
+  wrappers' runs, when there are any.
+
+What Claude Code does to a running command under Git Bash, measured on Windows 11 with
+WSL 3.0.5.0, 2026-12-24, once each unless a count is given:
+
+| Event | What happens |
+|---|---|
+| a background task is stopped (VS Code extension, 3 times; `claude -p` 2.1.353) | the live tree dies at once and no trap runs; a detached process lives on |
+| a foreground call passes its timeout (`claude -p` 2.1.353) | nothing: the command runs to its end |
+| `claude` is killed (`taskkill /F`, 2.1.353) | nothing: the command runs to its end |
+| `wsl.exe` is killed | ordinary processes it started in the distro end too; those under `setsid` or `nohup`, in a shell that ignores HUP or in their own process group live on |
+| an interactive session exits | not measured |
+
+Not reached in WSL, besides the Linux limits above:
+
+- a distro without `python3` (3.8 or later) or `timeout`: each scan of it fails, so the
+  run counts as survived until the distro stops or is listed in `watchdog_wsl_exclude`
+  (`*` there turns the scan off for every distro, for a host whose listing always fails).
+  Each such run keeps its entry, and the next ones scan for it again;
+- anything in an excluded distro;
+- what a run starts after it sets `WSLENV` itself without the token's name: those processes list no
+  token, and the part then reads already gone;
+- what it starts through `wt.exe` or a scheduled task, which do not inherit its
+  environment (not measured);
+- what a native Windows process of the run starts in WSL after the last sweep;
+- the command's own Windows process, when bash is older than 5.0, when TERM, HUP or INT
+  comes, or the wrapper is killed, in the run's first second or so, or when it execs again more than about a second after
+  it started: no process, or the earlier one, is then recorded, and the entry can be
+  removed while the command runs on;
+- a process whose entry's directory was removed after 14 days: that clean-up looks at
+  the Windows processes only and never calls `wsl.exe`.
+
+A scan has two side effects. A distro that stops between the listing and the scan is
+started again (8.6 s, measured once), with nothing of the run in it. And a distro
+stays up for about 15 s after a scan, so frequent wrapped commands keep it, and the
+memory it holds, up.
+
+Two premises are not measured. `wsl=absent` is read from the registry
+(`HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss`), and no host without WSL was
+tried. Docker Desktop was not installed either: if its distros always run and cannot be
+scanned, every sweep there reports a survivor until they are listed in
+`watchdog_wsl_exclude`.
 
 **The wrapping line.** In a marked session whose launcher also sets
 `DEVAGENT_WATCHDOG_WRAP` (any non-empty value), `next.sh` prints one line
@@ -3407,7 +3537,9 @@ is 60, 2m is 120, 90s is 90; 0, 1h, 1.5 and seven digits are refused`).
 
 **Limits.** Four config keys, integer seconds from 1 to 604800, resolved
 project, then `[defaults]`, then the shipped value; `docs/configuration.md` has
-the table and the doctor rules. `watchdog_no_progress_secs` (1200),
+the table and the doctor rules. A fifth key, `watchdog_wsl_exclude`, is no limit but a
+list: the WSL distros a sweep never scans (#974; `[defaults]` only, empty as shipped).
+`watchdog_no_progress_secs` (1200),
 `watchdog_telemetry_secs` (180) and `watchdog_silent_max_secs` (3600,
 `[defaults]` only) are pinned by `tests/watchdog-config.bats`: `shipped
 defaults are 1200, 180 and 3600 seconds`. Who fails on a bad value differs by
@@ -3477,10 +3609,10 @@ wherever the window does not apply.
 - WSL from a Windows session: wrap on the Windows side, with `wsl.exe` as the
   command (`bash "<plugin_root>/libexec/long-run.sh" wsl.exe bash -lc
   '<line>'`). The pump then runs beside the session and writes to the
-  session's own devagent home. A wrapper started inside WSL has another home
+  session's own devagent home, and what the command leaves in WSL is ended
+  ("WSL behind Git Bash" above). A wrapper started inside WSL has another home
   (a home shared between WSL and Windows is not supported) and may not carry
-  the marker or the id, so `check` would not see it. Run once by hand on
-  2026-11-20 (exit code and output passed through); no test pins it.
+  the marker or the id, so `check` would not see it.
 - The seven scripts that never reach `paths.sh`, named under the script-entry
   mark above, and any program that is not a devagent script: they count only
   through the transcript or the wrapper.
@@ -3594,8 +3726,8 @@ is `dispatch record unreadable`. The Reason's `<progress>` is
 no heartbeat directory` when there is none), `check answers ok now (a source
 moved after the kill)` (exit 0), or `progress unknown (check exit <rc>)`.
 
-**The sweep (#973).** Linux only, and only when the session's directory holds a
-registry entry. In one pass (TERM, 2 s, KILL, 6 s in all) `fire` ends every
+**The sweep (#973).** Only when the session's directory holds a
+registry entry. On Linux, in one pass (TERM, 2 s, KILL, 6 s in all) `fire` ends every
 process that lists the token of a valid entry of this session, project and issue,
 whether or not its wrapper still runs: a KILL to `claude` reaches neither. Each
 entry has one outcome:
@@ -3612,6 +3744,14 @@ An entry of another project or issue is counted (`Other runs:`) and left alone; 
 that breaks its form is named `not swept:`. Only a survivor or a failed sweep
 makes the exit 4. PIDs of survivors are in the detail (at most 10); a command is
 in STUCK only. Tests: `tests/watchdog-sweep.bats`.
+
+On Git Bash the same entries are swept inside WSL only (#974, "WSL behind Git Bash"
+above). Listing and scans take at most 15 s in all; up to 1 s more goes by while commands
+whose processes were ended close. Each has the outcome killed, already gone or survived. STUCK
+gets the `WSL parts:` block, with 20 runs at most, survivors first, and the detail reads `wsl <k> killed, <g> gone, <s>
+survived` in place of `swept …`. A distro that could not be scanned is a survivor, so it
+makes the exit 4 too. The command's own Windows process does not: it is named as still
+running, and its entry is kept. Tests: `tests/watchdog-sweep-wsl.bats`.
 
 **The launcher's part.** A launcher that wants the commands a session wraps itself
 swept exports both `DEVAGENT_ACTIVE_PROJECT` and `DEVAGENT_ACTIVE_ISSUE` to it;
@@ -3636,7 +3776,8 @@ of rename retries before the plain overwrite while a reader holds `STUCK` on
 Windows (measured 2.3 s on Git Bash). Its own reads and process starts take
 about 10 s on a quiet Git Bash (measured; far less on Linux), so about 30 s at
 worst without the sweep; on a loaded Windows machine process starts can take several times as
-long. On Linux the sweep adds at most about 6 s, so about 40 s at worst there.
+long. On Linux the sweep adds at most about 6 s, so about 40 s at worst there. On Git Bash it adds
+at most about 16 s, so about 45 s at worst.
 Under a trust policy the writer's trust check also asks the tracker who
 the operator is (`whoami`, a network call with no timeout of its own); on a slow
 or dead network that call, not the figures above, bounds `fire`. A launcher
@@ -3650,9 +3791,9 @@ files in the issue directory; staged devDoc changes under it; and this
 session's wrapped runs (`logs/<id>.*` under the watchdog state root) whose log
 grew within 3 s. The look comes after the sweep: the log of a swept run is left
 out unless its wrapper still runs, and that of a survivor always, since STUCK
-names it already. On Linux a run that no entry names (no project or issue), and
-on Windows any run, is missed when it is alive but silent for those 3 s. A run in
-WSL behind a Windows launcher is not seen at all (#974).
+names it already. A run that no entry names (no project or issue) is missed when it is
+alive but silent for those 3 s, and so are a run's native Windows processes. What such
+a run left in WSL is not looked for.
 
 **The transcript scan.** A `tool_use` is pending when it is in the last run of
 consecutive `assistant` records and no later `tool_result` carries its id; the
