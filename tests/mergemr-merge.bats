@@ -397,6 +397,48 @@ load 'helpers/mergemr'
     grep -qxF "[$h2]" "$MERGE_LOG"
 }
 
+# _behind_remedy [no-merge]: rule 14's behind stop (#1077), then its remedy as printed;
+# with no-merge everything but the merge-forward. Sets BH2, the head it ends on.
+_behind_remedy() {
+    _behind_origin
+    _run
+    _stop_is 14 "main moved to ${BASE_TIP:0:7}, which head ${PR_HEAD:0:7} does not contain (behind by 1); $R14_TODAY"
+    if [ "${1:-}" = no-merge ]; then
+        git -C "$SOURCE_DIR" commit -q --allow-empty -m "a new head"
+    else
+        ( cd "$SOURCE_DIR" && git fetch -q origin && git merge -q --no-edit origin/main )
+    fi
+    run "$DEVAGENT_ROOT/scripts/rebaseline.sh" "$TEST_PROJECT"
+    echo "$output" >&2
+    [ "$status" -eq 0 ]
+    BH2="$(git -C "$SOURCE_DIR" rev-parse HEAD)"
+    git -C "$SOURCE_DIR" push -q origin feat/1-x
+    _view head="$BH2"                      # the PR shows the pushed head
+    _preship
+    assert_step "$CL" 20 ' ' mergemr
+    [ ! -e "$ISSUE_DIR/STUCK" ]
+}
+
+@test "#1077 remedy R14 behind: merge forward, rebaseline, push, preship; the next run merges" {
+    _behind_remedy
+    _next_run_merges "$BH2"
+    [ "$(tail -n 1 "$STUB_DIR/mr-behind.args")" = "$URL main $BH2" ]
+}
+
+@test "#1077 remedy R14 behind: without the merge-forward the next run stops again" {
+    _behind_remedy no-merge
+    _run
+    _stop_is 14 "main moved to ${BASE_TIP:0:7}, which head ${BH2:0:7} does not contain (behind by 1); $R14_TODAY"
+    [ ! -e "$MERGE_LOG" ]
+}
+
+@test "#1077 order: the behind read is the last backend call before merge-mr" {
+    _view out=after state=merged mergecommit=cccccccccccccccccccccccccccccccccccccccc
+    _run
+    [ "$status" -eq 0 ]
+    [ "$(cat "$STUB_DIR/calls")" = $'mr-view\nmr-behind\nmerge-mr\nmr-view' ]
+}
+
 @test "#885 remedy R15: fix, push, preship; the next run merges" {
     local h2
     _view checks="fail:ci"
@@ -461,20 +503,35 @@ load 'helpers/mergemr'
 
 # ---- the real code backend ----------------------------------------------------------------
 
-@test "#885 real backend leg: mergemr.sh -> code/github.sh -> gh shows [--body] []" {
+# _real_backend <behind-count>: mergemr.sh over the shipped code/github.sh and the gh
+# stub. GraphQL replies in call order: mr-view, mr-behind (#1077), the re-read's mr-view.
+_real_backend() {
+    local fix="$DEVAGENT_ROOT/tests/fixtures/code-github"
     unset DEVAGENT_CODE_BACKEND_DIR
     mkdir -p "$DEVAGENT_TMP/ghbin" "$DEVAGENT_TMP/gql"
     cp "$DEVAGENT_ROOT/tests/fixtures/gh-stub" "$DEVAGENT_TMP/ghbin/gh"
     chmod +x "$DEVAGENT_TMP/ghbin/gh"
     export PATH="$DEVAGENT_TMP/ghbin:$PATH"
     export GH_STUB_GRAPHQL_DIR="$DEVAGENT_TMP/gql"
-    cp "$DEVAGENT_ROOT/tests/fixtures/code-github/mr-view-gql-open.json" "$GH_STUB_GRAPHQL_DIR/1.json"
-    cp "$DEVAGENT_ROOT/tests/fixtures/code-github/mr-view-gql-open.json" "$GH_STUB_GRAPHQL_DIR/2.json"
+    cp "$fix/mr-view-gql-open.json" "$GH_STUB_GRAPHQL_DIR/1.json"
+    cp "$fix/mr-behind-gql-$1.json" "$GH_STUB_GRAPHQL_DIR/2.json"
+    cp "$fix/mr-view-gql-open.json" "$GH_STUB_GRAPHQL_DIR/3.json"
     jq --arg h "$PR_HEAD" '.headRefOid = $h | .closingIssuesReferences = []
         | .commits |= map(.messageBody = "no trailers here")' \
-        "$DEVAGENT_ROOT/tests/fixtures/code-github/mr-view-open.json" > "$DEVAGENT_TMP/pr-view.json"
+        "$fix/mr-view-open.json" > "$DEVAGENT_TMP/pr-view.json"
     export GH_STUB_PR_VIEW_FILE="$DEVAGENT_TMP/pr-view.json"
     export GH_STUB_PR_MERGE_LOG="$DEVAGENT_TMP/gh-merge.log"
+}
+
+@test "#1077 real backend leg: behind by 2 stops, no gh pr merge" {
+    _real_backend 2
+    _run
+    _stop_is 14 "main moved to 0f1e2d3, which head ${PR_HEAD:0:7} does not contain (behind by 2); $R14_TODAY"
+    [ ! -e "$GH_STUB_PR_MERGE_LOG" ]
+}
+
+@test "#885 real backend leg: mergemr.sh -> code/github.sh -> gh shows [--body] []" {
+    _real_backend 0
     _run
     echo "$output" >&2
     [ "$status" -eq 0 ]

@@ -47,8 +47,8 @@
 # Issue-69): a head on another branch verifies nothing about the PR.
 #
 # Clearing a stop (clear_mergemr_stop). A post-ship preship is the remedy
-# mergemr's rules 10 (no verified head), 11 (head not verified), 14 (conflict,
-# merged forward), 15 (red CI, fixed) and forward's rule 17 name, and the remedy
+# mergemr's rules 10 (no verified head), 11 (head not verified), 14 (conflict or behind
+# the base, merged forward), 15 (red CI, fixed) and forward's rule 17 name, and the remedy
 # for a FAILED post-ship preship that stopped the mergemr row; `forward` is the
 # remedy rule 14 names when it applies, and for a rule 11 naming this head. Each
 # clears that stop — and only that one — when ALL hold: ship is [x] (in the
