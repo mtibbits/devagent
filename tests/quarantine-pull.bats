@@ -296,6 +296,7 @@ _label_check() {
   python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" get "$STATE" pulled.Issue-7 >/dev/null
   grep -qE '^Issue-8 *= *true' "$STATE"
   [ "$(grep '^- \[' "$DEVDOC/Issue-7/checklist.md")" = "$rows" ]
+  [ "$(_resumed)" -eq 0 ]   # never parked, so no un-park is logged (#1048)
 }
 
 # _parked_release [guard]: park Issue-7 with park.sh, quarantine it while it is
@@ -365,6 +366,21 @@ _row() {
   [[ "$stderr" == *"could not be returned from [P] to [~]"* ]] || { echo "$stderr" >&2; return 1; }
   [ "$(grep '^- \[' "$DEVDOC/Issue-7/checklist.md")" = "$ROWS" ]
   grep -qE '^active_issue *= *"Issue-7"' "$STATE"
+}
+
+@test "pull: an un-park that cannot be logged warns and the pull still succeeds (#1048)" {
+  qf_policy separate
+  _parked_release
+  _plugin_copy
+  cat >> "$P2/scripts/lib/log.sh" <<'PLANT'
+declare -F real_log_append >/dev/null || eval "real_$(declare -f log_append)"
+log_append() { [ "$2" != resume ] || die "log_append: planted"; real_log_append "$@"; }
+PLANT
+  run --separate-stderr "$P2/scripts/pull.sh" wid origin 7
+  [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
+  [ "$output" = "pulled Issue-7" ]
+  [[ "$stderr" == *"checklist.md could not log it"* ]] || { echo "$stderr" >&2; return 1; }
+  [ "$(_row scope)" = "~" ] || { cat "$DEVDOC/Issue-7/checklist.md" >&2; return 1; }
 }
 
 @test "pull: a [P] row in an older revision block is the one flipped (#1048)" {
