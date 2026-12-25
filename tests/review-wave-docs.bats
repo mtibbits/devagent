@@ -142,3 +142,12 @@ _w() { awk -v n="$1" 'index($0, "**W" n " ") == 1 {on = 1; print; next} on && (/
 @test "claims-check.sh names redmr's wave pass among its callers" {
   _has "$R/scripts/claims-check.sh" "The preship preflight and redmr's wave pass run it"
 }
+
+@test "#1315 a retire in a wave goes to R3, then mode or next names the fresh run; the stale note is gone" {
+  local w
+  w="$(_section "$LOOP" '## The wave' | _flat)"
+  _in 'The wave' "$w" 'A retire (#1315) never reaches R8' "goes to R3, then to W1's \`mode\` or W3's \`next\`" \
+    'replaces the kind `status` names' 'reopen review (HEAD moved after review run <r>)'
+  _lacks "$LOOP" '(#1315, open)' 'not at dispatch'
+  _lacks "$R/docs/specs/2026-05-19-devagent-plugin-design.md" '(#1315, open)' 'not at dispatch'
+}

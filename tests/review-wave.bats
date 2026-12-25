@@ -524,10 +524,12 @@ PY
   [ "$output" = 'blocking=0 major=0 unclassified=0' ]
 }
 
-# _adopt1 <step> <run> <kind> [<prev>]: lint the candidate and adopt it.
+# _adopt1 <step> <run> <kind> [<prev>]: take the subject (R5, #1315), lint the
+# candidate and adopt it.
 _adopt1() {
   local c="$D/analysis/$TODAY-$1-run$2.candidate.md" pv=()
   if [ -n "${4-}" ]; then pv=(--prev "$4"); fi
+  "$PLUGIN_ROOT/scripts/redraft.sh" toy Issue-7 --dispatching "$1" > /dev/null
   "$PLUGIN_ROOT/scripts/dispatch-lint.sh" "$c" subagent --class "$1" --kind "$3" "${pv[@]}" > /dev/null 2>&1
   "$PLUGIN_ROOT/scripts/redraft.sh" toy Issue-7 --adopt "$c" "$2" pass > /dev/null
 }
@@ -741,4 +743,80 @@ _adopt1() {
   "$CLOG" "$D" review "acted on question 01 (b)"
   _mk review x
   _next "dispatch recheck $m1"
+}
+
+# ---- a retired report in a wave (#1315) ----------------------------------------
+# After a retire, `mode` or `next` names the fresh run, not checklist-round.sh's
+# status. Neither script changed.
+
+# _rep1 <step> <run>: a candidate with no blocking finding.
+_rep1() {
+  local f="$D/analysis/$TODAY-$1-run$2.candidate.md"
+  if [ "$1" = redmr ]; then
+    printf 'context: subagent\nmodel: fable\n\n# Red-team review\n\n## Summary\n0 blocking, 0 major, 0 minor, 1 info\n\n## Findings\n### [INFO] a note\nnothing to do\n\n## Chain analysis\nNo two findings combine.\n' > "$f"
+  else
+    printf 'context: subagent\nmodel: fable\n\n# Code review\n\n## Summary\n0 blocking, 1 important, 0 minor\n\n### Important\n- concern 1: f.sh:1 misleads\n- it reads well otherwise\n' > "$f"
+  fi
+}
+# _heldw <step> <answer>: the held check's stdout.
+_heldw() {
+  run --separate-stderr "$PLUGIN_ROOT/scripts/redraft.sh" toy Issue-7 --held "$1"
+  _ok "held=$2"
+}
+
+@test "#1315 held in a wave: redmr run 1 retired after a commit: next re-opens review; after an empty commit it is recorded and next says triage" {
+  _wave1 0
+  _mk redmr '~'
+  _rep1 redmr 1
+  _adopt1 redmr 1 full
+  _fix 'during the hold'
+  _heldw redmr 'retired run=1'
+  _next 'reopen review (HEAD moved after review run 1)'
+  # The same start with only an empty commit.
+  _git "$SRC" reset -q --hard "$BASE"
+  _ckw
+  _wave1 0
+  _mk redmr '~'
+  _rep1 redmr 1
+  _adopt1 redmr 1 full
+  _git "$SRC" commit -q -s --allow-empty -m empty
+  _heldw redmr 'same run=1'
+  _rec redmr 0
+  _next 'triage review run 1, redmr run 1'
+}
+
+@test "#1315 held in a wave: a retired forced re-check: next still says dispatch recheck from redmr's head while status says full" {
+  local h
+  _wave1 0
+  _mk redmr '~'
+  _rec redmr 0
+  h="$(_rh redmr 1)"
+  _fix 'the joint pass'
+  _pass
+  _next "dispatch recheck $h"
+  _rep1 redmr 2
+  "$PLUGIN_ROOT/scripts/redraft.sh" toy Issue-7 --dispatching redmr > /dev/null
+  "$PLUGIN_ROOT/scripts/redraft.sh" toy Issue-7 --adopt "$D/analysis/$TODAY-redmr-run2.candidate.md" 2 pass > /dev/null
+  _fix 'during the hold'
+  _heldw redmr 'retired run=2'
+  _next "dispatch recheck $h"
+  run --separate-stderr "$CR" "$D" redmr status
+  [[ "$output" == *'next_run=2 kind=full'* ]] || { echo "$output" >&2; return 1; }
+}
+
+@test "#1315 held in a wave: a retired review run: mode wave; back at a waiting run's tree, that run waits" {
+  _rep1 review 1
+  _adopt1 review 1 full
+  _fix 'during the hold'
+  _heldw review 'retired run=1'
+  _mode wave
+  # Run 1 is recorded here; run 2 is retired, and the operator takes the commit back.
+  _rec review 0
+  _mode 'wave, run 1 waits'
+  _fix 'a commit'
+  _rep1 review 2
+  _adopt1 review 2 full
+  _git "$SRC" reset -q --hard HEAD~1
+  _heldw review 'retired run=2'
+  _mode 'wave, run 1 waits'
 }
