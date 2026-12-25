@@ -191,6 +191,7 @@ devAgent/
 │   │   milestones.sh (#734; lib/milestones.py) — read-only milestone rows and spans,
 │   │   questions.sh (#1334) — every operator question of every project, or one to ask (`--show`), read-only (§7.6),
 │   │   issue-resolve.sh (#1098; lib/issue-resolve.sh) — the issue a command's leading token names, for the model (§6.1), read-only,
+│   │   issue-context.sh (#751) — one issue's tree, branch, baseline and pending comments, for every model-run step (§7.5), read-only,
 │   │   actuals.sh (#735; lib/actuals.py) — the per-issue actuals document the portfolio reads,
 │   │   plan-estimate.sh (#738; lib/plan-estimate.py) — the plan's structured estimate, read-only (`--size-check`, #937: scope's gate),
 │   │   size-bins.sh (#937; lib/size-bins.py) — the four line bins: classify paths, total a per-file listing, check <devdoc>/size-bins.toml, read-only,
@@ -200,7 +201,7 @@ devAgent/
 │   │   wbs-estimate.sh (#754; lib/wbs-estimate.py) — the step-7 copy onto the WBS leaf (§13.8), ...
 │   ├── analyze-static.sh    # wraps existing static_analysis_diff.py
 │   ├── analyze-sanitizers.sh
-│   ├── redraft.sh           # #929: improve's re-draft, --save, --saved, --adopt; --save-replaced, --blob, each with --file (§5.2)
+│   ├── redraft.sh           # #929: improve's re-draft, --save, --saved, --adopt; --save-replaced, --blob, each with --file (§5.2); --clear-comments (#751)
 │   ├── review-wave.sh       # #669: review and redmr as one wave: mode, next, wait, pass, reopen (§5.2)
 │   └── checklist-{init,advance,mark,log,round,stuck,unstuck}.sh
 ├── templates/               # plugin-shipped default artifacts
@@ -4166,6 +4167,24 @@ silence it. A mid-run HEAD move in the
 measured tree likewise refuses rather than stamping a SHA the suites did not
 run against. Per-call opt-out: `DEVAGENT_TREE_GUARD_OVERRIDE=1`, truth-valued
 exactly like the scope override.
+
+Since #751 the model-run steps read the same tree, and the issue's own branch,
+baseline and pending review comments, from one read-only command,
+`scripts/issue-context.sh <project> <Issue-N>`. Both arguments are required: it
+never asks the shared slot or a pin which issue is meant. On exit 0 it prints
+four lines, `tree=`, `branch=`, `baseline_sha=` and `pending_comments_file=`,
+with an empty value where there is none. The tree is `active_tree_resolve`'s; the
+rest is `state_issue_get`'s, so another issue's values are never printed. Until
+the active revision block's branch row is `[x]` the branch and the baseline print
+empty, whatever the state holds. Exit 1: the issue or its tree cannot be
+resolved, a recorded worktree that is gone included. Exit 2: usage. Exit 3: the
+branch row is `[x]` and a value is missing; stderr names it, with the repair.
+Nothing is on stdout on a non-zero exit. A step stops on any of them: it never
+takes another tree, and quality never reads one as a zero diff.
+`redraft.sh <project> <issue> --tree` stands beside it for the steps that need the
+operator-question refusal and the tree's HEAD, which this command does not give.
+Draft clears the comments with `redraft.sh <project> <issue> --clear-comments`,
+which writes that issue's table only.
 
 Since #659 `run-suite.sh` takes its ISSUE only from its second positional
 argument or the per-session `DEVAGENT_ACTIVE_ISSUE` pin (the argument wins when

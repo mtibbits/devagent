@@ -1012,6 +1012,10 @@ Partly delivered. A requirement here that is not built yet starts with
   commit, tree and branch it measured in its artifact. It refuses to run from another
   checkout of the project, and preship refuses an artifact taken on another branch,
   with or without an Evidence block. {refines: SR-18}
+- FR-153: Every model-run step takes the issue's tree, branch, baseline and pending
+  review comments from one read-only command, which refuses a recorded worktree
+  that is gone and a finished branch step with no recorded baseline; a step stops
+  on its refusal and never skips. {refines: SR-18}
 - FR-135: (Planned.) Every project-resolving entry point rejects a project name that is
   not configured before it writes any state, refuses a stale project value
   left in the session environment, and resolves the right project from a
