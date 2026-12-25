@@ -394,15 +394,22 @@ EOF
 
 # ---- #751: --clear-comments, the per-issue clear draft runs once the plan is written.
 
+# _top_pending: the state file's top-level pending_comments_file.
+_top_pending() { python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" get "$DA_HOME/state/toy.toml" pending_comments_file; }
+
 @test "redraft --clear-comments clears the issue's own key, not the top level" {
   _tset active_issue '"Issue-8"'
   _tset pending_comments_file '"/eight.md"'
   _tset context.Issue-7.pending_comments_file '"/seven.md"'
+  # Compared with what was stored, not with the literal: under Git Bash MSYS
+  # converts the fixture's /eight.md argument to its C:/ form.
+  local top; top="$(_top_pending)"
+  [[ "$top" == */eight.md ]]
   _rd --clear-comments
   [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
   [ -z "$output" ]
   [ "$(_sget pending_comments_file)" = "" ]
-  [ "$(python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" get "$DA_HOME/state/toy.toml" pending_comments_file)" = /eight.md ]
+  [ "$(_top_pending)" = "$top" ] || { echo "top level: $top -> $(_top_pending)" >&2; return 1; }
 }
 
 @test "redraft --clear-comments clears the mirror of the active issue" {
