@@ -75,6 +75,13 @@ fetches or prompts, prints one `CI …:` line, and acts on it:
     forge.
 
   Either way, then run `/devagent:unstuck` and `/devagent:next`.
+- **Merged MR**: prints no CI line and merges as before.
+- **Closed, unmerged MR**: prints no CI line, merges nothing, marks row 19
+  `[!]`, writes `STUCK` with `PR closed unmerged; …` and exits 1 (#1086). If
+  you reopen the PR, run `/devagent:unstuck` and re-run this step. To close
+  out an abandoned PR, run `/devagent:unstuck`, then mark the step `[-]` with
+  `/devagent:checklist-mark`; mergemr stops on the same closed PR, so its row
+  needs the same.
 - **Local branch is not the MR head** (a commit not pushed yet, or a
   branch behind a push made elsewhere): exits 1 with `mergetoall: local
   <branch> (<sha7>) is not the MR head CI checked (<sha7>)`, nothing
@@ -83,7 +90,7 @@ fetches or prompts, prints one `CI …:` line, and acts on it:
   `all_prs_branch`.
 
 `DA_YES=1` does not bypass this: the CI check runs before the permission
-gate. The only way past a red or pending CI is the reviewed de-scope
+gate. The only way past a red or pending CI, or a closed MR, is the reviewed de-scope
 `ci_gate = "off"` (per project, or under `[defaults]`), which skips the
 read entirely.
 

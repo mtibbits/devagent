@@ -396,6 +396,92 @@ _state() { _devagent_toml get "$HOME/.claude/devagent/state/$TEST_PROJECT.toml" 
     [ "$(_all_prs_tip)" = "$tip" ]
 }
 
+# --- #1086: a closed, unmerged MR stops step 19 --------------------------------
+# _ci_state <STATE>: the served rollup, whatever its checks, with the PR in <STATE>.
+_ci_state() {
+    jq --arg s "$1" '.state = $s' "$GH_STUB_PR_CHECKS_FILE" > "$DEVAGENT_TMP/mr-checks.state" \
+        && mv "$DEVAGENT_TMP/mr-checks.state" "$GH_STUB_PR_CHECKS_FILE"
+}
+
+@test "#1086 a closed, unmerged MR marks step 19 [!], exits 1 and merges nothing" {
+    local cl="$DEVDOC_DIR/Issue-1/checklist.md" stuck="$DEVDOC_DIR/Issue-1/STUCK" rollup tip want
+    _ci_mta green
+    tip="$(_all_prs_tip)"
+    for rollup in green red; do
+        _ci_serve "$rollup"
+        _ci_state CLOSED
+        mark_step "$cl" 19 ' '
+        rm -f "$stuck"
+        DA_YES=1 run "$DEVAGENT_ROOT/scripts/mergetoall.sh" "$TEST_PROJECT" Issue-1
+        echo "$rollup: $status: $output"
+        [ "$status" -eq 1 ]
+        [ "$(_all_prs_tip)" = "$tip" ]
+        assert_step "$cl" 19 '!' mergetoall
+        for want in 'PR closed unmerged; nothing was merged into dev/all-prs.' '/devagent:unstuck' '/devagent:checklist-mark'; do
+            grep '^Reason:' "$stuck" | grep -qF "$want"
+        done
+        [[ "$output" == *"mergetoall: PR closed unmerged; nothing was merged into dev/all-prs."* ]]
+        run grep '^CI ' <<<"$output"
+        [ "$status" -eq 1 ]
+    done
+}
+
+@test "#1086 a merged MR still proceeds and prints no CI line" {
+    _ci_mta green
+    _ci_state MERGED
+    run "$DEVAGENT_ROOT/scripts/mergetoall.sh" "$TEST_PROJECT" Issue-1
+    echo "$output"
+    [ "$status" -eq 0 ]
+    [ -s "$GH_STUB_PR_CHECKS_LOG" ]      # it did read
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 19 x mergetoall
+    run grep '^CI ' <<<"$output"
+    [ "$status" -eq 1 ]
+}
+
+@test "#1086 next --auto into a closed MR stops at step 19" {
+    local cl="$DEVDOC_DIR/Issue-1/checklist.md" s
+    _ci_mta green
+    _ci_state CLOSED
+    for s in 8 9 10 11 12 13 14 15 16 18; do mark_step "$cl" "$s" x; done
+    run "$DEVAGENT_ROOT/scripts/next.sh" "$TEST_PROJECT" --auto
+    echo "$output"
+    [ "$status" -eq 1 ]
+    assert_step "$cl" 19 '!' mergetoall
+    assert_step "$cl" 20 ' ' updatewbs
+    grep -q '^Reason: *PR closed unmerged' "$DEVDOC_DIR/Issue-1/STUCK"
+    [ "$(grep -c '^dispatch: ' <<<"$output")" -eq 1 ]
+    run grep -E '^CI |^CHAIN:|PHASE BREAK' <<<"$output"
+    [ "$status" -eq 1 ]
+}
+
+@test "#1086 a closed MR's two remedies work: reopen and re-run, or mark the step [-]" {
+    local cl="$DEVDOC_DIR/Issue-1/checklist.md" s
+    _ci_mta green
+    _ci_state CLOSED
+    for s in 8 9 10 11 12 13 14 15 16 18; do mark_step "$cl" "$s" x; done
+    run "$DEVAGENT_ROOT/scripts/mergetoall.sh" "$TEST_PROJECT" Issue-1
+    [ "$status" -eq 1 ]
+    # (b) an abandoned PR: unstick, mark [-], and next goes on to the following step.
+    run "$DEVAGENT_ROOT/scripts/unstuck.sh" "$TEST_PROJECT"
+    echo "$output"
+    [ "$status" -eq 0 ]
+    [ ! -e "$DEVDOC_DIR/Issue-1/STUCK" ]
+    cp "$cl" "$DEVAGENT_TMP/unstuck.md"
+    run "$DEVAGENT_ROOT/scripts/checklist-mark.sh" --by-name "$DEVDOC_DIR/Issue-1" mergetoall -
+    [ "$status" -eq 0 ]
+    run "$DEVAGENT_ROOT/scripts/next.sh" "$TEST_PROJECT"
+    echo "$output"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"→ Run /devagent:updatewbs "* ]]
+    # (a) the PR reopened, still green: unstick and re-run the step.
+    cp "$DEVAGENT_TMP/unstuck.md" "$cl"
+    _ci_state OPEN
+    run "$DEVAGENT_ROOT/scripts/mergetoall.sh" "$TEST_PROJECT" Issue-1
+    echo "$output"
+    [ "$status" -eq 0 ]
+    assert_step "$cl" 19 x mergetoall
+}
+
 @test "#782 ci_gate = \"off\" merges past a red rollup with no read" {
     _ci_mta red
     devagent_config_set "$HOME/.claude/devagent/config.toml" "project.$TEST_PROJECT.ci_gate" off

@@ -95,6 +95,15 @@ if [ -n "$mr_url" ]; then
     if [ "$CI_GATE" != off ]; then
         ci_read "$project" "$issue_arg" "$mr_url"
         ci_report "$issue_dir"
+        # #1086: ci_verdict reads a closed MR as nothing to gate, which holds for next's
+        # report but not here: its PR was rejected. Before the head comparison below, so
+        # a stale branch does not hide the reason. mergemr rule 4 is step 20's own stop.
+        if [ "$CI_RESULT" = closed ]; then
+            closed_why="PR closed unmerged; nothing was merged into $all_prs. If you reopen it, run /devagent:unstuck and re-run this step. To close out an abandoned PR, run /devagent:unstuck, then mark this step [-] with /devagent:checklist-mark"
+            echo "mergetoall: $closed_why" >&2
+            bash "$DEVAGENT_ROOT/scripts/checklist-stuck.sh" --name mergetoall "$issue_dir" "$closed_why" || true
+            exit 1
+        fi
         ci_verdict
         case "$CI_VERDICT" in
             red)

@@ -978,3 +978,15 @@ _q1334() { _flat < "$C/questions.md"; }
   run grep -F 'Not yet checked' "$REPO/docs/answer-from-phone.md"
   [ "$status" -eq 1 ]
 }
+
+# --- #1086: step 19 on a closed MR, on a CI hold and at a phase break ---------
+# _mta_ci: mergetoall.md's "Requires green CI" section on one line.
+_mta_ci() { sed -n '/^## Requires green CI/,/^## If the permission gate/p' "$C/mergetoall.md" | _flat; }
+
+@test "#1086 mergetoall.md states the merged and closed cases" {
+  local s t; s="$(_mta_ci)"
+  for t in '**Merged MR**: prints no CI line' '**Closed, unmerged MR**: prints no CI line' \
+           'marks row 19 `[!]`' '/devagent:checklist-mark' '/devagent:unstuck' 'mergemr stops on the same closed PR'; do
+    grep -qF -- "$t" <<< "$s" || { echo "lacks: $t" >&2; false; }
+  done
+}
