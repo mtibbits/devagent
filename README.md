@@ -138,7 +138,9 @@ bullets to that file.
 
 `20 mergemr` merges the PR only when the project sets `permissions.merge_mr =
 true`, and only at the head the last passing `preship` verified; otherwise it
-marks its row `[?]` until the PR is merged elsewhere. `/devagent:next`
+marks its row `[?]` until the PR is merged elsewhere. It stops when that head
+does not contain the default branch's current tip, since its checks ran on an
+older base: merge the base forward and verify again. `/devagent:next`
 re-checks a `[?]` mergemr row on every run and, while the PR is open, prints a
 `WAITING` line and stops; nothing polls, and cleanup waits for the row
 (`/devagent:mergemr` lists the escapes).
@@ -583,8 +585,8 @@ and the leak gate's `repo-owner`, `post-comment`, `issue-body` and `edit-body` (
 | `edit-body`    | `<repo> <num> --project <name> --issue <issue-dir-name> --file <body> --base <base> --review <record>` | the issue's URL, once its body is the new text: the leak gate passes inside the verb, and the body is still `<base>` (optional; GitHub only; a hold exits the `leak-held` code; the other backends answer 2) |
 
 Every code backend MUST implement `push-branch`, `create-mr`, `mr-state`,
-`mr-comments` and `merge-mr`, and MAY implement `issue-mrs`, `mr-checks` and
-`mr-view` (spec §9.2):
+`mr-comments` and `merge-mr`, and MAY implement `issue-mrs`, `mr-checks`,
+`mr-view` and `mr-behind` (spec §9.2):
 
 | Verb          | Args                                                          | Output / exit          |
 |---------------|---------------------------------------------------------------|------------------------|
@@ -596,6 +598,7 @@ Every code backend MUST implement `push-branch`, `create-mr`, `mr-state`,
 | `issue-mrs`   | `<repo> <id>...`                                              | `issue`/`mr` lines per id (optional; read by `wbs update`; absent = exit 78, or 2 for an unknown verb) |
 | `mr-checks`   | `<mr-url>`                                                    | `state`, `head` and one line per CI check, a `pass` line ending in its conclusion (optional; read by `next` and `mergetoall`, #782; conclusion #1097) |
 | `mr-view`     | `<mr-url>`                                                    | the `mr-checks` lines plus the merge facts (optional; read by `mergemr`, #885) |
+| `mr-behind`   | `<mr-url> <base-branch> <head-sha>`                           | `behind`, how many base commits the head lacks, and the base's tip (optional; GitHub only; read by `mergemr`, #1077) |
 
 Exit-code conventions across all backends:
 

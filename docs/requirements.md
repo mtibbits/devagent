@@ -465,9 +465,13 @@ tracker.
   is exactly `true` and only at the head preship verified, or at a head
   re-recorded after such a merge-forward, the latter only on green CI. When
   the PR conflicts with its base, it names the conflicted paths and the
-  cheaper remedy when that remedy applies. Otherwise it marks
-  its row waiting until the PR is merged elsewhere, decides from one read,
-  never polls, and waits while a recorded dependency is unmerged.
+  cheaper remedy when that remedy applies. It never merges a head that does
+  not contain the default branch's current tip: it stops and names the
+  merge-forward and the new verification, or waits when it cannot tell. A PR
+  already handed to the forge's auto-merge or merge queue is left to the
+  forge. Otherwise it marks its row waiting until the PR is merged elsewhere,
+  decides at once, never polls, and waits while a recorded dependency is
+  unmerged.
   {refines: SR-1}
 - FR-45: A squash merge carries the PR's closing references and its
   commits' sign-off and co-author lines. {refines: SR-1}

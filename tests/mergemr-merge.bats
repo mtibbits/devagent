@@ -565,6 +565,20 @@ _real_backend() {
     grep -qxF '!`bash "${CLAUDE_PLUGIN_ROOT}/scripts/mergemr.sh" $ARGUMENTS`' "$doc"
 }
 
+@test "#1077 docs: row 14 and the read row state the behind texts" {
+    local doc="$DEVAGENT_ROOT/commands/mergemr.md" row t
+    row="$(grep -F '| 14 |' "$doc")"
+    for t in 'which head ' ' does not contain (behind by '; do
+        grep -qF -- "$t" <<<"$row" || { echo "row 14 lacks: $t" >&2; return 1; }
+        grep -qF -- "$t" "$MM"
+    done
+    row="$(grep -F '| read |' "$doc")"
+    for t in 'could not read whether the PR is behind ' ' has no mr-behind; merge the PR by hand'; do
+        grep -qF -- "$t" <<<"$row" || { echo "the read row lacks: $t" >&2; return 1; }
+        grep -qF -- "$t" "$MM"
+    done
+}
+
 # #713: under a trust policy in scope the policy alone decides merge_mr, and the
 # decision is read only AFTER the entry check — a gate read before it saw config.
 @test "#713 trust: a policy-closed merge_mr is not opened by config merge_mr=true" {
