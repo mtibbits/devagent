@@ -31,15 +31,15 @@ _mark() {
     "${1##*-}" "$2" "$3" > "$1/QUARANTINE"
 }
 
-# _guard: an entry point in miniature (trust check, then the guard), as
-# next.sh will be once Task 7 wires it.
+# _guard [<issue>]: an entry point in miniature (trust check, then the guard),
+# as next.sh will be once Task 7 wires it.
 _guard() {
   run --separate-stderr bash -c '
     set -euo pipefail
     for l in paths io config state active trust quarantine; do source "$PLUGIN_ROOT/scripts/lib/$l.sh"; done
     trust_entry_check "next" wid
-    quarantine_guard "next" wid
-    echo PROCEED'
+    quarantine_guard "next" wid "${1:-}"
+    echo PROCEED' _ "$@"
 }
 
 @test "pull AC1: pre-work → only QUARANTINE on disk, rc 6, state sha unchanged, stub call log exactly: whoami, events, state-exists, events, issue-fields, events, events, comment-records, transition, events" {
@@ -295,6 +295,92 @@ event 2026-11-02T10:00:00Z 1" ]
   python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" get "$STATE" pulled.Issue-7 >/dev/null
   grep -qE '^Issue-8 *= *true' "$STATE"
   [ "$(grep '^- \[' "$DEVDOC/Issue-7/checklist.md")" = "$rows" ]
+}
+
+# _parked_release: park Issue-7 with park.sh, quarantine it while it is parked,
+# then release it on the tracker. ROWS is its step rows as park left them.
+_parked_release() {
+  "$PLUGIN_ROOT/scripts/park.sh" wid Issue-7 >/dev/null 2>&1
+  ROWS="$(grep '^- \[' "$DEVDOC/Issue-7/checklist.md")"
+  [ "$(grep -c '^- \[P\]' <<<"$ROWS")" -eq 1 ] || { echo "park marked: $ROWS" >&2; return 1; }
+  qf_get parked.Issue-7 >/dev/null
+  qf_get context.Issue-7.branch >/dev/null
+  qf_ev 2026-11-02T10:00:00Z 5 1001 user labeled
+  _guard Issue-7
+  [ "$status" -eq 11 ] || { echo "guard rc=$status stderr=$stderr" >&2; return 1; }
+  qf_ev 2026-11-02T11:00:00Z 9 2002 user unlabeled
+}
+
+# _row <revision> <row text>: the glyph of that row in that revision block.
+_row() {
+  awk -v r="## Revision $1" -v t="$2" '
+    /^## / { on = ($0 == r) } on && substr($0, 7) ~ ("^ *" t "$") { print substr($0, 4, 1); exit }
+  ' "$DEVDOC/Issue-7/checklist.md"
+}
+
+@test "pull: releasing a parked issue returns its [P] row to [~] (#1048)" {
+  qf_policy separate
+  local want
+  _parked_release
+  [[ "$ROWS" == *"- [P] 4. scope"* ]]
+  want="${ROWS/- \[P\] 4. scope/- [~] 4. scope}"
+  run --separate-stderr "$PULL" wid origin 7
+  [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
+  [ "$(grep '^- \[' "$DEVDOC/Issue-7/checklist.md")" = "$want" ] || { cat "$DEVDOC/Issue-7/checklist.md" >&2; return 1; }
+  # The milestones report closes a parked span on this entry.
+  [ "$(grep -c ' resume: issue resumed$' "$DEVDOC/Issue-7/checklist.md")" -eq 1 ]
+  # The state of an in-work release, as in the test above.
+  [ ! -e "$DEVDOC/Issue-7/QUARANTINE" ]
+  grep -qE '^active_issue *= *"Issue-7"' "$STATE"
+  grep -qE '^branch *= *"feat/7-widgets"' "$STATE"
+  qf_absent context.Issue-7
+  qf_absent parked.Issue-7
+  qf_get pulled.Issue-7 >/dev/null
+  grep -qE '^Issue-8 *= *true' "$STATE"
+}
+
+@test "pull: a [P] row that cannot be flipped warns and the pull still succeeds (#1048)" {
+  qf_policy separate
+  _parked_release
+  local p2="$BATS_TEST_TMPDIR/plugin"
+  mkdir -p "$p2"
+  cp -r "$PLUGIN_ROOT/scripts" "$PLUGIN_ROOT/templates" "$p2/"
+  printf '\nchecklist_mark_line() { die "checklist_mark_line: planted"; }\n' >> "$p2/scripts/lib/checklist.sh"
+  run --separate-stderr "$p2/scripts/pull.sh" wid origin 7
+  [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
+  [ "$output" = "pulled Issue-7" ]
+  [[ "$stderr" == *"could not be returned from [P] to [~]"* ]] || { echo "$stderr" >&2; return 1; }
+  [ "$(grep '^- \[' "$DEVDOC/Issue-7/checklist.md")" = "$ROWS" ]
+  grep -qE '^active_issue *= *"Issue-7"' "$STATE"
+}
+
+@test "pull: a [P] row in an older revision block is the one flipped (#1048)" {
+  qf_policy separate
+  # Draft is done and the text changed since the plan, so this release revises.
+  printf '%064d\n' 0 > "$DEVDOC/Issue-7/sow_hash"
+  _parked_release
+  run --separate-stderr "$PULL" wid origin 7
+  [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
+  grep -qx '## Revision 2' "$DEVDOC/Issue-7/checklist.md"
+  [ "$(_row 1 '4\\. scope')" = "~" ] || { cat "$DEVDOC/Issue-7/checklist.md" >&2; return 1; }
+  [ "$(_row 2 '4\\. scope')" = " " ] || { cat "$DEVDOC/Issue-7/checklist.md" >&2; return 1; }
+  run grep -c '^- \[P\]' "$DEVDOC/Issue-7/checklist.md"
+  [ "$output" = 0 ]
+}
+
+@test "pull: a release parked at draft with a changed statement of work still goes STUCK (#1048)" {
+  qf_policy separate
+  local cl="$DEVDOC/Issue-7/checklist.md" old
+  sed 's/^- \[x\] 2\. draft$/- [ ] 2. draft/' "$cl" > "$cl.n" && mv "$cl.n" "$cl"
+  old="$(printf '%064d' 0)"
+  printf '%s\n' "$old" > "$DEVDOC/Issue-7/sow_hash"
+  _parked_release
+  [[ "$ROWS" == *"- [P] 2. draft"* ]]
+  run --separate-stderr "$PULL" wid origin 7
+  [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
+  [ -f "$DEVDOC/Issue-7/STUCK" ]
+  [ "$(_row 1 '2\\. draft')" = "!" ] || { cat "$cl" >&2; return 1; }
+  [ "$(cat "$DEVDOC/Issue-7/sow_hash")" = "$old" ]
 }
 
 @test "pull: re-entry end to end — held: guard rc 11; approver removes the label; pull rc 0 (release branch); guard proceeds" {

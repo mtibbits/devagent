@@ -35,7 +35,10 @@ a person chose this command, so a person decides whether to run it again.
 How the hold ends:
 
 - Under a trust policy, a trusted approver releases the issue on the tracker,
-  then `/devagent:pull <project> <n>` brings it back with its context. Until
+  then `/devagent:pull <project> <n>` brings it back with its context. An
+  issue that was parked comes back active: its `[P]` row reads `[~]`, or `[!]`
+  when its statement of work changed and that marked it STUCK. If that pull
+  exits 10 in the in-work release, the row stays `[P]`. Until
   that pull, switch refuses it as a target, released or not.
 - With no trust policy the tracker is never read, so a release there changes
   nothing here, and pulling the held issue is refused too. The hold is the

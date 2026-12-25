@@ -747,6 +747,23 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
     sow_baseline "$project" "$issue_id" "$issue_dir" "$STAGE_SOW" "$scaffolded"
   fi
 
+  # #1048: a parked issue that this pull released is active again, so its [P]
+  # row goes back to [~] and the un-park is logged, as resume.sh does. After
+  # sow_baseline, not before: a [P] draft row with a changed statement of work
+  # is its rule 6 (STUCK), and a flip first would make it rule 4 (run on). The
+  # LINE is marked, not the step number: rule 5 may just have opened a block
+  # that reuses the numbers (#587). The pull itself is done, so a failure here
+  # only warns.
+  if [[ "$QUARANTINE_RELEASED" == inwork ]]; then
+    local parked_row
+    parked_row="$(checklist_find_glyph_line "$issue_dir/checklist.md" P)" || parked_row=""
+    if [[ -n "$parked_row" ]]; then
+      ( checklist_mark_line "$issue_dir/checklist.md" "${parked_row%%:*}" "~" \
+          && log_append "$issue_dir" "resume" "issue resumed" ) \
+        || warn "the released issue is active, but line ${parked_row%%:*} of $issue_dir/checklist.md could not be returned from [P] to [~] and logged"
+    fi
+  fi
+
   info "pulled ${repo}#${num} into ${issue_dir}"
   checklist_print_next_hint "$issue_dir/checklist.md" "$project" "$issue_id"
   # #1099: the one stdout line, a machine-read contract
