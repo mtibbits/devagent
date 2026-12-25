@@ -847,6 +847,7 @@ case "$v" in
   branch-exists|merged-pr-head) exit 1 ;;
   mr-view) cat "$MM_VIEW" ;;
   mr-checks) grep -E $'^(state|head|pass|pending|fail)\t' "$MM_VIEW" ;;
+  mr-behind) printf 'behind\t0\t%040d\n' 0 ;;
   merge-mr) printf '%s\n' "$*" >> "$MM_MERGES" ;;
   *) exit 2 ;;
 esac

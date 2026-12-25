@@ -601,6 +601,105 @@ EOF2
     _stop_is 14 "conflict with main (conflicted paths unknown: cannot resolve the issue tree: active_tree_resolve: recorded worktree_path is not a usable git tree: $DEVAGENT_TMP/gone-wt — refusing to silently measure a different tree instead (#571/#148)); $R14_TODAY"
 }
 
+# ---- #1077: rule 14 stops a head that lacks the default branch's tip ----------------
+
+BH_TIP=0f1e2d3c4b5a69788796a5b4c3d2e1f001234567
+BH_READ="could not read whether the PR is behind main"
+
+# _behind <n>: the forge says the head lacks <n> commits of the base, whose tip is BH_TIP.
+_behind() { export STUB_BEHIND_OUT=$'behind\t'"$1"$'\t'"$BH_TIP"; }
+
+@test "#1077 R14: a head behind the default branch stops, no merge-mr call" {
+    _behind 1
+    _run
+    _stop_is 14 "$(_bh_text 1 "$BH_TIP")"
+    [ ! -e "$MERGE_LOG" ]
+    [ "$(cat "$STUB_DIR/mr-behind.args")" = "$URL main $PR_HEAD" ]
+}
+
+@test "#1077 R14: a base branch with a slash is passed whole" {
+    _set default_baseline origin/release/1.x
+    _view base=release/1.x
+    _behind 12
+    _run
+    _stop_is 14 "$(_bh_text 12 "$BH_TIP" "$PR_HEAD" release/1.x)"
+    [ "$(cat "$STUB_DIR/mr-behind.args")" = "$URL release/1.x $PR_HEAD" ]
+}
+
+@test "#1077 R14: behind stops ahead of pending and red CI, and of BEHIND" {
+    local v
+    _behind 1
+    for v in checks=pending:ci checks=fail:ci mergestate=BEHIND; do
+        echo "leg: $v" >&2
+        _view "$v"
+        _run
+        _stop_is 14 "$(_bh_text 1 "$BH_TIP")"
+        _unstuck
+    done
+    [ ! -e "$MERGE_LOG" ]
+}
+
+@test "#1077 read: a failed or timed-out behind read waits, no merge-mr call" {
+    local rc
+    for rc in 1 5; do
+        STUB_BEHIND_RC=$rc _run
+        _wait_is read "$BH_READ: boom"
+    done
+    STUB_BEHIND_RC=1 STUB_BEHIND_ERR="" _run
+    _wait_is read "$BH_READ: github.sh exited 1"
+    STUB_BEHIND_SLEEP=10 DEVAGENT_MERGEMR_READ_SECS=1 _run
+    _wait_is read "$BH_READ: timed out after 1s"
+    [ ! -e "$MERGE_LOG" ]
+}
+
+@test "#1077 read: a backend without mr-behind waits and names a way out" {
+    local rc
+    for rc in 2 78; do
+        STUB_BEHIND_RC=$rc _run
+        _wait_is read "$BH_READ: github has no mr-behind; merge the PR by hand"
+    done
+    [ ! -e "$MERGE_LOG" ]
+}
+
+@test "#1077 read: an empty or malformed behind reply waits, never merges" {
+    local out ok=$'behind\t0\t'"$BH_TIP"
+    for out in "" "behind" $'behind\t0' $'behind\t0\t' $'behind\t\t'"$BH_TIP" $'behind\t00\t'"$BH_TIP" \
+               $'behind\t-1\t'"$BH_TIP" $'behind\t0\t'"${BH_TIP:0:7}" "$ok"$'\textra' "$ok"$'\n'"$ok" "x$ok"; do
+        printf 'leg: [%s]\n' "$out" >&2
+        STUB_BEHIND_OUT="$out" _run
+        _wait_is read "$BH_READ: unrecognised mr-behind output"
+    done
+    [ ! -e "$MERGE_LOG" ]
+}
+
+@test "#1077 no behind read when an earlier rule decides" {
+    _behind 1
+    _view automerge=on
+    _run
+    _wait_is 12 "merge accepted; waiting (green, MERGEABLE/CLEAN)"
+    _view mergeable=UNKNOWN mergestate=UNKNOWN
+    _run
+    _wait_is 13 "mergeability not computed yet"
+    _setb permissions.merge_mr false
+    _view
+    _run
+    _wait_is 8 "waiting for merge (green, MERGEABLE/CLEAN)"
+    _setb permissions.merge_mr true
+    _view mergeable=CONFLICTING mergestate=DIRTY
+    _run
+    _stop_is 14 "conflict with main (conflicted paths unknown: cannot resolve origin/main); $R14_TODAY"
+    [ "$(_calls mr-behind)" -eq 0 ]
+}
+
+@test "#1077 R12: auto-merge turned off for a forwarded head, then behind stops at rule 14" {
+    devagent_state_set "$STATE" verified_by forward
+    _view checks="pending:ci" automerge=on
+    _behind 1
+    _run
+    _stop_is 14 "$(_bh_text 1 "$BH_TIP")"
+    [ "$(cat "$MERGE_LOG")" = "$(_argv "$URL" --disable-auto)" ]
+}
+
 @test "#1125 config: bad merge_forward.verify dies at mergemr start, also with merge_mr false" {
     _mf '"maybe"' -
     for mm in true false; do

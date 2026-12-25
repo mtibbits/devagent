@@ -5,7 +5,8 @@
 # passing preship recorded (verified_head). Never waits: every read is bounded and a
 # run decides at once. Rule 14 (#1125) also makes one fetch of default_baseline's
 # branch, bounded by DEVAGENT_MERGEMR_FETCH_SECS, and runs a local `git merge-tree`
-# that writes loose objects into the issue tree, to name the conflicted paths.
+# that writes loose objects into the issue tree, to name the conflicted paths. It also
+# stops a head that lacks the default branch's current tip (#1077, one mr-behind read).
 # With `required_checks` set (#1097) it merges only when each of those checks is
 # `success` at that head (rules 15 and 16), and rules 8 and 12 report their states. On
 # a code backend that cannot report checks it stops instead (rule 20, CI NOT CHECKED),
@@ -29,9 +30,9 @@
 # message are in commands/mergemr.md.
 #
 # Knobs: DEVAGENT_MERGEMR_READ_SECS (20; the PR read, the re-read after a merge, each
-# dependency read), DEVAGENT_MERGEMR_MERGE_SECS (30; the merge call and the auto-merge
-# disable), DEVAGENT_MERGEMR_FETCH_SECS (20; rule 14's base fetch, #1125, and the
-# self-certification scan's fetch of a commit its tree lacks, #1097),
+# dependency read, rule 14's behind read), DEVAGENT_MERGEMR_MERGE_SECS (30; the merge
+# call and the auto-merge disable), DEVAGENT_MERGEMR_FETCH_SECS (20; rule 14's base
+# fetch, #1125, and the self-certification scan's fetch of a commit its tree lacks, #1097),
 # DEVAGENT_CI_GRACE_SECS (120; #782's no-checks grace, and #1097's for a required
 # check that has not reported), DEVAGENT_CI_READ_SECS (20; ci_read's bound, for the
 # required-checks read on a backend other than github, #1097).
@@ -309,6 +310,8 @@ _stop_unchecked() {
 }
 
 R4_TEXT="PR closed unmerged. To close out an abandoned PR, run /devagent:unstuck, then mark this step [-] with /devagent:checklist-mark"
+# rule 14's remedy in full, for a conflict and for a head behind its base (#1077).
+R14_FIX="merge it forward, run rebaseline.sh, re-run run-suite.sh and evidence-stamp.sh (review.md 6a), push, then run /devagent:preship"
 # rule 15's remedy for a required check that is not successful (#1097).
 R15_REQ_FIX="re-run the job on the forge and run /devagent:unstuck, or fix it, re-run run-suite.sh and evidence-stamp.sh (review.md 6a), push, then run /devagent:preship"
 
@@ -525,9 +528,10 @@ fwd_text="head ${verified_head:0:7} was recorded by forward and merges only on g
 # auto-merge, falls through to the rules below. The PR is left to the forge only when
 # nothing here still has to decide: a forwarded head only on green CI (#1125), and any
 # head only when every required check is success and its diff is not self-certifying,
-# or is acknowledged for this head (#1097). Otherwise auto-merge is turned off, as rule
-# 11 does, and the rules below decide; a merge queue cannot be left from here, so it
-# stops. r12_rule/r12_why: the rule that still has to decide, and why.
+# or is acknowledged for this head (#1097). Whether it is behind its base is not asked
+# (#1077): the forge can merge such a PR without rule 14. Otherwise auto-merge is
+# turned off, as rule 11 does, and the rules below decide; a merge queue cannot be left
+# from here, so it stops. r12_rule/r12_why: the rule that still has to decide, and why.
 if [ "$MV_AUTOMERGE" = on ] || [ "$MV_QUEUE" = true ]; then
     r12_rule="" r12_why=""
     if [ "$vb_forward" = 1 ] && [ "$CI_RESULT" != green ]; then
@@ -553,18 +557,17 @@ fi
 if [ "$MV_MERGEABLE" = UNKNOWN ] || [ "$MV_MERGESTATE" = UNKNOWN ]; then      # rule 13
     _wait 13 "mergeability not computed yet"
 fi
-# rule 14 (#1125 names the paths): git's own merge of verified_head and the base tip,
-# asked in the issue tree after one bounded fetch of the base. The light remedy
+# rule 14, a conflict (#1125 names the paths): git's own merge of verified_head and the
+# base tip, asked in the issue tree after one bounded fetch of the base. The light remedy
 # (preship-verified-head.sh forward) only when forward could accept it: verify = "ci",
 # every conflicted path in append_only, merged by git as text, and only insertions on
 # both sides (the hunk checker's --parse-only), no merge gate in mr.md, and no merge
 # driver on any path of git's merged tree.
 _r14() {
-    local today="merge it forward, run rebaseline.sh, re-run run-suite.sh and evidence-stamp.sh (review.md 6a), push, then run /devagent:preship"
     local why="" out rc=0 base_ref tip p joined light=1
     if ! out="$( (active_tree_resolve "$project" "$issue_arg") 2>&1 >/dev/null)"; then
         out="${out%%$'\n'*}"
-        _stop 14 "conflict with $MV_BASE (conflicted paths unknown: cannot resolve the issue tree: ${out#*: }); $today"
+        _stop 14 "conflict with $MV_BASE (conflicted paths unknown: cannot resolve the issue tree: ${out#*: }); $R14_FIX"
     fi
     active_tree_resolve "$project" "$issue_arg"     # setter-globals; never $( … )
     local tree="$ACTIVE_TREE_DIR"
@@ -581,14 +584,14 @@ _r14() {
     if [ -z "$why" ]; then
         merge_forward_merge "$tree" "$verified_head" "$tip" || rc=$?
         case "$rc" in
-            0) _stop 14 "conflict with $MV_BASE (git finds no conflict between ${verified_head:0:7} and ${tip:0:7}); $today" ;;
+            0) _stop 14 "conflict with $MV_BASE (git finds no conflict between ${verified_head:0:7} and ${tip:0:7}); $R14_FIX" ;;
             1) : ;;
             2) why="git merge-tree exited $MF_MERGE_RC" ;;
             3) why="a conflicted path contains a newline" ;;
             *) why="git reports a conflict but names no conflicted path" ;;
         esac
     fi
-    [ -z "$why" ] || _stop 14 "conflict with $MV_BASE (conflicted paths unknown: $why); $today"
+    [ -z "$why" ] || _stop 14 "conflict with $MV_BASE (conflicted paths unknown: $why); $R14_FIX"
 
     joined="${MF_CONFLICTED[0]}"
     for p in "${MF_CONFLICTED[@]:1}"; do joined+=", $p"; done
@@ -614,9 +617,31 @@ _r14() {
     if [ "$light" = 1 ]; then
         _stop 14 "conflict only in $joined; merge it forward keeping both sides' lines, run rebaseline.sh, push, then run preship-verified-head.sh forward"
     fi
-    _stop 14 "conflict with $MV_BASE in $joined; $today"
+    _stop 14 "conflict with $MV_BASE in $joined; $R14_FIX"
 }
 [ "$MV_MERGEABLE" != CONFLICTING ] || _r14                                     # rule 14
+
+# rule 14, a head behind its base (#1077): the PR's repository says how many commits of
+# the base branch verified_head lacks, and the base's tip. It returns only on a
+# well-formed 0; a read that failed, or a reply it does not recognise, decides nothing
+# and waits. The base can still move between this read and the merge call, which pins
+# the head only.
+_r14_behind() {
+    local re=$'^behind\t(0|[1-9][0-9]{0,8})\t([0-9a-f]{40})$' why
+    _call DEVAGENT_MERGEMR_READ_SECS 20 "$code_sh" mr-behind "$mr_url" "$MV_BASE" "$verified_head"
+    case "$_CALL_RC" in
+        0)
+            if [[ "$_CALL_OUT" =~ $re ]]; then
+                [ "${BASH_REMATCH[1]}" != 0 ] || return 0
+                _stop 14 "$MV_BASE moved to ${BASH_REMATCH[2]:0:7}, which head ${verified_head:0:7} does not contain (behind by ${BASH_REMATCH[1]}); $R14_FIX"
+            fi
+            why="unrecognised mr-behind output" ;;
+        78|2) why="$backend has no mr-behind; merge the PR by hand" ;;
+        *) why="$_CALL_ERR" ;;
+    esac
+    _wait read "could not read whether the PR is behind $MV_BASE: $why"
+}
+_r14_behind                                                                    # rule 14
 
 # rules 15-17: #782's verdict, unchanged. ci_gate does not apply here: merging is a
 # stronger act than reporting. A required check (#1097) is judged beside it: one that

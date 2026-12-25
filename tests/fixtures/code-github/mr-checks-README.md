@@ -43,3 +43,11 @@ committedDate messageBody messageHeadline oid`); its rollup is `green`'s.
 `mr-view-gql-open.json` is the GraphQL reply (`isInMergeQueue`,
 `commits{totalCount}`), served through `$GH_STUB_GRAPHQL_DIR`.
 `mr-view-open.golden` is the verb's expected output for the pair.
+
+## `mr-behind` (#1077)
+
+`mr-behind-gql-0.json` and `mr-behind-gql-2.json` are synthetic replies to the verb's
+one GraphQL call (`ref.compare{behindBy baseTarget{oid}}`), served through
+`$GH_STUB_GRAPHQL_DIR`: a head that holds the base branch's tip, and one that lacks two
+of its commits. They are keyed as the live reply for mtibbits/devagent read 2026-12-25
+with gh 2.108.0.

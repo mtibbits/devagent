@@ -6,9 +6,10 @@
 # either; ship.sh treats a non-1 exit as "can't determine" and leaves the parent
 # base unchanged. These two verbs are header-comment-only (not in spec §9.2).
 # Plus the optional §9.2 verbs issue-mrs (#704), read by `wbs update`,
-# mr-checks (#782), read by lib/ci.sh (next and mergetoall), and mr-view (#885),
-# read by lib/ci.sh's ci_read_view (mergemr). merge-mr also takes
-# --match-head-commit/--subject/--body, or --disable-auto alone (#885).
+# mr-checks (#782), read by lib/ci.sh (next and mergetoall), mr-view (#885), read by
+# lib/ci.sh's ci_read_view (mergemr), and mr-behind (#1077), read by mergemr.
+# merge-mr also takes --match-head-commit/--subject/--body, or --disable-auto alone
+# (#885).
 # All gh/git calls go through $DEVAGENT_GH / $DEVAGENT_GIT so tests can stub.
 set -euo pipefail
 
@@ -37,6 +38,7 @@ verbs:
   issue-mrs    <owner/name> <num>...
   mr-checks    <mr-url>
   mr-view      <mr-url>
+  mr-behind    <mr-url> <base-branch> <head-sha>
 EOF
     exit 2
 }
@@ -348,38 +350,93 @@ _mv_fail() {
     exit 1
 }
 
-mr_view() {
-    local raw="$1" url rest host owner repo kind num _x scheme rc=0
+# _mv_url <verb> <raw-url>: the parts of a PR URL, for mr-view and mr-behind. Sets
+# MV_HOST, MV_OWNER, MV_REPO, MV_NUM and MV_URL, the URL rebuilt from them (setter-
+# globals: never call it in $( … )). A URL that is not a PR's exits 1.
+_mv_url() {
+    local raw="$2" url rest kind _x scheme=https
     url="${raw%%#*}"; url="${url%%\?*}"
-    rest="${url#*://}"; host="${rest%%/*}"
-    IFS=/ read -r owner repo kind num _x <<<"${rest#*/}"
-    if [[ "$rest" != */* ]] || [ "$kind" != pull ] || ! [[ "$num" =~ ^[1-9][0-9]{0,9}$ ]] \
-       || [ -z "$owner" ] || [ -z "$repo" ] || [ -z "$host" ]; then
-        echo "mr-view: not a PR URL: $raw" >&2
+    rest="${url#*://}"; MV_HOST="${rest%%/*}"
+    IFS=/ read -r MV_OWNER MV_REPO kind MV_NUM _x <<<"${rest#*/}"
+    if [[ "$rest" != */* ]] || [ "$kind" != pull ] || ! [[ "$MV_NUM" =~ ^[1-9][0-9]{0,9}$ ]] \
+       || [ -z "$MV_OWNER" ] || [ -z "$MV_REPO" ] || [ -z "$MV_HOST" ]; then
+        echo "$1: not a PR URL: $raw" >&2
         exit 1
     fi
-    scheme=https; [[ "$url" == *://* ]] && scheme="${url%%://*}"
-    url="$scheme://$host/$owner/$repo/pull/$num"
+    [[ "$url" != *://* ]] || scheme="${url%%://*}"
+    MV_URL="$scheme://$MV_HOST/$MV_OWNER/$MV_REPO/pull/$MV_NUM"
+}
+
+# _mv_setup: gh and jq on PATH, and MV_TMP, a temp dir removed at exit (a setter-global,
+# as _mv_url's are).
+_mv_setup() {
     bc_have_cli "$DEVAGENT_GH" || { echo "gh not on PATH" >&2; exit 1; }
     bc_have_cli jq || { echo "jq not on PATH" >&2; exit 1; }
-    local tmp; tmp="$(mktemp -d)"
-    # shellcheck disable=SC2064  # expand $tmp now
-    trap "rm -rf '$tmp'" EXIT
-    GH_PROMPT_DISABLED=1 "$DEVAGENT_GH" pr view "$url" --json "$GH_MR_VIEW_FIELDS" \
-        </dev/null >"$tmp/view" 2>"$tmp/err" || rc=$?
-    [ "$rc" -eq 0 ] || _mv_fail "$tmp/err" "$rc"
-    GH_PROMPT_DISABLED=1 "$DEVAGENT_GH" api graphql --hostname "$host" -f "query=$GH_MR_VIEW_QUERY" \
-        -f "owner=$owner" -f "name=$repo" -F "number=$num" \
-        </dev/null >"$tmp/gql" 2>"$tmp/err" || rc=$?
-    [ "$rc" -eq 0 ] || _mv_fail "$tmp/err" "$rc"
-    { jq -r "$GH_MR_CHECKS_JQ" <"$tmp/view" \
-        && jq -r --slurpfile g "$tmp/gql" "$GH_MR_VIEW_JQ" <"$tmp/view"; } \
-        >"$tmp/lines" 2>"$tmp/jqerr" || rc=$?
-    if [ "$rc" -ne 0 ]; then
-        echo "unrecognised record: $(grep -v '^[[:space:]]*$' "$tmp/jqerr" | tail -n 1 | tr -d '\r')" >&2
-        exit 5
-    fi
-    tr -d '\r' <"$tmp/lines"
+    MV_TMP="$(mktemp -d)"
+    trap 'rm -rf "$MV_TMP"' EXIT
+}
+
+# _mv_unrecognised: jq's last stderr line (MV_TMP/jqerr) as the reason; exit 5.
+_mv_unrecognised() {
+    echo "unrecognised record: $(grep -v '^[[:space:]]*$' "$MV_TMP/jqerr" | tail -n 1 | tr -d '\r')" >&2
+    exit 5
+}
+
+mr_view() {
+    local rc=0
+    _mv_url mr-view "$1"
+    _mv_setup
+    GH_PROMPT_DISABLED=1 "$DEVAGENT_GH" pr view "$MV_URL" --json "$GH_MR_VIEW_FIELDS" \
+        </dev/null >"$MV_TMP/view" 2>"$MV_TMP/err" || rc=$?
+    [ "$rc" -eq 0 ] || _mv_fail "$MV_TMP/err" "$rc"
+    GH_PROMPT_DISABLED=1 "$DEVAGENT_GH" api graphql --hostname "$MV_HOST" -f "query=$GH_MR_VIEW_QUERY" \
+        -f "owner=$MV_OWNER" -f "name=$MV_REPO" -F "number=$MV_NUM" \
+        </dev/null >"$MV_TMP/gql" 2>"$MV_TMP/err" || rc=$?
+    [ "$rc" -eq 0 ] || _mv_fail "$MV_TMP/err" "$rc"
+    { jq -r "$GH_MR_CHECKS_JQ" <"$MV_TMP/view" \
+        && jq -r --slurpfile g "$MV_TMP/gql" "$GH_MR_VIEW_JQ" <"$MV_TMP/view"; } \
+        >"$MV_TMP/lines" 2>"$MV_TMP/jqerr" || rc=$?
+    [ "$rc" -eq 0 ] || _mv_unrecognised
+    tr -d '\r' <"$MV_TMP/lines"
+}
+
+# --- mr-behind (#1077) -------------------------------------------------------
+# Optional §9.2 verb: how many commits of the base branch a PR head lacks, and the
+# base's tip, from one GraphQL call, so the two cannot disagree. The repository is the
+# PR's own (a fork PR's head resolves there too); the branch travels as a variable, so
+# a name with a `/` needs no encoding. One TAB-separated line:
+#   behind  <n>  <40-hex base tip>       0 = the head contains the base's tip
+# Exit: 0 ok; 1 bad args, a URL that is not a PR's, gh missing or failed, jq missing;
+# 5 anything but one reply with a whole count up to 999999999 and a full tip (a branch
+# that does not exist is `ref: null` with gh exit 0). Never 2 (2 and 78 mean "no verb"). On a
+# non-zero exit the LAST stderr line is a bare reason, as mr-view's is.
+# shellcheck disable=SC2016  # GraphQL, not shell
+GH_MR_BEHIND_QUERY='query($owner:String!,$name:String!,$ref:String!,$head:String!){repository(owner:$owner,name:$name){ref(qualifiedName:$ref){compare(headRef:$head){behindBy baseTarget{oid}}}}}'
+# shellcheck disable=SC2016  # jq, not shell
+GH_MR_BEHIND_JQ='(if length == 1 then .[0] else error("\(length) JSON values") end)
+| (.data.repository.ref // error("no such base branch"))
+| (.compare // error("GraphQL reply has no compare"))
+| if (.behindBy | type) != "number" or .behindBy < 0 or .behindBy > 999999999
+     or (.behindBy | floor) != .behindBy
+  then error("behindBy \(.behindBy)")
+  elif (.baseTarget.oid // "" | tostring | test("\\A[0-9a-f]{40}\\z") | not)
+  then error("baseTarget.oid \(.baseTarget.oid)")
+  else "behind\t\(.behindBy + 0)\t\(.baseTarget.oid)" end'
+
+mr_behind() {
+    local base="$2" head="$3" rc=0
+    _mv_url mr-behind "$1"
+    [ -n "$base" ] || { echo "mr-behind: no base branch" >&2; exit 1; }
+    [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { echo "mr-behind: not a commit SHA: $head" >&2; exit 1; }
+    _mv_setup
+    GH_PROMPT_DISABLED=1 "$DEVAGENT_GH" api graphql --hostname "$MV_HOST" -f "query=$GH_MR_BEHIND_QUERY" \
+        -f "owner=$MV_OWNER" -f "name=$MV_REPO" -f "ref=refs/heads/$base" -f "head=$head" \
+        </dev/null >"$MV_TMP/gql" 2>"$MV_TMP/err" || rc=$?
+    [ "$rc" -eq 0 ] || _mv_fail "$MV_TMP/err" "$rc"
+    # -s: plain jq prints nothing and exits 0 on an empty reply
+    jq -rs "$GH_MR_BEHIND_JQ" <"$MV_TMP/gql" >"$MV_TMP/line" 2>"$MV_TMP/jqerr" || rc=$?
+    [ "$rc" -eq 0 ] || _mv_unrecognised
+    tr -d '\r' <"$MV_TMP/line"
 }
 
 verb="${1:-}"; shift || usage
@@ -593,6 +650,10 @@ case "$verb" in
     mr-view)
         [ $# -eq 1 ] || { echo "usage: code/github.sh mr-view <mr-url>" >&2; exit 1; }
         mr_view "$1"
+        ;;
+    mr-behind)
+        [ $# -eq 3 ] || { echo "usage: code/github.sh mr-behind <mr-url> <base-branch> <head-sha>" >&2; exit 1; }
+        mr_behind "$@"
         ;;
     *) usage ;;
 esac
