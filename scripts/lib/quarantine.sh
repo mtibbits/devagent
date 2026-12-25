@@ -134,8 +134,13 @@ quarantine_marked() {
 # write the marker atomically (temp file, then mv), creating the dir. Line 5,
 # `detail: <detail>`, is written only when <detail> matches
 # QUARANTINE_DETAIL_RE; otherwise the file is #714's, byte for byte.
+# A QUARANTINE that is a directory would take the mv inside it (#1048). A link
+# to one is replaced, its target untouched. A real one loses its temp files (an
+# earlier call's; never a subdirectory) and is replaced when that empties it;
+# one that holds anything else stays, no marker is written and a warning is
+# queued. The dir counts as marked either way, and the caller still refuses.
 quarantine_marker_write() {
-  local dir="$1" key="$2" token="$3" time="$4" seq="$5" detail="${6:-}" tmp
+  local dir="$1" key="$2" token="$3" time="$4" seq="$5" detail="${6:-}" tmp m="$1/QUARANTINE"
   mkdir -p "$dir"
   tmp="$(mktemp "$dir/.QUARANTINE.XXXXXX")"
   {
@@ -144,7 +149,18 @@ quarantine_marker_write() {
     printf '\n'
     quarantine_message "$key"
   } > "$tmp"
-  mv -f "$tmp" "$dir/QUARANTINE"
+  if [ -d "$m" ] && [ -L "$m" ]; then
+    rm -f "$m" 2>/dev/null || true
+  elif [ -d "$m" ]; then
+    rm -f "$m"/.QUARANTINE.* 2>/dev/null || true
+    # -d again: another guarded call may have replaced the directory.
+    if ! rmdir "$m" 2>/dev/null && [ -d "$m" ]; then
+      rm -f "$tmp" 2>/dev/null || true
+      _quarantine_warn "quarantine: $m is a directory that holds something else, so no marker was written; the issue stays held, and an operator must look at it"
+      return 0
+    fi
+  fi
+  mv -f "$tmp" "$m"
 }
 
 # _quarantine_now: the UTC time, in the marker's form.

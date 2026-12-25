@@ -180,6 +180,81 @@ _then_warning() {
   [ "$stderr" = "$quarantine_message_text" ]
 }
 
+# _marker_file: QUARANTINE is a regular file (no link) in the documented form,
+# recording the quarantine at 10:00, and no temp file is left in the issue dir.
+_marker_file() {
+  [ -f "$D/QUARANTINE" ] && [ ! -L "$D/QUARANTINE" ] || { ls -la "$D" >&2; return 1; }
+  [ "$(head -n 4 "$D/QUARANTINE")" = "devagent-quarantine 1
+key $KEY
+reason tracker
+event 2026-11-02T10:00:00Z 5" ] || { cat "$D/QUARANTINE" >&2; return 1; }
+  _no_temp
+}
+_no_temp() { [ -z "$(find "$D" -maxdepth 1 -name '.QUARANTINE.*')" ] || { ls -la "$D" >&2; return 1; }; }
+
+@test "guard: a QUARANTINE directory that is empty or holds only temp files is replaced by a marker (#1048)" {
+  qf_policy separate
+  qf_ev 2026-11-02T10:00:00Z 5 2002 user labeled
+  _msg
+  local shape
+  for shape in empty temps; do
+    rm -rf "$D/QUARANTINE"
+    mkdir "$D/QUARANTINE"
+    [ "$shape" = empty ] || touch "$D/QUARANTINE/.QUARANTINE.abcdef" "$D/QUARANTINE/.QUARANTINE.ghijkl"
+    _drive Issue-7
+    [ "$status" -eq 11 ] || { echo "$shape: rc=$status err=$stderr" >&2; return 1; }
+    [ "$stderr" = "$quarantine_message_text" ] || { echo "$shape: $stderr" >&2; return 1; }
+    _marker_file || { echo "$shape" >&2; return 1; }
+  done
+}
+
+@test "guard: any other QUARANTINE directory is left and named in a warning, and the call refuses (#1048)" {
+  qf_policy separate
+  qf_ev 2026-11-02T10:00:00Z 5 2002 user labeled
+  # The subdirectory has a temp file's name but is a user's: never removed.
+  mkdir -p "$D/QUARANTINE/.QUARANTINE.d"
+  echo mine > "$D/QUARANTINE/notes"
+  echo kept > "$D/QUARANTINE/.QUARANTINE.d/keep"
+  touch "$D/QUARANTINE/.QUARANTINE.abcdef"
+  local call
+  for call in 1 2; do
+    _drive Issue-7
+    [ "$status" -eq 11 ] || { echo "call $call: rc=$status err=$stderr" >&2; return 1; }
+    _then_warning "quarantine: $D/QUARANTINE is a directory that holds something else, so no marker was written; the issue stays held, and an operator must look at it"
+    [ "$(ls -A "$D/QUARANTINE" | sort | tr '\n' ' ')" = ".QUARANTINE.d notes " ] || { ls -A "$D/QUARANTINE" >&2; return 1; }
+    [ "$(cat "$D/QUARANTINE/notes")" = mine ]
+    [ "$(cat "$D/QUARANTINE/.QUARANTINE.d/keep")" = kept ]
+    _no_temp
+  done
+}
+
+@test "guard: a QUARANTINE link to a directory is replaced and its target untouched (#1048)" {
+  qf_policy separate
+  qf_ev 2026-11-02T10:00:00Z 5 2002 user labeled
+  local target="$BATS_TEST_TMPDIR/target"
+  mkdir "$target"
+  echo kept > "$target/keep"
+  touch "$target/.QUARANTINE.abcdef"
+  ln -s "$target" "$D/QUARANTINE"
+  _msg
+  _drive
+  [ "$status" -eq 11 ]
+  [ "$stderr" = "$quarantine_message_text" ]
+  _marker_file
+  [ "$(ls -A "$target" | sort | tr '\n' ' ')" = ".QUARANTINE.abcdef keep " ]
+}
+
+@test "guard: out of trust scope a QUARANTINE directory refuses and is not touched (#1048)" {
+  mkdir "$D/QUARANTINE"
+  touch "$D/QUARANTINE/.QUARANTINE.abcdef"
+  _msg
+  _drive
+  [ "$status" -eq 11 ]
+  [ "$stderr" = "$quarantine_message_text" ]
+  [ "$(ls -A "$D/QUARANTINE")" = .QUARANTINE.abcdef ]
+  [ ! -s "$QB_DIR/calls" ]
+}
+
 @test "guard: events rc 75 → rc 10, or rc 11 with a marker" {
   qf_policy separate
   echo 75 > "$QB_DIR/events.rc"
