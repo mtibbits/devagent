@@ -217,11 +217,11 @@ which only the operator acknowledges, in `<issue-dir>/.devagent-selfcert-ack`);
 
 ## Zero-diff (artifact-only) issues
 
-Take the tree and baseline from
+Take tree, branch and baseline from
 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-context.sh" <project> <Issue-N>`, then
-`zero_diff_classify git <tree> HEAD <baseline_sha>` (lib/zerodiff.sh): `empty`
-means nothing ships (mark `[-]`, log, advance); `indeterminate` (missing/stale
-baseline) NEVER auto-skips — fail loud, the operator fixes the state (#116, #242).
+`zero_diff_classify git "<tree>" "<branch>" "<baseline_sha>"` (lib/zerodiff.sh):
+`empty` means nothing ships (mark `[-]`, log, advance); `indeterminate`
+(missing/stale baseline) NEVER auto-skips — fail loud (#116, #242).
 
 ## Halt and ask if
 
@@ -229,11 +229,11 @@ baseline) NEVER auto-skips — fail loud, the operator fixes the state (#116, #2
 - Step 15 or 16 is present in the checklist and step 2's `reports` call
   prints none for it.
 - `issue-context.sh <project> <Issue-N>` exits non-zero: fix state, do not guess.
+  Values empty: run `/devagent:branch`.
 
 ## Skipping policy
 
-Zero-diff auto-skip only.
-Never skip otherwise — this step is the last gate before content leaves the
+Zero-diff auto-skip only: this step is the last gate before content leaves the
 machine.
 
 ## Logging

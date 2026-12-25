@@ -33,7 +33,7 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
      blocking; Important and Minor findings never trip.
    - `<NOTE-FORM>`: `<B> blocking`.
    - `<USUAL-LINE>`: item 7's line, one per run.
-   - `<DISPATCH>`: items 2 to 4 for a full run; item 4a for a re-check.
+   - `<DISPATCH>`: items 2 to 4 for a full run; items 2, 3 and 4a for a re-check.
    - `<FIX-ITEMS>`: items 6, 6a and 6b.
    - `<CLEAN-ITEMS>`: none.
    - `<AT-ONCE>`: none.

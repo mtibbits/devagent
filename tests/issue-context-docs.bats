@@ -211,7 +211,8 @@ _bad_calls() {
   for f in review redmr preship; do
     r="$(_region "commands/$f.md" '## Halt and ask if' '## Skipping policy')"
     _in "$f, halt list" "$r" 'issue-context.sh <project> <Issue-N>` exits non-zero'
-    [ "$f" = preship ] || _in "$f, halt list" "$r" 'empty' '`baseline_sha=`' 'run `/devagent:branch`'
+    _in "$f, halt list" "$r" 'empty' 'run `/devagent:branch`'
+    [ "$f" = preship ] || _in "$f, halt list" "$r" '`baseline_sha=`'
   done
   r="$(_region commands/review.md '2. Verify mr.md exists' '3. Resolve coding_standards')"
   _in "review, item 2" "$r" "$CALL" '`branch=`' '`baseline_sha=`' '`tree=`'
@@ -226,7 +227,7 @@ _bad_calls() {
 @test "#751 preship's zero-diff check takes the call's tree and baseline" {
   local r
   r="$(_region commands/preship.md '## Zero-diff (artifact-only) issues' '## Halt and ask if')"
-  _in "preship, zero-diff" "$r" "$CALL" 'zero_diff_classify git <tree> HEAD <baseline_sha>' 'NEVER auto-skip'
+  _in "preship, zero-diff" "$r" "$CALL" 'zero_diff_classify git "<tree>" "<branch>" "<baseline_sha>"' 'NEVER auto-skip'
   [[ "${r%%zero_diff_classify*}" == *'issue-context.sh'* ]]
 }
 
