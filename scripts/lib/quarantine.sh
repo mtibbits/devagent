@@ -89,7 +89,8 @@ declare -gA QUARANTINE_UNGUARDED=(
 #   reason <token>
 #   event <time> <seq>          (the tracker record; `<time> ?`: a landed
 #                               write not yet read back, at this machine's
-#                               write time; `? ?`: no write is known to land)
+#                               write time; `? ?`: no write is known to land
+#                               and the read showed no outstanding quarantine)
 #   [detail: <detail>]          (optional, in refusals.sh's
 #                               QUARANTINE_DETAIL_RE grammar. #923: the first
 #                               `chars` hit; #716: the first deciding rule of
@@ -352,9 +353,20 @@ _quarantine_errline() {
   rm -f "$1"
 }
 
-# _quarantine_refuse <code> <key>: the message on stderr, then exit <code>.
+# QW_LINES: the warnings of a refusal, printed after its message, so that the
+# five message lines come first at every entry point (#1048). Reset when this
+# file is sourced: an inherited value is never printed.
+QW_LINES=""
+
+# _quarantine_warn <line>: queue one warning line for _quarantine_refuse.
+# SETTER-GLOBAL QW_LINES; call bare or in a condition, never in $(…).
+_quarantine_warn() { QW_LINES+="$1"$'\n'; }
+
+# _quarantine_refuse <code> <key>: the message on stderr, then the queued
+# warnings, then exit <code>.
 _quarantine_refuse() {
   quarantine_message "$2" >&2
+  printf '%s' "$QW_LINES" >&2
   exit "$1"
 }
 
@@ -386,7 +398,8 @@ _quarantine_read_state() {
 # _quarantine_apply <project> <label> <verb>: one quarantine label write on
 # the QK_* issue, then a fresh read-back into QS_* (QS_STATE `?` when there is
 # none). SETTER-GLOBAL QA_TIME, the write time; call bare or in a condition.
-# A failed write warns (`could not be <verb>`) and returns its exit.
+# A failed write queues a warning (`could not be <verb>`), which the caller's
+# _quarantine_refuse prints, and returns its exit.
 _quarantine_apply() {
   local rc=0 err diag
   QA_TIME="$(_quarantine_now)"
@@ -396,8 +409,7 @@ _quarantine_apply() {
   quarantine_events_forget
   QS_STATE="?" QS_PRESENT=0
   if [ "$rc" -ne 0 ]; then
-    printf 'quarantine: the quarantine label could not be %s on %s#%s (exit %s%s); the next guarded call retries\n' \
-      "$3" "$QK_REPO" "$QK_NUM" "$rc" "${diag:+; $diag}" >&2
+    _quarantine_warn "quarantine: the quarantine label could not be $3 on $QK_REPO#$QK_NUM (exit $rc${diag:+; $diag}); the next guarded call retries"
     return "$rc"
   fi
   _quarantine_events "$QK_BACKEND" "$QK_REPO" "$QK_NUM"
@@ -424,7 +436,7 @@ QUARANTINE_RELEASED=""
 # shellcheck disable=SC2034  # QUARANTINE_RELEASED is read by pull.sh
 _quarantine_decide() {
   local dir="$1" project="$2" id="$3" mode="$4" code=11 marked=0 label
-  local reason tt="?" ts="?" apply=0 confirmed=0 detail=""
+  local reason tt="?" ts="?" ft="?" fs="?" apply=0 confirmed=0 detail=""
   [ "$mode" = pull ] && code=7
   QUARANTINE_RELEASED=""
   quarantine_marked "$dir" && marked=1
@@ -460,7 +472,11 @@ _quarantine_decide() {
     if _quarantine_confirms "$QS_TIME"; then confirmed=1; fi
   fi
   case "$QS_STATE" in
-    held) [ "$QS_PRESENT" = 1 ] || apply=1 ;;
+    # The quarantine this read shows outstanding is what a failed re-apply
+    # records (#1048): only a later removal by a trusted approver confirms it.
+    # In the other two arms the marker must stay non-confirming (`? ?`): the
+    # tracker shows no quarantine there, or a release this call refuses.
+    held) [ "$QS_PRESENT" = 1 ] || apply=1 ft="$QS_TIME" fs="$QS_SEQ" ;;
     none) [ "$marked" = 1 ] || return 0
           apply=1 ;;
     released)
@@ -476,7 +492,9 @@ _quarantine_decide() {
       fi ;;
   esac
   # the write landed but the read-back may lag: keep the write time
-  if [ "$apply" = 1 ] && _quarantine_apply "$project" "$label" re-applied; then tt="$QA_TIME"; fi
+  if [ "$apply" = 1 ]; then
+    if _quarantine_apply "$project" "$label" re-applied; then tt="$QA_TIME"; else tt="$ft" ts="$fs"; fi
+  fi
   if [ "$QS_STATE" = held ] && [ "$QS_PRESENT" = 1 ]; then tt="$QS_TIME" ts="$QS_SEQ"; fi
   reason=tracker
   if [ "$marked" = 1 ]; then

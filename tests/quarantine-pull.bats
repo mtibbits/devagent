@@ -229,6 +229,49 @@ event 2026-11-02T10:00:00Z 1" ]
   grep -qE '^active_issue *= *"Issue-9"' "$STATE"
 }
 
+@test "pull: a release after a failed re-apply is honoured with no second re-apply (#1048)" {
+  qf_policy separate
+  qf_ev 2026-11-02T10:00:00Z 5 2002 user labeled
+  qf_ev 2026-11-02T11:00:00Z 9 1001 user unlabeled
+  echo 4 > "$QB_DIR/transition.rc"
+  _guard
+  [ "$status" -eq 11 ]
+  # The approver quarantines again and then releases, all before a write lands.
+  qf_ev 2026-11-02T12:00:00Z 10 2002 user labeled
+  qf_ev 2026-11-02T13:00:00Z 11 2002 user unlabeled
+  run --separate-stderr "$PULL" wid origin 7
+  [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
+  [ ! -e "$DEVDOC/Issue-7/QUARANTINE" ]
+  [ "$(grep -c '^transition ' "$QB_DIR/calls")" -eq 1 ]
+}
+
+@test "pull: a failed re-apply over an unconfirmed release never confirms it (#1048)" {
+  qf_policy separate
+  # The marker is newer than the tracker's latest quarantine, so its release
+  # is not the marker's. A failed write must not turn it into one.
+  qf_ev 2026-11-02T10:00:00Z 5 1001 user labeled
+  qf_ev 2026-11-02T11:00:00Z 9 2002 user unlabeled
+  _mark "$DEVDOC/Issue-7" 2026-11-02T12:00:00Z 12
+  echo 4 > "$QB_DIR/transition.rc"
+  run --separate-stderr "$PULL" wid origin 7
+  [ "$status" -eq 7 ] || { echo "first: rc=$status stderr=$stderr" >&2; return 1; }
+  [ "$(sed -n 4p "$DEVDOC/Issue-7/QUARANTINE")" = "event ? ?" ]
+  run --separate-stderr "$PULL" wid origin 7
+  [ "$status" -eq 7 ] || { echo "second: rc=$status stderr=$stderr" >&2; return 1; }
+  [ "$(grep -c '^transition ' "$QB_DIR/calls")" -eq 2 ]
+}
+
+@test "pull: a failed label write at quarantine warns after the message (#1048)" {
+  qf_policy separate 'test_seams = true'
+  echo 4 > "$QB_DIR/transition.rc"
+  DEVAGENT_TEST_QUARANTINE=operator run --separate-stderr "$PULL" wid origin 9
+  [ "$status" -eq 6 ]
+  [ "$(head -n 5 <<<"$stderr")" = "$(bash -c 'source "$PLUGIN_ROOT/scripts/lib/refusals.sh"; quarantine_message github:github.com/acme/widgets#9')" ] \
+    || { echo "message not first: $stderr" >&2; return 1; }
+  [[ "$(sed -n 6p <<<"$stderr")" == *"the quarantine label could not be applied on acme/widgets#9"* ]]
+  [ "$(sed -n 4p "$DEVDOC/Issue-9/QUARANTINE")" = "event ? ?" ]
+}
+
 @test "pull AC in-work release: same row, [context.Issue-7] restored, not parked" {
   qf_policy separate
   qf_ev 2026-11-02T10:00:00Z 5 1001 user labeled

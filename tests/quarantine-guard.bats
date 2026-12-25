@@ -131,18 +131,53 @@ event 2026-11-02T10:00:00Z 5" ]
   [ "$(sed -n 4p "$D/QUARANTINE")" = "event 2026-11-02T12:00:00Z 10" ]
 }
 
-@test "guard: a failed re-apply only warns; the marker reads ? ?" {
+# _then_warning <text>: stderr is the five message lines, then exactly one more
+# line, which holds <text> (#1048: the message comes first, byte for byte).
+_then_warning() {
+  _msg
+  [ "$(head -n 5 <<<"$stderr")" = "$quarantine_message_text" ] || { echo "message not first: $stderr" >&2; return 1; }
+  [ "$(wc -l <<<"$stderr")" -eq 6 ] || { echo "want 6 lines: $stderr" >&2; return 1; }
+  [[ "$(sed -n 6p <<<"$stderr")" == *"$1"* ]] || { echo "line 6: $stderr" >&2; return 1; }
+}
+
+@test "guard: a failed re-apply warns after the message; the marker keeps the outstanding quarantine (#1048)" {
   qf_policy separate
   qf_ev 2026-11-02T10:00:00Z 5 2002 user labeled
   qf_ev 2026-11-02T11:00:00Z 9 1001 user unlabeled
   echo 4 > "$QB_DIR/transition.rc"
   echo "github.sh: label devagent:quarantine (quarantine) not found on acme/widgets" > "$QB_DIR/transition.err"
+  _drive
+  [ "$status" -eq 11 ]
+  _then_warning "quarantine label could not be re-applied on acme/widgets#7 (exit 4; github.sh: label devagent:quarantine (quarantine) not found on acme/widgets)"
+  [ "$(sed -n 4p "$D/QUARANTINE")" = "event 2026-11-02T10:00:00Z 5" ]
+  # The next guarded call fails the same way and leaves the marker as it is.
+  # It names the issue: the first call emptied the slot.
+  local sha
+  sha="$(_sha "$D/QUARANTINE")"
+  _drive Issue-7
+  [ "$status" -eq 11 ]
+  _then_warning "could not be re-applied"
+  [ "$(_sha "$D/QUARANTINE")" = "$sha" ]
+}
+
+@test "guard: a failed re-apply with no quarantine on the tracker leaves ? ? (#1048)" {
+  qf_policy separate
+  printf 'devagent-quarantine 1\nkey %s\nreason screen\nevent 2026-11-02T10:00:00Z 5\n' "$KEY" > "$D/QUARANTINE"
+  echo 4 > "$QB_DIR/transition.rc"
+  _drive
+  [ "$status" -eq 11 ]
+  _then_warning "could not be re-applied"
+  [ "$(sed -n 4p "$D/QUARANTINE")" = "event ? ?" ]
+}
+
+@test "guard: an inherited QW_LINES is never printed (#1048)" {
+  qf_policy separate
+  qf_ev 2026-11-02T10:00:00Z 5 2002 user labeled
+  export QW_LINES=planted
   _msg
   _drive
   [ "$status" -eq 11 ]
-  [[ "$stderr" == *"quarantine label could not be re-applied on acme/widgets#7 (exit 4; github.sh: label devagent:quarantine (quarantine) not found on acme/widgets)"* ]]
-  [[ "$stderr" == *"$quarantine_message_text" ]]
-  [ "$(sed -n 4p "$D/QUARANTINE")" = "event ? ?" ]
+  [ "$stderr" = "$quarantine_message_text" ]
 }
 
 @test "guard: events rc 75 → rc 10, or rc 11 with a marker" {
