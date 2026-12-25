@@ -113,8 +113,7 @@ if [ -n "$mr_url" ]; then
             hold)
                 # Launchers match this line whole: keep it as it is.
                 echo "mergetoall: not merging until CI is green; nothing was marked" >&2
-                hold_code="$(trust_exit_code ci-hold || true)"
-                [[ "$hold_code" =~ ^[0-9]+$ ]] || die "the exit table has no numeric ci-hold code"
+                hold_code="$(trust_exit_code ci-hold)" || die "the exit table has no ci-hold row"
                 exit "$hold_code" ;;
             proceed) ;;
             *) die "mergetoall: unexpected CI verdict '$CI_VERDICT'; nothing was marked" ;;

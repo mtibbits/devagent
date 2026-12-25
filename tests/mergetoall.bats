@@ -293,7 +293,7 @@ _ci_mta() {
 }
 
 # #1086: a CI hold's exit code, read from the registry as every caller reads it.
-_hold_code() { bash -c '. "$1"; trust_exit_code ci-hold' _ "$DEVAGENT_ROOT/scripts/lib/refusals.sh"; }
+_hold_code() { ( . "$DEVAGENT_ROOT/scripts/lib/refusals.sh"; trust_exit_code ci-hold ); }
 # The first check fails on the behaviour even where the registry has no such row.
 _is_hold() { [ "$status" -ne 1 ] && [ "$status" -eq "$(_hold_code)" ]; }
 
@@ -414,6 +414,12 @@ _state() { _devagent_toml get "$HOME/.claude/devagent/state/$TEST_PROJECT.toml" 
     [ ! -e "$DEVDOC_DIR/Issue-1/STUCK" ]
 }
 
+# _done_to_19: every row before 19 done, so step 19 is current.
+_done_to_19() {
+    local s
+    for s in 8 9 10 11 12 13 14 15 16 18; do mark_step "$DEVDOC_DIR/Issue-1/checklist.md" "$s" x; done
+}
+
 # --- #1086: a closed, unmerged MR stops step 19 --------------------------------
 # _ci_state <STATE>: the served rollup, whatever its checks, with the PR in <STATE>.
 _ci_state() {
@@ -422,7 +428,7 @@ _ci_state() {
 }
 
 @test "#1086 a closed, unmerged MR marks step 19 [!], exits 1 and merges nothing" {
-    local cl="$DEVDOC_DIR/Issue-1/checklist.md" stuck="$DEVDOC_DIR/Issue-1/STUCK" rollup tip want
+    local cl="$DEVDOC_DIR/Issue-1/checklist.md" stuck="$DEVDOC_DIR/Issue-1/STUCK" rollup tip want reason
     _ci_mta green
     tip="$(_all_prs_tip)"
     for rollup in green red; do
@@ -435,8 +441,9 @@ _ci_state() {
         [ "$status" -eq 1 ]
         [ "$(_all_prs_tip)" = "$tip" ]
         assert_step "$cl" 19 '!' mergetoall
+        reason="$(grep '^Reason:' "$stuck")"
         for want in 'PR closed unmerged; nothing was merged into dev/all-prs.' '/devagent:unstuck' '/devagent:checklist-mark'; do
-            grep '^Reason:' "$stuck" | grep -qF "$want"
+            [[ "$reason" == *"$want"* ]]
         done
         [[ "$output" == *"mergetoall: PR closed unmerged; nothing was merged into dev/all-prs."* ]]
         run grep '^CI ' <<<"$output"
@@ -445,8 +452,7 @@ _ci_state() {
 }
 
 @test "#1086 a merged MR still proceeds and prints no CI line" {
-    _ci_mta green
-    _ci_state MERGED
+    _ci_mta merged
     run "$DEVAGENT_ROOT/scripts/mergetoall.sh" "$TEST_PROJECT" Issue-1
     echo "$output"
     [ "$status" -eq 0 ]
@@ -457,10 +463,10 @@ _ci_state() {
 }
 
 @test "#1086 next --auto into a closed MR stops at step 19" {
-    local cl="$DEVDOC_DIR/Issue-1/checklist.md" s
+    local cl="$DEVDOC_DIR/Issue-1/checklist.md"
     _ci_mta green
     _ci_state CLOSED
-    for s in 8 9 10 11 12 13 14 15 16 18; do mark_step "$cl" "$s" x; done
+    _done_to_19
     run "$DEVAGENT_ROOT/scripts/next.sh" "$TEST_PROJECT" --auto
     echo "$output"
     [ "$status" -eq 1 ]
@@ -473,10 +479,10 @@ _ci_state() {
 }
 
 @test "#1086 a closed MR's two remedies work: reopen and re-run, or mark the step [-]" {
-    local cl="$DEVDOC_DIR/Issue-1/checklist.md" s
+    local cl="$DEVDOC_DIR/Issue-1/checklist.md"
     _ci_mta green
     _ci_state CLOSED
-    for s in 8 9 10 11 12 13 14 15 16 18; do mark_step "$cl" "$s" x; done
+    _done_to_19
     run "$DEVAGENT_ROOT/scripts/mergetoall.sh" "$TEST_PROJECT" Issue-1
     [ "$status" -eq 1 ]
     # (b) an abandoned PR: unstick, mark [-], and next goes on to the following step.
@@ -569,10 +575,9 @@ _ci_state() {
 # --- #1086: the CI line at a phase break before step 19 or 20 ------------------
 # _brk_window <fixture> <phase_breaks>: an MR recorded, every row before 19 done.
 _brk_window() {
-    local cl="$DEVDOC_DIR/Issue-1/checklist.md" s
     _ci_mta "$1"
     devagent_config_set "$HOME/.claude/devagent/config.toml" "project.$TEST_PROJECT.phase_breaks" "$2"
-    for s in 8 9 10 11 12 13 14 15 16 18; do mark_step "$cl" "$s" x; done
+    _done_to_19
 }
 _reads() { grep -c . "$GH_STUB_PR_CHECKS_LOG" 2>/dev/null || true; }
 

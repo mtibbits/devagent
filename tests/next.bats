@@ -794,7 +794,7 @@ _ci_at19() {
   run "$PLUGIN_ROOT/scripts/next.sh" volk --auto
   echo "$status: $output"
   [ "$status" -ne 1 ]
-  [ "$status" -eq "$(bash -c '. "$1"; trust_exit_code ci-hold' _ "$PLUGIN_ROOT/scripts/lib/refusals.sh")" ]
+  [ "$status" -eq "$( . "$PLUGIN_ROOT/scripts/lib/refusals.sh"; trust_exit_code ci-hold )" ]
   [ "$(_ci_rows)" = "$before" ]
   [ ! -e "$DEVDOC/Issue-676/STUCK" ]
   [ "$(_ci_count)" -eq 1 ]

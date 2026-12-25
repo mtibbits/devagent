@@ -2529,20 +2529,18 @@ After ship, the MR's CI status is reported, never waited for (#782):
   (120 s) after devagent first sees that head (`ci_seen_head`/`ci_seen_at`),
   after which it proceeds. A merged MR proceeds; a closed, unmerged one
   (#1086) marks row 19 `[!]` with `PR closed unmerged; …` in `STUCK` and
-  exits 1. A
-  proceed still exits 1, nothing marked, when the local issue branch is not
-  the head CI checked (the squash takes the local branch). With no
-  `mr_url` there is no read and no gate. When `next` dispatches step 19 the
-  read is mergetoall's own, so the invocation still prints one line.
+  exits 1. A proceed still exits 1, nothing marked, when the local issue
+  branch is not the head CI checked (the squash takes the local branch). With
+  no `mr_url` there is no read and no gate.
 - **Block mode.** `ci_gate = "block"` gates every other post-ship step the
   same way: red marks the step about to run `[!]` (exit 1, the STUCK path);
   pending, unknown or `none` inside the grace prints `CI gate: holding step
   <N> (<name>) until CI finishes; nothing was marked` and a Resume line, and
-  exits 0 with no `CHAIN:`. Step 19 (mergetoall) is not held by `next`: it
-  applies the gate itself in every mode but `off`, and its hold exits
-  `ci-hold`, not 0 (the bullet above). Step 20 (mergemr) is not held either: it
-  applies the CI verdict itself (§6.3 row 20, `commands/mergemr.md` rules 15-17; with
-  `required_checks`, #1097, also rules 20 and 21).
+  exits 0 with no `CHAIN:`. `next` holds neither step 19 (mergetoall)
+  nor step 20 (mergemr): each applies the CI verdict itself. Step 19's hold
+  exits `ci-hold`, not 0 (the bullet above); for step 20 see §6.3 row 20 and
+  `commands/mergemr.md` rules 15-17 (with `required_checks`, #1097, also rules
+  20 and 21).
 - **`ci_gate`** is `report`, `block` or `off` (`[project.<name>] ci_gate`,
   else `[defaults] ci_gate`); any other value stops `next` at its first
   in-window read. `off` makes no read at all and is the reviewed de-scope

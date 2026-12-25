@@ -526,16 +526,13 @@ quarantine_guard "next" "$project" "$issue_arg"
     # step is past ship's row, and an mr_url is recorded. One bounded read per
     # invocation (ci_done), printed before any PHASE BREAK. Report mode (default)
     # never marks, halts or changes the exit status; `ci_gate = "block"` marks a red
-    # step [!] and holds a pending/unknown one (exit 0, no dispatch). On the
-    # iteration that dispatches mergetoall the read is ITS (it gates on green), so
-    # this one is skipped (D1). Nothing here waits for CI. mergemr (#885) reads and
-    # prints CI itself and must write its own [?], so it skips this read too. #1086:
-    # a phase break before either one dispatches nothing, so the read is made here
-    # after all. The block gate never judges these two (ci_now stays 0): each applies
-    # its own verdict when it runs.
+    # step [!] and holds a pending/unknown one (exit 0, no dispatch). Nothing here
+    # waits for CI. mergetoall (D1) and mergemr (#885) read CI and apply their own
+    # verdict, so the block gate never judges them, and the read here is made for
+    # them only at a phase break, which dispatches neither (#1086).
     local ci_now=0 breaking=0 reads_ci=0
     if (( chained == 1 )) && phase_break_at "$breaks" "$name" "$checklist"; then breaking=1; fi
-    [[ "$name" != mergetoall && "$name" != mergemr ]] || reads_ci=1
+    if [[ "$name" == mergetoall || "$name" == mergemr ]]; then reads_ci=1; fi
     if (( ci_done == 0 )) && (( reads_ci == 0 || breaking == 1 )); then
       local _ship_st _ship_row _mr_url
       _ship_st="$(checklist_step_state_by_name "$checklist" ship 2>/dev/null || true)"
@@ -552,12 +549,12 @@ quarantine_guard "next" "$project" "$issue_arg"
           if [[ "$CI_GATE" != off ]]; then
             ci_read "$project" "$active" "$_mr_url"
             ci_report "$issue_dir"
-            (( reads_ci == 1 )) || ci_now=1
+            ci_now=1
           fi
         fi
       fi
     fi
-    if (( ci_now == 1 )) && [[ "$CI_GATE" == block ]]; then
+    if (( ci_now == 1 && reads_ci == 0 )) && [[ "$CI_GATE" == block ]]; then
       ci_verdict
       if [[ "$CI_VERDICT" == red ]]; then
         # checklist-stuck marks the CURRENT step, which here is the one about to run.
