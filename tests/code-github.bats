@@ -964,7 +964,7 @@ _bh() {
     jq '.data.repository.ref.compare.baseTarget.oid = "0f1e2d3"' "$ok" > "$d/short-tip"
     for f in "$d"/*; do
         _bh "$f"
-        echo "${f##*/}: status=$status output=[$output] stderr=[$stderr]" >&2
+        echo "${f##*/}: status=$status output=[$output] stderr=[${stderr_lines[*]}]" >&2
         [ "$status" -eq 5 ]
         [ -z "$output" ]
         [[ "${stderr_lines[-1]}" == "unrecognised record: "?* ]]
