@@ -6,10 +6,10 @@
 # either; ship.sh treats a non-1 exit as "can't determine" and leaves the parent
 # base unchanged. These two verbs are header-comment-only (not in spec §9.2).
 # Plus the optional §9.2 verbs issue-mrs (#704), read by `wbs update`,
-# mr-checks (#782), read by lib/ci.sh (next and mergetoall), and mr-view (#885),
-# read by lib/ci.sh's ci_read_view (mergemr), and mr-behind (#1077), read by
-# mergemr. merge-mr also takes
-# --match-head-commit/--subject/--body, or --disable-auto alone (#885).
+# mr-checks (#782), read by lib/ci.sh (next and mergetoall), mr-view (#885), read by
+# lib/ci.sh's ci_read_view (mergemr), and mr-behind (#1077), read by mergemr.
+# merge-mr also takes --match-head-commit/--subject/--body, or --disable-auto alone
+# (#885).
 # All gh/git calls go through $DEVAGENT_GH / $DEVAGENT_GIT so tests can stub.
 set -euo pipefail
 
@@ -407,8 +407,8 @@ mr_view() {
 # a name with a `/` needs no encoding. One TAB-separated line:
 #   behind  <n>  <40-hex base tip>       0 = the head contains the base's tip
 # Exit: 0 ok; 1 bad args, a URL that is not a PR's, gh missing or failed, jq missing;
-# 5 anything but one reply with a whole count and a full tip (a branch that does not
-# exist is `ref: null` with gh exit 0). Never 2 (2 and 78 mean "no verb"). On a
+# 5 anything but one reply with a whole count up to 999999999 and a full tip (a branch
+# that does not exist is `ref: null` with gh exit 0). Never 2 (2 and 78 mean "no verb"). On a
 # non-zero exit the LAST stderr line is a bare reason, as mr-view's is.
 # shellcheck disable=SC2016  # GraphQL, not shell
 GH_MR_BEHIND_QUERY='query($owner:String!,$name:String!,$ref:String!,$head:String!){repository(owner:$owner,name:$name){ref(qualifiedName:$ref){compare(headRef:$head){behindBy baseTarget{oid}}}}}'
@@ -416,11 +416,12 @@ GH_MR_BEHIND_QUERY='query($owner:String!,$name:String!,$ref:String!,$head:String
 GH_MR_BEHIND_JQ='(if length == 1 then .[0] else error("\(length) JSON values") end)
 | (.data.repository.ref // error("no such base branch"))
 | (.compare // error("GraphQL reply has no compare"))
-| if (.behindBy | type) != "number" or .behindBy < 0 or (.behindBy | floor) != .behindBy
+| if (.behindBy | type) != "number" or .behindBy < 0 or .behindBy > 999999999
+     or (.behindBy | floor) != .behindBy
   then error("behindBy \(.behindBy)")
   elif (.baseTarget.oid // "" | tostring | test("\\A[0-9a-f]{40}\\z") | not)
   then error("baseTarget.oid \(.baseTarget.oid)")
-  else "behind\t\(.behindBy)\t\(.baseTarget.oid)" end'
+  else "behind\t\(.behindBy + 0)\t\(.baseTarget.oid)" end'
 
 mr_behind() {
     local base="$2" head="$3" rc=0

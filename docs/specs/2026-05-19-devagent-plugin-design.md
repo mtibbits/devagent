@@ -7067,8 +7067,8 @@ commits of the base branch the head lacks, and the base's tip. `0` means the
 head contains the tip. GitHub makes one GraphQL call, `ref.compare`, in the
 PR's own repository, so the count and the tip come from one reply. Exit `0`
 is success; `1` bad arguments, a URL that is not a PR's, or a CLI failure
-(never `2`); `5` anything but one reply with a whole count and a full tip (a
-base branch that does not exist included); `78` and `2` mean "no verb".
+(never `2`); `5` anything but one reply with a whole count (at most
+999999999) and a full tip (a base branch that does not exist included); `78` and `2` mean "no verb".
 `mergemr.sh` calls it for rule 14, last before the merge call, and waits on
 any answer but a well-formed one. Two merges it does not cover: a PR rule 12
 leaves to the forge's auto-merge or merge queue, and a base that moves

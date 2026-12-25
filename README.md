@@ -138,9 +138,9 @@ bullets to that file.
 
 `20 mergemr` merges the PR only when the project sets `permissions.merge_mr =
 true`, and only at the head the last passing `preship` verified; otherwise it
-marks its row `[?]` until the PR is merged elsewhere. It stops when that head
-does not contain the default branch's current tip, since its checks ran on an
-older base: merge the base forward and verify again. `/devagent:next`
+marks its row `[?]` until the PR is merged elsewhere. When it would merge, it
+stops if that head does not contain the default branch's current tip, since
+its checks ran on an older base: merge the base forward and verify again. `/devagent:next`
 re-checks a `[?]` mergemr row on every run and, while the PR is open, prints a
 `WAITING` line and stops; nothing polls, and cleanup waits for the row
 (`/devagent:mergemr` lists the escapes).

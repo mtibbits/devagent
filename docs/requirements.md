@@ -465,8 +465,8 @@ tracker.
   is exactly `true` and only at the head preship verified, or at a head
   re-recorded after such a merge-forward, the latter only on green CI. When
   the PR conflicts with its base, it names the conflicted paths and the
-  cheaper remedy when that remedy applies. It never merges a head that does
-  not contain the default branch's current tip: it stops and names the
+  cheaper remedy when that remedy applies. It does not merge a head it
+  reads as behind the default branch's current tip: it stops and names the
   merge-forward and the new verification, or waits when it cannot tell. A PR
   already handed to the forge's auto-merge or merge queue is left to the
   forge. Otherwise it marks its row waiting until the PR is merged elsewhere,

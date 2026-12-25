@@ -351,7 +351,8 @@ branch_prefix_map = { bug = "fix", feature = "feat", docs = "docs", perf = "perf
 # `preship-verified-head.sh forward <project>` re-records verified_head (marked
 # verified_by = forward) after a merge-forward that only re-applies git's own merge of
 # the base, plus keep-both of a conflict in an append_only file. mergemr (step 20) then
-# merges that head only on green CI, and rule 14 names this remedy when it applies.
+# merges that head only on green CI. Rule 14's conflict stop names this remedy when it
+# applies; its behind stop (#1077) names the full one, but this one clears it too.
 # Absent, or verify = "preship": every merge-forward needs a full /devagent:preship.
 # "The base" is default_baseline's ref: a project whose default_baseline does not
 # track the PR's base should not set verify = "ci".

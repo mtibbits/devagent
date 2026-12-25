@@ -397,8 +397,9 @@ load 'helpers/mergemr'
     grep -qxF "[$h2]" "$MERGE_LOG"
 }
 
-# _behind_remedy [no-merge]: rule 14's behind stop (#1077), then its remedy as printed;
-# with no-merge everything but the merge-forward. Sets BH2, the head it ends on.
+# _behind_remedy [no-merge|forward]: rule 14's behind stop (#1077), then its remedy as
+# printed; with no-merge everything but the merge-forward, with forward the light verb in
+# place of preship. Sets BH2, the head it ends on.
 _behind_remedy() {
     _behind_origin
     _run
@@ -414,7 +415,13 @@ _behind_remedy() {
     BH2="$(git -C "$SOURCE_DIR" rev-parse HEAD)"
     git -C "$SOURCE_DIR" push -q origin feat/1-x
     _view head="$BH2"                      # the PR shows the pushed head
-    _preship
+    if [ "${1:-}" = forward ]; then
+        run "$DEVAGENT_ROOT/scripts/preship-verified-head.sh" forward "$TEST_PROJECT"
+        echo "$output" >&2
+        [ "$status" -eq 0 ]
+    else
+        _preship
+    fi
     assert_step "$CL" 20 ' ' mergemr
     [ ! -e "$ISSUE_DIR/STUCK" ]
 }
@@ -430,6 +437,19 @@ _behind_remedy() {
     _run
     _stop_is 14 "$(_bh_text 1 "$BASE_TIP" "$BH2")"
     [ ! -e "$MERGE_LOG" ]
+}
+
+@test "#1077 remedy R14 behind: with verify = ci, forward clears the stop; the head merges only on green CI" {
+    _mf '"ci"' -
+    echo "## Summary" > "$ISSUE_DIR/mr.md"     # forward reads it for a merge gate
+    _behind_remedy forward
+    _view head="$BH2" checks="pending:ci"
+    _run
+    [ "$status" -eq 0 ]
+    assert_step "$CL" 20 '?' mergemr
+    [ ! -e "$MERGE_LOG" ]
+    _view head="$BH2"
+    _next_run_merges "$BH2"
 }
 
 @test "#1077 order: the behind read is the last backend call before merge-mr" {

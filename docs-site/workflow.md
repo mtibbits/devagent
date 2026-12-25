@@ -137,9 +137,9 @@ ship), or a `phase_breaks` value you set keeps the break.
 sets `permissions.merge_mr = true`, and only at the head the last passing
 preship verified (`verified_head`), or, after a merge-forward git made itself,
 the head `preship-verified-head.sh forward` re-recorded, on green CI only;
-otherwise it marks its row `[?]` until the PR is merged elsewhere. It stops
-`[!]` when that head does not contain the default branch's current tip: its
-checks ran on an older base, so merge the base forward and verify the new head
+otherwise it marks its row `[?]` until the PR is merged elsewhere. When it
+would merge, it stops `[!]` if that head does not contain the default branch's
+current tip: its checks ran on an older base, so merge the base forward and verify the new head
 (rule 14 in `commands/mergemr.md`).
 `/devagent:next` re-checks a `[?]` mergemr row on every run; while the PR is
 still open it prints

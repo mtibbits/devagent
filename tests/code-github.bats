@@ -935,7 +935,8 @@ _bh() {
     # one call; everything that names the PR, the base or the head is a variable
     [ "$(_gql_calls)" -eq 1 ]
     for a in '[--hostname] [github.com]' '[-f] [owner=acme]' '[-f] [name=volk]' \
-             '[-f] [ref=refs/heads/release/1.x]' "[-f] [head=$BH_HEAD]"; do
+             '[-f] [ref=refs/heads/release/1.x]' "[-f] [head=$BH_HEAD]" \
+             'ref(qualifiedName:$ref){compare(headRef:$head){behindBy baseTarget{oid}}}'; do
         grep -qF "$a" "$GH_STUB_ARGS_LOG" || { echo "missing: $a" >&2; return 1; }
     done
 }
@@ -944,6 +945,14 @@ _bh() {
     _bh "$GQL_FIX/mr-behind-gql-0.json"
     [ "$status" -eq 0 ]
     [ "$output" = $'behind\t0\t'"$BH_TIP" ]
+}
+
+@test "#1077 mr-behind: a whole count prints as an integer however JSON spells it" {
+    sed 's/"behindBy": *2/"behindBy": 2.0/' "$GQL_FIX/mr-behind-gql-2.json" > "$DEVAGENT_TMP/two.json"
+    grep -qF '2.0' "$DEVAGENT_TMP/two.json"
+    _bh "$DEVAGENT_TMP/two.json"
+    [ "$status" -eq 0 ]
+    [ "$output" = $'behind\t2\t'"$BH_TIP" ]
 }
 
 @test "#1077 mr-behind: an unrecognised reply exits 5 with nothing on stdout" {
@@ -959,6 +968,7 @@ _bh() {
     jq '.data.repository.ref.compare.behindBy = "0"' "$ok" > "$d/count-string"
     jq '.data.repository.ref.compare.behindBy = 0.5' "$ok" > "$d/count-fraction"
     jq '.data.repository.ref.compare.behindBy = -1' "$ok" > "$d/count-negative"
+    jq '.data.repository.ref.compare.behindBy = 1000000000' "$ok" > "$d/count-huge"
     jq 'del(.data.repository.ref.compare.behindBy)' "$ok" > "$d/no-count"
     jq 'del(.data.repository.ref.compare.baseTarget)' "$ok" > "$d/no-tip"
     jq '.data.repository.ref.compare.baseTarget.oid = "0f1e2d3"' "$ok" > "$d/short-tip"
