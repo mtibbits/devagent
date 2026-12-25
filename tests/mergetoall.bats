@@ -566,6 +566,77 @@ _ci_state() {
     [ "$ci" -lt "$pb" ] && [ "$pb" -lt "$rs" ]
 }
 
+# --- #1086: the CI line at a phase break before step 19 or 20 ------------------
+# _brk_window <fixture> <phase_breaks>: an MR recorded, every row before 19 done.
+_brk_window() {
+    local cl="$DEVDOC_DIR/Issue-1/checklist.md" s
+    _ci_mta "$1"
+    devagent_config_set "$HOME/.claude/devagent/config.toml" "project.$TEST_PROJECT.phase_breaks" "$2"
+    for s in 8 9 10 11 12 13 14 15 16 18; do mark_step "$cl" "$s" x; done
+}
+_reads() { grep -c . "$GH_STUB_PR_CHECKS_LOG" 2>/dev/null || true; }
+
+@test "#1086 a break at mergetoall prints one CI line, then the PHASE BREAK" {
+    _brk_window pending mergetoall
+    run "$DEVAGENT_ROOT/scripts/next.sh" "$TEST_PROJECT" --auto --chained
+    echo "$output"
+    [ "$status" -eq 0 ]
+    [ "$(grep -c '^CI ' <<<"$output")" -eq 1 ]
+    [[ "$output" == *"CI PENDING: "*$'\n'"PHASE BREAK before step 19 (mergetoall)"* ]]
+    [ "$(_reads)" -eq 1 ]
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 19 ' ' mergetoall
+}
+
+@test "#1086 the first command of the fresh session leaves the read to mergetoall" {
+    _brk_window pending mergetoall
+    run "$DEVAGENT_ROOT/scripts/next.sh" "$TEST_PROJECT" --auto
+    echo "$output"
+    [[ "$output" != *"PHASE BREAK"* ]]
+    [[ "$output" == *"step 19 (mergetoall), script-backed"* ]]
+    [ "$(grep -c '^CI ' <<<"$output")" -eq 1 ]
+    [ "$(_reads)" -eq 1 ]
+}
+
+@test "#1086 under ci_gate block a break at mergetoall only reports; under off it reads nothing" {
+    local cfg="$HOME/.claude/devagent/config.toml" fx
+    _brk_window pending mergetoall
+    devagent_config_set "$cfg" "project.$TEST_PROJECT.ci_gate" block
+    for fx in pending red; do
+        _ci_serve "$fx"
+        run "$DEVAGENT_ROOT/scripts/next.sh" "$TEST_PROJECT" --auto --chained
+        echo "$fx: $status: $output"
+        [ "$status" -eq 0 ]
+        [ "$(grep -c '^CI [A-Z]' <<<"$output")" -eq 1 ]
+        [[ "$output" == *"PHASE BREAK before step 19 (mergetoall)"* ]]
+        [[ "$output" != *"CI gate: holding"* ]]
+        assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 19 ' ' mergetoall
+        [ ! -e "$DEVDOC_DIR/Issue-1/STUCK" ]
+    done
+    devagent_config_set "$cfg" "project.$TEST_PROJECT.ci_gate" off
+    rm -f "$GH_STUB_PR_CHECKS_LOG"
+    run "$DEVAGENT_ROOT/scripts/next.sh" "$TEST_PROJECT" --auto --chained
+    echo "off: $status: $output"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"PHASE BREAK before step 19 (mergetoall)"* ]]
+    [ ! -e "$GH_STUB_PR_CHECKS_LOG" ]
+    run grep '^CI ' <<<"$output"
+    [ "$status" -eq 1 ]
+}
+
+@test "#1086 a merged step 19 then a break at mergemr prints one CI line" {
+    local cl="$DEVDOC_DIR/Issue-1/checklist.md"
+    _brk_window green mergemr
+    shift_steps_from "$cl" updatewbs
+    sed -i 's/^- \[ \] 19\. mergetoall$/&\n- [ ] 20. mergemr/' "$cl"
+    run "$DEVAGENT_ROOT/scripts/next.sh" "$TEST_PROJECT" --auto
+    echo "$output"
+    [ "$status" -eq 0 ]
+    assert_step "$cl" 19 x mergetoall
+    [[ "$output" == *"PHASE BREAK before step 20 (mergemr)"* ]]
+    [ "$(grep -c '^CI ' <<<"$output")" -eq 1 ]
+    [ "$(_reads)" -eq 1 ]
+}
+
 # ---- #885: self-marks by name -----------------------------------------------
 @test "#885 mergetoall marks its row by name on a checklist whose row number differs" {
     shift_steps_from "$DEVDOC_DIR/Issue-1/checklist.md" mergetoall  # mergetoall is now 20

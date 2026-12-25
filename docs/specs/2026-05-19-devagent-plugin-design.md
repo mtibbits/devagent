@@ -2513,8 +2513,11 @@ After ship, the MR's CI status is reported, never waited for (#782):
   none, and so does a `--through` target that is already complete. Each
   change of `<result> <sha7>` also writes one `ci:` log line. The cost is one
   read (measured 0.7-2.75 s) per `next` from ship until cleanup, including
-  after merge. The iteration that dispatches step 20 (mergemr) prints no
-  `next` CI line: mergemr reads the PR itself and prints its own (#885).
+  after merge. The iteration that dispatches step 19 (mergetoall) or
+  20 (mergemr) prints no `next` CI line: each reads the PR itself and prints
+  its own (#782, #885). A phase break before either dispatches nothing, so
+  `next` reads and prints the line there (#1086); it only reports, even under
+  `block`, and under `off` it reads and prints nothing.
 - **Report mode never halts.** With the default `ci_gate = "report"` the
   line changes no row, no exit status and no dispatch. `CI PENDING` and `CI
   UNKNOWN` are information for the operator, never an instruction to re-run

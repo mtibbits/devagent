@@ -529,10 +529,14 @@ quarantine_guard "next" "$project" "$issue_arg"
     # step [!] and holds a pending/unknown one (exit 0, no dispatch). On the
     # iteration that dispatches mergetoall the read is ITS (it gates on green), so
     # this one is skipped (D1). Nothing here waits for CI. mergemr (#885) reads and
-    # prints CI itself and must write its own [?], so it skips this read and the
-    # block gate alike (ci_now stays 0).
-    local ci_now=0
-    if (( ci_done == 0 )) && [[ "$name" != mergetoall && "$name" != mergemr ]]; then
+    # prints CI itself and must write its own [?], so it skips this read too. #1086:
+    # a phase break before either one dispatches nothing, so the read is made here
+    # after all. The block gate never judges these two (ci_now stays 0): each applies
+    # its own verdict when it runs.
+    local ci_now=0 breaking=0 reads_ci=0
+    if (( chained == 1 )) && phase_break_at "$breaks" "$name" "$checklist"; then breaking=1; fi
+    [[ "$name" != mergetoall && "$name" != mergemr ]] || reads_ci=1
+    if (( ci_done == 0 )) && (( reads_ci == 0 || breaking == 1 )); then
       local _ship_st _ship_row _mr_url
       _ship_st="$(checklist_step_state_by_name "$checklist" ship 2>/dev/null || true)"
       if [[ "$_ship_st" == x ]]; then
@@ -548,7 +552,7 @@ quarantine_guard "next" "$project" "$issue_arg"
           if [[ "$CI_GATE" != off ]]; then
             ci_read "$project" "$active" "$_mr_url"
             ci_report "$issue_dir"
-            ci_now=1
+            (( reads_ci == 1 )) || ci_now=1
           fi
         fi
       fi
@@ -568,7 +572,7 @@ quarantine_guard "next" "$project" "$issue_arg"
       fi
     fi
 
-    if (( chained == 1 )) && phase_break_at "$breaks" "$name" "$checklist"; then
+    if (( breaking == 1 )); then
       echo "PHASE BREAK before step $cur ($name): the chain stops so the next phase starts in a fresh session; state is on disk."
       echo "  Resume: run /clear, then /devagent:next $scope$resume_flags"
       echo "  (or /devagent:next $scope$resume_flags --no-breaks to keep going in this session)"

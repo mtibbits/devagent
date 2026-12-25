@@ -977,6 +977,23 @@ _mm_two_revisions() {
   [ ! -e "$MM_MERGES" ]
 }
 
+@test "#1086 a break at mergemr after an auto-skipped step 19 prints one CI line" {
+  _mm_window
+  _mm_cfg project.volk.phase_breaks mergemr
+  # A recorded branch, or mergetoall dies before its unconfigured auto-skip.
+  printf 'branch = "fix/676-x"\n' >> "$DA_HOME/state/volk.toml"
+  _mm_mark 19 ' '
+  run "$PLUGIN_ROOT/scripts/next.sh" volk --auto
+  echo "$output"
+  [ "$status" -eq 0 ]
+  _mm_row - 19 mergetoall
+  _mm_row ' ' 20 mergemr
+  [ "$(_ci_count)" -eq 1 ]
+  [[ "$output" == *"CI PASSED: "*$'\n'"PHASE BREAK before step 20 (mergemr)"* ]]
+  [ "$(_mm_calls mr-checks)" -eq 1 ]
+  [ "$(_mm_calls mr-view)" -eq 0 ]
+}
+
 @test "#885 mergemr [?] stops --auto with exit 0 and the WAITING line" {
   _mm_window false
   run "$PLUGIN_ROOT/scripts/next.sh" volk --auto
