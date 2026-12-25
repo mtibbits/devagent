@@ -11,6 +11,14 @@ argument-hint: '<project> "<reason>"'
 Marks current step `[!]` and writes `<issue-dir>/STUCK` per spec §5.3.
 Halts `next` until cleared via `/devagent:unstuck`.
 
+## A quarantined issue (#714, #1277)
+
+While the issue is quarantined, stuck exits `quarantine-refused` before it marks any row, and prints that
+issue's quarantine message. With no active issue and no session pin, the issue it checks is the
+one a finished `cleanup` left in the state's `issue_dir`, because that is the one a bare call acts on.
+On that exit, stop and report the message to the operator. With no active issue, pulling or resuming another issue moves the project on
+("Exit codes" in `commands/pull.md`).
+
 ## A held issue (#963)
 
 While the issue's `STUCK` is an operator question (`Kind: question`, written

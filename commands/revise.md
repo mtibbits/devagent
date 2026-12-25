@@ -18,6 +18,14 @@ Then:
 - If the script exited non-zero naming `/devagent:unstuck`, the issue is stuck (a `STUCK` file plus a `[!]` row in any revision block) and nothing was written (#880). The routine case is a mergemr stop (CI red, a forge block or requested changes) that was marked stuck. Tell the operator to run `/devagent:unstuck <project>` and then re-run `/devagent:revise`; do not follow any `CHAIN:`.
 - The next step on the new revision is `draft` (step 2). The `draft` skill reads `pending_comments_file` from per-project state and includes those comments as user-intent context in the new plan.
 
+## A quarantined issue (#714, #1277)
+
+While the issue is quarantined, revise exits `quarantine-refused` before it writes anything, and prints that
+issue's quarantine message. With no active issue, no session pin and no open issue to pick, a bare
+`revise` checks the issue a finished `cleanup` left in the state's `issue_dir`.
+On that exit, stop and report the message to the operator. With no active issue, pulling or resuming another issue moves the project on
+("Exit codes" in `commands/pull.md`).
+
 ## A held issue (#963)
 
 While the issue's `STUCK` is an operator question (`Kind: question`, written

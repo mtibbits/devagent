@@ -124,15 +124,23 @@ _proceeds() {
   _leftover "\"$DEVDOC/local-1\""
   _drive quarantine_guard
   _refused wid/local-1
+  # Taken as it stands, as stuck and unstuck take it: a relative path, and the
+  # word null, name a directory here.
+  mkdir "$BATS_TEST_TMPDIR/cwd"
+  cd "$BATS_TEST_TMPDIR/cwd"
+  local v
+  for v in rel null; do
+    mkdir "$v"
+    _mark "$v" "wid/$v"
+    _leftover "\"$v\""
+    _drive quarantine_guard
+    _refused "wid/$v" || { echo "issue_dir = $v" >&2; return 1; }
+  done
 }
 
 @test "leftover: an issue_dir that names nothing usable is nothing to check (#1277, preservation pin)" {
-  # `null` must not be read as a relative path: it would be marked here.
-  mkdir "$BATS_TEST_TMPDIR/cwd" "$BATS_TEST_TMPDIR/cwd/null"
-  _mark "$BATS_TEST_TMPDIR/cwd/null"
-  cd "$BATS_TEST_TMPDIR/cwd"
   local v
-  for v in '""' '"null"' '"\"\""' "\"$DEVDOC/Issue-99\"" "\"$E\""; do
+  for v in '""' '"\"\""' "\"$DEVDOC/Issue-99\"" "\"$E\""; do
     _leftover "$v"
     _drive quarantine_guard
     _proceeds || { echo "issue_dir = $v" >&2; return 1; }
@@ -364,7 +372,7 @@ _census_prep() {
   LEGS="$BATS_TEST_TMPDIR/legs"
   mkdir "$LEGS"
   _msg > "$LEGS/msg"
-  local s bad="" wrote="" got base u_tree u_dev u_state n_tree d_sha st_sha
+  local s bad="" wrote="" got base u_tree u_dev u_state n_tree b_dev b_state d_sha st_sha
   for s in $points; do
     # N: unmarked, no issue_dir at all.
     _home_restore; _census_prep "$s"
@@ -374,6 +382,7 @@ _census_prep() {
     # B: unmarked, the copy without the check.
     _home_restore; _census_prep "$s"
     _leg B "$COPY" "$s"
+    b_dev="$(_tree_norm "$DEVDOC")" b_state="$(_norm < "$STATE" | sha256sum)"
     # U: unmarked.
     _home_restore; _census_prep "$s"
     base="$(_tree_sha "$D")"
@@ -392,6 +401,7 @@ _census_prep() {
     [ "$got" = "${WANT[$s]}" ] || bad+=" $s:class=$got,want=${WANT[$s]}"
     [ "$(_tree_sha "$D")" = "$d_sha" ] || bad+=" $s:M-wrote-Issue-7"
     _same U B || bad+=" $s:unmarked-differs-from-before"
+    [ "$u_dev" = "$b_dev" ] && [ "$u_state" = "$b_state" ] || bad+=" $s:unmarked-writes-differ-from-before"
     if [ "${WANT[$s]}" = clear ]; then
       [ "$(_tree_norm "$DEVDOC")" = "$u_dev" ] || bad+=" $s:M-devdoc"
       [ "$(_norm < "$STATE" | sha256sum)" = "$u_state" ] || bad+=" $s:M-state"
@@ -416,9 +426,10 @@ _census_prep() {
   [ -z "$bad" ] || { echo "census:$bad" >&2; return 1; }
   # Control: the sweep ran, and there were writes to refuse.
   [ "$wrote" = " born-red record-scope stuck sync unstuck" ] || { echo "unmarked writers:$wrote" >&2; return 1; }
-  # The copy really lacks the check, through both ways a script finds its libs.
-  for s in stuck record-scope; do
-    _home_restore; _mark "$D"
+  # The copy really lacks the check, through both ways a script finds its libs
+  # and in sync, which makes its own call.
+  for s in stuck record-scope sync; do
+    _home_restore; _census_prep "$s"; _mark "$D"
     _leg C "$COPY" "$s"
     [ "$(cat "$LEGS/C.rc")" = 0 ] || { echo "copy: $s rc=$(cat "$LEGS/C.rc")" >&2; return 1; }
   done
@@ -497,11 +508,10 @@ _finished() { sed -E '/24\. cleanup/!s/^- \[ \]/- [x]/' "$1" > "$1.n" && mv "$1.
   [ "$(qf_get active_issue)" = Issue-7 ]
 }
 
-@test "sync.sh: its comment agrees with what cleanup leaves (#1277)" {
+@test "leftover: cleanup clears mr_url and keeps issue_dir (#1277, preservation pin)" {
+  # So a bare sync acts on the leftover only in a state edited by hand.
   _tq set "$STATE" mr_url '"https://github.com/acme/widgets/pull/9"'
   bash -c 'for l in paths io config state; do source "$PLUGIN_ROOT/scripts/lib/$l.sh"; done; state_cleanup_finish wid'
   [ "$(qf_get mr_url)" = "" ]
   [ "$(qf_get issue_dir)" = "$D" ]
-  run grep -F 'issue_dir/mr_url' "$S/sync.sh"
-  [ "$status" -eq 1 ]
 }

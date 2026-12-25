@@ -16,6 +16,14 @@ block's if one is there, otherwise the first in the file (#587; closeout step
 numbers are reused across revision blocks, so the row is located by LINE, never
 by number) — and STUCK is removed only after that row has taken the new glyph.
 
+## A quarantined issue (#714, #1277)
+
+While the issue is quarantined, unstuck exits `quarantine-refused` before it clears anything, and prints that
+issue's quarantine message. With no active issue and no session pin, the issue it checks is the
+one a finished `cleanup` left in the state's `issue_dir`, because that is the one a bare call acts on.
+On that exit, stop and report the message to the operator. With no active issue, pulling or resuming another issue moves the project on
+("Exit codes" in `commands/pull.md`).
+
 ## A held issue (#963)
 
 While the issue's `STUCK` is an operator question (`Kind: question`, written

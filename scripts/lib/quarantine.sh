@@ -513,7 +513,7 @@ _quarantine_case_alias() {
 _quarantine_leftover() {
   local dir
   dir="$(issue_context_dir "$1" 2>/dev/null || true)"
-  case "$dir" in ""|null|'""') return 1 ;; esac
+  [ -n "$dir" ] || return 1
   QG_DIR="${dir%/}" QG_FROM=issue_dir
 }
 
