@@ -1198,7 +1198,8 @@ Partly delivered. A requirement here that is not built yet starts with
 - EI-19: Session pins: devagent reads a per-session active-project pin and
   active-issue pin that take precedence over the shared pointer.
 - EI-20: Refusal exit codes: devagent's trust, quarantine and leak-gate
-  refusals use stable exit codes that a polling caller keys on.
+  refusals use stable exit codes that a polling caller keys on. A step held on
+  the MR's CI has a code in the same table.
 - EI-21: Issue-body workflow flags and labels: devagent reads the tier,
   research, spike and model-steering keys from an issue body's
   `## Workflow flags` block, and model steering from the issue's labels.

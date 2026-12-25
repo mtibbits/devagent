@@ -732,13 +732,17 @@ equal to it.
 | 14 | `issue-not-found` | a bare issue number names no issue for this command | #1098 |
 | 15 | `issue-ambiguous` | a bare issue number names more than one issue | #1098 |
 | 16 | `issue-not-token` | `issue-resolve.sh` only: the token is not an issue token (it starts the note) | #1098 |
+| 17 | `ci-hold` | step 19 is held on the MR's CI: nothing was merged or marked; retry later | #1086 |
 
-Pull never emits `13` through `16`. Rows `14`-`16` are the bare issue number's
+Pull never emits `13` through `17`. Rows `14`-`16` are the bare issue number's
 exits (#1098): `scripts/lib/issue-resolve.sh` emits them in the commands that
 take an issue, with or without a trust policy. `13` is the exit of the leak gate
 (`scripts/lib/post-gate.sh`), of the `post-comment` and `edit-body` verbs of
 `scripts/issue/github.sh` and of `scripts/capture/file.sh` (#968), which emit it
 with or without a trust policy on the host; it is listed here because this table is the registry's one rendered copy.
+`17` (#1086) is step 19 held on the MR's CI: `scripts/mergetoall.sh` exits it,
+and a `/devagent:next` that dispatched it passes it on, with or without a trust
+policy.
 
 Consumer action per code:
 
@@ -753,6 +757,7 @@ Consumer action per code:
 - `14` → the bare number names no issue: report the ids tried (the message lists them); do not retry unchanged.
 - `15` → the bare number names more than one issue: when a person is present, ask which listed issue was meant and re-run with the full id; unattended, stop there and write no STUCK.
 - `16` → not a failure: only `issue-resolve.sh` emits it, for a token that is not an issue token; the token starts the note.
+- `17` → retry later: `/devagent:mergetoall`, or a `/devagent:next` that dispatched it, found the MR's CI unfinished or unreadable; never from pull. Nothing was merged or marked: the row stays `[ ]` with no STUCK, so do not skip the ticket. Run `/devagent:next` again on your own schedule, never in a polling loop inside the session.
 - `1` under a trust policy, with nothing written (no canonical key, the
   staging dir could not be created, the `issue-fields` read failed or is
   malformed, the post-fetch read, the trusted-comment staging or the human
@@ -765,7 +770,7 @@ Consumer action per code:
   sees its stderr and no ticket text. A malformed `sow_hash` is fixed, or
   deleted to accept the pulled text as the baseline.
 
-With no trust policy on the host and no quarantine marker in the issue dir or the active issue's, the only one of these codes pull emits is `operator-question`, for an issue held on an operator question (#963). `/devagent:next` also exits `operator-question` while the issue is held and, unattended, on the current step's unfinished or unreadable blocking record, where nothing is held and the launcher reads the stop's first line on stdout, not a STUCK or a `hold` line (#1244; the `12` action above), and the leak gate exits `leak-held`.
+With no trust policy on the host and no quarantine marker in the issue dir or the active issue's, the only one of these codes pull emits is `operator-question`, for an issue held on an operator question (#963). `/devagent:next` also exits `operator-question` while the issue is held and, unattended, on the current step's unfinished or unreadable blocking record, where nothing is held and the launcher reads the stop's first line on stdout, not a STUCK or a `hold` line (#1244; the `12` action above), the leak gate exits `leak-held`, and `/devagent:mergetoall`, or a `/devagent:next` that dispatched it, exits `ci-hold` while the MR's CI holds step 19 (#1086).
 
 ## Run the script
 

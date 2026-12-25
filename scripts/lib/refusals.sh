@@ -10,7 +10,9 @@
 # refusals either:
 # scripts/lib/issue-resolve.sh emits them, with or without a trust policy, when
 # a bare issue number names no issue, more than one, or (issue-resolve.sh only)
-# a token is not an issue token. Callers read a row's code through
+# a token is not an issue token. Row 17 (#1086) is not one either:
+# scripts/mergetoall.sh exits it on a CI hold, with or without a trust policy, and
+# next.sh passes it on. Callers read a row's code through
 # trust_exit_code, by id; no script writes the number.
 
 # trust_exit_table: the exit codes a polling consumer keys on, as markdown rows
@@ -30,6 +32,7 @@ trust_exit_table() {
 | 14 | `issue-not-found` | a bare issue number names no issue for this command | #1098 |
 | 15 | `issue-ambiguous` | a bare issue number names more than one issue | #1098 |
 | 16 | `issue-not-token` | `issue-resolve.sh` only: the token is not an issue token (it starts the note) | #1098 |
+| 17 | `ci-hold` | step 19 is held on the MR's CI: nothing was merged or marked; retry later | #1086 |
 EOF
 }
 

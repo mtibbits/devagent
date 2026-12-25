@@ -1188,12 +1188,14 @@ and a missing quarantine label put back, with no `whoami` for that source.
 Out of scope the check reads the marker alone, so a tracker release does not
 end the hold there: the `QUARANTINE` file has to go. The
 registry is `scripts/lib/refusals.sh`; `commands/pull.md` carries the table and
-each code's consumer action. Two rows are emitted with no trust policy and no
-quarantine marker: `operator-question`, and `leak-held` (#966), the leak gate's
+each code's consumer action. Three rows are emitted with no trust policy and no
+quarantine marker: `operator-question`; `ci-hold` (#1086), step 19 held on the
+MR's CI (§7.2), emitted by `mergetoall.sh` and passed on by `next.sh`, never by
+pull; and `leak-held` (#966), the leak gate's
 hold (§9.1), emitted by `post-gate.sh`, `post-comment`, `edit-body` (#967),
 `post.sh` (#927, which exits it for a `post-unconfirmed` hold too) and `capture/file.sh` (#968)
 and never by pull.
-`leak-held` is not a trust refusal. Rows 14-16 (#1098) are not trust refusals
+`leak-held` and `ci-hold` are not trust refusals. Rows 14-16 (#1098) are not trust refusals
 either: `issue-not-found`, `issue-ambiguous` and `issue-not-token` are the
 bare issue number's exits (§6.1), emitted by `scripts/lib/issue-resolve.sh`
 with or without a trust policy. Each row took the next free code when it
