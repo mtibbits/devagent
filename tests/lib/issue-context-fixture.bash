@@ -2,6 +2,7 @@
 # tests/issue-context.bats and tests/issue-context-gitbash.bats. Load after
 # lib/hold-fixture, whose toy project it builds on.
 # shellcheck shell=bash
+. "$(dirname "${BASH_SOURCE[0]}")/hermetic-env.bash"   # idempotent (#322, #338)
 
 IC="$PLUGIN_ROOT/scripts/issue-context.sh"
 

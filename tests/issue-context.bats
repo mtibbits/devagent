@@ -8,7 +8,7 @@ bats_require_minimum_version 1.5.0
 load 'lib/bats-helpers'
 load 'lib/hold-fixture'
 load 'lib/issue-context-fixture'
-load 'lib/printed-command'
+. "${BATS_TEST_DIRNAME}/lib/printed-command.bash"
 
 SHA7=7777777777777777777777777777777777777777
 SHA8=8888888888888888888888888888888888888888
