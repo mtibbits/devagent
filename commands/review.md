@@ -47,11 +47,16 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
      `bash "${CLAUDE_PLUGIN_ROOT}/scripts/review-wave.sh" <project> <Issue-N> wait`
      and marks the step. Exit 1 or 2 of either call: print stderr, STOP; 9, 10
      or 11: the quarantine rule above.
-2. Verify mr.md exists (proves draftmr ran) and branch is set.
+2. Verify mr.md exists (proves draftmr ran). Run
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-context.sh" <project> <Issue-N>`
+   (`<Issue-N>` is the issue directory's name): its `branch=` and
+   `baseline_sha=` lines must not be empty, and `tree=` is the directory every
+   diff of this step is read in. After `rebaseline.sh` (6a), run it again.
 3. Resolve coding_standards artifact per spec §12 and pass its path
    to the wrapped skill as context.
 4. Invoke `superpowers:requesting-code-review` with the diff scope
-   = `baseline_sha..HEAD` on the issue's branch. This wrapper already
+   = `baseline_sha..HEAD` on the issue's branch, in item 2's `tree=`
+   directory, which the prompt gives as a path. This wrapper already
    dispatches a fresh-context subagent; per #151, resolve the model
    override first —
    `tier="$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/step-model.sh" <project> 15 "$ISSUE_DIR" || true)"`
@@ -105,7 +110,7 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    (`Unknown skill: superpowers:requesting-code-review`, #541), run the
    review exactly as this wrapper already specifies — dispatch the
    fresh-context reviewer (`subagent_type: devagent:branch-reviewer`, tier as
-   above) over `baseline_sha..HEAD` with the
+   above) over `baseline_sha..HEAD` in item 2's `tree=` directory, with the
    coding-standards context and the Report contract block above appended
    to its prompt — without the upstream skill's framing. Print the nudge
    line verbatim and continue:
@@ -200,6 +205,9 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
 ## Halt and ask if
 
 - mr.md does not exist (draftmr step skipped).
+- `issue-context.sh <project> <Issue-N>` exits non-zero, or prints an empty
+  `branch=` or `baseline_sha=` (item 2): print its stderr and stop; dispatch
+  nothing.
 - Blocking findings never halt by themselves: they are fixed and re-checked
   in rounds. The step holds only by the holds of docs/fix-recheck-rounds.md:
   the cap or no change (the cap question), a finding that only an AC or scope

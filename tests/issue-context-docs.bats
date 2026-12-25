@@ -23,10 +23,18 @@ FILES=(
   commands/implement.md
   commands/document.md
   skills/core-document-actual-work/SKILL.md
+  commands/review.md
+  commands/redmr.md
+  commands/preship.md
+  commands/draft.md
+  commands/draftmr.md
+  commands/revise.md
+  skills/core-draft-mr/SKILL.md
 )
 
 # The files that call the command. FILES less those with no lookup of their own:
-# agents/plan-improver.md gets the tree in its dispatch prompt.
+# agents/plan-improver.md gets the tree in its dispatch prompt, and
+# commands/draftmr.md leaves the lookup to its skill.
 CALLERS=(
   docs/checking-dispatch-contract.md
   docs/draft-dispatch-contract.md
@@ -37,6 +45,12 @@ CALLERS=(
   commands/implement.md
   commands/document.md
   skills/core-document-actual-work/SKILL.md
+  commands/review.md
+  commands/redmr.md
+  commands/preship.md
+  commands/draft.md
+  commands/revise.md
+  skills/core-draft-mr/SKILL.md
 )
 
 # _scan <root> <file>...: one `<file>:<line>: <pattern>` per hit, by line and by each
@@ -126,6 +140,20 @@ EOF
   [ -z "$l" ] || { echo "false hit: $l" >&2; return 1; }
 }
 
+# The files that name baseline_sha and are not swept, with the reason.
+NOT_SWEPT=(
+  commands/branch.md commands/commit.md commands/mergemr.md skills/next/SKILL.md   # a script runs the step
+  agents/branch-reviewer.md agents/preship-verifier.md agents/redteam-reviewer.md  # the value is in the dispatch prompt
+)
+
+@test "#751 every step text that names baseline_sha is swept" {
+  local got want
+  got="$(cd "$ROOT" && grep -lF baseline_sha commands/*.md skills/*/SKILL.md agents/*.md \
+    | grep -vxF -f <(printf '%s\n' "${FILES[@]}") | sort)"
+  want="$(printf '%s\n' "${NOT_SWEPT[@]}" | sort)"
+  [ "$got" = "$want" ] || { diff <(echo "$want") <(echo "$got") >&2; return 1; }
+}
+
 # _bad_calls <root> <file>...: every issue-context.sh that is not followed by both
 # arguments.
 _bad_calls() {
@@ -194,4 +222,23 @@ _bad_calls() {
   _holds "document, halt entry" "$r" "- Stop: item 2's call exits non-zero or prints no baseline" 'branch step (8) is present'
   r="$(_region skills/core-document-actual-work/SKILL.md '1. The tree is `<dir>`' '2. A commit that matches no task')"
   _holds "core-document, item 2" "$r" 'redraft.sh" <project> <issue> --tree' "$CALL" '`baseline_sha=` line'
+}
+
+@test "#751 review, redmr and preship stop when the call fails" {
+  local f r
+  for f in review redmr preship; do
+    r="$(_region "commands/$f.md" '## Halt and ask if' '## Skipping policy')"
+    _holds "$f, halt list" "$r" 'issue-context.sh <project> <Issue-N>` exits non-zero'
+    [ "$f" = preship ] || _holds "$f, halt list" "$r" 'empty' '`baseline_sha=`'
+  done
+  r="$(_region commands/review.md '2. Verify mr.md exists' '3. Resolve coding_standards')"
+  _holds "review, item 2" "$r" "$CALL" '`branch=`' '`baseline_sha=`' '`tree=`'
+}
+
+@test "#751 draft reads and clears the issue's own comments" {
+  local r
+  r="$(_region commands/draft.md '3. **Check for pending review comments' '4. **Resolve the step-2 tier first**')"
+  _holds "draft, item 3" "$r" "$CALL" '`pending_comments_file=`'
+  r="$(_region commands/draft.md '7. Clear' '8. On completion')"
+  _holds "draft, item 7" "$r" 'redraft.sh" <project> <issue> --clear-comments' 'after the plan is written'
 }

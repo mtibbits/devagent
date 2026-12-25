@@ -227,7 +227,7 @@ the state (#116, #242).
 - `mr.md` missing (run draftmr first).
 - Step 15 or 16 is present in the checklist and step 2's `reports` call
   prints none for it.
-- State lacks `baseline_sha`/`branch` (preship cannot identify the push
+- `issue-context.sh <project> <Issue-N>` exits non-zero (preship cannot identify the push
   content) — fix state, do not guess.
 
 ## Skipping policy

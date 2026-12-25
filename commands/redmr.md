@@ -161,6 +161,9 @@ verbatim, substituting this step's per-step deltas:
 ## Halt and ask if
 
 - `mr.md` missing.
+- `issue-context.sh <project> <Issue-N>` exits non-zero, or prints an empty
+  `baseline_sha=` (the dispatch contract's rung 3): print its stderr and stop;
+  dispatch nothing.
 - The red-team template cannot be resolved (the checker reports this).
 - BLOCKING findings never advance; they are fixed and re-checked in rounds,
   and the step holds only by the holds of docs/fix-recheck-rounds.md.
