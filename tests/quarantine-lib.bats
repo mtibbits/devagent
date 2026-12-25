@@ -24,15 +24,20 @@ _lib() {
   source "$PLUGIN_ROOT/scripts/lib/quarantine.sh"
 }
 
-# _state <shape> [toml…]: load the policy of <shape>, then run quarantine_state
-# over the stub's events for trusted_approvers: the base history (when there is
-# one: qf_history), then the test's own records, as the stub prints them.
+# _state <shape> [toml…]: load the policy of <shape>, then _state_read.
 _state() {
   qf_policy "$@"
   _lib
   trust_locate_host
   trust_load
   TRUST_WHOAMI=github:1001
+  _state_read
+}
+
+# _state_read: run quarantine_state over the stub's events for
+# trusted_approvers: the base history (when there is one: qf_history), then the
+# test's own records, as the stub prints them.
+_state_read() {
   touch "$QB_DIR/events.tsv"
   { [ ! -e "$QB_DIR/events.base.tsv" ] || cat "$QB_DIR/events.base.tsv"; cat "$QB_DIR/events.tsv"; } > "$QB_DIR/state.in"
   run --separate-stderr quarantine_state "$QF_LABEL" trusted_approvers github < "$QB_DIR/state.in"
@@ -116,15 +121,15 @@ _no_state() {
   _state separate
   _no_state "empty input"
   printf 'not a record\n2026-11-02T10:00:00Z\t5\t1001\tuser\tlabeled\n' > "$QB_DIR/events.tsv"
-  _state separate
+  _state_read
   _no_state "malformed lines only"
   : > "$QB_DIR/events.tsv"
   qf_ev 2026-11-02T10:00:00Z 5 1001 user labeled
-  _state separate
+  _state_read
   _no_state "a labeled record alone"
   # Control: the same record reads held once the history has its created record.
   qf_history approved
-  _state separate
+  _state_read
   [ "$status" -eq 0 ] && [ "$output" = "held 1 2026-11-02T10:00:00Z 5 ? ?" ]
 }
 

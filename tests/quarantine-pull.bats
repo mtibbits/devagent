@@ -188,32 +188,32 @@ event 2026-11-02T10:00:00Z 1" ]
   [ "$(_sha "$STATE")" = "$st" ]
 }
 
+# _label_check <label.rc> <want rc> <text>: with the label check exiting
+# <label.rc>, the pull exits <want rc>, says <text> and writes nothing.
+_label_check() {
+  local st
+  st="$(_sha "$STATE")"
+  echo "$1" > "$QB_DIR/label.rc"
+  run --separate-stderr "$PULL" wid origin 9
+  [ "$status" -eq "$2" ] || { echo "label.rc=$1: rc=$status stderr=$stderr" >&2; return 1; }
+  [[ "$stderr" == *"$3"* ]] || { echo "label.rc=$1: $stderr" >&2; return 1; }
+  [ ! -e "$DEVDOC/Issue-9" ] && [ "$(_sha "$STATE")" = "$st" ] || { echo "label.rc=$1: wrote" >&2; return 1; }
+}
+
 @test "pull: a backend with no state-exists → rc 9 naming state-exists, nothing written (#1048)" {
   qf_policy separate
-  local st rc
-  st="$(_sha "$STATE")"
+  local rc
   for rc in 78 2; do
-    echo "$rc" > "$QB_DIR/label.rc"
-    run --separate-stderr "$PULL" wid origin 9
-    [ "$status" -eq 9 ] || { echo "label.rc=$rc: rc=$status stderr=$stderr" >&2; return 1; }
-    [[ "$stderr" == *"the github backend has no state-exists verb (exit $rc)"* ]] || { echo "$stderr" >&2; return 1; }
-    [ ! -e "$DEVDOC/Issue-9" ]
-    [ "$(_sha "$STATE")" = "$st" ]
+    _label_check "$rc" 9 "the github backend has no state-exists verb (exit $rc)"
   done
 }
 
 @test "pull: a state-exists that could not run → rc 10 naming state-exists, not events (#1048)" {
   qf_policy separate
-  local st rc
-  st="$(_sha "$STATE")"
+  local rc
   for rc in 1 3; do
-    echo "$rc" > "$QB_DIR/label.rc"
-    run --separate-stderr "$PULL" wid origin 9
-    [ "$status" -eq 10 ] || { echo "label.rc=$rc: rc=$status stderr=$stderr" >&2; return 1; }
-    [[ "$stderr" == *"state-exists for the quarantine label $QF_LABEL on acme/widgets could not run (exit $rc)"* ]] || { echo "$stderr" >&2; return 1; }
+    _label_check "$rc" 10 "state-exists for the quarantine label $QF_LABEL on acme/widgets could not run (exit $rc)"
     [[ "$stderr" != *"events for"* ]] || { echo "$stderr" >&2; return 1; }
-    [ ! -e "$DEVDOC/Issue-9" ]
-    [ "$(_sha "$STATE")" = "$st" ]
   done
 }
 
@@ -268,6 +268,7 @@ event 2026-11-02T10:00:00Z 1" ]
   [ "$status" -eq 6 ]
   [ "$(head -n 5 <<<"$stderr")" = "$(bash -c 'source "$PLUGIN_ROOT/scripts/lib/refusals.sh"; quarantine_message github:github.com/acme/widgets#9')" ] \
     || { echo "message not first: $stderr" >&2; return 1; }
+  [ "$(wc -l <<<"$stderr")" -eq 6 ] || { echo "want 6 lines: $stderr" >&2; return 1; }
   [[ "$(sed -n 6p <<<"$stderr")" == *"the quarantine label could not be applied on acme/widgets#9"* ]]
   [ "$(sed -n 4p "$DEVDOC/Issue-9/QUARANTINE")" = "event ? ?" ]
 }
@@ -297,31 +298,35 @@ event 2026-11-02T10:00:00Z 1" ]
   [ "$(grep '^- \[' "$DEVDOC/Issue-7/checklist.md")" = "$rows" ]
 }
 
-# _parked_release: park Issue-7 with park.sh, quarantine it while it is parked,
-# then release it on the tracker. ROWS is its step rows as park left them.
+# _parked_release [guard]: park Issue-7 with park.sh, quarantine it while it is
+# parked (through the guard, or by its marker alone), then release it on the
+# tracker. ROWS is its step rows as park left them.
 _parked_release() {
   "$PLUGIN_ROOT/scripts/park.sh" wid Issue-7 >/dev/null 2>&1
   ROWS="$(grep '^- \[' "$DEVDOC/Issue-7/checklist.md")"
   [ "$(grep -c '^- \[P\]' <<<"$ROWS")" -eq 1 ] || { echo "park marked: $ROWS" >&2; return 1; }
-  qf_get parked.Issue-7 >/dev/null
-  qf_get context.Issue-7.branch >/dev/null
   qf_ev 2026-11-02T10:00:00Z 5 1001 user labeled
-  _guard Issue-7
-  [ "$status" -eq 11 ] || { echo "guard rc=$status stderr=$stderr" >&2; return 1; }
+  if [ "${1:-}" = guard ]; then
+    _guard Issue-7
+    [ "$status" -eq 11 ] || { echo "guard rc=$status stderr=$stderr" >&2; return 1; }
+  else
+    _mark "$DEVDOC/Issue-7" 2026-11-02T10:00:00Z 5
+  fi
   qf_ev 2026-11-02T11:00:00Z 9 2002 user unlabeled
 }
 
-# _row <revision> <row text>: the glyph of that row in that revision block.
+# _row <function> <arg…>: a glyph of Issue-7's checklist, by the library's reader.
 _row() {
-  awk -v r="## Revision $1" -v t="$2" '
-    /^## / { on = ($0 == r) } on && substr($0, 7) ~ ("^ *" t "$") { print substr($0, 4, 1); exit }
-  ' "$DEVDOC/Issue-7/checklist.md"
+  ( source "$PLUGIN_ROOT/scripts/lib/io.sh"; source "$PLUGIN_ROOT/scripts/lib/checklist.sh"
+    "$1" "$DEVDOC/Issue-7/checklist.md" "${@:2}" )
 }
 
 @test "pull: releasing a parked issue returns its [P] row to [~] (#1048)" {
   qf_policy separate
   local want
-  _parked_release
+  _parked_release guard
+  qf_get parked.Issue-7 >/dev/null
+  qf_get context.Issue-7.branch >/dev/null
   [[ "$ROWS" == *"- [P] 4. scope"* ]]
   want="${ROWS/- \[P\] 4. scope/- [~] 4. scope}"
   run --separate-stderr "$PULL" wid origin 7
@@ -362,8 +367,8 @@ _row() {
   run --separate-stderr "$PULL" wid origin 7
   [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
   grep -qx '## Revision 2' "$DEVDOC/Issue-7/checklist.md"
-  [ "$(_row 1 '4\\. scope')" = "~" ] || { cat "$DEVDOC/Issue-7/checklist.md" >&2; return 1; }
-  [ "$(_row 2 '4\\. scope')" = " " ] || { cat "$DEVDOC/Issue-7/checklist.md" >&2; return 1; }
+  [ "$(_row _checklist_state_by_name_after 0 scope)" = "~" ] || { cat "$DEVDOC/Issue-7/checklist.md" >&2; return 1; }
+  [ "$(_row checklist_active_step_state_by_name scope)" = " " ] || { cat "$DEVDOC/Issue-7/checklist.md" >&2; return 1; }
   run grep -c '^- \[P\]' "$DEVDOC/Issue-7/checklist.md"
   [ "$output" = 0 ]
 }
@@ -379,7 +384,7 @@ _row() {
   run --separate-stderr "$PULL" wid origin 7
   [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
   [ -f "$DEVDOC/Issue-7/STUCK" ]
-  [ "$(_row 1 '2\\. draft')" = "!" ] || { cat "$cl" >&2; return 1; }
+  [ "$(_row checklist_active_step_state_by_name draft)" = "!" ] || { cat "$cl" >&2; return 1; }
   [ "$(cat "$DEVDOC/Issue-7/sow_hash")" = "$old" ]
 }
 

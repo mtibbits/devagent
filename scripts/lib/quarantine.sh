@@ -452,7 +452,7 @@ QUARANTINE_RELEASED=""
 # shellcheck disable=SC2034  # QUARANTINE_RELEASED is read by pull.sh
 _quarantine_decide() {
   local dir="$1" project="$2" id="$3" mode="$4" code=11 marked=0 label
-  local reason tt="?" ts="?" ft="?" fs="?" apply=0 confirmed=0 detail=""
+  local reason tt="?" ts="?" apply=0 confirmed=0 detail=""
   [ "$mode" = pull ] && code=7
   QUARANTINE_RELEASED=""
   quarantine_marked "$dir" && marked=1
@@ -492,7 +492,7 @@ _quarantine_decide() {
     # records (#1048): only a later removal by a trusted approver confirms it.
     # In the other two arms the marker must stay non-confirming (`? ?`): the
     # tracker shows no quarantine there, or a release this call refuses.
-    held) [ "$QS_PRESENT" = 1 ] || apply=1 ft="$QS_TIME" fs="$QS_SEQ" ;;
+    held) [ "$QS_PRESENT" = 1 ] || apply=1 tt="$QS_TIME" ts="$QS_SEQ" ;;
     none) [ "$marked" = 1 ] || return 0
           apply=1 ;;
     released)
@@ -508,9 +508,7 @@ _quarantine_decide() {
       fi ;;
   esac
   # the write landed but the read-back may lag: keep the write time
-  if [ "$apply" = 1 ]; then
-    if _quarantine_apply "$project" "$label" re-applied; then tt="$QA_TIME"; else tt="$ft" ts="$fs"; fi
-  fi
+  if [ "$apply" = 1 ] && _quarantine_apply "$project" "$label" re-applied; then tt="$QA_TIME" ts="?"; fi
   if [ "$QS_STATE" = held ] && [ "$QS_PRESENT" = 1 ]; then tt="$QS_TIME" ts="$QS_SEQ"; fi
   reason=tracker
   if [ "$marked" = 1 ]; then

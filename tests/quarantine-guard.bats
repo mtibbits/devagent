@@ -160,6 +160,17 @@ _then_warning() {
   [ "$(_sha "$D/QUARANTINE")" = "$sha" ]
 }
 
+@test "guard: a re-apply whose read-back lags records the write time and no sequence (#1048)" {
+  qf_policy separate
+  qf_ev 2026-11-02T10:00:00Z 5 2002 user labeled
+  qf_ev 2026-11-02T11:00:00Z 9 1001 user unlabeled
+  touch "$QB_DIR/transition.silent"
+  _drive
+  [ "$status" -eq 11 ]
+  [[ "$(sed -n 4p "$D/QUARANTINE")" =~ ^event\ [0-9TZ:-]+\ \?$ ]] || { cat "$D/QUARANTINE" >&2; return 1; }
+  [ "$(sed -n 4p "$D/QUARANTINE")" != "event 2026-11-02T10:00:00Z ?" ]
+}
+
 @test "guard: a failed re-apply with no quarantine on the tracker leaves ? ? (#1048)" {
   qf_policy separate
   printf 'devagent-quarantine 1\nkey %s\nreason screen\nevent 2026-11-02T10:00:00Z 5\n' "$KEY" > "$D/QUARANTINE"
