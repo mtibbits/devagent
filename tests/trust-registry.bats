@@ -296,7 +296,7 @@ _writes_code() { grep -rEn "\b(exit|return) +($1)\b" "$2"; }
   # 2 and 78 mean "no such verb" for a backend.
   [ "$code" -ne 2 ]
   [ "$code" -ne 78 ]
-  trust_exit_table | _exit_rows | grep -Eq "^$code[|]ci-hold[|][^|]+[|]#1086\$" || { echo "row ci-hold" >&2; false; }
+  trust_exit_table | _exit_rows | grep -Eq "^${code}[|]ci-hold[|][^|]+[|]#1086\$" || { echo "row ci-hold" >&2; false; }
   line="$(_action "$code")"
   for want in 'retry later' 'do not skip the ticket' '/devagent:mergetoall' 'never from pull'; do
     [[ "$line" == *"$want"* ]] || { echo "missing: $want" >&2; return 1; }
