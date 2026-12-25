@@ -1019,6 +1019,9 @@ _w1_one() {
     (cd "$WHERE_BASE_TREE" && bash scripts/where.sh "$P") > "$a/b.out" 2> "$a/b.err" || ra=$?
     (cd "$ROOT" && bash scripts/where.sh "$P") > "$a/h.out" 2> "$a/h.err" || rb=$?
     [ "$ra" = "$rb" ] || { echo "rc base $ra, head $rb"; exit 0; }
+    # A base before #1290 read with awk, and gawk warns on invalid bytes in a UTF-8
+    # locale. The builtin readers have no such line, and nothing replaces it.
+    sed -i '/^g*awk: .*warning: Invalid multibyte data detected/d' "$a/b.err"
     cmp -s "$a/b.out" "$a/h.out" || { diff "$a/b.out" "$a/h.out" >&2; echo "stdout differs"; exit 0; }
     cmp -s "$a/b.err" "$a/h.err" || { diff "$a/b.err" "$a/h.err" >&2; echo "stderr differs"; exit 0; }
     echo ok

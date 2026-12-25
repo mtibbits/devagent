@@ -125,6 +125,15 @@ _c() { # <label> <fn> [<args after the file>…]
   shift 2
   out="$(set -e; "$fn" "$FX" "$@" 2>/dev/null)"
   rc=$?
+  # A file that cannot be read as lines: these two passed on the rc of their sed (2, or
+  # 4 for a directory) under errexit and gave 1 without it. No caller tells the
+  # non-zero codes apart, so here, and only here, any failure equals any other.
+  case "$rc:$label:${FX##*/}" in
+    0:*) ;;
+    *:checklist_describe_row:zz_missing | *:checklist_describe_row:zz_unreadable | *:checklist_describe_row:zz_dir \
+      | *:checklist_step_name_at_line:zz_missing | *:checklist_step_name_at_line:zz_unreadable | *:checklist_step_name_at_line:zz_dir)
+      rc=failed ;;
+  esac
   printf '%s\t%s\t%s\t%s\t<%q>\n' "$label" "$*" "${FX##*/}" "$rc" "$out"
 }
 for FX in "$@"; do
@@ -331,4 +340,89 @@ _q() { # an open question record or STUCK, numbered $3
   bash -c '. "$1"; . "$2"; shift 2; declare -f "$@"' _ "$T/checklist.sh" "$T/question-actions.sh" "${names[@]}" > "$T/commit"
   [ "$(grep -c '^[a-z_]* () $' "$T/frozen")" -eq 21 ]
   diff "$T/commit" "$T/frozen"
+}
+
+# ---- stderr, unreadable files and the text view ------------------------------------
+
+# _lib <command…>: the command in a fresh shell with the libraries, as a step
+# command has them (errexit off, so a function's own rc is what `run` sees).
+_lib() {
+  bash -c 'set -uo pipefail; r="$1"; shift
+    . "$r/scripts/lib/paths.sh"; . "$r/scripts/lib/io.sh"
+    . "$r/scripts/lib/checklist.sh"; . "$r/scripts/lib/question-actions.sh"
+    "$@"' _ "$REPO" "$@"
+}
+
+@test "readers: invalid bytes print nothing on stderr" {
+  # Before #1290 gawk warned `Invalid multibyte data detected` here in a UTF-8 locale.
+  # mawk never did, so this test was born red only where awk is gawk.
+  local f="$T/ck/invalid" h="$T/hd/invalid/STUCK" err="$T/err"
+  _ck invalid '# T \xff\xfe\n## Revision 1\n- [x]  0. pull \xc3\n- [ ]  2. dr\xffaft\n- [~]  4. scope\n## Revision 2 \xff\n- [ ]  9. impl\xc3\n'
+  _hd invalid 'Reason: a\xffb \xc3\nKind: que\xffstion\nStep: 5 impr\xe2ove\n'
+  export LC_ALL=C.UTF-8
+  : > "$err"
+  {
+    _lib checklist_find_glyph_line "$f" ' '
+    _lib checklist_next_actionable "$f"
+    _lib checklist_describe_row "$f" 3
+    _lib checklist_step_name "$f" 9
+    _lib checklist_step_state_by_name "$f" scope
+    _lib checklist_revision_number "$f"
+    _lib stuck_kind "${h%/*}"
+    _lib stuck_header_value "$h" Step
+  } > "$T/out" 2> "$err"
+  [ "$(wc -l < "$T/out")" -eq 8 ] || { cat -v "$T/out"; false; }
+  [ ! -s "$err" ] || { cat -v "$err"; false; }
+}
+
+@test "readers: an unreadable file gives rc 2 and one cannot-read line, and the setters answer 0 silently" {
+  # A missing file, so that it runs on Git Bash, where chmod 000 does not hold.
+  local f="$T/no/checklist.md" fn
+  local want="checklist.sh: cannot read $f"
+  for fn in _checklist_active_start checklist_revision_number checklist_next_actionable; do
+    run _lib "$fn" "$f"
+    [ "$status" -eq 2 ] && [ "$output" = "$want" ] || { echo "$fn: rc $status: $output"; false; }
+  done
+  run _lib checklist_find_glyph_line "$f" '!'
+  [ "$status" -eq 1 ] && [[ "$output" == *"no such file '$f'"* ]] || { echo "rc $status: $output"; false; }
+  : > "$T/locked"; chmod 000 "$T/locked"
+  if [ ! -r "$T/locked" ]; then
+    run _lib checklist_find_glyph_line "$T/locked" '!'
+    [ "$status" -eq 2 ] && [ "$output" = "checklist.sh: cannot read $T/locked" ] || { echo "rc $status: $output"; false; }
+  fi
+  # shellcheck disable=SC2016
+  run bash -c 'set -euo pipefail; . "$1/scripts/lib/paths.sh"; . "$1/scripts/lib/io.sh"; . "$1/scripts/lib/checklist.sh"
+    _CL_ACTIVE=7 _CL_START=7
+    _checklist_active_into "$2"; echo "active $_CL_ACTIVE"
+    _CL_ACTIVE=7
+    _checklist_scope_into "$2" 4 num; echo "num $_CL_ACTIVE $_CL_START"
+    _CL_ACTIVE=7 _CL_START=7
+    _checklist_scope_into "$2" scope name; echo "name $_CL_ACTIVE $_CL_START"' _ "$REPO" "$f"
+  [ "$status" -eq 0 ] && [ "$output" = $'active 0\nnum 0 0\nname 0 0' ] || { echo "rc $status: $output"; false; }
+  for fn in stuck_header_value question_reason; do
+    run _lib "$fn" "$f" Kind
+    [ "$status" -eq 2 ] && [ -z "$output" ] || { echo "$fn: rc $status: $output"; false; }
+  done
+}
+
+@test "readers: text mode drops one CR before each LF and none from an unterminated last line" {
+  # Git Bash's awk and sed read text this way (Decision 1 of #1290); the flag is set
+  # by hand here, so the rule is tested on every host.
+  _hd crcr 'Reason: a\r\r\nKind: b\r\r\n'
+  _hd open 'Reason: a\nKind: b\r\r'
+  _ck heads '## Revision 1 x\r\r\n- [ ]  2. draft\r\r\n## Revision 2 y\r\r'
+  # shellcheck disable=SC2016
+  _tm() { # <flag> <command…>: its stdout, od-dumped by the caller
+    bash -c 'set -uo pipefail; . "$1/scripts/lib/paths.sh"; . "$1/scripts/lib/io.sh"; . "$1/scripts/lib/checklist.sh"
+      _LINES_TEXT_MODE="$2"; shift 2; "$@"' _ "$REPO" "$@" > "$T/tm.out"
+  }
+  _is() { printf -- "$1" > "$T/tm.want"; cmp "$T/tm.want" "$T/tm.out" || { od -c "$T/tm.out"; return 1; }; }
+  _tm 0 stuck_header_value "$T/hd/crcr/STUCK" Kind;   _is 'b\r\n'
+  _tm 1 stuck_header_value "$T/hd/crcr/STUCK" Kind;   _is 'b\n'
+  _tm 1 stuck_header_value "$T/hd/open/STUCK" Reason; _is 'a\n'
+  _tm 1 stuck_header_value "$T/hd/open/STUCK" Kind;   _is 'b\r\n'
+  _tm 0 checklist_describe_row "$T/ck/heads" 2
+  _is 'step 2 (draft) at line 2, Revision 1 x\r (an older block; the active block is Revision 2 y\r)\n'
+  _tm 1 checklist_describe_row "$T/ck/heads" 2
+  _is 'step 2 (draft) at line 2, Revision 1 x (an older block; the active block is Revision 2 y\r)\n'
 }

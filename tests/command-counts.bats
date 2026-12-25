@@ -120,3 +120,17 @@ _field() {
   run bash "$BENCH" --count-only --command where --tail-revision
   [ "$status" -eq 2 ]
 }
+
+@test "counts: reader awk starts stay at the ceiling" {
+  # The readers of a checklist, a STUCK and a question record start no awk (#1290);
+  # what is left is the writers' own awk, and status.sh's.
+  local spec c max got bad=0
+  for spec in next:0 next-issue:0 where:0 checklist-advance:1 checklist-mark:1 checklist-stuck:2 status:1; do
+    c="${spec%:*}" max="${spec#*:}"
+    run bash "$BENCH" --count-only --command "$c"
+    [ "$status" -eq 0 ] || { echo "$c: $output"; false; }
+    got="$(_field "${lines[1]}" awk)"
+    [ "$got" -le "$max" ] || { echo "$c: $got awk starts, ceiling $max"; bad=1; }
+  done
+  [ "$bad" -eq 0 ]
+}
