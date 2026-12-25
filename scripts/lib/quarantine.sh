@@ -73,6 +73,7 @@ declare -gA QUARANTINE_UNGUARDED=(
   [questions]="reader; lists questions across projects and prints a quarantined issue's as skipped, without its text (#1334)"
   [answer-for-step]="reader; --acted writes one line to a capture record, and a capture is no issue dir (#965)"
   [suite-schedule]="reader; prints the effective suite_schedule (#1265)"
+  [issue-context]="reader; prints the issue's tree, branch, baseline and pending comments path (#751)"
   [issue-resolve]="reader: prints the id a bare number names; the step that acts on it is guarded (#1098)"
   [capture/file]="captures, not issue dirs"
   [efficiency]="writes only <devdoc>/EfficiencyReviews/ (--close commits one review there) and, with --due, the [efficiency_closed_here] table of the project's state file; no issue dir (#1168, #1169)"
