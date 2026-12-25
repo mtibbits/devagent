@@ -459,7 +459,8 @@ tracker.
   CI gate is not off, it proceeds only on green CI, or on no checks after a
   grace period, and only when the local branch is the head CI checked; red
   CI marks it stuck with the failing line, and so does an MR that was closed
-  unmerged, with the reason. Its optional push of that branch
+  unmerged, with the reason. While CI is unfinished or unreadable it marks
+  nothing and exits with a code of its own. Its optional push of that branch
   has a time limit, and an expired push counts as a failed one: a warning.
   It does not close the PR. {refines: SR-1}
 - FR-44: The mergemr step merges the PR only when the project's merge gate

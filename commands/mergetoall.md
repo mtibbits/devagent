@@ -60,10 +60,12 @@ fetches or prompts, prints one `CI …:` line, and acts on it:
   CHECKED`), or the local code backend (`CI not applicable: local code
   backend`, #1016; the backend is not called): merges as before. A configured backend whose script is missing
   reads `CI UNKNOWN` and holds.
-- **Pending or unknown** (`CI PENDING`, `CI UNKNOWN`): exits 1 with
-  `mergetoall: not merging until CI is green; nothing was marked`. Row 19
-  stays `[ ]`; run `/devagent:next` again once CI has finished. Do not
-  poll for it.
+- **Pending or unknown** (`CI PENDING`, `CI UNKNOWN`): exits `ci-hold` (17)
+  with `mergetoall: not merging until CI is green; nothing was marked`, also
+  from a `/devagent:next` that dispatched it (#1086; the exit table is in
+  `commands/pull.md`). Row 19 stays `[ ]`; run `/devagent:next` again once CI
+  has finished. Do not poll for it. Red CI, a closed MR, a branch that is not
+  the MR head and a failed merge exit 1.
 - **No checks** (`CI NONE`): holds the same way for 120 s after devagent
   first sees a new head commit (checks may not have registered yet), then
   merges.

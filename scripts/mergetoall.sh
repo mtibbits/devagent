@@ -86,8 +86,9 @@ fi
 # --- #782: requires green CI. After the auto-skips (a skip reads nothing) and before
 # the #26 preflight and the permission gate (a non-green read fetches nothing and
 # prompts nothing, so DA_YES cannot bypass it). No mr_url → no MR → no CI to gate (D2).
-# Red marks its own row [!] by name (the current step may be an earlier row); hold exits 1 so
-# next.sh's #558 advance guard never sees an unmarked exit 0.
+# Red marks its own row [!] by name (the current step may be an earlier row); a hold exits
+# ci-hold (#1086), so a launcher can tell it from a failure and next.sh's #558 advance
+# guard never sees an unmarked exit 0. next.sh passes a step's status on.
 . "$DEVAGENT_ROOT/scripts/lib/ci.sh"
 mr_url="$(state_ctx_get "$project" mr_url "$issue_arg" 2>/dev/null || true)"
 if [ -n "$mr_url" ]; then
@@ -110,8 +111,11 @@ if [ -n "$mr_url" ]; then
                 bash "$DEVAGENT_ROOT/scripts/checklist-stuck.sh" --name mergetoall "$issue_dir" "$CI_LINE" || true
                 exit 1 ;;
             hold)
+                # Launchers match this line whole: keep it as it is.
                 echo "mergetoall: not merging until CI is green; nothing was marked" >&2
-                exit 1 ;;
+                hold_code="$(trust_exit_code ci-hold || true)"
+                [[ "$hold_code" =~ ^[0-9]+$ ]] || die "the exit table has no numeric ci-hold code"
+                exit "$hold_code" ;;
             proceed) ;;
             *) die "mergetoall: unexpected CI verdict '$CI_VERDICT'; nothing was marked" ;;
         esac

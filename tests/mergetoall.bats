@@ -292,6 +292,11 @@ _ci_mta() {
     devagent_state_set "$HOME/.claude/devagent/state/$TEST_PROJECT.toml" mr_url "$CI_URL"
 }
 
+# #1086: a CI hold's exit code, read from the registry as every caller reads it.
+_hold_code() { bash -c '. "$1"; trust_exit_code ci-hold' _ "$DEVAGENT_ROOT/scripts/lib/refusals.sh"; }
+# The first check fails on the behaviour even where the registry has no such row.
+_is_hold() { [ "$status" -ne 1 ] && [ "$status" -eq "$(_hold_code)" ]; }
+
 _all_prs_tip() { ( cd "$SOURCE_DIR" && git rev-parse dev/all-prs ); }
 _state() { _devagent_toml get "$HOME/.claude/devagent/state/$TEST_PROJECT.toml" "$1"; }
 
@@ -306,11 +311,11 @@ _state() { _devagent_toml get "$HOME/.claude/devagent/state/$TEST_PROJECT.toml" 
     [ "$(_all_prs_tip)" = "$tip" ]
 }
 
-@test "#782 pending exits 1, leaves step 19 [ ], writes no STUCK" {
+@test "#782 pending exits ci-hold, leaves step 19 [ ], writes no STUCK" {
     _ci_mta pending
     local tip; tip="$(_all_prs_tip)"
     run "$DEVAGENT_ROOT/scripts/mergetoall.sh" "$TEST_PROJECT" Issue-1
-    [ "$status" -eq 1 ]
+    _is_hold
     [[ "$output" == *"CI PENDING: 2 of 2 checks still running on $CI_URL"* ]]
     [[ "$output" == *"mergetoall: not merging until CI is green; nothing was marked"* ]]
     assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 19 ' ' mergetoall
@@ -321,7 +326,7 @@ _state() { _devagent_toml get "$HOME/.claude/devagent/state/$TEST_PROJECT.toml" 
 @test "#782 [] within DEVAGENT_CI_GRACE_SECS of ci_seen_at holds; after it proceeds" {
     _ci_mta none
     DEVAGENT_CI_GRACE_SECS=600 run "$DEVAGENT_ROOT/scripts/mergetoall.sh" "$TEST_PROJECT" Issue-1
-    [ "$status" -eq 1 ]
+    _is_hold
     assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 19 ' ' mergetoall
     [ "$(_state context.Issue-1.ci_seen_head)" = "$CI_HEAD" ]      # the clock started
     devagent_state_set "$HOME/.claude/devagent/state/$TEST_PROJECT.toml" context.Issue-1.ci_seen_at "$(( $(date +%s) - 1000 ))"
@@ -338,7 +343,7 @@ _state() { _devagent_toml get "$HOME/.claude/devagent/state/$TEST_PROJECT.toml" 
     devagent_state_set "$f" context.Issue-1.ci_seen_at "$(( $(date +%s) - 1000 ))"
     t0="$(date +%s)"
     DEVAGENT_CI_GRACE_SECS=600 run "$DEVAGENT_ROOT/scripts/mergetoall.sh" "$TEST_PROJECT" Issue-1
-    [ "$status" -eq 1 ]
+    _is_hold
     [ "$(_state context.Issue-1.ci_seen_head)" = "$CI_HEAD" ]
     [ "$(_state context.Issue-1.ci_seen_at)" -ge "$t0" ]
 }
@@ -394,6 +399,19 @@ _state() { _devagent_toml get "$HOME/.claude/devagent/state/$TEST_PROJECT.toml" 
     assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 19 ' ' mergetoall
     [ ! -e "$DEVDOC_DIR/Issue-1/STUCK" ]
     [ "$(_all_prs_tip)" = "$tip" ]
+}
+
+@test "#1086 an unreadable CI result holds with ci-hold" {
+    _ci_mta green
+    export GH_STUB_PR_CHECKS_RC=1
+    run "$DEVAGENT_ROOT/scripts/mergetoall.sh" "$TEST_PROJECT" Issue-1
+    echo "$status: $output"
+    _is_hold
+    grep -q '^CI UNKNOWN: ' <<<"$output"
+    # A launcher matches this line whole: it does not change with the code.
+    grep -qxF 'mergetoall: not merging until CI is green; nothing was marked' <<<"$output"
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 19 ' ' mergetoall
+    [ ! -e "$DEVDOC_DIR/Issue-1/STUCK" ]
 }
 
 # --- #1086: a closed, unmerged MR stops step 19 --------------------------------

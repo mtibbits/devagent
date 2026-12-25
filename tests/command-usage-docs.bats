@@ -990,3 +990,19 @@ _mta_ci() { sed -n '/^## Requires green CI/,/^## If the permission gate/p' "$C/m
     grep -qF -- "$t" <<< "$s" || { echo "lacks: $t" >&2; false; }
   done
 }
+
+@test "#1086 the docs state step 19's hold code and block-mode exception" {
+  local code s72 s73 green block t
+  code="$(bash -c '. "$1"; trust_exit_code ci-hold' _ "$REPO/scripts/lib/refusals.sh")"
+  [[ "$code" =~ ^[0-9]+$ ]]
+  grep -qF 'exits `ci-hold` ('"$code)" <<< "$(_mta_ci)"
+  s72="$(_spec_sec 7.2)"
+  green="$(sed -n '/^- \*\*`mergetoall` requires green/,/^- \*\*Block mode/p' <<< "$s72" | _flat)"
+  block="$(sed -n '/^- \*\*Block mode/,/^- \*\*`ci_gate/p' <<< "$s72" | _flat)"
+  s73="$(_spec_sec 7.3 | _flat)"
+  grep -qF '`ci-hold`' <<< "$green"
+  for t in 'Step 19 (mergetoall)' 'the bullet above' '`ci-hold`'; do
+    grep -qF "$t" <<< "$block" || { echo "Block mode lacks: $t" >&2; false; }
+  done
+  grep -qF '`ci-hold`' <<< "$s73"
+}

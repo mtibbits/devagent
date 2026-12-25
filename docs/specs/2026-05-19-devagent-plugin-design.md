@@ -2521,21 +2521,24 @@ After ship, the MR's CI status is reported, never waited for (#782):
   anything.
 - **`mergetoall` requires green.** Step 19 reads after its auto-skips and
   before its fetch and permission prompt: red marks row 19 `[!]` with the
-  `CI FAILED:` line in `STUCK`; pending or unknown exits 1 with nothing
-  marked; `none` holds for `DEVAGENT_CI_GRACE_SECS` (120 s) after devagent
-  first sees that head (`ci_seen_head`/`ci_seen_at`), then proceeds. A merged
-  MR proceeds; a closed, unmerged one (#1086) marks row 19 `[!]` with
-  `PR closed unmerged; …` in `STUCK` and exits 1. A
+  `CI FAILED:` line in `STUCK`; pending or unknown exits `ci-hold` (§3.8,
+  #1086) with nothing marked, and so does `none` for `DEVAGENT_CI_GRACE_SECS`
+  (120 s) after devagent first sees that head (`ci_seen_head`/`ci_seen_at`),
+  after which it proceeds. A merged MR proceeds; a closed, unmerged one
+  (#1086) marks row 19 `[!]` with `PR closed unmerged; …` in `STUCK` and
+  exits 1. A
   proceed still exits 1, nothing marked, when the local issue branch is not
   the head CI checked (the squash takes the local branch). With no
   `mr_url` there is no read and no gate. When `next` dispatches step 19 the
   read is mergetoall's own, so the invocation still prints one line.
-- **Block mode.** `ci_gate = "block"` gates every post-ship step the same
-  way: red marks the step about to run `[!]` (exit 1, the STUCK path);
+- **Block mode.** `ci_gate = "block"` gates every other post-ship step the
+  same way: red marks the step about to run `[!]` (exit 1, the STUCK path);
   pending, unknown or `none` inside the grace prints `CI gate: holding step
   <N> (<name>) until CI finishes; nothing was marked` and a Resume line, and
-  exits 0 with no `CHAIN:`. Step 20 (mergemr) is not held: it applies the CI
-  verdict itself (§6.3 row 20, `commands/mergemr.md` rules 15-17; with
+  exits 0 with no `CHAIN:`. Step 19 (mergetoall) is not held by `next`: it
+  applies the gate itself in every mode but `off`, and its hold exits
+  `ci-hold`, not 0 (the bullet above). Step 20 (mergemr) is not held either: it
+  applies the CI verdict itself (§6.3 row 20, `commands/mergemr.md` rules 15-17; with
   `required_checks`, #1097, also rules 20 and 21).
 - **`ci_gate`** is `report`, `block` or `off` (`[project.<name>] ci_gate`,
   else `[defaults] ci_gate`); any other value stops `next` at its first
@@ -2567,11 +2570,11 @@ via the operator typing `/devagent:next` between steps.
 A worker reads `ci_gate = "block"` (§7.2) from the checklist, not from
 the text: a `[!]` row plus a `STUCK` file whose reason starts `CI FAILED:`
 means red, and a human is needed; at step 19 so does a reason that starts
-`PR closed unmerged` (#1086), under any `ci_gate` but `off`. An unchanged row with no `STUCK` file
-means held; retry on the worker's own schedule. The hold has two shapes:
-at step 19 it is `mergetoall`'s exit 1 with row 19 still `[ ]`, which ends
-the chain and makes `next` exit non-zero; at steps 21-24 it is an exit-0
-`CI gate: holding step …` line. The `CI …:` prefix says the same.
+`PR closed unmerged` (#1086), under any `ci_gate` but `off`. An unchanged row
+with no `STUCK` file means held; retry on the worker's own schedule. The hold has two shapes:
+at step 19 it is `mergetoall`'s `ci-hold` exit (§3.8) with row 19 still
+`[ ]`, which ends the chain and which `next` passes on; at steps 21-24 it is
+an exit-0 `CI gate: holding step …` line. The `CI …:` prefix says the same.
 Step 20 waiting for a merge is a `[?]` mergemr row with no `STUCK` file
 and next's `WAITING` line: retry on the worker's own schedule; a `[!]`
 mergemr row with `STUCK` reason `mergemr rule <N>: …` needs a human.
