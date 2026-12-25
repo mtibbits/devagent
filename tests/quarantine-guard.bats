@@ -159,6 +159,39 @@ event 2026-11-02T10:00:00Z 5" ]
   [ "$stderr" = "$quarantine_message_text" ]
 }
 
+# _unparsed: the guard over an events read that exits 0 and does not parse —
+# with no marker a retry (10), with one a refusal that writes nothing.
+_unparsed() {
+  _drive
+  [ "$status" -eq 10 ] || { echo "no marker: rc=$status err=$stderr" >&2; return 1; }
+  [[ "$stderr" == *"events for acme/widgets#7 could not run (exit parse)"* ]]
+  [ "$output" = "" ]
+  [ ! -e "$D/QUARANTINE" ]
+  _mark "$D" "$KEY"
+  local sha
+  sha="$(_sha "$D/QUARANTINE")"
+  _msg
+  _drive
+  [ "$status" -eq 11 ] || { echo "marker: rc=$status err=$stderr" >&2; return 1; }
+  [ "$stderr" = "$quarantine_message_text" ] || { echo "marker: err=$stderr" >&2; return 1; }
+  run grep -c '^transition ' "$QB_DIR/calls"
+  [ "$output" = 0 ]
+  [ "$(_sha "$D/QUARANTINE")" = "$sha" ]
+}
+
+@test "guard: events output with no created record → rc 10, or rc 11 with a marker and no re-apply (#1048)" {
+  qf_policy separate
+  qf_history none
+  printf 'garbage\n2026-11-02T10:00:00Z 5 2002 user labeled LA_x %s\n' "$QF_LABEL" > "$QB_DIR/events.tsv"
+  _unparsed
+}
+
+@test "guard: an events field with an unknown escape gives the same two outcomes (#1048)" {
+  qf_policy separate
+  qf_rec 2026-11-02T10:00:00Z 5 2002 user labeled 'LA_x bad\q'
+  _unparsed
+}
+
 @test "guard: a failed events read carries the backend's first stderr line, charset-reduced (a 404 is not silent)" {
   qf_policy separate
   echo 1 > "$QB_DIR/events.rc"

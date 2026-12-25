@@ -516,10 +516,13 @@ _plugin_probe() {
         qf_kinds created full edited-title full edited-body actor-unknown edited-comment full \
           deleted-comment detail-unknown labeled full unlabeled full commented full ;;
       "unknown approval created")
-        # The approval label is there, but the history holds no `created`
-        # record: it cannot be judged.
+        # The approval label is there, but the post-fetch read (call 2)
+        # holds no `created` record: it cannot be judged. The guard's own
+        # read (call 1) holds one, or it would stop the pull (#1048).
         qf_history none
-        qf_rec "$A" 7 2002 user labeled 'LA_ready ready' ;;
+        qf_rec "$A" 7 2002 user labeled 'LA_ready ready'
+        mv "$QB_DIR/events.tsv" "$QB_DIR/events.2.tsv"
+        qf_rec 2026-01-01T00:00:00Z '?' 3003 user created ;;
     esac
     want="provenance $leg"
     _pull 9 "$P2/scripts/pull.sh"
