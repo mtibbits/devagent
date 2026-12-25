@@ -64,17 +64,23 @@ before you ask, stop on a Stop entry, or act on an answer.
    in a standing `leave-out` answer (`## Questions`), ask "Uncommitted changes
    at entry" now, before anything is read for review or changed.
 
-   **Zero-diff gate.** Verify the working tree is on the issue's branch,
-   then check for any change since the baseline SHA. Resolve
-   `baseline_sha` from `~/.claude/devagent/state/<project>.toml` and
-   `source_dir` from config, then:
+   **Zero-diff gate.** Verify the tree is on the issue's branch, then check
+   for any change since the baseline SHA. Run
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-context.sh" <project> <Issue-N>`,
+   `<Issue-N>` being the issue directory's name. Its `tree=` is `<dir>`, and its
+   `branch=` and `baseline_sha=` lines are the issue's own values. A non-zero
+   exit is a Stop. An empty `branch=` or `baseline_sha=` is a Stop. Then:
 
    ```bash
-   git -C "$source_dir" rev-list HEAD "^$baseline_sha" 2>/dev/null
-   git -C "$source_dir" status --porcelain
+   git -C "<dir>" rev-parse --abbrev-ref HEAD
+   git -C "<dir>" rev-list HEAD "^<baseline_sha>"
+   git -C "<dir>" status --porcelain
    ```
 
-   If both are empty — no commits ahead of baseline and no
+   The first must print the `branch=` value; another branch is a Stop. When any
+   of the three exits non-zero, that is a Stop too, never a zero diff.
+
+   If the last two are both empty — no commits ahead of baseline and no
    working-tree changes (an artifact-only issue) — there is nothing to
    review. Auto-mark this step `[-]` by name, log, and skip the rest of this
    workflow WITHOUT asking the operator. This mirrors the script-level
@@ -194,6 +200,9 @@ added; else run items 5 to 7 again.
 - Stop: a Workflow item stops on a script's exit; its stderr is the reason. A
   trust or quarantine code is the first paragraph's, not this entry's. Stop as
   operator-questions.md says.
+- Stop: the issue has no recorded branch or baseline, or its tree is on another
+  branch (item 4): do what the `fix:` lines of the call say, or check the
+  issue's branch out in that tree. Stop as operator-questions.md says.
 - Ask: simplify reports a change that reaches a file outside the diff ("A
   change outside the diff").
 

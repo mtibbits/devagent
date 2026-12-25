@@ -28,8 +28,12 @@ before you ask, stop on a Stop entry, or act on an answer.
    Exit 1 or 2 is a Stop (`## Halt and ask if`). A line: act on that answer as
    `## Questions` says, after items 2 and 3; a text answer is followed as
    written.
-2. Verify branch step has completed (state file's `branch` field is
-   set and the working tree is on that branch). If not, halt — UNLESS the
+2. Verify the branch step has completed. Run
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-context.sh" <project> <Issue-N>`
+   (`<Issue-N>` is the issue directory's name), which prints the issue's tree,
+   branch and baseline. A non-zero exit is a Stop (`## Halt and ask if`), with or
+   without a branch row. Then `branch=` must not be empty, and must equal what
+   `git -C "<tree>" rev-parse --abbrev-ref HEAD` prints. If not, halt — UNLESS the
    issue's ACTIVE revision block (the last `## Revision N` in
    `checklist.md` — after a #537 retier, earlier blocks may carry rows
    the current tier omits) contains no branch row (step 8), as in the
@@ -76,8 +80,7 @@ before you ask, stop on a Stop entry, or act on an answer.
    step. Follow them without asking.
 
    - **Work in the issue's recorded tree.** That tree is the
-     `worktree_path` in this issue's own state entry when it is non-empty,
-     else `source_dir`; an empty or null `worktree_path` means unset.
+     `tree=` line of item 2's call.
      When the active revision block has a branch step (8), it has already
      checked the issue branch out there; without one, work on the current
      tree as item 2 says. Worktree preference: work in place. Do not

@@ -19,6 +19,10 @@ FILES=(
   skills/core-redmr/SKILL.md
   skills/core-preship/SKILL.md
   skills/core-improve/SKILL.md
+  commands/quality.md
+  commands/implement.md
+  commands/document.md
+  skills/core-document-actual-work/SKILL.md
 )
 
 # The files that call the command. FILES less those with no lookup of their own:
@@ -29,6 +33,10 @@ CALLERS=(
   skills/core-redmr/SKILL.md
   skills/core-preship/SKILL.md
   skills/core-improve/SKILL.md
+  commands/quality.md
+  commands/implement.md
+  commands/document.md
+  skills/core-document-actual-work/SKILL.md
 )
 
 # _scan <root> <file>...: one `<file>:<line>: <pattern>` per hit, by line and by each
@@ -160,4 +168,30 @@ _bad_calls() {
     '`baseline_sha=` is empty' 'halt and report' '40-hex head the invoking session pinned'
   r="$(_region skills/core-improve/SKILL.md "5. Verify the plan's claims" '6. Write nothing')"
   _holds "core-improve, item 5" "$r" "$CALL" '`tree=`' 'exits non-zero' 'halt and report'
+}
+
+@test "#751 quality's gate uses the call's values and never skips on a failure" {
+  local r halt
+  r="$(_region commands/quality.md '4. **Uncommitted changes' '5. Invoke the `simplify` skill')"
+  _holds "quality, item 4" "$r" 'redraft.sh" <project> <issue> --tree' "$CALL" \
+    'rev-parse --abbrev-ref HEAD' 'git -C "<dir>" rev-list HEAD "^<baseline_sha>"' \
+    'git -C "<dir>" status --porcelain' 'An empty `branch=` or `baseline_sha=` is a Stop' 'never a zero diff'
+  [[ "$r" != *'2>/dev/null'* ]] || { echo "the gate hides git's error" >&2; return 1; }
+  [[ "${r%%rev-list HEAD*}" == *'--tree'*'issue-context.sh'* ]] \
+    || { echo "the calls must come in order, before rev-list" >&2; return 1; }
+  halt="$(_region commands/quality.md '## Halt and ask if' '## Skipping policy')"
+  _holds "quality, halt list" "$halt" 'the issue has no recorded branch or baseline, or its tree is on another branch'
+}
+
+@test "#751 implement and document halt on the call's failure" {
+  local r na="A prerequisite whose producing step is absent from the issue's checklist is N/A, not a halt"
+  r="$(_region commands/implement.md '2. Verify the branch step' '3. Verify `imPlan.md` has')"
+  _holds "implement, item 2" "$r" "$CALL" 'A non-zero exit is a Stop' 'with or without a branch row' \
+    'git -C "<tree>" rev-parse --abbrev-ref HEAD' 'UNLESS' "$na"
+  r="$(_region commands/document.md '2. Verify the issue has a baseline' '3. **Oneshot verify beat')"
+  _holds "document, item 2" "$r" "$CALL" 'non-zero exit or an empty `baseline_sha=` line is a Stop' 'UNLESS' "$na"
+  r="$(_region commands/document.md '## Halt and ask if' '- Stop: imPlan.md lacks')"
+  _holds "document, halt entry" "$r" "- Stop: item 2's call exits non-zero or prints no baseline" 'branch step (8) is present'
+  r="$(_region skills/core-document-actual-work/SKILL.md '1. The tree is `<dir>`' '2. A commit that matches no task')"
+  _holds "core-document, item 2" "$r" 'redraft.sh" <project> <issue> --tree' "$CALL" '`baseline_sha=` line'
 }
