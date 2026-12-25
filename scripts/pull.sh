@@ -738,6 +738,16 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
     warn "displaced in-flight issue ${displaced}: its context (branch, step, MR) was preserved, not discarded — return to it with /devagent:resume ${project} ${displaced} (or /devagent:switch)"
   fi
 
+  # #1048: a parked issue that this pull released has left the parked list, so
+  # the un-park is logged, as resume.sh does; the milestones report closes the
+  # parked span on that entry. Logged before sow_baseline, which can exit 10 or
+  # mark the row [!]. A failure only warns: the text is promoted already.
+  if [[ "$QUARANTINE_RELEASED" == inwork ]] \
+      && [[ -n "$(checklist_find_glyph_line "$issue_dir/checklist.md" P)" ]]; then
+    ( log_append "$issue_dir" "resume" "issue resumed" ) \
+      || warn "the released issue is no longer parked, but $issue_dir/checklist.md could not log it"
+  fi
+
   # #953: the statement-of-work baseline and the in-work release (sow.sh's
   # rules 0 to 6). After the promote block and its parked-flag cleanup: a
   # fresh-start promote resets the state's revision, which rules 4 and 5
@@ -747,20 +757,17 @@ quarantine_pull_guard "$project" "$issue_id" "$issue_dir"
     sow_baseline "$project" "$issue_id" "$issue_dir" "$STAGE_SOW" "$scaffolded"
   fi
 
-  # #1048: a parked issue that this pull released is active again, so its [P]
-  # row goes back to [~] and the un-park is logged, as resume.sh does. After
-  # sow_baseline, not before: a [P] draft row with a changed statement of work
-  # is its rule 6 (STUCK), and a flip first would make it rule 4 (run on). The
-  # LINE is marked, not the step number: rule 5 may just have opened a block
-  # that reuses the numbers (#587). The pull itself is done, so a failure here
-  # only warns.
+  # #1048: the released issue's [P] row goes back to [~]. After sow_baseline,
+  # not before: a [P] draft row with a changed statement of work is its rule 6
+  # (STUCK), and a flip first would make it rule 4 (run on). The LINE is
+  # marked, not the step number: rule 5 may just have opened a block that
+  # reuses the numbers (#587). The pull itself is done, so a failure only warns.
   if [[ "$QUARANTINE_RELEASED" == inwork ]]; then
     local parked_row
     parked_row="$(checklist_find_glyph_line "$issue_dir/checklist.md" P)" || parked_row=""
     if [[ -n "$parked_row" ]]; then
-      ( checklist_mark_line "$issue_dir/checklist.md" "${parked_row%%:*}" "~" \
-          && log_append "$issue_dir" "resume" "issue resumed" ) \
-        || warn "the released issue is active, but line ${parked_row%%:*} of $issue_dir/checklist.md could not be returned from [P] to [~] and logged"
+      ( checklist_mark_line "$issue_dir/checklist.md" "${parked_row%%:*}" "~" ) \
+        || warn "the released issue is active, but line ${parked_row%%:*} of $issue_dir/checklist.md could not be returned from [P] to [~]"
     fi
   fi
 

@@ -314,6 +314,7 @@ _writes_code() { grep -rEn "\b(exit|return) +($1)\b" "$2"; }
   ten="$(_action "$(trust_exit_code try-later)")"
   [[ "$nine" == *'`the <backend> backend has no state-exists verb`'* ]] || { echo "9: $nine" >&2; return 1; }
   [[ "$(_trust_detail state-exists-unsupported '<backend>' 78)" == 'the <backend> backend has no state-exists verb'* ]]
+  [[ "$ten" == *'the message says `(exit parse)`'* ]] || { echo "10: $ten" >&2; return 1; }
   [[ "$ten" == *'`state-exists for the quarantine label`'* ]] || { echo "10: $ten" >&2; return 1; }
   [[ "$(_trust_detail state-exists-unavailable l r 1)" == 'state-exists for the quarantine label'* ]]
 }

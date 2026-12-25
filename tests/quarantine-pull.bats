@@ -315,10 +315,21 @@ _parked_release() {
   qf_ev 2026-11-02T11:00:00Z 9 2002 user unlabeled
 }
 
-# _row <function> <arg…>: a glyph of Issue-7's checklist, by the library's reader.
+# _resumed: how often the checklist logs an un-park, which closes the milestones
+# report's parked span.
+_resumed() { grep -c ' resume: issue resumed$' "$DEVDOC/Issue-7/checklist.md"; }
+
+# _plugin_copy: a copy of the plugin to plant a failure in, at $P2.
+_plugin_copy() {
+  P2="$BATS_TEST_TMPDIR/plugin"
+  mkdir -p "$P2"
+  cp -r "$PLUGIN_ROOT/scripts" "$PLUGIN_ROOT/templates" "$P2/"
+}
+
+# _row <name>: the glyph of that row in Issue-7's active revision block.
 _row() {
   ( source "$PLUGIN_ROOT/scripts/lib/io.sh"; source "$PLUGIN_ROOT/scripts/lib/checklist.sh"
-    "$1" "$DEVDOC/Issue-7/checklist.md" "${@:2}" )
+    checklist_active_step_state_by_name "$DEVDOC/Issue-7/checklist.md" "$1" )
 }
 
 @test "pull: releasing a parked issue returns its [P] row to [~] (#1048)" {
@@ -332,8 +343,7 @@ _row() {
   run --separate-stderr "$PULL" wid origin 7
   [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
   [ "$(grep '^- \[' "$DEVDOC/Issue-7/checklist.md")" = "$want" ] || { cat "$DEVDOC/Issue-7/checklist.md" >&2; return 1; }
-  # The milestones report closes a parked span on this entry.
-  [ "$(grep -c ' resume: issue resumed$' "$DEVDOC/Issue-7/checklist.md")" -eq 1 ]
+  [ "$(_resumed)" -eq 1 ]
   # The state of an in-work release, as in the test above.
   [ ! -e "$DEVDOC/Issue-7/QUARANTINE" ]
   grep -qE '^active_issue *= *"Issue-7"' "$STATE"
@@ -347,11 +357,9 @@ _row() {
 @test "pull: a [P] row that cannot be flipped warns and the pull still succeeds (#1048)" {
   qf_policy separate
   _parked_release
-  local p2="$BATS_TEST_TMPDIR/plugin"
-  mkdir -p "$p2"
-  cp -r "$PLUGIN_ROOT/scripts" "$PLUGIN_ROOT/templates" "$p2/"
-  printf '\nchecklist_mark_line() { die "checklist_mark_line: planted"; }\n' >> "$p2/scripts/lib/checklist.sh"
-  run --separate-stderr "$p2/scripts/pull.sh" wid origin 7
+  _plugin_copy
+  printf '\nchecklist_mark_line() { die "checklist_mark_line: planted"; }\n' >> "$P2/scripts/lib/checklist.sh"
+  run --separate-stderr "$P2/scripts/pull.sh" wid origin 7
   [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
   [ "$output" = "pulled Issue-7" ]
   [[ "$stderr" == *"could not be returned from [P] to [~]"* ]] || { echo "$stderr" >&2; return 1; }
@@ -367,8 +375,8 @@ _row() {
   run --separate-stderr "$PULL" wid origin 7
   [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
   grep -qx '## Revision 2' "$DEVDOC/Issue-7/checklist.md"
-  [ "$(_row _checklist_state_by_name_after 0 scope)" = "~" ] || { cat "$DEVDOC/Issue-7/checklist.md" >&2; return 1; }
-  [ "$(_row checklist_active_step_state_by_name scope)" = " " ] || { cat "$DEVDOC/Issue-7/checklist.md" >&2; return 1; }
+  [ "$(grep -cE '^- \[~\] +4\. scope$' "$DEVDOC/Issue-7/checklist.md")" = 1 ] || { cat "$DEVDOC/Issue-7/checklist.md" >&2; return 1; }
+  [ "$(_row scope)" = " " ] || { cat "$DEVDOC/Issue-7/checklist.md" >&2; return 1; }
   run grep -c '^- \[P\]' "$DEVDOC/Issue-7/checklist.md"
   [ "$output" = 0 ]
 }
@@ -384,8 +392,33 @@ _row() {
   run --separate-stderr "$PULL" wid origin 7
   [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
   [ -f "$DEVDOC/Issue-7/STUCK" ]
-  [ "$(_row checklist_active_step_state_by_name draft)" = "!" ] || { cat "$cl" >&2; return 1; }
+  [ "$(_row draft)" = "!" ] || { cat "$cl" >&2; return 1; }
   [ "$(cat "$DEVDOC/Issue-7/sow_hash")" = "$old" ]
+  [ "$(_resumed)" -eq 1 ] || { cat "$cl" >&2; return 1; }
+}
+
+@test "pull: a release that exits 10 after the promote has logged the un-park once (#1048)" {
+  qf_policy separate
+  printf '%064d\n' 0 > "$DEVDOC/Issue-7/sow_hash"
+  _parked_release
+  _plugin_copy
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$P2/scripts/revise.sh"
+  run --separate-stderr "$P2/scripts/pull.sh" wid origin 7
+  [ "$status" -eq 10 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
+  qf_absent parked.Issue-7
+  [ "$(_resumed)" -eq 1 ] || { cat "$DEVDOC/Issue-7/checklist.md" >&2; return 1; }
+  run --separate-stderr "$PULL" wid origin 7
+  [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
+  [ "$(_resumed)" -eq 1 ] || { cat "$DEVDOC/Issue-7/checklist.md" >&2; return 1; }
+}
+
+@test "pull: a pinned pull of a released parked issue returns its [P] row too (#1048)" {
+  qf_policy separate
+  _parked_release
+  DEVAGENT_ACTIVE_ISSUE=Issue-7 run --separate-stderr "$PULL" wid origin 7
+  [ "$status" -eq 0 ] || { echo "rc=$status stderr=$stderr" >&2; return 1; }
+  [ "$(_row scope)" = "~" ] || { cat "$DEVDOC/Issue-7/checklist.md" >&2; return 1; }
+  [ "$(_resumed)" -eq 1 ]
 }
 
 @test "pull: re-entry end to end — held: guard rc 11; approver removes the label; pull rc 0 (release branch); guard proceeds" {
