@@ -20,6 +20,9 @@
 #       END { printf "mergemr-%s.bats %d   # %d tests\n", p, int((s + 999) / 1000), c }' n.$p t.tsv
 #   done
 # A refresh from a run that has the four files replaces the whole file and drops this.
+# Hand-derived (#1077): the rules and merge rows then gained that issue's 8 and 6 tests,
+# 23% and 15% of each file's test seconds on the maintainer's box, so 123 and 137 became
+# 160 and 158.
 # Hand-derived (#1323): the four preship-delta parts postdate that run, so their rows are
 # estimates: summed test seconds on the maintainer's box (93, 125, 143 and 74 s, four files
 # at a time), times 0.76, which puts their total at the 330 s estimated for one CI job from
@@ -201,8 +204,8 @@ mawk-portability.bats 2
 merge-forward-config.bats 26
 merge-forward.bats 87
 mergemr-checks.bats 97
-mergemr-merge.bats 137
-mergemr-rules.bats 123
+mergemr-merge.bats 158
+mergemr-rules.bats 160
 mergemr-selfcert.bats 127
 mergetoall-upstream-preflight.bats 2
 mergetoall.bats 36

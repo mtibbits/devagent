@@ -1039,8 +1039,8 @@ implements those four; the other backends answer exit 2. See spec §8.2,
 §9.1 and §9.3.1.
 
 Every **code backend** implements `push-branch`, `create-mr`, `mr-state`,
-`mr-comments` and `merge-mr`, and may implement `issue-mrs`, `mr-checks`
-and `mr-view`:
+`mr-comments` and `merge-mr`, and may implement `issue-mrs`, `mr-checks`,
+`mr-view` and `mr-behind`:
 
 | Verb | Args | Output / exit |
 |------|------|---------------|
@@ -1052,6 +1052,7 @@ and `mr-view`:
 | `issue-mrs` | `<repo> <id>...` | `issue` and `mr` lines per issue (optional) |
 | `mr-checks` | `<mr-url>` | `state`, `head` and one line per CI check; `pass <name> <link> <CONCLUSION>` carries the conclusion (optional) |
 | `mr-view` | `<mr-url>` | the `mr-checks` lines plus draft, base, mergeability, auto-merge, queue, title, closing issues, trailers and commit counts (optional) |
+| `mr-behind` | `<mr-url> <base-branch> <head-sha>` | `behind`, how many commits of the base branch the head lacks, and the base's tip (optional) |
 
 `issue-mrs` is what `wbs update` reads to show linked-MR state on open
 issue leaves (`[~]` with `mr: open`, `draft` or `merged`). An MR links an
@@ -1076,8 +1077,10 @@ CHECKED` and gates nothing. See spec §7.2 and §9.2.
 `mr-view` is what step 20 (`/devagent:mergemr`) reads to decide whether to
 merge, and `merge-mr --match-head-commit` is how it merges only the head
 preship verified (or that `preship-verified-head.sh forward` re-recorded,
-#1125). GitHub implements both; on any other forge the step reads `mr-state`
-and waits for a merge done by hand.
+#1125). `mr-behind` is what it reads last before that merge: a head that
+lacks the default branch's current tip stops the step (#1077), and a read
+that fails makes it wait. GitHub implements all three; on any other forge the
+step reads `mr-state` and waits for a merge done by hand.
 
 Exit-code conventions across all backends:
 

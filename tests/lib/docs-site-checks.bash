@@ -934,7 +934,7 @@ check_backend_verbs() {
   _need "$f" || return 2
   for v in fetch create transition state comment-list state-list issue-list state-exists state-class \
            events comment-records whoami \
-           push-branch create-mr mr-state mr-comments merge-mr issue-mrs mr-checks mr-view; do
+           push-branch create-mr mr-state mr-comments merge-mr issue-mrs mr-checks mr-view mr-behind; do
     _has "$f" "\`$v\`" "backend verb \`$v\` is not named" || return 1
   done
 }

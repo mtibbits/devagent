@@ -914,6 +914,101 @@ _mv_edit() {
     [ "$status" -eq 1 ]
 }
 
+# --- mr-behind (#1077) --------------------------------------------------------
+# One GraphQL call, the k-th file of $GH_STUB_GRAPHQL_DIR.
+BH_HEAD=a1b2c3d4e5f60718293a4b5c6d7e8f9012345678
+BH_TIP=0f1e2d3c4b5a69788796a5b4c3d2e1f001234567
+
+# _bh <reply-file> [base] [gh-rc] [gh-stderr]: run mr-behind on MV_URL against the reply.
+_bh() {
+    rm -rf "$DEVAGENT_TMP/gql"
+    _gql_stub
+    _gql_serve 1 "$1" "${@:3}"
+    run --separate-stderr "$DEVAGENT_ROOT/scripts/code/github.sh" mr-behind "$MV_URL" "${2:-main}" "$BH_HEAD"
+}
+
+@test "#1077 mr-behind: behind by 2 prints the count and the base tip" {
+    local a
+    _bh "$GQL_FIX/mr-behind-gql-2.json" release/1.x
+    [ "$status" -eq 0 ]
+    [ "$output" = $'behind\t2\t'"$BH_TIP" ]
+    # one call; everything that names the PR, the base or the head is a variable
+    [ "$(_gql_calls)" -eq 1 ]
+    for a in '[--hostname] [github.com]' '[-f] [owner=acme]' '[-f] [name=volk]' \
+             '[-f] [ref=refs/heads/release/1.x]' "[-f] [head=$BH_HEAD]" \
+             'ref(qualifiedName:$ref){compare(headRef:$head){behindBy baseTarget{oid}}}'; do
+        grep -qF "$a" "$GH_STUB_ARGS_LOG" || { echo "missing: $a" >&2; return 1; }
+    done
+}
+
+@test "#1077 mr-behind: behind by 0 prints 0" {
+    _bh "$GQL_FIX/mr-behind-gql-0.json"
+    [ "$status" -eq 0 ]
+    [ "$output" = $'behind\t0\t'"$BH_TIP" ]
+}
+
+@test "#1077 mr-behind: a whole count prints as an integer however JSON spells it" {
+    sed 's/"behindBy": *2/"behindBy": 2.0/' "$GQL_FIX/mr-behind-gql-2.json" > "$DEVAGENT_TMP/two.json"
+    grep -qF '2.0' "$DEVAGENT_TMP/two.json"
+    _bh "$DEVAGENT_TMP/two.json"
+    [ "$status" -eq 0 ]
+    [ "$output" = $'behind\t2\t'"$BH_TIP" ]
+}
+
+@test "#1077 mr-behind: an unrecognised reply exits 5 with nothing on stdout" {
+    local d="$DEVAGENT_TMP/replies" f ok="$GQL_FIX/mr-behind-gql-0.json"
+    mkdir -p "$d"
+    : > "$d/empty"
+    echo null > "$d/null"
+    echo 'not json' > "$d/nonjson"
+    cat "$ok" "$ok" > "$d/two-values"
+    # GitHub answers a branch that does not exist with ref: null and exit 0
+    jq '.data.repository.ref = null' "$ok" > "$d/ref-null"
+    jq '.data.repository.ref.compare = null' "$ok" > "$d/compare-null"
+    jq '.data.repository.ref.compare.behindBy = "0"' "$ok" > "$d/count-string"
+    jq '.data.repository.ref.compare.behindBy = 0.5' "$ok" > "$d/count-fraction"
+    jq '.data.repository.ref.compare.behindBy = -1' "$ok" > "$d/count-negative"
+    jq '.data.repository.ref.compare.behindBy = 1000000000' "$ok" > "$d/count-huge"
+    jq 'del(.data.repository.ref.compare.behindBy)' "$ok" > "$d/no-count"
+    jq 'del(.data.repository.ref.compare.baseTarget)' "$ok" > "$d/no-tip"
+    jq '.data.repository.ref.compare.baseTarget.oid = "0f1e2d3"' "$ok" > "$d/short-tip"
+    for f in "$d"/*; do
+        _bh "$f"
+        echo "${f##*/}: status=$status output=[$output] stderr=[${stderr_lines[*]}]" >&2
+        [ "$status" -eq 5 ]
+        [ -z "$output" ]
+        [[ "${stderr_lines[-1]}" == "unrecognised record: "?* ]]
+    done
+}
+
+@test "#1077 mr-behind: a gh failure exits 1 with gh's last line, never 2" {
+    local rc
+    for rc in 1 2; do
+        _bh "$GQL_FIX/mr-behind-gql-0.json" main "$rc" "gh: Could not resolve to a Repository"
+        [ "$status" -eq 1 ]
+        [ -z "$output" ]
+        [ "${stderr_lines[-1]}" = "gh: Could not resolve to a Repository" ]
+    done
+}
+
+@test "#1077 mr-behind: bad arguments exit 1 with a bare reason and no gh call" {
+    local bh="$DEVAGENT_ROOT/scripts/code/github.sh"
+    _gql_stub
+    printf '#!/usr/bin/env bash\necho called >> "%s"\n' "$DEVAGENT_TMP/called" > "$DEVAGENT_STUB_BIN/gh"
+    run --separate-stderr "$bh" mr-behind https://github.com/acme/volk/issues/9 main "$BH_HEAD"
+    [ "$status" -eq 1 ]
+    [ "${stderr_lines[-1]}" = "mr-behind: not a PR URL: https://github.com/acme/volk/issues/9" ]
+    run --separate-stderr "$bh" mr-behind "$MV_URL" "" "$BH_HEAD"
+    [ "$status" -eq 1 ]
+    [ "${stderr_lines[-1]}" = "mr-behind: no base branch" ]
+    run --separate-stderr "$bh" mr-behind "$MV_URL" main "${BH_HEAD:0:7}"
+    [ "$status" -eq 1 ]
+    [ "${stderr_lines[-1]}" = "mr-behind: not a commit SHA: ${BH_HEAD:0:7}" ]
+    run "$bh" mr-behind "$MV_URL" main
+    [ "$status" -eq 1 ]
+    [ ! -e "$DEVAGENT_TMP/called" ]
+}
+
 # --- merge-mr flags (#885) ----------------------------------------------------
 SHA40=a1b2c3d4e5f60718293a4b5c6d7e8f9012345678
 
