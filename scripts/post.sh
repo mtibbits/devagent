@@ -129,6 +129,9 @@ step="$(checklist_step_name "$checklist" "$step_num" 2>/dev/null)" || _refuse no
 [[ -n "$step" ]] || _refuse no-step
 [[ -f "$file" && -r "$file" && -f "$review" && -r "$review" ]] || _refuse file
 [[ -z "$base" || ( -f "$base" && -r "$base" ) ]] || _refuse file '--base must name a readable regular file'
+if [[ "$kind" == edit-body ]] && ! LC_ALL=C grep -qa '[^[:space:]]' -- "$file"; then
+  _refuse file 'the --file of an edit must have text: without any it would clear the issue'
+fi
 
 # ---- the post's record (C2) -------------------------------------------------
 posts_dir="$issue_dir/posts"

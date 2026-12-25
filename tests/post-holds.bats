@@ -256,8 +256,9 @@ ZEROS=0000000000000000000000000000000000000000000000000000000000000000
 # _backend <name>: alpha's issue_source.backend.
 _backend() { python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/config.toml" project.alpha.issue_source.backend "\"$1\""; }
 
-# _stub_verb <body>: a _tree copy whose github.sh runs <body> for post-comment
-# and is the real backend for every other verb, sourced or run. Sets TREE.
+# _stub_verb <body> [<verb>]: a _tree copy whose github.sh runs <body> for <verb>
+# (default post-comment) and is the real backend for every other verb, sourced or
+# run. Sets TREE.
 _stub_verb() {
   _tree
   mv "$TREE/scripts/issue/github.sh" "$TREE/scripts/issue/github.real.sh"
@@ -265,7 +266,7 @@ _stub_verb() {
     printf '%s\n' '#!/usr/bin/env bash' \
       "source \"$TREE/scripts/issue/github.real.sh\"" \
       'if [ "${BASH_SOURCE[0]}" = "$0" ]; then' \
-      '  if [ "${1:-}" = post-comment ]; then'
+      "  if [ \"\${1:-}\" = ${2:-post-comment} ]; then"
     printf '    %s\n' "$1"
     printf '%s\n' '  fi' '  main "$@"' 'fi'
   } > "$TREE/scripts/issue/github.sh"
@@ -948,6 +949,40 @@ _stuck_src() {
   pg_post; pg_record
   post_send
   [ "${output%% *}" = 02 ]
+}
+
+@test "post: an edit with no text is refused and stages nothing" {
+  local before
+  post_edit_texts
+  before="$(_snap)"
+  printf ' \r\n\n' > "$POST"
+  pg_record
+  post_edit
+  _refused file
+  [ "$stderr" = "post.sh: refused (file): the --file of an edit must have text: without any it would clear the issue" ]
+  [ "$(_snap)" = "$before" ]
+  [ "$(pg_gh_calls)" -eq 0 ]
+}
+
+@test "post: an edit is sent from its staged copies" {
+  local args="$BATS_TEST_TMPDIR/args"
+  post_edit_texts
+  _stub_verb "printf '%s\n' \"\$@\" > '$args'; exit 1" edit-body
+  POST_SH="$TREE/scripts/post.sh" post_edit
+  [ "$status" -eq 3 ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "$(cat "$args")" = "edit-body
+acme/widgets
+7
+--project
+alpha
+--issue
+Issue-7
+--file
+$D/posts/01-edit-body.md
+--base
+$D/posts/01-edit-body.base.md
+--review
+$D/posts/01-edit-body.review.md" ] || { cat "$args" >&2; false; }
 }
 
 @test "post: an edit whose write is unconfirmed says edit, not comment" {

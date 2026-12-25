@@ -246,14 +246,16 @@ _made() {
     python3 - "$records" "$BASE" "$POST" <<'PY' || { echo "pair: $old -> $new" >&2; false; }
 import sys
 rec, base, new = (open(p, "rb").read() for p in sys.argv[1:])
-new, base = new.split(b"\n"), set(base.split(b"\n"))
+new, base = (s.split(b"\n") for s in (new.removesuffix(b"\n"), base.removesuffix(b"\n")))
 seen = set()
 for line in rec.split(b"\n")[:-1]:
     n, text = line.split(b"\t", 1)
     assert new[int(n) - 1] == text, (n, text)
     seen.add(int(n))
+# What is not recorded is what the edit keeps: lines of the base, in its order.
+kept = iter(base)
 for i, text in enumerate(new, 1):
-    assert text in base or text == b"" or i in seen, ("not recorded", i, text)
+    assert i in seen or text in kept, ("not recorded", i, text)
 PY
     n=$((n + 1))
   done <<'PAIRS'
@@ -271,6 +273,21 @@ a\nb\n|a\n\tindented\nb\n
 |first\nsecond
 PAIRS
   [ "$n" -eq 12 ]
+}
+
+@test "[gh edit-body] a diff with no file header is an error, never a shorter list" {
+  local bin="$BATS_TEST_TMPDIR/no-header" records="$BATS_TEST_TMPDIR/records"
+  local -a list=(bash -c '. "$1"; . "$2"; trap pg_cleanup EXIT; _gh_added_lines "$3" "$4" "$5"' _
+    "$PG_GITHUB" "$PG")
+  _texts 'a\n' 'a\nnew\n'
+  run "${list[@]}" "$BASE" "$POST" "$records"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$records")" = $'2\tnew' ]
+  mkdir "$bin"
+  printf '%s\n' '#!/usr/bin/env bash' "printf '%s\\n' '@@ -1,0 +2 @@' '+new'" 'exit 1' > "$bin/diff"
+  chmod +x "$bin/diff"
+  PATH="$bin:$PATH" run "${list[@]}" "$BASE" "$POST" "$records"
+  [ "$status" -ne 0 ]
 }
 
 @test "[gh edit-body] a body changed since the base holds body-changed" {
@@ -418,6 +435,22 @@ post-gate: base hold body-changed" ]
   [[ "$stderr" == *"private snapshot"* ]]
   [ -z "$(pg_gate_lines)" ]
   _no_write
+}
+
+@test "[gh edit-body] a --file with no text exits 2 before any gate line" {
+  local t
+  for t in '' '\n' ' \t\r\n\n'; do
+    _texts 'one\ntwo\n' "$t"
+    _edit
+    [ "$status" -eq 2 ] || { echo "rc=$status for '$t': $stderr" >&2; false; }
+    [ "$stderr" = "github.sh: edit-body: --file $POST has no text and would clear the issue; nothing was written" ]
+    [ "$(pg_gh_calls)" -eq 0 ]
+    _no_write
+  done
+  # control: one character is text.
+  _texts 'one\ntwo\n' '.\n'
+  _edit
+  [ "$status" -eq 0 ]
 }
 
 @test "[gh edit-body] a failed PATCH exits 1; an answer without html_url exits 5" {

@@ -6322,7 +6322,7 @@ every script reads by id (`trust_exit_code leak-held`).
 | `denylist-status` | one token printed | cannot tell | usage | | | |
 | `denylist-paths` | two lines printed | cannot tell | usage | | | |
 | `post-comment` | posted, URL printed | the POST failed after the gate passed | usage, a wrong-host repo, or `gh`/`jq` not on PATH | `gh` exited 0 with no `html_url` | as `run` | a hold, an unreadable `--file` among them |
-| `edit-body` | the issue holds the new body, URL printed | the PATCH failed after the gate passed | usage, a wrong-host repo, an unreadable `--file` or `--base`, or a tool not on PATH | `gh` exited 0 with no `html_url` | as `run` | a hold |
+| `edit-body` | the issue holds the new body, URL printed | the PATCH failed after the gate passed | usage, a wrong-host repo, an unreadable `--file` or `--base`, a `--file` with no text, or a tool not on PATH | `gh` exited 0 with no `html_url` | as `run` | a hold |
 | `issue-body` | the body printed | bad arguments, a wrong-host repo, or a failed call | never | no string or null `body`, or no `html_url` | a trust policy in scope, or one that fails to load | |
 | `repo-owner` | printed | bad arguments, a wrong-host repo, or a failed call | never | no numeric `owner.id` | | |
 
@@ -6406,7 +6406,8 @@ and does not block, and a hit has its line number in the new body. They are the
 added lines of `diff -a -d -U0` over the two texts with CR LF read as LF, and
 each side is given a final newline when it has none, or an unchanged last line
 would read as added. The diff is read by the counts of its hunk headers; one
-that does not hold what its header says is exit 2, never a shorter list. The
+with no file header, or that does not hold what a hunk header says, is exit 2,
+never a shorter list. The
 review check reads the whole new body.
 
 *Residuals (accepted).* GitHub has no compare-and-swap for a body, so an edit
@@ -6757,7 +6758,9 @@ another session is refused `busy` with its sidecar written. The checklist log
 is rewritten with no lock, as by every devagent script, so two sessions on one issue can lose a log line: the sidecar is the
 record of a post. A marker whose pid was reused on the same host reads as
 `busy` until that process ends. Two spellings of one target are two posts.
-An empty or oversized text fails at the tracker and holds `post-unconfirmed`.
+An empty comment and an oversized text fail at the tracker and hold
+`post-unconfirmed`; an edit with no text would clear the issue, so it is refused
+(`file`) and stages nothing.
 A held comment stays held until #1331, a held edit until #1374; a checklist with no
 open row cannot post. Two sessions that stage posts of different kinds in the
 same instant can share one `NN`: the log tells them apart by `post` and `edit`.

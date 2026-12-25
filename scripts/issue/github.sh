@@ -1166,6 +1166,8 @@ for src, dst in (sys.argv[1:3], sys.argv[3:5]):
   python3 -I -c 'import re, sys
 with open(sys.argv[1], "rb") as f:
     lines = f.read().split(b"\n")[:-1]
+if lines and [t[:4] for t in lines[:2]] != [b"--- ", b"+++ "]:
+    sys.exit(1)
 head = re.compile(rb"@@ -[0-9]+(?:,([0-9]+))? \+([0-9]+)(?:,([0-9]+))? @@")
 out, i = [], 2                          # past the two file lines
 while i < len(lines):
@@ -1211,7 +1213,8 @@ _gh_body_check() {
 # <base>, the body issue-body printed. It writes only over the base, or over
 # nothing. In order:
 #   1. the grammar, the repo, its host and the tools, as post-comment → exit 2
-#   2. private snapshots of --file and --base; an unreadable one      → exit 2
+#   2. private snapshots of --file and --base; one that cannot be read, or a
+#      --file with no text, which would clear the issue → exit 2
 #   3. the gate's permission check on the new body's snapshot
 #   4. the issue's body is read and compared, CR LF read as LF: the new body
 #      already → `base pass`, the URL, exit 0, nothing written; the base →
@@ -1252,6 +1255,10 @@ cmd_edit_body() {
     snap+=("$PG_TMP")
   done
   new="${snap[0]}" base="${snap[1]}"
+  if ! LC_ALL=C grep -qa '[^[:space:]]' -- "$new"; then
+    echo "github.sh: edit-body: --file ${GH_OPT[file]} has no text and would clear the issue; nothing was written" >&2
+    return 2
+  fi
   common=(--project "${GH_OPT[project]}" --issue "${GH_OPT[issue]}" --file "$new" --repo "$repo" --backend github)
   # Bare (never in $( … )): the gate sets globals and a refusal exits 9.
   post_gate_check permission "${common[@]}" || return
