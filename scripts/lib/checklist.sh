@@ -307,14 +307,36 @@ _checklist_find() {
     [[ "$line" == '- ['* ]] || continue
     _checklist_row "$line" || continue
     _CL_ROWS=1
-    case "$mode" in
-      open) [[ "$_CL_GLYPH" != x && "$_CL_GLYPH" != - ]] || continue ;;
-      num)  [[ "$_CL_NUM" == "$target" ]] || continue ;;
-      name) [[ "$_CL_NAME" == "$target" ]] || continue ;;
-    esac
+    _checklist_row_is "$mode" "$target" || continue
     return 0
   done < "$file"
   return 1
+}
+
+# _checklist_find_in <array> <start> open|num|name [<target>]: _checklist_find over the
+# lines in <array>.
+_checklist_find_in() {
+  local -n _cl_a="$1"
+  local _cl_i _cl_n=${#_cl_a[@]}
+  _CL_ROWS=0
+  for ((_cl_i = $2; _cl_i < _cl_n; _cl_i++)); do
+    [[ "${_cl_a[_cl_i]}" == '- ['* ]] || continue
+    _checklist_row "${_cl_a[_cl_i]}" || continue
+    _CL_ROWS=1
+    _checklist_row_is "$3" "${4:-}" || continue
+    return 0
+  done
+  return 1
+}
+
+# _checklist_row_is open|num|name [<target>]: the test _checklist_find makes on the row
+# in _checklist_row's globals.
+_checklist_row_is() {
+  case "$1" in
+    open) [[ "$_CL_GLYPH" != x && "$_CL_GLYPH" != - ]] ;;
+    num)  [[ "$_CL_NUM" == "$2" ]] ;;
+    name) [[ "$_CL_NAME" == "$2" ]] ;;
+  esac
 }
 
 checklist_current_step() {

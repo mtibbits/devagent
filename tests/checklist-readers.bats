@@ -415,7 +415,7 @@ _lib() {
   # shellcheck disable=SC2016
   _tm() { # <flag> <command…>: its stdout, od-dumped by the caller
     bash -c 'set -uo pipefail; . "$1/scripts/lib/paths.sh"; . "$1/scripts/lib/io.sh"; . "$1/scripts/lib/checklist.sh"
-      _LINES_TEXT_MODE="$2"; shift 2; "$@"' _ "$REPO" "$@" > "$T/tm.out"
+      . "$1/scripts/lib/question-actions.sh"; _LINES_TEXT_MODE="$2"; shift 2; "$@"' _ "$REPO" "$@" > "$T/tm.out"
   }
   _is() { printf -- "$1" > "$T/tm.want"; cmp "$T/tm.want" "$T/tm.out" || { od -c "$T/tm.out"; return 1; }; }
   _tm 0 stuck_header_value "$T/hd/crcr/STUCK" Kind;   _is 'b\r\n'
@@ -426,6 +426,9 @@ _lib() {
   _is 'step 2 (draft) at line 2, Revision 1 x\r (an older block; the active block is Revision 2 y\r)\n'
   _tm 1 checklist_describe_row "$T/ck/heads" 2
   _is 'step 2 (draft) at line 2, Revision 1 x (an older block; the active block is Revision 2 y\r)\n'
+  _hd ask 'Kind: question\r\r\nStep: 5 improve\r\r\nReason: r\r\r\n'
+  _tm 1 question_report p i "$T/hd/ask" ''
+  _is "held: i question - at improve [no row]: $T/hd/ask/STUCK\\n  Reason: r\\n  Answer: (no answer line)\\n"
 }
 
 # ---- long files --------------------------------------------------------------------
@@ -505,3 +508,141 @@ E
     'checklist_mark_by_name: <9> <3:4>' 'checklist_mark_line: <9> <3:4>' 'other: <4> <>' > "$T/want"
   diff "$T/want" <(printf '%s\n' "$output")
 }
+
+# ---- the question list and the two reports -------------------------------------------
+
+# _rec <file> <printf format>: a question record or STUCK.
+# shellcheck disable=SC2059  # the format is the fixture
+_rec() { mkdir -p "${1%/*}"; printf -- "$2" > "$1"; }
+
+# _qd_fixtures: issue and capture directories under $T/q, their names in QDS.
+_qd_fixtures() {
+  local q="$T/q" ans='## How to answer\n\n' cl
+  cl='## Revision 1\n- [x]  2. draft\n- [!]  5. improve\n## Revision 2\n- [x]  2. draft\n- [~]  5. improve\n- [ ]  9. implement\n'
+  # every state, blocking and not, out of number order
+  _rec "$q/states/checklist.md" "$cl"
+  _rec "$q/states/questions/12-implement.md" 'Kind: question\nStep:        9 implement\nReason:      r\n\n## Question\n\nq\n'
+  _rec "$q/states/questions/03-improve.md" 'Step: 5 improve\nBlocking:    no\n\n## Question\n'
+  _rec "$q/states/questions/007-draft.md" 'Step: 2 draft\n\n## Answer\n\nOption:      a\n'
+  _rec "$q/states/questions/04-draft.md" 'Step: 2 draft\n\n## Answer\n\nOption:      a\nDone:        2026-12-08\n'
+  _rec "$q/states/questions/05-improve.md" 'Step: 5 improve\n\n## Answer\n\nText:\n'
+  _rec "$q/states/questions/5-short.md" 'Step: 5 improve\n'
+  _rec "$q/states/questions/12345-long.md" 'Step: 5 improve\n'
+  _rec "$q/states/questions/notes.md" 'Step: 5 improve\n'
+  mkdir "$q/states/questions/06-improve.md"
+  # a question STUCK, its number taken by a leftover, and equal numbers
+  _rec "$q/held/checklist.md" "$cl"
+  _rec "$q/held/STUCK" "Kind:        question\nStep:        5 improve\nReason:      which: one \n\n## Question\n\n/devagent:answer p i 09 z\n\n$ans/devagent:answer p Issue-2 02 a\n"
+  _rec "$q/held/questions/02-improve.md" 'Step: 5 improve\n'
+  _rec "$q/held/questions/002-draft.md" 'Step: 2 draft\n\n## Answer\n'
+  _rec "$q/held/questions/01-draft.md" 'Step: 2 draft\n'
+  _rec "$q/held/questions/0002-implement.md" 'Step: 9 implement\n'
+  _rec "$q/held/questions/001-improve.md" 'Step: 5 improve\n'
+  # an answered STUCK; one with no answer line, no reason and no row; one unreadable
+  _rec "$q/answered/checklist.md" "$cl"
+  _rec "$q/answered/STUCK" "Kind: question\nStep: 9 implement\nReason: r\n\n$ans/devagent:answer p Issue-2 0010 yes\n\n## Answer\n\nOption:      yes\n"
+  _rec "$q/bare/checklist.md" "$cl"
+  _rec "$q/bare/STUCK" 'Kind: question\nStep: 7 tighten\n\n## Question\n'
+  _rec "$q/bare_done/STUCK" 'Kind: question\nStep: 7 tighten\n\n## Answer\nDone:        x\n'
+  # a STUCK that is no question, a dangling one, and a directory of that name
+  _rec "$q/stray/STUCK" 'Step: 5 improve\nReason: tests fail\n'
+  _rec "$q/stray/questions/01-improve.md" 'Step: 5 improve\n'
+  mkdir -p "$q/stuck_dir/STUCK"
+  # Step: headers of one word, three words and none; a name taken from the file name
+  _rec "$q/steps/questions/01-one.md" 'Step: improve\n'
+  _rec "$q/steps/questions/02-three.md" 'Step:\t-\tcrrf \t r3\n'
+  _rec "$q/steps/questions/03-none.md" '\nStep: 5 improve\n'
+  _rec "$q/steps/questions/04-a b.md" 'Reason: x\n'
+  _rec "$q/steps/questions/05-.md" ''
+  _rec "$q/capture/STUCK" "Kind: question\nStep: - crrf r3\nReason: r\n\n$ans/devagent:answer p --capture slug 03 a\n"
+  # line ends: CR LF, CR CR LF and a last line with no LF
+  _rec "$q/crlf/checklist.md" "$cl"
+  _rec "$q/crlf/STUCK" 'Kind: question\r\nStep: 5 improve\r\nReason: r \r\n\r\n## How to answer\r\n/devagent:answer p Issue-2 02 a\r\n'
+  _rec "$q/crlf/questions/01-draft.md" 'Step: 2 draft\r\nBlocking: no\r\n\r\n## Answer\r\n\r\nOption:      a\r\n'
+  _rec "$q/crcr/checklist.md" "$cl"
+  _rec "$q/crcr/STUCK" 'Kind: question\nStep: 5 improve\r\r\nReason: r \r\r\n\r\r\n## How to answer\r\r\n/devagent:answer p Issue-2 02 a\r\r\n'
+  _rec "$q/crcr/questions/01-draft.md" 'Step: 2 draft\r\r\nBlocking: no\r\r\n\r\r\n## Answer\r\r\n\r\r\nOption:      a\r\r\n'
+  _rec "$q/open_end/STUCK" "Kind: question\nStep: 5 improve\nReason: r\n\n$ans/devagent:answer p Issue-2 02 a"
+  _rec "$q/open_end/questions/01-draft.md" 'Step: 2 draft\n\n## Answer\nDone:        x'
+  _rec "$q/bytes/questions/01-draft.md" 'Reason: \xff\nStep: 2 dr\xc3aft\n'
+  # no question at all, and a list that fails
+  mkdir -p "$q/empty/questions" "$q/nothing"
+  _rec "$q/file/questions" 'x\n'
+  QDS=("$q"/*)
+  # Symlinks and unreadable files, where the host has them.
+  mkdir -p "$q/zz_links/questions" "$q/zz_locked/questions"
+  if ln -s nowhere "$q/zz_links/STUCK" 2>/dev/null && [ -L "$q/zz_links/STUCK" ]; then
+    ln -s nowhere "$q/zz_links/questions/01-draft.md"
+    QDS+=("$q/zz_links")
+  fi
+  _rec "$q/zz_locked/questions/01-draft.md" 'Step: 2 draft\n'
+  chmod 000 "$q/zz_locked/questions/01-draft.md"
+  if [ ! -r "$q/zz_locked/questions/01-draft.md" ]; then QDS+=("$q/zz_locked"); fi
+  QDS+=("$q/zz_absent")
+}
+
+# _qdriver: $T/qdriver.sh <repo> <base-readers|-> <dir>…: the list, the reports and the
+# two waits over every directory. Today's list and reports run twice, on their own and
+# with a loader given (the renderer's way in), against the same base answer.
+_qdriver() {
+  cat > "$T/qdriver.sh" <<'E'
+set -uo pipefail
+repo="$1" base="$2"; shift 2
+. "$repo/scripts/lib/paths.sh"; . "$repo/scripts/lib/io.sh"
+. "$repo/scripts/lib/checklist.sh"; . "$repo/scripts/lib/question-actions.sh"
+[ "$base" = - ] || . "$base"
+_unfinished() { question_unfinished_record "$1" "$2" || return 1; printf '%s\n' "<$_QU_STATE> <$_QU_NN> <$_QU_PATH>"; }
+_list() {
+  if [ "$base" != - ]; then question_list "$1"; return; fi
+  _question_list_into "$1" _lines_loader || return 1
+  (( ${#_QL_ROWS[@]} == 0 )) || printf '%s\n' "${_QL_ROWS[@]}"
+}
+_report() {
+  if [ "$base" != - ]; then _question_report "$@"; return; fi
+  _question_report_into "$@" _lines_loader || return 1
+  printf '%s' "$_QR_OUT"
+}
+_c() { # <label> <fn> <args…>
+  local label="$1" out rc
+  shift
+  out="$(set -e; "$@" 2>/dev/null; printf .)"
+  rc=$?
+  printf '== %s %s rc=%s\n%s\n' "$label" "${D##*/}" "$rc" "$out"
+}
+for D in "$@"; do
+  _c list question_list "$D"
+  _c list-loader _list "$D"
+  _c report question_report p Issue-2 "$D" '  '
+  _c report-loader _report issue p Issue-2 "$D" '  '
+  _c capture question_report_capture p slug "$D" ''
+  _c capture-loader _report capture p slug "$D" ''
+  _c waits question_capture_waits "$D"
+  for s in draft improve implement short; do _c "unfinished-$s" _unfinished "$D" "$s"; done
+done
+E
+}
+
+@test "readers: question_list and both reports equal the base functions" {
+  local lc w n
+  _qd_fixtures
+  _qdriver
+  for lc in C C.UTF-8; do
+    LC_ALL=$lc bash "$T/qdriver.sh" "$REPO" "$BASE_READERS" "${QDS[@]}" > "$T/q.base"
+    LC_ALL=$lc bash "$T/qdriver.sh" "$REPO" - "${QDS[@]}" > "$T/q.head"
+    n="$(grep -c '^== ' "$T/q.base")"
+    [ "$n" -eq $(( ${#QDS[@]} * 11 )) ] || { echo "$n calls over ${#QDS[@]} directories"; false; }
+    cmp -s "$T/q.base" "$T/q.head" || { diff "$T/q.base" "$T/q.head" | sed -n '1,60p'; false; }
+  done
+  # the fixtures reach every line the reports have
+  for w in '  held: Issue-2 question 02 at improve [~]: ' '  held: Issue-2 question - at tighten [no row]: ' \
+    '    Reason: which: one' '    Reason: (no reason)' '    Answer: /devagent:answer p Issue-2 02 a' \
+    '    Answer: (no answer line)' '    Finish: /devagent:answer p Issue-2 0010 --finish' \
+    "    Finish: (no answer line; read the STUCK's ## How to answer section)" \
+    '  open question: Issue-2 03 at improve (notify-only): ' '  unfinished answer: Issue-2 007 at draft: ' \
+    '  unreadable question: Issue-2 06: ' 'held: capture slug question 03 at crrf: ' \
+    'unreadable question: capture slug --: ' '  Finish: /devagent:answer p --capture slug 007 --finish' \
+    '<unfinished> <007> ' '== waits nothing rc=1' '== waits file rc=2' '== waits held rc=0' '== list file rc=1'; do
+    grep -qF -- "$w" "$T/q.base" || { echo "no fixture gives: $w"; false; }
+  done
+}
+
