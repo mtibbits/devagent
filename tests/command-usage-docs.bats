@@ -1006,3 +1006,12 @@ _mta_ci() { sed -n '/^## Requires green CI/,/^## If the permission gate/p' "$C/m
   done
   grep -qF '`ci-hold`' <<< "$s73"
 }
+
+@test "#1086 the changelog names the new exit code" {
+  local code cl
+  code="$(bash -c '. "$1"; trust_exit_code ci-hold' _ "$REPO/scripts/lib/refusals.sh")"
+  [[ "$code" =~ ^[0-9]+$ ]]
+  cl="$(changelog_text "$REPO")"
+  [ "$(grep -cE '^- \*\*(Changed|Fixed): .*\(#1086\)\.\*\*' <<< "$cl")" -eq 3 ]
+  grep -E '^- \*\*Changed: .*\(#1086\)\.\*\*' <<< "$cl" | grep -qF '`ci-hold` ('"$code)"
+}
