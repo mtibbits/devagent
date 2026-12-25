@@ -11,6 +11,7 @@
 #   redraft.sh <project> <issue> --retire <step>                         archive an unrecorded report; prints where
 #   redraft.sh <project> <issue> --save-replaced [--file <name>]         copy a file its step is about to replace; prints the path
 #   redraft.sh <project> <issue> --blob [--file <name>]                  read-only: <file> blob <hash>
+#   redraft.sh <project> <issue> --clear-comments                        clear the issue's pending_comments_file; prints nothing
 #
 # <issue> is a full issue id, as for hold.sh; a bare number is refused. R is
 # improve's last run, read from its round lines through round_scan; the
@@ -71,6 +72,10 @@
 # --save-replaced then copies beside the file, to <stem>-replaced.md or the
 # first free <stem>-replaced-2.md, -replaced-3.md, and reuses a byte-identical
 # copy. The plan is not read, and a missing or empty file is refused (no-file).
+# --clear-comments (#751) empties pending_comments_file in the issue's own state
+# table, once draft has written the plan that answers those comments: another
+# issue's value, the shared slot's included, is left alone. Nothing pending writes
+# nothing. It needs no plan, run or row.
 #
 # Exits: 0; 2 refused (`redraft.sh: refused (<id>): <rule>` on stderr, nothing
 # written); 1 cannot tell, or a write failed; 9, 10 and 11 from the trust and
@@ -104,7 +109,7 @@ source "$PLUGIN_ROOT/scripts/lib/quarantine.sh"
 
 # The rule printed with each refusal id.
 declare -A RD_RULE=(
-  [usage]='redraft.sh <project> <issue> [--save | --saved | --tree | --ancestor <commit> | --retire <step> | --adopt <candidate> <run> <pass|reject> | --save-replaced [--file <name>] | --blob [--file <name>]]'
+  [usage]='redraft.sh <project> <issue> [--save | --saved | --tree | --ancestor <commit> | --retire <step> | --adopt <candidate> <run> <pass|reject> | --save-replaced [--file <name>] | --blob [--file <name>] | --clear-comments]'
   [bad-issue]='<issue> is a full issue id: letters, digits, _ and -, and not a bare number'
   [project]='<project> is not a configured project'
   [no-issue-dir]='the issue has no directory with a checklist'
@@ -137,7 +142,7 @@ mode=redraft cand="" arun="" verdict="" acommit="" rstep="" cfile=""
 _pos=()
 while (( $# )); do
   case "$1" in
-    --save|--saved|--tree|--save-replaced|--blob)
+    --save|--saved|--tree|--save-replaced|--blob|--clear-comments)
       [[ "$mode" == redraft ]] || _refuse usage
       mode="${1#--}"
       shift ;;
@@ -333,6 +338,15 @@ if [[ "$mode" == save-replaced || "$mode" == blob ]]; then
   while [[ -e "$dest" ]]; do dest="$base-$n.md"; n=$(( n + 1 )); done
   _copy_to "$dest" "$src"
   printf '%s\n' "$dest"
+  exit 0
+fi
+
+# ---- --clear-comments: the issue's own key, and no run (#751) -------------------
+
+if [[ "$mode" == clear-comments ]]; then
+  pend="$(state_ctx_get "$PROJECT" pending_comments_file "$ISSUE")" \
+    || _cannot "pending_comments_file of $ISSUE could not be read"
+  [[ -z "$pend" ]] || state_ctx_set_many "$PROJECT" "$ISSUE" str pending_comments_file ""
   exit 0
 fi
 
