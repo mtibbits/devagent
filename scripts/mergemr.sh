@@ -33,8 +33,8 @@
 #
 # Knobs: DEVAGENT_MERGEMR_READ_SECS (20; the PR read, the re-read after a merge, each
 # dependency read, rule 14's behind read), DEVAGENT_MERGEMR_MERGE_SECS (30; the merge
-# call and the auto-merge disable), DEVAGENT_MERGEMR_FETCH_SECS (20; rule 14's base fetch, #1125, and the
-# self-certification scan's fetch of a commit its tree lacks, #1097),
+# call and the auto-merge disable), DEVAGENT_MERGEMR_FETCH_SECS (20; rule 14's base
+# fetch, #1125, and the self-certification scan's fetch of a commit its tree lacks, #1097),
 # DEVAGENT_CI_GRACE_SECS (120; #782's no-checks grace, and #1097's for a required
 # check that has not reported), DEVAGENT_CI_READ_SECS (20; ci_read's bound, for the
 # required-checks read on a backend other than github, #1097).
@@ -531,9 +531,9 @@ fwd_text="head ${verified_head:0:7} was recorded by forward and merges only on g
 # nothing here still has to decide: a forwarded head only on green CI (#1125), and any
 # head only when every required check is success and its diff is not self-certifying,
 # or is acknowledged for this head (#1097). Whether it is behind its base is not asked
-# (#1077): the forge can merge such a PR without rule 14. Otherwise auto-merge is turned off, as rule
-# 11 does, and the rules below decide; a merge queue cannot be left from here, so it
-# stops. r12_rule/r12_why: the rule that still has to decide, and why.
+# (#1077): the forge can merge such a PR without rule 14. Otherwise auto-merge is
+# turned off, as rule 11 does, and the rules below decide; a merge queue cannot be left
+# from here, so it stops. r12_rule/r12_why: the rule that still has to decide, and why.
 if [ "$MV_AUTOMERGE" = on ] || [ "$MV_QUEUE" = true ]; then
     r12_rule="" r12_why=""
     if [ "$vb_forward" = 1 ] && [ "$CI_RESULT" != green ]; then
@@ -559,8 +559,8 @@ fi
 if [ "$MV_MERGEABLE" = UNKNOWN ] || [ "$MV_MERGESTATE" = UNKNOWN ]; then      # rule 13
     _wait 13 "mergeability not computed yet"
 fi
-# rule 14, a conflict (#1125 names the paths): git's own merge of verified_head and the base tip,
-# asked in the issue tree after one bounded fetch of the base. The light remedy
+# rule 14, a conflict (#1125 names the paths): git's own merge of verified_head and the
+# base tip, asked in the issue tree after one bounded fetch of the base. The light remedy
 # (preship-verified-head.sh forward) only when forward could accept it: verify = "ci",
 # every conflicted path in append_only, merged by git as text, and only insertions on
 # both sides (the hunk checker's --parse-only), no merge gate in mr.md, and no merge
