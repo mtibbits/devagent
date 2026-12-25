@@ -217,23 +217,23 @@ which only the operator acknowledges, in `<issue-dir>/.devagent-selfcert-ack`);
 
 ## Zero-diff (artifact-only) issues
 
-Detected via `zero_diff_classify` (lib/zerodiff.sh) on `baseline..HEAD`:
+Take tree, branch and baseline from
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-context.sh" <project> <Issue-N>`, then
+`zero_diff_classify git "<tree>" "<branch>" "<baseline_sha>"` (lib/zerodiff.sh):
 `empty` means nothing ships (mark `[-]`, log, advance); `indeterminate`
-(missing/stale baseline) NEVER auto-skips — fail loud and let the operator fix
-the state (#116, #242).
+(missing/stale baseline) NEVER auto-skips — fail loud (#116, #242).
 
 ## Halt and ask if
 
 - `mr.md` missing (run draftmr first).
 - Step 15 or 16 is present in the checklist and step 2's `reports` call
   prints none for it.
-- State lacks `baseline_sha`/`branch` (preship cannot identify the push
-  content) — fix state, do not guess.
+- `issue-context.sh <project> <Issue-N>` exits non-zero: fix state, do not guess.
+  Values empty: run `/devagent:branch`.
 
 ## Skipping policy
 
-Zero-diff auto-skip only (`empty` ⇒ `[-]`; `indeterminate` never auto-skips).
-Never skip otherwise — this step is the last gate before content leaves the
+Zero-diff auto-skip only: this step is the last gate before content leaves the
 machine.
 
 ## Logging

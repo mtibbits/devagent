@@ -97,8 +97,8 @@ PENDING="$(printf '%s\n' '- [ ]  2. draft' '- [ ]  4. scope' '- [ ]  5. improve'
   [ "$(_rows "$CK" | grep -c '^- \[x\]')" -eq 1 ]
   [ "$(_sget last_step)" = 0 ]
   [ "$(_sget last_step_name)" = "" ]
-  # One state transaction, carrying both keys.
-  [ "$(grep -c 'state_ctx_set_many' "$RD")" -eq 1 ]
+  # One state transaction, carrying both keys (--clear-comments has its own, #751).
+  [ "$(grep 'state_ctx_set_many' "$RD" | grep -c 'last_step')" -eq 1 ]
   grep -q 'state_ctx_set_many .*int last_step 0 str last_step_name ""' "$RD"
   [ "$(tail -n 1 "$CK" | cut -c19-)" = "  redraft: run 1: plan saved as analysis/$TODAY-imPlan-run1.md; draft, scope and improve pending" ]
   run "$CR" "$D" improve status
@@ -390,6 +390,62 @@ EOF
   got="$(_sget pending_comments_file)"
   [ "$got" = "$(_native "$D/revisions/r1/comments.md")" ] || { echo "pending_comments_file=$got" >&2; return 1; }
   [ "$(_sget last_step_name)" = "" ]
+}
+
+# ---- #751: --clear-comments, the per-issue clear draft runs once the plan is written.
+
+# _top_pending: the state file's top-level pending_comments_file.
+_top_pending() { python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" get "$DA_HOME/state/toy.toml" pending_comments_file; }
+
+@test "redraft --clear-comments clears the issue's own key, not the top level" {
+  _tset active_issue '"Issue-8"'
+  _tset pending_comments_file '"/eight.md"'
+  _tset context.Issue-7.pending_comments_file '"/seven.md"'
+  # Compared with what was stored, not with the literal: under Git Bash MSYS
+  # converts the fixture's /eight.md argument to its C:/ form.
+  local top; top="$(_top_pending)"
+  [[ "$top" == */eight.md ]]
+  _rd --clear-comments
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ -z "$output" ]
+  [ "$(_sget pending_comments_file)" = "" ]
+  [ "$(_top_pending)" = "$top" ] || { echo "top level: $top -> $(_top_pending)" >&2; return 1; }
+}
+
+@test "redraft --clear-comments clears the mirror of the active issue" {
+  _tset pending_comments_file '"/seven.md"'
+  _tset context.Issue-7.pending_comments_file '"/seven.md"'
+  _rd --clear-comments
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$(_sget pending_comments_file)" = "" ]
+  run grep -c 'seven\.md' "$DA_HOME/state/toy.toml"
+  [ "$output" = 0 ]
+}
+
+@test "redraft --clear-comments with nothing pending writes nothing" {
+  local before; before="$(_snap)"
+  _rd --clear-comments
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ -z "$output" ]
+  [ "$(_snap)" = "$before" ]
+}
+
+@test "redraft --clear-comments needs no plan and no improve run" {
+  _ck
+  rm -f "$D/imPlan.md"
+  _tset context.Issue-7.pending_comments_file '"/seven.md"'
+  _rd --clear-comments
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$(_sget pending_comments_file)" = "" ]
+}
+
+@test "redraft --clear-comments takes no second mode" {
+  _tset context.Issue-7.pending_comments_file '"/seven.md"'
+  local before; before="$(_snap)"
+  _rd --clear-comments --tree
+  _refused usage "$before"
+  _rd --tree --clear-comments
+  _refused usage "$before"
 }
 
 # ---- #930: --adopt for review and redmr, and the read-only --tree and --ancestor.
