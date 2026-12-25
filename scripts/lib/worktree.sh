@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # scripts/lib/worktree.sh — an issue's recorded worktree (#944): is one recorded, is it
 # live, are two paths the same, where would the default one be, and what to do about a
-# dead one. branch.sh, cleanup.sh and resume.sh use it.
+# dead one. branch.sh, cleanup.sh and resume.sh use it. worktree_stamp (#689) names the
+# commit, tree and branch an evidence artifact measured; analyze-shellcheck.sh uses it.
 #
 # Requires the caller to have sourced: config.sh (config_get_project_field,
 # worktree_root_rule), state.sh (state_path) and active.sh (state_ctx_get,
@@ -104,6 +105,35 @@ worktree_head_branch() {
     1:) ;;
     *) return 2 ;;
   esac
+}
+
+# worktree_stamp <dir>: what an evidence artifact says about the tree it measures (#689).
+# Call it ONCE, before the measurement starts. SETTER, so never call it in $( ):
+#   WORKTREE_STAMP  the three header lines, with no trailing newline:
+#                     head: <full sha>  dirty: yes|no
+#                     tree: <pwd -P of dir>
+#                     branch: <branch>|(detached)
+# rc 1, with WORKTREE_STAMP empty and WORKTREE_STAMP_WHY set, when git could not say one of
+# them: an unread status is never "dirty: no", nor an unread branch "(detached)". It never
+# dies. Callers run it left of `||`, where errexit is off, so each step is checked here.
+# shellcheck disable=SC2034  # the setter's return channel
+worktree_stamp() {
+  local dir="$1" tree head branch changes dirty=no
+  WORKTREE_STAMP=""
+  WORKTREE_STAMP_WHY="it cannot be entered"
+  tree="$(CDPATH='' cd -- "$dir" 2>/dev/null && pwd -P)" || return 1
+  WORKTREE_STAMP_WHY="its HEAD names no commit"
+  head="$(worktree_git "$dir" rev-parse --verify --quiet 'HEAD^{commit}')" || return 1
+  WORKTREE_STAMP_WHY="git could not say which branch it is on"
+  branch="$(worktree_head_branch "$dir")" || return 1
+  WORKTREE_STAMP_WHY="git status failed in it"
+  # A plain status may rewrite the index, and another session may be committing in this tree.
+  changes="$(GIT_OPTIONAL_LOCKS=0 worktree_git "$dir" status --porcelain)" || return 1
+  WORKTREE_STAMP_WHY=""
+  if [ -n "$changes" ]; then dirty=yes; fi
+  WORKTREE_STAMP="head: $head  dirty: $dirty
+tree: $tree
+branch: ${branch:-(detached)}"
 }
 
 # worktree_listed <source_dir> <path>: rc 0 when git lists a worktree at <path>, deleted or

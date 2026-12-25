@@ -129,7 +129,8 @@ untrue.
    `agents/preship-verifier.md` describes), or it has no well-formed `platform:` line.
    An mr.md with no Evidence block is left alone, with a warning (the checker warns and
    passes it for back-compat, unless the checking config declares `evidence_platforms`,
-   which requires the block: #654).
+   which requires the block: #654; it still fails on a step-13 artifact taken on another
+   branch: #689).
 
    What the stamper writes, from the newest `analysis/<date>-suite-count.txt`: a
    `suite:` line naming ONLY the frameworks the artifact reports present (#466). A

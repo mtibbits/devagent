@@ -1044,3 +1044,200 @@ _case1122() {
     [[ "$stderr" == *"TREE UNATTESTED"* ]]
     [[ "$output" == *"evidence rc=4"* ]]
 }
+
+# ---- #689: the step-13 stamps ----------------------------------------------------
+# analyze-shellcheck.sh stamps the tree it measured (head:, tree:, branch:) above scope:.
+# A branch that is not the issue's fails, on the main path and on the #149 no-Evidence
+# exit; a head that is not HEAD only warns, on the main path only.
+# _s13_st <basename> <head> <branch> [<line after scope:>...]: a stamped shellcheck artifact.
+_s13_st() {
+    local b="$1" h="$2" br="$3"; shift 3
+    _s13 "$b" '=== shellcheck (diff-scoped + untracked) ===' "date: $_D" 'baseline: 0000000' \
+        'analyzer: shellcheck 0.11.0' "head: $h  dirty: no" 'tree: /some/tree' "branch: $br" \
+        'scope: 0 file(s)' "$@" 'NEW findings: 0 (empty scope)'
+}
+# _base689: a green main path whose Evidence block already copies the analyzer line.
+_base689() { _base677; _ev 'analyzer: shellcheck 0.11.0'; }
+_no_block() { printf '%s\n' '## Summary' x > "$DEVDOC_DIR/Issue-1/mr.md"; }
+# _other_analysis: the real analyzer, run while the shared checkout is on another branch.
+_other_analysis() {
+    git checkout -q -b other/9-y
+    printf '#!/usr/bin/env bash\necho hi\n' > other_branch_only.sh
+    git add other_branch_only.sh; git commit -q -m other
+    DEVAGENT_DATE_OVERRIDE=2026-07-10 "$DEVAGENT_ROOT/scripts/analyze-shellcheck.sh" "$TEST_PROJECT" Issue-1
+    git checkout -q main
+    grep -q other_branch_only.sh "$DEVDOC_DIR/Issue-1/analysis/2026-07-10-shellcheck.txt"
+}
+
+@test "#689 a real analysis of another branch's tree fails, naming both branches, and the remedy clears it" {
+    command -v shellcheck >/dev/null 2>&1 || skip "shellcheck not on PATH: no real producer"
+    _base677
+    _other_analysis
+    _run
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"2026-07-10-shellcheck.txt was taken on branch 'other/9-y', but Issue-1's branch is 'main'"* ]]
+    [[ "$output" == *"/devagent:analyze $TEST_PROJECT Issue-1"* ]]
+    [ "$(_fails)" -eq 1 ]
+    # The remedy as printed: the issue's branch is checked out, so re-run step 13's analyzer.
+    DEVAGENT_DATE_OVERRIDE=2026-07-10 "$DEVAGENT_ROOT/scripts/analyze-shellcheck.sh" "$TEST_PROJECT" Issue-1
+    _run
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"#689"* ]]
+}
+
+@test "#689 the same artifact with no Evidence block also fails" {
+    command -v shellcheck >/dev/null 2>&1 || skip "shellcheck not on PATH: no real producer"
+    _artifact "$HEAD_SHA" no 100 100 0 20 0
+    _other_analysis
+    _no_block
+    _run
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"was taken on branch 'other/9-y', but Issue-1's branch is 'main'"* ]]
+    [[ "$output" != *"WARN — mr.md has no"* ]]
+}
+
+@test "#689 a detached or a missing branch: line fails" {
+    _base689
+    _s13_st "$_D-shellcheck.txt" "$HEAD_SHA" '(detached)'
+    _run
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"was taken on branch '(detached)', but Issue-1's branch is 'main'"* ]]
+    # Deleting the one line is no pass while the header still carries another stamp.
+    grep -v '^branch:' "$DEVDOC_DIR/Issue-1/analysis/$_D-shellcheck.txt" > "$DEVAGENT_TMP/a"
+    mv "$DEVAGENT_TMP/a" "$DEVDOC_DIR/Issue-1/analysis/$_D-shellcheck.txt"
+    _run
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"was taken on branch '(none)'"* ]]
+}
+
+@test "#689 an ancestor head warns with the commit count and passes" {
+    _base689
+    _s13_st "$_D-shellcheck.txt" "$BASELINE" main
+    _run
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"WARNING: preship-evidence: step-13 artifact $_D-shellcheck.txt measured head $BASELINE, which is an ancestor of HEAD $HEAD_SHA (1 commit(s) since)"* ]]
+    [[ "${lines[-1]}" == "preship-evidence: PASS"* ]]
+}
+
+@test "#689 a head outside HEAD's history warns and passes" {
+    _base689
+    _s13_st "$_D-shellcheck.txt" "$(_side1122)" main
+    _run
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"which is outside the history of HEAD $HEAD_SHA (a rebase or amend after step 13)"* ]]
+}
+
+@test "#689 a head this tree is behind, or does not hold, warns and says which" {
+    _base689
+    _s13_st "$_D-shellcheck.txt" "$(git commit-tree 'HEAD^{tree}' -p HEAD -m child)" main
+    _run
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"which is ahead of HEAD $HEAD_SHA (this checking tree is behind the analyzed commit)"* ]]
+    [[ "$output" != *"rebase"* ]]
+    local h
+    # HEAD and a hex-named branch would resolve if they reached git; only a full id may.
+    git branch beef
+    for h in 0123456789abcdef0123456789abcdef01234567 --help HEAD beef; do
+        _s13_st "$_D-shellcheck.txt" "$h" main
+        _run
+        [ "$status" -eq 0 ]
+        [[ "$output" == *"measured head $h, which is not a commit in this checking tree"* ]]
+    done
+}
+
+@test "#689 guard: a branch: line after scope: is not a stamp" {
+    _base689
+    _s13_st "$_D-shellcheck.txt" "$HEAD_SHA" main 'branch: other/9-y' 'head: 0000000'
+    _run
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"other/9-y"* ]]
+    [[ "$output" != *"#689"* ]]
+    # The first stamp of a kind wins, so only an unstamped header shows where reading stops.
+    _s13 "$_D-shellcheck.txt" '=== shellcheck (diff-scoped + untracked) ===' "date: $_D" 'baseline: 0000000' \
+        'analyzer: shellcheck 0.11.0' 'scope: 1 file(s)' '  tool.sh' 'shellcheck: exit=3' \
+        'branch: other/9-y' 'head: 0000000'
+    _run
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"#689"* ]]
+}
+
+@test "#689 a CRLF artifact's stamps read the same" {
+    _base689
+    local f="$DEVDOC_DIR/Issue-1/analysis/$_D-shellcheck.txt"
+    _s13_st "$_D-shellcheck.txt" "$HEAD_SHA" main
+    sed 's/$/\r/' "$f" > "$DEVAGENT_TMP/a"; mv "$DEVAGENT_TMP/a" "$f"
+    [ "$(_cr_count "$f")" -eq "$(wc -l < "$f")" ]
+    _run
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"#689"* ]]
+}
+
+@test "#689 a stamped artifact with no recorded branch fails on both exits" {
+    local leg
+    devagent_state_set "$HOME/.claude/devagent/state/$TEST_PROJECT.toml" branch ""
+    _base689
+    _s13_st "$_D-shellcheck.txt" "$HEAD_SHA" main
+    for leg in main no-block; do
+        echo "leg: $leg"
+        [ "$leg" = main ] || _no_block
+        _run
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"no branch is recorded in state for Issue-1, so the branch 'main' of step-13 artifact $_D-shellcheck.txt cannot be checked"*"(/devagent:branch writes it when it creates the branch)"* ]]
+    done
+}
+
+@test "#689 guard: a matching stamp, a static artifact and the #149 exit's old head print nothing new" {
+    _base689
+    _s13_st "$_D-shellcheck.txt" "$HEAD_SHA" main
+    _run
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"#689"* ]]
+    # Static and sanitizer headers are #921's: no line of theirs is a stamp yet.
+    _s13 "$_D-static.txt" "head: $BASELINE  dirty: no" 'branch: other/9-y' 'Base ref: x'
+    _s13 "$_D-asan.txt" '=== asan ===' 'analyzer: shellcheck 0.11.0' "head: $BASELINE  dirty: no" 'branch: other/9-y'
+    _run
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"#689"* ]]
+    _s13_st "$_D-shellcheck.txt" "$BASELINE" main
+    _no_block
+    _run
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"WARN — mr.md has no"* ]]
+    [[ "$output" != *"#689"* ]]
+}
+
+@test "#689 --attestable-exit gives 1 for a step-13 branch mismatch" {
+    _case1122 tree-absent
+    _s13_st "$_D-shellcheck.txt" "$HEAD_SHA" other/9-y
+    _pe1122 --attestable-exit
+    [ "$status" -eq 1 ]
+    [[ "$stderr" == *"TREE UNATTESTED"* ]]
+    [[ "$stderr" == *"was taken on branch 'other/9-y'"* ]]
+}
+
+@test "#689 an unreadable newest shellcheck artifact fails the #149 exit, after the older refusals" {
+    if [ "$(id -u)" -eq 0 ]; then skip "root reads anything"; fi
+    local f="$DEVDOC_DIR/Issue-1/analysis/$_D-shellcheck.txt" n
+    _case1122 no-block                                   # a declared platform it does not match
+    _s13_st "$_D-shellcheck.txt" "$HEAD_SHA" main
+    chmod 000 "$f"
+    if [ -r "$f" ]; then chmod 644 "$f"; skip "chmod is a no-op on this filesystem"; fi
+    _run
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"mr.md has no '## Evidence' block, and"*"PLATFORM UNATTESTED"*"cannot read step-13 artifact $f"* ]]
+    n="$(_fails)"
+    [ "$n" -eq 3 ]
+    # Nothing declared: the unreadable file is the only entry.
+    devagent_config_unset "$HOME/.claude/devagent/config.toml" "project.$TEST_PROJECT.evidence_platforms"
+    _run
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"cannot read step-13 artifact $f"* ]]
+    [ "$(_fails)" -eq 1 ]
+    # The pytest: (error) refusal still comes first.
+    _artifact_raw "1/1 notok=0" "(error)"
+    _run
+    chmod 644 "$f"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"pytest: (error)"* ]]
+    [[ "$output" != *"cannot read step-13 artifact"* ]]
+}
