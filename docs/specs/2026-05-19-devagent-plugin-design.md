@@ -855,7 +855,7 @@ Issue-676/
 ├── evidence/                            # #1097: <YYYY-MM-DD>-gitbash-<stem>-<sha>.txt, a hand-run Git Bash transcript (line 1 the pinned head), the fallback preship rule 1a accepts
 ├── revisions/                           # populated by /devagent:revise
 │   └── r2/comments.md
-├── posts/                               # #927: tracker posts (<NN>-<kind>.md, .review.md, .state, .pending), staged and sent by scripts/post.sh (§9.1)
+├── posts/                               # #927, #967: tracker posts (<NN>-<kind>.md, .review.md, .state, .pending, and an edit's .base.md), staged and sent by scripts/post.sh (§9.1)
 ├── questions/                           # #962, #1244, #965: question records (<NN>-<step>.md: in-session asks, answered questions, notify-only questions), the .performed-<NN>-<tag> markers of options whose action has run (§7.6), and .lock
 ├── STUCK                                # sentinel; present iff a step is [!] or the issue is held on an operator question (§5.3)
 └── QUARANTINE                           # #714: cache of a tracker-anchored hold (scripts/lib/quarantine.sh)
@@ -1189,8 +1189,8 @@ end the hold there: the `QUARANTINE` file has to go. The
 registry is `scripts/lib/refusals.sh`; `commands/pull.md` carries the table and
 each code's consumer action. Two rows are emitted with no trust policy and no
 quarantine marker: `operator-question`, and `leak-held` (#966), the leak gate's
-hold (§9.1), emitted by `post-gate.sh`, `post-comment`, `post.sh` (#927,
-which exits it for a `post-unconfirmed` hold too) and `capture/file.sh` (#968)
+hold (§9.1), emitted by `post-gate.sh`, `post-comment`, `edit-body` (#967),
+`post.sh` (#927, which exits it for a `post-unconfirmed` hold too) and `capture/file.sh` (#968)
 and never by pull.
 `leak-held` is not a trust refusal. Rows 14-16 (#1098) are not trust refusals
 either: `issue-not-found`, `issue-ambiguous` and `issue-not-token` are the
@@ -5954,6 +5954,9 @@ issue-fields <repo> <num>                                  → one JSON object o
 repo-owner   <repo>                                        → "<owner-id>\t<owner-login>" (MAY; #966)
 post-comment <repo> <num> --project <name> (--issue <issue-dir-name> | --capture <slug>) --file <post> --review <record>
                                                            → the new comment's URL (MAY; #966, GitHub only)
+issue-body   <repo> <num>                                  → the issue's body, byte for byte (MAY; #967, GitHub only)
+edit-body    <repo> <num> --project <name> --issue <issue-dir-name> --file <body> --base <base> --review <record>
+                                                           → the issue's URL (MAY; #967, GitHub only)
 ```
 
 `events`, `comment-records` and `whoami` (#712) are optional and read-only:
@@ -5965,7 +5968,8 @@ leak gate (`scripts/lib/post-gate.sh`, #966), whose tracker check asks
 its `whoami` call is on the allow-list of `tests/events-trust-off.bats`, the
 census test that keeps every other caller out. `repo-owner` and
 `post-comment` are that gate's two verbs, under "Leak gate" at the end of
-this section. A caller reads exit 78 or 2 as "unsupported";
+this section, with `issue-body` and `edit-body` (#967), the read and the gated
+write of an issue body edit. A caller reads exit 78 or 2 as "unsupported";
 a backend that implements them never answers 2, and exits:
 
 | exit | meaning |
@@ -6196,12 +6200,12 @@ caller reads 2 as "no such verb"; a folder fault is always 1):
 
 `events`, `comment-records`, `whoami` and `issue-fields` exit 78.
 
-#### Leak gate (`scripts/lib/post-gate.sh`) and the gated comment verb — #966
+#### Leak gate (`scripts/lib/post-gate.sh`) and the gated verbs — #966, #967
 
-devagent writes a tracker comment only through `post-comment`, and
-`post-comment` writes only after the leak gate passes. The gate is a library
-and an executable in one file. `post.sh` (#927, below) posts through
-`post-comment`; the `edit-body` verb (#967), `file.sh` (#968, §6.5) and
+devagent writes a tracker comment only through `post-comment` and replaces an
+issue's body only through `edit-body`, and each writes only after the leak gate
+passes. The gate is a library and an executable in one file. `post.sh` (#927,
+below) writes through these two verbs; `file.sh` (#968, §6.5) and
 `doctor` (#1357) call the gate too. This section is the contract they build
 on.
 
@@ -6234,7 +6238,7 @@ post-gate: <check> pass
 post-gate: <check> hold <cause>[ <detail>]
 ```
 
-A run that holds at the second check, and three more holds as they render:
+A run that holds at the second check, and more lines as they render:
 
 ```
 post-gate: permission pass
@@ -6246,24 +6250,27 @@ post-gate: names pass
 post-gate: names hold names-hit hits=2 lines=3,7
 post-gate: names hold denylist-empty roster-empty
 post-gate: permission hold push-mr project=<name>
+post-gate: base hold body-changed
 ```
 
 Every line matches
 
 ```
-^post-gate: (permission|tracker|names|review) (pass|hold (trust|push-mr|unowned|tracker-unavailable|names-hit|denylist-missing-unrecorded|denylist-missing|denylist-empty|denylist-moved|no-utf8-locale|review-missing|review-stale|review-blocking|gate-error)( .+)?)$
+^post-gate: (permission|base|tracker|names|review) (pass|hold (trust|push-mr|body-changed|unowned|tracker-unavailable|names-hit|denylist-missing-unrecorded|denylist-missing|denylist-empty|denylist-moved|no-utf8-locale|review-missing|review-stale|review-blocking|gate-error)( .+)?)$
 ```
 
 Callers key on `<check>` and `<cause>`; `<detail>` is for the log. No detail
 holds a denylist entry, text from `--file`, or a remedy a session could run.
-The 14 causes are the array `POST_GATE_CAUSES`:
+The 15 causes are the array `POST_GATE_CAUSES`. The `base` check is
+`edit-body`'s own (#967, below), so `run` and `check` never print it:
 
 | Check | Cause | Detail | Meaning |
 |---|---|---|---|
 | `permission` | `trust` | | a trust policy is on the host and the project, or the target repository, is in its scope |
 | | `push-mr` | `project=<name>` | that project's `permissions.push_mr` is not true |
+| `base` | `body-changed` | | the issue's body is neither the base the edit was made from nor the new text |
 | `tracker` | `unowned` | | the tracker's owner is neither listed nor the authenticated account |
-| | `tracker-unavailable` | | the owner or account lookup could not run |
+| | `tracker-unavailable` | | the owner or account lookup could not run; from `base`, the issue could not be read |
 | `names` | `names-hit` | `hits=<n> lines=<l,…>` | `<n>` lines hold a private name; their numbers, ascending |
 | | `denylist-missing-unrecorded` | | no readable list, and no path was ever recorded |
 | | `denylist-missing` | | no readable list at the recorded path |
@@ -6315,6 +6322,8 @@ every script reads by id (`trust_exit_code leak-held`).
 | `denylist-status` | one token printed | cannot tell | usage | | | |
 | `denylist-paths` | two lines printed | cannot tell | usage | | | |
 | `post-comment` | posted, URL printed | the POST failed after the gate passed | usage, a wrong-host repo, or `gh`/`jq` not on PATH | `gh` exited 0 with no `html_url` | as `run` | a hold, an unreadable `--file` among them |
+| `edit-body` | the issue holds the new body, URL printed | the PATCH failed after the gate passed | usage, a wrong-host repo, an unreadable `--file` or `--base`, a `--file` with no text, or a tool not on PATH | `gh` exited 0 with no `html_url` | as `run` | a hold |
+| `issue-body` | the body printed | bad arguments, a wrong-host repo, or a failed call | never | no string or null `body`, or no `html_url` | a trust policy in scope, or one that fails to load | |
 | `repo-owner` | printed | bad arguments, a wrong-host repo, or a failed call | never | no numeric `owner.id` | | |
 
 Sourced, the script sets no shell option and prints nothing. Its public
@@ -6323,7 +6332,10 @@ functions (`post_gate_run`, `post_gate_check`, `post_gate_hash`,
 `post_gate_denylist_paths`) turn xtrace off before any file content enters a
 variable, run the same under `set -euo pipefail`, and never set a trap: temp
 files go through `pg_tmp` onto one list that the entry point removes
-(`trap pg_cleanup EXIT`).
+(`trap pg_cleanup EXIT`). A private function, `_pg_run_rest`, takes the flags of
+`run` and runs every check after `permission`. Only `edit-body` calls it, after
+its own permission check, and it is no subcommand: any other caller would skip
+the permission gate.
 
 **`post-comment`.** `scripts/issue/github.sh post-comment <repo> <num>
 --project <name> (--issue <issue-dir-name> | --capture <slug>) --file <post>
@@ -6350,8 +6362,59 @@ What a caller may conclude from the exit:
 | 1 | is unknown: `gh` failed after the gate passed, and it can fail after the tracker took the comment. Every fault before the write exits `leak-held` or 2 |
 | 5 | was probably posted; never retry without looking at the issue |
 
-GitLab, JIRA, the custom stub and the disk backend have no `post-comment`:
-their unknown-verb exit 2 is, for the caller, a check that cannot run.
+GitLab, JIRA, the custom stub and the disk backend have no `post-comment` and
+no `edit-body`: their unknown-verb exit 2 is, for the caller, a check that
+cannot run.
+
+**`issue-body`.** `github.sh issue-body <repo> <num>` prints the issue's body
+byte for byte as the tracker stores it, and nothing for an issue without one,
+from one `repos/<owner>/<repo>/issues/<num>` call with `GH_HOST` unset. It is the
+base an edit is made from; `fetch` renders a document and cannot be. The verb
+names no project, so the trust rule goes by the target: under a trust policy in
+scope `issue-body` refuses (exit 9, `raw-body`) when any key the repository can reach is one of the
+policy's `scopes`, or when it cannot be keyed, before any call. Pull stages and
+screens that text first (§8.2), and a raw read would go around it. No body edit
+can be composed there, by design.
+
+**`edit-body`.** `github.sh edit-body <repo> <num> --project <name>
+--issue <issue-dir-name> --file <body> --base <base> --review <record>` replaces
+the issue's body with `<body>`, an edit of `<base>`, the body `issue-body`
+printed. In order: the grammar, the host and the tools on PATH, as for
+`post-comment`; private snapshots of `--file` and `--base`, which everything
+after reads (an unreadable one is exit 2 with its own message, and so is a
+`--file` with no text, which would clear the issue: no byte in it but ASCII white
+space); the `permission` check; the `base` check; the rest of the full run; a second read;
+and one
+`gh api --hostname <host> --method PATCH repos/<owner>/<repo>/issues/<num> -F body=@-`
+with the new body's snapshot on stdin and `GH_HOST` unset. The answer's
+`html_url` goes to stdout. A clean edit prints five lines: `permission`, `base`,
+`tracker`, `names`, `review`. The exits read as `post-comment`'s.
+
+*The base check.* It reads the issue's body and compares it with every CR LF
+read as LF; a lone CR is content. It is read twice, once before the other
+checks and once just before the write:
+
+| The issue's body is | First read | Second read |
+|---|---|---|
+| the new body | `base pass`, the URL, exit 0; nothing else runs and nothing is written | the URL, exit 0; nothing is written |
+| the base | `base pass`; the run goes on | no line; the write follows |
+| anything else | `base hold body-changed` | `base hold body-changed`, the last line |
+| not readable | `base hold tracker-unavailable` | `base hold tracker-unavailable`, the last line |
+
+*The added lines.* For an edit the names check reads only the lines the edit
+adds, through `--names-file`: a name the body already holds is on the tracker
+and does not block, and a hit has its line number in the new body. They are the
+added lines of `diff -a -d -U0` over the two texts with CR LF read as LF, and
+each side is given a final newline when it has none, or an unchanged last line
+would read as added. The diff is read by the counts of its hunk headers; one
+with no file header, or that does not hold what a hunk header says, is exit 2,
+never a shorter list. The
+review check reads the whole new body.
+
+*Residuals (accepted).* GitHub has no compare-and-swap for a body, so an edit
+that lands between the second read and the write is overwritten. An edit whose
+text the issue already holds is reported as made, with its first two lines
+alone, and so is an edit that changes only line endings: neither is written.
 
 **`repo-owner`.** `github.sh repo-owner <repo>` prints
 `<owner-id>\t<owner-login>` from one `repos/<owner>/<repo>` call on the
@@ -6552,47 +6615,55 @@ absence included, is hashed unchanged. The check takes the same `--draft`.
   those (#1357's `doctor` may run both).
 - An `auto_post_owners` entry is host-blind, as above.
 
-#### `post.sh`: a tracker comment through the gate — #927
+#### `post.sh`: a tracker comment or a body edit through the gate — #927, #967
 
-`scripts/post.sh` stages a tracker comment, sends it through `post-comment`
-without asking, turns every hold into one operator question (§5.3), and
+`scripts/post.sh` stages a tracker comment or an edit of an issue's body, sends
+it through `post-comment` or `edit-body` without asking, turns every hold into
+one operator question (§5.3), and
 does not send a text twice on its own, save the first residual below. No step
 uses it until #1331, which acts on its answers (`--resume`) and writes the
-rule that steps post through it.
+rule that steps post through it; #1374 does both for a body edit.
 
-    post.sh <project> <issue> --kind comment --target <repo>#<n> --file <post> --review <record>
+    post.sh <project> <issue> (--kind comment | --kind edit-body --base <base>) --target <repo>#<n> --file <post> --review <record>
 
 **The door.** `--flag value` only, each flag once, no empty value; an unknown
 `--*` (`--resume` included, until #1331) or an extra positional is usage.
-`--kind` takes `comment` only (#967 adds `edit-body`). The target is
+`--kind` takes `comment` or `edit-body`. `--base`, the body the edit was made
+from (`issue-body`'s output), is required with `edit-body` and is usage with
+`comment`. The target is
 `<repo>#<n>`, `<n>` from 1 to 10 digits with no leading 0 and `<repo>`
 printable ASCII with no space or `#`; for the `github` backend its repo part
 must also pass the verb's own shape (`[HOST/]OWNER/REPO`), so a malformed target is refused here and never becomes a hold. `<issue>` has
 `hold.sh`'s id shape. Then, in order: the trust entry check and the
 quarantine guard (`post` is in both registries); the issue's checklist, its
 `## Log` and its first open row, which is the post's step; and a readable
-regular `--file` and `--review`. A refusal is `post.sh: refused (<id>): <rule>`
+regular `--file`, `--review` and `--base`, the `--file` of an edit with some text
+in it. A refusal is `post.sh: refused (<id>): <rule>`
 on stderr, exit 2, nothing written: `usage`, `issue`, `no-log`, `no-step`,
 `file`, `step-held`, `busy`, `state`, `posts-full`.
 
 **The record.** `<issue-dir>/posts/<NN>-<kind>.md` (the text) and
-`<NN>-<kind>.review.md` (the review record), each staged byte for byte, beside
+`<NN>-<kind>.review.md` (the review record), and for an edit
+`<NN>-edit-body.base.md` (the base), each staged byte for byte, beside
 the sidecar `<NN>-<kind>.state` and, while a send is out, the marker
-`<NN>-<kind>.pending`. `NN` is the first free number from 01, printed `%02d`,
+`<NN>-<kind>.pending`. `NN` is the first number from 01 that no post of any kind
+has, printed `%02d`,
 at most 9999 (then `posts-full`), taken by an exclusive create of the sidecar
 that writes its whole `staged` header in one redirection, so two sessions
-never take one number. The sidecar is header lines (`question_kv`, read with
+never take one number for one kind. The sidecar is header lines (`question_kv`, read with
 `stuck_header_value`), replaced whole through a temp file: `State` (`staged`,
 `held`, `posted`, `posted-by-hand`, `dropped` or `superseded`), `Step`,
 `Kind`, `Target`, `Sha256` (`post-gate.sh hash` of the text, the value the
-gate compares), `Cause` (the token, then the gate's detail, such as
+gate compares), `Base-sha256` (the same of the base, for an edit alone),
+`Cause` (the token, then the gate's detail, such as
 `names-hit hits=2 lines=3,7`), `Question` and `Url`. A key with no value is
 left out; a sidecar with no `State:` is skipped, and one that cannot be read
-ends the run (exit 1, nothing sent). The text is copied once before it is
-hashed, so the bytes hashed are the bytes staged.
+ends the run (exit 1, nothing sent). The text and the base are copied once before
+they are hashed, so the bytes hashed are the bytes staged.
 
 **The same post.** Before staging, a post with the same kind, target (as
-written) and hash that is not `superseded` decides; of several, the first of
+written), hash and base hash that is not `superseded` decides, so an edit rebuilt
+on a newer body is another edit even when its text is the same; of several, the first of
 `posted`, `posted-by-hand`, `dropped`, `held`, `staged`, then the lowest `NN`.
 A state this version does not know comes last and is refused (`state`).
 `posted`, `posted-by-hand` or `dropped` prints `<NN> <state> unchanged`, exits
@@ -6604,13 +6675,14 @@ STUCK of the step, a post's or the step's own. `hold.sh` would rewrite it.
 
 **The send.** The verb is always the plugin's own:
 `scripts/issue/<backend>.sh post-comment <repo> <n> --project <p> --issue <issue-dir-name> --file <staged text> --review <staged record>`,
+or `edit-body` with the same flags and `--base <staged base>`,
 for the project's `issue_source.backend` when it is built in and its script is
 readable; any other backend holds `cannot-run` with no call. The write verb
 never reads `DEVAGENT_ISSUE_BACKEND_DIR`; the trust and quarantine checks read
 it as they do for every script. Before every call the marker is published
 whole and exclusively, with the sender's pid and host. Under it the `State` is
 read again, and a post that is no longer `staged` is reported, not sent; then
-the staged text and record are written, from the text hashed and from
+the staged text, base and record are written, from the texts hashed and from
 `--review`. A marker already there: its sender alive on this host, or a marker
 taken just before this run's, is another session sending the post (`busy`, exit
 2); otherwise a post still `staged` holds `post-unconfirmed` with no call. The
@@ -6628,19 +6700,20 @@ After the verb, the sidecar is written first, then the marker, then the
 checklist log, then stdout; a failed log line or a closed stdout is reported
 on stderr and never changes the exit. The log has
 `<step>: post <NN> <post-gate line>` for each of the verb's gate lines, then
-`<step>: post <NN> posted <url>` or `<step>: post <NN> held <cause>`.
+`<step>: post <NN> posted <url>` or `<step>: post <NN> held <cause>`. For an edit
+the log, the hold reason and stderr say `edit <NN>` where these say `post <NN>`.
 
 **The hold.** A held post asks one question through `hold.sh`
 (`--reason "post <NN> held: <cause>"`): its `## Impediment` holds the cause
 and the gate's detail, never a name; its `## Options` are the cause's, the
 first recommended; its `## Evidence` is `posts/<NN>-<kind>.md` alone. The
-question of a `post-unconfirmed` hold says that the comment may already be on
-the tracker; every other one says that it was not sent.
+question of a `post-unconfirmed` hold says that the comment, or the edit, may
+already be on the tracker; every other one says that it was not sent.
 
 | cause | options |
 |---|---|
 | `names-hit` | `recompose`, `release`, `drop` |
-| `review-missing`, `review-stale`, `review-blocking` | `recompose`, `drop` |
+| `body-changed`, `review-missing`, `review-stale`, `review-blocking` | `recompose`, `drop` |
 | `denylist-missing`, `denylist-missing-unrecorded`, `denylist-empty`, `no-utf8-locale`, `tracker-unavailable`, `gate-error`, `cannot-run` | `release`, `drop` |
 | `denylist-moved` | `release`, `drop` (#1356 changes this row) |
 | `unowned`, `push-mr`, `trust` | `posted-by-hand`, `drop` |
@@ -6658,7 +6731,8 @@ exit 1.
 **A held post sent again** sends, asks and logs nothing. It prints
 `<NN> held <cause>`, then exits 3 with the ASK lines while its question's
 record is open; `leak-held` when that question is an unanswered STUCK, its
-answer is unfinished, unreadable or done (#1331 acts on it), or it is gone; 1
+answer is unfinished, unreadable or done (#1331 acts on it, #1374 for an edit),
+or it is gone; 1
 when the post has no question.
 
 **Output and exits.** Stdout has one line for the post acted on:
@@ -6675,7 +6749,7 @@ posted or unchanged (callers read the state word); 3 ask now; `leak-held` a
 held post (stop); 2 a refusal that wrote nothing; a trust or quarantine code;
 1 a post held with no question, which prints its `<NN> held <cause>` line (an
 abort prints none). post.sh's `leak-held` also covers `post-unconfirmed`, where
-the tracker may hold the comment: "nothing was posted" in the exit table is the
+the tracker may hold the write: "nothing was posted" in the exit table is the
 gate's case.
 
 **Residuals (accepted).** Two sessions that stage the same text at the same
@@ -6686,9 +6760,16 @@ another session is refused `busy` with its sidecar written. The checklist log
 is rewritten with no lock, as by every devagent script, so two sessions on one issue can lose a log line: the sidecar is the
 record of a post. A marker whose pid was reused on the same host reads as
 `busy` until that process ends. Two spellings of one target are two posts.
-An empty or oversized text fails at the tracker and holds `post-unconfirmed`.
-A held post stays held until #1331; a checklist with no open row cannot post.
-`NN` is unique within a kind; #967 keeps it unique across kinds.
+An empty comment and an oversized text fail at the tracker and hold
+`post-unconfirmed`; an edit with no text would clear the issue, so it is refused
+(`file`) and stages nothing. A text of invisible characters alone, such as a byte
+order mark, counts as text.
+A held comment stays held until #1331, a held edit until #1374; a checklist with no
+open row cannot post. Two sessions that stage posts of different kinds in the
+same instant can share one `NN`: the log tells them apart by `post` and `edit`.
+An edit made again after someone put the issue back to the same base reads as
+`posted unchanged` and is not made. post.sh does not refresh the local
+`issue.md`; a step that relies on it refreshes it.
 
 ### 9.2 Code backend contract (`scripts/code/<backend>.sh`)
 

@@ -96,6 +96,22 @@
 #                         GH_STUB_EVENTS_DIR also set the paginated GET is
 #                         still the comment list. Any other POST, or one
 #                         without `-F body=@-`, exits 3.
+#                         The #967 issue body, also only with the knob set
+#                         (exit 3 without it):
+#                         `gh api … repos/<o>/<r>/issues/<n>` appends one line
+#                         to <dir>/issue.gets; the k-th call serves
+#                         <dir>/issue.<k>.json when it exists, else issue.json
+#                         (neither: exit 3), and exits issue.<k>.rc, else
+#                         issue.rc, else 0;
+#                         `gh api … --method PATCH repos/<o>/<r>/issues/<n>
+#                         -F body=@-` copies stdin to <dir>/issue.body, appends
+#                         one line to issue.patches, puts the new body into
+#                         issue.json, removes every numbered issue.<k>.json and
+#                         issue.<k>.rc so each later read sees it, prints
+#                         issue.patch.json (default issue.json) and exits
+#                         issue.patch.rc (default 0). The body is recorded
+#                         before a non-zero exit: gh can fail after the write.
+#                         Any other PATCH exits 3.
 #
 # `gh api` and `gh api graphql` append their argv to GH_STUB_ARGV_LOG as
 # `issue view` does, plus a trailing `GH_HOST=<value>` (`GH_HOST=<unset>` when
@@ -194,6 +210,13 @@ _api_method() {
   printf '%s' "$m"
 }
 
+_api_host() {
+  # _api_host "$@" → the value after --hostname (github.com when it is not given).
+  local a prev="" h=github.com
+  for a in "$@"; do [ "$prev" = --hostname ] && h="$a"; prev="$a"; done
+  printf '%s' "$h"
+}
+
 _gate_repo_serve() {
   # _gate_repo_serve → the GH_STUB_GATE_DIR answer for repos/<o>/<r> (#966).
   _serve_named "$GH_STUB_GATE_DIR" repo
@@ -201,10 +224,10 @@ _gate_repo_serve() {
 
 _gate_comment_post() {
   # _gate_comment_post <path> "$@" → the comment write (#966): the body is stdin.
-  local path="$1" d="${GH_STUB_GATE_DIR:-}" host=github.com a prev=""; shift
+  local path="$1" d="${GH_STUB_GATE_DIR:-}" host; shift
+  host="$(_api_host "$@")"
   [ -n "$d" ] || _assert_fail "api: comment POST with GH_STUB_GATE_DIR unset: $path"
   _has_flag body=@- -- "$@" || _assert_fail "api: comment POST without -F body=@-: $*"
-  for a in "$@"; do [ "$prev" = --hostname ] && host="$a"; prev="$a"; done
   cat > "$d/comment.body"
   printf '%s\n' "$path" >> "$d/comment.posts"
   if [ -f "$d/comment.json" ]; then
@@ -215,6 +238,46 @@ _gate_comment_post() {
   fi
   [ -f "$d/comment.err" ] && cat "$d/comment.err" >&2
   exit "$(cat "$d/comment.rc" 2>/dev/null || echo 0)"
+}
+
+_gate_issue_get() {
+  # _gate_issue_get <path> → the k-th read of the issue (#967).
+  local d="${GH_STUB_GATE_DIR:-}" k f
+  [ -n "$d" ] || _assert_fail "api: issue GET with GH_STUB_GATE_DIR unset: $1"
+  printf '%s\n' "$1" >> "$d/issue.gets"
+  k="$(grep -c '' "$d/issue.gets")"
+  f="$d/issue.$k.json"
+  [ -f "$f" ] || f="$d/issue.json"
+  [ -f "$f" ] || _assert_fail "api: no issue.json for $1"
+  cat "$f"
+  exit "$(cat "$d/issue.$k.rc" 2>/dev/null || cat "$d/issue.rc" 2>/dev/null || echo 0)"
+}
+
+_gate_issue_patch() {
+  # _gate_issue_patch <path> "$@" → the body write (#967): the body is stdin.
+  local path="$1" d="${GH_STUB_GATE_DIR:-}" host; shift
+  host="$(_api_host "$@")"
+  [ -n "$d" ] || _assert_fail "api: issue PATCH with GH_STUB_GATE_DIR unset: $path"
+  _has_flag body=@- -- "$@" || _assert_fail "api: issue PATCH without -F body=@-: $*"
+  cat > "$d/issue.body"
+  printf '%s\n' "$path" >> "$d/issue.patches"
+  # From bytes: jq -Rs can drop a CR on Git Bash.
+  python3 -c 'import json, os, sys
+d, url = sys.argv[1:]
+p = os.path.join(d, "issue.json")
+try:
+    with open(p, "rb") as f:
+        o = json.load(f)
+except FileNotFoundError:
+    o = {"html_url": url}
+with open(os.path.join(d, "issue.body"), "rb") as f:
+    o["body"] = f.read().decode("utf-8")
+with open(p, "w", encoding="ascii", newline="\n") as f:
+    json.dump(o, f)
+    f.write("\n")' "$d" "https://$host/${path#repos/}" || _assert_fail "api: cannot record the PATCH"
+  rm -f "$d"/issue.[0-9]*.json "$d"/issue.[0-9]*.rc
+  if [ -f "$d/issue.patch.json" ]; then cat "$d/issue.patch.json"; else cat "$d/issue.json"; fi
+  exit "$(cat "$d/issue.patch.rc" 2>/dev/null || echo 0)"
 }
 
 _run_jq() {
@@ -484,6 +547,13 @@ case "$sub $sub2" in
         _gate_comment_post "$_path" "$@"
       fi
       _assert_fail "api: unexpected POST to $_path"
+    elif [ "$(_api_method "$@")" = PATCH ]; then
+      if [[ "$_path" =~ ^repos/[^/]+/[^/]+/issues/[0-9]+$ ]]; then
+        _gate_issue_patch "$_path" "$@"
+      fi
+      _assert_fail "api: unexpected PATCH to $_path"
+    elif [[ "$_path" =~ ^repos/[^/]+/[^/]+/issues/[0-9]+$ ]]; then
+      _gate_issue_get "$_path"
     elif [[ "$_path" =~ ^repos/[^/]+/[^/]+/pulls/[^/]+/comments$ ]]; then
       _run_jq '[]' "$@"
     elif [[ "$_path" =~ ^repos/[^/]+/[^/]+$ ]] && [ -n "${GH_STUB_GATE_DIR:-}" ] && [ -f "$GH_STUB_GATE_DIR/repo.json" ]; then

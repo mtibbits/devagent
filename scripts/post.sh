@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# scripts/post.sh — #927: post a tracker comment after the leak gate.
+# scripts/post.sh — post a tracker comment (#927), or replace an issue's body
+# (#967), after the leak gate.
 #
-#   post.sh <project> <issue> --kind comment --target <repo>#<n> --file <post> --review <record>
+#   post.sh <project> <issue> (--kind comment | --kind edit-body --base <base>) --target <repo>#<n> --file <post> --review <record>
 #
 # Spec §9.1 ("post.sh"). Refusals are `post.sh: refused (<id>): <rule>` on
 # stderr, exit 2, nothing written.
@@ -30,7 +31,7 @@ source "$PLUGIN_ROOT/scripts/lib/transition.sh"
 # shellcheck source=/dev/null
 source "$PLUGIN_ROOT/scripts/lib/question-actions.sh"
 
-POST_USAGE='post.sh <project> <issue> --kind comment --target <repo>#<n> --file <post> --review <record>'
+POST_USAGE='post.sh <project> <issue> (--kind comment | --kind edit-body --base <base>) --target <repo>#<n> --file <post> --review <record>'
 
 # The rule printed with each refusal id; busy, state and step-held pass their
 # own.
@@ -67,15 +68,16 @@ _gh_repo_ok() {
 }
 
 # ---- argv ------------------------------------------------------------------
-project="" issue="" kind="" target="" file="" review=""
+project="" issue="" kind="" base="" target="" file="" review=""
 _pos=()
 # A value flag's value is never empty, so a set variable is a repeated flag.
 while (( $# )); do
   case "$1" in
-    --kind|--target|--file|--review)
+    --kind|--base|--target|--file|--review)
       if (( $# < 2 )) || [[ -z "$2" ]]; then _refuse usage; fi
       case "$1" in
         --kind) [[ -z "$kind" ]] || _refuse usage; kind="$2" ;;
+        --base) [[ -z "$base" ]] || _refuse usage; base="$2" ;;
         --target) [[ -z "$target" ]] || _refuse usage; target="$2" ;;
         --file) [[ -z "$file" ]] || _refuse usage; file="$2" ;;
         --review) [[ -z "$review" ]] || _refuse usage; review="$2" ;;
@@ -88,7 +90,21 @@ done
 (( ${#_pos[@]} == 2 )) || _refuse usage
 project="${_pos[0]}" issue="${_pos[1]}"
 [[ -n "$project" && -n "$issue" && -n "$target" && -n "$file" && -n "$review" ]] || _refuse usage
-[[ "$kind" == comment ]] || _refuse usage
+# What differs by kind: the backend verb; noun, what the log, the hold reason and
+# stderr call the post, so posts of two kinds are told apart there; the
+# question's words; and answered_by, the issue that will act on the answer to a
+# held one.
+case "$kind" in
+  comment)
+    [[ -z "$base" ]] || _refuse usage
+    verb=post-comment noun=post thing=comment act="post this comment"
+    a_post="a comment to $target" answered_by=1331 ;;
+  edit-body)
+    [[ -n "$base" ]] || _refuse usage
+    verb=edit-body noun=edit thing=edit act="make this edit"
+    a_post="an edit of the body of $target" answered_by=1374 ;;
+  *) _refuse usage ;;
+esac
 _target_ok "$target" || _refuse usage
 repo="${target%#*}"
 # hold.sh's id shape (the notifications file's issue rule).
@@ -112,14 +128,18 @@ step_num="$(checklist_current_step "$checklist" 2>/dev/null)" || _refuse no-step
 step="$(checklist_step_name "$checklist" "$step_num" 2>/dev/null)" || _refuse no-step
 [[ -n "$step" ]] || _refuse no-step
 [[ -f "$file" && -r "$file" && -f "$review" && -r "$review" ]] || _refuse file
+[[ -z "$base" || ( -f "$base" && -r "$base" ) ]] || _refuse file '--base must name a readable regular file'
+if [[ "$kind" == edit-body ]] && ! LC_ALL=C grep -qa '[^[:space:]]' -- "$file"; then
+  _refuse file 'the --file of an edit must have text: without any it would clear the issue'
+fi
 
 # ---- the post's record (C2) -------------------------------------------------
 posts_dir="$issue_dir/posts"
 issue_name="${issue_dir##*/}"
 num="${target##*#}"
 
-# The private temps (a copy of the text, the verb's stderr), removed on every
-# exit by the one EXIT trap.
+# The private temps (copies of the text and the base, the verb's stderr),
+# removed on every exit by the one EXIT trap.
 _POST_TMPD=""
 # shellcheck disable=SC2317  # run by the EXIT trap
 _post_exit() {
@@ -136,12 +156,23 @@ cp -- "$file" "$text_copy" || die "cannot copy $file"
 sha="$(bash "$PLUGIN_ROOT/scripts/lib/post-gate.sh" hash "$text_copy")" \
   || die "cannot hash $file"
 
+# The body an edit was made from, copied once like the text; nothing for a
+# comment.
+base_copy="" base_sha=""
+if [[ -n "$base" ]]; then
+  base_copy="$_POST_TMPD/base"
+  cp -- "$base" "$base_copy" || die "cannot copy $base"
+  base_sha="$(bash "$PLUGIN_ROOT/scripts/lib/post-gate.sh" hash "$base_copy")" \
+    || die "cannot hash $base"
+fi
+
 # _paths <NN>: the post's files.
 _paths() {
   nn="$1"
   sidecar="$posts_dir/$nn-$kind.state"
   staged_text="$posts_dir/$nn-$kind.md"
   staged_record="$posts_dir/$nn-$kind.review.md"
+  staged_base="$posts_dir/$nn-$kind.base.md"
   pending="$posts_dir/$nn-$kind.pending"
 }
 
@@ -155,7 +186,7 @@ _sc() { stuck_header_value "$sidecar" "$1"; }
 # for as short a time as can be.
 _sidecar_lines() {
   set -- State "$1" Step "$step" Kind "$kind" Target "$target" Sha256 "$sha" \
-    Cause "$2" Question "$3" Url "$4"
+    Base-sha256 "$base_sha" Cause "$2" Question "$3" Url "$4"
   _SC_TEXT="$(
     while (( $# )); do
       if [[ -n "$2" ]]; then question_kv "$1" "$2"; printf '\n'; fi
@@ -179,16 +210,20 @@ _sidecar_write() {
 # _sidecar_save <the arguments of _sidecar_write>: the same, or die.
 _sidecar_save() { _sidecar_write "$@" || die "cannot write $sidecar"; }
 
-# _stage: take the first free number with an exclusive create of its sidecar,
+# _stage: take the first number free in every kind (two sessions that stage
+# different kinds in one instant can still share one: the create below is
+# exclusive within a kind only), with an exclusive create of its sidecar,
 # which writes the whole `staged` header in that one redirection. Sets the
 # post's paths. The staged copies are _copy_in's, under the marker.
 _stage() {
-  local n rc
+  local n rc f
   mkdir -p "$posts_dir" || die "cannot create $posts_dir"
   for (( n = 1; n <= 9999; n++ )); do
     printf -v nn '%02d' "$n"
     _paths "$nn"
-    [[ ! -e "$sidecar" && ! -L "$sidecar" ]] || continue
+    for f in "$posts_dir/$nn"-*.state; do
+      [[ ! -e "$f" && ! -L "$f" ]] || continue 2
+    done
     _sidecar_lines staged "" "" ""
     rc=0
     # 8: the file is this run's and the write failed. Any other failure is the
@@ -201,15 +236,17 @@ _stage() {
   _refuse posts-full
 }
 
-# _copy_in: the staged copies, from the text hashed and from --review, which
-# may itself be the staged record.
+# _copy_in: the staged copies, from the text and the base hashed and from
+# --review, which may itself be the staged record.
 _copy_in() {
   cat -- "$text_copy" > "$staged_text" || return 1
+  if [[ -n "$base_copy" ]]; then cat -- "$base_copy" > "$staged_base" || return 1; fi
   [[ "$review" -ef "$staged_record" ]] || cat -- "$review" > "$staged_record"
 }
 
 # ---- the same post (C3) -------------------------------------------------------
-# _same_post: set match to the NN of the post with this kind, target and hash
+# _same_post: set match to the NN of the post with this kind, target, hash and
+# base (an edit rebuilt on a newer body is another edit, whatever its text)
 # that decides (state order, then the lowest NN), or leave it empty. A sidecar
 # with no State, or `superseded`, never matches; a State this version does not
 # know matches last, and _settle refuses it.
@@ -229,7 +266,8 @@ _same_post() {
     r="${_RANK[$st]:-6}"
     [[ "$(stuck_header_value "$f" Kind)" == "$kind" \
        && "$(stuck_header_value "$f" Target)" == "$target" \
-       && "$(stuck_header_value "$f" Sha256)" == "$sha" ]] || continue
+       && "$(stuck_header_value "$f" Sha256)" == "$sha" \
+       && "$(stuck_header_value "$f" Base-sha256)" == "$base_sha" ]] || continue
     # The glob lists in name order, so the first of a rank is its lowest NN.
     if (( r < best )); then best="$r" match="$n"; fi
   done
@@ -240,7 +278,7 @@ _same_post() {
 # changes the exit (the sidecar is the record of a post).
 _log() {
   ( log_append "$issue_dir" "$step" "$1" ) 2>/dev/null \
-    || echo "post.sh: could not log post $nn to $checklist" >&2
+    || echo "post.sh: could not log $noun $nn to $checklist" >&2
 }
 
 # _say <line>: one stdout line; a closed stdout, a pipe's included, is reported
@@ -266,7 +304,7 @@ _log_gate() {
   local line
   [[ -f "$errf" ]] || return 0
   while IFS= read -r line; do
-    if [[ "$line" == post-gate:* ]]; then _log "post $nn $line"; fi
+    if [[ "$line" == post-gate:* ]]; then _log "$noun $nn $line"; fi
   done < "$errf"
 }
 
@@ -288,7 +326,7 @@ _hold_post() {
   _sidecar_save held "$cause"
   [[ "$token" == post-unconfirmed ]] || rm -f "$pending"
   _log_gate
-  _log "post $nn held $token"
+  _log "$noun $nn held $token"
   _ask "$cause"
 }
 
@@ -297,7 +335,7 @@ _hold_post() {
 _options() {
   case "$1" in
     names-hit) echo "recompose release drop" ;;
-    review-missing|review-stale|review-blocking) echo "recompose drop" ;;
+    body-changed|review-missing|review-stale|review-blocking) echo "recompose drop" ;;
     unowned|push-mr|trust) echo "posted-by-hand drop" ;;
     post-unconfirmed) echo "posted-by-hand resend drop" ;;
     # denylist-missing, denylist-missing-unrecorded, denylist-empty,
@@ -311,13 +349,14 @@ _options() {
 # _option_text <id> <token>: the sentence of an option.
 _option_text() {
   case "$1:$2" in
+    recompose:body-changed) echo "Read the body again, rebuild the edit, review it afresh and post it as a new post; this post closes as superseded." ;;
     recompose:*) echo "Rewrite the text, review it afresh and post it as a new post; this post closes as superseded." ;;
     release:names-hit) echo "Send this text as it is: only for a false positive, once the name is on a \`# public:\` line." ;;
     release:denylist-moved) echo "Send this text as it is, once the denylist path is settled." ;;
     release:*) echo "Send this text as it is, once the cause is fixed outside the text." ;;
-    posted-by-hand:post-unconfirmed) echo "The comment is on the tracker; the post closes as posted-by-hand." ;;
+    posted-by-hand:post-unconfirmed) echo "The $thing is on the tracker; the post closes as posted-by-hand." ;;
     posted-by-hand:*) echo "You made the write yourself; the post closes as posted-by-hand." ;;
-    resend:*) echo "The comment is not on the tracker; send it once more." ;;
+    resend:*) echo "The $thing is not on the tracker; send it once more." ;;
     drop:*) echo "Do not post this text; the post closes as dropped." ;;
   esac
 }
@@ -329,12 +368,13 @@ _question_text() {
   local token="${1%% *}" id rec=" (recommended)" what
   what="was not sent: $token"
   [[ "$token" != post-unconfirmed ]] || what="may already be on the tracker, and no URL was recorded"
-  printf '## Question\n\nPost %s, a %s to %s, %s. What should be done with it?\n\n' \
-    "$nn" "$kind" "$target" "$what"
+  printf '## Question\n\nPost %s, %s, %s. What should be done with it?\n\n' \
+    "$nn" "$a_post" "$what"
   printf '## Impediment\n\n'
   case "$token" in
-    post-unconfirmed) printf 'The tracker may already hold this comment, and no URL was recorded: `%s`.\n\n' "$1" ;;
-    cannot-run) printf 'The %s backend cannot post this comment: `%s`.\n\n' "${backend:-configured}" "$1" ;;
+    post-unconfirmed) printf 'The tracker may already hold this %s, and no URL was recorded: `%s`.\n\n' "$thing" "$1" ;;
+    body-changed) printf 'The issue body is no longer the one this edit was made from: `%s`.\n\n' "$1" ;;
+    cannot-run) printf 'The %s backend cannot %s: `%s`.\n\n' "${backend:-configured}" "$act" "$1" ;;
     *) printf 'The leak gate held the post: `%s`.\n\n' "$1" ;;
   esac
   printf '## Options\n\n'
@@ -377,7 +417,7 @@ _live_question() {
 # question per step: hold.sh would rewrite it), naming the post held on it,
 # else the question.
 _step_held() {
-  local f n=""
+  local f n="" of=post
   _live_question || return 0
   if [[ -n "$_LQ_NN" && -d "$posts_dir" ]]; then
     for f in "$posts_dir"/*.state; do
@@ -385,12 +425,13 @@ _step_held() {
       if [[ "$(stuck_header_value "$f" State)" == held \
             && "$(stuck_header_value "$f" Question)" == "$_LQ_NN" ]]; then
         n="${f##*/}"; n="${n%%-*}"
+        [[ "$f" != *-edit-body.state ]] || of=edit
         break
       fi
     done
   fi
   if [[ -n "$n" ]]; then
-    _refuse step-held "post $n is held on question $_LQ_NN of step $step ($_LQ_PATH); answer it first"
+    _refuse step-held "$of $n is held on question $_LQ_NN of step $step ($_LQ_PATH); answer it first"
   fi
   _refuse step-held "question ${_LQ_NN:-(unnumbered)} of step $step is unanswered ($_LQ_PATH); answer it first"
 }
@@ -418,7 +459,7 @@ _ask_lines() {
 # so, print its line, and exit 1, or <rc> when it is a trust or quarantine code.
 _held_no_question() {
   local token="$1" rc="${2:-1}"
-  echo "post.sh: post $nn is held with no question" >&2
+  echo "post.sh: $noun $nn is held with no question" >&2
   _say "$nn held $token"
   if (( rc == HOST_CODE || rc == TRY_LATER || rc == QUARANTINE_CODE )); then exit "$rc"; fi
   exit 1
@@ -436,7 +477,7 @@ _ask() {
   qf="$_POST_TMPD/question.md"
   _question_text "$cause" > "$qf" || { echo "post.sh: cannot write the question" >&2; _held_no_question "$token"; }
   out="$(bash "$PLUGIN_ROOT/scripts/hold.sh" "$project" "$issue" --step "$step" \
-    --reason "post $nn held: $token" --question-file "$qf")" || rc=$?
+    --reason "$noun $nn held: $token" --question-file "$qf")" || rc=$?
   if (( rc == 3 )); then
     rec="${out##*$'\n'}"
     qq="${rec##*/}"; qq="${qq%%-*}"
@@ -469,7 +510,7 @@ _held_again() {
     exit 3
   fi
   if [[ "$qstate" == "done" ]]; then
-    echo "post.sh: question $qq is answered; post $nn stays held until the answer is acted on (#1331)" >&2
+    echo "post.sh: question $qq is answered; $noun $nn stays held until the answer is acted on (#$answered_by)" >&2
   else
     echo "post.sh: issue $issue is held on question $qq" >&2
   fi
@@ -482,7 +523,7 @@ _settle() {
     posted|posted-by-hand|dropped) _say "$nn $1 unchanged"; exit 0 ;;
     held) _held_again ;;
   esac
-  _refuse state "post $nn has a state this version does not know; look at $sidecar"
+  _refuse state "$noun $nn has a state this version does not know; look at $sidecar"
 }
 
 # _pending_check: a marker this post already has. Its sender alive on this
@@ -498,7 +539,7 @@ _pending_check() {
     case "$k" in pid) pid="$v" ;; host) host="$v" ;; esac
   done < "$pending" 2>/dev/null || true
   if [[ "$host" == "$(_host)" && "$pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null; then
-    _refuse busy "post $nn is being sent by process $pid on this host; wait for it to end"
+    _refuse busy "$noun $nn is being sent by process $pid on this host; wait for it to end"
   fi
   st="$(_sc State)"
   [[ "$st" == staged ]] || _settle "$st"
@@ -523,13 +564,13 @@ _send() {
   local rc=0 out url st
   if ! _take_marker; then
     [[ -e "$pending" || -L "$pending" ]] || die "cannot write $pending"
-    _refuse busy "another session has just started to send post $nn; wait for it to end"
+    _refuse busy "another session has just started to send $noun $nn; wait for it to end"
   fi
   st="$(_sc State)" || st=""
   [[ "$st" == staged ]] || { rm -f "$pending"; _settle "$st"; }
   if ! _copy_in || ! { [[ "$(_sc Step)" == "$step" ]] || _sidecar_write staged; }; then
     rm -f "$pending"
-    die "cannot stage post $nn in $posts_dir"
+    die "cannot stage $noun $nn in $posts_dir"
   fi
   # Only a built-in backend whose script is readable is called; the verb is
   # always the plugin's own.
@@ -537,15 +578,16 @@ _send() {
        || ! -r "$PLUGIN_ROOT/scripts/issue/$backend.sh" ]]; then
     _hold_post cannot-run
   fi
-  out="$(bash "$PLUGIN_ROOT/scripts/issue/$backend.sh" post-comment "$repo" "$num" \
-    --project "$project" --issue "$issue_name" --file "$staged_text" --review "$staged_record" 2>"$errf")" || rc=$?
+  out="$(bash "$PLUGIN_ROOT/scripts/issue/$backend.sh" "$verb" "$repo" "$num" \
+    --project "$project" --issue "$issue_name" --file "$staged_text" ${base:+--base "$staged_base"} \
+    --review "$staged_record" 2>"$errf")" || rc=$?
   cat -- "$errf" >&2 2>/dev/null || true
   url="${out%%$'\n'*}"
   if (( rc == 0 )) && [[ "$url" == https://* ]]; then
-    _sidecar_write posted "" "" "$url" || die "post $nn was posted at $url, but $sidecar could not be written"
+    _sidecar_write posted "" "" "$url" || die "$noun $nn was posted at $url, but $sidecar could not be written"
     rm -f "$pending"
     _log_gate
-    _log "post $nn posted $url"
+    _log "$noun $nn posted $url"
     _say "$nn posted $url"
     exit 0
   fi
@@ -557,7 +599,7 @@ _send() {
     exit "$rc"
   fi
   (( rc != 2 )) || _hold_post cannot-run
-  # Any other exit, or 0 with no URL: the comment may be on the tracker.
+  # Any other exit, or 0 with no URL: the write may be on the tracker.
   _hold_post post-unconfirmed
 }
 

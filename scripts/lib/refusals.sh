@@ -4,8 +4,8 @@
 # add rows HERE only; commands/pull.md carries the same exit table and
 # tests/trust-registry.bats holds the two in step. One row is not a trust
 # refusal: `leak-held` (#966) is emitted by scripts/lib/post-gate.sh,
-# `scripts/issue/github.sh post-comment`, scripts/post.sh (#927, also for a
-# post-unconfirmed hold) and scripts/capture/file.sh (#968), also with no trust
+# `scripts/issue/github.sh` post-comment and edit-body (#967), scripts/post.sh
+# (#927, also for a post-unconfirmed hold) and scripts/capture/file.sh (#968), also with no trust
 # policy on the host, and never by pull. Rows 14-16 (#1098) are not trust
 # refusals either:
 # scripts/lib/issue-resolve.sh emits them, with or without a trust policy, when
@@ -72,6 +72,7 @@ declare -gA TRUST_REFUSAL_DETAIL=(
   [fields-unsupported]='the %s backend has no issue-fields verb (exit %s)'
   [disk-backend]='disk issue backend is not supported under a trust policy'
   [local-backend]='local code backend is not supported under a trust policy'
+  [raw-body]='the raw body of %s is not read under a trust policy; pull stages and screens the ticket'
   [screen-host]='the screen cannot run on this host (%s): %s; nothing was written'
 )
 declare -gA TRUST_REFUSAL_CODE=(

@@ -18,7 +18,7 @@ setup() {
 
 # The gate suites. Each calls pg_setup in setup(); a file joins this list in the
 # task that creates it.
-PG_SUITES=(post-gate.bats post-gate-names.bats post-gate-modes.bats issue-github-post.bats stamp-review.bats)
+PG_SUITES=(post-gate.bats post-gate-names.bats post-gate-modes.bats issue-github-post.bats issue-github-edit.bats stamp-review.bats)
 
 # _usage <args…>: the call is a usage fault: exit 2, nothing on stdout, and no
 # `post-gate:` line.
@@ -87,6 +87,7 @@ post-gate: names hold gate-error some-new-detail
 post-gate: review pass with detail
 post-gate: scan pass
 post-gate: permission hold push-mr
+post-gate: base hold body-changed extra
 note: the text held ZZQsentinel
 ROWS
   while IFS= read -r row; do
@@ -97,6 +98,8 @@ ROWS
 post-gate: names pass
 post-gate: names hold names-hit hits=2 lines=3,7
 post-gate: permission hold push-mr project=alpha
+post-gate: base pass
+post-gate: base hold body-changed
 post-gate: names hold denylist-empty
 post-gate: names hold denylist-empty roster-empty
 post-gate: tracker hold gate-error owners-malformed
@@ -175,8 +178,52 @@ ROWS
   # and it loads under the options github.sh runs with.
   run --separate-stderr bash -euo pipefail -c '. "$1"; echo "${#POST_GATE_CAUSES[@]}"' _ "$PG"
   [ "$status" -eq 0 ]
-  [ "$output" = 14 ]
+  [ "$output" = 15 ]
   [ -z "$stderr" ]
+}
+
+# --- the rest of a run (#967) ---------------------------------------------------
+# _rest <flags…>: the private function edit-body calls after its own permission
+# and base checks, sourced as github.sh sources it, on the fixture post.
+_rest() {
+  pg_run bash -euo pipefail -c '. "$1"; trap pg_cleanup EXIT; shift; rc=0; _pg_run_rest "$@" || rc=$?; exit "$rc"' _ "$PG" \
+    "${PG_COMMON[@]}" --repo acme/widgets --backend github --backend-script "$PG_GITHUB" --record "$RECORD" "$@"
+}
+
+@test "run-rest: runs every check of run but the first, in run's order" {
+  local all
+  pg_post; pg_record
+  pg_run "$PG" run "${PG_COMMON[@]}" --repo acme/widgets --backend github --backend-script "$PG_GITHUB" --record "$RECORD"
+  [ "$status" -eq 0 ]
+  all="$(pg_gate_lines)"
+  [ "$(head -n 1 <<<"$all")" = "post-gate: permission pass" ]
+  [ "$(grep -c '' <<<"$all")" -ge 4 ]
+  _rest
+  [ "$status" -eq 0 ] || { echo "rc=$status: $stderr" >&2; false; }
+  [ "$(pg_gate_lines)" = "$(tail -n +2 <<<"$all")" ]
+  # the permission check is the caller's: with push_mr off, run holds and the rest passes.
+  PG_ALPHA_PUSH=false pg_config
+  pg_run "$PG" run "${PG_COMMON[@]}" --repo acme/widgets --backend github --backend-script "$PG_GITHUB" --record "$RECORD"
+  pg_holds permission push-mr project=alpha
+  _rest
+  [ "$status" -eq 0 ]
+  [ "$(pg_gate_lines)" = "$(tail -n +2 <<<"$all")" ]
+  # --names-file is scanned instead of the post, and a hit has the record's number.
+  printf '4\tclean\n9\tthis names %s\n' "$PG_SENTINEL" > "$BATS_TEST_TMPDIR/added"
+  _rest --names-file "$BATS_TEST_TMPDIR/added"
+  pg_holds names names-hit hits=1 lines=9
+  # a usage fault is run's: exit 2, no gate line.
+  pg_run bash -c '. "$1"; _pg_run_rest --project alpha' _ "$PG"
+  [ "$status" -eq 2 ]
+  [ -z "$(pg_gate_lines)" ]
+}
+
+@test "run-rest: is not a subcommand" {
+  pg_post; pg_record
+  local flags=("${PG_COMMON[@]}" --repo acme/widgets --backend github --backend-script "$PG_GITHUB" --record "$RECORD")
+  _usage run-rest "${flags[@]}"
+  _usage run_rest "${flags[@]}"
+  _usage check base "${flags[@]}"
 }
 
 # --- hash ---------------------------------------------------------------------
@@ -1048,7 +1095,7 @@ _has() { grep -qF -- "$1" || { echo "missing: $1" >&2; return 1; }; }
 
 @test "docs: the spec's gate section carries the line format and every cause token" {
   local gate flat t
-  local causes=(trust push-mr unowned tracker-unavailable names-hit denylist-missing-unrecorded
+  local causes=(trust push-mr body-changed unowned tracker-unavailable names-hit denylist-missing-unrecorded
     denylist-missing denylist-empty denylist-moved no-utf8-locale review-missing review-stale
     review-blocking gate-error)
   local details=(config-unreadable path-not-absolute path-not-string record-malformed invalid-utf8
@@ -1062,7 +1109,7 @@ _has() { grep -qF -- "$1" || { echo "missing: $1" >&2; return 1; }; }
   [ "$status" -eq 0 ]
   [ "${lines[0]}" = "${causes[*]}" ]
   [ "${lines[1]}" = "${details[*]}" ]
-  [ "${#causes[@]}" -eq 14 ]
+  [ "${#causes[@]}" -eq 15 ]
   # … the fixture's line check knows the same details …
   [ "$PG_GATE_ERROR_DETAILS" = "$(IFS='|'; echo "${details[*]}")" ]
   # … and the spec names every one, as code.
@@ -1078,8 +1125,9 @@ _has() { grep -qF -- "$1" || { echo "missing: $1" >&2; return 1; }; }
   _has 'post-gate: tracker hold unowned' <<<"$gate"
   _has 'post-gate: names hold names-hit hits=2 lines=3,7' <<<"$gate"
   _has 'post-gate: permission hold push-mr project=<name>' <<<"$gate"
+  _has 'post-gate: base hold body-changed' <<<"$gate"
   # every rendered example in the section is a line the fixture's checker accepts.
-  stderr="$(grep -E '^post-gate: (permission|tracker|names|review) (pass|hold [a-z])' <<<"$gate" | grep -v '<' || true)"
+  stderr="$(grep -E '^post-gate: (permission|base|tracker|names|review) (pass|hold [a-z])' <<<"$gate" | grep -v '<' || true)"
   [ "$(grep -c . <<<"$stderr")" -ge 4 ]
   pg_lines_ok
   # what the permission check leaves behind, as the code does it (not "as it found it").
@@ -1104,12 +1152,14 @@ _has() { grep -qF -- "$1" || { echo "missing: $1" >&2; return 1; }; }
 @test "docs: README and docs/configuration.md name both verbs and both config keys, and no longer say whoami has no caller" {
   local f t row
   for f in "$PLUGIN_ROOT/README.md" "$PLUGIN_ROOT/docs/configuration.md"; do
-    for t in '`post-comment`' '`repo-owner`' auto_post_owners denylist_path post-gate.sh; do
+    for t in '`post-comment`' '`repo-owner`' '`edit-body`' '`issue-body`' auto_post_owners denylist_path post-gate.sh; do
       grep -qF -- "$t" "$f" || { echo "$f lacks $t" >&2; false; }
     done
-    # both verbs have a row in the issue-backend verb table.
+    # each verb has a row in the issue-backend verb table.
     grep -qE '^\| `repo-owner` +\| `<repo>`' "$f" || { echo "$f: no repo-owner row" >&2; false; }
     grep -qE '^\| `post-comment` +\| `<repo> <num> --project' "$f" || { echo "$f: no post-comment row" >&2; false; }
+    grep -qE '^\| `issue-body` +\| `<repo> <num>`' "$f" || { echo "$f: no issue-body row" >&2; false; }
+    grep -qE '^\| `edit-body` +\| `<repo> <num> --project' "$f" || { echo "$f: no edit-body row" >&2; false; }
   done
   row="$(grep -E '^\| `whoami` ' "$PLUGIN_ROOT/README.md")"
   [ -n "$row" ]
@@ -1164,6 +1214,38 @@ _has() { grep -qF -- "$1" || { echo "missing: $1" >&2; return 1; }; }
     flat="$(_flat < "$f")"
     _has 'an issue published from there later was never checked at filing' <<<"$flat" || { echo "in $f" >&2; false; }
   done
+}
+
+@test "docs: the spec states the edit-body contract (#967)" {
+  local sec gate flat t cl
+  sec="$(_between "$SPEC" '^### 9\.1 ' '^### 9\.2 ')"
+  gate="$(_flat <<<"$sec")"
+  # the verb list: both verbs, each optional.
+  grep -qE '^issue-body +<repo> <num> .*\(MAY; #967' <<<"$sec"
+  _has 'edit-body <repo> <num> --project <name> --issue <issue-dir-name> --file <body> --base <base> --review <record>' <<<"$gate"
+  grep -qE '\(MAY; #967, GitHub only\)' <<<"$sec"
+  for t in \
+    'the names check reads only the lines the edit adds' \
+    'each side is given a final newline when it has none' \
+    'It is read twice' \
+    'Only `edit-body` calls it, after its own permission check' \
+    'under a trust policy in scope `issue-body` refuses' \
+    'an edit that lands between the second read and the write is overwritten' \
+    'an edit that changes only line endings' \
+    'post.sh does not refresh the local `issue.md`' \
+    'a held edit until #1374' \
+    'Two sessions that stage posts of different kinds in the same instant can share one `NN`' \
+    '| `body-changed`, `review-missing`, `review-stale`, `review-blocking` | `recompose`, `drop` |'; do
+    _has "$t" <<<"$gate"
+  done
+  # the superseded promises are gone.
+  for t in '#967 keeps it unique across kinds' '#967 adds `edit-body`'; do
+    if grep -qF -- "$t" <<<"$gate"; then echo "the spec still says: $t" >&2; false; fi
+  done
+  flat="$(_flat < "$PLUGIN_ROOT/docs/requirements.md")"
+  _has 'comments and issue-body edits, through `scripts/post.sh` (#927, #967)' <<<"$flat"
+  cl="$(changelog_text "$PLUGIN_ROOT")"
+  [ "$(grep -cE '^- \*\*Added: .*\(#967\)\.\*\*' <<<"$cl")" -eq 1 ]
 }
 
 @test "docs: what moved out of #968 is promised by the issue that has it" {

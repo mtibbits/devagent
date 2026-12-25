@@ -68,6 +68,24 @@ post_send() {
     --file "$POST" --review "$RECORD"
 }
 
+# post_edit_texts: an edit of a three-line issue body (#967): BASE is the body
+# the edit was made from, which the gh-stub serves, and the fixture post is the
+# new body, with its review record.
+post_edit_texts() {
+  BASE="$BATS_TEST_TMPDIR/base.md"
+  printf '%s\n' "$PG_CANARY marker" 'The old line.' 'The last line.' > "$BASE"
+  printf '%s\n' "$PG_CANARY marker" 'The new line.' 'The last line.' > "$POST"
+  # shellcheck disable=SC2119
+  pg_record
+  pg_issue_body "$BASE"
+}
+
+# post_edit: post.sh's send form for that edit, through pg_run.
+post_edit() {
+  pg_run "$POST_SH" alpha Issue-7 --kind edit-body --base "$BASE" --target "$POST_TARGET" \
+    --file "$POST" --review "$RECORD"
+}
+
 # _hit: a fixture post whose line 3 holds the fixture denylist's entry, and its
 # record.
 _hit() {
@@ -89,13 +107,12 @@ except (FileNotFoundError, IsADirectoryError):
 print(n)' "$PG_NOTIFY" "$1"
 }
 
-# post_state <NN> <Key>: a header value of post <NN>'s sidecar, or nothing.
-post_state() { ( _lib; stuck_header_value "$D/posts/$1-comment.state" "$2" ); }
+# post_state <NN> <Key> [<kind>]: a header value of post <NN>'s sidecar, or
+# nothing. The kind is comment when not given.
+post_state() { ( _lib; stuck_header_value "$D/posts/$1-${3:-comment}.state" "$2" ); }
 
 # post_posts: the comment POSTs the gh-stub took (0 when none).
-post_posts() {
-  if [ -e "$GH_STUB_GATE_DIR/comment.posts" ]; then grep -c '' "$GH_STUB_GATE_DIR/comment.posts"; else printf '0\n'; fi
-}
+post_posts() { _pg_count "$GH_STUB_GATE_DIR/comment.posts"; }
 
 # post_answer <QQ> <id>: the operator's answer, interactive.
 post_answer() {
@@ -105,7 +122,7 @@ post_answer() {
 # post_reset: a fresh issue directory and stub state, for a loop's next leg.
 post_reset() {
   rm -rf "$D"
-  rm -f "$GH_STUB_GATE_DIR"/comment.* "$GH_STUB_ARGV_LOG" "$PG_NOTIFY"
+  rm -f "$GH_STUB_GATE_DIR"/comment.* "$GH_STUB_GATE_DIR"/issue.* "$GH_STUB_ARGV_LOG" "$PG_NOTIFY"
   _post_issue
 }
 

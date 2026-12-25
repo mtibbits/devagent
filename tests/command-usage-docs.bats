@@ -806,8 +806,8 @@ _tier_calls() {
   s91="$(_spec_sec 9.1)"
   s35="$(_spec_sec 3.5)"
   # the form, as an indented line, and the script's own usage says the same
-  grep -qxF '    post.sh <project> <issue> --kind comment --target <repo>#<n> --file <post> --review <record>' <<< "$s91"
-  grep -qF "POST_USAGE='post.sh <project> <issue> --kind comment --target <repo>#<n> --file <post> --review <record>'" \
+  grep -qxF '    post.sh <project> <issue> (--kind comment | --kind edit-body --base <base>) --target <repo>#<n> --file <post> --review <record>' <<< "$s91"
+  grep -qF "POST_USAGE='post.sh <project> <issue> (--kind comment | --kind edit-body --base <base>) --target <repo>#<n> --file <post> --review <record>'" \
     "$REPO/scripts/post.sh"
   for t in '`<NN> posted <url>`' '`<NN> held <cause>`' '`<NN> <state> unchanged`'; do
     grep -qF "$t" <<< "$s91" || miss+=" $t"

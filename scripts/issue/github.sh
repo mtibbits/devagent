@@ -9,8 +9,9 @@
 # read-only events, events --kinds, comment-records and whoami (#712; read by
 # trust.sh, quarantine.sh and sow.sh under a trust policy, and whoami by the
 # leak gate with trust off), issue-fields (#953; pull's structured header read
-# under a trust policy), and the leak gate's two verbs (#966): the read verb
-# repo-owner and the one gated write, post-comment. Output shape conforms to
+# under a trust policy), the leak gate's two verbs (#966): the read verb
+# repo-owner and the gated write post-comment, and a body edit's two (#967): the
+# raw read issue-body and the gated write edit-body. Output shape conforms to
 # spec §9.3 and §9.3.1.
 
 set -euo pipefail
@@ -915,6 +916,139 @@ cmd_repo_owner() {
   printf '%s\t%s\n' "$id" "$login"
 }
 
+# _gh_issue_read <num> <out-file>: one `repos/<owner>/<repo>/issues/<num>` read on
+# the target _gh_target set. The body goes to <out-file> byte for byte (a null
+# body is 0 bytes): base64 carries it out of jq, which would add CRs on Git
+# Bash, and it is never held in $( … ), which drops final newlines. SETTER-GLOBAL
+# GH_ISSUE_URL, the answer's html_url: call it bare. 1 on a failed call; 5 on an
+# answer that is not an object with a string or null `body` and an https://
+# `html_url`.
+_gh_issue_read() {
+  local out pair
+  GH_ISSUE_URL=""
+  out="$(_gh_ev_call api --hostname "$GT_HOST" "repos/$GT_OWNER/$GT_NAME/issues/$1")" || return 1
+  pair="$(printf '%s' "$out" | jq -r '
+    if type == "object" and has("body") and (.body | type | . == "string" or . == "null")
+       and (.html_url | type) == "string" and (.html_url | test("^https://[^[:space:]]+$"))
+    then "\(.html_url) \(.body // "" | @base64)" else empty end' 2>/dev/null | tr -d '\r')" || pair=""
+  if [[ "$pair" != https://*" "* ]] || ! printf '%s' "${pair#* }" | base64 -d > "$2"; then
+    echo "github.sh: issue $1 of $GT_OWNER/$GT_NAME on $GT_HOST: the answer has no body and https html_url" >&2
+    return 5
+  fi
+  GH_ISSUE_URL="${pair%% *}"
+}
+
+# _gh_raw_body_trust <repo>: refuse (exit 9) when a trust policy is on the host
+# and any key <repo> can reach is one of its scopes, or <repo> cannot be keyed:
+# a raw read would hand a session text that pull stages and screens first.
+# It has no project to ask about, so it goes by the target alone. Call it bare.
+_gh_raw_body_trust() {
+  local keys
+  trust_locate_host || refuse policy-defect "$TRUST_DIR" "$TRUST_DEFECT"
+  [ "$TRUST_HOST" = 1 ] || return 0
+  trust_load
+  if ! keys="$(_trust_candidate_keys github "$1" 2>/dev/null)" || [ -z "$keys" ]; then refuse raw-body "$1"; fi
+  if _pg_keys_in_scope "$keys"; then refuse raw-body "$1"; fi
+}
+
+# issue-body <repo> <num>: the issue's body on stdout, byte for byte as the
+# tracker stores it (#967) — the base an edit is made from. fetch renders a
+# document; this does not. Exit 1 on bad arguments, the wrong-host refusal or
+# a failed call; 5 on a malformed answer; 9 under a trust policy in scope.
+# Never 2. Stdout stays empty on every failure.
+cmd_issue_body() {
+  if [ "$#" -ne 2 ] || ! _gh_ev_args_ok "$@" || ! [[ "$2" =~ ^[1-9][0-9]{0,9}$ ]]; then
+    echo "github.sh: usage: issue-body <repo> <num>" >&2
+    return 1
+  fi
+  _gh_target issue-body "$1" || return 1
+  _need gh
+  _need jq
+  # shellcheck source=../lib/post-gate.sh
+  source "${SCRIPT_DIR}/../lib/post-gate.sh"
+  trap pg_cleanup EXIT
+  _gh_raw_body_trust "$1"
+  pg_tmp || return 1
+  _gh_issue_read "$2" "$PG_TMP" || return
+  cat -- "$PG_TMP"
+}
+
+# The two gated writes share their grammar, host and answer checks.
+declare -gA GH_OPT=()
+
+# _gh_gate_flags <usage-fn> "<required keys>" "<other keys>" <args…>: `--key
+# value` pairs, each key from the two lists, given once, with no empty value.
+# SETTER-GLOBAL GH_OPT[]: call it bare. 2 after the usage line on any fault.
+_gh_gate_flags() {
+  local usage="$1" required="$2" keys=" $2 $3 " key
+  shift 3
+  GH_OPT=()
+  while [ "$#" -gt 0 ]; do
+    key="${1#--}"
+    if ! [[ "$1" =~ ^--[a-z]+$ ]] || [[ "$keys" != *" $key "* ]]; then
+      "$usage" "unexpected argument '$1'"
+      return 2
+    fi
+    if [ -n "${GH_OPT[$key]+x}" ]; then
+      "$usage" "--$key is given twice"
+      return 2
+    fi
+    if [ "$#" -lt 2 ] || [ -z "$2" ]; then
+      "$usage" "--$key needs a value"
+      return 2
+    fi
+    GH_OPT[$key]="$2"
+    shift 2
+  done
+  for key in $required; do
+    if [ -z "${GH_OPT[$key]+x}" ]; then
+      "$usage" "--$key is required"
+      return 2
+    fi
+  done
+}
+
+# _gh_gate_target <verb> <usage-fn> <repo> <num> <tool>…: the issue number, the
+# repo, its host and the tools on PATH. Sets GT_HOST, GT_OWNER, GT_NAME: call it
+# bare. A wrong host and a missing tool exit 2, not 1: exit 1 is kept for a gh
+# failure after the gate passed, the one exit whose write is unknown.
+_gh_gate_target() {
+  local verb="$1" usage="$2" repo="$3" num="$4" tool
+  shift 4
+  if ! [[ "$num" =~ ^[1-9][0-9]{0,9}$ ]]; then
+    "$usage" "<num> is not an issue number"
+    return 2
+  fi
+  if ! _gh_repo_syntax "$repo"; then
+    "$usage" "malformed repo '$repo' (want [HOST/]OWNER/REPO)"
+    return 2
+  fi
+  _gh_target "$verb" "$repo" || return 2
+  for tool in "$@"; do
+    if ! command -v "$tool" >/dev/null 2>&1; then
+      echo "github.sh: $verb: $tool not found on PATH" >&2
+      return 2
+    fi
+  done
+}
+
+# _gh_gated_write <verb> <method> <path> <snapshot> <what probably happened>: the
+# one write, on the target's host, with the snapshot's bytes as the body. Prints
+# the answer's html_url. 1 when gh failed (the write may have reached the
+# tracker); 5 when the answer has no html_url that starts https://.
+_gh_gated_write() {
+  local out url
+  out="$(_gh_ev_call api --hostname "$GT_HOST" --method "$2" "$3" -F body=@- < "$4")" || return 1
+  url="$(printf '%s' "$out" | jq -r '
+    if type == "object" and (.html_url | type) == "string" then .html_url else empty end' \
+    2>/dev/null | tr -d '\r')" || url=""
+  if [[ "$url" != https://* ]]; then
+    echo "github.sh: $1: gh exited 0 but its answer has no https html_url; $5 — look at the issue before any retry" >&2
+    return 5
+  fi
+  printf '%s\n' "$url"
+}
+
 _gh_post_usage() {
   echo "github.sh: usage: post-comment <repo> <num> --project <name> (--issue <issue-dir-name> | --capture <slug>) --file <post> --review <record>${1:+ ($1)}" >&2
 }
@@ -945,102 +1079,215 @@ _gh_post_usage() {
 # failed after the gate passed; the POST may have reached the tracker) ·
 # 5 probably posted: never retry without looking at the issue.
 cmd_post_comment() {
-  local repo="${1:-}" num="${2:-}" key snap="" out url tool rc=0
-  local -A opt=()
+  local repo="${1:-}" num="${2:-}" snap="" rc=0
   local -a item=()
   if [ "$#" -lt 2 ]; then
     _gh_post_usage
     return 2
   fi
   shift 2
-  while [ "$#" -gt 0 ]; do
-    case "$1" in
-      --project | --issue | --capture | --file | --review)
-        key="${1#--}"
-        if [ -n "${opt[$key]+x}" ]; then
-          _gh_post_usage "--$key is given twice"
-          return 2
-        fi
-        if [ "$#" -lt 2 ] || [ -z "$2" ]; then
-          _gh_post_usage "--$key needs a value"
-          return 2
-        fi
-        opt[$key]="$2"
-        shift 2
-        ;;
-      *)
-        _gh_post_usage "unexpected argument '$1'"
-        return 2
-        ;;
-    esac
-  done
-  for key in project file review; do
-    if [ -z "${opt[$key]+x}" ]; then
-      _gh_post_usage "--$key is required"
-      return 2
-    fi
-  done
-  if [ -n "${opt[issue]+x}" ] && [ -z "${opt[capture]+x}" ]; then
-    item=(--issue "${opt[issue]}")
-  elif [ -n "${opt[capture]+x}" ] && [ -z "${opt[issue]+x}" ]; then
-    item=(--capture "${opt[capture]}")
+  _gh_gate_flags _gh_post_usage "project file review" "issue capture" "$@" || return
+  if [ -n "${GH_OPT[issue]+x}" ] && [ -z "${GH_OPT[capture]+x}" ]; then
+    item=(--issue "${GH_OPT[issue]}")
+  elif [ -n "${GH_OPT[capture]+x}" ] && [ -z "${GH_OPT[issue]+x}" ]; then
+    item=(--capture "${GH_OPT[capture]}")
   else
     _gh_post_usage "give exactly one of --issue and --capture"
     return 2
   fi
-  if ! [[ "$num" =~ ^[1-9][0-9]{0,9}$ ]]; then
-    _gh_post_usage "<num> is not an issue number"
-    return 2
-  fi
-  if ! _gh_repo_syntax "$repo"; then
-    _gh_post_usage "malformed repo '$repo' (want [HOST/]OWNER/REPO)"
-    return 2
-  fi
-  # Sets GT_HOST, GT_OWNER, GT_NAME: called bare. What is left to refuse is the
-  # wrong host. It and a missing tool exit 2, not 1: exit 1 is kept for a gh
-  # failure after the gate passed, the one exit whose comment is unknown.
-  _gh_target post-comment "$repo" || return 2
-  for tool in gh jq; do
-    if ! command -v "$tool" >/dev/null 2>&1; then
-      echo "github.sh: post-comment: $tool not found on PATH" >&2
-      return 2
-    fi
-  done
+  _gh_gate_target post-comment _gh_post_usage "$repo" "$num" gh jq || return
   # The gate, sourced in the verb (it sources every library it calls). This
   # verb owns the process's one EXIT trap; the gate's temp files and the
   # snapshot share one cleanup list.
   # shellcheck source=../lib/post-gate.sh
   source "${SCRIPT_DIR}/../lib/post-gate.sh"
   trap pg_cleanup EXIT
-  if [ -f "${opt[file]}" ] && [ -r "${opt[file]}" ]; then
-    if ! pg_tmp || ! cat -- "${opt[file]}" > "$PG_TMP"; then
-      echo "github.sh: post-comment: cannot copy --file ${opt[file]} to a private snapshot; nothing was posted" >&2
+  if [ -f "${GH_OPT[file]}" ] && [ -r "${GH_OPT[file]}" ]; then
+    if ! pg_tmp || ! cat -- "${GH_OPT[file]}" > "$PG_TMP"; then
+      echo "github.sh: post-comment: cannot copy --file ${GH_OPT[file]} to a private snapshot; nothing was posted" >&2
       return 2
     fi
     snap="$PG_TMP"
   fi
   # Bare (never in $( … )): the gate sets globals and a refusal exits 9. With
   # no snapshot the gate reads --file as given and holds file-unreadable.
-  post_gate_run --project "${opt[project]}" "${item[@]}" --file "${snap:-${opt[file]}}" \
+  post_gate_run --project "${GH_OPT[project]}" "${item[@]}" --file "${snap:-${GH_OPT[file]}}" \
     --repo "$repo" --backend github --backend-script "${SCRIPT_DIR}/github.sh" \
-    --record "${opt[review]}" || rc=$?
+    --record "${GH_OPT[review]}" || rc=$?
   if [ "$rc" -ne 0 ]; then return "$rc"; fi
   if [ -z "$snap" ]; then
     # the gate passed a --file that was unreadable a moment before: it changed
     # under the call, and there is no snapshot to post.
-    echo "github.sh: post-comment: --file ${opt[file]} changed under the call; nothing was posted" >&2
+    echo "github.sh: post-comment: --file ${GH_OPT[file]} changed under the call; nothing was posted" >&2
     return 2
   fi
-  out="$(_gh_ev_call api --hostname "$GT_HOST" --method POST \
-    "repos/$GT_OWNER/$GT_NAME/issues/$num/comments" -F body=@- < "$snap")" || return 1
-  url="$(printf '%s' "$out" | jq -r '
-    if type == "object" and (.html_url | type) == "string" then .html_url else empty end' \
-    2>/dev/null | tr -d '\r')" || url=""
-  if [[ "$url" != https://* ]]; then
-    echo "github.sh: post-comment: gh exited 0 but its answer has no https html_url; the comment was probably posted — look at the issue before any retry" >&2
-    return 5
+  _gh_gated_write post-comment POST "repos/$GT_OWNER/$GT_NAME/issues/$num/comments" "$snap" \
+    "the comment was probably posted"
+}
+
+# shellcheck disable=SC2120  # _gh_gate_flags passes the reason
+_gh_edit_usage() {
+  echo "github.sh: usage: edit-body <repo> <num> --project <name> --issue <issue-dir-name> --file <body> --base <base> --review <record>${1:+ ($1)}" >&2
+}
+
+# _gh_fold <in> <out>: a copy in which each byte pair CR LF became LF, once, left
+# to right; a lone CR stays and CR CR LF becomes CR LF. <out> may be <in>.
+# python3 on bytes: Git Bash's text tools and $( … ) mishandle a CR.
+_gh_fold() {
+  python3 -I -c 'import sys
+with open(sys.argv[1], "rb") as f:
+    data = f.read()
+with open(sys.argv[2], "wb") as f:
+    f.write(data.replace(b"\r\n", b"\n"))' "$1" "$2"
+}
+
+# _gh_added_lines <base> <new> <out>: the lines of <new> that <base> lacks, as the
+# gate's --names-file records (`<line number in new><TAB><text>`), from folded
+# copies. Each non-empty side first gets a final newline when it has none, or a
+# last line both hold would read as added. The diff is read by its hunk counts,
+# never by prefix, so a text line that starts ++, -- or @@ is content. Non-zero
+# when diff cannot run, prints no file header, or prints a hunk that does not
+# hold what its header says: never a shorter list.
+_gh_added_lines() {
+  local rc=0 a b diff
+  pg_tmp || return 1; a="$PG_TMP"
+  pg_tmp || return 1; b="$PG_TMP"
+  pg_tmp || return 1; diff="$PG_TMP"
+  python3 -I -c 'import sys
+for src, dst in (sys.argv[1:3], sys.argv[3:5]):
+    with open(src, "rb") as f:
+        data = f.read()
+    if data and not data.endswith(b"\n"):
+        data += b"\n"
+    with open(dst, "wb") as f:
+        f.write(data)' "$1" "$a" "$2" "$b" || return 1
+  LC_ALL=C diff -a -d -U0 -- "$a" "$b" > "$diff" || rc=$?
+  [ "$rc" -le 1 ] || return 1
+  python3 -I -c 'import re, sys
+with open(sys.argv[1], "rb") as f:
+    lines = f.read().split(b"\n")[:-1]
+if lines and [t[:4] for t in lines[:2]] != [b"--- ", b"+++ "]:
+    sys.exit(1)
+head = re.compile(rb"@@ -[0-9]+(?:,([0-9]+))? \+([0-9]+)(?:,([0-9]+))? @@")
+out, i = [], 2                          # past the two file lines
+while i < len(lines):
+    m = head.match(lines[i])
+    if not m:
+        sys.exit(1)
+    gone, first, added = (int(g) if g else 1 for g in m.groups())
+    old, new = lines[i + 1:i + 1 + gone], lines[i + 1 + gone:i + 1 + gone + added]
+    if len(old) != gone or len(new) != added:
+        sys.exit(1)
+    if any(t[:1] != b"-" for t in old) or any(t[:1] != b"+" for t in new):
+        sys.exit(1)
+    out += [b"%d\t%s\n" % (first + k, t[1:]) for k, t in enumerate(new)]
+    i += 1 + gone + added
+with open(sys.argv[2], "wb") as f:
+    f.write(b"".join(out))' "$diff" "$3"
+}
+
+# _gh_body_check <num> <folded new> <folded base>: read the issue's body and
+# compare it, line endings folded. 0 when it is the new body already, with
+# SETTER-GLOBAL GH_LANDED_URL its issue's URL, or the base, with that empty: call
+# it bare. Anything else prints the base check's hold and returns its exit; 2
+# when no private copy can be made.
+_gh_body_check() {
+  local cur
+  GH_LANDED_URL=""
+  if ! pg_tmp; then return 2; fi
+  cur="$PG_TMP"
+  if ! _gh_issue_read "$1" "$cur"; then
+    _pg_hold base tracker-unavailable || return
   fi
-  printf '%s\n' "$url"
+  _gh_fold "$cur" "$cur" || return 2
+  if cmp -s -- "$cur" "$2"; then
+    GH_LANDED_URL="$GH_ISSUE_URL"
+  elif ! cmp -s -- "$cur" "$3"; then
+    _pg_hold base body-changed || return
+  fi
+}
+
+# edit-body <repo> <num> --project <name> --issue <issue-dir-name> --file <body>
+#   --base <base> --review <record>   (#967)
+# The other gated write: replace issue <num>'s body with <body>, an edit of
+# <base>, the body issue-body printed. It writes only over the base, or over
+# nothing. In order:
+#   1. the grammar, the repo, its host and the tools, as post-comment → exit 2
+#   2. private snapshots of --file and --base; one that cannot be read, or a
+#      --file with no text, which would clear the issue → exit 2
+#   3. the gate's permission check on the new body's snapshot
+#   4. the issue's body is read and compared, CR LF read as LF: the new body
+#      already → `base pass`, the URL, exit 0, nothing written; the base →
+#      `base pass`; else `base hold body-changed`, and a failed read
+#      `base hold tracker-unavailable`
+#   5. the rest of the full gate, with the names check on the added lines alone
+#   6. a second read and compare, silent when the body is still the base
+#   7. one `gh api --method PATCH …/issues/<num> -F body=@-` with the new body's
+#      snapshot on stdin → a failed call exits 1
+#   8. the answer's html_url, which must start https:// → else exit 5
+# GitHub has no compare-and-swap for a body: an edit made between 6 and 7 is
+# overwritten. A caller reads the exits as post-comment's: 0 the issue holds the
+# new body · leak-held, 9, 2 not written · 1 unknown · 5 probably written.
+cmd_edit_body() {
+  local repo="${1:-}" num="${2:-}" key new base new_fold base_fold added
+  local -a snap=() common=()
+  if [ "$#" -lt 2 ]; then
+    _gh_edit_usage
+    return 2
+  fi
+  shift 2
+  _gh_gate_flags _gh_edit_usage "project issue file base review" "" "$@" || return
+  _gh_gate_target edit-body _gh_edit_usage "$repo" "$num" gh jq python3 diff cmp || return
+  # shellcheck source=../lib/post-gate.sh
+  source "${SCRIPT_DIR}/../lib/post-gate.sh"
+  trap pg_cleanup EXIT
+  # Everything after this reads the snapshots alone, so the bytes compared,
+  # reviewed and sent are one text.
+  for key in file base; do
+    if [ ! -f "${GH_OPT[$key]}" ] || [ ! -r "${GH_OPT[$key]}" ]; then
+      echo "github.sh: edit-body: --$key ${GH_OPT[$key]} is not a readable file; nothing was written" >&2
+      return 2
+    fi
+    if ! pg_tmp || ! cat -- "${GH_OPT[$key]}" > "$PG_TMP"; then
+      echo "github.sh: edit-body: cannot copy --$key ${GH_OPT[$key]} to a private snapshot; nothing was written" >&2
+      return 2
+    fi
+    snap+=("$PG_TMP")
+  done
+  new="${snap[0]}" base="${snap[1]}"
+  if ! LC_ALL=C grep -qa '[^[:space:]]' -- "$new"; then
+    echo "github.sh: edit-body: --file ${GH_OPT[file]} has no text and would clear the issue; nothing was written" >&2
+    return 2
+  fi
+  common=(--project "${GH_OPT[project]}" --issue "${GH_OPT[issue]}" --file "$new" --repo "$repo" --backend github)
+  # Bare (never in $( … )): the gate sets globals and a refusal exits 9.
+  post_gate_check permission "${common[@]}" || return
+  if ! pg_tmp; then return 2; fi
+  new_fold="$PG_TMP"
+  if ! pg_tmp; then return 2; fi
+  base_fold="$PG_TMP"
+  if ! _gh_fold "$new" "$new_fold" || ! _gh_fold "$base" "$base_fold"; then return 2; fi
+  _gh_body_check "$num" "$new_fold" "$base_fold" || return
+  _pg_pass base
+  if [ -n "$GH_LANDED_URL" ]; then
+    printf '%s\n' "$GH_LANDED_URL"
+    return 0
+  fi
+  if ! pg_tmp; then return 2; fi
+  added="$PG_TMP"
+  if ! _gh_added_lines "$base_fold" "$new_fold" "$added"; then
+    echo "github.sh: edit-body: cannot list the added lines; nothing was written" >&2
+    return 2
+  fi
+  _pg_run_rest "${common[@]}" --backend-script "${SCRIPT_DIR}/github.sh" \
+    --record "${GH_OPT[review]}" --names-file "$added" || return
+  _gh_body_check "$num" "$new_fold" "$base_fold" || return
+  if [ -n "$GH_LANDED_URL" ]; then
+    printf '%s\n' "$GH_LANDED_URL"
+    return 0
+  fi
+  _gh_gated_write edit-body PATCH "repos/$GT_OWNER/$GT_NAME/issues/$num" "$new" \
+    "the body was probably replaced"
 }
 
 main() {
@@ -1066,6 +1313,8 @@ main() {
     whoami)        cmd_whoami       "$@" ;;
     repo-owner)    cmd_repo_owner   "$@" ;;
     post-comment)  cmd_post_comment "$@" ;;
+    issue-body)    cmd_issue_body   "$@" ;;
+    edit-body)     cmd_edit_body    "$@" ;;
     *)
       echo "issue/github.sh: unknown verb '$verb'" >&2
       exit 2
