@@ -86,10 +86,11 @@ _mrep() {
 _cand() { printf '%s' "$D/analysis/$TODAY-$1-run$2.candidate.md"; }
 _name() { printf '%s' "$D/analysis/$TODAY-$1-run$2.md"; }
 
-# _adopt <step> <run> <ctx> <kind> [<prev>]: R6 as written: the lint in the
-# run's context, then redraft.sh --adopt pass|reject. Sets LB, LM, LU on a pass;
-# returns the lint's status. A run whose test did not take the subject (R5's
-# --dispatching, #1315) gets a fixed one: only the held check reads it.
+# _adopt <step> <run> <ctx> <kind> [<prev>]: R6 without its held check: the lint
+# in the run's context, then redraft.sh --adopt pass|reject. Sets LB, LM, LU on a
+# pass; returns the lint's status. A run whose test did not take the subject
+# (R5's --dispatching, #1315) gets a fixed one, which a held check would always
+# find different: the #1315 tests take a real one and make the check.
 _adopt() {
   local step="$1" run="$2" ctx="$3" kind="$4" prev="${5-}" c rc=0 out
   c="$(_cand "$step" "$run")"
@@ -899,6 +900,8 @@ _devdoc_inside() {
 @test "#1315 held (f): a devdoc-only commit, the devdoc inside the source repository, retires nothing" {
   _devdoc_inside
   _hold1 review 1
+  # This issue's records, and a file of the devdoc outside its directory.
+  printf 'wbs\n' > "$SRC/devdoc/WBS.md"
   _git "$SRC" add devdoc
   _git "$SRC" commit -q -s -m "devdoc only"
   _reply review 01

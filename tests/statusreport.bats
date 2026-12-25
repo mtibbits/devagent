@@ -218,6 +218,23 @@ EOF
   [ "$status" -ne 0 ]
 }
 
+@test "#1315 statusreport: a retired report is not counted as a lint reject" {
+  # A report that was adopted, so the lint passed it, and then set aside by an
+  # abort or by the held check.
+  mkdir -p "$TMPDEV/Issue-100/analysis/rejected" "$TMPDEV/Issue-103/analysis/rejected"
+  : > "$TMPDEV/Issue-100/analysis/rejected/2026-07-01-review-attempt1.md"
+  : > "$TMPDEV/Issue-100/analysis/rejected/2026-07-02-review-run1-retired1.md"
+  : > "$TMPDEV/Issue-103/analysis/rejected/2026-07-02-improve-run2-retired1.md"
+  : > "$TMPDEV/Issue-103/analysis/rejected/2026-07-02-redmr-run1-retired12.md"
+  run bash "$REPO/scripts/statusreport.sh" testproj
+  [ "$status" -eq 0 ]
+  report="$(find "$TMPDEV/StatusReports" -name '*.md' | head -n1)"
+  grep -q "Dispatch-lint rejects (1)" "$report"        # Issue-100 alone
+  grep -q "Issue-100 (1)" "$report"                    # its one lint reject
+  run grep -E "^- Issue-103 \(" "$report"
+  [ "$status" -ne 0 ]
+}
+
 @test "statusreport with no reject archives renders the section as (none), no noise (#438)" {
   run bash "$REPO/scripts/statusreport.sh" testproj
   [ "$status" -eq 0 ]

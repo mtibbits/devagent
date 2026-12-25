@@ -833,21 +833,21 @@ question_capture_dir() {
 }
 
 # question_next_number <issue-dir>: one more than the highest number among the
-# questions/ file names, the STUCK's answer line, the `question NN` numbers
+# questions/ file names, the records redraft.sh --held set aside
+# (analysis/rejected/<NN>-*.question, #1315), the STUCK's answer line, the
+# `question NN` numbers
 # of the checklist log's hold-line and park entries, and the `(question NN)`
 # of grant lines, the checklist's and grants.log's; `01` when there is none.
 # A hand-removed STUCK or questions/ therefore never frees its number, and a
 # grant is never skipped as already written for a reused one. 1 past 9999.
 question_next_number() {
   local d="$1" f name nn top=0
-  if [[ -d "$d/questions" ]]; then
-    for f in "$d/questions"/*.md; do
-      [[ -e "$f" ]] || continue
-      name="${f##*/}"; nn="${name%%-*}"
-      [[ "$nn" =~ ^[0-9]{2,4}$ ]] || continue
-      (( 10#$nn > top )) && top=$((10#$nn))
-    done
-  fi
+  for f in "$d/questions"/*.md "$d/analysis/rejected"/*.question; do
+    [[ -e "$f" ]] || continue
+    name="${f##*/}"; nn="${name%%-*}"
+    [[ "$nn" =~ ^[0-9]{2,4}$ ]] || continue
+    (( 10#$nn > top )) && top=$((10#$nn))
+  done
   if [[ -f "$d/STUCK" ]] && nn="$(question_number "$d/STUCK")"; then
     (( 10#$nn > top )) && top=$((10#$nn))
   fi

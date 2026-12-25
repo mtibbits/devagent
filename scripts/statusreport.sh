@@ -138,9 +138,11 @@ for d in issue_dirs:
     # #438: aggregate dispatch-lint rejects archived under analysis/rejected/
     # (#360). Zero-reject issues are omitted entirely — no added noise.
     # #1241: preship's delta-check archives the artifacts it refuses there too,
-    # as *-preship-delta-refused<N>.md; the lint passed those, so they are not counted.
+    # as *-preship-delta-refused<N>.md, and redraft.sh the reports it retires, as
+    # *-run<n>-retired<N>.md (#1315); the lint passed both, so they are not counted.
     _rej = d / "analysis" / "rejected"
-    _nrej = len(set(_rej.glob("*.md")) - set(_rej.glob("*-preship-delta-refused*.md")))
+    _nrej = len(set(_rej.glob("*.md")) - set(_rej.glob("*-preship-delta-refused*.md"))
+                - set(_rej.glob("*-run*-retired*.md")))
     if _nrej:
         rejects.append(f"{d.name} ({_nrej})")
 

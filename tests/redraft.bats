@@ -885,16 +885,34 @@ SH
   mkdir "$other"
   _git "$other" init -q
   printf 'z\n' > "$other/z"; _git "$other" add z; _git "$other" commit -q -m other
-  # GIT_CEILING_DIRECTORIES stops git's search for a repository above a
-  # directory; the source here is a repository's own root, so it cannot change
-  # the answer and has no leg.
+  # GIT_CEILING_DIRECTORIES changes the answer only where git must look above a
+  # directory for its repository: the next test has it.
   for v in "GIT_DIR=$other/.git" "GIT_WORK_TREE=$other" "GIT_COMMON_DIR=$other/.git"; do
     run --separate-stderr env "$v" "$RD" toy Issue-7 --held review
     [ "$status" -eq 0 ] || { echo "$v: rc=$status err=$stderr" >&2; return 1; }
     [ "$output" = "held=same run=1" ] || { echo "$v: $output" >&2; return 1; }
     run --separate-stderr env "$v" "$RD" toy Issue-7 --tree
     [ "$output" = "tree=$SRC head=$(_git "$SRC" rev-parse HEAD)" ] || { echo "$v: $output" >&2; return 1; }
+    run --separate-stderr env "$v" "$RD" toy Issue-7 --ancestor "$(_git "$SRC" rev-parse HEAD)"
+    [ "$output" = ancestor=yes ] || { echo "$v: rc=$status out=$output err=$stderr" >&2; return 1; }
   done
+}
+
+@test "#1315 redraft --held: a git ceiling does not change the answer for a devdoc inside the source repository" {
+  _repo "$SRC"
+  mkdir "$SRC/devdoc"
+  mv "$D" "$SRC/devdoc/Issue-7"
+  D="$SRC/devdoc/Issue-7" CK="$SRC/devdoc/Issue-7/checklist.md"
+  printf '[project.toy]\nsource_dir = "%s"\ndevdoc_dir = "%s"\n' "$SRC" "$SRC/devdoc" > "$DA_HOME/config.toml"
+  _tset issue_dir "\"$D\""
+  _git "$SRC" add devdoc
+  _git "$SRC" commit -q -m devdoc
+  _held_setup review
+  # At the source's root the ceiling lets git find the source and hides the
+  # repository from a call inside the devdoc, whose records would then count.
+  run --separate-stderr env "GIT_CEILING_DIRECTORIES=$SRC" "$RD" toy Issue-7 --held review
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  [ "$output" = "held=same run=1" ] || { echo "out=$output" >&2; return 1; }
 }
 
 @test "#1315 redraft --retire: the subject moves with its report and only the report is printed" {
@@ -936,28 +954,40 @@ _ask() {
 }
 _ans() { run --separate-stderr "$PLUGIN_ROOT/scripts/answer.sh" toy Issue-7 "$1" a --in-session; }
 
-@test "#1315 redraft --held: a retire sets aside the step's open question, and a later answer is refused" {
+@test "#1315 redraft --held: a retire sets aside the step's open question; its number is not used again and a later answer to it is refused" {
   _held_setup review
   _ask review
   _commit
   _rd --held review
   [ "$output" = "held=retired run=1" ] || { echo "out=$output err=$stderr" >&2; return 1; }
   [ ! -e "$D/questions/01-review.md" ]
-  grep -qF '## Question' "$D/analysis/rejected/review.run1.$TODAY.retired1.question"
+  grep -qF '## Question' "$D/analysis/rejected/01-review.run1.$TODAY.retired1.question"
+  grep -qE 'review: run 1 retired, not recorded: .*\); question 01 set aside$' "$CK"
   _ans 01
   [ "$status" -eq 2 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
   [[ "$stderr" == *'(no-question)'* ]]
+  # The fresh run asks: under a new number, so the old answer does not reach it.
+  _rd --dispatching review
+  printf 'the second report\n' > "$D/analysis/$TODAY-review-run1.md"
+  _ask review
+  [ -f "$D/questions/02-review.md" ]
+  [ ! -e "$D/questions/01-review.md" ]
+  _ans 01
+  [ "$status" -eq 2 ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
+  run ! grep -qF '## Answer' "$D/questions/02-review.md"
   [ ! -e "$D/questions/.lock" ]
 }
 
 @test "#1315 redraft --held: a retire sets aside a finished answer the step has not acted on, and no other record" {
   local f
   _held_setup review
-  # 01, acted on; 02, notify-only; 03, finished and not acted on.
+  # 01, acted on; 02, notify-only, answered and not acted on; 03, finished and
+  # not acted on; 04, the same of another step.
   _ask review; _ans 01
   [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
   "$PLUGIN_ROOT/scripts/checklist-log.sh" "$D" review "acted on question 01 (a)"
-  _ask review --notify-only
+  _ask review --notify-only; _ans 02
+  [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
   _commit
   # The acted-on answer stays, and so does the notify-only question.
   _rd --held review
@@ -969,13 +999,15 @@ _ans() { run --separate-stderr "$PLUGIN_ROOT/scripts/answer.sh" toy Issue-7 "$1"
   printf 'the second report\n' > "$D/analysis/$TODAY-review-run1.md"
   _ask review; _ans 03
   [ "$status" -eq 0 ] || { echo "rc=$status err=$stderr" >&2; return 1; }
+  sed 's/review/redmr/g' "$D/questions/03-review.md" > "$D/questions/04-redmr.md"
   _commit
   _rd --held review
   [ "$output" = "held=retired run=1" ] || { echo "out=$output err=$stderr" >&2; return 1; }
   [ ! -e "$D/questions/03-review.md" ]
-  [ -f "$D/analysis/rejected/review.run1.$TODAY.retired2.question" ]
+  [ -f "$D/analysis/rejected/03-review.run1.$TODAY.retired2.question" ]
   [ -f "$D/questions/01-review.md" ]
   [ -f "$D/questions/02-review.md" ]
+  [ -f "$D/questions/04-redmr.md" ]
   run "$PLUGIN_ROOT/scripts/answer-for-step.sh" toy Issue-7 review --blocking
   [ "$status" -eq 0 ]
   [ -z "$output" ]
@@ -1000,6 +1032,14 @@ _ans() { run --separate-stderr "$PLUGIN_ROOT/scripts/answer.sh" toy Issue-7 "$1"
   before="$(_snap)"
   _rd --held review
   _exit1 "$before" "questions/01-review.md"
+  [[ "$stderr" == *'finish it with /devagent:answer toy Issue-7 01 --finish'* ]] || { echo "err=$stderr" >&2; return 1; }
+  # A record that cannot be read is repaired, not finished: a directory reads as
+  # one on every host.
+  rm "$D/questions/01-review.md"
+  mkdir "$D/questions/01-review.md"
+  before="$(_snap)"
+  _rd --held review
+  _exit1 "$before" "is unreadable; fix it"
 }
 
 # ---- --save-replaced and --blob (#1339) ----------------------------------------

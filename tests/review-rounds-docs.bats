@@ -405,10 +405,12 @@ _before() {
 }
 
 @test "#1315 R5 takes the subject before every dispatch; R6 again before its re-dispatch, and checks after an adoption" {
-  local r5 r6
+  local r5 r6 ok
   r5="$(_r 5)"; r6="$(_r 6)"
-  _in 'R5' "$r5" "$DISP" 'for a full run and for a re-check' 'no dispatch'
-  _in 'R6' "$r6" "$HELD"
+  _in 'R5' "$r5" "$DISP" 'for a full run and for a re-check, and just before the checker starts' 'no dispatch'
+  # The check belongs to the adoption: the Exit 0 item, after its call.
+  ok="$(_item "$LOOP" '- Exit 0: `bash' '- Exit 1')"
+  _before 'R6, Exit 0' "$ok" '--adopt <candidate> <next_run> pass' "$HELD"
   _before 'R6' "$r6" "$DISP" 're-dispatch whose nudge'
 }
 

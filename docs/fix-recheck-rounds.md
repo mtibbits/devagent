@@ -40,7 +40,8 @@ changed nothing, or at once for a finding the session may not decide.
   **retire entry** and moved the report, and the step's question about it, to
   `analysis/rejected/`: record nothing, apply no answer about that report, and
   go to R3 for a fresh run (in a wave, `mode` or `next` then names its kind).
-  Any other exit prints stderr and stops.
+  Any other exit prints stderr and stops. A retired run is not a round, so the
+  cap does not count it: a tree that keeps moving gets a fresh run each time.
 
 ## The deltas
 
@@ -143,8 +144,8 @@ plus `--prev <previous report>` for a re-check.
 
 A reject, its re-dispatch, a crashed attempt and a dispatch that failed before
 rung 5's retry are not runs (spec §5.2): they record nothing. Never rewrite
-the checker's findings in place. `redraft.sh` exit 0 continues; any other exit
-prints stderr and stops.
+the checker's findings in place. `redraft.sh` exit 0 continues (after the held
+check, as its answer says); any other exit prints stderr and stops.
 
 **R7 At once**, before any `record`. Hold now, one question per finding, on the
 first cause that applies:
@@ -326,8 +327,8 @@ takes its totals from those entries. The check is
 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/redraft.sh" <project> <issue> --held <step>`.
 On `held=retired` nothing more of the answer is applied: go to R3, and an AC or
 scope change it approved is not written to `mr.md` or `imPlan.md`. A question
-still open when its report is retired goes with it, so a later answer to it is
-refused. Read the option letter by the question it answers: the record's
+still open when its report is retired goes with it, and its number is not used
+again, so a later answer to it is refused. Read the option letter by the question it answers: the record's
 `Step:` and its cause.
 
 - Cap `a`: nothing to do, since the answer wrote the grant; go to R3.

@@ -1489,14 +1489,16 @@ the step's name,
 
     - <YYYY-MM-DD HH:MM>  <step>: run <n> retired, not recorded: the tree moved after its checker was dispatched (subject <old>, now <new>)
 
-and moved to `analysis/rejected/` the step's question about the report (open, or
-answered and not acted on), the report and the subject file, in that order, so a
+(ending `; question <NN> set aside` when there is one) and moved to
+`analysis/rejected/` the step's question about the report (open, or answered and
+not acted on; `<NN>-<step>.run<n>.<date>.retired<N>.question`, so that its number
+is not used again, §5.3), the report and the subject file, in that order, so a
 stopped retire is finished by the next call; the step then dispatches a fresh
-run. An empty commit, or one that changes only the devdoc, keeps the subject.
-`--retire` moves the subject file with its report. `record` does not repeat the check, so
-a round recorded by hand is not covered, and improve's loop has no such check.
-`--save-replaced`
-and `--blob` (#1339) serve draft's question about an existing plan, whatever step
+run. A retired run is not a round, so nothing bounds retires in a row. An empty
+commit, or one that changes only the devdoc, keeps the subject. `--retire` moves
+the subject file with its report. `record` does not repeat the check, so a round
+recorded by hand is not covered, and improve's loop has no such check.
+`--save-replaced` and `--blob` (#1339) serve draft's question about an existing plan, whatever step
 is current: the first copies the plan to `analysis/<date>-imPlan-replaced.md` (or
 the first free `-replaced-2.md`, `-3`; a byte-identical copy is reused) and prints
 the path, the second prints `imPlan.md blob <hash>` and writes nothing. With
@@ -1756,9 +1758,9 @@ question file: CR stripped, only those four `## ` headings, once each and in
 that order, each with a non-blank line; every non-blank `## Options` line is
 an option (`` - `<id>` ``, at most one `(recommended)` and exactly one in all,
 an optional registered `[<tag>: <value>]`, the text). `NN` is the question's
-number: one more than the highest among `questions/` names, the STUCK's answer
-line and the checklist log's `question NN` entries, so a removed STUCK never
-frees its number. The answer line is read only after `## How to answer`.
+number: one more than the highest among `questions/` names, the questions a
+retire set aside (§5.2), the STUCK's answer line and the checklist log's
+`question NN` entries, so a removed STUCK never frees its number. The answer line is read only after `## How to answer`.
 
 **Open, unfinished, done (#1244).** A question is a question STUCK or a record
 `questions/<NN>-<step>.md`. Its state is read from its `## Answer` block:
@@ -8673,7 +8675,9 @@ Pin: 2026-05-19T14:30 → 2026-05-26T09:00 (6d 18h)
   `analysis/rejected/` archive (dispatched checker reports the linter rejected,
   #360). Issues with zero rejects are omitted from the list — no added noise.
   A `*-preship-delta-refused<N>.md` there is not counted (#1241): the linter
-  passed that report, and preship's delta-check refused it.
+  passed that report, and preship's delta-check refused it. Nor is a
+  `*-run<n>-retired<N>.md` (#1315): the linter passed that one too, and an abort
+  or the held check (§5.2) set it aside.
 
 ### 14.5 Velocity & estimate
 

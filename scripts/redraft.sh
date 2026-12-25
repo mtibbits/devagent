@@ -68,17 +68,19 @@
 # issue's committed tree (round_subject_tree, as checklist-round.sh record
 # computes it) to analysis/<step>.run<run>.subject, <run> the step's next run,
 # over an earlier one, and prints dispatching=<step> run=<run> subject=<subject>.
-# No reader of the reports matches that name. It is refused (run-taken) while a
-# report of the run is adopted.
+# No reader of the reports matches that name, and the file stays once the run is
+# recorded. It is refused (run-taken) while a report of the run is adopted.
 # --held <step> (#1315) runs before the step acts on an adopted report that is
 # not recorded. It compares that subject with the tree now and prints one of
 # held=same run=<run>; held=none run=<run>, for a report with no subject file,
 # adopted before #1315; or held=retired run=<run>. The first two write nothing.
 # On a difference it logs, under the step's name, `run <run> retired, not
-# recorded: …` with both subjects, and then moves to analysis/rejected/, in this
-# order: the step's blocking question that is open, or answered and not acted
-# on, which is about this report (<step>.run<run>.<date>.retired<N>.question);
-# the report, as --retire does; the subject file (….subject). The entry comes
+# recorded: …` with both subjects and `question <NN> set aside` when there is one,
+# and then moves to analysis/rejected/, in this order: the step's blocking
+# question that is open, or answered and not acted on, which is about this report
+# (<NN>-<step>.run<run>.<date>.retired<N>.question; question_next_number reads
+# the <NN>, so no later question takes it); the report, as --retire does; the
+# subject file (<step>.run<run>.<date>.retired<N>.subject). The entry comes
 # first and the subject last, so that a call that was interrupted is finished by
 # the next one, and no report is ever left without its subject. --retire moves
 # the subject file too. checklist-round.sh record makes no such check.
@@ -300,19 +302,25 @@ _to_rejected() {
 
 # _retire <step> <run> [<question>]: move the question, each of ADOPTED and the
 # run's subject file to analysis/rejected/, in that order, and set RETIRED to
-# the reports' new paths. One free number serves the names that go together.
+# the reports' new paths. One free number serves the names one call moves; the
+# call that finishes an interrupted one takes the next.
 _retire() {
   local f base rdir="$issue_dir/analysis/rejected" stem="" n
-  local subj="$issue_dir/analysis/$1.run$2.subject" q="${3-}"
+  local subj="$issue_dir/analysis/$1.run$2.subject" q="${3-}" nn=""
+  nn="${q##*/}" nn="${nn%%-*}"
   RETIRED=()
   for f in "${ADOPTED[@]}"; do
     base="${f##*/}" base="${base%.md}" n=1
     while :; do
       stem="$rdir/$1.run$2.${base:0:10}.retired$n"
-      [[ -e "$rdir/$base-retired$n.md" || -e "$stem.subject" || -e "$stem.question" ]] || break
+      [[ -e "$rdir/$base-retired$n.md" || -e "$stem.subject" ]] \
+        || compgen -G "$rdir/*-${stem##*/}.question" > /dev/null || break
       n=$(( n + 1 ))
     done
-    if [[ -n "$q" ]]; then _to_rejected "$q" "$stem.question"; q=""; fi
+    if [[ -n "$q" ]]; then
+      _to_rejected "$q" "$rdir/$nn-${stem##*/}.question"
+      q=""
+    fi
     _to_rejected "$f" "$rdir/$base-retired$n.md"
     RETIRED+=("$rdir/$base-retired$n.md")
   done
@@ -329,7 +337,11 @@ _held_question() {
   trap question_unlock EXIT
   question_lock "$issue_dir" || exit 1
   question_unfinished_record "$issue_dir" "$1" || _cannot "the questions of $issue_dir cannot be listed"
-  [[ -z "$_QU_STATE" ]] || _cannot "the answer in $_QU_PATH is $_QU_STATE; finish it, then run the step again"
+  case "$_QU_STATE" in
+    "") ;;
+    unfinished) _cannot "the answer in $_QU_PATH is unfinished; finish it with $(question_finish_line "$PROJECT" "$ISSUE" "$_QU_NN"), then run the step again" ;;
+    *) _cannot "the record $_QU_PATH is $_QU_STATE; fix it, then run the step again" ;;
+  esac
   QUESTION="$(question_open_record "$issue_dir" "$1")"
   if [[ -z "$QUESTION" ]]; then
     QUESTION="$(answer_for_step "$issue_dir" "$1" --blocking)" || _cannot "the answers of $issue_dir cannot be read"
@@ -376,8 +388,10 @@ if [[ "$mode" == held ]]; then
   _subject_now
   if [[ "$SUBJECT" == "$KEPT" ]]; then printf 'held=same run=%s\n' "$rrun"; exit 0; fi
   _held_question "$rstep"
+  aside="${QUESTION##*/}"
+  [[ -z "$aside" ]] || aside="; question ${aside%%-*} set aside"
   log_append "$issue_dir" "$rstep" \
-    "run $rrun retired, not recorded: the tree moved after its checker was dispatched (subject $KEPT, now $SUBJECT)"
+    "run $rrun retired, not recorded: the tree moved after its checker was dispatched (subject $KEPT, now $SUBJECT)$aside"
   _retire "$rstep" "$rrun" "$QUESTION"
   printf 'held=retired run=%s\n' "$rrun"
   exit 0
