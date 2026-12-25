@@ -46,8 +46,12 @@ disk and state:
    and read every path it prints: each step's chain since its last full run,
    highest last, the last being the verdict input; `none` means that step has
    no report.
-4. Get the push content: `branch` and `baseline_sha` from state, then work the
-   literal diff spec `<baseline_sha>..<SHA>` in the project's `source_dir`, where
+4. Get the push content. Run
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-context.sh" <project> <Issue-N>`
+   (`<Issue-N>` is the issue dir's basename), then work the literal diff spec
+   `<baseline_sha>..<SHA>` with `git -C "<tree>"`, both values from its lines.
+   When it exits non-zero, or `baseline_sha=` is empty, halt and report: never
+   verify another tree.
    `<SHA>` is the 40-hex head the invoking session pinned and wrote into your
    prompt (#885). Not given one, use `<baseline_sha>..HEAD`.
 5. Write nothing. Run your system prompt's five verifications and RETURN the

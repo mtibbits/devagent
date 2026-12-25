@@ -92,18 +92,21 @@ conversation".
    rounds) — distilled from `$NOTE`, the conversation's constraints,
    and any scope answers. The dispatch prompt carries NO
    conversation transcript; its content is: the absolute paths of
-   `issue.md` and `intent.md`, the project source repo directory,
+   `issue.md` and `intent.md`, the issue's tree (the `tree=` line of
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-context.sh" <project> <Issue-N>`,
+   `<Issue-N>` being the issue directory's basename),
    `$NOTE` verbatim, the output path `<issue-dir>/imPlan.md`, the
    contract duties the planner must honor (provenance header grammar,
    the question-return protocol, the house plan shape, and the draft
    command's Plan budget, which overrides writing-plans' complete-code
-   rule) — and, when
-   `pending_comments_file` is set in state, that file's path as a
+   rule) — and, when that call's
+   `pending_comments_file=` line is not empty, that file's path as a
    REQUIRED input (the Phase-6 revision flow; a re-draft that omits
    it silently drops reviewer feedback). After improve's re-draft (while a `redraft:` Log entry follows improve's
    last `round:` entry, in every dispatch round, not only the first; spec
    §5.2), the report of the run that line names, `analysis/<date>-improve-run<R>.md`, is a REQUIRED input
-   too: its findings are why the plan is drafted again.
+   too: its findings are why the plan is drafted again. When the call exits
+   non-zero, do not dispatch: print its stderr and stop.
 3. **Question-return protocol (ask-don't-guess, dispatched).** A
    dispatched planner cannot ask the operator anything. If packaged
    intent leaves a load-bearing gap, the planner writes the plan with
