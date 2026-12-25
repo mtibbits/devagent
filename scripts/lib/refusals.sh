@@ -25,7 +25,7 @@ trust_exit_table() {
 | 7 | `pull-quarantined` | pull refused: quarantined and not released | #714 |
 | 8 | `held` | held elsewhere — reserved until #719 | #719 |
 | 9 | `host` | host-level refusal: identity, policy or environment | #713 |
-| 10 | `try-later` | a check could not run (`whoami` or `events` could-not-run), or an in-work release step failed after the promote | #713, #953 |
+| 10 | `try-later` | a check could not run (`whoami`, `events` or `state-exists` could-not-run), or an in-work release step failed after the promote | #713, #953 |
 | 11 | `quarantine-refused` | refused on quarantine: the issue the command acts on, the active issue it would set aside, or, with no active issue, the one a finished cleanup left in `issue_dir` (from pull, always the active issue) | #714, #1280, #1277 |
 | 12 | `operator-question` | held on an operator question, or stopped on an unfinished or unreadable answer record; nothing further is run | #962, #1244 |
 | 13 | `leak-held` | refused by the leak gate: nothing was posted | #966 |
@@ -72,6 +72,8 @@ declare -gA TRUST_REFUSAL_DETAIL=(
   [quarantine-label-missing]='the quarantine label %s is not on %s; a deleted or renamed label stops the queue'
   [events-unsupported]='the %s backend has no events verb (exit %s)'
   [events-unavailable]='events for %s could not run (exit %s)'
+  [state-exists-unsupported]='the %s backend has no state-exists verb (exit %s); the quarantine label cannot be checked'
+  [state-exists-unavailable]='state-exists for the quarantine label %s on %s could not run (exit %s)'
   [fields-unsupported]='the %s backend has no issue-fields verb (exit %s)'
   [disk-backend]='disk issue backend is not supported under a trust policy'
   [local-backend]='local code backend is not supported under a trust policy'
@@ -81,6 +83,7 @@ declare -gA TRUST_REFUSAL_DETAIL=(
 declare -gA TRUST_REFUSAL_CODE=(
   [whoami-unavailable]=10
   [events-unavailable]=10
+  [state-exists-unavailable]=10
 )
 
 trust_refusal_code() { echo "${TRUST_REFUSAL_CODE[$1]:-9}"; }

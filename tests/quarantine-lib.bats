@@ -24,16 +24,23 @@ _lib() {
   source "$PLUGIN_ROOT/scripts/lib/quarantine.sh"
 }
 
-# _state <shape> [toml…]: load the policy of <shape>, then run quarantine_state
-# over the stub's events for trusted_approvers.
+# _state <shape> [toml…]: load the policy of <shape>, then _state_read.
 _state() {
   qf_policy "$@"
   _lib
   trust_locate_host
   trust_load
   TRUST_WHOAMI=github:1001
+  _state_read
+}
+
+# _state_read: run quarantine_state over the stub's events for
+# trusted_approvers: the base history (when there is one: qf_history), then the
+# test's own records, as the stub prints them.
+_state_read() {
   touch "$QB_DIR/events.tsv"
-  run --separate-stderr quarantine_state "$QF_LABEL" trusted_approvers github < "$QB_DIR/events.tsv"
+  { [ ! -e "$QB_DIR/events.base.tsv" ] || cat "$QB_DIR/events.base.tsv"; cat "$QB_DIR/events.tsv"; } > "$QB_DIR/state.in"
+  run --separate-stderr quarantine_state "$QF_LABEL" trusted_approvers github < "$QB_DIR/state.in"
 }
 
 @test "marker: round-trip" {
@@ -101,6 +108,36 @@ event 2026-11-02T10:00:00Z 41" ]
   qf_ev 2026-11-02T11:00:00Z 9 2002 user unlabeled
   _state separate
   [ "$output" = "released 0 2026-11-02T10:00:00Z 5 2026-11-02T11:00:00Z 2002" ]
+}
+
+# _no_state <leg>: the last _state said nothing and returned 1.
+_no_state() {
+  [ "$status" -eq 1 ] && [ -z "$output" ] && [ -z "$stderr" ] \
+    || { echo "$1: rc=$status out=[$output] err=[$stderr]" >&2; return 1; }
+}
+
+@test "state: records with no created record return 1 and print nothing (#1048)" {
+  qf_history none
+  _state separate
+  _no_state "empty input"
+  printf 'not a record\n2026-11-02T10:00:00Z\t5\t1001\tuser\tlabeled\n' > "$QB_DIR/events.tsv"
+  _state_read
+  _no_state "malformed lines only"
+  : > "$QB_DIR/events.tsv"
+  qf_ev 2026-11-02T10:00:00Z 5 1001 user labeled
+  _state_read
+  _no_state "a labeled record alone"
+  # Control: the same record reads held once the history has its created record.
+  qf_history approved
+  _state_read
+  [ "$status" -eq 0 ] && [ "$output" = "held 1 2026-11-02T10:00:00Z 5 ? ?" ]
+}
+
+@test "state: a field with an unknown escape returns 1 without the caller's pipefail (#1048)" {
+  set +o pipefail
+  qf_rec 2026-11-02T10:00:00Z 5 1001 user labeled 'LA_x bad\q'
+  _state separate
+  _no_state "unknown escape"
 }
 
 @test "state: another label's records are ignored; the name is case-folded" {

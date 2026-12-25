@@ -136,7 +136,7 @@ _codes_contiguous() {
   [ "$stderr" = "bash: trust: WARNING: a user-level policy at /home/u/.config/devagent/trust is ignored: a system policy exists" ]
 }
 
-@test "registry: every refusal id has a detail and only the two -unavailable ids are try-laters" {
+@test "registry: every refusal id has a detail and only the three -unavailable ids are try-laters" {
   # shellcheck source=/dev/null
   source "$REFUSALS"
   local id want
@@ -144,13 +144,14 @@ _codes_contiguous() {
             trusted-worker hardening-unmet gh-host-bare transition-off scope-unresolved \
             scope-unkeyable yes-refused user-ignored quarantine-unmapped \
             quarantine-label-missing events-unsupported events-unavailable disk-backend \
-            local-backend fields-unsupported raw-body; do
+            local-backend fields-unsupported raw-body state-exists-unsupported \
+            state-exists-unavailable; do
     [ -n "${TRUST_REFUSAL_DETAIL[$id]:-}" ] || { echo "no detail for $id" >&2; false; }
   done
-  [ "${#TRUST_REFUSAL_DETAIL[@]}" -eq 22 ]
+  [ "${#TRUST_REFUSAL_DETAIL[@]}" -eq 24 ]
   for id in "${!TRUST_REFUSAL_DETAIL[@]}"; do
     want=9
-    case "$id" in whoami-unavailable|events-unavailable) want=10 ;; esac
+    case "$id" in whoami-unavailable|events-unavailable|state-exists-unavailable) want=10 ;; esac
     [ "$(trust_refusal_code "$id")" = "$want" ] || { echo "$id code" >&2; false; }
   done
 }
@@ -301,4 +302,19 @@ _writes_code() { grep -rEn "\b(exit|return) +($1)\b" "$2"; }
   for want in 'retry later' 'do not skip the ticket' '/devagent:mergetoall' 'never from pull'; do
     [[ "$line" == *"$want"* ]] || { echo "missing: $want" >&2; return 1; }
   done
+}
+
+# #1048: the label check's two refusals name `state-exists`, and the consumer
+# actions say what they are about. The phrase quoted in `9` is the registry's.
+@test "registry: the 9 and 10 actions name the state-exists refusals (#1048)" {
+  # shellcheck source=/dev/null
+  source "$REFUSALS"
+  local nine ten
+  nine="$(_action "$(trust_exit_code host)")"
+  ten="$(_action "$(trust_exit_code try-later)")"
+  [[ "$nine" == *'`the <backend> backend has no state-exists verb`'* ]] || { echo "9: $nine" >&2; return 1; }
+  [[ "$(_trust_detail state-exists-unsupported '<backend>' 78)" == 'the <backend> backend has no state-exists verb'* ]]
+  [[ "$ten" == *'the message says `(exit parse)`'* ]] || { echo "10: $ten" >&2; return 1; }
+  [[ "$ten" == *'`state-exists for the quarantine label`'* ]] || { echo "10: $ten" >&2; return 1; }
+  [[ "$(_trust_detail state-exists-unavailable l r 1)" == 'state-exists for the quarantine label'* ]]
 }

@@ -6269,7 +6269,9 @@ code and continue (§11).
 `state-exists` MAY be implemented (#710): `0` the state exists, `4` it does
 not, `2` usage; any other exit is undetermined, never "absent". The GitHub
 and GitLab transition pre-check and `doctor`'s warn-only tracker check share
-it; a backend without it makes `doctor` skip that tracker.
+it; a backend without it makes `doctor` skip that tracker. Under a trust
+policy `pull` checks the quarantine label with it before the fetch: `4`, `2`
+and `78` refuse (exit 9), any other failure exits 10 (#1048).
 
 `fetch`, `create`, `transition`, `state` and `comment-list` MUST be
 implemented; `state-list` MAY be (#703). It

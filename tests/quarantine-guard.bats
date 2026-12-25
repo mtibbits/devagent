@@ -131,18 +131,139 @@ event 2026-11-02T10:00:00Z 5" ]
   [ "$(sed -n 4p "$D/QUARANTINE")" = "event 2026-11-02T12:00:00Z 10" ]
 }
 
-@test "guard: a failed re-apply only warns; the marker reads ? ?" {
+# _then_warning <text>: stderr is the five message lines, then exactly one more
+# line, which holds <text> (#1048: the message comes first, byte for byte).
+_then_warning() {
+  _msg
+  [ "$(head -n 5 <<<"$stderr")" = "$quarantine_message_text" ] || { echo "message not first: $stderr" >&2; return 1; }
+  [ "$(wc -l <<<"$stderr")" -eq 6 ] || { echo "want 6 lines: $stderr" >&2; return 1; }
+  [[ "$(sed -n 6p <<<"$stderr")" == *"$1"* ]] || { echo "line 6: $stderr" >&2; return 1; }
+}
+
+@test "guard: a failed re-apply warns after the message; the marker keeps the outstanding quarantine (#1048)" {
   qf_policy separate
   qf_ev 2026-11-02T10:00:00Z 5 2002 user labeled
   qf_ev 2026-11-02T11:00:00Z 9 1001 user unlabeled
   echo 4 > "$QB_DIR/transition.rc"
   echo "github.sh: label devagent:quarantine (quarantine) not found on acme/widgets" > "$QB_DIR/transition.err"
+  _drive
+  [ "$status" -eq 11 ]
+  _then_warning "quarantine label could not be re-applied on acme/widgets#7 (exit 4; github.sh: label devagent:quarantine (quarantine) not found on acme/widgets)"
+  [ "$(sed -n 4p "$D/QUARANTINE")" = "event 2026-11-02T10:00:00Z 5" ]
+  # The next guarded call fails the same way and leaves the marker as it is.
+  # It names the issue: the first call emptied the slot.
+  local sha
+  sha="$(_sha "$D/QUARANTINE")"
+  _drive Issue-7
+  [ "$status" -eq 11 ]
+  _then_warning "could not be re-applied"
+  [ "$(_sha "$D/QUARANTINE")" = "$sha" ]
+}
+
+@test "guard: a re-apply whose read-back lags records the write time and no sequence (#1048)" {
+  qf_policy separate
+  qf_ev 2026-11-02T10:00:00Z 5 2002 user labeled
+  qf_ev 2026-11-02T11:00:00Z 9 1001 user unlabeled
+  touch "$QB_DIR/transition.silent"
+  _drive
+  [ "$status" -eq 11 ]
+  [[ "$(sed -n 4p "$D/QUARANTINE")" =~ ^event\ [0-9TZ:-]+\ \?$ ]] || { cat "$D/QUARANTINE" >&2; return 1; }
+  [ "$(sed -n 4p "$D/QUARANTINE")" != "event 2026-11-02T10:00:00Z ?" ]
+}
+
+@test "guard: a failed re-apply with no quarantine on the tracker leaves ? ? (#1048)" {
+  qf_policy separate
+  printf 'devagent-quarantine 1\nkey %s\nreason screen\nevent 2026-11-02T10:00:00Z 5\n' "$KEY" > "$D/QUARANTINE"
+  echo 4 > "$QB_DIR/transition.rc"
+  _drive
+  [ "$status" -eq 11 ]
+  _then_warning "could not be re-applied"
+  [ "$(sed -n 4p "$D/QUARANTINE")" = "event ? ?" ]
+}
+
+@test "guard: an inherited QW_LINES is never printed (#1048)" {
+  qf_policy separate
+  qf_ev 2026-11-02T10:00:00Z 5 2002 user labeled
+  export QW_LINES=planted
   _msg
   _drive
   [ "$status" -eq 11 ]
-  [[ "$stderr" == *"quarantine label could not be re-applied on acme/widgets#7 (exit 4; github.sh: label devagent:quarantine (quarantine) not found on acme/widgets)"* ]]
-  [[ "$stderr" == *"$quarantine_message_text" ]]
-  [ "$(sed -n 4p "$D/QUARANTINE")" = "event ? ?" ]
+  [ "$stderr" = "$quarantine_message_text" ]
+}
+
+# _marker_file: QUARANTINE is a regular file (no link) in the documented form,
+# recording the quarantine at 10:00, and no temp file is left in the issue dir.
+_marker_file() {
+  [ -f "$D/QUARANTINE" ] && [ ! -L "$D/QUARANTINE" ] || { ls -la "$D" >&2; return 1; }
+  [ "$(head -n 4 "$D/QUARANTINE")" = "devagent-quarantine 1
+key $KEY
+reason tracker
+event 2026-11-02T10:00:00Z 5" ] || { cat "$D/QUARANTINE" >&2; return 1; }
+  _no_temp
+}
+_no_temp() { [ -z "$(find "$D" -maxdepth 1 -name '.QUARANTINE.*')" ] || { ls -la "$D" >&2; return 1; }; }
+
+@test "guard: a QUARANTINE directory that is empty or holds only temp files is replaced by a marker (#1048)" {
+  qf_policy separate
+  qf_ev 2026-11-02T10:00:00Z 5 2002 user labeled
+  _msg
+  local shape
+  for shape in empty temps; do
+    rm -rf "$D/QUARANTINE"
+    mkdir "$D/QUARANTINE"
+    [ "$shape" = empty ] || touch "$D/QUARANTINE/.QUARANTINE.abcdef" "$D/QUARANTINE/.QUARANTINE.ghijkl"
+    _drive Issue-7
+    [ "$status" -eq 11 ] || { echo "$shape: rc=$status err=$stderr" >&2; return 1; }
+    [ "$stderr" = "$quarantine_message_text" ] || { echo "$shape: $stderr" >&2; return 1; }
+    _marker_file || { echo "$shape" >&2; return 1; }
+  done
+}
+
+@test "guard: any other QUARANTINE directory is left and named in a warning, and the call refuses (#1048)" {
+  qf_policy separate
+  qf_ev 2026-11-02T10:00:00Z 5 2002 user labeled
+  # The subdirectory has a temp file's name but is a user's: never removed.
+  mkdir -p "$D/QUARANTINE/.QUARANTINE.d"
+  echo mine > "$D/QUARANTINE/notes"
+  echo kept > "$D/QUARANTINE/.QUARANTINE.d/keep"
+  touch "$D/QUARANTINE/.QUARANTINE.abcdef"
+  local call
+  for call in 1 2; do
+    _drive Issue-7
+    [ "$status" -eq 11 ] || { echo "call $call: rc=$status err=$stderr" >&2; return 1; }
+    _then_warning "quarantine: $D/QUARANTINE is a directory that holds something else, so no marker was written; the issue stays held, and an operator must look at it"
+    [ "$(ls -A "$D/QUARANTINE" | sort | tr '\n' ' ')" = ".QUARANTINE.d notes " ] || { ls -A "$D/QUARANTINE" >&2; return 1; }
+    [ "$(cat "$D/QUARANTINE/notes")" = mine ]
+    [ "$(cat "$D/QUARANTINE/.QUARANTINE.d/keep")" = kept ]
+    _no_temp
+  done
+}
+
+@test "guard: a QUARANTINE link to a directory is replaced and its target untouched (#1048)" {
+  qf_policy separate
+  qf_ev 2026-11-02T10:00:00Z 5 2002 user labeled
+  local target="$BATS_TEST_TMPDIR/target"
+  mkdir "$target"
+  echo kept > "$target/keep"
+  touch "$target/.QUARANTINE.abcdef"
+  ln -s "$target" "$D/QUARANTINE"
+  _msg
+  _drive
+  [ "$status" -eq 11 ]
+  [ "$stderr" = "$quarantine_message_text" ]
+  _marker_file
+  [ "$(ls -A "$target" | sort | tr '\n' ' ')" = ".QUARANTINE.abcdef keep " ]
+}
+
+@test "guard: out of trust scope a QUARANTINE directory refuses and is not touched (#1048)" {
+  mkdir "$D/QUARANTINE"
+  touch "$D/QUARANTINE/.QUARANTINE.abcdef"
+  _msg
+  _drive
+  [ "$status" -eq 11 ]
+  [ "$stderr" = "$quarantine_message_text" ]
+  [ "$(ls -A "$D/QUARANTINE")" = .QUARANTINE.abcdef ]
+  [ ! -s "$QB_DIR/calls" ]
 }
 
 @test "guard: events rc 75 → rc 10, or rc 11 with a marker" {
@@ -157,6 +278,39 @@ event 2026-11-02T10:00:00Z 5" ]
   _drive
   [ "$status" -eq 11 ]
   [ "$stderr" = "$quarantine_message_text" ]
+}
+
+# _unparsed: the guard over an events read that exits 0 and does not parse —
+# with no marker a retry (10), with one a refusal that writes nothing.
+_unparsed() {
+  _drive
+  [ "$status" -eq 10 ] || { echo "no marker: rc=$status err=$stderr" >&2; return 1; }
+  [[ "$stderr" == *"events for acme/widgets#7 could not run (exit parse)"* ]]
+  [ "$output" = "" ]
+  [ ! -e "$D/QUARANTINE" ]
+  _mark "$D" "$KEY"
+  local sha
+  sha="$(_sha "$D/QUARANTINE")"
+  _msg
+  _drive
+  [ "$status" -eq 11 ] || { echo "marker: rc=$status err=$stderr" >&2; return 1; }
+  [ "$stderr" = "$quarantine_message_text" ] || { echo "marker: err=$stderr" >&2; return 1; }
+  run grep -c '^transition ' "$QB_DIR/calls"
+  [ "$output" = 0 ]
+  [ "$(_sha "$D/QUARANTINE")" = "$sha" ]
+}
+
+@test "guard: events output with no created record → rc 10, or rc 11 with a marker and no re-apply (#1048)" {
+  qf_policy separate
+  qf_history none
+  printf 'garbage\n2026-11-02T10:00:00Z 5 2002 user labeled LA_x %s\n' "$QF_LABEL" > "$QB_DIR/events.tsv"
+  _unparsed
+}
+
+@test "guard: an events field with an unknown escape gives the same two outcomes (#1048)" {
+  qf_policy separate
+  qf_rec 2026-11-02T10:00:00Z 5 2002 user labeled 'LA_x bad\q'
+  _unparsed
 }
 
 @test "guard: a failed events read carries the backend's first stderr line, charset-reduced (a 404 is not silent)" {

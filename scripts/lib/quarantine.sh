@@ -89,7 +89,8 @@ declare -gA QUARANTINE_UNGUARDED=(
 #   reason <token>
 #   event <time> <seq>          (the tracker record; `<time> ?`: a landed
 #                               write not yet read back, at this machine's
-#                               write time; `? ?`: no write is known to land)
+#                               write time; `? ?`: no write is known to land
+#                               and the read showed no outstanding quarantine)
 #   [detail: <detail>]          (optional, in refusals.sh's
 #                               QUARANTINE_DETAIL_RE grammar. #923: the first
 #                               `chars` hit; #716: the first deciding rule of
@@ -133,8 +134,13 @@ quarantine_marked() {
 # write the marker atomically (temp file, then mv), creating the dir. Line 5,
 # `detail: <detail>`, is written only when <detail> matches
 # QUARANTINE_DETAIL_RE; otherwise the file is #714's, byte for byte.
+# A QUARANTINE that is a directory would take the mv inside it (#1048). A link
+# to one is replaced, its target untouched. A real one loses its temp files (an
+# earlier call's; never a subdirectory) and is replaced when that empties it;
+# one that holds anything else stays, no marker is written and a warning is
+# queued. The dir counts as marked either way, and the caller still refuses.
 quarantine_marker_write() {
-  local dir="$1" key="$2" token="$3" time="$4" seq="$5" detail="${6:-}" tmp
+  local dir="$1" key="$2" token="$3" time="$4" seq="$5" detail="${6:-}" tmp m="$1/QUARANTINE"
   mkdir -p "$dir"
   tmp="$(mktemp "$dir/.QUARANTINE.XXXXXX")"
   {
@@ -143,7 +149,18 @@ quarantine_marker_write() {
     printf '\n'
     quarantine_message "$key"
   } > "$tmp"
-  mv -f "$tmp" "$dir/QUARANTINE"
+  if [ -d "$m" ] && [ -L "$m" ]; then
+    rm -f "$m" 2>/dev/null || true
+  elif [ -d "$m" ]; then
+    rm -f "$m"/.QUARANTINE.* 2>/dev/null || true
+    # -d again: another guarded call may have replaced the directory.
+    if ! rmdir "$m" 2>/dev/null && [ -d "$m" ]; then
+      rm -f "$tmp" 2>/dev/null || true
+      _quarantine_warn "quarantine: $m is a directory that holds something else, so no marker was written; the issue stays held, and an operator must look at it"
+      return 0
+    fi
+  fi
+  mv -f "$tmp" "$m"
 }
 
 # _quarantine_now: the UTC time, in the marker's form.
@@ -213,11 +230,16 @@ quarantine_print() {
 # by time: a same-second removal is never after Q, whatever its seq (#714 U2,
 # unmeasured: fail closed). Released iff trust_grants <set> accepts the actor of
 # one removal after Q; there is no second predicate (D20). Needs a loaded
-# policy (TRUST_ID/TRUST_VAL). Never dies; a parse failure returns 1.
+# policy (TRUST_ID/TRUST_VAL). Never dies. Returns 1, printing nothing on
+# either stream, when a record does not parse or no record is a `created` one:
+# every real history holds one, so its absence means the read failed (#1048;
+# bc_rec_parse drops a malformed line, so an all-malformed read is empty here).
+# The status does not depend on the caller's pipefail.
 quarantine_state() {
   local label="$1" set="$2" backend="$3" recs line kind actor atype t qt="?" qs="?" present=0 state=none rt="?" ra="?"
-  recs="$(bc_rec_parse | jq -rs --arg l "$label" '
-    [ .[] | select((.kind == "labeled" or .kind == "unlabeled")
+  recs="$(set -o pipefail; { bc_rec_parse | jq -rs --arg l "$label" '
+    if any(.[]; .kind == "created") then . else error("no created record") end
+    | [ .[] | select((.kind == "labeled" or .kind == "unlabeled")
                    and ((.rest // "") | ascii_downcase) == ($l | ascii_downcase)) ] as $r
     | ([ $r[] | select(.kind == "labeled") ]
        | sort_by([.time, (if (.seq | test("^[0-9]+$")) then (.seq | tonumber) else -1 end)])
@@ -227,7 +249,7 @@ quarantine_state() {
         ([ $r[] | select(.kind == "unlabeled" and .time > $q.time)
          | [.time, "U \(if (.actor | test("^[A-Za-z0-9:._-]+$")) then .actor else "?" end) \(if (.atype | test("^[a-z?]+$")) then .atype else "?" end) \(.time)"] ]
          | sort_by(.[0]) | .[][1])
-      end' | tr -d '\r')" || return 1
+      end' | tr -d '\r'; } 2>/dev/null)" || return 1
   while IFS= read -r line; do
     kind="${line%% *}"
     case "$kind" in
@@ -347,9 +369,20 @@ _quarantine_errline() {
   rm -f "$1"
 }
 
-# _quarantine_refuse <code> <key>: the message on stderr, then exit <code>.
+# QW_LINES: the warnings of a refusal, printed after its message, so that the
+# five message lines come first at every entry point (#1048). Reset when this
+# file is sourced: an inherited value is never printed.
+QW_LINES=""
+
+# _quarantine_warn <line>: queue one warning line for _quarantine_refuse.
+# SETTER-GLOBAL QW_LINES; call bare or in a condition, never in $(…).
+_quarantine_warn() { QW_LINES+="$1"$'\n'; }
+
+# _quarantine_refuse <code> <key>: the message on stderr, then the queued
+# warnings, then exit <code>.
 _quarantine_refuse() {
   quarantine_message "$2" >&2
+  printf '%s' "$QW_LINES" >&2
   exit "$1"
 }
 
@@ -369,7 +402,7 @@ _quarantine_clear_slot() {
 
 # _quarantine_read_state <label>: quarantine_state over the memoised events.
 # SETTER-GLOBAL QS_STATE QS_PRESENT QS_TIME QS_SEQ QS_RTIME QS_RACTOR; returns
-# 1 when the records do not parse.
+# 1, silently, when the records do not parse or hold no `created` record.
 _quarantine_read_state() {
   local out
   out="$(printf '%s\n' "$QE_OUT" | quarantine_state "$1" trusted_approvers "$QK_BACKEND")" || return 1
@@ -381,7 +414,8 @@ _quarantine_read_state() {
 # _quarantine_apply <project> <label> <verb>: one quarantine label write on
 # the QK_* issue, then a fresh read-back into QS_* (QS_STATE `?` when there is
 # none). SETTER-GLOBAL QA_TIME, the write time; call bare or in a condition.
-# A failed write warns (`could not be <verb>`) and returns its exit.
+# A failed write queues a warning (`could not be <verb>`), which the caller's
+# _quarantine_refuse prints, and returns its exit.
 _quarantine_apply() {
   local rc=0 err diag
   QA_TIME="$(_quarantine_now)"
@@ -391,8 +425,7 @@ _quarantine_apply() {
   quarantine_events_forget
   QS_STATE="?" QS_PRESENT=0
   if [ "$rc" -ne 0 ]; then
-    printf 'quarantine: the quarantine label could not be %s on %s#%s (exit %s%s); the next guarded call retries\n' \
-      "$3" "$QK_REPO" "$QK_NUM" "$rc" "${diag:+; $diag}" >&2
+    _quarantine_warn "quarantine: the quarantine label could not be $3 on $QK_REPO#$QK_NUM (exit $rc${diag:+; $diag}); the next guarded call retries"
     return "$rc"
   fi
   _quarantine_events "$QK_BACKEND" "$QK_REPO" "$QK_NUM"
@@ -455,7 +488,11 @@ _quarantine_decide() {
     if _quarantine_confirms "$QS_TIME"; then confirmed=1; fi
   fi
   case "$QS_STATE" in
-    held) [ "$QS_PRESENT" = 1 ] || apply=1 ;;
+    # The quarantine this read shows outstanding is what a failed re-apply
+    # records (#1048): only a later removal by a trusted approver confirms it.
+    # In the other two arms the marker must stay non-confirming (`? ?`): the
+    # tracker shows no quarantine there, or a release this call refuses.
+    held) [ "$QS_PRESENT" = 1 ] || apply=1 tt="$QS_TIME" ts="$QS_SEQ" ;;
     none) [ "$marked" = 1 ] || return 0
           apply=1 ;;
     released)
@@ -471,7 +508,7 @@ _quarantine_decide() {
       fi ;;
   esac
   # the write landed but the read-back may lag: keep the write time
-  if [ "$apply" = 1 ] && _quarantine_apply "$project" "$label" re-applied; then tt="$QA_TIME"; fi
+  if [ "$apply" = 1 ] && _quarantine_apply "$project" "$label" re-applied; then tt="$QA_TIME" ts="?"; fi
   if [ "$QS_STATE" = held ] && [ "$QS_PRESENT" = 1 ]; then tt="$QS_TIME" ts="$QS_SEQ"; fi
   reason=tracker
   if [ "$marked" = 1 ]; then
@@ -614,10 +651,12 @@ quarantine_guard_dir() {
 # quarantine_pull_guard <project> <issue_id> <issue_dir>: pull's pre-fetch
 # guard, called bare after trust_entry_check, before the issue dir
 # is created. In scope the policy's label must exist on the repo (4 refuses 9:
-# a deleted or renamed label stops the queue; any other failure asks for a
-# retry). Then the decision in pull mode: exit 7 while quarantined. On a
-# release by a trusted approver it removes the marker and leaves
-# QUARANTINE_RELEASED=prework|inwork for the promotion block.
+# a deleted or renamed label stops the queue; 2 and 78 refuse 9 too: with no
+# state-exists verb a renamed label would read `none`; any other failure asks
+# for a retry, naming state-exists, #1048). Then the decision in pull mode:
+# exit 7 while quarantined. On a release by a trusted approver it removes the
+# marker and leaves QUARANTINE_RELEASED=prework|inwork for the promotion block
+# and the parked row's flip.
 quarantine_pull_guard() {
   local project="$1" id="$2" dir="$3" label rc=0
   if [ "${TRUST_IN_SCOPE:-0}" = 1 ]; then
@@ -629,7 +668,8 @@ quarantine_pull_guard() {
       case "$rc" in
         0) ;;
         4) refuse quarantine-label-missing "$label" "$QK_REPO" ;;
-        *) try_later events-unavailable "$QK_REPO#$QK_NUM" "$rc" ;;
+        2|78) refuse state-exists-unsupported "$QK_BACKEND" "$rc" ;;
+        *) try_later state-exists-unavailable "$label" "$QK_REPO" "$rc" ;;
       esac
     fi
   fi
