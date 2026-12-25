@@ -119,7 +119,8 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    Agent tool directly, `subagent_type: devagent:branch-reviewer`, with the
    tier of item 4 as its `model` (or none, to inherit), and without the
    upstream skill or its template, whose text asks for a full review. The
-   prompt names, as paths and a range: the coding-standards artifact of item 3,
+   prompt names, as paths and a range: item 2's `tree=` directory, which the
+   range is read in, the coding-standards artifact of item 3,
    the previous report, the fix range `<prev_head>..HEAD` and the merge commits
    in it, every answered at-once record R5 names, and the line
    `mode: recheck`; then the Report contract block of item 4, appended
@@ -151,8 +152,8 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    no `[!]`.
    Never adopt a garbled report as a review (the #315 lesson).
 6. **Commit applied fixes (#148).** If addressing review findings
-   modified (or added) any tracked file in the project source repo —
-   the issue branch — `git add` the files and `git commit -s` them
+   modified (or added) any tracked file on the issue branch, `git add` the
+   files and `git commit -s` them in item 2's `tree=` directory
    BEFORE marking the step. A new signed-off commit, not an amend:
    the review-fix delta stays auditable. All source-repo work is
    committed as of step 12; from this step on,
@@ -207,7 +208,8 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
 - mr.md does not exist (draftmr step skipped).
 - `issue-context.sh <project> <Issue-N>` exits non-zero, or prints an empty
   `branch=` or `baseline_sha=` (item 2): print its stderr and stop; dispatch
-  nothing.
+  nothing. An empty value with exit 0 means the branch step is not done:
+  run `/devagent:branch`.
 - Blocking findings never halt by themselves: they are fixed and re-checked
   in rounds. The step holds only by the holds of docs/fix-recheck-rounds.md:
   the cap or no change (the cap question), a finding that only an AC or scope

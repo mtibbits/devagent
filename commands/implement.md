@@ -33,7 +33,7 @@ before you ask, stop on a Stop entry, or act on an answer.
    (`<Issue-N>` is the issue directory's name), which prints the issue's tree,
    branch and baseline. A non-zero exit is a Stop (`## Halt and ask if`), with or
    without a branch row. Then `branch=` must not be empty, and must equal what
-   `git -C "<tree>" rev-parse --abbrev-ref HEAD` prints. If not, halt — UNLESS the
+   `git -C "<tree>" branch --show-current` prints. If not, halt — UNLESS the
    issue's ACTIVE revision block (the last `## Revision N` in
    `checklist.md` — after a #537 retier, earlier blocks may carry rows
    the current tier omits) contains no branch row (step 8), as in the

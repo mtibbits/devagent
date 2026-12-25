@@ -87,8 +87,9 @@ elif [ -z "$branch" ] || [ -z "$baseline_sha" ]; then
     fixes="  fix: set [context.$issue].branch in $(state_path "$project") to the issue's branch; the tree is on: ${on:-(detached)}"$'\n'
   fi
   if [ -z "$baseline_sha" ]; then
+    # rebaseline.sh needs the branch, so with both missing its line comes second.
+    fixes+="  fix: ${missing:+then }bash $(printf '%q' "$PLUGIN_ROOT/scripts/rebaseline.sh") $project $issue"$'\n'
     missing="${missing:+$missing and }no baseline_sha"
-    fixes+="  fix: bash $(printf '%q' "$PLUGIN_ROOT/scripts/rebaseline.sh") $project $issue"$'\n'
   fi
   printf 'issue-context.sh: %s: the branch step is done, but its state has %s\n%s' "$issue" "$missing" "$fixes" >&2
   exit 3

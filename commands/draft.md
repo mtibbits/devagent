@@ -167,8 +167,9 @@ before you ask, stop on a Stop entry, or act on an answer.
 3. **Check for pending review comments (Phase 6 revision flow).**
    Run
    `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-context.sh" <project> <Issue-N>`
-   (`<Issue-N>` is `$ISSUE_ID`). When its `pending_comments_file=` line is
-   not empty and the file exists, read it and include its content as additional user-intent
+   (`<Issue-N>` is `$ISSUE_ID`). A non-zero exit is a Stop (`## Halt and ask
+   if`): with no answer, comments may be pending. When its
+   `pending_comments_file=` line is not empty and the file exists, read it and include its content as additional user-intent
    context alongside `$NOTE`, framed as "Reviewer feedback from the
    previous revision that the new plan must address:". Likewise, while
    a `redraft:` Log entry follows improve's last `round:` entry (improve's
@@ -257,7 +258,8 @@ before you ask, stop on a Stop entry, or act on an answer.
    `bash "${CLAUDE_PLUGIN_ROOT}/scripts/redraft.sh" <project> <issue> --clear-comments`,
    so subsequent steps in the same revision don't re-surface
    the comments. (The original `revisions/r<N>/comments.md` file is
-   left in place — it's the durable record.)
+   left in place — it's the durable record.) A non-zero exit is a Stop
+   (`## Halt and ask if`).
 8. On completion, append a log entry:
 
    ```bash

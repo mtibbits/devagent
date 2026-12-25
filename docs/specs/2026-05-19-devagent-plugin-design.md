@@ -4184,7 +4184,8 @@ takes another tree, and quality never reads one as a zero diff.
 `redraft.sh <project> <issue> --tree` stands beside it for the steps that need the
 operator-question refusal and the tree's HEAD, which this command does not give.
 Draft clears the comments with `redraft.sh <project> <issue> --clear-comments`,
-which writes that issue's table only.
+which clears that issue's value, and the top-level mirror while it is the shared
+active issue, never another issue's.
 
 Since #659 `run-suite.sh` takes its ISSUE only from its second positional
 argument or the per-session `DEVAGENT_ACTIVE_ISSUE` pin (the argument wins when

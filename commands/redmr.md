@@ -74,8 +74,8 @@ First, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/quarantine-check.sh" $ARGUMENTS`
    and does not trip. Under dispatch the checker only reports counts — this
    gate is yours to enforce.
 7. **Commit applied fixes (#148).** If addressing findings modified (or added)
-   any tracked file in the project source repo — the issue branch — `git add`
-   + `git commit -s` them before marking step 16. A new signed-off commit, not
+   any tracked file on the issue branch, `git add` + `git commit -s` them in
+   `<tree>` (docs/fix-recheck-rounds.md, Names) before marking step 16. A new signed-off commit, not
    an amend (the fix delta stays auditable; amending after a prior ship would
    force-push). ship.sh (18) refuses to push when tracked files are modified.
    Committing here also re-anchors the report to `baseline..HEAD`, so the
@@ -163,7 +163,8 @@ verbatim, substituting this step's per-step deltas:
 - `mr.md` missing.
 - `issue-context.sh <project> <Issue-N>` exits non-zero, or prints an empty
   `baseline_sha=` (the dispatch contract's rung 3): print its stderr and stop;
-  dispatch nothing.
+  dispatch nothing. An empty value with exit 0 means the branch step is not
+  done: run `/devagent:branch`.
 - The red-team template cannot be resolved (the checker reports this).
 - BLOCKING findings never advance; they are fixed and re-checked in rounds,
   and the step holds only by the holds of docs/fix-recheck-rounds.md.

@@ -58,9 +58,7 @@ PATTERNS = {
     "pending": r"pending_comments_file.*(from state|in state|per-project state|state/<project>\.toml)",
 }
 def clean(s):
-    for allowed in ("file in the project source repo", "not the project source repo"):
-        s = s.replace(allowed, "")
-    return s
+    return s.replace("not the project source repo", "")
 for f in files:
     lines = open(root + "/" + f, encoding="utf-8").read().split("\n")
     for i, line in enumerate(lines):
@@ -115,7 +113,7 @@ EOF
   printf '%s\n' "2. Verify branch step has completed (state" "   file's \`branch\` field is set)" > "$d/wrap.md"
   [ -n "$(_scan "$d" wrap.md)" ]
   printf '%s\n' 'the diff spec `<baseline_sha>..HEAD`' '`<baseline_sha>..<SHA>`, literally' \
-    "= \`baseline_sha..HEAD\` on the issue's branch" 'any tracked file in the project source repo' \
+    "= \`baseline_sha..HEAD\` on the issue's branch" \
     'live in the devdoc, not the project source' 'repo' > "$d/new.md"
   l="$(_scan "$d" new.md)"
   [ -z "$l" ] || { echo "false hit: $l" >&2; return 1; }
@@ -183,20 +181,23 @@ _bad_calls() {
   local r halt
   r="$(_region commands/quality.md '4. **Uncommitted changes' '5. Invoke the `simplify` skill')"
   _in "quality, item 4" "$r" 'redraft.sh" <project> <issue> --tree' "$CALL" \
-    'rev-parse --abbrev-ref HEAD' 'git -C "<dir>" rev-list HEAD "^<baseline_sha>"' \
+    'branch --show-current' 'git -C "<dir>" rev-list HEAD "^<baseline_sha>"' \
     'git -C "<dir>" status --porcelain' 'An empty `branch=` or `baseline_sha=` is a Stop' 'never a zero diff'
   [[ "$r" != *'2>/dev/null'* ]] || { echo "the gate hides git's error" >&2; return 1; }
   [[ "${r%%rev-list HEAD*}" == *'--tree'*'issue-context.sh'* ]] \
     || { echo "the calls must come in order, before rev-list" >&2; return 1; }
   halt="$(_region commands/quality.md '## Halt and ask if' '## Skipping policy')"
-  _in "quality, halt list" "$halt" 'the issue has no recorded branch or baseline, or its tree is on another branch'
+  _in "quality, halt list" "$halt" 'the issue has no recorded branch or baseline, or its tree is on another branch' \
+    'run `/devagent:branch`'
+  _in "quality, item 5" "$(_region commands/quality.md '5. Invoke the `simplify` skill' '6. Read the resolved')" '`<baseline_sha>..HEAD` in `<dir>`'
+  _in "quality, commit" "$(_region commands/quality.md '## Commit your fixes' '## Completion handoff')" "in item 4's \`<dir>\`"
 }
 
 @test "#751 implement and document halt on the call's failure" {
   local r na="A prerequisite whose producing step is absent from the issue's checklist is N/A, not a halt"
   r="$(_region commands/implement.md '2. Verify the branch step' '3. Verify `imPlan.md` has')"
   _in "implement, item 2" "$r" "$CALL" 'A non-zero exit is a Stop' 'with or without a branch row' \
-    'git -C "<tree>" rev-parse --abbrev-ref HEAD' 'UNLESS' "$na"
+    'git -C "<tree>" branch --show-current' 'UNLESS' "$na"
   r="$(_region commands/document.md '2. Verify the issue has a baseline' '3. **Oneshot verify beat')"
   _in "document, item 2" "$r" "$CALL" 'non-zero exit or an empty `baseline_sha=` line is a Stop' 'UNLESS' "$na"
   r="$(_region commands/document.md '## Halt and ask if' '- Stop: imPlan.md lacks')"
@@ -210,16 +211,29 @@ _bad_calls() {
   for f in review redmr preship; do
     r="$(_region "commands/$f.md" '## Halt and ask if' '## Skipping policy')"
     _in "$f, halt list" "$r" 'issue-context.sh <project> <Issue-N>` exits non-zero'
-    [ "$f" = preship ] || _in "$f, halt list" "$r" 'empty' '`baseline_sha=`'
+    [ "$f" = preship ] || _in "$f, halt list" "$r" 'empty' '`baseline_sha=`' 'run `/devagent:branch`'
   done
   r="$(_region commands/review.md '2. Verify mr.md exists' '3. Resolve coding_standards')"
   _in "review, item 2" "$r" "$CALL" '`branch=`' '`baseline_sha=`' '`tree=`'
+  r="$(_region commands/review.md '4a. **The re-check' '5. Save the review output')"
+  _in "review, item 4a" "$r" "item 2's \`tree=\` directory"
+  r="$(_region commands/review.md '6. **Commit applied fixes' '6a. **Re-stamp')"
+  _in "review, item 6" "$r" "in item 2's \`tree=\` directory"
+  r="$(_region commands/redmr.md '7. **Commit applied fixes' '7a. **Re-stamp')"
+  _in "redmr, item 7" "$r" 'in `<tree>`'
+}
+
+@test "#751 preship's zero-diff check takes the call's tree and baseline" {
+  local r
+  r="$(_region commands/preship.md '## Zero-diff (artifact-only) issues' '## Halt and ask if')"
+  _in "preship, zero-diff" "$r" "$CALL" 'zero_diff_classify git <tree> HEAD <baseline_sha>' 'NEVER auto-skip'
+  [[ "${r%%zero_diff_classify*}" == *'issue-context.sh'* ]]
 }
 
 @test "#751 draft reads and clears the issue's own comments" {
   local r
   r="$(_region commands/draft.md '3. **Check for pending review comments' '4. **Resolve the step-2 tier first**')"
-  _in "draft, item 3" "$r" "$CALL" '`pending_comments_file=`'
+  _in "draft, item 3" "$r" "$CALL" '`pending_comments_file=`' 'A non-zero exit is a Stop'
   r="$(_region commands/draft.md '7. Clear' '8. On completion')"
-  _in "draft, item 7" "$r" 'redraft.sh" <project> <issue> --clear-comments' 'after the plan is written'
+  _in "draft, item 7" "$r" 'redraft.sh" <project> <issue> --clear-comments' 'after the plan is written' 'A non-zero exit is a Stop'
 }

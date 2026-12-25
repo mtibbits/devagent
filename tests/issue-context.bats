@@ -164,6 +164,34 @@ _tbl() { _tset "context.Issue-7.$1" "\"$2\""; }
   [ "$(_val baseline_sha)" = "$C1" ]
 }
 
+@test "issue-context: with both missing, the two remedies work in the printed order" {
+  _repo "$SRC"
+  _git "$SRC" branch base
+  _git "$SRC" checkout -q -b fix/7
+  printf 'b\n' >> "$SRC/f"; _git "$SRC" commit -q -am two
+  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/config.toml" project.toy.default_baseline '"base"'
+  _ic toy Issue-7
+  _failed 3
+  [[ "$stderr" == *"].branch in "*"  fix: then bash "* ]] || { echo "$stderr" >&2; return 1; }
+  local fixes="$stderr"
+  _tbl branch fix/7
+  run run_printed "$fixes" 'bash .*rebaseline\.sh .*'
+  [ "$status" -eq 0 ] || { echo "remedy: $output" >&2; return 1; }
+  _ic toy Issue-7
+  _ok
+  [ "$(_val baseline_sha)" = "$C1" ]
+}
+
+@test "issue-context: a held issue is answered, where redraft.sh --tree refuses" {
+  _tbl branch fix/7; _tbl baseline_sha "$SHA7"
+  _question_stuck improve 5
+  run "$PLUGIN_ROOT/scripts/redraft.sh" toy Issue-7 --tree
+  [ "$status" -eq 12 ] || { echo "rc=$status $output" >&2; return 1; }
+  _ic toy Issue-7
+  _ok
+  [ "$(_val baseline_sha)" = "$SHA7" ]
+}
+
 @test "issue-context: the missing-branch remedy names the state file and the tree's branch" {
   _repo "$SRC"
   _git "$SRC" checkout -q -b fix/7

@@ -72,7 +72,7 @@ before you ask, stop on a Stop entry, or act on an answer.
    exit is a Stop. An empty `branch=` or `baseline_sha=` is a Stop. Then:
 
    ```bash
-   git -C "<dir>" rev-parse --abbrev-ref HEAD
+   git -C "<dir>" branch --show-current
    git -C "<dir>" rev-list HEAD "^<baseline_sha>"
    git -C "<dir>" status --porcelain
    ```
@@ -92,7 +92,8 @@ before you ask, stop on a Stop entry, or act on an answer.
    ```
 
    Otherwise, continue to the simplify pass.
-5. Invoke the `simplify` skill on the changed diff. Put this reporting
+5. Invoke the `simplify` skill on the changed diff, `<baseline_sha>..HEAD` in
+   `<dir>`, and name both in its arguments. Put this reporting
    rule in its arguments, for every reviewer it dispatches: "Return at most
    8 findings, one line each: file:line, the problem, the fix. Quote no
    code." Each reviewer's reply lands in this session and is re-read on every
@@ -202,7 +203,8 @@ added; else run items 5 to 7 again.
   operator-questions.md says.
 - Stop: the issue has no recorded branch or baseline, or its tree is on another
   branch (item 4): do what the `fix:` lines of the call say, or check the
-  issue's branch out in that tree. Stop as operator-questions.md says.
+  issue's branch out in that tree. An empty value with exit 0 means the branch
+  step is not done: run `/devagent:branch`. Stop as operator-questions.md says.
 - Ask: simplify reports a change that reaches a file outside the diff ("A
   change outside the diff").
 
@@ -218,7 +220,8 @@ it `[-]` and log the note.
 
 ## Commit your fixes
 
-If this step changed any tracked file or created one, commit the fixes by path:
+If this step changed any tracked file or created one, commit the fixes by path,
+in item 4's `<dir>`:
 `git add -- <new files>` for the files a fix created, then
 `git commit -s -- <paths>` with every path the fixes touched; never `git add -A`
 and never a commit without paths, which would sweep in a file the operator had
