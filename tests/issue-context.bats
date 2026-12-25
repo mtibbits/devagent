@@ -188,7 +188,7 @@ _tbl() { _tset "context.Issue-7.$1" "\"$2\""; }
   _git "$SRC" branch base
   _git "$SRC" checkout -q -b fix/7
   printf 'b\n' >> "$SRC/f"; _git "$SRC" commit -q -am two
-  sed -i '/^devdoc_dir/a default_baseline = "base"' "$DA_HOME/config.toml"
+  python3 "$PLUGIN_ROOT/scripts/lib/_toml.py" set "$DA_HOME/config.toml" project.toy.default_baseline '"base"'
   _tset branch '"fix/7"'
   _ic toy Issue-7
   _failed 3
