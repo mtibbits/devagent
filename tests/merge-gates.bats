@@ -172,7 +172,7 @@ _reason_is() {
 }
 
 @test "#911 read: more than five unreadable lines, and a long one, are cut" {
-    local a119 i
+    local a119
     a119="$(printf 'a%.0s' {1..119})"
     # Byte 120 is the first of a two-byte character, which goes with its second byte.
     _body '## Merge gates' "${a119}é tail" 2 3 4 5 6 7
