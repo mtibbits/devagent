@@ -25,8 +25,9 @@
 # record itself (answer_acted --capture, the library's one write to a record
 # that is done).
 #
-# #1279: hooks/lib/rehydrate.sh re-spells where.sh's question readers; change both
-# together (tests/session-rehydrate-equiv.bats compares them).
+# #1290: the list and the report (`_question_list_into`, `_question_report_into`) are
+# called by the functions here and by the SessionStart renderer, hooks/lib/rehydrate.sh,
+# which passes a loader of its own: one reader for both.
 #
 # Sourced only. Sourcing prints nothing and sets no shell option. Every
 # function returns a status and never exits. Requires paths.sh, io.sh and

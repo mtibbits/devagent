@@ -63,7 +63,7 @@
 # real-symlink tests in commit-guard.bats and evidence-stamp.bats skip. Those
 # paths have no Windows coverage from this job.
 #
-# Shards (#1197): 3 jobs, split by `gitbash-tagged.sh shard`: each file weighs its
+# Shards (#1197): 4 jobs, split by `gitbash-tagged.sh shard`: each file weighs its
 #   row in scripts/ci/gitbash-times.txt (a file with no row weighs 60s and its
 #   shard's log names it), files are taken largest first, each onto the
 #   least-loaded shard. The table's header holds its refresh recipe. A single
@@ -100,6 +100,9 @@
 #   (45347081966); scaled to the slowest runner seen (1.64x) the slowest shard is
 #   18.5 min (#1188). The run of the commit that wrote this line is not counted.
 #
+# Four shards since #1290: with three, the slowest shard took 28m03s of its 30 minutes in
+#   master's run 51814431244 (1212d90), and #1290 tags one more file.
+#
 # For #987 (the user-path job): a sibling job copies these steps verbatim:
 # Confirm Git Bash, the workflow env (LC_ALL/LANG), Install bats 1.14.0, Ensure
 # python3, Tool versions and locale. They exist once today (one matrix job runs
@@ -131,7 +134,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - name: Confirm Git Bash
         run: |
@@ -218,4 +221,4 @@ jobs:
         run: |
           gh --version
           jq --version
-          scripts/ci/gitbash-tagged.sh gate 3 30 2100 1800
+          scripts/ci/gitbash-tagged.sh gate 4 30 2100 1800
