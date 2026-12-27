@@ -408,3 +408,59 @@ _spec52() { awk '/^### 5\.2 /{on=1} /^### 5\.3 /{on=0} on' "$SPEC" | tr -s '[:sp
   ! grep -qF 'only `redraft.sh` writes one' <<< "$s" || false
   grep -qF 'step names `grant`, `round`, `redraft` and `wave` ("Reserved step names")' <<< "$s"
 }
+
+# ---- #1355: the partial-read stop, and who passes the lint's --adopted.
+
+# _between <from> <to>: improve.md's lines from the one that starts with <from>
+# up to the next that starts with <to>, flattened.
+_between() {
+  awk -v a="$1" -v b="$2" 'index($0, a) == 1 {on = 1; print; next} on && index($0, b) == 1 {exit} on' "$IMP" | _flat
+}
+
+# _stop_order <text>: the entry retires the report before it writes the STUCK,
+# and records nothing.
+_stop_order() {
+  local t="$1" before
+  _in 'the partial-read stop' "$t" 'register=partial' '--retire improve' 'checklist-stuck.sh" --unattended-only --name improve' \
+    'record nothing' 'never follow `CHAIN:`' || return 1
+  before="${t%%--retire improve*}"
+  [[ "$before" != *checklist-stuck.sh* ]] || { echo 'checklist-stuck.sh comes before --retire improve' >&2; return 1; }
+}
+
+@test "#1355 improve.md sends register=partial to the stop before 7 and 8" {
+  local four six stop
+  four="$(_between '4. **Resume from disk**' '5. **')"
+  _in 'step 4' "$four" '`register=partial`' 'the partial-read stop' 'otherwise go to 7'
+  six="$(_between '6. **Adopt.**' '7. **')"
+  _in 'step 6' "$six" '`register=partial`' 'the partial-read stop' 'never to 7'
+  stop="$(_between '- Stop: the lint printed `register=partial`' '## ')"
+  _in 'the stop' "$stop" 'Do this before 7 and 8' 'a new first run' 'When `--retire` exits non-zero'
+  _stop_order "$stop"
+  # Control: with its two commands swapped, the same check fails.
+  local swapped
+  swapped="$(sed -e 's/--retire improve/@@/g' -e 's/checklist-stuck\.sh" --unattended-only --name improve/--retire improve/g' \
+    -e 's/@@/checklist-stuck.sh" --unattended-only --name improve/g' <<< "$stop")"
+  [ "$swapped" != "$stop" ]
+  run _stop_order "$swapped"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'comes before --retire improve'* ]]
+}
+
+@test "#1355 only the resume, the at-once answer and the cap question pass --adopted" {
+  local six cmd
+  six="$(_between '6. **Adopt.**' '7. **')"
+  # Step 6's subject is its command alone: its prose may name the flag.
+  cmd="$(grep -oE '`dispatch-lint\.sh <candidate>[^`]*`' <<< "$six")"
+  [ -n "$cmd" ]
+  run grep -c -- '--adopted' <<< "$cmd"
+  [ "$output" = 0 ]
+  _in 'step 6' "$six" 'never passes `--adopted`'
+  _in 'step 4' "$(_between '4. **Resume from disk**' '5. **')" '`--adopted`'
+  _in 'the at-once answer' "$(_between '- An at-once answer' '- A text answer')" '`--adopted`'
+  _in 'the cap question' "$(_between '**The cap and no-change question**' '**The at-once question**')" '`--adopted`'
+}
+
+@test "#1355 improve.md: a resumed report that says in prose that the register was unresolvable still halts" {
+  _in 'the halts' "$(_section "$IMP" '## Halt and ask if' | _flat)" \
+    'in a resumed report with no register line, a register that could not be resolved'
+}

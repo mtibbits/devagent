@@ -52,8 +52,9 @@ from step 8 on it is the `run=` that `record` printed.
      (clean). No dispatch.
    - `analysis/*-improve-run<next_run>.md` exists (never a `.candidate.md`; a
      legacy `-improve-r<N>.md` is not one): an adopted report never recorded
-     (an at-once hold, or an interrupted run). No dispatch: lint it as in 6,
-     then go to 7.
+     (an at-once hold, or an interrupted run). No dispatch: lint it as in 6
+     with `--adopted` added; `register=partial` goes to the partial-read stop
+     (## Halt and ask if), otherwise go to 7.
    - `kind` is `recheck` and no triage section cites run `<run>`'s report (a
      stop between record and triage): go to 9, reading the outcome from that
      run's round line and `status` (`; unchanged`: no change; `rounds` not below
@@ -73,7 +74,10 @@ from step 8 on it is the `run=` that `record` printed.
    `dispatch-lint.sh <candidate> <subagent|inline> --class improve --kind <kind>`,
    plus `--prev <previous report>` for a re-check. Then
    `redraft.sh <project> <issue> --adopt <candidate> <next_run> pass` on lint
-   exit 0 (it prints `bugs=<B>`), or `reject` on exit 1. Lint exit 2 is a stop:
+   exit 0 (it prints `bugs=<B>`, plus `register=partial` when the report says that
+   the register was not read whole), or `reject` on exit 1. After the adoption
+   `register=partial` goes to the partial-read stop (## Halt and ask if), never to 7.
+   A first adoption never passes `--adopted`. Lint exit 2 is a stop:
    show stderr; no archive, no re-dispatch, no `[!]`. A reject follows rung 6,
    its nudge naming the rule the lint rejected; an inline report is rewritten
    once against that rule, and a second reject marks `[!]`. A reject, a crash
@@ -136,7 +140,7 @@ Hold with `hold.sh <project> <issue> --step improve` as the reference says.
 when every open finding is local, on `b` when one overturns the approach). The
 lead is `The fixes for the previous round made no change.` after exit 4 and
 `Improve has used its allowed rounds.` after exit 3. "Bugs per run" comes from
-each run's report through the lint's `bugs=`, not from round-line notes;
+each run's report through the lint's `bugs=`, with `--adopted`, not from round-line notes;
 "Still open" lists the bugs the hold-time rewrite did not address. `## Evidence`
 lists every run's report, one path per line, run 1 to run `<R>`, each under its
 own date (the F8 glob `analysis/*-improve-run<run>.md` finds it).
@@ -198,7 +202,8 @@ logged after the action succeeds, so a repeated start redoes nothing:
   log the entry, stop. A start that finds improve `[!]` with that STUCK and no
   entry logs the entry and stops, with no second `checklist-stuck.sh`.
 - An at-once answer (an adopted report of `next_run` is on disk): `a` logs the
-  entry ending `resolved <K>`, K the held findings the answer resolves, and
+  entry ending `resolved <K>`, K the held findings the answer resolves, lints
+  the adopted report again as in 6 with `--adopted` for 8's `bugs=`, and
   continues at 8, recording before the answer's plan edits; `b` is `d`.
 - A text answer is followed as written and grants nothing.
 
@@ -233,17 +238,34 @@ verbatim, substituting this step's per-step deltas:
 - **`<TEMPLATE-RES>`** (rung-3 self-resolution) — the checker resolves the
   pothole register itself via `template.sh --project <project> show potholes`
   (#286: self-resolution is what makes the tripwire un-droppable; #611: the
-  output is the union of seed + workflow + project layers).
+  output is the union of seed + workflow + project layers). It reads all of it
+  and writes the register line (`agents/plan-improver.md` rule 2); so does an
+  inline run.
 - **`<CLASS>`** (rung-6 dispatch-lint class) — `--class improve --kind <kind>`
-  (and `--prev` for a re-check), in the context the report ran in: improve's
+  (and `--prev` for a re-check; `--adopted` only for a report adopted earlier), in the context the report ran in: improve's
   inline reports are linted too (step 6).
 - **`<REJECT-SLUG>`** (rung-6 rejected-artifact slug) — `improve`.
 
 ## Halt and ask if
 
 - Plan lacks `## Scope evaluation` (run scope first).
-- The checker reports a halt condition (unresolvable register, unlocatable
-  source) — resolve it with the operator, then re-dispatch or run inline.
+- The checker reports a halt condition (unlocatable source, or, in a resumed
+  report with no register line, a register that could not be resolved) —
+  resolve it with the operator, then re-dispatch or run inline.
+- Stop: the lint printed `register=partial` for a report just adopted (step 6)
+  or resumed (step 4): the pothole register was not read whole. Do this before
+  7 and 8: record nothing, triage nothing, mark nothing, and never follow
+  `CHAIN:`. First run `redraft.sh <project> <issue> --retire improve`, so that
+  the next start dispatches a new first run and never a re-check. Then print
+  the report's reason and the path that call printed, run this line (no
+  backtick, `$`, `"` or `\` in the reason), and stop:
+
+      bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-stuck.sh" --unattended-only --name improve "$ISSUE_DIR" "the pothole register was not read whole (<reason>): clear the cause, see <retired path>; then /devagent:unstuck <project>"
+
+  When `--retire` exits non-zero, run the same line with its stderr as the
+  reason, in place of the retired path, and stop: the report stays adopted
+  and the next start halts here again. A trust or quarantine code, or
+  `operator-question`, is only relayed.
 
 ## Skipping policy
 
