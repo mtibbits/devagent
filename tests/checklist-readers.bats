@@ -646,3 +646,29 @@ E
   done
 }
 
+# ---- the renderer -------------------------------------------------------------------
+
+@test "readers: the renderer holds no reader of its own" {
+  local src="$REPO/hooks/lib/rehydrate.sh" i pat own fn
+  local -a pats=('_checklist_line_re' '- \\\[' '## Revision' '## How to answer' 'QUESTION_ANSWER_RE' '(^|[^A-Za-z ])(Kind|Step|Reason|Blocking):')
+  local -a planted=('[[ $l =~ $_checklist_line_re ]]' "re='^- \\[.\\] '" "[[ \$l == '## Revision '* ]]" '[[ $l != "## How to answer" ]]'
+    '[[ $l =~ $QUESTION_ANSWER_RE ]]' '[[ $l == "Kind:"* ]]')
+  grep -vE '^[[:space:]]*#' "$src" > "$T/code"
+  [ "$(wc -l < "$T/code")" -gt 100 ]
+  [ "${#pats[@]}" -eq 6 ] && [ "${#planted[@]}" -eq 6 ]
+  for i in "${!pats[@]}"; do
+    pat="${pats[$i]}"
+    printf '%s\n' "${planted[$i]}" | grep -qE -- "$pat" || { echo "pattern does not match its planted line: $pat"; false; }
+    ! grep -nE -- "$pat" "$T/code" || { echo "the renderer spells a reader: $pat"; false; }
+  done
+  # every library function it calls exists, and it calls them
+  own="$(grep -oE '^_?[a-z_]+\(\)' "$T/code" | tr -d '()')"
+  grep -oE '(^|[^A-Za-z0-9_])_?(lines|checklist|stuck|question)_[a-z_]+' "$T/code" | sed 's/^[^a-z_]//' | sort -u \
+    | grep -vxF -- "$own" > "$T/calls"
+  [ "$(wc -l < "$T/calls")" -ge 8 ] || { cat "$T/calls"; false; }
+  while IFS= read -r fn; do
+    # shellcheck disable=SC2016
+    bash -c '. "$1/scripts/lib/checklist.sh"; . "$1/scripts/lib/question-actions.sh"; declare -F "$2"' _ "$REPO" "$fn" > /dev/null \
+      || { echo "not a library function: $fn"; false; }
+  done < "$T/calls"
+}

@@ -82,7 +82,9 @@ case "${OSTYPE:-}" in cygwin*|msys*) _LINES_TEXT_MODE=1 ;; *) _LINES_TEXT_MODE=0
 # _lines_load <file> <array>: every line of <file>, with no LF. _LN_OPEN is 1 when the
 # last line has none and the text view must know it (text mode only), else 0. Returns
 # 1, with an empty array and nothing printed, when the file cannot be read. A
-# directory reads as empty, as gawk has it.
+# directory reads as empty, as gawk has it. (Copy lines with `x=("${y[@]}")` on its own,
+# never as an argument of `local -a` or `declare -a`: there Git Bash's bash drops each
+# element's trailing CR.)
 _lines_load() {
   local -n _ln_dst="$2"
   _ln_dst=()

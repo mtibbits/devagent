@@ -14,429 +14,88 @@
 #           records in order): the caller prints nothing
 #
 # Processes: the one $(python3 … where-read …); no other external program, no other
-# $( … ), no pipe, no here-string. It sources <root>/scripts/lib/checklist.sh and
-# question-actions.sh for _checklist_line_re, QUESTION_ANSWER_RE, _question_scan and
-# question_present (builtins only) and calls no other library function.
+# $( … ), no pipe, no here-string.
 #
-# TWINS: each _rh_ setter below re-spells a where.sh reader. Change both together;
-# tests/session-rehydrate-equiv.bats compares them at run time.
-#   _rh_load               (the read guard: regular, readable, NUL-free, LF-ended,
-#                          and `while IFS= read -r` agrees with `mapfile -t`)
-#   _rh_active_start       _checklist_active_into / _checklist_active_start (checklist.sh)
-#   _rh_scope_start        _checklist_scope_into <file> <n> num (checklist.sh)
-#   _rh_current_step       checklist_current_step (checklist.sh)
-#   _rh_step_field         checklist_step_state + checklist_step_name (checklist.sh)
-#   _rh_next_actionable    checklist_next_actionable (checklist.sh)
-#   _rh_find_bang          checklist_find_glyph_line <file> '!' (checklist.sh)
-#   _rh_stall (inline in   checklist_sentinel_stall (checklist.sh)
-#    _rh_report_active)
-#   _rh_describe_row       checklist_describe_row (checklist.sh)
-#   _rh_header             stuck_header_value, question_reason, question_step_row,
-#                          question_step (checklist.sh, question-actions.sh)
-#   (Kind in _rh_stall, _rh_question_list, _rh_next_stops)  stuck_kind (checklist.sh)
-#   _rh_answer_line        question_answer_line, question_number (question-actions.sh)
-#   _rh_question_list      question_list (question-actions.sh)
-#   _rh_question_report    question_report, question_finish_line (question-actions.sh)
-#   _rh_mark               checklist_active_step_state_by_name +
-#                          _checklist_state_by_name_after (checklist.sh)
-#   _rh_next_stops         where.sh _next_stops + question_unfinished_record
-#   _rh_report_questions   where.sh _report_questions
-#   _rh_report_stall       where.sh _report_stall
-#   _rh_report_parked      where.sh _report_parked + question_report_parked
-#   _rh_devdoc             project_devdoc_dir + config_get_project_field's
-#                          expand_tilde (config.sh, paths.sh)
-#   rehydrate_render,      where.sh main, with
-#   _rh_report_active      config_require_project/config_is_project
-#                          (config.sh), active_resolve_issue (active.sh), state_get,
-#                          state_list_parked (state.sh), issue_context_dir (active.sh)
-#                          and issue_dir_for (config.sh) answered by where-read
+# The readers are the library's (#1290): it sources <root>/scripts/lib/checklist.sh and
+# question-actions.sh and calls the cores where.sh's functions print from, on lines
+# _rh_load read, so each file is opened once per render. Only where.sh's layout and
+# the devdoc_dir expansion (project_devdoc_dir, expand_tilde) are repeated here: change
+# those with where.sh. tests/session-rehydrate-equiv.bats compares the two at run time.
 #
 # DEFER (rc 1), the full list: D1 DEVAGENT_TEST_DEVDOC set. D2 DEVAGENT_ACTIVE_ISSUE
 # holds a character outside [A-Za-z0-9_-]. D3 where-read rc 4, or another project
 # echoed. D4 devdoc_dir needed but absent, empty or ~user. D5 an active issue with
 # no issue dir, or checklist.md not a regular file. D6 a file _rh_load refuses (the
 # active checklist, a STUCK, a question record, a parked checklist read for a held:
-# mark). D7 a `questions` entry that is not a readable, searchable directory; a STUCK
-# that exists or dangles and is not a regular file; a question entry that is not a
-# regular file or whose name holds TAB or LF. D9 a step number of 10 or more digits
-# (mawk prints 2^31 and up as 2.14748e+09; gawk is exact to 2^53, but which awk
-# where.sh gets is the host's). D10 a checklist line starting `- [` with a byte
-# >= 0x80. D8 where.sh's exit sites (B9): config_require_project (D3), :103 and
-# :105 (D5), :110 (no step rows), :120 and :121 (the current row's state or name not
-# found), :140 (the next row's name not found), _report_stall's sed (an unreadable
-# STUCK, D6). Errexit is off where
-# where.sh calls _next_stops (under `if !`), question_report_parked (under `||`) and
+# mark): not readable, no LF at its end, a NUL, or, in a UTF-8 locale, a line that
+# ends inside a UTF-8 character (a bash whose `read` takes the LF for the rest of it).
+# D7 a `questions` entry that is not a readable, searchable directory; a STUCK that
+# exists or dangles and is not a regular file; a questions/*.md entry that is not a
+# readable regular file or whose name holds TAB or LF. D8 where.sh's exit sites (B9):
+# config_require_project (D3), no issue dir or checklist.md (D5), no step rows, the
+# current row's state or name not found, the next row's name not found, _report_stall's
+# sed (an unreadable STUCK, D6). Errexit is off where where.sh calls
+# _next_stops (under `if !`), question_report_parked (under `||`) and
 # checklist_describe_row (an argument's $( … )): no exit there.
-# Also a missing borrowed name or bash < 4 (B4).
-
-# Row patterns, TAB spelled $'\t' in the bracket (the awk readers' [ \t]).
-_RH_RE_ROW=$'^- \\[.\\][ \t]+([0-9]+)\\.'     # find_glyph_line, scope_into num
-_RH_RE_SPROW='^- \[.\] +([0-9]+)\.'           # next_actionable: spaces only
-_RH_RE_LONG='^- \[.\][[:space:]]+[0-9]{10}'   # D9 guard (any separator either reader takes)
-
-# Git Bash's awk and sed (OSTYPE cygwin or msys) read in text mode: each drops the
-# one CR before each LF; Linux and macOS keep it (measured 2026-12-09: sed turns
-# `c\r\r\n` into `  c\r\n`; `printf 'ab\r\r\n' | awk '{print length}'` prints 3).
-# The twins of awk and sed readers drop that CR too when this is 1; an awk reader's
-# own `sub(/\r$/, "")` is then a second strip.
-# (Measured on Git Bash only; Cygwin is assumed to read the same way, unverified.)
-case ${OSTYPE:-} in cygwin*|msys*) _RH_TEXT_MODE=1 ;; *) _RH_TEXT_MODE=0 ;; esac
+# Also a missing borrowed name or bash < 4.4 (B4). D9 and D10, a long step number and
+# a non-ASCII glyph, deferred while there were two readers to disagree on them.
 
 _rh_line() { RH_OUT+="$1"$'\n'; }
 
-# _rh_load <path> <array>: the file's lines in <array>; 1 = defer (D6).
+# _rh_load <file>: the library's loader (_lines_loader's contract: _LN_RAW, _LN_TEXT)
+# over one open of <file>; 2 = defer (D6). The lines stay under the file's path for the
+# rest of the render, so a second request opens nothing.
 _rh_load() {
-  local _f="$1" _x _l _i=0 _ref="$2[@]"
-  [[ -f $_f && -r $_f ]] || return 1
-  if IFS= read -r -d '' _x < "$_f"; then return 1; fi   # rc 0: a NUL ended the read
-  [[ -z $_x || $_x == *$'\n' ]] || return 1
-  mapfile -t "$2" < "$_f" || return 1
-  # Declare, then assign: Git Bash's (Cygwin) bash drops each element's trailing CR
-  # from a compound assignment given as a `local -a`/`declare -a` argument.
-  local -a _m
-  _m=("${!_ref}")
-  while IFS= read -r _l; do
-    (( _i < ${#_m[@]} )) || return 1
-    [[ $_l == "${_m[_i]}" ]] || return 1
-    _i=$((_i + 1))
-  done < "$_f"
-  (( _i == ${#_m[@]} ))
-}
-
-# _rh_rows_ok <array>: 1 (defer) on a `- [` line with a byte >= 0x80 (D10) or a
-# step number of 10+ digits (D9).
-_rh_rows_ok() {
-  local LC_ALL=C _ref="$1[@]" _l
-  for _l in "${!_ref}"; do
-    [[ $_l == '- ['* ]] || continue
-    [[ $_l != *[$'\x80'-$'\xff']* ]] || return 1
-    [[ ! $_l =~ $_RH_RE_LONG ]] || return 1
+  local _f="$1" _i _l _wide=0 _x=$'\xc3\xa9'
+  for _i in "${!_RH_PATHS[@]}"; do
+    [[ ${_RH_PATHS[_i]} == "$_f" ]] || continue
+    _rh_names "$_i"
+    return 0
   done
-  return 0
-}
-
-# _rh_active_start <array>: _RH_ACT = the last `## Revision ` line, else 0.
-_rh_active_start() {
-  local _ref="$1[@]" _l _n=0
-  _RH_ACT=0
-  for _l in "${!_ref}"; do
-    _n=$((_n + 1))
-    [[ $_l != '## Revision '* ]] || _RH_ACT=$_n
+  (( ${#_x} != 1 )) || _wide=1
+  local LC_ALL=C
+  [[ -f $_f && -r $_f ]] || return 2
+  _i=${#_RH_PATHS[@]}
+  mapfile "_RH_R$_i" 2>/dev/null < "$_f" || return 2
+  local -n _a="_RH_R$_i"
+  for _l in "${_a[@]}"; do
+    [[ $_l == *$'\n' ]] || return 2      # no final LF, or a NUL cut the line
+    (( _wide )) || continue
+    case $_l in
+      *[$'\xc2'-$'\xf4']$'\n' | *[$'\xe0'-$'\xf4'][$'\x80'-$'\xbf']$'\n' \
+        | *[$'\xf0'-$'\xf4'][$'\x80'-$'\xbf'][$'\x80'-$'\xbf']$'\n') return 2 ;;
+    esac
   done
-  return 0
+  _a=("${_a[@]%$'\n'}")
+  (( ! _LINES_TEXT_MODE )) || _lines_text_into "_RH_R$_i" "_RH_T$_i"
+  _RH_PATHS[_i]=$_f
+  _rh_names "$_i"
+}
+_rh_names() {
+  _LN_RAW=_RH_R$1 _LN_TEXT=_RH_R$1
+  (( ! _LINES_TEXT_MODE )) || _LN_TEXT=_RH_T$1
 }
 
-# The readers below take the active checklist from _RH_C and its _RH_ACT.
-
-# _rh_scope_start <n>: _RH_START = _RH_ACT when a row after it numbers <n> (string
-# equality), else 0.
-_rh_scope_start() {
-  local _t="$1" _i _n=${#_RH_C[@]}
-  _RH_START=0
-  (( _RH_ACT > 0 )) || return 0
-  for ((_i = _RH_ACT; _i < _n; _i++)); do
-    if [[ ${_RH_C[_i]} =~ $_RH_RE_ROW ]] && [[ ${BASH_REMATCH[1]} == "$_t" ]]; then
-      _RH_START=$_RH_ACT
-      return 0
-    fi
-  done
-  return 0
-}
-
-# _rh_current_step: _RH_CUR = the first row after _RH_ACT not x/-, or `done`;
-# 1 = no rows (where.sh :110).
-_rh_current_step() {
-  local _i _n=${#_RH_C[@]} _found=0
-  for ((_i = _RH_ACT; _i < _n; _i++)); do
-    if [[ ${_RH_C[_i]} =~ $_checklist_line_re ]]; then
-      if [[ ${BASH_REMATCH[1]} != x && ${BASH_REMATCH[1]} != - ]]; then
-        _RH_CUR=${BASH_REMATCH[2]}
-        return 0
-      fi
-      _found=1
-    fi
-  done
-  (( _found )) || return 1
-  _RH_CUR="done"
-}
-
-# _rh_step_field <n>: _RH_FSTATE, _RH_FNAME of step <n>'s row; 1 = not found
-# (where.sh exits).
+# _rh_step_field <n>: _CL_GLYPH and _CL_NAME of step <n>'s row in the active checklist
+# (_RH_CK); 1 = not found (where.sh exits).
 _rh_step_field() {
-  local _t="$1" _i _n=${#_RH_C[@]}
-  _rh_scope_start "$_t"
-  for ((_i = _RH_START; _i < _n; _i++)); do
-    if [[ ${_RH_C[_i]} =~ $_checklist_line_re ]] && [[ ${BASH_REMATCH[2]} == "$_t" ]]; then
-      _RH_FSTATE=${BASH_REMATCH[1]} _RH_FNAME=${BASH_REMATCH[3]}
-      return 0
-    fi
-  done
-  return 1
+  _checklist_scope_in "$_RH_CK" "$1" num
+  _checklist_find_in "$_RH_CK" "$_CL_START" num "$1"
 }
 
-# _rh_next_actionable <after>: _RH_NEXT = the first ` `/`~` row after the <after>
-# row (file order, numeric compare), as a number; empty when none.
-_rh_next_actionable() {
-  local _after=$((10#$1)) _i _n=${#_RH_C[@]} _l _v _seen=0
-  _RH_NEXT=''
-  for ((_i = _RH_ACT; _i < _n; _i++)); do
-    _l=${_RH_C[_i]}
-    [[ $_l =~ $_RH_RE_SPROW ]] || continue
-    _v=$((10#${BASH_REMATCH[1]}))
-    if (( _after > 0 && ! _seen )); then
-      (( _v != _after )) || _seen=1
-      continue
-    fi
-    if [[ ${_l:3:1} == ' ' || ${_l:3:1} == '~' ]]; then
-      _RH_NEXT=$_v
-      return 0
-    fi
-  done
-  return 0
-}
-
-# _rh_find_bang: _RH_BANG = `<line>:<n>` of the first [!] row after the last
-# heading, else of the first [!] row; empty when none.
-_rh_find_bang() {
-  local _i _n=${#_RH_C[@]} _l _v _first=''
-  _RH_BANG=''
-  for ((_i = 0; _i < _n; _i++)); do
-    _l=${_RH_C[_i]}
-    [[ $_l =~ $_RH_RE_ROW ]] || continue
-    [[ ${_l:3:1} == '!' ]] || continue
-    _v="$((_i + 1)):$((10#${BASH_REMATCH[1]}))"
-    [[ -n $_first ]] || _first=$_v
-    if (( _i + 1 > _RH_ACT )); then
-      _RH_BANG=$_v
-      return 0
-    fi
-  done
-  _RH_BANG=$_first
-}
-
-# _rh_describe_row <line>: _RH_ROW, checklist_describe_row's text; empty when the
-# line is not a step row.
-_rh_describe_row() {
-  local _t="$1" _c _name _num _l _h _n=0 _own='' _ownnr='' _act='' _actnr='' _in _lab
-  _RH_ROW=''
-  _c=${_RH_C[_t - 1]}
-  [[ $_c =~ $_checklist_line_re ]] || return 0
-  _name=${BASH_REMATCH[3]}
-  _num=$((10#${BASH_REMATCH[2]}))
-  for _l in "${_RH_C[@]}"; do
-    _n=$((_n + 1))
-    (( ! _RH_TEXT_MODE )) || _l=${_l%$'\r'}
-    _l=${_l%$'\r'}
-    [[ $_l == '## Revision '* ]] || continue
-    _h=${_l#'## '}
-    while [[ $_h == *[$' \t'] ]]; do _h=${_h%?}; done
-    if (( _n <= _t )); then _own=$_h _ownnr=$_n; fi
-    _act=$_h _actnr=$_n
-  done
-  if [[ $_ownnr == "$_actnr" ]]; then _in=1; else _in=0; fi
-  # The "<in_active>\t<own>\t<active>" record and its split, as where.sh reads it.
-  _lab=$_in$'\t'$_own$'\t'$_act
-  _in=${_lab%%$'\t'*}
-  _lab=${_lab#*$'\t'}
-  _own=${_lab%%$'\t'*}
-  _act=${_lab#*$'\t'}
-  if [[ -z $_act ]]; then
-    _RH_ROW="step $_num ($_name) at line $_t"
-  elif [[ -z $_own ]]; then
-    _RH_ROW="step $_num ($_name) at line $_t, above the first revision heading (the active block is $_act)"
-  elif (( _in )); then
-    _RH_ROW="step $_num ($_name) at line $_t, $_own (the active block)"
-  else
-    _RH_ROW="step $_num ($_name) at line $_t, $_own (an older block; the active block is $_act)"
-  fi
-}
-
-# _rh_header <array> <Key>: _RH_HV = the first non-empty `<Key>:` value before the
-# first blank (spaces/TABs only) or `## ` line, one trailing CR (two under
-# _RH_TEXT_MODE) and the surrounding spaces/TABs stripped; empty when none.
-_rh_header() {
-  local _ref="$1[@]" _k="$2:" _l _v
-  _RH_HV=''
-  for _l in "${!_ref}"; do
-    (( ! _RH_TEXT_MODE )) || _l=${_l%$'\r'}
-    _l=${_l%$'\r'}
-    [[ $_l == *[!$' \t']* ]] || return 0
-    [[ $_l != '## '* ]] || return 0
-    [[ $_l == "$_k"* ]] || continue
-    _v=${_l#"$_k"}
-    _v=${_v#"${_v%%[!$' \t']*}"}
-    _v=${_v%"${_v##*[!$' \t']}"}
-    if [[ -n $_v ]]; then
-      _RH_HV=$_v
-      return 0
-    fi
-  done
-  return 0
-}
-
-# _rh_answer_line <array>: _RH_ANS = the first QUESTION_ANSWER_RE line after
-# `## How to answer` (one trailing CR stripped), _RH_ANSNN its number; 1 = none.
-_rh_answer_line() {
-  local LC_ALL=C _ref="$1[@]" _l _on=0
-  _RH_ANS='' _RH_ANSNN=''
-  for _l in "${!_ref}"; do
-    _l=${_l%$'\r'}
-    if (( ! _on )); then
-      [[ $_l != "## How to answer" ]] || _on=1
-      continue
-    fi
-    if [[ $_l =~ $QUESTION_ANSWER_RE ]]; then
-      _RH_ANS=$_l _RH_ANSNN=${BASH_REMATCH[1]}
-      return 0
-    fi
-  done
-  return 1
-}
-
-# _rh_question_list <dir>: _RH_QROWS, question_list's lines
-# (<state>\t<NN>\t<step>\t<kind>\t<path>); _RH_S holds <dir>'s STUCK when listed.
-# 1 = defer (D6, D7, or a list where.sh cannot make). The last directory listed
-# (_RH_QDIR) is not listed again: the active issue's is wanted twice.
-_rh_question_list() {
-  local _d="$1" _f _name _nn _snn='' _st _step _kind _key _i _j _word='^[^[:space:]]+$'
-  local -a _files=() _nums=() _names=() _keys=()
-  [[ $_d != "$_RH_QDIR" ]] || return 0
-  _RH_QDIR='' _RH_QROWS=()
-  [[ -d $_d ]] || return 1
-  if [[ -e $_d/questions || -L $_d/questions ]]; then
-    [[ -d $_d/questions && -r $_d/questions && -x $_d/questions ]] || return 1
-  fi
+# _rh_question_report <project> <issue> <dir>: _QR_OUT, question_report's lines indented
+# by two; 1 = defer (D6, D7: the list itself refuses a `questions` it cannot read).
+_rh_question_report() {
+  local _d="$3" _f
   if [[ -e $_d/STUCK || -L $_d/STUCK ]]; then
-    [[ -f $_d/STUCK ]] || return 1
-    _rh_load "$_d/STUCK" _RH_S || return 1
-    _rh_header _RH_S Kind
-    if [[ ${_RH_HV:-stuck} == question ]]; then
-      if _rh_answer_line _RH_S; then _snn=$_RH_ANSNN; fi
-      _files+=("$_d/STUCK") _nums+=("${_snn:--}") _names+=("")
-    fi
+    [[ -f $_d/STUCK && -r $_d/STUCK ]] || return 1
   fi
   for _f in "$_d/questions"/*.md; do
     [[ -e $_f || -L $_f ]] || continue
-    _name=${_f##*/} _nn=${_name%%-*}
-    [[ $_nn =~ ^[0-9]{2,4}$ && $_name == "$_nn-"*.md ]] || continue
-    case $_name in *$'\t'*|*$'\n'*) return 1 ;; esac
-    [[ -f $_f ]] || return 1
-    _name=${_name#"$_nn-"}
-    _files+=("$_f") _nums+=("$_nn") _names+=("${_name%.md}")
+    [[ -f $_f && -r $_f ]] || return 1
+    case ${_f##*/} in *$'\t'*|*$'\n'*) return 1 ;; esac
   done
-  for _i in "${!_files[@]}"; do
-    _f=${_files[_i]} _nn=${_nums[_i]}
-    if _question_scan "$_f"; then _st=$_QS_STATE; else _st=unfinished; fi
-    if [[ $_f != "$_d/STUCK" && $_st == open && -n $_snn ]] && (( 10#$_nn == 10#$_snn )); then
-      continue
-    fi
-    if [[ $_f == "$_d/STUCK" ]]; then
-      _RH_H=("${_RH_S[@]}")
-    else
-      _rh_load "$_f" _RH_H || return 1
-    fi
-    _step=''
-    _rh_header _RH_H Step
-    [[ -z $_RH_HV ]] || _step=${_RH_HV##* }
-    [[ $_step =~ $_word ]] || _step=${_names[_i]}
-    [[ $_step =~ $_word ]] || _step=-
-    _kind=blocking
-    _rh_header _RH_H Blocking
-    [[ $_RH_HV != no ]] || _kind=notify-only
-    _key=-1
-    [[ $_nn == - ]] || _key=$((10#$_nn))
-    # A stable insertion by number, as question_list makes it.
-    _j=${#_keys[@]}
-    while (( _j > 0 && _keys[_j - 1] > _key )); do
-      _keys[_j]=${_keys[_j - 1]} _RH_QROWS[_j]=${_RH_QROWS[_j - 1]}
-      _j=$((_j - 1))
-    done
-    _keys[_j]=$_key _RH_QROWS[_j]=$_st$'\t'$_nn$'\t'$_step$'\t'$_kind$'\t'$_f
-  done
-  _RH_QDIR=$_d
-  return 0
-}
-
-# _rh_split <row>: _RH_F1.._RH_F5, the row's five fields (no field holds a TAB).
-_rh_split() {
-  local _r="$1"
-  _RH_F1=${_r%%$'\t'*}; _r=${_r#*$'\t'}
-  _RH_F2=${_r%%$'\t'*}; _r=${_r#*$'\t'}
-  _RH_F3=${_r%%$'\t'*}; _r=${_r#*$'\t'}
-  _RH_F4=${_r%%$'\t'*}; _RH_F5=${_r#*$'\t'}
-}
-
-# _rh_mark <checklist> <step>: _RH_MARK = the glyph of the first row named <step>
-# after the active start, else `no row`; 1 = defer (D6, D9, D10).
-_rh_mark() {
-  local _i _n _save=$_RH_ACT
-  _RH_MARK='no row'
-  _rh_load "$1" _RH_M || return 1
-  _rh_rows_ok _RH_M || return 1
-  _rh_active_start _RH_M
-  _n=${#_RH_M[@]}
-  for ((_i = _RH_ACT; _i < _n; _i++)); do
-    if [[ ${_RH_M[_i]} =~ $_checklist_line_re ]] && [[ ${BASH_REMATCH[3]} == "$2" ]]; then
-      _RH_MARK=${BASH_REMATCH[1]}
-      break
-    fi
-  done
-  _RH_ACT=$_save   # the active checklist's start, for the readers after
-  return 0
-}
-
-# _rh_finish <project> <issue> <NN>: question_finish_line's line, appended to _RH_REP.
-_rh_finish() {
-  if [[ -z $3 ]]; then
-    _RH_REP+="(no answer line; read the STUCK's ## How to answer section)"$'\n'
-  else
-    _RH_REP+="/devagent:answer $1 $2 $3 --finish"$'\n'
-  fi
-}
-
-# _rh_question_report <project> <issue> <dir> <indent>: _RH_REP, question_report's
-# lines; 1 = defer.
-_rh_question_report() {
-  local _p="$1" _is="$2" _d="$3" _ind="$4" _row _st _nn _step _kind _path _reason _note
-  _RH_REP=''
-  _rh_question_list "$_d" || return 1
-  (( ${#_RH_QROWS[@]} )) || return 0
-  for _row in "${_RH_QROWS[@]}"; do
-    _rh_split "$_row"
-    _st=$_RH_F1 _nn=$_RH_F2 _step=$_RH_F3 _kind=$_RH_F4 _path=$_RH_F5
-    if [[ $_st == unfinished ]] && ! _question_scan "$_path"; then
-      _RH_REP+="${_ind}unreadable question: $_is $_nn: $_path"$'\n'
-    elif [[ ${_path##*/} == STUCK ]]; then
-      _RH_MARK='no row'
-      if [[ -f $_d/checklist.md ]]; then
-        _rh_mark "$_d/checklist.md" "$_step" || return 1
-      fi
-      _rh_header _RH_S Reason
-      _reason=$_RH_HV
-      _RH_REP+="${_ind}held: $_is question $_nn at $_step [$_RH_MARK]: $_path"$'\n'
-      _RH_REP+="$_ind  Reason: ${_reason:-(no reason)}"$'\n'
-      if [[ $_st == open ]]; then
-        if _rh_answer_line _RH_S; then
-          _RH_REP+="$_ind  Answer: $_RH_ANS"$'\n'
-        else
-          _RH_REP+="$_ind  Answer: (no answer line)"$'\n'
-        fi
-      else
-        [[ $_nn != - ]] || _nn=''
-        _RH_REP+="$_ind  Finish: "
-        _rh_finish "$_p" "$_is" "$_nn"
-      fi
-    elif [[ $_st == open ]]; then
-      _note=''
-      [[ $_kind == blocking ]] || _note=" ($_kind)"
-      _RH_REP+="${_ind}open question: $_is $_nn at $_step$_note: $_path"$'\n'
-    elif [[ $_st == unfinished ]]; then
-      _RH_REP+="${_ind}unfinished answer: $_is $_nn at $_step: $_path"$'\n'
-      _RH_REP+="$_ind  Finish: "
-      _rh_finish "$_p" "$_is" "$_nn"
-    fi
-  done
-  return 0
+  _question_report_into issue "$1" "$2" "$_d" "  " _rh_load || return 1
 }
 
 # _rh_report_questions <project> <issue> <dir>: `Questions:` and the report,
@@ -444,39 +103,32 @@ _rh_question_report() {
 _rh_report_questions() {
   local _rep
   question_present "$3" || return 0
-  _rh_question_report "$1" "$2" "$3" "  " || return 1
-  _rep=$_RH_REP
+  _rh_question_report "$1" "$2" "$3" || return 1
+  _rep=$_QR_OUT
   while [[ $_rep == *$'\n' ]]; do _rep=${_rep%$'\n'}; done
   [[ -z $_rep ]] || RH_OUT+="Questions:"$'\n'"$_rep"$'\n'
   return 0
 }
 
-# _rh_next_stops <dir> <step>: 0 stop, 1 go on, 2 defer. <dir> is the active
-# issue's: its STUCK's kind is rehydrate_render's _RH_ASQ.
+# _rh_next_stops <dir> <step>: 0 stop, 1 go on. <dir> is the active issue's, whose
+# questions _rh_report_questions has just listed (_QL_ROWS) and whose STUCK's kind is
+# _rh_report_active's _RH_ASQ.
 _rh_next_stops() {
   question_present "$1" || return 1
   (( ! _RH_ASQ )) || return 0
-  _rh_question_list "$1" || return 2
-  local _row
-  for _row in "${_RH_QROWS[@]}"; do
-    _rh_split "$_row"
-    [[ $_RH_F1 == unfinished && $_RH_F4 == blocking && ${_RH_F5##*/} == "$_RH_F2-$2.md" ]] || continue
-    return 0
-  done
-  return 1
+  _question_unfinished_in _QL_ROWS "$2"
+  [[ -n $_QU_STATE ]]
 }
 
-# where.sh prints the STUCK through `sed 's/^/  /'` (text mode under _RH_TEXT_MODE).
-# _rh_report_stall [<row>]: where.sh's STUCK: section for the active STUCK (_RH_AS).
+# _rh_report_stall [<row>]: where.sh's STUCK: section for the active issue's STUCK; its
+# lines are _RH_AS's, the text view, because where.sh prints them through sed.
 _rh_report_stall() {
   local _l
+  local -n _s="$_RH_AS"
   _rh_line ""
   _rh_line "STUCK:"
   [[ -z ${1:-} ]] || _rh_line "  [!] $1"
-  for _l in "${_RH_AS[@]}"; do
-    (( ! _RH_TEXT_MODE )) || _l=${_l%$'\r'}
-    _rh_line "  $_l"
-  done
+  for _l in "${_s[@]}"; do _rh_line "  $_l"; done
   _rh_line ""
   _rh_line "Run /devagent:unstuck to clear."
 }
@@ -508,8 +160,8 @@ _rh_report_parked() {
   for _is in "${_RH_PARKED[@]}"; do
     _d="${_RH_DEVDOC%/}/$_is"
     question_present "$_d" || continue
-    _rh_question_report "$1" "$_is" "$_d" "  " || return 1
-    RH_OUT+=$_RH_REP
+    _rh_question_report "$1" "$_is" "$_d" || return 1
+    RH_OUT+=$_QR_OUT
   done
   return 0
 }
@@ -527,8 +179,8 @@ rehydrate_render() {
   local project="${1:-}" root="${2:-}" pin="${DEVAGENT_ACTIVE_ISSUE:-}"
   local st recs rc=0 l rest sstate a_rc a_txt i_rc i_txt active='' idir=''
   local -a recl=()
-  RH_OUT='' _RH_QDIR=''
-  (( ${BASH_VERSINFO[0]:-0} >= 4 )) || return 1
+  RH_OUT='' _RH_PATHS=()
+  (( ${BASH_VERSINFO[0]:-0} * 100 + ${BASH_VERSINFO[1]:-0} >= 404 )) || return 1   # local -n
   [[ -n $project && -n $root ]] || return 2
   [[ -z ${DEVAGENT_TEST_DEVDOC:-} ]] || return 1                 # D1
   case $pin in *[!A-Za-z0-9_-]*) return 1 ;; esac                # D2
@@ -536,8 +188,11 @@ rehydrate_render() {
   source "$root/scripts/lib/checklist.sh" 2>/dev/null || return 1
   # shellcheck source=/dev/null
   source "$root/scripts/lib/question-actions.sh" 2>/dev/null || return 1
-  declare -F _question_scan question_present _hook_home_set > /dev/null || return 1
-  [[ -n ${_checklist_line_re:-} && -n ${QUESTION_ANSWER_RE:-} ]] || return 1
+  declare -F _lines_text_into _checklist_active_in _checklist_scope_in _checklist_find_in \
+    _checklist_next_in _checklist_glyph_in _checklist_describe_in _stuck_kind_into \
+    _question_scan _question_unfinished_in _question_report_into question_present \
+    _hook_home_set > /dev/null || return 1
+  [[ -n ${_LINES_TEXT_MODE:-} ]] || return 1
 
   _hook_home_set
   st="$HOOK_HOME/state/$project.toml"
@@ -597,61 +252,59 @@ rehydrate_render() {
 # _rh_report_active <project> <issue> <dir>: where.sh's report on the active
 # issue, from `Active issue:` to before `Parked:`; 1 = defer.
 _rh_report_active() {
-  local project="$1" active="$2" idir="$3" stall='' cur cur_state cur_name rc
+  local project="$1" active="$2" idir="$3" stall='' cur cur_state cur_name
   _rh_line "Active issue: $active"
-  [[ -n $idir ]] || return 1                                     # :103 (D5)
-  [[ -f $idir/checklist.md ]] || return 1                        # :105 (D5)
-  _rh_load "$idir/checklist.md" _RH_C || return 1                # D6
-  _rh_rows_ok _RH_C || return 1                                  # D9, D10
-  _rh_active_start _RH_C
-  _RH_AS=() _RH_ASQ=0
+  [[ -n $idir ]] || return 1                                     # D5
+  [[ -f $idir/checklist.md ]] || return 1                        # D5
+  _rh_load "$idir/checklist.md" || return 1                      # D6
+  _RH_CK=$_LN_RAW _RH_CT=$_LN_TEXT _RH_AS='' _RH_ASQ=0
   if [[ -e $idir/STUCK || -L $idir/STUCK ]]; then
     [[ -f $idir/STUCK ]] || return 1                             # D7
-    _rh_load "$idir/STUCK" _RH_AS || return 1                    # D6
-    # _rh_stall: checklist_sentinel_stall (a STUCK whose kind is not question)
-    _rh_header _RH_AS Kind
-    if [[ ${_RH_HV:-stuck} == question ]]; then
+    _rh_load "$idir/STUCK" || return 1                           # D6
+    _RH_AS=$_LN_TEXT
+    _stuck_kind_into "$idir" _rh_load || return 1
+    if [[ $_CL_KIND == question ]]; then
       _RH_ASQ=1
-    else
-      _rh_find_bang
-      stall=$_RH_BANG
+    else                                                         # checklist_sentinel_stall
+      _checklist_glyph_in "$_RH_CK" '!'
+      stall=$_CL_FOUND
     fi
   fi
 
-  _rh_current_step || return 1                                   # :110
-  if [[ $_RH_CUR == "done" ]]; then
+  _checklist_active_in "$_RH_CK"
+  if ! _checklist_find_in "$_RH_CK" "$_CL_ACTIVE" open; then
+    (( _CL_ROWS )) || return 1                                   # D8: no step rows
     _rh_line "All steps complete."
     _rh_report_questions "$project" "$active" "$idir" || return 1
-    if [[ -n $stall ]]; then
-      _rh_describe_row "${stall%%:*}"
-      _rh_report_stall "$_RH_ROW"
-    fi
+    [[ -z $stall ]] || _rh_report_stall_row "${stall%%:*}"
     return 0
   fi
-  cur=$_RH_CUR
-  _rh_step_field "$cur" || return 1                              # :120, :121
-  cur_state=$_RH_FSTATE cur_name=$_RH_FNAME
+  cur=$_CL_NUM
+  _rh_step_field "$cur" || return 1                              # D8
+  cur_state=$_CL_GLYPH cur_name=$_CL_NAME
   _rh_line "Current step: $cur ($cur_name) [$cur_state]"
   _rh_report_questions "$project" "$active" "$idir" || return 1
 
   if [[ $cur_state == '!' && -f $idir/STUCK ]]; then
     _rh_report_stall
   elif [[ -n $stall ]]; then
-    _rh_describe_row "${stall%%:*}"
-    _rh_report_stall "$_RH_ROW"
+    _rh_report_stall_row "${stall%%:*}"
   else
-    _rh_next_actionable "$cur"
-    if [[ -n $_RH_NEXT ]]; then
-      _rh_step_field "$_RH_NEXT" || return 1                     # :140
-      _rh_line "Next step: $_RH_NEXT ($_RH_FNAME)"
+    _checklist_next_in "$_RH_CK" "$cur"
+    if [[ -n $_CL_NEXT ]]; then
+      _rh_step_field "$_CL_NEXT" || return 1                     # D8
+      _rh_line "Next step: $_CL_NEXT ($_CL_NAME)"
     fi
-    rc=0
-    _rh_next_stops "$idir" "$cur_name" || rc=$?
-    case $rc in
-      0) ;;
-      1) _rh_line ""; _rh_line "Run /devagent:next to execute the next step." ;;
-      *) return 1 ;;
-    esac
+    if ! _rh_next_stops "$idir" "$cur_name"; then
+      _rh_line ""
+      _rh_line "Run /devagent:next to execute the next step."
+    fi
   fi
   return 0
+}
+
+# _rh_report_stall_row <line>: _rh_report_stall with checklist_describe_row's text.
+_rh_report_stall_row() {
+  _checklist_describe_in "$_RH_CK" "$_RH_CT" "$1" || _CL_ROW=''
+  _rh_report_stall "$_CL_ROW"
 }
