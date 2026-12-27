@@ -498,11 +498,46 @@ _deps_check() {
 }
 _deps_check
 
+# rule 9, the trust boundary: the PR must be on ship's target repo (config_code_target_repo,
+# ship's own rule), compared case-insensitively. An empty target is a config fault.
+# Run where a merge would come next, and by rule gate before it writes to the forge. Sets
+# pr_repo.
+_r9() {
+    _rest="${mr_url#*://}"; _rest="${_rest#*/}"
+    IFS=/ read -r _owner _name _ <<<"$_rest"
+    pr_repo="$_owner/$_name"
+    config_code_target_repo "$project"
+    if [ -z "$CODE_TARGET_REPO" ]; then
+        _stop 9 "no code_source.upstream configured for '$project'; set it, then run /devagent:unstuck"
+    fi
+    if [ "${pr_repo,,}" != "${CODE_TARGET_REPO,,}" ]; then
+        _stop 9 "PR is not on $CODE_TARGET_REPO; it is on $pr_repo. Fix mr_url or code_source, then run /devagent:unstuck"
+    fi
+}
+
+# _disable_note: turn an armed auto-merge off; _note says how that went, as the suffix of
+# rule 11's stop and of rule gate's wait.
+_disable_note() {
+    _call DEVAGENT_MERGEMR_MERGE_SECS 30 "$code_sh" merge-mr "$mr_url" --disable-auto
+    if [ "$_CALL_RC" -eq 0 ]; then _note=" (auto-merge disabled)"
+    else _note=" (could not disable auto-merge: $_CALL_ERR; disable it on the forge)"
+    fi
+}
+
 # rule gate (#911): an owed check, or a gates section that cannot be read, holds the
 # merge, whatever merge_mr says. Ahead of the scan below, so a run that ends here pays
-# no git call; the scan's result comes back on the first run after the gate closes.
+# no git call; the scan's result comes back on the first run after the gate closes. An
+# armed auto-merge would merge past the [?], so a step that may merge turns it off, on
+# ship's own repo only. A merge queue cannot be left from here: the reason names it.
 _gate_log
-[ -z "$MG_REASON" ] || _gate_wait ""
+if [ -n "$MG_REASON" ]; then
+    _note=""
+    if [ "$merge_ok" = 1 ]; then
+        if [ "$MV_AUTOMERGE" = on ]; then _r9; _disable_note; fi
+        [ "$MV_QUEUE" != true ] || _note+=" (PR is in a merge queue; remove it on the forge)"
+    fi
+    _gate_wait "$_note"
+fi
 
 # The self-certification scan (#1097), whatever merge_mr says: rule 8's [?] reports it,
 # rule 12 and rule 21 act on it. Here rather than beside _rc_eval, so a PR that ends at
@@ -514,18 +549,7 @@ _selfcert_scan
 
 # ---- rules 9-18, then 21: only when the step would merge ------------------------------
 
-# rule 9, the trust boundary: the PR must be on ship's target repo (config_code_target_repo,
-# ship's own rule), compared case-insensitively. An empty target is a config fault.
-_rest="${mr_url#*://}"; _rest="${_rest#*/}"
-IFS=/ read -r _owner _name _ <<<"$_rest"
-pr_repo="$_owner/$_name"
-config_code_target_repo "$project"
-if [ -z "$CODE_TARGET_REPO" ]; then
-    _stop 9 "no code_source.upstream configured for '$project'; set it, then run /devagent:unstuck"
-fi
-if [ "${pr_repo,,}" != "${CODE_TARGET_REPO,,}" ]; then
-    _stop 9 "PR is not on $CODE_TARGET_REPO; it is on $pr_repo. Fix mr_url or code_source, then run /devagent:unstuck"
-fi
+_r9                                                                            # rule 9
 
 _read_verified_head
 [ -n "$verified_head" ] || _stop 10 "no verified head for this PR; run /devagent:preship"   # rule 10
@@ -534,12 +558,7 @@ if [ "$CI_HEAD" != "$verified_head" ]; then                                   # 
     # An auto-merge enabled earlier survives a push (A0.4): turn it off, or GitHub could
     # merge the unverified head on its own.
     _note=""
-    if [ "$MV_AUTOMERGE" = on ]; then
-        _call DEVAGENT_MERGEMR_MERGE_SECS 30 "$code_sh" merge-mr "$mr_url" --disable-auto
-        if [ "$_CALL_RC" -eq 0 ]; then _note=" (auto-merge disabled)"
-        else _note=" (could not disable auto-merge: $_CALL_ERR; disable it on the forge)"
-        fi
-    fi
+    [ "$MV_AUTOMERGE" != on ] || _disable_note
     _stop 11 "PR head ${CI_HEAD:0:7} was not verified; run /devagent:preship on it (or push the verified head ${verified_head:0:7})$_note"
 fi
 

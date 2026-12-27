@@ -171,3 +171,73 @@ _count() { _mrlog | grep -cxF -- "$1" || true; }
     _run
     grep -qE 'cat-file|diff' "$DEVAGENT_TMP/git.log"
 }
+
+# ---- armed auto-merge, the repo check and the merge queue --------------------------
+# The forge would merge past the [?], so an armed auto-merge is turned off first. Only
+# with merge_mr = true: under false the operator armed it, and it is theirs.
+
+QUEUE_SFX=' (PR is in a merge queue; remove it on the forge)'
+
+@test "#911 gate: armed auto-merge is disabled and the suffix added" {
+    _gates '- open: a'
+    _view automerge=on
+    _run
+    _wait_is gate "merge gate open: a (auto-merge disabled)"
+    [ "$(cat "$MERGE_LOG")" = "$(_argv "$URL" --disable-auto)" ]
+}
+
+@test "#911 gate: a failed disable is named in the suffix" {
+    _gates '- open: a'
+    _view automerge=on
+    MERGE_RC=1 STUB_MERGE_ERR="GraphQL: not allowed" run "$MM" "$TEST_PROJECT" </dev/null
+    _wait_is gate "merge gate open: a (could not disable auto-merge: GraphQL: not allowed; disable it on the forge)"
+}
+
+@test "#911 gate: armed auto-merge on the wrong repo stops at rule 9, no disable call" {
+    _gates '- open: a'
+    _view automerge=on
+    devagent_state_set "$STATE" mr_url "https://github.com/other/repo/pull/77"
+    _run
+    _stop_is 9 "PR is not on acme/testproj; it is on other/repo. Fix mr_url or code_source, then run /devagent:unstuck"
+    [ ! -e "$MERGE_LOG" ]
+}
+
+@test "#911 gate: a queued PR gets the queue suffix and no call" {
+    _gates '- open: a'
+    _view queue=true
+    _run
+    _wait_is gate "merge gate open: a$QUEUE_SFX"
+    [ ! -e "$MERGE_LOG" ]
+}
+
+@test "#911 gate: auto-merge on and queued: both suffixes, auto-merge first" {
+    _gates '- open: a'
+    _view automerge=on queue=true
+    _run
+    _wait_is gate "merge gate open: a (auto-merge disabled)$QUEUE_SFX"
+}
+
+@test "#911 gate: an unreadable gate also disables armed auto-merge" {
+    _gates 'prose'
+    _view automerge=on
+    _run
+    _wait_is gate "merge gate unreadable: prose $EXPECTED (auto-merge disabled)"
+    [ "$(cat "$MERGE_LOG")" = "$(_argv "$URL" --disable-auto)" ]
+}
+
+@test "#911 gate: merge_mr = false with auto-merge on makes no call and adds no suffix" {
+    _setb permissions.merge_mr false
+    _gates '- open: a'
+    _view automerge=on queue=true
+    _run
+    _wait_is gate "merge gate open: a"
+    [ ! -e "$MERGE_LOG" ]
+}
+
+@test "#911 gate: a met gate leaves an armed auto-merge to rule 12" {
+    _gates '- met: a — b'
+    _view automerge=on
+    _run
+    _wait_is 12 "merge accepted; waiting (green, MERGEABLE/CLEAN)"
+    [ ! -e "$MERGE_LOG" ]
+}
