@@ -36,6 +36,7 @@
 # lib_worktree.bats (#944): added by hand, one local serial run (34 s); a refresh replaces it.
 # Hand-derived (#1277): quarantine-leftover.bats, summed test seconds on that box (88 s,
 # one file at a time), times 0.76.
+# Hand-derived (#911): merge-gates.bats, the same way (under 1 s).
 _toml.bats 7
 active-pointer-guard.bats 2
 active-pointer-isolation.bats 1
@@ -205,6 +206,7 @@ marker-files.bats 2
 mawk-portability.bats 2
 merge-forward-config.bats 26
 merge-forward.bats 87
+merge-gates.bats 1
 mergemr-checks.bats 97
 mergemr-merge.bats 158
 mergemr-rules.bats 160

@@ -180,6 +180,7 @@ devAgent/
 │   │   mergemr.sh, rebaseline.sh, preship-verified-head.sh (#885; forward: #1125; verdict, verdict-show: #1240),
 │   │   required-checks.sh (#1097) — a project's required_checks, one per line,
 │   │   preship-deferred.sh (#1097) — the static half of a CI-deferred criterion (preship rule 1a),
+│   │   merge-gates.sh (#911; lib/merge-gates.sh) — the merge gates of an mr.md, as mergemr reads them, read-only,
 │   │   claims-check.sh (#1122) — the read-only claims half of the preship preflight,
 │   │   preship-preflight.sh (#1122) — every call the preflight makes,
 │   │   changelog.py (#1127) — repository maintenance, not a command: check, preview, release,

@@ -1,0 +1,238 @@
+#!/usr/bin/env bats
+# tests/merge-gates.bats — #911: the one reader of an MR body's `## Merge gates`
+# section (scripts/lib/merge-gates.sh) and its listing command (scripts/merge-gates.sh).
+# Bare-setup file: it sources the hermetic-env guard itself. What mergemr does with
+# the result is tests/mergemr-gates.bats.
+. "${BATS_TEST_DIRNAME}/lib/hermetic-env.bash"
+
+ROOT="${BATS_TEST_DIRNAME}/.."
+
+setup() {
+    # shellcheck source=/dev/null
+    . "$ROOT/scripts/lib/merge-gates.sh"
+    F="$BATS_TEST_TMPDIR/mr.md"
+}
+
+# _body <line>...: write mr.md, one argument per line.
+_body() { printf '%s\n' "$@" > "$F"; }
+
+# _scan_is <rc> [<record>...]: merge_gates_scan prints exactly these records, written
+# with `|` for the tab.
+_scan_is() {
+    local rc=0 out want="" r
+    out="$(merge_gates_scan "$F")" || rc=$?
+    for r in "${@:2}"; do want+="${want:+$'\n'}${r//|/$'\t'}"; done
+    if [ "$rc" != "$1" ] || [ "$out" != "$want" ]; then
+        printf 'rc %s, want %s\n--- got\n%s\n--- want\n%s\n--- body\n%s\n' "$rc" "$1" "$out" "$want" "$(cat "$F")" >&2
+        return 1
+    fi
+}
+
+EXPECTED='(expected "- open: <text>", "- met: <text> — <evidence>" or "- waived: <text> — <reason>", with an em dash)'
+
+# _reason_is <reason>: merge_gates_read, called bare, sets exactly this MG_REASON.
+_reason_is() {
+    merge_gates_read "$F"
+    [ "$MG_REASON" = "$1" ] || { printf 'got  [%s]\nwant [%s]\n' "$MG_REASON" "$1" >&2; return 1; }
+}
+
+@test "#911 scan: open, met and waived lines are read with their line numbers" {
+    _body '# T' '' '## Merge gates' '- open: click it → prints' '- met: run — ran, ok' '' \
+        '- waived: smoke — no host — see #1' '## Next' '- open: not here'
+    _scan_is 0 '4|open|click it → prints' '5|met|run — ran, ok' '7|waived|smoke — no host — see #1'
+}
+
+@test "#911 scan: near-misses are unreadable" {
+    local l
+    for l in '- met: a' '- met: a - b' '- met: a —' '- met: — b' '- waived: a' '- opne: a' '- open:' \
+        '- open:a' '* open: a' '- Open: a' '- [ ] a' '### a' 'plain prose'; do
+        _body '## Merge gates' "$l"
+        _scan_is 0 "2|unreadable|$l"
+    done
+    # A leading blank shows as a mark: it is the reason the line is not read.
+    _body '## Merge gates' '  - open: a'
+    _scan_is 0 '2|unreadable|␣- open: a'
+    _body '## Merge gates' '- open: a long gate' '  wrapped here'
+    _scan_is 0 '2|open|a long gate' '3|unreadable|␣wrapped here'
+}
+
+@test "#911 scan: headings" {
+    local h
+    for h in '## Merge gates' '## merge gates' '## Merge gate' '## Merge gates (operator-run)' \
+        '### Merge gates' '###### Merge gates' '## **Merge gates**' '## Merge  gates' \
+        '   ## Merge gates' '## Merge gates ##'; do
+        _body "$h" '- open: a'
+        _scan_is 0 '2|open|a'
+    done
+    for h in '# Merge gates' '## Merge gateway' '####### Merge gates' '##Merge gates' 'Merge gates'; do
+        _body "$h" '- open: a'
+        _scan_is 0
+    done
+    _body '## Merge gates' '- open: a' '## Else' '- open: no' '## Merge gates' '- open: b'
+    _scan_is 0 '2|open|a' '6|open|b'
+    # Four blanks in is a code line, not a heading: it starts no section and ends none.
+    _body '    ## Merge gates' '- open: no' $'##\tMerge gates' '- open: a' '    ## Else' '- open: b'
+    _scan_is 0 '4|open|a' '5|unreadable|␣## Else' '6|open|b'
+}
+
+@test "#911 scan: the section ends at the next heading of its level or above, and a deeper one is unreadable" {
+    _body '## Merge gates' '- open: a' '### Sub' '- open: b' '## End' '- open: no'
+    _scan_is 0 '2|open|a' '3|unreadable|### Sub' '4|open|b'
+    _body '### Merge gates' '- open: a' '#### Sub' '### End' '- open: no'
+    _scan_is 0 '2|open|a' '3|unreadable|#### Sub'
+    _body '### Merge gates' '- open: a' '## End' '- open: no'
+    _scan_is 0 '2|open|a'
+}
+
+@test "#911 scan: a CRLF file reads as its LF twin" {
+    _body '## Merge gates' '- open: a' '- met: b — c' '```' '- open: no' '```' '' 'prose'
+    local lf crlf
+    lf="$(merge_gates_scan "$F")"
+    sed 's/$/\r/' "$F" > "$F.crlf"
+    crlf="$(merge_gates_scan "$F.crlf")"
+    [ -n "$lf" ]
+    [ "$lf" = "$crlf" ]
+}
+
+@test "#911 scan: a section in a comment, a backtick fence or a tilde fence is not read, and one after each close is" {
+    local pair
+    for pair in '<!--|-->' '```|```' '````md|````' '~~~|~~~~' '   ```|  ```'; do
+        _body "${pair%|*}" '## Merge gates' '- open: no' "${pair#*|}" '## Merge gates' '- open: yes'
+        _scan_is 0 '6|open|yes'
+        _body '## Merge gates' '- open: a' "${pair%|*}" '- open: no' "${pair#*|}" '- open: b'
+        _scan_is 0 '2|open|a' '6|open|b'
+    done
+    # A shorter run, and one with text after it, do not close a fence.
+    _body '````' '```' '```` x' '## Merge gates' '- open: no' '````' '## Merge gates' '- open: yes'
+    _scan_is 0 '8|open|yes'
+    _body '## Merge gates' '<!-- note -->' '- open: a <!-- why -->' '<!-- c -->- open: b'
+    _scan_is 0 '3|open|a' '4|open|b'
+}
+
+@test "#911 scan: a quoted <!-- opens no comment" {
+    _body 'Quote `<!--` here.' '## Merge gates' '- open: a' '<!-- x -->'
+    _scan_is 0 '3|open|a'
+}
+
+@test "#911 scan: where the rules meet" {
+    local g=('## Merge gates' '- open: a')
+    _body '<!-- one' 'closed by `-->`' "${g[@]}"
+    _scan_is 0 '4|open|a'
+    _body '```' '<!--' '```' "${g[@]}"
+    _scan_is 0 '5|open|a'
+    _body '<!--' '```' '-->' "${g[@]}"
+    _scan_is 0 '5|open|a'
+    _body 'a ``x ` <!-- `` span' "${g[@]}"
+    _scan_is 0 '3|open|a'
+    _body 'a <!--> b' "${g[@]}"
+    _scan_is 0 '3|open|a'
+    # A backtick run with a backtick after it on the line is inline code, not a fence.
+    _body '``` x ``` inline' "${g[@]}"
+    _scan_is 0 '3|open|a'
+    # A lone backtick opens no span, so this comment is one, and it closes.
+    _body 'a ` lone <!-- hidden' "${g[@]}" '-->' "${g[@]}"
+    _scan_is 0 '6|open|a'
+}
+
+@test "#911 scan: an unclosed comment or fence returns 3" {
+    local o
+    for o in '<!--' '```' '~~~'; do
+        _body "$o" '## Merge gates' '- open: a'
+        _scan_is 3
+        _body '## Merge gates' '- open: a' '## Next' "$o" 'tail'
+        _scan_is 3 '2|open|a'
+    done
+}
+
+@test "#911 read: MG_REASON joins open, unreadable and unclosed in that order" {
+    _body '## Merge gates' '- opne: x' '- open: a' '- met: m — e' '- open: b' 'prose' '- waived: w — r' '<!--'
+    _reason_is "merge gate open: a; b; merge gate unreadable: - opne: x; prose $EXPECTED; merge gate unreadable: unclosed comment or fence"
+    [ "${#MG_DONE[@]}" -eq 2 ]
+    [ "${MG_DONE[0]}" = 'met: m — e' ]
+    [ "${MG_DONE[1]}" = 'waived: w — r' ]
+    # Every global is reset by the next call.
+    _body '# nothing'
+    _reason_is ''
+    [ "${#MG_DONE[@]}" -eq 0 ]
+}
+
+@test "#911 read: a missing file is no gate; a directory is cannot read" {
+    _reason_is ''
+    [ "${#MG_DONE[@]}" -eq 0 ]
+    mkdir "$F"
+    _reason_is 'merge gate unreadable: cannot read mr.md'
+    rmdir "$F"; ln -s "$BATS_TEST_TMPDIR/nowhere" "$F"
+    _reason_is 'merge gate unreadable: cannot read mr.md'
+}
+
+@test "#911 read: control characters and blank runs" {
+    _body '## Merge gates' '- open:  x  revise: y' $'- open: a\tb\x01c\x7f — → d  ' $'z  sync: y \t merged' '   revise: x'
+    _reason_is "merge gate open: x revise: y; a b?c? — → d; merge gate unreadable: z sync: y merged; ␣revise: x $EXPECTED"
+    [[ "$MG_REASON" != *'  '* ]]
+}
+
+@test "#911 read: more than five unreadable lines, and a long one, are cut" {
+    local a119 i
+    a119="$(printf 'a%.0s' {1..119})"
+    # Byte 120 is the first of a two-byte character, which goes with its second byte.
+    _body '## Merge gates' "${a119}é tail" 2 3 4 5 6 7
+    _reason_is "merge gate unreadable: ${a119}…; 2; 3; 4; 5 (+2 more) $EXPECTED"
+    _body '## Merge gates' "${a119}b" 2 3 4 5
+    _reason_is "merge gate unreadable: ${a119}b; 2; 3; 4; 5 $EXPECTED"
+    _body '## Merge gates' "- open: ${a119}${a119}"
+    _reason_is "merge gate open: ${a119}${a119}"
+}
+
+@test "#911 command: exits 0, 1, 2, 3 and 4, and prints what merge_gates_scan prints" {
+    local cmd="$ROOT/scripts/merge-gates.sh" d="$BATS_TEST_TMPDIR/a dir"
+    mkdir "$d"
+    F="$d/mr.md"
+    _body '## Merge gates' '- open: a' 'bad'
+    run "$cmd" "$F"
+    [ "$status" -eq 0 ]
+    [ "$output" = "$(merge_gates_scan "$F")" ]
+    [ "$output" = $'2\topen\ta\n3\tunreadable\tbad' ]
+    run "$cmd" "$d"
+    [ "$status" -eq 1 ]
+    run "$cmd"
+    [ "$status" -eq 2 ]
+    run "$cmd" "$F" extra
+    [ "$status" -eq 2 ]
+    printf '%s\n' '<!--' >> "$F"
+    run "$cmd" "$F"
+    [ "$status" -eq 3 ]
+    [[ "$output" == *$'2\topen\ta'* ]]
+    [[ "$output" == *'unclosed comment or fence'* ]]
+    run "$cmd" "$d/none.md"
+    [ "$status" -eq 4 ]
+}
+
+# _each_awk <function> <arg>...: run it once under each installed awk, by a PATH whose
+# first `awk` is that one. Prints one block per awk; fails when fewer than two ran.
+_each_awk() {
+    local a p n=0 ref="" out rc dir
+    for a in gawk mawk busybox; do
+        p="$(command -v "$a")" || continue
+        dir="$BATS_TEST_TMPDIR/awk-$a"; mkdir -p "$dir"
+        if [ "$a" = busybox ]; then printf '#!/bin/sh\nexec "%s" awk "$@"\n' "$p" > "$dir/awk"
+        else printf '#!/bin/sh\nexec "%s" "$@"\n' "$p" > "$dir/awk"; fi
+        chmod +x "$dir/awk"
+        rc=0
+        out="$(PATH="$dir:$PATH"; "$@")" || rc=$?
+        out+=$'\n'"rc $rc"
+        n=$((n + 1))
+        [ "$n" -gt 1 ] || ref="$out"
+        [ "$out" = "$ref" ] || { printf '%s differs:\n%s\n--- first\n%s\n' "$a" "$out" "$ref" >&2; return 1; }
+    done
+    [ "$n" -ge 2 ] || { echo "only $n awk ran" >&2; return 1; }
+    printf '%s\n' "$ref"
+}
+
+@test "#911 scan: mawk, gawk and busybox awk agree" {
+    _body 'Quote `<!--`.' '~~~ x' '<!--' '~~~' '### **Merge  gates** (é)' '- open: a → b' '- met: c — d' \
+        $'- waived:\te\x01 — f' '- met: g - h' '#### deep' '<!-- x' '-->' '- open: z' '## End' '```' 'tail'
+    local out
+    out="$(_each_awk merge_gates_scan "$F")"
+    printf '%s\n' "$out" >&2
+    [ "$out" = $'6\topen\ta → b\n7\tmet\tc — d\n8\twaived\te? — f\n9\tunreadable\t- met: g - h\n10\tunreadable\t#### deep\n13\topen\tz\nrc 3' ]
+}

@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+# scripts/lib/merge-gates.sh — #911: the `## Merge gates` section of an issue's mr.md.
+#
+# A gate is a check only the operator can make, still owed before the merge. The format,
+# and what mergemr does with it, are in commands/mergemr.md "Merge gates". This is the
+# one reader: mergemr.sh, and merge-gates.sh for preship and draftmr.
+#
+# Sourcing has no side effects and needs no other lib. The awk is mawk- and
+# busybox-safe (no interval expressions), runs in LC_ALL=C, and takes strings through
+# ENVIRON, never awk -v.
+#
+# Callers capture with `out="$(merge_gates_scan …)" || rc=$?` and test rc. A pipe or a
+# process substitution loses it, and an unclosed comment then reads as "no gates".
+
+# visible(raw): the line without its comment spans; incom carries an open comment to the
+# next line. A `-->` closes a comment wherever it stands. A `<!--` inside a code span (a
+# pair of equal-length backtick runs on the line) opens none; a lone run is no span.
+# After an opener the search resumes at its `--`, so `<!-->` closes itself, as a renderer
+# reads it.
+# shellcheck disable=SC2016  # awk program: $0 and friends are awk's, not bash's
+_MERGE_GATES_AWK='
+function run(s, i, c,    n) { n = 0; while (substr(s, i + n, 1) == c) n++; return n }
+function visible(s,    out, c, b, n, m, i, t) {
+  out = ""
+  while (s != "") {
+    if (incom) {
+      i = index(s, "-->"); if (!i) return out
+      s = substr(s, i + 3); incom = 0; continue
+    }
+    c = index(s, "<!--"); b = index(s, "`")
+    if (!c && !b) return out s
+    if (c && (!b || c < b)) { out = out substr(s, 1, c - 1); s = substr(s, c + 2); incom = 1; continue }
+    n = run(s, b, "`"); i = b + n
+    while ((t = index(substr(s, i), "`")) > 0) {
+      i += t - 1; m = run(s, i, "`"); i += m
+      if (m == n) break
+    }
+    if (!t) i = b + n
+    out = out substr(s, 1, i - 1); s = substr(s, i)
+  }
+  return out
+}
+function gate(s,    i, k) {   # "<state>\t<text>" of a normalised line
+  if (s ~ /^- open: ./) return "open\t" substr(s, 9)
+  if (s ~ /^- (met|waived): ./) {
+    k = index(s, ": "); i = index(substr(s, k + 2), " — ")
+    if (i > 1) return substr(s, 3, k - 3) "\t" substr(s, k + 2)
+  }
+  # A leading blank is shown as a mark: it is why the line is not read.
+  sub(/^ /, "␣", s)
+  return "unreadable\t" s
+}
+BEGIN { CTL = "[" sprintf("%c", 1) "-" sprintf("%c", 31) sprintf("%c", 127) "]" }
+{
+  gsub(/\r/, "")
+  # Fences (CommonMark), as in preship-report.sh. A comment cannot be open inside one.
+  if (infence) {
+    sub(/^ ? ? ?/, ""); k = run($0, 1, fch)
+    if (k >= flen && substr($0, k + 1) ~ /^[ \t]*$/) infence = 0
+    next
+  }
+  if (!incom && match($0, /^ ? ? ?(```|~~~)/)) {
+    t = substr($0, RLENGTH - 2); fch = substr(t, 1, 1); flen = run(t, 1, fch)
+    # A backtick run with a backtick later on the line is inline code, not a fence.
+    if (!(fch == "`" && index(substr(t, flen + 1), "`"))) { infence = 1; next }
+  }
+  line = visible($0)
+  level = 0
+  if (match(line, /^ ? ? ?#+([ \t]|$)/)) { t = substr(line, 1, RLENGTH); level = gsub(/#/, "", t) }
+  gsub(/\t/, " ", line); gsub(CTL, "?", line); gsub(/  +/, " ", line); sub(/ $/, "", line)
+  if (line == "") next
+  if (level && level <= 6 && (!sec || level <= sec)) {
+    sec = (level > 1 && tolower(line) ~ /^ ?#+ [*_]*merge gates?([^a-z]|$)/) ? level : 0
+    next
+  }
+  if (sec) print NR "\t" gate(line)
+}
+END { exit (incom || infence) ? 3 : 0 }
+'
+
+# merge_gates_scan <file>: one `<line>\t<open|met|waived|unreadable>\t<text>` per gate
+# line, in file order. <text> is what follows `<state>: `, or the whole line when
+# unreadable, with blank runs collapsed and control characters replaced: it can never
+# hold the two blanks the checklist Log's readers match on. rc 0; 3 when a comment or
+# fence is open at the end of the file (the records before it are printed); 2 when the
+# file cannot be read.
+merge_gates_scan() {
+  local rc=0
+  [ -f "$1" ] && [ -r "$1" ] || return 2
+  LC_ALL=C awk "$_MERGE_GATES_AWK" <"$1" || rc=$?
+  case "$rc" in 0|3) return "$rc" ;; *) return 2 ;; esac
+}
+
+# _merge_gates_cut <text>: <text>, or its first 120 bytes, cut back to a whole UTF-8
+# character, and `…`.
+_merge_gates_cut() {
+  local LC_ALL=C n=120
+  if [ "${#1}" -gt 120 ]; then
+    while [ "$n" -gt 0 ] && [[ "${1:n:1}" == [$'\x80'-$'\xbf'] ]]; do n=$((n - 1)); done
+    printf '%s…' "${1:0:n}"
+  else
+    printf '%s' "$1"
+  fi
+}
+
+# merge_gates_read <mr.md>: SETTER-GLOBALS, call bare (never in $(...)):
+#   MG_REASON  why the merge waits; empty when nothing holds it
+#   MG_DONE    ( "met: <text> — <evidence>" | "waived: <text> — <reason>" ... )
+# A missing file is no gate. Anything that cannot be read holds. Never dies.
+# shellcheck disable=SC2034  # both are the return channel
+merge_gates_read() {
+  local out="" rc=0 _n state text open="" bad="" nbad=0
+  MG_REASON="" MG_DONE=()
+  [ -e "$1" ] || [ -L "$1" ] || return 0
+  out="$(merge_gates_scan "$1" 2>/dev/null)" || rc=$?
+  while IFS=$'\t' read -r _n state text; do
+    case "$state" in
+      open) open+="; $text" ;;
+      met|waived) MG_DONE+=("$state: $text") ;;
+      unreadable)
+        nbad=$((nbad + 1))
+        [ "$nbad" -gt 5 ] || bad+="; $(_merge_gates_cut "$text")" ;;
+    esac
+  done <<<"$out"
+  [ -z "$open" ] || MG_REASON+="; merge gate open: ${open#; }"
+  if [ -n "$bad" ]; then
+    [ "$nbad" -le 5 ] || bad+=" (+$((nbad - 5)) more)"
+    MG_REASON+="; merge gate unreadable: ${bad#; } (expected \"- open: <text>\", \"- met: <text> — <evidence>\" or \"- waived: <text> — <reason>\", with an em dash)"
+  fi
+  case "$rc" in
+    0) ;;
+    3) MG_REASON+="; merge gate unreadable: unclosed comment or fence" ;;
+    *) MG_REASON+="; merge gate unreadable: cannot read mr.md" ;;
+  esac
+  MG_REASON="${MG_REASON#; }"
+  return 0
+}
