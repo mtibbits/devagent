@@ -48,8 +48,8 @@ Every run that reads the PR also prints the `CI …:` line and logs it under
 
 ## Decision order (first match wins)
 
-`<rule>` is the number below, or `read` for a read that decided nothing.
-Rules 1-8 apply whatever `merge_mr` says; rules 9-19 only when the step would
+`<rule>` is the number below, `read` for a read that decided nothing, or `gate`.
+Rules 1-8 and `gate` apply whatever `merge_mr` says; rules 9-19 only when the step would
 merge; rules 20-21 are operator-only stops; each row states where it sits in the order.
 
 | # | condition | mark — text |
@@ -57,11 +57,12 @@ merge; rules 20-21 are operator-only stops; each row states where it sits in the
 | 1 | ship `[-]` | `[-]`, log `skipped: ship was skipped (no PR)` |
 | 2 | no `mr_url` | `merge_mr = true`: `[!]` `no PR URL recorded for this issue; merge the PR by hand, then run /devagent:unstuck and mark this step [x] with /devagent:checklist-mark`; otherwise `[?]` `no PR URL recorded for this issue; merge the PR by hand, then mark this step [x] with /devagent:checklist-mark` |
 | read | the PR read failed, timed out or was incomplete | `[?]` `could not read PR <url>: <error>`; no STUCK. Rule 14's behind read (#1077) that failed, timed out or gave a reply it does not recognise: `[?]` `could not read whether the PR is behind <base>: <error>`; no STUCK, and never a merge. A github backend script without the verb: `<error>` is `github has no mr-behind; merge the PR by hand` (rule 3 then sees the merge) |
-| 3 | PR merged | `[x]`, log `PR <url> merged (merge commit <oid or ->)`, then `on_merge` |
+| 3 | PR merged | `[x]`, log `PR <url> merged (merge commit <oid or ->)`, then `on_merge`. With a merge gate open or unreadable (#911) the log line ends ` with <rule gate's reason>`, e.g. ` with merge gate open: <text>`, so the record says what merged unverified |
 | 4 | PR closed unmerged | `[!]` `PR closed unmerged. To close out an abandoned PR, run /devagent:unstuck, then mark this step [-] with /devagent:checklist-mark` |
 | 5 | draft PR | `[?]` `draft PR` |
 | 6 | base is not the default base (`default_baseline` without its remote, else `main`) | `[?]` `stacked on <base>`. The step does not retarget; retarget the PR on the forge |
 | 7 | a dependency is not satisfied | `[?]` `waiting for <dep> (<found>)[; <dep> (<found>)…]`; a failed dependency read: `[?]` `could not read <dep> <PR state\|linked PRs\|tracker state>: <error>`; a tracker with no `state-class`: `[?]` `cannot read <dep> tracker state on <backend>; merge order is yours: record its PR as [context.<dep>].mr_url, or merge by hand, then mark this step [x] with /devagent:checklist-mark` |
+| gate | `mr.md` has an open or unreadable line under `## Merge gates` (#911; "Merge gates" below) | `[?]`, never a stop, and in place of rule 8's reason under `merge_mr` false. The reason is each part that applies, in this order, joined `; `: `merge gate open: <text>[; <text>…]`; `merge gate unreadable: <line>[; <line>…] (expected "- open: <text>", "- met: <text> — <evidence>" or "- waived: <text> — <reason>", with an em dash)`, at most 5 lines and then ` (+<n> more)`, a long line cut and ended `…`; `merge gate unreadable: unclosed comment or fence`; `merge gate unreadable: cannot read mr.md`. With `merge_mr = true` and auto-merge on, the step first makes rule 9's repo check (a failure stops there, as rule 9), then disables auto-merge and adds ` (auto-merge disabled)`, or ` (could not disable auto-merge: <error>; disable it on the forge)`. With `merge_mr = true` and the PR in a merge queue it then adds ` (PR is in a merge queue; remove it on the forge)`; it does not remove it. The step prints where the gates are and who may flip them, before the waiting line. It sits ahead of rule 21's scan, so the line carries no `; required checks at …` |
 | 8 | `merge_mr` not `true` | `[?]` `waiting for merge (<CI result>, <mergeable>/<mergeStateStatus>)`. With `required_checks` set (#1097) the line ends `; required checks at <sha7>: <name>: <state>[; <name>: <state>…]`: every required check in config order, at the PR head, `<state>` as "Config and knobs" lists them. Then `; self-certifying: <result>`, rule 21's scan: `none`, the paths (as rule 21 lists them, then ` (acknowledged)` once the operator has acknowledged them for this head), or `unknown (<why>)`; besides rule 21's reasons, `<why>` is `no verified head recorded` or, because the result would describe another commit, `PR head <sha7> is not the verified head <sha7>` |
 | 9 | the PR is not on ship's target repo (`code_source.upstream`, or `code_source.fork` under `fork_first`; case-insensitive) | `[!]` `PR is not on <target>; it is on <repo>. Fix mr_url or code_source, then run /devagent:unstuck`. No target configured: `[!]` `no code_source.upstream configured for '<project>'; set it, then run /devagent:unstuck` |
 | 10 | no `verified_head` | `[!]` `no verified head for this PR; run /devagent:preship` |
@@ -106,6 +107,46 @@ any other `issue_source`:
 
 A dependency is readable only with a GitHub tracker or a recorded `mr_url`;
 on any other tracker (no `state-class`) the step waits and names the remedy.
+
+## Merge gates (rule gate)
+
+A merge gate (#911) is a check that only the operator can make, such as a click
+through an editor UI or a run on the owner's hardware, and that is still owed
+before the merge. It is one line under `## Merge gates` in the issue's own
+`mr.md`, the copy ship sent as the PR body, so flipping it needs no forge edit:
+
+```
+## Merge gates
+- open: right-click a tree row → the new command prints its report
+- met: headed run on the owner's machine — ran 2026-11-04, output as expected
+- waived: Linux smoke — no Linux host; tracked in #NNN
+```
+
+An agent never flips a Merge gate to met or waived; only the operator does.
+
+- One gate per line, starting in column 0 and never wrapped. ` — ` (an em dash
+  with a blank on each side) separates the gate from its evidence or reason,
+  which may not be empty.
+- draftmr writes the `open:` lines, and preship fails an owed check that has
+  none. The operator does or decides the check, then edits the line. The next
+  run merges once no line is open.
+- Parsing fails closed. In the section every other non-blank line is
+  unreadable and holds the merge: a `met:` without evidence, a hyphen for the
+  em dash, a misspelt state, prose, a deeper heading. So does an HTML comment
+  or a code fence still open at the end of `mr.md`, with or without the section.
+- HTML comments and fenced code blocks are skipped, headings included. The
+  heading is matched loosely: level 2 to 6, any case, `gate` or `gates`, any
+  text after it; every such section is read, up to the next heading of its
+  level or above. A setext heading (underlined with `---`) is not read. No
+  `mr.md`, or no section, means no gates.
+- A gate is not tied to a head SHA: a push after it is met does not reopen it.
+  If a later change invalidates the check, reopen the line by hand.
+- Each `met:` and `waived:` line is logged once per revision, as
+  `merge gate met: <text> — <evidence>` or `merge gate waived: <text> — <reason>`.
+- "The head will move" is not a hold. Work planned between ship and merge needs
+  its own `open:` line, written by draftmr or added by hand.
+- Prose that mentions a merge gate does not hold the merge; only a line in the
+  section does. It does force a full preship: see `merge_forward` below.
 
 ## Self-certifying diffs (rule 21)
 
@@ -175,8 +216,10 @@ non-idempotent custom issue backend may see the transition twice.
 
 Merging is GitHub only. On any other `code_source.backend`, after rules 1
 and 2 and whatever `merge_mr` says, one `mr-state` read decides: merged is
-`[x]` (log `PR <url> merged (merge commit -)`) and `on_merge`; closed is
-rule 4; draft is `[?]` (rule 5) `draft PR`; open is `[?]` (rule 8) `waiting
+`[x]` (log `PR <url> merged (merge commit -)`, ending as rule 3's does when a
+merge gate is open) and `on_merge`; closed is rule 4; draft is `[?]` (rule 5)
+`draft PR`; open is `[?]` (rule `gate`) while a merge gate is open, ahead of
+rule 20 below, and otherwise `[?]` (rule 8) `waiting
 for merge (merge step supports github only)`; a backend without the verb (exit 78 or 2) is `[?]` `cannot
 read PR state on <backend>; merge by hand, then mark this step [x] with
 /devagent:checklist-mark`; any other failure is `[?]` (read) `could not

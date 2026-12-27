@@ -314,3 +314,28 @@ OID=cccccccccccccccccccccccccccccccccccccccc
     STUB_MRSTATE_RC=78 run "$MM" "$TEST_PROJECT" </dev/null
     _wait_is read "cannot read PR state on gitlab; merge by hand, then mark this step [x] with /devagent:checklist-mark"
 }
+
+# ---- commands/mergemr.md ---------------------------------------------------------
+
+@test "#911 docs: the gate row sits between 7 and 8 and quotes the script's texts" {
+    local doc="$DEVAGENT_ROOT/commands/mergemr.md" row t
+    [ "$(grep -oE '^\| [^ ]+ \|' "$doc" | grep -A2 '^| 7 |' | tr -d '\n')" = '| 7 || gate || 8 |' ]
+    row="$(grep -F '| gate |' "$doc")"
+    for t in 'merge gate open: ' 'merge gate unreadable: ' "$EXPECTED" 'merge gate unreadable: unclosed comment or fence' \
+        'merge gate unreadable: cannot read mr.md' ' (auto-merge disabled)' ' (could not disable auto-merge: ' \
+        '; disable it on the forge)' ' (PR is in a merge queue; remove it on the forge)'; do
+        grep -qF -- "$t" <<<"$row" || { echo "the gate row lacks: $t" >&2; return 1; }
+        cat "$MM" "$DEVAGENT_ROOT/scripts/lib/merge-gates.sh" | grep -F -- "$t" >/dev/null \
+            || { echo "no script prints: $t" >&2; return 1; }
+    done
+    grep -F '| 3 |' "$doc" | grep -qF ' with merge gate open: <text>'
+}
+
+@test "#911 docs: the documented example parses" {
+    awk '/^## Merge gates \(rule gate\)/ { s = 1; next } s && /^```/ { if (f) exit; f = 1; next } f' \
+        "$DEVAGENT_ROOT/commands/mergemr.md" > "$DEVAGENT_TMP/example.md"
+    run "$DEVAGENT_ROOT/scripts/merge-gates.sh" "$DEVAGENT_TMP/example.md"
+    echo "$output" >&2
+    [ "$status" -eq 0 ]
+    [ "$(cut -f2 <<<"$output" | tr '\n' ' ')" = 'open met waived ' ]
+}

@@ -125,7 +125,8 @@ merge_gates_read() {
   [ -z "$open" ] || MG_REASON+="; merge gate open: ${open#; }"
   if [ -n "$bad" ]; then
     [ "$nbad" -le 5 ] || bad+=" (+$((nbad - 5)) more)"
-    MG_REASON+="; merge gate unreadable: ${bad#; } (expected \"- open: <text>\", \"- met: <text> — <evidence>\" or \"- waived: <text> — <reason>\", with an em dash)"
+    MG_REASON+="; merge gate unreadable: ${bad#; } "
+    MG_REASON+='(expected "- open: <text>", "- met: <text> — <evidence>" or "- waived: <text> — <reason>", with an em dash)'
   fi
   case "$rc" in
     0) ;;
