@@ -241,3 +241,76 @@ QUEUE_SFX=' (PR is in a merge queue; remove it on the forge)'
     _wait_is 12 "merge accepted; waiting (green, MERGEABLE/CLEAN)"
     [ ! -e "$MERGE_LOG" ]
 }
+
+# ---- a PR already merged, and other code backends -----------------------------------
+
+OID=cccccccccccccccccccccccccccccccccccccccc
+
+@test "#911 merged elsewhere with an open gate: [x], and the log names the gate" {
+    _gates '- open: a'
+    _view state=merged mergecommit=$OID
+    _run
+    [ "$status" -eq 0 ]
+    assert_step "$CL" 20 x mergemr
+    _mrlog | grep -qxF "PR $URL merged (merge commit $OID) with merge gate open: a"
+    [ "$(_transitions)" -eq 1 ]
+}
+
+@test "#911 merged elsewhere with an unreadable gate says so" {
+    _gates 'prose'
+    _view state=merged mergecommit=$OID
+    _run
+    assert_step "$CL" 20 x mergemr
+    _mrlog | grep -qxF "PR $URL merged (merge commit $OID) with merge gate unreadable: prose $EXPECTED"
+}
+
+@test "#911 merged elsewhere with only a met gate: today's line, and the met line is logged" {
+    _gates '- met: a — b'
+    _view state=merged mergecommit=$OID
+    _run
+    assert_step "$CL" 20 x mergemr
+    _mrlog | grep -qxF "PR $URL merged (merge commit $OID)"
+    [ "$(_count 'merge gate met: a — b')" -eq 1 ]
+}
+
+@test "#911 other backend: open waits on the gate under both merge_mr values" {
+    _gitlab
+    _gates '- open: a' '- met: m — e'
+    local mm
+    for mm in true false; do
+        _setb permissions.merge_mr "$mm"
+        STUB_MRSTATE=OPEN run "$MM" "$TEST_PROJECT" </dev/null
+        _wait_is gate "merge gate open: a"
+        [[ "$output" == *"$OPERATOR_ONLY"* ]]
+    done
+    [ "$(_count 'merge gate met: m — e')" -eq 1 ]
+}
+
+@test "#911 other backend: merged with an open gate names it, with merge commit -" {
+    _gitlab
+    _gates '- open: a'
+    STUB_MRSTATE=MERGED run "$MM" "$TEST_PROJECT" </dev/null
+    [ "$status" -eq 0 ]
+    assert_step "$CL" 20 x mergemr
+    _mrlog | grep -qxF "PR $URL merged (merge commit -) with merge gate open: a"
+}
+
+@test "#911 other backend: the gate precedes CI NOT CHECKED; rule 20 stops once it is met" {
+    _gitlab
+    _req "[\"$GBT\"]"
+    _gates '- open: a'
+    STUB_MRSTATE=OPEN run "$MM" "$TEST_PROJECT" </dev/null
+    _wait_is gate "merge gate open: a"
+    [ "$(_calls mr-checks)" -eq 0 ]
+    _gates '- met: a — b'
+    STUB_MRSTATE=OPEN run "$MM" "$TEST_PROJECT" </dev/null
+    [ "$status" -eq 1 ]
+    [[ "$(_reason)" == "mergemr rule 20: CI NOT CHECKED: "* ]]
+}
+
+@test "#911 other backend: no mr-state keeps the cannot-read wait" {
+    _gitlab
+    _gates '- open: a'
+    STUB_MRSTATE_RC=78 run "$MM" "$TEST_PROJECT" </dev/null
+    _wait_is read "cannot read PR state on gitlab; merge by hand, then mark this step [x] with /devagent:checklist-mark"
+}

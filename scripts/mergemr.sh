@@ -356,8 +356,10 @@ if [ -z "$mr_url" ]; then                                                    # r
 fi
 
 # The gates (#911): one read of a local file, for every path below. Sets MG_REASON
-# (empty: nothing holds the merge) and MG_DONE.
+# (empty: nothing holds the merge) and MG_DONE. A PR already merged is recorded as such;
+# gate_held then says in its log line what merged unverified.
 merge_gates_read "$issue_dir/mr.md"
+gate_held="${MG_REASON:+ with $MG_REASON}"
 
 # ---- other backends: one mr-state read, whatever merge_mr says -----------------------
 # Merging is GitHub only (#885). Decided by the code backend's name, so a non-github
@@ -381,10 +383,12 @@ if [ "$backend" != github ]; then
         *) _wait read "could not read PR $mr_url: $_CALL_ERR" ;;
     esac
     case "$_ST" in
-        merged) _merged "PR $mr_url merged (merge commit -)" ;;
+        merged) _gate_log; _merged "PR $mr_url merged (merge commit -)$gate_held" ;;
         closed) _stop 4 "$R4_TEXT" ;;
         draft)  _wait 5 "draft PR" ;;
         open)
+            _gate_log
+            [ -z "$MG_REASON" ] || _gate_wait ""                                 # rule gate
             [ "${#REQUIRED_CHECKS[@]}" -gt 0 ] || _wait 8 "waiting for merge (merge step supports github only)"
             ci_read "$project" "$issue_arg" "$mr_url"
             case "$CI_RESULT" in
@@ -414,7 +418,10 @@ _rc_eval
 
 # ---- rules 3-8: whatever merge_mr says ------------------------------------------------
 
-[ "$CI_RESULT" != merged ] || _merged "PR $mr_url merged (merge commit $MV_MERGECOMMIT)"   # rule 3
+if [ "$CI_RESULT" = merged ]; then                                            # rule 3
+    _gate_log
+    _merged "PR $mr_url merged (merge commit $MV_MERGECOMMIT)$gate_held"
+fi
 [ "$CI_RESULT" != closed ] || _stop 4 "$R4_TEXT"                                         # rule 4
 [ "$MV_DRAFT" != true ] || _wait 5 "draft PR"                                            # rule 5
 
