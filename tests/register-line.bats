@@ -7,7 +7,7 @@
 bats_require_minimum_version 1.5.0
 
 load 'lib/bats-helpers'
-load 'lib/rounds-docs'   # _flat, _in, _has, _lacks
+load 'lib/rounds-docs'   # _flat, _in, _has, _lacks, _section
 . "${BATS_TEST_DIRNAME}/lib/changelog-text.bash"
 
 R="$PLUGIN_ROOT"
@@ -146,7 +146,7 @@ _finishes() {
   local t="$R/templates/imPlan_template.md"
   run grep -cE '^Pothole register: ' "$t"
   [ "$output" = 0 ]
-  _in 'the plan template' "$(_between "$t" '## Potholes considered' '## Open questions')" "$WHOLE_FORM" "$PART_FORM" '`Matches (incomplete):`'
+  _in 'the plan template' "$(_section "$t" '## Potholes considered' | _flat)" "$WHOLE_FORM" "$PART_FORM" '`Matches (incomplete):`'
 }
 
 # ---- The records of the rule.
@@ -161,6 +161,5 @@ _finishes() {
 @test "#1355 a changelog entry describes the change" {
   local cl
   cl="$(changelog_text "$R")"
-  grep -F '(#1355)' <<< "$cl" > "$BATS_TEST_TMPDIR/entry"
-  _in 'the changelog entry' "$(cat "$BATS_TEST_TMPDIR/entry")" 'pothole register' 'restart'
+  [ -n "$(_cl_entry '(#1355)' 'pothole register' 'restart' <<< "$cl")" ]
 }

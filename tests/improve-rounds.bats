@@ -47,6 +47,9 @@ ${ev%$'\n'}
 Q
 }
 
+# _door: the step's door.
+_door() { run --separate-stderr "$S/answer-for-step.sh" toy Issue-7 improve --blocking; }
+
 # _three_tripped: three tripped runs, each followed by --save and a fix; the
 # third record exits 3 (the cap). The fix before the hold is the caller's.
 _three_tripped() {

@@ -51,8 +51,7 @@ _adopt() {
   if [ -n "$prev" ]; then pv=(--prev "$prev"); fi
   out="$("$S/dispatch-lint.sh" "$c" "$ctx" --class improve --kind "$kind" "${pv[@]}" 2>/dev/null)" || rc=$?
   if [ "$rc" -eq 0 ]; then
-    BUGS="${out%% *}" BUGS="${BUGS#bugs=}" REG_TOKEN=""
-    if [[ "$out" == *' '* ]]; then REG_TOKEN="${out#* }"; fi
+    read -r BUGS REG_TOKEN <<< "${out#bugs=}"
     "$S/redraft.sh" toy Issue-7 --adopt "$c" "$run" pass > /dev/null
   elif [ "$rc" -eq 1 ]; then
     "$S/redraft.sh" toy Issue-7 --adopt "$c" "$run" reject > /dev/null
@@ -103,9 +102,6 @@ _hold() {
 
 # _answer <args...>: answer.sh as the operator (marker unset).
 _answer() { run --separate-stderr env -u DEVAGENT_UNATTENDED "$S/answer.sh" "$@"; }
-
-# _door: the step's door.
-_door() { run --separate-stderr "$S/answer-for-step.sh" toy Issue-7 improve --blocking; }
 
 # _acted <NN> <option> [<suffix>]: the acted-on entry, by the reference's template.
 _acted() { "$S/checklist-log.sh" "$D" improve "acted on question $1 ($2)${3:+ $3}"; }
