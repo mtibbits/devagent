@@ -201,12 +201,14 @@ All commands live under the `/devagent:` namespace.
 ### Checklist primitives
 Low-level building blocks the workflow commands use; you rarely call them
 directly. `checklist-init`, `checklist-mark`, `checklist-advance`,
-`checklist-log`, `checklist-stuck`, `checklist-unstuck`. Three scripts with no
+`checklist-log`, `checklist-stuck`, `checklist-unstuck`. Four scripts with no
 slash command sit beside them: `scripts/checklist-round.sh`, the round counter
 of the fix-and-recheck loops (#1297); `scripts/redraft.sh`, improve's
 re-draft and its saved copies (#929), which also adopts improve's, review's
-and redmr's run reports (#930); and `scripts/review-wave.sh`, which says how
-review and redmr share one review wave (#669).
+and redmr's run reports (#930); `scripts/review-wave.sh`, which says how
+review and redmr share one review wave (#669); and `scripts/issue-context.sh`,
+which prints one issue's tree, branch, baseline and pending review comments
+(#751).
 
 > The 25 numbered step commands above (22 mandatory + the optional `1 research`,
 > `3 spike`, and `19 mergetoall` steps), plus `next` / `revise` / `comments`, together with the tables in this

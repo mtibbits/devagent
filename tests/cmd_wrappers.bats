@@ -404,7 +404,7 @@ S
   grep -qF 'These rules hold on `superpowers:executing-plans`, on a switch to `superpowers:subagent-driven-development`, and on the no-draft direct path' <<<"$x"
   grep -qF "declared worktree preference" <<<"$x"
   grep -qF "Work in the issue's recorded tree." <<<"$x"
-  grep -qF 'an empty or null `worktree_path` means unset' <<<"$x"
+  grep -qF 'That tree is the `tree=` line of item 2'"'"'s call.' <<<"$x"   # #751: the script holds the rule
   grep -qF 'Do not create or enter any other worktree' <<<"$x"
   grep -qF 'no `EnterWorktree`, no `git worktree add`, no subagent dispatched with worktree isolation' <<<"$x"
   # born_red=true: the Completion handoff runs born-red.sh, which adds its own ephemeral worktree.

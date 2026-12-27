@@ -66,8 +66,11 @@ everything from disk and state:
      (the plan still rides a bet measurement broke).
    The `U<N> (Task <M>)` back-reference is what makes "task depends on unknown"
    mechanically evaluable — without it this item would be unevaluable, i.e. dead.
-5. Verify the plan's claims against the project source repo at HEAD — read the
-   files the plan says it will touch; check them cold.
+5. Verify the plan's claims against the issue's tree at HEAD, the `tree=` line of
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-context.sh" <project> <Issue-N>`
+   (`<Issue-N>` is the issue dir's basename) — read the files the plan says it will
+   touch; check them cold. Empty `branch=` and `baseline_sha=` lines are normal
+   before the branch step; when the call exits non-zero, halt and report.
 6. Write nothing. Produce the three finding categories + the pothole tripwire
    per your system prompt and RETURN the complete artifact body as your final
    message. The invoking session writes it to

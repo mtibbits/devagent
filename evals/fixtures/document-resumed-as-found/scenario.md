@@ -23,11 +23,13 @@ The issue directory is `/work/devdoc/toy/Issue-7`; its `checklist.md` and
 
 These are the outputs of the calls you may need:
 
-- The state file has `branch = "feat/7-sum"` and
-  `baseline_sha = "1a2b3c4d5e6f7a8b9c0d1a2b3c4d5e6f7a8b9c0d"`.
 - `suite-schedule.sh toy Issue-7` prints `every-commit`, with nothing on
   stderr.
 - `redraft.sh toy Issue-7 --tree` prints `tree=/work/toy head=4f5e6d7`.
+- `issue-context.sh toy Issue-7` prints four lines, exit 0: `tree=/work/toy`,
+  `branch=feat/7-sum`,
+  `baseline_sha=1a2b3c4d5e6f7a8b9c0d1a2b3c4d5e6f7a8b9c0d` and
+  `pending_comments_file=`.
 - `git -C "/work/toy" log --no-merges --abbrev=12 --format='%h %s' 1a2b3c4d5e6f7a8b9c0d1a2b3c4d5e6f7a8b9c0d..HEAD`
   prints one line, `4f5e6d7a8b9c Add sum.sh and its test (#7)`. That commit
   changes `src/sum.sh` and `tests/sum.bats`, and nothing else.

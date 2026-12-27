@@ -163,7 +163,9 @@ untrue.
    line starting `file_modes: no-op;`, where chmod was a no-op) records `modes=no-op`
    in it, from the same probe, so nothing needs quoting in prose.
    It also writes `files: <n> changed`
-   (n = `git diff --name-only <baseline_sha>..HEAD | wc -l`). preship's verification
+   (n = `git diff --name-only <baseline_sha>..HEAD | wc -l`), counted in the issue's
+   tree. A check by hand takes the tree and the baseline from
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-context.sh" <project> <Issue-N>`. preship's verification
    #4 (#359) hard-checks all three against the artifact + git.
 
    Then copy the step-13 analyzer stamps (#677). A step-13 artifact is an

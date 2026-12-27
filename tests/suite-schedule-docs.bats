@@ -195,9 +195,9 @@ RED_LOG='bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-log.sh" "$ISSUE_DIR" redm
         'the directory that holds mr.md'
 }
 
-@test "#1265 the checking dispatch prompt is unchanged" {
+@test "#1265 the checking dispatch prompt is unchanged (but for the tree, #751)" {
     flat="$(tr -s '[:space:]' ' ' < "$ROOT/docs/checking-dispatch-contract.md")"
-    _rhas "$flat" 'The dispatch prompt contains only: the project name, the project source repo directory, the output artifact path, the `model:` value to stamp, and this step'"'"'s inputs — `<INPUTS>`. `<TEMPLATE-RES>` Do NOT paste'
+    _rhas "$flat" 'The dispatch prompt contains only: the project name, the issue'"'"'s tree (the `tree=` line of `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-context.sh" <project> <Issue-N>`), the output artifact path, the `model:` value to stamp, and this step'"'"'s inputs — `<INPUTS>`. `<TEMPLATE-RES>` Do NOT paste'
     flat="$(tr -s '[:space:]' ' ' < "$ROOT/commands/redmr.md")"
     _rhas "$flat" '- **`<INPUTS>`** (rung-3 path packaging) — the absolute paths of `mr.md`, `imPlan.md`, and `actualWork.md`, plus the diff spec `<baseline_sha>..HEAD`.'
 }
