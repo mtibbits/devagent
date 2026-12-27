@@ -335,7 +335,7 @@ EOF
   [ "$status" -eq 0 ] || { echo "preship-evidence rc=$status $output" >&2; return 1; }
   [[ "$output" != *repeated* && "$output" != *'not backed'* ]] || { echo "$output" >&2; return 1; }
   k="$(_option_bullet "$DMR" keep)"
-  _in "commands/draftmr.md, keep" "$k" 'items 1 to 5 are skipped, and the body is not written again' \
+  _in "commands/draftmr.md, keep" "$k" "items 1 to 5 are skipped, except that item 4a's missing \`open:\` lines are added, and the body is not written again" \
     'replace the `born-red:` line and the `analyzer:` lines with the ones item 6 derives now (the old ones are removed, never added to)' \
     'then the stamp call, and item 7' 'only now can it compare a suite total with the run' \
     'A body with no Evidence block stays as it is' \

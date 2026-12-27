@@ -8,6 +8,15 @@
 
 ## Testing
 <!-- How did you verify this? For performance changes, include benchmark output if available. -->
+<!-- Merge gates: a check that only the operator can make and that is owed before the
+     merge holds the merge as a line in a section of its own, after this one. Omit the
+     section when nothing is owed. One line each, never wrapped. An agent writes open:
+     lines only; the operator flips them.
+       ## Merge gates
+       - open: <what must be done or decided>
+       - met: <what was done> — <evidence>
+       - waived: <what was not done> — <reason>
+-->
 
 
 ## Evidence

@@ -318,3 +318,14 @@ _gate_is() {
     _body '<!-- merge gate -->' 'x'
     [ "$(_each_awk merge_gates_mention "$F")" = $'\nrc 1' ]
 }
+
+# ---- templates/mr_template.md --------------------------------------------------------
+
+@test "#911 template: the example is commented out, and uncommented it parses" {
+    F="$ROOT/templates/mr_template.md"
+    _scan_is 0
+    sed -n '/^ *## Merge gates$/,/^-->$/p' "$F" | sed '$d; s/^ *//' > "$BATS_TEST_TMPDIR/ex.md"
+    F="$BATS_TEST_TMPDIR/ex.md"
+    _scan_is 0 '2|open|<what must be done or decided>' '3|met|<what was done> — <evidence>' \
+        '4|waived|<what was not done> — <reason>'
+}
