@@ -370,7 +370,7 @@ _spec52() { awk '/^### 5\.2 /{on=1} /^### 5\.3 /{on=0} on' "$SPEC" | tr -s '[:sp
 
 @test "final: lint - a zero-bug report with a plain line passes, a 'None' bullet is rejected" {
   local d="$BATS_TEST_TMPDIR"
-  printf 'context: subagent\nmodel: opus\n\n# Improve findings\n\n## Summary\n0 bugs, 0 side-effects, 0 ambiguities\n\n### Bugs\nNone.\n\n### Unintended side effects\nNone.\n\n### Ambiguities\nNone.\n' > "$d/ok.md"
+  printf 'context: subagent\nmodel: opus\n\n# Improve findings\n\n## Summary\n0 bugs, 0 side-effects, 0 ambiguities\nPothole register: read whole, 3 entries\n\n### Bugs\nNone.\n\n### Unintended side effects\nNone.\n\n### Ambiguities\nNone.\n' > "$d/ok.md"
   run bash "$R/scripts/dispatch-lint.sh" "$d/ok.md" subagent --class improve --kind full
   [ "$status" -eq 0 ]
   [ "${lines[${#lines[@]}-1]}" = "bugs=0" ]

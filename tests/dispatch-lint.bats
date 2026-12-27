@@ -230,9 +230,13 @@ _routes() {
 _items() { local i; for ((i = 1; i <= $1; i++)); do printf -- '- %s %s: Task 2 breaks here\n' "$2" "$i"; done; }
 
 # _imp <ctx> <count line> <bugs listed> [<line after Summary>...]: an improve report.
+# REG replaces its pothole register line (#1355); REG=none leaves it out, as in
+# a re-check's report and in one adopted before the line existed.
 _imp() {
-    local ctx="$1" count="$2" nb="$3"; shift 3
-    printf 'context: %s\nmodel: fable (per-issue)\n\n# Improve findings — 2026-12-14\n\n## Summary\n%s\n\n' "$ctx" "$count"
+    local ctx="$1" count="$2" nb="$3" reg="${REG-Pothole register: read whole, 3 entries}"; shift 3
+    printf 'context: %s\nmodel: fable (per-issue)\n\n# Improve findings — 2026-12-14\n\n## Summary\n%s\n' "$ctx" "$count"
+    if [ "$reg" != none ]; then printf '%s\n' "$reg"; fi
+    echo
     if [ "$#" -gt 0 ]; then printf '%s\n' "$@"; echo; fi
     echo '### Bugs'; _items "$nb" bug; echo
     echo '### Unintended side effects'; _items 2 effect; echo
@@ -331,12 +335,12 @@ _rej() {  # the last run --separate-stderr rejected: exit 1, nothing on stdout
 }
 
 # _prev <B>: a previous full report with B bugs, at $D/prev.md.
-_prev() { _imp subagent "$1 bugs, 1 side-effect, 1 ambiguity" "$1" > "$D/prev.md"; }
+_prev() { REG=none _imp subagent "$1 bugs, 1 side-effect, 1 ambiguity" "$1" > "$D/prev.md"; }
 
 # _re <count line> <bugs listed> <ledger line>...: a re-check report at $D/r.md.
 _re() {
     local count="$1" nb="$2"; shift 2
-    _imp subagent "$count" "$nb" '## Previous bugs' "$@" > "$D/r.md"
+    REG=none _imp subagent "$count" "$nb" '## Previous bugs' "$@" > "$D/r.md"
 }
 
 _recheck() { run --separate-stderr LINT "$D/r.md" subagent --class improve --kind recheck --prev "$D/prev.md"; }
@@ -375,15 +379,152 @@ _recheck() { run --separate-stderr LINT "$D/r.md" subagent --class improve --kin
     _re '0 bugs, 0 side-effects, 0 ambiguities' 0 '- P1: resolved' 'and P2 too'
     _recheck; _rej                                                     # a line that is no ledger line
     # The ledger must follow Summary directly.
-    { _imp subagent '0 bugs, 0 side-effects, 0 ambiguities' 0; printf '%s\n' '' '## Previous bugs' '- P1: resolved' '- P2: resolved'; } > "$D/r.md"
+    { REG=none _imp subagent '0 bugs, 0 side-effects, 0 ambiguities' 0; printf '%s\n' '' '## Previous bugs' '- P1: resolved' '- P2: resolved'; } > "$D/r.md"
     _recheck; _rej
 }
 
 @test "recheck: a previous report without its count line is rejected (#929)" {
-    _imp subagent 'no count here' 2 > "$D/prev.md"
+    REG=none _imp subagent 'no count here' 2 > "$D/prev.md"
     _re '0 bugs, 0 side-effects, 0 ambiguities' 0 '- P1: resolved' '- P2: resolved'
     _recheck; _rej
     [[ "$stderr" == *prev* ]]
+}
+
+# ---- #1355: the pothole register line of a first-run improve report.
+
+WHOLE='Pothole register: read whole, 3 entries'
+PART='Pothole register: not read whole: the Read was refused'
+TWO='2 bugs, 2 side-effects, 1 ambiguity'
+
+_full() { run --separate-stderr LINT "$D/r.md" subagent --class improve --kind full "$@"; }
+
+# _regrej <leg>: the last run rejected the report for its register line.
+_regrej() {
+    _rej || { echo "leg: $1" >&2; return 1; }
+    [[ "$stderr" == *"pothole register line"* ]] || { echo "leg: $1 err=$stderr" >&2; return 1; }
+}
+
+# _pass <stdout>: the last run passed and printed exactly <stdout>.
+_pass() {
+    [ "$status" -eq 0 ] && [ "$output" = "$1" ] || { echo "rc=$status out=$output err=$stderr" >&2; return 1; }
+}
+
+@test "class improve: a first-run report with no register line is rejected (#1355)" {
+    local ctx
+    for ctx in subagent inline; do
+        REG=none _imp "$ctx" "$TWO" 2 > "$D/r.md"
+        run --separate-stderr LINT "$D/r.md" "$ctx" --class improve --kind full
+        _regrej "$ctx"
+        # The reject text is the re-dispatch's nudge: it holds both forms.
+        [[ "$stderr" == *"'Pothole register: read whole, <N> entries'"* ]]
+        [[ "$stderr" == *"'Pothole register: not read whole: <reason>'"* ]]
+    done
+}
+
+@test "class improve: two register lines are rejected (#1355)" {
+    REG="$WHOLE"$'\n'"$WHOLE" _imp subagent "$TWO" 2 > "$D/r.md"
+    _full; _regrej whole+whole
+    REG="$WHOLE"$'\n'"$PART" _imp subagent "$TWO" 2 > "$D/r.md"
+    _full; _regrej whole+partial
+}
+
+@test "class improve: a register line outside ## Summary is rejected (#1355)" {
+    REG=none _imp subagent "$TWO" 2 | sed "s/^### Bugs\$/&\n$WHOLE/" > "$D/r.md"
+    grep -qxF "$WHOLE" "$D/r.md"
+    _full; _regrej 'outside only'
+    _imp subagent "$TWO" 2 | sed "s/^### Bugs\$/&\n$WHOLE/" > "$D/r.md"
+    [ "$(grep -cxF "$WHOLE" "$D/r.md")" -eq 2 ]
+    _full; _regrej 'inside and outside'
+}
+
+@test "class improve: a near-miss of the register line in ## Summary is rejected (#1355)" {
+    local reg
+    local -a legs=(
+        'Pothole register: read whole, 3 entries.'
+        'Pothole register: read whole, 0 entries'
+        'Pothole register: read whole, <N> entries'
+        'Pothole register: not read whole: <reason>'
+        'Pothole register: not read whole: '
+        'Pothole register: not read whole:'
+        "- $WHOLE"
+        "**$WHOLE**"
+        'pothole register: read whole, 3 entries'
+        "$WHOLE"$'\n''Pothole register: resolved with 3 layers'
+    )
+    for reg in "${legs[@]}"; do
+        REG="$reg" _imp subagent "$TWO" 2 > "$D/r.md"
+        _full; _regrej "$reg"
+    done
+    # The last leg is found as two claims, one of them valid.
+    [[ "$stderr" == *'(found 2 inside, 1 in one of the two forms, 0 outside)'* ]]
+}
+
+@test "class improve: the read-whole form passes and prints bugs=B only (#1355)" {
+    REG='Pothole register: read whole, 477 entries' _imp subagent "$TWO" 2 > "$D/r.md"
+    _full; _pass 'bugs=2'
+    sed -i '3,$s/$/\r/' "$D/r.md"
+    _full; _pass 'bugs=2'
+}
+
+@test "class improve: the not-read-whole form passes and prints register=partial (#1355)" {
+    REG="$PART" _imp subagent "$TWO" 2 > "$D/r.md"
+    _full; _pass 'bugs=2 register=partial'
+    _full --adopted; _pass 'bugs=2 register=partial'
+}
+
+@test "class improve: a register line inside a fence, and one quoted in a bug bullet, do not count (#1355)" {
+    local fenced=$'```\n'"$PART"$'\n```' reg
+    # With the report's own line they add nothing; without it they are no line.
+    REG="$WHOLE"$'\n'"$fenced" _imp subagent "$TWO" 2 > "$D/r.md"
+    _full; _pass 'bugs=2'
+    REG="$fenced" _imp subagent "$TWO" 2 > "$D/r.md"
+    _full; _regrej 'fence only'
+    for reg in "$WHOLE" none; do
+        REG="$reg" _imp subagent "$TWO" 2 | sed "s/^- bug 1: .*/- $PART/" > "$D/r.md"
+        grep -qxF -- "- $PART" "$D/r.md"
+        _full
+        if [ "$reg" = none ]; then _regrej 'bullet only'; else _pass 'bugs=2'; fi
+    done
+}
+
+@test "recheck: no register line is needed, in the report or in its --prev report (#1355)" {
+    _prev 2
+    _re '1 bug, 0 side-effects, 0 ambiguities' 1 '- P1: open' '- P2: resolved'
+    run grep -ci 'pothole register' "$D/prev.md" "$D/r.md"
+    [ "$status" -eq 1 ]
+    _recheck; _pass 'bugs=1'
+    run --separate-stderr LINT "$D/r.md" subagent --class improve --kind recheck --prev "$D/prev.md" --adopted
+    _pass 'bugs=1'
+    # A previous first run that has the line, in either form, changes nothing.
+    REG="$PART" _imp subagent "$TWO" 2 > "$D/prev.md"
+    _recheck; _pass 'bugs=1'
+}
+
+@test "class improve: --adopted accepts a report without the line and still prints its bug count (#1355)" {
+    REG=none _imp subagent '14 bugs, 2 side-effects, 1 ambiguity' 14 > "$D/r.md"
+    _full --adopted; _pass 'bugs=14'
+    _full; _regrej 'without the flag'
+}
+
+@test "class improve: --adopted keeps every other check (#1355)" {
+    REG=none _imp subagent '11 bugs, 2 side-effects, 1 ambiguity' 10 > "$D/r.md"
+    _full --adopted; _rej
+    [[ "$stderr" == *"### Bugs"* ]]
+}
+
+@test "class improve: --adopted with another class or none, or with a value, is a usage error (#1355)" {
+    _imp subagent "$TWO" 2 > "$D/r.md"
+    local leg
+    for leg in '--class review --kind full' '--class redmr --kind full' '--class preship' ''; do
+        # shellcheck disable=SC2086  # the leg's words
+        run --separate-stderr LINT "$D/r.md" subagent $leg --adopted
+        [ "$status" -eq 2 ] || { echo "[$leg]: rc=$status err=$stderr" >&2; false; }
+        [ -z "$output" ]
+        [[ "$stderr" == *'--adopted is for --class improve only'* ]]
+    done
+    _full --adopted=x
+    [ "$status" -eq 2 ]
+    [ -z "$output" ]
 }
 
 # ---- #930: --class review (the count line) and --kind recheck (the ledger of

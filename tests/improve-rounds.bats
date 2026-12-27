@@ -36,12 +36,16 @@ S="$PLUGIN_ROOT/scripts"
 _items() { local i; for ((i = 1; i <= $1; i++)); do printf -- '- %s %s: Task 2 breaks here\n' "$2" "$i"; done; }
 
 # _rep <file> <ctx> <B> [<ledger line>...]: a checker report with B bugs; with
-# ledger lines it is a re-check's.
+# ledger lines it is a re-check's. A first run's report holds the pothole
+# register line (#1355); REG replaces it, and REG=none leaves it out.
 _rep() {
-  local f="$1" ctx="$2" b="$3"
+  local f="$1" ctx="$2" b="$3" reg
   shift 3
+  if [ "$#" -gt 0 ]; then reg="${REG-none}"; else reg="${REG-Pothole register: read whole, 3 entries}"; fi
   {
-    printf 'context: %s\nmodel: fable (per-issue)\n\n# Improve findings\n\n## Summary\n%s bugs, 1 side-effect, 1 ambiguity\n\n' "$ctx" "$b"
+    printf 'context: %s\nmodel: fable (per-issue)\n\n# Improve findings\n\n## Summary\n%s bugs, 1 side-effect, 1 ambiguity\n' "$ctx" "$b"
+    if [ "$reg" != none ]; then printf '%s\n' "$reg"; fi
+    echo
     if [ "$#" -gt 0 ]; then printf '%s\n' '## Previous bugs' "$@" ''; fi
     echo '### Bugs'; _items "$b" bug; echo
     echo '### Unintended side effects'; _items 1 effect; echo

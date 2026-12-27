@@ -6,7 +6,7 @@
 # report came back" — deliberately MINIMAL (templates own full structure, #134).
 #
 #   dispatch-lint.sh <artifact> <expected-context> [--class review|redmr|preship|improve]
-#                    [--kind full|recheck] [--prev <report>]
+#                    [--kind full|recheck] [--prev <report>] [--adopted]
 #
 # PRIMARY MECHANISM (#458, register PR #524): the producer or relay WRITEs the
 # artifact to a FILE, never echoes it through a prose relay — a relayed report
@@ -20,11 +20,20 @@
 # rc 2 = a usage error (#929): nothing was read, and a carrier stops and shows
 # stderr instead of archiving a report it never linted. An unknown class or
 # --* flag, --class improve, review or redmr without --kind, --kind recheck without --prev,
-# --kind or --prev with another class, and an unreadable --prev are usage errors.
+# --kind, --prev or --adopted with another class, and an unreadable --prev are
+# usage errors.
 # --class improve (#929; spec §5.2) also checks the count line (one, inside
 # ## Summary, and ### Bugs holding that many top-level items) and, for --kind
 # recheck, the ## Previous bugs ledger against the --prev report's count. On
-# PASS it prints bugs=<B> on stdout.
+# PASS it prints bugs=<B> on stdout. A --kind full report also needs exactly one
+# pothole register line, inside ## Summary (#1355):
+#   Pothole register: read whole, <N> entries
+#   Pothole register: not read whole: <reason>
+# The second form passes too, and stdout is then "bugs=<B> register=partial":
+# improve stops on that token before it records the run. --adopted says that the
+# report was adopted earlier, maybe before this line existed, and drops the
+# requirement; every other check stays. A re-check reads no register and needs
+# no line, and a --prev report is never checked for one.
 # --class review (#930; spec §5.2) needs --kind full|recheck too, and --prev for
 # a re-check. It requires exactly one count line outside fences,
 # "<B> blocking[, ...]", and prints blocking=<B> on PASS. A re-check carries one
@@ -57,7 +66,7 @@ _usage() { echo "dispatch-lint: usage: $1" >&2; exit 2; }
 
 artifact="${1:-}"
 expected_context="${2:-}"
-class="" kind="" prev="" have_class=0
+class="" kind="" prev="" have_class=0 adopted=0
 shift $(( $# >= 2 ? 2 : $# )) || true
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -70,6 +79,7 @@ while [ $# -gt 0 ]; do
       esac
       shift 2 ;;
     --class=*) class="${1#--class=}"; have_class=1; shift ;;
+    --adopted) adopted=1; shift ;;
     --*) _usage "unknown flag $1" ;;
     *) shift ;;
   esac
@@ -83,6 +93,7 @@ case "$expected_context" in subagent|inline) ;; *) _usage "expected-context must
 if [ "$have_class" = 1 ]; then
   case "$class" in review|redmr|preship|improve) ;; *) _usage "--class is one of review, redmr, preship and improve" ;; esac
 fi
+[ "$adopted" = 0 ] || [ "$class" = improve ] || _usage "--adopted is for --class improve only"
 if [ "$class" = improve ] || [ "$class" = review ] || [ "$class" = redmr ]; then
   [ -n "$kind" ] || _usage "--class $class takes --kind full|recheck"
   case "$kind" in full|recheck) ;; *) _usage "--kind is full or recheck" ;; esac
@@ -185,6 +196,11 @@ COUNT_RE='^([0-9]{1,4}) bugs?, [0-9]{1,4} side-effects?, [0-9]{1,4} ambigu(ity|i
 LEDGER_RE='^- (P[1-9][0-9]{0,3}: (resolved|open)|N[1-9][0-9]{0,3}: new)( .*)?$'
 FENCE_RE='^[[:space:]]*(```|~~~)'
 ITEM_RE='^([-*]|[0-9]+\.) '
+# The pothole register line (#1355). REG_CLAIM_RE is matched against the
+# lowercased line: a claim is recognised loosely and accepted strictly.
+REG_WHOLE_RE='^Pothole register: read whole, [1-9][0-9]{0,5} entries$'
+REG_PART_RE='^Pothole register: not read whole: [^[:space:]<].*$'
+REG_CLAIM_RE='^[[:space:]]*([-*>][[:space:]]+)?[*_`]*pothole register:'
 REVIEW_COUNT_RE='^([0-9]{1,4}) blocking(, .*)?$'
 REDMR_COUNT_RE='^([0-9]{1,4}) blocking, ([0-9]{1,4}) major, ([0-9]{1,4}) minor, ([0-9]{1,4}) info$'
 REDMR_HEAD_RE='^### \[(BLOCKING|MAJOR|MINOR|INFO|UNCLASSIFIED)\] .'
@@ -213,10 +229,15 @@ _unfenced() {
 #   IMP_ITEMS   top-level items of ### Bugs: a line starting "- ", "* " or "<n>. "
 #   IMP_AFTER   the heading that ends the ## Summary section
 #   LEDGER      the non-blank lines of ## Previous bugs, one per element
+#   IMP_REG_CLAIMS   lines of that ## Summary that claim to be the register line
+#   IMP_REG_VALID    those of them in one of its two forms
+#   IMP_REG_PART     those of them in the "not read whole" form
+#   IMP_REG_OUTSIDE  lines in one of the two forms anywhere else
 # A section ends at the next "## " or "### " heading.
 _improve_scan() {
-  local LC_ALL=C line sec="" summary_seen=0
+  local LC_ALL=C line sec="" summary_seen=0 form
   IMP_COUNTS=0 IMP_OUTSIDE=0 IMP_B="" IMP_ITEMS=0 IMP_AFTER=""
+  IMP_REG_CLAIMS=0 IMP_REG_VALID=0 IMP_REG_PART=0 IMP_REG_OUTSIDE=0
   LEDGER=()
   _unfenced "$1" || return 1
   for line in "${UNFENCED[@]}"; do
@@ -235,6 +256,17 @@ _improve_scan() {
       else
         IMP_OUTSIDE=$(( IMP_OUTSIDE + 1 ))
       fi
+    fi
+    form=""
+    if [[ "$line" =~ $REG_WHOLE_RE ]]; then form=whole
+    elif [[ "$line" =~ $REG_PART_RE ]]; then form=part
+    fi
+    if [[ "$sec" == summary ]]; then
+      if [[ "${line,,}" =~ $REG_CLAIM_RE ]]; then IMP_REG_CLAIMS=$(( IMP_REG_CLAIMS + 1 )); fi
+      if [[ -n "$form" ]]; then IMP_REG_VALID=$(( IMP_REG_VALID + 1 )); fi
+      if [[ "$form" == part ]]; then IMP_REG_PART=$(( IMP_REG_PART + 1 )); fi
+    elif [[ -n "$form" ]]; then
+      IMP_REG_OUTSIDE=$(( IMP_REG_OUTSIDE + 1 ))
     fi
     case "$sec" in
       bugs) if [[ "$line" =~ $ITEM_RE ]]; then IMP_ITEMS=$(( IMP_ITEMS + 1 )); fi ;;
@@ -396,7 +428,13 @@ case "$class" in
       || _reject "--class improve needs exactly one count line 'B bugs, S side-effects, A ambiguities' inside ## Summary and none elsewhere (found $IMP_COUNTS inside, $IMP_OUTSIDE outside)"
     [ "$IMP_ITEMS" -eq "$IMP_B" ] \
       || _reject "the count line says $IMP_B bugs but ### Bugs holds $IMP_ITEMS top-level items"
-    bugs="$IMP_B"
+    bugs="$IMP_B" register=""
+    if [ "$kind" = full ]; then
+      [ "$adopted" = 1 ] \
+        || { [ "$IMP_REG_CLAIMS" -eq 1 ] && [ "$IMP_REG_VALID" -eq 1 ] && [ "$IMP_REG_OUTSIDE" -eq 0 ]; } \
+        || _reject "--class improve --kind full needs exactly one pothole register line inside ## Summary and none elsewhere, at the start of its line: 'Pothole register: read whole, <N> entries' or 'Pothole register: not read whole: <reason>' (found $IMP_REG_CLAIMS inside, $IMP_REG_VALID in one of the two forms, $IMP_REG_OUTSIDE outside)"
+      if [ "$IMP_REG_PART" -ge 1 ]; then register=" register=partial"; fi
+    fi
     if [ "$kind" = recheck ]; then
       [ "$IMP_AFTER" = '## Previous bugs' ] \
         || _reject "a re-check puts ## Previous bugs right after ## Summary (found: '${IMP_AFTER:-<none>}')"
@@ -409,7 +447,7 @@ case "$class" in
       _ledger "$bugs" "$bprev" '## Previous bugs' bugs
     fi
     echo "dispatch-lint: PASS ($artifact)" >&2
-    printf 'bugs=%s\n' "$bugs"
+    printf 'bugs=%s%s\n' "$bugs" "$register"
     exit 0
     ;;
   review)
