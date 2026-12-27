@@ -186,7 +186,7 @@ rehydrate_render() {
   source "$root/scripts/lib/question-actions.sh" 2>/dev/null || return 1
   declare -F _lines_text_into _checklist_active_in _checklist_scope_in _checklist_find_in \
     _checklist_next_in _checklist_glyph_in _checklist_describe_in _stuck_kind_into \
-    _question_unfinished_in _question_report_into question_present \
+    _checklist_trim_in _question_unfinished_in _question_report_into question_present \
     _hook_home_set > /dev/null || return 1
   [[ -n ${_LINES_TEXT_MODE:-} ]] || return 1
 
@@ -254,6 +254,7 @@ _rh_report_active() {
   [[ -f $idir/checklist.md ]] || return 1                        # D5
   _rh_load "$idir/checklist.md" || return 1                      # D6
   _RH_CK=$_LN_RAW _RH_CT=$_LN_TEXT _RH_AS='' _RH_ASQ=0
+  _checklist_trim_in "$_RH_CK"
   if [[ -e $idir/STUCK || -L $idir/STUCK ]]; then
     [[ -f $idir/STUCK ]] || return 1                             # D7
     _rh_load "$idir/STUCK" || return 1                           # D6

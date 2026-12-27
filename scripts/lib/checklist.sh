@@ -200,6 +200,18 @@ _checklist_active_in() {
   done
 }
 
+# _checklist_trim_in <array>: drops the lines below the last heading or row, which no
+# lookup needs (_checklist_load's rule). For a caller that loads the lines itself and
+# looks up several times: each lookup would walk a long log at the end again.
+_checklist_trim_in() {
+  local -n _cl_a="$1"
+  local _cl_i
+  for ((_cl_i = ${#_cl_a[@]}; _cl_i > 0; _cl_i--)); do
+    case ${_cl_a[_cl_i-1]} in '## Revision '* | '- ['*) break ;; esac
+  done
+  _cl_a=("${_cl_a[@]:0:_cl_i}")
+}
+
 # _checklist_active_start <file>: prints _checklist_active_in's answer.
 _checklist_active_start() {
   _checklist_load_or_say "$1" || return 2
