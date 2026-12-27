@@ -69,7 +69,7 @@ BEGIN { CTL = "[" sprintf("%c", 1) "-" sprintf("%c", 31) sprintf("%c", 127) "]";
   if (!incom && match($0, /^ ? ? ?(```|~~~)/)) {
     t = substr($0, RLENGTH - 2); fch = substr(t, 1, 1); flen = run(t, 1, fch)
     # A backtick run with a backtick later on the line is inline code, not a fence.
-    if (!(fch == "`" && index(substr(t, flen + 1), "`"))) { infence = 1; pend = mentions($0) ? NR : 0; next }
+    if (!(fch == "`" && index(substr(t, flen + 1), "`"))) { infence = 1; if (mentions($0)) pend = NR; next }
   }
   line = visible($0)
   if (mention) {

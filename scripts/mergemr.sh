@@ -174,9 +174,11 @@ _on_merge() {
         " — no merge marker written; a direct /devagent:mergemr run or the next sync retries it"
 }
 
-# _merged <log message>: [x], on_merge, the next-step hint; exit 0.
+# _merged <log message>: [x], on_merge, the next-step hint; exit 0. A gate that still
+# held (#911) is named in the log line: the PR merged elsewhere, unverified.
 _merged() {
-    _done "$1"
+    _gate_log
+    _done "$1${MG_REASON:+ with $MG_REASON}"
     _on_merge
     checklist_print_next_hint "$cl" "$project" "$issue_arg"
     exit 0
@@ -298,15 +300,14 @@ _logged_since() {
         sub(/^- [0-9-]+ [0-9:]+  mergemr: /, "", line) && line == ENVIRON["_MSG"] { hit = 1 }
         END { exit !hit }' "$cl"
 }
-# _logged_since_head <message>: since the head was last recorded (the `verified_head`
-# line preship's record and forward log).
-_logged_since_head() { _logged_since '(preship|forward): verified_head ' "$1"; }
+# _log_once <reset> <message>: log <message> unless _logged_since finds it.
+_log_once() { _logged_since "$1" "$2" || log_append "$issue_dir" mergemr "$2"; }
 
 # _gate_log (#911): log each met and waived gate once per revision.
 _gate_log() {
     local g
     for g in "${MG_DONE[@]+"${MG_DONE[@]}"}"; do
-        _logged_since 'revise: ' "merge gate $g" || log_append "$issue_dir" mergemr "merge gate $g"
+        _log_once 'revise: ' "merge gate $g"
     done
 }
 # _gate_wait <suffix> (#911): the gate's [?]. Under /devagent:next nobody reads
@@ -356,10 +357,8 @@ if [ -z "$mr_url" ]; then                                                    # r
 fi
 
 # The gates (#911): one read of a local file, for every path below. Sets MG_REASON
-# (empty: nothing holds the merge) and MG_DONE. A PR already merged is recorded as such;
-# gate_held then says in its log line what merged unverified.
+# (empty: nothing holds the merge) and MG_DONE.
 merge_gates_read "$issue_dir/mr.md"
-gate_held="${MG_REASON:+ with $MG_REASON}"
 
 # ---- other backends: one mr-state read, whatever merge_mr says -----------------------
 # Merging is GitHub only (#885). Decided by the code backend's name, so a non-github
@@ -383,7 +382,7 @@ if [ "$backend" != github ]; then
         *) _wait read "could not read PR $mr_url: $_CALL_ERR" ;;
     esac
     case "$_ST" in
-        merged) _gate_log; _merged "PR $mr_url merged (merge commit -)$gate_held" ;;
+        merged) _merged "PR $mr_url merged (merge commit -)" ;;
         closed) _stop 4 "$R4_TEXT" ;;
         draft)  _wait 5 "draft PR" ;;
         open)
@@ -418,10 +417,7 @@ _rc_eval
 
 # ---- rules 3-8: whatever merge_mr says ------------------------------------------------
 
-if [ "$CI_RESULT" = merged ]; then                                            # rule 3
-    _gate_log
-    _merged "PR $mr_url merged (merge commit $MV_MERGECOMMIT)$gate_held"
-fi
+[ "$CI_RESULT" != merged ] || _merged "PR $mr_url merged (merge commit $MV_MERGECOMMIT)"   # rule 3
 [ "$CI_RESULT" != closed ] || _stop 4 "$R4_TEXT"                                         # rule 4
 [ "$MV_DRAFT" != true ] || _wait 5 "draft PR"                                            # rule 5
 
@@ -761,7 +757,8 @@ case "$SELFCERT_STATE" in
     acked)
         _ack_msg="self-certifying diff acknowledged at ${verified_head:0:7}: $SELFCERT_LIST — $SELFCERT_ACK_REASON"
         echo "mergemr: $_ack_msg"
-        _logged_since_head "$_ack_msg" || log_append "$issue_dir" mergemr "$_ack_msg" ;;
+        # The reset is the line preship's record and forward log when they record a head.
+        _log_once '(preship|forward): verified_head ' "$_ack_msg" ;;
 esac
 
 # ---- rule 19: the merge -------------------------------------------------------------------

@@ -1,10 +1,12 @@
 #!/usr/bin/env bats
 
 . "${BATS_TEST_DIRNAME}/lib/hermetic-env.bash"
+R="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
+load 'lib/rounds-docs'
 
 setup() {
   HARNESS="$BATS_TEST_DIRNAME/lib/skill-fixture-check.sh"
-  SKILL="$BATS_TEST_DIRNAME/../skills/core-draft-mr"
+  SKILL="$R/skills/core-draft-mr"
   FIXT="$BATS_TEST_DIRNAME/fixtures/issue-draftmr"
 }
 
@@ -42,17 +44,8 @@ setup() {
 
 # ---- #911: the Merge gates section ----------------------------------------------------
 
-_flat() { tr -s '[:space:]' ' ' < "$1"; }
-_has_all() {   # <file> <phrase>...
-  local f="$1" t p; shift
-  t="$(_flat "$f")"
-  for p in "$@"; do
-    [[ "$t" == *"$p"* ]] || { echo "${f##*/} lacks: $p" >&2; return 1; }
-  done
-}
-
 @test "#911 draftmr: the gate item states each source, the carry-forward and the exclusions" {
-  _has_all "$SKILL/SKILL.md" \
+  _has "$SKILL/SKILL.md" \
     '4a. **Write the Merge gates section**' \
     'between `## Testing` and `## Evidence`' \
     'never wrapped. Write `open:` lines only.' \
@@ -74,7 +67,7 @@ _has_all() {   # <file> <phrase>...
 }
 
 @test "#911 draftmr: keep adds only missing open lines" {
-  _has_all "$BATS_TEST_DIRNAME/../commands/draftmr.md" \
+  _has "$R/commands/draftmr.md" \
     'items 1 to 5 are skipped, except that item 4a'\''s missing `open:` lines are added, and the body is not written again' \
     'Add the `open:` lines that item 4a finds missing, under a new `## Merge gates` heading between Testing and Evidence when the body has none; then the stamp call' \
     'log a second line, `merge gates added: <n>`' \
@@ -87,7 +80,7 @@ _has_all() {   # <file> <phrase>...
   printf '## Merge gates\n- open: a\n- met: b — c\n' > "$d/mr.md"
   [ "$(grep -c 'scripts/merge-gates.sh"' "$SKILL/SKILL.md")" -eq 1 ]
   cmd="$(grep -F 'scripts/merge-gates.sh"' "$SKILL/SKILL.md")"
-  CLAUDE_PLUGIN_ROOT="$BATS_TEST_DIRNAME/.." run bash -c "${cmd//<issue-dir>/$d}"
+  CLAUDE_PLUGIN_ROOT="$R" run bash -c "${cmd//<issue-dir>/$d}"
   [ "$status" -eq 0 ]
   [ "$output" = $'2\topen\ta\n3\tmet\tb — c' ]
 }

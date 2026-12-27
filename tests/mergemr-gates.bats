@@ -189,7 +189,7 @@ QUEUE_SFX=' (PR is in a merge queue; remove it on the forge)'
 @test "#911 gate: a failed disable is named in the suffix" {
     _gates '- open: a'
     _view automerge=on
-    MERGE_RC=1 STUB_MERGE_ERR="GraphQL: not allowed" run "$MM" "$TEST_PROJECT" </dev/null
+    MERGE_RC=1 STUB_MERGE_ERR="GraphQL: not allowed" _run
     _wait_is gate "merge gate open: a (could not disable auto-merge: GraphQL: not allowed; disable it on the forge)"
 }
 
@@ -279,7 +279,7 @@ OID=cccccccccccccccccccccccccccccccccccccccc
     local mm
     for mm in true false; do
         _setb permissions.merge_mr "$mm"
-        STUB_MRSTATE=OPEN run "$MM" "$TEST_PROJECT" </dev/null
+        STUB_MRSTATE=OPEN _run
         _wait_is gate "merge gate open: a"
         [[ "$output" == *"$OPERATOR_ONLY"* ]]
     done
@@ -289,7 +289,7 @@ OID=cccccccccccccccccccccccccccccccccccccccc
 @test "#911 other backend: merged with an open gate names it, with merge commit -" {
     _gitlab
     _gates '- open: a'
-    STUB_MRSTATE=MERGED run "$MM" "$TEST_PROJECT" </dev/null
+    STUB_MRSTATE=MERGED _run
     [ "$status" -eq 0 ]
     assert_step "$CL" 20 x mergemr
     _mrlog | grep -qxF "PR $URL merged (merge commit -) with merge gate open: a"
@@ -299,11 +299,11 @@ OID=cccccccccccccccccccccccccccccccccccccccc
     _gitlab
     _req "[\"$GBT\"]"
     _gates '- open: a'
-    STUB_MRSTATE=OPEN run "$MM" "$TEST_PROJECT" </dev/null
+    STUB_MRSTATE=OPEN _run
     _wait_is gate "merge gate open: a"
     [ "$(_calls mr-checks)" -eq 0 ]
     _gates '- met: a — b'
-    STUB_MRSTATE=OPEN run "$MM" "$TEST_PROJECT" </dev/null
+    STUB_MRSTATE=OPEN _run
     [ "$status" -eq 1 ]
     [[ "$(_reason)" == "mergemr rule 20: CI NOT CHECKED: "* ]]
 }
@@ -311,7 +311,7 @@ OID=cccccccccccccccccccccccccccccccccccccccc
 @test "#911 other backend: no mr-state keeps the cannot-read wait" {
     _gitlab
     _gates '- open: a'
-    STUB_MRSTATE_RC=78 run "$MM" "$TEST_PROJECT" </dev/null
+    STUB_MRSTATE_RC=78 _run
     _wait_is read "cannot read PR state on gitlab; merge by hand, then mark this step [x] with /devagent:checklist-mark"
 }
 
