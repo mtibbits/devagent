@@ -70,6 +70,10 @@ informational; a `? behind-count undetermined` line says why.
 
 ## Potholes considered
 
+Start with one line that says what was read (#1355), at the start of its line:
+`Pothole register: read whole, <N> entries` or, with the matches below headed
+`Matches (incomplete):`, `Pothole register: not read whole: <reason>`.
+
 Which register triggers (the resolved `potholes` template, #286) MATCH this
 issue: one line each, trigger → the mitigation the plan adopts → its task. The
 triggers reviewed and marked N/A go on ONE line of source ids; do not restate

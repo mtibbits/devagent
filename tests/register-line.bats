@@ -20,8 +20,10 @@ PART_FORM='Pothole register: not read whole: <reason>'
 # The rule, as every reader's instructions carry it (line wrapping is free).
 READ_RULE='Read all of it. Run the command above on its own. When its output is too large for a command result, the result shows only a preview and names the file that holds the whole output: read that file with the Read tool and `allow_large: true`. If that is refused or comes back short, read consecutive pages with `offset` and `limit`, each starting at the line after the last one, to the final line. Never cut lines short, sample the file, or search it instead of reading it.'
 
-READ_HOMES=(agents/plan-improver.md skills/core-improve/SKILL.md)
-FORM_HOMES=(agents/plan-improver.md skills/core-improve/SKILL.md scripts/dispatch-lint.sh)
+READ_HOMES=(agents/plan-improver.md skills/core-improve/SKILL.md
+  docs/draft-dispatch-contract.md commands/draft.md)
+FORM_HOMES=(agents/plan-improver.md skills/core-improve/SKILL.md scripts/dispatch-lint.sh
+  docs/draft-dispatch-contract.md commands/draft.md templates/imPlan_template.md)
 
 # _between <file> <from> <to>: the lines from the one that starts with <from>
 # up to the next that starts with <to>, flattened.
@@ -104,4 +106,39 @@ _stops() {
     'No other line of `## Summary` may start with "Pothole register:"' \
     'a re-check writes no such line'
   _lacks "$AG" "or the tripwire's status is prose" 'dispatch defect in prose'
+}
+
+# ---- The planner, on both routes: commands/draft.md drafts inline, and a
+# dispatched planner reads docs/draft-dispatch-contract.md instead.
+
+_draft_register() { _between "$R/commands/draft.md" '   **Pothole register' '3. **Check for pending'; }
+_rule8() { _between "$R/docs/draft-dispatch-contract.md" '8. **The whole register.**' '9. **'; }
+
+# _finishes <label> <text>: the text finishes the plan after a partial read, and
+# says so in it.
+_finishes() {
+  _in "$1" "$2" \
+    'If you could not read all of it, write the second form with the reason, head the list of matches `Matches (incomplete):`, and finish the plan.' \
+    "The improve step's own whole read is the backstop." \
+    "\`<N>\` is what \`grep -c '^- ' <that file>\` prints"
+}
+
+@test "#1355 a partial read at draft is written, marks the matches incomplete and finishes the plan" {
+  local text
+  text="$(_draft_register)"
+  _finishes "draft.md's register paragraph" "$text"
+  _finishes "the draft contract's rule 8" "$(_rule8)"
+  # Control: without the mark the same check fails.
+  run _finishes control "${text/Matches (incomplete):/Matches:}"
+  [ "$status" -eq 1 ]
+  _in "the draft contract's rule 8" "$(_rule8)" 'template.sh" --project <project> show potholes' '## Potholes considered'
+  _in "the draft contract's rule 2" \
+    "$(_between "$R/docs/draft-dispatch-contract.md" '2. **Package intent' '3. **')" "rule 8's whole register read"
+}
+
+@test "#1355 an unedited template makes no register claim" {
+  local t="$R/templates/imPlan_template.md"
+  run grep -cE '^Pothole register: ' "$t"
+  [ "$output" = 0 ]
+  _in 'the plan template' "$(_between "$t" '## Potholes considered' '## Open questions')" "$WHOLE_FORM" "$PART_FORM" '`Matches (incomplete):`'
 }

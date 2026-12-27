@@ -338,6 +338,7 @@ _body_banned_line() { grep -E '^([0-9]+\. |## )' <<<"$1"; }
   # It names which rules bind the planner and which are the main session's.
   grep -qiE 'rules 3 and 5' <<<"$flat"
   grep -qiE 'rules 2, 4 and 6' <<<"$flat"
+  grep -qF 'So does rule 8, the whole register read.' <<<"$flat"   # #1355
   # The deliverable is a file (a plugin agent's harness notes lean toward
   # returning text), and the planner numbers its question round per rule 4.
   grep -qi 'write the plan to the output path' <<<"$flat"
@@ -348,6 +349,7 @@ _body_banned_line() { grep -E '^([0-9]+\. |## )' <<<"$1"; }
   grep -qE '^4\. \*\*Round overwrite exemption' "$DRAFT_CONTRACT"
   grep -qE '^5\. \*\*Provenance header' "$DRAFT_CONTRACT"
   grep -qE "^6\. \*\*Finalization is the MAIN session's" "$DRAFT_CONTRACT"
+  grep -qE '^8\. \*\*The whole register\.\*\*' "$DRAFT_CONTRACT"
   grep -qi 'intent.md' <<<"$flat"
   local t
   for t in 'context: subagent' 'Open questions' 'Plan budget'; do

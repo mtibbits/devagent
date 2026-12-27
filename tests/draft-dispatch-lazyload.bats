@@ -14,7 +14,7 @@ CONTRACT="$REPO/docs/draft-dispatch-contract.md"
 
 @test "the extracted contract file exists and carries the full #284 contract (#441)" {
   [ -f "$CONTRACT" ] || { echo "missing $CONTRACT" >&2; return 1; }
-  # All 7 numbered rules present (the contract must not be truncated on the move).
+  # All 8 numbered rules present (the contract must not be truncated on the move).
   local rule
   for rule in \
     '1\. \*\*When to dispatch' \
@@ -23,7 +23,8 @@ CONTRACT="$REPO/docs/draft-dispatch-contract.md"
     '4\. \*\*Round overwrite exemption' \
     '5\. \*\*Provenance header' \
     '6\. \*\*Finalization is the MAIN' \
-    '7\. \*\*Generalization note'; do
+    '7\. \*\*Generalization note' \
+    '8\. \*\*The whole register'; do
     run grep -qE "$rule" "$CONTRACT"
     [ "$status" -eq 0 ] || { echo "contract missing rule: /$rule/" >&2; return 1; }
   done
