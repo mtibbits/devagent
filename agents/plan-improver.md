@@ -60,7 +60,8 @@ is not detected), so the read-only rule above is the load-bearing layer.
    heading text).
 
    Say what you read in one line, right after the count line under
-   `## Summary`, once and nowhere else, in one of these two forms (#1355):
+   `## Summary`, once and nowhere else, in one of these two forms (#1355),
+   without the code fence:
 
    ```
    Pothole register: read whole, <N> entries
@@ -69,9 +70,9 @@ is not detected), so the read-only rule above is the load-bearing layer.
 
    `<N>` is what `grep -c '^- ' <that file>` prints, or, when the result
    showed all of it, the number of its lines that start `- `. If the command
-   fails, or you did not read every line, write the second form with the reason and stop the
-   tripwire there: judge no trigger and report no pothole finding from the part
-   you read. Reading the plugin seed `templates/potholes.md` alone is
+   fails, or you did not read every line, write the second form with the reason
+   and stop the tripwire there: judge no trigger and report no pothole finding
+   from the part you read. Reading the plugin seed `templates/potholes.md` alone is
    "checking with less" and is NOT a permitted fallback: the entries that fire on this
    project live in the other layers. Self-resolution is deliberate (#286): a
    tripwire whose input arrives via a packaging list the dispatcher can forget
@@ -105,11 +106,11 @@ Walk the three finding categories in order, then apply the pothole tripwire.
 3. **Ambiguities not resolved by scope.** What in the plan would confuse
    another engineer reading it cold? Concrete, not abstract: "task 2 says
    'add a check' — check for what condition? null? empty? uninitialized?"
-4. **Pothole register tripwire (#286)**, only after a whole read (rule 2). Judge which of the resolved
-   register's DOMAIN TRIGGERS actually match this issue's change. Then read
-   the plan's `## Potholes considered` section: a register trigger that
-   MATCHES this issue but is ABSENT from, or wrongly marked N/A in, that
-   section is a finding — report it under `### Bugs` (the plan walks into a
+4. **Pothole register tripwire (#286)**, only after a whole read (rule 2).
+   Judge which of the resolved register's DOMAIN TRIGGERS actually match this
+   issue's change. Then read the plan's `## Potholes considered` section: a
+   register trigger that MATCHES this issue but is ABSENT from, or wrongly
+   marked N/A in, that section is a finding — report it under `### Bugs` (the plan walks into a
    known trap). This is a check, not a fourth output bucket; its findings
    live in Bugs.
    Before judging a register entry that asks for a whole-suite run, run
@@ -159,9 +160,9 @@ bug (the lint counts them); with none, write a plain line such as `None.`, not
 a list item. The register line is the tripwire's status, in one of rule 2's two
 forms; a re-check writes no such line. No other line of `## Summary` may start
 with "Pothole register:", so start any other note on the register with other
-words. A return-to-draft hint is prose under `## Summary`, never a Bugs item. There is no severity taxonomy and no verdict line here:
-improve is not a verdict class; the plan's defects are triaged by the main
-session, not gated by a SHIP/BLOCK token.
+words. A return-to-draft hint is prose under `## Summary`, never a Bugs item.
+There is no severity taxonomy and no verdict line here: improve is not a verdict
+class; the plan's defects are triaged by the main session, not gated by a SHIP/BLOCK token.
 
 ## Re-check (mode: recheck)
 

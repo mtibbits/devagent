@@ -143,8 +143,10 @@ before you ask, stop on a Stop entry, or act on an answer.
    around, or carried forward explicitly (never silently dropped).
 
    **Pothole register — consider known potholes before drafting (#286).**
-   Resolve `potholes` via the §12 walk (project paths → `<devdoc>/templates/`
-   → plugin default):
+   Resolve item 4's tier before you read. When a planner will be dispatched, go
+   straight to item 3: the contract's rule 8 gives the read to the planner.
+   Otherwise resolve `potholes` via the §12 walk (project paths →
+   `<devdoc>/templates/` → plugin default):
 
    ```bash
    bash "${CLAUDE_PLUGIN_ROOT}/scripts/template.sh" --project "$project" show potholes
@@ -180,7 +182,8 @@ before you ask, stop on a Stop entry, or act on an answer.
    whole read is the backstop.
    ADVISORY to the plan — enforcement is the improve-step tripwire
    (core-improve): a trigger that matches but is absent from, or wrongly N/A in,
-   `## Potholes considered` is a finding. Cost: one whole read of the register + a short section.
+   `## Potholes considered` is a finding. Cost: one whole read of the register +
+   a short section.
 3. **Check for pending review comments (Phase 6 revision flow).**
    Run
    `bash "${CLAUDE_PLUGIN_ROOT}/scripts/issue-context.sh" <project> <Issue-N>`

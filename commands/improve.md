@@ -76,14 +76,15 @@ from step 8 on it is the `run=` that `record` printed.
    `redraft.sh <project> <issue> --adopt <candidate> <next_run> pass` on lint
    exit 0 (it prints `bugs=<B>`, plus `register=partial` when the report says that
    the register was not read whole), or `reject` on exit 1. After the adoption
-   `register=partial` goes to the partial-read stop (## Halt and ask if), never to 7.
-   A first adoption never passes `--adopted`. Lint exit 2 is a stop:
+   `register=partial` goes to the partial-read stop (## Halt and ask if), never
+   to 7. A first adoption never passes `--adopted`. Lint exit 2 is a stop:
    show stderr; no archive, no re-dispatch, no `[!]`. A reject follows rung 6,
-   its nudge naming the rule the lint rejected; an inline report is rewritten
-   once against that rule (for a missing register line it first reads the register,
-   as `agents/plan-improver.md` rule 2 says), and a second reject marks `[!]`. A reject, a crash
-   and a failed tier dispatch before its retry record nothing. Never rewrite the
-   checker's findings in place.
+   its nudge naming the rule the lint rejected and, for a missing register line,
+   telling the checker to read the whole register first, as
+   `agents/plan-improver.md` rule 2 says; an inline report is rewritten once
+   against that rule, after the same read, and a second reject marks `[!]`. A
+   reject, a crash and a failed tier dispatch before its retry record nothing.
+   Never rewrite the checker's findings in place.
 7. **At once.** A finding that only an AC or scope change can resolve: hold now
    with the at-once question about those findings, and stop. No `record`.
 8. **Record**, before any plan edit: B is the lint's `bugs=` less K, the findings
@@ -265,9 +266,9 @@ verbatim, substituting this step's per-step deltas:
 
   When `--retire` exits non-zero, run that line with this reason and stop:
   `the pothole register was not read whole (<reason>), and its report could not
-  be retired (<stderr>): clear both causes; then /devagent:unstuck <project>`. The report stays adopted
-  and the next start halts here again. A trust or quarantine code, or
-  `operator-question`, is only relayed.
+  be retired (<stderr>): clear both causes; then /devagent:unstuck <project>`.
+  The report stays adopted and the next start halts here again. A trust or
+  quarantine code, or `operator-question`, is only relayed.
 
 ## Skipping policy
 

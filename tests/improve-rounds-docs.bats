@@ -437,8 +437,9 @@ _stop_order() {
   _in 'the stop' "$stop" 'Do this before 7 and 8' 'a new first run' 'When `--retire` exits non-zero' 'mark nothing yourself' \
     'the pothole register was not read whole (<reason>), and its report could not be retired (<stderr>): clear both causes; then /devagent:unstuck <project>'
   _in 'the handoff' "$(_section "$IMP" '## Completion handoff' | _flat)" 'Holds, abort and the partial-read stop'
-  # An inline rewrite may not just add the line.
-  _in 'step 6' "$six" 'for a missing register line it first reads the register'
+  # Neither a re-dispatched checker nor an inline rewrite may just add the line.
+  _in 'step 6' "$six" 'for a missing register line, telling the checker to read the whole register first' \
+    'rewritten once against that rule, after the same read'
   _stop_order "$stop"
   # Control: with its two commands swapped, the same check fails.
   local swapped

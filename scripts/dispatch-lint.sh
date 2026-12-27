@@ -199,7 +199,7 @@ ITEM_RE='^([-*]|[0-9]+\.) '
 # The pothole register line (#1355). REG_CLAIM_RE is matched against the
 # lowercased line: a claim is recognised loosely and accepted strictly.
 REG_WHOLE_RE='^Pothole register: read whole, [1-9][0-9]{0,5} entries[[:blank:]]*$'
-REG_PART_RE='^Pothole register: not read whole: [^[:space:]<].*$'
+REG_PART_RE='^Pothole register: not read whole: ([^[:space:]]|[^[:space:]].*[^[:space:]])[[:blank:]]*$'
 REG_CLAIM_RE='^[[:space:]]*([-*>][[:space:]]+)?[*_`]*pothole register:'
 REVIEW_COUNT_RE='^([0-9]{1,4}) blocking(, .*)?$'
 REDMR_COUNT_RE='^([0-9]{1,4}) blocking, ([0-9]{1,4}) major, ([0-9]{1,4}) minor, ([0-9]{1,4}) info$'
@@ -259,7 +259,7 @@ _improve_scan() {
     fi
     form=""
     if [[ "$line" =~ $REG_WHOLE_RE ]]; then form=whole
-    elif [[ "$line" =~ $REG_PART_RE ]]; then form=part
+    elif [[ "$line" =~ $REG_PART_RE && "${BASH_REMATCH[1]}" != '<reason>' ]]; then form=part
     fi
     if [[ "$sec" == summary ]]; then
       if [[ "${line,,}" =~ $REG_CLAIM_RE ]]; then IMP_REG_CLAIMS=$(( IMP_REG_CLAIMS + 1 )); fi
@@ -432,7 +432,7 @@ case "$class" in
     if [ "$kind" = full ]; then
       [ "$adopted" = 1 ] \
         || { [ "$IMP_REG_CLAIMS" -eq 1 ] && [ "$IMP_REG_VALID" -eq 1 ] && [ "$IMP_REG_OUTSIDE" -eq 0 ]; } \
-        || _reject "--class improve --kind full needs exactly one pothole register line inside ## Summary and none elsewhere, at the start of its line: 'Pothole register: read whole, <N> entries' or 'Pothole register: not read whole: <reason>' (found $IMP_REG_CLAIMS inside, $IMP_REG_VALID in one of the two forms, $IMP_REG_OUTSIDE outside)"
+        || _reject "--class improve --kind full needs exactly one pothole register line inside ## Summary and none elsewhere, at the start of its line and outside any code fence: 'Pothole register: read whole, <N> entries' or 'Pothole register: not read whole: <reason>' (found $IMP_REG_CLAIMS inside, $IMP_REG_VALID in one of the two forms, $IMP_REG_OUTSIDE outside)"
       if [ "$IMP_REG_PART" -ge 1 ]; then register=" register=partial"; fi
     fi
     if [ "$kind" = recheck ]; then

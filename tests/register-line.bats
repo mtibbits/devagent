@@ -91,6 +91,8 @@ _stops() {
   [ "$status" -eq 1 ]
   # The skill, which a re-check also loads, says that a re-check writes no line.
   _in 'core-improve step 3' "$step" 'not on a re-check'
+  # The agent shows the forms in a fence, and the lint does not read inside one.
+  _in 'plan-improver rule 2' "$rule" 'without the code fence'
 }
 
 @test "#1355 the improver's example report passes the lint" {
@@ -132,6 +134,8 @@ _finishes() {
   local text
   text="$(_draft_register)"
   _finishes "draft.md's register paragraph" "$text"
+  # A dispatched planner does the read, so the main session does not do it too.
+  _in "draft.md's register paragraph" "$text" "When a planner will be dispatched, go straight to item 3: the contract's rule 8 gives the read to the planner."
   _finishes "the draft contract's rule 8" "$(_rule8)"
   # Control: without the mark the same check fails.
   run _finishes control "${text/Matches (incomplete):/Matches:}"

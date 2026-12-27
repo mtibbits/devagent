@@ -154,10 +154,10 @@ conversation".
 8. **The whole register.** The planner resolves the pothole register itself, with
    `bash "${CLAUDE_PLUGIN_ROOT}/scripts/template.sh" --project <project> show potholes`.
    `${CLAUDE_PLUGIN_ROOT}` is the directory that holds this file's `docs/`: write
-   its path out. Read all of it. Run the command above on its own. When its output is too large
-   for a command result, the result shows only a preview and names the file that
-   holds the whole output: read that file with the Read tool and
-   `allow_large: true`. If that is refused or comes back short, read consecutive
+   its path out. Read all of it. Run the command above on its own. When its
+   output is too large for a command result, the result shows only a preview and
+   names the file that holds the whole output: read that file with the Read tool
+   and `allow_large: true`. If that is refused or comes back short, read consecutive
    pages with `offset` and `limit`, each starting at the line after the last one,
    to the final line. Never cut lines short, sample the file, or search it instead
    of reading it.

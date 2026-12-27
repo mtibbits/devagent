@@ -418,6 +418,7 @@ _pass() {
         # The reject text is the re-dispatch's nudge: it holds both forms.
         [[ "$stderr" == *"'Pothole register: read whole, <N> entries'"* ]]
         [[ "$stderr" == *"'Pothole register: not read whole: <reason>'"* ]]
+        [[ "$stderr" == *"outside any code fence"* ]]
     done
 }
 
@@ -444,6 +445,7 @@ _pass() {
         'Pothole register: read whole, 0 entries'
         'Pothole register: read whole, <N> entries'
         'Pothole register: not read whole: <reason>'
+        'Pothole register: not read whole: <reason>  '
         'Pothole register: not read whole: '
         'Pothole register: not read whole:'
         "- $WHOLE"
@@ -473,6 +475,12 @@ _pass() {
     REG="$PART" _imp subagent "$TWO" 2 > "$D/r.md"
     _full; _pass 'bugs=2 register=partial'
     _full --adopted; _pass 'bugs=2 register=partial'
+    # A quoted tool error starts with "<"; only the bare placeholder is no reason.
+    local reason
+    for reason in '<tool_use_error>File content exceeds the limit</tool_use_error>' '<reason> was refused' 'x'; do
+        REG="Pothole register: not read whole: $reason" _imp subagent "$TWO" 2 > "$D/r.md"
+        _full; _pass 'bugs=2 register=partial' || { echo "leg: $reason" >&2; false; }
+    done
 }
 
 @test "class improve: a register line inside a fence, and one quoted in a bug bullet, do not count (#1355)" {
