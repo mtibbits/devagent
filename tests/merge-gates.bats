@@ -150,6 +150,28 @@ _reason_is() {
     done
 }
 
+@test "#911 scan: a fence that opens on a list item's first line" {
+    local m g=('## Merge gates' '- open: a' '## Evidence' '```text' 'suite: ok' '```')
+    # It closes inside the item, and the section after it is read.
+    for m in '- ' '* ' '1. ' '  12)  '; do
+        _body "$m"'```sh' "${m//?/ }make test" "${m//?/ }"'```' "${g[@]}"
+        _scan_is 0 '5|open|a'
+        _body "$m"'~~~' "${m//?/ }<!-- note" "${m//?/ }## Merge gates" '' "${m//?/ }- open: no" "${m//?/ }"'~~~' "${g[@]}"
+        _scan_is 0 '8|open|a'
+    done
+    # The item ends at a line indented less, and its fence ends with it.
+    _body '- ```sh' '  make test' '' "${g[@]}"
+    _scan_is 0 '5|open|a'
+    # A tab reaches the next column of four.
+    _body '10. ```' $'\tcode' $'  \t```' "${g[@]}"
+    _scan_is 0 '5|open|a'
+    # Inline code after a marker is no fence, and five blanks after it make indented code.
+    _body '- ```x``` y' "${g[@]}"
+    _scan_is 0 '3|open|a'
+    _body '-     ```' "${g[@]}"
+    _scan_is 0 '3|open|a'
+}
+
 @test "#911 scan: an unclosed comment or fence returns 3 and names its first line" {
     local o k
     for o in '<!--' '```' '~~~'; do
@@ -328,9 +350,11 @@ _gate_is() {
     done
 }
 
-@test "#911 predicate: a mention after a <!-- that Markdown shows as text counts" {
+@test "#911 predicate: a mention after a <!-- shown as text, or after a list item's fence, counts" {
     _body '# T' '    <!-- note' 'a merge gate' '<!-- x -->'
     _gate_is 0 3
+    _body '- ```' '  merge gate' '  ```' 'a merge gate' '```' '```'
+    _gate_is 0 4
 }
 
 @test "#911 predicate: the shipped template mentions no merge gate" {
@@ -347,6 +371,8 @@ _gate_is() {
 @test "#911 predicate: mawk, gawk and busybox awk agree" {
     _body '<!-- `<!--` merge gate' '-->' '~~~' 'merge gate' '~~~' '<!-- open' 'x' 'Merge gate é'
     [ "$(_each_awk merge_gates_mention "$F")" = $'8\nrc 0' ]
+    _body '- ```' '  x' '  ```' '## Merge gates' '- open: a' '```' '```'
+    [ "$(_each_awk merge_gates_scan "$F")" = $'5\topen\ta\nrc 0' ]
     _body '<!-- merge gate -->' 'x'
     [ "$(_each_awk merge_gates_mention "$F")" = $'\nrc 1' ]
 }

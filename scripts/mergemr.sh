@@ -426,7 +426,10 @@ if [ "$MV_OK" != 1 ]; then
     if [ "$CI_RESULT" = notchecked ] && [ "${#REQUIRED_CHECKS[@]}" -gt 0 ]; then
         _stop_unchecked "$_CI_REASON" mark
     fi
-    _wait read "could not read PR $mr_url: ${MV_ERR:-${_CI_REASON:-unknown error}}"
+    # Without the verb no later run can read the PR: only a merge by hand is left.
+    by_hand=""
+    [ "$CI_RESULT" != notchecked ] || _by_hand
+    _wait read "could not read PR $mr_url: ${MV_ERR:-${_CI_REASON:-unknown error}}$by_hand"
 fi
 ci_report "$issue_dir"
 _rc_eval

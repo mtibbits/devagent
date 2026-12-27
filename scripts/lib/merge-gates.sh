@@ -65,14 +65,23 @@ function gate(s,    i, k) {   # "<state>\t<text>" of a normalised line
 BEGIN { CTL = "[" sprintf("%c", 1) "-" sprintf("%c", 31) sprintf("%c", 127) "]"; mention = ENVIRON["_MG_MENTION"] == "1" }
 {
   gsub(/\r/, "")
-  # Fences (CommonMark), as in preship-report.sh. A comment cannot be open inside one.
+  # Fences (CommonMark), as in preship-report.sh, and one on the first line of a list item.
+  # Such a fence ends with its item too, at a line indented less than the item text (foff).
+  # A comment cannot be open inside a fence.
+  if (infence && foff && $0 ~ /[^ \t]/) {
+    while (match($0, /^ *\t/)) { k = RLENGTH - 1; $0 = substr($0, 1, k) substr("    ", k % 4 + 1) substr($0, k + 2) }
+    match($0, /^ */)
+    if (RLENGTH < foff) infence = pend = 0
+    else $0 = substr($0, foff + 1)
+  }
   if (infence) {
     sub(/^ ? ? ?/, ""); k = run($0, 1, fch)
     if (k >= flen && substr($0, k + 1) ~ /^[ \t]*$/) infence = pend = 0
     else if (!pend && mentions($0)) pend = NR
     next
   }
-  if (!incom && match($0, /^ ? ? ?(```|~~~)/)) {
+  if (!incom && match($0, /^ ? ? ?(([-*+]|[0-9]+[.)])  ? ? ?)?(```|~~~)/)) {
+    foff = ($0 ~ /^ ? ? ?[`~]/) ? 0 : RLENGTH - 3
     t = substr($0, RLENGTH - 2); fch = substr(t, 1, 1); flen = run(t, 1, fch)
     # A backtick run with a backtick later on the line is inline code, not a fence.
     if (!(fch == "`" && index(substr(t, flen + 1), "`"))) { infence = 1; opened = NR; if (mentions($0)) pend = NR; next }

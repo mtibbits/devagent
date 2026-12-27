@@ -339,7 +339,10 @@ MARK_X='then mark this step [x] with /devagent:checklist-mark'
 @test "#911 by hand: no mr-state, and rule 20 where no PR can be read, name an open gate" {
     _gates '- open: a'
     STUB_VIEW_RC=78 _run
-    _wait_is read "could not read PR $URL: github has no mr-view"
+    _wait_is read "could not read PR $URL: github has no mr-view$SETTLE"
+    [[ "$output" == *"$OPERATOR_ONLY"* ]]
+    STUB_VIEW_RC=1 _run                         # a read that failed may work next time
+    _wait_is read "could not read PR $URL: HTTP 502: bad gateway"
     _gitlab
     STUB_MRSTATE_RC=78 _run
     _wait_is read "cannot read PR state on gitlab; merge by hand, $MARK_X$SETTLE"
@@ -367,6 +370,10 @@ MARK_X='then mark this step [x] with /devagent:checklist-mark'
             || { echo "no script prints: $t" >&2; return 1; }
     done
     grep -F '| 3 |' "$doc" | grep -qF ' with merge gate open: <text>'
+    for t in '; before you merge, settle: ' 'the comment or fence left open starts at line '; do
+        grep -qF -- "$t" "$doc" || { echo "the doc lacks: $t" >&2; return 1; }
+        grep -qF -- "$t" "$MM" || { echo "the script lacks: $t" >&2; return 1; }
+    done
 }
 
 @test "#911 docs: the documented example parses" {
