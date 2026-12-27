@@ -21,7 +21,7 @@ Per-step deltas each wrapper supplies (nothing else varies):
 | `<SKILL>` | rc-2 fork-prompt skill — `core-improve` / `core-redmr` / `core-preship` |
 | `<INPUTS>` | rung-3 path-packaging list (the artifacts the prompt names) |
 | `<TEMPLATE-RES>` | rung-3 self-resolution clause (potholes / `redteam_mr` / none) |
-| `<CLASS>` | rung-6 `dispatch-lint` class flag (`--class improve --kind <kind>`, with `--prev` for a re-check / `--class redmr --kind <kind>`, with `--prev` for a re-check / `--class preship`) |
+| `<CLASS>` | rung-6 `dispatch-lint` class flag (`--class improve --kind <kind>`, with `--prev` for a re-check and never `--adopted`: rung 6 adopts a new report / `--class redmr --kind <kind>`, with `--prev` for a re-check / `--class preship`) |
 | `<REJECT-SLUG>` | rung-6 rejected-artifact filename slug (`improve` / `redmr` / `preship`) |
 
 **Runs and re-checks (improve and redmr, spec §5.2).** A run is one checker report

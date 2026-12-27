@@ -8,6 +8,7 @@ bats_require_minimum_version 1.5.0
 
 load 'lib/bats-helpers'
 load 'lib/rounds-docs'   # _flat, _in, _has, _lacks
+. "${BATS_TEST_DIRNAME}/lib/changelog-text.bash"
 
 R="$PLUGIN_ROOT"
 AG="$R/agents/plan-improver.md"
@@ -23,7 +24,8 @@ READ_RULE='Read all of it. Run the command above on its own. When its output is 
 READ_HOMES=(agents/plan-improver.md skills/core-improve/SKILL.md
   docs/draft-dispatch-contract.md commands/draft.md)
 FORM_HOMES=(agents/plan-improver.md skills/core-improve/SKILL.md scripts/dispatch-lint.sh
-  docs/draft-dispatch-contract.md commands/draft.md templates/imPlan_template.md)
+  docs/draft-dispatch-contract.md commands/draft.md templates/imPlan_template.md
+  docs/specs/2026-05-19-devagent-plugin-design.md)
 
 # _between <file> <from> <to>: the lines from the one that starts with <from>
 # up to the next that starts with <to>, flattened.
@@ -141,4 +143,20 @@ _finishes() {
   run grep -cE '^Pothole register: ' "$t"
   [ "$output" = 0 ]
   _in 'the plan template' "$(_between "$t" '## Potholes considered' '## Open questions')" "$WHOLE_FORM" "$PART_FORM" '`Matches (incomplete):`'
+}
+
+# ---- The records of the rule.
+
+@test "#1355 the spec's §5.2 states both forms, --adopted and register=partial" {
+  local five
+  five="$(awk '/^### 5\.2/{on=1; print; next} on && /^### /{exit} on' "$R/docs/specs/2026-05-19-devagent-plugin-design.md" | _flat)"
+  _in 'spec §5.2' "$five" "$WHOLE_FORM" "$PART_FORM" '`--adopted`' 'register=partial' \
+    'before the run is recorded' '`--retire improve`' 'a new first run'
+}
+
+@test "#1355 a changelog entry describes the change" {
+  local cl
+  cl="$(changelog_text "$R")"
+  grep -F '(#1355)' <<< "$cl" > "$BATS_TEST_TMPDIR/entry"
+  _in 'the changelog entry' "$(cat "$BATS_TEST_TMPDIR/entry")" 'pothole register' 'restart'
 }
