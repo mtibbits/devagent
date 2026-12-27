@@ -608,6 +608,7 @@ v="$1"; shift
 echo "issue/github $v $*" >> "$DEVAGENT_STUB_LOG"
 case "$v" in
   whoami) echo 1001 ;;
+  events) printf '2026-01-01T00:00:00Z\t?\t3003\tuser\tcreated\t\n' ;;
   state-class) cat "$STUB_DIR/sc.$2" 2>/dev/null || exit 1 ;;
 esac
 exit 0
@@ -615,7 +616,7 @@ STUB
     local pol="$HOME/.config/devagent/trust"
     mkdir -p "$pol"
     # #714: an in-scope policy carries its quarantine label; the stub's events
-    # (exit 0, no records) reads as not quarantined.
+    # (the created record alone, #1048) reads as not quarantined.
     printf '%s\n' 'scopes = ["github:github.com/acme/testproj"]' 'worker_identities = ["github:1001"]' \
         'quarantine = "devagent:quarantine"' \
         'approval = { kind = "label", id = "LA_ready" }' 'screen_model = "off"' > "$pol/policy.toml"

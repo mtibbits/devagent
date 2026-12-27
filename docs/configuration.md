@@ -980,9 +980,9 @@ and the leak gate's `repo-owner`, `post-comment`, `issue-body` and `edit-body`:
 | `comment-list` | `<repo> <num>` | markdown to stdout |
 | `state-list` | `<repo>` | one `<id>` TAB `<class>` line per issue (optional) |
 | `issue-list` | `<repo>` | one JSON record per issue (optional) |
-| `state-exists` | `<repo> <state-name>` | exit 0 present, 4 absent (optional) |
+| `state-exists` | `<repo> <state-name>` | exit 0 present, 4 absent (optional; `pull` under a trust policy refuses without it) |
 | `state-class` | `<repo> <num>` | one `<class>` TAB `<reason>` line (optional) |
-| `events` | `<repo> <num>`, or `--kinds <repo>` | one six-field record per change, or one `<kind>` TAB `<coverage>` line per kind (optional) |
+| `events` | `<repo> <num>`, or `--kinds <repo>` | one six-field record per change, or one `<kind>` TAB `<coverage>` line per kind (optional; under a trust policy, guarded commands exit 10 when no record is a `created` one) |
 | `comment-records` | `<repo> <num>` | one six-field record per comment (optional) |
 | `whoami` | `<repo>` | the credential's account id on the repo's host (optional) |
 | `issue-fields` | `<repo> <num>` | one JSON object of the issue's title, body and header values (optional) |

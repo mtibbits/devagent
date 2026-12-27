@@ -40,8 +40,13 @@ a person chose this command, so a person decides whether to run it again.
 How the hold ends:
 
 - Under a trust policy, a trusted approver releases the issue on the tracker,
-  then `/devagent:pull <project> <n>` brings it back with its context. Until
-  that pull, resume refuses it, released or not.
+  then `/devagent:pull <project> <n>` brings it back with its context. An
+  issue that was parked comes back active: its `[P]` row reads `[~]`, or `[!]`
+  when its statement of work changed and that marked it STUCK. If that pull
+  exits 10 in the in-work release, the row can stay `[P]` after the retry:
+  change that line of `checklist.md` to `[~]` in an editor, since
+  `/devagent:checklist-mark` marks the newest revision's row, which may be
+  another one. Until that pull, resume refuses it, released or not.
 - With no trust policy the tracker is never read, so a release there changes
   nothing here, and pulling the held issue is refused too. The hold is the
   `QUARANTINE` file in the issue's devDoc folder. It ends when that file goes:
