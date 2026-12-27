@@ -428,7 +428,10 @@ if [ "$MV_OK" != 1 ]; then
     fi
     # Without the verb no later run can read the PR: only a merge by hand is left.
     by_hand=""
-    [ "$CI_RESULT" != notchecked ] || _by_hand
+    if [ "$CI_RESULT" = notchecked ]; then
+        _by_hand
+        [ -z "$by_hand" ] || by_hand="; merge the PR by hand, then mark this step [x] with /devagent:checklist-mark$by_hand"
+    fi
     _wait read "could not read PR $mr_url: ${MV_ERR:-${_CI_REASON:-unknown error}}$by_hand"
 fi
 ci_report "$issue_dir"

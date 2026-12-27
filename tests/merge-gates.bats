@@ -16,16 +16,42 @@ setup() {
 # _body <line>...: write mr.md, one argument per line.
 _body() { printf '%s\n' "$@" > "$F"; }
 
+# _awk_dirs: one directory per awk installed here (the default one, gawk, mawk, busybox;
+# each program once), whose `awk` is that one. Put it first in PATH to use it. The awks
+# differ in what they accept, so _scan_is and _gate_is ask each of them every time.
+_awk_dirs() {
+    local a p seen="|" dir
+    for a in awk gawk mawk busybox; do
+        p="$(command -v "$a")" && p="$(readlink -f "$p")" || continue
+        [[ "$seen" != *"|$p|"* ]] || continue
+        seen+="$p|"; dir="$BATS_TEST_TMPDIR/awk-$a"
+        if [ ! -e "$dir/awk" ]; then
+            mkdir -p "$dir"
+            printf '#!/bin/sh\nexec "%s"%s "$@"\n' "$p" "$([ "${p##*/}" != busybox ] || echo ' awk')" > "$dir/awk"
+            chmod +x "$dir/awk"
+        fi
+        printf '%s\n' "$dir"
+    done
+}
+
 # _scan_is <rc> [<record>...]: merge_gates_scan prints exactly these records, written
-# with `|` for the tab.
+# with `|` for the tab, under each awk.
 _scan_is() {
-    local rc=0 out want="" r
-    out="$(merge_gates_scan "$F")" || rc=$?
+    local rc out want="" r dir n=0
     for r in "${@:2}"; do want+="${want:+$'\n'}${r//|/$'\t'}"; done
-    if [ "$rc" != "$1" ] || [ "$out" != "$want" ]; then
-        printf 'rc %s, want %s\n--- got\n%s\n--- want\n%s\n--- body\n%s\n' "$rc" "$1" "$out" "$want" "$(cat "$F")" >&2
-        return 1
-    fi
+    for dir in $(_awk_dirs); do
+        rc=0; n=$((n + 1))
+        out="$(PATH="$dir:$PATH"; merge_gates_scan "$F")" || rc=$?
+        if [ "$rc" != "$1" ] || [ "$out" != "$want" ]; then
+            printf '%s: rc %s, want %s\n--- got\n%s\n--- want\n%s\n--- body\n%s\n' "${dir##*/}" "$rc" "$1" "$out" "$want" "$(cat "$F")" >&2
+            return 1
+        fi
+    done
+    [ "$n" -gt 0 ]
+}
+
+@test "#911 these tests compare at least two awks" {
+    [ "$(_awk_dirs | wc -l)" -ge 2 ] || { echo "install mawk or gawk beside the default awk" >&2; return 1; }
 }
 
 EXPECTED='(expected "- open: <text>", "- met: <text> — <evidence>" or "- waived: <text> — <reason>", with an em dash)'
@@ -172,6 +198,16 @@ _reason_is() {
     _scan_is 0 '3|open|a'
 }
 
+@test "#911 scan: a fence indented up to three blanks closes at a fence indented as much" {
+    local i
+    for i in '' ' ' '  ' '   '; do
+        _body '- Run:' '' "$i"'```sh' "$i"'make test' "$i"'```' '' '## Merge gates' '- open: a' '## Evidence' '```' 'x' '```'
+        _scan_is 0 '8|open|a'
+    done
+    _body '```' '    ```' '## Merge gates' '- open: no' '```'
+    _scan_is 0
+}
+
 @test "#911 scan: an unclosed comment or fence returns 3 and names its first line" {
     local o k
     for o in '<!--' '```' '~~~'; do
@@ -251,49 +287,31 @@ _reason_is() {
     [ "$status" -eq 4 ]
 }
 
-# _each_awk <function> <arg>...: run it once under each installed awk, by a PATH whose
-# first `awk` is that one. Prints one block per awk; fails when fewer than two ran.
-_each_awk() {
-    local a p n=0 ref="" out rc dir
-    for a in gawk mawk busybox; do
-        p="$(command -v "$a")" || continue
-        dir="$BATS_TEST_TMPDIR/awk-$a"; mkdir -p "$dir"
-        if [ "$a" = busybox ]; then printf '#!/bin/sh\nexec "%s" awk "$@"\n' "$p" > "$dir/awk"
-        else printf '#!/bin/sh\nexec "%s" "$@"\n' "$p" > "$dir/awk"; fi
-        chmod +x "$dir/awk"
-        rc=0
-        out="$(PATH="$dir:$PATH"; "$@")" || rc=$?
-        out+=$'\n'"rc $rc"
-        n=$((n + 1))
-        [ "$n" -gt 1 ] || ref="$out"
-        [ "$out" = "$ref" ] || { printf '%s differs:\n%s\n--- first\n%s\n' "$a" "$out" "$ref" >&2; return 1; }
-    done
-    [ "$n" -ge 2 ] || { echo "only $n awk ran" >&2; return 1; }
-    printf '%s\n' "$ref"
-}
-
-@test "#911 scan: mawk, gawk and busybox awk agree" {
+@test "#911 scan: one body with every rule in it" {
     _body 'Quote `<!--`.' '~~~ x' '<!--' '~~~' '### **Merge  gates** (é)' '- open: a → b' '- met: c — d' \
         $'- waived:\te\x01 — f' '- met: g - h' '#### deep' '<!-- x' '-->' '- open: z' '## End' '```' 'tail'
-    local out
-    out="$(_each_awk merge_gates_scan "$F")"
-    printf '%s\n' "$out" >&2
-    [ "$out" = $'6\topen\ta → b\n7\tmet\tc — d\n8\twaived\te? — f\n9\tunreadable\t- met: g - h\n10\tunreadable\t#### deep\n13\topen\tz\n15\tunclosed\tfence\nrc 3' ]
+    _scan_is 3 '6|open|a → b' '7|met|c — d' '8|waived|e? — f' '9|unreadable|- met: g - h' \
+        '10|unreadable|#### deep' '13|open|z' '15|unclosed|fence'
 }
 
 # ---- the #1125 predicate: does mr.md mention a merge gate? --------------------------
 # merge_forward_gate (lib/merge-forward.sh) for forward, delta preship and rule 14. It
 # reads the phrase anywhere in the text a reader sees, not only in the section.
 
-# _gate_is <rc> [<line>]: merge_forward_gate on the directory of mr.md.
+# _gate_is <rc> [<line>]: merge_forward_gate on the directory of mr.md, under each awk.
 _gate_is() {
-    local rc=0
+    local rc dir n=0 path="$PATH"
     # shellcheck source=/dev/null
     . "$ROOT/scripts/lib/merge-forward.sh"
-    MF_GATE_LINE=stale
-    merge_forward_gate "$BATS_TEST_TMPDIR" || rc=$?
-    [ "$rc" = "$1" ] && [ "$MF_GATE_LINE" = "${2:-}" ] \
-        || { printf 'rc %s line [%s], want %s [%s]\n%s\n' "$rc" "$MF_GATE_LINE" "$1" "${2:-}" "$(cat "$F")" >&2; return 1; }
+    for dir in $(_awk_dirs); do
+        rc=0; n=$((n + 1)); MF_GATE_LINE=stale
+        PATH="$dir:$path"
+        merge_forward_gate "$BATS_TEST_TMPDIR" || rc=$?
+        PATH="$path"
+        [ "$rc" = "$1" ] && [ "$MF_GATE_LINE" = "${2:-}" ] \
+            || { printf '%s: rc %s line [%s], want %s [%s]\n%s\n' "${dir##*/}" "$rc" "$MF_GATE_LINE" "$1" "${2:-}" "$(cat "$F" 2>&1)" >&2; return 1; }
+    done
+    [ "$n" -gt 0 ]
 }
 
 @test "#911 predicate: a prose mention outside the section still trips" {
@@ -355,6 +373,8 @@ _gate_is() {
     _gate_is 0 3
     _body '- ```' '  merge gate' '  ```' 'a merge gate' '```' '```'
     _gate_is 0 4
+    _body '1. Run:' '   ```' '   merge gate' '   ```' 'a merge gate' '```' '```'
+    _gate_is 0 5
 }
 
 @test "#911 predicate: the shipped template mentions no merge gate" {
@@ -368,13 +388,9 @@ _gate_is() {
     _gate_is 2
 }
 
-@test "#911 predicate: mawk, gawk and busybox awk agree" {
+@test "#911 predicate: one body with every rule in it" {
     _body '<!-- `<!--` merge gate' '-->' '~~~' 'merge gate' '~~~' '<!-- open' 'x' 'Merge gate é'
-    [ "$(_each_awk merge_gates_mention "$F")" = $'8\nrc 0' ]
-    _body '- ```' '  x' '  ```' '## Merge gates' '- open: a' '```' '```'
-    [ "$(_each_awk merge_gates_scan "$F")" = $'5\topen\ta\nrc 0' ]
-    _body '<!-- merge gate -->' 'x'
-    [ "$(_each_awk merge_gates_mention "$F")" = $'\nrc 1' ]
+    _gate_is 0 8
 }
 
 # ---- templates/mr_template.md --------------------------------------------------------

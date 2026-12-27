@@ -56,7 +56,7 @@ merge; rules 20-21 are operator-only stops; each row states where it sits in the
 |---|---|---|
 | 1 | ship `[-]` | `[-]`, log `skipped: ship was skipped (no PR)` |
 | 2 | no `mr_url` | `merge_mr = true`: `[!]` `no PR URL recorded for this issue; merge the PR by hand, then run /devagent:unstuck and mark this step [x] with /devagent:checklist-mark`; otherwise `[?]` `no PR URL recorded for this issue; merge the PR by hand, then mark this step [x] with /devagent:checklist-mark`. An open gate adds a suffix ("Merge gates") |
-| read | the PR read failed, timed out or was incomplete | `[?]` `could not read PR <url>: <error>`; no STUCK. Rule 14's behind read (#1077) that failed, timed out or gave a reply it does not recognise: `[?]` `could not read whether the PR is behind <base>: <error>`; no STUCK, and never a merge. A github backend script without the verb: `<error>` is `github has no mr-behind; merge the PR by hand` (rule 3 then sees the merge) |
+| read | the PR read failed, timed out or was incomplete | `[?]` `could not read PR <url>: <error>`; no STUCK. Rule 14's behind read (#1077) that failed, timed out or gave a reply it does not recognise: `[?]` `could not read whether the PR is behind <base>: <error>`; no STUCK, and never a merge. A github backend script without the verb: `<error>` is `github has no mr-behind; merge the PR by hand` (rule 3 then sees the merge). Without `mr-view`, an open gate adds a suffix ("Merge gates") |
 | 3 | PR merged | `[x]`, log `PR <url> merged (merge commit <oid or ->)`, then `on_merge`. With a merge gate open or unreadable (#911) the log line ends ` with <rule gate's reason>`, e.g. ` with merge gate open: <text>`, so the record says what merged unverified |
 | 4 | PR closed unmerged | `[!]` `PR closed unmerged. To close out an abandoned PR, run /devagent:unstuck, then mark this step [-] with /devagent:checklist-mark` |
 | 5 | draft PR | `[?]` `draft PR` |
@@ -151,13 +151,14 @@ but a removed one leaves no record.
 - In the reasons and the log, a run of blanks or tabs is one blank and a
   control character is `?`. A blank at the start of an unreadable line is shown
   as `␣`: the gate must start in column 0.
-- Where only a merge by hand is left (rules 2, 7 and 20, the `cannot read PR
-  state` wait, and the `could not read PR` wait of a github backend without
-  `mr-view`), the text ends
-  `; before you merge, settle: <rule gate's reason>`
-  while a gate is open or unreadable. A line
-  `the comment or fence left open starts at line <n> of mr.md` is printed when
-  one is.
+- Where only a merge by hand is left (rules 2, 7 and 20, and the two waits
+  below), the text ends `; before you merge, settle: <rule gate's reason>` while
+  a gate is open or unreadable. The waits are `cannot read PR state on
+  <backend>` and, on a github backend without the verb, `could not read PR
+  <url>: github has no mr-view; merge the PR by hand, then mark this step [x]
+  with /devagent:checklist-mark` (with no gate it ends at `mr-view`).
+- When a comment or fence is unclosed, the step also prints `the comment or
+  fence left open starts at line <n> of that file`.
 - mergetoall (step 19) does not read the gates: it merges the branch into the
   local all-PRs branch while one is open.
 - A gate is not tied to a head SHA: a push after it is met does not reopen it.
@@ -243,8 +244,8 @@ merge gate is open) and `on_merge`; closed is rule 4; draft is `[?]` (rule 5)
 rule 20 below, and otherwise `[?]` (rule 8) `waiting
 for merge (merge step supports github only)`; a backend without the verb (exit 78 or 2) is `[?]` `cannot
 read PR state on <backend>; merge by hand, then mark this step [x] with
-/devagent:checklist-mark`; any other failure is `[?]` (read) `could not
-read PR <url>: <error>`.
+/devagent:checklist-mark`, with a suffix while a gate is open ("Merge gates");
+any other failure is `[?]` (read) `could not read PR <url>: <error>`.
 
 With `required_checks` set (#1097) the step does not leave such a PR waiting
 for a hand merge while nothing can say its required checks succeeded. Merged,

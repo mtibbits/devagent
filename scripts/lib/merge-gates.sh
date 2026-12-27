@@ -75,7 +75,8 @@ BEGIN { CTL = "[" sprintf("%c", 1) "-" sprintf("%c", 31) sprintf("%c", 127) "]";
     else $0 = substr($0, foff + 1)
   }
   if (infence) {
-    sub(/^ ? ? ?/, ""); k = run($0, 1, fch)
+    # Not / ? ? ?/: in a sub, mawk 1.3.4 takes one blank for it, and the fence never closes.
+    sub(/^(   |  | )/, ""); k = run($0, 1, fch)
     if (k >= flen && substr($0, k + 1) ~ /^[ \t]*$/) infence = pend = 0
     else if (!pend && mentions($0)) pend = NR
     next
