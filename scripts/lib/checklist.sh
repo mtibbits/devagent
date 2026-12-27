@@ -147,8 +147,9 @@ _checklist_load() {
   { mapfile -t -n "$_CL_WINDOW" _CL_L && mapfile -d '' _ln_rest; } 2>/dev/null < "$1" || return 1
   case ${#_ln_rest[@]} in
     0) return 0 ;;
-    # `case`, not [[ == ]], and no ${v//…}: both are slow on a long string.
-    1) case $'\n'"${_ln_rest[0]}" in *$'\n## Revision '* | *$'\n- ['*) ;; *) return 0 ;; esac ;;
+    # `case` on the bare variable: [[ == ]], ${v//…}, quotes and a $'\n' put before it
+    # are all slow on a long string. The first two patterns are its first line.
+    1) case ${_ln_rest[0]} in '## Revision '* | '- ['* | *$'\n## Revision '* | *$'\n- ['*) ;; *) return 0 ;; esac ;;
   esac
   mapfile -t _CL_L 2>/dev/null < "$1"
 }
@@ -756,8 +757,9 @@ checklist_mark() {
     rm -f "$tmp"
     die "checklist_mark: awk failed processing '$file' (file left intact)"
   fi
-  # Sanity: did we actually find the step?
-  checklist_step_state "$file" "$target" >/dev/null \
+  # Sanity: did we actually find the step? The write moved no line, so the row is looked
+  # for from the same start.
+  _checklist_find "$file" "$start" num "$target" \
     || die "checklist_mark: step $target not found in '$file'"
 }
 
