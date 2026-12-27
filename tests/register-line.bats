@@ -135,7 +135,8 @@ _finishes() {
   text="$(_draft_register)"
   _finishes "draft.md's register paragraph" "$text"
   # A dispatched planner does the read, so the main session does not do it too.
-  _in "draft.md's register paragraph" "$text" "When a planner will be dispatched, go straight to item 3: the contract's rule 8 gives the read to the planner."
+  _in "draft.md's register paragraph" "$text" "When a planner will be dispatched, go straight to item 3: the contract's rule 8 gives the read to the planner." \
+    'If the draft later falls back to inline, do this read first and write the line for your own read.'
   _finishes "the draft contract's rule 8" "$(_rule8)"
   # Control: without the mark the same check fails.
   run _finishes control "${text/Matches (incomplete):/Matches:}"

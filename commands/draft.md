@@ -144,8 +144,9 @@ before you ask, stop on a Stop entry, or act on an answer.
 
    **Pothole register — consider known potholes before drafting (#286).**
    Resolve item 4's tier before you read. When a planner will be dispatched, go
-   straight to item 3: the contract's rule 8 gives the read to the planner.
-   Otherwise resolve `potholes` via the §12 walk (project paths →
+   straight to item 3: the contract's rule 8 gives the read to the planner. If the
+   draft later falls back to inline, do this read first and write the line for
+   your own read. Otherwise resolve `potholes` via the §12 walk (project paths →
    `<devdoc>/templates/` → plugin default):
 
    ```bash
