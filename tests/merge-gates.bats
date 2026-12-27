@@ -236,3 +236,85 @@ _each_awk() {
     printf '%s\n' "$out" >&2
     [ "$out" = $'6\topen\ta → b\n7\tmet\tc — d\n8\twaived\te? — f\n9\tunreadable\t- met: g - h\n10\tunreadable\t#### deep\n13\topen\tz\nrc 3' ]
 }
+
+# ---- the #1125 predicate: does mr.md mention a merge gate? --------------------------
+# merge_forward_gate (lib/merge-forward.sh) for forward, delta preship and rule 14. It
+# reads the phrase anywhere in the text a reader sees, not only in the section.
+
+# _gate_is <rc> [<line>]: merge_forward_gate on the directory of mr.md.
+_gate_is() {
+    local rc=0
+    # shellcheck source=/dev/null
+    . "$ROOT/scripts/lib/merge-forward.sh"
+    MF_GATE_LINE=stale
+    merge_forward_gate "$BATS_TEST_TMPDIR" || rc=$?
+    [ "$rc" = "$1" ] && [ "$MF_GATE_LINE" = "${2:-}" ] \
+        || { printf 'rc %s line [%s], want %s [%s]\n%s\n' "$rc" "$MF_GATE_LINE" "$1" "${2:-}" "$(cat "$F")" >&2; return 1; }
+}
+
+@test "#911 predicate: a prose mention outside the section still trips" {
+    _body '# T' '' 'A Merge Gate: the Git Bash run at abc1234.' 'merge gate again'
+    _gate_is 0 3
+}
+
+@test "#911 predicate: commented and fenced mentions do not trip" {
+    _body '# T' '<!-- merge gate -->' 'x'
+    _gate_is 1
+    local pair
+    for pair in '<!-- merge gate|-->' '``` merge gate|```' '~~~|~~~'; do
+        _body '# T' "${pair%|*}" 'a merge gate' "${pair#*|}" 'x'
+        _gate_is 1
+        _body '# T' "${pair%|*}" 'a merge gate' "${pair#*|}" 'x' 'the merge gate'
+        _gate_is 0 6
+    done
+}
+
+@test "#911 predicate: a commented example section does not trip; the same section uncommented does" {
+    _body '## Testing' '<!--' '## Merge gates' '- open: a' '-->'
+    _gate_is 1
+    _body '## Testing' '## Merge gates' '- open: a'
+    _gate_is 0 2
+}
+
+@test "#911 predicate: a section trips in every state" {
+    local g
+    for g in '- open: a' '- met: a — b' '- waived: a — b'; do
+        _body '# T' '## Merge  gates' "$g"
+        _gate_is 0 2
+    done
+}
+
+@test "#911 predicate: an unclosed comment or fence hides neither a prose mention nor a section" {
+    local o m
+    for o in '<!-- note' '```'; do
+        for m in 'a merge gate' '## Merge gates'; do
+            _body '# T' "$o" 'x' "$m" '- open: a'
+            _gate_is 0 4
+        done
+    done
+    _body '# T' '<!-- merge gate'
+    _gate_is 0 2
+}
+
+@test "#911 predicate: an unclosed comment or fence with no mention is rc 1, and a closed comment's mention before it does not count" {
+    local o
+    for o in '<!-- note' '```'; do
+        _body '# T' "$o" 'x'
+        _gate_is 1
+        _body '<!-- merge gate' '-->' '```' 'merge gate' '```' "$o" 'x'
+        _gate_is 1
+    done
+}
+
+@test "#911 predicate: a missing mr.md and a directory are rc 2" {
+    _gate_is 2
+    mkdir "$F"
+    _gate_is 2
+}
+
+@test "#911 predicate: mawk, gawk and busybox awk agree" {
+    _body '`<!--` <!-- merge gate' '-->' '~~~' 'merge gate' '~~~' '<!-- open' 'x' 'Merge gate é'
+    [ "$(_each_awk merge_gates_mention "$F")" = $'8\nrc 0' ]
+    _body '<!-- merge gate -->' 'x'
+    [ "$(_each_awk merge_gates_mention "$F")" = $'\nrc 1' ]
+}

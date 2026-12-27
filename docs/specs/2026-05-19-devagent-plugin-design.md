@@ -389,7 +389,8 @@ is git's own merge of `verified_head` and the base commit `T` the last merge bro
 by keeping both sides' lines as two contiguous runs (the branch's lines staying under
 `## [Unreleased]` when that is the file's first `## ` heading). It refuses on any other
 shape, a merge driver (`git check-attr merge`), a merge gate named in `mr.md` (any line
-containing `merge gate`, in any case; #911 replaces this predicate), or a `baseline_sha`
+containing `merge gate`, in any case, outside HTML comments and code fences; #911
+narrowed this predicate), or a `baseline_sha`
 other than `T`. "The base" is `default_baseline`'s ref, so a project whose
 `default_baseline` does not track the PR's base should not set `verify = "ci"`. A bad
 value dies naming the key in `mergemr.sh` (at start, whatever `merge_mr` says) and in
@@ -4638,7 +4639,7 @@ an ancestor of the pin and is not the pin; the verdict record (#1240) is a pass 
 on a tree that was clean then and is clean now, by the model this dispatch will stamp, on
 inputs that still match, with its report at hand; a baseline that moved since then moved
 forward, is an ancestor of the pin, and merges with `verified_head` by git's own merge, with
-text conflicts only and no merge driver; `mr.md` names no merge gate and has an Evidence
+text conflicts only and no merge driver; `mr.md` names no merge gate (the #1125 predicate, outside comments and fences) and has an Evidence
 block; and the change list holds none of the files that decide, run or instruct a delta run,
 which would judge their own edit. Whatever `mode` cannot read or run is a full run, never a
 delta one: `no usable tree` and `cannot write .preship-delta` are two of those reasons.

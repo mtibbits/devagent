@@ -3,7 +3,8 @@
 #
 # A gate is a check only the operator can make, still owed before the merge. The format,
 # and what mergemr does with it, are in commands/mergemr.md "Merge gates". This is the
-# one reader: mergemr.sh, and merge-gates.sh for preship and draftmr.
+# one reader: mergemr.sh, and merge-gates.sh for preship and draftmr. merge-forward.sh's
+# merge_forward_gate asks it the wider question, whether mr.md mentions a merge gate.
 #
 # Sourcing has no side effects and needs no other lib. The awk is mawk- and
 # busybox-safe (no interval expressions), runs in LC_ALL=C, and takes strings through
@@ -16,16 +17,21 @@
 # next line. A `-->` closes a comment wherever it stands. A `<!--` inside a code span (a
 # pair of equal-length backtick runs on the line) opens none; a lone run is no span.
 # After an opener the search resumes at its `--`, so `<!-->` closes itself, as a renderer
-# reads it.
+# reads it. hidden is the text of a comment still open at the end of the line.
+#
+# With _MG_MENTION=1 the program looks for the phrase instead: it prints the number of the
+# first line that mentions a merge gate, exit 0, or exits 4. A closed comment or fence
+# does not count; one left open does, from its opener on (pend), so it hides nothing.
 # shellcheck disable=SC2016  # awk program: $0 and friends are awk's, not bash's
 _MERGE_GATES_AWK='
 function run(s, i, c,    n) { n = 0; while (substr(s, i + n, 1) == c) n++; return n }
+function mentions(s) { return tolower(s) ~ /merge[ \t]+gate/ }
 function visible(s,    out, c, b, n, m, i, t) {
-  out = ""
+  out = hidden = ""
   while (s != "") {
     if (incom) {
-      i = index(s, "-->"); if (!i) return out
-      s = substr(s, i + 3); incom = 0; continue
+      i = index(s, "-->"); if (!i) { hidden = s; return out }
+      s = substr(s, i + 3); incom = pend = 0; continue
     }
     c = index(s, "<!--"); b = index(s, "`")
     if (!c && !b) return out s
@@ -50,21 +56,27 @@ function gate(s,    i, k) {   # "<state>\t<text>" of a normalised line
   sub(/^ /, "␣", s)
   return "unreadable\t" s
 }
-BEGIN { CTL = "[" sprintf("%c", 1) "-" sprintf("%c", 31) sprintf("%c", 127) "]" }
+BEGIN { CTL = "[" sprintf("%c", 1) "-" sprintf("%c", 31) sprintf("%c", 127) "]"; mention = ENVIRON["_MG_MENTION"] == "1" }
 {
   gsub(/\r/, "")
   # Fences (CommonMark), as in preship-report.sh. A comment cannot be open inside one.
   if (infence) {
     sub(/^ ? ? ?/, ""); k = run($0, 1, fch)
-    if (k >= flen && substr($0, k + 1) ~ /^[ \t]*$/) infence = 0
+    if (k >= flen && substr($0, k + 1) ~ /^[ \t]*$/) infence = pend = 0
+    else if (!pend && mentions($0)) pend = NR
     next
   }
   if (!incom && match($0, /^ ? ? ?(```|~~~)/)) {
     t = substr($0, RLENGTH - 2); fch = substr(t, 1, 1); flen = run(t, 1, fch)
     # A backtick run with a backtick later on the line is inline code, not a fence.
-    if (!(fch == "`" && index(substr(t, flen + 1), "`"))) { infence = 1; next }
+    if (!(fch == "`" && index(substr(t, flen + 1), "`"))) { infence = 1; pend = mentions($0) ? NR : 0; next }
   }
   line = visible($0)
+  if (mention) {
+    if (mentions(line)) { seen = NR; exit }
+    if (!pend && mentions(hidden)) pend = NR
+    next
+  }
   level = 0
   if (match(line, /^ ? ? ?#+([ \t]|$)/)) { t = substr(line, 1, RLENGTH); level = gsub(/#/, "", t) }
   gsub(/\t/, " ", line); gsub(CTL, "?", line); gsub(/  +/, " ", line); sub(/ $/, "", line)
@@ -75,7 +87,14 @@ BEGIN { CTL = "[" sprintf("%c", 1) "-" sprintf("%c", 31) sprintf("%c", 127) "]" 
   }
   if (sec) print NR "\t" gate(line)
 }
-END { exit (incom || infence) ? 3 : 0 }
+END {
+  if (mention) {
+    if (!seen && (incom || infence)) seen = pend
+    if (!seen) exit 4
+    print seen; exit 0
+  }
+  exit (incom || infence) ? 3 : 0
+}
 '
 
 # merge_gates_scan <file>: one `<line>\t<open|met|waived|unreadable>\t<text>` per gate
@@ -87,8 +106,18 @@ END { exit (incom || infence) ? 3 : 0 }
 merge_gates_scan() {
   local rc=0
   [ -f "$1" ] && [ -r "$1" ] || return 2
-  LC_ALL=C awk "$_MERGE_GATES_AWK" <"$1" || rc=$?
+  _MG_MENTION='' LC_ALL=C awk "$_MERGE_GATES_AWK" <"$1" || rc=$?
   case "$rc" in 0|3) return "$rc" ;; *) return 2 ;; esac
+}
+
+# merge_gates_mention <file>: prints the 1-based number of the first line that mentions a
+# merge gate, in any case, outside comments and fences that close. rc 0; 1 when none does;
+# 2 when it cannot tell (missing, not a regular file, unreadable, or awk failed).
+merge_gates_mention() {
+  local rc=0
+  [ -f "$1" ] && [ -r "$1" ] || return 2
+  _MG_MENTION=1 LC_ALL=C awk "$_MERGE_GATES_AWK" <"$1" || rc=$?
+  case "$rc" in 0) return 0 ;; 4) return 1 ;; *) return 2 ;; esac
 }
 
 # _merge_gates_cut <text>: <text>, or its first 120 bytes, cut back to a whole UTF-8
