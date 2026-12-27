@@ -140,7 +140,9 @@ bullets to that file.
 true`, and only at the head the last passing `preship` verified; otherwise it
 marks its row `[?]` until the PR is merged elsewhere. When it would merge, it
 stops if that head does not contain the default branch's current tip, since
-its checks ran on an older base: merge the base forward and verify again. `/devagent:next`
+its checks ran on an older base: merge the base forward and verify again. It also
+waits `[?]` while `mr.md` has an open line under `## Merge gates`, a check only the
+operator can make and mark `met` or `waived`. `/devagent:next`
 re-checks a `[?]` mergemr row on every run and, while the PR is open, prints a
 `WAITING` line and stops; nothing polls, and cleanup waits for the row
 (`/devagent:mergemr` lists the escapes).
