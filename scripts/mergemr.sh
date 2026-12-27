@@ -13,7 +13,9 @@
 # whatever merge_mr says. A diff (baseline_sha..verified_head) that can change what
 # those checks measure (a workflow file, a required_checks_paths path, a Git Bash tag
 # line: lib/selfcert.sh) stops just before the merge call until the operator
-# acknowledges it for that head (rule 21); rules 8 and 12 report it.
+# acknowledges it for that head (rule 21); rules 8 and 12 report it. An open or
+# unreadable line under `## Merge gates` in <issue-dir>/mr.md, a check only the operator
+# can make, makes it wait (rule `gate`, #911, between 7 and 8), whatever merge_mr says.
 #
 # It marks its own row BY NAME and ends one of four ways:
 #   [x] merged, [-] ship was skipped   exit 0 (also writes last_step/last_step_name)
@@ -54,6 +56,8 @@ DEVAGENT_ROOT="${DEVAGENT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 . "$DEVAGENT_ROOT/scripts/lib/merge-forward.sh"   # #1125: rule 14's light remedy, rule 17
 # shellcheck source=/dev/null
 . "$DEVAGENT_ROOT/scripts/lib/selfcert.sh"        # #1097: rule 21's scan and acknowledgment
+# shellcheck source=/dev/null
+. "$DEVAGENT_ROOT/scripts/lib/merge-gates.sh"     # #911: rule gate
 # shellcheck source=/dev/null
 source "$DEVAGENT_ROOT/scripts/lib/trust.sh"
 # shellcheck source=/dev/null
@@ -282,18 +286,34 @@ _selfcert_scan() {
     esac
 }
 
-# _logged_since_head <message>: rc 0 when a `mergemr:` log line written since the head
-# was last recorded (the `verified_head` line preship's record and forward log) is
-# <message>. It reads every such line, not the last one, which a later wait or stop
-# displaces.
-_logged_since_head() {
-    _MSG="$1" awk '
+# _logged_since <reset> <message>: rc 0 when a `mergemr:` log line written after the last
+# Log entry whose `<step>: <text>` starts with the regex <reset> is <message>. It reads
+# every such line, not the last one, which a later wait or stop displaces.
+_logged_since() {
+    _RESET="^- [0-9-]+ [0-9:]+  $1" _MSG="$2" awk '
         /^## Log/ { p = 1; next } /^## / { p = 0 } !p { next }
         { sub(/\r$/, "") }
-        /^- [0-9-]+ [0-9:]+  (preship|forward): verified_head / { hit = 0; next }
+        $0 ~ ENVIRON["_RESET"] { hit = 0; next }
         { line = $0 }
         sub(/^- [0-9-]+ [0-9:]+  mergemr: /, "", line) && line == ENVIRON["_MSG"] { hit = 1 }
         END { exit !hit }' "$cl"
+}
+# _logged_since_head <message>: since the head was last recorded (the `verified_head`
+# line preship's record and forward log).
+_logged_since_head() { _logged_since '(preship|forward): verified_head ' "$1"; }
+
+# _gate_log (#911): log each met and waived gate once per revision.
+_gate_log() {
+    local g
+    for g in "${MG_DONE[@]+"${MG_DONE[@]}"}"; do
+        _logged_since 'revise: ' "merge gate $g" || log_append "$issue_dir" mergemr "merge gate $g"
+    done
+}
+# _gate_wait <suffix> (#911): the gate's [?]. Under /devagent:next nobody reads
+# commands/mergemr.md, so the operator-only rule is printed here; it is not logged.
+_gate_wait() {
+    echo "mergemr: gates are in $issue_dir/mr.md. An agent never flips a Merge gate to met or waived; only the operator does."
+    _wait gate "$MG_REASON$1"
 }
 
 # _stop_unchecked <why> (#1097), rule 20: the project requires checks and this code
@@ -334,6 +354,10 @@ if [ -z "$mr_url" ]; then                                                    # r
     fi
     _wait 2 "no PR URL recorded for this issue; merge the PR by hand, then mark this step [x] with /devagent:checklist-mark"
 fi
+
+# The gates (#911): one read of a local file, for every path below. Sets MG_REASON
+# (empty: nothing holds the merge) and MG_DONE.
+merge_gates_read "$issue_dir/mr.md"
 
 # ---- other backends: one mr-state read, whatever merge_mr says -----------------------
 # Merging is GitHub only (#885). Decided by the code backend's name, so a non-github
@@ -473,6 +497,12 @@ _deps_check() {
     return 0
 }
 _deps_check
+
+# rule gate (#911): an owed check, or a gates section that cannot be read, holds the
+# merge, whatever merge_mr says. Ahead of the scan below, so a run that ends here pays
+# no git call; the scan's result comes back on the first run after the gate closes.
+_gate_log
+[ -z "$MG_REASON" ] || _gate_wait ""
 
 # The self-certification scan (#1097), whatever merge_mr says: rule 8's [?] reports it,
 # rule 12 and rule 21 act on it. Here rather than beside _rc_eval, so a PR that ends at
