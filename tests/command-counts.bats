@@ -23,6 +23,12 @@ _counts() {
   printf '%s\n' "${lines[1]%% forks=*}"
 }
 
+# _tree_copy <dir>: a copy of the tree the bench runs, for a test to plant a line in
+_tree_copy() {
+  mkdir -p "$1"
+  cp -R "$REPO/scripts" "$REPO/hooks" "$REPO/templates" "$1/"
+}
+
 @test "counts: next.sh skill-backed dispatch makes dump 1 and get 3 at 2 and 10 projects" {
   local n got
   for n in 2 10; do
@@ -50,8 +56,7 @@ _counts() {
   # the count can rise: a copy of the tree with one planted python3 start in
   # checklist-mark.sh counts it
   local T="$BATS_TEST_TMPDIR/tree"
-  mkdir -p "$T"
-  cp -R "$REPO/scripts" "$REPO/hooks" "$REPO/templates" "$T/"
+  _tree_copy "$T"
   sed -i '2i python3 -c pass' "$T/scripts/checklist-mark.sh"
   got="$(_counts checklist-mark 2 --tree "$T")"
   [ "$got" = "cmd=checklist-mark projects=2 py=1 verbs=?:-:1" ] || { echo "got: $got"; false; }
@@ -78,8 +83,7 @@ _field() {
   [ "$status" -eq 0 ] || { echo "$output"; false; }
   base="$(_field "${lines[1]}" awk)"
   [[ "$base" =~ ^[0-9]+$ ]] || { echo "${lines[1]}"; false; }
-  mkdir -p "$T"
-  cp -R "$REPO/scripts" "$REPO/hooks" "$REPO/templates" "$T/"
+  _tree_copy "$T"
   sed -i "2i awk 'BEGIN { }'" "$T/scripts/checklist-mark.sh"
   run bash "$BENCH" --count-only --command checklist-mark --tree "$T"
   [ "$status" -eq 0 ] || { echo "$output"; false; }
@@ -90,8 +94,7 @@ _field() {
 @test "counts: --lines pads the checklist to exactly N lines and the verdicts still pass" {
   local c T="$BATS_TEST_TMPDIR/tree" tail want
   # checklist-log.sh prints nothing about the file, so a planted line reports it
-  mkdir -p "$T"
-  cp -R "$REPO/scripts" "$REPO/hooks" "$REPO/templates" "$T/"
+  _tree_copy "$T"
   # shellcheck disable=SC2016
   sed -i '2i { wc -l < "$1/checklist.md"; grep -n "^## Revision" "$1/checklist.md"; tail -n 1 "$1/checklist.md"; } > "$DA_HOME/../../seen" 2>&1' \
     "$T/scripts/checklist-mark.sh"

@@ -188,7 +188,7 @@ _hit_and_miss() {
 # _compare ck|hd <calls per fixture> <fixture>…: today's readers against the base
 # ones, one locale at a time.
 _compare() {
-  local kind="$1" calls="$2" lc n bad=0
+  local kind="$1" calls="$2" lc n pid bad=0
   shift 2
   local -a fx
   _driver
@@ -201,8 +201,10 @@ _compare() {
         echo "# $lc: the non-ASCII glyph fixture is not compared (this awk matches bytes)" >&3
       fi
     fi
-    LC_ALL=$lc bash "$T/driver.sh" "$REPO" "$BASE_READERS" "$kind" "${fx[@]}" > "$T/base.$lc"
+    LC_ALL=$lc bash "$T/driver.sh" "$REPO" "$BASE_READERS" "$kind" "${fx[@]}" > "$T/base.$lc" &
+    pid=$!
     LC_ALL=$lc bash "$T/driver.sh" "$REPO" - "$kind" "${fx[@]}" > "$T/head.$lc"
+    wait "$pid"
     n="$(($(wc -l < "$T/base.$lc")))"
     echo "# $lc: $n calls compared over ${#fx[@]} fixtures" >&3
     [ "$n" -eq $(( ${#fx[@]} * calls )) ] || { echo "$lc: $n calls, want ${#fx[@]} x $calls" >&2; bad=1; }

@@ -98,15 +98,11 @@ _rh_question_report() {
   _question_report_into issue "$1" "$2" "$_d" "  " _rh_load || return 1
 }
 
-# _rh_report_questions <project> <issue> <dir>: `Questions:` and the report,
-# trailing LFs stripped as $(question_report …) strips them; 1 = defer.
+# _rh_report_questions <project> <issue> <dir>: `Questions:` and the report; 1 = defer.
 _rh_report_questions() {
-  local _rep
   question_present "$3" || return 0
   _rh_question_report "$1" "$2" "$3" || return 1
-  _rep=$_QR_OUT
-  while [[ $_rep == *$'\n' ]]; do _rep=${_rep%$'\n'}; done
-  [[ -z $_rep ]] || RH_OUT+="Questions:"$'\n'"$_rep"$'\n'
+  [[ -z $_QR_OUT ]] || RH_OUT+="Questions:"$'\n'"$_QR_OUT"
   return 0
 }
 
@@ -190,7 +186,7 @@ rehydrate_render() {
   source "$root/scripts/lib/question-actions.sh" 2>/dev/null || return 1
   declare -F _lines_text_into _checklist_active_in _checklist_scope_in _checklist_find_in \
     _checklist_next_in _checklist_glyph_in _checklist_describe_in _stuck_kind_into \
-    _question_scan _question_unfinished_in _question_report_into question_present \
+    _question_unfinished_in _question_report_into question_present \
     _hook_home_set > /dev/null || return 1
   [[ -n ${_LINES_TEXT_MODE:-} ]] || return 1
 

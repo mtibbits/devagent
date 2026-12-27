@@ -31,7 +31,7 @@
 #
 # Sourced only. Sourcing prints nothing and sets no shell option. Every
 # function returns a status and never exits. Requires paths.sh, io.sh and
-# checklist.sh (stuck_header_value, stuck_kind, stuck_render);
+# checklist.sh;
 # question_action_perform and question_action_perform_held also need config.sh
 # (issue_dir_for), and question_report_parked and question_capture_dir need it
 # for project_devdoc_dir. question_capture_dir sources
@@ -473,17 +473,15 @@ _question_finish_into() {
 # `open` (question_state) and whose header has a `Blocking: no` line
 # (notify-only) or has none (blocking), or nothing.
 _question_open_named() {
-  local dir="$1/questions" step="$2" want="$3" f name nn kind best="" bestn=-1
+  local dir="$1/questions" step="$2" want="$3" f name nn best="" bestn=-1
   [[ -d "$dir" ]] || return 0
   for f in "$dir"/*.md; do
     [[ -f "$f" ]] || continue
     name="${f##*/}"
     nn="${name%%-*}"
     [[ "$nn" =~ ^[0-9]{2,4}$ && "$name" == "$nn-$step.md" ]] || continue
-    kind=blocking
-    [[ "$(stuck_header_value "$f" Blocking)" != no ]] || kind=notify-only
-    [[ "$kind" == "$want" ]] || continue
-    question_answered "$f" && continue
+    _question_facts "$f" || continue
+    [[ "$_QF_KIND" == "$want" && "$_QF_STATE" == open ]] || continue
     if (( 10#$nn > bestn )); then bestn=$((10#$nn)); best="$f"; fi
   done
   [[ -z "$best" ]] || printf '%s\n' "$best"

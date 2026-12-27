@@ -100,14 +100,11 @@ _lines_load() {
 }
 
 # _lines_text_into <src> <dst> [<unterminated>]: <dst> = the text view of the lines in
-# <src>; <unterminated> is 1 when the last of them had no LF.
+# <src>; <unterminated> is 1 when the last of them had no LF. Text mode only: elsewhere
+# the lines are their own text view.
 _lines_text_into() {
   local -n _ln_src="$1" _ln_out="$2"
   local _ln_n=${#_ln_src[@]}
-  if (( ! _LINES_TEXT_MODE )); then
-    _ln_out=("${_ln_src[@]}")
-    return 0
-  fi
   _ln_out=("${_ln_src[@]%$'\r'}")
   if (( ${3:-0} && _ln_n > 0 )); then _ln_out[_ln_n-1]="${_ln_src[_ln_n-1]}"; fi
 }
@@ -138,12 +135,8 @@ _checklist_load() {
   local -a _ln_rest=()
   [[ -z "$_CL_PRIMED" || "$_CL_PRIMED" != "$1" ]] || return 0
   _CL_PRIMED=""
+  [[ -f "$1" ]] || { _lines_load "$1" _CL_L; return; }
   _CL_L=()
-  if [[ ! -f "$1" ]]; then
-    [[ ! -d "$1" ]] || return 0
-    mapfile -t _CL_L 2>/dev/null < "$1" || return 1
-    return 0
-  fi
   { mapfile -t -n "$_CL_WINDOW" _CL_L && mapfile -d '' _ln_rest; } 2>/dev/null < "$1" || return 1
   case ${#_ln_rest[@]} in
     0) return 0 ;;
@@ -192,14 +185,15 @@ _checklist_row() {
 # file; mark/read must be scoped to it or revision-2 work corrupts revision-1's
 # recorded glyphs (and status/where/next read the stale block).
 #
-# _checklist_active_in <array>: _CL_ACTIVE = the line number of the last `## Revision `
-# heading, or 0 when there is none (legacy → operate file-wide). It scans back from the
-# end, so a long log above the last block costs nothing.
+# _checklist_active_in <array> [<n>]: _CL_ACTIVE = the line number of the last
+# `## Revision ` heading (at or above line <n>, when given), or 0 when there is none
+# (legacy → operate file-wide). It scans back from the end, so a long log above the last
+# block costs nothing.
 _checklist_active_in() {
   local -n _cl_a="$1"
   local _cl_i
   _CL_ACTIVE=0
-  for ((_cl_i = ${#_cl_a[@]} - 1; _cl_i >= 0; _cl_i--)); do
+  for ((_cl_i = ${2:-${#_cl_a[@]}} - 1; _cl_i >= 0; _cl_i--)); do
     [[ "${_cl_a[_cl_i]}" == '## Revision '* ]] || continue
     _CL_ACTIVE=$((_cl_i + 1))
     return 0
@@ -213,27 +207,19 @@ _checklist_active_start() {
   printf '%s\n' "$_CL_ACTIVE"
 }
 
-# _checklist_revision_in <array>: _CL_REV = N of the last `## Revision N` heading (a
-# leading 0 is not octal), or 1 when that N is 0 or no heading has a number.
-_checklist_revision_in() {
-  local -n _cl_a="$1"
-  local _cl_i
-  _CL_REV=1
-  for ((_cl_i = ${#_cl_a[@]} - 1; _cl_i >= 0; _cl_i--)); do
-    [[ "${_cl_a[_cl_i]}" =~ ^'## Revision '([0-9]+) ]] || continue
-    (( 10#${BASH_REMATCH[1]} <= 0 )) || _CL_REV=$((10#${BASH_REMATCH[1]}))
-    return 0
-  done
-}
-
 # checklist_revision_number <file>: N, the number of the last `## Revision N`
 # heading (anything after the number allowed: a suffix, a CR), or 1 when the
 # file has none (#953: the current revision of the in-work release, which
 # the state's `revision` key cannot be: an operator-parked re-pull resets it).
 checklist_revision_number() {
   _checklist_load_or_say "$1" || return 2
-  _checklist_revision_in _CL_L
-  printf '%s\n' "$_CL_REV"
+  local i rev=1
+  for ((i = ${#_CL_L[@]} - 1; i >= 0; i--)); do
+    [[ "${_CL_L[i]}" =~ ^'## Revision '([0-9]+) ]] || continue
+    (( 10#${BASH_REMATCH[1]} <= 0 )) || rev=$((10#${BASH_REMATCH[1]}))   # 010 is not octal
+    break
+  done
+  printf '%s\n' "$rev"
 }
 
 # _checklist_scope_start: the active-block start line IF the target step NUMBER
@@ -594,15 +580,12 @@ checklist_describe_row() {
 # (decimal, a leading 0 allowed) is not a step row.
 _checklist_describe_in() {
   local -n _cl_a="$1" _cl_t="$2"
-  local _cl_i _cl_n="$((10#$3))" _cl_h _cl_own="" _cl_active="" _cl_ownnr=0 _cl_num _cl_name
+  local _cl_n="$((10#$3))" _cl_h _cl_own="" _cl_active="" _cl_ownnr _cl_num _cl_name
   (( _cl_n > 0 )) && _checklist_row "${_cl_a[_cl_n-1]:-}" || return 1
   _cl_num="$((10#$_CL_NUM))" _cl_name="$_CL_NAME"
+  _checklist_active_in "$1" "$_cl_n"
+  _cl_ownnr=$_CL_ACTIVE
   _checklist_active_in "$1"
-  for ((_cl_i = _cl_n - 1; _cl_i >= 0; _cl_i--)); do
-    [[ "${_cl_a[_cl_i]}" == '## Revision '* ]] || continue
-    _cl_ownnr=$((_cl_i + 1))
-    break
-  done
   if (( _cl_ownnr > 0 )); then _checklist_label_into "${_cl_t[_cl_ownnr-1]}"; _cl_own="$_CL_LABEL"; fi
   if (( _CL_ACTIVE > 0 )); then _checklist_label_into "${_cl_t[_CL_ACTIVE-1]}"; _cl_active="$_CL_LABEL"; fi
   # The two labels were one TAB-separated record: a TAB inside the first ends it there,
@@ -722,7 +705,7 @@ checklist_mark() {
   # `not found` die below (a diagnostic must not assert a row that does not exist).
   # The resolver keeps its 0=file-wide return (readers depend on it); a
   # name-passing caller was already row-confirmed by the #558 guard above.
-  # The setter returns 0 even when its awk fails, so under an errexit caller the
+  # The setter returns 0 even when it cannot read the file, so under an errexit caller the
   # failure falls through to the write's own `awk failed` die below, not a bare rc.
   if [[ -z "$expect_name" && "$start" == "0" ]]; then
     _checklist_active_into "$file"; active="$_CL_ACTIVE"

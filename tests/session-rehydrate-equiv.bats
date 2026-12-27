@@ -790,20 +790,19 @@ fx_noroot_broken() { fx_e2; _copy_root; printf 'if then (\n' > "$ROOT/hooks/lib/
   [ "$count" -eq 168 ]
 }
 
-# B10: the hook's process ceilings in each benchmark state, counted as
-# tests/bench/command-starts.sh counts them (strace -ff, one file per process:
-# forks = files - 1, programs = execve lines returning 0). The ceilings are the
-# head values Task 7 measured (WSL, 2026-12-09); a rise fails here, on Linux CI.
-# Run through its shebang, the hook's programs are env, bash, the gate awk, the
-# pointer awk (unpinned only) and the one python3.
+# _need_strace <syscall>: skip the test where strace cannot trace <syscall>
+_need_strace() {
+  [ "$(uname -s)" = Linux ] || skip "strace leg is Linux-only"
+  command -v strace >/dev/null || skip "strace not installed"
+  strace -qq -e trace="$1" -o /dev/null true 2>/dev/null || skip "strace cannot trace here"
+}
+
 @test "E12 a Step: header of one word or of three words names the same step as where.sh" {
   _leg e12 native -
 }
 
 @test "E13 each devdoc file is opened at most once per render" {
-  [ "$(uname -s)" = Linux ] || skip "strace leg is Linux-only"
-  command -v strace >/dev/null || skip "strace not installed"
-  strace -qq -e trace=openat -o /dev/null true 2>/dev/null || skip "strace cannot trace here"
+  _need_strace openat
   local fx got n=0
   local -a bad=()
   for fx in e2:2 e6:7 e6a:2 e4:2; do
@@ -821,10 +820,14 @@ fx_noroot_broken() { fx_e2; _copy_root; printf 'if then (\n' > "$ROOT/hooks/lib/
   [ "$n" -eq 4 ]
 }
 
+# B10: the hook's process ceilings in each benchmark state, counted as
+# tests/bench/command-starts.sh counts them (strace -ff, one file per process:
+# forks = files - 1, programs = execve lines returning 0). The ceilings are the
+# head values Task 7 measured (WSL, 2026-12-09); a rise fails here, on Linux CI.
+# Run through its shebang, the hook's programs are env, bash, the gate awk, the
+# pointer awk (unpinned only) and the one python3.
 @test "B10 the hook's fork and program ceilings in each benchmark state (Linux strace)" {
-  [ "$(uname -s)" = Linux ] || skip "strace leg is Linux-only"
-  command -v strace >/dev/null || skip "strace not installed"
-  strace -qq -e trace=execve -o /dev/null true 2>/dev/null || skip "strace cannot trace here"
+  _need_strace execve
   local fx want got n=0
   local -a bad=()
   for fx in e2:5:5 e2p:3:4 e1a:5:5; do
@@ -916,7 +919,7 @@ fx_noroot_broken() { fx_e2; _copy_root; printf 'if then (\n' > "$ROOT/hooks/lib/
 
 # B4: the renderer checks every borrowed name before it starts python3. Called
 # directly (a sabotaged library would break where.sh too), against a copied root
-# whose question-actions.sh drops _question_scan; an intact copy is the control.
+# whose question-actions.sh drops _question_report_into; an intact copy is the control.
 _rh_direct() {
   (
     PATH="$EQ_DIR/bin:$PATH"
@@ -936,7 +939,7 @@ _rh_direct() {
   [ "$got" = rc=0 ] || { echo "control: $got, want rc=0" >&2; false; }
   [ "$(wc -l < "$EQ_DIR/py.log")" -eq 1 ] || { echo "control: want one python3 start" >&2; false; }
   : > "$EQ_DIR/py.log"
-  printf '\nunset -f _question_scan\n' >> "$ROOT/scripts/lib/question-actions.sh"
+  printf '\nunset -f _question_report_into\n' >> "$ROOT/scripts/lib/question-actions.sh"
   got="$(_rh_direct)"
   [ "$got" = rc=1 ] || { echo "B4: $got, want rc=1" >&2; false; }
   [ ! -s "$EQ_DIR/py.log" ] || { echo "B4: python3 started:" >&2; cat "$EQ_DIR/py.log" >&2; false; }
