@@ -310,11 +310,24 @@ _gate_log() {
         _log_once 'revise: ' "merge gate $g"
     done
 }
-# _gate_wait <suffix> (#911): the gate's [?]. Under /devagent:next nobody reads
-# commands/mergemr.md, so the operator-only rule is printed here; it is not logged.
+# _gate_rule (#911): under /devagent:next nobody reads commands/mergemr.md, so the
+# operator-only rule is printed with every text that names a gate; it is not logged.
+_gate_rule() {
+    echo "mergemr: gates are in $issue_dir/mr.md. An agent never flips a Merge gate to met or waived; only the operator does. Nor does an agent remove or reword an open line."
+    [ -z "$MG_OPENED" ] || echo "mergemr: the comment or fence left open starts at line $MG_OPENED of that file."
+}
+# _gate_wait <suffix> (#911): the gate's [?].
 _gate_wait() {
-    echo "mergemr: gates are in $issue_dir/mr.md. An agent never flips a Merge gate to met or waived; only the operator does."
+    _gate_rule
     _wait gate "$MG_REASON$1"
+}
+# _by_hand (#911): run it before a text that sends the operator to merge by hand, ahead of
+# rule gate. Sets by_hand, that text's suffix: what still holds the merge, or empty.
+_by_hand() {
+    by_hand=""
+    [ -n "$MG_REASON" ] || return 0
+    _gate_rule
+    by_hand="; before you merge, settle: $MG_REASON"
 }
 
 # _stop_unchecked <why> (#1097), rule 20: the project requires checks and this code
@@ -327,7 +340,8 @@ _stop_unchecked() {
     local names how="then run /devagent:unstuck"
     [ "${2:-}" != mark ] || how+=" and mark this step [x] with /devagent:checklist-mark"
     names="$(printf ', %s' "${REQUIRED_CHECKS[@]}")"
-    _stop 20 "CI NOT CHECKED: $1; required check ${names#, } cannot be read on this code backend; check it by hand, merge the PR by hand, $how"
+    _by_hand
+    _stop 20 "CI NOT CHECKED: $1; required check ${names#, } cannot be read on this code backend; check it by hand, merge the PR by hand, $how$by_hand"
 }
 
 R4_TEXT="PR closed unmerged. To close out an abandoned PR, run /devagent:unstuck, then mark this step [-] with /devagent:checklist-mark"
@@ -347,18 +361,19 @@ if [ "$ship_g" = - ]; then                                                   # r
     exit 0
 fi
 
+# The gates (#911): one read of a local file, for every path below. Sets MG_REASON
+# (empty: nothing holds the merge), MG_DONE and MG_OPENED.
+merge_gates_read "$issue_dir/mr.md"
+
 mr_url="$(state_ctx_get "$project" mr_url "$issue_arg" 2>/dev/null || true)"
 mr_url="${mr_url//$'\r'/}"
 if [ -z "$mr_url" ]; then                                                    # rule 2
+    _by_hand
     if [ "$merge_ok" = 1 ]; then
-        _stop 2 "no PR URL recorded for this issue; merge the PR by hand, then run /devagent:unstuck and mark this step [x] with /devagent:checklist-mark"
+        _stop 2 "no PR URL recorded for this issue; merge the PR by hand, then run /devagent:unstuck and mark this step [x] with /devagent:checklist-mark$by_hand"
     fi
-    _wait 2 "no PR URL recorded for this issue; merge the PR by hand, then mark this step [x] with /devagent:checklist-mark"
+    _wait 2 "no PR URL recorded for this issue; merge the PR by hand, then mark this step [x] with /devagent:checklist-mark$by_hand"
 fi
-
-# The gates (#911): one read of a local file, for every path below. Sets MG_REASON
-# (empty: nothing holds the merge) and MG_DONE.
-merge_gates_read "$issue_dir/mr.md"
 
 # ---- other backends: one mr-state read, whatever merge_mr says -----------------------
 # Merging is GitHub only (#885). Decided by the code backend's name, so a non-github
@@ -378,7 +393,8 @@ if [ "$backend" != github ]; then
         0) ;;
         78|2)
             [ "${#REQUIRED_CHECKS[@]}" -eq 0 ] || _stop_unchecked "${backend:-(none)} has no mr-state" mark
-            _wait read "cannot read PR state on ${backend:-(none)}; merge by hand, then mark this step [x] with /devagent:checklist-mark" ;;
+            _by_hand
+            _wait read "cannot read PR state on ${backend:-(none)}; merge by hand, then mark this step [x] with /devagent:checklist-mark$by_hand" ;;
         *) _wait read "could not read PR $mr_url: $_CALL_ERR" ;;
     esac
     case "$_ST" in
@@ -479,7 +495,9 @@ _deps_check() {
         _call DEVAGENT_MERGEMR_READ_SECS 20 "$(transition_backend_sh "${r_be[$dep]}")" state-class "${r_repo[$dep]}" "${r_num[$dep]}"
         case "$_CALL_RC" in
             0) ;;
-            78|2) _wait 7 "cannot read $dep tracker state on ${r_be[$dep]}; merge order is yours: record its PR as [context.$dep].mr_url, or merge by hand, then mark this step [x] with /devagent:checklist-mark" ;;
+            78|2)
+                _by_hand
+                _wait 7 "cannot read $dep tracker state on ${r_be[$dep]}; merge order is yours: record its PR as [context.$dep].mr_url, or merge by hand, then mark this step [x] with /devagent:checklist-mark$by_hand" ;;
             *) _wait 7 "could not read $dep tracker state: $_CALL_ERR" ;;
         esac
         IFS=$'\t' read -r cls why <<<"$_CALL_OUT"

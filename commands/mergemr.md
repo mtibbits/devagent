@@ -62,7 +62,7 @@ merge; rules 20-21 are operator-only stops; each row states where it sits in the
 | 5 | draft PR | `[?]` `draft PR` |
 | 6 | base is not the default base (`default_baseline` without its remote, else `main`) | `[?]` `stacked on <base>`. The step does not retarget; retarget the PR on the forge |
 | 7 | a dependency is not satisfied | `[?]` `waiting for <dep> (<found>)[; <dep> (<found>)…]`; a failed dependency read: `[?]` `could not read <dep> <PR state\|linked PRs\|tracker state>: <error>`; a tracker with no `state-class`: `[?]` `cannot read <dep> tracker state on <backend>; merge order is yours: record its PR as [context.<dep>].mr_url, or merge by hand, then mark this step [x] with /devagent:checklist-mark` |
-| gate | `mr.md` has an open or unreadable line under `## Merge gates` (#911; "Merge gates" below) | `[?]`, never a stop, and in place of rule 8's reason under `merge_mr` false. The reason is each part that applies, in this order, joined `; `: `merge gate open: <text>[; <text>…]`; `merge gate unreadable: <line>[; <line>…] (expected "- open: <text>", "- met: <text> — <evidence>" or "- waived: <text> — <reason>", with an em dash)`, at most 5 lines and then ` (+<n> more)`, a long line cut and ended `…`; `merge gate unreadable: unclosed comment or fence`; `merge gate unreadable: cannot read mr.md`. With `merge_mr = true` and auto-merge on, the step first makes rule 9's repo check (a failure stops there, as rule 9), then disables auto-merge and adds ` (auto-merge disabled)`, or ` (could not disable auto-merge: <error>; disable it on the forge)`. With `merge_mr = true` and the PR in a merge queue it then adds ` (PR is in a merge queue; remove it on the forge)`; it does not remove it. The step prints where the gates are and who may flip them, before the waiting line. It sits ahead of rule 21's scan, so the line carries no `; required checks at …` |
+| gate | `mr.md` has an open or unreadable line under `## Merge gates` (#911; "Merge gates" below) | `[?]`, never a stop, and in place of rule 8's reason under `merge_mr` false. The reason is each part that applies, in this order, joined `; `: `merge gate open: <text>[; <text>…]`; `merge gate unreadable: <line>[; <line>…] (expected "- open: <text>", "- met: <text> — <evidence>" or "- waived: <text> — <reason>", with an em dash)`, at most 5 lines and then ` (+<n> more)`, a long line cut and ended `…`; `merge gate unreadable: unclosed comment or fence`; `merge gate unreadable: cannot read mr.md`. With `merge_mr = true` and auto-merge on, the step first makes rule 9's repo check (a failure stops there, as rule 9), then disables auto-merge and adds ` (auto-merge disabled)`, or ` (could not disable auto-merge: <error>; disable it on the forge)`. With `merge_mr = true` and the PR in a merge queue it then adds ` (PR is in a merge queue; remove it on the forge)`; it does not remove it. The step prints where the gates are, who may flip them, and the line where a comment or fence left open starts, before the waiting line. It sits ahead of rule 21's scan, so the line carries no `; required checks at …` |
 | 8 | `merge_mr` not `true` | `[?]` `waiting for merge (<CI result>, <mergeable>/<mergeStateStatus>)`. With `required_checks` set (#1097) the line ends `; required checks at <sha7>: <name>: <state>[; <name>: <state>…]`: every required check in config order, at the PR head, `<state>` as "Config and knobs" lists them. Then `; self-certifying: <result>`, rule 21's scan: `none`, the paths (as rule 21 lists them, then ` (acknowledged)` once the operator has acknowledged them for this head), or `unknown (<why>)`; besides rule 21's reasons, `<why>` is `no verified head recorded` or, because the result would describe another commit, `PR head <sha7> is not the verified head <sha7>` |
 | 9 | the PR is not on ship's target repo (`code_source.upstream`, or `code_source.fork` under `fork_first`; case-insensitive) | `[!]` `PR is not on <target>; it is on <repo>. Fix mr_url or code_source, then run /devagent:unstuck`. No target configured: `[!]` `no code_source.upstream configured for '<project>'; set it, then run /devagent:unstuck` |
 | 10 | no `verified_head` | `[!]` `no verified head for this PR; run /devagent:preship` |
@@ -123,6 +123,8 @@ before the merge. It is one line under `## Merge gates` in the issue's own
 ```
 
 An agent never flips a Merge gate to met or waived; only the operator does.
+Nor does an agent remove or reword an open line: mergemr logs a flipped line,
+but a removed one leaves no record.
 
 - One gate per line, starting in column 0 and never wrapped. ` — ` (an em dash
   with a blank on each side) separates the gate from its evidence or reason,
@@ -138,7 +140,22 @@ An agent never flips a Merge gate to met or waived; only the operator does.
   heading is matched loosely: level 2 to 6, any case, `gate` or `gates`, any
   text after it; every such section is read, up to the next heading of its
   level or above. A setext heading (underlined with `---`) is not read. No
-  `mr.md`, or no section, means no gates.
+  `mr.md`, or no section, means no gates: an `- open:` line anywhere else in
+  the body holds nothing.
+- A `<!--` inside a code span on one line opens no comment. One that does not
+  close on its own line opens a comment only at the start of a line, at most
+  three blanks in; elsewhere Markdown shows it as text, and so does this step.
+  Two forms are still misread: a code span that runs over several lines, and a
+  fence that opens on a list item's first line. Do not put a `<!--` at the
+  start of a line in either.
+- In the reasons and the log, a run of blanks or tabs is one blank and a
+  control character is `?`. A blank at the start of an unreadable line is shown
+  as `␣`: the gate must start in column 0.
+- Where the step tells you to merge by hand (rules 2, 7 and 20, and the
+  `cannot read PR state` wait), the text ends `; before you merge, settle:
+  <rule gate's reason>` while a gate is open or unreadable.
+- mergetoall (step 19) does not read the gates: it merges the branch into the
+  local all-PRs branch while one is open.
 - A gate is not tied to a head SHA: a push after it is met does not reopen it.
   If a later change invalidates the check, reopen the line by hand.
 - Each `met:` and `waived:` line is logged once per revision, as

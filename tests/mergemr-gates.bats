@@ -107,6 +107,7 @@ _count() { _mrlog | grep -cxF -- "$1" || true; }
     printf '# T\n\n<!-- note\n\n## Merge gates\n- met: a — b\n' > "$ISSUE_DIR/mr.md"
     _run
     _wait_is gate "merge gate unreadable: unclosed comment or fence"
+    [[ "$output" == *"mergemr: the comment or fence left open starts at line 3 of that file."* ]]
     [ ! -e "$MERGE_LOG" ]
 }
 
@@ -150,7 +151,7 @@ _count() { _mrlog | grep -cxF -- "$1" || true; }
 @test "#911 gate: the operator-only sentence is printed and not logged" {
     _gates '- open: a'
     _run
-    [[ "$output" == *"mergemr: gates are in $ISSUE_DIR/mr.md. $OPERATOR_ONLY"$'\n'"mergemr: waiting (gate): "* ]]
+    [[ "$output" == *"mergemr: gates are in $ISSUE_DIR/mr.md. $OPERATOR_ONLY Nor does an agent remove or reword an open line."$'\n'"mergemr: waiting (gate): "* ]]
     run ! grep -qF "$OPERATOR_ONLY" "$CL"
 }
 
@@ -308,11 +309,48 @@ OID=cccccccccccccccccccccccccccccccccccccccc
     [[ "$(_reason)" == "mergemr rule 20: CI NOT CHECKED: "* ]]
 }
 
-@test "#911 other backend: no mr-state keeps the cannot-read wait" {
-    _gitlab
+# ---- the texts that send the operator to merge by hand name the gate ----------------
+
+SETTLE='; before you merge, settle: merge gate open: a'
+MARK_X='then mark this step [x] with /devagent:checklist-mark'
+
+@test "#911 by hand: rule 2 names an open gate under both merge_mr values" {
     _gates '- open: a'
+    devagent_state_set "$STATE" mr_url ""
+    _run
+    _stop_is 2 "no PR URL recorded for this issue; merge the PR by hand, then run /devagent:unstuck and mark this step [x] with /devagent:checklist-mark$SETTLE"
+    [[ "$output" == *"$OPERATOR_ONLY"* ]]
+    _unstuck
+    _setb permissions.merge_mr false
+    _run
+    _wait_is 2 "no PR URL recorded for this issue; merge the PR by hand, $MARK_X$SETTLE"
+    [[ "$output" == *"$OPERATOR_ONLY"* ]]
+}
+
+@test "#911 by hand: rule 7's tracker without state-class names an open gate" {
+    _jira_tracker
+    _deps Issue-2
+    _gates '- open: a'
+    _run
+    _wait_is 7 "cannot read Issue-2 tracker state on jira; merge order is yours: record its PR as [context.Issue-2].mr_url, or merge by hand, $MARK_X$SETTLE"
+    [[ "$output" == *"$OPERATOR_ONLY"* ]]
+}
+
+@test "#911 by hand: no mr-state, and rule 20 where no PR can be read, name an open gate" {
+    _gates '- open: a'
+    STUB_VIEW_RC=78 _run
+    _wait_is read "could not read PR $URL: github has no mr-view"
+    _gitlab
     STUB_MRSTATE_RC=78 _run
-    _wait_is read "cannot read PR state on gitlab; merge by hand, then mark this step [x] with /devagent:checklist-mark"
+    _wait_is read "cannot read PR state on gitlab; merge by hand, $MARK_X$SETTLE"
+    [[ "$output" == *"$OPERATOR_ONLY"* ]]
+    _req "[\"$GBT\"]"
+    STUB_MRSTATE_RC=78 _run
+    _stop_is 20 "$(_nc_mark "gitlab has no mr-state")$SETTLE"
+    _unstuck
+    _set code_source.backend github
+    STUB_VIEW_RC=78 _run
+    _stop_is 20 "$(_nc_mark "github has no mr-view")$SETTLE"
 }
 
 # ---- commands/mergemr.md ---------------------------------------------------------

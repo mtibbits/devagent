@@ -130,29 +130,51 @@ _reason_is() {
     _body '``` x ``` inline' "${g[@]}"
     _scan_is 0 '3|open|a'
     # A lone backtick opens no span, so this comment is one, and it closes.
-    _body 'a ` lone <!-- hidden' "${g[@]}" '-->' "${g[@]}"
-    _scan_is 0 '6|open|a'
+    _body '## Merge gates' '- open: a ` lone <!-- hidden -->'
+    _scan_is 0 '2|open|a ` lone'
 }
 
-@test "#911 scan: an unclosed comment or fence returns 3" {
-    local o
-    for o in '<!--' '```' '~~~'; do
-        _body "$o" '## Merge gates' '- open: a'
-        _scan_is 3
-        _body '## Merge gates' '- open: a' '## Next' "$o" 'tail'
-        _scan_is 3 '2|open|a'
+@test "#911 scan: a <!-- that Markdown shows as text hides no section" {
+    local o g=('## Merge gates' '- open: a' '## Evidence' '<!-- stamped -->')
+    # Indented code, a fence inside a list item, a block quote, a paragraph, an escape.
+    for o in '    <!-- note' $'\t<!-- note' '> <!-- note' 'see <!-- note' '\<!-- note' 'a ` lone <!-- note'; do
+        _body '# T' "$o" "${g[@]}"
+        _scan_is 0 '4|open|a'
     done
+    _body '1. Check:' '    ```html' '    <!-- note' '    ```' "${g[@]}"
+    _scan_is 0 '6|open|a'
+    # Up to three blanks in, and after a comment that closed, it does open one.
+    for o in '   <!-- note' '<!-- x --> <!-- note'; do
+        _body "$o" '## Merge gates' '- open: no' '-->' "${g[@]}"
+        _scan_is 0 '6|open|a'
+    done
+}
+
+@test "#911 scan: an unclosed comment or fence returns 3 and names its first line" {
+    local o k
+    for o in '<!--' '```' '~~~'; do
+        k=fence; [ "$o" != '<!--' ] || k=comment
+        _body "$o" '## Merge gates' '- open: a'
+        _scan_is 3 "1|unclosed|$k"
+        _body '## Merge gates' '- open: a' '## Next' "$o" 'tail'
+        _scan_is 3 '2|open|a' "4|unclosed|$k"
+    done
+    # The line is that of the opener still open, not of one that closed.
+    _body '<!-- a' '-->' '```' '```' '<!-- b' 'tail'
+    _scan_is 3 '5|unclosed|comment'
 }
 
 @test "#911 read: MG_REASON joins open, unreadable and unclosed in that order" {
     _body '## Merge gates' '- opne: x' '- open: a' '- met: m — e' '- open: b' 'prose' '- waived: w — r' '<!--'
     _reason_is "merge gate open: a; b; merge gate unreadable: - opne: x; prose $EXPECTED; merge gate unreadable: unclosed comment or fence"
+    [ "$MG_OPENED" = 8 ]
     [ "${#MG_DONE[@]}" -eq 2 ]
     [ "${MG_DONE[0]}" = 'met: m — e' ]
     [ "${MG_DONE[1]}" = 'waived: w — r' ]
     # Every global is reset by the next call.
     _body '# nothing'
     _reason_is ''
+    [ -z "$MG_OPENED" ]
     [ "${#MG_DONE[@]}" -eq 0 ]
 }
 
@@ -234,7 +256,7 @@ _each_awk() {
     local out
     out="$(_each_awk merge_gates_scan "$F")"
     printf '%s\n' "$out" >&2
-    [ "$out" = $'6\topen\ta → b\n7\tmet\tc — d\n8\twaived\te? — f\n9\tunreadable\t- met: g - h\n10\tunreadable\t#### deep\n13\topen\tz\nrc 3' ]
+    [ "$out" = $'6\topen\ta → b\n7\tmet\tc — d\n8\twaived\te? — f\n9\tunreadable\t- met: g - h\n10\tunreadable\t#### deep\n13\topen\tz\n15\tunclosed\tfence\nrc 3' ]
 }
 
 # ---- the #1125 predicate: does mr.md mention a merge gate? --------------------------
@@ -306,6 +328,16 @@ _gate_is() {
     done
 }
 
+@test "#911 predicate: a mention after a <!-- that Markdown shows as text counts" {
+    _body '# T' '    <!-- note' 'a merge gate' '<!-- x -->'
+    _gate_is 0 3
+}
+
+@test "#911 predicate: the shipped template mentions no merge gate" {
+    cp "$ROOT/templates/mr_template.md" "$F"
+    _gate_is 1
+}
+
 @test "#911 predicate: a missing mr.md and a directory are rc 2" {
     _gate_is 2
     mkdir "$F"
@@ -313,7 +345,7 @@ _gate_is() {
 }
 
 @test "#911 predicate: mawk, gawk and busybox awk agree" {
-    _body '`<!--` <!-- merge gate' '-->' '~~~' 'merge gate' '~~~' '<!-- open' 'x' 'Merge gate é'
+    _body '<!-- `<!--` merge gate' '-->' '~~~' 'merge gate' '~~~' '<!-- open' 'x' 'Merge gate é'
     [ "$(_each_awk merge_gates_mention "$F")" = $'8\nrc 0' ]
     _body '<!-- merge gate -->' 'x'
     [ "$(_each_awk merge_gates_mention "$F")" = $'\nrc 1' ]

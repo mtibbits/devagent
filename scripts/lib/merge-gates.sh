@@ -17,7 +17,10 @@
 # next line. A `-->` closes a comment wherever it stands. A `<!--` inside a code span (a
 # pair of equal-length backtick runs on the line) opens none; a lone run is no span.
 # After an opener the search resumes at its `--`, so `<!-->` closes itself, as a renderer
-# reads it. hidden is the text of a comment still open at the end of the line.
+# reads it. A comment runs on to the next line only when it starts its line, at most three
+# blanks in: Markdown shows any other `<!--` as text (indented code, a fence in a list, a
+# quote), and reading it as a comment would hide a section below it. hidden is the text of
+# a comment still open at the end of the line. opened is the line of the last opener.
 #
 # With _MG_MENTION=1 the program looks for the phrase instead: it prints the number of the
 # first line that mentions a merge gate, exit 0, or exits 4. A closed comment or fence
@@ -35,7 +38,10 @@ function visible(s,    out, c, b, n, m, i, t) {
     }
     c = index(s, "<!--"); b = index(s, "`")
     if (!c && !b) return out s
-    if (c && (!b || c < b)) { out = out substr(s, 1, c - 1); s = substr(s, c + 2); incom = 1; continue }
+    if (c && (!b || c < b)) {
+      if (!index(substr(s, c + 2), "-->") && (out substr(s, 1, c - 1)) !~ /^ ? ? ?$/) return out s
+      out = out substr(s, 1, c - 1); s = substr(s, c + 2); incom = 1; opened = NR; continue
+    }
     n = run(s, b, "`"); i = b + n
     while ((t = index(substr(s, i), "`")) > 0) {
       i += t - 1; m = run(s, i, "`"); i += m
@@ -69,7 +75,7 @@ BEGIN { CTL = "[" sprintf("%c", 1) "-" sprintf("%c", 31) sprintf("%c", 127) "]";
   if (!incom && match($0, /^ ? ? ?(```|~~~)/)) {
     t = substr($0, RLENGTH - 2); fch = substr(t, 1, 1); flen = run(t, 1, fch)
     # A backtick run with a backtick later on the line is inline code, not a fence.
-    if (!(fch == "`" && index(substr(t, flen + 1), "`"))) { infence = 1; if (mentions($0)) pend = NR; next }
+    if (!(fch == "`" && index(substr(t, flen + 1), "`"))) { infence = 1; opened = NR; if (mentions($0)) pend = NR; next }
   }
   line = visible($0)
   if (mention) {
@@ -93,7 +99,9 @@ END {
     if (!seen) exit 4
     print seen; exit 0
   }
-  exit (incom || infence) ? 3 : 0
+  if (!incom && !infence) exit 0
+  print opened "\tunclosed\t" (incom ? "comment" : "fence")
+  exit 3
 }
 '
 
@@ -101,8 +109,8 @@ END {
 # line, in file order. <text> is what follows `<state>: `, or the whole line when
 # unreadable, with blank runs collapsed and control characters replaced: it can never
 # hold the two blanks the checklist Log's readers match on. rc 0; 3 when a comment or
-# fence is open at the end of the file (the records before it are printed); 2 when the
-# file cannot be read.
+# fence is open at the end of the file: the last record is then
+# `<line of its opener>\tunclosed\t<comment|fence>`; 2 when the file cannot be read.
 merge_gates_scan() {
   local rc=0
   [ -f "$1" ] && [ -r "$1" ] || return 2
@@ -135,17 +143,19 @@ _merge_gates_cut() {
 # merge_gates_read <mr.md>: SETTER-GLOBALS, call bare (never in $(...)):
 #   MG_REASON  why the merge waits; empty when nothing holds it
 #   MG_DONE    ( "met: <text> — <evidence>" | "waived: <text> — <reason>" ... )
+#   MG_OPENED  the line where a comment or fence still open at the end starts, or empty
 # A missing file is no gate. Anything that cannot be read holds. Never dies.
-# shellcheck disable=SC2034  # both are the return channel
+# shellcheck disable=SC2034  # the three are the return channel
 merge_gates_read() {
-  local out="" rc=0 _n state text open="" bad="" nbad=0
-  MG_REASON="" MG_DONE=()
+  local out="" rc=0 n state text open="" bad="" nbad=0
+  MG_REASON="" MG_DONE=() MG_OPENED=""
   [ -e "$1" ] || [ -L "$1" ] || return 0
   out="$(merge_gates_scan "$1" 2>/dev/null)" || rc=$?
-  while IFS=$'\t' read -r _n state text; do
+  while IFS=$'\t' read -r n state text; do
     case "$state" in
       open) open+="; $text" ;;
       met|waived) MG_DONE+=("$state: $text") ;;
+      unclosed) MG_OPENED="$n" ;;
       unreadable)
         nbad=$((nbad + 1))
         [ "$nbad" -gt 5 ] || bad+="; $(_merge_gates_cut "$text")" ;;

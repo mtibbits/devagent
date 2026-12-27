@@ -7,7 +7,8 @@
 #
 # Prints one `<line>\t<open|met|waived|unreadable>\t<text>` per gate line, in file order.
 # exit 0 read; 1 the file cannot be read; 2 usage; 3 a comment or fence is open at the
-# end of the file (the records found are still printed); 4 no such file.
+# end of the file (the records found are still printed, then one that names its first
+# line: `<line>\tunclosed\t<comment|fence>`); 4 no such file.
 set -euo pipefail
 
 DEVAGENT_ROOT="${DEVAGENT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
