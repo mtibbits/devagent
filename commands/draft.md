@@ -173,7 +173,8 @@ before you ask, stop on a Stop entry, or act on an answer.
    at the start of its line, in one of two forms (#1355):
    `Pothole register: read whole, <N> entries` or
    `Pothole register: not read whole: <reason>`.
-   `<N>` is what `grep -c '^- ' <that file>` prints. If you could not
+   `<N>` is what `grep -c '^- ' <that file>` prints, or, when the result
+   showed all of it, the number of its lines that start `- `. If you could not
    read all of it, write the second form with the reason, head the list of
    matches `Matches (incomplete):`, and finish the plan. The improve step's own
    whole read is the backstop.

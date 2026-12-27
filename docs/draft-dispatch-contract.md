@@ -153,7 +153,8 @@ conversation".
    only carrier today.
 8. **The whole register.** The planner resolves the pothole register itself, with
    `bash "${CLAUDE_PLUGIN_ROOT}/scripts/template.sh" --project <project> show potholes`.
-   Read all of it. Run the command above on its own. When its output is too large
+   `${CLAUDE_PLUGIN_ROOT}` is the directory that holds this file's `docs/`: write
+   its path out. Read all of it. Run the command above on its own. When its output is too large
    for a command result, the result shows only a preview and names the file that
    holds the whole output: read that file with the Read tool and
    `allow_large: true`. If that is refused or comes back short, read consecutive
@@ -164,7 +165,8 @@ conversation".
    line, in one of two forms (#1355):
    `Pothole register: read whole, <N> entries` or
    `Pothole register: not read whole: <reason>`.
-   `<N>` is what `grep -c '^- ' <that file>` prints. If you could not
+   `<N>` is what `grep -c '^- ' <that file>` prints, or, when the result
+   showed all of it, the number of its lines that start `- `. If you could not
    read all of it, write the second form with the reason, head the list of
    matches `Matches (incomplete):`, and finish the plan. The improve step's own
    whole read is the backstop.

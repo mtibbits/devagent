@@ -65,9 +65,10 @@ everything from disk and state:
    of reading it.
 
    Then write one line right after the count line under `## Summary`, not on a
-   re-check: `Pothole register: read whole, <N> entries`, where `<N>` is what
-   `grep -c '^- ' <that file>` prints, or
-   `Pothole register: not read whole: <reason>`. If the command fails, or you did
+   re-check: `Pothole register: read whole, <N> entries` or
+   `Pothole register: not read whole: <reason>`. `<N>` is what
+   `grep -c '^- ' <that file>` prints, or, when the result showed all of it, the
+   number of its lines that start `- `. If the command fails, or you did
    not read every line, write the second form with the reason and stop the
    tripwire there: judge no trigger and report no pothole finding from the part
    you read. Reading the plugin seed alone is checking with less — never do it

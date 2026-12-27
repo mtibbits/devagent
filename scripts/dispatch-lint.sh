@@ -198,7 +198,7 @@ FENCE_RE='^[[:space:]]*(```|~~~)'
 ITEM_RE='^([-*]|[0-9]+\.) '
 # The pothole register line (#1355). REG_CLAIM_RE is matched against the
 # lowercased line: a claim is recognised loosely and accepted strictly.
-REG_WHOLE_RE='^Pothole register: read whole, [1-9][0-9]{0,5} entries$'
+REG_WHOLE_RE='^Pothole register: read whole, [1-9][0-9]{0,5} entries[[:blank:]]*$'
 REG_PART_RE='^Pothole register: not read whole: [^[:space:]<].*$'
 REG_CLAIM_RE='^[[:space:]]*([-*>][[:space:]]+)?[*_`]*pothole register:'
 REVIEW_COUNT_RE='^([0-9]{1,4}) blocking(, .*)?$'

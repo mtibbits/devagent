@@ -464,6 +464,9 @@ _pass() {
     _full; _pass 'bugs=2'
     sed -i '3,$s/$/\r/' "$D/r.md"
     _full; _pass 'bugs=2'
+    # Trailing blanks (Markdown's line break) do not cost a second whole read.
+    REG="$WHOLE  " _imp subagent "$TWO" 2 > "$D/r.md"
+    _full; _pass 'bugs=2'
 }
 
 @test "class improve: the not-read-whole form passes and prints register=partial (#1355)" {

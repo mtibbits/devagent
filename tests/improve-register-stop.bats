@@ -133,9 +133,9 @@ _relint() { run --separate-stderr "$S/dispatch-lint.sh" "$D/analysis/$TODAY-impr
   _retire
   [ "$status" -ne 0 ]
   [ -n "$stderr" ]
-  _stuck "the pothole register was not read whole, and its report could not be retired: ${stderr//[\`\$\"\\]/}"
+  _stuck "the pothole register was not read whole (the Read was refused), and its report could not be retired (${stderr//[\`\$\"\\]/}): clear both causes"
   [ "$status" -eq 0 ]
-  grep -qF 'could not be retired' "$D/STUCK"
+  grep -qF 'was not read whole (the Read was refused), and its report could not be retired (' "$D/STUCK"
   [ -f "$D/analysis/$TODAY-improve-run1.md" ]
   _relint
   [ "$output" = 'bugs=2 register=partial' ]
@@ -191,4 +191,7 @@ _old() { REG=none _rep "$D/analysis/$TODAY-improve-run$1.md" subagent "$2"; }
   # The cap question reads every run's count, each under its own kind.
   _relint
   [ "$output" = 'bugs=11' ]
+  run --separate-stderr "$S/dispatch-lint.sh" "$D/analysis/$TODAY-improve-run2.md" subagent --class improve \
+    --kind recheck --prev "$D/analysis/$TODAY-improve-run1.md" --adopted
+  [ "$output" = 'bugs=0' ]
 }

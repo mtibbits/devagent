@@ -80,7 +80,8 @@ from step 8 on it is the `run=` that `record` printed.
    A first adoption never passes `--adopted`. Lint exit 2 is a stop:
    show stderr; no archive, no re-dispatch, no `[!]`. A reject follows rung 6,
    its nudge naming the rule the lint rejected; an inline report is rewritten
-   once against that rule, and a second reject marks `[!]`. A reject, a crash
+   once against that rule (for a missing register line it first reads the register,
+   as `agents/plan-improver.md` rule 2 says), and a second reject marks `[!]`. A reject, a crash
    and a failed tier dispatch before its retry record nothing. Never rewrite the
    checker's findings in place.
 7. **At once.** A finding that only an AC or scope change can resolve: hold now
@@ -254,16 +255,17 @@ verbatim, substituting this step's per-step deltas:
   resolve it with the operator, then re-dispatch or run inline.
 - Stop: the lint printed `register=partial` for a report just adopted (step 6)
   or resumed (step 4): the pothole register was not read whole. Do this before
-  7 and 8: record nothing, triage nothing, mark nothing, and never follow
-  `CHAIN:`. First run `redraft.sh <project> <issue> --retire improve`, so that
+  7 and 8: record nothing, triage nothing, mark nothing yourself, and never
+  follow `CHAIN:`. First run `redraft.sh <project> <issue> --retire improve`, so that
   the next start dispatches a new first run and never a re-check. Then print
   the report's reason and the path that call printed, run this line (no
   backtick, `$`, `"` or `\` in the reason), and stop:
 
       bash "${CLAUDE_PLUGIN_ROOT}/scripts/checklist-stuck.sh" --unattended-only --name improve "$ISSUE_DIR" "the pothole register was not read whole (<reason>): clear the cause, see <retired path>; then /devagent:unstuck <project>"
 
-  When `--retire` exits non-zero, run the same line with its stderr as the
-  reason, in place of the retired path, and stop: the report stays adopted
+  When `--retire` exits non-zero, run that line with this reason and stop:
+  `the pothole register was not read whole (<reason>), and its report could not
+  be retired (<stderr>): clear both causes; then /devagent:unstuck <project>`. The report stays adopted
   and the next start halts here again. A trust or quarantine code, or
   `operator-question`, is only relayed.
 
@@ -291,7 +293,7 @@ By how the loop ended:
 - **Re-draft** (route or answer `b`, `redraft.sh` exit 0): no mark; draft is the
   first pending row. Under a chain follow `CHAIN:`; otherwise ask to continue
   to `/devagent:draft`.
-- **Holds and abort**: no mark, stop, never follow `CHAIN:`.
+- **Holds, abort and the partial-read stop**: no mark, stop, never follow `CHAIN:`.
 
 **STOP.** Do not invoke any other `/devagent:*` command on your own.
 End your final message with this exact question (substituting the

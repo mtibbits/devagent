@@ -434,7 +434,11 @@ _stop_order() {
   six="$(_between '6. **Adopt.**' '7. **')"
   _in 'step 6' "$six" '`register=partial`' 'the partial-read stop' 'never to 7'
   stop="$(_between '- Stop: the lint printed `register=partial`' '## ')"
-  _in 'the stop' "$stop" 'Do this before 7 and 8' 'a new first run' 'When `--retire` exits non-zero'
+  _in 'the stop' "$stop" 'Do this before 7 and 8' 'a new first run' 'When `--retire` exits non-zero' 'mark nothing yourself' \
+    'the pothole register was not read whole (<reason>), and its report could not be retired (<stderr>): clear both causes; then /devagent:unstuck <project>'
+  _in 'the handoff' "$(_section "$IMP" '## Completion handoff' | _flat)" 'Holds, abort and the partial-read stop'
+  # An inline rewrite may not just add the line.
+  _in 'step 6' "$six" 'for a missing register line it first reads the register'
   _stop_order "$stop"
   # Control: with its two commands swapped, the same check fails.
   local swapped

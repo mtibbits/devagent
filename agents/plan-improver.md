@@ -67,8 +67,9 @@ is not detected), so the read-only rule above is the load-bearing layer.
    Pothole register: not read whole: <reason>
    ```
 
-   `<N>` is what `grep -c '^- ' <that file>` prints. If the command fails, or you did
-   not read every line, write the second form with the reason and stop the
+   `<N>` is what `grep -c '^- ' <that file>` prints, or, when the result
+   showed all of it, the number of its lines that start `- `. If the command
+   fails, or you did not read every line, write the second form with the reason and stop the
    tripwire there: judge no trigger and report no pothole finding from the part
    you read. Reading the plugin seed `templates/potholes.md` alone is
    "checking with less" and is NOT a permitted fallback: the entries that fire on this
