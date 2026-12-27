@@ -1,24 +1,13 @@
 #!/usr/bin/env bats
 # #1290: _checklist_load's window and prime (scripts/lib/checklist.sh): a long checklist, a
 # pipe and a primed file read as the base readers read them. The rest of the comparison is in
-# tests/checklist-readers.bats. This file has no gitbash tag: nothing here depends on the
-# host, and the window leg runs every fixture twice more, minutes on a Git Bash CI shard.
+# tests/checklist-readers.bats. This file has no gitbash tag: the window leg runs every
+# fixture twice more, minutes on a Git Bash CI shard. How the window reads does depend on
+# the host, so the tagged file compares two checklists longer than it.
 
 REPO="${BATS_TEST_DIRNAME}/.."
 . "${BATS_TEST_DIRNAME}/lib/hermetic-env.bash"
 . "${BATS_TEST_DIRNAME}/lib/checklist-readers.bash"
-
-# _long <name> <line> <printf format>: a checklist with a first block of three rows,
-# log lines, and <format> from line <line> on.
-_long() {
-  local i
-  {
-    printf '## Revision 1\n- [x]  2. draft\n- [ ]  4. scope\n- [!]  9. implement\n'
-    for ((i = 5; i < $2; i++)); do printf -- '- 2026-12-08 10:00  draft: line %d\n' "$i"; done
-    # shellcheck disable=SC2059  # the format is the fixture
-    printf -- "$3"
-  } > "$T/ck/$1"
-}
 
 @test "readers: a file longer than the window reads the same" {
   local k

@@ -128,6 +128,8 @@ _lines_loader() {
 # the rest as one string: with no line in it that starts `## Revision ` or `- [`, it
 # holds no heading and no row, and is dropped. Else, or when a NUL cuts the string, the
 # whole file is read again. What is no regular file cannot be, so it is read whole.
+# Call it with 2>/dev/null: when LC_ALL names a locale that is not installed, bash warns
+# as the function returns and the caller's value comes back.
 _CL_WINDOW=128
 _CL_PRIMED=""   # the file whose lines _CL_L holds for the next loads (_checklist_prime)
 _checklist_load() {
@@ -153,7 +155,7 @@ _checklist_load() {
 # process is not seen.
 _checklist_prime() {
   _CL_PRIMED=""
-  _checklist_load "$1" || return 0
+  _checklist_load "$1" 2>/dev/null || return 0
   _CL_PRIMED="$1"
 }
 _checklist_unprime() { _CL_PRIMED=""; }
@@ -161,7 +163,7 @@ _checklist_unprime() { _CL_PRIMED=""; }
 # _checklist_load_or_say <file>: _checklist_load for a reader that prints; 2, naming
 # the file on stderr, when it cannot be read.
 _checklist_load_or_say() {
-  _checklist_load "$1" && return 0
+  _checklist_load "$1" 2>/dev/null && return 0
   printf 'checklist.sh: cannot read %s\n' "$1" >&2
   return 2
 }
@@ -255,7 +257,7 @@ _checklist_scope_start() {
 #
 # _checklist_active_into <file>: _CL_ACTIVE = _checklist_active_start's answer.
 _checklist_active_into() {
-  _checklist_load "$1" || true
+  _checklist_load "$1" 2>/dev/null || true
   _checklist_active_in _CL_L
 }
 
@@ -278,7 +280,7 @@ _checklist_scope_in() {
 
 # _checklist_scope_into <file> <target> num|name: _checklist_scope_in over a file.
 _checklist_scope_into() {
-  _checklist_load "$1" || true
+  _checklist_load "$1" 2>/dev/null || true
   _checklist_scope_in _CL_L "$2" "$3"
 }
 

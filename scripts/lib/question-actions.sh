@@ -417,9 +417,10 @@ _question_facts() {
   [[ -f "$1" && -r "$1" ]] || return 1
   "${2:-_lines_loader}" "$1" || _qf_rc=$?
   (( _qf_rc == 0 )) || return "$_qf_rc"
-  _question_scan_in "$_LN_RAW"
+  # 2>/dev/null as for _checklist_load: both set LC_ALL locally.
+  _question_scan_in "$_LN_RAW" 2>/dev/null
   _QF_STATE="$_QS_STATE"
-  _question_answer_in "$_LN_RAW" || true
+  _question_answer_in "$_LN_RAW" 2>/dev/null || true
   _stuck_header_in "$_LN_TEXT" Step
   _question_step_in "$_CL_VALUE"
   _stuck_header_in "$_LN_TEXT" Blocking

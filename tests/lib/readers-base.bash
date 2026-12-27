@@ -308,6 +308,23 @@ _question_scan() {
   return 0
 }
 
+_question_open_named() {
+  local dir="$1/questions" step="$2" want="$3" f name nn kind best="" bestn=-1
+  [[ -d "$dir" ]] || return 0
+  for f in "$dir"/*.md; do
+    [[ -f "$f" ]] || continue
+    name="${f##*/}"
+    nn="${name%%-*}"
+    [[ "$nn" =~ ^[0-9]{2,4}$ && "$name" == "$nn-$step.md" ]] || continue
+    kind=blocking
+    [[ "$(stuck_header_value "$f" Blocking)" != no ]] || kind=notify-only
+    [[ "$kind" == "$want" ]] || continue
+    question_answered "$f" && continue
+    if (( 10#$nn > bestn )); then bestn=$((10#$nn)); best="$f"; fi
+  done
+  [[ -z "$best" ]] || printf '%s\n' "$best"
+}
+
 question_list() {
   local d="$1" f name nn snn="" state step kind key i j word='^[^[:space:]]+$'
   local -a files=() nums=() names=() keys=() rows=()

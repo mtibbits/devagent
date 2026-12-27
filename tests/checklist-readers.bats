@@ -7,8 +7,8 @@
 # stdout and rc. On Git Bash that includes the text-mode rule: awk and sed drop the
 # one CR before each LF there, so CR CR LF fixtures are the ones that can differ.
 #
-# The fixtures and the comparison are tests/lib/checklist-readers.bash's. The legs on long
-# files are in tests/checklist-readers-window.bats, which Git Bash's CI job does not run.
+# The fixtures and the comparison are tests/lib/checklist-readers.bash's. The other legs on
+# long files are in tests/checklist-readers-window.bats, which Git Bash's CI job does not run.
 
 REPO="${BATS_TEST_DIRNAME}/.."
 . "${BATS_TEST_DIRNAME}/lib/hermetic-env.bash"
@@ -126,13 +126,13 @@ _q() { # an open question record or STUCK, numbered $3
     || skip "commit $BASE_COMMIT is not in this clone (a shallow checkout)"
   local -a names
   mapfile -t names < <(sed -n 's/^\([a-z_]*\)() {$/\1/p' "$BASE_READERS")
-  [ "${#names[@]}" -eq 21 ]
+  [ "${#names[@]}" -eq 22 ]
   git -C "$REPO" show "$BASE_COMMIT:scripts/lib/checklist.sh" > "$T/checklist.sh"
   git -C "$REPO" show "$BASE_COMMIT:scripts/lib/question-actions.sh" > "$T/question-actions.sh"
   # Both sides are printed by the same bash, so its version cannot matter.
   bash -c '. "$1"; shift; declare -f "$@"' _ "$BASE_READERS" "${names[@]}" > "$T/frozen"
   bash -c '. "$1"; . "$2"; shift 2; declare -f "$@"' _ "$T/checklist.sh" "$T/question-actions.sh" "${names[@]}" > "$T/commit"
-  [ "$(grep -c '^[a-z_]* () $' "$T/frozen")" -eq 21 ]
+  [ "$(grep -c '^[a-z_]* () $' "$T/frozen")" -eq 22 ]
   diff "$T/commit" "$T/frozen"
 }
 
@@ -167,6 +167,22 @@ _lib() {
   } > "$T/out" 2> "$err"
   [ "$(wc -l < "$T/out")" -eq 8 ] || { cat -v "$T/out"; false; }
   [ ! -s "$err" ] || { cat -v "$err"; false; }
+}
+
+@test "readers: a locale that is not installed gives no warning for each load" {
+  # bash warns whenever a function that set LC_ALL locally returns to such a value. The
+  # shell's own warning at its start names no library.
+  local f="$T/ck/loc"
+  _ck loc '## Revision 1\n- [x]  2. draft\n- [ ]  4. scope\n'
+  # shellcheck disable=SC2016
+  LC_ALL=xx_YY.UTF-8 bash -c '. "$1/scripts/lib/paths.sh"; . "$1/scripts/lib/io.sh"; . "$1/scripts/lib/checklist.sh"
+    _checklist_active_into "$2"; _checklist_scope_into "$2" 4 num; checklist_next_actionable "$2"
+    _checklist_prime "$2"; checklist_revision_number "$2"' _ "$REPO" "$f" > "$T/out" 2> "$T/err"
+  [ "$(tr '\n' ' ' < "$T/out")" = "4 1 " ] || { cat "$T/out"; false; }
+  _rec "$T/q/loc/questions/01-draft.md" 'Step: 2 draft\n'
+  LC_ALL=xx_YY.UTF-8 _lib question_list "$T/q/loc" > "$T/out" 2>> "$T/err"
+  grep -q '^open' "$T/out"
+  ! grep -E '(checklist|question-actions)\.sh' "$T/err"
 }
 
 @test "readers: an unreadable file gives rc 2 and one cannot-read line, and the setters answer 0 silently" {
@@ -296,16 +312,19 @@ _qd_fixtures() {
   QDS+=("$q/zz_absent")
 }
 
-# _qdriver: $T/qdriver.sh <repo> <base-readers|-> <dir>…: the list, the reports and the
-# two waits over every directory. Today's list and reports run twice, on their own and
+# _qdriver: $T/qdriver.sh <repo> <base-readers|-> <dir>…: the list, the reports, the two
+# waits and the two open-record finders over every directory. Today's list and reports run twice, on their own and
 # with a loader given (the renderer's way in), against the same base answer.
 _qdriver() {
-  cat > "$T/qdriver.sh" <<'E'
+  {
+    cat <<'E'
 set -uo pipefail
 repo="$1" base="$2"; shift 2
 . "$repo/scripts/lib/paths.sh"; . "$repo/scripts/lib/io.sh"
 . "$repo/scripts/lib/checklist.sh"; . "$repo/scripts/lib/question-actions.sh"
-[ "$base" = - ] || . "$base"
+E
+    _frozen
+    cat <<'E'
 _unfinished() { question_unfinished_record "$1" "$2" || return 1; printf '%s\n' "<$_QU_STATE> <$_QU_NN> <$_QU_PATH>"; }
 _list() {
   if [ "$base" != - ]; then question_list "$1"; return; fi
@@ -332,9 +351,14 @@ for D in "$@"; do
   _c capture question_report_capture p slug "$D" ''
   _c capture-loader _report capture p slug "$D" ''
   _c waits question_capture_waits "$D"
-  for s in draft improve implement short; do _c "unfinished-$s" _unfinished "$D" "$s"; done
+  for s in draft improve implement short; do
+    _c "unfinished-$s" _unfinished "$D" "$s"
+    _c "open-$s" question_open_record "$D" "$s"
+    _c "open-notify-$s" question_open_notify_record "$D" "$s"
+  done
 done
 E
+  } > "$T/qdriver.sh"
 }
 
 @test "readers: question_list and both reports equal the base functions" {
@@ -345,7 +369,7 @@ E
     LC_ALL=$lc bash "$T/qdriver.sh" "$REPO" "$BASE_READERS" "${QDS[@]}" > "$T/q.base"
     LC_ALL=$lc bash "$T/qdriver.sh" "$REPO" - "${QDS[@]}" > "$T/q.head"
     n="$(grep -c '^== ' "$T/q.base")"
-    [ "$n" -eq $(( ${#QDS[@]} * 11 )) ] || { echo "$n calls over ${#QDS[@]} directories"; false; }
+    [ "$n" -eq $(( ${#QDS[@]} * 19 )) ] || { echo "$n calls over ${#QDS[@]} directories"; false; }
     cmp -s "$T/q.base" "$T/q.head" || { diff "$T/q.base" "$T/q.head" | sed -n '1,60p'; false; }
   done
   # the fixtures reach every line the reports have
@@ -358,6 +382,10 @@ E
     'unreadable question: capture slug --: ' '  Finish: /devagent:answer p --capture slug 007 --finish' \
     '<unfinished> <007> ' '== waits nothing rc=1' '== waits file rc=2' '== waits held rc=0' '== list file rc=1'; do
     grep -qF -- "$w" "$T/q.base" || { echo "no fixture gives: $w"; false; }
+  done
+  # and an open record of each kind is found
+  for w in states/questions/12-implement.md states/questions/03-improve.md; do
+    grep -qxF -- "$T/q/$w" "$T/q.base" || { echo "no finder gives: $w"; false; }
   done
 }
 

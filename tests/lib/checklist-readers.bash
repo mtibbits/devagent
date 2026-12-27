@@ -20,6 +20,18 @@ setup() {
 # shellcheck disable=SC2059  # the format is the fixture
 _ck() { printf -- "$2" > "$T/ck/$1"; }
 
+# _long <name> <line> <printf format>: a checklist with a first block of three rows,
+# log lines, and <format> from line <line> on.
+_long() {
+  local i
+  {
+    printf '## Revision 1\n- [x]  2. draft\n- [ ]  4. scope\n- [!]  9. implement\n'
+    for ((i = 5; i < $2; i++)); do printf -- '- 2026-12-08 10:00  draft: line %d\n' "$i"; done
+    # shellcheck disable=SC2059  # the format is the fixture
+    printf -- "$3"
+  } > "$T/ck/$1"
+}
+
 _ck_fixtures() {
   _ck one_block '# T\n\n## Revision 1\n\n- [x]  0. pull\n- [ ]  2. draft\n- [P]  4. scope\n\n## Log\n'
   _ck two_blocks '# T\n\n## Revision 1\n\n- [x]  0. pull\n- [x]  2. draft\n- [-]  3. spike\n- [x]  4. scope\n- [!]  9. implement\n- [ ] 10. quality\n\n## Log\n\n- 2026-12-08 10:00  draft: x\n\n## Revision 2 (after review)\n\n- [x]  2. draft\n- [~]  4. scope\n- [ ]  9. implement\n- [?] 10. quality\n- [ ] 11. document\n'
@@ -48,6 +60,9 @@ _ck_fixtures() {
   _ck head_0 '## Revision 0\n- [ ]  2. draft\n'
   _ck head_first '## Revision 5'
   _ck above_head '- [!]  2. draft\n- [ ]  4. scope\n## Revision 2\n- [ ]  9. implement\n'
+  # Longer than the 128-line window: one keeps a block below it, one has only log there.
+  _long long_late 200 '## Revision 2\n- [x]  2. draft\n- [~]  4. scope\n- [ ]  9. implement\n'
+  _long long_log 200 'end\n'
   CKS=("$T"/ck/*)
   # A glyph outside ASCII, or a byte that is no character: mawk matches bytes, so
   # under a UTF-8 locale it is compared only where awk counts characters.
@@ -100,17 +115,33 @@ _hd_fixtures() {
 
 # ---- the comparison ------------------------------------------------------------
 
+# _frozen: the lines of both drivers that put the base readers in force when <base> is
+# not `-`. They stop the driver (rc 3) when the file does not load or today's readers
+# are still there, else a comparison would pass today's readers against themselves.
+_frozen() {
+  cat <<'E'
+if [ "$base" != - ]; then
+  . "$base" || exit 3
+  [[ "$(declare -f checklist_next_actionable)" == *awk* && "$(declare -f _question_report)" != *_question_report_into* ]] \
+    || { echo "the base readers are not in force" >&2; exit 3; }
+fi
+E
+}
+
 # _driver: $T/driver.sh <repo> <base-readers|-> ck|hd <fixture>…: every reader over
 # every fixture, one line per call: <function> TAB <args> TAB <fixture> TAB <rc> TAB
 # <stdout, quoted>. Each call runs in a $( … ) of its own under errexit, as the step
 # commands call the readers. Stderr is dropped: awk's own messages are not compared.
 _driver() {
-  cat > "$T/driver.sh" <<'E'
+  {
+    cat <<'E'
 set -uo pipefail
 repo="$1" base="$2" kind="$3"; shift 3
 . "$repo/scripts/lib/paths.sh"; . "$repo/scripts/lib/io.sh"
 . "$repo/scripts/lib/checklist.sh"; . "$repo/scripts/lib/question-actions.sh"
-[ "$base" = - ] || . "$base"
+E
+    _frozen
+    cat <<'E'
 [ -z "${CL_WINDOW:-}" ] || _CL_WINDOW="$CL_WINDOW"
 _active() { _checklist_active_into "$1"; printf '%s\n' "$_CL_ACTIVE"; }
 _scope() { _checklist_scope_into "$1" "$2" "$3"; printf '%s %s\n' "$_CL_ACTIVE" "$_CL_START"; }
@@ -164,6 +195,7 @@ for FX in "$@"; do
   fi
 done
 E
+  } > "$T/driver.sh"
 }
 
 # _hit_and_miss <results>: every reader answered something on one fixture and nothing
@@ -203,8 +235,8 @@ _compare() {
     fi
     LC_ALL=$lc bash "$T/driver.sh" "$REPO" "$BASE_READERS" "$kind" "${fx[@]}" > "$T/base.$lc" &
     pid=$!
-    LC_ALL=$lc bash "$T/driver.sh" "$REPO" - "$kind" "${fx[@]}" > "$T/head.$lc"
-    wait "$pid"
+    LC_ALL=$lc bash "$T/driver.sh" "$REPO" - "$kind" "${fx[@]}" > "$T/head.$lc" || { echo "$lc: the driver failed" >&2; bad=1; }
+    wait "$pid" || { echo "$lc: the base driver failed (rc $?)" >&2; bad=1; }
     n="$(($(wc -l < "$T/base.$lc")))"
     echo "# $lc: $n calls compared over ${#fx[@]} fixtures" >&3
     [ "$n" -eq $(( ${#fx[@]} * calls )) ] || { echo "$lc: $n calls, want ${#fx[@]} x $calls" >&2; bad=1; }
