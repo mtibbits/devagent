@@ -9,7 +9,7 @@ argument-hint: "[project] [issue [--origin|--fork]] [free-form note...]"
 Step 17 of the devAgent 25-step workflow (between redmr (16) and ship (18);
 since #558 the numbers agree with file order by construction).
 The verification runs in the `devagent:preship-verifier` agent, which cannot
-write files and carries the five verifications as its system prompt; this
+write files and carries the six verifications as its system prompt; this
 command resolves the tier, dispatches, writes the returned artifact to
 `<issue-dir>/preship.md`, and enforces the failure protocol.
 

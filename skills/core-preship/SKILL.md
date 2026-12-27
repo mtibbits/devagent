@@ -54,7 +54,7 @@ disk and state:
    verify another tree.
    `<SHA>` is the 40-hex head the invoking session pinned and wrote into your
    prompt (#885). Not given one, use `<baseline_sha>..HEAD`.
-5. Write nothing. Run your system prompt's five verifications and RETURN the
+5. Write nothing. Run your system prompt's six verifications and RETURN the
    complete `preship.md` body as your final message. The invoking session writes
    it to disk verbatim — authorship stays with you.
    Keep to the report grammar in your system prompt's Artifact format (#1240):
