@@ -142,9 +142,9 @@ state_unset() {
 
 # Canonical per-issue key set (#98). These travel with an issue across
 # park/resume and are cleared on pull/cleanup. Defaults mirror state_init.
-# #1240: the preship record (lib/preship-report.sh PRESHIP_RECORD_KEYS) travels and
-# resets with the issue too; tests/state.bats holds that list in step with this one.
-STATE_ISSUE_KEYS="branch baseline_sha worktree_path spike_worktree_path mr_url revision pending_comments_file last_step last_step_name ci_seen_head ci_seen_at preship_verdict preship_verdict_head preship_verdict_failed preship_verdict_report preship_verdict_model preship_verdict_inputs preship_verdict_baseline preship_verdict_tree preship_pin_tree preship_pin_baseline preship_pin_inputs preship_pin_report"
+# #1240, #1363: preship's record (lib/preship-report.sh PRESHIP_RECORD_KEYS), verified head
+# and pin too. tests/issue-key-coverage.bats fails when a script writes a key missing here.
+STATE_ISSUE_KEYS="branch baseline_sha worktree_path spike_worktree_path mr_url revision pending_comments_file last_step last_step_name ci_seen_head ci_seen_at preship_verdict preship_verdict_head preship_verdict_failed preship_verdict_report preship_verdict_model preship_verdict_inputs preship_verdict_baseline preship_verdict_tree preship_pin_tree preship_pin_baseline preship_pin_inputs preship_pin_report verified_head verified_by preship_pin_head"
 
 # state_context_save <project> <issue> — snapshot current top-level per-issue
 # keys into [context.<issue>], replacing any stale snapshot for the same issue
@@ -310,7 +310,9 @@ _STATE_RESTORE_SPECS=(str branch '""' str baseline_sha '""'
                       str preship_verdict_model '""' str preship_verdict_inputs '""'
                       str preship_verdict_baseline '""' str preship_verdict_tree '""'
                       str preship_pin_tree '""' str preship_pin_baseline '""' str preship_pin_inputs '""'
-                      str preship_pin_report '""')
+                      str preship_pin_report '""'
+                      # #1363: verified_by stays beside verified_head; mergemr reads an empty one as a normal preship
+                      str verified_head '""' str verified_by '""' str preship_pin_head '""')
 
 # state_context_restore <project> <issue> — restore the snapshotted keys from
 # [context.<issue>] (defaults for missing keys), delete the snapshot — ONE

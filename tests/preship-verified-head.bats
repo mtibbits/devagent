@@ -777,6 +777,33 @@ _broken() {
     _recorded
 }
 
+# _parked_and_back: Issue-1 is parked, Issue-2 passes its own preship and is cleaned up,
+# and Issue-1 is resumed (#1363).
+_parked_and_back() {
+    "$DEVAGENT_ROOT/scripts/park.sh" "$TEST_PROJECT"
+    _st state_pull_promote "$TEST_PROJECT" Issue-2 "$DEVDOC_DIR/Issue-2"
+    _st state_issue_set_many "$TEST_PROJECT" Issue-2 str verified_head bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb \
+        str preship_pin_head "" str verified_by preship
+    _st state_issue_forget "$TEST_PROJECT" Issue-2
+    _st state_cleanup_finish "$TEST_PROJECT"
+    "$DEVAGENT_ROOT/scripts/resume.sh" "$TEST_PROJECT" Issue-1
+}
+
+@test "#1363 a pin survives a park: record succeeds when HEAD has not moved" {
+    _pin; _parked_and_back; _pass_report; _record
+    _recorded
+}
+
+@test "#1363 a pin survives a park: record refuses a moved HEAD" {
+    _pin; _parked_and_back
+    git -C "$SOURCE_DIR" commit -q --allow-empty -m moved
+    _pass_report; _record
+    echo "$stderr" >&2
+    [ "$status" -eq 1 ]
+    [[ "$stderr" == *"HEAD moved during preship"* ]]
+    [ -z "$(_key verified_head)" ]
+}
+
 @test "#1062 record accepts Verdict: PASS with a dash explanation" {
     _pin; _pass_report "Verdict: PASS — all five verifications pass"; _record
     _recorded

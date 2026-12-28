@@ -366,6 +366,26 @@ EOF2
     [ ! -e "$MERGE_LOG" ]
 }
 
+@test "#1363 R10: an issue pulled after another finished has no verified head" {
+    # Issue-9 records its head and is cleaned up; Issue-1 is pulled, and shipped with no
+    # preship recorded. The stop names the missing preship, not Issue-9's commit (rule 11).
+    bash -c '
+        set -euo pipefail
+        DEVAGENT_ROOT="$1"
+        for l in paths io config state; do . "$DEVAGENT_ROOT/scripts/lib/$l.sh"; done
+        state_set "$2" active_issue Issue-9
+        state_issue_set_many "$2" Issue-9 str verified_head "$6" str preship_pin_head "" str verified_by preship
+        state_issue_forget "$2" Issue-9
+        state_cleanup_finish "$2"
+        state_pull_promote "$2" Issue-1 "$3"
+        state_issue_set_many "$2" Issue-1 str branch feat/1-x str baseline_sha "$4" str mr_url "$5"
+    ' _ "$DEVAGENT_ROOT" "$TEST_PROJECT" "$ISSUE_DIR" "$(git -C "$SOURCE_DIR" rev-parse main)" \
+        "$URL" bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    _run
+    _stop_is 10 "no verified head for this PR; run /devagent:preship"
+    [ ! -e "$MERGE_LOG" ]
+}
+
 @test "#885 R11: a head that is not verified_head is [!], no merge-mr call" {
     _view head=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
     _run
