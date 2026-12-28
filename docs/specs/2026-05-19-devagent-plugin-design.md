@@ -560,9 +560,14 @@ ever need it. Order is not preserved; v1 does not depend on order.
 
 Per-issue context (#98, #240): the keys `branch`, `baseline_sha`,
 `worktree_path`, `spike_worktree_path`, `mr_url`, `revision`, `pending_comments_file`,
-`last_step`, `last_step_name`, `ci_seen_head`, `ci_seen_at` and #1240's preship record below belong
-to the active issue, not the project (`STATE_ISSUE_KEYS`, `scripts/lib/state.sh:147`). Two #885 keys live only in
-`[context.<issue>]`, written by `scripts/preship-verified-head.sh`: `preship_pin_head` (the
+`last_step`, `last_step_name`, `ci_seen_head`, `ci_seen_at`, `verified_head`, `verified_by`,
+`preship_pin_head` and #1240's preship record below belong
+to the active issue, not the project (`STATE_ISSUE_KEYS`, `scripts/lib/state.sh:147`). Park, resume,
+pull and cleanup save, restore and reset them together, and `tests/issue-key-coverage.bats` fails
+when a script writes a per-issue key they do not handle (#1363). An issue parked by a version that
+did not save the verified head or the pin resumes with them empty, so mergemr stops at rule 10
+until a preship passes. Two #885 keys are written by
+`scripts/preship-verified-head.sh`: `preship_pin_head` (the
 head preship's `pin` handed the verifier) and `verified_head` (that head, recorded by
 `record` after every verification passed; `mergemr.sh` merges only at it). `record` checks
 `preship.md`'s verdict and age (#1062): it refuses, writing nothing, when the report is
@@ -595,7 +600,7 @@ only: `mr.md`, `analysis/*suite-count*` and a root-level `review.md` are not inp
 **`[context.<issue>]` sub-table is the authoritative home** of these
 keys; the top-level copies are a compatibility **mirror**, maintained
 only while that issue is the shared `active_issue`. Per-key reads follow
-this truth table (`state.sh:165–174`):
+this truth table (`state.sh:173–176`):
 
 | lookup condition | read result |
 |---|---|

@@ -153,8 +153,9 @@ SH
   _eq "$output" $'calls\t0'
 }
 
-@test "#1363 the check does not see a write that bypasses the two functions" {
-  # The limit the reader's header states, measured, so that the text stays true.
+@test "#1363 the check does not see a write its header says it does not see" {
+  # The stated limits, measured, so that the text stays true: a write that bypasses the
+  # two functions, then an array that another file changes.
   local line n=0
   while IFS= read -r line; do
     n=$((n + 1))
@@ -169,6 +170,11 @@ state_set_int "$p" zz_new 1
 python3 "$lib/_toml.py" set "$f" zz_new "$x"
 SH
   _eq "$n" 4
+  printf '%s\n' '_add() { upd+=(str zz_new x); }' > "$PLANT/other.sh"
+  printf '%s\n' 'upd=(str branch x)' _add 'state_ctx_set_many "$p" "$i" "${upd[@]}"' > "$PLANT/caller.sh"
+  run _writes "$PLANT/caller.sh" "$PLANT/other.sh"
+  [ "$status" -eq 0 ]
+  _eq "$output" "$(printf 'key\tbranch\t%s:3\ncalls\t1' "$PLANT/caller.sh")"
 }
 
 @test "#1363 the check refuses a call it cannot read" {
@@ -311,4 +317,17 @@ SH
   _refuses 'is not used as a plain command' name-in-eval.sh <<'SH'
 eval "state_ctx_set_many p i str zz_new x"
 SH
+}
+
+@test "#1363 the spec lists the three keys with the per-issue keys" {
+  local para listed k
+  para="$(awk '/^Per-issue context \(/ { on = 1 } on && /^$/ { exit } on' \
+    "$PLUGIN_ROOT/docs/specs/2026-05-19-devagent-plugin-design.md" | tr -s ' \n' ' ')"
+  # The key list: from the paragraph's start to the constant's name.
+  listed="${para%%(\`STATE_ISSUE_KEYS\`*}"
+  [ "$listed" != "$para" ]
+  for k in verified_head verified_by preship_pin_head; do
+    [[ "$listed" == *"\`$k\`"* ]] || { echo "not in the spec's key list: $k" >&2; return 1; }
+  done
+  [[ "$para" != *"keys live only in"* ]]
 }
