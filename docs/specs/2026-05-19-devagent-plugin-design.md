@@ -4757,8 +4757,9 @@ Every reader of a checklist, a STUCK and a question record is bash builtins (#12
 one exception: Git Bash's bash reads a file one byte per system call, so there a checklist
 of 128 lines or more is loaded by one awk, which keeps the headings and step rows at their
 line numbers and empties the lines between them. (The SessionStart renderer opens each file
-once and reads it itself.) A file that awk cannot load, or that holds a NUL, is read by
-bash; a NUL is dropped from its line.
+once and reads it itself.) When that awk
+cannot tell how the file ends, bash loads it. A NUL is dropped from a checklist's line; in a
+STUCK or a question record it cuts the line.
 A core takes the file's lines as an array name and answers in a global; the function
 that takes a path loads the file and prints the core's answer. A checklist is mostly
 log, so its first 128 lines are read as lines and the rest as one string, which is

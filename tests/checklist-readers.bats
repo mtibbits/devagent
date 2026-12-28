@@ -317,9 +317,13 @@ _rd() {
         [ "$(_rd $flag checklist_current_step "$f")" = 4 ] || { echo "$k: current step"; false; }
         [ "$(_rd $flag checklist_step_state "$f" 4)" = ' ' ] || { echo "$k: state"; false; }
         [ "$(_rd $flag checklist_step_name "$f" 4)" = scope ] || { echo "$k: name"; false; }
-        # the writer is awk, which does not take a row with a NUL inside it
-        [[ "$f" != */mid.* ]] || continue
         cp "$f" "$T/w"
+        # the writer is awk, which does not take a row with a NUL inside it: no false success
+        if [[ "$f" == */mid.* ]]; then
+          run _rd $flag checklist_mark "$T/w" 4 x
+          [ "$status" -ne 0 ] && cmp -s "$f" "$T/w" || { echo "$k: rc $status: $output"; false; }
+          continue
+        fi
         _rd $flag checklist_mark "$T/w" 4 x || { echo "$k: a mark that was made reads as failed"; false; }
         [ "$(_rd $flag checklist_step_state "$T/w" 4)" = x ] || { echo "$k: state after the mark"; false; }
       done

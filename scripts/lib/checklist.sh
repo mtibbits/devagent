@@ -156,7 +156,7 @@ _checklist_load() {
     return 0
   elif [[ ! -f "$1" ]]; then
     mapfile _CL_L 2>/dev/null < "$1" || return 1
-    _cl_look=0   # a pipe cannot be read twice
+    _cl_look=0   # a pipe cannot be read twice, so here a NUL cuts its line
   elif (( _LINES_TEXT_MODE )); then
     if [[ "$_CL_LONG" != "$1" ]]; then
       mapfile -n "$_CL_WINDOW" _CL_L 2>/dev/null < "$1" || return 1
@@ -866,6 +866,9 @@ checklist_mark() {
   # for from the same start.
   _checklist_find "$file" "$start" num "$target" \
     || die "checklist_mark: step $target not found in '$file'"
+  # The readers drop a NUL and the awk above does not, so it can miss a row they see.
+  [[ "$_CL_GLYPH" == "$glyph" ]] \
+    || die "checklist_mark: step $target in '$file' did not take the glyph '$glyph'"
 }
 
 # checklist_mark_by_name <file> <name> <glyph> — set the glyph of the step whose
