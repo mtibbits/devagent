@@ -1448,3 +1448,51 @@ _warnings692() { grep -c 'WARNING' <<<"$output" || true; }
     [[ "$output" == *"(the analyze key cannot be read)"* ]]
     [[ "$output" != *"set aside"* ]]
 }
+
+@test "a real failed shellcheck re-run is refused at preship until a clean re-run (#692 e2e)" {
+    command -v shellcheck >/dev/null 2>&1 || skip "shellcheck not on PATH: no real producer"
+    local cl="$DEVDOC_DIR/Issue-1/checklist.md" an="$DEVDOC_DIR/Issue-1/analysis" head stamp
+    _analyze692() { DEVAGENT_DATE_OVERRIDE="$1" run "$DEVAGENT_ROOT/scripts/analyze.sh" "$TEST_PROJECT" Issue-1; }
+    _set_analyze shellcheck
+    printf '#!/usr/bin/env bash\necho ok\n' > clean.sh
+    git add clean.sh; git commit -q -m clean
+    head="$(git rev-parse HEAD)"
+    _artifact "$head" no 100 100 0 20 0
+    _mr "100/100 bats, 20 pytest @ $head" 2
+    # 1. A clean run, its stamp pasted.
+    _analyze692 2026-07-10
+    [ "$status" -eq 0 ]
+    assert_step "$cl" 13 x analyze
+    stamp="$(grep '^analyzer: ' "$an/2026-07-10-shellcheck.txt")"
+    _ev "$stamp"
+    _run
+    [ "$status" -eq 0 ]
+    # 2. A failed re-run reopens the step.
+    SHELLCHECK_OPTS=--bogus _analyze692 2026-07-11
+    [ "$status" -ne 0 ]
+    assert_step "$cl" 13 ' ' analyze
+    # 3. Preship refuses it by name, the clean older artifact notwithstanding.
+    _run
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"step-13 artifact 2026-07-11-shellcheck.txt is not a completed scan: it records 'shellcheck: exit=3'"* ]]
+    # 4. The first printed remedy: re-run step 13.
+    _analyze692 2026-07-12
+    [ "$status" -eq 0 ]
+    assert_step "$cl" 13 x analyze
+    _run
+    [ "$status" -eq 0 ]
+    # 5. The second: analyze = "none", with the stamp gone from the Evidence block.
+    SHELLCHECK_OPTS=--bogus _analyze692 2026-07-13
+    [ "$status" -ne 0 ]
+    _set_analyze none
+    _analyze692 2026-07-13
+    [ "$status" -eq 0 ]
+    assert_step "$cl" 13 '-' analyze
+    _run
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"not backed: mr.md has '$stamp'"* ]]
+    _mr "100/100 bats, 20 pytest @ $head" 2
+    _run
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"2026-07-13-shellcheck.txt is not a completed scan"*"set aside"* ]]
+}
