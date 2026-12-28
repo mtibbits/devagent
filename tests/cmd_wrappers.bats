@@ -515,3 +515,10 @@ S
     [[ "$all" == *"$p"* ]] || { echo "$f does not say: $p" >&2; return 1; }
   done
 }
+
+@test "analyze.md says what an interrupted run and an unreadable analyze key leave behind (#692)" {
+  local t; t="$(tr -s '[:space:]' ' ' < "$CMD_DIR/analyze.md")"
+  [[ "$t" == *'An interrupt that also stops `analyze.sh` (Ctrl-C) leaves the row as it was'* ]]
+  [[ "$t" == *'a SIGKILL leaves no marker line'* ]]
+  [[ "$t" == *'An `analyze` key that is set and cannot be read'* ]]
+}

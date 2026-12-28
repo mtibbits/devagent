@@ -83,9 +83,10 @@ fails. Every scan records its status in the artifact as
 failed `cd` into the measured tree (recorded as
 `shellcheck: not run (cd into the measured tree failed)`), writes shellcheck's output and
 stderr verbatim with no finding counts; step 13 then exits nonzero, naming the
-status and the artifact. Any other failure once the artifact is begun, a kill
-included, is recorded in it as `shellcheck: aborted (<stage>)`, with no finding
-counts, and the error names the artifact (#692). New findings never fail the step
+status and the artifact. Any other failure once the artifact is begun, a signal
+that can be caught included, is recorded in it as `shellcheck: aborted (<stage>)`,
+with no finding counts, and the error names the artifact (#692); a SIGKILL leaves no
+marker line. New findings never fail the step
 (report-not-fail). On a shared checkout a vanished or unreadable file is routinely
 another session's uncommitted script: re-run once it settles. `analyze = "none"`
 skips the analyzer for a project. It also turns preship's refusal of a failed
@@ -93,7 +94,10 @@ shellcheck artifact left from before into a warning (#692).
 
 Under both families a failed run reopens the step (#692): its row goes back to `[ ]`,
 an `[x]` from an earlier run included, and one `failed:` line is logged. A `[!]` row
-stays for `/devagent:unstuck`. Preship refuses an unfinished shellcheck scan while that
-family is configured, whatever an older artifact says.
+stays for `/devagent:unstuck`. An interrupt that also stops `analyze.sh` (Ctrl-C)
+leaves the row as it was: run the step again. Preship refuses an unfinished shellcheck
+scan while that family is configured, whatever an older artifact or the row says. An
+`analyze` key that is set and cannot be read (a table, say) stops the step before any
+analyzer runs.
 
 !`bash "${CLAUDE_PLUGIN_ROOT}/scripts/analyze.sh" $ARGUMENTS`

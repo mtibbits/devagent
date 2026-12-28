@@ -521,7 +521,7 @@ STUB
 
 @test "a TERM during the scan leaves a marked artifact (#692)" {
     printf 'cd /brand-new\n' >> "$SOURCE_DIR/tool.sh"
-    local pidf="$DEVAGENT_TMP/scan.pid" an rc=0 i
+    local pidf="$DEVAGENT_TMP/scan.pid" an rc=0
     # The scan call records its own pid and becomes a sleep; --version answers at once.
     cat > "$DEVAGENT_STUB_BIN/shellcheck" <<STUB
 #!/usr/bin/env bash
@@ -533,7 +533,7 @@ STUB
     bash "$DEVAGENT_ROOT/scripts/analyze-shellcheck.sh" "$TEST_PROJECT" Issue-1 \
         > "$DEVAGENT_TMP/an.log" 2>&1 3>&- &
     an=$!
-    for i in $(seq 1 200); do [ ! -s "$pidf" ] || break; sleep 0.1; done
+    for _ in $(seq 1 200); do [ ! -s "$pidf" ] || break; sleep 0.1; done
     [ -s "$pidf" ] || { kill "$an"; cat "$DEVAGENT_TMP/an.log"; return 1; }
     kill -TERM "$an"
     wait "$an" || rc=$?

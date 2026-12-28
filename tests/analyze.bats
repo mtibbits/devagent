@@ -275,3 +275,12 @@ _analyze() { run "$DEVAGENT_ROOT/scripts/analyze.sh" "$TEST_PROJECT" Issue-1; }
     [ "$status" -eq 0 ]
     [ ! -e "$DEVDOC_DIR/Issue-1/STUCK" ]
 }
+
+@test "an analyze key that cannot be read stops the step before any analyzer (#692)" {
+    printf '\n[project.%s.analyze]\nmode = "none"\n' "$TEST_PROJECT" >> "$HOME/.claude/devagent/config.toml"
+    _analyze
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"cannot read the analyze key of [project.$TEST_PROJECT]"* ]]
+    [ ! -s "$DEVAGENT_STUB_LOG" ]
+    assert_step "$DEVDOC_DIR/Issue-1/checklist.md" 13 ' ' analyze
+}
