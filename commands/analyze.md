@@ -85,9 +85,9 @@ failed `cd` into the measured tree (recorded as
 stderr verbatim with no finding counts; step 13 then exits nonzero, naming the
 status and the artifact. Any other failure once the artifact is begun, a signal
 that can be caught included, is recorded in it as `shellcheck: aborted (<stage>)`,
-with no finding counts, and the error names the artifact (#692); a SIGKILL leaves no
-marker line. New findings never fail the step
-(report-not-fail). On a shared checkout a vanished or unreadable file is routinely
+and the error names the artifact (#692). That line makes the scan unfinished, even when
+the failure came while the finding counts were being written and some stand above it;
+a SIGKILL leaves no marker line. New findings never fail the step (report-not-fail). On a shared checkout a vanished or unreadable file is routinely
 another session's uncommitted script: re-run once it settles. `analyze = "none"`
 skips the analyzer for a project. It also turns preship's refusal of a failed
 shellcheck artifact left from before into a warning (#692).

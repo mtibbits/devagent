@@ -212,10 +212,10 @@ _analyze() { run "$DEVAGENT_ROOT/scripts/analyze.sh" "$TEST_PROJECT" Issue-1; }
     DEVAGENT_DATE_OVERRIDE=1999-01-03 SHELLCHECK_OPTS=--bogus _analyze
     [ "$status" -eq 1 ]
     [[ "$output" == *"scan FAILED (exit=3)"* ]]
-    [[ "$output" == *"analyze.sh: step 13 (analyze) is pending again [ ]: the shellcheck family exited 1"* ]]
+    [[ "$output" == *"analyze.sh: step 13 (analyze) is pending [ ]: the shellcheck family exited 1"* ]]
     assert_step "$cl" 13 ' ' analyze
     [ "$(_failed_log_lines)" -eq 1 ]
-    grep -qF 'analyze: failed: the shellcheck family exited 1; this step is pending again [ ]' "$cl"
+    grep -qF 'analyze: failed: the shellcheck family exited 1; this step is pending [ ]' "$cl"
     [[ "$(_state_last_step)" == *'"13"'* ]]
 }
 
@@ -229,7 +229,7 @@ _analyze() { run "$DEVAGENT_ROOT/scripts/analyze.sh" "$TEST_PROJECT" Issue-1; }
     [ "$status" -eq 1 ]
     assert_step "$cl" 13 ' ' analyze
     [ "$(_failed_log_lines)" -eq 1 ]
-    grep -qF 'analyze: failed: the cmake family exited 1; this step is pending again [ ]' "$cl"
+    grep -qF 'analyze: failed: the cmake family exited 1; this step is pending [ ]' "$cl"
     [[ "$(_state_last_step)" == *'"13"'* ]]
 }
 

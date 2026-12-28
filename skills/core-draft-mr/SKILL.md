@@ -81,7 +81,8 @@ untrue.
      the Evidence block, step 6). It is a Stop when the project's `analyze`
      family is `shellcheck` and the newest shellcheck artifact is not a completed
      scan (#692; `commands/draftmr.md`, Workflow item 2, has the rule): never take
-     counts from an earlier-dated artifact.
+     counts from an earlier-dated artifact. Under any other family, quote no
+     shellcheck counts and do not halt.
    - Benchmarks if performance issue (path to the project's
      evidence-plot output if it has one).
    - **Counts are claims (#1122).** preship's preflight runs

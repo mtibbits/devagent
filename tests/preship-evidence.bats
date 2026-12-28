@@ -1324,6 +1324,27 @@ _warnings692() { grep -c 'WARNING' <<<"$output" || true; }
     [[ "$output" == *"it records 'shellcheck: aborted (mktemp)' (#692)"* ]]
 }
 
+@test "the order of a shellcheck artifact's lines decides completion (#692)" {
+    local head=('analyzer: shellcheck 0.11.0' 'scope: 1 file(s)' '  tool.sh') counts='NEW findings: 0 (x)'
+    _set_analyze shellcheck
+    _base677
+    # The analyzer died after its counts were written.
+    _s13 "$_D-shellcheck.txt" "${head[@]}" 'shellcheck: exit=1' "$counts" 'shellcheck: aborted (count lines)'
+    _run
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"it records 'shellcheck: aborted (count lines)' after its count lines (#692)"* ]]
+    # Counts above the status line are not that scan's.
+    _s13 "$_D-shellcheck.txt" "${head[@]}" "$counts" 'shellcheck: exit=1'
+    _run
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"it has no count lines (#692)"* ]]
+    # Counts with neither a scope: nor a status line above them.
+    _s13 "$_D-shellcheck.txt" 'analyzer: shellcheck 0.11.0' "$counts"
+    _run
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"it has no count lines (#692)"* ]]
+}
+
 @test "a newest failed-scan shellcheck artifact fails with no ## Evidence block (#692)" {
     _set_analyze shellcheck
     _artifact "$HEAD_SHA" no 100 100 0 20 0

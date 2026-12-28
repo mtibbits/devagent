@@ -498,7 +498,8 @@ S
   . "$BATS_TEST_DIRNAME/lib/rounds-docs.bash"
   local sk="$BATS_TEST_DIRNAME/../skills/core-draft-mr/SKILL.md" f halt body
   local -a rule=('the newest shellcheck artifact is not a completed scan'
-    'never take counts from an earlier-dated artifact')
+    'never take counts from an earlier-dated artifact'
+    'Under any other family, quote no shellcheck counts and do not halt')
   # The body that has to state the rule beside the halt entry: the Workflow section of the
   # command, the Testing step of the skill.
   for f in "$CMD_DIR/draftmr.md" "$sk"; do
@@ -510,7 +511,6 @@ S
     fi
     _in "$f: the halt entries" "$halt" "${rule[@]}"
     _in "$f: the step text" "$body" "${rule[@]}"
-    _in "$f" "$(_flat "$f")" 'Under any other family, quote no shellcheck counts and do not halt'
   done
 }
 

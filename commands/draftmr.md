@@ -35,10 +35,13 @@ before you ask, stop on a Stop entry, or act on an answer.
    family is `shellcheck` and the newest shellcheck artifact is not a completed
    scan, whatever mark step 13 carries, a `[-]` set by hand included; never take
    counts from an earlier-dated artifact. The family is `analyze` in the
-   project's table of `config.toml`; absent means `cmake`. A completed scan has
+   project's table of `config.toml`; absent means `cmake`, and a value that is no
+   known family, or that cannot be read, counts as `shellcheck` here, as preship
+   refuses it too. A completed scan has
    `shellcheck: exit=0` or `shellcheck: exit=1` as its first line that starts
    `shellcheck:`, and a line that starts `NEW findings:` after it; with no
-   `shellcheck:` line, a `NEW findings:` line follows the `scope:` line. Under any
+   `shellcheck:` line, a `NEW findings:` line follows the `scope:` line. A later
+   line that starts `shellcheck: aborted (` means it did not complete. Under any
    other family, quote no shellcheck counts and do not halt. This comes before
    both questions, so it holds for `keep` too.
 3. Verify actualWork.md exists. If not, it is a Stop (`## Halt and ask if`).

@@ -4351,7 +4351,8 @@ entry dies before anything is decided.
 - The newest shellcheck artifact has to be a completed scan (#692; not a rung): its first
   `shellcheck:` line is `shellcheck: exit=0` or `shellcheck: exit=1` and a `NEW findings:`
   line follows it, or, with no `shellcheck:` line, a `NEW findings:` line follows
-  `scope:`. Anything else fails, on the main path and on the #149 no-Evidence exit alike,
+  `scope:`. A later line that starts `shellcheck: aborted (` unmakes either. Anything else
+  fails, on the main path and on the #149 no-Evidence exit alike,
   and an older artifact does not stand in for it. Under `analyze = "none"` or `"cmake"`
   the artifact is set aside with one warning; an unknown or unreadable `analyze` value
   refuses. A death before the artifact's header writes no artifact, so preship cannot see

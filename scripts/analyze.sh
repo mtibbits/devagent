@@ -90,7 +90,7 @@ if [ "$rc" -ne 0 ]; then
     elif (
         checklist_mark_by_name "$issue_dir/checklist.md" analyze " "
     ); then
-        outcome="is pending again [ ]"
+        outcome="is pending [ ]"
     else
         warn "step $self_num (analyze) could not be reopened in $issue_dir/checklist.md: its mark does not describe this failed run (#692)"
         exit "$rc"

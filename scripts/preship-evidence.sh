@@ -146,7 +146,8 @@
 # has to be a finished scan. With a column-0 shellcheck: line, the first one is exactly
 # `shellcheck: exit=0` or `shellcheck: exit=1` and a column-0 NEW findings: line follows
 # it; with none (an empty scope, or an artifact older than #675), a NEW findings: line
-# follows the first scope: line. Anything else FAILS, on BOTH exits, whatever older
+# follows the first scope: line. A later `shellcheck: aborted (` line unmakes either: the
+# analyzer died after its counts. Anything else FAILS, on BOTH exits, whatever older
 # artifact is clean, and its analyzer: line is not counted.
 #   Declared exit: under analyze = "none" or "cmake" (absent or empty reads as cmake) the
 #   artifact is a leftover of another family. It is set aside: one WARNING, and no other
@@ -157,6 +158,7 @@
 #   newest artifact is then the previous one, and passes; the one record is step 13's row,
 #   which analyze.sh puts back to [ ]. There is no record at all when analyze.sh dies
 #   before it dispatches the family, or is killed by a signal: an earlier [x] stands.
+#   Counts cut short on a disk too full for the aborted line as well also pass.
 # #689 STEP-13 STAMPS (not a rung: no PASS-line verdict). A step-13 artifact names the tree
 # it measured: head: <full sha>  dirty: yes|no, tree: <path>, branch: <branch>|(detached).
 # They are read from its HEADER only, whose end is fixed per name in _s13_end, so a
@@ -420,7 +422,8 @@ _s13_scan_state() {
   done < "$f"
   case "$status" in
     ''|'shellcheck: exit=0'|'shellcheck: exit=1')
-      $counted || s13_sc_why="it has no count lines${marker:+ ('$marker')}" ;;
+      if ! $counted; then s13_sc_why="it has no count lines${marker:+ ('$marker')}"
+      elif [ -n "$marker" ]; then s13_sc_why="it records '$marker' after its count lines"; fi ;;
     *) s13_sc_why="it records '$status'" ;;
   esac
 }
@@ -439,7 +442,7 @@ _s13_complete_arm() {
   fam="$(config_analyze_family "$project")" || fam=""
   case "$fam" in
     none|cmake)
-      warn "preship-evidence: step-13 artifact $b is not a completed scan: $s13_sc_why. It is set aside, because this project's analyzer family is '$fam', not shellcheck (#692; a warning, the exit status is unchanged)"
+      warn "preship-evidence: step-13 artifact $b is not a completed scan: $s13_sc_why. It is set aside, because this project's analyzer family is '$fam', not shellcheck (#692; a warning, not a failure, but an Evidence analyzer: line copied from it is not backed)"
       unset '_s13_file[shellcheck]'
       return 0 ;;
     shellcheck) ;;
