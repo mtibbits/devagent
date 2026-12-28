@@ -330,4 +330,8 @@ SH
     [[ "$listed" == *"\`$k\`"* ]] || { echo "not in the spec's key list: $k" >&2; return 1; }
   done
   [[ "$para" != *"keys live only in"* ]]
+  # And no other key of the list is missing from the paragraph.
+  for k in $STATE_ISSUE_KEYS; do
+    [[ "$para" == *"\`$k\`"* ]] || { echo "not in the spec's paragraph: $k" >&2; return 1; }
+  done
 }

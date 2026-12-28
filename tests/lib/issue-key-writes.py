@@ -59,11 +59,8 @@ def _balanced(text, i, op, cl):
         if c == '"' or (c == "'" and op == "("):
             i = _quoted(text, i)
             continue
-        if text.startswith("${", i) and op == "(":
-            i = _balanced(text, i + 1, "{", "}")
-            continue
-        if text.startswith("$(", i) and op == "{":
-            i = _balanced(text, i + 1, "(", ")")
+        if text.startswith(("${", "$("), i):
+            i = _expansion(text, i)
             continue
         if c == "\\":
             i += 1
@@ -94,64 +91,60 @@ def _quoted(text, i):
                 raise Unreadable("a backtick or a $'...' string")
             if text[j] == "\\":
                 j += 2
-            elif text.startswith("$(", j):
-                j = _balanced(text, j + 1, "(", ")")
-            elif text.startswith("${", j):
-                j = _balanced(text, j + 1, "{", "}")
+            elif text.startswith(("${", "$("), j):
+                j = _expansion(text, j)
             else:
                 j += 1
     raise Unreadable("a quote is never closed")
 
 
-def words(text, i, in_list):
-    """The shell words from text[i] to the end of the command, or to the `)` of a list."""
-    out, start, splits = [], None, False
+def _expansion(text, i):
+    """The index after the $(...) or ${...} that starts at text[i]."""
+    return _balanced(text, i + 1, *("()" if text[i + 1] == "(" else "{}"))
 
-    def flush(end):
-        nonlocal start, splits
-        if start is not None:
-            word = Word(text[start:end])
-            word.splits = splits
-            out.append(word)
-        start, splits = None, False
 
-    while i < len(text):
+def _word(text, i):
+    """The shell word that starts at text[i], and the index after it."""
+    start, splits = i, False
+    while i < len(text) and text[i] not in " \t\n;&|)" and not text.startswith("\\\n", i):
         c = text[i]
-        if text.startswith("\\\n", i):
-            flush(i)
-            i += 2
-            continue
-        if c in " \t" or (c == "\n" and in_list):
-            flush(i)
-            i += 1
-            continue
-        if c == "#" and start is None:
-            end = text.find("\n", i)
-            i = len(text) if end < 0 else end
-            continue
-        if c in ";&|\n)":
-            if in_list and c != ")":
-                raise Unreadable("an operator inside a list")
-            break
         if c in "<>(":
             raise Unreadable("a redirection or a subshell among the arguments")
         if c == "`" or text.startswith("$'", i):
             raise Unreadable("a backtick or a $'...' string")
-        if start is None:
-            start = i
         if c in "'\"":
             i = _quoted(text, i)
-        elif text.startswith("$(", i):
-            splits, i = True, _balanced(text, i + 1, "(", ")")
-        elif text.startswith("${", i):
-            splits, i = True, _balanced(text, i + 1, "{", "}")
+        elif text.startswith(("${", "$("), i):
+            splits, i = True, _expansion(text, i)
         else:
             splits = splits or c in "$*?[{~"
             i += 2 if c == "\\" else 1
-    else:
-        if in_list:
-            raise Unreadable("a list is never closed")
-    flush(i)
+    word = Word(text[start:i])
+    word.splits = splits
+    return word, i
+
+
+def words(text, i, in_list):
+    """The shell words from text[i] to the end of the command, or to the `)` of a list."""
+    out = []
+    while i < len(text):
+        c = text[i]
+        if text.startswith("\\\n", i):
+            i += 2
+        elif c in " \t" or (c == "\n" and in_list):
+            i += 1
+        elif c == "#":
+            end = text.find("\n", i)
+            i = len(text) if end < 0 else end
+        elif c in ";&|\n)":
+            if in_list and c != ")":
+                raise Unreadable("an operator inside a list")
+            return out
+        else:
+            word, i = _word(text, i)
+            out.append(word)
+    if in_list:
+        raise Unreadable("a list is never closed")
     return out
 
 
@@ -254,11 +247,11 @@ class File:
             raise Unreadable(f"the key {word} is not a literal")
         name, around = var[1] or var[2], None
         for m in re.finditer(r"^([ \t]*)for " + name + r" in ([^;\n]+); do(?!\w)", self.text, re.M):
-            if m.end() <= pos < self.block_end(m.end(), m[1], "done"):
-                around = m
+            end = self.block_end(m.end(), m[1], "done")
+            if m.end() <= pos < end:
+                around, body = m, self.text[m.end():end]
         if not around:
             raise Unreadable(f"the key {word} is not the variable of a loop around it")
-        body = self.text[around.end():self.block_end(around.end(), around[1], "done")]
         if re.search(r"(?<![\w$])(?<!\$\{)" + name + r"(?!\w)", body):
             raise Unreadable(f"the loop over {word} can change it")
         for item in words(around[2], 0, False):

@@ -60,14 +60,11 @@ _passes() {
 
 # The three values, as `head|by|pin`: _of <issue> as a step script reads them, _slot from
 # the project-level copies.
-_of() {
-  printf '%s|%s|%s\n' "$(state_issue_get volk "$1" verified_head)" \
-    "$(state_issue_get volk "$1" verified_by)" "$(state_issue_get volk "$1" preship_pin_head)"
+_three() {
+  printf '%s|%s|%s\n' "$("$@" verified_head)" "$("$@" verified_by)" "$("$@" preship_pin_head)"
 }
-_slot() {
-  printf '%s|%s|%s\n' "$(state_get volk verified_head || true)" \
-    "$(state_get volk verified_by || true)" "$(state_get volk preship_pin_head || true)"
-}
+_of() { _three state_issue_get volk "$1"; }
+_slot() { _three state_get volk; }
 
 # _eq <got> <want>
 _eq() { [ "$1" = "$2" ] || { printf 'got:  [%s]\nwant: [%s]\n' "$1" "$2" >&2; return 1; }; }
@@ -178,34 +175,39 @@ _parked_and_back() {
   _eq "$(_of Issue-1)" "$A|forward|$PIN_A"
 }
 
-# _value <key>: the value the next test gives a key.
-_value() { case "$1" in revision|last_step) echo 7 ;; *) echo "v-$1" ;; esac; }
+# _stored <table prefix>: `<key>=<value>` as stored, for every listed key, in one read (a
+# state_issue_get for each would spawn some 200 processes). An absent key reads empty.
+_stored() {
+  local k
+  local -a at=()
+  for k in $STATE_ISSUE_KEYS; do at+=("$1$k"); done
+  _state_toml get-many "$(state_path volk)" "${at[@]}" | cut -f2- | sed "s/^$1//; s/\t/=/"
+}
 
 @test "#1363 every listed key is saved, restored and reset" {
-  local k typ
+  local k i typ own="" defaults=""
   local -a all=()
-  for k in $STATE_ISSUE_KEYS; do
-    typ=str
-    case "$k" in revision|last_step) typ=int ;; esac
-    all+=("$typ" "$k" "$(_value "$k")")
+  local -A type=()
+  for ((i = 0; i < ${#_STATE_RESTORE_SPECS[@]}; i += 3)); do
+    type[${_STATE_RESTORE_SPECS[i + 1]}]="${_STATE_RESTORE_SPECS[i]}"
   done
-  [ "${#all[@]}" -ge 60 ]      # 20 keys: the loops below have something to check
+  for k in $STATE_ISSUE_KEYS; do
+    typ="${type[$k]}"
+    if [ "$typ" = int ]; then i=7; else i="v-$k"; fi
+    all+=("$typ" "$k" "$i")
+    own+="$k=$i"$'\n'
+    defaults+="$k=$(_state_issue_default "$k")"$'\n'
+  done
+  [ "${#all[@]}" -ge 60 ]      # 20 keys: there is something to compare
   state_issue_set_many volk Issue-1 "${all[@]}"
 
   state_pull_promote volk Issue-2 "$DEVDOC/Issue-2" Issue-1
-  for k in $STATE_ISSUE_KEYS; do
-    _eq "saved $k: $(state_issue_get volk Issue-1 "$k")" "saved $k: $(_value "$k")"
-    _eq "new issue $k: $(state_issue_get volk Issue-2 "$k")" "new issue $k: $(_state_issue_default "$k")"
-  done
+  _eq "$(_stored context.Issue-1.)" "${own%$'\n'}"
+  _eq "$(_stored "")" "${defaults%$'\n'}"
 
   state_resume_promote_restore volk Issue-1 "$DEVDOC/Issue-1"
-  for k in $STATE_ISSUE_KEYS; do
-    _eq "restored $k: $(state_issue_get volk Issue-1 "$k")" "restored $k: $(_value "$k")"
-  done
+  _eq "$(_stored "")" "${own%$'\n'}"
 
-  state_cleanup_finish volk
-  for k in $STATE_ISSUE_KEYS; do
-    case "$k" in last_step|last_step_name) continue ;; esac      # cleanup stamps these two
-    _eq "reset $k: $(state_get volk "$k" || true)" "reset $k: $(_state_issue_default "$k")"
-  done
+  state_cleanup_finish volk    # it stamps last_step and last_step_name
+  _eq "$(_stored "" | grep -v '^last_step')" "$(grep -v '^last_step' <<<"${defaults%$'\n'}")"
 }
