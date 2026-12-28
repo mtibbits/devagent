@@ -355,17 +355,18 @@ for _s13_f in "$issue_dir"/analysis/*.txt; do
   fi
 done
 
+# Where each artifact's header ends: the first line that starts with this. The one place
+# that says it, read by #689's stamps and #677's counted lines. A name with no entry has
+# no header rule yet (static, asan, ubsan, tsan: #921).
+declare -A _s13_end=([shellcheck]='scope:')
 # #689 STEP-13 STAMPS: the rules are in the header.
 # _s13_stamps <file> <name> - setter-globals, never $( … ): s13_stamped, s13_head and
 # s13_branch ("" when absent; the first of a kind wins). rc 1 when the file cannot be read.
-# The case below is the one place that says where each artifact's header ends.
+# With no header-end line the file was cut off inside its header, and all of it is read.
 _s13_stamps() {
-  local f="$1" l end
+  local f="$1" l end="${_s13_end[$2]-}"
   s13_stamped=false s13_head="" s13_branch=""
-  case "$2" in
-    shellcheck) end='scope:' ;;   # with no scope: line the file was cut off inside its header
-    *) return 0 ;;                # static, asan, ubsan, tsan: unstamped until #921
-  esac
+  [ -n "$end" ] || return 0
   [ -r "$f" ] || return 1
   while IFS= read -r l || [ -n "$l" ]; do
     l="${l%$'\r'}"
@@ -708,15 +709,17 @@ fi
 # arrays keyed by the line itself; a count is a run of x's read with ${#…}, so no mr.md
 # text ever reaches an arithmetic context.
 # _s13_counted <file> <name> - append the file's counted analyzer: lines to s13_counted
-# (a setter-global, never $( … )): every column-0 one, or for a sanitizer only line 2.
+# (a setter-global, never $( … )): every column-0 one, for a sanitizer only line 2, and for
+# a name in _s13_end only those of the header.
 s13_counted=(); declare -A _s13_has=()
 _s13_counted() {
-  local f="$1" name="$2" l i=0
+  local f="$1" name="$2" l i=0 end="${_s13_end[$2]-}"
   [ -r "$f" ] || die "preship-evidence: cannot read step-13 artifact $f (#677)"
   while IFS= read -r l || [ -n "$l" ]; do
     i=$((i + 1))
     l="${l%$'\r'}"
     case "$name" in asan|ubsan|tsan) [ "$i" -le 2 ] || break; [ "$i" -eq 2 ] || continue ;; esac
+    if [ -n "$end" ] && [[ "$l" == "$end"* ]]; then break; fi
     case "$l" in analyzer:*) ;; *) continue ;; esac
     [ -n "${_s13_has[$l]-}" ] || { _s13_has[$l]=1; s13_counted+=("$l"); }
   done < "$f"

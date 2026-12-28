@@ -1241,3 +1241,23 @@ _other_analysis() {
     [[ "$output" == *"pytest: (error)"* ]]
     [[ "$output" != *"cannot read step-13 artifact"* ]]
 }
+
+# ---- #692: an unfinished shellcheck scan is refused, and stamps are header-only --------
+
+@test "a findings line whose path starts analyzer: is not counted (#692)" {
+    local hit='analyzer:x.sh:2:1: warning: Use cd ... || exit [SC2164]'
+    _base677
+    _s13 "$_D-shellcheck.txt" '=== shellcheck (diff-scoped + untracked) ===' "date: $_D" 'baseline: 0000000' \
+        'analyzer: shellcheck 0.11.0' 'scope: 1 file(s)' '  analyzer:x.sh' 'shellcheck: exit=1' \
+        'total findings in scoped files: 1' 'NEW findings: 1 (x)' "$hit" '-- review before the commit gate'
+    _ev 'analyzer: shellcheck 0.11.0'
+    _run
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"omitted"* ]]
+    # The findings line copied into the block has nothing to back it.
+    _ev "$hit"
+    _run
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"not backed: mr.md has '$hit'"* ]]
+    [ "$(_fails)" -eq 1 ]
+}
